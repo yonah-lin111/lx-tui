@@ -510,6 +510,9 @@ async fn run_loop(
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
+        dirty |= chat::hooks::apply_hook_effects(state, &mut chat_streams, &mut disk_config);
+        dirty |= chat::hooks::sync_missing_hooks_catalog(state, &mut chat_streams);
+        dirty |= update::maybe_open_hook_review_for_focused_pane(state);
         dirty |= session::apply_pty_effects(state, &mut sessions, &sender);
         let saved_model_choice = config_reload::has_save_model_choice(state);
         dirty |= layout::pump_with_layout_sync(state, persistence, &mut sessions, &sender);

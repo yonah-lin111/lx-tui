@@ -1,5 +1,6 @@
 //! 浮层模型：右键菜单、重命名输入与关闭确认；同一时刻最多存在一个浮层。
 
+pub mod hook_review;
 pub mod openclaw_notice;
 pub mod openclaw_tasks;
 mod text_input;
@@ -8,6 +9,7 @@ use std::path::PathBuf;
 
 use crate::tiling::PaneId;
 
+pub use hook_review::{HookReviewButton, HookReviewDialog, HookReviewItem};
 pub use openclaw_notice::OpenClawNoticeDialog;
 pub use openclaw_tasks::OpenClawTasksDialog;
 pub use text_input::TextInput;
@@ -55,6 +57,8 @@ pub enum OverlayKind {
     OpenClawNotice,
     /// OpenClaw 3 标签管控模态（Tasks / Schedule / Agents）。
     OpenClawTasks,
+    /// 仓库 `.lx/hooks.json` 信任审查弹窗。
+    HookReview,
 }
 
 /// 浮层：同一时刻最多一个，由 `Option` 保证。
@@ -85,6 +89,8 @@ pub enum Overlay {
     OpenClawNotice(OpenClawNoticeDialog),
     /// OpenClaw 3 标签管控模态（Tasks / Schedule / Agents）。
     OpenClawTasks(OpenClawTasksDialog),
+    /// 仓库 `.lx/hooks.json` 信任审查弹窗。
+    HookReview(HookReviewDialog),
 }
 
 impl Overlay {
@@ -109,6 +115,7 @@ impl Overlay {
             Self::MoveTodo(_) => OverlayKind::MoveTodo,
             Self::OpenClawNotice(_) => OverlayKind::OpenClawNotice,
             Self::OpenClawTasks(_) => OverlayKind::OpenClawTasks,
+            Self::HookReview(_) => OverlayKind::HookReview,
         }
     }
 

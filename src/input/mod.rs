@@ -551,6 +551,25 @@ fn overlay_key(key: KeyEvent, kind: OverlayKind) -> Option<OverlayKey> {
                 _ => None,
             }
         }
+        OverlayKind::HookReview => {
+            let plain = !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
+            match key.code {
+                KeyCode::Esc => Some(OverlayKey::Esc),
+                KeyCode::Enter => Some(OverlayKey::Enter),
+                KeyCode::Up => Some(OverlayKey::Up),
+                KeyCode::Down => Some(OverlayKey::Down),
+                KeyCode::PageUp => Some(OverlayKey::PageUp),
+                KeyCode::PageDown => Some(OverlayKey::PageDown),
+                KeyCode::Home => Some(OverlayKey::Home),
+                KeyCode::End => Some(OverlayKey::End),
+                KeyCode::Char('k' | 'K') if plain => Some(OverlayKey::Up),
+                KeyCode::Char('j' | 'J') if plain => Some(OverlayKey::Down),
+                KeyCode::Char('t' | 'T') if plain => Some(OverlayKey::Char('t')),
+                _ => None,
+            }
+        }
     }
 }
 

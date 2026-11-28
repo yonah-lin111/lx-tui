@@ -189,6 +189,8 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
         // 详情会话（子 agent / BTW 线程）的手动压缩同样没有流式输出，不能依赖
         // 子 agent 自身在跑；否则压缩期间整段界面冻结。
         let detail_animating = target.lx.any_detail_compacting();
+        // 超过 300ms 露出的同步 Hook 呼吸态菱形。
+        let hooks_animating = target.lx.hooks.has_visible_live_runs();
         // BTW 面板可见时，生成中或线程历史加载中都需要推进帧；关掉面板不空转重绘。
         let btw_running = target.lx.is_btw_tab()
             && target
@@ -204,6 +206,7 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
             && !external_running
             && !btw_running
             && !detail_animating
+            && !hooks_animating
         {
             if target.lx.chat.loading_display.is_active() {
                 target.lx.chat.reset_loading_display();

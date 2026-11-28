@@ -419,6 +419,7 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                     super::super::state::SlashPanel::Stop(_)
                     | super::super::state::SlashPanel::Report(_)
                     | super::super::state::SlashPanel::WebReport(_)
+                    | super::super::state::SlashPanel::Hooks(_)
                     | super::super::state::SlashPanel::OpenClawQueue(_) => {
                         lx.slash = None;
                     }
@@ -482,6 +483,29 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 super::chat::apply_slash_enter(state, pane_id);
                 return;
             }
+            // `/hooks` 面板：`Space` 启停、`t` 信任、`r` 重载、`Backspace`/`←` 返回事件列表。
+            LxInput::Char(' ') if matches!(slash, super::super::state::SlashPanel::Hooks(_)) => {
+                super::chat::toggle_hooks_panel_enabled(state, pane_id);
+                return;
+            }
+            LxInput::Char('t' | 'T')
+                if matches!(slash, super::super::state::SlashPanel::Hooks(_)) =>
+            {
+                super::chat::toggle_hooks_panel_trust(state, pane_id);
+                return;
+            }
+            LxInput::Char('r' | 'R')
+                if matches!(slash, super::super::state::SlashPanel::Hooks(_)) =>
+            {
+                super::chat::reload_hooks_panel(state, pane_id);
+                return;
+            }
+            LxInput::Backspace | LxInput::Left
+                if matches!(slash, super::super::state::SlashPanel::Hooks(_)) =>
+            {
+                super::chat::back_hooks_panel(state, pane_id);
+                return;
+            }
             // Automation 排队浮层：`Delete`/`Backspace` 删除高亮排队项。
             LxInput::Delete | LxInput::Backspace
                 if matches!(slash, super::super::state::SlashPanel::OpenClawQueue(_)) =>
@@ -493,11 +517,12 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 super::chat::openclaw::remove_queued_at(state, pane_id, idx);
                 return;
             }
-            // 排队浮层与 Web `/report` 目标面板仅接受导航/Enter/Esc，不向输入框写过滤字符。
+            // 排队浮层、Web `/report` 目标面板与 `/hooks` 仅接受导航/快捷键/Esc，不向输入框写过滤字符。
             _ if matches!(
                 slash,
                 super::super::state::SlashPanel::OpenClawQueue(_)
                     | super::super::state::SlashPanel::WebReport(_)
+                    | super::super::state::SlashPanel::Hooks(_)
             ) =>
             {
                 return;

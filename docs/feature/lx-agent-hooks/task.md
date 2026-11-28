@@ -102,7 +102,7 @@
 
 ## 阶段 E：App 状态机与 `src/ui/main_content/lx/` TUI 呈现
 
-- [ ] **E1. `app` 层状态与更新（`src/app/state/lx/hooks.rs`、`slash.rs`、`chat/cards.rs`、`overlay.rs`、`src/app/update/chat/hooks.rs`）**
+- [x] **E1. `app` 层状态与更新（`src/app/state/lx/hooks.rs`、`slash.rs`、`chat/cards.rs`、`overlay.rs`、`src/app/update/chat/hooks.rs`）**
   - 实现 `LxHooksState`、防闪烁计时状态机（`300ms` reveal / `600ms` quiet linger）、`tick_hooks(now_ms)` 定时器推进与下一唤醒时刻计算。
   - 新增 `SlashCommand::Hooks` 与 `SlashPanel::Hooks(Box<HooksPanel>)`（`Events` / `Handlers(HookEventName)` 两级导航、Space 启停、`t` 信任/撤销、`r` 重载）。
   - 新增 `Overlay::HookReview(HookReviewDialog)`（滚动清单、`review in /hooks`、`trust all` 二次确认、`skip untrusted`），按 Toast 归属规范使用 `show_toast_at` / `show_lx_toast`。

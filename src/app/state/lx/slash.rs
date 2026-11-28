@@ -117,6 +117,8 @@ pub enum SlashCommand {
     Connect,
     /// `/mcp`（别名 `/mcps`）：管理当前窗格的 MCP servers。
     Mcp,
+    /// `/hooks`（别名 `/hook`）：浏览与管理运行时 Hook。
+    Hooks,
     /// `/btw [prompt]`：针对当前主 QA 的只读旁路问答。
     Btw,
     /// `/permission`（别名 `/permissions`、`/sandbox`）：切换本会话沙箱模式。
@@ -137,7 +139,7 @@ pub enum SlashCommand {
 
 impl SlashCommand {
     /// 全部命令（固定顺序）。
-    pub const ALL: [SlashCommand; 14] = [
+    pub const ALL: [SlashCommand; 15] = [
         SlashCommand::Model,
         SlashCommand::Resume,
         SlashCommand::Fork,
@@ -149,6 +151,7 @@ impl SlashCommand {
         SlashCommand::Rename,
         SlashCommand::Connect,
         SlashCommand::Mcp,
+        SlashCommand::Hooks,
         SlashCommand::Btw,
         SlashCommand::Permission,
         SlashCommand::Exit,
@@ -179,6 +182,7 @@ impl SlashCommand {
             Self::Rename => "rename",
             Self::Connect => "connect",
             Self::Mcp => "mcp",
+            Self::Hooks => "hooks",
             Self::Btw => "btw",
             Self::Permission => "permission",
             Self::Agent => "agent",
@@ -204,6 +208,7 @@ impl SlashCommand {
             Self::Rename => &["title"],
             Self::Connect => &[],
             Self::Mcp => &["mcps"],
+            Self::Hooks => &["hook"],
             Self::Btw => &[],
             Self::Permission => &["permissions", "sandbox"],
             Self::Agent => &["agents"],
@@ -229,6 +234,7 @@ impl SlashCommand {
             Self::Rename => "/rename",
             Self::Connect => "/connect",
             Self::Mcp => "/mcp",
+            Self::Hooks => "/hooks",
             Self::Btw => "/btw",
             Self::Permission => "/permission",
             Self::Agent => "/agent",
@@ -254,6 +260,7 @@ impl SlashCommand {
             Self::Rename => crate::ui::text::LX_RENAME_COMMAND_DESC,
             Self::Connect => crate::ui::text::LX_CONNECT_COMMAND_DESC,
             Self::Mcp => crate::ui::text::LX_MCP_COMMAND_DESC,
+            Self::Hooks => crate::ui::text::LX_HOOK_COMMAND_DESC,
             Self::Btw => crate::ui::text::LX_BTW_COMMAND_DESC,
             Self::Permission => crate::ui::text::LX_PERMISSION_COMMAND_DESC,
             Self::Agent => crate::ui::text::LX_AGENT_COMMAND_DESC,
@@ -530,6 +537,8 @@ pub enum SlashPanel {
     WebReport(Box<crate::app::state::lx::report::WebReportPanel>),
     /// `/mcp` 窗格级 MCP 管理面板。
     Mcp(Box<crate::app::state::lx::mcp::McpPanel>),
+    /// `/hooks` 两级运行态 Hook 浏览与管理面板。
+    Hooks(Box<super::hooks::HooksPanel>),
     /// `/permission` 沙箱模式选择。
     Permission(Box<PermissionPicker>),
     /// `/agent` OpenClaw Agent 选择面板。
@@ -620,6 +629,7 @@ impl SlashPanel {
             Self::Report(panel) => panel.len(),
             Self::WebReport(panel) => panel.len(),
             Self::Mcp(panel) => panel.filtered.len(),
+            Self::Hooks(panel) => panel.item_count(),
             Self::Permission(picker) => picker.candidate_count(),
             Self::OpenClawAgent(panel) => panel.filtered.len(),
             Self::OpenClawResumeHost(panel) => panel.filtered.len(),
@@ -639,6 +649,7 @@ impl SlashPanel {
             Self::Report(panel) => panel.window,
             Self::WebReport(panel) => panel.window,
             Self::Mcp(panel) => panel.window,
+            Self::Hooks(panel) => panel.window,
             Self::Permission(picker) => picker.window,
             Self::OpenClawAgent(panel) => panel.window,
             Self::OpenClawResumeHost(panel) => panel.window,
@@ -670,6 +681,7 @@ impl SlashPanel {
             Self::Report(_) => None,
             Self::WebReport(_) => None,
             Self::Mcp(_) => None,
+            Self::Hooks(_) => None,
             Self::Permission(picker) => picker.current_index(),
             Self::OpenClawAgent(panel) => panel.current_filtered_index(),
             Self::OpenClawResumeHost(panel) => panel.current_filtered_index(),
@@ -691,6 +703,7 @@ impl SlashPanel {
             Self::Report(panel) => panel.window = window,
             Self::WebReport(panel) => panel.window = window,
             Self::Mcp(panel) => panel.window = window,
+            Self::Hooks(panel) => panel.window = window,
             Self::Permission(picker) => picker.window = window,
             Self::OpenClawAgent(panel) => panel.sync_window(window),
             Self::OpenClawResumeHost(panel) => panel.window = window,

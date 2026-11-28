@@ -58,6 +58,11 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
         super::chat::apply_openclaw_tasks_key(state, key);
         return None;
     }
+    // 仓库 Hook 信任审查模态：上下/翻页滚动清单、Enter 进 /hooks、t 全部信任（二次确认）、Esc 跳过。
+    if matches!(state.overlay, Some(Overlay::HookReview(_))) {
+        super::chat::apply_hook_review_key(state, key);
+        return None;
+    }
     // `/resume` 会话编辑模态：Enter 保存、^D 删除（二次确认）、Esc 关闭/退回。
     if matches!(state.overlay, Some(Overlay::ResumeSessionEdit(_))) {
         super::resume_edit::apply_resume_session_edit_key(state, key);
@@ -223,7 +228,8 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
                 | OverlayKind::NewAgent
                 | OverlayKind::MoveTodo
                 | OverlayKind::OpenClawNotice
-                | OverlayKind::OpenClawTasks,
+                | OverlayKind::OpenClawTasks
+                | OverlayKind::HookReview,
             )
             | None => None,
         },

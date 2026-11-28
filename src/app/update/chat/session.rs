@@ -107,6 +107,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.compact.reset();
     target.lx.model_switch.reset();
     target.lx.recap.reset();
+    target.lx.hooks.reset_session();
     target.lx.clear_rewind();
     target.lx.strip_report_chips();
     target.lx.text_paste_cancel();
@@ -398,6 +399,7 @@ pub fn on_session_loaded_full(
     target.lx.model_switch.reset();
     target.lx.permission_switch.reset();
     target.lx.recap.reset();
+    target.lx.hooks.reset_session();
     target.lx.clear_rewind();
     target.lx.web_report = None;
     target.lx.ai_web_site_focus = false;

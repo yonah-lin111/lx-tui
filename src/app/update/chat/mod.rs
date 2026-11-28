@@ -25,6 +25,7 @@ mod detail_compact;
 mod detail_report;
 mod detail_rewind;
 mod fork;
+pub mod hooks;
 pub mod hybrid;
 mod hybrid_page;
 mod loading;
@@ -94,6 +95,15 @@ pub use detail_rewind::{
     on_reload_failed as on_detail_rewind_reload_failed, on_succeeded as on_detail_rewind_succeeded,
 };
 pub use fork::{on_fork_completed, on_fork_failed, open_fork_panel};
+pub use hooks::{
+    apply_hook_review_button, apply_hook_review_key, apply_hooks_panel_enter, back_hooks_panel,
+    hooks_root_for_pane, hover_hook_review, maybe_open_hook_review_for_focused_pane,
+    next_hooks_deadline, on_hook_completed, on_hook_completed_at, on_hook_persisted,
+    on_hook_started, on_hook_started_at, open_hooks_panel, refresh_pane_hooks_panel,
+    reload_hooks_panel, scroll_hook_review, set_hook_events, sync_hooks_catalog_for_root,
+    sync_hooks_review_count, tick_hooks, toggle_hook_event, toggle_hooks_panel_enabled,
+    toggle_hooks_panel_trust,
+};
 pub use hybrid::*;
 pub use mcp::{
     build_panel_entries as build_mcp_panel_entries, mcp_root_for_pane, open_mcp_panel,
@@ -197,55 +207,6 @@ pub use web::{
     trigger_ai_web_original_image_download, try_send_ai_web,
 };
 pub use web_report::on_web_report_finished;
-
-/// 将数据库加载的 Hook 事件投影到指定 `lx` 窗格（阶段 E1 接入 `LxHooksState`）。
-pub(crate) fn set_hook_events(
-    _state: &mut crate::app::state::AppState,
-    _pane: crate::tiling::PaneId,
-    _records: &[crate::db::chat::HookEventRecord],
-) -> bool {
-    false
-}
-
-/// Hook 开始执行时更新运行态状态机（阶段 E1 实现）。
-pub(crate) fn on_hook_started(
-    _state: &mut crate::app::state::AppState,
-    _pane: crate::tiling::PaneId,
-    _session_id: &str,
-    _summary: &crate::chat::hooks::HookRunSummary,
-) -> bool {
-    false
-}
-
-/// Hook 结束时更新运行态状态机与防闪烁计时（阶段 E1 实现）。
-pub(crate) fn on_hook_completed(
-    _state: &mut crate::app::state::AppState,
-    _pane: crate::tiling::PaneId,
-    _session_id: &str,
-    _summary: &crate::chat::hooks::HookRunSummary,
-) -> bool {
-    false
-}
-
-/// Hook 事件写入数据库后同步投影进时间线列表（阶段 E1 实现）。
-pub(crate) fn on_hook_persisted(
-    _state: &mut crate::app::state::AppState,
-    _pane: crate::tiling::PaneId,
-    _session_id: &str,
-    _record: &crate::db::chat::HookEventRecord,
-) -> bool {
-    false
-}
-
-/// 更新窗格待审查仓库 Hook 数量与指纹（阶段 E1 实现）。
-pub(crate) fn sync_hooks_review_count(
-    _state: &mut crate::app::state::AppState,
-    _pane: crate::tiling::PaneId,
-    _count: usize,
-    _fingerprint: Option<String>,
-) -> bool {
-    false
-}
 
 /// 尝试发送：校验 Native 入口、非空草稿、请求空闲与有效模型后冻结快照并入队效应。
 ///

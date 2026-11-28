@@ -264,6 +264,7 @@ fn items_with_extra<'a>(
                 })
                 .collect()
         }
+        SlashPanel::Hooks(_) => Vec::new(),
         SlashPanel::OpenClawAgent(panel) => {
             if panel.all_entries.is_empty() {
                 return vec![CommandItem::Inline {
@@ -593,6 +594,7 @@ fn is_placeholder(panel: &crate::app::state::SlashPanel) -> bool {
         crate::app::state::SlashPanel::Report(_) => false,
         crate::app::state::SlashPanel::WebReport(_) => false,
         crate::app::state::SlashPanel::Mcp(p) => p.entries.is_empty() || p.is_filter_empty(),
+        crate::app::state::SlashPanel::Hooks(p) => p.item_count() == 0,
         crate::app::state::SlashPanel::Permission(p) => p.is_filter_empty(),
         crate::app::state::SlashPanel::OpenClawAgent(p) => {
             p.all_entries.is_empty() || p.is_filter_empty()
@@ -715,6 +717,11 @@ fn view<'a>(
             text::LX_MCP_PANEL_TITLE,
             panel.window,
             text::LX_MCP_PANEL_FOOTER,
+        ),
+        SlashPanel::Hooks(panel) => (
+            text::LX_HOOK_PANEL_EVENTS_TITLE,
+            panel.window,
+            text::LX_HOOK_PANEL_EVENTS_FOOTER,
         ),
         SlashPanel::OpenClawAgent(panel) => (
             text::OPENCLAW_AGENT_PANEL_TITLE,

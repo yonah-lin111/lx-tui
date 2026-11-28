@@ -130,6 +130,7 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
             render_openclaw_tasks(frame, screen, state, dialog, now_ms);
             None
         }
+        Overlay::HookReview(_) => None,
     }
 }
 

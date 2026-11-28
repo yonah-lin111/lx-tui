@@ -524,6 +524,7 @@ pub(crate) fn handle_overlay_click(
             update::apply_openclaw_tasks_hit(state, hit, current_start, max_scroll);
             None
         }
+        Some(Overlay::HookReview(_)) => None,
         None => None,
     }
 }

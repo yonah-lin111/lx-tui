@@ -164,19 +164,39 @@ impl EventHooksRuntime {
         }
 
         for pane in state.all_pane_ids() {
-            let repo_key = state
-                .workspace_cwd_for_pane(pane)
-                .map(|cwd| resolve_repo_root(&cwd));
+            let pane_root = update::hooks_root_for_pane(state, pane);
+            let repo_key =
+                (!pane_root.as_os_str().is_empty()).then(|| resolve_repo_root(&pane_root));
             if let Some((_, report)) = reports.iter().find(|(k, _)| *k == repo_key) {
-                changed |= update::sync_hooks_review_count(
+                changed |= update::sync_hooks_catalog_for_root(
                     state,
-                    pane,
-                    report.pending_review_count,
-                    report.pending_review_fingerprint.clone(),
+                    &pane_root,
+                    snapshot_from_report(report),
                 );
             }
         }
         changed
+    }
+
+    fn state_path_for_write(&self) -> Option<PathBuf> {
+        self.test_paths_override
+            .as_ref()
+            .and_then(|paths| paths.state_path.clone())
+            .or_else(|| crate::config::hooks::hooks_state_path().ok())
+    }
+
+    fn force_reload_pane_root(&mut self, state: &mut AppState, pane: PaneId) -> bool {
+        let pane_root = update::hooks_root_for_pane(state, pane);
+        let repo_key = (!pane_root.as_os_str().is_empty()).then(|| resolve_repo_root(&pane_root));
+        let report = match &self.test_paths_override {
+            Some(paths) => discover_hooks_from_paths(paths),
+            None => discover_hooks_for_workspace(repo_key.as_deref()),
+        };
+        let pool = AsyncHookPool::new(self.async_tx.clone());
+        let engine =
+            HooksEngine::with_async_pool(report.clone(), pool, None, Arc::clone(&self.llm_runner));
+        self.engines.insert(repo_key, engine);
+        update::sync_hooks_catalog_for_root(state, &pane_root, snapshot_from_report(&report))
     }
 
     /// 登记会话与轮次的冻结 Hook 上下文。
@@ -583,4 +603,134 @@ pub(crate) async fn shutdown_for_exit(streams: &mut ChatStreams) {
 #[allow(dead_code)]
 pub(crate) fn report_needs_review(report: &DiscoveryReport) -> bool {
     report.pending_review_count > 0
+}
+
+fn snapshot_from_report(report: &DiscoveryReport) -> crate::app::state::HooksCatalogSnapshot {
+    crate::app::state::HooksCatalogSnapshot {
+        repo_root: report.repo_root.clone(),
+        entries: report.entries.clone(),
+        warnings: report.warnings.clone(),
+        pending_review_count: report.pending_review_count,
+        pending_review_fingerprint: report.pending_review_fingerprint.clone(),
+    }
+}
+
+/// 为尚无目录缓存的 `lx` 窗格按需填充 `state.hooks_catalog`（支持首次进入触发 `HookReview`）。
+pub(crate) fn sync_missing_hooks_catalog(state: &mut AppState, streams: &mut ChatStreams) -> bool {
+    let mut missing = Vec::new();
+    for pane in state.all_pane_ids() {
+        let Some(target) = state.pane_anywhere(pane) else {
+            continue;
+        };
+        if target.view != crate::app::state::PaneView::Lx {
+            continue;
+        }
+        let root = update::hooks_root_for_pane(state, pane);
+        if !state.hooks_catalog.contains_key(&root) {
+            missing.push((pane, root));
+        }
+    }
+    let mut changed = false;
+    for (pane, root) in missing {
+        if state.hooks_catalog.contains_key(&root) {
+            continue;
+        }
+        changed |= streams.hooks.force_reload_pane_root(state, pane);
+    }
+    changed
+}
+
+/// 消费 `/hooks` 面板与 `Overlay::HookReview` 产生的目录刷新与启停/信任写盘效应。
+pub(crate) fn apply_hook_effects(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    disk_config: &mut crate::event::config_reload::DiskConfigWatcher,
+) -> bool {
+    use crate::app::effects::Effect;
+    let has_hook_effects = state.effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::RefreshHooksCatalog { .. }
+                | Effect::ToggleHookEnabled { .. }
+                | Effect::SetHookTrust { .. }
+                | Effect::TrustAllRepoHooks { .. }
+        )
+    });
+    if !has_hook_effects {
+        return false;
+    }
+
+    let effects = std::mem::take(&mut state.effects);
+    let mut remaining = Vec::with_capacity(effects.len());
+    let mut changed = false;
+    let mut wrote_state = false;
+
+    for effect in effects {
+        match effect {
+            Effect::RefreshHooksCatalog { pane } => {
+                changed |= streams.hooks.force_reload_pane_root(state, pane);
+            }
+            Effect::ToggleHookEnabled { pane, key, enabled } => {
+                if mutate_hooks_state_file(streams, |state_file| {
+                    let entry = state_file.hooks.entry(key.clone()).or_default();
+                    entry.enabled = Some(enabled);
+                }) {
+                    wrote_state = true;
+                }
+                changed |= streams.hooks.force_reload_pane_root(state, pane);
+            }
+            Effect::SetHookTrust {
+                pane,
+                key,
+                trusted_hash,
+            } => {
+                if mutate_hooks_state_file(streams, |state_file| {
+                    let entry = state_file.hooks.entry(key.clone()).or_default();
+                    entry.trusted_hash = trusted_hash.clone();
+                }) {
+                    wrote_state = true;
+                }
+                changed |= streams.hooks.force_reload_pane_root(state, pane);
+            }
+            Effect::TrustAllRepoHooks { pane, items } => {
+                if mutate_hooks_state_file(streams, |state_file| {
+                    for (key, hash) in &items {
+                        let entry = state_file.hooks.entry(key.clone()).or_default();
+                        entry.trusted_hash = Some(hash.clone());
+                    }
+                }) {
+                    wrote_state = true;
+                }
+                changed |= streams.hooks.force_reload_pane_root(state, pane);
+            }
+            other => remaining.push(other),
+        }
+    }
+    state.effects = remaining;
+    if wrote_state {
+        disk_config.mark_synced(state);
+    }
+    changed
+}
+
+fn mutate_hooks_state_file(
+    streams: &ChatStreams,
+    mutator: impl FnOnce(&mut crate::config::hooks::HooksStateFile),
+) -> bool {
+    let Some(path) = streams.hooks.state_path_for_write() else {
+        return false;
+    };
+    let mut file = match crate::config::hooks::load_hooks_state(&path) {
+        Ok(file) => file,
+        Err(error) => {
+            tracing::warn!(target: "lx::hooks", path = %path.display(), %error, "failed to load hooks_state.json; starting fresh");
+            crate::config::hooks::HooksStateFile::default()
+        }
+    };
+    mutator(&mut file);
+    if let Err(error) = crate::config::hooks::save_hooks_state(&path, &file) {
+        tracing::warn!(target: "lx::hooks", path = %path.display(), %error, "failed to save hooks_state.json");
+        return false;
+    }
+    true
 }
