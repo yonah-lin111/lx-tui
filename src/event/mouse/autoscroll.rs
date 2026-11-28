@@ -127,7 +127,9 @@ pub(crate) fn arm_lx_selection(
         state.lx_selection_autoscroll = None;
         return;
     }
-    let Some((rect, surface)) = lx_surface_geom(state, pane, &geometry.rects, cache) else {
+    let Some((rect, surface)) =
+        lx_surface_geom(state, pane, &geometry.rects, &geometry.view, cache)
+    else {
         state.lx_selection_autoscroll = None;
         return;
     };
@@ -424,10 +426,11 @@ fn lx_surface_geom(
     state: &AppState,
     pane: PaneId,
     rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
     cache: &mut ui::RenderCache,
 ) -> Option<(Rect, LxScrollSurface)> {
-    let (_, rect) = rects.iter().find(|(id, _)| *id == pane)?;
-    let inner = state.pane_inner(*rect);
+    let rect = super::hit::lx_pane_rect(state, rects, view, pane)?;
+    let inner = state.pane_inner(rect);
     let target = state.pane_anywhere(pane)?;
     if target.view != PaneView::Lx {
         return None;
@@ -456,10 +459,10 @@ fn lx_step(
     geometry: &Geometry,
     cache: &mut ui::RenderCache,
 ) -> bool {
-    let Some((_, rect)) = geometry.rects.iter().find(|(id, _)| *id == pane) else {
+    let Some(rect) = super::hit::lx_pane_rect(state, &geometry.rects, &geometry.view, pane) else {
         return false;
     };
-    let inner = state.pane_inner(*rect);
+    let inner = state.pane_inner(rect);
     if inner.width == 0 || inner.height == 0 {
         return false;
     }

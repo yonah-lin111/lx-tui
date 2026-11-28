@@ -17,7 +17,7 @@ use crate::ui;
 use super::super::hit::{
     apply_lx_chat_hit, handle_lx_history_scrollbar_press, handle_lx_input_scrollbar_press,
     handle_task_agents_scrollbar_press, handle_task_btw_scrollbar_press,
-    handle_task_list_scrollbar_press, lx_toast_at, pane_at, pane_content_inner,
+    handle_task_list_scrollbar_press, lx_pane_at, lx_toast_at, pane_at, pane_content_inner,
 };
 use crate::event::session::Geometry;
 
@@ -31,7 +31,7 @@ pub(super) fn handle_lx_pane_mouse_down_left(
     dirty: &mut bool,
 ) {
     // lx 页：提及面板候选 > 聊天控件 > 后台任务面板控件 > 入口按钮 > …
-    update::focus_pane(state, pane);
+    update::focus_lx_pane(state, pane);
     // 审批命令面板优先于 `ask` 与其它输入浮层（task > approval > ask）：
     // 面板可见时先判候选项命中，否则落在面板矩形内的非选项区直接吞掉，防止穿透到下层浮层/ask/历史。
     if state
@@ -529,11 +529,11 @@ pub(super) fn handle_lx_ctrl_right_click(
     // 排除全局 Toast 与窗格内 lx Toast 覆盖区域，防止浮层穿透。
     if ui::toast::rect(state, view, rects, *screen, config)
         .is_some_and(|toast| toast.contains((mouse.column, mouse.row).into()))
-        || lx_toast_at(rects, state, mouse.column, mouse.row).is_some()
+        || lx_toast_at(rects, view, state, mouse.column, mouse.row).is_some()
     {
         return false;
     }
-    let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row) else {
+    let Some((pane, inner)) = lx_pane_at(state, rects, view, mouse.column, mouse.row) else {
         return false;
     };
     let inner = pane_content_inner(state, view, pane, inner);
@@ -571,7 +571,7 @@ pub(super) fn handle_lx_ctrl_right_click(
     else {
         return false;
     };
-    update::focus_pane(state, pane);
+    update::focus_lx_pane(state, pane);
     apply_immediate_lx_open_card(state, pane, card);
     *dirty = true;
     true

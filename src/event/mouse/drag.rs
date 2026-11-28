@@ -327,15 +327,12 @@ pub(crate) fn handle_mouse_drag(
         return;
     }
     if let Some((pane, grab)) = state.lx_scroll_drag {
-        let bar = rects
-            .iter()
-            .find(|(id, _)| *id == pane)
-            .and_then(|(_, rect)| {
-                let inner = state.pane_inner(*rect);
-                state
-                    .pane_anywhere(pane)
-                    .and_then(|target| ui::main_content::lx::input_scrollbar(inner, &target.lx))
-            });
+        let bar = super::hit::lx_pane_rect(state, rects, view, pane).and_then(|rect| {
+            let inner = state.pane_inner(rect);
+            state
+                .pane_anywhere(pane)
+                .and_then(|target| ui::main_content::lx::input_scrollbar(inner, &target.lx))
+        });
         let Some(bar) = bar else {
             return;
         };
@@ -346,15 +343,12 @@ pub(crate) fn handle_mouse_drag(
         return;
     }
     if let Some((pane, grab)) = state.lx_history_scroll_drag {
-        let bar = rects
-            .iter()
-            .find(|(id, _)| *id == pane)
-            .and_then(|(_, rect)| {
-                let inner = state.pane_inner(*rect);
-                state.pane_anywhere(pane).and_then(|target| {
-                    ui::main_content::lx::history_scrollbar(inner, &target.lx, cache.pane(pane))
-                })
-            });
+        let bar = super::hit::lx_pane_rect(state, rects, view, pane).and_then(|rect| {
+            let inner = state.pane_inner(rect);
+            state.pane_anywhere(pane).and_then(|target| {
+                ui::main_content::lx::history_scrollbar(inner, &target.lx, cache.pane(pane))
+            })
+        });
         let Some(bar) = bar else {
             return;
         };
@@ -536,10 +530,10 @@ pub(crate) fn handle_mouse_drag(
         return;
     }
     if let Some(pane) = state.ask_input_drag {
-        let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) else {
+        let Some(rect) = super::hit::lx_pane_rect(state, rects, view, pane) else {
             return;
         };
-        let inner = state.pane_inner(*rect);
+        let inner = state.pane_inner(rect);
         if let Some(target) = state.pane_anywhere(pane)
             && let Some((visual_row, col)) = ui::main_content::lx::ask_editor_drag_cell_at(
                 inner,
@@ -558,10 +552,10 @@ pub(crate) fn handle_mouse_drag(
     }
     // lx 输入框文本拖拽：焦点跟到鼠标所在单元格（超出则钳到输入内容区）。
     if let Some(pane) = state.lx_input_drag {
-        let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) else {
+        let Some(rect) = super::hit::lx_pane_rect(state, rects, view, pane) else {
             return;
         };
-        let inner = state.pane_inner(*rect);
+        let inner = state.pane_inner(rect);
         if let Some(geom) = state
             .pane_anywhere(pane)
             .and_then(|target| ui::main_content::lx::input_geom(inner, &target.lx))
@@ -579,10 +573,10 @@ pub(crate) fn handle_mouse_drag(
     {
         let pane = selection.pane();
         let unit = selection.unit();
-        let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) else {
+        let Some(rect) = super::hit::lx_pane_rect(state, rects, view, pane) else {
             return;
         };
-        let inner = state.pane_inner(*rect);
+        let inner = state.pane_inner(rect);
         let Some(target) = state.pane_anywhere(pane) else {
             return;
         };

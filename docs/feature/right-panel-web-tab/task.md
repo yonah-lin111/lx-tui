@@ -111,18 +111,18 @@
 
 **目标**：让右侧 `Web` 的所有鼠标交互与主循环渲染前 resolve 与独立 `lx` 100% 等价，同时把 `press.rs` 行数降回 ≤1000。
 
-- [ ] `src/event/mouse/hit.rs`：新增 `right_web_rect`、`lx_pane_rect`；`lx_toast_at` 与 `dismiss_lx_toast_outside` 覆盖 `right_web_id`。
-- [ ] `src/event/mouse/press/todo.rs`（新建）+ `src/event/mouse/press.rs`：
+- [x] `src/event/mouse/hit.rs`：新增 `right_web_rect`、`lx_pane_rect`；`lx_toast_at` 与 `dismiss_lx_toast_outside` 覆盖 `right_web_id`。
+- [x] `src/event/mouse/press/todo.rs`（新建）+ `src/event/mouse/press.rs`：
   - 将 `press.rs` 内 `RightTab::Todo` 左键分派块无损拆至 `press/todo.rs`（压回 ≤980 行）；
   - 在 `RightTab::Todo` 之后、`!prompt_panel_active` 吞点击之前加入 `RightTab::Web` 左键分派（委托 `lx::handle_lx_pane_mouse_down_left`）及右键处理。
-- [ ] `src/event/mouse/press/lx.rs`：第 34 行改为 `update::focus_lx_pane(state, pane)`。
-- [ ] `src/event/mouse/hover.rs`：Toast 悬停改用 `all_lx_pane_ids()`；lx 面板/卡片/回到底部悬停在 `right_web_rect` 可见时纳入 `(right_web_id, rect)`。
-- [ ] `src/event/mouse/wheel.rs`：`wheel_lx_selection` 改用 `lx_pane_rect`；`prompt.id()` 分支与 compact 兜底分支对 `RightTab::Web` 委托 lx 滚轮处理。
-- [ ] `src/event/mouse/drag.rs` & `src/event/mouse/autoscroll.rs`：lx 选区/输入拖选/滚动条拖拽矩形查询改用 `hit::lx_pane_rect`。
-- [ ] `src/event/mod.rs` & `src/event/session.rs`：
+- [x] `src/event/mouse/press/lx.rs`：第 34 行改为 `update::focus_lx_pane(state, pane)`。
+- [x] `src/event/mouse/hover.rs`：Toast 悬停改用 `all_lx_pane_ids()`；lx 面板/卡片/回到底部悬停在 `right_web_rect` 可见时纳入 `(right_web_id, rect)`。
+- [x] `src/event/mouse/wheel.rs`：`wheel_lx_selection` 改用 `lx_pane_rect`；`prompt.id()` 分支与 compact 兜底分支对 `RightTab::Web` 委托 lx 滚轮处理。
+- [x] `src/event/mouse/drag.rs` & `src/event/mouse/autoscroll.rs`：lx 选区/输入拖选/滚动条拖拽矩形查询改用 `hit::lx_pane_rect`。
+- [x] `src/event/mod.rs` & `src/event/session.rs`：
   - `resolve_lx_rewind_center` 与 `resolve_lx_history` 在 `right_web_rect` 可见时一并解析 `right_web_id`；
   - `ui_cache.retain_panes(&state.all_lx_pane_ids())`。
-- [ ] `src/event/chat/web.rs`：会话重命名/删除广播改用 `all_lx_pane_ids()`。
+- [x] `src/event/chat/web.rs`：会话重命名/删除广播改用 `all_lx_pane_ids()`。
 
 **验收**：事件层鼠标/滚轮/悬停/拖拽选区复制回归测试全部通过，且 `press.rs`、`drag.rs`、`wheel.rs` 均严格 `< 1000` 行。
 

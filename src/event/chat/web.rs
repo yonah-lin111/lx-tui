@@ -257,7 +257,7 @@ pub fn apply_effect(
             session_id, title, ..
         } => {
             let owner = state
-                .all_pane_ids()
+                .all_lx_pane_ids()
                 .into_iter()
                 .find(|pane| {
                     state.pane_anywhere(*pane).is_some_and(|p| {
@@ -266,7 +266,7 @@ pub fn apply_effect(
                 })
                 .unwrap_or_else(|| state.active_tab().layout.focus());
             rename_session(sender.clone(), owner, session_id.clone(), title.clone());
-            let panes = state.all_pane_ids();
+            let panes = state.all_lx_pane_ids();
             let mut changed = false;
             for pane in panes {
                 changed |= crate::app::update::on_session_renamed(state, pane, &session_id, &title);
@@ -275,7 +275,7 @@ pub fn apply_effect(
         }
         Effect::DeleteChatSession { session_id, .. } => {
             let owner = state
-                .all_pane_ids()
+                .all_lx_pane_ids()
                 .into_iter()
                 .find(|pane| {
                     state.pane_anywhere(*pane).is_some_and(|p| {
@@ -284,7 +284,7 @@ pub fn apply_effect(
                 })
                 .unwrap_or_else(|| state.active_tab().layout.focus());
             delete_session(sender.clone(), owner, session_id.clone());
-            let panes = state.all_pane_ids();
+            let panes = state.all_lx_pane_ids();
             let mut changed = false;
             for pane in panes {
                 changed |= crate::app::update::on_session_deleted(state, pane, &session_id);

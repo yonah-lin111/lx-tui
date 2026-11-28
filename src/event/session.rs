@@ -124,7 +124,7 @@ pub(crate) fn sync_layout_geometry(
         update::invalidate_task_agent_rows(state);
         state.prompt_resize_pending = false;
         // 仅清理真正关闭的窗格缓存，全屏左/右栏期间暂时隐藏的 lx 窗格保留快照。
-        let alive = state.all_pane_ids();
+        let alive = state.all_lx_pane_ids();
         ui_cache.retain_panes(&alive);
         // 几何变化使自动滚动登记的坐标失效，停止拖拽滚动。
         update::stop_selection_autoscroll(state);

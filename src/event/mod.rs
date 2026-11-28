@@ -624,9 +624,10 @@ async fn run_loop(
             update::flush_subagent_cards(state);
             update::flush_external_cards(state);
             // 双击 Esc 选中的最新用户消息：先按几何滚到视口居中，再算置顶/顶部行。
-            update::resolve_lx_rewind_center(state, &geometry.rects, &mut ui_cache);
+            let lx_rects = mouse::hit::lx_rects(state, &geometry.rects, &geometry.view);
+            update::resolve_lx_rewind_center(state, &lx_rects, &mut ui_cache);
             // 视口顶部行与置顶抑制记忆：一次几何计算同时落两处状态（渲染层只读）。
-            update::resolve_lx_history(state, &geometry.rects, &mut ui_cache);
+            update::resolve_lx_history(state, &lx_rects, &mut ui_cache);
             // 后台任务面板的输出/Agents 详情/ask/Todo 可见行数：供翻页与滚动条钳制。
             update::resolve_task_output_visible(state, &geometry.rects);
             update::resolve_task_agents_visible(state, &geometry.rects, &mut ui_cache);
