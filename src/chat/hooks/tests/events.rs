@@ -1,7 +1,7 @@
 //! `dispatcher` 与 14 事件折叠逻辑集成单元测试。
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,12 +34,12 @@ impl HookLlmRunner for StubLlmRunner {
     }
 }
 
-fn common_ctx(cwd: &PathBuf) -> HookContextCommon {
+fn common_ctx(cwd: &Path) -> HookContextCommon {
     HookContextCommon {
         session_id: "sess-1".into(),
         turn_id: Some("turn-1".into()),
-        cwd: cwd.clone(),
-        workspace_root: cwd.clone(),
+        cwd: cwd.to_path_buf(),
+        workspace_root: cwd.to_path_buf(),
         model: "gpt-4.1-mini".into(),
         provider: "openai".into(),
         permission_mode: "default".into(),
@@ -48,12 +48,12 @@ fn common_ctx(cwd: &PathBuf) -> HookContextCommon {
     }
 }
 
-fn discover_single_file(dir: &PathBuf, file: &HooksFile) -> DiscoveryReport {
+fn discover_single_file(dir: &Path, file: &HooksFile) -> DiscoveryReport {
     let path = dir.join("hooks.json");
     save_hooks_file(&path, file).expect("save hooks");
     discover_hooks_from_paths(&HookDiscoveryPaths {
         user_path: Some(path),
-        repo_root: Some(dir.clone()),
+        repo_root: Some(dir.to_path_buf()),
         ..HookDiscoveryPaths::default()
     })
 }

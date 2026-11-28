@@ -887,9 +887,7 @@ const I18N_ZH = {
 
   // ===== Settings -> Hooks =====
   'Hooks': 'Hooks',
-  'Project': '项目',
   'Hook layer': 'Hook 层级',
-  'User': '用户级',
   'Project Local': '项目本机',
   'Repo (Read-only)': '仓库（只读）',
   'Configured hooks': '已配置 Hook',
@@ -905,7 +903,6 @@ const I18N_ZH = {
   'Handler type': '处理器类型',
   'Matcher (tool / trigger regex or pipe-separated names)': '匹配器（工具 / 触发器正则或竖线分隔名）',
   'e.g. Bash|exec_command or *': '例如 Bash|exec_command 或 *',
-  'Command': '命令',
   'Shell command': 'Shell 命令',
   'echo checking...': 'echo checking...',
   'Windows command override (optional)': 'Windows 命令覆写（可选）',

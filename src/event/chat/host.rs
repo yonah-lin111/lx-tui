@@ -252,3 +252,136 @@ where
     let host = EventHost { key, sender };
     drive_with(context, host, executor, stream_one, cancel).await
 }
+
+/// 工具调用请求（BeginTool / FinishTool）的事件层处理：**唯一**写库与状态来源。
+pub fn handle_agent_host_event(
+    state: &mut crate::app::state::AppState,
+    streams: &mut super::ChatStreams,
+    persistence: &crate::db::service::Persistence,
+    event: AgentHostEvent,
+) -> bool {
+    let btw_key = match &event {
+        AgentHostEvent::BeginTool { key, .. }
+        | AgentHostEvent::FinishTool { key, .. }
+        | AgentHostEvent::AskUser { key, .. }
+        | AgentHostEvent::ApproveSandbox { key, .. }
+        | AgentHostEvent::UserShellUpdates { key, .. }
+        | AgentHostEvent::SteerInputs { key, .. }
+        | AgentHostEvent::HasPendingSteers { key, .. }
+        | AgentHostEvent::Subagent { key, .. }
+        | AgentHostEvent::HybridAgent { key, .. }
+        | AgentHostEvent::RunHook { key, .. }
+        | AgentHostEvent::DrainAsyncHooks { key, .. } => Some(key.clone()),
+        AgentHostEvent::Mutation(_) => None,
+    };
+    if let Some(key) = btw_key
+        && (streams.btw.runs.contains_key(&key) || streams.btw.sessions.contains(&key.session))
+    {
+        return match event {
+            AgentHostEvent::BeginTool { key, call, reply } => {
+                super::btw::begin_tool(state, streams, persistence, key, call, reply)
+            }
+            AgentHostEvent::FinishTool {
+                key,
+                ticket,
+                outcome,
+                model_output,
+                reply,
+            } => super::btw::finish_tool(
+                state,
+                streams,
+                persistence,
+                key,
+                &ticket,
+                outcome,
+                model_output,
+                reply,
+            ),
+            other => super::btw::reject_host_request(other),
+        };
+    }
+    match event {
+        AgentHostEvent::BeginTool { key, call, reply } => {
+            super::begin_tool(state, streams, persistence, key, call, reply)
+        }
+        AgentHostEvent::FinishTool {
+            key,
+            ticket,
+            outcome,
+            model_output,
+            reply,
+        } => super::finish_tool(
+            state,
+            streams,
+            persistence,
+            key,
+            &ticket,
+            outcome,
+            model_output,
+            reply,
+        ),
+        AgentHostEvent::Mutation(event) => {
+            super::file_snapshots::handle_mutation(persistence, event)
+        }
+        AgentHostEvent::AskUser {
+            key,
+            call_id,
+            questions,
+            reply,
+        } => super::ask::request(state, streams, key, call_id, questions, reply),
+        AgentHostEvent::ApproveSandbox {
+            key,
+            call_id,
+            request,
+            reply,
+        } => super::approval::request(state, streams, key, call_id, request, reply),
+        AgentHostEvent::UserShellUpdates { key, reply } => {
+            let updates = super::user_shell::poll_updates(state, streams, persistence, &key);
+            let _ = reply.send(updates);
+            false
+        }
+        AgentHostEvent::SteerInputs { key, reply } => {
+            super::steer::deliver(state, streams, persistence, key, reply)
+        }
+        AgentHostEvent::HasPendingSteers { key, reply } => {
+            let _ = reply.send(super::steer::has_pending(state, &key));
+            false
+        }
+        AgentHostEvent::Subagent {
+            key,
+            call_id,
+            op,
+            reply,
+        } => super::subagent::handle_subagent_op_with_call(
+            state,
+            streams,
+            persistence,
+            key,
+            call_id.as_deref(),
+            op,
+            reply,
+        ),
+        AgentHostEvent::HybridAgent {
+            key,
+            call_id,
+            op,
+            reply,
+        } => super::hybrid::handle_hybrid_op_with_call(
+            state,
+            streams,
+            persistence,
+            key,
+            &call_id,
+            op,
+            reply,
+        ),
+        AgentHostEvent::RunHook {
+            key,
+            request,
+            reply,
+        } => super::hooks::handle_run_hook(streams, key, request, reply),
+        AgentHostEvent::DrainAsyncHooks { key, reply } => {
+            super::hooks::handle_drain_async_hooks(state, streams, persistence, &key, reply)
+        }
+    }
+}

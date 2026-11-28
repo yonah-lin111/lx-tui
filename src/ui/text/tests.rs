@@ -1,6 +1,9 @@
 //! 单元测试；仅测试构建编译。
 
 use super::*;
+use crate::app::markdown::BlockCommandId;
+use crate::app::state::WorkspaceIdentity;
+use crate::tiling::PaneId;
 
 #[test]
 fn ellipsize_keeps_text_within_limit() {
