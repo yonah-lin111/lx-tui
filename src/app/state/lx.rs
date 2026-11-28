@@ -16,6 +16,7 @@ pub mod chat;
 pub mod compact;
 pub mod composer;
 pub mod connect;
+pub mod cwd_switch;
 pub mod detail;
 mod edit;
 mod folded;
@@ -65,6 +66,7 @@ pub use composer::DetailComposer;
 pub use connect::{
     ConnectManageAction, ConnectPanel, ConnectPromptStep, ConnectProviderEntry, ConnectStage,
 };
+pub use cwd_switch::{CwdSwitchNoticeView, LxCwdSwitch};
 pub use detail::{
     DetailRewindExecution, DetailRewindKind, DetailRewindPlan, DetailRewindState, DetailTarget,
 };
@@ -248,6 +250,8 @@ pub struct Lx {
     pub model_switch: LxModelSwitch,
     /// 会话中途沙箱权限切换记录与展开状态。
     pub permission_switch: LxPermissionSwitch,
+    /// 会话工作目录切换状态（生效目录、已批准外部目录、切换记录与展开状态）。
+    pub cwd_switch: LxCwdSwitch,
     /// 本会话回顾：已生成条目、在途请求与自动触发进度。
     pub recap: LxRecap,
     /// 本页自己的 toast 槽；`Some` 时覆盖绘制在**窗格内容区内部**。
@@ -416,6 +420,7 @@ impl Lx {
             compact: LxCompact::default(),
             model_switch: LxModelSwitch::default(),
             permission_switch: LxPermissionSwitch::default(),
+            cwd_switch: LxCwdSwitch::default(),
             recap: LxRecap::default(),
             toast: None,
             task: None,
@@ -493,7 +498,7 @@ impl Lx {
         }
     }
 
-    /// 重置会话级沙箱状态（模式覆盖、精确/前缀规则、内存全放行开关、待决审批与权限切换记录）。
+    /// 重置会话级沙箱状态（模式覆盖、精确/前缀规则、内存全放行开关、待决审批、已批准外部目录与权限切换记录）。
     pub fn reset_session_sandbox_state(&mut self) {
         self.sandbox_mode = None;
         self.sandbox_exact_rules.clear();
@@ -501,6 +506,7 @@ impl Lx {
         self.sandbox_allow_all = false;
         self.approvals.clear();
         self.permission_switch.reset();
+        self.cwd_switch.clear_approved_external_dirs();
     }
 
     /// 同步输入框内容宽度（列）与可视高度（内容行）；用于软换行、视觉行移动与滚动。

@@ -824,3 +824,31 @@ fn inventory_sync_keeps_workspace_counts_separate() {
     assert_eq!(first, 4);
     assert_eq!(second, 1);
 }
+
+#[test]
+fn session_cwd_for_pane_prefers_active_cwd_and_falls_back_to_workspace_cwd() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    let workspace_cwd = state.workspaces[0].cwd.clone();
+
+    assert_eq!(state.session_cwd_for_pane(pane), workspace_cwd);
+    assert_eq!(state.session_cwd_for_pane(state.prompt.id()), None);
+    assert_eq!(state.session_cwd_for_pane(PaneId::alloc()), None);
+
+    let override_dir = PathBuf::from("/tmp/lx-session-override");
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .cwd_switch
+        .active_cwd = Some(override_dir.clone());
+    assert_eq!(state.session_cwd_for_pane(pane), Some(override_dir));
+
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .cwd_switch
+        .reset();
+    assert_eq!(state.session_cwd_for_pane(pane), workspace_cwd);
+}

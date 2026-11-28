@@ -106,6 +106,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.clear_all_asks();
     target.lx.compact.reset();
     target.lx.model_switch.reset();
+    target.lx.cwd_switch.reset();
     target.lx.recap.reset();
     target.lx.clear_rewind();
     target.lx.strip_report_chips();
@@ -378,6 +379,7 @@ pub fn on_session_loaded_full(
     if session_changed {
         // Agents 面板属于会话：不清理会把上一会话的 run、计数和 ^d 目标带过来。
         target.lx.reset_session_sandbox_state();
+        target.lx.cwd_switch.reset();
         target.lx.sandbox_allow_all = inherited_allow_all;
         target.lx.btw.clear();
         target.lx.clear_agents();
@@ -586,6 +588,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.clear_all_asks();
         target.lx.compact.reset();
         target.lx.model_switch.reset();
+        target.lx.cwd_switch.reset();
         target.lx.recap.reset();
         target.lx.clear_rewind();
         target.lx.web_report = None;

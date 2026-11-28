@@ -71,6 +71,7 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
             pane.lx.compact.reset();
             pane.lx.model_switch.reset();
             pane.lx.reset_session_sandbox_state();
+            pane.lx.cwd_switch.reset();
             pane.lx.recap.reset();
             pane.lx.clear_rewind();
             pane.lx.web_report = None;
@@ -260,6 +261,7 @@ pub fn set_ai_web_site(state: &mut AppState, id: PaneId, site: crate::app::state
         pane.lx.compact.reset();
         pane.lx.model_switch.reset();
         pane.lx.reset_session_sandbox_state();
+        pane.lx.cwd_switch.reset();
         pane.lx.recap.reset();
         pane.lx.clear_rewind();
         pane.lx.web_report = None;
