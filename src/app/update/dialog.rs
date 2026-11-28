@@ -221,6 +221,7 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
                 | OverlayKind::Connect
                 | OverlayKind::AgentTitle
                 | OverlayKind::NewAgent
+                | OverlayKind::BindSession
                 | OverlayKind::MoveTodo
                 | OverlayKind::OpenClawNotice
                 | OverlayKind::OpenClawTasks,

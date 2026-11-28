@@ -456,8 +456,8 @@ fn overlay_key(key: KeyEvent, kind: OverlayKind) -> Option<OverlayKey> {
             KeyCode::Char('d' | 'D') if ctrl => Some(OverlayKey::Remove),
             _ => overlay_text_edit_key(key),
         },
-        // New agent 单选列表：搜索框接受文本编辑，Enter 创建当前高亮，Esc 关闭。
-        OverlayKind::NewAgent => match key.code {
+        // New agent / Bind session 单选列表：搜索框接受文本编辑，Enter 确认当前高亮，Esc 关闭。
+        OverlayKind::NewAgent | OverlayKind::BindSession => match key.code {
             KeyCode::Esc => Some(OverlayKey::Esc),
             KeyCode::Enter => Some(OverlayKey::Enter),
             KeyCode::Up => Some(OverlayKey::Up),

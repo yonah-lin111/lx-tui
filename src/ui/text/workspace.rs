@@ -304,6 +304,10 @@ pub const MENU_AGENT_CLOSE: &str = "Close";
 /// 侧栏 Agents：重启终端 CLI Agent 及其行内二次确认文案。
 pub const MENU_RESTART_AGENT: &str = "Restart";
 pub const MENU_CONFIRM_RESTART: &str = "Confirm restart";
+/// 侧栏 Agents：选择并绑定历史会话 / 解绑会话及其行内二次确认文案。
+pub const MENU_BIND_SESSION: &str = "Bind session";
+pub const MENU_UNBIND_SESSION: &str = "Unbind session";
+pub const MENU_CONFIRM_UNBIND_SESSION: &str = "Confirm unbind session";
 /// 侧栏 Agents：选择已安装的 CLI Agent 新建标签。
 pub const MENU_AGENT_NEW: &str = "New agent";
 /// Agents 列表空白区域右键菜单标题。
@@ -313,6 +317,13 @@ pub const NEW_AGENT_TITLE: &str = "New agent";
 pub const NEW_AGENT_SEARCH: &str = "search agents";
 pub const NEW_AGENT_EMPTY: &str = "No coding agents installed";
 pub const NEW_AGENT_NO_MATCH: &str = "No matching agents";
+/// Bind session 弹窗标题前缀、搜索占位、状态与标记文案。
+pub const BIND_SESSION_TITLE_PREFIX: &str = "Bind session";
+pub const BIND_SESSION_SEARCH_PLACEHOLDER: &str = "search sessions";
+pub const BIND_SESSION_LOADING: &str = "Loading sessions…";
+pub const BIND_SESSION_EMPTY: &str = "No sessions found";
+pub const BIND_SESSION_NO_MATCH: &str = "No matching sessions";
+pub const BIND_SESSION_BOUND_TAG: &str = "(bound)";
 
 /// 提示词树右键菜单项。
 pub const MENU_PROMPT_NEW_PROMPT: &str = "New prompt";
@@ -434,6 +445,7 @@ pub const TRUST_REFUSED_MESSAGE: &str = "workspace not trusted; exiting";
 /// 模态底部胶囊按钮：快捷键符号在前、功能名在后，左右各留 1 列内边距（对齐 herdr 实心胶囊按钮）。
 pub const BUTTON_SAVE: &str = " ↵ save ";
 pub const BUTTON_CREATE: &str = " ↵ create ";
+pub const BUTTON_BIND: &str = " ↵ bind ";
 pub const BUTTON_CLEAR: &str = " ^c clear ";
 pub const BUTTON_CANCEL: &str = " esc cancel ";
 pub const BUTTON_CONFIRM: &str = " ↵ confirm ";

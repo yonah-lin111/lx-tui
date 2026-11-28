@@ -233,6 +233,15 @@ fn overlay_kind_reports_variant() {
     assert_eq!(trust.kind(), OverlayKind::TrustWorkspace);
     let new_agent = Overlay::NewAgent(NewAgentDialog::new(0, Vec::new()));
     assert_eq!(new_agent.kind(), OverlayKind::NewAgent);
+    let bind_session = Overlay::BindSession(BindSessionDialog::new(
+        1,
+        0,
+        0,
+        crate::tiling::PaneId::alloc(),
+        AgentKind::OpenCode,
+        None,
+    ));
+    assert_eq!(bind_session.kind(), OverlayKind::BindSession);
     let move_todo = Overlay::MoveTodo(MoveTodoDialog::new(
         "t1".into(),
         crate::app::state::todo::TodoScope::Global,
@@ -266,6 +275,7 @@ fn menu_command_requires_confirm_for_destructive_and_cwd_actions() {
         MenuCommand::DeleteMissingWorkspaces,
         MenuCommand::SwitchToWorkspaceCwd,
         MenuCommand::SyncWorkspaceToTerminalCwd,
+        MenuCommand::UnbindAgentSession,
     ] {
         assert!(
             cmd.requires_confirm(),
@@ -295,6 +305,7 @@ fn menu_command_requires_confirm_for_destructive_and_cwd_actions() {
         MenuCommand::OpenBoundAgent,
         MenuCommand::CopyPath,
         MenuCommand::MoveTodo,
+        MenuCommand::BindAgentSession,
     ] {
         assert!(
             !cmd.requires_confirm(),
@@ -497,4 +508,64 @@ fn text_input_replace_char_range_preserves_original_cursor_for_undo() {
     assert!(input.replace_char_range(99, 50, "x"));
     assert_eq!(input.text(), "/ hello worldx");
     assert_eq!(input.cursor(), 14);
+}
+
+#[test]
+fn bind_session_dialog_filters_preselects_bound_and_moves_selection() {
+    use crate::agent_session::AgentSessionSummary;
+
+    let mut dialog = BindSessionDialog::new(
+        7,
+        0,
+        1,
+        PaneId::alloc(),
+        AgentKind::OpenCode,
+        Some("ses_2".into()),
+    );
+    assert!(dialog.loading);
+    assert_eq!(dialog.selected_session(), None);
+
+    dialog.set_sessions(vec![
+        AgentSessionSummary {
+            id: "ses_1".into(),
+            title: Some("Fix login".into()),
+            updated_at_ms: 2000,
+            viewed_at_ms: None,
+        },
+        AgentSessionSummary {
+            id: "ses_2".into(),
+            title: Some("Refactor sidebar".into()),
+            updated_at_ms: 1000,
+            viewed_at_ms: None,
+        },
+        AgentSessionSummary {
+            id: "ses_3".into(),
+            title: None,
+            updated_at_ms: 500,
+            viewed_at_ms: None,
+        },
+    ]);
+    assert!(!dialog.loading);
+    assert_eq!(dialog.selected, 1, "加载完成后自动高亮当前已绑定的 ses_2");
+    assert_eq!(
+        dialog.selected_session().map(|s| s.id.as_str()),
+        Some("ses_2")
+    );
+
+    // 大小写不敏感子串过滤（匹配标题或 ID）。
+    dialog.query = TextInput::new("LOGIN");
+    dialog.normalize_selection();
+    assert_eq!(dialog.filtered_indices(), vec![0]);
+    assert_eq!(
+        dialog.selected_session().map(|s| s.id.as_str()),
+        Some("ses_1")
+    );
+
+    dialog.query = TextInput::new("ses_3");
+    dialog.normalize_selection();
+    assert_eq!(dialog.filtered_indices(), vec![2]);
+    assert_eq!(
+        dialog.selected_session().map(|s| s.id.as_str()),
+        Some("ses_3")
+    );
 }
