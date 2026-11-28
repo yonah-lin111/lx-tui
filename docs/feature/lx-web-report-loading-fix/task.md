@@ -127,7 +127,7 @@
 
 ## 阶段 5：执行 Review 发现（P1–P3）修复与复验
 
-### [ ] Task 5.1：拦截 `/report` 生成期间的普通消息发送并完善 `changed` 标记（P1-1、P3-2 局部）
+### [x] Task 5.1：拦截 `/report` 生成期间的普通消息发送并完善 `changed` 标记（P1-1、P3-2 局部）
 - **涉及文件**：
   - `src/app/update/chat/web.rs`
   - `src/app/update/chat/web_report/tests.rs`

@@ -642,3 +642,44 @@ fn web_report_finished_clears_loading_when_same_op_context_drifted() {
     assert!(lx.toast.is_none());
     assert!(state.effects.is_empty());
 }
+
+#[test]
+fn sending_message_while_web_report_running_is_blocked_and_preserves_report() {
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    let op_id = match state.effects.pop() {
+        Some(Effect::GenerateWebReport { operation_id, .. }) => operation_id,
+        other => panic!("expected GenerateWebReport, got {other:?}"),
+    };
+
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "follow-up question".into();
+    assert!(try_send(&mut state, pane));
+    assert!(
+        state.effects.is_empty(),
+        "报告生成期间发送普通消息不得启动并行网页流"
+    );
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.input, "follow-up question", "草稿必须原样保留");
+    assert!(lx.web_report.is_some(), "在途报告不能被普通发送静默抹除");
+    assert_eq!(
+        lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::detail::LX_WEB_REPORT_RUNNING)
+    );
+
+    // 之后报告完成仍应正常切页并保留原草稿在芯片下方。
+    assert!(on_web_report_finished(
+        &mut state,
+        pane,
+        &op_id,
+        Ok("Report ready".into()),
+    ));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.entry, LxEntry::Native);
+    assert!(lx.web_report.is_none());
+    let tokens = folded_tokens(&lx.input);
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].body, "Report ready");
+    assert!(lx.input.ends_with("follow-up question"));
+}
