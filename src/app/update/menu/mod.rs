@@ -270,6 +270,7 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
 /// 关闭当前浮层。
 pub fn close_overlay(state: &mut AppState) {
     state.overlay = None;
+    super::interaction::clear_tooltip(state);
 }
 
 /// 菜单高亮按步长循环移动。
@@ -360,6 +361,7 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
     let Some(Overlay::Menu(menu)) = state.overlay.take() else {
         return None;
     };
+    super::interaction::clear_tooltip(state);
     let selected_cmd = menu.commands.get(menu.selected).copied();
     if paste::activate_paste_menu(state, selected_cmd, &menu.target) {
         return None;
@@ -719,14 +721,14 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             focus_prompt_when_editor(state);
         }
         (
-            Some(cmd @ (MenuCommand::OpenBoundAgent | MenuCommand::UnbindBoundAgent)),
+            Some(cmd @ (MenuCommand::SyncBoundAgent | MenuCommand::UnbindBoundAgent)),
             OverlayTarget::PromptPage {
                 workspace,
                 owner,
                 page,
             },
         ) => {
-            if *cmd == MenuCommand::OpenBoundAgent {
+            if *cmd == MenuCommand::SyncBoundAgent {
                 open_bound_agent_for_prompt(state, workspace, owner, page);
             } else {
                 unbind_agent_for_prompt(state, workspace, owner, page);

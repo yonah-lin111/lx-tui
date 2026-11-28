@@ -5,7 +5,7 @@ use crate::app::state::AppState;
 use crate::tiling::PaneId;
 
 use super::super::agent_title::{
-    agent_title_prompt, open_agent_prompt, open_agent_title_dialog, remove_agent_title,
+    agent_title_prompt, open_agent_title_dialog, remove_agent_title, sync_agent_target_with_prompt,
 };
 use super::super::bind_session::{open_bind_session_dialog, unbind_agent_session};
 use super::super::new_agent::open_new_agent_dialog;
@@ -14,7 +14,7 @@ use super::{close_pane, close_tab};
 
 /// 打开 Agents 条目右键菜单：
 /// `New agent` / `Restart` / `Bind session` / 可选 `Unbind session` / `Edit title`
-/// / 可选 `Open prompt` / 可选 `Unbind recent` or `Remove title` / `Close`。
+/// / 可选 `Sync prompt` / 可选 `Unbind recent` or `Remove title` / `Close`。
 pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     let Some(entry) = state.agent_entries().get(index).copied() else {
         return;
@@ -42,7 +42,7 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     }
     commands.push(MenuCommand::EditAgentTitle);
     if prompt_target.is_some() {
-        commands.push(MenuCommand::OpenPrompt);
+        commands.push(MenuCommand::SyncBoundPrompt);
     }
     if state
         .agent_title_override(entry.pane_id, entry.kind)
@@ -135,7 +135,7 @@ pub(super) fn activate_agent_menu(
             true
         }
         (
-            MenuCommand::OpenPrompt,
+            MenuCommand::SyncBoundPrompt,
             OverlayTarget::Agent {
                 workspace,
                 tab,
@@ -144,7 +144,7 @@ pub(super) fn activate_agent_menu(
                 ..
             },
         ) => {
-            open_agent_prompt(state, workspace, tab, pane, kind);
+            sync_agent_target_with_prompt(state, workspace, tab, pane, kind);
             true
         }
         (

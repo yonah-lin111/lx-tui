@@ -80,7 +80,7 @@ lx-tui/
                                 确认窗口内再次请求才退出；测试在 quit/tests.rs））
     ui/                         渲染层，只读状态
       mod.rs
-      left_panel/               左侧栏渲染：Workspaces 列表与 Agents 分区（mod.rs）、历史列表（history.rs）
+      left_panel/               左侧栏渲染：Workspaces 列表（mod.rs）、Agents 分区与配对同步按钮（agents.rs）、历史列表（history.rs）
       layout.rs                 屏幕区域划分（left_panel/标签栏/main_content/right_panel）
       style.rs                  语义化样式 Token（codex 风格 ANSI 配色；子模块 style/lx.rs 含 lx_input_rule、步骤色与胶囊配色，style/todo.rs 含 Todo 语义配色）
       text.rs                   全部用户可见文案
@@ -119,7 +119,7 @@ lx-tui/
                                 队列分派、停止与下一次采样前的增量注入握手
       chat/process/rtk/         rtk 集成：外部二进制检测/命令包装（mod.rs）与
                                 内置输出过滤（builtin.rs）；agent 与本地命令共用
-      mouse/                    鼠标事件路由：按下分派（press.rs）、lx 窗格选区/卡片/超链接/生图分派（press/lx.rs）、
+      mouse/                    鼠标事件路由：按下分派（press.rs、press/lx.rs、press/right_click.rs、press/overlay_scrollbar.rs）、
                                 拖拽与释放（drag.rs）、悬停与指针样式（hover.rs）、滚轮（wheel.rs）、几何命中辅助（hit.rs）
     terminal/                   终端仿真：alacritty_terminal 封装，纯内存、无 IO（含 OSC 777;lx-rc 与 OSC 777;lx-session 旁观解析）
     pty/                        PTY 会话：spawn / 读写 / 尺寸 / 终止（注入 `LX_TUI_PANE` / `LX_TUI_HOST_EXE` / `LX_TUI_HOST_DB`）

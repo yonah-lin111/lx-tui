@@ -62,6 +62,14 @@ pub(crate) fn handle_sidebar_press(
     row: u16,
     dirty: &mut bool,
 ) -> bool {
+    if let Some(index) = ui::agent_sync_at(view, state, column, row) {
+        if update::sync_agent_with_prompt(state, index) {
+            ensure_workspace_visible(state, view);
+            reveal_active_tab(state, view);
+            *dirty = true;
+        }
+        return true;
+    }
     if let Some(pane) = ui::agent_target_at(view, state, column, row) {
         if update::activate_agent_item(state, pane) {
             ensure_workspace_visible(state, view);

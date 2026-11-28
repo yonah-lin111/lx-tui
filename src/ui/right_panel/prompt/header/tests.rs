@@ -53,6 +53,7 @@ fn title_row_shows_item_name_and_page_title_only() {
             title: Some("named prompt"),
             draft: false,
             page: Some(page_data(2, 4, "Intro")),
+            pair_state: None,
         },
     );
     assert!(row.starts_with("├named prompt · Intro─"), "{row}");
@@ -75,6 +76,7 @@ fn toolbar_page_control_hit_areas() {
         title: Some("named prompt"),
         draft: false,
         page: Some(page_data(2, 4, "Intro")),
+        pair_state: None,
     };
     let controls = toolbar_page_controls(bar, "2/4", true).expect("controls visible");
     for (rect, expected) in [
@@ -162,6 +164,7 @@ fn title_row_degrades_page_name_before_item_name() {
             title: Some("item"),
             draft: false,
             page: Some(page_data(1, 3, &long_name)),
+            pair_state: None,
         },
     );
     assert!(row.starts_with("├item · "), "条目名优先完整: {row}");
@@ -176,6 +179,7 @@ fn title_row_degrades_page_name_before_item_name() {
             title: Some("a-very-long-item-name"),
             draft: false,
             page: Some(page_data(1, 3, "Page 1")),
+            pair_state: None,
         },
     );
     assert!(row.starts_with(text::DIVIDER_LEFT_JOIN), "{row}");
@@ -198,6 +202,7 @@ fn title_row_draft_uses_muted_style() {
             title: Some(text::PROMPT_DRAFT_TITLE),
             draft: true,
             page: Some(page_data(1, 1, "Page 1")),
+            pair_state: None,
         },
         None,
     );
@@ -214,6 +219,7 @@ fn title_row_colors_page_title_by_status_and_omits_status_button() {
         title: Some("item"),
         draft: false,
         page: Some(page_data(2, 4, "Page 2")),
+        pair_state: None,
     };
 
     let mut buf = Buffer::empty(panel);
@@ -272,6 +278,7 @@ fn tree_view_title_row_is_plain() {
         title: None,
         draft: false,
         page: None,
+        pair_state: None,
     };
     let row = title_row_render(panel, &data);
     assert!(row.starts_with(text::DIVIDER_LEFT_JOIN), "{row}");
@@ -292,4 +299,94 @@ fn tree_view_title_row_is_plain() {
         None,
         "树视图标题行无任何页控件命中"
     );
+}
+
+#[test]
+fn title_row_renders_sync_icon_at_rightmost_with_pair_colors() {
+    let panel = Rect::new(0, 0, 48, 8);
+    let border = crate::ui::right_panel::prompt::frame::title_row(panel).expect("title row");
+
+    // Bound 态：右端 `┤` 左侧紧邻 `[⇄]`，Reset 前景、无 DIM/BOLD（与未打开 `[rec]` 同色）。
+    let bound_data = TitleRowData {
+        title: Some("named prompt"),
+        draft: false,
+        page: Some(page_data(1, 2, "Intro")),
+        pair_state: Some(AgentPromptPairState::Bound),
+    };
+    let mut buf = Buffer::empty(panel);
+    if let Some(header) = crate::ui::right_panel::prompt::geometry::prompt_header_rect(panel) {
+        render_divider(panel, header, &mut buf, false);
+    }
+    paint_title_row(&mut buf, border, &bound_data, None);
+    let sync = sync_rect(border, &bound_data).expect("sync rect");
+    let icon_w = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.width()).expect("icon width");
+    assert_eq!(sync.width, icon_w);
+    assert_eq!(sync.x, panel.right().saturating_sub(1 + icon_w));
+    assert_eq!(sync.y, border.y);
+    let rendered_icon: String = (sync.x..sync.right())
+        .map(|x| buf[(x, sync.y)].symbol())
+        .collect();
+    assert_eq!(rendered_icon, text::AGENT_PROMPT_SYNC_ICON);
+    for x in sync.x..sync.right() {
+        assert_eq!(buf[(x, sync.y)].fg, Color::Reset);
+        assert!(!buf[(x, sync.y)].modifier.contains(Modifier::DIM));
+        assert!(!buf[(x, sync.y)].modifier.contains(Modifier::BOLD));
+    }
+
+    // Synced 态：品红加粗，无 DIM。
+    let synced_data = TitleRowData {
+        pair_state: Some(AgentPromptPairState::Synced),
+        ..bound_data
+    };
+    let mut buf = Buffer::empty(panel);
+    if let Some(header) = crate::ui::right_panel::prompt::geometry::prompt_header_rect(panel) {
+        render_divider(panel, header, &mut buf, false);
+    }
+    paint_title_row(&mut buf, border, &synced_data, None);
+    let rendered_icon: String = (sync.x..sync.right())
+        .map(|x| buf[(x, sync.y)].symbol())
+        .collect();
+    assert_eq!(rendered_icon, text::AGENT_PROMPT_SYNC_ICON);
+    for x in sync.x..sync.right() {
+        assert_eq!(buf[(x, sync.y)].fg, Color::Magenta);
+        assert!(buf[(x, sync.y)].modifier.contains(Modifier::BOLD));
+        assert!(!buf[(x, sync.y)].modifier.contains(Modifier::DIM));
+    }
+}
+
+#[test]
+fn title_row_sync_rect_reserves_gap_and_never_overlaps_status_rect() {
+    for width in 10..=56 {
+        let panel = Rect::new(0, 0, width, 8);
+        let border = crate::ui::right_panel::prompt::frame::title_row(panel).expect("title row");
+        let data = TitleRowData {
+            title: Some("item"),
+            draft: false,
+            page: Some(page_data(1, 2, "Page 1")),
+            pair_state: Some(AgentPromptPairState::Synced),
+        };
+        let sync = sync_rect(border, &data).expect("sync rect");
+        if let Some(status) = status_rect(border, &data) {
+            assert!(
+                status.right() < sync.x,
+                "width={width}: status {status:?} must leave >=1 gap col before sync {sync:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ultra_narrow_title_row_keeps_title_when_sync_icon_does_not_fit() {
+    // 面板宽 4（内宽 2）：放不下 3 列 `[⇄]`（sync_rect == None），标题不应被未绘制的 `[⇄]` 误扣宽度。
+    let panel = Rect::new(0, 0, 4, 8);
+    let border = crate::ui::right_panel::prompt::frame::title_row(panel).expect("title row");
+    let data = TitleRowData {
+        title: Some("ab"),
+        draft: false,
+        page: None,
+        pair_state: Some(AgentPromptPairState::Bound),
+    };
+    assert!(sync_rect(border, &data).is_none());
+    let row = title_row_render(panel, &data);
+    assert_eq!(row, "├ab┤");
 }

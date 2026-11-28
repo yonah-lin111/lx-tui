@@ -285,10 +285,10 @@ src/
       wheel.rs                  接入 BindSession 滚轮滚动
     mod.rs                      新增 AppEvent::AgentSessionsListed / AgentSessionSynced 与非阻塞轮询节拍
   ui/
-    left_panel/mod.rs           已退出态第一行显示灰色原 Agent 名、第二行回退绑定 session 标题
+    left_panel/agents.rs        已退出态第一行显示灰色原 Agent 名、第二行回退绑定 session 标题（保留 `[⇄]` 配对同步图标）
     overlay/bind_session.rs     新增：BindSession 居中模态渲染与命中几何（复用 modal / scrollbar / dialog）
     overlay.rs & overlay/menu.rs 接入 BindSession 渲染与菜单项文案
-    text/workspace.rs           新增全英文文案常量（菜单、弹窗、空态、按钮）
+    text/workspace.rs           新增全英文文案常量（菜单、弹窗、空态、按钮；同步移除 `AGENT_EXITED_LABEL`）
 ```
 
 ### 4.2 状态与持久化模型
@@ -498,7 +498,7 @@ pub fn activate_agent_item(state: &mut AppState, pane_id: PaneId) -> bool
 - 若窗格 PTY 处于空闲存活 shell（`!pane.exited && pane.terminal_in_shell && pane.agent.is_none() && pane.terminal_agent_exited`）：
   - 直接设置 `pane.terminal_agent_exited = false`、`pane.agent = Some(PaneAgentSnapshot { kind, state: AgentState::Idle, title: None })`、`pane.pending_launch = Some(PendingAgentLaunch { command: resume_cmd, at: Instant::now() })`、`pane.restoring_agent = Some((kind, now + RESTART_AGENT_RESTORE_GRACE))`，无需杀掉已有 shell 就能在原窗格拉起对应对话（同时跳过启动宽限期内的 `maybe_schedule_sync` 与清理陈旧 OSC 标题缓存，防止旧标题反咬）。
 
-#### 2) 左侧栏渲染（`src/ui/left_panel/mod.rs`）
+#### 2) 左侧栏渲染（`src/ui/left_panel/agents.rs`）
 - **第一行**：
   - 原代码：
     ```rust

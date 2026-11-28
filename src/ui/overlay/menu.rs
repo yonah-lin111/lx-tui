@@ -256,7 +256,7 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
                 MenuCommand::RenamePage => text::MENU_PAGE_RENAME,
                 MenuCommand::NewPage => text::MENU_PAGE_NEW,
                 MenuCommand::ForkPage => text::MENU_PAGE_FORK,
-                MenuCommand::OpenBoundAgent => text::MENU_PAGE_OPEN_AGENT,
+                MenuCommand::SyncBoundAgent => text::MENU_PAGE_SYNC_AGENT,
                 MenuCommand::UnbindBoundAgent => {
                     if confirming {
                         text::MENU_CONFIRM_UNBIND
@@ -273,6 +273,7 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
                 }
                 MenuCommand::DeleteMissingWorkspaces => text::MENU_DELETE_MISSING_WORKSPACES,
                 MenuCommand::EditAgentTitle => text::MENU_AGENT_EDIT_TITLE,
+                MenuCommand::SyncBoundPrompt => text::MENU_AGENT_SYNC_PROMPT,
                 MenuCommand::NewAgent => text::MENU_AGENT_NEW,
                 MenuCommand::BindAgentSession => text::MENU_BIND_SESSION,
                 MenuCommand::UnbindAgentSession => {

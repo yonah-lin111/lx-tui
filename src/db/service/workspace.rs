@@ -351,24 +351,27 @@ impl Persistence {
         }
     }
 
-    /// 惰性载入显示中工作区的提示词树；git 元数据晚到使 prompt 键变化时重载。
+    /// 惰性载入显示中与活动工作区的提示词树；git 元数据晚到使 prompt 键变化时重载。
     /// 返回状态是否有变化。
     pub(super) fn ensure_tree_loaded(&self, state: &mut AppState) -> bool {
-        let index = state.prompt_workspace();
-        let Some(workspace) = state.workspaces.get(index) else {
-            return false;
-        };
-        let key = workspace.repo_key().map(Path::to_path_buf);
-        if workspace.prompt_panel.loaded && workspace.prompt_panel.loaded_key == key {
-            return false;
-        }
-        match key {
-            Some(key) => self.reload_tree(state, &key),
-            None => {
-                mark_panel_loaded(state, index, None);
-                true
+        let mut changed = false;
+        for index in [state.prompt_workspace(), state.active_workspace] {
+            let Some(workspace) = state.workspaces.get(index) else {
+                continue;
+            };
+            let key = workspace.repo_key().map(Path::to_path_buf);
+            if workspace.prompt_panel.loaded && workspace.prompt_panel.loaded_key == key {
+                continue;
             }
+            changed |= match key {
+                Some(key) => self.reload_tree(state, &key),
+                None => {
+                    mark_panel_loaded(state, index, None);
+                    true
+                }
+            };
         }
+        changed
     }
 
     /// 重载引用文件夹快照：按显示中 prompt 键读取；键变化或尚未载入时整体刷新。

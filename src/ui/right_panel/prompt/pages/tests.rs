@@ -111,6 +111,7 @@ fn title_row_in_pages_mode_shows_pages_label_without_controls() {
             name: text::PROMPT_PAGES_LABEL,
             arrows: false,
         }),
+        pair_state: None,
     };
     paint_title_row(&mut buf, row, &data, None);
     let rendered: String = (panel.x..panel.right())

@@ -82,6 +82,28 @@ pub fn border_title() -> Style {
         .remove_modifier(Modifier::BOLD)
 }
 
+/// Agent ↔ Prompt 配对同步图标（已同步态）：品红加粗，显式移除 DIM 防止继承边框暗灰。
+pub fn agent_prompt_synced() -> Style {
+    Style::default()
+        .fg(Color::Magenta)
+        .add_modifier(Modifier::BOLD)
+        .remove_modifier(Modifier::DIM)
+}
+
+/// Agent ↔ Prompt 配对同步图标（未同步态，列表行内）：与未打开的 `[rec]` 按钮同色。
+pub fn agent_prompt_bound() -> Style {
+    text()
+}
+
+/// Agent ↔ Prompt 配对同步图标（未同步态，边框分割线上）：重置前景并移除 DIM/BOLD，
+/// 视觉上与工具栏未打开的 `[rec]`（默认前景色）保持一致。
+pub fn agent_prompt_bound_on_border() -> Style {
+    Style::default()
+        .fg(Color::Reset)
+        .remove_modifier(Modifier::DIM)
+        .remove_modifier(Modifier::BOLD)
+}
+
 /// lx 主输入框顶边框沙箱权限模式色（显式去掉继承的 DIM/BOLD、无背景色）：
 /// `Read Only` 绿、`Workspace Write` 黄、`Full Access` 红。
 pub fn sandbox_mode_on_border(mode: crate::config::sandbox::SandboxMode) -> Style {
