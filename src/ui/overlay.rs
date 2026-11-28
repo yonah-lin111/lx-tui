@@ -1,6 +1,7 @@
 //! 浮层渲染：右键菜单、重命名与关闭确认；几何与命中供事件循环复用。
 
 mod agent_title;
+mod bind_session;
 mod connect;
 pub mod dialog;
 pub mod menu;
@@ -13,6 +14,11 @@ pub mod save_draft;
 
 pub use agent_title::{
     AgentTitleButton, agent_title_button_at, agent_title_row_at, agent_title_shell,
+};
+pub use bind_session::{
+    BindSessionButton, bind_session_button_at, bind_session_max_items, bind_session_row_at,
+    bind_session_rows_rect, bind_session_scrollbar, bind_session_search_rect, bind_session_shell,
+    bind_session_visible_start,
 };
 pub use connect::{
     CONNECT_HEIGHT, CONNECT_WIDTH, ConnectLayout, connect_layout, connect_row_at, render_connect,
@@ -51,6 +57,7 @@ pub(crate) use dialog::BUTTON_GAP;
 pub(crate) use save_draft::SAVE_DRAFT_BUTTONS;
 
 use agent_title::render_agent_title;
+use bind_session::render_bind_session;
 use move_todo::render_move_todo;
 use new_agent::render_new_agent;
 use referenced::{
@@ -119,7 +126,7 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
         Overlay::Connect(panel) => render_connect(frame, screen, panel),
         Overlay::AgentTitle(dialog) => render_agent_title(frame, screen, dialog),
         Overlay::NewAgent(dialog) => render_new_agent(frame, screen, dialog),
-        Overlay::BindSession(_) => None,
+        Overlay::BindSession(dialog) => render_bind_session(frame, screen, dialog),
         Overlay::MoveTodo(dialog) => render_move_todo(frame, screen, dialog),
         Overlay::OpenClawNotice(dialog) => {
             let now_ms = crate::ui::main_content::lx::current_epoch_ms();

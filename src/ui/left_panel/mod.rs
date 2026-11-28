@@ -626,11 +626,13 @@ pub struct AgentListItem<'a> {
     /// 展示名：`lx` 带 OSC 模式时为 `lx-native` 等，其余同 `agent_label(kind)`。
     pub label: &'static str,
     pub state: AgentState,
-    /// 终端 CLI Agent 是否已退出（第一行改为展示兜底名称，不再显示原 Agent 名）。
+    /// 终端 CLI Agent 是否已退出（保留原 Agent 名并用 muted 灰字渲染）。
     pub exited: bool,
-    /// 第二行标题：只来自内存覆盖（Recent 页快照或自定义输入），无覆盖为 None。
+    /// 第二行优先标题：来自内存覆盖（Recent 页快照或自定义输入），无覆盖为 None。
     pub title: Option<&'a str>,
-    /// 标题绑定页的模板状态（与 Prompt Recent 状态色一致）；自定义标题为 None。
+    /// 第二行回退标题：当前绑定会话的标题快照（muted 灰字），无绑定或无标题为 None。
+    pub session_title: Option<&'a str>,
+    /// 标题绑定页的模板状态（与 Prompt Recent 状态色一致）；自定义标题与会话标题均为 None。
     pub status: Option<TemplateStatus>,
 }
 
@@ -645,6 +647,7 @@ pub fn agent_items<'a>(state: &'a AppState) -> Vec<AgentListItem<'a>> {
                 .and_then(|target| target.agent.as_ref())
                 .map_or_else(|| text::agent_label(entry.kind), text::agent_snapshot_label);
             let title = pane.and_then(|target| target.agent_display_title(entry.kind));
+            let session_title = pane.and_then(|target| target.bound_session_title(entry.kind));
             let status =
                 state.agent_title_status(state.active_workspace, entry.pane_id, entry.kind);
             AgentListItem {
@@ -656,6 +659,7 @@ pub fn agent_items<'a>(state: &'a AppState) -> Vec<AgentListItem<'a>> {
                 state: entry.state,
                 exited: entry.exited,
                 title,
+                session_title,
                 status,
             }
         })
@@ -853,12 +857,7 @@ fn agent_list_items<'a>(
         // 条目模型与 `agent_location` 的窗格序号均为 0 基，显示时统一 +1。
         let location = text::agent_location(item.tab_index, item.pane_index);
         let fixed = marker.chars().count() + dot.chars().count() + location.chars().count();
-        let label = if item.exited {
-            text::AGENT_EXITED_LABEL
-        } else {
-            item.label
-        };
-        let name = text::ellipsize(label, width.saturating_sub(fixed + 1));
+        let name = text::ellipsize(item.label, width.saturating_sub(fixed + 1));
         let padding = width.saturating_sub(fixed + name.chars().count());
         let marker_style = style::strong().patch(highlight);
         // 状态圆点特殊色叠在行底之上：hover 只提供背景，不覆盖运行/阻塞状态色。
@@ -876,15 +875,19 @@ fn agent_list_items<'a>(
             Span::styled(location, style::muted().patch(highlight)),
         ])];
 
-        let title = item
-            .title
-            .filter(|title| !title.is_empty())
-            .unwrap_or(text::AGENT_NO_TITLE);
+        // 第二行标题优先级：自定义标题/Prompt 绑定（保留 &&& 状态色）> 绑定会话标题（muted）> `(no title)`。
+        let custom_title = item.title.filter(|title| !title.is_empty());
+        let session_title = item.session_title.filter(|title| !title.is_empty());
+        let (title, title_style) = if let Some(custom) = custom_title {
+            (custom, style::template_page_title(item.status))
+        } else if let Some(ses_title) = session_title {
+            (ses_title, style::muted())
+        } else {
+            (text::AGENT_NO_TITLE, style::muted())
+        };
         let prefix = text::agent::TREE_LEAF;
         let title = text::ellipsize_width(title, width.saturating_sub(prefix.width()));
         let title_padding = width.saturating_sub(prefix.width() + title.width());
-        // 标题状态色与 Prompt 抽屉的 Recent 一致；悬停只叠加底色，不覆盖状态前景色。
-        let title_style = style::template_page_title(item.status);
         lines.push(Line::from(vec![
             Span::styled(prefix, style::muted().patch(highlight)),
             Span::styled(title, highlight.patch(title_style)),
