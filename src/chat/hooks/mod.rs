@@ -1,0 +1,35 @@
+//! Agent 运行时 Hook 引擎：配置匹配、协议编解码、四种执行器与并发调度。
+
+pub mod matcher;
+pub mod types;
+
+pub use matcher::{HookMatcher, tool_matcher_candidates};
+pub use types::{
+    AsyncHookCompletion, HookContextCommon, HookContextPayload, HookDispatchRequest,
+    HookDispatchResponse, HookExecutionMode, HookHandlerType, HookOutputEntry, HookOutputEntryKind,
+    HookPermissionDecision, HookRunStatus, HookRunSummary, HookScope, permission_mode_str,
+};
+
+use std::path::PathBuf;
+
+use crate::config::hooks::DiscoveryReport;
+
+/// 会话/工作区级 Hook 运行时引擎骨架（完整调度与执行器在后续模块装配）。
+#[derive(Debug, Clone)]
+pub struct HooksEngine {
+    pub repo_root: Option<PathBuf>,
+    pub report: DiscoveryReport,
+}
+
+impl HooksEngine {
+    /// 基于发现报告构建引擎实例。
+    pub fn from_report(report: DiscoveryReport) -> Self {
+        Self {
+            repo_root: report.repo_root.clone(),
+            report,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

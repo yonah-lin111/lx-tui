@@ -30,7 +30,7 @@
 
 ## 阶段 B：Hook 运行时引擎（`src/chat/hooks/`）
 
-- [ ] **B1. 核心类型与 Matcher / 别名系统（`src/chat/hooks/mod.rs`、`matcher.rs`）**
+- [x] **B1. 核心类型与 Matcher / 别名系统（`src/chat/hooks/mod.rs`、`matcher.rs`）**
   - 定义 `HooksEngine`、`HookRunSummary`、`HookRunStatus`、`HookOutputEntry`、`HookOutputEntryKind`、`HookHandlerType`、`HookExecutionMode`、`HookScope`、`HookContextPayload`、`AsyncHookCompletion`。
   - 实现 `HookMatcher`（`All`/`Exact`/`Regex`）与 `tool_matcher_candidates()`（lx 真实工具名 + Claude/Codex 别名 `Bash`/`Edit`/`Write`/`Read`/`Grep`/`WebSearch`/`Agent`/`TodoWrite`）。
 
