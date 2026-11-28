@@ -3,6 +3,7 @@
 - 复审对象：`feat/agent-prompt-pair-sync`（`dev..ec0b512e` 全部变更）
 - 复审范围：`app/` 状态与更新逻辑、`ui/` 渲染与 Tooltip、`event/` 鼠标分派、项目代码规范与 `docs/feature/agent-prompt-pair-sync/{design,task}.md` 一致性
 - 结论：**无 P0**；发现 **P1 5 项、P2 7 项**，其中所有代码与功能文档项（P1-1 ~ P1-5、P2-1 ~ P2-6）均已在工作区完成修复并补齐测试验证；P2-7（项目级标准文档总览同步）记录为合并前待办参考。
+- 合并状态：已合并至 `dev` 主分支并清理 `.worktrees/agent-prompt-pair-sync` 与 `feat/agent-prompt-pair-sync` 分支。
 - 关联设计：`docs/feature/agent-prompt-pair-sync/design.md`
 - 关联任务：`docs/feature/agent-prompt-pair-sync/task.md`
 

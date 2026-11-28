@@ -66,4 +66,4 @@
 - [x] **T5.1** 执行代码与文档 Review，按 P0–P(n) 输出 `docs/feature/agent-prompt-pair-sync/review.md` 并完成全部 P1/P2 修复。
 - [x] **T5.2** 执行精确验证：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、受影响模块 `cargo test` 与行数检查。
 - [x] **T5.3** 在 worktree 分支提交代码与评审文档。
-- [ ] **T5.4** 向用户汇报结果并询问是否合并到主分支。
+- [x] **T5.4** 合并回 `dev` 主分支并清理 `.worktrees/agent-prompt-pair-sync` 与特性分支。
