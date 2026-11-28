@@ -300,3 +300,65 @@ fn tree_view_title_row_is_plain() {
         "树视图标题行无任何页控件命中"
     );
 }
+
+#[test]
+fn title_row_renders_sync_icon_at_rightmost_with_pair_colors() {
+    let panel = Rect::new(0, 0, 48, 8);
+    let border = crate::ui::right_panel::prompt::frame::title_row(panel).expect("title row");
+
+    // Bound 态：右端 `┤` 左侧一列显示 `⇄`，Reset 前景、无 DIM/BOLD（与未打开 `[rec]` 同色）。
+    let bound_data = TitleRowData {
+        title: Some("named prompt"),
+        draft: false,
+        page: Some(page_data(1, 2, "Intro")),
+        pair_state: Some(AgentPromptPairState::Bound),
+    };
+    let mut buf = Buffer::empty(panel);
+    if let Some(header) = crate::ui::right_panel::prompt::geometry::prompt_header_rect(panel) {
+        render_divider(panel, header, &mut buf, false);
+    }
+    paint_title_row(&mut buf, border, &bound_data, None);
+    let sync = sync_rect(border, &bound_data).expect("sync rect");
+    assert_eq!(sync.x, panel.right().saturating_sub(2));
+    assert_eq!(sync.y, border.y);
+    assert_eq!(buf[(sync.x, sync.y)].symbol(), text::AGENT_PROMPT_SYNC_ICON);
+    assert_eq!(buf[(sync.x, sync.y)].fg, Color::Reset);
+    assert!(!buf[(sync.x, sync.y)].modifier.contains(Modifier::DIM));
+    assert!(!buf[(sync.x, sync.y)].modifier.contains(Modifier::BOLD));
+
+    // Synced 态：品红加粗，无 DIM。
+    let synced_data = TitleRowData {
+        pair_state: Some(AgentPromptPairState::Synced),
+        ..bound_data
+    };
+    let mut buf = Buffer::empty(panel);
+    if let Some(header) = crate::ui::right_panel::prompt::geometry::prompt_header_rect(panel) {
+        render_divider(panel, header, &mut buf, false);
+    }
+    paint_title_row(&mut buf, border, &synced_data, None);
+    assert_eq!(buf[(sync.x, sync.y)].symbol(), text::AGENT_PROMPT_SYNC_ICON);
+    assert_eq!(buf[(sync.x, sync.y)].fg, Color::Magenta);
+    assert!(buf[(sync.x, sync.y)].modifier.contains(Modifier::BOLD));
+    assert!(!buf[(sync.x, sync.y)].modifier.contains(Modifier::DIM));
+}
+
+#[test]
+fn title_row_sync_rect_reserves_gap_and_never_overlaps_status_rect() {
+    for width in 10..=56 {
+        let panel = Rect::new(0, 0, width, 8);
+        let border = crate::ui::right_panel::prompt::frame::title_row(panel).expect("title row");
+        let data = TitleRowData {
+            title: Some("item"),
+            draft: false,
+            page: Some(page_data(1, 2, "Page 1")),
+            pair_state: Some(AgentPromptPairState::Synced),
+        };
+        let sync = sync_rect(border, &data).expect("sync rect");
+        if let Some(status) = status_rect(border, &data) {
+            assert!(
+                status.right() < sync.x,
+                "width={width}: status {status:?} must leave >=1 gap col before sync {sync:?}"
+            );
+        }
+    }
+}
