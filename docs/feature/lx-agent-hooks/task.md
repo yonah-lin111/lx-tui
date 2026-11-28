@@ -14,7 +14,7 @@
   - 导出至 `src/platform/mod.rs`，确保核心代码零 `#[cfg(target_os)]`。
   - 单测：`src/platform/hook_process/tests.rs`（子进程超时强杀、孙子进程清理）。
 
-- [ ] **A2. Hook 配置 Schema 与哈希模型（`src/config/hooks/schema.rs`、`src/config/hooks/mod.rs`）**
+- [x] **A2. Hook 配置 Schema 与哈希模型（`src/config/hooks/schema.rs`、`src/config/hooks/mod.rs`）**
   - 定义 `HookEventName`（14 变体、`ALL`、`supports_matcher()`、`label()`、`pascal_name()`）。
   - 定义 `HooksFile`、`HookEventsConfig`、`MatcherGroup`、`HookHandlerConfig`（`Command`/`McpTool`/`Prompt`/`Agent`）、`HookFailurePolicy`、`HooksStateFile`、`HookEntryState`、`HookSource`、`HookTrustStatus`。
   - 实现确定性规范化身份哈希 `compute_hook_hash(&HookEventName, Option<&str>, &HookHandlerConfig) -> String`（基于 `sha2::Sha256`）。
