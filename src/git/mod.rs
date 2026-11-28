@@ -122,6 +122,28 @@ pub fn linked_worktree_root(cwd: &Path) -> Option<PathBuf> {
     checkout.is_linked.then_some(checkout.checkout_path)
 }
 
+/// 解析当前进程开发期数据库隔离根：
+/// 1. 优先检查编译来源目录（`CARGO_MANIFEST_DIR`）：若当前二进制是从 linked worktree 编译出来的，
+///    无论在何目录启动都锁定该 worktree 的隔离库，绝不写入主 checkout 的 `~/.lx-t-dev/db/lx.db`；
+/// 2. 若二进制来自主 checkout（或源码目录已不存在），再回退按运行目录 `cwd` 判定。
+pub fn dev_database_worktree(cwd: &Path) -> Option<PathBuf> {
+    dev_database_worktree_with(Some(Path::new(env!("CARGO_MANIFEST_DIR"))), cwd)
+}
+
+/// 可测版本：允许注入编译来源目录与运行目录。
+pub(crate) fn dev_database_worktree_with(
+    manifest_dir: Option<&Path>,
+    cwd: &Path,
+) -> Option<PathBuf> {
+    if let Some(dir) = manifest_dir
+        && dir.is_dir()
+        && let Some(worktree) = linked_worktree_root(dir)
+    {
+        return Some(worktree);
+    }
+    linked_worktree_root(cwd)
+}
+
 /// 解析 porcelain 输出；空行分隔记录，路径保持原文。
 pub fn parse_worktree_list(text: &str) -> Vec<WorktreeEntry> {
     let mut entries: Vec<WorktreeEntry> = Vec::new();

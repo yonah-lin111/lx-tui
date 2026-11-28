@@ -141,5 +141,5 @@ fn database_worktree() -> Option<PathBuf> {
     if !is_dev_environment() {
         return None;
     }
-    git::linked_worktree_root(Path::new("."))
+    git::dev_database_worktree(Path::new("."))
 }

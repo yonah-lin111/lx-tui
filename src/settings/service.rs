@@ -190,7 +190,7 @@ impl ServiceState {
             Some(root) => root.join("db").join("lx.db"),
             None => {
                 let linked_worktree = crate::db::is_dev_environment()
-                    .then(|| crate::git::linked_worktree_root(std::path::Path::new(".")))
+                    .then(|| crate::git::dev_database_worktree(std::path::Path::new(".")))
                     .flatten();
                 crate::db::default_db_path(linked_worktree.as_deref())
                     .unwrap_or_else(|_| PathBuf::from("lx.db"))

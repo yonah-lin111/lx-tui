@@ -48,14 +48,14 @@ impl WorkspaceContext {
             .unwrap_or_else(|| cwd.clone());
         let effective_worktree = if cwd_override.is_some() {
             if db::is_dev_environment() {
-                git::linked_worktree_root(&cwd)
+                git::dev_database_worktree(&cwd)
             } else {
                 None
             }
         } else {
             entry_linked_worktree.map(Path::to_path_buf).or_else(|| {
                 db::is_dev_environment()
-                    .then(|| git::linked_worktree_root(&cwd))
+                    .then(|| git::dev_database_worktree(&cwd))
                     .flatten()
             })
         };
@@ -105,7 +105,7 @@ pub fn open_global_db(
     }
     let effective = entry_linked_worktree.map(Path::to_path_buf).or_else(|| {
         db::is_dev_environment()
-            .then(|| git::linked_worktree_root(Path::new(".")))
+            .then(|| git::dev_database_worktree(Path::new(".")))
             .flatten()
     });
     Database::open_default(effective.as_deref())
