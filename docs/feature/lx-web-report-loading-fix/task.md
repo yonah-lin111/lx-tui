@@ -7,7 +7,7 @@
 
 - [x] **阶段 1**：先补复现测试（锁定 `persistence.pump` 吞掉效应与状态机边界缺陷）
 - [x] **阶段 2**：收敛 `Effect::is_ai_web` 唯一来源并修复 `db::service::is_network_effect` 放行清单
-- [ ] **阶段 3**：加固 `on_ai_web_session_bound` 与 `on_web_report_finished` 状态机防死 loading 边界
+- [x] **阶段 3**：加固 `on_ai_web_session_bound` 与 `on_web_report_finished` 状态机防死 loading 边界
 - [ ] **阶段 4**：执行精确测试、格式与 Clippy 校验，输出收口报告
 
 ---
@@ -96,7 +96,7 @@
 - **验收标准**：
   - 云端 `SessionBound` 晚于 `/report` 启动到达时，报告仍能正常完成并携带最新云端会话 ID 作为 chip `source`。
 
-### [ ] Task 3.2：`on_web_report_finished` 分离任务认领与上下文校验
+### [x] Task 3.2：`on_web_report_finished` 分离任务认领与上下文校验
 - **涉及文件**：
   - `src/app/update/chat/web_report.rs`（L168-194）
 - **关键改动**：

@@ -171,26 +171,32 @@ pub fn on_web_report_finished(
     operation_id: &str,
     result: Result<String, String>,
 ) -> bool {
-    let pending = {
+    let (pending, context_valid) = {
         let Some(target) = state.pane_mut_anywhere(pane) else {
             return false;
         };
-        let matches = target.lx.web_report.as_ref().is_some_and(|running| {
-            running.operation_id == operation_id
-                && target.lx.entry == LxEntry::AiWeb
-                && target.lx.ai_web_site == running.site
-                && target.lx.chat.session_id == running.source_session_id
-                && !target.lx.chat.loading_session
-                && !target.lx.chat.request.is_busy()
-        });
-        if !matches {
+        let same_op = target
+            .lx
+            .web_report
+            .as_ref()
+            .is_some_and(|running| running.operation_id == operation_id);
+        if !same_op {
             return false;
         }
-        target.lx.web_report.take()
+        // 命中当前在途任务：后台协程已经结束且不会再次回投，无论上下文是否漂移都必须先解除 loading。
+        let Some(pending) = target.lx.web_report.take() else {
+            return false;
+        };
+        let context_valid = target.lx.entry == LxEntry::AiWeb
+            && target.lx.ai_web_site == pending.site
+            && target.lx.chat.session_id == pending.source_session_id
+            && !target.lx.chat.loading_session
+            && !target.lx.chat.request.is_busy();
+        (pending, context_valid)
     };
-    let Some(pending) = pending else {
-        return false;
-    };
+    if !context_valid {
+        return true;
+    }
 
     match result {
         Err(message) => {

@@ -606,6 +606,7 @@ fn web_report_finished_clears_loading_when_same_op_context_drifted() {
     assert!(try_send(&mut state, pane));
     apply_lx_input(&mut state, LxInput::Enter);
     state.effects.clear();
+    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
 
     let op_id = state
         .pane_anywhere(pane)
