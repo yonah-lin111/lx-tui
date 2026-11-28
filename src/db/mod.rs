@@ -10,6 +10,7 @@
 //! `migration` 子模块；聊天读写见 `chat`，工具调用见 `chat::tools`。
 
 pub mod chat;
+pub(crate) mod cwd_switch;
 pub mod history;
 mod image_migration;
 mod migration;

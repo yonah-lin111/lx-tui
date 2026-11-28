@@ -26,6 +26,7 @@ pub use btw::{
     BtwTargetSpec, BtwThreadRecord, BtwThreadSummary, BtwThreadView, QaAnchor,
 };
 
+pub use super::cwd_switch::{CwdSwitchCommit, CwdSwitchRecord, CwdSwitchSource};
 pub use super::sandbox::{PermissionSwitchCommit, PermissionSwitchRecord};
 pub use compact::{
     COMPACT_ACTIVE, COMPACT_REVERTED, CompactCheckpoint, CompactCommit, CompactCommitted,
