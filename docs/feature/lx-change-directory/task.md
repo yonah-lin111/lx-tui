@@ -1,7 +1,8 @@
 # lx 会话工作目录切换（`change_directory` 工具与 `/cd` 命令）：实施任务清单
 
-> 状态：**待用户审核确认（未开始执行）**
+> 状态：**已合入 `dev`（`59ff6171`，完成 Phase 1–7、CLI/PTY 实机验证、Review 全量修复、`v43` 迁移顺延与 worktree 清理）**
 > 对应设计：`docs/feature/lx-change-directory/design.md`
+> 关联产出：`docs/feature/lx-change-directory/verification.md`、`docs/feature/lx-change-directory/review.md`
 > 执行原则：按 Phase 顺序推进；同一 Phase 内互不耦合的子任务最多并行 3 个 subagent（`explore` / `simple-task` / `complex-task`）；每个 Phase 结束后先做精确校验，全部完成后执行全量 `cargo fmt` + `cargo clippy --all-targets -- -D warnings` + `cargo test`。
 
 ---
@@ -166,26 +167,27 @@
   - `src/ui/main_content/lx.rs`（在 `build_with_paste_items` 与 `build_chat` 传入当前会话 `cwd` 与 `is_switched` 标志；禁止在渲染层做 IO）
   - `src/ui/main_content/lx/approval.rs`（新增 `change_directory_context` 渲染 `From:` / `To:`（emphasized）/ `Reason:` 与 `LX_APPROVAL_CHANGE_DIR` 标题）
 
-### T6.3 工具卡片与 `/cd` 系统切换卡片
+### T6.3 工具卡片与 `/cd` 系统切换卡片（已完成）
 - **目标文件**：
-  - 新增 `src/ui/main_content/lx/history/tool/cwd.rs`（渲染 `ToolDetailView::Cwd`：`■ Change directory <path>`，展开树体显示 `from` / `to` / `reason`）
-  - `src/ui/main_content/lx/history/tool.rs`、`tool/header.rs`、`tool/group.rs`（分派 `ToolDetailView::Cwd`、`verb_label`、`is_groupable` 排除 `"change_directory"`）
+  - 新增 `src/ui/main_content/lx/history/tool/cwd.rs`（渲染 `ToolDetailView::Cwd`：`■ Change directory` 标题 + 直接展开树体，首行浅黄显示 `├─ reason:`，其后压暗显示 `├─ from:` / `└─ to:`，无折叠点击面且 `^o` 为 no-op）
+  - `src/ui/main_content/lx/history/tool.rs`、`tool/header.rs`、`tool/group.rs`、`app/update/chat/process.rs`（分派 `ToolDetailView::Cwd`、`verb_label`、`is_groupable` 排除 `"change_directory"`、`^o` / `Alt+↑/↓` 排除）
   - 新增 `src/ui/main_content/lx/history/cwd_switch.rs`（复用 `SystemCard` 渲染 `◆ Working directory`）
   - `src/ui/main_content/lx/history/source.rs`、`timeline.rs`、`snapshot.rs`、`snapshot/switches.rs`、`paint.rs`、`cards.rs`、`cache/signature.rs`、鼠标点击路由 `history_hit.rs`（接入 `CwdSwitch`，仅渲染 `source == User` 的时间线项，支持点击展开/收起）
 
 ---
 
-## Phase 7：专项测试、文档同步与最终门禁
+## Phase 7：专项测试、文档同步、实机验证与 Review 修复（已完成）
 
-### T7.1 专项测试补齐
+### T7.1 专项测试与新增真实 PTY E2E 测试补齐
 - `src/ui/main_content/lx/input/tests.rs`：顶边路径 muted/accent 切换、窄屏中间省略与隐藏让位、`/cd ` 幽灵提示 `[path]` 渲染。
-- `src/ui/main_content/lx/tests/`：外部目录审批面板渲染与按键确认、`change_directory` 非折叠工具卡片、手动 `/cd` `◆ Working directory` 系统卡片点击展开与连续合并 `xN`。
-- `src/event/chat/tests/`：草稿态 `/cd` → 首轮落库、同轮 `change_directory` → `write` 成功 + 旧目录被拒、`/resume` 缺失目录回退 + Warning Toast、`/rewind` 回滚与批准清空、`/fork` 继承、子 Agent 继承新目录。
+- `src/ui/main_content/lx/tests/` & `src/ui/main_content/lx/history/`：`Directory switch approval` 审批面板、`■ Change directory` 直接展示与颜色、`◆ Working directory` 系统卡片点击展开与连续合并 `xN`。
+- `src/event/chat/tests/`：`cwd_switch.rs`、`cwd_switch_lifecycle.rs`、`user_shell.rs`（含草稿态 `/cd` 首轮落库、同轮热替换、`/resume` 缺失目录回退、`/rewind` 与 `/fork`、`runtime_for` DB 工作区键、子 Agent `cwd` 冻结、活跃态失效目录自动回退、`draft_revision` 并发保护）。
+- 新增隔离 PTY 真实二进制 E2E 套件 `tests/lx_cwd_switch_e2e.rs`（V10–V15，6 passed）及真实 CLI + 默认模型实机验证（V01–V09，见 `verification.md`）。
 
-### T7.2 规范文档同步与全量校验
-- 更新 `docs/standards/tui-design-requirements.md`（补充 lx 输入框顶边左侧当前路径与 `/cd` 说明）。
-- 执行完整验证门禁（优先 `rtk` 封装命令）：
-  1. `cargo fmt --check`
-  2. `cargo clippy --all-targets -- -D warnings`
-  3. `cargo test`
-- 产出最终报告与手工 `cargo run` 验收清单。
+### T7.2 规范文档同步、Review 闭环与全量校验
+- 更新 `docs/standards/tui-design-requirements.md` 与 `docs/standards/lx-message-block-display.md`。
+- 完成代码评审与 P1–P3 全部修复并产出 `docs/feature/lx-change-directory/review.md` 与 `docs/feature/lx-change-directory/verification.md`。
+- 执行完整验证门禁（`rtk` 封装）：
+  1. `cargo fmt --check` → 通过
+  2. `cargo clippy --all-targets -- -D warnings` → 0 errors
+  3. `cargo test --lib`（7363 passed）+ `cargo test --test lx_cwd_switch_e2e`（6 passed）

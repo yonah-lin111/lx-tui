@@ -1,11 +1,11 @@
 # lx 会话工作目录切换（`change_directory` 工具与 `/cd` 命令）：设计文档
 
-> 状态：**待用户审核确认（未开始编码）**
-> 日期：2026-11-28
+> 状态：**已合入 `dev`（合并提交 `59ff6171`；worktree `.worktrees/lx-change-directory`、分支 `feat/lx-change-directory` 与隔离库已清理）**
+> 日期：2026-11-28（Review、Bug 修复、合并与收尾同步：2026-11-29）
 > 参考实现：`/Users/yonah/projects/agent/opencode-v2`（`opencode_session_move` / `SessionMove` / TUI `/cd` / `location-switched` / `FileAccess` 边界）
 > 目标模块：`src/db/`、`src/chat/`、`src/event/chat/`、`src/app/`、`src/ui/main_content/lx/`、`src/ui/text/`、`src/ui/style/`
-> 相关规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`
-> 数据库变更：**是**（`SCHEMA_VERSION`: `41 → 42`，新增 `agent_session.cwd` 列与 `agent_cwd_switch` 表，向后兼容旧库无损升级）
+> 相关规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`、`docs/standards/lx-message-block-display.md`
+> 数据库变更：**是**（`SCHEMA_VERSION`: `42 → 43`，因合入前 `dev` 已占用 `v42`，目录切换迁移顺延为 `v43`，新增 `agent_session.cwd` 列与 `agent_cwd_switch` 表，向后兼容 `v42` 及更早旧库无损升级）
 
 ---
 
@@ -42,12 +42,12 @@
 | # | 决策项 | 已确认结论 |
 | --- | --- | --- |
 | D1 | 作用域与归属 | **Session 级切换 + 原工作区保留归属**：每个会话持久化自己的生效 `cwd`；`/new` 回到启动目录；`/resume` 仍在原工作区列表可见并恢复上次切过的 `cwd`；`@` 提及根与 `!` 本地 shell 随会话当前 `cwd` 同步。 |
-| D2 | 可写范围语义 | **单焦点搬家**：切换至目录 B 后，本会话沙箱可写根替换为 B（保留 `/tmp` 与设置页全局 `writable_roots`），原目录 A 立刻失去默认写权限；再改 A 必须切回 A。`read`/`search` 保持跨目录只读；尊重 `/permission` 档位（`read-only` 切后仍不可写）。 |
+| D2 | 可写范围语义 | **单焦点搬家（全可写模式生效）**：切换至目录 B 后，本会话可写根替换为 B（保留 `/tmp` 与设置页全局 `writable_roots`），原目录 A 立刻失去默认写权限；即使在 `danger-full-access`（`Full Access`）模式下，`write`/`edit` 同样禁止直接写入当前 `cwd` 以外的其它目录，必须先调用 `change_directory` 切换过去（再改 A 必须切回 A）。`read`/`search` 保持跨目录只读；尊重 `/permission` 档位（`read-only` 切后仍不可写）。 |
 | D3 | 安全审批边界 | **分层免批 + 外部内联审批**：启动工作区子树、同 Git 仓库其它 worktree、本会话已批准目录、全局 `writable_roots`、`danger-full-access` 或 `sandbox_allow_all` 免审批；其余外部目录在 `lx` 输入框上方弹内联审批面板（显示 `From` / `To` / `Reason`，选 `Approve (this session)` / `Allow all for this session` / `Deny`）。无交互模式（`lx exec` / `escalation = never`）拒绝外部切换。 |
 | D4 | 触发入口与 `/cd` 交互 | **Agent 工具 `change_directory` + 手动 `/cd` 命令**：用户手动 `/cd` 无需审批；选 `/cd` 后回显 `"/cd "` 并在后方显示压暗参数提示 `[path]`（严格参考 `/rename` 的 `echo_prefix` + `argument_hint` + `active_argument_hint_for` 逻辑）；空参数回车时若已切离启动目录则一键重置回启动目录，若已在启动目录则保持 `"/cd "` 提示并弹 Warning Toast。 |
 | D5 | 工具面与子 Agent | 仅主会话工具面开放（`Main`、`HybridMain`、`ExecMain`）；子 Agent（`Explorer`/`Executor`/`ExecutorCoordinator`/`Monitor`）与 `/btw` 不开放。主会话切路径后，新 `spawn_agent` 的子 Agent 继承新路径，已在运行的子 Agent 保持原路径。 |
 | D6 | 生效时机与上下文 | `change_directory` 为**串行工具**，批准/校验通过后**本轮立刻**更新 `ModelContext.cwd` 与 `SandboxPlan`，同轮后续 `write`/`edit`/`exec_command` 立即可用。通过工具返回值 + `<turn_context>` 增量 `<environment_context>`（及 `/cd` `<system-update>`）通知模型；MCP 服务器、skills 与静态系统提示头（`AGENTS.md`）保持稳定不重启，保护 prompt 缓存。 |
-| D7 | UI 呈现 | ① 主对话输入框**顶部横线左侧**常驻显示当前路径（`~` 缩写、超宽中间省略、窄屏优先让位右侧权限标签）：等于启动目录时用 `muted`，切离启动目录时用强调色高亮；② Agent 调用显示非折叠标准工具卡片（`■ Change directory <path>`，展开显示 `from → to` 与理由）；③ 手动 `/cd` 在时间线插入可落库系统提示条（对齐 `/permission`：`◆ Working directory`）+ 窗格内 `lx` Toast。 |
+| D7 | UI 呈现 | ① 主对话输入框**顶部横线左侧**常驻显示当前路径（`~` 缩写、超宽中间省略、窄屏优先让位右侧权限标签）：等于启动目录时用 `muted`，切离启动目录时用强调色高亮；② Agent 调用显示直接展开、不折叠的树形工具卡片（标题 `■ Change directory`，首行优先显示浅黄 `├─ reason: ...`，其后 `├─ from:` / `└─ to:` 压暗展示）；③ 手动 `/cd` 在时间线插入可落库系统提示条（对齐 `/permission`：`◆ Working directory`）+ 窗格内 `lx` Toast。 |
 | D8 | `/resume` 目录失效恢复 | `/resume` 恢复会话时校验持久化的 `cwd` 是否仍为有效目录；若已被删除（如已清理的 git worktree），自动回退到启动工作区目录，同步更新 UI 路径并在 `lx` 窗格内弹出 Warning Toast 提醒。 |
 | D9 | `/rewind` 与 `/fork` 一致性 | 严格对齐 `/permission`：① `/rewind` 按时间线将 `agent_session.cwd` 回滚到撤回点当时的目录，删除撤回点之后的 `agent_cwd_switch` 记录，并清空内存里的会话外部批准列表；② `/fork` 按分叉边界推算生效 `cwd` 并复制分叉点前的 `agent_cwd_switch` 记录。 |
 
@@ -680,7 +680,7 @@ pub enum ChangeDirectoryHostOutcome {
      - 如果当前已切离启动目录（`pane.lx.cwd_switch.active_cwd.is_some()`）→ 目标路径取 `startup_cwd`（一键重置回启动目录）；
      - 否则（已在启动目录）→ 像 `/rename` 空参数一样保持 `"/cd "` 与 `[path]` 幽灵提示，并弹 Warning Toast `text::LX_CD_EMPTY_AT_STARTUP`（`"Already in startup directory; enter a path to switch"`），返回 `true`。
 4. **正常提交**：
-   - 派发 `Effect::ChangeSessionCwd { pane, session_id, workspace, startup_cwd, current_cwd, raw_path }`，由事件层在后台解析路径/落库/回填 UI 与 Toast（不阻塞事件循环，路径错误时不清空或保留错误提示，校验通过后清空输入框并同步显示新路径）。
+   - 派发 `Effect::ChangeSessionCwd { pane, session_id, workspace, startup_cwd, current_cwd, raw_path, draft_revision }`（携带 `target.lx.revision()`），由事件层在后台解析路径/落库/回填 UI 与 Toast（不阻塞事件循环，路径错误时不清空输入，校验通过且 `target_pane.lx.revision() == draft_revision` 时清空输入框并同步显示新路径，避免异步返回误清用户并发编辑的草稿或 `!` Shell 输入）。
    - 优化体验：路径无效（如目录不存在）时**保留用户的 `/cd <bad_path>` 输入**方便直接修改拼写，并弹 Danger Toast 显示具体错误原因；切换成功时清空输入框并弹 Default Toast！
 
 ---
@@ -708,7 +708,7 @@ pub enum ChangeDirectoryHostOutcome {
 4. 样式：`is_switched == true` 用 `style::lx_cwd_switched()`（`style::accent()`），`is_switched == false` 用 `style::muted()`；
 5. 作用域保护：仅在主对话局部入口（`lx.entry.uses_local_chat()`）绘制，不影响 `BTW` / `Subagent` 子面板的 `─BTW─` / `─Subagent─` 左标签。
 
-### 8.2 Agent `change_directory` 工具卡片（非折叠）
+### 8.2 Agent `change_directory` 工具卡片（直接展示，不纳入折叠组）
 
 1. **禁止纳入折叠摘要组**：在 `src/app/state/lx/chat/queries.rs::is_summary_collapsible_tool_name` 中把 `"change_directory"` 加入排除列表（与 `edit` / `write` / `ask` / `update_plan` 同级），确保用户一眼看见目录边界变更。
 2. **禁止与其它工具合并分组**：在 `src/ui/main_content/lx/history/tool/group.rs::is_groupable` 中排除 `"change_directory"`（每次目录切换独立成卡）。
@@ -722,10 +722,18 @@ pub enum ChangeDirectoryHostOutcome {
        pub reason: Option<String>,
    }
    ```
-   加入 `ToolDetailView::Cwd(CwdToolDetailView)`，由 `event/chat/tool_calls.rs::detail_of` 从落库 `result_json` 解码（实时与历史重载同口径）。
+   加入 `ToolDetailView::Cwd(CwdToolDetailView)`，由 `event/chat/tool_calls.rs::detail_of` 优先从落库 `result_json` 解码（必要时回退内存枚举字段，实时与历史重载同口径）。
 4. **卡片渲染（新增 `src/ui/main_content/lx/history/tool/cwd.rs`）**：
-   - 标题行：`■ Change directory <abbreviated_to>`（运行中 `□ Change directory <raw_dir> · running`；失败 `■ Change directory · failed`）；
-   - 树体（默认折叠为 1 行标题，或直接显示 1 行简洁 `└─ from -> to`；推荐折叠态 1 行 `■ Change directory ~/projects/opencode-v2`，有 `from != to` 或 `reason` 时点击可展开看 `├─ from: ~/projects/lx-tui` / `├─ to: ~/projects/opencode-v2` / `└─ reason: ...`，严格遵循工具树 `├─`/`└─` 与压暗续行规范）。
+   - 标题行：走通用 `header_with_verb`，只保留方块、动词与可选状态（`■ Change directory` / `■ Change directory · already in directory` / `□ Change directory · running` / `■ Change directory · failed`），不把长路径直接拼接在 `■ Change directory` 旁边；
+   - 树体（直接完整展示，无隐藏折叠区，`card_regions` 返回空且 `^o` 为 no-op）：
+     ```text
+     ■ Change directory
+       ├─ reason: Verify change_directory tool works
+       ├─ from: ~/projects/agent/lx-tui/.worktrees/lx-change-directory
+       └─ to: ~/projects/agent/lx-tui/.worktrees/lx-change-directory/.verify-d8-temp
+     ```
+     - 若 `reason` 非空，固定在工具名称下方第 1 行展示 `├─ reason: <reason>`，且**仅 `reason` 行使用浅黄参数色 `style::chat_tool_param()`**；
+     - 随后 `├─ from: <abbreviated_from>` 与 `└─ to: <abbreviated_to>` 使用压暗灰 `style::muted()`（运行中未结算时提前显示 `reason` 与 `to`；无 `reason` 时仅展示 `from:` 与 `to:`）；
    - `verb_label("change_directory")` → `text::agent::VERB_CHANGE_DIR`（`"Change directory"`）。
 
 ### 8.3 手动 `/cd` 系统事件卡片（对齐 `/permission`）
@@ -791,7 +799,7 @@ pub enum ChangeDirectoryHostOutcome {
 | App Update | `src/app/update/chat/cwd_switch.rs`（**新增**） / `slash.rs` / `mod.rs` / `approval.rs` / `pane/popups.rs` | 修改/新增 | ~160 / ~810 / ~900 / ~295 / ~355 | `/cd` 提交逻辑、状态同步、`@` 提及根跟随 |
 | UI | `src/ui/main_content/lx/input.rs` / `approval.rs` / `lx.rs` / `history/cwd_switch.rs`（**新增**） / `history/tool/cwd.rs`（**新增**） / `history/snapshot/switches.rs` / `history/snapshot.rs` / `history/timeline.rs` / `history/source.rs` / `history/tool.rs` / `history/tool/header.rs` / `history/tool/group.rs` / `history/cache/signature.rs` / `ui/text/` / `ui/style/lx.rs` | 修改/新增 | 全部 < 960 | 顶边路径标签、工具卡、系统事件卡、审批面板上下文、英文文案常量 |
 
-> **关键守线注意**：`src/event/chat/mod.rs` 当前已有 1010 行、`src/event/chat/subagent/runner.rs` 已有 1005 行、`src/db/chat/fork.rs` 已有 995 行。实施中对 `fork.rs` 与 `rewind.rs` 只放 2–3 行调用入口、全部逻辑下沉到 `src/db/cwd_switch.rs`；对 `event/chat/mod.rs` 仅新增 1 条 `match` 转发至 `event/chat/cwd_switch.rs`（并按需抽出已有小段分支避免行数继续上涨）。
+> **实际拆分与 Review 补强说明**：实施过程中为严控单文件 ≤ 1000 行并修复 Review 发现，额外拆出 `src/db/chat/fork/rows.rs`、`src/chat/agent_loop/summary.rs`、`src/chat/agent/exec/cwd_switch.rs`、`src/event/chat/subagent/tree.rs`；同时将 `streams.runtime_for` 统一修正为传入 DB 工作区键（修复切目录后 `agent_process` 落库失败）、在 `SubagentHandle` 冻结子 Agent `cwd` 并校验根会话归属（落实 D5 与跨 `/new` 隔离）、为 `ExecSubagentPool` 补齐 `startup_cwd` 区分角色/指令根与执行目录、在 `stream_start` / `user_shell` / `commit_tool_move` 中补充活跃态 `is_dir()` 失效校验与自动回退、将 `permission_switch` `<writable_root>` 切为 `session_cwd_for_pane`、更新 `schema.rs` / `subagent.rs` 工具描述为当前会话目录，并同步 `docs/standards/{tui-design-requirements,lx-message-block-display}.md`（详见 `review.md` 与 `verification.md`）。
 
 ---
 
