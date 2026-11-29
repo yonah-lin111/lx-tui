@@ -1362,3 +1362,56 @@ fn hybrid_outcome_delegates_model_text_summary_and_json() {
     let parsed: serde_json::Value = serde_json::from_str(&json_text).expect("parse");
     assert_eq!(parsed, outcome.to_json());
 }
+
+#[test]
+fn change_directory_text_summary_and_json() {
+    let changed = ToolExecutionResult::ChangeDirectory {
+        from: PathBuf::from("/ws/a"),
+        to: PathBuf::from("/ws/b"),
+        changed: true,
+        reason: Some("work on backend".into()),
+    };
+    assert!(!changed.is_failure());
+    assert_eq!(
+        format_for_model(&changed),
+        "Changed working directory from /ws/a to /ws/b. Relative paths and workspace-write permissions now apply to /ws/b; the previous directory is no longer writable unless you switch back."
+    );
+    assert_eq!(to_summary(&changed).path.as_deref(), Some("/ws/b"));
+    let parsed: serde_json::Value =
+        serde_json::from_str(&to_result_json(&changed).expect("json")).expect("parse");
+    assert_eq!(
+        parsed,
+        serde_json::json!({
+            "tool": "change_directory",
+            "from": "/ws/a",
+            "to": "/ws/b",
+            "changed": true,
+            "reason": "work on backend",
+        })
+    );
+
+    let unchanged = ToolExecutionResult::ChangeDirectory {
+        from: PathBuf::from("/ws/b"),
+        to: PathBuf::from("/ws/b"),
+        changed: false,
+        reason: None,
+    };
+    assert!(!unchanged.is_failure());
+    assert_eq!(
+        format_for_model(&unchanged),
+        "Working directory is already /ws/b."
+    );
+    assert_eq!(to_summary(&unchanged).path.as_deref(), Some("/ws/b"));
+    let parsed_unchanged: serde_json::Value =
+        serde_json::from_str(&to_result_json(&unchanged).expect("json")).expect("parse");
+    assert_eq!(
+        parsed_unchanged,
+        serde_json::json!({
+            "tool": "change_directory",
+            "from": "/ws/b",
+            "to": "/ws/b",
+            "changed": false,
+        })
+    );
+    assert!(parsed_unchanged.get("reason").is_none());
+}

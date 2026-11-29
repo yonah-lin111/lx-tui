@@ -22,6 +22,7 @@ fn request(command: &str) -> SandboxApprovalRequest {
     SandboxApprovalRequest {
         kind: SandboxApprovalKind::Escalation,
         command: command.into(),
+        from_cwd: None,
         cwd: "/ws/demo".into(),
         justification: "needs access".into(),
         prefix_rule: None,

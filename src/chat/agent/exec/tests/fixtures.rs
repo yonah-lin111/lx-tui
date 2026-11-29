@@ -371,6 +371,7 @@ pub(super) fn manual_turn_with(
     };
     ExecTurnConfig {
         workspace: dir.path.clone(),
+        startup_cwd: dir.path.clone(),
         cwd: dir.path.clone(),
         session_id: committed.session_id,
         user_message_id: committed.user_message_id,

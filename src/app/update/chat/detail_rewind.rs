@@ -185,7 +185,7 @@ pub fn on_succeeded(
     user_text: &str,
 ) -> bool {
     let models = state.models.clone();
-    let project_root = state.project_root_for_pane(pane);
+    let project_root = state.chat_project_root_for_pane(pane);
     let notices = checkpoints
         .iter()
         .map(crate::app::state::CompactNoticeView::from_record)

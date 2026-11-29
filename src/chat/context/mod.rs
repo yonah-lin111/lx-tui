@@ -76,6 +76,8 @@ pub struct AssemblyInput<'a> {
     pub model_switches: &'a [crate::db::chat::ModelSwitchRecord],
     /// 会话内已持久化的沙箱权限切换记录（按 `sequence` 注入 `<system-update>`）。
     pub permission_switches: &'a [crate::db::chat::PermissionSwitchRecord],
+    /// 会话内已持久化的工作目录切换记录（按 `sequence` 注入 `<system-update>`）。
+    pub cwd_switches: &'a [crate::db::chat::CwdSwitchRecord],
     /// 用户点名的 skill 全文块（只注入当前轮，不落库）。
     pub skill_blocks: &'a [String],
     /// 本轮运行上下文摘要（存活进程 + 当前计划 + 在册子 agent）；None 表示无。
@@ -290,7 +292,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
     let select_updates = |kept_slice: &[&PlannedTurn]| {
         let omitted_turns = planned.len() - kept_slice.len();
         // 预算窄到全部历史轮均被裁剪（`omitted_turns > 0 && kept.is_empty()`）时，
-        // 只保留最后一条模型切换与最后一条权限切换，绝不能回退成倾倒整段历史切换。
+        // 只保留最后一条模型切换、最后一条权限切换与最后一条目录切换，绝不能回退成倾倒整段历史切换。
         let min_switch_sequence = if omitted_turns > 0 && kept_slice.is_empty() {
             i64::MAX
         } else if omitted_turns > 0 {
@@ -303,6 +305,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         let updates = switches::collect_retained_updates(
             input.model_switches,
             input.permission_switches,
+            input.cwd_switches,
             omitted_turns,
             start_after,
             min_switch_sequence,
@@ -408,7 +411,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
             item_end: items.len(),
         });
     }
-    // 冲刷最新一轮完成之后、当前草稿之前发生的模型/权限切换 `<system-update>`（必须在 draft 之前，保持当前轮图片索引不变量）。
+    // 冲刷最新一轮完成之后、当前草稿之前发生的模型/权限/目录切换 `<system-update>`（必须在 draft 之前，保持当前轮图片索引不变量）。
     while switch_cursor < retained_updates.len() {
         let sw = retained_updates[switch_cursor];
         if !sw.injected_prompt.trim().is_empty() {

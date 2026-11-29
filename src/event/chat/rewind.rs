@@ -402,9 +402,11 @@ pub fn handle_rewind_finished(
                         target.lx.compact.reset();
                         target.lx.model_switch.reset();
                         target.lx.permission_switch.reset();
+                        target.lx.cwd_switch.reset();
                         target.lx.recap.reset();
                         target.lx.clear_rewind();
                         target.lx.reset_session_sandbox_state();
+                        crate::app::update::sync_lx_mention_root(state, target_pane);
                         crate::app::update::refresh_lx_status(state, target_pane);
                     }
                 }
@@ -481,6 +483,14 @@ pub fn handle_rewind_finished(
                                 target.lx.chat.selection = Some(selection.clone());
                             }
                         }
+                    }
+                    if deleted {
+                        crate::app::update::sync_session_cwd_after_rewind(
+                            state,
+                            session_id,
+                            view.cwd.as_deref(),
+                            &view.cwd_switches,
+                        );
                     }
                     crate::app::update::on_rewind_succeeded(state, pane, action, &user_text);
                 }

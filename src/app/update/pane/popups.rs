@@ -5,10 +5,18 @@ use std::path::PathBuf;
 use crate::app::state::AppState;
 use crate::tiling::PaneId;
 
-/// 单一窗格的有效 `@` 扫描根：`pane.cwd` 优先，回退所属工作区 cwd；两者皆无时 None。
+/// 单一窗格的有效 `@` 扫描根：
+/// - `PaneView::Lx` 优先取会话生效目录覆盖 `pane.lx.cwd_switch.active_cwd`；
+/// - 否则 `pane.cwd` 优先，回退所属工作区 cwd；皆无时 None。
 ///
 /// 不使用当前进程 cwd、右侧 prompt 根或其它 pane 的 cwd。
 pub fn lx_mention_root_for_pane(state: &AppState, id: PaneId) -> Option<PathBuf> {
+    if let Some(pane) = state.pane_anywhere(id)
+        && pane.view == crate::app::state::PaneView::Lx
+        && let Some(active_cwd) = pane.lx.cwd_switch.active_cwd.clone()
+    {
+        return Some(active_cwd);
+    }
     state.web_reference_root_for_pane(id)
 }
 
@@ -28,7 +36,7 @@ pub enum MentionScanOwner {
 /// 为指定窗格同步 `@` 提及扫描根与引用文件夹快照；任一变化返回 true（供置脏）。
 pub fn sync_lx_mention_root(state: &mut AppState, id: PaneId) -> bool {
     let root = lx_mention_root_for_pane(state, id);
-    let project = state.project_root_for_pane(id);
+    let project = state.chat_project_root_for_pane(id);
     let referenced = state.referenced.folders.clone();
     state.pane_mut_anywhere(id).is_some_and(|pane| {
         let ref_changed = pane.lx.sync_referenced_folders(&referenced);

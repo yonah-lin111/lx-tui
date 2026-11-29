@@ -8,6 +8,7 @@ pub mod btw;
 pub mod compact;
 pub mod connect;
 mod context_summary;
+pub(crate) mod cwd_switch;
 pub(crate) mod detail_compact;
 pub(crate) mod detail_report;
 pub(crate) mod detail_rewind;
@@ -398,7 +399,7 @@ pub enum ChatNetEvent {
     },
 }
 
-/// 是否由 `pump_chat_streams` 取走执行（AI Web / OpenClaw / 本地流 / 外部 Agent / 文件定位）。
+/// 是否由 `pump_chat_streams` 取走执行（AI Web / OpenClaw / 本地流 / 外部 Agent / 目录切换 / 文件定位）。
 fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effect) -> bool {
     web::is_ai_web_effect(state, effect)
         || (handle_openclaw && openclaw::is_openclaw_effect(effect))
@@ -419,6 +420,7 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::CancelExternalAgents { .. }
                 | Effect::SetExternalAgentModel { .. }
                 | Effect::SetExternalDefaultModel { .. }
+                | Effect::ChangeSessionCwd { .. }
         )
 }
 
@@ -583,6 +585,9 @@ pub fn pump_chat_streams(
                     state,
                     streams.settings_url.as_deref(),
                 );
+            }
+            effect @ Effect::ChangeSessionCwd { .. } => {
+                changed |= cwd_switch::handle_manual_cd_effect(sender, effect);
             }
             Effect::RevealInFileManager { path } => {
                 tokio::task::spawn_blocking(move || {
@@ -884,18 +889,7 @@ pub fn handle_agent_host_event(
     event: AgentHostEvent,
 ) -> bool {
     // 旁路问答：只读握手，结算与状态更新都走独立路径。
-    let btw_key = match &event {
-        AgentHostEvent::BeginTool { key, .. }
-        | AgentHostEvent::FinishTool { key, .. }
-        | AgentHostEvent::AskUser { key, .. }
-        | AgentHostEvent::ApproveSandbox { key, .. }
-        | AgentHostEvent::UserShellUpdates { key, .. }
-        | AgentHostEvent::SteerInputs { key, .. }
-        | AgentHostEvent::HasPendingSteers { key, .. }
-        | AgentHostEvent::Subagent { key, .. }
-        | AgentHostEvent::HybridAgent { key, .. } => Some(key.clone()),
-        AgentHostEvent::Mutation(_) => None,
-    };
+    let btw_key = event.btw_request_key().cloned();
     if let Some(key) = btw_key
         && (streams.btw.runs.contains_key(&key) || streams.btw.sessions.contains(&key.session))
     {
@@ -996,5 +990,11 @@ pub fn handle_agent_host_event(
             op,
             reply,
         ),
+        other @ (AgentHostEvent::ChangeDirectory { .. }
+        | AgentHostEvent::FinishToolChangeDirectory { .. }
+        | AgentHostEvent::CompleteApprovedChangeDirectory { .. }
+        | AgentHostEvent::FinishManualCd { .. }) => {
+            cwd_switch::handle_host_event(state, streams, persistence, other)
+        }
     }
 }

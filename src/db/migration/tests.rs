@@ -1421,4 +1421,76 @@ fn v36_database_upgrades_to_v37_with_active_ws_tables_and_agent_exited_column() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn v42_database_upgrades_to_v43_with_session_cwd_and_switch_table() {
+    let path = temp_db_path("v42-to-v43");
+    let dir = path.parent().expect("parent").to_path_buf();
+    let workspace = workspace_path("v42-to-v43");
+    let session_id = {
+        let base_db = Database::open(&path).expect("seed base");
+        base_db.trust_workspace(&workspace, "ws").expect("trust");
+        let turn = base_db
+            .begin_turn(&workspace, None, "hello v42", &model())
+            .expect("seed session");
+        drop(base_db);
+        let conn = Connection::open(&path).expect("open raw");
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             DROP TABLE IF EXISTS agent_cwd_switch;
+             ALTER TABLE agent_session DROP COLUMN cwd;
+             PRAGMA user_version = 42;
+             PRAGMA foreign_keys = ON;",
+        )
+        .expect("downgrade to v42");
+        turn.session_id
+    };
+    let mut database = Database::open(&path).expect("upgrade v42 -> v43");
+    let version: i64 = database
+        .connection()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(version, 43);
+    assert_eq!(version, SCHEMA_VERSION);
+    let session_cwd: Option<String> = database
+        .connection()
+        .query_row(
+            "SELECT cwd FROM agent_session WHERE external_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )
+        .expect("read preserved session cwd");
+    assert_eq!(session_cwd, None);
+    let table_exists: i64 = database
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'agent_cwd_switch'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("table check");
+    assert_eq!(table_exists, 1);
+    let index_exists: i64 = database
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_agent_cwd_switch_session_seq'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("index check");
+    assert_eq!(index_exists, 1);
+    // Re-running migrate() must be idempotent and keep data intact.
+    database.migrate().expect("idempotent migrate");
+    let version_after: i64 = database
+        .connection()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version after migrate");
+    assert_eq!(version_after, 43);
+    let integrity: String = database
+        .connection()
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .expect("integrity_check");
+    assert_eq!(integrity, "ok");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 mod v38_todo_workspace;

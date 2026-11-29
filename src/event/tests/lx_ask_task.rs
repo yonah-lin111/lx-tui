@@ -1103,6 +1103,7 @@ fn approval_takes_priority_over_ask_for_clicks_hover_wheel_and_swallows_paste() 
             SandboxApprovalRequest {
                 kind: SandboxApprovalKind::Escalation,
                 command: "cargo publish".into(),
+                from_cwd: None,
                 cwd: "/ws".into(),
                 justification: "publish crate".into(),
                 prefix_rule: Some(vec!["cargo".into(), "publish".into()]),
@@ -1323,6 +1324,7 @@ fn approval_non_item_wheel_and_hover_do_not_penetrate_history_or_mention() {
             SandboxApprovalRequest {
                 kind: SandboxApprovalKind::Rule,
                 command: "make build".into(),
+                from_cwd: None,
                 cwd: "/ws".into(),
                 justification: "confirm make".into(),
                 prefix_rule: Some(vec!["make".into()]),

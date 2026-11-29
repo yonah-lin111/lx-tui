@@ -6,8 +6,8 @@ use crate::app::state::{SlashCommand, SlashPanel};
 use crate::config::sandbox::SandboxMode;
 
 #[test]
-fn permission_is_the_fourteenth_command_with_aliases() {
-    assert_eq!(SlashCommand::ALL.len(), 14);
+fn permission_is_registered_with_aliases() {
+    assert_eq!(SlashCommand::ALL.len(), 15);
     assert_eq!(SlashCommand::Permission.name(), "permission");
     assert_eq!(SlashCommand::Permission.text(), "/permission");
     assert!(SlashCommand::Permission.aliases().contains(&"sandbox"));
@@ -250,6 +250,7 @@ fn entry_and_ai_web_site_switch_reset_session_sandbox_state() {
             SandboxApprovalRequest {
                 kind: SandboxApprovalKind::Escalation,
                 command: "echo hi".into(),
+                from_cwd: None,
                 cwd: "/ws".into(),
                 justification: "need".into(),
                 prefix_rule: None,

@@ -175,6 +175,7 @@ async fn rule_for_session_records_prefix_in_pane_db_and_policy_store() {
         SandboxApprovalRequest {
             kind: SandboxApprovalKind::Rule,
             command: "make test --all".into(),
+            from_cwd: None,
             cwd: fixture.workspace().display().to_string(),
             justification: "confirm make test".into(),
             prefix_rule: Some(vec!["make".into(), "test".into()]),
@@ -343,6 +344,7 @@ fn handle_rewind_finished_syncs_and_resets_sandbox_state() {
             crate::chat::sandbox::SandboxApprovalRequest {
                 kind: crate::chat::sandbox::SandboxApprovalKind::Escalation,
                 command: "echo".into(),
+                from_cwd: None,
                 cwd: "/ws".into(),
                 justification: "test".into(),
                 prefix_rule: None,
@@ -397,6 +399,7 @@ async fn memory_allow_all_auto_approves_live_requests_without_persisting_and_res
     let make_req = |kind| SandboxApprovalRequest {
         kind,
         command: "cargo test".into(),
+        from_cwd: None,
         cwd: "/ws".into(),
         justification: "run tests".into(),
         prefix_rule: Some(vec!["cargo".into(), "test".into()]),

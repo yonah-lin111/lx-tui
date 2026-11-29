@@ -129,6 +129,7 @@ pub(crate) fn handle_permission_asked(
     let request = SandboxApprovalRequest {
         kind: SandboxApprovalKind::Escalation,
         command,
+        from_cwd: None,
         cwd: handle_cwd,
         justification,
         prefix_rule: Some(vec![normalized_kind.clone()]),

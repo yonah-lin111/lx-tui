@@ -135,9 +135,9 @@ fn sandbox_footer_for(request: &SandboxApprovalRequest) -> &'static str {
         {
             text::LX_APPROVAL_FOOTER_ESCALATION
         }
-        SandboxApprovalKind::Escalation | SandboxApprovalKind::Rule => {
-            text::LX_APPROVAL_FOOTER_ONCE
-        }
+        SandboxApprovalKind::Escalation
+        | SandboxApprovalKind::Rule
+        | SandboxApprovalKind::ChangeDirectory => text::LX_APPROVAL_FOOTER_ONCE,
     }
 }
 
@@ -390,7 +390,35 @@ fn sandbox_title(request: &SandboxApprovalRequest) -> &'static str {
         SandboxApprovalKind::Escalation => text::LX_APPROVAL_ESCALATION,
         SandboxApprovalKind::Retry => text::LX_APPROVAL_RETRY,
         SandboxApprovalKind::Rule => text::LX_APPROVAL_RULE,
+        SandboxApprovalKind::ChangeDirectory => text::LX_APPROVAL_CHANGE_DIR,
     }
+}
+
+/// 外部工作目录切换审批上下文：`From:` / `To:`（突出保留） / `Reason:`。
+fn change_directory_context<'a>(request: &'a SandboxApprovalRequest) -> Vec<PanelContextLine<'a>> {
+    let mut context_lines = Vec::with_capacity(3);
+    if let Some(from_cwd) = request.from_cwd.as_deref() {
+        let from_cwd = sanitize_single_line(from_cwd);
+        if !from_cwd.is_empty() {
+            context_lines.push(PanelContextLine::new(
+                text::LX_APPROVAL_FROM_LABEL,
+                from_cwd,
+            ));
+        }
+    }
+    let to_cwd = sanitize_single_line(&request.cwd);
+    context_lines.push(PanelContextLine::emphasized(
+        text::LX_APPROVAL_TO_LABEL,
+        to_cwd,
+    ));
+    let reason = sanitize_single_line(&request.justification);
+    if !reason.is_empty() {
+        context_lines.push(PanelContextLine::new(
+            text::LX_APPROVAL_REASON_LABEL,
+            reason,
+        ));
+    }
+    context_lines
 }
 
 /// 本地沙箱审批上下文：子 agent 来源 / 原因 / 命令 / 附加摘要（保持既有渲染不变）。
@@ -398,6 +426,9 @@ fn sandbox_context<'a>(
     request: &'a SandboxApprovalRequest,
     additional_summary: Option<&'a str>,
 ) -> Vec<PanelContextLine<'a>> {
+    if request.kind == SandboxApprovalKind::ChangeDirectory {
+        return change_directory_context(request);
+    }
     let mut context_lines = Vec::with_capacity(4);
     let subagent_source = request
         .source
@@ -423,6 +454,7 @@ fn sandbox_context<'a>(
             .denial_excerpt
             .as_deref()
             .unwrap_or(text::LX_APPROVAL_DENIED_FALLBACK),
+        SandboxApprovalKind::ChangeDirectory => "",
     };
     if !reason_value.trim().is_empty() {
         context_lines.push(PanelContextLine::new(reason_label, reason_value));

@@ -10,6 +10,7 @@
 //! `migration` 子模块；聊天读写见 `chat`，工具调用见 `chat::tools`。
 
 pub mod chat;
+pub(crate) mod cwd_switch;
 pub mod external_agents;
 pub mod history;
 mod image_migration;
@@ -39,7 +40,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// 当前 Schema 版本；版本号保留自管理截图资产的开发期结构，避免旧库被判为过新。
-pub const SCHEMA_VERSION: i64 = 42;
+pub const SCHEMA_VERSION: i64 = 43;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]

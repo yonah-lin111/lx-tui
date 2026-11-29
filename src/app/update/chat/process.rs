@@ -35,7 +35,7 @@ pub fn settle_tool_detail(
         Some(crate::app::state::ToolDetailView::Subagent(_))
     );
     let is_hybrid = matches!(&detail, Some(crate::app::state::ToolDetailView::Hybrid(_)));
-    let project_root = state.project_root_for_pane(key.pane);
+    let project_root = state.chat_project_root_for_pane(key.pane);
     let changed = {
         let Some(target) = state.pane_mut_anywhere(key.pane) else {
             return false;
@@ -647,12 +647,13 @@ pub fn open_task_for_selected_tool(state: &mut AppState, pane: PaneId) -> bool {
         .and_then(|message| message.tool(&call_id));
     // 非进程类的可展开卡片（文件差异 / 搜索 / 子 agent）：`^o` 直接切换卡片展开，
     // 绝不打开后台任务面板。判据用 app 层的视图本身（`app` 不得反向依赖 `ui`）。
-    // MCP 身份卡没有可展开内容：`^o` 对它必须是 no-op，不能切换一个永远不可见的折叠位。
+    // MCP 身份卡与 change_directory（已直接完整展示）没有可展开内容：`^o` 对它们必须是 no-op。
     if let Some(call) = call
-        && matches!(
+        && (matches!(
             call.detail.as_deref(),
             Some(crate::app::state::ToolDetailView::Mcp(_))
-        )
+                | Some(crate::app::state::ToolDetailView::Cwd(_))
+        ) || call.name == "change_directory")
     {
         return false;
     }
@@ -767,12 +768,14 @@ fn latest_expandable(chat: &crate::app::state::LxChat) -> Option<(String, String
 
 /// 是否有可展开的详情（进程/计划工具有类型化视图；文件工具有摘要或结果体）。
 ///
-/// MCP 身份卡不渲染参数/结果，也没有点击面，不能参与 Alt+↑/↓ 的可展开卡片导航。
+/// MCP 身份卡与 change_directory 不再折叠隐藏详情，也没有点击面，不能参与 Alt+↑/↓ 的可展开卡片导航。
 pub fn is_expandable(call: &crate::app::state::ToolCallView) -> bool {
     if matches!(
         call.detail.as_deref(),
         Some(crate::app::state::ToolDetailView::Mcp(_))
-    ) {
+            | Some(crate::app::state::ToolDetailView::Cwd(_))
+    ) || call.name == "change_directory"
+    {
         return false;
     }
     if call.detail.is_some() {

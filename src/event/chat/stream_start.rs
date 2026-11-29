@@ -53,6 +53,16 @@ pub(super) fn start_stream(
         turn = ?turn_index,
         "agent turn started"
     );
+    let session_key_hint = state
+        .chat_session_key_for_pane(key.pane)
+        .or_else(|| state.workspace_cwd_for_pane(key.pane));
+    validate_pane_active_cwd(
+        state,
+        persistence,
+        key.pane,
+        session_key_hint.as_deref(),
+        Some(key.session.as_str()),
+    );
     // 冻结模型快照：从窗格当前消息流状态读取该轮的选择（发送时冻结语义：Committing 已把
     // 模型写入 DB；流启动时按 `effective_selection` 重解析，补上默认 variant 后再冻结）。
     let (frozen, assembled, mcp_snapshot, skill_omitted, workspace_root, agents_md_count) = {
@@ -80,13 +90,16 @@ pub(super) fn start_stream(
                 summary: checkpoint.summary.clone(),
                 model_label: checkpoint.model_label.clone(),
             });
-        // 环境快照：工作区根 + 冻结 cwd + 受管后台任务摘要 + 会话生效的沙箱配置。
+        // 环境快照：工作区根 + 会话冻结 cwd + 受管后台任务摘要 + 会话生效的沙箱配置。
         let workspace_root = state.workspace_cwd_for_pane(key.pane);
+        let session_cwd = state
+            .session_cwd_for_pane(key.pane)
+            .or_else(|| workspace_root.clone());
         let effective_sandbox = state.effective_sandbox_for_pane(key.pane);
         let environment = crate::chat::prompt::environment_snapshot_with_sandbox(
             &crate::platform::EnvironmentFacts::capture(),
             workspace_root.as_deref(),
-            workspace_root.as_deref(),
+            session_cwd.as_deref(),
             &background_tasks(pane.lx.chat.session_id.as_deref(), streams),
             &effective_sandbox,
         );
@@ -183,6 +196,13 @@ pub(super) fn start_stream(
             .iter()
             .map(crate::app::state::PermissionSwitchNoticeView::to_record)
             .collect();
+        let cwd_switches: Vec<crate::db::chat::CwdSwitchRecord> = pane
+            .lx
+            .cwd_switch
+            .switches
+            .iter()
+            .map(crate::app::state::CwdSwitchNoticeView::to_record)
+            .collect();
         // 先构建运行摘要（存活进程 + 当前计划 + 委派模式 + 在册子 agent），
         // 再交由 `context::assemble` 与环境快照合并成增量 `<turn_context>`。
         let mut summary = streams
@@ -237,6 +257,7 @@ pub(super) fn start_stream(
             mcp: mcp_prompt.as_deref(),
             model_switches: &model_switches,
             permission_switches: &permission_switches,
+            cwd_switches: &cwd_switches,
             skill_blocks: &skill_blocks,
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
@@ -317,12 +338,15 @@ pub(super) fn start_stream(
         fail_turn(sender, key, code);
         return true;
     }
-    // 冻结工作区根：本轮所有工具的相对路径都以它为准（后续切换窗格不影响）。
-    let Some(workspace) = state.workspace_cwd_for_pane(key.pane) else {
+    // 冻结本轮执行 cwd：优先采用会话切换后的工作目录，回退工作区启动目录（后续切换窗格不影响）。
+    let Some(cwd) = state
+        .session_cwd_for_pane(key.pane)
+        .or_else(|| state.workspace_cwd_for_pane(key.pane))
+    else {
         fail_turn(sender, key, "workspace path unavailable");
         return true;
     };
-    let prepared = prepare_turn(request, workspace);
+    let prepared = prepare_turn(request, cwd);
     // 跨进程 session guard：续轮在 `BeginChatTurn` 之前已由事件循环取得并暂存，
     // 这里取走；新会话没有并发者，才在拿到 session id 后补取。
     let guard = match streams.pending_guards.remove(&(key.pane, key.generation)) {
@@ -406,7 +430,7 @@ pub(super) fn start_stream(
     }
     // 运行实例：同一聊天会话跨轮复用同一进程管理器；本轮执行上下文独立。
     let turn_slot = key.session.clone();
-    let Some(runtime) = streams.runtime_for(prepared.cwd.clone(), &turn_slot) else {
+    let Some(runtime) = streams.runtime_for(session_key.clone(), &turn_slot) else {
         // 没有进程事件通道（测试或非进程环境）：仍可执行文件工具，进程工具按失败返回。
         fail_turn(sender, key, "process runtime unavailable");
         return true;
@@ -528,4 +552,88 @@ fn plan_summary_fallback(plan: &Option<crate::app::state::PlanSnapshotView>) -> 
         lines.push(format!("- {marker} {step}"));
     }
     Some(lines.join("\n"))
+}
+
+/// 校验窗格当前切换目录仍存在；若目录已失效，则自动回退到启动目录、清理 DB 覆盖并弹窗格告警。
+pub(super) fn validate_pane_active_cwd(
+    state: &mut AppState,
+    persistence: &Persistence,
+    pane: PaneId,
+    workspace: Option<&std::path::Path>,
+    session_id: Option<&str>,
+) -> bool {
+    let Some(missing) = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.cwd_switch.active_cwd.clone())
+        .filter(|dir| !dir.is_dir())
+    else {
+        return false;
+    };
+    let startup = state
+        .workspace_cwd_for_pane(pane)
+        .or_else(|| workspace.map(std::path::Path::to_path_buf));
+    if let (Some(ws), Some(sid)) = (workspace, session_id)
+        && let Err(error) = persistence.set_session_cwd(ws, sid, None)
+    {
+        tracing::warn!(
+            target: "lx::agent",
+            pane = pane.raw(),
+            session = %sid,
+            code = error.code(),
+            "failed to clear missing session cwd"
+        );
+    }
+    if let Some(startup_dir) = startup.as_deref() {
+        update::apply_session_cwd_switched(state, pane, session_id, startup_dir, None, false);
+    }
+    let panes: Vec<PaneId> = match session_id {
+        Some(sid) => state
+            .all_pane_ids()
+            .into_iter()
+            .filter(|&id| {
+                state
+                    .pane_anywhere(id)
+                    .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(sid))
+            })
+            .collect(),
+        None => vec![pane],
+    };
+    for target_pane in panes {
+        let mut changed = false;
+        if let Some(target) = state.pane_mut_anywhere(target_pane) {
+            if target.lx.cwd_switch.active_cwd.take().is_some() {
+                changed = true;
+            }
+            let before = target.lx.cwd_switch.approved_external_dirs.len();
+            target
+                .lx
+                .cwd_switch
+                .approved_external_dirs
+                .retain(|dir| dir.is_dir());
+            changed |= target.lx.cwd_switch.approved_external_dirs.len() != before;
+        }
+        changed |= update::sync_lx_mention_root(state, target_pane);
+        if changed {
+            update::refresh_lx_status(state, target_pane);
+            update::mark_pane_layout_dirty(state, target_pane);
+        }
+    }
+    let startup_display = startup
+        .as_deref()
+        .map(crate::chat::tools::cwd::abbreviate_home)
+        .unwrap_or_default();
+    update::show_lx_toast(
+        state,
+        pane,
+        Toast::new(
+            ToastKind::Warning,
+            text::cwd_missing_reverted_toast(
+                &crate::chat::tools::cwd::abbreviate_home(&missing),
+                &startup_display,
+            ),
+            Some(pane),
+            Instant::now(),
+        ),
+    );
+    true
 }

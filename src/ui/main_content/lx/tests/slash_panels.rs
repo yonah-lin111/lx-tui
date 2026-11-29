@@ -983,6 +983,7 @@ fn approval_command_panel_renders_context_options_and_hit_tests() {
         SandboxApprovalRequest {
             kind: SandboxApprovalKind::Escalation,
             command: "cargo publish --dry-run".into(),
+            from_cwd: None,
             cwd: "/ws".into(),
             justification: "needs network registry".into(),
             prefix_rule: Some(vec!["cargo".into(), "publish".into()]),
@@ -1123,6 +1124,7 @@ fn approval_renders_above_ask_when_both_are_pending() {
         SandboxApprovalRequest {
             kind: SandboxApprovalKind::Escalation,
             command: "touch ~/x".into(),
+            from_cwd: None,
             cwd: "/ws".into(),
             justification: "needs home write".into(),
             prefix_rule: None,
@@ -1181,6 +1183,7 @@ fn approval_suppresses_mention_refer_paste_and_markdown_panels() {
         SandboxApprovalRequest {
             kind: SandboxApprovalKind::Escalation,
             command: "echo hi".into(),
+            from_cwd: None,
             cwd: "/ws".into(),
             justification: "need".into(),
             prefix_rule: None,
@@ -1299,6 +1302,7 @@ fn approval_panel_shows_queue_count_and_preserves_subagent_tags_in_narrow_pane()
     let req = |cmd: &str| SandboxApprovalRequest {
         kind: SandboxApprovalKind::Rule,
         command: cmd.into(),
+        from_cwd: None,
         cwd: "/ws".into(),
         justification: "prompt rule".into(),
         prefix_rule: Some(vec!["cargo".into()]),
@@ -1363,5 +1367,88 @@ fn approval_panel_shows_queue_count_and_preserves_subagent_tags_in_narrow_pane()
     assert!(
         narrow_text.contains("[executor]"),
         "32 列窄窗格应完整保留 [executor]: {narrow_text}"
+    );
+}
+
+#[test]
+fn change_directory_approval_renders_from_to_reason_and_options() {
+    use crate::app::state::{ApprovalState, RequestKey};
+    use crate::chat::sandbox::{SandboxApprovalKind, SandboxApprovalRequest};
+
+    let area = Rect::new(0, 0, 100, 24);
+    let pane = crate::tiling::PaneId::alloc();
+    let mut lx = Lx::new();
+    lx.approvals.push_back(ApprovalState::new(
+        RequestKey {
+            pane,
+            session: "sess-cd".into(),
+            generation: 1,
+        },
+        "call-cd".into(),
+        SandboxApprovalRequest {
+            kind: SandboxApprovalKind::ChangeDirectory,
+            command: "change_directory".into(),
+            from_cwd: Some("/ws/origin".into()),
+            cwd: "/external/target".into(),
+            justification: "edit sibling repository".into(),
+            prefix_rule: None,
+            additional: None,
+            denial_excerpt: None,
+            source: None,
+        },
+    ));
+
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let lines = buffer_lines(&buf, area);
+    let joined = lines.join("\n");
+    for needle in [
+        text::LX_APPROVAL_CHANGE_DIR,
+        text::LX_APPROVAL_FROM_LABEL,
+        "/ws/origin",
+        text::LX_APPROVAL_TO_LABEL,
+        "/external/target",
+        text::LX_APPROVAL_REASON_LABEL,
+        "edit sibling repository",
+        text::LX_APPROVAL_OPT_APPROVE_MOVE,
+        text::LX_APPROVAL_OPT_SESSION_PREVIEW,
+        text::LX_APPROVAL_OPT_ALLOW_ALL,
+        text::LX_APPROVAL_OPT_MEMORY_ONLY_PREVIEW,
+        text::LX_APPROVAL_OPT_DENY,
+        text::LX_APPROVAL_FOOTER_ONCE,
+    ] {
+        assert!(joined.contains(needle), "缺少 {needle}: {joined}");
+    }
+    let (to_y, to_x) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(y, line)| line.find("/external/target").map(|x| (y as u16, x as u16)))
+        .expect("To context row");
+    assert_eq!(
+        buf[(to_x, to_y)].fg,
+        ratatui::style::Color::Cyan,
+        "To: 目标目录必须以强调色突出"
+    );
+
+    // 高度极度紧张时：优先裁剪非强调行（Reason / From），保留 To: 与全部 3 个选项。
+    let short_area = Rect::new(0, 0, 100, 13);
+    let mut short_buf = Buffer::empty(short_area);
+    let _ = render(
+        short_area,
+        &mut short_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let short_joined = buffer_lines(&short_buf, short_area).join("\n");
+    assert!(short_joined.contains("/external/target"), "{short_joined}");
+    assert!(
+        short_joined.contains(text::LX_APPROVAL_OPT_APPROVE_MOVE),
+        "{short_joined}"
+    );
+    assert!(
+        short_joined.contains(text::LX_APPROVAL_OPT_DENY),
+        "{short_joined}"
     );
 }

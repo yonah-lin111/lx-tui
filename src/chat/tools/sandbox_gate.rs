@@ -14,9 +14,6 @@ use super::types::{ToolContext, ToolErrorCode, ToolFailure};
 
 /// 校验多个逻辑目标可写（任一失败即整体拒绝）。
 pub(crate) fn ensure_writable(ctx: &ToolContext, targets: &[&Path]) -> Result<(), ToolFailure> {
-    if ctx.sandbox.mode == SandboxMode::DangerFullAccess {
-        return Ok(());
-    }
     if ctx.sandbox.mode == SandboxMode::ReadOnly {
         return Err(read_only());
     }
@@ -33,11 +30,11 @@ pub(crate) fn ensure_writable_resolved(
     logical: &Path,
     resolved: &Path,
 ) -> Result<(), ToolFailure> {
-    if ctx.sandbox.mode == SandboxMode::DangerFullAccess {
-        return Ok(());
-    }
     if ctx.sandbox.mode == SandboxMode::ReadOnly {
         return Err(read_only());
+    }
+    if ctx.sandbox.mode == SandboxMode::DangerFullAccess {
+        return ensure_danger_full_access_writable(ctx, logical, resolved);
     }
     if roots::has_reserved_component(logical) || roots::has_reserved_component(resolved) {
         return Err(outside(logical));
@@ -50,6 +47,50 @@ pub(crate) fn ensure_writable_resolved(
         ensure_path(ctx, &resolved_target)?;
     }
     Ok(())
+}
+
+/// `danger-full-access` 下仍强制「不同工作目录必须先切换 `change_directory` 再写文件」：
+/// 只放行当前 `ctx.cwd`、系统临时目录及显式 `Write` 策略条目（同时尊重 `Deny`）。
+fn ensure_danger_full_access_writable(
+    ctx: &ToolContext,
+    logical: &Path,
+    resolved: &Path,
+) -> Result<(), ToolFailure> {
+    let logical_entry = roots::canonical_parent_or_ancestor(logical)
+        .ok_or_else(|| outside_cwd(logical, &ctx.cwd))?;
+    ensure_danger_path(ctx, &logical_entry)?;
+    let resolved_target =
+        roots::resolve_write_target(resolved).ok_or_else(|| outside_cwd(resolved, &ctx.cwd))?;
+    if resolved_target != logical_entry {
+        ensure_danger_path(ctx, &resolved_target)?;
+    }
+    Ok(())
+}
+
+fn ensure_danger_path(ctx: &ToolContext, path: &Path) -> Result<(), ToolFailure> {
+    match ctx.sandbox.policy.access_for(path) {
+        FileSystemAccessMode::Deny => {
+            return Err(ToolFailure::new(
+                ToolErrorCode::SandboxDenied,
+                format!(
+                    "path \"{}\" is denied by the current sandbox policy.",
+                    path.display()
+                ),
+            ));
+        }
+        FileSystemAccessMode::Write => return Ok(()),
+        FileSystemAccessMode::Read => {}
+    }
+    if !ctx.cwd.as_os_str().is_empty() && ctx.cwd.is_absolute() {
+        let allowed_roots = roots::writable_roots(&ctx.cwd, &[]);
+        if allowed_roots
+            .iter()
+            .any(|root| roots::path_starts_with(path, root))
+        {
+            return Ok(());
+        }
+    }
+    Err(outside_cwd(path, &ctx.cwd))
 }
 
 fn ensure_path(ctx: &ToolContext, path: &Path) -> Result<(), ToolFailure> {
@@ -91,8 +132,19 @@ fn outside(path: &Path) -> ToolFailure {
     ToolFailure::new(
         ToolErrorCode::SandboxDenied,
         format!(
-            "path \"{}\" is outside the writable roots of the current sandbox mode.",
+            "path \"{}\" is outside the writable roots of the current sandbox mode. Call change_directory to switch the working directory before modifying files there.",
             path.display()
+        ),
+    )
+}
+
+fn outside_cwd(path: &Path, cwd: &Path) -> ToolFailure {
+    ToolFailure::new(
+        ToolErrorCode::SandboxDenied,
+        format!(
+            "path \"{}\" is outside the current working directory \"{}\". Call change_directory to switch the working directory before modifying files there.",
+            path.display(),
+            cwd.display()
         ),
     )
 }

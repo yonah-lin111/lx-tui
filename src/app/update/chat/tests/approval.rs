@@ -18,6 +18,7 @@ fn approval(kind: SandboxApprovalKind, prefix_rule: Option<Vec<String>>) -> Sand
     SandboxApprovalRequest {
         kind,
         command: "touch ~/x".into(),
+        from_cwd: None,
         cwd: "/ws".into(),
         justification: "needs home write".into(),
         prefix_rule,
@@ -301,6 +302,7 @@ fn all_approval_kinds_include_allow_all_before_deny() {
         (SandboxApprovalKind::Retry, None),
         (SandboxApprovalKind::Rule, None),
         (SandboxApprovalKind::Rule, Some(vec!["make".into()])),
+        (SandboxApprovalKind::ChangeDirectory, None),
     ] {
         let (_, pane, key) = pending(kind, prefix.clone());
         let item = ApprovalState::new(key, "c1".into(), approval(kind, prefix));
@@ -1055,4 +1057,82 @@ fn external_permission_ignores_y_a_and_disallowed_shift_a_and_preserves_queue() 
         Some(("opt-allow-once".into(), "allow_once".into()))
     );
     assert!(external_url_effect(&state).is_none());
+}
+
+#[test]
+fn change_directory_approval_options_and_shortcuts_behave_as_once_with_allow_all() {
+    use crate::app::state::{ApprovalAction, ApprovalState};
+    use crate::ui::text;
+
+    let (_, pane, key) = pending(SandboxApprovalKind::ChangeDirectory, None);
+    let mut req = approval(SandboxApprovalKind::ChangeDirectory, None);
+    req.from_cwd = Some("/ws/a".into());
+    req.cwd = "/ws/b".into();
+    assert!(
+        !req.can_approve_for_session(),
+        "ChangeDirectory 不单独拆出 ForSession 选项"
+    );
+    let item = ApprovalState::new(key, "call-cd".into(), req);
+    let opts = item.options();
+    assert_eq!(opts.len(), 3);
+    assert_eq!(opts[0].label, text::LX_APPROVAL_OPT_APPROVE_MOVE);
+    assert_eq!(opts[0].preview, text::LX_APPROVAL_OPT_SESSION_PREVIEW);
+    assert_eq!(
+        opts[0].action,
+        ApprovalAction::Decision(SandboxApprovalDecision::Once)
+    );
+    assert_eq!(opts[1].label, text::LX_APPROVAL_OPT_ALLOW_ALL);
+    assert_eq!(opts[1].preview, text::LX_APPROVAL_OPT_MEMORY_ONLY_PREVIEW);
+    assert_eq!(opts[1].action, ApprovalAction::AllowAllForSession);
+    assert_eq!(opts[2].label, text::LX_APPROVAL_OPT_DENY);
+    assert_eq!(opts[2].preview, "");
+    assert_eq!(
+        opts[2].action,
+        ApprovalAction::Decision(SandboxApprovalDecision::Denied)
+    );
+
+    // `'y'` 直接放行（Once）。
+    let (mut state_y, pane_y, _) = pending(SandboxApprovalKind::ChangeDirectory, None);
+    assert!(pressed(&mut state_y, LxInput::Char('y')));
+    assert_eq!(decision(&state_y), Some(SandboxApprovalDecision::Once));
+    assert!(
+        state_y
+            .pane_anywhere(pane_y)
+            .expect("pane")
+            .lx
+            .approvals
+            .is_empty()
+    );
+
+    // `'a'` 不生效（没有 ForSession 选项）。
+    let (mut state_a, pane_a, _) = pending(SandboxApprovalKind::ChangeDirectory, None);
+    crate::app::update::apply_lx_input(&mut state_a, LxInput::Char('a'));
+    assert!(decision(&state_a).is_none());
+    assert_eq!(
+        state_a
+            .pane_anywhere(pane_a)
+            .expect("pane")
+            .lx
+            .approvals
+            .len(),
+        1
+    );
+
+    // `'A'` 开启内存全放行并返回 Once。
+    let (mut state_all, pane_all, _) = pending(SandboxApprovalKind::ChangeDirectory, None);
+    assert!(pressed(&mut state_all, LxInput::Char('A')));
+    assert_eq!(decision(&state_all), Some(SandboxApprovalDecision::Once));
+    assert!(
+        state_all
+            .pane_anywhere(pane_all)
+            .expect("pane")
+            .lx
+            .sandbox_allow_all
+    );
+
+    // `Esc` / `'n'` 拒绝。
+    let (mut state_n, _, _) = pending(SandboxApprovalKind::ChangeDirectory, None);
+    assert!(pressed(&mut state_n, LxInput::Char('n')));
+    assert_eq!(decision(&state_n), Some(SandboxApprovalDecision::Denied));
+    let _ = pane;
 }

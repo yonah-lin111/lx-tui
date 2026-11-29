@@ -413,6 +413,12 @@ pub const VERB_SEND_INPUT: &str = "Send input";
 pub const VERB_STOP_COMMAND: &str = "Stop command";
 /// `update_plan` 卡片动词。
 pub const VERB_UPDATE_PLAN: &str = "Plan";
+/// `change_directory` 工具卡片动词与详情标签。
+pub const VERB_CHANGE_DIR: &str = "Change directory";
+pub const CWD_TOOL_FROM_LABEL: &str = "from:";
+pub const CWD_TOOL_TO_LABEL: &str = "to:";
+pub const CWD_TOOL_REASON_LABEL: &str = "reason:";
+pub const CWD_TOOL_UNCHANGED: &str = "already in directory";
 
 /// 历史内**行内动作文字**（常态次要色、悬停默认前景，见 `style::chat_action_label`）。
 ///

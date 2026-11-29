@@ -16,6 +16,7 @@ pub mod chat;
 pub mod compact;
 pub mod composer;
 pub mod connect;
+pub mod cwd_switch;
 pub mod detail;
 mod edit;
 mod folded;
@@ -52,19 +53,20 @@ pub use btw::{BtwTargetView, BtwThreadState, LxBtw};
 pub use chat::SHELL_SLOT;
 pub use chat::{
     AskAnsweredView, AskDetailView, AssistantStepView, CardSection, CardTarget, ChatMessageView,
-    ChatPartView, CommandView, DiffHunkView, DiffLineView, ExternalToolDetailView, FileChangeView,
-    FileDiffDetailView, FileDiffView, FrozenModel, GeneratedImageOriginal, HybridToolDetailView,
-    InputHintLevel, InteractionAction, LxChat, McpDetailView, McpImageView, ModelsSnapshot,
-    OriginalImageDownloadState, PendingShell, PlanSnapshotView, PlanStepView,
-    ProcessInteractionView, ProcessStateView, QueuedSubmission, RequestKey, RequestState,
-    RetryStatus, SearchDetailView, SearchMatchView, SubagentDetailView, ToolCallView,
-    ToolDetailView, ToolStatus, ToolSummary, UserShellView, WebSearchDetailView,
+    ChatPartView, CommandView, CwdToolDetailView, DiffHunkView, DiffLineView,
+    ExternalToolDetailView, FileChangeView, FileDiffDetailView, FileDiffView, FrozenModel,
+    GeneratedImageOriginal, HybridToolDetailView, InputHintLevel, InteractionAction, LxChat,
+    McpDetailView, McpImageView, ModelsSnapshot, OriginalImageDownloadState, PendingShell,
+    PlanSnapshotView, PlanStepView, ProcessInteractionView, ProcessStateView, QueuedSubmission,
+    RequestKey, RequestState, RetryStatus, SearchDetailView, SearchMatchView, SubagentDetailView,
+    ToolCallView, ToolDetailView, ToolStatus, ToolSummary, UserShellView, WebSearchDetailView,
 };
 pub use compact::{CompactNoticeView, LxCompact};
 pub use composer::DetailComposer;
 pub use connect::{
     ConnectManageAction, ConnectPanel, ConnectPromptStep, ConnectProviderEntry, ConnectStage,
 };
+pub use cwd_switch::{CwdSwitchNoticeView, LxCwdSwitch};
 pub use detail::{
     DetailRewindExecution, DetailRewindKind, DetailRewindPlan, DetailRewindState, DetailTarget,
 };
@@ -250,6 +252,8 @@ pub struct Lx {
     pub model_switch: LxModelSwitch,
     /// 会话中途沙箱权限切换记录与展开状态。
     pub permission_switch: LxPermissionSwitch,
+    /// 会话工作目录切换状态（生效目录、已批准外部目录、切换记录与展开状态）。
+    pub cwd_switch: LxCwdSwitch,
     /// 本会话回顾：已生成条目、在途请求与自动触发进度。
     pub recap: LxRecap,
     /// 本页自己的 toast 槽；`Some` 时覆盖绘制在**窗格内容区内部**。
@@ -354,6 +358,12 @@ impl Lx {
             || !self.compact.is_empty()
             || self.compact.is_running()
             || !self.model_switch.is_empty()
+            || !self.permission_switch.is_empty()
+            || self
+                .cwd_switch
+                .switches
+                .iter()
+                .any(|sw| sw.source == crate::db::chat::CwdSwitchSource::User)
             || !self.recap.is_empty()
     }
 
@@ -419,6 +429,7 @@ impl Lx {
             compact: LxCompact::default(),
             model_switch: LxModelSwitch::default(),
             permission_switch: LxPermissionSwitch::default(),
+            cwd_switch: LxCwdSwitch::default(),
             recap: LxRecap::default(),
             toast: None,
             task: None,
@@ -496,7 +507,7 @@ impl Lx {
         }
     }
 
-    /// 重置会话级沙箱状态（模式覆盖、精确/前缀规则、内存全放行开关、待决审批与权限切换记录）。
+    /// 重置会话级沙箱状态（模式覆盖、精确/前缀规则、内存全放行开关、待决审批、已批准外部目录与权限切换记录）。
     pub fn reset_session_sandbox_state(&mut self) {
         self.sandbox_mode = None;
         self.sandbox_exact_rules.clear();
@@ -504,6 +515,7 @@ impl Lx {
         self.sandbox_allow_all = false;
         self.approvals.clear();
         self.permission_switch.reset();
+        self.cwd_switch.clear_approved_external_dirs();
     }
 
     /// 同步输入框内容宽度（列）与可视高度（内容行）；用于软换行、视觉行移动与滚动。
@@ -762,10 +774,17 @@ impl Lx {
         }
     }
 
-    /// 当前编辑器上下文允许的灰色参数提示（`/report ` 仅在 AI Web 主输入框或详情 composer 生效）。
+    /// 当前编辑器上下文允许的灰色参数提示（`/report ` 仅在 AI Web 主输入框或详情 composer 生效；
+    /// `/cd ` 仅在 Native / Hybrid 主输入框生效）。
     pub fn active_argument_hint(&self) -> Option<&'static str> {
         let allow_report = self.entry == LxEntry::AiWeb || self.no_shell;
-        slash::active_argument_hint_for(&self.input, allow_report)
+        let hint = slash::active_argument_hint_for(&self.input, allow_report)?;
+        if hint == crate::ui::text::LX_CD_ARG_HINT
+            && (self.plain || self.no_shell || !self.entry.uses_local_chat())
+        {
+            return None;
+        }
+        Some(hint)
     }
 
     /// 滚轮滚动输入框视口（正数向下）；返回视口是否移动。

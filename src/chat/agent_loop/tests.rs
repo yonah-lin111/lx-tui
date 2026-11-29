@@ -17,6 +17,7 @@ use crate::chat::tools::{self, ToolContext, ToolErrorCode};
 
 mod ask_turn;
 mod context;
+mod cwd_switch;
 mod hybrid;
 mod limits;
 mod malformed_args;
@@ -30,6 +31,8 @@ enum HostTrace {
     Begin(String),
     /// 向 UI 提问（call ID + 题数）。
     Ask(String, usize),
+    /// 工作目录切换（call ID + directory 参数）。
+    ChangeDirectory(String, String),
     /// call ID + 是否为「未执行就取消」结算。
     Finish(String, bool),
     /// 沙箱审批（种类）。
@@ -52,6 +55,9 @@ enum SteerTrace {
 
 /// 第 N 次 begin 成功后触发取消的脚本。
 type BeginCancel = Option<(watch::Sender<bool>, usize)>;
+
+/// `RecordingHost` 捕获的 `change_directory` 请求参数记录（call_id, current_cwd, directory, reason）。
+type CwdRequestRecord = (String, PathBuf, String, Option<String>);
 
 /// 可控 host：记录每次请求，并按脚本注入失败。
 #[derive(Clone)]
@@ -87,6 +93,10 @@ struct RecordingHost {
     cancel_on_begin: Arc<Mutex<BeginCancel>>,
     /// 沙箱审批回执（默认事件层不可用）。
     sandbox_result: Arc<Mutex<Result<crate::chat::sandbox::SandboxApprovalDecision, HostError>>>,
+    /// `change_directory` 脚本化回执队列（用尽后返回未脚本化失败）。
+    cwd_results: Arc<Mutex<VecDeque<Result<ChangeDirectoryHostOutcome, HostError>>>>,
+    /// 收到的 `change_directory` 请求快照（call_id, current_cwd, directory, reason）。
+    cwd_requests: Arc<Mutex<Vec<CwdRequestRecord>>>,
 }
 
 impl Default for RecordingHost {
@@ -110,6 +120,8 @@ impl Default for RecordingHost {
             sandbox_result: Arc::new(Mutex::new(Err(HostError::Failed {
                 code: "approval not scripted".into(),
             }))),
+            cwd_results: Arc::new(Mutex::new(VecDeque::new())),
+            cwd_requests: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -234,6 +246,16 @@ impl RecordingHost {
     fn steer_trace(&self) -> Vec<SteerTrace> {
         self.steer_trace.lock().expect("lock").clone()
     }
+
+    /// 追加一次 `change_directory` 脚本化回执。
+    fn with_cwd_outcome(self, result: Result<ChangeDirectoryHostOutcome, HostError>) -> Self {
+        self.cwd_results.lock().expect("lock").push_back(result);
+        self
+    }
+
+    fn cwd_requests(&self) -> Vec<CwdRequestRecord> {
+        self.cwd_requests.lock().expect("lock").clone()
+    }
 }
 
 impl AgentHost for RecordingHost {
@@ -296,6 +318,38 @@ impl AgentHost for RecordingHost {
                     .expect("lock")
                     .push(HostTrace::Ask(call_id, questions.len()));
                 let result = self.ask_result.lock().expect("lock").clone();
+                let _ = reply.send(result);
+            }
+            AgentHostRequest::ChangeDirectory {
+                call_id,
+                current_cwd,
+                directory,
+                reason,
+                reply,
+            } => {
+                self.trace
+                    .lock()
+                    .expect("lock")
+                    .push(HostTrace::ChangeDirectory(
+                        call_id.clone(),
+                        directory.clone(),
+                    ));
+                self.cwd_requests.lock().expect("lock").push((
+                    call_id,
+                    current_cwd,
+                    directory,
+                    reason,
+                ));
+                let result = self
+                    .cwd_results
+                    .lock()
+                    .expect("lock")
+                    .pop_front()
+                    .unwrap_or_else(|| {
+                        Err(HostError::Failed {
+                            code: "change_directory not scripted".into(),
+                        })
+                    });
                 let _ = reply.send(result);
             }
             AgentHostRequest::BeginTool { call, reply } => {

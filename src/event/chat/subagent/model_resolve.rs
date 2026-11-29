@@ -376,31 +376,69 @@ pub(super) fn child_frozen_for(
 }
 
 /// 解析父会话的最新模型快照：
-/// - 若 `owner_session` 即窗格当前主会话，优先读窗格最新模型选择（支持用户在主窗格切换模型后被恢复的子 agent 继承）；
-/// - 若 `owner_session` 是嵌套的父子 agent 会话，优先读该父子会话的冻结模型快照。
+/// - 仅当 `pane` 仍绑定到 `root_session` 时才读取窗格最新模型选择；
+/// - 若 `owner_session` 是嵌套父子会话或窗格已切换到其它会话，按 `streams.frozen` / DB 快照 / 默认模型回退。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_parent_frozen_for_session(
     state: &AppState,
     streams: &ChatStreams,
+    database: Option<&crate::db::Database>,
+    workspace: &std::path::Path,
     pane: PaneId,
+    root_session: &str,
     owner_session: &str,
     child_session_id: &str,
 ) -> Option<FrozenModel> {
-    let is_pane_root = state
+    let pane_bound = state
         .pane_anywhere(pane)
         .and_then(|target| target.lx.chat.session_id.as_deref())
-        .is_some_and(|root| root == owner_session);
-    if is_pane_root {
-        resolve_frozen_for_pane(state, pane)
-            .or_else(|| streams.frozen.get(owner_session).cloned())
-            .or_else(|| streams.frozen.get(child_session_id).cloned())
+        .is_some_and(|active| active == root_session);
+    if pane_bound {
+        if owner_session == root_session {
+            resolve_frozen_for_pane(state, pane)
+                .or_else(|| streams.frozen.get(owner_session).cloned())
+                .or_else(|| streams.frozen.get(child_session_id).cloned())
+        } else {
+            streams
+                .frozen
+                .get(owner_session)
+                .cloned()
+                .or_else(|| resolve_frozen_for_pane(state, pane))
+                .or_else(|| streams.frozen.get(child_session_id).cloned())
+        }
     } else {
         streams
             .frozen
             .get(owner_session)
             .cloned()
-            .or_else(|| resolve_frozen_for_pane(state, pane))
             .or_else(|| streams.frozen.get(child_session_id).cloned())
+            .or_else(|| resolve_db_session_frozen(state, database, workspace, owner_session))
+            .or_else(|| resolve_db_session_frozen(state, database, workspace, child_session_id))
+            .or_else(|| {
+                state
+                    .models
+                    .default_selection()
+                    .and_then(|selection| FrozenModel::resolve(&state.models, &selection))
+            })
     }
+}
+
+fn resolve_db_session_frozen(
+    state: &AppState,
+    database: Option<&crate::db::Database>,
+    workspace: &std::path::Path,
+    session_id: &str,
+) -> Option<FrozenModel> {
+    let snapshot = database?
+        .chat_session_model(workspace, session_id)
+        .ok()
+        .flatten()?;
+    let selection = state.models.normalize_selection(ModelSelection {
+        provider: snapshot.provider,
+        model: snapshot.model,
+        variant: snapshot.variant,
+    });
+    FrozenModel::resolve(&state.models, &selection)
 }
 
 /// 从窗格当前模型配置解析 `FrozenModel`。

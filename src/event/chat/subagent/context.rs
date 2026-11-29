@@ -180,6 +180,7 @@ pub(crate) struct CapturedChildPromptInputs {
     pub mcp: Arc<crate::mcp::McpToolSnapshot>,
 }
 
+#[cfg(test)]
 pub(crate) fn capture_child_prompt_inputs(
     state: &crate::app::state::AppState,
     persistence: &crate::db::service::Persistence,
@@ -199,6 +200,7 @@ pub(crate) fn capture_child_prompt_inputs(
         frozen,
         role,
         &sandbox,
+        None,
     )
 }
 
@@ -212,19 +214,33 @@ pub(crate) fn capture_child_prompt_inputs_with_sandbox(
     frozen: &crate::app::state::FrozenModel,
     role: AgentRole,
     sandbox: &crate::config::sandbox::SandboxSettings,
+    expected_root_session: Option<&str>,
 ) -> CapturedChildPromptInputs {
+    let pane_bound = expected_root_session.is_none_or(|root| {
+        state
+            .pane_anywhere(parent_pane)
+            .and_then(|pane| pane.lx.chat.session_id.as_deref())
+            == Some(root)
+    });
+    let workspace_root = if pane_bound {
+        state.workspace_cwd_for_pane(parent_pane)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| workspace.to_path_buf());
     let environment = crate::chat::prompt::environment_snapshot_with_sandbox(
         &crate::platform::EnvironmentFacts::capture(),
-        Some(cwd),
+        Some(&workspace_root),
         Some(cwd),
         &[],
         sandbox,
     );
-    let workspace_trusted = persistence.is_trusted(cwd) || persistence.is_trusted(workspace);
+    let workspace_trusted =
+        persistence.is_trusted(&workspace_root) || persistence.is_trusted(workspace);
     let effective_subagents = crate::config::subagents::merge_project_roles_for_paths(
         &state.subagents_config,
         Some(workspace),
-        Some(cwd),
+        Some(&workspace_root),
         workspace_trusted,
     );
     let role_spec = effective_subagents.resolve_role(role.as_str());
@@ -239,9 +255,13 @@ pub(crate) fn capture_child_prompt_inputs_with_sandbox(
     };
     let mcp = if capabilities.allow_mcp {
         let empty = std::collections::BTreeSet::new();
-        let disabled = state
-            .pane_anywhere(parent_pane)
-            .map_or(&empty, |pane| pane.lx.disabled_mcp_servers());
+        let disabled = if pane_bound {
+            state
+                .pane_anywhere(parent_pane)
+                .map_or(&empty, |pane| pane.lx.disabled_mcp_servers())
+        } else {
+            &empty
+        };
         super::super::mcp::snapshot_for_turn_with_disabled(persistence, Some(workspace), disabled)
     } else {
         Arc::new(crate::mcp::McpToolSnapshot::default())
@@ -259,8 +279,8 @@ pub(crate) fn capture_child_prompt_inputs_with_sandbox(
     let instructions = crate::chat::agent::load_instructions(
         crate::config::user_data_root().ok().as_deref(),
         Some(workspace),
-        Some(cwd),
-        persistence.is_trusted(cwd) || persistence.is_trusted(workspace),
+        Some(&workspace_root),
+        workspace_trusted,
     )
     .render_prompt_section();
     let system_prompt_override = role_spec.and_then(|spec| spec.system_prompt_override);

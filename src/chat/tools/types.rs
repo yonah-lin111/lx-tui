@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 /// 稳定工具名清单（错误消息、系统提示与测试共用一份，不各写一遍）。
-pub const TOOL_NAMES: [&str; 10] = [
+pub const TOOL_NAMES: [&str; 11] = [
     "read",
     "search",
     "web_search",
@@ -18,6 +18,7 @@ pub const TOOL_NAMES: [&str; 10] = [
     "update_plan",
     "ask",
     "curr_time",
+    "change_directory",
 ];
 
 /// 同一响应内允许并行执行的内置只读工具（顺序仅用于可读性）。
@@ -373,6 +374,13 @@ pub enum ToolExecutionResult {
     Hybrid(Box<crate::chat::hybrid::HybridOutcome>),
     /// 实时 UTC 时钟读取结果（`YYYY-MM-DD HH:MM:SS UTC`）。
     CurrentTime { current_time: String },
+    /// 会话工作目录切换结果。
+    ChangeDirectory {
+        from: PathBuf,
+        to: PathBuf,
+        changed: bool,
+        reason: Option<String>,
+    },
     /// MCP 工具或 resources 工具的结果（文本 + 已归档图片）。
     Mcp(Box<McpToolResult>),
     /// 联网搜索结果（Exa / Tavily 双引擎回退后的逐条查询结局）。

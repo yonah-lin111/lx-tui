@@ -322,6 +322,23 @@ impl Database {
         if version < 42 {
             self.migrate_v42_agent_session_binding()?;
         }
+        if version < 43 {
+            self.migrate_v43_cwd_switch()?;
+        }
+        Ok(())
+    }
+
+    /// v43：新增 `agent_session.cwd`（会话生效目录覆盖，NULL = 跟随启动工作区）
+    /// 与 `agent_cwd_switch` 目录切换时间线表。
+    fn migrate_v43_cwd_switch(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        if !column_exists(&transaction, "agent_session", "cwd")? {
+            transaction.execute_batch("ALTER TABLE agent_session ADD COLUMN cwd TEXT;")?;
+        }
+        transaction.execute_batch(SCHEMA_V43_CWD_SWITCH)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 43)?;
+        transaction.commit()?;
         Ok(())
     }
 

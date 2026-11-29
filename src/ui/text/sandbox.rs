@@ -17,6 +17,13 @@ pub fn permission_switch_notice_head(mode_label: &str, time: &str) -> String {
     format!("mode: {mode_label} · {time}")
 }
 
+/// `/cd` 命令描述、参数占位提示与反馈文案。
+pub const LX_CD_COMMAND_DESC: &str = "Change the session working directory";
+pub const LX_CD_ARG_HINT: &str = "[path]";
+pub const LX_CD_STANDALONE_FAILED: &str = "Run /cd on its own line";
+pub const LX_CD_BUSY: &str = "Cannot change directory while a response is running";
+pub const LX_CD_EMPTY_AT_STARTUP: &str = "Already in startup directory; enter a path to switch";
+
 /// `/permission` 命令描述。
 pub const LX_PERMISSION_COMMAND_DESC: &str = "Switch the sandbox mode for this session";
 /// `/permission` 命令面板标题。
@@ -42,6 +49,10 @@ pub const LX_APPROVAL_ESCALATION: &str = "Sandbox escalation";
 pub const LX_APPROVAL_RETRY: &str = "Sandbox blocked command";
 /// 沙箱审批命令面板：规则文件 `prompt` 标题。
 pub const LX_APPROVAL_RULE: &str = "Sandbox rule requires approval";
+/// 沙箱审批命令面板：外部工作目录切换标题与上下文标签。
+pub const LX_APPROVAL_CHANGE_DIR: &str = "Directory switch approval";
+pub const LX_APPROVAL_FROM_LABEL: &str = "From:";
+pub const LX_APPROVAL_TO_LABEL: &str = "To:";
 /// 沙箱审批命令面板：子 agent 来源角标与上下文标签。
 pub const LX_APPROVAL_SUBAGENT_TAG: &str = "[Subagent]";
 pub const LX_APPROVAL_SUBAGENT_LABEL: &str = "Subagent:";
@@ -64,6 +75,7 @@ pub fn approval_right_title(is_subagent: bool, pending_after_front: usize) -> Op
 
 /// 审批选项文案。
 pub const LX_APPROVAL_OPT_ONCE: &str = "Approve once";
+pub const LX_APPROVAL_OPT_APPROVE_MOVE: &str = "Approve & move";
 pub const LX_APPROVAL_OPT_SESSION: &str = "Approve for session";
 pub const LX_APPROVAL_OPT_ALWAYS_ALLOW: &str = "Always allow prefix";
 pub const LX_APPROVAL_OPT_ALLOW_ALL: &str = "Allow all for this session";
@@ -83,3 +95,45 @@ pub const LX_APPROVAL_ALLOW_ALL_BADGE: &str = "Auto-approve";
 pub const LX_APPROVAL_FOOTER_ESCALATION: &str = "↑↓ select · ↵ confirm · y/a/A/n · esc deny";
 pub const LX_APPROVAL_FOOTER_ONCE: &str = "↑↓ select · ↵ confirm · y/A/n · esc deny";
 pub const LX_APPROVAL_FOOTER_RETRY: &str = "↑↓ select · ↵ confirm · r/a/A/n · esc deny";
+
+/// 目录切换提示条目标题（独立时间线条目）。
+pub const LX_CWD_SWITCH_NOTICE_TITLE: &str = "Working directory";
+
+/// 目录切换提示条目标题：连续多条合并时带数量（`Working directory x2`）。
+pub fn cwd_switch_notice_title(count: usize) -> String {
+    if count > 1 {
+        format!("{LX_CWD_SWITCH_NOTICE_TITLE} x{count}")
+    } else {
+        LX_CWD_SWITCH_NOTICE_TITLE.to_string()
+    }
+}
+
+/// 目录切换提示条目的目标行：`cwd: ~/projects/opencode-v2 · 14:25`。
+pub fn cwd_switch_notice_head(path: &str, time: &str) -> String {
+    format!("cwd: {path} · {time}")
+}
+
+/// 目录切换卡片展开首行的前后跃迁描述。
+pub fn cwd_switch_transition(from_path: &str, to_path: &str) -> String {
+    format!("switched {from_path} -> {to_path}")
+}
+
+/// `/cd` 切目录成功后的窗格内提示文案。
+pub fn cwd_switched_toast(path: &str) -> String {
+    format!("Working directory: {path}")
+}
+
+/// `/cd` 目标与当前目录相同时的窗格内提示文案。
+pub fn cwd_already_in_toast(path: &str) -> String {
+    format!("Already in {path}")
+}
+
+/// `/resume` 恢复会话时已保存目录失效并回退到启动目录的警告文案。
+pub fn cwd_missing_reverted_toast(missing: &str, startup: &str) -> String {
+    format!("Saved directory missing ({missing}); reverted to {startup}")
+}
+
+/// `/cd` 切换失败的错误文案。
+pub fn cwd_switch_failed_toast(reason: &str) -> String {
+    format!("Failed to change directory: {reason}")
+}

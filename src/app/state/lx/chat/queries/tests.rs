@@ -513,3 +513,10 @@ fn scan_summary_group_rejects_leading_manual_thought_and_bridges_newline_whitesp
     assert!(!chat.tool_hidden_by_collapsed_summary("m2", "c0"));
     assert!(!chat.tool_hidden_by_collapsed_summary("m2", "c2"));
 }
+
+#[test]
+fn change_directory_is_excluded_from_summary_collapsible_tools() {
+    assert!(!is_summary_collapsible_tool_name("change_directory"));
+    assert!(is_summary_collapsible_tool_name("read"));
+    assert!(is_summary_collapsible_tool_name("exec_command"));
+}

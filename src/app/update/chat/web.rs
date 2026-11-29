@@ -646,6 +646,7 @@ pub fn on_ai_web_session_loaded(
     target.lx.clear_agents();
     target.lx.compact.reset();
     target.lx.model_switch.reset();
+    target.lx.cwd_switch.reset();
     target.lx.recap.reset();
     target.lx.clear_rewind();
     target.lx.web_report = None;

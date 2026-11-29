@@ -21,6 +21,7 @@ pub mod btw;
 pub mod compact;
 pub(crate) mod composer;
 mod connect;
+pub mod cwd_switch;
 mod detail_compact;
 mod detail_report;
 mod detail_rewind;
@@ -83,6 +84,9 @@ pub use connect::{
     on_models_refreshed, on_preset_connected, on_preset_disconnected, on_preset_oauth_failed,
     on_preset_oauth_prompt, open_connect_panel, scroll_connect, set_connect_selection,
     set_connect_viewport,
+};
+pub use cwd_switch::{
+    apply_session_cwd_switched, set_cwd_switches, sync_session_cwd_after_rewind, toggle_cwd_switch,
 };
 pub use detail_compact::{
     DetailCompactResult, handle_finished as on_detail_compact_finished,
@@ -210,6 +214,10 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
     if slash::try_submit_rename_command(state, pane) {
         return true;
     }
+    // `/cd` 是会话目录切换命令：允许在空闲草稿态执行，但响应运行期间拦截。
+    if slash::try_submit_cd_command(state, pane) {
+        return true;
+    }
     let has_non_empty_lx_draft = state
         .pane_anywhere(pane)
         .is_some_and(|target| state.is_lx_pane(pane) && !target.lx.input.trim().is_empty());
@@ -315,7 +323,7 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
         return true;
     };
     let reference_root = state
-        .workspace_cwd_for_pane(pane)
+        .session_cwd_for_pane(pane)
         .unwrap_or_else(|| workspace.clone());
     let prepared = match crate::chat::prepare_user_message(&reference_root, &draft, &[]) {
         Ok(prepared) => prepared,
@@ -588,7 +596,7 @@ pub fn on_turn_failed(state: &mut AppState, pane: PaneId, generation: u64) -> bo
 /// 流 delta 回投：只更新匹配 `(pane, session, generation)` 的视图。
 /// 整轮终态由 `on_stream_finished` 处理；旧 generation / 其它窗格事件在此丢弃。
 pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDelta]) -> bool {
-    let project_root = state.project_root_for_pane(key.pane);
+    let project_root = state.chat_project_root_for_pane(key.pane);
     let Some(target) = state.pane_mut_anywhere(key.pane) else {
         return false;
     };
@@ -827,7 +835,7 @@ pub(crate) fn request_report_drain_if_idle(state: &mut AppState, pane: PaneId) -
 /// 一致）；会话切换/窗格关闭/旧 generation 一律忽略，调用方据此拒绝执行文件 IO。
 /// 返回是否产生状态变化（供事件层安排下一帧渲染）。
 pub fn on_tool_pending(state: &mut AppState, key: &RequestKey, call_id: &str) -> bool {
-    let project_root = state.project_root_for_pane(key.pane);
+    let project_root = state.chat_project_root_for_pane(key.pane);
     let Some(target) = state.pane_mut_anywhere(key.pane) else {
         return false;
     };
@@ -882,7 +890,7 @@ pub fn on_tool_settled(
     result_json: Option<String>,
     error: Option<String>,
 ) -> bool {
-    let project_root = state.project_root_for_pane(key.pane);
+    let project_root = state.chat_project_root_for_pane(key.pane);
     let Some(target) = state.pane_mut_anywhere(key.pane) else {
         return false;
     };

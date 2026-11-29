@@ -5,6 +5,7 @@ mod approval;
 mod ask;
 mod compact;
 mod connect;
+mod cwd_switch;
 mod detail_commands;
 mod detail_history;
 mod fork;

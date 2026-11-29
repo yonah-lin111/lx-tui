@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::chat::tools::ToolExecutionResult;
 
 mod budget;
+pub mod cwd_switch;
 mod envelope;
 pub mod exec;
 mod instructions;
@@ -23,6 +24,7 @@ mod role;
 mod status;
 
 pub use budget::*;
+pub use cwd_switch::render_cwd_switch_update;
 pub use envelope::*;
 pub use instructions::{
     AGENTS_MD_SEPARATOR, CANDIDATE_AGENT_FILENAMES, DEFAULT_AGENTS_MD_FILENAME,
@@ -53,9 +55,9 @@ mod tests;
 /// 工具面：决定一次请求声明哪些工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSurface {
-    /// 主 agent：现有内置工具 + 8 个控制工具。
+    /// 主 agent：现有内置工具 + 8 个控制工具（19 项）。
     Main,
-    /// Hybrid 主 agent：18 项原生工具 + `hybrid_agent` 外部 Agent 编排工具。
+    /// Hybrid 主 agent：19 项原生工具 + `hybrid_agent` 外部 Agent 编排工具（20 项）。
     HybridMain,
     /// 只读调查。
     Explorer,
@@ -65,14 +67,14 @@ pub enum ToolSurface {
     ExecutorCoordinator,
     /// 专职监控子 agent：4 项工具（`read`, `search`, `exec_command`, `write_stdin`），任何深度均不含写文件与控制工具。
     Monitor,
-    /// CLI exec 无头主 agent：剔除交互式 ask 后的全部主工具（17 项）。
+    /// CLI exec 无头主 agent：剔除交互式 ask 后的全部主工具（18 项）。
     ExecMain,
     /// 旁路问答（`/btw`）：只读文件检索与时间，不暴露进程、写入或控制工具。
     Btw,
 }
 
 /// 主 agent 工具名（顺序即呈现顺序）。
-const MAIN_TOOLS: [&str; 18] = [
+const MAIN_TOOLS: [&str; 19] = [
     "read",
     "search",
     "web_search",
@@ -83,6 +85,7 @@ const MAIN_TOOLS: [&str; 18] = [
     "update_plan",
     "ask",
     "curr_time",
+    "change_directory",
     "spawn_agent",
     "send_input",
     "interrupt_agent",
@@ -93,8 +96,8 @@ const MAIN_TOOLS: [&str; 18] = [
     "cancel_agent_input",
 ];
 
-/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 18 项 + `hybrid_agent`（顺序即呈现顺序）。
-const HYBRID_MAIN_TOOLS: [&str; 19] = [
+/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 19 项 + `hybrid_agent`（顺序即呈现顺序）。
+const HYBRID_MAIN_TOOLS: [&str; 20] = [
     "read",
     "search",
     "web_search",
@@ -105,6 +108,7 @@ const HYBRID_MAIN_TOOLS: [&str; 19] = [
     "update_plan",
     "ask",
     "curr_time",
+    "change_directory",
     "spawn_agent",
     "send_input",
     "interrupt_agent",
@@ -117,7 +121,7 @@ const HYBRID_MAIN_TOOLS: [&str; 19] = [
 ];
 
 /// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask`，顺序保持一致。
-const EXEC_MAIN_TOOLS: [&str; 17] = [
+const EXEC_MAIN_TOOLS: [&str; 18] = [
     "read",
     "search",
     "web_search",
@@ -127,6 +131,7 @@ const EXEC_MAIN_TOOLS: [&str; 17] = [
     "write_stdin",
     "update_plan",
     "curr_time",
+    "change_directory",
     "spawn_agent",
     "send_input",
     "interrupt_agent",

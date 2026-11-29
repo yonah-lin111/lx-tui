@@ -550,3 +550,21 @@ ALTER TABLE agent_message_attachment_v41 RENAME TO agent_message_attachment;
 CREATE INDEX IF NOT EXISTS idx_agent_message_attachment_message
     ON agent_message_attachment(message_id, position);
 "#;
+
+/// v43：会话生效目录切换时间线表（与消息/notice/compact/模型/权限切换共用 sequence）。
+pub(in crate::db::migration) const SCHEMA_V43_CWD_SWITCH: &str = r#"
+CREATE TABLE IF NOT EXISTS agent_cwd_switch (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    external_id TEXT NOT NULL UNIQUE,
+    session_id TEXT NOT NULL REFERENCES agent_session(external_id) ON DELETE CASCADE,
+    sequence INTEGER NOT NULL,
+    from_cwd TEXT NOT NULL,
+    to_cwd TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('user', 'tool')),
+    injected_prompt TEXT NOT NULL DEFAULT '',
+    created_at_ms INTEGER NOT NULL,
+    UNIQUE(session_id, sequence)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_cwd_switch_session_seq
+    ON agent_cwd_switch(session_id, sequence);
+"#;

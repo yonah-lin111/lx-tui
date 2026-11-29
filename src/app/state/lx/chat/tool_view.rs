@@ -309,6 +309,42 @@ mod web_search;
 pub use mcp::{McpDetailView, McpImageView};
 pub use web_search::{MAX_RESULT_LINE_CHARS, WebSearchDetailView};
 
+/// `change_directory` 工具的展示视图（实时结算与历史重载共用同一解码口径）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CwdToolDetailView {
+    pub from: String,
+    pub to: String,
+    pub changed: bool,
+    pub reason: Option<String>,
+}
+
+impl CwdToolDetailView {
+    /// 由已解析的结果 JSON 构造（`ToolDetailView::from_result_json` 共用）。
+    pub fn from_value(value: &Value) -> Option<Self> {
+        if value.get("tool").and_then(Value::as_str)? != "change_directory" {
+            return None;
+        }
+        let from = value.get("from")?.as_str()?.to_string();
+        let to = value.get("to")?.as_str()?.to_string();
+        let changed = value
+            .get("changed")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| from != to);
+        let reason = value
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string);
+        Some(Self {
+            from,
+            to,
+            changed,
+            reason,
+        })
+    }
+}
+
 /// 工具详情视图：进程/计划/提问走各自快照，文件工具走**已解码的差异**，
 /// `search` 走可复制的命中行，`web_search` 走查询词与结果窗口。
 ///
@@ -329,6 +365,7 @@ pub enum ToolDetailView {
     Search(SearchDetailView),
     Mcp(McpDetailView),
     WebSearch(WebSearchDetailView),
+    Cwd(CwdToolDetailView),
 }
 
 /// `search` 的单条命中：文件、1-based 行号与命中行文本。
@@ -576,6 +613,7 @@ impl ToolDetailView {
                 Some(result_json?),
                 "{}",
             )?)),
+            "change_directory" => Some(Self::Cwd(CwdToolDetailView::from_value(&value)?)),
             _ => None,
         }
     }

@@ -18,8 +18,8 @@ impl ToolExecutor for PolicyExecutor {
         ToolFailure::new(ToolErrorCode::Io, "unused").into_result(Vec::new())
     }
 
-    fn sandbox_plan(&self) -> Option<&SandboxPlan> {
-        Some(&self.plan)
+    fn sandbox_plan(&self) -> Option<SandboxPlan> {
+        Some(self.plan.clone())
     }
 }
 
@@ -549,4 +549,161 @@ async fn approved_for_session_produces_summary_on_override() {
     assert!(summary.for_session);
     assert_eq!(summary.kind, SandboxApprovalKind::Rule);
     assert_eq!(summary.prefix_range, Some((0, 13)));
+}
+
+#[tokio::test]
+async fn update_sandbox_plan_swaps_visible_plan_and_file_write_edit_checks() {
+    use crate::chat::process::{ProcessManager, ProcessOwner};
+    use crate::config::sandbox::SandboxMode;
+    use crate::db::chat::ToolCallTicket;
+
+    let fixture = Fixture::new("update-sandbox-plan");
+    let dir = crate::platform::sandbox::roots::normalize_path(
+        &std::fs::canonicalize(fixture.path()).expect("canonical dir"),
+    );
+    let existing = dir.join("existing.txt");
+    std::fs::write(&existing, "alpha\n").expect("seed existing file");
+
+    let read_only_plan = SandboxPlan::for_turn(
+        &SandboxSettings {
+            mode: SandboxMode::ReadOnly,
+            ..SandboxSettings::default()
+        },
+        &dir,
+    );
+    let workspace_write_plan = SandboxPlan::for_turn(
+        &SandboxSettings {
+            mode: SandboxMode::WorkspaceWrite,
+            ..SandboxSettings::default()
+        },
+        &dir,
+    );
+
+    let manager = Arc::new(ProcessManager::new(
+        ProcessOwner {
+            workspace: dir.clone(),
+            chat_session_id: "chat-sandbox-swap".into(),
+            runtime_epoch: "epoch-sandbox-swap".into(),
+        },
+        None,
+    ));
+    let tools = AgentTools::new(
+        Arc::clone(&manager),
+        Arc::new(tokio::sync::Mutex::new(TurnExecution::default())),
+    )
+    .with_sandbox(read_only_plan.clone());
+    let cloned_tools = tools.clone();
+
+    assert_eq!(tools.sandbox_plan(), Some(read_only_plan.clone()));
+    assert_eq!(cloned_tools.sandbox_plan(), Some(read_only_plan.clone()));
+
+    let write_call = ReadyToolCall {
+        call_id: "call-write-1".into(),
+        name: "write".into(),
+        arguments_json: serde_json::json!({
+            "path": "created.txt",
+            "content": "hello\n"
+        })
+        .to_string(),
+        ordinal: 0,
+    };
+    let edit_call = ReadyToolCall {
+        call_id: "call-edit-1".into(),
+        name: "edit".into(),
+        arguments_json: serde_json::json!({
+            "patch": "*** Begin Patch\n*** Update File: existing.txt\n@@\n-alpha\n+beta\n*** End Patch"
+        })
+        .to_string(),
+        ordinal: 1,
+    };
+    let ticket = ToolCallTicket {
+        session_id: "chat-sandbox-swap".into(),
+        message_id: "msg-1".into(),
+        call_id: "call-edit-1".into(),
+        position: 1,
+        started_at_ms: 0,
+    };
+
+    // 初始为 ReadOnly：write 与 edit 均被沙箱拦截。
+    assert_eq!(
+        tools.execute(&dir, &write_call).await.error_code(),
+        Some(ToolErrorCode::SandboxDenied)
+    );
+    assert!(!fixture.exists("created.txt"));
+    assert_eq!(
+        tools
+            .execute_tracked(&dir, &edit_call, &ticket)
+            .await
+            .error_code(),
+        Some(ToolErrorCode::SandboxDenied)
+    );
+    assert_eq!(fixture.read("existing.txt"), "alpha\n");
+
+    // 切换为 WorkspaceWrite：立即对后续 sandbox_plan()（含克隆句柄）和 write/edit 生效。
+    tools.update_sandbox_plan(workspace_write_plan.clone());
+    assert_eq!(tools.sandbox_plan(), Some(workspace_write_plan.clone()));
+    assert_eq!(cloned_tools.sandbox_plan(), Some(workspace_write_plan));
+
+    let write_result = tools.execute(&dir, &write_call).await;
+    assert!(
+        matches!(
+            write_result,
+            ToolExecutionResult::Write { created: true, .. }
+        ),
+        "expected write success after sandbox swap, got {write_result:?}"
+    );
+    assert_eq!(fixture.read("created.txt"), "hello\n");
+
+    let edit_result = tools.execute_tracked(&dir, &edit_call, &ticket).await;
+    assert!(
+        matches!(edit_result, ToolExecutionResult::Edit { .. }),
+        "expected edit success after sandbox swap, got {edit_result:?}"
+    );
+    assert_eq!(fixture.read("existing.txt"), "beta\n");
+
+    // 切回 ReadOnly：再次立即拦截后续 write 与 edit。
+    tools.update_sandbox_plan(read_only_plan.clone());
+    assert_eq!(tools.sandbox_plan(), Some(read_only_plan));
+
+    let second_write_call = ReadyToolCall {
+        call_id: "call-write-2".into(),
+        name: "write".into(),
+        arguments_json: serde_json::json!({
+            "path": "blocked.txt",
+            "content": "nope\n"
+        })
+        .to_string(),
+        ordinal: 2,
+    };
+    let second_edit_call = ReadyToolCall {
+        call_id: "call-edit-2".into(),
+        name: "edit".into(),
+        arguments_json: serde_json::json!({
+            "patch": "*** Begin Patch\n*** Update File: existing.txt\n@@\n-beta\n+gamma\n*** End Patch"
+        })
+        .to_string(),
+        ordinal: 3,
+    };
+    let ticket2 = ToolCallTicket {
+        session_id: "chat-sandbox-swap".into(),
+        message_id: "msg-1".into(),
+        call_id: "call-edit-2".into(),
+        position: 3,
+        started_at_ms: 0,
+    };
+    assert_eq!(
+        tools.execute(&dir, &second_write_call).await.error_code(),
+        Some(ToolErrorCode::SandboxDenied)
+    );
+    assert!(!fixture.exists("blocked.txt"));
+    assert_eq!(
+        tools
+            .execute_tracked(&dir, &second_edit_call, &ticket2)
+            .await
+            .error_code(),
+        Some(ToolErrorCode::SandboxDenied)
+    );
+    assert_eq!(fixture.read("existing.txt"), "beta\n");
+
+    manager.shutdown().await;
 }

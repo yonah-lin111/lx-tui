@@ -15,113 +15,13 @@ use crate::chat::agent::{
     NOT_ACTIVE_CODE, NOT_FOUND_CODE, SubagentInputItem, SubagentOutcome, allocate_child_path,
     joined_input_text,
 };
-use crate::db::chat::{ModelSnapshot, PersistedInputItem, SubagentQueueState, SubagentRecord};
-use crate::db::{Database, new_external_id};
+use crate::db::chat::{ModelSnapshot, PersistedInputItem, SubagentRecord};
+use crate::db::new_external_id;
 
-/// 根会话树快照：根会话、调用者深度/路径与整树子 agent 记录。
-pub(super) struct SubagentTree {
-    /// 根会话 external id。
-    pub root_session: String,
-    /// 调用者（发起控制工具的会话）所处深度；根为 0。
-    pub caller_depth: usize,
-    /// 调用者的规范路径；根为 `/root`。
-    pub caller_path: String,
-    /// 整棵树的子 agent 记录（按创建时间升序）。
-    pub records: Vec<SubagentRecord>,
-}
-
-/// 读取根会话树快照；旧库或空树时回退到当前会话的直接子 agent 列表。
-pub(super) fn load_subagent_tree(
-    database: &Database,
-    workspace: &Path,
-    session: &str,
-) -> SubagentTree {
-    let (root_session, caller_depth, caller_path) = database
-        .resolve_session_tree_root(workspace, session)
-        .unwrap_or_else(|_| {
-            (
-                session.to_string(),
-                0,
-                crate::chat::agent::ROOT_AGENT_PATH.to_string(),
-            )
-        });
-    let records = database
-        .list_subagent_tree(workspace, &root_session)
-        .or_else(|_| database.list_subagents(workspace, session))
-        .unwrap_or_default();
-    SubagentTree {
-        root_session,
-        caller_depth,
-        caller_path,
-        records,
-    }
-}
-
-/// 三合一寻址（`agent_id` / `nickname` / 绝对或相对 `agent_path`）在整棵树内解析目标。
-pub(super) fn resolve_tree_target<'a>(
-    tree: &'a SubagentTree,
-    target: &str,
-) -> Option<&'a SubagentRecord> {
-    tree.records.iter().find(|record| {
-        crate::chat::agent::matches_agent_target(
-            &record.agent_id,
-            record.nickname.as_deref(),
-            Some(&record.agent_path),
-            &tree.caller_path,
-            target,
-        )
-    })
-}
-
-/// 目标自身与其所有后代路径（按树的记录集合展开）。
-pub(super) fn subtree_paths(records: &[SubagentRecord], target_path: &str) -> Vec<String> {
-    let prefix = format!(
-        "{}/",
-        target_path.trim_end_matches('/').to_ascii_lowercase()
-    );
-    let mut paths = vec![target_path.to_string()];
-    for record in records {
-        let candidate = record.agent_path.to_ascii_lowercase();
-        if candidate != target_path.to_ascii_lowercase() && candidate.starts_with(&prefix) {
-            paths.push(record.agent_path.clone());
-        }
-    }
-    paths
-}
-
-/// 整棵根会话树中正在运行的子 agent 数量。
-pub(super) fn running_in_tree(streams: &ChatStreams, root_session: &str) -> usize {
-    streams
-        .subagents
-        .values()
-        .filter(|handle| handle.root_session == root_session && handle.status == STATUS_RUNNING)
-        .count()
-}
-
-/// 整树排队状态：按每个子 agent 的真实父会话分别读取后合并（孙 agent 的队列也可见）。
-pub(super) fn tree_queue_states(
-    database: &Database,
-    workspace: &Path,
-    tree: &SubagentTree,
-) -> std::collections::HashMap<String, SubagentQueueState> {
-    let mut parents: Vec<&str> = vec![tree.root_session.as_str()];
-    for record in &tree.records {
-        let parent = record.parent_session_id.as_str();
-        if !parents.contains(&parent) {
-            parents.push(parent);
-        }
-    }
-    let mut states = std::collections::HashMap::new();
-    for parent in parents {
-        for (agent_id, state) in database
-            .subagent_queue_states(workspace, parent)
-            .unwrap_or_default()
-        {
-            states.insert(agent_id, state);
-        }
-    }
-    states
-}
+pub(super) use super::tree::{
+    SubagentTree, load_subagent_tree, resolve_tree_target, running_in_tree, subtree_paths,
+    tree_queue_states,
+};
 
 /// spawn：角色与模型校验 → 树深度/整树并发检查 → 图片严格归档 → 事务落库 → 注册句柄并标记活动 → 启动首轮 → 回执。
 #[allow(clippy::too_many_arguments)]
@@ -153,14 +53,15 @@ pub(super) fn spawn(
         .cloned()
         .or_else(|| super::workspace_for_pane(state, key.pane))
         .ok_or_else(|| "subagent workspace unavailable".to_string())?;
-    let cwd = state
+    let startup_cwd = state
         .workspace_cwd_for_pane(key.pane)
         .unwrap_or_else(|| workspace.clone());
-    let workspace_trusted = persistence.is_trusted(&cwd) || persistence.is_trusted(&workspace);
+    let workspace_trusted =
+        persistence.is_trusted(&startup_cwd) || persistence.is_trusted(&workspace);
     let effective_subagents = crate::config::subagents::merge_project_roles_for_paths(
         &state.subagents_config,
         Some(&workspace),
-        Some(&cwd),
+        Some(&startup_cwd),
         workspace_trusted,
     );
     let role_spec = effective_subagents
@@ -171,6 +72,30 @@ pub(super) fn spawn(
         .database()
         .ok_or_else(|| "subagent persistence unavailable".to_string())?;
     let tree = load_subagent_tree(database, &workspace, &parent_session);
+    let pane_cwd = || {
+        state
+            .session_cwd_for_pane(key.pane)
+            .filter(|dir| dir.is_dir())
+    };
+    let cwd =
+        if parent_session != tree.root_session || streams.subagents.contains_key(&parent_session) {
+            streams
+                .subagents
+                .get(&parent_session)
+                .map(|handle| handle.cwd.clone())
+                .filter(|dir| dir.is_dir())
+                .or_else(|| {
+                    database
+                        .session_cwd(&workspace, &parent_session)
+                        .ok()
+                        .flatten()
+                        .filter(|dir| dir.is_dir())
+                })
+                .or_else(pane_cwd)
+                .unwrap_or_else(|| startup_cwd.clone())
+        } else {
+            pane_cwd().unwrap_or_else(|| startup_cwd.clone())
+        };
     let max_depth = state
         .subagents_config
         .max_depth
@@ -460,7 +385,10 @@ pub(super) fn send_input(
         let parent_frozen = super::model_resolve::resolve_parent_frozen_for_session(
             state,
             streams,
+            Some(database),
+            &workspace,
             key.pane,
+            &tree.root_session,
             &owner_session,
             &record.child_session_id,
         )
@@ -471,9 +399,16 @@ pub(super) fn send_input(
         .frozen
         .insert(record.child_session_id.clone(), frozen.clone());
 
-    let cwd = state
+    let startup_cwd = state
         .workspace_cwd_for_pane(key.pane)
         .unwrap_or_else(|| workspace.clone());
+    let cwd = resolve_child_cwd(
+        streams,
+        database,
+        &workspace,
+        &record.child_session_id,
+        &startup_cwd,
+    );
     let (persisted_items, _) = prepare_input_items(
         &record.child_session_id,
         &cwd,
@@ -710,11 +645,18 @@ pub(super) fn resume(
         })?;
     streams.resumed_subagents.insert(agent_id.to_string());
 
+    let pane_bound = state.pane_anywhere(key.pane).is_some_and(|target| {
+        target.lx.chat.session_id.as_deref() == Some(tree.root_session.as_str())
+    });
     if let Some(parent_frozen) = streams
         .frozen
         .get(&owner_session)
         .cloned()
-        .or_else(|| super::model_resolve::resolve_frozen_for_pane(state, key.pane))
+        .or_else(|| {
+            pane_bound
+                .then(|| super::model_resolve::resolve_frozen_for_pane(state, key.pane))
+                .flatten()
+        })
         .or_else(|| streams.frozen.get(&record.child_session_id).cloned())
     {
         let frozen =
@@ -886,7 +828,10 @@ pub(crate) fn schedule_next_queued_input_with_done(
     let parent_frozen = super::model_resolve::resolve_parent_frozen_for_session(
         state,
         streams,
+        Some(database),
+        workspace,
         parent_key.pane,
+        &root_session,
         &parent_session,
         &record.child_session_id,
     )
@@ -897,22 +842,43 @@ pub(crate) fn schedule_next_queued_input_with_done(
         .insert(record.child_session_id.clone(), frozen.clone());
 
     // 认领前先严格校验本条输入及保留历史中的归档图片：缺失或损坏则标为 blocked（不进 running）。
-    let cwd = state
-        .workspace_cwd_for_pane(parent_key.pane)
-        .unwrap_or_else(|| workspace.to_path_buf());
+    let pane_bound = state
+        .pane_anywhere(parent_key.pane)
+        .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(root_session.as_str()));
+    let startup_cwd = if pane_bound {
+        state.workspace_cwd_for_pane(parent_key.pane)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| workspace.to_path_buf());
+    let cwd = resolve_child_cwd(
+        streams,
+        database,
+        workspace,
+        &record.child_session_id,
+        &startup_cwd,
+    );
     let model = ModelSnapshot {
         provider: frozen.provider.clone(),
         model: frozen.model.clone(),
         variant: frozen.variant.clone(),
     };
-    let workspace_trusted = persistence.is_trusted(&cwd) || persistence.is_trusted(workspace);
+    let workspace_trusted =
+        persistence.is_trusted(&startup_cwd) || persistence.is_trusted(workspace);
     let effective_subagents = crate::config::subagents::merge_project_roles_for_paths(
         &state.subagents_config,
         Some(workspace),
-        Some(&cwd),
+        Some(&startup_cwd),
         workspace_trusted,
     );
-    let inputs = super::context::capture_child_prompt_inputs(
+    let (effective_sandbox, _, _) = super::effective_sandbox_for_session(
+        state,
+        Some(database),
+        workspace,
+        parent_key.pane,
+        &root_session,
+    );
+    let inputs = super::context::capture_child_prompt_inputs_with_sandbox(
         state,
         persistence,
         parent_key.pane,
@@ -920,6 +886,8 @@ pub(crate) fn schedule_next_queued_input_with_done(
         &cwd,
         &frozen,
         record.role,
+        &effective_sandbox,
+        Some(&root_session),
     );
     if let Err(err) = assemble_child_context(
         database,
@@ -1002,4 +970,27 @@ pub(crate) fn schedule_next_queued_input_with_done(
     )?;
 
     Ok(Some(claimed))
+}
+
+/// 解析子会话自身冻结的工作目录：运行中句柄 -> DB 持久化的子会话目录（校验存在性）-> 启动目录。
+fn resolve_child_cwd(
+    streams: &ChatStreams,
+    database: &crate::db::Database,
+    workspace: &Path,
+    child_session_id: &str,
+    startup_cwd: &Path,
+) -> PathBuf {
+    streams
+        .subagents
+        .get(child_session_id)
+        .map(|handle| handle.cwd.clone())
+        .filter(|dir| dir.is_dir())
+        .or_else(|| {
+            database
+                .session_cwd(workspace, child_session_id)
+                .ok()
+                .flatten()
+                .filter(|dir| dir.is_dir())
+        })
+        .unwrap_or_else(|| startup_cwd.to_path_buf())
 }

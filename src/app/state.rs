@@ -38,27 +38,27 @@ pub use lx::{
     ApprovalOption, ApprovalState, AskAnsweredView, AskDetailView, AskEditor, AskHit, AskState,
     AskWheelZone, AssistantStepView, CardSection, CardTarget, ChatMessageView, ChatPartView,
     CommandView, CompactNoticeView, ConnectManageAction, ConnectPanel, ConnectPromptStep,
-    ConnectProviderEntry, ConnectStage, DeepseekThinkingMode, DetailRewindExecution,
-    DetailRewindKind, DetailRewindPlan, DetailTarget, DiffHunkView, DiffLineView,
-    ExternalAgentMentionEntry, ExternalAgentRunView, ExternalAgentsState, ExternalApprovalKind,
-    ExternalApprovalOption, ExternalMentionCandidate, ExternalModelAction, ExternalToolDetailView,
-    ExternalUrlDecision, ExternalWaitingKind, FileChangeView, FileDiffDetailView, FileDiffView,
-    ForkEntry, ForkPanel, FrozenModel, GeminiThinkingLevel, GeminiWebModel, GeneratedImageOriginal,
-    GrokWebModel, HistoryEntry, HistoryPanel, HybridToolDetailView, InputHintLevel,
-    InteractionAction, Lx, LxChat, LxCompact, LxEntry, LxModelSwitch, LxOpenClawState,
-    LxPermissionSwitch, MAX_RESIDENT_SUBAGENT_CHATS, McpCatalogEntry, McpDetailView, McpImageView,
-    McpPanel, McpPanelEntry, McpRuntimeState, McpServerState, ModelCandidate, ModelPicker,
-    ModelPickerStage, ModelSwitchNoticeView, ModelsSnapshot, OPENCLAW_SESSION_PREFIX,
-    OpenClawAgentPanel, OpenClawMsgRef, OpenClawQueuePanel, OpenClawResumeHostEntry,
-    OpenClawResumeHostPanel, OpenClawSendMode, OpenClawTaskScope, OpenClawTaskTab,
-    OriginalImageDownloadState, PanelWindow, PendingShell, PermissionPicker,
-    PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
-    ProcessInteractionView, ProcessStateView, QueuedOpenClawMessage, QueuedSubmission,
-    ReportAction, ReportPanel, RequestKey, RequestState, RetryStatus, RewindAction,
-    RewindExecution, RewindNoticeView, RewindPanel, RewindScope, RewindTarget, RewindTargetKind,
-    SHELL_SLOT, SearchDetailView, SearchMatchView, SlashCommand, SlashEntry, SlashPanel,
-    SnapshotState, StartupCount, StartupCounts, StopAction, StopAvailability, StopPanel,
-    SubagentDetailView, SubagentMentionItem, SubagentReportView, SubagentRun,
+    ConnectProviderEntry, ConnectStage, CwdSwitchNoticeView, CwdToolDetailView,
+    DeepseekThinkingMode, DetailRewindExecution, DetailRewindKind, DetailRewindPlan, DetailTarget,
+    DiffHunkView, DiffLineView, ExternalAgentMentionEntry, ExternalAgentRunView,
+    ExternalAgentsState, ExternalApprovalKind, ExternalApprovalOption, ExternalMentionCandidate,
+    ExternalModelAction, ExternalToolDetailView, ExternalUrlDecision, ExternalWaitingKind,
+    FileChangeView, FileDiffDetailView, FileDiffView, ForkEntry, ForkPanel, FrozenModel,
+    GeminiThinkingLevel, GeminiWebModel, GeneratedImageOriginal, GrokWebModel, HistoryEntry,
+    HistoryPanel, HybridToolDetailView, InputHintLevel, InteractionAction, Lx, LxChat, LxCompact,
+    LxCwdSwitch, LxEntry, LxModelSwitch, LxOpenClawState, LxPermissionSwitch,
+    MAX_RESIDENT_SUBAGENT_CHATS, McpCatalogEntry, McpDetailView, McpImageView, McpPanel,
+    McpPanelEntry, McpRuntimeState, McpServerState, ModelCandidate, ModelPicker, ModelPickerStage,
+    ModelSwitchNoticeView, ModelsSnapshot, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel,
+    OpenClawMsgRef, OpenClawQueuePanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel,
+    OpenClawSendMode, OpenClawTaskScope, OpenClawTaskTab, OriginalImageDownloadState, PanelWindow,
+    PendingShell, PermissionPicker, PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView,
+    ProcessEntry, ProcessInteractionView, ProcessStateView, QueuedOpenClawMessage,
+    QueuedSubmission, ReportAction, ReportPanel, RequestKey, RequestState, RetryStatus,
+    RewindAction, RewindExecution, RewindNoticeView, RewindPanel, RewindScope, RewindTarget,
+    RewindTargetKind, SHELL_SLOT, SearchDetailView, SearchMatchView, SlashCommand, SlashEntry,
+    SlashPanel, SnapshotState, StartupCount, StartupCounts, StopAction, StopAvailability,
+    StopPanel, SubagentDetailView, SubagentMentionItem, SubagentReportView, SubagentRun,
     SubagentRunMentionEntry, TaskPage, TaskTab, ToolCallView, ToolDetailView, ToolStatus,
     ToolSummary, UserShellView, WebReportPanel, WebReportRunning, WebReportTarget,
     WebSearchDetailView, ai_web_remote_session, external_chat, format_openclaw_session_id,
@@ -850,6 +850,13 @@ impl AppState {
             .and_then(|workspace| workspace.cwd.clone())
     }
 
+    /// 窗格当前会话生效的工作目录：优先取会话级 `active_cwd` 覆盖，否则回退工作区启动目录。
+    pub fn session_cwd_for_pane(&self, id: PaneId) -> Option<PathBuf> {
+        self.pane_anywhere(id)
+            .and_then(|pane| pane.lx.cwd_switch.active_cwd.clone())
+            .or_else(|| self.workspace_cwd_for_pane(id))
+    }
+
     /// 窗格的 chat 会话存储键：git 工作区取仓库主 checkout，使同一仓库的主
     /// checkout 与 linked worktree 共用一份 `/resume` 列表；其余取工作区 cwd。
     ///
@@ -874,6 +881,19 @@ impl AppState {
             }
         }
         Some(root)
+    }
+
+    /// lx 聊天视图用于工具卡片相对路径收短的基准目录：
+    /// 处于 `PaneView::Lx` 且会话已切换 `active_cwd` 时采用 `session_cwd_for_pane`，
+    /// 否则沿用启动项目根 `project_root_for_pane`。
+    pub fn chat_project_root_for_pane(&self, id: PaneId) -> Option<PathBuf> {
+        if let Some(pane) = self.pane_anywhere(id)
+            && pane.view == PaneView::Lx
+            && pane.lx.cwd_switch.active_cwd.is_some()
+        {
+            return self.session_cwd_for_pane(id);
+        }
+        self.project_root_for_pane(id)
     }
 
     /// 指定窗格上的选区。

@@ -247,7 +247,7 @@ fn input_items_schema() -> Value {
                 "path": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Local image path (relative to the frozen workspace root or absolute) when `type` is `local_image`.",
+                    "description": "Local image path (relative to the current session working directory or absolute) when `type` is `local_image`.",
                 },
                 "image_url": {
                     "type": "string",

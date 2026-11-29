@@ -135,6 +135,7 @@ async fn running_subagent_approval_routes_to_parent_pane_with_source_label() {
         SandboxApprovalRequest {
             kind: SandboxApprovalKind::Escalation,
             command: "git push".into(),
+            from_cwd: None,
             cwd: "/ws".into(),
             justification: "push branch".into(),
             prefix_rule: Some(vec!["git".into(), "push".into()]),
@@ -223,6 +224,7 @@ async fn subagent_approval_is_rejected_if_pane_switched_sessions() {
         SandboxApprovalRequest {
             kind: SandboxApprovalKind::Escalation,
             command: "pwd".into(),
+            from_cwd: None,
             cwd: "/ws".into(),
             justification: "stale".into(),
             prefix_rule: None,
@@ -294,6 +296,7 @@ async fn concurrent_subagent_approvals_with_same_call_id_answer_independently() 
     let make_req = |cmd: &str| SandboxApprovalRequest {
         kind: SandboxApprovalKind::Escalation,
         command: cmd.into(),
+        from_cwd: None,
         cwd: "/ws".into(),
         justification: "run outside workspace".into(),
         prefix_rule: None,
@@ -410,6 +413,7 @@ async fn sweep_orphans_reclaims_cancelled_subagent_residual_in_streams_only() {
         SandboxApprovalRequest {
             kind: SandboxApprovalKind::Escalation,
             command: "echo hi".into(),
+            from_cwd: None,
             cwd: "/ws".into(),
             justification: "test".into(),
             prefix_rule: None,
@@ -474,6 +478,7 @@ async fn running_subagent_auto_approved_under_session_memory_allow_all_and_isola
     let req = || SandboxApprovalRequest {
         kind: SandboxApprovalKind::Escalation,
         command: "git push".into(),
+        from_cwd: None,
         cwd: "/ws".into(),
         justification: "push branch".into(),
         prefix_rule: Some(vec!["git".into(), "push".into()]),

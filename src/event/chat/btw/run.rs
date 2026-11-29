@@ -80,6 +80,7 @@ pub(super) fn start_recipient(
         }
     };
     let pane = pending.pane;
+    let workspace_root = pending.workspace_root.clone();
     let cwd = pending.cwd.clone();
     let selection = state
         .models
@@ -127,6 +128,7 @@ pub(super) fn start_recipient(
     let context = match assemble_btw_context(BtwContextInput {
         database,
         workspace: &workspace,
+        workspace_root: Some(&workspace_root),
         parent_session_id: &start.parent_session_id,
         qa_anchor_id: &start.qa_message_id,
         child_session_id: &start.child_session_id,
@@ -177,7 +179,7 @@ pub(super) fn start_recipient(
         policy.force_openai_cache_key,
     );
     let sender = sender.clone();
-    let (manager, turn) = match streams.runtime_for(cwd.clone(), &start.child_session_id) {
+    let (manager, turn) = match streams.runtime_for(workspace.clone(), &start.child_session_id) {
         Some(runtime) => (runtime.manager.clone(), runtime.turn(&pending.recipient_id)),
         None => return false,
     };

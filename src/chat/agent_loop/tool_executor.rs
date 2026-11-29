@@ -50,10 +50,13 @@ pub trait ToolExecutor: Send + Sync {
         }
     }
 
-    /// 本执行器冻结的沙箱计划（测试执行器返回 None）。
-    fn sandbox_plan(&self) -> Option<&crate::chat::sandbox::SandboxPlan> {
+    /// 本执行器当前生效的沙箱计划快照（测试执行器返回 None）。
+    fn sandbox_plan(&self) -> Option<crate::chat::sandbox::SandboxPlan> {
         None
     }
+
+    /// 热更新本执行器持有的沙箱计划（默认空实现，供 `change_directory` 后同步可写根）。
+    fn update_sandbox_plan(&self, _plan: crate::chat::sandbox::SandboxPlan) {}
 
     /// 可取消的 MCP 调用；非 MCP 工具返回 None，由调用方走通用执行入口。
     ///

@@ -255,7 +255,7 @@ impl ExecSubagentPool {
         let instructions = crate::chat::agent::load_instructions(
             crate::config::user_data_root().ok().as_deref(),
             Some(&self.workspace),
-            Some(&self.cwd),
+            Some(&self.startup_cwd),
             true,
         )
         .render_prompt_section();

@@ -150,6 +150,11 @@ impl ModelContext {
         &self.cwd
     }
 
+    /// 更新当前轮次上下文的工作区 cwd（供 `change_directory` 切换后立即生效）。
+    pub(super) fn set_cwd(&mut self, cwd: PathBuf) {
+        self.cwd = cwd;
+    }
+
     /// 当前结构化历史（诊断与测试用）。
     pub fn items(&self) -> &[ModelItem] {
         &self.items

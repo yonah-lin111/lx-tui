@@ -421,6 +421,17 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
             }
             false
         }
+        SlashCommand::Cd => {
+            if let Some(target) = state.pane_mut_anywhere(pane)
+                && target.lx.entry.uses_local_chat()
+                && let Some(prefix) = command.echo_prefix()
+            {
+                target.lx.replace_input(prefix);
+                target.lx.slash = None;
+                return true;
+            }
+            false
+        }
         // `/btw` 与 AI Web `/report` 采纳后回显为带参命令，参数由用户继续输入。
         SlashCommand::Btw | SlashCommand::Report => {
             if let Some(target) = state.pane_mut_anywhere(pane)
@@ -498,6 +509,121 @@ pub fn try_submit_rename_command(state: &mut AppState, pane: PaneId) -> bool {
         InputHintLevel::Warning,
         text::chat::session_renamed(title),
     );
+    true
+}
+
+/// 尝试将当前输入框草稿作为 `/cd`（或别名 `/dir`、`/cwd`）命令提交。
+///
+/// 返回 `true` 表示草稿是 `/cd` 命令（无论派发切换、忙碌拦截还是空参提醒），
+/// 调用方 `try_send` 应立即返回，绝不将其作为普通消息发给模型。
+pub(super) fn try_submit_cd_command(state: &mut AppState, pane: PaneId) -> bool {
+    let Some((input, session_id, has_active_cwd, busy)) =
+        state.pane_anywhere(pane).and_then(|target| {
+            if target.view != crate::app::state::PaneView::Lx
+                || target.lx.shell_mode()
+                || !target.lx.entry.uses_local_chat()
+            {
+                return None;
+            }
+            let session_busy = target.lx.chat.session_id.as_deref().is_some_and(|session| {
+                state.all_pane_ids().into_iter().any(|other| {
+                    other != pane
+                        && state.pane_anywhere(other).is_some_and(|pane_state| {
+                            pane_state.lx.chat.session_id.as_deref() == Some(session)
+                                && (pane_state.lx.compact.is_running()
+                                    || pane_state.lx.chat.request.is_busy())
+                        })
+                })
+            });
+            let busy = !target.lx.chat.request.can_send()
+                || target.lx.compact.is_running()
+                || session_busy;
+            Some((
+                target.lx.input.clone(),
+                target.lx.chat.session_id.clone(),
+                target.lx.cwd_switch.active_cwd.is_some(),
+                busy,
+            ))
+        })
+    else {
+        return false;
+    };
+    let Some(raw_path) = crate::app::state::lx::slash::parse_cd_command(&input) else {
+        return false;
+    };
+    if super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
+    if busy {
+        show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_CD_BUSY);
+        return true;
+    }
+    let startup_cwd = state.workspace_cwd_for_pane(pane);
+    let target_path = if raw_path.is_empty() {
+        if has_active_cwd {
+            let Some(startup) = startup_cwd.as_ref() else {
+                show_lx_hint(
+                    state,
+                    pane,
+                    InputHintLevel::Error,
+                    text::LX_CHAT_NO_WORKSPACE,
+                );
+                return true;
+            };
+            startup.to_string_lossy().into_owned()
+        } else {
+            if let Some(target) = state.pane_mut_anywhere(pane)
+                && let Some(prefix) = SlashCommand::Cd.echo_prefix()
+            {
+                if target.lx.input != prefix {
+                    target.lx.replace_input(prefix);
+                } else {
+                    target.lx.cursor = prefix.len();
+                    target.lx.clear_text_selection();
+                }
+                target.lx.slash = None;
+            }
+            show_lx_hint(
+                state,
+                pane,
+                InputHintLevel::Warning,
+                text::LX_CD_EMPTY_AT_STARTUP,
+            );
+            return true;
+        }
+    } else {
+        raw_path.to_string()
+    };
+    let workspace = state.chat_session_key_for_pane(pane);
+    let Some(current_cwd) = state
+        .session_cwd_for_pane(pane)
+        .or_else(|| workspace.clone())
+    else {
+        show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Error,
+            text::LX_CHAT_NO_WORKSPACE,
+        );
+        return true;
+    };
+    let Some(draft_revision) = state.pane_mut_anywhere(pane).map(|target| {
+        target.lx.slash = None;
+        target.lx.revision()
+    }) else {
+        return false;
+    };
+    state
+        .effects
+        .push(crate::app::effects::Effect::ChangeSessionCwd {
+            pane,
+            session_id,
+            workspace,
+            startup_cwd,
+            current_cwd,
+            raw_path: target_path,
+            draft_revision,
+        });
     true
 }
 
@@ -643,10 +769,12 @@ pub fn accept_slash_command(state: &mut AppState, pane: PaneId) -> bool {
             && !line.contains(char::is_whitespace)
             && line.starts_with('/');
         if !standalone {
-            let hint = if command == crate::app::state::SlashCommand::Rename {
-                crate::ui::text::LX_RENAME_STANDALONE_FAILED
-            } else {
-                crate::ui::text::detail::LX_DETAIL_COMMAND_STANDALONE
+            let hint = match command {
+                crate::app::state::SlashCommand::Rename => {
+                    crate::ui::text::LX_RENAME_STANDALONE_FAILED
+                }
+                crate::app::state::SlashCommand::Cd => crate::ui::text::LX_CD_STANDALONE_FAILED,
+                _ => crate::ui::text::detail::LX_DETAIL_COMMAND_STANDALONE,
             };
             super::show_lx_hint(
                 state,

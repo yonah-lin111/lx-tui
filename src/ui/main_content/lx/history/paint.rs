@@ -78,6 +78,12 @@ pub(crate) enum BlockSource {
         last: usize,
         expanded: bool,
     },
+    /// 时间线里的工作目录切换提示（合并后的起止下标与展开状态）。
+    CwdSwitch {
+        first: usize,
+        last: usize,
+        expanded: bool,
+    },
     /// 消息尾部的 recap 系统事件卡片。
     Recap { message_index: usize },
     /// 消息内的汇报块（第 `index` 份）。

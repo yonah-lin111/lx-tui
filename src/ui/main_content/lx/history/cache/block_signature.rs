@@ -182,3 +182,25 @@ pub(crate) fn permission_switch_block_signature(
     hash.write_u8(u8::from(expanded));
     hash.finish()
 }
+
+/// 工作目录切换提示条目的指纹。
+pub(crate) fn cwd_switch_block_signature(
+    slice: &[crate::app::state::CwdSwitchNoticeView],
+    expanded: bool,
+) -> u64 {
+    let mut hash = Fnv::new();
+    for notice in slice {
+        hash.write_str(&notice.id);
+        hash.write_str(&notice.from_cwd);
+        hash.write_str(&notice.to_cwd);
+        hash.write_u8(match notice.source {
+            crate::db::chat::CwdSwitchSource::User => 0,
+            crate::db::chat::CwdSwitchSource::Tool => 1,
+        });
+        hash.write_i64(notice.created_at_ms);
+        hash.write_str(&notice.injected_prompt);
+    }
+    hash.write_usize(slice.len());
+    hash.write_u8(u8::from(expanded));
+    hash.finish()
+}

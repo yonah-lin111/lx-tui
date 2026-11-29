@@ -239,7 +239,8 @@ fn append_exec_policy_rule(
         crate::chat::sandbox::SandboxApprovalKind::Escalation => {
             store.append_model_allow_rule(prefix, justification)
         }
-        crate::chat::sandbox::SandboxApprovalKind::Retry => return,
+        crate::chat::sandbox::SandboxApprovalKind::Retry
+        | crate::chat::sandbox::SandboxApprovalKind::ChangeDirectory => return,
     };
     if let Err(error) = result {
         tracing::warn!(%error, "failed to append exec policy rule");
@@ -379,6 +380,7 @@ fn answer_with_store(
                     });
                 }
             }
+            crate::chat::sandbox::SandboxApprovalKind::ChangeDirectory => {}
         }
     }
     if let Some(rule) = new_rule

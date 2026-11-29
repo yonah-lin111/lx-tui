@@ -21,6 +21,7 @@ use crate::ui::text;
 
 mod background_cards;
 mod command_cards;
+mod cwd_cards;
 mod extras;
 mod structure;
 mod width;

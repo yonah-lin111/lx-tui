@@ -25,6 +25,7 @@ mod tool_summary;
 mod anchor;
 mod cards;
 mod compact;
+mod cwd_switch;
 mod model_switch;
 mod permission_switch;
 mod rewind;

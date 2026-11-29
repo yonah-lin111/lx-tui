@@ -470,3 +470,191 @@ async fn cancelled_pending_never_reaches_database_or_spawn() {
         "取消的命令不得产生副作用"
     );
 }
+
+#[tokio::test]
+async fn user_shell_runs_in_session_cwd_and_persists_draft_cwd() {
+    let fixture = Fixture::new("shell-session-cwd");
+    let dir_b = fixture.root.join("ext-shell");
+    std::fs::create_dir_all(&dir_b).expect("create dir_b");
+    let canonical_b = crate::chat::tools::cwd::canonical_or_self(&dir_b);
+
+    let (mut state, persistence, pane) = shell_ready(&fixture, "!pwd");
+    assert!(update::apply_session_cwd_switched(
+        &mut state,
+        pane,
+        None,
+        &canonical_b,
+        None,
+        true,
+    ));
+    assert!(update::try_send(&mut state, pane), "shell Enter 立即受理");
+    let (sender, mut receiver, process_sender, mut process_receiver) = channels();
+    let mut streams = ChatStreams::default();
+    streams.set_process_sender(process_sender);
+    assert!(pump_user_shells(
+        &mut state,
+        &mut streams,
+        &sender,
+        &persistence
+    ));
+    let session = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.chat.session_id.clone())
+        .expect("命令创建会话");
+    drive_until_terminal(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &sender,
+        &mut receiver,
+        &mut process_receiver,
+        pane,
+    )
+    .await;
+
+    let message = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .messages
+        .last()
+        .expect("shell message")
+        .clone();
+    let shell = message.shell.as_ref().expect("shell record");
+    assert_eq!(shell.cwd, canonical_b.display().to_string());
+    assert_eq!(
+        crate::chat::tools::cwd::canonical_or_self(std::path::Path::new(shell.output.trim())),
+        canonical_b,
+        "shell 命令必须真实在 session_cwd 中执行"
+    );
+    assert_eq!(
+        persistence.session_cwd(fixture.workspace(), &session),
+        Some(canonical_b.clone()),
+        "草稿态 /cd 后首条 !shell 创建的会话也应持久化 session cwd"
+    );
+    assert_eq!(
+        streams
+            .runtimes
+            .get(&session)
+            .expect("shell runtime")
+            .manager
+            .owner()
+            .workspace,
+        fixture.workspace(),
+        "user_shell runtime_for 必须接收 DB workspace 键而不是 session_cwd"
+    );
+    let processes = fixture
+        .reopen()
+        .load_processes_for_session(fixture.workspace(), &session)
+        .expect("load processes");
+    assert_eq!(processes.len(), 1);
+    assert_eq!(processes[0].state, "exited");
+    assert_eq!(processes[0].exit_code, Some(0));
+    assert!(processes[0].ended_at_ms.is_some());
+    assert_eq!(
+        crate::chat::tools::cwd::canonical_or_self(std::path::Path::new(&processes[0].cwd)),
+        canonical_b
+    );
+}
+
+#[tokio::test]
+async fn user_shell_auto_reverts_deleted_active_cwd_and_shows_warning_toast() {
+    let fixture = Fixture::new("shell-missing-cwd");
+    let dir_b = fixture.root.join("vanishing-shell-b");
+    std::fs::create_dir_all(&dir_b).expect("create dir_b");
+    let canonical_b = crate::chat::tools::cwd::canonical_or_self(&dir_b);
+    let canonical_ws = crate::chat::tools::cwd::canonical_or_self(fixture.workspace());
+
+    let (mut state, persistence, pane) = shell_ready(&fixture, "!true");
+    assert!(update::try_send(&mut state, pane));
+    let (sender, mut receiver, process_sender, mut process_receiver) = channels();
+    let mut streams = ChatStreams::default();
+    streams.set_process_sender(process_sender);
+    assert!(pump_user_shells(
+        &mut state,
+        &mut streams,
+        &sender,
+        &persistence
+    ));
+    drive_until_terminal(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &sender,
+        &mut receiver,
+        &mut process_receiver,
+        pane,
+    )
+    .await;
+    let session_id = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.chat.session_id.clone())
+        .expect("session created");
+    assert!(update::apply_session_cwd_switched(
+        &mut state,
+        pane,
+        Some(&session_id),
+        &canonical_b,
+        None,
+        true,
+    ));
+    persistence
+        .set_session_cwd(fixture.workspace(), &session_id, Some(&canonical_b))
+        .expect("persist session cwd");
+
+    std::fs::remove_dir_all(&dir_b).expect("remove dir_b");
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .import_full_text("!pwd");
+    assert!(update::try_send(&mut state, pane));
+    assert!(pump_user_shells(
+        &mut state,
+        &mut streams,
+        &sender,
+        &persistence
+    ));
+    drive_until_terminal(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &sender,
+        &mut receiver,
+        &mut process_receiver,
+        pane,
+    )
+    .await;
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.cwd_switch.active_cwd, None);
+    assert!(target.lx.cwd_switch.approved_external_dirs.is_empty());
+    assert_eq!(
+        persistence.session_cwd(fixture.workspace(), &session_id),
+        None
+    );
+    let toast = target.lx.toast.as_ref().expect("warning toast");
+    assert_eq!(toast.kind, crate::app::toast::ToastKind::Warning);
+    assert_eq!(
+        toast.message,
+        crate::ui::text::cwd_missing_reverted_toast(
+            &crate::chat::tools::cwd::abbreviate_home(&canonical_b),
+            &crate::chat::tools::cwd::abbreviate_home(fixture.workspace()),
+        )
+    );
+    let shell = target
+        .lx
+        .chat
+        .messages
+        .last()
+        .expect("shell message")
+        .shell
+        .as_ref()
+        .expect("shell record");
+    assert_eq!(shell.cwd, fixture.workspace().display().to_string());
+    assert_eq!(
+        crate::chat::tools::cwd::canonical_or_self(std::path::Path::new(shell.output.trim())),
+        canonical_ws
+    );
+}

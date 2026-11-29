@@ -16,6 +16,7 @@ use crate::db::Database;
 use crate::db::chat::{ModelSnapshot, ModelSwitchCommit};
 
 pub mod cli;
+mod cwd_switch;
 pub mod events;
 mod mutation;
 pub mod processor;
@@ -127,23 +128,6 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     mcp_snapshot: Arc<crate::mcp::McpToolSnapshot>,
 ) -> Result<ExecTurnConfig, String> {
     let draft_images = load_draft_images(cwd, image_paths, model)?;
-    let prepared = crate::chat::prepare_user_message(cwd, raw_prompt, &draft_images)
-        .map_err(|error| format!("failed to prepare prompt: {}", error.code()))?;
-    let subagents_config = crate::config::subagents::merge_project_roles_for_paths(
-        &crate::config::subagents::load_subagents_or_default(),
-        Some(workspace),
-        Some(cwd),
-        true,
-    );
-    let skills = skills_catalog_prompt(workspace, false);
-    let mut skill_blocks = skill_reference_blocks(workspace, raw_prompt);
-    skill_blocks.extend(
-        crate::event::chat::subagent::snapshot::subagent_reference_blocks(
-            &prepared.raw_text,
-            &subagents_config,
-            &[],
-        ),
-    );
     let mut messages = Vec::new();
     if let Some(session_id) = existing_session {
         messages = db
@@ -156,12 +140,31 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
                 )
             })?;
     }
-    let instructions = load_instructions(workspace, cwd);
+    let startup_cwd = cwd.to_path_buf();
+    let effective_cwd = resolve_effective_cwd(db, workspace, &startup_cwd, existing_session)?;
+    let prepared = crate::chat::prepare_user_message(&effective_cwd, raw_prompt, &draft_images)
+        .map_err(|error| format!("failed to prepare prompt: {}", error.code()))?;
+    let subagents_config = crate::config::subagents::merge_project_roles_for_paths(
+        &crate::config::subagents::load_subagents_or_default(),
+        Some(workspace),
+        Some(&startup_cwd),
+        true,
+    );
+    let skills = skills_catalog_prompt(workspace, false);
+    let mut skill_blocks = skill_reference_blocks(workspace, raw_prompt);
+    skill_blocks.extend(
+        crate::event::chat::subagent::snapshot::subagent_reference_blocks(
+            &prepared.raw_text,
+            &subagents_config,
+            &[],
+        ),
+    );
+    let instructions = load_instructions(workspace, &startup_cwd);
     if let Some(session_id) = existing_session {
         record_model_switch_if_changed(
             db,
             workspace,
-            cwd,
+            &effective_cwd,
             session_id,
             model,
             &messages,
@@ -177,6 +180,12 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     let permission_switches = match existing_session {
         Some(session_id) => db
             .permission_switches(workspace, session_id)
+            .map_err(|error| format!("database error: {error}"))?,
+        None => Vec::new(),
+    };
+    let cwd_switches = match existing_session {
+        Some(session_id) => db
+            .cwd_switches(workspace, session_id)
             .map_err(|error| format!("database error: {error}"))?,
         None => Vec::new(),
     };
@@ -218,7 +227,7 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     let environment = crate::chat::prompt::environment_snapshot_with_sandbox(
         &crate::platform::EnvironmentFacts::capture(),
         Some(workspace),
-        Some(cwd),
+        Some(&effective_cwd),
         &[],
         &sandbox_settings,
     );
@@ -260,6 +269,7 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         mcp: mcp_prompt.as_deref(),
         model_switches: &model_switches,
         permission_switches: &permission_switches,
+        cwd_switches: &cwd_switches,
         skill_blocks: &skill_blocks,
         runtime_summary: runtime_summary.as_deref(),
         supports_image_input: model.supports_image_input,
@@ -325,11 +335,12 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         cache_policy.force_openai_cache_key,
     );
     let context =
-        ModelContext::new(request, cwd.to_path_buf()).with_context_limit(model.context_limit);
+        ModelContext::new(request, effective_cwd.clone()).with_context_limit(model.context_limit);
 
     Ok(ExecTurnConfig {
         workspace: workspace.to_path_buf(),
-        cwd: cwd.to_path_buf(),
+        startup_cwd,
+        cwd: effective_cwd,
         session_id: committed.session_id,
         user_message_id: committed.user_message_id,
         assistant_id: committed.assistant_message_id,
@@ -340,6 +351,46 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         tavily_api_key: web_search.tavily_api_key,
         mcp_snapshot,
     })
+}
+
+/// 恢复会话时优先采用已持久化且仍存在于磁盘的 `session_cwd`；
+/// 缺失目录记录警告、清理失效覆盖并回退启动 `cwd`。
+fn resolve_effective_cwd(
+    db: &Database,
+    workspace: &Path,
+    startup_cwd: &Path,
+    existing_session: Option<&str>,
+) -> Result<PathBuf, String> {
+    let Some(session_id) = existing_session else {
+        return Ok(startup_cwd.to_path_buf());
+    };
+    let persisted = db
+        .session_cwd(workspace, session_id)
+        .map_err(|error| format!("database error: {error}"))?;
+    match persisted {
+        Some(saved) if saved.is_dir() => Ok(std::fs::canonicalize(&saved)
+            .map(|path| crate::platform::sandbox::roots::normalize_path(&path))
+            .unwrap_or(saved)),
+        Some(missing) => {
+            tracing::warn!(
+                target: "lx::exec",
+                session = %session_id,
+                saved_cwd = %missing.display(),
+                fallback_cwd = %startup_cwd.display(),
+                "saved session working directory is missing; falling back to startup directory"
+            );
+            if let Err(error) = db.set_session_cwd(workspace, session_id, None) {
+                tracing::warn!(
+                    target: "lx::exec",
+                    session = %session_id,
+                    code = error.code(),
+                    "failed to clear missing session cwd"
+                );
+            }
+            Ok(startup_cwd.to_path_buf())
+        }
+        None => Ok(startup_cwd.to_path_buf()),
+    }
 }
 
 /// 无头入口：解析 cwd / 工作区 / 提示词 / 模型，开库开轮后交给运行器执行。

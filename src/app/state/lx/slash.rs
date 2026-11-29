@@ -16,8 +16,8 @@ use history::format_date;
 pub use history::{ForkEntry, ForkPanel, HistoryEntry, HistoryPanel};
 pub use openclaw::{AUTOMATION_COMMANDS, openclaw_command_entries};
 pub use parse::{
-    active_argument_hint, active_argument_hint_for, parse_btw_command, parse_rename_command,
-    parse_report_command, slash_trigger,
+    active_argument_hint, active_argument_hint_for, parse_btw_command, parse_cd_command,
+    parse_rename_command, parse_report_command, slash_trigger,
 };
 pub(crate) use parse::{alias_prefix_score, command_score};
 pub use permission::{PermissionPicker, permission_candidates};
@@ -121,6 +121,8 @@ pub enum SlashCommand {
     Btw,
     /// `/permission`（别名 `/permissions`、`/sandbox`）：切换本会话沙箱模式。
     Permission,
+    /// `/cd [path]`（别名 `/dir`、`/cwd`）：切换当前会话工作目录。
+    Cd,
     /// `/agent`（别名 `/agents`）：打开 OpenClaw Agent 选择面板。
     Agent,
     /// `/reset`：原地重置当前 OpenClaw 会话。
@@ -137,7 +139,7 @@ pub enum SlashCommand {
 
 impl SlashCommand {
     /// 全部命令（固定顺序）。
-    pub const ALL: [SlashCommand; 14] = [
+    pub const ALL: [SlashCommand; 15] = [
         SlashCommand::Model,
         SlashCommand::Resume,
         SlashCommand::Fork,
@@ -151,6 +153,7 @@ impl SlashCommand {
         SlashCommand::Mcp,
         SlashCommand::Btw,
         SlashCommand::Permission,
+        SlashCommand::Cd,
         SlashCommand::Exit,
     ];
 
@@ -191,6 +194,7 @@ impl SlashCommand {
             Self::Mcp => "mcp",
             Self::Btw => "btw",
             Self::Permission => "permission",
+            Self::Cd => "cd",
             Self::Agent => "agent",
             Self::Reset => "reset",
             Self::Tasks => "tasks",
@@ -216,6 +220,7 @@ impl SlashCommand {
             Self::Mcp => &["mcps"],
             Self::Btw => &[],
             Self::Permission => &["permissions", "sandbox"],
+            Self::Cd => &["dir", "cwd"],
             Self::Agent => &["agents"],
             Self::Reset => &[],
             Self::Tasks => &["cron"],
@@ -241,6 +246,7 @@ impl SlashCommand {
             Self::Mcp => "/mcp",
             Self::Btw => "/btw",
             Self::Permission => "/permission",
+            Self::Cd => "/cd",
             Self::Agent => "/agent",
             Self::Reset => "/reset",
             Self::Tasks => "/tasks",
@@ -266,6 +272,7 @@ impl SlashCommand {
             Self::Mcp => crate::ui::text::LX_MCP_COMMAND_DESC,
             Self::Btw => crate::ui::text::LX_BTW_COMMAND_DESC,
             Self::Permission => crate::ui::text::LX_PERMISSION_COMMAND_DESC,
+            Self::Cd => crate::ui::text::LX_CD_COMMAND_DESC,
             Self::Agent => crate::ui::text::LX_AGENT_COMMAND_DESC,
             Self::Reset => crate::ui::text::LX_RESET_COMMAND_DESC,
             Self::Tasks => crate::ui::text::LX_TASKS_COMMAND_DESC,
@@ -285,6 +292,7 @@ impl SlashCommand {
         match self {
             Self::Rename => Some("/rename "),
             Self::Btw => Some("/btw "),
+            Self::Cd => Some("/cd "),
             Self::Report => Some("/report "),
             _ => None,
         }
@@ -295,6 +303,7 @@ impl SlashCommand {
         match self {
             Self::Rename => Some(crate::ui::text::LX_RENAME_ARG_HINT),
             Self::Btw => Some(crate::ui::text::LX_BTW_ARG_HINT),
+            Self::Cd => Some(crate::ui::text::LX_CD_ARG_HINT),
             Self::Report => Some(crate::ui::text::detail::LX_REPORT_ARG_HINT),
             _ => None,
         }

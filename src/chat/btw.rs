@@ -37,6 +37,7 @@ pub struct BtwAgentReference {
 pub struct BtwContextInput<'a> {
     pub database: &'a Database,
     pub workspace: &'a Path,
+    pub workspace_root: Option<&'a Path>,
     pub parent_session_id: &'a str,
     pub qa_anchor_id: &'a str,
     pub child_session_id: &'a str,
@@ -113,7 +114,7 @@ pub fn assemble_btw_context(input: BtwContextInput<'_>) -> Result<ModelContext, 
 
     let environment = crate::chat::prompt::environment_snapshot_with_sandbox(
         &crate::platform::EnvironmentFacts::capture(),
-        Some(input.cwd),
+        Some(input.workspace_root.unwrap_or(input.workspace)),
         Some(input.cwd),
         &[],
         input.sandbox,

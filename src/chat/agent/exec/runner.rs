@@ -24,11 +24,14 @@ use crate::chat::agent_loop::{
 use crate::chat::compact::AutoCompactNotice;
 use crate::chat::events::{ChatDelta, ChatRequest, PartKind};
 use crate::chat::process::{ProcessManager, ProcessOwner};
+use crate::chat::tools::cwd::paths_same;
 use crate::chat::tools::{ToolExecutionResult, read_registry};
 use crate::db::Database;
 use crate::db::chat::{ChatPart, CompactCommit, ToolCallResult, ToolTerminalStatus, Usage};
 
 use super::cli::ExecModelTarget;
+use super::cwd_switch::ExecCwdContext;
+pub(super) use super::cwd_switch::exec_sandbox_plan;
 use super::processor::{ExecEventProcessor, SessionHeader};
 use super::subagent::{ExecSubagentEvent, ExecSubagentPool};
 
@@ -175,6 +178,8 @@ impl AgentHost for ExecHost {
 struct ExecRunner<'a> {
     db: &'a Database,
     workspace: PathBuf,
+    startup_cwd: PathBuf,
+    approved_external_dirs: Vec<PathBuf>,
     session_id: String,
     assistant_id: String,
     parts: Vec<ChatPart>,
@@ -190,12 +195,16 @@ impl ExecRunner<'_> {
     fn new(
         db: &Database,
         workspace: PathBuf,
+        startup_cwd: PathBuf,
+        approved_external_dirs: Vec<PathBuf>,
         session_id: String,
         assistant_id: String,
     ) -> ExecRunner<'_> {
         ExecRunner {
             db,
             workspace,
+            startup_cwd,
+            approved_external_dirs,
             session_id,
             assistant_id,
             parts: Vec::new(),
@@ -208,12 +217,22 @@ impl ExecRunner<'_> {
         }
     }
 
-    /// 分发非子 agent 事件；`Subagent` 由 `dispatch_event` 先路由到池。
-    fn handle_event(&mut self, event: ExecLoopEvent, processor: &mut dyn ExecEventProcessor) {
+    /// 分发非子 agent 事件；目录切换成功时返回新目录供子 agent 池同步继承。
+    fn handle_event(
+        &mut self,
+        event: ExecLoopEvent,
+        processor: &mut dyn ExecEventProcessor,
+    ) -> Option<PathBuf> {
         match event {
-            ExecLoopEvent::MainDelta(deltas) => self.handle_main_delta(&deltas, processor),
+            ExecLoopEvent::MainDelta(deltas) => {
+                self.handle_main_delta(&deltas, processor);
+                None
+            }
             ExecLoopEvent::Host(request) => self.handle_host(request, processor),
-            ExecLoopEvent::Mutation(event) => handle_mutation_event(self.db, event),
+            ExecLoopEvent::Mutation(event) => {
+                handle_mutation_event(self.db, event);
+                None
+            }
             ExecLoopEvent::AutoCompact { notice, reply } => {
                 let result =
                     commit_main_compact(self.db, &self.workspace, &self.session_id, &notice)
@@ -227,9 +246,11 @@ impl ExecRunner<'_> {
                     ));
                 }
                 let _ = reply.send(result);
+                None
             }
             ExecLoopEvent::Subagent(_) => {
                 tracing::warn!(target: "lx::exec", "subagent event reached the main runner");
+                None
             }
         }
     }
@@ -252,45 +273,80 @@ impl ExecRunner<'_> {
         }
     }
 
-    fn handle_host(&mut self, request: AgentHostRequest, processor: &mut dyn ExecEventProcessor) {
+    fn handle_host(
+        &mut self,
+        request: AgentHostRequest,
+        processor: &mut dyn ExecEventProcessor,
+    ) -> Option<PathBuf> {
         match request {
-            AgentHostRequest::BeginTool { call, reply } => self.begin_tool(call, reply, processor),
+            AgentHostRequest::BeginTool { call, reply } => {
+                self.begin_tool(call, reply, processor);
+                None
+            }
             AgentHostRequest::FinishTool {
                 ticket,
                 outcome,
                 model_output,
                 reply,
-            } => self.finish_tool(ticket, outcome, model_output, reply, processor),
+            } => {
+                self.finish_tool(ticket, outcome, model_output, reply, processor);
+                None
+            }
             AgentHostRequest::ApproveSandbox { reply, .. } => {
                 // 无头/子 agent 路径没有交互审批面：拒绝并让模型如实报告。
                 let _ = reply.send(Err(HostError::Failed {
                     code: "sandbox_escalation_unavailable".to_string(),
                 }));
+                None
             }
             AgentHostRequest::AskUser { reply, .. } => {
                 // 无头模式没有交互界面：让模型按 best-effort 继续，而不是挂起。
                 let _ = reply.send(Err(HostError::Failed {
                     code: EXEC_ASK_UNSUPPORTED_CODE.to_string(),
                 }));
+                None
             }
             AgentHostRequest::UserShellUpdates { reply } => {
                 let _ = reply.send(Vec::new());
+                None
             }
             // exec / 无头模式没有交互式 steer：始终返回空批次与无 pending。
             AgentHostRequest::SteerInputs { reply } => {
                 let _ = reply.send(Ok(Vec::new()));
+                None
             }
             AgentHostRequest::HasPendingSteers { reply } => {
                 let _ = reply.send(false);
+                None
             }
             AgentHostRequest::Subagent { reply, .. } => {
                 let _ = reply.send(Err(HostError::Cancelled));
+                None
             }
             AgentHostRequest::HybridAgent { reply, .. } => {
                 let _ = reply.send(Err(HostError::Failed {
                     code: crate::chat::hybrid::ERR_UNAVAILABLE.into(),
                 }));
+                None
             }
+            AgentHostRequest::ChangeDirectory {
+                call_id: _,
+                current_cwd,
+                directory,
+                reason: _,
+                reply,
+            } => super::cwd_switch::handle_change_directory(
+                ExecCwdContext {
+                    db: self.db,
+                    workspace: &self.workspace,
+                    startup_cwd: &self.startup_cwd,
+                    approved_external_dirs: &self.approved_external_dirs,
+                    session_id: &self.session_id,
+                },
+                current_cwd,
+                directory,
+                reply,
+            ),
         }
     }
 
@@ -431,6 +487,7 @@ impl ExecRunner<'_> {
 /// 本轮固定的执行参数（由顶层编排装配，runner 不再回读配置）。
 pub struct ExecTurnConfig {
     pub workspace: PathBuf,
+    pub startup_cwd: PathBuf,
     pub cwd: PathBuf,
     pub session_id: String,
     pub user_message_id: String,
@@ -453,6 +510,7 @@ pub async fn run_exec_turn(
 ) -> TurnSummary {
     let ExecTurnConfig {
         workspace,
+        startup_cwd,
         cwd,
         session_id,
         user_message_id,
@@ -515,6 +573,7 @@ pub async fn run_exec_turn(
 
     let mut subagent_pool = ExecSubagentPool::new(
         workspace.clone(),
+        startup_cwd.clone(),
         cwd.clone(),
         session_id.clone(),
         model.clone(),
@@ -561,9 +620,15 @@ pub async fn run_exec_turn(
         stream_one,
         cancel_rx.clone(),
     ));
+    let mut approved_external_dirs = Vec::new();
+    if !paths_same(&cwd, &startup_cwd) {
+        approved_external_dirs.push(cwd.clone());
+    }
     let mut runner = ExecRunner::new(
         db,
         workspace.clone(),
+        startup_cwd,
+        approved_external_dirs,
         session_id.clone(),
         assistant_id.clone(),
     );
@@ -648,27 +713,6 @@ pub async fn run_exec_turn(
     summary
 }
 
-/// 装配无头主轮的冻结沙箱计划：强制 `escalation = never` 并恢复会话 DB 规则。
-pub(super) fn exec_sandbox_plan(
-    db: &Database,
-    workspace: &Path,
-    session_id: &str,
-    cwd: &Path,
-) -> crate::chat::sandbox::SandboxPlan {
-    let mut sandbox_settings = crate::config::sandbox::load_sandbox_or_default();
-    sandbox_settings.escalation = crate::config::sandbox::EscalationPolicy::Never;
-    if let Some(mode) = db
-        .session_sandbox_mode(workspace, session_id)
-        .ok()
-        .flatten()
-        .and_then(|text| crate::config::sandbox::SandboxMode::parse(&text))
-    {
-        sandbox_settings.mode = mode;
-    }
-    let rules = db.sandbox_rules(workspace, session_id).unwrap_or_default();
-    crate::chat::sandbox::SandboxPlan::for_turn(&sandbox_settings, cwd).with_rules(&rules)
-}
-
 /// 主轮自动压缩：把摘要写成会话检查点（与子 agent 同口径）。
 ///
 /// 内存历史已被 loop 裁剪；不落库会让 `exec resume` / TUI 恢复时丢失检查点。
@@ -743,7 +787,11 @@ fn dispatch_event(
             );
         }
         ExecLoopEvent::Subagent(event) => subagents.handle_event(runner.db, event),
-        other => runner.handle_event(other, processor),
+        other => {
+            if let Some(new_cwd) = runner.handle_event(other, processor) {
+                subagents.set_cwd(new_cwd);
+            }
+        }
     }
 }
 

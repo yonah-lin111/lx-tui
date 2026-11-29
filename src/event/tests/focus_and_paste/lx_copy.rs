@@ -196,6 +196,7 @@ fn lx_view_cmd_c_without_selection_is_strict_noop_for_draft_approval_and_rewind(
             SandboxApprovalRequest {
                 kind: SandboxApprovalKind::Escalation,
                 command: "touch ~/x".into(),
+                from_cwd: None,
                 cwd: "/ws".into(),
                 justification: "needs home write".into(),
                 prefix_rule: None,
@@ -864,6 +865,7 @@ fn external_tab_approval_swallows_paste_and_blocks_hidden_copy_cut_and_page_scro
                 SandboxApprovalRequest {
                     kind: SandboxApprovalKind::Escalation,
                     command: "https://example.com".into(),
+                    from_cwd: None,
                     cwd: "/tmp".into(),
                     justification: "Open".into(),
                     prefix_rule: None,

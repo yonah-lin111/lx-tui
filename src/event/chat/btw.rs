@@ -125,8 +125,9 @@ struct BtwPending {
     recipient_id: String,
     qa_id: String,
     child_session_id: String,
-    /// 提交时冻结的 DB 工作区与执行 cwd：关闭源窗格/切换工作区后仍按原归属运行。
+    /// 提交时冻结的 DB 工作区、启动工作区根与执行 cwd：关闭源窗格/切换工作区后仍按原归属运行。
     workspace: PathBuf,
+    workspace_root: PathBuf,
     cwd: PathBuf,
     pane: PaneId,
     parent_session_id: String,
@@ -457,6 +458,17 @@ fn submit(
         user_message_id: accepted.user_message_id.clone(),
         text: submission.text.clone(),
     }));
+    let workspace_root = state
+        .workspace_cwd_for_pane(submission.pane)
+        .unwrap_or_else(|| submission.workspace.clone());
+    let cwd = state
+        .pane_anywhere(submission.pane)
+        .filter(|target| {
+            target.lx.chat.session_id.as_deref() == Some(submission.parent_session_id.as_str())
+                && target.lx.cwd_switch.active_cwd.is_some()
+        })
+        .and_then(|_| state.session_cwd_for_pane(submission.pane))
+        .unwrap_or_else(|| submission.cwd.clone());
     for recipient in &accepted.recipients {
         streams.btw.pending.push_back(BtwPending {
             thread_id: accepted.thread.id.clone(),
@@ -465,7 +477,8 @@ fn submit(
             qa_id: submission.qa_id.clone(),
             child_session_id: accepted.thread.child_session_id.clone(),
             workspace: submission.workspace.clone(),
-            cwd: submission.cwd.clone(),
+            workspace_root: workspace_root.clone(),
+            cwd: cwd.clone(),
             pane: submission.pane,
             parent_session_id: submission.parent_session_id.clone(),
         });
@@ -777,7 +790,23 @@ pub(crate) fn reject_host_request(event: AgentHostEvent) -> bool {
             let _ = reply.send(false);
             true
         }
-        AgentHostEvent::Mutation(_) => false,
+        AgentHostEvent::ChangeDirectory { reply, .. } => {
+            let _ = reply.send(Ok(
+                crate::chat::agent_loop::ChangeDirectoryHostOutcome::Rejected(
+                    crate::chat::tools::ToolFailure::new(
+                        crate::chat::tools::ToolErrorCode::PermissionDenied,
+                        "change_directory is not available in btw",
+                    ),
+                ),
+            ));
+            true
+        }
+        AgentHostEvent::FinishToolChangeDirectory { reply, .. }
+        | AgentHostEvent::CompleteApprovedChangeDirectory { reply, .. } => {
+            let _ = reply.send(Err(HostError::Cancelled));
+            false
+        }
+        AgentHostEvent::FinishManualCd { .. } | AgentHostEvent::Mutation(_) => false,
     }
 }
 

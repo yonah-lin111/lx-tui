@@ -34,6 +34,7 @@ use super::visible_row;
 
 mod ask;
 mod command;
+mod cwd;
 mod external;
 mod file_diff;
 mod file_summary;
@@ -151,9 +152,11 @@ pub(super) fn rows_with_group(
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             web_search::rows_with_group(call, view, width, folds, in_group)
         }
+        Some(crate::app::state::ToolDetailView::Cwd(_)) => cwd::rows(call, width, folds.body),
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::rows_with_group(call, width, folds.body, in_group)
         }
+        None if call.name == "change_directory" => cwd::rows(call, width, folds.body),
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             HEADER_ROWS + file_summary::detail_rows_with_group(call, width, folds.body, in_group)
         }
@@ -453,8 +456,34 @@ pub(super) fn draw_animated(
             );
             return;
         }
+        Some(crate::app::state::ToolDetailView::Cwd(_)) => {
+            cwd::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                folds.body,
+                animating,
+            );
+            return;
+        }
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                folds.body,
+                animating,
+            );
+            return;
+        }
+        None if call.name == "change_directory" => {
+            cwd::draw(
                 grid,
                 rect,
                 scroll,
@@ -542,9 +571,11 @@ pub(super) fn has_expandable_content_with_group(
                 web_search::layout_with_group(call, view, width, Folds::default(), in_group, false);
             layout.queries_expandable || layout.result_expandable
         }
+        Some(crate::app::state::ToolDetailView::Cwd(_)) => cwd::has_more(call, width),
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::has_more_content_with_group(call, width, in_group)
         }
+        None if call.name == "change_directory" => cwd::has_more(call, width),
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             file_summary::detail_content_rows_with_group(call, width, true, in_group)
                 > file_summary::detail_content_rows_with_group(call, width, false, in_group)
@@ -834,6 +865,8 @@ pub(super) fn card_regions_with_group(
             }
             web_search_regions(call, view, width, folds, in_group, last)
         }
+        Some(crate::app::state::ToolDetailView::Cwd(_)) => Vec::new(),
+        None if call.name == "change_directory" => Vec::new(),
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             // 展开前后行数不变就不登记：留下一个点了没反应的点击面只会误导。
             if !has_expandable_content_with_group(call, width, in_group) {

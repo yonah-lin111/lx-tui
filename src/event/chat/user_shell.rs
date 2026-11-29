@@ -208,7 +208,7 @@ fn begin(
     streams: &mut ChatStreams,
     sender: &mpsc::UnboundedSender<AppEvent>,
     persistence: &Persistence,
-    request: BeginShell,
+    mut request: BeginShell,
 ) -> bool {
     let _ = request.draft_revision;
     // 取消、切会话、会话复位都会先清空 pending：效应可能已在队列里，必须以 pending
@@ -224,6 +224,26 @@ fn begin(
     if !pending {
         return false;
     }
+    let reverted = super::stream_start::validate_pane_active_cwd(
+        state,
+        persistence,
+        request.pane,
+        Some(&request.workspace),
+        request.session_id.as_deref(),
+    );
+    if reverted {
+        request.cwd = state
+            .workspace_cwd_for_pane(request.pane)
+            .unwrap_or_else(|| request.workspace.clone());
+    } else if !request.cwd.is_dir() {
+        let fallback = state
+            .session_cwd_for_pane(request.pane)
+            .or_else(|| state.workspace_cwd_for_pane(request.pane))
+            .unwrap_or_else(|| request.workspace.clone());
+        if fallback.is_dir() {
+            request.cwd = fallback;
+        }
+    }
     let cwd_text = request.cwd.display().to_string();
     let record = UserShellRecord::starting(&request.command, &cwd_text, &request.shell);
     let entry_mode = if state
@@ -233,6 +253,13 @@ fn begin(
         "hybrid"
     } else {
         "native"
+    };
+    let draft_cwd = if request.session_id.is_none() {
+        state
+            .pane_anywhere(request.pane)
+            .and_then(|target| target.lx.cwd_switch.active_cwd.clone())
+    } else {
+        None
     };
     // 先落库预登记：失败绝不 spawn（不产生不可追踪副作用），草稿保留。
     let committed = match persistence.begin_user_shell_with_mode(
@@ -248,6 +275,16 @@ fn begin(
             return true;
         }
     };
+    if let Some(cwd) = draft_cwd.as_deref()
+        && let Err(error) =
+            persistence.set_session_cwd(&request.workspace, &committed.session_id, Some(cwd))
+    {
+        tracing::warn!(
+            target: "lx::shell",
+            code = error.code(),
+            "failed to persist draft cwd for user shell"
+        );
+    }
     // 卡片先于 spawn 出现：早到的输出/退出事件不会因“没有消息”被丢弃。
     update::on_user_shell_begun(
         state,
@@ -260,7 +297,8 @@ fn begin(
         &cwd_text,
         &request.shell,
     );
-    let Some(runtime) = streams.runtime_for(request.cwd.clone(), &committed.session_id) else {
+    let Some(runtime) = streams.runtime_for(request.workspace.clone(), &committed.session_id)
+    else {
         // 无进程通道（测试环境）：保留记录并标记失败，不执行命令。
         let failed = UserShellRecord {
             state: ProcessState::Failed {

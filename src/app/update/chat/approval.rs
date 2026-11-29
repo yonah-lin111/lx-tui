@@ -52,7 +52,9 @@ pub fn apply_input(state: &mut AppState, pane: PaneId, command: LxInput) -> bool
             if front.external.is_none()
                 && matches!(
                     front.request.kind,
-                    SandboxApprovalKind::Escalation | SandboxApprovalKind::Rule
+                    SandboxApprovalKind::Escalation
+                        | SandboxApprovalKind::Rule
+                        | SandboxApprovalKind::ChangeDirectory
                 ) =>
         {
             commit_decision(state, pane, SandboxApprovalDecision::Once)

@@ -165,6 +165,7 @@ pub(crate) fn handle_elicitation_asked(
             let request = SandboxApprovalRequest {
                 kind: SandboxApprovalKind::Escalation,
                 command: url.clone(),
+                from_cwd: None,
                 cwd: handle_cwd,
                 justification,
                 prefix_rule: None,

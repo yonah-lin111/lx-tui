@@ -22,7 +22,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 19] = [
+static TOOLS: [ToolSpec; 20] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -42,7 +42,7 @@ static TOOLS: [ToolSpec; 19] = [
     ),
     ToolSpec::new(
         "search",
-        "Search file contents under a directory (default: the workspace root) using a \
+        "Search file contents under a directory (default: the current session working directory) using a \
          regular expression, or a literal string when `literal` is true. Reaches the same \
          files ripgrep does by default: `.git/` and `.jj/` are always skipped, \
          `.gitignore`/`.ignore` rules are honored (only inside a real git repository), and \
@@ -91,9 +91,9 @@ static TOOLS: [ToolSpec; 19] = [
     ),
     ToolSpec::new(
         "exec_command",
-        "Run a shell command in the workspace and return its output. The command runs \
-         inside the session sandbox; escalation requires user approval. `workdir` defaults to the frozen workspace \
-         directory and relative paths in it resolve against that directory. `tty: true` \
+        "Run a shell command in the session working directory and return its output. The command runs \
+         inside the session sandbox; escalation requires user approval. `workdir` defaults to the current session \
+         working directory and relative paths in it resolve against that directory. `tty: true` \
          runs the command in a dedicated pseudo terminal (fixed 120x40) so that it can be \
          driven with `write_stdin`; the default is a plain pipe. The call returns as soon \
          as the yield window expires: a still-running command comes back with \
@@ -144,6 +144,17 @@ static TOOLS: [ToolSpec; 19] = [
          Takes an empty JSON object `{}`.",
         curr_time_parameters,
     ),
+    ToolSpec::new(
+        "change_directory",
+        "Switch the active session working directory for subsequent file and command tools. \
+         Call this before modifying files (`write`/`edit`) in a directory outside the current \
+         working directory. After switching, relative paths in `read`, `search`, `edit`, `write`, \
+         and `exec_command` resolve against the new directory, and the active working directory \
+         (rather than the previous one) becomes the writable directory root. In `workspace-write` \
+         mode, switching outside the startup workspace, sibling worktrees, or configured writable \
+         roots may ask the user for approval.",
+        change_directory_parameters,
+    ),
     super::subagent::spawn_agent_spec(),
     super::subagent::send_input_spec(),
     super::subagent::interrupt_agent_spec(),
@@ -155,7 +166,7 @@ static TOOLS: [ToolSpec; 19] = [
     crate::chat::hybrid::schema::hybrid_agent_spec(),
 ];
 
-/// 全部可用工具规格（固定十九个：18 项原生工具 + `hybrid_agent`）。
+/// 全部可用工具规格（固定二十个：19 项原生工具 + `hybrid_agent`）。
 pub fn available_tools() -> &'static [ToolSpec] {
     &TOOLS
 }
@@ -325,7 +336,7 @@ fn read_parameters() -> Value {
         "properties": {
             "path": {
                 "type": "string",
-                "description": "File or directory path; relative paths resolve against the workspace root."
+                "description": "File or directory path; relative paths resolve against the current session working directory."
             },
             "offset": {
                 "type": "integer",
@@ -354,7 +365,7 @@ fn search_parameters() -> Value {
             },
             "path": {
                 "type": "string",
-                "description": "Directory or file to search (default '.' = workspace root); absolute paths may point anywhere."
+                "description": "Directory or file to search (default '.' = current session working directory); absolute paths may point anywhere."
             },
             "include": {
                 "type": "string",
@@ -451,7 +462,7 @@ fn write_parameters() -> Value {
         "properties": {
             "path": {
                 "type": "string",
-                "description": "Target file path; relative paths resolve against the workspace root."
+                "description": "Target file path; relative paths resolve against the current session working directory."
             },
             "content": {
                 "type": "string",
@@ -480,7 +491,7 @@ fn exec_command_parameters() -> Value {
             },
             "workdir": {
                 "type": "string",
-                "description": "Working directory (default: the frozen workspace root); relative paths resolve against the workspace root."
+                "description": "Working directory (default: the current session working directory); relative paths resolve against the current session working directory."
             },
             "shell": {
                 "type": "string",
@@ -713,6 +724,26 @@ fn curr_time_parameters() -> Value {
         "type": "object",
         "properties": {},
         "required": [],
+        "additionalProperties": false
+    })
+}
+
+/// `change_directory` 参数 schema。
+fn change_directory_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "directory": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Target working directory path (absolute, relative to current directory, or `~`)."
+            },
+            "reason": {
+                "type": "string",
+                "description": "Optional short reason for switching directories (shown if approval is required)."
+            }
+        },
+        "required": ["directory"],
         "additionalProperties": false
     })
 }

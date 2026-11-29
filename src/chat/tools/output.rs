@@ -94,6 +94,20 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
         ToolExecutionResult::CurrentTime { current_time } => {
             format!("current_time: {current_time}\n")
         }
+        ToolExecutionResult::ChangeDirectory {
+            from, to, changed, ..
+        } => {
+            if *changed {
+                format!(
+                    "Changed working directory from {} to {}. Relative paths and workspace-write permissions now apply to {}; the previous directory is no longer writable unless you switch back.",
+                    from.display(),
+                    to.display(),
+                    to.display()
+                )
+            } else {
+                format!("Working directory is already {}.", to.display())
+            }
+        }
         ToolExecutionResult::Failed {
             code,
             message,
@@ -155,6 +169,7 @@ fn format_process(result: &crate::chat::process::ProcessResult) -> String {
                     text.push_str("sandbox rule approved once.\n");
                 }
             }
+            SandboxApprovalKind::ChangeDirectory => {}
         }
     }
     match &result.state {
@@ -597,6 +612,10 @@ pub fn to_summary(result: &ToolExecutionResult) -> ToolSummary {
             path: Some(current_time.clone()),
             ..ToolSummary::default()
         },
+        ToolExecutionResult::ChangeDirectory { to, .. } => ToolSummary {
+            path: Some(to.display().to_string()),
+            ..ToolSummary::default()
+        },
     }
 }
 
@@ -697,6 +716,25 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
             "tool": "curr_time",
             "current_time": current_time,
         }),
+        ToolExecutionResult::ChangeDirectory {
+            from,
+            to,
+            changed,
+            reason,
+        } => {
+            let mut object = json!({
+                "tool": "change_directory",
+                "from": from.display().to_string(),
+                "to": to.display().to_string(),
+                "changed": changed,
+            });
+            if let Some(reason) = reason.as_deref().filter(|text| !text.is_empty())
+                && let Some(map) = object.as_object_mut()
+            {
+                map.insert("reason".into(), Value::String(reason.to_string()));
+            }
+            object
+        }
         ToolExecutionResult::Mcp(result) => json!({
             "kind": "mcp",
             "server": result.server,

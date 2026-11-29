@@ -497,9 +497,19 @@ fn parallel_safe_tools_are_exactly_the_read_only_builtins() {
         "write_stdin",
         "update_plan",
         "ask",
+        "change_directory",
     ] {
         assert!(!is_parallel_safe(name), "{name} must stay serial");
     }
+}
+
+/// `change_directory` 必须由 agent loop 执行，文件执行器直接拒绝且无副作用。
+#[test]
+fn change_directory_is_rejected_by_file_executor() {
+    let fixture = Fixture::new("cd-file-exec");
+    let result = execute(&fixture.ctx(), "change_directory", r#"{"directory":"."}"#);
+    assert_eq!(expect_failure(&result), ToolErrorCode::UnknownTool);
+    assert!(!is_parallel_safe("change_directory"));
 }
 
 /// MCP 限定名与 subagent 控制工具不能命中并行白名单。

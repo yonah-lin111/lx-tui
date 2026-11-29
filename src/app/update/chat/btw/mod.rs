@@ -398,7 +398,7 @@ pub fn submit_current(state: &mut AppState, pane: PaneId) -> bool {
         .or_else(|| state.workspace_cwd_for_pane(pane))
         .map(|workspace| {
             let cwd = state
-                .workspace_cwd_for_pane(pane)
+                .session_cwd_for_pane(pane)
                 .unwrap_or_else(|| workspace.clone());
             (workspace, cwd)
         })

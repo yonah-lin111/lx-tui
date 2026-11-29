@@ -20,6 +20,7 @@ pub fn is_summary_collapsible_tool_name(name: &str) -> bool {
             | "write"
             | "ask"
             | "update_plan"
+            | "change_directory"
             | "spawn_agent"
             | "send_input"
             | "interrupt_agent"

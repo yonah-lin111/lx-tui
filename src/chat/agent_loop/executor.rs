@@ -106,8 +106,8 @@ pub struct AgentTools {
     mcp: Option<McpRuntime>,
     /// 会话 id：工具结果图片归档目录。
     session_id: String,
-    /// 本轮冻结的沙箱计划。
-    sandbox: SandboxPlan,
+    /// 本轮沙箱计划（支持运行期内因 `change_directory` 热更新）。
+    sandbox: Arc<std::sync::RwLock<SandboxPlan>>,
 }
 
 /// 本轮 MCP 依赖。
@@ -141,14 +141,22 @@ impl AgentTools {
             rtk: Rtk::detect(),
             mcp: None,
             session_id: String::new(),
-            sandbox: SandboxPlan::unsandboxed(),
+            sandbox: Arc::new(std::sync::RwLock::new(SandboxPlan::unsandboxed())),
         }
     }
 
     /// 注入本轮冻结的沙箱计划（生产入口必须调用）。
     pub fn with_sandbox(mut self, sandbox: SandboxPlan) -> Self {
-        self.sandbox = sandbox;
+        self.sandbox = Arc::new(std::sync::RwLock::new(sandbox));
         self
+    }
+
+    /// 读取当前生效的沙箱计划快照（短锁，绝不跨 `.await`）。
+    fn sandbox_snapshot(&self) -> SandboxPlan {
+        match self.sandbox.read() {
+            Ok(guard) => guard.clone(),
+            Err(poison) => poison.into_inner().clone(),
+        }
     }
 
     /// 注入每轮 mutation recorder 工厂（生产路径必须调用）。
@@ -300,30 +308,31 @@ impl AgentTools {
         mcp_outcome_result(label, call.name.clone(), outcome, Some(duration_ms))
     }
 
-    /// 文件工具：在阻塞线程池执行，并注入本次调用的 recorder。
+    /// 文件工具：在阻塞线程池执行，并注入本次调用的 recorder（仅带票据时绑定）。
     async fn execute_file(
         &self,
         cwd: &Path,
         call: &ReadyToolCall,
-        ticket: &ToolCallTicket,
+        ticket: Option<&ToolCallTicket>,
     ) -> ToolExecutionResult {
         let mut context = crate::chat::tools::ToolContext::new(cwd.to_path_buf())
             .with_image_support(self.supports_image_input)
             .with_session_id(self.session_id.clone())
-            .with_sandbox(self.sandbox.policy_view());
+            .with_sandbox(self.sandbox_snapshot().policy_view());
         if let Some(reads) = self.reads.as_ref() {
             context = context.with_reads(Arc::clone(reads));
         }
         let name = call.name.clone();
         let arguments_json = call.arguments_json.clone();
         let call_id = call.call_id.clone();
-        let recorder: Option<Arc<dyn MutationRecorder>> = self
-            .recorder
-            .as_ref()
-            .map(|factory| factory.for_call(&call_id));
-        // ticket 只用于归属校验（recorder 已按 call_id 绑定）；这里保留参数，
-        // 防止将来误用模型参数代替已提交票据。
-        let _ = ticket;
+        // 只有带 BeginTool 票据的调用才绑定 mutation recorder；无票据入口不落库快照。
+        let recorder: Option<Arc<dyn MutationRecorder>> = if ticket.is_some() {
+            self.recorder
+                .as_ref()
+                .map(|factory| factory.for_call(&call_id))
+        } else {
+            None
+        };
         let worker_name = name.clone();
         match tokio::task::spawn_blocking(move || {
             crate::chat::tools::execute_with(
@@ -378,12 +387,12 @@ impl AgentTools {
                 Err(failure) => return failure.into_result(Vec::new()),
             };
             let mut args = request.args;
-            let approved = self.sandbox.command_is_approved(&args.cmd);
+            let current_sandbox = self.sandbox_snapshot();
+            let approved = current_sandbox.command_is_approved(&args.cmd);
             let plan = if approved {
-                self.sandbox
-                    .with_override(&crate::chat::sandbox::SandboxOverride::Unsandboxed)
+                current_sandbox.with_override(&crate::chat::sandbox::SandboxOverride::Unsandboxed)
             } else {
-                self.sandbox.with_override(sandbox)
+                current_sandbox.with_override(sandbox)
             };
             // rtk：外部安装优先；否则用内置过滤。包装只改实际执行的脚本，
             // 结果里的 command 仍还原为用户原始命令（卡片/上下文事实不变）。
@@ -485,8 +494,20 @@ impl ToolExecutor for AgentTools {
         self.run(cwd, call, Some(ticket), sandbox).await
     }
 
-    fn sandbox_plan(&self) -> Option<&crate::chat::sandbox::SandboxPlan> {
-        Some(&self.sandbox)
+    fn sandbox_plan(&self) -> Option<crate::chat::sandbox::SandboxPlan> {
+        Some(self.sandbox_snapshot())
+    }
+
+    fn update_sandbox_plan(&self, plan: crate::chat::sandbox::SandboxPlan) {
+        match self.sandbox.write() {
+            Ok(mut guard) => *guard = plan,
+            Err(poison) => {
+                let mut guard = poison.into_inner();
+                *guard = plan;
+                drop(guard);
+                self.sandbox.clear_poison();
+            }
+        }
     }
 
     async fn execute_mcp_cancellable(
@@ -575,10 +596,7 @@ impl AgentTools {
                     Err(failure) => failure.into_result(Vec::new()),
                 }
             }
-            _ => match ticket {
-                Some(ticket) => self.execute_file(cwd, call, ticket).await,
-                None => crate::chat::agent_loop::FileTools.execute(cwd, call).await,
-            },
+            _ => self.execute_file(cwd, call, ticket).await,
         };
         if !call.name.is_empty() {
             let mut turn = self.turn.lock().await;

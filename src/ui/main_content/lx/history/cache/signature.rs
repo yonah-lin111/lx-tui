@@ -248,6 +248,20 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
         hash.write_str(&sw.injected_prompt);
         hash.write_u8(u8::from(source.permission_switch.is_expanded(&sw.id)));
     }
+    hash.write_usize(source.cwd_switches.len());
+    for sw in source.cwd_switches {
+        hash.write_str(&sw.id);
+        hash.write_i64(sw.sequence);
+        hash.write_str(&sw.from_cwd);
+        hash.write_str(&sw.to_cwd);
+        hash.write_u8(match sw.source {
+            crate::db::chat::CwdSwitchSource::User => 0,
+            crate::db::chat::CwdSwitchSource::Tool => 1,
+        });
+        hash.write_i64(sw.created_at_ms);
+        hash.write_str(&sw.injected_prompt);
+        hash.write_u8(u8::from(source.cwd_switch.is_expanded(&sw.id)));
+    }
     hash.finish()
 }
 

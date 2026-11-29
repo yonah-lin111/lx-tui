@@ -544,7 +544,20 @@ fn build_with_paste_items(
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry.uses_local_chat() {
-            input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
+            let current_cwd = lx
+                .cwd_switch
+                .active_cwd
+                .as_deref()
+                .or_else(|| lx.mention().root());
+            let is_switched = lx.cwd_switch.active_cwd.is_some();
+            input::draw_top_rule_labels(
+                &mut grid,
+                input,
+                sandbox_mode,
+                lx.sandbox_allow_all,
+                current_cwd,
+                is_switched,
+            );
         }
     }
     if let (Some(rect), Some(panel)) = (lay.panel, lx.panel.as_ref()) {
@@ -701,7 +714,20 @@ fn build_chat(
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry.uses_local_chat() {
-            input::draw_permission_label(&mut grid, input, sandbox_mode, lx.sandbox_allow_all);
+            let current_cwd = lx
+                .cwd_switch
+                .active_cwd
+                .as_deref()
+                .or_else(|| lx.mention().root());
+            let is_switched = lx.cwd_switch.active_cwd.is_some();
+            input::draw_top_rule_labels(
+                &mut grid,
+                input,
+                sandbox_mode,
+                lx.sandbox_allow_all,
+                current_cwd,
+                is_switched,
+            );
         }
     }
     // 面板：块命令 / 粘贴 / 提及 / `/` 命令。
