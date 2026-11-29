@@ -40,6 +40,7 @@ pub struct RewindView {
     pub cwd: Option<PathBuf>,
     pub cwd_switches: Vec<crate::db::chat::CwdSwitchRecord>,
     pub recaps: Vec<crate::db::chat::MessageRecap>,
+    pub hook_events: Vec<crate::db::chat::HookEventRecord>,
     pub revision: i64,
 }
 

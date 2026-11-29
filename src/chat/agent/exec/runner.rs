@@ -124,6 +124,13 @@ pub(crate) enum ExecLoopEvent {
         notice: AutoCompactNotice,
         reply: oneshot::Sender<Result<(), HostError>>,
     },
+    HookStarted {
+        summary: crate::chat::hooks::HookRunSummary,
+    },
+    HookCompleted {
+        session_id: String,
+        summary: crate::chat::hooks::HookRunSummary,
+    },
     Subagent(ExecSubagentEvent),
 }
 
@@ -248,6 +255,23 @@ impl ExecRunner<'_> {
                 let _ = reply.send(result);
                 None
             }
+            ExecLoopEvent::HookStarted { summary } => {
+                processor.on_hook_started(&summary);
+                None
+            }
+            ExecLoopEvent::HookCompleted {
+                session_id,
+                summary,
+            } => {
+                processor.on_hook_completed(&summary);
+                super::hooks::persist_exec_hook_summary(
+                    self.db,
+                    &self.workspace,
+                    &session_id,
+                    &summary,
+                );
+                None
+            }
             ExecLoopEvent::Subagent(_) => {
                 tracing::warn!(target: "lx::exec", "subagent event reached the main runner");
                 None
@@ -347,6 +371,14 @@ impl ExecRunner<'_> {
                 directory,
                 reply,
             ),
+            AgentHostRequest::RunHook { reply, .. } => {
+                let _ = reply.send(crate::chat::hooks::HookDispatchResponse::default());
+                None
+            }
+            AgentHostRequest::DrainAsyncHooks { reply } => {
+                let _ = reply.send(Vec::new());
+                None
+            }
         }
     }
 
@@ -498,6 +530,8 @@ pub struct ExecTurnConfig {
     pub exa_api_key: String,
     pub tavily_api_key: String,
     pub mcp_snapshot: Arc<crate::mcp::McpToolSnapshot>,
+    pub is_resume: bool,
+    pub hook_discovery: super::hooks::ExecHookDiscovery,
 }
 
 /// 执行一整轮：装配宿主、驱动事件循环、收尾清理并提交终态。
@@ -517,10 +551,12 @@ pub async fn run_exec_turn(
         assistant_id,
         prompt_display,
         model,
-        context,
+        mut context,
         exa_api_key,
         tavily_api_key,
         mcp_snapshot,
+        is_resume,
+        hook_discovery,
     } = config;
 
     let started_at_ms = crate::db::now_ms();
@@ -532,6 +568,42 @@ pub async fn run_exec_turn(
         session_id: &session_id,
         prompt: &prompt_display,
     });
+    let sandbox_plan = exec_sandbox_plan(db, &workspace, &session_id, &cwd);
+    let mut hooks_runtime = super::hooks::ExecHooksRuntime::init(
+        hook_discovery,
+        &workspace,
+        &cwd,
+        &session_id,
+        &model,
+        sandbox_plan.mode,
+        Arc::clone(&mcp_snapshot),
+        processor,
+    );
+    if let Err(reason) = hooks_runtime
+        .run_preflight(
+            db,
+            &workspace,
+            &mut context,
+            is_resume,
+            &prompt_display,
+            processor,
+            cancel_rx.clone(),
+        )
+        .await
+    {
+        processor.on_warning(&reason);
+        let summary = TurnSummary::interrupted(Usage::default());
+        let _ = db.finish(
+            &workspace,
+            &assistant_id,
+            &[],
+            &db_turn_outcome(&summary.outcome),
+            Usage::default(),
+        );
+        hooks_runtime.finish(db, &workspace, processor).await;
+        let _ = processor.on_turn_finished(&summary, None);
+        return summary;
+    }
     tracing::info!(
         target: "lx::agent",
         session = %session_id,
@@ -562,7 +634,7 @@ pub async fn run_exec_turn(
         user_message_id.clone(),
     ))
     .with_reads(read_registry(&session_id))
-    .with_sandbox(exec_sandbox_plan(db, &workspace, &session_id, &cwd))
+    .with_sandbox(sandbox_plan)
     .with_image_support(model.supports_image_input)
     .with_web_search_keys(exa_api_key.clone(), tavily_api_key.clone())
     .with_mcp(
@@ -582,6 +654,12 @@ pub async fn run_exec_turn(
         mcp_snapshot,
         sender.clone(),
         Arc::clone(&stream_factory),
+    )
+    .with_hooks(
+        hooks_runtime.engine().clone(),
+        hooks_runtime.base_common().clone(),
+        hooks_runtime.default_model(),
+        hooks_runtime.mcp_executor(),
     );
     let host = ExecHost::new(sender.clone());
     let stream_one = {
@@ -642,6 +720,8 @@ pub async fn run_exec_turn(
                     &mut runner,
                     processor,
                     &mut subagent_pool,
+                    &mut hooks_runtime,
+                    &sender,
                     &cancel_rx,
                 ),
                 // 所有发送端已释放：只等轮次本身收尾。
@@ -660,6 +740,8 @@ pub async fn run_exec_turn(
             &mut runner,
             processor,
             &mut subagent_pool,
+            &mut hooks_runtime,
+            &sender,
             &cancel_rx,
         );
     }
@@ -671,6 +753,7 @@ pub async fn run_exec_turn(
 
     subagent_pool.shutdown_all(db).await;
     process_manager.shutdown().await;
+    hooks_runtime.finish(db, &workspace, processor).await;
     let duration_ms = crate::db::now_ms().saturating_sub(started_at_ms).max(0);
     let stats = crate::db::chat::TurnStats {
         output_tokens: (summary.throughput.output_tokens > 0)
@@ -767,12 +850,14 @@ fn db_turn_outcome(outcome: &crate::chat::agent_loop::TurnOutcome) -> crate::db:
     }
 }
 
-/// 事件 → 主 runner / 子 agent 池。
+/// 事件 → 主 runner / 子 agent 池 / Hook 运行时。
 fn dispatch_event(
     event: ExecLoopEvent,
     runner: &mut ExecRunner<'_>,
     processor: &mut dyn ExecEventProcessor,
     subagents: &mut ExecSubagentPool,
+    hooks_runtime: &mut super::hooks::ExecHooksRuntime,
+    sender: &mpsc::UnboundedSender<ExecLoopEvent>,
     cancel: &watch::Receiver<bool>,
 ) {
     match event {
@@ -785,6 +870,34 @@ fn dispatch_event(
                 cancel,
                 reply,
             );
+        }
+        ExecLoopEvent::Host(AgentHostRequest::RunHook { request, reply }) => {
+            hooks_runtime.spawn_loop_hook(request, reply, sender.clone(), cancel.clone(), None);
+        }
+        ExecLoopEvent::Host(AgentHostRequest::DrainAsyncHooks { reply }) => {
+            hooks_runtime.drain_async_completions(runner.db, &runner.workspace, processor);
+            let _ = reply.send(hooks_runtime.take_async_contexts());
+        }
+        ExecLoopEvent::Subagent(ExecSubagentEvent::Host {
+            agent_id,
+            request: AgentHostRequest::RunHook { request, reply },
+            ..
+        }) => {
+            let role = subagents.role_of(&agent_id);
+            hooks_runtime.spawn_loop_hook(
+                request,
+                reply,
+                sender.clone(),
+                cancel.clone(),
+                Some((agent_id, role)),
+            );
+        }
+        ExecLoopEvent::Subagent(ExecSubagentEvent::Host {
+            request: AgentHostRequest::DrainAsyncHooks { reply },
+            ..
+        }) => {
+            hooks_runtime.drain_async_completions(runner.db, &runner.workspace, processor);
+            let _ = reply.send(hooks_runtime.take_async_contexts());
         }
         ExecLoopEvent::Subagent(event) => subagents.handle_event(runner.db, event),
         other => {

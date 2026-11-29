@@ -793,6 +793,9 @@ pub fn toggle_lx_card(state: &mut AppState, pane: PaneId, target: CardTarget) ->
         CardTarget::CwdSwitch { switch_id } => {
             super::cwd_switch::toggle_cwd_switch(state, pane, &switch_id)
         }
+        CardTarget::HookEvent { event_id } => {
+            super::hooks::toggle_hook_event(state, pane, &event_id)
+        }
         CardTarget::Attachment { path } => {
             if !path.is_empty() {
                 state

@@ -25,6 +25,7 @@ type LoadedSession = (
     Vec<crate::db::chat::CompactCheckpoint>,
     Vec<crate::db::chat::ModelSwitchRecord>,
     Vec<crate::db::chat::MessageRecap>,
+    Vec<crate::db::chat::HookEventRecord>,
     i64,
 );
 
@@ -87,6 +88,9 @@ impl Persistence {
                 .unwrap_or_default();
             let switches = db.model_switches(workspace, session_id).unwrap_or_default();
             let recaps = db.load_recaps(workspace, session_id).unwrap_or_default();
+            let hook_events = db
+                .load_hook_events(workspace, session_id)
+                .unwrap_or_default();
             let revision = db.session_revision(session_id).unwrap_or(0);
             Ok((
                 messages,
@@ -96,6 +100,7 @@ impl Persistence {
                 checkpoints,
                 switches,
                 recaps,
+                hook_events,
                 revision,
             ))
         });
@@ -107,6 +112,7 @@ impl Persistence {
             checkpoints,
             switches,
             recaps,
+            hook_events,
             revision,
         )) = loaded
         else {
@@ -297,6 +303,7 @@ impl Persistence {
             missing_cwd_toast = true;
         }
         let recaps_changed = update::set_message_recaps(state, pane, &recaps);
+        let hook_events_changed = update::set_hook_events(state, pane, &hook_events);
         // 会话视图建好之后再按进程记录校正（需要卡片已存在）。
         let drains = update::request_report_drain_if_idle(state, pane);
         update::reconcile_process_records(state, pane, &processes)
@@ -311,6 +318,7 @@ impl Persistence {
             | mention_changed
             | missing_cwd_toast
             | recaps_changed
+            | hook_events_changed
             | entry_changed
             | drains
     }

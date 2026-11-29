@@ -26,6 +26,7 @@ mod detail_compact;
 mod detail_report;
 mod detail_rewind;
 mod fork;
+pub mod hooks;
 pub mod hybrid;
 mod hybrid_page;
 mod loading;
@@ -98,6 +99,15 @@ pub use detail_rewind::{
     on_reload_failed as on_detail_rewind_reload_failed, on_succeeded as on_detail_rewind_succeeded,
 };
 pub use fork::{on_fork_completed, on_fork_failed, open_fork_panel};
+pub use hooks::{
+    apply_hook_review_button, apply_hook_review_key, apply_hooks_panel_enter, back_hooks_panel,
+    hooks_root_for_pane, hover_hook_review, maybe_open_hook_review_for_focused_pane,
+    next_hooks_deadline, on_hook_completed, on_hook_completed_at, on_hook_persisted,
+    on_hook_started, on_hook_started_at, open_hooks_panel, refresh_pane_hooks_panel,
+    reload_hooks_panel, scroll_hook_review, set_hook_events, sync_hooks_catalog_for_root,
+    sync_hooks_review_count, tick_hooks, toggle_hook_event, toggle_hooks_panel_enabled,
+    toggle_hooks_panel_trust,
+};
 pub use hybrid::*;
 pub use mcp::{
     build_panel_entries as build_mcp_panel_entries, mcp_root_for_pane, open_mcp_panel,

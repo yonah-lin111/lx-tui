@@ -1494,3 +1494,4 @@ fn v42_database_upgrades_to_v43_with_session_cwd_and_switch_table() {
 }
 
 mod v38_todo_workspace;
+mod v42_hook_event;

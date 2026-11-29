@@ -53,6 +53,7 @@ fn model_switch_injects_system_update_in_sequence_order_before_draft() {
         model_switches: &switches,
         permission_switches: &[],
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -132,6 +133,7 @@ fn trimmed_history_retains_latest_prior_model_switch_and_accounts_for_system_pro
         model_switches: &switches,
         permission_switches: &[],
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -193,6 +195,7 @@ fn compact_checkpoint_filters_earlier_model_switches() {
         model_switches: &switches,
         permission_switches: &[],
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -235,6 +238,7 @@ fn permission_switches_interleave_with_model_switches_in_sequence_order() {
         model_switches: &model_switches,
         permission_switches: &perm_switches,
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -304,6 +308,7 @@ fn narrow_budget_with_empty_kept_retains_only_latest_switches() {
         model_switches: &model_switches,
         permission_switches: &perm_switches,
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -349,6 +354,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         model_switches: &[],
         permission_switches: &[],
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &skill_blocks,
         supports_image_input: true,
         runtime_summary: None,
@@ -376,6 +382,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         model_switches: &[],
         permission_switches: &[],
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &skill_blocks,
         supports_image_input: true,
         runtime_summary: None,
@@ -418,6 +425,7 @@ fn skill_blocks_and_retained_updates_deduct_from_context_budget() {
         model_switches: &[],
         permission_switches: &perm_switches,
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -484,6 +492,7 @@ fn cwd_switches_interleave_with_model_and_permission_switches_and_skip_empty() {
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
+        hook_contexts: &[],
     });
     assert_eq!(
         assembly.request.items,
@@ -538,6 +547,7 @@ fn trimmed_history_retains_latest_prior_and_narrow_cwd_switch_and_counts_tokens(
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
+        hook_contexts: &[],
     });
     assert_eq!(assembly.omitted_turns, 1);
     let serialized = format!("{:?}", assembly.request.items);
@@ -569,6 +579,7 @@ fn trimmed_history_retains_latest_prior_and_narrow_cwd_switch_and_counts_tokens(
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
+        hook_contexts: &[],
     });
     assert_eq!(narrow.omitted_turns, 2);
     assert_eq!(

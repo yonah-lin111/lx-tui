@@ -196,6 +196,19 @@ where
     if transcript.trim().is_empty() {
         return Ok(());
     }
+    let pre = host
+        .run_hook(crate::chat::hooks::HookDispatchRequest::PreCompact {
+            trigger: "auto".to_string(),
+        })
+        .await;
+    if pre.should_stop {
+        tracing::info!(
+            target: "lx::hooks",
+            reason = ?pre.stop_reason,
+            "subagent auto compact cancelled by PreCompact hook"
+        );
+        return Ok(());
+    }
     let request = crate::chat::compact::summary_request_from_transcript(
         &transcript,
         i64::try_from(omitted).unwrap_or(i64::MAX),
@@ -263,7 +276,14 @@ where
     // 必须先持久化检查点成功，再丢弃旧 items；若持久化失败则保留原未压缩历史。
     match host.notify_auto_compact(&notice).await {
         Ok(()) => {
+            let summary_chars = notice.summary.chars().count();
             context.apply_auto_compact(summary);
+            let _ = host
+                .run_hook(crate::chat::hooks::HookDispatchRequest::PostCompact {
+                    trigger: "auto".to_string(),
+                    summary_chars,
+                })
+                .await;
             Ok(())
         }
         Err(HostError::Cancelled) => Err(HostError::Cancelled),

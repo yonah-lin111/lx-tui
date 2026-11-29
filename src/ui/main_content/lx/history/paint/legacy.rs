@@ -144,7 +144,21 @@ pub(super) fn draw_legacy(
         | BlockSource::ModelSwitch { .. }
         | BlockSource::PermissionSwitch { .. }
         | BlockSource::CwdSwitch { .. }
+        | BlockSource::HookGroup { .. }
         | BlockSource::Recap { .. } => {}
+        BlockSource::LiveHooks => {
+            if let Some(hooks) = history.hooks {
+                super::super::hook_event::draw_live_runs(
+                    grid,
+                    hooks,
+                    rect,
+                    scroll,
+                    &mut row,
+                    history.chat.loading_frame,
+                    history.animating,
+                );
+            }
+        }
         BlockSource::RunningCompact => {
             super::super::compact::draw_running(
                 grid,

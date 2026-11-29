@@ -54,6 +54,11 @@ pub(crate) enum SnapEntryKind {
         last: usize,
         count: usize,
     },
+    HookGroup {
+        first: usize,
+        last: usize,
+    },
+    LiveHooks,
 }
 
 /// 快照里的一个块：起止行 + 绘制数据。
@@ -176,6 +181,8 @@ pub(crate) fn build(
             TimelineEntry::CwdSwitch { first, last, count } => {
                 builder.cwd_switch(source, *first, *last, *count)
             }
+            TimelineEntry::HookGroup { first, last } => builder.hook_group(source, *first, *last),
+            TimelineEntry::LiveHooks => builder.live_hooks(source),
             TimelineEntry::Message(message_index) => builder.message(source, *message_index),
         }
     }
@@ -657,6 +664,21 @@ impl Builder<'_> {
                     let folds = folds_of(history, &message.id, call);
                     let rows = tool_rows(call, width, folds);
                     legacy(rows, tool::card_regions(call, width, folds, rows), folds)
+                }
+                AssistantStepView::Hook { event, .. } => {
+                    if !event.visible {
+                        BlockPaint::Static {
+                            lines: Vec::new(),
+                            style: ratatui::style::Style::default(),
+                        }
+                    } else {
+                        let expanded = history
+                            .hooks
+                            .is_some_and(|hooks| hooks.expanded.contains(&event.id));
+                        BlockPaint::SystemEvent {
+                            card: Arc::new(super::hook_event::build(event, width, expanded)),
+                        }
+                    }
                 }
             }),
         };

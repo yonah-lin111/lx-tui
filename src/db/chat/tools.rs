@@ -123,6 +123,29 @@ impl Database {
         name: &str,
         arguments_json: &str,
     ) -> Result<ToolCallTicket> {
+        self.begin_tool_call_at(
+            workspace,
+            session_id,
+            message_id,
+            call_id,
+            name,
+            arguments_json,
+            None,
+        )
+    }
+
+    /// 记录一次工具调用的 pending 行（可选复用流内预分配的时间线位置）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_tool_call_at(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        message_id: &str,
+        call_id: &str,
+        name: &str,
+        arguments_json: &str,
+        preferred_position: Option<i64>,
+    ) -> Result<ToolCallTicket> {
         if arguments_json.len() > MAX_TOOL_ARGUMENT_BYTES {
             return Err(DbError::ToolArgumentTooLarge);
         }
@@ -142,21 +165,29 @@ impl Database {
         if duplicate.is_some() {
             return Err(DbError::ToolCallConflict);
         }
-        let position: i64 = transaction.query_row(
-            r#"SELECT COALESCE(MAX(position) + 1, 0) FROM (
-                   SELECT position FROM agent_message_part WHERE message_id = ?1
-                   UNION ALL
-                   SELECT position FROM agent_tool_call WHERE message_id = ?1
-               )"#,
-            params![message_id],
-            |row| row.get(0),
-        )?;
+        let position: i64 = match preferred_position.filter(|pos| *pos >= 0) {
+            Some(pos) => pos,
+            None => transaction.query_row(
+                r#"SELECT COALESCE(MAX(position) + 1, 0) FROM (
+                       SELECT position FROM agent_message_part WHERE message_id = ?1
+                       UNION ALL
+                       SELECT position FROM agent_tool_call WHERE message_id = ?1
+                       UNION ALL
+                       SELECT step_position AS position FROM agent_hook_event
+                       WHERE message_id = ?1 AND step_position IS NOT NULL
+                   )"#,
+                params![message_id],
+                |row| row.get(0),
+            )?,
+        };
         // 防御：分配值已被任一表占用时不修正位置，交由调用方中止该工具。
         let taken: Option<i64> = transaction
             .query_row(
                 r#"SELECT 1 FROM agent_message_part WHERE message_id = ?1 AND position = ?2
                    UNION ALL
-                   SELECT 1 FROM agent_tool_call WHERE message_id = ?1 AND position = ?2"#,
+                   SELECT 1 FROM agent_tool_call WHERE message_id = ?1 AND position = ?2
+                   UNION ALL
+                   SELECT 1 FROM agent_hook_event WHERE message_id = ?1 AND step_position = ?2"#,
                 params![message_id, position],
                 |row| row.get(0),
             )

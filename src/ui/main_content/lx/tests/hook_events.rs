@@ -1,0 +1,418 @@
+//! E2 渲染与命中单元测试：Hook 卡片排版/折叠/命中一致、运行中呼吸态、`chat_bar`、`/hooks` 面板与 `HookReview` 弹窗。
+
+use std::path::PathBuf;
+
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+
+use super::slash_panels::buffer_lines;
+use super::*;
+use crate::app::overlay::{HookReviewButton, HookReviewDialog, HookReviewItem, Overlay};
+use crate::app::state::{
+    AppState, CardTarget, HookEventView, HooksPanel, LiveHookPhase, LiveHookRun,
+};
+use crate::chat::hooks::{HookHandlerType, HookRunStatus};
+use crate::config::hooks::{
+    HookEventName, HookFailurePolicy, HookListEntry, HookSource, HookTrustStatus,
+};
+use crate::tiling::PaneId;
+
+fn sample_event(id: &str, status: HookRunStatus, summary_text: &str) -> HookEventView {
+    HookEventView {
+        id: id.into(),
+        sequence: 0,
+        event_name: HookEventName::PreToolUse,
+        event_label: "PreToolUse".into(),
+        handler_type: HookHandlerType::Command,
+        source: HookSource::Repo,
+        source_label: "repo".into(),
+        status,
+        status_message: None,
+        summary_text: summary_text.into(),
+        executed_content: summary_text.into(),
+        entries: Vec::new(),
+        has_injected_context: false,
+        visible: true,
+        duration_ms: 42,
+        created_at_ms: 1_000,
+        message_id: None,
+        step_position: None,
+        target_summary: None,
+        trigger_detail: None,
+        tool_call_id: None,
+    }
+}
+
+#[test]
+fn hook_event_card_renders_folds_and_hits_consistently() {
+    let area = Rect::new(0, 0, 80, 20);
+    let mut lx = Lx::new();
+    let long_body = "line 1\n\nline 2\n\nline 3\n\nline 4\n\nline 5";
+    let mut ev = sample_event("hk-1", HookRunStatus::Blocked, long_body);
+    ev.target_summary = Some("$ guard.sh".into());
+    ev.trigger_detail = Some("tool: read".into());
+    lx.hooks.events.push(ev);
+
+    // 折叠态渲染（标题含 source/type/duration，树体至多 1 行 ├─ 与 └─ 执行正文）
+    let mut cache = PaneCache::default();
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &lx, false, None, &mut cache);
+    let lines = buffer_lines(&buf, area);
+    let joined = lines.join("\n");
+    assert!(
+        joined.contains("Blocked by hook · PreToolUse · repo · command · 42ms"),
+        "{joined}"
+    );
+    assert!(joined.contains("├─ $ guard.sh"), "{joined}");
+    assert!(!joined.contains("tool: read"), "{joined}");
+    assert!(joined.contains("└─ line 1"), "{joined}");
+    assert!(joined.contains("more lines"), "折叠提示应存在：{joined}");
+
+    // 标题行（y=0）与单行 ├─ 元信息行（y=1）不得命中；正文行（y=2）必须命中 CardTarget::HookEvent
+    let source = super::history::HistorySource::from(&lx);
+    assert!(
+        history_hit::card_target_at_source(area, 0, source, area.x + 2, area.y, &mut cache)
+            .is_none(),
+        "标题行不可点击"
+    );
+    assert!(
+        history_hit::card_target_at_source(area, 0, source, area.x + 6, area.y + 1, &mut cache)
+            .is_none(),
+        "元信息行不可点击"
+    );
+    let hit =
+        history_hit::card_target_at_source(area, 0, source, area.x + 6, area.y + 2, &mut cache);
+    assert_eq!(
+        hit,
+        Some(CardTarget::HookEvent {
+            event_id: "hk-1".into(),
+        })
+    );
+
+    // 展开后更多行可见且无 `more lines` 提示
+    lx.hooks.expanded.insert("hk-1".into());
+    let mut expanded_buf = Buffer::empty(area);
+    render(area, &mut expanded_buf, &lx, false, None, &mut cache);
+    let expanded_text = buffer_lines(&expanded_buf, area).join("\n");
+    assert!(expanded_text.contains("line 5"), "{expanded_text}");
+    assert!(!expanded_text.contains("more lines"), "{expanded_text}");
+}
+
+#[test]
+fn live_hook_running_card_and_chat_bar_status_render() {
+    let area = Rect::new(0, 0, 60, 14);
+    let mut lx = Lx::new();
+    lx.hooks.live_runs.push(LiveHookRun {
+        run_id: "run-1".into(),
+        event_name: HookEventName::Stop,
+        handler_type: HookHandlerType::Command,
+        source_label: "user".into(),
+        status_message: Some("Running cargo clippy check...".into()),
+        started_at_ms: 1_000,
+        phase: LiveHookPhase::VisibleRunning {
+            revealed_at_ms: 1_300,
+        },
+    });
+
+    let mut cache = PaneCache::default();
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &lx, false, None, &mut cache);
+    let text = buffer_lines(&buf, area).join("\n");
+    assert!(text.contains("Hook running · Stop"), "{text}");
+    assert!(text.contains("Running cargo clippy check..."), "{text}");
+
+    // 窄宽下 chat_bar 仍可安全截断而不 panic
+    let narrow = Rect::new(0, 0, 28, 10);
+    let mut narrow_buf = Buffer::empty(narrow);
+    render(narrow, &mut narrow_buf, &lx, false, None, &mut cache);
+}
+
+#[test]
+fn slash_hooks_panel_renders_events_and_handlers_stages() {
+    let area = Rect::new(0, 0, 96, 24);
+    let entries = vec![HookListEntry {
+        key: "repo:/r:pre_tool_use:0:0".into(),
+        event_name: HookEventName::PreToolUse,
+        matcher: Some("Bash".into()),
+        source: HookSource::Repo,
+        source_path: PathBuf::from("/tmp/repo/.lx/hooks.json"),
+        handler_type: "command".into(),
+        summary: "echo guard".into(),
+        is_async: false,
+        timeout_sec: 15,
+        on_failure: HookFailurePolicy::Block,
+        status_message: None,
+        content_hash: "h1".into(),
+        trust_status: HookTrustStatus::Untrusted,
+        enabled: true,
+        runnable: false,
+    }];
+    let mut panel = HooksPanel::new(entries, vec!["warn".into()]);
+    let mut lx = Lx::new();
+    lx.slash = Some(SlashPanel::Hooks(Box::new(panel.clone())));
+
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
+    let events_text = buffer_lines(&buf, area).join("\n");
+    assert!(events_text.contains(text::LX_HOOK_PANEL_EVENTS_TITLE));
+    assert!(events_text.contains("PreToolUse"));
+    assert!(events_text.contains("1 review needed"));
+    assert!(events_text.contains("1 config warning"));
+
+    assert!(panel.enter_selected_event());
+    lx.slash = Some(SlashPanel::Hooks(Box::new(panel)));
+    let mut buf2 = Buffer::empty(area);
+    render(area, &mut buf2, &lx, false, None, &mut PaneCache::default());
+    let handlers_text = buffer_lines(&buf2, area).join("\n");
+    assert!(handlers_text.contains("[!] echo guard"), "{handlers_text}");
+    assert!(handlers_text.contains("matcher: Bash"), "{handlers_text}");
+    assert!(handlers_text.contains("[repo · new]"), "{handlers_text}");
+}
+
+#[test]
+fn hook_review_overlay_renders_at_min_and_normal_bounds_with_button_hits() {
+    let dialog = HookReviewDialog::new(
+        PaneId::alloc(),
+        PathBuf::from("/tmp/repo"),
+        "fp".into(),
+        vec![
+            HookReviewItem {
+                key: "k1".into(),
+                event_name: HookEventName::PreToolUse,
+                trust_status: HookTrustStatus::Untrusted,
+                handler_type: "command".into(),
+                summary: "echo first".into(),
+                content_hash: "h1".into(),
+            },
+            HookReviewItem {
+                key: "k2".into(),
+                event_name: HookEventName::Stop,
+                trust_status: HookTrustStatus::Modified,
+                handler_type: "prompt".into(),
+                summary: "check tests".into(),
+                content_hash: "h2".into(),
+            },
+        ],
+    );
+
+    for (w, h) in [(56_u16, 12_u16), (100_u16, 28_u16)] {
+        let screen = Rect::new(0, 0, w, h);
+        let mut state = AppState::standalone_lx();
+        state.overlay = Some(Overlay::HookReview(dialog.clone()));
+
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).expect("backend");
+        terminal
+            .draw(|frame| {
+                let _ = crate::ui::overlay::render(frame, screen, &state);
+            })
+            .expect("draw");
+        let buf = terminal.backend().buffer().clone();
+        let all: String = (0..h)
+            .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(all.contains(text::LX_HOOK_REVIEW_TITLE), "{all}");
+        assert!(all.contains("PreToolUse"), "{all}");
+        assert!(all.contains("new"), "{all}");
+
+        let layout = crate::ui::overlay::compute_hook_review_layout(screen, &dialog)
+            .expect("hook review layout");
+        let b0 = layout.buttons[0];
+        let b1 = layout.buttons[1];
+        let b2 = layout.buttons[2];
+        assert_eq!(
+            crate::ui::overlay::hook_review_button_at(screen, &dialog, b0.x, b0.y),
+            Some(HookReviewButton::ReviewInHooks)
+        );
+        assert_eq!(
+            crate::ui::overlay::hook_review_button_at(screen, &dialog, b1.x, b1.y),
+            Some(HookReviewButton::TrustAll)
+        );
+        assert_eq!(
+            crate::ui::overlay::hook_review_button_at(screen, &dialog, b2.x, b2.y),
+            Some(HookReviewButton::SkipUntrusted)
+        );
+    }
+}
+
+#[test]
+fn inline_hook_step_renders_between_tool_and_text_with_context_injected_tag() {
+    use crate::app::state::{
+        AssistantStepView, ChatMessageView, ChatPartView, ToolCallView, ToolStatus,
+    };
+    use crate::chat::events::PartKind;
+
+    let area = Rect::new(0, 0, 80, 24);
+    let mut lx = Lx::new();
+    let mut ctx_hook = sample_event("hk-inline", HookRunStatus::Completed, "");
+    ctx_hook.source = HookSource::User;
+    ctx_hook.source_label = "user".into();
+    ctx_hook.has_injected_context = true;
+    ctx_hook.message_id = Some("msg-1".into());
+    ctx_hook.step_position = Some(1);
+
+    let mut tool = ToolCallView::new("c-1", "read", 0);
+    tool.status = ToolStatus::Completed;
+
+    lx.chat.messages.push(ChatMessageView {
+        id: "msg-1".into(),
+        sequence: 0,
+        kind: "chat".into(),
+        role: "assistant".into(),
+        status: "complete".into(),
+        turn_index: 1,
+        shell: None,
+        steps: vec![
+            AssistantStepView::Tool {
+                position: 0,
+                call: tool,
+            },
+            AssistantStepView::Hook {
+                position: 1,
+                event: ctx_hook,
+            },
+            AssistantStepView::Part {
+                position: 2,
+                part: ChatPartView {
+                    kind: PartKind::Text,
+                    content: "final answer".into(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+            },
+        ],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        turn_output_tokens: None,
+        decode_ms: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_context: None,
+    });
+
+    let mut cache = PaneCache::default();
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &lx, false, None, &mut cache);
+    let joined = buffer_lines(&buf, area).join("\n");
+    assert!(joined.contains("Hook · PreToolUse"), "{joined}");
+    assert!(!joined.contains("context injected"), "{joined}");
+    let tool_pos = joined.find("Read").expect("tool rendered");
+    let hook_pos = joined.find("Hook · PreToolUse").expect("hook rendered");
+    let text_pos = joined.find("final answer").expect("text rendered");
+    assert!(tool_pos < hook_pos && hook_pos < text_pos, "{joined}");
+}
+
+#[test]
+fn consecutive_hooks_merge_into_group_and_tool_hooks_anchor_around_calls() {
+    use crate::app::state::{AssistantStepView, ChatMessageView, ToolCallView, ToolStatus};
+
+    let area = Rect::new(0, 0, 90, 32);
+    let mut lx = Lx::new();
+
+    // 1. 两条连续无 tool_call_id 的 Hook 合并成 ◆ Hooks · 2 calls
+    let mut h_start = sample_event("hk-start", HookRunStatus::Completed, "");
+    h_start.event_name = HookEventName::SessionStart;
+    h_start.executed_content = "TOKEN_A=1".into();
+    h_start.target_summary = Some("$ start.sh".into());
+    h_start.duration_ms = 100;
+    h_start.message_id = Some("msg-1".into());
+    h_start.step_position = Some(0);
+
+    let mut h_prompt = sample_event("hk-prompt", HookRunStatus::Completed, "");
+    h_prompt.event_name = HookEventName::UserPromptSubmit;
+    h_prompt.executed_content = "line 1\n\nline 2\n\nline 3\n\nline 4".into();
+    h_prompt.target_summary = Some("$ prompt.sh".into());
+    h_prompt.duration_ms = 200;
+    h_prompt.message_id = Some("msg-1".into());
+    h_prompt.step_position = Some(1);
+
+    // 2. 多工具流式提案后才执行的 PreToolUse 精确锚定到各自工具之前
+    let mut tool_a = ToolCallView::new("call-a", "read", 2);
+    tool_a.status = ToolStatus::Completed;
+    let mut tool_b = ToolCallView::new("call-b", "exec_command", 3);
+    tool_b.status = ToolStatus::Completed;
+
+    let mut pre_a = sample_event("hk-pre-a", HookRunStatus::Completed, "");
+    pre_a.event_name = HookEventName::PreToolUse;
+    pre_a.executed_content = "PRE_A".into();
+    pre_a.tool_call_id = Some("call-a".into());
+    pre_a.message_id = Some("msg-1".into());
+    pre_a.step_position = Some(4);
+
+    let mut pre_b = sample_event("hk-pre-b", HookRunStatus::Completed, "");
+    pre_b.event_name = HookEventName::PreToolUse;
+    pre_b.executed_content = "PRE_B".into();
+    pre_b.tool_call_id = Some("call-b".into());
+    pre_b.message_id = Some("msg-1".into());
+    pre_b.step_position = Some(5);
+
+    lx.chat.messages.push(ChatMessageView {
+        id: "msg-1".into(),
+        sequence: 0,
+        kind: "chat".into(),
+        role: "assistant".into(),
+        status: "complete".into(),
+        turn_index: 1,
+        shell: None,
+        steps: vec![
+            AssistantStepView::Hook {
+                position: 0,
+                event: h_start,
+            },
+            AssistantStepView::Hook {
+                position: 1,
+                event: h_prompt,
+            },
+            AssistantStepView::Tool {
+                position: 2,
+                call: tool_a,
+            },
+            AssistantStepView::Tool {
+                position: 3,
+                call: tool_b,
+            },
+            AssistantStepView::Hook {
+                position: 4,
+                event: pre_a,
+            },
+            AssistantStepView::Hook {
+                position: 5,
+                event: pre_b,
+            },
+        ],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        turn_output_tokens: None,
+        decode_ms: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_context: None,
+    });
+
+    let mut cache = PaneCache::default();
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &lx, false, None, &mut cache);
+    let joined = buffer_lines(&buf, area).join("\n");
+    assert!(joined.contains("Hooks · 3 calls · 342ms"), "{joined}");
+    assert!(joined.contains("more lines"), "{joined}");
+
+    let p_group = joined.find("Hooks · 3 calls").expect("group");
+    let p_pre_a = joined.find("PRE_A").expect("pre_a");
+    let p_read = joined.find("Read").expect("read");
+    let p_pre_b = joined.find("PRE_B").expect("pre_b");
+    let p_cmd = joined.find("Run command").expect("cmd");
+    assert!(
+        p_group < p_pre_a && p_pre_a < p_read && p_read < p_pre_b && p_pre_b < p_cmd,
+        "unexpected order:\n{joined}"
+    );
+}

@@ -21,6 +21,7 @@ pub mod detail;
 mod edit;
 mod folded;
 mod history;
+pub mod hooks;
 pub mod hybrid;
 pub mod mcp;
 pub mod mention;
@@ -41,6 +42,10 @@ pub mod web;
 
 use history::HistoryBrowse;
 pub(crate) use history::HistoryMove;
+pub use hooks::{
+    HOOK_REVEAL_DELAY_MS, HookEventView, HooksCatalogSnapshot, HooksEventRow, HooksPanel,
+    HooksPanelStage, LiveHookPhase, LiveHookRun, LxHooksState,
+};
 pub use shell::LxInputMode;
 
 pub use agent::{AgentsState, MAX_RESIDENT_SUBAGENT_CHATS, SubagentReportView, SubagentRun};
@@ -256,6 +261,8 @@ pub struct Lx {
     pub cwd_switch: LxCwdSwitch,
     /// 本会话回顾：已生成条目、在途请求与自动触发进度。
     pub recap: LxRecap,
+    /// 运行时 Hook 状态机（300ms/600ms 防闪烁、持久化卡片与待审查计数）。
+    pub hooks: LxHooksState,
     /// 本页自己的 toast 槽；`Some` 时覆盖绘制在**窗格内容区内部**。
     pub toast: Option<crate::app::toast::Toast>,
     /// 后台任务页面；`Some` 表示当前窗格正停在该页。
@@ -365,6 +372,7 @@ impl Lx {
                 .iter()
                 .any(|sw| sw.source == crate::db::chat::CwdSwitchSource::User)
             || !self.recap.is_empty()
+            || !self.hooks.is_empty()
     }
 
     /// 纯文本缓冲：`!` 只是普通字符，也不触发任何面板（`ask` 手写答案用）。
@@ -431,6 +439,7 @@ impl Lx {
             permission_switch: LxPermissionSwitch::default(),
             cwd_switch: LxCwdSwitch::default(),
             recap: LxRecap::default(),
+            hooks: LxHooksState::default(),
             toast: None,
             task: None,
             ask: None,

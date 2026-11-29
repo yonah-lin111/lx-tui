@@ -4,6 +4,7 @@ mod agent_title;
 mod bind_session;
 mod connect;
 pub mod dialog;
+pub mod hook_review;
 pub mod menu;
 mod move_todo;
 mod new_agent;
@@ -24,6 +25,10 @@ pub use connect::{
     CONNECT_HEIGHT, CONNECT_WIDTH, ConnectLayout, connect_layout, connect_row_at, render_connect,
 };
 pub use dialog::*;
+pub use hook_review::{
+    HookReviewLayout, compute_hook_review_layout, hook_review_button_at, hook_review_rect,
+    render_hook_review,
+};
 pub use menu::*;
 pub use move_todo::{
     MoveTodoButton, move_todo_button_at, move_todo_max_rows, move_todo_mode_at,
@@ -136,6 +141,10 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
         Overlay::OpenClawTasks(dialog) => {
             let now_ms = crate::ui::main_content::lx::current_epoch_ms();
             render_openclaw_tasks(frame, screen, state, dialog, now_ms);
+            None
+        }
+        Overlay::HookReview(dialog) => {
+            render_hook_review(frame, screen, dialog);
             None
         }
     }

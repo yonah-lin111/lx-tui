@@ -195,6 +195,7 @@ impl Persistence {
         let cwd = db.session_cwd(workspace, session_id)?;
         let cwd_switches = db.cwd_switches(workspace, session_id)?;
         let recaps = db.load_recaps(workspace, session_id)?;
+        let hook_events = db.load_hook_events(workspace, session_id)?;
         let revision = db.session_revision(session_id)?;
         Ok(super::RewindView {
             messages,
@@ -205,6 +206,7 @@ impl Persistence {
             cwd,
             cwd_switches,
             recaps,
+            hook_events,
             revision,
         })
     }
@@ -246,6 +248,36 @@ impl Persistence {
             .unwrap_or_default()
     }
 
+    /// 持久化一条 Hook 事件并分配会话联合 `sequence`。
+    pub fn record_hook_event(
+        &self,
+        workspace: &Path,
+        input: &crate::db::chat::HookEventInsert,
+    ) -> crate::db::Result<crate::db::chat::HookEventRecord> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.insert_hook_event(workspace, input)
+    }
+
+    /// 加载指定会话的全部 Hook 事件记录。
+    pub fn load_hook_events(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+    ) -> crate::db::Result<Vec<crate::db::chat::HookEventRecord>> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.load_hook_events(workspace, session_id)
+    }
+
+    /// 加载指定会话的 Hook 持久化注入上下文。
+    pub fn load_hook_contexts(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+    ) -> crate::db::Result<Vec<crate::db::chat::HookContextRecord>> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.load_hook_contexts(workspace, session_id)
+    }
+
     /// 读取某会话中指定附件的图片 BLOB。
     pub fn load_image_payloads(
         &self,
@@ -271,14 +303,38 @@ impl Persistence {
         name: &str,
         arguments_json: &str,
     ) -> crate::db::Result<crate::db::chat::ToolCallTicket> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.begin_tool_call(
+        self.begin_tool_call_at(
             workspace,
             session_id,
             message_id,
             call_id,
             name,
             arguments_json,
+            None,
+        )
+    }
+
+    /// 记录一次工具调用的 pending 行（可选复用流内预分配的时间线位置）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_tool_call_at(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        message_id: &str,
+        call_id: &str,
+        name: &str,
+        arguments_json: &str,
+        preferred_position: Option<i64>,
+    ) -> crate::db::Result<crate::db::chat::ToolCallTicket> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.begin_tool_call_at(
+            workspace,
+            session_id,
+            message_id,
+            call_id,
+            name,
+            arguments_json,
+            preferred_position,
         )
     }
 

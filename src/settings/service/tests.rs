@@ -1,4 +1,5 @@
 mod api;
+mod hooks;
 mod page;
 mod subagents;
 mod todo_types;

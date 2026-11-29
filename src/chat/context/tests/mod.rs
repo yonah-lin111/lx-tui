@@ -12,6 +12,7 @@ mod attachments;
 mod budget;
 mod cache_stability;
 mod compact;
+mod hooks;
 mod legacy;
 mod model_switch;
 mod roundtrip;
@@ -121,6 +122,7 @@ fn assemble_unbounded(messages: &[ChatMessage], draft: &str) -> Assembly {
         model_switches: &[],
         permission_switches: &[],
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,
@@ -146,6 +148,7 @@ fn assemble_with_limit(messages: &[ChatMessage], draft: &str, limit: u64, output
         model_switches: &[],
         permission_switches: &[],
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,

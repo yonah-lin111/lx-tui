@@ -255,7 +255,8 @@ pub fn toggle_agent_card(state: &mut AppState, pane: PaneId, target: CardTarget)
         CardTarget::Compact { checkpoint_id } => run.compact.toggle(&checkpoint_id),
         CardTarget::ModelSwitch { .. }
         | CardTarget::PermissionSwitch { .. }
-        | CardTarget::CwdSwitch { .. } => false,
+        | CardTarget::CwdSwitch { .. }
+        | CardTarget::HookEvent { .. } => false,
         CardTarget::Attachment { .. } | CardTarget::DownloadOriginalImage { .. } => false,
         CardTarget::Recap { message_id } => {
             run.chat

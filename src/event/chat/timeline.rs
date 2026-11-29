@@ -193,6 +193,7 @@ pub(crate) fn assemble_turn_request_with_context(
         model_switches,
         permission_switches,
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks,
         runtime_summary: None,
         supports_image_input: frozen.supports_image_input,

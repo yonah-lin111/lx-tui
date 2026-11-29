@@ -64,7 +64,7 @@ fn is_invisible_text_step(step: &AssistantStepView) -> bool {
         step,
         AssistantStepView::Part { part, .. }
             if part.kind == PartKind::Text && part.content.trim().is_empty()
-    )
+    ) || matches!(step, AssistantStepView::Hook { event, .. } if !event.visible)
 }
 
 fn find_summary_anchor_step(message: &ChatMessageView, anchor_key: &str) -> Option<usize> {
@@ -111,7 +111,8 @@ impl LxChat {
 
         let first_tool_index = match first_step {
             AssistantStepView::Tool { call, .. }
-                if is_summary_collapsible_tool_name(&call.name) =>
+                if is_summary_collapsible_tool_name(&call.name)
+                    && !message.has_visible_tool_hooks(&call.call_id) =>
             {
                 start
             }
@@ -132,7 +133,8 @@ impl LxChat {
                 }
                 match steps.get(probe) {
                     Some(AssistantStepView::Tool { call, .. })
-                        if is_summary_collapsible_tool_name(&call.name) =>
+                        if is_summary_collapsible_tool_name(&call.name)
+                            && !message.has_visible_tool_hooks(&call.call_id) =>
                     {
                         probe
                     }
@@ -162,7 +164,8 @@ impl LxChat {
         while let Some(step) = steps.get(cursor) {
             match step {
                 AssistantStepView::Tool { call, .. }
-                    if is_summary_collapsible_tool_name(&call.name) =>
+                    if is_summary_collapsible_tool_name(&call.name)
+                        && !message.has_visible_tool_hooks(&call.call_id) =>
                 {
                     last_absorbed_end = cursor + 1;
                     cursor += 1;

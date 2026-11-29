@@ -526,6 +526,7 @@ fn pump(
                         .expect("lock")
                         .push(Trace::Finish(ticket.call_id.clone(), status));
                 }
+                AgentHostEvent::RunHook { .. } | AgentHostEvent::DrainAsyncHooks { .. } => {}
             }
             if is_finish && let Some(hook) = hooks.before_finish.as_ref() {
                 hook(fixture, key);
@@ -742,6 +743,7 @@ mod detail_compact;
 mod detail_rewind;
 mod flow;
 mod guard;
+mod hooks;
 mod limits;
 mod process_tools;
 mod resume;

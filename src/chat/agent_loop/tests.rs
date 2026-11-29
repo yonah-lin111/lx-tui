@@ -18,6 +18,7 @@ use crate::chat::tools::{self, ToolContext, ToolErrorCode};
 mod ask_turn;
 mod context;
 mod cwd_switch;
+mod hooks;
 mod hybrid;
 mod limits;
 mod malformed_args;
@@ -430,6 +431,12 @@ impl AgentHost for RecordingHost {
                     Some(error) => Err(error),
                     None => Ok(()),
                 });
+            }
+            AgentHostRequest::RunHook { reply, .. } => {
+                let _ = reply.send(crate::chat::hooks::HookDispatchResponse::default());
+            }
+            AgentHostRequest::DrainAsyncHooks { reply } => {
+                let _ = reply.send(Vec::new());
             }
         }
     }

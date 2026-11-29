@@ -38,6 +38,7 @@ mod tests;
 #[cfg(test)]
 pub(crate) use limits::TRUNCATED_MARKER;
 pub use limits::{MAX_TOOL_RESULT_REPLAY_BYTES, truncate_result_for_replay};
+pub use switches::wrap_hook_context;
 
 /// 装配输入：已加载的消息与当前草稿。
 pub struct AssemblyInput<'a> {
@@ -78,6 +79,8 @@ pub struct AssemblyInput<'a> {
     pub permission_switches: &'a [crate::db::chat::PermissionSwitchRecord],
     /// 会话内已持久化的工作目录切换记录（按 `sequence` 注入 `<system-update>`）。
     pub cwd_switches: &'a [crate::db::chat::CwdSwitchRecord],
+    /// 会话内已持久化的 Hook 上下文注入记录（按 `sequence` 注入 `<hook-context>`）。
+    pub hook_contexts: &'a [crate::db::chat::HookContextRecord],
     /// 用户点名的 skill 全文块（只注入当前轮，不落库）。
     pub skill_blocks: &'a [String],
     /// 本轮运行上下文摘要（存活进程 + 当前计划 + 在册子 agent）；None 表示无。
@@ -302,13 +305,22 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         } else {
             start_after
         };
+        let min_hook_sequence = if omitted_turns > 0 && kept_slice.is_empty() {
+            planned
+                .last()
+                .map_or(start_after, |last| last.user_sequence)
+        } else {
+            min_switch_sequence
+        };
         let updates = switches::collect_retained_updates(
             input.model_switches,
             input.permission_switches,
             input.cwd_switches,
+            input.hook_contexts,
             omitted_turns,
             start_after,
             min_switch_sequence,
+            min_hook_sequence,
         );
         (omitted_turns, updates)
     };
@@ -356,9 +368,7 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         {
             let sw = retained_updates[switch_cursor];
             if !sw.injected_prompt.trim().is_empty() {
-                items.push(ModelItem::UserText(crate::chat::agent::wrap_system_update(
-                    sw.injected_prompt,
-                )));
+                items.push(ModelItem::UserText(sw.render()));
             }
             switch_cursor += 1;
         }
@@ -412,12 +422,11 @@ pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
         });
     }
     // 冲刷最新一轮完成之后、当前草稿之前发生的模型/权限/目录切换 `<system-update>`（必须在 draft 之前，保持当前轮图片索引不变量）。
+    // 冲刷最新一轮完成之后、当前草稿之前发生的模型/权限切换 `<system-update>` 与 `<hook-context>`（必须在 draft 之前，保持当前轮图片索引不变量）。
     while switch_cursor < retained_updates.len() {
         let sw = retained_updates[switch_cursor];
         if !sw.injected_prompt.trim().is_empty() {
-            items.push(ModelItem::UserText(crate::chat::agent::wrap_system_update(
-                sw.injected_prompt,
-            )));
+            items.push(ModelItem::UserText(sw.render()));
         }
         switch_cursor += 1;
     }

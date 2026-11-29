@@ -38,6 +38,13 @@ pub(super) enum TimelineEntry {
     },
     /// 正在执行的 compact 压缩请求（动态 loading 条目）。
     RunningCompact,
+    /// 已持久化的可见 Hook 事件（连续多条自动合并为一个下标区间）。
+    HookGroup {
+        first: usize,
+        last: usize,
+    },
+    /// 内存中超出 300ms 的同步 Hook 呼吸态条目。
+    LiveHooks,
 }
 
 /// 是否有可绘制的历史（消息为空但提示/检查点非空时仍显示历史，不退回欢迎页）。
@@ -54,13 +61,15 @@ pub(super) fn has_history_source(source: HistorySource<'_>) -> bool {
 ///
 /// 同序号不可能出现（DB 唯一分配），保险起见消息在前、其次提示、最后检查点。
 pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
+    let hook_events = source.hooks.map_or(&[][..], |h| &h.events);
     let mut out = Vec::with_capacity(
         source.messages.len()
             + source.notices.len()
             + source.checkpoints.len()
             + source.switches.len()
             + source.perm_switches.len()
-            + source.cwd_switches.len(),
+            + source.cwd_switches.len()
+            + hook_events.len(),
     );
     let mut message = 0usize;
     let mut notice = 0usize;
@@ -68,12 +77,14 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
     let mut switch_idx = 0usize;
     let mut perm_idx = 0usize;
     let mut cwd_idx = 0usize;
+    let mut hook_idx = 0usize;
     while message < source.messages.len()
         || notice < source.notices.len()
         || checkpoint < source.checkpoints.len()
         || switch_idx < source.switches.len()
         || perm_idx < source.perm_switches.len()
         || cwd_idx < source.cwd_switches.len()
+        || hook_idx < hook_events.len()
     {
         // 旧版 wait 残留：没有同轮 assistant 的报告 user 消息不进入时间线。
         while message < source.messages.len() && is_legacy_report_row(source.messages, message) {
@@ -85,12 +96,16 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         {
             cwd_idx += 1;
         }
+        while hook_idx < hook_events.len() && !hook_events[hook_idx].visible {
+            hook_idx += 1;
+        }
         let next_message = source.messages.get(message).map(|item| item.sequence);
         let next_notice = source.notices.get(notice).map(|item| item.sequence);
         let next_checkpoint = source.checkpoints.get(checkpoint).map(|item| item.sequence);
         let next_switch = source.switches.get(switch_idx).map(|item| item.sequence);
         let next_perm = source.perm_switches.get(perm_idx).map(|item| item.sequence);
         let next_cwd = source.cwd_switches.get(cwd_idx).map(|item| item.sequence);
+        let next_hook = hook_events.get(hook_idx).map(|item| item.sequence);
         let Some(smallest) = [
             next_message,
             next_notice,
@@ -98,6 +113,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             next_switch,
             next_perm,
             next_cwd,
+            next_hook,
         ]
         .into_iter()
         .flatten()
@@ -121,6 +137,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                     next_switch,
                     next_perm,
                     next_cwd,
+                    next_hook,
                 ]
                 .into_iter()
                 .flatten()
@@ -155,6 +172,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                     next_checkpoint,
                     next_perm,
                     next_cwd,
+                    next_hook,
                 ]
                 .into_iter()
                 .flatten()
@@ -185,6 +203,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                     next_checkpoint,
                     next_switch,
                     next_cwd,
+                    next_hook,
                 ]
                 .into_iter()
                 .flatten()
@@ -204,16 +223,49 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         }
         // 连续手动工作目录切换合并为一条 `xN`：仅合并索引紧邻的 `User` 条目，
         // 遇到 `Tool` 切换或其它时间线条目立即停止，避免区间切片混入非 `User` 项。
-        let first = cwd_idx;
-        let mut last = cwd_idx;
-        cwd_idx += 1;
-        let mut count = 1;
-        while cwd_idx < source.cwd_switches.len() {
-            let item = &source.cwd_switches[cwd_idx];
-            if item.source != crate::db::chat::CwdSwitchSource::User || last + 1 != cwd_idx {
+        if next_cwd == Some(smallest) {
+            let first = cwd_idx;
+            let mut last = cwd_idx;
+            cwd_idx += 1;
+            let mut count = 1;
+            while cwd_idx < source.cwd_switches.len() {
+                let item = &source.cwd_switches[cwd_idx];
+                if item.source != crate::db::chat::CwdSwitchSource::User || last + 1 != cwd_idx {
+                    break;
+                }
+                let next = item.sequence;
+                let blocked = [
+                    next_message,
+                    next_notice,
+                    next_checkpoint,
+                    next_switch,
+                    next_perm,
+                    next_hook,
+                ]
+                .into_iter()
+                .flatten()
+                .any(|sequence| sequence <= next);
+                if blocked {
+                    break;
+                }
+                last = cwd_idx;
+                cwd_idx += 1;
+                count += 1;
+            }
+            out.push(TimelineEntry::CwdSwitch { first, last, count });
+            continue;
+        }
+        let first = hook_idx;
+        let mut last = hook_idx;
+        hook_idx += 1;
+        while hook_idx < hook_events.len() {
+            while hook_idx < hook_events.len() && !hook_events[hook_idx].visible {
+                hook_idx += 1;
+            }
+            if hook_idx >= hook_events.len() {
                 break;
             }
-            let next = item.sequence;
+            let next = hook_events[hook_idx].sequence;
             let blocked = [
                 next_message,
                 next_notice,
@@ -228,13 +280,21 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                 break;
             }
             last = cwd_idx;
-            count += 1;
             cwd_idx += 1;
         }
-        out.push(TimelineEntry::CwdSwitch { first, last, count });
+        out.push(TimelineEntry::HookGroup { first, last });
+        last = hook_idx;
+        hook_idx += 1;
+        out.push(TimelineEntry::HookGroup { first, last });
     }
     if source.compact.is_running() {
         out.push(TimelineEntry::RunningCompact);
+    }
+    if source
+        .hooks
+        .is_some_and(|hooks| hooks.has_visible_live_runs())
+    {
+        out.push(TimelineEntry::LiveHooks);
     }
     out
 }

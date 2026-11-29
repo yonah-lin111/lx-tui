@@ -25,6 +25,7 @@ const SCRIPTS: &[&str] = &[
     "settings_skills.js",
     "settings_subagents.js",
     "settings_sandbox.js",
+    "settings_hooks.js",
     "settings_openclaw.js",
     "usage_charts.js",
     "usage.js",
@@ -1067,6 +1068,7 @@ fn glass_tabs_lock_pill_to_active_and_distinguish_text_states() {
         "settings_mcp.js",
         "settings_skills.js",
         "settings_subagents.js",
+        "settings_hooks.js",
     ] {
         assert!(
             read(script).contains("clearSegmentList("),
@@ -1408,6 +1410,55 @@ vm.runInContext(`(() => {
         "glass pill regression test failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn hooks_view_dom_ids_and_no_inner_html() {
+    let html = read("web.html");
+    let js = read("settings_hooks.js");
+    for id in [
+        "tab-hooks",
+        "view-hooks",
+        "actions-hooks",
+        "hooks-project-host",
+        "hook-scope-user",
+        "hook-scope-project",
+        "hook-scope-repo",
+        "hooks-status",
+        "hooks-warnings",
+        "hooks-list",
+        "new-hook-row",
+        "hooks-resizer",
+        "hook-empty",
+        "hook-editor",
+        "hook-trust-btn",
+        "hook-validate-btn",
+        "hook-event-host",
+        "hook-type-host",
+        "hook-matcher",
+        "hook-command",
+        "hook-mcp-server",
+        "hook-mcp-tool",
+        "hook-mcp-input",
+        "hook-llm-prompt",
+        "hook-max-steps",
+        "hook-timeout",
+        "hook-on-failure-host",
+        "hook-validate-result",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "web.html missing Hooks DOM id `{id}`"
+        );
+    }
+    assert!(
+        !js.contains(".innerHTML") && !js.contains("http://") && !js.contains("https://"),
+        "settings_hooks.js must avoid innerHTML and external URLs"
+    );
+    assert!(
+        read("settings.js").contains("'hooks'"),
+        "settings.js TAB_KEYS must include hooks"
     );
 }
 

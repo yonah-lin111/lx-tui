@@ -776,7 +776,7 @@ fn first_subagent_view(state: &AppState, pane: PaneId) -> SubagentDetailView {
                 Some(ToolDetailView::Subagent(view)) => Some(view.clone()),
                 _ => None,
             },
-            AssistantStepView::Part { .. } => None,
+            AssistantStepView::Part { .. } | AssistantStepView::Hook { .. } => None,
         })
         .expect("subagent detail")
 }
@@ -1333,7 +1333,7 @@ fn refresh_subagent_cards_updates_nested_spawn_cards() {
                 Some(ToolDetailView::Subagent(view)) => Some(view.clone()),
                 _ => None,
             },
-            AssistantStepView::Part { .. } => None,
+            AssistantStepView::Part { .. } | AssistantStepView::Hook { .. } => None,
         })
         .expect("nested spawn detail");
     assert_eq!(view.agent_status.as_deref(), Some("running"));

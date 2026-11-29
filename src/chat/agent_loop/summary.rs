@@ -1,6 +1,6 @@
 //! 轮次结算摘要与整轮吞吐累计。
 
-use crate::chat::events::{ChatDelta, StopReason, StreamStepMetrics};
+use crate::chat::events::{ChatDelta, ModelStepStop, PartKind, StopReason, StreamStepMetrics};
 use crate::db::chat::Usage;
 
 use super::TurnOutcome;
@@ -99,6 +99,28 @@ impl TurnSummary {
 ///
 /// 同一次 HTTP 响应可能先报 input、再报 output（Anthropic / Google）；这里合并成
 /// 一个完整快照。返回 None 表示该次响应没有任何 usage 帧。
+/// 本次响应声明的结束原因（最后一次 `ResponseFinished`）。
+pub(super) fn model_stop(deltas: &[ChatDelta]) -> Option<ModelStepStop> {
+    deltas.iter().rev().find_map(|delta| match delta {
+        ChatDelta::ResponseFinished { stop } => Some(*stop),
+        _ => None,
+    })
+}
+
+/// 本次响应的可见正文（Text part 按出现顺序拼接；思考不回传）。
+pub(super) fn assistant_text(deltas: &[ChatDelta]) -> String {
+    let mut text = String::new();
+    for delta in deltas {
+        if let ChatDelta::Part(part) = delta
+            && part.kind == PartKind::Text
+        {
+            text.push_str(&part.text);
+        }
+    }
+    text
+}
+
+/// 合并单次模型响应内分帧到达的 usage（后到的非 None 字段覆盖先到的）。
 pub(super) fn step_usage(deltas: &[ChatDelta]) -> Option<Usage> {
     let mut step = Usage::default();
     let mut seen = false;

@@ -13,6 +13,7 @@ pub mod compact;
 pub mod context;
 pub mod events;
 pub mod exec_policy;
+pub mod hooks;
 pub mod hybrid;
 pub mod plan;
 pub mod prepare;

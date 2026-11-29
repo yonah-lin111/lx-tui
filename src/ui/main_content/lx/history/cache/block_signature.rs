@@ -204,3 +204,56 @@ pub(crate) fn cwd_switch_block_signature(
     hash.write_u8(u8::from(expanded));
     hash.finish()
 }
+/// 持久化 Hook 事件卡片指纹。
+pub(crate) fn hook_event_block_signature(
+    event: &crate::app::state::HookEventView,
+    expanded: bool,
+) -> u64 {
+    let mut hash = Fnv::new();
+    hash.write_str(&event.id);
+    hash.write_i64(event.sequence);
+    hash.write_str(event.event_name.pascal_name());
+    hash.write_str(event.handler_type.as_str());
+    hash.write_str(&event.source_label);
+    hash.write_str(event.status.as_str());
+    hash.write_str(&event.summary_text);
+    hash.write_str(&event.executed_content);
+    hash.write_str(event.target_summary.as_deref().unwrap_or(""));
+    hash.write_str(event.trigger_detail.as_deref().unwrap_or(""));
+    hash.write_str(event.status_message.as_deref().unwrap_or(""));
+    hash.write_u8(u8::from(event.has_injected_context));
+    hash.write_u8(u8::from(event.visible));
+    hash.write_u64(event.duration_ms);
+    hash.write_u8(u8::from(expanded));
+    hash.finish()
+}
+
+/// 连续 Hook 合并组卡片指纹。
+pub(crate) fn hook_group_block_signature(
+    events: &[&crate::app::state::HookEventView],
+    expanded_ids: &std::collections::BTreeSet<String>,
+) -> u64 {
+    let mut hash = Fnv::new();
+    hash.write_usize(events.len());
+    for event in events {
+        hash.write_u64(hook_event_block_signature(
+            event,
+            expanded_ids.contains(&event.id),
+        ));
+    }
+    hash.finish()
+}
+
+/// 内存中运行中 Hook 条目指纹。
+pub(crate) fn live_hooks_block_signature(hooks: &crate::app::state::LxHooksState) -> u64 {
+    let mut hash = Fnv::new();
+    for run in &hooks.live_runs {
+        if !run.is_history_visible() {
+            continue;
+        }
+        hash.write_str(&run.run_id);
+        hash.write_str(run.event_name.pascal_name());
+        hash.write_str(run.status_message.as_deref().unwrap_or(""));
+    }
+    hash.finish()
+}

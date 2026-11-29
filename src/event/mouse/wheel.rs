@@ -478,6 +478,16 @@ pub(crate) fn handle_mouse_wheel(
         return;
     }
     if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(crate::app::overlay::Overlay::HookReview(dialog)) = state.overlay.as_ref()
+        && let Some(layout) = ui::overlay::compute_hook_review_layout(geometry.screen, dialog)
+        && layout.area.contains((mouse.column, mouse.row).into())
+    {
+        if update::scroll_hook_review(state, delta, layout.max_scroll) {
+            *dirty = true;
+        }
+        return;
+    }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
         && let Some(crate::app::overlay::Overlay::Menu(menu)) = state.overlay.as_ref()
     {
         let layout = ui::overlay::menu_layout(state, geometry.screen, menu);

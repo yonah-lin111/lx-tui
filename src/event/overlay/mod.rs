@@ -530,6 +530,21 @@ pub(crate) fn handle_overlay_click(
             let count = dialog.sessions.len();
             bind_session::handle_bind_session_click(state, count, screen, column, row)
         }
+        Some(Overlay::HookReview(dialog)) => {
+            if let Some(layout) = ui::overlay::compute_hook_review_layout(screen, dialog)
+                && !layout.area.contains((column, row).into())
+            {
+                update::apply_hook_review_button(
+                    state,
+                    crate::app::overlay::HookReviewButton::SkipUntrusted,
+                );
+                return None;
+            }
+            if let Some(button) = ui::overlay::hook_review_button_at(screen, dialog, column, row) {
+                update::apply_hook_review_button(state, button);
+            }
+            None
+        }
         None => None,
     }
 }

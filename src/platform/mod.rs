@@ -20,6 +20,9 @@ pub use environment::{
 mod executable;
 pub use executable::find_executable;
 
+mod hook_process;
+pub use hook_process::{HookChildGuard, build_hook_shell_command, spawn_hook_command};
+
 mod mcp_process;
 pub use mcp_process::mcp_command;
 

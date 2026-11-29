@@ -84,6 +84,10 @@ pub(crate) enum BlockSource {
         last: usize,
         expanded: bool,
     },
+    /// 时间线里的持久化 Hook 事件卡片或连续合并组。
+    HookGroup { first: usize, last: usize },
+    /// 内存中运行中 Hook 呼吸态条目。
+    LiveHooks,
     /// 消息尾部的 recap 系统事件卡片。
     Recap { message_index: usize },
     /// 消息内的汇报块（第 `index` 份）。
@@ -546,7 +550,7 @@ fn step_of(
     let message = history.messages.get(message_index)?;
     match message.steps.get(step_index)? {
         AssistantStepView::Part { part, .. } => Some((message, part)),
-        AssistantStepView::Tool { .. } => None,
+        AssistantStepView::Tool { .. } | AssistantStepView::Hook { .. } => None,
     }
 }
 

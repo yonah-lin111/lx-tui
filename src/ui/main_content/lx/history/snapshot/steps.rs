@@ -12,7 +12,7 @@ use super::super::{CardCols, CardKind, folds_of, tool, tool_summary};
 use super::{CardRegion, SnapBlock, legacy};
 
 impl super::Builder<'_> {
-    /// assistant/用户消息的步骤时间线（含折叠摘要组、同名合并组、工具卡片与 thinking 头部）。
+    /// assistant/用户消息的步骤时间线（含折叠摘要组、同名合并组、工具卡片、内联 Hook 合并组与 thinking 头部）。
     pub(super) fn steps(
         &mut self,
         source: HistorySource<'_>,
@@ -21,8 +21,36 @@ impl super::Builder<'_> {
         blocks: &mut Vec<SnapBlock>,
     ) {
         let mut has_previous = false;
-        let mut step_index = 0usize;
-        while step_index < message.steps.len() {
+        let order = message.display_step_indices();
+        let mut cursor = 0usize;
+        while cursor < order.len() {
+            let step_index = order[cursor];
+            if matches!(
+                message.steps.get(step_index),
+                Some(AssistantStepView::Hook { .. })
+            ) {
+                let mut end = cursor + 1;
+                while end < order.len()
+                    && matches!(
+                        message.steps.get(order[end]),
+                        Some(AssistantStepView::Hook { .. })
+                    )
+                {
+                    end += 1;
+                }
+                if end - cursor >= 2 {
+                    self.emit_hook_group(
+                        source,
+                        message_index,
+                        message,
+                        &order[cursor..end],
+                        &mut has_previous,
+                        blocks,
+                    );
+                    cursor = end;
+                    continue;
+                }
+            }
             if let Some(group) =
                 tool_summary::scan_group(source, message_index, message, step_index)
             {
@@ -53,19 +81,93 @@ impl super::Builder<'_> {
                         blocks,
                     );
                 }
-                step_index = group.end;
+                while cursor < order.len() && order[cursor] < group.end {
+                    cursor += 1;
+                }
                 continue;
             }
-            step_index = self.emit_one_or_same_tool_group(
+            let mut k = cursor + 1;
+            while k < order.len()
+                && order[k] == step_index + (k - cursor)
+                && !matches!(
+                    message.steps.get(order[k]),
+                    Some(AssistantStepView::Hook { .. })
+                )
+            {
+                k += 1;
+            }
+            let range_end = step_index + (k - cursor);
+            let next_raw = self.emit_one_or_same_tool_group(
                 source,
                 message_index,
                 message,
                 step_index,
-                message.steps.len(),
+                range_end,
                 &mut has_previous,
                 blocks,
             );
+            cursor += next_raw.saturating_sub(step_index).max(1);
         }
+    }
+
+    /// 发射连续多条内联 Hook 组成的合并组块（`◆ Hooks · N calls`）。
+    fn emit_hook_group(
+        &mut self,
+        source: HistorySource<'_>,
+        message_index: usize,
+        message: &crate::app::state::ChatMessageView,
+        group_indices: &[usize],
+        has_previous: &mut bool,
+        blocks: &mut Vec<SnapBlock>,
+    ) {
+        let group_events: Vec<&crate::app::state::HookEventView> = group_indices
+            .iter()
+            .filter_map(|&idx| message.steps.get(idx).and_then(AssistantStepView::hook))
+            .filter(|event| event.visible)
+            .collect();
+        if group_events.is_empty() {
+            return;
+        }
+        if *has_previous {
+            self.spacer();
+        }
+        *has_previous = true;
+        let first_step = group_indices[0];
+        let block_start = self.rows;
+        let empty_expanded = std::collections::BTreeSet::new();
+        let expanded_ids = source
+            .hooks
+            .map_or(&empty_expanded, |hooks| &hooks.expanded);
+        let key = BlockKey {
+            message_index,
+            step_index: first_step,
+            width: self.width,
+            sig: super::super::cache::hook_group_block_signature(&group_events, expanded_ids),
+        };
+        let card = super::super::hook_event::build_group(&group_events, self.width, expanded_ids);
+        let extra_clicks = card.extra_click_spans().to_vec();
+        let block = self.block(
+            key,
+            BlockSource::Step {
+                message_index,
+                step_index: first_step,
+            },
+            block_start,
+            || BlockPaint::SystemEvent {
+                card: std::sync::Arc::new(card),
+            },
+        );
+        for (event_id, expanded, span) in extra_clicks {
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::HookEvent { event_id, expanded },
+                card_start: block_start.saturating_add(span.offset),
+                card_rows: span.rows,
+                card_cols: CardCols::Text(span.cols),
+                clickable: true,
+            });
+        }
+        self.rows = block_start.saturating_add(block.rows);
+        blocks.push(block);
     }
 
     /// 发射折叠摘要组的组头块（1..=3 行，与绘制同源）。
@@ -367,6 +469,24 @@ impl super::Builder<'_> {
                 card_start: block_start,
                 card_rows: block.rows,
                 card_cols: CardCols::Text(cols),
+                clickable: true,
+            });
+        }
+        if let AssistantStepView::Hook { event, .. } = step
+            && let BlockPaint::SystemEvent { card } = block.paint.as_ref()
+            && let Some(span) = card.click_span()
+        {
+            let expanded = source
+                .hooks
+                .is_some_and(|hooks| hooks.expanded.contains(&event.id));
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::HookEvent {
+                    event_id: event.id.clone(),
+                    expanded,
+                },
+                card_start: block_start.saturating_add(span.offset),
+                card_rows: span.rows,
+                card_cols: CardCols::Text(span.cols),
                 clickable: true,
             });
         }

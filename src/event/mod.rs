@@ -236,6 +236,21 @@ pub enum AppEvent {
         updates: Vec<crate::agent_session::matcher::SessionBindingUpdate>,
         last_seen_ts: HashMap<(String, crate::detect::AgentKind), i64>,
     },
+    /// 运行时 Hook 开始执行（驱动 `chat_bar` 与 300ms 呼吸态防闪烁）。
+    HookStarted {
+        pane: PaneId,
+        session_id: String,
+        summary: crate::chat::hooks::HookRunSummary,
+    },
+    /// 运行时 Hook 执行完成（更新实时卡片并按需落库 `agent_hook_event`）。
+    HookCompleted {
+        pane: PaneId,
+        workspace: PathBuf,
+        session_id: String,
+        summary: crate::chat::hooks::HookRunSummary,
+        contexts: Vec<crate::chat::hooks::HookContextPayload>,
+        persist: bool,
+    },
 }
 
 /// 最小帧间隔；PTY 洪峰经此合并。
@@ -366,6 +381,7 @@ async fn run_loop(
     let (process_sender, mut process_receiver) = mpsc::unbounded_channel::<ProcessUiEvent>();
     chat_streams.set_process_sender(process_sender);
     chat_streams.set_event_sender(sender.clone());
+    chat_streams.hooks.update_models(&state.models);
     let mut openclaw_bridge = chat::openclaw::OpenClawBridge::spawn_with_activation(
         state.openclaw_config.clone(),
         chat::openclaw::active_automation_gateways(state),
@@ -493,7 +509,12 @@ async fn run_loop(
         }
         // 撤销、压缩、续轮 session guard、`/connect`、`/mcp` 与持久化泵效应按序执行。
         dirty |= chat::apply_rewind_effects(state, &sender, persistence);
-        dirty |= chat::apply_compact_effects(state, &sender, persistence);
+        dirty |= chat::apply_compact_effects_with_hooks(
+            state,
+            Some(&mut chat_streams),
+            &sender,
+            persistence,
+        );
         dirty |= config_reload::pump_disk_config(
             &mut disk_config,
             state,
@@ -510,6 +531,10 @@ async fn run_loop(
         let host_db = persistence.database_path();
         dirty |=
             session::apply_pty_effects_with_host(state, &mut sessions, &sender, host_db.as_deref());
+        dirty |= chat::hooks::apply_hook_effects(state, &mut chat_streams, &mut disk_config);
+        dirty |= chat::hooks::sync_missing_hooks_catalog(state, &mut chat_streams);
+        dirty |= update::maybe_open_hook_review_for_focused_pane(state);
+        dirty |= session::apply_pty_effects(state, &mut sessions, &sender);
         let saved_model_choice = config_reload::has_save_model_choice(state);
         dirty |= layout::pump_with_layout_sync(state, persistence, &mut sessions, &sender);
         if saved_model_choice {
@@ -860,7 +885,8 @@ async fn run_loop(
     for session in sessions.values_mut() {
         session.kill();
     }
-    // 退出 lx：先并行回收所有外部 ACP 子进程（2.5s 预算，防孤儿进程），再停止会话进程与 MCP。
+    // 退出 lx：触发仍在运行的会话 SessionEnd(exit) 并关闭异步 Hook 池，随后回收外部 ACP 子进程。
+    chat::hooks::shutdown_for_exit(&mut chat_streams).await;
     chat::hybrid::shutdown_all_for_exit(&mut chat_streams).await;
     // 退出 lx：停止并 reap 全部会话进程（有界等待，未确认的保留 Interrupted 记录）。
     let runtimes: Vec<String> = chat_streams.runtimes.sessions();

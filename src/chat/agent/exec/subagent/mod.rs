@@ -178,6 +178,10 @@ pub(crate) struct ExecSubagentPool {
     subagents_config: crate::config::subagents::SubagentsSection,
     waits: HashMap<u64, PendingWait>,
     next_wait_id: u64,
+    hooks_engine: Option<crate::chat::hooks::HooksEngine>,
+    hook_common: Option<crate::chat::hooks::HookContextCommon>,
+    hook_default_model: Option<crate::chat::hooks::HookModelTarget>,
+    hook_mcp_executor: Option<Arc<dyn crate::chat::hooks::HookMcpExecutor>>,
 }
 
 impl ExecSubagentPool {
@@ -221,12 +225,37 @@ impl ExecSubagentPool {
             subagents_config,
             waits: HashMap::new(),
             next_wait_id: 1,
+            hooks_engine: None,
+            hook_common: None,
+            hook_default_model: None,
+            hook_mcp_executor: None,
         }
     }
 
     /// 主会话切换工作目录后更新默认继承路径（已在运行的子 agent 保持原路径）。
     pub(crate) fn set_cwd(&mut self, cwd: PathBuf) {
         self.cwd = cwd;
+    }
+
+    pub(crate) fn with_hooks(
+        mut self,
+        engine: crate::chat::hooks::HooksEngine,
+        common: crate::chat::hooks::HookContextCommon,
+        default_model: Option<crate::chat::hooks::HookModelTarget>,
+        mcp_executor: Option<Arc<dyn crate::chat::hooks::HookMcpExecutor>>,
+    ) -> Self {
+        self.hooks_engine = Some(engine);
+        self.hook_common = Some(common);
+        self.hook_default_model = default_model;
+        self.hook_mcp_executor = mcp_executor;
+        self
+    }
+
+    pub(crate) fn role_of(&self, agent_id: &str) -> String {
+        self.running
+            .get(agent_id)
+            .map(|h| h.role.as_str().to_string())
+            .unwrap_or_else(|| "subagent".to_string())
     }
 
     pub(crate) fn handle_op(

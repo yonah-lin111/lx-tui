@@ -92,6 +92,7 @@ function showTab(name) {
     }
   }
   if (name === 'mcp' && (typeof mcpState === 'undefined' || mcpState === null)) { loadMcp(); }
+  if (name === 'hooks' && (typeof hooksState === 'undefined' || hooksState === null)) { loadHooks(); }
   if (name === 'skills' && (typeof skillsState === 'undefined' || skillsState === null)) { loadSkills(); }
   if (name === 'sandbox' && (typeof sandboxState === 'undefined' || sandboxState === null)) { loadSandbox(); }
   if (name === 'openclaw' && (typeof openclawState === 'undefined' || openclawState === null)) { loadOpenClaw(); }
@@ -111,7 +112,7 @@ function showTab(name) {
 // 每个视图注册一个控制器（isDirty/save/reset），标题行右侧只有这一套按钮；
 // 页面内不再有其它保存入口。状态圆点：绿=已保存，白=未保存，红=保存失败，灰脉冲=保存中。
 const actionBars = {};
-const TAB_KEYS = ['general', 'sandbox', 'openclaw', 'prompt', 'todo', 'model', 'provider', 'mcp', 'skills', 'subagents'];
+const TAB_KEYS = ['general', 'sandbox', 'openclaw', 'prompt', 'todo', 'model', 'provider', 'mcp', 'skills', 'subagents', 'hooks'];
 let settingsSaving = false;
 let settingsFailed = false;
 function anySettingsDirty() {
@@ -205,6 +206,7 @@ function refreshActionBars() {
   if (typeof updateMcpDirtyDots === 'function') { updateMcpDirtyDots(); }
   if (typeof updateSkillDirtyDots === 'function') { updateSkillDirtyDots(); }
   if (typeof updateSubagentDirtyDots === 'function') { updateSubagentDirtyDots(); }
+  if (typeof updateHooksDirtyDots === 'function') { updateHooksDirtyDots(); }
   const dirtyMap = {};
   let anyDirty = false;
   for (const [key, bar] of Object.entries(actionBars)) {
@@ -940,7 +942,8 @@ function initSettingsView() {
     ['models-resizer', '#view-provider .models-grid'],
     ['mcp-resizer', '#view-mcp .models-grid'],
     ['skill-resizer', '#view-skills .models-grid'],
-    ['subagent-resizer', '#view-subagents .models-grid']
+    ['subagent-resizer', '#view-subagents .models-grid'],
+    ['hooks-resizer', '#view-hooks .models-grid']
   ]) {
     let listWidth = 220;
     setupResizer(

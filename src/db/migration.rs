@@ -325,20 +325,15 @@ impl Database {
         if version < 43 {
             self.migrate_v43_cwd_switch()?;
         }
-        Ok(())
-    }
-
-    /// v43：新增 `agent_session.cwd`（会话生效目录覆盖，NULL = 跟随启动工作区）
-    /// 与 `agent_cwd_switch` 目录切换时间线表。
-    fn migrate_v43_cwd_switch(&mut self) -> Result<()> {
-        let transaction = self.write_transaction()?;
-        if !column_exists(&transaction, "agent_session", "cwd")? {
-            transaction.execute_batch("ALTER TABLE agent_session ADD COLUMN cwd TEXT;")?;
+        if version < 44 {
+            self.migrate_v44_hook_event()?;
         }
-        transaction.execute_batch(SCHEMA_V43_CWD_SWITCH)?;
-        ensure_no_foreign_key_violation(&transaction)?;
-        transaction.pragma_update(None, "user_version", 43)?;
-        transaction.commit()?;
+        if version < 45 {
+            self.migrate_v45_hook_event_anchor()?;
+        }
+        if version < 46 {
+            self.migrate_v46_hook_event_detail()?;
+        }
         Ok(())
     }
 
@@ -357,6 +352,50 @@ impl Database {
         }
         ensure_no_foreign_key_violation(&transaction)?;
         transaction.pragma_update(None, "user_version", 42)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// v43：新增 `agent_session.cwd`（会话生效目录覆盖，NULL = 跟随启动工作区）
+    /// 与 `agent_cwd_switch` 目录切换时间线表。
+    fn migrate_v43_cwd_switch(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        if !column_exists(&transaction, "agent_session", "cwd")? {
+            transaction.execute_batch("ALTER TABLE agent_session ADD COLUMN cwd TEXT;")?;
+        }
+        transaction.execute_batch(SCHEMA_V43_CWD_SWITCH)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 43)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// v44：增量建立 `agent_hook_event` 表与索引，支持 Hook 卡片持久化与上下文回放。
+    fn migrate_v44_hook_event(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V44_HOOK_EVENT)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 44)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// v45：为 `agent_hook_event` 增加 `message_id` 与 `step_position`，支持轮内 Hook 内联排序。
+    fn migrate_v45_hook_event_anchor(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V45_HOOK_EVENT_ANCHOR)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 45)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// v46：为 `agent_hook_event` 增加 `detail_json`，保存卡片展示元数据与工具锚点。
+    fn migrate_v46_hook_event_detail(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V46_HOOK_EVENT_DETAIL)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 46)?;
         transaction.commit()?;
         Ok(())
     }

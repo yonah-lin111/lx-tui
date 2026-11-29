@@ -268,6 +268,8 @@ pub fn apply_slash_enter(state: &mut AppState, pane: PaneId) -> bool {
         SlashPanel::WebReport(_) => super::web_report::apply_enter(state, pane),
         // `/mcp` 面板：Enter 原地切换当前高亮项启用/禁用或触发失败重连（保持面板打开）。
         SlashPanel::Mcp(_) => super::mcp::toggle_mcp_entry(state, pane),
+        // `/hooks` 面板：第一级进入该事件列表，第二级切换启用状态。
+        SlashPanel::Hooks(_) => super::hooks::apply_hooks_panel_enter(state, pane),
         SlashPanel::OpenClawAgent(panel) => {
             let Some(entry) = panel.active_entry().cloned() else {
                 return true;
@@ -395,6 +397,7 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
         SlashCommand::Subagents => super::session::open_subagents_page(state, pane),
         SlashCommand::Connect => super::connect::open_connect_panel(state, pane),
         SlashCommand::Mcp => super::mcp::open_mcp_panel(state, pane),
+        SlashCommand::Hooks => super::hooks::open_hooks_panel(state, pane),
         SlashCommand::Permission => open_permission_picker(state, pane),
         SlashCommand::Agent => super::openclaw::open_agent_picker(state, pane),
         SlashCommand::Reset => super::openclaw::reset_openclaw_session(state, pane),

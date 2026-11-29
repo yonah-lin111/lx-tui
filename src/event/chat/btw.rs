@@ -807,6 +807,14 @@ pub(crate) fn reject_host_request(event: AgentHostEvent) -> bool {
             false
         }
         AgentHostEvent::FinishManualCd { .. } | AgentHostEvent::Mutation(_) => false,
+        AgentHostEvent::RunHook { reply, .. } => {
+            let _ = reply.send(crate::chat::hooks::HookDispatchResponse::default());
+            false
+        }
+        AgentHostEvent::DrainAsyncHooks { reply, .. } => {
+            let _ = reply.send(Vec::new());
+            false
+        }
     }
 }
 

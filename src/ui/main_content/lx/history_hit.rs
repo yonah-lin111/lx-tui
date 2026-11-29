@@ -794,6 +794,9 @@ fn target_of(kind: &history::CardKind) -> CardTarget {
         history::CardKind::CwdSwitch { switch_id, .. } => CardTarget::CwdSwitch {
             switch_id: switch_id.clone(),
         },
+        history::CardKind::HookEvent { event_id, .. } => CardTarget::HookEvent {
+            event_id: event_id.clone(),
+        },
         history::CardKind::Attachment { path } => CardTarget::Attachment { path: path.clone() },
         history::CardKind::DownloadOriginalImage { attachment_id } => {
             CardTarget::DownloadOriginalImage {

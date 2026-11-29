@@ -8,6 +8,7 @@ use crate::config::sandbox::SandboxMode;
 #[test]
 fn permission_is_registered_with_aliases() {
     assert_eq!(SlashCommand::ALL.len(), 15);
+    assert!(SlashCommand::ALL.contains(&SlashCommand::Hooks));
     assert_eq!(SlashCommand::Permission.name(), "permission");
     assert_eq!(SlashCommand::Permission.text(), "/permission");
     assert!(SlashCommand::Permission.aliases().contains(&"sandbox"));

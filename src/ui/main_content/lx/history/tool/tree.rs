@@ -135,6 +135,17 @@ pub(crate) struct Row {
 }
 
 impl Row {
+    /// 合并组内相邻调用之间的竖线分隔行（`  │  `）。
+    pub(crate) fn connector_spacer() -> Self {
+        Self {
+            prefix: text::agent::TREE_BAR,
+            prefix_style: None,
+            segments: Vec::new(),
+            node: None,
+            first: false,
+        }
+    }
+
     /// 该物理行的文字列区间（相对内容区左缘）；纯树线/空白行返回 `None`。
     pub(crate) fn text_cols(&self) -> Option<(u16, u16)> {
         super::super::text_cols::cols_from(

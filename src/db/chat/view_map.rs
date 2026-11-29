@@ -29,7 +29,8 @@ pub fn chat_part_views<'a>(
 pub fn chat_message_part_views(message: &crate::app::state::ChatMessageView) -> Vec<ChatPart> {
     chat_part_views(message.steps.iter().filter_map(|step| match step {
         crate::app::state::AssistantStepView::Part { position, part } => Some((*position, part)),
-        crate::app::state::AssistantStepView::Tool { .. } => None,
+        crate::app::state::AssistantStepView::Tool { .. }
+        | crate::app::state::AssistantStepView::Hook { .. } => None,
     }))
 }
 
@@ -58,7 +59,8 @@ pub fn chat_message_tool_views(
                 duration_ms: None,
                 model_output: call.model_output.clone(),
             }),
-            crate::app::state::AssistantStepView::Part { .. } => None,
+            crate::app::state::AssistantStepView::Part { .. }
+            | crate::app::state::AssistantStepView::Hook { .. } => None,
         })
         .collect()
 }

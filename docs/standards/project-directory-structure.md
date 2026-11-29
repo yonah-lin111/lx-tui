@@ -113,6 +113,7 @@ lx-tui/
       chat/mod.rs               聊天轮次编排：取走网络效应、装配上下文、启动 agent turn、
                                 工具调用 BeginTool/FinishTool 的 DB→状态→回执握手与按 key 过滤
       chat/connect.rs           `/connect` 预设连接、OAuth 启动/轮询、模型目录同步与回投事件
+      chat/hooks.rs             事件层 Hook 运行时编排（按仓库根缓存 `HooksEngine`、同步/异步完成回投、写库与退出清理）
       chat/host.rs              agent loop ↔ 事件层的请求枚举与 `AgentHost` 生产实现
       chat/tool_calls.rs        BeginTool/FinishTool 握手：pending/running/结果落库门槛与结算
       chat/timeline.rs          步骤 position、parts 快照、checkpoint 与草稿提取
@@ -134,6 +135,7 @@ lx-tui/
       chat.rs                   聊天会话/消息/内容块读写与按序加载
       chat/attachment.rs        消息附件（文件/文件夹/图片引用元数据与会话归档图片路径）读写与按需加载
       chat/tools.rs             工具调用 CRUD、时间线位置分配、按会话加载与启动恢复
+      chat/hooks.rs             Runtime Hook 事件（`agent_hook_event`）CRUD、联合 `sequence` 取号与 `/rewind` 清理
       chat/process.rs           会话进程元数据（agent_process）：登记、输出快照合并、
                                 终态提交（revision 单调）、按会话批量加载与启动恢复
       usage/                    模型调用统计流水表（usage_log）：写入、供应商名称与历史成本同步（mod.rs）、
@@ -144,6 +146,8 @@ lx-tui/
                                 工作区/提示词/引用文件夹/Todo 效应执行见 service/workspace.rs）
     tui/                        终端生命周期：原始模式、备用屏幕、恢复
     config/                     配置模型、默认值与校验
+      hooks/                    三层 Runtime Hook 配置（`hooks.json` / `hooks/projects/<scope>.json` / `.lx/hooks.json`）、
+                                `hooks_state.json` 启停与仓库内容 SHA-256 哈希信任发现与校验
       ai/                       模型与预设供应商配置：ai.json（mod.rs）、单价与供应商名称解析（pricing.rs）、
                                 预设目录与云端缓存合并（presets.rs）、快捷连接 connect.json 与运行时合并（connect.rs）、
                                 models.dev 同步（catalog_refresh.rs）、远端 /models 发现（verify.rs）、
@@ -186,6 +190,9 @@ lx-tui/
       tools/output/file.rs      edit/write/失败结果的 JSON 形状、file_totals 与差异正文预算裁切
                                 （512 KiB / 10,000 行，超限先裁正文再省略文件摘要）
       agent_loop/mod.rs         agent loop 纯编排：多步采样、ordinal 串行工具调度、取消与限额
+      agent_loop/hooks.rs       `agent_loop` 内的 Hook 插桩辅助（PreToolUse/PostToolUse/Stop/PreModelRequest/PostModelRequest/Interrupt）
+      hooks/                    Agent 运行时 Hook 引擎（14 事件、matcher/别名、protocol/output_parser/output_spill、
+                                `command`/`mcp_tool`/`prompt`/`agent` 执行器与并发/异步调度池）
       agent_loop/executor.rs    生产执行器 `AgentTools`：文件走 spawn_blocking、进程走会话
                                 ProcessManager、计划走校验 + 修订号；本轮停止集合
                                 （不依赖 app/ui/event，文件 IO 经注入的 ToolExecutor）
@@ -205,6 +212,7 @@ lx-tui/
       service/models/           模型设置与 Quick Connect API：GET/PUT `/api/models/settings`、POST `/api/models/fetch`（mod.rs）、
                                 `/api/models/connect/*` 预设保存/断开与 OAuth 授权流（connect.rs）
       service/usage.rs          模型用量统计看板 API：GET `/api/usage/overview` 与 GET `/api/usage/logs`
+      service/hooks.rs          Runtime Hooks 设置 API：`/api/hooks*`（三层视图、用户/项目写入、启停、信任审批与校验，仓库只读）
       service/todo.rs           Todo 看板 API：GET `/api/todo/overview`（含优先级分布）、GET `/api/todo/items` 与 GET `/api/todo/home`（Home 摘要）
     platform/                   OS 专属实现（剪贴板、会话图片归档与 30 天 GC、日志目录推导 log.rs、鼠标捕获与指针形状、默认 shell、进程目录/argv 探测 process.rs、打开浏览器、文件/目录权限、随机数填充、原子文件替换）
   tests/                        集成测试（web_assets.rs：脚本语法、加载顺序与 DOM id 契约）
@@ -223,6 +231,7 @@ lx-tui/
     settings_mcp.js             设置页 MCP 视图脚本
     settings_skills.js          设置页 Skills 视图脚本
     settings_subagents.js       设置页 Subagents 视图脚本
+    settings_hooks.js           设置页 Hooks 视图脚本
     usage.css                   模型用量统计看板样式（按 media 挂起）
     usage_charts.js             模型用量统计看板原生 SVG 图表渲染与格式化工具
     usage.js                    模型用量统计看板状态、筛选、汇总卡、表格与分页脚本

@@ -214,6 +214,7 @@
         <button id="tab-mcp" onclick="showTab('mcp')" data-i18n>MCP</button>
         <button id="tab-skills" onclick="showTab('skills')" data-i18n>Skills</button>
         <button id="tab-subagents" onclick="showTab('subagents')" data-i18n>Subagents</button>
+        <button id="tab-hooks" onclick="showTab('hooks')" data-i18n>Hooks</button>
       </nav>
       <div class="side-resizer" id="side-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" data-i18n-aria></div>
       <main class="settings-main">
@@ -1074,6 +1075,156 @@
             </section>
           </div>
         </section>
+
+        <section id="view-hooks" class="view hidden">
+          <div class="view-head">
+            <h2 data-i18n>Hooks</h2>
+            <div id="actions-hooks" class="view-actions"></div>
+          </div>
+          <div class="models-toolbar hooks-toolbar">
+            <button id="hooks-reload-btn" type="button" class="ghost" onclick="loadHooks(true)" data-i18n>Reload</button>
+            <div class="hooks-project-wrap">
+              <label data-i18n>Project</label>
+              <div id="hooks-project-host" class="select-host toolbar-select"></div>
+            </div>
+            <div class="provider-tabs hooks-scope-tabs" role="tablist" aria-label="Hook layer" data-i18n-aria>
+              <button type="button" class="provider-tab active" data-hook-scope="user" id="hook-scope-user" role="tab" aria-selected="true" data-i18n>User</button>
+              <button type="button" class="provider-tab" data-hook-scope="project_local" id="hook-scope-project" role="tab" aria-selected="false" data-i18n>Project Local</button>
+              <button type="button" class="provider-tab" data-hook-scope="repo" id="hook-scope-repo" role="tab" aria-selected="false" data-i18n>Repo (Read-only)</button>
+            </div>
+            <span class="status" id="hooks-status">Loading…</span>
+          </div>
+          <div id="hooks-warnings" class="hooks-warning-banner hidden" role="status"></div>
+          <div class="models-grid">
+            <nav class="models-nav" aria-label="Configured hooks" data-i18n-aria>
+              <div id="hooks-list" class="provider-list"></div>
+              <button id="new-hook-row" type="button" class="nav-item new" onclick="newHook()">
+                <span class="nav-slash">+</span>
+                <span class="nav-name" data-i18n>New hook</span>
+              </button>
+            </nav>
+            <div class="models-resizer" id="hooks-resizer" role="separator" aria-orientation="vertical" aria-label="Resize hooks list" data-i18n-aria></div>
+            <section class="editor-card">
+              <div id="hook-empty" class="editor-empty">
+                <p id="hook-empty-text" data-i18n>Select a hook to inspect or edit, or create a new hook.</p>
+                <button id="hook-empty-new-btn" type="button" class="primary" onclick="newHook()" data-i18n>New hook</button>
+              </div>
+              <div id="hook-editor" class="hidden">
+                <div class="editor-head">
+                  <h3 id="hook-editor-title">Edit hook</h3>
+                  <div class="actions">
+                    <button id="hook-trust-btn" type="button" class="ghost hidden" onclick="toggleSelectedHookTrust()" data-i18n>Approve Trust</button>
+                    <button id="hook-validate-btn" type="button" class="ghost" onclick="validateHooksDraft()" data-i18n>Validate</button>
+                    <button id="hook-cancel-btn" type="button" class="ghost" onclick="hideHookEditor()" data-i18n>Cancel</button>
+                    <button id="hook-delete-btn" type="button" class="danger" onclick="deleteSelectedHook()" data-i18n>Delete</button>
+                  </div>
+                </div>
+                <p id="hook-readonly-note" class="hooks-readonly-note hidden" data-i18n>Repository hooks (.lx/hooks.json) are read-only here. You can enable/disable or approve trust.</p>
+                <div class="editor-body">
+                  <fieldset>
+                    <div class="field-grid">
+                      <div>
+                        <label data-i18n>Event</label>
+                        <div id="hook-event-host" class="select-host"></div>
+                      </div>
+                      <div>
+                        <label data-i18n>Handler type</label>
+                        <div id="hook-type-host" class="select-host"></div>
+                      </div>
+                      <div class="field-wide">
+                        <label for="hook-matcher" data-i18n>Matcher (tool / trigger regex or pipe-separated names)</label>
+                        <input id="hook-matcher" type="text" autocomplete="off" placeholder="e.g. Bash|exec_command or *" data-i18n-placeholder>
+                      </div>
+                      <div class="field-wide check-row">
+                        <label class="check-item"><input id="hook-enabled" type="checkbox"> <span data-i18n>Enabled</span></label>
+                        <span id="hook-trust-badge" class="hooks-badge hidden"></span>
+                      </div>
+                    </div>
+                  </fieldset>
+
+                  <fieldset id="hook-fields-command">
+                    <legend data-i18n>Command</legend>
+                    <div class="field-grid">
+                      <div class="field-wide">
+                        <label for="hook-command" data-i18n>Shell command</label>
+                        <textarea id="hook-command" rows="4" placeholder="echo checking..." data-i18n-placeholder></textarea>
+                      </div>
+                      <div class="field-wide">
+                        <label for="hook-command-windows" data-i18n>Windows command override (optional)</label>
+                        <input id="hook-command-windows" type="text" autocomplete="off" placeholder="PowerShell or cmd.exe command" data-i18n-placeholder>
+                      </div>
+                      <div class="field-wide check-row">
+                        <label class="check-item"><input id="hook-async-cmd" type="checkbox"> <span data-i18n>Run asynchronously in background</span></label>
+                      </div>
+                    </div>
+                  </fieldset>
+
+                  <fieldset id="hook-fields-mcp" class="hidden">
+                    <legend data-i18n>MCP Tool</legend>
+                    <div class="field-grid">
+                      <div>
+                        <label for="hook-mcp-server" data-i18n>MCP server name</label>
+                        <input id="hook-mcp-server" type="text" autocomplete="off" placeholder="feishu">
+                      </div>
+                      <div>
+                        <label for="hook-mcp-tool" data-i18n>Tool name</label>
+                        <input id="hook-mcp-tool" type="text" autocomplete="off" placeholder="send_message">
+                      </div>
+                      <div class="field-wide">
+                        <label for="hook-mcp-input" data-i18n>Input JSON template (supports ${field.nested})</label>
+                        <textarea id="hook-mcp-input" rows="4" placeholder="{&quot;text&quot;: &quot;${prompt}&quot;}"></textarea>
+                      </div>
+                      <div class="field-wide check-row">
+                        <label class="check-item"><input id="hook-async-mcp" type="checkbox"> <span data-i18n>Run asynchronously in background</span></label>
+                      </div>
+                    </div>
+                  </fieldset>
+
+                  <fieldset id="hook-fields-llm" class="hidden">
+                    <legend data-i18n>LLM Evaluator</legend>
+                    <div class="field-grid">
+                      <div class="field-wide">
+                        <label for="hook-llm-prompt" data-i18n>Evaluation prompt</label>
+                        <textarea id="hook-llm-prompt" rows="5" placeholder="Verify whether this action is safe and returns {&quot;ok&quot;: true} or {&quot;ok&quot;: false, &quot;reason&quot;: &quot;...&quot;}." data-i18n-placeholder></textarea>
+                      </div>
+                      <div>
+                        <label for="hook-llm-model" data-i18n>Model override (optional, provider/model)</label>
+                        <input id="hook-llm-model" type="text" autocomplete="off" placeholder="Inherit active session model" data-i18n-placeholder>
+                      </div>
+                      <div id="hook-max-steps-wrap">
+                        <label for="hook-max-steps" data-i18n>Max agent steps (1–25)</label>
+                        <input id="hook-max-steps" type="number" min="1" max="25" value="10">
+                      </div>
+                    </div>
+                  </fieldset>
+
+                  <fieldset>
+                    <legend data-i18n>Execution Policy</legend>
+                    <div class="field-grid">
+                      <div>
+                        <label for="hook-timeout" data-i18n>Timeout (seconds)</label>
+                        <input id="hook-timeout" type="number" min="1" max="3600" placeholder="Default" data-i18n-placeholder>
+                      </div>
+                      <div>
+                        <label data-i18n>On failure</label>
+                        <div id="hook-on-failure-host" class="select-host"></div>
+                      </div>
+                      <div class="field-wide">
+                        <label for="hook-status-message" data-i18n>Status message (shown in chat bar while running)</label>
+                        <input id="hook-status-message" type="text" autocomplete="off" placeholder="Running hook..." data-i18n-placeholder>
+                      </div>
+                      <div id="hook-context-limit-wrap" class="field-wide">
+                        <label for="hook-context-limit" data-i18n>Additional context token limit (0 = unlimited)</label>
+                        <input id="hook-context-limit" type="number" min="0" max="100000" placeholder="2500">
+                      </div>
+                    </div>
+                  </fieldset>
+                  <p id="hook-validate-result" class="status" aria-live="polite"></p>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
       </main>
     </div>
   </section>
@@ -1327,6 +1478,7 @@
 <script src="/settings_skills.js"></script>
 <script src="/settings_subagents.js"></script>
 <script src="/settings_sandbox.js"></script>
+<script src="/settings_hooks.js"></script>
 <script src="/settings_openclaw.js"></script>
 <script src="/usage_charts.js"></script>
 <script src="/usage.js"></script>

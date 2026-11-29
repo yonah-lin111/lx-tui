@@ -3,6 +3,7 @@
 mod cli_tests;
 mod events_tests;
 mod fixtures;
+mod hooks_tests;
 mod processor_tests;
 mod runner_tests;
 mod subagent_tests;

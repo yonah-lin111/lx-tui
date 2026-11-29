@@ -37,6 +37,7 @@ fn assemble_with(
         model_switches: &[],
         permission_switches: &[],
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,

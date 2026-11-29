@@ -6,6 +6,7 @@ pub mod chat;
 pub mod compact;
 pub mod connect;
 pub mod detail;
+pub mod hooks;
 pub mod hybrid;
 pub mod mcp;
 pub mod openclaw;
@@ -18,17 +19,12 @@ pub mod workspace;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-#[cfg(test)]
-use crate::app::markdown::BlockCommandId;
-#[cfg(test)]
-use crate::app::state::WorkspaceIdentity;
 use crate::app::state::{AiWebSite, LxEntry};
-#[cfg(test)]
-use crate::tiling::PaneId;
 
 pub use btw::*;
 pub use compact::*;
 pub use connect::*;
+pub use hooks::*;
 pub use hybrid::*;
 pub use openclaw::*;
 pub use sandbox::*;

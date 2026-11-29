@@ -386,6 +386,7 @@ fn report_message_and_turn_replay_in_one_turn() {
         model_switches: &[],
         permission_switches: &[],
         cwd_switches: &[],
+        hook_contexts: &[],
         skill_blocks: &[],
         supports_image_input: true,
         runtime_summary: None,

@@ -30,8 +30,19 @@ pub enum CompactOutcome {
 }
 
 /// 取走并执行压缩类效应；返回是否发生变化。
+#[cfg(test)]
 pub fn apply_compact_effects(
     state: &mut AppState,
+    sender: &mpsc::UnboundedSender<AppEvent>,
+    persistence: &Persistence,
+) -> bool {
+    apply_compact_effects_with_hooks(state, None, sender, persistence)
+}
+
+/// 带 Hook 运行时的压缩效应执行入口（生产主循环/独立窗口使用）。
+pub fn apply_compact_effects_with_hooks(
+    state: &mut AppState,
+    streams: Option<&mut super::ChatStreams>,
     sender: &mpsc::UnboundedSender<AppEvent>,
     persistence: &Persistence,
 ) -> bool {
@@ -61,9 +72,34 @@ pub fn apply_compact_effects(
                 | Effect::SendSubagentReport { .. }
         )
     });
+    let mut streams = streams;
     for effect in effects {
         match effect {
-            Effect::ExecuteCompact(request) => execute_compact(sender, persistence, request),
+            Effect::ExecuteCompact(request) => {
+                let hook_bundle = streams.as_deref_mut().and_then(|s| {
+                    if request.kind.is_report() {
+                        return None;
+                    }
+                    let repo_root = crate::config::hooks::resolve_repo_root(&request.workspace);
+                    let engine = s.hooks.engine_for_repo(Some(&repo_root));
+                    if engine.is_empty() {
+                        return None;
+                    }
+                    let common = crate::chat::hooks::HookContextCommon {
+                        session_id: request.session_id.clone(),
+                        turn_id: None,
+                        cwd: request.workspace.clone(),
+                        workspace_root: repo_root,
+                        model: request.model.model.clone(),
+                        provider: request.model.provider.clone(),
+                        permission_mode: "default".to_string(),
+                        agent_id: None,
+                        agent_type: None,
+                    };
+                    Some((engine, common))
+                });
+                execute_compact_with_hooks(sender, persistence, request, hook_bundle);
+            }
             Effect::CompactDetail { pane, target } => {
                 super::detail_compact::prepare(state, sender, persistence, pane, target);
             }
@@ -99,6 +135,18 @@ pub(super) fn execute_compact(
     sender: &mpsc::UnboundedSender<AppEvent>,
     persistence: &Persistence,
     request: CompactRequest,
+) {
+    execute_compact_with_hooks(sender, persistence, request, None);
+}
+
+fn execute_compact_with_hooks(
+    sender: &mpsc::UnboundedSender<AppEvent>,
+    persistence: &Persistence,
+    request: CompactRequest,
+    hook_bundle: Option<(
+        crate::chat::hooks::HooksEngine,
+        crate::chat::hooks::HookContextCommon,
+    )>,
 ) {
     let Some(db) = persistence.database() else {
         reply_failed(sender, &request, "compact requires persistent storage");
@@ -162,8 +210,92 @@ pub(super) fn execute_compact(
     };
     let sender = sender.clone();
     let persistence_path = persistence.database_path();
+    let summary_chars = input.transcript.chars().count();
     tokio::spawn(async move {
+        if let Some((engine, common)) = &hook_bundle {
+            let ctx = engine.dispatch_context(common, None, None);
+            let (_tx, cancel) = tokio::sync::watch::channel(false);
+            let mut on_started = |summary: &crate::chat::hooks::HookRunSummary| {
+                let _ = sender.send(AppEvent::HookStarted {
+                    pane: request.pane,
+                    session_id: request.session_id.clone(),
+                    summary: summary.clone(),
+                });
+            };
+            let mut on_completed = |summary: &crate::chat::hooks::HookRunSummary| {
+                let _ = sender.send(AppEvent::HookCompleted {
+                    pane: request.pane,
+                    workspace: request.workspace.clone(),
+                    session_id: request.session_id.clone(),
+                    summary: summary.clone(),
+                    contexts: Vec::new(),
+                    persist: summary.should_show_card(),
+                });
+            };
+            let pre = crate::chat::hooks::events::compact::run_pre_compact(
+                &ctx,
+                engine.handlers(),
+                common,
+                "manual",
+                crate::chat::hooks::HookRunCallbacks {
+                    on_started: Some(&mut on_started),
+                    on_completed: Some(&mut on_completed),
+                },
+                cancel,
+            )
+            .await;
+            if pre.should_stop {
+                let _ = sender.send(AppEvent::CompactFinished {
+                    pane: request.pane,
+                    session_id: request.session_id.clone(),
+                    workspace: request.workspace.clone(),
+                    operation_id: request.operation_id.clone(),
+                    outcome: CompactOutcome::Failed {
+                        message: pre
+                            .stop_reason
+                            .unwrap_or_else(|| "compaction cancelled by PreCompact hook".into()),
+                    },
+                });
+                return;
+            }
+        }
         let outcome = run_compact(persistence_path, request.clone(), input, chat_request).await;
+        if matches!(outcome, CompactOutcome::Committed)
+            && let Some((engine, common)) = &hook_bundle
+        {
+            let ctx = engine.dispatch_context(common, None, None);
+            let (_tx, cancel) = tokio::sync::watch::channel(false);
+            let mut on_started = |summary: &crate::chat::hooks::HookRunSummary| {
+                let _ = sender.send(AppEvent::HookStarted {
+                    pane: request.pane,
+                    session_id: request.session_id.clone(),
+                    summary: summary.clone(),
+                });
+            };
+            let mut on_completed = |summary: &crate::chat::hooks::HookRunSummary| {
+                let _ = sender.send(AppEvent::HookCompleted {
+                    pane: request.pane,
+                    workspace: request.workspace.clone(),
+                    session_id: request.session_id.clone(),
+                    summary: summary.clone(),
+                    contexts: Vec::new(),
+                    persist: summary.should_show_card(),
+                });
+            };
+            let _ = crate::chat::hooks::events::compact::run_post_compact(
+                &ctx,
+                engine.handlers(),
+                common,
+                "manual",
+                summary_chars,
+                crate::chat::hooks::HookRunCallbacks {
+                    on_started: Some(&mut on_started),
+                    on_completed: Some(&mut on_completed),
+                },
+                cancel,
+            )
+            .await;
+        }
         let _ = sender.send(AppEvent::CompactFinished {
             pane: request.pane,
             session_id: request.session_id.clone(),

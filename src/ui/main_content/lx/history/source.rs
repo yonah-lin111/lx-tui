@@ -7,7 +7,7 @@ use crate::app::state::RewindNoticeView;
 use crate::app::state::lx::LxRecap;
 use crate::app::state::{
     ChatMessageView, CompactNoticeView, CwdSwitchNoticeView, ExternalAgentRunView, Lx, LxChat,
-    LxCompact, LxCwdSwitch, LxModelSwitch, LxPermissionSwitch, ModelSwitchNoticeView,
+    LxCompact, LxCwdSwitch, LxHooksState, LxModelSwitch, LxPermissionSwitch, ModelSwitchNoticeView,
     PermissionSwitchNoticeView, SubagentRun,
 };
 
@@ -60,6 +60,8 @@ pub(crate) struct HistorySource<'a> {
     pub cwd_switch: &'a LxCwdSwitch,
     /// recap 状态；子 agent 详情没有独立 recap，使用 None。
     pub recap: Option<&'a LxRecap>,
+    /// 运行时 Hook 状态（持久化卡片 + 防闪烁呼吸态条目）。
+    pub hooks: Option<&'a LxHooksState>,
     /// 撤销面板当前选中的用户消息（渲染高亮用；无则 None）。
     pub selected_user_message: Option<&'a str>,
     /// 本会话仍有子 agent 在跑：统计行是任务收尾信息，必须等它们全部结束。
@@ -95,12 +97,16 @@ impl<'a> From<&'a Lx> for HistorySource<'a> {
             chat: &lx.chat,
             // ask 等待用户作答期间不推进呼吸相位：步骤方块保持静态实心，
             // 不再一闪一闪（用户思考的时间不属于 Agent 执行过程）。
-            animating: (lx.chat.is_animating() || lx.compact.is_running()) && lx.ask.is_none(),
+            animating: (lx.chat.is_animating()
+                || lx.compact.is_running()
+                || lx.hooks.has_visible_live_runs())
+                && lx.ask.is_none(),
             compact: &lx.compact,
             model_switch: &lx.model_switch,
             permission_switch: &lx.permission_switch,
             cwd_switch: &lx.cwd_switch,
             recap: Some(&lx.recap),
+            hooks: Some(&lx.hooks),
             selected_user_message: lx
                 .rewind
                 .selected
@@ -172,6 +178,7 @@ impl<'a> HistorySource<'a> {
             permission_switch: &EMPTY_PERM_SWITCH,
             cwd_switch: &EMPTY_CWD_SWITCH,
             recap: None,
+            hooks: None,
             selected_user_message: None,
             subagents_running: false,
             // 详情区默认不参与离屏合并；滚动路径用 `with_viewport` 显式传入。
@@ -219,6 +226,7 @@ impl<'a> HistorySource<'a> {
                 .iter()
                 .any(|sw| sw.source == crate::db::chat::CwdSwitchSource::User)
             || self.recap.is_some_and(|recap| !recap.is_empty())
+            || self.hooks.is_some_and(|hooks| !hooks.is_empty())
     }
 }
 

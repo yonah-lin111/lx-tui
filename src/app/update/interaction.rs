@@ -346,7 +346,17 @@ pub fn tick(state: &mut AppState, now: Instant) -> bool {
     // `/resume` 面板停留期间刷新"现在"，相对时间随之自然推进。
     let retimed = tick_slash_panel_clock(state);
     let recapped = super::chat::recap::tick_recap(state, now);
-    expired || lx_expired || revealed || title_synced || saved || scrolled || retimed || recapped
+    let hooks_ticked =
+        super::chat::tick_hooks(state, u64::try_from(crate::db::now_ms()).unwrap_or(0));
+    expired
+        || lx_expired
+        || revealed
+        || title_synced
+        || saved
+        || scrolled
+        || retimed
+        || recapped
+        || hooks_ticked
 }
 
 /// 刷新打开中的 `/resume` / `/fork` 面板时间戳；返回是否有面板需要重绘。
@@ -495,6 +505,11 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         })
         .flatten()
         .min();
+    let hooks_deadline = super::chat::next_hooks_deadline(
+        state,
+        Instant::now(),
+        u64::try_from(crate::db::now_ms()).unwrap_or(0),
+    );
     [
         toast,
         lx_toast,
@@ -511,6 +526,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         restoring_agent,
         prompt_rescan,
         lx_rescan,
+        hooks_deadline,
     ]
     .into_iter()
     .flatten()

@@ -262,6 +262,35 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
         hash.write_str(&sw.injected_prompt);
         hash.write_u8(u8::from(source.cwd_switch.is_expanded(&sw.id)));
     }
+    if let Some(hooks) = source.hooks {
+        for ev in &hooks.events {
+            if !ev.visible {
+                continue;
+            }
+            hash.write_str(&ev.id);
+            hash.write_i64(ev.sequence);
+            hash.write_str(ev.status.as_str());
+            hash.write_str(&ev.summary_text);
+            hash.write_str(&ev.executed_content);
+            hash.write_str(ev.target_summary.as_deref().unwrap_or(""));
+            hash.write_str(ev.trigger_detail.as_deref().unwrap_or(""));
+            hash.write_str(ev.status_message.as_deref().unwrap_or(""));
+            hash.write_str(ev.message_id.as_deref().unwrap_or(""));
+            hash.write_str(ev.tool_call_id.as_deref().unwrap_or(""));
+            hash.write_u8(u8::from(ev.has_injected_context));
+            hash.write_u8(u8::from(ev.visible));
+            hash.write_u64(ev.duration_ms);
+            hash.write_u8(u8::from(hooks.expanded.contains(&ev.id)));
+        }
+        for run in &hooks.live_runs {
+            if !run.is_history_visible() {
+                continue;
+            }
+            hash.write_str(&run.run_id);
+            hash.write_str(run.event_name.pascal_name());
+            hash.write_str(run.status_message.as_deref().unwrap_or(""));
+        }
+    }
     hash.finish()
 }
 
@@ -377,6 +406,13 @@ fn step_signature(
                     source.chat.summary_is_expanded(&message.id, &anchor_key),
                 ));
             }
+        }
+        AssistantStepView::Hook { event, .. } => {
+            hash.write_u8(2);
+            let expanded = source
+                .hooks
+                .is_some_and(|hooks| hooks.expanded.contains(&event.id));
+            hash.write_u64(super::hook_event_block_signature(event, expanded));
         }
     }
 }

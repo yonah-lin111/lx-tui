@@ -13,6 +13,7 @@ pub(crate) mod detail_compact;
 pub(crate) mod detail_report;
 pub(crate) mod detail_rewind;
 mod file_snapshots;
+pub(crate) mod hooks;
 mod host;
 pub(crate) mod hybrid;
 pub mod mcp;
@@ -33,6 +34,7 @@ pub mod user_shell;
 pub mod web;
 
 use crate::chat::ModelItem;
+pub use host::handle_agent_host_event;
 pub use process_events::{handle_process_event, persist_terminal_snapshots};
 pub use process_page::{
     apply_process_effects, refresh_open_task_pages, stop_turn_processes,
@@ -52,7 +54,11 @@ pub(crate) use tool_calls::{begin_tool, finish_tool, flush_pending_tool_begins};
 #[cfg(test)]
 mod tests;
 
-pub use compact::{apply_compact_effects, handle_compact_finished, handle_compact_reverted};
+#[cfg(test)]
+pub use compact::apply_compact_effects;
+pub use compact::{
+    apply_compact_effects_with_hooks, handle_compact_finished, handle_compact_reverted,
+};
 pub use host::{
     AgentHostEvent, BEGIN_TOOL_FAILED_CODE, FINISH_TOOL_FAILED_CODE, RUNNING_TOOL_FAILED_CODE,
 };
@@ -164,6 +170,8 @@ pub struct ChatStreams {
     openclaw: Option<openclaw::OpenClawBridge>,
     /// 本地设置页 `#/settings` 基础 URL（由工作区/独立窗口事件循环按需注入）。
     settings_url: Option<String>,
+    /// 运行时 Hook 引擎缓存、会话绑定与异步完成投递队列。
+    pub(crate) hooks: hooks::EventHooksRuntime,
 }
 
 /// 一次等待裁决的沙箱审批。
@@ -359,6 +367,7 @@ impl ChatStreams {
         // 只丢弃该轮执行上下文；进程留给会话（正常结束一轮不清理服务）。
         self.runtimes
             .finish_turn(&key.session, &key.generation.to_string());
+        self.hooks.finish_turn(key);
     }
 
     /// 抽取某 key 尚未回执的 BeginTool（窗格关闭 / 会话切换 / `/new` 时）。
@@ -435,6 +444,11 @@ pub fn pump_chat_streams(
 ) -> bool {
     // 会话切换、`/new`、窗格关闭：在途轮次不再归属于任何可见请求 → 取消。
     let mut changed = reap_stale_streams(state, streams, persistence);
+    // 非阻塞拉取异步 Hook 后台完成结果，并对已离开窗格的会话触发 SessionEnd。
+    changed |= streams.hooks.drain_async_completions(state, persistence);
+    if let Some(ev_sender) = streams.event_sender.clone() {
+        streams.hooks.reconcile_sessions(state, &ev_sender);
+    }
     // 旁路问答：补启动释放出的并发槽（批内并行、批间串行）。
     changed |= btw::pump(state, streams, persistence, sender);
     // 已不再被任何窗格绑定的会话运行实例：停止其全部进程、释放句柄，并把终态回投落库。
@@ -863,6 +877,8 @@ pub fn handle_net_event(
             billing,
             throughput,
         } => {
+            // 取出整轮暂存的 Stop Hook，待助手消息终态结算后再统一落库展示。
+            let pending_stops = streams.hooks.take_stop_hooks(&key);
             // 登录 / 驱动错误在 lx 窗格内立即可见（AI Web 没有 DB 历史可回溯）。
             web::notify_failure(state, &key, &reason);
             // 清除在途取消句柄、checkpoint 与冻结工作区。
@@ -870,131 +886,23 @@ pub fn handle_net_event(
             // 防御 sweep：流程走完时不应还剩面板；留下就是悬挂 sender。
             let cleared =
                 ask::cancel(state, streams, &key) | approval::cancel(state, streams, &key);
-            let settled =
+            let mut settled =
                 update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
-            settled | cleared
-        }
-    }
-}
-
-/// 工具调用请求（BeginTool / FinishTool）的事件层处理：**唯一**写库与状态来源。
-///
-/// 顺序不可交换：`BeginTool` 先提交 pending 事务、再转 `Pending`、（可见窗格待该帧绘制后）
-/// 转 `Running` 并回执 ticket；`FinishTool` 先原子写真实结果、再转终态、最后回执 `Ok`。
-/// 落库失败时回执 `Err`，本轮失败且**不重试**写入。
-pub fn handle_agent_host_event(
-    state: &mut AppState,
-    streams: &mut ChatStreams,
-    persistence: &Persistence,
-    event: AgentHostEvent,
-) -> bool {
-    // 旁路问答：只读握手，结算与状态更新都走独立路径。
-    let btw_key = event.btw_request_key().cloned();
-    if let Some(key) = btw_key
-        && (streams.btw.runs.contains_key(&key) || streams.btw.sessions.contains(&key.session))
-    {
-        return match event {
-            AgentHostEvent::BeginTool { key, call, reply } => {
-                btw::begin_tool(state, streams, persistence, key, call, reply)
+            for stop_item in pending_stops {
+                if let Some(record) = hooks::persist_hook_summary_at(
+                    persistence,
+                    &stop_item.workspace,
+                    &stop_item.session_id,
+                    &stop_item.summary,
+                    &stop_item.contexts,
+                    None,
+                    None,
+                ) {
+                    settled |=
+                        update::on_hook_persisted(state, key.pane, &stop_item.session_id, &record);
+                }
             }
-            AgentHostEvent::FinishTool {
-                key,
-                ticket,
-                outcome,
-                model_output,
-                reply,
-            } => btw::finish_tool(
-                state,
-                streams,
-                persistence,
-                key,
-                &ticket,
-                outcome,
-                model_output,
-                reply,
-            ),
-            other => btw::reject_host_request(other),
-        };
-    }
-    match event {
-        AgentHostEvent::BeginTool { key, call, reply } => {
-            begin_tool(state, streams, persistence, key, call, reply)
-        }
-        AgentHostEvent::FinishTool {
-            key,
-            ticket,
-            outcome,
-            model_output,
-            reply,
-        } => finish_tool(
-            state,
-            streams,
-            persistence,
-            key,
-            &ticket,
-            outcome,
-            model_output,
-            reply,
-        ),
-        AgentHostEvent::Mutation(event) => file_snapshots::handle_mutation(persistence, event),
-        AgentHostEvent::AskUser {
-            key,
-            call_id,
-            questions,
-            reply,
-        } => ask::request(state, streams, key, call_id, questions, reply),
-        AgentHostEvent::ApproveSandbox {
-            key,
-            call_id,
-            request,
-            reply,
-        } => approval::request(state, streams, key, call_id, request, reply),
-        AgentHostEvent::UserShellUpdates { key, reply } => {
-            // 只读握手：命令结果仍以数据库为事实来源。
-            let updates = user_shell::poll_updates(state, streams, persistence, &key);
-            let _ = reply.send(updates);
-            false
-        }
-        AgentHostEvent::SteerInputs { key, reply } => {
-            steer::deliver(state, streams, persistence, key, reply)
-        }
-        AgentHostEvent::HasPendingSteers { key, reply } => {
-            let _ = reply.send(steer::has_pending(state, &key));
-            false
-        }
-        AgentHostEvent::Subagent {
-            key,
-            call_id,
-            op,
-            reply,
-        } => subagent::handle_subagent_op_with_call(
-            state,
-            streams,
-            persistence,
-            key,
-            call_id.as_deref(),
-            op,
-            reply,
-        ),
-        AgentHostEvent::HybridAgent {
-            key,
-            call_id,
-            op,
-            reply,
-        } => hybrid::handle_hybrid_op_with_call(
-            state,
-            streams,
-            persistence,
-            key,
-            &call_id,
-            op,
-            reply,
-        ),
-        other @ (AgentHostEvent::ChangeDirectory { .. }
-        | AgentHostEvent::FinishToolChangeDirectory { .. }
-        | AgentHostEvent::CompleteApprovedChangeDirectory { .. }
-        | AgentHostEvent::FinishManualCd { .. }) => {
-            cwd_switch::handle_host_event(state, streams, persistence, other)
+            settled | cleared
         }
     }
 }

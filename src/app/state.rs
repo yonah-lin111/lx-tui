@@ -44,21 +44,23 @@ pub use lx::{
     ExternalAgentsState, ExternalApprovalKind, ExternalApprovalOption, ExternalMentionCandidate,
     ExternalModelAction, ExternalToolDetailView, ExternalUrlDecision, ExternalWaitingKind,
     FileChangeView, FileDiffDetailView, FileDiffView, ForkEntry, ForkPanel, FrozenModel,
-    GeminiThinkingLevel, GeminiWebModel, GeneratedImageOriginal, GrokWebModel, HistoryEntry,
-    HistoryPanel, HybridToolDetailView, InputHintLevel, InteractionAction, Lx, LxChat, LxCompact,
-    LxCwdSwitch, LxEntry, LxModelSwitch, LxOpenClawState, LxPermissionSwitch,
-    MAX_RESIDENT_SUBAGENT_CHATS, McpCatalogEntry, McpDetailView, McpImageView, McpPanel,
-    McpPanelEntry, McpRuntimeState, McpServerState, ModelCandidate, ModelPicker, ModelPickerStage,
-    ModelSwitchNoticeView, ModelsSnapshot, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel,
-    OpenClawMsgRef, OpenClawQueuePanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel,
-    OpenClawSendMode, OpenClawTaskScope, OpenClawTaskTab, OriginalImageDownloadState, PanelWindow,
-    PendingShell, PermissionPicker, PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView,
-    ProcessEntry, ProcessInteractionView, ProcessStateView, QueuedOpenClawMessage,
-    QueuedSubmission, ReportAction, ReportPanel, RequestKey, RequestState, RetryStatus,
-    RewindAction, RewindExecution, RewindNoticeView, RewindPanel, RewindScope, RewindTarget,
-    RewindTargetKind, SHELL_SLOT, SearchDetailView, SearchMatchView, SlashCommand, SlashEntry,
-    SlashPanel, SnapshotState, StartupCount, StartupCounts, StopAction, StopAvailability,
-    StopPanel, SubagentDetailView, SubagentMentionItem, SubagentReportView, SubagentRun,
+    GeminiThinkingLevel, GeminiWebModel, GeneratedImageOriginal, GrokWebModel,
+    HOOK_REVEAL_DELAY_MS, HistoryEntry, HistoryPanel, HookEventView, HooksCatalogSnapshot,
+    HooksEventRow, HooksPanel, HooksPanelStage, HybridToolDetailView, InputHintLevel,
+    InteractionAction, LiveHookPhase, LiveHookRun, Lx, LxChat, LxCompact, LxCwdSwitch, LxEntry,
+    LxHooksState, LxModelSwitch, LxOpenClawState, LxPermissionSwitch, MAX_RESIDENT_SUBAGENT_CHATS,
+    McpCatalogEntry, McpDetailView, McpImageView, McpPanel, McpPanelEntry, McpRuntimeState,
+    McpServerState, ModelCandidate, ModelPicker, ModelPickerStage, ModelSwitchNoticeView,
+    ModelsSnapshot, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawMsgRef,
+    OpenClawQueuePanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel, OpenClawSendMode,
+    OpenClawTaskScope, OpenClawTaskTab, OriginalImageDownloadState, PanelWindow, PendingShell,
+    PermissionPicker, PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
+    ProcessInteractionView, ProcessStateView, QueuedOpenClawMessage, QueuedSubmission,
+    ReportAction, ReportPanel, RequestKey, RequestState, RetryStatus, RewindAction,
+    RewindExecution, RewindNoticeView, RewindPanel, RewindScope, RewindTarget, RewindTargetKind,
+    SHELL_SLOT, SearchDetailView, SearchMatchView, SlashCommand, SlashEntry, SlashPanel,
+    SnapshotState, StartupCount, StartupCounts, StopAction, StopAvailability, StopPanel,
+    SubagentDetailView, SubagentMentionItem, SubagentReportView, SubagentRun,
     SubagentRunMentionEntry, TaskPage, TaskTab, ToolCallView, ToolDetailView, ToolStatus,
     ToolSummary, UserShellView, WebReportPanel, WebReportRunning, WebReportTarget,
     WebSearchDetailView, ai_web_remote_session, external_chat, format_openclaw_session_id,
@@ -343,6 +345,10 @@ pub struct AppState {
     pub mcp_inventory: BTreeMap<PathBuf, StartupCount>,
     /// 按项目根汇总的生效 MCP server 目录与实时运行状态（供 `/mcp` 面板与窗格独立计数使用）。
     pub mcp_catalog: BTreeMap<PathBuf, Vec<McpCatalogEntry>>,
+    /// 按仓库根汇总的 Hook 目录快照（供 `/hooks` 面板与审查弹窗使用）。
+    pub hooks_catalog: BTreeMap<PathBuf, HooksCatalogSnapshot>,
+    /// 本进程会话内已弹出过信任审查的 `(repo_root, aggregate_fingerprint)` 集合。
+    pub reviewed_hook_fingerprints: std::collections::HashSet<(PathBuf, String)>,
     /// 按工作区根汇总的 skill 计数；None 表示无可用工作区根。
     pub skill_inventory: BTreeMap<Option<PathBuf>, StartupCount>,
     /// 全局已发送 prompt 历史（跨窗格/工作区/会话共享；末尾为最近使用）。
@@ -611,6 +617,8 @@ impl AppState {
             agents_md_inventory: BTreeMap::new(),
             mcp_inventory: BTreeMap::new(),
             mcp_catalog: BTreeMap::new(),
+            hooks_catalog: BTreeMap::new(),
+            reviewed_hook_fingerprints: std::collections::HashSet::new(),
             skill_inventory: BTreeMap::new(),
             prompt_history: PromptHistory::new(),
             agent_detail_history: PromptHistory::new(),
@@ -983,6 +991,8 @@ impl AppState {
                         // 子 agent 或外部 ACP agent 在后台跑时主 loading 也要扫描，即使面板没开。
                         || target.lx.agents.runs.iter().any(|run| run.is_running())
                         || target.lx.external_agents.running_count() > 0
+                        // 超过 300ms 露出的同步 Hook 需要驱动菱形呼吸帧。
+                        || target.lx.hooks.has_visible_live_runs()
                         // BTW 只有当前显示线程的帧会被推进；后台线程的完成由事件
                         // 回投，不需要 10Hz 空唤醒。
                         || (target.lx.is_btw_tab()

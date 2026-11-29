@@ -33,6 +33,7 @@ mod cache;
 mod cards;
 mod compact;
 mod cwd_switch;
+mod hook_event;
 #[cfg(test)]
 mod layout;
 mod model_switch;

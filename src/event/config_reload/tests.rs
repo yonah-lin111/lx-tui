@@ -10,13 +10,13 @@ use crate::app::state::AppState;
 use crate::config::ai::ModelSelection;
 use crate::config::sandbox::SandboxMode;
 
-struct TempConfigDir {
+pub(super) struct TempConfigDir {
     root: PathBuf,
-    paths: ConfigPaths,
+    pub(super) paths: ConfigPaths,
 }
 
 impl TempConfigDir {
-    fn new(label: &str) -> Self {
+    pub(super) fn new(label: &str) -> Self {
         let root = std::env::temp_dir().join(format!(
             "lx-config-reload-{}-{label}-{}",
             std::process::id(),
@@ -35,6 +35,8 @@ impl TempConfigDir {
             sandbox: Some(config_dir.join("sandbox.json")),
             skills: Some(config_dir.join("skills.json")),
             user_mcp: Some(config_dir.join("mcp.json")),
+            user_hooks: Some(config_dir.join("hooks.json")),
+            hooks_state: Some(config_dir.join("hooks_state.json")),
             openclaw: Some(config_dir.join("openclaw.json")),
             todo: Some(config_dir.join("todo.json")),
         };
@@ -130,16 +132,16 @@ impl Drop for TempConfigDir {
     }
 }
 
-struct TestHarness {
-    state: AppState,
-    config: Config,
-    streams: ChatStreams,
-    persistence: Persistence,
-    mcp_statuses: BTreeMap<(PathBuf, String), McpStatusView>,
-    sender: mpsc::UnboundedSender<AppEvent>,
+pub(super) struct TestHarness {
+    pub(super) state: AppState,
+    pub(super) config: Config,
+    pub(super) streams: ChatStreams,
+    pub(super) persistence: Persistence,
+    pub(super) mcp_statuses: BTreeMap<(PathBuf, String), McpStatusView>,
+    pub(super) sender: mpsc::UnboundedSender<AppEvent>,
 }
 
-fn empty_state() -> TestHarness {
+pub(super) fn empty_state() -> TestHarness {
     let mut state = AppState::standalone_lx();
     // 禁用 cwd 以避免测试触发真实项目 MCP/Skills 扫描。
     for ws in &mut state.workspaces {

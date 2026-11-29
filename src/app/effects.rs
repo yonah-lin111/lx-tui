@@ -775,6 +775,28 @@ pub enum Effect {
         gateway_id: String,
         pane: crate::tiling::PaneId,
     },
+    // ===== 运行时 Hook 管理 =====
+    /// 刷新指定窗格工作区的 Hook 目录快照并同步 `/hooks` 面板与审查计数。
+    RefreshHooksCatalog { pane: crate::tiling::PaneId },
+    /// 切换单条 Hook 的启用/禁用并原子写盘 `hooks_state.json`。
+    ToggleHookEnabled {
+        pane: crate::tiling::PaneId,
+        key: String,
+        enabled: bool,
+    },
+    /// 批准或撤销单条仓库 Hook 的哈希信任并原子写盘 `hooks_state.json`。
+    SetHookTrust {
+        pane: crate::tiling::PaneId,
+        key: String,
+        trusted_hash: Option<String>,
+    },
+    /// 批量批准某仓库下当前待审查的全部 `.lx/hooks.json` 条目。
+    TrustAllRepoHooks {
+        pane: crate::tiling::PaneId,
+        items: Vec<(String, String)>,
+    },
+    /// Web 设置页修改 Hook 配置/状态后触发全量仓库 Hook 热重载。
+    ReloadAllHooks,
     /// 触发 OpenClaw WS 立即重连。
     OpenClawReconnect { gateway_id: String },
     /// 持久化 Gateway 颁发的 `device_token` 回对应主机配置。
