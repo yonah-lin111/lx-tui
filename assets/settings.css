@@ -269,4 +269,5 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .hooks-badge.warn { color: var(--warn); border-color: var(--warn); }
 .hooks-badge.err { color: var(--err); border-color: var(--err); }
 .hooks-readonly-note { margin: 0 0 10px; font-size: 12px; color: var(--warn); }
+#hook-editor:not(.hidden) { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
 

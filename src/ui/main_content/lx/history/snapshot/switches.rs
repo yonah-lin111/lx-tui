@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use super::super::cache::{
     BlockKey, HOOK_EVENT_SLOT_BLOCK, LIVE_HOOKS_SLOT_BLOCK, LIVE_HOOKS_SLOT_MESSAGE,
-    MODEL_SWITCH_SLOT_BLOCK, PERMISSION_SWITCH_SLOT_BLOCK, hook_event_block_signature,
-    live_hooks_block_signature, model_switch_block_signature, permission_switch_block_signature,
+    MODEL_SWITCH_SLOT_BLOCK, PERMISSION_SWITCH_SLOT_BLOCK, live_hooks_block_signature,
+    model_switch_block_signature, permission_switch_block_signature,
 };
 use super::super::paint::{BlockPaint, BlockSource};
 use super::super::source::HistorySource;
@@ -130,39 +130,52 @@ impl Builder<'_> {
         });
     }
 
-    /// 已持久化的可见 Hook 事件卡片。
-    pub(super) fn hook_event(&mut self, source: HistorySource<'_>, index: usize) {
+    /// 已持久化的可见 Hook 事件卡片或连续合并组。
+    pub(super) fn hook_group(&mut self, source: HistorySource<'_>, first: usize, last: usize) {
         let Some(hooks) = source.hooks else {
             return;
         };
-        let Some(event) = hooks.events.get(index) else {
+        let mut group_events = Vec::new();
+        for event in hooks.events.get(first..=last).unwrap_or(&[]) {
+            if event.visible {
+                group_events.push(event);
+            }
+        }
+        if group_events.is_empty() {
             return;
-        };
+        }
         let start = self.rows;
-        let expanded = hooks.expanded.contains(&event.id);
+        let last_event = group_events[group_events.len() - 1];
         let key = BlockKey {
-            message_index: index,
+            message_index: last,
             step_index: HOOK_EVENT_SLOT_BLOCK,
             width: self.width,
-            sig: hook_event_block_signature(event, expanded),
+            sig: super::super::cache::hook_group_block_signature(&group_events, &hooks.expanded),
         };
-        let card = hook_event::build(event, self.width, expanded);
-        let click = card.click_span();
-        let block = self.block(
-            key,
-            BlockSource::HookEvent { index, expanded },
-            start,
-            || BlockPaint::SystemEvent {
+        let card = hook_event::build_group(&group_events, self.width, &hooks.expanded);
+        let single_click = card.click_span();
+        let extra_clicks = card.extra_click_spans().to_vec();
+        let block = self.block(key, BlockSource::HookGroup { first, last }, start, || {
+            BlockPaint::SystemEvent {
                 card: Arc::new(card),
-            },
-        );
+            }
+        });
         self.rows += block.rows;
-        if let Some(span) = click {
+        if let Some(span) = single_click {
             self.snapshot.cards.push(CardRegion {
                 kind: CardKind::HookEvent {
-                    event_id: event.id.clone(),
-                    expanded,
+                    event_id: last_event.id.clone(),
+                    expanded: hooks.expanded.contains(&last_event.id),
                 },
+                card_start: start + span.offset,
+                card_rows: span.rows,
+                card_cols: CardCols::Text(span.cols),
+                clickable: true,
+            });
+        }
+        for (event_id, expanded, span) in extra_clicks {
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::HookEvent { event_id, expanded },
                 card_start: start + span.offset,
                 card_rows: span.rows,
                 card_cols: CardCols::Text(span.cols),
@@ -172,8 +185,8 @@ impl Builder<'_> {
         self.snapshot.entries.push(SnapEntry {
             start,
             end: self.rows,
-            kind: SnapEntryKind::HookEvent(index),
-            id: Some(event.id.clone()),
+            kind: SnapEntryKind::HookGroup { first, last },
+            id: Some(last_event.id.clone()),
             blocks: vec![block],
         });
     }

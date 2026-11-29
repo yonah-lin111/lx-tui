@@ -39,6 +39,9 @@ fn sample_summary(
         status_message: status_message.map(str::to_string),
         duration_ms: 12,
         entries,
+        target_summary: None,
+        trigger_detail: None,
+        tool_call_id: None,
     }
 }
 
@@ -136,24 +139,10 @@ fn live_hook_anti_flicker_300ms_reveal_and_600ms_quiet_linger() {
     ));
     {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        assert!(matches!(
-            lx.hooks.live_runs[0].phase,
-            LiveHookPhase::QuietLinger {
-                remove_at_ms: 2_900
-            }
-        ));
-        assert_eq!(lx.hooks.next_deadline_ms(), Some(2_900));
+        assert!(lx.hooks.live_runs.is_empty());
+        assert_eq!(lx.hooks.next_deadline_ms(), None);
+        assert!(!lx.hooks.has_active_timers());
     }
-    assert!(!tick_hooks(&mut state, 2_899));
-    assert!(tick_hooks(&mut state, 2_900));
-    assert!(
-        !state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .hooks
-            .has_active_timers()
-    );
 
     // 3. 阻断态：完成即移出 live_runs，并支持持久化卡片与折叠切换。
     let blocked = sample_summary(
@@ -198,6 +187,9 @@ fn live_hook_anti_flicker_300ms_reveal_and_600ms_quiet_linger() {
         visible: true,
         duration_ms: 50,
         created_at_ms: 3_050,
+        message_id: None,
+        step_position: None,
+        detail_json: None,
     };
     assert!(on_hook_persisted(&mut state, pane, "sess-1", &record));
     assert!(toggle_lx_card(

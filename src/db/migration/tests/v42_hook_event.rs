@@ -81,3 +81,82 @@ fn v41_database_upgrades_to_v42_with_agent_hook_event_table() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn v42_database_upgrades_to_v43_adding_message_anchor_columns() {
+    let path = temp_db_path("v42-to-v43");
+    let dir = path.parent().expect("parent").to_path_buf();
+
+    {
+        let base_db = Database::open(&path).expect("seed base");
+        let ws = workspace_path("v42");
+        let _ = base_db
+            .begin_turn(&ws, None, "turn 1", &model())
+            .expect("turn");
+        drop(base_db);
+
+        let conn = Connection::open(&path).expect("open raw");
+        conn.execute_batch(
+            "DROP TABLE agent_hook_event;
+             CREATE TABLE agent_hook_event (
+                 id                INTEGER PRIMARY KEY AUTOINCREMENT,
+                 external_id       TEXT NOT NULL UNIQUE,
+                 session_id        TEXT NOT NULL REFERENCES agent_session(external_id) ON DELETE CASCADE,
+                 sequence          INTEGER NOT NULL CHECK (sequence >= 0),
+                 event_name        TEXT NOT NULL,
+                 handler_type      TEXT NOT NULL CHECK (handler_type IN ('command','mcp_tool','prompt','agent')),
+                 source            TEXT NOT NULL CHECK (source IN ('user','project_local','repo')),
+                 source_label      TEXT NOT NULL,
+                 status            TEXT NOT NULL CHECK (status IN ('completed','failed','blocked','stopped')),
+                 status_message    TEXT,
+                 summary_text      TEXT NOT NULL DEFAULT '',
+                 entries_json      TEXT NOT NULL DEFAULT '[]',
+                 injected_context  TEXT,
+                 visible           INTEGER NOT NULL DEFAULT 1 CHECK (visible IN (0, 1)),
+                 duration_ms       INTEGER NOT NULL DEFAULT 0 CHECK (duration_ms >= 0),
+                 created_at_ms     INTEGER NOT NULL,
+                 UNIQUE(session_id, sequence)
+             );
+             PRAGMA user_version = 42;",
+        )
+        .expect("downgrade to v42");
+    }
+
+    let database = Database::open(&path).expect("upgrade v42 -> v43");
+    let version: i64 = database
+        .connection()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(version, SCHEMA_VERSION_FOR_TESTS);
+
+    let has_message_id: i64 = database
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('agent_hook_event') WHERE name = 'message_id'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("col check");
+    let has_step_pos: i64 = database
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('agent_hook_event') WHERE name = 'step_position'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("col check");
+    assert_eq!(has_message_id, 1);
+    assert_eq!(has_step_pos, 1);
+
+    let has_detail_json: i64 = database
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('agent_hook_event') WHERE name = 'detail_json'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("detail col check");
+    assert_eq!(has_detail_json, 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

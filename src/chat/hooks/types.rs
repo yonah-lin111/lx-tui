@@ -145,16 +145,22 @@ pub struct HookRunSummary {
     pub duration_ms: u64,
     #[serde(default)]
     pub entries: Vec<HookOutputEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
 }
 
 impl HookRunSummary {
-    /// 是否需要在 TUI 历史区保留可见卡片（非静默成功）。
+    /// 是否需要在 TUI 历史区保留可见卡片：仅当产出/注入了实际内容，或处于阻断/失败/停止态时显示。
     pub fn should_show_card(&self) -> bool {
         self.status != HookRunStatus::Completed
             || self
                 .entries
                 .iter()
-                .any(|entry| entry.kind != HookOutputEntryKind::Context && !entry.text.is_empty())
+                .any(|entry| !entry.text.trim().is_empty())
     }
 
     /// 合并所有 `Context` 条目作为持久化的注入上下文。
@@ -233,6 +239,7 @@ pub enum HookDispatchRequest {
     PermissionRequest {
         tool_name: String,
         tool_input: Value,
+        tool_use_id: Option<String>,
     },
     PostToolUse {
         tool_name: String,

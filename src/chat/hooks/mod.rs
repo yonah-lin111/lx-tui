@@ -199,6 +199,7 @@ impl HooksEngine {
             HookDispatchRequest::PermissionRequest {
                 tool_name,
                 tool_input,
+                tool_use_id: _,
             } => {
                 let out = events::tool::run_permission_request(
                     ctx,

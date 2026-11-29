@@ -58,14 +58,18 @@ pub(crate) fn begin_tool(
         }));
         return true;
     }
+    let preferred_position = state.pane_anywhere(key.pane).and_then(|pane| {
+        super::timeline::tool_position_in_chat(&pane.lx.chat, &assistant_id, &call.call_id)
+    });
     // ① pending 事务提交：失败即不执行文件 IO，本轮失败。
-    let ticket = match persistence.begin_tool_call(
+    let ticket = match persistence.begin_tool_call_at(
         &workspace,
         &key.session,
         &assistant_id,
         &call.call_id,
         &call.name,
         &call.arguments_json,
+        preferred_position,
     ) {
         Ok(ticket) => ticket,
         Err(error) => {

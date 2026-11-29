@@ -1,4 +1,4 @@
-//! lx 运行时 Hook 状态机（300ms/600ms 防闪烁）、持久化卡片视图与 `/hooks` 两级浏览面板。
+//! lx 运行时 Hook 状态机（300ms 显露门限）、持久化卡片视图与 `/hooks` 两级浏览面板。
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -12,18 +12,14 @@ use crate::db::chat::HookEventRecord;
 
 /// 同步 Hook 超过 300ms 才在历史区显式占行，避免瞬间完成导致视觉闪烁。
 pub const HOOK_REVEAL_DELAY_MS: u64 = 300;
-/// 已露出呼吸态卡片后若静默完成，至少保留至满 600ms 再自动消失。
-pub const QUIET_HOOK_MIN_VISIBLE_MS: u64 = 600;
 
-/// 内存中正在运行或处于短暂停留的同步 Hook 阶段。
+/// 内存中正在运行的同步 Hook 阶段。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LiveHookPhase {
     /// 启动不足 300ms：不在历史区占行，仅驱动底部 `chat_bar` 的 `statusMessage`。
     PendingReveal { started_at_ms: u64 },
     /// 已运行 >= 300ms：历史区尾部显示呼吸态 `◇ Hook running · <Event>`。
     VisibleRunning { revealed_at_ms: u64 },
-    /// 静默完成但展示不足 600ms：短暂停留防闪现，到期自动移除不留卡片。
-    QuietLinger { remove_at_ms: u64 },
 }
 
 /// 一条内存中的同步 Hook 运行实例。
@@ -41,15 +37,12 @@ pub struct LiveHookRun {
 impl LiveHookRun {
     /// 是否已在历史区占据可见行。
     pub fn is_history_visible(&self) -> bool {
-        matches!(
-            self.phase,
-            LiveHookPhase::VisibleRunning { .. } | LiveHookPhase::QuietLinger { .. }
-        )
+        matches!(self.phase, LiveHookPhase::VisibleRunning { .. })
     }
 
-    /// 是否仍在活动运行中（非 `QuietLinger`）。
+    /// 是否仍在活动运行中。
     pub fn is_running(&self) -> bool {
-        !matches!(self.phase, LiveHookPhase::QuietLinger { .. })
+        true
     }
 }
 
@@ -66,10 +59,17 @@ pub struct HookEventView {
     pub status: HookRunStatus,
     pub status_message: Option<String>,
     pub summary_text: String,
+    pub executed_content: String,
     pub entries: Vec<HookOutputEntry>,
+    pub has_injected_context: bool,
     pub visible: bool,
     pub duration_ms: u64,
     pub created_at_ms: i64,
+    pub message_id: Option<String>,
+    pub step_position: Option<i64>,
+    pub target_summary: Option<String>,
+    pub trigger_detail: Option<String>,
+    pub tool_call_id: Option<String>,
 }
 
 impl HookEventView {
@@ -87,6 +87,26 @@ impl HookEventView {
         let status = HookRunStatus::parse(&record.status).unwrap_or(HookRunStatus::Completed);
         let entries: Vec<HookOutputEntry> =
             serde_json::from_str(&record.entries_json).unwrap_or_default();
+        let injected = record
+            .injected_context
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty());
+        let has_injected_context = injected.is_some();
+        let summary_trimmed = record.summary_text.trim();
+        let executed_content = match (summary_trimmed.is_empty(), injected) {
+            (false, Some(ctx)) if summary_trimmed != ctx => {
+                format!("{summary_trimmed}\n\n{ctx}")
+            }
+            (false, _) => summary_trimmed.to_string(),
+            (true, Some(ctx)) => ctx.to_string(),
+            (true, None) => String::new(),
+        };
+        let detail: crate::db::chat::HookEventDetail = record
+            .detail_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default();
         Self {
             id: record.id.clone(),
             sequence: record.sequence,
@@ -98,10 +118,17 @@ impl HookEventView {
             status,
             status_message: record.status_message.clone(),
             summary_text: record.summary_text.clone(),
+            executed_content,
             entries,
+            has_injected_context,
             visible: record.visible,
             duration_ms: record.duration_ms,
             created_at_ms: record.created_at_ms,
+            message_id: record.message_id.clone(),
+            step_position: record.step_position,
+            target_summary: detail.target_summary,
+            trigger_detail: detail.trigger_detail,
+            tool_call_id: detail.tool_call_id,
         }
     }
 }
@@ -109,11 +136,11 @@ impl HookEventView {
 /// 窗格级 Hook 运行与卡片状态。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LxHooksState {
-    /// 内存中正在运行或处于 `QuietLinger` 的同步 Hook。
+    /// 内存中正在运行的同步 Hook。
     pub live_runs: Vec<LiveHookRun>,
-    /// 已持久化的可见 Hook 卡片（按 `sequence` 升序）。
+    /// 已持久化的消息级可见 Hook 卡片（`message_id` 为空，按 `sequence` 升序）。
     pub events: Vec<HookEventView>,
-    /// 展开的卡片 `external_id` 集合（默认折叠前 2 行）。
+    /// 展开的卡片 `external_id` 集合（默认折叠前 2 行；含内联与消息级卡片）。
     pub expanded: BTreeSet<String>,
     /// 当前工作区未信任/已修改的仓库 Hook 数量。
     pub pending_review_count: usize,
@@ -184,8 +211,8 @@ impl LxHooksState {
         true
     }
 
-    /// 同步 Hook 执行完成：按展示时长与是否留卡决策移除或进入 `QuietLinger`。
-    pub fn complete_run(&mut self, summary: &HookRunSummary, now_ms: u64) -> bool {
+    /// 同步 Hook 执行完成：立即移除运行态条目，交由终态卡片呈现。
+    pub fn complete_run(&mut self, summary: &HookRunSummary, _now_ms: u64) -> bool {
         let Some(pos) = self
             .live_runs
             .iter()
@@ -193,57 +220,21 @@ impl LxHooksState {
         else {
             return false;
         };
-        if summary.should_show_card() {
-            self.live_runs.remove(pos);
-            return true;
-        }
-        let phase = self.live_runs[pos].phase.clone();
-        match phase {
-            LiveHookPhase::PendingReveal { .. } => {
-                // 不足 300ms 静默完成：直接移除，零闪烁。
-                self.live_runs.remove(pos);
-            }
-            LiveHookPhase::VisibleRunning { revealed_at_ms } => {
-                let min_end = revealed_at_ms.saturating_add(QUIET_HOOK_MIN_VISIBLE_MS);
-                if now_ms < min_end {
-                    self.live_runs[pos].phase = LiveHookPhase::QuietLinger {
-                        remove_at_ms: min_end,
-                    };
-                } else {
-                    self.live_runs.remove(pos);
-                }
-            }
-            LiveHookPhase::QuietLinger { .. } => {}
-        }
+        self.live_runs.remove(pos);
         true
     }
 
-    /// 定时器推进：300ms 后显露呼吸态卡片，600ms 停留期满后清理 `QuietLinger`。
+    /// 定时器推进：300ms 后显露呼吸态卡片。
     pub fn tick(&mut self, now_ms: u64) -> bool {
         let mut changed = false;
-        let mut i = 0;
-        while i < self.live_runs.len() {
-            match self.live_runs[i].phase {
-                LiveHookPhase::PendingReveal { started_at_ms } => {
-                    if now_ms.saturating_sub(started_at_ms) >= HOOK_REVEAL_DELAY_MS {
-                        self.live_runs[i].phase = LiveHookPhase::VisibleRunning {
-                            revealed_at_ms: now_ms,
-                        };
-                        changed = true;
-                    }
-                    i += 1;
-                }
-                LiveHookPhase::QuietLinger { remove_at_ms } => {
-                    if now_ms >= remove_at_ms {
-                        self.live_runs.remove(i);
-                        changed = true;
-                    } else {
-                        i += 1;
-                    }
-                }
-                LiveHookPhase::VisibleRunning { .. } => {
-                    i += 1;
-                }
+        for run in &mut self.live_runs {
+            if let LiveHookPhase::PendingReveal { started_at_ms } = run.phase
+                && now_ms.saturating_sub(started_at_ms) >= HOOK_REVEAL_DELAY_MS
+            {
+                run.phase = LiveHookPhase::VisibleRunning {
+                    revealed_at_ms: now_ms,
+                };
+                changed = true;
             }
         }
         changed
@@ -257,21 +248,18 @@ impl LxHooksState {
                 LiveHookPhase::PendingReveal { started_at_ms } => {
                     Some(started_at_ms.saturating_add(HOOK_REVEAL_DELAY_MS))
                 }
-                LiveHookPhase::QuietLinger { remove_at_ms } => Some(remove_at_ms),
                 LiveHookPhase::VisibleRunning { .. } => None,
             })
             .min()
     }
 
-    /// 替换持久化的 Hook 卡片列表（按 `sequence` 升序）。
+    /// 替换持久化的消息级 Hook 卡片列表（按 `sequence` 升序）。
     pub fn replace_events(&mut self, mut next: Vec<HookEventView>) {
         next.sort_by_key(|event| event.sequence);
         self.events = next;
-        self.expanded
-            .retain(|id| self.events.iter().any(|event| &event.id == id));
     }
 
-    /// 插入或更新一条刚落库的 Hook 事件。
+    /// 插入或更新一条刚落库的消息级 Hook 事件。
     pub fn upsert_persisted_event(&mut self, view: HookEventView) -> bool {
         if let Some(existing) = self.events.iter_mut().find(|item| item.id == view.id) {
             if *existing == view {
@@ -285,7 +273,7 @@ impl LxHooksState {
         true
     }
 
-    /// 切换指定持久化 Hook 卡片的展开状态。
+    /// 切换指定持久化 Hook 卡片的展开状态（仅在消息级卡片存在时生效）。
     pub fn toggle_expanded(&mut self, event_id: &str) -> bool {
         if !self
             .events
@@ -294,10 +282,15 @@ impl LxHooksState {
         {
             return false;
         }
+        self.toggle_expanded_unchecked(event_id);
+        true
+    }
+
+    /// 直接切换指定 Hook 卡片 ID 的展开状态（用于内联或消息级卡片）。
+    pub fn toggle_expanded_unchecked(&mut self, event_id: &str) {
         if !self.expanded.remove(event_id) {
             self.expanded.insert(event_id.to_string());
         }
-        true
     }
 }
 

@@ -355,6 +355,16 @@ pub(crate) fn persist_exec_hook_summary(
         return;
     }
     let entries_json = serde_json::to_string(&summary.entries).unwrap_or_else(|_| "[]".into());
+    let detail = crate::db::chat::HookEventDetail {
+        target_summary: summary.target_summary.clone(),
+        trigger_detail: summary.trigger_detail.clone(),
+        tool_call_id: summary.tool_call_id.clone(),
+    };
+    let detail_json = (detail.target_summary.is_some()
+        || detail.trigger_detail.is_some()
+        || detail.tool_call_id.is_some())
+    .then(|| serde_json::to_string(&detail).ok())
+    .flatten();
     if let Err(error) = db.insert_hook_event(
         workspace,
         &HookEventInsert {
@@ -370,6 +380,9 @@ pub(crate) fn persist_exec_hook_summary(
             injected_context: injected,
             visible,
             duration_ms: summary.duration_ms,
+            message_id: None,
+            step_position: None,
+            detail_json,
         },
     ) {
         tracing::warn!(target: "lx::exec", %error, "failed to persist exec hook event");

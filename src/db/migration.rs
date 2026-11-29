@@ -322,6 +322,12 @@ impl Database {
         if version < 42 {
             self.migrate_v42_hook_event()?;
         }
+        if version < 43 {
+            self.migrate_v43_hook_event_anchor()?;
+        }
+        if version < 44 {
+            self.migrate_v44_hook_event_detail()?;
+        }
         Ok(())
     }
 
@@ -331,6 +337,26 @@ impl Database {
         transaction.execute_batch(SCHEMA_V42_HOOK_EVENT)?;
         ensure_no_foreign_key_violation(&transaction)?;
         transaction.pragma_update(None, "user_version", 42)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// v43：为 `agent_hook_event` 增加 `message_id` 与 `step_position`，支持轮内 Hook 内联排序。
+    fn migrate_v43_hook_event_anchor(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V43_HOOK_EVENT_ANCHOR)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 43)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// v44：为 `agent_hook_event` 增加 `detail_json`，保存卡片展示元数据与工具锚点。
+    fn migrate_v44_hook_event_detail(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(SCHEMA_V44_HOOK_EVENT_DETAIL)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 44)?;
         transaction.commit()?;
         Ok(())
     }

@@ -262,14 +262,38 @@ impl Persistence {
         name: &str,
         arguments_json: &str,
     ) -> crate::db::Result<crate::db::chat::ToolCallTicket> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.begin_tool_call(
+        self.begin_tool_call_at(
             workspace,
             session_id,
             message_id,
             call_id,
             name,
             arguments_json,
+            None,
+        )
+    }
+
+    /// 记录一次工具调用的 pending 行（可选复用流内预分配的时间线位置）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_tool_call_at(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        message_id: &str,
+        call_id: &str,
+        name: &str,
+        arguments_json: &str,
+        preferred_position: Option<i64>,
+    ) -> crate::db::Result<crate::db::chat::ToolCallTicket> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.begin_tool_call_at(
+            workspace,
+            session_id,
+            message_id,
+            call_id,
+            name,
+            arguments_json,
+            preferred_position,
         )
     }
 

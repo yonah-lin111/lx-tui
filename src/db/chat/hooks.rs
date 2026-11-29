@@ -8,8 +8,21 @@
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
 
 use super::{Database, DbError, Result, new_external_id, now_ms};
+
+/// Hook 事件持久化元数据（序列化入 `detail_json`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookEventDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+}
 
 /// 一条已持久化的 Hook 事件记录（用于时间线卡片回放与详情恢复）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +42,9 @@ pub struct HookEventRecord {
     pub visible: bool,
     pub duration_ms: u64,
     pub created_at_ms: i64,
+    pub message_id: Option<String>,
+    pub step_position: Option<i64>,
+    pub detail_json: Option<String>,
 }
 
 /// 写入 `agent_hook_event` 的输入载荷。
@@ -46,6 +62,9 @@ pub struct HookEventInsert {
     pub injected_context: Option<String>,
     pub visible: bool,
     pub duration_ms: u64,
+    pub message_id: Option<String>,
+    pub step_position: Option<i64>,
+    pub detail_json: Option<String>,
 }
 
 /// 供 `chat::context` 装配的 Hook 上下文记录（不区分 `visible`，仅看非空 `injected_context`）。
@@ -83,13 +102,20 @@ impl Database {
         let created_at_ms = now_ms();
         let visible_int: i64 = if input.visible { 1 } else { 0 };
         let duration_i64 = i64::try_from(input.duration_ms).unwrap_or(i64::MAX);
+        let (anchored_message_id, anchored_step_pos) = resolve_hook_step_anchor(
+            &transaction,
+            &input.session_id,
+            input.message_id.as_deref(),
+            input.step_position,
+        )?;
 
         transaction.execute(
             r#"INSERT INTO agent_hook_event
                    (external_id, session_id, sequence, event_name, handler_type, source,
                     source_label, status, status_message, summary_text, entries_json,
-                    injected_context, visible, duration_ms, created_at_ms)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"#,
+                    injected_context, visible, duration_ms, created_at_ms,
+                    message_id, step_position, detail_json)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"#,
             params![
                 external_id,
                 input.session_id,
@@ -106,6 +132,9 @@ impl Database {
                 visible_int,
                 duration_i64,
                 created_at_ms,
+                anchored_message_id,
+                anchored_step_pos,
+                input.detail_json,
             ],
         )?;
         transaction.commit()?;
@@ -126,6 +155,9 @@ impl Database {
             visible: input.visible,
             duration_ms: input.duration_ms,
             created_at_ms,
+            message_id: anchored_message_id,
+            step_position: anchored_step_pos,
+            detail_json: input.detail_json.clone(),
         })
     }
 
@@ -141,7 +173,8 @@ impl Database {
         let mut statement = self.conn.prepare(
             r#"SELECT external_id, session_id, sequence, event_name, handler_type, source,
                       source_label, status, status_message, summary_text, entries_json,
-                      injected_context, visible, duration_ms, created_at_ms
+                      injected_context, visible, duration_ms, created_at_ms,
+                      message_id, step_position, detail_json
                FROM agent_hook_event
                WHERE session_id = ?1
                ORDER BY sequence ASC, id ASC"#,
@@ -163,7 +196,8 @@ impl Database {
         let mut statement = self.conn.prepare(
             r#"SELECT external_id, session_id, sequence, event_name, handler_type, source,
                       source_label, status, status_message, summary_text, entries_json,
-                      injected_context, visible, duration_ms, created_at_ms
+                      injected_context, visible, duration_ms, created_at_ms,
+                      message_id, step_position, detail_json
                FROM agent_hook_event
                WHERE session_id = ?1 AND visible = 1
                ORDER BY sequence ASC, id ASC"#,
@@ -230,6 +264,56 @@ pub(super) fn delete_hook_events_from_sequence(
     Ok(())
 }
 
+fn resolve_hook_step_anchor(
+    transaction: &Connection,
+    session_id: &str,
+    message_id: Option<&str>,
+    preferred_position: Option<i64>,
+) -> Result<(Option<String>, Option<i64>)> {
+    let Some(msg_id) = message_id.filter(|id| !id.trim().is_empty()) else {
+        return Ok((None, None));
+    };
+    let owned: Option<i64> = transaction
+        .query_row(
+            "SELECT id FROM agent_message WHERE external_id = ?1 AND session_id = ?2",
+            params![msg_id, session_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if owned.is_none() {
+        return Ok((None, None));
+    }
+    if let Some(pos) = preferred_position.filter(|p| *p >= 0) {
+        let taken: Option<i64> = transaction
+            .query_row(
+                r#"SELECT 1 FROM agent_message_part WHERE message_id = ?1 AND position = ?2
+                   UNION ALL
+                   SELECT 1 FROM agent_tool_call WHERE message_id = ?1 AND position = ?2
+                   UNION ALL
+                   SELECT 1 FROM agent_hook_event WHERE message_id = ?1 AND step_position = ?2"#,
+                params![msg_id, pos],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if taken.is_none() {
+            return Ok((Some(msg_id.to_string()), Some(pos)));
+        }
+    }
+    let next_pos: i64 = transaction.query_row(
+        r#"SELECT COALESCE(MAX(position) + 1, 0) FROM (
+               SELECT position FROM agent_message_part WHERE message_id = ?1
+               UNION ALL
+               SELECT position FROM agent_tool_call WHERE message_id = ?1
+               UNION ALL
+               SELECT step_position AS position FROM agent_hook_event
+               WHERE message_id = ?1 AND step_position IS NOT NULL
+           )"#,
+        params![msg_id],
+        |row| row.get(0),
+    )?;
+    Ok((Some(msg_id.to_string()), Some(next_pos)))
+}
+
 fn read_hook_event(row: &Row<'_>) -> rusqlite::Result<HookEventRecord> {
     let visible_int: i64 = row.get(12)?;
     let duration_raw: i64 = row.get(13)?;
@@ -249,6 +333,9 @@ fn read_hook_event(row: &Row<'_>) -> rusqlite::Result<HookEventRecord> {
         visible: visible_int != 0,
         duration_ms: u64::try_from(duration_raw).unwrap_or(0),
         created_at_ms: row.get(14)?,
+        message_id: row.get(15)?,
+        step_position: row.get(16)?,
+        detail_json: row.get(17)?,
     })
 }
 

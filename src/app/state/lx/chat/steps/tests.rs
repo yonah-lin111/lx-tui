@@ -1,6 +1,7 @@
 //! 步骤视图与工具状态的纯数据测试（无 IO、无时间依赖）。
 
 use super::*;
+use crate::chat::events::MAX_SUMMARY_CHARS;
 
 fn text(content: &str) -> ChatPartView {
     ChatPartView {

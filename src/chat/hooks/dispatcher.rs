@@ -204,6 +204,114 @@ pub fn running_summary(handler: &ConfiguredRuntimeHandler, run_id: String) -> Ho
         status_message: handler.hook.status_message.clone(),
         duration_ms: 0,
         entries: Vec::new(),
+        target_summary: handler_target_summary(&handler.hook.spec),
+        trigger_detail: None,
+        tool_call_id: None,
+    }
+}
+
+fn handler_target_summary(spec: &NormalizedHandlerSpec) -> Option<String> {
+    let text = match spec {
+        NormalizedHandlerSpec::Command {
+            command,
+            command_windows,
+            ..
+        } => {
+            let raw = if !command.trim().is_empty() {
+                command.trim()
+            } else {
+                command_windows.as_deref().map(str::trim).unwrap_or("")
+            };
+            if raw.is_empty() {
+                return None;
+            }
+            format!("$ {raw}")
+        }
+        NormalizedHandlerSpec::McpTool { server, tool, .. } => format!("mcp: {server}/{tool}"),
+        NormalizedHandlerSpec::Prompt { prompt, .. } => {
+            let trimmed = prompt.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            format!("prompt: {trimmed}")
+        }
+        NormalizedHandlerSpec::Agent { prompt, .. } => {
+            let trimmed = prompt.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            format!("agent: {trimmed}")
+        }
+    };
+    Some(text)
+}
+
+fn enrich_summary_context(
+    summary: &mut HookRunSummary,
+    handler: &ConfiguredRuntimeHandler,
+    event_input: &Value,
+) {
+    if summary.target_summary.is_none() {
+        summary.target_summary = handler_target_summary(&handler.hook.spec);
+    }
+    if summary.tool_call_id.is_none() {
+        summary.tool_call_id = event_input
+            .get("tool_use_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+    }
+    if summary.trigger_detail.is_none() {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(tool) = event_input
+            .get("tool_name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            parts.push(format!("tool: {tool}"));
+        } else if let Some(src) = event_input
+            .get("source")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            parts.push(format!("source: {src}"));
+        } else if let Some(trig) = event_input
+            .get("trigger")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            parts.push(format!("trigger: {trig}"));
+        } else if let Some(agent) = event_input
+            .get("agent_type")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            parts.push(format!("agent: {agent}"));
+        } else if let Some(reason) = event_input
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            parts.push(format!("reason: {reason}"));
+        }
+        if let Some(matcher) = handler
+            .hook
+            .matcher
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty() && *m != "*")
+        {
+            parts.push(format!("matcher: {matcher}"));
+        }
+        if !parts.is_empty() {
+            summary.trigger_detail = Some(parts.join(" · "));
+        }
     }
 }
 
@@ -335,6 +443,7 @@ where
                 let result =
                     execute_single_handler(&ctx, &handler, &input_owned, async_cancel).await;
                 let mut parsed = parse(&handler, run_id, result);
+                enrich_summary_context(&mut parsed.summary, &handler, &input_owned);
                 let mut kept = Vec::new();
                 let mut warnings = Vec::new();
                 let mut contexts = Vec::new();
@@ -384,7 +493,8 @@ where
         let cancel_rx = cancel.clone();
         pending.push(async move {
             let result = execute_single_handler(&ctx_ref, &handler, &input_ref, cancel_rx).await;
-            let parsed = parse(&handler, run_id, result);
+            let mut parsed = parse(&handler, run_id, result);
+            enrich_summary_context(&mut parsed.summary, &handler, &input_ref);
             (configured_order, parsed)
         });
     }

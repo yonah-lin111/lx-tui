@@ -143,7 +143,7 @@ pub(super) fn draw_legacy(
         | BlockSource::Compact { .. }
         | BlockSource::ModelSwitch { .. }
         | BlockSource::PermissionSwitch { .. }
-        | BlockSource::HookEvent { .. }
+        | BlockSource::HookGroup { .. }
         | BlockSource::Recap { .. } => {}
         BlockSource::LiveHooks => {
             if let Some(hooks) = history.hooks {

@@ -309,17 +309,35 @@ pub(crate) fn handle_app_event(
             persist,
         } => {
             update::on_hook_completed(state, pane, &session_id, &summary);
-            if persist
-                && (summary.should_show_card() || !contexts.is_empty())
-                && let Some(record) = chat::hooks::persist_hook_summary(
+            let anchor = chat::hooks::active_streaming_anchor(state, pane, &session_id);
+            if summary.event_name == crate::config::hooks::HookEventName::Stop
+                && let Some((key, _, _)) = anchor
+            {
+                if persist && (summary.should_show_card() || !contexts.is_empty()) {
+                    chat_streams
+                        .hooks
+                        .buffer_stop_hook(key, workspace, session_id, summary, contexts);
+                }
+            } else if persist && (summary.should_show_card() || !contexts.is_empty()) {
+                let (msg_id, step_pos) = if summary.event_name
+                    != crate::config::hooks::HookEventName::SessionEnd
+                    && let Some((_, assistant_id, next_pos)) = anchor
+                {
+                    (Some(assistant_id), Some(next_pos))
+                } else {
+                    (None, None)
+                };
+                if let Some(record) = chat::hooks::persist_hook_summary_at(
                     persistence,
                     &workspace,
                     &session_id,
                     &summary,
                     &contexts,
-                )
-            {
-                update::on_hook_persisted(state, pane, &session_id, &record);
+                    msg_id.as_deref(),
+                    step_pos,
+                ) {
+                    update::on_hook_persisted(state, pane, &session_id, &record);
+                }
             }
         }
     }

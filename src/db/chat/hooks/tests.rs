@@ -61,6 +61,9 @@ fn hook_events_share_sequence_filter_contexts_and_clean_on_rewind() {
                 injected_context: Some("repo rule A".into()),
                 visible: false,
                 duration_ms: 12,
+                message_id: None,
+                step_position: None,
+                detail_json: None,
             },
         )
         .expect("insert h1");
@@ -99,6 +102,9 @@ fn hook_events_share_sequence_filter_contexts_and_clean_on_rewind() {
                 injected_context: Some("security note".into()),
                 visible: true,
                 duration_ms: 42,
+                message_id: None,
+                step_position: None,
+                detail_json: None,
             },
         )
         .expect("insert h2");
@@ -153,6 +159,47 @@ fn hook_events_share_sequence_filter_contexts_and_clean_on_rewind() {
         .expect("after rewind");
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id, h1.id);
+
+    // 锚定到消息内部步骤的 Hook 与 tool_call 共享 step_position 编号空间
+    let h_inline = db
+        .insert_hook_event(
+            &ws,
+            &HookEventInsert {
+                session_id: t1.session_id.clone(),
+                event_name: "PreToolUse".into(),
+                handler_type: "command".into(),
+                source: "user".into(),
+                source_label: "user".into(),
+                status: "completed".into(),
+                status_message: None,
+                summary_text: String::new(),
+                entries_json: "[]".into(),
+                injected_context: None,
+                visible: true,
+                duration_ms: 5,
+                message_id: Some(t1.assistant_message_id.clone()),
+                step_position: Some(0),
+                detail_json: None,
+            },
+        )
+        .expect("insert inline hook");
+    assert_eq!(
+        h_inline.message_id.as_deref(),
+        Some(t1.assistant_message_id.as_str())
+    );
+    assert_eq!(h_inline.step_position, Some(0));
+
+    let ticket = db
+        .begin_tool_call(
+            &ws,
+            &t1.session_id,
+            &t1.assistant_message_id,
+            "call-after-hook",
+            "read",
+            "{}",
+        )
+        .expect("begin tool after hook");
+    assert_eq!(ticket.position, 1);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

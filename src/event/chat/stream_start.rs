@@ -483,6 +483,7 @@ pub(super) fn start_stream(
     );
     let hook_default_model = Some(hooks::frozen_to_hook_model_target(&frozen));
     let hook_mcp = Some(hooks::make_mcp_executor(mcp_snapshot, &key.session));
+    let session_start_source = streams.hooks.take_session_start_source(&key.session);
     streams.hooks.register_turn(
         key.clone(),
         hooks::TurnHookBinding {
@@ -496,7 +497,6 @@ pub(super) fn start_stream(
         },
     );
     let hook_engine = streams.hooks.engine_for_repo(hook_repo_root.as_deref());
-    let session_start_source = streams.hooks.take_session_start_source(&key.session);
     let hook_workspace = session_key;
     let provider = frozen.provider.clone();
     let transport = frozen.transport.clone();

@@ -199,8 +199,8 @@ fn entry_key(entry: &SnapEntry) -> Option<AnchorEntry> {
             last,
             id: entry.id.clone()?,
         }),
-        SnapEntryKind::HookEvent(index) => Some(AnchorEntry::HookEvent {
-            index,
+        SnapEntryKind::HookGroup { last, .. } => Some(AnchorEntry::HookEvent {
+            index: last,
             id: entry.id.clone()?,
         }),
         SnapEntryKind::RunningCompact | SnapEntryKind::LiveHooks => Some(AnchorEntry::Raw),
@@ -264,10 +264,13 @@ fn find_entry<'a>(
         AnchorEntry::HookEvent { index, id } => {
             let events = source.hooks.map_or(&[][..], |h| &h.events);
             let resolved = resolve_index(events, *index, id, |item| item.id.as_str())?;
-            snapshot
-                .entries
-                .iter()
-                .find(|entry| matches!(entry.kind, SnapEntryKind::HookEvent(i) if i == resolved))
+            snapshot.entries.iter().find(|entry| {
+                matches!(
+                    entry.kind,
+                    SnapEntryKind::HookGroup { first, last }
+                        if resolved >= first && resolved <= last
+                )
+            })
         }
         AnchorEntry::Raw => None,
     }

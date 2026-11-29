@@ -245,3 +245,290 @@ async fn event_hooks_runtime_dispatches_sync_async_persists_and_fires_session_en
 
     crate::event::chat::hooks::shutdown_for_exit(&mut streams).await;
 }
+
+#[tokio::test]
+async fn streaming_anchors_non_stop_hooks_inline_and_defers_stop_until_finished() {
+    use crate::app::state::{
+        AppState, AssistantStepView, ChatMessageView, ChatPartView, LxEntry, RequestKey,
+        RequestState,
+    };
+    use crate::chat::events::{PartKind, StopReason};
+    use crate::chat::hooks::{
+        HookExecutionMode, HookHandlerType, HookOutputEntry, HookOutputEntryKind, HookRunSummary,
+        HookScope,
+    };
+    use crate::config::hooks::{HookEventName, HookSource};
+    use crate::db::chat::{ModelSnapshot, Usage};
+    use crate::event::{AppEvent, handle_app_event};
+    use std::collections::{HashMap, HashSet};
+
+    let fixture = Fixture::new("event-hooks-stop-defer");
+    let ws = fixture.workspace().to_path_buf();
+    let db = fixture.database();
+    let turn = db
+        .begin_turn(
+            &ws,
+            None,
+            "hello",
+            &ModelSnapshot {
+                provider: "openai".into(),
+                model: "gpt".into(),
+                variant: None,
+            },
+        )
+        .expect("begin_turn");
+    let persistence = Persistence::with_database(db);
+
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("pane");
+    let key = RequestKey {
+        pane,
+        session: turn.session_id.clone(),
+        generation: 1,
+    };
+    let part_of = |text: &str| ChatPartView {
+        kind: PartKind::Text,
+        content: text.into(),
+        provider_metadata_json: None,
+        started_at_ms: None,
+        ended_at_ms: None,
+        completed_at_ms: None,
+    };
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.entry = LxEntry::Native;
+        target.lx.chat.session_id = Some(turn.session_id.clone());
+        target.lx.chat.request = RequestState::Streaming {
+            key: key.clone(),
+            assistant_id: turn.assistant_message_id.clone(),
+        };
+        target.lx.chat.messages = vec![
+            ChatMessageView {
+                id: turn.user_message_id.clone(),
+                sequence: turn.user_sequence,
+                kind: "chat".into(),
+                role: "user".into(),
+                status: "complete".into(),
+                turn_index: 1,
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: part_of("hello"),
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                turn_output_tokens: None,
+                decode_ms: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_context: None,
+            },
+            ChatMessageView {
+                id: turn.assistant_message_id.clone(),
+                sequence: turn.assistant_sequence,
+                kind: "chat".into(),
+                role: "assistant".into(),
+                status: "streaming".into(),
+                turn_index: 1,
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: part_of("step 1"),
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                turn_output_tokens: None,
+                decode_ms: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_context: None,
+            },
+        ];
+    }
+
+    let mut streams = ChatStreams::default();
+    let mut sessions = HashMap::new();
+    let mut git_inflight = HashSet::new();
+
+    // 1. 轮内非 Stop 带内容 Hook 完成：立刻内联进 assistant.steps（位置 1）并持久化；空内容 Hook 不显示。
+    let silent_model = HookRunSummary {
+        run_id: "r-model-empty".into(),
+        event_name: HookEventName::PreModelRequest,
+        handler_type: HookHandlerType::Command,
+        execution_mode: HookExecutionMode::Sync,
+        scope: HookScope::Turn,
+        source: HookSource::User,
+        source_label: "user".into(),
+        display_order: 0,
+        status: HookRunStatus::Completed,
+        status_message: None,
+        duration_ms: 8,
+        entries: Vec::new(),
+        target_summary: None,
+        trigger_detail: None,
+        tool_call_id: None,
+    };
+    assert!(!silent_model.should_show_card());
+    handle_app_event(
+        AppEvent::HookCompleted {
+            pane,
+            workspace: ws.clone(),
+            session_id: turn.session_id.clone(),
+            summary: silent_model,
+            contexts: Vec::new(),
+            persist: false,
+        },
+        &mut state,
+        &mut sessions,
+        &mut git_inflight,
+        &mut streams,
+        &persistence,
+    );
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.chat.messages[1]
+            .steps
+            .len(),
+        1
+    );
+
+    let pre_summary = HookRunSummary {
+        run_id: "r-pre".into(),
+        event_name: HookEventName::PreToolUse,
+        handler_type: HookHandlerType::Command,
+        execution_mode: HookExecutionMode::Sync,
+        scope: HookScope::Turn,
+        source: HookSource::User,
+        source_label: "user".into(),
+        display_order: 0,
+        status: HookRunStatus::Completed,
+        status_message: None,
+        duration_ms: 12,
+        entries: vec![HookOutputEntry {
+            kind: HookOutputEntryKind::Context,
+            text: "PRE_CTX".into(),
+        }],
+        target_summary: Some("$ pre.sh".into()),
+        trigger_detail: Some("tool: read".into()),
+        tool_call_id: None,
+    };
+    handle_app_event(
+        AppEvent::HookCompleted {
+            pane,
+            workspace: ws.clone(),
+            session_id: turn.session_id.clone(),
+            summary: pre_summary,
+            contexts: Vec::new(),
+            persist: true,
+        },
+        &mut state,
+        &mut sessions,
+        &mut git_inflight,
+        &mut streams,
+        &persistence,
+    );
+    {
+        let target = state.pane_anywhere(pane).expect("pane");
+        assert!(target.lx.hooks.events.is_empty());
+        let assistant = &target.lx.chat.messages[1];
+        assert_eq!(assistant.steps.len(), 2);
+        assert!(matches!(
+            &assistant.steps[1],
+            AssistantStepView::Hook { position: 1, event }
+                if event.event_name == HookEventName::PreToolUse && event.visible
+        ));
+    }
+
+    // 2. 轮次仍流式输出期间 Stop 返回 Blocked 与 Completed：严禁提前出现在消息列表！
+    let stop_blocked = HookRunSummary {
+        run_id: "r-stop-1".into(),
+        event_name: HookEventName::Stop,
+        handler_type: HookHandlerType::Command,
+        execution_mode: HookExecutionMode::Sync,
+        scope: HookScope::Turn,
+        source: HookSource::User,
+        source_label: "user".into(),
+        display_order: 1,
+        status: HookRunStatus::Blocked,
+        status_message: None,
+        duration_ms: 15,
+        entries: vec![HookOutputEntry {
+            kind: HookOutputEntryKind::Feedback,
+            text: "need one more line".into(),
+        }],
+        target_summary: None,
+        trigger_detail: None,
+        tool_call_id: None,
+    };
+    let stop_ok = HookRunSummary {
+        run_id: "r-stop-2".into(),
+        event_name: HookEventName::Stop,
+        handler_type: HookHandlerType::Command,
+        execution_mode: HookExecutionMode::Sync,
+        scope: HookScope::Turn,
+        source: HookSource::User,
+        source_label: "user".into(),
+        display_order: 1,
+        status: HookRunStatus::Completed,
+        status_message: None,
+        duration_ms: 9,
+        entries: Vec::new(),
+        target_summary: None,
+        trigger_detail: None,
+        tool_call_id: None,
+    };
+    for s in [stop_blocked, stop_ok] {
+        let persist = s.should_show_card() || s.merged_context().is_some();
+        handle_app_event(
+            AppEvent::HookCompleted {
+                pane,
+                workspace: ws.clone(),
+                session_id: turn.session_id.clone(),
+                summary: s,
+                contexts: Vec::new(),
+                persist,
+            },
+            &mut state,
+            &mut sessions,
+            &mut git_inflight,
+            &mut streams,
+            &persistence,
+        );
+    }
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .hooks
+            .events
+            .is_empty(),
+        "Stop hook must NOT appear while agent is still running/outputting"
+    );
+
+    // 3. 整轮 Agent 正式停止后（ChatNetEvent::Finished），带阻断原因的 Stop 才呈现，空内容放行 Stop 不刷屏。
+    crate::event::chat::handle_net_event(
+        &mut state,
+        &mut streams,
+        &persistence,
+        crate::event::chat::ChatNetEvent::Finished {
+            key,
+            reason: StopReason::Complete,
+            budget_exceeded: false,
+            usage: Usage::default(),
+            billing: Usage::default(),
+            throughput: Default::default(),
+        },
+    );
+    let events = &state.pane_anywhere(pane).expect("pane").lx.hooks.events;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_name, HookEventName::Stop);
+    assert_eq!(events[0].status, HookRunStatus::Blocked);
+}

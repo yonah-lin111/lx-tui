@@ -266,6 +266,7 @@ async fn approve<H: AgentHost>(
         .run_hook(crate::chat::hooks::HookDispatchRequest::PermissionRequest {
             tool_name: call.name.clone(),
             tool_input,
+            tool_use_id: Some(call.call_id.clone()),
         })
         .await;
     if let Some(decision) = hook_resp.permission_decision {

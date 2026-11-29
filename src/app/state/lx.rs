@@ -43,7 +43,7 @@ use history::HistoryBrowse;
 pub(crate) use history::HistoryMove;
 pub use hooks::{
     HOOK_REVEAL_DELAY_MS, HookEventView, HooksCatalogSnapshot, HooksEventRow, HooksPanel,
-    HooksPanelStage, LiveHookPhase, LiveHookRun, LxHooksState, QUIET_HOOK_MIN_VISIBLE_MS,
+    HooksPanelStage, LiveHookPhase, LiveHookRun, LxHooksState,
 };
 pub use shell::LxInputMode;
 

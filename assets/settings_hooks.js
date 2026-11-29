@@ -276,7 +276,7 @@ function renderHooksList() {
           && hooksSelectedRef.eventName === eventName
           && hooksSelectedRef.groupIndex === groupIndex
           && hooksSelectedRef.handlerIndex === handlerIndex;
-        btn.classList.toggle('active', !!isActive);
+        btn.classList.toggle('selected', !!isActive);
 
         const title = domEl('span', 'nav-name', handlerSummary(handler) || t('(empty)'));
         btn.appendChild(title);
@@ -289,7 +289,7 @@ function renderHooksList() {
             badgeText = t('disabled');
           }
         }
-        const meta = domEl('span', 'nav-tag', group.matcher ? (group.matcher + ' · ' + badgeText) : badgeText);
+        const meta = domEl('span', 'tag', group.matcher ? (group.matcher + ' · ' + badgeText) : badgeText);
         btn.appendChild(meta);
 
         btn.onclick = () => selectHook(hooksActiveScope, eventName, groupIndex, handlerIndex);
@@ -726,8 +726,12 @@ async function saveHooks() {
   }
 }
 
-async function loadHooks(force) {
+async function loadHooks(force, opts) {
   if (hooksState && !force) { return; }
+  const preserveDrafts = !!(opts && opts.preserveDrafts);
+  if (force && !preserveDrafts && hooksDirty() && !(opts && opts.skipConfirm)) {
+    if (!confirm(t('Discard unsaved changes?'))) { return; }
+  }
   const statusEl = document.getElementById('hooks-status');
   hooksLoadError = '';
   if (statusEl) { statusEl.textContent = t('Loading…'); }
@@ -735,10 +739,12 @@ async function loadHooks(force) {
     const query = hooksSelectedProject ? ('?project=' + encodeURIComponent(hooksSelectedProject)) : '';
     const payload = await api('/api/hooks' + query);
     hooksState = payload;
-    hooksUserBaseline = cloneHooksFile(payload.user);
-    hooksUserDraft = cloneHooksFile(payload.user);
-    hooksProjectBaseline = cloneHooksFile(payload.projectLocal);
-    hooksProjectDraft = cloneHooksFile(payload.projectLocal);
+    if (!preserveDrafts) {
+      hooksUserBaseline = cloneHooksFile(payload.user);
+      hooksUserDraft = cloneHooksFile(payload.user);
+      hooksProjectBaseline = cloneHooksFile(payload.projectLocal);
+      hooksProjectDraft = cloneHooksFile(payload.projectLocal);
+    }
     renderHooksProjects();
     renderHooksWarnings();
     syncScopeTabButtons();

@@ -882,6 +882,8 @@ pub fn handle_net_event(
             billing,
             throughput,
         } => {
+            // 取出整轮暂存的 Stop Hook，待助手消息终态结算后再统一落库展示。
+            let pending_stops = streams.hooks.take_stop_hooks(&key);
             // 登录 / 驱动错误在 lx 窗格内立即可见（AI Web 没有 DB 历史可回溯）。
             web::notify_failure(state, &key, &reason);
             // 清除在途取消句柄、checkpoint 与冻结工作区。
@@ -889,8 +891,22 @@ pub fn handle_net_event(
             // 防御 sweep：流程走完时不应还剩面板；留下就是悬挂 sender。
             let cleared =
                 ask::cancel(state, streams, &key) | approval::cancel(state, streams, &key);
-            let settled =
+            let mut settled =
                 update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
+            for stop_item in pending_stops {
+                if let Some(record) = hooks::persist_hook_summary_at(
+                    persistence,
+                    &stop_item.workspace,
+                    &stop_item.session_id,
+                    &stop_item.summary,
+                    &stop_item.contexts,
+                    None,
+                    None,
+                ) {
+                    settled |=
+                        update::on_hook_persisted(state, key.pane, &stop_item.session_id, &record);
+                }
+            }
             settled | cleared
         }
     }

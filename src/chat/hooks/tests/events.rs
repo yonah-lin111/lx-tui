@@ -143,6 +143,7 @@ async fn permission_request_deny_wins_over_allow() {
             HookDispatchRequest::PermissionRequest {
                 tool_name: "exec_command".into(),
                 tool_input: json!({"cmd": "rm -rf /"}),
+                tool_use_id: None,
             },
             HookRunCallbacks::default(),
             cancel,

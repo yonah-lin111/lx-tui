@@ -576,3 +576,17 @@ CREATE TABLE IF NOT EXISTS agent_hook_event (
 CREATE INDEX IF NOT EXISTS idx_agent_hook_event_session_seq
     ON agent_hook_event(session_id, sequence);
 "#;
+
+/// v43：为 `agent_hook_event` 增加消息内步进锚点（`message_id` / `step_position`），
+/// 支持轮内 Hook 按调用顺序内联到助手消息步骤时间线中并跨 `/resume` 还原。
+pub(in crate::db::migration) const SCHEMA_V43_HOOK_EVENT_ANCHOR: &str = r#"
+ALTER TABLE agent_hook_event ADD COLUMN message_id TEXT;
+ALTER TABLE agent_hook_event ADD COLUMN step_position INTEGER;
+CREATE INDEX IF NOT EXISTS idx_agent_hook_event_message
+    ON agent_hook_event(message_id, step_position);
+"#;
+
+/// v44：为 `agent_hook_event` 增加 `detail_json`，保存触发命令摘要、条件详情与关联 `tool_call_id`。
+pub(in crate::db::migration) const SCHEMA_V44_HOOK_EVENT_DETAIL: &str = r#"
+ALTER TABLE agent_hook_event ADD COLUMN detail_json TEXT;
+"#;

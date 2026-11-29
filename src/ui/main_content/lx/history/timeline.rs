@@ -32,9 +32,12 @@ pub(super) enum TimelineEntry {
     },
     /// 正在执行的 compact 压缩请求（动态 loading 条目）。
     RunningCompact,
-    /// 已持久化的可见 Hook 事件卡片。
-    HookEvent(usize),
-    /// 内存中超出 300ms 的同步 Hook 呼吸态条目（或 600ms quiet linger）。
+    /// 已持久化的可见 Hook 事件（连续多条自动合并为一个下标区间）。
+    HookGroup {
+        first: usize,
+        last: usize,
+    },
+    /// 内存中超出 300ms 的同步 Hook 呼吸态条目。
     LiveHooks,
 }
 
@@ -198,8 +201,34 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             });
             continue;
         }
-        out.push(TimelineEntry::HookEvent(hook_idx));
+        let first = hook_idx;
+        let mut last = hook_idx;
         hook_idx += 1;
+        while hook_idx < hook_events.len() {
+            while hook_idx < hook_events.len() && !hook_events[hook_idx].visible {
+                hook_idx += 1;
+            }
+            if hook_idx >= hook_events.len() {
+                break;
+            }
+            let next = hook_events[hook_idx].sequence;
+            let blocked = [
+                next_message,
+                next_notice,
+                next_checkpoint,
+                next_switch,
+                next_perm,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|sequence| sequence <= next);
+            if blocked {
+                break;
+            }
+            last = hook_idx;
+            hook_idx += 1;
+        }
+        out.push(TimelineEntry::HookGroup { first, last });
     }
     if source.compact.is_running() {
         out.push(TimelineEntry::RunningCompact);

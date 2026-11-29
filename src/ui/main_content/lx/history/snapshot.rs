@@ -49,7 +49,10 @@ pub(crate) enum SnapEntryKind {
         last: usize,
         count: usize,
     },
-    HookEvent(usize),
+    HookGroup {
+        first: usize,
+        last: usize,
+    },
     LiveHooks,
 }
 
@@ -170,7 +173,7 @@ pub(crate) fn build(
             TimelineEntry::PermissionSwitch { first, last, count } => {
                 builder.permission_switch(source, *first, *last, *count)
             }
-            TimelineEntry::HookEvent(index) => builder.hook_event(source, *index),
+            TimelineEntry::HookGroup { first, last } => builder.hook_group(source, *first, *last),
             TimelineEntry::LiveHooks => builder.live_hooks(source),
             TimelineEntry::Message(message_index) => builder.message(source, *message_index),
         }
@@ -653,6 +656,21 @@ impl Builder<'_> {
                     let folds = folds_of(history, &message.id, call);
                     let rows = tool_rows(call, width, folds);
                     legacy(rows, tool::card_regions(call, width, folds, rows), folds)
+                }
+                AssistantStepView::Hook { event, .. } => {
+                    if !event.visible {
+                        BlockPaint::Static {
+                            lines: Vec::new(),
+                            style: ratatui::style::Style::default(),
+                        }
+                    } else {
+                        let expanded = history
+                            .hooks
+                            .is_some_and(|hooks| hooks.expanded.contains(&event.id));
+                        BlockPaint::SystemEvent {
+                            card: Arc::new(super::hook_event::build(event, width, expanded)),
+                        }
+                    }
                 }
             }),
         };

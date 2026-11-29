@@ -300,7 +300,8 @@ fn push_external_step(chat: &mut LxChat, message_index: usize, mut step: Assista
     let position = message.next_position();
     match &mut step {
         AssistantStepView::Part { position: slot, .. }
-        | AssistantStepView::Tool { position: slot, .. } => *slot = position,
+        | AssistantStepView::Tool { position: slot, .. }
+        | AssistantStepView::Hook { position: slot, .. } => *slot = position,
     }
     message.steps.push(step);
 }

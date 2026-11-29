@@ -33,7 +33,7 @@ pub use compact::{
     CompactKind, CompactRevert,
 };
 pub use fork::{ForkedChatSession, copy_session_images};
-pub use hooks::{HookContextRecord, HookEventInsert, HookEventRecord};
+pub use hooks::{HookContextRecord, HookEventDetail, HookEventInsert, HookEventRecord};
 pub use hybrid::ExternalRunRecord;
 pub use model_switch::{ModelSwitchCommit, ModelSwitchRecord};
 pub use process::{NewProcess, OutputSnapshot, ProcessFinish, ProcessRecord};
@@ -860,10 +860,12 @@ fn replace_parts(
         if part.position < 0 || !positions.insert(part.position) {
             return Err(DbError::PositionConflict);
         }
-        // 同一位置已被工具调用占用时同样拒绝：两条表共用消息内时间线编号。
+        // 同一位置已被工具调用或内联 Hook 占用时同样拒绝：共用消息内时间线编号。
         let taken: Option<i64> = transaction
             .query_row(
-                "SELECT 1 FROM agent_tool_call WHERE message_id = ?1 AND position = ?2",
+                r#"SELECT 1 FROM agent_tool_call WHERE message_id = ?1 AND position = ?2
+                   UNION ALL
+                   SELECT 1 FROM agent_hook_event WHERE message_id = ?1 AND step_position = ?2"#,
                 params![assistant_message_id, part.position],
                 |row| row.get(0),
             )

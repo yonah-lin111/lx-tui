@@ -29,17 +29,41 @@ pub fn hooks_root_for_pane(state: &AppState, pane: PaneId) -> PathBuf {
         .unwrap_or_default()
 }
 
-/// 将数据库加载的 Hook 事件投影到指定 `lx` 窗格。
+/// 将数据库加载的 Hook 事件投影到指定 `lx` 窗格（消息内锚定项内联进 `steps`，其余入 `hooks.events`）。
 pub fn set_hook_events(state: &mut AppState, pane: PaneId, records: &[HookEventRecord]) -> bool {
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    let next: Vec<HookEventView> = records.iter().map(HookEventView::from_record).collect();
-    if target.lx.hooks.events == next {
-        return false;
+    let mut changed = false;
+    let mut top_level = Vec::new();
+    for record in records {
+        let view = HookEventView::from_record(record);
+        if let Some(message_id) = record.message_id.as_deref()
+            && let Some(message) = target
+                .lx
+                .chat
+                .messages
+                .iter_mut()
+                .find(|msg| msg.id == message_id)
+        {
+            let pos = record
+                .step_position
+                .unwrap_or_else(|| message.next_position());
+            changed |= message.upsert_hook(pos, view);
+        } else {
+            top_level.push(view);
+        }
     }
-    target.lx.hooks.replace_events(next);
-    true
+    top_level.sort_by_key(|event| event.sequence);
+    if target.lx.hooks.events != top_level {
+        target.lx.hooks.replace_events(top_level);
+        changed = true;
+    }
+    target.lx.hooks.expanded.retain(|id| {
+        target.lx.hooks.events.iter().any(|e| &e.id == id)
+            || target.lx.chat.messages.iter().any(|m| m.has_hook(id))
+    });
+    changed
 }
 
 /// Hook 开始执行时登记运行态条目（仅同步 Hook 进入 300ms 防闪烁状态机）。
@@ -96,7 +120,7 @@ pub fn on_hook_completed_at(
     target.lx.hooks.complete_run(summary, now_ms)
 }
 
-/// Hook 事件写入数据库后同步投影进窗格时间线列表。
+/// Hook 事件写入数据库后同步投影进对应消息步骤或窗格时间线列表。
 pub fn on_hook_persisted(
     state: &mut AppState,
     pane: PaneId,
@@ -109,10 +133,21 @@ pub fn on_hook_persisted(
     if target.view != PaneView::Lx || target.lx.chat.session_id.as_deref() != Some(session_id) {
         return false;
     }
-    target
-        .lx
-        .hooks
-        .upsert_persisted_event(HookEventView::from_record(record))
+    let view = HookEventView::from_record(record);
+    if let Some(message_id) = record.message_id.as_deref()
+        && let Some(message) = target
+            .lx
+            .chat
+            .messages
+            .iter_mut()
+            .find(|msg| msg.id == message_id)
+    {
+        let pos = record
+            .step_position
+            .unwrap_or_else(|| message.next_position());
+        return message.upsert_hook(pos, view);
+    }
+    target.lx.hooks.upsert_persisted_event(view)
 }
 
 /// 更新窗格待审查仓库 Hook 数量与聚合指纹。
@@ -163,7 +198,7 @@ pub fn next_hooks_deadline(state: &AppState, now: Instant, now_ms: u64) -> Optio
     Some(now + Duration::from_millis(delta_ms))
 }
 
-/// 切换持久化 Hook 卡片的展开/折叠状态（遵循锚定视口语义）。
+/// 切换持久化 Hook 卡片的展开/折叠状态（遵循锚定视口语义；支持消息内联与顶层卡片）。
 pub fn toggle_hook_event(state: &mut AppState, pane: PaneId, event_id: &str) -> bool {
     let exists = state.pane_anywhere(pane).is_some_and(|target| {
         target
@@ -172,6 +207,12 @@ pub fn toggle_hook_event(state: &mut AppState, pane: PaneId, event_id: &str) -> 
             .events
             .iter()
             .any(|event| event.visible && event.id == event_id)
+            || target
+                .lx
+                .chat
+                .messages
+                .iter()
+                .any(|message| message.has_hook(event_id))
     });
     if !exists {
         return false;
@@ -180,7 +221,8 @@ pub fn toggle_hook_event(state: &mut AppState, pane: PaneId, event_id: &str) -> 
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    target.lx.hooks.toggle_expanded(event_id)
+    target.lx.hooks.toggle_expanded_unchecked(event_id);
+    true
 }
 
 /// 同步指定根目录的 Hook 目录快照到 `AppState`，并刷新匹配窗格与已打开的 `/hooks` 面板。

@@ -49,6 +49,15 @@ pub(crate) struct TurnHookBinding {
     pub cancel: watch::Receiver<bool>,
 }
 
+/// 轮次运行期间暂存的 `Stop` Hook 完成项：待整轮 Agent 真正停止后再统一落库与展示 `◆`。
+#[derive(Debug, Clone)]
+pub(crate) struct PendingStopHook {
+    pub workspace: PathBuf,
+    pub session_id: String,
+    pub summary: HookRunSummary,
+    pub contexts: Vec<HookContextPayload>,
+}
+
 /// 事件循环唯一持有的 Hook 运行时状态。
 pub(crate) struct EventHooksRuntime {
     async_tx: mpsc::UnboundedSender<AsyncHookCompletion>,
@@ -56,6 +65,7 @@ pub(crate) struct EventHooksRuntime {
     engines: HashMap<Option<PathBuf>, HooksEngine>,
     sessions: HashMap<String, HookSessionBinding>,
     turns: HashMap<RequestKey, TurnHookBinding>,
+    pending_stop_hooks: HashMap<RequestKey, Vec<PendingStopHook>>,
     pending_async_contexts: HashMap<String, Vec<HookContextPayload>>,
     pending_session_starts: HashMap<String, String>,
     llm_runner: Arc<dyn HookLlmRunner>,
@@ -72,6 +82,7 @@ impl Default for EventHooksRuntime {
             engines: HashMap::new(),
             sessions: HashMap::new(),
             turns: HashMap::new(),
+            pending_stop_hooks: HashMap::new(),
             pending_async_contexts: HashMap::new(),
             pending_session_starts: HashMap::new(),
             llm_runner: Arc::new(DefaultHookLlmRunner::default()),
@@ -217,6 +228,32 @@ impl EventHooksRuntime {
     /// 清理轮次绑定（轮次结束或失败时调用；会话级绑定留待切换/关闭/退出时再发 `SessionEnd`）。
     pub(crate) fn finish_turn(&mut self, key: &RequestKey) {
         self.turns.remove(key);
+        self.pending_stop_hooks.remove(key);
+    }
+
+    /// 暂存轮次中完成的 `Stop` Hook，待整轮 Agent 真正停止后再展示。
+    pub(crate) fn buffer_stop_hook(
+        &mut self,
+        key: RequestKey,
+        workspace: PathBuf,
+        session_id: String,
+        summary: HookRunSummary,
+        contexts: Vec<HookContextPayload>,
+    ) {
+        self.pending_stop_hooks
+            .entry(key)
+            .or_default()
+            .push(PendingStopHook {
+                workspace,
+                session_id,
+                summary,
+                contexts,
+            });
+    }
+
+    /// 按发生顺序取出整轮待展示的 `Stop` Hook 记录。
+    pub(crate) fn take_stop_hooks(&mut self, key: &RequestKey) -> Vec<PendingStopHook> {
+        self.pending_stop_hooks.remove(key).unwrap_or_default()
     }
 
     /// 取出某会话在途累积的异步 Hook 注入上下文。
@@ -234,11 +271,8 @@ impl EventHooksRuntime {
     ) -> bool {
         let mut changed = false;
         while let Ok(completion) = self.async_rx.try_recv() {
-            let workspace = self
-                .sessions
-                .get(&completion.session_id)
-                .map(|s| s.workspace.clone());
-            if let Some(binding) = self.sessions.get(&completion.session_id) {
+            let binding = self.sessions.get(&completion.session_id).cloned();
+            if let Some(binding) = &binding {
                 changed |= update::on_hook_completed(
                     state,
                     binding.pane,
@@ -246,19 +280,44 @@ impl EventHooksRuntime {
                     &completion.summary,
                 );
             }
-            if let Some(ws) = workspace
-                && (completion.summary.should_show_card() || !completion.contexts.is_empty())
-                && let Some(record) = persist_hook_summary(
-                    persistence,
-                    &ws,
-                    &completion.session_id,
-                    &completion.summary,
-                    &completion.contexts,
-                )
-                && let Some(binding) = self.sessions.get(&completion.session_id)
-            {
-                changed |=
-                    update::on_hook_persisted(state, binding.pane, &completion.session_id, &record);
+            if let Some(binding) = binding {
+                let anchor = active_streaming_anchor(state, binding.pane, &completion.session_id);
+                if completion.summary.event_name == crate::config::hooks::HookEventName::Stop
+                    && let Some((key, _, _)) = anchor
+                {
+                    self.buffer_stop_hook(
+                        key,
+                        binding.workspace,
+                        completion.session_id.clone(),
+                        completion.summary,
+                        completion.contexts.clone(),
+                    );
+                } else if completion.summary.should_show_card() || !completion.contexts.is_empty() {
+                    let (msg_id, step_pos) = if completion.summary.event_name
+                        != crate::config::hooks::HookEventName::SessionEnd
+                        && let Some((_, assistant_id, next_pos)) = anchor
+                    {
+                        (Some(assistant_id), Some(next_pos))
+                    } else {
+                        (None, None)
+                    };
+                    if let Some(record) = persist_hook_summary_at(
+                        persistence,
+                        &binding.workspace,
+                        &completion.session_id,
+                        &completion.summary,
+                        &completion.contexts,
+                        msg_id.as_deref(),
+                        step_pos,
+                    ) {
+                        changed |= update::on_hook_persisted(
+                            state,
+                            binding.pane,
+                            &completion.session_id,
+                            &record,
+                        );
+                    }
+                }
             }
             if !completion.contexts.is_empty() {
                 self.pending_async_contexts
@@ -280,10 +339,15 @@ impl EventHooksRuntime {
         let mut existing_panes = HashSet::new();
         for pane_id in state.all_pane_ids() {
             existing_panes.insert(pane_id);
-            if let Some(pane) = state.pane_anywhere(pane_id)
-                && let Some(sid) = pane.lx.chat.session_id.as_deref()
-            {
-                active_sessions.insert(sid.to_string());
+            if let Some(pane) = state.pane_anywhere(pane_id) {
+                if let Some(sid) = pane.lx.chat.session_id.as_deref() {
+                    active_sessions.insert(sid.to_string());
+                }
+                for run in &pane.lx.agents.runs {
+                    if let Some(sid) = run.chat.session_id.as_deref() {
+                        active_sessions.insert(sid.to_string());
+                    }
+                }
             }
         }
         let departed: Vec<String> = self
@@ -411,6 +475,13 @@ pub(crate) fn handle_run_hook(
         binding.cancel.clone()
     };
 
+    let request_tool_call_id = match &request {
+        HookDispatchRequest::PreToolUse { tool_use_id, .. }
+        | HookDispatchRequest::PostToolUse { tool_use_id, .. } => Some(tool_use_id.clone()),
+        HookDispatchRequest::PermissionRequest { tool_use_id, .. } => tool_use_id.clone(),
+        _ => None,
+    };
+
     tokio::spawn(async move {
         let _keep_tx = _uncancel_tx;
         let ctx = engine.dispatch_context(
@@ -423,20 +494,29 @@ pub(crate) fn handle_run_hook(
         let session_id = binding.common.session_id.clone();
 
         let mut on_started = |summary: &HookRunSummary| {
+            let mut summary = summary.clone();
+            if summary.tool_call_id.is_none() {
+                summary.tool_call_id = request_tool_call_id.clone();
+            }
             let _ = sender.send(AppEvent::HookStarted {
                 pane,
                 session_id: session_id.clone(),
-                summary: summary.clone(),
+                summary,
             });
         };
         let mut on_completed = |summary: &HookRunSummary| {
+            let mut summary = summary.clone();
+            if summary.tool_call_id.is_none() {
+                summary.tool_call_id = request_tool_call_id.clone();
+            }
+            let persist = summary.should_show_card() || summary.merged_context().is_some();
             let _ = sender.send(AppEvent::HookCompleted {
                 pane,
                 workspace: workspace.clone(),
                 session_id: session_id.clone(),
-                summary: summary.clone(),
+                summary,
                 contexts: Vec::new(),
-                persist: summary.should_show_card() || summary.merged_context().is_some(),
+                persist,
             });
         };
         let callbacks = HookRunCallbacks {
@@ -465,13 +545,59 @@ pub(crate) fn handle_drain_async_hooks(
     changed
 }
 
+/// 返回指定窗格与会话当前活跃流式助手消息的 `(RequestKey, assistant_id, next_step_position)`。
+pub(crate) fn active_streaming_anchor(
+    state: &AppState,
+    pane: PaneId,
+    session_id: &str,
+) -> Option<(RequestKey, String, i64)> {
+    let target = state.pane_anywhere(pane)?;
+    let crate::app::state::RequestState::Streaming { key, assistant_id } = &target.lx.chat.request
+    else {
+        return None;
+    };
+    if key.session != session_id {
+        return None;
+    }
+    let next_pos = target
+        .lx
+        .chat
+        .messages
+        .iter()
+        .find(|message| message.id == *assistant_id)
+        .map_or(0, crate::app::state::ChatMessageView::next_position);
+    Some((key.clone(), assistant_id.clone(), next_pos))
+}
+
 /// 把满足留卡或带 `additionalContext` 的 Hook 摘要写入 SQLite `agent_hook_event`。
+#[allow(dead_code)]
 pub(crate) fn persist_hook_summary(
     persistence: &Persistence,
     workspace: &Path,
     session_id: &str,
     summary: &HookRunSummary,
     extra_contexts: &[HookContextPayload],
+) -> Option<crate::db::chat::HookEventRecord> {
+    persist_hook_summary_at(
+        persistence,
+        workspace,
+        session_id,
+        summary,
+        extra_contexts,
+        None,
+        None,
+    )
+}
+
+/// 把满足留卡或带 `additionalContext` 的 Hook 摘要写入 SQLite `agent_hook_event`（支持消息内锚定）。
+pub(crate) fn persist_hook_summary_at(
+    persistence: &Persistence,
+    workspace: &Path,
+    session_id: &str,
+    summary: &HookRunSummary,
+    extra_contexts: &[HookContextPayload],
+    message_id: Option<&str>,
+    step_position: Option<i64>,
 ) -> Option<crate::db::chat::HookEventRecord> {
     let mut injected = summary.merged_context();
     if injected.is_none() && !extra_contexts.is_empty() {
@@ -489,6 +615,16 @@ pub(crate) fn persist_hook_summary(
         return None;
     }
     let entries_json = serde_json::to_string(&summary.entries).unwrap_or_else(|_| "[]".into());
+    let detail = crate::db::chat::HookEventDetail {
+        target_summary: summary.target_summary.clone(),
+        trigger_detail: summary.trigger_detail.clone(),
+        tool_call_id: summary.tool_call_id.clone(),
+    };
+    let detail_json = (detail.target_summary.is_some()
+        || detail.trigger_detail.is_some()
+        || detail.tool_call_id.is_some())
+    .then(|| serde_json::to_string(&detail).ok())
+    .flatten();
     match persistence.record_hook_event(
         workspace,
         &HookEventInsert {
@@ -504,6 +640,9 @@ pub(crate) fn persist_hook_summary(
             injected_context: injected,
             visible,
             duration_ms: summary.duration_ms,
+            message_id: message_id.map(str::to_string),
+            step_position,
+            detail_json,
         },
     ) {
         Ok(record) => Some(record),
@@ -567,7 +706,7 @@ async fn run_session_end_task(
     .await;
 }
 
-/// 应用退出收尾：为仍在运行的会话触发 `SessionEnd(reason="exit")` 并关闭后台异步 Hook 池（总预算 3 秒）。
+/// 应用退出收尾：为仍在运行的会话并发触发 `SessionEnd(reason="exit")` 并关闭后台异步 Hook 池（总预算 3 秒）。
 pub(crate) async fn shutdown_for_exit(streams: &mut ChatStreams) {
     let remaining: Vec<HookSessionBinding> = streams
         .hooks
@@ -576,27 +715,33 @@ pub(crate) async fn shutdown_for_exit(streams: &mut ChatStreams) {
         .map(|(_, binding)| binding)
         .collect();
     let mut engines_to_shutdown = Vec::new();
+    let mut end_futs = Vec::new();
     for binding in remaining {
         let engine = streams.hooks.engine_for_repo(binding.repo_root.as_deref());
         engines_to_shutdown.push(engine.clone());
         if !engine.is_empty() {
-            let ctx = engine.dispatch_context(&binding.common, binding.default_model.clone(), None);
-            let _ = tokio::time::timeout(
-                Duration::from_secs(3),
+            end_futs.push(async move {
+                let ctx =
+                    engine.dispatch_context(&binding.common, binding.default_model.clone(), None);
                 crate::chat::hooks::events::session::run_session_end(
                     &ctx,
                     engine.handlers(),
                     &binding.common,
                     "exit",
                     HookRunCallbacks::default(),
-                ),
-            )
-            .await;
+                )
+                .await;
+            });
         }
     }
-    for engine in engines_to_shutdown {
-        let _ = tokio::time::timeout(Duration::from_secs(1), engine.shutdown()).await;
-    }
+    let _ = tokio::time::timeout(Duration::from_secs(3), async {
+        futures::future::join_all(end_futs).await;
+        let shutdown_futs = engines_to_shutdown
+            .into_iter()
+            .map(|engine| async move { engine.shutdown().await });
+        futures::future::join_all(shutdown_futs).await;
+    })
+    .await;
 }
 
 /// 判断当前 `DiscoveryReport` 是否包含需要审查的新增/变更仓库 Hook。

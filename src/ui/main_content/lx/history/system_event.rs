@@ -33,6 +33,8 @@ pub(crate) struct SystemCard {
     body: Layout,
     /// 可折叠正文在卡片内的行区间与逐行文字列（相对卡首，含 `… N more lines` 提示行）。
     click: Option<ClickSpan>,
+    /// 合并组内每条各自可折叠的点击区：`(event_id, expanded, span)`。
+    extra_clicks: Vec<(String, bool, ClickSpan)>,
 }
 
 /// 可折叠正文的点击范围：起始行、行数与逐行文字列区间。
@@ -53,13 +55,32 @@ impl SystemCard {
         content: Vec<Vec<Segment>>,
         expanded: bool,
     ) -> Self {
-        let foldable = content.len() > CONTENT_PREVIEW_ROWS;
+        Self::new_with_preview(
+            width,
+            header,
+            fixed,
+            content,
+            expanded,
+            CONTENT_PREVIEW_ROWS,
+        )
+    }
+
+    /// 按自定义折叠行数构造系统事件卡片。
+    pub(super) fn new_with_preview(
+        width: u16,
+        header: Vec<Segment>,
+        fixed: Vec<Node>,
+        content: Vec<Vec<Segment>>,
+        expanded: bool,
+        preview_rows: usize,
+    ) -> Self {
+        let foldable = content.len() > preview_rows;
         let fixed_count = fixed.len();
         let mut sections = vec![Section::fixed(fixed)];
         if !content.is_empty() {
             sections.push(Section::new(
                 vec![Node::block(content)],
-                (!expanded).then(|| Preview::head(CONTENT_PREVIEW_ROWS)),
+                (!expanded).then(|| Preview::head(preview_rows)),
             ));
         }
         let header = wrap_spans(&header, usize::from(width));
@@ -80,6 +101,29 @@ impl SystemCard {
             header,
             body,
             click,
+            extra_clicks: Vec::new(),
+        }
+    }
+
+    /// 由外部已排好的合并组树行构造卡片（多条 Hook 合并组专用）。
+    pub(super) fn from_group_rows(
+        width: u16,
+        header: Vec<Segment>,
+        rows: Vec<tree::Row>,
+        extra_clicks: Vec<(String, bool, ClickSpan)>,
+    ) -> Self {
+        let header = wrap_spans(&header, usize::from(width));
+        let body = Layout {
+            rows,
+            node_rows: Vec::new(),
+            total: 0,
+            hidden: 0,
+        };
+        Self {
+            header,
+            body,
+            click: None,
+            extra_clicks,
         }
     }
 
@@ -91,6 +135,11 @@ impl SystemCard {
     /// 可折叠正文的点击区（相对卡首）；没有可折叠内容时为 None。
     pub(super) fn click_span(&self) -> Option<ClickSpan> {
         self.click.clone()
+    }
+
+    /// 合并组内各条目独立的可折叠点击区。
+    pub(super) fn extra_click_spans(&self) -> &[(String, bool, ClickSpan)] {
+        &self.extra_clicks
     }
 
     /// 绘制并推进内容行号；行数恒等于 [`Self::rows`]。
