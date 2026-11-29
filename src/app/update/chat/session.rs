@@ -218,7 +218,7 @@ pub fn on_history_listed(
 pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> bool {
     // 同一 session 已被另一窗格占用（正在生成）时拒绝。
     let occupied = state
-        .all_pane_ids()
+        .all_lx_pane_ids()
         .into_iter()
         .filter(|other| *other != pane)
         .any(|other| {
@@ -364,7 +364,7 @@ pub fn on_session_loaded_full(
     // 若其他存活窗格已对该会话开启全放行，新加载窗格在复位后立即继承，避免多窗格状态撕裂。
     let inherited_allow_all = session_changed
         && state
-            .all_pane_ids()
+            .all_lx_pane_ids()
             .into_iter()
             .filter(|other| *other != pane)
             .any(|other| {
@@ -507,7 +507,7 @@ pub fn rename_session(state: &mut AppState, pane: PaneId, session_id: &str, titl
                 session_id: session_id.to_string(),
                 title: title.to_string(),
             });
-        let panes = state.all_pane_ids();
+        let panes = state.all_lx_pane_ids();
         for p in panes {
             crate::app::update::on_session_renamed(state, p, session_id, title);
         }

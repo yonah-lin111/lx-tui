@@ -284,3 +284,37 @@ fn tracks_osc_777_lx_right_click_zone_and_clears_on_alt_screen_exit() {
     term.feed(b"\x1b[?1049l");
     assert_eq!(term.lx_right_click_zone(), None);
 }
+
+#[test]
+fn tracks_osc_777_lx_session_and_survives_alt_screen_exit() {
+    let mut term = Terminal::new(80, 24);
+    assert_eq!(term.lx_session_id(), None);
+    assert_eq!(term.take_lx_session_update(), None);
+
+    // 1. 备用屏下收到会话绑定 OSC。
+    term.feed(b"\x1b[?1049h\x1b]777;lx-session;ses_abc123\x07");
+    assert_eq!(term.lx_session_id(), Some("ses_abc123"));
+    assert_eq!(
+        term.take_lx_session_update(),
+        Some(Some("ses_abc123".to_string()))
+    );
+    assert_eq!(term.take_lx_session_update(), None);
+
+    // 2. 非法载荷（空、含空白/控制字符、超长）被忽略。
+    term.feed(b"\x1b]777;lx-session;\x07");
+    term.feed(b"\x1b]777;lx-session;bad id\x07");
+    term.feed(b"\x1b]777;lx-session;bad\x7fid\x07");
+    let too_long = format!("\x1b]777;lx-session;{}\x07", "x".repeat(129));
+    term.feed(too_long.as_bytes());
+    assert_eq!(term.lx_session_id(), Some("ses_abc123"));
+    assert_eq!(term.take_lx_session_update(), None);
+
+    // 3. 退出备用屏不清除 lx_session_id（保留供侧栏点击重开）。
+    term.feed(b"\x1b[?1049l");
+    assert_eq!(term.lx_session_id(), Some("ses_abc123"));
+
+    // 4. `none` 清空会话绑定。
+    term.feed(b"\x1b]777;lx-session;none\x07");
+    assert_eq!(term.lx_session_id(), None);
+    assert_eq!(term.take_lx_session_update(), Some(None));
+}

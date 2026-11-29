@@ -222,6 +222,17 @@ pub(crate) fn handle_app_event(
         AppEvent::HybridAcp(event) => {
             chat::hybrid::handle_acp_event(state, chat_streams, persistence, event);
         }
+        AppEvent::AgentSessionsListed {
+            request_id,
+            pane,
+            kind,
+            sessions,
+        } => {
+            update::on_agent_sessions_listed(state, request_id, pane, kind, sessions);
+        }
+        AppEvent::AgentSessionSynced { updates, .. } => {
+            super::agent_session::apply_sync_updates(state, updates);
+        }
         AppEvent::ProcessesReaped {
             workspace,
             epoch,

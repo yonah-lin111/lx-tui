@@ -5,14 +5,10 @@
 pub enum AgentKind {
     /// lx 自身：工作区窗格终端里启动的独立 `lx` 对话窗口。
     Lx,
-    Claude,
-    Codex,
-    Gemini,
-    Antigravity,
     OpenCode,
-    Cursor,
-    Pi,
-    Kimi,
+    Codex,
+    Claude,
+    Antigravity,
 }
 
 /// Agent 运行状态。
@@ -41,30 +37,22 @@ pub struct PaneAgentSnapshot {
 pub const STATE_TAIL_LINES: usize = 24;
 
 /// 支持识别的 Agent 全量顺序：进程识别、安装探测与新建弹窗共用，避免各处枚举漂移。
-pub const ALL_AGENT_KINDS: [AgentKind; 9] = [
+pub const ALL_AGENT_KINDS: [AgentKind; 5] = [
     AgentKind::Lx,
-    AgentKind::Claude,
-    AgentKind::Codex,
-    AgentKind::Gemini,
-    AgentKind::Antigravity,
     AgentKind::OpenCode,
-    AgentKind::Cursor,
-    AgentKind::Pi,
-    AgentKind::Kimi,
+    AgentKind::Codex,
+    AgentKind::Claude,
+    AgentKind::Antigravity,
 ];
 
 /// 启动命令候选名（按优先级）：进程识别、安装探测与新建弹窗共用同一张表。
 pub const fn launch_names(kind: AgentKind) -> &'static [&'static str] {
     match kind {
         AgentKind::Lx => &["lx", "lx-tui"],
-        AgentKind::Claude => &["claude", "claude-code"],
-        AgentKind::Codex => &["codex"],
-        AgentKind::Gemini => &["gemini", "gemini-cli"],
-        AgentKind::Antigravity => &["agy", "antigravity", "antigravity-cli"],
         AgentKind::OpenCode => &["opencode", "opencode2", "open-code"],
-        AgentKind::Cursor => &["cursor-agent", "cursor"],
-        AgentKind::Pi => &["pi", "pi-coding-agent"],
-        AgentKind::Kimi => &["kimi", "kimi-code"],
+        AgentKind::Codex => &["codex"],
+        AgentKind::Claude => &["claude", "claude-code"],
+        AgentKind::Antigravity => &["agy", "antigravity", "antigravity-cli"],
     }
 }
 
@@ -84,10 +72,12 @@ pub fn installed_agents() -> Vec<InstalledAgent> {
 /// New agent 弹窗使用的安装列表：PATH 未命中 `lx` 时用当前可执行文件兜底，
 /// 保证从 `cargo run` 启动的开发版也能一键新建 `lx` 窗口。
 pub fn installed_agents_with_builtin_lx() -> Vec<InstalledAgent> {
-    with_builtin_lx(installed_agents(), std::env::current_exe().ok())
+    with_builtin_lx(
+        installed_agents(),
+        crate::pty::resolve_host_lx_exe(std::env::current_exe().ok()),
+    )
 }
 
-/// 兜底逻辑的纯函数骨架：`exe` 为 None（无法读取当前可执行文件）时不追加。
 fn with_builtin_lx(
     mut agents: Vec<InstalledAgent>,
     exe: Option<std::path::PathBuf>,
@@ -196,10 +186,6 @@ impl<'a> Tail<'a> {
         needles.iter().any(|needle| self.has(needle))
     }
 
-    fn has_all(&self, needles: &[&str]) -> bool {
-        needles.iter().all(|needle| self.has(needle))
-    }
-
     /// 阻塞卡点提示。
     fn blocked(&self, kind: AgentKind) -> bool {
         match kind {
@@ -216,27 +202,11 @@ impl<'a> Tail<'a> {
                 "action required",
                 "do you want to",
             ]),
-            AgentKind::Gemini => self.any_has(&[
-                "│ apply this change",
-                "│ allow execution",
-                "waiting for user confirmation",
-                "do you want to proceed",
-            ]),
             AgentKind::Antigravity => self.has("requesting permission for:"),
             AgentKind::OpenCode => {
                 self.has("permission required")
                     || self.has("esc dismiss")
                         && self.any_has(&["enter confirm", "enter submit", "enter toggle"])
-            }
-            AgentKind::Cursor => {
-                self.has("write to this file?") && self.has("proceed (y)")
-                    || self.any_has(&["waiting for approval", "(y) (enter)", "skip (esc or n)"])
-            }
-            AgentKind::Pi => false,
-            AgentKind::Kimi => {
-                self.has("↵ confirm")
-                    || self.has_all(&["↑↓ select", "esc cancel"])
-                    || self.has_all(&["requesting approval", "reject"])
             }
         }
     }
@@ -255,18 +225,8 @@ impl<'a> Tail<'a> {
             AgentKind::Codex => {
                 self.any_has(&["esc to interrupt", "working ("]) || self.spinner_line()
             }
-            AgentKind::Gemini => self.has("esc to cancel"),
             AgentKind::Antigravity => self.spinner_with_gerund(),
             AgentKind::OpenCode => self.has("interrupt") || self.any_has(&["■■■■", "⬝⬝⬝⬝"]),
-            AgentKind::Cursor => {
-                self.any_has(&["ctrl+c to stop", "background task"]) || self.spinner_with_gerund()
-            }
-            AgentKind::Pi => self.has("working..."),
-            AgentKind::Kimi => {
-                self.has("thinking") && self.any_has(&["...", "…", "using "])
-                    || self.moon_line()
-                    || self.spinner_with_gerund()
-            }
         }
     }
 
@@ -345,14 +305,6 @@ impl<'a> Tail<'a> {
                 })
         })
     }
-
-    /// 单行整行只有一个月亮转轮符（Kimi）。
-    fn moon_line(&self) -> bool {
-        self.lines.iter().any(|line| {
-            let mut chars = line.trim().chars();
-            matches!(chars.next(), Some(ch) if is_moon(ch)) && chars.next().is_none()
-        })
-    }
 }
 
 /// 判断行尾是否带有 `stream_stats_label` 输出的纯计时括号（如 `(3s)` / `(1m 05s)` / `(1h 02m)`）。
@@ -397,14 +349,9 @@ fn is_elapsed_duration_token(text: &str) -> bool {
     }
 }
 
-/// 转轮符：盲文点阵、Claude 半圆与 Cursor 六边形。
+/// 转轮符：盲文点阵与 Claude 半圆。
 fn is_spinner(ch: char) -> bool {
-    matches!(ch, '\u{2800}'..='\u{28FF}' | '\u{25D0}'..='\u{25D3}' | '⬡' | '⬢')
-}
-
-/// Kimi 月亮转轮符。
-fn is_moon(ch: char) -> bool {
-    matches!(ch, '🌕' | '🌖' | '🌗' | '🌘' | '🌑' | '🌒' | '🌓' | '🌔')
+    matches!(ch, '\u{2800}'..='\u{28FF}' | '\u{25D0}'..='\u{25D3}')
 }
 
 /// 独立 `lx` 窗口通过 OSC 0 标题通告的运行模式标签（与窗格角标 / 侧栏一致）。

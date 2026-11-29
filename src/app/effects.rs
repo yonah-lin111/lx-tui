@@ -196,6 +196,14 @@ pub enum Effect {
         note: String,
         transcript: crate::chat::compact::WebReportTranscript,
     },
+    /// 右侧 Web `/report` 总结完成：写一次性 handoff 文件并在目标工作区新建终端 Tab 启动独立 `lx`。
+    LaunchWebReportTab {
+        pane: crate::tiling::PaneId,
+        workspace: usize,
+        target_entry: crate::app::state::LxEntry,
+        source: String,
+        body: String,
+    },
     /// `/new` 时从磁盘全量重读最新配置（对齐 Codex `prepare_fresh_session`：
     /// `ai.json` / `connect.json` / `subagents.json` / `sandbox.json` / `settings.json` /
     /// `skills.json` / `mcp.json`），让跨进程修改的设置在新建会话立即生效。
@@ -626,6 +634,14 @@ pub enum Effect {
     CreateTerminalInWorkspace { path: PathBuf },
     /// 杀掉并重建指定终端窗格的底层 PTY 进程（用于侧栏 Agent 右键重启）。
     RestartPanePty { pane: crate::tiling::PaneId },
+    /// 异步列举指定窗格 Agent 在对应工作区的本地历史会话列表（供 `Bind session` 弹窗使用）。
+    ListAgentSessions {
+        request_id: u64,
+        workspace: usize,
+        pane: crate::tiling::PaneId,
+        kind: crate::detect::AgentKind,
+        cwd: PathBuf,
+    },
     /// 旁路问答（`/btw`）：加载 QA 列表/线程、提交问题与停止在途回答。
     Btw(BtwEffect),
     // ===== OpenClaw / Automation =====
@@ -772,6 +788,7 @@ pub enum Effect {
     SendDesktopNotification { title: String, body: String },
 }
 
+// AI Web 效应唯一分类方法 `Effect::is_ai_web(&self, state)` 紧邻会话定义，位于 `src/app/state/lx/web.rs`。
 impl Effect {
     /// 是否属于 OpenClaw / Automation 网络与通知效应（由事件层分流执行，绝不入 SQLite 泵）。
     pub fn is_openclaw(&self) -> bool {

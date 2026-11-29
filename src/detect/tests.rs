@@ -12,8 +12,6 @@ fn identify_known_agents_with_aliases() {
     assert_eq!(identify_agent("claude"), Some(AgentKind::Claude));
     assert_eq!(identify_agent("claude-code"), Some(AgentKind::Claude));
     assert_eq!(identify_agent("codex"), Some(AgentKind::Codex));
-    assert_eq!(identify_agent("gemini"), Some(AgentKind::Gemini));
-    assert_eq!(identify_agent("gemini-cli"), Some(AgentKind::Gemini));
     assert_eq!(identify_agent("agy"), Some(AgentKind::Antigravity));
     assert_eq!(
         identify_agent("antigravity-cli"),
@@ -22,11 +20,10 @@ fn identify_known_agents_with_aliases() {
     assert_eq!(identify_agent("opencode"), Some(AgentKind::OpenCode));
     assert_eq!(identify_agent("opencode2"), Some(AgentKind::OpenCode));
     assert_eq!(identify_agent("open-code"), Some(AgentKind::OpenCode));
-    assert_eq!(identify_agent("cursor"), Some(AgentKind::Cursor));
-    assert_eq!(identify_agent("cursor-agent"), Some(AgentKind::Cursor));
-    assert_eq!(identify_agent("pi"), Some(AgentKind::Pi));
-    assert_eq!(identify_agent("kimi"), Some(AgentKind::Kimi));
-    assert_eq!(identify_agent("kimi-code"), Some(AgentKind::Kimi));
+    assert_eq!(identify_agent("gemini"), None);
+    assert_eq!(identify_agent("cursor"), None);
+    assert_eq!(identify_agent("pi"), None);
+    assert_eq!(identify_agent("kimi"), None);
 }
 
 #[test]
@@ -40,11 +37,11 @@ fn identify_accepts_paths_extensions_and_case() {
         Some(AgentKind::Codex)
     );
     assert_eq!(
-        identify_agent("/home/user/bin/gemini.js"),
-        Some(AgentKind::Gemini)
+        identify_agent("/home/user/bin/opencode.js"),
+        Some(AgentKind::OpenCode)
     );
-    assert_eq!(identify_agent("cursor-agent.exe"), Some(AgentKind::Cursor));
-    assert_eq!(identify_agent("/opt/bin/pi"), Some(AgentKind::Pi));
+    assert_eq!(identify_agent("agy.exe"), Some(AgentKind::Antigravity));
+    assert_eq!(identify_agent("/opt/bin/lx"), Some(AgentKind::Lx));
 }
 
 #[test]
@@ -126,26 +123,6 @@ fn codex_states() {
 }
 
 #[test]
-fn gemini_states() {
-    assert_eq!(
-        arbitrate_state(AgentKind::Gemini, &lines(&["Type your message"])),
-        AgentState::Idle
-    );
-    assert_eq!(
-        arbitrate_state(AgentKind::Gemini, &lines(&["esc to cancel"])),
-        AgentState::Working
-    );
-    assert_eq!(
-        arbitrate_state(AgentKind::Gemini, &lines(&["│ Apply this change"])),
-        AgentState::Blocked
-    );
-    assert_eq!(
-        arbitrate_state(AgentKind::Gemini, &lines(&["│ Allow execution"])),
-        AgentState::Blocked
-    );
-}
-
-#[test]
 fn antigravity_states() {
     assert_eq!(
         arbitrate_state(AgentKind::Antigravity, &lines(&["agy ready"])),
@@ -180,65 +157,6 @@ fn opencode_states() {
     );
     assert_eq!(
         arbitrate_state(AgentKind::OpenCode, &lines(&["△ Permission required"])),
-        AgentState::Blocked
-    );
-}
-
-#[test]
-fn cursor_states() {
-    assert_eq!(
-        arbitrate_state(AgentKind::Cursor, &lines(&["cursor ready"])),
-        AgentState::Idle
-    );
-    assert_eq!(
-        arbitrate_state(AgentKind::Cursor, &lines(&["ctrl+c to stop"])),
-        AgentState::Working
-    );
-    assert_eq!(
-        arbitrate_state(AgentKind::Cursor, &lines(&["⬢ Generating code"])),
-        AgentState::Working
-    );
-    assert_eq!(
-        arbitrate_state(
-            AgentKind::Cursor,
-            &lines(&["write to this file?", "proceed (y)"])
-        ),
-        AgentState::Blocked
-    );
-}
-
-#[test]
-fn pi_states() {
-    assert_eq!(
-        arbitrate_state(AgentKind::Pi, &lines(&["pi> "])),
-        AgentState::Idle
-    );
-    assert_eq!(
-        arbitrate_state(AgentKind::Pi, &lines(&["Working..."])),
-        AgentState::Working
-    );
-}
-
-#[test]
-fn kimi_states() {
-    assert_eq!(
-        arbitrate_state(AgentKind::Kimi, &lines(&["Kimi ready"])),
-        AgentState::Idle
-    );
-    assert_eq!(
-        arbitrate_state(AgentKind::Kimi, &lines(&["⠋ thinking..."])),
-        AgentState::Working
-    );
-    assert_eq!(
-        arbitrate_state(AgentKind::Kimi, &lines(&["🌑"])),
-        AgentState::Working
-    );
-    assert_eq!(
-        arbitrate_state(AgentKind::Kimi, &lines(&["↑↓ select", "esc cancel"])),
-        AgentState::Blocked
-    );
-    assert_eq!(
-        arbitrate_state(AgentKind::Kimi, &lines(&["↵ confirm"])),
         AgentState::Blocked
     );
 }
@@ -345,7 +263,7 @@ fn blocked_wins_over_working_when_both_visible() {
 /// `launch_names` 是进程识别与安装探测的唯一别名来源：每种 Agent 至少一个名字且内部不重复。
 #[test]
 fn launch_names_cover_every_kind_without_duplicates() {
-    assert_eq!(ALL_AGENT_KINDS.len(), 9);
+    assert_eq!(ALL_AGENT_KINDS.len(), 5);
     for kind in ALL_AGENT_KINDS {
         let names = launch_names(kind);
         assert!(!names.is_empty(), "{kind:?} 必须有启动候选名");
@@ -362,7 +280,7 @@ fn launch_names_cover_every_kind_without_duplicates() {
 fn installed_agents_dedupe_per_kind_and_keep_hit_name() {
     let found = installed_agents_with(|names| {
         for name in names {
-            if matches!(*name, "opencode2" | "claude" | "kimi-code") {
+            if matches!(*name, "opencode2" | "claude" | "agy") {
                 return Some((
                     (*name).to_string(),
                     std::path::PathBuf::from("/bin").join(name),
@@ -375,16 +293,16 @@ fn installed_agents_dedupe_per_kind_and_keep_hit_name() {
         found,
         vec![
             InstalledAgent {
-                kind: AgentKind::Claude,
-                command: "claude".to_string(),
-            },
-            InstalledAgent {
                 kind: AgentKind::OpenCode,
                 command: "opencode2".to_string(),
             },
             InstalledAgent {
-                kind: AgentKind::Kimi,
-                command: "kimi-code".to_string(),
+                kind: AgentKind::Claude,
+                command: "claude".to_string(),
+            },
+            InstalledAgent {
+                kind: AgentKind::Antigravity,
+                command: "agy".to_string(),
             },
         ],
         "同一 AgentKind 只保留首个命中，顺序跟随 ALL_AGENT_KINDS"

@@ -3,7 +3,7 @@
 //! 这里只做"把焦点挪到某容器"的收尾动作（提交编辑、清瞬时面板/选区）；
 //! 谁该高亮、谁该拿硬件光标全部由 `state.focus()` 派生，不在这里另存状态。
 
-use crate::app::state::{AppState, FocusedContainer};
+use crate::app::state::{AppState, FocusedContainer, RightTab};
 use crate::tiling::PaneId;
 
 use super::selection::clear_selection;
@@ -37,5 +37,25 @@ pub fn focus_pane(state: &mut AppState, id: PaneId) {
     state.prompt.clear_panel();
     if state.active_tab_mut().layout.focus_pane(id) {
         super::workspace::mark_pane_layout_dirty(state, id);
+    }
+}
+
+/// 聚焦右侧 `Web` 面板（要求非独立窗口且当前停在 `Web` Tab）。
+pub fn focus_right_web(state: &mut AppState) -> bool {
+    if state.standalone_lx || state.right_tab != RightTab::Web {
+        return false;
+    }
+    commit_todo_edit(state);
+    state.todo_drag = None;
+    state.prompt.clear_panel();
+    state.set_focus(FocusedContainer::Web)
+}
+
+/// 聚焦任意 `Lx` 窗格：右侧全局 Web 面板切到 `FocusedContainer::Web`，其余切回工作区窗格。
+pub fn focus_lx_pane(state: &mut AppState, id: PaneId) {
+    if state.is_right_web_pane(id) {
+        focus_right_web(state);
+    } else {
+        focus_pane(state, id);
     }
 }

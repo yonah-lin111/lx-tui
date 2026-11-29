@@ -1,5 +1,7 @@
 //! 浮层对话框点击交互与全局右键上下文菜单激活。
 
+mod bind_session;
+
 use std::time::Instant;
 
 use ratatui::layout::Rect;
@@ -524,6 +526,10 @@ pub(crate) fn handle_overlay_click(
             update::apply_openclaw_tasks_hit(state, hit, current_start, max_scroll);
             None
         }
+        Some(Overlay::BindSession(dialog)) => {
+            let count = dialog.sessions.len();
+            bind_session::handle_bind_session_click(state, count, screen, column, row)
+        }
         None => None,
     }
 }
@@ -617,6 +623,10 @@ pub(crate) fn overlay_input_rect(state: &AppState, screen: Rect) -> Option<Rect>
         Overlay::NewAgent(d) => {
             let shell = ui::overlay::new_agent_shell(screen, d.agents.len())?;
             ui::overlay::new_agent_search_rect(&shell)
+        }
+        Overlay::BindSession(d) => {
+            let shell = ui::overlay::bind_session_shell(screen, d.sessions.len())?;
+            ui::overlay::bind_session_search_rect(&shell)
         }
         Overlay::MoveTodo(d) => {
             let shell = ui::overlay::move_todo_shell(screen, d)?;
@@ -863,8 +873,8 @@ pub(crate) fn open_right_click_menu(
         }
     }
     // `lx` 输入框右键菜单：优先命中 `[Pasted ...]` 芯片解包，其次激活选区包裹；
-    // 必须位于 `!state.standalone_lx` 判定之前，以同时覆盖工作区窗格与独立 `lx` 窗口。
-    if let Some((pane, inner)) = pane_at(state, rects, column, row)
+    // 必须位于 `!state.standalone_lx` 判定之前，以同时覆盖工作区窗格、独立 `lx` 窗口与右侧 `Web` 面板。
+    if let Some((pane, inner)) = super::mouse::hit::lx_pane_at(state, rects, view, column, row)
         && state.is_lx_pane(pane)
         && let Some(target) = state.pane_anywhere(pane)
     {
@@ -893,9 +903,16 @@ pub(crate) fn open_right_click_menu(
                 update::open_lx_selection_wrap_menu(state, pane, start..end, (column, row));
                 return true;
             }
-            if state.standalone_lx || target.lx.btw_editing() || target.lx.agents_editing() {
+            if state.standalone_lx
+                || state.is_right_web_pane(pane)
+                || target.lx.btw_editing()
+                || target.lx.agents_editing()
+            {
                 return false;
             }
+        }
+        if state.is_right_web_pane(pane) {
+            return false;
         }
     }
     if !state.standalone_lx

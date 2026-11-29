@@ -277,6 +277,14 @@ impl Persistence {
 
     /// 执行单条效应；返回状态是否有变化。
     fn execute(&mut self, state: &mut AppState, effect: Effect) -> bool {
+        if effect.is_openclaw() {
+            tracing::warn!("openclaw effect reached persistence pump");
+            return false;
+        }
+        if effect.is_ai_web(state) {
+            tracing::warn!("ai web effect reached persistence pump");
+            return false;
+        }
         if chat::handles(&effect) {
             return self.execute_chat_effect(state, effect);
         }
@@ -629,11 +637,8 @@ impl Persistence {
             // 网络与进程效应由事件层执行（pump 已过滤；此处兜底忽略并记录）。
             // 进程句柄只存在于事件层的运行实例里，持久化层既读不到也停不了。
             Effect::StartChatStream { .. }
-            | Effect::StartAiWebStream { .. }
-            | Effect::ResetAiWebSession { .. }
             | Effect::ReloadDiskConfig { .. }
             | Effect::RevealInFileManager { .. }
-            | Effect::DownloadAiWebOriginalImage { .. }
             | Effect::CancelChatStream { .. }
             | Effect::AnswerAsk { .. }
             | Effect::AnswerApproval { .. } => {
@@ -664,10 +669,6 @@ impl Persistence {
             | Effect::RestartMcpServer { .. }
             | Effect::RestartPanePty { .. } => {
                 tracing::warn!("user shell/mcp/pty effect reached persistence pump");
-                false
-            }
-            effect if effect.is_openclaw() => {
-                tracing::warn!("openclaw effect reached persistence pump");
                 false
             }
             // 聊天类效应已在入口由 `chat::handles` 分流到 `execute_chat_effect`。
@@ -706,34 +707,14 @@ impl Persistence {
 
 /// 是否为聊天网络/撤销效应（由事件层执行，非同步 DB 写）。
 fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
-    if effect.is_openclaw() {
+    if effect.is_openclaw() || effect.is_ai_web(state) {
         return true;
-    }
-    match effect {
-        Effect::ListChatSessions { pane }
-            if state
-                .pane_anywhere(*pane)
-                .is_some_and(|p| p.lx.entry == crate::app::state::LxEntry::AiWeb) =>
-        {
-            return true;
-        }
-        Effect::LoadChatSession { session_id, .. }
-        | Effect::RenameChatSession { session_id, .. }
-        | Effect::DeleteChatSession { session_id, .. }
-            if crate::app::update::is_ai_web_session(session_id) =>
-        {
-            return true;
-        }
-        _ => {}
     }
     matches!(
         effect,
         Effect::StartChatStream { .. }
-            | Effect::StartAiWebStream { .. }
-            | Effect::ResetAiWebSession { .. }
             | Effect::ReloadDiskConfig { .. }
             | Effect::RevealInFileManager { .. }
-            | Effect::DownloadAiWebOriginalImage { .. }
             | Effect::CancelChatStream { .. }
             | Effect::AnswerAsk { .. }
             | Effect::AnswerApproval { .. }
@@ -752,6 +733,8 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::LoadExternalAgents { .. }
             | Effect::StopExternalAgents { .. }
             | Effect::CancelExternalAgents { .. }
+            | Effect::SetExternalAgentModel { .. }
+            | Effect::SetExternalDefaultModel { .. }
             // 面板追问/steer/报告要由 `apply_subagent_effects` 做 resume + 入队，持久化泵不能吞掉。
             | Effect::SendSubagentUserInput { .. }
             | Effect::SteerSubagent { .. }
@@ -779,12 +762,9 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
     )
 }
 
-/// 默认数据库路径（与 `Database::open_default` 同一环境判定）。
+/// 默认数据库路径（与 `Database::open_default` 同一环境与宿主继承判定）。
 fn default_database_path(linked_worktree: Option<&Path>) -> Option<PathBuf> {
-    if let Some(overridden) = std::env::var_os("LX_TUI_DB_PATH").filter(|path| !path.is_empty()) {
-        return Some(PathBuf::from(overridden));
-    }
-    super::database_path(super::is_dev_environment(), linked_worktree).ok()
+    super::default_db_path(linked_worktree).ok()
 }
 
 /// 会话被占用/不可删除的反馈：优先落到绑定该会话的 lx 窗格自己的 toast 槽。
@@ -801,6 +781,8 @@ fn session_busy_feedback(state: &mut AppState, session_id: &str) {
     }
 }
 
+#[cfg(test)]
+mod effect_routing_tests;
 #[cfg(test)]
 mod fork_tests;
 #[cfg(test)]

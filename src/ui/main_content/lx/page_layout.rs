@@ -45,6 +45,8 @@ pub(super) struct Layout {
     pub panel: Option<Rect>,
     pub entries: Vec<(LxEntry, Rect)>,
     pub horizontal: bool,
+    /// 纯 Web 模式（`Lx::web_only`）下居中放置于主入口槽的站点行（含下划线行）。
+    pub web_row: Option<Rect>,
     /// 三个 agent 入口下方的资源计数行（上方留 2 行空白）。
     pub inventory: Option<Rect>,
     pub icon: Option<(u16, u16)>,
@@ -69,6 +71,7 @@ impl Layout {
             panel: None,
             entries: Vec::new(),
             horizontal: true,
+            web_row: None,
             inventory: None,
             icon: None,
             description: None,
@@ -215,10 +218,14 @@ pub(super) fn layout_with_openclaw(
 
     let region_top = area.y;
 
-    let labels: Vec<(LxEntry, &str)> = LxEntry::ALL
-        .iter()
-        .map(|entry| (*entry, text::lx_entry_label(*entry)))
-        .collect();
+    let labels: Vec<(LxEntry, &str)> = if lx.web_only {
+        Vec::new()
+    } else {
+        LxEntry::ALL
+            .iter()
+            .map(|entry| (*entry, text::lx_entry_label(*entry)))
+            .collect()
+    };
     let label_widths: Vec<u16> = labels
         .iter()
         .map(|(_, label)| u16::try_from(label.width()).unwrap_or(u16::MAX))
@@ -230,15 +237,15 @@ pub(super) fn layout_with_openclaw(
         .iter()
         .fold(0u16, |sum, width| sum.saturating_add(*width))
         .saturating_add(ENTRY_GAP.saturating_mul(entry_gaps));
-    let horizontal = horizontal_total <= content_w;
-    let entries_h = if horizontal {
+    let horizontal = lx.web_only || horizontal_total <= content_w;
+    let entries_h = if lx.web_only || horizontal {
         ENTRY_HEIGHT
     } else {
         ENTRY_HEIGHT
             .saturating_mul(entry_count)
             .saturating_add(ENTRY_VGAP.saturating_mul(entry_gaps))
     };
-    let entries_fit = horizontal || max_label <= content_w;
+    let entries_fit = lx.web_only || horizontal || max_label <= content_w;
 
     let tip_h = ENTRY_HEIGHT;
     let top_limit = stack_top(&out, input);
@@ -257,14 +264,14 @@ pub(super) fn layout_with_openclaw(
         }
     };
     let gw_status = oc_runtime.status_for(&gateway_id);
-    let guide_h = if lx.entry == LxEntry::Automation {
+    let guide_h = if !lx.web_only && lx.entry == LxEntry::Automation {
         brand::guide_height(gw_status, content_w)
     } else {
         0
     };
     let desired_below = if guide_h > 0 {
         1u16.saturating_add(guide_h)
-    } else if lx.entry == LxEntry::AiWeb {
+    } else if !lx.web_only && lx.entry == LxEntry::AiWeb {
         1u16.saturating_add(1).saturating_add(brand::UNDERLINE_ROWS)
     } else {
         0
@@ -296,7 +303,9 @@ pub(super) fn layout_with_openclaw(
         None
     };
 
-    out.icon = tip_top.and_then(|tip_y| brand::place_icon(tip_y, region_top, content_x, content_w));
+    out.icon = tip_top.and_then(|tip_y| {
+        brand::place_icon_with_wordmark(tip_y, region_top, content_x, content_w, lx.web_only)
+    });
 
     if let Some(y) = tip_top {
         out.description = Some(TextRect {
@@ -307,27 +316,36 @@ pub(super) fn layout_with_openclaw(
     }
     if entries_ok {
         out.horizontal = horizontal;
-        out.entries = place_entries(
-            &labels,
-            &label_widths,
-            horizontal,
-            content_x,
-            content_w,
-            entries_top,
-        );
-        let inventory_top = entries_top
-            .saturating_add(entries_h)
-            .saturating_add(brand::UNDERLINE_ROWS)
-            .saturating_add(1);
-        if inventory_top < top_limit {
-            let max_h = top_limit.saturating_sub(inventory_top);
-            let desired_h = match lx.entry {
-                LxEntry::AiWeb => (1 + brand::UNDERLINE_ROWS).min(max_h),
-                LxEntry::Automation => guide_h.min(max_h),
-                _ => 1,
-            };
-            if desired_h > 0 {
-                out.inventory = Some(Rect::new(content_x, inventory_top, content_w, desired_h));
+        if lx.web_only {
+            out.web_row = Some(Rect::new(
+                content_x,
+                entries_top,
+                content_w,
+                ENTRY_HEIGHT + brand::UNDERLINE_ROWS,
+            ));
+        } else {
+            out.entries = place_entries(
+                &labels,
+                &label_widths,
+                horizontal,
+                content_x,
+                content_w,
+                entries_top,
+            );
+            let inventory_top = entries_top
+                .saturating_add(entries_h)
+                .saturating_add(brand::UNDERLINE_ROWS)
+                .saturating_add(1);
+            if inventory_top < top_limit {
+                let max_h = top_limit.saturating_sub(inventory_top);
+                let desired_h = match lx.entry {
+                    LxEntry::AiWeb => (1 + brand::UNDERLINE_ROWS).min(max_h),
+                    LxEntry::Automation => guide_h.min(max_h),
+                    _ => 1,
+                };
+                if desired_h > 0 {
+                    out.inventory = Some(Rect::new(content_x, inventory_top, content_w, desired_h));
+                }
             }
         }
     }

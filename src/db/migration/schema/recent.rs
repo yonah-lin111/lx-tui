@@ -551,8 +551,8 @@ CREATE INDEX IF NOT EXISTS idx_agent_message_attachment_message
     ON agent_message_attachment(message_id, position);
 "#;
 
-/// v42：会话生效目录切换时间线表（与消息/notice/compact/模型/权限切换共用 sequence）。
-pub(in crate::db::migration) const SCHEMA_V42_CWD_SWITCH: &str = r#"
+/// v43：会话生效目录切换时间线表（与消息/notice/compact/模型/权限切换共用 sequence）。
+pub(in crate::db::migration) const SCHEMA_V43_CWD_SWITCH: &str = r#"
 CREATE TABLE IF NOT EXISTS agent_cwd_switch (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     external_id TEXT NOT NULL UNIQUE,

@@ -122,11 +122,14 @@ const CHAT_HELP: &str = "\
 Launch the standalone lx agent window
 
 Usage:
-  lx chat [-C, --cd <DIR>]
-  lx agent [-C, --cd <DIR>]
+  lx chat [-C, --cd <DIR>] [-s, --session <ID>] [--entry <MODE>] [--report-file <PATH>]
+  lx agent [-C, --cd <DIR>] [-s, --session <ID>] [--entry <MODE>] [--report-file <PATH>]
 
 Options:
   -C, --cd <DIR>                Start in <DIR>
+  -s, --session <ID>            Resume a saved chat session
+      --entry <MODE>            Initial entry mode: native, hybrid, automation, or web
+      --report-file <PATH>      One-shot handoff JSON file to insert into input and remove
   -h, --help                    Print help
 
 Notes:

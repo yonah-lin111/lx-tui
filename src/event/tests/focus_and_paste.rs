@@ -411,6 +411,7 @@ fn focused_container_is_mutually_exclusive() {
         FocusedContainer::Panes,
         FocusedContainer::Prompt,
         FocusedContainer::Todo,
+        FocusedContainer::Web,
     ] {
         state.set_focus(target);
         let flags = [
@@ -418,6 +419,7 @@ fn focused_container_is_mutually_exclusive() {
             state.panes_focused(),
             state.prompt_focused(),
             state.todo_focused(),
+            state.web_focused(),
         ];
         assert_eq!(flags.iter().filter(|flag| **flag).count(), 1, "{target:?}");
         assert_eq!(state.focus(), target);

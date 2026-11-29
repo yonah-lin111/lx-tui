@@ -34,7 +34,8 @@ pub(crate) fn pump_with_layout_sync(
 ) -> bool {
     let changed = persistence.pump(state);
     if changed {
-        session::reconcile_sessions(state, sessions, sender);
+        let host_db = persistence.database_path();
+        session::reconcile_sessions_with_host(state, sessions, sender, host_db.as_deref());
     }
     changed
 }

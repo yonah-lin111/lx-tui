@@ -4038,7 +4038,7 @@ fn focus_agent_pane_switches_tab_and_focus() {
     let mut state = demo_lx();
     let first = state.active_tab().layout.focus();
     let snapshot = PaneAgentSnapshot {
-        kind: AgentKind::Pi,
+        kind: AgentKind::Codex,
         state: AgentState::Idle,
         title: None,
     };

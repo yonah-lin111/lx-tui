@@ -9,8 +9,8 @@ use crate::app::state::{
     WebReportTarget,
 };
 use crate::app::update::{
-    advance_lx_loading, apply_lx_input, apply_slash_command, on_web_report_finished,
-    set_ai_web_site, set_lx_entry, try_send,
+    advance_lx_loading, apply_lx_input, apply_slash_command, on_ai_web_session_bound,
+    on_web_report_finished, set_ai_web_site, set_lx_entry, try_send,
 };
 use crate::chat::events::PartKind;
 use crate::tiling::PaneId;
@@ -424,4 +424,577 @@ fn web_report_blocks_rewind_and_clears_on_resume_delete_and_paste() {
     lx.exit_shell_mode();
     lx.undo();
     assert!(!lx.shell_mode());
+}
+
+#[test]
+fn right_web_report_emits_launch_tab_effect_and_keeps_web_chat_untouched() {
+    use crate::app::state::{FocusedContainer, RightTab};
+    use crate::app::update::select_right_tab;
+
+    let mut state = AppState::demo();
+    let web_id = state.right_web_id;
+    select_right_tab(&mut state, RightTab::Web);
+    {
+        let lx = &mut state.right_web.lx;
+        lx.ai_web_site = AiWebSite::Deepseek;
+        lx.chat.session_id = Some("ai-web-ds-right".into());
+        lx.chat.session_title = Some("Right Panel Chat".into());
+        lx.chat.messages = vec![
+            ChatMessageView {
+                sequence: 0,
+                id: "u1".into(),
+                role: "user".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                kind: "chat".into(),
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "inspect right web".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
+                turn_context: None,
+            },
+            ChatMessageView {
+                sequence: 1,
+                id: "a1".into(),
+                role: "assistant".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                kind: "chat".into(),
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "findings".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_output_tokens: None,
+                decode_ms: None,
+                turn_context: None,
+            },
+        ];
+        lx.input = "/report check auth".into();
+    }
+
+    assert!(try_send(&mut state, web_id));
+    apply_lx_input(&mut state, LxInput::Down); // Hybrid Agent
+    apply_lx_input(&mut state, LxInput::Enter);
+
+    let op_id = match state.effects.pop() {
+        Some(Effect::GenerateWebReport { operation_id, .. }) => operation_id,
+        other => panic!("expected GenerateWebReport, got {other:?}"),
+    };
+
+    // 即使生成期间用户临时切去 Prompt Tab，完成后依然触发跨容器交接而不误丢弃
+    select_right_tab(&mut state, RightTab::Prompt);
+    assert_eq!(state.focus(), FocusedContainer::Prompt);
+
+    assert!(on_web_report_finished(
+        &mut state,
+        web_id,
+        &op_id,
+        Ok("Summary line 1\nSummary line 2".into()),
+    ));
+
+    // 原右侧 Web 对话必须原样保留、不写入芯片、不改 entry
+    assert_eq!(state.right_web.lx.entry, LxEntry::AiWeb);
+    assert_eq!(state.right_web.lx.chat.messages.len(), 2);
+    assert!(state.right_web.lx.input.is_empty());
+    assert!(state.right_web.lx.web_report.is_none());
+
+    match state.effects.pop() {
+        Some(Effect::LaunchWebReportTab {
+            pane,
+            workspace,
+            target_entry,
+            source,
+            body,
+        }) => {
+            assert_eq!(pane, web_id);
+            assert_eq!(workspace, state.active_workspace);
+            assert_eq!(target_entry, LxEntry::Hybrid);
+            assert_eq!(source, "deepseek:ai-web-ds-right");
+            assert_eq!(body, "Summary line 1\nSummary line 2");
+        }
+        other => panic!("expected LaunchWebReportTab, got {other:?}"),
+    }
+}
+
+#[test]
+fn web_report_migrates_source_session_id_on_late_session_bound() {
+    let (mut state, pane) = web_pane_with_turn();
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.session_id = Some("ai-web-1-1".into());
+        target.lx.chat.session_title = None;
+        target.lx.input = "/report".into();
+    }
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Down); // Hybrid Agent
+    apply_lx_input(&mut state, LxInput::Enter);
+
+    let op_id = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .web_report
+        .as_ref()
+        .expect("running")
+        .operation_id
+        .clone();
+
+    assert!(on_ai_web_session_bound(
+        &mut state,
+        pane,
+        "ai-web-1-1",
+        "ai-web-ds-cloud-9".into(),
+        Some("News".into()),
+    ));
+    assert!(on_web_report_finished(
+        &mut state,
+        pane,
+        &op_id,
+        Ok("Summary body".into()),
+    ));
+
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.entry, LxEntry::Hybrid);
+    assert!(lx.web_report.is_none());
+    let tokens = folded_tokens(&lx.input);
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].kind, FoldedKind::WebReport);
+    assert_eq!(
+        tokens[0].source.as_deref(),
+        Some("deepseek:ai-web-ds-cloud-9")
+    );
+    assert_eq!(tokens[0].body, "Summary body");
+}
+
+#[test]
+fn web_report_finished_clears_loading_when_same_op_context_drifted() {
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    state.effects.clear();
+
+    let op_id = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .web_report
+        .as_ref()
+        .expect("running")
+        .operation_id
+        .clone();
+
+    // 人为制造上下文漂移（仍在同一 operation_id 下），验证回投时至少清除 loading，不留死状态。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .loading_session = true;
+
+    assert!(on_web_report_finished(
+        &mut state,
+        pane,
+        &op_id,
+        Ok("late body".into()),
+    ));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(
+        lx.web_report.is_none(),
+        "命中同 operation_id 但上下文漂移时必须解除 web_report loading"
+    );
+    assert_eq!(lx.entry, LxEntry::AiWeb);
+    assert!(lx.input.is_empty());
+    assert!(lx.toast.is_none());
+    assert!(state.effects.is_empty());
+}
+
+#[test]
+fn sending_message_while_web_report_running_is_blocked_and_preserves_report() {
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    let op_id = match state.effects.pop() {
+        Some(Effect::GenerateWebReport { operation_id, .. }) => operation_id,
+        other => panic!("expected GenerateWebReport, got {other:?}"),
+    };
+
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "follow-up question".into();
+    assert!(try_send(&mut state, pane));
+    assert!(
+        state.effects.is_empty(),
+        "报告生成期间发送普通消息不得启动并行网页流"
+    );
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.input, "follow-up question", "草稿必须原样保留");
+    assert!(lx.web_report.is_some(), "在途报告不能被普通发送静默抹除");
+    assert_eq!(
+        lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::detail::LX_WEB_REPORT_RUNNING)
+    );
+
+    // 之后报告完成仍应正常切页并保留原草稿在芯片下方。
+    assert!(on_web_report_finished(
+        &mut state,
+        pane,
+        &op_id,
+        Ok("Report ready".into()),
+    ));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.entry, LxEntry::Native);
+    assert!(lx.web_report.is_none());
+    let tokens = folded_tokens(&lx.input);
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].body, "Report ready");
+    assert!(lx.input.ends_with("follow-up question"));
+}
+
+#[test]
+fn right_web_report_targets_source_workspace_even_after_workspace_switch() {
+    use crate::app::state::{RightTab, Workspace};
+    use crate::app::update::select_right_tab;
+
+    let mut state = AppState::demo();
+    state
+        .workspaces
+        .push(Workspace::single_terminal("ws1".into(), None));
+    assert_eq!(state.active_workspace, 0);
+    let web_id = state.right_web_id;
+    select_right_tab(&mut state, RightTab::Web);
+    {
+        let lx = &mut state.right_web.lx;
+        lx.ai_web_site = AiWebSite::Deepseek;
+        lx.chat.session_id = Some("ai-web-ds-ws0".into());
+        lx.chat.messages = vec![
+            ChatMessageView {
+                id: "u1".into(),
+                sequence: 0,
+                kind: "chat".into(),
+                role: "user".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "ws0 question".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                turn_output_tokens: None,
+                decode_ms: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_context: None,
+            },
+            ChatMessageView {
+                id: "a1".into(),
+                sequence: 1,
+                kind: "chat".into(),
+                role: "assistant".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "ws0 answer".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                turn_output_tokens: None,
+                decode_ms: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_context: None,
+            },
+        ];
+        lx.input = "/report".into();
+    }
+    assert!(try_send(&mut state, web_id));
+    apply_lx_input(&mut state, LxInput::Enter); // Native
+    let op_id = match state.effects.pop() {
+        Some(Effect::GenerateWebReport { operation_id, .. }) => operation_id,
+        other => panic!("expected GenerateWebReport, got {other:?}"),
+    };
+
+    // 等待报告期间切去工作区 1，完成后 LaunchWebReportTab 仍应落回发起时的工作区 0。
+    state.active_workspace = 1;
+    assert!(on_web_report_finished(
+        &mut state,
+        web_id,
+        &op_id,
+        Ok("Summary from ws0".into()),
+    ));
+    match state.effects.pop() {
+        Some(Effect::LaunchWebReportTab { workspace, .. }) => assert_eq!(workspace, 0),
+        other => panic!("expected LaunchWebReportTab, got {other:?}"),
+    }
+}
+
+#[test]
+fn main_web_report_skips_entry_switch_when_pane_is_plain() {
+    use crate::app::state::Lx;
+
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    let op_id = match state.effects.pop() {
+        Some(Effect::GenerateWebReport { operation_id, .. }) => operation_id,
+        other => panic!("expected GenerateWebReport, got {other:?}"),
+    };
+    let target = state.pane_mut_anywhere(pane).expect("pane");
+    let running = target.lx.web_report.take();
+    let messages = std::mem::take(&mut target.lx.chat.messages);
+    let session_id = target.lx.chat.session_id.take();
+    let site = target.lx.ai_web_site;
+    target.lx = Lx::plain();
+    target.lx.entry = LxEntry::AiWeb;
+    target.lx.ai_web_site = site;
+    target.lx.chat.session_id = session_id;
+    target.lx.chat.messages = messages;
+    target.lx.web_report = running;
+
+    assert!(on_web_report_finished(
+        &mut state,
+        pane,
+        &op_id,
+        Ok("Summary".into()),
+    ));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(
+        lx.entry,
+        LxEntry::AiWeb,
+        "不可写入芯片时不得清空原 Web 对话"
+    );
+    assert_eq!(lx.chat.messages.len(), 2);
+    assert_eq!(
+        lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::detail::LX_REPORT_UNAVAILABLE)
+    );
+}
+
+#[test]
+fn stale_operation_id_does_not_clear_active_web_report() {
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    let current_op = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .web_report
+        .as_ref()
+        .expect("running")
+        .operation_id
+        .clone();
+
+    assert!(!on_web_report_finished(
+        &mut state,
+        pane,
+        "web-report-stale-op",
+        Ok("stale".into()),
+    ));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(
+        lx.web_report.as_ref().map(|r| r.operation_id.as_str()),
+        Some(current_op.as_str())
+    );
+    assert_eq!(lx.entry, LxEntry::AiWeb);
+}
+
+#[test]
+fn drifted_error_clears_loading_without_error_toast() {
+    let (mut state, pane) = web_pane_with_turn();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+    let op_id = match state.effects.pop() {
+        Some(Effect::GenerateWebReport { operation_id, .. }) => operation_id,
+        other => panic!("expected GenerateWebReport, got {other:?}"),
+    };
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("ai-web-ds-other".into());
+
+    assert!(on_web_report_finished(
+        &mut state,
+        pane,
+        &op_id,
+        Err("boom".into()),
+    ));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(lx.web_report.is_none());
+    assert!(lx.toast.is_none());
+}
+
+#[test]
+fn right_web_report_migrates_source_session_id_on_late_session_bound() {
+    use crate::app::state::RightTab;
+    use crate::app::update::select_right_tab;
+
+    let mut state = AppState::demo();
+    let web_id = state.right_web_id;
+    select_right_tab(&mut state, RightTab::Web);
+    {
+        let lx = &mut state.right_web.lx;
+        lx.ai_web_site = AiWebSite::Deepseek;
+        lx.chat.session_id = Some("ai-web-4-1".into());
+        lx.chat.messages = vec![
+            ChatMessageView {
+                id: "u1".into(),
+                sequence: 0,
+                kind: "chat".into(),
+                role: "user".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "right q".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                turn_output_tokens: None,
+                decode_ms: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_context: None,
+            },
+            ChatMessageView {
+                id: "a1".into(),
+                sequence: 1,
+                kind: "chat".into(),
+                role: "assistant".into(),
+                status: "complete".into(),
+                turn_index: 0,
+                shell: None,
+                steps: vec![AssistantStepView::Part {
+                    position: 0,
+                    part: ChatPartView {
+                        kind: PartKind::Text,
+                        content: "right a".into(),
+                        provider_metadata_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        completed_at_ms: None,
+                    },
+                }],
+                model_label: None,
+                error_code: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_tokens: None,
+                turn_output_tokens: None,
+                decode_ms: None,
+                duration_ms: None,
+                reports: Vec::new(),
+                attachments: Vec::new(),
+                turn_context: None,
+            },
+        ];
+        lx.input = "/report".into();
+    }
+    assert!(try_send(&mut state, web_id));
+    apply_lx_input(&mut state, LxInput::Down); // Hybrid
+    apply_lx_input(&mut state, LxInput::Enter);
+    let op_id = match state.effects.pop() {
+        Some(Effect::GenerateWebReport { operation_id, .. }) => operation_id,
+        other => panic!("expected GenerateWebReport, got {other:?}"),
+    };
+
+    assert!(on_ai_web_session_bound(
+        &mut state,
+        web_id,
+        "ai-web-4-1",
+        "ai-web-ds-right-bound".into(),
+        Some("Right Title".into()),
+    ));
+    assert!(on_web_report_finished(
+        &mut state,
+        web_id,
+        &op_id,
+        Ok("Right bound summary".into()),
+    ));
+    match state.effects.pop() {
+        Some(Effect::LaunchWebReportTab {
+            target_entry,
+            source,
+            ..
+        }) => {
+            assert_eq!(target_entry, LxEntry::Hybrid);
+            assert_eq!(source, "deepseek:ai-web-ds-right-bound");
+        }
+        other => panic!("expected LaunchWebReportTab, got {other:?}"),
+    }
 }

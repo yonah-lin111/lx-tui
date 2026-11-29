@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,7 @@ use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
 use crate::config::Config;
 use crate::detect::{STATE_TAIL_LINES, pane_agent_snapshot};
-use crate::pty::{PtyEvent, PtySession};
+use crate::pty::{PtyEvent, PtyHostContext, PtySession};
 use crate::tiling::{self, PaneId};
 use crate::tui::Tui;
 use crate::ui;
@@ -124,7 +125,7 @@ pub(crate) fn sync_layout_geometry(
         update::invalidate_task_agent_rows(state);
         state.prompt_resize_pending = false;
         // 仅清理真正关闭的窗格缓存，全屏左/右栏期间暂时隐藏的 lx 窗格保留快照。
-        let alive = state.all_pane_ids();
+        let alive = state.all_lx_pane_ids();
         ui_cache.retain_panes(&alive);
         // 几何变化使自动滚动登记的坐标失效，停止拖拽滚动。
         update::stop_selection_autoscroll(state);
@@ -172,6 +173,7 @@ pub(crate) fn poll_process_cwds(
 /// 扫描当前激活工作区各终端窗格：前台进程定 Agent 身份、终端尾部行定状态；
 /// 未识别或非终端窗格清空快照；处于启动恢复宽限窗内且尚未探测到前景进程时暂保快照。
 /// 返回是否有变化。
+#[cfg(test)]
 pub(crate) fn poll_active_agents(
     state: &mut AppState,
     sessions: &HashMap<PaneId, PtySession>,
@@ -180,10 +182,21 @@ pub(crate) fn poll_active_agents(
 }
 
 /// 可指定时刻的终端 Agent 轮询（便于单元测试验证恢复保护窗口）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn poll_active_agents_at(
     state: &mut AppState,
     sessions: &HashMap<PaneId, PtySession>,
     now: Instant,
+) -> bool {
+    poll_active_agents_with_tracker(state, sessions, now, None)
+}
+
+/// 终端 Agent 轮询并同步前台进程 PID / argv 到 `AgentSessionTracker`。
+pub(crate) fn poll_active_agents_with_tracker(
+    state: &mut AppState,
+    sessions: &HashMap<PaneId, PtySession>,
+    now: Instant,
+    mut tracker: Option<&mut super::agent_session::AgentSessionTracker>,
 ) -> bool {
     let mut changed = false;
     let mut ids = state.active_pane_ids();
@@ -203,15 +216,15 @@ pub(crate) fn poll_active_agents_at(
         if pane.kind != PaneKind::Terminal || pane.exited {
             continue;
         }
-        let snapshot = sessions
+        let proc_info = sessions
             .get(&id)
             .and_then(PtySession::process_id)
-            .and_then(crate::platform::foreground_process_name)
-            .and_then(|name| {
-                let lines = pane.terminal.tail_lines(STATE_TAIL_LINES);
-                let title = pane.terminal.title().map(str::to_string);
-                pane_agent_snapshot(&name, &lines, title.as_deref())
-            });
+            .and_then(crate::platform::foreground_process_info);
+        let snapshot = proc_info.as_ref().and_then(|info| {
+            let lines = pane.terminal.tail_lines(STATE_TAIL_LINES);
+            let title = pane.terminal.title().map(str::to_string);
+            pane_agent_snapshot(&info.name, &lines, title.as_deref())
+        });
         if let Some((expected_kind, deadline)) = pane.restoring_agent {
             if snapshot
                 .as_ref()
@@ -226,6 +239,31 @@ pub(crate) fn poll_active_agents_at(
                 target.restoring_agent = None;
             }
         }
+        if let Some(target) = state.pane_mut_anywhere(id) {
+            if let Some(snap) = snapshot.as_ref()
+                && let Some(info) = proc_info.as_ref()
+            {
+                let pid_changed = target.terminal_agent_pid != Some(info.pid);
+                target.terminal_agent_pid = Some(info.pid);
+                target.terminal_in_shell = false;
+                if target.terminal_agent_command.is_none() {
+                    target.terminal_agent_command =
+                        Some(derive_manual_agent_command(snap.kind, info));
+                }
+                if let Some(ref mut t) = tracker {
+                    if pid_changed {
+                        t.clear_consumed_argv(id);
+                    }
+                    t.record_foreground_process(id, info.pid, info.argv.clone());
+                }
+            } else if snapshot.is_none() {
+                target.terminal_agent_pid = None;
+                target.terminal_in_shell = is_idle_shell_process(proc_info.as_ref());
+                if let Some(ref mut t) = tracker {
+                    t.clear_pane(id);
+                }
+            }
+        }
         if update::update_pane_agent(state, id, snapshot) {
             changed = true;
         }
@@ -233,13 +271,64 @@ pub(crate) fn poll_active_agents_at(
     changed
 }
 
+fn is_idle_shell_process(proc_info: Option<&crate::platform::ForegroundProcess>) -> bool {
+    let Some(info) = proc_info else {
+        return true;
+    };
+    let lower = info.name.trim().to_ascii_lowercase();
+    let base = lower.strip_suffix(".exe").unwrap_or(&lower);
+    matches!(
+        base,
+        "sh" | "bash"
+            | "zsh"
+            | "fish"
+            | "dash"
+            | "ksh"
+            | "csh"
+            | "tcsh"
+            | "nu"
+            | "xonsh"
+            | "elvish"
+            | "pwsh"
+            | "powershell"
+            | "cmd"
+            | "ash"
+    )
+}
+
+fn derive_manual_agent_command(
+    kind: crate::detect::AgentKind,
+    info: &crate::platform::ForegroundProcess,
+) -> String {
+    if let Some(argv0) = info.argv.first()
+        && crate::detect::identify_agent(argv0) == Some(kind)
+    {
+        return crate::platform::shell_quote_path(Path::new(argv0));
+    }
+    if crate::detect::identify_agent(&info.name) == Some(kind) {
+        return crate::platform::shell_quote_path(Path::new(&info.name));
+    }
+    crate::detect::launch_names(kind)[0].to_string()
+}
+
 static NEXT_PTY_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 /// 执行终端 PTY 生命周期效应（`RestartPanePty`）：先杀掉并移除旧 PTY，再立即原地重建。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_pty_effects(
     state: &mut AppState,
     sessions: &mut HashMap<PaneId, PtySession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
+) -> bool {
+    apply_pty_effects_with_host(state, sessions, sender, None)
+}
+
+/// 执行终端 PTY 生命周期效应并透传宿主数据库路径。
+pub(crate) fn apply_pty_effects_with_host(
+    state: &mut AppState,
+    sessions: &mut HashMap<PaneId, PtySession>,
+    sender: &mpsc::UnboundedSender<AppEvent>,
+    host_db: Option<&Path>,
 ) -> bool {
     if !state
         .effects
@@ -263,16 +352,27 @@ pub(crate) fn apply_pty_effects(
     }
     state.effects = remaining;
     if restarted {
-        reconcile_sessions(state, sessions, sender);
+        reconcile_sessions_with_host(state, sessions, sender, host_db);
     }
     restarted
 }
 
 /// 按状态对齐 PTY 会话：新增终端窗格启动会话，被移除或非终端的窗格终止会话；幂等。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn reconcile_sessions(
     state: &mut AppState,
     sessions: &mut HashMap<PaneId, PtySession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
+) {
+    reconcile_sessions_with_host(state, sessions, sender, None);
+}
+
+/// 按状态对齐 PTY 会话并向新启动窗格注入 `LX_TUI_HOST_EXE` / `LX_TUI_HOST_DB`。
+pub(crate) fn reconcile_sessions_with_host(
+    state: &mut AppState,
+    sessions: &mut HashMap<PaneId, PtySession>,
+    sender: &mpsc::UnboundedSender<AppEvent>,
+    host_db: Option<&Path>,
 ) {
     sessions.retain(|id, session| {
         let alive = state
@@ -297,13 +397,15 @@ pub(crate) fn reconcile_sessions(
         let sink = sender.clone();
         let cwd = state.workspace_cwd_for_pane(id);
         let token = NEXT_PTY_TOKEN.fetch_add(1, Ordering::Relaxed);
-        let result = PtySession::spawn(id, size.cols, size.rows, cwd, move |event| {
-            let message = match event {
-                PtyEvent::Output(bytes) => AppEvent::PaneOutput(id, token, bytes),
-                PtyEvent::Exited => AppEvent::PaneExit(id, token),
-            };
-            let _ = sink.send(message);
-        });
+        let host = PtyHostContext::from_current_process(host_db.map(Path::to_path_buf));
+        let result =
+            PtySession::spawn_with_host(id, size.cols, size.rows, cwd, host, move |event| {
+                let message = match event {
+                    PtyEvent::Output(bytes) => AppEvent::PaneOutput(id, token, bytes),
+                    PtyEvent::Exited => AppEvent::PaneExit(id, token),
+                };
+                let _ = sink.send(message);
+            });
         match result {
             Ok(mut session) => {
                 session.set_token(token);

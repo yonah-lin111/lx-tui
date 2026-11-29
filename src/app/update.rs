@@ -1,6 +1,7 @@
 //! 行为到状态的转换；几何信息由事件循环传入，保证逻辑纯且可测。
 
 mod agent_title;
+mod bind_session;
 mod chat;
 mod compact_layout;
 mod dialog;
@@ -24,6 +25,7 @@ mod workspace_list;
 mod worktree;
 
 pub use agent_title::*;
+pub use bind_session::*;
 pub use chat::*;
 pub use compact_layout::*;
 pub use dialog::*;
@@ -74,6 +76,7 @@ pub fn apply(action: Action, state: &mut AppState) {
                 state.set_focus(FocusedContainer::Panes);
                 clear_selection(state);
                 state.prompt.clear_panel();
+                right_panel::clear_right_web_transient_state(state);
                 state.prompt_drag = None;
                 state.todo_drag = None;
                 state.todo_scroll_drag = None;

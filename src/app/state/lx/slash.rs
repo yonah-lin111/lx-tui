@@ -168,6 +168,16 @@ impl SlashCommand {
         SlashCommand::Exit,
     ];
 
+    /// 右侧纯 Web 面板可用命令（隐藏 `/exit`，避免误导或退出整应用）。
+    pub const RIGHT_WEB_ALL: [SlashCommand; 6] = [
+        SlashCommand::Model,
+        SlashCommand::Resume,
+        SlashCommand::New,
+        SlashCommand::Rewind,
+        SlashCommand::Rename,
+        SlashCommand::Report,
+    ];
+
     /// 命令名（不含 `/`）。
     pub fn name(self) -> &'static str {
         match self {
@@ -564,10 +574,24 @@ impl SlashPanel {
     }
 
     /// 按 lx 入口裁剪命令候选：AI Web 开放 `/model`、`/resume`、`/new`、`/rewind`、`/rename`、`/report`、`/exit`；
-    /// Automation 开放 OpenClaw TUI 交互命令集合。
+    /// 右侧纯 Web 面板裁剪掉 `/exit`；Automation 开放 OpenClaw TUI 交互命令集合。
     pub fn command_entries_for(entry: super::LxEntry, query: &str) -> Vec<SlashEntry> {
+        Self::command_entries_for_mode(entry, false, query)
+    }
+
+    /// 按入口与纯 Web 模式裁剪命令候选。
+    pub fn command_entries_for_mode(
+        entry: super::LxEntry,
+        web_only: bool,
+        query: &str,
+    ) -> Vec<SlashEntry> {
         if entry == super::LxEntry::AiWeb {
-            Self::commands_matching_in(&SlashCommand::AI_WEB_ALL, query)
+            let pool: &[SlashCommand] = if web_only {
+                &SlashCommand::RIGHT_WEB_ALL
+            } else {
+                &SlashCommand::AI_WEB_ALL
+            };
+            Self::commands_matching_in(pool, query)
                 .into_iter()
                 .map(SlashEntry::Command)
                 .collect()

@@ -1,5 +1,6 @@
 //! 唯一事件循环：tokio select 收敛键盘、PTY 输出与渲染调度。
 
+pub(crate) mod agent_session;
 pub(crate) mod chat;
 pub(crate) mod commands;
 pub(crate) mod config_reload;
@@ -15,8 +16,9 @@ pub(crate) mod session;
 mod standalone;
 mod trust;
 
+pub use chat::web::report::{WebReportHandoff, consume_web_report_handoff};
 pub(crate) use dispatch::handle_app_event;
-pub use standalone::run_standalone;
+pub use standalone::{run_standalone, run_standalone_with_session};
 pub use trust::startup_trust;
 
 #[cfg(test)]
@@ -221,6 +223,19 @@ pub enum AppEvent {
     },
     /// Hybrid 外部 ACP Agent 异步事件（流式更新、等待就绪、轮次完成、启动/恢复就绪）。
     HybridAcp(chat::hybrid::HybridAcpEvent),
+    /// 侧栏 Agents `Bind session` 弹窗历史会话异步列表回投。
+    AgentSessionsListed {
+        request_id: u64,
+        pane: PaneId,
+        kind: crate::detect::AgentKind,
+        sessions: Vec<crate::agent_session::AgentSessionSummary>,
+    },
+    /// 运行中 Agent 切会话后台追踪结果回投。
+    AgentSessionSynced {
+        generation: u64,
+        updates: Vec<crate::agent_session::matcher::SessionBindingUpdate>,
+        last_seen_ts: HashMap<(String, crate::detect::AgentKind), i64>,
+    },
 }
 
 /// 最小帧间隔；PTY 洪峰经此合并。
@@ -368,6 +383,7 @@ async fn run_loop(
     let mut disk_config = config_reload::DiskConfigWatcher::new(&mcp_roots);
     let mut skill_roots = inventory::skill_roots(state);
     let mut agents_scopes = inventory::agents_md_scopes(state, persistence);
+    let mut agent_session_tracker = agent_session::AgentSessionTracker::default();
     inventory::refresh_agents_md(state, persistence);
     inventory::refresh_subagent_mentions(state, persistence);
     chat::hybrid::sync_catalog_to_state(state);
@@ -381,7 +397,8 @@ async fn run_loop(
             dirty = true;
         }
         // 会话按状态对齐：新建工作区的窗格在此启动，被移除工作区的会话在此终止。
-        session::reconcile_sessions(state, &mut sessions, &sender);
+        let host_db = persistence.database_path();
+        session::reconcile_sessions_with_host(state, &mut sessions, &sender, host_db.as_deref());
         // 新建 Agent 标签等到 PTY 就绪且延时到点后再写入启动命令。
         if session::flush_pending_agent_launches(state, &mut sessions) {
             dirty = true;
@@ -489,7 +506,10 @@ async fn run_loop(
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
-        dirty |= session::apply_pty_effects(state, &mut sessions, &sender);
+        dirty |= agent_session::apply_effects(state, persistence, &sender);
+        let host_db = persistence.database_path();
+        dirty |=
+            session::apply_pty_effects_with_host(state, &mut sessions, &sender, host_db.as_deref());
         let saved_model_choice = config_reload::has_save_model_choice(state);
         dirty |= layout::pump_with_layout_sync(state, persistence, &mut sessions, &sender);
         if saved_model_choice {
@@ -539,10 +559,22 @@ async fn run_loop(
             || layout::restoring_agent_due(state, Instant::now())
         {
             agent_check = None;
-            if session::poll_active_agents(state, &sessions) {
+            if session::poll_active_agents_with_tracker(
+                state,
+                &sessions,
+                Instant::now(),
+                Some(&mut agent_session_tracker),
+            ) {
                 dirty = true;
             }
         }
+        agent_session::maybe_schedule_sync(
+            &mut agent_session_tracker,
+            state,
+            persistence,
+            &sender,
+            Instant::now(),
+        );
         // lx `@` 面板有效根随窗格 cwd、pane 生命周期与工作区切换同步；变化即重算面板。
         if update::sync_all_lx_mention_roots(state) {
             dirty = true;
@@ -624,15 +656,16 @@ async fn run_loop(
             update::flush_subagent_cards(state);
             update::flush_external_cards(state);
             // 双击 Esc 选中的最新用户消息：先按几何滚到视口居中，再算置顶/顶部行。
-            update::resolve_lx_rewind_center(state, &geometry.rects, &mut ui_cache);
+            let lx_rects = mouse::hit::lx_rects(state, &geometry.rects, &geometry.view);
+            update::resolve_lx_rewind_center(state, &lx_rects, &mut ui_cache);
             // 视口顶部行与置顶抑制记忆：一次几何计算同时落两处状态（渲染层只读）。
-            update::resolve_lx_history(state, &geometry.rects, &mut ui_cache);
+            update::resolve_lx_history(state, &lx_rects, &mut ui_cache);
             // 后台任务面板的输出/Agents 详情/ask/Todo 可见行数：供翻页与滚动条钳制。
-            update::resolve_task_output_visible(state, &geometry.rects);
-            update::resolve_task_agents_visible(state, &geometry.rects, &mut ui_cache);
-            update::resolve_task_external_visible(state, &geometry.rects, &mut ui_cache);
-            update::resolve_task_btw_visible(state, &geometry.rects, &mut ui_cache);
-            update::resolve_ask_list_window(state, &geometry.rects);
+            update::resolve_task_output_visible(state, &lx_rects);
+            update::resolve_task_agents_visible(state, &lx_rects, &mut ui_cache);
+            update::resolve_task_external_visible(state, &lx_rects, &mut ui_cache);
+            update::resolve_task_btw_visible(state, &lx_rects, &mut ui_cache);
+            update::resolve_ask_list_window(state, &lx_rects);
             if geometry.view.right_panel.width > crate::tiling::COLLAPSED_STRIP
                 && geometry.view.right_panel.height > 2
                 && (!state.prompt_collapsed || geometry.view.compact)
@@ -669,6 +702,9 @@ async fn run_loop(
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
         if let Some(at) = agent_check {
+            wait = wait.min(at.saturating_duration_since(Instant::now()));
+        }
+        if let Some(at) = agent_session_tracker.next_deadline(state) {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
 
@@ -737,6 +773,19 @@ async fn run_loop(
                             ..
                         }
                     );
+                    if let AppEvent::AgentSessionSynced {
+                        generation,
+                        ref updates,
+                        ref last_seen_ts,
+                    } = message
+                    {
+                        agent_session::record_sync_tracker(
+                            &mut agent_session_tracker,
+                            generation,
+                            updates,
+                            last_seen_ts.clone(),
+                        );
+                    }
                     handle_app_event(
                         message,
                         state,
@@ -762,6 +811,19 @@ async fn run_loop(
                                 ..
                             }
                         );
+                        if let AppEvent::AgentSessionSynced {
+                            generation,
+                            ref updates,
+                            ref last_seen_ts,
+                        } = message
+                        {
+                            agent_session::record_sync_tracker(
+                                &mut agent_session_tracker,
+                                generation,
+                                updates,
+                                last_seen_ts.clone(),
+                            );
+                        }
                         handle_app_event(
                             message,
                             state,

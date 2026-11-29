@@ -83,6 +83,8 @@ fn save_and_load_workspace_layout_roundtrip_and_overwrite() {
                 terminal_agent_kind: None,
                 terminal_command: None,
                 terminal_agent_exited: false,
+                terminal_session_id: None,
+                terminal_session_title: None,
                 title: Some("DB Task".to_string()),
                 prompt_item_id: Some(3),
                 prompt_page_id: Some(7),
@@ -101,6 +103,8 @@ fn save_and_load_workspace_layout_roundtrip_and_overwrite() {
                 terminal_agent_kind: Some("claude".to_string()),
                 terminal_command: Some("claude".to_string()),
                 terminal_agent_exited: false,
+                terminal_session_id: Some("claude-ses-1".to_string()),
+                terminal_session_title: Some("Fix login".to_string()),
                 title: Some("Claude".to_string()),
                 prompt_item_id: None,
                 prompt_page_id: None,
@@ -119,6 +123,8 @@ fn save_and_load_workspace_layout_roundtrip_and_overwrite() {
                 terminal_agent_kind: None,
                 terminal_command: None,
                 terminal_agent_exited: false,
+                terminal_session_id: None,
+                terminal_session_title: None,
                 title: None,
                 prompt_item_id: None,
                 prompt_page_id: None,
@@ -160,4 +166,56 @@ fn save_and_load_workspace_layout_roundtrip_and_overwrite() {
         .expect("load shrunk")
         .expect("present");
     assert_eq!(loaded_shrunk, shrunk);
+}
+
+#[test]
+fn v41_database_upgrades_to_v42_with_terminal_session_columns() {
+    let dir = std::env::temp_dir().join(format!(
+        "lx-tui-db-v41-v42-{}-{}",
+        std::process::id(),
+        super::now_ms()
+    ));
+    let db_path = dir.join("lx.db");
+    {
+        let db = Database::open(&db_path).expect("open latest");
+        db.conn
+            .execute_batch(
+                "PRAGMA foreign_keys = OFF;
+                 CREATE TABLE workspace_agent_v41 AS SELECT
+                     id, workspace_id, tab_position, pane_ordinal, slot,
+                     lx_entry, ai_web_site, lx_session_id, lx_session_title,
+                     model_provider, model_id, model_variant,
+                     terminal_agent_kind, terminal_command, terminal_agent_exited,
+                     title, prompt_item_id, prompt_page_id, updated_at_ms
+                 FROM workspace_agent;
+                 DROP TABLE workspace_agent;
+                 ALTER TABLE workspace_agent_v41 RENAME TO workspace_agent;
+                 PRAGMA user_version = 41;",
+            )
+            .expect("simulate v41");
+    }
+    let upgraded = Database::open(&db_path).expect("upgrade v41 -> v42");
+    let version: i64 = upgraded
+        .conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(version, crate::db::SCHEMA_VERSION);
+    for col in ["terminal_session_id", "terminal_session_title"] {
+        let has_col: bool = upgraded
+            .conn
+            .prepare("PRAGMA table_info(workspace_agent)")
+            .expect("pragma")
+            .query_map([], |row| row.get::<_, String>(1))
+            .expect("cols")
+            .any(|name| name.is_ok_and(|n| n == col));
+        assert!(has_col, "missing column {col} after v42 migration");
+    }
+    drop(upgraded);
+    let reopened = Database::open(&db_path).expect("idempotent reopen");
+    let version2: i64 = reopened
+        .conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("version");
+    assert_eq!(version2, crate::db::SCHEMA_VERSION);
+    let _ = std::fs::remove_dir_all(&dir);
 }

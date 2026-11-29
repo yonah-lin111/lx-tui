@@ -231,3 +231,72 @@ fn query_worktrees_distinguishes_non_repo_from_failure() {
     );
     std::fs::remove_dir_all(&base).expect("cleanup");
 }
+
+#[test]
+fn dev_database_worktree_prefers_linked_manifest_dir_over_cwd() {
+    if !git_available() {
+        return;
+    }
+    let base = temp_dir("dev-db-worktree");
+    let repo = base.join("repo");
+    let linked = base.join("linked");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(&repo).expect("repo dir");
+    std::fs::create_dir_all(&outside).expect("outside dir");
+    run_git(&repo, &["init", "--quiet", "-b", "main"]);
+    run_git(
+        &repo,
+        &[
+            "-c",
+            "user.name=lx-test",
+            "-c",
+            "user.email=lx-test@example.com",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    );
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "feature/isolate",
+            linked.to_str().expect("utf-8 path"),
+        ],
+    );
+
+    let repo = std::fs::canonicalize(&repo).expect("canonical repo");
+    let linked = std::fs::canonicalize(&linked).expect("canonical linked");
+    let outside = std::fs::canonicalize(&outside).expect("canonical outside");
+
+    // 1. linked worktree 编译的二进制即使在主 checkout 或非 git 目录运行，仍锁定该 worktree 库
+    assert_eq!(
+        dev_database_worktree_with(Some(&linked), &repo),
+        Some(linked.clone())
+    );
+    assert_eq!(
+        dev_database_worktree_with(Some(&linked), &outside),
+        Some(linked.clone())
+    );
+
+    // 2. 主 checkout 编译的二进制在 linked worktree cwd 下运行，回退隔离到 cwd 所在 worktree
+    assert_eq!(
+        dev_database_worktree_with(Some(&repo), &linked),
+        Some(linked)
+    );
+    // 3. 主 checkout 编译的二进制在主 checkout 或非 git 目录运行，不隔离
+    assert_eq!(dev_database_worktree_with(Some(&repo), &repo), None);
+    assert_eq!(dev_database_worktree_with(Some(&repo), &outside), None);
+    // 4. 源码目录不存在时安全回退到 cwd 判定
+    assert_eq!(
+        dev_database_worktree_with(Some(&base.join("deleted")), &outside),
+        None
+    );
+
+    std::fs::remove_dir_all(&base).expect("cleanup");
+}

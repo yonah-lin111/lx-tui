@@ -399,7 +399,8 @@ pub enum ChatNetEvent {
     },
 }
 
-fn is_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effect) -> bool {
+/// 是否由 `pump_chat_streams` 取走执行（AI Web / OpenClaw / 本地流 / 外部 Agent / 目录切换 / 文件定位）。
+fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effect) -> bool {
     web::is_ai_web_effect(state, effect)
         || (handle_openclaw && openclaw::is_openclaw_effect(effect))
         || matches!(
@@ -413,6 +414,7 @@ fn is_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effect) ->
                 | Effect::CancelExternalAsk { .. }
                 | Effect::Btw(_)
                 | Effect::OpenOpenClawSettings
+                | Effect::RevealInFileManager { .. }
                 | Effect::LoadExternalAgents { .. }
                 | Effect::StopExternalAgents { .. }
                 | Effect::CancelExternalAgents { .. }
@@ -440,21 +442,20 @@ pub fn pump_chat_streams(
     // Hybrid 外部目录模型后台探测（仅触发一次，非阻塞）。
     hybrid::ensure_catalog_probed(streams, sender);
     let handle_openclaw = streams.openclaw.is_some();
-    let effects: Vec<Effect> = state
-        .effects
-        .iter()
-        .filter(|effect| is_stream_effect(state, handle_openclaw, effect))
-        .cloned()
-        .collect();
+    let mut effects = Vec::new();
+    let mut remaining = Vec::with_capacity(state.effects.len());
+    for effect in std::mem::take(&mut state.effects) {
+        if is_chat_stream_effect(state, handle_openclaw, &effect) {
+            effects.push(effect);
+        } else {
+            remaining.push(effect);
+        }
+    }
+    state.effects = remaining;
     if effects.is_empty() {
         // 没有网络效应要取，但运行实例回收本身可能就是本帧唯一的变化。
         return changed;
     }
-    let taken: Vec<Effect> = std::mem::take(&mut state.effects);
-    state.effects = taken
-        .into_iter()
-        .filter(|effect| !is_stream_effect(state, handle_openclaw, effect))
-        .collect();
     for effect in effects {
         match effect {
             Effect::StartChatStream { key, assistant_id } => {
@@ -587,6 +588,14 @@ pub fn pump_chat_streams(
             }
             effect @ Effect::ChangeSessionCwd { .. } => {
                 changed |= cwd_switch::handle_manual_cd_effect(sender, effect);
+            }
+            Effect::RevealInFileManager { path } => {
+                tokio::task::spawn_blocking(move || {
+                    if let Err(error) = crate::platform::reveal_in_file_manager(&path) {
+                        tracing::warn!(%error, path = %path.display(), "revealing file in file manager failed");
+                    }
+                });
+                changed = true;
             }
             other if openclaw::is_openclaw_effect(&other) => {
                 if let Some(bridge) = streams.openclaw.as_ref() {

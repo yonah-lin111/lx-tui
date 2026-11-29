@@ -275,6 +275,14 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
                 MenuCommand::EditAgentTitle => text::MENU_AGENT_EDIT_TITLE,
                 MenuCommand::SyncBoundPrompt => text::MENU_AGENT_SYNC_PROMPT,
                 MenuCommand::NewAgent => text::MENU_AGENT_NEW,
+                MenuCommand::BindAgentSession => text::MENU_BIND_SESSION,
+                MenuCommand::UnbindAgentSession => {
+                    if confirming {
+                        text::MENU_CONFIRM_UNBIND_SESSION
+                    } else {
+                        text::MENU_UNBIND_SESSION
+                    }
+                }
                 MenuCommand::RestartAgent => {
                     if confirming {
                         text::MENU_CONFIRM_RESTART

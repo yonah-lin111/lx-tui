@@ -65,14 +65,15 @@ fn wheel_lx_selection(
     state: &mut AppState,
     pane: PaneId,
     rects: &[(PaneId, Rect)],
+    view: &ui::layout::ViewLayout,
     direction: isize,
     mouse: &MouseEvent,
     cache: &mut ui::RenderCache,
 ) -> bool {
-    let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) else {
+    let Some(rect) = super::hit::lx_pane_rect(state, rects, view, pane) else {
         return false;
     };
-    let inner = state.pane_inner(*rect);
+    let inner = state.pane_inner(rect);
     if inner.width == 0 || inner.height == 0 {
         return false;
     }
@@ -423,6 +424,18 @@ pub(crate) fn handle_mouse_wheel(
         return;
     }
     if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(crate::app::overlay::Overlay::BindSession(dialog)) = state.overlay.as_ref()
+        && let Some(shell) = ui::overlay::bind_session_shell(geometry.screen, dialog.sessions.len())
+        && shell.area.contains((mouse.column, mouse.row).into())
+    {
+        let visible = ui::overlay::bind_session_max_items(&shell);
+        let start = ui::overlay::bind_session_visible_start(dialog, visible);
+        if update::scroll_bind_session(state, delta, start, visible) {
+            *dirty = true;
+        }
+        return;
+    }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
         && let Some(crate::app::overlay::Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
         && let Some(shell) = ui::overlay::move_todo_shell(geometry.screen, dialog)
         && shell.area.contains((mouse.column, mouse.row).into())
@@ -557,7 +570,7 @@ pub(crate) fn handle_mouse_wheel(
     {
         if let Some(direction) = vertical_wheel_direction(mouse.kind) {
             let pane = selection.pane();
-            if wheel_lx_selection(state, pane, rects, direction, mouse, cache) {
+            if wheel_lx_selection(state, pane, rects, view, direction, mouse, cache) {
                 *dirty = true;
             }
         }
@@ -591,6 +604,23 @@ pub(crate) fn handle_mouse_wheel(
                 && (!state.prompt_collapsed || view.compact)
             {
                 handle_todo_wheel(mouse, state, view, dirty);
+                return;
+            }
+            // Web 面板：复用 lx 页滚轮路由（命令面板 / 聊天历史 / 输入框）。
+            if let Some(rect) = super::hit::right_web_rect(state, view) {
+                let web_inner = crate::tiling::pane_inner_rect(rect);
+                if web_inner.contains((mouse.column, mouse.row).into()) {
+                    let lx_rects = super::hit::lx_rects(state, rects, view);
+                    handle_lx_pane_wheel(
+                        mouse,
+                        state,
+                        state.right_web_id,
+                        web_inner,
+                        &lx_rects,
+                        cache,
+                        dirty,
+                    );
+                }
                 return;
             }
             // 折叠态容器：滚轮不作用于隐藏的编辑器。
@@ -666,220 +696,7 @@ pub(crate) fn handle_mouse_wheel(
             .pane_anywhere(pane)
             .is_some_and(|target| target.view == PaneView::Lx)
         {
-            // lx 页：审批命令面板打开且指针在其上时吞掉纵向滚轮，不穿透到下层浮层、ask、历史区或输入框。
-            if vertical_wheel_direction(mouse.kind).is_some()
-                && let Some(bar) = state
-                    .pane_anywhere(pane)
-                    .filter(|target| ui::main_content::lx::approval_visible(&target.lx))
-                    .and_then(|target| ui::main_content::lx::approval_layout(inner, &target.lx))
-                && bar.rect.contains((mouse.column, mouse.row).into())
-            {
-                return;
-            }
-            // lx 页：粘贴选择面板打开且指针在其上时，文本粘贴面板滚动视口（高亮不动），路径参照面板吞掉滚轮，均不穿透到历史区与输入框。
-            if let Some(delta) = vertical_wheel_delta(mouse.kind)
-                && let Some(bar) = state
-                    .pane_anywhere(pane)
-                    .and_then(|target| ui::main_content::lx::paste_layout(inner, &target.lx))
-                && bar.rect.contains((mouse.column, mouse.row).into())
-            {
-                if state
-                    .pane_anywhere(pane)
-                    .is_some_and(|target| target.lx.active_editor().text_paste_panel().is_some())
-                    && update::scroll_lx_text_paste(state, pane, delta, bar.start, bar.visible)
-                {
-                    *dirty = true;
-                }
-                return;
-            }
-            // lx 页：提及面板候选视口优先于历史区与输入框滚动；面板内滚轮不穿透。
-            if let Some(delta) = vertical_wheel_delta(mouse.kind)
-                && let Some(bar) = state
-                    .pane_anywhere(pane)
-                    .and_then(|target| ui::main_content::lx::mention_layout(inner, &target.lx))
-                && bar.rect.contains((mouse.column, mouse.row).into())
-            {
-                if update::scroll_lx_mention(state, pane, delta, bar.start) {
-                    *dirty = true;
-                }
-                return;
-            }
-            // lx 页：快捷引用面板候选视口优先于历史区与输入框滚动。
-            if let Some(delta) = vertical_wheel_delta(mouse.kind)
-                && let Some(bar) = state
-                    .pane_anywhere(pane)
-                    .and_then(|target| ui::main_content::lx::refer_layout(inner, &target.lx))
-                && bar.rect.contains((mouse.column, mouse.row).into())
-            {
-                if update::scroll_lx_refer(state, pane, delta, bar.start) {
-                    *dirty = true;
-                }
-                return;
-            }
-            // lx 页：`/` 命令面板（含 `/model`、`/resume`、`/rewind`）优先于历史区与输入框滚动。
-            if let Some(delta) = vertical_wheel_delta(mouse.kind)
-                && let Some(bar) = super::hit::lx_slash_panel_layout(state, pane, inner)
-                && bar.rect.contains((mouse.column, mouse.row).into())
-            {
-                if update::scroll_lx_slash(state, pane, delta, bar.start) {
-                    *dirty = true;
-                }
-                return;
-            }
-            // lx 页：其余可见命令面板非条目区（如 md 块面板、边框或空态行）吞掉纵向滚轮。
-            if vertical_wheel_direction(mouse.kind).is_some()
-                && state.pane_anywhere(pane).is_some_and(|target| {
-                    ui::main_content::lx::command_panel_contains(
-                        inner,
-                        &target.lx,
-                        mouse.column,
-                        mouse.row,
-                    )
-                })
-            {
-                return;
-            }
-            // 后台任务面板的输出容器（含下方一行的聊天栏「回到底部」）：
-            // 滚轮滚动输出视口（不穿透到下方 item 列表或隐藏输入框）。
-            if let Some(delta) = vertical_wheel_delta(mouse.kind)
-                && let Some(task_rects) = state
-                    .pane_anywhere(pane)
-                    .and_then(|target| ui::main_content::lx::task_rects(inner, &target.lx))
-                && (task_rects.output.y..task_rects.list.y).contains(&mouse.row)
-            {
-                update::resolve_task_output_visible(state, rects);
-                update::resolve_task_agents_visible(state, rects, cache);
-                update::resolve_task_external_visible(state, rects, cache);
-                update::resolve_task_btw_visible(state, rects, cache);
-                let tab = state
-                    .pane_anywhere(pane)
-                    .and_then(|target| target.lx.task.as_ref())
-                    .map(|page| page.tab);
-                // Agents 详情、BTW 对话与进程输出统一按 WHEEL_LINES（3 行/格）滚动。
-                let changed = match tab {
-                    Some(crate::app::state::TaskTab::Agents) => {
-                        update::scroll_agents_detail(state, pane, delta)
-                    }
-                    Some(crate::app::state::TaskTab::External) => {
-                        super::autoscroll::scroll_external_detail_clamped(
-                            state, pane, inner, delta, cache,
-                        )
-                    }
-                    Some(crate::app::state::TaskTab::Btw) => {
-                        update::scroll_btw_detail(state, pane, delta)
-                    }
-                    _ => update::scroll_task_output(state, pane, delta),
-                };
-                if changed {
-                    *dirty = true;
-                }
-                return;
-            }
-            // 后台任务面板的 **item 列表**：进程超过一屏时滚动显式视口。
-            //
-            // 之前这里没有分支，滚轮直接漏到下方 `scroll_lx_input`——滚动一个看不见的
-            // 输入缓冲并置脏，而列表实际滚不动（`window.viewport` 永远没人写）。
-            if let Some(delta) = vertical_wheel_delta(mouse.kind)
-                && let Some(rects) = state
-                    .pane_anywhere(pane)
-                    // `TaskTab::External` 有挂起审批或提问时底部列表已被就地接管：
-                    // 滚轮不得滚动看不见的后台列表（由下方弹窗分支或兜底消费）。
-                    .filter(|target| !ui::main_content::lx::external_popup_active(&target.lx))
-                    .and_then(|target| ui::main_content::lx::task_rects(inner, &target.lx))
-                && (rects.list.y..rects.list.bottom()).contains(&mouse.row)
-                && (inner.x..inner.right()).contains(&mouse.column)
-            {
-                let (btw, btw_editing, agents_editing, has_search_row) = state
-                    .pane_anywhere(pane)
-                    .map(|target| {
-                        (
-                            target.lx.is_btw_tab(),
-                            target.lx.btw_editing(),
-                            target.lx.agents_editing(),
-                            target.lx.task.as_ref().is_some_and(|page| {
-                                matches!(
-                                    page.tab,
-                                    crate::app::state::TaskTab::Agents
-                                        | crate::app::state::TaskTab::Btw
-                                )
-                            }),
-                        )
-                    })
-                    .unwrap_or((false, false, false, false));
-                // 只有列表态且该 tab 真的画搜索行时才吞这一行；Processes 的首行和
-                // 编辑态 composer 的正文行都必须继续落到列表/composer 滚轮分支。
-                if has_search_row
-                    && !btw_editing
-                    && !agents_editing
-                    && mouse.row == ui::main_content::lx::task::search_rect(rects.list).y
-                {
-                    return;
-                }
-                if (btw && btw_editing) || agents_editing {
-                    if update::scroll_lx_input(state, pane, delta) {
-                        *dirty = true;
-                    }
-                } else if update::scroll_task_list(state, pane, delta) {
-                    *dirty = true;
-                }
-                return;
-            }
-            // `ask` 面板：预览区只滚预览、选项区只滚列表视口（**不动高亮**）。
-            // 面板在主对话页与 `TaskTab::External` 页均就地渲染；`ask_wheel_zone`
-            // 按 `ask_rect` 判定，`Processes` / `Agents` / `Btw` 页自然拿不到分区。
-            if let Some(direction) = vertical_wheel_direction(mouse.kind)
-                && let Some((zone, window)) = state
-                    .pane_anywhere(pane)
-                    .filter(|target| !ui::main_content::lx::approval_visible(&target.lx))
-                    .and_then(|target| {
-                        let zone = ui::main_content::lx::ask_wheel_zone(
-                            inner,
-                            &target.lx,
-                            mouse.column,
-                            mouse.row,
-                        )?;
-                        Some((
-                            zone,
-                            ui::main_content::lx::ask_list_window(inner, &target.lx),
-                        ))
-                    })
-            {
-                if update::apply_ask_wheel(state, pane, zone, direction, window) {
-                    *dirty = true;
-                }
-                return;
-            }
-            // 后台任务面板或 `ask` 面板激活时，未命中其滚动分区的边缘行（如 `bottom_bar` 任务提示行、
-            // 左右 `MARGIN` 或无输出容器的 `chat_bar` 间隙）也必须直接消费滚轮，严禁穿透滚动隐藏的主输入框。
-            if vertical_wheel_delta(mouse.kind).is_some()
-                && state
-                    .pane_anywhere(pane)
-                    .is_some_and(|target| target.lx.task.is_some() || target.lx.ask.is_some())
-            {
-                return;
-            }
-            // 聊天历史区滚轮：滚动历史视口；即使触顶/触底未产生位移也必须在此消费并返回，
-            // 严禁向下穿透滚动底部输入框。
-            if let Some(delta) = vertical_wheel_delta(mouse.kind)
-                && let Some(history_rect) = state.pane_anywhere(pane).and_then(|target| {
-                    ui::main_content::lx::history_wheel_region(inner, &target.lx)
-                })
-                && history_rect.contains((mouse.column, mouse.row).into())
-            {
-                if let Some((total, visible)) = state.pane_anywhere(pane).and_then(|target| {
-                    ui::main_content::lx::history_rows(inner, &target.lx, cache.pane(pane))
-                }) && update::scroll_lx_history(state, pane, delta, total, visible)
-                {
-                    *dirty = true;
-                }
-                return;
-            }
-            // 提及面板与历史区外：滚轮滚动输入缓冲区视口，不穿透到隐藏终端。
-            if let Some(direction) = vertical_wheel_direction(mouse.kind)
-                && update::scroll_lx_input(state, pane, direction)
-            {
-                *dirty = true;
-            }
+            handle_lx_pane_wheel(mouse, state, pane, inner, rects, cache, dirty);
         } else if state.pane_anywhere(pane).is_some_and(|target| {
             target.kind == PaneKind::Terminal && target.view == PaneView::Terminal
         }) && handle_pane_wheel(state, sessions, pane, inner, mouse)
@@ -892,6 +709,20 @@ pub(crate) fn handle_mouse_wheel(
             .contains((mouse.column, mouse.row).into())
     {
         handle_todo_wheel(mouse, state, view, dirty);
+    } else if let Some(rect) = super::hit::right_web_rect(state, view)
+        && view.compact
+        && crate::tiling::pane_inner_rect(rect).contains((mouse.column, mouse.row).into())
+    {
+        let lx_rects = super::hit::lx_rects(state, rects, view);
+        handle_lx_pane_wheel(
+            mouse,
+            state,
+            state.right_web_id,
+            crate::tiling::pane_inner_rect(rect),
+            &lx_rects,
+            cache,
+            dirty,
+        );
     } else if ui::workspace_section_at(view, state, mouse.column, mouse.row)
         && let Some(delta) = vertical_wheel_delta(mouse.kind)
     {
@@ -967,6 +798,197 @@ fn handle_todo_wheel(
     }
     if let Some(direction) = vertical_wheel_direction(mouse.kind)
         && update::scroll_todo(state, direction)
+    {
+        *dirty = true;
+    }
+}
+
+/// `Lx` 视图窗格与右侧全局 `Web` 面板共用的滚轮分派。
+fn handle_lx_pane_wheel(
+    mouse: &MouseEvent,
+    state: &mut AppState,
+    pane: PaneId,
+    inner: Rect,
+    rects: &[(PaneId, Rect)],
+    cache: &mut ui::RenderCache,
+    dirty: &mut bool,
+) {
+    if vertical_wheel_direction(mouse.kind).is_some()
+        && let Some(bar) = state
+            .pane_anywhere(pane)
+            .filter(|target| ui::main_content::lx::approval_visible(&target.lx))
+            .and_then(|target| ui::main_content::lx::approval_layout(inner, &target.lx))
+        && bar.rect.contains((mouse.column, mouse.row).into())
+    {
+        return;
+    }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(bar) = state
+            .pane_anywhere(pane)
+            .and_then(|target| ui::main_content::lx::paste_layout(inner, &target.lx))
+        && bar.rect.contains((mouse.column, mouse.row).into())
+    {
+        if state
+            .pane_anywhere(pane)
+            .is_some_and(|target| target.lx.active_editor().text_paste_panel().is_some())
+            && update::scroll_lx_text_paste(state, pane, delta, bar.start, bar.visible)
+        {
+            *dirty = true;
+        }
+        return;
+    }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(bar) = state
+            .pane_anywhere(pane)
+            .and_then(|target| ui::main_content::lx::mention_layout(inner, &target.lx))
+        && bar.rect.contains((mouse.column, mouse.row).into())
+    {
+        if update::scroll_lx_mention(state, pane, delta, bar.start) {
+            *dirty = true;
+        }
+        return;
+    }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(bar) = state
+            .pane_anywhere(pane)
+            .and_then(|target| ui::main_content::lx::refer_layout(inner, &target.lx))
+        && bar.rect.contains((mouse.column, mouse.row).into())
+    {
+        if update::scroll_lx_refer(state, pane, delta, bar.start) {
+            *dirty = true;
+        }
+        return;
+    }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(bar) = super::hit::lx_slash_panel_layout(state, pane, inner)
+        && bar.rect.contains((mouse.column, mouse.row).into())
+    {
+        if update::scroll_lx_slash(state, pane, delta, bar.start) {
+            *dirty = true;
+        }
+        return;
+    }
+    if vertical_wheel_direction(mouse.kind).is_some()
+        && state.pane_anywhere(pane).is_some_and(|target| {
+            ui::main_content::lx::command_panel_contains(inner, &target.lx, mouse.column, mouse.row)
+        })
+    {
+        return;
+    }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(task_rects) = state
+            .pane_anywhere(pane)
+            .and_then(|target| ui::main_content::lx::task_rects(inner, &target.lx))
+        && (task_rects.output.y..task_rects.list.y).contains(&mouse.row)
+    {
+        update::resolve_task_output_visible(state, rects);
+        update::resolve_task_agents_visible(state, rects, cache);
+        update::resolve_task_external_visible(state, rects, cache);
+        update::resolve_task_btw_visible(state, rects, cache);
+        let tab = state
+            .pane_anywhere(pane)
+            .and_then(|target| target.lx.task.as_ref())
+            .map(|page| page.tab);
+        let changed = match tab {
+            Some(crate::app::state::TaskTab::Agents) => {
+                update::scroll_agents_detail(state, pane, delta)
+            }
+            Some(crate::app::state::TaskTab::External) => {
+                super::autoscroll::scroll_external_detail_clamped(state, pane, inner, delta, cache)
+            }
+            Some(crate::app::state::TaskTab::Btw) => update::scroll_btw_detail(state, pane, delta),
+            _ => update::scroll_task_output(state, pane, delta),
+        };
+        if changed {
+            *dirty = true;
+        }
+        return;
+    }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(rects) = state
+            .pane_anywhere(pane)
+            .filter(|target| !ui::main_content::lx::external_popup_active(&target.lx))
+            .and_then(|target| ui::main_content::lx::task_rects(inner, &target.lx))
+        && (rects.list.y..rects.list.bottom()).contains(&mouse.row)
+        && (inner.x..inner.right()).contains(&mouse.column)
+    {
+        let (btw, btw_editing, agents_editing, has_search_row) = state
+            .pane_anywhere(pane)
+            .map(|target| {
+                (
+                    target.lx.is_btw_tab(),
+                    target.lx.btw_editing(),
+                    target.lx.agents_editing(),
+                    target.lx.task.as_ref().is_some_and(|page| {
+                        matches!(
+                            page.tab,
+                            crate::app::state::TaskTab::Agents | crate::app::state::TaskTab::Btw
+                        )
+                    }),
+                )
+            })
+            .unwrap_or((false, false, false, false));
+        if has_search_row
+            && !btw_editing
+            && !agents_editing
+            && mouse.row == ui::main_content::lx::task::search_rect(rects.list).y
+        {
+            return;
+        }
+        if (btw && btw_editing) || agents_editing {
+            if update::scroll_lx_input(state, pane, delta) {
+                *dirty = true;
+            }
+        } else if update::scroll_task_list(state, pane, delta) {
+            *dirty = true;
+        }
+        return;
+    }
+    if let Some(direction) = vertical_wheel_direction(mouse.kind)
+        && let Some((zone, window)) = state
+            .pane_anywhere(pane)
+            .filter(|target| !ui::main_content::lx::approval_visible(&target.lx))
+            .and_then(|target| {
+                let zone = ui::main_content::lx::ask_wheel_zone(
+                    inner,
+                    &target.lx,
+                    mouse.column,
+                    mouse.row,
+                )?;
+                Some((
+                    zone,
+                    ui::main_content::lx::ask_list_window(inner, &target.lx),
+                ))
+            })
+    {
+        if update::apply_ask_wheel(state, pane, zone, direction, window) {
+            *dirty = true;
+        }
+        return;
+    }
+    if vertical_wheel_delta(mouse.kind).is_some()
+        && state
+            .pane_anywhere(pane)
+            .is_some_and(|target| target.lx.task.is_some() || target.lx.ask.is_some())
+    {
+        return;
+    }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(history_rect) = state
+            .pane_anywhere(pane)
+            .and_then(|target| ui::main_content::lx::history_wheel_region(inner, &target.lx))
+        && history_rect.contains((mouse.column, mouse.row).into())
+    {
+        if let Some((total, visible)) = state.pane_anywhere(pane).and_then(|target| {
+            ui::main_content::lx::history_rows(inner, &target.lx, cache.pane(pane))
+        }) && update::scroll_lx_history(state, pane, delta, total, visible)
+        {
+            *dirty = true;
+        }
+        return;
+    }
+    if let Some(direction) = vertical_wheel_direction(mouse.kind)
+        && update::scroll_lx_input(state, pane, direction)
     {
         *dirty = true;
     }

@@ -31,6 +31,7 @@ pub use popups::{
     select_lx_refer, select_lx_slash, switch_lx_mention_tab, sync_all_lx_mention_roots,
     sync_lx_mention_root, take_lx_mention_scan_requests,
 };
+pub(crate) use runtime::resolve_fallback_agent_command;
 pub use runtime::{
     feed_pane, focus_agent_pane, mark_pane_exited, restart_terminal_agent, set_terminal_scroll,
     update_pane_agent, update_pane_cwd,
@@ -109,7 +110,9 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
     if command == LxInput::Escape && super::escape_clear_selection(state) {
         return;
     }
-    let pane_id = state.active_tab().layout.focus();
+    let Some(pane_id) = state.active_lx_pane_id() else {
+        return;
+    };
     // Cmd+C 为纯复制命令：选区复制由事件层完成；状态层仅在未被遮挡的 `/resume`
     // 历史面板打开时复制高亮会话 id，其余场景严格无副作用（不清空输入框、不拒绝审批、
     // 不取消 rewind 选中态）。
@@ -223,7 +226,7 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
     if !state.is_lx_pane(pane_id) {
         return;
     }
-    let Some(pane) = state.active_pane_mut() else {
+    let Some(pane) = state.pane_mut_anywhere(pane_id) else {
         return;
     };
     let lx = &mut pane.lx;
@@ -546,21 +549,12 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             }
         }
         // 首页空输入框无任何浮层面板时，`←`/`→` 按当前焦点层循环切换：
-        // - `Web` 二级态（`ai_web_site_focus == true`）：循环切换 `DeepSeek / Gemini / Grok`；
+        // - `Web` 二级态（`ai_web_site_focus == true`）或纯 Web 模式（`web_only`）：直接切换站点；
         // - 一级态：双向首尾循环切换 4 个 Agent 入口。
-        LxInput::Left | LxInput::Right
-            if !panel_open
-                && lx.is_home()
-                && lx.input.is_empty()
-                && !lx.shell_mode()
-                && !lx.mention_visible()
-                && !lx.refer_active()
-                && lx.slash.is_none()
-                && !lx.chat.request.is_busy()
-                && lx.chat.pending_shells.is_empty()
-                && !lx.chat.has_running_shell() =>
-        {
-            if lx.entry == super::super::state::LxEntry::AiWeb && lx.ai_web_site_focus {
+        LxInput::Left | LxInput::Right if home_nav_ready(lx, panel_open) => {
+            if lx.web_only
+                || (lx.entry == super::super::state::LxEntry::AiWeb && lx.ai_web_site_focus)
+            {
                 let next_site = if command == LxInput::Left {
                     lx.ai_web_site.prev()
                 } else {
@@ -644,18 +638,8 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             super::chat::refresh_lx_status(state, pane_id);
         }
         LxInput::Tab => {
-            let home_nav_ready = !panel_open
-                && lx.is_home()
-                && lx.input.is_empty()
-                && !lx.shell_mode()
-                && !lx.mention_visible()
-                && !lx.refer_active()
-                && lx.slash.is_none()
-                && !lx.chat.request.is_busy()
-                && lx.chat.pending_shells.is_empty()
-                && !lx.chat.has_running_shell();
-            if home_nav_ready {
-                if lx.entry == super::super::state::LxEntry::AiWeb {
+            if home_nav_ready(lx, panel_open) {
+                if !lx.web_only && lx.entry == super::super::state::LxEntry::AiWeb {
                     lx.ai_web_site_focus = !lx.ai_web_site_focus;
                 }
             } else {
@@ -665,6 +649,20 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         // 上面带守卫的编辑分支已覆盖全部编辑命令；这里只兜住剩余无动作的键。
         _ => {}
     }
+}
+
+/// 欢迎页无浮层空输入导航条件（`←`/`→` 与 `Tab` 共用）。
+fn home_nav_ready(lx: &super::super::state::Lx, panel_open: bool) -> bool {
+    !panel_open
+        && lx.is_home()
+        && lx.input.is_empty()
+        && !lx.shell_mode()
+        && !lx.mention_visible()
+        && !lx.refer_active()
+        && lx.slash.is_none()
+        && !lx.chat.request.is_busy()
+        && lx.chat.pending_shells.is_empty()
+        && !lx.chat.has_running_shell()
 }
 
 /// 编辑后的副作用：改写草稿时重算 `/` 命令候选面板。
@@ -891,6 +889,11 @@ pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
             // 几何变化只钳制各列表偏移：避免可见行数变化后偏移越界，下一次导航跳位。
             super::clamp_prompt_list_scroll(state);
             state.prompt_resize_pending = false;
+            let (web_cols, web_rows) = tiling::lx_input_size(*rect);
+            if state.right_web.lx.input_width() != web_cols {
+                super::selection::clear_lx_selection_for(state, state.right_web_id);
+            }
+            state.right_web.lx.resize(web_cols, web_rows);
         } else if let Some(pane) = state.pane_mut_anywhere(*id) {
             let (cols, rows) = tiling::pane_inner_size(*rect);
             let old_size = pane.terminal.size();

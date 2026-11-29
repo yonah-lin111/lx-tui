@@ -22,8 +22,8 @@ pub fn open_task_page(state: &mut AppState, pane: PaneId) -> bool {
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    // 未绑定会话：不打开、不发效应。
-    if target.lx.chat.session_id.is_none() {
+    // 未绑定会话或非本地对话入口（AI Web / OpenClaw）：不打开、不发效应。
+    if target.lx.chat.session_id.is_none() || !target.lx.entry.uses_local_chat() {
         return false;
     }
     // 已在面板上：再次进入只刷新列表，不重置 tab 与高亮。

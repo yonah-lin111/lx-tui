@@ -205,6 +205,7 @@ pub fn stop_active_selection_drags(state: &mut AppState) {
     state.lx_input_drag = None;
     state.overlay_input_drag = false;
     state.new_agent_scroll_drag = None;
+    state.bind_session_scroll_drag = None;
     if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_mut() {
         confirm.scroll_drag = None;
     }
@@ -253,34 +254,39 @@ pub fn stop_active_selection_drags(state: &mut AppState) {
         for tab in &mut workspace.tabs {
             for id in tab.layout.pane_ids() {
                 if let Some(target) = tab.pane_mut(id) {
-                    target.lx.with_active_editor(|editor| {
-                        if editor.is_preview_dragging() {
-                            editor.finish_preview_selection();
-                        }
-                        if editor.text_selection_range().is_none() {
-                            editor.clear_text_selection();
-                        }
-                    });
-                    if let Some(ask) = target.lx.ask.as_mut()
-                        && let Some(editor) = ask.editor_mut()
-                        && editor.text_selection_range().is_none()
-                    {
-                        editor.clear_text_selection();
-                    }
-                    if let Some(task) = target.lx.task.as_mut() {
-                        if !task.agents_search.has_selection() {
-                            task.agents_search.clear_selection();
-                        }
-                        if !task.external_search.has_selection() {
-                            task.external_search.clear_selection();
-                        }
-                    }
-                    if !target.lx.btw.search.has_selection() {
-                        target.lx.btw.search.clear_selection();
-                    }
+                    stop_lx_pane_selection_drags(&mut target.lx);
                 }
             }
         }
+    }
+    stop_lx_pane_selection_drags(&mut state.right_web.lx);
+}
+
+fn stop_lx_pane_selection_drags(lx: &mut crate::app::state::Lx) {
+    lx.with_active_editor(|editor| {
+        if editor.is_preview_dragging() {
+            editor.finish_preview_selection();
+        }
+        if editor.text_selection_range().is_none() {
+            editor.clear_text_selection();
+        }
+    });
+    if let Some(ask) = lx.ask.as_mut()
+        && let Some(editor) = ask.editor_mut()
+        && editor.text_selection_range().is_none()
+    {
+        editor.clear_text_selection();
+    }
+    if let Some(task) = lx.task.as_mut() {
+        if !task.agents_search.has_selection() {
+            task.agents_search.clear_selection();
+        }
+        if !task.external_search.has_selection() {
+            task.external_search.clear_selection();
+        }
+    }
+    if !lx.btw.search.has_selection() {
+        lx.btw.search.clear_selection();
     }
 }
 
@@ -319,7 +325,23 @@ pub fn clear_selection(state: &mut AppState) {
             }
         }
     }
+    clear_lx_pane_selection(&mut state.right_web.lx);
     clear_terminal_selection(state);
+}
+
+fn clear_lx_pane_selection(lx: &mut crate::app::state::Lx) {
+    lx.with_active_editor(|editor| {
+        editor.clear_text_selection();
+        editor.clear_preview_selection();
+    });
+    if let Some(ask) = lx.ask.as_mut() {
+        ask.clear_all_text_selections();
+    }
+    if let Some(task) = lx.task.as_mut() {
+        task.agents_search.clear_selection();
+        task.external_search.clear_selection();
+    }
+    lx.btw.search.clear_selection();
 }
 
 /// 当前界面是否存在对用户可见的非空文本选区。
@@ -402,6 +424,11 @@ pub fn has_visible_selection(state: &AppState) -> bool {
                     return true;
                 }
             }
+            crate::app::state::RightTab::Web => {
+                if lx_pane_has_visible_selection(state, state.right_web_id, &state.right_web.lx) {
+                    return true;
+                }
+            }
         }
     }
 
@@ -412,39 +439,7 @@ pub fn has_visible_selection(state: &AppState) -> bool {
             };
             match pane.view {
                 crate::app::state::PaneView::Lx => {
-                    if state
-                        .lx_selection
-                        .is_some_and(|sel| sel.pane() == id && sel.range().is_some())
-                    {
-                        return true;
-                    }
-                    let allow_popup = pane.lx.task.is_none() || pane.lx.is_external_tab();
-                    if pane.lx.btw_editing() || pane.lx.agents_editing() {
-                        if pane.lx.active_editor().text_selection_range().is_some()
-                            || pane.lx.active_editor().preview_selection().is_some()
-                        {
-                            return true;
-                        }
-                    } else if allow_popup && !pane.lx.approvals.is_empty() {
-                        // 审批打开期间遮挡底层提问、任务列表与主输入框；仅上方流选区已在前面检查。
-                    } else if allow_popup && let Some(ask) = pane.lx.ask.as_ref() {
-                        if ask.editing
-                            && ask
-                                .editor()
-                                .is_some_and(|ed| ed.text_selection_range().is_some())
-                        {
-                            return true;
-                        }
-                    } else if let Some(task) = pane.lx.task.as_ref() {
-                        if task.agents_search.has_selection()
-                            || task.external_search.has_selection()
-                            || pane.lx.btw.search.has_selection()
-                        {
-                            return true;
-                        }
-                    } else if pane.lx.preview_selection().is_some()
-                        || pane.lx.text_selection_range().is_some()
-                    {
+                    if lx_pane_has_visible_selection(state, id, &pane.lx) {
                         return true;
                     }
                 }
@@ -458,6 +453,33 @@ pub fn has_visible_selection(state: &AppState) -> bool {
     }
 
     false
+}
+
+fn lx_pane_has_visible_selection(state: &AppState, id: PaneId, lx: &crate::app::state::Lx) -> bool {
+    if state
+        .lx_selection
+        .is_some_and(|sel| sel.pane() == id && sel.range().is_some())
+    {
+        return true;
+    }
+    let allow_popup = lx.task.is_none() || lx.is_external_tab();
+    if lx.btw_editing() || lx.agents_editing() {
+        lx.active_editor().text_selection_range().is_some()
+            || lx.active_editor().preview_selection().is_some()
+    } else if allow_popup && !lx.approvals.is_empty() {
+        false
+    } else if allow_popup && let Some(ask) = lx.ask.as_ref() {
+        ask.editing
+            && ask
+                .editor()
+                .is_some_and(|ed| ed.text_selection_range().is_some())
+    } else if let Some(task) = lx.task.as_ref() {
+        task.agents_search.has_selection()
+            || task.external_search.has_selection()
+            || lx.btw.search.has_selection()
+    } else {
+        lx.preview_selection().is_some() || lx.text_selection_range().is_some()
+    }
 }
 
 /// 按下 `Esc` 时尝试取消当前可见的文字选区（对齐 OpenCode `handleSelectionKey` 优先级 101）。

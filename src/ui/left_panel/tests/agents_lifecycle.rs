@@ -1,10 +1,10 @@
 use super::*;
-use crate::app::state::AgentTitleOverride;
+use crate::app::state::{AgentSessionBinding, AgentTitleOverride};
 use crate::app::update;
 use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
 
 #[test]
-fn exited_retained_agent_renders_fallback_label_instead_of_agent_name_on_first_line() {
+fn exited_retained_agent_renders_muted_original_agent_name_and_title_priority() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     update::update_pane_agent(
@@ -16,19 +16,27 @@ fn exited_retained_agent_renders_fallback_label_instead_of_agent_name_on_first_l
             title: None,
         }),
     );
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .set_agent_title_override(
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.set_agent_title_override(
             AgentKind::Claude,
             Some(AgentTitleOverride::custom("Auth Flow")),
         );
+        p.set_agent_session(
+            AgentKind::Claude,
+            Some(AgentSessionBinding {
+                session_id: "ses_c1".into(),
+                title: Some("Session fallback".into()),
+                manual: false,
+            }),
+        );
+    }
 
     let line1_running = agent_item_line(&state, 0, 0);
     assert!(line1_running.contains("● claude"), "{line1_running:?}");
     assert!(line1_running.contains("[T1 P1]"), "{line1_running:?}");
 
-    // Agent exits -> first line shows fallback label ("exited"), NOT "claude", while line 2 keeps title.
+    // Agent exits -> first line keeps muted original agent name (`○ claude`), line 2 keeps custom title over session title.
     assert!(update::update_pane_agent(&mut state, pane, None));
     let items = agent_items(&state);
     assert_eq!(items.len(), 1);
@@ -51,31 +59,29 @@ fn exited_retained_agent_renders_fallback_label_instead_of_agent_name_on_first_l
     let line1_exited = agent_item_line(&state, 0, 0);
     let line2_exited = agent_item_line(&state, 0, 1);
     assert!(
-        line1_exited.contains(&format!(
-            "{} {}",
-            text::AGENT_STATUS_RING,
-            text::AGENT_EXITED_LABEL
-        )),
-        "{line1_exited:?}"
-    );
-    assert!(
-        !line1_exited.contains("claude"),
-        "exited agent item must not show old agent name on line 1: {line1_exited:?}"
+        line1_exited.contains(&format!("{} claude", text::AGENT_STATUS_RING)),
+        "exited agent item shows muted original agent name on line 1: {line1_exited:?}"
     );
     assert!(line1_exited.contains("[T1 P1]"), "{line1_exited:?}");
     assert!(line2_exited.contains("└─ Auth Flow"), "{line2_exited:?}");
 
     let buf = render_buffer(&state);
-    let label_x = line1_exited[..line1_exited
-        .find(text::AGENT_EXITED_LABEL)
-        .expect("label col")]
+    let label_x = line1_exited[..line1_exited.find("claude").expect("label col")]
         .chars()
         .count() as u16;
     assert!(
         buf[(label_x, sections.agents.y)]
             .modifier
             .contains(Modifier::DIM),
-        "fallback label uses muted style"
+        "exited agent label uses muted style"
+    );
+
+    // Removing custom title falls back to muted bound session title on line 2.
+    update::remove_agent_title(&mut state, 0, 0, pane, AgentKind::Claude);
+    let line2_session = agent_item_line(&state, 0, 1);
+    assert!(
+        line2_session.contains("└─ Session fallback"),
+        "expected session title fallback: {line2_session:?}"
     );
 
     // Launching a new agent in the same pane restores live agent label on line 1.
@@ -90,5 +96,4 @@ fn exited_retained_agent_renders_fallback_label_instead_of_agent_name_on_first_l
     ));
     let line1_relaunched = agent_item_line(&state, 0, 0);
     assert!(line1_relaunched.contains("● codex"), "{line1_relaunched:?}");
-    assert!(!line1_relaunched.contains(text::AGENT_EXITED_LABEL));
 }

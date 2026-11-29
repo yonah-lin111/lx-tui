@@ -585,7 +585,9 @@ pub(crate) fn should_sync_before_terminal_event(state: &AppState, event: &Termin
 
 /// 判断焦点 `lx` 窗格按裸 `Enter` 时是否即将执行 `/new`（或别名 `/clear`）。
 fn is_focused_lx_new_command(state: &AppState) -> bool {
-    let pane = state.active_tab().layout.focus();
+    let Some(pane) = state.active_lx_pane_id() else {
+        return false;
+    };
     let Some(target) = state
         .pane_anywhere(pane)
         .filter(|target| target.view == PaneView::Lx)

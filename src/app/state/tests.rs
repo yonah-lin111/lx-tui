@@ -852,3 +852,62 @@ fn session_cwd_for_pane_prefers_active_cwd_and_falls_back_to_workspace_cwd() {
         .reset();
     assert_eq!(state.session_cwd_for_pane(pane), workspace_cwd);
 }
+
+#[test]
+fn right_web_pane_is_isolated_from_workspace_panes_and_reachable_via_lx_helpers() {
+    let mut state = AppState::demo();
+    let web_id = state.right_web_id;
+
+    assert!(state.is_right_web_pane(web_id));
+    assert!(state.is_lx_pane(web_id));
+    assert!(!state.all_pane_ids().contains(&web_id));
+    assert!(!state.all_active_pty_pane_ids().contains(&web_id));
+    assert!(state.all_lx_pane_ids().contains(&web_id));
+    assert!(state.workspace_for_pane(web_id).is_none());
+    assert!(state.workspace_cwd_for_pane(web_id).is_none());
+
+    let pane = state.pane_anywhere(web_id).expect("right web pane");
+    assert_eq!(pane.kind, PaneKind::Placeholder);
+    assert_eq!(pane.view, PaneView::Lx);
+    assert!(pane.lx.web_only);
+    assert_eq!(pane.lx.entry, LxEntry::AiWeb);
+    assert_eq!(
+        pane.lx.chat.status.model_name.as_deref(),
+        Some(crate::ui::text::AI_WEB_SITE_DEEPSEEK)
+    );
+
+    assert!(state.pane_mut_anywhere(web_id).is_some());
+
+    // active_lx_pane_id 仅在 Web Tab 且焦点在 Web 时返回 right_web_id
+    assert_eq!(state.active_lx_pane_id(), None);
+    state.right_tab = RightTab::Web;
+    state.set_focus(FocusedContainer::Web);
+    assert!(state.web_focused());
+    assert_eq!(state.active_lx_pane_id(), Some(web_id));
+    assert_eq!(state.compact_panel(), Some(CompactPanel::Right));
+
+    // web_reference_root_for_pane 跟随当前激活工作区/焦点终端 cwd
+    let ws1_cwd = PathBuf::from("/tmp/lx-web-ws-one");
+    let ws2_cwd = PathBuf::from("/tmp/lx-web-ws-two");
+    let term_cwd = PathBuf::from("/tmp/lx-web-term-cwd");
+    state.workspaces[0].cwd = Some(ws1_cwd.clone());
+    state.workspaces.push(Workspace::single_terminal(
+        "second".into(),
+        Some(ws2_cwd.clone()),
+    ));
+    assert_eq!(state.web_reference_root_for_pane(web_id), Some(ws1_cwd));
+    let focus = state.active_tab().layout.focus();
+    state.pane_mut_anywhere(focus).expect("focus").cwd = Some(term_cwd.clone());
+    assert_eq!(state.web_reference_root_for_pane(web_id), Some(term_cwd));
+    state.active_workspace = 1;
+    assert_eq!(state.web_reference_root_for_pane(web_id), Some(ws2_cwd));
+
+    // 独立 lx 模式下不暴露 right_web
+    let standalone = AppState::standalone_lx();
+    assert!(!standalone.is_right_web_pane(standalone.right_web_id));
+    assert!(
+        !standalone
+            .all_lx_pane_ids()
+            .contains(&standalone.right_web_id)
+    );
+}

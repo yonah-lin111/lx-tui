@@ -19,7 +19,7 @@ fn installed() -> Vec<InstalledAgent> {
     vec![
         agent(AgentKind::Claude, "claude"),
         agent(AgentKind::OpenCode, "opencode2"),
-        agent(AgentKind::Kimi, "kimi"),
+        agent(AgentKind::Codex, "codex"),
     ]
 }
 
@@ -206,7 +206,7 @@ fn query_filters_by_label_command_and_alias() {
         agent(AgentKind::Claude, "claude"),
         agent(AgentKind::OpenCode, "opencode2"),
         agent(AgentKind::Antigravity, "agy"),
-        agent(AgentKind::Kimi, "kimi"),
+        agent(AgentKind::Codex, "codex"),
     ];
     open_new_agent_dialog(&mut state, 0);
 
@@ -223,7 +223,7 @@ fn query_filters_by_label_command_and_alias() {
     assert_eq!(filtered(&state), Some(vec![2]), "启动别名命中");
 
     apply_new_agent_key(&mut state, OverlayKey::Clear);
-    type_query(&mut state, "kimi");
+    type_query(&mut state, "codex");
     assert_eq!(filtered(&state), Some(vec![3]));
 }
 
@@ -232,7 +232,7 @@ fn enter_creates_only_the_filtered_selection() {
     let mut state = AppState::demo();
     with_dialog(&mut state);
 
-    type_query(&mut state, "kimi");
+    type_query(&mut state, "codex");
     apply_new_agent_key(&mut state, OverlayKey::Enter);
 
     assert!(state.overlay.is_none());
@@ -243,7 +243,7 @@ fn enter_creates_only_the_filtered_selection() {
             .pane_anywhere(pane)
             .and_then(|target| target.pending_launch.as_ref())
             .map(|launch| launch.command.as_str()),
-        Some("kimi")
+        Some("codex")
     );
 }
 
@@ -291,11 +291,11 @@ fn paste_cut_and_query_edit_reset_selection_viewport_and_double_click() {
     assert!(state.new_agent_click.is_some());
 
     // 改词必须清空双击计数，避免过滤后换了 Agent 被误判双击创建。
-    type_query(&mut state, "k");
+    type_query(&mut state, "co");
     assert!(state.new_agent_click.is_none());
 
     // 粘贴进搜索框并重置高亮与视口。
-    assert!(crate::app::update::apply_overlay_paste(&mut state, "imi"));
+    assert!(crate::app::update::apply_overlay_paste(&mut state, "dex"));
     assert_eq!(filtered(&state), Some(vec![2]));
     assert_eq!(selected(&state), Some(0));
 
@@ -303,7 +303,7 @@ fn paste_cut_and_query_edit_reset_selection_viewport_and_double_click() {
     apply_new_agent_key(&mut state, OverlayKey::SelectAll);
     assert!(crate::app::update::has_visible_selection(&state));
     let cut = crate::app::update::cut_overlay_selected_text(&mut state);
-    assert_eq!(cut.as_deref(), Some("kimi"));
+    assert_eq!(cut.as_deref(), Some("codex"));
     assert_eq!(filtered(&state).map(|rows| rows.len()), Some(3));
     assert_eq!(selected(&state), Some(0));
 }

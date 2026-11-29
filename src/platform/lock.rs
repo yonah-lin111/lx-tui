@@ -63,7 +63,7 @@ pub fn try_lock_named(group: &str, name: &str) -> io::Result<Option<FileGuard>> 
     lock_file(&root, name, Duration::ZERO)
 }
 
-/// 锁根目录：与数据库同环境的 `~/.lx-t[-dev]/locks`。
+/// 锁根目录：与进程真实生效数据库对齐，确保宿主、嵌套 `lx` 与 CLI 落在同一锁目录。
 pub fn lock_root() -> io::Result<PathBuf> {
     #[cfg(test)]
     if let Some(home) = super::test_home_override() {
@@ -73,21 +73,40 @@ pub fn lock_root() -> io::Result<PathBuf> {
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory unavailable"))?;
-    // 显式覆盖数据库路径时，锁目录也必须跟着同一份 DB 走：否则两个实例用不同
-    // `LX_TUI_ENV` 打开同一个 DB，却落在 dev/prod 两个互不相干的锁目录。
-    if let Some(db) = std::env::var_os("LX_TUI_DB_PATH").filter(|value| !value.is_empty()) {
-        let key = super::path_key(Path::new(&db));
-        return Ok(home
-            .join(".lx-t")
-            .join("locks")
-            .join(format!("db-{:016x}", hash(key.as_bytes()))));
+    let effective_db = crate::db::active_or_default_db_path().ok();
+    Ok(lock_root_for_db(
+        &home,
+        crate::platform::dev_environment(),
+        effective_db.as_deref(),
+    ))
+}
+
+/// 根据目标数据库路径映射锁根目录：
+/// - 标准默认主 dev 库 (`~/.lx-t-dev/db/lx.db`) → `~/.lx-t-dev/locks`
+/// - 标准默认主 prod 库 (`~/.lx-t/db/lx.db`) → `~/.lx-t/locks`
+/// - worktree 隔离库或显式 `LX_TUI_DB_PATH` → 按规范化路径哈希到 `~/.lx-t/locks/db-<hash>`，
+///   保证不同 `LX_TUI_ENV`、宿主与嵌套进程打开同一库文件时始终使用同一个锁目录。
+fn lock_root_for_db(home: &Path, is_dev: bool, db: Option<&Path>) -> PathBuf {
+    let standard_dev = home.join(".lx-t-dev").join("db").join("lx.db");
+    let standard_prod = home.join(".lx-t").join("db").join("lx.db");
+    if let Some(db_path) = db {
+        if db_path == standard_dev {
+            return home.join(".lx-t-dev").join("locks");
+        }
+        if db_path == standard_prod {
+            return home.join(".lx-t").join("locks");
+        }
+        return db_scoped_lock_root(home, db_path);
     }
-    let root = if crate::platform::dev_environment() {
-        ".lx-t-dev"
-    } else {
-        ".lx-t"
-    };
-    Ok(home.join(root).join("locks"))
+    let root = if is_dev { ".lx-t-dev" } else { ".lx-t" };
+    home.join(root).join("locks")
+}
+
+fn db_scoped_lock_root(home: &Path, db: &Path) -> PathBuf {
+    let key = super::path_key(db);
+    home.join(".lx-t")
+        .join("locks")
+        .join(format!("db-{:016x}", hash(key.as_bytes())))
 }
 
 /// 稳定路径键：优先 canonicalize；失败时用父目录规范化结果拼文件名。
@@ -164,5 +183,37 @@ mod tests {
         let first = try_lock_named("tests-lock", "a").expect("lock");
         let second = try_lock_named("tests-lock", "b").expect("lock");
         assert!(first.is_some() && second.is_some());
+    }
+
+    #[test]
+    fn db_scoped_lock_root_isolates_distinct_database_paths() {
+        let home = Path::new("/tmp/lx-home");
+        let left = db_scoped_lock_root(home, Path::new("/tmp/a/lx.db"));
+        let right = db_scoped_lock_root(home, Path::new("/tmp/b/lx.db"));
+        assert_ne!(left, right);
+        assert_eq!(left, db_scoped_lock_root(home, Path::new("/tmp/a/lx.db")));
+    }
+
+    #[test]
+    fn lock_root_for_db_aligns_standard_and_worktree_databases() {
+        let home = Path::new("/tmp/lx-home");
+        let std_dev = home.join(".lx-t-dev/db/lx.db");
+        let std_prod = home.join(".lx-t/db/lx.db");
+        let wt_dev = home.join(".lx-t-dev/db/worktrees/feat-x/lx.db");
+
+        // 宿主与嵌套 lx 打开标准主 dev 库，必须落在同一个 ~/.lx-t-dev/locks
+        assert_eq!(
+            lock_root_for_db(home, true, Some(&std_dev)),
+            home.join(".lx-t-dev/locks")
+        );
+        assert_eq!(
+            lock_root_for_db(home, false, Some(&std_prod)),
+            home.join(".lx-t/locks")
+        );
+        // worktree 隔离库无论是宿主直接打开还是嵌套继承，都落在同一哈希目录
+        assert_eq!(
+            lock_root_for_db(home, true, Some(&wt_dev)),
+            db_scoped_lock_root(home, &wt_dev)
+        );
     }
 }

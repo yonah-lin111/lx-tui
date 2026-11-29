@@ -65,11 +65,12 @@ pub enum WheelRouting {
     HostScroll,
 }
 
-/// 旁观解析器：记录清屏（ED2）与嵌套 `lx` 右键透传区 OSC，供 `feed` 消费。
+/// 旁观解析器：记录清屏（ED2）与嵌套 `lx` 右键透传区 / 会话绑定 OSC，供 `feed` 消费。
 #[derive(Debug, Default)]
 struct ClearWatcher {
     erase_display: bool,
     lx_rc_update: Option<Option<Rect>>,
+    lx_session_update: Option<Option<String>>,
 }
 
 impl Perform for ClearWatcher {
@@ -88,17 +89,36 @@ impl Perform for ClearWatcher {
     }
 
     fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
-        let [b"777", b"lx-rc", payload] = params else {
-            return;
-        };
-        if *payload == b"none" {
-            self.lx_rc_update = Some(None);
-            return;
-        }
-        if let Some(rect) = parse_lx_rc_rect(payload) {
-            self.lx_rc_update = Some(Some(rect));
+        match params {
+            [b"777", b"lx-rc", payload] => {
+                if *payload == b"none" {
+                    self.lx_rc_update = Some(None);
+                } else if let Some(rect) = parse_lx_rc_rect(payload) {
+                    self.lx_rc_update = Some(Some(rect));
+                }
+            }
+            [b"777", b"lx-session", payload] => {
+                if *payload == b"none" {
+                    self.lx_session_update = Some(None);
+                } else if let Some(session_id) = parse_lx_session_id(payload) {
+                    self.lx_session_update = Some(Some(session_id));
+                }
+            }
+            _ => {}
         }
     }
+}
+
+/// 解析 `OSC 777;lx-session;<id>` 载荷：仅接受非空、无控制/空白字符且长度不超过 128 字节的 UTF-8 标识。
+fn parse_lx_session_id(payload: &[u8]) -> Option<String> {
+    if payload.is_empty() || payload.len() > 128 {
+        return None;
+    }
+    let text = std::str::from_utf8(payload).ok()?.trim();
+    if text.is_empty() || text.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return None;
+    }
+    Some(text.to_string())
 }
 
 /// 解析 `OSC 777;lx-rc;x,y,w,h` 矩形载荷；仅接受非空矩形。
@@ -125,6 +145,10 @@ pub struct Terminal {
     size: GridSize,
     title: Option<String>,
     lx_right_click_zone: Option<Rect>,
+    /// 嵌套 `lx` 经 `OSC 777;lx-session` 上报的当前会话 ID（不随备用屏退出清空）。
+    lx_session_id: Option<String>,
+    /// 最近一次 `feed` 捕获到的 `lx-session` 变更，供应用层同步侧栏绑定。
+    lx_session_update: Option<Option<String>>,
 }
 
 impl Terminal {
@@ -156,6 +180,8 @@ impl Terminal {
             size,
             title: None,
             lx_right_click_zone: None,
+            lx_session_id: None,
+            lx_session_update: None,
         }
     }
 
@@ -163,14 +189,20 @@ impl Terminal {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.clear_watcher.erase_display = false;
         self.clear_watcher.lx_rc_update = None;
+        self.clear_watcher.lx_session_update = None;
         self.clear_parser.advance(&mut self.clear_watcher, bytes);
         let erase_display = self.clear_watcher.erase_display;
         let lx_rc_update = self.clear_watcher.lx_rc_update.take();
+        let lx_session_update = self.clear_watcher.lx_session_update.take();
 
         self.parser.advance(&mut self.term, bytes);
 
         if let Some(zone) = lx_rc_update {
             self.lx_right_click_zone = zone;
+        }
+        if let Some(session_update) = lx_session_update {
+            self.lx_session_id = session_update.clone();
+            self.lx_session_update = Some(session_update);
         }
         if !self.term.mode().contains(TermMode::ALT_SCREEN) {
             self.lx_right_click_zone = None;
@@ -232,6 +264,27 @@ impl Terminal {
     /// 清空嵌套 `lx` 上报的右键透传区域（如子进程退出时防止陈旧区域阻塞外层窗格菜单）。
     pub fn clear_lx_right_click_zone(&mut self) {
         self.lx_right_click_zone = None;
+    }
+
+    /// 嵌套 `lx` 最近一次上报的会话 ID。
+    pub fn lx_session_id(&self) -> Option<&str> {
+        self.lx_session_id.as_deref()
+    }
+
+    /// 取出最近一次 `feed` 收到的 `lx-session` 变更（`Some(Some(id))` 绑定，`Some(None)` 清空）。
+    pub fn take_lx_session_update(&mut self) -> Option<Option<String>> {
+        self.lx_session_update.take()
+    }
+
+    /// 清除 `lx_session_id`（例如窗格切换为其他非 lx Agent 时）。
+    pub fn clear_lx_session_id(&mut self) {
+        self.lx_session_id = None;
+        self.lx_session_update = None;
+    }
+
+    /// 清除残留 OSC 终端标题（例如复用存活 shell 重开新会话前）。
+    pub fn clear_title(&mut self) {
+        self.title = None;
     }
 
     /// 当前滚轮去向：鼠标上报优先，其次备用屏 alternate scroll，最后本地回滚。

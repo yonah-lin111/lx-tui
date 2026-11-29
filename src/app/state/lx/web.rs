@@ -300,8 +300,116 @@ impl ModelPicker {
 pub struct WebReportRunning {
     pub operation_id: String,
     pub source_session_id: Option<String>,
+    /// 发起 `/report` 时所在的工作区索引：右侧 `Web` 完成交接时必须回到原工作区开标签页。
+    pub source_workspace: usize,
     pub site: AiWebSite,
     pub target_entry: super::LxEntry,
     pub started_at_ms: i64,
     pub elapsed_ms: Option<i64>,
+}
+
+impl super::Lx {
+    /// 构造仅承载 Web 模式的 `Lx` 实例（右侧 `Web` Tab 使用）：
+    /// 锁定 `LxEntry::AiWeb`，隐藏一级入口行与 `/exit`，支持首页 `←`/`→` 直切站点。
+    pub fn web_only() -> Self {
+        let mut lx = Self::new();
+        lx.entry = super::LxEntry::AiWeb;
+        lx.web_only = true;
+        lx.sync_ai_web_status();
+        lx
+    }
+
+    /// 同步 AI Web 底部状态行（站点/模型名、思考等级与流状态，隐藏 API 供应商与上下文占用）。
+    pub fn sync_ai_web_status(&mut self) {
+        match self.ai_web_site {
+            AiWebSite::Deepseek => {
+                self.chat.status.model_name = Some(text::AI_WEB_SITE_DEEPSEEK.to_string());
+                self.chat.status.variant = match self.ai_web_config.deepseek_thinking {
+                    DeepseekThinkingMode::DeepThink => Some(text::DEEPSEEK_THINKING_ON.to_string()),
+                    DeepseekThinkingMode::Off => None,
+                };
+            }
+            AiWebSite::Gemini => {
+                self.chat.status.model_name = Some(text::ai_web_model_label(
+                    AiWebSite::Gemini,
+                    self.ai_web_config.gemini_model.id(),
+                ));
+                self.chat.status.variant =
+                    Some(self.ai_web_config.gemini_thinking.id().to_string());
+            }
+            AiWebSite::Grok => {
+                self.chat.status.model_name = Some(text::ai_web_model_label(
+                    AiWebSite::Grok,
+                    self.ai_web_config.grok_model.id(),
+                ));
+                self.chat.status.variant = None;
+            }
+        }
+        self.chat.status.provider_name = None;
+        self.chat.status.context_limit = None;
+        self.chat.status.input_tokens = None;
+        self.chat.status.streaming = self.chat.request.is_busy();
+    }
+
+    /// 切离右侧 `Web` Tab 时收起指向可见位置的瞬时浮层与输入框选区；
+    /// 保留输入草稿、对话记录、选中站点、模型配置与在途流/报告状态。
+    pub fn clear_transient_popups(&mut self) {
+        self.panel = None;
+        self.refer = None;
+        self.refer_suppressed = false;
+        self.slash = None;
+        self.mention.suppress();
+        self.paste_cancel();
+        self.text_paste_cancel();
+        self.clear_preview_selection();
+        self.clear_text_selection();
+    }
+}
+
+impl super::LxEntry {
+    /// CLI 参数稳定名（用于 `lx chat --entry` 与 Web `/report` handoff）。
+    pub const fn cli_name(self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::Hybrid => "hybrid",
+            Self::Automation => "automation",
+            Self::AiWeb => "web",
+        }
+    }
+
+    /// 从 CLI / handoff 字符串解析入口（大小写不敏感）。
+    pub fn from_cli_name(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "native" => Some(Self::Native),
+            "hybrid" => Some(Self::Hybrid),
+            "automation" => Some(Self::Automation),
+            "web" => Some(Self::AiWeb),
+            _ => None,
+        }
+    }
+}
+
+impl crate::app::effects::Effect {
+    /// 是否属于 AI Web 效应（流、重置、`/report` 生成与跨容器交接、图片下载，
+    /// 或 AI Web 窗格/会话下的历史读写）。
+    ///
+    /// 持久化泵（`db::service::is_network_effect`）与事件层（`event::chat::web::is_ai_web_effect`）
+    /// 共用此唯一来源，避免新增 AI Web 效应时两边白名单漂移导致效应被持久化层静默丢弃。
+    pub fn is_ai_web(&self, state: &crate::app::state::AppState) -> bool {
+        use crate::app::effects::Effect;
+        match self {
+            Effect::StartAiWebStream { .. }
+            | Effect::ResetAiWebSession { .. }
+            | Effect::GenerateWebReport { .. }
+            | Effect::LaunchWebReportTab { .. }
+            | Effect::DownloadAiWebOriginalImage { .. } => true,
+            Effect::ListChatSessions { pane } => state
+                .pane_anywhere(*pane)
+                .is_some_and(|p| p.lx.entry == super::LxEntry::AiWeb),
+            Effect::LoadChatSession { session_id, .. }
+            | Effect::RenameChatSession { session_id, .. }
+            | Effect::DeleteChatSession { session_id, .. } => is_ai_web_session(session_id),
+            _ => false,
+        }
+    }
 }

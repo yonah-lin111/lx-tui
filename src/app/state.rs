@@ -68,8 +68,8 @@ pub use lx::{
 pub use openclaw::OpenClawRuntimeState;
 pub use openclaw_notice::{MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind};
 pub use pane::{
-    AgentPromptRef, AgentTitleOverride, Direction, Pane, PaneKind, PaneView, PendingAgentLaunch,
-    SidebarAgentEntry, Tab,
+    AgentPromptRef, AgentSessionBinding, AgentTitleOverride, Direction, Pane, PaneKind, PaneView,
+    PendingAgentLaunch, SidebarAgentEntry, Tab,
 };
 pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory};
 pub use sidebar_agents::AgentPromptPairState;
@@ -189,6 +189,10 @@ pub struct AppState {
     pub right_tab: RightTab,
     /// 鼠标悬停的 tab（仅未激活那个会显示悬停反馈）。
     pub right_tab_hover: Option<RightTab>,
+    /// 右侧容器全局 `Web` 面板的稳定标识（不加入工作区布局树，不启动 PTY）。
+    pub right_web_id: PaneId,
+    /// 右侧容器全局 `Web` 面板载荷（纯 Web 模式 `Lx` 对话，跨工作区与 Tab 保活）。
+    pub right_web: Pane,
     pub workspaces: Vec<Workspace>,
     pub active_workspace: usize,
     /// 左侧栏工作区历史列表状态（视图模式、过滤、选中与滚动）。
@@ -259,6 +263,12 @@ pub struct AppState {
     pub new_agent_click: Option<(usize, Instant)>,
     /// 拖拽 New agent 弹窗滚动条 thumb 时相对顶部的抓取偏移。
     pub new_agent_scroll_drag: Option<u16>,
+    /// Bind session 弹窗行双击判定：`(行下标, 时刻)`。
+    pub bind_session_click: Option<(usize, Instant)>,
+    /// 拖拽 Bind session 弹窗滚动条 thumb 时相对顶部的抓取偏移。
+    pub bind_session_scroll_drag: Option<u16>,
+    /// Bind session 弹窗异步发现请求序号生成器。
+    pub bind_session_request_seq: u64,
     /// 正在拖动排序的工作区当前索引；None 表示未拖拽。
     pub workspace_drag: Option<usize>,
     /// 拖拽是否已产生指针移动；按下未移动时不整块反显。
@@ -397,14 +407,70 @@ impl AppState {
         self.focused == FocusedContainer::Panes
     }
 
+    /// 右侧 Web 面板是否持有键盘焦点。
+    pub fn web_focused(&self) -> bool {
+        self.focused == FocusedContainer::Web
+    }
+
+    /// 指定标识是否为全局右侧 `Web` 面板（独立 `lx` 窗口模式下恒为 false）。
+    pub fn is_right_web_pane(&self, id: PaneId) -> bool {
+        !self.standalone_lx && id == self.right_web_id
+    }
+
+    /// 右侧 `Web` 面板当前是否处于可见状态（桌面未折叠或紧凑正展示右栏）。
+    pub fn is_right_web_visible(&self) -> bool {
+        !self.standalone_lx
+            && self.right_tab == RightTab::Web
+            && if self.compact_restore.is_some() {
+                self.compact_panel() == Some(CompactPanel::Right)
+            } else {
+                !self.prompt_collapsed
+            }
+    }
+
+    /// 当前接收 `Lx` 输入/粘贴/选区复制的目标窗格标识。
+    pub fn active_lx_pane_id(&self) -> Option<PaneId> {
+        if !self.standalone_lx && self.web_focused() && self.right_tab == RightTab::Web {
+            return Some(self.right_web_id);
+        }
+        let id = self.active_tab().layout.focus();
+        self.pane_anywhere(id)
+            .filter(|pane| pane.view == PaneView::Lx)
+            .map(|_| id)
+    }
+
+    /// 全部可能承载 `Lx` 视图的窗格标识：工作区窗格 + 全局右侧 `Web` 面板。
+    pub fn all_lx_pane_ids(&self) -> Vec<PaneId> {
+        let mut ids = self.all_pane_ids();
+        if !self.standalone_lx {
+            ids.push(self.right_web_id);
+        }
+        ids
+    }
+
+    /// AI Web 路径引用（`@` 扫描与发送文件解析）的工作目录基准。
+    /// 右侧 `Web` 全局共享，动态跟随当前激活工作区（优先焦点终端实时 cwd，回退工作区 cwd）。
+    pub fn web_reference_root_for_pane(&self, id: PaneId) -> Option<PathBuf> {
+        if self.is_right_web_pane(id) {
+            return self
+                .active_terminal_cwd()
+                .or_else(|| self.active_workspace().cwd.clone());
+        }
+        self.pane_anywhere(id)
+            .and_then(|pane| pane.cwd.clone())
+            .or_else(|| self.workspace_cwd_for_pane(id))
+    }
+
     /// 紧凑模式下当前应全屏显示的侧栏；None 表示显示 Chat。
     ///
-    /// 焦点是唯一真源：焦点在侧栏就是全屏左栏，焦点在 Prompt/Todo 就是全屏右栏，
+    /// 焦点是唯一真源：焦点在侧栏就是全屏左栏，焦点在 Prompt/Todo/Web 就是全屏右栏，
     /// 回到主区即回到 Chat。
     pub fn compact_panel(&self) -> Option<CompactPanel> {
         match self.focused {
             FocusedContainer::Sidebar => Some(CompactPanel::Left),
-            FocusedContainer::Prompt | FocusedContainer::Todo => Some(CompactPanel::Right),
+            FocusedContainer::Prompt | FocusedContainer::Todo | FocusedContainer::Web => {
+                Some(CompactPanel::Right)
+            }
             FocusedContainer::Panes => None,
         }
     }
@@ -453,6 +519,8 @@ impl AppState {
             prompt_left: false,
             right_tab: RightTab::Prompt,
             right_tab_hover: None,
+            right_web_id: PaneId::alloc(),
+            right_web: Pane::right_web(),
             workspaces: vec![Workspace {
                 name,
                 tabs: vec![Tab::single_terminal()],
@@ -503,6 +571,9 @@ impl AppState {
             installed_agents: Vec::new(),
             new_agent_click: None,
             new_agent_scroll_drag: None,
+            bind_session_click: None,
+            bind_session_scroll_drag: None,
+            bind_session_request_seq: 0,
             workspace_drag: None,
             workspace_dragging: false,
             workspace_drag_moved: false,
@@ -755,8 +826,11 @@ impl AppState {
         self.active_tab_mut().pane_mut(focus)
     }
 
-    /// 任意工作区/标签中的窗格；PTY 装配与只读查询使用。
+    /// 任意工作区/标签中的窗格（含右侧全局 `Web` 面板）；PTY 装配与只读查询使用。
     pub fn pane_anywhere(&self, id: PaneId) -> Option<&Pane> {
+        if self.is_right_web_pane(id) {
+            return Some(&self.right_web);
+        }
         self.workspaces
             .iter()
             .flat_map(|workspace| workspace.tabs.iter())
@@ -844,8 +918,11 @@ impl AppState {
         self.selection = Some(Selection::full(self.prompt.id(), max_row, max_col));
     }
 
-    /// 任意工作区/标签中的窗格（可变）；PTY 输出按窗格标识投递。
+    /// 任意工作区/标签中的窗格（可变，含右侧全局 `Web` 面板）；PTY 输出按窗格标识投递。
     pub fn pane_mut_anywhere(&mut self, id: PaneId) -> Option<&mut Pane> {
+        if self.is_right_web_pane(id) {
+            return Some(&mut self.right_web);
+        }
         for workspace in &mut self.workspaces {
             for tab in &mut workspace.tabs {
                 if let Some(pane) = tab.pane_mut(id) {
@@ -892,7 +969,7 @@ impl AppState {
     ///
     /// 工作区窗格是纯终端（`Terminal` 视图），只有独立窗口的 `Lx` 窗格参与心跳。
     pub fn has_streaming_lx(&self) -> bool {
-        self.all_pane_ids().into_iter().any(|pane| {
+        self.all_lx_pane_ids().into_iter().any(|pane| {
             self.pane_anywhere(pane).is_some_and(|target| {
                 target.view == PaneView::Lx
                     && (target.lx.chat.status.streaming

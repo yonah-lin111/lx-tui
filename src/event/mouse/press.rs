@@ -15,7 +15,7 @@ use crate::tiling::{self, PaneId};
 use crate::ui;
 use crate::ui::right_panel::prompt::geometry::{PromptToolbarButton, prompt_toolbar_button_at};
 
-use super::super::overlay::{confirm_close_scrollbar_press, handle_overlay_click};
+use super::super::overlay::handle_overlay_click;
 use super::super::paste;
 use super::super::session::{Geometry, ensure_workspace_visible, reveal_active_tab, write_to_pane};
 use super::hit::{
@@ -31,7 +31,9 @@ use super::hover::reset_pointer_shape;
 use super::wheel::forward_pane_mouse_event;
 
 mod lx;
+mod overlay_scrollbar;
 mod right_click;
+mod todo;
 
 pub(crate) use right_click::handle_mouse_down_right;
 
@@ -59,6 +61,7 @@ pub(crate) fn handle_mouse_down_left(
     state.referenced_search_scroll_drag = None;
     state.referenced_menu_scroll_drag = None;
     state.new_agent_scroll_drag = None;
+    state.bind_session_scroll_drag = None;
     state.task_scroll_drag = None;
     state.task_list_scroll_drag = None;
     state.task_agents_scroll_drag = None;
@@ -92,153 +95,7 @@ pub(crate) fn handle_mouse_down_left(
         }
     }
     if state.overlay.is_some() {
-        // `/connect` 模态的滚动条独立于模态点击：命中轨道/thumb 时滚动视口后再走浮层点击。
-        if let Some(Overlay::Connect(panel)) = state.overlay.as_ref()
-            && let Some(layout) = ui::overlay::connect_layout(*screen, panel)
-            && let Some(bar) = layout.scrollbar
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => state.connect_scroll_drag = Some(grab),
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_connect_viewport(state, offset, layout.visible) {
-                        *dirty = true;
-                    }
-                }
-            }
-            return;
-        }
-        // 引用文件夹搜索弹窗的滚动条独立于模态点击：命中轨道/thumb 时滚动视口后再走浮层点击。
-        if let Some(Overlay::ReferencedFolderSearch(search)) = state.overlay.as_ref()
-            && let Some(layout) = ui::overlay::referenced_search_layout(*screen, search)
-            && let Some(bar) = layout.scrollbar
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => state.referenced_search_scroll_drag = Some(grab),
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_referenced_search_viewport(state, offset, layout.visible()) {
-                        *dirty = true;
-                    }
-                }
-            }
-            return;
-        }
-        // 引用文件夹目录弹窗滚动条同上：命中轨道/thumb 时滚动视口后再走浮层点击。
-        if let Some(Overlay::ReferencedFolderMenu(menu)) = state.overlay.as_ref() {
-            let layout = ui::overlay::referenced_menu_layout(*screen, menu);
-            if let Some(bar) = layout.scrollbar
-                && bar.track.contains((mouse.column, mouse.row).into())
-            {
-                match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                    Some(grab) => state.referenced_menu_scroll_drag = Some(grab),
-                    None => {
-                        let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                        if update::set_referenced_menu_viewport(state, offset, layout.visible()) {
-                            *dirty = true;
-                        }
-                    }
-                }
-                return;
-            }
-        }
-        // 失效工作区确认弹窗的滚动条同上：命中轨道/thumb 时滚动列表视口后再走浮层点击。
-        if confirm_close_scrollbar_press(state, *screen, mouse.column, mouse.row) {
-            *dirty = true;
-            return;
-        }
-        // New agent 弹窗滚动条：命中轨道/thumb 时滚动视口后再走浮层点击。
-        if let Some(Overlay::NewAgent(dialog)) = state.overlay.as_ref()
-            && let Some(shell) = ui::overlay::new_agent_shell(*screen, dialog.agents.len())
-            && let Some(bar) = ui::overlay::new_agent_scrollbar(&shell, dialog)
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => state.new_agent_scroll_drag = Some(grab),
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_new_agent_viewport(state, offset, bar.visible) {
-                        *dirty = true;
-                    }
-                }
-            }
-            return;
-        }
-        // Move todo 弹窗滚动条：命中轨道/thumb 时滚动视口后再走浮层点击。
-        if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
-            && let Some(shell) = ui::overlay::move_todo_shell(*screen, dialog)
-            && let Some(bar) = ui::overlay::move_todo_scrollbar(&shell, dialog)
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => {
-                    if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_mut() {
-                        dialog.scroll_drag = Some(grab);
-                    }
-                }
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_move_todo_viewport(state, offset, bar.visible) {
-                        *dirty = true;
-                    }
-                }
-            }
-            return;
-        }
-        // OpenClaw Notice 模态滚动条：点 thumb 只登记抓取偏移（不跳变），轨道点击定位视口。
-        if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref()
-            && let Some(layout) = ui::overlay::compute_notice_layout(
-                *screen,
-                &state.openclaw_notices,
-                dialog,
-                ui::main_content::lx::current_epoch_ms(),
-            )
-            && let Some(bar) = layout.scrollbar
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => {
-                    if let Some(Overlay::OpenClawNotice(dialog)) = state.overlay.as_mut() {
-                        dialog.scroll_drag = Some(grab);
-                    }
-                    *dirty = true;
-                }
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_openclaw_notice_scroll(state, offset, layout.max_scroll) {
-                        *dirty = true;
-                    }
-                }
-            }
-            return;
-        }
-        // OpenClaw Tasks 模态滚动条：与 Notice 同一套 thumb 抓取/轨道定位语义。
-        if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref()
-            && let Some(layout) = ui::overlay::compute_tasks_layout(
-                *screen,
-                state,
-                dialog,
-                ui::main_content::lx::current_epoch_ms(),
-            )
-            && let Some(bar) = layout.scrollbar
-            && bar.track.contains((mouse.column, mouse.row).into())
-        {
-            match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
-                Some(grab) => {
-                    if let Some(Overlay::OpenClawTasks(dialog)) = state.overlay.as_mut() {
-                        dialog.scroll_drag = Some(grab);
-                    }
-                    *dirty = true;
-                }
-                None => {
-                    let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
-                    if update::set_openclaw_tasks_scroll(state, offset, layout.max_scroll) {
-                        *dirty = true;
-                    }
-                }
-            }
+        if overlay_scrollbar::handle_overlay_scrollbar_press(state, *screen, mouse, dirty) {
             return;
         }
         let was_menu = matches!(state.overlay, Some(Overlay::Menu(_)));
@@ -257,10 +114,8 @@ pub(crate) fn handle_mouse_down_left(
             update::reset_pane_scroll(state, pane);
         }
         let menu_stays_open = matches!(state.overlay, Some(Overlay::Menu(_)));
-        if (menu_item_clicked && !menu_stays_open) || was_new_ws {
+        if (menu_item_clicked && !menu_stays_open) || was_new_ws || !was_menu {
             ensure_workspace_visible(state, view);
-            reveal_active_tab(state, view);
-        } else if !was_menu {
             reveal_active_tab(state, view);
         }
         *dirty = true;
@@ -299,12 +154,12 @@ pub(crate) fn handle_mouse_down_left(
         }
     }
     // lx 页自己的 toast 盒：点击盒内关闭并消费点击，点击盒外关闭后继续处理本次点击。
-    if let Some((pane, _toast)) = lx_toast_at(rects, state, mouse.column, mouse.row) {
+    if let Some((pane, _toast)) = lx_toast_at(rects, view, state, mouse.column, mouse.row) {
         update::dismiss_lx_toast(state, pane);
         *dirty = true;
         return;
     }
-    if dismiss_lx_toast_outside(rects, state, mouse.column, mouse.row) {
+    if dismiss_lx_toast_outside(rects, view, state, mouse.column, mouse.row) {
         *dirty = true;
     }
     if ui::exit_button_at(view, mouse.column, mouse.row) {
@@ -416,8 +271,10 @@ pub(crate) fn handle_mouse_down_left(
     {
         // 顶边框 tab 之外的空白属于容器控件区：吞掉，不聚焦编辑器。
         // Todo 面板例外：点容器任意位置都应让容器进入选中态（用户口径）。
-        if state.right_tab == crate::app::state::RightTab::Todo
-            && update::focus_todo_from_click(state)
+        if (state.right_tab == crate::app::state::RightTab::Todo
+            && update::focus_todo_from_click(state))
+            || (state.right_tab == crate::app::state::RightTab::Web
+                && update::focus_right_web(state))
         {
             *dirty = true;
         }
@@ -425,133 +282,12 @@ pub(crate) fn handle_mouse_down_left(
         && (!state.prompt_collapsed || view.compact)
         && view.right_panel.contains((mouse.column, mouse.row).into())
     {
-        // Todo 面板：按视图模式分别命中工具栏、搜索框/行或常规日程控件，最后空白吞掉。
-        let (mut changed, mut focus_on_click) = (false, true);
-        if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
-            if let Some(button) =
-                ui::right_panel::todo::button_at(view.right_panel, state, mouse.column, mouse.row)
-            {
-                focus_on_click = update::todo_button_enabled(state, button);
-                changed = update::apply_todo_button(state, button);
-            } else if let Some(char_idx) = ui::right_panel::todo::scope_list::search_char_at(
-                view.right_panel,
-                state,
-                mouse.column,
-                mouse.row,
-            ) {
-                let clicks = crate::app::selection::next_click_count(
-                    &mut state.selection_click,
-                    mouse.column,
-                    mouse.row,
-                    Instant::now(),
-                );
-                update::clear_selection(state);
-                state
-                    .todo
-                    .scope_list
-                    .search
-                    .begin_selection_with_clicks(char_idx, clicks);
-                state.todo_input_drag = true;
-                changed = true;
-            } else if let Some(index) = ui::right_panel::todo::scope_list::row_at(
-                view.right_panel,
-                state,
-                mouse.column,
-                mouse.row,
-            ) && let Some(item) =
-                update::build_todo_scope_rows(state).into_iter().nth(index)
-            {
-                changed = update::enter_todo_scope(state, item.scope);
-            }
-        } else if let Some(tab) = ui::right_panel::todo::todo_type_panel_tab_at(
-            view.right_panel,
-            state,
-            mouse.column,
-            mouse.row,
-        ) {
-            // `/` 类型面板顶栏 Tab：点击切换分类 Tab。
-            changed = update::select_todo_type_tab(state, tab);
-        } else if let Some(index) = ui::right_panel::todo::todo_type_panel_row_at(
-            view.right_panel,
-            state,
-            mouse.column,
-            mouse.row,
-        ) {
-            // `/` 类型面板：点击候选即采纳，不提交、不关闭编辑。
-            changed = update::click_todo_type(state, index);
-        } else if ui::right_panel::todo::todo_type_panel_rect(view.right_panel, state)
-            .is_some_and(|rect| rect.contains((mouse.column, mouse.row).into()))
-        {
-            // 面板空白/空态行/滚动条：吞掉点击，避免穿透到底层列表行触发提交。
-            changed = true;
-        } else if let Some(char_idx) = ui::right_panel::todo::edit_input_char_at(
-            view.right_panel,
-            state,
-            mouse.column,
-            mouse.row,
-        ) {
-            let clicks = crate::app::selection::next_click_count(
-                &mut state.selection_click,
-                mouse.column,
-                mouse.row,
-                Instant::now(),
-            );
-            update::clear_selection(state);
-            if let Some(input) = state.todo.edit_input_mut() {
-                input.begin_selection_with_clicks(char_idx, clicks);
-                state.todo.sync_type_panel();
-                state.todo_input_drag = true;
-                changed = true;
-            }
-        } else if let Some(button) =
-            ui::right_panel::todo::button_at(view.right_panel, state, mouse.column, mouse.row)
-        {
-            focus_on_click = update::todo_button_enabled(state, button);
-            changed = update::apply_todo_button(state, button);
-        } else if let Some(hit) = ui::right_panel::todo::week_strip_hit_at(
-            view.right_panel,
-            state,
-            mouse.column,
-            mouse.row,
-        ) {
-            changed = match hit {
-                ui::right_panel::todo::WeekStripHit::PrevWeek => update::shift_todo_week(state, -1),
-                ui::right_panel::todo::WeekStripHit::NextWeek => update::shift_todo_week(state, 1),
-                ui::right_panel::todo::WeekStripHit::PrevDay => update::shift_todo_day(state, -1),
-                ui::right_panel::todo::WeekStripHit::NextDay => update::shift_todo_day(state, 1),
-                ui::right_panel::todo::WeekStripHit::Day(date) => {
-                    update::select_todo_date(state, date)
-                }
-            };
-        } else if let Some(hit) =
-            ui::right_panel::todo::rollover_hit_at(view.right_panel, state, mouse.column, mouse.row)
-        {
-            changed = match hit {
-                ui::right_panel::todo::RolloverHit::MoveToToday => {
-                    update::execute_todo_rollover(state)
-                }
-                ui::right_panel::todo::RolloverHit::Dismiss => update::dismiss_todo_rollover(state),
-            };
-        } else if let Some(row) =
-            ui::right_panel::todo::status_at(view.right_panel, state, mouse.column, mouse.row)
-        {
-            changed = update::click_todo_status(state, row);
-        } else if let Some(display) =
-            ui::right_panel::todo::priority_at(view.right_panel, state, mouse.column, mouse.row)
-        {
-            changed = update::click_todo_priority(state, display);
-        } else if let Some(row) =
-            ui::right_panel::todo::row_at(view.right_panel, state, mouse.column, mouse.row)
-        {
-            changed = update::begin_todo_row_press(state, row, Instant::now());
-        }
-        // 工具栏空白与列表外空白仅聚焦容器；禁用按钮不聚焦。
-        if focus_on_click {
-            changed |= update::focus_todo_from_click(state);
-        }
-        if changed {
-            *dirty = true;
-        }
+        todo::handle_todo_mouse_down_left(mouse, state, view, dirty);
+    } else if let Some(rect) = super::hit::right_web_rect(state, view)
+        && tiling::pane_inner_rect(rect).contains((mouse.column, mouse.row).into())
+    {
+        let inner = tiling::pane_inner_rect(rect);
+        lx::handle_lx_pane_mouse_down_left(mouse, state, state.right_web_id, inner, cache, dirty);
     } else if !update::prompt_panel_active(state)
         && view.right_panel.contains((mouse.column, mouse.row).into())
     {

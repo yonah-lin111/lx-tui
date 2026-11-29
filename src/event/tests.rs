@@ -36,6 +36,7 @@ mod prompt_pages;
 mod prompt_recent;
 mod prompt_todo;
 mod prompt_tree;
+mod right_web;
 mod session_launch;
 mod terminal;
 mod todo;

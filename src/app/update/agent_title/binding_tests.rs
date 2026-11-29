@@ -290,11 +290,20 @@ fn commit_agent_title_clears_other_running_agent_override_and_keeps_same_pane_re
     state.workspaces[0].tabs[0]
         .pane_mut(pane_b)
         .expect("pane_b")
-        .agent = Some(snap(AgentKind::Pi));
+        .agent = Some(snap(AgentKind::Codex));
     state.workspaces[0].layout_dirty = false;
 
     // 绑定正在运行的 Pane B 到 (7, 9)：清除运行中 Pane A 的标题覆盖，但不改动其 agent 快照。
-    open_and_commit_binding(&mut state, 0, 0, pane_b, AgentKind::Pi, 7, 9, "Auth Flow");
+    open_and_commit_binding(
+        &mut state,
+        0,
+        0,
+        pane_b,
+        AgentKind::Codex,
+        7,
+        9,
+        "Auth Flow",
+    );
     let pane_a_ref = state.pane_anywhere(pane_a).expect("pane_a");
     assert_eq!(pane_a_ref.terminal_agent_title, None);
     assert_eq!(pane_a_ref.agent, Some(snap(AgentKind::Claude)));
@@ -302,13 +311,22 @@ fn commit_agent_title_clears_other_running_agent_override_and_keeps_same_pane_re
 
     // 对同一个窗格 Pane B 再次提交相同绑定，必须保留自身绑定。
     state.workspaces[0].layout_dirty = false;
-    open_and_commit_binding(&mut state, 0, 0, pane_b, AgentKind::Pi, 7, 9, "Auth Flow");
+    open_and_commit_binding(
+        &mut state,
+        0,
+        0,
+        pane_b,
+        AgentKind::Codex,
+        7,
+        9,
+        "Auth Flow",
+    );
     assert_eq!(
         state
             .pane_anywhere(pane_b)
             .expect("pane_b")
             .terminal_agent_title,
-        Some((AgentKind::Pi, bound_override("Auth Flow", 7, 9)))
+        Some((AgentKind::Codex, bound_override("Auth Flow", 7, 9)))
     );
     assert!(state.workspaces[0].layout_dirty);
 }
@@ -329,9 +347,9 @@ fn find_agent_bound_to_prompt_scans_tabs_and_panes_in_order() {
         .expect("split");
     {
         let right_pane = state.workspaces[0].tabs[1].pane_mut(right).expect("right");
-        right_pane.agent = Some(snap(AgentKind::Gemini));
+        right_pane.agent = Some(snap(AgentKind::OpenCode));
         right_pane.set_agent_title_override(
-            AgentKind::Gemini,
+            AgentKind::OpenCode,
             Some(bound_override("Deploy Plan", 7, 10)),
         );
     }
@@ -345,7 +363,7 @@ fn find_agent_bound_to_prompt_scans_tabs_and_panes_in_order() {
                 page_id: PromptPageId::Saved(10),
             }
         ),
-        Some((1, right, AgentKind::Gemini))
+        Some((1, right, AgentKind::OpenCode))
     );
     assert_eq!(
         find_agent_bound_to_prompt(

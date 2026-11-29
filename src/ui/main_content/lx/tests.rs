@@ -766,6 +766,52 @@ fn cursor_aligns_after_wide_chars() {
     assert_eq!(cursor, (area.height - 3, MARGIN + 2 + 4));
 }
 
+#[test]
+fn web_only_welcome_hides_entries_shows_lx_web_wordmark_and_places_sites_in_main_slot() {
+    let area = Rect::new(0, 0, 80, 40);
+    let lx = Lx::web_only();
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let text = buffer_text(&buf);
+    assert!(!text.contains("Native Agent"), "{text}");
+    assert!(!text.contains("Hybrid Agent"), "{text}");
+    assert!(!text.contains("Automation Agent"), "{text}");
+    assert!(text.contains("DeepSeek"), "{text}");
+    assert!(text.contains("Gemini"), "{text}");
+    assert!(text.contains("Grok"), "{text}");
+
+    let lay = layout(area, &lx);
+    assert!(lay.entries.is_empty());
+    assert!(lay.inventory.is_none());
+    let web_row = lay.web_row.expect("web_row in main slot");
+    let (ix, iy) = lay.icon.expect("LX Web icon");
+    let wordmark_y = iy + brand::LOGO_ROWS - 1;
+    let wordmark_x = ix + brand::LOGO_WIDTH + 1;
+    let wordmark: String = (0..3)
+        .map(|dx| buf[(wordmark_x + dx, wordmark_y)].symbol())
+        .collect();
+    assert_eq!(wordmark, "Web");
+
+    let placed = brand::place_ai_web_sites(web_row);
+    assert_eq!(placed.len(), 3);
+    let (_, ds_rect) = placed[0];
+    let (_, gm_rect) = placed[1];
+    assert_eq!(buf[(ds_rect.x, ds_rect.y + 1)].symbol(), "─");
+    assert_eq!(
+        ai_web_site_hit(area, &lx, gm_rect.x, gm_rect.y),
+        Some(AiWebSite::Gemini)
+    );
+
+    // 窄宽度 (< 24 内容列，MARGIN = 1 时 area.width = 25 → content_w = 23) 隐藏图标但保留站点行；
+    // area.width = 26 → content_w = 24 恰好容纳 `LX Web`
+    let exact = Rect::new(0, 0, 26, 30);
+    assert!(layout(exact, &lx).icon.is_some());
+    let narrow = Rect::new(0, 0, 25, 30);
+    let narrow_lay = layout(narrow, &lx);
+    assert!(narrow_lay.icon.is_none());
+    assert!(narrow_lay.web_row.is_some());
+}
+
 /// 把缓冲区按行拼成文本，便于断言内容。
 fn buffer_text(buf: &Buffer) -> String {
     let area = buf.area;

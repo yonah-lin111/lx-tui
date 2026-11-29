@@ -251,6 +251,8 @@ fn restore_skips_legacy_lx_agent_slot_and_dirty_workspace_and_delete_evicts_cach
             terminal_agent_kind: None,
             terminal_command: None,
             terminal_agent_exited: false,
+            terminal_session_id: None,
+            terminal_session_title: None,
             title: Some("Bad".to_string()),
             prompt_item_id: None,
             prompt_page_id: None,
@@ -376,6 +378,8 @@ fn retained_exited_terminal_agent_persists_without_auto_relaunch() {
             terminal_agent_kind: Some("claude".to_string()),
             terminal_command: Some("claude".to_string()),
             terminal_agent_exited: true,
+            terminal_session_id: None,
+            terminal_session_title: None,
             title: None,
             prompt_item_id: None,
             prompt_page_id: None,
@@ -432,4 +436,150 @@ fn standalone_lx_shutdown_never_overwrites_workspace_layout() {
         .expect("saved");
     assert_eq!(after.tabs.len(), 2, "standalone 退出不得写回单窗格布局");
     assert_eq!(after.agents.len(), saved.agents.len());
+}
+
+#[test]
+fn terminal_agent_session_binding_persists_resumes_running_and_retains_exited() {
+    let db = Database::open_in_memory().expect("db");
+    let ws_path = PathBuf::from("/tmp/lx-tui-layout-session-binding");
+    db.trust_workspace(&ws_path, "ws").expect("trust");
+    let mut persistence = Persistence::with_database(db);
+
+    let mut state = AppState::demo();
+    state.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
+    crate::app::update::create_tab(&mut state);
+    let p_running = state.workspaces[0].tabs[0]
+        .root_pane()
+        .expect("running pane");
+    let p_exited = state.workspaces[0].tabs[1]
+        .root_pane()
+        .expect("exited pane");
+
+    {
+        let pane = state.pane_mut_anywhere(p_running).expect("pane");
+        pane.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::OpenCode,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_command = Some("opencode -s ses_stale".to_string());
+        pane.set_agent_session(
+            AgentKind::OpenCode,
+            Some(crate::app::state::AgentSessionBinding {
+                session_id: "ses_live_123".to_string(),
+                title: Some("Refactor layout".to_string()),
+                manual: true,
+            }),
+        );
+    }
+    {
+        let pane = state.pane_mut_anywhere(p_exited).expect("pane");
+        pane.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_command = Some("lx".to_string());
+        pane.set_agent_session(
+            AgentKind::Lx,
+            Some(crate::app::state::AgentSessionBinding {
+                session_id: "ses_lx_dormant".to_string(),
+                title: Some("Auth debug".to_string()),
+                manual: false,
+            }),
+        );
+        pane.agent = None;
+        pane.terminal_agent_exited = true;
+    }
+
+    state.workspaces[0].layout_dirty = true;
+    persistence.pump(&mut state);
+
+    let mut restarted = AppState::demo();
+    restarted.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
+    assert!(persistence.restore_workspace_layout(&mut restarted, 0));
+
+    // 1. 运行中的条目重启后带最新 session_id 恢复，且基础命令不被叠加。
+    let r_running_id = restarted.workspaces[0].tabs[0].root_pane().expect("p0");
+    let r_running = restarted.pane_anywhere(r_running_id).expect("pane0");
+    assert_eq!(
+        r_running.terminal_agent_command.as_deref(),
+        Some("opencode")
+    );
+    assert_eq!(
+        r_running
+            .pending_launch
+            .as_ref()
+            .map(|l| l.command.as_str()),
+        Some("opencode -s ses_live_123")
+    );
+    assert_eq!(
+        r_running.bound_session_id(AgentKind::OpenCode),
+        Some("ses_live_123")
+    );
+    assert_eq!(
+        r_running.bound_session_title(AgentKind::OpenCode),
+        Some("Refactor layout")
+    );
+
+    // 2. 已退出且仅绑定了 session_id（无自定义标题）的条目保留休眠态，不自动拉起。
+    let r_exited_id = restarted.workspaces[0].tabs[1].root_pane().expect("p1");
+    let r_exited = restarted.pane_anywhere(r_exited_id).expect("pane1");
+    assert!(r_exited.terminal_agent_exited);
+    assert!(r_exited.agent.is_none());
+    assert!(r_exited.pending_launch.is_none());
+    assert_eq!(
+        r_exited.bound_session_id(AgentKind::Lx),
+        Some("ses_lx_dormant")
+    );
+    assert_eq!(
+        r_exited.retained_terminal_agent(),
+        Some((AgentKind::Lx, AgentState::Idle))
+    );
+}
+
+#[test]
+fn restore_silently_skips_removed_legacy_agent_kinds() {
+    let db = Database::open_in_memory().expect("db");
+    let ws_path = PathBuf::from("/tmp/lx-tui-layout-removed-kinds");
+    db.trust_workspace(&ws_path, "ws").expect("trust");
+    let mut persistence = Persistence::with_database(db);
+
+    let mut base = AppState::demo();
+    base.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
+    let mut persisted = base.workspaces[0].to_persisted_layout();
+    persisted
+        .agents
+        .push(crate::db::workspace_layout::PersistedAgent {
+            tab_position: 0,
+            pane_ordinal: 0,
+            slot: crate::db::workspace_layout::PersistedAgentSlot::Terminal,
+            lx_entry: None,
+            ai_web_site: None,
+            lx_session_id: None,
+            lx_session_title: None,
+            model_provider: None,
+            model_id: None,
+            model_variant: None,
+            terminal_agent_kind: Some("gemini".to_string()),
+            terminal_command: Some("gemini".to_string()),
+            terminal_agent_exited: false,
+            terminal_session_id: Some("legacy-ses".to_string()),
+            terminal_session_title: Some("Old".to_string()),
+            title: Some("Old Gemini".to_string()),
+            prompt_item_id: None,
+            prompt_page_id: None,
+        });
+    persistence
+        .with_db(|db| db.save_workspace_layout(&ws_path, &persisted))
+        .expect("save");
+
+    let mut restored = AppState::demo();
+    restored.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path));
+    assert!(persistence.restore_workspace_layout(&mut restored, 0));
+    let pane_id = restored.workspaces[0].tabs[0].root_pane().expect("pane");
+    let pane = restored.pane_anywhere(pane_id).expect("pane");
+    assert!(pane.agent.is_none());
+    assert!(pane.pending_launch.is_none());
+    assert!(pane.terminal_agent_session.is_none());
 }

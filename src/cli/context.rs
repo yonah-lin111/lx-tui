@@ -48,14 +48,14 @@ impl WorkspaceContext {
             .unwrap_or_else(|| cwd.clone());
         let effective_worktree = if cwd_override.is_some() {
             if db::is_dev_environment() {
-                git::linked_worktree_root(&cwd)
+                git::dev_database_worktree(&cwd)
             } else {
                 None
             }
         } else {
             entry_linked_worktree.map(Path::to_path_buf).or_else(|| {
                 db::is_dev_environment()
-                    .then(|| git::linked_worktree_root(&cwd))
+                    .then(|| git::dev_database_worktree(&cwd))
                     .flatten()
             })
         };
@@ -87,9 +87,9 @@ impl WorkspaceContext {
             .map_err(|e| format!("failed to open database: {}", e.code()))
     }
 
-    /// 返回当前生效的默认数据库文件路径。
+    /// 返回当前生效的默认数据库文件路径（尊重测试覆盖、`LX_TUI_DB_PATH` 与同源宿主继承）。
     pub fn db_path(&self) -> Result<PathBuf, String> {
-        db::database_path(db::is_dev_environment(), self.effective_worktree.as_deref())
+        db::default_db_path(self.effective_worktree.as_deref())
             .map_err(|e| format!("failed to resolve database path: {}", e.code()))
     }
 }
@@ -105,7 +105,7 @@ pub fn open_global_db(
     }
     let effective = entry_linked_worktree.map(Path::to_path_buf).or_else(|| {
         db::is_dev_environment()
-            .then(|| git::linked_worktree_root(Path::new(".")))
+            .then(|| git::dev_database_worktree(Path::new(".")))
             .flatten()
     });
     Database::open_default(effective.as_deref())

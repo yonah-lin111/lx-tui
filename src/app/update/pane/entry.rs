@@ -6,6 +6,11 @@ use crate::tiling::PaneId;
 
 /// 切换 lx 页选中入口（仅鼠标点击触发）；跨任意入口切换均隔离旧模式会话并重置瞬态。
 pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::LxEntry) {
+    if state.pane_anywhere(id).is_some_and(|pane| pane.lx.web_only)
+        && entry != crate::app::state::LxEntry::AiWeb
+    {
+        return;
+    }
     let crossing = state
         .pane_anywhere(id)
         .is_some_and(|pane| pane.lx.entry != entry);
@@ -289,6 +294,7 @@ pub fn select_ai_web_site_from_click(
     }
     set_ai_web_site(state, id, site);
     if let Some(pane) = state.pane_mut_anywhere(id)
+        && !pane.lx.web_only
         && pane.lx.entry == crate::app::state::LxEntry::AiWeb
         && pane.lx.is_home()
     {

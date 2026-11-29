@@ -944,7 +944,7 @@ pub fn armed_expired(state: &AppState, pane: PaneId) -> bool {
 /// `advance_lx_loading` 才会推进，不能只靠流中分支清理，否则提示会永久留在输入框上方。
 pub fn clear_expired_arms(state: &mut AppState) -> bool {
     let mut changed = false;
-    for pane in state.all_pane_ids() {
+    for pane in state.all_lx_pane_ids() {
         if armed_expired(state, pane)
             && let Some(target) = state.pane_mut_anywhere(pane)
         {

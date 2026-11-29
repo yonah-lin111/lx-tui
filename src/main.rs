@@ -63,7 +63,7 @@ fn run() -> (
     let result = match action {
         CliAction::Tui => run_tui(config, db_worktree.as_deref()).map(|()| EXIT_OK),
         CliAction::Chat(cli) => {
-            run_standalone_lx(config, cli.cwd.as_deref(), db_worktree.as_deref()).map(|()| EXIT_OK)
+            run_standalone_lx(config, &cli, db_worktree.as_deref()).map(|()| EXIT_OK)
         }
         other => run_cli(other, db_worktree.as_deref()),
     };
@@ -110,10 +110,10 @@ fn run_tui(config: Config, db_worktree: Option<&Path>) -> Result<(), Box<dyn std
 /// 独立 `lx` 窗口启动编排：cwd -> 信任页（行内）-> 终端 -> 全屏对话事件循环。
 fn run_standalone_lx(
     config: Config,
-    cwd_override: Option<&Path>,
+    cli: &lx_tui::cli::ChatCli,
     db_worktree: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if let Some(dir) = cwd_override {
+    if let Some(dir) = cli.cwd.as_deref() {
         std::env::set_current_dir(dir)?;
     }
     if let Ok(root) = lx_tui::config::user_data_root() {
@@ -126,13 +126,83 @@ fn run_standalone_lx(
         eprintln!("lx: {}", lx_tui::ui::text::TRUST_REFUSED_MESSAGE);
         return Ok(());
     }
+    apply_standalone_chat_cli(&mut state, cli);
     let mut tui = Tui::init()?;
-    let result = event::run_standalone(&mut tui, &mut state, &config, persistence);
+    let result = event::run_standalone_with_session(
+        &mut tui,
+        &mut state,
+        &config,
+        persistence,
+        cli.session.as_deref(),
+    );
     tui.restore()?;
     result?;
 
     tracing::info!("lx standalone stopped");
     Ok(())
+}
+
+/// 应用独立 `lx chat` 启动参数：切换目标入口并一次性消费 `--report-file` 填入折叠芯片。
+fn apply_standalone_chat_cli(state: &mut AppState, cli: &lx_tui::cli::ChatCli) {
+    let Some(pane) = state.standalone_pane_id() else {
+        return;
+    };
+    if let Some(entry) = cli.entry {
+        lx_tui::app::update::set_lx_entry(state, pane, entry);
+    }
+    let Some(path) = cli.report_file.as_deref() else {
+        return;
+    };
+    match lx_tui::event::consume_web_report_handoff(path) {
+        Ok(handoff) => {
+            if cli.entry.is_none()
+                && let Some(entry) = lx_tui::app::state::LxEntry::from_cli_name(&handoff.entry)
+                && matches!(
+                    entry,
+                    lx_tui::app::state::LxEntry::Native | lx_tui::app::state::LxEntry::Hybrid
+                )
+            {
+                lx_tui::app::update::set_lx_entry(state, pane, entry);
+            }
+            let inserted = state.pane_mut_anywhere(pane).is_some_and(|target| {
+                target.lx.exit_shell_mode();
+                target.lx.insert_report_chip(
+                    lx_tui::app::paste::FoldedKind::WebReport,
+                    &handoff.source,
+                    &handoff.body,
+                )
+            });
+            let (kind, msg) = if inserted {
+                (
+                    lx_tui::app::toast::ToastKind::Default,
+                    lx_tui::ui::text::detail::LX_REPORT_FILLED,
+                )
+            } else {
+                (
+                    lx_tui::app::toast::ToastKind::Warning,
+                    lx_tui::ui::text::detail::LX_REPORT_UNAVAILABLE,
+                )
+            };
+            lx_tui::app::update::show_lx_toast(
+                state,
+                pane,
+                lx_tui::app::toast::Toast::new(kind, msg, Some(pane), std::time::Instant::now()),
+            );
+        }
+        Err(error) => {
+            tracing::warn!(%error, path = %path.display(), "failed to consume web report handoff");
+            lx_tui::app::update::show_lx_toast(
+                state,
+                pane,
+                lx_tui::app::toast::Toast::new(
+                    lx_tui::app::toast::ToastKind::Warning,
+                    lx_tui::ui::text::detail::LX_REPORT_UNAVAILABLE,
+                    Some(pane),
+                    std::time::Instant::now(),
+                ),
+            );
+        }
+    }
 }
 
 /// 开发构建位于 linked worktree 时返回其根：持久层据此使用独立库文件，
@@ -141,5 +211,5 @@ fn database_worktree() -> Option<PathBuf> {
     if !is_dev_environment() {
         return None;
     }
-    git::linked_worktree_root(Path::new("."))
+    git::dev_database_worktree(Path::new("."))
 }

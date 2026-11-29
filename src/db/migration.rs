@@ -320,19 +320,41 @@ impl Database {
             self.rebuild_attachment_with_mention_kinds()?;
         }
         if version < 42 {
-            self.migrate_v42_cwd_switch()?;
+            self.migrate_v42_agent_session_binding()?;
+        }
+        if version < 43 {
+            self.migrate_v43_cwd_switch()?;
         }
         Ok(())
     }
 
-    /// v42：新增 `agent_session.cwd`（会话生效目录覆盖，NULL = 跟随启动工作区）
+    /// v43：新增 `agent_session.cwd`（会话生效目录覆盖，NULL = 跟随启动工作区）
     /// 与 `agent_cwd_switch` 目录切换时间线表。
-    fn migrate_v42_cwd_switch(&mut self) -> Result<()> {
+    fn migrate_v43_cwd_switch(&mut self) -> Result<()> {
         let transaction = self.write_transaction()?;
         if !column_exists(&transaction, "agent_session", "cwd")? {
             transaction.execute_batch("ALTER TABLE agent_session ADD COLUMN cwd TEXT;")?;
         }
-        transaction.execute_batch(SCHEMA_V42_CWD_SWITCH)?;
+        transaction.execute_batch(SCHEMA_V43_CWD_SWITCH)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 43)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// v42：为 `workspace_agent` 增量增加 `terminal_session_id` 与 `terminal_session_title` 列（幂等安全）。
+    fn migrate_v42_agent_session_binding(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        if !column_exists(&transaction, "workspace_agent", "terminal_session_id")? {
+            transaction.execute_batch(
+                "ALTER TABLE workspace_agent ADD COLUMN terminal_session_id TEXT;",
+            )?;
+        }
+        if !column_exists(&transaction, "workspace_agent", "terminal_session_title")? {
+            transaction.execute_batch(
+                "ALTER TABLE workspace_agent ADD COLUMN terminal_session_title TEXT;",
+            )?;
+        }
         ensure_no_foreign_key_violation(&transaction)?;
         transaction.pragma_update(None, "user_version", 42)?;
         transaction.commit()?;

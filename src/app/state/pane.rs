@@ -78,6 +78,18 @@ impl AgentTitleOverride {
     }
 }
 
+/// 绑定到侧栏 Agent 条目的会话信息（随工作区布局落库）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSessionBinding {
+    /// 对应 Agent 的原生会话标识（如 `ses_...` / UUID / `sess-...`）。
+    pub session_id: String,
+    /// 会话标题快照：无自定义标题/Prompt 绑定时作为侧栏第二行展示文本。
+    pub title: Option<String>,
+    /// 是否由用户通过 `Bind session` 手动指定（避免低置信度启发式立刻覆盖；
+    /// 检测到明确切会话事件时仍会自动更新）。
+    pub manual: bool,
+}
+
 /// 侧栏 `Agents` 分区的条目数据。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SidebarAgentEntry {
@@ -87,8 +99,10 @@ pub struct SidebarAgentEntry {
     pub pane_id: PaneId,
     pub kind: AgentKind,
     pub state: AgentState,
-    /// 终端 CLI Agent 是否处于“已退出但带标题/Prompt 绑定保留”的状态。
+    /// 终端 CLI Agent 是否处于“已退出但带标题/Prompt/会话绑定保留”的状态。
     pub exited: bool,
+    /// 是否已绑定可供点击重开或手动解绑的 `session_id`。
+    pub has_session: bool,
 }
 
 /// 窗格载荷：种类、终端仿真状态与退出标记。
@@ -117,9 +131,15 @@ pub struct Pane {
     /// 启动恢复期间的终端 Agent 保护期截止时刻与预期种类：
     /// shell 刚启动尚未切换前台进程前，轮询不清除已恢复的 `agent` 快照与标题。
     pub restoring_agent: Option<(AgentKind, Instant)>,
-    /// 终端 CLI Agent 已退出，但因设置了自定义标题或绑定了 Prompt 页而在侧栏保留条目；
+    /// 终端 CLI Agent 已退出，但因设置了自定义标题、绑定了 Prompt 页或绑定了会话而在侧栏保留条目；
     /// 仅当用户手动关闭条目/窗格/标签，或清除标题与绑定时才移除。
     pub terminal_agent_exited: bool,
+    /// 终端 CLI Agent（含独立 `lx`）当前绑定的会话；与 Agent 种类成对存放，跨种类切换时自动失效。
+    pub terminal_agent_session: Option<(AgentKind, AgentSessionBinding)>,
+    /// 最近一次探测到的前台 Agent 进程 PID（纯内存、不落库；供 `claude` PID 映射与换进程检测）。
+    pub terminal_agent_pid: Option<u32>,
+    /// 窗格当前前台是否回到空闲交互 shell（纯内存、不落库；非 shell 如 vim/ssh 时点击重开需新建 PTY）。
+    pub terminal_in_shell: bool,
 }
 
 impl Tab {
@@ -217,7 +237,20 @@ impl Pane {
             terminal_agent_command: None,
             restoring_agent: None,
             terminal_agent_exited: false,
+            terminal_agent_session: None,
+            terminal_agent_pid: None,
+            terminal_in_shell: true,
         }
+    }
+
+    /// 构造右侧容器全局 `Web` 面板专用的纯内存 `Lx` 占位窗格（不启动 PTY）。
+    pub fn right_web() -> Self {
+        let mut pane = Self::new();
+        pane.kind = PaneKind::Placeholder;
+        pane.view = PaneView::Lx;
+        pane.terminal = Terminal::new(1, 1);
+        pane.lx = Lx::web_only();
+        pane
     }
 
     /// 侧栏 Agents 应展示的终端 CLI Agent（运行态取实时快照，退出保留态返回 `Idle` 以显示空心灰点 `○`）。
@@ -225,12 +258,58 @@ impl Pane {
         if let Some(snapshot) = self.agent.as_ref() {
             return Some((snapshot.kind, snapshot.state));
         }
-        if self.terminal_agent_exited
-            && let Some((kind, _)) = self.terminal_agent_title.as_ref()
-        {
-            return Some((*kind, crate::detect::AgentState::Idle));
+        if self.terminal_agent_exited {
+            if let Some((kind, _)) = self.terminal_agent_title.as_ref() {
+                return Some((*kind, crate::detect::AgentState::Idle));
+            }
+            if let Some((kind, _)) = self.terminal_agent_session.as_ref() {
+                return Some((*kind, crate::detect::AgentState::Idle));
+            }
         }
         None
+    }
+
+    /// 指定 Agent 的绑定会话；种类不匹配或未绑定返回 None。
+    pub fn bound_session(&self, kind: AgentKind) -> Option<&AgentSessionBinding> {
+        self.terminal_agent_session
+            .as_ref()
+            .filter(|(current, _)| *current == kind)
+            .map(|(_, binding)| binding)
+    }
+
+    /// 指定 Agent 当前绑定的 `session_id`。
+    pub fn bound_session_id(&self, kind: AgentKind) -> Option<&str> {
+        self.bound_session(kind)
+            .map(|binding| binding.session_id.as_str())
+    }
+
+    /// 指定 Agent 当前绑定会话的标题快照（用于侧栏第二行回退展示）。
+    pub fn bound_session_title(&self, kind: AgentKind) -> Option<&str> {
+        self.bound_session(kind)
+            .and_then(|binding| binding.title.as_deref())
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+    }
+
+    /// 写入或清除指定 Agent 的会话绑定；当清除或切换绑定时清理空值。
+    pub fn set_agent_session(&mut self, kind: AgentKind, binding: Option<AgentSessionBinding>) {
+        let binding = binding.and_then(|item| {
+            let session_id = item.session_id.trim();
+            (!session_id.is_empty()).then(|| AgentSessionBinding {
+                session_id: session_id.to_string(),
+                title: item
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string),
+                manual: item.manual,
+            })
+        });
+        if binding.is_some() && !self.accepts_agent_title(kind) {
+            return;
+        }
+        self.terminal_agent_session = binding.map(|item| (kind, item));
     }
 
     /// 指定 Agent 的侧栏标题覆盖；种类不匹配或未设置返回 None。
@@ -248,16 +327,20 @@ impl Pane {
             .filter(|title| !title.is_empty())
     }
 
-    /// 该窗格当前是否仍接受指定 Agent 的标题写入：必须与当前快照种类一致（含已退出保留态）。
+    /// 该窗格当前是否仍接受指定 Agent 的标题/会话写入：必须与当前快照种类一致（含已退出保留态）。
     pub fn accepts_agent_title(&self, kind: AgentKind) -> bool {
         self.agent
             .as_ref()
             .is_some_and(|snapshot| snapshot.kind == kind)
             || (self.terminal_agent_exited
-                && self
+                && (self
                     .terminal_agent_title
                     .as_ref()
-                    .is_some_and(|(current, _)| *current == kind))
+                    .is_some_and(|(current, _)| *current == kind)
+                    || self
+                        .terminal_agent_session
+                        .as_ref()
+                        .is_some_and(|(current, _)| *current == kind)))
     }
 
     /// 写入/清除侧栏标题覆盖。

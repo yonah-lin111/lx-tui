@@ -11,9 +11,11 @@
 
 pub mod chat;
 pub(crate) mod cwd_switch;
+pub mod external_agents;
 pub mod history;
 mod image_migration;
 mod migration;
+pub mod paths;
 pub mod prompt_todo;
 pub mod sandbox;
 pub mod service;
@@ -23,19 +25,22 @@ pub mod workspace;
 pub mod workspace_active;
 pub mod workspace_layout;
 
+pub use paths::{
+    active_or_default_db_path, database_dir, database_path, default_db_path, is_dev_environment,
+};
 pub use prompt_todo::{PromptPageInput, PromptTodoBinding, PromptTodoPageBinding};
 pub use usage::*;
 pub use workspace::WorkspaceRecord;
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// 当前 Schema 版本；版本号保留自管理截图资产的开发期结构，避免旧库被判为过新。
-pub const SCHEMA_VERSION: i64 = 42;
+pub const SCHEMA_VERSION: i64 = 43;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]
@@ -321,15 +326,9 @@ impl Database {
     /// `linked_worktree` 由入口传入：开发环境在 linked worktree 内使用独立库文件，
     /// 避免不同分支的 Schema 互相判废。
     pub fn open_default(linked_worktree: Option<&Path>) -> Result<Self> {
-        #[cfg(test)]
-        if let Some(overridden) = crate::platform::test_db_override() {
-            return Self::open(&overridden);
-        }
-        if let Some(overridden) = std::env::var_os("LX_TUI_DB_PATH").filter(|path| !path.is_empty())
-        {
-            return Self::open(Path::new(&overridden));
-        }
-        Self::open(&database_path(is_dev_environment(), linked_worktree)?)
+        let path = default_db_path(linked_worktree)?;
+        paths::record_active_db_path(&path);
+        Self::open(&path)
     }
 
     /// 迁移后的体检报告（版本、关键表行数、`integrity_check`）；仅供诊断工具使用。
@@ -866,68 +865,6 @@ impl Database {
         self.conn
             .execute("DELETE FROM workspace_prompt WHERE id = ?1", params![id])?;
         Ok(())
-    }
-}
-
-/// 数据库目录：生产 `~/.lx-t/db`，开发 `~/.lx-t-dev/db`。
-pub fn database_dir(is_dev: bool) -> Result<PathBuf> {
-    #[cfg(test)]
-    if let Some(home) = crate::platform::test_home_override() {
-        let root = if is_dev { ".lx-t-dev" } else { ".lx-t" };
-        return Ok(home.join(root).join("db"));
-    }
-    let home = crate::platform::home_dir().ok_or(DbError::HomeMissing)?;
-    let root = if is_dev { ".lx-t-dev" } else { ".lx-t" };
-    Ok(home.join(root).join("db"))
-}
-
-/// 数据库文件路径：`database_dir` 下的 `lx.db`。
-///
-/// 开发环境在 linked worktree 内按 worktree 再分一层（`worktrees/<名字>-<哈希>/lx.db`）：
-/// 不同分支的构建可能各自推进 `SCHEMA_VERSION`，共用同一文件会让先启动的一方把库迁到
-/// 新版本，其余 checkout 打开时被判为 `UnsupportedSchema` 而失去持久化。隔离根由入口
-/// 传入，持久层不依赖 git；生产环境忽略该参数。
-pub fn database_path(is_dev: bool, linked_worktree: Option<&Path>) -> Result<PathBuf> {
-    let dir = database_dir(is_dev)?;
-    if is_dev && let Some(scope) = linked_worktree.and_then(worktree_scope_for) {
-        return Ok(dir.join("worktrees").join(scope).join("lx.db"));
-    }
-    Ok(dir.join("lx.db"))
-}
-
-/// 默认数据库路径（尊重测试覆盖、`LX_TUI_DB_PATH`、当前环境与 linked worktree 隔离）。
-pub fn default_db_path(linked_worktree: Option<&Path>) -> Result<PathBuf> {
-    #[cfg(test)]
-    if let Some(overridden) = crate::platform::test_db_override() {
-        return Ok(overridden);
-    }
-    if let Some(overridden) = std::env::var_os("LX_TUI_DB_PATH").filter(|path| !path.is_empty()) {
-        return Ok(PathBuf::from(overridden));
-    }
-    database_path(is_dev_environment(), linked_worktree)
-}
-
-/// 作用域目录名：与项目级 MCP / skill 目录共用同一实现。
-fn worktree_scope_for(root: &Path) -> Option<String> {
-    crate::platform::path_text::scope_dir_name(root)
-}
-
-/// 环境判定：`LX_TUI_ENV` / `LX_ENV` 约定值优先，缺省回退 debug 门控。
-pub fn is_dev_environment() -> bool {
-    let explicit = std::env::var("LX_TUI_ENV")
-        .or_else(|_| std::env::var("LX_ENV"))
-        .ok();
-    dev_environment(explicit.as_deref())
-}
-
-/// 纯环境判定：`dev` / `development` / `local` 视为开发；None 回退编译门控。
-fn dev_environment(explicit: Option<&str>) -> bool {
-    match explicit {
-        Some(value) => matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "dev" | "development" | "local"
-        ),
-        None => cfg!(debug_assertions),
     }
 }
 

@@ -11,15 +11,13 @@ use crate::tiling::PaneId;
 ///
 /// 不使用当前进程 cwd、右侧 prompt 根或其它 pane 的 cwd。
 pub fn lx_mention_root_for_pane(state: &AppState, id: PaneId) -> Option<PathBuf> {
-    let pane = state.pane_anywhere(id)?;
-    if pane.view == crate::app::state::PaneView::Lx
+    if let Some(pane) = state.pane_anywhere(id)
+        && pane.view == crate::app::state::PaneView::Lx
         && let Some(active_cwd) = pane.lx.cwd_switch.active_cwd.clone()
     {
         return Some(active_cwd);
     }
-    pane.cwd
-        .clone()
-        .or_else(|| state.workspace_cwd_for_pane(id))
+    state.web_reference_root_for_pane(id)
 }
 
 /// `@` 面板扫描请求的归属编辑器。
@@ -53,7 +51,7 @@ pub fn sync_lx_mention_root(state: &mut AppState, id: PaneId) -> bool {
 /// 为全部 lx 视图窗格同步 `@` 提及扫描根；任一根变化返回 true。
 pub fn sync_all_lx_mention_roots(state: &mut AppState) -> bool {
     let mut changed = false;
-    for id in state.all_pane_ids() {
+    for id in state.all_lx_pane_ids() {
         if state.is_lx_pane(id) {
             changed |= sync_lx_mention_root(state, id);
         }
@@ -83,7 +81,7 @@ pub(super) fn mark_lx_mention_caches_dirty(lx: &mut crate::app::state::Lx) {
 /// 只改内存布尔位，不触发 IO；真正扫描仍由事件循环在面板打开时调度。
 pub fn mark_mention_caches_dirty(state: &mut AppState) {
     state.prompt.mark_mention_cache_dirty();
-    for id in state.all_pane_ids() {
+    for id in state.all_lx_pane_ids() {
         if let Some(pane) = state.pane_mut_anywhere(id) {
             mark_lx_mention_caches_dirty(&mut pane.lx);
         }
@@ -97,7 +95,10 @@ pub fn mark_mention_caches_dirty(state: &mut AppState) {
 pub fn take_lx_mention_scan_requests(
     state: &mut AppState,
 ) -> Vec<(PaneId, MentionScanOwner, u64, PathBuf)> {
-    let visible = state.active_tab().layout.pane_ids();
+    let mut visible = state.active_tab().layout.pane_ids();
+    if state.is_right_web_visible() {
+        visible.push(state.right_web_id);
+    }
     let mut requests = Vec::new();
     for id in visible {
         if !state.is_lx_pane(id) {
