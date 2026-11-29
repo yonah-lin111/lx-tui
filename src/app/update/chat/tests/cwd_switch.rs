@@ -174,6 +174,7 @@ fn cd_with_path_emits_change_session_cwd_effect_in_draft_and_aliases() {
                     startup_cwd: Some(start),
                     current_cwd,
                     raw_path,
+                    draft_revision: _,
                 } if *p == pane
                     && ws == &PathBuf::from("/startup-ws")
                     && start == &PathBuf::from("/startup-ws")
@@ -526,4 +527,100 @@ fn toggle_cwd_switch_merges_contiguous_user_switches_only() {
             .cwd_switch
             .is_expanded("csw-u1")
     );
+}
+
+#[test]
+fn permission_switch_after_cd_emits_writable_root_for_switched_cwd() {
+    use crate::chat::tools::cwd::canonical_or_self;
+    use crate::config::sandbox::SandboxMode;
+
+    let root = std::env::temp_dir().join(format!(
+        "lx-perm-cd-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default()
+    ));
+    let startup = root.join("startup");
+    let switched = root.join("switched");
+    std::fs::create_dir_all(&startup).expect("create startup");
+    std::fs::create_dir_all(&switched).expect("create switched");
+    let startup_canon = canonical_or_self(&startup);
+    let switched_canon = canonical_or_self(&switched);
+
+    let mut state = ready_state("");
+    state.workspaces[0].cwd = Some(startup_canon.clone());
+    state.sandbox.mode = SandboxMode::ReadOnly;
+    let pane = focus_pane(&state);
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.session_id = Some("sess-perm-cd".into());
+        target.lx.chat.messages.push(ChatMessageView {
+            sequence: 0,
+            id: "m1".into(),
+            kind: "chat".into(),
+            role: "user".into(),
+            status: "complete".into(),
+            turn_index: 0,
+            shell: None,
+            steps: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        });
+    }
+
+    assert!(apply_session_cwd_switched(
+        &mut state,
+        pane,
+        Some("sess-perm-cd"),
+        &switched_canon,
+        None,
+        true,
+    ));
+    state.effects.clear();
+
+    assert!(super::super::permission_switch::apply_permission_selection(
+        &mut state,
+        pane,
+        SandboxMode::WorkspaceWrite,
+    ));
+
+    let expected_root = format!(
+        "<writable_root>{}</writable_root>",
+        switched_canon.display()
+    );
+    let stale_root = format!("<writable_root>{}</writable_root>", startup_canon.display());
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.permission_switch.switches.len(), 1);
+    let notice_prompt = &target.lx.permission_switch.switches[0].injected_prompt;
+    assert!(
+        notice_prompt.contains(&expected_root),
+        "permission switch notice must include switched writable_root: {notice_prompt}"
+    );
+    assert!(
+        !notice_prompt.contains(&stale_root),
+        "permission switch notice must not use startup writable_root: {notice_prompt}"
+    );
+    assert!(
+        state.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::PersistSandboxMode {
+                switch_commit: Some(commit),
+                ..
+            } if commit.injected_prompt.contains(&expected_root)
+                && !commit.injected_prompt.contains(&stale_root)
+        )),
+        "PersistSandboxMode commit must match switched writable_root: {:?}",
+        state.effects
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -179,7 +179,7 @@ pub(super) fn start_recipient(
         policy.force_openai_cache_key,
     );
     let sender = sender.clone();
-    let (manager, turn) = match streams.runtime_for(cwd.clone(), &start.child_session_id) {
+    let (manager, turn) = match streams.runtime_for(workspace.clone(), &start.child_session_id) {
         Some(runtime) => (runtime.manager.clone(), runtime.turn(&pending.recipient_id)),
         None => return false,
     };

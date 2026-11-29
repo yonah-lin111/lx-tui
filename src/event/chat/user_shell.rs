@@ -208,7 +208,7 @@ fn begin(
     streams: &mut ChatStreams,
     sender: &mpsc::UnboundedSender<AppEvent>,
     persistence: &Persistence,
-    request: BeginShell,
+    mut request: BeginShell,
 ) -> bool {
     let _ = request.draft_revision;
     // 取消、切会话、会话复位都会先清空 pending：效应可能已在队列里，必须以 pending
@@ -223,6 +223,26 @@ fn begin(
     });
     if !pending {
         return false;
+    }
+    let reverted = super::stream_start::validate_pane_active_cwd(
+        state,
+        persistence,
+        request.pane,
+        Some(&request.workspace),
+        request.session_id.as_deref(),
+    );
+    if reverted {
+        request.cwd = state
+            .workspace_cwd_for_pane(request.pane)
+            .unwrap_or_else(|| request.workspace.clone());
+    } else if !request.cwd.is_dir() {
+        let fallback = state
+            .session_cwd_for_pane(request.pane)
+            .or_else(|| state.workspace_cwd_for_pane(request.pane))
+            .unwrap_or_else(|| request.workspace.clone());
+        if fallback.is_dir() {
+            request.cwd = fallback;
+        }
     }
     let cwd_text = request.cwd.display().to_string();
     let record = UserShellRecord::starting(&request.command, &cwd_text, &request.shell);
@@ -277,7 +297,8 @@ fn begin(
         &cwd_text,
         &request.shell,
     );
-    let Some(runtime) = streams.runtime_for(request.cwd.clone(), &committed.session_id) else {
+    let Some(runtime) = streams.runtime_for(request.workspace.clone(), &committed.session_id)
+    else {
         // 无进程通道（测试环境）：保留记录并标记失败，不执行命令。
         let failed = UserShellRecord {
             state: ProcessState::Failed {

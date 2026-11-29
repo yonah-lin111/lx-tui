@@ -469,18 +469,22 @@ pub(crate) fn detail_of(
             to,
             changed,
             reason,
-        } => Some(crate::app::state::ToolDetailView::Cwd(
-            crate::app::state::CwdToolDetailView {
-                from: from.display().to_string(),
-                to: to.display().to_string(),
-                changed: *changed,
-                reason: reason
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|text| !text.is_empty())
-                    .map(str::to_string),
-            },
-        )),
+        } => crate::app::state::ToolDetailView::from_result_json(result_json)
+            .filter(|detail| matches!(detail, crate::app::state::ToolDetailView::Cwd(_)))
+            .or_else(|| {
+                Some(crate::app::state::ToolDetailView::Cwd(
+                    crate::app::state::CwdToolDetailView {
+                        from: from.display().to_string(),
+                        to: to.display().to_string(),
+                        changed: *changed,
+                        reason: reason
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|text| !text.is_empty())
+                            .map(str::to_string),
+                    },
+                ))
+            }),
         _ => None,
     }
 }

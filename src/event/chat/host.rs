@@ -136,6 +136,7 @@ pub enum AgentHostEvent {
         startup_cwd: Option<PathBuf>,
         current_cwd: PathBuf,
         raw_path: String,
+        draft_revision: u64,
         resolved: Result<PathBuf, String>,
     },
 }

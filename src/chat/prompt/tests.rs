@@ -75,7 +75,7 @@ fn prompt_is_lx_specific_and_tool_scoped() {
     assert!(LX_SYSTEM_PROMPT.contains("workspace root"));
     assert!(LX_SYSTEM_PROMPT.contains("`change_directory`"));
     assert!(LX_SYSTEM_PROMPT.contains("current session working directory"));
-    assert!(LX_SYSTEM_PROMPT.contains("in `workspace-write` mode, switch before modifying files"));
+    assert!(LX_SYSTEM_PROMPT.contains("switch into the target directory before modifying files"));
     assert!(!LX_SYSTEM_PROMPT.contains("Codex"));
     assert!(!LX_SYSTEM_PROMPT.contains("OpenAI"));
     assert!(!LX_SYSTEM_PROMPT.contains("Anthropic"));

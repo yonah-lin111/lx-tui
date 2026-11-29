@@ -240,6 +240,8 @@ pub enum Effect {
         startup_cwd: Option<PathBuf>,
         current_cwd: PathBuf,
         raw_path: String,
+        /// 发起时的输入框修订号：只有回投时仍匹配才允许清空草稿。
+        draft_revision: u64,
     },
     /// 提交一次沙箱审批裁决；事件层据此唤醒 agent loop。
     AnswerApproval {

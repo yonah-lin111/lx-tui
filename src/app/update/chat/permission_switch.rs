@@ -189,7 +189,7 @@ pub(crate) fn apply_permission_selection(
 ) -> bool {
     let sandbox_settings = state.sandbox.clone();
     let workspace = state.chat_session_key_for_pane(pane);
-    let pane_cwd = state.workspace_cwd_for_pane(pane);
+    let pane_cwd = state.session_cwd_for_pane(pane);
     let session_id = state
         .pane_anywhere(pane)
         .and_then(|target| target.lx.chat.session_id.clone());

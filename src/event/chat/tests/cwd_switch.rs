@@ -891,6 +891,7 @@ async fn manual_cd_flows_cover_session_draft_unchanged_error_and_stale() {
             startup_cwd: Some(fixture.workspace().to_path_buf()),
             current_cwd: fixture.workspace().to_path_buf(),
             raw_path: dir_b.display().to_string(),
+            draft_revision: 0,
             resolved: Ok(canonical_b.clone()),
         }
     ));
@@ -952,4 +953,176 @@ async fn btw_rejects_change_directory_host_request() {
         }
         other => panic!("expected Rejected, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn manual_cd_draft_revision_mismatch_preserves_new_input_and_shell_mode() {
+    let fixture = Fixture::new("manual-cd-rev");
+    let dir_a = fixture.root.join("repo-a");
+    std::fs::create_dir_all(&dir_a).expect("dir_a");
+    let canonical_a = canonical_or_self(&dir_a);
+
+    let (mut state, key, persistence, session_id) = streaming_state(&fixture);
+    if let Some(pane) = state.pane_mut_anywhere(key.pane) {
+        pane.lx.chat.request = RequestState::Idle;
+    }
+    let mut streams = ChatStreams::default();
+    let (sender, mut receiver) = mpsc::unbounded_channel::<AppEvent>();
+    streams.set_event_sender(sender.clone());
+
+    // 1. 正常切换路径在途时用户切入 `!` shell 并输入新命令：必须保留 `!pwd` 不被清空。
+    let cd_a = format!("/cd {}", dir_a.display());
+    if let Some(target) = state.pane_mut_anywhere(key.pane) {
+        target.lx.replace_input(&cd_a);
+    }
+    assert!(update::try_send(&mut state, key.pane));
+    pump_chat_streams(&mut state, &mut streams, &sender, &persistence);
+    let AppEvent::AgentHost(host_event) =
+        tokio::time::timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .expect("timeout")
+            .expect("event")
+    else {
+        panic!("expected AgentHost::FinishManualCd");
+    };
+
+    if let Some(target) = state.pane_mut_anywhere(key.pane) {
+        target.lx.clear();
+    }
+    for ch in "!pwd".chars() {
+        update::apply_lx_input(&mut state, LxInput::Char(ch));
+    }
+    assert!(handle_agent_host_event(
+        &mut state,
+        &mut streams,
+        &persistence,
+        host_event
+    ));
+    let pane = state.pane_anywhere(key.pane).expect("pane");
+    assert!(pane.lx.shell_mode(), "shell 模式必须保留");
+    assert_eq!(pane.lx.input, "pwd", "新输入命令不得被迟到的 /cd 清空");
+    assert_eq!(pane.lx.cwd_switch.active_cwd, Some(canonical_a.clone()));
+    assert_eq!(
+        persistence.session_cwd(fixture.workspace(), &session_id),
+        Some(canonical_a)
+    );
+
+    // 2. 目标与当前目录相同时若用户已改动草稿，同样保留新草稿。
+    if let Some(target) = state.pane_mut_anywhere(key.pane) {
+        target.lx.clear();
+        target.lx.replace_input("/cd .");
+    }
+    assert!(update::try_send(&mut state, key.pane));
+    pump_chat_streams(&mut state, &mut streams, &sender, &persistence);
+    let AppEvent::AgentHost(same_event) =
+        tokio::time::timeout(Duration::from_secs(5), receiver.recv())
+            .await
+            .expect("timeout")
+            .expect("event")
+    else {
+        panic!("expected AgentHost::FinishManualCd");
+    };
+    if let Some(target) = state.pane_mut_anywhere(key.pane) {
+        target.lx.replace_input("next question");
+    }
+    assert!(handle_agent_host_event(
+        &mut state,
+        &mut streams,
+        &persistence,
+        same_event
+    ));
+    let pane = state.pane_anywhere(key.pane).expect("pane");
+    assert_eq!(pane.lx.input, "next question");
+    assert_eq!(
+        pane.lx.toast.as_ref().map(|t| t.kind),
+        Some(ToastKind::Warning)
+    );
+}
+
+#[tokio::test]
+async fn tool_change_directory_rejects_when_target_deleted_during_approval_wait() {
+    let fixture = Fixture::new("cd-deleted-approval");
+    let ext_dir = fixture.root.join("ephemeral-ext");
+    std::fs::create_dir_all(&ext_dir).expect("create external");
+
+    let (mut state, key, mut persistence, session_id) = streaming_state(&fixture);
+    let mut streams = ChatStreams::default();
+    let (processes, executor) = spawn_test_executor(
+        fixture.workspace(),
+        &session_id,
+        SandboxPlan::for_turn(&state.sandbox, fixture.workspace()),
+    );
+    let observer = executor.clone();
+    let cd_ext = serde_json::json!({
+        "directory": ext_dir.to_string_lossy(),
+        "reason": "inspect ephemeral dir"
+    })
+    .to_string();
+    let transport = FakeTransport::new(
+        vec![
+            tool_calls(&[("c1-gone", "change_directory", &cd_ext, 0)], None),
+            final_response("directory vanished", None),
+        ],
+        StopReason::Complete,
+    );
+
+    let ext_for_delete = ext_dir.clone();
+    let summary = run_cd_turn(
+        &mut state,
+        &key,
+        &mut persistence,
+        &mut streams,
+        fixture.workspace(),
+        executor,
+        &transport,
+        move |state, streams, sender, persistence| {
+            std::fs::remove_dir_all(&ext_for_delete).expect("delete target during approval wait");
+            crate::app::update::apply_lx_input(state, LxInput::Enter);
+            persistence.pump(state);
+            pump_chat_streams(state, streams, sender, persistence);
+        },
+    )
+    .await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    let rows = tool_rows(&fixture, &session_id);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, "failed");
+    assert!(
+        rows[0]
+            .error_text
+            .as_deref()
+            .is_some_and(|text| text.contains("does not exist")),
+        "unexpected error_text: {:?}",
+        rows[0].error_text
+    );
+    assert!(
+        rows[0]
+            .result_json
+            .as_deref()
+            .is_some_and(|json| json.contains("not_found")),
+        "unexpected result_json: {:?}",
+        rows[0].result_json
+    );
+    assert_eq!(
+        persistence.session_cwd(fixture.workspace(), &session_id),
+        None
+    );
+    assert!(
+        persistence
+            .cwd_switches(fixture.workspace(), &session_id)
+            .is_empty()
+    );
+    let pane = state.pane_anywhere(key.pane).expect("pane");
+    assert_eq!(pane.lx.cwd_switch.active_cwd, None);
+    assert!(pane.lx.cwd_switch.approved_external_dirs.is_empty());
+    assert!(
+        !observer
+            .sandbox_plan()
+            .expect("plan")
+            .writable_roots
+            .contains(&ext_dir)
+    );
+
+    processes.shutdown().await;
 }

@@ -46,9 +46,15 @@ pub(super) fn launch_child_turn(
         model: frozen.model.clone(),
         variant: frozen.variant.clone(),
     };
-    let startup_cwd = state
-        .workspace_cwd_for_pane(parent_key.pane)
-        .unwrap_or_else(|| workspace.to_path_buf());
+    let pane_bound = state
+        .pane_anywhere(parent_key.pane)
+        .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(root_session));
+    let startup_cwd = if pane_bound {
+        state.workspace_cwd_for_pane(parent_key.pane)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| workspace.to_path_buf());
     let workspace_trusted =
         persistence.is_trusted(&startup_cwd) || persistence.is_trusted(workspace);
     let effective_subagents = crate::config::subagents::merge_project_roles_for_paths(
@@ -64,6 +70,11 @@ pub(super) fn launch_child_turn(
         parent_key.pane,
         root_session,
     );
+    if is_new_agent
+        && let Err(error) = database.set_session_cwd(workspace, &record.child_session_id, Some(cwd))
+    {
+        tracing::warn!(%error, session = %record.child_session_id, "failed to persist child session cwd");
+    }
     let prev_child_mode = database
         .session_sandbox_mode(workspace, &record.child_session_id)
         .ok()
@@ -100,6 +111,7 @@ pub(super) fn launch_child_turn(
         frozen,
         record.role,
         &effective_sandbox,
+        Some(root_session),
     );
     let cache_policy = state.models.settings.prompt_cache_policy(
         &frozen.provider,
@@ -191,10 +203,14 @@ pub(super) fn launch_child_turn(
     let child_chat = build_child_chat();
     let ui_chat = build_child_chat();
     // 私聊追问不更新父可见任务摘要：`task` 会进入 `@` 引用块与快照标题兜底。
-    let previous_task = state
-        .pane_anywhere(parent_key.pane)
-        .and_then(|pane| pane.lx.agents.by_agent(&record.agent_id))
-        .map(|run| run.task.clone());
+    let previous_task = if pane_bound {
+        state
+            .pane_anywhere(parent_key.pane)
+            .and_then(|pane| pane.lx.agents.by_agent(&record.agent_id))
+            .map(|run| run.task.clone())
+    } else {
+        None
+    };
     let visible_task = crate::app::state::lx::agent::visible_task(
         task_text,
         notify_parent,
@@ -202,35 +218,37 @@ pub(super) fn launch_child_turn(
         &record.title,
     );
 
-    if is_new_agent {
-        let mut run = SubagentRun::from_record(record);
-        run.task = visible_task.clone();
-        run.status = STATUS_RUNNING.to_string();
-        run.chat = ui_chat;
-        run.compact.replace(existing_checkpoints);
-        run.loaded = true;
-        update::on_subagent_started(state, parent_key.pane, run);
-    } else if let Some(pane) = state.pane_mut_anywhere(parent_key.pane) {
-        if let Some(run) = pane.lx.agents.by_agent_mut(&record.agent_id) {
-            run.status = STATUS_RUNNING.to_string();
-            run.completed_at_ms = None;
-            run.started_at_ms = started_at_ms;
-            run.task = visible_task.clone();
-            run.chat = ui_chat;
-            run.compact.replace(existing_checkpoints);
-            run.loaded = true;
-            run.rows_dirty = true;
-        } else {
+    if pane_bound {
+        if is_new_agent {
             let mut run = SubagentRun::from_record(record);
-            run.status = STATUS_RUNNING.to_string();
-            run.started_at_ms = started_at_ms;
             run.task = visible_task.clone();
+            run.status = STATUS_RUNNING.to_string();
             run.chat = ui_chat;
             run.compact.replace(existing_checkpoints);
             run.loaded = true;
-            pane.lx.agents.runs.push(run);
+            update::on_subagent_started(state, parent_key.pane, run);
+        } else if let Some(pane) = state.pane_mut_anywhere(parent_key.pane) {
+            if let Some(run) = pane.lx.agents.by_agent_mut(&record.agent_id) {
+                run.status = STATUS_RUNNING.to_string();
+                run.completed_at_ms = None;
+                run.started_at_ms = started_at_ms;
+                run.task = visible_task.clone();
+                run.chat = ui_chat;
+                run.compact.replace(existing_checkpoints);
+                run.loaded = true;
+                run.rows_dirty = true;
+            } else {
+                let mut run = SubagentRun::from_record(record);
+                run.status = STATUS_RUNNING.to_string();
+                run.started_at_ms = started_at_ms;
+                run.task = visible_task.clone();
+                run.chat = ui_chat;
+                run.compact.replace(existing_checkpoints);
+                run.loaded = true;
+                pane.lx.agents.runs.push(run);
+            }
+            pane.lx.sync_mention_subagent_runs();
         }
-        pane.lx.sync_mention_subagent_runs();
     }
     let turn_user_message_ids = vec![child_user_message_id.to_string()];
 
@@ -239,13 +257,14 @@ pub(super) fn launch_child_turn(
     // steer 会切换当前轮的 mutation 归属；句柄与 recorder 共享同一份 id。
     let mutation_user_id =
         std::sync::Arc::new(std::sync::RwLock::new(child_user_message_id.to_string()));
-    let (manager, turn) = match streams.runtime_for(cwd.to_path_buf(), &record.child_session_id) {
-        Some(runtime) => (
-            runtime.manager.clone(),
-            runtime.turn(&parent_key.generation.to_string()),
-        ),
-        None => return Err("process runtime unavailable".to_string()),
-    };
+    let (manager, turn) =
+        match streams.runtime_for(workspace.to_path_buf(), &record.child_session_id) {
+            Some(runtime) => (
+                runtime.manager.clone(),
+                runtime.turn(&parent_key.generation.to_string()),
+            ),
+            None => return Err("process runtime unavailable".to_string()),
+        };
 
     let handle = SubagentHandle {
         parent: parent_key.clone(),
@@ -272,6 +291,7 @@ pub(super) fn launch_child_turn(
         mutation_user_id: mutation_user_id.clone(),
         chat: child_chat,
         workspace: workspace.to_path_buf(),
+        cwd: cwd.to_path_buf(),
     };
     streams.cancels.insert(child_key.clone(), cancel_sender);
     streams

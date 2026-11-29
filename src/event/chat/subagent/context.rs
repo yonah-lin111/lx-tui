@@ -180,6 +180,7 @@ pub(crate) struct CapturedChildPromptInputs {
     pub mcp: Arc<crate::mcp::McpToolSnapshot>,
 }
 
+#[cfg(test)]
 pub(crate) fn capture_child_prompt_inputs(
     state: &crate::app::state::AppState,
     persistence: &crate::db::service::Persistence,
@@ -199,6 +200,7 @@ pub(crate) fn capture_child_prompt_inputs(
         frozen,
         role,
         &sandbox,
+        None,
     )
 }
 
@@ -212,10 +214,20 @@ pub(crate) fn capture_child_prompt_inputs_with_sandbox(
     frozen: &crate::app::state::FrozenModel,
     role: AgentRole,
     sandbox: &crate::config::sandbox::SandboxSettings,
+    expected_root_session: Option<&str>,
 ) -> CapturedChildPromptInputs {
-    let workspace_root = state
-        .workspace_cwd_for_pane(parent_pane)
-        .unwrap_or_else(|| workspace.to_path_buf());
+    let pane_bound = expected_root_session.is_none_or(|root| {
+        state
+            .pane_anywhere(parent_pane)
+            .and_then(|pane| pane.lx.chat.session_id.as_deref())
+            == Some(root)
+    });
+    let workspace_root = if pane_bound {
+        state.workspace_cwd_for_pane(parent_pane)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| workspace.to_path_buf());
     let environment = crate::chat::prompt::environment_snapshot_with_sandbox(
         &crate::platform::EnvironmentFacts::capture(),
         Some(&workspace_root),
@@ -243,9 +255,13 @@ pub(crate) fn capture_child_prompt_inputs_with_sandbox(
     };
     let mcp = if capabilities.allow_mcp {
         let empty = std::collections::BTreeSet::new();
-        let disabled = state
-            .pane_anywhere(parent_pane)
-            .map_or(&empty, |pane| pane.lx.disabled_mcp_servers());
+        let disabled = if pane_bound {
+            state
+                .pane_anywhere(parent_pane)
+                .map_or(&empty, |pane| pane.lx.disabled_mcp_servers())
+        } else {
+            &empty
+        };
         super::super::mcp::snapshot_for_turn_with_disabled(persistence, Some(workspace), disabled)
     } else {
         Arc::new(crate::mcp::McpToolSnapshot::default())

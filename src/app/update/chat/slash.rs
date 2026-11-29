@@ -604,9 +604,12 @@ pub(super) fn try_submit_cd_command(state: &mut AppState, pane: PaneId) -> bool 
         );
         return true;
     };
-    if let Some(target) = state.pane_mut_anywhere(pane) {
+    let Some(draft_revision) = state.pane_mut_anywhere(pane).map(|target| {
         target.lx.slash = None;
-    }
+        target.lx.revision()
+    }) else {
+        return false;
+    };
     state
         .effects
         .push(crate::app::effects::Effect::ChangeSessionCwd {
@@ -616,6 +619,7 @@ pub(super) fn try_submit_cd_command(state: &mut AppState, pane: PaneId) -> bool 
             startup_cwd,
             current_cwd,
             raw_path: target_path,
+            draft_revision,
         });
     true
 }

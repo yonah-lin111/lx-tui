@@ -56,9 +56,6 @@ pub(super) fn spawn(
     let startup_cwd = state
         .workspace_cwd_for_pane(key.pane)
         .unwrap_or_else(|| workspace.clone());
-    let cwd = state
-        .session_cwd_for_pane(key.pane)
-        .unwrap_or_else(|| startup_cwd.clone());
     let workspace_trusted =
         persistence.is_trusted(&startup_cwd) || persistence.is_trusted(&workspace);
     let effective_subagents = crate::config::subagents::merge_project_roles_for_paths(
@@ -75,6 +72,30 @@ pub(super) fn spawn(
         .database()
         .ok_or_else(|| "subagent persistence unavailable".to_string())?;
     let tree = load_subagent_tree(database, &workspace, &parent_session);
+    let pane_cwd = || {
+        state
+            .session_cwd_for_pane(key.pane)
+            .filter(|dir| dir.is_dir())
+    };
+    let cwd =
+        if parent_session != tree.root_session || streams.subagents.contains_key(&parent_session) {
+            streams
+                .subagents
+                .get(&parent_session)
+                .map(|handle| handle.cwd.clone())
+                .filter(|dir| dir.is_dir())
+                .or_else(|| {
+                    database
+                        .session_cwd(&workspace, &parent_session)
+                        .ok()
+                        .flatten()
+                        .filter(|dir| dir.is_dir())
+                })
+                .or_else(pane_cwd)
+                .unwrap_or_else(|| startup_cwd.clone())
+        } else {
+            pane_cwd().unwrap_or_else(|| startup_cwd.clone())
+        };
     let max_depth = state
         .subagents_config
         .max_depth
@@ -364,7 +385,10 @@ pub(super) fn send_input(
         let parent_frozen = super::model_resolve::resolve_parent_frozen_for_session(
             state,
             streams,
+            Some(database),
+            &workspace,
             key.pane,
+            &tree.root_session,
             &owner_session,
             &record.child_session_id,
         )
@@ -375,9 +399,16 @@ pub(super) fn send_input(
         .frozen
         .insert(record.child_session_id.clone(), frozen.clone());
 
-    let cwd = state
-        .session_cwd_for_pane(key.pane)
+    let startup_cwd = state
+        .workspace_cwd_for_pane(key.pane)
         .unwrap_or_else(|| workspace.clone());
+    let cwd = resolve_child_cwd(
+        streams,
+        database,
+        &workspace,
+        &record.child_session_id,
+        &startup_cwd,
+    );
     let (persisted_items, _) = prepare_input_items(
         &record.child_session_id,
         &cwd,
@@ -614,11 +645,18 @@ pub(super) fn resume(
         })?;
     streams.resumed_subagents.insert(agent_id.to_string());
 
+    let pane_bound = state.pane_anywhere(key.pane).is_some_and(|target| {
+        target.lx.chat.session_id.as_deref() == Some(tree.root_session.as_str())
+    });
     if let Some(parent_frozen) = streams
         .frozen
         .get(&owner_session)
         .cloned()
-        .or_else(|| super::model_resolve::resolve_frozen_for_pane(state, key.pane))
+        .or_else(|| {
+            pane_bound
+                .then(|| super::model_resolve::resolve_frozen_for_pane(state, key.pane))
+                .flatten()
+        })
         .or_else(|| streams.frozen.get(&record.child_session_id).cloned())
     {
         let frozen =
@@ -790,7 +828,10 @@ pub(crate) fn schedule_next_queued_input_with_done(
     let parent_frozen = super::model_resolve::resolve_parent_frozen_for_session(
         state,
         streams,
+        Some(database),
+        workspace,
         parent_key.pane,
+        &root_session,
         &parent_session,
         &record.child_session_id,
     )
@@ -801,12 +842,22 @@ pub(crate) fn schedule_next_queued_input_with_done(
         .insert(record.child_session_id.clone(), frozen.clone());
 
     // 认领前先严格校验本条输入及保留历史中的归档图片：缺失或损坏则标为 blocked（不进 running）。
-    let startup_cwd = state
-        .workspace_cwd_for_pane(parent_key.pane)
-        .unwrap_or_else(|| workspace.to_path_buf());
-    let cwd = state
-        .session_cwd_for_pane(parent_key.pane)
-        .unwrap_or_else(|| startup_cwd.clone());
+    let pane_bound = state
+        .pane_anywhere(parent_key.pane)
+        .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(root_session.as_str()));
+    let startup_cwd = if pane_bound {
+        state.workspace_cwd_for_pane(parent_key.pane)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| workspace.to_path_buf());
+    let cwd = resolve_child_cwd(
+        streams,
+        database,
+        workspace,
+        &record.child_session_id,
+        &startup_cwd,
+    );
     let model = ModelSnapshot {
         provider: frozen.provider.clone(),
         model: frozen.model.clone(),
@@ -820,7 +871,14 @@ pub(crate) fn schedule_next_queued_input_with_done(
         Some(&startup_cwd),
         workspace_trusted,
     );
-    let inputs = super::context::capture_child_prompt_inputs(
+    let (effective_sandbox, _, _) = super::effective_sandbox_for_session(
+        state,
+        Some(database),
+        workspace,
+        parent_key.pane,
+        &root_session,
+    );
+    let inputs = super::context::capture_child_prompt_inputs_with_sandbox(
         state,
         persistence,
         parent_key.pane,
@@ -828,6 +886,8 @@ pub(crate) fn schedule_next_queued_input_with_done(
         &cwd,
         &frozen,
         record.role,
+        &effective_sandbox,
+        Some(&root_session),
     );
     if let Err(err) = assemble_child_context(
         database,
@@ -910,4 +970,27 @@ pub(crate) fn schedule_next_queued_input_with_done(
     )?;
 
     Ok(Some(claimed))
+}
+
+/// 解析子会话自身冻结的工作目录：运行中句柄 -> DB 持久化的子会话目录（校验存在性）-> 启动目录。
+fn resolve_child_cwd(
+    streams: &ChatStreams,
+    database: &crate::db::Database,
+    workspace: &Path,
+    child_session_id: &str,
+    startup_cwd: &Path,
+) -> PathBuf {
+    streams
+        .subagents
+        .get(child_session_id)
+        .map(|handle| handle.cwd.clone())
+        .filter(|dir| dir.is_dir())
+        .or_else(|| {
+            database
+                .session_cwd(workspace, child_session_id)
+                .ok()
+                .flatten()
+                .filter(|dir| dir.is_dir())
+        })
+        .unwrap_or_else(|| startup_cwd.to_path_buf())
 }

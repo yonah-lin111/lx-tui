@@ -576,3 +576,34 @@ fn change_directory_schema_is_strict_and_requires_non_empty_directory() {
     assert_eq!(params["properties"]["directory"]["minLength"], 1);
     assert_eq!(params["properties"]["reason"]["type"], "string");
 }
+
+#[test]
+fn file_and_exec_schemas_refer_to_session_working_directory() {
+    for name in ["read", "search", "write", "exec_command"] {
+        let spec = available_tools()
+            .iter()
+            .find(|spec| spec.name == name)
+            .unwrap_or_else(|| panic!("{name}"));
+        let params = spec.parameters().to_string();
+        assert!(
+            !spec.description.contains("frozen workspace") && !params.contains("frozen workspace"),
+            "{name} must not mention stale frozen workspace"
+        );
+        assert!(
+            params.contains("session working directory"),
+            "{name} parameters must reference session working directory: {params}"
+        );
+    }
+    for name in ["spawn_agent", "send_input"] {
+        let spec = available_tools()
+            .iter()
+            .find(|spec| spec.name == name)
+            .unwrap_or_else(|| panic!("{name}"));
+        let params = spec.parameters();
+        let path_desc = params["properties"]["items"]["items"]["properties"]["path"]["description"]
+            .as_str()
+            .expect("local_image path description");
+        assert!(!path_desc.contains("frozen workspace"));
+        assert!(path_desc.contains("session working directory"));
+    }
+}

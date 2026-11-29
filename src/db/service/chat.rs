@@ -546,11 +546,16 @@ impl Persistence {
                     Some(committed) => {
                         if session_id.is_none()
                             && let Some(cwd) = draft_cwd.as_deref()
+                            && let Err(error) =
+                                self.set_session_cwd(&workspace, &committed.session_id, Some(cwd))
                         {
                             // 草稿态 `/cd` 仅在首轮落库时把工作目录覆盖写入会话列。
-                            let _ = self.with_db(|db| {
-                                db.set_session_cwd(&workspace, &committed.session_id, Some(cwd))
-                            });
+                            tracing::warn!(
+                                %error,
+                                session = %committed.session_id,
+                                cwd = %cwd.display(),
+                                "failed to persist draft session cwd"
+                            );
                         }
                         update::on_turn_committed(state, pane, generation, &committed)
                     }

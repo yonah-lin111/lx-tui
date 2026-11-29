@@ -540,6 +540,7 @@ fn subagent_steer_inputs_returns_empty_without_cancelling_child_turn() {
             mutation_user_id: std::sync::Arc::new(std::sync::RwLock::new(String::new())),
             chat: crate::app::state::LxChat::new(),
             workspace: fixture.workspace().to_path_buf(),
+            cwd: fixture.workspace().to_path_buf(),
         },
     );
 

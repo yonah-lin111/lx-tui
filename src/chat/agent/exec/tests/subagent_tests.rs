@@ -740,3 +740,162 @@ async fn new_subagent_inherits_cwd_after_change_directory() {
         "relative read inside subagent must resolve in sub: {child_results:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subagent_pool_preserves_startup_cwd_for_roles_and_instructions_while_using_session_cwd() {
+    use crate::chat::tools::cwd::canonical_or_self;
+
+    let dir = TestDir::new("subagent-startup-cwd");
+    let workspace = canonical_or_self(&dir.path);
+    let startup_dir = workspace.join("startup_pkg");
+    let switched_dir = workspace.join("switched_pkg");
+    std::fs::create_dir_all(startup_dir.join(".lx/agents")).expect("create startup agents");
+    std::fs::create_dir_all(switched_dir.join(".lx/agents")).expect("create switched agents");
+    std::fs::write(startup_dir.join("AGENTS.md"), "STARTUP_AGENTS_ONLY\n")
+        .expect("write startup AGENTS.md");
+    std::fs::write(
+        switched_dir.join("AGENTS.md"),
+        "SWITCHED_AGENTS_NEVER_LOAD\n",
+    )
+    .expect("write switched AGENTS.md");
+    std::fs::write(
+        startup_dir.join(".lx/agents/startup_scout.json"),
+        r#"{"baseRole":"explorer","description":"Startup role","systemPrompt":"You are the startup scout."}"#,
+    )
+    .expect("write startup role");
+    std::fs::write(
+        switched_dir.join(".lx/agents/switched_scout.json"),
+        r#"{"baseRole":"explorer","description":"Switched role","systemPrompt":"You are the switched scout."}"#,
+    )
+    .expect("write switched role");
+    std::fs::write(
+        switched_dir.join("sub-note.txt"),
+        "note inside switched dir\n",
+    )
+    .expect("write switched note");
+
+    let db = Database::open_in_memory().expect("in-memory db");
+    let seed = super::super::assemble_exec_turn(
+        &db,
+        &workspace,
+        &startup_dir,
+        None,
+        "seed session",
+        &[],
+        &super::fixtures::model_target(),
+    )
+    .expect("assemble seed");
+    let session_id = seed.session_id.clone();
+    let mut seed_stdout = Vec::new();
+    let mut seed_stderr = Vec::new();
+    let mut seed_processor =
+        HumanOutputProcessor::new(&mut seed_stdout, &mut seed_stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let seed_summary = run_exec_turn(
+        &db,
+        seed,
+        &mut seed_processor,
+        ScriptedFactory::new(vec![text_step("seeded")], Vec::new()),
+        cancel_rx,
+    )
+    .await;
+    assert_eq!(seed_summary.outcome, TurnOutcome::Complete);
+
+    db.set_session_cwd(&workspace, &session_id, Some(&switched_dir))
+        .expect("persist switched session cwd");
+
+    let config = super::super::assemble_exec_turn(
+        &db,
+        &workspace,
+        &startup_dir,
+        Some(&session_id),
+        "spawn startup and switched scouts",
+        &[],
+        &super::fixtures::model_target(),
+    )
+    .expect("assemble resumed turn");
+    assert_eq!(config.startup_cwd, startup_dir);
+    assert_eq!(config.cwd, switched_dir);
+
+    let factory = ScriptedFactory::new(
+        vec![
+            tool_step(&[
+                (
+                    "call-spawn-startup",
+                    "spawn_agent",
+                    r#"{"role":"startup_scout","title":"read note","task":"read sub-note.txt"}"#,
+                ),
+                (
+                    "call-spawn-switched",
+                    "spawn_agent",
+                    r#"{"role":"switched_scout","title":"should fail","task":"nope"}"#,
+                ),
+            ]),
+            tool_step(&[("call-wait", "wait_agent", r#"{"timeout_ms":10000}"#)]),
+            text_step("done"),
+        ],
+        vec![
+            tool_step(&[("child-read", "read", r#"{"path":"sub-note.txt"}"#)]),
+            text_step("found switched note"),
+        ],
+    );
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut processor = HumanOutputProcessor::new(&mut stdout, &mut stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let summary = run_exec_turn(&db, config, &mut processor, factory.clone(), cancel_rx).await;
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+
+    let main = factory.main_requests();
+    let spawn_results = tool_result_texts(&main[1]);
+    assert!(
+        spawn_results
+            .iter()
+            .any(|text| text.contains("unknown subagent role 'switched_scout'")),
+        "switched_dir role must not be discovered as project role: {spawn_results:?}"
+    );
+
+    let requests = factory.requests();
+    let child_requests: Vec<&ChatRequest> = requests
+        .iter()
+        .filter(|request| matches!(request.purpose, RequestPurpose::Subagent(_)))
+        .collect();
+    assert_eq!(child_requests.len(), 2);
+
+    let child_sys = child_requests[0].system_prompt.as_deref().unwrap_or("");
+    assert!(
+        child_sys.contains("You are the startup scout."),
+        "startup_cwd project role prompt missing: {child_sys}"
+    );
+    assert!(
+        child_sys.contains(&format!(
+            "# AGENTS.md instructions for {}",
+            startup_dir.display()
+        )),
+        "instructions header must reference startup_cwd: {child_sys}"
+    );
+    assert!(
+        child_sys.contains("STARTUP_AGENTS_ONLY"),
+        "startup_cwd AGENTS.md must load: {child_sys}"
+    );
+    assert!(
+        !child_sys.contains("SWITCHED_AGENTS_NEVER_LOAD"),
+        "switched_dir AGENTS.md must not load for child instructions: {child_sys}"
+    );
+
+    assert!(
+        child_requests[0].items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text) if text.contains(&format!("<cwd>{}</cwd>", switched_dir.display()))
+        )),
+        "child <cwd> must inherit session cwd: {:?}",
+        child_requests[0].items
+    );
+    let child_results = tool_result_texts(child_requests[1]);
+    assert!(
+        child_results
+            .iter()
+            .any(|text| text.contains("note inside switched dir")),
+        "child relative read must execute in switched session cwd: {child_results:?}"
+    );
+}

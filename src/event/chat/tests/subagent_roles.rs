@@ -302,6 +302,7 @@ fn snapshot_handle(
         mutation_user_id: std::sync::Arc::new(std::sync::RwLock::new(String::new())),
         chat: crate::app::state::LxChat::new(),
         workspace: std::path::PathBuf::new(),
+        cwd: std::path::PathBuf::new(),
     }
 }
 

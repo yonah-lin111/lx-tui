@@ -484,12 +484,14 @@ pub fn handle_rewind_finished(
                             }
                         }
                     }
-                    crate::app::update::sync_session_cwd_after_rewind(
-                        state,
-                        session_id,
-                        view.cwd.as_deref(),
-                        &view.cwd_switches,
-                    );
+                    if deleted {
+                        crate::app::update::sync_session_cwd_after_rewind(
+                            state,
+                            session_id,
+                            view.cwd.as_deref(),
+                            &view.cwd_switches,
+                        );
+                    }
                     crate::app::update::on_rewind_succeeded(state, pane, action, &user_text);
                 }
                 Err(error) => {

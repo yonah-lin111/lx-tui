@@ -257,3 +257,42 @@ fn symlink_inside_protected_git_dir_is_rejected_by_write_and_edit() {
     assert_eq!(std::fs::read_to_string(&ok).expect("ok intact"), "alpha\n");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn danger_full_access_requires_cwd_match_and_guides_change_directory() {
+    let dir = temp_dir("danger-cwd");
+    let ctx = ctx(&dir, SandboxMode::DangerFullAccess);
+    ensure_writable(&ctx, &[&dir.join("inside.txt")]).expect("inside cwd allowed");
+    assert!(
+        ensure_writable(&ctx, &[&dir.join("..").join("escape.txt")]).is_err(),
+        "parent escape must be rejected even in danger-full-access"
+    );
+    if let Some(home) = std::env::var_os("HOME") {
+        let outside = PathBuf::from(home).join("lx-danger-outside-probe.txt");
+        let failure = ensure_writable(&ctx, &[&outside]).expect_err("outside cwd must be denied");
+        assert_eq!(
+            failure.code,
+            crate::chat::tools::ToolErrorCode::SandboxDenied
+        );
+        assert!(
+            failure
+                .message
+                .contains("outside the current working directory")
+                && failure.message.contains("change_directory"),
+            "unexpected error message: {}",
+            failure.message
+        );
+        let write_args = serde_json::json!({
+            "path": outside,
+            "content": "blocked\n",
+        })
+        .to_string();
+        let result = crate::chat::tools::execute(&ctx, "write", &write_args);
+        assert_eq!(
+            result.error_code(),
+            Some(crate::chat::tools::ToolErrorCode::SandboxDenied)
+        );
+        assert!(!outside.exists());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

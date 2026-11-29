@@ -361,6 +361,7 @@ fn deleting_the_parent_session_cancels_live_children() {
             mutation_user_id: std::sync::Arc::new(std::sync::RwLock::new(String::new())),
             chat: crate::app::state::LxChat::new(),
             workspace: fixture.workspace().to_path_buf(),
+            cwd: fixture.workspace().to_path_buf(),
         },
     );
     assert!(

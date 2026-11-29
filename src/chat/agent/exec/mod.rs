@@ -184,7 +184,9 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
         None => Vec::new(),
     };
     let cwd_switches = match existing_session {
-        Some(session_id) => db.cwd_switches(workspace, session_id).unwrap_or_default(),
+        Some(session_id) => db
+            .cwd_switches(workspace, session_id)
+            .map_err(|error| format!("database error: {error}"))?,
         None => Vec::new(),
     };
     let mut sandbox_settings = crate::config::sandbox::load_sandbox_or_default();

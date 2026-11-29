@@ -97,6 +97,7 @@ pub(crate) fn handle_host_event(
             startup_cwd,
             current_cwd,
             raw_path,
+            draft_revision,
             resolved,
         } => finish_manual_cd(
             state,
@@ -107,6 +108,7 @@ pub(crate) fn handle_host_event(
             startup_cwd,
             current_cwd,
             raw_path,
+            draft_revision,
             resolved,
         ),
         _ => false,
@@ -125,6 +127,7 @@ pub(crate) fn handle_manual_cd_effect(
         startup_cwd,
         current_cwd,
         raw_path,
+        draft_revision,
     } = effect
     else {
         return false;
@@ -155,6 +158,7 @@ pub(crate) fn handle_manual_cd_effect(
             startup_cwd,
             current_cwd,
             raw_path,
+            draft_revision,
             resolved,
         }));
     });
@@ -379,6 +383,13 @@ fn commit_tool_move(
         let _ = reply.send(Err(HostError::Cancelled));
         return false;
     }
+    if !target.is_dir() {
+        let _ = reply.send(Ok(ChangeDirectoryHostOutcome::Rejected(ToolFailure::new(
+            ToolErrorCode::NotFound,
+            format!("directory does not exist: {}", target.display()),
+        ))));
+        return false;
+    }
     let Some(workspace) = streams
         .db_workspaces
         .get(&key)
@@ -443,6 +454,7 @@ fn finish_manual_cd(
     startup_cwd: Option<PathBuf>,
     current_cwd: PathBuf,
     _raw_path: String,
+    draft_revision: u64,
     resolved: Result<PathBuf, String>,
 ) -> bool {
     let Some((is_lx, uses_local, current_session, can_send, compact_running)) =
@@ -501,7 +513,9 @@ fn finish_manual_cd(
     };
     let actual_current = state.session_cwd_for_pane(pane).unwrap_or(current_cwd);
     if paths_same(&target, &actual_current) {
-        if let Some(target_pane) = state.pane_mut_anywhere(pane) {
+        if let Some(target_pane) = state.pane_mut_anywhere(pane)
+            && target_pane.lx.revision() == draft_revision
+        {
             target_pane.lx.clear();
         }
         update::show_lx_toast(
@@ -553,12 +567,16 @@ fn finish_manual_cd(
             return true;
         }
         let switches = persistence.cwd_switches(ws, sid);
-        if let Some(target_pane) = state.pane_mut_anywhere(pane) {
+        if let Some(target_pane) = state.pane_mut_anywhere(pane)
+            && target_pane.lx.revision() == draft_revision
+        {
             target_pane.lx.clear();
         }
         update::apply_session_cwd_switched(state, pane, Some(sid), &target, Some(&switches), true);
     } else {
-        if let Some(target_pane) = state.pane_mut_anywhere(pane) {
+        if let Some(target_pane) = state.pane_mut_anywhere(pane)
+            && target_pane.lx.revision() == draft_revision
+        {
             target_pane.lx.clear();
         }
         update::apply_session_cwd_switched(state, pane, session_id.as_deref(), &target, None, true);

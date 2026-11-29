@@ -435,3 +435,116 @@ async fn change_directory_is_rejected_outside_allowed_tool_surface() {
     let items = format!("{:?}", script.items_of(1));
     assert!(items.contains(UNAVAILABLE_CODE), "{items}");
 }
+
+/// `danger-full-access` 模式下在不同工作目录写入也必须先调 `change_directory`。
+#[tokio::test]
+async fn danger_full_access_requires_change_directory_before_writing_other_directory() {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return;
+    };
+    let unique = format!(
+        ".lx-test-danger-cd-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default()
+    );
+    let base = home.join(unique);
+    let dir_a = base.join("a");
+    let dir_b = base.join("b");
+    std::fs::create_dir_all(&dir_a).expect("dir_a");
+    std::fs::create_dir_all(&dir_b).expect("dir_b");
+    let dir_a = normalize_path(&std::fs::canonicalize(&dir_a).expect("canon a"));
+    let dir_b = normalize_path(&std::fs::canonicalize(&dir_b).expect("canon b"));
+
+    let plan_a = SandboxPlan::for_turn(
+        &SandboxSettings {
+            mode: SandboxMode::DangerFullAccess,
+            ..SandboxSettings::default()
+        },
+        &dir_a,
+    );
+    let plan_b = SandboxPlan::for_turn(
+        &SandboxSettings {
+            mode: SandboxMode::DangerFullAccess,
+            ..SandboxSettings::default()
+        },
+        &dir_b,
+    );
+
+    let early_b = serde_json::json!({
+        "path": dir_b.join("out.txt").to_string_lossy(),
+        "content": "blocked\n",
+    })
+    .to_string();
+    let cd_b = serde_json::json!({
+        "directory": dir_b.to_string_lossy(),
+        "reason": "move to b",
+    })
+    .to_string();
+    let after_b = serde_json::json!({
+        "path": "out.txt",
+        "content": "allowed\n",
+    })
+    .to_string();
+    let back_to_a = serde_json::json!({
+        "path": dir_a.join("old.txt").to_string_lossy(),
+        "content": "blocked\n",
+    })
+    .to_string();
+
+    let script = Script::new(
+        vec![
+            tool_calls(
+                &[
+                    ("c0_early_b", "write", &early_b, 0),
+                    ("c1_cd", "change_directory", &cd_b, 1),
+                    ("c2_after_b", "write", &after_b, 2),
+                    ("c3_old_a", "write", &back_to_a, 3),
+                ],
+                None,
+            ),
+            final_response("done", None),
+        ],
+        StopReason::Complete,
+    );
+
+    let host = RecordingHost::new().with_cwd_outcome(Ok(ChangeDirectoryHostOutcome::Moved {
+        from: dir_a.clone(),
+        to: dir_b.clone(),
+        sandbox_plan: plan_b.clone(),
+    }));
+    let manager = Arc::new(ProcessManager::new(
+        ProcessOwner {
+            workspace: dir_a.clone(),
+            chat_session_id: "chat-danger-cd".into(),
+            runtime_epoch: "epoch-danger-cd".into(),
+        },
+        None,
+    ));
+    let tools = AgentTools::new(manager, Arc::new(Mutex::new(TurnExecution::default())))
+        .with_sandbox(plan_a);
+    let summary = run_agent_turn(
+        context(&dir_a),
+        host,
+        tools,
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(
+        std::fs::read_to_string(dir_b.join("out.txt")).expect("written after cd"),
+        "allowed\n"
+    );
+    assert!(
+        !dir_a.join("old.txt").exists(),
+        "切走后旧目录在 danger-full-access 下同样不得直接写入"
+    );
+    let items = format!("{:?}", script.items_of(1));
+    assert!(items.contains("sandbox_denied"), "{items}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

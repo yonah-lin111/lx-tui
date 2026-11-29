@@ -157,6 +157,7 @@ impl AgentHost for ChildHost {
 /// exec 模式下的子 agent 池：串行处理全部控制请求与子轮事件。
 pub(crate) struct ExecSubagentPool {
     workspace: PathBuf,
+    startup_cwd: PathBuf,
     cwd: PathBuf,
     parent_session_id: String,
     model: ExecModelTarget,
@@ -183,6 +184,7 @@ impl ExecSubagentPool {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         workspace: PathBuf,
+        startup_cwd: PathBuf,
         cwd: PathBuf,
         parent_session_id: String,
         model: ExecModelTarget,
@@ -195,11 +197,12 @@ impl ExecSubagentPool {
         let subagents_config = crate::config::subagents::merge_project_roles_for_paths(
             &crate::config::subagents::load_subagents_or_default(),
             Some(&workspace),
-            Some(&cwd),
+            Some(&startup_cwd),
             true,
         );
         Self {
             workspace,
+            startup_cwd,
             cwd,
             parent_session_id,
             model,

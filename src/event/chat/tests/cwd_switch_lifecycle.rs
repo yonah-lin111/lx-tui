@@ -126,15 +126,18 @@ async fn run_manual_cd(
     }
     assert!(update::try_send(state, pane));
     pump_chat_streams(state, streams, sender, persistence);
-    let AppEvent::AgentHost(host_event) =
-        tokio::time::timeout(Duration::from_secs(5), receiver.recv())
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let event = tokio::time::timeout(remaining, receiver.recv())
             .await
             .expect("cd timeout")
-            .expect("cd event")
-    else {
-        panic!("expected AgentHost::FinishManualCd");
-    };
-    handle_agent_host_event(state, streams, persistence, host_event);
+            .expect("cd event");
+        if let AppEvent::AgentHost(host_event @ AgentHostEvent::FinishManualCd { .. }) = event {
+            handle_agent_host_event(state, streams, persistence, host_event);
+            break;
+        }
+    }
 }
 
 async fn run_turn_until_idle(
@@ -690,4 +693,669 @@ async fn subagent_spawn_and_send_input_use_session_cwd_while_preserving_workspac
             rt.manager.shutdown().await;
         }
     }
+}
+
+#[tokio::test]
+async fn runtime_for_receives_db_workspace_key_when_session_cwd_differs_from_workspace() {
+    let fixture = Fixture::new("cd-runtime-db-key");
+    let dir_b = fixture.root.join("ext-proc");
+    std::fs::create_dir_all(&dir_b).expect("dir_b");
+    let canonical_b = canonical_or_self(&dir_b);
+
+    let exec_args = serde_json::json!({
+        "cmd": "sleep 0.15 && pwd",
+        "yield_time_ms": 20,
+        "shell": "/bin/sh"
+    })
+    .to_string();
+    let (base_url, _captured) = spawn_scripted_sse(vec![
+        sse_tool_call("call-cmd-1", "exec_command", &exec_args),
+        sse_final_text("done"),
+    ])
+    .await;
+
+    let mut state = AppState::demo_lx();
+    state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
+    state.sandbox.mode = SandboxMode::WorkspaceWrite;
+    state.models = models_with();
+    if let Some(provider) = state.models.settings.providers.get_mut("p") {
+        provider.options.base_url = base_url;
+    }
+    let pane = state.active_tab().layout.focus();
+    let mut persistence = Persistence::with_database(fixture.database());
+    let mut streams = ChatStreams::default();
+    let (sender, mut receiver) = mpsc::unbounded_channel::<AppEvent>();
+    let (process_sender, mut process_receiver) = mpsc::unbounded_channel();
+    streams.set_event_sender(sender.clone());
+    streams.set_process_sender(process_sender);
+    streams.set_visible_panes(&[(pane, Rect::new(0, 0, 80, 24))]);
+
+    run_manual_cd(
+        &mut state,
+        &mut streams,
+        &sender,
+        &mut receiver,
+        &persistence,
+        pane,
+        &dir_b,
+    )
+    .await;
+    run_turn_until_idle(
+        &mut state,
+        &mut streams,
+        &sender,
+        &mut receiver,
+        &mut process_receiver,
+        &mut persistence,
+        pane,
+        "run pwd",
+    )
+    .await;
+
+    let session_id = state
+        .pane_anywhere(pane)
+        .and_then(|p| p.lx.chat.session_id.clone())
+        .expect("session created");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        while let Ok(ev) = process_receiver.try_recv() {
+            handle_process_event(&mut state, &mut streams, &persistence, ev);
+        }
+        let done = fixture
+            .reopen()
+            .load_processes_for_session(fixture.workspace(), &session_id)
+            .expect("load processes")
+            .first()
+            .is_some_and(|p| p.state == "exited");
+        if done {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "process did not reach exited state in DB"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        streams
+            .runtimes
+            .get(&session_id)
+            .expect("runtime")
+            .manager
+            .owner()
+            .workspace,
+        fixture.workspace(),
+        "runtime_for 必须接收 DB workspace 键而不是 session_cwd"
+    );
+    let processes = fixture
+        .reopen()
+        .load_processes_for_session(fixture.workspace(), &session_id)
+        .expect("load processes");
+    assert_eq!(processes.len(), 1);
+    assert_eq!(processes[0].state, "exited");
+    assert_eq!(processes[0].exit_code, Some(0));
+    assert!(processes[0].ended_at_ms.is_some());
+    assert_eq!(canonical_or_self(Path::new(&processes[0].cwd)), canonical_b);
+
+    for session in streams.runtimes.sessions() {
+        if let Some(rt) = streams.runtimes.take(&session) {
+            rt.manager.shutdown().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn subagent_keeps_frozen_cwd_across_parent_cd_resume_and_switched_pane_continuation() {
+    let fixture = Fixture::new("cd-subagent-freeze");
+    let dir_b = fixture.root.join("ext-b");
+    let dir_c = fixture.root.join("ext-c");
+    std::fs::create_dir_all(&dir_b).expect("dir_b");
+    std::fs::create_dir_all(&dir_c).expect("dir_c");
+    write_test_png(&dir_b.join("b_only.png"));
+    let canonical_b = canonical_or_self(&dir_b);
+    let canonical_c = canonical_or_self(&dir_c);
+
+    let (mut state, key, persistence, session_id) = streaming_state(&fixture);
+    state.sandbox.mode = SandboxMode::WorkspaceWrite;
+    if let Some(provider) = state.models.settings.providers.get_mut("p") {
+        if let Some(model) = provider.models.get_mut("m") {
+            model.modalities = Some(serde_json::json!({ "input": ["text", "image"] }));
+        }
+        let base = provider.models.get("m").cloned().expect("model m");
+        provider.models.insert(
+            "m2".into(),
+            crate::config::ai::ModelConfig {
+                id: "m2".into(),
+                name: "M2".into(),
+                ..base
+            },
+        );
+    }
+    let mut frozen = crate::app::state::FrozenModel::resolve(
+        &state.models,
+        &crate::config::ai::ModelSelection {
+            provider: "p".into(),
+            model: "m".into(),
+            variant: None,
+        },
+    )
+    .expect("frozen");
+    frozen.supports_image_input = true;
+
+    assert!(update::apply_session_cwd_switched(
+        &mut state,
+        key.pane,
+        Some(&session_id),
+        &canonical_b,
+        None,
+        true,
+    ));
+
+    let mut streams = ChatStreams::default();
+    streams.frozen.insert(key.session.clone(), frozen);
+    streams
+        .db_workspaces
+        .insert(key.clone(), fixture.workspace().to_path_buf());
+    let (sender, receiver) = mpsc::unbounded_channel::<AppEvent>();
+    streams.set_event_sender(sender);
+    std::mem::forget(receiver);
+    let (process_sender, process_receiver) = mpsc::unbounded_channel();
+    streams.set_process_sender(process_sender);
+    std::mem::forget(process_receiver);
+
+    // 1. 在 dir_b 派生子 agent：句柄与 DB 均冻结为 canonical_b，且 runtime 归属 DB workspace。
+    let (tx1, rx1) = tokio::sync::oneshot::channel();
+    crate::event::chat::subagent::handle_subagent_op_with_call(
+        &mut state,
+        &mut streams,
+        &persistence,
+        key.clone(),
+        Some("call-spawn-b"),
+        SubagentOp::Spawn {
+            role: AgentRole::Explorer,
+            title: "frozen cwd".into(),
+            task_name: None,
+            task: "turn 1".into(),
+            items: vec![
+                SubagentInputItem::Text {
+                    text: "turn 1".into(),
+                },
+                SubagentInputItem::LocalImage {
+                    path: "b_only.png".into(),
+                },
+            ],
+            fork_context: false,
+            fork_turns: None,
+            max_tokens: None,
+            model: None,
+            reasoning_effort: None,
+        },
+        tx1,
+    );
+    let SubagentOutcome::Spawned { agent_id, .. } = rx1.await.expect("reply").expect("spawned")
+    else {
+        panic!("expected Spawned");
+    };
+    let child_session = streams
+        .subagents
+        .values()
+        .find(|h| h.agent_id == agent_id)
+        .expect("handle")
+        .child_session_id
+        .clone();
+    assert_eq!(
+        streams.subagents.get(&child_session).expect("handle").cwd,
+        canonical_b
+    );
+    assert_eq!(
+        persistence.session_cwd(fixture.workspace(), &child_session),
+        Some(canonical_b.clone())
+    );
+    assert_eq!(
+        streams
+            .runtimes
+            .get(&child_session)
+            .expect("child runtime")
+            .manager
+            .owner()
+            .workspace,
+        fixture.workspace()
+    );
+
+    // 2. 主会话切换到 dir_c 后再向该子 agent 发送相对路径图片 `b_only.png`。
+    assert!(update::apply_session_cwd_switched(
+        &mut state,
+        key.pane,
+        Some(&session_id),
+        &canonical_c,
+        None,
+        true,
+    ));
+    let (tx2, rx2) = tokio::sync::oneshot::channel();
+    crate::event::chat::subagent::handle_subagent_op_with_call(
+        &mut state,
+        &mut streams,
+        &persistence,
+        key.clone(),
+        Some("call-send-b"),
+        SubagentOp::SendInput {
+            target: agent_id.clone(),
+            items: vec![
+                SubagentInputItem::Text {
+                    text: "turn 2".into(),
+                },
+                SubagentInputItem::LocalImage {
+                    path: "b_only.png".into(),
+                },
+            ],
+            interrupt: false,
+            trigger_turn: true,
+        },
+        tx2,
+    );
+    assert!(matches!(
+        rx2.await.expect("reply").expect("accepted"),
+        SubagentOutcome::InputAccepted { .. }
+    ));
+
+    // 3. Turn 1 结算后自动拉起 Turn 2：仍保持冻结的 canonical_b，不漂移到 canonical_c。
+    let child_key = RequestKey {
+        pane: key.pane,
+        session: child_session.clone(),
+        generation: key.generation,
+    };
+    assert!(crate::event::chat::subagent::finish_subagent(
+        &mut state,
+        &mut streams,
+        &persistence,
+        child_key.clone(),
+        crate::chat::events::StopReason::Complete,
+        Usage::default(),
+    ));
+    assert_eq!(
+        streams
+            .subagents
+            .get(&child_session)
+            .expect("turn 2 handle")
+            .cwd,
+        canonical_b
+    );
+
+    // 4. 排队 Turn 3，随后把主窗格切走 `/new` 并换模型/权限/目录：续轮不得读取新窗格设置。
+    let (tx3, rx3) = tokio::sync::oneshot::channel();
+    crate::event::chat::subagent::handle_subagent_op_with_call(
+        &mut state,
+        &mut streams,
+        &persistence,
+        key.clone(),
+        Some("call-send-b3"),
+        SubagentOp::SendInput {
+            target: agent_id.clone(),
+            items: vec![SubagentInputItem::Text {
+                text: "turn 3".into(),
+            }],
+            interrupt: false,
+            trigger_turn: true,
+        },
+        tx3,
+    );
+    assert!(matches!(
+        rx3.await.expect("reply").expect("accepted"),
+        SubagentOutcome::InputAccepted { .. }
+    ));
+    assert!(update::new_session(&mut state, key.pane));
+    {
+        let pane = state.pane_mut_anywhere(key.pane).expect("pane");
+        pane.lx.cwd_switch.active_cwd = Some(canonical_c.clone());
+        pane.lx.sandbox_mode = Some(SandboxMode::DangerFullAccess);
+        pane.lx.chat.selection = Some(crate::config::ai::ModelSelection {
+            provider: "p".into(),
+            model: "m2".into(),
+            variant: None,
+        });
+    }
+    assert!(crate::event::chat::subagent::finish_subagent(
+        &mut state,
+        &mut streams,
+        &persistence,
+        child_key.clone(),
+        crate::chat::events::StopReason::Complete,
+        Usage::default(),
+    ));
+    assert_eq!(
+        streams
+            .subagents
+            .get(&child_session)
+            .expect("turn 3 handle")
+            .cwd,
+        canonical_b
+    );
+    assert_eq!(
+        streams.frozen.get(&child_session).map(|f| f.model.as_str()),
+        Some("m"),
+        "窗格切到 /new 并换模型后，旧子 agent 续轮不得继承新窗格模型"
+    );
+    assert_eq!(
+        persistence
+            .database()
+            .expect("db")
+            .session_sandbox_mode(fixture.workspace(), &child_session)
+            .ok()
+            .flatten()
+            .as_deref(),
+        Some("workspace-write"),
+        "窗格切到 /new 并切权限后，旧子 agent 续轮不得继承新窗格权限"
+    );
+    assert!(
+        state
+            .pane_anywhere(key.pane)
+            .expect("pane")
+            .lx
+            .agents
+            .runs
+            .is_empty(),
+        "旧子 agent 续轮不得污染 /new 窗格的 Agents 列表"
+    );
+
+    // 5. Turn 3 完成后切回原会话（主会话在 dir_c），resume + send_input 仍用冻结的 canonical_b。
+    assert!(crate::event::chat::subagent::finish_subagent(
+        &mut state,
+        &mut streams,
+        &persistence,
+        child_key,
+        crate::chat::events::StopReason::Complete,
+        Usage::default(),
+    ));
+    {
+        let pane = state.pane_mut_anywhere(key.pane).expect("pane");
+        pane.lx.chat.session_id = Some(session_id.clone());
+        pane.lx.cwd_switch.active_cwd = Some(canonical_c);
+        pane.lx.sandbox_mode = None;
+        pane.lx.chat.selection = None;
+    }
+    let (tx_res, rx_res) = tokio::sync::oneshot::channel();
+    crate::event::chat::subagent::handle_subagent_op_with_call(
+        &mut state,
+        &mut streams,
+        &persistence,
+        key.clone(),
+        Some("call-resume-b"),
+        SubagentOp::Resume {
+            id: agent_id.clone(),
+        },
+        tx_res,
+    );
+    assert!(matches!(
+        rx_res.await.expect("reply").expect("resumed"),
+        SubagentOutcome::Resumed { .. }
+    ));
+    let (tx4, rx4) = tokio::sync::oneshot::channel();
+    crate::event::chat::subagent::handle_subagent_op_with_call(
+        &mut state,
+        &mut streams,
+        &persistence,
+        key,
+        Some("call-send-b4"),
+        SubagentOp::SendInput {
+            target: agent_id,
+            items: vec![
+                SubagentInputItem::Text {
+                    text: "turn 4".into(),
+                },
+                SubagentInputItem::LocalImage {
+                    path: "b_only.png".into(),
+                },
+            ],
+            interrupt: false,
+            trigger_turn: true,
+        },
+        tx4,
+    );
+    assert!(matches!(
+        rx4.await.expect("reply").expect("accepted"),
+        SubagentOutcome::InputAccepted { .. }
+    ));
+    assert_eq!(
+        streams
+            .subagents
+            .get(&child_session)
+            .expect("turn 4 handle")
+            .cwd,
+        canonical_b
+    );
+
+    let messages = persistence
+        .database()
+        .expect("db")
+        .load_chat_session(fixture.workspace(), &child_session)
+        .expect("load")
+        .expect("messages");
+    let first_ctx = messages
+        .iter()
+        .find(|msg| msg.role == "user")
+        .and_then(|msg| msg.turn_context.as_deref())
+        .expect("first turn_context");
+    assert!(
+        first_ctx.contains(&format!("<cwd>{}</cwd>", canonical_b.display())),
+        "首轮子上下文应包含冻结的 canonical_b: {first_ctx}"
+    );
+
+    for session in streams.runtimes.sessions() {
+        if let Some(rt) = streams.runtimes.take(&session) {
+            rt.manager.shutdown().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn start_stream_auto_reverts_deleted_active_cwd_and_shows_warning_toast() {
+    let fixture = Fixture::new("cd-start-missing");
+    let dir_b = fixture.root.join("vanishing-b");
+    std::fs::create_dir_all(&dir_b).expect("dir_b");
+    let canonical_b = canonical_or_self(&dir_b);
+
+    let (base_url, captured) =
+        spawn_scripted_sse(vec![sse_final_text("turn 1"), sse_final_text("turn 2")]).await;
+
+    let mut state = AppState::demo_lx();
+    state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
+    state.sandbox.mode = SandboxMode::WorkspaceWrite;
+    state.models = models_with();
+    if let Some(provider) = state.models.settings.providers.get_mut("p") {
+        provider.options.base_url = base_url;
+    }
+    let pane = state.active_tab().layout.focus();
+    let mut persistence = Persistence::with_database(fixture.database());
+    let mut streams = ChatStreams::default();
+    let (sender, mut receiver) = mpsc::unbounded_channel::<AppEvent>();
+    let (process_sender, mut process_receiver) = mpsc::unbounded_channel();
+    streams.set_event_sender(sender.clone());
+    streams.set_process_sender(process_sender);
+    streams.set_visible_panes(&[(pane, Rect::new(0, 0, 80, 24))]);
+
+    run_turn_until_idle(
+        &mut state,
+        &mut streams,
+        &sender,
+        &mut receiver,
+        &mut process_receiver,
+        &mut persistence,
+        pane,
+        "turn 1",
+    )
+    .await;
+    run_manual_cd(
+        &mut state,
+        &mut streams,
+        &sender,
+        &mut receiver,
+        &persistence,
+        pane,
+        &dir_b,
+    )
+    .await;
+    let session_id = state
+        .pane_anywhere(pane)
+        .and_then(|p| p.lx.chat.session_id.clone())
+        .expect("session");
+    assert_eq!(
+        persistence.session_cwd(fixture.workspace(), &session_id),
+        Some(canonical_b.clone())
+    );
+
+    std::fs::remove_dir_all(&dir_b).expect("remove dir_b");
+    run_turn_until_idle(
+        &mut state,
+        &mut streams,
+        &sender,
+        &mut receiver,
+        &mut process_receiver,
+        &mut persistence,
+        pane,
+        "turn 2 after delete",
+    )
+    .await;
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.cwd_switch.active_cwd, None);
+    assert!(target.lx.cwd_switch.approved_external_dirs.is_empty());
+    assert_eq!(
+        persistence.session_cwd(fixture.workspace(), &session_id),
+        None
+    );
+    let toast = target.lx.toast.as_ref().expect("warning toast");
+    assert_eq!(toast.kind, crate::app::toast::ToastKind::Warning);
+    assert_eq!(
+        toast.message,
+        crate::ui::text::cwd_missing_reverted_toast(
+            &crate::chat::tools::cwd::abbreviate_home(&canonical_b),
+            &crate::chat::tools::cwd::abbreviate_home(fixture.workspace()),
+        )
+    );
+    let requests = captured.lock().expect("lock").clone();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1].contains(&format!("<cwd>{}</cwd>", fixture.workspace().display())),
+        "失效目录回退后请求应恢复启动目录 <cwd>: {}",
+        requests[1]
+    );
+
+    for session in streams.runtimes.sessions() {
+        if let Some(rt) = streams.runtimes.take(&session) {
+            rt.manager.shutdown().await;
+        }
+    }
+}
+
+#[test]
+fn rewind_revert_only_preserves_approved_external_dirs() {
+    let fixture = Fixture::new("cd-rewind-revert-only");
+    let dir_b = fixture.root.join("ext-b");
+    std::fs::create_dir_all(&dir_b).expect("dir_b");
+    let canonical_ws = canonical_or_self(fixture.workspace());
+    let canonical_b = canonical_or_self(&dir_b);
+
+    let db = fixture.database();
+    let persistence = Persistence::with_database_at(fixture.reopen(), fixture.db_path());
+    let model = crate::db::chat::ModelSnapshot {
+        provider: "p".into(),
+        model: "m".into(),
+        variant: None,
+    };
+    let turn1 = db
+        .begin_turn(fixture.workspace(), None, "turn 1", &model)
+        .expect("turn 1");
+    db.finish(
+        fixture.workspace(),
+        &turn1.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("complete".into()),
+        },
+        Usage::default(),
+    )
+    .expect("finish 1");
+    db.record_cwd_switch(
+        fixture.workspace(),
+        &CwdSwitchCommit {
+            session_id: turn1.session_id.clone(),
+            from_cwd: canonical_ws.to_string_lossy().into_owned(),
+            to_cwd: canonical_b.to_string_lossy().into_owned(),
+            source: CwdSwitchSource::Tool,
+            injected_prompt: String::new(),
+        },
+    )
+    .expect("switch b");
+    let turn2 = db
+        .begin_turn(
+            fixture.workspace(),
+            Some(&turn1.session_id),
+            "turn 2",
+            &model,
+        )
+        .expect("turn 2");
+    db.finish(
+        fixture.workspace(),
+        &turn2.assistant_message_id,
+        &[],
+        &crate::db::chat::TurnOutcome::Complete {
+            stop_reason: Some("complete".into()),
+        },
+        Usage::default(),
+    )
+    .expect("finish 2");
+
+    let mut state = AppState::demo_lx();
+    state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
+    state.models = models_with();
+    let pane = state.active_tab().layout.focus();
+    state.effects.push(Effect::LoadChatSession {
+        pane,
+        session_id: turn1.session_id.clone(),
+    });
+    let mut mut_persistence = Persistence::with_database(fixture.reopen());
+    mut_persistence.pump(&mut state);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .cwd_switch
+        .approve_external_dir(canonical_b.clone());
+
+    let rev = db.session_revision(&turn1.session_id).expect("rev");
+    let req = RewindRequest {
+        pane,
+        session_id: turn1.session_id.clone(),
+        target_user_message_id: turn2.user_message_id,
+        expected_revision: u64::try_from(rev).expect("rev u64"),
+        action: RewindAction::RevertOnly,
+        workspace: fixture.workspace().to_path_buf(),
+        input_at_open: String::new(),
+        user_text: "turn 2".into(),
+        operation_id: "op-revert-only".into(),
+    };
+    let outcome = crate::event::chat::rewind::execute_rewind(&db, fixture.workspace(), &req);
+    assert!(matches!(
+        outcome,
+        crate::event::chat::rewind::RewindOutcome::Succeeded {
+            deleted: false,
+            session_deleted: false,
+            ..
+        }
+    ));
+    assert!(crate::event::chat::rewind::handle_rewind_finished(
+        &mut state,
+        &persistence,
+        pane,
+        &turn1.session_id,
+        fixture.workspace(),
+        "op-revert-only",
+        outcome,
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.cwd_switch.active_cwd, Some(canonical_b.clone()));
+    assert_eq!(
+        target.lx.cwd_switch.approved_external_dirs,
+        vec![canonical_b]
+    );
 }

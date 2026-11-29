@@ -573,6 +573,7 @@ pub async fn run_exec_turn(
 
     let mut subagent_pool = ExecSubagentPool::new(
         workspace.clone(),
+        startup_cwd.clone(),
         cwd.clone(),
         session_id.clone(),
         model.clone(),

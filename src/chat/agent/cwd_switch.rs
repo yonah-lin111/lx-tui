@@ -39,7 +39,7 @@ pub fn render_cwd_switch_update(
         }
         SandboxMode::DangerFullAccess => {
             lines.push(
-                "Current sandbox mode is danger-full-access; active sandbox boundaries are shown below."
+                "Current sandbox mode is danger-full-access; file writes (write/edit) still require the target path to be inside the active working directory (switch with change_directory if needed)."
                     .to_string(),
             );
         }

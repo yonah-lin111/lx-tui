@@ -126,6 +126,8 @@ pub(crate) struct SubagentHandle {
     pub chat: crate::app::state::LxChat,
     /// 子会话 DB 工作区键。
     pub workspace: PathBuf,
+    /// 子会话冻结的工作目录。
+    pub cwd: PathBuf,
 }
 
 /// 处理控制工具请求（测试兼容无 `call_id` 入口）。
