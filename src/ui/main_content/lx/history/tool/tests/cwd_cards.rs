@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::app::state::{
-    AssistantStepView, CardSection, ChatMessageView, CwdToolDetailView, Lx, ToolCallView,
-    ToolDetailView, ToolStatus, ToolSummary,
+    AssistantStepView, ChatMessageView, CwdToolDetailView, Lx, ToolCallView, ToolDetailView,
+    ToolStatus, ToolSummary,
 };
 use crate::ui::main_content::lx::history::{CardKind, PaneCache, layout, render};
 
@@ -82,45 +82,26 @@ fn completed_change_directory_is_one_line_when_collapsed_and_expands_tree() {
         None,
     );
 
-    assert_eq!(rows(&call, 80, folds(false)), 1);
-    assert!(has_expandable_content(&call, 80));
-    let (collapsed, grid) = render_cwd(&call, 80, false, 0);
-    assert_eq!(
-        collapsed.trim_end(),
-        format!("■ Change directory {expected_to}")
-    );
+    assert_eq!(rows(&call, 80, folds(false)), 4);
+    assert!(!has_expandable_content(&call, 80));
+    assert!(card_regions(&call, 80, folds(false), 4).is_empty());
+    let (rendered, grid) = render_cwd(&call, 80, false, 0);
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(lines.len(), 4, "{rendered}");
+    assert_eq!(lines[0].trim_end(), "■ Change directory");
+    assert_eq!(lines[1].trim_end(), "  ├─ reason: fix backend");
+    assert_eq!(lines[2].trim_end(), format!("  ├─ from: {expected_from}"));
+    assert_eq!(lines[3].trim_end(), format!("  └─ to: {expected_to}"));
     assert_eq!(grid.cell(0, 0).style.fg, style::chat_tool_verb().fg);
-    let path_col = collapsed.find(&expected_to).expect("target path");
     assert_eq!(
-        grid.cell(path_col as u16, 0).style,
+        grid.cell(5, 1).style,
         style::chat_tool_param(),
-        "路径使用默认前景而非动词绿"
+        "仅 reason 行使用浅黄参数色"
     );
-
-    let regions = card_regions(&call, 80, folds(false), 1);
-    assert_eq!(regions.len(), 1);
-    assert!(regions[0].clickable);
-    assert_eq!(regions[0].section, CardSection::Body);
-    assert_eq!(regions[0].card.offset, 0);
-    assert_eq!(regions[0].card.rows, 1);
-
-    let (expanded, exp_grid) = render_cwd(&call, 80, true, 0);
-    let lines: Vec<&str> = expanded.lines().collect();
-    assert_eq!(lines.len(), 4, "{expanded}");
+    assert_eq!(grid.cell(5, 2).style, style::muted(), "from 行保持 muted");
+    assert_eq!(grid.cell(5, 3).style, style::muted(), "to 行保持 muted");
     assert_eq!(
-        lines[0].trim_end(),
-        format!("■ Change directory {expected_to}")
-    );
-    assert_eq!(lines[1].trim_end(), format!("  ├─ from: {expected_from}"));
-    assert_eq!(lines[2].trim_end(), format!("  ├─ to: {expected_to}"));
-    assert_eq!(lines[3].trim_end(), "  └─ reason: fix backend");
-    assert_eq!(
-        exp_grid.cell(5, 1).style,
-        style::muted(),
-        "树体文字保持 muted"
-    );
-    assert_eq!(
-        exp_grid.cell(2, 1).style,
+        grid.cell(2, 1).style,
         style::chat_notice_connector(),
         "树体连接符样式"
     );
@@ -139,17 +120,15 @@ fn unchanged_and_no_reason_change_directory_cards_format_cleanly() {
         }),
         None,
     );
-    let (collapsed, _) = render_cwd(&unchanged, 80, false, 0);
+    let (rendered, _) = render_cwd(&unchanged, 80, false, 0);
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(lines.len(), 3, "{rendered}");
     assert_eq!(
-        collapsed.trim_end(),
-        "■ Change directory /tmp/work · already in directory"
+        lines[0].trim_end(),
+        "■ Change directory · already in directory"
     );
-    let (expanded, _) = render_cwd(&unchanged, 80, true, 0);
-    let lines: Vec<&str> = expanded.lines().collect();
-    assert_eq!(lines.len(), 4, "{expanded}");
     assert_eq!(lines[1].trim_end(), "  ├─ from: /tmp/work");
-    assert_eq!(lines[2].trim_end(), "  ├─ to: /tmp/work");
-    assert_eq!(lines[3].trim_end(), "  └─ already in directory");
+    assert_eq!(lines[2].trim_end(), "  └─ to: /tmp/work");
 
     let moved_no_reason = cwd_call(
         ToolStatus::Completed,
@@ -162,9 +141,10 @@ fn unchanged_and_no_reason_change_directory_cards_format_cleanly() {
         }),
         None,
     );
-    let (expanded_no_reason, _) = render_cwd(&moved_no_reason, 80, true, 0);
-    let lines2: Vec<&str> = expanded_no_reason.lines().collect();
-    assert_eq!(lines2.len(), 3, "{expanded_no_reason}");
+    let (rendered_no_reason, _) = render_cwd(&moved_no_reason, 80, false, 0);
+    let lines2: Vec<&str> = rendered_no_reason.lines().collect();
+    assert_eq!(lines2.len(), 3, "{rendered_no_reason}");
+    assert_eq!(lines2[0].trim_end(), "■ Change directory");
     assert_eq!(lines2[1].trim_end(), "  ├─ from: /tmp/prev");
     assert_eq!(lines2[2].trim_end(), "  └─ to: /tmp/next");
 }
@@ -173,22 +153,25 @@ fn unchanged_and_no_reason_change_directory_cards_format_cleanly() {
 fn running_failed_and_cancelled_change_directory_states() {
     let running = cwd_call(
         ToolStatus::Running,
-        r#"{"directory":"../opencode-v2"}"#,
+        r#"{"directory":"../opencode-v2","reason":"switch target"}"#,
         None,
         None,
     );
     assert!(!has_expandable_content(&running, 80));
-    assert!(card_regions(&running, 80, folds(false), 1).is_empty());
-    let (filled, _) = render_cwd(&running, 80, false, 0);
+    assert!(card_regions(&running, 80, folds(false), 3).is_empty());
+    let (filled, filled_grid) = render_cwd(&running, 80, false, 0);
     let (hollow, _) = render_cwd(&running, 80, false, text::agent::STEP_BREATH_TICKS);
-    assert_eq!(
-        filled.trim_end(),
-        "■ Change directory ../opencode-v2 · running"
-    );
-    assert_eq!(
-        hollow.trim_end(),
-        "□ Change directory ../opencode-v2 · running"
-    );
+    let filled_lines: Vec<&str> = filled.lines().collect();
+    let hollow_lines: Vec<&str> = hollow.lines().collect();
+    assert_eq!(filled_lines.len(), 3, "{filled}");
+    assert_eq!(filled_lines[0].trim_end(), "■ Change directory · running");
+    assert_eq!(filled_lines[1].trim_end(), "  ├─ reason: switch target");
+    assert_eq!(filled_lines[2].trim_end(), "  └─ to: ../opencode-v2");
+    assert_eq!(filled_grid.cell(5, 1).style, style::chat_tool_param());
+    assert_eq!(filled_grid.cell(5, 2).style, style::muted());
+    assert_eq!(hollow_lines[0].trim_end(), "□ Change directory · running");
+    assert_eq!(hollow_lines[1].trim_end(), "  ├─ reason: switch target");
+    assert_eq!(hollow_lines[2].trim_end(), "  └─ to: ../opencode-v2");
 
     let streaming = cwd_call(ToolStatus::InputStreaming, "{partial", None, None);
     let (stream_text, _) = render_cwd(&streaming, 80, false, text::agent::STEP_BREATH_TICKS);
@@ -223,10 +206,13 @@ fn running_failed_and_cancelled_change_directory_states() {
     );
     assert!(!has_expandable_content(&cancelled, 80));
     let (cancelled_text, _) = render_cwd(&cancelled, 80, false, 0);
+    let cancelled_lines: Vec<&str> = cancelled_text.lines().collect();
+    assert_eq!(cancelled_lines.len(), 2, "{cancelled_text}");
     assert_eq!(
-        cancelled_text.trim_end(),
-        "■ Change directory ../opencode-v2 · cancelled"
+        cancelled_lines[0].trim_end(),
+        "■ Change directory · cancelled"
     );
+    assert_eq!(cancelled_lines[1].trim_end(), "  └─ to: ../opencode-v2");
 }
 
 #[test]
@@ -356,8 +342,11 @@ fn change_directory_never_collapses_into_summary_or_groups() {
     let mut grid = Grid::new(area);
     render(&mut grid, area, &lx, 0, &mut cache);
     let text = grid_text(&grid, area);
-    assert!(text.contains("■ Change directory /ws/b"), "{text}");
-    assert!(text.contains("■ Change directory /ws/c"), "{text}");
+    assert!(text.contains("■ Change directory"), "{text}");
+    assert!(text.contains("├─ from: /ws/a"), "{text}");
+    assert!(text.contains("└─ to: /ws/b"), "{text}");
+    assert!(text.contains("├─ from: /ws/b"), "{text}");
+    assert!(text.contains("└─ to: /ws/c"), "{text}");
     assert!(
         !text.contains("2 calls"),
         "不得把连续 change_directory 合并"
@@ -365,7 +354,7 @@ fn change_directory_never_collapses_into_summary_or_groups() {
 }
 
 #[test]
-fn ctrl_o_toggles_cwd_card_instead_of_opening_task_panel() {
+fn ctrl_o_is_noop_for_change_directory_without_opening_task_panel() {
     let mut state = crate::app::state::AppState::demo();
     let pane = state.active_tab().layout.focus();
     let cd = cwd_call(
@@ -375,17 +364,10 @@ fn ctrl_o_toggles_cwd_card_instead_of_opening_task_panel() {
             from: "/ws/a".into(),
             to: "/ws/b".into(),
             changed: true,
-            reason: None,
+            reason: Some("move".into()),
         }),
         None,
     );
-    let mut running_cd = cwd_call(
-        ToolStatus::Running,
-        r#"{"directory":"/ws/pending"}"#,
-        None,
-        None,
-    );
-    running_cd.call_id = "cd-running".into();
 
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.view = crate::app::state::PaneView::Lx;
@@ -399,7 +381,7 @@ fn ctrl_o_toggles_cwd_card_instead_of_opening_task_panel() {
             shell: None,
             steps: vec![AssistantStepView::Tool {
                 position: 0,
-                call: running_cd,
+                call: cd,
             }],
             model_label: None,
             error_code: None,
@@ -416,39 +398,18 @@ fn ctrl_o_toggles_cwd_card_instead_of_opening_task_panel() {
     }
     assert!(
         !crate::app::update::select_adjacent_tool(&mut state, pane, true),
-        "运行中无 detail 的 change_directory 不可作为 Alt+↑/↓ 展开目标"
+        "直接完整展示的 change_directory 不参与 Alt+↑/↓ 展开导航"
     );
-
     if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.chat.messages[0].steps[0] = AssistantStepView::Tool {
-            position: 0,
-            call: cd,
-        };
+        target.lx.chat.selected_tool = Some(("a1".into(), "call-cd".into()));
     }
     assert!(
-        crate::app::update::select_adjacent_tool(&mut state, pane, true),
-        "已结算的 change_directory 可被 Alt+↑/↓ 选中"
+        !crate::app::update::open_task_for_selected_tool(&mut state, pane),
+        "^o 对直接完整展示的 change_directory 为 no-op"
     );
-
-    assert!(crate::app::update::open_task_for_selected_tool(
-        &mut state, pane
-    ));
     let target = state.pane_anywhere(pane).expect("pane");
     assert!(
         target.lx.task.is_none(),
         "^o 对 change_directory 不得打开后台任务页"
-    );
-    assert!(
-        target.lx.chat.detail_is_expanded("a1", "call-cd"),
-        "^o 必须展开 change_directory 卡片"
-    );
-
-    assert!(crate::app::update::open_task_for_selected_tool(
-        &mut state, pane
-    ));
-    let target = state.pane_anywhere(pane).expect("pane");
-    assert!(
-        !target.lx.chat.detail_is_expanded("a1", "call-cd"),
-        "再按一次 ^o 收起卡片"
     );
 }

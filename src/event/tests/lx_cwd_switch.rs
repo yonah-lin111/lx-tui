@@ -416,51 +416,34 @@ fn clicking_change_directory_tool_card_and_working_directory_system_card_toggles
         }]);
     }
 
-    // 1. Initial render: both cards start collapsed.
+    // 1. Initial render: `■ Change directory` directly shows full tree; `◆ Working directory` starts collapsed.
     let buf = h.render();
     let lines = area_lines(&buf, h.geo.screen).join("\n");
-    assert!(lines.contains("■ Change directory /ws/sub"), "{lines}");
-    assert!(!lines.contains("reason: verify click"), "{lines}");
+    assert!(
+        lines.contains("■ Change directory\n") || lines.contains("■ Change directory "),
+        "{lines}"
+    );
+    assert!(
+        lines.contains("├─ reason: verify click")
+            && lines.contains("├─ from: /ws/main")
+            && lines.contains("└─ to: /ws/sub"),
+        "Change directory should directly show reason/from/to:\n{lines}"
+    );
     assert!(lines.contains("◆ Working directory"), "{lines}");
     assert!(lines.contains("Preview line 1"), "{lines}");
     assert!(!lines.contains("Hidden line 4"), "{lines}");
 
-    // 2. Click `■ Change directory` header row -> expands detail tree.
+    // 2. Click `■ Change directory` header row -> no-op (already directly shown).
     let (cd_x, cd_y) = find_text_pos(&buf, h.geo.screen, "Change directory")
         .expect("Change directory card visible");
     h.click(cd_x, cd_y);
-
-    let buf_after_tool_expand = h.render();
-    let text_after_tool_expand = area_lines(&buf_after_tool_expand, h.geo.screen).join("\n");
-    assert!(
-        text_after_tool_expand.contains("from: /ws/main")
-            && text_after_tool_expand.contains("to: /ws/sub")
-            && text_after_tool_expand.contains("reason: verify click"),
-        "clicking Change directory should expand detail tree:\n{text_after_tool_expand}"
-    );
-    assert!(
-        h.chat().detail_is_expanded("a1", "call-cd-1"),
-        "tool call should be marked expanded"
-    );
-
-    // 3. Click `■ Change directory` again -> collapses back.
-    let (cd_x2, cd_y2) = find_text_pos(&buf_after_tool_expand, h.geo.screen, "Change directory")
-        .expect("Change directory header visible when expanded");
-    h.click(cd_x2, cd_y2);
-
-    let buf_after_tool_collapse = h.render();
-    let text_after_tool_collapse = area_lines(&buf_after_tool_collapse, h.geo.screen).join("\n");
-    assert!(
-        !text_after_tool_collapse.contains("reason: verify click"),
-        "clicking Change directory again should collapse detail tree:\n{text_after_tool_collapse}"
-    );
     assert!(
         !h.chat().detail_is_expanded("a1", "call-cd-1"),
-        "tool call should be collapsed"
+        "Change directory has no collapsible region"
     );
 
-    // 4. Click `◆ Working directory` collapsible prompt preview -> expands hidden line.
-    let (wd_x, wd_y) = find_text_pos(&buf_after_tool_collapse, h.geo.screen, "Preview line 1")
+    // 3. Click `◆ Working directory` collapsible prompt preview -> expands hidden line.
+    let (wd_x, wd_y) = find_text_pos(&buf, h.geo.screen, "Preview line 1")
         .expect("Working directory preview row visible");
     h.click(wd_x, wd_y);
 

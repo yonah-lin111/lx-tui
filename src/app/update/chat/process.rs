@@ -647,12 +647,13 @@ pub fn open_task_for_selected_tool(state: &mut AppState, pane: PaneId) -> bool {
         .and_then(|message| message.tool(&call_id));
     // 非进程类的可展开卡片（文件差异 / 搜索 / 子 agent）：`^o` 直接切换卡片展开，
     // 绝不打开后台任务面板。判据用 app 层的视图本身（`app` 不得反向依赖 `ui`）。
-    // MCP 身份卡与未结算/失败的 change_directory 没有可展开内容：`^o` 对它们必须是 no-op。
+    // MCP 身份卡与 change_directory（已直接完整展示）没有可展开内容：`^o` 对它们必须是 no-op。
     if let Some(call) = call
         && (matches!(
             call.detail.as_deref(),
             Some(crate::app::state::ToolDetailView::Mcp(_))
-        ) || (call.name == "change_directory" && !is_expandable(call)))
+                | Some(crate::app::state::ToolDetailView::Cwd(_))
+        ) || call.name == "change_directory")
     {
         return false;
     }
@@ -663,11 +664,6 @@ pub fn open_task_for_selected_tool(state: &mut AppState, pane: PaneId) -> bool {
         Some(crate::app::state::ToolDetailView::Search(_))
         | Some(crate::app::state::ToolDetailView::Subagent(_))
         | Some(crate::app::state::ToolDetailView::Hybrid(_)) => {
-            Some(crate::app::state::CardSection::Body)
-        }
-        Some(crate::app::state::ToolDetailView::Cwd(_))
-            if !matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted) =>
-        {
             Some(crate::app::state::CardSection::Body)
         }
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
@@ -772,17 +768,13 @@ fn latest_expandable(chat: &crate::app::state::LxChat) -> Option<(String, String
 
 /// 是否有可展开的详情（进程/计划工具有类型化视图；文件工具有摘要或结果体）。
 ///
-/// MCP 身份卡不渲染参数/结果，也没有点击面，不能参与 Alt+↑/↓ 的可展开卡片导航。
+/// MCP 身份卡与 change_directory 不再折叠隐藏详情，也没有点击面，不能参与 Alt+↑/↓ 的可展开卡片导航。
 pub fn is_expandable(call: &crate::app::state::ToolCallView) -> bool {
     if matches!(
         call.detail.as_deref(),
         Some(crate::app::state::ToolDetailView::Mcp(_))
-    ) {
-        return false;
-    }
-    if call.name == "change_directory"
-        && (call.detail.is_none()
-            || matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted))
+            | Some(crate::app::state::ToolDetailView::Cwd(_))
+    ) || call.name == "change_directory"
     {
         return false;
     }

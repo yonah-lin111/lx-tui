@@ -865,25 +865,7 @@ pub(super) fn card_regions_with_group(
             }
             web_search_regions(call, view, width, folds, in_group, last)
         }
-        Some(crate::app::state::ToolDetailView::Cwd(_)) => {
-            if !cwd::has_more(call, width) {
-                return Vec::new();
-            }
-            let cols = card_text_cols(
-                cwd::header_cols(call, width),
-                cwd::body_cols(call, width, folds.body),
-                step_rows,
-            );
-            vec![CardRegion {
-                section: CardSection::Body,
-                card: RowSpan {
-                    offset: 0,
-                    rows: step_rows,
-                },
-                cols,
-                clickable: true,
-            }]
-        }
+        Some(crate::app::state::ToolDetailView::Cwd(_)) => Vec::new(),
         None if call.name == "change_directory" => Vec::new(),
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             // 展开前后行数不变就不登记：留下一个点了没反应的点击面只会误导。

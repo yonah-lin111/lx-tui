@@ -10,13 +10,13 @@
 
 本文覆盖 lx 聊天历史区（消息列表）里的全部非正文块：
 
-- 全部工具调用：`read` / `search` / `web_search` / `edit` / `write` / `exec_command` / `write_stdin` / `update_plan` / `ask` / `curr_time`；
+- 全部工具调用：`read` / `search` / `web_search` / `edit` / `write` / `exec_command` / `write_stdin` / `update_plan` / `ask` / `curr_time` / `change_directory`；
 - 八个子 agent 控制工具：`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`；
 - MCP 工具与 MCP resources 桥接工具；
 - 未知工具名的兜底卡片；
 - 用户消息、助手正文、思考块；
 - 本地命令卡片、消息底部通知、统计行、附件引用树、子 agent 汇报块；
-- 系统事件卡片：`Rewind`、`Context compacted`、`Model switched`、`Recap`，以及两个运行中占位行；
+- 系统事件卡片：`Rewind`、`Context compacted`、`Model switched`、`Working directory`、`Recap`，以及两个运行中占位行；
 - 置顶用户消息行（sticky prompt header）。
 
 不覆盖：输入框、状态栏、右侧面板、弹窗、toast、后台任务页。
@@ -30,7 +30,7 @@
 | 文字数据 | `●` / `○` | 用户消息、助手正文、思考块 |
 | 工具调用 | `■` / `□` | 所有工具卡片、工具合并组头、本地命令卡片 |
 | 子 agent 汇报 | `▲` / `△` | 仅 `Subagent report` |
-| 系统事件 | `◆` / `◇` | `Rewind`、`Context compacted`、`Model switched`、`Recap`、失败/中断通知 |
+| 系统事件 | `◆` / `◇` | `Rewind`、`Context compacted`、`Model switched`、`Working directory`、`Recap`、失败/中断通知 |
 
 - 运行中为实心/空心两帧呼吸；终态一律实心。
 - 字形只在 `ui::text::agent::STEP_MARK_*` 定义，渲染层不得写死字符。
@@ -76,6 +76,7 @@
 - 精确工具名相同（`call.name`）才合并；`edit` 与 `write` 不合并，`read` 与 `search` 不合并。
 - **MCP 例外**：所有相邻 MCP 工具与 resources 桥接工具统一按常量键 `mcp` 合并，不区分 server / tool。
 - `wait_agent` 不合并：每次等待的目标集合与条件独立，各自成卡。
+- `change_directory` 不合并：每次工作目录切换都有独立的原因与起止路径，各自成卡。
 - `write_stdin` 额外按**显示动词**区分：`Send input` / `Read command output` / `Stop command` 不同动词不合并。
 - 正文、思考、消息结束打断分组；跨消息不合并。
 - 组内至少 2 个调用才显示组头；单调用保持单体卡片。
@@ -107,7 +108,7 @@
 | --- | --- | --- |
 | 列表合并 | 组头下按顺序显示每个调用 | 大多数工具 |
 | 快照合并 | 组头下只显示**最后一次**调用，组头标注更新次数 | 状态快照类工具 |
-| 不合并 | 每个调用/块独立显示，中间空一行 | `ask`、`wait_agent`、系统事件、消息级块 |
+| 不合并 | 每个调用/块独立显示，中间空一行 | `ask`、`wait_agent`、`change_directory`、系统事件、消息级块 |
 
 ### 3.5 工具折叠摘要组（Tool Summary Collapse）
 
@@ -121,7 +122,7 @@
 | --- | --- | --- |
 | 纳入折叠 | `read` / `search` / `web_search` / `curr_time` / `exec_command` / `write_stdin` / MCP（含 resources 桥接）/ 未知工具 | 计入摘要组 |
 | 条件纳入 | 未手动展开的 `Thought`（`PartKind::Reasoning`），且与至少 1 个可折叠工具相邻 | 吸收进组（`Thought for 900ms`）；独立存在时保持 `● Thought · 320ms` 原样 |
-| 保持展开（打断分组） | 助手正文 `Text`、`edit`、`write`、`ask`、`update_plan`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
+| 保持展开（打断分组） | 助手正文 `Text`、`edit`、`write`、`ask`、`update_plan`、`change_directory`、全部子 agent 工具（`spawn_agent` / `send_input` / `interrupt_agent` / `resume_agent` / `wait_agent` / `close_agent` / `list_agents` / `cancel_agent_input`） | 各自成块，不进入摘要组，并把过程段切成两段 |
 
 - 门槛：组内 **>= 1** 个可折叠工具即折叠（`» Ran 1 shell command`），不需要满 2 个调用。
 - 尾部 `Thought` 不吸收：组止于最后一个可折叠工具之后，`Run command → Thought → 正文` 的尾随思考仍是独立思考块（流式时照常显示 `● Thinking` 呼吸）。
@@ -168,6 +169,7 @@
 | `update_plan` | `■ Plan · 1/3 completed` | **快照合并**：只显示最新计划，组头 `· N updates` | `update_plan` | `tool/plan.rs` |
 | `ask` | `■ Ask · N questions` | **不合并**；每次阻塞问答独立 | — | `tool/ask.rs` |
 | `curr_time` | `■ Current time` | 列表合并 | `curr_time` | `tool/file_summary.rs` |
+| `change_directory` | `■ Change directory`（可选 `· already in directory` / `· running` / `· failed`） | **不合并**；每次路径切换独立成卡，直接展开、不进入摘要组 | — | `tool/cwd.rs` |
 | `spawn_agent` | `■ Spawn agent · status` | 列表合并 | `spawn_agent` | `tool/subagent.rs` |
 | `send_input` | `■ Send agent input · status` | 列表合并 | `send_input` | `tool/subagent.rs` |
 | `interrupt_agent` | `■ Interrupt agent` | 列表合并 | `interrupt_agent` | `tool/subagent.rs` |
@@ -533,7 +535,34 @@ MCP 卡片是**纯身份卡**：只回答“哪个 server、调了哪个 tool、
 - 不渲染参数、结果、图片元数据行、`… N more lines`、`[truncated]`，也不登记任何点击面；需要完整结果请查日志/调试输出。
 - 调用体之间由合并组统一的分隔行承担空行（非末尾调用尾部一行 `  │`）。
 
-### 5.12 未知工具
+### 5.12 `change_directory`
+
+不合并、直接展示完整树体。单体：
+
+```text
+■ Change directory
+  ├─ reason: fix workspace test
+  ├─ from: ~/projects/lx-tui
+  └─ to: ~/projects/opencode-v2
+```
+
+未变更目录且无 `reason`：
+
+```text
+■ Change directory · already in directory
+  ├─ from: ~/projects/lx-tui
+  └─ to: ~/projects/lx-tui
+```
+
+规则：
+
+- 标题行只显示方块、动词 `Change directory` 与可选状态（`· already in directory` / `· running` / `· failed` 等），不拼接长路径参数。
+- 树体直接展示、不折叠隐藏详情：存在 `reason` 时首行优先展示 `├─ reason: <reason>`（仅取首行，浅黄参数色 `style::chat_tool_param()`），随后按 `├─ from: <abbreviated_from>`、`└─ to: <abbreviated_to>` 使用 `style::muted()` 展示；运行中无结果详情时回退显示参数中的 `reason` 与 `to`；失败/中断时 `└─` 显示单行错误原因（`style::text()`）。
+- 不参与同名合并分组（连续调用各自成卡），也不纳入 §3.5 工具折叠摘要组并打断相邻摘要组。
+- 无可展开内容（`has_more` 恒为 `false`），不登记点击面，无 `… N more lines`；`^o`（`Ctrl+O`）为 no-op（不打开后台任务页）。
+- 工具调用产生的 `CwdSwitchSource::Tool` 记录不进入 §6.7 系统事件时间线，避免与本卡片重复展示。
+
+### 5.13 未知工具
 
 ```text
 ■ <tool name>
@@ -559,6 +588,7 @@ MCP 卡片是**纯身份卡**：只回答“哪个 server、调了哪个 tool、
 | `Rewind` | `◆ Rewind` + 描述 | 已有 `xN` 合并 |
 | `Context compacted` | `◆ Context compacted` + 元信息 + 摘要 | 不合并 |
 | `Model switched` | `◆ Model switched` + 元信息 + 跃迁链 + 提示词 | 已有 `xN` 合并 |
+| `Working directory` | `◆ Working directory` + 元信息 + 跃迁链 + 提示词 | 已有 `xN` 合并（仅 `User` 来源） |
 | `Recap` | `◆ Recap` + 元信息 + 摘要 | 不合并 |
 | 运行中 compact | `◇ Compacting context... · 3s` | 唯一 |
 | 运行中 recap | `◇ Generating recap... · 3s` | 唯一 |
@@ -695,6 +725,31 @@ gpt-5 · 2.9k in · 307 out · 115.6 tok/s · 2.7s
 - 已有 `xN` 合并；保留完整跃迁链，不退化；正文是最后一次注入提示词。
 - 不进一步合并。
 
+`Working directory`：
+
+```text
+◆ Working directory
+  ├─ cwd: ~/projects/opencode-v2 · 14:25
+  ├─ switched ~/projects/lx-tui -> ~/projects/opencode-v2
+  └─ <system-update>
+     ...
+     … 6 more lines
+```
+
+连续切换合并：
+
+```text
+◆ Working directory x2
+  ├─ cwd: ~/projects/opencode-v3 · 14:26
+  ├─ switched ~/projects/lx-tui -> ~/projects/opencode-v2 -> ~/projects/opencode-v3
+  └─ <system-update>
+     ...
+```
+
+- 仅消费手动 `/cd` 产生的 `CwdSwitchSource::User` 记录；模型调用 `change_directory` 产生的 `CwdSwitchSource::Tool` 记录从系统时间线卡片排除（由 §5.12 工具卡片独立渲染）。
+- 常显元信息为目标目录与时间（`cwd: ... · HH:MM`）及完整跃迁链（`switched A -> B -> C`）；正文为最后一次注入的 `<system-update>` 文本，按压暗 Markdown 折叠/展开（点击正文切换）。
+- 连续紧邻的 `User` 目录切换合并为 `◆ Working directory xN`（遇到消息、`Tool` 切换或其他时间线条目立即停止合并）；不进一步合并。
+
 `Recap`：
 
 ```text
@@ -734,7 +789,7 @@ for step in message.steps:
 
 - 组大小 >= 2 才渲染组头；否则按单体。
 - 快照合并工具（`update_plan` / `list_agents`）在组内只保留最后一次调用的正文，组头计数为调用次数。
-- 不合并工具（`ask` / `wait_agent`）遇到同种调用也各自成块。
+- 不合并工具（`ask` / `wait_agent` / `change_directory`）遇到同种调用也各自成块。
 - 非工具块不参与工具分组。
 - 组合并键在 `write_stdin` 上为 `(name, display verb)`；MCP 工具与 resources 桥接工具统一为常量 `mcp`。
 
