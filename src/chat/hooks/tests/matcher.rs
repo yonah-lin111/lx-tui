@@ -28,6 +28,41 @@ fn matcher_all_exact_and_regex_semantics() {
 }
 
 #[test]
+fn hyphenated_mcp_tool_names_use_exact_match_not_unanchored_regex() {
+    let single = HookMatcher::parse(Some("mcp__my-srv__read")).expect("exact hyphenated");
+    assert!(matches!(single, HookMatcher::Exact(_)));
+    assert!(single.matches("mcp__my-srv__read"));
+    assert!(!single.matches("mcp__my-srv__read_file"));
+    assert!(!single.matches("prefix_mcp__my-srv__read"));
+
+    let multi = HookMatcher::parse(Some("write|edit|mcp__my-srv__run-cmd")).expect("multi exact");
+    assert!(matches!(multi, HookMatcher::Exact(_)));
+    assert!(multi.matches("write"));
+    assert!(multi.matches("edit"));
+    assert!(multi.matches("mcp__my-srv__run-cmd"));
+    assert!(!multi.matches("write_stdin"));
+    assert!(!multi.matches("mcp__my-srv__run-cmd-v2"));
+
+    for pattern in [
+        "^mcp__github__.*",
+        "mcp__my-srv__read.*",
+        "write.edit",
+        "tool[0-9]+",
+        "read?",
+        "edit$",
+    ] {
+        let parsed = HookMatcher::parse(Some(pattern)).expect("regex");
+        assert!(
+            matches!(parsed, HookMatcher::Regex(_)),
+            "{pattern} must parse as Regex"
+        );
+    }
+    let gh = HookMatcher::parse(Some("^mcp__github__.*")).expect("gh regex");
+    assert!(gh.matches("mcp__github__create_issue"));
+    assert!(!gh.matches("other_mcp__github__create_issue"));
+}
+
+#[test]
 fn tool_matcher_candidates_support_lx_canonical_and_claude_codex_aliases() {
     let bash = HookMatcher::parse(Some("Bash")).expect("bash");
     assert!(bash.matches_any(&tool_matcher_candidates("exec_command")));

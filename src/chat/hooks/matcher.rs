@@ -14,7 +14,7 @@ impl HookMatcher {
     /// 解析 `matcher` 表达式。
     ///
     /// - `None`、`""` 或 `"*"` → [`Self::All`]
-    /// - 仅由 `[A-Za-z0-9_|]` 组成 → 按 `|` 拆分的精确匹配表
+    /// - 仅由 `[A-Za-z0-9_-|]` 组成 → 按 `|` 拆分的精确匹配表
     /// - 其余表达式 → 编译正则表达式
     pub fn parse(pattern: Option<&str>) -> Result<Self, regex::Error> {
         let Some(trimmed) = pattern.map(str::trim).filter(|text| !text.is_empty()) else {
@@ -23,9 +23,11 @@ impl HookMatcher {
         if trimmed == "*" {
             return Ok(Self::All);
         }
+        // 包含 `-` 以支持 `mcp__codebase-memory-mcp__search_graph` 等带连字符的规范工具名精确匹配，
+        // 避免误落入未锚定正则而产生前缀误命中。
         if trimmed
             .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '|')
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '|'))
         {
             let parts = trimmed
                 .split('|')
