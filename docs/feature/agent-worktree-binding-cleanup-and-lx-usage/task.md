@@ -81,7 +81,7 @@
 - [x] 同步更新 `src/ui/main_content/lx/status/tests.rs`、`src/ui/main_content/lx/tests/bottom_bar.rs`、`src/ui/main_content/lx/tests/chat_bar_and_history.rs`、`src/app/state/lx/chat/tests.rs`。
 
 ### 2.3 会话全量用量聚合与 `agent_message_usage` DB 层
-- [ ] 新建 `src/db/chat/usage_card.rs`（≤ 550 行）：
+- [x] 新建 `src/db/chat/usage_card.rs`（≤ 550 行）：
   - 定义 `UsageBreakdownRow`、`ToolUsageRow`、`SubagentUsageSummary`、`BtwUsageSummary`、`ExternalProviderRow`、`ExternalUsageSummary`、`SessionUsageSnapshot`、`MessageUsageCard`；
   - 实现 `Database::aggregate_session_usage(workspace, session_id, context_tokens, context_limit)`：
     - 查 `agent_message`（turns / messages）；
@@ -91,8 +91,8 @@
     - 批量聚合 `usage_log`（Main + Subagents + BTW，按 `session_id, purpose, model` 分组并归纳 `total / main / subagents / btw / by_model / by_scope`）；
     - 批量聚合 `agent_tool_call`（Main + Subagents，汇总总数、失败数、Top 8 工具）；
   - 实现 `commit_usage_card`（UPSERT `agent_message_usage`）、`load_usage_cards`、`delete_usage_card`（校验 `expected_revision` + 递增 revision + 写 `agent_rewind_operation(action = 'delete_usage')`）。
-- [ ] 修改 `src/db/service/chat.rs` 与 `src/db/mod.rs`：暴露 `Persistence` 读写封装与公共类型导出。
-- [ ] 新建 `src/db/chat/usage_card/tests.rs`：覆盖 Main + 嵌套 Subagents + BTW + External + 无定价/部分定价 + 同消息 UPSERT + `delete_usage_card` 乐观锁与级联删除。
+- [x] 修改 `src/db/service/chat.rs`、`src/db/service.rs` 与 `src/db/chat/mod.rs`：暴露 `Persistence` 读写封装与公共类型导出。
+- [x] 新建 `src/db/chat/usage_card/tests.rs`：覆盖 Main + 嵌套 Subagents + BTW + External + 无定价/部分定价 + 同消息 UPSERT + `delete_usage_card` 乐观锁与级联删除。
 
 ### 2.4 `/usage` 状态、命令分派与 `/rewind` 集成
 - [ ] 新建 `src/app/state/lx/usage.rs`：定义 `MessageUsageCardView`、`LxUsageCards`（含 `entries: HashMap<String, MessageUsageCardView>` 与 `expanded: HashSet<String>`）。

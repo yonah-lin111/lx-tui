@@ -18,6 +18,7 @@ mod steer;
 mod subagent;
 mod tools;
 mod usage;
+mod usage_card;
 mod user_shell;
 mod view_map;
 
@@ -54,6 +55,11 @@ pub use tools::{
     ToolCallResult, ToolCallTicket, ToolTerminalStatus,
 };
 pub use usage::Usage;
+pub use usage_card::{
+    BtwUsageSummary, ExternalProviderRow, ExternalUsageSummary, MessageUsageCard,
+    SessionUsageSnapshot, SubagentUsageSummary, ToolUsageRow, UsageBreakdownRow, UsageCardCommit,
+    cache_hit_percent,
+};
 pub use user_shell::{MAX_USER_SHELL_OUTPUT_BYTES, UserShellCommitted, UserShellRecord};
 pub use view_map::{
     chat_message_part_views, chat_message_tool_views, chat_message_views_to_db, chat_part_views,

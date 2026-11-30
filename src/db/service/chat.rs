@@ -195,6 +195,7 @@ impl Persistence {
         let cwd = db.session_cwd(workspace, session_id)?;
         let cwd_switches = db.cwd_switches(workspace, session_id)?;
         let recaps = db.load_recaps(workspace, session_id)?;
+        let usage_cards = db.load_usage_cards(workspace, session_id)?;
         let hook_events = db.load_hook_events(workspace, session_id)?;
         let revision = db.session_revision(session_id)?;
         Ok(super::RewindView {
@@ -206,6 +207,7 @@ impl Persistence {
             cwd,
             cwd_switches,
             recaps,
+            usage_cards,
             hook_events,
             revision,
         })
@@ -529,6 +531,45 @@ impl Persistence {
             expected_revision,
             operation_id,
         )
+    }
+
+    /// 聚合会话用量并写入或原地刷新 `/usage` 卡片。
+    pub fn commit_usage_card(
+        &self,
+        workspace: &Path,
+        commit: &crate::db::chat::UsageCardCommit,
+    ) -> crate::db::Result<crate::db::chat::MessageUsageCard> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.commit_usage_card(workspace, commit)
+    }
+
+    /// 删除一条 `/usage` 卡片并推进会话 revision。
+    pub fn delete_usage_card(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        message_id: &str,
+        expected_revision: i64,
+        operation_id: &str,
+    ) -> crate::db::Result<()> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.delete_usage_card(
+            workspace,
+            session_id,
+            message_id,
+            expected_revision,
+            operation_id,
+        )
+    }
+
+    /// 批量加载会话全部 `/usage` 卡片。
+    pub fn load_usage_cards(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+    ) -> crate::db::Result<Vec<crate::db::chat::MessageUsageCard>> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.load_usage_cards(workspace, session_id)
     }
 
     /// 批量载入会话进程记录（重载时一次查询，不为每张卡片单独读库）。
