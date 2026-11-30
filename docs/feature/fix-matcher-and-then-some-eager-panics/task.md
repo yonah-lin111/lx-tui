@@ -135,14 +135,15 @@
   - [x] 测试：新增 `tool_source_cwd_switches_are_never_replayed_as_system_updates` 并更新既有 `auto_before_write` / `exec` 单测断言。
 
 ### Task 5.2：修复 `close_agent` 未完结历史未投递报告导致唤醒主代理（M7）
-- **状态**：[ ] 待开始
+- **状态**：[x] 已完成（`db::chat::subagent::tests::close`、`event::chat::tests::subagent`、`event::chat::subagent::tests`、`chat::agent::exec::tests` 共 210 passed）
 - **修改文件**：
   - `src/db/chat/subagent.rs`
   - `src/db/chat/subagent/tests.rs`
+  - `src/db/chat/subagent/tests/close.rs`
   - `src/event/chat/tests/subagent.rs`
 - **核心改动**：
-  - [ ] `Database::close_idle_subagent` 同事务置 `agent_subagent.report_delivered = 1` 并对 `agent_subagent_report` 中 `delivered_at_ms IS NULL` 写入 `delivered_at_ms = now`（保留 `report_json`）；
-  - [ ] 测试：在 DB 层与事件层各新增回归测试，完整复现 `Gauss` 场景并验证 `drain_reports` 不再唤醒主轮。
+  - [x] `Database::close_idle_subagent` 同事务置 `agent_subagent.report_delivered = 1` 并对 `agent_subagent_report` 中 `delivered_at_ms IS NULL` 写入 `delivered_at_ms = now`（保留 `report_json`）；
+  - [x] 测试：在 DB 层（`tests/close.rs`）与事件层（`event/chat/tests/subagent.rs`）各新增回归测试，完整复现 `Gauss` 场景并验证 `drain_reports` 不再唤醒主轮。
 
 ### Task 5.3：Phase 5 格式、静态检查与全受影响模块验收
 - **状态**：[ ] 待开始
