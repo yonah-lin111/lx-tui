@@ -2,7 +2,7 @@
 
 > 对应设计文档：`docs/feature/fix-matcher-and-then-some-eager-panics/design.md`
 > 审查报告：`docs/feature/fix-matcher-and-then-some-eager-panics/review.md`
-> 状态：**Phase 1–4（含 Review P1–P3 全部修复与校验）已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 全部完成，待用户确认是否合并至 `dev`**
+> 状态：**Phase 1–5（含 Review P1–P3 与 `sess-18eccea8fc8da878-0` 两个上下文 Bug 修复）已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 全部完成，待用户确认是否合并至 `dev`**
 
 ---
 
@@ -140,15 +140,15 @@
   - `src/db/chat/subagent.rs`
   - `src/db/chat/subagent/tests.rs`
   - `src/db/chat/subagent/tests/close.rs`
-  - `src/event/chat/tests/subagent.rs`
+  - `src/event/chat/tests/subagent_stop.rs`
 - **核心改动**：
   - [x] `Database::close_idle_subagent` 同事务置 `agent_subagent.report_delivered = 1` 并对 `agent_subagent_report` 中 `delivered_at_ms IS NULL` 写入 `delivered_at_ms = now`（保留 `report_json`）；
-  - [x] 测试：在 DB 层（`tests/close.rs`）与事件层（`event/chat/tests/subagent.rs`）各新增回归测试，完整复现 `Gauss` 场景并验证 `drain_reports` 不再唤醒主轮。
+  - [x] 测试：在 DB 层（`tests/close.rs`）与事件层（`event/chat/tests/subagent_stop.rs`）各新增回归测试，完整复现 `Gauss` 场景并验证 `drain_reports` 不再唤醒主轮。
 
 ### Task 5.3：Phase 5 格式、静态检查与全受影响模块验收
-- **状态**：[ ] 待开始
+- **状态**：[x] 已完成
 - **执行命令**：
-  - [ ] `rtk cargo fmt --check`
-  - [ ] `rtk cargo clippy --all-targets -- -D warnings`
-  - [ ] `rtk cargo test --lib -- chat::context:: event::chat::tests::cwd_switch chat::agent::exec:: db::chat::subagent:: event::chat::tests::subagent event::chat::subagent::tests`
-  - [ ] 同步更新 `design.md` / `task.md` 状态。
+  - [x] `rtk cargo fmt --check`（通过，零格式差异）
+  - [x] `rtk cargo clippy --all-targets -- -D warnings`（通过，零错误零 clippy 警告）
+  - [x] Phase 1–5 全部受影响模块联合测试：**1126 passed, 0 failed**（4 ignored）；
+  - [x] 同步更新 `design.md` / `task.md` 状态。

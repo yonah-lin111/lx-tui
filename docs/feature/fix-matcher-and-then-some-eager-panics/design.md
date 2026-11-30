@@ -3,7 +3,7 @@
 > 目录：`docs/feature/fix-matcher-and-then-some-eager-panics/`
 > 关联任务清单：`docs/feature/fix-matcher-and-then-some-eager-panics/task.md`
 > 审查报告：`docs/feature/fix-matcher-and-then-some-eager-panics/review.md`
-> 状态：**已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 完成实现、Review（P1–P3 全闭环）与测试验收，待用户确认是否合并至 `dev`**
+> 状态：**已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 完成 Phase 1–5 全部实现、Review 与测试验收，待用户确认是否合并至 `dev`**
 
 ---
 
@@ -469,5 +469,5 @@ pub(super) fn message_at(rows: &[MessageRows], scroll: usize) -> Option<(usize, 
 
 1. `src/chat/context/tests/model_switch.rs`：新增 `tool_source_cwd_switches_are_never_replayed_as_system_updates`（覆盖常规回放与历史裁剪 `omitted_turns > 0`，验证即便库中存在非空 `injected_prompt` 的 `CwdSwitchSource::Tool` 旧记录也不会被注入 `<system-update>`，同时 `CwdSwitchSource::User` 正常注入）；
 2. `src/event/chat/tests/cwd_switch/auto_before_write.rs` 与 `src/chat/agent/exec/tests/runner_tests.rs`：同步更新断言为 `switches[0].injected_prompt.is_empty()`，继续锁定 `■ Change directory` 内联卡与写前切换结果；
-3. `src/db/chat/subagent/tests.rs`：新增 `close_idle_subagent_dismisses_pending_reports_while_preserving_report_json`；
-4. `src/event/chat/tests/subagent.rs`：新增 `close_agent_after_resume_suppresses_stale_undelivered_report_from_waking_parent`（完整复现 `Gauss`：完成未 `wait_agent` → `resume_agent` → `close_agent` → `drain_reports` 返回 `false`）。
+3. `src/db/chat/subagent/tests/close.rs`：新增 `close_idle_subagent_dismisses_pending_reports_while_preserving_report_json`；
+4. `src/event/chat/tests/subagent_stop.rs`：新增 `close_agent_after_resume_suppresses_stale_undelivered_report_from_waking_parent`（完整复现 `Gauss`：完成未 `wait_agent` → `resume_agent` → `close_agent` → `drain_reports` 返回 `false`）。

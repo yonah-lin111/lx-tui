@@ -743,3 +743,91 @@ async fn wait_any_returns_when_a_target_was_stopped_before_the_wait() {
         other => panic!("expected waited, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn close_agent_after_resume_suppresses_stale_undelivered_report_from_waking_parent() {
+    let (fixture, mut state, key, persistence, mut streams, _parent) = fixture_with_parent();
+    let agent_id =
+        spawn_explorer(&mut state, &mut streams, &persistence, &key, "read line 6").await;
+    let child = streams
+        .subagents
+        .values()
+        .find(|handle| handle.agent_id == agent_id)
+        .map(|handle| handle.child_session_id.clone())
+        .expect("child handle");
+    // 子代理先完成一轮，落库未投递报告（主代理未调用 wait_agent）。
+    crate::event::chat::subagent::finish_subagent(
+        &mut state,
+        &mut streams,
+        &persistence,
+        RequestKey {
+            pane: key.pane,
+            session: child,
+            generation: key.generation,
+        },
+        crate::chat::events::StopReason::Complete,
+        crate::db::chat::Usage::default(),
+    );
+    assert_eq!(
+        persistence
+            .database()
+            .expect("db")
+            .pending_reports(fixture.workspace(), &key.session)
+            .expect("pending before close")
+            .len(),
+        1
+    );
+
+    // 复现 sess-18eccea8fc8da878-0：resume_agent -> close_agent 关闭该子代理。
+    op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        SubagentOp::Resume {
+            id: agent_id.clone(),
+        },
+    )
+    .await
+    .expect("resume");
+    op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        SubagentOp::Close {
+            target: agent_id.clone(),
+        },
+    )
+    .await
+    .expect("close");
+
+    // 主代理切回 Idle 后尝试 drain_reports：已关闭子代理的旧报告不得再唤醒新一轮。
+    {
+        let target = state.pane_mut_anywhere(key.pane).expect("pane");
+        target.lx.chat.request = crate::app::state::RequestState::Idle;
+        target.lx.chat.status.streaming = false;
+        target.lx.chat.queue.clear();
+    }
+    let before_messages = state
+        .pane_anywhere(key.pane)
+        .expect("pane")
+        .lx
+        .chat
+        .messages
+        .len();
+    assert!(
+        !crate::event::chat::subagent::drain_reports(&mut state, &persistence, key.pane),
+        "close_agent 之后滞留旧报告不得自动唤醒父代理新轮"
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(key.pane)
+            .expect("pane")
+            .lx
+            .chat
+            .messages
+            .len(),
+        before_messages
+    );
+}
