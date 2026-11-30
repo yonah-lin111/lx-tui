@@ -70,6 +70,7 @@ static TOOLS: [ToolSpec; 20] = [
          with `-`/`+`/space prefixed lines, `*** Delete File:` hunks and a trailing \
          `*** End of File` marker that pins a block to the end of the file. Context lines \
          must match the current file uniquely; otherwise the whole tool call fails. \
+         Order `@@` hunks within a file top-to-bottom, and use one `*** Update File:` block per file path. \
          A block with only `+` lines inserts right after its `@@ <context>` line, or at \
          the end of the file when there is no context line. `*** Move to:` refuses an \
          existing destination. Multiple files may be partially applied; the result lists \

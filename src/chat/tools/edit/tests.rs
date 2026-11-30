@@ -851,3 +851,204 @@ fn move_symlink_uses_entry_version_for_move_source() {
         "目录项版本不得等于跟随后的内容版本（符号链接场景）"
     );
 }
+
+/// 乱序但彼此独立不重叠的多 hunk（复现 `reset` 在 `showOverlay` 上方却写在补丁末尾的场景）：
+/// 应回退至全文件唯一不重叠定位并一次性应用成功。
+#[test]
+fn unordered_disjoint_hunks_apply_cleanly() {
+    let fixture = Fixture::new("edit-unordered-ok");
+    fixture.write(
+        "snake.js",
+        "function reset() {\n  showOverlay('start', true);\n}\n\n\
+         function showOverlay(title, isStart) {\n  ovTitle.textContent = title;\n}\n\n\
+         function pause() {\n  showOverlay('paused', false);\n}\n\n\
+         function finish() {\n  showOverlay('done', false);\n}\n",
+    );
+    // 先改 showOverlay / pause / finish（下半段），最后改 reset（上半段）。
+    let patch = wrapped(concat!(
+        "*** Update File: snake.js\n",
+        "@@\n",
+        "-function showOverlay(title, isStart) {\n",
+        "+function showOverlay(title, score) {\n",
+        "   ovTitle.textContent = title;\n",
+        "@@\n",
+        "-  showOverlay('paused', false);\n",
+        "+  showOverlay('paused', 0);\n",
+        "@@\n",
+        "-  showOverlay('done', false);\n",
+        "+  showOverlay('done', 10);\n",
+        "@@\n",
+        "-  showOverlay('start', true);\n",
+        "+  showOverlay('start', null);",
+    ));
+    let result = execute(&fixture.ctx(), "edit", &edit_args(&patch));
+    let changes = expect_changes(&result);
+    assert_eq!((changes[0].added, changes[0].removed), (4, 4));
+    assert_eq!(
+        fixture.read("snake.js"),
+        "function reset() {\n  showOverlay('start', null);\n}\n\n\
+         function showOverlay(title, score) {\n  ovTitle.textContent = title;\n}\n\n\
+         function pause() {\n  showOverlay('paused', 0);\n}\n\n\
+         function finish() {\n  showOverlay('done', 10);\n}\n"
+    );
+}
+
+/// 带 `@@ <context>` 锚点的乱序独立块同样可安全定位并倒序应用。
+#[test]
+fn unordered_hunks_with_context_anchors_apply_cleanly() {
+    let fixture = Fixture::new("edit-unordered-ctx");
+    fixture.write(
+        "a.py",
+        "def early():\n    return 1\n\ndef late():\n    return 2\n",
+    );
+    let patch = wrapped(
+        "*** Update File: a.py\n\
+         @@ def late():\n\
+         -    return 2\n\
+         +    return 20\n\
+         @@ def early():\n\
+         -    return 1\n\
+         +    return 10",
+    );
+    let result = execute(&fixture.ctx(), "edit", &edit_args(&patch));
+    expect_changes(&result);
+    assert_eq!(
+        fixture.read("a.py"),
+        "def early():\n    return 10\n\ndef late():\n    return 20\n"
+    );
+}
+
+/// 乱序块若与前块区间重叠或全文件不唯一，必须拒绝且保持文件字节不变。
+#[test]
+fn unordered_overlapping_or_ambiguous_hunks_are_rejected() {
+    let fixture = Fixture::new("edit-unordered-reject");
+    fixture.write("a.txt", "line1\nline2\nline3\n");
+    let before = fixture.read_bytes("a.txt");
+    // 两个 hunk 重叠在同一区间（第 2 行）。
+    let overlap_patch = wrapped(
+        "*** Update File: a.txt\n\
+         @@\n\
+         -line2\n\
+         -line3\n\
+         +LINE2\n\
+         +LINE3\n\
+         @@\n\
+         -line1\n\
+         -line2\n\
+         +LINE1\n\
+         +LINE2B",
+    );
+    let result = execute(&fixture.ctx(), "edit", &edit_args(&overlap_patch));
+    let ToolExecutionResult::Failed { code, message, .. } = &result else {
+        panic!("expected failure, got {result:?}");
+    };
+    assert_eq!(*code, ToolErrorCode::PatchContextMismatch);
+    assert!(
+        message.contains("overlaps"),
+        "重叠报错应提示具体重叠原因：{message}"
+    );
+    assert_eq!(fixture.read_bytes("a.txt"), before);
+
+    // 后块若不唯一（在前半段出现两次），乱序回退同样拒绝。
+    fixture.write("b.txt", "dup\nmid\ndup\ntail\n");
+    let before_b = fixture.read_bytes("b.txt");
+    let ambig_patch = wrapped(
+        "*** Update File: b.txt\n\
+         @@\n\
+         -tail\n\
+         +TAIL\n\
+         @@\n\
+         -dup\n\
+         +DUP",
+    );
+    let result_b = execute(&fixture.ctx(), "edit", &edit_args(&ambig_patch));
+    let ToolExecutionResult::Failed {
+        code: code_b,
+        message: msg_b,
+        ..
+    } = &result_b
+    else {
+        panic!("expected failure, got {result_b:?}");
+    };
+    assert_eq!(*code_b, ToolErrorCode::PatchContextMismatch);
+    assert!(
+        msg_b.contains("hunk #2") && msg_b.contains("lines 1, 3"),
+        "应提示具体 hunk 序号与前置命中行号：{msg_b}"
+    );
+    assert_eq!(fixture.read_bytes("b.txt"), before_b);
+}
+
+/// 正序链式编辑与带上下文的重复行按顺序消歧保持不变。
+#[test]
+fn forward_order_chained_and_repeated_line_edits_keep_working() {
+    let fixture = Fixture::new("edit-forward-chain");
+    fixture.write("a.txt", "x\na\nx\nb\n");
+    let patch = wrapped("*** Update File: a.txt\n@@\n-x\n+Y\n a\n@@\n-x\n+Z\n b");
+    let result = execute(&fixture.ctx(), "edit", &edit_args(&patch));
+    expect_changes(&result);
+    assert_eq!(fixture.read("a.txt"), "Y\na\nZ\nb\n");
+
+    // 正序连续改多段，以及不允许后块匹配前块新插入的行（与 Codex 一致：均基于原文件匹配）。
+    fixture.write("b.txt", "alpha\nbeta\n");
+    let forward = wrapped("*** Update File: b.txt\n@@\n-alpha\n+ALPHA\n@@\n-beta\n+BETA");
+    let res = execute(&fixture.ctx(), "edit", &edit_args(&forward));
+    expect_changes(&res);
+    assert_eq!(fixture.read("b.txt"), "ALPHA\nBETA\n");
+
+    let chained = wrapped("*** Update File: b.txt\n@@\n-ALPHA\n+ALPHA_1\n@@\n-ALPHA_1\n+ALPHA_2");
+    let rejected = execute(&fixture.ctx(), "edit", &edit_args(&chained));
+    assert_eq!(
+        expect_failure(&rejected),
+        ToolErrorCode::PatchContextMismatch
+    );
+}
+
+/// 四级匹配放宽：容忍两端空白差异与 Unicode 排版标点，但不允许模糊多处命中。
+#[test]
+fn trim_both_and_unicode_normalization_fallbacks_work_when_unique() {
+    let fixture = Fixture::new("edit-tiers");
+    fixture.write(
+        "a.txt",
+        "    let msg = \u{201C}hello \u{2014} world\u{201D};\n",
+    );
+    // 缩进少了两个空格，且使用 ASCII 引号和短横线。
+    let patch = wrapped(
+        "*** Update File: a.txt\n@@\n\
+         -  let msg = \"hello - world\";\n\
+         +    let msg = \"updated\";",
+    );
+    let result = execute(&fixture.ctx(), "edit", &edit_args(&patch));
+    expect_changes(&result);
+    assert_eq!(fixture.read("a.txt"), "    let msg = \"updated\";\n");
+
+    // 仅靠 trim_both 会命中两处时，必须拒绝而不猜测。
+    fixture.write("b.txt", "  same\n    same\n");
+    let ambig = wrapped("*** Update File: b.txt\n@@\n-same\n+other");
+    let res = execute(&fixture.ctx(), "edit", &edit_args(&ambig));
+    assert_eq!(expect_failure(&res), ToolErrorCode::PatchContextMismatch);
+}
+
+/// 上下文彻底失配时，错误文案包含失败 hunk 序号与期望特征行预览。
+#[test]
+fn mismatch_error_includes_hunk_number_and_expected_preview() {
+    let fixture = Fixture::new("edit-err-preview");
+    fixture.write("a.txt", "first\nsecond\n");
+    let patch = wrapped(
+        "*** Update File: a.txt\n\
+         @@\n\
+         -first\n\
+         +FIRST\n\
+         @@\n\
+         -not_present_line\n\
+         +NEW",
+    );
+    let result = execute(&fixture.ctx(), "edit", &edit_args(&patch));
+    let ToolExecutionResult::Failed { code, message, .. } = &result else {
+        panic!("expected failure, got {result:?}");
+    };
+    assert_eq!(*code, ToolErrorCode::PatchContextMismatch);
+    assert!(
+        message.contains("hunk #2") && message.contains("not_present_line"),
+        "错误文案应包含失败 hunk 序号与期望行预览：{message}"
+    );
+}

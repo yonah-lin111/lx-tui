@@ -16,11 +16,15 @@
 
 use std::path::{Path, PathBuf};
 
+mod locate;
+#[cfg(test)]
+use locate::format_candidate_lines;
+
 use super::args::Args;
 use super::diff::{FileDiff, diff_lines};
 use super::lock;
 use super::mutation::{self, MutationOperation, MutationRecorder, PathMutation};
-use super::patch::{self, Block, BodyLineKind, Hunk};
+use super::patch::{self, Hunk};
 use super::path;
 use super::read_version;
 use super::text::{Newline, SourceText};
@@ -512,7 +516,7 @@ fn commit_one(
                 let bytes = before_image.bytes.clone();
                 let source = SourceText::parse(&bytes)?;
                 let before = source.lines.clone();
-                let after = apply_blocks(&before, blocks, target)?;
+                let after = locate::apply_blocks(&before, blocks, target)?;
                 let encoded = source.encode(&after);
                 // 差异与计数同源：都来自本次真实 before/after，不按输入 patch 统计。
                 let (diff, counts) = diff_lines(
@@ -672,211 +676,6 @@ fn unavailable_reason(failure: &ToolFailure) -> crate::chat::tools::DiffUnavaila
         ToolErrorCode::NotUtf8 => crate::chat::tools::DiffUnavailableReason::NotUtf8,
         _ => crate::chat::tools::DiffUnavailableReason::ReadFailed,
     }
-}
-
-/// 应用全部 `@@` 块到行集合；返回更新后的行。
-fn apply_blocks(lines: &[String], blocks: &[Block], target: &Path) -> ToolResult<Vec<String>> {
-    let mut current: Vec<String> = lines.to_vec();
-    let mut search_start = 0usize;
-    for block in blocks {
-        let position = locate_block(&current, block, search_start, target)?;
-        let old_lines = block_old_lines(block);
-        let new_lines = block_new_lines(block);
-        let inserted = new_lines.len();
-        // 追加到文件末尾的纯插入不移动搜索游标（与 codex 一致：空 `old_lines` 时保持
-        // `line_index` 不变），否则排在它之后的块会从文件末尾之外开始搜索。
-        let appended_tail = old_lines.is_empty() && position == current.len();
-        current.splice(position..position + old_lines.len(), new_lines);
-        if !appended_tail {
-            search_start = position + inserted;
-        }
-    }
-    Ok(current)
-}
-
-/// 定位一个块在文件中的唯一替换位置。
-///
-/// 规则按顺序生效：
-///
-/// 1. **`@@ <context>` 定位行**（若存在）先缩小范围：该行本身也必须在范围内唯一，
-///    之后的匹配从它的下一行开始。
-/// 2. **纯插入块**（块内只有 `+` 行，`old_lines` 为空）：带 `@@ <context>` 时紧跟
-///    该定位行之后；只有裸 `@@` 或没有 `@@` 时**追加到文件末尾**（与 codex 一致）。
-/// 3. **`*** End of File` 块**（[`Block::at_eof`]）：位置只能由「块的旧行贴住文件
-///    末尾」唯一确定（`lines.len() - old_lines.len()`），不做搜索；该位置不匹配即
-///    `PatchContextMismatch`。
-/// 4. **普通块**：块的旧行序列（上下文 + 删除行）在范围内必须恰好出现一次。先按
-///    精确文本匹配，失败后再按「两侧 `trim_end` 后相等」回退一档；两档都不唯一时
-///    报 `PatchContextMismatch` 并列出候选行号。
-fn locate_block(
-    lines: &[String],
-    block: &Block,
-    search_start: usize,
-    target: &Path,
-) -> ToolResult<usize> {
-    let mut start = search_start;
-    if let Some(context) = &block.context {
-        let needle = context.trim_end();
-        let hits: Vec<usize> = (start..lines.len())
-            .filter(|index| lines[*index].trim_end() == needle)
-            .collect();
-        match hits.len() {
-            0 => {
-                return Err(ToolFailure::new(
-                    ToolErrorCode::PatchContextMismatch,
-                    format!("context '{needle}' not found in {}", path::display(target)),
-                ));
-            }
-            1 => start = hits[0] + 1,
-            count => {
-                return Err(ToolFailure::new(
-                    ToolErrorCode::PatchContextMismatch,
-                    format!(
-                        "context '{needle}' matches {count} places in {}; add surrounding lines to make it unique",
-                        path::display(target)
-                    ),
-                ));
-            }
-        }
-    }
-    let old_lines = block_old_lines(block);
-    if block.at_eof {
-        // 唯一合法位置由「旧行贴住文件末尾」确定（空旧行即 `lines.len()`）。
-        if let Some(candidate) = eof_candidate(lines, &old_lines, start) {
-            return Ok(candidate);
-        }
-        return Err(ToolFailure::new(
-            ToolErrorCode::PatchContextMismatch,
-            format!(
-                "block is marked '*** End of File' but the file does not end with it: \
-                 the last {} line(s) of {} do not match the hunk",
-                old_lines.len(),
-                path::display(target)
-            ),
-        ));
-    }
-    if old_lines.is_empty() {
-        // 纯插入块：无 `@@ <context>` 时追加到文件末尾（codex 对空 `old_lines` 一律
-        // `replacements.push((original_lines.len(), 0, …))`）。
-        if block.context.is_none() {
-            return Ok(lines.len());
-        }
-        return Ok(start.min(lines.len()));
-    }
-    if old_lines.len() > lines.len() {
-        return Err(context_mismatch(block, target));
-    }
-    // 两档匹配：先精确，再「两侧 trim_end 后相等」（rstrip 回退）。
-    for rstrip in [false, true] {
-        let hits = find_matches(lines, &old_lines, start, rstrip);
-        match hits.len() {
-            1 => return Ok(hits[0]),
-            0 => continue,
-            count => {
-                return Err(ToolFailure::new(
-                    ToolErrorCode::PatchContextMismatch,
-                    format!(
-                        "the changed lines of a hunk match {count} places in {} ({}); extend the hunk with more context lines",
-                        path::display(target),
-                        format_candidate_lines(&hits),
-                    ),
-                ));
-            }
-        }
-    }
-    Err(context_mismatch(block, target))
-}
-
-/// 在 `start..=lines.len()-expected.len()` 范围内找出 `expected` 的所有起始位置。
-///
-/// `rstrip` 为真时按「两侧 `trim_end` 后相等」比较（容忍补丁与文件的行尾空白差异）。
-fn find_matches(lines: &[String], expected: &[String], start: usize, rstrip: bool) -> Vec<usize> {
-    let Some(limit) = lines.len().checked_sub(expected.len()) else {
-        return Vec::new();
-    };
-    (start..=limit)
-        .filter(|candidate| {
-            expected.iter().enumerate().all(|(offset, line)| {
-                let actual = &lines[candidate + offset];
-                if rstrip {
-                    actual.trim_end() == line.trim_end()
-                } else {
-                    actual == line
-                }
-            })
-        })
-        .collect()
-}
-
-/// `*** End of File` 块的唯一合法位置：块的旧行贴住文件末尾（且不早于上一块的搜索起点）。
-///
-/// 旧行为空时该位置就是 `lines.len()`（纯插入到末尾）。返回 `None` 表示位置不存在或
-/// 上下文不匹配。
-fn eof_candidate(lines: &[String], old_lines: &[String], start: usize) -> Option<usize> {
-    let candidate = lines.len().checked_sub(old_lines.len())?;
-    if candidate < start {
-        return None;
-    }
-    let exact = old_lines
-        .iter()
-        .enumerate()
-        .all(|(offset, line)| lines[candidate + offset] == *line);
-    let rstrip = old_lines
-        .iter()
-        .enumerate()
-        .all(|(offset, line)| lines[candidate + offset].trim_end() == line.trim_end());
-    (exact || rstrip).then_some(candidate)
-}
-
-/// 候选行号的 1-based 展示（最多 5 个，其余以 `…` 表示）。
-fn format_candidate_lines(hits: &[usize]) -> String {
-    const LIMIT: usize = 5;
-    let shown: Vec<String> = hits
-        .iter()
-        .take(LIMIT)
-        .map(|index| (index + 1).to_string())
-        .collect();
-    let mut text = format!("lines {}", shown.join(", "));
-    if hits.len() > LIMIT {
-        text.push_str(", …");
-    }
-    text
-}
-
-/// 上下文失配错误（只描述位置，不含文件内容）。
-fn context_mismatch(block: &Block, target: &Path) -> ToolFailure {
-    let hint = block
-        .context
-        .as_deref()
-        .map(|context| format!(" after context '{context}'"))
-        .unwrap_or_default();
-    ToolFailure::new(
-        ToolErrorCode::PatchContextMismatch,
-        format!(
-            "hunk lines{hint} do not match the current content of {}",
-            path::display(target)
-        ),
-    )
-}
-
-/// 块的旧行（上下文 + 删除行）。
-fn block_old_lines(block: &Block) -> Vec<String> {
-    block
-        .lines
-        .iter()
-        .filter(|line| line.kind != BodyLineKind::Add)
-        .map(|line| line.text.clone())
-        .collect()
-}
-
-/// 块的新行（上下文 + 新增行）。
-fn block_new_lines(block: &Block) -> Vec<String> {
-    block
-        .lines
-        .iter()
-        .filter(|line| line.kind != BodyLineKind::Remove)
-        .map(|line| line.text.clone())
-        .collect()
 }
 
 /// 原子写入单个文件（同目录临时文件 + rename）；调用方已持有路径锁。
