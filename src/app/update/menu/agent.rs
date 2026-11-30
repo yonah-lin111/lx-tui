@@ -48,8 +48,9 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
         commands.push(MenuCommand::BindAgentWorktree);
     }
     if entry.has_worktree {
-        commands.push(MenuCommand::UnbindAgentWorktree);
         commands.push(MenuCommand::OpenAgentWorktree);
+        commands.push(MenuCommand::CopyAgentWorktreePath);
+        commands.push(MenuCommand::UnbindAgentWorktree);
     }
     commands.push(MenuCommand::EditAgentTitle);
     if prompt_target.is_some() {
@@ -184,6 +185,21 @@ pub(super) fn activate_agent_menu(
             },
         ) => {
             super::super::agent_worktree::open_bound_agent_worktree(
+                state, workspace, tab, pane, kind,
+            );
+            true
+        }
+        (
+            MenuCommand::CopyAgentWorktreePath,
+            OverlayTarget::Agent {
+                workspace,
+                tab,
+                pane,
+                kind,
+                ..
+            },
+        ) => {
+            super::super::agent_worktree::copy_bound_agent_worktree_path(
                 state, workspace, tab, pane, kind,
             );
             true

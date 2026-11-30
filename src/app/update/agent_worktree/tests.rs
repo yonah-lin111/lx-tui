@@ -266,7 +266,7 @@ fn agent_menu_offers_bind_unbind_open_worktree_and_modal_commits_manual_binding(
         });
     }
 
-    // 未绑定时：只出现 Bind worktree，不出现 Unbind/Open。
+    // 未绑定时：只出现 Bind worktree，不出现 Unbind/Open/Copy worktree path。
     open_agent_menu(&mut state, 0, (1, 1));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("expected agent menu");
@@ -274,6 +274,7 @@ fn agent_menu_offers_bind_unbind_open_worktree_and_modal_commits_manual_binding(
     assert!(menu.commands.contains(&MenuCommand::BindAgentWorktree));
     assert!(!menu.commands.contains(&MenuCommand::UnbindAgentWorktree));
     assert!(!menu.commands.contains(&MenuCommand::OpenAgentWorktree));
+    assert!(!menu.commands.contains(&MenuCommand::CopyAgentWorktreePath));
 
     // 点击 Bind worktree 打开弹窗并过滤选中 beta。
     let bind_idx = menu
@@ -303,15 +304,49 @@ fn agent_menu_offers_bind_unbind_open_worktree_and_modal_commits_manual_binding(
     assert_eq!(toast.message, crate::ui::text::TOAST_WORKTREE_BOUND);
     assert!(toast.anchor.is_none());
 
-    // 已绑定后：右键菜单出现 Unbind worktree（二次确认）和 Open worktree。
+    // 已绑定后：右键菜单出现 Open worktree、Copy worktree path 和 Unbind worktree（二次确认）。
     open_agent_menu(&mut state, 0, (1, 1));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("expected agent menu");
     };
     assert!(menu.commands.contains(&MenuCommand::UnbindAgentWorktree));
     assert!(menu.commands.contains(&MenuCommand::OpenAgentWorktree));
+    assert!(menu.commands.contains(&MenuCommand::CopyAgentWorktreePath));
     assert!(MenuCommand::UnbindAgentWorktree.requires_confirm());
 
+    // 点击 Copy worktree path 推入 CopyToClipboard 效应（左栏菜单 anchor 为 None）。
+    let copy_idx = menu
+        .commands
+        .iter()
+        .position(|c| *c == MenuCommand::CopyAgentWorktreePath)
+        .expect("copy idx");
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = copy_idx;
+    }
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert!(state.overlay.is_none());
+    let copied = state.effects.iter().find_map(|e| match e {
+        crate::app::effects::Effect::CopyToClipboard { text, anchor } => {
+            Some((text.clone(), *anchor))
+        }
+        _ => None,
+    });
+    assert_eq!(
+        copied,
+        Some((
+            crate::git::canonical_or_raw(Path::new("/repo/.worktrees/beta"))
+                .display()
+                .to_string(),
+            None
+        ))
+    );
+
+    // 重新打开菜单测试 Unbind worktree（二次确认）。
+    open_agent_menu(&mut state, 0, (1, 1));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("expected agent menu");
+    };
     let unbind_idx = menu
         .commands
         .iter()

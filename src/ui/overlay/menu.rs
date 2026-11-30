@@ -292,6 +292,7 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
                     }
                 }
                 MenuCommand::OpenAgentWorktree => text::MENU_OPEN_AGENT_WORKTREE,
+                MenuCommand::CopyAgentWorktreePath => text::MENU_COPY_AGENT_WORKTREE_PATH,
                 MenuCommand::RestartAgent => {
                     if confirming {
                         text::MENU_CONFIRM_RESTART

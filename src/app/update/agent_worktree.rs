@@ -478,6 +478,33 @@ pub fn open_bound_agent_worktree(
     true
 }
 
+/// 复制侧栏 Agent 已绑定 git worktree 的路径到剪贴板（左栏无独立容器槽，走全局顶部 Toast）。
+pub fn copy_bound_agent_worktree_path(
+    state: &mut AppState,
+    workspace: usize,
+    tab: usize,
+    pane: PaneId,
+    kind: AgentKind,
+) -> bool {
+    let Some(path) = state
+        .workspaces
+        .get(workspace)
+        .and_then(|ws| ws.tabs.get(tab))
+        .and_then(|t| t.pane(pane))
+        .and_then(|p| p.bound_worktree(kind))
+        .map(|b| b.path.display().to_string())
+    else {
+        return false;
+    };
+    state
+        .effects
+        .push(crate::app::effects::Effect::CopyToClipboard {
+            text: path,
+            anchor: None,
+        });
+    true
+}
+
 /// 上下移动 `Bind worktree` 弹窗高亮；返回是否变化。
 pub fn move_bind_worktree_selection(state: &mut AppState, delta: isize) -> bool {
     let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) = state.overlay.as_mut() else {

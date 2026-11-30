@@ -550,14 +550,28 @@ fn agent_list_items<'a>(
 
         if let Some(worktree) = item.worktree.as_deref() {
             let wt_prefix = text::agent::TREE_LEAF;
-            let wt_prefix_w = wt_prefix.width();
-            let wt_text = text::ellipsize_width(worktree, width.saturating_sub(wt_prefix_w));
-            let wt_padding = width.saturating_sub(wt_prefix_w + wt_text.width());
-            lines.push(Line::from(vec![
-                Span::styled(wt_prefix, style::muted().patch(highlight)),
-                Span::styled(wt_text, highlight.patch(style::workspace_worktree())),
-                Span::styled(" ".repeat(wt_padding), Style::default().patch(highlight)),
-            ]));
+            let wt_label = text::AGENT_WORKTREE_PREFIX;
+            let fixed_w = wt_prefix.width() + wt_label.width();
+            if width >= fixed_w {
+                let wt_text = text::ellipsize_width(worktree, width.saturating_sub(fixed_w));
+                let wt_padding = width.saturating_sub(fixed_w + wt_text.width());
+                lines.push(Line::from(vec![
+                    Span::styled(wt_prefix, style::muted().patch(highlight)),
+                    Span::styled(wt_label, style::muted().patch(highlight)),
+                    Span::styled(wt_text, highlight.patch(style::workspace_worktree())),
+                    Span::styled(" ".repeat(wt_padding), Style::default().patch(highlight)),
+                ]));
+            } else {
+                let fallback = format!("{wt_label}{worktree}");
+                let wt_text =
+                    text::ellipsize_width(&fallback, width.saturating_sub(wt_prefix.width()));
+                let wt_padding = width.saturating_sub(wt_prefix.width() + wt_text.width());
+                lines.push(Line::from(vec![
+                    Span::styled(wt_prefix, style::muted().patch(highlight)),
+                    Span::styled(wt_text, highlight.patch(style::workspace_worktree())),
+                    Span::styled(" ".repeat(wt_padding), Style::default().patch(highlight)),
+                ]));
+            }
         }
 
         rows.push(ListItem::new(lines).style(highlight));

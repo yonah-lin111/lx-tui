@@ -63,17 +63,21 @@ fn mixed_two_and_three_row_agents_render_connectors_cyan_worktree_and_hover_bg()
         row1.contains("├─") && row1.contains("fix sidebar"),
         "{row1:?}"
     );
-    assert!(row2.contains("└─") && row2.contains("feat/wt"), "{row2:?}");
+    assert!(row2.contains("└─ wt: feat/wt"), "{row2:?}");
     assert!(row3.contains("claude"), "{row3:?}");
     assert!(
         row4.contains("└─") && row4.contains("plain task"),
         "{row4:?}"
     );
 
-    // 验证第 3 行 worktree 前景为青色（同 Workspaces 子项）。
+    // 验证第 3 行 `wt: ` 保持 muted、worktree 名为青色（同 Workspaces 子项）。
     let buf = render_buffer(&state);
     let line3_y = sections.agents.y + 2;
-    let wt_start_x = (sections.agents.x..sections.agents.right())
+    let wt_prefix_x = (sections.agents.x..sections.agents.right())
+        .find(|&x| buf[(x, line3_y)].symbol() == "w")
+        .expect("wt: cell");
+    assert!(buf[(wt_prefix_x, line3_y)].modifier.contains(Modifier::DIM));
+    let wt_start_x = (wt_prefix_x..sections.agents.right())
         .find(|&x| buf[(x, line3_y)].symbol() == "f")
         .expect("worktree cell");
     assert_eq!(

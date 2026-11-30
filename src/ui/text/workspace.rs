@@ -314,6 +314,9 @@ pub const MENU_BIND_WORKTREE: &str = "Bind worktree";
 pub const MENU_UNBIND_WORKTREE: &str = "Unbind worktree";
 pub const MENU_CONFIRM_UNBIND_WORKTREE: &str = "Confirm unbind worktree";
 pub const MENU_OPEN_AGENT_WORKTREE: &str = "Open worktree";
+pub const MENU_COPY_AGENT_WORKTREE_PATH: &str = "Copy worktree path";
+/// 侧栏 Agents 条目第 3 行 worktree 前缀。
+pub const AGENT_WORKTREE_PREFIX: &str = "wt: ";
 /// Bind worktree 弹窗标题前缀、搜索占位、空态与 toast。
 pub const BIND_WORKTREE_TITLE_PREFIX: &str = "Bind worktree";
 pub const BIND_WORKTREE_SEARCH_PLACEHOLDER: &str = "search worktrees";

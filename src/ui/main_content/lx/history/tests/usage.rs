@@ -175,15 +175,17 @@ fn usage_card_hides_agents_row_when_empty_and_toggles_muted_breakdown() {
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
     let collapsed = rows_text(&buf, area).join("\n");
     assert!(collapsed.contains("Usage"), "{collapsed}");
+    assert!(collapsed.contains("$0.4218"), "{collapsed}");
+    assert!(collapsed.contains("├─ Session"), "{collapsed}");
     assert!(collapsed.contains("3 turns"), "{collapsed}");
     assert!(collapsed.contains("12 tools (1 failed)"), "{collapsed}");
-    assert!(collapsed.contains("75.0% hit"), "{collapsed}");
-    assert!(
-        collapsed.contains("Context 42.5k / 200k (21%)"),
-        "{collapsed}"
-    );
-    assert!(collapsed.contains("$0.4218"), "{collapsed}");
-    assert!(!collapsed.contains("Agents ·"), "{collapsed}");
+    assert!(collapsed.contains("├─ Context"), "{collapsed}");
+    assert!(collapsed.contains("42.5k / 200k (21%)"), "{collapsed}");
+    assert!(collapsed.contains("75.0% cache hit"), "{collapsed}");
+    assert!(collapsed.contains("├─ Tokens"), "{collapsed}");
+    assert!(collapsed.contains("110k total"), "{collapsed}");
+    assert!(collapsed.contains("└─ By model"), "{collapsed}");
+    assert!(!collapsed.contains("Agents"), "{collapsed}");
     assert!(!collapsed.contains("Top tools"), "{collapsed}");
 
     assert!(
@@ -220,9 +222,14 @@ fn usage_card_shows_subagents_btw_and_external_when_present() {
     let mut buf = Buffer::empty(area);
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
     let rendered = rows_text(&buf, area).join("\n");
-    assert!(rendered.contains("Agents ·"), "{rendered}");
-    assert!(rendered.contains("subagents 2 (1 running)"), "{rendered}");
-    assert!(rendered.contains("btw 1 threads / 3 Q&A"), "{rendered}");
-    assert!(rendered.contains("external 2 runs (claude 1"), "{rendered}");
-    assert!(rendered.contains("codex 1"), "{rendered}");
+    assert!(rendered.contains("├─ Agents"), "{rendered}");
+    assert!(rendered.contains("subagents"), "{rendered}");
+    assert!(rendered.contains("2 (1 running)"), "{rendered}");
+    assert!(rendered.contains("btw"), "{rendered}");
+    assert!(rendered.contains("1 threads"), "{rendered}");
+    assert!(rendered.contains("external"), "{rendered}");
+    assert!(
+        rendered.contains("2 runs (claude 1, codex 1)"),
+        "{rendered}"
+    );
 }
