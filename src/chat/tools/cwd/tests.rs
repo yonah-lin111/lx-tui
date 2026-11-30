@@ -311,3 +311,247 @@ fn paths_same_handles_canonical_and_symlinks() {
         assert!(!paths_same(&b, &link));
     }
 }
+
+struct NonTempFixture {
+    root: PathBuf,
+}
+
+impl NonTempFixture {
+    fn new(label: &str) -> Option<Self> {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let root = home.join(format!(
+            ".lx-test-cwd-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).ok()?;
+        Some(Self { root })
+    }
+
+    fn join(&self, rel: &str) -> PathBuf {
+        self.root.join(rel)
+    }
+}
+
+impl Drop for NonTempFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn find_git_checkout_root_handles_main_repo_worktree_file_and_nonexistent_subdirs() {
+    let fix = Fixture::new("cwd-git-root");
+    let main_repo = fix.join("repo");
+    let src_dir = main_repo.join("src");
+    let wt = main_repo.join(".worktrees/feat-a");
+    let wt_src = wt.join("crates/core");
+    let non_git = fix.join("plain");
+    std::fs::create_dir_all(main_repo.join(".git")).expect("main .git");
+    std::fs::create_dir_all(&src_dir).expect("src");
+    std::fs::create_dir_all(&wt_src).expect("wt_src");
+    std::fs::write(wt.join(".git"), "gitdir: ../../.git/worktrees/feat-a\n").expect("wt .git file");
+    std::fs::create_dir_all(&non_git).expect("non_git");
+
+    assert_eq!(
+        find_git_checkout_root(&main_repo.join("src/new_dir/sub/file.rs")),
+        Some(canonical_or_self(&main_repo))
+    );
+    assert_eq!(
+        find_git_checkout_root(&wt.join("new_dir/sub/file.rs")),
+        Some(canonical_or_self(&wt))
+    );
+    assert_eq!(
+        find_git_checkout_root(&wt_src.join("lib.rs")),
+        Some(canonical_or_self(&wt))
+    );
+    assert_eq!(find_git_checkout_root(&non_git.join("a.txt")), None);
+}
+
+#[test]
+fn check_write_workspace_boundary_covers_all_workspace_and_temp_cases() {
+    let Some(non_tmp) = NonTempFixture::new("boundary") else {
+        return;
+    };
+    let main_repo = non_tmp.join("lx-tui");
+    let main_src = main_repo.join("src");
+    let wt_fix = main_repo.join(".worktrees/fix");
+    let wt_src = wt_fix.join("src");
+    let external_git = non_tmp.join("other-project");
+    let external_plain = non_tmp.join("plain-b");
+    std::fs::create_dir_all(main_repo.join(".git")).expect("main .git");
+    std::fs::create_dir_all(&main_src).expect("main_src");
+    std::fs::create_dir_all(&wt_src).expect("wt_src");
+    std::fs::write(wt_fix.join(".git"), "gitdir: ../../.git/worktrees/fix\n").expect("wt .git");
+    std::fs::create_dir_all(external_git.join(".git")).expect("ext .git");
+    std::fs::create_dir_all(&external_plain).expect("external_plain");
+
+    // 1. 主仓库内写普通文件 -> InsideActiveWorkspace
+    assert_eq!(
+        check_write_workspace_boundary(&main_repo, &main_repo.join("src/a.rs")),
+        WorkspaceWriteCheck::InsideActiveWorkspace
+    );
+    assert_eq!(
+        check_write_workspace_boundary(&main_src, &main_repo.join("src/a.rs")),
+        WorkspaceWriteCheck::InsideActiveWorkspace
+    );
+
+    // 2. 主仓库内写 `.worktrees/fix/new-dir/sub/a.rs`（含不存在子目录）-> NeedsSwitch(nested)
+    assert_eq!(
+        check_write_workspace_boundary(&main_repo, &wt_fix.join("new-dir/sub/a.rs")),
+        WorkspaceWriteCheck::NeedsSwitch {
+            suggested_root: canonical_or_self(&wt_fix),
+            nested_git_checkout: true,
+        }
+    );
+
+    // 3. worktree 内写主仓库文件 -> NeedsSwitch(main_repo)
+    assert_eq!(
+        check_write_workspace_boundary(&wt_fix, &main_repo.join("src/a.rs")),
+        WorkspaceWriteCheck::NeedsSwitch {
+            suggested_root: canonical_or_self(&main_repo),
+            nested_git_checkout: false,
+        }
+    );
+
+    // 4. 主仓库写外部 git 仓库 -> NeedsSwitch(other-project)
+    assert_eq!(
+        check_write_workspace_boundary(&main_repo, &external_git.join("foo.rs")),
+        WorkspaceWriteCheck::NeedsSwitch {
+            suggested_root: canonical_or_self(&external_git),
+            nested_git_checkout: false,
+        }
+    );
+
+    // 5. 写系统临时目录（含不存在嵌套路径）-> ExemptTempDir
+    let tmp_target = std::env::temp_dir().join("lx-boundary-exempt/sub/foo.txt");
+    assert_eq!(
+        check_write_workspace_boundary(&main_repo, &tmp_target),
+        WorkspaceWriteCheck::ExemptTempDir
+    );
+    assert!(is_system_temp_path(&tmp_target));
+
+    // 6. 写外部非 git 目录的新建嵌套子目录 -> NeedsSwitch(nearest_existing_parent)
+    assert_eq!(
+        check_write_workspace_boundary(&main_repo, &external_plain.join("new-sub/deep/a.rs")),
+        WorkspaceWriteCheck::NeedsSwitch {
+            suggested_root: canonical_or_self(&external_plain),
+            nested_git_checkout: false,
+        }
+    );
+
+    // 7. 非 git 目录内嵌套独立 git 仓库 -> NeedsSwitch(nested)
+    let plain_a = non_tmp.join("plain-a");
+    let nested_repo = plain_a.join("nested-repo");
+    std::fs::create_dir_all(nested_repo.join(".git")).expect("nested .git");
+    assert_eq!(
+        check_write_workspace_boundary(&plain_a, &nested_repo.join("a.rs")),
+        WorkspaceWriteCheck::NeedsSwitch {
+            suggested_root: canonical_or_self(&nested_repo),
+            nested_git_checkout: true,
+        }
+    );
+
+    // 8. 即使 cwd 位于系统临时目录内，嵌套独立 git checkout 仍必须判定为 NeedsSwitch
+    let tmp_fix = Fixture::new("tmp-nested-git");
+    let tmp_repo = tmp_fix.join("repo");
+    let tmp_wt = tmp_repo.join(".worktrees/fix");
+    std::fs::create_dir_all(tmp_repo.join(".git")).expect("tmp .git");
+    std::fs::create_dir_all(&tmp_wt).expect("tmp wt");
+    std::fs::write(tmp_wt.join(".git"), "gitdir: ../../.git/worktrees/fix\n").expect("tmp wt .git");
+    assert_eq!(
+        check_write_workspace_boundary(&tmp_repo, &tmp_wt.join("src/a.rs")),
+        WorkspaceWriteCheck::NeedsSwitch {
+            suggested_root: canonical_or_self(&tmp_wt),
+            nested_git_checkout: true,
+        }
+    );
+}
+
+#[test]
+fn extract_and_relocate_write_or_edit_arguments_keep_physical_targets_aligned() {
+    let fix = Fixture::new("cwd-relocate");
+    let old_cwd = fix.join("repo");
+    let new_cwd = old_cwd.join(".worktrees/fix");
+    std::fs::create_dir_all(new_cwd.join("src")).expect("create new_cwd/src");
+
+    // 1. write 相对路径重定位
+    let write_args = serde_json::json!({
+        "path": ".worktrees/fix/src/app.rs",
+        "content": "fn main() {}\n",
+        "read_version": "v1"
+    })
+    .to_string();
+    let targets =
+        extract_write_or_edit_targets("write", &write_args, &old_cwd).expect("write targets");
+    assert_eq!(targets, vec![old_cwd.join(".worktrees/fix/src/app.rs")]);
+    let relocated_write =
+        relocate_write_or_edit_arguments("write", &write_args, &old_cwd, &new_cwd)
+            .expect("relocated write");
+    let write_val: serde_json::Value = serde_json::from_str(&relocated_write).expect("json");
+    assert_eq!(write_val["path"], "src/app.rs");
+    assert_eq!(write_val["content"], "fn main() {}\n");
+    assert_eq!(write_val["read_version"], "v1");
+
+    // 2. edit 含 Add / Update / Move to / Delete 及 read_versions 键同步重定位
+    let edit_args = serde_json::json!({
+        "patch": "*** Begin Patch\n*** Update File: .worktrees/fix/src/old.rs\n*** Move to: .worktrees/fix/src/new.rs\n@@\n-a\n+b\n*** Add File: ./.worktrees/fix/src/added.rs\n+hi\n*** Delete File: .worktrees/fix/src/gone.rs\n*** End Patch",
+        "read_versions": {
+            ".worktrees/fix/src/old.rs": "ver-old",
+            ".worktrees/fix/src/gone.rs": "ver-gone"
+        }
+    })
+    .to_string();
+    let edit_targets =
+        extract_write_or_edit_targets("edit", &edit_args, &old_cwd).expect("edit targets");
+    assert_eq!(
+        edit_targets,
+        vec![
+            old_cwd.join(".worktrees/fix/src/old.rs"),
+            old_cwd.join(".worktrees/fix/src/new.rs"),
+            old_cwd.join(".worktrees/fix/src/added.rs"),
+            old_cwd.join(".worktrees/fix/src/gone.rs"),
+        ]
+    );
+    let relocated_edit = relocate_write_or_edit_arguments("edit", &edit_args, &old_cwd, &new_cwd)
+        .expect("relocated edit");
+    let edit_val: serde_json::Value = serde_json::from_str(&relocated_edit).expect("json");
+    let patch_out = edit_val["patch"].as_str().expect("patch");
+    assert!(
+        patch_out.contains("*** Update File: src/old.rs\n"),
+        "{patch_out}"
+    );
+    assert!(
+        patch_out.contains("*** Move to: src/new.rs\n"),
+        "{patch_out}"
+    );
+    assert!(
+        patch_out.contains("*** Add File: src/added.rs\n"),
+        "{patch_out}"
+    );
+    assert!(
+        patch_out.contains("*** Delete File: src/gone.rs\n"),
+        "{patch_out}"
+    );
+    assert_eq!(edit_val["read_versions"]["src/old.rs"], "ver-old");
+    assert_eq!(edit_val["read_versions"]["src/gone.rs"], "ver-gone");
+    assert!(
+        edit_val["read_versions"]
+            .get(".worktrees/fix/src/old.rs")
+            .is_none()
+    );
+
+    // 3. 含 `..` 或畸形参数不抽取（交由沙箱/参数校验报错）
+    let parent_escape = serde_json::json!({
+        "path": "../outside.txt",
+        "content": "x"
+    })
+    .to_string();
+    assert!(extract_write_or_edit_targets("write", &parent_escape, &old_cwd).is_none());
+    assert!(extract_write_or_edit_targets("write", r#"{"path":"a"}"#, &old_cwd).is_none());
+    assert!(extract_write_or_edit_targets("read", &write_args, &old_cwd).is_none());
+}
