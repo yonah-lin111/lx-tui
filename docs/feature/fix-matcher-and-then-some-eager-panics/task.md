@@ -17,15 +17,15 @@
     - 断言 `last_seen_activity_ts` 在 `target == None` 时照常推进至 `Some(max_ts)`。
 
 ### Task 1.2：补充全库同类 `.then_some` 急求值点的边界复现测试
-- **状态**：[ ] 待开始
+- **状态**：[x] 已完成（已确认 3 项新增单测在修复前分别复现 `template.rs:60` 切片 panic、`app/prompt/geometry.rs:401` 下溢 panic 与 `ui/right_panel/prompt/geometry.rs:159` 下溢 panic）
 - **修改文件**：
   - `src/app/prompt/block/tests.rs`
   - `src/app/prompt/geometry/tests.rs`
   - `src/ui/right_panel/prompt/geometry/tests.rs`
 - **核心改动**：
-  - [ ] `src/app/prompt/block/tests.rs`：新增 `supple_body_at_start_returns_none_for_empty_closed_or_trailing_unclosed_block`，覆盖空闭合块（`"+++ supplement --start\n+++ supplement --end"`）、文档末行未闭合块（`"+++ supplement --start"`）及正常正文块；
-  - [ ] `src/app/prompt/geometry/tests.rs`：新增 `prompt_body_split_handles_zero_and_narrow_rects_without_underflow`，覆盖 `0x0`、`1x1`、`2x10`、`3x20` 在 `recent_open` / `todo_open` 开关组合下的无下溢返回；
-  - [ ] `src/ui/right_panel/prompt/geometry/tests.rs`：新增 `prompt_scrollbars_handle_zero_and_short_panels_without_underflow`，覆盖 `0x0`、`1x1`、`20x3`、`20x5` 对 `prompt_scrollbar_rect` 与 `prompt_tree_scrollbar_rect` 的调用。
+  - [x] `src/app/prompt/block/tests.rs`：新增 `supple_body_at_start_returns_none_for_empty_closed_or_trailing_unclosed_block`，覆盖空闭合块（`"+++ supplement --start\n+++ supplement --end"`）、文档末行未闭合块（`"+++ supplement --start"`）及正常正文块；
+  - [x] `src/app/prompt/geometry/tests.rs`：新增 `prompt_body_split_handles_zero_and_narrow_rects_without_underflow`，覆盖 `0x0`、`1x1`、`2x10`、`3x20` 在 `recent_open` / `todo_open` 开关组合下的无下溢返回及 `x=0, width=0` 直接调用；
+  - [x] `src/ui/right_panel/prompt/geometry/tests.rs`：新增 `prompt_scrollbars_handle_zero_and_short_panels_without_underflow`，覆盖 `0x0`、`1x1`、`20x3`、`20x5` 对 `prompt_scrollbar_rect` 与 `prompt_tree_scrollbar_rect` 的调用。
 
 ---
 

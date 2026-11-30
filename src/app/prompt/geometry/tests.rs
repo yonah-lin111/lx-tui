@@ -295,3 +295,35 @@ fn bound_todo_layout_tracks_prefix_offset_across_soft_wraps_and_clears_after_new
         } if text == "bug: line2"
     ));
 }
+
+#[test]
+fn prompt_body_split_handles_zero_and_narrow_rects_without_underflow() {
+    for panel in [
+        Rect::new(0, 0, 0, 0),
+        Rect::new(0, 0, 1, 1),
+        Rect::new(0, 0, 2, 10),
+        Rect::new(0, 0, 3, 20),
+    ] {
+        for recent_open in [false, true] {
+            let split = prompt_body_split(panel, recent_open, 5);
+            assert!(split.main_scrollbar.is_none());
+            assert!(split.recent_scrollbar.is_none());
+
+            for todo_open in [false, true] {
+                let with_todo =
+                    prompt_body_split_with_todo(panel, recent_open, 5, 4, todo_open);
+                assert!(with_todo.main_scrollbar.is_none());
+                assert!(with_todo.recent_scrollbar.is_none());
+                assert!(with_todo.todo_scrollbar.is_none());
+            }
+        }
+    }
+
+    // 直接传入 x=0, width=0 的 body，验证内部辅助函数也不会在 `body.right() - 1` 下溢。
+    let zero_x_body = Rect::new(0, 0, 0, 12);
+    let direct_suppressed = suppressed_split(zero_x_body);
+    assert!(direct_suppressed.main_scrollbar.is_none());
+    let direct_recent = split_main_and_recent(zero_x_body, true, 2);
+    assert!(direct_recent.main_scrollbar.is_none());
+    assert!(direct_recent.recent_scrollbar.is_none());
+}
