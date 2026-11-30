@@ -250,19 +250,25 @@ pub(super) fn sample_markdown_source(raw: &str) -> String {
 /// 每条返回的 `Vec<Segment>` 对应一个已按 `width` 折好行的物理行（含 `MdLine::indent` 前导空格），
 /// 显示总列宽 `<= width.max(1)`；送入 `tree::Node::block` 后经 `wrap_spans(logical, body)` 保持 1:1 物理行映射。
 pub(super) fn muted_markdown_lines(source: &str, width: u16) -> Vec<Vec<Segment>> {
+    render_markdown_lines(source, width, true)
+}
+
+/// 将 markdown 源码按给定列宽排版为保留 GitHub Dark 原色高亮的多段物理行（不叠加 `DIM`）。
+pub(super) fn markdown_lines(source: &str, width: u16) -> Vec<Vec<Segment>> {
+    render_markdown_lines(source, width, false)
+}
+
+fn render_markdown_lines(source: &str, width: u16, muted: bool) -> Vec<Vec<Segment>> {
     if source.trim().is_empty() {
         return Vec::new();
     }
     crate::ui::markdown_render::render_wrapped_literal_rules(source, width.max(1))
         .into_iter()
-        .map(md_line_segments)
+        .map(|line| md_line_segments_with(line, muted))
         .collect()
 }
 
-/// 单行 [`crate::ui::markdown_render::MdLine`] 转为思考块同款的压暗 [`Segment`] 序列：
-/// - `line.indent > 0` 时在行首补等宽空格段（`style::muted()`）；
-/// - 每个非空分段保留自身 markdown 语法前景色与修饰符，并叠加 `style::muted()`（`DIM`）。
-pub(super) fn md_line_segments(line: crate::ui::markdown_render::MdLine) -> Vec<Segment> {
+fn md_line_segments_with(line: crate::ui::markdown_render::MdLine, muted: bool) -> Vec<Segment> {
     let mut segments = Vec::with_capacity(line.spans.len() + usize::from(line.indent > 0));
     if line.indent > 0 {
         segments.push(Segment::new(
@@ -276,7 +282,12 @@ pub(super) fn md_line_segments(line: crate::ui::markdown_render::MdLine) -> Vec<
         let cols = u16::try_from(value.width()).unwrap_or(u16::MAX);
         let next_col = col.saturating_add(cols);
         if !value.is_empty() {
-            let mut seg = Segment::new(value, span_style.patch(style::muted()));
+            let final_style = if muted {
+                span_style.patch(style::muted())
+            } else {
+                span_style
+            };
+            let mut seg = Segment::new(value, final_style);
             if let Some(table_ref) = pending_table.take() {
                 seg.table = Some(table_ref);
             }

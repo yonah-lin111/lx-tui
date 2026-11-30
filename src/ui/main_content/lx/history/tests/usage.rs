@@ -154,8 +154,8 @@ fn build_snapshot(with_agents: bool) -> SessionUsageSnapshot {
 }
 
 #[test]
-fn usage_card_hides_agents_row_when_empty_and_toggles_muted_breakdown() {
-    let area = Rect::new(0, 0, 100, 50);
+fn usage_card_uses_single_branch_summary_and_multiple_markdown_tables() {
+    let area = Rect::new(0, 0, 110, 60);
     let mut m = message("assistant", "complete", vec![text_part("done")]);
     m.id = "msg-usage-1".into();
     let mut lx = lx_with(vec![m.clone()]);
@@ -173,21 +173,52 @@ fn usage_card_hides_agents_row_when_empty_and_toggles_muted_breakdown() {
 
     let mut buf = Buffer::empty(area);
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
-    let collapsed = rows_text(&buf, area).join("\n");
-    assert!(collapsed.contains("Usage"), "{collapsed}");
-    assert!(collapsed.contains("$0.4218"), "{collapsed}");
+    let collapsed_lines = rows_text(&buf, area);
+    let collapsed = collapsed_lines.join("\n");
+    assert_eq!(
+        collapsed_lines
+            .iter()
+            .filter(|line| line.starts_with("  ├─ "))
+            .count(),
+        1,
+        "只能有一个 ├─ 树节点: {collapsed}"
+    );
+    assert_eq!(
+        collapsed_lines
+            .iter()
+            .filter(|line| line.starts_with("  └─ "))
+            .count(),
+        1,
+        "只能有一个 └─ 树节点: {collapsed}"
+    );
     assert!(collapsed.contains("├─ Session"), "{collapsed}");
-    assert!(collapsed.contains("3 turns"), "{collapsed}");
-    assert!(collapsed.contains("12 tools (1 failed)"), "{collapsed}");
-    assert!(collapsed.contains("├─ Context"), "{collapsed}");
-    assert!(collapsed.contains("42.5k / 200k (21%)"), "{collapsed}");
-    assert!(collapsed.contains("75.0% cache hit"), "{collapsed}");
-    assert!(collapsed.contains("├─ Tokens"), "{collapsed}");
-    assert!(collapsed.contains("110k total"), "{collapsed}");
-    assert!(collapsed.contains("└─ By model"), "{collapsed}");
-    assert!(!collapsed.contains("Agents"), "{collapsed}");
-    assert!(!collapsed.contains("Top tools"), "{collapsed}");
+    assert!(collapsed.contains("│  Context"), "{collapsed}");
+    assert!(collapsed.contains("│  Tokens"), "{collapsed}");
+    assert!(collapsed.contains("└─ By Model"), "{collapsed}");
+    assert!(collapsed.contains("┌"), "└─ 使用表格边框: {collapsed}");
+    assert!(!collapsed.contains("Top Tools"), "{collapsed}");
 
+    // 验证 Markdown 字段高亮（内联代码保持 GitHub Dark #79c0ff 且未压暗 DIM）。
+    let tok_row = rows_text(&buf, area)
+        .iter()
+        .position(|line| line.contains("3 turns"))
+        .expect("turns row") as u16;
+    let three_x = (0..area.width)
+        .find(|&x| buf[(x, tok_row)].symbol() == "3")
+        .expect("3 cell");
+    assert_eq!(
+        buf[(three_x, tok_row)].fg,
+        crate::ui::style::md_read_inline_code()
+            .fg
+            .expect("md constant fg")
+    );
+    assert!(
+        !buf[(three_x, tok_row)]
+            .modifier
+            .contains(ratatui::style::Modifier::DIM)
+    );
+
+    // 展开后渲染多个独立 Markdown 表格（By Model / By Scope / Top Tools）。
     assert!(
         lx.chat
             .toggle_section("msg-usage-1", "usage", CardSection::Body)
@@ -195,15 +226,29 @@ fn usage_card_hides_agents_row_when_empty_and_toggles_muted_breakdown() {
     let mut buf = Buffer::empty(area);
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
     let expanded = rows_text(&buf, area).join("\n");
-    assert!(expanded.contains("By model"), "{expanded}");
-    assert!(expanded.contains("By scope"), "{expanded}");
-    assert!(expanded.contains("Top tools"), "{expanded}");
-    assert!(expanded.contains("read ×8 (1 failed)"), "{expanded}");
+    // 表格中的表框 `┌` / `└` 不得干扰树连接符计数；树连接符仍为 1 个 `├─` 与 1 个 `└─`。
+    let tree_branch_count = rows_text(&buf, area)
+        .iter()
+        .filter(|line| line.starts_with("  ├─ "))
+        .count();
+    let tree_leaf_count = rows_text(&buf, area)
+        .iter()
+        .filter(|line| line.starts_with("  └─ "))
+        .count();
+    assert_eq!(tree_branch_count, 1, "{expanded}");
+    assert_eq!(tree_leaf_count, 1, "{expanded}");
+    assert!(expanded.contains("By Model"), "{expanded}");
+    assert!(expanded.contains("By Scope"), "{expanded}");
+    assert!(expanded.contains("Top Tools"), "{expanded}");
+    assert!(
+        expanded.matches("┌").count() >= 3,
+        "应包含多个表格: {expanded}"
+    );
 }
 
 #[test]
-fn usage_card_shows_subagents_btw_and_external_when_present() {
-    let area = Rect::new(0, 0, 140, 50);
+fn usage_card_places_agents_table_inside_leaf_when_present() {
+    let area = Rect::new(0, 0, 120, 70);
     let mut m = message("assistant", "complete", vec![text_part("done")]);
     m.id = "msg-usage-2".into();
     let mut lx = lx_with(vec![m.clone()]);
@@ -218,18 +263,30 @@ fn usage_card_shows_subagents_btw_and_external_when_present() {
             created_at_ms: 1_700_000_000_000,
         },
     );
+    assert!(
+        lx.chat
+            .toggle_section("msg-usage-2", "usage", CardSection::Body)
+    );
 
     let mut buf = Buffer::empty(area);
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
     let rendered = rows_text(&buf, area).join("\n");
-    assert!(rendered.contains("├─ Agents"), "{rendered}");
-    assert!(rendered.contains("subagents"), "{rendered}");
-    assert!(rendered.contains("2 (1 running)"), "{rendered}");
-    assert!(rendered.contains("btw"), "{rendered}");
-    assert!(rendered.contains("1 threads"), "{rendered}");
-    assert!(rendered.contains("external"), "{rendered}");
+    let tree_branch_count = rows_text(&buf, area)
+        .iter()
+        .filter(|line| line.starts_with("  ├─ "))
+        .count();
+    let tree_leaf_count = rows_text(&buf, area)
+        .iter()
+        .filter(|line| line.starts_with("  └─ "))
+        .count();
+    assert_eq!(tree_branch_count, 1, "{rendered}");
+    assert_eq!(tree_leaf_count, 1, "{rendered}");
+    assert!(rendered.contains("Agents"), "{rendered}");
+    assert!(rendered.contains("Subagents"), "{rendered}");
+    assert!(rendered.contains("BTW"), "{rendered}");
+    assert!(rendered.contains("External"), "{rendered}");
     assert!(
-        rendered.contains("2 runs (claude 1, codex 1)"),
-        "{rendered}"
+        rendered.matches("┌").count() >= 4,
+        "应包含 Agents/By Model/By Scope/Top Tools 4 张表格: {rendered}"
     );
 }
