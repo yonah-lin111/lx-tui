@@ -36,7 +36,7 @@ pub(super) fn build(card: &MessageUsageCardView, width: u16, expanded: bool) -> 
 
     let inner_width = body_width(width);
     let summary_md = build_summary_markdown(snap);
-    let summary_lines = super::tool::markdown_lines(&summary_md, inner_width);
+    let summary_lines = super::tool::muted_markdown_lines(&summary_md, inner_width);
     let fixed = if summary_lines.is_empty() {
         Vec::new()
     } else {
@@ -44,7 +44,7 @@ pub(super) fn build(card: &MessageUsageCardView, width: u16, expanded: bool) -> 
     };
 
     let detail_md = build_tables_markdown(snap);
-    let content = super::tool::markdown_lines(&detail_md, inner_width);
+    let content = super::tool::muted_markdown_lines(&detail_md, inner_width);
     SystemCard::new_with_preview(width, header, fixed, content, expanded, USAGE_PREVIEW_ROWS)
 }
 

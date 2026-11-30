@@ -198,7 +198,7 @@ fn usage_card_uses_single_branch_summary_and_multiple_markdown_tables() {
     assert!(collapsed.contains("┌"), "└─ 使用表格边框: {collapsed}");
     assert!(!collapsed.contains("Top Tools"), "{collapsed}");
 
-    // 验证 Markdown 字段高亮（内联代码保持 GitHub Dark #79c0ff 且未压暗 DIM）。
+    // 验证采用思考块同款的压暗 Markdown 字段配色（保留 GitHub Dark #79c0ff 且叠加 DIM）。
     let tok_row = rows_text(&buf, area)
         .iter()
         .position(|line| line.contains("3 turns"))
@@ -213,9 +213,10 @@ fn usage_card_uses_single_branch_summary_and_multiple_markdown_tables() {
             .expect("md constant fg")
     );
     assert!(
-        !buf[(three_x, tok_row)]
+        buf[(three_x, tok_row)]
             .modifier
-            .contains(ratatui::style::Modifier::DIM)
+            .contains(ratatui::style::Modifier::DIM),
+        "应使用思考块同款压暗 Markdown 格式"
     );
 
     // 展开后渲染多个独立 Markdown 表格（By Model / By Scope / Top Tools）。
