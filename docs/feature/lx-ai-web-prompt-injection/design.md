@@ -7,7 +7,7 @@
   - 右侧面板 `Web` Tab（`src/ui/right_panel/web.rs`，`Lx::web_only()`）
   - 统一 Web 控制台设置页（`assets/web.html` + `assets/settings_ai_web.js` + `src/settings/service/ai_web.rs`）
   - 持久化配置与热同步（`src/config/web.rs` + `src/event/config_reload/`）
-- **当前状态**：已完成实现与评审修复（待用户运行 `cargo run` 验收及确认合并）
+- **当前状态**：已合并进 `dev`，临时 worktree 与功能分支已清理
 
 ---
 
