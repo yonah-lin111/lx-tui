@@ -76,7 +76,7 @@
 
 ### 3.1 文案与语义样式
 
-- [ ] `src/ui/text.rs` 新增：
+- [x] `src/ui/text.rs` 新增：
   - `LX_AI_WEB_PROMPT_BADGE_ON = "Prompt: On"`
   - `LX_AI_WEB_PROMPT_BADGE_ON_SHORT = "Prompt"`
   - `LX_AI_WEB_PROMPT_BADGE_OFF = "Prompt: Off"`
@@ -86,30 +86,30 @@
   - `LX_AI_WEB_PROMPT_HOME_TOGGLE_HINT = "Shift+Tab to toggle"`
   - `LX_AI_WEB_PROMPT_HOME_NONE = "No prompt configured"`
   - `pub fn lx_ai_web_prompt_not_configured(site: AiWebSite) -> String`
-- [ ] `src/ui/style.rs` 新增 `ai_web_prompt_on_border(indicator)` 与 `ai_web_prompt_home(indicator)`。
+- [x] `src/ui/style.rs` 新增 `ai_web_prompt_on_border(indicator)` 与 `ai_web_prompt_home(indicator)`。
 
 ### 3.2 输入框右上角标识与首页站点行下方说明
 
-- [ ] `src/ui/main_content/lx/input.rs`：新增 `draw_ai_web_prompt_label(grid, rect, indicator)`（右对齐、最右保留 1 列 `─`、无外侧空格、窄宽降级 `Prompt: On` → `Prompt` → 隐藏）。
-- [ ] `src/ui/main_content/lx/page_layout.rs`：
+- [x] `src/ui/main_content/lx/input.rs`：新增 `draw_ai_web_prompt_label(grid, rect, indicator)`（右对齐、最右保留 1 列 `─`、无外侧空格、窄宽降级 `Prompt: On` → `Prompt` → 隐藏）。
+- [x] `src/ui/main_content/lx/page_layout.rs`：
   - `Layout` 新增 `pub web_prompt_hint: Option<Rect>`；
   - `desired_below` 为 `lx.web_only` 与 `!lx.web_only && lx.entry == LxEntry::AiWeb` 预留 2 行（1 行呼吸空行 + 1 行提示），保持 `web_row` / `inventory` 高度不变，空间不足时优雅省略 `web_prompt_hint`。
-- [ ] `src/ui/main_content/lx/brand.rs`：新增 `draw_ai_web_prompt_hint(grid, rect, indicator)`（居中绘制，窄宽优先省去 `· Shift+Tab to toggle` 再截断）。
-- [ ] `src/ui/main_content/lx.rs`：
+- [x] `src/ui/main_content/lx/brand.rs`：新增 `draw_ai_web_prompt_hint(grid, rect, indicator)`（居中绘制，窄宽优先省去 `· Shift+Tab to toggle` 再截断）。
+- [x] `src/ui/main_content/lx.rs`：
   - 新增 `pub struct LxRenderContext<'a>` 与 `pub fn render_with_context(...)`（保留既有 `render_with_paste_items` 等封装作为兼容层）；
   - 首页（`build_with_context`）绘制 `web_prompt_hint` 与输入框右上角 `draw_ai_web_prompt_label`；
   - 聊天态（`build_chat`）绘制输入框右上角 `draw_ai_web_prompt_label`。
-- [ ] `src/ui/standalone.rs` 与 `src/ui/right_panel/web.rs`：改调 `render_with_context` 并传入 `&state.ai_web_prompts`。
+- [x] `src/ui/standalone.rs` 与 `src/ui/right_panel/web.rs`：改调 `render_with_context` 并传入 `&state.ai_web_prompts`。
 
 ### 3.3 TUI 渲染与交互测试
 
-- [ ] 在 `src/ui/main_content/lx/` 与 `src/ui/right_panel/web/tests.rs` 补充测试：
+- [x] 在 `src/ui/main_content/lx/` 与 `src/ui/right_panel/web/tests.rs` 补充测试：
   - 首页三态渲染（Active / Off / Unconfigured）在独立 `lx` 与 `web_only` 下同时覆盖下方说明与右上角标识；
   - 对话态隐藏首页说明、保留右上角锁定态；
   - 窄宽与低高度降级不崩溃、`ai_web_site_hit` 点击命中坐标无漂移；
   - `Shift+Tab` 在首页有草稿时可切换、未配置时弹窗格内 Toast、进入对话后忽略、`right_web` 同步生效。
 
-- [ ] **阶段 3 校验**：`rtk cargo test ui::main_content::lx`、`rtk cargo test ui::right_panel::web`、`rtk cargo test event::tests::right_web`。
+- [x] **阶段 3 校验**：`rtk cargo test ui::main_content::lx`、`rtk cargo test ui::right_panel::web`、`rtk cargo test event::tests::right_web`。
 
 ---
 

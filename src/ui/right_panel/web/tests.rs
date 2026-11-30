@@ -118,3 +118,50 @@ fn right_panel_web_renders_welcome_and_reports_cursor_when_focused() {
         crate::ui::style::selected_item().bg.unwrap_or_default()
     );
 }
+
+#[test]
+fn right_panel_web_renders_prompt_injection_hint_and_badge_from_app_state() {
+    let mut state = AppState::demo();
+    state.prompt_width = 64;
+    state.right_tab = RightTab::Web;
+    state.set_focus(FocusedContainer::Web);
+    state.ai_web_prompts.deepseek.enabled = true;
+    state.ai_web_prompts.deepseek.prompt = "Keep answers crisp.".into();
+
+    let config = Config::default();
+    let area = Rect::new(0, 0, 140, 40);
+    let view = crate::ui::layout::compute_with_panel(
+        area,
+        &config,
+        state.sidebar_collapsed,
+        state.sidebar_width,
+        state.prompt_collapsed,
+        state.prompt_width,
+        state.prompt_left,
+        state.panes_collapsed,
+        state.compact_panel(),
+    );
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).expect("backend");
+    let mut cache = RenderCache::default();
+    terminal
+        .draw(|frame| {
+            let _ = crate::ui::right_panel::render(frame, &view, &state, &mut cache);
+        })
+        .expect("draw active");
+    let active_text = buffer_text(terminal.backend().buffer());
+    assert!(
+        active_text.contains("● Prompt injection: On"),
+        "{active_text}"
+    );
+    assert!(active_text.contains("─Prompt: On─"), "{active_text}");
+
+    state.ai_web_prompts.deepseek.enabled = false;
+    terminal
+        .draw(|frame| {
+            let _ = crate::ui::right_panel::render(frame, &view, &state, &mut cache);
+        })
+        .expect("draw off");
+    let off_text = buffer_text(terminal.backend().buffer());
+    assert!(off_text.contains("○ Prompt injection: Off"), "{off_text}");
+    assert!(off_text.contains("─Prompt: Off─"), "{off_text}");
+}

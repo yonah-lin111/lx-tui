@@ -49,6 +49,8 @@ pub(super) struct Layout {
     pub web_row: Option<Rect>,
     /// 三个 agent 入口下方的资源计数行（上方留 2 行空白）。
     pub inventory: Option<Rect>,
+    /// AI Web 首页站点行下方的提示词注入说明行（上方留 1 行呼吸空行）。
+    pub web_prompt_hint: Option<Rect>,
     pub icon: Option<(u16, u16)>,
     pub description: Option<TextRect>,
     /// 底部状态/提示栏矩形（位于输入框/任务列表下方、窗格底边框上方）；`ask` 或退化态为 None。
@@ -73,6 +75,7 @@ impl Layout {
             horizontal: true,
             web_row: None,
             inventory: None,
+            web_prompt_hint: None,
             icon: None,
             description: None,
             bottom_bar: None,
@@ -269,10 +272,16 @@ pub(super) fn layout_with_openclaw(
     } else {
         0
     };
-    let desired_below = if guide_h > 0 {
+    let desired_below = if lx.web_only {
+        // 1 行呼吸空行 + 1 行注入状态说明。
+        2
+    } else if guide_h > 0 {
         1u16.saturating_add(guide_h)
-    } else if !lx.web_only && lx.entry == LxEntry::AiWeb {
-        1u16.saturating_add(1).saturating_add(brand::UNDERLINE_ROWS)
+    } else if lx.entry == LxEntry::AiWeb {
+        // 1 行空行 + 站点行 + 下划线行 + 1 行呼吸空行 + 1 行注入状态说明。
+        1u16.saturating_add(1)
+            .saturating_add(brand::UNDERLINE_ROWS)
+            .saturating_add(2)
     } else {
         0
     };
@@ -323,6 +332,13 @@ pub(super) fn layout_with_openclaw(
                 content_w,
                 ENTRY_HEIGHT + brand::UNDERLINE_ROWS,
             ));
+            let hint_y = entries_top
+                .saturating_add(ENTRY_HEIGHT)
+                .saturating_add(brand::UNDERLINE_ROWS)
+                .saturating_add(1);
+            if hint_y < top_limit {
+                out.web_prompt_hint = Some(Rect::new(content_x, hint_y, content_w, 1));
+            }
         } else {
             out.entries = place_entries(
                 &labels,
@@ -345,6 +361,12 @@ pub(super) fn layout_with_openclaw(
                 };
                 if desired_h > 0 {
                     out.inventory = Some(Rect::new(content_x, inventory_top, content_w, desired_h));
+                    if lx.entry == LxEntry::AiWeb && desired_h == 1 + brand::UNDERLINE_ROWS {
+                        let hint_y = inventory_top.saturating_add(desired_h).saturating_add(1);
+                        if hint_y < top_limit {
+                            out.web_prompt_hint = Some(Rect::new(content_x, hint_y, content_w, 1));
+                        }
+                    }
                 }
             }
         }

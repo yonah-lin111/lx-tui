@@ -58,16 +58,19 @@ pub(crate) fn render(
         notice_count: state.openclaw_notices.len(),
         notice_has_failure: state.openclaw_notices.iter().any(|n| n.kind.is_failure()),
     };
-    let lx_cursor = main_content::lx::render_with_paste_items(
+    let lx_cursor = main_content::lx::render_with_context(
         area,
         frame.buffer_mut(),
         &pane.lx,
         true,
         selection,
         cache.pane(pane_id),
-        state.effective_sandbox_for_pane(pane_id).mode,
-        Some(oc_ctx),
-        &state.paste_config.custom_items,
+        main_content::lx::LxRenderContext {
+            sandbox_mode: state.effective_sandbox_for_pane(pane_id).mode,
+            openclaw: Some(oc_ctx),
+            custom_paste_items: &state.paste_config.custom_items,
+            ai_web_prompts: &state.ai_web_prompts,
+        },
     )
     .map(|(row, col)| (area.x.saturating_add(col), area.y.saturating_add(row)));
 
