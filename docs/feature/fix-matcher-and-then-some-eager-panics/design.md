@@ -2,7 +2,8 @@
 
 > 目录：`docs/feature/fix-matcher-and-then-some-eager-panics/`
 > 关联任务清单：`docs/feature/fix-matcher-and-then-some-eager-panics/task.md`
-> 状态：**已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 完成实现与测试验收，待用户确认是否合并至 `dev`**
+> 审查报告：`docs/feature/fix-matcher-and-then-some-eager-panics/review.md`
+> 状态：**已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 完成实现、Review（P1–P3 全闭环）与测试验收，待用户确认是否合并至 `dev`**
 
 ---
 
@@ -92,7 +93,7 @@ src/agent_session/matcher.rs:341:51
   └─ focused[0] 越界 panic（len == 0）
          │
          ▼
-进程级 panic hook：src/tui/mod.rs::install_panic_hook (L160-L179)
+进程级 panic hook：src/tui/mod.rs::install_panic_hook (L160-L180)
   ├─ 1. tracing::error!(target: "lx::panic", ...) 落盘
   ├─ 2. restore_raw() -> 关闭鼠标/焦点上报 -> LeaveAlternateScreen -> disable_raw_mode()
   └─ 3. default_hook(panic_info) -> 向主屏幕 stderr 打印 "thread 'tokio-rt-worker' panicked..."
@@ -130,13 +131,10 @@ Tokio runtime 捕获 spawn_blocking 任务内的 unwind（主线程不退出）
 |---|---|---|---|---|
 | **P0（Release+Debug 必崩）** | `src/agent_session/matcher.rs:341` | `(focused.len() == 1).then_some(focused[0])` | `focused.is_empty()` 时急求值 `focused[0]` → `index out of bounds`（本次线上崩溃） | **本次修复（M1）** |
 | **P0（Release+Debug 必崩）** | `src/app/prompt/template.rs:60` | `(from <= to && to <= self.text.len()).then_some(self.text[from..to].to_string())` | 当 `+++` 补充块为空闭合块（`start_end + 1 > end_start - 1`）或位于文档末行且未闭合（`from = len + 1 > to = len`）时，`from > to`，急求值 `self.text[from..to]` → `slice index starts at ... but ends at ...` panic | **本次修复（M2）** |
-| **P1（Debug 必崩 / Release 回绕）** | `src/app/prompt/geometry.rs:301` | `(body.width >= 2).then_some(Rect::new(body.right() - 1, ...))` | 当 `body.x == 0 && body.width == 0` 时 `body.right() == 0`，急求值 `0u16 - 1` 下溢 | **本次修复（M3）** |
-| **P1（Debug 必崩 / Release 回绕）** | `src/app/prompt/geometry.rs:364` | `(body.width >= 2).then_some(Rect::new(body.right() - 1, ...))` | 同上（`split_main_and_recent` 抽屉滚动条） | **本次修复（M3）** |
-| **P1（Debug 必崩 / Release 回绕）** | `src/app/prompt/geometry.rs:378` | `(body.width >= 2).then_some(Rect::new(body.right() - 1, ...))` | 同上（`split_main_and_recent` 主区滚动条） | **本次修复（M3）** |
-| **P1（Debug 必崩 / Release 回绕）** | `src/app/prompt/geometry.rs:400` | `(body.width >= 2).then_some(Rect::new(body.right() - 1, ...))` | 同上（`suppressed_split` 主区滚动条，**`Rect::default()` 零尺寸面板直接命中**） | **本次修复（M3）** |
-| **P1（Debug 必崩 / Release 回绕）** | `src/ui/right_panel/prompt/geometry.rs:144` | `(inner.width >= 2 && inner.height > 0).then_some(Rect::new(inner.right() - 1, ...))` | 零尺寸或极窄 `panel`（`inner.x == 0 && inner.width == 0`）时急求值 `inner.right() - 1` 下溢 | **本次修复（M4）** |
-| **P1（Debug 必崩 / Release 回绕）** | `src/ui/right_panel/prompt/geometry.rs:155` | `(inner.width >= 2 && inner.height > PROMPT_TREE_HEADER_HEIGHT).then_some(Rect::new(inner.right() - 1, inner.y + PROMPT_TREE_HEADER_HEIGHT, 1, inner.height - PROMPT_TREE_HEADER_HEIGHT))` | 既有 `inner.right() - 1` 下溢，更有 **`inner.height < 2` 时急求值 `inner.height - PROMPT_TREE_HEADER_HEIGHT` 下溢**（现有测试 `panel = 20x6` 恰好 `inner.height == 2` 擦边逃过，改成 `20x5` 即崩） | **本次修复（M4）** |
-| **P2（隐式契约防御）** | `src/ui/main_content/lx/history/sticky.rs:39` | `(scroll < range.end).then_some((index, scroll - range.start))` | 当前由上游保证 `rows` 按 `start` 单调递增，但一旦未来传入非单调切片，`scroll - range.start` 下溢 | **本次顺手加固（M5）** |
+| **P1（公开入口 Debug 必崩 / Release 回绕）** | `src/ui/right_panel/prompt/geometry.rs:155` | `(inner.width >= 2 && inner.height > PROMPT_TREE_HEADER_HEIGHT).then_some(Rect::new(inner.right() - 1, inner.y + PROMPT_TREE_HEADER_HEIGHT, 1, inner.height - PROMPT_TREE_HEADER_HEIGHT))` | **`inner.height < 2` 时急求值 `inner.height - PROMPT_TREE_HEADER_HEIGHT` 下溢**（经公开入口 `Rect::new(0, 0, 20, 3)` / `20x5` / `0x0` 均直接触发；现有测试 `20x6` 恰好 `inner.height == 2` 擦边逃过），同时解耦 `inner.right() - 1` 隐式不变量 | **本次修复（M4）** |
+| **P1（依赖上游 `x >= 1` 隐式不变量 / 内部直调下溢）** | `src/app/prompt/geometry.rs:301, 364, 378, 400` | `(body.width >= 2).then_some(Rect::new(body.right() - 1, ...))` | 公开入口经 `pane_inner_rect` 隐含 `inner.x >= 1`（`right() >= 1`），但直接调用内部 helper `suppressed_split` / `split_main_and_recent`（或未来无边框调用）传入 `x = 0, width = 0` 时 `0u16 - 1` 下溢 | **本次修复（M3）** |
+| **P1（依赖上游 `x >= 1` 隐式不变量）** | `src/ui/right_panel/prompt/geometry.rs:144` | `(inner.width >= 2 && inner.height > 0).then_some(Rect::new(inner.right() - 1, ...))` | 同上，解除对 `pane_inner_rect` 恒返回 `x >= 1` 的隐式耦合 | **本次修复（M4）** |
+| **P2（隐式契约防御）** | `src/ui/main_content/lx/history/sticky.rs:39` | `(scroll < range.end).then_some((index, scroll - range.start))` | 防御 `slice::partition_point` 文档中“未分区切片返回值未指定”的契约边界（当前 stdlib 二分实现保证返回值 `> 0` 时 `start <= scroll`），改用 `if` + `checked_sub` | **本次顺手加固（M5）** |
 | **安全（已逐项核验）** | 其余 ~314 处 | 如 `&data.tabs[..]`、`area.height / 2`、`display - 1`（`match` 守卫 `display > at` 在前）、`&source_lines[body_start..body_end]`（前置保证 `body_start <= body_end <= len`）、纯值/布尔/`saturating_*` | 均无急求值越界或下溢可能 | 保持不动 |
 
 ### 4.3 `src/agent_session/matcher.rs` 整文件 Panic 复核
@@ -371,27 +369,31 @@ pub(super) fn message_at(rows: &[MessageRows], scroll: usize) -> Option<(usize, 
 
 3. **`src/app/prompt/geometry/tests.rs`**：
    - 新增 `prompt_body_split_handles_zero_and_narrow_rects_without_underflow`：
-     - 对 `Rect::new(0, 0, 0, 0)`、`Rect::new(0, 0, 1, 1)`、`Rect::new(0, 0, 2, 10)`、`Rect::new(0, 0, 3, 20)` 分别调用 `prompt_body_split` 与 `prompt_body_split_with_todo`（覆盖 `recent_open = false/true`、`todo_open = false/true`），断言均不 panic 且窄于 2 列时各类 scrollbar 均为 `None`。
+     - 对 `Rect::new(0, 0, 0, 0)`、`Rect::new(0, 0, 1, 1)`、`Rect::new(0, 0, 2, 10)`、`Rect::new(0, 0, 3, 20)` 分别调用 `prompt_body_split` 与 `prompt_body_split_with_todo`（覆盖 `recent_open = false/true`、`todo_collapsed = false/true`），并直接覆盖内部 helper `suppressed_split` / `split_main_and_recent` 传入 `x = 0, width = 0`，断言均不 panic 且窄于 2 列时各类 scrollbar 均为 `None`。
 
 4. **`src/ui/right_panel/prompt/geometry/tests.rs`**：
    - 新增 `prompt_scrollbars_handle_zero_and_short_panels_without_underflow`：
      - 对 `Rect::new(0, 0, 0, 0)`、`Rect::new(0, 0, 1, 1)`、`Rect::new(0, 0, 20, 3)`、`Rect::new(0, 0, 20, 5)` 调用 `prompt_scrollbar_rect` 与 `prompt_tree_scrollbar_rect`，断言不 panic 且高度 ≤ `PROMPT_TREE_HEADER_HEIGHT` 时 `prompt_tree_scrollbar_rect` 返回 `None`。
 
-5. **`src/ui/main_content/lx/history/tests.rs`**（若 `sticky::message_at` 可在模块内直接测试）：
-   - 确认已有 `sticky` 测试全部通过，补充非单调边界或保持 `sticky::message_at` 行为回归覆盖。
+5. **`src/ui/main_content/lx/history/tests/sticky.rs`**：
+   - 新增 `message_at_guards_against_empty_and_unsorted_rows_without_underflow`，覆盖空切片与未分区乱序切片的防御性冒烟校验。
+
+6. **Review P1 补充回归测试**：
+   - `src/tui/tests.rs`：保留既有恢复顺序回归测试，并新增 `classify_panic_isolates_background_threads_from_active_tui_restore`（覆盖主线程 `Alternate`/`Inline` 恢复、后台线程仅落盘日志、无活跃 TUI 走默认钩子）；
+   - `src/event/agent_session/tests.rs`：新增 `sync_completion_guard_resets_inflight_sync_and_preserves_baseline_on_unwind` 与 `sync_completion_guard_finish_sends_single_normal_event_without_duplicate_fallback`。
 
 ---
 
-## 7. 风险评估与后续非本次范围建议
+## 7. 风险评估与 Review 闭环（P1 故障放大器治理）
 
 ### 7.1 本次改动风险
 
-- **极低**：所有 5 处改动均为纯逻辑/纯几何的局部安全改写，不涉及数据库 Schema、不改变公开接口签名、不改变正常输入的返回值与业务语义，单文件行数远低于 1000 行规范上限。
+- **低**：原 M1–M5 均为纯逻辑/纯几何安全改写；Review 阶段纳入的 P1-1（`src/tui/mod.rs` 线程归属判定）与 P1-2（`src/event/agent_session.rs` `Drop` 兜底守卫）均未改变既有退出恢复顺序（`tui::tests` 顺序断言保持全绿）与正常路径行为，且单文件行数均远低于规范上限。
 
-### 7.2 架构级观察（明确不纳入本次最小修复，供后续独立评估）
+### 7.2 Review 阶段已闭环的故障放大器加固（原架构观察项已落实）
 
-1. **`src/tui/mod.rs::install_panic_hook` 的线程归属问题**：
-   - 当前 panic hook 是进程全局的：只要任意后台线程（如 `tokio-rt-worker`）发生可恢复的任务内 panic，钩子就会立刻执行 `restore_raw()` 离开备用屏并关闭 raw mode，但主 TUI 线程并未退出，导致花屏与输入失效。
-   - 后续可考虑单独开任务评估：区分“主 TUI 线程 panic（立刻 `restore_raw()`）”与“后台 worker 线程 panic（仅记录 `ERROR lx::panic` 含 backtrace，或通知主循环优雅退出/弹出告警，不直接从后台线程撕毁主线程的终端状态）”。
-2. **`src/event/agent_session.rs::maybe_schedule_sync` 的 `inflight_sync` 复位**：
-   - 后台 `spawn_blocking` 若异常 unwind，当前不会发送 `AgentSessionSynced`，导致 `tracker.inflight_sync` 永久卡在 `true`。后续可在异步任务包装中或通过 `Drop` guard 兜底发送重置事件。
+1. **`src/tui/mod.rs::install_panic_hook` 线程归属与模式隔离（Review P1-1，已实现）**：
+   - 通过 `ACTIVE_TUI: Mutex<Option<ActiveTuiSession>>` 记录当前持有终端的 `owner: ThreadId` 与 `mode: ActiveTuiMode::{Alternate, Inline}`（`Tui::init` / `Tui::init_inline` 登记，`Tui::restore` 清空）；
+   - 经 `classify_panic` 分派：仅主 TUI 线程 panic 时按 `Alternate`/`Inline` 对应恢复终端并调用 `default_hook`；后台线程 panic 时仅写入 `ERROR lx::panic` 日志，不再从后台线程破坏主线程的 raw mode / 备用屏或向 stderr 输出花屏；无活跃 TUI 时维持默认钩子。
+2. **`src/event/agent_session.rs::maybe_schedule_sync` `inflight_sync` 异常复位（Review P1-2，已实现）**：
+   - 新增 `SyncCompletionGuard`：正常结束经 `finish` 消费并发送结果；异常 unwind 触发 `Drop` 时记录 `ERROR lx::agent_session` 并回投空更新 + 原始基线的 `AppEvent::AgentSessionSynced`，立即复位 `inflight_sync = false`。

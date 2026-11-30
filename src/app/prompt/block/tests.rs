@@ -1030,7 +1030,14 @@ fn supple_body_at_start_returns_none_for_empty_closed_or_trailing_unclosed_block
     let trailing_unclosed = prompt_with(60, 20, "+++ supplement --start");
     assert_eq!(trailing_unclosed.supple_body_at_start(0), None);
 
-    // 3. 正常正文块保持原样返回。
+    // 3. 含单空行的闭合补充块（from == to）：临界相等边界返回 Some("")。
+    let single_blank_line = prompt_with(60, 20, "+++ supplement --start\n\n+++ supplement --end");
+    assert_eq!(
+        single_blank_line.supple_body_at_start(0).as_deref(),
+        Some("")
+    );
+
+    // 4. 正常正文块保持原样返回。
     let normal = prompt_with(
         60,
         20,

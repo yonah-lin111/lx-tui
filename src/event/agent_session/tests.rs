@@ -36,7 +36,10 @@ fn sync_completion_guard_resets_inflight_sync_and_preserves_baseline_on_unwind()
     assert_eq!(last_seen_ts, initial);
 
     record_sync_tracker(&mut tracker, generation, &updates, last_seen_ts);
-    assert!(!tracker.inflight_sync, "inflight_sync 必须复位，不得永久卡死");
+    assert!(
+        !tracker.inflight_sync,
+        "inflight_sync 必须复位，不得永久卡死"
+    );
     assert_eq!(tracker.last_seen_ts, initial, "原始时间戳基线不得被污染");
     assert!(rx.try_recv().is_err(), "不得重复发送事件");
 }
@@ -64,5 +67,8 @@ fn sync_completion_guard_finish_sends_single_normal_event_without_duplicate_fall
     assert_eq!(generation, 3);
     assert!(updates.is_empty());
     assert_eq!(last_seen_ts, next);
-    assert!(rx.try_recv().is_err(), "finish 消费后 Drop 不得再补发兜底事件");
+    assert!(
+        rx.try_recv().is_err(),
+        "finish 消费后 Drop 不得再补发兜底事件"
+    );
 }

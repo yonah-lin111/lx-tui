@@ -374,7 +374,7 @@ fn message_at_skips_zero_row_placeholders() {
 #[test]
 fn message_at_guards_against_empty_and_unsorted_rows_without_underflow() {
     assert_eq!(super::super::sticky::message_at(&[], 0), None);
-    // 防御性输入：若上游破坏单调契约导致命中项 start > scroll，返回 None 而非下溢 panic。
+    // 防御性冒烟测试：针对 `partition_point` 未分区输入行为未指定的契约，确认乱序切片不会 panic。
     let unsorted = vec![
         MessageRows {
             start: 0,

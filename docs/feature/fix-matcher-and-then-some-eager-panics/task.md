@@ -1,7 +1,8 @@
 # 多 Agent 并发下 `matcher.rs` 越界 Panic 与全库 `.then_some` 急求值修复：执行任务清单
 
 > 对应设计文档：`docs/feature/fix-matcher-and-then-some-eager-panics/design.md`
-> 状态：**Phase 1–3 已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 全部完成，待用户确认是否合并至 `dev`**
+> 审查报告：`docs/feature/fix-matcher-and-then-some-eager-panics/review.md`
+> 状态：**Phase 1–4（含 Review P1–P3 全部修复与校验）已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 全部完成，待用户确认是否合并至 `dev`**
 
 ---
 
@@ -24,7 +25,7 @@
   - `src/ui/right_panel/prompt/geometry/tests.rs`
 - **核心改动**：
   - [x] `src/app/prompt/block/tests.rs`：新增 `supple_body_at_start_returns_none_for_empty_closed_or_trailing_unclosed_block`，覆盖空闭合块（`"+++ supplement --start\n+++ supplement --end"`）、文档末行未闭合块（`"+++ supplement --start"`）及正常正文块；
-  - [x] `src/app/prompt/geometry/tests.rs`：新增 `prompt_body_split_handles_zero_and_narrow_rects_without_underflow`，覆盖 `0x0`、`1x1`、`2x10`、`3x20` 在 `recent_open` / `todo_open` 开关组合下的无下溢返回及 `x=0, width=0` 直接调用；
+  - [x] `src/app/prompt/geometry/tests.rs`：新增 `prompt_body_split_handles_zero_and_narrow_rects_without_underflow`，覆盖 `0x0`、`1x1`、`2x10`、`3x20` 在 `recent_open` / `todo_collapsed` 开关组合下的无下溢返回及 `x=0, width=0` 直接调用；
   - [x] `src/ui/right_panel/prompt/geometry/tests.rs`：新增 `prompt_scrollbars_handle_zero_and_short_panels_without_underflow`，覆盖 `0x0`、`1x1`、`20x3`、`20x5` 对 `prompt_scrollbar_rect` 与 `prompt_tree_scrollbar_rect` 的调用。
 
 ---
@@ -86,3 +87,29 @@
   - [x] `cargo fmt --check` 零差异、`cargo clippy --all-targets -- -D warnings` 零警告；
   - [x] 所有改动文件与测试文件均符合 `docs/standards/code-writing-standards.md` 行数与编码规范（生产文件最大 437 行，测试文件最大 1043 行）；
   - [x] 同步更新本 `task.md` 状态勾选项。
+
+---
+
+## Phase 4：Code Review 与 P1–P3 闭环修复
+
+### Task 4.1：编写 `review.md` 并修复 P1-1（`tui` 后台线程 panic 隔离）
+- **状态**：[x] 已完成（提交 `b40b57dd`，`tui::tests` 2 passed）
+- **修改文件**：`src/tui/mod.rs`、`src/tui/tests.rs`
+- **核心改动**：
+  - [x] 引入 `ActiveTuiSession`（`owner: ThreadId` + `mode: Alternate | Inline`）与 `classify_panic`，确保后台线程 panic 仅落盘日志而不破坏主线程终端状态，且 `init_inline` 走 `restore_inline_raw`；
+  - [x] 保留退出顺序回归测试并新增 `classify_panic_isolates_background_threads_from_active_tui_restore`。
+
+### Task 4.2：修复 P1-2（`event/agent_session` 后台 unwind 复位 `inflight_sync`）
+- **状态**：[x] 已完成（提交 `320ada50`，`event::agent_session::tests` 2 passed）
+- **修改文件**：`src/event/agent_session.rs`、`src/event/agent_session/tests.rs`
+- **核心改动**：
+  - [x] 新增 `SyncCompletionGuard`（`Drop` 兜底回投空更新 + 原始基线的 `AgentSessionSynced`）；
+  - [x] 在 `src/event/agent_session/tests.rs` 新增 unwind 复位与正常完成不重复投递两项单测。
+
+### Task 4.3：闭环 P2–P3 修复并同步更新 `design.md` / `task.md` / `review.md`
+- **状态**：[x] 已完成
+- **修改文件**：`src/app/prompt/geometry.rs`、`src/ui/right_panel/prompt/geometry.rs`、`src/app/prompt/geometry/tests.rs`、`src/app/prompt/block/tests.rs`、`src/ui/main_content/lx/history/tests/sticky.rs`、`docs/feature/fix-matcher-and-then-some-eager-panics/{design.md,task.md,review.md}`
+- **核心改动**：
+  - [x] P2-1 / P2-2：修正 `sticky` 测试注释与 `design.md` 触发条件分类；
+  - [x] P3-1 ~ P3-4：`recent_text` 复用 `body_text_rect` 并统一相邻饱和算术、`todo_open` 改名 `todo_collapsed`、修正文档路径/行号、补充 `supple_body_at_start` `from == to` 临界断言；
+  - [x] 终验通过：`rtk cargo fmt --check`、`rtk cargo clippy --all-targets -- -D warnings`、受影响测试合计 **820 passed, 0 failed**。

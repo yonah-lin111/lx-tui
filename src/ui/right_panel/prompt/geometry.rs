@@ -212,15 +212,18 @@ pub fn prompt_toolbar_button_rect(
     let show_undo_redo = mode == PromptMode::Editor
         && inner.width >= PROMPT_LEFT_GROUP_MIN_WIDTH
         && bar.x.saturating_add(compact_editor_left) <= right_limit;
-    let undo_x = bar.x
-        + PROMPT_TOOLBAR_BUTTON_WIDTH
-        + PROMPT_TOOLBAR_BUTTON_GAP
-        + if show_recent {
+    let undo_x = bar
+        .x
+        .saturating_add(PROMPT_TOOLBAR_BUTTON_WIDTH)
+        .saturating_add(PROMPT_TOOLBAR_BUTTON_GAP)
+        .saturating_add(if show_recent {
             PROMPT_RECENT_WIDTH + PROMPT_TOOLBAR_BUTTON_GAP
         } else {
             0
-        };
-    let redo_x = undo_x + PROMPT_UNDO_REDO_WIDTH + PROMPT_TOOLBAR_BUTTON_GAP;
+        });
+    let redo_x = undo_x
+        .saturating_add(PROMPT_UNDO_REDO_WIDTH)
+        .saturating_add(PROMPT_TOOLBAR_BUTTON_GAP);
     let rect = match button {
         PromptToolbarButton::Mode => Rect::new(bar.x, bar.y, PROMPT_TOOLBAR_BUTTON_WIDTH, 1),
         PromptToolbarButton::Recent => {
@@ -228,7 +231,9 @@ pub fn prompt_toolbar_button_rect(
                 return None;
             }
             Rect::new(
-                bar.x + PROMPT_TOOLBAR_BUTTON_WIDTH + PROMPT_TOOLBAR_BUTTON_GAP,
+                bar.x
+                    .saturating_add(PROMPT_TOOLBAR_BUTTON_WIDTH)
+                    .saturating_add(PROMPT_TOOLBAR_BUTTON_GAP),
                 bar.y,
                 PROMPT_RECENT_WIDTH,
                 1,
@@ -264,11 +269,11 @@ pub fn prompt_toolbar_button_rect(
                     .checked_sub(1 + PROMPT_TOOLBAR_BUTTON_GAP + PROMPT_FOLDERS_WIDTH)?,
             };
             let left_end = if show_undo_redo {
-                redo_x + PROMPT_UNDO_REDO_WIDTH
+                redo_x.saturating_add(PROMPT_UNDO_REDO_WIDTH)
             } else if show_recent {
-                bar.x + tree_recent_left
+                bar.x.saturating_add(tree_recent_left)
             } else {
-                bar.x + PROMPT_TOOLBAR_BUTTON_WIDTH
+                bar.x.saturating_add(PROMPT_TOOLBAR_BUTTON_WIDTH)
             };
             if x <= left_end {
                 return None;

@@ -347,23 +347,16 @@ fn split_main_and_recent(body: Rect, recent_open: bool, recent_count: usize) -> 
     if drawer_height > max_height {
         return suppressed_split(body);
     }
-    let divider_y = body.y + body.height - drawer_height;
+    let divider_y = body.bottom().saturating_sub(drawer_height);
     let divider = Rect::new(body.x, divider_y, body.width, 1);
     let content = Rect::new(
         body.x,
-        divider_y + 1,
+        divider_y.saturating_add(1),
         body.width,
         drawer_height.saturating_sub(1),
     );
     let scrollbar = right_scrollbar_rect(body, content.y, content.height);
-    let recent_text = if body.width >= 2 {
-        Rect {
-            width: content.width - 1,
-            ..content
-        }
-    } else {
-        content
-    };
+    let recent_text = body_text_rect(content);
     PromptBodySplit {
         main: Rect {
             height: main.height.saturating_sub(drawer_height),
@@ -412,7 +405,7 @@ fn suppressed_split(body: Rect) -> PromptBodySplit {
 pub fn prompt_body_rect(inner: Rect) -> Rect {
     if inner.height > PROMPT_HEADER_HEIGHT {
         Rect {
-            y: inner.y + PROMPT_HEADER_HEIGHT,
+            y: inner.y.saturating_add(PROMPT_HEADER_HEIGHT),
             height: inner.height - PROMPT_HEADER_HEIGHT,
             ..inner
         }
