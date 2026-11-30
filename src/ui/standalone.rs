@@ -68,6 +68,7 @@ pub(crate) fn render(
         state.effective_sandbox_for_pane(pane_id).mode,
         Some(oc_ctx),
         &state.paste_config.custom_items,
+        !state.nested_in_tui,
     )
     .map(|(row, col)| (area.x.saturating_add(col), area.y.saturating_add(row)));
 

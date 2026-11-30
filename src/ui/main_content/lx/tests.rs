@@ -17,6 +17,7 @@ mod external_popup;
 mod fork_panels;
 mod hook_events;
 mod hybrid_mention;
+mod input_cwd;
 mod mention_and_slash;
 mod open_entry;
 mod openclaw;

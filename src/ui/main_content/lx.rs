@@ -147,6 +147,31 @@ pub fn render_with_sandbox(
     render_with_openclaw(area, buf, lx, focused, selection, cache, sandbox_mode, None)
 }
 
+/// 携带显式 `show_input_cwd` 开关渲染 lx 页（测试便捷入口：覆盖嵌套隐藏与独立回退）。
+#[cfg(test)]
+pub fn render_with_input_cwd(
+    area: Rect,
+    buf: &mut Buffer,
+    lx: &Lx,
+    focused: bool,
+    selection: Option<&Selection>,
+    cache: &mut PaneCache,
+    show_input_cwd: bool,
+) -> Option<(u16, u16)> {
+    render_with_paste_items(
+        area,
+        buf,
+        lx,
+        focused,
+        selection,
+        cache,
+        lx.sandbox_mode.unwrap_or_default(),
+        None,
+        &[],
+        show_input_cwd,
+    )
+}
+
 /// 携带 OpenClaw 运行态上下文渲染 lx 页（测试便捷入口；生产调用方经 [`render_with_paste_items`]）。
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
@@ -170,6 +195,7 @@ pub fn render_with_openclaw(
         sandbox_mode,
         openclaw,
         &[],
+        true,
     )
 }
 
@@ -185,6 +211,7 @@ pub fn render_with_paste_items(
     sandbox_mode: crate::config::sandbox::SandboxMode,
     openclaw: Option<OpenClawUiContext<'_>>,
     custom_paste_items: &[crate::config::paste::CustomPasteItem],
+    show_input_cwd: bool,
 ) -> Option<(u16, u16)> {
     if area.width == 0 || area.height == 0 {
         return None;
@@ -202,6 +229,7 @@ pub fn render_with_paste_items(
         sandbox_mode,
         openclaw,
         custom_paste_items,
+        show_input_cwd,
     );
     for dy in 0..area.height {
         for dx in 0..area.width {
@@ -366,7 +394,7 @@ fn build_with_openclaw(
     sandbox_mode: crate::config::sandbox::SandboxMode,
     openclaw: Option<OpenClawUiContext<'_>>,
 ) -> BuiltPage {
-    build_with_paste_items(area, lx, focused, cache, sandbox_mode, openclaw, &[])
+    build_with_paste_items(area, lx, focused, cache, sandbox_mode, openclaw, &[], true)
 }
 
 fn build_with_paste_items(
@@ -377,6 +405,7 @@ fn build_with_paste_items(
     sandbox_mode: crate::config::sandbox::SandboxMode,
     openclaw: Option<OpenClawUiContext<'_>>,
     custom_paste_items: &[crate::config::paste::CustomPasteItem],
+    show_input_cwd: bool,
 ) -> BuiltPage {
     let lay = page_layout::layout_with_openclaw(area, lx, openclaw);
     if lay.fallback {
@@ -400,6 +429,7 @@ fn build_with_paste_items(
             cache,
             sandbox_mode,
             custom_paste_items,
+            show_input_cwd,
         );
         return BuiltPage {
             grid,
@@ -545,12 +575,17 @@ fn build_with_paste_items(
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry.uses_local_chat() {
-            let current_cwd = lx
-                .cwd_switch
-                .active_cwd
-                .as_deref()
-                .or_else(|| lx.mention().root());
-            let is_switched = lx.cwd_switch.active_cwd.is_some();
+            let (current_cwd, is_switched) = if show_input_cwd {
+                (
+                    lx.cwd_switch
+                        .active_cwd
+                        .as_deref()
+                        .or_else(|| lx.mention().root()),
+                    lx.cwd_switch.active_cwd.is_some(),
+                )
+            } else {
+                (None, false)
+            };
             input::draw_top_rule_labels(
                 &mut grid,
                 input,
@@ -581,6 +616,7 @@ fn build_chat(
     cache: &mut PaneCache,
     sandbox_mode: crate::config::sandbox::SandboxMode,
     custom_paste_items: &[crate::config::paste::CustomPasteItem],
+    show_input_cwd: bool,
 ) -> (Grid, Option<(u16, u16)>, Option<history::StickyRow>) {
     let mut grid = Grid::new(area);
     // 输入框、ask 面板与后台任务列表占据同一矩形：历史区上沿与宽度都跟它走。
@@ -715,12 +751,17 @@ fn build_chat(
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry.uses_local_chat() {
-            let current_cwd = lx
-                .cwd_switch
-                .active_cwd
-                .as_deref()
-                .or_else(|| lx.mention().root());
-            let is_switched = lx.cwd_switch.active_cwd.is_some();
+            let (current_cwd, is_switched) = if show_input_cwd {
+                (
+                    lx.cwd_switch
+                        .active_cwd
+                        .as_deref()
+                        .or_else(|| lx.mention().root()),
+                    lx.cwd_switch.active_cwd.is_some(),
+                )
+            } else {
+                (None, false)
+            };
             input::draw_top_rule_labels(
                 &mut grid,
                 input,

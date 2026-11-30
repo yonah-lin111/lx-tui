@@ -1,6 +1,8 @@
-//! 主区窗格平铺渲染：边框、标题与 Agent 标记。
+//! 主区窗格平铺渲染：边框、标题与 Agent 实时工作目录。
 //!
 //! 工作区窗格恒为终端；`lx` 对话只在独立单窗口模式由 `ui::standalone` 全屏渲染。
+
+use std::path::Path;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -9,13 +11,18 @@ use ratatui::widgets::Block;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::{AppState, Pane, PaneKind};
+use crate::detect::AgentKind;
 use crate::tiling::PaneId;
 use crate::ui::{main_content, style, text, widgets};
 
 /// 窗格左上角边框标题的最大显示列数。
 const MAX_PANE_TITLE_WIDTH: usize = 36;
-/// 右侧 `agent:xxx` 标记显示前为左侧标题预留的最小显示列数。
-const MIN_TITLE_WIDTH_WITH_AGENT: usize = 12;
+/// 右侧路径显示前为左侧标题预留的最小显示列数。
+const MIN_TITLE_WIDTH_WITH_PATH: usize = 12;
+/// 右侧路径在窄窗格下的最小可读列数（如 `~/…/a`）；低于此值隐藏路径优先保标题。
+const MIN_PATH_WIDTH: usize = 6;
+/// 左右同时超宽时，右侧路径优先争取的目标宽度（超出时经 `ellipsize_middle` 中间省略）。
+const PREFERRED_PATH_WIDTH: usize = 28;
 
 /// 主区域：BSP 平铺窗格；矩形由调用方按当前几何计算，与命中测试共用。
 ///
@@ -27,6 +34,7 @@ pub(crate) fn render_panes(
 ) -> Option<(u16, u16)> {
     let tab = state.active_tab();
     let focus = tab.layout.focus();
+    let workspace_cwd = state.active_workspace().cwd.as_deref();
     let mut cursor = None;
     for (id, rect) in pane_rects {
         if rect.width == 0 || rect.height == 0 {
@@ -44,22 +52,15 @@ pub(crate) fn render_panes(
         let block = Block::bordered().border_style(style::border(focused));
         let inner = block.inner(*rect);
         frame.render_widget(block, *rect);
-        let agent_width = if pane.kind == PaneKind::Terminal {
-            pane.agent.as_ref().map_or(0, |agent| {
-                text::PANE_AGENT_PREFIX.width() + text::agent_snapshot_label(agent).width()
-            })
-        } else {
-            0
-        };
+        let display_cwd = (pane.kind == PaneKind::Terminal)
+            .then(|| pane_agent_path(pane, workspace_cwd))
+            .flatten();
+        let abbreviated_path = display_cwd.map(crate::chat::tools::cwd::abbreviate_home);
+        let raw_path_w = abbreviated_path
+            .as_deref()
+            .map_or(0, UnicodeWidthStr::width);
         let available = max_title_width(*rect);
-        let title_budget =
-            if agent_width > 0 && available >= agent_width + 1 + MIN_TITLE_WIDTH_WITH_AGENT {
-                available
-                    .saturating_sub(agent_width + 1)
-                    .min(MAX_PANE_TITLE_WIDTH)
-            } else {
-                available.min(MAX_PANE_TITLE_WIDTH)
-            };
+        let (title_budget, path_budget) = top_border_budgets(available, title.width(), raw_path_w);
         let displayed_title_total = if title_budget == 0 {
             0
         } else {
@@ -75,8 +76,21 @@ pub(crate) fn render_panes(
                 &[(clipped.as_str(), style::border_title())],
             )
         };
-        if pane.kind == PaneKind::Terminal && pane.agent.is_some() {
-            render_pane_agent_label(frame, *rect, displayed_title_total, pane);
+        if let (Some(cwd), Some(abbr)) = (display_cwd, abbreviated_path.as_deref())
+            && path_budget > 0
+        {
+            let clipped_path = text::ellipsize_middle(abbr, path_budget);
+            let path_style = if is_path_switched(cwd, workspace_cwd) {
+                style::lx_cwd_switched()
+            } else {
+                style::border_label_value()
+            };
+            render_border_right_label(
+                frame,
+                *rect,
+                displayed_title_total,
+                &[(clipped_path.as_str(), path_style)],
+            );
         }
         if inner.width == 0 || inner.height == 0 {
             continue;
@@ -98,30 +112,60 @@ pub(crate) fn render_panes(
     cursor
 }
 
+/// 计算窗格顶边框的 `(title_budget, right_path_budget)`：
+/// - 空间充足：左右均不截断（标题仍受 `MAX_PANE_TITLE_WIDTH` 上限约束）；
+/// - 左右同时超宽：标题保底 12 列，路径优先争取最多 28 列，余量归标题，路径超预算走 `ellipsize_middle`；
+/// - 极端窄宽（`available < min_title + 1 + MIN_PATH_WIDTH`）：隐藏右侧路径，全部预算归标题。
+fn top_border_budgets(available: usize, raw_title_w: usize, raw_path_w: usize) -> (usize, usize) {
+    let title_cap = raw_title_w.min(MAX_PANE_TITLE_WIDTH);
+    if raw_path_w == 0 {
+        return (title_cap.min(available), 0);
+    }
+    // 1 列为左右文字之间强制保留的 `─` 间隔。
+    if title_cap + 1 + raw_path_w <= available {
+        return (title_cap, raw_path_w);
+    }
+    let min_title = title_cap.min(MIN_TITLE_WIDTH_WITH_PATH);
+    if available < min_title + 1 + MIN_PATH_WIDTH {
+        return (title_cap.min(available), 0);
+    }
+    let desired_path = raw_path_w.min(PREFERRED_PATH_WIDTH);
+    let max_title_with_desired = available.saturating_sub(1 + desired_path);
+    let title_budget = title_cap.min(max_title_with_desired.max(min_title));
+    let path_budget = available.saturating_sub(title_budget + 1).min(raw_path_w);
+    if path_budget < MIN_PATH_WIDTH {
+        (title_cap.min(available), 0)
+    } else {
+        (title_budget, path_budget)
+    }
+}
+
+/// 抽取 Agent 窗格应显示在顶边框右上角的工作目录路径（普通 shell 窗格返回 None）。
+fn pane_agent_path<'a>(pane: &'a Pane, workspace_cwd: Option<&'a Path>) -> Option<&'a Path> {
+    let agent = pane.agent.as_ref()?;
+    if agent.kind == AgentKind::Lx {
+        pane.terminal
+            .lx_cwd()
+            .or(pane.cwd.as_deref())
+            .or(workspace_cwd)
+    } else {
+        pane.cwd.as_deref().or(workspace_cwd)
+    }
+}
+
+/// 纯内存比较当前路径是否已切离工作区启动目录（渲染层禁止磁盘 IO）。
+fn is_path_switched(display_cwd: &Path, workspace_cwd: Option<&Path>) -> bool {
+    let Some(ws) = workspace_cwd else {
+        return false;
+    };
+    let a = crate::platform::sandbox::roots::normalize_path(display_cwd);
+    let b = crate::platform::sandbox::roots::normalize_path(ws);
+    !crate::platform::sandbox::roots::paths_equal(&a, &b)
+}
+
 /// 窗格顶边框标题内文的最大显示列数（紧凑格式：仅扣除左右角）。
 fn max_title_width(rect: Rect) -> usize {
     widgets::border_text::max_left_content_width(rect.width)
-}
-
-/// 窗格顶边框右侧 Agent 标记 `─agent:xxx┐`：前缀强调色、值恒为默认灰
-/// （不随窗格焦点变色）；空间不足或会覆盖左侧标题时不绘制。
-fn render_pane_agent_label(
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    displayed_title_total: u16,
-    pane: &Pane,
-) {
-    let Some(agent) = pane.agent.as_ref() else {
-        return;
-    };
-    let spans = [
-        (text::PANE_AGENT_PREFIX, style::border_label_prefix()),
-        (
-            text::agent_snapshot_label(agent),
-            style::border_label_value(),
-        ),
-    ];
-    render_border_right_label(frame, rect, displayed_title_total, &spans);
 }
 
 /// 在窗格顶边框右侧绘制一段带样式文本（`─<spans>┐`）；空间不足或会覆盖左侧标题时省略。
@@ -160,8 +204,11 @@ mod tests {
     use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
     use ratatui::Terminal as RatatuiTerminal;
     use ratatui::backend::TestBackend;
+    use ratatui::buffer::Buffer;
+    use ratatui::style::{Color, Modifier};
+    use std::path::PathBuf;
 
-    fn render_top_row(state: &AppState, width: u16) -> String {
+    fn render_pane_buffer(state: &AppState, width: u16) -> Buffer {
         let mut terminal =
             RatatuiTerminal::new(TestBackend::new(width, 10)).expect("test backend is infallible");
         let id = state.active_tab().layout.focus();
@@ -171,8 +218,36 @@ mod tests {
                 render_panes(frame, &[(id, rect)], state);
             })
             .expect("draw succeeds");
-        let buf = terminal.backend().buffer();
+        terminal.backend().buffer().clone()
+    }
+
+    fn render_top_row(state: &AppState, width: u16) -> String {
+        let buf = render_pane_buffer(state, width);
         (0..width).map(|x| buf[(x, 0)].symbol()).collect()
+    }
+
+    fn render_top_row_logical(state: &AppState, width: u16) -> String {
+        let buf = render_pane_buffer(state, width);
+        let mut out = String::new();
+        let mut x = 0u16;
+        while x < width {
+            let cell = &buf[(x, 0)];
+            if cell.diff_option == ratatui::buffer::CellDiffOption::Skip {
+                x += 1;
+                continue;
+            }
+            let sym = cell.symbol();
+            out.push_str(sym);
+            let step = u16::try_from(sym.width().max(1)).unwrap_or(1);
+            x = x.saturating_add(step);
+        }
+        out
+    }
+
+    fn extract_left_title(top: &str) -> &str {
+        let after_corner = top.strip_prefix('┌').unwrap_or(top);
+        let inner = after_corner.strip_suffix('┐').unwrap_or(after_corner);
+        inner.split('─').next().unwrap_or(inner)
     }
 
     #[test]
@@ -209,58 +284,115 @@ mod tests {
     }
 
     #[test]
-    fn agent_label_sits_before_right_border() {
-        let mut state = AppState::demo();
-        let id = state.active_tab().layout.focus();
-        if let Some(pane) = state.pane_mut_anywhere(id) {
-            pane.agent = Some(PaneAgentSnapshot {
-                kind: AgentKind::Claude,
-                state: AgentState::Working,
-                title: None,
-            });
-        }
-        let width = 48;
-        let top = render_top_row(&state, width);
-        assert!(top.contains("agent:claude"), "{top:?}");
-        let chars: Vec<char> = top.chars().collect();
-        assert_eq!(chars[usize::from(width - 1)], '┐', "{top:?}");
-        assert!(
-            top.ends_with("─agent:claude┐"),
-            "标签紧贴右角且无外侧空格: {top:?}"
-        );
-    }
-
-    #[test]
-    fn lx_agent_label_shows_selected_mode_from_osc_title() {
-        let mut state = AppState::demo();
-        let id = state.active_tab().layout.focus();
-        for (osc_title, expected) in [
-            (Some("lx-native"), "agent:lx-native"),
-            (Some("lx-hybrid · Refactor"), "agent:lx-hybrid"),
-            (Some("lx-automation"), "agent:lx-automation"),
-            (Some("lx-web-deepseek"), "agent:lx-web-deepseek"),
-            (None, "agent:lx"),
+    fn non_lx_agents_show_pane_cwd_at_right_border_instead_of_agent_prefix() {
+        for kind in [
+            AgentKind::Claude,
+            AgentKind::Codex,
+            AgentKind::OpenCode,
+            AgentKind::Antigravity,
         ] {
+            let mut state = AppState::demo();
+            state.workspaces[0].cwd = Some(PathBuf::from("/repo/work"));
+            let id = state.active_tab().layout.focus();
             if let Some(pane) = state.pane_mut_anywhere(id) {
+                pane.cwd = Some(PathBuf::from("/repo/work"));
                 pane.agent = Some(PaneAgentSnapshot {
-                    kind: AgentKind::Lx,
-                    state: AgentState::Idle,
-                    title: osc_title.map(str::to_string),
+                    kind,
+                    state: AgentState::Working,
+                    title: None,
                 });
             }
-            let top = render_top_row(&state, 60);
+            let width = 48;
+            let top = render_top_row(&state, width);
+            assert!(!top.contains("agent:"), "kind={kind:?}: {top:?}");
             assert!(
-                top.contains(expected),
-                "osc={osc_title:?} 应渲染 {expected:?}: {top:?}"
+                top.ends_with("─/repo/work┐"),
+                "路径紧贴右角且无外侧空格 (kind={kind:?}): {top:?}"
             );
         }
     }
 
     #[test]
-    fn agent_label_is_skipped_when_it_would_cover_title() {
+    fn lx_pane_displays_lx_cwd_and_highlights_when_switched() {
         let mut state = AppState::demo();
+        state.workspaces[0].cwd = Some(PathBuf::from("/repo/main"));
+        let id = state.active_tab().layout.focus();
+
+        // 1. 与工作区一致时使用压暗灰 `border_label_value()`。
+        if let Some(pane) = state.pane_mut_anywhere(id) {
+            pane.cwd = Some(PathBuf::from("/repo/main"));
+            pane.agent = Some(PaneAgentSnapshot {
+                kind: AgentKind::Lx,
+                state: AgentState::Idle,
+                title: Some("lx-native".to_string()),
+            });
+            let _ = pane
+                .terminal
+                .feed(b"\x1b[?1049h\x1b]777;lx-cwd;/repo/main\x07");
+        }
+        let buf_same = render_pane_buffer(&state, 60);
+        let row_same: String = (0..60).map(|x| buf_same[(x, 0)].symbol()).collect();
+        assert!(!row_same.contains("agent:"), "{row_same:?}");
+        assert!(row_same.ends_with("─/repo/main┐"), "{row_same:?}");
+        let same_start = 60 - 1 - "/repo/main".len() as u16;
+        let same_cell = &buf_same[(same_start, 0)];
+        assert_eq!(same_cell.fg, Color::Reset);
+        assert!(same_cell.modifier.contains(Modifier::DIM));
+        assert!(!same_cell.modifier.contains(Modifier::BOLD));
+
+        // 2. 切离工作区后使用 `lx_cwd_switched()` 青色高亮，覆盖旧 `pane.cwd`。
+        if let Some(pane) = state.pane_mut_anywhere(id) {
+            let _ = pane
+                .terminal
+                .feed(b"\x1b]777;lx-cwd;/repo/.worktrees/feat\x07");
+        }
+        let buf_switched = render_pane_buffer(&state, 60);
+        let row_switched: String = (0..60).map(|x| buf_switched[(x, 0)].symbol()).collect();
+        assert!(
+            row_switched.ends_with("─/repo/.worktrees/feat┐"),
+            "{row_switched:?}"
+        );
+        let switched_start = 60 - 1 - "/repo/.worktrees/feat".len() as u16;
+        let expected_style = style::lx_cwd_switched();
+        for x in switched_start..59 {
+            let cell = &buf_switched[(x, 0)];
+            assert_eq!(cell.fg, expected_style.fg.unwrap_or(Color::Reset));
+            assert!(cell.modifier.contains(Modifier::BOLD));
+            assert!(!cell.modifier.contains(Modifier::DIM));
+        }
+
+        // 3. `OSC 777;lx-cwd;none` 清空后平滑回退到 `pane.cwd`。
+        if let Some(pane) = state.pane_mut_anywhere(id) {
+            let _ = pane.terminal.feed(b"\x1b]777;lx-cwd;none\x07");
+        }
+        let row_fallback = render_top_row(&state, 60);
+        assert!(row_fallback.ends_with("─/repo/main┐"), "{row_fallback:?}");
+    }
+
+    #[test]
+    fn plain_shell_pane_keeps_top_right_blank() {
+        let mut state = AppState::demo();
+        state.workspaces[0].cwd = Some(PathBuf::from("/repo/work"));
         let id = state.active_tab().layout.focus();
         if let Some(pane) = state.pane_mut_anywhere(id) {
+            pane.cwd = Some(PathBuf::from("/repo/work"));
+            pane.cwd_label = Some("work".to_string());
+            pane.agent = None;
+        }
+        let top = render_top_row(&state, 50);
+        assert!(top.starts_with("┌work─"), "{top:?}");
+        assert!(!top.contains("/repo/work"), "{top:?}");
+        assert!(!top.contains("agent:"), "{top:?}");
+        assert!(top.ends_with("────────┐"), "{top:?}");
+    }
+
+    #[test]
+    fn narrow_pane_hides_path_when_min_budget_cannot_fit_title_and_path() {
+        let mut state = AppState::demo();
+        state.workspaces[0].cwd = Some(PathBuf::from("/repo/work"));
+        let id = state.active_tab().layout.focus();
+        if let Some(pane) = state.pane_mut_anywhere(id) {
+            pane.cwd = Some(PathBuf::from("/repo/work"));
             pane.agent = Some(PaneAgentSnapshot {
                 kind: AgentKind::Claude,
                 state: AgentState::Working,
@@ -268,46 +400,19 @@ mod tests {
             });
             let _ = pane.terminal.feed(b"\x1b]0;A very long pane title\x07");
         }
-        let top = render_top_row(&state, 24);
-        assert!(!top.contains("agent:"), "标题优先，标记让位: {top:?}");
-    }
-
-    fn render_top_row_logical(state: &AppState, width: u16) -> String {
-        let mut terminal =
-            RatatuiTerminal::new(TestBackend::new(width, 10)).expect("test backend is infallible");
-        let id = state.active_tab().layout.focus();
-        let rect = Rect::new(0, 0, width, 10);
-        terminal
-            .draw(|frame| {
-                render_panes(frame, &[(id, rect)], state);
-            })
-            .expect("draw succeeds");
-        let buf = terminal.backend().buffer();
-        let mut out = String::new();
-        let mut x = 0u16;
-        while x < width {
-            let cell = &buf[(x, 0)];
-            if cell.diff_option == ratatui::buffer::CellDiffOption::Skip {
-                x += 1;
-                continue;
-            }
-            let sym = cell.symbol();
-            out.push_str(sym);
-            let step = u16::try_from(sym.width().max(1)).unwrap_or(1);
-            x = x.saturating_add(step);
-        }
-        out
-    }
-
-    fn extract_left_title(top: &str) -> &str {
-        let after_corner = top.strip_prefix('┌').unwrap_or(top);
-        after_corner.split('─').next().unwrap_or(after_corner)
+        // width = 16 -> available = 14 < 12 + 1 + 6 = 19：隐藏右侧路径，标题占满 14 列。
+        let top = render_top_row(&state, 16);
+        assert!(!top.contains("/repo"), "极窄窗格应隐藏路径: {top:?}");
+        assert!(!top.contains("…/"), "{top:?}");
+        assert_eq!(extract_left_title(&top).width(), 14, "{top:?}");
+        assert!(top.starts_with('┌') && top.ends_with('┐'), "{top:?}");
     }
 
     #[test]
-    fn wide_pane_caps_title_to_36_columns_for_lx_and_agents() {
+    fn wide_pane_caps_title_to_36_columns_and_renders_full_path_when_roomy() {
         let lx_title = "lx-automation:lucy · 我是 Gemini，由 Google 训练的大型语言模型，专门用于提供各种信息和帮助。";
         let mut lx_state = AppState::demo();
+        lx_state.workspaces[0].cwd = Some(PathBuf::from("/repo/workspace/project-alpha"));
         let lx_id = lx_state.active_tab().layout.focus();
         if let Some(pane) = lx_state.pane_mut_anywhere(lx_id) {
             pane.agent = Some(PaneAgentSnapshot {
@@ -315,6 +420,9 @@ mod tests {
                 state: AgentState::Working,
                 title: Some(lx_title.to_string()),
             });
+            let _ = pane
+                .terminal
+                .feed(b"\x1b[?1049h\x1b]777;lx-cwd;/repo/workspace/project-alpha\x07");
             let _ = pane
                 .terminal
                 .feed(format!("\x1b]0;{lx_title}\x07").as_bytes());
@@ -328,8 +436,8 @@ mod tests {
         );
         assert!(lx_rendered.contains('…'), "expected ellipsis: {lx_top:?}");
         assert!(
-            lx_top.ends_with("─agent:lx-automation┐"),
-            "expected right agent badge: {lx_top:?}"
+            lx_top.ends_with("─/repo/workspace/project-alpha┐"),
+            "expected full right path on wide pane: {lx_top:?}"
         );
         assert!(
             lx_top.contains("──────────"),
@@ -338,8 +446,10 @@ mod tests {
 
         let claude_title = "claude · Investigating a very long multi-word session title that exceeds thirty six display columns";
         let mut claude_state = AppState::demo();
+        claude_state.workspaces[0].cwd = Some(PathBuf::from("/repo/workspace/project-beta"));
         let claude_id = claude_state.active_tab().layout.focus();
         if let Some(pane) = claude_state.pane_mut_anywhere(claude_id) {
+            pane.cwd = Some(PathBuf::from("/repo/workspace/project-beta"));
             pane.agent = Some(PaneAgentSnapshot {
                 kind: AgentKind::Claude,
                 state: AgentState::Working,
@@ -361,8 +471,8 @@ mod tests {
             "expected ellipsis: {claude_top:?}"
         );
         assert!(
-            claude_top.ends_with("─agent:claude┐"),
-            "expected right agent badge: {claude_top:?}"
+            claude_top.ends_with("─/repo/workspace/project-beta┐"),
+            "expected right path: {claude_top:?}"
         );
         assert!(
             claude_top.contains("──────────"),
@@ -371,9 +481,12 @@ mod tests {
     }
 
     #[test]
-    fn medium_pane_reserves_space_for_agent_badge_before_truncating_title() {
+    fn medium_pane_balances_title_and_ellipsizes_long_path_in_middle() {
+        let long_path = "/Users/alice/projects/very-long-workspace-directory-name/subproject";
+
         let lx_title = "lx-automation:lucy · 我是 Gemini，由 Google 训练的大型语言模型，专门用于提供各种信息和帮助。";
         let mut lx_state = AppState::demo();
+        lx_state.workspaces[0].cwd = Some(PathBuf::from(long_path));
         let lx_id = lx_state.active_tab().layout.focus();
         if let Some(pane) = lx_state.pane_mut_anywhere(lx_id) {
             pane.agent = Some(PaneAgentSnapshot {
@@ -383,25 +496,47 @@ mod tests {
             });
             let _ = pane
                 .terminal
+                .feed(format!("\x1b[?1049h\x1b]777;lx-cwd;{long_path}\x07").as_bytes());
+            let _ = pane
+                .terminal
                 .feed(format!("\x1b]0;{lx_title}\x07").as_bytes());
         }
         let lx_top = render_top_row_logical(&lx_state, 48);
         let lx_rendered = extract_left_title(&lx_top);
         assert!(
-            lx_rendered.width() >= MIN_TITLE_WIDTH_WITH_AGENT,
-            "lx title width {} below {MIN_TITLE_WIDTH_WITH_AGENT}: {lx_top:?}",
+            lx_rendered.width() >= MIN_TITLE_WIDTH_WITH_PATH,
+            "lx title width {} below {MIN_TITLE_WIDTH_WITH_PATH}: {lx_top:?}",
             lx_rendered.width()
         );
-        assert!(lx_rendered.contains('…'), "expected ellipsis: {lx_top:?}");
         assert!(
-            lx_top.ends_with("─agent:lx-automation┐"),
-            "expected right agent badge: {lx_top:?}"
+            lx_rendered.contains('…'),
+            "expected title ellipsis: {lx_top:?}"
+        );
+        let lx_right = lx_top
+            .trim_end_matches('┐')
+            .rsplit('─')
+            .next()
+            .expect("right path segment");
+        assert!(
+            lx_right.contains('…'),
+            "expected middle ellipsis: {lx_top:?}"
+        );
+        assert!(
+            lx_right.starts_with("/Users/") && lx_right.ends_with("subproject"),
+            "ellipsize_middle must keep head and tail: {lx_right:?}"
+        );
+        assert!(
+            lx_right.width() <= PREFERRED_PATH_WIDTH,
+            "right path width {} exceeded {PREFERRED_PATH_WIDTH}: {lx_right:?}",
+            lx_right.width()
         );
 
         let claude_title = "claude · Implementing feature across multiple modules in workspace";
         let mut claude_state = AppState::demo();
+        claude_state.workspaces[0].cwd = Some(PathBuf::from(long_path));
         let claude_id = claude_state.active_tab().layout.focus();
         if let Some(pane) = claude_state.pane_mut_anywhere(claude_id) {
+            pane.cwd = Some(PathBuf::from(long_path));
             pane.agent = Some(PaneAgentSnapshot {
                 kind: AgentKind::Claude,
                 state: AgentState::Working,
@@ -414,17 +549,59 @@ mod tests {
         let claude_top = render_top_row_logical(&claude_state, 48);
         let claude_rendered = extract_left_title(&claude_top);
         assert!(
-            claude_rendered.width() >= MIN_TITLE_WIDTH_WITH_AGENT,
-            "claude title width {} below {MIN_TITLE_WIDTH_WITH_AGENT}: {claude_top:?}",
+            claude_rendered.width() >= MIN_TITLE_WIDTH_WITH_PATH,
+            "claude title width {} below {MIN_TITLE_WIDTH_WITH_PATH}: {claude_top:?}",
             claude_rendered.width()
         );
         assert!(
             claude_rendered.contains('…'),
             "expected ellipsis: {claude_top:?}"
         );
+        let claude_right = claude_top
+            .trim_end_matches('┐')
+            .rsplit('─')
+            .next()
+            .expect("right path segment");
         assert!(
-            claude_top.ends_with("─agent:claude┐"),
-            "expected right agent badge: {claude_top:?}"
+            claude_right.starts_with("/Users/")
+                && claude_right.contains('…')
+                && claude_right.ends_with("subproject"),
+            "claude path must ellipsize in middle: {claude_right:?}"
         );
+    }
+
+    #[test]
+    fn top_border_budgets_cover_wide_medium_and_narrow_boundaries() {
+        // 宽窗格：左右均完整显示（长路径不被强行压到 28）。
+        assert_eq!(top_border_budgets(98, 20, 60), (20, 60));
+        // 左右超宽但空间仍大：标题封顶 36，路径拿到其余全部可用列。
+        assert_eq!(top_border_budgets(98, 60, 70), (36, 61));
+        // 中等窗格（48 列 → available 46）：路径争取 28，标题占余量 17 >= 12。
+        assert_eq!(top_border_budgets(46, 50, 45), (17, 28));
+        // 紧边界：标题保底 12，路径拿 6（12 + 1 + 6 = 19）。
+        assert_eq!(top_border_budgets(19, 30, 20), (12, 6));
+        // 极端窄宽（available = 18 < 12 + 1 + 6）：隐藏路径，标题拿满。
+        assert_eq!(top_border_budgets(18, 30, 20), (18, 0));
+    }
+
+    #[test]
+    fn home_prefix_in_pane_path_is_abbreviated_to_tilde() {
+        let Some(home) = crate::platform::home_dir() else {
+            return;
+        };
+        let target = home.join("projects/lx-tui");
+        let mut state = AppState::demo();
+        state.workspaces[0].cwd = Some(target.clone());
+        let id = state.active_tab().layout.focus();
+        if let Some(pane) = state.pane_mut_anywhere(id) {
+            pane.cwd = Some(target);
+            pane.agent = Some(PaneAgentSnapshot {
+                kind: AgentKind::Codex,
+                state: AgentState::Working,
+                title: None,
+            });
+        }
+        let top = render_top_row(&state, 60);
+        assert!(top.ends_with("─~/projects/lx-tui┐"), "{top:?}");
     }
 }

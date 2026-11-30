@@ -2051,7 +2051,9 @@ fn border_label_cell(
 fn pane_agent_value_ignores_focus() {
     let mut state = AppState::demo();
     terminal_view(&mut state);
+    state.workspaces[0].cwd = Some(PathBuf::from("/repo/work"));
     let pane = state.active_tab().layout.focus();
+    update::update_pane_cwd(&mut state, pane, Path::new("/repo/work"), "work".into());
     update::update_pane_agent(
         &mut state,
         pane,
@@ -2073,42 +2075,42 @@ fn pane_agent_value_ignores_focus() {
 
     let lines = render_lines(&state);
     let buffer = render_buffer(&state);
-    let value_offset = text::PANE_AGENT_PREFIX.len();
-    let focused_prefix = border_label_cell(&buffer, &lines, rect.y, text::PANE_AGENT_PREFIX, 0);
+    let focused_unswitched = border_label_cell(&buffer, &lines, rect.y, "/repo/work", 0);
     assert_eq!(
-        focused_prefix,
-        (ratatui::style::Color::Cyan, ratatui::style::Modifier::DIM),
-        "窗格 agent: 前缀恒为淡青、不带 BOLD（与 prompt 底边框同款）"
-    );
-    let focused_value = border_label_cell(
-        &buffer,
-        &lines,
-        rect.y,
-        text::PANE_AGENT_PREFIX,
-        value_offset,
-    );
-    assert_eq!(
-        focused_value,
+        focused_unswitched,
         (ratatui::style::Color::Reset, ratatui::style::Modifier::DIM),
-        "聚焦窗格 agent: 值保持默认灰、不带 BOLD"
+        "未切离工作区时窗格右上角路径保持默认灰 + dim（不随焦点变色）"
     );
 
     state.set_focus(crate::app::state::FocusedContainer::Prompt);
     let lines = render_lines(&state);
     let buffer = render_buffer(&state);
+    let unfocused_unswitched = border_label_cell(&buffer, &lines, rect.y, "/repo/work", 0);
     assert_eq!(
-        border_label_cell(&buffer, &lines, rect.y, text::PANE_AGENT_PREFIX, 0),
-        focused_prefix,
-        "聚焦/失焦前缀样式一致"
+        focused_unswitched, unfocused_unswitched,
+        "聚焦/失焦取值与样式一致"
     );
-    let unfocused_value = border_label_cell(
-        &buffer,
-        &lines,
-        rect.y,
-        text::PANE_AGENT_PREFIX,
-        value_offset,
+
+    // 切离工作区启动目录时使用 `lx_cwd_switched()` 青色加粗高亮，且同样不受焦点切换影响。
+    update::update_pane_cwd(&mut state, pane, Path::new("/repo/other"), "other".into());
+    let expected_switched = crate::ui::style::lx_cwd_switched();
+    let expected_pair = (
+        expected_switched.fg.unwrap_or(ratatui::style::Color::Reset),
+        expected_switched.add_modifier,
     );
-    assert_eq!(focused_value, unfocused_value, "聚焦/失焦取值一致");
+    for focus in [
+        crate::app::state::FocusedContainer::Prompt,
+        crate::app::state::FocusedContainer::Panes,
+    ] {
+        state.set_focus(focus);
+        let lines = render_lines(&state);
+        let buffer = render_buffer(&state);
+        assert_eq!(
+            border_label_cell(&buffer, &lines, rect.y, "/repo/other", 0),
+            expected_pair,
+            "切离工作区在 {focus:?} 下保持 lx_cwd_switched() 高亮"
+        );
+    }
 }
 
 #[test]
@@ -2275,7 +2277,9 @@ fn pane_title_follows_terminal_and_has_no_view_toggle() {
 fn pane_border_shows_agent_label_at_right_corner() {
     let mut state = AppState::demo();
     terminal_view(&mut state);
+    state.workspaces[0].cwd = Some(PathBuf::from("/repo/app"));
     let pane = state.active_tab().layout.focus();
+    update::update_pane_cwd(&mut state, pane, Path::new("/repo/app"), "app".into());
     update::update_pane_agent(
         &mut state,
         pane,
@@ -2294,12 +2298,13 @@ fn pane_border_shows_agent_label_at_right_corner() {
         config.min_pane_height,
     );
     let (_, rect) = rects[0];
-    let label = format!("{}claude", text::PANE_AGENT_PREFIX);
+    let label = "/repo/app";
     let label_width = label.chars().count() as u16;
-    // 标签紧贴右角 `┐` 左侧，无外侧空格。
+    // 路径紧贴右角 `┐` 左侧，无外侧空格与 `agent:` 前缀。
     let label_area = Rect::new(rect.right() - 1 - label_width, rect.y, label_width, 1);
     let lines = render_lines(&state);
     assert_eq!(rendered_area(&lines, label_area), label);
+    assert!(!lines[usize::from(rect.y)].contains(text::PANE_AGENT_PREFIX));
     assert_eq!(
         rendered_area(&lines, Rect::new(label_area.x - 1, rect.y, 1, 1)),
         "─"
@@ -2309,29 +2314,22 @@ fn pane_border_shows_agent_label_at_right_corner() {
         "┐"
     );
 
-    let name_col = label_area.x + text::PANE_AGENT_PREFIX.len() as u16;
     let buffer = render_buffer(&state);
-    let prefix = &buffer[(label_area.x, label_area.y)];
+    let value = &buffer[(label_area.x, label_area.y)];
     assert_eq!(
-        (prefix.fg, prefix.modifier),
-        (ratatui::style::Color::Cyan, ratatui::style::Modifier::DIM),
-        "agent prefix stays soft cyan (no BOLD), same as the prompt ws: label"
-    );
-    let name = &buffer[(name_col, label_area.y)];
-    assert_eq!(
-        (name.fg, name.modifier),
+        (value.fg, value.modifier),
         (ratatui::style::Color::Reset, ratatui::style::Modifier::DIM),
-        "focused pane keeps the agent name at the default muted style"
+        "unswitched agent path keeps muted border_label_value style"
     );
 
     // 窗格失焦（prompt 持有键盘焦点）：值与聚焦时一致，焦点不再影响取色。
     state.set_focus(crate::app::state::FocusedContainer::Prompt);
     let buffer = render_buffer(&state);
-    let name = &buffer[(name_col, label_area.y)];
+    let value = &buffer[(label_area.x, label_area.y)];
     assert_eq!(
-        (name.fg, name.modifier),
+        (value.fg, value.modifier),
         (ratatui::style::Color::Reset, ratatui::style::Modifier::DIM),
-        "unfocused pane keeps the agent name muted"
+        "unfocused pane keeps the path muted when unswitched"
     );
 }
 
@@ -2339,10 +2337,18 @@ fn pane_border_shows_agent_label_at_right_corner() {
 fn pane_border_agent_label_absent_without_agent() {
     let mut state = AppState::demo();
     terminal_view(&mut state);
+    state.workspaces[0].cwd = Some(PathBuf::from("/repo/app"));
+    let pane = state.active_tab().layout.focus();
+    update::update_pane_cwd(&mut state, pane, Path::new("/repo/app"), "app".into());
     let lines = render_lines(&state);
     assert!(
         !lines[0].contains(text::PANE_AGENT_PREFIX),
         "no agent means no border label: {:?}",
+        lines[0]
+    );
+    assert!(
+        !lines[0].contains("/repo/app"),
+        "plain shell pane must not repeat full cwd path on top-right border: {:?}",
         lines[0]
     );
 }

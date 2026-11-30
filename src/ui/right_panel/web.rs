@@ -33,6 +33,7 @@ pub(super) fn render(
         state.effective_sandbox_for_pane(pane_id).mode,
         None,
         &state.paste_config.custom_items,
+        false,
     )
     .map(|(row, col)| (inner.x.saturating_add(col), inner.y.saturating_add(row)))
 }
