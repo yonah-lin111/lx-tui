@@ -330,7 +330,9 @@ impl Persistence {
             | Effect::DrainSubagentReports { .. }
             | Effect::LoadExternalAgents { .. }
             | Effect::StopExternalAgents { .. }
-            | Effect::CancelExternalAgents { .. } => {
+            | Effect::CancelExternalAgents { .. }
+            | Effect::ReleasePanes(_)
+            | Effect::ReconcileMcpRoots { .. } => {
                 tracing::warn!(target: "lx::event", "subagent effect reached the persistence pump");
                 false
             }
@@ -734,6 +736,8 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::LoadExternalAgents { .. }
             | Effect::StopExternalAgents { .. }
             | Effect::CancelExternalAgents { .. }
+            | Effect::ReleasePanes(_)
+            | Effect::ReconcileMcpRoots { .. }
             | Effect::SetExternalAgentModel { .. }
             | Effect::SetExternalDefaultModel { .. }
             // 面板追问/steer/报告要由 `apply_subagent_effects` 做 resume + 入队，持久化泵不能吞掉。

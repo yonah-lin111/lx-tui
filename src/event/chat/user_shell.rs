@@ -379,7 +379,7 @@ fn begin(
     true
 }
 
-fn cancel(state: &mut AppState, streams: &mut ChatStreams, pane: PaneId) -> bool {
+pub(crate) fn cancel(state: &mut AppState, streams: &mut ChatStreams, pane: PaneId) -> bool {
     let targets = streams.user_shell.request_cancel(pane);
     if !targets.is_empty() {
         // 同一窗格的命令可能分属不同会话实例：各自按已知进程 ID 停止，未知 ID 被忽略。

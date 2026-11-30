@@ -111,6 +111,9 @@ pub fn handle_process_event(
             terminal,
         );
     }
+    if terminal {
+        streams.clear_process_snapshot(session_id);
+    }
     changed
 }
 

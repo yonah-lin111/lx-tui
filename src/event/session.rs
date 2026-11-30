@@ -373,13 +373,15 @@ pub(crate) fn reconcile_sessions_with_host(
     sessions: &mut HashMap<PaneId, PtySession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
     host_db: Option<&Path>,
-) {
+) -> bool {
+    let mut removed = false;
     sessions.retain(|id, session| {
         let alive = state
             .pane_anywhere(*id)
             .is_some_and(|pane| pane.kind == PaneKind::Terminal);
         if !alive {
             session.kill();
+            removed = true;
         }
         alive
     });
@@ -423,6 +425,7 @@ pub(crate) fn reconcile_sessions_with_host(
             Err(error) => tracing::error!(pane = id.raw(), %error, "pty spawn failed"),
         }
     }
+    removed
 }
 
 /// 随几何变化同步 PTY 窗口尺寸。

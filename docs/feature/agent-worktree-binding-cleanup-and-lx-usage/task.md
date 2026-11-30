@@ -37,19 +37,19 @@
 - [x] 在 `src/mcp/` 测试中补充 `retain_roots` 单测（共享同仓库根不误杀、最后一个工作区关闭后清理槽位与快照缓存）。
 
 ### 1.3 统一窗格关闭效应与 Subagent / 缓存 / Map 回收
-- [ ] 修改 `src/app/effects.rs`：新增 `ReleasedPane`、`Effect::ReleasePanes(Vec<ReleasedPane>)`、`Effect::ReconcileMcpRoots { active_roots: Vec<PathBuf> }`。
-- [ ] 修改 `src/app/update/workspace.rs`：
+- [x] 修改 `src/app/effects.rs`：新增 `ReleasedPane`、`Effect::ReleasePanes(Vec<ReleasedPane>)`、`Effect::ReconcileMcpRoots { active_roots: Vec<PathBuf> }`。
+- [x] 修改 `src/app/update/workspace.rs`：
   - 新增 `collect_released_panes` 辅助函数；
   - `close_pane`、`close_tab`、`close_workspace` 在删除窗格前收集 `ReleasedPane` 并统一推 `Effect::ReleasePanes`；
   - `close_pane` 补清 `lx_input_drag`、`ask_input_drag`、`task_list_click`；
   - `close_workspace` 同步重算 `pending_prompt_titles` 索引，并推 `Effect::ReconcileMcpRoots`（汇总剩余打开工作区的去重项目根）。
-- [ ] 修改 `src/event/chat/subagent/launch.rs`：新增 `stop_all_subagents_for_session`（不依赖 `pane_anywhere`，递归按 `parent_session_id` 停杀整棵运行中子代理树并清理运行时）。
-- [ ] 修改 `src/event/agent_session.rs`：新增 `AgentSessionTracker::retain_panes(&mut self, live_panes: &HashSet<PaneId>, live_cwds: &HashSet<PathBuf>)`。
-- [ ] 修改 `src/event/chat/mod.rs` 与 `src/event/chat/btw.rs`：
+- [x] 修改 `src/event/chat/subagent/launch.rs`：新增 `stop_all_subagents_for_session`（不依赖 `pane_anywhere`，递归按 `parent_session_id` 停杀整棵运行中子代理树并清理运行时）。
+- [x] 修改 `src/event/agent_session.rs`：新增 `AgentSessionTracker::retain_panes(&mut self, live_panes: &HashSet<PaneId>, live_cwds: &HashSet<PathBuf>)`。
+- [x] 修改 `src/event/chat/mod.rs` 与 `src/event/chat/btw.rs`：
   - `guard_begin_turns` 在提交 `Effect::BeginChatTurn` 前校验 `state.pane_anywhere(pane).is_some()`；
   - 进程退出/运行时回收时清理 `streams.process_snapshot_at` 与 `streams.subagent_budgets`；
   - BTW 线程全部 recipient 终结时清理 `streams.btw.sessions` 防止无界增长（不中断关窗后的在途 BTW）。
-- [ ] 修改 `src/event/session.rs`：`reconcile_sessions_with_host` 清理已关闭 PTY 时同步调用 `tracker.retain_panes` 与 `cache.retain_panes`。
+- [x] 修改 `src/event/session.rs`：`reconcile_sessions_with_host` 清理已关闭 PTY 时同步返回是否移除以便调用 `tracker.retain_panes` 与 `cache.retain_panes`。
 
 ### 1.4 统一清理编排与应用完全退出全链路收尾
 - [ ] 新建 `src/event/cleanup.rs`（≤ 400 行）：

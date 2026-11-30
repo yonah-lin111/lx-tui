@@ -571,16 +571,28 @@ pub(crate) fn stop_all_subagents_for_pane(
     else {
         return 0;
     };
+    let workspace = super::workspace_for_pane(state, pane);
+    stop_all_subagents_for_session(state, streams, persistence, workspace.as_deref(), &session)
+}
+
+/// 按父/子会话 ID 递归取消整棵运行中的子代理树（用于窗格已从 `AppState` 移除后的释放）。
+pub(crate) fn stop_all_subagents_for_session(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    workspace: Option<&Path>,
+    session: &str,
+) -> usize {
     let root_session = persistence
         .database()
-        .zip(super::workspace_for_pane(state, pane))
+        .zip(workspace)
         .and_then(|(database, workspace)| {
             database
-                .resolve_session_tree_root(&workspace, &session)
+                .resolve_session_tree_root(workspace, session)
                 .ok()
                 .map(|(root, _, _)| root)
         })
-        .unwrap_or_else(|| session.clone());
+        .unwrap_or_else(|| session.to_string());
 
     let mut stopped = 0usize;
     let mut dead = Vec::new();
@@ -593,6 +605,7 @@ pub(crate) fn stop_all_subagents_for_pane(
         streams.resumed_subagents.remove(&handle.agent_id);
         streams.interrupted_subagents.remove(&handle.agent_id);
         streams.paused_by_interrupt.remove(&handle.agent_id);
+        streams.subagent_budgets.remove(&handle.agent_id);
         cancelled_keys.push(RequestKey {
             pane: handle.parent.pane,
             session: handle.child_session_id.clone(),
@@ -608,6 +621,7 @@ pub(crate) fn stop_all_subagents_for_pane(
     for child in dead {
         streams.subagents.remove(&child);
         streams.frozen.remove(&child);
+        streams.pinned_subagent_models.remove(&child);
     }
     stopped
 }

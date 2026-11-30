@@ -622,5 +622,6 @@ pub(super) fn finish_run(
     {
         streams.btw.active_batches.remove(&run.thread_id);
     }
+    streams.btw.prune_finished_sessions();
     changed
 }

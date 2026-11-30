@@ -414,6 +414,9 @@ pub(crate) fn reap_orphan_runtimes(
     for session in orphans {
         if let Some(runtime) = streams.runtimes.take(&session) {
             reaped = true;
+            for snap in runtime.manager.snapshots() {
+                streams.clear_process_snapshot(snap.session_id);
+            }
             let manager = runtime.manager.clone();
             let workspace = manager.owner().workspace.clone();
             let epoch = runtime.epoch.clone();

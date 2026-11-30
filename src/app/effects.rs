@@ -23,6 +23,14 @@ pub struct PromptPageDraft {
     pub todo_binding: Option<crate::db::PromptTodoBinding>,
 }
 
+/// 被关闭窗格的资源释放快照（在 `Pane` 从 `AppState` 移除前采集）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleasedPane {
+    pub pane: crate::tiling::PaneId,
+    pub session_id: Option<String>,
+    pub workspace_cwd: Option<PathBuf>,
+}
+
 /// 一次待执行的副作用。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
@@ -356,6 +364,10 @@ pub enum Effect {
         session_id: String,
         agent_id: Option<String>,
     },
+    /// 窗格/标签/工作区关闭后，统一释放后台任务、子代理树、用户命令与内存缓存。
+    ReleasePanes(Vec<ReleasedPane>),
+    /// 工作区关闭后，按当前仍打开的项目根列表回收孤立 MCP 子进程。
+    ReconcileMcpRoots { active_roots: Vec<PathBuf> },
     /// 模型选择器：切换指定外部实例的 ACP 会话模型（`session/set_config_option`）。
     SetExternalAgentModel {
         pane: crate::tiling::PaneId,

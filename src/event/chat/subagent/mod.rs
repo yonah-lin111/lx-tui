@@ -33,7 +33,9 @@ pub(crate) use context::{
     child_tool_names,
 };
 use launch::wake_subagent_approvals;
-pub(crate) use launch::{effective_sandbox_for_session, stop_all_subagents_for_pane};
+pub(crate) use launch::{
+    effective_sandbox_for_session, stop_all_subagents_for_pane, stop_all_subagents_for_session,
+};
 #[cfg(test)]
 pub(crate) use lifecycle::stop_subagents_by_user;
 pub(crate) use lifecycle::{cancel_for_session, projected_agent_status};
@@ -467,6 +469,8 @@ fn close(
         streams.resumed_subagents.remove(&agent.agent_id);
         streams.interrupted_subagents.remove(&agent.agent_id);
         streams.paused_by_interrupt.remove(&agent.agent_id);
+        streams.subagent_budgets.remove(&agent.agent_id);
+        streams.pinned_subagent_models.remove(&agent.child_session_id);
         if let Some(pane) = state.pane_mut_anywhere(key.pane)
             && let Some(run) = pane.lx.agents.by_agent_mut(&agent.agent_id)
             && run.status == STATUS_IDLE
