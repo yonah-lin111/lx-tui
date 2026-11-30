@@ -310,8 +310,7 @@ fn prompt_body_split_handles_zero_and_narrow_rects_without_underflow() {
             assert!(split.recent_scrollbar.is_none());
 
             for todo_open in [false, true] {
-                let with_todo =
-                    prompt_body_split_with_todo(panel, recent_open, 5, 4, todo_open);
+                let with_todo = prompt_body_split_with_todo(panel, recent_open, 5, 4, todo_open);
                 assert!(with_todo.main_scrollbar.is_none());
                 assert!(with_todo.recent_scrollbar.is_none());
                 assert!(with_todo.todo_scrollbar.is_none());

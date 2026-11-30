@@ -37,7 +37,9 @@ pub(super) fn message_at(rows: &[MessageRows], scroll: usize) -> Option<(usize, 
         .checked_sub(1)?;
     let range = rows.get(index)?;
     if scroll < range.end {
-        scroll.checked_sub(range.start).map(|offset| (index, offset))
+        scroll
+            .checked_sub(range.start)
+            .map(|offset| (index, offset))
     } else {
         None
     }

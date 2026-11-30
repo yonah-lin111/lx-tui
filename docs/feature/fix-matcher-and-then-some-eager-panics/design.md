@@ -2,7 +2,7 @@
 
 > 目录：`docs/feature/fix-matcher-and-then-some-eager-panics/`
 > 关联任务清单：`docs/feature/fix-matcher-and-then-some-eager-panics/task.md`
-> 状态：**待用户审核确认（未修改生产代码）**
+> 状态：**已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 完成实现与测试验收，待用户确认是否合并至 `dev`**
 
 ---
 

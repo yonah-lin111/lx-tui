@@ -1,7 +1,7 @@
 # 多 Agent 并发下 `matcher.rs` 越界 Panic 与全库 `.then_some` 急求值修复：执行任务清单
 
 > 对应设计文档：`docs/feature/fix-matcher-and-then-some-eager-panics/design.md`
-> 状态：**待用户审核确认后开始执行**
+> 状态：**Phase 1–3 已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 全部完成，待用户确认是否合并至 `dev`**
 
 ---
 
@@ -73,16 +73,16 @@
 ## Phase 3：精确校验与收尾
 
 ### Task 3.1：格式、静态检查与受影响模块测试验收
-- **状态**：[ ] 待开始
+- **状态**：[x] 已完成
 - **执行命令**：
-  - [ ] `rtk cargo fmt --check`
-  - [ ] `rtk cargo clippy --all-targets -- -D warnings`
-  - [ ] `rtk cargo test --lib agent_session::`
-  - [ ] `rtk cargo test --lib app::prompt::`
-  - [ ] `rtk cargo test --lib ui::right_panel::prompt::geometry::`
-  - [ ] `rtk cargo test --lib ui::main_content::lx::history::`
+  - [x] `rtk cargo fmt --check`（通过，零格式差异）
+  - [x] `rtk cargo clippy --all-targets -- -D warnings`（通过，零错误零 clippy 警告）
+  - [x] `rtk cargo test --lib agent_session::`（通过）
+  - [x] `rtk cargo test --lib app::prompt::`（通过）
+  - [x] `rtk cargo test --lib ui::right_panel::prompt::geometry::`（通过）
+  - [x] `rtk cargo test --lib ui::main_content::lx::history::`（联合运行共 816 passed，0 failed）
 - **验收标准**：
-  - [ ] 全部新增复现测试与既有受影响单测 100% 通过；
-  - [ ] `cargo fmt --check` 零差异、`cargo clippy --all-targets -- -D warnings` 零警告；
-  - [ ] 所有改动文件与测试文件均符合 `docs/standards/code-writing-standards.md` 行数与编码规范；
-  - [ ] 同步更新本 `task.md` 状态勾选项。
+  - [x] 全部新增复现测试与既有受影响单测 100% 通过；
+  - [x] `cargo fmt --check` 零差异、`cargo clippy --all-targets -- -D warnings` 零警告；
+  - [x] 所有改动文件与测试文件均符合 `docs/standards/code-writing-standards.md` 行数与编码规范（生产文件最大 437 行，测试文件最大 1043 行）；
+  - [x] 同步更新本 `task.md` 状态勾选项。

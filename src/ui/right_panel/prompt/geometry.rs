@@ -141,14 +141,8 @@ pub fn prompt_content_rect(panel: Rect) -> Rect {
 /// prompt 滚动条槽矩形：与文本区起始行及高度一致，取内容区最右一列；内容区过窄时为 None。
 pub fn prompt_scrollbar_rect(panel: Rect) -> Option<Rect> {
     let inner = prompt_body_rect(pane_inner_rect(panel));
-    (inner.width >= 2 && inner.height > 0).then(|| {
-        Rect::new(
-            inner.right().saturating_sub(1),
-            inner.y,
-            1,
-            inner.height,
-        )
-    })
+    (inner.width >= 2 && inner.height > 0)
+        .then(|| Rect::new(inner.right().saturating_sub(1), inner.y, 1, inner.height))
 }
 
 /// 树视图滚动条槽：搜索框与分割线之下、贴右缘 1 列（搜索框固定不滚动）。
