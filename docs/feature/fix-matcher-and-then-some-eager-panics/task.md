@@ -45,10 +45,10 @@
   - [x] 确认 Level 3 其余路径（含 `*last_seen_activity_ts = Some(max_ts)`）行为零变更。
 
 ### Task 2.2：修复 `src/app/prompt/template.rs:60`（M2）
-- **状态**：[ ] 待开始
+- **状态**：[x] 已完成（`cargo test --lib app::prompt::block::` 32 passed）
 - **修改文件**：`src/app/prompt/template.rs`
 - **核心改动**：
-  - [ ] 将 `(from <= to && to <= self.text.len()).then_some(self.text[from..to].to_string())` 替换为显式 `if` + `self.text.get(from..to).map(str::to_string)`，避免 `from > to` 时急求值切片 panic。
+  - [x] 将 `(from <= to && to <= self.text.len()).then_some(self.text[from..to].to_string())` 替换为显式 `if` + `self.text.get(from..to).map(str::to_string)`，避免 `from > to` 时急求值切片 panic。
 
 ### Task 2.3：修复 `src/app/prompt/geometry.rs` 4 处与 `src/ui/right_panel/prompt/geometry.rs` 2 处下溢（M3 & M4）
 - **状态**：[ ] 待开始

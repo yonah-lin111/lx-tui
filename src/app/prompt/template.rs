@@ -57,7 +57,11 @@ impl Prompt {
             self.text.len()
         };
         let from = start_end + 1;
-        (from <= to && to <= self.text.len()).then_some(self.text[from..to].to_string())
+        if from <= to && to <= self.text.len() {
+            self.text.get(from..to).map(str::to_string)
+        } else {
+            None
+        }
     }
 
     /// 当前 `+++` 关联的外层 `&&&` 直接正文；无关联模板返回 None。
