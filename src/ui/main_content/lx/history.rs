@@ -52,6 +52,7 @@ mod text_cols;
 mod timeline;
 pub(crate) mod tool;
 pub(crate) mod tool_summary;
+mod usage;
 pub(crate) mod user_shell;
 
 pub(crate) use anchor::{HistoryAnchor, anchor_at, anchor_row};

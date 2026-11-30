@@ -4,7 +4,7 @@
 //! 渲染层只读：不克隆 `LxChat`、不访问 DB、不做 IO。
 
 use crate::app::state::RewindNoticeView;
-use crate::app::state::lx::LxRecap;
+use crate::app::state::lx::{LxRecap, LxUsageCards};
 use crate::app::state::{
     ChatMessageView, CompactNoticeView, CwdSwitchNoticeView, ExternalAgentRunView, Lx, LxChat,
     LxCompact, LxCwdSwitch, LxHooksState, LxModelSwitch, LxPermissionSwitch, ModelSwitchNoticeView,
@@ -60,6 +60,8 @@ pub(crate) struct HistorySource<'a> {
     pub cwd_switch: &'a LxCwdSwitch,
     /// recap 状态；子 agent 详情没有独立 recap，使用 None。
     pub recap: Option<&'a LxRecap>,
+    /// `/usage` 卡片状态；子 agent 详情使用 None。
+    pub usage_cards: Option<&'a LxUsageCards>,
     /// 运行时 Hook 状态（持久化卡片 + 防闪烁呼吸态条目）。
     pub hooks: Option<&'a LxHooksState>,
     /// 撤销面板当前选中的用户消息（渲染高亮用；无则 None）。
@@ -106,6 +108,7 @@ impl<'a> From<&'a Lx> for HistorySource<'a> {
             permission_switch: &lx.permission_switch,
             cwd_switch: &lx.cwd_switch,
             recap: Some(&lx.recap),
+            usage_cards: Some(&lx.usage_cards),
             hooks: Some(&lx.hooks),
             selected_user_message: lx
                 .rewind
@@ -178,6 +181,7 @@ impl<'a> HistorySource<'a> {
             permission_switch: &EMPTY_PERM_SWITCH,
             cwd_switch: &EMPTY_CWD_SWITCH,
             recap: None,
+            usage_cards: None,
             hooks: None,
             selected_user_message: None,
             subagents_running: false,

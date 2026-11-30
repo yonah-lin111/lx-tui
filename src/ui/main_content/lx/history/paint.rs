@@ -90,6 +90,8 @@ pub(crate) enum BlockSource {
     LiveHooks,
     /// 消息尾部的 recap 系统事件卡片。
     Recap { message_index: usize },
+    /// 消息尾部的 `/usage` 系统事件卡片。
+    Usage { message_index: usize },
     /// 消息内的汇报块（第 `index` 份）。
     Report { message_index: usize, index: usize },
     /// 助手消息末尾的附件引用树。
@@ -488,7 +490,7 @@ fn system_event_selected(history: HistorySource<'_>, source: BlockSource) -> boo
             .switches
             .get(last)
             .is_some_and(|item| item.id == selected_id),
-        BlockSource::Recap { message_index } => history
+        BlockSource::Recap { message_index } | BlockSource::Usage { message_index } => history
             .messages
             .get(message_index)
             .is_some_and(|item| item.id == selected_id),

@@ -97,6 +97,21 @@ pub(crate) fn recap_block_signature(
     hash.finish()
 }
 
+/// 消息尾部 `/usage` 卡的指纹。
+pub(crate) fn usage_block_signature(
+    card: &crate::app::state::lx::MessageUsageCardView,
+    expanded: bool,
+) -> u64 {
+    let mut hash = Fnv::new();
+    hash.write_str(&card.id);
+    hash.write_i64(card.created_at_ms);
+    hash.write_i64(card.snapshot.turns);
+    hash.write_i64(card.snapshot.total.requests);
+    hash.write_i64(card.snapshot.total.total_tokens());
+    hash.write_u8(u8::from(expanded));
+    hash.finish()
+}
+
 /// 撤销提示条目的指纹。
 pub(crate) fn rewind_block_signature(
     notice: &crate::app::state::RewindNoticeView,

@@ -110,18 +110,18 @@
   - 会话加载与普通 `/rewind` 重载时同步恢复 `usage_cards`。
 
 ### 2.5 `◆ Usage` 系统事件卡渲染与点击交互
-- [ ] 新建 `src/ui/main_content/lx/history/usage.rs`（≤ 300 行）：
+- [x] 新建 `src/ui/main_content/lx/history/usage.rs`（≤ 300 行）：
   - 实现 `build(card: &MessageUsageCardView, width: u16, expanded: bool) -> SystemCard`；
   - 常显区绘制 `Session` / `Tokens` / `Cache & Context & Cost` / 可选 `Agents (subagents · btw · external)` 行；
   - 折叠区构造压暗 Markdown（`By model` / `By scope` / `Top tools`），走 `super::tool::muted_markdown_lines`。
-- [ ] 修改 `src/ui/main_content/lx/history/snapshot.rs`、`cards.rs`、`cache/block_signature.rs` 与鼠标点击路径：
-  - 挂载 `BlockSource::Usage { message_index }` / `CardKind::Usage` / `CardTarget::Usage { message_index }`；
-  - 点击折叠区切换 `lx.usage_cards.toggle(&message_id)`。
-- [ ] 补充测试（`src/ui/main_content/lx/history/tests/usage.rs` + `src/app/update/chat/tests/usage.rs`）：
+- [x] 修改 `src/ui/main_content/lx/history/snapshot.rs`、`cards.rs`、`cache/block_signature.rs`、`cache/signature.rs`、`source.rs`、`paint.rs`、`anchor.rs`、`slash.rs` 与鼠标点击路径：
+  - 挂载 `BlockSource::Usage { message_index }` / `CardKind::Usage` / `CardTarget::Usage { message_id }`；
+  - 点击折叠区切换 `lx.chat.toggle_section(&message_id, "usage", CardSection::Body)`。
+- [x] 补充测试（`src/ui/main_content/lx/history/tests/usage.rs` + `src/app/update/chat/tests/usage.rs`）：
   - 常显区与展开区排版、无 Subagent/BTW/External 时隐藏 Agents 行、三者同时存在时完整渲染；
   - AI Web / Automation 裁剪 `/usage`；空会话弹窗格内 toast；
   - `/rewind` 命中 `◆ Usage` 弹出 `Delete usage` / `Cancel` 并成功删除，同消息同时有 Recap 与 Usage 时按 `created_at_ms` 撤回最新一张。
-- [ ] 阶段验证：`cargo test usage rewind status bottom_bar`。
+- [x] 阶段验证：`cargo test usage rewind status bottom_bar`。
 
 ---
 

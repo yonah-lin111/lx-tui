@@ -45,6 +45,8 @@ pub enum CardKind {
     DownloadOriginalImage { attachment_id: String },
     /// 消息尾部 recap 系统事件卡（按消息 ID 定位）。
     Recap { message_id: String },
+    /// 消息尾部 `/usage` 系统事件卡（按消息 ID 定位）。
+    Usage { message_id: String },
     /// 子 agent 汇报块：整块可点击展开/折叠正文。
     Report {
         message_id: String,

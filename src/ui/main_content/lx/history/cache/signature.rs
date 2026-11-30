@@ -192,6 +192,20 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
                 i64::try_from(pending.elapsed_ms).unwrap_or(i64::MAX),
             ));
         }
+        // `/usage` 系统事件卡。
+        if let Some(usage_card) = source
+            .usage_cards
+            .and_then(|cards| cards.entries.get(&message.id))
+        {
+            hash.write_str(&usage_card.id);
+            hash.write_i64(usage_card.created_at_ms);
+            hash.write_i64(usage_card.snapshot.turns);
+            hash.write_i64(usage_card.snapshot.total.requests);
+            hash.write_i64(usage_card.snapshot.total.total_tokens());
+            hash.write_u8(u8::from(
+                source.chat.detail_is_expanded(&message.id, "usage"),
+            ));
+        }
     }
     for notice in source.notices {
         hash.write_str(&notice.id);

@@ -16,7 +16,7 @@ use crate::ui::markdown_render;
 use super::cache::{
     BlockKey, PaneCache, SHELL_SLOT_BLOCK, attachments_block_signature, compact_block_signature,
     notice_block_signature, part_block_signature, recap_block_signature, report_block_signature,
-    rewind_block_signature, shell_block_signature, stats_block_signature,
+    rewind_block_signature, shell_block_signature, stats_block_signature, usage_block_signature,
 };
 use super::paint::{AssistantRefLine, BlockPaint, BlockSource, CardSpan, UserRefLine};
 use super::source::{HistorySource, is_legacy_report_row};
@@ -24,7 +24,7 @@ use super::text_cols;
 use super::timeline::{TimelineEntry, timeline};
 use super::{
     CardCols, CardKind, Folds, MessageRows, compact, folds_of, notice, recap, report_block, rewind,
-    shell_folds, stats_line, tool, tool_rows, user_shell,
+    shell_folds, stats_line, tool, tool_rows, usage, user_shell,
 };
 mod steps;
 mod switches;
@@ -948,6 +948,45 @@ impl Builder<'_> {
                 },
             );
             self.rows += block.rows;
+            blocks.push(block);
+            has_previous = true;
+        }
+        // `/usage` 系统事件卡。
+        if let Some(usage_card) = source
+            .usage_cards
+            .and_then(|cards| cards.entries.get(&message.id))
+        {
+            if has_previous {
+                self.spacer();
+            }
+            let expanded = source.chat.detail_is_expanded(&message.id, "usage");
+            let start = self.rows;
+            let width = self.width;
+            let key = BlockKey {
+                message_index,
+                step_index: super::cache::USAGE_SLOT_BLOCK,
+                width: self.width,
+                sig: usage_block_signature(usage_card, expanded),
+            };
+            let block = self.block(key, BlockSource::Usage { message_index }, start, || {
+                BlockPaint::SystemEvent {
+                    card: Arc::new(usage::build(usage_card, width, expanded)),
+                }
+            });
+            self.rows += block.rows;
+            if let BlockPaint::SystemEvent { card } = &*block.paint
+                && let Some(span) = card.click_span()
+            {
+                self.snapshot.cards.push(CardRegion {
+                    kind: CardKind::Usage {
+                        message_id: message.id.clone(),
+                    },
+                    card_start: start.saturating_add(span.offset),
+                    card_rows: span.rows,
+                    card_cols: CardCols::Text(span.cols),
+                    clickable: true,
+                });
+            }
             blocks.push(block);
         }
     }

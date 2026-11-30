@@ -104,6 +104,7 @@ pub(crate) fn anchor_row(
         let fallback = match anchor.source {
             BlockSource::Stats { .. }
             | BlockSource::Recap { .. }
+            | BlockSource::Usage { .. }
             | BlockSource::RecapRunning { .. }
             | BlockSource::Attachments { .. }
             | BlockSource::Notice { .. } => entry.end.saturating_sub(1).max(entry.start),
