@@ -113,3 +113,41 @@
   - [x] P2-1 / P2-2：修正 `sticky` 测试注释与 `design.md` 触发条件分类；
   - [x] P3-1 ~ P3-4：`recent_text` 复用 `body_text_rect` 并统一相邻饱和算术、`todo_open` 改名 `todo_collapsed`、修正文档路径/行号、补充 `supple_body_at_start` `from == to` 临界断言；
   - [x] 终验通过：`rtk cargo fmt --check`、`rtk cargo clippy --all-targets -- -D warnings`、受影响测试合计 **820 passed, 0 failed**。
+
+---
+
+## Phase 5：追加修复 `sess-18eccea8fc8da878-0` 暴露的两个上下文 Bug
+
+### Task 5.1：修复 `AutoBeforeWrite` 跨轮 `<system-update>` 时序倒置与 Prompt Cache 失效（M6）
+- **状态**：[ ] 待开始
+- **修改文件**：
+  - `src/event/chat/cwd_switch.rs`
+  - `src/chat/agent/exec/cwd_switch.rs`
+  - `src/chat/agent/cwd_switch.rs`
+  - `src/chat/agent/mod.rs`
+  - `src/chat/context/switches.rs`
+  - `src/chat/context/tests/model_switch.rs`
+  - `src/event/chat/tests/cwd_switch/auto_before_write.rs`
+  - `src/chat/agent/exec/tests/runner_tests.rs`
+- **核心改动**：
+  - [ ] 写入侧：`AutoBeforeWrite` 在 TUI 与无头 `exec` 均落库 `(CwdSwitchSource::Tool, String::new())`，删除无调用方的 `render_auto_cwd_switch_update`；
+  - [ ] 回放侧：`src/chat/context/switches.rs` 两处 `cwd_switches` 筛选仅保留 `CwdSwitchSource::User`，兼容治愈历史库中已有非空 `Tool` 记录；
+  - [ ] 测试：新增 `tool_source_cwd_switches_are_never_replayed_as_system_updates` 并更新既有 `auto_before_write` / `exec` 单测断言。
+
+### Task 5.2：修复 `close_agent` 未完结历史未投递报告导致唤醒主代理（M7）
+- **状态**：[ ] 待开始
+- **修改文件**：
+  - `src/db/chat/subagent.rs`
+  - `src/db/chat/subagent/tests.rs`
+  - `src/event/chat/tests/subagent.rs`
+- **核心改动**：
+  - [ ] `Database::close_idle_subagent` 同事务置 `agent_subagent.report_delivered = 1` 并对 `agent_subagent_report` 中 `delivered_at_ms IS NULL` 写入 `delivered_at_ms = now`（保留 `report_json`）；
+  - [ ] 测试：在 DB 层与事件层各新增回归测试，完整复现 `Gauss` 场景并验证 `drain_reports` 不再唤醒主轮。
+
+### Task 5.3：Phase 5 格式、静态检查与全受影响模块验收
+- **状态**：[ ] 待开始
+- **执行命令**：
+  - [ ] `rtk cargo fmt --check`
+  - [ ] `rtk cargo clippy --all-targets -- -D warnings`
+  - [ ] `rtk cargo test --lib -- chat::context:: event::chat::tests::cwd_switch chat::agent::exec:: db::chat::subagent:: event::chat::tests::subagent event::chat::subagent::tests`
+  - [ ] 同步更新 `design.md` / `task.md` 状态。

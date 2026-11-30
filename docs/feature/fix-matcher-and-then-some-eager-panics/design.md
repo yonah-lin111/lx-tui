@@ -397,3 +397,77 @@ pub(super) fn message_at(rows: &[MessageRows], scroll: usize) -> Option<(usize, 
    - 经 `classify_panic` 分派：仅主 TUI 线程 panic 时按 `Alternate`/`Inline` 对应恢复终端并调用 `default_hook`；后台线程 panic 时仅写入 `ERROR lx::panic` 日志，不再从后台线程破坏主线程的 raw mode / 备用屏或向 stderr 输出花屏；无活跃 TUI 时维持默认钩子。
 2. **`src/event/agent_session.rs::maybe_schedule_sync` `inflight_sync` 异常复位（Review P1-2，已实现）**：
    - 新增 `SyncCompletionGuard`：正常结束经 `finish` 消费并发送结果；异常 unwind 触发 `Drop` 时记录 `ERROR lx::agent_session` 并回投空更新 + 原始基线的 `AppEvent::AgentSessionSynced`，立即复位 `inflight_sync = false`。
+
+---
+
+## 8. 追加修复（Phase 5）：会话 `sess-18eccea8fc8da878-0` 上下文认知错乱与关闭子代理残留报告
+
+### 8.1 现场取证（来自隔离库 `~/.lx-t-dev/db/worktrees/fix-matcher-and-then-some-eager-panics-b9fd5534/lx.db` 与日志）
+
+1. **Bug 1（`AutoBeforeWrite` 跨轮 `<system-update>` 时序倒置 + Prompt Cache 失效）**：
+   - Turn 2（`MSG seq=4/5`）执行 `TOOL pos=5`（`write ~/Desktop/lx-tool-test/notes.md`）触发 `AutoBeforeWrite`：
+     - 当轮已经 `auto_switch_model_note`（`src/chat/agent_loop/cwd_switch.rs:358`）在父 `write` 工具的 `model_output` 尾注告知模型；
+     - 同时 `src/event/chat/cwd_switch.rs:433-442` 往 `agent_cwd_switch` 落了一条 `sequence = 6`（大于整条 `MSG seq=5`）且携带非空 `injected_prompt` 的 `source = 'tool'` 记录；
+   - 同轮 `TOOL pos=74` 删除 `~/Desktop/lx-tool-test`，`TOOL pos=77` 显式调用 `change_directory` 切回 `/Users/yonah/projects/agent/lx-tui`，落库 `sequence = 7`、`source = 'tool'`、`injected_prompt = ''`；
+   - 进入 Turn 3（`MSG seq=8`）时，`src/chat/context/mod.rs:366-374` 先完整重放 `MSG seq=5`（含 `rm -rf` 与切回项目根），再冲刷 `sequence = 6`（切到已删桌面目录，非空 → 注入 `<system-update>`）并跳过 `sequence = 7`（空串），导致模型看到时间线倒流为“删目录 → 切回项目根 → `<system-update>` 自动切回桌面目录”，同时触发 `WARN lx::cache: prompt cache prefix changed ... diff_item_index=Some(68)`。
+2. **Bug 2（`close_agent` 未完结历史未投递报告，导致关闭后的子代理唤醒新轮）**：
+   - Turn 2 `pos=29` 启动的 `Gauss`（`/root/queuer`）在 3.4s 后完成并在 `agent_subagent_report` 写入 `delivered_at_ms = NULL` 的报告；
+   - 主 Agent 未调用 `wait_agent`，随后执行 `resume_agent` → `send_input(trigger_turn=false)` → `cancel_agent_input` → `close_agent`；
+   - `Database::close_idle_subagent`（`src/db/chat/subagent.rs:1048-1077`）仅把 `agent_subagent` 与 `agent_subagent_input` 置 `cancelled`，未标结 `agent_subagent_report.delivered_at_ms` 与 `agent_subagent.report_delivered`；
+   - Turn 2 结束 40ms 后，`drain_reports` 从 `pending_reports()` 捞出已关闭子代理的旧报告自动触发 Turn 3（`MSG seq=8`）。
+
+### 8.2 详细修复设计（关键代码）
+
+#### M6（Bug 1）：双端消除 `AutoBeforeWrite` 重复 `<system-update>` 注入
+
+1. **写入侧对齐 `ExplicitTool`**（`src/event/chat/cwd_switch.rs` 与 `src/chat/agent/exec/cwd_switch.rs`）：
+   - `ChangeDirectoryTrigger::AutoBeforeWrite` 与 `ExplicitTool` 统一落库 `(CwdSwitchSource::Tool, String::new())`，保留 `agent_cwd_switch` 路径审计与 `/rewind` 恢复能力，不再重复写入跨轮 `injected_prompt`；
+   - 删除失去全部调用方的死代码 `render_auto_cwd_switch_update`（`src/chat/agent/cwd_switch.rs` 与 `src/chat/agent/mod.rs` 重导出）。
+2. **回放侧仅注入 `CwdSwitchSource::User`**（`src/chat/context/switches.rs`）：
+   - `collect_retained_updates` 在 `omitted_turns > 0` 前置保留分支与常规保留循环两处，均增加 `sw.source == CwdSwitchSource::User` 过滤：
+     ```rust
+     if let Some(prior) = cwd_switches
+         .iter()
+         .rfind(|sw| {
+             sw.source == CwdSwitchSource::User
+                 && sw.sequence > start_after
+                 && sw.sequence < min_sequence
+         })
+     { ... }
+
+     for sw in cwd_switches
+         .iter()
+         .filter(|sw| sw.source == CwdSwitchSource::User && sw.sequence > min_sequence)
+     { ... }
+     ```
+   - 效果：新会话不再产生多余 `<system-update>`，且无需 DB 迁移即可立即治愈 `sess-18eccea8fc8da878-0` 等历史会话；当轮继续由父工具 `model_output` 尾注通知，跨轮真实目录变化继续由 `<turn_context>` 的 `<environment_context>` 增量精确同步。
+
+#### M7（Bug 2）：`close_idle_subagent` 同事务完结未投递旧报告
+
+- 修改 `src/db/chat/subagent.rs::Database::close_idle_subagent`：
+  ```rust
+  let updated = transaction.execute(
+      r#"UPDATE agent_subagent
+         SET status = 'cancelled', completed_at_ms = ?1, updated_at_ms = ?1, report_delivered = 1
+         WHERE external_id = ?2 AND parent_session_id = ?3"#,
+      params![now, agent_id, parent_session_id],
+  )?;
+  ...
+  transaction.execute(
+      r#"UPDATE agent_subagent_report
+         SET delivered_at_ms = ?1
+         WHERE agent_id = ?2 AND delivered_at_ms IS NULL"#,
+      params![now, agent_id],
+  )?;
+  ```
+- 关键点：
+  - 保留 `agent_subagent_report.report_json` 原文，子代理历史面板查看不受影响；
+  - 写入 `delivered_at_ms = now` 与 `report_delivered = 1`，使 `pending_reports()` 与 `drain_reports()` 不再因已关闭子代理的旧报告自动唤醒主代理；
+  - TUI（`src/event/chat/subagent/mod.rs:469`）与无头 `exec`（`src/chat/agent/exec/subagent/mod.rs:648`）共同调用该方法，且级联覆盖整棵关闭子树；`interrupt_agent` 不走该方法，半程报告不受影响。
+
+### 8.3 Phase 5 回归测试设计
+
+1. `src/chat/context/tests/model_switch.rs`：新增 `tool_source_cwd_switches_are_never_replayed_as_system_updates`（覆盖常规回放与历史裁剪 `omitted_turns > 0`，验证即便库中存在非空 `injected_prompt` 的 `CwdSwitchSource::Tool` 旧记录也不会被注入 `<system-update>`，同时 `CwdSwitchSource::User` 正常注入）；
+2. `src/event/chat/tests/cwd_switch/auto_before_write.rs` 与 `src/chat/agent/exec/tests/runner_tests.rs`：同步更新断言为 `switches[0].injected_prompt.is_empty()`，继续锁定 `■ Change directory` 内联卡与写前切换结果；
+3. `src/db/chat/subagent/tests.rs`：新增 `close_idle_subagent_dismisses_pending_reports_while_preserving_report_json`；
+4. `src/event/chat/tests/subagent.rs`：新增 `close_agent_after_resume_suppresses_stale_undelivered_report_from_waking_parent`（完整复现 `Gauss`：完成未 `wait_agent` → `resume_agent` → `close_agent` → `drain_reports` 返回 `false`）。
