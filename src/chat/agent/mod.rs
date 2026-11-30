@@ -24,7 +24,7 @@ mod role;
 mod status;
 
 pub use budget::*;
-pub use cwd_switch::render_cwd_switch_update;
+pub use cwd_switch::{render_auto_cwd_switch_update, render_cwd_switch_update};
 pub use envelope::*;
 pub use instructions::{
     AGENTS_MD_SEPARATOR, CANDIDATE_AGENT_FILENAMES, DEFAULT_AGENTS_MD_FILENAME,

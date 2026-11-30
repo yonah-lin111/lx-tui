@@ -358,6 +358,7 @@ impl ExecRunner<'_> {
                 current_cwd,
                 directory,
                 reason: _,
+                trigger,
                 reply,
             } => super::cwd_switch::handle_change_directory(
                 ExecCwdContext {
@@ -369,6 +370,7 @@ impl ExecRunner<'_> {
                 },
                 current_cwd,
                 directory,
+                trigger,
                 reply,
             ),
             AgentHostRequest::RunHook { reply, .. } => {

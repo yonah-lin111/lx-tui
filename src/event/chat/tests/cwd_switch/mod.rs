@@ -10,7 +10,9 @@ use super::*;
 use crate::app::actions::LxInput;
 use crate::app::state::PaneView;
 use crate::app::toast::ToastKind;
-use crate::chat::agent_loop::{AgentTools, ChangeDirectoryHostOutcome, TurnExecution};
+use crate::chat::agent_loop::{
+    AgentTools, ChangeDirectoryHostOutcome, ChangeDirectoryTrigger, TurnExecution,
+};
 use crate::chat::events::RequestPurpose;
 use crate::chat::process::{ProcessManager, ProcessOwner};
 use crate::chat::sandbox::{SandboxApprovalKind, SandboxPlan};
@@ -671,6 +673,7 @@ async fn tool_change_directory_cancelled_during_approval_and_stale_key_rejected(
             current_cwd: fixture.workspace().to_path_buf(),
             directory: ".".into(),
             reason: None,
+            trigger: ChangeDirectoryTrigger::ExplicitTool,
             reply: tx,
         },
     );
@@ -691,6 +694,7 @@ async fn tool_change_directory_cancelled_during_approval_and_stale_key_rejected(
             resolved: Ok(ext_dir.clone()),
             reason: None,
             siblings: Vec::new(),
+            trigger: ChangeDirectoryTrigger::ExplicitTool,
             reply: tx,
         },
     );
@@ -709,6 +713,7 @@ async fn tool_change_directory_cancelled_during_approval_and_stale_key_rejected(
             current_cwd: fixture.workspace().to_path_buf(),
             target: ext_dir.clone(),
             approved_by_user: true,
+            trigger: ChangeDirectoryTrigger::ExplicitTool,
             reply: tx,
         },
     );
@@ -730,6 +735,7 @@ async fn tool_change_directory_cancelled_during_approval_and_stale_key_rejected(
             current_cwd: fixture.workspace().to_path_buf(),
             target: ext_dir,
             approved_by_user: true,
+            trigger: ChangeDirectoryTrigger::ExplicitTool,
             reply: tx,
         },
     );
@@ -943,6 +949,7 @@ async fn btw_rejects_change_directory_host_request() {
             current_cwd: fixture.workspace().to_path_buf(),
             directory: ".".into(),
             reason: None,
+            trigger: ChangeDirectoryTrigger::ExplicitTool,
             reply: tx,
         }
     ));
@@ -1126,3 +1133,5 @@ async fn tool_change_directory_rejects_when_target_deleted_during_approval_wait(
 
     processes.shutdown().await;
 }
+
+mod auto_before_write;

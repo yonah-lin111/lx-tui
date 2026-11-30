@@ -10,8 +10,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::app::state::RequestKey;
 use crate::chat::agent_loop::{
-    AgentHost, AgentHostRequest, AgentTools, ChangeDirectoryHostOutcome, HostError, ModelContext,
-    ReadyToolCall, SteerInput, ToolExecutor, ToolOutcome, TurnSummary, run_agent_turn,
+    AgentHost, AgentHostRequest, AgentTools, ChangeDirectoryHostOutcome, ChangeDirectoryTrigger,
+    HostError, ModelContext, ReadyToolCall, SteerInput, ToolExecutor, ToolOutcome, TurnSummary,
+    run_agent_turn,
 };
 use crate::chat::client::StreamOutcome;
 use crate::chat::events::ChatRequest;
@@ -101,13 +102,14 @@ pub enum AgentHostEvent {
         op: crate::chat::hybrid::HybridOp,
         reply: oneshot::Sender<Result<crate::chat::hybrid::HybridOutcome, HostError>>,
     },
-    /// 会话工作目录切换（`change_directory` 工具请求）。
+    /// 会话工作目录切换（`change_directory` 工具或写前自动衔接请求）。
     ChangeDirectory {
         key: RequestKey,
         call_id: String,
         current_cwd: PathBuf,
         directory: String,
         reason: Option<String>,
+        trigger: ChangeDirectoryTrigger,
         reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
     },
     /// 内部异步回投：`change_directory` 后台路径解析与 sibling worktree 查询完成。
@@ -118,6 +120,7 @@ pub enum AgentHostEvent {
         resolved: Result<PathBuf, ToolFailure>,
         reason: Option<String>,
         siblings: Vec<PathBuf>,
+        trigger: ChangeDirectoryTrigger,
         reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
     },
     /// 内部异步回投：外部工作目录切换审批通过后回到事件循环落库并同步状态。
@@ -126,6 +129,7 @@ pub enum AgentHostEvent {
         current_cwd: PathBuf,
         target: PathBuf,
         approved_by_user: bool,
+        trigger: ChangeDirectoryTrigger,
         reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
     },
     /// 内部异步回投：手动 `/cd` 后台路径解析完成。
@@ -273,6 +277,7 @@ impl AgentHost for EventHost {
                 current_cwd,
                 directory,
                 reason,
+                trigger,
                 reply,
             } => AgentHostEvent::ChangeDirectory {
                 key: self.key.clone(),
@@ -280,6 +285,7 @@ impl AgentHost for EventHost {
                 current_cwd,
                 directory,
                 reason,
+                trigger,
                 reply,
             },
             AgentHostRequest::RunHook { request, reply } => AgentHostEvent::RunHook {
