@@ -83,6 +83,7 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
             pane.lx.web_report = None;
             pane.lx.ai_web_edit_user_index = None;
             pane.lx.ai_web_edit_cloud_files.clear();
+            pane.lx.ai_web_session_prompt_injected = None;
             pane.lx.openclaw.reset_session();
             pane.lx.chat.loading_session = false;
             if was_remote {
@@ -274,6 +275,7 @@ pub fn set_ai_web_site(state: &mut AppState, id: PaneId, site: crate::app::state
         pane.lx.web_report = None;
         pane.lx.ai_web_edit_user_index = None;
         pane.lx.ai_web_edit_cloud_files.clear();
+        pane.lx.ai_web_session_prompt_injected = None;
         pane.lx.chat.loading_session = false;
         pane.lx.slash = None;
     }

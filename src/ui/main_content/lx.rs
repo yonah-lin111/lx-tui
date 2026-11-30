@@ -111,8 +111,7 @@ fn drawable_char(ch: char) -> char {
     if ch.is_control() { ' ' } else { ch }
 }
 
-/// 测试便捷入口：按 `lx.sandbox_mode.unwrap_or_default()` 渲染 lx 页；
-/// 生产调用方一律经 [`render_with_sandbox`] 传入有效全局配置。
+/// 测试便捷入口：按 `lx.sandbox_mode.unwrap_or_default()` 渲染 lx 页（仅测试使用；生产主入口为 [`render_with_context`]）。
 #[cfg(test)]
 pub fn render(
     area: Rect,
@@ -133,7 +132,7 @@ pub fn render(
     )
 }
 
-/// 按显式有效沙箱权限模式渲染 lx 页（测试便捷入口；生产调用方经 [`render_with_openclaw`]）。
+/// 按显式有效沙箱权限模式渲染 lx 页（仅测试使用；生产主入口为 [`render_with_context`]）。
 #[cfg(test)]
 pub fn render_with_sandbox(
     area: Rect,
@@ -147,7 +146,7 @@ pub fn render_with_sandbox(
     render_with_openclaw(area, buf, lx, focused, selection, cache, sandbox_mode, None)
 }
 
-/// 携带 OpenClaw 运行态上下文渲染 lx 页（测试便捷入口；生产调用方经 [`render_with_paste_items`]）。
+/// 携带 OpenClaw 运行态上下文渲染 lx 页（仅测试使用；生产主入口为 [`render_with_context`]）。
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn render_with_openclaw(
@@ -173,7 +172,17 @@ pub fn render_with_openclaw(
     )
 }
 
-/// 携带 OpenClaw 上下文与自定义粘贴项色板渲染 lx 页（生产主入口）。
+/// lx 页渲染只读上下文（生产调用方经 [`render_with_context`] 传入，不修改任何状态）。
+#[derive(Clone, Copy)]
+pub struct LxRenderContext<'a> {
+    pub sandbox_mode: crate::config::sandbox::SandboxMode,
+    pub openclaw: Option<OpenClawUiContext<'a>>,
+    pub custom_paste_items: &'a [crate::config::paste::CustomPasteItem],
+    pub ai_web_prompts: &'a crate::config::web::AiWebPromptsConfig,
+}
+
+/// 携带 OpenClaw 上下文与自定义粘贴项色板渲染 lx 页（测试兼容封装；生产调用方经 [`render_with_context`]）。
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn render_with_paste_items(
     area: Rect,
@@ -186,6 +195,33 @@ pub fn render_with_paste_items(
     openclaw: Option<OpenClawUiContext<'_>>,
     custom_paste_items: &[crate::config::paste::CustomPasteItem],
 ) -> Option<(u16, u16)> {
+    let default_prompts = crate::config::web::AiWebPromptsConfig::default();
+    render_with_context(
+        area,
+        buf,
+        lx,
+        focused,
+        selection,
+        cache,
+        LxRenderContext {
+            sandbox_mode,
+            openclaw,
+            custom_paste_items,
+            ai_web_prompts: &default_prompts,
+        },
+    )
+}
+
+/// 携带完整只读上下文渲染 lx 页（生产主入口）。
+pub fn render_with_context(
+    area: Rect,
+    buf: &mut Buffer,
+    lx: &Lx,
+    focused: bool,
+    selection: Option<&Selection>,
+    cache: &mut PaneCache,
+    ctx: LxRenderContext<'_>,
+) -> Option<(u16, u16)> {
     if area.width == 0 || area.height == 0 {
         return None;
     }
@@ -194,15 +230,7 @@ pub fn render_with_paste_items(
         mut cursor,
         sticky,
         bottom_bar,
-    } = build_with_paste_items(
-        area,
-        lx,
-        focused,
-        cache,
-        sandbox_mode,
-        openclaw,
-        custom_paste_items,
-    );
+    } = build_with_context(area, lx, focused, cache, ctx);
     for dy in 0..area.height {
         for dx in 0..area.width {
             let glyph = grid.cell(area.x + dx, area.y + dy);
@@ -238,7 +266,7 @@ pub fn render_with_paste_items(
     if let Some(bar) = bottom_bar {
         match lx.task.as_ref() {
             Some(page) => task::draw_footer(buf, bar, page, lx),
-            None => status::render_with_openclaw(buf, bar, lx, openclaw),
+            None => status::render_with_openclaw(buf, bar, lx, ctx.openclaw),
         }
     }
     // 提及面板浮于基础内容之上、贴输入框上沿；与粘贴面板互斥。
@@ -247,7 +275,7 @@ pub fn render_with_paste_items(
     }
     render_paste_panel(area, buf, lx);
     refer::render(area, buf, lx);
-    render_slash_panel_with_openclaw(area, buf, lx, openclaw);
+    render_slash_panel_with_openclaw(area, buf, lx, ctx.openclaw);
     approval::render(area, buf, lx);
     // 本页 toast 最后画：盖住历史、输入框与上述所有浮层，但**只在窗格内容区内**。
     // 全局 toast 覆盖层不再承载 lx 反馈（见 `app::state::Lx::toast`）。
@@ -366,19 +394,29 @@ fn build_with_openclaw(
     sandbox_mode: crate::config::sandbox::SandboxMode,
     openclaw: Option<OpenClawUiContext<'_>>,
 ) -> BuiltPage {
-    build_with_paste_items(area, lx, focused, cache, sandbox_mode, openclaw, &[])
+    let default_prompts = crate::config::web::AiWebPromptsConfig::default();
+    build_with_context(
+        area,
+        lx,
+        focused,
+        cache,
+        LxRenderContext {
+            sandbox_mode,
+            openclaw,
+            custom_paste_items: &[],
+            ai_web_prompts: &default_prompts,
+        },
+    )
 }
 
-fn build_with_paste_items(
+fn build_with_context(
     area: Rect,
     lx: &Lx,
     focused: bool,
     cache: &mut PaneCache,
-    sandbox_mode: crate::config::sandbox::SandboxMode,
-    openclaw: Option<OpenClawUiContext<'_>>,
-    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+    ctx: LxRenderContext<'_>,
 ) -> BuiltPage {
-    let lay = page_layout::layout_with_openclaw(area, lx, openclaw);
+    let lay = page_layout::layout_with_openclaw(area, lx, ctx.openclaw);
     if lay.fallback {
         let mut grid = Grid::new(area);
         let y = area.y + area.height.saturating_sub(1) / 2;
@@ -392,15 +430,7 @@ fn build_with_paste_items(
     }
     let bottom_bar = lay.bottom_bar;
     if history::has_history(lx) || lx.chat.loading_session {
-        let (grid, cursor, sticky) = build_chat(
-            area,
-            lx,
-            focused,
-            &lay,
-            cache,
-            sandbox_mode,
-            custom_paste_items,
-        );
+        let (grid, cursor, sticky) = build_chat(area, lx, focused, &lay, cache, ctx);
         return BuiltPage {
             grid,
             cursor,
@@ -448,8 +478,8 @@ fn build_with_paste_items(
                 LxEntry::Automation => {
                     let default_runtime = crate::app::state::OpenClawRuntimeState::default();
                     let default_config = crate::config::openclaw::OpenClawSettings::default();
-                    let runtime = openclaw.map_or(&default_runtime, |ctx| ctx.runtime);
-                    let config = openclaw.map_or(&default_config, |ctx| ctx.config);
+                    let runtime = ctx.openclaw.map_or(&default_runtime, |oc| oc.runtime);
+                    let config = ctx.openclaw.map_or(&default_config, |oc| oc.config);
                     let gateway_id = {
                         let gw = lx.openclaw.selected_gateway.trim();
                         if gw.is_empty() {
@@ -466,6 +496,20 @@ fn build_with_paste_items(
                 _ => brand::draw_inventory(&mut grid, rect, lx.startup),
             }
         }
+    }
+    let ai_web_indicator = (lx.entry == LxEntry::AiWeb)
+        .then(|| crate::app::state::resolve_ai_web_prompt_indicator(lx, ctx.ai_web_prompts));
+    if let (Some(indicator), Some(rect)) = (ai_web_indicator, lay.web_prompt_hint) {
+        let can_toggle = focused
+            && lx.is_web_home_toggleable()
+            && !lx.shell_mode()
+            && !lx.mention_visible()
+            && !lx.refer_active()
+            && lx.slash.is_none()
+            && lx.panel.is_none()
+            && lx.paste_panel().is_none()
+            && lx.text_paste_panel().is_none();
+        brand::draw_ai_web_prompt_hint(&mut grid, rect, indicator, can_toggle);
     }
 
     if let Some(rect) = lay.pending {
@@ -486,7 +530,7 @@ fn build_with_paste_items(
                     rect,
                     lx,
                     cache,
-                    custom_paste_items,
+                    ctx.custom_paste_items,
                 );
             }
             crate::app::state::TaskTab::External => {
@@ -495,7 +539,7 @@ fn build_with_paste_items(
                     rect,
                     lx,
                     cache,
-                    custom_paste_items,
+                    ctx.custom_paste_items,
                 );
             }
             crate::app::state::TaskTab::Btw => {
@@ -504,7 +548,7 @@ fn build_with_paste_items(
                     rect,
                     lx,
                     cache,
-                    custom_paste_items,
+                    ctx.custom_paste_items,
                 );
             }
             crate::app::state::TaskTab::Processes => {
@@ -529,7 +573,7 @@ fn build_with_paste_items(
                 page,
                 lx,
                 focused,
-                custom_paste_items,
+                ctx.custom_paste_items,
             )
             .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         }
@@ -541,7 +585,7 @@ fn build_with_paste_items(
             focused,
             lay.input_scroll,
             lay.input_visible,
-            custom_paste_items,
+            ctx.custom_paste_items,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry.uses_local_chat() {
@@ -554,11 +598,13 @@ fn build_with_paste_items(
             input::draw_top_rule_labels(
                 &mut grid,
                 input,
-                sandbox_mode,
+                ctx.sandbox_mode,
                 lx.sandbox_allow_all,
                 current_cwd,
                 is_switched,
             );
+        } else if let Some(indicator) = ai_web_indicator {
+            input::draw_ai_web_prompt_label(&mut grid, input, indicator);
         }
     }
     if let (Some(rect), Some(panel)) = (lay.panel, lx.panel.as_ref()) {
@@ -579,8 +625,7 @@ fn build_chat(
     focused: bool,
     lay: &Layout,
     cache: &mut PaneCache,
-    sandbox_mode: crate::config::sandbox::SandboxMode,
-    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+    ctx: LxRenderContext<'_>,
 ) -> (Grid, Option<(u16, u16)>, Option<history::StickyRow>) {
     let mut grid = Grid::new(area);
     // 输入框、ask 面板与后台任务列表占据同一矩形：历史区上沿与宽度都跟它走。
@@ -621,7 +666,7 @@ fn build_chat(
             lx,
             history_view.scroll,
             cache,
-            custom_paste_items,
+            ctx.custom_paste_items,
         );
         // 历史滚动条贴右缘一列（内容溢出时；轨道只覆盖 body）。
         if let Some(bar) = history::scrollbar(
@@ -653,7 +698,7 @@ fn build_chat(
                     rect,
                     lx,
                     cache,
-                    custom_paste_items,
+                    ctx.custom_paste_items,
                 );
             }
             crate::app::state::TaskTab::External => {
@@ -662,7 +707,7 @@ fn build_chat(
                     rect,
                     lx,
                     cache,
-                    custom_paste_items,
+                    ctx.custom_paste_items,
                 );
             }
             crate::app::state::TaskTab::Btw => {
@@ -671,7 +716,7 @@ fn build_chat(
                     rect,
                     lx,
                     cache,
-                    custom_paste_items,
+                    ctx.custom_paste_items,
                 );
             }
             crate::app::state::TaskTab::Processes => {
@@ -696,7 +741,7 @@ fn build_chat(
                 page,
                 lx,
                 focused,
-                custom_paste_items,
+                ctx.custom_paste_items,
             )
             .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         }
@@ -711,7 +756,7 @@ fn build_chat(
             focused,
             lay.input_scroll,
             lay.input_visible,
-            custom_paste_items,
+            ctx.custom_paste_items,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry.uses_local_chat() {
@@ -724,11 +769,15 @@ fn build_chat(
             input::draw_top_rule_labels(
                 &mut grid,
                 input,
-                sandbox_mode,
+                ctx.sandbox_mode,
                 lx.sandbox_allow_all,
                 current_cwd,
                 is_switched,
             );
+        } else if lx.entry == LxEntry::AiWeb {
+            let indicator =
+                crate::app::state::resolve_ai_web_prompt_indicator(lx, ctx.ai_web_prompts);
+            input::draw_ai_web_prompt_label(&mut grid, input, indicator);
         }
     }
     // 面板：块命令 / 粘贴 / 提及 / `/` 命令。

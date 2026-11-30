@@ -104,6 +104,13 @@ fn render_source_inner(
                 .draw(grid, content, scroll, block.start, source, block.source);
         }
     }
+    tint_expanded_summary_rows(
+        grid,
+        content,
+        scroll,
+        viewport_end,
+        &snapshot.summary_expanded_ranges,
+    );
     // 视口内真正画过的块刷新 LRU；快照重建本身不算使用。
     for key in used {
         cache.mark_used(key);
@@ -112,4 +119,34 @@ fn render_source_inner(
     // 两次快照重建之间（静置、只滚动）这是唯一的回收点。
     cache.reclaim();
     snapshot.total_rows
+}
+
+/// 为视口内可见的展开大折叠内容行补齐整行底色（不含 `« ...` 摘要头、不含右侧滚动条列）。
+///
+/// 必须在全部块绘制完成之后调用：`Grid::set` 会覆盖单元格样式；使用 `tint_row_bg_if_unset`
+/// 可在保留字符、前景色、修饰符与子块自带底色的前提下，连续覆盖内容行与组内空行。
+fn tint_expanded_summary_rows(
+    grid: &mut super::Grid,
+    content: Rect,
+    scroll: usize,
+    viewport_end: usize,
+    ranges: &[(usize, usize)],
+) {
+    if ranges.is_empty() || content.width == 0 {
+        return;
+    }
+    let summary_bg = crate::ui::style::chat_summary_expanded_bg();
+    let first = ranges.partition_point(|&(_, end)| end <= scroll);
+    for &(range_start, range_end) in &ranges[first..] {
+        if range_start >= viewport_end {
+            break;
+        }
+        let vis_start = range_start.max(scroll);
+        let vis_end = range_end.min(viewport_end);
+        for content_row in vis_start..vis_end {
+            if let Some(y) = super::visible_row(content, scroll, content_row) {
+                grid.tint_row_bg_if_unset(content.x, y, content.width, summary_bg);
+            }
+        }
+    }
 }

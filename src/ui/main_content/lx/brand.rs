@@ -374,6 +374,78 @@ pub(super) fn draw_tip(grid: &mut Grid, rect: Rect, entry: LxEntry) {
     grid.put(start + prefix_w, rect.y, rest, style::muted());
 }
 
+/// 绘制 AI Web 首页站点行正下方的提示词注入状态说明（居中，窄宽或当前不可切换时省略快捷键提示再截断）。
+pub(super) fn draw_ai_web_prompt_hint(
+    grid: &mut Grid,
+    rect: Rect,
+    indicator: crate::app::state::AiWebPromptIndicator,
+    can_toggle: bool,
+) {
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+    let primary_style = style::ai_web_prompt_home(indicator);
+    let (primary, suffix) = match indicator {
+        crate::app::state::AiWebPromptIndicator::Active => (
+            format!(
+                "{} {}",
+                text::agent::STEP_MARK_DOT_FILLED,
+                text::LX_AI_WEB_PROMPT_HOME_ON
+            ),
+            can_toggle.then(|| {
+                format!(
+                    " {} {}",
+                    text::LX_ENTRY_SEPARATOR,
+                    text::LX_AI_WEB_PROMPT_HOME_TOGGLE_HINT
+                )
+            }),
+        ),
+        crate::app::state::AiWebPromptIndicator::Off => (
+            format!(
+                "{} {}",
+                text::agent::STEP_MARK_DOT_HOLLOW,
+                text::LX_AI_WEB_PROMPT_HOME_OFF
+            ),
+            can_toggle.then(|| {
+                format!(
+                    " {} {}",
+                    text::LX_ENTRY_SEPARATOR,
+                    text::LX_AI_WEB_PROMPT_HOME_TOGGLE_HINT
+                )
+            }),
+        ),
+        crate::app::state::AiWebPromptIndicator::Unconfigured => (
+            format!(
+                "{} {}",
+                text::agent::STEP_MARK_DOT_HOLLOW,
+                text::LX_AI_WEB_PROMPT_HOME_NONE
+            ),
+            None,
+        ),
+    };
+    let primary_w = primary.width();
+    let suffix_w = suffix.as_ref().map_or(0, |s| s.width());
+    let show_suffix = suffix.is_some() && primary_w + suffix_w <= usize::from(rect.width);
+    if show_suffix {
+        let total_w = u16::try_from(primary_w + suffix_w).unwrap_or(rect.width);
+        let x = rect.x + rect.width.saturating_sub(total_w) / 2;
+        grid.put(x, rect.y, &primary, primary_style);
+        if let Some(suf) = suffix.as_deref() {
+            grid.put(
+                x.saturating_add(u16::try_from(primary_w).unwrap_or(0)),
+                rect.y,
+                suf,
+                style::muted(),
+            );
+        }
+    } else {
+        let clipped = text::truncate_to_width(&primary, usize::from(rect.width));
+        let clipped_w = u16::try_from(clipped.width()).unwrap_or(rect.width);
+        let x = rect.x + rect.width.saturating_sub(clipped_w) / 2;
+        grid.put(x, rect.y, &clipped, primary_style);
+    }
+}
+
 /// 标签页式入口：标签按该入口 logo 粉→蓝渐变着色、选中加粗；横排用 `·` 分隔。
 pub(super) fn draw_entries(
     grid: &mut Grid,

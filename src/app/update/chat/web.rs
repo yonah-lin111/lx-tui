@@ -184,10 +184,40 @@ pub fn try_send_ai_web(
         return false;
     }
     state.prompt_history.record(&draft);
+    let (site, is_first_turn) = match state.pane_anywhere(pane) {
+        Some(target) => {
+            let no_remote_session = target
+                .lx
+                .chat
+                .session_id
+                .as_deref()
+                .and_then(ai_web_remote_session)
+                .is_none();
+            let no_completed_reply = !target
+                .lx
+                .chat
+                .messages
+                .iter()
+                .any(|m| m.role == "assistant" && m.status == "complete");
+            let first_turn =
+                target.lx.chat.messages.is_empty() || (no_remote_session && no_completed_reply);
+            (target.lx.ai_web_site, first_turn)
+        }
+        None => return false,
+    };
+    let injected_prompt = is_first_turn
+        .then(|| state.ai_web_prompts.active_prompt(site).map(str::to_string))
+        .flatten();
+    let wire_prompt = match injected_prompt.as_deref() {
+        Some(sys) => crate::chat::prepare::wrap_ai_web_prompt(sys, &prepared.web_prompt),
+        None => prepared.web_prompt,
+    };
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    let site = target.lx.ai_web_site;
+    if is_first_turn {
+        target.lx.ai_web_session_prompt_injected = Some(injected_prompt.is_some());
+    }
     let config = target.lx.ai_web_config;
     let (model_id, thinking_id) = config.active_model_and_thinking(site);
     let assistant_model_label = ai_web_assistant_label(site, config);
@@ -287,7 +317,7 @@ pub fn try_send_ai_web(
         site,
         model: model_id.to_string(),
         thinking: thinking_id.to_string(),
-        prompt: prepared.web_prompt,
+        prompt: wire_prompt,
         files: prepared.files,
         keep_files: prepared.keep_files,
         edit_user_index,
@@ -394,6 +424,7 @@ pub fn rewind_ai_web(state: &mut AppState, pane: PaneId) -> bool {
     if target.lx.chat.messages.is_empty() {
         target.lx.chat.session_title = None;
         target.lx.chat.session_title_palette = 0;
+        target.lx.ai_web_session_prompt_injected = None;
     }
     let remaining_users = target
         .lx
@@ -654,11 +685,13 @@ pub fn on_ai_web_session_loaded(
     target.lx.ai_web_site_focus = false;
     target.lx.ai_web_edit_user_index = None;
     target.lx.ai_web_edit_cloud_files.clear();
+    target.lx.ai_web_session_prompt_injected = None;
     target.lx.chat.session_id = Some(session_id.clone());
     target.lx.chat.set_session_title(title);
 
     let mut views = Vec::with_capacity(messages.len());
     let mut turn_index: i64 = 0;
+    let mut first_user_injected: Option<bool> = None;
     for (idx, item) in messages.into_iter().enumerate() {
         let sequence = i64::try_from(idx + 1).unwrap_or(1);
         let msg_id = format!("{session_id}-m-{}", idx + 1);
@@ -666,10 +699,15 @@ pub fn on_ai_web_session_loaded(
             if idx > 0 {
                 turn_index = turn_index.saturating_add(1);
             }
-            let mut raw_content = if item.text.trim().is_empty() {
+            let (stripped_text, was_injected) =
+                crate::chat::prepare::strip_ai_web_injected_prompt(&item.text);
+            if first_user_injected.is_none() {
+                first_user_injected = Some(was_injected);
+            }
+            let mut raw_content = if stripped_text.trim().is_empty() {
                 String::new()
             } else {
-                item.text.trim_end().to_string()
+                stripped_text.trim_end().to_string()
             };
             let mut attachments = Vec::with_capacity(item.files.len());
             for (att_idx, name) in item.files.into_iter().enumerate() {
@@ -830,10 +868,45 @@ pub fn on_ai_web_session_loaded(
         }
     }
     target.lx.chat.messages = views;
+    target.lx.ai_web_session_prompt_injected = first_user_injected;
     target.lx.chat.follow_bottom = true;
     crate::app::update::clear_lx_selection_for(state, pane);
     super::refresh_lx_status(state, pane);
     crate::app::update::mark_pane_layout_dirty(state, pane);
+    true
+}
+
+/// Web 首页按 `Shift+Tab` 切换当前站点的提示词注入开关。
+///
+/// - 当前站点未配置提示词时：不切为 On，并在当前窗格内弹 Warning Toast；
+/// - 已配置提示词时：翻转该站点 `enabled` 开关并入队 `Effect::SaveAiWebPromptEnabled` 持久化。
+pub fn toggle_ai_web_prompt_injection(state: &mut AppState, pane: PaneId) -> bool {
+    let Some(site) = state
+        .pane_anywhere(pane)
+        .filter(|target| target.lx.is_web_home_toggleable())
+        .map(|target| target.lx.ai_web_site)
+    else {
+        return false;
+    };
+    if !state.ai_web_prompts.has_prompt(site) {
+        crate::app::update::show_lx_toast(
+            state,
+            pane,
+            crate::app::toast::Toast::new(
+                crate::app::toast::ToastKind::Warning,
+                text::lx_ai_web_prompt_not_configured(site),
+                Some(pane),
+                std::time::Instant::now(),
+            ),
+        );
+        return true;
+    }
+    let next_enabled = !state.ai_web_prompts.site(site).enabled;
+    state.ai_web_prompts.site_mut(site).enabled = next_enabled;
+    state.effects.push(Effect::SaveAiWebPromptEnabled {
+        site,
+        enabled: next_enabled,
+    });
     true
 }
 

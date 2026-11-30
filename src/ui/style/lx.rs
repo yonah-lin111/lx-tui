@@ -170,6 +170,15 @@ pub fn chat_expanded_bg() -> Style {
 /// 展开块的整行底色。
 const CHAT_EXPANDED_BG: u8 = 236;
 
+/// 工具折叠摘要组（大折叠）展开后内容区的整行背景（参考 Claude Code 暗色展开块，
+/// 比普通用户消息底色 `Indexed 236` 略暗半档，避免与用户提问气泡混淆）。
+pub fn chat_summary_expanded_bg() -> Style {
+    Style::default().bg(Color::Indexed(CHAT_SUMMARY_EXPANDED_BG))
+}
+
+/// 大折叠展开内容区整行底色：`Indexed 235`（`#262626`）。
+const CHAT_SUMMARY_EXPANDED_BG: u8 = 235;
+
 /// 工具行的只读元信息（`read` 的行范围）：退回 `muted()`。
 pub fn chat_tool_range() -> Style {
     muted()
@@ -282,6 +291,31 @@ pub fn ai_web_site_label_style(
         base.add_modifier(Modifier::BOLD)
     } else {
         base
+    }
+}
+
+/// AI Web 输入框顶边框提示词注入状态色（显式去掉 DIM/BOLD、无背景色，与 `sandbox_mode_on_border` 一致）：
+/// `Active` 亮绿、`Off` / `Unconfigured` 边框次要灰。
+pub fn ai_web_prompt_on_border(indicator: crate::app::state::AiWebPromptIndicator) -> Style {
+    match indicator {
+        crate::app::state::AiWebPromptIndicator::Active => Style::default()
+            .fg(Color::Green)
+            .remove_modifier(Modifier::DIM)
+            .remove_modifier(Modifier::BOLD),
+        crate::app::state::AiWebPromptIndicator::Off
+        | crate::app::state::AiWebPromptIndicator::Unconfigured => super::muted_on_border(),
+    }
+}
+
+/// AI Web 首页站点下方提示词注入说明主文案色：`Active` 亮绿（显式去 DIM/BOLD）、其余 `muted`。
+pub fn ai_web_prompt_home(indicator: crate::app::state::AiWebPromptIndicator) -> Style {
+    match indicator {
+        crate::app::state::AiWebPromptIndicator::Active => Style::default()
+            .fg(Color::Green)
+            .remove_modifier(Modifier::DIM)
+            .remove_modifier(Modifier::BOLD),
+        crate::app::state::AiWebPromptIndicator::Off
+        | crate::app::state::AiWebPromptIndicator::Unconfigured => muted(),
     }
 }
 

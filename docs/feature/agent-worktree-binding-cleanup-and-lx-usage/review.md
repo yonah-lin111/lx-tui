@@ -2,7 +2,7 @@
 
 - **评审范围**：分支 `feat/agent-worktree-binding-cleanup-and-lx-usage`（对比基线 `merge-base dev HEAD` = `7cba7c74`，截至提交 `c6f7f6b7`），涵盖 Phase 1（关闭 Agent 资源释放与全应用退出清理）、Phase 2（移除底部缓存命中 + `/usage` 命令与 `/rewind` + `◆ Usage` 系统事件卡）、Phase 3（左侧栏 Agents Git Worktree 绑定、多信号自动探测与 2/3 行混排渲染）以及 `design.md` / `task.md` / `AGENTS.md` 规范合规性。
 - **排序说明**：按严重度由高到低排列（`P0` → `P1` → `P2` → `P3`），每项列出关键点、错误原因与修复方案。
-- **当前状态**：**`P0`–`P3` 全部条目已修复并完成验证**（`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 全绿，受影响模块 757 项单元测试全部通过，全部修改生产文件 `<= 998` 行、测试文件 `<= 1498` 行，生产代码零 `unwrap()`/`expect()`）。待用户运行 `cargo run` 交互验收后合入 `dev`。
+- **当前状态**：**`P0`–`P3` 全部条目已修复并合入 `dev`**（`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 全绿，受影响模块测试全部通过，全部修改生产文件 `<= 999` 行、测试文件 `<= 1498` 行，生产代码零 `unwrap()`/`expect()`；已清理原 worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage`、分支 `feat/agent-worktree-binding-cleanup-and-lx-usage` 与对应隔离库）。
 
 ---
 

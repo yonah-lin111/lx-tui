@@ -130,6 +130,9 @@ pub(crate) struct HistorySnapshot {
     pub(crate) thinking: Vec<(usize, usize, (usize, usize))>,
     /// 可折叠块的内容行区间。
     pub(crate) cards: Vec<CardRegion>,
+    /// 展开态工具折叠摘要组的内容行区间 `[start, end)`（不含顶部 `« ...` 摘要头，
+    /// 包含组内所有展开块及其间空行；按 `start` 严格递增且互不重叠）。
+    pub(crate) summary_expanded_ranges: Vec<(usize, usize)>,
     /// 内容总行数（滚动上限用）。
     pub(crate) total_rows: usize,
 }

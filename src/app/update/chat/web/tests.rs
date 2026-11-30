@@ -1225,3 +1225,248 @@ fn resumed_cloud_session_with_parentheses_in_filename_renders_and_rewinds_roundt
             && keep_files == &vec!["shot (1).png".to_string()]
     )));
 }
+
+#[test]
+fn first_turn_injects_xml_prompt_and_hides_it_from_user_message_then_locks_turn_two() {
+    let (mut state, pane) = ai_web_state();
+    state.ai_web_prompts.deepseek.enabled = true;
+    state.ai_web_prompts.deepseek.prompt = "Respond in bullet points.".into();
+
+    // 首轮发送：发往网页带 XML，TUI 消息仅存原样草稿，并锁定为 Some(true)
+    draft(&mut state, pane, "Explain async Rust");
+    assert!(super::super::try_send(&mut state, pane));
+
+    let wire_prompt = state.effects.iter().find_map(|effect| match effect {
+        Effect::StartAiWebStream { prompt, .. } => Some(prompt.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        wire_prompt.as_deref(),
+        Some(
+            "<system_prompt source=\"lx-web\">\nRespond in bullet points.\n</system_prompt>\n\nExplain async Rust"
+        )
+    );
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.chat.messages[0].text(), "Explain async Rust");
+    assert_eq!(target.lx.ai_web_session_prompt_injected, Some(true));
+    assert_eq!(
+        crate::app::state::resolve_ai_web_prompt_indicator(&target.lx, &state.ai_web_prompts),
+        crate::app::state::AiWebPromptIndicator::Active
+    );
+
+    // 即使在对话中途关闭全局开关，首轮锁定态保持 Active，且第 2 轮不再重复注入
+    state.ai_web_prompts.deepseek.enabled = false;
+    finish(&mut state, pane);
+    state.effects.clear();
+
+    draft(&mut state, pane, "Second question");
+    assert!(super::super::try_send(&mut state, pane));
+    let turn2_wire = state.effects.iter().find_map(|effect| match effect {
+        Effect::StartAiWebStream { prompt, .. } => Some(prompt.clone()),
+        _ => None,
+    });
+    assert_eq!(turn2_wire.as_deref(), Some("Second question"));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.ai_web_session_prompt_injected, Some(true));
+}
+
+#[test]
+fn rewind_turn_one_resets_lock_and_reapplies_current_toggle_while_turn_two_keeps_lock() {
+    let (mut state, pane) = ai_web_state();
+    state.ai_web_prompts.deepseek.enabled = true;
+    state.ai_web_prompts.deepseek.prompt = "Always cite assumptions.".into();
+
+    // 第 1 轮发送并完成
+    draft(&mut state, pane, "turn 1");
+    assert!(super::super::try_send(&mut state, pane));
+    finish(&mut state, pane);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ai_web_session_prompt_injected,
+        Some(true)
+    );
+
+    // 第 2 轮发送并完成
+    state.effects.clear();
+    draft(&mut state, pane, "turn 2");
+    assert!(super::super::try_send(&mut state, pane));
+    finish(&mut state, pane);
+
+    // /rewind 撤回第 2 轮：messages 非空，锁定态保持 Some(true)
+    draft(&mut state, pane, "/rewind");
+    assert!(super::super::try_send(&mut state, pane));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.chat.messages.len(), 2);
+    assert_eq!(target.lx.ai_web_session_prompt_injected, Some(true));
+
+    // 再 /rewind 撤回第 1 轮：messages 归空，复位为 None，允许重新按当前开关生效
+    draft(&mut state, pane, "/rewind");
+    assert!(super::super::try_send(&mut state, pane));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.chat.messages.is_empty());
+    assert_eq!(target.lx.ai_web_session_prompt_injected, None);
+    assert!(target.lx.is_web_home_toggleable());
+
+    // 在回到首页后切为关闭并重发：不再注入 XML，且重新锁定为 Some(false)
+    state.ai_web_prompts.deepseek.enabled = false;
+    state.effects.clear();
+    assert!(super::super::try_send(&mut state, pane));
+    let resend_wire = state.effects.iter().find_map(|effect| match effect {
+        Effect::StartAiWebStream { prompt, .. } => Some(prompt.clone()),
+        _ => None,
+    });
+    assert_eq!(resend_wire.as_deref(), Some("turn 1"));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ai_web_session_prompt_injected,
+        Some(false)
+    );
+}
+
+#[test]
+fn resume_strips_lx_web_xml_prompt_and_restores_session_injection_lock() {
+    let (mut state, pane) = ai_web_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .loading_session = true;
+
+    assert!(on_ai_web_session_loaded(
+        &mut state,
+        pane,
+        "ai-web-ds-resumed".into(),
+        Some("Resumed".into()),
+        vec![
+            crate::chat::web::AiWebHistoryMessage {
+                role: "user".into(),
+                thinking: String::new(),
+                thinking_ms: None,
+                text: "<system_prompt source=\"lx-web\">\nHidden system rule\n</system_prompt>\n\nVisible question"
+                    .into(),
+                files: vec!["notes.md".into()],
+                images: Vec::new(),
+                created_at_ms: 1000,
+            },
+            crate::chat::web::AiWebHistoryMessage {
+                role: "assistant".into(),
+                thinking: String::new(),
+                thinking_ms: None,
+                text: "Answer".into(),
+                files: Vec::new(),
+                images: Vec::new(),
+                created_at_ms: 2000,
+            },
+        ],
+    ));
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.chat.messages[0].text(),
+        "Visible question @[refer-file](notes.md)"
+    );
+    assert_eq!(target.lx.ai_web_session_prompt_injected, Some(true));
+
+    // 切站点或 /new 均清除会话锁定态
+    crate::app::update::set_ai_web_site(&mut state, pane, AiWebSite::Gemini);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ai_web_session_prompt_injected,
+        None
+    );
+
+    // 未带 lx-web 标签的普通会话恢复后锁定为 Some(false)，且保留用户手写 <system_prompt>
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .loading_session = true;
+    assert!(on_ai_web_session_loaded(
+        &mut state,
+        pane,
+        "ai-web-gm-plain".into(),
+        None,
+        vec![crate::chat::web::AiWebHistoryMessage {
+            role: "user".into(),
+            thinking: String::new(),
+            thinking_ms: None,
+            text: "<system_prompt>user literal</system_prompt>\nHello".into(),
+            files: Vec::new(),
+            images: Vec::new(),
+            created_at_ms: 1000,
+        }],
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.chat.messages[0].text(),
+        "<system_prompt>user literal</system_prompt>\nHello"
+    );
+    assert_eq!(target.lx.ai_web_session_prompt_injected, Some(false));
+
+    assert!(crate::app::update::new_session(&mut state, pane));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ai_web_session_prompt_injected,
+        None
+    );
+}
+
+#[test]
+fn failed_first_turn_still_injects_xml_prompt_on_retry() {
+    let (mut state, pane) = ai_web_state();
+    state.ai_web_prompts.deepseek.enabled = true;
+    state.ai_web_prompts.deepseek.prompt = "Keep brief.".into();
+
+    draft(&mut state, pane, "first attempt");
+    assert!(super::super::try_send(&mut state, pane));
+    let key = match &state.pane_anywhere(pane).expect("pane").lx.chat.request {
+        RequestState::Streaming { key, .. } => key.clone(),
+        other => panic!("expected streaming request, got {other:?}"),
+    };
+    assert!(super::super::on_stream_finished(
+        &mut state,
+        &key,
+        &StopReason::Failed {
+            code: "network error".into(),
+        },
+        Usage::default(),
+        Usage::default(),
+        Default::default(),
+    ));
+
+    state.effects.clear();
+    draft(&mut state, pane, "second attempt");
+    assert!(super::super::try_send(&mut state, pane));
+
+    let wire_prompt = state.effects.iter().find_map(|effect| match effect {
+        Effect::StartAiWebStream { prompt, .. } => Some(prompt.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        wire_prompt.as_deref(),
+        Some("<system_prompt source=\"lx-web\">\nKeep brief.\n</system_prompt>\n\nsecond attempt")
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ai_web_session_prompt_injected,
+        Some(true)
+    );
+}

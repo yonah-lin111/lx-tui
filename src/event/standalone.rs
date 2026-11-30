@@ -108,6 +108,13 @@ async fn run_loop(
             crate::config::openclaw::OpenClawSettings::default()
         }
     };
+    state.ai_web_prompts = match crate::config::web::load_ai_web_prompts() {
+        Ok(cfg) => cfg,
+        Err(error) => {
+            tracing::warn!(%error, "loading web.json failed; using defaults");
+            crate::config::web::AiWebPromptsConfig::default()
+        }
+    };
     let (_, _, used_auto_detect) =
         crate::config::openclaw::effective_connection_params(&state.openclaw_config);
     state.openclaw.used_auto_detect = used_auto_detect;
@@ -280,7 +287,11 @@ async fn run_loop(
             &state.openclaw_config,
             &chat::openclaw::active_automation_gateways(state),
         );
+        let saved_ai_web_prompt = super::config_reload::has_save_ai_web_prompt_enabled(state);
         dirty |= chat::pump_chat_streams(state, &mut chat_streams, &sender, persistence);
+        if saved_ai_web_prompt {
+            disk_config.mark_synced(state);
+        }
         dirty |= super::cleanup::apply_standalone_cleanup_effects(
             state,
             &mut chat_streams,

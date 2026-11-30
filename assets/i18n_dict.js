@@ -953,5 +953,26 @@ const I18N_ZH = {
   'Repository hook trust revoked': '已撤销仓库 Hook 信任',
   'No project selected for Project Local hooks': '未选择用于保存项目本机 Hook 的项目',
   'Hooks settings saved': 'Hooks 配置已保存',
-  '{n} hook(s)': '{n} 条 Hook'
+  '{n} hook(s)': '{n} 条 Hook',
+  'Discard unsaved changes?': '是否放弃未保存的更改？',
+
+  // ===== Settings -> AI Web =====
+  'AI Web': 'AI Web',
+  'DeepSeek': 'DeepSeek',
+  'Gemini': 'Gemini',
+  'Grok': 'Grok',
+  'Prompt Injection': '提示词注入',
+  'Prepended on the first turn wrapped in an XML tag (<system_prompt source="lx-web">) and hidden from TUI user messages. Toggle on the Web home screen with Shift+Tab.': '仅在首轮对话前以 XML 标签（<system_prompt source="lx-web">）前置注入，并在 TUI 用户消息中隐藏。可在 Web 首页按 Shift+Tab 切换。',
+  'Enable prompt injection by default': '默认开启提示词注入',
+  'Injected prompt': '注入提示词',
+  'Enter system instructions injected on the first turn for DeepSeek…': '输入在首轮对话中为 DeepSeek 注入的系统指令…',
+  'Enter system instructions injected on the first turn for Gemini…': '输入在首轮对话中为 Gemini 注入的系统指令…',
+  'Enter system instructions injected on the first turn for Grok…': '输入在首轮对话中为 Grok 注入的系统指令…',
+  'Prompt must not contain </system_prompt>': '提示词不能包含 </system_prompt>',
+  'Prompt contains unsupported control characters': '提示词包含不支持的控制字符',
+  'Prompt exceeds {max} characters': '提示词超过 {max} 个字符上限',
+  'No prompt configured': '未配置提示词',
+  'Injection enabled by default': '默认开启注入',
+  'Injection disabled by default': '默认关闭注入',
+  'AI Web prompts saved': 'AI Web 提示词已保存'
 };

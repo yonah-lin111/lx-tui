@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/agent-worktree-binding-cleanup-and-lx-usage/`
 - **关联任务清单**：[`task.md`](task.md)
-- **状态**：已确认，执行中（worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage` / 分支 `feat/agent-worktree-binding-cleanup-and-lx-usage`）
+- **状态**：**已完成并合入 `dev`**（原 worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage`、分支 `feat/agent-worktree-binding-cleanup-and-lx-usage` 与对应隔离库已清理）
 - **规范依据**：
   - `AGENTS.md`
   - `docs/standards/project-directory-structure.md`

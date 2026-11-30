@@ -96,6 +96,42 @@ pub(super) fn draw_top_rule_labels(
     );
 }
 
+/// 在 AI Web 输入框顶边框（`rect.y`）右上角绘制提示词注入状态标签
+/// （无外侧空格、无背景色、最右侧保留 1 列 `─`；窄宽自动降级或隐藏）。
+pub(super) fn draw_ai_web_prompt_label(
+    grid: &mut Grid,
+    rect: ratatui::layout::Rect,
+    indicator: crate::app::state::AiWebPromptIndicator,
+) {
+    if rect.width == 0 || rect.height < 3 {
+        return;
+    }
+    let candidates: &[&str] = match indicator {
+        crate::app::state::AiWebPromptIndicator::Active => &[
+            text::LX_AI_WEB_PROMPT_BADGE_ON,
+            text::LX_AI_WEB_PROMPT_BADGE_ON_SHORT,
+        ],
+        crate::app::state::AiWebPromptIndicator::Off => &[
+            text::LX_AI_WEB_PROMPT_BADGE_OFF,
+            text::LX_AI_WEB_PROMPT_BADGE_OFF_SHORT,
+        ],
+        crate::app::state::AiWebPromptIndicator::Unconfigured => &[
+            text::LX_AI_WEB_PROMPT_BADGE_NONE,
+            text::LX_AI_WEB_PROMPT_BADGE_NONE_SHORT,
+        ],
+    };
+    let label_style = style::ai_web_prompt_on_border(indicator);
+    for label in candidates {
+        let label_w = u16::try_from(display_width(label)).unwrap_or(u16::MAX);
+        // 至少保留左侧 `INPUT_PREFIX` 列横线与最右 1 列 `─`。
+        if rect.width > label_w.saturating_add(INPUT_PREFIX) {
+            let x = rect.right().saturating_sub(label_w).saturating_sub(1);
+            grid.put(x, rect.y, label, label_style);
+            break;
+        }
+    }
+}
+
 /// 绘制输入框并返回光标绝对坐标（`(row, column)`）；未聚焦或空间不足（宽 0 / 高 < 3）时为 None。
 #[cfg(test)]
 pub(super) fn draw(

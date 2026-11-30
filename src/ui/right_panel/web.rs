@@ -23,16 +23,19 @@ pub(super) fn render(
         .lx_selection
         .as_ref()
         .filter(|sel| sel.pane() == pane_id);
-    main_content::lx::render_with_paste_items(
+    main_content::lx::render_with_context(
         inner,
         frame.buffer_mut(),
         &state.right_web.lx,
         state.web_focused(),
         selection,
         cache.pane(pane_id),
-        state.effective_sandbox_for_pane(pane_id).mode,
-        None,
-        &state.paste_config.custom_items,
+        main_content::lx::LxRenderContext {
+            sandbox_mode: state.effective_sandbox_for_pane(pane_id).mode,
+            openclaw: None,
+            custom_paste_items: &state.paste_config.custom_items,
+            ai_web_prompts: &state.ai_web_prompts,
+        },
     )
     .map(|(row, col)| (inner.x.saturating_add(col), inner.y.saturating_add(row)))
 }

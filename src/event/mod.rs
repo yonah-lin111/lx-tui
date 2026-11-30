@@ -347,6 +347,13 @@ async fn run_loop(
             crate::config::openclaw::OpenClawSettings::default()
         }
     };
+    state.ai_web_prompts = match crate::config::web::load_ai_web_prompts() {
+        Ok(cfg) => cfg,
+        Err(error) => {
+            tracing::warn!(%error, "loading web.json failed; using defaults");
+            crate::config::web::AiWebPromptsConfig::default()
+        }
+    };
     let (_, _, used_auto_detect) =
         crate::config::openclaw::effective_connection_params(&state.openclaw_config);
     state.openclaw.used_auto_detect = used_auto_detect;
@@ -579,7 +586,11 @@ async fn run_loop(
             &state.openclaw_config,
             &chat::openclaw::active_automation_gateways(state),
         );
+        let saved_ai_web_prompt = config_reload::has_save_ai_web_prompt_enabled(state);
         dirty |= chat::pump_chat_streams(state, &mut chat_streams, &sender, persistence);
+        if saved_ai_web_prompt {
+            disk_config.mark_synced(state);
+        }
         dirty |= cleanup::apply_cleanup_effects(
             state,
             &mut chat_streams,
@@ -833,51 +844,12 @@ async fn run_loop(
                 }
             }
             message = receiver.recv() => {
-                if let Some(message) = message {
-                    let mut wrote_connect = config_reload::is_connect_disk_write(&message);
-                    let mut sync_openclaw_status = matches!(
-                        &message,
-                        AppEvent::OpenClaw(crate::openclaw::GatewayOpenClawEvent {
-                            event: crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
-                                | crate::openclaw::OpenClawEvent::CatalogLoaded { .. },
-                            ..
-                        })
-                    );
-                    let mut wrote_openclaw = matches!(
-                        &message,
-                        AppEvent::OpenClawAutoDetected {
-                            detection: Some(_),
-                            ..
-                        }
-                    );
-                    if let AppEvent::AgentSessionSynced {
-                        generation,
-                        ref updates,
-                        ref last_seen_ts,
-                    } = message
-                    {
-                        agent_session::record_sync_tracker(
-                            &mut agent_session_tracker,
-                            generation,
-                            updates,
-                            last_seen_ts.clone(),
-                        );
-                    }
-                    if let AppEvent::AgentWorktreeCwdsSynced { generation, updates } = message {
-                        if agent_worktree_monitor.finish_sync(generation) {
-                            let _ = agent_worktree::apply_cwd_updates(state, updates);
-                        }
-                    } else {
-                        handle_app_event(
-                            message,
-                            state,
-                            &mut sessions,
-                            &mut git_inflight,
-                            &mut chat_streams,
-                            persistence,
-                        );
-                    }
-                    while let Ok(message) = receiver.try_recv() {
+                if let Some(first) = message {
+                    let mut wrote_connect = false;
+                    let mut sync_openclaw_status = false;
+                    let mut wrote_openclaw = false;
+                    let mut pending = Some(first);
+                    while let Some(message) = pending.take().or_else(|| receiver.try_recv().ok()) {
                         wrote_connect |= config_reload::is_connect_disk_write(&message);
                         sync_openclaw_status |= matches!(
                             &message,
@@ -907,8 +879,7 @@ async fn run_loop(
                                 last_seen_ts.clone(),
                             );
                         }
-                        if let AppEvent::AgentWorktreeCwdsSynced { generation, updates } = message
-                        {
+                        if let AppEvent::AgentWorktreeCwdsSynced { generation, updates } = message {
                             if agent_worktree_monitor.finish_sync(generation) {
                                 let _ = agent_worktree::apply_cwd_updates(state, updates);
                             }

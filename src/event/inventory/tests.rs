@@ -470,4 +470,25 @@ fn drain_settings_events_applies_openclaw_changed() {
         None,
     ));
     assert_eq!(state.openclaw_config, updated);
+
+    let mut next_prompts = crate::config::web::AiWebPromptsConfig::default();
+    next_prompts.deepseek.enabled = false;
+    next_prompts.deepseek.prompt = "Keep concise.".into();
+    next_prompts.grok.prompt = "Use timeline.".into();
+    tx.send(SettingsEvent::AiWebPromptsChanged(Box::new(
+        next_prompts.clone(),
+    )))
+    .expect("send AiWebPromptsChanged");
+
+    assert!(drain_settings_events(
+        &mut rx,
+        &mut state,
+        &persistence,
+        &mut config,
+        &mut commands_reload,
+        &mut skills_reload,
+        &mut mcp_statuses,
+        None,
+    ));
+    assert_eq!(state.ai_web_prompts, next_prompts);
 }

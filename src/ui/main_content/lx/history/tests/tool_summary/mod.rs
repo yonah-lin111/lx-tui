@@ -19,6 +19,7 @@ use crate::chat::agent::AgentRole;
 use crate::db::chat::SubagentRecord;
 use crate::ui::main_content::lx as lx_ui;
 
+mod background;
 mod streaming;
 
 fn part(p: i64, part: ChatPartView) -> AssistantStepView {

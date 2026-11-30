@@ -12,6 +12,55 @@ use super::{
     strip_marker_ranges,
 };
 
+/// AI Web 注入提示词的 XML 起始标签（带 `source="lx-web"` 以与用户手写标签区分）。
+pub const AI_WEB_SYSTEM_PROMPT_OPEN_TAG: &str = "<system_prompt source=\"lx-web\">";
+/// AI Web 注入提示词的 XML 闭合标签（与 `config::web` 共享唯一常量）。
+pub use crate::config::web::AI_WEB_SYSTEM_PROMPT_CLOSE_TAG;
+
+/// 将站点提示词以 XML 标签前置拼接到首轮发往网页端的消息正文。
+///
+/// - `injected_prompt` trim 后为空时原样返回 `user_prompt`；
+/// - `user_prompt` trim 后为空（例如仅上传文件/图片）时仅返回 XML 标签块，不附加多余空行。
+pub fn wrap_ai_web_prompt(injected_prompt: &str, user_prompt: &str) -> String {
+    let normalized = injected_prompt.replace("\r\n", "\n").replace('\r', "\n");
+    let injected = normalized.trim();
+    if injected.is_empty() {
+        return user_prompt.to_string();
+    }
+    let block =
+        format!("{AI_WEB_SYSTEM_PROMPT_OPEN_TAG}\n{injected}\n{AI_WEB_SYSTEM_PROMPT_CLOSE_TAG}");
+    if user_prompt.trim().is_empty() {
+        block
+    } else {
+        format!("{block}\n\n{user_prompt}")
+    }
+}
+
+/// 剥离用户消息开头的 `<system_prompt source="lx-web">...</system_prompt>` 块。
+///
+/// 返回 `(剥离后的正文, 是否命中并剥离)`。
+/// 仅当消息开头（忽略前导空白）完整匹配起始与闭合标签时剥离；未匹配时原样返回且标记为 `false`。
+pub fn strip_ai_web_injected_prompt(raw: &str) -> (String, bool) {
+    let trimmed = raw.trim_start();
+    let Some(after_open) = trimmed.strip_prefix(AI_WEB_SYSTEM_PROMPT_OPEN_TAG) else {
+        return (raw.to_string(), false);
+    };
+    // 起始标签后必须紧跟换行或直接闭合（防止匹配 `<system_prompt source="lx-web">extra` 伪造前缀）
+    if !after_open.is_empty()
+        && !after_open.starts_with('\n')
+        && !after_open.starts_with("\r\n")
+        && !after_open.starts_with(AI_WEB_SYSTEM_PROMPT_CLOSE_TAG)
+    {
+        return (raw.to_string(), false);
+    }
+    let Some(close_idx) = after_open.find(AI_WEB_SYSTEM_PROMPT_CLOSE_TAG) else {
+        return (raw.to_string(), false);
+    };
+    let rest = &after_open[close_idx + AI_WEB_SYSTEM_PROMPT_CLOSE_TAG.len()..];
+    let cleaned = rest.trim_start_matches(['\r', '\n']);
+    (cleaned.to_string(), true)
+}
+
 /// AI Web 消息准备错误。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AiWebPrepareError {

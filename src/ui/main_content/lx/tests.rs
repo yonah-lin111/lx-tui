@@ -1002,3 +1002,163 @@ fn lx_input_highlights_inline_code_and_list_markers() {
     }
     assert!(marker_colored, "列表符号有强调色");
 }
+
+#[test]
+fn ai_web_renders_home_hint_and_border_badge_in_home_and_chat_without_affecting_site_hit() {
+    use crate::app::state::{AiWebSite, ChatMessageView, ChatPartView, LxChat, LxEntry};
+    use crate::chat::events::PartKind;
+    use crate::config::web::AiWebPromptsConfig;
+
+    let area = Rect::new(0, 0, 72, 26);
+    let mut lx = Lx::new();
+    lx.entry = LxEntry::AiWeb;
+    lx.ai_web_site = AiWebSite::Deepseek;
+
+    let mut prompts = AiWebPromptsConfig::default();
+    prompts.deepseek.enabled = true;
+    prompts.deepseek.prompt = "Always summarize first.".into();
+
+    let render_page_with_focus =
+        |lx: &Lx, prompts: &AiWebPromptsConfig, area: Rect, focused: bool| -> String {
+            let mut buf = Buffer::empty(area);
+            let _ = render_with_context(
+                area,
+                &mut buf,
+                lx,
+                focused,
+                None,
+                &mut PaneCache::default(),
+                LxRenderContext {
+                    sandbox_mode: crate::config::sandbox::SandboxMode::WorkspaceWrite,
+                    openclaw: None,
+                    custom_paste_items: &[],
+                    ai_web_prompts: prompts,
+                },
+            );
+            buffer_text(&buf)
+        };
+    let render_page = |lx: &Lx, prompts: &AiWebPromptsConfig, area: Rect| -> String {
+        render_page_with_focus(lx, prompts, area, true)
+    };
+
+    // 1. 首页 Active 态：站点行下方显示 `● Prompt injection: On · Shift+Tab to toggle`，右上角显示 `Prompt: On`
+    let home_on = render_page(&lx, &prompts, area);
+    assert!(
+        home_on.contains("● Prompt injection: On · Shift+Tab to toggle"),
+        "{home_on}"
+    );
+    assert!(home_on.contains("─Prompt: On─"), "{home_on}");
+
+    // 站点点击命中坐标仍然精确对齐 DeepSeek / Gemini / Grok
+    let lay = layout(area, &lx);
+    let inv = lay.inventory.expect("inventory");
+    let placed = brand::place_ai_web_sites(inv);
+    for (site, rect) in &placed {
+        assert_eq!(ai_web_site_hit(area, &lx, rect.x, rect.y), Some(*site));
+    }
+    let hint_rect = lay.web_prompt_hint.expect("web_prompt_hint");
+    assert_eq!(hint_rect.y, inv.y + inv.height + 1);
+
+    // 2. 首页 Off 态：显示 `○ Prompt injection: Off · Shift+Tab to toggle` 与 `Prompt: Off`
+    prompts.deepseek.enabled = false;
+    let home_off = render_page(&lx, &prompts, area);
+    assert!(
+        home_off.contains("○ Prompt injection: Off · Shift+Tab to toggle"),
+        "{home_off}"
+    );
+    assert!(home_off.contains("─Prompt: Off─"), "{home_off}");
+
+    // 3. 首页未配置态：显示 `○ No prompt configured` 与 `Prompt: None`
+    prompts.deepseek.prompt.clear();
+    let home_none = render_page(&lx, &prompts, area);
+    assert!(home_none.contains("○ No prompt configured"), "{home_none}");
+    assert!(home_none.contains("─Prompt: None─"), "{home_none}");
+
+    // 4. 窄宽与低高度降级不崩溃：窄宽省略快捷键后缀；低高度省略首页说明行
+    let narrow = Rect::new(0, 0, 34, 24);
+    prompts.deepseek.enabled = true;
+    prompts.deepseek.prompt = "Rule".into();
+    let narrow_text = render_page(&lx, &prompts, narrow);
+    assert!(
+        narrow_text.contains("● Prompt injection: On"),
+        "{narrow_text}"
+    );
+    assert!(
+        !narrow_text.contains("Shift+Tab to toggle"),
+        "窄宽应优先省去快捷键提示: {narrow_text}"
+    );
+
+    let short = Rect::new(0, 0, 72, 10);
+    let short_lay = layout(short, &lx);
+    assert!(short_lay.inventory.is_some());
+    assert!(short_lay.web_prompt_hint.is_none());
+    let _ = render_page(&lx, &prompts, short);
+
+    // 4b. 未聚焦或命令面板激活不可切换时：保留状态文案，但隐藏 `Shift+Tab to toggle`
+    let unfocused_text = render_page_with_focus(&lx, &prompts, area, false);
+    assert!(
+        unfocused_text.contains("● Prompt injection: On"),
+        "{unfocused_text}"
+    );
+    assert!(
+        !unfocused_text.contains("Shift+Tab to toggle"),
+        "失焦时不应显示快捷键提示: {unfocused_text}"
+    );
+
+    lx.slash = Some(SlashPanel::Commands {
+        items: Vec::new(),
+        window: PanelWindow::new(0),
+        query: "/".into(),
+    });
+    let slash_text = render_page(&lx, &prompts, area);
+    assert!(
+        slash_text.contains("● Prompt injection: On"),
+        "{slash_text}"
+    );
+    assert!(
+        !slash_text.contains("Shift+Tab to toggle"),
+        "命令面板激活时不应显示快捷键提示: {slash_text}"
+    );
+    lx.slash = None;
+
+    // 5. 对话态：隐藏首页提示行，输入框右上角保留锁定态 `Prompt: On`
+    lx.ai_web_session_prompt_injected = Some(true);
+    prompts.deepseek.enabled = false;
+    let mut chat = LxChat::new();
+    chat.session_id = Some("ai-web-ds-1".into());
+    chat.messages.push(ChatMessageView {
+        sequence: 1,
+        id: "u-1".into(),
+        kind: "chat".into(),
+        role: "user".into(),
+        status: "complete".into(),
+        turn_index: 0,
+        shell: None,
+        steps: vec![crate::app::state::AssistantStepView::Part {
+            position: 0,
+            part: ChatPartView {
+                kind: PartKind::Text,
+                content: "hello".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            },
+        }],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    });
+    lx.chat = chat;
+    let chat_text = render_page(&lx, &prompts, area);
+    assert!(!chat_text.contains("Prompt injection: On"), "{chat_text}");
+    assert!(chat_text.contains("─Prompt: On─"), "{chat_text}");
+}

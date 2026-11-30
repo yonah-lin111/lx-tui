@@ -201,6 +201,15 @@
         <button id="tab-general" class="active" onclick="showTab('general')" data-i18n>General</button>
         <button id="tab-sandbox" onclick="showTab('sandbox')" data-i18n>Sandbox</button>
         <button id="tab-openclaw" onclick="showTab('openclaw')" data-i18n>OpenClaw</button>
+        <button id="tab-group-ai-web" type="button" class="side-group-toggle" aria-expanded="false" aria-controls="side-group-ai-web-children" onclick="toggleSideGroup('ai-web')">
+          <span data-i18n>AI Web</span>
+          <svg class="side-group-chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>
+        </button>
+        <div id="side-group-ai-web-children" class="side-group-children" hidden>
+          <button id="tab-deepseek" type="button" class="side-sub-tab" onclick="showTab('deepseek')" data-i18n>DeepSeek</button>
+          <button id="tab-gemini" type="button" class="side-sub-tab" onclick="showTab('gemini')" data-i18n>Gemini</button>
+          <button id="tab-grok" type="button" class="side-sub-tab" onclick="showTab('grok')" data-i18n>Grok</button>
+        </div>
         <button id="tab-group-right-panel" type="button" class="side-group-toggle" aria-expanded="false" aria-controls="side-group-right-panel-children" onclick="toggleSideGroup('right-panel')">
           <span data-i18n>Right Panel</span>
           <svg class="side-group-chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>
@@ -506,6 +515,99 @@
                     <button id="openclaw-import-recheck-btn" type="button" class="primary" data-i18n>Re-check &amp; Finish Import</button>
                   </div>
                 </div>
+              </div>
+            </div>
+          </fieldset>
+        </section>
+
+        <section id="view-deepseek" class="view hidden">
+          <div class="view-head">
+            <h2 data-i18n>DeepSeek</h2>
+            <div id="actions-deepseek" class="view-actions"></div>
+          </div>
+          <div class="models-toolbar">
+            <button class="ghost" type="button" onclick="loadAiWeb(true)" data-i18n>Reload</button>
+            <span class="status" id="ai-web-deepseek-status" data-i18n>Loading…</span>
+          </div>
+          <fieldset>
+            <legend data-i18n>Prompt Injection</legend>
+            <p class="field-hint" data-i18n>Prepended on the first turn wrapped in an XML tag (&lt;system_prompt source="lx-web"&gt;) and hidden from TUI user messages. Toggle on the Web home screen with Shift+Tab.</p>
+            <div class="field-grid">
+              <div class="field-wide">
+                <label class="check-item">
+                  <input id="ai-web-deepseek-enabled" type="checkbox" checked>
+                  <span data-i18n>Enable prompt injection by default</span>
+                </label>
+              </div>
+              <div class="field-wide">
+                <div class="ai-web-prompt-head">
+                  <label for="ai-web-deepseek-prompt" data-i18n>Injected prompt</label>
+                  <span id="ai-web-deepseek-count" class="status">0 / 32768</span>
+                </div>
+                <textarea id="ai-web-deepseek-prompt" class="ai-web-prompt-input" rows="12" placeholder="Enter system instructions injected on the first turn for DeepSeek…" data-i18n-placeholder></textarea>
+                <p id="ai-web-deepseek-error" class="status error" role="alert" hidden></p>
+              </div>
+            </div>
+          </fieldset>
+        </section>
+
+        <section id="view-gemini" class="view hidden">
+          <div class="view-head">
+            <h2 data-i18n>Gemini</h2>
+            <div id="actions-gemini" class="view-actions"></div>
+          </div>
+          <div class="models-toolbar">
+            <button class="ghost" type="button" onclick="loadAiWeb(true)" data-i18n>Reload</button>
+            <span class="status" id="ai-web-gemini-status" data-i18n>Loading…</span>
+          </div>
+          <fieldset>
+            <legend data-i18n>Prompt Injection</legend>
+            <p class="field-hint" data-i18n>Prepended on the first turn wrapped in an XML tag (&lt;system_prompt source="lx-web"&gt;) and hidden from TUI user messages. Toggle on the Web home screen with Shift+Tab.</p>
+            <div class="field-grid">
+              <div class="field-wide">
+                <label class="check-item">
+                  <input id="ai-web-gemini-enabled" type="checkbox" checked>
+                  <span data-i18n>Enable prompt injection by default</span>
+                </label>
+              </div>
+              <div class="field-wide">
+                <div class="ai-web-prompt-head">
+                  <label for="ai-web-gemini-prompt" data-i18n>Injected prompt</label>
+                  <span id="ai-web-gemini-count" class="status">0 / 32768</span>
+                </div>
+                <textarea id="ai-web-gemini-prompt" class="ai-web-prompt-input" rows="12" placeholder="Enter system instructions injected on the first turn for Gemini…" data-i18n-placeholder></textarea>
+                <p id="ai-web-gemini-error" class="status error" role="alert" hidden></p>
+              </div>
+            </div>
+          </fieldset>
+        </section>
+
+        <section id="view-grok" class="view hidden">
+          <div class="view-head">
+            <h2 data-i18n>Grok</h2>
+            <div id="actions-grok" class="view-actions"></div>
+          </div>
+          <div class="models-toolbar">
+            <button class="ghost" type="button" onclick="loadAiWeb(true)" data-i18n>Reload</button>
+            <span class="status" id="ai-web-grok-status" data-i18n>Loading…</span>
+          </div>
+          <fieldset>
+            <legend data-i18n>Prompt Injection</legend>
+            <p class="field-hint" data-i18n>Prepended on the first turn wrapped in an XML tag (&lt;system_prompt source="lx-web"&gt;) and hidden from TUI user messages. Toggle on the Web home screen with Shift+Tab.</p>
+            <div class="field-grid">
+              <div class="field-wide">
+                <label class="check-item">
+                  <input id="ai-web-grok-enabled" type="checkbox" checked>
+                  <span data-i18n>Enable prompt injection by default</span>
+                </label>
+              </div>
+              <div class="field-wide">
+                <div class="ai-web-prompt-head">
+                  <label for="ai-web-grok-prompt" data-i18n>Injected prompt</label>
+                  <span id="ai-web-grok-count" class="status">0 / 32768</span>
+                </div>
+                <textarea id="ai-web-grok-prompt" class="ai-web-prompt-input" rows="12" placeholder="Enter system instructions injected on the first turn for Grok…" data-i18n-placeholder></textarea>
+                <p id="ai-web-grok-error" class="status error" role="alert" hidden></p>
               </div>
             </div>
           </fieldset>
@@ -1480,6 +1582,7 @@
 <script src="/settings_sandbox.js"></script>
 <script src="/settings_hooks.js"></script>
 <script src="/settings_openclaw.js"></script>
+<script src="/settings_ai_web.js"></script>
 <script src="/usage_charts.js"></script>
 <script src="/usage.js"></script>
 <script src="/todo_charts.js"></script>

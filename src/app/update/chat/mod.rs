@@ -211,7 +211,7 @@ pub use web::{
     ai_web_remote_session, ai_web_remote_session_id, is_ai_web_session, on_ai_web_image_generated,
     on_ai_web_original_image_download_failed, on_ai_web_original_image_downloaded,
     on_ai_web_session_bound, on_ai_web_session_loaded, rewind_ai_web,
-    trigger_ai_web_original_image_download, try_send_ai_web,
+    toggle_ai_web_prompt_injection, trigger_ai_web_original_image_download, try_send_ai_web,
 };
 pub use web_report::on_web_report_finished;
 

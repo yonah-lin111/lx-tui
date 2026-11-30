@@ -190,6 +190,11 @@ pub enum Effect {
     ResetAiWebSession {
         site: crate::app::state::lx::AiWebSite,
     },
+    /// 将单个 AI Web 站点的提示词注入开关写回 `config/web.json`（持锁 RMW，保留正文与其它站点）。
+    SaveAiWebPromptEnabled {
+        site: crate::app::state::lx::AiWebSite,
+        enabled: bool,
+    },
     /// AI Web `/report`：用本地 API 模型对纯内存对话转写执行一次性报告总结。
     GenerateWebReport {
         pane: crate::tiling::PaneId,

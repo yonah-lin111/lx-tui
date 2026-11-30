@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/agent-worktree-binding-cleanup-and-lx-usage/`
 - **设计文档**：[`design.md`](design.md)
-- **状态**：已确认，执行中（worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage` / 分支 `feat/agent-worktree-binding-cleanup-and-lx-usage`）
+- **状态**：**已完成并合入 `dev`**（原 worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage`、分支 `feat/agent-worktree-binding-cleanup-and-lx-usage` 与对应隔离库已清理）
 - **硬性红线**：
   - 生产代码单文件行数严格 `<= 1000`（重点守住 `migration.rs`、`rewind.rs`、`event/mod.rs`、`snapshot.rs`、`event/chat/mod.rs`、`db/mod.rs`）；
   - 测试文件严格按被测模块下沉，单文件建议 `<= 1000`、上限 `<= 1500`；
