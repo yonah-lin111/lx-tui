@@ -100,3 +100,46 @@ fn restore_disables_mouse_before_draining_and_restores_cooked_last() {
         "cursor blink must be restored before leaving raw mode"
     );
 }
+
+#[test]
+fn classify_panic_isolates_background_threads_from_active_tui_restore() {
+    let main_thread = std::thread::current().id();
+    let worker_thread = std::thread::spawn(|| std::thread::current().id())
+        .join()
+        .expect("worker thread id");
+
+    let alternate = ActiveTuiSession {
+        owner: main_thread,
+        mode: ActiveTuiMode::Alternate,
+    };
+    let inline = ActiveTuiSession {
+        owner: main_thread,
+        mode: ActiveTuiMode::Inline,
+    };
+
+    assert_eq!(
+        classify_panic(Some(alternate), main_thread),
+        PanicDisposition::RestoreAndDefault(ActiveTuiMode::Alternate),
+        "主 TUI 线程在备用屏模式 panic 时按 Alternate 恢复"
+    );
+    assert_eq!(
+        classify_panic(Some(inline), main_thread),
+        PanicDisposition::RestoreAndDefault(ActiveTuiMode::Inline),
+        "主 TUI 线程在行内信任页模式 panic 时按 Inline 恢复"
+    );
+    assert_eq!(
+        classify_panic(Some(alternate), worker_thread),
+        PanicDisposition::LogOnlyBackground,
+        "后台线程 panic 时不得撕毁仍在运行的主 TUI 终端状态"
+    );
+    assert_eq!(
+        classify_panic(Some(inline), worker_thread),
+        PanicDisposition::LogOnlyBackground,
+        "行内会话活跃时后台线程 panic 同样只落盘日志"
+    );
+    assert_eq!(
+        classify_panic(None, worker_thread),
+        PanicDisposition::DefaultOnly,
+        "无活跃 TUI 时交回默认 panic 钩子"
+    );
+}

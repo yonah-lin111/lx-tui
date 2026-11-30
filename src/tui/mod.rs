@@ -3,6 +3,8 @@
 mod cursor;
 
 use std::io::{self, Stdout, Write};
+use std::sync::Mutex;
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use crossterm::cursor::{MoveTo, Show};
@@ -50,6 +52,10 @@ impl Tui {
         stdout.write_all(CURSOR_BLINK_OFF)?;
         stdout.flush()?;
         let terminal = Terminal::new(QuietCursor::new(CrosstermBackend::new(stdout)))?;
+        set_active_tui(Some(ActiveTuiSession {
+            owner: std::thread::current().id(),
+            mode: ActiveTuiMode::Alternate,
+        }));
         Ok(Self {
             terminal,
             restored: false,
@@ -66,6 +72,10 @@ impl Tui {
         crate::platform::enable_mouse_capture(&mut stdout)?;
         stdout.flush()?;
         let terminal = Terminal::new(QuietCursor::new(CrosstermBackend::new(stdout)))?;
+        set_active_tui(Some(ActiveTuiSession {
+            owner: std::thread::current().id(),
+            mode: ActiveTuiMode::Inline,
+        }));
         Ok(Self {
             terminal,
             restored: false,
@@ -97,6 +107,7 @@ impl Tui {
             return Ok(());
         }
         self.restored = true;
+        clear_active_tui_if_owner(std::thread::current().id());
         let _ = crate::platform::set_pointer_shape(crate::platform::PointerShape::Default);
         if self.alternate {
             restore_terminal(
@@ -155,15 +166,77 @@ impl Drop for Tui {
 }
 
 static PANIC_HOOK_ONCE: std::sync::Once = std::sync::Once::new();
+static ACTIVE_TUI: Mutex<Option<ActiveTuiSession>> = Mutex::new(None);
 
-/// panic 时先恢复终端，再交回默认钩子（幂等安装，避免 inline + 主界面重复包装）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActiveTuiMode {
+    Alternate,
+    Inline,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ActiveTuiSession {
+    owner: ThreadId,
+    mode: ActiveTuiMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PanicDisposition {
+    /// 持有终端的主 TUI 线程 panic：按对应会话模式恢复终端，再交回默认钩子。
+    RestoreAndDefault(ActiveTuiMode),
+    /// 后台线程 panic 且主 TUI 仍在运行：仅落盘日志，严禁触碰主线程终端状态或写 stderr。
+    LogOnlyBackground,
+    /// 当前无活跃 TUI 会话（无头 CLI 或已退出恢复）：落盘日志后交回默认钩子。
+    DefaultOnly,
+}
+
+fn active_tui() -> Option<ActiveTuiSession> {
+    *ACTIVE_TUI
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn set_active_tui(session: Option<ActiveTuiSession>) {
+    *ACTIVE_TUI
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = session;
+}
+
+fn clear_active_tui_if_owner(thread_id: ThreadId) {
+    let mut guard = ACTIVE_TUI
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.is_some_and(|session| session.owner == thread_id) {
+        *guard = None;
+    }
+}
+
+fn classify_panic(
+    active: Option<ActiveTuiSession>,
+    panicking_thread: ThreadId,
+) -> PanicDisposition {
+    match active {
+        Some(session) if session.owner == panicking_thread => {
+            PanicDisposition::RestoreAndDefault(session.mode)
+        }
+        Some(_) => PanicDisposition::LogOnlyBackground,
+        None => PanicDisposition::DefaultOnly,
+    }
+}
+
+/// panic 时先落盘日志，再按线程归属决定是否恢复终端并交回默认钩子
+/// （幂等安装，避免 inline + 主界面重复包装；后台线程 panic 不撕毁主 TUI 终端状态）。
 fn install_panic_hook() {
     PANIC_HOOK_ONCE.call_once(|| {
         let default_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |panic_info| {
-            // 先落日志再恢复终端：恢复失败时 panic 原因仍可回溯。
+            let current_thread = std::thread::current();
+            let disposition = classify_panic(active_tui(), current_thread.id());
+            // 先落日志再恢复终端：恢复失败或后台线程静默捕获时 panic 原因仍可回溯。
             tracing::error!(
                 target: "lx::panic",
+                thread = current_thread.name().unwrap_or("<unnamed>"),
+                disposition = ?disposition,
                 panic = %panic_info,
                 location = panic_info.location().map(|location| format!(
                     "{}:{}:{}",
@@ -171,10 +244,24 @@ fn install_panic_hook() {
                     location.line(),
                     location.column()
                 )).as_deref(),
-                "panic; restoring terminal"
+                "panic caught"
             );
-            let _ = restore_raw();
-            default_hook(panic_info);
+            match disposition {
+                PanicDisposition::RestoreAndDefault(mode) => {
+                    clear_active_tui_if_owner(current_thread.id());
+                    let _ = match mode {
+                        ActiveTuiMode::Alternate => restore_raw(),
+                        ActiveTuiMode::Inline => restore_inline_raw(),
+                    };
+                    default_hook(panic_info);
+                }
+                PanicDisposition::LogOnlyBackground => {
+                    // 主 TUI 线程仍存活：禁止从后台线程关闭 raw mode、退出备用屏或写 stderr。
+                }
+                PanicDisposition::DefaultOnly => {
+                    default_hook(panic_info);
+                }
+            }
         }));
     });
 }
@@ -182,6 +269,15 @@ fn install_panic_hook() {
 fn restore_raw() -> io::Result<()> {
     let _ = crate::platform::set_pointer_shape(crate::platform::PointerShape::Default);
     restore_terminal(
+        &mut io::stdout(),
+        &mut drain_pending_input,
+        &mut disable_raw_mode,
+    )
+}
+
+fn restore_inline_raw() -> io::Result<()> {
+    let _ = crate::platform::set_pointer_shape(crate::platform::PointerShape::Default);
+    restore_inline(
         &mut io::stdout(),
         &mut drain_pending_input,
         &mut disable_raw_mode,
