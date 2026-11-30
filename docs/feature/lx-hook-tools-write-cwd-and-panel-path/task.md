@@ -2,7 +2,7 @@
 
 > 对应设计文档：`docs/feature/lx-hook-tools-write-cwd-and-panel-path/design.md`
 > 审查报告：`docs/feature/lx-hook-tools-write-cwd-and-panel-path/review.md`
-> 状态：**Phase 1–5 全部完成（含 P1–P3 Review 修复），待用户运行 `cargo run` 验收后合并**
+> 状态：**已合并入 `dev`（提交 `c0a7121`），Phase 1–5 全部完成，worktree 与特性分支已清理**
 
 ---
 

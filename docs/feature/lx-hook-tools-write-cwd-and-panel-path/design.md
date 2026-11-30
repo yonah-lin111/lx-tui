@@ -1,6 +1,6 @@
 # Hook 指定工具配置、写前工作区自动切换与 Panel 右上角路径：详细设计文档
 
-> 状态：**已完成实现与 Review 修复（待用户运行 `cargo run` 验收后合并）**
+> 状态：**已合并入 `dev`（提交 `c0a7121`），worktree 与特性分支已清理**
 > 日期：2026-11-30
 > 目标模块：`src/chat/hooks/`、`src/config/hooks/discovery.rs`、`src/settings/service/hooks.rs`、`src/settings/service/page.rs`、`assets/web.html`、`assets/settings_hooks.js`、`assets/settings_hooks_tools.js`、`assets/settings.css`、`assets/theme.css`、`assets/i18n_dict.js`、`src/chat/tools/`、`src/chat/agent_loop/`、`src/chat/prompt.rs`、`src/chat/context/mod.rs`、`src/event/chat/`、`src/chat/agent/exec/`、`src/event/standalone.rs`、`src/event/session.rs`、`src/terminal/mod.rs`、`src/app/`、`src/ui/main_content/panes.rs`、`src/ui/main_content/lx/`、`src/ui/standalone.rs`、`src/ui/text/`
 > 相关规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`、`docs/standards/html-assets.md`

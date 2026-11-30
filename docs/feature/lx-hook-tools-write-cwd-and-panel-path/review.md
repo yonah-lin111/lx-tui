@@ -1,6 +1,6 @@
 # Feature Code Review：`lx-hook-tools-write-cwd-and-panel-path`
 
-> 审查基线：`dev...HEAD`（merge-base `7cba7c74`..`a0ba7ada`，共 15 个实现提交、71 个变更文件）
+> 审查基线：`dev...HEAD`（merge-base `7cba7c74`..`a0ba7ada`；已修复于 `13ad7cea`，合并入 `dev` 提交 `c0a7121`）
 > 审查日期：2026-11-30
 > 审查范围：模块一（Hook 指定工具配置）、模块二（写工具工作区单焦点边界、写前自动切换、`AutoBeforeWrite` 内联 `■ Change directory` 卡片、`ReadRegistry` 刷新与可选化、`edit` 乱序与四级匹配）、模块三（Panel 右上角路径、`OSC 777;lx-cwd`、`compact_path_middle` 路径折叠与独立终端回退）、以及项目级工程规范（行数上限、安全卫生、测试分布、文档一致性）。
 
