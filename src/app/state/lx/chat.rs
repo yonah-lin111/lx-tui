@@ -431,8 +431,6 @@ pub struct ChatStatus {
     pub context_limit: Option<u64>,
     /// 上下文占用分子：最近一次同模型请求的输入 + 输出 token（未知为 None）。
     pub input_tokens: Option<u64>,
-    /// 整个对话累计缓存命中率（Σcache_read / Σinput，0..=100）；无数据为 None。
-    pub cache_hit_percent: Option<u64>,
     /// 是否正在生成（决定 loading 行与 Esc 停止待命是否生效）。
     pub streaming: bool,
     /// 上下文裁剪省略提示（一次性）。

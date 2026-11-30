@@ -380,8 +380,6 @@ pub const LX_CHAT_THOUGHT_LABEL: &str = "Thought";
 pub const LX_CHAT_STATS_SEP: &str = " · ";
 pub const LX_CHAT_STATS_INPUT_SUFFIX: &str = " in";
 pub const LX_CHAT_STATS_OUTPUT_SUFFIX: &str = " out";
-/// 输入框底边状态行的缓存命中率后缀（`70% cached`）。
-pub const LX_CHAT_CACHE_SUFFIX: &str = " cached";
 pub const LX_CHAT_STATS_SPEED_SUFFIX: &str = " tok/s";
 /// `/` 命令面板标题。
 pub const LX_SLASH_PANEL_TITLE: &str = "/Command";

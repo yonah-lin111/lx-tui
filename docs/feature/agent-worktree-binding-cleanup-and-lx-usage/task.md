@@ -76,9 +76,9 @@
 - [x] 在 `src/db/migration/tests/v47_worktree_and_usage.rs` 补充 v46 → v47 升级、幂等重开与级联删除测试。
 
 ### 2.2 移除输入框下方状态行缓存命中显示
-- [ ] 修改 `src/app/state/lx/chat.rs`、`src/app/state/lx/chat/usage.rs`、`src/app/update/chat/openclaw.rs`：移除 `ChatStatus.cache_hit_percent` 及相关刷新赋值。
-- [ ] 修改 `src/ui/main_content/lx/status.rs` 与 `src/ui/text.rs`：移除 `StatusLayout.cache`、`cache_text()`、`LX_CHAT_CACHE_SUFFIX` 及布局降级链中的 cache 槽位。
-- [ ] 同步更新 `src/ui/main_content/lx/status/tests.rs`、`src/ui/main_content/lx/tests/bottom_bar.rs`、`src/ui/main_content/lx/tests/chat_bar_and_history.rs`、`src/app/state/lx/chat/tests.rs`。
+- [x] 修改 `src/app/state/lx/chat.rs`、`src/app/state/lx/chat/usage.rs`、`src/app/update/chat/openclaw.rs`：移除 `ChatStatus.cache_hit_percent` 及相关刷新赋值。
+- [x] 修改 `src/ui/main_content/lx/status.rs`、`src/ui/main_content/lx/status/openclaw.rs` 与 `src/ui/text.rs`：移除 `StatusLayout.cache`、`cache_text()`、`LX_CHAT_CACHE_SUFFIX` 及布局降级链中的 cache 槽位。
+- [x] 同步更新 `src/ui/main_content/lx/status/tests.rs`、`src/ui/main_content/lx/tests/bottom_bar.rs`、`src/ui/main_content/lx/tests/chat_bar_and_history.rs`、`src/app/state/lx/chat/tests.rs`。
 
 ### 2.3 会话全量用量聚合与 `agent_message_usage` DB 层
 - [ ] 新建 `src/db/chat/usage_card.rs`（≤ 550 行）：

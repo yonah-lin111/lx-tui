@@ -1,8 +1,8 @@
-//! 聊天状态：模型名 · 思考等级 · 上下文占用 · 缓存命中率，绘制在**输入框下方、窗格底边框上方**的状态行上。
+//! 聊天状态：模型名 · 思考等级 · 上下文占用，绘制在**输入框下方、窗格底边框上方**的状态行上。
 //!
 //! 输入框保留自己的上下 `─` 分割线；状态行独立位于底分割线下方、窗格底边框（`╰──╯`）上方，
 //! 不嵌进边框线内（窗格底边框始终保持纯净）。
-//! 左端依次画 `模型名 · 思考等级 · 上下文占用 · 缓存命中率`（模型名用入口标签同款
+//! 左端依次画 `模型名 · 思考等级 · 上下文占用`（模型名用入口标签同款
 //! 粉→蓝渐变，上下文占用用次要信息色；形如 `258.7k(26%)`——**不带 `context:` 前缀**，
 //! 紧跟模型名之后即语义明确）；运行指标（后台任务 / 子 agent，形如
 //! `1 process · 2 subagents`）紧凑贴在这组字段右侧。
@@ -12,7 +12,7 @@
 //! 供应商名不再显示（对用户无信息量，位置让给上下文占用）。
 //! 用量取最近一次同模型请求的分子、百分比 = 用量 / 模型上限（四舍五入），夹到 100%；
 //! **未知用量、未知上限或零消耗整段隐藏**。
-//! 宽度不足时依次丢弃缓存命中率、上下文占用、思考等级，再硬切模型名（不使用省略号）；
+//! 宽度不足时依次丢弃上下文占用、思考等级，再硬切模型名（不使用省略号）；
 //! 右侧一次性 `omitted turns` 提示优先占位，左段在扣除它之后的预算内降级；
 //! 运行指标优先于模型名保留。
 //! 停止生成不再有按钮：流中按 `Esc`（单击待命提示、双击停止，对齐 opencode）。
@@ -52,8 +52,6 @@ pub(super) struct StatusLayout {
     pub variant: Rect,
     /// 上下文占用文字矩形（零宽表示已隐藏）；紧跟思考等级之后。
     pub context: Rect,
-    /// 缓存命中率文字矩形（零宽表示已隐藏）；紧跟上下文占用之后。
-    pub cache: Rect,
     /// 模型 · 思考等级 · 上下文可用矩形（运行指标之后）。
     pub label: Rect,
     /// 模型名实际绘制宽度（由布局的降级链得出，渲染必须用同一值，不得重算）。
@@ -73,7 +71,6 @@ fn hidden(left: u16, y: u16) -> StatusLayout {
         activity: Rect::new(left, y, 0, 1),
         variant: Rect::new(left, y, 0, 1),
         context: Rect::new(left, y, 0, 1),
-        cache: Rect::new(left, y, 0, 1),
         label: Rect::new(left, y, 0, 1),
         model_width: 0,
         openclaw_agent_pill: Rect::default(),
@@ -121,20 +118,18 @@ pub(super) fn layout(
     // 这样任何字段都不会因为「别的字段可能需要空间」而被拖累，
     // 也不会出现字段被判放不下、模型名却仍被它占位压窄的错位。
     let ctx_w = field_width(context_text(status));
-    let cache_w = field_width(cache_text(status));
     let variant_w = field_width(variant_text(status));
     let model_only = model_width(status, content_budget);
-    // 候选组合保持现有优先级：cached 最先丢，其次上下文，再其次 variant。
-    // 全量 → 丢 cached → 丢上下文（保 variant）→ 丢 variant（保上下文）→ 仅模型。
+    // 候选组合保持现有优先级：上下文最先丢，其次 variant。
+    // 全量 → 丢上下文（保 variant）→ 丢 variant（保上下文）→ 仅模型。
     let candidates = [
-        (variant_w > 0, ctx_w > 0, cache_w > 0),
-        (variant_w > 0, ctx_w > 0, false),
-        (variant_w > 0, false, false),
-        (false, ctx_w > 0, false),
-        (false, false, false),
+        (variant_w > 0, ctx_w > 0),
+        (variant_w > 0, false),
+        (false, ctx_w > 0),
+        (false, false),
     ];
-    let mut chosen = (false, false, false, model_only);
-    for (keep_variant, keep_ctx, keep_cache) in candidates {
+    let mut chosen = (false, false, model_only);
+    for (keep_variant, keep_ctx) in candidates {
         let mut need = model_only;
         if keep_variant {
             need = need.saturating_add(sep_w()).saturating_add(variant_w);
@@ -142,15 +137,12 @@ pub(super) fn layout(
         if keep_ctx {
             need = need.saturating_add(sep_w()).saturating_add(ctx_w);
         }
-        if keep_cache {
-            need = need.saturating_add(sep_w()).saturating_add(cache_w);
-        }
         if need <= content_budget {
-            chosen = (keep_variant, keep_ctx, keep_cache, model_only);
+            chosen = (keep_variant, keep_ctx, model_only);
             break;
         }
     }
-    let (keep_variant, keep_ctx, keep_cache, drawn_model) = chosen;
+    let (keep_variant, keep_ctx, drawn_model) = chosen;
     // 字段起点按实际绘制宽度递推（与渲染同一口径）。
     let variant_x = if keep_variant {
         left.saturating_add(drawn_model).saturating_add(sep_w())
@@ -166,17 +158,6 @@ pub(super) fn layout(
     } else {
         left
     };
-    let cache_x = if keep_cache {
-        if keep_ctx {
-            context_x.saturating_add(ctx_w).saturating_add(sep_w())
-        } else if keep_variant {
-            variant_x.saturating_add(variant_w).saturating_add(sep_w())
-        } else {
-            left.saturating_add(drawn_model).saturating_add(sep_w())
-        }
-    } else {
-        left
-    };
     let content_w = drawn_model
         .saturating_add(if keep_variant {
             sep_w().saturating_add(variant_w)
@@ -185,11 +166,6 @@ pub(super) fn layout(
         })
         .saturating_add(if keep_ctx {
             sep_w().saturating_add(ctx_w)
-        } else {
-            0
-        })
-        .saturating_add(if keep_cache {
-            sep_w().saturating_add(cache_w)
         } else {
             0
         });
@@ -214,11 +190,6 @@ pub(super) fn layout(
         },
         context: if keep_ctx {
             Rect::new(context_x, y, ctx_w, 1)
-        } else {
-            Rect::new(left, y, 0, 1)
-        },
-        cache: if keep_cache {
-            Rect::new(cache_x, y, cache_w, 1)
         } else {
             Rect::new(left, y, 0, 1)
         },
@@ -295,7 +266,7 @@ pub(crate) fn render_with_openclaw(
     }
     let status = &lx.chat.status;
     // 右侧一次性省略提示先占位：布局只在扣除后的有效宽度内跑降级链，
-    // 避免提示右对齐绘制时覆盖已经画出的上下文/缓存字段。
+    // 避免提示右对齐绘制时覆盖已经画出的上下文字段。
     let notice = status
         .omitted_turns
         .map(|omitted| format!("{} {omitted}", text::LX_CHAT_OMITTED_PREFIX));
@@ -393,13 +364,6 @@ pub(crate) fn render_with_openclaw(
         x = x
             .saturating_add(sep_w())
             .saturating_add(u16::try_from(context.width()).unwrap_or(u16::MAX));
-    }
-    if let Some(cache) = cache_text(status).filter(|_| lay.cache.width > 0 && x < limit) {
-        let value = format!("{}{cache}", text::LX_CHAT_MODEL_SEP);
-        put(buf, x, y, &value, style::chat_provider(), limit);
-        x = x
-            .saturating_add(sep_w())
-            .saturating_add(u16::try_from(cache.width()).unwrap_or(u16::MAX));
     }
     let end = bar.right();
     let notice_x = end.saturating_sub(notice_w);
@@ -546,23 +510,10 @@ fn cut_width(value: &str, max: usize) -> String {
     out
 }
 
-/// 整个对话累计缓存命中率文字（`70% cached`）；无数据或 0% 返回 None。
-fn cache_text(status: &ChatStatus) -> Option<String> {
-    status
-        .cache_hit_percent
-        .filter(|percent| *percent > 0)
-        .map(|percent| format!("{percent}%{}", text::LX_CHAT_CACHE_SUFFIX))
-}
-
 /// 上下文占用文字（测试用；None 表示整段隐藏）。
 #[cfg(test)]
 pub(super) fn context_text_for_test(status: &ChatStatus) -> Option<String> {
     context_text(status)
-}
-
-#[cfg(test)]
-pub(super) fn cache_text_for_test(status: &ChatStatus) -> Option<String> {
-    cache_text(status)
 }
 
 #[cfg(test)]

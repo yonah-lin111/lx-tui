@@ -333,7 +333,6 @@ pub(crate) fn layout_openclaw(
         } else {
             Rect::new(left, y, 0, 1)
         },
-        cache: Rect::new(left, y, 0, 1),
         label: Rect::new(left, y, left_budget, 1),
         model_width: drawn_model,
         openclaw_agent_pill: if pill_w > 0 {

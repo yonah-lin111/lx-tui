@@ -24,7 +24,6 @@ fn status(
         variant: None,
         context_limit: context,
         input_tokens: input,
-        cache_hit_percent: None,
         streaming,
         omitted_turns: None,
         blocked_subagents: 0,
@@ -527,40 +526,31 @@ fn narrow_drops_context_before_variant() {
     assert!(lay.label.width > 0, "模型名仍在");
 }
 
+/// 底部状态行仅展示模型、思考等级、上下文与运行指标，不再显示缓存命中。
 #[test]
-fn cache_hit_renders_after_context_and_drops_first() {
+fn status_bar_does_not_render_cache_hit() {
     let mut st = status(Some("M"), Some("P"), Some(1_000), Some(500), false);
     st.variant = Some("high".into());
-    st.cache_hit_percent = Some(70);
-    assert_eq!(cache_text_for_test(&st).as_deref(), Some("70% cached"));
-    let lx = lx_with_status(st);
+    let mut lx = lx_with_status(st);
+    lx.background_tasks = 1;
     let line = render_bar(&lx, 80);
-    assert!(line.contains("500(50%)"), "上下文占用仍在：{line}");
-    assert!(
-        line.contains("70% cached"),
-        "缓存命中率跟在上下文右侧：{line}"
+    assert_eq!(
+        line, "M · high · 500(50%) · 1 process",
+        "状态行只显示模型、思考等级、上下文与运行指标：{line}"
     );
-
-    // 宽度不足时 cached 最先丢，上下文与 variant 保留。
-    let bar = Rect::new(0, 0, 19, 1);
-    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0);
-    assert_eq!(lay.cache.width, 0, "cached 先被丢弃");
-    assert!(lay.context.width > 0, "上下文保留");
-    assert!(lay.variant.width > 0, "variant 保留");
+    assert!(!line.contains("cached"), "不再渲染 cached：{line}");
 }
 
-/// 右侧 `omitted turns` 提示必须先占位：窄窗格里不得覆盖已画出的上下文/缓存字段。
+/// 右侧 `omitted turns` 提示必须先占位：窄窗格里不得覆盖已画出的上下文字段。
 #[test]
-fn omitted_turns_notice_does_not_overwrite_context_or_cache() {
+fn omitted_turns_notice_does_not_overwrite_context() {
     let mut st = status(Some("M"), Some("P"), Some(1_000), Some(500), false);
-    st.cache_hit_percent = Some(70);
     st.omitted_turns = Some(3);
     let lx = lx_with_status(st);
-    // 30 列状态行：不预留提示时布局会保留 `70% cached`，提示右对齐后正好压在它上面。
     let line = render_bar(&lx, 34);
     assert!(line.contains("500(50%)"), "上下文占用保留：{line}");
     assert!(line.contains("omitted turns: 3"), "省略提示显示：{line}");
-    assert!(!line.contains("70% cached"), "缓存让位给省略提示：{line}");
+    assert!(!line.contains("cached"), "状态行不再包含 cached：{line}");
     let context_end = line
         .find("500(50%)")
         .map(|index| index + "500(50%)".len())

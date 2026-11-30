@@ -135,54 +135,35 @@ fn close_stream_without_usage_keeps_known_context() {
     assert_eq!(chat.context_tokens, Some(500));
 }
 
-/// 缓存命中率取整个对话累计值（Σcache / Σinput），不是最近一轮。
+/// `refresh_status` 同步模型、思考等级与上下文占用（不计算/保留底部缓存命中）。
 #[test]
-fn refresh_status_aggregates_conversation_cache_hit() {
+fn refresh_status_updates_model_variant_and_context_tokens() {
+    let mut settings = settings_with(&[("p1", &["m1"])]);
+    if let Some(model) = settings
+        .providers
+        .get_mut("p1")
+        .and_then(|provider| provider.models.get_mut("m1"))
+    {
+        model
+            .variants
+            .insert("high".into(), serde_json::json!({"reasoning": "high"}));
+    }
+    settings.default_model = Some(ModelSelection {
+        provider: "p1".into(),
+        model: "m1".into(),
+        variant: Some("high".into()),
+    });
+    let models = ModelsSnapshot { settings };
     let mut chat = LxChat::new();
-    let mut first = message(1, "assistant", Some(1_000), Some(10));
-    first.cache_read_tokens = Some(500);
-    let mut second = message(3, "assistant", Some(1_000), Some(10));
-    second.cache_read_tokens = Some(300);
-    chat.messages = vec![
-        message(0, "user", None, None),
-        first,
-        message(2, "user", None, None),
-        second,
-    ];
-    chat.refresh_status(&ModelsSnapshot::default());
-    assert_eq!(chat.status.cache_hit_percent, Some(40));
-}
-
-/// 缓存分子与分母按单条消息绑定：缺 input 的消息不计缓存，超出 input 的缓存被截断。
-#[test]
-fn refresh_status_binds_cache_to_input_and_clamps_per_message() {
-    // 缺 `input_tokens` 的 assistant 只带 cache：不得计入分子（否则 1000/1000=100%）。
-    let mut orphan = message(1, "assistant", None, Some(10));
-    orphan.cache_read_tokens = Some(900);
-    let mut measured = message(3, "assistant", Some(1_000), Some(10));
-    measured.cache_read_tokens = Some(100);
-    let mut chat = LxChat::new();
-    chat.messages = vec![orphan, measured];
-    chat.refresh_status(&ModelsSnapshot::default());
-    assert_eq!(chat.status.cache_hit_percent, Some(10));
-
-    // 单条 cache 超过 input 时按 input 截断：5000 → 1000，累计 1000/2000=50%。
-    let mut inflated = message(5, "assistant", Some(1_000), Some(10));
-    inflated.cache_read_tokens = Some(5_000);
-    let mut plain = message(7, "assistant", Some(1_000), Some(10));
-    plain.cache_read_tokens = Some(0);
-    chat.messages = vec![inflated, plain];
-    chat.refresh_status(&ModelsSnapshot::default());
-    assert_eq!(chat.status.cache_hit_percent, Some(50));
-}
-
-/// 没有任何缓存读取时整段隐藏，不显示 0%。
-#[test]
-fn refresh_status_hides_cache_hit_without_cache_data() {
-    let mut chat = LxChat::new();
-    chat.messages = vec![message(1, "assistant", Some(1_000), Some(10))];
-    chat.refresh_status(&ModelsSnapshot::default());
-    assert_eq!(chat.status.cache_hit_percent, None);
+    let mut assistant = message(1, "assistant", Some(1_000), Some(200));
+    assistant.cache_read_tokens = Some(500);
+    chat.messages = vec![message(0, "user", None, None), assistant];
+    chat.recompute_context_tokens(&crate::app::state::LxCompact::default());
+    chat.refresh_status(&models);
+    assert_eq!(chat.status.model_name.as_deref(), Some("m1 display"));
+    assert_eq!(chat.status.provider_name.as_deref(), Some("p1"));
+    assert_eq!(chat.status.variant.as_deref(), Some("high"));
+    assert_eq!(chat.status.input_tokens, Some(1_200));
 }
 
 // ===== 工作区模型记忆与全局最近使用回退 =====

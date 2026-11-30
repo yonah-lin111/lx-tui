@@ -40,7 +40,6 @@ fn sample_status() -> ChatStatus {
         variant: Some("high".into()),
         context_limit: Some(1_000_000),
         input_tokens: Some(258_700),
-        cache_hit_percent: Some(70),
         streaming: false,
         omitted_turns: None,
         blocked_subagents: 0,
@@ -108,9 +107,10 @@ fn normal_input_places_status_below_bottom_rule_and_keeps_pane_border_clean() {
         bottom_rule.trim().starts_with('─'),
         "底分割线：{bottom_rule}"
     );
-    assert_eq!(
-        status_line.trim(),
-        "deepseek-v4.1 · high · 258.7k(26%) · 70% cached"
+    assert_eq!(status_line.trim(), "deepseek-v4.1 · high · 258.7k(26%)");
+    assert!(
+        !status_line.contains("cached"),
+        "底部状态行不再显示 cached：{status_line}"
     );
     // 左对齐校验：状态首字符 `d` 与底分割线首字符 `─`、提示符 `>` 处于同一列。
     assert_eq!(buf[(input.x, bar.y)].symbol(), "d");
