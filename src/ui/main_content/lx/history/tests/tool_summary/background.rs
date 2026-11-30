@@ -49,7 +49,7 @@ fn render_grid_for_source(area: Rect, source: HistorySource<'_>, scroll: usize) 
 
 fn find_char_col(buf: &Buffer, area: Rect, row: u16, target: char) -> Option<u16> {
     let y = area.y + row;
-    (area.x..area.right()).find(|&x| buf[(x, y)].symbol().chars().next() == Some(target))
+    (area.x..area.right()).find(|&x| buf[(x, y)].symbol().starts_with(target))
 }
 
 #[test]
@@ -126,7 +126,12 @@ fn expanded_summary_tints_body_only_and_keeps_header_and_outer_spacers_transpare
 
     // 组后空行、外部 Edit 卡与正文全部保持透明。
     for row in body_end..snap.total_rows {
-        assert_row_bg_and_scrollbar(&buf, area, u16::try_from(row).expect("outer row"), Color::Reset);
+        assert_row_bg_and_scrollbar(
+            &buf,
+            area,
+            u16::try_from(row).expect("outer row"),
+            Color::Reset,
+        );
     }
     assert!(lines[body_end].is_empty(), "组后必须保留透明分隔空行");
     assert!(lines[body_end + 1].starts_with("■ Edit"));
@@ -275,13 +280,19 @@ fn expanded_summary_preserves_foreground_styles_and_wide_char_continuation_bg() 
         .expect("failed command header");
 
     // 成功方块保留绿色前景 + Indexed 235 底色。
-    let ok_mark = &prod_buf[(geom.rect.x, geom.rect.y + u16::try_from(ok_header).expect("y"))];
+    let ok_mark = &prod_buf[(
+        geom.rect.x,
+        geom.rect.y + u16::try_from(ok_header).expect("y"),
+    )];
     assert_eq!(ok_mark.symbol(), "■");
     assert_eq!(Some(ok_mark.fg), style::chat_step_mark_done().fg);
     assert_eq!(ok_mark.bg, tinted);
 
     // 失败方块保留红色前景 + Indexed 235 底色。
-    let fail_mark = &prod_buf[(geom.rect.x, geom.rect.y + u16::try_from(fail_header).expect("y"))];
+    let fail_mark = &prod_buf[(
+        geom.rect.x,
+        geom.rect.y + u16::try_from(fail_header).expect("y"),
+    )];
     assert_eq!(fail_mark.symbol(), "■");
     assert_eq!(Some(fail_mark.fg), style::agent_fail().fg);
     assert_eq!(fail_mark.bg, tinted);
@@ -294,7 +305,10 @@ fn expanded_summary_preserves_foreground_styles_and_wide_char_continuation_bg() 
         '完',
     )
     .expect("output char");
-    let out_cell = &prod_buf[(out_col, geom.rect.y + u16::try_from(output_line).expect("y"))];
+    let out_cell = &prod_buf[(
+        out_col,
+        geom.rect.y + u16::try_from(output_line).expect("y"),
+    )];
     assert!(out_cell.modifier.contains(Modifier::DIM));
     assert_eq!(out_cell.bg, tinted);
 
@@ -412,11 +426,7 @@ fn scrolled_viewport_tints_visible_body_even_when_header_is_above_viewport() {
 #[test]
 fn streaming_running_expanded_summary_shows_bg_and_grows_with_new_steps() {
     let area = Rect::new(0, 0, 80, 18);
-    let mut lx = lx_with(vec![msg(
-        "m1",
-        "streaming",
-        vec![cmd(0, "c1", Run, None)],
-    )]);
+    let mut lx = lx_with(vec![msg("m1", "streaming", vec![cmd(0, "c1", Run, None)])]);
     assert!(lx.chat.toggle_summary_group("m1", "c1"));
 
     let mut c = cache();
@@ -427,7 +437,10 @@ fn streaming_running_expanded_summary_shows_bg_and_grows_with_new_steps() {
     lx_ui::history::render(&mut grid1, area, &lx, 0, &mut c);
     let tinted = summary_bg_color();
     for row in start1..end1 {
-        assert_eq!(grid1.cell(0, u16::try_from(row).expect("r")).style.bg, Some(tinted));
+        assert_eq!(
+            grid1.cell(0, u16::try_from(row).expect("r")).style.bg,
+            Some(tinted)
+        );
     }
 
     // 流式追加新工具后缓存重建，区间增长并继续全量铺底。
@@ -442,7 +455,13 @@ fn streaming_running_expanded_summary_shows_bg_and_grows_with_new_steps() {
     lx_ui::history::render(&mut grid2, area, &lx, 0, &mut c);
     for row in start2..end2 {
         assert_eq!(
-            grid2.cell(content_rect(area).right() - 1, u16::try_from(row).expect("r")).style.bg,
+            grid2
+                .cell(
+                    content_rect(area).right() - 1,
+                    u16::try_from(row).expect("r")
+                )
+                .style
+                .bg,
             Some(tinted)
         );
     }
@@ -463,10 +482,7 @@ fn collapsing_summary_clears_background_immediately() {
     assert_eq!(snap_expanded.summary_expanded_ranges.len(), 1);
     let mut grid_expanded = Grid::new(area);
     lx_ui::history::render(&mut grid_expanded, area, &lx, 0, &mut c);
-    assert_eq!(
-        grid_expanded.cell(0, 1).style.bg,
-        Some(summary_bg_color())
-    );
+    assert_eq!(grid_expanded.cell(0, 1).style.bg, Some(summary_bg_color()));
 
     // 再次收起后区间清空，整屏不留任何底色残留。
     assert!(lx.chat.toggle_summary_group("m1", "c1"));
