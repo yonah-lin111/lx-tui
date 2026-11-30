@@ -52,18 +52,18 @@
 - [x] 修改 `src/event/session.rs`：`reconcile_sessions_with_host` 清理已关闭 PTY 时同步返回是否移除以便调用 `tracker.retain_panes` 与 `cache.retain_panes`。
 
 ### 1.4 统一清理编排与应用完全退出全链路收尾
-- [ ] 新建 `src/event/cleanup.rs`（≤ 400 行）：
+- [x] 新建 `src/event/cleanup.rs`（≤ 400 行）：
   - `handle_release_panes(...)`：对每条 `ReleasedPane` 执行——无其他存活窗格共享同一会话时取消主轮流/AI Web、递归停杀 Subagent 树、取消 UserShell、取消 External ACP；立即执行 `tracker.retain_panes` 与 `cache.retain_panes`；
   - `handle_reconcile_mcp_roots(active_roots)`：后台 `tokio::spawn` 调 `global_manager().retain_roots(&active_roots)`；
   - `shutdown_for_exit(...)`：主 TUI 与独立 lx 共享的 8 步全量退出收尾（取消全部活跃流含主轮/Subagent/BTW/AI Web → 关闭全部 Hybrid ACP → 批量优雅 SIGTERM + 200ms 后整组 SIGKILL 全部 PTY → 并发有界 3s 停杀全部 `ProcessManager` 并落库终态 → 有界 500ms 触发剩余 `SessionEnd` hooks → 3s 关闭全部 MCP → 关 Settings Web 服务与 OpenClaw Bridge → `persistence.shutdown`）。
-- [ ] 修改 `src/event/mod.rs` 与 `src/event/standalone.rs`：
-  - 接入 `cleanup::handle_release_panes`、`cleanup::handle_reconcile_mcp_roots` 与 `cleanup::shutdown_for_exit`（同步精简原退出代码，保持两文件均 < 950 行）。
-- [ ] 补充测试（`src/event/tests/agent_menu.rs` / 新建 `src/event/tests/cleanup.rs`）：
+- [x] 修改 `src/event/mod.rs` 与 `src/event/standalone.rs`：
+  - 接入 `cleanup::apply_cleanup_effects` / `cleanup::apply_standalone_cleanup_effects` 与 `cleanup::shutdown_for_exit`（同步精简原退出代码，保持两文件均 < 950 行）。
+- [x] 补充测试（`src/event/tests/cleanup.rs`）：
   - 关闭含运行中 Subagent 的窗格/标签/工作区后，确认子代理树与后台进程被取消；
   - 关闭后台标签页窗格后，`RenderCache` 与 `AgentSessionTracker` 立即移除该 `PaneId`；
   - 关闭已关闭窗格的迟到 `Effect::BeginChatTurn` 被拦截；
   - `close_workspace` 后 `pending_prompt_titles` 索引不漂移、`ReconcileMcpRoots` 携带正确去重项目根。
-- [ ] 阶段验证：`cargo test pty mcp event::tests::cleanup event::tests::agent_menu`。
+- [x] 阶段验证：`cargo test pty mcp event::tests::cleanup event::tests::agent_menu`。
 
 ---
 

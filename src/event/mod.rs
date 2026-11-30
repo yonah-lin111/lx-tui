@@ -2,6 +2,7 @@
 
 pub(crate) mod agent_session;
 pub(crate) mod chat;
+pub(crate) mod cleanup;
 pub(crate) mod commands;
 pub(crate) mod config_reload;
 mod dispatch;
@@ -414,7 +415,10 @@ async fn run_loop(
         }
         // 会话按状态对齐：新建工作区的窗格在此启动，被移除工作区的会话在此终止。
         let host_db = persistence.database_path();
-        session::reconcile_sessions_with_host(state, &mut sessions, &sender, host_db.as_deref());
+        if session::reconcile_sessions_with_host(state, &mut sessions, &sender, host_db.as_deref())
+        {
+            cleanup::prune_pane_caches(state, &mut agent_session_tracker, &mut ui_cache);
+        }
         // 新建 Agent 标签等到 PTY 就绪且延时到点后再写入启动命令。
         if session::flush_pending_agent_launches(state, &mut sessions) {
             dirty = true;
@@ -558,6 +562,13 @@ async fn run_loop(
             &chat::openclaw::active_automation_gateways(state),
         );
         dirty |= chat::pump_chat_streams(state, &mut chat_streams, &sender, persistence);
+        dirty |= cleanup::apply_cleanup_effects(
+            state,
+            &mut chat_streams,
+            persistence,
+            &mut agent_session_tracker,
+            &mut ui_cache,
+        );
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
         dirty |= chat::prune_pending_guards(state, &mut chat_streams);
@@ -882,52 +893,15 @@ async fn run_loop(
         }
     }
 
-    for session in sessions.values_mut() {
-        session.kill();
-    }
-    // 退出 lx：触发仍在运行的会话 SessionEnd(exit) 并关闭异步 Hook 池，随后回收外部 ACP 子进程。
-    chat::hooks::shutdown_for_exit(&mut chat_streams).await;
-    chat::hybrid::shutdown_all_for_exit(&mut chat_streams).await;
-    // 退出 lx：停止并 reap 全部会话进程（有界等待，未确认的保留 Interrupted 记录）。
-    let runtimes: Vec<String> = chat_streams.runtimes.sessions();
-    for session in runtimes {
-        if let Some(runtime) = chat_streams.runtimes.take(&session) {
-            let manager = runtime.manager().clone();
-            let workspace = manager.owner().workspace.clone();
-            let epoch = runtime.epoch.clone();
-            let shutdown = tokio::spawn(async move {
-                manager.shutdown().await;
-                manager.snapshots()
-            });
-            // 单批最长 3 秒：不为持久化失败无限挂住退出。
-            if let Ok(Ok(snapshots)) =
-                tokio::time::timeout(std::time::Duration::from_secs(3), shutdown).await
-            {
-                // 停止后落库终态：否则下次启动这些行仍是 running，
-                // 卡片会显示 Running 但没有任何进程可停（设计 §8）。
-                chat::persist_terminal_snapshots(persistence, &workspace, &epoch, &snapshots);
-                // 用户命令记录同样收尾（保留已产生输出，标记 interrupted/stopped）。
-                chat::user_shell::persist_reaped(
-                    persistence,
-                    &mut chat_streams.user_shell,
-                    &snapshots,
-                );
-            }
-        }
-    }
-    // MCP 子进程随退出关闭：先取消，2 秒兜底后整组 SIGKILL（见 manager::shutdown）。
-    let _ = tokio::time::timeout(
-        Duration::from_secs(3),
-        crate::mcp::global_manager().shutdown(),
+    cleanup::shutdown_for_exit(
+        state,
+        Some(&mut sessions),
+        &mut chat_streams,
+        persistence,
+        settings_service.as_ref(),
+        Some(&mut openclaw_bridge),
     )
     .await;
-    // 设置服务随 TUI 退出关闭，避免回环端口悬挂。
-    if let Some(service) = settings_service.as_ref() {
-        service.shutdown();
-    }
-    openclaw_bridge.shutdown();
-    // 退出前收尾：提交编辑中的提示词内容并落库。
-    persistence.shutdown(state);
     Ok(())
 }
 
