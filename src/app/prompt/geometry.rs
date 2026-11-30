@@ -298,12 +298,7 @@ pub fn prompt_body_split_with_todo(
                 let divider = Rect::new(body.x, div_y, body.width, 1);
                 let content_height = todo_height - 1;
                 let content = Rect::new(body.x, div_y + 1, body.width, content_height);
-                let scrollbar = (body.width >= 2).then_some(Rect::new(
-                    body.right() - 1,
-                    content.y,
-                    1,
-                    content.height,
-                ));
+                let scrollbar = right_scrollbar_rect(body, content.y, content.height);
                 let text = body_text_rect(content);
                 let above = Rect {
                     height: body.height - todo_height,
@@ -360,8 +355,7 @@ fn split_main_and_recent(body: Rect, recent_open: bool, recent_count: usize) -> 
         body.width,
         drawer_height.saturating_sub(1),
     );
-    let scrollbar =
-        (body.width >= 2).then_some(Rect::new(body.right() - 1, content.y, 1, content.height));
+    let scrollbar = right_scrollbar_rect(body, content.y, content.height);
     let recent_text = if body.width >= 2 {
         Rect {
             width: content.width - 1,
@@ -375,12 +369,11 @@ fn split_main_and_recent(body: Rect, recent_open: bool, recent_count: usize) -> 
             height: main.height.saturating_sub(drawer_height),
             ..main
         },
-        main_scrollbar: (body.width >= 2).then_some(Rect::new(
-            body.right() - 1,
+        main_scrollbar: right_scrollbar_rect(
+            body,
             main.y,
-            1,
             main.height.saturating_sub(drawer_height),
-        )),
+        ),
         recent_divider: Some(divider),
         recent_text: Some(recent_text),
         recent_scrollbar: scrollbar,
@@ -392,17 +385,17 @@ fn split_main_and_recent(body: Rect, recent_open: bool, recent_count: usize) -> 
     }
 }
 
+/// 右缘 1 列滚动条矩形；正文区宽度不足 2 列时返回 None（避免零宽 `right() - 1` 下溢）。
+fn right_scrollbar_rect(body: Rect, y: u16, height: u16) -> Option<Rect> {
+    (body.width >= 2).then(|| Rect::new(body.right().saturating_sub(1), y, 1, height))
+}
+
 /// 抽屉收起或空间不足时的分割结果：主视图占满内容区。
 fn suppressed_split(body: Rect) -> PromptBodySplit {
     let main = body_text_rect(body);
     PromptBodySplit {
         main,
-        main_scrollbar: (body.width >= 2).then_some(Rect::new(
-            body.right() - 1,
-            main.y,
-            1,
-            main.height,
-        )),
+        main_scrollbar: right_scrollbar_rect(body, main.y, main.height),
         recent_divider: None,
         recent_text: None,
         recent_scrollbar: None,

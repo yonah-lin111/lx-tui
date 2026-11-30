@@ -51,13 +51,13 @@
   - [x] 将 `(from <= to && to <= self.text.len()).then_some(self.text[from..to].to_string())` 替换为显式 `if` + `self.text.get(from..to).map(str::to_string)`，避免 `from > to` 时急求值切片 panic。
 
 ### Task 2.3：修复 `src/app/prompt/geometry.rs` 4 处与 `src/ui/right_panel/prompt/geometry.rs` 2 处下溢（M3 & M4）
-- **状态**：[ ] 待开始
+- **状态**：[x] 已完成（`app::prompt::geometry::` + `ui::right_panel::prompt::geometry::` 共 22 passed）
 - **修改文件**：
   - `src/app/prompt/geometry.rs`
   - `src/ui/right_panel/prompt/geometry.rs`
 - **核心改动**：
-  - [ ] 在 `src/app/prompt/geometry.rs` 抽取私有 helper `right_scrollbar_rect(body: Rect, y: u16, height: u16) -> Option<Rect>`，使用 `.then(|| Rect::new(body.right().saturating_sub(1), y, 1, height))`，替换 L301、L364、L378、L400 共 4 处 `.then_some(...)`；
-  - [ ] 将 `src/ui/right_panel/prompt/geometry.rs` L144 与 L155 改为惰性 `.then(|| ...)` 并使用 `inner.right().saturating_sub(1)` / `inner.y.saturating_add(PROMPT_TREE_HEADER_HEIGHT)`。
+  - [x] 在 `src/app/prompt/geometry.rs` 抽取私有 helper `right_scrollbar_rect(body: Rect, y: u16, height: u16) -> Option<Rect>`，使用 `.then(|| Rect::new(body.right().saturating_sub(1), y, 1, height))`，替换 L301、L364、L378、L400 共 4 处 `.then_some(...)`；
+  - [x] 将 `src/ui/right_panel/prompt/geometry.rs` L144 与 L155 改为惰性 `.then(|| ...)` 并使用 `inner.right().saturating_sub(1)` / `inner.y.saturating_add(PROMPT_TREE_HEADER_HEIGHT)`。
 
 ### Task 2.4：加固 `src/ui/main_content/lx/history/sticky.rs:39`（M5）
 - **状态**：[ ] 待开始
