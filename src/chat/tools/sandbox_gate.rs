@@ -33,11 +33,30 @@ pub(crate) fn ensure_writable_resolved(
     if ctx.sandbox.mode == SandboxMode::ReadOnly {
         return Err(read_only());
     }
-    if ctx.sandbox.mode == SandboxMode::DangerFullAccess {
-        return ensure_danger_full_access_writable(ctx, logical, resolved);
-    }
     if roots::has_reserved_component(logical) || roots::has_reserved_component(resolved) {
         return Err(outside(logical));
+    }
+    // D1：所有可写模式（WorkspaceWrite 与 DangerFullAccess）均严格执行单焦点工作区边界；
+    // 禁止绕过 change_directory 直接写入嵌套独立 git checkout / worktree 或其他工作区目录。
+    // 仅对 `logical` 执行工作区边界判定，避免工作区内指向外部的符号链接在 `logical` 与
+    // `resolved` 各自归属不同工作区时陷入互相要求切换的死锁；`resolved` 仍由下方沙箱权限策略拦截。
+    if !ctx.cwd.as_os_str().is_empty()
+        && ctx.cwd.is_absolute()
+        && let super::cwd::WorkspaceWriteCheck::NeedsSwitch {
+            suggested_root,
+            nested_git_checkout,
+        } = super::cwd::check_write_workspace_boundary(&ctx.cwd, logical)
+    {
+        return Err(needs_cwd_switch(
+            ctx.sandbox.mode,
+            logical,
+            &ctx.cwd,
+            &suggested_root,
+            nested_git_checkout,
+        ));
+    }
+    if ctx.sandbox.mode == SandboxMode::DangerFullAccess {
+        return ensure_danger_full_access_writable(ctx, logical, resolved);
     }
     let logical_entry =
         roots::canonical_parent_or_ancestor(logical).ok_or_else(|| outside(logical))?;
@@ -147,6 +166,51 @@ fn outside_cwd(path: &Path, cwd: &Path) -> ToolFailure {
             cwd.display()
         ),
     )
+}
+
+fn needs_cwd_switch(
+    mode: SandboxMode,
+    target: &Path,
+    cwd: &Path,
+    suggested_root: &Path,
+    nested_git_checkout: bool,
+) -> ToolFailure {
+    let message = if nested_git_checkout {
+        match mode {
+            SandboxMode::DangerFullAccess => format!(
+                "path \"{}\" is outside the current working directory checkout \"{}\"; target belongs to nested git checkout \"{}\". Call change_directory to switch to \"{}\" before modifying files there.",
+                target.display(),
+                cwd.display(),
+                suggested_root.display(),
+                suggested_root.display(),
+            ),
+            SandboxMode::WorkspaceWrite | SandboxMode::ReadOnly => format!(
+                "path \"{}\" is outside the writable roots of the active checkout \"{}\"; target belongs to nested git checkout \"{}\". Call change_directory to switch to \"{}\" before modifying files there.",
+                target.display(),
+                cwd.display(),
+                suggested_root.display(),
+                suggested_root.display(),
+            ),
+        }
+    } else {
+        match mode {
+            SandboxMode::DangerFullAccess => format!(
+                "path \"{}\" is outside the current working directory \"{}\"; target belongs to workspace \"{}\". Call change_directory to switch to \"{}\" before modifying files there.",
+                target.display(),
+                cwd.display(),
+                suggested_root.display(),
+                suggested_root.display(),
+            ),
+            SandboxMode::WorkspaceWrite | SandboxMode::ReadOnly => format!(
+                "path \"{}\" is outside the writable roots of the current sandbox mode (active cwd: \"{}\"); target belongs to workspace \"{}\". Call change_directory to switch to \"{}\" before modifying files there.",
+                target.display(),
+                cwd.display(),
+                suggested_root.display(),
+                suggested_root.display(),
+            ),
+        }
+    };
+    ToolFailure::new(ToolErrorCode::SandboxDenied, message)
 }
 
 #[cfg(test)]

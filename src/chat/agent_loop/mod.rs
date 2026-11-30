@@ -39,7 +39,7 @@ use crate::db::chat::{ToolCallTicket, Usage};
 mod auto_compact;
 mod context;
 mod cwd_switch;
-pub use cwd_switch::ChangeDirectoryHostOutcome;
+pub use cwd_switch::{ChangeDirectoryHostOutcome, ChangeDirectoryTrigger};
 mod hooks;
 mod summary;
 pub use summary::{TurnSummary, TurnThroughput};
@@ -183,12 +183,13 @@ pub enum AgentHostRequest {
         op: crate::chat::hybrid::HybridOp,
         reply: oneshot::Sender<Result<crate::chat::hybrid::HybridOutcome, HostError>>,
     },
-    /// 会话工作目录切换（`change_directory` 工具）：校验、必要时审批、落库并返回新 `SandboxPlan`。
+    /// 会话工作目录切换（显式 `change_directory` 工具或写前自动衔接）：校验、必要时审批、落库并返回新 `SandboxPlan`。
     ChangeDirectory {
         call_id: String,
         current_cwd: PathBuf,
         directory: String,
         reason: Option<String>,
+        trigger: ChangeDirectoryTrigger,
         reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
     },
     /// 触发一次运行时 Hook 事件并等待控制决策（无 Hook 宿主默认回传空响应）。
@@ -335,6 +336,7 @@ pub trait AgentHost: Send {
         current_cwd: PathBuf,
         directory: String,
         reason: Option<String>,
+        trigger: ChangeDirectoryTrigger,
     ) -> impl Future<Output = Result<ChangeDirectoryHostOutcome, HostError>> + Send
     where
         Self: Sized,
@@ -346,6 +348,7 @@ pub trait AgentHost: Send {
                 current_cwd,
                 directory,
                 reason,
+                trigger,
                 reply,
             });
             match receiver.await {
@@ -494,9 +497,7 @@ where
     loop {
         if *cancel.borrow() {
             hooks::fire_interrupt_if_main(&mut host, &context).await;
-            return TurnSummary::interrupted(usage)
-                .with_billing(billing)
-                .with_throughput(throughput);
+            return interrupted_turn(usage, billing, throughput);
         }
         // 在步边界注入已完成的异步 Hook 上下文。
         hooks::drain_async_hooks(&mut host, &mut context).await;
@@ -508,12 +509,8 @@ where
         if let Err(error) = maybe_auto_compact(&mut context, &mut host, &stream_one, &cancel).await
         {
             return match error {
-                HostError::Cancelled => TurnSummary::interrupted(usage)
-                    .with_billing(billing)
-                    .with_throughput(throughput),
-                HostError::Failed { code } => TurnSummary::failed(code, usage)
-                    .with_billing(billing)
-                    .with_throughput(throughput),
+                HostError::Cancelled => interrupted_turn(usage, billing, throughput),
+                HostError::Failed { code } => failed_turn(code, usage, billing, throughput),
             };
         }
         // 安全边界注入：只在 loop 顶部（工具批处理全部结算、压缩完成之后）。
@@ -522,9 +519,7 @@ where
                 Ok(inputs) => {
                     if inputs.is_empty() && awaited_steer {
                         // 等待期间用户撤回了 pending：不要空跑一次模型。
-                        return TurnSummary::complete(usage)
-                            .with_billing(billing)
-                            .with_throughput(throughput);
+                        return complete_turn(usage, billing, throughput);
                     }
                     if !inputs.is_empty() {
                         // 已切换到新的 assistant 消息：重置单段上下文用量、吞吐与连续畸形计数，保留跨段 billing。
@@ -537,15 +532,9 @@ where
                     }
                     awaited_steer = false;
                 }
-                Err(HostError::Cancelled) => {
-                    return TurnSummary::interrupted(usage)
-                        .with_billing(billing)
-                        .with_throughput(throughput);
-                }
+                Err(HostError::Cancelled) => return interrupted_turn(usage, billing, throughput),
                 Err(HostError::Failed { code }) => {
-                    return TurnSummary::failed(code, usage)
-                        .with_billing(billing)
-                        .with_throughput(throughput);
+                    return failed_turn(code, usage, billing, throughput);
                 }
             }
         }
@@ -559,9 +548,7 @@ where
         )
         .await
         {
-            return TurnSummary::interrupted(usage)
-                .with_billing(billing)
-                .with_throughput(throughput);
+            return interrupted_turn(usage, billing, throughput);
         }
         let outcome = stream_one(context.next_request(), cancel.clone()).await;
         let step_u = step_usage(&outcome.deltas);
@@ -600,14 +587,10 @@ where
         match &outcome.stop {
             StopReason::Cancelled => {
                 hooks::fire_interrupt_if_main(&mut host, &context).await;
-                return TurnSummary::interrupted(usage)
-                    .with_billing(billing)
-                    .with_throughput(throughput);
+                return interrupted_turn(usage, billing, throughput);
             }
             StopReason::Failed { code } => {
-                return TurnSummary::failed(code.clone(), usage)
-                    .with_billing(billing)
-                    .with_throughput(throughput);
+                return failed_turn(code.clone(), usage, billing, throughput);
             }
             StopReason::Complete => {}
         }
@@ -618,11 +601,7 @@ where
         // `malformed_error`，走工具级失败反馈给模型自纠。
         let step_calls = match ready_calls::ready_calls(&outcome.deltas, truncated_tool_calls) {
             Ok(calls) => calls,
-            Err(code) => {
-                return TurnSummary::failed(code, usage)
-                    .with_billing(billing)
-                    .with_throughput(throughput);
-            }
+            Err(code) => return failed_turn(code, usage, billing, throughput),
         };
         let ready_for_context: Vec<ReadyToolCall> =
             step_calls.iter().map(|item| item.call.clone()).collect();
@@ -652,26 +631,18 @@ where
                         match outcome {
                             hooks::StopHookAction::ContinueLoop => continue,
                             hooks::StopHookAction::Finish => {
-                                return TurnSummary::complete(usage)
-                                    .with_billing(billing)
-                                    .with_throughput(throughput);
+                                return complete_turn(usage, billing, throughput);
                             }
                         }
                     }
-                    return TurnSummary::complete(usage)
-                        .with_billing(billing)
-                        .with_throughput(throughput);
+                    return complete_turn(usage, billing, throughput);
                 }
                 Some(
                     ModelStepStop::ToolCalls
                     | ModelStepStop::TruncatedToolCalls
                     | ModelStepStop::Failed
                     | ModelStepStop::Cancelled,
-                ) => {
-                    return TurnSummary::failed(UNEXPECTED_STOP_CODE, usage)
-                        .with_billing(billing)
-                        .with_throughput(throughput);
-                }
+                ) => return failed_turn(UNEXPECTED_STOP_CODE, usage, billing, throughput),
             }
         }
         // 新协议下“要求工具”的响应必须声明 ToolCalls 或 TruncatedToolCalls；否则不猜、不执行。
@@ -679,9 +650,7 @@ where
             stop,
             Some(ModelStepStop::ToolCalls | ModelStepStop::TruncatedToolCalls)
         ) {
-            return TurnSummary::failed(UNEXPECTED_STOP_CODE, usage)
-                .with_billing(billing)
-                .with_throughput(throughput);
+            return failed_turn(UNEXPECTED_STOP_CODE, usage, billing, throughput);
         }
         if step_calls.iter().all(|item| item.malformed_error.is_some()) {
             consecutive_malformed_steps += 1;
@@ -703,9 +672,7 @@ where
                 )
                 .await;
                 hooks::fire_interrupt_if_main(&mut host, &context).await;
-                return TurnSummary::interrupted(usage)
-                    .with_billing(billing)
-                    .with_throughput(throughput);
+                return interrupted_turn(usage, billing, throughput);
             }
             if step_call.can_parallel() {
                 let mut batch = vec![step_call.call];
@@ -739,30 +706,22 @@ where
                     tool_batch::BatchOutcome::Stopped => {
                         cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                         hooks::flush_hook_contexts(&mut context, step_hook_contexts);
-                        return TurnSummary::interrupted(usage)
-                            .with_billing(billing)
-                            .with_throughput(throughput);
+                        return interrupted_turn(usage, billing, throughput);
                     }
                     tool_batch::BatchOutcome::Interrupted => {
                         cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                         hooks::fire_interrupt_if_main(&mut host, &context).await;
-                        return TurnSummary::interrupted(usage)
-                            .with_billing(billing)
-                            .with_throughput(throughput);
+                        return interrupted_turn(usage, billing, throughput);
                     }
                     tool_batch::BatchOutcome::Failed(code) => {
-                        return TurnSummary::failed(code, usage)
-                            .with_billing(billing)
-                            .with_throughput(throughput);
+                        return failed_turn(code, usage, billing, throughput);
                     }
                 }
                 // 批次执行期间按了 Esc：已启动的已如实落库，未启动的全部退单。
                 if *cancel.borrow() {
                     cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                     hooks::fire_interrupt_if_main(&mut host, &context).await;
-                    return TurnSummary::interrupted(usage)
-                        .with_billing(billing)
-                        .with_throughput(throughput);
+                    return interrupted_turn(usage, billing, throughput);
                 }
                 continue;
             }
@@ -771,15 +730,9 @@ where
             // 门槛一：pending 已提交且可见 loading。ack 前不会有任何文件副作用。
             let ticket = match host.begin_tool(call.clone()).await {
                 Ok(ticket) => ticket,
-                Err(HostError::Cancelled) => {
-                    return TurnSummary::interrupted(usage)
-                        .with_billing(billing)
-                        .with_throughput(throughput);
-                }
+                Err(HostError::Cancelled) => return interrupted_turn(usage, billing, throughput),
                 Err(HostError::Failed { code }) => {
-                    return TurnSummary::failed(code, usage)
-                        .with_billing(billing)
-                        .with_throughput(throughput);
+                    return failed_turn(code, usage, billing, throughput);
                 }
             };
             if *cancel.borrow() {
@@ -787,9 +740,7 @@ where
                 let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                 cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                 hooks::fire_interrupt_if_main(&mut host, &context).await;
-                return TurnSummary::interrupted(usage)
-                    .with_billing(billing)
-                    .with_throughput(throughput);
+                return interrupted_turn(usage, billing, throughput);
             }
             // 门槛二：running 已推进（事件层在 ack 内完成），此后才允许进入执行或直接结算错误。
             //
@@ -801,6 +752,7 @@ where
             let is_control_tool =
                 crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&call.name.as_str());
             let mut pre_hook_blocked = false;
+            let mut auto_switch_note: Option<String> = None;
             let result = if is_control_tool && context.is_subagent() && !context.can_delegate() {
                 let code = if call.name == "spawn_agent"
                     && matches!(
@@ -840,9 +792,7 @@ where
                         Err(HostError::Cancelled) => {
                             let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                             cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
-                            return TurnSummary::interrupted(usage)
-                                .with_billing(billing)
-                                .with_throughput(throughput);
+                            return interrupted_turn(usage, billing, throughput);
                         }
                         Err(HostError::Failed { code }) => {
                             ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new())
@@ -862,9 +812,7 @@ where
                         Err(HostError::Cancelled) => {
                             let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                             cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
-                            return TurnSummary::interrupted(usage)
-                                .with_billing(billing)
-                                .with_throughput(throughput);
+                            return interrupted_turn(usage, billing, throughput);
                         }
                         // 并发超限 / 目标不存在：工具级失败，轮次继续。
                         Err(HostError::Failed { code }) => {
@@ -886,9 +834,7 @@ where
                                 let _ =
                                     host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                                 cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
-                                return TurnSummary::interrupted(usage)
-                                    .with_billing(billing)
-                                    .with_throughput(throughput);
+                                return interrupted_turn(usage, billing, throughput);
                             }
                             Err(HostError::Failed { code }) => {
                                 let failure = crate::chat::tools::ToolFailure::new(
@@ -899,9 +845,7 @@ where
                                 let _ = host
                                     .finish_tool(ticket, ToolOutcome::Executed(failure), None)
                                     .await;
-                                return TurnSummary::failed(code, usage)
-                                    .with_billing(billing)
-                                    .with_throughput(throughput);
+                                return failed_turn(code, usage, billing, throughput);
                             }
                         }
                     }
@@ -912,11 +856,20 @@ where
                     cwd_switch::ChangeDirectoryStep::Cancelled => {
                         let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                         cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
-                        return TurnSummary::interrupted(usage)
-                            .with_billing(billing)
-                            .with_throughput(throughput);
+                        return interrupted_turn(usage, billing, throughput);
                     }
                 }
+            } else if call.name == "write" || call.name == "edit" {
+                let (res, note) = cwd_switch::execute_write_or_edit(
+                    &mut host,
+                    &mut context,
+                    &executor,
+                    &mut call,
+                    &ticket,
+                )
+                .await;
+                auto_switch_note = note;
+                res
             } else if let Some(result) = executor
                 .execute_mcp_cancellable(context.cwd(), &call, cancel.clone())
                 .await
@@ -963,9 +916,7 @@ where
                 let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                 cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                 hooks::fire_interrupt_if_main(&mut host, &context).await;
-                return TurnSummary::interrupted(usage)
-                    .with_billing(billing)
-                    .with_throughput(throughput);
+                return interrupted_turn(usage, billing, throughput);
             }
             let (post_feedback, post_should_stop) = if !pre_hook_blocked {
                 hooks::run_post_tool_use(
@@ -979,41 +930,34 @@ where
             } else {
                 (None, false)
             };
-            if let Err(error) = tool_batch::commit_result_with_feedback(
+            if let Err(error) = tool_batch::commit_result_with_notes(
                 &mut host,
                 &mut context,
                 &call,
                 ticket,
                 result,
                 executor.supports_image_input(),
+                auto_switch_note.as_deref(),
                 post_feedback,
             )
             .await
             {
                 return match error {
-                    HostError::Cancelled => TurnSummary::interrupted(usage)
-                        .with_billing(billing)
-                        .with_throughput(throughput),
-                    HostError::Failed { code } => TurnSummary::failed(code, usage)
-                        .with_billing(billing)
-                        .with_throughput(throughput),
+                    HostError::Cancelled => interrupted_turn(usage, billing, throughput),
+                    HostError::Failed { code } => failed_turn(code, usage, billing, throughput),
                 };
             }
             if post_should_stop {
                 cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
                 hooks::flush_hook_contexts(&mut context, step_hook_contexts);
-                return TurnSummary::interrupted(usage)
-                    .with_billing(billing)
-                    .with_throughput(throughput);
+                return interrupted_turn(usage, billing, throughput);
             }
         }
         // 所有 call/result 对已成对闭合后，再追加本步 Hook 上下文。
         hooks::flush_hook_contexts(&mut context, step_hook_contexts);
         // 连续 3 步全部为畸形参数：在全部调用结算落库后熔断终止，避免死循环。
         if consecutive_malformed_steps >= MAX_CONSECUTIVE_MALFORMED_TOOL_STEPS {
-            return TurnSummary::failed(TOOL_ARGUMENTS_INVALID_CODE, usage)
-                .with_billing(billing)
-                .with_throughput(throughput);
+            return failed_turn(TOOL_ARGUMENTS_INVALID_CODE, usage, billing, throughput);
         }
         // 当前步的全部工具已结算：预算耗尽时在此熔断，保证 call/result 成对落库。
         if budget_exhausted {
@@ -1026,4 +970,27 @@ where
             context.push_user_context(reminder);
         }
     }
+}
+
+fn complete_turn(usage: Usage, billing: Usage, throughput: TurnThroughput) -> TurnSummary {
+    TurnSummary::complete(usage)
+        .with_billing(billing)
+        .with_throughput(throughput)
+}
+
+fn interrupted_turn(usage: Usage, billing: Usage, throughput: TurnThroughput) -> TurnSummary {
+    TurnSummary::interrupted(usage)
+        .with_billing(billing)
+        .with_throughput(throughput)
+}
+
+fn failed_turn(
+    code: impl Into<String>,
+    usage: Usage,
+    billing: Usage,
+    throughput: TurnThroughput,
+) -> TurnSummary {
+    TurnSummary::failed(code, usage)
+        .with_billing(billing)
+        .with_throughput(throughput)
 }

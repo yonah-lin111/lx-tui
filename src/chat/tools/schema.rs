@@ -27,9 +27,9 @@ static TOOLS: [ToolSpec; 20] = [
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
          For text files, returns numbered lines as `{line}: {text}` with 1-based line numbers plus a \
-         `file_version` token; pass that token as `read_version` (write) or in \
-         `read_versions` (edit) when you modify the file — writes to files you have not \
-         read in this session, or that changed since the read, are rejected. \
+         `file_version` token. The session automatically tracks read and written file versions: \
+         modifying an existing file requires having read (or written) it in this session with no \
+         external modification since (you may optionally pass `read_version` / `read_versions`). \
          For image files, attaches the decoded image directly to the conversation so you can inspect it visually. \
          `offset` is a 1-based first line (omitted = start at line 1) and `limit` caps \
          the number of returned lines. Output is capped at 2000 lines or 50 KiB per call, \
@@ -70,12 +70,16 @@ static TOOLS: [ToolSpec; 20] = [
          with `-`/`+`/space prefixed lines, `*** Delete File:` hunks and a trailing \
          `*** End of File` marker that pins a block to the end of the file. Context lines \
          must match the current file uniquely; otherwise the whole tool call fails. \
+         Order `@@` hunks within a file top-to-bottom, and use one `*** Update File:` block per file path. \
          A block with only `+` lines inserts right after its `@@ <context>` line, or at \
          the end of the file when there is no context line. `*** Move to:` refuses an \
          existing destination. Multiple files may be partially applied; the result lists \
-         every file that was actually changed. `read_versions` maps each existing file \
-         in the patch (Update/Delete/Move source) to the `file_version` returned by `read`; \
-         missing or stale entries reject the whole patch without writing anything.",
+         every file that was actually changed. Existing files in the patch (Update/Delete/Move \
+         source) must have been read or written in this session and remain unchanged on disk \
+         (`read_versions` is optional). \
+         Target files must belong to the active session working directory/checkout (separate \
+         git worktrees such as `.worktrees/<name>` are distinct workspaces); call \
+         `change_directory` first when modifying files in another workspace.",
         edit_parameters,
     ),
     ToolSpec::new(
@@ -83,10 +87,13 @@ static TOOLS: [ToolSpec; 20] = [
         "Create a file or replace its entire UTF-8 text content. `content` is the \
          complete new file body (an empty string clears the file); this never appends. \
          Missing parent directories are created. Overwriting an existing file requires \
-         `read_version` — the `file_version` token from `read` — and is rejected when the \
-         file changed after it was read. Creating a file is rejected when the path already \
+         having read or written it in this session with no external changes since \
+         (`read_version` is optional). Creating a file is rejected when the path already \
          exists (read it instead). Returns whether the file was created and how many lines \
-         were added or removed.",
+         were added or removed. Target files must belong to the active session working \
+         directory/checkout (separate git worktrees such as `.worktrees/<name>` are \
+         distinct workspaces); call `change_directory` first when modifying files in \
+         another workspace.",
         write_parameters,
     ),
     ToolSpec::new(
@@ -444,9 +451,9 @@ fn edit_parameters() -> Value {
             },
             "read_versions": {
                 "type": "object",
-                "description": "Map of path (as written in the patch) to the `file_version` \
-                              returned by `read`. Required for every existing file the patch \
-                              updates, deletes or moves.",
+                "description": "Optional map of path (as written in the patch) to a `file_version` \
+                              returned by `read`. The session tracks read/written versions automatically; \
+                              when supplied, entries are still checked against the recorded version.",
                 "additionalProperties": { "type": "string" }
             }
         },
@@ -470,9 +477,9 @@ fn write_parameters() -> Value {
             },
             "read_version": {
                 "type": "string",
-                "description": "The `file_version` token from `read` for the file being \
-                              overwritten. Required when the file already exists; ignored for \
-                              new files (which must not exist)."
+                "description": "Optional `file_version` token from `read`. The session tracks \
+                              read/written versions automatically; when supplied, it is still \
+                              checked against the recorded version."
             }
         },
         "required": ["path", "content"],

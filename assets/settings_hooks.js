@@ -20,6 +20,7 @@ const HOOK_NO_ASYNC_EVENTS = new Set(['SessionEnd', 'Interrupt']);
 const HOOK_NO_BLOCK_EVENTS = new Set(['SessionEnd', 'PostCompact', 'Interrupt', 'PostModelRequest']);
 
 let hooksState = null;
+let hooksEntriesBaseline = [];
 let hooksLoadError = '';
 let hooksActiveScope = 'user';
 let hooksSelectedProject = '';
@@ -94,6 +95,11 @@ function initHooksSelects() {
       value: 'PreToolUse',
       options: hookEventOptions(),
       onChange: () => {
+        const ev = hooksEventSelect ? hooksEventSelect.value() : 'PreToolUse';
+        const matcherEl = document.getElementById('hook-matcher');
+        if (typeof syncHookToolPickerFromEditor === 'function') {
+          syncHookToolPickerFromEditor(ev, matcherEl ? matcherEl.value : '', hooksActiveScope === 'repo');
+        }
         updateHookFieldVisibility();
         syncHookEditorToDraft();
       }
@@ -130,8 +136,14 @@ function initHooksSelects() {
   }
   const editorEl = document.getElementById('hook-editor');
   if (editorEl) {
-    editorEl.addEventListener('input', () => syncHookEditorToDraft());
-    editorEl.addEventListener('change', () => syncHookEditorToDraft());
+    editorEl.addEventListener('input', (e) => {
+      if (e && e.target && (e.target.id === 'hook-tools-filter' || e.target.id === 'hook-enabled')) { return; }
+      syncHookEditorToDraft();
+    });
+    editorEl.addEventListener('change', (e) => {
+      if (e && e.target && (e.target.id === 'hook-tools-filter' || e.target.id === 'hook-enabled')) { return; }
+      syncHookEditorToDraft();
+    });
   }
 }
 
@@ -231,6 +243,52 @@ function entryForRef(scope, eventName, groupIndex, handlerIndex) {
   return hooksState.entries.find((e) => e.source === scope && typeof e.key === 'string' && e.key.endsWith(wantedSuffix)) || null;
 }
 
+function normalizeHookMatcher(raw) {
+  const s = (raw || '').trim();
+  return !s || s === '*' ? undefined : s;
+}
+
+function parseHookEntryKey(entry) {
+  if (!entry || typeof entry.key !== 'string') { return null; }
+  const parts = entry.key.split(':');
+  if (parts.length < 4) { return null; }
+  const handlerIndex = Number(parts[parts.length - 1]);
+  const groupIndex = Number(parts[parts.length - 2]);
+  const snakeEvent = parts[parts.length - 3];
+  if (!Number.isInteger(groupIndex) || !Number.isInteger(handlerIndex)) { return null; }
+  const prefix = parts.slice(0, parts.length - 3).join(':');
+  return { prefix, snakeEvent, groupIndex, handlerIndex };
+}
+
+// 编辑期发生拆组、跨事件迁移或删除时，同步重映射内存中 entries 的组/处理器下标后缀，
+// 防止列表禁用徽标与编辑器 Enabled 开关在保存前错位。
+function remapHooksStateEntriesAfterEdit(scope, mapRef) {
+  if (!hooksState || !Array.isArray(hooksState.entries)) { return; }
+  const nextEntries = [];
+  for (const entry of hooksState.entries) {
+    if (!entry || entry.source !== scope) {
+      nextEntries.push(entry);
+      continue;
+    }
+    const parsed = parseHookEntryKey(entry);
+    if (!parsed) {
+      nextEntries.push(entry);
+      continue;
+    }
+    const mapped = mapRef(parsed);
+    if (!mapped) {
+      continue;
+    }
+    const nextEventName = mapped.eventName || entry.eventName;
+    const nextSnake = mapped.eventName ? snakeEventName(mapped.eventName) : parsed.snakeEvent;
+    nextEntries.push(Object.assign({}, entry, {
+      eventName: nextEventName,
+      key: parsed.prefix + ':' + nextSnake + ':' + mapped.groupIndex + ':' + mapped.handlerIndex
+    }));
+  }
+  hooksState.entries = nextEntries;
+}
+
 function snakeEventName(pascal) {
   return pascal.replace(/([A-Z])/g, (m, ch, idx) => (idx > 0 ? '_' : '') + ch.toLowerCase());
 }
@@ -309,10 +367,14 @@ function updateHookFieldVisibility() {
   const ev = hooksEventSelect ? hooksEventSelect.value() : 'PreToolUse';
   const tp = hooksTypeSelect ? hooksTypeSelect.value() : 'command';
 
-  const matcherEl = document.getElementById('hook-matcher');
-  if (matcherEl) {
-    matcherEl.disabled = !HOOK_MATCHER_EVENTS.has(ev) || hooksActiveScope === 'repo';
-    if (!HOOK_MATCHER_EVENTS.has(ev)) { matcherEl.value = ''; }
+  if (typeof updateHookToolPickerVisibility === 'function') {
+    updateHookToolPickerVisibility(ev, hooksActiveScope === 'repo');
+  } else {
+    const matcherEl = document.getElementById('hook-matcher');
+    if (matcherEl) {
+      matcherEl.disabled = !HOOK_MATCHER_EVENTS.has(ev) || hooksActiveScope === 'repo';
+      if (!HOOK_MATCHER_EVENTS.has(ev)) { matcherEl.value = ''; }
+    }
   }
 
   const cmdBox = document.getElementById('hook-fields-command');
@@ -395,7 +457,15 @@ function populateHookEditor(eventName, matcher, handler, resolved) {
     enabledEl.checked = resolved ? !!resolved.enabled : true;
     enabledEl.disabled = hooksIsNew || !resolved;
     enabledEl.onchange = () => {
-      if (resolved) { toggleHookEnabled(resolved.key, enabledEl.checked); }
+      const current = hooksSelectedRef
+        ? entryForRef(
+            hooksSelectedRef.scope,
+            hooksSelectedRef.eventName,
+            hooksSelectedRef.groupIndex,
+            hooksSelectedRef.handlerIndex
+          )
+        : resolved;
+      if (current) { toggleHookEnabled(current.key, enabledEl.checked); }
     };
   }
 
@@ -443,6 +513,9 @@ function populateHookEditor(eventName, matcher, handler, resolved) {
   document.getElementById('hook-context-limit').value = handler.additionalContextLimit != null ? String(handler.additionalContextLimit) : '';
 
   setEditorReadOnly(isRepo);
+  if (typeof syncHookToolPickerFromEditor === 'function') {
+    syncHookToolPickerFromEditor(eventName, matcher || '', isRepo);
+  }
   updateHookFieldVisibility();
 }
 
@@ -472,11 +545,11 @@ function newHook() {
   const ev = 'PreToolUse';
   if (!Array.isArray(file.hooks[ev])) { file.hooks[ev] = []; }
   const handler = { type: 'command', command: '' };
-  file.hooks[ev].push({ matcher: '*', hooks: [handler] });
+  file.hooks[ev].push({ hooks: [handler] });
   const groupIndex = file.hooks[ev].length - 1;
   hooksIsNew = false;
   hooksSelectedRef = { scope: hooksActiveScope, eventName: ev, groupIndex, handlerIndex: 0 };
-  populateHookEditor(ev, '*', handler, null);
+  populateHookEditor(ev, '', handler, null);
   renderHooksList();
   refreshActionBars();
 }
@@ -569,7 +642,7 @@ function syncHookEditorToDraft() {
 
   const nextEvent = hooksEventSelect ? hooksEventSelect.value() : hooksSelectedRef.eventName;
   const rawMatcher = (document.getElementById('hook-matcher').value || '').trim();
-  const nextMatcher = HOOK_MATCHER_EVENTS.has(nextEvent) && rawMatcher ? rawMatcher : undefined;
+  const nextMatcher = HOOK_MATCHER_EVENTS.has(nextEvent) ? normalizeHookMatcher(rawMatcher) : undefined;
   const nextHandler = readHandlerFromEditor();
 
   const prevEvent = hooksSelectedRef.eventName;
@@ -578,29 +651,82 @@ function syncHookEditorToDraft() {
 
   if (nextEvent !== prevEvent) {
     const oldGroups = file.hooks[prevEvent];
+    let oldGroupRemoved = false;
     if (oldGroups && oldGroups[prevGroupIdx]) {
       oldGroups[prevGroupIdx].hooks.splice(prevHandlerIdx, 1);
-      if (oldGroups[prevGroupIdx].hooks.length === 0) { oldGroups.splice(prevGroupIdx, 1); }
+      if (oldGroups[prevGroupIdx].hooks.length === 0) {
+        oldGroups.splice(prevGroupIdx, 1);
+        oldGroupRemoved = true;
+      }
       if (oldGroups.length === 0) { delete file.hooks[prevEvent]; }
     }
     if (!Array.isArray(file.hooks[nextEvent])) { file.hooks[nextEvent] = []; }
     const newGroup = nextMatcher ? { matcher: nextMatcher, hooks: [nextHandler] } : { hooks: [nextHandler] };
     file.hooks[nextEvent].push(newGroup);
+    const destGroupIdx = file.hooks[nextEvent].length - 1;
+    const prevSnake = snakeEventName(prevEvent);
+    remapHooksStateEntriesAfterEdit(hooksActiveScope, ({ snakeEvent, groupIndex, handlerIndex }) => {
+      if (snakeEvent !== prevSnake) { return { groupIndex, handlerIndex }; }
+      if (groupIndex === prevGroupIdx && handlerIndex === prevHandlerIdx) {
+        return { eventName: nextEvent, groupIndex: destGroupIdx, handlerIndex: 0 };
+      }
+      if (oldGroupRemoved) {
+        return groupIndex > prevGroupIdx
+          ? { groupIndex: groupIndex - 1, handlerIndex }
+          : { groupIndex, handlerIndex };
+      }
+      if (groupIndex === prevGroupIdx && handlerIndex > prevHandlerIdx) {
+        return { groupIndex, handlerIndex: handlerIndex - 1 };
+      }
+      return { groupIndex, handlerIndex };
+    });
     hooksSelectedRef = {
       scope: hooksActiveScope,
       eventName: nextEvent,
-      groupIndex: file.hooks[nextEvent].length - 1,
+      groupIndex: destGroupIdx,
       handlerIndex: 0
     };
     document.getElementById('hook-editor-title').textContent = tf('Edit Hook · {event}', { event: nextEvent });
   } else if (file.hooks[prevEvent] && file.hooks[prevEvent][prevGroupIdx]) {
     const group = file.hooks[prevEvent][prevGroupIdx];
-    if (nextMatcher) {
-      group.matcher = nextMatcher;
+    const prevMatcher = normalizeHookMatcher(group.matcher);
+    if (nextMatcher !== prevMatcher && Array.isArray(group.hooks) && group.hooks.length > 1) {
+      // 多 handler 共享同一个 MatcherGroup 时，修改当前条目 matcher 必须拆出新组，
+      // 避免连带修改同组其他 Hook 的目标工具。
+      group.hooks.splice(prevHandlerIdx, 1);
+      const newGroup = nextMatcher ? { matcher: nextMatcher, hooks: [nextHandler] } : { hooks: [nextHandler] };
+      file.hooks[prevEvent].splice(prevGroupIdx + 1, 0, newGroup);
+      const eventSnake = snakeEventName(prevEvent);
+      remapHooksStateEntriesAfterEdit(hooksActiveScope, ({ snakeEvent, groupIndex, handlerIndex }) => {
+        if (snakeEvent !== eventSnake) { return { groupIndex, handlerIndex }; }
+        if (groupIndex === prevGroupIdx) {
+          if (handlerIndex === prevHandlerIdx) {
+            return { groupIndex: prevGroupIdx + 1, handlerIndex: 0 };
+          }
+          if (handlerIndex > prevHandlerIdx) {
+            return { groupIndex: prevGroupIdx, handlerIndex: handlerIndex - 1 };
+          }
+          return { groupIndex, handlerIndex };
+        }
+        if (groupIndex > prevGroupIdx) {
+          return { groupIndex: groupIndex + 1, handlerIndex };
+        }
+        return { groupIndex, handlerIndex };
+      });
+      hooksSelectedRef = {
+        scope: hooksActiveScope,
+        eventName: prevEvent,
+        groupIndex: prevGroupIdx + 1,
+        handlerIndex: 0
+      };
     } else {
-      delete group.matcher;
+      if (nextMatcher) {
+        group.matcher = nextMatcher;
+      } else {
+        delete group.matcher;
+      }
+      group.hooks[prevHandlerIdx] = nextHandler;
     }
-    group.hooks[prevHandlerIdx] = nextHandler;
   }
   renderHooksList();
   refreshActionBars();
@@ -610,12 +736,29 @@ function deleteSelectedHook() {
   if (!hooksSelectedRef || hooksActiveScope === 'repo') { return; }
   const file = activeDraftFile();
   if (!file || !file.hooks) { return; }
-  const { eventName, groupIndex, handlerIndex } = hooksSelectedRef;
+  const { scope, eventName, groupIndex, handlerIndex } = hooksSelectedRef;
   const groups = file.hooks[eventName];
   if (groups && groups[groupIndex]) {
     groups[groupIndex].hooks.splice(handlerIndex, 1);
-    if (groups[groupIndex].hooks.length === 0) { groups.splice(groupIndex, 1); }
+    const groupRemoved = groups[groupIndex].hooks.length === 0;
+    if (groupRemoved) { groups.splice(groupIndex, 1); }
     if (groups.length === 0) { delete file.hooks[eventName]; }
+    const eventSnake = snakeEventName(eventName);
+    remapHooksStateEntriesAfterEdit(scope, ({ snakeEvent, groupIndex: gIdx, handlerIndex: hIdx }) => {
+      if (snakeEvent !== eventSnake) { return { groupIndex: gIdx, handlerIndex: hIdx }; }
+      if (gIdx === groupIndex && hIdx === handlerIndex) {
+        return null;
+      }
+      if (groupRemoved) {
+        return gIdx > groupIndex
+          ? { groupIndex: gIdx - 1, handlerIndex: hIdx }
+          : { groupIndex: gIdx, handlerIndex: hIdx };
+      }
+      if (gIdx === groupIndex && hIdx > handlerIndex) {
+        return { groupIndex: gIdx, handlerIndex: hIdx - 1 };
+      }
+      return { groupIndex: gIdx, handlerIndex: hIdx };
+    });
   }
   hideHookEditor();
   refreshActionBars();
@@ -693,6 +836,9 @@ async function toggleSelectedHookTrust() {
 function resetHooks() {
   if (hooksUserBaseline) { hooksUserDraft = cloneHooksFile(hooksUserBaseline); }
   if (hooksProjectBaseline) { hooksProjectDraft = cloneHooksFile(hooksProjectBaseline); }
+  if (hooksState && Array.isArray(hooksEntriesBaseline)) {
+    hooksState.entries = JSON.parse(JSON.stringify(hooksEntriesBaseline));
+  }
   hideHookEditor();
   renderHooksList();
   refreshActionBars();
@@ -739,6 +885,9 @@ async function loadHooks(force, opts) {
     const query = hooksSelectedProject ? ('?project=' + encodeURIComponent(hooksSelectedProject)) : '';
     const payload = await api('/api/hooks' + query);
     hooksState = payload;
+    hooksEntriesBaseline = Array.isArray(payload.entries)
+      ? JSON.parse(JSON.stringify(payload.entries))
+      : [];
     if (!preserveDrafts) {
       hooksUserBaseline = cloneHooksFile(payload.user);
       hooksUserDraft = cloneHooksFile(payload.user);
@@ -785,6 +934,11 @@ onWebLangChange(() => {
   }
   renderHooksProjects();
   renderHooksList();
+  const editorEl = document.getElementById('hook-editor');
+  if (editorEl && !editorEl.classList.contains('hidden') && typeof updateHookToolPickerVisibility === 'function') {
+    const ev = hooksEventSelect ? hooksEventSelect.value() : 'PreToolUse';
+    updateHookToolPickerVisibility(ev, hooksActiveScope === 'repo');
+  }
   const statusEl = document.getElementById('hooks-status');
   if (statusEl && !hooksLoadError) {
     const count = Array.isArray(hooksState.entries) ? hooksState.entries.length : 0;

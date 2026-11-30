@@ -282,3 +282,64 @@ fn quoted_builtin_lx_command_survives_agent_snapshot_and_restart() {
         Some(cmd)
     );
 }
+
+#[test]
+fn lx_cwd_clears_on_pane_exit_or_agent_switch_and_survives_lx_activation() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+
+    // 1. 先在终端备用屏收到 OSC 777;lx-cwd，再由轮询识别为 AgentKind::Lx，路径应保留。
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target
+            .terminal
+            .feed(b"\x1b[?1049h\x1b]777;lx-cwd;/repo/wt-a\x07");
+        assert_eq!(target.terminal.lx_cwd(), Some(Path::new("/repo/wt-a")));
+    }
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Lx, AgentState::Idle))
+    ));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").terminal.lx_cwd(),
+        Some(Path::new("/repo/wt-a"))
+    );
+
+    // 2. 切换为非 Lx Agent 时清空 lx_cwd。
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Claude, AgentState::Working))
+    ));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").terminal.lx_cwd(),
+        None
+    );
+
+    // 3. 切回 None（退回 shell）与 mark_pane_exited 均清空 lx_cwd。
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.terminal.feed(b"\x1b]777;lx-cwd;/repo/wt-b\x07");
+    }
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Lx, AgentState::Idle))
+    ));
+    assert!(update_pane_agent(&mut state, pane, None));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").terminal.lx_cwd(),
+        None
+    );
+
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.terminal.feed(b"\x1b]777;lx-cwd;/repo/wt-c\x07");
+    }
+    mark_pane_exited(&mut state, pane);
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").terminal.lx_cwd(),
+        None
+    );
+}

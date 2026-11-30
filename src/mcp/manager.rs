@@ -259,6 +259,21 @@ impl McpManager {
         }
     }
 
+    /// 测试辅助：向进程级缓存写入指定项目的冻结快照。
+    #[cfg(test)]
+    pub(crate) fn store_test_snapshot(
+        &self,
+        project_root: PathBuf,
+        servers: Vec<ServerSnapshot>,
+        tools: Vec<McpToolEntry>,
+    ) {
+        self.store_snapshot(McpToolSnapshot {
+            project: Some(project_root),
+            tools,
+            servers,
+        });
+    }
+
     /// 确保所有生效 server 已启动，返回冻结快照。
     pub async fn snapshot_for(
         &self,

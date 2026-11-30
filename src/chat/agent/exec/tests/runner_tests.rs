@@ -995,7 +995,6 @@ async fn change_directory_into_subdirectory_persists_and_moves_writable_root() {
                 ("call-before", "write", before_args),
                 ("call-cd", "change_directory", cd_args),
                 ("call-after", "write", after_args),
-                ("call-blocked", "write", blocked_args.as_str()),
             ]),
             text_step("done"),
         ],
@@ -1038,28 +1037,110 @@ async fn change_directory_into_subdirectory_persists_and_moves_writable_root() {
     assert!(new_plan.writable_roots.contains(&sub_canon));
     assert!(!new_plan.writable_roots.contains(&root_canon));
 
-    // 当测试目录不在 `$TMPDIR`（且未命中用户自定义可写根）时，切入子目录后回写父目录必须被真沙箱拒绝。
+    // 当测试目录不在 `$TMPDIR`（且未命中用户自定义可写根）时，切入子目录后未切回即直接用新沙箱回写父目录必须被拒绝。
     let root_still_covered = new_plan
         .writable_roots
         .iter()
         .any(|writable| root_canon.starts_with(writable));
     if !root_still_covered {
+        let direct_ctx = crate::chat::tools::ToolContext::new(sub_canon.clone())
+            .with_sandbox(new_plan.policy_view());
+        let blocked_res = crate::chat::tools::execute(&direct_ctx, "write", blocked_args.as_str());
+        assert_eq!(
+            blocked_res.error_code(),
+            Some(crate::chat::tools::ToolErrorCode::SandboxDenied),
+            "unexpected result for blocked write: {blocked_res:?}"
+        );
         assert!(
             !blocked_path.exists(),
             "write back in startup_cwd must be blocked after moving into sub"
         );
-        let messages = session_messages(&db, &root, &session_id);
-        let blocked_tool = messages
-            .iter()
-            .flat_map(|message| message.tools.iter())
-            .find(|tool| tool.call_id == "call-blocked")
-            .expect("blocked tool recorded");
-        assert_eq!(blocked_tool.status, "failed");
-        let err = blocked_tool.error_text.as_deref().unwrap_or_default();
+        let msg = format!("{blocked_res:?}");
         assert!(
-            err.contains("outside the writable roots"),
-            "unexpected error for blocked write: {err}"
+            msg.contains("outside the writable roots"),
+            "unexpected error for blocked write: {msg}"
         );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn exec_auto_switch_before_write_allows_subdir_and_rejects_external_without_approval() {
+    use crate::chat::tools::cwd::canonical_or_self;
+    use crate::db::chat::CwdSwitchSource;
+
+    let non_tmp = NonTmpTestDir::new("exec-auto-cd");
+    let fallback_tmp = TestDir::new("exec-auto-cd");
+    let root = non_tmp
+        .as_ref()
+        .map_or_else(|| canonical_or_self(&fallback_tmp.path), |d| d.path.clone());
+    let sub = root.join(".worktrees/feat");
+    let ext = NonTmpTestDir::new("exec-auto-cd-ext");
+    std::fs::create_dir_all(root.join(".git")).expect("create root .git");
+    std::fs::create_dir_all(&sub).expect("create worktree");
+    std::fs::write(sub.join(".git"), "gitdir: ../../.git/worktrees/feat\n").expect("wt .git");
+
+    let db = Database::open_in_memory().expect("in-memory db");
+    let config = super::super::assemble_exec_turn(
+        &db,
+        &root,
+        &root,
+        None,
+        "auto switch in exec",
+        &[],
+        &model_target(),
+    )
+    .expect("assemble turn");
+    let session_id = config.session_id.clone();
+    db.set_session_sandbox_mode(&root, &session_id, Some("workspace-write"))
+        .expect("set workspace-write");
+
+    let write_sub = serde_json::json!({
+        "path": ".worktrees/feat/auto.txt",
+        "content": "auto written\n"
+    })
+    .to_string();
+    let mut steps = vec![("call-auto-sub", "write", write_sub.as_str())];
+    let ext_blocked_path = ext.as_ref().map(|d| d.path.join("nope.txt"));
+    let write_ext_json = ext_blocked_path.as_ref().map(|p| {
+        serde_json::json!({
+            "path": p.display().to_string(),
+            "content": "blocked\n"
+        })
+        .to_string()
+    });
+    if let Some(ref ext_args) = write_ext_json {
+        steps.push(("call-auto-ext", "write", ext_args.as_str()));
+    }
+
+    let factory = ScriptedFactory::new(vec![tool_step(&steps), text_step("done")], Vec::new());
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut processor = HumanOutputProcessor::new(&mut stdout, &mut stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let summary = run_exec_turn(&db, config, &mut processor, factory, cancel_rx).await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(
+        std::fs::read_to_string(sub.join("auto.txt")).expect("auto.txt"),
+        "auto written\n"
+    );
+    let sub_canon = canonical_or_self(&sub);
+    assert_eq!(
+        db.session_cwd(&root, &session_id).expect("session_cwd"),
+        Some(sub_canon)
+    );
+    let switches = db.cwd_switches(&root, &session_id).expect("cwd_switches");
+    assert_eq!(switches.len(), 1);
+    assert_eq!(switches[0].source, CwdSwitchSource::Tool);
+    assert!(
+        switches[0]
+            .injected_prompt
+            .contains("Automatically switched the session working directory"),
+        "{}",
+        switches[0].injected_prompt
+    );
+    if let Some(ext_file) = ext_blocked_path {
+        assert!(!ext_file.exists());
     }
 }
 

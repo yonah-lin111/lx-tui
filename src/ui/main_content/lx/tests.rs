@@ -17,6 +17,7 @@ mod external_popup;
 mod fork_panels;
 mod hook_events;
 mod hybrid_mention;
+mod input_cwd;
 mod mention_and_slash;
 mod open_entry;
 mod openclaw;
@@ -1033,6 +1034,7 @@ fn ai_web_renders_home_hint_and_border_badge_in_home_and_chat_without_affecting_
                     openclaw: None,
                     custom_paste_items: &[],
                     ai_web_prompts: prompts,
+                    show_input_cwd: false,
                 },
             );
             buffer_text(&buf)

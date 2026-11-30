@@ -70,6 +70,7 @@ pub(crate) fn render(
             openclaw: Some(oc_ctx),
             custom_paste_items: &state.paste_config.custom_items,
             ai_web_prompts: &state.ai_web_prompts,
+            show_input_cwd: !state.nested_in_tui,
         },
     )
     .map(|(row, col)| (area.x.saturating_add(col), area.y.saturating_add(row)));

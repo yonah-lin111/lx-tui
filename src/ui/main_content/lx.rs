@@ -146,6 +146,31 @@ pub fn render_with_sandbox(
     render_with_openclaw(area, buf, lx, focused, selection, cache, sandbox_mode, None)
 }
 
+/// 携带显式 `show_input_cwd` 开关渲染 lx 页（测试便捷入口：覆盖嵌套隐藏与独立回退）。
+#[cfg(test)]
+pub fn render_with_input_cwd(
+    area: Rect,
+    buf: &mut Buffer,
+    lx: &Lx,
+    focused: bool,
+    selection: Option<&Selection>,
+    cache: &mut PaneCache,
+    show_input_cwd: bool,
+) -> Option<(u16, u16)> {
+    render_with_paste_items(
+        area,
+        buf,
+        lx,
+        focused,
+        selection,
+        cache,
+        lx.sandbox_mode.unwrap_or_default(),
+        None,
+        &[],
+        show_input_cwd,
+    )
+}
+
 /// 携带 OpenClaw 运行态上下文渲染 lx 页（仅测试使用；生产主入口为 [`render_with_context`]）。
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
@@ -169,6 +194,7 @@ pub fn render_with_openclaw(
         sandbox_mode,
         openclaw,
         &[],
+        true,
     )
 }
 
@@ -179,6 +205,7 @@ pub struct LxRenderContext<'a> {
     pub openclaw: Option<OpenClawUiContext<'a>>,
     pub custom_paste_items: &'a [crate::config::paste::CustomPasteItem],
     pub ai_web_prompts: &'a crate::config::web::AiWebPromptsConfig,
+    pub show_input_cwd: bool,
 }
 
 /// 携带 OpenClaw 上下文与自定义粘贴项色板渲染 lx 页（测试兼容封装；生产调用方经 [`render_with_context`]）。
@@ -194,6 +221,7 @@ pub fn render_with_paste_items(
     sandbox_mode: crate::config::sandbox::SandboxMode,
     openclaw: Option<OpenClawUiContext<'_>>,
     custom_paste_items: &[crate::config::paste::CustomPasteItem],
+    show_input_cwd: bool,
 ) -> Option<(u16, u16)> {
     let default_prompts = crate::config::web::AiWebPromptsConfig::default();
     render_with_context(
@@ -208,6 +236,7 @@ pub fn render_with_paste_items(
             openclaw,
             custom_paste_items,
             ai_web_prompts: &default_prompts,
+            show_input_cwd,
         },
     )
 }
@@ -405,6 +434,7 @@ fn build_with_openclaw(
             openclaw,
             custom_paste_items: &[],
             ai_web_prompts: &default_prompts,
+            show_input_cwd: true,
         },
     )
 }
@@ -589,20 +619,7 @@ fn build_with_context(
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry.uses_local_chat() {
-            let current_cwd = lx
-                .cwd_switch
-                .active_cwd
-                .as_deref()
-                .or_else(|| lx.mention().root());
-            let is_switched = lx.cwd_switch.active_cwd.is_some();
-            input::draw_top_rule_labels(
-                &mut grid,
-                input,
-                ctx.sandbox_mode,
-                lx.sandbox_allow_all,
-                current_cwd,
-                is_switched,
-            );
+            draw_local_input_top_labels(&mut grid, input, lx, ctx.sandbox_mode, ctx.show_input_cwd);
         } else if let Some(indicator) = ai_web_indicator {
             input::draw_ai_web_prompt_label(&mut grid, input, indicator);
         }
@@ -760,20 +777,7 @@ fn build_chat(
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
         if lx.entry.uses_local_chat() {
-            let current_cwd = lx
-                .cwd_switch
-                .active_cwd
-                .as_deref()
-                .or_else(|| lx.mention().root());
-            let is_switched = lx.cwd_switch.active_cwd.is_some();
-            input::draw_top_rule_labels(
-                &mut grid,
-                input,
-                ctx.sandbox_mode,
-                lx.sandbox_allow_all,
-                current_cwd,
-                is_switched,
-            );
+            draw_local_input_top_labels(&mut grid, input, lx, ctx.sandbox_mode, ctx.show_input_cwd);
         } else if lx.entry == LxEntry::AiWeb {
             let indicator =
                 crate::app::state::resolve_ai_web_prompt_indicator(lx, ctx.ai_web_prompts);
@@ -785,6 +789,38 @@ fn build_chat(
         draw_panel(&mut grid, rect, panel);
     }
     (grid, cursor, sticky)
+}
+
+/// 本地会话输入框顶边标签：右侧绘制沙箱权限模式，独立终端回退时左侧附带当前工作目录。
+fn draw_local_input_top_labels(
+    grid: &mut Grid,
+    input: Rect,
+    lx: &Lx,
+    sandbox_mode: crate::config::sandbox::SandboxMode,
+    show_input_cwd: bool,
+) {
+    if !lx.entry.uses_local_chat() {
+        return;
+    }
+    let (current_cwd, is_switched) = if show_input_cwd {
+        (
+            lx.cwd_switch
+                .active_cwd
+                .as_deref()
+                .or_else(|| lx.mention().root()),
+            lx.cwd_switch.active_cwd.is_some(),
+        )
+    } else {
+        (None, false)
+    };
+    input::draw_top_rule_labels(
+        grid,
+        input,
+        sandbox_mode,
+        lx.sandbox_allow_all,
+        current_cwd,
+        is_switched,
+    );
 }
 
 /// 聊天历史区矩形（与输入框同宽对齐；无消息或退化态返回 None）；滚轮/命中/滚动条用。

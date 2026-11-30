@@ -79,3 +79,52 @@ fn narrow_split_pane_renders_standalone_lx_and_toast_above_8x5() {
         "独立窗口 30x12 下全局 toast 应正常显示"
     );
 }
+
+#[test]
+fn nested_in_tui_hides_input_top_left_cwd_while_standalone_keeps_fallback() {
+    use std::path::PathBuf;
+
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("standalone pane");
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target
+            .lx
+            .set_mention_root(Some(PathBuf::from("/repo/startup")));
+        target.lx.cwd_switch.active_cwd = Some(PathBuf::from("/repo/switched"));
+    }
+
+    // 1. 外部独立终端（nested_in_tui = false）：输入框顶边框保留路径回退展示。
+    state.nested_in_tui = false;
+    let standalone_buf = render(&state, 80, 20);
+    let standalone_text: String = standalone_buf
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        standalone_text.contains("/repo/switched"),
+        "外部独立终端应回退显示输入框左上角路径: {standalone_text:?}"
+    );
+    assert!(
+        standalone_text.contains("Workspace Write"),
+        "{standalone_text:?}"
+    );
+
+    // 2. 嵌套于 lx-tui 窗格内（nested_in_tui = true）：输入框左上角移除路径，保留右侧权限标签。
+    state.nested_in_tui = true;
+    let nested_buf = render(&state, 80, 20);
+    let nested_text: String = nested_buf
+        .content()
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        !nested_text.contains("/repo/switched"),
+        "嵌套于 lx-tui 时输入框不得再绘制路径: {nested_text:?}"
+    );
+    assert!(
+        nested_text.contains("Workspace Write"),
+        "右侧权限标签必须保留: {nested_text:?}"
+    );
+}

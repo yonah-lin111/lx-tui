@@ -868,6 +868,38 @@ pub fn on_tool_pending(state: &mut AppState, key: &RequestKey, call_id: &str) ->
     changed
 }
 
+/// 运行时自动插入的工具步骤（如写前自动切目录 `auto-cd:<cid>`）：DB pending 已提交后立即入列并刷新。
+pub fn on_auto_tool_pending(
+    state: &mut AppState,
+    key: &RequestKey,
+    call: &crate::chat::agent_loop::ReadyToolCall,
+    position: i64,
+) -> bool {
+    let project_root = state.chat_project_root_for_pane(key.pane);
+    let Some(target) = state.pane_mut_anywhere(key.pane) else {
+        return false;
+    };
+    if project_root.is_some() {
+        target.lx.chat.project_root.clone_from(&project_root);
+    }
+    if !matches!(
+        &target.lx.chat.request,
+        RequestState::Streaming { key: active, .. } if active == key
+    ) {
+        return false;
+    }
+    let changed = target.lx.chat.start_auto_tool_pending(
+        &call.call_id,
+        &call.name,
+        &call.arguments_json,
+        position,
+    );
+    if changed {
+        refresh_lx_status(state, key.pane);
+    }
+    changed
+}
+
 /// agent loop 的 BeginTool ack 第 ③ 步：`Pending -> Running`（DB running 已推进）。
 ///
 /// 只有 pending 可推进；ack 顺序保证先 pending 后 running，此处的失败只表示状态已变，

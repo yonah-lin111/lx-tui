@@ -79,6 +79,13 @@ impl ReadRegistry {
         })
     }
 
+    /// 移除路径登记（文件被删除或移走时调用）。
+    pub fn remove(&self, canonical_key: &str) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.remove(canonical_key);
+        }
+    }
+
     /// 登记条数（诊断与测试）。
     pub fn len(&self) -> usize {
         self.entries
@@ -206,6 +213,24 @@ pub fn require_missing(target: &std::path::Path) -> Result<(), ToolFailure> {
 /// 规范化登记键：与路径锁同一口径（canonicalize，新建时回退父目录 + 文件名）。
 pub fn canonical_key(target: &std::path::Path) -> String {
     super::lock::lock_key(target)
+}
+
+/// 写/改落盘成功后从磁盘同步刷新该路径的版本登记（含新建文件与覆写/更新）。
+///
+/// 在写路径锁内调用；读取失败（极罕见竞态）时不伪造登记。
+pub fn refresh_from_disk(registry: &ReadRegistry, target: &std::path::Path) {
+    let Ok(followed) = crate::platform::read_raw(target, true) else {
+        return;
+    };
+    let Ok(entry) = crate::platform::read_raw(target, false) else {
+        return;
+    };
+    registry.record(
+        &canonical_key(target),
+        &path::display(target),
+        &followed,
+        &entry,
+    );
 }
 
 #[cfg(test)]

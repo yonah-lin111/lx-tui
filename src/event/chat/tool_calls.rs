@@ -98,7 +98,11 @@ pub(crate) fn begin_tool(
         "tool call started"
     );
     // ② 状态转 Pending（DB 已提交）；调用方随后安排下一帧，用户先看到 loading。
-    update::on_tool_pending(state, &key, &call.call_id);
+    if crate::chat::tools::cwd::auto_switch_parent_call_id(&call.call_id).is_some() {
+        update::on_auto_tool_pending(state, &key, &call, ticket.position);
+    } else {
+        update::on_tool_pending(state, &key, &call.call_id);
+    }
     let pending = PendingBegin {
         key,
         ticket,

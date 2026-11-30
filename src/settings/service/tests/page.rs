@@ -181,6 +181,16 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     let settings_js_pos = html
         .find("<script src=\"/settings.js\">")
         .expect("settings.js linked");
+    let hooks_tools_js_pos = html
+        .find("<script src=\"/settings_hooks_tools.js\">")
+        .expect("settings_hooks_tools.js linked");
+    let hooks_js_pos = html
+        .find("<script src=\"/settings_hooks.js\">")
+        .expect("settings_hooks.js linked");
+    assert!(
+        hooks_tools_js_pos < hooks_js_pos,
+        "hooks tools loads before hooks controller"
+    );
     let usage_charts_pos = html
         .find("<script src=\"/usage_charts.js\">")
         .expect("usage charts linked");
@@ -299,6 +309,19 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     }
     let skills_js = request(port, &get("/settings_skills.js")).await;
     assert_eq!(status(&skills_js), 200);
+    let hooks_tools_js = request(port, &get("/settings_hooks_tools.js")).await;
+    assert_eq!(status(&hooks_tools_js), 200);
+    assert!(
+        hooks_tools_js.contains("javascript"),
+        "hooks tools js content type"
+    );
+    let hooks_tools_js_body = body(&hooks_tools_js);
+    assert!(
+        !hooks_tools_js_body.contains(".innerHTML")
+            && !hooks_tools_js_body.contains("http://")
+            && !hooks_tools_js_body.contains("https://"),
+        "hooks tools js avoids innerHTML and external URLs"
+    );
     let skills_js_body = body(&skills_js);
     for entry in ["loadSkills", "saveSkill", "/api/skills"] {
         assert!(skills_js_body.contains(entry), "skills js entry: {entry}");

@@ -148,6 +148,34 @@ fn ellipsize_middle_measures_display_width() {
 }
 
 #[test]
+fn compact_path_middle_keeps_trailing_segments_before_ellipsizing_leaf() {
+    assert_eq!(compact_path_middle("~/Desktop", 36), "~/Desktop");
+    assert_eq!(
+        compact_path_middle("~/projects/agent/lx-tui", 36),
+        "~/projects/agent/lx-tui"
+    );
+    // 足够放末三段时保留末三段，收窄后再逐级减少末尾段数。
+    assert_eq!(
+        compact_path_middle("~/projects/agent/lx-tui/src/ui", 20),
+        "~/…/lx-tui/src/ui"
+    );
+    assert_eq!(
+        compact_path_middle("~/projects/agent/lx-tui/src/ui", 14),
+        "~/…/src/ui"
+    );
+    // 单段超长 worktree 名超过 36 列：保留 `~/…/` 并对末段目录名中间省略，不浪费宽度给 `~/projects/agent/`。
+    let wt = "~/projects/agent/lx-tui/.worktrees/lx-hook-tools-write-cwd-and-panel-path";
+    let compacted = compact_path_middle(wt, 36);
+    assert!(compacted.width() <= 36, "{compacted:?}");
+    assert!(compacted.starts_with("~/…/lx-hook-tools"), "{compacted:?}");
+    assert!(compacted.ends_with("panel-path"), "{compacted:?}");
+    // 极窄宽度回退到整串中间省略，且严守列宽上限。
+    let tiny = compact_path_middle(wt, 6);
+    assert!(tiny.width() <= 6, "{tiny:?}");
+    assert!(tiny.contains('…'), "{tiny:?}");
+}
+
+#[test]
 fn block_command_text_covers_all_commands() {
     assert_eq!(
         block_command_text(BlockCommandId::Heading(3)),
@@ -786,4 +814,63 @@ fn ellipsize_width_counts_display_columns() {
 fn compact_labels_are_stable_and_bracketed() {
     assert_eq!(COMPACT_LEFT_LABEL, "[ws]");
     assert_eq!(COMPACT_RIGHT_LABEL, "[panel]");
+}
+
+#[test]
+fn compact_path_middle_covers_narrow_widths_root_windows_and_cjk() {
+    // 1. 窄宽边界 max_width = 0..=6：6 列时 `~/…/`（4 列）为末段留出 2 列，走 `~/…/p…` 而非整串省略。
+    let tilde_path = "~/a/project";
+    assert_eq!(compact_path_middle(tilde_path, 0), "");
+    assert_eq!(compact_path_middle(tilde_path, 1), "…");
+    assert_eq!(compact_path_middle(tilde_path, 2), "~…");
+    assert_eq!(compact_path_middle(tilde_path, 3), "~…t");
+    assert_eq!(compact_path_middle(tilde_path, 4), "~/…t");
+    assert_eq!(compact_path_middle(tilde_path, 5), "~/…/…");
+    assert_eq!(compact_path_middle(tilde_path, 6), "~/…/p…");
+    assert_eq!(compact_path_middle("~/aa/b", 5), "~/…/b");
+
+    let abs_path = "/a/project";
+    assert_eq!(compact_path_middle(abs_path, 4), "/…/…");
+    assert_eq!(compact_path_middle(abs_path, 5), "/…/p…");
+    assert_eq!(compact_path_middle(abs_path, 6), "/…/p…t");
+
+    // 2. 根路径 `/` 与 `~/` 以及单段路径不出现多余 `…/`。
+    assert_eq!(compact_path_middle("/", 0), "");
+    assert_eq!(compact_path_middle("/", 1), "/");
+    assert_eq!(compact_path_middle("/", 6), "/");
+    assert_eq!(compact_path_middle("~/", 1), "…");
+    assert_eq!(compact_path_middle("~/", 2), "~/");
+    assert_eq!(compact_path_middle("~/", 6), "~/");
+    assert_eq!(compact_path_middle("/alpha", 4), "/a…a");
+
+    // 3. Windows 盘符路径按 `\` 分段折叠并保留盘符前缀。
+    assert_eq!(compact_path_middle(r"C:\a\b\c", 8), r"C:\a\b\c");
+    assert_eq!(compact_path_middle(r"C:\a\b\c", 7), r"C:\…\c");
+    assert_eq!(
+        compact_path_middle(r"C:\work\alpha\project", 18),
+        r"C:\…\alpha\project"
+    );
+    assert_eq!(
+        compact_path_middle(r"C:\work\alpha\project", 12),
+        r"C:\…\project"
+    );
+    assert_eq!(compact_path_middle(r"C:\work\alpha\project", 7), r"C:\…\p…");
+
+    // 4. CJK 宽字符按显示列宽折叠，任何预算下不越界。
+    let cjk_abs = "/Users/测试用户/项目目录/文档";
+    assert_eq!(compact_path_middle(cjk_abs, 16), "/…/项目目录/文档");
+    assert_eq!(compact_path_middle(cjk_abs, 10), "/…/文档");
+    assert_eq!(compact_path_middle(cjk_abs, 6), "/…/…");
+
+    let cjk_tilde = "~/a/中文项目";
+    assert_eq!(compact_path_middle(cjk_tilde, 9), "~/…/中…目");
+    assert_eq!(compact_path_middle(cjk_tilde, 8), "~/…/中…");
+    for w in 0..=14 {
+        let out = compact_path_middle(cjk_tilde, w);
+        assert!(
+            out.width() <= w,
+            "width={w} 越界: out={out:?} ({})",
+            out.width()
+        );
+    }
 }

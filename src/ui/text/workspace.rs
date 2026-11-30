@@ -781,3 +781,62 @@ pub fn workspace_path_label(path: &std::path::Path, available: usize) -> Option<
     }
     (available >= 2).then(|| ellipsize_middle(&label, available))
 }
+
+/// 按目录层级折叠的面板路径压缩：超长时优先保留根前缀（`~/` / `/` / 盘符）与尽可能多的末尾
+/// 完整目录段（中间目录折叠为 `…/`）；单段末目录仍超宽时再对末段走 [`ellipsize_middle`]。
+pub fn compact_path_middle(path: &str, max_width: usize) -> String {
+    if path.width() <= max_width {
+        return path.to_string();
+    }
+    if max_width == 0 {
+        return String::new();
+    }
+    if max_width <= 3 {
+        return ellipsize_middle(path, max_width);
+    }
+    let (prefix, rest, sep) = split_path_root(path);
+    let segments: Vec<&str> = rest
+        .split(['/', '\\'])
+        .filter(|seg| !seg.is_empty())
+        .collect();
+    if segments.len() <= 1 {
+        return ellipsize_middle(path, max_width);
+    }
+    let head = format!("{prefix}…{sep}");
+    let sep_str = sep.to_string();
+    for keep_tail in (1..segments.len()).rev() {
+        let tail = segments[segments.len() - keep_tail..].join(&sep_str);
+        let candidate = format!("{head}{tail}");
+        if candidate.width() <= max_width {
+            return candidate;
+        }
+    }
+    let last = segments[segments.len() - 1];
+    let head_w = head.width();
+    if max_width > head_w {
+        format!("{head}{}", ellipsize_middle(last, max_width - head_w))
+    } else {
+        ellipsize_middle(path, max_width)
+    }
+}
+
+fn split_path_root(path: &str) -> (&str, &str, char) {
+    if let Some(rest) = path.strip_prefix("~/") {
+        return ("~/", rest, '/');
+    }
+    if let Some(rest) = path.strip_prefix("~\\") {
+        return ("~\\", rest, '\\');
+    }
+    if let Some(rest) = path.strip_prefix('/') {
+        return ("/", rest, '/');
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        return (&path[..3], &path[3..], bytes[2] as char);
+    }
+    ("", path, if path.contains('\\') { '\\' } else { '/' })
+}

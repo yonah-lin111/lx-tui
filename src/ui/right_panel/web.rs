@@ -35,6 +35,7 @@ pub(super) fn render(
             openclaw: None,
             custom_paste_items: &state.paste_config.custom_items,
             ai_web_prompts: &state.ai_web_prompts,
+            show_input_cwd: false,
         },
     )
     .map(|(row, col)| (inner.x.saturating_add(col), inner.y.saturating_add(row)))

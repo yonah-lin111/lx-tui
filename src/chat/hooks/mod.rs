@@ -17,7 +17,7 @@ pub use llm_runner::{
     DefaultHookLlmRunner, HookLlmKind, HookLlmRequest, HookLlmRunner, HookModelResolver,
     HookModelTarget,
 };
-pub use matcher::{HookMatcher, tool_matcher_candidates};
+pub use matcher::{HookMatcher, is_exact_tool_pattern, tool_matcher_candidates};
 pub use mcp_runner::{HookMcpExecutor, McpManagerHookExecutor};
 pub use output_spill::HookOutputSpiller;
 pub use types::{

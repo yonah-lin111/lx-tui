@@ -974,5 +974,27 @@ const I18N_ZH = {
   'No prompt configured': '未配置提示词',
   'Injection enabled by default': '默认开启注入',
   'Injection disabled by default': '默认关闭注入',
-  'AI Web prompts saved': 'AI Web 提示词已保存'
+  'AI Web prompts saved': 'AI Web 提示词已保存',
+
+  // ===== Settings -> Hooks (Tool Picker) =====
+  'Target tools / Matcher': '目标工具 / 匹配器',
+  'Target tools': '目标工具',
+  'Tool matching mode': '工具匹配模式',
+  'All tools (*)': '全部工具 (*)',
+  'Specific tools': '指定工具',
+  'Custom regex': '自定义正则',
+  'Filter tools...': '筛选工具…',
+  'Select at least one tool; empty selection matches all tools.': '请至少选择一个工具；未选择时将匹配全部工具。',
+  'Not used for this event': '当前事件不使用匹配器',
+  'e.g. ^mcp__github__.* or Bash|exec_command': '例如 ^mcp__github__.* 或 Bash|exec_command',
+  'Files': '文件',
+  'Shell': '终端命令',
+  'Workspace': '工作区',
+  'Web': '联网',
+  'Hybrid': '混合代理',
+  'Other': '其他',
+  'Aliases: {aliases}': '兼容别名：{aliases}',
+  'No matching tools': '无匹配工具',
+  '{n} selected': '已选 {n} 项',
+  'Mapped legacy aliases ({aliases}) to canonical tool names.': '已将历史别名（{aliases}）映射为规范工具名。'
 };

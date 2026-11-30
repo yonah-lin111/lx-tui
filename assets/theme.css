@@ -666,8 +666,46 @@ html[data-theme="glass"] .todo-type-chip { border-radius: 999px; }
 html[data-theme="glass"] .todo-type-swatch { border-radius: 999px; }
 html[data-theme="glass"] .todo-type-swatch-button { border-radius: 7px; }
 
-/* Hooks：玻璃主题下对齐工具栏分段胶囊、警告横幅、分组标题与状态徽标。 */
-html[data-theme="glass"] .hooks-scope-tabs { margin-bottom: 0; }
+/* Hooks：玻璃主题下对齐工具栏分段胶囊、警告横幅、分组标题、工具选择器与状态徽标。 */
+html[data-theme="glass"] .hooks-scope-tabs,
+html[data-theme="glass"] .hooks-matcher-mode {
+  margin-bottom: 0;
+  border: 1px solid var(--border);
+}
+html[data-theme="glass"] .hooks-tool-picker { gap: 10px; }
+html[data-theme="glass"] .hooks-tools-panel {
+  border-radius: 12px;
+  border-color: rgba(255, 255, 255, .10);
+  background: rgba(118, 118, 128, .12);
+}
+html[data-theme="glass"] #hook-tools-count,
+html[data-theme="glass"] .hooks-tools-count {
+  margin-left: 0;
+  color: var(--muted);
+}
+html[data-theme="glass"] .hooks-tool-chip {
+  border-radius: 999px;
+  padding: 3px 10px;
+  border-color: rgba(255, 255, 255, .14);
+  background: rgba(118, 118, 128, .16);
+  color: var(--glass-tab-idle);
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease;
+}
+html[data-theme="glass"] .hooks-tool-chip:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, .28);
+  background: rgba(118, 118, 128, .28);
+  color: var(--text);
+}
+html[data-theme="glass"] .hooks-tool-chip.selected {
+  border-color: rgba(255, 255, 255, .36);
+  background: var(--pill-indicator-bg);
+  color: var(--text);
+  box-shadow: var(--pill-indicator-shadow);
+}
+html[data-theme="glass"] .hooks-tool-chip:focus-visible {
+  outline: 2px solid var(--glass-focus-ring);
+  outline-offset: 1px;
+}
 html[data-theme="glass"] .hooks-warning-banner {
   border-radius: 14px;
   background: rgba(255, 214, 10, .10);

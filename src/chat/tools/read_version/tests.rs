@@ -153,7 +153,7 @@ fn create_requires_target_to_be_missing() {
     assert_eq!(fixture.read("exists.txt"), "old\n");
 }
 
-/// `edit` 也会要求 `read_versions`：缺 token 时整批零写入。
+/// `edit` 同样受读后版本保护：未读过时整批零写入；`read_versions` 为可选参数，显式传入时会同步校验。
 #[test]
 fn edit_requires_read_versions() {
     let fixture = Fixture::new("rv-edit");
@@ -254,4 +254,190 @@ fn context_equality_ignores_registry_handle() {
     let b = a.clone().with_reads(Arc::new(ReadRegistry::default()));
     assert_eq!(a, b);
     assert_ne!(a, ToolContext::new("/tmp/y"));
+}
+
+/// 读一次后省略 `read_version` / `read_versions` 可连续 `write` / `edit`，外部修改仍被拦截。
+#[test]
+fn read_then_write_and_edit_without_explicit_tokens_refresh_registry() {
+    let fixture = Fixture::new("rv-refresh-chain");
+    fixture.write("a.txt", "v1\n");
+    let reads = Arc::new(ReadRegistry::default());
+    let ctx = fixture.ctx().with_reads(Arc::clone(&reads));
+
+    let first_read = execute(&ctx, "read", r#"{"path":"a.txt"}"#);
+    let old_token = read_token(&first_read);
+
+    // 1. 省略 read_version 覆写文件应成功并刷新 ReadRegistry。
+    let write_res = execute(&ctx, "write", r#"{"path":"a.txt","content":"v2\nline2\n"}"#);
+    assert!(
+        !write_res.is_failure(),
+        "省略 read_version 覆盖：{write_res:?}"
+    );
+    assert_eq!(fixture.read("a.txt"), "v2\nline2\n");
+
+    // 2. 紧接着不传 read_versions 直接 edit 应成功，且再次刷新 ReadRegistry。
+    let patch1 = "*** Begin Patch\n*** Update File: a.txt\n@@\n-v2\n+v3\n*** End Patch\n";
+    let edit_res1 = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({ "patch": patch1 }).to_string(),
+    );
+    assert!(!edit_res1.is_failure(), "write 后紧接 edit：{edit_res1:?}");
+    assert_eq!(fixture.read("a.txt"), "v3\nline2\n");
+
+    // 3. 连续第二次 edit 不重新 read 仍应成功。
+    let patch2 =
+        "*** Begin Patch\n*** Update File: a.txt\n@@\n-line2\n+line2-updated\n*** End Patch\n";
+    let edit_res2 = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({ "patch": patch2 }).to_string(),
+    );
+    assert!(!edit_res2.is_failure(), "连续第二次 edit：{edit_res2:?}");
+    assert_eq!(fixture.read("a.txt"), "v3\nline2-updated\n");
+
+    // 4. 若显式传入已过期的旧 token，仍必须被拒绝。
+    let stale_edit = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({
+            "patch": "*** Begin Patch\n*** Update File: a.txt\n@@\n-v3\n+v4\n*** End Patch\n",
+            "read_versions": { "a.txt": old_token },
+        })
+        .to_string(),
+    );
+    assert_eq!(expect_code(&stale_edit), ToolErrorCode::StaleRead);
+
+    // 5. 外部进程修改磁盘内容后，省略 token 同样触发 StaleRead 拒绝写入。
+    fixture.write("a.txt", "external-change\n");
+    let blocked = execute(&ctx, "write", r#"{"path":"a.txt","content":"overwrite\n"}"#);
+    assert_eq!(expect_code(&blocked), ToolErrorCode::StaleRead);
+    assert_eq!(fixture.read("a.txt"), "external-change\n");
+}
+
+/// `write` 新建文件与 `edit *** Add File:` 成功后同步登记，随后可直接 `edit` 无需先 `read`。
+#[test]
+fn created_files_from_write_and_edit_add_are_immediately_editable() {
+    let fixture = Fixture::new("rv-create-warm");
+    let ctx = fixture.ctx().with_reads(Arc::new(ReadRegistry::default()));
+
+    let created = execute(
+        &ctx,
+        "write",
+        r#"{"path":"new_write.txt","content":"hello\nworld\n"}"#,
+    );
+    assert!(!created.is_failure(), "{created:?}");
+    let edit_written = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({
+            "patch": "*** Begin Patch\n*** Update File: new_write.txt\n@@\n-world\n+rust\n*** End Patch\n"
+        })
+        .to_string(),
+    );
+    assert!(!edit_written.is_failure(), "{edit_written:?}");
+    assert_eq!(fixture.read("new_write.txt"), "hello\nrust\n");
+
+    let added = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({
+            "patch": "*** Begin Patch\n*** Add File: new_add.txt\n+alpha\n+beta\n*** End Patch\n"
+        })
+        .to_string(),
+    );
+    assert!(!added.is_failure(), "{added:?}");
+    let edit_added = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({
+            "patch": "*** Begin Patch\n*** Update File: new_add.txt\n@@\n-beta\n+gamma\n*** End Patch\n"
+        })
+        .to_string(),
+    );
+    assert!(!edit_added.is_failure(), "{edit_added:?}");
+    assert_eq!(fixture.read("new_add.txt"), "alpha\ngamma\n");
+}
+
+/// `Move to:` 与 `Delete File:` 成功后同步清理旧键、登记新目标；多文件部分失败时已落盘文件仍刷新。
+#[test]
+fn move_delete_and_partial_edit_keep_registry_accurate() {
+    let fixture = Fixture::new("rv-move-del-partial");
+    let src_path = fixture.write("src.txt", "one\ntwo\n");
+    let gone_path = fixture.write("gone.txt", "bye\n");
+    fixture.write("first.txt", "f1\n");
+    fixture.write("second.txt", "s1\n");
+
+    let reads = Arc::new(ReadRegistry::default());
+    let ctx = fixture.ctx().with_reads(Arc::clone(&reads));
+    let _ = execute(&ctx, "read", r#"{"path":"src.txt"}"#);
+    let _ = execute(&ctx, "read", r#"{"path":"gone.txt"}"#);
+    let _ = execute(&ctx, "read", r#"{"path":"first.txt"}"#);
+    let _ = execute(&ctx, "read", r#"{"path":"second.txt"}"#);
+
+    // 1. Move to: 移除旧键、登记新路径，可直接继续编辑 dst.txt。
+    let mv_patch = "*** Begin Patch\n*** Update File: src.txt\n*** Move to: dst.txt\n@@\n-two\n+moved\n*** End Patch\n";
+    let mv_res = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({ "patch": mv_patch }).to_string(),
+    );
+    assert!(!mv_res.is_failure(), "{mv_res:?}");
+    assert!(
+        reads.views_for(&canonical_key(&src_path)).is_none(),
+        "旧路径应被移除"
+    );
+    let edit_dst = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({
+            "patch": "*** Begin Patch\n*** Update File: dst.txt\n@@\n-moved\n+moved-twice\n*** End Patch\n"
+        })
+        .to_string(),
+    );
+    assert!(!edit_dst.is_failure(), "{edit_dst:?}");
+    assert_eq!(fixture.read("dst.txt"), "one\nmoved-twice\n");
+
+    // 2. Delete File: 移除登记；若外部重造同名文件，不读直接写必须被拒。
+    let del_patch = "*** Begin Patch\n*** Delete File: gone.txt\n*** End Patch\n";
+    let del_res = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({ "patch": del_patch }).to_string(),
+    );
+    assert!(!del_res.is_failure(), "{del_res:?}");
+    assert!(
+        reads.views_for(&canonical_key(&gone_path)).is_none(),
+        "删除后应移除登记"
+    );
+    fixture.write("gone.txt", "recreated-externally\n");
+    let write_recreated = execute(
+        &ctx,
+        "write",
+        r#"{"path":"gone.txt","content":"clobber\n"}"#,
+    );
+    assert_eq!(expect_code(&write_recreated), ToolErrorCode::StaleRead);
+
+    // 3. 多文件补丁 hunk 1 成功、hunk 2 失配失败：first.txt 登记必须已刷新，可直接继续 edit。
+    let partial_patch = "*** Begin Patch\n*** Update File: first.txt\n@@\n-f1\n+f2\n*** Update File: second.txt\n@@\n-missing-line\n+s2\n*** End Patch\n";
+    let partial_res = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({ "patch": partial_patch }).to_string(),
+    );
+    assert_eq!(
+        expect_code(&partial_res),
+        ToolErrorCode::PatchContextMismatch
+    );
+    assert_eq!(fixture.read("first.txt"), "f2\n");
+    let follow_first = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({
+            "patch": "*** Begin Patch\n*** Update File: first.txt\n@@\n-f2\n+f3\n*** End Patch\n"
+        })
+        .to_string(),
+    );
+    assert!(!follow_first.is_failure(), "{follow_first:?}");
+    assert_eq!(fixture.read("first.txt"), "f3\n");
 }

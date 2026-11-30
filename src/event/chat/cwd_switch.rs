@@ -10,8 +10,8 @@ use crate::app::effects::Effect;
 use crate::app::state::{AppState, PaneView, RequestKey};
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
-use crate::chat::agent::render_cwd_switch_update;
-use crate::chat::agent_loop::{ChangeDirectoryHostOutcome, HostError};
+use crate::chat::agent::{render_auto_cwd_switch_update, render_cwd_switch_update};
+use crate::chat::agent_loop::{ChangeDirectoryHostOutcome, ChangeDirectoryTrigger, HostError};
 use crate::chat::sandbox::{
     SandboxApprovalDecision, SandboxApprovalKind, SandboxApprovalRequest, SandboxPlan,
 };
@@ -43,6 +43,7 @@ pub(crate) fn handle_host_event(
             current_cwd,
             directory,
             reason,
+            trigger,
             reply,
         } => handle_tool_request(
             state,
@@ -52,6 +53,7 @@ pub(crate) fn handle_host_event(
             current_cwd,
             directory,
             reason,
+            trigger,
             reply,
         ),
         AgentHostEvent::FinishToolChangeDirectory {
@@ -61,6 +63,7 @@ pub(crate) fn handle_host_event(
             resolved,
             reason,
             siblings,
+            trigger,
             reply,
         } => finish_tool_request(
             state,
@@ -72,6 +75,7 @@ pub(crate) fn handle_host_event(
             resolved,
             reason,
             siblings,
+            trigger,
             reply,
         ),
         AgentHostEvent::CompleteApprovedChangeDirectory {
@@ -79,6 +83,7 @@ pub(crate) fn handle_host_event(
             current_cwd,
             target,
             approved_by_user,
+            trigger,
             reply,
         } => commit_tool_move(
             state,
@@ -88,6 +93,7 @@ pub(crate) fn handle_host_event(
             current_cwd,
             target,
             approved_by_user,
+            trigger,
             reply,
         ),
         AgentHostEvent::FinishManualCd {
@@ -174,7 +180,7 @@ fn is_live_main_turn(state: &AppState, streams: &ChatStreams, key: &RequestKey) 
             .is_some_and(|cancel| *cancel.borrow())
 }
 
-/// 阶段 ①：接收模型 `change_directory` 请求，校验归属后把磁盘/Git 阻塞操作放到 `spawn_blocking`。
+/// 阶段 ①：接收模型 `change_directory` 或写前自动衔接请求，校验归属后把磁盘/Git 阻塞操作放到 `spawn_blocking`。
 #[allow(clippy::too_many_arguments)]
 fn handle_tool_request(
     state: &AppState,
@@ -184,6 +190,7 @@ fn handle_tool_request(
     current_cwd: PathBuf,
     directory: String,
     reason: Option<String>,
+    trigger: ChangeDirectoryTrigger,
     reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
 ) -> bool {
     if !is_live_main_turn(state, streams, &key) {
@@ -221,6 +228,7 @@ fn handle_tool_request(
                         resolved,
                         reason,
                         siblings,
+                        trigger,
                         reply,
                     },
                 ));
@@ -252,6 +260,7 @@ fn finish_tool_request(
     resolved: Result<PathBuf, ToolFailure>,
     reason: Option<String>,
     siblings: Vec<PathBuf>,
+    trigger: ChangeDirectoryTrigger,
     reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
 ) -> bool {
     if !is_live_main_turn(state, streams, &key) {
@@ -298,6 +307,7 @@ fn finish_tool_request(
             current_cwd,
             target,
             false,
+            trigger,
             reply,
         ),
         CwdAuthorization::RequiresApproval => {
@@ -314,12 +324,25 @@ fn finish_tool_request(
                 }));
                 return false;
             };
+            let justification = reason
+                .as_deref()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| match &trigger {
+                    ChangeDirectoryTrigger::ExplicitTool => String::new(),
+                    ChangeDirectoryTrigger::AutoBeforeWrite { tool_name } => {
+                        format!(
+                            "Automatically switch working directory before running `{tool_name}`."
+                        )
+                    }
+                });
             let request = SandboxApprovalRequest {
                 kind: SandboxApprovalKind::ChangeDirectory,
                 command: String::new(),
                 from_cwd: Some(abbreviate_home(&current_cwd)),
                 cwd: abbreviate_home(&target),
-                justification: reason.unwrap_or_default(),
+                justification,
                 prefix_rule: None,
                 additional: None,
                 denial_excerpt: None,
@@ -343,6 +366,7 @@ fn finish_tool_request(
                                 current_cwd,
                                 target,
                                 approved_by_user: true,
+                                trigger,
                                 reply,
                             },
                         ));
@@ -377,6 +401,7 @@ fn commit_tool_move(
     current_cwd: PathBuf,
     target: PathBuf,
     approved_by_user: bool,
+    trigger: ChangeDirectoryTrigger,
     reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
 ) -> bool {
     if !is_live_main_turn(state, streams, &key) {
@@ -401,12 +426,27 @@ fn commit_tool_move(
         }));
         return false;
     };
+    let startup_cwd = state.workspace_cwd_for_pane(key.pane);
+    let effective_sandbox = state.effective_sandbox_for_pane(key.pane);
+    let (source, injected_prompt) = match &trigger {
+        ChangeDirectoryTrigger::ExplicitTool => (CwdSwitchSource::Tool, String::new()),
+        ChangeDirectoryTrigger::AutoBeforeWrite { tool_name } => (
+            CwdSwitchSource::Tool,
+            render_auto_cwd_switch_update(
+                &current_cwd,
+                &target,
+                tool_name,
+                &effective_sandbox,
+                startup_cwd.as_deref(),
+            ),
+        ),
+    };
     let commit = CwdSwitchCommit {
         session_id: key.session.clone(),
         from_cwd: current_cwd.to_string_lossy().into_owned(),
         to_cwd: target.to_string_lossy().into_owned(),
-        source: CwdSwitchSource::Tool,
-        injected_prompt: String::new(),
+        source,
+        injected_prompt,
     };
     if let Err(error) = persistence.record_cwd_switch(&workspace, &commit) {
         tracing::warn!(
@@ -430,7 +470,6 @@ fn commit_tool_move(
         Some(&switches),
         approved_by_user,
     );
-    let effective_sandbox = state.effective_sandbox_for_pane(key.pane);
     let rules = persistence
         .with_db(|db| db.sandbox_rules(&workspace, &key.session))
         .unwrap_or_default();

@@ -318,3 +318,70 @@ fn tracks_osc_777_lx_session_and_survives_alt_screen_exit() {
     assert_eq!(term.lx_session_id(), None);
     assert_eq!(term.take_lx_session_update(), Some(None));
 }
+
+#[test]
+fn tracks_osc_777_lx_cwd_validates_payload_and_clears_on_none_or_alt_screen_exit() {
+    let mut term = Terminal::new(80, 24);
+    assert_eq!(term.lx_cwd(), None);
+
+    // 1. 备用屏下捕获有效路径并支持切换更新。
+    term.feed(b"\x1b[?1049h\x1b]777;lx-cwd;/Users/alice/projects/lx-tui\x07");
+    assert_eq!(
+        term.lx_cwd(),
+        Some(Path::new("/Users/alice/projects/lx-tui"))
+    );
+    term.feed(b"\x1b]777;lx-cwd;/Users/alice/projects/other\x07");
+    assert_eq!(
+        term.lx_cwd(),
+        Some(Path::new("/Users/alice/projects/other"))
+    );
+
+    // 2. 非法载荷（空、仅空白、含控制字符、超长 > 4096 字节）被丢弃，保留当前有效路径。
+    term.feed(b"\x1b]777;lx-cwd;\x07");
+    term.feed(b"\x1b]777;lx-cwd;   \x07");
+    term.feed(b"\x1b]777;lx-cwd;/bad\x7fpath\x07");
+    assert_eq!(parse_lx_cwd(b"/bad\npath"), None);
+    assert_eq!(parse_lx_cwd(b"/bad\rpath"), None);
+    let too_long = format!("\x1b]777;lx-cwd;/{}\x07", "a".repeat(4096));
+    term.feed(too_long.as_bytes());
+    assert_eq!(
+        term.lx_cwd(),
+        Some(Path::new("/Users/alice/projects/other"))
+    );
+
+    // 3. `none` 显式清空。
+    term.feed(b"\x1b]777;lx-cwd;none\x07");
+    assert_eq!(term.lx_cwd(), None);
+
+    // 4. 退出备用屏时自动清空，防止陈旧路径残留。
+    term.feed(b"\x1b]777;lx-cwd;/Users/alice/projects/worktree\x07");
+    assert_eq!(
+        term.lx_cwd(),
+        Some(Path::new("/Users/alice/projects/worktree"))
+    );
+    term.feed(b"\x1b[?1049l");
+    assert_eq!(term.lx_cwd(), None);
+
+    // 5. clear_lx_cwd 手动清空。
+    term.feed(b"\x1b[?1049h\x1b]777;lx-cwd;/repo/demo\x07");
+    assert_eq!(term.lx_cwd(), Some(Path::new("/repo/demo")));
+    term.clear_lx_cwd();
+    assert_eq!(term.lx_cwd(), None);
+}
+
+#[test]
+fn osc_777_lx_cwd_preserves_semicolons_and_rejects_relative_paths() {
+    let mut term = Terminal::new(80, 24);
+    term.feed(b"\x1b[?1049h");
+
+    // 1. 路径中包含 `;` 时会被 VTE 拆成多个 params，拼接后应完整捕获。
+    term.feed(b"\x1b]777;lx-cwd;/Users/me/proj;v2\x07");
+    assert_eq!(term.lx_cwd(), Some(Path::new("/Users/me/proj;v2")));
+
+    // 2. 相对路径（如 `../../etc`、`none;extra`）必须被拒绝，不影响已生效路径。
+    term.feed(b"\x1b]777;lx-cwd;../../etc\x07");
+    term.feed(b"\x1b]777;lx-cwd;relative/dir\x07");
+    term.feed(b"\x1b]777;lx-cwd;none;extra\x07");
+    assert_eq!(parse_lx_cwd(b"../../etc"), None);
+    assert_eq!(term.lx_cwd(), Some(Path::new("/Users/me/proj;v2")));
+}

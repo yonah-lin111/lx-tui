@@ -4,8 +4,8 @@
 //! 父目录按需创建；写入用同目录临时文件 + rename 原子替换，并按路径加短时写锁。
 //!
 //! 读后版本保护（对应 design §2.1）：
-//! - 覆盖已有文件必须带 `read_version`，且与**本会话读到的版本**和**当前磁盘版本**
-//!   都一致；任一方不一致都在写盘前失败（零写入）。
+//! - 覆盖已有文件要求先在本会话内读过（由 `ReadRegistry` 校验记录存在且当前磁盘版本未变）；
+//!   `read_version` 为可选参数，显式传入时会额外核对其与会话登记版本一致，任一方不匹配都在写盘前失败（零写入）。
 //! - 新建文件要求目标仍不存在；目标已出现则拒绝并提示先读。
 //!
 //! 快照顺序：读取 before、生成 planned-after、持久化 ACK 全部在**同一临界区**内完成，
@@ -90,7 +90,7 @@ fn run_locked(
     })?;
     mutation::ensure_single_link(resolved)?;
     let created = before.kind == crate::platform::RawKind::Missing;
-    // 读后版本保护：新建要求目标不存在；覆盖要求带本会话读到的版本且磁盘未变。
+    // 读后版本保护：新建要求目标不存在；覆盖要求本会话已读且磁盘未变（显式传 `read_version` 时一并核对）。
     //
     // 没有登记表时（只读调用/单元测试）不做 token 核对：生产执行器一律注入登记表，
     // 持久层的 `expected_version` 核对是第二道保险，因此这条放行不会出现在生产轮次。
@@ -98,20 +98,11 @@ fn run_locked(
         read_version::require_missing(target)?;
         None
     } else if let Some(registered) = ctx.reads.as_ref() {
-        // 模型声明的 token 必须与本会话登记、与当前磁盘版本三方一致。
-        let declared = expected.ok_or_else(|| {
-            ToolFailure::new(
-                ToolErrorCode::StaleRead,
-                format!(
-                    "{} must be read before it is overwritten; call read and pass the returned \
-                     file_version as read_version",
-                    path::display(target)
-                ),
-            )
-        })?;
         let key = read_version::canonical_key(resolved);
-        // 先核对模型声明的 token 确实来自本会话，再核对磁盘仍是读取时的版本。
-        read_version::require_declared(registered, &key, &path::display(target), declared)?;
+        // 模型显式携带 token 时仍核对（拒绝伪造或过期 token）；省略时由 ReadRegistry 隐式校验。
+        if let Some(declared) = expected {
+            read_version::require_declared(registered, &key, &path::display(target), declared)?;
+        }
         let required =
             read_version::require_read_version(registered, &key, &path::display(target), &before)?;
         Some(required)
@@ -170,6 +161,12 @@ fn run_locked(
         expected_version,
     };
     mutation::capture(recorder, vec![change], || write_content(resolved, &bytes))?;
+    if let Some(registered) = ctx.reads.as_ref() {
+        read_version::refresh_from_disk(registered, resolved);
+        if resolved != target {
+            read_version::refresh_from_disk(registered, target);
+        }
+    }
     Ok(ToolExecutionResult::Write {
         path: target.to_path_buf(),
         created,
