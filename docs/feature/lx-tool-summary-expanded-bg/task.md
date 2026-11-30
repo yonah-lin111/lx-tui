@@ -1,6 +1,6 @@
 # lx 消息列表大折叠展开内容背景色：任务拆解与执行清单
 
-> 状态：**已完成实现与自动化校验，待用户 `cargo run` 手工交互验收及确认是否合并**
+> 状态：**已合并到 `dev`（自动化校验通过，待用户 `cargo run` 实机交互验收）**
 > 日期：2026-11-30
 > 关联设计：`docs/feature/lx-tool-summary-expanded-bg/design.md`
 >

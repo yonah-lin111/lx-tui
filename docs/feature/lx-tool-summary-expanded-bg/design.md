@@ -1,6 +1,6 @@
 # lx 消息列表大折叠（工具折叠摘要组）展开内容背景色：详细设计
 
-> 状态：**已完成实现与自动化校验，待用户 `cargo run` 手工交互验收及确认是否合并**
+> 状态：**已合并到 `dev`（自动化校验通过，待用户 `cargo run` 实机交互验收）**
 > 日期：2026-11-30
 > 目标模块：`src/ui/style/lx.rs`、`src/ui/main_content/lx/grid.rs`、`src/ui/main_content/lx/history/`
 > 相关规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`、`docs/standards/lx-message-block-display.md`
