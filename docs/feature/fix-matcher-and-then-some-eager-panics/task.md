@@ -8,10 +8,10 @@
 ## Phase 1：先补复现测试（验证修复前可稳定复现崩溃）
 
 ### Task 1.1：在 `src/agent_session/tests.rs` 新增 Level 3 `focused` 边界测试
-- **状态**：[ ] 待开始
+- **状态**：[x] 已完成（已确认修复前在 `src/agent_session/matcher.rs:341:51` 稳定复现 `index out of bounds: the len is 0 but the index is 0`）
 - **修改文件**：`src/agent_session/tests.rs`
 - **核心改动**：
-  - [ ] 新增 `matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking`：
+  - [x] 新增 `matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking`：
     - 复现同工作区 3 个 `OpenCode` 窗格、未解析池中 `working.len() == 0` 且 `focused.len() == 0` 的场景（验证修复前在 `matcher.rs:341` 触发 `index out of bounds: the len is 0 but the index is 0`）；
     - 覆盖 `focused.len() == 1` 正常绑定与 `focused.len() == 2` 不绑定的边界；
     - 断言 `last_seen_activity_ts` 在 `target == None` 时照常推进至 `Some(max_ts)`。
