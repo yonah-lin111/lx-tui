@@ -240,6 +240,21 @@ impl Grid {
         }
     }
 
+    /// 为整段（`width` 列）中尚未设置背景色的单元格补齐底色，保留已有字符、
+    /// 前景色、修饰符以及子块自带的显式底色（大折叠展开内容区底色）。
+    pub(super) fn tint_row_bg_if_unset(&mut self, x: u16, y: u16, width: u16, style: Style) {
+        let Some(bg) = style.bg else {
+            return;
+        };
+        for offset in 0..width {
+            if let Some(index) = self.index(x.saturating_add(offset), y)
+                && self.cells[index].style.bg.is_none()
+            {
+                self.cells[index].style = self.cells[index].style.bg(bg);
+            }
+        }
+    }
+
     pub(super) fn put_centered(
         &mut self,
         x0: u16,
