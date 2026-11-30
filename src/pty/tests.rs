@@ -178,3 +178,129 @@ fn spawn_with_host_injects_pane_host_env_vars() {
         "expected LX_TUI_HOST_MANIFEST_DIR in {output:?}"
     );
 }
+
+/// 从 `PIDS=<sh_pid>:<sleep_pid>:<tag>` 格式输出中提取两个进程 PID。
+fn parse_pids(output: &str, tag: &str) -> Option<(u32, u32)> {
+    let tag_pos = output.rfind(tag)?;
+    let prefix = &output[..tag_pos];
+    let marker_pos = prefix.rfind("PIDS=")?;
+    let body = prefix[marker_pos + "PIDS=".len()..].trim_end_matches(':');
+    let (sh_raw, sleep_raw) = body.split_once(':')?;
+    let sh_pid = sh_raw.trim().parse().ok()?;
+    let sleep_pid = sleep_raw.trim().parse().ok()?;
+    Some((sh_pid, sleep_pid))
+}
+
+#[test]
+fn terminate_kills_grandchild_process_group_and_reaps_without_zombie() {
+    let dir = temp_dir("terminate-group");
+    let (sender, receiver) = mpsc::channel();
+    let mut session = PtySession::spawn(PaneId::alloc(), 80, 24, Some(dir.clone()), move |event| {
+        let _ = sender.send(event);
+    })
+    .expect("pty spawns");
+    let pty_pid = session.process_id().expect("pty child pid");
+
+    let output = run_command(
+        &mut session,
+        &receiver,
+        "sh -c 'sleep 30 & printf \"PIDS=%s:%s:GRND_%s\\n\" \"$$\" \"$!\" \"OK\"; wait'\n",
+        "GRND_OK",
+    );
+    let (sh_pid, sleep_pid) =
+        parse_pids(&output, "GRND_OK").unwrap_or_else(|| panic!("missing PIDS in {output:?}"));
+    let sleep_start = crate::platform::process_start_time(sleep_pid);
+    assert!(
+        sleep_start.is_some(),
+        "grandchild sleep({sleep_pid}) should be alive before terminate"
+    );
+    assert!(
+        crate::platform::process_group_has_members(pty_pid),
+        "pty process group {pty_pid} should have members before terminate"
+    );
+    assert!(
+        crate::platform::process_group_has_members(sh_pid),
+        "subshell process group {sh_pid} should have members before terminate"
+    );
+
+    session.terminate(true);
+    // 幂等重复调用不应 panic 或出错
+    session.terminate(true);
+    session.kill();
+    assert!(session.closed.load(Ordering::Acquire));
+    assert!(session.killed);
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut reaped = session.try_reap();
+    while Instant::now() < deadline {
+        reaped = reaped || session.try_reap();
+        let pty_alive = crate::platform::process_group_has_members(pty_pid);
+        let sh_alive = crate::platform::process_group_has_members(sh_pid);
+        let sleep_alive = crate::platform::process_start_time(sleep_pid) == sleep_start;
+        if reaped && !pty_alive && !sh_alive && !sleep_alive {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+    assert!(reaped, "pty direct child {pty_pid} should be reaped");
+    assert!(
+        !crate::platform::process_group_has_members(pty_pid),
+        "pty process group {pty_pid} should have no remaining members"
+    );
+    assert!(
+        !crate::platform::process_group_has_members(sh_pid),
+        "subshell process group {sh_pid} should have no remaining members"
+    );
+    assert_ne!(
+        crate::platform::process_start_time(sleep_pid),
+        sleep_start,
+        "grandchild sleep({sleep_pid}) should be terminated"
+    );
+}
+
+#[test]
+fn send_group_sigterm_and_kill_terminates_process_group_and_stops_reader() {
+    let dir = temp_dir("sigterm-kill");
+    let (sender, receiver) = mpsc::channel();
+    let mut session = PtySession::spawn(PaneId::alloc(), 80, 24, Some(dir.clone()), move |event| {
+        let _ = sender.send(event);
+    })
+    .expect("pty spawns");
+    let pty_pid = session.process_id().expect("pty child pid");
+
+    let output = run_command(
+        &mut session,
+        &receiver,
+        "sh -c 'sleep 30 & printf \"PIDS=%s:%s:SIG_%s\\n\" \"$$\" \"$!\" \"OK\"; wait'\n",
+        "SIG_OK",
+    );
+    let (sh_pid, sleep_pid) =
+        parse_pids(&output, "SIG_OK").unwrap_or_else(|| panic!("missing PIDS in {output:?}"));
+    let sleep_start = crate::platform::process_start_time(sleep_pid);
+    assert!(sleep_start.is_some());
+
+    session.send_group_sigterm();
+    session.kill();
+    assert!(session.closed.load(Ordering::Acquire));
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut reaped = session.try_reap();
+    while Instant::now() < deadline {
+        reaped = reaped || session.try_reap();
+        let pty_alive = crate::platform::process_group_has_members(pty_pid);
+        let sh_alive = crate::platform::process_group_has_members(sh_pid);
+        let sleep_alive = crate::platform::process_start_time(sleep_pid) == sleep_start;
+        if reaped && !pty_alive && !sh_alive && !sleep_alive {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+    assert!(reaped, "pty direct child {pty_pid} should be reaped");
+    assert!(!crate::platform::process_group_has_members(pty_pid));
+    assert!(!crate::platform::process_group_has_members(sh_pid));
+    assert_ne!(crate::platform::process_start_time(sleep_pid), sleep_start);
+}

@@ -24,12 +24,12 @@
 ## Phase 1：关闭 Agent 资源释放与全应用退出彻底清理
 
 ### 1.1 PTY 进程组强杀与读线程防滞留
-- [ ] 修改 `src/pty/mod.rs`：
+- [x] 修改 `src/pty/mod.rs`：
   - `PtySession` 记录 `child_pid: Option<u32>`、`child_start_time: Option<u64>`、`closed: Arc<AtomicBool>`、`killed: bool`；
   - spawn 成功时采集 `platform::process_start_time(pid)`；读线程每次循环检查 `closed` 提前退出；
   - 实现 `PtySession::terminate(&mut self, force_immediate: bool)`：校验 `(pid, start_time)` 或 `process_group_has_members(pid)` 后调 `platform::terminate_process_group`，并 `child.kill()` + `child.try_wait()` 收割；
   - `Drop for PtySession` 幂等调用 `self.terminate(true)`；新增辅助 `send_group_sigterm(&self)` / `try_reap(&mut self) -> bool` 供批量优雅退出使用。
-- [ ] 在 `src/pty/tests.rs` 补充测试：spawn 带后台孙进程（如 `sleep`）的 shell，验证 `terminate` 后整个进程组均被终止且无僵尸进程。
+- [x] 在 `src/pty/tests.rs` 补充测试：spawn 带后台孙进程（如 `sleep`）的 shell，验证 `terminate` 后整个进程组均被终止且无僵尸进程。
 
 ### 1.2 孤立项目级 MCP 子进程按打开工作区引用回收
 - [ ] 修改 `src/mcp/manager.rs`：

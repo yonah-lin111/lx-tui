@@ -2,6 +2,8 @@
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
@@ -92,9 +94,14 @@ pub enum PtyEvent {
 
 /// 单个窗格的 PTY 会话。
 pub struct PtySession {
-    master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    master: Option<Box<dyn MasterPty + Send>>,
+    writer: Option<Box<dyn Write + Send>>,
     child: Box<dyn Child + Send + Sync>,
+    child_pid: Option<u32>,
+    child_start_time: Option<u64>,
+    closed: Arc<AtomicBool>,
+    killed: bool,
+    reaped: bool,
     size: PtySize,
     token: u64,
 }
@@ -153,6 +160,10 @@ impl PtySession {
             .spawn_command(command)
             .map_err(io::Error::other)?;
         drop(pair.slave);
+        let child_pid = child.process_id();
+        let child_start_time = child_pid.and_then(crate::platform::process_start_time);
+        let closed = Arc::new(AtomicBool::new(false));
+        let reader_closed = Arc::clone(&closed);
 
         let mut reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
         let writer = pair.master.take_writer().map_err(io::Error::other)?;
@@ -162,21 +173,36 @@ impl PtySession {
             .spawn(move || {
                 let mut buffer = [0u8; 8192];
                 loop {
+                    if reader_closed.load(Ordering::Acquire) {
+                        break;
+                    }
                     match reader.read(&mut buffer) {
                         Ok(0) => break,
-                        Ok(read) => on_event(PtyEvent::Output(buffer[..read].to_vec())),
+                        Ok(read) => {
+                            if reader_closed.load(Ordering::Acquire) {
+                                break;
+                            }
+                            on_event(PtyEvent::Output(buffer[..read].to_vec()));
+                        }
                         Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
                     }
                 }
-                on_event(PtyEvent::Exited);
+                if !reader_closed.load(Ordering::Acquire) {
+                    on_event(PtyEvent::Exited);
+                }
             })
             .map_err(io::Error::other)?;
 
         Ok(Self {
-            master: pair.master,
-            writer,
+            master: Some(pair.master),
+            writer: Some(writer),
             child,
+            child_pid,
+            child_start_time,
+            closed,
+            killed: false,
+            reaped: false,
             size: to_pty_size(cols, rows),
             token: 0,
         })
@@ -194,8 +220,11 @@ impl PtySession {
 
     /// 写入按键/粘贴字节。
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.writer.write_all(bytes)?;
-        self.writer.flush()
+        let Some(writer) = self.writer.as_mut() else {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "pty closed"));
+        };
+        writer.write_all(bytes)?;
+        writer.flush()
     }
 
     /// 子进程标识；用于读取其当前工作目录。
@@ -209,20 +238,96 @@ impl PtySession {
         if size.rows == self.size.rows && size.cols == self.size.cols {
             return Ok(());
         }
-        self.master.resize(size).map_err(io::Error::other)?;
+        let Some(master) = self.master.as_ref() else {
+            return Ok(());
+        };
+        master.resize(size).map_err(io::Error::other)?;
         self.size = size;
         Ok(())
     }
 
-    /// 终止子进程；重复调用安全。
-    pub fn kill(&mut self) {
+    /// 校验当前 `pid` 是否仍对应本会话所启动的直接子进程或其未回收进程组成员。
+    fn is_own_group(&self, pid: u32) -> bool {
+        let still_same_leader = self.child_start_time.is_some()
+            && crate::platform::process_start_time(pid) == self.child_start_time;
+        still_same_leader || crate::platform::process_group_has_members(pid)
+    }
+
+    /// 向终端会话进程组及前台进程组发送温和退出信号（`SIGTERM`），供批量优雅退出使用。
+    pub fn send_group_sigterm(&self) {
+        let Some(pid) = self.child_pid else {
+            return;
+        };
+        if !self.is_own_group(pid) {
+            return;
+        }
+        // 交互式 shell 往往把前台命令放进独立的 tpgid，需同步通知前台进程组。
+        if let Some(fg) = crate::platform::foreground_process_info(pid)
+            && fg.pid != pid
+        {
+            crate::platform::terminate_process_group(fg.pid, false);
+        }
+        crate::platform::terminate_process_group(pid, false);
+    }
+
+    /// 非阻塞尝试收割直接子进程；已退出或先前已收割返回 `true`。
+    pub fn try_reap(&mut self) -> bool {
+        if self.reaped {
+            return true;
+        }
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            self.reaped = true;
+            return true;
+        }
+        false
+    }
+
+    /// 终止终端会话及其整个进程组，尽量收割直接子进程并标记读线程停投；幂等。
+    ///
+    /// - `force_immediate = false`：先发 `SIGTERM` 再升级 `SIGKILL`；
+    /// - `force_immediate = true`：直接整组 `SIGKILL`（用于 `Drop` 或立即清理）。
+    pub fn terminate(&mut self, force_immediate: bool) {
+        if self.killed {
+            return;
+        }
+        self.killed = true;
+        self.closed.store(true, Ordering::Release);
+        if let Some(pid) = self.child_pid
+            && self.is_own_group(pid)
+        {
+            // 发信号前先抓取前台进程组，避免外层 shell 退出后丢失 tpgid。
+            let fg_pid = crate::platform::foreground_process_info(pid)
+                .map(|fg| fg.pid)
+                .filter(|&fg_pid| fg_pid != pid);
+            if !force_immediate {
+                if let Some(fg_pid) = fg_pid {
+                    crate::platform::terminate_process_group(fg_pid, false);
+                }
+                crate::platform::terminate_process_group(pid, false);
+            }
+            if let Some(fg_pid) = fg_pid {
+                crate::platform::terminate_process_group(fg_pid, true);
+            }
+            crate::platform::terminate_process_group(pid, true);
+        }
         let _ = self.child.kill();
+        // 关闭主端 fd，避免读线程退出后未读输出阻塞内核 ttywait（如 macOS ?Es 状态）。
+        drop(self.writer.take());
+        drop(self.master.take());
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            self.reaped = true;
+        }
+    }
+
+    /// 终止子进程及所属进程组；重复调用安全。
+    pub fn kill(&mut self) {
+        self.terminate(false);
     }
 }
 
 impl Drop for PtySession {
     fn drop(&mut self) {
-        self.kill();
+        self.terminate(true);
     }
 }
 
