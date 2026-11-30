@@ -926,3 +926,17 @@ fn template_commands_and_fields_have_transparent_background_and_ansi_256_fg() {
         );
     }
 }
+
+#[test]
+fn chat_summary_expanded_bg_uses_indexed_235_distinct_from_user_bg() {
+    let summary_bg = chat_summary_expanded_bg();
+    assert_eq!(summary_bg.fg, None);
+    assert_eq!(summary_bg.bg, Some(Color::Indexed(235)));
+    assert!(summary_bg.add_modifier.is_empty());
+    assert!(summary_bg.sub_modifier.is_empty());
+    assert_ne!(
+        summary_bg.bg,
+        chat_user_bg().bg,
+        "大折叠展开底色不得与普通用户消息底色重合"
+    );
+}

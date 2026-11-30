@@ -71,6 +71,7 @@ impl super::Builder<'_> {
                     blocks,
                 );
                 if group.expanded {
+                    let body_start = self.rows;
                     self.emit_step_range(
                         source,
                         message_index,
@@ -80,6 +81,12 @@ impl super::Builder<'_> {
                         false,
                         blocks,
                     );
+                    let body_end = self.rows;
+                    if body_end > body_start {
+                        self.snapshot
+                            .summary_expanded_ranges
+                            .push((body_start, body_end));
+                    }
                 }
                 while cursor < order.len() && order[cursor] < group.end {
                     cursor += 1;
