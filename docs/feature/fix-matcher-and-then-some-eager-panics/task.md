@@ -32,17 +32,17 @@
 ## Phase 2：生产代码修复（消除急求值越界与下溢）
 
 ### Task 2.1：修复 `src/agent_session/matcher.rs:341`（M1）
-- **状态**：[ ] 待开始
+- **状态**：[x] 已完成（`cargo test --lib agent_session::` 9 passed）
 - **修改文件**：`src/agent_session/matcher.rs`
 - **核心改动**：
-  - [ ] 将 `(focused.len() == 1).then_some(focused[0])` 替换为：
+  - [x] 将 `(focused.len() == 1).then_some(focused[0])` 替换为：
     ```rust
     match focused.as_slice() {
         [only] => Some(*only),
         _ => None,
     }
     ```
-  - [ ] 确认 Level 3 其余路径（含 `*last_seen_activity_ts = Some(max_ts)`）行为零变更。
+  - [x] 确认 Level 3 其余路径（含 `*last_seen_activity_ts = Some(max_ts)`）行为零变更。
 
 ### Task 2.2：修复 `src/app/prompt/template.rs:60`（M2）
 - **状态**：[ ] 待开始
