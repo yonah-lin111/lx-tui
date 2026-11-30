@@ -98,20 +98,11 @@ fn run_locked(
         read_version::require_missing(target)?;
         None
     } else if let Some(registered) = ctx.reads.as_ref() {
-        // 模型声明的 token 必须与本会话登记、与当前磁盘版本三方一致。
-        let declared = expected.ok_or_else(|| {
-            ToolFailure::new(
-                ToolErrorCode::StaleRead,
-                format!(
-                    "{} must be read before it is overwritten; call read and pass the returned \
-                     file_version as read_version",
-                    path::display(target)
-                ),
-            )
-        })?;
         let key = read_version::canonical_key(resolved);
-        // 先核对模型声明的 token 确实来自本会话，再核对磁盘仍是读取时的版本。
-        read_version::require_declared(registered, &key, &path::display(target), declared)?;
+        // 模型显式携带 token 时仍核对（拒绝伪造或过期 token）；省略时由 ReadRegistry 隐式校验。
+        if let Some(declared) = expected {
+            read_version::require_declared(registered, &key, &path::display(target), declared)?;
+        }
         let required =
             read_version::require_read_version(registered, &key, &path::display(target), &before)?;
         Some(required)
@@ -170,6 +161,12 @@ fn run_locked(
         expected_version,
     };
     mutation::capture(recorder, vec![change], || write_content(resolved, &bytes))?;
+    if let Some(registered) = ctx.reads.as_ref() {
+        read_version::refresh_from_disk(registered, resolved);
+        if resolved != target {
+            read_version::refresh_from_disk(registered, target);
+        }
+    }
     Ok(ToolExecutionResult::Write {
         path: target.to_path_buf(),
         created,

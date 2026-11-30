@@ -279,17 +279,7 @@ fn precheck_versions(
             continue;
         };
         let key = read_version::canonical_key(target);
-        let Some(declared_token) = declared.get(&key) else {
-            return Some(ToolFailure::new(
-                ToolErrorCode::StaleRead,
-                format!(
-                    "{} requires its read version: read it and pass the returned file_version \
-                     in read_versions",
-                    path::display(target)
-                ),
-            ));
-        };
-        // 提交前复核：读到的版本必须仍是当前磁盘版本。
+        // 提交前复核：本会话必须读/写过该路径，且当前磁盘版本仍一致。
         let resolved_target = path::write_target(target);
         let current = match mutation::read_write_target(&resolved_target) {
             Ok(image) => image,
@@ -300,8 +290,14 @@ fn precheck_versions(
         {
             return Some(failure);
         }
-        if let Err(failure) =
-            read_version::require_declared(registry, &key, &path::display(target), declared_token)
+        // 模型显式提供了 read_versions[path] 时同步核对（拒绝伪造/过期 token）；省略则直接放行。
+        if let Some(declared_token) = declared.get(&key)
+            && let Err(failure) = read_version::require_declared(
+                registry,
+                &key,
+                &path::display(target),
+                declared_token,
+            )
         {
             return Some(failure);
         }
@@ -389,6 +385,9 @@ fn commit_one(
                     expected_version: None,
                 };
                 mutation::capture(recorder, vec![change], || write_bytes(target, &bytes))?;
+                if let Some(registry) = ctx.reads.as_ref() {
+                    read_version::refresh_from_disk(registry, target);
+                }
                 Ok(Some(FileChange {
                     path: target.clone(),
                     added: counts.added,
@@ -440,6 +439,8 @@ fn commit_one(
                     }
                     None => None,
                 };
+                let is_symlink = before.kind == crate::platform::RawKind::Symlink;
+                let delete_key = read_version::canonical_key(target);
                 let change = PathMutation {
                     operation: MutationOperation::Delete,
                     path: target.clone(),
@@ -451,6 +452,11 @@ fn commit_one(
                 mutation::capture(recorder, vec![change], || {
                     crate::platform::remove_entry(target)
                 })?;
+                if let Some(registry) = ctx.reads.as_ref()
+                    && !is_symlink
+                {
+                    registry.remove(&delete_key);
+                }
                 Ok(Some(FileChange {
                     path: target.clone(),
                     added: 0,
@@ -537,6 +543,12 @@ fn commit_one(
                         mutation::capture(recorder, vec![change], || {
                             write_bytes(&resolved, &encoded)
                         })?;
+                        if let Some(registry) = ctx.reads.as_ref() {
+                            read_version::refresh_from_disk(registry, &resolved);
+                            if resolved != *target {
+                                read_version::refresh_from_disk(registry, target);
+                            }
+                        }
                         Ok(Some(FileChange {
                             path: target.clone(),
                             added: counts.added,
@@ -605,6 +617,7 @@ fn commit_one(
                             kind: FileChangeKind::Updated,
                             diff: Some(diff.clone()),
                         };
+                        let src_key = read_version::canonical_key(target);
                         mutation::capture(recorder, changes, || {
                             if !same_content {
                                 write_bytes(&resolved, &encoded)?;
@@ -620,6 +633,14 @@ fn commit_one(
                             committed: (!same_content).then(|| Box::new(committed.clone())),
                             cause: failure,
                         })?;
+                        if let Some(registry) = ctx.reads.as_ref() {
+                            if resolved == *target {
+                                registry.remove(&src_key);
+                            } else {
+                                read_version::refresh_from_disk(registry, &resolved);
+                            }
+                            read_version::refresh_from_disk(registry, destination);
+                        }
                         Ok(Some(FileChange {
                             path: target.clone(),
                             added: counts.added,

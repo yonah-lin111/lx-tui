@@ -375,7 +375,7 @@ fn format_read(report: ReadReport<'_>) -> String {
             ));
             if let Some(version) = version {
                 text.push_str(&format!(
-                    "file_version: {version} (pass this as read_version when editing this file)\n"
+                    "file_version: {version} (optional read_version; session tracks read/written files automatically)\n"
                 ));
             }
             let mut cuts = Vec::new();
