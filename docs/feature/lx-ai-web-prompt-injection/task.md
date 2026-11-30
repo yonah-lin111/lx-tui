@@ -13,14 +13,14 @@
 
 ### 1.1 新增 `src/config/web.rs` 与 `src/config/web/tests.rs`
 
-- [ ] 在 `src/config/mod.rs` 注册 `pub mod web;`。
-- [ ] 在 `src/config/web.rs` 实现：
+- [x] 在 `src/config/mod.rs` 注册 `pub mod web;`。
+- [x] 在 `src/config/web.rs` 实现：
   - `AI_WEB_PROMPT_MAX_CHARS = 32_768`、`AiWebSitePromptConfig`（`enabled` 默认 `true`、`prompt` 默认 `""`）、`AiWebPromptsConfig`（`deepseek` / `gemini` / `grok`）。
   - `site()`、`site_mut()`、`has_prompt()`、`active_prompt()`、`normalize()`、`validate()`（拒绝 `</system_prompt>` 大小写不敏感、非 `\n/\r/\t` 控制字符、超长文本）。
   - `ai_web_config_io_lock()`、`ai_web_config_path()`（`~/.lx-t[-dev]/config/web.json`）。
   - `load_ai_web_prompts()`、`load_ai_web_prompts_from(path)`、`load_ai_web_prompts_or_default(path)`、`save_ai_web_prompts(cfg)`、`save_ai_web_prompts_to(path, cfg)`（复用 `openclaw::write_private_file_atomic` 实现 0600 原子写盘）。
   - `update_ai_web_prompt_enabled_at(path, site, enabled)`（持锁 RMW 只改单站点 `enabled`，不覆盖其它字段）。
-- [ ] 在 `src/config/web/tests.rs` 补充单元测试：默认三站点 `enabled == true`、JSON 缺省字段兼容、校验拒绝用例、原子读写与单站点 RMW 不丢正文。
+- [x] 在 `src/config/web/tests.rs` 补充单元测试：默认三站点 `enabled == true`、JSON 缺省字段兼容、校验拒绝用例、原子读写与单站点 RMW 不丢正文。
 
 ### 1.2 扩展 `src/chat/prepare/web.rs`
 
