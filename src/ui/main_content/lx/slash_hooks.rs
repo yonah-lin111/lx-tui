@@ -1,7 +1,7 @@
 //! `/hooks` 两级斜杠面板条目与标签生成（从 `slash.rs` 拆分以控制单文件行数）。
 
 use crate::app::state::{HooksPanel, HooksPanelStage};
-use crate::config::hooks::{HookSource, HookTrustStatus};
+use crate::config::hooks::{HookEventName, HookSource, HookTrustStatus};
 use crate::ui::text;
 use crate::ui::widgets::command_panel::CommandItem;
 
@@ -94,8 +94,9 @@ pub(super) fn extras(panel: &HooksPanel) -> (Vec<String>, Vec<String>, Vec<Strin
                 };
                 labels.push(format!("{badge} {}", entry.summary));
                 let mut meta = Vec::new();
-                if let Some(matcher) = entry.matcher.as_deref() {
-                    meta.push(format!("matcher: {matcher}"));
+                if let Some(label) = format_matcher_meta(entry.event_name, entry.matcher.as_deref())
+                {
+                    meta.push(label);
                 }
                 meta.push(entry.handler_type.clone());
                 meta.push(format!("{}s", entry.timeout_sec));
@@ -115,4 +116,49 @@ pub(super) fn extras(panel: &HooksPanel) -> (Vec<String>, Vec<String>, Vec<Strin
             (labels, previews, tags)
         }
     }
+}
+
+fn is_tool_matcher_event(event: HookEventName) -> bool {
+    matches!(
+        event,
+        HookEventName::PreToolUse | HookEventName::PostToolUse | HookEventName::PermissionRequest
+    )
+}
+
+fn format_matcher_meta(event: HookEventName, matcher: Option<&str>) -> Option<String> {
+    if !is_tool_matcher_event(event) {
+        return matcher.map(|m| format!("matcher: {m}"));
+    }
+    let Some(trimmed) = matcher.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Some("tools: *".to_string());
+    };
+    if trimmed == "*" {
+        return Some("tools: *".to_string());
+    }
+    if trimmed
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '|'))
+    {
+        let parts: Vec<&str> = trimmed
+            .split('|')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect();
+        if parts.is_empty() {
+            return Some("tools: *".to_string());
+        }
+        let mut shown = Vec::new();
+        let mut total_len = 0usize;
+        for (idx, part) in parts.iter().enumerate() {
+            let extra = if idx == 0 { part.len() } else { part.len() + 2 };
+            if idx > 0 && (shown.len() >= 3 || total_len + extra > 36) {
+                let remaining = parts.len() - shown.len();
+                return Some(format!("tools: {}, +{remaining}", shown.join(", ")));
+            }
+            shown.push(*part);
+            total_len += extra;
+        }
+        return Some(format!("tools: {}", shown.join(", ")));
+    }
+    Some(format!("tools: {trimmed}"))
 }

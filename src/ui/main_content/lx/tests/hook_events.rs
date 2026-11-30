@@ -165,8 +165,86 @@ fn slash_hooks_panel_renders_events_and_handlers_stages() {
     render(area, &mut buf2, &lx, false, None, &mut PaneCache::default());
     let handlers_text = buffer_lines(&buf2, area).join("\n");
     assert!(handlers_text.contains("[!] echo guard"), "{handlers_text}");
-    assert!(handlers_text.contains("matcher: Bash"), "{handlers_text}");
+    assert!(handlers_text.contains("tools: Bash"), "{handlers_text}");
     assert!(handlers_text.contains("[repo · new]"), "{handlers_text}");
+}
+
+#[test]
+fn slash_hooks_panel_formats_tool_targets_and_non_tool_matchers() {
+    let area = Rect::new(0, 0, 120, 24);
+    let make_entry =
+        |key: &str, event: HookEventName, matcher: Option<&str>, summary: &str| HookListEntry {
+            key: key.into(),
+            event_name: event,
+            matcher: matcher.map(str::to_string),
+            source: HookSource::User,
+            source_path: PathBuf::from("/tmp/hooks.json"),
+            handler_type: "command".into(),
+            summary: summary.into(),
+            is_async: false,
+            timeout_sec: 15,
+            on_failure: HookFailurePolicy::Continue,
+            status_message: None,
+            content_hash: "h".into(),
+            trust_status: HookTrustStatus::Trusted,
+            enabled: true,
+            runnable: true,
+        };
+    let entries = vec![
+        make_entry(
+            "user:pre_tool_use:0:0",
+            HookEventName::PreToolUse,
+            Some("write|edit"),
+            "check write",
+        ),
+        make_entry(
+            "user:post_tool_use:0:0",
+            HookEventName::PostToolUse,
+            None,
+            "audit all",
+        ),
+        make_entry(
+            "user:permission_request:0:0",
+            HookEventName::PermissionRequest,
+            Some("read|search|edit|write|exec_command"),
+            "many tools",
+        ),
+        make_entry(
+            "user:session_start:0:0",
+            HookEventName::SessionStart,
+            Some("startup|resume"),
+            "on start",
+        ),
+    ];
+
+    for (event, expected_label) in [
+        (HookEventName::PreToolUse, "tools: write, edit"),
+        (HookEventName::PostToolUse, "tools: *"),
+        (
+            HookEventName::PermissionRequest,
+            "tools: read, search, edit, +2",
+        ),
+        (HookEventName::SessionStart, "matcher: startup|resume"),
+    ] {
+        let mut panel = HooksPanel::new(entries.clone(), Vec::new());
+        let idx = panel
+            .event_rows
+            .iter()
+            .position(|row| row.event == event)
+            .expect("event row");
+        panel.window.set_active(idx);
+        assert!(panel.enter_selected_event());
+        let mut lx = Lx::new();
+        lx.slash = Some(SlashPanel::Hooks(Box::new(panel)));
+        let mut buf = Buffer::empty(area);
+        render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
+        let rendered = buffer_lines(&buf, area).join("\n");
+        assert!(
+            rendered.contains(expected_label),
+            "expected `{expected_label}` for {:?}, got:\n{rendered}",
+            event
+        );
+    }
 }
 
 #[test]
