@@ -153,7 +153,7 @@ fn create_requires_target_to_be_missing() {
     assert_eq!(fixture.read("exists.txt"), "old\n");
 }
 
-/// `edit` 也会要求 `read_versions`：缺 token 时整批零写入。
+/// `edit` 同样受读后版本保护：未读过时整批零写入；`read_versions` 为可选参数，显式传入时会同步校验。
 #[test]
 fn edit_requires_read_versions() {
     let fixture = Fixture::new("rv-edit");

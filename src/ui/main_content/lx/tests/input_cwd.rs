@@ -105,7 +105,7 @@ fn standalone_mode_shows_input_cwd_fallback_on_both_welcome_and_chat() {
     let mut lx = Lx::new();
     lx.set_mention_root(Some(PathBuf::from("/repo/startup")));
 
-    // 1. 欢迎页回退：show_input_cwd = true 显示启动工作区路径。
+    // 1. 欢迎页回退：show_input_cwd = true 显示启动工作区路径（默认 muted 样式）。
     let mut welcome_buf = Buffer::empty(area);
     let _ = render_with_input_cwd(
         area,
@@ -125,8 +125,22 @@ fn standalone_mode_shows_input_cwd_fallback_on_both_welcome_and_chat() {
         welcome_top.ends_with("─Workspace Write─"),
         "{welcome_top:?}"
     );
+    let welcome_input = layout(area, &lx).input.expect("welcome input rect");
+    let startup_start = welcome_input.x + 1;
+    let startup_cell = &welcome_buf[(startup_start, welcome_input.y)];
+    assert_eq!(startup_cell.fg, Color::Reset);
+    assert!(
+        startup_cell
+            .modifier
+            .contains(ratatui::style::Modifier::DIM)
+    );
+    assert!(
+        !startup_cell
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
 
-    // 2. 聊天页回退：show_input_cwd = true 显示切换后路径。
+    // 2. 聊天页回退：show_input_cwd = true 且 active_cwd 生效时使用 `lx_cwd_switched()` 青色高亮。
     lx.cwd_switch.active_cwd = Some(PathBuf::from("/repo/switched"));
     lx.chat.messages.push(sample_user_message());
     let mut chat_buf = Buffer::empty(area);
@@ -145,4 +159,40 @@ fn standalone_mode_shows_input_cwd_fallback_on_both_welcome_and_chat() {
         "独立模式聊天页应回退显示切换后路径: {chat_top:?}"
     );
     assert!(chat_top.ends_with("─Workspace Write─"), "{chat_top:?}");
+    let chat_input = layout(area, &lx).input.expect("chat input rect");
+    let switched_start = chat_input.x + 1;
+    let switched_style = crate::ui::style::lx_cwd_switched();
+    for offset in 0..u16::try_from("/repo/switched".len()).expect("len fits") {
+        let cell = &chat_buf[(switched_start + offset, chat_input.y)];
+        assert_eq!(cell.fg, switched_style.fg.unwrap_or(Color::Reset));
+        assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
+        assert!(!cell.modifier.contains(ratatui::style::Modifier::DIM));
+    }
+}
+
+#[test]
+fn standalone_mode_hides_input_cwd_when_width_left_of_sandbox_label_is_below_four_cols() {
+    // area.width = 22 -> margin = 0, input.width = 22；
+    // 右侧 `Workspace Write` 占 15 列 + 右端 1 列横线，左侧起止余量 = 22 - 16 - 1 - 2 = 3 < 4。
+    let area = Rect::new(0, 0, 22, 16);
+    let mut lx = Lx::new();
+    lx.set_mention_root(Some(PathBuf::from("/repo/startup")));
+    lx.cwd_switch.active_cwd = Some(PathBuf::from("/repo/switched"));
+
+    let mut buf = Buffer::empty(area);
+    let _ = render_with_input_cwd(
+        area,
+        &mut buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+        true,
+    );
+    let top = input_top_rule_row(area, &buf, &lx);
+    assert!(
+        !top.contains("/repo") && !top.contains('…'),
+        "窄宽剩余不足 4 列时应隐藏左侧路径，保留右侧权限标签: {top:?}"
+    );
+    assert!(top.ends_with("─Workspace Write─"), "{top:?}");
 }

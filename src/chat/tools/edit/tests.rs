@@ -1052,3 +1052,31 @@ fn mismatch_error_includes_hunk_number_and_expected_preview() {
         "错误文案应包含失败 hunk 序号与期望行预览：{message}"
     );
 }
+
+/// 乱序回退路径下包含多个文件末尾纯插入块时，必须保持补丁声明正序写入。
+#[test]
+fn unordered_fallback_preserves_declaration_order_for_multiple_tail_appends() {
+    let fixture = Fixture::new("edit-unordered-multi-tail");
+    fixture.write("a.txt", "first\nsecond\nthird\n");
+    let patch = wrapped(concat!(
+        "*** Update File: a.txt\n",
+        "@@\n",
+        "-third\n",
+        "+THIRD\n",
+        "@@\n",
+        "+tail_a\n",
+        "@@\n",
+        "+tail_b1\n",
+        "+tail_b2\n",
+        "@@\n",
+        "-first\n",
+        "+FIRST",
+    ));
+    let result = execute(&fixture.ctx(), "edit", &edit_args(&patch));
+    let changes = expect_changes(&result);
+    assert_eq!((changes[0].added, changes[0].removed), (5, 2));
+    assert_eq!(
+        fixture.read("a.txt"),
+        "FIRST\nsecond\nTHIRD\ntail_a\ntail_b1\ntail_b2\n"
+    );
+}

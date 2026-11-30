@@ -1335,3 +1335,93 @@ fn agents_blank_menu_new_agent_uses_frozen_workspace() {
         _ => panic!("New agent 命令必须打开弹窗"),
     }
 }
+
+#[test]
+fn lx_pane_copy_path_and_sync_workspace_prefer_lx_cwd() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    state.workspaces[0].cwd = Some(PathBuf::from("/repo/startup"));
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Terminal;
+        target.cwd = Some(PathBuf::from("/repo/startup"));
+        target.agent = Some(snapshot(AgentKind::Lx, AgentState::Idle, None));
+        let _ = target
+            .terminal
+            .feed(b"\x1b[?1049h\x1b]777;lx-cwd;/repo/switched-lx\x07");
+    }
+
+    // 1. Copy path 优先取 lx_cwd，而非陈旧的 pane.cwd。
+    open_pane_menu(&mut state, pane, (0, 0));
+    assert!(
+        menu_commands(&state).contains(&MenuCommand::SyncWorkspaceToTerminalCwd),
+        "lx_cwd 切离工作区时即使 pane.cwd 未变也应提供同步工作区路径"
+    );
+    select_command(&mut state, MenuCommand::CopyPath);
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::CopyToClipboard {
+            text: "/repo/switched-lx".to_string(),
+            anchor: Some(pane),
+        }]
+    );
+
+    // 2. Sync workspace to terminal cwd 同样以 lx_cwd 触发信任检查并在确认后写入工作区。
+    state.effects.clear();
+    open_pane_menu(&mut state, pane, (0, 0));
+    select_command(&mut state, MenuCommand::SyncWorkspaceToTerminalCwd);
+    activate_menu(&mut state);
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::CheckTrust {
+            path: PathBuf::from("/repo/switched-lx"),
+            root: None,
+            trigger: TrustTrigger::SyncWorkspaceCwd { workspace: 0, pane },
+        }]
+    );
+    crate::app::update::sync_workspace_cwd(&mut state, 0, pane);
+    assert_eq!(
+        state.workspaces[0].cwd,
+        Some(PathBuf::from("/repo/switched-lx"))
+    );
+}
+
+#[test]
+fn lx_pane_falls_back_to_pane_cwd_when_lx_cwd_is_none() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    state.workspaces[0].cwd = Some(PathBuf::from("/repo/startup"));
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Terminal;
+        target.cwd = Some(PathBuf::from("/repo/pane-only"));
+        target.agent = Some(snapshot(AgentKind::Lx, AgentState::Idle, None));
+    }
+
+    open_pane_menu(&mut state, pane, (0, 0));
+    select_command(&mut state, MenuCommand::CopyPath);
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::CopyToClipboard {
+            text: "/repo/pane-only".to_string(),
+            anchor: Some(pane),
+        }]
+    );
+
+    state.effects.clear();
+    open_pane_menu(&mut state, pane, (0, 0));
+    select_command(&mut state, MenuCommand::SyncWorkspaceToTerminalCwd);
+    activate_menu(&mut state);
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::CheckTrust {
+            path: PathBuf::from("/repo/pane-only"),
+            root: None,
+            trigger: TrustTrigger::SyncWorkspaceCwd { workspace: 0, pane },
+        }]
+    );
+}

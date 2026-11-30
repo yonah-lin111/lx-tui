@@ -340,7 +340,7 @@ pub(crate) fn sync_workspace_cwd(state: &mut AppState, workspace: usize, pane: P
         .workspaces
         .get(workspace)
         .and_then(|ws| ws.tabs.iter().find_map(|t| t.pane(pane)))
-        .and_then(|target| target.cwd.clone())
+        .and_then(super::menu::pane_effective_cwd)
     else {
         return;
     };

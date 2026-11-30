@@ -1,9 +1,15 @@
 //! `/hooks` 两级斜杠面板条目与标签生成（从 `slash.rs` 拆分以控制单文件行数）。
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::app::state::{HooksPanel, HooksPanelStage};
+use crate::chat::hooks::matcher::is_exact_tool_pattern;
 use crate::config::hooks::{HookEventName, HookSource, HookTrustStatus};
 use crate::ui::text;
 use crate::ui::widgets::command_panel::CommandItem;
+
+const TOOL_META_PREFIX: &str = "tools: ";
+const TOOL_META_MAX_WIDTH: usize = 36;
 
 pub(super) fn items<'a>(
     panel: &'a HooksPanel,
@@ -135,10 +141,7 @@ fn format_matcher_meta(event: HookEventName, matcher: Option<&str>) -> Option<St
     if trimmed == "*" {
         return Some("tools: *".to_string());
     }
-    if trimmed
-        .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '|'))
-    {
+    if is_exact_tool_pattern(trimmed) {
         let parts: Vec<&str> = trimmed
             .split('|')
             .map(str::trim)
@@ -148,17 +151,29 @@ fn format_matcher_meta(event: HookEventName, matcher: Option<&str>) -> Option<St
             return Some("tools: *".to_string());
         }
         let mut shown = Vec::new();
-        let mut total_len = 0usize;
+        let mut total_width = TOOL_META_PREFIX.width();
         for (idx, part) in parts.iter().enumerate() {
-            let extra = if idx == 0 { part.len() } else { part.len() + 2 };
-            if idx > 0 && (shown.len() >= 3 || total_len + extra > 36) {
+            let part_width = part.width();
+            let extra = if idx == 0 { part_width } else { 2 + part_width };
+            let remaining_after = parts.len().saturating_sub(idx + 1);
+            let suffix_width = if remaining_after > 0 {
+                format!(", +{remaining_after}").width()
+            } else {
+                0
+            };
+            if idx > 0
+                && (shown.len() >= 3 || total_width + extra + suffix_width > TOOL_META_MAX_WIDTH)
+            {
                 let remaining = parts.len() - shown.len();
-                return Some(format!("tools: {}, +{remaining}", shown.join(", ")));
+                return Some(format!(
+                    "{TOOL_META_PREFIX}{}, +{remaining}",
+                    shown.join(", ")
+                ));
             }
             shown.push(*part);
-            total_len += extra;
+            total_width += extra;
         }
-        return Some(format!("tools: {}", shown.join(", ")));
+        return Some(format!("{TOOL_META_PREFIX}{}", shown.join(", ")));
     }
     Some(format!("tools: {trimmed}"))
 }

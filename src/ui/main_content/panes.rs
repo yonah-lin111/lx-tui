@@ -21,7 +21,7 @@ const MAX_PANE_TITLE_WIDTH: usize = 36;
 const MAX_PATH_WIDTH: usize = 36;
 /// 右侧路径显示前为左侧标题预留的最小显示列数。
 const MIN_TITLE_WIDTH_WITH_PATH: usize = 12;
-/// 右侧路径在窄窗格下的最小可读列数（如 `~/…/a`）；低于此值隐藏路径优先保标题。
+/// 右侧路径在窄窗格下的最小可读列数（如 `~/…/a` 占 5 列；`MIN_PATH_WIDTH = 6` 可完整容纳 `~/…/p…`）；低于此值隐藏路径优先保标题。
 const MIN_PATH_WIDTH: usize = 6;
 /// 左右同时超宽时，右侧路径优先争取的目标宽度（超出时经 `compact_path_middle` 折叠省略）。
 const PREFERRED_PATH_WIDTH: usize = 28;
@@ -158,12 +158,7 @@ fn pane_agent_path<'a>(pane: &'a Pane, workspace_cwd: Option<&'a Path>) -> Optio
 
 /// 纯内存比较当前路径是否已切离工作区启动目录（渲染层禁止磁盘 IO）。
 fn is_path_switched(display_cwd: &Path, workspace_cwd: Option<&Path>) -> bool {
-    let Some(ws) = workspace_cwd else {
-        return false;
-    };
-    let a = crate::platform::sandbox::roots::normalize_path(display_cwd);
-    let b = crate::platform::sandbox::roots::normalize_path(ws);
-    !crate::platform::sandbox::roots::paths_equal(&a, &b)
+    workspace_cwd.is_some_and(|ws| !crate::platform::sandbox::roots::paths_equal(display_cwd, ws))
 }
 
 /// 窗格顶边框标题内文的最大显示列数（紧凑格式：仅扣除左右角）。

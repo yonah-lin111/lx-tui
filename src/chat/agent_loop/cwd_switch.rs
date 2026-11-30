@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::chat::tools::cwd::{
-    WorkspaceWriteCheck, auto_switch_call_id, check_write_workspace_boundary,
+    WorkspaceWriteCheck, abbreviate_home, auto_switch_call_id, check_write_workspace_boundary,
     extract_write_or_edit_targets, paths_same, relocate_write_or_edit_arguments,
 };
 use crate::chat::tools::{ToolErrorCode, ToolExecutionResult, ToolFailure};
@@ -154,34 +154,35 @@ where
     }
 
     // Guard 4：逐路径判定工作区边界（当前工作区 / 临时目录 / 唯一外部或嵌套工作区）。
-    let mut inside_count = 0usize;
+    let mut inside_targets: Vec<PathBuf> = Vec::new();
     let mut switch_roots: Vec<PathBuf> = Vec::new();
+    let mut switch_targets: Vec<PathBuf> = Vec::new();
     for target in &targets {
         match check_write_workspace_boundary(context.cwd(), target) {
             WorkspaceWriteCheck::InsideActiveWorkspace => {
-                inside_count += 1;
+                push_unique_path(&mut inside_targets, target);
             }
             WorkspaceWriteCheck::ExemptTempDir => {}
             WorkspaceWriteCheck::NeedsSwitch { suggested_root, .. } => {
-                if !switch_roots
-                    .iter()
-                    .any(|existing| paths_same(existing, &suggested_root))
-                {
-                    switch_roots.push(suggested_root);
-                }
+                push_unique_path(&mut switch_targets, target);
+                push_unique_path(&mut switch_roots, &suggested_root);
             }
         }
     }
     if switch_roots.is_empty() {
         return PreWriteSwitchOutcome::Proceed;
     }
-    if inside_count > 0 {
+    if !inside_targets.is_empty() {
         return PreWriteSwitchOutcome::Reject(
             ToolFailure::new(
                 ToolErrorCode::SandboxDenied,
                 format!(
-                    "{} targets span both the active working directory and another workspace; split the changes and switch working directory per workspace.",
-                    call.name
+                    "{} targets span both the active working directory \"{}\" ({}) and external workspace(s) {} ({}); split the changes and switch working directory per workspace.",
+                    call.name,
+                    abbreviate_home(context.cwd()),
+                    format_abbreviated_paths(&inside_targets),
+                    format_abbreviated_paths(&switch_roots),
+                    format_abbreviated_paths(&switch_targets),
                 ),
             )
             .into_result(Vec::new()),
@@ -195,19 +196,23 @@ where
     else {
         return PreWriteSwitchOutcome::Proceed;
     };
-    let spans_multiple = targets.iter().any(|target| {
-        matches!(
-            check_write_workspace_boundary(&candidate_root, target),
-            WorkspaceWriteCheck::NeedsSwitch { .. }
-        )
-    });
-    if spans_multiple {
+    let mut conflicting_roots = vec![candidate_root.clone()];
+    for target in &targets {
+        if let WorkspaceWriteCheck::NeedsSwitch { suggested_root, .. } =
+            check_write_workspace_boundary(&candidate_root, target)
+        {
+            push_unique_path(&mut conflicting_roots, &suggested_root);
+        }
+    }
+    if conflicting_roots.len() > 1 {
         return PreWriteSwitchOutcome::Reject(
             ToolFailure::new(
                 ToolErrorCode::SandboxDenied,
                 format!(
-                    "{} targets multiple distinct workspaces or git checkouts; split the changes and switch working directory per workspace.",
-                    call.name
+                    "{} targets multiple distinct workspaces or git checkouts {} ({}); split the changes and switch working directory per workspace.",
+                    call.name,
+                    format_abbreviated_paths(&conflicting_roots),
+                    format_abbreviated_paths(&switch_targets),
                 ),
             )
             .into_result(Vec::new()),
@@ -276,11 +281,23 @@ where
             }
             context.set_cwd(to.clone());
             executor.update_sandbox_plan(sandbox_plan);
-            if let Some(relocated) =
+            let Some(relocated) =
                 relocate_write_or_edit_arguments(&call.name, &call.arguments_json, &old_cwd, &to)
-            {
-                call.arguments_json = relocated;
-            }
+            else {
+                return PreWriteSwitchOutcome::Reject(
+                    ToolFailure::new(
+                        ToolErrorCode::PatchInvalid,
+                        format!(
+                            "failed to relocate relative paths for `{}` after switching working directory from \"{}\" to \"{}\"",
+                            call.name,
+                            abbreviate_home(&from),
+                            abbreviate_home(&to)
+                        ),
+                    )
+                    .into_result(Vec::new()),
+                );
+            };
+            call.arguments_json = relocated;
             PreWriteSwitchOutcome::Switched { from, to }
         }
         Ok(ChangeDirectoryHostOutcome::Unchanged { directory }) => {
@@ -345,6 +362,26 @@ pub(super) fn auto_switch_model_note(from: &Path, to: &Path, tool_name: &str) ->
         to.display(),
         tool_name
     )
+}
+
+fn push_unique_path(list: &mut Vec<PathBuf>, path: &Path) {
+    if !list.iter().any(|existing| paths_same(existing, path)) {
+        list.push(path.to_path_buf());
+    }
+}
+
+fn format_abbreviated_paths(paths: &[PathBuf]) -> String {
+    const MAX_SHOWN: usize = 4;
+    let shown: Vec<String> = paths
+        .iter()
+        .take(MAX_SHOWN)
+        .map(|path| format!("\"{}\"", abbreviate_home(path)))
+        .collect();
+    if paths.len() > MAX_SHOWN {
+        format!("{} (+{} more)", shown.join(", "), paths.len() - MAX_SHOWN)
+    } else {
+        shown.join(", ")
+    }
 }
 
 /// 执行 `write` / `edit`：先做写前工作区自动切换与相对路径重定位，再落盘执行；

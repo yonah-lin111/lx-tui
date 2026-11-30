@@ -142,6 +142,7 @@ function initHookToolsPicker() {
   const filterEl = document.getElementById('hook-tools-filter');
   if (filterEl) {
     filterEl.addEventListener('input', () => {
+      if (hookToolsReadOnly) { return; }
       hookToolsFilter = filterEl.value || '';
       renderHookToolChips();
     });
@@ -212,6 +213,10 @@ function updateHookToolPickerVisibility(eventName, readOnly) {
   if (pickerEl) {
     pickerEl.classList.toggle('hidden', !isToolEvent);
   }
+  const filterEl = document.getElementById('hook-tools-filter');
+  if (filterEl) {
+    filterEl.disabled = hookToolsReadOnly;
+  }
   if (matcherEl) {
     const showInput = !isToolEvent || hookToolsMode === 'regex';
     matcherEl.classList.toggle('hidden', !showInput);
@@ -249,6 +254,10 @@ function renderHookToolPickerState() {
   const panelEl = document.getElementById('hook-tools-panel');
   if (panelEl) {
     panelEl.classList.toggle('hidden', hookToolsMode !== 'tools');
+  }
+  const filterEl = document.getElementById('hook-tools-filter');
+  if (filterEl) {
+    filterEl.disabled = hookToolsReadOnly;
   }
   const matcherEl = document.getElementById('hook-matcher');
   if (matcherEl) {

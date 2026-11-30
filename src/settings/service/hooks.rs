@@ -141,8 +141,12 @@ fn available_hook_tools(root: &Path, selected: Option<&ProjectView>) -> Availabl
         .flatten();
     let (project_mcp, trusted, project_root) = match selected {
         Some(proj) => {
-            let cfg = project_mcp_path_in(root, &proj.root)
-                .and_then(|path| crate::config::mcp::load_mcp(&path).ok().flatten());
+            let cfg = if proj.trusted {
+                project_mcp_path_in(root, &proj.root)
+                    .and_then(|path| crate::config::mcp::load_mcp(&path).ok().flatten())
+            } else {
+                None
+            };
             (cfg, proj.trusted, Some(proj.root.as_path()))
         }
         None => (None, false, None),
@@ -164,7 +168,8 @@ fn available_hook_tools(root: &Path, selected: Option<&ProjectView>) -> Availabl
     }
 
     let mut mcp_tools_map = std::collections::BTreeMap::new();
-    if let Some(proj) = selected {
+    // 仅在项目处于 trusted 状态时读取项目级缓存快照，防止未信任仓库的 MCP server/工具泄露。
+    if let Some(proj) = selected.filter(|proj| proj.trusted) {
         let manager = crate::mcp::global_manager();
         let mut snapshot = manager.cached_snapshot(&proj.root);
         if snapshot.tools().is_empty() && snapshot.servers().is_empty() {

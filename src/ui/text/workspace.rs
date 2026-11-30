@@ -799,7 +799,7 @@ pub fn compact_path_middle(path: &str, max_width: usize) -> String {
     }
     let last = segments[segments.len() - 1];
     let head_w = head.width();
-    if max_width > head_w + 2 {
+    if max_width > head_w {
         format!("{head}{}", ellipsize_middle(last, max_width - head_w))
     } else {
         ellipsize_middle(path, max_width)

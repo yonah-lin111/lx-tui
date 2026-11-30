@@ -1,5 +1,7 @@
 //! 右键上下文菜单与窗格分割动作。
 
+use std::path::{Path, PathBuf};
+
 use ratatui::layout::Direction;
 
 mod agent;
@@ -15,7 +17,7 @@ use crate::app::effects::Effect;
 use crate::app::overlay::{
     Menu, MenuCommand, Overlay, OverlayTarget, Rename, RenameTarget, TextInput,
 };
-use crate::app::state::{AppState, TodoEditTarget, UnopenedWorktreeTarget, tab_label};
+use crate::app::state::{AppState, Pane, TodoEditTarget, UnopenedWorktreeTarget, tab_label};
 use crate::app::trust::{TrustTrigger, WorktreeOpenAction};
 use crate::tiling::PaneId;
 
@@ -231,11 +233,11 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
     }
     // 仅目标窗格已探测到有效终端路径，且与当前工作区路径不一致时提供同步工作区路径。
     if let Some(pane_target) = state.active_tab().pane(pane)
-        && let Some(terminal_cwd) = pane_target.cwd.as_deref()
+        && let Some(terminal_cwd) = pane_effective_cwd(pane_target)
         && state
             .workspaces
             .get(workspace)
-            .is_some_and(|ws| ws.cwd.as_deref() != Some(terminal_cwd))
+            .is_some_and(|ws| ws.cwd.as_deref() != Some(terminal_cwd.as_path()))
     {
         commands.push(MenuCommand::SyncWorkspaceToTerminalCwd);
     }
@@ -246,7 +248,8 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
                 .tabs
                 .get(tab)
                 .and_then(|t| t.pane(pane))
-                .is_some_and(|p| p.cwd.is_some())
+                .and_then(pane_effective_cwd)
+                .is_some()
     }) {
         commands.push(MenuCommand::CopyPath);
     }
@@ -416,7 +419,7 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
                 .workspaces
                 .get(workspace)
                 .and_then(|ws| ws.tabs.iter().find_map(|t| t.pane(pane)))
-                .and_then(|target| target.cwd.clone())
+                .and_then(pane_effective_cwd)
             {
                 state.effects.push(Effect::CheckTrust {
                     path,
@@ -603,7 +606,7 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
                 ws.tabs
                     .get(tab)
                     .and_then(|t| t.pane(pane))
-                    .and_then(|p| p.cwd.clone())
+                    .and_then(pane_effective_cwd)
                     .or_else(|| ws.cwd.clone())
             });
             if let Some(path) = path {
@@ -809,6 +812,22 @@ pub(crate) fn split_pane(
     super::chat::refresh_lx_status(state, created);
     super::workspace::mark_workspace_layout_dirty(state, workspace);
     true
+}
+
+/// 读取窗格当前生效的实时工作目录：内嵌 `lx` 窗格优先取 `OSC 777;lx-cwd`，其余窗格回退 `pane.cwd`。
+pub(super) fn pane_effective_cwd(pane: &Pane) -> Option<PathBuf> {
+    if pane
+        .agent
+        .as_ref()
+        .is_some_and(|agent| agent.kind == crate::detect::AgentKind::Lx)
+    {
+        pane.terminal
+            .lx_cwd()
+            .map(Path::to_path_buf)
+            .or_else(|| pane.cwd.clone())
+    } else {
+        pane.cwd.clone()
+    }
 }
 
 #[cfg(test)]

@@ -106,11 +106,22 @@ impl Perform for ClearWatcher {
                     self.lx_session_update = Some(Some(session_id));
                 }
             }
-            [b"777", b"lx-cwd", payload] => {
-                if *payload == b"none" {
+            params if params.len() >= 3 && params[0] == b"777" && params[1] == b"lx-cwd" => {
+                if params.len() == 3 && params[2] == b"none" {
                     self.lx_cwd_update = Some(None);
-                } else if let Some(path) = parse_lx_cwd(payload) {
-                    self.lx_cwd_update = Some(Some(path));
+                } else {
+                    let total_len: usize = params[2..].iter().map(|part| part.len()).sum::<usize>()
+                        + params[2..].len().saturating_sub(1);
+                    let mut joined = Vec::with_capacity(total_len);
+                    for (idx, part) in params[2..].iter().enumerate() {
+                        if idx > 0 {
+                            joined.push(b';');
+                        }
+                        joined.extend_from_slice(part);
+                    }
+                    if let Some(path) = parse_lx_cwd(&joined) {
+                        self.lx_cwd_update = Some(Some(path));
+                    }
                 }
             }
             _ => {}
@@ -118,7 +129,7 @@ impl Perform for ClearWatcher {
     }
 }
 
-/// 解析 `OSC 777;lx-cwd;<path>` 载荷：仅接受非空、无控制字符且长度不超过 4096 字节的 UTF-8 路径。
+/// 解析 `OSC 777;lx-cwd;<path>` 载荷：仅接受非空、无控制字符、绝对路径且长度不超过 4096 字节的 UTF-8 路径。
 fn parse_lx_cwd(payload: &[u8]) -> Option<PathBuf> {
     if payload.is_empty() || payload.len() > 4096 {
         return None;
@@ -127,7 +138,11 @@ fn parse_lx_cwd(payload: &[u8]) -> Option<PathBuf> {
     if text.is_empty() || text.chars().any(char::is_control) {
         return None;
     }
-    Some(PathBuf::from(text))
+    let path = Path::new(text);
+    if !path.is_absolute() {
+        return None;
+    }
+    Some(path.to_path_buf())
 }
 
 /// 解析 `OSC 777;lx-session;<id>` 载荷：仅接受非空、无控制/空白字符且长度不超过 128 字节的 UTF-8 标识。

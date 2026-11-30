@@ -574,27 +574,7 @@ fn build_with_paste_items(
             custom_paste_items,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
-        if lx.entry.uses_local_chat() {
-            let (current_cwd, is_switched) = if show_input_cwd {
-                (
-                    lx.cwd_switch
-                        .active_cwd
-                        .as_deref()
-                        .or_else(|| lx.mention().root()),
-                    lx.cwd_switch.active_cwd.is_some(),
-                )
-            } else {
-                (None, false)
-            };
-            input::draw_top_rule_labels(
-                &mut grid,
-                input,
-                sandbox_mode,
-                lx.sandbox_allow_all,
-                current_cwd,
-                is_switched,
-            );
-        }
+        draw_local_input_top_labels(&mut grid, input, lx, sandbox_mode, show_input_cwd);
     }
     if let (Some(rect), Some(panel)) = (lay.panel, lx.panel.as_ref()) {
         draw_panel(&mut grid, rect, panel);
@@ -750,33 +730,45 @@ fn build_chat(
             custom_paste_items,
         )
         .map(|(row, col)| (row.saturating_sub(area.y), col.saturating_sub(area.x)));
-        if lx.entry.uses_local_chat() {
-            let (current_cwd, is_switched) = if show_input_cwd {
-                (
-                    lx.cwd_switch
-                        .active_cwd
-                        .as_deref()
-                        .or_else(|| lx.mention().root()),
-                    lx.cwd_switch.active_cwd.is_some(),
-                )
-            } else {
-                (None, false)
-            };
-            input::draw_top_rule_labels(
-                &mut grid,
-                input,
-                sandbox_mode,
-                lx.sandbox_allow_all,
-                current_cwd,
-                is_switched,
-            );
-        }
+        draw_local_input_top_labels(&mut grid, input, lx, sandbox_mode, show_input_cwd);
     }
     // 面板：块命令 / 粘贴 / 提及 / `/` 命令。
     if let (Some(rect), Some(panel)) = (lay.panel, lx.panel.as_ref()) {
         draw_panel(&mut grid, rect, panel);
     }
     (grid, cursor, sticky)
+}
+
+/// 本地会话输入框顶边标签：右侧绘制沙箱权限模式，独立终端回退时左侧附带当前工作目录。
+fn draw_local_input_top_labels(
+    grid: &mut Grid,
+    input: Rect,
+    lx: &Lx,
+    sandbox_mode: crate::config::sandbox::SandboxMode,
+    show_input_cwd: bool,
+) {
+    if !lx.entry.uses_local_chat() {
+        return;
+    }
+    let (current_cwd, is_switched) = if show_input_cwd {
+        (
+            lx.cwd_switch
+                .active_cwd
+                .as_deref()
+                .or_else(|| lx.mention().root()),
+            lx.cwd_switch.active_cwd.is_some(),
+        )
+    } else {
+        (None, false)
+    };
+    input::draw_top_rule_labels(
+        grid,
+        input,
+        sandbox_mode,
+        lx.sandbox_allow_all,
+        current_cwd,
+        is_switched,
+    );
 }
 
 /// 聊天历史区矩形（与输入框同宽对齐；无消息或退化态返回 None）；滚轮/命中/滚动条用。

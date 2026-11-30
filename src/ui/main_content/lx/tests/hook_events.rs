@@ -245,6 +245,45 @@ fn slash_hooks_panel_formats_tool_targets_and_non_tool_matchers() {
             event
         );
     }
+
+    // 计入 `tools: ` 7 列前缀与显示列宽后，长工具名会提前收口为 `+N` 而非被外层硬切。
+    let long_entries = vec![
+        make_entry(
+            "user:pre_tool_use:0:0",
+            HookEventName::PreToolUse,
+            Some("mcp__srv-a__read|mcp__srv-a__write"),
+            "long mcp pair",
+        ),
+        make_entry(
+            "user:post_tool_use:0:0",
+            HookEventName::PostToolUse,
+            Some("read|write|mcp__long_server__long_tool_name"),
+            "mixed length tools",
+        ),
+    ];
+    for (event, expected_label) in [
+        (HookEventName::PreToolUse, "tools: mcp__srv-a__read, +1"),
+        (HookEventName::PostToolUse, "tools: read, write, +1"),
+    ] {
+        let mut panel = HooksPanel::new(long_entries.clone(), Vec::new());
+        let idx = panel
+            .event_rows
+            .iter()
+            .position(|row| row.event == event)
+            .expect("event row");
+        panel.window.set_active(idx);
+        assert!(panel.enter_selected_event());
+        let mut lx = Lx::new();
+        lx.slash = Some(SlashPanel::Hooks(Box::new(panel)));
+        let mut buf = Buffer::empty(area);
+        render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
+        let rendered = buffer_lines(&buf, area).join("\n");
+        assert!(
+            rendered.contains(expected_label),
+            "expected `{expected_label}` for {:?}, got:\n{rendered}",
+            event
+        );
+    }
 }
 
 #[test]

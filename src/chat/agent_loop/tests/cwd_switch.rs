@@ -961,6 +961,51 @@ async fn auto_switch_guards_enforce_readonly_subagent_multi_workspace_reject_and
     assert!(!repo_a.join("one.txt").exists());
     assert!(!wt_b.join("two.txt").exists());
     assert!(!repo_c.join("three.txt").exists());
+    let multi_items = multi_script.items_of(1);
+    let abbr_a = crate::chat::tools::cwd::abbreviate_home(&repo_a);
+    let abbr_b = crate::chat::tools::cwd::abbreviate_home(&wt_b);
+    let abbr_c = crate::chat::tools::cwd::abbreviate_home(&repo_c);
+    let abbr_one = crate::chat::tools::cwd::abbreviate_home(&repo_a.join("one.txt"));
+    let abbr_two = crate::chat::tools::cwd::abbreviate_home(&wt_b.join("two.txt"));
+    let abbr_three = crate::chat::tools::cwd::abbreviate_home(&repo_c.join("three.txt"));
+    let mixed_err = multi_items
+        .iter()
+        .find_map(|item| match item {
+            ModelItem::ToolResult {
+                call_id,
+                content,
+                is_error: true,
+                ..
+            } if call_id == "c_mixed" => Some(content.as_str()),
+            _ => None,
+        })
+        .expect("c_mixed error result");
+    assert!(
+        mixed_err.contains(&abbr_a)
+            && mixed_err.contains(&abbr_b)
+            && mixed_err.contains(&abbr_one)
+            && mixed_err.contains(&abbr_two),
+        "混合工作区报错应列出冲突根与路径：{mixed_err}"
+    );
+    let two_ext_err = multi_items
+        .iter()
+        .find_map(|item| match item {
+            ModelItem::ToolResult {
+                call_id,
+                content,
+                is_error: true,
+                ..
+            } if call_id == "c_two_ext" => Some(content.as_str()),
+            _ => None,
+        })
+        .expect("c_two_ext error result");
+    assert!(
+        two_ext_err.contains(&abbr_b)
+            && two_ext_err.contains(&abbr_c)
+            && two_ext_err.contains(&abbr_two)
+            && two_ext_err.contains(&abbr_three),
+        "多外部工作区报错应列出冲突根与路径：{two_ext_err}"
+    );
 
     // 4. 宿主拒绝 vs 取消。
     let rej_tools = AgentTools::new(
@@ -1210,6 +1255,113 @@ async fn pre_tool_use_block_skips_auto_switch_and_updated_input_guides_switch() 
         "from hook\n"
     );
     assert!(!main_repo.join("local.txt").exists());
+
+    manager.shutdown().await;
+}
+
+/// `AutoBeforeWrite` 切换返回 `Moved` 后若 `relocate_write_or_edit_arguments` 返回 `None`，
+/// 必须直接拒绝写盘（`PatchInvalid`）并附带清晰路径信息，绝不带未重定位路径继续执行。
+#[tokio::test]
+async fn auto_switch_rejects_when_relocation_fails_after_moved() {
+    let Some(base) = NonTmpLoopDir::new("reloc-fail") else {
+        return;
+    };
+    let main_repo = base.path.join("repo");
+    let wt_feat = main_repo.join(".worktrees/feat");
+    std::fs::create_dir_all(main_repo.join(".git")).expect("main .git");
+    std::fs::create_dir_all(wt_feat.join("src")).expect("wt src");
+    std::fs::write(wt_feat.join(".git"), "gitdir: ../../.git/worktrees/feat\n").expect("wt .git");
+    let main_repo = normalize_path(&std::fs::canonicalize(&main_repo).expect("canon main"));
+    let wt_feat = normalize_path(&std::fs::canonicalize(&wt_feat).expect("canon wt"));
+    std::fs::write(wt_feat.join("src/lib.rs"), "pub fn v() -> i32 { 1 }\n").expect("seed lib.rs");
+
+    let plan_main = isolated_workspace_plan(&main_repo);
+    let plan_wt = isolated_workspace_plan(&wt_feat);
+    let manager = Arc::new(ProcessManager::new(
+        ProcessOwner {
+            workspace: main_repo.clone(),
+            chat_session_id: "chat-reloc-fail".into(),
+            runtime_epoch: "epoch-reloc-fail".into(),
+        },
+        None,
+    ));
+    let tools = AgentTools::new(
+        Arc::clone(&manager),
+        Arc::new(Mutex::new(TurnExecution::default())),
+    )
+    .with_sandbox(plan_main);
+
+    // `patch` 目标在 `.worktrees/feat`，但 `read_versions` 键含 `..` 导致重定位返回 `None`。
+    let edit_args = serde_json::json!({
+        "patch": "*** Begin Patch\n*** Update File: .worktrees/feat/src/lib.rs\n@@\n-pub fn v() -> i32 { 1 }\n+pub fn v() -> i32 { 2 }\n*** End Patch",
+        "read_versions": {
+            "../outside.rs": "lxv1-stale"
+        }
+    })
+    .to_string();
+    let script = Script::new(
+        vec![
+            tool_calls(&[("c1_edit", "edit", &edit_args, 0)], None),
+            final_response("aborted", None),
+        ],
+        StopReason::Complete,
+    );
+    let host = RecordingHost::new().with_cwd_outcome(Ok(ChangeDirectoryHostOutcome::Moved {
+        from: main_repo.clone(),
+        to: wt_feat.clone(),
+        sandbox_plan: plan_wt,
+    }));
+
+    let summary = run_agent_turn(
+        context(&main_repo),
+        host.clone(),
+        tools,
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(
+        std::fs::read_to_string(wt_feat.join("src/lib.rs")).expect("lib.rs unchanged"),
+        "pub fn v() -> i32 { 1 }\n"
+    );
+    assert!(!wt_feat.join(".worktrees").exists());
+
+    let from_abbr = crate::chat::tools::cwd::abbreviate_home(&main_repo);
+    let to_abbr = crate::chat::tools::cwd::abbreviate_home(&wt_feat);
+    let finished = host.finished_outcomes.lock().expect("lock").clone();
+    let edit_err = finished
+        .iter()
+        .find_map(|(id, outcome)| match outcome {
+            ToolOutcome::Executed(ToolExecutionResult::Failed {
+                code: ToolErrorCode::PatchInvalid,
+                message,
+                ..
+            }) if id == "c1_edit" => Some(message.as_str()),
+            _ => None,
+        })
+        .expect("c1_edit failed with PatchInvalid");
+    assert!(
+        edit_err.contains("failed to relocate relative paths for `edit`")
+            && edit_err.contains(&from_abbr)
+            && edit_err.contains(&to_abbr),
+        "{edit_err}"
+    );
+    let step2_items = script.items_of(1);
+    let result_text = step2_items
+        .iter()
+        .find_map(|item| match item {
+            ModelItem::ToolResult {
+                call_id,
+                content,
+                is_error: true,
+                ..
+            } if call_id == "c1_edit" => Some(content.as_str()),
+            _ => None,
+        })
+        .expect("c1_edit tool result");
+    assert!(result_text.contains("patch_invalid"), "{result_text}");
 
     manager.shutdown().await;
 }

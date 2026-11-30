@@ -383,3 +383,93 @@ fn workspace_write_and_danger_full_access_block_nested_worktree_and_extra_roots_
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn external_symlink_respects_writable_roots_and_avoids_cwd_bounce() {
+    let Some(base) = NonTempDir::new("symlink-no-bounce") else {
+        return;
+    };
+    let repo = base.path.join("repo");
+    let outside = base.path.join("outside");
+    std::fs::create_dir_all(repo.join(".git")).expect("repo .git");
+    std::fs::create_dir_all(&outside).expect("outside");
+    let repo = crate::chat::tools::cwd::canonical_or_self(&repo);
+    let outside = crate::chat::tools::cwd::canonical_or_self(&outside);
+
+    let outside_file = outside.join("x.txt");
+    std::fs::write(&outside_file, "seed\n").expect("seed outside");
+    let link_file = repo.join("link.txt");
+    std::os::unix::fs::symlink(&outside_file, &link_file).expect("symlink file");
+    let link_dir = repo.join("link_dir");
+    std::os::unix::fs::symlink(&outside, &link_dir).expect("symlink dir");
+
+    // 1. `outside` 加入显式 `writable_roots`：
+    //    - `cwd = repo` 时写 `repo/link.txt`（符号链接目标在已授权 `outside`）直接放行，不再要求切到 `outside` 后又弹回 `repo`；
+    //    - `cwd = outside` 时直接写 `outside/x.txt` 与 `repo/link_dir/y.txt` 成功，写 `repo/link.txt` 干净提示切换回 `repo`。
+    let settings_with_extra = SandboxSettings {
+        mode: SandboxMode::WorkspaceWrite,
+        writable_roots: vec![outside.clone()],
+        ..SandboxSettings::default()
+    };
+    let repo_plan = SandboxPlan::for_turn(&settings_with_extra, &repo);
+    let repo_ctx = ToolContext::new(repo.clone()).with_sandbox(repo_plan.policy_view());
+    ensure_writable(&repo_ctx, &[&link_file]).expect("explicit writable_root symlink allowed");
+
+    let dir_target = link_dir.join("y.txt");
+    let dir_err =
+        ensure_writable(&repo_ctx, &[&dir_target]).expect_err("dir symlink switches to outside");
+    assert_eq!(dir_err.code, ToolErrorCode::SandboxDenied);
+    assert!(
+        dir_err.message.contains(&outside.display().to_string()),
+        "{}",
+        dir_err.message
+    );
+
+    let outside_plan = SandboxPlan::for_turn(&settings_with_extra, &outside);
+    let outside_ctx = ToolContext::new(outside.clone()).with_sandbox(outside_plan.policy_view());
+    ensure_writable(&outside_ctx, &[&outside_file]).expect("direct write inside outside succeeds");
+    ensure_writable(&outside_ctx, &[&dir_target]).expect("dir symlink inside outside succeeds");
+
+    let back_err = ensure_writable(&outside_ctx, &[&link_file])
+        .expect_err("logical target in repo asks to switch to repo");
+    assert_eq!(back_err.code, ToolErrorCode::SandboxDenied);
+    assert!(
+        back_err
+            .message
+            .contains(&format!("workspace \"{}\"", repo.display())),
+        "{}",
+        back_err.message
+    );
+    assert!(
+        !back_err
+            .message
+            .contains(&format!("workspace \"{}\"", outside.display())),
+        "{}",
+        back_err.message
+    );
+
+    // 2. 未将 `outside` 加入 `writable_roots` 时，WorkspaceWrite 与 DangerFullAccess 仍必须拒绝越权写符号链接目标。
+    for mode in [SandboxMode::WorkspaceWrite, SandboxMode::DangerFullAccess] {
+        let unauth_ctx = ctx(&repo, mode);
+        let denied = ensure_writable(&unauth_ctx, &[&link_file])
+            .expect_err("unauthorized external symlink must be rejected");
+        assert_eq!(denied.code, ToolErrorCode::SandboxDenied);
+        if mode == SandboxMode::DangerFullAccess {
+            assert!(
+                denied
+                    .message
+                    .contains("outside the current working directory")
+                    && denied.message.contains(&outside_file.display().to_string()),
+                "{}",
+                denied.message
+            );
+        } else {
+            assert!(
+                denied.message.contains(&outside_file.display().to_string()),
+                "{}",
+                denied.message
+            );
+        }
+    }
+}

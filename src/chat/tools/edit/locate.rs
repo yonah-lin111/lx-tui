@@ -111,6 +111,9 @@ fn try_apply_unordered(
             appended_tail,
         });
     }
+    // 按 `(pos, old_len, hunk_num)` 升序排序后在下方 `.rev()` 倒序应用：
+    // 同起点纯尾插（`old_len == 0`）会先 splice 较大 `hunk_num` 到 `pos..pos`，
+    // 再把较小 `hunk_num` splice 到同一 `pos..pos`（插到前者前面），最终保持声明正序。
     planned.sort_by_key(|item| (item.pos, item.old_len, item.hunk_num));
     for pair in planned.windows(2) {
         let prev = &pair[0];

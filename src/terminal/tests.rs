@@ -368,3 +368,20 @@ fn tracks_osc_777_lx_cwd_validates_payload_and_clears_on_none_or_alt_screen_exit
     term.clear_lx_cwd();
     assert_eq!(term.lx_cwd(), None);
 }
+
+#[test]
+fn osc_777_lx_cwd_preserves_semicolons_and_rejects_relative_paths() {
+    let mut term = Terminal::new(80, 24);
+    term.feed(b"\x1b[?1049h");
+
+    // 1. 路径中包含 `;` 时会被 VTE 拆成多个 params，拼接后应完整捕获。
+    term.feed(b"\x1b]777;lx-cwd;/Users/me/proj;v2\x07");
+    assert_eq!(term.lx_cwd(), Some(Path::new("/Users/me/proj;v2")));
+
+    // 2. 相对路径（如 `../../etc`、`none;extra`）必须被拒绝，不影响已生效路径。
+    term.feed(b"\x1b]777;lx-cwd;../../etc\x07");
+    term.feed(b"\x1b]777;lx-cwd;relative/dir\x07");
+    term.feed(b"\x1b]777;lx-cwd;none;extra\x07");
+    assert_eq!(parse_lx_cwd(b"../../etc"), None);
+    assert_eq!(term.lx_cwd(), Some(Path::new("/Users/me/proj;v2")));
+}

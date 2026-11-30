@@ -270,11 +270,9 @@ pub fn validate_hooks_file(file: &HooksFile) -> Vec<String> {
     errors
 }
 
-/// 判断 matcher 文本是否为有效匹配器（支持 `None`/`""`/`"*"`、精确标识符或合法 Regex）。
+/// 判断 matcher 文本是否为仅含规范工具名与 `|` 的精确匹配列表（复用运行时 matcher 口径）。
 pub fn is_simple_matcher_pattern(pattern: &str) -> bool {
-    pattern
-        .chars()
-        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '|')
+    crate::chat::hooks::matcher::is_exact_tool_pattern(pattern)
 }
 
 fn collect_file_hooks(
