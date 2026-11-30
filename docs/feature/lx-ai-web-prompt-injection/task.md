@@ -117,48 +117,48 @@
 
 ### 4.1 后端接口（`src/settings/service/`）
 
-- [ ] `src/settings/service.rs`：新增 `SettingsEvent::AiWebPromptsChanged(Box<AiWebPromptsConfig>)` 与 `ServiceState::ai_web_path(&self) -> PathBuf`（遵循 `user_root` 测试隔离）。
-- [ ] 新增 `src/settings/service/ai_web.rs`：
+- [x] `src/settings/service.rs`：新增 `SettingsEvent::AiWebPromptsChanged(Box<AiWebPromptsConfig>)` 与 `ServiceState::ai_web_path(&self) -> PathBuf`（遵循 `user_root` 测试隔离）。
+- [x] 新增 `src/settings/service/ai_web.rs`：
   - `GET /api/ai-web`：读取 `state.ai_web_path()`，返回 `{ deepseek, gemini, grok, maxChars, warning }`；
   - `PUT /api/ai-web`：持 `config_write_lock` 与 `ai_web_config_io_lock`，解析、归一化、校验（失败回 `400`）、原子写盘、广播 `SettingsEvent::AiWebPromptsChanged`，返回更新后 payload。
-- [ ] `src/settings/service/handlers.rs`：在 `route` 分发表注册 `/api/ai-web` → `ai_web::route`。
-- [ ] `src/settings/service/page.rs`：在 `asset()` 白名单登记 `"/settings_ai_web.js"`。
-- [ ] 新增 `src/settings/service/tests/ai_web.rs`（或在 `tests/api.rs` 按大小分模块）：覆盖 `GET`/`PUT` 往返、默认值、校验拒绝（`</system_prompt>` / 超长 / 控制字符）、token 鉴权与 `SettingsEvent` 广播。
+- [x] `src/settings/service/handlers.rs`：在 `route` 分发表注册 `/api/ai-web` → `ai_web::route`。
+- [x] `src/settings/service/page.rs`：在 `asset()` 白名单登记 `"/settings_ai_web.js"`。
+- [x] 新增 `src/settings/service/tests/ai_web.rs`（或在 `tests/api.rs` 按大小分模块）：覆盖 `GET`/`PUT` 往返、默认值、校验拒绝（`</system_prompt>` / 超长 / 控制字符）、token 鉴权与 `SettingsEvent` 广播。
 
 ### 4.2 前端页面、脚本、样式与 i18n（`assets/`）
 
-- [ ] `assets/web.html`：
+- [x] `assets/web.html`：
   - Settings `nav.side` 新增 `AI Web` 可折叠分组（`tab-group-ai-web` / `side-group-ai-web-children`）与 3 个子 Tab（`tab-deepseek` / `tab-gemini` / `tab-grok`）；
   - `main.settings-main` 新增 3 个独立 `<section>`（`view-deepseek` / `view-gemini` / `view-grok`），含 `.view-head`、`#actions-{site}`、Reload 工具栏、默认开启复选框、多行 `<textarea>`、字数统计与内联错误提示；
   - 底部脚本区在 `/settings_openclaw.js` 后插入 `<script src="/settings_ai_web.js"></script>`。
-- [ ] `assets/settings.js`：
+- [x] `assets/settings.js`：
   - `SIDE_GROUPS` 新增 `'ai-web': {tabs: ['deepseek', 'gemini', 'grok']}`；
   - `TAB_KEYS` 追加 `'deepseek', 'gemini', 'grok'`；
   - `showTab` 为三子 Tab 触发懒加载 `loadAiWeb(false)`；
   - `initSettingsView` 调用 `syncSideGroupState('ai-web')`。
-- [ ] 新增 `assets/settings_ai_web.js`：
+- [x] 新增 `assets/settings_ai_web.js`：
   - `loadAiWeb(force)`、`aiWebSiteDirty(site)`、`resetAiWebSite(site)`、`saveAiWebPrompts()`；
   - 实时字数更新与 `</system_prompt>` / 超长前端校验；
   - 注册 `actionBars.deepseek` / `actionBars.gemini` / `actionBars.grok`（单站点脏点与重置、共用 `saveAiWebPrompts` 批量去重保存）；
   - 订阅 `onWebLangChange` 刷新提示与状态文案且保留未保存草稿；
   - 零 `.innerHTML`、零外部 URL、零顶层命名冲突。
-- [ ] `assets/settings.css`：
+- [x] `assets/settings.css`：
   - 新增独立规则 `#view-deepseek, #view-gemini, #view-grok { overflow-y: auto; }`（绝不改动既有 `#view-general, #view-model, #view-sandbox` 断言行）；
   - 新增 `.ai-web-prompt-head`、`.ai-web-prompt-input` 样式（**零新增 `border-radius`**）。
-- [ ] `assets/i18n_dict.js`：补齐 `AI Web`、`DeepSeek`、`Gemini`、`Grok`、`Prompt Injection` 及所有新增 `data-i18n*` / `t()` / `tf()` 键的简体中文翻译。
+- [x] `assets/i18n_dict.js`：补齐 `AI Web`、`DeepSeek`、`Gemini`、`Grok`、`Prompt Injection` 及所有新增 `data-i18n*` / `t()` / `tf()` 键的简体中文翻译。
 
 ### 4.3 前端契约测试与规范文档更新
 
-- [ ] `tests/web_assets.rs`：
+- [x] `tests/web_assets.rs`：
   - `SCRIPTS` 数组同步新增 `"/settings_ai_web.js"`；
   - 新增 `settings_ai_web_group_and_tabs_contract` 测试，校验分组 ID、3 子 Tab、`aria-controls`/`aria-expanded`、`hidden`、无 `.innerHTML`/外链与 `actionBars` 绑定。
-- [ ] `src/settings/service/tests/page.rs`：补充 `tab-group-ai-web` / `tab-deepseek` / `tab-gemini` / `tab-grok` 与 `/settings_ai_web.js` 响应校验。
-- [ ] 更新项目规范文档：
+- [x] `src/settings/service/tests/page.rs`：补充 `tab-group-ai-web` / `tab-deepseek` / `tab-gemini` / `tab-grok` 与 `/settings_ai_web.js` 响应校验。
+- [x] 更新项目规范文档：
   - `docs/standards/html-assets.md`（资源表与脚本加载顺序）
   - `docs/standards/project-directory-structure.md`（`src/config/web.rs`、`src/settings/service/ai_web.rs`、`assets/settings_ai_web.js`）
   - `docs/standards/tui-design-requirements.md`（Web 首页下方注入说明、输入框右上角标识与 `Shift+Tab` 切换规范）
 
-- [ ] **阶段 4 校验**：`rtk cargo test settings::service`、`rtk cargo test --test web_assets`、`rtk cargo test --test web_i18n`。
+- [x] **阶段 4 校验**：`rtk cargo test settings::service`、`rtk cargo test --test web_assets`、`rtk cargo test --test web_i18n`。
 
 ---
 

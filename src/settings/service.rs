@@ -4,6 +4,7 @@
 //! TUI 状态变更只发生在事件循环内；命令/设置读写复用 `settings::commands`
 //! 与 `config` 的存储函数。浏览器启动由 `src/platform/` 负责。
 
+mod ai_web;
 mod handlers;
 mod home;
 mod hooks;
@@ -338,6 +339,15 @@ impl ServiceState {
         self.projects()
             .into_iter()
             .find(|project| project.root == root)
+    }
+
+    /// AI Web 提示词配置文件（`config/web.json`）路径：测试注入的用户根优先。
+    pub(super) fn ai_web_path(&self) -> PathBuf {
+        match self.user_root() {
+            Some(root) => root.join("config").join("web.json"),
+            None => crate::config::web::ai_web_config_path()
+                .unwrap_or_else(|_| PathBuf::from("config/web.json")),
+        }
     }
 }
 

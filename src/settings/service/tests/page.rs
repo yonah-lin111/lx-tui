@@ -22,6 +22,14 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         "Right Panel groups the Prompt and Todo sub-tabs"
     );
     assert!(
+        html.contains("id=\"tab-group-ai-web\"")
+            && html.contains("id=\"side-group-ai-web-children\"")
+            && html.contains("id=\"tab-deepseek\"")
+            && html.contains("id=\"tab-gemini\"")
+            && html.contains("id=\"tab-grok\""),
+        "AI Web groups the DeepSeek, Gemini, and Grok sub-tabs"
+    );
+    assert!(
         !html.contains("id=\"tab-commands\"") && !html.contains("id=\"view-commands\""),
         "standalone Commands tab replaced by the Prompt sub-tab"
     );
@@ -587,6 +595,17 @@ async fn page_requires_token_and_serves_self_contained_assets() {
 
     let i18n_js = request(port, &get("/i18n.js")).await;
     assert_eq!(status(&i18n_js), 200);
+
+    let ai_web_js = request(port, &get("/settings_ai_web.js")).await;
+    assert_eq!(status(&ai_web_js), 200);
+    assert!(ai_web_js.contains("javascript"), "ai web js content type");
+    let ai_web_js_body = body(&ai_web_js);
+    assert!(
+        ai_web_js_body.contains("/api/ai-web")
+            && ai_web_js_body.contains("saveAiWebPrompts")
+            && !ai_web_js_body.contains(".innerHTML"),
+        "settings_ai_web.js wires /api/ai-web without innerHTML"
+    );
     assert!(i18n_js.contains("javascript"), "i18n js content type");
     let i18n_js_body = body(&i18n_js);
     for entry in [

@@ -19,6 +19,7 @@ nav.side .side-sub-tab { padding-left: 28px; font-size: 13px; }
 #view-general, #view-model, #view-sandbox { overflow-y: auto; }
 #view-openclaw { overflow-y: auto; }
 #view-todo { overflow-y: auto; }
+#view-deepseek, #view-gemini, #view-grok { overflow-y: auto; }
 h2 { font-size: 16px; margin: 0 0 16px; }
 .view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
 .view-head h2 { margin: 0; }
@@ -270,4 +271,8 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .hooks-badge.err { color: var(--err); border-color: var(--err); }
 .hooks-readonly-note { margin: 0 0 10px; font-size: 12px; color: var(--warn); }
 #hook-editor:not(.hidden) { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
+.ai-web-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-web-prompt-head label { margin: 0; }
+.ai-web-prompt-head .status { margin-left: 0; font-variant-numeric: tabular-nums; }
+.ai-web-prompt-input { min-height: 240px; resize: vertical; line-height: 1.5; }
 

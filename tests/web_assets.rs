@@ -27,6 +27,7 @@ const SCRIPTS: &[&str] = &[
     "settings_sandbox.js",
     "settings_hooks.js",
     "settings_openclaw.js",
+    "settings_ai_web.js",
     "usage_charts.js",
     "usage.js",
     "todo_charts.js",
@@ -1459,6 +1460,67 @@ fn hooks_view_dom_ids_and_no_inner_html() {
     assert!(
         read("settings.js").contains("'hooks'"),
         "settings.js TAB_KEYS must include hooks"
+    );
+}
+
+#[test]
+fn settings_ai_web_group_and_tabs_contract() {
+    let html = read("web.html");
+    for id in [
+        "tab-group-ai-web",
+        "side-group-ai-web-children",
+        "tab-deepseek",
+        "tab-gemini",
+        "tab-grok",
+        "view-deepseek",
+        "view-gemini",
+        "view-grok",
+    ] {
+        assert!(
+            html.contains(&format!("id=\"{id}\"")),
+            "web.html missing AI Web DOM id `{id}`"
+        );
+    }
+    assert!(
+        html.contains("aria-controls=\"side-group-ai-web-children\"")
+            && html.contains(
+                "<div id=\"side-group-ai-web-children\" class=\"side-group-children\" hidden>"
+            ),
+        "AI Web toggle exposes collapsible state with [hidden]"
+    );
+    for site in ["deepseek", "gemini", "grok"] {
+        let view = view_markup(&html, &format!("view-{site}"));
+        for suffix in ["enabled", "prompt", "count", "error", "status"] {
+            assert!(
+                view.contains(&format!("id=\"ai-web-{site}-{suffix}\"")),
+                "view-{site} missing ai-web-{site}-{suffix}"
+            );
+        }
+        assert!(
+            view.contains(&format!("id=\"actions-{site}\"")),
+            "view-{site} missing actions-{site}"
+        );
+    }
+
+    let js = read("settings_ai_web.js");
+    assert!(
+        !js.contains(".innerHTML") && !js.contains("http://") && !js.contains("https://"),
+        "settings_ai_web.js must avoid innerHTML and external URLs"
+    );
+    assert!(
+        js.contains("/api/ai-web"),
+        "settings_ai_web.js wires /api/ai-web"
+    );
+    assert!(
+        js.contains("actionBars[site]"),
+        "settings_ai_web.js registers per-site action bars"
+    );
+
+    let settings_js = read("settings.js");
+    assert!(
+        settings_js.contains("'ai-web': {tabs: ['deepseek', 'gemini', 'grok']}")
+            && settings_js.contains("syncSideGroupState('ai-web')"),
+        "settings.js wires AI Web collapsible group and 3 sub-tabs"
     );
 }
 
