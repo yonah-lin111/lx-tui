@@ -75,7 +75,10 @@ static TOOLS: [ToolSpec; 20] = [
          existing destination. Multiple files may be partially applied; the result lists \
          every file that was actually changed. `read_versions` maps each existing file \
          in the patch (Update/Delete/Move source) to the `file_version` returned by `read`; \
-         missing or stale entries reject the whole patch without writing anything.",
+         missing or stale entries reject the whole patch without writing anything. \
+         Target files must belong to the active session working directory/checkout (separate \
+         git worktrees such as `.worktrees/<name>` are distinct workspaces); call \
+         `change_directory` first when modifying files in another workspace.",
         edit_parameters,
     ),
     ToolSpec::new(
@@ -86,7 +89,10 @@ static TOOLS: [ToolSpec; 20] = [
          `read_version` — the `file_version` token from `read` — and is rejected when the \
          file changed after it was read. Creating a file is rejected when the path already \
          exists (read it instead). Returns whether the file was created and how many lines \
-         were added or removed.",
+         were added or removed. Target files must belong to the active session working \
+         directory/checkout (separate git worktrees such as `.worktrees/<name>` are \
+         distinct workspaces); call `change_directory` first when modifying files in \
+         another workspace.",
         write_parameters,
     ),
     ToolSpec::new(

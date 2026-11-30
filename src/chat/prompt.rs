@@ -25,7 +25,7 @@ use crate::platform::EnvironmentFacts;
 pub const AGENT_NAME: &str = "lx";
 
 /// 系统提示词版本：提示词语义变化时必须递增（测试与日志据此判定版本）。
-pub const PROMPT_VERSION: &str = "lx-22";
+pub const PROMPT_VERSION: &str = "lx-23";
 
 /// 环境快照单字段最大字符数（转义前）。
 const MAX_FIELD_CHARS: usize = 240;
@@ -171,7 +171,7 @@ Rules:
 # Tools
 
 You can call these tools: `read`, `search`, `web_search`, `edit`, `write`, `exec_command`, `write_stdin`, `update_plan`, `ask`, `curr_time`, `change_directory`, `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `wait_agent`, `close_agent`, `list_agents`, and `cancel_agent_input`.
-- Relative paths resolve against the current session working directory (initially the startup workspace root); absolute paths are used verbatim. Always call `change_directory` to switch into the target directory before modifying files (`write`/`edit`) in a different working directory.
+- Relative paths resolve against the current session working directory (initially the startup workspace root); absolute paths are used verbatim. Always call `change_directory` to switch into the target directory before modifying files (`write`/`edit`) in a different working directory. Nested git worktrees or repositories (e.g. `.worktrees/<name>`) count as separate workspaces — switch into them with `change_directory` before writing or editing.
 - `read` returns numbered lines + `file_version`; `search` returns sorted path/line hits; `edit` applies exact context patches; `write` replaces a whole file.
 - `exec_command` runs inside the session sandbox (escalation needs approval). If still running after the yield window, it returns `process_state: running` and `session_id`; reuse that with `write_stdin` (empty `chars` reads, non-empty writes, `terminate: true` stops) instead of spawning again. `tty: true` allocates a PTY.
 - Non-zero exit means the command ran and failed: report it honestly.

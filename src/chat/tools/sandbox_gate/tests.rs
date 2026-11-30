@@ -296,3 +296,90 @@ fn danger_full_access_requires_cwd_match_and_guides_change_directory() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+struct NonTempDir {
+    path: PathBuf,
+}
+
+impl NonTempDir {
+    fn new(label: &str) -> Option<Self> {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let path = home.join(format!(
+            ".lx-test-gate-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).ok()?;
+        Some(Self { path })
+    }
+}
+
+impl Drop for NonTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+#[test]
+fn workspace_write_and_danger_full_access_block_nested_worktree_and_extra_roots_without_cd() {
+    let Some(base) = NonTempDir::new("nested-extra") else {
+        return;
+    };
+    let main_repo = base.path.join("repo");
+    let wt = main_repo.join(".worktrees/feat-x");
+    let extra = base.path.join("extra-root");
+    std::fs::create_dir_all(main_repo.join(".git")).expect("main .git");
+    std::fs::create_dir_all(main_repo.join("src")).expect("main src");
+    std::fs::create_dir_all(wt.join("src")).expect("wt src");
+    std::fs::write(wt.join(".git"), "gitdir: ../../.git/worktrees/feat-x\n").expect("wt .git");
+    std::fs::create_dir_all(&extra).expect("extra");
+
+    let wt_canon = crate::chat::tools::cwd::canonical_or_self(&wt);
+    let extra_canon = crate::chat::tools::cwd::canonical_or_self(&extra);
+    let main_canon = crate::chat::tools::cwd::canonical_or_self(&main_repo);
+
+    for mode in [SandboxMode::WorkspaceWrite, SandboxMode::DangerFullAccess] {
+        let settings = SandboxSettings {
+            mode,
+            writable_roots: vec![extra_canon.clone()],
+            ..SandboxSettings::default()
+        };
+        let plan = SandboxPlan::for_turn(&settings, &main_canon);
+        let context = ToolContext::new(main_canon.clone()).with_sandbox(plan.policy_view());
+
+        // 1. 当前 checkout 内文件放行。
+        ensure_writable(&context, &[&main_canon.join("src/ok.rs")]).expect("inside checkout");
+
+        // 2. 系统临时目录豁免放行。
+        let tmp_probe = std::env::temp_dir().join("lx-gate-temp-exempt.txt");
+        ensure_writable(&context, &[&tmp_probe]).expect("temp exempt");
+
+        // 3. 嵌套 worktree 未切目录时必须拦截，并携带 suggested_root。
+        let wt_err = ensure_writable(&context, &[&wt_canon.join("src/new.rs")])
+            .expect_err("nested worktree blocked");
+        assert_eq!(wt_err.code, ToolErrorCode::SandboxDenied);
+        assert!(
+            wt_err.message.contains(&wt_canon.display().to_string())
+                && wt_err.message.contains("change_directory"),
+            "{}",
+            wt_err.message
+        );
+
+        // 4. 配置在 extra writable_roots 中的外部目录同样不得绕过 change_directory。
+        let extra_err = ensure_writable(&context, &[&extra_canon.join("outside.rs")])
+            .expect_err("extra root blocked without cd");
+        assert_eq!(extra_err.code, ToolErrorCode::SandboxDenied);
+        assert!(
+            extra_err
+                .message
+                .contains(&extra_canon.display().to_string())
+                && extra_err.message.contains("change_directory"),
+            "{}",
+            extra_err.message
+        );
+    }
+}
