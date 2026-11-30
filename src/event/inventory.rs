@@ -136,6 +136,9 @@ pub(crate) fn drain_settings_events(
                     .effects
                     .push(crate::app::effects::Effect::ReloadAllHooks);
             }
+            SettingsEvent::AiWebPromptsChanged(updated) => {
+                state.ai_web_prompts = *updated;
+            }
         }
         changed = true;
     }

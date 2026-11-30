@@ -15,6 +15,7 @@ pub mod skills;
 mod steer;
 pub mod todo;
 mod tooltip;
+pub mod web;
 pub mod workspace;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -31,6 +32,7 @@ pub use sandbox::*;
 pub use steer::*;
 pub use todo::*;
 pub use tooltip::{TOOLTIP_TITLE, block_command_text, tooltip_hint};
+pub use web::*;
 pub use workspace::*;
 
 /// 快捷键符号（全项目唯一来源，禁止在组件里另写字形）：修饰键与动作键用符号，动作词保留全拼。

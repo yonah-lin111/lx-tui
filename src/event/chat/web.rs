@@ -182,6 +182,30 @@ pub fn apply_effect(
             reset_session(site);
             true
         }
+        Effect::SaveAiWebPromptEnabled { site, enabled } => {
+            let save_result = crate::config::web::ai_web_config_path().and_then(|path| {
+                crate::config::web::update_ai_web_prompt_enabled_at(&path, site, enabled)
+            });
+            if let Err(error) = save_result {
+                tracing::warn!(%error, ?site, "saving ai web prompt toggle failed");
+                state.ai_web_prompts.site_mut(site).enabled = !enabled;
+                let target_pane = state
+                    .active_lx_pane_id()
+                    .unwrap_or_else(|| state.active_tab().layout.focus());
+                crate::app::update::show_lx_toast(
+                    state,
+                    target_pane,
+                    crate::app::toast::Toast::new(
+                        crate::app::toast::ToastKind::Danger,
+                        crate::ui::text::LX_AI_WEB_PROMPT_SAVE_FAILED,
+                        Some(target_pane),
+                        std::time::Instant::now(),
+                    ),
+                );
+                return true;
+            }
+            false
+        }
         Effect::GenerateWebReport {
             pane,
             operation_id,

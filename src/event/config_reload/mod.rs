@@ -90,6 +90,7 @@ pub(crate) struct ConfigPaths {
     pub hooks_state: Option<PathBuf>,
     pub openclaw: Option<PathBuf>,
     pub todo: Option<PathBuf>,
+    pub ai_web: Option<PathBuf>,
 }
 
 impl ConfigPaths {
@@ -111,6 +112,7 @@ impl ConfigPaths {
             hooks_state: crate::config::hooks::hooks_state_path().ok(),
             openclaw: crate::config::openclaw::openclaw_config_path().ok(),
             todo: crate::config::todo::todo_config_path().ok(),
+            ai_web: crate::config::web::ai_web_config_path().ok(),
         }
     }
 }
@@ -127,6 +129,7 @@ pub(crate) struct ReloadReport {
     pub hooks: bool,
     pub openclaw: bool,
     pub todo: bool,
+    pub ai_web: bool,
 }
 
 impl ReloadReport {
@@ -141,6 +144,7 @@ impl ReloadReport {
             || self.hooks
             || self.openclaw
             || self.todo
+            || self.ai_web
     }
 }
 
@@ -159,6 +163,7 @@ pub(crate) struct DiskConfigWatcher {
     hooks_state: Option<FileStamp>,
     openclaw: Option<FileStamp>,
     todo: Option<FileStamp>,
+    ai_web: Option<FileStamp>,
     project_mcps: BTreeMap<PathBuf, Option<FileStamp>>,
     project_hooks: BTreeMap<PathBuf, Option<FileStamp>>,
 }
@@ -184,6 +189,7 @@ impl DiskConfigWatcher {
             hooks_state: None,
             openclaw: None,
             todo: None,
+            ai_web: None,
             project_mcps: BTreeMap::new(),
             project_hooks: BTreeMap::new(),
         };
@@ -220,6 +226,7 @@ impl DiskConfigWatcher {
         }
         let openclaw = self.reload_openclaw(state, streams);
         let todo = self.reload_todo(state);
+        let ai_web = self.reload_ai_web(state);
         super::chat::hybrid::reload_configured_defaults(state, streams);
         inventory::refresh_agents_md(state, persistence);
         self.snapshot_stamps(&roots);
@@ -233,6 +240,7 @@ impl DiskConfigWatcher {
             hooks,
             openclaw,
             todo,
+            ai_web,
         }
     }
 
@@ -320,6 +328,12 @@ impl DiskConfigWatcher {
             report.todo = self.reload_todo(state);
         }
 
+        let next_ai_web = stamp_opt(self.paths.ai_web.as_deref());
+        if next_ai_web != self.ai_web {
+            self.ai_web = next_ai_web;
+            report.ai_web = self.reload_ai_web(state);
+        }
+
         report
     }
 
@@ -335,6 +349,7 @@ impl DiskConfigWatcher {
         self.hooks_state = stamp_opt(self.paths.hooks_state.as_deref());
         self.openclaw = stamp_opt(self.paths.openclaw.as_deref());
         self.todo = stamp_opt(self.paths.todo.as_deref());
+        self.ai_web = stamp_opt(self.paths.ai_web.as_deref());
         self.project_mcps = collect_project_mcp_stamps(project_roots);
         self.project_hooks = collect_project_hook_stamps(project_roots);
     }
@@ -492,6 +507,26 @@ impl DiskConfigWatcher {
         }
     }
 
+    /// 重读 `config/web.json`；损坏 JSON / 校验失败时保留当前 AI Web 提示词配置。
+    fn reload_ai_web(&self, state: &mut AppState) -> bool {
+        let Some(path) = self.paths.ai_web.as_deref() else {
+            return false;
+        };
+        match crate::config::web::load_ai_web_prompts_or_default(path) {
+            Ok(next) => {
+                let changed = state.ai_web_prompts != next;
+                if changed {
+                    state.ai_web_prompts = next;
+                }
+                changed
+            }
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "web.json reload failed; keeping previous prompts");
+                false
+            }
+        }
+    }
+
     fn reload_openclaw(&self, state: &mut AppState, streams: &ChatStreams) -> bool {
         let Some(path) = self.paths.openclaw.as_deref() else {
             return false;
@@ -581,6 +616,14 @@ pub(crate) fn has_save_model_choice(state: &AppState) -> bool {
         .effects
         .iter()
         .any(|effect| matches!(effect, Effect::SaveModelChoice { .. }))
+}
+
+/// 当前出箱是否包含本进程写回 `config/web.json` 的 `SaveAiWebPromptEnabled` 效应。
+pub(crate) fn has_save_ai_web_prompt_enabled(state: &AppState) -> bool {
+    state
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::SaveAiWebPromptEnabled { .. }))
 }
 
 /// `AppEvent` 是否对应会改写 `ai.json` / `connect.json` 的预设连接事件。

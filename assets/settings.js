@@ -19,7 +19,10 @@ function api(path, options) {
 
 // ===== 侧栏分组：Right Panel 下的 Prompt / Todo 子 tab =====
 // 子 tab 折叠时把 active 挂回分组头，避免 .seg-pill 停在被隐藏的按钮上。
-const SIDE_GROUPS = {'right-panel': {tabs: ['prompt', 'todo']}};
+const SIDE_GROUPS = {
+  'ai-web': {tabs: ['deepseek', 'gemini', 'grok']},
+  'right-panel': {tabs: ['prompt', 'todo']}
+};
 
 function sideGroupElements(name) {
   return {
@@ -96,6 +99,10 @@ function showTab(name) {
   if (name === 'skills' && (typeof skillsState === 'undefined' || skillsState === null)) { loadSkills(); }
   if (name === 'sandbox' && (typeof sandboxState === 'undefined' || sandboxState === null)) { loadSandbox(); }
   if (name === 'openclaw' && (typeof openclawState === 'undefined' || openclawState === null)) { loadOpenClaw(); }
+  if ((name === 'deepseek' || name === 'gemini' || name === 'grok')
+      && typeof loadAiWeb === 'function' && !aiWebLoaded) {
+    loadAiWeb(false);
+  }
   if (name === 'todo' && (typeof todoTypesState === 'undefined' || todoTypesState === null) && typeof loadTodoTypes === 'function') { loadTodoTypes(); }
   if (name === 'subagents') {
     if (typeof subagentsState === 'undefined' || subagentsState === null) {
@@ -112,7 +119,7 @@ function showTab(name) {
 // 每个视图注册一个控制器（isDirty/save/reset），标题行右侧只有这一套按钮；
 // 页面内不再有其它保存入口。状态圆点：绿=已保存，白=未保存，红=保存失败，灰脉冲=保存中。
 const actionBars = {};
-const TAB_KEYS = ['general', 'sandbox', 'openclaw', 'prompt', 'todo', 'model', 'provider', 'mcp', 'skills', 'subagents', 'hooks'];
+const TAB_KEYS = ['general', 'sandbox', 'openclaw', 'deepseek', 'gemini', 'grok', 'prompt', 'todo', 'model', 'provider', 'mcp', 'skills', 'subagents', 'hooks'];
 let settingsSaving = false;
 let settingsFailed = false;
 function anySettingsDirty() {
@@ -963,6 +970,7 @@ function initSettingsView() {
   initLoggingSelect();
   initCommandSelects();
   if (typeof initTodoTypes === 'function') { initTodoTypes(); }
+  syncSideGroupState('ai-web');
   syncSideGroupState('right-panel');
   if (!settingsLangRegistered && typeof onWebLangChange === 'function') {
     settingsLangRegistered = true;

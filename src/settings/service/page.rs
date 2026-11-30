@@ -116,6 +116,10 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
             "text/javascript; charset=utf-8",
             include_str!("../../../assets/settings_openclaw.js"),
         )),
+        "/settings_ai_web.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("../../../assets/settings_ai_web.js"),
+        )),
         "/usage.css" => Some((
             "text/css; charset=utf-8",
             include_str!("../../../assets/usage.css"),

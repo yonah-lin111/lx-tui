@@ -4,6 +4,7 @@
 //! TUI 状态变更只发生在事件循环内；命令/设置读写复用 `settings::commands`
 //! 与 `config` 的存储函数。浏览器启动由 `src/platform/` 负责。
 
+mod ai_web;
 mod handlers;
 mod home;
 mod hooks;
@@ -125,6 +126,8 @@ pub enum SettingsEvent {
     OpenClawChanged(Box<crate::config::openclaw::OpenClawSettings>),
     /// 运行时 Hook 配置或启停/信任状态已保存（事件循环热重载 HooksEngine 并同步目录）。
     HooksChanged,
+    /// AI Web 三站点提示词注入配置已保存（热更新到运行中 `AppState`）。
+    AiWebPromptsChanged(Box<crate::config::web::AiWebPromptsConfig>),
 }
 
 /// 服务共享状态：token、事件发送端、命令快照与关闭标记。
@@ -337,6 +340,15 @@ impl ServiceState {
             .into_iter()
             .find(|project| project.root == root)
     }
+
+    /// AI Web 提示词配置文件（`config/web.json`）路径：测试注入的用户根优先。
+    pub(super) fn ai_web_path(&self) -> PathBuf {
+        match self.user_root() {
+            Some(root) => root.join("config").join("web.json"),
+            None => crate::config::web::ai_web_config_path()
+                .unwrap_or_else(|_| PathBuf::from("config/web.json")),
+        }
+    }
 }
 
 /// 模型配置文件（`config/ai.json`）路径：测试注入的用户根优先。
@@ -365,7 +377,7 @@ pub struct SettingsService {
 /// 请求行与 header 总字节上限。
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 /// 请求体上限。
-const MAX_BODY_BYTES: usize = 256 * 1024;
+const MAX_BODY_BYTES: usize = 512 * 1024;
 /// 单连接处理上限等待。
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
 /// accept 轮询粒度：以该间隔醒来检查关闭标记。

@@ -290,6 +290,7 @@ function makeSelectFactory(aliveMenus) {
     read('i18n_dict.js') + '\n' + read('i18n.js') + '\n' +
     read('settings_mcp.js') + '\n' + read('settings_skills.js') + '\n' +
     read('settings_sandbox.js') + '\n' + read('settings_openclaw.js') + '\n' +
+    read('settings_ai_web.js') + '\n' +
     read('home.js'),
     ctx
   );
@@ -407,6 +408,36 @@ function makeSelectFactory(aliveMenus) {
 
   vm.runInContext("openclawEditingId = 'mac'; renderOpenClawHostEditor();", ctx);
   assert.equal(getEl('openclaw-host-token').type, 'password', 'switching host must reset token reveal');
+
+  // 2f) AI Web preserves unsaved prompt draft and enabled toggle across language switch.
+  ctx.applyWebLanguage('en');
+  mockApi = async () => ({
+    deepseek: { enabled: true, prompt: 'Saved prompt' },
+    gemini: { enabled: false, prompt: '' },
+    grok: { enabled: true, prompt: '' },
+    maxChars: 32768,
+    warning: null
+  });
+  await ctx.loadAiWeb(true);
+  getEl('ai-web-deepseek-prompt').value = 'Unsaved </system_prompt> draft';
+  getEl('ai-web-deepseek-enabled').checked = false;
+  ctx.renderAiWebMeta();
+  assert.equal(getEl('ai-web-deepseek-error').textContent, 'Prompt must not contain </system_prompt>');
+  ctx.applyWebLanguage('zh');
+  assert.equal(getEl('ai-web-deepseek-prompt').value, 'Unsaved </system_prompt> draft');
+  assert.equal(getEl('ai-web-deepseek-enabled').checked, false);
+  assert.equal(getEl('ai-web-deepseek-error').textContent, '提示词不能包含 </system_prompt>');
+  ctx.applyWebLanguage('en');
+  assert.equal(getEl('ai-web-deepseek-prompt').value, 'Unsaved </system_prompt> draft');
+  assert.equal(
+    ctx.validateAiWebPromptText('bad\u0085nel'),
+    'Prompt contains unsupported control characters'
+  );
+  ctx.applyWebLanguage('zh');
+  assert.equal(
+    ctx.validateAiWebPromptText('bad\u0085nel'),
+    '提示词包含不支持的控制字符'
+  );
 }).catch((err) => {
   console.error(err);
   process.exit(1);

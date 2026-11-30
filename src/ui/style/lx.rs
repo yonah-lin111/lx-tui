@@ -294,6 +294,31 @@ pub fn ai_web_site_label_style(
     }
 }
 
+/// AI Web 输入框顶边框提示词注入状态色（显式去掉 DIM/BOLD、无背景色，与 `sandbox_mode_on_border` 一致）：
+/// `Active` 亮绿、`Off` / `Unconfigured` 边框次要灰。
+pub fn ai_web_prompt_on_border(indicator: crate::app::state::AiWebPromptIndicator) -> Style {
+    match indicator {
+        crate::app::state::AiWebPromptIndicator::Active => Style::default()
+            .fg(Color::Green)
+            .remove_modifier(Modifier::DIM)
+            .remove_modifier(Modifier::BOLD),
+        crate::app::state::AiWebPromptIndicator::Off
+        | crate::app::state::AiWebPromptIndicator::Unconfigured => super::muted_on_border(),
+    }
+}
+
+/// AI Web 首页站点下方提示词注入说明主文案色：`Active` 亮绿（显式去 DIM/BOLD）、其余 `muted`。
+pub fn ai_web_prompt_home(indicator: crate::app::state::AiWebPromptIndicator) -> Style {
+    match indicator {
+        crate::app::state::AiWebPromptIndicator::Active => Style::default()
+            .fg(Color::Green)
+            .remove_modifier(Modifier::DIM)
+            .remove_modifier(Modifier::BOLD),
+        crate::app::state::AiWebPromptIndicator::Off
+        | crate::app::state::AiWebPromptIndicator::Unconfigured => muted(),
+    }
+}
+
 /// 256 色 Indexed cube 段（16..=231）转 RGB；其它槽位返回 None。
 fn cube_rgb(index: u8) -> Option<(u8, u8, u8)> {
     const LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];

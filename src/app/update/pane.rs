@@ -662,6 +662,20 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             lx.openclaw.send_mode = lx.openclaw.send_mode.next();
             super::chat::refresh_lx_status(state, pane_id);
         }
+        // AI Web 首页下 Shift+Tab（`PrevStep`）在无输入面板打开时切换当前站点的提示词注入开关；
+        // 允许输入框内已有草稿文本，`@` 提及、refer、`/` 与粘贴面板打开时不穿透。
+        LxInput::PrevStep
+            if lx.is_web_home_toggleable()
+                && !lx.shell_mode()
+                && !lx.mention_visible()
+                && !lx.refer_active()
+                && lx.slash.is_none()
+                && lx.panel.is_none()
+                && lx.paste_panel().is_none()
+                && lx.text_paste_panel().is_none() =>
+        {
+            super::chat::toggle_ai_web_prompt_injection(state, pane_id);
+        }
         LxInput::Tab => {
             if home_nav_ready(lx, panel_open) {
                 if !lx.web_only && lx.entry == super::super::state::LxEntry::AiWeb {

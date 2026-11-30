@@ -120,7 +120,7 @@ fn main_input_hides_permission_for_ai_web_and_narrow_width() {
     use crate::app::state::LxEntry;
     use crate::config::sandbox::SandboxMode;
 
-    // 1. AiWeb 不走本地沙箱，主输入框右上角保持纯净分割线。
+    // 1. AiWeb 不走本地沙箱，主输入框右上角不绘制沙箱权限名称，而是绘制 Prompt 注入态标识。
     let area = Rect::new(0, 0, 60, 16);
     let mut lx = Lx::new();
     lx.entry = LxEntry::AiWeb;
@@ -128,9 +128,11 @@ fn main_input_hides_permission_for_ai_web_and_narrow_width() {
     let input = layout(area, &lx).input.expect("input rect");
     let mut buf = Buffer::empty(area);
     let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
-    for x in input.x..input.right() {
-        assert_eq!(buf[(x, input.y)].symbol(), "─");
-    }
+    let top_row: String = (input.x..input.right())
+        .map(|x| buf[(x, input.y)].symbol())
+        .collect();
+    assert!(!top_row.contains("Full Access"), "{top_row:?}");
+    assert!(top_row.ends_with("─Prompt: None─"), "{top_row:?}");
 
     // 2. 极窄宽度放不下权限名时安全省略，不越界不破坏边框。
     let narrow = Rect::new(0, 0, 14, 12);
@@ -857,4 +859,66 @@ fn cd_commands_render_muted_path_argument_hint_until_argument_typed() {
         .collect();
     assert!(top.ends_with("─Read Only─"), "{top:?}");
     assert!(top.starts_with("──"), "{top:?}");
+}
+
+#[test]
+fn ai_web_prompt_border_badge_renders_three_states_and_downgrades_on_narrow_width() {
+    use crate::app::state::AiWebPromptIndicator;
+
+    let mut grid = Grid::new(Rect::new(0, 0, 40, 3));
+    let rect = Rect::new(0, 0, 40, 3);
+    let reset = |grid: &mut Grid, r: Rect| {
+        for x in r.x..r.right() {
+            grid.set(x, r.y, RULE, crate::ui::style::lx_input_rule());
+        }
+    };
+
+    reset(&mut grid, rect);
+    draw_ai_web_prompt_label(&mut grid, rect, AiWebPromptIndicator::Active);
+    let active_top: String = (rect.x..rect.right()).map(|x| grid.cell(x, 0).ch).collect();
+    assert!(active_top.ends_with("─Prompt: On─"), "{active_top:?}");
+    let green_x = rect.right() - 1 - display_width("Prompt: On") as u16;
+    assert_eq!(grid.cell(green_x, 0).style.fg, Some(Color::Green));
+    assert!(
+        !grid
+            .cell(green_x, 0)
+            .style
+            .add_modifier
+            .contains(Modifier::DIM)
+    );
+
+    reset(&mut grid, rect);
+    draw_ai_web_prompt_label(&mut grid, rect, AiWebPromptIndicator::Off);
+    let off_top: String = (rect.x..rect.right()).map(|x| grid.cell(x, 0).ch).collect();
+    assert!(off_top.ends_with("─Prompt: Off─"), "{off_top:?}");
+
+    reset(&mut grid, rect);
+    draw_ai_web_prompt_label(&mut grid, rect, AiWebPromptIndicator::Unconfigured);
+    let none_top: String = (rect.x..rect.right()).map(|x| grid.cell(x, 0).ch).collect();
+    assert!(none_top.ends_with("─Prompt: None─"), "{none_top:?}");
+
+    // 窄宽 10 列：Active 降级为 `Prompt`、Off 降级为 `Off`、Unconfigured 降级为 `None`；极窄 7 列：隐藏保留完整横线
+    let narrow = Rect::new(0, 0, 10, 3);
+    let mut narrow_grid = Grid::new(narrow);
+    reset(&mut narrow_grid, narrow);
+    draw_ai_web_prompt_label(&mut narrow_grid, narrow, AiWebPromptIndicator::Active);
+    let narrow_top: String = (0..10).map(|x| narrow_grid.cell(x, 0).ch).collect();
+    assert_eq!(narrow_top, "───Prompt─", "{narrow_top:?}");
+
+    reset(&mut narrow_grid, narrow);
+    draw_ai_web_prompt_label(&mut narrow_grid, narrow, AiWebPromptIndicator::Off);
+    let narrow_off_top: String = (0..10).map(|x| narrow_grid.cell(x, 0).ch).collect();
+    assert_eq!(narrow_off_top, "──────Off─", "{narrow_off_top:?}");
+
+    reset(&mut narrow_grid, narrow);
+    draw_ai_web_prompt_label(&mut narrow_grid, narrow, AiWebPromptIndicator::Unconfigured);
+    let narrow_none_top: String = (0..10).map(|x| narrow_grid.cell(x, 0).ch).collect();
+    assert_eq!(narrow_none_top, "─────None─", "{narrow_none_top:?}");
+
+    let tiny = Rect::new(0, 0, 7, 3);
+    let mut tiny_grid = Grid::new(tiny);
+    reset(&mut tiny_grid, tiny);
+    draw_ai_web_prompt_label(&mut tiny_grid, tiny, AiWebPromptIndicator::Active);
+    let tiny_top: String = (0..7).map(|x| tiny_grid.cell(x, 0).ch).collect();
+    assert_eq!(tiny_top, "───────", "{tiny_top:?}");
 }

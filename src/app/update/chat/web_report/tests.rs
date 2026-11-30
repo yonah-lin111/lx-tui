@@ -998,3 +998,25 @@ fn right_web_report_migrates_source_session_id_on_late_session_bound() {
         other => panic!("expected LaunchWebReportTab, got {other:?}"),
     }
 }
+
+#[test]
+fn web_report_skips_user_xml_prompt_injection() {
+    let (mut state, pane) = web_pane_with_turn();
+    state.ai_web_prompts.deepseek.enabled = true;
+    state.ai_web_prompts.deepseek.prompt = "Injected user XML rule".into();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report focus".into();
+
+    assert!(try_send(&mut state, pane));
+    apply_lx_input(&mut state, LxInput::Enter);
+
+    match state.effects.pop() {
+        Some(Effect::GenerateWebReport {
+            note, transcript, ..
+        }) => {
+            assert_eq!(note, "focus");
+            assert!(!transcript.transcript.contains("<system_prompt"));
+            assert!(!transcript.transcript.contains("Injected user XML rule"));
+        }
+        other => panic!("expected GenerateWebReport, got {other:?}"),
+    }
+}

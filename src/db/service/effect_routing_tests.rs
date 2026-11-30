@@ -141,6 +141,13 @@ fn effect_is_ai_web_matches_web_module_predicate() {
             true,
         ),
         (
+            Effect::SaveAiWebPromptEnabled {
+                site: AiWebSite::Gemini,
+                enabled: false,
+            },
+            true,
+        ),
+        (
             Effect::GenerateWebReport {
                 pane: web_pane,
                 operation_id: "op-1".into(),

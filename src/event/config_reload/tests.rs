@@ -39,6 +39,7 @@ impl TempConfigDir {
             hooks_state: Some(config_dir.join("hooks_state.json")),
             openclaw: Some(config_dir.join("openclaw.json")),
             todo: Some(config_dir.join("todo.json")),
+            ai_web: Some(config_dir.join("web.json")),
         };
         Self { root, paths }
     }
@@ -1272,4 +1273,69 @@ fn sync_if_changed_reloads_paste_config_and_triggers_on_paste_or_right_click() {
             modifiers: KeyModifiers::NONE,
         })
     ));
+}
+
+#[test]
+fn reload_all_and_sync_if_changed_reload_ai_web_prompts_and_keep_previous_on_malformed() {
+    let dir = TempConfigDir::new("ai-web-prompts");
+    let mut cfg = crate::config::web::AiWebPromptsConfig::default();
+    cfg.deepseek.prompt = "DeepSeek v1".into();
+    cfg.gemini.enabled = false;
+    cfg.gemini.prompt = "Gemini v1".into();
+    crate::config::web::save_ai_web_prompts_to(dir.paths.ai_web.as_ref().expect("ai_web"), &cfg)
+        .expect("save web.json");
+
+    let TestHarness {
+        mut state,
+        mut config,
+        mut streams,
+        persistence,
+        mut mcp_statuses,
+        sender,
+    } = empty_state();
+    let mut watcher = DiskConfigWatcher::with_paths(dir.paths.clone(), &[]);
+
+    let initial = watcher.reload_all(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(initial.ai_web);
+    assert_eq!(state.ai_web_prompts, cfg);
+
+    // 外部更新 web.json：增量同步必须刷新。
+    let mut updated = cfg.clone();
+    updated.grok.prompt = "Grok timeline".into();
+    crate::config::web::save_ai_web_prompts_to(
+        dir.paths.ai_web.as_ref().expect("ai_web"),
+        &updated,
+    )
+    .expect("save updated web.json");
+    let report = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(report.ai_web);
+    assert_eq!(state.ai_web_prompts, updated);
+
+    // 损坏 JSON 时保留旧有效配置。
+    fs::write(dir.paths.ai_web.as_ref().expect("ai_web"), "{broken json")
+        .expect("write broken json");
+    let bad = watcher.sync_if_changed(
+        &mut state,
+        &mut config,
+        &mut streams,
+        &persistence,
+        &mut mcp_statuses,
+        &sender,
+    );
+    assert!(!bad.ai_web);
+    assert_eq!(state.ai_web_prompts, updated);
 }

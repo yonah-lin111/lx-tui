@@ -1,3 +1,4 @@
+mod ai_web;
 mod api;
 mod hooks;
 mod page;

@@ -96,6 +96,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.ai_web_site_focus = false;
     target.lx.ai_web_edit_user_index = None;
     target.lx.ai_web_edit_cloud_files.clear();
+    target.lx.ai_web_session_prompt_injected = None;
     target.lx.chat.reset_session_view();
     // 对齐 Codex `/new`：清空旧会话钉住的模型选择，让新会话立即采用磁盘最新的 defaultModel。
     target.lx.chat.selection = None;
@@ -317,6 +318,8 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
         target.lx.slash = None;
         target.lx.web_report = None;
         target.lx.ai_web_site_focus = false;
+        target.lx.ai_web_edit_user_index = None;
+        target.lx.ai_web_edit_cloud_files.clear();
         target.lx.chat.loading_session = true;
     }
     true
@@ -598,6 +601,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.ai_web_site_focus = false;
         target.lx.ai_web_edit_user_index = None;
         target.lx.ai_web_edit_cloud_files.clear();
+        target.lx.ai_web_session_prompt_injected = None;
         crate::app::update::clear_lx_selection_for(state, pane);
         crate::app::update::sync_lx_mention_root(state, pane);
         crate::app::update::workspace::mark_pane_layout_dirty(state, pane);

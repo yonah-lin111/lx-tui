@@ -14,7 +14,11 @@ use crate::platform::{
 mod web;
 
 pub use crate::platform::ImagePrepareError;
-pub use web::{AiWebPrepareError, PreparedAiWebMessage, is_image_filename, prepare_ai_web_message};
+pub use web::{
+    AI_WEB_SYSTEM_PROMPT_CLOSE_TAG, AI_WEB_SYSTEM_PROMPT_OPEN_TAG, AiWebPrepareError,
+    PreparedAiWebMessage, is_image_filename, prepare_ai_web_message, strip_ai_web_injected_prompt,
+    wrap_ai_web_prompt,
+};
 
 /// 草稿中的图片附件。
 #[derive(Debug, Clone, PartialEq, Eq)]
