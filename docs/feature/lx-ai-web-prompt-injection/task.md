@@ -164,7 +164,7 @@
 
 ## 阶段 5：最终验证与交付
 
-- [ ] 运行 `rtk cargo fmt --check`
-- [ ] 运行 `rtk cargo clippy --all-targets -- -D warnings`
-- [ ] 运行全部受影响测试集（config / chat::prepare / app::update::chat::web / home_nav / ui::main_content::lx / ui::right_panel::web / settings::service / web_assets / web_i18n）
-- [ ] 汇报变更摘要、风险项，请用户运行 `cargo run` 在 TUI（独立 `lx` Web 与右侧 `Web` Tab）及浏览器 Web 控制台（Default + Glass 主题、EN + 中文）确认交互与外观。
+- [x] 运行 `rtk cargo fmt --check`
+- [x] 运行 `rtk cargo clippy --all-targets -- -D warnings`
+- [x] 运行全部受影响测试集（config / chat::prepare / app::update::chat::web / home_nav / ui::main_content::lx / ui::right_panel::web / settings::service / web_assets / web_i18n）
+- [x] 汇报变更摘要、风险项，请用户运行 `cargo run` 在 TUI（独立 `lx` Web 与右侧 `Web` Tab）及浏览器 Web 控制台（Default + Glass 主题、EN + 中文）确认交互与外观。

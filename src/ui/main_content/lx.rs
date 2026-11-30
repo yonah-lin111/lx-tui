@@ -182,7 +182,8 @@ pub struct LxRenderContext<'a> {
     pub ai_web_prompts: &'a crate::config::web::AiWebPromptsConfig,
 }
 
-/// 携带 OpenClaw 上下文与自定义粘贴项色板渲染 lx 页（兼容封装；生产调用方经 [`render_with_context`]）。
+/// 携带 OpenClaw 上下文与自定义粘贴项色板渲染 lx 页（测试兼容封装；生产调用方经 [`render_with_context`]）。
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn render_with_paste_items(
     area: Rect,
