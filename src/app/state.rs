@@ -34,11 +34,11 @@ pub use interaction::*;
 pub use lx::LxInputMode;
 pub use lx::{
     AI_WEB_DEEPSEEK_SESSION_PREFIX, AI_WEB_GEMINI_SESSION_PREFIX, AI_WEB_GROK_SESSION_PREFIX,
-    AI_WEB_SESSION_PREFIX, AgentFilter, AgentsState, AiWebConfig, AiWebSite, ApprovalAction,
-    ApprovalOption, ApprovalState, AskAnsweredView, AskDetailView, AskEditor, AskHit, AskState,
-    AskWheelZone, AssistantStepView, CardSection, CardTarget, ChatMessageView, ChatPartView,
-    CommandView, CompactNoticeView, ConnectManageAction, ConnectPanel, ConnectPromptStep,
-    ConnectProviderEntry, ConnectStage, CwdSwitchNoticeView, CwdToolDetailView,
+    AI_WEB_SESSION_PREFIX, AgentFilter, AgentsState, AiWebConfig, AiWebPromptIndicator, AiWebSite,
+    ApprovalAction, ApprovalOption, ApprovalState, AskAnsweredView, AskDetailView, AskEditor,
+    AskHit, AskState, AskWheelZone, AssistantStepView, CardSection, CardTarget, ChatMessageView,
+    ChatPartView, CommandView, CompactNoticeView, ConnectManageAction, ConnectPanel,
+    ConnectPromptStep, ConnectProviderEntry, ConnectStage, CwdSwitchNoticeView, CwdToolDetailView,
     DeepseekThinkingMode, DetailRewindExecution, DetailRewindKind, DetailRewindPlan, DetailTarget,
     DiffHunkView, DiffLineView, ExternalAgentMentionEntry, ExternalAgentRunView,
     ExternalAgentsState, ExternalApprovalKind, ExternalApprovalOption, ExternalMentionCandidate,
@@ -65,7 +65,7 @@ pub use lx::{
     ToolSummary, UserShellView, WebReportPanel, WebReportRunning, WebReportTarget,
     WebSearchDetailView, ai_web_remote_session, external_chat, format_openclaw_session_id,
     is_ai_web_session, is_openclaw_session, is_protected_main_session, openclaw_session_key,
-    permission_candidates,
+    permission_candidates, resolve_ai_web_prompt_indicator,
 };
 pub use openclaw::OpenClawRuntimeState;
 pub use openclaw_notice::{MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind};
@@ -325,6 +325,8 @@ pub struct AppState {
     pub sandbox: crate::config::sandbox::SandboxSettings,
     /// OpenClaw 连接与通知配置快照（`config/openclaw.json`）。
     pub openclaw_config: crate::config::openclaw::OpenClawSettings,
+    /// AI Web 三站点提示词注入配置快照（`config/web.json`）：启动加载、TUI `Shift+Tab` 与设置页保存后热更新。
+    pub ai_web_prompts: crate::config::web::AiWebPromptsConfig,
     /// OpenClaw 全局运行态快照（连接状态、Agents/Models/Commands/Tasks/Cron）。
     pub openclaw: OpenClawRuntimeState,
     /// OpenClaw 后台通知队列（本机与局域网所有主机，最新在前，上限 `MAX_OPENCLAW_NOTICES`）。
@@ -607,6 +609,7 @@ impl AppState {
             paste_config: crate::config::paste::PasteConfig::default(),
             sandbox: crate::config::sandbox::SandboxSettings::default(),
             openclaw_config: crate::config::openclaw::OpenClawSettings::default(),
+            ai_web_prompts: crate::config::web::AiWebPromptsConfig::default(),
             openclaw: OpenClawRuntimeState::default(),
             openclaw_notices: Vec::new(),
             next_openclaw_notice_id: 1,

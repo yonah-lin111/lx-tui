@@ -182,6 +182,19 @@ pub fn apply_effect(
             reset_session(site);
             true
         }
+        Effect::SaveAiWebPromptEnabled { site, enabled } => {
+            match crate::config::web::ai_web_config_path() {
+                Ok(path) => {
+                    if let Err(error) =
+                        crate::config::web::update_ai_web_prompt_enabled_at(&path, site, enabled)
+                    {
+                        tracing::warn!(%error, ?site, "saving ai web prompt toggle failed");
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "ai web config path unavailable"),
+            }
+            false
+        }
         Effect::GenerateWebReport {
             pane,
             operation_id,

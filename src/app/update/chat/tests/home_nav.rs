@@ -286,3 +286,102 @@ fn right_web_clears_expired_arms_and_standalone_web_allows_manual_exit() {
     assert!(try_send(&mut standalone, pane));
     assert!(standalone.should_quit);
 }
+
+#[test]
+fn ai_web_shift_tab_toggles_prompt_injection_on_home_with_draft_and_right_web() {
+    use crate::app::effects::Effect;
+    use crate::app::state::{
+        AiWebPromptIndicator, AiWebSite, AppState, LxEntry, RightTab,
+        resolve_ai_web_prompt_indicator,
+    };
+    use crate::app::update::{select_right_tab, set_lx_entry};
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    state.pane_mut_anywhere(pane).expect("pane").view = crate::app::state::PaneView::Lx;
+    set_lx_entry(&mut state, pane, LxEntry::AiWeb);
+
+    // 1. 未配置提示词时按 Shift+Tab：不改开关，在窗格内弹 Warning Toast
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    assert!(state.ai_web_prompts.deepseek.enabled);
+    assert!(state.effects.is_empty());
+    let toast = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .toast
+        .as_ref()
+        .expect("warning toast");
+    assert_eq!(toast.kind, crate::app::toast::ToastKind::Warning);
+    assert_eq!(
+        toast.message,
+        crate::ui::text::lx_ai_web_prompt_not_configured(AiWebSite::Deepseek)
+    );
+
+    // 2. 配置提示词后，即使输入框已有草稿，按 Shift+Tab 仍切换并入队持久化 Effect
+    state.ai_web_prompts.deepseek.prompt = "Be concise.".into();
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "already typed draft".into();
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    assert!(!state.ai_web_prompts.deepseek.enabled);
+    assert_eq!(
+        state.effects.last(),
+        Some(&Effect::SaveAiWebPromptEnabled {
+            site: AiWebSite::Deepseek,
+            enabled: false,
+        })
+    );
+
+    // 再按一次恢复开启
+    state.effects.clear();
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    assert!(state.ai_web_prompts.deepseek.enabled);
+    assert_eq!(
+        state.effects.last(),
+        Some(&Effect::SaveAiWebPromptEnabled {
+            site: AiWebSite::Deepseek,
+            enabled: true,
+        })
+    );
+
+    // 3. `/` 命令面板打开时，Shift+Tab 不应穿透切换
+    state.effects.clear();
+    apply_lx_input(&mut state, LxInput::Clear);
+    apply_lx_input(&mut state, LxInput::Char('/'));
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.slash.is_some(),
+        "slash panel should be open"
+    );
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    assert!(state.ai_web_prompts.deepseek.enabled);
+    assert!(state.effects.is_empty());
+    apply_lx_input(&mut state, LxInput::Escape);
+
+    // 4. 右侧 Web Tab 同样支持 Shift+Tab，且按站点独立生效；开始对话后忽略
+    assert!(select_right_tab(&mut state, RightTab::Web));
+    state.ai_web_prompts.gemini.prompt = "Use tables.".into();
+    apply_lx_input(&mut state, LxInput::Right); // Deepseek -> Gemini
+    assert_eq!(state.right_web.lx.ai_web_site, AiWebSite::Gemini);
+    state.right_web.lx.input = "draft in right web".into();
+    state.effects.clear();
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    assert!(!state.ai_web_prompts.gemini.enabled);
+    assert_eq!(
+        state.effects.last(),
+        Some(&Effect::SaveAiWebPromptEnabled {
+            site: AiWebSite::Gemini,
+            enabled: false,
+        })
+    );
+    assert_eq!(
+        resolve_ai_web_prompt_indicator(&state.right_web.lx, &state.ai_web_prompts),
+        AiWebPromptIndicator::Off
+    );
+
+    // 首轮发送进入对话后锁定，再按 Shift+Tab 不改变开关
+    let web_id = state.right_web_id;
+    assert!(crate::app::update::try_send(&mut state, web_id));
+    state.effects.clear();
+    apply_lx_input(&mut state, LxInput::PrevStep);
+    assert!(!state.ai_web_prompts.gemini.enabled);
+    assert!(state.effects.is_empty());
+}

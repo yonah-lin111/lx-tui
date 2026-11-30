@@ -108,8 +108,9 @@ pub use stop::{StopAction, StopAvailability, StopPanel};
 pub use task::{AgentFilter, ProcessEntry, TaskPage, TaskTab};
 pub use web::{
     AI_WEB_DEEPSEEK_SESSION_PREFIX, AI_WEB_GEMINI_SESSION_PREFIX, AI_WEB_GROK_SESSION_PREFIX,
-    AI_WEB_SESSION_PREFIX, AiWebConfig, AiWebSite, DeepseekThinkingMode, GeminiThinkingLevel,
-    GeminiWebModel, GrokWebModel, WebReportRunning, ai_web_remote_session, is_ai_web_session,
+    AI_WEB_SESSION_PREFIX, AiWebConfig, AiWebPromptIndicator, AiWebSite, DeepseekThinkingMode,
+    GeminiThinkingLevel, GeminiWebModel, GrokWebModel, WebReportRunning, ai_web_remote_session,
+    is_ai_web_session, resolve_ai_web_prompt_indicator,
 };
 
 /// lx 页四个入口：原生 agent、混合 agent、自动化 agent、AI Web。
@@ -203,6 +204,9 @@ pub struct Lx {
     pub ai_web_edit_user_index: Option<usize>,
     /// AI Web 撤回（`/rewind`）时该轮原有的云端历史附件名（供重发时比对保留或移除网页卡片）。
     pub ai_web_edit_cloud_files: Vec<String>,
+    /// 当前 AI Web 会话首轮是否已注入提示词；首页未开始对话时为 `None`（随全局开关实时联动），
+    /// 首轮发送或 `/resume` 加载云端历史后锁定为 `Some(bool)`。
+    pub ai_web_session_prompt_injected: Option<bool>,
     /// 多行输入内容；Shell 模式下只存命令正文（不含 `!` 前缀）。
     pub input: String,
     /// 当前编辑模式；仅首个非空白字符决定，正文中的 `！` 不触发。
@@ -410,6 +414,7 @@ impl Lx {
             ai_web_config: AiWebConfig::default(),
             ai_web_edit_user_index: None,
             ai_web_edit_cloud_files: Vec::new(),
+            ai_web_session_prompt_injected: None,
             input: String::new(),
             input_mode: LxInputMode::Chat,
             revision: 0,
@@ -630,6 +635,23 @@ impl Lx {
             && self.compact.checkpoints.is_empty()
             && !self.compact.is_running()
             && !self.chat.loading_session
+            && self.task.is_none()
+            && self.approvals.is_empty()
+            && self.ask.is_none()
+    }
+
+    /// 当前是否允许在 Web 首页用 `Shift+Tab` 切换提示词注入开关。
+    ///
+    /// 相比 `is_home()`：
+    /// 1. 允许输入框非空（用户已打草稿仍可一键切换）；
+    /// 2. 允许 `/rewind` 撤回第 1 轮后 `messages.is_empty()` 且保留 `session_id` 的首页态。
+    pub fn is_web_home_toggleable(&self) -> bool {
+        self.entry == LxEntry::AiWeb
+            && self.chat.messages.is_empty()
+            && self.chat.notices.is_empty()
+            && !self.chat.loading_session
+            && !self.chat.request.is_busy()
+            && self.web_report.is_none()
             && self.task.is_none()
             && self.approvals.is_empty()
             && self.ask.is_none()

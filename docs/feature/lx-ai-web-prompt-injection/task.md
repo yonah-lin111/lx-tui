@@ -37,38 +37,38 @@
 
 ### 2.1 状态与 Effect 定义
 
-- [ ] `src/app/state.rs`：`AppState` 新增 `pub ai_web_prompts: crate::config::web::AiWebPromptsConfig`（默认 `Default::default()`），重导出 `AiWebPromptIndicator` 与 `resolve_ai_web_prompt_indicator`。
-- [ ] `src/app/state/lx.rs`：
+- [x] `src/app/state.rs`：`AppState` 新增 `pub ai_web_prompts: crate::config::web::AiWebPromptsConfig`（默认 `Default::default()`），重导出 `AiWebPromptIndicator` 与 `resolve_ai_web_prompt_indicator`。
+- [x] `src/app/state/lx.rs`：
   - `Lx` 新增 `pub ai_web_session_prompt_injected: Option<bool>`（初始 `None`）。
   - 新增 `Lx::is_web_home_toggleable(&self) -> bool`（要求 `entry == AiWeb`、`messages.is_empty()`、`notices.is_empty()`、非加载/非 busy/无 `web_report`/无 `task`/`approvals`/`ask`；允许非空草稿与 `/rewind` 第 1 轮回首页态）。
-- [ ] `src/app/state/lx/web.rs`：
+- [x] `src/app/state/lx/web.rs`：
   - 新增 `AiWebPromptIndicator { Active, Off, Unconfigured }` 与 `resolve_ai_web_prompt_indicator(lx, prompts)`。
   - `Effect::is_ai_web` 纳入 `Effect::SaveAiWebPromptEnabled { .. }`。
-- [ ] `src/app/effects.rs`：新增 `Effect::SaveAiWebPromptEnabled { site: AiWebSite, enabled: bool }`。
+- [x] `src/app/effects.rs`：新增 `Effect::SaveAiWebPromptEnabled { site: AiWebSite, enabled: bool }`。
 
 ### 2.2 对话发送、`/rewind`、`/resume`、状态复位与 `Shift+Tab`
 
-- [ ] `src/app/update/chat/web.rs`：
+- [x] `src/app/update/chat/web.rs`：
   - `try_send_ai_web`：在空输入检查之后判断 `is_first_turn = target.lx.chat.messages.is_empty()`；若首轮且 `state.ai_web_prompts.active_prompt(site)` 非空，调用 `wrap_ai_web_prompt` 生成 `wire_prompt` 传给 `Effect::StartAiWebStream`；`ChatMessageView` 保持写入原始 `draft`；首轮锁定 `target.lx.ai_web_session_prompt_injected = Some(injected_prompt.is_some())`。
   - `rewind_ai_web`：当截断后 `target.lx.chat.messages.is_empty()` 时，同步复位 `target.lx.ai_web_session_prompt_injected = None`；多轮截断保持原锁定态。
   - `on_ai_web_session_loaded`：对每条 `role == "user"` 的消息调用 `strip_ai_web_injected_prompt(&item.text)` 剥离注入 XML 再拼装 `@[refer-*]` 附件标记，并将首条用户消息的命中结果写入 `target.lx.ai_web_session_prompt_injected`。
   - 新增 `pub fn toggle_ai_web_prompt_injection(state: &mut AppState, pane: PaneId) -> bool`：未配置时弹窗格内 Warning Toast（`text::lx_ai_web_prompt_not_configured(site)`）且不改开关；已配置时翻转 `state.ai_web_prompts.site_mut(site).enabled` 并入队 `Effect::SaveAiWebPromptEnabled`。
-- [ ] `src/app/update/chat/mod.rs`：导出 `toggle_ai_web_prompt_injection`。
-- [ ] `src/app/update/chat/session.rs`：`new_session` 与 `on_session_deleted` 复位 `ai_web_session_prompt_injected = None`。
-- [ ] `src/app/update/pane/entry.rs`：`set_lx_entry`（跨入口）与 `set_ai_web_site` 复位 `ai_web_session_prompt_injected = None`。
-- [ ] `src/app/update/pane.rs`：`apply_lx_input` 新增 `LxInput::PrevStep` 分支（条件 `lx.is_web_home_toggleable()` 且无 shell/mention/refer/slash/panel/paste 浮层），调用 `super::chat::toggle_ai_web_prompt_injection(state, pane_id)`。
-- [ ] 核对 `src/app/update/chat/web_report.rs`：确认 `/report` 不经由 `try_send_ai_web` 注入用户 XML 提示词，补充回归断言。
+- [x] `src/app/update/chat/mod.rs`：导出 `toggle_ai_web_prompt_injection`。
+- [x] `src/app/update/chat/session.rs`：`new_session` 与 `on_session_deleted` 复位 `ai_web_session_prompt_injected = None`。
+- [x] `src/app/update/pane/entry.rs`：`set_lx_entry`（跨入口）与 `set_ai_web_site` 复位 `ai_web_session_prompt_injected = None`。
+- [x] `src/app/update/pane.rs`：`apply_lx_input` 新增 `LxInput::PrevStep` 分支（条件 `lx.is_web_home_toggleable()` 且无 shell/mention/refer/slash/panel/paste 浮层），调用 `super::chat::toggle_ai_web_prompt_injection(state, pane_id)`。
+- [x] 核对 `src/app/update/chat/web_report.rs`：确认 `/report` 不经由 `try_send_ai_web` 注入用户 XML 提示词，补充回归断言。
 
 ### 2.3 事件层持久化与磁盘热重载
 
-- [ ] `src/event/chat/web.rs`：`dispatch` 处理 `Effect::SaveAiWebPromptEnabled { site, enabled }`，调用 `update_ai_web_prompt_enabled_at`。
-- [ ] `src/event/config_reload/mod.rs`：
+- [x] `src/event/chat/web.rs`：`dispatch` 处理 `Effect::SaveAiWebPromptEnabled { site, enabled }`，调用 `update_ai_web_prompt_enabled_at`。
+- [x] `src/event/config_reload/mod.rs`：
   - `ConfigPaths` / `DiskConfigWatcher` / `ReloadReport` 纳入 `ai_web`（`config/web.json`）。
   - 实现 `reload_ai_web()` 与 `pub(crate) fn has_save_ai_web_prompt_enabled(state: &AppState) -> bool`。
-- [ ] `src/event/inventory.rs`：`drain_settings_events` 处理 `SettingsEvent::AiWebPromptsChanged`。
-- [ ] `src/event/mod.rs` & `src/event/standalone.rs`：启动时加载 `state.ai_web_prompts`；在效应消费前检测 `has_save_ai_web_prompt_enabled(state)` 并在写盘后调用 `disk_config.mark_synced(state)`。
+- [x] `src/event/inventory.rs`：`drain_settings_events` 处理 `SettingsEvent::AiWebPromptsChanged`。
+- [x] `src/event/mod.rs` & `src/event/standalone.rs`：启动时加载 `state.ai_web_prompts`；在效应消费前检测 `has_save_ai_web_prompt_enabled(state)` 并在写盘后调用 `disk_config.mark_synced(state)`。
 
-- [ ] **阶段 2 校验**：`rtk cargo test app::update::chat::web`、`rtk cargo test home_nav`、`rtk cargo test event::config_reload`。
+- [x] **阶段 2 校验**：`rtk cargo test app::update::chat::web`、`rtk cargo test home_nav`、`rtk cargo test event::config_reload`。
 
 ---
 

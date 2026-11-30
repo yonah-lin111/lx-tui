@@ -285,6 +285,19 @@ pub const LX_AI_WEB_FOLDER_UNSUPPORTED: &str =
 pub const LX_AI_WEB_FILE_NOT_FOUND: &str = "Attached file does not exist";
 pub const LX_AI_WEB_LOCAL_REF_UNSUPPORTED: &str =
     "Skills and MCP references are not available in Web";
+pub const LX_AI_WEB_PROMPT_BADGE_ON: &str = "Prompt: On";
+pub const LX_AI_WEB_PROMPT_BADGE_ON_SHORT: &str = "Prompt";
+pub const LX_AI_WEB_PROMPT_BADGE_OFF: &str = "Prompt: Off";
+pub const LX_AI_WEB_PROMPT_BADGE_NONE: &str = "Prompt: None";
+pub const LX_AI_WEB_PROMPT_HOME_ON: &str = "Prompt injection: On";
+pub const LX_AI_WEB_PROMPT_HOME_OFF: &str = "Prompt injection: Off";
+pub const LX_AI_WEB_PROMPT_HOME_TOGGLE_HINT: &str = "Shift+Tab to toggle";
+pub const LX_AI_WEB_PROMPT_HOME_NONE: &str = "No prompt configured";
+
+/// 按 AI Web 站点返回“未配置注入提示词”提示文案（`Shift+Tab` 切换提示用）。
+pub fn lx_ai_web_prompt_not_configured(site: AiWebSite) -> String {
+    format!("No prompt configured for {}", ai_web_site_label(site))
+}
 pub const LX_CHAT_NO_MODEL: &str = "No model configured";
 pub const LX_CHAT_NO_WORKSPACE: &str = "No workspace path";
 pub const LX_CHAT_COMMIT_FAILED: &str = "Send failed, retry";

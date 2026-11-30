@@ -71,6 +71,51 @@ impl AiWebSite {
     }
 }
 
+impl From<AiWebSite> for crate::config::web::AiWebSiteId {
+    fn from(site: AiWebSite) -> Self {
+        match site {
+            AiWebSite::Deepseek => Self::Deepseek,
+            AiWebSite::Gemini => Self::Gemini,
+            AiWebSite::Grok => Self::Grok,
+        }
+    }
+}
+
+/// AI Web 提示词注入的 UI 展示三态（纯派生，供首页下方说明与输入框右上角标识共用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiWebPromptIndicator {
+    /// 首页已配置且开启，或当前会话首轮已注入。
+    Active,
+    /// 首页已配置但手动关闭，或当前会话首轮未注入。
+    Off,
+    /// 首页当前站点未配置提示词（trim 后为空）。
+    Unconfigured,
+}
+
+/// 计算当前 AI Web 窗格应显示的提示词注入状态。
+///
+/// - 对话中（`ai_web_session_prompt_injected == Some(b)`）：锁定展示本次对话首轮的真实注入结果；
+/// - 首页态（`None`）：实时读取全局 `AiWebPromptsConfig` 中当前站点的配置与开关状态。
+pub fn resolve_ai_web_prompt_indicator(
+    lx: &super::Lx,
+    prompts: &crate::config::web::AiWebPromptsConfig,
+) -> AiWebPromptIndicator {
+    if let Some(injected) = lx.ai_web_session_prompt_injected {
+        return if injected {
+            AiWebPromptIndicator::Active
+        } else {
+            AiWebPromptIndicator::Off
+        };
+    }
+    if !prompts.has_prompt(lx.ai_web_site) {
+        AiWebPromptIndicator::Unconfigured
+    } else if prompts.site(lx.ai_web_site).enabled {
+        AiWebPromptIndicator::Active
+    } else {
+        AiWebPromptIndicator::Off
+    }
+}
+
 /// Gemini 网页端支持的模型档位（对齐 `https://gemini.google.com/app` 模式选择器）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum GeminiWebModel {
@@ -400,6 +445,7 @@ impl crate::app::effects::Effect {
         match self {
             Effect::StartAiWebStream { .. }
             | Effect::ResetAiWebSession { .. }
+            | Effect::SaveAiWebPromptEnabled { .. }
             | Effect::GenerateWebReport { .. }
             | Effect::LaunchWebReportTab { .. }
             | Effect::DownloadAiWebOriginalImage { .. } => true,
