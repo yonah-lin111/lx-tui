@@ -216,6 +216,33 @@ impl LxChat {
         true
     }
 
+    /// 运行时合成工具步骤（如写前自动目录切换 `auto-cd:<cid>`）在 DB pending 提交后立即写入内存并置 `Pending`。
+    pub fn start_auto_tool_pending(
+        &mut self,
+        call_id: &str,
+        name: &str,
+        arguments_json: &str,
+        position: i64,
+    ) -> bool {
+        let cleared_retry = self.clear_retry();
+        let root = self.project_root.clone();
+        let Some(message) = self.streaming_message_mut() else {
+            return cleared_retry;
+        };
+        if message.tool(call_id).is_some() {
+            return cleared_retry;
+        }
+        let mut call = ToolCallView::new(call_id, name, position);
+        let accepted = call.accept_arguments(arguments_json.to_string());
+        if !accepted {
+            call.fail(TOOL_ARGUMENTS_INVALID_CODE);
+        } else if let Some(root) = root.as_deref() {
+            call.relativize_paths(root);
+        }
+        message.push_tool_at(position, call);
+        true
+    }
+
     /// 把指定工具步骤标为失败（超限/非法等）；步骤不存在时返回 false。
     pub fn tool_fail(&mut self, call_id: &str, error: &str) -> bool {
         let Some(message) = self.streaming_message_mut() else {

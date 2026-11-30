@@ -116,7 +116,7 @@ async fn auto_switch_before_write_nested_worktree_persists_user_card_and_writes(
     );
     let switches = persistence.cwd_switches(main_repo, &session_id);
     assert_eq!(switches.len(), 1);
-    assert_eq!(switches[0].source, CwdSwitchSource::User);
+    assert_eq!(switches[0].source, CwdSwitchSource::Tool);
     assert!(
         switches[0]
             .injected_prompt
@@ -128,9 +128,10 @@ async fn auto_switch_before_write_nested_worktree_persists_user_card_and_writes(
     assert_eq!(pane.lx.cwd_switch.active_cwd, Some(wt_canon));
     assert!(pane.lx.cwd_switch.approved_external_dirs.is_empty());
     assert_eq!(pane.lx.cwd_switch.switches.len(), 1);
-    assert_eq!(pane.lx.cwd_switch.switches[0].source, CwdSwitchSource::User);
+    assert_eq!(pane.lx.cwd_switch.switches[0].source, CwdSwitchSource::Tool);
 
-    // 验证时间线渲染包含 `◆ Working directory` 系统提示卡。
+    // 验证时间线渲染为内联 `■ Change directory` 工具卡（位于 `■ Write` 与后续正文 `done` 之前），
+    // 且消息底部不再出现 `◆ Working directory`。
     let area = Rect::new(0, 0, 100, 30);
     let mut buf = ratatui::buffer::Buffer::empty(area);
     let mut pane_cache = crate::ui::main_content::lx::PaneCache::default();
@@ -143,9 +144,22 @@ async fn auto_switch_before_write_nested_worktree_persists_user_card_and_writes(
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let cd_pos = rendered
+        .find("■ Change directory")
+        .expect("rendered timeline missing inline ■ Change directory card");
+    let write_pos = rendered
+        .find("■ Write")
+        .expect("rendered timeline missing ■ Write card");
+    let done_pos = rendered
+        .find("done")
+        .expect("rendered timeline missing assistant tail text");
     assert!(
-        rendered.contains("◆ Working directory"),
-        "rendered timeline missing ◆ Working directory card:\n{rendered}"
+        cd_pos < write_pos && write_pos < done_pos,
+        "Change directory must appear inline before Write and tail text:\n{rendered}"
+    );
+    assert!(
+        !rendered.contains("◆ Working directory"),
+        "auto switch must not emit trailing ◆ Working directory:\n{rendered}"
     );
 
     processes.shutdown().await;
@@ -191,15 +205,40 @@ async fn auto_switch_before_write_external_repo_approves_then_writes_and_denies_
         &transport,
         |state, streams, sender, persistence| {
             approvals += 1;
-            let front = state
-                .pane_anywhere(key.pane)
-                .expect("pane")
-                .lx
-                .approvals
-                .front()
-                .expect("approval");
+            let pane_live = state.pane_anywhere(key.pane).expect("pane");
+            let front = pane_live.lx.approvals.front().expect("approval");
             assert_eq!(front.request.kind, SandboxApprovalKind::ChangeDirectory);
             assert_eq!(front.request.cwd, abbreviate_home(&ext_canon));
+            // 调用即显示：审批弹窗尚未确认前，助手消息内 `■ Write` 上方已经实时呈现 `Change directory`。
+            let area = Rect::new(0, 0, 100, 24);
+            let mut buf = ratatui::buffer::Buffer::empty(area);
+            let mut pane_cache = crate::ui::main_content::lx::PaneCache::default();
+            crate::ui::main_content::lx::render(
+                area,
+                &mut buf,
+                &pane_live.lx,
+                true,
+                None,
+                &mut pane_cache,
+            );
+            let live_rendered = (0..area.height)
+                .map(|y| {
+                    (0..area.width)
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let cd_live = live_rendered
+                .find("Change directory")
+                .expect("Change directory must display immediately when invoked");
+            let write_live = live_rendered
+                .find("Write")
+                .expect("Write must be present below Change directory");
+            assert!(
+                cd_live < write_live,
+                "live Change directory must appear before Write:\n{live_rendered}"
+            );
             crate::app::update::apply_lx_input(state, LxInput::Enter);
             persistence.pump(state);
             pump_chat_streams(state, streams, sender, persistence);
@@ -214,7 +253,7 @@ async fn auto_switch_before_write_external_repo_approves_then_writes_and_denies_
     );
     let switches = persistence.cwd_switches(fixture.workspace(), &session_id);
     assert_eq!(switches.len(), 1);
-    assert_eq!(switches[0].source, CwdSwitchSource::User);
+    assert_eq!(switches[0].source, CwdSwitchSource::Tool);
     assert_eq!(
         state
             .pane_anywhere(key.pane)
@@ -278,7 +317,11 @@ async fn auto_switch_before_write_external_repo_approves_then_writes_and_denies_
             .is_empty()
     );
     let rows = tool_rows(&deny_fixture, &d_session);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].call_id, "c1-deny-w");
     assert_eq!(rows[0].status, "failed");
+    assert_eq!(rows[1].call_id, "auto-cd:c1-deny-w");
+    assert_eq!(rows[1].status, "failed");
     d_procs.shutdown().await;
 }
 

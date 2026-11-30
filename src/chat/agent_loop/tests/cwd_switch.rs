@@ -1012,7 +1012,9 @@ async fn auto_switch_guards_enforce_readonly_subagent_multi_workspace_reject_and
         cancel_host.trace(),
         vec![
             HostTrace::Begin("c_cancel".into()),
+            HostTrace::Begin("auto-cd:c_cancel".into()),
             HostTrace::ChangeDirectory("c_cancel".into(), wt_b.display().to_string()),
+            HostTrace::Finish("auto-cd:c_cancel".into(), true),
             HostTrace::Finish("c_cancel".into(), true),
         ]
     );

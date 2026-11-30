@@ -6,13 +6,13 @@
 use std::path::{Path, PathBuf};
 
 use crate::chat::tools::cwd::{
-    WorkspaceWriteCheck, check_write_workspace_boundary, extract_write_or_edit_targets, paths_same,
-    relocate_write_or_edit_arguments,
+    WorkspaceWriteCheck, auto_switch_call_id, check_write_workspace_boundary,
+    extract_write_or_edit_targets, paths_same, relocate_write_or_edit_arguments,
 };
 use crate::chat::tools::{ToolErrorCode, ToolExecutionResult, ToolFailure};
 
 use super::context::ModelContext;
-use super::{AgentHost, HostError, ReadyToolCall, ToolExecutor};
+use super::{AgentHost, HostError, ReadyToolCall, ToolExecutor, ToolOutcome};
 
 /// 目录切换触发方式：显式 `change_directory` 工具调用 vs 写工具前自动衔接切换。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,16 +215,36 @@ where
     }
 
     let old_cwd = context.cwd().to_path_buf();
-    let reason = Some(format!(
+    let reason = format!(
         "Automatically switch working directory before running `{}`.",
         call.name
-    ));
+    );
+    let cd_args = serde_json::json!({
+        "directory": candidate_root.to_string_lossy(),
+        "reason": reason,
+    })
+    .to_string();
+    let cd_call = ReadyToolCall {
+        call_id: auto_switch_call_id(&call.call_id),
+        name: "change_directory".to_string(),
+        arguments_json: cd_args,
+        ordinal: call.ordinal,
+    };
+    let cd_ticket = match host.begin_tool(cd_call).await {
+        Ok(ticket) => ticket,
+        Err(HostError::Cancelled) => return PreWriteSwitchOutcome::Cancelled,
+        Err(HostError::Failed { code }) => {
+            return PreWriteSwitchOutcome::Reject(
+                ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new()),
+            );
+        }
+    };
     match host
         .change_directory(
             call.call_id.clone(),
             old_cwd.clone(),
             candidate_root.to_string_lossy().into_owned(),
-            reason,
+            Some(reason.clone()),
             ChangeDirectoryTrigger::AutoBeforeWrite {
                 tool_name: call.name.clone(),
             },
@@ -236,6 +256,24 @@ where
             to,
             sandbox_plan,
         }) => {
+            let cd_result = ToolExecutionResult::ChangeDirectory {
+                from: from.clone(),
+                to: to.clone(),
+                changed: true,
+                reason: Some(reason),
+            };
+            match host
+                .finish_tool(cd_ticket, ToolOutcome::Executed(cd_result), None)
+                .await
+            {
+                Ok(()) => {}
+                Err(HostError::Cancelled) => return PreWriteSwitchOutcome::Cancelled,
+                Err(HostError::Failed { code }) => {
+                    return PreWriteSwitchOutcome::Reject(
+                        ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new()),
+                    );
+                }
+            }
             context.set_cwd(to.clone());
             executor.update_sandbox_plan(sandbox_plan);
             if let Some(relocated) =
@@ -245,14 +283,57 @@ where
             }
             PreWriteSwitchOutcome::Switched { from, to }
         }
-        Ok(ChangeDirectoryHostOutcome::Unchanged { .. }) => PreWriteSwitchOutcome::Proceed,
+        Ok(ChangeDirectoryHostOutcome::Unchanged { directory }) => {
+            let cd_result = ToolExecutionResult::ChangeDirectory {
+                from: directory.clone(),
+                to: directory,
+                changed: false,
+                reason: Some(reason),
+            };
+            match host
+                .finish_tool(cd_ticket, ToolOutcome::Executed(cd_result), None)
+                .await
+            {
+                Ok(()) => PreWriteSwitchOutcome::Proceed,
+                Err(HostError::Cancelled) => PreWriteSwitchOutcome::Cancelled,
+                Err(HostError::Failed { code }) => PreWriteSwitchOutcome::Reject(
+                    ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new()),
+                ),
+            }
+        }
         Ok(ChangeDirectoryHostOutcome::Rejected(failure)) => {
+            match host
+                .finish_tool(
+                    cd_ticket,
+                    ToolOutcome::Executed(failure.clone().into_result(Vec::new())),
+                    None,
+                )
+                .await
+            {
+                Ok(()) => PreWriteSwitchOutcome::Reject(failure.into_result(Vec::new())),
+                Err(HostError::Cancelled) => PreWriteSwitchOutcome::Cancelled,
+                Err(HostError::Failed { code }) => PreWriteSwitchOutcome::Reject(
+                    ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new()),
+                ),
+            }
+        }
+        Err(HostError::Cancelled) => {
+            let _ = host
+                .finish_tool(cd_ticket, ToolOutcome::Cancelled, None)
+                .await;
+            PreWriteSwitchOutcome::Cancelled
+        }
+        Err(HostError::Failed { code }) => {
+            let failure = ToolFailure::new(ToolErrorCode::Io, code);
+            let _ = host
+                .finish_tool(
+                    cd_ticket,
+                    ToolOutcome::Executed(failure.clone().into_result(Vec::new())),
+                    None,
+                )
+                .await;
             PreWriteSwitchOutcome::Reject(failure.into_result(Vec::new()))
         }
-        Err(HostError::Cancelled) => PreWriteSwitchOutcome::Cancelled,
-        Err(HostError::Failed { code }) => PreWriteSwitchOutcome::Reject(
-            ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new()),
-        ),
     }
 }
 

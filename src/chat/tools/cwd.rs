@@ -516,5 +516,18 @@ fn relocate_raw_path(raw: &str, old_cwd: &Path, new_cwd: &Path) -> Option<String
     Some(abs_norm.to_string_lossy().into_owned())
 }
 
+/// 写工具前自动触发的内联 `change_directory` 卡片所使用的 `call_id` 前缀（绑定父调用 `call_id`）。
+pub const AUTO_CD_CALL_ID_PREFIX: &str = "auto-cd:";
+
+/// 为写工具前自动切换生成稳定的关联 `call_id`。
+pub fn auto_switch_call_id(parent_call_id: &str) -> String {
+    format!("{AUTO_CD_CALL_ID_PREFIX}{parent_call_id}")
+}
+
+/// 若为写前自动切换生成的 `call_id`，返回其关联的父调用 `call_id`。
+pub fn auto_switch_parent_call_id(call_id: &str) -> Option<&str> {
+    call_id.strip_prefix(AUTO_CD_CALL_ID_PREFIX)
+}
+
 #[cfg(test)]
 mod tests;

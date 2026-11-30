@@ -431,7 +431,7 @@ fn commit_tool_move(
     let (source, injected_prompt) = match &trigger {
         ChangeDirectoryTrigger::ExplicitTool => (CwdSwitchSource::Tool, String::new()),
         ChangeDirectoryTrigger::AutoBeforeWrite { tool_name } => (
-            CwdSwitchSource::User,
+            CwdSwitchSource::Tool,
             render_auto_cwd_switch_update(
                 &current_cwd,
                 &target,

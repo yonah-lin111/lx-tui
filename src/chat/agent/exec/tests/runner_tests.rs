@@ -1131,7 +1131,7 @@ async fn exec_auto_switch_before_write_allows_subdir_and_rejects_external_withou
     );
     let switches = db.cwd_switches(&root, &session_id).expect("cwd_switches");
     assert_eq!(switches.len(), 1);
-    assert_eq!(switches[0].source, CwdSwitchSource::User);
+    assert_eq!(switches[0].source, CwdSwitchSource::Tool);
     assert!(
         switches[0]
             .injected_prompt

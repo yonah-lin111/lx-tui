@@ -572,6 +572,14 @@ impl ChatMessageView {
         position
     }
 
+    /// 按已持久化 position 插入工具步骤并保持 `steps` 按 `position` 升序排列。
+    pub fn push_tool_at(&mut self, position: i64, mut call: ToolCallView) -> i64 {
+        call.position = position;
+        self.steps.push(AssistantStepView::Tool { position, call });
+        self.steps.sort_by_key(AssistantStepView::position);
+        position
+    }
+
     /// 插入或更新一条内联 Hook 步骤（按 `position` 升序排列）。
     pub fn upsert_hook(&mut self, position: i64, event: super::super::HookEventView) -> bool {
         if let Some(existing) = self.steps.iter_mut().find_map(|step| match step {
@@ -610,7 +618,7 @@ impl ChatMessageView {
     }
 
     /// 展示顺序索引：将关联 `tool_call_id` 的 `PreToolUse`/`PermissionRequest` 紧贴在对应工具前，
-    /// `PostToolUse` 紧贴在对应工具后，并跳过不可见 Hook。
+    /// 写前自动目录切换（`auto-cd:<cid>`）紧贴在对应工具之前，`PostToolUse` 紧贴在对应工具后，并跳过不可见 Hook。
     pub fn display_step_indices(&self) -> Vec<usize> {
         use std::collections::HashMap;
         let mut tool_present: std::collections::HashSet<&str> = std::collections::HashSet::new();
@@ -621,28 +629,39 @@ impl ChatMessageView {
         }
         let mut pre_map: HashMap<&str, Vec<usize>> = HashMap::new();
         let mut post_map: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut auto_cd_map: HashMap<&str, Vec<usize>> = HashMap::new();
         for (idx, step) in self.steps.iter().enumerate() {
-            let AssistantStepView::Hook { event, .. } = step else {
-                continue;
-            };
-            if !event.visible {
-                continue;
-            }
-            let Some(cid) = event.tool_call_id.as_deref() else {
-                continue;
-            };
-            if !tool_present.contains(cid) {
-                continue;
-            }
-            match event.event_name {
-                crate::config::hooks::HookEventName::PreToolUse
-                | crate::config::hooks::HookEventName::PermissionRequest => {
-                    pre_map.entry(cid).or_default().push(idx);
+            match step {
+                AssistantStepView::Hook { event, .. } => {
+                    if !event.visible {
+                        continue;
+                    }
+                    let Some(cid) = event.tool_call_id.as_deref() else {
+                        continue;
+                    };
+                    if !tool_present.contains(cid) {
+                        continue;
+                    }
+                    match event.event_name {
+                        crate::config::hooks::HookEventName::PreToolUse
+                        | crate::config::hooks::HookEventName::PermissionRequest => {
+                            pre_map.entry(cid).or_default().push(idx);
+                        }
+                        crate::config::hooks::HookEventName::PostToolUse => {
+                            post_map.entry(cid).or_default().push(idx);
+                        }
+                        _ => {}
+                    }
                 }
-                crate::config::hooks::HookEventName::PostToolUse => {
-                    post_map.entry(cid).or_default().push(idx);
+                AssistantStepView::Tool { call, .. } => {
+                    if let Some(parent_cid) =
+                        crate::chat::tools::cwd::auto_switch_parent_call_id(&call.call_id)
+                        && tool_present.contains(parent_cid)
+                    {
+                        auto_cd_map.entry(parent_cid).or_default().push(idx);
+                    }
                 }
-                _ => {}
+                AssistantStepView::Part { .. } => {}
             }
         }
         let mut out = Vec::with_capacity(self.steps.len());
@@ -666,8 +685,17 @@ impl ChatMessageView {
                     out.push(idx);
                 }
                 AssistantStepView::Tool { call, .. } => {
+                    if let Some(parent_cid) =
+                        crate::chat::tools::cwd::auto_switch_parent_call_id(&call.call_id)
+                        && tool_present.contains(parent_cid)
+                    {
+                        continue;
+                    }
                     if let Some(pre) = pre_map.get(call.call_id.as_str()) {
                         out.extend_from_slice(pre);
+                    }
+                    if let Some(auto_cds) = auto_cd_map.get(call.call_id.as_str()) {
+                        out.extend_from_slice(auto_cds);
                     }
                     out.push(idx);
                     if let Some(post) = post_map.get(call.call_id.as_str()) {

@@ -887,6 +887,11 @@ fn describe_change_json(change: &serde_json::Value) -> String {
 /// 只有 `completed` / `failed` 且参数为 JSON 对象、且有可判定结果内容的调用才回放；
 /// 其余状态（pending/running/cancelled/interrupted）与非法参数一律跳过，绝不伪造结果。
 fn replay_pair(tool: &ToolCallRecord) -> Option<(ModelItem, ModelItem)> {
+    // 写前自动目录切换（`auto-cd:<cid>`）仅作时间线内联工具展示，模型上下文由 `agent_cwd_switch`
+    // 的 `<system-update>` 与父调用 `model_output` 尾注承担，不向供应商伪造未生成的 call/result 对。
+    if crate::chat::tools::cwd::auto_switch_parent_call_id(&tool.call_id).is_some() {
+        return None;
+    }
     let is_error = match tool.status.as_str() {
         "completed" => false,
         "failed" => true,

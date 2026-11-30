@@ -615,6 +615,47 @@ fn tools_of_failed_turn_are_not_replayed() {
     );
 }
 
+/// 写前自动切目录生成的合成 `auto-cd:<cid>` 工具记录不进入模型 `ToolCall/ToolResult` 回放。
+#[test]
+fn auto_cd_synthetic_tool_is_not_replayed_in_model_history() {
+    let mut history = vec![
+        message("u", 0, 0, "user", "complete", "在桌面写文件"),
+        message("a", 1, 0, "assistant", "complete", ""),
+    ];
+    history[1].tools = vec![
+        tool(
+            0,
+            "call_w",
+            "write",
+            "completed",
+            r#"{"path":"a.txt","content":"x"}"#,
+            Some(r#"{"tool":"write","path":"a.txt"}"#),
+            None,
+        ),
+        tool(
+            1,
+            "auto-cd:call_w",
+            "change_directory",
+            "completed",
+            r#"{"directory":"/tmp/dest","reason":"auto"}"#,
+            Some(
+                r#"{"tool":"change_directory","from":"/tmp/src","to":"/tmp/dest","changed":true}"#,
+            ),
+            None,
+        ),
+    ];
+    let assembly = assemble_unbounded(&history, "继续");
+    assert_eq!(
+        item_views(&assembly.request.items),
+        vec![
+            ItemView::User("在桌面写文件".into()),
+            ItemView::Call("call_w".into(), "write".into()),
+            ItemView::Result("call_w".into(), false),
+            ItemView::User("继续".into()),
+        ]
+    );
+}
+
 /// 辅助：把 `parts`/`tools` 直接拼成 assistant 消息（本文件内部用）。
 #[allow(dead_code)]
 fn assistant_with(parts: Vec<ChatPart>, tools: Vec<ToolCallRecord>) -> ChatMessage {

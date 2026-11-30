@@ -352,3 +352,29 @@ fn user_history_reference_paths_extracts_attachments_and_mentions_from_user_mess
         ]
     );
 }
+
+#[test]
+fn display_step_indices_places_auto_cd_before_parent_tool_call() {
+    let mut message = assistant();
+    message.push_part(text("准备写入"));
+    message.push_tool(ToolCallView::new("call_w", "write", 0));
+    message.push_tool_at(
+        2,
+        ToolCallView::new("auto-cd:call_w", "change_directory", 2),
+    );
+    message.push_part(text("写完了"));
+
+    let ordered: Vec<&str> = message
+        .display_step_indices()
+        .into_iter()
+        .map(|idx| match &message.steps[idx] {
+            AssistantStepView::Part { part, .. } => part.content.as_str(),
+            AssistantStepView::Tool { call, .. } => call.call_id.as_str(),
+            AssistantStepView::Hook { .. } => "hook",
+        })
+        .collect();
+    assert_eq!(
+        ordered,
+        vec!["准备写入", "auto-cd:call_w", "call_w", "写完了"]
+    );
+}
