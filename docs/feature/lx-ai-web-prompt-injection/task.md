@@ -24,12 +24,12 @@
 
 ### 1.2 扩展 `src/chat/prepare/web.rs`
 
-- [ ] 新增常量 `AI_WEB_SYSTEM_PROMPT_OPEN_TAG`（`<system_prompt source="lx-web">`）与 `AI_WEB_SYSTEM_PROMPT_CLOSE_TAG`（`</system_prompt>`）。
-- [ ] 实现纯函数 `wrap_ai_web_prompt(injected_prompt: &str, user_prompt: &str) -> String`。
-- [ ] 实现纯函数 `strip_ai_web_injected_prompt(raw: &str) -> (String, bool)`。
-- [ ] 在 `src/chat/prepare/tests.rs` 补充单元测试：正常首轮包装、仅附件空文本、`\r\n` 归一化、`/resume` 剥离（含多行缩进保留、单/双换行兼容）与普通 `<system_prompt>` 防误伤。
+- [x] 新增常量 `AI_WEB_SYSTEM_PROMPT_OPEN_TAG`（`<system_prompt source="lx-web">`）与 `AI_WEB_SYSTEM_PROMPT_CLOSE_TAG`（`</system_prompt>`）。
+- [x] 实现纯函数 `wrap_ai_web_prompt(injected_prompt: &str, user_prompt: &str) -> String`。
+- [x] 实现纯函数 `strip_ai_web_injected_prompt(raw: &str) -> (String, bool)`。
+- [x] 在 `src/chat/prepare/tests.rs` 补充单元测试：正常首轮包装、仅附件空文本、`\r\n` 归一化、`/resume` 剥离（含多行缩进保留、单/双换行兼容）与普通 `<system_prompt>` 防误伤。
 
-- [ ] **阶段 1 校验**：`rtk cargo test config::web` 与 `rtk cargo test chat::prepare`。
+- [x] **阶段 1 校验**：`rtk cargo test config::web` 与 `rtk cargo test chat::prepare`。
 
 ---
 

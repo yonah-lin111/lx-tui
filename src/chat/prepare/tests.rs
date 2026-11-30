@@ -558,3 +558,61 @@ fn escape_xml_attr_sanitizes_tabs_newlines_and_control_chars() {
     let xml = render_user_references_block(&[att]).expect("xml");
     assert!(xml.contains("target=\"dir name .txt\""), "{xml}");
 }
+
+#[test]
+fn wrap_and_strip_ai_web_prompt_round_trips_and_preserves_indentation() {
+    let wrapped = wrap_ai_web_prompt(
+        "  Be concise.\r\nUse bullets.  ",
+        "  let x = 1;\n  let y = 2;",
+    );
+    assert_eq!(
+        wrapped,
+        "<system_prompt source=\"lx-web\">\nBe concise.\nUse bullets.\n</system_prompt>\n\n  let x = 1;\n  let y = 2;"
+    );
+
+    let (stripped, hit) = strip_ai_web_injected_prompt(&wrapped);
+    assert!(hit);
+    assert_eq!(stripped, "  let x = 1;\n  let y = 2;");
+
+    // 云端折成 CRLF 或单换行时仍能还原
+    let crlf_single =
+        "<system_prompt source=\"lx-web\">\r\nBe concise.\r\n</system_prompt>\r\nHello";
+    let (stripped_crlf, hit_crlf) = strip_ai_web_injected_prompt(crlf_single);
+    assert!(hit_crlf);
+    assert_eq!(stripped_crlf, "Hello");
+}
+
+#[test]
+fn wrap_ai_web_prompt_handles_empty_injected_and_attachment_only_user_prompt() {
+    assert_eq!(wrap_ai_web_prompt("   \r\n  ", "hello"), "hello");
+
+    let attachment_only = wrap_ai_web_prompt("Analyze image carefully.", "");
+    assert_eq!(
+        attachment_only,
+        "<system_prompt source=\"lx-web\">\nAnalyze image carefully.\n</system_prompt>"
+    );
+    let (stripped, hit) = strip_ai_web_injected_prompt(&attachment_only);
+    assert!(hit);
+    assert_eq!(stripped, "");
+}
+
+#[test]
+fn strip_ai_web_injected_prompt_does_not_touch_plain_system_prompt_or_unclosed_tag() {
+    let user_tag = "<system_prompt>\nuser custom\n</system_prompt>\n\nQuestion";
+    assert_eq!(
+        strip_ai_web_injected_prompt(user_tag),
+        (user_tag.to_string(), false)
+    );
+
+    let spoofed = "<system_prompt source=\"lx-web\">extra\nbody</system_prompt>\nQuestion";
+    assert_eq!(
+        strip_ai_web_injected_prompt(spoofed),
+        (spoofed.to_string(), false)
+    );
+
+    let unclosed = "<system_prompt source=\"lx-web\">\nno close tag";
+    assert_eq!(
+        strip_ai_web_injected_prompt(unclosed),
+        (unclosed.to_string(), false)
+    );
+}
