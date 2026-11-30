@@ -98,6 +98,8 @@ struct RecordingHost {
     cwd_results: Arc<Mutex<VecDeque<Result<ChangeDirectoryHostOutcome, HostError>>>>,
     /// 收到的 `change_directory` 请求快照（call_id, current_cwd, directory, reason）。
     cwd_requests: Arc<Mutex<Vec<CwdRequestRecord>>>,
+    /// 收到的 `change_directory` 触发方式快照。
+    cwd_triggers: Arc<Mutex<Vec<ChangeDirectoryTrigger>>>,
 }
 
 impl Default for RecordingHost {
@@ -123,6 +125,7 @@ impl Default for RecordingHost {
             }))),
             cwd_results: Arc::new(Mutex::new(VecDeque::new())),
             cwd_requests: Arc::new(Mutex::new(Vec::new())),
+            cwd_triggers: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -257,6 +260,10 @@ impl RecordingHost {
     fn cwd_requests(&self) -> Vec<CwdRequestRecord> {
         self.cwd_requests.lock().expect("lock").clone()
     }
+
+    fn cwd_triggers(&self) -> Vec<ChangeDirectoryTrigger> {
+        self.cwd_triggers.lock().expect("lock").clone()
+    }
 }
 
 impl AgentHost for RecordingHost {
@@ -326,6 +333,7 @@ impl AgentHost for RecordingHost {
                 current_cwd,
                 directory,
                 reason,
+                trigger,
                 reply,
             } => {
                 self.trace
@@ -341,6 +349,7 @@ impl AgentHost for RecordingHost {
                     directory,
                     reason,
                 ));
+                self.cwd_triggers.lock().expect("lock").push(trigger);
                 let result = self
                     .cwd_results
                     .lock()

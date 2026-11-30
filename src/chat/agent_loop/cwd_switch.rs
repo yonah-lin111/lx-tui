@@ -1,14 +1,27 @@
-//! `change_directory` 工具在 `agent_loop` 中的串行调度与热更新。
+//! `change_directory` 工具与写前自动切换工作目录在 `agent_loop` 中的串行调度与热更新。
 //!
 //! 边界：参数校验与 `context.cwd()` / `executor.sandbox_plan()` 同步在此收口；
 //! 路径解析、D3 授权审批、数据库落库与新 `SandboxPlan` 构造由宿主（`AgentHost`）完成。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::chat::tools::cwd::{
+    WorkspaceWriteCheck, check_write_workspace_boundary, extract_write_or_edit_targets, paths_same,
+    relocate_write_or_edit_arguments,
+};
 use crate::chat::tools::{ToolErrorCode, ToolExecutionResult, ToolFailure};
 
 use super::context::ModelContext;
 use super::{AgentHost, HostError, ReadyToolCall, ToolExecutor};
+
+/// 目录切换触发方式：显式 `change_directory` 工具调用 vs 写工具前自动衔接切换。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeDirectoryTrigger {
+    /// 模型显式调用 `change_directory`（已有独立 `■ Change directory` 工具卡）。
+    ExplicitTool,
+    /// 运行时在 `write`/`edit` 落盘前自动触发（需落库并在时间线显示 `◆ Working directory` 卡）。
+    AutoBeforeWrite { tool_name: String },
+}
 
 /// 宿主处理 `change_directory` 请求的回执。
 // 单次 `change_directory` 调用只通过 oneshot 传递一次，不进入集合；直接按值携带 `SandboxPlan` 以保持调用方接口简洁。
@@ -35,6 +48,18 @@ pub(super) enum ChangeDirectoryStep {
     Cancelled,
 }
 
+/// 写工具（`write` / `edit`）调用前的工作区自动衔接结果。
+pub(super) enum PreWriteSwitchOutcome {
+    /// 属于当前工作区、系统临时目录或受限制跳过自动切换，按原参数继续执行。
+    Proceed,
+    /// 已自动切换工作目录并重定位 `call.arguments_json`，附带切换前后的路径用于结果尾注。
+    Switched { from: PathBuf, to: PathBuf },
+    /// 跨多工作区或宿主拒绝切换，直接返回工具失败（绝不写盘）。
+    Reject(ToolExecutionResult),
+    /// 等待审批/切换期间取消，上层按 `Cancelled` 结算并中断本轮。
+    Cancelled,
+}
+
 /// 执行单次 `change_directory`：校验参数 → 委托宿主 → 若切换则立即更新 `context.cwd` 与 `sandbox_plan`。
 pub(super) async fn execute<H, E>(
     host: &mut H,
@@ -56,6 +81,7 @@ where
             context.cwd().to_path_buf(),
             args.directory,
             args.reason.clone(),
+            ChangeDirectoryTrigger::ExplicitTool,
         )
         .await
     {
@@ -89,4 +115,190 @@ where
             ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new()),
         ),
     }
+}
+
+/// 在 `write` / `edit` 执行前预检目标所属工作区：若需要切换且唯一归属一个目标工作区，
+/// 自动经 `AgentHost::change_directory` 完成 D3 授权与热切换，并重定位相对路径参数以防双拼。
+pub(super) async fn maybe_auto_switch_for_write<H, E>(
+    host: &mut H,
+    context: &mut ModelContext,
+    executor: &E,
+    call: &mut ReadyToolCall,
+) -> PreWriteSwitchOutcome
+where
+    H: AgentHost,
+    E: ToolExecutor,
+{
+    if call.name != "write" && call.name != "edit" {
+        return PreWriteSwitchOutcome::Proceed;
+    }
+    // Guard 1：只读模式直接交给工具报 read-only，不触发工作目录切换审批。
+    if executor
+        .sandbox_plan()
+        .is_some_and(|plan| plan.mode == crate::config::sandbox::SandboxMode::ReadOnly)
+    {
+        return PreWriteSwitchOutcome::Proceed;
+    }
+    // Guard 2：无 `change_directory` 工具面（如子 Agent）跳过自动切换，交由 sandbox_gate 硬拦截。
+    if !super::call_allowed(context, "change_directory") {
+        return PreWriteSwitchOutcome::Proceed;
+    }
+    // Guard 3：参数或路径格式异常（如空路径、`..`、未知字段）交给工具/沙箱按原错误口径处理。
+    let Some(targets) =
+        extract_write_or_edit_targets(&call.name, &call.arguments_json, context.cwd())
+    else {
+        return PreWriteSwitchOutcome::Proceed;
+    };
+    if targets.is_empty() {
+        return PreWriteSwitchOutcome::Proceed;
+    }
+
+    // Guard 4：逐路径判定工作区边界（当前工作区 / 临时目录 / 唯一外部或嵌套工作区）。
+    let mut inside_count = 0usize;
+    let mut switch_roots: Vec<PathBuf> = Vec::new();
+    for target in &targets {
+        match check_write_workspace_boundary(context.cwd(), target) {
+            WorkspaceWriteCheck::InsideActiveWorkspace => {
+                inside_count += 1;
+            }
+            WorkspaceWriteCheck::ExemptTempDir => {}
+            WorkspaceWriteCheck::NeedsSwitch { suggested_root, .. } => {
+                if !switch_roots
+                    .iter()
+                    .any(|existing| paths_same(existing, &suggested_root))
+                {
+                    switch_roots.push(suggested_root);
+                }
+            }
+        }
+    }
+    if switch_roots.is_empty() {
+        return PreWriteSwitchOutcome::Proceed;
+    }
+    if inside_count > 0 {
+        return PreWriteSwitchOutcome::Reject(
+            ToolFailure::new(
+                ToolErrorCode::SandboxDenied,
+                format!(
+                    "{} targets span both the active working directory and another workspace; split the changes and switch working directory per workspace.",
+                    call.name
+                ),
+            )
+            .into_result(Vec::new()),
+        );
+    }
+
+    let Some(candidate_root) = switch_roots
+        .iter()
+        .min_by_key(|root| root.components().count())
+        .cloned()
+    else {
+        return PreWriteSwitchOutcome::Proceed;
+    };
+    let spans_multiple = targets.iter().any(|target| {
+        matches!(
+            check_write_workspace_boundary(&candidate_root, target),
+            WorkspaceWriteCheck::NeedsSwitch { .. }
+        )
+    });
+    if spans_multiple {
+        return PreWriteSwitchOutcome::Reject(
+            ToolFailure::new(
+                ToolErrorCode::SandboxDenied,
+                format!(
+                    "{} targets multiple distinct workspaces or git checkouts; split the changes and switch working directory per workspace.",
+                    call.name
+                ),
+            )
+            .into_result(Vec::new()),
+        );
+    }
+
+    let old_cwd = context.cwd().to_path_buf();
+    let reason = Some(format!(
+        "Automatically switch working directory before running `{}`.",
+        call.name
+    ));
+    match host
+        .change_directory(
+            call.call_id.clone(),
+            old_cwd.clone(),
+            candidate_root.to_string_lossy().into_owned(),
+            reason,
+            ChangeDirectoryTrigger::AutoBeforeWrite {
+                tool_name: call.name.clone(),
+            },
+        )
+        .await
+    {
+        Ok(ChangeDirectoryHostOutcome::Moved {
+            from,
+            to,
+            sandbox_plan,
+        }) => {
+            context.set_cwd(to.clone());
+            executor.update_sandbox_plan(sandbox_plan);
+            if let Some(relocated) =
+                relocate_write_or_edit_arguments(&call.name, &call.arguments_json, &old_cwd, &to)
+            {
+                call.arguments_json = relocated;
+            }
+            PreWriteSwitchOutcome::Switched { from, to }
+        }
+        Ok(ChangeDirectoryHostOutcome::Unchanged { .. }) => PreWriteSwitchOutcome::Proceed,
+        Ok(ChangeDirectoryHostOutcome::Rejected(failure)) => {
+            PreWriteSwitchOutcome::Reject(failure.into_result(Vec::new()))
+        }
+        Err(HostError::Cancelled) => PreWriteSwitchOutcome::Cancelled,
+        Err(HostError::Failed { code }) => PreWriteSwitchOutcome::Reject(
+            ToolFailure::new(ToolErrorCode::Io, code).into_result(Vec::new()),
+        ),
+    }
+}
+
+/// 生成附在写工具 `model_output` 末尾的英文自动切换说明。
+pub(super) fn auto_switch_model_note(from: &Path, to: &Path, tool_name: &str) -> String {
+    format!(
+        "[Working directory automatically switched from \"{}\" to \"{}\" before {}.]",
+        from.display(),
+        to.display(),
+        tool_name
+    )
+}
+
+/// 执行 `write` / `edit`：先做写前工作区自动切换与相对路径重定位，再落盘执行；
+/// 等待审批或切换期间被取消时返回 `ToolErrorCode::Cancelled`，由主循环统一结算中断。
+pub(super) async fn execute_write_or_edit<H, E>(
+    host: &mut H,
+    context: &mut ModelContext,
+    executor: &E,
+    call: &mut ReadyToolCall,
+    ticket: &crate::db::chat::ToolCallTicket,
+) -> (ToolExecutionResult, Option<String>)
+where
+    H: AgentHost,
+    E: ToolExecutor,
+{
+    let note = match maybe_auto_switch_for_write(host, context, executor, call).await {
+        PreWriteSwitchOutcome::Cancelled => {
+            return (
+                ToolFailure::new(ToolErrorCode::Cancelled, "cancelled").into_result(Vec::new()),
+                None,
+            );
+        }
+        PreWriteSwitchOutcome::Reject(rejected) => return (rejected, None),
+        PreWriteSwitchOutcome::Proceed => None,
+        PreWriteSwitchOutcome::Switched { from, to } => {
+            Some(auto_switch_model_note(&from, &to, &call.name))
+        }
+    };
+    let result = executor
+        .execute_tracked_sandboxed(
+            context.cwd(),
+            call,
+            ticket,
+            crate::chat::sandbox::SandboxOverride::None,
+        )
+        .await;
+    (result, note)
 }

@@ -113,13 +113,14 @@ where
         } else {
             (None, false)
         };
-        if let Err(error) = commit_result_with_feedback(
+        if let Err(error) = commit_result_with_notes(
             host,
             context,
             &call,
             ticket,
             result,
             supports_image_input,
+            None,
             feedback,
         )
         .await
@@ -210,7 +211,7 @@ pub(super) async fn commit_result<H: AgentHost>(
     result: ToolExecutionResult,
     supports_image_input: bool,
 ) -> Result<(), HostError> {
-    commit_result_with_feedback(
+    commit_result_with_notes(
         host,
         context,
         call,
@@ -218,20 +219,29 @@ pub(super) async fn commit_result<H: AgentHost>(
         result,
         supports_image_input,
         None,
+        None,
     )
     .await
 }
 
-pub(super) async fn commit_result_with_feedback<H: AgentHost>(
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn commit_result_with_notes<H: AgentHost>(
     host: &mut H,
     context: &mut ModelContext,
     call: &ReadyToolCall,
     ticket: crate::db::chat::ToolCallTicket,
     result: ToolExecutionResult,
     supports_image_input: bool,
+    auto_switch_note: Option<&str>,
     feedback_message: Option<String>,
 ) -> Result<(), HostError> {
     let mut content = format_for_model(&result);
+    if let Some(note) = auto_switch_note.filter(|s| !s.trim().is_empty()) {
+        if !content.is_empty() && !content.ends_with('\n') {
+            content.push('\n');
+        }
+        content.push_str(note.trim());
+    }
     if let Some(feedback) = feedback_message.as_deref().filter(|s| !s.trim().is_empty()) {
         content.push_str("\n\n[PostToolUse Hook Feedback]: ");
         content.push_str(feedback.trim());

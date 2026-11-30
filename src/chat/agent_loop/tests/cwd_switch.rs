@@ -510,11 +510,20 @@ async fn danger_full_access_requires_change_directory_before_writing_other_direc
         StopReason::Complete,
     );
 
-    let host = RecordingHost::new().with_cwd_outcome(Ok(ChangeDirectoryHostOutcome::Moved {
-        from: dir_a.clone(),
-        to: dir_b.clone(),
-        sandbox_plan: plan_b.clone(),
-    }));
+    let host = RecordingHost::new()
+        .with_cwd_outcome(Ok(ChangeDirectoryHostOutcome::Rejected(ToolFailure::new(
+            ToolErrorCode::SandboxDenied,
+            "the user denied changing the working directory.",
+        ))))
+        .with_cwd_outcome(Ok(ChangeDirectoryHostOutcome::Moved {
+            from: dir_a.clone(),
+            to: dir_b.clone(),
+            sandbox_plan: plan_b.clone(),
+        }))
+        .with_cwd_outcome(Ok(ChangeDirectoryHostOutcome::Rejected(ToolFailure::new(
+            ToolErrorCode::SandboxDenied,
+            "the user denied changing the working directory.",
+        ))));
     let manager = Arc::new(ProcessManager::new(
         ProcessOwner {
             workspace: dir_a.clone(),
@@ -547,4 +556,658 @@ async fn danger_full_access_requires_change_directory_before_writing_other_direc
     assert!(items.contains("sandbox_denied"), "{items}");
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+struct NonTmpLoopDir {
+    path: PathBuf,
+}
+
+impl NonTmpLoopDir {
+    fn new(label: &str) -> Option<Self> {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let path = home.join(format!(
+            ".lx-test-loop-cwd-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or_default()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).ok()?;
+        Some(Self { path })
+    }
+}
+
+impl Drop for NonTmpLoopDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// 模型直接调用 `write` 写入 `.worktrees/feat/...`（先相对路径、后绝对路径）：
+/// 首次自动触发 `AutoBeforeWrite` 切换并重定位路径当场落盘（零重输），第二次不再重复切换。
+#[tokio::test]
+async fn auto_switch_before_write_into_nested_worktree_writes_without_reoutput() {
+    let fixture = Fixture::new("auto-write-wt");
+    let main_repo = normalize_path(&std::fs::canonicalize(fixture.path()).expect("canon main"));
+    let wt_feat = main_repo.join(".worktrees/feat");
+    std::fs::create_dir_all(main_repo.join(".git")).expect("main .git");
+    std::fs::create_dir_all(wt_feat.join("src")).expect("wt src");
+    std::fs::write(wt_feat.join(".git"), "gitdir: ../../.git/worktrees/feat\n").expect("wt .git");
+
+    let plan_main = isolated_workspace_plan(&main_repo);
+    let plan_wt = isolated_workspace_plan(&wt_feat);
+    let manager = Arc::new(ProcessManager::new(
+        ProcessOwner {
+            workspace: main_repo.clone(),
+            chat_session_id: "chat-auto-write".into(),
+            runtime_epoch: "epoch-auto-write".into(),
+        },
+        None,
+    ));
+    let tools = AgentTools::new(
+        Arc::clone(&manager),
+        Arc::new(Mutex::new(TurnExecution::default())),
+    )
+    .with_sandbox(plan_main);
+
+    let write_rel = serde_json::json!({
+        "path": ".worktrees/feat/src/rel.rs",
+        "content": "pub fn rel() {}\n"
+    })
+    .to_string();
+    let write_abs = serde_json::json!({
+        "path": wt_feat.join("src/abs.rs").display().to_string(),
+        "content": "pub fn abs() {}\n"
+    })
+    .to_string();
+
+    let script = Script::new(
+        vec![
+            tool_calls(
+                &[
+                    ("c1_rel", "write", &write_rel, 0),
+                    ("c2_abs", "write", &write_abs, 1),
+                ],
+                None,
+            ),
+            final_response("written", None),
+        ],
+        StopReason::Complete,
+    );
+    let host = RecordingHost::new().with_cwd_outcome(Ok(ChangeDirectoryHostOutcome::Moved {
+        from: main_repo.clone(),
+        to: wt_feat.clone(),
+        sandbox_plan: plan_wt,
+    }));
+
+    let summary = run_agent_turn(
+        context(&main_repo),
+        host.clone(),
+        tools,
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(
+        host.cwd_triggers(),
+        vec![ChangeDirectoryTrigger::AutoBeforeWrite {
+            tool_name: "write".into()
+        }]
+    );
+    assert_eq!(
+        std::fs::read_to_string(wt_feat.join("src/rel.rs")).expect("rel written"),
+        "pub fn rel() {}\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(wt_feat.join("src/abs.rs")).expect("abs written"),
+        "pub fn abs() {}\n"
+    );
+    assert!(
+        !wt_feat.join(".worktrees").exists(),
+        "相对路径重定位不得双拼 .worktrees/feat"
+    );
+    let step2_items = script.items_of(1);
+    let first_result = step2_items
+        .iter()
+        .find_map(|item| match item {
+            ModelItem::ToolResult {
+                call_id,
+                content,
+                is_error: false,
+                ..
+            } if call_id == "c1_rel" => Some(content.as_str()),
+            _ => None,
+        })
+        .expect("c1_rel tool result");
+    assert!(
+        first_result.contains("[Working directory automatically switched from ")
+            && first_result.contains("before write.]"),
+        "{first_result}"
+    );
+
+    manager.shutdown().await;
+}
+
+/// 携带 `read_versions` 的相对路径 `edit` 命中外部/嵌套 worktree 时：
+/// 自动切换后同步重定位 `patch` 与 `read_versions` 键，CAS 核对通过并当场落盘。
+#[tokio::test]
+async fn auto_switch_before_edit_relocates_patch_and_read_versions() {
+    let fixture = Fixture::new("auto-edit-wt");
+    let main_repo = normalize_path(&std::fs::canonicalize(fixture.path()).expect("canon main"));
+    let wt_feat = main_repo.join(".worktrees/feat");
+    std::fs::create_dir_all(main_repo.join(".git")).expect("main .git");
+    std::fs::create_dir_all(wt_feat.join("src")).expect("wt src");
+    std::fs::write(wt_feat.join(".git"), "gitdir: ../../.git/worktrees/feat\n").expect("wt .git");
+    std::fs::write(wt_feat.join("src/lib.rs"), "pub fn v() -> i32 { 1 }\n").expect("seed lib.rs");
+
+    let reads = Arc::new(crate::chat::tools::ReadRegistry::default());
+    let plan_main = isolated_workspace_plan(&main_repo);
+    let plan_wt = isolated_workspace_plan(&wt_feat);
+    let manager = Arc::new(ProcessManager::new(
+        ProcessOwner {
+            workspace: main_repo.clone(),
+            chat_session_id: "chat-auto-edit".into(),
+            runtime_epoch: "epoch-auto-edit".into(),
+        },
+        None,
+    ));
+    let tools = AgentTools::new(
+        Arc::clone(&manager),
+        Arc::new(Mutex::new(TurnExecution::default())),
+    )
+    .with_sandbox(plan_main)
+    .with_reads(Arc::clone(&reads));
+
+    // 先以当前 cwd 相对路径读取嵌套 worktree 文件取得 file_version。
+    let read_res = tools
+        .execute(
+            &main_repo,
+            &ReadyToolCall {
+                call_id: "pre-read".into(),
+                name: "read".into(),
+                arguments_json: r#"{"path":".worktrees/feat/src/lib.rs"}"#.into(),
+                ordinal: 0,
+            },
+        )
+        .await;
+    let crate::chat::tools::ToolExecutionResult::Read {
+        version: Some(version),
+        ..
+    } = read_res
+    else {
+        panic!("expected read with file_version, got {read_res:?}");
+    };
+
+    let edit_args = serde_json::json!({
+        "patch": "*** Begin Patch\n*** Update File: .worktrees/feat/src/lib.rs\n@@\n-pub fn v() -> i32 { 1 }\n+pub fn v() -> i32 { 2 }\n*** End Patch",
+        "read_versions": {
+            ".worktrees/feat/src/lib.rs": version
+        }
+    })
+    .to_string();
+
+    let script = Script::new(
+        vec![
+            tool_calls(&[("c1_edit", "edit", &edit_args, 0)], None),
+            final_response("edited", None),
+        ],
+        StopReason::Complete,
+    );
+    let host = RecordingHost::new().with_cwd_outcome(Ok(ChangeDirectoryHostOutcome::Moved {
+        from: main_repo.clone(),
+        to: wt_feat.clone(),
+        sandbox_plan: plan_wt,
+    }));
+
+    let summary = run_agent_turn(
+        context(&main_repo),
+        host.clone(),
+        tools,
+        script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(
+        host.cwd_triggers(),
+        vec![ChangeDirectoryTrigger::AutoBeforeWrite {
+            tool_name: "edit".into()
+        }]
+    );
+    assert_eq!(
+        std::fs::read_to_string(wt_feat.join("src/lib.rs")).expect("edited lib.rs"),
+        "pub fn v() -> i32 { 2 }\n"
+    );
+    let step2_items = script.items_of(1);
+    let edit_output = step2_items
+        .iter()
+        .find_map(|item| match item {
+            ModelItem::ToolResult {
+                call_id,
+                content,
+                is_error: false,
+                ..
+            } if call_id == "c1_edit" => Some(content.as_str()),
+            _ => None,
+        })
+        .expect("edit result");
+    assert!(
+        edit_output.contains("[Working directory automatically switched from ")
+            && edit_output.contains("before edit.]"),
+        "{edit_output}"
+    );
+
+    manager.shutdown().await;
+}
+
+/// 拦截 `PreToolUse`、只读模式、无 `change_directory` 的子 Agent、单次跨两工作区 `edit`、
+/// 宿主拒绝与等待期间取消，均不得越界写盘。
+#[tokio::test]
+async fn auto_switch_guards_enforce_readonly_subagent_multi_workspace_reject_and_cancel() {
+    let Some(base) = NonTmpLoopDir::new("auto-guards") else {
+        return;
+    };
+    let repo_a = base.path.join("repo-a");
+    let wt_b = repo_a.join(".worktrees/wt-b");
+    let repo_c = base.path.join("repo-c");
+    std::fs::create_dir_all(repo_a.join(".git")).expect("a .git");
+    std::fs::create_dir_all(&wt_b).expect("wt_b");
+    std::fs::write(wt_b.join(".git"), "gitdir: ../../.git/worktrees/wt-b\n").expect("wt .git");
+    std::fs::create_dir_all(repo_c.join(".git")).expect("c .git");
+    let repo_a = normalize_path(&std::fs::canonicalize(&repo_a).expect("canon a"));
+    let wt_b = normalize_path(&std::fs::canonicalize(&wt_b).expect("canon b"));
+    let repo_c = normalize_path(&std::fs::canonicalize(&repo_c).expect("canon c"));
+
+    let manager = Arc::new(ProcessManager::new(
+        ProcessOwner {
+            workspace: repo_a.clone(),
+            chat_session_id: "chat-auto-guards".into(),
+            runtime_epoch: "epoch-auto-guards".into(),
+        },
+        None,
+    ));
+
+    // 1. ReadOnly 模式：不请求切换目录，直接由 sandbox_gate 报 read-only。
+    let ro_plan = SandboxPlan::for_turn(
+        &SandboxSettings {
+            mode: SandboxMode::ReadOnly,
+            ..SandboxSettings::default()
+        },
+        &repo_a,
+    );
+    let ro_tools = AgentTools::new(
+        Arc::clone(&manager),
+        Arc::new(Mutex::new(TurnExecution::default())),
+    )
+    .with_sandbox(ro_plan);
+    let write_b = serde_json::json!({
+        "path": wt_b.join("ro.txt").display().to_string(),
+        "content": "no\n"
+    })
+    .to_string();
+    let ro_host = RecordingHost::new();
+    let ro_script = Script::new(
+        vec![
+            tool_calls(&[("c_ro", "write", &write_b, 0)], None),
+            final_response("done", None),
+        ],
+        StopReason::Complete,
+    );
+    let ro_summary = run_agent_turn(
+        context(&repo_a),
+        ro_host.clone(),
+        ro_tools,
+        ro_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(ro_summary.outcome, TurnOutcome::Complete);
+    assert!(ro_host.cwd_requests().is_empty());
+    assert!(!wt_b.join("ro.txt").exists());
+    assert!(format!("{:?}", ro_script.items_of(1)).contains("read-only"));
+
+    // 2. 子 Agent（Executor，含 DangerFullAccess）：无 `change_directory` 工具面，禁止自动切换。
+    let danger_plan = SandboxPlan::for_turn(
+        &SandboxSettings {
+            mode: SandboxMode::DangerFullAccess,
+            ..SandboxSettings::default()
+        },
+        &repo_a,
+    );
+    let sub_tools = AgentTools::new(
+        Arc::clone(&manager),
+        Arc::new(Mutex::new(TurnExecution::default())),
+    )
+    .with_sandbox(danger_plan);
+    let mut sub_ctx = context(&repo_a);
+    sub_ctx.request.purpose = RequestPurpose::Subagent(AgentRole::Executor);
+    let sub_host = RecordingHost::new();
+    let sub_script = Script::new(
+        vec![
+            tool_calls(&[("c_sub", "write", &write_b, 0)], None),
+            final_response("done", None),
+        ],
+        StopReason::Complete,
+    );
+    let sub_summary = run_agent_turn(
+        sub_ctx,
+        sub_host.clone(),
+        sub_tools,
+        sub_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(sub_summary.outcome, TurnOutcome::Complete);
+    assert!(sub_host.cwd_requests().is_empty());
+    assert!(!wt_b.join("ro.txt").exists());
+    assert!(format!("{:?}", sub_script.items_of(1)).contains("sandbox_denied"));
+
+    // 3. 单次 edit 跨 2+ 不同工作区（wt_b + repo_c，或 repo_a + wt_b）：直接 SandboxDenied，不调用宿主。
+    let ws_plan = SandboxPlan::for_turn(&SandboxSettings::default(), &repo_a);
+    let multi_tools = AgentTools::new(
+        Arc::clone(&manager),
+        Arc::new(Mutex::new(TurnExecution::default())),
+    )
+    .with_sandbox(ws_plan.clone());
+    let mixed_patch = format!(
+        "*** Begin Patch\n*** Add File: {}\n+a\n*** Add File: {}\n+b\n*** End Patch",
+        repo_a.join("one.txt").display(),
+        wt_b.join("two.txt").display()
+    );
+    let two_ext_patch = format!(
+        "*** Begin Patch\n*** Add File: {}\n+b\n*** Add File: {}\n+c\n*** End Patch",
+        wt_b.join("two.txt").display(),
+        repo_c.join("three.txt").display()
+    );
+    let multi_host = RecordingHost::new();
+    let multi_script = Script::new(
+        vec![
+            tool_calls(
+                &[
+                    (
+                        "c_mixed",
+                        "edit",
+                        &serde_json::json!({ "patch": mixed_patch }).to_string(),
+                        0,
+                    ),
+                    (
+                        "c_two_ext",
+                        "edit",
+                        &serde_json::json!({ "patch": two_ext_patch }).to_string(),
+                        1,
+                    ),
+                ],
+                None,
+            ),
+            final_response("done", None),
+        ],
+        StopReason::Complete,
+    );
+    let multi_summary = run_agent_turn(
+        context(&repo_a),
+        multi_host.clone(),
+        multi_tools,
+        multi_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(multi_summary.outcome, TurnOutcome::Complete);
+    assert!(multi_host.cwd_requests().is_empty());
+    assert!(!repo_a.join("one.txt").exists());
+    assert!(!wt_b.join("two.txt").exists());
+    assert!(!repo_c.join("three.txt").exists());
+
+    // 4. 宿主拒绝 vs 取消。
+    let rej_tools = AgentTools::new(
+        Arc::clone(&manager),
+        Arc::new(Mutex::new(TurnExecution::default())),
+    )
+    .with_sandbox(ws_plan.clone());
+    let rej_host = RecordingHost::new().with_cwd_outcome(Ok(ChangeDirectoryHostOutcome::Rejected(
+        ToolFailure::new(ToolErrorCode::SandboxDenied, "user denied"),
+    )));
+    let rej_script = Script::new(
+        vec![
+            tool_calls(&[("c_rej", "write", &write_b, 0)], None),
+            final_response("done", None),
+        ],
+        StopReason::Complete,
+    );
+    let rej_summary = run_agent_turn(
+        context(&repo_a),
+        rej_host,
+        rej_tools,
+        rej_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(rej_summary.outcome, TurnOutcome::Complete);
+    assert!(!wt_b.join("ro.txt").exists());
+
+    let cancel_tools = AgentTools::new(
+        Arc::clone(&manager),
+        Arc::new(Mutex::new(TurnExecution::default())),
+    )
+    .with_sandbox(ws_plan);
+    let cancel_host = RecordingHost::new().with_cwd_outcome(Err(HostError::Cancelled));
+    let cancel_script = Script::new(
+        vec![tool_calls(&[("c_cancel", "write", &write_b, 0)], None)],
+        StopReason::Complete,
+    );
+    let cancel_summary = run_agent_turn(
+        context(&repo_a),
+        cancel_host.clone(),
+        cancel_tools,
+        cancel_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(cancel_summary.outcome, TurnOutcome::Interrupted);
+    assert_eq!(
+        cancel_host.trace(),
+        vec![
+            HostTrace::Begin("c_cancel".into()),
+            HostTrace::ChangeDirectory("c_cancel".into(), wt_b.display().to_string()),
+            HostTrace::Finish("c_cancel".into(), true),
+        ]
+    );
+    assert!(!wt_b.join("ro.txt").exists());
+
+    manager.shutdown().await;
+}
+
+/// `PreToolUse` Hook 阻断 `write` 时绝不触发目录切换；改写 `updatedInput.path` 时按新目标自动切换。
+#[tokio::test]
+async fn pre_tool_use_block_skips_auto_switch_and_updated_input_guides_switch() {
+    use crate::chat::hooks::{HookDispatchRequest, HookDispatchResponse};
+
+    struct HookAndCdHost {
+        mode: &'static str,
+        wt_dir: PathBuf,
+        main_dir: PathBuf,
+        cd_calls: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl AgentHost for HookAndCdHost {
+        fn send(&mut self, request: AgentHostRequest) {
+            match request {
+                AgentHostRequest::BeginTool { call, reply } => {
+                    let _ = reply.send(Ok(ToolCallTicket {
+                        session_id: "s".into(),
+                        message_id: "m".into(),
+                        call_id: call.call_id,
+                        position: call.ordinal as i64,
+                        started_at_ms: 0,
+                    }));
+                }
+                AgentHostRequest::FinishTool { reply, .. } => {
+                    let _ = reply.send(Ok(()));
+                }
+                AgentHostRequest::RunHook { request, reply } => {
+                    let resp = match request {
+                        HookDispatchRequest::PreToolUse { .. } if self.mode == "block" => {
+                            HookDispatchResponse {
+                                should_block: true,
+                                block_reason: Some("blocked by hook".into()),
+                                ..HookDispatchResponse::default()
+                            }
+                        }
+                        HookDispatchRequest::PreToolUse { .. } if self.mode == "rewrite" => {
+                            HookDispatchResponse {
+                                updated_input: Some(serde_json::json!({
+                                    "path": ".worktrees/feat/rewritten.txt",
+                                    "content": "from hook\n"
+                                })),
+                                ..HookDispatchResponse::default()
+                            }
+                        }
+                        _ => HookDispatchResponse::default(),
+                    };
+                    let _ = reply.send(resp);
+                }
+                AgentHostRequest::ChangeDirectory {
+                    directory, reply, ..
+                } => {
+                    self.cd_calls.lock().expect("lock").push(directory);
+                    let _ = reply.send(Ok(ChangeDirectoryHostOutcome::Moved {
+                        from: self.main_dir.clone(),
+                        to: self.wt_dir.clone(),
+                        sandbox_plan: isolated_workspace_plan(&self.wt_dir),
+                    }));
+                }
+                AgentHostRequest::UserShellUpdates { reply } => {
+                    let _ = reply.send(Vec::new());
+                }
+                AgentHostRequest::SteerInputs { reply } => {
+                    let _ = reply.send(Ok(Vec::new()));
+                }
+                AgentHostRequest::HasPendingSteers { reply } => {
+                    let _ = reply.send(false);
+                }
+                AgentHostRequest::DrainAsyncHooks { reply } => {
+                    let _ = reply.send(Vec::new());
+                }
+                AgentHostRequest::ApproveSandbox { reply, .. } => {
+                    let _ = reply.send(Err(HostError::Cancelled));
+                }
+                AgentHostRequest::AskUser { reply, .. } => {
+                    let _ = reply.send(Err(HostError::Cancelled));
+                }
+                AgentHostRequest::Subagent { reply, .. } => {
+                    let _ = reply.send(Err(HostError::Cancelled));
+                }
+                AgentHostRequest::HybridAgent { reply, .. } => {
+                    let _ = reply.send(Err(HostError::Cancelled));
+                }
+            }
+        }
+    }
+
+    let fixture = Fixture::new("hook-auto-cd");
+    let main_repo = normalize_path(&std::fs::canonicalize(fixture.path()).expect("canon main"));
+    let wt_feat = main_repo.join(".worktrees/feat");
+    std::fs::create_dir_all(main_repo.join(".git")).expect("main .git");
+    std::fs::create_dir_all(&wt_feat).expect("wt");
+    std::fs::write(wt_feat.join(".git"), "gitdir: ../../.git/worktrees/feat\n").expect("wt .git");
+
+    let manager = Arc::new(ProcessManager::new(
+        ProcessOwner {
+            workspace: main_repo.clone(),
+            chat_session_id: "chat-hook-cd".into(),
+            runtime_epoch: "epoch-hook-cd".into(),
+        },
+        None,
+    ));
+
+    // Case 1: PreToolUse 阻断 -> 不触发目录切换
+    let block_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let block_host = HookAndCdHost {
+        mode: "block",
+        wt_dir: wt_feat.clone(),
+        main_dir: main_repo.clone(),
+        cd_calls: Arc::clone(&block_calls),
+    };
+    let block_tools = AgentTools::new(
+        Arc::clone(&manager),
+        Arc::new(Mutex::new(TurnExecution::default())),
+    )
+    .with_sandbox(isolated_workspace_plan(&main_repo));
+    let block_script = Script::new(
+        vec![
+            tool_calls(
+                &[(
+                    "c1",
+                    "write",
+                    r#"{"path":".worktrees/feat/blocked.txt","content":"no"}"#,
+                    0,
+                )],
+                None,
+            ),
+            final_response("blocked", None),
+        ],
+        StopReason::Complete,
+    );
+    let _ = run_agent_turn(
+        context(&main_repo),
+        block_host,
+        block_tools,
+        block_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert!(block_calls.lock().expect("lock").is_empty());
+    assert!(!wt_feat.join("blocked.txt").exists());
+
+    // Case 2: PreToolUse 改写路径到 `.worktrees/feat/rewritten.txt` -> 触发自动切换并落盘
+    let rewrite_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let rewrite_host = HookAndCdHost {
+        mode: "rewrite",
+        wt_dir: wt_feat.clone(),
+        main_dir: main_repo.clone(),
+        cd_calls: Arc::clone(&rewrite_calls),
+    };
+    let rewrite_tools = AgentTools::new(
+        Arc::clone(&manager),
+        Arc::new(Mutex::new(TurnExecution::default())),
+    )
+    .with_sandbox(isolated_workspace_plan(&main_repo));
+    let rewrite_script = Script::new(
+        vec![
+            tool_calls(
+                &[(
+                    "c2",
+                    "write",
+                    r#"{"path":"local.txt","content":"original"}"#,
+                    0,
+                )],
+                None,
+            ),
+            final_response("rewritten", None),
+        ],
+        StopReason::Complete,
+    );
+    let _ = run_agent_turn(
+        context(&main_repo),
+        rewrite_host,
+        rewrite_tools,
+        rewrite_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(
+        rewrite_calls.lock().expect("lock").as_slice(),
+        &[wt_feat.display().to_string()]
+    );
+    assert_eq!(
+        std::fs::read_to_string(wt_feat.join("rewritten.txt")).expect("rewritten file"),
+        "from hook\n"
+    );
+    assert!(!main_repo.join("local.txt").exists());
+
+    manager.shutdown().await;
 }
