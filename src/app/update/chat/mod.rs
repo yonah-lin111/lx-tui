@@ -40,6 +40,7 @@ mod process;
 pub mod recap;
 pub mod report_fill;
 pub mod rewind;
+mod rewind_system;
 mod session;
 mod slash;
 mod slash_model;
@@ -51,6 +52,7 @@ mod subagent_page;
 mod task_page;
 mod thinking;
 pub mod title;
+pub mod usage;
 pub mod user_shell;
 mod view;
 mod viewport;
@@ -188,6 +190,7 @@ pub use title::{
     apply_generated_session_title, cancel_session_title, flush_prompt_title_action,
     maybe_schedule_session_title, on_prompt_block_title_generated, take_pending_session_title,
 };
+pub use usage::{apply_usage_card, set_message_usage_cards, usage_command};
 pub use user_shell::{
     apply_user_shell_snapshot, cancel_user_shells, on_user_shell_begun, on_user_shell_cancelled,
     on_user_shell_rejected, on_user_shell_spawn_failed, on_user_shell_spawned,

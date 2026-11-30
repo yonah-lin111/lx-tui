@@ -21,6 +21,7 @@ use super::Database;
 mod active_workspaces;
 mod chat;
 mod chat_load;
+mod chat_sidecars;
 mod layout;
 mod workspace;
 
@@ -40,6 +41,7 @@ pub struct RewindView {
     pub cwd: Option<PathBuf>,
     pub cwd_switches: Vec<crate::db::chat::CwdSwitchRecord>,
     pub recaps: Vec<crate::db::chat::MessageRecap>,
+    pub usage_cards: Vec<crate::db::chat::MessageUsageCard>,
     pub hook_events: Vec<crate::db::chat::HookEventRecord>,
     pub revision: i64,
 }
@@ -330,7 +332,9 @@ impl Persistence {
             | Effect::DrainSubagentReports { .. }
             | Effect::LoadExternalAgents { .. }
             | Effect::StopExternalAgents { .. }
-            | Effect::CancelExternalAgents { .. } => {
+            | Effect::CancelExternalAgents { .. }
+            | Effect::ReleasePanes(_)
+            | Effect::ReconcileMcpRoots { .. } => {
                 tracing::warn!(target: "lx::event", "subagent effect reached the persistence pump");
                 false
             }
@@ -657,6 +661,8 @@ impl Persistence {
             | Effect::RevertCompact(_)
             | Effect::RevertModelSwitch(_)
             | Effect::DeleteRecap(_)
+            | Effect::RequestUsageSnapshot(_)
+            | Effect::DeleteUsageCard(_)
             | Effect::GenerateSessionTitle { .. }
             | Effect::GenerateRecap { .. }
             | Effect::GeneratePromptBlockTitle { .. }
@@ -734,6 +740,8 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::LoadExternalAgents { .. }
             | Effect::StopExternalAgents { .. }
             | Effect::CancelExternalAgents { .. }
+            | Effect::ReleasePanes(_)
+            | Effect::ReconcileMcpRoots { .. }
             | Effect::SetExternalAgentModel { .. }
             | Effect::SetExternalDefaultModel { .. }
             // 面板追问/steer/报告要由 `apply_subagent_effects` 做 resume + 入队，持久化泵不能吞掉。
@@ -751,6 +759,8 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::RevertCompact(_)
             | Effect::RevertModelSwitch(_)
             | Effect::DeleteRecap(_)
+            | Effect::RequestUsageSnapshot(_)
+            | Effect::DeleteUsageCard(_)
             | Effect::GenerateSessionTitle { .. }
             | Effect::GenerateRecap { .. }
             | Effect::GeneratePromptBlockTitle { .. }

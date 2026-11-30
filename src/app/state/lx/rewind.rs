@@ -28,6 +28,8 @@ pub enum RewindAction {
     RestoreModel,
     /// 删除一条 recap（只删回顾，不动消息与文件）。
     DeleteRecap,
+    /// 删除一条 `/usage` 卡片（只删卡片，不动消息与文件）。
+    DeleteUsage,
 }
 
 impl RewindAction {
@@ -49,6 +51,7 @@ impl RewindAction {
             Self::RestoreCompact => "restore_compact",
             Self::RestoreModel => "restore_model",
             Self::DeleteRecap => "delete_recap",
+            Self::DeleteUsage => "delete_usage",
         }
     }
 
@@ -85,6 +88,8 @@ pub enum RewindTargetKind {
     ModelSwitch,
     /// 消息 recap（只删除回顾）。
     Recap,
+    /// `/usage` 用量快照卡片（只删除卡片）。
+    Usage,
     /// `/report` 总结检查点（只删除该报告条目）。
     Report,
 }
@@ -162,6 +167,7 @@ pub enum RewindScope {
     Compact,
     ModelSwitch,
     Recap,
+    Usage,
     /// 详情 composer 的 `/rewind` 确认。
     Detail,
 }
@@ -230,6 +236,17 @@ impl RewindPanel {
         }
     }
 
+    /// `/usage` 卡片的面板：只有「删除用量卡」与「取消」。
+    pub fn for_usage() -> Self {
+        Self {
+            window: PanelWindow::new(0),
+            snapshot: SnapshotState::KnownEmpty,
+            actions: vec![RewindAction::DeleteUsage, RewindAction::Cancel],
+            detail: None,
+            report: false,
+        }
+    }
+
     /// 详情 composer 的轮次撤销：与主 `/rewind` 相同的四项动作（默认第一项）。
     pub fn for_detail(kind: super::detail::DetailRewindKind, snapshot: SnapshotState) -> Self {
         Self {
@@ -273,6 +290,8 @@ impl RewindPanel {
             RewindScope::ModelSwitch
         } else if self.actions.contains(&RewindAction::DeleteRecap) {
             RewindScope::Recap
+        } else if self.actions.contains(&RewindAction::DeleteUsage) {
+            RewindScope::Usage
         } else {
             RewindScope::Turn
         }

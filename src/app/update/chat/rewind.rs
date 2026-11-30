@@ -173,7 +173,8 @@ fn arm(state: &mut AppState, pane: PaneId) -> Option<()> {
             .any(|message| message.role == "user" && !message.is_user_shell())
             && target.lx.compact.checkpoints.is_empty()
             && target.lx.model_switch.switches.is_empty()
-            && target.lx.recap.entries.is_empty())
+            && target.lx.recap.entries.is_empty()
+            && target.lx.usage_cards.entries.is_empty())
     {
         return None;
     }
@@ -204,7 +205,7 @@ pub fn select_latest(state: &mut AppState, pane: PaneId) -> Option<()> {
             return None;
         }
         let session_id = target.lx.chat.session_id.clone()?;
-        let mut latest: Option<(i64, LatestKind)> = None;
+        let mut latest: Option<(i64, i64, LatestKind)> = None;
         if let Some(message) = target
             .lx
             .chat
@@ -213,7 +214,7 @@ pub fn select_latest(state: &mut AppState, pane: PaneId) -> Option<()> {
             .rev()
             .find(|message| message.role == "user" && !message.is_user_shell())
         {
-            consider_latest(&mut latest, message.sequence, LatestKind::Turn);
+            consider_latest(&mut latest, message.sequence, 0, LatestKind::Turn);
         }
         if let Some(checkpoint) = target
             .lx
@@ -223,24 +224,40 @@ pub fn select_latest(state: &mut AppState, pane: PaneId) -> Option<()> {
             .rev()
             .find(|checkpoint| checkpoint.active)
         {
-            consider_latest(&mut latest, checkpoint.sequence, LatestKind::Compact);
+            consider_latest(&mut latest, checkpoint.sequence, 0, LatestKind::Compact);
         }
         if let Some(switch) = target.lx.model_switch.switches.last() {
-            consider_latest(&mut latest, switch.sequence, LatestKind::ModelSwitch);
+            consider_latest(&mut latest, switch.sequence, 0, LatestKind::ModelSwitch);
         }
-        if let Some((_, recap)) = latest_recap(&target.lx.recap) {
-            consider_latest(&mut latest, recap.end_sequence, LatestKind::Recap);
+        if let Some((_, recap)) = super::rewind_system::latest_recap(&target.lx.recap) {
+            consider_latest(
+                &mut latest,
+                recap.end_sequence,
+                recap.created_at_ms,
+                LatestKind::Recap,
+            );
         }
-        let kind = latest.map(|(_, kind)| kind)?;
+        if let Some((_, usage_card)) = super::usage::latest_usage(&target.lx.usage_cards) {
+            consider_latest(
+                &mut latest,
+                usage_card.end_sequence,
+                usage_card.created_at_ms,
+                LatestKind::Usage,
+            );
+        }
+        let kind = latest.map(|(_, _, kind)| kind)?;
         (session_id, kind)
     };
     // 开始撤销即取消在途 recap：避免回执在时间线被改动后重新挂回。
     let _ = super::recap::cancel_pending_recap(state, pane);
     match kind {
         LatestKind::Turn => select_turn(state, pane, &session_id),
-        LatestKind::Compact => select_compact(state, pane, &session_id),
-        LatestKind::ModelSwitch => select_model_switch(state, pane, &session_id),
-        LatestKind::Recap => select_recap(state, pane, &session_id),
+        LatestKind::Compact => super::rewind_system::select_compact(state, pane, &session_id),
+        LatestKind::ModelSwitch => {
+            super::rewind_system::select_model_switch(state, pane, &session_id)
+        }
+        LatestKind::Recap => super::rewind_system::select_recap(state, pane, &session_id),
+        LatestKind::Usage => super::usage::select_usage(state, pane, &session_id),
     }
 }
 
@@ -251,22 +268,20 @@ enum LatestKind {
     Compact,
     ModelSwitch,
     Recap,
+    Usage,
 }
 
-fn consider_latest(best: &mut Option<(i64, LatestKind)>, sequence: i64, kind: LatestKind) {
-    if best.as_ref().is_none_or(|(current, _)| sequence > *current) {
-        *best = Some((sequence, kind));
+fn consider_latest(
+    best: &mut Option<(i64, i64, LatestKind)>,
+    sequence: i64,
+    tie_break_ms: i64,
+    kind: LatestKind,
+) {
+    if best.as_ref().is_none_or(|(cur_seq, cur_ms, _)| {
+        sequence > *cur_seq || (sequence == *cur_seq && tie_break_ms > *cur_ms)
+    }) {
+        *best = Some((sequence, tie_break_ms, kind));
     }
-}
-
-/// 最新一条 recap（按挂接消息的 sequence 排序）。
-fn latest_recap(
-    recap: &crate::app::state::lx::LxRecap,
-) -> Option<(&String, &crate::app::state::lx::MessageRecapView)> {
-    recap
-        .entries
-        .iter()
-        .max_by_key(|(_, value)| value.end_sequence)
 }
 
 /// 选中最新用户轮次（文件 scope + 对话）。
@@ -307,82 +322,6 @@ fn select_turn(state: &mut AppState, pane: PaneId, session_id: &str) -> Option<(
         session_id: session_id.to_string(),
         user_message_id,
     });
-    Some(())
-}
-
-/// 选中最新模型切换条目（只回滚模型，不碰消息与文件）。
-fn select_model_switch(state: &mut AppState, pane: PaneId, session_id: &str) -> Option<()> {
-    let target = state.pane_anywhere(pane)?;
-    let switch = target.lx.model_switch.switches.last()?;
-    let switch_id = switch.id.clone();
-    let revision = target.lx.chat.revision;
-    let input_at_open = target.lx.input.clone();
-    let target = state.pane_mut_anywhere(pane)?;
-    target.lx.rewind.armed_at = None;
-    target.lx.rewind.snapshot = SnapshotState::KnownEmpty;
-    target.lx.rewind.selected = Some(RewindTarget {
-        session_id: session_id.to_string(),
-        user_message_id: switch_id.clone(),
-        expected_revision: revision,
-        pane,
-        input_at_open,
-        user_text: String::new(),
-        kind: crate::app::state::RewindTargetKind::ModelSwitch,
-    });
-    target.lx.rewind.panel = None;
-    target.lx.chat.follow_bottom = true;
-    target.lx.rewind.center_target = Some(switch_id);
-    Some(())
-}
-
-/// 选中最新 recap 条目（只删回顾，不碰消息与文件）。
-fn select_recap(state: &mut AppState, pane: PaneId, session_id: &str) -> Option<()> {
-    let target = state.pane_anywhere(pane)?;
-    let (message_id, _) = latest_recap(&target.lx.recap)?;
-    let message_id = message_id.clone();
-    let revision = target.lx.chat.revision;
-    let input_at_open = target.lx.input.clone();
-    let target = state.pane_mut_anywhere(pane)?;
-    target.lx.rewind.armed_at = None;
-    target.lx.rewind.snapshot = SnapshotState::KnownEmpty;
-    target.lx.rewind.selected = Some(RewindTarget {
-        session_id: session_id.to_string(),
-        user_message_id: message_id.clone(),
-        expected_revision: revision,
-        pane,
-        input_at_open,
-        user_text: String::new(),
-        kind: crate::app::state::RewindTargetKind::Recap,
-    });
-    target.lx.rewind.panel = None;
-    target.lx.chat.follow_bottom = true;
-    target.lx.rewind.center_target = Some(message_id);
-    Some(())
-}
-
-/// 选中最近的 compact 检查点：只冻结检查点 id 与 revision，不请求文件预检。
-fn select_compact(state: &mut AppState, pane: PaneId, session_id: &str) -> Option<()> {
-    let target = state.pane_anywhere(pane)?;
-    // 自动压缩检查点不可撤销；只有最新 active 且为手动压缩时才作为目标。
-    let checkpoint = target.lx.compact.rewindable()?.clone();
-    let revision = target.lx.chat.revision;
-    let input_at_open = target.lx.input.clone();
-    let target = state.pane_mut_anywhere(pane)?;
-    target.lx.rewind.armed_at = None;
-    // compact 撤销不涉及文件：快照状态固定为“无文件动作可用”的已知空。
-    target.lx.rewind.snapshot = SnapshotState::KnownEmpty;
-    target.lx.rewind.selected = Some(RewindTarget {
-        session_id: session_id.to_string(),
-        user_message_id: checkpoint.id.clone(),
-        expected_revision: revision,
-        pane,
-        input_at_open,
-        user_text: String::new(),
-        kind: crate::app::state::RewindTargetKind::Compact,
-    });
-    target.lx.rewind.panel = None;
-    target.lx.chat.follow_bottom = true;
-    target.lx.rewind.center_target = Some(checkpoint.id);
     Some(())
 }
 
@@ -433,6 +372,7 @@ fn open_panel(state: &mut AppState, pane: PaneId) -> bool {
         crate::app::state::RewindTargetKind::Compact => RewindPanel::for_compact(),
         crate::app::state::RewindTargetKind::ModelSwitch => RewindPanel::for_model_switch(),
         crate::app::state::RewindTargetKind::Recap => RewindPanel::for_recap(),
+        crate::app::state::RewindTargetKind::Usage => RewindPanel::for_usage(),
         // 报告只走详情 composer，主 `/rewind` 不会选中它。
         crate::app::state::RewindTargetKind::Report => return false,
     };
@@ -535,15 +475,19 @@ pub fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
     match selected.kind {
         // compact 撤销只回退上下文指针：不建文件操作、不碰消息。
         crate::app::state::RewindTargetKind::Compact => {
-            return apply_compact_enter(state, pane, &selected);
+            return super::rewind_system::apply_compact_enter(state, pane, &selected);
         }
         // 模型切换只回滚会话模型并删除时间线条目。
         crate::app::state::RewindTargetKind::ModelSwitch => {
-            return apply_model_switch_enter(state, pane, &selected, action);
+            return super::rewind_system::apply_model_switch_enter(state, pane, &selected, action);
         }
         // recap 只删除回顾，不动消息与文件。
         crate::app::state::RewindTargetKind::Recap => {
-            return apply_recap_enter(state, pane, &selected, action);
+            return super::rewind_system::apply_recap_enter(state, pane, &selected, action);
+        }
+        // `/usage` 只删除卡片，不动消息与文件。
+        crate::app::state::RewindTargetKind::Usage => {
+            return super::usage::apply_usage_enter(state, pane, &selected, action);
         }
         // 报告只走详情 composer，主 `/rewind` 不会选中它。
         crate::app::state::RewindTargetKind::Report => return false,
@@ -580,121 +524,6 @@ pub fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
         user_text: selected.user_text.clone(),
         operation_id,
     }));
-    true
-}
-
-/// compact 撤销执行：冻结检查点 id 与 revision，入队 `RevertCompact`。
-fn apply_compact_enter(state: &mut AppState, pane: PaneId, selected: &RewindTarget) -> bool {
-    let Some(workspace) = state.chat_session_key_for_pane(pane) else {
-        show_lx_hint(
-            state,
-            pane,
-            InputHintLevel::Error,
-            text::LX_CHAT_NO_WORKSPACE,
-        );
-        return true;
-    };
-    let operation_id = crate::db::new_external_id("compact-rewind-op");
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
-    };
-    target.lx.rewind.executing = Some(RewindExecution {
-        operation_id: operation_id.clone(),
-        action: RewindAction::RestoreCompact,
-        target: selected.clone(),
-    });
-    target.lx.rewind.panel = None;
-    target.lx.slash = None;
-    state.effects.push(Effect::RevertCompact(
-        crate::app::effects::CompactRevertRequest {
-            pane,
-            workspace,
-            session_id: selected.session_id.clone(),
-            checkpoint_id: selected.user_message_id.clone(),
-            expected_revision: selected.expected_revision,
-            operation_id,
-        },
-    ));
-    true
-}
-
-/// 模型切换撤销执行：冻结切换 id 与 revision，入队 `RevertModelSwitch`。
-fn apply_model_switch_enter(
-    state: &mut AppState,
-    pane: PaneId,
-    selected: &RewindTarget,
-    action: RewindAction,
-) -> bool {
-    let Some(workspace) = state.chat_session_key_for_pane(pane) else {
-        show_lx_hint(
-            state,
-            pane,
-            InputHintLevel::Error,
-            text::LX_CHAT_NO_WORKSPACE,
-        );
-        return true;
-    };
-    let operation_id = crate::db::new_external_id("model-rewind-op");
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
-    };
-    target.lx.rewind.executing = Some(RewindExecution {
-        operation_id: operation_id.clone(),
-        action,
-        target: selected.clone(),
-    });
-    target.lx.rewind.panel = None;
-    target.lx.slash = None;
-    state.effects.push(Effect::RevertModelSwitch(
-        crate::app::effects::ModelSwitchRevertRequest {
-            pane,
-            workspace,
-            session_id: selected.session_id.clone(),
-            switch_id: selected.user_message_id.clone(),
-            expected_revision: selected.expected_revision,
-            operation_id,
-        },
-    ));
-    true
-}
-
-/// recap 撤销执行：冻结消息 id 与 revision，入队 `DeleteRecap`。
-fn apply_recap_enter(
-    state: &mut AppState,
-    pane: PaneId,
-    selected: &RewindTarget,
-    action: RewindAction,
-) -> bool {
-    let Some(workspace) = state.chat_session_key_for_pane(pane) else {
-        show_lx_hint(
-            state,
-            pane,
-            InputHintLevel::Error,
-            text::LX_CHAT_NO_WORKSPACE,
-        );
-        return true;
-    };
-    let operation_id = crate::db::new_external_id("recap-rewind-op");
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
-    };
-    target.lx.rewind.executing = Some(RewindExecution {
-        operation_id: operation_id.clone(),
-        action,
-        target: selected.clone(),
-    });
-    target.lx.rewind.panel = None;
-    target.lx.slash = None;
-    state.effects.push(Effect::DeleteRecap(
-        crate::app::effects::RecapDeleteRequest {
-            pane,
-            workspace,
-            session_id: selected.session_id.clone(),
-            message_id: selected.user_message_id.clone(),
-            expected_revision: selected.expected_revision,
-            operation_id,
-        },
-    ));
     true
 }
 

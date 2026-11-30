@@ -202,9 +202,13 @@ pub(crate) fn poll_active_agents_with_tracker(
     let mut ids = state.active_pane_ids();
     for id in state.all_active_pty_pane_ids() {
         if !ids.contains(&id)
-            && state
-                .pane_anywhere(id)
-                .is_some_and(|pane| pane.restoring_agent.is_some())
+            && state.pane_anywhere(id).is_some_and(|pane| {
+                pane.restoring_agent.is_some()
+                    || pane
+                        .agent
+                        .as_ref()
+                        .is_some_and(|snap| snap.state == crate::detect::AgentState::Working)
+            })
         {
             ids.push(id);
         }
@@ -239,6 +243,7 @@ pub(crate) fn poll_active_agents_with_tracker(
                 target.restoring_agent = None;
             }
         }
+        let mut detected_agent_cwd: Option<(crate::detect::AgentKind, std::path::PathBuf)> = None;
         if let Some(target) = state.pane_mut_anywhere(id) {
             if let Some(snap) = snapshot.as_ref()
                 && let Some(info) = proc_info.as_ref()
@@ -246,6 +251,13 @@ pub(crate) fn poll_active_agents_with_tracker(
                 let pid_changed = target.terminal_agent_pid != Some(info.pid);
                 target.terminal_agent_pid = Some(info.pid);
                 target.terminal_in_shell = false;
+                let agent_cwd = crate::platform::process_cwd(info.pid);
+                if target.terminal_agent_cwd != agent_cwd {
+                    target.terminal_agent_cwd = agent_cwd.clone();
+                    if let Some(cwd) = agent_cwd {
+                        detected_agent_cwd = Some((snap.kind, cwd));
+                    }
+                }
                 if target.terminal_agent_command.is_none() {
                     target.terminal_agent_command =
                         Some(derive_manual_agent_command(snap.kind, info));
@@ -258,6 +270,8 @@ pub(crate) fn poll_active_agents_with_tracker(
                 }
             } else if snapshot.is_none() {
                 target.terminal_agent_pid = None;
+                target.terminal_agent_cwd = None;
+                target.terminal_session_cwd = None;
                 target.terminal_in_shell = is_idle_shell_process(proc_info.as_ref());
                 if let Some(ref mut t) = tracker {
                     t.clear_pane(id);
@@ -265,6 +279,11 @@ pub(crate) fn poll_active_agents_with_tracker(
             }
         }
         if update::update_pane_agent(state, id, snapshot) {
+            changed = true;
+        }
+        if let Some((kind, cwd)) = detected_agent_cwd
+            && update::apply_agent_cwd_signal(state, id, kind, &cwd)
+        {
             changed = true;
         }
     }
@@ -330,6 +349,17 @@ pub(crate) fn apply_pty_effects_with_host(
     sender: &mpsc::UnboundedSender<AppEvent>,
     host_db: Option<&Path>,
 ) -> bool {
+    apply_pty_effects_with_tracker(state, sessions, sender, host_db, None)
+}
+
+/// 执行终端 PTY 生命周期效应，并在重启窗格时清理会话追踪器状态。
+pub(crate) fn apply_pty_effects_with_tracker(
+    state: &mut AppState,
+    sessions: &mut HashMap<PaneId, PtySession>,
+    sender: &mpsc::UnboundedSender<AppEvent>,
+    host_db: Option<&Path>,
+    mut tracker: Option<&mut super::agent_session::AgentSessionTracker>,
+) -> bool {
     if !state
         .effects
         .iter()
@@ -344,6 +374,9 @@ pub(crate) fn apply_pty_effects_with_host(
         if let Effect::RestartPanePty { pane } = effect {
             if let Some(mut old) = sessions.remove(&pane) {
                 old.kill();
+            }
+            if let Some(ref mut tracker) = tracker {
+                tracker.clear_pane(pane);
             }
             restarted = true;
         } else {
@@ -373,13 +406,15 @@ pub(crate) fn reconcile_sessions_with_host(
     sessions: &mut HashMap<PaneId, PtySession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
     host_db: Option<&Path>,
-) {
+) -> bool {
+    let mut removed = false;
     sessions.retain(|id, session| {
         let alive = state
             .pane_anywhere(*id)
             .is_some_and(|pane| pane.kind == PaneKind::Terminal);
         if !alive {
             session.kill();
+            removed = true;
         }
         alive
     });
@@ -423,6 +458,7 @@ pub(crate) fn reconcile_sessions_with_host(
             Err(error) => tracing::error!(pane = id.raw(), %error, "pty spawn failed"),
         }
     }
+    removed
 }
 
 /// 随几何变化同步 PTY 窗口尺寸。

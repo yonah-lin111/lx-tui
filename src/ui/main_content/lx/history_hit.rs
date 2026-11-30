@@ -127,15 +127,29 @@ fn target_row_range(
         .position(|message| message.id == target_id)
     {
         if lx.rewind.selected.as_ref().is_some_and(|selected| {
-            selected.kind == crate::app::state::RewindTargetKind::Recap
-                && selected.user_message_id == target_id
+            matches!(
+                selected.kind,
+                crate::app::state::RewindTargetKind::Recap
+                    | crate::app::state::RewindTargetKind::Usage
+            ) && selected.user_message_id == target_id
         }) {
+            let target_is_usage = lx.rewind.selected.as_ref().is_some_and(|selected| {
+                selected.kind == crate::app::state::RewindTargetKind::Usage
+            });
             for entry in &snapshot.entries {
                 for block in &entry.blocks {
-                    if matches!(
-                        block.source,
-                        history::BlockSource::Recap { message_index } if message_index == index
-                    ) {
+                    let matched = if target_is_usage {
+                        matches!(
+                            block.source,
+                            history::BlockSource::Usage { message_index } if message_index == index
+                        )
+                    } else {
+                        matches!(
+                            block.source,
+                            history::BlockSource::Recap { message_index } if message_index == index
+                        )
+                    };
+                    if matched {
                         return Some((block.start, block.start.saturating_add(block.rows)));
                     }
                 }
@@ -804,6 +818,9 @@ fn target_of(kind: &history::CardKind) -> CardTarget {
             }
         }
         history::CardKind::Recap { message_id } => CardTarget::Recap {
+            message_id: message_id.clone(),
+        },
+        history::CardKind::Usage { message_id } => CardTarget::Usage {
             message_id: message_id.clone(),
         },
         history::CardKind::Report {

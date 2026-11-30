@@ -79,7 +79,6 @@ pub fn apply_openclaw_status(
     lx.chat.status.variant = None;
     lx.chat.status.context_limit = lx.openclaw.context_window;
     lx.chat.status.input_tokens = lx.openclaw.context_tokens;
-    lx.chat.status.cache_hit_percent = None;
     lx.chat.status.streaming = lx.chat.request.is_busy() || lx.chat.status.streaming;
 }
 

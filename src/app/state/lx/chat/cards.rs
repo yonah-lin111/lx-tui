@@ -38,6 +38,8 @@ pub enum CardTarget {
     DownloadOriginalImage { attachment_id: String },
     /// 消息尾部 recap 系统事件卡（按消息 ID 定位）。
     Recap { message_id: String },
+    /// 消息尾部 `/usage` 系统事件卡（按消息 ID 定位）。
+    Usage { message_id: String },
     /// 子 agent 汇报块（按消息 ID + agent ID 定位；槽位 `report:<agent_id>`）。
     Report {
         message_id: String,

@@ -392,3 +392,37 @@ fn restore_active_workspaces_syncs_todo_scope_to_restored_active_workspace() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn standalone_lx_shutdown_never_overwrites_host_active_workspaces() {
+    let root = temp_dir("standalone-isolation");
+    let host_ws = root.join("host-repo");
+    let nested_wt = root.join("other-worktree");
+    std::fs::create_dir_all(&host_ws).unwrap();
+    std::fs::create_dir_all(&nested_wt).unwrap();
+
+    let db = Database::open(&root.join("lx.db")).expect("open db");
+    let expected = PersistedActiveWorkspaces {
+        open: vec![PersistedOpenWorkspace {
+            path: host_ws.clone(),
+            name: "host-repo".into(),
+            is_active: true,
+        }],
+        groups: vec![],
+    };
+    db.save_active_workspaces(&expected).unwrap();
+
+    let mut persistence = Persistence::with_database(db);
+    let mut standalone = AppState::standalone_lx();
+    standalone.workspaces[0] = Workspace::single_terminal("nested".into(), Some(nested_wt));
+
+    persistence.shutdown(&mut standalone);
+
+    let reloaded = persistence
+        .database()
+        .expect("db")
+        .load_active_workspaces()
+        .expect("load");
+    assert_eq!(reloaded, expected);
+    let _ = std::fs::remove_dir_all(&root);
+}

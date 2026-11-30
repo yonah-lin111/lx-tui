@@ -164,8 +164,15 @@ async fn run_loop(
     let mut last_rc_zone: Option<Option<Rect>> = None;
     let mut last_session_osc: Option<Option<String>> = None;
 
+    let mut loop_result: io::Result<()> = Ok(());
     while !state.should_quit {
-        let size = tui.terminal().size()?;
+        let size = match tui.terminal().size() {
+            Ok(size) => size,
+            Err(error) => {
+                loop_result = Err(error);
+                break;
+            }
+        };
         let screen = Rect::new(0, 0, size.width, size.height);
         if last_size != Some((size.width, size.height)) {
             last_size = Some((size.width, size.height));
@@ -285,8 +292,15 @@ async fn run_loop(
         if saved_ai_web_prompt {
             disk_config.mark_synced(state);
         }
+        dirty |= super::cleanup::apply_standalone_cleanup_effects(
+            state,
+            &mut chat_streams,
+            persistence,
+            &mut ui_cache,
+        );
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
+        dirty |= chat::apply_usage_effects(state, persistence);
         dirty |= chat::prune_pending_guards(state, &mut chat_streams);
         dirty |= chat::pump_user_shells(state, &mut chat_streams, &sender, persistence);
         dirty |= chat::apply_process_effects(state, &mut chat_streams);
@@ -354,7 +368,10 @@ async fn run_loop(
                 ui::render_cached(frame, state, &config, &mut ui_cache);
             });
             ui_cache.finish_frame();
-            drawn?;
+            if let Err(error) = drawn {
+                loop_result = Err(error);
+                break;
+            }
             dirty = false;
             last_draw = Instant::now();
             if chat::flush_pending_tool_begins(state, &mut chat_streams, persistence) {
@@ -403,7 +420,10 @@ async fn run_loop(
                     );
                     super::commands::pump_lx_mention_scan(state, &sender);
                 }
-                Some(Err(error)) => return Err(error),
+                Some(Err(error)) => {
+                    loop_result = Err(error);
+                    break;
+                }
                 None => break,
             },
             process_event = process_receiver.recv() => {
@@ -500,42 +520,16 @@ async fn run_loop(
 
     reset_title();
     reset_right_click_zone();
-    // 并行回收所有外部 ACP 子进程（2.5s 预算，防孤儿进程）。
-    chat::hooks::shutdown_for_exit(&mut chat_streams).await;
-    chat::hybrid::shutdown_all_for_exit(&mut chat_streams).await;
-    // 停止并 reap 全部会话进程；与工作区同一有界等待与终态落库口径。
-    let runtimes: Vec<String> = chat_streams.runtimes.sessions();
-    for session in runtimes {
-        if let Some(runtime) = chat_streams.runtimes.take(&session) {
-            let manager = runtime.manager().clone();
-            let workspace = manager.owner().workspace.clone();
-            let epoch = runtime.epoch.clone();
-            let shutdown = tokio::spawn(async move {
-                manager.shutdown().await;
-                manager.snapshots()
-            });
-            if let Ok(Ok(snapshots)) = tokio::time::timeout(Duration::from_secs(3), shutdown).await
-            {
-                chat::persist_terminal_snapshots(persistence, &workspace, &epoch, &snapshots);
-                chat::user_shell::persist_reaped(
-                    persistence,
-                    &mut chat_streams.user_shell,
-                    &snapshots,
-                );
-            }
-        }
-    }
-    let _ = tokio::time::timeout(
-        Duration::from_secs(3),
-        crate::mcp::global_manager().shutdown(),
+    super::cleanup::shutdown_for_exit(
+        state,
+        None,
+        &mut chat_streams,
+        persistence,
+        settings_service.as_ref(),
+        Some(&mut openclaw_bridge),
     )
     .await;
-    if let Some(service) = settings_service.as_ref() {
-        service.shutdown();
-    }
-    openclaw_bridge.shutdown();
-    persistence.shutdown(state);
-    Ok(())
+    loop_result
 }
 
 fn handle_terminal_event(

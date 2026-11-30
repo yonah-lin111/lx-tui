@@ -133,6 +133,9 @@ struct BtwPending {
     parent_session_id: String,
 }
 
+/// 已结算 BTW 会话集合的最大保留条数（防止长会话无限增长，同时保护极短窗口内的迟到事件）。
+const MAX_FINISHED_BTW_SESSIONS: usize = 64;
+
 /// BTW 事件层状态（挂在 [`ChatStreams`] 上，与子 agent 完全独立）。
 #[derive(Default)]
 pub(crate) struct BtwStreams {
@@ -144,8 +147,46 @@ pub(crate) struct BtwStreams {
     active_batches: HashMap<String, String>,
     /// 已见过的 BTW child session：迟到事件必须落在这里并被丢弃，不能回落主路径。
     pub sessions: HashSet<String>,
+    /// 已记录的 BTW child session 顺序，用于裁剪已终结旧条目防止无界增长。
+    session_order: VecDeque<String>,
     /// 回答者代次计数器。
     generation: u64,
+}
+
+impl BtwStreams {
+    /// 登记一个 BTW child session。
+    pub(crate) fn record_session(&mut self, child_session_id: String) {
+        if self.sessions.insert(child_session_id.clone()) {
+            self.session_order.push_back(child_session_id);
+        }
+        self.prune_finished_sessions();
+    }
+
+    /// 裁剪已全部终结的旧 BTW session 记录，保留在途项与最近少数已终结项。
+    pub(crate) fn prune_finished_sessions(&mut self) {
+        if self.sessions.len() <= MAX_FINISHED_BTW_SESSIONS {
+            return;
+        }
+        let active: HashSet<&str> = self
+            .runs
+            .values()
+            .map(|run| run.child_session_id.as_str())
+            .chain(self.pending.iter().map(|p| p.child_session_id.as_str()))
+            .collect();
+        let mut finished: Vec<String> = self
+            .session_order
+            .iter()
+            .filter(|id| !active.contains(id.as_str()) && self.sessions.contains(*id))
+            .cloned()
+            .collect();
+        let excess = finished.len().saturating_sub(MAX_FINISHED_BTW_SESSIONS);
+        if excess > 0 {
+            for stale in finished.drain(..excess) {
+                self.sessions.remove(&stale);
+            }
+            self.session_order.retain(|id| self.sessions.contains(id));
+        }
+    }
 }
 
 /// 处理一条 BTW 效应；返回状态是否变化。
@@ -447,8 +488,7 @@ fn submit(
     };
     streams
         .btw
-        .sessions
-        .insert(accepted.thread.child_session_id.clone());
+        .record_session(accepted.thread.child_session_id.clone());
     let _ = sender.send(AppEvent::Btw(BtwEvent::Accepted {
         pane: submission.pane,
         qa_id: submission.qa_id.clone(),

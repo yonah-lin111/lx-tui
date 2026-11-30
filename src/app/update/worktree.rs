@@ -19,7 +19,7 @@ fn canonical_or_original(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn same_checkout_path(left: &Path, right: &Path) -> bool {
+pub(super) fn same_checkout_path(left: &Path, right: &Path) -> bool {
     left == right || canonical_or_original(left) == canonical_or_original(right)
 }
 
@@ -149,7 +149,18 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
         return;
     };
     state.git_retry.remove(cwd);
+    let mut refreshed_repo: Option<(
+        PathBuf,
+        Vec<crate::git::WorktreeEntry>,
+        Vec<crate::git::WorktreeEntry>,
+    )> = None;
     if let Some(repo_root) = resolved.repo_root {
+        let prev_entries = state
+            .repo_worktrees
+            .get(&repo_root)
+            .cloned()
+            .unwrap_or_default();
+        let next_entries = resolved.worktrees.clone();
         state
             .repo_worktrees
             .insert(repo_root.clone(), resolved.worktrees);
@@ -157,6 +168,7 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
             state.shown_git_worktrees.retain(|root| *root != repo_root);
             state.collapsed_groups.retain(|group| *group != repo_root);
         }
+        refreshed_repo = Some((repo_root, prev_entries, next_entries));
     }
     let git = resolved.checkout;
     let mut first_linked = Vec::new();
@@ -173,6 +185,15 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
     }
     for index in first_linked {
         ensure_main_workspace(state, index);
+    }
+    if let Some((repo_root, prev_entries, next_entries)) = refreshed_repo {
+        super::agent_worktree::sync_agent_worktrees_on_git_refresh(
+            state,
+            &repo_root,
+            &prev_entries,
+            &next_entries,
+        );
+        super::agent_worktree::refresh_bind_worktree_dialog(state, &repo_root);
     }
     super::todo::sync_todo_scope_with_workspace(state, false);
     super::todo::refresh_move_todo_targets(state);
@@ -237,16 +258,9 @@ pub fn ensure_main_workspace(state: &mut AppState, index: usize) -> Option<usize
     if state.active_workspace >= insert_at {
         state.active_workspace += 1;
     }
-    if let Some(pinned) = state.prompt_pinned
-        && pinned >= insert_at
-    {
-        state.prompt_pinned = Some(pinned + 1);
-    }
-    if let Some(pending) = state.agent_title_sync.as_mut()
-        && pending.workspace >= insert_at
-    {
-        pending.workspace += 1;
-    }
+    super::workspace::remap_workspace_indices(state, |idx| {
+        Some(if idx >= insert_at { idx + 1 } else { idx })
+    });
     Some(insert_at)
 }
 
@@ -315,16 +329,17 @@ pub(super) fn open_worktree_checkout(
             .iter()
             .any(|workspace| workspace.name == candidate)
     });
+    let unknown_repo = is_linked && same_checkout_path(&repo_root, &path);
     let mut workspace = Workspace::single_terminal(name, Some(path.clone()));
     workspace.name_is_manual = saved_manual.is_some();
-    workspace.git = Some(WorkspaceGit {
+    workspace.git = (!unknown_repo).then(|| WorkspaceGit {
         repo_root: repo_root.clone(),
         checkout_path: path.clone(),
         is_linked,
         branch,
         main_branch,
     });
-    let insert_at = if is_linked {
+    let insert_at = if is_linked && !unknown_repo {
         state
             .group_parent_index(&repo_root)
             .and_then(|parent| state.workspace_block(parent).last().map(|last| last + 1))
@@ -350,21 +365,16 @@ pub(super) fn open_worktree_checkout(
     } else {
         prev_active
     };
-    if let Some(pinned) = state.prompt_pinned
-        && pinned >= insert_at
-    {
-        state.prompt_pinned = Some(pinned + 1);
-    }
-    if let Some(pending) = state.agent_title_sync.as_mut()
-        && pending.workspace >= insert_at
-    {
-        pending.workspace += 1;
-    }
+    super::workspace::remap_workspace_indices(state, |idx| {
+        Some(if idx >= insert_at { idx + 1 } else { idx })
+    });
     state.effects.push(Effect::RecordWorkspace {
         path: path.clone(),
         name: base,
     });
-    state.effects.push(Effect::RestoreWorkspaceLayout { path });
+    state
+        .effects
+        .push(Effect::RestoreWorkspaceLayout { path: path.clone() });
     let child = insert_at;
     state.active_workspace = child;
     if state.prompt_pinned.is_none() {
@@ -373,7 +383,11 @@ pub(super) fn open_worktree_checkout(
     clear_selection(state);
     super::workspace::reset_workspace_switch_transient_state(state, true);
     super::focus::focus_panes(state);
-    ensure_main_workspace(state, child);
+    if unknown_repo {
+        request_git_refresh(state, &path);
+    } else {
+        ensure_main_workspace(state, child);
+    }
     super::todo::sync_todo_scope_with_workspace(state, true);
 }
 
@@ -524,7 +538,7 @@ pub fn toggle_workspace_group(state: &mut AppState, index: usize) {
 }
 
 /// 已打开为工作区的 checkout 索引：优先按 git 元数据匹配，未查询到时按 cwd 兜底。
-fn open_workspace_for_checkout(state: &AppState, path: &Path) -> Option<usize> {
+pub(super) fn open_workspace_for_checkout(state: &AppState, path: &Path) -> Option<usize> {
     state.workspaces.iter().position(|workspace| {
         workspace
             .git

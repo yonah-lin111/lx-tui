@@ -292,9 +292,9 @@ pub(crate) fn handle_mouse_drag(
         let Some(bar) = ui::agent_scrollbar(view, state) else {
             return;
         };
-        let rows = ui::agent_list_rows(view, state).unwrap_or(0);
+        let height = ui::agents_list_height(view, state).unwrap_or(0);
         let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
-        if update::set_agent_scroll(state, offset, rows) {
+        if update::set_agent_scroll_by_row(state, offset, height) {
             *dirty = true;
         }
         return;
@@ -699,6 +699,10 @@ pub(crate) fn handle_mouse_up_left(
         return;
     }
     if state.bind_session_scroll_drag.take().is_some() {
+        *dirty = true;
+        return;
+    }
+    if state.bind_worktree_scroll_drag.take().is_some() {
         *dirty = true;
         return;
     }

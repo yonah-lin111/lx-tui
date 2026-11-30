@@ -901,7 +901,7 @@ fn one_row_agents_area_has_no_hit_slot() {
     assert_eq!(agent_content_rect(Rect::new(0, 0, 20, 2)).height, 2);
     let state = AppState::demo();
     assert_eq!(
-        agent_scrollbar_for(Rect::new(0, 0, 20, 1), &state, 3),
+        agent_scrollbar_for(Rect::new(0, 0, 20, 1), &state, &[2, 2, 2]),
         None,
         "没有完整条目槽位时不画滚动条"
     );
@@ -1185,6 +1185,7 @@ fn flat_item_icon_is_muted_until_workspace_is_active() {
     assert_eq!(cell.bg, ratatui::style::Color::Indexed(240));
 }
 
+mod agent_worktrees;
 mod agents_lifecycle;
 mod git_worktrees;
 mod pair_sync;

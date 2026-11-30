@@ -320,7 +320,7 @@ pub fn unbind_agent_session(
     }
     if pane_state.agent.is_none()
         && pane_state.terminal_agent_exited
-        && pane_state.agent_title_override(kind).is_none()
+        && !pane_state.has_retained_agent_metadata(Some(kind))
     {
         pane_state.terminal_agent_exited = false;
         pane_state.terminal_agent_command = None;

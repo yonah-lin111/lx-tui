@@ -145,6 +145,20 @@ pub(crate) fn drain_settings_events(
     changed
 }
 
+fn resolve_catalog_project(state: &AppState, project: &Path) -> PathBuf {
+    if state.mcp_catalog.contains_key(project) || state.mcp_inventory.contains_key(project) {
+        return project.to_path_buf();
+    }
+    let target = crate::git::canonical_or_raw(project);
+    state
+        .mcp_catalog
+        .keys()
+        .chain(state.mcp_inventory.keys())
+        .find(|key| crate::git::canonical_or_raw(key) == target)
+        .cloned()
+        .unwrap_or_else(|| project.to_path_buf())
+}
+
 /// 处理 MCP 运行事件：状态快照、启动进度与失败/登录提示。
 pub(crate) fn drain_mcp_events(
     receiver: &mut UnboundedReceiver<McpEvent>,
@@ -161,6 +175,7 @@ pub(crate) fn drain_mcp_events(
                 server,
                 status,
             } => {
+                let project = resolve_catalog_project(state, &project);
                 let (label, error) = match &status {
                     ServerStatus::Disabled => ("disabled", None),
                     ServerStatus::Starting => ("starting", None),
@@ -250,6 +265,7 @@ pub(crate) fn drain_mcp_events(
                 done,
                 total,
             } => {
+                let project = resolve_catalog_project(state, &project);
                 update_mcp_progress(state, &project, done, total);
                 changed = true;
             }
@@ -724,6 +740,35 @@ pub(crate) fn refresh_subagent_mentions(state: &mut AppState, persistence: &Pers
             }
         }
     }
+}
+
+/// 按当前存活工作区裁剪 AGENTS.md、skill 与 Hook 目录缓存，避免已关闭工作区条目常驻内存。
+pub(crate) fn retain_workspaces(state: &mut AppState, live_roots: &[PathBuf]) {
+    let mut live_option_keys: HashSet<Option<PathBuf>> =
+        live_roots.iter().cloned().map(Some).collect();
+    let mut live_hook_keys: HashSet<PathBuf> = live_roots.iter().cloned().collect();
+    for workspace in &state.workspaces {
+        live_option_keys.insert(workspace.cwd.clone());
+        live_option_keys.insert(workspace.repo_key().map(Path::to_path_buf));
+        let hook_key = workspace
+            .repo_key()
+            .map(Path::to_path_buf)
+            .or_else(|| workspace.cwd.clone())
+            .unwrap_or_default();
+        live_hook_keys.insert(hook_key);
+        if let Some(cwd) = &workspace.cwd {
+            live_hook_keys.insert(cwd.clone());
+        }
+    }
+    state
+        .agents_md_inventory
+        .retain(|key, _| live_option_keys.contains(key));
+    state
+        .skill_inventory
+        .retain(|key, _| live_option_keys.contains(key));
+    state
+        .hooks_catalog
+        .retain(|key, _| live_hook_keys.contains(key));
 }
 
 #[cfg(test)]

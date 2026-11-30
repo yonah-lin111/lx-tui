@@ -78,6 +78,9 @@ pub fn process_start_time(pid: u32) -> Option<u64> {
 ///
 /// `pgid` 必须是 lx 自己 spawn 的 shell pid（组长），不是任意进程。
 pub fn process_group_has_members(pgid: u32) -> bool {
+    if pgid == 0 {
+        return false;
+    }
     #[cfg(unix)]
     {
         // signal 0 只做权限与存在性检查，不发信号。
@@ -97,6 +100,9 @@ pub fn process_group_has_members(pgid: u32) -> bool {
 /// 调用方必须随后 `wait` 取真实退出状态：发送信号不等于进程已消失。
 /// 显式脱离进程组的守护进程不保证被完整追踪，这里只尽力而为。
 pub fn terminate_process_group(pid: u32, force: bool) {
+    if pid == 0 {
+        return;
+    }
     #[cfg(unix)]
     {
         let signal = if force { libc::SIGKILL } else { libc::SIGTERM };

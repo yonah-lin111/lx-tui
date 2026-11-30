@@ -98,6 +98,9 @@ pub struct PersistedAgent {
     pub terminal_agent_exited: bool,
     pub terminal_session_id: Option<String>,
     pub terminal_session_title: Option<String>,
+    pub worktree_path: Option<String>,
+    pub worktree_branch: Option<String>,
+    pub worktree_manual: bool,
     pub title: Option<String>,
     pub prompt_item_id: Option<i64>,
     pub prompt_page_id: Option<i64>,
@@ -206,8 +209,9 @@ impl Database {
                         model_provider, model_id, model_variant,
                         terminal_agent_kind, terminal_command, terminal_agent_exited,
                         terminal_session_id, terminal_session_title,
+                        worktree_path, worktree_branch, worktree_manual,
                         title, prompt_item_id, prompt_page_id, updated_at_ms)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)"#,
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)"#,
                 params![
                     workspace_id,
                     tab_pos,
@@ -225,6 +229,9 @@ impl Database {
                     i64::from(agent.terminal_agent_exited),
                     agent.terminal_session_id,
                     agent.terminal_session_title,
+                    agent.worktree_path,
+                    agent.worktree_branch,
+                    i64::from(agent.worktree_manual),
                     agent.title,
                     agent.prompt_item_id,
                     agent.prompt_page_id,
@@ -339,6 +346,7 @@ impl Database {
                     model_provider, model_id, model_variant,
                     terminal_agent_kind, terminal_command, terminal_agent_exited,
                     terminal_session_id, terminal_session_title,
+                    worktree_path, worktree_branch, worktree_manual,
                     title, prompt_item_id, prompt_page_id
              FROM workspace_agent
              WHERE workspace_id = ?1
@@ -363,8 +371,11 @@ impl Database {
                     row.get::<_, Option<String>>(13)?,
                     row.get::<_, Option<String>>(14)?,
                     row.get::<_, Option<String>>(15)?,
-                    row.get::<_, Option<i64>>(16)?,
-                    row.get::<_, Option<i64>>(17)?,
+                    row.get::<_, Option<String>>(16)?,
+                    row.get::<_, i64>(17)?,
+                    row.get::<_, Option<String>>(18)?,
+                    row.get::<_, Option<i64>>(19)?,
+                    row.get::<_, Option<i64>>(20)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?
@@ -386,6 +397,9 @@ impl Database {
                     terminal_agent_exited,
                     terminal_session_id,
                     terminal_session_title,
+                    worktree_path,
+                    worktree_branch,
+                    worktree_manual,
                     title,
                     prompt_item_id,
                     prompt_page_id,
@@ -406,6 +420,9 @@ impl Database {
                         terminal_agent_exited: terminal_agent_exited != 0,
                         terminal_session_id,
                         terminal_session_title,
+                        worktree_path,
+                        worktree_branch,
+                        worktree_manual: worktree_manual != 0,
                         title,
                         prompt_item_id,
                         prompt_page_id,

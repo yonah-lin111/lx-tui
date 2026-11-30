@@ -1,6 +1,7 @@
 //! 浮层模型：右键菜单、重命名输入与关闭确认；同一时刻最多存在一个浮层。
 
 pub mod bind_session;
+pub mod bind_worktree;
 pub mod hook_review;
 pub mod move_todo;
 pub mod openclaw_notice;
@@ -12,6 +13,7 @@ use std::path::PathBuf;
 use crate::tiling::PaneId;
 
 pub use bind_session::BindSessionDialog;
+pub use bind_worktree::{BindWorktreeDialog, BindWorktreeEntry};
 pub use hook_review::{HookReviewButton, HookReviewDialog, HookReviewItem};
 pub use move_todo::{MoveTodoDialog, MoveTodoMode, MoveTodoTarget};
 pub use openclaw_notice::OpenClawNoticeDialog;
@@ -57,6 +59,8 @@ pub enum OverlayKind {
     NewAgent,
     /// 侧栏 Agents：选择并绑定历史会话。
     BindSession,
+    /// 侧栏 Agents：选择并绑定 git worktree。
+    BindWorktree,
     /// Todo 移动模态：将单条或整个聚合组移至其他作用域。
     MoveTodo,
     /// OpenClaw 后台通知中心模态（手风琴式列表）。
@@ -91,6 +95,8 @@ pub enum Overlay {
     NewAgent(NewAgentDialog),
     /// 侧栏 Agents：选择并绑定历史会话。
     BindSession(BindSessionDialog),
+    /// 侧栏 Agents：选择并绑定 git worktree。
+    BindWorktree(BindWorktreeDialog),
     /// Todo 移动模态：选择目标作用域（支持单条/整组切换与搜索）。
     MoveTodo(MoveTodoDialog),
     /// OpenClaw 后台通知中心模态（手风琴式列表）。
@@ -121,6 +127,7 @@ impl Overlay {
             Self::AgentTitle(_) => OverlayKind::AgentTitle,
             Self::NewAgent(_) => OverlayKind::NewAgent,
             Self::BindSession(_) => OverlayKind::BindSession,
+            Self::BindWorktree(_) => OverlayKind::BindWorktree,
             Self::MoveTodo(_) => OverlayKind::MoveTodo,
             Self::OpenClawNotice(_) => OverlayKind::OpenClawNotice,
             Self::OpenClawTasks(_) => OverlayKind::OpenClawTasks,
@@ -143,6 +150,7 @@ impl Overlay {
             Self::AgentTitle(dialog) => Some(&dialog.input),
             Self::NewAgent(dialog) => Some(&dialog.query),
             Self::BindSession(dialog) => Some(&dialog.query),
+            Self::BindWorktree(dialog) => Some(&dialog.query),
             Self::MoveTodo(dialog) => Some(&dialog.query),
             _ => None,
         }
@@ -165,6 +173,7 @@ impl Overlay {
             Self::AgentTitle(dialog) => Some(&mut dialog.input),
             Self::NewAgent(dialog) => Some(&mut dialog.query),
             Self::BindSession(dialog) => Some(&mut dialog.query),
+            Self::BindWorktree(dialog) => Some(&mut dialog.query),
             Self::MoveTodo(dialog) => Some(&mut dialog.query),
             _ => None,
         }
@@ -190,6 +199,7 @@ impl Overlay {
             Self::AgentTitle(dialog) => dialog.input.clear_selection(),
             Self::NewAgent(dialog) => dialog.query.clear_selection(),
             Self::BindSession(dialog) => dialog.query.clear_selection(),
+            Self::BindWorktree(dialog) => dialog.query.clear_selection(),
             Self::MoveTodo(dialog) => dialog.query.clear_selection(),
             _ => {}
         }
@@ -545,6 +555,14 @@ pub enum MenuCommand {
     BindAgentSession,
     /// 侧栏 Agents：解除历史会话绑定（行内二次确认）。
     UnbindAgentSession,
+    /// 侧栏 Agents：选择并绑定 git worktree。
+    BindAgentWorktree,
+    /// 侧栏 Agents：解除 git worktree 绑定（行内二次确认）。
+    UnbindAgentWorktree,
+    /// 侧栏 Agents：在新工作区打开已绑定的 git worktree。
+    OpenAgentWorktree,
+    /// 侧栏 Agents：复制已绑定 git worktree 的绝对路径。
+    CopyAgentWorktreePath,
     /// 侧栏 Agents：原地杀掉并重启终端外部 CLI Agent 的 PTY 进程（行内二次确认）。
     RestartAgent,
     /// 侧栏 Agents：关闭条目（关闭所属窗格/标签）。
@@ -581,6 +599,7 @@ impl MenuCommand {
                 | Self::SyncWorkspaceToTerminalCwd
                 | Self::RestartAgent
                 | Self::UnbindAgentSession
+                | Self::UnbindAgentWorktree
                 | Self::CloseAgent
                 | Self::RemoveAgentTitle
                 | Self::ClearScopeCompleted

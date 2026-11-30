@@ -29,14 +29,42 @@ pub fn set_workspace_scroll(state: &mut AppState, offset: usize, visible: usize)
     true
 }
 
-/// Agents 列表滚动上限。
-fn agent_scroll_max(state: &AppState, visible: usize) -> usize {
-    state.agent_entry_count().saturating_sub(visible.max(1))
+/// Agents 条目高度列表（未绑定 worktree 占 2 行，已绑定占 3 行）。
+fn agent_heights(state: &AppState) -> Vec<usize> {
+    state
+        .agent_entries()
+        .into_iter()
+        .map(|entry| if entry.has_worktree { 3 } else { 2 })
+        .collect()
+}
+
+/// Agents 列表最大滚动条目起点（保证末项可完整露底且不留多余空白）。
+///
+/// 当极矮视口（`list_height == 2`）末尾存在 3 行高条目时，退回到最后一个可放下的条目，
+/// 避免最大滚动位置落入无条目可画的空屏。
+pub fn max_agent_scroll(heights: &[usize], list_height: usize) -> usize {
+    if heights.is_empty() || list_height < 2 {
+        return 0;
+    }
+    let mut suffix = 0usize;
+    let mut start = heights.len();
+    for (index, &h) in heights.iter().enumerate().rev() {
+        if suffix + h > list_height {
+            break;
+        }
+        suffix += h;
+        start = index;
+    }
+    if start == heights.len() {
+        return heights.iter().rposition(|&h| h <= list_height).unwrap_or(0);
+    }
+    start.min(heights.len().saturating_sub(1))
 }
 
 /// 滚动 Agents 列表；越界钳制；返回是否变化。
-pub fn scroll_agent_list(state: &mut AppState, delta: isize, visible: usize) -> bool {
-    let max = agent_scroll_max(state, visible);
+pub fn scroll_agent_list(state: &mut AppState, delta: isize, list_height: usize) -> bool {
+    let heights = agent_heights(state);
+    let max = max_agent_scroll(&heights, list_height);
     let target = (state.agent_scroll.min(max) as isize).saturating_add(delta);
     let offset = target.clamp(0, max as isize) as usize;
     if offset == state.agent_scroll {
@@ -46,9 +74,11 @@ pub fn scroll_agent_list(state: &mut AppState, delta: isize, visible: usize) -> 
     true
 }
 
-/// 直接设置 Agents 滚动偏移（滚动条点击/拖拽）；越界钳制；返回是否变化。
-pub fn set_agent_scroll(state: &mut AppState, offset: usize, visible: usize) -> bool {
-    let offset = offset.min(agent_scroll_max(state, visible));
+/// 直接设置 Agents 条目滚动偏移；越界钳制；返回是否变化。
+#[allow(dead_code)]
+pub fn set_agent_scroll(state: &mut AppState, offset: usize, list_height: usize) -> bool {
+    let heights = agent_heights(state);
+    let offset = offset.min(max_agent_scroll(&heights, list_height));
     if offset == state.agent_scroll {
         return false;
     }
@@ -56,10 +86,44 @@ pub fn set_agent_scroll(state: &mut AppState, offset: usize, visible: usize) -> 
     true
 }
 
+/// 按视觉行偏移设置 Agents 滚动条目起点（滚动条点击/拖拽用）；越界钳制；返回是否变化。
+pub fn set_agent_scroll_by_row(
+    state: &mut AppState,
+    row_offset: usize,
+    list_height: usize,
+) -> bool {
+    let heights = agent_heights(state);
+    let max_start = max_agent_scroll(&heights, list_height);
+    if max_start == 0 {
+        if state.agent_scroll == 0 {
+            return false;
+        }
+        state.agent_scroll = 0;
+        return true;
+    }
+    let mut acc = 0usize;
+    let mut best_idx = 0usize;
+    let mut best_dist = usize::MAX;
+    for (idx, &h) in heights.iter().enumerate().take(max_start + 1) {
+        let dist = acc.abs_diff(row_offset);
+        if dist < best_dist {
+            best_dist = dist;
+            best_idx = idx;
+        }
+        acc = acc.saturating_add(h);
+    }
+    if best_idx == state.agent_scroll {
+        return false;
+    }
+    state.agent_scroll = best_idx;
+    true
+}
+
 /// 钳制 Agents 滚动偏移与悬停/拖拽态（几何或列表变化后调用）；返回是否变化。
-pub fn clamp_agent_scroll(state: &mut AppState, visible: usize) -> bool {
-    let total = state.agent_entry_count();
-    let max = total.saturating_sub(visible.max(1));
+pub fn clamp_agent_scroll(state: &mut AppState, list_height: usize) -> bool {
+    let heights = agent_heights(state);
+    let total = heights.len();
+    let max = max_agent_scroll(&heights, list_height);
     let mut changed = false;
     if state.agent_scroll > max {
         state.agent_scroll = max;
@@ -152,12 +216,7 @@ pub fn drag_workspace_to(state: &mut AppState, target: usize) -> bool {
         }
     };
     state.active_workspace = new_index(state.active_workspace);
-    if let Some(pinned) = state.prompt_pinned {
-        state.prompt_pinned = Some(new_index(pinned));
-    }
-    if let Some(pending) = state.agent_title_sync.as_mut() {
-        pending.workspace = new_index(pending.workspace);
-    }
+    super::workspace::remap_workspace_indices(state, |old| Some(new_index(old)));
     state.workspace_drag = Some(new_index(from));
     let mut slots: Vec<Option<Workspace>> = state.workspaces.drain(..).map(Some).collect();
     state.workspaces = order

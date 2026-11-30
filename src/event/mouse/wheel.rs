@@ -20,6 +20,8 @@ use super::hit::{
     refer_panel_layout, slash_panel_layout,
 };
 
+mod overlay;
+
 /// 纵向滚轮方向（负数向上）；横向滚轮返回 None。
 pub(crate) fn vertical_wheel_direction(kind: MouseEventKind) -> Option<isize> {
     match kind {
@@ -364,141 +366,7 @@ pub(crate) fn handle_mouse_wheel(
         }
         return;
     }
-    if let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && let Some(crate::app::overlay::Overlay::ReferencedFolderSearch(search)) =
-            state.overlay.as_ref()
-        && let Some(layout) = ui::overlay::referenced_search_layout(geometry.screen, search)
-        && layout.area.contains((mouse.column, mouse.row).into())
-    {
-        // 弹窗内滚轮滚动列表视口（高亮不动、越界钳制），不穿透到底层。
-        if update::scroll_referenced_search(state, delta, layout.start, layout.visible()) {
-            *dirty = true;
-        }
-        return;
-    }
-    if let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && let Some(crate::app::overlay::Overlay::Connect(panel)) = state.overlay.as_ref()
-        && let Some(layout) = ui::overlay::connect_layout(geometry.screen, panel)
-        && layout.area.contains((mouse.column, mouse.row).into())
-    {
-        // 连接模态内滚轮滚动列表视口（高亮不动、越界钳制），不穿透到底层。
-        if update::scroll_connect(state, delta, layout.start, layout.visible) {
-            *dirty = true;
-        }
-        return;
-    }
-    if let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && let Some(crate::app::overlay::Overlay::ReferencedFolderMenu(menu)) =
-            state.overlay.as_ref()
-    {
-        // 弹窗内滚轮滚动列表视口（高亮不动、越界钳制），不穿透到底层；与 prompt 的 @ 面板一致。
-        let layout = ui::overlay::referenced_menu_layout(geometry.screen, menu);
-        if layout.area.contains((mouse.column, mouse.row).into()) {
-            if update::scroll_referenced_menu(state, delta, layout.start, layout.visible()) {
-                *dirty = true;
-            }
-            return;
-        }
-    }
-    if let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && let Some(crate::app::overlay::Overlay::ConfirmClose(confirm)) = state.overlay.as_ref()
-        && let Some(layout) = ui::overlay::confirm_close_layout(state, geometry.screen, confirm)
-        && layout.shell.area.contains((mouse.column, mouse.row).into())
-    {
-        // 失效工作区列表在模态内滚动（列表高度受限），不穿透到底层。
-        if update::scroll_confirm_close_with_rows(state, delta, layout.visible_rows) {
-            *dirty = true;
-        }
-        return;
-    }
-    if let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && let Some(crate::app::overlay::Overlay::NewAgent(dialog)) = state.overlay.as_ref()
-        && let Some(shell) = ui::overlay::new_agent_shell(geometry.screen, dialog.agents.len())
-        && shell.area.contains((mouse.column, mouse.row).into())
-    {
-        let visible = ui::overlay::new_agent_max_rows(&shell);
-        let start = ui::overlay::new_agent_visible_start(dialog, visible);
-        if update::scroll_new_agent(state, delta, start, visible) {
-            *dirty = true;
-        }
-        return;
-    }
-    if let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && let Some(crate::app::overlay::Overlay::BindSession(dialog)) = state.overlay.as_ref()
-        && let Some(shell) = ui::overlay::bind_session_shell(geometry.screen, dialog.sessions.len())
-        && shell.area.contains((mouse.column, mouse.row).into())
-    {
-        let visible = ui::overlay::bind_session_max_items(&shell);
-        let start = ui::overlay::bind_session_visible_start(dialog, visible);
-        if update::scroll_bind_session(state, delta, start, visible) {
-            *dirty = true;
-        }
-        return;
-    }
-    if let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && let Some(crate::app::overlay::Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
-        && let Some(shell) = ui::overlay::move_todo_shell(geometry.screen, dialog)
-        && shell.area.contains((mouse.column, mouse.row).into())
-    {
-        let visible = ui::overlay::move_todo_max_rows(&shell, dialog);
-        let start = ui::overlay::move_todo_visible_start(dialog, visible);
-        if update::scroll_move_todo(state, delta, start, visible) {
-            *dirty = true;
-        }
-        return;
-    }
-    if let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && let Some(crate::app::overlay::Overlay::OpenClawNotice(dialog)) = state.overlay.as_ref()
-        && let Some(layout) = ui::overlay::compute_notice_layout(
-            geometry.screen,
-            &state.openclaw_notices,
-            dialog,
-            ui::main_content::lx::current_epoch_ms(),
-        )
-        && layout.area.contains((mouse.column, mouse.row).into())
-    {
-        if update::scroll_openclaw_notice(state, layout.scroll, delta, layout.max_scroll) {
-            *dirty = true;
-        }
-        return;
-    }
-    if let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && let Some(crate::app::overlay::Overlay::OpenClawTasks(dialog)) = state.overlay.as_ref()
-        && let Some(layout) = ui::overlay::compute_tasks_layout(
-            geometry.screen,
-            state,
-            dialog,
-            ui::main_content::lx::current_epoch_ms(),
-        )
-        && layout.area.contains((mouse.column, mouse.row).into())
-    {
-        if update::scroll_openclaw_tasks(state, layout.start, delta, layout.max_scroll) {
-            *dirty = true;
-        }
-        return;
-    }
-    if let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && let Some(crate::app::overlay::Overlay::HookReview(dialog)) = state.overlay.as_ref()
-        && let Some(layout) = ui::overlay::compute_hook_review_layout(geometry.screen, dialog)
-        && layout.area.contains((mouse.column, mouse.row).into())
-    {
-        if update::scroll_hook_review(state, delta, layout.max_scroll) {
-            *dirty = true;
-        }
-        return;
-    }
-    if let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && let Some(crate::app::overlay::Overlay::Menu(menu)) = state.overlay.as_ref()
-    {
-        let layout = ui::overlay::menu_layout(state, geometry.screen, menu);
-        if layout.area.contains((mouse.column, mouse.row).into()) {
-            if update::scroll_menu(state, delta, layout.scroll, layout.item_rects.len()) {
-                *dirty = true;
-            }
-            return;
-        }
-    }
-    if state.overlay.is_some() {
+    if overlay::handle_overlay_wheel(mouse, state, geometry, dirty) {
         return;
     }
     if state.resizing_prompt || state.resizing_pane.is_some() {
@@ -756,9 +624,9 @@ pub(crate) fn handle_mouse_wheel(
             *dirty = true;
         }
     } else if ui::agents_section_at(view, state, mouse.column, mouse.row)
-        && let Some(rows) = ui::agent_list_rows(view, state)
+        && let Some(height) = ui::agents_list_height(view, state)
         && let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && update::scroll_agent_list(state, delta, rows)
+        && update::scroll_agent_list(state, delta, height)
     {
         // 列表滚动后指针下的条目可能已换行：按新偏移重算悬停，并同步更新/清理 tooltip 锚点。
         let hover = ui::agent_item_index_at(view, state, mouse.column, mouse.row);

@@ -1,5 +1,6 @@
 //! 子轮启动：把已在 DB 登记 user/assistant 消息的一轮交给进程运行时执行。
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -571,43 +572,165 @@ pub(crate) fn stop_all_subagents_for_pane(
     else {
         return 0;
     };
+    let workspace = super::workspace_for_pane(state, pane);
+    stop_all_subagents_for_session(state, streams, persistence, workspace.as_deref(), &session)
+}
+
+/// 收集 `session` 及其内存父子传递闭包下的全部子会话 ID（含 DB 根会话回查与防环守卫）。
+fn collect_session_tree_closure(
+    streams: &ChatStreams,
+    persistence: &Persistence,
+    workspace: Option<&Path>,
+    session: &str,
+) -> (String, HashSet<String>) {
     let root_session = persistence
         .database()
-        .zip(super::workspace_for_pane(state, pane))
+        .zip(workspace)
         .and_then(|(database, workspace)| {
             database
-                .resolve_session_tree_root(&workspace, &session)
+                .resolve_session_tree_root(workspace, session)
                 .ok()
                 .map(|(root, _, _)| root)
         })
-        .unwrap_or_else(|| session.clone());
+        .unwrap_or_else(|| session.to_string());
+
+    let mut tracked_sessions = HashSet::new();
+    tracked_sessions.insert(session.to_string());
+    tracked_sessions.insert(root_session.clone());
+    loop {
+        let mut expanded = false;
+        for handle in streams.subagents.values() {
+            if (handle.root_session == root_session
+                || tracked_sessions.contains(&handle.parent.session)
+                || tracked_sessions.contains(&handle.child_session_id))
+                && tracked_sessions.insert(handle.child_session_id.clone())
+            {
+                expanded = true;
+            }
+        }
+        if !expanded {
+            break;
+        }
+    }
+    (root_session, tracked_sessions)
+}
+
+/// 按父/子会话 ID 递归取消整棵运行中的子代理树（用于窗格已从 `AppState` 移除后的释放）。
+pub(crate) fn stop_all_subagents_for_session(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    workspace: Option<&Path>,
+    session: &str,
+) -> usize {
+    let (root_session, tracked_sessions) =
+        collect_session_tree_closure(streams, persistence, workspace, session);
 
     let mut stopped = 0usize;
-    let mut dead = Vec::new();
+    let mut dead_keys = Vec::new();
     let mut cancelled_keys = Vec::new();
-    for (child, handle) in &mut streams.subagents {
-        if handle.root_session != root_session || handle.status != STATUS_RUNNING {
+    for handle in streams.subagents.values_mut() {
+        let in_tree = handle.root_session == root_session
+            || tracked_sessions.contains(&handle.child_session_id)
+            || tracked_sessions.contains(&handle.parent.session);
+        if !in_tree || handle.status != STATUS_RUNNING {
             continue;
         }
         handle.closed_without_report = true;
         streams.resumed_subagents.remove(&handle.agent_id);
         streams.interrupted_subagents.remove(&handle.agent_id);
         streams.paused_by_interrupt.remove(&handle.agent_id);
-        cancelled_keys.push(RequestKey {
+        streams.subagent_budgets.remove(&handle.agent_id);
+        streams.user_stopped.remove(&handle.agent_id);
+        let child_key = RequestKey {
             pane: handle.parent.pane,
             session: handle.child_session_id.clone(),
             generation: handle.parent.generation,
-        });
+        };
+        cancelled_keys.push(child_key.clone());
         if handle.cancel.send(true).is_ok() {
             stopped = stopped.saturating_add(1);
         } else {
-            dead.push(child.clone());
+            dead_keys.push(child_key);
         }
     }
-    wake_subagent_approvals(state, streams, cancelled_keys);
-    for child in dead {
-        streams.subagents.remove(&child);
-        streams.frozen.remove(&child);
+    for child_key in &cancelled_keys {
+        super::super::approval::cancel(state, streams, child_key);
+        super::super::ask::cancel(state, streams, child_key);
+        super::super::hybrid::wait::cancel_waits_for_key(streams, child_key);
+    }
+    for key in dead_keys {
+        // 子 loop 已退出而通道残留未结算句柄：立即落成 `Cancelled` 终态，避免 DB 卡死在 running。
+        if super::finish_subagent_with_billing(
+            state,
+            streams,
+            persistence,
+            key,
+            StopReason::Cancelled,
+            false,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        ) {
+            stopped = stopped.saturating_add(1);
+        }
     }
     stopped
+}
+
+/// 清理已关闭会话子代理树在 `ChatStreams` 中残留的预算、冻结模型与固定模型缓存。
+pub(crate) fn sweep_session_subagent_state(
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    workspace: Option<&Path>,
+    session: &str,
+) {
+    streams.frozen.remove(session);
+    let (root_session, tracked_sessions) =
+        collect_session_tree_closure(streams, persistence, workspace, session);
+
+    let mut non_running_children = Vec::new();
+    for (child_session, handle) in &streams.subagents {
+        let in_tree = handle.root_session == root_session
+            || tracked_sessions.contains(&handle.child_session_id)
+            || tracked_sessions.contains(&handle.parent.session);
+        if !in_tree {
+            continue;
+        }
+        streams.subagent_budgets.remove(&handle.agent_id);
+        streams
+            .pinned_subagent_models
+            .remove(&handle.child_session_id);
+        streams.frozen.remove(&handle.child_session_id);
+        if handle.status != STATUS_RUNNING {
+            non_running_children.push((child_session.clone(), handle.agent_id.clone()));
+        }
+    }
+    for (child_session, agent_id) in non_running_children {
+        streams.subagents.remove(&child_session);
+        streams.resumed_subagents.remove(&agent_id);
+        streams.interrupted_subagents.remove(&agent_id);
+        streams.paused_by_interrupt.remove(&agent_id);
+        streams.user_stopped.remove(&agent_id);
+    }
+
+    if let Some((database, ws)) = persistence.database().zip(workspace) {
+        let records = database
+            .list_subagent_tree(ws, &root_session)
+            .or_else(|_| database.list_subagents(ws, session))
+            .unwrap_or_default();
+        for record in records {
+            streams.subagent_budgets.remove(&record.agent_id);
+            streams
+                .pinned_subagent_models
+                .remove(&record.child_session_id);
+            streams.frozen.remove(&record.child_session_id);
+            if !streams.subagents.contains_key(&record.child_session_id) {
+                streams.resumed_subagents.remove(&record.agent_id);
+                streams.interrupted_subagents.remove(&record.agent_id);
+                streams.paused_by_interrupt.remove(&record.agent_id);
+                streams.user_stopped.remove(&record.agent_id);
+            }
+        }
+    }
 }

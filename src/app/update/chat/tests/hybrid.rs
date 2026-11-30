@@ -526,7 +526,7 @@ fn lifecycle_cleanup_and_entry_switch_reset_external_state() {
         } if *p == pane && session_id == "sess-old"
     )));
 
-    // 2. close_pane 对非唯一窗格发出 CancelExternalAgents
+    // 2. close_pane 改为发出 ReleasePanes，交由 cleanup::release_panes 按共享会话裁决外部代理释放
     let pane_b = state
         .active_tab_mut()
         .split_pane(pane, ratatui::layout::Direction::Vertical)
@@ -541,11 +541,10 @@ fn lifecycle_cleanup_and_entry_switch_reset_external_state() {
     close_pane(&mut state, 0, 0, pane_b);
     assert!(state.effects.iter().any(|e| matches!(
         e,
-        crate::app::effects::Effect::CancelExternalAgents {
-            pane: Some(p),
-            session_id,
-            agent_id: None,
-        } if *p == pane_b && session_id == "sess-pane-b"
+        crate::app::effects::Effect::ReleasePanes(released)
+            if released.iter().any(|item| {
+                item.pane == pane_b && item.session_id.as_deref() == Some("sess-pane-b")
+            })
     )));
 
     // 3. 切出 Hybrid 复位 External mention/task tab

@@ -30,6 +30,7 @@ pub(crate) mod subagent;
 mod timeline;
 pub mod title;
 mod tool_calls;
+pub mod usage;
 pub mod user_shell;
 pub mod web;
 
@@ -41,6 +42,7 @@ pub use process_page::{
     sync_background_task_counts, tick_task_pages,
 };
 pub use recap::apply_recap_effects;
+pub use usage::apply_usage_effects;
 pub use user_shell::pump_user_shells;
 // 工具握手与时间线辅助的实现在子模块；本模块保留唯一入口。
 pub use timeline::DRAFT_EXCEEDS_CONTEXT_CODE;
@@ -247,6 +249,31 @@ impl ChatStreams {
 
     fn user_stop_sender(&self) -> &broadcast::Sender<String> {
         self.user_stop_tx.get_or_init(|| broadcast::channel(64).0)
+    }
+
+    /// 清除单个后台进程的限流快照时间戳（进程退出或运行实例回收时调用）。
+    pub(crate) fn clear_process_snapshot(&mut self, session_id: u64) {
+        self.process_snapshot_at.remove(&session_id);
+    }
+
+    /// 列出全部在途轮次取消键（供退出全量清理使用）。
+    pub(crate) fn cancel_keys(&self) -> Vec<RequestKey> {
+        self.cancels.keys().cloned().collect()
+    }
+
+    /// 是否仍有在途 AI Web 子进程槽位（供退出等待决定预算）。
+    pub(crate) fn has_active_web_runs(&self) -> bool {
+        !self.web_stop_slots.is_empty()
+    }
+
+    /// 取消一条指定轮次流（供事件层清理模块调用）。
+    pub(crate) fn cancel_stream(&mut self, key: &RequestKey) -> bool {
+        self.cancel(key)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_test_cancel(&mut self, key: RequestKey, tx: watch::Sender<bool>) {
+        self.cancels.insert(key, tx);
     }
 
     /// 该进程本次输出快照是否到落库时间（每进程最多一个待合并快照）。
@@ -633,6 +660,33 @@ pub fn guard_begin_turns(
     streams: &mut ChatStreams,
     persistence: &Persistence,
 ) -> bool {
+    let dead_panes: Vec<(PaneId, u64)> = state
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::BeginChatTurn {
+                pane, generation, ..
+            } if state.pane_anywhere(*pane).is_none() => Some((*pane, *generation)),
+            _ => None,
+        })
+        .collect();
+    if !dead_panes.is_empty() {
+        for (pane, generation) in &dead_panes {
+            streams.pending_guards.remove(&(*pane, *generation));
+            tracing::debug!(
+                pane = pane.raw(),
+                generation = *generation,
+                "dropped BeginChatTurn for closed pane"
+            );
+        }
+        state.effects.retain(|effect| {
+            !matches!(
+                effect,
+                Effect::BeginChatTurn { pane, generation, .. }
+                    if dead_panes.contains(&(*pane, *generation))
+            )
+        });
+    }
     let targets: Vec<(PaneId, u64, String)> = state
         .effects
         .iter()

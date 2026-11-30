@@ -1,7 +1,9 @@
 //! 唯一事件循环：tokio select 收敛键盘、PTY 输出与渲染调度。
 
 pub(crate) mod agent_session;
+pub(crate) mod agent_worktree;
 pub(crate) mod chat;
+pub(crate) mod cleanup;
 pub(crate) mod commands;
 pub(crate) mod config_reload;
 mod dispatch;
@@ -236,6 +238,11 @@ pub enum AppEvent {
         updates: Vec<crate::agent_session::matcher::SessionBindingUpdate>,
         last_seen_ts: HashMap<(String, crate::detect::AgentKind), i64>,
     },
+    /// 后台从 CLI 会话元数据补采的 Agent 工作目录回投。
+    AgentWorktreeCwdsSynced {
+        generation: u64,
+        updates: Vec<agent_worktree::SessionCwdUpdate>,
+    },
     /// 运行时 Hook 开始执行（驱动 `chat_bar` 与 300ms 呼吸态防闪烁）。
     HookStarted {
         pane: PaneId,
@@ -407,12 +414,14 @@ async fn run_loop(
     let mut skill_roots = inventory::skill_roots(state);
     let mut agents_scopes = inventory::agents_md_scopes(state, persistence);
     let mut agent_session_tracker = agent_session::AgentSessionTracker::default();
+    let mut agent_worktree_monitor = agent_worktree::AgentWorktreeMonitor::default();
     inventory::refresh_agents_md(state, persistence);
     inventory::refresh_subagent_mentions(state, persistence);
     chat::hybrid::sync_catalog_to_state(state);
     inventory::initialize_mcp(state, persistence, &mcp_roots);
     inventory::spawn_skills_preload(state, persistence, &sender);
 
+    let mut loop_result: io::Result<()> = Ok(());
     while !state.should_quit {
         // 先执行待恢复工作区布局，避免为临时空白工作区多起一次 shell PTY。
         if persistence.pump_restore_layouts(state) {
@@ -421,16 +430,22 @@ async fn run_loop(
         }
         // 会话按状态对齐：新建工作区的窗格在此启动，被移除工作区的会话在此终止。
         let host_db = persistence.database_path();
-        session::reconcile_sessions_with_host(state, &mut sessions, &sender, host_db.as_deref());
+        if session::reconcile_sessions_with_host(state, &mut sessions, &sender, host_db.as_deref())
+        {
+            cleanup::prune_pane_caches(state, &mut agent_session_tracker, &mut ui_cache);
+        }
         // 新建 Agent 标签等到 PTY 就绪且延时到点后再写入启动命令。
         if session::flush_pending_agent_launches(state, &mut sessions) {
             dirty = true;
         }
-        // 新打开的工作区或 GitRefreshed 解析出的新仓库根也要立即预热 MCP 与 Skills。
+        // 新打开的工作区或 GitRefreshed 解析出的新仓库根也要立即预热 MCP 与 Skills，并收敛已失活根。
         let roots = chat::mcp::project_roots(state);
         if roots != mcp_roots {
             mcp_roots = roots.clone();
             inventory::initialize_mcp(state, persistence, &mcp_roots);
+            crate::mcp::global_manager()
+                .clone()
+                .schedule_retain_roots(mcp_roots.clone());
             disk_config.mark_synced(state);
         }
         let current_skill_roots = inventory::skill_roots(state);
@@ -536,12 +551,16 @@ async fn run_loop(
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
         dirty |= agent_session::apply_effects(state, persistence, &sender);
         let host_db = persistence.database_path();
-        dirty |=
-            session::apply_pty_effects_with_host(state, &mut sessions, &sender, host_db.as_deref());
+        dirty |= session::apply_pty_effects_with_tracker(
+            state,
+            &mut sessions,
+            &sender,
+            host_db.as_deref(),
+            Some(&mut agent_session_tracker),
+        );
         dirty |= chat::hooks::apply_hook_effects(state, &mut chat_streams, &mut disk_config);
         dirty |= chat::hooks::sync_missing_hooks_catalog(state, &mut chat_streams);
         dirty |= update::maybe_open_hook_review_for_focused_pane(state);
-        dirty |= session::apply_pty_effects(state, &mut sessions, &sender);
         let saved_model_choice = config_reload::has_save_model_choice(state);
         dirty |= layout::pump_with_layout_sync(state, persistence, &mut sessions, &sender);
         if saved_model_choice {
@@ -556,6 +575,9 @@ async fn run_loop(
             let roots = chat::mcp::project_roots(state);
             inventory::prune_mcp_statuses(persistence, &roots, &mut mcp_statuses);
             inventory::refresh_mcp(state, persistence, &roots, &mcp_statuses);
+            crate::mcp::global_manager()
+                .clone()
+                .schedule_retain_roots(roots);
             dirty = true;
         }
         // 双 Esc 待命超时、聊天网络流、标题/recap、pending guard、本地命令、后台任务与子 agent 效应。
@@ -569,8 +591,16 @@ async fn run_loop(
         if saved_ai_web_prompt {
             disk_config.mark_synced(state);
         }
+        dirty |= cleanup::apply_cleanup_effects(
+            state,
+            &mut chat_streams,
+            persistence,
+            &mut agent_session_tracker,
+            &mut ui_cache,
+        );
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
+        dirty |= chat::apply_usage_effects(state, persistence);
         dirty |= chat::prune_pending_guards(state, &mut chat_streams);
         dirty |= chat::pump_user_shells(state, &mut chat_streams, &sender, persistence);
         dirty |= chat::apply_process_effects(state, &mut chat_streams);
@@ -611,6 +641,13 @@ async fn run_loop(
             &sender,
             Instant::now(),
         );
+        agent_worktree_monitor.maybe_schedule_git_refresh(state, Instant::now());
+        agent_worktree_monitor.maybe_schedule_session_cwd_sync(
+            state,
+            persistence,
+            &sender,
+            Instant::now(),
+        );
         // lx `@` 面板有效根随窗格 cwd、pane 生命周期与工作区切换同步；变化即重算面板。
         if update::sync_all_lx_mention_roots(state) {
             dirty = true;
@@ -622,7 +659,13 @@ async fn run_loop(
         commands::pump_mention_scan(state, &sender);
         commands::pump_lx_mention_scan(state, &sender);
         git::pump_git_queries(state, &sender);
-        let geometry = session::current_geometry(tui, state, &config)?;
+        let geometry = match session::current_geometry(tui, state, &config) {
+            Ok(geometry) => geometry,
+            Err(error) => {
+                loop_result = Err(error);
+                break;
+            }
+        };
         // 工具调用 loading 门槛按「窗格本帧是否可见」决定是否等一帧；每帧都刷新以避免首帧误判。
         chat_streams.set_visible_panes(&geometry.rects);
         if let Some(rows) = ui::workspace_list_rows(&geometry.view, state)
@@ -636,8 +679,8 @@ async fn run_loop(
             &mut last_active_ws_tab,
             &mut dirty,
         );
-        if let Some(rows) = ui::agent_list_rows(&geometry.view, state)
-            && update::clamp_agent_scroll(state, rows)
+        if let Some(height) = ui::agents_list_height(&geometry.view, state)
+            && update::clamp_agent_scroll(state, height)
         {
             dirty = true;
         }
@@ -713,7 +756,10 @@ async fn run_loop(
             let drawn = tui.draw(|frame| ui::render_cached(frame, state, &config, &mut ui_cache));
             // 绘制结束即关闭指纹记忆：draw 之后到达的鼠标事件必须按最新状态取几何。
             ui_cache.finish_frame();
-            drawn?;
+            if let Err(error) = drawn {
+                loop_result = Err(error);
+                break;
+            }
             dirty = false;
             last_draw = Instant::now();
             // 工具调用 loading 已绘制：推进 pending → running 并回执 ticket，loop 才执行文件 IO。
@@ -741,6 +787,9 @@ async fn run_loop(
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
         if let Some(at) = agent_session_tracker.next_deadline(state) {
+            wait = wait.min(at.saturating_duration_since(Instant::now()));
+        }
+        if let Some(at) = agent_worktree_monitor.next_deadline(state) {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
 
@@ -778,7 +827,10 @@ async fn run_loop(
                     git::pump_git_queries(state, &sender);
                     commands::pump_referenced_requests(state, &sender);
                 }
-                Some(Err(error)) => return Err(error),
+                Some(Err(error)) => {
+                    loop_result = Err(error);
+                    break;
+                }
                 None => break,
             },
             process_event = process_receiver.recv() => {
@@ -792,45 +844,12 @@ async fn run_loop(
                 }
             }
             message = receiver.recv() => {
-                if let Some(message) = message {
-                    let mut wrote_connect = config_reload::is_connect_disk_write(&message);
-                    let mut sync_openclaw_status = matches!(
-                        &message,
-                        AppEvent::OpenClaw(crate::openclaw::GatewayOpenClawEvent {
-                            event: crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
-                                | crate::openclaw::OpenClawEvent::CatalogLoaded { .. },
-                            ..
-                        })
-                    );
-                    let mut wrote_openclaw = matches!(
-                        &message,
-                        AppEvent::OpenClawAutoDetected {
-                            detection: Some(_),
-                            ..
-                        }
-                    );
-                    if let AppEvent::AgentSessionSynced {
-                        generation,
-                        ref updates,
-                        ref last_seen_ts,
-                    } = message
-                    {
-                        agent_session::record_sync_tracker(
-                            &mut agent_session_tracker,
-                            generation,
-                            updates,
-                            last_seen_ts.clone(),
-                        );
-                    }
-                    handle_app_event(
-                        message,
-                        state,
-                        &mut sessions,
-                        &mut git_inflight,
-                        &mut chat_streams,
-                        persistence,
-                    );
-                    while let Ok(message) = receiver.try_recv() {
+                if let Some(first) = message {
+                    let mut wrote_connect = false;
+                    let mut sync_openclaw_status = false;
+                    let mut wrote_openclaw = false;
+                    let mut pending = Some(first);
+                    while let Some(message) = pending.take().or_else(|| receiver.try_recv().ok()) {
                         wrote_connect |= config_reload::is_connect_disk_write(&message);
                         sync_openclaw_status |= matches!(
                             &message,
@@ -859,6 +878,12 @@ async fn run_loop(
                                 updates,
                                 last_seen_ts.clone(),
                             );
+                        }
+                        if let AppEvent::AgentWorktreeCwdsSynced { generation, updates } = message {
+                            if agent_worktree_monitor.finish_sync(generation) {
+                                let _ = agent_worktree::apply_cwd_updates(state, updates);
+                            }
+                            continue;
                         }
                         handle_app_event(
                             message,
@@ -893,53 +918,16 @@ async fn run_loop(
         }
     }
 
-    for session in sessions.values_mut() {
-        session.kill();
-    }
-    // 退出 lx：触发仍在运行的会话 SessionEnd(exit) 并关闭异步 Hook 池，随后回收外部 ACP 子进程。
-    chat::hooks::shutdown_for_exit(&mut chat_streams).await;
-    chat::hybrid::shutdown_all_for_exit(&mut chat_streams).await;
-    // 退出 lx：停止并 reap 全部会话进程（有界等待，未确认的保留 Interrupted 记录）。
-    let runtimes: Vec<String> = chat_streams.runtimes.sessions();
-    for session in runtimes {
-        if let Some(runtime) = chat_streams.runtimes.take(&session) {
-            let manager = runtime.manager().clone();
-            let workspace = manager.owner().workspace.clone();
-            let epoch = runtime.epoch.clone();
-            let shutdown = tokio::spawn(async move {
-                manager.shutdown().await;
-                manager.snapshots()
-            });
-            // 单批最长 3 秒：不为持久化失败无限挂住退出。
-            if let Ok(Ok(snapshots)) =
-                tokio::time::timeout(std::time::Duration::from_secs(3), shutdown).await
-            {
-                // 停止后落库终态：否则下次启动这些行仍是 running，
-                // 卡片会显示 Running 但没有任何进程可停（设计 §8）。
-                chat::persist_terminal_snapshots(persistence, &workspace, &epoch, &snapshots);
-                // 用户命令记录同样收尾（保留已产生输出，标记 interrupted/stopped）。
-                chat::user_shell::persist_reaped(
-                    persistence,
-                    &mut chat_streams.user_shell,
-                    &snapshots,
-                );
-            }
-        }
-    }
-    // MCP 子进程随退出关闭：先取消，2 秒兜底后整组 SIGKILL（见 manager::shutdown）。
-    let _ = tokio::time::timeout(
-        Duration::from_secs(3),
-        crate::mcp::global_manager().shutdown(),
+    cleanup::shutdown_for_exit(
+        state,
+        Some(&mut sessions),
+        &mut chat_streams,
+        persistence,
+        settings_service.as_ref(),
+        Some(&mut openclaw_bridge),
     )
     .await;
-    // 设置服务随 TUI 退出关闭，避免回环端口悬挂。
-    if let Some(service) = settings_service.as_ref() {
-        service.shutdown();
-    }
-    openclaw_bridge.shutdown();
-    // 退出前收尾：提交编辑中的提示词内容并落库。
-    persistence.shutdown(state);
-    Ok(())
+    loop_result
 }
 
 fn handle_terminal_event(

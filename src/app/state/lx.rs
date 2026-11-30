@@ -38,6 +38,7 @@ pub mod shell;
 pub mod slash;
 pub mod stop;
 pub mod task;
+pub mod usage;
 pub mod web;
 
 use history::HistoryBrowse;
@@ -106,6 +107,7 @@ pub use slash::{
 };
 pub use stop::{StopAction, StopAvailability, StopPanel};
 pub use task::{AgentFilter, ProcessEntry, TaskPage, TaskTab};
+pub use usage::{LxUsageCards, MessageUsageCardView};
 pub use web::{
     AI_WEB_DEEPSEEK_SESSION_PREFIX, AI_WEB_GEMINI_SESSION_PREFIX, AI_WEB_GROK_SESSION_PREFIX,
     AI_WEB_SESSION_PREFIX, AiWebConfig, AiWebPromptIndicator, AiWebSite, DeepseekThinkingMode,
@@ -265,6 +267,8 @@ pub struct Lx {
     pub cwd_switch: LxCwdSwitch,
     /// 本会话回顾：已生成条目、在途请求与自动触发进度。
     pub recap: LxRecap,
+    /// 本会话 `/usage` 内联快照卡片集合（按消息 ID 挂接）。
+    pub usage_cards: LxUsageCards,
     /// 运行时 Hook 状态机（300ms/600ms 防闪烁、持久化卡片与待审查计数）。
     pub hooks: LxHooksState,
     /// 本页自己的 toast 槽；`Some` 时覆盖绘制在**窗格内容区内部**。
@@ -376,6 +380,7 @@ impl Lx {
                 .iter()
                 .any(|sw| sw.source == crate::db::chat::CwdSwitchSource::User)
             || !self.recap.is_empty()
+            || !self.usage_cards.is_empty()
             || !self.hooks.is_empty()
     }
 
@@ -444,6 +449,7 @@ impl Lx {
             permission_switch: LxPermissionSwitch::default(),
             cwd_switch: LxCwdSwitch::default(),
             recap: LxRecap::default(),
+            usage_cards: LxUsageCards::default(),
             hooks: LxHooksState::default(),
             toast: None,
             task: None,
@@ -955,57 +961,6 @@ impl Lx {
                 self.apply_history_text(&draft);
             }
         }
-    }
-
-    /// 一次性替换输入正文（撤销回填复用）：只压一次本地编辑撤销、光标置末尾，
-    /// 并关闭块面板、提及与粘贴面板。
-    pub fn replace_input(&mut self, text: &str) {
-        self.snapshot();
-        let (mode, body) = self.resolve_input_mode(text);
-        self.input = body;
-        self.input_mode = mode;
-        self.cursor = self.input.len();
-        self.text_selection = None;
-        self.panel = None;
-        self.paste = None;
-        self.text_paste = None;
-        self.clear_expanded_pastes();
-        self.mention.suppress();
-        self.end_history_browse();
-        self.scroll_cursor_into_view();
-        self.refresh_panel();
-    }
-
-    /// 仅支持本地命令的主聊天输入框按首部 `!`/`！` 解析模式；`plain`/`no_shell`/`AiWeb`/`Automation` 保留原文。
-    fn resolve_input_mode(&self, text: &str) -> (LxInputMode, String) {
-        if !self.plain
-            && !self.no_shell
-            && !matches!(self.entry, LxEntry::AiWeb | LxEntry::Automation)
-        {
-            shell::split_mode(text)
-        } else {
-            (LxInputMode::Chat, text.to_string())
-        }
-    }
-
-    /// 把历史文本写回输入框：仅支持本地命令时吸收首部 `!`/`！` 恢复模式，压一次撤销快照、光标置末尾。
-    fn apply_history_text(&mut self, text: &str) {
-        self.text_paste = None;
-        self.clear_expanded_pastes();
-        let (mode, body) = self.resolve_input_mode(text);
-        if self.input == body && self.input_mode == mode {
-            self.cursor = self.input.len();
-            self.text_selection = None;
-            self.scroll_cursor_into_view();
-            return;
-        }
-        self.snapshot();
-        self.input = body;
-        self.input_mode = mode;
-        self.cursor = self.input.len();
-        self.text_selection = None;
-        self.scroll_cursor_into_view();
-        self.refresh_panel();
     }
 }
 

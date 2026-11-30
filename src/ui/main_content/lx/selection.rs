@@ -338,7 +338,12 @@ fn probe_row_cell(
     let link = grid.link_at(cell.1, 0).map(str::to_string);
     let in_table = grid.table_row_at(0).is_some_and(|tr| {
         let right = tr.base_col.saturating_add(tr.line_ref.table.total_width);
-        cell.1 >= tr.base_col && cell.1 < right
+        let in_bounds = cell.1 >= tr.base_col && cell.1 < right;
+        let is_cells = matches!(
+            tr.line_ref.table.lines.get(tr.line_ref.line_offset),
+            Some(crate::ui::markdown_render::TableLineKind::Cells { .. })
+        );
+        in_bounds && is_cells
     });
     (link, in_table)
 }

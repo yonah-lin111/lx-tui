@@ -49,46 +49,10 @@ impl LxChat {
             variant,
             context_limit,
             input_tokens: self.context_tokens,
-            cache_hit_percent: self.conversation_cache_hit_percent(),
             streaming: self.request.is_busy(),
             omitted_turns: self.omitted_turns_notice.take(),
             blocked_subagents: self.status.blocked_subagents,
         };
-    }
-
-    /// 整个对话累计缓存命中率：Σcache_read / Σinput；无输入或无缓存数据返回 None。
-    ///
-    /// 分子与分母按单条消息绑定：缺失 `input_tokens` 的消息不贡献缓存分子，
-    /// 且单条 `cache_read_tokens` 截断到该条的 `input_tokens`，避免越界数据
-    /// 把累计命中率抬高。
-    fn conversation_cache_hit_percent(&self) -> Option<u64> {
-        let mut total_input = 0u64;
-        let mut total_cache = 0u64;
-        for message in self.messages.iter().filter(|m| m.role == "assistant") {
-            let Some(input) = message
-                .input_tokens
-                .filter(|value| *value > 0)
-                .and_then(|value| u64::try_from(value).ok())
-            else {
-                continue;
-            };
-            total_input = total_input.saturating_add(input);
-            if let Some(cache) = message
-                .cache_read_tokens
-                .filter(|value| *value > 0)
-                .and_then(|value| u64::try_from(value).ok())
-            {
-                total_cache = total_cache.saturating_add(cache.min(input));
-            }
-        }
-        (total_input > 0 && total_cache > 0).then(|| {
-            total_cache
-                .saturating_mul(100)
-                .saturating_add(total_input / 2)
-                .checked_div(total_input)
-                .unwrap_or(0)
-                .min(100)
-        })
     }
 
     /// 合并同一次模型响应内分帧到达的 usage，并立即刷新上下文占用。

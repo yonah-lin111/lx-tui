@@ -4,7 +4,7 @@
 //! 正文的状态都必须进指纹。
 
 use super::super::source::HistorySource;
-use super::signature::{Fnv, shell_signature};
+use super::signature::{Fnv, hash_usage_card, shell_signature};
 
 /// 本地命令卡片的指纹（不含宽度）。
 pub(crate) fn shell_block_signature(
@@ -94,6 +94,16 @@ pub(crate) fn recap_block_signature(
     hash.write_str(&recap.model_label);
     hash.write_i64(recap.created_at_ms);
     hash.write_u8(u8::from(expanded));
+    hash.finish()
+}
+
+/// 消息尾部 `/usage` 卡的指纹。
+pub(crate) fn usage_block_signature(
+    card: &crate::app::state::lx::MessageUsageCardView,
+    expanded: bool,
+) -> u64 {
+    let mut hash = Fnv::new();
+    hash_usage_card(&mut hash, card, expanded);
     hash.finish()
 }
 

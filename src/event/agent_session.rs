@@ -64,6 +64,28 @@ impl AgentSessionTracker {
         self.consumed_argv.remove(&pane_id);
     }
 
+    /// 按当前存活窗格与工作目录裁剪缓存映射，防止已关闭窗格无限滞留。
+    pub(crate) fn retain_panes(
+        &mut self,
+        live_panes: &std::collections::HashSet<PaneId>,
+        live_cwds: &std::collections::HashSet<String>,
+    ) {
+        self.cached_argv.retain(|pane, _| live_panes.contains(pane));
+        self.last_osc_titles
+            .retain(|pane, _| live_panes.contains(pane));
+        self.consumed_argv
+            .retain(|pane, _| live_panes.contains(pane));
+        self.last_seen_ts
+            .retain(|(cwd, _), _| live_cwds.contains(cwd));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pane(&self, pane_id: PaneId) -> bool {
+        self.cached_argv.contains_key(&pane_id)
+            || self.last_osc_titles.contains_key(&pane_id)
+            || self.consumed_argv.contains_key(&pane_id)
+    }
+
     /// 返回下一次自动同步的唤醒截止时刻（仅当有需要轮询的运行中 Agent 时）。
     pub(crate) fn next_deadline(&self, state: &AppState) -> Option<Instant> {
         if self.inflight_sync || !has_trackable_running_agent(state) {

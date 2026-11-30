@@ -34,6 +34,7 @@ mod text_hit;
 mod thinking_and_stats;
 mod transcript;
 mod turn_tail;
+mod usage;
 mod user_bg;
 mod user_folding;
 

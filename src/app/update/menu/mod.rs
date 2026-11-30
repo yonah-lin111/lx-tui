@@ -270,6 +270,8 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
 /// 关闭当前浮层。
 pub fn close_overlay(state: &mut AppState) {
     state.overlay = None;
+    state.bind_worktree_click = None;
+    state.bind_worktree_scroll_drag = None;
     super::interaction::clear_tooltip(state);
 }
 

@@ -23,6 +23,10 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::state::{AiWebSite, LxEntry};
 
 pub use btw::*;
+pub use chat::{
+    LX_REWIND_ACTION_DELETE_USAGE, LX_USAGE_COMMAND_DESC, LX_USAGE_EMPTY, LX_USAGE_REWOUND,
+    LX_USAGE_SCOPE, LX_USAGE_TITLE,
+};
 pub use compact::*;
 pub use connect::*;
 pub use hooks::*;
@@ -382,8 +386,6 @@ pub const LX_CHAT_THOUGHT_LABEL: &str = "Thought";
 pub const LX_CHAT_STATS_SEP: &str = " · ";
 pub const LX_CHAT_STATS_INPUT_SUFFIX: &str = " in";
 pub const LX_CHAT_STATS_OUTPUT_SUFFIX: &str = " out";
-/// 输入框底边状态行的缓存命中率后缀（`70% cached`）。
-pub const LX_CHAT_CACHE_SUFFIX: &str = " cached";
 pub const LX_CHAT_STATS_SPEED_SUFFIX: &str = " tok/s";
 /// `/` 命令面板标题。
 pub const LX_SLASH_PANEL_TITLE: &str = "/Command";

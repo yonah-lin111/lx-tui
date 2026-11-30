@@ -90,6 +90,36 @@ pub struct AgentSessionBinding {
     pub manual: bool,
 }
 
+/// 绑定到侧栏终端 Agent 的 Git Worktree 记录（随工作区布局落库）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentWorktreeBinding {
+    /// 规范化后的 worktree 目录绝对路径。
+    pub path: PathBuf,
+    /// 展示用分支短名（不含 `refs/heads/`；游离 HEAD 为 None）。
+    pub branch: Option<String>,
+    /// true 表示用户手动绑定（自动探测不会覆盖手动绑定，除非目录/worktree 已失效）。
+    pub manual: bool,
+}
+
+impl AgentWorktreeBinding {
+    /// 侧栏第 3 行显示名称：优先去 `worktree/` 前缀的短分支名，游离 HEAD 回退目录末段名。
+    pub fn display_name(&self) -> String {
+        if let Some(branch) = self.branch.as_deref().filter(|b| !b.trim().is_empty()) {
+            let trimmed = branch.trim();
+            return trimmed
+                .strip_prefix("worktree/")
+                .unwrap_or(trimmed)
+                .to_string();
+        }
+        self.path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| self.path.display().to_string())
+    }
+}
+
 /// 侧栏 `Agents` 分区的条目数据。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SidebarAgentEntry {
@@ -99,10 +129,12 @@ pub struct SidebarAgentEntry {
     pub pane_id: PaneId,
     pub kind: AgentKind,
     pub state: AgentState,
-    /// 终端 CLI Agent 是否处于“已退出但带标题/Prompt/会话绑定保留”的状态。
+    /// 终端 CLI Agent 是否处于"已退出但带标题/Prompt/会话绑定保留"的状态。
     pub exited: bool,
     /// 是否已绑定可供点击重开或手动解绑的 `session_id`。
     pub has_session: bool,
+    /// 是否已绑定可供侧栏第 3 行展示的 git worktree。
+    pub has_worktree: bool,
 }
 
 /// 窗格载荷：种类、终端仿真状态与退出标记。
@@ -136,6 +168,12 @@ pub struct Pane {
     pub terminal_agent_exited: bool,
     /// 终端 CLI Agent（含独立 `lx`）当前绑定的会话；与 Agent 种类成对存放，跨种类切换时自动失效。
     pub terminal_agent_session: Option<(AgentKind, AgentSessionBinding)>,
+    /// 终端 CLI Agent 关联的 git worktree 记录；与 Agent 种类成对存放，持久化到 `workspace_agent`。
+    pub terminal_agent_worktree: Option<(AgentKind, AgentWorktreeBinding)>,
+    /// 最近一次探测到的前台 Agent 进程工作目录（纯内存、不落库）。
+    pub terminal_agent_cwd: Option<PathBuf>,
+    /// 最近一次从 CLI 会话元数据探测到的会话目录（纯内存、不落库；优先级低于前台 `terminal_agent_cwd`）。
+    pub terminal_session_cwd: Option<PathBuf>,
     /// 最近一次探测到的前台 Agent 进程 PID（纯内存、不落库；供 `claude` PID 映射与换进程检测）。
     pub terminal_agent_pid: Option<u32>,
     /// 窗格当前前台是否回到空闲交互 shell（纯内存、不落库；非 shell 如 vim/ssh 时点击重开需新建 PTY）。
@@ -238,6 +276,9 @@ impl Pane {
             restoring_agent: None,
             terminal_agent_exited: false,
             terminal_agent_session: None,
+            terminal_agent_worktree: None,
+            terminal_agent_cwd: None,
+            terminal_session_cwd: None,
             terminal_agent_pid: None,
             terminal_in_shell: true,
         }
@@ -253,6 +294,24 @@ impl Pane {
         pane
     }
 
+    /// 窗格是否仍持有任何用于保留侧栏条目的终端 Agent 元数据（标题、绑定会话或绑定 worktree）。
+    ///
+    /// `kind` 为 `Some` 时仅匹配对应种类；为 `None` 时匹配任意种类。
+    pub fn has_retained_agent_metadata(&self, kind: Option<AgentKind>) -> bool {
+        let matches = |current: AgentKind| kind.is_none_or(|expected| current == expected);
+        self.terminal_agent_title
+            .as_ref()
+            .is_some_and(|(current, _)| matches(*current))
+            || self
+                .terminal_agent_session
+                .as_ref()
+                .is_some_and(|(current, _)| matches(*current))
+            || self
+                .terminal_agent_worktree
+                .as_ref()
+                .is_some_and(|(current, _)| matches(*current))
+    }
+
     /// 侧栏 Agents 应展示的终端 CLI Agent（运行态取实时快照，退出保留态返回 `Idle` 以显示空心灰点 `○`）。
     pub fn retained_terminal_agent(&self) -> Option<(AgentKind, crate::detect::AgentState)> {
         if let Some(snapshot) = self.agent.as_ref() {
@@ -263,6 +322,9 @@ impl Pane {
                 return Some((*kind, crate::detect::AgentState::Idle));
             }
             if let Some((kind, _)) = self.terminal_agent_session.as_ref() {
+                return Some((*kind, crate::detect::AgentState::Idle));
+            }
+            if let Some((kind, _)) = self.terminal_agent_worktree.as_ref() {
                 return Some((*kind, crate::detect::AgentState::Idle));
             }
         }
@@ -312,6 +374,28 @@ impl Pane {
         self.terminal_agent_session = binding.map(|item| (kind, item));
     }
 
+    /// 指定 Agent 的绑定 worktree；种类不匹配或未绑定返回 None。
+    pub fn bound_worktree(&self, kind: AgentKind) -> Option<&AgentWorktreeBinding> {
+        self.terminal_agent_worktree
+            .as_ref()
+            .filter(|(current, _)| *current == kind)
+            .map(|(_, binding)| binding)
+    }
+
+    /// 侧栏 Agents 条目的第 3 行 worktree 显示名。
+    pub fn agent_display_worktree(&self, kind: AgentKind) -> Option<String> {
+        self.bound_worktree(kind)
+            .map(AgentWorktreeBinding::display_name)
+    }
+
+    /// 写入或清除指定 Agent 的 git worktree 绑定。
+    pub fn set_agent_worktree(&mut self, kind: AgentKind, binding: Option<AgentWorktreeBinding>) {
+        if binding.is_some() && !self.accepts_agent_title(kind) {
+            return;
+        }
+        self.terminal_agent_worktree = binding.map(|item| (kind, item));
+    }
+
     /// 指定 Agent 的侧栏标题覆盖；种类不匹配或未设置返回 None。
     pub fn agent_title_override(&self, kind: AgentKind) -> Option<&AgentTitleOverride> {
         self.terminal_agent_title
@@ -332,15 +416,7 @@ impl Pane {
         self.agent
             .as_ref()
             .is_some_and(|snapshot| snapshot.kind == kind)
-            || (self.terminal_agent_exited
-                && (self
-                    .terminal_agent_title
-                    .as_ref()
-                    .is_some_and(|(current, _)| *current == kind)
-                    || self
-                        .terminal_agent_session
-                        .as_ref()
-                        .is_some_and(|(current, _)| *current == kind)))
+            || (self.terminal_agent_exited && self.has_retained_agent_metadata(Some(kind)))
     }
 
     /// 写入/清除侧栏标题覆盖。

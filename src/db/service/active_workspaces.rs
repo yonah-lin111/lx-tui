@@ -230,6 +230,10 @@ impl Persistence {
 
     /// 增量同步侧栏 WS 活跃工作区列表与 Git 分组状态；仅当快照较上次缓存变化时写库。
     pub(super) fn sync_active_workspaces(&mut self, state: &AppState) {
+        // 独立/嵌套 lx 窗口仅持有单占位工作区，绝不覆盖宿主工作区列表。
+        if state.standalone_lx {
+            return;
+        }
         let snapshot = state.to_persisted_active_workspaces();
         if snapshot.open.is_empty() {
             return;

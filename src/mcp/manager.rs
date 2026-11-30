@@ -98,7 +98,22 @@ impl ClientHandler for LxClientHandler {
     }
 }
 
-/// 全局 MCP 连接管理器。
+fn normalize_root(path: &Path) -> PathBuf {
+    crate::git::canonical_or_raw(path)
+}
+
+#[derive(Default)]
+struct RootCoordinator {
+    /// 单调根变更代次，防止旧 `retain_roots` 与后续 `prewarm` 乱序互踩。
+    epoch: u64,
+    /// 最近一次由 `retain_roots` / `schedule_retain_roots` 声明的存活规范化根集合；
+    /// `None` 表示尚未执行全量根收敛。
+    active_roots: Option<HashSet<PathBuf>>,
+    /// 每个规范化项目根最近一次激活（`prewarm` / `snapshot_for`）的代次。
+    root_epochs: HashMap<PathBuf, u64>,
+}
+
+/// 全局 MCP 连接管理器：
 ///
 /// 字段全部是共享句柄，`Clone` 只复制指针：后台任务（取消后仍在启动的 server）
 /// 需要持有管理器继续结算，而不是丢弃任务。
@@ -110,6 +125,10 @@ pub struct McpManager {
     credentials_revision: Arc<AtomicU64>,
     /// 当前启动批次的总数（进度事件按项目记账）。
     startup_totals: Arc<StdMutex<HashMap<PathBuf, usize>>>,
+    /// 根集合与代次协调器（同步短锁，严禁跨 `.await` 持有）。
+    roots: Arc<StdMutex<RootCoordinator>>,
+    /// 串行化 `retain_roots` 的 slot 摘除与关停，避免并发收敛交错。
+    retain_lock: Arc<Mutex<()>>,
 }
 
 impl McpManager {
@@ -120,7 +139,56 @@ impl McpManager {
             events: Arc::new(StdMutex::new(None)),
             credentials_revision: Arc::new(AtomicU64::new(0)),
             startup_totals: Arc::new(StdMutex::new(HashMap::new())),
+            roots: Arc::new(StdMutex::new(RootCoordinator::default())),
+            retain_lock: Arc::new(Mutex::new(())),
         }
+    }
+
+    fn lock_roots(&self) -> std::sync::MutexGuard<'_, RootCoordinator> {
+        self.roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn register_root_epoch(&self, normalized_root: &Path) -> u64 {
+        let mut coord = self.lock_roots();
+        coord.epoch = coord.epoch.saturating_add(1);
+        let epoch = coord.epoch;
+        coord
+            .root_epochs
+            .insert(normalized_root.to_path_buf(), epoch);
+        if let Some(active) = coord.active_roots.as_mut() {
+            active.insert(normalized_root.to_path_buf());
+        }
+        epoch
+    }
+
+    fn is_root_active_at(&self, normalized_root: &Path, launch_epoch: Option<u64>) -> bool {
+        let coord = self.lock_roots();
+        let in_active = coord
+            .active_roots
+            .as_ref()
+            .is_none_or(|active| active.contains(normalized_root));
+        let epoch_ok = launch_epoch.is_none_or(|epoch| {
+            coord
+                .root_epochs
+                .get(normalized_root)
+                .is_some_and(|&current| current >= epoch)
+        });
+        in_active && epoch_ok
+    }
+
+    fn declare_active_roots(&self, active_roots: &[PathBuf]) -> u64 {
+        let active: HashSet<PathBuf> = active_roots
+            .iter()
+            .map(|root| normalize_root(root))
+            .collect();
+        let mut coord = self.lock_roots();
+        coord.epoch = coord.epoch.saturating_add(1);
+        let target_epoch = coord.epoch;
+        coord.root_epochs.retain(|root, _| active.contains(root));
+        coord.active_roots = Some(active);
+        target_epoch
     }
 
     /// 设置状态事件通道（事件层启动时注入）。
@@ -137,13 +205,14 @@ impl McpManager {
 
     /// 最近一次成功构建的冻结快照（同步读取，供 turn 起点使用）。
     pub fn cached_snapshot(&self, project_root: &Path) -> Arc<McpToolSnapshot> {
+        let norm = normalize_root(project_root);
         if let Ok(cache) = self.snapshot_cache.lock()
-            && let Some(snapshot) = cache.get(project_root)
+            && let Some(snapshot) = cache.get(&norm)
         {
             return snapshot.clone();
         }
         Arc::new(McpToolSnapshot {
-            project: Some(project_root.to_path_buf()),
+            project: Some(norm),
             ..McpToolSnapshot::default()
         })
     }
@@ -154,10 +223,17 @@ impl McpManager {
         if tokio::runtime::Handle::try_current().is_err() {
             return;
         }
+        let norm = normalize_root(&project_root);
+        let launch_epoch = self.register_root_epoch(&norm);
         let manager = self.clone();
         tokio::spawn(async move {
+            if !manager.is_root_active_at(&norm, Some(launch_epoch)) {
+                return;
+            }
             let (_tx, cancel) = watch::channel(false);
-            let snapshot = manager.snapshot_for(&project_root, &servers, cancel).await;
+            let snapshot = manager
+                .snapshot_for_with_epoch(&project_root, &servers, cancel, Some(launch_epoch))
+                .await;
             manager.store_snapshot(snapshot);
         });
     }
@@ -169,12 +245,17 @@ impl McpManager {
         self.store_snapshot(snapshot);
     }
 
-    fn store_snapshot(&self, snapshot: McpToolSnapshot) {
+    fn store_snapshot(&self, mut snapshot: McpToolSnapshot) {
         let Some(project) = snapshot.project.clone() else {
             return;
         };
+        let norm = normalize_root(&project);
+        if !self.is_root_active_at(&norm, None) {
+            return;
+        }
+        snapshot.project = Some(norm.clone());
         if let Ok(mut cache) = self.snapshot_cache.lock() {
-            cache.insert(project, Arc::new(snapshot));
+            cache.insert(norm, Arc::new(snapshot));
         }
     }
 
@@ -183,20 +264,41 @@ impl McpManager {
         &self,
         project_root: &Path,
         servers: &[EffectiveServer],
-        mut cancel: watch::Receiver<bool>,
+        cancel: watch::Receiver<bool>,
     ) -> McpToolSnapshot {
+        let norm = normalize_root(project_root);
+        let launch_epoch = self.register_root_epoch(&norm);
+        self.snapshot_for_with_epoch(project_root, servers, cancel, Some(launch_epoch))
+            .await
+    }
+
+    async fn snapshot_for_with_epoch(
+        &self,
+        project_root: &Path,
+        servers: &[EffectiveServer],
+        mut cancel: watch::Receiver<bool>,
+        launch_epoch: Option<u64>,
+    ) -> McpToolSnapshot {
+        let norm = normalize_root(project_root);
         let mut starts: Vec<(EffectiveServer, u64)> = Vec::new();
         let mut starting: Vec<String> = Vec::new();
+        let mut replaced_connections: Vec<Arc<Connection>> = Vec::new();
         let mut total = 0usize;
         {
             let mut slots = self.slots.lock().await;
+            if !self.is_root_active_at(&norm, launch_epoch) {
+                return McpToolSnapshot {
+                    project: Some(norm),
+                    ..McpToolSnapshot::default()
+                };
+            }
             for server in servers {
                 if !server.config.enabled {
                     continue;
                 }
                 total = total.saturating_add(1);
                 let fingerprint = self.fingerprint(server);
-                let key = (project_root.to_path_buf(), server.name.clone());
+                let key = (norm.clone(), server.name.clone());
                 let existed = slots.contains_key(&key);
                 let entry = slots.entry(key).or_insert_with(|| ServerSlot {
                     fingerprint,
@@ -209,7 +311,7 @@ impl McpManager {
                 }
                 if entry.fingerprint != fingerprint {
                     if let Some(connection) = entry.connection.take() {
-                        connection.stop();
+                        replaced_connections.push(connection);
                     }
                     entry.fingerprint = fingerprint;
                     entry.status = ServerStatus::Starting;
@@ -228,20 +330,23 @@ impl McpManager {
             let active: HashSet<(PathBuf, String)> = servers
                 .iter()
                 .filter(|server| server.config.enabled)
-                .map(|server| (project_root.to_path_buf(), server.name.clone()))
+                .map(|server| (norm.clone(), server.name.clone()))
                 .collect();
             let removed: Vec<(PathBuf, String)> = slots
                 .keys()
-                .filter(|key| key.0 == project_root && !active.contains(*key))
+                .filter(|key| key.0 == norm && !active.contains(*key))
                 .cloned()
                 .collect();
             for key in removed {
                 if let Some(slot) = slots.remove(&key)
                     && let Some(connection) = slot.connection
                 {
-                    connection.stop();
+                    replaced_connections.push(connection);
                 }
             }
+        }
+        for connection in replaced_connections {
+            stop_connection_gracefully(connection);
         }
         for name in starting {
             self.emit(McpEvent::Status {
@@ -253,12 +358,13 @@ impl McpManager {
 
         if !starts.is_empty() {
             if let Ok(mut totals) = self.startup_totals.lock() {
-                totals.insert(project_root.to_path_buf(), total);
+                totals.insert(norm.clone(), total);
             }
-            self.emit_progress(project_root).await;
+            self.emit_progress_with_event_project(&norm, project_root)
+                .await;
             let mut tasks = tokio::task::JoinSet::new();
             for (server, fingerprint) in starts {
-                let project = project_root.to_path_buf();
+                let project = norm.clone();
                 tasks.spawn(async move {
                     let name = server.name.clone();
                     let timeout = Duration::from_secs(server.config.startup_timeout_sec());
@@ -303,19 +409,20 @@ impl McpManager {
             });
         }
 
-        self.refresh_cached_snapshot(project_root).await
+        self.refresh_cached_snapshot(&norm).await
     }
 
     /// 从当前已就绪连接汇总快照并写入 `snapshot_cache`。
     async fn refresh_cached_snapshot(&self, project_root: &Path) -> McpToolSnapshot {
+        let norm = normalize_root(project_root);
         let mut snapshot = McpToolSnapshot {
-            project: Some(project_root.to_path_buf()),
+            project: Some(norm.clone()),
             ..McpToolSnapshot::default()
         };
         let slots = self.slots.lock().await;
         let mut ready: Vec<(String, Arc<Connection>)> = Vec::new();
         for ((root, name), slot) in slots.iter() {
-            if root != project_root {
+            if root != &norm {
                 continue;
             }
             if let Some(connection) = &slot.connection {
@@ -375,18 +482,21 @@ impl McpManager {
         fingerprint: u64,
         outcome: Result<Connection, StartError>,
     ) {
-        let key = (project_root.to_path_buf(), name.to_string());
+        let norm = normalize_root(project_root);
+        let key = (norm.clone(), name.to_string());
         let mut slots = self.slots.lock().await;
         let Some(slot) = slots.get_mut(&key) else {
             if let Ok(connection) = outcome {
                 connection.stop();
+                connection.kill_group();
             }
             return;
         };
         if slot.fingerprint != fingerprint {
-            // 启动期间配置又变了：这次结果属于旧配置，丢弃。
+            // 启动期间配置又变了：这次结果属于旧配置，丢弃并强杀子进程组。
             if let Ok(connection) = outcome {
                 connection.stop();
+                connection.kill_group();
             }
             return;
         }
@@ -399,7 +509,10 @@ impl McpManager {
                     .map(|tools| tools.len())
                     .unwrap_or(0);
                 slot.status = ServerStatus::Ready { tools: tool_count };
-                slot.connection = Some(Arc::new(connection));
+                if let Some(old) = slot.connection.replace(Arc::new(connection)) {
+                    old.stop();
+                    old.kill_group();
+                }
             }
             Err(StartError::NeedsLogin) => {
                 slot.status = ServerStatus::NeedsLogin;
@@ -415,22 +528,23 @@ impl McpManager {
         }
         let status = slot.status.clone();
         drop(slots);
-        let _ = self.refresh_cached_snapshot(project_root).await;
+        let _ = self.refresh_cached_snapshot(&norm).await;
         self.emit(McpEvent::Status {
             project: project_root.to_path_buf(),
             server: name.to_string(),
             status,
         });
-        self.emit_progress(project_root).await;
+        self.emit_progress_with_event_project(&norm, project_root)
+            .await;
     }
 
     /// 结算当前项目的启动进度（Ready / Failed / NeedsLogin 都算完成）。
-    async fn emit_progress(&self, project_root: &Path) {
+    async fn emit_progress_with_event_project(&self, norm_root: &Path, event_project: &Path) {
         let total = self
             .startup_totals
             .lock()
             .ok()
-            .and_then(|totals| totals.get(project_root).copied())
+            .and_then(|totals| totals.get(norm_root).copied())
             .unwrap_or(0);
         if total == 0 {
             return;
@@ -439,7 +553,7 @@ impl McpManager {
             let slots = self.slots.lock().await;
             slots
                 .iter()
-                .filter(|((root, _), _)| root == project_root)
+                .filter(|((root, _), _)| root == norm_root)
                 .filter(|(_, slot)| {
                     matches!(
                         slot.status,
@@ -451,7 +565,7 @@ impl McpManager {
                 .count()
         };
         self.emit(McpEvent::StartupProgress {
-            project: project_root.to_path_buf(),
+            project: event_project.to_path_buf(),
             done: done.min(total),
             total,
         });
@@ -500,9 +614,10 @@ impl McpManager {
             };
         };
         let connection = {
+            let norm = normalize_root(project);
             let slots = self.slots.lock().await;
             slots
-                .get(&(project.to_path_buf(), entry.server.clone()))
+                .get(&(norm, entry.server.clone()))
                 .and_then(|slot| slot.connection.clone())
         };
         let Some(connection) = connection else {
@@ -675,25 +790,28 @@ impl McpManager {
                 status = ServerStatus::NeedsLogin;
             }
         }
-        let key = (project.to_path_buf(), server.to_string());
+        let norm = normalize_root(project);
+        let key = (norm.clone(), server.to_string());
         let needs_login = matches!(status, ServerStatus::NeedsLogin);
         let mut slots = self.slots.lock().await;
         let Some(slot) = slots.get_mut(&key) else {
             if let Some(next) = reconnected {
                 next.stop();
+                next.kill_group();
             }
             return needs_login;
         };
         if let Some(old) = slot.connection.take() {
             old.stop();
+            old.kill_group();
         }
         slot.connection = reconnected.map(Arc::new);
         slot.starting = false;
         slot.status = status.clone();
         drop(slots);
-        let _ = self.refresh_cached_snapshot(project).await;
+        let _ = self.refresh_cached_snapshot(&norm).await;
         self.emit(McpEvent::Status {
-            project: project.to_path_buf(),
+            project: norm,
             server: server.to_string(),
             status,
         });
@@ -721,8 +839,8 @@ impl McpManager {
         Ok(tools)
     }
 
-    /// 关闭全部连接：先取消，2 秒内优雅退出；随后强制终止 stdio 进程组。
-    pub async fn shutdown(&self) {
+    /// 关闭全部连接：先取消，2 秒内优雅退出；随后强制终止 stdio 进程组；返回释放的连接数。
+    pub async fn shutdown(&self) -> usize {
         let connections: Vec<Arc<Connection>> = {
             let mut slots = self.slots.lock().await;
             slots
@@ -730,29 +848,80 @@ impl McpManager {
                 .filter_map(|(_, slot)| slot.connection)
                 .collect()
         };
-        for connection in &connections {
-            connection.stop();
+        let count = connections.len();
+        wait_and_kill(&connections, Duration::from_secs(2)).await;
+        count
+    }
+
+    /// 在事件循环同步更新目标根集合代次，并派发后台异步收敛任务。
+    pub fn schedule_retain_roots(self: &Arc<Self>, active_roots: Vec<PathBuf>) {
+        let target_epoch = self.declare_active_roots(&active_roots);
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
         }
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-        for connection in &connections {
-            while !connection.client.is_closed() && tokio::time::Instant::now() < deadline {
-                tokio::time::sleep(Duration::from_millis(20)).await;
+        let manager = self.clone();
+        tokio::spawn(async move {
+            manager.retain_roots_at(target_epoch).await;
+        });
+    }
+
+    /// 停止并移除不在 `active_roots` 中的全部项目级 MCP 连接、启动计数与快照缓存。
+    pub async fn retain_roots(&self, active_roots: &[PathBuf]) {
+        let target_epoch = self.declare_active_roots(active_roots);
+        self.retain_roots_at(target_epoch).await;
+    }
+
+    async fn retain_roots_at(&self, target_epoch: u64) {
+        let _retain_guard = self.retain_lock.lock().await;
+        let stopped: Vec<Arc<Connection>> = {
+            let mut slots = self.slots.lock().await;
+            let coord = self.lock_roots();
+            let is_live = |root: &Path| -> bool {
+                let norm = normalize_root(root);
+                coord
+                    .active_roots
+                    .as_ref()
+                    .is_none_or(|active| active.contains(&norm))
+                    || coord
+                        .root_epochs
+                        .get(&norm)
+                        .is_some_and(|&epoch| epoch > target_epoch)
+            };
+            let stale_keys: Vec<(PathBuf, String)> = slots
+                .keys()
+                .filter(|(root, _)| !is_live(root))
+                .cloned()
+                .collect();
+            let mut removed = Vec::new();
+            for key in stale_keys {
+                if let Some(slot) = slots.remove(&key)
+                    && let Some(conn) = slot.connection
+                {
+                    removed.push(conn);
+                }
             }
-            // 直接子进程退出不等于它拉起的 npx/node 子树退出：整组兜底。
-            connection.kill_group();
+            if let Ok(mut totals) = self.startup_totals.lock() {
+                totals.retain(|root, _| is_live(root));
+            }
+            if let Ok(mut cache) = self.snapshot_cache.lock() {
+                cache.retain(|root, _| is_live(root));
+            }
+            removed
+        };
+        if !stopped.is_empty() {
+            wait_and_kill(&stopped, Duration::from_millis(800)).await;
         }
     }
 
     /// 强制重启一个（或全部）server：释放连接后下一次预热重新启动。
     pub async fn restart(&self, project_root: &Path, server: Option<&str>) {
+        let norm = normalize_root(project_root);
         let mut stopped = Vec::new();
         {
             let mut slots = self.slots.lock().await;
             let keys: Vec<(PathBuf, String)> = slots
                 .keys()
-                .filter(|(root, name)| {
-                    root == project_root && server.is_none_or(|server| name == server)
-                })
+                .filter(|(root, name)| root == &norm && server.is_none_or(|server| name == server))
                 .cloned()
                 .collect();
             for key in keys {
@@ -764,22 +933,48 @@ impl McpManager {
             }
         }
         for connection in stopped {
-            connection.stop();
+            stop_connection_gracefully(connection);
         }
-        let _ = self.refresh_cached_snapshot(project_root).await;
+        let _ = self.refresh_cached_snapshot(&norm).await;
     }
 
     /// 当前状态（设置页 / 启动进度）。
     pub async fn statuses(&self, project_root: &Path) -> Vec<(String, ServerStatus)> {
+        let norm = normalize_root(project_root);
         let slots = self.slots.lock().await;
         let mut out: Vec<(String, ServerStatus)> = slots
             .iter()
-            .filter(|((root, _), _)| root == project_root)
+            .filter(|((root, _), _)| root == &norm)
             .map(|((_, name), slot)| (name.clone(), slot.status.clone()))
             .collect();
         out.sort_by(|left, right| left.0.cmp(&right.0));
         out
     }
+}
+
+async fn wait_and_kill(connections: &[Arc<Connection>], budget: Duration) {
+    for connection in connections {
+        connection.stop();
+    }
+    let deadline = tokio::time::Instant::now() + budget;
+    for connection in connections {
+        while !connection.client.is_closed() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // 直接子进程退出不等于它拉起的子进程树退出：整组兜底。
+        connection.kill_group();
+    }
+}
+
+fn stop_connection_gracefully(connection: Arc<Connection>) {
+    if tokio::runtime::Handle::try_current().is_err() {
+        connection.stop();
+        connection.kill_group();
+        return;
+    }
+    tokio::spawn(async move {
+        wait_and_kill(&[connection], Duration::from_millis(500)).await;
+    });
 }
 
 impl Default for McpManager {

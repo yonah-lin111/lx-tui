@@ -96,6 +96,8 @@ pub(crate) const SUMMARY_GROUP_SLOT_BASE: usize = (usize::MAX / 8) * 3;
 pub(crate) const RECAP_SLOT_BLOCK: usize = usize::MAX / 2 + 1;
 /// 消息尾部 recap 生成中占位。
 pub(crate) const RECAP_RUNNING_SLOT_BLOCK: usize = usize::MAX / 2 + 2;
+/// 消息尾部 `/usage` 快照卡。
+pub(crate) const USAGE_SLOT_BLOCK: usize = usize::MAX / 2 + 3;
 
 /// 滚离底部时，屏幕外流式增量的快照合并窗口（约 5 帧 @60fps）。
 #[cfg(not(test))]

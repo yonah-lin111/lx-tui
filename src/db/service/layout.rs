@@ -9,8 +9,8 @@ use crate::app::state::workspace_layout::{
     agent_kind_from_str, pane_kind_from_str, to_tile_layout_snapshot,
 };
 use crate::app::state::{
-    AgentPromptRef, AgentSessionBinding, AgentTitleOverride, AppState, Pane, PaneKind,
-    PendingAgentLaunch, Tab,
+    AgentPromptRef, AgentSessionBinding, AgentTitleOverride, AgentWorktreeBinding, AppState, Pane,
+    PaneKind, PendingAgentLaunch, Tab,
 };
 use crate::app::update;
 use crate::db::workspace_layout::{PersistedAgentSlot, PersistedWorkspaceLayout};
@@ -148,15 +148,32 @@ impl Persistence {
                                         .map(str::to_string),
                                     manual: false,
                                 });
+                            let worktree_binding = agent
+                                .worktree_path
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|raw| !raw.is_empty())
+                                .map(PathBuf::from)
+                                .filter(|path| path.is_dir())
+                                .map(|path| AgentWorktreeBinding {
+                                    path: canonical_path(&path),
+                                    branch: agent
+                                        .worktree_branch
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|b| !b.is_empty())
+                                        .map(str::to_string),
+                                    manual: agent.worktree_manual,
+                                });
                             pane.kind = PaneKind::Terminal;
                             pane.terminal_agent_command = Some(base_command.clone());
                             pane.terminal_agent_title = title_override.map(|ov| (kind, ov));
                             pane.terminal_agent_session =
                                 session_binding.map(|binding| (kind, binding));
+                            pane.terminal_agent_worktree =
+                                worktree_binding.map(|binding| (kind, binding));
                             if agent.terminal_agent_exited {
-                                if pane.terminal_agent_title.is_some()
-                                    || pane.terminal_agent_session.is_some()
-                                {
+                                if pane.has_retained_agent_metadata(None) {
                                     pane.terminal_agent_exited = true;
                                 } else {
                                     pane.terminal_agent_exited = false;
@@ -228,8 +245,7 @@ impl Persistence {
                     .is_some_and(|pane| {
                         pane.agent.is_none()
                             && !pane.terminal_agent_exited
-                            && pane.terminal_agent_title.is_none()
-                            && pane.terminal_agent_session.is_none()
+                            && !pane.has_retained_agent_metadata(None)
                     })
         }) else {
             return false;

@@ -90,6 +90,8 @@ pub(crate) enum BlockSource {
     LiveHooks,
     /// 消息尾部的 recap 系统事件卡片。
     Recap { message_index: usize },
+    /// 消息尾部的 `/usage` 系统事件卡片。
+    Usage { message_index: usize },
     /// 消息内的汇报块（第 `index` 份）。
     Report { message_index: usize, index: usize },
     /// 助手消息末尾的附件引用树。
@@ -474,21 +476,27 @@ impl BlockPaint {
     }
 }
 
-/// 系统事件卡片（compact / 模型切换 / recap）是否被 `/rewind` 选中。
+/// 系统事件卡片（compact / 模型切换 / recap / usage）是否被 `/rewind` 选中。
 fn system_event_selected(history: HistorySource<'_>, source: BlockSource) -> bool {
-    let Some(selected_id) = history.selected_user_message else {
+    use crate::app::state::RewindTargetKind;
+
+    let Some((kind, selected_id)) = history.selected_rewind else {
         return false;
     };
-    match source {
-        BlockSource::Compact { index, .. } => history
+    match (kind, source) {
+        (RewindTargetKind::Compact, BlockSource::Compact { index, .. }) => history
             .checkpoints
             .get(index)
             .is_some_and(|item| item.id == selected_id),
-        BlockSource::ModelSwitch { last, .. } => history
+        (RewindTargetKind::ModelSwitch, BlockSource::ModelSwitch { last, .. }) => history
             .switches
             .get(last)
             .is_some_and(|item| item.id == selected_id),
-        BlockSource::Recap { message_index } => history
+        (RewindTargetKind::Recap, BlockSource::Recap { message_index }) => history
+            .messages
+            .get(message_index)
+            .is_some_and(|item| item.id == selected_id),
+        (RewindTargetKind::Usage, BlockSource::Usage { message_index }) => history
             .messages
             .get(message_index)
             .is_some_and(|item| item.id == selected_id),
@@ -618,7 +626,11 @@ fn draw_user_text(
     let Some(message) = history.messages.get(message_index) else {
         return;
     };
-    let selected = history.selected_user_message == Some(message.id.as_str());
+    let selected = history.selected_rewind
+        == Some((
+            crate::app::state::RewindTargetKind::Turn,
+            message.id.as_str(),
+        ));
     let steered = history.chat.is_steered_user_message(&message.id);
     let private = history.chat.is_private_user_message(&message.id);
     let bg = user_message_bg(history.surface, selected, steered, private);

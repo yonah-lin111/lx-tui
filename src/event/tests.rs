@@ -16,6 +16,7 @@ use super::*;
 pub(crate) mod test_support;
 
 mod agent_menu;
+mod cleanup;
 mod compact;
 mod focus_and_paste;
 mod git_worktrees;

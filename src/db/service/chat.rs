@@ -195,6 +195,7 @@ impl Persistence {
         let cwd = db.session_cwd(workspace, session_id)?;
         let cwd_switches = db.cwd_switches(workspace, session_id)?;
         let recaps = db.load_recaps(workspace, session_id)?;
+        let usage_cards = db.load_usage_cards(workspace, session_id)?;
         let hook_events = db.load_hook_events(workspace, session_id)?;
         let revision = db.session_revision(session_id)?;
         Ok(super::RewindView {
@@ -206,6 +207,7 @@ impl Persistence {
             cwd,
             cwd_switches,
             recaps,
+            usage_cards,
             hook_events,
             revision,
         })
@@ -481,54 +483,6 @@ impl Persistence {
     ) -> crate::db::Result<bool> {
         let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
         db.finish_process(workspace, finish)
-    }
-
-    /// 写入或覆盖一条消息回顾。
-    pub fn commit_recap(
-        &self,
-        workspace: &Path,
-        commit: &crate::db::chat::RecapCommit,
-    ) -> crate::db::Result<crate::db::chat::MessageRecap> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.commit_recap(workspace, commit)
-    }
-
-    /// 撤销最新一次模型切换。
-    pub fn revert_model_switch(
-        &self,
-        workspace: &Path,
-        session_id: &str,
-        switch_id: &str,
-        expected_revision: i64,
-        operation_id: &str,
-    ) -> crate::db::Result<Option<crate::db::chat::ModelSnapshot>> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.revert_model_switch(
-            workspace,
-            session_id,
-            switch_id,
-            expected_revision,
-            operation_id,
-        )
-    }
-
-    /// 删除一条消息回顾。
-    pub fn delete_recap(
-        &self,
-        workspace: &Path,
-        session_id: &str,
-        message_id: &str,
-        expected_revision: i64,
-        operation_id: &str,
-    ) -> crate::db::Result<()> {
-        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
-        db.delete_recap(
-            workspace,
-            session_id,
-            message_id,
-            expected_revision,
-            operation_id,
-        )
     }
 
     /// 批量载入会话进程记录（重载时一次查询，不为每张卡片单独读库）。

@@ -820,6 +820,10 @@ pub fn toggle_lx_card(state: &mut AppState, pane: PaneId, target: CardTarget) ->
                 .chat
                 .toggle_section(&message_id, "recap", CardSection::Body)
         }
+        CardTarget::Usage { message_id } => {
+            super::pin_lx_viewport(state, pane);
+            super::usage::toggle_usage_card(state, pane, &message_id)
+        }
         CardTarget::Report {
             message_id,
             agent_id,

@@ -227,8 +227,10 @@ pub(crate) fn finish_subagent_with_billing(
         session: handle.child_session_id.clone(),
         generation: handle.parent.generation,
     };
-    // 清理本轮流状态，但保留子会话模型快照供后续轮次复用。
-    let saved_frozen = streams.frozen.get(&handle.child_session_id).cloned();
+    // 清理本轮流状态；关闭不产报告时不再保留子会话模型快照，否则保留供后续轮次复用。
+    let saved_frozen = (!was_closed)
+        .then(|| streams.frozen.get(&handle.child_session_id).cloned())
+        .flatten();
     streams.finish(&cancel_key);
     if let Some(frozen) = saved_frozen {
         streams
@@ -244,7 +246,9 @@ pub(crate) fn finish_subagent_with_billing(
     let mut continued = false;
     match &reason {
         StopReason::Complete => {
-            if was_paused_by_interrupt {
+            if was_closed {
+                streams.resumed_subagents.remove(&handle.agent_id);
+            } else if was_paused_by_interrupt {
                 // interrupt 与自然完成竞争：保持 idle 并继续暂停队列，等显式 resume/send_input。
                 streams.paused_by_interrupt.insert(handle.agent_id.clone());
                 streams.resumed_subagents.insert(handle.agent_id.clone());
@@ -316,8 +320,8 @@ pub(crate) fn finish_subagent_with_billing(
             streams.resumed_subagents.remove(&handle.agent_id);
         }
         StopReason::Cancelled => {
-            if was_stopped_by_user {
-                // 用户主动停止：不自动恢复、不消费队列；标记保留到显式 resume/send_input。
+            if was_closed || was_stopped_by_user {
+                // 关闭不产报告或用户主动停止：不自动恢复、不消费队列、不触发预算熔断复活。
                 streams.resumed_subagents.remove(&handle.agent_id);
             } else if was_interrupted_by_input {
                 streams.resumed_subagents.insert(handle.agent_id.clone());
@@ -345,6 +349,18 @@ pub(crate) fn finish_subagent_with_billing(
                 streams.resumed_subagents.remove(&handle.agent_id);
             }
         }
+    }
+    if was_closed {
+        streams.resumed_subagents.remove(&handle.agent_id);
+        streams.interrupted_subagents.remove(&handle.agent_id);
+        streams.paused_by_interrupt.remove(&handle.agent_id);
+        streams.subagent_budgets.remove(&handle.agent_id);
+        streams
+            .pinned_subagent_models
+            .remove(&handle.child_session_id);
+        streams.user_stopped.remove(&handle.agent_id);
+    } else if !continued && !streams.resumed_subagents.contains(&handle.agent_id) {
+        streams.subagent_budgets.remove(&handle.agent_id);
     }
 
     sync_agent_ui_queue(

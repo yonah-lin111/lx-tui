@@ -29,6 +29,7 @@ pub fn close_agent_overlays_for_pane(state: &mut AppState, pane: PaneId) {
         ),
         Some(Overlay::AgentTitle(dialog)) => dialog.pane == pane,
         Some(Overlay::BindSession(dialog)) => dialog.pane == pane,
+        Some(Overlay::BindWorktree(dialog)) => dialog.pane == pane,
         _ => false,
     };
     if targeted {
@@ -36,6 +37,8 @@ pub fn close_agent_overlays_for_pane(state: &mut AppState, pane: PaneId) {
         state.overlay_input_drag = false;
         state.bind_session_click = None;
         state.bind_session_scroll_drag = None;
+        state.bind_worktree_click = None;
+        state.bind_worktree_scroll_drag = None;
     }
 }
 
@@ -116,7 +119,7 @@ pub fn remove_agent_title(
         pane_state.set_agent_title_override(kind, None);
         if pane_state.agent.is_none()
             && pane_state.terminal_agent_exited
-            && pane_state.bound_session(kind).is_none()
+            && !pane_state.has_retained_agent_metadata(Some(kind))
         {
             pane_state.terminal_agent_exited = false;
             pane_state.terminal_agent_command = None;
@@ -268,7 +271,7 @@ pub fn commit_agent_title(state: &mut AppState) {
         if clearing
             && pane_state.agent.is_none()
             && pane_state.terminal_agent_exited
-            && pane_state.bound_session(kind).is_none()
+            && !pane_state.has_retained_agent_metadata(Some(kind))
         {
             pane_state.terminal_agent_exited = false;
             pane_state.terminal_agent_command = None;
@@ -360,7 +363,10 @@ pub(crate) fn unbind_other_agents_for_prompt(
                 .and_then(|(kind, ov)| (ov.prompt == Some(prompt)).then_some(*kind));
             if let Some(kind) = matched {
                 pane.set_agent_title_override(kind, None);
-                if pane.agent.is_none() && pane.terminal_agent_exited {
+                if pane.agent.is_none()
+                    && pane.terminal_agent_exited
+                    && !pane.has_retained_agent_metadata(Some(kind))
+                {
                     pane.terminal_agent_exited = false;
                     pane.terminal_agent_command = None;
                 }

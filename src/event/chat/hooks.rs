@@ -99,6 +99,12 @@ impl EventHooksRuntime {
         self.engines.clear();
     }
 
+    /// 测试辅助：当前缓存的仓库级 Hook 引擎数量。
+    #[cfg(test)]
+    pub(crate) fn cached_engine_count(&self) -> usize {
+        self.engines.len()
+    }
+
     /// 刷新模型解析器（每次模型快照重载后调用）。
     pub(crate) fn update_models(&mut self, models: &ModelsSnapshot) {
         let resolver = build_hook_model_resolver(models);
@@ -706,19 +712,24 @@ async fn run_session_end_task(
     .await;
 }
 
-/// 应用退出收尾：为仍在运行的会话并发触发 `SessionEnd(reason="exit")` 并关闭后台异步 Hook 池（总预算 3 秒）。
-pub(crate) async fn shutdown_for_exit(streams: &mut ChatStreams) {
+/// 退出阶段触发剩余会话 `SessionEnd(exit)` Hook 的独立子预算。
+const SESSION_END_EXIT_BUDGET: Duration = Duration::from_millis(350);
+/// 退出阶段并行回收所有已缓存 `AsyncHookPool` 的子预算。
+const ASYNC_POOL_SHUTDOWN_BUDGET: Duration = Duration::from_millis(400);
+
+/// 应用退出收尾：为仍在运行的会话并发触发 `SessionEnd(reason="exit")` 并关闭全部缓存异步 Hook 池。
+/// 返回本次收尾的 `(会话数, 引擎数)`。
+pub(crate) async fn shutdown_for_exit(streams: &mut ChatStreams) -> (usize, usize) {
     let remaining: Vec<HookSessionBinding> = streams
         .hooks
         .sessions
         .drain()
         .map(|(_, binding)| binding)
         .collect();
-    let mut engines_to_shutdown = Vec::new();
+    let session_count = remaining.len();
     let mut end_futs = Vec::new();
     for binding in remaining {
         let engine = streams.hooks.engine_for_repo(binding.repo_root.as_deref());
-        engines_to_shutdown.push(engine.clone());
         if !engine.is_empty() {
             end_futs.push(async move {
                 let ctx =
@@ -734,14 +745,34 @@ pub(crate) async fn shutdown_for_exit(streams: &mut ChatStreams) {
             });
         }
     }
-    let _ = tokio::time::timeout(Duration::from_secs(3), async {
-        futures::future::join_all(end_futs).await;
+    // 收集全部已缓存引擎（含已提前关闭会话留下来的 `AsyncHookPool`），确保后台异步池无条件关闭。
+    let engines_to_shutdown: Vec<HooksEngine> = streams
+        .hooks
+        .engines
+        .drain()
+        .map(|(_, engine)| engine)
+        .collect();
+    let engine_count = engines_to_shutdown.len();
+    streams.hooks.turns.clear();
+    streams.hooks.pending_stop_hooks.clear();
+    streams.hooks.pending_async_contexts.clear();
+    streams.hooks.pending_session_starts.clear();
+
+    if !end_futs.is_empty() {
+        let _ = tokio::time::timeout(SESSION_END_EXIT_BUDGET, futures::future::join_all(end_futs))
+            .await;
+    }
+    if !engines_to_shutdown.is_empty() {
         let shutdown_futs = engines_to_shutdown
             .into_iter()
             .map(|engine| async move { engine.shutdown().await });
-        futures::future::join_all(shutdown_futs).await;
-    })
-    .await;
+        let _ = tokio::time::timeout(
+            ASYNC_POOL_SHUTDOWN_BUDGET,
+            futures::future::join_all(shutdown_futs),
+        )
+        .await;
+    }
+    (session_count, engine_count)
 }
 
 /// 判断当前 `DiscoveryReport` 是否包含需要审查的新增/变更仓库 Hook。

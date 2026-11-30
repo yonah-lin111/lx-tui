@@ -14,20 +14,20 @@ use crate::app::state::{AssistantStepView, UserShellView};
 use crate::ui::markdown_render;
 
 use super::cache::{
-    BlockKey, PaneCache, SHELL_SLOT_BLOCK, attachments_block_signature, compact_block_signature,
-    notice_block_signature, part_block_signature, recap_block_signature, report_block_signature,
-    rewind_block_signature, shell_block_signature, stats_block_signature,
+    BlockKey, PaneCache, SHELL_SLOT_BLOCK, compact_block_signature, part_block_signature,
+    report_block_signature, rewind_block_signature, shell_block_signature,
 };
-use super::paint::{AssistantRefLine, BlockPaint, BlockSource, CardSpan, UserRefLine};
-use super::source::{HistorySource, is_legacy_report_row};
+use super::paint::{BlockPaint, BlockSource, CardSpan, UserRefLine};
+use super::source::HistorySource;
 use super::text_cols;
 use super::timeline::{TimelineEntry, timeline};
 use super::{
-    CardCols, CardKind, Folds, MessageRows, compact, folds_of, notice, recap, report_block, rewind,
-    shell_folds, stats_line, tool, tool_rows, user_shell,
+    CardCols, CardKind, Folds, MessageRows, compact, folds_of, report_block, rewind, shell_folds,
+    tool, tool_rows, user_shell,
 };
 mod steps;
 mod switches;
+mod tail;
 
 /// 时间线条目类别（与 [`TimelineEntry`] 一一对应，但可跨帧独立持有）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -373,8 +373,10 @@ impl Builder<'_> {
         if !message.reports.is_empty() {
             // 汇报行：不画用户气泡，逐条画汇报块（块间空行只在这里累加）。
             self.reports(source, message_index, message, &mut blocks);
+            self.usage_card_tail(source, message_index, message, &mut blocks);
         } else if let Some(shell) = &message.shell {
             self.shell(source, message_index, message, shell, start, &mut blocks);
+            self.usage_card_tail(source, message_index, message, &mut blocks);
         } else {
             self.steps(source, message_index, message, &mut blocks);
             self.tail(source, message_index, message, &mut blocks);
@@ -778,180 +780,6 @@ impl Builder<'_> {
                 card_cols: span.cols.clone(),
                 clickable: span.clickable,
             });
-        }
-    }
-
-    /// 消息底部通知与统计行。
-    fn tail(
-        &mut self,
-        source: HistorySource<'_>,
-        message_index: usize,
-        message: &crate::app::state::ChatMessageView,
-        blocks: &mut Vec<SnapBlock>,
-    ) {
-        let mut has_previous = !blocks.is_empty();
-        // 助手消息末尾的附件引用树（如 AI Web 生成图片）：紧贴在正文步骤下方，不隔空行。
-        if message.role != "user" && !message.attachments.is_empty() {
-            let start = self.rows;
-            let key = BlockKey {
-                message_index,
-                step_index: super::cache::ATTACHMENTS_SLOT_BLOCK,
-                width: self.width,
-                sig: attachments_block_signature(source, message),
-            };
-            let block = self.block(
-                key,
-                BlockSource::Attachments { message_index },
-                start,
-                || BlockPaint::RefLines {
-                    ref_lines: AssistantRefLine::from_message(message, source.chat),
-                },
-            );
-            self.rows += block.rows;
-            if let BlockPaint::RefLines { ref_lines } = &*block.paint {
-                for (idx, ref_line) in ref_lines.iter().enumerate() {
-                    ref_line.push_card_regions(start.saturating_add(idx), &mut self.snapshot.cards);
-                }
-            }
-            blocks.push(block);
-            has_previous = true;
-        }
-        if let Some(notice) = notice(message) {
-            if has_previous {
-                self.spacer();
-            }
-            has_previous = true;
-            let start = self.rows;
-            let key = BlockKey {
-                message_index,
-                step_index: super::cache::NOTICE_SLOT_BLOCK,
-                width: self.width,
-                sig: notice_block_signature(&notice),
-            };
-            let rows = notice::rows(&notice, self.width);
-            let block = self.block(key, BlockSource::Notice { message_index }, start, || {
-                BlockPaint::Legacy {
-                    rows,
-                    spans: Vec::new(),
-                }
-            });
-            self.rows += block.rows;
-            blocks.push(block);
-        }
-        // 统计行是任务收尾信息，不是每条中间 assistant 的用量条：
-        // - 子 agent 仍在跑时，任何中间 assistant（主轮或报告自动轮）都不能先收尾；
-        // - 下一条是**可见**报告时，这轮只是报告链路中间态，统计留给报告回答；
-        // - 旧 wait 残留报告（同轮无 assistant）已隐藏，不能再挡住宿主统计。
-        let followed_by_report = source
-            .messages
-            .get(message_index.saturating_add(1))
-            .is_some_and(|next| {
-                !next.reports.is_empty()
-                    && !is_legacy_report_row(source.messages, message_index.saturating_add(1))
-            });
-        // 下一条聊天消息（跳过流中并行插入的本地 shell 命令）是流中 steer 插入的用户消息时，
-        // 当前 assistant 只是被截断的前半段，不显示底部统计。
-        let followed_by_steer = source
-            .messages
-            .get(message_index.saturating_add(1)..)
-            .and_then(|rest| {
-                rest.iter()
-                    .find(|next| next.kind == "chat" && next.shell.is_none())
-            })
-            .is_some_and(|next| source.chat.is_steered_user_message(&next.id));
-        let stats_ready = !source.subagents_running && !followed_by_report && !followed_by_steer;
-        if stats_ready && let Some(line) = stats_line(message, self.width) {
-            if has_previous {
-                self.spacer();
-            }
-            let start = self.rows;
-            let key = BlockKey {
-                message_index,
-                step_index: super::cache::STATS_SLOT_BLOCK,
-                width: self.width,
-                sig: stats_block_signature(&line),
-            };
-            let lines = vec![line];
-            let block = self.block(key, BlockSource::Stats { message_index }, start, || {
-                BlockPaint::Static {
-                    lines,
-                    style: crate::ui::style::muted(),
-                }
-            });
-            self.rows += block.rows;
-            blocks.push(block);
-            has_previous = true;
-        }
-        // 已完成 recap 卡。
-        if let Some(recap_view) = source
-            .recap
-            .and_then(|recap| recap.entries.get(&message.id))
-        {
-            if has_previous {
-                self.spacer();
-            }
-            let expanded = source.chat.detail_is_expanded(&message.id, "recap");
-            let start = self.rows;
-            let width = self.width;
-            let key = BlockKey {
-                message_index,
-                step_index: super::cache::RECAP_SLOT_BLOCK,
-                width: self.width,
-                sig: recap_block_signature(recap_view, expanded),
-            };
-            let block = self.block(key, BlockSource::Recap { message_index }, start, || {
-                BlockPaint::SystemEvent {
-                    card: Arc::new(recap::build(recap_view, width, expanded)),
-                }
-            });
-            self.rows += block.rows;
-            if let BlockPaint::SystemEvent { card } = &*block.paint
-                && let Some(span) = card.click_span()
-            {
-                self.snapshot.cards.push(CardRegion {
-                    kind: CardKind::Recap {
-                        message_id: message.id.clone(),
-                    },
-                    card_start: start.saturating_add(span.offset),
-                    card_rows: span.rows,
-                    card_cols: CardCols::Text(span.cols),
-                    clickable: true,
-                });
-            }
-            blocks.push(block);
-            has_previous = true;
-        }
-        // 生成中占位：只挂在 pending 指定的 assistant 消息下。
-        if let Some(pending) = source
-            .recap
-            .and_then(|recap| recap.pending.as_ref())
-            .filter(|pending| pending.message_id == message.id)
-        {
-            if has_previous {
-                self.spacer();
-            }
-            let start = self.rows;
-            let key = BlockKey {
-                message_index,
-                step_index: super::cache::RECAP_RUNNING_SLOT_BLOCK,
-                width: self.width,
-                sig: u64::try_from(crate::ui::text::elapsed_seconds(
-                    i64::try_from(pending.elapsed_ms).unwrap_or(i64::MAX),
-                ))
-                .unwrap_or(0),
-            };
-            let line = recap::running_line(pending);
-            let block = self.block(
-                key,
-                BlockSource::RecapRunning { message_index },
-                start,
-                || BlockPaint::Static {
-                    lines: vec![line],
-                    style: crate::ui::style::accent(),
-                },
-            );
-            self.rows += block.rows;
-            blocks.push(block);
         }
     }
 }

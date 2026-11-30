@@ -44,10 +44,13 @@ pub fn handle_process_event(
             ..
         } => (*session_id, origin_call_id.clone()),
     };
+    let terminal = matches!(event, ProcessUiEvent::Exited { .. });
     // 本地命令：按 origin 消息 ID 分流，不进入模型工具卡片路径。
     if streams.user_shell.is_origin(&origin_call_id) {
-        let terminal = matches!(event, ProcessUiEvent::Exited { .. });
         let Some(manager) = streams.user_shell.manager_of(&origin_call_id) else {
+            if terminal {
+                streams.clear_process_snapshot(session_id);
+            }
             return false;
         };
         let snapshot = {
@@ -55,6 +58,9 @@ pub fn handle_process_event(
             manager.snapshot(session_id)
         };
         let Some(snapshot) = snapshot else {
+            if terminal {
+                streams.clear_process_snapshot(session_id);
+            }
             return false;
         };
         return super::user_shell::handle_process_event(
@@ -69,6 +75,9 @@ pub fn handle_process_event(
     }
     let Some(runtime) = streams.runtime_by_session_id(session_id) else {
         // 旧代次/已清理会话的迟到事件：不改状态、不复活进程。
+        if terminal {
+            streams.clear_process_snapshot(session_id);
+        }
         return false;
     };
     // **先**复位合并标志、**再**读快照：反过来会丢掉「快照读完之后、标志复位之前」
@@ -77,11 +86,13 @@ pub fn handle_process_event(
     // 复位后到达的输出最多多触发一次空转，代价可以忽略。
     runtime.manager.acknowledge_output(session_id);
     let Some(snapshot) = runtime.manager.snapshot(session_id) else {
+        if terminal {
+            streams.clear_process_snapshot(session_id);
+        }
         return false;
     };
     let workspace = runtime.manager.owner().workspace.clone();
     let epoch = runtime.epoch.clone();
-    let terminal = matches!(event, ProcessUiEvent::Exited { .. });
     // 终态同时收敛 `write_stdin` 卡片：它们记的是「当次调用时进程在跑」，
     // 进程结束后必须改成终态，否则 `Send input` 会一直显示 `Running`。
     let terminal_state = terminal.then(|| snapshot.state.clone());
@@ -110,6 +121,9 @@ pub fn handle_process_event(
             &snapshot,
             terminal,
         );
+    }
+    if terminal {
+        streams.clear_process_snapshot(session_id);
     }
     changed
 }

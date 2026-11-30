@@ -502,6 +502,133 @@ pub fn scroll_tab_bar(state: &mut AppState, delta: isize, max: usize) -> bool {
     set_tab_scroll(state, target.clamp(0, max as isize) as usize, max)
 }
 
+/// 采集待关闭窗格的释放快照（必须在从 `AppState` 移除前调用）。
+fn collect_released_panes(
+    state: &AppState,
+    panes: &[PaneId],
+) -> Vec<crate::app::effects::ReleasedPane> {
+    panes
+        .iter()
+        .map(|&pane_id| {
+            let pane = state.pane_anywhere(pane_id);
+            crate::app::effects::ReleasedPane {
+                pane: pane_id,
+                session_id: pane.and_then(|target| target.lx.chat.session_id.clone()),
+                workspace_cwd: state
+                    .chat_session_key_for_pane(pane_id)
+                    .or_else(|| state.workspace_cwd_for_pane(pane_id)),
+            }
+        })
+        .collect()
+}
+
+/// 工作区插入、删除或重排后，统一重映射所有持有工作区索引的瞬态字段。
+pub(super) fn remap_workspace_indices(state: &mut AppState, map: impl Fn(usize) -> Option<usize>) {
+    state.prompt_pinned = state.prompt_pinned.and_then(&map);
+    if let Some(pending) = state.agent_title_sync.as_mut() {
+        match map(pending.workspace) {
+            Some(next) => pending.workspace = next,
+            None => state.agent_title_sync = None,
+        }
+    }
+    if let Some(pending) = state.pending_todo_prompt_open.as_mut() {
+        match map(pending.workspace) {
+            Some(next) => pending.workspace = next,
+            None => state.pending_todo_prompt_open = None,
+        }
+    }
+    state.pending_prompt_titles.retain(|_, pending| {
+        let Some(next) = map(pending.workspace_index) else {
+            return false;
+        };
+        pending.workspace_index = next;
+        true
+    });
+}
+
+/// 清理窗格独占的拖拽/选中/点击/Toast 瞬时交互现场。
+fn clear_pane_interaction_state(state: &mut AppState, pane: PaneId) {
+    if state.toast.as_ref().and_then(|toast| toast.anchor) == Some(pane) {
+        state.toast = None;
+    }
+    if state
+        .resizing_pane
+        .is_some_and(|hit| hit.first == pane || hit.second == pane)
+    {
+        state.resizing_pane = None;
+    }
+    if state
+        .pane_hover
+        .is_some_and(|hit| hit.first == pane || hit.second == pane)
+    {
+        state.pane_hover = None;
+    }
+    if state.selection.is_some_and(|sel| sel.pane() == pane) {
+        state.selection = None;
+    }
+    state.selection_click = None;
+    if state.terminal_selection == Some(pane) {
+        state.terminal_selection = None;
+    }
+    if state.terminal_scroll_drag.is_some_and(|(id, _)| id == pane) {
+        state.terminal_scroll_drag = None;
+    }
+    if state
+        .selection_autoscroll
+        .is_some_and(|plan| plan.pane == pane)
+    {
+        state.selection_autoscroll = None;
+    }
+    super::selection::clear_lx_selection_for(state, pane);
+    if state
+        .lx_selection_autoscroll
+        .is_some_and(|plan| plan.pane == pane)
+    {
+        state.lx_selection_autoscroll = None;
+    }
+    if state.lx_input_drag == Some(pane) {
+        state.lx_input_drag = None;
+    }
+    if state.ask_input_drag == Some(pane) {
+        state.ask_input_drag = None;
+    }
+    if state
+        .lx_card_press
+        .as_ref()
+        .is_some_and(|(id, _)| *id == pane)
+    {
+        state.lx_card_press = None;
+    }
+    if state.task_list_click.is_some_and(|(id, _, _)| id == pane) {
+        state.task_list_click = None;
+    }
+    if state.lx_scroll_drag.is_some_and(|(id, _)| id == pane) {
+        state.lx_scroll_drag = None;
+    }
+    if state
+        .lx_history_scroll_drag
+        .is_some_and(|(id, _)| id == pane)
+    {
+        state.lx_history_scroll_drag = None;
+    }
+    if state
+        .task_list_scroll_drag
+        .is_some_and(|(id, _)| id == pane)
+    {
+        state.task_list_scroll_drag = None;
+    }
+    if state
+        .task_agents_scroll_drag
+        .is_some_and(|(id, _)| id == pane)
+    {
+        state.task_agents_scroll_drag = None;
+    }
+    if state.task_btw_scroll_drag.is_some_and(|(id, _)| id == pane) {
+        state.task_btw_scroll_drag = None;
+    }
+    state.agent_last_working_at.remove(&pane);
+}
+
 /// 关闭工作区：至少保留一个；关闭当前工作区后焦点落到同索引，越界回退末项。
 pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     if state.workspaces.len() <= 1 || target >= state.workspaces.len() {
@@ -510,6 +637,12 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     let removed_active = target == state.active_workspace;
     let display_removed = target == state.prompt_workspace();
     let removed_git = state.workspaces[target].git.clone();
+    let removed_panes: Vec<PaneId> = state.workspaces[target]
+        .tabs
+        .iter()
+        .flat_map(|tab| tab.layout.pane_ids())
+        .collect();
+    let released = collect_released_panes(state, &removed_panes);
     // 被关闭工作区若在显示态，其编辑缓冲先提交落库再快照布局，避免丢失防抖期内的 Agent 标题更新。
     if display_removed {
         commit_prompt_buffer(state, target);
@@ -535,20 +668,24 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     let removed = state.workspaces.remove(target);
     for tab in &removed.tabs {
         for pane_id in tab.layout.pane_ids() {
-            if let Some(session_id) = tab
-                .pane(pane_id)
-                .and_then(|pane| pane.lx.chat.session_id.clone())
-            {
-                state
-                    .effects
-                    .push(crate::app::effects::Effect::CancelExternalAgents {
-                        pane: Some(pane_id),
-                        session_id,
-                        agent_id: None,
-                    });
-            }
+            clear_pane_interaction_state(state, pane_id);
         }
     }
+    if !released.is_empty() {
+        state
+            .effects
+            .push(crate::app::effects::Effect::ReleasePanes(released));
+    }
+    let active_roots: Vec<PathBuf> = state
+        .workspaces
+        .iter()
+        .filter_map(|ws| ws.repo_key().map(Path::to_path_buf))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    state
+        .effects
+        .push(crate::app::effects::Effect::ReconcileMcpRoots { active_roots });
     if state.toast.is_none()
         && let Some(mut rescued) = removed
             .tabs
@@ -571,21 +708,9 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     } else if target < state.active_workspace {
         state.active_workspace -= 1;
     }
-    match state.prompt_pinned {
-        Some(pinned) if pinned == target => state.prompt_pinned = None,
-        Some(pinned) if pinned > target => state.prompt_pinned = Some(pinned - 1),
-        _ => {}
-    }
-    match state.pending_todo_prompt_open.as_mut() {
-        Some(pending) if pending.workspace == target => state.pending_todo_prompt_open = None,
-        Some(pending) if pending.workspace > target => pending.workspace -= 1,
-        _ => {}
-    }
-    match state.agent_title_sync.as_mut() {
-        Some(pending) if pending.workspace == target => state.agent_title_sync = None,
-        Some(pending) if pending.workspace > target => pending.workspace -= 1,
-        _ => {}
-    }
+    remap_workspace_indices(state, |idx| {
+        (idx != target).then(|| if idx > target { idx - 1 } else { idx })
+    });
     if let Some(pending) = state.agent_title_sync {
         super::agent_title::clear_pending_agent_title_sync_if_unbound(state, pending.workspace);
     }
@@ -640,45 +765,30 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
 
 /// 关闭标签：至少保留一个；关闭当前标签后焦点落到同索引，越界回退末项。
 pub(crate) fn close_tab(state: &mut AppState, workspace: usize, tab: usize) {
-    let Some(workspace_state) = state.workspaces.get_mut(workspace) else {
-        return;
-    };
-    if workspace_state.tabs.len() <= 1 || tab >= workspace_state.tabs.len() {
+    let can_close = state
+        .workspaces
+        .get(workspace)
+        .is_some_and(|ws| ws.tabs.len() > 1 && tab < ws.tabs.len());
+    if !can_close {
         return;
     }
-    let removed_panes = workspace_state.tabs[tab].layout.pane_ids();
-    let closing_sessions: Vec<(PaneId, String)> = removed_panes
-        .iter()
-        .filter_map(|&pane_id| {
-            workspace_state.tabs[tab]
-                .pane(pane_id)
-                .and_then(|pane| pane.lx.chat.session_id.clone())
-                .map(|session_id| (pane_id, session_id))
-        })
-        .collect();
+    let removed_panes = state.workspaces[workspace].tabs[tab].layout.pane_ids();
+    let released = collect_released_panes(state, &removed_panes);
+    let workspace_state = &mut state.workspaces[workspace];
     workspace_state.tabs.remove(tab);
-    for (pane_id, session_id) in closing_sessions {
-        state
-            .effects
-            .push(crate::app::effects::Effect::CancelExternalAgents {
-                pane: Some(pane_id),
-                session_id,
-                agent_id: None,
-            });
-    }
     let last = workspace_state.tabs.len() - 1;
     if tab < workspace_state.active_tab {
         workspace_state.active_tab -= 1;
     } else if tab == workspace_state.active_tab {
         workspace_state.active_tab = workspace_state.active_tab.min(last);
     }
-    if state
-        .toast
-        .as_ref()
-        .and_then(|toast| toast.anchor)
-        .is_some_and(|anchor| removed_panes.contains(&anchor))
-    {
-        state.toast = None;
+    for &pane_id in &removed_panes {
+        clear_pane_interaction_state(state, pane_id);
+    }
+    if !released.is_empty() {
+        state
+            .effects
+            .push(crate::app::effects::Effect::ReleasePanes(released));
     }
     if workspace == state.active_workspace {
         state.agent_hover = None;
@@ -691,57 +801,27 @@ pub(crate) fn close_tab(state: &mut AppState, workspace: usize, tab: usize) {
 
 /// 关闭窗格：至少保留一个；被关闭窗格是焦点时，焦点落到提升兄弟子树的首个窗格。
 pub(crate) fn close_pane(state: &mut AppState, workspace: usize, tab: usize, pane: PaneId) {
-    let closing_session = {
-        let Some(tab_state) = state
-            .workspaces
-            .get_mut(workspace)
-            .and_then(|workspace| workspace.tabs.get_mut(tab))
-        else {
-            return;
-        };
-        let session_id = tab_state
-            .pane(pane)
-            .and_then(|target| target.lx.chat.session_id.clone());
-        if !tab_state.remove_pane(pane) {
-            return;
-        }
-        session_id
+    let released = collect_released_panes(state, &[pane]);
+    let Some(tab_state) = state
+        .workspaces
+        .get_mut(workspace)
+        .and_then(|workspace| workspace.tabs.get_mut(tab))
+    else {
+        return;
     };
-    if let Some(session_id) = closing_session {
+    if !tab_state.remove_pane(pane) {
+        return;
+    }
+    if !released.is_empty() {
         state
             .effects
-            .push(crate::app::effects::Effect::CancelExternalAgents {
-                pane: Some(pane),
-                session_id,
-                agent_id: None,
-            });
+            .push(crate::app::effects::Effect::ReleasePanes(released));
     }
     if workspace == state.active_workspace {
         state.agent_hover = None;
         state.agent_scroll_drag = None;
     }
-    if state.toast.as_ref().and_then(|toast| toast.anchor) == Some(pane) {
-        state.toast = None;
-    }
-    if state.terminal_selection == Some(pane) {
-        state.terminal_selection = None;
-    }
-    if state.terminal_scroll_drag.is_some_and(|(id, _)| id == pane) {
-        state.terminal_scroll_drag = None;
-    }
-    if state
-        .selection_autoscroll
-        .is_some_and(|plan| plan.pane == pane)
-    {
-        state.selection_autoscroll = None;
-    }
-    super::selection::clear_lx_selection_for(state, pane);
-    if state
-        .lx_selection_autoscroll
-        .is_some_and(|plan| plan.pane == pane)
-    {
-        state.lx_selection_autoscroll = None;
-    }
+    clear_pane_interaction_state(state, pane);
     mark_workspace_layout_dirty(state, workspace);
     super::agent_title::clear_pending_agent_title_sync_if_unbound(state, workspace);
 }

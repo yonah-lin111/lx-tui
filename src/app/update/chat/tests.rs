@@ -29,6 +29,7 @@ mod system_rewind;
 mod task_page;
 mod thinking;
 mod timeline;
+mod usage;
 mod user_shell;
 mod viewport_anchor;
 
@@ -1472,14 +1473,8 @@ fn ctrl_o_on_mcp_card_is_a_noop() {
     )));
     let mut assistant = test_assistant_message("msg-a", 2, "complete");
     assistant.push_tool(call);
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .lx
-        .chat
-        .messages
-        .push(assistant);
     if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.messages.push(assistant);
         target.lx.chat.selected_tool = Some(("msg-a".into(), "call-mcp".into()));
     }
 

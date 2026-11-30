@@ -48,13 +48,14 @@ pub use lx::{
     HOOK_REVEAL_DELAY_MS, HistoryEntry, HistoryPanel, HookEventView, HooksCatalogSnapshot,
     HooksEventRow, HooksPanel, HooksPanelStage, HybridToolDetailView, InputHintLevel,
     InteractionAction, LiveHookPhase, LiveHookRun, Lx, LxChat, LxCompact, LxCwdSwitch, LxEntry,
-    LxHooksState, LxModelSwitch, LxOpenClawState, LxPermissionSwitch, MAX_RESIDENT_SUBAGENT_CHATS,
-    McpCatalogEntry, McpDetailView, McpImageView, McpPanel, McpPanelEntry, McpRuntimeState,
-    McpServerState, ModelCandidate, ModelPicker, ModelPickerStage, ModelSwitchNoticeView,
-    ModelsSnapshot, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawMsgRef,
-    OpenClawQueuePanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel, OpenClawSendMode,
-    OpenClawTaskScope, OpenClawTaskTab, OriginalImageDownloadState, PanelWindow, PendingShell,
-    PermissionPicker, PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
+    LxHooksState, LxModelSwitch, LxOpenClawState, LxPermissionSwitch, LxUsageCards,
+    MAX_RESIDENT_SUBAGENT_CHATS, McpCatalogEntry, McpDetailView, McpImageView, McpPanel,
+    McpPanelEntry, McpRuntimeState, McpServerState, MessageUsageCardView, ModelCandidate,
+    ModelPicker, ModelPickerStage, ModelSwitchNoticeView, ModelsSnapshot, OPENCLAW_SESSION_PREFIX,
+    OpenClawAgentPanel, OpenClawMsgRef, OpenClawQueuePanel, OpenClawResumeHostEntry,
+    OpenClawResumeHostPanel, OpenClawSendMode, OpenClawTaskScope, OpenClawTaskTab,
+    OriginalImageDownloadState, PanelWindow, PendingShell, PermissionPicker,
+    PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
     ProcessInteractionView, ProcessStateView, QueuedOpenClawMessage, QueuedSubmission,
     ReportAction, ReportPanel, RequestKey, RequestState, RetryStatus, RewindAction,
     RewindExecution, RewindNoticeView, RewindPanel, RewindScope, RewindTarget, RewindTargetKind,
@@ -70,8 +71,8 @@ pub use lx::{
 pub use openclaw::OpenClawRuntimeState;
 pub use openclaw_notice::{MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind};
 pub use pane::{
-    AgentPromptRef, AgentSessionBinding, AgentTitleOverride, Direction, Pane, PaneKind, PaneView,
-    PendingAgentLaunch, SidebarAgentEntry, Tab,
+    AgentPromptRef, AgentSessionBinding, AgentTitleOverride, AgentWorktreeBinding, Direction, Pane,
+    PaneKind, PaneView, PendingAgentLaunch, SidebarAgentEntry, Tab,
 };
 pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory};
 pub use sidebar_agents::AgentPromptPairState;
@@ -269,6 +270,10 @@ pub struct AppState {
     pub bind_session_click: Option<(usize, Instant)>,
     /// 拖拽 Bind session 弹窗滚动条 thumb 时相对顶部的抓取偏移。
     pub bind_session_scroll_drag: Option<u16>,
+    /// Bind worktree 弹窗行双击判定：`(行下标, 时刻)`。
+    pub bind_worktree_click: Option<(usize, Instant)>,
+    /// 拖拽 Bind worktree 弹窗滚动条 thumb 时相对顶部的抓取偏移。
+    pub bind_worktree_scroll_drag: Option<u16>,
     /// Bind session 弹窗异步发现请求序号生成器。
     pub bind_session_request_seq: u64,
     /// 正在拖动排序的工作区当前索引；None 表示未拖拽。
@@ -283,6 +288,8 @@ pub struct AppState {
     pub quit_requested_at: Option<Instant>,
     /// 退出确认已提交过编辑中的提示词：收尾时不再重复提交。
     pub prompt_committed_for_quit: bool,
+    /// 完全退出收尾释放资源摘要；恢复终端后输出给用户。
+    pub exit_cleanup_summary: Option<String>,
     /// 待执行的效应出箱（DB 读写与剪贴板）；由持久化服务取走执行。
     pub effects: Vec<Effect>,
     /// 待查询 git 元数据的工作区 cwd 队列；事件层取走并在后台执行。
@@ -374,6 +381,8 @@ pub struct AppState {
     pub todo_row_click: Option<(usize, Instant)>,
     /// todo 列表行拖拽合并现场。
     pub todo_drag: Option<TodoDrag>,
+    /// 侧栏 Agents 条目最近一次处于 `Working` 态的时间戳（用于新建 worktree 后 10s 宽限归属）。
+    pub agent_last_working_at: HashMap<PaneId, Instant>,
     /// 是否为独立单窗口 `lx` Agent 模式：全屏承载 `Lx` 对话，不渲染工作区外框。
     pub standalone_lx: bool,
     /// 独立 `lx` 模式下空输入框连续按两次 `Ctrl+C` 退出的待命截止时刻。
@@ -581,6 +590,8 @@ impl AppState {
             new_agent_scroll_drag: None,
             bind_session_click: None,
             bind_session_scroll_drag: None,
+            bind_worktree_click: None,
+            bind_worktree_scroll_drag: None,
             bind_session_request_seq: 0,
             workspace_drag: None,
             workspace_dragging: false,
@@ -588,6 +599,7 @@ impl AppState {
             overlay: None,
             quit_requested_at: None,
             prompt_committed_for_quit: false,
+            exit_cleanup_summary: None,
             effects: Vec::new(),
             git_requests: Vec::new(),
             git_retry: HashMap::new(),
@@ -632,6 +644,7 @@ impl AppState {
             todo_hover: None,
             todo_row_click: None,
             todo_drag: None,
+            agent_last_working_at: HashMap::new(),
             standalone_lx: false,
             lx_quit_armed_at: None,
         }
@@ -954,74 +967,6 @@ impl AppState {
             settings.mode = mode;
         }
         settings
-    }
-
-    /// 全部可运行 PTY 的窗格标识；prompt 编辑器不启动进程，不在其中。
-    pub fn all_pane_ids(&self) -> Vec<PaneId> {
-        self.workspaces
-            .iter()
-            .flat_map(|workspace| workspace.tabs.iter())
-            .flat_map(|tab| tab.layout.pane_ids())
-            .collect()
-    }
-
-    /// 全部已激活 PTY 懒启动的工作区内的窗格标识（`pty_active == true`）。
-    pub fn all_active_pty_pane_ids(&self) -> Vec<PaneId> {
-        self.workspaces
-            .iter()
-            .filter(|workspace| workspace.pty_active)
-            .flat_map(|workspace| workspace.tabs.iter())
-            .flat_map(|tab| tab.layout.pane_ids())
-            .collect()
-    }
-
-    /// 是否存在需要 loading 心跳的 lx 窗格：生成中、本地命令在跑，或 `/compact`
-    /// 正在执行（摘要请求没有流式输出，但输入框上方那一行要显示压缩进度）。
-    ///
-    /// 工作区窗格是纯终端（`Terminal` 视图），只有独立窗口的 `Lx` 窗格参与心跳。
-    pub fn has_streaming_lx(&self) -> bool {
-        self.all_lx_pane_ids().into_iter().any(|pane| {
-            self.pane_anywhere(pane).is_some_and(|target| {
-                target.view == PaneView::Lx
-                    && (target.lx.chat.status.streaming
-                        || target.lx.chat.has_running_shell()
-                        || target.lx.compact.is_running()
-                        || target.lx.web_report.is_some()
-                        || target.lx.recap.pending.is_some()
-                        // 详情会话（子 agent / BTW 线程）的手动压缩同样是静默等待，
-                        // 必须驱动计时与呼吸帧，否则界面整段冻结。
-                        || target.lx.any_detail_compacting()
-                        // 子 agent 或外部 ACP agent 在后台跑时主 loading 也要扫描，即使面板没开。
-                        || target.lx.agents.runs.iter().any(|run| run.is_running())
-                        || target.lx.external_agents.running_count() > 0
-                        // 超过 300ms 露出的同步 Hook 需要驱动菱形呼吸帧。
-                        || target.lx.hooks.has_visible_live_runs()
-                        // BTW 只有当前显示线程的帧会被推进；后台线程的完成由事件
-                        // 回投，不需要 10Hz 空唤醒。
-                        || (target.lx.is_btw_tab()
-                            && target
-                                .lx
-                                .btw
-                                .active_thread()
-                                .is_some_and(|thread| thread.is_loading() || !thread.loaded)))
-            })
-        })
-    }
-
-    /// 当前激活工作区内全部窗格标识（按标签与树序）；Agent 探测扫描用。
-    pub fn active_pane_ids(&self) -> Vec<PaneId> {
-        self.active_workspace()
-            .tabs
-            .iter()
-            .flat_map(|tab| tab.layout.pane_ids())
-            .collect()
-    }
-
-    /// 当前工作区焦点终端窗格的实时 cwd；非终端或尚未轮询到时 None。
-    pub fn active_terminal_cwd(&self) -> Option<PathBuf> {
-        self.active_pane()
-            .filter(|pane| pane.kind == PaneKind::Terminal)
-            .and_then(|pane| pane.cwd.clone())
     }
 
     /// 分配下一个 OpenClaw Notice 唯一 ID。

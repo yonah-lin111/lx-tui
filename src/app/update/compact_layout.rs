@@ -103,6 +103,8 @@ fn clear_compact_transition_drags(state: &mut AppState) {
     state.referenced_search_scroll_drag = None;
     state.referenced_menu_scroll_drag = None;
     state.connect_scroll_drag = None;
+    state.bind_session_scroll_drag = None;
+    state.bind_worktree_scroll_drag = None;
 }
 
 /// 返回 Chat：关闭 Prompt 瞬态面板、清空隐藏选区并把焦点交回主区。

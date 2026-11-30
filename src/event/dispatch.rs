@@ -351,5 +351,6 @@ pub(crate) fn handle_app_event(
                 }
             }
         }
+        AppEvent::AgentWorktreeCwdsSynced { .. } => {}
     }
 }

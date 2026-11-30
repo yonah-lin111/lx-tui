@@ -136,12 +136,14 @@ pub fn update_pane_agent(
 
     let identity_changed = match snapshot {
         None => {
-            let retain =
-                pane.terminal_agent_title.is_some() || pane.terminal_agent_session.is_some();
+            let retain = pane.terminal_agent_title.is_some()
+                || pane.terminal_agent_session.is_some()
+                || pane.terminal_agent_worktree.is_some();
             if retain {
                 let retained_kind = previous_kind
                     .or_else(|| pane.terminal_agent_title.as_ref().map(|(kind, _)| *kind))
-                    .or_else(|| pane.terminal_agent_session.as_ref().map(|(kind, _)| *kind));
+                    .or_else(|| pane.terminal_agent_session.as_ref().map(|(kind, _)| *kind))
+                    .or_else(|| pane.terminal_agent_worktree.as_ref().map(|(kind, _)| *kind));
                 if let Some(retained_kind) = retained_kind {
                     if let Some((_, existing_title)) = pane.terminal_agent_title.take() {
                         pane.terminal_agent_title = Some((retained_kind, existing_title));
@@ -150,6 +152,11 @@ pub fn update_pane_agent(
                         && ses_kind == retained_kind
                     {
                         pane.terminal_agent_session = Some((retained_kind, binding));
+                    }
+                    if let Some((wt_kind, wt_binding)) = pane.terminal_agent_worktree.take()
+                        && wt_kind == retained_kind
+                    {
+                        pane.terminal_agent_worktree = Some((retained_kind, wt_binding));
                     }
                     let stripped_cmd = pane
                         .terminal_agent_command
@@ -162,15 +169,18 @@ pub fn update_pane_agent(
                 } else {
                     pane.terminal_agent_title = None;
                     pane.terminal_agent_session = None;
+                    pane.terminal_agent_worktree = None;
                     pane.terminal_agent_command = None;
                     pane.terminal_agent_exited = false;
                 }
             } else {
                 pane.terminal_agent_title = None;
                 pane.terminal_agent_session = None;
+                pane.terminal_agent_worktree = None;
                 pane.terminal_agent_command = None;
                 pane.terminal_agent_exited = false;
             }
+            pane.terminal_agent_cwd = None;
             pane.terminal_agent_pid = None;
             pane.agent = None;
             previous_kind.is_some()
@@ -179,7 +189,7 @@ pub fn update_pane_agent(
             if let Some((_, existing_title)) = pane.terminal_agent_title.take() {
                 pane.terminal_agent_title = Some((next.kind, existing_title));
             }
-            // 跨种类切换，或已退出条目被用户在 shell 内手动重新启动（非经侧栏重开路径）时，清掉陈旧会话绑定。
+            // 跨种类切换，或已退出条目被用户在 shell 内手动重新启动（非经侧栏重开路径）时，清掉陈旧会话/worktree 绑定。
             if pane
                 .terminal_agent_session
                 .as_ref()
@@ -188,6 +198,14 @@ pub fn update_pane_agent(
             {
                 pane.terminal_agent_session = None;
                 pane.terminal.clear_lx_session_id();
+            }
+            if pane
+                .terminal_agent_worktree
+                .as_ref()
+                .is_some_and(|(kind, _)| *kind != next.kind)
+                || (was_exited && pane.terminal_agent_worktree.is_some())
+            {
+                pane.terminal_agent_worktree = None;
             }
             if next.kind == AgentKind::Lx
                 && pane.terminal_agent_session.is_none()
@@ -236,6 +254,17 @@ pub fn update_pane_agent(
         // Agent 退出或换种类后，指向旧条目的菜单/标题/会话绑定弹窗必须失效。
         super::super::close_agent_overlays_for_pane(state, id);
         workspace::mark_pane_layout_dirty(state, id);
+    }
+    if let Some(pane) = state.pane_anywhere(id) {
+        if pane
+            .agent
+            .as_ref()
+            .is_some_and(|snap| snap.state == crate::detect::AgentState::Working)
+        {
+            state.agent_last_working_at.insert(id, Instant::now());
+        } else if pane.agent.is_none() {
+            state.agent_last_working_at.remove(&id);
+        }
     }
     true
 }
@@ -289,6 +318,8 @@ pub fn restart_terminal_agent(
     pane.exited = false;
     pane.terminal_agent_exited = false;
     pane.terminal_agent_pid = None;
+    pane.terminal_agent_cwd = None;
+    pane.terminal_session_cwd = None;
     pane.terminal_in_shell = false;
     pane.terminal_agent_command = (!base_command.is_empty()).then_some(base_command);
     pane.agent = Some(PaneAgentSnapshot {
@@ -296,6 +327,7 @@ pub fn restart_terminal_agent(
         state: AgentState::Idle,
         title: None,
     });
+    state.agent_last_working_at.remove(&pane_id);
     let now = Instant::now();
     if !launch_command.is_empty() {
         pane.pending_launch = Some(PendingAgentLaunch {
