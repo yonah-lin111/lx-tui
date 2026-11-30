@@ -1,0 +1,178 @@
+# Agents Git Worktree 绑定、资源释放修复与 `/usage` 命令 — 执行任务清单 (`task.md`)
+
+- **特性目录**：`docs/feature/agent-worktree-binding-cleanup-and-lx-usage/`
+- **设计文档**：[`design.md`](design.md)
+- **状态**：已确认，执行中（worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage` / 分支 `feat/agent-worktree-binding-cleanup-and-lx-usage`）
+- **硬性红线**：
+  - 生产代码单文件行数严格 `<= 1000`（重点守住 `migration.rs`、`rewind.rs`、`event/mod.rs`、`snapshot.rs`、`event/chat/mod.rs`、`db/mod.rs`）；
+  - 测试文件严格按被测模块下沉，单文件建议 `<= 1000`、上限 `<= 1500`；
+  - 生产代码严禁 `unwrap()` / `expect()`；禁止 `println!` / `eprintln!`；
+  - TUI 所有用户可见文案一律英文且集中定义在 `src/ui/text/`；样式统一从 `src/ui/style.rs` 取用；
+  - 未获明确授权禁止执行修改 Git 状态的命令。
+
+---
+
+## 阶段 0：方案设计与审核（当前阶段）
+
+- [x] 通过 `codegraph` 与 `codebase-memory-mcp` 核查三个需求涉及的全部源码、依赖与文件行数基线
+- [x] 完成 `grill-me` 8 轮逐项边界盘问并锁定全部决策（D1–D8）
+- [x] 编写详细 [`design.md`](design.md) 与 [`task.md`](task.md)
+- [x] **等待用户审核并确认本设计与任务清单**
+
+---
+
+## Phase 1：关闭 Agent 资源释放与全应用退出彻底清理
+
+### 1.1 PTY 进程组强杀与读线程防滞留
+- [ ] 修改 `src/pty/mod.rs`：
+  - `PtySession` 记录 `child_pid: Option<u32>`、`child_start_time: Option<u64>`、`closed: Arc<AtomicBool>`、`killed: bool`；
+  - spawn 成功时采集 `platform::process_start_time(pid)`；读线程每次循环检查 `closed` 提前退出；
+  - 实现 `PtySession::terminate(&mut self, force_immediate: bool)`：校验 `(pid, start_time)` 或 `process_group_has_members(pid)` 后调 `platform::terminate_process_group`，并 `child.kill()` + `child.try_wait()` 收割；
+  - `Drop for PtySession` 幂等调用 `self.terminate(true)`；新增辅助 `send_group_sigterm(&self)` / `try_reap(&mut self) -> bool` 供批量优雅退出使用。
+- [ ] 在 `src/pty/tests.rs` 补充测试：spawn 带后台孙进程（如 `sleep`）的 shell，验证 `terminate` 后整个进程组均被终止且无僵尸进程。
+
+### 1.2 孤立项目级 MCP 子进程按打开工作区引用回收
+- [ ] 修改 `src/mcp/manager.rs`：
+  - 新增 `McpManager::retain_roots(&self, active_roots: &[PathBuf])`：按 canonical `project_root` 保留仍有打开工作区引用的连接，停止并整组强杀孤立根的 MCP server，同步清理 `snapshot_cache`。
+- [ ] 在 `src/mcp/` 测试中补充 `retain_roots` 单测（共享同仓库根不误杀、最后一个工作区关闭后清理槽位与快照缓存）。
+
+### 1.3 统一窗格关闭效应与 Subagent / 缓存 / Map 回收
+- [ ] 修改 `src/app/effects.rs`：新增 `ReleasedPane`、`Effect::ReleasePanes(Vec<ReleasedPane>)`、`Effect::ReconcileMcpRoots { active_roots: Vec<PathBuf> }`。
+- [ ] 修改 `src/app/update/workspace.rs`：
+  - 新增 `collect_released_panes` 辅助函数；
+  - `close_pane`、`close_tab`、`close_workspace` 在删除窗格前收集 `ReleasedPane` 并统一推 `Effect::ReleasePanes`；
+  - `close_pane` 补清 `lx_input_drag`、`ask_input_drag`、`task_list_click`；
+  - `close_workspace` 同步重算 `pending_prompt_titles` 索引，并推 `Effect::ReconcileMcpRoots`（汇总剩余打开工作区的去重项目根）。
+- [ ] 修改 `src/event/chat/subagent/launch.rs`：新增 `stop_all_subagents_for_session`（不依赖 `pane_anywhere`，递归按 `parent_session_id` 停杀整棵运行中子代理树并清理运行时）。
+- [ ] 修改 `src/event/agent_session.rs`：新增 `AgentSessionTracker::retain_panes(&mut self, live_panes: &HashSet<PaneId>, live_cwds: &HashSet<PathBuf>)`。
+- [ ] 修改 `src/event/chat/mod.rs` 与 `src/event/chat/btw.rs`：
+  - `guard_begin_turns` 在提交 `Effect::BeginChatTurn` 前校验 `state.pane_anywhere(pane).is_some()`；
+  - 进程退出/运行时回收时清理 `streams.process_snapshot_at` 与 `streams.subagent_budgets`；
+  - BTW 线程全部 recipient 终结时清理 `streams.btw.sessions` 防止无界增长（不中断关窗后的在途 BTW）。
+- [ ] 修改 `src/event/session.rs`：`reconcile_sessions_with_host` 清理已关闭 PTY 时同步调用 `tracker.retain_panes` 与 `cache.retain_panes`。
+
+### 1.4 统一清理编排与应用完全退出全链路收尾
+- [ ] 新建 `src/event/cleanup.rs`（≤ 400 行）：
+  - `handle_release_panes(...)`：对每条 `ReleasedPane` 执行——无其他存活窗格共享同一会话时取消主轮流/AI Web、递归停杀 Subagent 树、取消 UserShell、取消 External ACP；立即执行 `tracker.retain_panes` 与 `cache.retain_panes`；
+  - `handle_reconcile_mcp_roots(active_roots)`：后台 `tokio::spawn` 调 `global_manager().retain_roots(&active_roots)`；
+  - `shutdown_for_exit(...)`：主 TUI 与独立 lx 共享的 8 步全量退出收尾（取消全部活跃流含主轮/Subagent/BTW/AI Web → 关闭全部 Hybrid ACP → 批量优雅 SIGTERM + 200ms 后整组 SIGKILL 全部 PTY → 并发有界 3s 停杀全部 `ProcessManager` 并落库终态 → 有界 500ms 触发剩余 `SessionEnd` hooks → 3s 关闭全部 MCP → 关 Settings Web 服务与 OpenClaw Bridge → `persistence.shutdown`）。
+- [ ] 修改 `src/event/mod.rs` 与 `src/event/standalone.rs`：
+  - 接入 `cleanup::handle_release_panes`、`cleanup::handle_reconcile_mcp_roots` 与 `cleanup::shutdown_for_exit`（同步精简原退出代码，保持两文件均 < 950 行）。
+- [ ] 补充测试（`src/event/tests/agent_menu.rs` / 新建 `src/event/tests/cleanup.rs`）：
+  - 关闭含运行中 Subagent 的窗格/标签/工作区后，确认子代理树与后台进程被取消；
+  - 关闭后台标签页窗格后，`RenderCache` 与 `AgentSessionTracker` 立即移除该 `PaneId`；
+  - 关闭已关闭窗格的迟到 `Effect::BeginChatTurn` 被拦截；
+  - `close_workspace` 后 `pending_prompt_titles` 索引不漂移、`ReconcileMcpRoots` 携带正确去重项目根。
+- [ ] 阶段验证：`cargo test pty mcp event::tests::cleanup event::tests::agent_menu`。
+
+---
+
+## Phase 2：移除底部缓存命中 + 可 `/rewind` 的 `/usage` 命令
+
+### 2.1 数据库 Schema 统一升级至 v47（兼容 Phase 2 & Phase 3）
+- [ ] 新建 `src/db/migration/schema/v47_worktree_and_usage.rs`：定义 `SCHEMA_V47_MESSAGE_USAGE`（`agent_message_usage` 表及索引）。
+- [ ] 修改 `src/db/mod.rs`：`SCHEMA_VERSION` 由 `46` 升至 `47`。
+- [ ] 修改 `src/db/migration.rs`：新增幂等迁移 `migrate_v47_worktree_and_usage`（建 `agent_message_usage` 表 + 为 `workspace_agent` 幂等追加 `worktree_path`、`worktree_branch`、`worktree_manual` 三列 + 外键校验 + `user_version = 47`），确保 `migration.rs <= 1000` 行。
+- [ ] 在 `src/db/migration/tests.rs`（或新建 `src/db/migration/tests/v47_worktree_and_usage.rs`）补充 v46 → v47 升级、幂等重开与级联删除测试。
+
+### 2.2 移除输入框下方状态行缓存命中显示
+- [ ] 修改 `src/app/state/lx/chat.rs`、`src/app/state/lx/chat/usage.rs`、`src/app/update/chat/openclaw.rs`：移除 `ChatStatus.cache_hit_percent` 及相关刷新赋值。
+- [ ] 修改 `src/ui/main_content/lx/status.rs` 与 `src/ui/text.rs`：移除 `StatusLayout.cache`、`cache_text()`、`LX_CHAT_CACHE_SUFFIX` 及布局降级链中的 cache 槽位。
+- [ ] 同步更新 `src/ui/main_content/lx/status/tests.rs`、`src/ui/main_content/lx/tests/bottom_bar.rs`、`src/ui/main_content/lx/tests/chat_bar_and_history.rs`、`src/app/state/lx/chat/tests.rs`。
+
+### 2.3 会话全量用量聚合与 `agent_message_usage` DB 层
+- [ ] 新建 `src/db/chat/usage_card.rs`（≤ 550 行）：
+  - 定义 `UsageBreakdownRow`、`ToolUsageRow`、`SubagentUsageSummary`、`BtwUsageSummary`、`ExternalProviderRow`、`ExternalUsageSummary`、`SessionUsageSnapshot`、`MessageUsageCard`；
+  - 实现 `Database::aggregate_session_usage(workspace, session_id, context_tokens, context_limit)`：
+    - 查 `agent_message`（turns / messages）；
+    - 递归查 `agent_subagent` 子树（各状态计数 + `child_session_id` 列表）；
+    - 查 `agent_btw_thread` / `agent_btw_batch` / `agent_btw_recipient`（线程/批次/收件人计数 + `child_session_id` 列表）；
+    - 查 `agent_external_run`（总数、按 provider 与状态分组、累计耗时）；
+    - 批量聚合 `usage_log`（Main + Subagents + BTW，按 `session_id, purpose, model` 分组并归纳 `total / main / subagents / btw / by_model / by_scope`）；
+    - 批量聚合 `agent_tool_call`（Main + Subagents，汇总总数、失败数、Top 8 工具）；
+  - 实现 `commit_usage_card`（UPSERT `agent_message_usage`）、`load_usage_cards`、`delete_usage_card`（校验 `expected_revision` + 递增 revision + 写 `agent_rewind_operation(action = 'delete_usage')`）。
+- [ ] 修改 `src/db/service/chat.rs` 与 `src/db/mod.rs`：暴露 `Persistence` 读写封装与公共类型导出。
+- [ ] 新建 `src/db/chat/usage_card/tests.rs`：覆盖 Main + 嵌套 Subagents + BTW + External + 无定价/部分定价 + 同消息 UPSERT + `delete_usage_card` 乐观锁与级联删除。
+
+### 2.4 `/usage` 状态、命令分派与 `/rewind` 集成
+- [ ] 新建 `src/app/state/lx/usage.rs`：定义 `MessageUsageCardView`、`LxUsageCards`（含 `entries: HashMap<String, MessageUsageCardView>` 与 `expanded: HashSet<String>`）。
+- [ ] 修改 `src/app/state/lx/chat.rs` / `src/app/state/lx.rs`：挂入 `usage_cards: LxUsageCards`，并在 `reset_session_view()` 中重置。
+- [ ] 修改 `src/app/state/lx/slash.rs` 与 `src/ui/text.rs`：新增 `SlashCommand::Usage`（仅 `ALL`，别名 `cost`/`stats`，英文描述 `LX_USAGE_COMMAND_DESC`）及卡片/toast 英文文案常量。
+- [ ] 修改 `src/app/state/lx/rewind.rs`：新增 `RewindAction::DeleteUsage`、`RewindTargetKind::Usage`、`RewindPanel::for_usage()`。
+- [ ] 修改 `src/app/effects.rs`：新增 `UsageSnapshotRequest`、`UsageDeleteRequest`、`Effect::RequestUsageSnapshot`、`Effect::DeleteUsageCard`。
+- [ ] 新建 `src/app/update/chat/usage.rs`：实现 `usage_command`（入口校验、空会话 lx toast、流式允许、入队请求）、`apply_usage_card`（同步全部同会话窗格）、`set_usage_cards`、`toggle_usage_card`。
+- [ ] 修改 `src/app/update/chat/slash.rs`：分派 `SlashCommand::Usage => super::usage::usage_command(state, pane)`。
+- [ ] 修改 `src/app/update/chat/rewind.rs`（注意 ≤ 1000 行，必要时将 `apply_usage_enter` 放 `src/app/update/chat/usage.rs`）：
+  - `select_latest()` 纳入最新 `usage_cards`（按 `end_sequence` 排序，同 `sequence` 按 `created_at_ms` 优先最新）；
+  - `open_panel` 构造 `RewindPanel::for_usage()`；`apply_enter` 分派 `DeleteUsage`。
+- [ ] 新建 `src/event/chat/usage.rs` 并接入 `src/event/mod.rs` / `src/event/standalone.rs` / `src/event/chat/rewind.rs` / `src/db/service/chat_load.rs`：
+  - 处理 `Effect::RequestUsageSnapshot` 与 `Effect::DeleteUsageCard`；
+  - 会话加载与普通 `/rewind` 重载时同步恢复 `usage_cards`。
+
+### 2.5 `◆ Usage` 系统事件卡渲染与点击交互
+- [ ] 新建 `src/ui/main_content/lx/history/usage.rs`（≤ 300 行）：
+  - 实现 `build(card: &MessageUsageCardView, width: u16, expanded: bool) -> SystemCard`；
+  - 常显区绘制 `Session` / `Tokens` / `Cache & Context & Cost` / 可选 `Agents (subagents · btw · external)` 行；
+  - 折叠区构造压暗 Markdown（`By model` / `By scope` / `Top tools`），走 `super::tool::muted_markdown_lines`。
+- [ ] 修改 `src/ui/main_content/lx/history/snapshot.rs`、`cards.rs`、`cache/block_signature.rs` 与鼠标点击路径：
+  - 挂载 `BlockSource::Usage { message_index }` / `CardKind::Usage` / `CardTarget::Usage { message_index }`；
+  - 点击折叠区切换 `lx.usage_cards.toggle(&message_id)`。
+- [ ] 补充测试（`src/ui/main_content/lx/history/tests/usage.rs` + `src/app/update/chat/tests/usage.rs`）：
+  - 常显区与展开区排版、无 Subagent/BTW/External 时隐藏 Agents 行、三者同时存在时完整渲染；
+  - AI Web / Automation 裁剪 `/usage`；空会话弹窗格内 toast；
+  - `/rewind` 命中 `◆ Usage` 弹出 `Delete usage` / `Cancel` 并成功删除，同消息同时有 Recap 与 Usage 时按 `created_at_ms` 撤回最新一张。
+- [ ] 阶段验证：`cargo test usage rewind status bottom_bar`。
+
+---
+
+## Phase 3：左侧栏 Agents Git Worktree 绑定、自动记录与 2/3 行混排渲染
+
+### 3.1 状态与持久化接入
+- [ ] 修改 `src/app/state/pane.rs`：新增 `AgentWorktreeBinding { path, branch, manual }` 及 `display_name()`；`Pane` 新增 `terminal_agent_worktree: Option<(AgentKind, AgentWorktreeBinding)>`、`terminal_agent_cwd: Option<PathBuf>` 及 getter/setter。
+- [ ] 修改 `src/db/workspace_layout.rs`、`src/app/state/workspace_layout.rs`、`src/db/service/layout.rs`：
+  - `PersistedAgent` 读写 `worktree_path` / `worktree_branch` / `worktree_manual`；
+  - 启动/打开工作区恢复时校验目录存在性，不存在则丢弃，保留原启动目录不强切。
+- [ ] 在 `src/db/workspace_layout/tests.rs` 补充 worktree 字段往返持久化与目录缺失忽略测试。
+
+### 3.2 多信号自动探测与保守归属引擎
+- [ ] 新建 `src/app/update/agent_worktree.rs`（≤ 450 行）：
+  - `match_linked_worktree(candidate, repo_root, entries)`（canonical 路径前缀匹配，排除主 checkout 与 bare）；
+  - `sync_agent_worktrees_on_git_refresh(state, repo_root, prev_entries, next_entries)`：失效自动清理、分支名热更新、规则 A 强信号目录命中、规则 B 新增 worktree 唯一 `Working`（含 10s 刚切回 `Idle`）归属、歧义不乱绑；
+  - `apply_agent_cwd_signal(state, pane, kind, cwd)`：实时 cwd 变更触发强信号绑定；
+  - 手动弹窗交互：`open_bind_worktree_dialog`、搜索/上下移动/确认写入 `manual = true`、`unbind_agent_worktree`、`open_bound_agent_worktree`（复用 `open_unopened_worktree` / 切至已打开工作区，走信任校验）。
+- [ ] 修改 `src/app/update/worktree.rs`：`apply_git_refresh` 在覆写 `state.repo_worktrees` 前留存 `prev_entries`，更新后调用 `agent_worktree::sync_agent_worktrees_on_git_refresh`。
+- [ ] 新建 `src/event/agent_worktree.rs`（≤ 300 行）：
+  - 从各 CLI 已有会话源补采 cwd（`lx` DB `agent_session.cwd`、`opencode.db` `session_v2.directory`、`claude` `~/.claude/sessions/<pid>.json`、`codex` rollout `cwd`），在后台线程池执行并回投主循环；
+  - 管理低频 5s（`Working` 态）及 `Working → Idle` 跃迁（1s 去抖）自动 `request_git_refresh` 调度。
+- [ ] 修改 `src/event/session.rs`：`poll_active_agents_with_tracker` 在取得 `ForegroundProcess` 后补采 `platform::process_cwd(fg.pid)` 写入 `pane.terminal_agent_cwd` 并触发 `apply_agent_cwd_signal`；接入低频 git 刷新调度。
+
+### 3.3 右键菜单与手动 `Bind worktree` 弹窗
+- [ ] 修改 `src/app/overlay.rs`、`src/app/update/menu/agent.rs`、`src/ui/overlay/menu.rs`、`src/ui/text/workspace.rs`：
+  - 新增 `MenuCommand::BindAgentWorktree`、`MenuCommand::UnbindAgentWorktree`（行内二次确认 `Confirm unbind worktree`）、`MenuCommand::OpenAgentWorktree`；
+  - 新增 `Overlay::BindWorktree(BindWorktreeDialog)` 及英文文案常量。
+- [ ] 新建 `src/ui/overlay/bind_worktree.rs`（≤ 300 行）并接入 `src/ui/overlay/mod.rs`、`src/event/overlay/mod.rs`、`src/event/mouse/`：实现弹窗渲染、搜索过滤、滚动条、点击/键盘确认与关闭。
+
+### 3.4 左侧栏 Agents 2 / 3 行混排渲染与命中重构
+- [ ] 修改 `src/ui/left_panel/agents.rs`：
+  - `AgentListItem` 新增 `worktree: Option<String>`；
+  - 实现 `agent_item_height`、`VisibleAgentSlot`、`visible_agent_slots`、`max_agent_scroll`；
+  - 渲染逻辑：无 worktree 渲染 2 行（`  └─ title [⇄]`），有 worktree 渲染 3 行（`  ├─ title [⇄]` + `  └─ <worktree>`，第 3 行青色 `style::workspace_worktree()`，hover 整块 3 行反显）；
+  - 重构 `agent_scrollbar_for`、`agent_item_index_at`、`agent_sync_rects` 全部基于 `visible_agent_slots`。
+- [ ] 修改 `src/app/update/workspace_list.rs`：`clamp_agent_scroll` 与滚轮滚动对接 `max_agent_scroll`。
+- [ ] 同步更新现有测试并新建 `src/ui/left_panel/tests/agent_worktrees.rs` + `src/app/update/agent_worktree/tests.rs`：
+  - 2 行 / 3 行混排渲染、连线符切换（`└─` ↔ `├─` + `└─`）、青色样式与 3 行整块 hover；
+  - 混合行高下的滚动条、滚轮上限、底部不足一整条留空不命中、`[⇄]` 恒在第 2 行命中、点击第 3 行聚焦窗格；
+  - 自动探测（前台 cwd 命中、唯一 Working 新增归属、多 Agent 歧义不乱绑、manual 不被自动覆盖、worktree 删除后自动解绑回 2 行）。
+- [ ] 阶段验证：`cargo test left_panel agent_worktree workspace_layout`。
+
+---
+
+## Phase 4：文档同步、行数体检与全量验收
+
+- [ ] 同步更新 `docs/standards/tui-design-requirements.md`（侧栏 Agents 2/3 行混排与右键菜单、移除底部缓存命中、新增 `/usage` 命令与 `Bind worktree` 弹窗描述）
+- [ ] 核查全部改动生产文件行数 `<= 1000`、新增/修改测试文件行数 `<= 1500`
+- [ ] 执行全量验收命令：
+  - `cargo fmt --check`
+  - `cargo clippy --all-targets -- -D warnings`
+  - `cargo test`
+- [ ] 提醒用户运行 `cargo run` 交互验收 UI 样式与行为
