@@ -373,6 +373,8 @@ pub struct AppState {
     pub todo_row_click: Option<(usize, Instant)>,
     /// todo 列表行拖拽合并现场。
     pub todo_drag: Option<TodoDrag>,
+    /// 侧栏 Agents 条目最近一次处于 `Working` 态的时间戳（用于新建 worktree 后 10s 宽限归属）。
+    pub agent_last_working_at: HashMap<PaneId, Instant>,
     /// 是否为独立单窗口 `lx` Agent 模式：全屏承载 `Lx` 对话，不渲染工作区外框。
     pub standalone_lx: bool,
     /// 独立 `lx` 模式下空输入框连续按两次 `Ctrl+C` 退出的待命截止时刻。
@@ -630,6 +632,7 @@ impl AppState {
             todo_hover: None,
             todo_row_click: None,
             todo_drag: None,
+            agent_last_working_at: HashMap::new(),
             standalone_lx: false,
             lx_quit_armed_at: None,
         }

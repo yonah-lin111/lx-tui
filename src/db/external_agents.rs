@@ -171,6 +171,41 @@ pub fn list_opencode_sessions_at(
     out
 }
 
+/// 读取 `lx.db` 中指定会话的当前生效目录覆盖 `agent_session.cwd`。
+pub fn lx_session_cwd_at(db_path: &Path, session_id: &str) -> Option<PathBuf> {
+    let conn = open_read_only(db_path)?;
+    let cwd: Option<String> = conn
+        .query_row(
+            "SELECT cwd FROM agent_session WHERE external_id = ?1",
+            rusqlite::params![session_id],
+            |row| row.get(0),
+        )
+        .ok()
+        .flatten();
+    cwd.map(|raw| raw.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// 读取 `opencode.db` 中指定会话的 `directory` 字段。
+pub fn opencode_session_directory_at(db_path: &Path, session_id: &str) -> Option<PathBuf> {
+    let conn = open_read_only(db_path)?;
+    let table = if table_exists(&conn, "session_v2") {
+        "session_v2"
+    } else if table_exists(&conn, "session") {
+        "session"
+    } else {
+        return None;
+    };
+    let sql = format!("SELECT directory FROM {table} WHERE id = ?1 LIMIT 1");
+    let dir: Option<String> = conn
+        .query_row(&sql, rusqlite::params![session_id], |row| row.get(0))
+        .ok();
+    dir.map(|raw| raw.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
 /// 从 Antigravity (`agy`) `conversation_summaries.db` 只读查询当前工作区会话。
 pub fn list_agy_sessions_at(
     db_path: &Path,

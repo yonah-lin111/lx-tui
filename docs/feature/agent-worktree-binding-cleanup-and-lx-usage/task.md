@@ -135,16 +135,15 @@
 - [x] 在 `src/db/workspace_layout/tests.rs` 与 `src/db/service/layout/tests.rs` 补充 worktree 字段往返持久化与目录缺失忽略测试。
 
 ### 3.2 多信号自动探测与保守归属引擎
-- [ ] 新建 `src/app/update/agent_worktree.rs`（≤ 450 行）：
+- [x] 新建 `src/app/update/agent_worktree.rs`（≤ 450 行）：
   - `match_linked_worktree(candidate, repo_root, entries)`（canonical 路径前缀匹配，排除主 checkout 与 bare）；
   - `sync_agent_worktrees_on_git_refresh(state, repo_root, prev_entries, next_entries)`：失效自动清理、分支名热更新、规则 A 强信号目录命中、规则 B 新增 worktree 唯一 `Working`（含 10s 刚切回 `Idle`）归属、歧义不乱绑；
-  - `apply_agent_cwd_signal(state, pane, kind, cwd)`：实时 cwd 变更触发强信号绑定；
-  - 手动弹窗交互：`open_bind_worktree_dialog`、搜索/上下移动/确认写入 `manual = true`、`unbind_agent_worktree`、`open_bound_agent_worktree`（复用 `open_unopened_worktree` / 切至已打开工作区，走信任校验）。
-- [ ] 修改 `src/app/update/worktree.rs`：`apply_git_refresh` 在覆写 `state.repo_worktrees` 前留存 `prev_entries`，更新后调用 `agent_worktree::sync_agent_worktrees_on_git_refresh`。
-- [ ] 新建 `src/event/agent_worktree.rs`（≤ 300 行）：
+  - `apply_agent_cwd_signal(state, pane, kind, cwd)`：实时 cwd 变更触发强信号绑定。
+- [x] 修改 `src/app/update/worktree.rs`：`apply_git_refresh` 在覆写 `state.repo_worktrees` 前留存 `prev_entries`，更新后调用 `agent_worktree::sync_agent_worktrees_on_git_refresh`。
+- [x] 新建 `src/event/agent_worktree.rs`（≤ 300 行）：
   - 从各 CLI 已有会话源补采 cwd（`lx` DB `agent_session.cwd`、`opencode.db` `session_v2.directory`、`claude` `~/.claude/sessions/<pid>.json`、`codex` rollout `cwd`），在后台线程池执行并回投主循环；
   - 管理低频 5s（`Working` 态）及 `Working → Idle` 跃迁（1s 去抖）自动 `request_git_refresh` 调度。
-- [ ] 修改 `src/event/session.rs`：`poll_active_agents_with_tracker` 在取得 `ForegroundProcess` 后补采 `platform::process_cwd(fg.pid)` 写入 `pane.terminal_agent_cwd` 并触发 `apply_agent_cwd_signal`；接入低频 git 刷新调度。
+- [x] 修改 `src/event/session.rs`：`poll_active_agents_with_tracker` 在取得 `ForegroundProcess` 后补采 `platform::process_cwd(fg.pid)` 写入 `pane.terminal_agent_cwd` 并触发 `apply_agent_cwd_signal`；接入低频 git 刷新调度。
 
 ### 3.3 右键菜单与手动 `Bind worktree` 弹窗
 - [ ] 修改 `src/app/overlay.rs`、`src/app/update/menu/agent.rs`、`src/ui/overlay/menu.rs`、`src/ui/text/workspace.rs`：

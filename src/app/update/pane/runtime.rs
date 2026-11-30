@@ -255,6 +255,17 @@ pub fn update_pane_agent(
         super::super::close_agent_overlays_for_pane(state, id);
         workspace::mark_pane_layout_dirty(state, id);
     }
+    if let Some(pane) = state.pane_anywhere(id) {
+        if pane
+            .agent
+            .as_ref()
+            .is_some_and(|snap| snap.state == crate::detect::AgentState::Working)
+        {
+            state.agent_last_working_at.insert(id, Instant::now());
+        } else if pane.agent.is_none() {
+            state.agent_last_working_at.remove(&id);
+        }
+    }
     true
 }
 

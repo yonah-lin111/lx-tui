@@ -19,7 +19,7 @@ fn canonical_or_original(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn same_checkout_path(left: &Path, right: &Path) -> bool {
+pub(super) fn same_checkout_path(left: &Path, right: &Path) -> bool {
     left == right || canonical_or_original(left) == canonical_or_original(right)
 }
 
@@ -149,7 +149,18 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
         return;
     };
     state.git_retry.remove(cwd);
+    let mut refreshed_repo: Option<(
+        PathBuf,
+        Vec<crate::git::WorktreeEntry>,
+        Vec<crate::git::WorktreeEntry>,
+    )> = None;
     if let Some(repo_root) = resolved.repo_root {
+        let prev_entries = state
+            .repo_worktrees
+            .get(&repo_root)
+            .cloned()
+            .unwrap_or_default();
+        let next_entries = resolved.worktrees.clone();
         state
             .repo_worktrees
             .insert(repo_root.clone(), resolved.worktrees);
@@ -157,6 +168,7 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
             state.shown_git_worktrees.retain(|root| *root != repo_root);
             state.collapsed_groups.retain(|group| *group != repo_root);
         }
+        refreshed_repo = Some((repo_root, prev_entries, next_entries));
     }
     let git = resolved.checkout;
     let mut first_linked = Vec::new();
@@ -173,6 +185,14 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
     }
     for index in first_linked {
         ensure_main_workspace(state, index);
+    }
+    if let Some((repo_root, prev_entries, next_entries)) = refreshed_repo {
+        super::agent_worktree::sync_agent_worktrees_on_git_refresh(
+            state,
+            &repo_root,
+            &prev_entries,
+            &next_entries,
+        );
     }
     super::todo::sync_todo_scope_with_workspace(state, false);
     super::todo::refresh_move_todo_targets(state);

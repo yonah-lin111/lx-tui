@@ -586,6 +586,7 @@ fn clear_pane_interaction_state(state: &mut AppState, pane: PaneId) {
     if state.task_btw_scroll_drag.is_some_and(|(id, _)| id == pane) {
         state.task_btw_scroll_drag = None;
     }
+    state.agent_last_working_at.remove(&pane);
 }
 
 /// 关闭工作区：至少保留一个；关闭当前工作区后焦点落到同索引，越界回退末项。

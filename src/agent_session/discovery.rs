@@ -106,6 +106,53 @@ pub fn discover_claude_pid_session_at(sessions_dir: &Path, pid: u32) -> Option<S
         .and_then(super::sanitize_session_id)
 }
 
+/// 读取 Claude Code 活跃进程的实时 `cwd`（`~/.claude/sessions/<pid>.json`）。
+pub fn discover_claude_pid_cwd(pid: u32) -> Option<PathBuf> {
+    let home = crate::platform::home_dir()?;
+    discover_claude_pid_cwd_at(&home.join(".claude/sessions"), pid)
+}
+
+/// 可注入目录版 Claude PID 工作目录读取。
+pub fn discover_claude_pid_cwd_at(sessions_dir: &Path, pid: u32) -> Option<PathBuf> {
+    if pid == 0 {
+        return None;
+    }
+    let path = sessions_dir.join(format!("{pid}.json"));
+    let text = std::fs::read_to_string(path).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&text).ok()?;
+    val.get("cwd")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+/// 读取 Codex 指定会话的最新 rollout `cwd`。
+pub fn discover_codex_session_cwd(session_id: &str) -> Option<PathBuf> {
+    let home = crate::platform::home_dir()?;
+    discover_codex_session_cwd_at(&home.join(".codex/sessions"), session_id)
+}
+
+/// 可注入目录版 Codex 会话 `cwd` 读取。
+pub fn discover_codex_session_cwd_at(sessions_dir: &Path, session_id: &str) -> Option<PathBuf> {
+    if !sessions_dir.is_dir() {
+        return None;
+    }
+    let mut files: Vec<(i64, PathBuf)> = Vec::new();
+    collect_jsonl_files(sessions_dir, 0, 4, &mut files);
+    files.sort_by_key(|item| std::cmp::Reverse(item.0));
+    files.truncate(MAX_CODEX_SCAN_FILES);
+    for (_, path) in files {
+        let Some((id, cwd, _)) = parse_codex_rollout_meta(&path) else {
+            continue;
+        };
+        if id == session_id && !cwd.trim().is_empty() {
+            return Some(PathBuf::from(cwd));
+        }
+    }
+    None
+}
+
 /// Lx 会话发现：linked worktree 归位到主 checkout（与 `/resume` 列表口径一致）。
 fn resolve_lx_workspace_key(workspace_cwd: &Path) -> PathBuf {
     crate::git::list_worktrees(workspace_cwd)

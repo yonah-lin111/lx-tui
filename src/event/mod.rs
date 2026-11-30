@@ -1,6 +1,7 @@
 //! 唯一事件循环：tokio select 收敛键盘、PTY 输出与渲染调度。
 
 pub(crate) mod agent_session;
+pub(crate) mod agent_worktree;
 pub(crate) mod chat;
 pub(crate) mod cleanup;
 pub(crate) mod commands;
@@ -237,6 +238,11 @@ pub enum AppEvent {
         updates: Vec<crate::agent_session::matcher::SessionBindingUpdate>,
         last_seen_ts: HashMap<(String, crate::detect::AgentKind), i64>,
     },
+    /// 后台从 CLI 会话元数据补采的 Agent 工作目录回投。
+    AgentWorktreeCwdsSynced {
+        generation: u64,
+        updates: Vec<(PaneId, crate::detect::AgentKind, PathBuf)>,
+    },
     /// 运行时 Hook 开始执行（驱动 `chat_bar` 与 300ms 呼吸态防闪烁）。
     HookStarted {
         pane: PaneId,
@@ -401,6 +407,7 @@ async fn run_loop(
     let mut skill_roots = inventory::skill_roots(state);
     let mut agents_scopes = inventory::agents_md_scopes(state, persistence);
     let mut agent_session_tracker = agent_session::AgentSessionTracker::default();
+    let mut agent_worktree_monitor = agent_worktree::AgentWorktreeMonitor::default();
     inventory::refresh_agents_md(state, persistence);
     inventory::refresh_subagent_mentions(state, persistence);
     chat::hybrid::sync_catalog_to_state(state);
@@ -612,6 +619,13 @@ async fn run_loop(
             &sender,
             Instant::now(),
         );
+        agent_worktree_monitor.maybe_schedule_git_refresh(state, Instant::now());
+        agent_worktree_monitor.maybe_schedule_session_cwd_sync(
+            state,
+            persistence,
+            &sender,
+            Instant::now(),
+        );
         // lx `@` 面板有效根随窗格 cwd、pane 生命周期与工作区切换同步；变化即重算面板。
         if update::sync_all_lx_mention_roots(state) {
             dirty = true;
@@ -744,6 +758,9 @@ async fn run_loop(
         if let Some(at) = agent_session_tracker.next_deadline(state) {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
+        if let Some(at) = agent_worktree_monitor.next_deadline(state) {
+            wait = wait.min(at.saturating_duration_since(Instant::now()));
+        }
 
         tokio::select! {
             event = events.next() => match event {
@@ -860,6 +877,13 @@ async fn run_loop(
                                 updates,
                                 last_seen_ts.clone(),
                             );
+                        }
+                        if let AppEvent::AgentWorktreeCwdsSynced { generation, updates } = message
+                        {
+                            if agent_worktree_monitor.finish_sync(generation) {
+                                let _ = agent_worktree::apply_cwd_updates(state, updates);
+                            }
+                            continue;
                         }
                         handle_app_event(
                             message,

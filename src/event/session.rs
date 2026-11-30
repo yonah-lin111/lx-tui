@@ -239,6 +239,7 @@ pub(crate) fn poll_active_agents_with_tracker(
                 target.restoring_agent = None;
             }
         }
+        let mut detected_agent_cwd: Option<(crate::detect::AgentKind, std::path::PathBuf)> = None;
         if let Some(target) = state.pane_mut_anywhere(id) {
             if let Some(snap) = snapshot.as_ref()
                 && let Some(info) = proc_info.as_ref()
@@ -246,6 +247,13 @@ pub(crate) fn poll_active_agents_with_tracker(
                 let pid_changed = target.terminal_agent_pid != Some(info.pid);
                 target.terminal_agent_pid = Some(info.pid);
                 target.terminal_in_shell = false;
+                let agent_cwd = crate::platform::process_cwd(info.pid);
+                if target.terminal_agent_cwd != agent_cwd {
+                    target.terminal_agent_cwd = agent_cwd.clone();
+                    if let Some(cwd) = agent_cwd {
+                        detected_agent_cwd = Some((snap.kind, cwd));
+                    }
+                }
                 if target.terminal_agent_command.is_none() {
                     target.terminal_agent_command =
                         Some(derive_manual_agent_command(snap.kind, info));
@@ -258,6 +266,7 @@ pub(crate) fn poll_active_agents_with_tracker(
                 }
             } else if snapshot.is_none() {
                 target.terminal_agent_pid = None;
+                target.terminal_agent_cwd = None;
                 target.terminal_in_shell = is_idle_shell_process(proc_info.as_ref());
                 if let Some(ref mut t) = tracker {
                     t.clear_pane(id);
@@ -265,6 +274,11 @@ pub(crate) fn poll_active_agents_with_tracker(
             }
         }
         if update::update_pane_agent(state, id, snapshot) {
+            changed = true;
+        }
+        if let Some((kind, cwd)) = detected_agent_cwd
+            && update::apply_agent_cwd_signal(state, id, kind, &cwd)
+        {
             changed = true;
         }
     }
