@@ -66,6 +66,142 @@ struct ProjectOptionView {
     trusted: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HookToolOptionView {
+    name: String,
+    category: &'static str,
+    aliases: Vec<&'static str>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HookMcpToolOptionView {
+    name: String,
+    server: String,
+    tool: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AvailableHookToolsView {
+    builtin: Vec<HookToolOptionView>,
+    mcp_servers: Vec<String>,
+    mcp_tools: Vec<HookMcpToolOptionView>,
+}
+
+fn tool_category(name: &str) -> &'static str {
+    match name {
+        "read" | "search" | "edit" | "write" => "files",
+        "exec_command" | "write_stdin" => "shell",
+        "change_directory" | "update_plan" | "ask" | "curr_time" => "workspace",
+        "web_search" => "web",
+        "hybrid_agent" => "hybrid",
+        _ if crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&name) => "subagent",
+        _ => "other",
+    }
+}
+
+fn builtin_hook_tool_options() -> Vec<HookToolOptionView> {
+    crate::chat::tools::available_tools()
+        .iter()
+        .map(|spec| {
+            let mut candidates = crate::chat::hooks::matcher::tool_matcher_candidates(spec.name);
+            let aliases = if candidates.len() > 1 {
+                candidates.split_off(1)
+            } else {
+                Vec::new()
+            };
+            HookToolOptionView {
+                name: spec.name.to_string(),
+                category: tool_category(spec.name),
+                aliases,
+            }
+        })
+        .collect()
+}
+
+fn user_mcp_path_in(root: &Path) -> PathBuf {
+    root.join("config").join("mcp.json")
+}
+
+fn project_mcp_path_in(root: &Path, project_root: &Path) -> Option<PathBuf> {
+    let scope = crate::platform::path_text::scope_dir_name(project_root)?;
+    Some(
+        root.join("config")
+            .join("mcp")
+            .join("projects")
+            .join(format!("{scope}.json")),
+    )
+}
+
+fn available_hook_tools(root: &Path, selected: Option<&ProjectView>) -> AvailableHookToolsView {
+    let user_mcp = crate::config::mcp::load_mcp(&user_mcp_path_in(root))
+        .ok()
+        .flatten();
+    let (project_mcp, trusted, project_root) = match selected {
+        Some(proj) => {
+            let cfg = project_mcp_path_in(root, &proj.root)
+                .and_then(|path| crate::config::mcp::load_mcp(&path).ok().flatten());
+            (cfg, proj.trusted, Some(proj.root.as_path()))
+        }
+        None => (None, false, None),
+    };
+    let effective = crate::config::mcp::effective_servers(
+        user_mcp.as_ref(),
+        project_mcp.as_ref(),
+        trusted,
+        project_root,
+    );
+    let mut disabled_servers = std::collections::BTreeSet::new();
+    let mut mcp_servers_set = std::collections::BTreeSet::new();
+    for server in effective {
+        if server.config.enabled {
+            mcp_servers_set.insert(server.name);
+        } else {
+            disabled_servers.insert(server.name);
+        }
+    }
+
+    let mut mcp_tools_map = std::collections::BTreeMap::new();
+    if let Some(proj) = selected {
+        let manager = crate::mcp::global_manager();
+        let mut snapshot = manager.cached_snapshot(&proj.root);
+        if snapshot.tools().is_empty() && snapshot.servers().is_empty() {
+            let repo_root = resolve_repo_root(&proj.root);
+            if repo_root != proj.root {
+                snapshot = manager.cached_snapshot(&repo_root);
+            }
+        }
+        for srv in snapshot.servers() {
+            if !disabled_servers.contains(&srv.name) {
+                mcp_servers_set.insert(srv.name.clone());
+            }
+        }
+        for tool in snapshot.tools() {
+            if !disabled_servers.contains(&tool.server) {
+                mcp_servers_set.insert(tool.server.clone());
+                mcp_tools_map
+                    .entry(tool.qualified.clone())
+                    .or_insert_with(|| HookMcpToolOptionView {
+                        name: tool.qualified.clone(),
+                        server: tool.server.clone(),
+                        tool: tool.raw_name.clone(),
+                    });
+            }
+        }
+    }
+
+    let mut mcp_tools: Vec<HookMcpToolOptionView> = mcp_tools_map.into_values().collect();
+    mcp_tools.sort_by(|a, b| a.server.cmp(&b.server).then_with(|| a.name.cmp(&b.name)));
+
+    AvailableHookToolsView {
+        builtin: builtin_hook_tool_options(),
+        mcp_servers: mcp_servers_set.into_iter().collect(),
+        mcp_tools,
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ToggleBody {
@@ -217,6 +353,7 @@ fn get_hooks(request: &Request, state: &ServiceState) -> Response {
         })
         .collect();
 
+    let available_tools = available_hook_tools(&root, selected.as_ref());
     let payload = json!({
         "user": user_file,
         "projectLocal": project_file,
@@ -225,6 +362,7 @@ fn get_hooks(request: &Request, state: &ServiceState) -> Response {
         "warnings": report.warnings,
         "projects": project_options,
         "selectedProject": selected.map(|p| p.root),
+        "availableTools": available_tools,
     });
     Response::json(200, payload.to_string())
 }
