@@ -965,6 +965,8 @@ pub fn ellipsize_middle(text: &str, max_width: usize) -> String {
     )
 }
 
+pub use workspace::compact_path_middle;
+
 /// 取显示列不超过 `max_width` 的前缀；宽字符放不下时在字符边界处截断。
 fn take_prefix_width(text: &str, max_width: usize) -> &str {
     let mut width = 0;

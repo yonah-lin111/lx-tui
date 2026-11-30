@@ -17,11 +17,13 @@ use crate::ui::{main_content, style, text, widgets};
 
 /// 窗格左上角边框标题的最大显示列数。
 const MAX_PANE_TITLE_WIDTH: usize = 36;
+/// 窗格右上角路径的最大显示列数（防止超长路径吞掉顶边框留白横线）。
+const MAX_PATH_WIDTH: usize = 36;
 /// 右侧路径显示前为左侧标题预留的最小显示列数。
 const MIN_TITLE_WIDTH_WITH_PATH: usize = 12;
 /// 右侧路径在窄窗格下的最小可读列数（如 `~/…/a`）；低于此值隐藏路径优先保标题。
 const MIN_PATH_WIDTH: usize = 6;
-/// 左右同时超宽时，右侧路径优先争取的目标宽度（超出时经 `ellipsize_middle` 中间省略）。
+/// 左右同时超宽时，右侧路径优先争取的目标宽度（超出时经 `compact_path_middle` 折叠省略）。
 const PREFERRED_PATH_WIDTH: usize = 28;
 
 /// 主区域：BSP 平铺窗格；矩形由调用方按当前几何计算，与命中测试共用。
@@ -79,7 +81,7 @@ pub(crate) fn render_panes(
         if let (Some(cwd), Some(abbr)) = (display_cwd, abbreviated_path.as_deref())
             && path_budget > 0
         {
-            let clipped_path = text::ellipsize_middle(abbr, path_budget);
+            let clipped_path = text::compact_path_middle(abbr, path_budget);
             let path_style = if is_path_switched(cwd, workspace_cwd) {
                 style::lx_cwd_switched()
             } else {
@@ -113,26 +115,27 @@ pub(crate) fn render_panes(
 }
 
 /// 计算窗格顶边框的 `(title_budget, right_path_budget)`：
-/// - 空间充足：左右均不截断（标题仍受 `MAX_PANE_TITLE_WIDTH` 上限约束）；
-/// - 左右同时超宽：标题保底 12 列，路径优先争取最多 28 列，余量归标题，路径超预算走 `ellipsize_middle`；
+/// - 空间充足：左右均在各自上限内显示（标题上限 36，路径上限 36，保留中间呼吸线 `─`）；
+/// - 左右同时超宽：标题保底 12 列，路径优先争取最多 28 列，余量归标题，路径超预算走 `compact_path_middle`；
 /// - 极端窄宽（`available < min_title + 1 + MIN_PATH_WIDTH`）：隐藏右侧路径，全部预算归标题。
 fn top_border_budgets(available: usize, raw_title_w: usize, raw_path_w: usize) -> (usize, usize) {
     let title_cap = raw_title_w.min(MAX_PANE_TITLE_WIDTH);
-    if raw_path_w == 0 {
+    let path_cap = raw_path_w.min(MAX_PATH_WIDTH);
+    if path_cap == 0 {
         return (title_cap.min(available), 0);
     }
     // 1 列为左右文字之间强制保留的 `─` 间隔。
-    if title_cap + 1 + raw_path_w <= available {
-        return (title_cap, raw_path_w);
+    if title_cap + 1 + path_cap <= available {
+        return (title_cap, path_cap);
     }
     let min_title = title_cap.min(MIN_TITLE_WIDTH_WITH_PATH);
     if available < min_title + 1 + MIN_PATH_WIDTH {
         return (title_cap.min(available), 0);
     }
-    let desired_path = raw_path_w.min(PREFERRED_PATH_WIDTH);
+    let desired_path = path_cap.min(PREFERRED_PATH_WIDTH);
     let max_title_with_desired = available.saturating_sub(1 + desired_path);
     let title_budget = title_cap.min(max_title_with_desired.max(min_title));
-    let path_budget = available.saturating_sub(title_budget + 1).min(raw_path_w);
+    let path_budget = available.saturating_sub(title_budget + 1).min(path_cap);
     if path_budget < MIN_PATH_WIDTH {
         (title_cap.min(available), 0)
     } else {
@@ -522,8 +525,8 @@ mod tests {
             "expected middle ellipsis: {lx_top:?}"
         );
         assert!(
-            lx_right.starts_with("/Users/") && lx_right.ends_with("subproject"),
-            "ellipsize_middle must keep head and tail: {lx_right:?}"
+            lx_right.starts_with("/…/") && lx_right.ends_with("subproject"),
+            "compact_path_middle must collapse middle segments first: {lx_right:?}"
         );
         assert!(
             lx_right.width() <= PREFERRED_PATH_WIDTH,
@@ -563,25 +566,69 @@ mod tests {
             .next()
             .expect("right path segment");
         assert!(
-            claude_right.starts_with("/Users/")
+            claude_right.starts_with("/…/")
                 && claude_right.contains('…')
                 && claude_right.ends_with("subproject"),
-            "claude path must ellipsize in middle: {claude_right:?}"
+            "claude path must collapse middle segments: {claude_right:?}"
         );
     }
 
     #[test]
     fn top_border_budgets_cover_wide_medium_and_narrow_boundaries() {
-        // 宽窗格：左右均完整显示（长路径不被强行压到 28）。
-        assert_eq!(top_border_budgets(98, 20, 60), (20, 60));
-        // 左右超宽但空间仍大：标题封顶 36，路径拿到其余全部可用列。
-        assert_eq!(top_border_budgets(98, 60, 70), (36, 61));
+        // 宽窗格：右侧路径封顶 MAX_PATH_WIDTH (36)，确保留出足够顶边框呼吸线。
+        assert_eq!(top_border_budgets(98, 20, 60), (20, 36));
+        // 左右超宽：标题封顶 36，路径封顶 36。
+        assert_eq!(top_border_budgets(98, 60, 70), (36, 36));
         // 中等窗格（48 列 → available 46）：路径争取 28，标题占余量 17 >= 12。
         assert_eq!(top_border_budgets(46, 50, 45), (17, 28));
         // 紧边界：标题保底 12，路径拿 6（12 + 1 + 6 = 19）。
         assert_eq!(top_border_budgets(19, 30, 20), (12, 6));
         // 极端窄宽（available = 18 < 12 + 1 + 6）：隐藏路径，标题拿满。
         assert_eq!(top_border_budgets(18, 30, 20), (18, 0));
+    }
+
+    #[test]
+    fn wide_pane_caps_long_worktree_path_and_keeps_breathing_dashes() {
+        let Some(home) = crate::platform::home_dir() else {
+            return;
+        };
+        let worktree =
+            home.join("projects/agent/lx-tui/.worktrees/lx-hook-tools-write-cwd-and-panel-path");
+        let mut state = AppState::demo();
+        state.workspaces[0].cwd = Some(worktree.clone());
+        let id = state.active_tab().layout.focus();
+        if let Some(pane) = state.pane_mut_anywhere(id) {
+            pane.cwd = Some(worktree.clone());
+            pane.agent = Some(PaneAgentSnapshot {
+                kind: AgentKind::Lx,
+                state: AgentState::Working,
+                title: Some("lx-native · 询问物品身份".into()),
+            });
+            let _ = pane
+                .terminal
+                .feed("\x1b]0;lx-native · 询问物品身份\x07".as_bytes());
+            let _ = pane
+                .terminal
+                .feed(format!("\x1b[?1049h\x1b]777;lx-cwd;{}\x07", worktree.display()).as_bytes());
+        }
+        let top = render_top_row_logical(&state, 96);
+        let right = top
+            .trim_end_matches('┐')
+            .rsplit('─')
+            .next()
+            .expect("right path");
+        assert!(
+            right.width() <= MAX_PATH_WIDTH,
+            "path must cap at {MAX_PATH_WIDTH}: {top:?}"
+        );
+        assert!(
+            right.starts_with("~/…/lx-hook-tools") && right.ends_with("panel-path"),
+            "must collapse prefix and keep leaf directory: {right:?}"
+        );
+        assert!(
+            top.contains("────────────────────"),
+            "wide pane must keep generous border line between title and path: {top:?}"
+        );
     }
 
     #[test]

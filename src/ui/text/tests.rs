@@ -148,6 +148,34 @@ fn ellipsize_middle_measures_display_width() {
 }
 
 #[test]
+fn compact_path_middle_keeps_trailing_segments_before_ellipsizing_leaf() {
+    assert_eq!(compact_path_middle("~/Desktop", 36), "~/Desktop");
+    assert_eq!(
+        compact_path_middle("~/projects/agent/lx-tui", 36),
+        "~/projects/agent/lx-tui"
+    );
+    // 足够放末三段时保留末三段，收窄后再逐级减少末尾段数。
+    assert_eq!(
+        compact_path_middle("~/projects/agent/lx-tui/src/ui", 20),
+        "~/…/lx-tui/src/ui"
+    );
+    assert_eq!(
+        compact_path_middle("~/projects/agent/lx-tui/src/ui", 14),
+        "~/…/src/ui"
+    );
+    // 单段超长 worktree 名超过 36 列：保留 `~/…/` 并对末段目录名中间省略，不浪费宽度给 `~/projects/agent/`。
+    let wt = "~/projects/agent/lx-tui/.worktrees/lx-hook-tools-write-cwd-and-panel-path";
+    let compacted = compact_path_middle(wt, 36);
+    assert!(compacted.width() <= 36, "{compacted:?}");
+    assert!(compacted.starts_with("~/…/lx-hook-tools"), "{compacted:?}");
+    assert!(compacted.ends_with("panel-path"), "{compacted:?}");
+    // 极窄宽度回退到整串中间省略，且严守列宽上限。
+    let tiny = compact_path_middle(wt, 6);
+    assert!(tiny.width() <= 6, "{tiny:?}");
+    assert!(tiny.contains('…'), "{tiny:?}");
+}
+
+#[test]
 fn block_command_text_covers_all_commands() {
     assert_eq!(
         block_command_text(BlockCommandId::Heading(3)),
