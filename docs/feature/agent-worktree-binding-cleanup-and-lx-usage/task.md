@@ -70,10 +70,10 @@
 ## Phase 2：移除底部缓存命中 + 可 `/rewind` 的 `/usage` 命令
 
 ### 2.1 数据库 Schema 统一升级至 v47（兼容 Phase 2 & Phase 3）
-- [ ] 新建 `src/db/migration/schema/v47_worktree_and_usage.rs`：定义 `SCHEMA_V47_MESSAGE_USAGE`（`agent_message_usage` 表及索引）。
-- [ ] 修改 `src/db/mod.rs`：`SCHEMA_VERSION` 由 `46` 升至 `47`。
-- [ ] 修改 `src/db/migration.rs`：新增幂等迁移 `migrate_v47_worktree_and_usage`（建 `agent_message_usage` 表 + 为 `workspace_agent` 幂等追加 `worktree_path`、`worktree_branch`、`worktree_manual` 三列 + 外键校验 + `user_version = 47`），确保 `migration.rs <= 1000` 行。
-- [ ] 在 `src/db/migration/tests.rs`（或新建 `src/db/migration/tests/v47_worktree_and_usage.rs`）补充 v46 → v47 升级、幂等重开与级联删除测试。
+- [x] 新建 `src/db/migration/schema/v47_worktree_and_usage.rs`：定义 `SCHEMA_V47_MESSAGE_USAGE`（`agent_message_usage` 表及索引）。
+- [x] 修改 `src/db/mod.rs`：`SCHEMA_VERSION` 由 `46` 升至 `47`。
+- [x] 修改 `src/db/migration.rs`：新增幂等迁移 `migrate_v47_worktree_and_usage`（建 `agent_message_usage` 表 + 为 `workspace_agent` 幂等追加 `worktree_path`、`worktree_branch`、`worktree_manual` 三列 + 外键校验 + `user_version = 47`），确保 `migration.rs <= 1000` 行。
+- [x] 在 `src/db/migration/tests/v47_worktree_and_usage.rs` 补充 v46 → v47 升级、幂等重开与级联删除测试。
 
 ### 2.2 移除输入框下方状态行缓存命中显示
 - [ ] 修改 `src/app/state/lx/chat.rs`、`src/app/state/lx/chat/usage.rs`、`src/app/update/chat/openclaw.rs`：移除 `ChatStatus.cache_hit_percent` 及相关刷新赋值。

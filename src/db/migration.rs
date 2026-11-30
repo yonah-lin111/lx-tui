@@ -334,7 +334,26 @@ impl Database {
         if version < 46 {
             self.migrate_v46_hook_event_detail()?;
         }
+        if version < 47 {
+            self.migrate_v47_worktree_and_usage()?;
+        }
         Ok(())
+    }
+
+    /// v47：建 `agent_message_usage` 表并为 `workspace_agent` 增量添加 worktree 绑定列。
+    fn migrate_v47_worktree_and_usage(&mut self) -> Result<()> {
+        let tx = self.write_transaction()?;
+        tx.execute_batch(SCHEMA_V47_MESSAGE_USAGE)?;
+        for (col, def) in SCHEMA_V47_WORKSPACE_AGENT_COLUMNS {
+            if !column_exists(&tx, "workspace_agent", col)? {
+                tx.execute_batch(&format!(
+                    "ALTER TABLE workspace_agent ADD COLUMN {col} {def};"
+                ))?;
+            }
+        }
+        ensure_no_foreign_key_violation(&tx)?;
+        tx.pragma_update(None, "user_version", 47)?;
+        tx.commit().map_err(Into::into)
     }
 
     /// v42：为 `workspace_agent` 增量增加 `terminal_session_id` 与 `terminal_session_title` 列（幂等安全）。
