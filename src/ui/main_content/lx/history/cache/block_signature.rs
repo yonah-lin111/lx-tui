@@ -4,7 +4,7 @@
 //! 正文的状态都必须进指纹。
 
 use super::super::source::HistorySource;
-use super::signature::{Fnv, shell_signature};
+use super::signature::{Fnv, hash_usage_card, shell_signature};
 
 /// 本地命令卡片的指纹（不含宽度）。
 pub(crate) fn shell_block_signature(
@@ -103,12 +103,7 @@ pub(crate) fn usage_block_signature(
     expanded: bool,
 ) -> u64 {
     let mut hash = Fnv::new();
-    hash.write_str(&card.id);
-    hash.write_i64(card.created_at_ms);
-    hash.write_i64(card.snapshot.turns);
-    hash.write_i64(card.snapshot.total.requests);
-    hash.write_i64(card.snapshot.total.total_tokens());
-    hash.write_u8(u8::from(expanded));
+    hash_usage_card(&mut hash, card, expanded);
     hash.finish()
 }
 

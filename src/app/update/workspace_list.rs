@@ -39,6 +39,9 @@ fn agent_heights(state: &AppState) -> Vec<usize> {
 }
 
 /// Agents 列表最大滚动条目起点（保证末项可完整露底且不留多余空白）。
+///
+/// 当极矮视口（`list_height == 2`）末尾存在 3 行高条目时，退回到最后一个可放下的条目，
+/// 避免最大滚动位置落入无条目可画的空屏。
 pub fn max_agent_scroll(heights: &[usize], list_height: usize) -> usize {
     if heights.is_empty() || list_height < 2 {
         return 0;
@@ -51,6 +54,9 @@ pub fn max_agent_scroll(heights: &[usize], list_height: usize) -> usize {
         }
         suffix += h;
         start = index;
+    }
+    if start == heights.len() {
+        return heights.iter().rposition(|&h| h <= list_height).unwrap_or(0);
     }
     start.min(heights.len().saturating_sub(1))
 }
@@ -210,12 +216,7 @@ pub fn drag_workspace_to(state: &mut AppState, target: usize) -> bool {
         }
     };
     state.active_workspace = new_index(state.active_workspace);
-    if let Some(pinned) = state.prompt_pinned {
-        state.prompt_pinned = Some(new_index(pinned));
-    }
-    if let Some(pending) = state.agent_title_sync.as_mut() {
-        pending.workspace = new_index(pending.workspace);
-    }
+    super::workspace::remap_workspace_indices(state, |old| Some(new_index(old)));
     state.workspace_drag = Some(new_index(from));
     let mut slots: Vec<Option<Workspace>> = state.workspaces.drain(..).map(Some).collect();
     state.workspaces = order

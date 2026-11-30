@@ -351,8 +351,8 @@ impl OpenClawBridge {
             .is_some_and(|m| m.last_effective_enabled)
     }
 
-    /// 停止全部后台 Gateway WS 客户端。
-    pub fn shutdown(&self) {
+    /// 停止全部后台 Gateway WS 客户端，返回关闭的客户端数量。
+    pub fn shutdown(&self) -> usize {
         let clients: Vec<OpenClawClient> = {
             let inner = match self.inner.lock() {
                 Ok(guard) => guard,
@@ -364,9 +364,11 @@ impl OpenClawBridge {
                 .map(|managed| managed.client.clone())
                 .collect()
         };
+        let count = clients.len();
         for client in clients {
             client.send(OpenClawCommand::Shutdown);
         }
+        count
     }
 }
 

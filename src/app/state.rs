@@ -288,6 +288,8 @@ pub struct AppState {
     pub quit_requested_at: Option<Instant>,
     /// 退出确认已提交过编辑中的提示词：收尾时不再重复提交。
     pub prompt_committed_for_quit: bool,
+    /// 完全退出收尾释放资源摘要；恢复终端后输出给用户。
+    pub exit_cleanup_summary: Option<String>,
     /// 待执行的效应出箱（DB 读写与剪贴板）；由持久化服务取走执行。
     pub effects: Vec<Effect>,
     /// 待查询 git 元数据的工作区 cwd 队列；事件层取走并在后台执行。
@@ -595,6 +597,7 @@ impl AppState {
             overlay: None,
             quit_requested_at: None,
             prompt_committed_for_quit: false,
+            exit_cleanup_summary: None,
             effects: Vec::new(),
             git_requests: Vec::new(),
             git_retry: HashMap::new(),

@@ -197,14 +197,11 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
             .usage_cards
             .and_then(|cards| cards.entries.get(&message.id))
         {
-            hash.write_str(&usage_card.id);
-            hash.write_i64(usage_card.created_at_ms);
-            hash.write_i64(usage_card.snapshot.turns);
-            hash.write_i64(usage_card.snapshot.total.requests);
-            hash.write_i64(usage_card.snapshot.total.total_tokens());
-            hash.write_u8(u8::from(
+            hash_usage_card(
+                &mut hash,
+                usage_card,
                 source.chat.detail_is_expanded(&message.id, "usage"),
-            ));
+            );
         }
     }
     for notice in source.notices {
@@ -531,4 +528,106 @@ fn report_signature(hash: &mut Fnv, report: &crate::app::state::SubagentReportVi
     hash.write_i64(report.duration_ms.unwrap_or(-1));
     hash.write_usize(report.body.len());
     hash.write_edges(&report.body);
+}
+
+/// `/usage` 卡片完整内容指纹（块级与列表级指纹共用）。
+pub(super) fn hash_usage_card(
+    hash: &mut Fnv,
+    card: &crate::app::state::lx::MessageUsageCardView,
+    expanded: bool,
+) {
+    hash.write_str(&card.id);
+    hash.write_i64(card.created_at_ms);
+    hash.write_u8(u8::from(expanded));
+    let snap = &card.snapshot;
+    hash.write_i64(snap.turns);
+    hash.write_i64(snap.messages);
+    hash.write_i64(snap.total_tool_calls);
+    hash.write_i64(snap.failed_tool_calls);
+    hash_opt_u64(hash, snap.context_tokens);
+    hash_opt_u64(hash, snap.context_limit);
+    hash_usage_breakdown(hash, &snap.total);
+    hash_usage_breakdown(hash, &snap.main);
+
+    hash.write_i64(snap.subagents.total_agents);
+    hash.write_i64(snap.subagents.running);
+    hash.write_i64(snap.subagents.completed);
+    hash.write_i64(snap.subagents.failed);
+    hash.write_i64(snap.subagents.cancelled);
+    hash.write_i64(snap.subagents.tool_calls);
+    hash.write_i64(snap.subagents.failed_tool_calls);
+    hash_usage_breakdown(hash, &snap.subagents.usage);
+
+    hash.write_i64(snap.btw.threads);
+    hash.write_i64(snap.btw.batches);
+    hash.write_i64(snap.btw.recipients);
+    hash.write_i64(snap.btw.failed_recipients);
+    hash_usage_breakdown(hash, &snap.btw.usage);
+
+    hash.write_i64(snap.external.total_runs);
+    hash.write_i64(snap.external.running);
+    hash.write_i64(snap.external.idle);
+    hash.write_i64(snap.external.completed);
+    hash.write_i64(snap.external.failed);
+    hash.write_i64(snap.external.interrupted);
+    hash.write_i64(snap.external.cancelled);
+    hash.write_i64(snap.external.duration_ms);
+    hash.write_usize(snap.external.by_provider.len());
+    for ext in &snap.external.by_provider {
+        hash.write_str(&ext.provider);
+        hash.write_i64(ext.total);
+        hash.write_i64(ext.running);
+        hash.write_i64(ext.idle);
+        hash.write_i64(ext.completed);
+        hash.write_i64(ext.failed);
+        hash.write_i64(ext.interrupted);
+        hash.write_i64(ext.cancelled);
+        hash.write_i64(ext.duration_ms);
+    }
+
+    hash.write_usize(snap.by_model.len());
+    for row in &snap.by_model {
+        hash_usage_breakdown(hash, row);
+    }
+    hash.write_usize(snap.by_scope.len());
+    for row in &snap.by_scope {
+        hash_usage_breakdown(hash, row);
+    }
+    hash.write_usize(snap.top_tools.len());
+    for tool in &snap.top_tools {
+        hash.write_str(&tool.name);
+        hash.write_i64(tool.total);
+        hash.write_i64(tool.failed);
+        hash.write_i64(tool.duration_ms);
+    }
+}
+
+fn hash_opt_u64(hash: &mut Fnv, value: Option<u64>) {
+    match value {
+        Some(v) => {
+            hash.write_u8(1);
+            hash.write_u64(v);
+        }
+        None => hash.write_u8(0),
+    }
+}
+
+fn hash_usage_breakdown(hash: &mut Fnv, row: &crate::db::chat::UsageBreakdownRow) {
+    hash.write_str(&row.label);
+    hash.write_i64(row.requests);
+    hash.write_i64(row.input_tokens);
+    hash.write_i64(row.fresh_input_tokens);
+    hash.write_i64(row.cache_read_tokens);
+    hash.write_i64(row.cache_write_tokens);
+    hash.write_i64(row.output_tokens);
+    match row.total_cost_usd {
+        Some(cost) => {
+            hash.write_u8(1);
+            let normalized = if cost == 0.0 { 0.0f64 } else { cost };
+            hash.write_u64(normalized.to_bits());
+        }
+        None => hash.write_u8(0),
+    }
+    hash.write_i64(row.priced_requests);
+    hash.write_i64(row.duration_ms);
 }

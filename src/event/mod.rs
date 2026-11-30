@@ -241,7 +241,7 @@ pub enum AppEvent {
     /// 后台从 CLI 会话元数据补采的 Agent 工作目录回投。
     AgentWorktreeCwdsSynced {
         generation: u64,
-        updates: Vec<(PaneId, crate::detect::AgentKind, PathBuf)>,
+        updates: Vec<agent_worktree::SessionCwdUpdate>,
     },
     /// 运行时 Hook 开始执行（驱动 `chat_bar` 与 300ms 呼吸态防闪烁）。
     HookStarted {
@@ -414,6 +414,7 @@ async fn run_loop(
     inventory::initialize_mcp(state, persistence, &mcp_roots);
     inventory::spawn_skills_preload(state, persistence, &sender);
 
+    let mut loop_result: io::Result<()> = Ok(());
     while !state.should_quit {
         // 先执行待恢复工作区布局，避免为临时空白工作区多起一次 shell PTY。
         if persistence.pump_restore_layouts(state) {
@@ -430,11 +431,14 @@ async fn run_loop(
         if session::flush_pending_agent_launches(state, &mut sessions) {
             dirty = true;
         }
-        // 新打开的工作区或 GitRefreshed 解析出的新仓库根也要立即预热 MCP 与 Skills。
+        // 新打开的工作区或 GitRefreshed 解析出的新仓库根也要立即预热 MCP 与 Skills，并收敛已失活根。
         let roots = chat::mcp::project_roots(state);
         if roots != mcp_roots {
             mcp_roots = roots.clone();
             inventory::initialize_mcp(state, persistence, &mcp_roots);
+            crate::mcp::global_manager()
+                .clone()
+                .schedule_retain_roots(mcp_roots.clone());
             disk_config.mark_synced(state);
         }
         let current_skill_roots = inventory::skill_roots(state);
@@ -540,12 +544,16 @@ async fn run_loop(
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
         dirty |= agent_session::apply_effects(state, persistence, &sender);
         let host_db = persistence.database_path();
-        dirty |=
-            session::apply_pty_effects_with_host(state, &mut sessions, &sender, host_db.as_deref());
+        dirty |= session::apply_pty_effects_with_tracker(
+            state,
+            &mut sessions,
+            &sender,
+            host_db.as_deref(),
+            Some(&mut agent_session_tracker),
+        );
         dirty |= chat::hooks::apply_hook_effects(state, &mut chat_streams, &mut disk_config);
         dirty |= chat::hooks::sync_missing_hooks_catalog(state, &mut chat_streams);
         dirty |= update::maybe_open_hook_review_for_focused_pane(state);
-        dirty |= session::apply_pty_effects(state, &mut sessions, &sender);
         let saved_model_choice = config_reload::has_save_model_choice(state);
         dirty |= layout::pump_with_layout_sync(state, persistence, &mut sessions, &sender);
         if saved_model_choice {
@@ -560,6 +568,9 @@ async fn run_loop(
             let roots = chat::mcp::project_roots(state);
             inventory::prune_mcp_statuses(persistence, &roots, &mut mcp_statuses);
             inventory::refresh_mcp(state, persistence, &roots, &mcp_statuses);
+            crate::mcp::global_manager()
+                .clone()
+                .schedule_retain_roots(roots);
             dirty = true;
         }
         // 双 Esc 待命超时、聊天网络流、标题/recap、pending guard、本地命令、后台任务与子 agent 效应。
@@ -637,7 +648,13 @@ async fn run_loop(
         commands::pump_mention_scan(state, &sender);
         commands::pump_lx_mention_scan(state, &sender);
         git::pump_git_queries(state, &sender);
-        let geometry = session::current_geometry(tui, state, &config)?;
+        let geometry = match session::current_geometry(tui, state, &config) {
+            Ok(geometry) => geometry,
+            Err(error) => {
+                loop_result = Err(error);
+                break;
+            }
+        };
         // 工具调用 loading 门槛按「窗格本帧是否可见」决定是否等一帧；每帧都刷新以避免首帧误判。
         chat_streams.set_visible_panes(&geometry.rects);
         if let Some(rows) = ui::workspace_list_rows(&geometry.view, state)
@@ -728,7 +745,10 @@ async fn run_loop(
             let drawn = tui.draw(|frame| ui::render_cached(frame, state, &config, &mut ui_cache));
             // 绘制结束即关闭指纹记忆：draw 之后到达的鼠标事件必须按最新状态取几何。
             ui_cache.finish_frame();
-            drawn?;
+            if let Err(error) = drawn {
+                loop_result = Err(error);
+                break;
+            }
             dirty = false;
             last_draw = Instant::now();
             // 工具调用 loading 已绘制：推进 pending → running 并回执 ticket，loop 才执行文件 IO。
@@ -796,7 +816,10 @@ async fn run_loop(
                     git::pump_git_queries(state, &sender);
                     commands::pump_referenced_requests(state, &sender);
                 }
-                Some(Err(error)) => return Err(error),
+                Some(Err(error)) => {
+                    loop_result = Err(error);
+                    break;
+                }
                 None => break,
             },
             process_event = process_receiver.recv() => {
@@ -840,14 +863,20 @@ async fn run_loop(
                             last_seen_ts.clone(),
                         );
                     }
-                    handle_app_event(
-                        message,
-                        state,
-                        &mut sessions,
-                        &mut git_inflight,
-                        &mut chat_streams,
-                        persistence,
-                    );
+                    if let AppEvent::AgentWorktreeCwdsSynced { generation, updates } = message {
+                        if agent_worktree_monitor.finish_sync(generation) {
+                            let _ = agent_worktree::apply_cwd_updates(state, updates);
+                        }
+                    } else {
+                        handle_app_event(
+                            message,
+                            state,
+                            &mut sessions,
+                            &mut git_inflight,
+                            &mut chat_streams,
+                            persistence,
+                        );
+                    }
                     while let Ok(message) = receiver.try_recv() {
                         wrote_connect |= config_reload::is_connect_disk_write(&message);
                         sync_openclaw_status |= matches!(
@@ -927,7 +956,7 @@ async fn run_loop(
         Some(&mut openclaw_bridge),
     )
     .await;
-    Ok(())
+    loop_result
 }
 
 fn handle_terminal_event(

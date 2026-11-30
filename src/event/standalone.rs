@@ -157,8 +157,15 @@ async fn run_loop(
     let mut last_rc_zone: Option<Option<Rect>> = None;
     let mut last_session_osc: Option<Option<String>> = None;
 
+    let mut loop_result: io::Result<()> = Ok(());
     while !state.should_quit {
-        let size = tui.terminal().size()?;
+        let size = match tui.terminal().size() {
+            Ok(size) => size,
+            Err(error) => {
+                loop_result = Err(error);
+                break;
+            }
+        };
         let screen = Rect::new(0, 0, size.width, size.height);
         if last_size != Some((size.width, size.height)) {
             last_size = Some((size.width, size.height));
@@ -350,7 +357,10 @@ async fn run_loop(
                 ui::render_cached(frame, state, &config, &mut ui_cache);
             });
             ui_cache.finish_frame();
-            drawn?;
+            if let Err(error) = drawn {
+                loop_result = Err(error);
+                break;
+            }
             dirty = false;
             last_draw = Instant::now();
             if chat::flush_pending_tool_begins(state, &mut chat_streams, persistence) {
@@ -399,7 +409,10 @@ async fn run_loop(
                     );
                     super::commands::pump_lx_mention_scan(state, &sender);
                 }
-                Some(Err(error)) => return Err(error),
+                Some(Err(error)) => {
+                    loop_result = Err(error);
+                    break;
+                }
                 None => break,
             },
             process_event = process_receiver.recv() => {
@@ -505,7 +518,7 @@ async fn run_loop(
         Some(&mut openclaw_bridge),
     )
     .await;
-    Ok(())
+    loop_result
 }
 
 fn handle_terminal_event(

@@ -87,6 +87,7 @@ fn clear_active_gestures(state: &mut AppState) {
     state.overlay_input_drag = false;
     state.new_agent_scroll_drag = None;
     state.bind_session_scroll_drag = None;
+    state.bind_worktree_scroll_drag = None;
     state.lx_input_drag = None;
     state.todo_input_drag = false;
     state.prompt_search_drag = false;

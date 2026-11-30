@@ -7,8 +7,8 @@ use std::time::Instant;
 use crate::app::effects::{Effect, UsageDeleteRequest, UsageSnapshotRequest};
 use crate::app::state::lx::MessageUsageCardView;
 use crate::app::state::{
-    AppState, CardSection, LxEntry, PaneView, RewindAction, RewindExecution, RewindTarget,
-    RewindTargetKind, SnapshotState,
+    AppState, CardSection, ChatMessageView, LxEntry, PaneView, RewindAction, RewindExecution,
+    RewindTarget, RewindTargetKind, SnapshotState,
 };
 use crate::app::toast::{Toast, ToastKind};
 use crate::db::chat::MessageUsageCard;
@@ -16,6 +16,15 @@ use crate::tiling::PaneId;
 use crate::ui::text;
 
 use super::show_lx_hint;
+
+/// 旧版 wait 消费后留下的报告 user 消息（同轮无 assistant，不进时间线）。
+fn is_legacy_report_row(messages: &[ChatMessageView], message: &ChatMessageView) -> bool {
+    message.role == "user"
+        && !message.reports.is_empty()
+        && !messages
+            .iter()
+            .any(|other| other.turn_index == message.turn_index && other.role == "assistant")
+}
 
 /// 最新一条 `/usage` 卡片（按挂接消息 `end_sequence` 与生成时间排序）。
 pub(super) fn latest_usage(
@@ -31,7 +40,7 @@ pub(super) fn latest_usage(
 ///
 /// 流式生成中同样允许随时查看；空会话（无 `session_id` 或尚无已落库消息）弹窗格内 toast。
 pub fn usage_command(state: &mut AppState, pane: PaneId) -> bool {
-    let request = {
+    {
         let Some(target) = state.pane_mut_anywhere(pane) else {
             return false;
         };
@@ -39,16 +48,20 @@ pub fn usage_command(state: &mut AppState, pane: PaneId) -> bool {
             return false;
         }
         target.lx.slash = None;
-        target.lx.clear();
-
+    }
+    if super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
+    let request = {
+        let Some(target) = state.pane_anywhere(pane) else {
+            return false;
+        };
         let session_id = target.lx.chat.session_id.clone();
-        let latest = target
-            .lx
-            .chat
-            .messages
+        let messages = &target.lx.chat.messages;
+        let latest = messages
             .iter()
             .rev()
-            .find(|message| !message.id.is_empty());
+            .find(|message| !message.id.is_empty() && !is_legacy_report_row(messages, message));
         let Some(session_id) = session_id else {
             crate::app::update::show_lx_toast(
                 state,
@@ -138,12 +151,7 @@ pub fn set_message_usage_cards(
 }
 
 /// DB 落库后同步更新同一会话的所有存活窗格。
-pub fn apply_usage_card(
-    state: &mut AppState,
-    source_pane: PaneId,
-    session_id: &str,
-    card: &MessageUsageCard,
-) -> bool {
+pub fn apply_usage_card(state: &mut AppState, session_id: &str, card: &MessageUsageCard) -> bool {
     let view = MessageUsageCardView::from_record(card);
     let mut changed = false;
     for pane in state.all_pane_ids() {
@@ -159,9 +167,6 @@ pub fn apply_usage_card(
                 .usage_cards
                 .entries
                 .insert(card.message_id.clone(), view.clone());
-            if pane == source_pane && target.lx.chat.follow_bottom {
-                target.lx.chat.follow_bottom = true;
-            }
             changed = true;
         }
     }

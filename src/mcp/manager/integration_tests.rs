@@ -403,7 +403,7 @@ async fn tool_list_changed_replaces_the_connection_tools_for_later_snapshots() {
         r#"[{"name":"pong","description":"Pong","inputSchema":{"type":"object","properties":{}}}]"#,
     )
     .expect("updated tools file");
-    let key = (project.clone(), "echo".to_string());
+    let key = (normalize_root(&project), "echo".to_string());
     let connection = {
         let slots = manager.slots.lock().await;
         slots
@@ -497,8 +497,8 @@ async fn retain_roots_keeps_active_root_and_terminates_orphaned_root() {
     assert!(cleared_snapshot.servers().is_empty());
     {
         let totals = manager.startup_totals.lock().expect("startup_totals");
-        assert!(!totals.contains_key(&project_b));
-        assert!(totals.contains_key(&project_a));
+        assert!(!totals.contains_key(&normalize_root(&project_b)));
+        assert!(totals.contains_key(&normalize_root(&project_a)));
     }
 
     // 仍在使用的 project_a 连接、状态、快照与子进程组保持存活。
@@ -590,6 +590,252 @@ async fn retain_roots_keeps_server_alive_when_sharing_same_canonical_root() {
     ));
 
     manager.shutdown().await;
+    let _ = std::fs::remove_file(pid_file);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[tokio::test]
+async fn stale_retain_roots_does_not_evict_newer_prewarm_and_aborts_closed_prewarm() {
+    if !python_available() {
+        return;
+    }
+    let base = temp_pid_file("retain-epoch-race");
+    let project_a = base.join("project-a");
+    let project_b = base.join("project-b");
+    let project_c = base.join("project-c");
+    let project_d = base.join("project-d");
+    for dir in [&project_a, &project_b, &project_c, &project_d] {
+        std::fs::create_dir_all(dir).expect("create project dir");
+    }
+
+    let pid_file_a = temp_pid_file("race-a");
+    let pid_file_b = temp_pid_file("race-b");
+    let pid_file_c = temp_pid_file("race-c");
+    let pid_file_d = temp_pid_file("race-d");
+    let env_for = |path: &PathBuf| {
+        let mut env = BTreeMap::new();
+        env.insert("MCP_PID_FILE".to_string(), path.display().to_string());
+        env
+    };
+
+    let manager = Arc::new(McpManager::new());
+    let _ = manager
+        .snapshot_for(
+            &project_a,
+            &[server("echo", env_for(&pid_file_a), 10)],
+            watch::channel(false).1,
+        )
+        .await;
+    let _ = manager
+        .snapshot_for(
+            &project_b,
+            &[server("echo", env_for(&pid_file_b), 10)],
+            watch::channel(false).1,
+        )
+        .await;
+    let pid_b: u32 = std::fs::read_to_string(&pid_file_b)
+        .expect("pid_b")
+        .trim()
+        .parse()
+        .expect("parse pid_b");
+    assert!(crate::platform::process_group_has_members(pid_b));
+
+    // 先派发 `schedule_retain_roots([A])` 关闭 B，随后同帧立即 `prewarm(C)`：
+    // 旧的异步 retain 任务不得误杀后注册的新工作区 C。
+    manager.schedule_retain_roots(vec![project_a.clone()]);
+    manager.prewarm(
+        project_c.clone(),
+        vec![server("echo", env_for(&pid_file_c), 10)],
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        let b_gone = !crate::platform::process_group_has_members(pid_b)
+            && manager.statuses(&project_b).await.is_empty();
+        let c_ready = manager
+            .statuses(&project_c)
+            .await
+            .iter()
+            .any(|(name, st)| name == "echo" && matches!(st, ServerStatus::Ready { .. }));
+        if b_gone && c_ready {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        !crate::platform::process_group_has_members(pid_b),
+        "closed project_b must be terminated"
+    );
+    assert!(
+        manager
+            .statuses(&project_c)
+            .await
+            .iter()
+            .any(|(name, st)| name == "echo" && matches!(st, ServerStatus::Ready { .. })),
+        "newly prewarmed project_c must survive older retain_roots"
+    );
+    assert!(
+        manager
+            .cached_snapshot(&project_c)
+            .tool("mcp__echo__echo")
+            .is_some()
+    );
+
+    // 反向竞态：先派发 `prewarm(D)`，立即在同帧执行 `schedule_retain_roots([A, C])` 关闭 D，
+    // prewarm 任务启动前即识别已出局，不得拉起或残留 D 的连接与快照。
+    manager.prewarm(
+        project_d.clone(),
+        vec![server("echo", env_for(&pid_file_d), 10)],
+    );
+    manager.schedule_retain_roots(vec![project_a.clone(), project_c.clone()]);
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(manager.statuses(&project_d).await.is_empty());
+    assert!(manager.cached_snapshot(&project_d).tools().is_empty());
+    assert!(!pid_file_d.exists());
+
+    manager.shutdown().await;
+    for path in [&pid_file_a, &pid_file_b, &pid_file_c, &pid_file_d] {
+        let _ = std::fs::remove_file(path);
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[tokio::test]
+async fn finish_start_kills_orphaned_connection_when_slot_removed_mid_startup() {
+    if !python_available() {
+        return;
+    }
+    let base = temp_pid_file("orphan-finish-start");
+    let project = base.join("proj");
+    std::fs::create_dir_all(&project).expect("create project");
+    let pid_file = temp_pid_file("orphan-pid");
+
+    let script = base.join("slow_init.py");
+    std::fs::write(
+        &script,
+        format!(
+            r#"import json, os, sys, time
+with open({pid_file:?}, "w") as f:
+    f.write(str(os.getpid()))
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if msg.get("method") == "initialize":
+        time.sleep(0.25)
+        sys.stdout.write(json.dumps({{"jsonrpc":"2.0","id":msg.get("id"),"result":{{"protocolVersion":"2025-06-18","capabilities":{{"tools":{{}}}},"serverInfo":{{"name":"slow","version":"0.0.1"}}}}}}) + "\n")
+        sys.stdout.flush()
+    elif msg.get("method") == "tools/list":
+        sys.stdout.write(json.dumps({{"jsonrpc":"2.0","id":msg.get("id"),"result":{{"tools":[]}}}}) + "\n")
+        sys.stdout.flush()
+    elif msg.get("method") == "notifications/initialized":
+        continue
+"#,
+            pid_file = pid_file.display().to_string()
+        ),
+    )
+    .expect("write slow_init.py");
+
+    let mut slow_server = server("slow", BTreeMap::new(), 10);
+    slow_server.config.transport = McpTransportConfig::Stdio {
+        command: "python3".into(),
+        args: vec![script.display().to_string()],
+        cwd: None,
+        env: BTreeMap::new(),
+        env_vars: Vec::new(),
+    };
+
+    let manager = Arc::new(McpManager::new());
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    let snap_mgr = manager.clone();
+    let snap_proj = project.clone();
+    let snap_srv = slow_server.clone();
+    let task = tokio::spawn(async move {
+        snap_mgr
+            .snapshot_for(&snap_proj, &[snap_srv], cancel_rx)
+            .await
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !pid_file.exists() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let pid: u32 = std::fs::read_to_string(&pid_file)
+        .expect("pid written")
+        .trim()
+        .parse()
+        .expect("parse pid");
+    assert!(crate::platform::process_group_has_members(pid));
+
+    // 取消 snapshot_for 等待并用 retain_roots(&[]) 在启动完成前移除 slot，
+    // 随后后台 finish_start 完成时必须触发 stop() + kill_group() 清理孤儿进程组。
+    let _ = cancel_tx.send(true);
+    let _ = task.await;
+    manager.retain_roots(&[]).await;
+
+    let kill_deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while crate::platform::process_group_has_members(pid)
+        && std::time::Instant::now() < kill_deadline
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        !crate::platform::process_group_has_members(pid),
+        "orphaned starting MCP process group {pid} must be killed when finish_start drops slot"
+    );
+    assert!(manager.statuses(&project).await.is_empty());
+
+    let _ = std::fs::remove_file(pid_file);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn deleted_symlink_root_normalizes_keys_and_is_reconciled() {
+    if !python_available() {
+        return;
+    }
+    let base = temp_pid_file("deleted-symlink");
+    let real_dir = base.join("real");
+    let link_dir = base.join("link");
+    std::fs::create_dir_all(&real_dir).expect("create real_dir");
+    std::os::unix::fs::symlink(&real_dir, &link_dir).expect("create symlink");
+
+    let pid_file = temp_pid_file("symlink-pid");
+    let mut env = BTreeMap::new();
+    env.insert("MCP_PID_FILE".to_string(), pid_file.display().to_string());
+
+    let manager = McpManager::new();
+    let _ = manager
+        .snapshot_for(
+            &link_dir,
+            &[server("echo", env, 10)],
+            watch::channel(false).1,
+        )
+        .await;
+    let pid: u32 = std::fs::read_to_string(&pid_file)
+        .expect("pid")
+        .trim()
+        .parse()
+        .expect("parse pid");
+    assert!(crate::platform::process_group_has_members(pid));
+
+    // 删除符号链接目录本身：入表时已按 canonical_or_raw 规范化为 real_dir，
+    // 以 real_dir 保活时连接存活，清空 active_roots 时能正常回收。
+    std::fs::remove_file(&link_dir).expect("remove symlink");
+    manager.retain_roots(std::slice::from_ref(&real_dir)).await;
+    assert!(crate::platform::process_group_has_members(pid));
+    assert!(!manager.statuses(&real_dir).await.is_empty());
+
+    manager.retain_roots(&[]).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while crate::platform::process_group_has_members(pid) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!crate::platform::process_group_has_members(pid));
+    assert!(manager.statuses(&real_dir).await.is_empty());
+
     let _ = std::fs::remove_file(pid_file);
     let _ = std::fs::remove_dir_all(base);
 }

@@ -134,12 +134,13 @@ impl BindWorktreeDialog {
             return false;
         }
         let max_start = len - visible;
+        let current = self.viewport.unwrap_or(base).min(max_start);
         let next = if delta.is_negative() {
-            base.saturating_sub(delta.unsigned_abs())
+            current.saturating_sub(delta.unsigned_abs())
         } else {
-            base.saturating_add(delta.unsigned_abs()).min(max_start)
+            current.saturating_add(delta.unsigned_abs()).min(max_start)
         };
-        if self.viewport == Some(next) {
+        if self.viewport == Some(next) || (self.viewport.is_none() && next == current) {
             return false;
         }
         self.viewport = Some(next);

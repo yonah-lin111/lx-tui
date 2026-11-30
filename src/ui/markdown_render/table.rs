@@ -218,13 +218,35 @@ fn pad_row(mut cells: Vec<String>, columns: usize) -> Vec<String> {
     cells
 }
 
-/// 解析一行表格为单元格（去掉首尾 `|` 与空白）。
+/// 解析一行表格为单元格（去掉首尾非转义 `|` 与空白，并还原单元格内 `\|` 转义）。
 fn parse_row(line: &str) -> Vec<String> {
-    let trimmed = line.trim().trim_start_matches('|').trim_end_matches('|');
-    trimmed
-        .split('|')
-        .map(|cell| cell.trim().to_string())
-        .collect()
+    let mut trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix('|') {
+        trimmed = rest;
+    }
+    if trimmed.ends_with('|') && !has_odd_trailing_backslashes(&trimmed[..trimmed.len() - 1]) {
+        trimmed = &trimmed[..trimmed.len() - 1];
+    }
+    let mut cells = Vec::new();
+    let mut current = String::new();
+    let mut chars = trimmed.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && chars.peek() == Some(&'|') {
+            chars.next();
+            current.push('|');
+        } else if ch == '|' {
+            cells.push(current.trim().to_string());
+            current.clear();
+        } else {
+            current.push(ch);
+        }
+    }
+    cells.push(current.trim().to_string());
+    cells
+}
+
+fn has_odd_trailing_backslashes(text: &str) -> bool {
+    text.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
 }
 
 /// 列对齐。

@@ -35,6 +35,7 @@ pub(crate) use context::{
 use launch::wake_subagent_approvals;
 pub(crate) use launch::{
     effective_sandbox_for_session, stop_all_subagents_for_pane, stop_all_subagents_for_session,
+    sweep_session_subagent_state,
 };
 #[cfg(test)]
 pub(crate) use lifecycle::stop_subagents_by_user;

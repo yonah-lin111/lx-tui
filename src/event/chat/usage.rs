@@ -35,7 +35,7 @@ pub fn apply_usage_effects(state: &mut AppState, persistence: &Persistence) -> b
         };
         match persistence.commit_usage_card(&req.workspace, &commit) {
             Ok(card) => {
-                changed |= update::apply_usage_card(state, req.pane, &req.session_id, &card);
+                changed |= update::apply_usage_card(state, &req.session_id, &card);
             }
             Err(error) => {
                 tracing::warn!(%error, session = %req.session_id, "usage snapshot commit failed");
@@ -43,8 +43,8 @@ pub fn apply_usage_effects(state: &mut AppState, persistence: &Persistence) -> b
                     state,
                     req.pane,
                     Toast::new(
-                        ToastKind::Warning,
-                        text::LX_USAGE_EMPTY,
+                        ToastKind::Danger,
+                        text::chat::LX_USAGE_COMMIT_FAILED,
                         Some(req.pane),
                         std::time::Instant::now(),
                     ),

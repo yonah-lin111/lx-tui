@@ -113,7 +113,9 @@ pub struct VisibleAgentSlot {
 
 /// 计算从 `scroll_item` 开始，能在 `list_height` 内完整放下的所有条目。
 ///
-/// 不变式：绝不渲染或命中底部半截残缺条目，剩余行数不足下一条高度时立即停止。
+/// 不变式：绝不渲染或命中底部半截残缺条目，剩余行数不足下一条高度时立即停止；
+/// 若极矮视口（如 `list_height == 2`）遇到首条即超高的 3 行条目，则跳过前方超高项，
+/// 寻找首个可完整放下的连续窗口，避免有可显示条目时出现空屏。
 pub fn visible_agent_slots(
     heights: &[usize],
     scroll_item: usize,
@@ -126,6 +128,9 @@ pub fn visible_agent_slots(
     let start = scroll_item.min(heights.len().saturating_sub(1));
     let mut used = 0usize;
     for (index, &h) in heights.iter().enumerate().skip(start) {
+        if used == 0 && h > list_height {
+            continue;
+        }
         if used + h > list_height {
             break;
         }

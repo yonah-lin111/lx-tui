@@ -13,6 +13,8 @@ use super::{Database, DbError, Result, new_external_id, now_ms};
 
 /// Top 工具明细上限。
 const TOP_TOOLS_LIMIT: usize = 8;
+/// SQLite `IN (...)` 占位符分片上限（低于参数上限 999，保留安全余量）。
+const IN_CHUNK_SIZE: usize = 500;
 
 /// 单个维度（模型 / 范围 / 总计）的 Token 与花费汇总。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -115,8 +117,12 @@ pub struct ExternalProviderRow {
     pub provider: String,
     pub total: i64,
     pub running: i64,
+    #[serde(default)]
+    pub idle: i64,
     pub completed: i64,
     pub failed: i64,
+    #[serde(default)]
+    pub interrupted: i64,
     pub cancelled: i64,
     pub duration_ms: i64,
 }
@@ -126,8 +132,12 @@ pub struct ExternalProviderRow {
 pub struct ExternalUsageSummary {
     pub total_runs: i64,
     pub running: i64,
+    #[serde(default)]
+    pub idle: i64,
     pub completed: i64,
     pub failed: i64,
+    #[serde(default)]
+    pub interrupted: i64,
     pub cancelled: i64,
     pub duration_ms: i64,
     pub by_provider: Vec<ExternalProviderRow>,
@@ -408,12 +418,13 @@ fn aggregate_in_conn(
     let btw_set: HashSet<&str> = btw_ids.iter().map(String::as_str).collect();
 
     let mut all_usage_sessions: Vec<&str> = Vec::with_capacity(1 + sub_ids.len() + btw_ids.len());
-    all_usage_sessions.push(session_id);
+    let mut usage_seen: HashSet<&str> = HashSet::with_capacity(1 + sub_ids.len() + btw_ids.len());
+    push_unique_session(&mut all_usage_sessions, &mut usage_seen, session_id);
     for id in &sub_ids {
-        all_usage_sessions.push(id.as_str());
+        push_unique_session(&mut all_usage_sessions, &mut usage_seen, id.as_str());
     }
     for id in &btw_ids {
-        all_usage_sessions.push(id.as_str());
+        push_unique_session(&mut all_usage_sessions, &mut usage_seen, id.as_str());
     }
 
     let mut total = UsageBreakdownRow::with_label("total");
@@ -423,12 +434,13 @@ fn aggregate_in_conn(
     let mut by_model_map: BTreeMap<String, UsageBreakdownRow> = BTreeMap::new();
     let mut by_scope_map: BTreeMap<String, UsageBreakdownRow> = BTreeMap::new();
 
-    if !all_usage_sessions.is_empty() {
-        let placeholders = sql_placeholders(all_usage_sessions.len());
+    for chunk in all_usage_sessions.chunks(IN_CHUNK_SIZE) {
+        let placeholders = sql_placeholders(chunk.len());
         let sql = format!(
             r#"SELECT session_id, purpose, model,
                       COUNT(*) AS requests,
                       COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                      COALESCE(SUM(MAX(0, input_tokens - cache_read_tokens - cache_write_tokens)), 0) AS fresh_input_tokens,
                       COALESCE(SUM(output_tokens), 0) AS output_tokens,
                       COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
                       COALESCE(SUM(cache_write_tokens), 0) AS cache_write_tokens,
@@ -440,7 +452,7 @@ fn aggregate_in_conn(
                GROUP BY session_id, purpose, model"#
         );
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(all_usage_sessions.iter()), |row| {
+        let rows = stmt.query_map(params_from_iter(chunk.iter().copied()), |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -450,9 +462,10 @@ fn aggregate_in_conn(
                 row.get::<_, i64>(5)?,
                 row.get::<_, i64>(6)?,
                 row.get::<_, i64>(7)?,
-                row.get::<_, Option<f64>>(8)?,
-                row.get::<_, i64>(9)?,
+                row.get::<_, i64>(8)?,
+                row.get::<_, Option<f64>>(9)?,
                 row.get::<_, i64>(10)?,
+                row.get::<_, i64>(11)?,
             ))
         })?;
         for row in rows {
@@ -462,6 +475,7 @@ fn aggregate_in_conn(
                 model,
                 requests,
                 input_tokens,
+                fresh_input,
                 output_tokens,
                 cache_read_tokens,
                 cache_write_tokens,
@@ -469,10 +483,6 @@ fn aggregate_in_conn(
                 priced_requests,
                 duration_ms,
             ) = row?;
-            let fresh_input = input_tokens
-                .saturating_sub(cache_read_tokens)
-                .saturating_sub(cache_write_tokens)
-                .max(0);
             let agg = UsageLogAggRow {
                 requests,
                 input_tokens,
@@ -510,18 +520,22 @@ fn aggregate_in_conn(
         }
     }
 
-    let mut tool_sessions: Vec<&str> = Vec::with_capacity(1 + sub_ids.len());
-    tool_sessions.push(session_id);
+    let mut tool_sessions: Vec<&str> = Vec::with_capacity(1 + sub_ids.len() + btw_ids.len());
+    let mut tool_seen: HashSet<&str> = HashSet::with_capacity(1 + sub_ids.len() + btw_ids.len());
+    push_unique_session(&mut tool_sessions, &mut tool_seen, session_id);
     for id in &sub_ids {
-        tool_sessions.push(id.as_str());
+        push_unique_session(&mut tool_sessions, &mut tool_seen, id.as_str());
+    }
+    for id in &btw_ids {
+        push_unique_session(&mut tool_sessions, &mut tool_seen, id.as_str());
     }
     let mut total_tool_calls = 0i64;
     let mut failed_tool_calls = 0i64;
     let mut sub_tool_calls = 0i64;
     let mut sub_failed_tool_calls = 0i64;
     let mut tool_map: HashMap<String, ToolUsageRow> = HashMap::new();
-    {
-        let placeholders = sql_placeholders(tool_sessions.len());
+    for chunk in tool_sessions.chunks(IN_CHUNK_SIZE) {
+        let placeholders = sql_placeholders(chunk.len());
         let sql = format!(
             r#"SELECT session_id, name,
                       COUNT(*) AS total,
@@ -532,7 +546,7 @@ fn aggregate_in_conn(
                GROUP BY session_id, name"#
         );
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(tool_sessions.iter()), |row| {
+        let rows = stmt.query_map(params_from_iter(chunk.iter().copied()), |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -612,14 +626,15 @@ fn load_subagent_tree(
     session_id: &str,
 ) -> Result<(SubagentUsageSummary, Vec<String>)> {
     let mut stmt = conn.prepare(
-        r#"WITH RECURSIVE sub_tree(child_session_id, status) AS (
-               SELECT child_session_id, status
+        r#"WITH RECURSIVE sub_tree(child_session_id, status, depth) AS (
+               SELECT child_session_id, status, 1
                FROM agent_subagent
                WHERE parent_session_id = ?1
                UNION ALL
-               SELECT a.child_session_id, a.status
+               SELECT a.child_session_id, a.status, t.depth + 1
                FROM agent_subagent a
                JOIN sub_tree t ON a.parent_session_id = t.child_session_id
+               WHERE t.depth < 32
            )
            SELECT child_session_id, status FROM sub_tree"#,
     )?;
@@ -631,7 +646,7 @@ fn load_subagent_tree(
     let mut seen = HashSet::new();
     for row in rows {
         let (child_id, status) = row?;
-        if !seen.insert(child_id.clone()) {
+        if child_id == session_id || !seen.insert(child_id.clone()) {
             continue;
         }
         ids.push(child_id);
@@ -718,6 +733,10 @@ fn load_external_summary(
                 summary.running += 1;
                 entry.running += 1;
             }
+            "idle" => {
+                summary.idle += 1;
+                entry.idle += 1;
+            }
             "completed" => {
                 summary.completed += 1;
                 entry.completed += 1;
@@ -725,6 +744,10 @@ fn load_external_summary(
             "failed" => {
                 summary.failed += 1;
                 entry.failed += 1;
+            }
+            "interrupted" => {
+                summary.interrupted += 1;
+                entry.interrupted += 1;
             }
             "cancelled" => {
                 summary.cancelled += 1;
@@ -741,6 +764,16 @@ fn load_external_summary(
     });
     summary.by_provider = list;
     Ok(summary)
+}
+
+fn push_unique_session<'a>(
+    out: &mut Vec<&'a str>,
+    seen: &mut HashSet<&'a str>,
+    session_id: &'a str,
+) {
+    if seen.insert(session_id) {
+        out.push(session_id);
+    }
 }
 
 fn sql_placeholders(count: usize) -> String {

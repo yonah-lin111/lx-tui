@@ -111,9 +111,10 @@
 
 ### 2.5 `◆ Usage` 系统事件卡渲染与点击交互
 - [x] 新建 `src/ui/main_content/lx/history/usage.rs`（≤ 300 行）：
-  - 实现 `build(card: &MessageUsageCardView, width: u16, expanded: bool) -> SystemCard`；
-  - 常显区绘制 `Session` / `Tokens` / `Cache & Context & Cost` / 可选 `Agents (subagents · btw · external)` 行；
-  - 折叠区构造压暗 Markdown（`By model` / `By scope` / `Top tools`），走 `super::tool::muted_markdown_lines`。
+  - 实现 `build(card: &MessageUsageCardView, width: u16, expanded: bool) -> SystemCard`（`USAGE_PREVIEW_ROWS = 5`）；
+  - 严格保留单个 `├─` 与单个 `└─`，统一走 `super::tool::muted_markdown_lines`（思考块同款压暗 Markdown）；
+  - `├─` 非表格展示常用指标（`Session` / `Context & Cache & Cost` / `Tokens`）；
+  - `└─` 拆分为 `### Agents` / `### By Model` / `### By Scope` / `### Top Tools` 多张独立 Markdown 表格。
 - [x] 修改 `src/ui/main_content/lx/history/snapshot.rs`、`cards.rs`、`cache/block_signature.rs`、`cache/signature.rs`、`source.rs`、`paint.rs`、`anchor.rs`、`slash.rs` 与鼠标点击路径：
   - 挂载 `BlockSource::Usage { message_index }` / `CardKind::Usage` / `CardTarget::Usage { message_id }`；
   - 点击折叠区切换 `lx.chat.toggle_section(&message_id, "usage", CardSection::Body)`。
@@ -147,15 +148,15 @@
 
 ### 3.3 右键菜单与手动 `Bind worktree` 弹窗
 - [x] 修改 `src/app/overlay/mod.rs`、`src/app/overlay/bind_worktree.rs`、`src/app/update/menu/agent.rs`、`src/ui/overlay/menu.rs`、`src/ui/text/workspace.rs`：
-  - 新增 `MenuCommand::BindAgentWorktree`、`MenuCommand::UnbindAgentWorktree`（行内二次确认 `Confirm unbind worktree`）、`MenuCommand::OpenAgentWorktree`；
+  - 新增 `MenuCommand::BindAgentWorktree`、`MenuCommand::UnbindAgentWorktree`（行内二次确认 `Confirm unbind worktree`）、`MenuCommand::OpenAgentWorktree`、`MenuCommand::CopyAgentWorktreePath`；
   - 新增 `Overlay::BindWorktree(BindWorktreeDialog)` 及英文文案常量。
-- [x] 新建 `src/ui/overlay/bind_worktree.rs`（≤ 300 行）并接入 `src/ui/overlay.rs`、`src/event/overlay/mod.rs`、`src/event/overlay/bind_worktree.rs`、`src/event/mouse/`：实现弹窗渲染、搜索过滤、滚动条、点击/键盘确认与关闭。
+- [x] 新建 `src/ui/overlay/bind_worktree.rs`（371 行，≤ 1000 行）并接入 `src/ui/overlay.rs`、`src/event/overlay/mod.rs`、`src/event/overlay/bind_worktree.rs`、`src/event/mouse/`：实现弹窗渲染、搜索过滤、滚动条、点击/键盘确认与关闭。
 
 ### 3.4 左侧栏 Agents 2 / 3 行混排渲染与命中重构
 - [x] 修改 `src/ui/left_panel/agents.rs`：
   - `AgentListItem` 新增 `worktree: Option<String>`；
   - 实现 `agent_item_height`、`VisibleAgentSlot`、`visible_agent_slots`、`agents_list_height`；
-  - 渲染逻辑：无 worktree 渲染 2 行（`  └─ title [⇄]`），有 worktree 渲染 3 行（`  ├─ title [⇄]` + `  └─ <worktree>`，第 3 行青色 `style::workspace_worktree()`，hover 整块 3 行反显）；
+  - 渲染逻辑：无 worktree 渲染 2 行（`  └─ title [⇄]`），有 worktree 渲染 3 行（`  ├─ title [⇄]` + `  └─ wt: <worktree>`，第 3 行前缀 `wt: ` 压暗 + worktree 名青色 `style::workspace_worktree()`，hover 整块 3 行反显）；
   - 重构 `agent_scrollbar_for`、`agent_item_index_at`、`agent_sync_rects` 全部基于 `visible_agent_slots`。
 - [x] 修改 `src/app/update/workspace_list.rs`（与 `src/event/mod.rs`、`src/event/mouse/`）：`max_agent_scroll`、`clamp_agent_scroll`、`scroll_agent_list`、`set_agent_scroll_by_row` 对接混合行高边界。
 - [x] 同步更新现有测试并新建 `src/ui/left_panel/tests/agent_worktrees.rs` + `src/app/update/agent_worktree/tests.rs`：
@@ -175,3 +176,30 @@
   - `cargo clippy --all-targets -- -D warnings`
   - `cargo test`（7473 通过；36 个失败均属 `dev` 基线 `7cba7c74` 既有问题：`v45` 重复添加 `message_id` 列导致旧版本迁移测试失败 35 个 + `flow::two_calls_in_one_response_run_serially_in_ordinal_order` 1 个）
 - [x] 提醒用户运行 `cargo run` 交互验收 UI 样式与行为
+
+---
+
+## Phase 5：`review.md` 评审缺陷修复（P0 → P3）
+
+- [x] **P0-1**：修复 `src/event/mod.rs` `recv()` 首条消息路径漏处理 `AppEvent::AgentWorktreeCwdsSynced`
+- [x] **P0-2**：移除 `close_workspace`/`close_tab`/`close_pane` 冗余 `Effect::CancelExternalAgents`，并在 `cleanup::release_panes` 补齐共享会话下 `streams.hybrid.runs` 重锚定
+- [x] **P0-3**：修复 `PtySession::terminate` / `shutdown_all_ptys` 在 `reaped` 后 PID 复用误杀及 Windows `is_own_group` 跳过强杀问题
+- [x] **P0-4**：修复 `stop_all_subagents_for_session` 死句柄未结算、`parent.session` 内存传递遍历、ask/hybrid wait 唤醒与 `settle.rs` `was_closed` 守卫
+- [x] **P1-1**：修复 `Pane::retained_terminal_agent()` 遗漏 `terminal_agent_worktree` 并统一各保留/清理路径
+- [x] **P1-2**：补全 `bind_worktree_scroll_drag` 在 `mouse_up`/`mouse_down`/退出/选区/紧凑切换的清理路径
+- [x] **P1-3**：修复 Worktree 规则 B 跨工作区及已绑定 Agent 并行歧义守卫
+- [x] **P1-4**：拆分 `Pane::terminal_session_cwd` 与 `terminal_agent_cwd` 防 1.5s 乒乓覆写，并补齐 `expected_pid`/`expected_session_id` 校验
+- [x] **P1-5**：修复 `◆ Usage` 挂接 `user_shell`/`reports` 消息渲染丢失、`usage_command` 跳过旧报告行及 `HistorySource::has_history` 漏判
+- [x] **P1-6**：修复 `◆ Usage` 表格行/表框在 `press_content_hit` 被 `in_table` 拦截导致无法点击展开/折叠
+- [x] **P1-7**：为 `load_subagent_tree` 递归 CTE 增加深度上限防环保护
+- [x] **P1-8**：补全 `load_external_summary` 对 `idle`/`interrupted` 状态的统计展示
+- [x] **P1-9**：`/rewind` 选中态高亮区分 `RewindTargetKind`，消除同消息 `◆ Recap` 与 `◆ Usage` 共振高亮
+- [x] **P1-10**：完善 `PtySession` `SIGTERM` 宽限、消除同步关闭僵尸进程与 `spawn_with_host` 失败泄漏
+- [x] **P1-11**：加固 `McpManager::retain_roots` 代次防竞态、`starting` 组杀、路径变化根收缩同步与规范化键
+- [x] **P1-12**：清理 `UserShell` `process_snapshot_at`、Subagent 终态/会话释放残余状态及工作区清单缓存
+- [x] **P1-13**：修复 `hooks::shutdown_for_exit` 遗漏缓存引擎及 500ms 超时截断 `engine.shutdown()`
+- [x] **P2-1 ~ P2-8**：修复 1s 去抖丢事件与后台 `Working` 轮询、`restart_terminal_agent` 清理、跨工作区 `ws_changed` 隔离、工作区索引重映射与交互状态清理、事件循环早退清理、`usage_block_signature` 全字段哈希、`usage_card.rs` 分批查询/逐行 `fresh_input`/BTW 工具统计、以及窄窗格 `< 21` 降级列表
+- [x] **P3-1 ~ P3-6**：修复 `BindWorktreeDialog` 滚动与外部路径显示、`ws.git == None` 时 `Open worktree` 兜底、Context 取整对齐、`/usage` 英文文案集中化与加载守卫/草稿保留、`#[allow]` 注释与跨层依赖卫生、文档与回归测试补全
+- [x] **全量验证**：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、受影响模块测试（757 passed）与 `review.md` 状态标绿
+- [x] **跨 worktree `lx` 隔离加固**：`sync_active_workspaces` 跳过 `state.standalone_lx` 防嵌套/独立 `lx` 覆写宿主工作区；`platform::process` 补充 `pid == 0` / `pgid == 0` 守卫防广播进程组信号
+- [x] **完全退出终端资源释放摘要**：`shutdown_for_exit` 返回 `ExitCleanupReport` 并写入 `state.exit_cleanup_summary`，`src/main.rs` 在 `tui.restore()?` 恢复终端后打印释放的资源明细

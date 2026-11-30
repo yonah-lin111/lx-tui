@@ -257,3 +257,73 @@ fn rewind_picks_newer_card_between_recap_and_usage_on_same_message_and_deletes_u
     assert_eq!(deleted.message_id, "a1");
     assert_eq!(deleted.expected_revision, 4);
 }
+
+#[test]
+fn usage_command_preserves_multiline_draft_and_skips_legacy_report_rows() {
+    let (mut state, pane) = usage_state();
+    let mut legacy_report = msg("r-legacy", "user", 3, 9);
+    legacy_report
+        .reports
+        .push(crate::app::state::SubagentReportView {
+            agent_id: "sub-legacy".into(),
+            nickname: None,
+            title: "legacy".into(),
+            role: crate::chat::agent::AgentRole::Explorer,
+            status: "completed".into(),
+            files_changed: 0,
+            changed_paths: Vec::new(),
+            duration_ms: None,
+            body: "legacy body".into(),
+            delivered_at_ms: 1,
+        });
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.session_id = Some("sess-1".into());
+        target.lx.chat.messages = vec![
+            msg("u1", "user", 1, 0),
+            msg("a1", "assistant", 2, 0),
+            legacy_report,
+        ];
+        target.lx.replace_input("keep this draft line\n");
+    }
+    state.effects.clear();
+
+    assert!(usage_command(&mut state, pane));
+    assert_eq!(
+        state.pane_anywhere(pane).map(|t| t.lx.input.as_str()),
+        Some("keep this draft line\n"),
+        "usage_command 不得清空保留的多行草稿"
+    );
+    let req = state
+        .effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::RequestUsageSnapshot(req) => Some(req.clone()),
+            _ => None,
+        })
+        .expect("RequestUsageSnapshot queued");
+    assert_eq!(req.message_id, "a1", "必须跳过不进时间线的旧版报告行");
+}
+
+#[test]
+fn usage_command_blocks_when_session_is_loading() {
+    let (mut state, pane) = usage_state();
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.session_id = Some("sess-loading".into());
+        target.lx.chat.loading_session = true;
+    }
+    state.effects.clear();
+
+    assert!(usage_command(&mut state, pane));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::RequestUsageSnapshot(_)))
+    );
+    let toast = state
+        .pane_anywhere(pane)
+        .and_then(|t| t.lx.toast.as_ref())
+        .expect("loading warning toast");
+    assert_eq!(toast.kind, crate::app::toast::ToastKind::Warning);
+    assert_eq!(toast.message, crate::ui::text::LX_CHAT_SESSION_BUSY);
+}

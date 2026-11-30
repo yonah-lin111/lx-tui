@@ -495,8 +495,8 @@ pub(crate) fn handle_cancel_external_agents(
     )
 }
 
-/// 应用退出前并行收割所有存活外部 ACP 子进程（总超时 2.5s，超时即强制击杀进程组）。
-pub(crate) async fn shutdown_all_for_exit(streams: &mut ChatStreams) {
+/// 应用退出前并行收割所有存活外部 ACP 子进程（总超时 2.5s，超时即强制击杀进程组），返回释放的实例数。
+pub(crate) async fn shutdown_all_for_exit(streams: &mut ChatStreams) -> usize {
     streams.hybrid.pending_spawns.clear();
     streams.hybrid.pending_resumes.clear();
 
@@ -516,8 +516,9 @@ pub(crate) async fn shutdown_all_for_exit(streams: &mut ChatStreams) {
     }
 
     let handles: Vec<ExternalRunHandle> = streams.hybrid.runs.drain().map(|(_, h)| h).collect();
-    if handles.is_empty() {
-        return;
+    let count = handles.len();
+    if count == 0 {
+        return 0;
     }
 
     let mut clients = Vec::with_capacity(handles.len());
@@ -553,6 +554,7 @@ pub(crate) async fn shutdown_all_for_exit(streams: &mut ChatStreams) {
             }
         }
     }
+    count
 }
 
 /// 探测本机外部 Agent 目录并同步写入所有窗格的 `LxMention`（启动与布局恢复时调用）。

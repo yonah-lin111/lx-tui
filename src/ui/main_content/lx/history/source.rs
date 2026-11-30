@@ -8,7 +8,7 @@ use crate::app::state::lx::{LxRecap, LxUsageCards};
 use crate::app::state::{
     ChatMessageView, CompactNoticeView, CwdSwitchNoticeView, ExternalAgentRunView, Lx, LxChat,
     LxCompact, LxCwdSwitch, LxHooksState, LxModelSwitch, LxPermissionSwitch, ModelSwitchNoticeView,
-    PermissionSwitchNoticeView, SubagentRun,
+    PermissionSwitchNoticeView, RewindTargetKind, SubagentRun,
 };
 
 /// 离屏流式合并判定用的视口锚点。
@@ -64,8 +64,8 @@ pub(crate) struct HistorySource<'a> {
     pub usage_cards: Option<&'a LxUsageCards>,
     /// 运行时 Hook 状态（持久化卡片 + 防闪烁呼吸态条目）。
     pub hooks: Option<&'a LxHooksState>,
-    /// 撤销面板当前选中的用户消息（渲染高亮用；无则 None）。
-    pub selected_user_message: Option<&'a str>,
+    /// 撤销面板当前选中的目标（类型 + 稳定 ID；渲染高亮用；无则 None）。
+    pub selected_rewind: Option<(RewindTargetKind, &'a str)>,
     /// 本会话仍有子 agent 在跑：统计行是任务收尾信息，必须等它们全部结束。
     pub subagents_running: bool,
     /// 是否允许「滚离底部时屏幕外流式合并」。
@@ -110,11 +110,11 @@ impl<'a> From<&'a Lx> for HistorySource<'a> {
             recap: Some(&lx.recap),
             usage_cards: Some(&lx.usage_cards),
             hooks: Some(&lx.hooks),
-            selected_user_message: lx
+            selected_rewind: lx
                 .rewind
                 .selected
                 .as_ref()
-                .map(|target| target.user_message_id.as_str()),
+                .map(|target| (target.kind, target.user_message_id.as_str())),
             subagents_running: lx.agents.runs.iter().any(|run| run.is_running()),
             coalesce_offscreen: true,
             viewport: Some(HistoryViewport {
@@ -183,7 +183,7 @@ impl<'a> HistorySource<'a> {
             recap: None,
             usage_cards: None,
             hooks: None,
-            selected_user_message: None,
+            selected_rewind: None,
             subagents_running: false,
             // 详情区默认不参与离屏合并；滚动路径用 `with_viewport` 显式传入。
             coalesce_offscreen: false,
@@ -230,6 +230,7 @@ impl<'a> HistorySource<'a> {
                 .iter()
                 .any(|sw| sw.source == crate::db::chat::CwdSwitchSource::User)
             || self.recap.is_some_and(|recap| !recap.is_empty())
+            || self.usage_cards.is_some_and(|cards| !cards.is_empty())
             || self.hooks.is_some_and(|hooks| !hooks.is_empty())
     }
 }

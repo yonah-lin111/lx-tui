@@ -81,7 +81,8 @@ fn insert_tool_call(
             r#"INSERT INTO agent_tool_call
                    (external_id, session_id, message_id, call_id, name,
                     arguments_json, status, started_at_ms, duration_ms, position)
-               VALUES (?1, ?2, ?3, ?4, ?5, '{}', ?6, ?7, ?8, 0)"#,
+               VALUES (?1, ?2, ?3, ?4, ?5, '{}', ?6, ?7, ?8,
+                       COALESCE((SELECT MAX(position) + 1 FROM agent_tool_call WHERE message_id = ?3), 0))"#,
             params![
                 crate::db::new_external_id("tc"),
                 session_id,
@@ -382,4 +383,298 @@ fn commit_upserts_deletes_with_revision_and_cascades_on_message_delete() {
             .expect("load after cascade")
             .is_empty()
     );
+}
+
+#[test]
+fn subagent_tree_stops_on_multi_hop_cycle_and_excludes_root() {
+    let (db, workspace, turn) = setup();
+    let model = ModelSnapshot {
+        provider: "anthropic".into(),
+        model: "claude-sonnet-4".into(),
+        variant: None,
+    };
+    let sub1 = db
+        .begin_subagent_turn(
+            &workspace,
+            &turn.session_id,
+            AgentRole::Explorer,
+            "sub1",
+            "explore",
+            &model,
+            Some(&turn.assistant_message_id),
+        )
+        .expect("sub1");
+    let sub2 = db
+        .begin_subagent_turn(
+            &workspace,
+            &sub1.child_session_id,
+            AgentRole::Executor,
+            "sub2",
+            "edit",
+            &model,
+            Some(&sub1.child_assistant_id),
+        )
+        .expect("sub2");
+    // 人工注入 2 跳环路 sub2 -> root，测试递归 CTE 的 depth < 32 与根会话去重保护。
+    let now = crate::db::now_ms();
+    db.connection()
+        .execute(
+            r#"INSERT INTO agent_subagent
+                   (external_id, parent_session_id, child_session_id, status,
+                    role, agent_path, model_provider, model_id, created_at_ms, updated_at_ms)
+               VALUES ('cycle-edge', ?1, ?2, 'running', 'explorer', '/root/cycle', 'anthropic', 'claude-sonnet-4', ?3, ?3)"#,
+            params![sub2.child_session_id, turn.session_id, now],
+        )
+        .expect("insert cycle edge");
+
+    insert_usage(
+        &db,
+        &workspace,
+        &turn.session_id,
+        UsagePurpose::Chat,
+        "claude-sonnet-4",
+        100,
+        0,
+        0,
+        20,
+        None,
+        100,
+    );
+    insert_usage(
+        &db,
+        &workspace,
+        &sub1.child_session_id,
+        UsagePurpose::Subagent,
+        "claude-sonnet-4",
+        200,
+        0,
+        0,
+        30,
+        None,
+        200,
+    );
+
+    let snap = db
+        .aggregate_session_usage(&workspace, &turn.session_id, None, None)
+        .expect("aggregate with cycle");
+    assert_eq!(snap.subagents.total_agents, 2, "环路不得把根会话计入子代理");
+    assert_eq!(snap.main.requests, 1);
+    assert_eq!(snap.subagents.usage.requests, 1);
+    assert_eq!(snap.total.requests, 2);
+}
+
+#[test]
+fn external_summary_counts_idle_and_interrupted_and_legacy_json_deserializes() {
+    let (db, workspace, turn) = setup();
+    let ws_ext = db
+        .workspace_external_id(&workspace)
+        .expect("ws")
+        .expect("ws id");
+    db.connection()
+        .execute(
+            r#"INSERT INTO agent_external_run
+                   (agent_id, workspace_id, parent_session_id, provider, acp_session_id,
+                    title, cwd, model, status, created_at_ms, updated_at_ms, completed_at_ms)
+               VALUES ('ext-idle', ?1, ?2, 'claude', 'acp-1', 't1', '/tmp', 'sonnet', 'idle', 1000, 2000, NULL),
+                      ('ext-int', ?1, ?2, 'claude', 'acp-2', 't2', '/tmp', 'sonnet', 'interrupted', 1000, 3500, 3500)"#,
+            params![ws_ext, turn.session_id],
+        )
+        .expect("insert external");
+
+    let snap = db
+        .aggregate_session_usage(&workspace, &turn.session_id, None, None)
+        .expect("aggregate external");
+    assert_eq!(snap.external.total_runs, 2);
+    assert_eq!(snap.external.idle, 1);
+    assert_eq!(snap.external.interrupted, 1);
+    assert_eq!(snap.external.by_provider.len(), 1);
+    assert_eq!(snap.external.by_provider[0].idle, 1);
+    assert_eq!(snap.external.by_provider[0].interrupted, 1);
+
+    // 旧版无 idle/interrupted 字段的 JSON 仍可反序列化成功。
+    let legacy_json = serde_json::json!({
+        "turns": 1,
+        "messages": 2,
+        "total_tool_calls": 0,
+        "failed_tool_calls": 0,
+        "total": UsageBreakdownRow::with_label("total"),
+        "context_tokens": null,
+        "context_limit": null,
+        "main": UsageBreakdownRow::with_label("main"),
+        "subagents": SubagentUsageSummary::default(),
+        "btw": BtwUsageSummary::default(),
+        "external": {
+            "total_runs": 1,
+            "running": 0,
+            "completed": 1,
+            "failed": 0,
+            "cancelled": 0,
+            "duration_ms": 500,
+            "by_provider": [{
+                "provider": "claude",
+                "total": 1,
+                "running": 0,
+                "completed": 1,
+                "failed": 0,
+                "cancelled": 0,
+                "duration_ms": 500
+            }]
+        },
+        "by_model": [],
+        "by_scope": [],
+        "top_tools": []
+    })
+    .to_string();
+    let parsed: SessionUsageSnapshot =
+        serde_json::from_str(&legacy_json).expect("legacy json deserializes");
+    assert_eq!(parsed.external.total_runs, 1);
+    assert_eq!(parsed.external.idle, 0);
+    assert_eq!(parsed.external.interrupted, 0);
+    assert_eq!(parsed.external.by_provider[0].idle, 0);
+    assert_eq!(parsed.external.by_provider[0].interrupted, 0);
+}
+
+#[test]
+fn fresh_input_clamped_per_row_and_btw_tool_calls_included() {
+    let (db, workspace, turn) = setup();
+    let model = ModelSnapshot {
+        provider: "anthropic".into(),
+        model: "claude-sonnet-4".into(),
+        variant: None,
+    };
+    // 异常行 cache_read > input（本行 fresh 应钳位为 0，不能倒扣下一行的 80）。
+    insert_usage(
+        &db,
+        &workspace,
+        &turn.session_id,
+        UsagePurpose::Chat,
+        "claude-sonnet-4",
+        100,
+        150,
+        0,
+        10,
+        None,
+        100,
+    );
+    insert_usage(
+        &db,
+        &workspace,
+        &turn.session_id,
+        UsagePurpose::Chat,
+        "claude-sonnet-4",
+        100,
+        20,
+        0,
+        10,
+        None,
+        100,
+    );
+
+    // BTW 会话发起只读工具调用。
+    let btw = db
+        .accept_btw_batch(
+            &workspace,
+            &turn.session_id,
+            &turn.user_message_id,
+            "btw tools",
+            "sub-tools-1",
+            "check file",
+            &[BtwTargetSpec {
+                target_kind: "default".to_string(),
+                target_key: "default".to_string(),
+                agent_id: None,
+                source_child_session_id: None,
+                display_nickname: "lx".to_string(),
+                role_name: None,
+                model,
+            }],
+        )
+        .expect("btw");
+    insert_tool_call(
+        &db,
+        &btw.thread.child_session_id,
+        &btw.user_message_id,
+        "btw-c1",
+        "read",
+        "completed",
+        40,
+    );
+    insert_tool_call(
+        &db,
+        &btw.thread.child_session_id,
+        &btw.user_message_id,
+        "btw-c2",
+        "search",
+        "failed",
+        60,
+    );
+
+    let snap = db
+        .aggregate_session_usage(&workspace, &turn.session_id, None, None)
+        .expect("aggregate");
+    assert_eq!(snap.total.input_tokens, 200);
+    assert_eq!(snap.total.cache_read_tokens, 170);
+    assert_eq!(snap.total.fresh_input_tokens, 80, "按行钳位，不得跨行抵消");
+    assert_eq!(snap.total_tool_calls, 2, "BTW 工具调用必须纳入总计");
+    assert_eq!(snap.failed_tool_calls, 1);
+    assert_eq!(snap.subagents.tool_calls, 0, "BTW 不计入 Subagents 工具");
+    assert_eq!(snap.top_tools.len(), 2);
+}
+
+#[test]
+fn chunks_more_than_500_sessions_across_batches() {
+    let (db, workspace, turn) = setup();
+    let model = ModelSnapshot {
+        provider: "anthropic".into(),
+        model: "claude-sonnet-4".into(),
+        variant: None,
+    };
+    let count = 505usize;
+    let mut last_sub = None;
+    for idx in 0..count {
+        let sub = db
+            .begin_subagent_turn(
+                &workspace,
+                &turn.session_id,
+                AgentRole::Explorer,
+                &format!("s-{idx}"),
+                "explore",
+                &model,
+                Some(&turn.assistant_message_id),
+            )
+            .expect("sub");
+        if idx == 0 || idx == count - 1 {
+            insert_usage(
+                &db,
+                &workspace,
+                &sub.child_session_id,
+                UsagePurpose::Subagent,
+                "claude-sonnet-4",
+                100,
+                50,
+                0,
+                25,
+                Some(0.01),
+                100,
+            );
+            insert_tool_call(
+                &db,
+                &sub.child_session_id,
+                &sub.child_assistant_id,
+                &format!("tc-{idx}"),
+                "read",
+                "completed",
+                10,
+            );
+        }
+        last_sub = Some(sub);
+    }
+    assert!(last_sub.is_some());
+
+    let snap = db
+        .aggregate_session_usage(&workspace, &turn.session_id, None, None)
+        .expect("aggregate >500 sessions");
+    assert_eq!(snap.subagents.total_agents, count as i64);
+    assert_eq!(snap.subagents.usage.requests, 2);
+    assert_eq!(snap.total_tool_calls, 2);
 }

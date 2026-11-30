@@ -101,6 +101,9 @@ fn run_tui(config: Config, db_worktree: Option<&Path>) -> Result<(), Box<dyn std
     let mut tui = Tui::init()?;
     let result = event::run(&mut tui, &mut state, &config, persistence);
     tui.restore()?;
+    if let Some(summary) = state.exit_cleanup_summary.as_deref() {
+        println!("{summary}");
+    }
     result?;
 
     tracing::info!("lx-tui stopped");
@@ -136,6 +139,9 @@ fn run_standalone_lx(
         cli.session.as_deref(),
     );
     tui.restore()?;
+    if let Some(summary) = state.exit_cleanup_summary.as_deref() {
+        println!("{summary}");
+    }
     result?;
 
     tracing::info!("lx standalone stopped");

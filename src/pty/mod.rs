@@ -96,15 +96,19 @@ pub enum PtyEvent {
 pub struct PtySession {
     master: Option<Box<dyn MasterPty + Send>>,
     writer: Option<Box<dyn Write + Send>>,
-    child: Box<dyn Child + Send + Sync>,
+    child: Option<Box<dyn Child + Send + Sync>>,
     child_pid: Option<u32>,
     child_start_time: Option<u64>,
     closed: Arc<AtomicBool>,
     killed: bool,
     reaped: bool,
+    reaper_reaped: Option<Arc<AtomicBool>>,
     size: PtySize,
     token: u64,
 }
+
+/// 常规关闭路径的温和退出宽限：在后台线程等待后再升级 `SIGKILL`。
+const PTY_TERMINATE_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
 
 impl PtySession {
     /// 启动 `$SHELL`；`cwd` 为工作目录（None 回退进程当前目录）；
@@ -165,10 +169,27 @@ impl PtySession {
         let closed = Arc::new(AtomicBool::new(false));
         let reader_closed = Arc::clone(&closed);
 
-        let mut reader = pair.master.try_clone_reader().map_err(io::Error::other)?;
-        let writer = pair.master.take_writer().map_err(io::Error::other)?;
+        let mut reader = match pair.master.try_clone_reader() {
+            Ok(reader) => reader,
+            Err(error) => {
+                cleanup_failed_spawn(child, pair.master, None, child_pid, child_start_time);
+                return Err(io::Error::other(error));
+            }
+        };
+        let writer = match pair.master.take_writer() {
+            Ok(writer) => writer,
+            Err(error) => {
+                drop(reader);
+                cleanup_failed_spawn(child, pair.master, None, child_pid, child_start_time);
+                return Err(io::Error::other(error));
+            }
+        };
 
-        std::thread::Builder::new()
+        // 读线程阻塞边界：`portable_pty::MasterPty::try_clone_reader` 只提供阻塞式 `Read`
+        // （无跨平台 `AsRawFd`/非阻塞轮询接口）。常规 shell 进程组被终结并关闭主端后
+        // `read` 会立刻收到 EOF/EIO 退出；若存在已 `setsid`/脱组且仍持有 slave fd 的
+        // 孙进程，读线程可能继续阻塞在 `read`，但 `closed` 标志会立即阻断输出与 `Exited` 投递。
+        if let Err(error) = std::thread::Builder::new()
             .name(format!("pty-{}", id.raw()))
             .spawn(move || {
                 let mut buffer = [0u8; 8192];
@@ -192,17 +213,27 @@ impl PtySession {
                     on_event(PtyEvent::Exited);
                 }
             })
-            .map_err(io::Error::other)?;
+        {
+            cleanup_failed_spawn(
+                child,
+                pair.master,
+                Some(writer),
+                child_pid,
+                child_start_time,
+            );
+            return Err(io::Error::other(error));
+        }
 
         Ok(Self {
             master: Some(pair.master),
             writer: Some(writer),
-            child,
+            child: Some(child),
             child_pid,
             child_start_time,
             closed,
             killed: false,
             reaped: false,
+            reaper_reaped: None,
             size: to_pty_size(cols, rows),
             token: 0,
         })
@@ -229,7 +260,7 @@ impl PtySession {
 
     /// 子进程标识；用于读取其当前工作目录。
     pub fn process_id(&self) -> Option<u32> {
-        self.child.process_id()
+        self.child.as_ref().and_then(|child| child.process_id())
     }
 
     /// 同步 PTY 窗口尺寸。
@@ -248,8 +279,20 @@ impl PtySession {
 
     /// 校验当前 `pid` 是否仍对应本会话所启动的直接子进程或其未回收进程组成员。
     fn is_own_group(&self, pid: u32) -> bool {
-        let still_same_leader = self.child_start_time.is_some()
-            && crate::platform::process_start_time(pid) == self.child_start_time;
+        Self::is_own_group_parts(pid, self.child_start_time, self.reaped)
+    }
+
+    fn is_own_group_parts(pid: u32, child_start_time: Option<u64>, reaped: bool) -> bool {
+        if reaped {
+            return false;
+        }
+        if cfg!(windows) {
+            // Windows 下无 `process_start_time` / `process_group_has_members`：只要子进程未收割，
+            // 即允许走 `taskkill /PID /T [/F]` 清理整棵进程树。
+            return true;
+        }
+        let still_same_leader = child_start_time.is_some()
+            && crate::platform::process_start_time(pid) == child_start_time;
         still_same_leader || crate::platform::process_group_has_members(pid)
     }
 
@@ -275,8 +318,18 @@ impl PtySession {
         if self.reaped {
             return true;
         }
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
+        if let Some(done) = &self.reaper_reaped {
+            if done.load(Ordering::Acquire) {
+                self.reaped = true;
+                return true;
+            }
+            return false;
+        }
+        if let Some(child) = self.child.as_mut()
+            && matches!(child.try_wait(), Ok(Some(_)))
+        {
             self.reaped = true;
+            self.child = None;
             return true;
         }
         false
@@ -284,38 +337,158 @@ impl PtySession {
 
     /// 终止终端会话及其整个进程组，尽量收割直接子进程并标记读线程停投；幂等。
     ///
-    /// - `force_immediate = false`：先发 `SIGTERM` 再升级 `SIGKILL`；
-    /// - `force_immediate = true`：直接整组 `SIGKILL`（用于 `Drop` 或立即清理）。
+    /// - `force_immediate = false`：先发 `SIGTERM` 并关闭主端（`SIGHUP`），未立即退出则由后台线程
+    ///   等待短暂宽限后再升级 `SIGKILL` 并 `wait()` 收割，既不阻塞事件循环也不留僵尸进程；
+    /// - `force_immediate = true`：直接整组 `SIGKILL` 并立即尝试/后台收割。
     pub fn terminate(&mut self, force_immediate: bool) {
         if self.killed {
             return;
         }
         self.killed = true;
         self.closed.store(true, Ordering::Release);
-        if let Some(pid) = self.child_pid
-            && self.is_own_group(pid)
-        {
-            // 发信号前先抓取前台进程组，避免外层 shell 退出后丢失 tpgid。
-            let fg_pid = crate::platform::foreground_process_info(pid)
-                .map(|fg| fg.pid)
-                .filter(|&fg_pid| fg_pid != pid);
-            if !force_immediate {
-                if let Some(fg_pid) = fg_pid {
-                    crate::platform::terminate_process_group(fg_pid, false);
-                }
-                crate::platform::terminate_process_group(pid, false);
-            }
-            if let Some(fg_pid) = fg_pid {
-                crate::platform::terminate_process_group(fg_pid, true);
-            }
-            crate::platform::terminate_process_group(pid, true);
+        // 已被 `try_reap` 收割时 PID 已归还 OS：只释放主端/写端句柄，严禁再按 PID 发信号或 kill。
+        if self.reaped {
+            drop(self.writer.take());
+            drop(self.master.take());
+            return;
         }
-        let _ = self.child.kill();
-        // 关闭主端 fd，避免读线程退出后未读输出阻塞内核 ttywait（如 macOS ?Es 状态）。
+
+        // 发信号前先抓取前台进程组，避免外层 shell 退出后丢失 tpgid。
+        let owned_pid = self.child_pid.filter(|&pid| self.is_own_group(pid));
+        let fg_pid = owned_pid.and_then(|pid| {
+            crate::platform::foreground_process_info(pid)
+                .map(|fg| fg.pid)
+                .filter(|&fg_pid| fg_pid != pid)
+        });
+
+        if force_immediate {
+            if let Some(pid) = owned_pid {
+                if let Some(fg_pid) = fg_pid {
+                    crate::platform::terminate_process_group(fg_pid, true);
+                }
+                crate::platform::terminate_process_group(pid, true);
+            }
+            if let Some(child) = self.child.as_mut() {
+                let _ = child.kill();
+            }
+            // 关闭主端 fd，避免读线程退出后未读输出阻塞内核 ttywait（如 macOS ?Es 状态）。
+            drop(self.writer.take());
+            drop(self.master.take());
+            if let Some(child) = self.child.as_mut()
+                && matches!(child.try_wait(), Ok(Some(_)))
+            {
+                self.reaped = true;
+                self.child = None;
+                return;
+            }
+            if let Some(child) = self.child.take() {
+                let done = Arc::new(AtomicBool::new(false));
+                let reaper_done = Arc::clone(&done);
+                let child_slot = Arc::new(std::sync::Mutex::new(Some(child)));
+                let worker_slot = Arc::clone(&child_slot);
+                let name = format!("pty-reap-{}", self.child_pid.unwrap_or(0));
+                if std::thread::Builder::new()
+                    .name(name)
+                    .spawn(move || {
+                        let taken = worker_slot.lock().ok().and_then(|mut guard| guard.take());
+                        if let Some(mut child) = taken {
+                            let _ = child.wait();
+                        }
+                        reaper_done.store(true, Ordering::Release);
+                    })
+                    .is_ok()
+                {
+                    self.reaper_reaped = Some(done);
+                } else if let Some(mut child) =
+                    child_slot.lock().ok().and_then(|mut guard| guard.take())
+                {
+                    if matches!(child.try_wait(), Ok(Some(_))) {
+                        self.reaped = true;
+                    } else {
+                        self.child = Some(child);
+                    }
+                }
+            }
+            return;
+        }
+
+        if let Some(pid) = owned_pid {
+            if let Some(fg_pid) = fg_pid {
+                crate::platform::terminate_process_group(fg_pid, false);
+            }
+            crate::platform::terminate_process_group(pid, false);
+        }
+        // 关闭主端 fd：同步触发 `SIGHUP` 并避免读线程阻塞 ttywait。
         drop(self.writer.take());
         drop(self.master.take());
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
+        if let Some(child) = self.child.as_mut()
+            && matches!(child.try_wait(), Ok(Some(_)))
+        {
             self.reaped = true;
+            self.child = None;
+            return;
+        }
+        if let Some(child) = self.child.take() {
+            let done = Arc::new(AtomicBool::new(false));
+            let reaper_done = Arc::clone(&done);
+            let child_slot = Arc::new(std::sync::Mutex::new(Some(child)));
+            let worker_slot = Arc::clone(&child_slot);
+            let child_pid = self.child_pid;
+            let child_start_time = self.child_start_time;
+            let name = format!("pty-reap-{}", child_pid.unwrap_or(0));
+            if std::thread::Builder::new()
+                .name(name)
+                .spawn(move || {
+                    let taken = worker_slot.lock().ok().and_then(|mut guard| guard.take());
+                    let Some(mut child) = taken else {
+                        reaper_done.store(true, Ordering::Release);
+                        return;
+                    };
+                    let deadline = std::time::Instant::now() + PTY_TERMINATE_GRACE;
+                    loop {
+                        if matches!(child.try_wait(), Ok(Some(_))) {
+                            reaper_done.store(true, Ordering::Release);
+                            return;
+                        }
+                        if std::time::Instant::now() >= deadline {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    if let Some(pid) = child_pid
+                        && Self::is_own_group_parts(pid, child_start_time, false)
+                    {
+                        if let Some(fg_pid) = fg_pid {
+                            crate::platform::terminate_process_group(fg_pid, true);
+                        }
+                        crate::platform::terminate_process_group(pid, true);
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    reaper_done.store(true, Ordering::Release);
+                })
+                .is_ok()
+            {
+                self.reaper_reaped = Some(done);
+            } else if let Some(mut child) =
+                child_slot.lock().ok().and_then(|mut guard| guard.take())
+            {
+                // 极端线程耗尽回退：直接强杀并尝试非阻塞收割，避免残留活进程。
+                if let Some(pid) = child_pid
+                    && Self::is_own_group_parts(pid, child_start_time, false)
+                {
+                    if let Some(fg_pid) = fg_pid {
+                        crate::platform::terminate_process_group(fg_pid, true);
+                    }
+                    crate::platform::terminate_process_group(pid, true);
+                }
+                let _ = child.kill();
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    self.reaped = true;
+                } else {
+                    self.child = Some(child);
+                }
+            }
         }
     }
 
@@ -329,6 +502,31 @@ impl Drop for PtySession {
     fn drop(&mut self) {
         self.terminate(true);
     }
+}
+
+/// `spawn_with_host` 在子进程已拉起后失败时的兜底清理：强杀进程组、关闭句柄并同步收割。
+fn cleanup_failed_spawn(
+    mut child: Box<dyn Child + Send + Sync>,
+    master: Box<dyn MasterPty + Send>,
+    writer: Option<Box<dyn Write + Send>>,
+    child_pid: Option<u32>,
+    child_start_time: Option<u64>,
+) {
+    if let Some(pid) = child_pid
+        && PtySession::is_own_group_parts(pid, child_start_time, false)
+    {
+        if let Some(fg_pid) = crate::platform::foreground_process_info(pid)
+            .map(|fg| fg.pid)
+            .filter(|&fg_pid| fg_pid != pid)
+        {
+            crate::platform::terminate_process_group(fg_pid, true);
+        }
+        crate::platform::terminate_process_group(pid, true);
+    }
+    let _ = child.kill();
+    drop(writer);
+    drop(master);
+    let _ = child.wait();
 }
 
 fn to_pty_size(cols: u16, rows: u16) -> PtySize {

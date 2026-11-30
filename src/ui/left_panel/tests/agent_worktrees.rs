@@ -216,3 +216,62 @@ fn variable_height_scroll_bounds_and_scrollbar_math_match_visual_rows() {
         Some(state.agent_entries().len() - 1)
     );
 }
+
+#[test]
+fn two_row_viewport_skips_oversized_three_row_item_and_clamps_max_scroll() {
+    assert_eq!(
+        visible_agent_slots(&[3, 2], 0, 2),
+        vec![VisibleAgentSlot {
+            index: 1,
+            y_offset: 0,
+            height: 2,
+        }]
+    );
+    assert_eq!(visible_agent_slots(&[3], 0, 2), Vec::new());
+    assert_eq!(update::max_agent_scroll(&[2, 3], 2), 0);
+    assert_eq!(update::max_agent_scroll(&[3, 2, 3], 2), 1);
+    assert_eq!(update::max_agent_scroll(&[3, 3], 2), 0);
+
+    let (mut state, _pane_a, pane_b) = setup_mixed_worktree_state();
+    let view = layout::ViewLayout {
+        // 构造 agents 高度 = 2：inner.height = 6 -> divider_row = 3 -> agents.height = 2。
+        left_panel: Rect::new(0, 0, 40, 8),
+        ..view_for(&state)
+    };
+    let sections = layout::sidebar_sections(view.left_panel, false).expect("sections");
+    assert_eq!(sections.agents.height, 2);
+    assert_eq!(agent_list_rows(&view, &state), Some(1));
+    assert_eq!(
+        agent_target_at(&view, &state, sections.agents.x + 2, sections.agents.y),
+        Some(pane_b)
+    );
+    state.agent_scroll = 0;
+    let config = crate::ui::test_support::desktop_config();
+    let real_view = layout::compute(
+        Rect::new(0, 0, 100, 8),
+        &config,
+        state.sidebar_collapsed,
+        state.sidebar_width,
+        state.prompt_collapsed,
+        state.prompt_width,
+        state.prompt_left,
+        state.panes_collapsed,
+    );
+    let real_sections = layout::sidebar_sections(real_view.left_panel, false).expect("sections");
+    assert_eq!(real_sections.agents.height, 2);
+    let mut terminal =
+        RatatuiTerminal::new(TestBackend::new(100, 8)).expect("test backend is infallible");
+    terminal
+        .draw(|frame| {
+            crate::ui::left_panel::render(frame, real_view.left_panel, &state);
+        })
+        .expect("draw succeeds");
+    let buf = terminal.backend().buffer();
+    let row0: String = (real_sections.agents.x..real_sections.agents.right())
+        .map(|x| buf[(x, real_sections.agents.y)].symbol())
+        .collect();
+    assert!(
+        row0.contains("claude"),
+        "skipped 3-row item, drew 2-row item: {row0:?}"
+    );
+}

@@ -15,7 +15,37 @@ use super::worktree::same_checkout_path;
 const RECENT_WORKING_WINDOW: Duration = Duration::from_secs(10);
 
 fn canon_path(path: &Path) -> PathBuf {
-    crate::git::canonical_or_raw(path)
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// 按优先级从窗格的多源 cwd 信号中匹配外部 linked worktree：
+/// 1. 实时前台 Agent 进程 cwd（`terminal_agent_cwd`）
+/// 2. CLI 会话元数据 cwd（`terminal_session_cwd`）
+/// 3. 调用方传入的补充信号（尚未落入上述两槽时）
+/// 4. 外层 shell cwd（`pane.cwd`）
+fn match_pane_linked_worktree<'a>(
+    pane: &crate::app::state::Pane,
+    checkout_path: &Path,
+    repo_root: &Path,
+    entries: &'a [git::WorktreeEntry],
+    signal_cwd: Option<&Path>,
+) -> Option<&'a git::WorktreeEntry> {
+    let extra = signal_cwd.filter(|cwd| {
+        pane.terminal_agent_cwd.as_deref() != Some(*cwd)
+            && pane.terminal_session_cwd.as_deref() != Some(*cwd)
+    });
+    [
+        pane.terminal_agent_cwd.as_deref(),
+        pane.terminal_session_cwd.as_deref(),
+        extra,
+        pane.cwd.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|candidate| {
+        match_linked_worktree(candidate, repo_root, entries)
+            .filter(|matched| !same_checkout_path(&matched.path, checkout_path))
+    })
 }
 
 /// 在 `entries` 中寻找包含 `candidate` 的最长 linked worktree 前缀（排除主 checkout 与 bare）。
@@ -68,19 +98,21 @@ pub fn apply_agent_cwd_signal(
     if entries.is_empty() {
         return false;
     }
-    let Some(matched) = match_linked_worktree(cwd, &git_meta.repo_root, &entries) else {
-        return false;
-    };
-    // 已打开为当前工作区自身的 linked checkout 时不重复在第 3 行冗余展示。
-    if same_checkout_path(&matched.path, &git_meta.checkout_path) {
-        return false;
-    }
     let Some(pane) = state.pane_mut_anywhere(pane_id) else {
         return false;
     };
     if pane.bound_worktree(kind).is_some_and(|b| b.manual) {
         return false;
     }
+    let Some(matched) = match_pane_linked_worktree(
+        pane,
+        &git_meta.checkout_path,
+        &git_meta.repo_root,
+        &entries,
+        Some(cwd),
+    ) else {
+        return false;
+    };
     let next_path = canon_path(&matched.path);
     let next_branch = matched.branch.clone();
     let unchanged = pane
@@ -149,6 +181,7 @@ pub fn sync_agent_worktrees_on_git_refresh(
 
     // 1. 失效清理 + 分支热更新 + 2. 强信号 cwd 匹配
     for &ws_idx in &ws_indices {
+        let mut ws_changed = false;
         let checkout_path = state.workspaces[ws_idx]
             .git
             .as_ref()
@@ -179,13 +212,20 @@ pub fn sync_agent_worktrees_on_git_refresh(
                                     manual: binding.manual,
                                 },
                             ));
-                            changed = true;
+                            ws_changed = true;
                         }
                         bound_paths_in_pass.insert(key);
                     }
                     _ => {
                         pane.terminal_agent_worktree = None;
-                        changed = true;
+                        if pane.agent.is_none()
+                            && pane.terminal_agent_exited
+                            && !pane.has_retained_agent_metadata(Some(kind))
+                        {
+                            pane.terminal_agent_exited = false;
+                            pane.terminal_agent_command = None;
+                        }
+                        ws_changed = true;
                     }
                 }
             }
@@ -198,55 +238,49 @@ pub fn sync_agent_worktrees_on_git_refresh(
             if pane.bound_worktree(kind).is_some_and(|b| b.manual) {
                 continue;
             }
-            let candidates = [pane.terminal_agent_cwd.clone(), pane.cwd.clone()];
-            for candidate in candidates.into_iter().flatten() {
-                if let Some(matched) = match_linked_worktree(&candidate, &canon_root, next_entries)
-                    && !same_checkout_path(&matched.path, &checkout_path)
-                {
-                    let next_path = canon_path(&matched.path);
-                    let next_branch = matched.branch.clone();
-                    let unchanged = pane.bound_worktree(kind).is_some_and(|cur| {
-                        same_checkout_path(&cur.path, &next_path) && cur.branch == next_branch
-                    });
-                    if !unchanged {
-                        pane.set_agent_worktree(
-                            kind,
-                            Some(AgentWorktreeBinding {
-                                path: next_path.clone(),
-                                branch: next_branch,
-                                manual: false,
-                            }),
-                        );
-                        changed = true;
-                    }
-                    bound_paths_in_pass.insert(next_path);
-                    break;
+            if let Some(matched) =
+                match_pane_linked_worktree(pane, &checkout_path, &canon_root, next_entries, None)
+            {
+                let next_path = canon_path(&matched.path);
+                let next_branch = matched.branch.clone();
+                let unchanged = pane.bound_worktree(kind).is_some_and(|cur| {
+                    same_checkout_path(&cur.path, &next_path) && cur.branch == next_branch
+                });
+                if !unchanged {
+                    pane.set_agent_worktree(
+                        kind,
+                        Some(AgentWorktreeBinding {
+                            path: next_path.clone(),
+                            branch: next_branch,
+                            manual: false,
+                        }),
+                    );
+                    ws_changed = true;
                 }
+                bound_paths_in_pass.insert(next_path);
             }
         }
-        if changed {
+        if ws_changed {
             super::workspace::mark_workspace_layout_dirty(state, ws_idx);
+            changed = true;
         }
     }
 
-    // 3. 新增 worktree 的唯一 Working 归属（多 Agent 歧义时不猜）。
+    // 3. 新增 worktree 的唯一 Working 归属：同仓库所有工作区（含 linked worktree 与已绑定 Agent）
+    //    全部计入活跃工作人数作歧义守卫，仅当全仓库活跃工作 Agent 恰好 1 人且位于主工作区未绑定时归属。
     let unassigned_added: Vec<&git::WorktreeEntry> = added
         .into_iter()
         .filter(|entry| !bound_paths_in_pass.contains(&canon_path(&entry.path)))
         .collect();
-    if unassigned_added.len() == 1 && !prev_linked.is_empty()
-        || unassigned_added.len() == 1 && !prev_entries.is_empty()
-    {
+    if unassigned_added.len() == 1 && (!prev_linked.is_empty() || !prev_entries.is_empty()) {
         let entry = unassigned_added[0];
-        let mut working_candidates: Vec<(usize, PaneId, AgentKind)> = Vec::new();
+        let mut total_active_workers = 0usize;
+        let mut candidate: Option<(usize, PaneId, AgentKind)> = None;
         for &ws_idx in &ws_indices {
             let is_linked_ws = state.workspaces[ws_idx]
                 .git
                 .as_ref()
                 .is_some_and(|g| g.is_linked);
-            if is_linked_ws {
-                continue;
-            }
             for tab in &state.workspaces[ws_idx].tabs {
                 for pane_id in tab.layout.pane_ids() {
                     let Some(pane) = tab.pane(pane_id) else {
@@ -255,33 +289,34 @@ pub fn sync_agent_worktrees_on_git_refresh(
                     let Some(snap) = pane.agent.as_ref() else {
                         continue;
                     };
-                    if pane.bound_worktree(snap.kind).is_some() {
-                        continue;
-                    }
                     let is_active_worker = snap.state == AgentState::Working
                         || state.agent_last_working_at.get(&pane_id).is_some_and(|at| {
                             now.saturating_duration_since(*at) <= RECENT_WORKING_WINDOW
                         });
-                    if is_active_worker {
-                        working_candidates.push((ws_idx, pane_id, snap.kind));
+                    if !is_active_worker {
+                        continue;
+                    }
+                    total_active_workers += 1;
+                    if !is_linked_ws && pane.bound_worktree(snap.kind).is_none() {
+                        candidate = Some((ws_idx, pane_id, snap.kind));
                     }
                 }
             }
         }
-        if working_candidates.len() == 1 {
-            let (ws_idx, pane_id, kind) = working_candidates[0];
-            if let Some(pane) = state.pane_mut_anywhere(pane_id) {
-                pane.set_agent_worktree(
-                    kind,
-                    Some(AgentWorktreeBinding {
-                        path: canon_path(&entry.path),
-                        branch: entry.branch.clone(),
-                        manual: false,
-                    }),
-                );
-                super::workspace::mark_workspace_layout_dirty(state, ws_idx);
-                changed = true;
-            }
+        if total_active_workers == 1
+            && let Some((ws_idx, pane_id, kind)) = candidate
+            && let Some(pane) = state.pane_mut_anywhere(pane_id)
+        {
+            pane.set_agent_worktree(
+                kind,
+                Some(AgentWorktreeBinding {
+                    path: canon_path(&entry.path),
+                    branch: entry.branch.clone(),
+                    manual: false,
+                }),
+            );
+            super::workspace::mark_workspace_layout_dirty(state, ws_idx);
+            changed = true;
         }
     }
 
@@ -334,12 +369,27 @@ pub fn open_bind_worktree_dialog(
     ));
 }
 
+fn format_external_worktree_path(path: &Path, home: Option<&Path>) -> String {
+    if let Some(home) = home
+        && let Ok(rel) = path
+            .strip_prefix(home)
+            .or_else(|_| path.strip_prefix(canon_path(home)))
+    {
+        if rel.as_os_str().is_empty() {
+            return "~".to_string();
+        }
+        return format!("~/{}", rel.display());
+    }
+    path.display().to_string()
+}
+
 /// 构造弹窗候选项：排除主 checkout 与 bare 项，展示名优先去 `worktree/` 前缀分支名。
 pub(crate) fn build_worktree_dialog_entries(
     repo_root: &Path,
     entries: &[git::WorktreeEntry],
 ) -> Vec<crate::app::overlay::BindWorktreeEntry> {
     let canon_root = canon_path(repo_root);
+    let home = crate::app::state::home_dir();
     entries
         .iter()
         .filter(|e| !e.is_bare && !same_checkout_path(&e.path, &canon_root))
@@ -357,12 +407,7 @@ pub(crate) fn build_worktree_dialog_entries(
                 .and_then(|rel| rel.to_str())
                 .filter(|rel| !rel.is_empty())
                 .map(str::to_string)
-                .unwrap_or_else(|| {
-                    crate::app::state::workspace_label(
-                        &path,
-                        crate::app::state::home_dir().as_deref(),
-                    )
-                });
+                .unwrap_or_else(|| format_external_worktree_path(&path, home.as_deref()));
             crate::app::overlay::BindWorktreeEntry {
                 path,
                 branch: entry.branch.clone(),
@@ -373,7 +418,7 @@ pub(crate) fn build_worktree_dialog_entries(
         .collect()
 }
 
-/// 若当前正打开指向同一仓库的 `BindWorktree` 弹窗，Git 刷新后同步刷新其候选列表。
+/// 若当前正打开指向同一仓库的 `BindWorktree` 弹窗，Git 刷新后同步刷新其候选列表与当前绑定。
 pub(super) fn refresh_bind_worktree_dialog(state: &mut AppState, repo_root: &Path) {
     let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) = state.overlay.as_ref() else {
         return;
@@ -388,6 +433,12 @@ pub(super) fn refresh_bind_worktree_dialog(state: &mut AppState, repo_root: &Pat
     {
         return;
     }
+    let current_path = ws
+        .tabs
+        .get(dialog.tab)
+        .and_then(|t| t.pane(dialog.pane))
+        .and_then(|p| p.bound_worktree(dialog.kind))
+        .map(|b| b.path.clone());
     let entries = state
         .repo_worktrees
         .get(repo_root)
@@ -397,17 +448,21 @@ pub(super) fn refresh_bind_worktree_dialog(state: &mut AppState, repo_root: &Pat
     let updated = build_worktree_dialog_entries(repo_root, &entries);
     if let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) = state.overlay.as_mut() {
         let prev_selected = dialog.selected_worktree().map(|e| e.path.clone());
+        dialog.current_path = current_path;
         dialog.worktrees = updated;
+        let filtered = dialog.filtered_indices();
         if let Some(prev_path) = prev_selected
-            && let Some(pos) = dialog
-                .filtered_indices()
+            && let Some(pos) = filtered
                 .iter()
                 .position(|&idx| dialog.worktrees[idx].path == prev_path)
         {
             dialog.selected = pos;
         } else {
-            let max = dialog.filtered_indices().len().saturating_sub(1);
+            let max = filtered.len().saturating_sub(1);
             dialog.selected = dialog.selected.min(max);
+        }
+        if let Some(vp) = dialog.viewport {
+            dialog.viewport = (!filtered.is_empty()).then(|| vp.min(filtered.len() - 1));
         }
     }
 }
@@ -434,14 +489,34 @@ pub fn unbind_agent_worktree(
     pane_state.terminal_agent_worktree = None;
     if pane_state.agent.is_none()
         && pane_state.terminal_agent_exited
-        && pane_state.terminal_agent_title.is_none()
-        && pane_state.terminal_agent_session.is_none()
+        && !pane_state.has_retained_agent_metadata(Some(kind))
     {
         pane_state.terminal_agent_exited = false;
         pane_state.terminal_agent_command = None;
     }
     super::workspace::mark_workspace_layout_dirty(state, workspace);
     true
+}
+
+fn find_cached_worktree_target(
+    state: &AppState,
+    binding: &AgentWorktreeBinding,
+) -> Option<crate::app::state::UnopenedWorktreeTarget> {
+    for (repo_root, entries) in &state.repo_worktrees {
+        if let Some(matched) = entries
+            .iter()
+            .find(|entry| !entry.is_bare && same_checkout_path(&entry.path, &binding.path))
+        {
+            let main_branch = entries.first().and_then(|entry| entry.branch.clone());
+            return Some(crate::app::state::UnopenedWorktreeTarget {
+                repo_root: repo_root.clone(),
+                path: matched.path.clone(),
+                branch: matched.branch.clone().or_else(|| binding.branch.clone()),
+                main_branch,
+            });
+        }
+    }
+    None
 }
 
 /// 从侧栏 Agents 右键打开已绑定的 git worktree 为独立工作区（走工作区信任校验）。
@@ -452,11 +527,8 @@ pub fn open_bound_agent_worktree(
     pane: PaneId,
     kind: AgentKind,
 ) -> bool {
-    let target = {
+    let (binding, ws_cwd, ws_git) = {
         let Some(ws) = state.workspaces.get(workspace) else {
-            return false;
-        };
-        let Some(git_meta) = ws.git.as_ref() else {
             return false;
         };
         let Some(binding) = ws
@@ -464,17 +536,64 @@ pub fn open_bound_agent_worktree(
             .get(tab)
             .and_then(|t| t.pane(pane))
             .and_then(|p| p.bound_worktree(kind))
+            .cloned()
         else {
             return false;
         };
-        crate::app::state::UnopenedWorktreeTarget {
-            repo_root: git_meta.repo_root.clone(),
-            path: binding.path.clone(),
-            branch: binding.branch.clone(),
-            main_branch: git_meta.main_branch.clone(),
-        }
+        (binding, ws.cwd.clone(), ws.git.clone())
     };
-    super::worktree::open_unopened_worktree(state, target);
+    if let Some(git_meta) = ws_git {
+        super::worktree::open_unopened_worktree(
+            state,
+            crate::app::state::UnopenedWorktreeTarget {
+                repo_root: git_meta.repo_root,
+                path: binding.path,
+                branch: binding.branch,
+                main_branch: git_meta.main_branch,
+            },
+        );
+        return true;
+    }
+    // 冷恢复等尚未完成首轮 git 查询时，优先直接切换已打开的工作区或复用仓库缓存，
+    // 仍无缓存时走 `CheckTrust` 后台解析仓库根，不静默丢弃。
+    if let Some(index) = super::worktree::open_workspace_for_checkout(state, &binding.path) {
+        super::workspace::switch_workspace(state, index);
+        super::focus::focus_panes(state);
+        super::worktree::ensure_main_workspace(state, index);
+        return true;
+    }
+    if let Some(cached_target) = find_cached_worktree_target(state, &binding) {
+        super::worktree::open_unopened_worktree(state, cached_target);
+        return true;
+    }
+    if let Some(cwd) = ws_cwd.as_deref() {
+        super::worktree::request_git_refresh(state, cwd);
+    }
+    if !binding.path.is_dir() {
+        super::interaction::show_toast(
+            state,
+            crate::app::toast::Toast::new(
+                crate::app::toast::ToastKind::Danger,
+                crate::ui::text::TOAST_DIRECTORY_NOT_FOUND,
+                None,
+                Instant::now(),
+            ),
+        );
+        return true;
+    }
+    let path = canon_path(&binding.path);
+    state.effects.push(crate::app::effects::Effect::CheckTrust {
+        path: path.clone(),
+        root: None,
+        trigger: crate::app::trust::TrustTrigger::OpenWorktree {
+            path: path.clone(),
+            branch: binding.branch,
+            is_linked: true,
+            repo_root: path,
+            main_branch: None,
+            after: crate::app::trust::WorktreeOpenAction::Focus,
+        },
+    });
     true
 }
 

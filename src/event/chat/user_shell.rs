@@ -483,6 +483,7 @@ pub fn handle_process_event(
         );
     }
     if terminal {
+        streams.clear_process_snapshot(snapshot.session_id);
         streams.user_shell.finish(origin_call_id);
         // 结果未落库时不注入、不继续分派队列（只允许幂等重试保存，绝不重跑命令）。
         if saved {

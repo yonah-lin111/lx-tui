@@ -173,10 +173,7 @@ impl Persistence {
                             pane.terminal_agent_worktree =
                                 worktree_binding.map(|binding| (kind, binding));
                             if agent.terminal_agent_exited {
-                                if pane.terminal_agent_title.is_some()
-                                    || pane.terminal_agent_session.is_some()
-                                    || pane.terminal_agent_worktree.is_some()
-                                {
+                                if pane.has_retained_agent_metadata(None) {
                                     pane.terminal_agent_exited = true;
                                 } else {
                                     pane.terminal_agent_exited = false;
@@ -248,8 +245,7 @@ impl Persistence {
                     .is_some_and(|pane| {
                         pane.agent.is_none()
                             && !pane.terminal_agent_exited
-                            && pane.terminal_agent_title.is_none()
-                            && pane.terminal_agent_session.is_none()
+                            && !pane.has_retained_agent_metadata(None)
                     })
         }) else {
             return false;

@@ -318,6 +318,8 @@ pub fn restart_terminal_agent(
     pane.exited = false;
     pane.terminal_agent_exited = false;
     pane.terminal_agent_pid = None;
+    pane.terminal_agent_cwd = None;
+    pane.terminal_session_cwd = None;
     pane.terminal_in_shell = false;
     pane.terminal_agent_command = (!base_command.is_empty()).then_some(base_command);
     pane.agent = Some(PaneAgentSnapshot {
@@ -325,6 +327,7 @@ pub fn restart_terminal_agent(
         state: AgentState::Idle,
         title: None,
     });
+    state.agent_last_working_at.remove(&pane_id);
     let now = Instant::now();
     if !launch_command.is_empty() {
         pane.pending_launch = Some(PendingAgentLaunch {

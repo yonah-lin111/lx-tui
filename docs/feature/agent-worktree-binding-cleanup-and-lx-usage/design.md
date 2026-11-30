@@ -74,11 +74,11 @@
 |---|---|---|
 | **D1** | **总体交付范围** | 三项全部纳入本次设计与实现，按低耦合顺序分三阶段落地：**Phase 1**（关闭 Agent 资源释放 + 应用完全退出彻底清理）→ **Phase 2**（移除底部缓存命中 + `/usage` 命令与 `/rewind` 撤回）→ **Phase 3**（左侧栏 Agents Git Worktree 绑定、自动记录与 2/3 行混排渲染）。 |
 | **D2** | **自动记录新建 Worktree 规则** | 多信号自动探测 + 保守归属 + 手动兜底：① 补采前台进程 cwd（`foreground_process_info().pid → process_cwd`）并复用 `lx`/`opencode`/`claude`/`codex` 会话目录元数据；② 在 Agent `Working` 低频（5s）与 `Working → Idle` 跃迁时刷新 `git worktree list` 做增量 diff；③ 前台/会话目录落入 linked worktree，或新增 worktree 时全仓库恰好仅该 1 个 Agent 处于 `Working`，即自动绑定并持久化；④ 多 Agent 并行歧义时不乱绑，右键菜单提供 `Bind worktree` / `Unbind worktree`。 |
-| **D3** | **侧栏 Agents 行高与格式** | 按需 **2 / 3 行混排**：未绑定 worktree 保持原 2 行（`  └─ title [⇄]`）；已绑定展开为 3 行（`  ├─ title [⇄]` + `  └─ <worktree>`），第 3 行样式复用 `style::workspace_worktree()`（非加粗青色），优先显示去 `worktree/` 前缀的短分支名、游离 HEAD 回退目录名。滚动、滚动条、悬停与点击命中同步升级为支持混合行高。 |
-| **D4** | **Worktree 绑定交互与生命周期** | ① 点击 Agent 任意一行（含第 3 行）均保持原行为（切 Tab 并聚焦该窗格），右键菜单额外提供 `Open worktree` 按需打开为独立工作区；② 每次 git 刷新发现绑定路径不存在或已从仓库移除时，自动解绑恢复 2 行；③ 持久化到 `workspace_agent`，重启保留显示但不强改 Agent 启动目录。 |
-| **D5** | **关闭 Agent 资源释放边界** | ① PTY 改用 `terminate_process_group` 整组强杀 + 读线程防永久阻塞；② 关窗/关标签/关工作区强制取消所属 Subagent 树与 UserShell，清理 `AgentSessionTracker`、`RenderCache` 与无界 Map；③ 关闭某项目最后一个打开工作区时回收其孤立 MCP 子进程（同项目多工作区共享时不关）；④ BTW 支线问答保持关窗不中断（仅清理 `btw.sessions` 内存泄漏）；⑤ 同步完善**应用完全退出**清理逻辑，覆盖活跃流、Subagents、BTW、AI Web、External ACP、全部 PTY 进程组、全部 `ProcessManager`、Hooks、MCP、Web 服务与 OpenClaw Bridge，杜绝任何残留子进程。 |
+| **D3** | **侧栏 Agents 行高与格式** | 按需 **2 / 3 行混排**：未绑定 worktree 保持原 2 行（`  └─ title [⇄]`）；已绑定展开为 3 行（`  ├─ title [⇄]` + `  └─ wt: <worktree>`），第 3 行前缀 `wt: ` 使用 `style::muted()`、worktree 名使用 `style::workspace_worktree()`（非加粗青色），优先显示去 `worktree/` 前缀的短分支名、游离 HEAD 回退目录名。滚动、滚动条、悬停与点击命中同步升级为支持混合行高。 |
+| **D4** | **Worktree 绑定交互与生命周期** | ① 点击 Agent 任意一行（含第 3 行）均保持原行为（切 Tab 并聚焦该窗格），右键菜单额外提供 `Open worktree`（按需打开为独立工作区）与 `Copy worktree path`（复制绑定路径到剪贴板）；② 每次 git 刷新发现绑定路径不存在或已从仓库移除时，自动解绑恢复 2 行；③ 持久化到 `workspace_agent`，重启保留显示但不强改 Agent 启动目录。 |
+| **D5** | **关闭 Agent 资源释放边界** | ① PTY 改用 `terminate_process_group` 整组强杀 + 读线程防永久阻塞；② 关窗/关标签/关工作区强制取消所属 Subagent 树与 UserShell，清理 `AgentSessionTracker`、`RenderCache` 与无界 Map；③ 关闭某项目最后一个打开工作区时回收其孤立 MCP 子进程（同项目多工作区共享时不关）；④ BTW 支线问答保持关窗不中断（`btw.sessions` 采用有界保留窗口清理内存泄漏）；⑤ 同步完善**应用完全退出**清理逻辑，覆盖活跃流、Subagents、BTW、AI Web、External ACP、全部 PTY 进程组、全部 `ProcessManager`、Hooks、MCP、Web 服务与 OpenClaw Bridge，杜绝任何残留子进程。 |
 | **D6** | **`/usage` 载体与 `/rewind`** | 彻底移除输入框下方状态行 `cached` 片段；`/usage` 对齐 `/recap` 机制，在对话流末尾插入内联系统事件卡 `◆ Usage`（`SystemCard`）并持久化到 SQLite（独立表 `agent_message_usage`，不进模型上下文、不占 sequence）；`/rewind` 参与按 `end_sequence` 排序的最新目标竞争，命中后弹出 `Delete usage` / `Cancel` 撤回删除。 |
-| **D7** | **`/usage` 统计口径与明细范围** | 汇总**整棵会话树**数据，必须展示 **Main chat、Subagents、BTW、External（Hybrid ACP）** 四类数据：常显区展示核心汇总（Turns、Tools、Requests、Duration、Tokens、Cache hit %、Cost USD、Context 占用，以及 Subagents / BTW / External 紧凑概览行）；折叠区（默认折叠，点击展开，压暗 Markdown）展示 `By model`、`By scope`（Main / Subagents / BTW / Compaction / Recap / Title / External）与 `Top tools`。所有界面文案一律英文。 |
+| **D7** | **`/usage` 统计口径与明细范围** | 汇总**整棵会话树**数据，必须展示 **Main chat、Subagents、BTW、External（Hybrid ACP）** 四类数据：严格保留**单个 `├─`** 与**单个 `└─`**，两者均采用思考块同款压暗 Markdown 格式（`muted_markdown_lines` / `span_style.patch(style::muted())`）。`├─` 非表格展示常用指标（`Session` / `Context & Cache & Cost` / `Tokens`）；`└─` 按维度拆分为 `### Agents`（有子代理/BTW/External 时显示）、`### By Model`、`### By Scope`、`### Top Tools` 多张独立 Markdown 表格（默认折叠前 5 行，点击展开全部）。所有界面文案一律英文。 |
 | **D8** | **`/usage` 入口与边界行为** | 仅 `Native` 与 `Hybrid` 入口开放（`AI Web` / `Automation` 裁剪）；空会话（无 `session_id` 或 0 条已落库消息）在当前 lx 窗格内弹 toast `No usage data in current session yet` 不插空卡；纯本地 DB 聚合、流式生成中允许随时执行；锚定当前最新已落库消息，同消息重复执行原地刷新快照，跨轮执行新增卡片。 |
 
 ---
@@ -103,25 +103,26 @@ src/
       chat.rs                         [修改] Persistence 暴露 commit_usage_card / load_usage_cards / delete_usage_card / aggregate_session_usage
       layout.rs                       [修改] restore_workspace_layout 恢复 worktree 绑定（校验路径存在）
   app/
-    effects.rs                        [修改] 新增 Effect::ReleasePanes / ReconcileMcpRoots / RequestUsageSnapshot / DeleteUsageCard / RequestAgentWorktreeRefresh
-    overlay.rs                        [修改] MenuCommand 新增 BindAgentWorktree / UnbindAgentWorktree / OpenAgentWorktree；新增 Overlay::BindWorktree(BindWorktreeDialog)
+    effects.rs & effects/requests.rs  [修改/拆分] 新增 Effect::ReleasePanes / ReconcileMcpRoots / RequestUsageSnapshot / DeleteUsageCard 等
+    overlay/
+      mod.rs & bind_worktree.rs       [修改/新建] MenuCommand 新增 Bind/Unbind/Open/Copy worktree；新增 Overlay::BindWorktree(BindWorktreeDialog)
     state/
-      pane.rs                         [修改] Pane 新增 AgentWorktreeBinding、terminal_agent_worktree、terminal_agent_cwd；SidebarAgentEntry 保持 Copy
+      pane.rs                         [修改] Pane 新增 AgentWorktreeBinding、terminal_agent_worktree、terminal_agent_cwd、terminal_session_cwd
       workspace_layout.rs             [修改] Workspace::to_persisted_layout 序列化 worktree 绑定
       lx/
-        chat.rs & chat/usage.rs       [修改] 移除 ChatStatus.cache_hit_percent（保留/迁移纯函数供测试或移除无用路径）；LxChat 新增 usage_cards 字段
+        chat.rs & chat/usage.rs       [修改] 移除 ChatStatus.cache_hit_percent；LxChat 新增 usage_cards 字段
         usage.rs                      [新建] MessageUsageCardView / LxUsageCards 状态结构
         slash.rs                      [修改] 新增 SlashCommand::Usage（Native/Hybrid 可见）
         rewind.rs                     [修改] RewindAction::DeleteUsage、RewindTargetKind::Usage、RewindPanel::for_usage()
     update/
-      workspace.rs                    [修改] close_pane/close_tab/close_workspace 统一推 ReleasePanes + ReconcileMcpRoots，修 pending_prompt_titles 索引与拖拽清理
+      workspace.rs                    [修改] close_pane/close_tab/close_workspace 统一推 ReleasePanes + ReconcileMcpRoots，修索引重映射与拖拽清理
       worktree.rs                     [修改] apply_git_refresh 检测新增/消失 worktree 并回调 agent_worktree 同步与失效清理
-      agent_worktree.rs               [新建] 自动归属仲裁、手动绑定/解绑弹窗、Open worktree、失效清理
-      menu/agent.rs                   [修改] 右键菜单接入 Bind worktree / Unbind worktree / Open worktree
+      agent_worktree.rs               [新建] 自动归属仲裁、手动绑定/解绑弹窗、Open worktree、Copy worktree path、失效清理
+      menu/agent.rs                   [修改] 右键菜单接入 Bind / Unbind / Open / Copy worktree path
       chat/
         slash.rs                      [修改] 分派 SlashCommand::Usage -> super::usage::usage_command
         usage.rs                      [新建] /usage 命令触发、回执应用、同会话多窗格同步
-        rewind.rs                     [修改] select_latest 纳入最新 Usage 卡片，open_panel / apply_enter 路由 DeleteUsage
+        rewind.rs & rewind_system.rs  [修改/拆分] select_latest 纳入最新 Usage 卡片，open_panel / apply_enter 路由 DeleteUsage
         openclaw.rs                   [修改] 移除 cache_hit_percent = None 赋值
   event/
     cleanup.rs                        [新建] 统一窗格释放（Subagents/UserShell/External/Tracker/RenderCache/Maps）+ 应用完全退出全链路清理
@@ -136,14 +137,14 @@ src/
       usage.rs                        [新建] 执行 Effect::RequestUsageSnapshot / Effect::DeleteUsageCard 并回投刷新同会话窗格
       rewind.rs                       [修改] handle_rewind_finished 重载 usage_cards；支持 delete_usage
   ui/
-    text.rs & text/workspace.rs       [修改] 移除 LX_CHAT_CACHE_SUFFIX；新增 /usage 与 worktree 绑定英文文案常量
+    text.rs & text/chat.rs & text/workspace.rs [修改] 移除 LX_CHAT_CACHE_SUFFIX；新增 /usage 与 worktree 绑定英文文案常量
     left_panel/agents.rs              [修改] 2/3 行混排渲染、视觉行几何映射、滚动条、点击/[⇄]/悬停命中
     overlay/bind_worktree.rs          [新建] 手动 Bind worktree 居中单选弹窗渲染与命中（复用 modal 风格）
     main_content/lx/
       status.rs                       [修改] 移除 cache_hit_percent 槽位与 cache_text() 渲染逻辑
       history/
-        usage.rs                      [新建] ◆ Usage SystemCard 排版（常显汇总 + 折叠明细）
-        snapshot.rs                   [修改] 在消息流对应位置挂载 Usage 卡片（BlockSource::Usage / CardKind::Usage）
+        usage.rs                      [新建] ◆ Usage SystemCard 排版（单 ├─ 汇总 + 单 └─ 多表格压暗 Markdown）
+        snapshot.rs & snapshot/tail.rs [修改/拆分] 在消息流对应位置挂载 Usage 卡片（BlockSource::Usage / CardKind::Usage）
 ```
 
 ---
@@ -267,7 +268,7 @@ pub(crate) fn stop_all_subagents_for_session(
 
 4. **BTW 策略（按 D5 确认）**：
    - `handle_release_panes` **不取消**在途 BTW 流（保持原设计：关窗后继续跑完落库）；
-   - 在 `src/event/chat/btw.rs` 的终态收尾函数里增加清理：当某 `child_session_id` 的所有 batch/recipient 全部终结时，从 `streams.btw.sessions` 移除已完成条目，彻底消除无界增长。
+   - 在 `src/event/chat/btw.rs` 的终态收尾函数里增加有界窗口清理（`MAX_FINISHED_BTW_SESSIONS = 64`）：保留最近终结的条目防迟到事件回落主路径，超出窗口的旧终态条目移除，消除无界增长。
 
 5. **`BeginChatTurn` 防脏写**：
    - 在 `src/event/chat/mod.rs` 的 `guard_begin_turns` 中，处理 `Effect::BeginChatTurn` 前先检查 `state.pane_anywhere(pane).is_some()`，若窗格已关闭则直接丢弃并记一条 `tracing::debug!`，避免向已关闭窗格写入孤立 user 消息。
@@ -357,7 +358,9 @@ pub async fn retain_roots(&self, active_roots: &[PathBuf]) {
 | **5** | **Hooks `SessionEnd`** | 若有尚未结束的 hook 会话，调用 `hooks.shutdown_all_sessions()` 异步派发 `SessionEnd(reason="exit")`，有界等待最多 `500ms`。 |
 | **6** | **全局 MCP 子进程** | `timeout(3s, crate::mcp::global_manager().shutdown())`（取消 + 2s 宽限 + 整组 SIGKILL）。 |
 | **7** | **Settings Web 回环服务 & OpenClaw Bridge** | `settings_service.shutdown()` + `openclaw_bridge.shutdown()`。 |
-| **8** | **数据库与状态落盘** | `persistence.shutdown(state)`（提交未保存 Prompt 草稿与脏布局快照，干净关闭 SQLite 连接）。 |
+| **8** | **数据库与状态落盘** | `persistence.shutdown(state)`（提交未保存 Prompt 草稿与脏布局快照，干净关闭 SQLite 连接；`standalone_lx` 跳过 `active_workspaces` / 布局写回以防覆盖宿主实例）。 |
+
+> **退出终端摘要展示**：`shutdown_for_exit` 统计各阶段实际释放的资源（活跃流、外部 ACP、PTY 会话、后台进程、Hooks 会话与引擎、MCP Server、Settings Web、OpenClaw 客户端、DB 落盘）并生成英文 `ExitCleanupReport` 摘要写入 `state.exit_cleanup_summary`；主入口 `src/main.rs` 在 `tui.restore()?` 退出备用屏并恢复 cooked 终端模式之后将其打印到终端。
 
 > **关键改进点**：原 `src/event/mod.rs:893` 对多个会话的 `runtime.manager().shutdown()` 是**串行循环每个 3s**（开 5 个会话可能卡 15 秒），改为并发关闭 + 统一 3s 总预算后，既彻底消灭残留又显著加快退出速度。
 
@@ -570,39 +573,36 @@ pub struct SessionUsageSnapshot {
 
 ### 4.3 `◆ Usage` 系统事件卡排版与渲染（`src/ui/main_content/lx/history/usage.rs`）
 
-复用 `SystemCard::new(width, header, fixed, content, expanded)`，视觉完全对齐 `◆ Recap` / `◆ Model switched`，全部文案英文：
+复用 `SystemCard::new_with_preview(width, header, fixed, content, expanded, USAGE_PREVIEW_ROWS)`（`USAGE_PREVIEW_ROWS = 5`），视觉对齐 `◆ Recap` / `◆ Model switched`，全部文案英文，且树与折叠明细统一采用思考块同款压暗 Markdown 渲染（`super::tool::muted_markdown_lines`）：
 
 ```text
-◆ Usage
-  ├─ Session · 16:42 · 8 turns · 34 tools (2 failed) · 22 reqs · 1m 48s
-  ├─ Tokens · 312.4k total (in 284.1k: 58.2k fresh · 214.0k cache read · 11.9k cache write · out 28.3k)
-  ├─ Cache · 75.3% hit · Context 42.5k / 200k (21%) · Cost $0.4218
-  ├─ Agents · subagents 3 (18 tools · 142.0k tok · $0.2410) · btw 2 threads / 4 Q&A (12.4k tok · $0.0185) · external 2 runs (claude 1, codex 1 · 1m 12s)
-  └─ By model
-     - claude-sonnet-4 · 14 reqs · 224.0k tok · 78.2% cache · $0.3620
-     … 9 more lines
+◆ Usage · 16:42 · $0.4218
+  ├─ Session 8 turns · 34 tools (2 failed) · 22 reqs · 1m 48s
+  │  Context 42.5k / 200k (21%) · Cache 75.3% hit · Cost $0.4218
+  │  Tokens 312.4k total · in 284.1k (58.2k fresh, 214.0k cached, 11.9k write) · out 28.3k
+  └─ By Model
+     ┌─────────────────┬──────┬────────┬───────┬─────────┐
+     │ Model           │ Reqs │ Tokens │ Cache │ Cost    │
+     ...
+     … N more lines
 ```
 
 **细节规则**：
-1. **常显区（`fixed`）**：
-   - 第 1 行：`Session · <HH:MM> · <N> turns · <M> tools[(<F> failed)] · <R> reqs · <dur>`
-   - 第 2 行：`Tokens · <total> total (in <in>: <fresh> fresh · <cr> cache read · <cw> cache write · out <out>)`
-   - 第 3 行：`Cache · <pct>% hit`（无输入时 `n/a`）+ 若已知上下文则 ` · Context <used> / <limit> (<pct>%)` + ` · Cost <$x.xxxx | unpriced | $x.xxxx (partial)>`
-   - 第 4 行（**仅当 subagents / btw / external 至少有一项非零时显示**，无则省略保持极简）：
-     - 有 Subagents：`subagents <N>[(<R> running, <F> failed)] (<T> tools · <tok> tok · <cost>)`
-     - 有 BTW：`btw <T> threads / <B> Q&A (<tok> tok · <cost>)`
-     - 有 External：`external <N> runs (<p1> <c1>, <p2> <c2> · <dur>)`
-     - 三项之间用 ` · ` 连接。
-2. **折叠区（`content`）**：
-   - 使用 `super::tool::muted_markdown_lines(&markdown, body_width(width))` 渲染（符合 `AGENTS.md` 工具/系统卡片折叠态与展开态统一压暗 markdown 规范）；
-   - 包含 3 个段落（空段落省略）：
-     - `**By model**`：每模型一行 `- <model> · <reqs> reqs · <tok> tok · <cache%> cache · <cost>`
-     - `**By scope**`：列出 Main chat / Subagents / BTW / Compaction / Recap / Title 消耗 + External 按 provider 的状态明细（`running / completed / failed / cancelled · dur`）
-     - `**Top tools**`：列出调用次数前 8 的工具 `- <tool> ×<total>[ (<failed> failed)] · <dur>`
-3. **点击折叠 & 缓存签名**：
-   - `BlockSource::Usage { message_index: usize }`、`CardKind::Usage`、`CardTarget::Usage { message_index: usize }`；
-   - `LxUsageCards` 中持 `expanded: HashSet<String>`（按 `message_id` 记录展开态）；
-   - `src/ui/main_content/lx/history/cache/block_signature.rs` 纳入 `usage_card` 的 `(id, created_at_ms, expanded)` 哈希，保证展开/刷新/撤回立即触发渲染缓存失效。
+1. **标题行（`header`）**：`◆ Usage · <HH:MM> · <cost>`。
+2. **唯一 `├─` 块（`fixed`，无表格，压暗 Markdown）**：
+   - 第 1 行：`**Session** \`<N>\` turns · \`<M>\` tools[( (<F> failed))] · \`<R>\` reqs · \`<dur>\``
+   - 第 2 行：`**Context** \`<used>\` / \`<limit>\` (\`<pct>%\`) · **Cache** \`<pct>%\` hit · **Cost** \`<cost>\``（无上下文时省略 Context 段）
+   - 第 3 行：`**Tokens** \`<total>\` total · in \`<in>\` (\`<fresh>\` fresh, \`<cr>\` cached, \`<cw>\` write) · out \`<out>\``
+3. **唯一 `└─` 块（`content`，多张独立 Markdown 表格，压暗 Markdown，默认预览前 5 行）**：
+   - `### Agents`（当存在 Subagents / BTW / External 时显示）：`| Agent | Count | Activity | Usage |`
+   - `### By Model`：`| Model | Reqs | Tokens | Cache | Cost |`
+   - `### By Scope`：`| Scope | Reqs | Tokens | Cost |`（含 Main chat / Subagents / BTW / Compaction / Recap / Title 及 External 各 provider 运行状态明细）
+   - `### Top Tools`：`| Tool | Calls | Failed | Duration |`
+   - 若以上四张表格均为空且 `inner_width >= 21`，回退为 `| Metric | Value |` 提示 `No detailed usage records yet`；窄窗格（`inner_width < 21`）降级为紧凑无边框列表避免表格撕裂。
+4. **点击折叠 & 缓存签名**：
+   - `BlockSource::Usage { message_index: usize }`、`CardKind::Usage`、`CardTarget::Usage { message_id: String }`；
+   - 复用 `LxChat::detail_expanded`（key `(message_id, "usage", CardSection::Body)`）记录展开态；
+   - `src/ui/main_content/lx/history/cache/block_signature.rs` 与 `signature.rs` 纳入 `SessionUsageSnapshot` 全字段与展开态哈希，保证刷新/展开/撤回立即触发渲染缓存失效。
 
 ### 4.4 `/usage` 命令执行与 `/rewind` 撤回全链路
 
@@ -699,7 +699,7 @@ impl AgentWorktreeBinding {
    - 遍历属于该 `repo_root` 的所有工作区窗格，若某窗格的 `terminal_agent_worktree` 路径在 `removed` 中，或者 `!path.is_dir()`，清除该绑定并置 `workspace.layout_dirty = true`。
    - 若绑定仍在 `entries` 中，同步刷新其 `branch`（用户在 worktree 内切换分支后侧栏第 3 行同步更新！）。
 3. **规则 A — 强信号目录命中（所有信号源）**：
-   - 对每个工作区中运行中且非 `manual` 锁定的 Agent，依次检查 `[session_cwd, terminal_agent_cwd, pane.cwd]`；
+   - 对每个工作区中运行中且非 `manual` 锁定的 Agent，依次检查 `[terminal_agent_cwd, terminal_session_cwd, pane.cwd]`（实时前台进程 cwd 优先于静态会话元数据 cwd，防 1.5s 乒乓覆写）；
    - 若命中某 linked worktree（且该 worktree 不等于当前工作区自身的 `checkout_path`，避免已经在某 linked worktree 工作区里打开时重复绑定自己本身？注意：若用户就在主仓库工作区，命中任意 linked worktree 即绑定；若用户本身打开的就是一个 linked worktree 工作区，只有命中**另一个** linked worktree 或手动绑定才额外显示，避免和上方工作区名重复！），直接更新绑定 `manual = false` 并标 `layout_dirty = true`。
 4. **规则 B — 新增 worktree 唯一 `Working` 归属**：
    - 对 `added` 中的每一个新建 worktree，若尚未被规则 A 命中任何 Agent：
@@ -717,8 +717,9 @@ impl AgentWorktreeBinding {
      - `Bind worktree`（当前工作区为 git 仓库时显示，打开弹窗前顺带触发 `request_git_refresh`）
      - `Unbind worktree`（当前 Agent 已有 worktree 绑定时显示，**行内二次确认** `Confirm unbind worktree`）
      - `Open worktree`（当前 Agent 已有 worktree 绑定时显示，复用 `open_unopened_worktree` / 切到已打开 worktree 逻辑，走 `TrustTrigger::OpenWorktree` 校验）
-2. **手动 `Bind worktree` 居中单选弹窗**（`Overlay::BindWorktree(BindWorktreeDialog)`）：
-   - 样式完全对齐 `NewAgentDialog` / `BindSessionDialog`（直角边框、透明底、顶部单行搜索框 `search worktrees`、`─` 分割线、列表项含分支名/相对路径与 `(bound)` 标记、右缘滚动条 `▐`、呼吸空行、底部胶囊按钮 ` ↵ bind ` / ` esc cancel `）；
+     - `Copy worktree path`（当前 Agent 已有 worktree 绑定时显示，复制绑定路径到剪贴板并全局提示）
+2. **手动 `Bind worktree` 居中单选弹窗**（`Overlay::BindWorktree(BindWorktreeDialog)`，`src/app/overlay/bind_worktree.rs` + `src/ui/overlay/bind_worktree.rs`）：
+   - 样式完全对齐 `NewAgentDialog` / `BindSessionDialog`（直角边框、透明底、标题 `Bind worktree · <agent>`、顶部单行搜索框 `search worktrees`、`─` 分割线、列表项第 1 行含分支名与右对齐强调色 `(bound)` 标记、第 2 行展示相对路径或 `~/` 缩写路径、右缘滚动条 `▐`、呼吸空行、底部胶囊按钮 ` ↵ bind ` / ` esc cancel `，初选自动高亮当前已绑定 worktree）；
    - 列表数据源：`state.repo_worktrees[repo_root]` 中的全部非 bare linked worktree（空时显示 `No linked git worktrees found` 且 `bind` 按钮置灰禁用）；
    - 确认后写入 `pane.terminal_agent_worktree = Some((kind, AgentWorktreeBinding { path, branch, manual: true }))`，标 `layout_dirty = true`，关闭弹窗后在左侧栏按全局 toast 规范弹出 `Worktree bound`（`anchor: None`，符合 `AGENTS.md` 左侧栏无独立容器槽规则）。
 
@@ -736,11 +737,11 @@ impl AgentWorktreeBinding {
 ```text
 ❯ ○ lx-native              [T2 P1]
   ├─ fix sidebar layout        [⇄]
-  └─ feat/agent-worktree
+  └─ wt: feat/agent-worktree
 ```
 
 - 第 2 行前缀：未绑定用 `text::agent::TREE_LEAF`（`"  └─ "`）；已绑定用 `text::agent::TREE_BRANCH`（`"  ├─ "`，同样 5 列宽度，与第 3 行 `"  └─ "` 垂直对齐）。
-- 第 3 行：`Span::styled("  └─ ", style::muted().patch(highlight))` + `Span::styled(clipped_worktree, highlight.patch(style::workspace_worktree()))` + 右侧空格补齐（确保整行 hover 反显完整覆盖 3 行）。
+- 第 3 行：`Span::styled("  └─ ", style::muted().patch(highlight))` + `Span::styled("wt: ", style::muted().patch(highlight))` + `Span::styled(clipped_worktree, highlight.patch(style::workspace_worktree()))` + 右侧空格补齐（确保整行 hover 反显完整覆盖 3 行）。
 
 #### 5.4.2 可变行高几何引擎（关键代码）
 

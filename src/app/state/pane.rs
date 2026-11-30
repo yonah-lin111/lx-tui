@@ -172,6 +172,8 @@ pub struct Pane {
     pub terminal_agent_worktree: Option<(AgentKind, AgentWorktreeBinding)>,
     /// 最近一次探测到的前台 Agent 进程工作目录（纯内存、不落库）。
     pub terminal_agent_cwd: Option<PathBuf>,
+    /// 最近一次从 CLI 会话元数据探测到的会话目录（纯内存、不落库；优先级低于前台 `terminal_agent_cwd`）。
+    pub terminal_session_cwd: Option<PathBuf>,
     /// 最近一次探测到的前台 Agent 进程 PID（纯内存、不落库；供 `claude` PID 映射与换进程检测）。
     pub terminal_agent_pid: Option<u32>,
     /// 窗格当前前台是否回到空闲交互 shell（纯内存、不落库；非 shell 如 vim/ssh 时点击重开需新建 PTY）。
@@ -276,6 +278,7 @@ impl Pane {
             terminal_agent_session: None,
             terminal_agent_worktree: None,
             terminal_agent_cwd: None,
+            terminal_session_cwd: None,
             terminal_agent_pid: None,
             terminal_in_shell: true,
         }
@@ -291,6 +294,24 @@ impl Pane {
         pane
     }
 
+    /// 窗格是否仍持有任何用于保留侧栏条目的终端 Agent 元数据（标题、绑定会话或绑定 worktree）。
+    ///
+    /// `kind` 为 `Some` 时仅匹配对应种类；为 `None` 时匹配任意种类。
+    pub fn has_retained_agent_metadata(&self, kind: Option<AgentKind>) -> bool {
+        let matches = |current: AgentKind| kind.is_none_or(|expected| current == expected);
+        self.terminal_agent_title
+            .as_ref()
+            .is_some_and(|(current, _)| matches(*current))
+            || self
+                .terminal_agent_session
+                .as_ref()
+                .is_some_and(|(current, _)| matches(*current))
+            || self
+                .terminal_agent_worktree
+                .as_ref()
+                .is_some_and(|(current, _)| matches(*current))
+    }
+
     /// 侧栏 Agents 应展示的终端 CLI Agent（运行态取实时快照，退出保留态返回 `Idle` 以显示空心灰点 `○`）。
     pub fn retained_terminal_agent(&self) -> Option<(AgentKind, crate::detect::AgentState)> {
         if let Some(snapshot) = self.agent.as_ref() {
@@ -301,6 +322,9 @@ impl Pane {
                 return Some((*kind, crate::detect::AgentState::Idle));
             }
             if let Some((kind, _)) = self.terminal_agent_session.as_ref() {
+                return Some((*kind, crate::detect::AgentState::Idle));
+            }
+            if let Some((kind, _)) = self.terminal_agent_worktree.as_ref() {
                 return Some((*kind, crate::detect::AgentState::Idle));
             }
         }
@@ -392,19 +416,7 @@ impl Pane {
         self.agent
             .as_ref()
             .is_some_and(|snapshot| snapshot.kind == kind)
-            || (self.terminal_agent_exited
-                && (self
-                    .terminal_agent_title
-                    .as_ref()
-                    .is_some_and(|(current, _)| *current == kind)
-                    || self
-                        .terminal_agent_session
-                        .as_ref()
-                        .is_some_and(|(current, _)| *current == kind)
-                    || self
-                        .terminal_agent_worktree
-                        .as_ref()
-                        .is_some_and(|(current, _)| *current == kind)))
+            || (self.terminal_agent_exited && self.has_retained_agent_metadata(Some(kind)))
     }
 
     /// 写入/清除侧栏标题覆盖。

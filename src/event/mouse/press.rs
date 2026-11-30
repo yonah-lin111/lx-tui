@@ -62,6 +62,7 @@ pub(crate) fn handle_mouse_down_left(
     state.referenced_menu_scroll_drag = None;
     state.new_agent_scroll_drag = None;
     state.bind_session_scroll_drag = None;
+    state.bind_worktree_scroll_drag = None;
     state.task_scroll_drag = None;
     state.task_list_scroll_drag = None;
     state.task_agents_scroll_drag = None;
