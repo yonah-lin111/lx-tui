@@ -1,0 +1,85 @@
+# 多 Agent 并发下 `matcher.rs` 越界 Panic 与全库 `.then_some` 急求值修复：执行任务清单
+
+> 对应设计文档：`docs/feature/fix-matcher-and-then-some-eager-panics/design.md`
+> 状态：**待用户审核确认后开始执行**
+
+---
+
+## Phase 1：先补复现测试（验证修复前可稳定复现崩溃）
+
+### Task 1.1：在 `src/agent_session/tests.rs` 新增 Level 3 `focused` 边界测试
+- **状态**：[ ] 待开始
+- **修改文件**：`src/agent_session/tests.rs`
+- **核心改动**：
+  - [ ] 新增 `matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking`：
+    - 复现同工作区 3 个 `OpenCode` 窗格、未解析池中 `working.len() == 0` 且 `focused.len() == 0` 的场景（验证修复前在 `matcher.rs:341` 触发 `index out of bounds: the len is 0 but the index is 0`）；
+    - 覆盖 `focused.len() == 1` 正常绑定与 `focused.len() == 2` 不绑定的边界；
+    - 断言 `last_seen_activity_ts` 在 `target == None` 时照常推进至 `Some(max_ts)`。
+
+### Task 1.2：补充全库同类 `.then_some` 急求值点的边界复现测试
+- **状态**：[ ] 待开始
+- **修改文件**：
+  - `src/app/prompt/block/tests.rs`
+  - `src/app/prompt/geometry/tests.rs`
+  - `src/ui/right_panel/prompt/geometry/tests.rs`
+- **核心改动**：
+  - [ ] `src/app/prompt/block/tests.rs`：新增 `supple_body_at_start_returns_none_for_empty_closed_or_trailing_unclosed_block`，覆盖空闭合块（`"+++ supplement --start\n+++ supplement --end"`）、文档末行未闭合块（`"+++ supplement --start"`）及正常正文块；
+  - [ ] `src/app/prompt/geometry/tests.rs`：新增 `prompt_body_split_handles_zero_and_narrow_rects_without_underflow`，覆盖 `0x0`、`1x1`、`2x10`、`3x20` 在 `recent_open` / `todo_open` 开关组合下的无下溢返回；
+  - [ ] `src/ui/right_panel/prompt/geometry/tests.rs`：新增 `prompt_scrollbars_handle_zero_and_short_panels_without_underflow`，覆盖 `0x0`、`1x1`、`20x3`、`20x5` 对 `prompt_scrollbar_rect` 与 `prompt_tree_scrollbar_rect` 的调用。
+
+---
+
+## Phase 2：生产代码修复（消除急求值越界与下溢）
+
+### Task 2.1：修复 `src/agent_session/matcher.rs:341`（M1）
+- **状态**：[ ] 待开始
+- **修改文件**：`src/agent_session/matcher.rs`
+- **核心改动**：
+  - [ ] 将 `(focused.len() == 1).then_some(focused[0])` 替换为：
+    ```rust
+    match focused.as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    }
+    ```
+  - [ ] 确认 Level 3 其余路径（含 `*last_seen_activity_ts = Some(max_ts)`）行为零变更。
+
+### Task 2.2：修复 `src/app/prompt/template.rs:60`（M2）
+- **状态**：[ ] 待开始
+- **修改文件**：`src/app/prompt/template.rs`
+- **核心改动**：
+  - [ ] 将 `(from <= to && to <= self.text.len()).then_some(self.text[from..to].to_string())` 替换为显式 `if` + `self.text.get(from..to).map(str::to_string)`，避免 `from > to` 时急求值切片 panic。
+
+### Task 2.3：修复 `src/app/prompt/geometry.rs` 4 处与 `src/ui/right_panel/prompt/geometry.rs` 2 处下溢（M3 & M4）
+- **状态**：[ ] 待开始
+- **修改文件**：
+  - `src/app/prompt/geometry.rs`
+  - `src/ui/right_panel/prompt/geometry.rs`
+- **核心改动**：
+  - [ ] 在 `src/app/prompt/geometry.rs` 抽取私有 helper `right_scrollbar_rect(body: Rect, y: u16, height: u16) -> Option<Rect>`，使用 `.then(|| Rect::new(body.right().saturating_sub(1), y, 1, height))`，替换 L301、L364、L378、L400 共 4 处 `.then_some(...)`；
+  - [ ] 将 `src/ui/right_panel/prompt/geometry.rs` L144 与 L155 改为惰性 `.then(|| ...)` 并使用 `inner.right().saturating_sub(1)` / `inner.y.saturating_add(PROMPT_TREE_HEADER_HEIGHT)`。
+
+### Task 2.4：加固 `src/ui/main_content/lx/history/sticky.rs:39`（M5）
+- **状态**：[ ] 待开始
+- **修改文件**：`src/ui/main_content/lx/history/sticky.rs`
+- **核心改动**：
+  - [ ] 将 `(scroll < range.end).then_some((index, scroll - range.start))` 改为显式 `if scroll < range.end { scroll.checked_sub(range.start).map(|offset| (index, offset)) } else { None }`。
+
+---
+
+## Phase 3：精确校验与收尾
+
+### Task 3.1：格式、静态检查与受影响模块测试验收
+- **状态**：[ ] 待开始
+- **执行命令**：
+  - [ ] `rtk cargo fmt --check`
+  - [ ] `rtk cargo clippy --all-targets -- -D warnings`
+  - [ ] `rtk cargo test --lib agent_session::`
+  - [ ] `rtk cargo test --lib app::prompt::`
+  - [ ] `rtk cargo test --lib ui::right_panel::prompt::geometry::`
+  - [ ] `rtk cargo test --lib ui::main_content::lx::history::`
+- **验收标准**：
+  - [ ] 全部新增复现测试与既有受影响单测 100% 通过；
+  - [ ] `cargo fmt --check` 零差异、`cargo clippy --all-targets -- -D warnings` 零警告；
+  - [ ] 所有改动文件与测试文件均符合 `docs/standards/code-writing-standards.md` 行数与编码规范；
+  - [ ] 同步更新本 `task.md` 状态勾选项。
