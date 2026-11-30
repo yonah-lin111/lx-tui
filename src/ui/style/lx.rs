@@ -170,6 +170,15 @@ pub fn chat_expanded_bg() -> Style {
 /// 展开块的整行底色。
 const CHAT_EXPANDED_BG: u8 = 236;
 
+/// 工具折叠摘要组（大折叠）展开后内容区的整行背景（参考 Claude Code 暗色展开块，
+/// 比普通用户消息底色 `Indexed 236` 略暗半档，避免与用户提问气泡混淆）。
+pub fn chat_summary_expanded_bg() -> Style {
+    Style::default().bg(Color::Indexed(CHAT_SUMMARY_EXPANDED_BG))
+}
+
+/// 大折叠展开内容区整行底色：`Indexed 235`（`#262626`）。
+const CHAT_SUMMARY_EXPANDED_BG: u8 = 235;
+
 /// 工具行的只读元信息（`read` 的行范围）：退回 `muted()`。
 pub fn chat_tool_range() -> Style {
     muted()
