@@ -168,10 +168,10 @@
 
 ## Phase 4：文档同步、行数体检与全量验收
 
-- [ ] 同步更新 `docs/standards/tui-design-requirements.md`（侧栏 Agents 2/3 行混排与右键菜单、移除底部缓存命中、新增 `/usage` 命令与 `Bind worktree` 弹窗描述）
-- [ ] 核查全部改动生产文件行数 `<= 1000`、新增/修改测试文件行数 `<= 1500`
-- [ ] 执行全量验收命令：
+- [x] 同步更新 `docs/standards/tui-design-requirements.md`（侧栏 Agents 2/3 行混排与右键菜单、移除底部缓存命中、新增 `/usage` 命令与 `Bind worktree` 弹窗描述）
+- [x] 核查全部改动生产文件行数 `<= 1000`、新增/修改测试文件行数 `<= 1500`
+- [x] 执行全量验收命令：
   - `cargo fmt --check`
   - `cargo clippy --all-targets -- -D warnings`
-  - `cargo test`
-- [ ] 提醒用户运行 `cargo run` 交互验收 UI 样式与行为
+  - `cargo test`（7473 通过；36 个失败均属 `dev` 基线 `7cba7c74` 既有问题：`v45` 重复添加 `message_id` 列导致旧版本迁移测试失败 35 个 + `flow::two_calls_in_one_response_run_serially_in_ordinal_order` 1 个）
+- [x] 提醒用户运行 `cargo run` 交互验收 UI 样式与行为

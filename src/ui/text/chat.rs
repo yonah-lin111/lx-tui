@@ -290,5 +290,13 @@ mod web_search_label_tests {
     }
 }
 
+/// `/usage` 命令与卡片文案（在 `ui::text` 顶层 re-export）。
+pub const LX_USAGE_COMMAND_DESC: &str = "Show current session usage & cost";
+pub const LX_USAGE_TITLE: &str = "Usage";
+pub const LX_USAGE_EMPTY: &str = "No usage data in current session yet";
+pub const LX_REWIND_ACTION_DELETE_USAGE: &str = "Delete usage";
+pub const LX_USAGE_SCOPE: &str = "Remove this usage card only";
+pub const LX_USAGE_REWOUND: &str = "Usage card removed.";
+
 #[cfg(test)]
 mod activity_tests;

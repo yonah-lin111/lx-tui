@@ -22,6 +22,10 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::app::state::{AiWebSite, LxEntry};
 
 pub use btw::*;
+pub use chat::{
+    LX_REWIND_ACTION_DELETE_USAGE, LX_USAGE_COMMAND_DESC, LX_USAGE_EMPTY, LX_USAGE_REWOUND,
+    LX_USAGE_SCOPE, LX_USAGE_TITLE,
+};
 pub use compact::*;
 pub use connect::*;
 pub use hooks::*;
@@ -427,15 +431,12 @@ pub const LX_REWIND_ACTION_REVERT_ONLY: &str = "Restore files only";
 pub const LX_REWIND_ACTION_CANCEL: &str = "Cancel";
 pub const LX_REWIND_ACTION_RESTORE_MODEL: &str = "Undo model switch";
 pub const LX_REWIND_ACTION_DELETE_RECAP: &str = "Delete recap";
-pub const LX_REWIND_ACTION_DELETE_USAGE: &str = "Delete usage";
 /// 系统事件撤销面板的范围说明。
 pub const LX_MODEL_SWITCH_SCOPE: &str = "Restore the previous session model";
 pub const LX_RECAP_SCOPE: &str = "Delete this recap only";
-pub const LX_USAGE_SCOPE: &str = "Remove this usage card only";
 /// 系统事件撤销成功提示。
 pub const LX_MODEL_SWITCH_REWOUND: &str = "Model switch undone.";
 pub const LX_RECAP_REWOUND: &str = "Recap deleted.";
-pub const LX_USAGE_REWOUND: &str = "Usage card removed.";
 /// 含文件动作不可用时的说明。
 pub const LX_REWIND_SNAPSHOT_UNAVAILABLE: &str = "File snapshot unavailable";
 pub const LX_REWIND_SNAPSHOT_INCOMPLETE: &str = "File snapshot incomplete";
@@ -546,12 +547,6 @@ pub const LX_SLASH_NO_MATCHES: &str = "no matches";
 pub const LX_COMPACT_COMMAND_DESC: &str = "Summarize earlier context into a compact checkpoint";
 /// `/recap` 命令描述。
 pub const LX_RECAP_COMMAND_DESC: &str = "Summarize recent turns into a recap";
-/// `/usage` 命令描述。
-pub const LX_USAGE_COMMAND_DESC: &str = "Show current session usage & cost";
-/// `/usage` 系统事件卡标题。
-pub const LX_USAGE_TITLE: &str = "Usage";
-/// `/usage` 空会话反馈文案。
-pub const LX_USAGE_EMPTY: &str = "No usage data in current session yet";
 /// recap 系统事件卡标题。
 pub const LX_RECAP_TITLE: &str = "Recap";
 /// recap 生成中的占位文案。

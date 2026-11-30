@@ -63,10 +63,7 @@ fn mixed_two_and_three_row_agents_render_connectors_cyan_worktree_and_hover_bg()
         row1.contains("├─") && row1.contains("fix sidebar"),
         "{row1:?}"
     );
-    assert!(
-        row2.contains("└─") && row2.contains("feat/wt"),
-        "{row2:?}"
-    );
+    assert!(row2.contains("└─") && row2.contains("feat/wt"), "{row2:?}");
     assert!(row3.contains("claude"), "{row3:?}");
     assert!(
         row4.contains("└─") && row4.contains("plain task"),

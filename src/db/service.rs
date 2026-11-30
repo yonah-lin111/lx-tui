@@ -21,6 +21,7 @@ use super::Database;
 mod active_workspaces;
 mod chat;
 mod chat_load;
+mod chat_sidecars;
 mod layout;
 mod workspace;
 
