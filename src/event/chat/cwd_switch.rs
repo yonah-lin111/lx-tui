@@ -10,7 +10,7 @@ use crate::app::effects::Effect;
 use crate::app::state::{AppState, PaneView, RequestKey};
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
-use crate::chat::agent::{render_auto_cwd_switch_update, render_cwd_switch_update};
+use crate::chat::agent::render_cwd_switch_update;
 use crate::chat::agent_loop::{ChangeDirectoryHostOutcome, ChangeDirectoryTrigger, HostError};
 use crate::chat::sandbox::{
     SandboxApprovalDecision, SandboxApprovalKind, SandboxApprovalRequest, SandboxPlan,
@@ -401,7 +401,7 @@ fn commit_tool_move(
     current_cwd: PathBuf,
     target: PathBuf,
     approved_by_user: bool,
-    trigger: ChangeDirectoryTrigger,
+    _trigger: ChangeDirectoryTrigger,
     reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
 ) -> bool {
     if !is_live_main_turn(state, streams, &key) {
@@ -426,27 +426,16 @@ fn commit_tool_move(
         }));
         return false;
     };
-    let startup_cwd = state.workspace_cwd_for_pane(key.pane);
     let effective_sandbox = state.effective_sandbox_for_pane(key.pane);
-    let (source, injected_prompt) = match &trigger {
-        ChangeDirectoryTrigger::ExplicitTool => (CwdSwitchSource::Tool, String::new()),
-        ChangeDirectoryTrigger::AutoBeforeWrite { tool_name } => (
-            CwdSwitchSource::Tool,
-            render_auto_cwd_switch_update(
-                &current_cwd,
-                &target,
-                tool_name,
-                &effective_sandbox,
-                startup_cwd.as_deref(),
-            ),
-        ),
-    };
+    // 轮内工具切换（含显式 `change_directory` 与写前自动切换 `AutoBeforeWrite`）当轮已由工具结果/尾注告知模型，
+    // 跨轮真实目录由 `<environment_context>` 增量反映；此处一律写空 `injected_prompt`，
+    // 避免其后置 `sequence` 在下一轮被倒置重放为轮尾 `<system-update>` 并破坏前缀缓存。
     let commit = CwdSwitchCommit {
         session_id: key.session.clone(),
         from_cwd: current_cwd.to_string_lossy().into_owned(),
         to_cwd: target.to_string_lossy().into_owned(),
-        source,
-        injected_prompt,
+        source: CwdSwitchSource::Tool,
+        injected_prompt: String::new(),
     };
     if let Err(error) = persistence.record_cwd_switch(&workspace, &commit) {
         tracing::warn!(

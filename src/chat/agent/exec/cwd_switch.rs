@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use tokio::sync::oneshot;
 
-use crate::chat::agent::render_auto_cwd_switch_update;
 use crate::chat::agent_loop::{ChangeDirectoryHostOutcome, ChangeDirectoryTrigger, HostError};
 use crate::chat::tools::cwd::{
     CwdAuthContext, CwdAuthorization, classify_cwd_target, resolve_target_directory,
@@ -32,7 +31,7 @@ pub(super) fn handle_change_directory(
     ctx: ExecCwdContext<'_>,
     current_cwd: PathBuf,
     directory: String,
-    trigger: ChangeDirectoryTrigger,
+    _trigger: ChangeDirectoryTrigger,
     reply: oneshot::Sender<Result<ChangeDirectoryHostOutcome, HostError>>,
 ) -> Option<PathBuf> {
     let target = match resolve_target_directory(&current_cwd, &directory) {
@@ -66,25 +65,13 @@ pub(super) fn handle_change_directory(
             None
         }
         CwdAuthorization::AutoAllowed => {
-            let (source, injected_prompt) = match &trigger {
-                ChangeDirectoryTrigger::ExplicitTool => (CwdSwitchSource::Tool, String::new()),
-                ChangeDirectoryTrigger::AutoBeforeWrite { tool_name } => (
-                    CwdSwitchSource::Tool,
-                    render_auto_cwd_switch_update(
-                        &current_cwd,
-                        &target,
-                        tool_name,
-                        &sandbox_settings,
-                        Some(ctx.startup_cwd),
-                    ),
-                ),
-            };
+            // 轮内工具切换（含显式与写前自动切换）不落跨轮 `injected_prompt`，避免后续轮倒置重放。
             let commit = CwdSwitchCommit {
                 session_id: ctx.session_id.to_string(),
                 from_cwd: current_cwd.to_string_lossy().into_owned(),
                 to_cwd: target.to_string_lossy().into_owned(),
-                source,
-                injected_prompt,
+                source: CwdSwitchSource::Tool,
+                injected_prompt: String::new(),
             };
             if let Err(error) = ctx.db.record_cwd_switch(ctx.workspace, &commit) {
                 tracing::warn!(

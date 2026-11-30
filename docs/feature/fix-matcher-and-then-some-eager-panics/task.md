@@ -119,7 +119,7 @@
 ## Phase 5：追加修复 `sess-18eccea8fc8da878-0` 暴露的两个上下文 Bug
 
 ### Task 5.1：修复 `AutoBeforeWrite` 跨轮 `<system-update>` 时序倒置与 Prompt Cache 失效（M6）
-- **状态**：[ ] 待开始
+- **状态**：[x] 已完成（97 passed）
 - **修改文件**：
   - `src/event/chat/cwd_switch.rs`
   - `src/chat/agent/exec/cwd_switch.rs`
@@ -130,9 +130,9 @@
   - `src/event/chat/tests/cwd_switch/auto_before_write.rs`
   - `src/chat/agent/exec/tests/runner_tests.rs`
 - **核心改动**：
-  - [ ] 写入侧：`AutoBeforeWrite` 在 TUI 与无头 `exec` 均落库 `(CwdSwitchSource::Tool, String::new())`，删除无调用方的 `render_auto_cwd_switch_update`；
-  - [ ] 回放侧：`src/chat/context/switches.rs` 两处 `cwd_switches` 筛选仅保留 `CwdSwitchSource::User`，兼容治愈历史库中已有非空 `Tool` 记录；
-  - [ ] 测试：新增 `tool_source_cwd_switches_are_never_replayed_as_system_updates` 并更新既有 `auto_before_write` / `exec` 单测断言。
+  - [x] 写入侧：`AutoBeforeWrite` 在 TUI 与无头 `exec` 均落库 `(CwdSwitchSource::Tool, String::new())`，删除无调用方的 `render_auto_cwd_switch_update`；
+  - [x] 回放侧：`src/chat/context/switches.rs` 两处 `cwd_switches` 筛选仅保留 `CwdSwitchSource::User`，兼容治愈历史库中已有非空 `Tool` 记录；
+  - [x] 测试：新增 `tool_source_cwd_switches_are_never_replayed_as_system_updates` 并更新既有 `auto_before_write` / `exec` 单测断言。
 
 ### Task 5.2：修复 `close_agent` 未完结历史未投递报告导致唤醒主代理（M7）
 - **状态**：[ ] 待开始
