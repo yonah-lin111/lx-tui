@@ -1131,8 +1131,25 @@
                         <label data-i18n>Handler type</label>
                         <div id="hook-type-host" class="select-host"></div>
                       </div>
-                      <div class="field-wide">
-                        <label for="hook-matcher" data-i18n>Matcher (tool / trigger regex or pipe-separated names)</label>
+                      <div class="field-wide" id="hook-matcher-field">
+                        <label for="hook-matcher" id="hook-matcher-label" data-i18n>Target tools / Matcher</label>
+                        <div id="hook-tool-picker" class="hooks-tool-picker hidden">
+                          <div class="provider-tabs hooks-matcher-mode" role="tablist" aria-label="Tool matching mode" data-i18n-aria>
+                            <button type="button" class="provider-tab active" data-matcher-mode="all" id="hook-matcher-mode-all" role="tab" aria-selected="true" data-i18n>All tools (*)</button>
+                            <button type="button" class="provider-tab" data-matcher-mode="tools" id="hook-matcher-mode-tools" role="tab" aria-selected="false" data-i18n>Specific tools</button>
+                            <button type="button" class="provider-tab" data-matcher-mode="regex" id="hook-matcher-mode-regex" role="tab" aria-selected="false" data-i18n>Custom regex</button>
+                          </div>
+                          <div id="hook-tools-panel" class="hooks-tools-panel hidden">
+                            <div class="hooks-tools-toolbar">
+                              <input id="hook-tools-filter" type="text" autocomplete="off" placeholder="Filter tools..." data-i18n-placeholder>
+                              <span id="hook-tools-count" class="status"></span>
+                              <button type="button" id="hook-tools-clear" class="ghost" data-i18n>Clear</button>
+                            </div>
+                            <p id="hook-tools-alias-hint" class="hooks-alias-hint hidden"></p>
+                            <div id="hook-tools-chips" class="hooks-tools-chips"></div>
+                            <p id="hook-tools-empty-hint" class="status hidden" data-i18n>Select at least one tool; empty selection matches all tools.</p>
+                          </div>
+                        </div>
                         <input id="hook-matcher" type="text" autocomplete="off" placeholder="e.g. Bash|exec_command or *" data-i18n-placeholder>
                       </div>
                       <div class="field-wide check-row">
@@ -1478,6 +1495,7 @@
 <script src="/settings_skills.js"></script>
 <script src="/settings_subagents.js"></script>
 <script src="/settings_sandbox.js"></script>
+<script src="/settings_hooks_tools.js"></script>
 <script src="/settings_hooks.js"></script>
 <script src="/settings_openclaw.js"></script>
 <script src="/usage_charts.js"></script>

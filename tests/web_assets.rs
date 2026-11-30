@@ -25,6 +25,7 @@ const SCRIPTS: &[&str] = &[
     "settings_skills.js",
     "settings_subagents.js",
     "settings_sandbox.js",
+    "settings_hooks_tools.js",
     "settings_hooks.js",
     "settings_openclaw.js",
     "usage_charts.js",
@@ -1417,6 +1418,7 @@ vm.runInContext(`(() => {
 fn hooks_view_dom_ids_and_no_inner_html() {
     let html = read("web.html");
     let js = read("settings_hooks.js");
+    let tools_js = read("settings_hooks_tools.js");
     for id in [
         "tab-hooks",
         "view-hooks",
@@ -1436,6 +1438,19 @@ fn hooks_view_dom_ids_and_no_inner_html() {
         "hook-validate-btn",
         "hook-event-host",
         "hook-type-host",
+        "hook-matcher-field",
+        "hook-matcher-label",
+        "hook-tool-picker",
+        "hook-matcher-mode-all",
+        "hook-matcher-mode-tools",
+        "hook-matcher-mode-regex",
+        "hook-tools-panel",
+        "hook-tools-filter",
+        "hook-tools-count",
+        "hook-tools-clear",
+        "hook-tools-alias-hint",
+        "hook-tools-chips",
+        "hook-tools-empty-hint",
         "hook-matcher",
         "hook-command",
         "hook-mcp-server",
@@ -1457,8 +1472,203 @@ fn hooks_view_dom_ids_and_no_inner_html() {
         "settings_hooks.js must avoid innerHTML and external URLs"
     );
     assert!(
+        !tools_js.contains(".innerHTML")
+            && !tools_js.contains("http://")
+            && !tools_js.contains("https://"),
+        "settings_hooks_tools.js must avoid innerHTML and external URLs"
+    );
+    assert!(
         read("settings.js").contains("'hooks'"),
         "settings.js TAB_KEYS must include hooks"
+    );
+}
+
+#[test]
+fn hooks_tool_picker_parsing_and_group_splitting_work_in_node() {
+    if !node_available() {
+        eprintln!("skipping hooks tool picker check: node not found");
+        return;
+    }
+
+    let tools_path = assets_dir().join("settings_hooks_tools.js");
+    let hooks_path = assets_dir().join("settings_hooks.js");
+    let harness = r#"
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const toolsPath = process.argv[1];
+const hooksPath = process.argv[2];
+const toolsSource = fs.readFileSync(toolsPath, 'utf8');
+const hooksSource = fs.readFileSync(hooksPath, 'utf8');
+
+function makeNode(tag, className, text) {
+  const classes = new Set((className || '').split(/\s+/).filter(Boolean));
+  const attrs = {};
+  const listeners = new Map();
+  const node = {
+    tagName: (tag || 'DIV').toUpperCase(),
+    children: [],
+    dataset: {},
+    style: {},
+    textContent: text == null ? '' : String(text),
+    value: '',
+    checked: false,
+    disabled: false,
+    title: '',
+    listeners,
+    classList: {
+      add(...xs) { xs.forEach((x) => classes.add(x)); },
+      remove(...xs) { xs.forEach((x) => classes.delete(x)); },
+      toggle(x, force) {
+        const next = force === undefined ? !classes.has(x) : !!force;
+        if (next) { classes.add(x); } else { classes.delete(x); }
+        return next;
+      },
+      contains(x) { return classes.has(x); }
+    },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k] || null; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) { listeners.set(type, []); }
+      listeners.get(type).push(fn);
+    },
+    dispatch(type, event) {
+      for (const fn of (listeners.get(type) || [])) { fn(event || {}); }
+    },
+    appendChild(child) { node.children.push(child); return child; }
+  };
+  return node;
+}
+
+const ids = [
+  'hooks-project-host', 'hook-event-host', 'hook-type-host', 'hook-on-failure-host',
+  'hook-scope-user', 'hook-scope-project', 'hook-scope-repo', 'new-hook-row',
+  'hook-empty-new-btn', 'hooks-warnings', 'hooks-list', 'hook-empty', 'hook-editor',
+  'hook-editor-title', 'hook-validate-result', 'hook-enabled', 'hook-trust-badge',
+  'hook-trust-btn', 'hook-delete-btn', 'hook-validate-btn', 'hook-readonly-note',
+  'hook-fields-command', 'hook-fields-mcp', 'hook-fields-llm', 'hook-max-steps-wrap',
+  'hook-context-limit-wrap', 'hook-matcher-field', 'hook-matcher-label', 'hook-tool-picker',
+  'hook-matcher-mode-all', 'hook-matcher-mode-tools', 'hook-matcher-mode-regex',
+  'hook-tools-panel', 'hook-tools-filter', 'hook-tools-count', 'hook-tools-clear',
+  'hook-tools-alias-hint', 'hook-tools-chips', 'hook-tools-empty-hint',
+  'hook-matcher', 'hook-command', 'hook-command-windows', 'hook-async-cmd',
+  'hook-mcp-server', 'hook-mcp-tool', 'hook-mcp-input', 'hook-async-mcp',
+  'hook-llm-prompt', 'hook-llm-model', 'hook-max-steps', 'hook-timeout',
+  'hook-status-message', 'hook-context-limit', 'hooks-status', 'actions-hooks'
+];
+const elements = {};
+for (const id of ids) { elements[id] = makeNode('DIV'); }
+
+const context = vm.createContext({
+  document: {
+    getElementById(id) { return elements[id] || null; },
+    createElement(tag) { return makeNode(tag); }
+  },
+  domEl(tag, className, text) { return makeNode(tag, className, text); },
+  createSelect(_host, opts) {
+    let current = opts.value;
+    return {
+      value() { return current; },
+      setValue(v) { current = v; },
+      setOptions(_opts, v) { if (v !== undefined) { current = v; } },
+      setDisabled() {}
+    };
+  },
+  actionBars: {},
+  createActionBar(_hostId, controller) { return controller; },
+  refreshActionBars() {},
+  clearSegmentList(el) { el.children = []; },
+  syncSegmentPills() {},
+  showToast() {},
+  t(s) { return s == null ? '' : String(s); },
+  tf(s, v) { return Object.keys(v || {}).reduce((a, k) => a.split('{' + k + '}').join(String(v[k])), s); },
+  onWebLangChange() { return () => {}; },
+  assert
+});
+
+vm.runInContext(toolsSource, context, { filename: toolsPath });
+vm.runInContext(hooksSource, context, { filename: hooksPath });
+
+vm.runInContext(`(() => {
+  hooksState = {
+    availableTools: {
+      builtin: [
+        { name: 'read', category: 'files', aliases: ['Read'] },
+        { name: 'edit', category: 'files', aliases: ['Edit', 'apply_patch'] },
+        { name: 'write', category: 'files', aliases: ['Write', 'apply_patch'] },
+        { name: 'exec_command', category: 'shell', aliases: ['Bash', 'shell'] }
+      ],
+      mcpServers: ['srv-a'],
+      mcpTools: [{ name: 'mcp__srv-a__ping', server: 'srv-a', tool: 'ping' }]
+    },
+    entries: [],
+    warnings: [],
+    projects: []
+  };
+  hooksUserBaseline = {
+    hooks: {
+      PreToolUse: [
+        {
+          matcher: 'write|edit',
+          hooks: [
+            { type: 'command', command: 'echo first' },
+            { type: 'command', command: 'echo second' }
+          ]
+        }
+      ]
+    }
+  };
+  hooksUserDraft = cloneHooksFile(hooksUserBaseline);
+
+  // 1. 解析内置工具多选
+  let p = parseHookMatcherToPicker('write|edit');
+  assert.equal(p.mode, 'tools');
+  assert.deepEqual(Array.from(p.selected).sort(), ['edit', 'write']);
+
+  // 2. 解析别名并提示
+  p = parseHookMatcherToPicker('Bash');
+  assert.equal(p.mode, 'tools');
+  assert.deepEqual(Array.from(p.selected), ['exec_command']);
+  assert.deepEqual(p.mappedAliases, ['Bash']);
+
+  // 3. 解析 MCP 精确工具名与服务器通配
+  p = parseHookMatcherToPicker('mcp__srv-a__ping|mcp__srv-a__.*');
+  assert.equal(p.mode, 'tools');
+  assert.deepEqual(Array.from(p.selected).sort(), ['mcp__srv-a__.*', 'mcp__srv-a__ping']);
+
+  // 4. 复杂正则无损回落 Custom regex
+  p = parseHookMatcherToPicker('^mcp__github__.*');
+  assert.equal(p.mode, 'regex');
+
+  // 5. 多 handler 共享 MatcherGroup 时修改 matcher 拆出新组，不连带改同组其他条目
+  selectHook('user', 'PreToolUse', 0, 1);
+  assert.equal(hookToolsMode, 'tools');
+  toggleHookToolChip('read');
+  assert.equal(hooksUserDraft.hooks.PreToolUse.length, 2);
+  assert.equal(hooksUserDraft.hooks.PreToolUse[0].matcher, 'write|edit');
+  assert.equal(hooksUserDraft.hooks.PreToolUse[0].hooks.length, 1);
+  assert.equal(hooksUserDraft.hooks.PreToolUse[0].hooks[0].command, 'echo first');
+  assert.equal(hooksUserDraft.hooks.PreToolUse[1].matcher, 'edit|read|write');
+  assert.equal(hooksUserDraft.hooks.PreToolUse[1].hooks.length, 1);
+  assert.equal(hooksUserDraft.hooks.PreToolUse[1].hooks[0].command, 'echo second');
+  assert.equal(hooksSelectedRef.groupIndex, 1);
+  assert.equal(hooksSelectedRef.handlerIndex, 0);
+})()`, context);
+"#;
+
+    let output = Command::new("node")
+        .arg("-e")
+        .arg(harness)
+        .arg(&tools_path)
+        .arg(&hooks_path)
+        .output()
+        .expect("node hooks tool picker test starts");
+    assert!(
+        output.status.success(),
+        "hooks tool picker test failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

@@ -94,6 +94,11 @@ function initHooksSelects() {
       value: 'PreToolUse',
       options: hookEventOptions(),
       onChange: () => {
+        const ev = hooksEventSelect ? hooksEventSelect.value() : 'PreToolUse';
+        const matcherEl = document.getElementById('hook-matcher');
+        if (typeof syncHookToolPickerFromEditor === 'function') {
+          syncHookToolPickerFromEditor(ev, matcherEl ? matcherEl.value : '', hooksActiveScope === 'repo');
+        }
         updateHookFieldVisibility();
         syncHookEditorToDraft();
       }
@@ -130,8 +135,14 @@ function initHooksSelects() {
   }
   const editorEl = document.getElementById('hook-editor');
   if (editorEl) {
-    editorEl.addEventListener('input', () => syncHookEditorToDraft());
-    editorEl.addEventListener('change', () => syncHookEditorToDraft());
+    editorEl.addEventListener('input', (e) => {
+      if (e && e.target && e.target.id === 'hook-tools-filter') { return; }
+      syncHookEditorToDraft();
+    });
+    editorEl.addEventListener('change', (e) => {
+      if (e && e.target && e.target.id === 'hook-tools-filter') { return; }
+      syncHookEditorToDraft();
+    });
   }
 }
 
@@ -309,10 +320,14 @@ function updateHookFieldVisibility() {
   const ev = hooksEventSelect ? hooksEventSelect.value() : 'PreToolUse';
   const tp = hooksTypeSelect ? hooksTypeSelect.value() : 'command';
 
-  const matcherEl = document.getElementById('hook-matcher');
-  if (matcherEl) {
-    matcherEl.disabled = !HOOK_MATCHER_EVENTS.has(ev) || hooksActiveScope === 'repo';
-    if (!HOOK_MATCHER_EVENTS.has(ev)) { matcherEl.value = ''; }
+  if (typeof updateHookToolPickerVisibility === 'function') {
+    updateHookToolPickerVisibility(ev, hooksActiveScope === 'repo');
+  } else {
+    const matcherEl = document.getElementById('hook-matcher');
+    if (matcherEl) {
+      matcherEl.disabled = !HOOK_MATCHER_EVENTS.has(ev) || hooksActiveScope === 'repo';
+      if (!HOOK_MATCHER_EVENTS.has(ev)) { matcherEl.value = ''; }
+    }
   }
 
   const cmdBox = document.getElementById('hook-fields-command');
@@ -443,6 +458,9 @@ function populateHookEditor(eventName, matcher, handler, resolved) {
   document.getElementById('hook-context-limit').value = handler.additionalContextLimit != null ? String(handler.additionalContextLimit) : '';
 
   setEditorReadOnly(isRepo);
+  if (typeof syncHookToolPickerFromEditor === 'function') {
+    syncHookToolPickerFromEditor(eventName, matcher || '', isRepo);
+  }
   updateHookFieldVisibility();
 }
 
@@ -595,12 +613,27 @@ function syncHookEditorToDraft() {
     document.getElementById('hook-editor-title').textContent = tf('Edit Hook · {event}', { event: nextEvent });
   } else if (file.hooks[prevEvent] && file.hooks[prevEvent][prevGroupIdx]) {
     const group = file.hooks[prevEvent][prevGroupIdx];
-    if (nextMatcher) {
-      group.matcher = nextMatcher;
+    const prevMatcher = (group.matcher || '').trim() || undefined;
+    if (nextMatcher !== prevMatcher && Array.isArray(group.hooks) && group.hooks.length > 1) {
+      // 多 handler 共享同一个 MatcherGroup 时，修改当前条目 matcher 必须拆出新组，
+      // 避免连带修改同组其他 Hook 的目标工具。
+      group.hooks.splice(prevHandlerIdx, 1);
+      const newGroup = nextMatcher ? { matcher: nextMatcher, hooks: [nextHandler] } : { hooks: [nextHandler] };
+      file.hooks[prevEvent].splice(prevGroupIdx + 1, 0, newGroup);
+      hooksSelectedRef = {
+        scope: hooksActiveScope,
+        eventName: prevEvent,
+        groupIndex: prevGroupIdx + 1,
+        handlerIndex: 0
+      };
     } else {
-      delete group.matcher;
+      if (nextMatcher) {
+        group.matcher = nextMatcher;
+      } else {
+        delete group.matcher;
+      }
+      group.hooks[prevHandlerIdx] = nextHandler;
     }
-    group.hooks[prevHandlerIdx] = nextHandler;
   }
   renderHooksList();
   refreshActionBars();
@@ -785,6 +818,11 @@ onWebLangChange(() => {
   }
   renderHooksProjects();
   renderHooksList();
+  const editorEl = document.getElementById('hook-editor');
+  if (editorEl && !editorEl.classList.contains('hidden') && typeof updateHookToolPickerVisibility === 'function') {
+    const ev = hooksEventSelect ? hooksEventSelect.value() : 'PreToolUse';
+    updateHookToolPickerVisibility(ev, hooksActiveScope === 'repo');
+  }
   const statusEl = document.getElementById('hooks-status');
   if (statusEl && !hooksLoadError) {
     const count = Array.isArray(hooksState.entries) ? hooksState.entries.length : 0;
