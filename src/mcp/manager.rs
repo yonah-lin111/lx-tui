@@ -743,6 +743,54 @@ impl McpManager {
         }
     }
 
+    /// 停止并移除不在 `active_roots` 中的全部项目级 MCP 连接、启动计数与快照缓存。
+    ///
+    /// 同一个 `project_root` 被多个已打开工作区（如主仓库 + linked worktree）共享时，
+    /// 只要仍有至少一个打开工作区归属于该规范化路径，就不会关闭连接。
+    pub async fn retain_roots(&self, active_roots: &[PathBuf]) {
+        let active: HashSet<PathBuf> = active_roots
+            .iter()
+            .map(|root| crate::git::canonical_or_raw(root))
+            .collect();
+        let stopped: Vec<Arc<Connection>> = {
+            let mut slots = self.slots.lock().await;
+            let stale_keys: Vec<(PathBuf, String)> = slots
+                .keys()
+                .filter(|(root, _)| !active.contains(&crate::git::canonical_or_raw(root)))
+                .cloned()
+                .collect();
+            let mut removed = Vec::new();
+            for key in stale_keys {
+                if let Some(slot) = slots.remove(&key)
+                    && let Some(conn) = slot.connection
+                {
+                    removed.push(conn);
+                }
+            }
+            removed
+        };
+        if let Ok(mut totals) = self.startup_totals.lock() {
+            totals.retain(|root, _| active.contains(&crate::git::canonical_or_raw(root)));
+        }
+        if let Ok(mut cache) = self.snapshot_cache.lock() {
+            cache.retain(|root, _| active.contains(&crate::git::canonical_or_raw(root)));
+        }
+        if stopped.is_empty() {
+            return;
+        }
+        for conn in &stopped {
+            conn.stop();
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
+        for conn in &stopped {
+            while !conn.client.is_closed() && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            // 直接子进程退出不等于它拉起的子进程树退出：整组兜底强杀。
+            conn.kill_group();
+        }
+    }
+
     /// 强制重启一个（或全部）server：释放连接后下一次预热重新启动。
     pub async fn restart(&self, project_root: &Path, server: Option<&str>) {
         let mut stopped = Vec::new();

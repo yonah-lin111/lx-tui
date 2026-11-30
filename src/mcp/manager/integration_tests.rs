@@ -432,3 +432,164 @@ async fn tool_list_changed_replaces_the_connection_tools_for_later_snapshots() {
     manager.shutdown().await;
     let _ = std::fs::remove_file(tools_file);
 }
+
+#[tokio::test]
+async fn retain_roots_keeps_active_root_and_terminates_orphaned_root() {
+    if !python_available() {
+        return;
+    }
+    let base = temp_pid_file("retain-roots");
+    let project_a = base.join("project-a");
+    let project_b = base.join("project-b");
+    std::fs::create_dir_all(&project_a).expect("create project_a");
+    std::fs::create_dir_all(&project_b).expect("create project_b");
+
+    let pid_file_a = temp_pid_file("retain-a");
+    let pid_file_b = temp_pid_file("retain-b");
+    let mut env_a = BTreeMap::new();
+    env_a.insert("MCP_PID_FILE".into(), pid_file_a.display().to_string());
+    let mut env_b = BTreeMap::new();
+    env_b.insert("MCP_PID_FILE".into(), pid_file_b.display().to_string());
+
+    let manager = McpManager::new();
+    let _ = manager
+        .snapshot_for(
+            &project_a,
+            &[server("echo", env_a, 10)],
+            watch::channel(false).1,
+        )
+        .await;
+    let _ = manager
+        .snapshot_for(
+            &project_b,
+            &[server("echo", env_b, 10)],
+            watch::channel(false).1,
+        )
+        .await;
+
+    let pid_a: u32 = std::fs::read_to_string(&pid_file_a)
+        .expect("pid_a")
+        .trim()
+        .parse()
+        .expect("parse pid_a");
+    let pid_b: u32 = std::fs::read_to_string(&pid_file_b)
+        .expect("pid_b")
+        .trim()
+        .parse()
+        .expect("parse pid_b");
+    assert!(crate::platform::process_group_has_members(pid_a));
+    assert!(crate::platform::process_group_has_members(pid_b));
+
+    manager.retain_roots(std::slice::from_ref(&project_a)).await;
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while crate::platform::process_group_has_members(pid_b) && std::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        !crate::platform::process_group_has_members(pid_b),
+        "orphaned project_b process group must be terminated"
+    );
+    assert!(manager.statuses(&project_b).await.is_empty());
+    let cleared_snapshot = manager.cached_snapshot(&project_b);
+    assert!(cleared_snapshot.tools().is_empty());
+    assert!(cleared_snapshot.servers().is_empty());
+    {
+        let totals = manager.startup_totals.lock().expect("startup_totals");
+        assert!(!totals.contains_key(&project_b));
+        assert!(totals.contains_key(&project_a));
+    }
+
+    // 仍在使用的 project_a 连接、状态、快照与子进程组保持存活。
+    assert!(crate::platform::process_group_has_members(pid_a));
+    let statuses_a = manager.statuses(&project_a).await;
+    assert!(
+        matches!(statuses_a.as_slice(), [(name, ServerStatus::Ready { .. })] if name == "echo"),
+        "project_a status must remain ready: {statuses_a:?}"
+    );
+    let snapshot_a = manager.cached_snapshot(&project_a);
+    assert!(snapshot_a.tool("mcp__echo__echo").is_some());
+    let outcome = manager
+        .call_tool(
+            &snapshot_a,
+            "sess-retain",
+            "mcp__echo__echo",
+            json!({"text": "alive"}),
+            watch::channel(false).1,
+        )
+        .await;
+    assert!(matches!(
+        outcome,
+        McpCallOutcome::Success { ref text, .. } if text == "echo:alive"
+    ));
+
+    manager.shutdown().await;
+    let _ = std::fs::remove_file(pid_file_a);
+    let _ = std::fs::remove_file(pid_file_b);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[tokio::test]
+async fn retain_roots_keeps_server_alive_when_sharing_same_canonical_root() {
+    if !python_available() {
+        return;
+    }
+    let base = temp_pid_file("retain-canonical");
+    let project = base.join("repo");
+    std::fs::create_dir_all(project.join("nested")).expect("create nested dir");
+    let alias = project.join("nested").join("..");
+    assert_ne!(project, alias);
+    assert_eq!(
+        crate::git::canonical_or_raw(&project),
+        crate::git::canonical_or_raw(&alias)
+    );
+
+    let pid_file = temp_pid_file("retain-alias-pid");
+    let mut env = BTreeMap::new();
+    env.insert("MCP_PID_FILE".into(), pid_file.display().to_string());
+
+    let manager = McpManager::new();
+    let _ = manager
+        .snapshot_for(
+            &project,
+            &[server("echo", env, 10)],
+            watch::channel(false).1,
+        )
+        .await;
+    let pid: u32 = std::fs::read_to_string(&pid_file)
+        .expect("pid")
+        .trim()
+        .parse()
+        .expect("parse pid");
+    assert!(crate::platform::process_group_has_members(pid));
+
+    // 以等价的规范化别名传入 active_roots 时，共享同一仓库根的 server 不应被误杀。
+    manager.retain_roots(&[alias]).await;
+
+    assert!(crate::platform::process_group_has_members(pid));
+    let statuses = manager.statuses(&project).await;
+    assert!(
+        matches!(statuses.as_slice(), [(name, ServerStatus::Ready { .. })] if name == "echo"),
+        "{statuses:?}"
+    );
+    let snapshot = manager.cached_snapshot(&project);
+    assert!(snapshot.tool("mcp__echo__echo").is_some());
+    let outcome = manager
+        .call_tool(
+            &snapshot,
+            "sess-alias",
+            "mcp__echo__echo",
+            json!({"text": "shared"}),
+            watch::channel(false).1,
+        )
+        .await;
+    assert!(matches!(
+        outcome,
+        McpCallOutcome::Success { ref text, .. } if text == "echo:shared"
+    ));
+
+    manager.shutdown().await;
+    let _ = std::fs::remove_file(pid_file);
+    let _ = std::fs::remove_dir_all(base);
+}

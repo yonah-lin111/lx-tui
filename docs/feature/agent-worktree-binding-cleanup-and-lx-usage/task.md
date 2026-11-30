@@ -32,9 +32,9 @@
 - [x] 在 `src/pty/tests.rs` 补充测试：spawn 带后台孙进程（如 `sleep`）的 shell，验证 `terminate` 后整个进程组均被终止且无僵尸进程。
 
 ### 1.2 孤立项目级 MCP 子进程按打开工作区引用回收
-- [ ] 修改 `src/mcp/manager.rs`：
+- [x] 修改 `src/mcp/manager.rs`：
   - 新增 `McpManager::retain_roots(&self, active_roots: &[PathBuf])`：按 canonical `project_root` 保留仍有打开工作区引用的连接，停止并整组强杀孤立根的 MCP server，同步清理 `snapshot_cache`。
-- [ ] 在 `src/mcp/` 测试中补充 `retain_roots` 单测（共享同仓库根不误杀、最后一个工作区关闭后清理槽位与快照缓存）。
+- [x] 在 `src/mcp/` 测试中补充 `retain_roots` 单测（共享同仓库根不误杀、最后一个工作区关闭后清理槽位与快照缓存）。
 
 ### 1.3 统一窗格关闭效应与 Subagent / 缓存 / Map 回收
 - [ ] 修改 `src/app/effects.rs`：新增 `ReleasedPane`、`Effect::ReleasePanes(Vec<ReleasedPane>)`、`Effect::ReconcileMcpRoots { active_roots: Vec<PathBuf> }`。

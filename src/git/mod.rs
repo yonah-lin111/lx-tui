@@ -72,7 +72,7 @@ pub fn query_worktrees(cwd: &Path) -> WorktreeQuery {
     };
     let mut entries = parse_worktree_list(&text);
     for entry in &mut entries {
-        entry.path = canonical_or_original(&entry.path);
+        entry.path = canonical_or_raw(&entry.path);
     }
     let Some(repo_root) = entries.first().map(|entry| entry.path.clone()) else {
         return WorktreeQuery::Failed;
@@ -116,7 +116,7 @@ pub fn checkout(list: &WorktreeList, cwd: &Path) -> Option<Checkout> {
 ///
 /// 开发库据此隔离：不同分支的 worktree 可能跑着 Schema 版本不兼容的构建。
 pub fn linked_worktree_root(cwd: &Path) -> Option<PathBuf> {
-    let cwd = canonical_or_original(cwd);
+    let cwd = canonical_or_raw(cwd);
     let list = list_worktrees(&cwd)?;
     let checkout = checkout(&list, &cwd)?;
     checkout.is_linked.then_some(checkout.checkout_path)
@@ -172,7 +172,7 @@ pub fn parse_worktree_list(text: &str) -> Vec<WorktreeEntry> {
 }
 
 /// 尽力规范化路径；失败保留原路径。
-fn canonical_or_original(path: &Path) -> PathBuf {
+pub fn canonical_or_raw(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
