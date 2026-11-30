@@ -152,17 +152,17 @@
 - [x] 新建 `src/ui/overlay/bind_worktree.rs`（≤ 300 行）并接入 `src/ui/overlay.rs`、`src/event/overlay/mod.rs`、`src/event/overlay/bind_worktree.rs`、`src/event/mouse/`：实现弹窗渲染、搜索过滤、滚动条、点击/键盘确认与关闭。
 
 ### 3.4 左侧栏 Agents 2 / 3 行混排渲染与命中重构
-- [ ] 修改 `src/ui/left_panel/agents.rs`：
+- [x] 修改 `src/ui/left_panel/agents.rs`：
   - `AgentListItem` 新增 `worktree: Option<String>`；
-  - 实现 `agent_item_height`、`VisibleAgentSlot`、`visible_agent_slots`、`max_agent_scroll`；
+  - 实现 `agent_item_height`、`VisibleAgentSlot`、`visible_agent_slots`、`agents_list_height`；
   - 渲染逻辑：无 worktree 渲染 2 行（`  └─ title [⇄]`），有 worktree 渲染 3 行（`  ├─ title [⇄]` + `  └─ <worktree>`，第 3 行青色 `style::workspace_worktree()`，hover 整块 3 行反显）；
   - 重构 `agent_scrollbar_for`、`agent_item_index_at`、`agent_sync_rects` 全部基于 `visible_agent_slots`。
-- [ ] 修改 `src/app/update/workspace_list.rs`：`clamp_agent_scroll` 与滚轮滚动对接 `max_agent_scroll`。
-- [ ] 同步更新现有测试并新建 `src/ui/left_panel/tests/agent_worktrees.rs` + `src/app/update/agent_worktree/tests.rs`：
+- [x] 修改 `src/app/update/workspace_list.rs`（与 `src/event/mod.rs`、`src/event/mouse/`）：`max_agent_scroll`、`clamp_agent_scroll`、`scroll_agent_list`、`set_agent_scroll_by_row` 对接混合行高边界。
+- [x] 同步更新现有测试并新建 `src/ui/left_panel/tests/agent_worktrees.rs` + `src/app/update/agent_worktree/tests.rs`：
   - 2 行 / 3 行混排渲染、连线符切换（`└─` ↔ `├─` + `└─`）、青色样式与 3 行整块 hover；
   - 混合行高下的滚动条、滚轮上限、底部不足一整条留空不命中、`[⇄]` 恒在第 2 行命中、点击第 3 行聚焦窗格；
   - 自动探测（前台 cwd 命中、唯一 Working 新增归属、多 Agent 歧义不乱绑、manual 不被自动覆盖、worktree 删除后自动解绑回 2 行）。
-- [ ] 阶段验证：`cargo test left_panel agent_worktree workspace_layout`。
+- [x] 阶段验证：`cargo test ui::left_panel app::update::agent_worktree event::tests::mouse_click event::tests::agent_menu`。
 
 ---
 

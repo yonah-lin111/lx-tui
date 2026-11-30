@@ -258,12 +258,12 @@ pub(crate) fn handle_agent_scrollbar_press(
     if !bar.track.contains((column, row).into()) {
         return false;
     }
-    let rows = ui::agent_list_rows(view, state).unwrap_or(0);
+    let height = ui::agents_list_height(view, state).unwrap_or(0);
     match ui::widgets::scrollbar::thumb_grab_offset(&bar, row) {
         Some(grab) => state.agent_scroll_drag = Some(grab),
         None => {
             let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, row);
-            update::set_agent_scroll(state, offset, rows);
+            update::set_agent_scroll_by_row(state, offset, height);
         }
     }
     true

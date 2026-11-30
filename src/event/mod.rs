@@ -651,8 +651,8 @@ async fn run_loop(
             &mut last_active_ws_tab,
             &mut dirty,
         );
-        if let Some(rows) = ui::agent_list_rows(&geometry.view, state)
-            && update::clamp_agent_scroll(state, rows)
+        if let Some(height) = ui::agents_list_height(&geometry.view, state)
+            && update::clamp_agent_scroll(state, height)
         {
             dirty = true;
         }

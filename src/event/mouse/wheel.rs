@@ -769,9 +769,9 @@ pub(crate) fn handle_mouse_wheel(
             *dirty = true;
         }
     } else if ui::agents_section_at(view, state, mouse.column, mouse.row)
-        && let Some(rows) = ui::agent_list_rows(view, state)
+        && let Some(height) = ui::agents_list_height(view, state)
         && let Some(delta) = vertical_wheel_delta(mouse.kind)
-        && update::scroll_agent_list(state, delta, rows)
+        && update::scroll_agent_list(state, delta, height)
     {
         // 列表滚动后指针下的条目可能已换行：按新偏移重算悬停，并同步更新/清理 tooltip 锚点。
         let hover = ui::agent_item_index_at(view, state, mouse.column, mouse.row);
