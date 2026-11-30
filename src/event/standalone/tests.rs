@@ -582,3 +582,89 @@ fn standalone_local_session_id_ignores_ai_web_and_automation_modes() {
     }
     assert_eq!(standalone_local_session_id(&state), None);
 }
+
+#[test]
+fn next_cwd_osc_sequence_deduplicates_switches_and_resets_with_none() {
+    use std::path::Path;
+
+    let mut last = None;
+    // 初始无路径不发冗余 `none`。
+    assert_eq!(next_cwd_osc_sequence(&mut last, None), None);
+    assert_eq!(next_cwd_osc_sequence(&mut last, Some(Path::new(""))), None);
+    assert_eq!(
+        next_cwd_osc_sequence(&mut last, Some(Path::new("/bad\npath"))),
+        None
+    );
+    let oversized = format!("/{}", "x".repeat(4096));
+    assert_eq!(
+        next_cwd_osc_sequence(&mut last, Some(Path::new(&oversized))),
+        None
+    );
+
+    // 首次绑定路径发出 OSC 777;lx-cwd;<path>，重复同路径去重。
+    assert_eq!(
+        next_cwd_osc_sequence(&mut last, Some(Path::new("/repo/main"))).as_deref(),
+        Some("\x1b]777;lx-cwd;/repo/main\x07")
+    );
+    assert_eq!(
+        next_cwd_osc_sequence(&mut last, Some(Path::new("/repo/main"))),
+        None
+    );
+
+    // 切换目录发射新序列。
+    assert_eq!(
+        next_cwd_osc_sequence(&mut last, Some(Path::new("/repo/.worktrees/feat"))).as_deref(),
+        Some("\x1b]777;lx-cwd;/repo/.worktrees/feat\x07")
+    );
+
+    // 切入 AiWeb/Automation（传入 None）发出 `none`；继续传 None 不重复发射。
+    assert_eq!(
+        next_cwd_osc_sequence(&mut last, None).as_deref(),
+        Some("\x1b]777;lx-cwd;none\x07")
+    );
+    assert_eq!(next_cwd_osc_sequence(&mut last, None), None);
+}
+
+#[test]
+fn standalone_local_cwd_tracks_active_or_workspace_and_clears_for_remote_entries() {
+    use crate::app::state::LxEntry;
+
+    let mut state = AppState::standalone_lx();
+    assert!(!state.nested_in_tui, "默认构造未标记嵌套状态");
+    let pane = state.standalone_pane_id().expect("pane");
+    state.workspaces[0].cwd = Some(PathBuf::from("/repo/startup"));
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.cwd = Some(PathBuf::from("/repo/pane-fallback"));
+        p.lx.entry = LxEntry::Native;
+        p.lx.cwd_switch.active_cwd = None;
+    }
+    assert_eq!(
+        standalone_local_cwd(&state),
+        Some(PathBuf::from("/repo/startup"))
+    );
+
+    // 切目录后优先取 active_cwd。
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.lx.cwd_switch.active_cwd = Some(PathBuf::from("/repo/switched"));
+    }
+    assert_eq!(
+        standalone_local_cwd(&state),
+        Some(PathBuf::from("/repo/switched"))
+    );
+
+    // Hybrid 同样同步本地 cwd。
+    state.pane_mut_anywhere(pane).expect("pane").lx.entry = LxEntry::Hybrid;
+    assert_eq!(
+        standalone_local_cwd(&state),
+        Some(PathBuf::from("/repo/switched"))
+    );
+
+    // 切入 AiWeb / Automation 必须返回 None，以便发射 `none` 清空外层显示。
+    state.pane_mut_anywhere(pane).expect("pane").lx.entry = LxEntry::AiWeb;
+    assert_eq!(standalone_local_cwd(&state), None);
+
+    state.pane_mut_anywhere(pane).expect("pane").lx.entry = LxEntry::Automation;
+    assert_eq!(standalone_local_cwd(&state), None);
+}

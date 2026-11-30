@@ -374,6 +374,8 @@ pub struct AppState {
     pub todo_drag: Option<TodoDrag>,
     /// 是否为独立单窗口 `lx` Agent 模式：全屏承载 `Lx` 对话，不渲染工作区外框。
     pub standalone_lx: bool,
+    /// 当前独立 `lx` 是否嵌套运行在 `lx-tui` 终端窗格内（启动期由 `LX_TUI_PANE` 写入；渲染层只读）。
+    pub nested_in_tui: bool,
     /// 独立 `lx` 模式下空输入框连续按两次 `Ctrl+C` 退出的待命截止时刻。
     pub lx_quit_armed_at: Option<Instant>,
 }
@@ -630,6 +632,7 @@ impl AppState {
             todo_row_click: None,
             todo_drag: None,
             standalone_lx: false,
+            nested_in_tui: false,
             lx_quit_armed_at: None,
         }
     }

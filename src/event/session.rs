@@ -146,7 +146,7 @@ pub(crate) fn sync_layout_geometry(
     *dirty = true;
 }
 
-/// 轮询窗格 shell 进程的 cwd：更新各窗格的 cwd 与标题标签；返回是否有变化。
+/// 轮询窗格进程的 cwd：优先取当前前台 Agent 进程 cwd，回退 shell PID；更新各窗格的 cwd 与标题标签。
 ///
 /// 工作区路径在生命周期内不可变，不随窗格 cwd 漂移；窗格退出或读不到 cwd 时保持原值。
 pub(crate) fn poll_process_cwds(
@@ -156,10 +156,14 @@ pub(crate) fn poll_process_cwds(
     let home = home_dir();
     let mut changed = false;
     for id in state.all_pane_ids() {
-        let Some(pid) = sessions.get(&id).and_then(PtySession::process_id) else {
-            continue;
-        };
-        let Some(cwd) = crate::platform::process_cwd(pid) else {
+        let shell_pid = sessions.get(&id).and_then(PtySession::process_id);
+        let agent_pid = state
+            .pane_anywhere(id)
+            .and_then(|pane| pane.terminal_agent_pid);
+        let Some(cwd) = agent_pid
+            .and_then(crate::platform::process_cwd)
+            .or_else(|| shell_pid.and_then(crate::platform::process_cwd))
+        else {
             continue;
         };
         let label = workspace_label(&cwd, home.as_deref());

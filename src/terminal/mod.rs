@@ -1,6 +1,7 @@
 //! 终端仿真：alacritty_terminal 的纯内存封装，字节进、画面出，不触碰 IO。
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use alacritty_terminal::event::{Event as EmulatorEvent, EventListener};
@@ -65,12 +66,13 @@ pub enum WheelRouting {
     HostScroll,
 }
 
-/// 旁观解析器：记录清屏（ED2）与嵌套 `lx` 右键透传区 / 会话绑定 OSC，供 `feed` 消费。
+/// 旁观解析器：记录清屏（ED2）与嵌套 `lx` 右键透传区 / 会话绑定 / 工作目录 OSC，供 `feed` 消费。
 #[derive(Debug, Default)]
 struct ClearWatcher {
     erase_display: bool,
     lx_rc_update: Option<Option<Rect>>,
     lx_session_update: Option<Option<String>>,
+    lx_cwd_update: Option<Option<PathBuf>>,
 }
 
 impl Perform for ClearWatcher {
@@ -104,9 +106,28 @@ impl Perform for ClearWatcher {
                     self.lx_session_update = Some(Some(session_id));
                 }
             }
+            [b"777", b"lx-cwd", payload] => {
+                if *payload == b"none" {
+                    self.lx_cwd_update = Some(None);
+                } else if let Some(path) = parse_lx_cwd(payload) {
+                    self.lx_cwd_update = Some(Some(path));
+                }
+            }
             _ => {}
         }
     }
+}
+
+/// 解析 `OSC 777;lx-cwd;<path>` 载荷：仅接受非空、无控制字符且长度不超过 4096 字节的 UTF-8 路径。
+fn parse_lx_cwd(payload: &[u8]) -> Option<PathBuf> {
+    if payload.is_empty() || payload.len() > 4096 {
+        return None;
+    }
+    let text = std::str::from_utf8(payload).ok()?.trim();
+    if text.is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    Some(PathBuf::from(text))
 }
 
 /// 解析 `OSC 777;lx-session;<id>` 载荷：仅接受非空、无控制/空白字符且长度不超过 128 字节的 UTF-8 标识。
@@ -149,6 +170,8 @@ pub struct Terminal {
     lx_session_id: Option<String>,
     /// 最近一次 `feed` 捕获到的 `lx-session` 变更，供应用层同步侧栏绑定。
     lx_session_update: Option<Option<String>>,
+    /// 嵌套 `lx` 经 `OSC 777;lx-cwd` 上报的当前会话工作目录；仅备用屏有效。
+    lx_cwd: Option<PathBuf>,
 }
 
 impl Terminal {
@@ -182,6 +205,7 @@ impl Terminal {
             lx_right_click_zone: None,
             lx_session_id: None,
             lx_session_update: None,
+            lx_cwd: None,
         }
     }
 
@@ -190,10 +214,12 @@ impl Terminal {
         self.clear_watcher.erase_display = false;
         self.clear_watcher.lx_rc_update = None;
         self.clear_watcher.lx_session_update = None;
+        self.clear_watcher.lx_cwd_update = None;
         self.clear_parser.advance(&mut self.clear_watcher, bytes);
         let erase_display = self.clear_watcher.erase_display;
         let lx_rc_update = self.clear_watcher.lx_rc_update.take();
         let lx_session_update = self.clear_watcher.lx_session_update.take();
+        let lx_cwd_update = self.clear_watcher.lx_cwd_update.take();
 
         self.parser.advance(&mut self.term, bytes);
 
@@ -204,8 +230,12 @@ impl Terminal {
             self.lx_session_id = session_update.clone();
             self.lx_session_update = Some(session_update);
         }
+        if let Some(cwd_update) = lx_cwd_update {
+            self.lx_cwd = cwd_update;
+        }
         if !self.term.mode().contains(TermMode::ALT_SCREEN) {
             self.lx_right_click_zone = None;
+            self.lx_cwd = None;
         }
 
         // alacritty 的 ED2 会把屏上内容推进回滚缓冲（xterm 是原位擦除），使 clear 后
@@ -280,6 +310,16 @@ impl Terminal {
     pub fn clear_lx_session_id(&mut self) {
         self.lx_session_id = None;
         self.lx_session_update = None;
+    }
+
+    /// 嵌套 `lx` 上报的当前工作目录；仅备用屏有效。
+    pub fn lx_cwd(&self) -> Option<&Path> {
+        self.lx_cwd.as_deref()
+    }
+
+    /// 清空嵌套 `lx` 上报的当前工作目录（例如进程退出或窗格切换为其他 Agent 时）。
+    pub fn clear_lx_cwd(&mut self) {
+        self.lx_cwd = None;
     }
 
     /// 清除残留 OSC 终端标题（例如复用存活 shell 重开新会话前）。

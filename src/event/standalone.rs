@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
@@ -79,6 +79,7 @@ async fn run_loop(
     persistence: &mut Persistence,
     initial_session: Option<&str>,
 ) -> io::Result<()> {
+    state.nested_in_tui = is_nested_lx_pane();
     if let Some(database) = persistence.database() {
         chat::rewind::recover_startup(database);
         chat::btw::recover_startup(database);
@@ -156,6 +157,7 @@ async fn run_loop(
     let mut last_title: Option<String> = None;
     let mut last_rc_zone: Option<Option<Rect>> = None;
     let mut last_session_osc: Option<Option<String>> = None;
+    let mut last_cwd_osc: Option<Option<String>> = None;
 
     while !state.should_quit {
         let size = tui.terminal().size()?;
@@ -324,6 +326,7 @@ async fn run_loop(
         }
         sync_title(&mut last_title, state);
         sync_session_osc(&mut last_session_osc, state);
+        sync_cwd_osc(&mut last_cwd_osc, state);
         chat_streams.set_visible_panes(&geometry.rects);
 
         if dirty && last_draw.elapsed() >= FRAME_INTERVAL {
@@ -489,6 +492,7 @@ async fn run_loop(
 
     reset_title();
     reset_right_click_zone();
+    reset_cwd_osc(state.nested_in_tui);
     // 并行回收所有外部 ACP 子进程（2.5s 预算，防孤儿进程）。
     chat::hooks::shutdown_for_exit(&mut chat_streams).await;
     chat::hybrid::shutdown_all_for_exit(&mut chat_streams).await;
@@ -880,6 +884,77 @@ fn standalone_local_session_id(state: &AppState) -> Option<&str> {
         .and_then(|pane| state.pane_anywhere(pane))
         .filter(|pane| pane.lx.entry.uses_local_chat())
         .and_then(|pane| pane.lx.chat.session_id.as_deref())
+}
+
+/// 计算需要发送的 `OSC 777;lx-cwd` 序列（纯函数便于单测）。
+///
+/// 规则：仅在有效工作路径变化或从 `Some(_)` 切回 `None`（切入 AiWeb/Automation）时发射；
+/// 初始无路径时不发射冗余 `none`。
+fn next_cwd_osc_sequence(
+    last: &mut Option<Option<String>>,
+    current: Option<&Path>,
+) -> Option<String> {
+    let normalized = current
+        .map(|p| p.to_string_lossy().trim().to_string())
+        .filter(|s| {
+            !s.is_empty() && s != "none" && s.len() <= 4096 && !s.chars().any(char::is_control)
+        });
+    if let Some(prev) = last.as_ref()
+        && *prev == normalized
+    {
+        return None;
+    }
+    let seq = match normalized.as_deref() {
+        Some(path) => Some(format!("\x1b]777;lx-cwd;{path}\x07")),
+        None if last.as_ref().is_some_and(Option::is_some) => {
+            Some("\x1b]777;lx-cwd;none\x07".to_string())
+        }
+        None => None,
+    };
+    *last = Some(normalized);
+    seq
+}
+
+/// 同步当前 `lx` 生效工作目录给外层 `lx-tui` 窗格（仅在 `nested_in_tui` 下发送）。
+fn sync_cwd_osc(last: &mut Option<Option<String>>, state: &AppState) {
+    if !state.nested_in_tui {
+        return;
+    }
+    let current = standalone_local_cwd(state);
+    let Some(seq) = next_cwd_osc_sequence(last, current.as_deref()) else {
+        return;
+    };
+    use std::io::Write;
+    let mut stdout = std::io::stdout();
+    let _ = stdout.write_all(seq.as_bytes());
+    let _ = stdout.flush();
+}
+
+/// 退出嵌套 `lx` 时清除外层终端窗格上报的 `lx_cwd`。
+fn reset_cwd_osc(nested_in_tui: bool) {
+    if !nested_in_tui {
+        return;
+    }
+    use std::io::Write;
+    let mut stdout = std::io::stdout();
+    let _ = stdout.write_all(b"\x1b]777;lx-cwd;none\x07");
+    let _ = stdout.flush();
+}
+
+/// 仅提取本地聊天模式（Native / Hybrid）下的当前生效目录；
+/// 优先 `active_cwd` 覆盖，其次所属工作区路径与窗格路径，AiWeb / Automation 返回 None。
+fn standalone_local_cwd(state: &AppState) -> Option<PathBuf> {
+    let pane_id = state.standalone_pane_id()?;
+    let pane = state.pane_anywhere(pane_id)?;
+    if !pane.lx.entry.uses_local_chat() {
+        return None;
+    }
+    pane.lx
+        .cwd_switch
+        .active_cwd
+        .clone()
+        .or_else(|| state.workspace_cwd_for_pane(pane_id))
+        .or_else(|| pane.cwd.clone())
 }
 
 /// 剔除 ASCII 控制字符，防止会话标题注入终端控制序列。
