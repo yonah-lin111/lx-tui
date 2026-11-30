@@ -40,6 +40,17 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     if entry.has_session {
         commands.push(MenuCommand::UnbindAgentSession);
     }
+    if state
+        .workspaces
+        .get(workspace)
+        .is_some_and(|ws| ws.git.is_some())
+    {
+        commands.push(MenuCommand::BindAgentWorktree);
+    }
+    if entry.has_worktree {
+        commands.push(MenuCommand::UnbindAgentWorktree);
+        commands.push(MenuCommand::OpenAgentWorktree);
+    }
     commands.push(MenuCommand::EditAgentTitle);
     if prompt_target.is_some() {
         commands.push(MenuCommand::SyncBoundPrompt);
@@ -132,6 +143,49 @@ pub(super) fn activate_agent_menu(
             },
         ) => {
             unbind_agent_session(state, workspace, tab, pane, kind);
+            true
+        }
+        (
+            MenuCommand::BindAgentWorktree,
+            OverlayTarget::Agent {
+                workspace,
+                tab,
+                pane,
+                kind,
+                ..
+            },
+        ) => {
+            super::super::agent_worktree::open_bind_worktree_dialog(
+                state, workspace, tab, pane, kind,
+            );
+            true
+        }
+        (
+            MenuCommand::UnbindAgentWorktree,
+            OverlayTarget::Agent {
+                workspace,
+                tab,
+                pane,
+                kind,
+                ..
+            },
+        ) => {
+            super::super::agent_worktree::unbind_agent_worktree(state, workspace, tab, pane, kind);
+            true
+        }
+        (
+            MenuCommand::OpenAgentWorktree,
+            OverlayTarget::Agent {
+                workspace,
+                tab,
+                pane,
+                kind,
+                ..
+            },
+        ) => {
+            super::super::agent_worktree::open_bound_agent_worktree(
+                state, workspace, tab, pane, kind,
+            );
             true
         }
         (

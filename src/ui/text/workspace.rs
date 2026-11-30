@@ -309,6 +309,17 @@ pub const MENU_CONFIRM_RESTART: &str = "Confirm restart";
 pub const MENU_BIND_SESSION: &str = "Bind session";
 pub const MENU_UNBIND_SESSION: &str = "Unbind session";
 pub const MENU_CONFIRM_UNBIND_SESSION: &str = "Confirm unbind session";
+/// 侧栏 Agents：选择并绑定 git worktree / 解绑 / 打开工作区。
+pub const MENU_BIND_WORKTREE: &str = "Bind worktree";
+pub const MENU_UNBIND_WORKTREE: &str = "Unbind worktree";
+pub const MENU_CONFIRM_UNBIND_WORKTREE: &str = "Confirm unbind worktree";
+pub const MENU_OPEN_AGENT_WORKTREE: &str = "Open worktree";
+/// Bind worktree 弹窗标题前缀、搜索占位、空态与 toast。
+pub const BIND_WORKTREE_TITLE_PREFIX: &str = "Bind worktree";
+pub const BIND_WORKTREE_SEARCH_PLACEHOLDER: &str = "search worktrees";
+pub const BIND_WORKTREE_EMPTY: &str = "No linked git worktrees found";
+pub const BIND_WORKTREE_NO_MATCH: &str = "No matching worktrees";
+pub const TOAST_WORKTREE_BOUND: &str = "Worktree bound";
 /// 侧栏 Agents：选择已安装的 CLI Agent 新建标签。
 pub const MENU_AGENT_NEW: &str = "New agent";
 /// Agents 列表空白区域右键菜单标题。

@@ -27,7 +27,11 @@ mod worktree;
 
 pub use agent_title::*;
 pub use agent_worktree::{
-    apply_agent_cwd_signal, match_linked_worktree, sync_agent_worktrees_on_git_refresh,
+    apply_agent_cwd_signal, apply_bind_worktree_key, bind_worktree_double_click,
+    commit_selected_agent_worktree, match_linked_worktree, move_bind_worktree_selection,
+    open_bind_worktree_dialog, open_bound_agent_worktree, scroll_bind_worktree,
+    set_bind_worktree_selection, set_bind_worktree_viewport, sync_agent_worktrees_on_git_refresh,
+    unbind_agent_worktree,
 };
 pub use bind_session::*;
 pub use chat::*;

@@ -242,3 +242,97 @@ fn git_refresh_refuses_to_guess_when_multiple_agents_are_working() {
     );
     let _ = Duration::from_secs(1);
 }
+
+#[test]
+fn agent_menu_offers_bind_unbind_open_worktree_and_modal_commits_manual_binding() {
+    use crate::app::actions::OverlayKey;
+    use crate::app::overlay::{MenuCommand, Overlay};
+    use crate::app::update::menu::{activate_menu, open_agent_menu};
+
+    let (mut state, pane) = setup_git_state("/repo");
+    state.repo_worktrees.insert(
+        PathBuf::from("/repo"),
+        vec![
+            wt("/repo", Some("main"), false),
+            wt("/repo/.worktrees/alpha", Some("feat/alpha"), false),
+            wt("/repo/.worktrees/beta", Some("fix/beta"), false),
+        ],
+    );
+    if let Some(p) = state.pane_mut_anywhere(pane) {
+        p.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Claude,
+            state: AgentState::Idle,
+            title: None,
+        });
+    }
+
+    // 未绑定时：只出现 Bind worktree，不出现 Unbind/Open。
+    open_agent_menu(&mut state, 0, (1, 1));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("expected agent menu");
+    };
+    assert!(menu.commands.contains(&MenuCommand::BindAgentWorktree));
+    assert!(!menu.commands.contains(&MenuCommand::UnbindAgentWorktree));
+    assert!(!menu.commands.contains(&MenuCommand::OpenAgentWorktree));
+
+    // 点击 Bind worktree 打开弹窗并过滤选中 beta。
+    let bind_idx = menu
+        .commands
+        .iter()
+        .position(|c| *c == MenuCommand::BindAgentWorktree)
+        .expect("bind idx");
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = bind_idx;
+    }
+    activate_menu(&mut state);
+    assert!(matches!(state.overlay, Some(Overlay::BindWorktree(_))));
+
+    apply_bind_worktree_key(&mut state, OverlayKey::Char('b'));
+    apply_bind_worktree_key(&mut state, OverlayKey::Char('e'));
+    apply_bind_worktree_key(&mut state, OverlayKey::Char('t'));
+    apply_bind_worktree_key(&mut state, OverlayKey::Enter);
+
+    assert!(state.overlay.is_none());
+    let bound = state
+        .pane_anywhere(pane)
+        .and_then(|p| p.bound_worktree(AgentKind::Claude))
+        .expect("manually bound");
+    assert_eq!(bound.display_name(), "fix/beta");
+    assert!(bound.manual);
+    let toast = state.toast.as_ref().expect("global toast");
+    assert_eq!(toast.message, crate::ui::text::TOAST_WORKTREE_BOUND);
+    assert!(toast.anchor.is_none());
+
+    // 已绑定后：右键菜单出现 Unbind worktree（二次确认）和 Open worktree。
+    open_agent_menu(&mut state, 0, (1, 1));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("expected agent menu");
+    };
+    assert!(menu.commands.contains(&MenuCommand::UnbindAgentWorktree));
+    assert!(menu.commands.contains(&MenuCommand::OpenAgentWorktree));
+    assert!(MenuCommand::UnbindAgentWorktree.requires_confirm());
+
+    let unbind_idx = menu
+        .commands
+        .iter()
+        .position(|c| *c == MenuCommand::UnbindAgentWorktree)
+        .expect("unbind idx");
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = unbind_idx;
+    }
+    activate_menu(&mut state);
+    // 第一次只进入确认态。
+    assert!(matches!(
+        state.overlay,
+        Some(Overlay::Menu(ref m)) if m.confirming
+    ));
+    // 第二次真正解绑。
+    activate_menu(&mut state);
+    assert!(state.overlay.is_none());
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| p.bound_worktree(AgentKind::Claude))
+            .is_none()
+    );
+}

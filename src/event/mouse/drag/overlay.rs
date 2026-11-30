@@ -77,6 +77,19 @@ pub(super) fn handle_overlay_scroll_drag(
         }
         return true;
     }
+    if let Some(grab) = state.bind_worktree_scroll_drag {
+        if let Some(Overlay::BindWorktree(dialog)) = state.overlay.as_ref()
+            && let Some(shell) =
+                ui::overlay::bind_worktree_shell(geometry.screen, dialog.worktrees.len())
+            && let Some(bar) = ui::overlay::bind_worktree_scrollbar(&shell, dialog)
+        {
+            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
+            if update::set_bind_worktree_viewport(state, offset, bar.visible) {
+                *dirty = true;
+            }
+        }
+        return true;
+    }
     if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref()
         && let Some(grab) = confirm.scroll_drag
     {

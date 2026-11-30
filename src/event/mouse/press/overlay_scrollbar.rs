@@ -101,6 +101,22 @@ pub(super) fn handle_overlay_scrollbar_press(
         }
         return true;
     }
+    if let Some(Overlay::BindWorktree(dialog)) = state.overlay.as_ref()
+        && let Some(shell) = ui::overlay::bind_worktree_shell(screen, dialog.worktrees.len())
+        && let Some(bar) = ui::overlay::bind_worktree_scrollbar(&shell, dialog)
+        && bar.track.contains((mouse.column, mouse.row).into())
+    {
+        match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
+            Some(grab) => state.bind_worktree_scroll_drag = Some(grab),
+            None => {
+                let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
+                if update::set_bind_worktree_viewport(state, offset, bar.visible) {
+                    *dirty = true;
+                }
+            }
+        }
+        return true;
+    }
     if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
         && let Some(shell) = ui::overlay::move_todo_shell(screen, dialog)
         && let Some(bar) = ui::overlay::move_todo_scrollbar(&shell, dialog)

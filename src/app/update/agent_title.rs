@@ -29,6 +29,7 @@ pub fn close_agent_overlays_for_pane(state: &mut AppState, pane: PaneId) {
         ),
         Some(Overlay::AgentTitle(dialog)) => dialog.pane == pane,
         Some(Overlay::BindSession(dialog)) => dialog.pane == pane,
+        Some(Overlay::BindWorktree(dialog)) => dialog.pane == pane,
         _ => false,
     };
     if targeted {
@@ -36,6 +37,8 @@ pub fn close_agent_overlays_for_pane(state: &mut AppState, pane: PaneId) {
         state.overlay_input_drag = false;
         state.bind_session_click = None;
         state.bind_session_scroll_drag = None;
+        state.bind_worktree_click = None;
+        state.bind_worktree_scroll_drag = None;
     }
 }
 

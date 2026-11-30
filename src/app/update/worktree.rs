@@ -193,6 +193,7 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
             &prev_entries,
             &next_entries,
         );
+        super::agent_worktree::refresh_bind_worktree_dialog(state, &repo_root);
     }
     super::todo::sync_todo_scope_with_workspace(state, false);
     super::todo::refresh_move_todo_targets(state);

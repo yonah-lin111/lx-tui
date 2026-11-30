@@ -216,7 +216,10 @@ pub(crate) fn handle_key_event(
             }
             let was_menu = matches!(state.overlay, Some(Overlay::Menu(_)));
             let was_new_agent = matches!(state.overlay, Some(Overlay::NewAgent(_)));
-            let was_bind_session = matches!(state.overlay, Some(Overlay::BindSession(_)));
+            let was_bind_session = matches!(
+                state.overlay,
+                Some(Overlay::BindSession(_) | Overlay::BindWorktree(_))
+            );
             let was_new_ws = matches!(
                 state.overlay,
                 Some(Overlay::NewWorkspace(_) | Overlay::TrustWorkspace(_))

@@ -436,6 +436,19 @@ pub(crate) fn handle_mouse_wheel(
         return;
     }
     if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) = state.overlay.as_ref()
+        && let Some(shell) =
+            ui::overlay::bind_worktree_shell(geometry.screen, dialog.worktrees.len())
+        && shell.area.contains((mouse.column, mouse.row).into())
+    {
+        let visible = ui::overlay::bind_worktree_max_items(&shell);
+        let start = ui::overlay::bind_worktree_visible_start(dialog, visible);
+        if update::scroll_bind_worktree(state, delta, start, visible) {
+            *dirty = true;
+        }
+        return;
+    }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
         && let Some(crate::app::overlay::Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
         && let Some(shell) = ui::overlay::move_todo_shell(geometry.screen, dialog)
         && shell.area.contains((mouse.column, mouse.row).into())

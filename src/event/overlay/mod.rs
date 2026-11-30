@@ -1,6 +1,7 @@
 //! 浮层对话框点击交互与全局右键上下文菜单激活。
 
 mod bind_session;
+mod bind_worktree;
 
 use std::time::Instant;
 
@@ -530,6 +531,10 @@ pub(crate) fn handle_overlay_click(
             let count = dialog.sessions.len();
             bind_session::handle_bind_session_click(state, count, screen, column, row)
         }
+        Some(Overlay::BindWorktree(dialog)) => {
+            let count = dialog.worktrees.len();
+            bind_worktree::handle_bind_worktree_click(state, count, screen, column, row)
+        }
         Some(Overlay::HookReview(dialog)) => {
             if let Some(layout) = ui::overlay::compute_hook_review_layout(screen, dialog)
                 && !layout.area.contains((column, row).into())
@@ -642,6 +647,10 @@ pub(crate) fn overlay_input_rect(state: &AppState, screen: Rect) -> Option<Rect>
         Overlay::BindSession(d) => {
             let shell = ui::overlay::bind_session_shell(screen, d.sessions.len())?;
             ui::overlay::bind_session_search_rect(&shell)
+        }
+        Overlay::BindWorktree(d) => {
+            let shell = ui::overlay::bind_worktree_shell(screen, d.worktrees.len())?;
+            ui::overlay::bind_worktree_search_rect(&shell)
         }
         Overlay::MoveTodo(d) => {
             let shell = ui::overlay::move_todo_shell(screen, d)?;

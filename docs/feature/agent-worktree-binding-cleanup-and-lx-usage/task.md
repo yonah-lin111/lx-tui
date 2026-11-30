@@ -146,10 +146,10 @@
 - [x] 修改 `src/event/session.rs`：`poll_active_agents_with_tracker` 在取得 `ForegroundProcess` 后补采 `platform::process_cwd(fg.pid)` 写入 `pane.terminal_agent_cwd` 并触发 `apply_agent_cwd_signal`；接入低频 git 刷新调度。
 
 ### 3.3 右键菜单与手动 `Bind worktree` 弹窗
-- [ ] 修改 `src/app/overlay.rs`、`src/app/update/menu/agent.rs`、`src/ui/overlay/menu.rs`、`src/ui/text/workspace.rs`：
+- [x] 修改 `src/app/overlay/mod.rs`、`src/app/overlay/bind_worktree.rs`、`src/app/update/menu/agent.rs`、`src/ui/overlay/menu.rs`、`src/ui/text/workspace.rs`：
   - 新增 `MenuCommand::BindAgentWorktree`、`MenuCommand::UnbindAgentWorktree`（行内二次确认 `Confirm unbind worktree`）、`MenuCommand::OpenAgentWorktree`；
   - 新增 `Overlay::BindWorktree(BindWorktreeDialog)` 及英文文案常量。
-- [ ] 新建 `src/ui/overlay/bind_worktree.rs`（≤ 300 行）并接入 `src/ui/overlay/mod.rs`、`src/event/overlay/mod.rs`、`src/event/mouse/`：实现弹窗渲染、搜索过滤、滚动条、点击/键盘确认与关闭。
+- [x] 新建 `src/ui/overlay/bind_worktree.rs`（≤ 300 行）并接入 `src/ui/overlay.rs`、`src/event/overlay/mod.rs`、`src/event/overlay/bind_worktree.rs`、`src/event/mouse/`：实现弹窗渲染、搜索过滤、滚动条、点击/键盘确认与关闭。
 
 ### 3.4 左侧栏 Agents 2 / 3 行混排渲染与命中重构
 - [ ] 修改 `src/ui/left_panel/agents.rs`：

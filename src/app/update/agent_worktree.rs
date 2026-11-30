@@ -288,6 +288,329 @@ pub fn sync_agent_worktrees_on_git_refresh(
     changed
 }
 
+/// 打开侧栏 Agents `Bind worktree` 弹窗：汇总仓库下全部非 bare linked worktree 并触发异步刷新。
+pub fn open_bind_worktree_dialog(
+    state: &mut AppState,
+    workspace: usize,
+    tab: usize,
+    pane: PaneId,
+    kind: AgentKind,
+) {
+    let Some(ws) = state.workspaces.get(workspace) else {
+        return;
+    };
+    let Some(git_meta) = ws.git.clone() else {
+        return;
+    };
+    let Some(target_pane) = ws.tabs.get(tab).and_then(|t| t.pane(pane)) else {
+        return;
+    };
+    if !target_pane.accepts_agent_title(kind) {
+        return;
+    }
+    let current_path = target_pane.bound_worktree(kind).map(|b| b.path.clone());
+    let repo_root = git_meta.repo_root.clone();
+    let entries = state
+        .repo_worktrees
+        .get(&repo_root)
+        .or_else(|| state.repo_worktrees.get(&canon_path(&repo_root)))
+        .cloned()
+        .unwrap_or_default();
+    let candidates = build_worktree_dialog_entries(&repo_root, &entries);
+    if let Some(ws_cwd) = ws.cwd.clone() {
+        super::worktree::request_git_refresh(state, &ws_cwd);
+    }
+    state.bind_worktree_click = None;
+    state.bind_worktree_scroll_drag = None;
+    state.overlay = Some(crate::app::overlay::Overlay::BindWorktree(
+        crate::app::overlay::BindWorktreeDialog::new(
+            workspace,
+            tab,
+            pane,
+            kind,
+            current_path,
+            candidates,
+        ),
+    ));
+}
+
+/// 构造弹窗候选项：排除主 checkout 与 bare 项，展示名优先去 `worktree/` 前缀分支名。
+pub(crate) fn build_worktree_dialog_entries(
+    repo_root: &Path,
+    entries: &[git::WorktreeEntry],
+) -> Vec<crate::app::overlay::BindWorktreeEntry> {
+    let canon_root = canon_path(repo_root);
+    entries
+        .iter()
+        .filter(|e| !e.is_bare && !same_checkout_path(&e.path, &canon_root))
+        .map(|entry| {
+            let path = canon_path(&entry.path);
+            let display_name = AgentWorktreeBinding {
+                path: path.clone(),
+                branch: entry.branch.clone(),
+                manual: true,
+            }
+            .display_name();
+            let relative_path = path
+                .strip_prefix(&canon_root)
+                .ok()
+                .and_then(|rel| rel.to_str())
+                .filter(|rel| !rel.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    crate::app::state::workspace_label(
+                        &path,
+                        crate::app::state::home_dir().as_deref(),
+                    )
+                });
+            crate::app::overlay::BindWorktreeEntry {
+                path,
+                branch: entry.branch.clone(),
+                display_name,
+                relative_path,
+            }
+        })
+        .collect()
+}
+
+/// 若当前正打开指向同一仓库的 `BindWorktree` 弹窗，Git 刷新后同步刷新其候选列表。
+pub(super) fn refresh_bind_worktree_dialog(state: &mut AppState, repo_root: &Path) {
+    let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) = state.overlay.as_ref() else {
+        return;
+    };
+    let Some(ws) = state.workspaces.get(dialog.workspace) else {
+        return;
+    };
+    if !ws
+        .git
+        .as_ref()
+        .is_some_and(|g| same_checkout_path(&g.repo_root, repo_root))
+    {
+        return;
+    }
+    let entries = state
+        .repo_worktrees
+        .get(repo_root)
+        .or_else(|| state.repo_worktrees.get(&canon_path(repo_root)))
+        .cloned()
+        .unwrap_or_default();
+    let updated = build_worktree_dialog_entries(repo_root, &entries);
+    if let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) = state.overlay.as_mut() {
+        let prev_selected = dialog.selected_worktree().map(|e| e.path.clone());
+        dialog.worktrees = updated;
+        if let Some(prev_path) = prev_selected
+            && let Some(pos) = dialog
+                .filtered_indices()
+                .iter()
+                .position(|&idx| dialog.worktrees[idx].path == prev_path)
+        {
+            dialog.selected = pos;
+        } else {
+            let max = dialog.filtered_indices().len().saturating_sub(1);
+            dialog.selected = dialog.selected.min(max);
+        }
+    }
+}
+
+/// 解除侧栏 Agent 的 git worktree 绑定。
+pub fn unbind_agent_worktree(
+    state: &mut AppState,
+    workspace: usize,
+    tab: usize,
+    pane: PaneId,
+    kind: AgentKind,
+) -> bool {
+    let Some(pane_state) = state
+        .workspaces
+        .get_mut(workspace)
+        .and_then(|ws| ws.tabs.get_mut(tab))
+        .and_then(|t| t.pane_mut(pane))
+    else {
+        return false;
+    };
+    if pane_state.bound_worktree(kind).is_none() {
+        return false;
+    }
+    pane_state.terminal_agent_worktree = None;
+    if pane_state.agent.is_none()
+        && pane_state.terminal_agent_exited
+        && pane_state.terminal_agent_title.is_none()
+        && pane_state.terminal_agent_session.is_none()
+    {
+        pane_state.terminal_agent_exited = false;
+        pane_state.terminal_agent_command = None;
+    }
+    super::workspace::mark_workspace_layout_dirty(state, workspace);
+    true
+}
+
+/// 从侧栏 Agents 右键打开已绑定的 git worktree 为独立工作区（走工作区信任校验）。
+pub fn open_bound_agent_worktree(
+    state: &mut AppState,
+    workspace: usize,
+    tab: usize,
+    pane: PaneId,
+    kind: AgentKind,
+) -> bool {
+    let target = {
+        let Some(ws) = state.workspaces.get(workspace) else {
+            return false;
+        };
+        let Some(git_meta) = ws.git.as_ref() else {
+            return false;
+        };
+        let Some(binding) = ws
+            .tabs
+            .get(tab)
+            .and_then(|t| t.pane(pane))
+            .and_then(|p| p.bound_worktree(kind))
+        else {
+            return false;
+        };
+        crate::app::state::UnopenedWorktreeTarget {
+            repo_root: git_meta.repo_root.clone(),
+            path: binding.path.clone(),
+            branch: binding.branch.clone(),
+            main_branch: git_meta.main_branch.clone(),
+        }
+    };
+    super::worktree::open_unopened_worktree(state, target);
+    true
+}
+
+/// 上下移动 `Bind worktree` 弹窗高亮；返回是否变化。
+pub fn move_bind_worktree_selection(state: &mut AppState, delta: isize) -> bool {
+    let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) = state.overlay.as_mut() else {
+        return false;
+    };
+    dialog.move_selection(delta)
+}
+
+/// 鼠标点选 `Bind worktree` 弹窗某一行；返回是否变化。
+pub fn set_bind_worktree_selection(state: &mut AppState, index: usize) -> bool {
+    let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) = state.overlay.as_mut() else {
+        return false;
+    };
+    dialog.select(index)
+}
+
+/// `Bind worktree` 弹窗行双击判定。
+pub fn bind_worktree_double_click(state: &mut AppState, index: usize, now: Instant) -> bool {
+    if !matches!(
+        state.overlay,
+        Some(crate::app::overlay::Overlay::BindWorktree(_))
+    ) {
+        return false;
+    }
+    let double = state.bind_worktree_click.is_some_and(|(last, at)| {
+        last == index
+            && now.saturating_duration_since(at) <= crate::app::update::PROMPT_DOUBLE_CLICK_WINDOW
+    });
+    state.bind_worktree_click = if double { None } else { Some((index, now)) };
+    double
+}
+
+/// 滚轮滚动 `Bind worktree` 弹窗列表视口；返回是否变化。
+pub fn scroll_bind_worktree(
+    state: &mut AppState,
+    delta: isize,
+    start: usize,
+    visible: usize,
+) -> bool {
+    let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) = state.overlay.as_mut() else {
+        return false;
+    };
+    dialog.scroll_viewport(delta, start, visible)
+}
+
+/// 直接设置 `Bind worktree` 弹窗列表视口起点；返回是否变化。
+pub fn set_bind_worktree_viewport(state: &mut AppState, offset: usize, visible: usize) -> bool {
+    let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) = state.overlay.as_mut() else {
+        return false;
+    };
+    dialog.set_viewport(offset, visible)
+}
+
+/// `Bind worktree` 弹窗按键路由。
+pub fn apply_bind_worktree_key(state: &mut AppState, key: crate::app::actions::OverlayKey) {
+    use crate::app::actions::OverlayKey;
+    match key {
+        OverlayKey::Esc => super::menu::close_overlay(state),
+        OverlayKey::Up => {
+            move_bind_worktree_selection(state, -1);
+        }
+        OverlayKey::Down => {
+            move_bind_worktree_selection(state, 1);
+        }
+        OverlayKey::Enter => commit_selected_agent_worktree(state),
+        _ => {
+            let changed = {
+                let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) =
+                    state.overlay.as_mut()
+                else {
+                    return;
+                };
+                let before = dialog.query.text().to_string();
+                if dialog.query.apply_edit_key(key) && dialog.query.text() != before {
+                    dialog.normalize_selection();
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                state.bind_worktree_click = None;
+                state.bind_worktree_scroll_drag = None;
+            }
+        }
+    }
+}
+
+/// 确认手动绑定高亮的 linked worktree（`manual = true`），关闭弹窗并弹全局顶部 Toast。
+pub fn commit_selected_agent_worktree(state: &mut AppState) {
+    let Some(crate::app::overlay::Overlay::BindWorktree(dialog)) = state.overlay.as_ref() else {
+        return;
+    };
+    let Some(chosen) = dialog.selected_worktree().cloned() else {
+        return;
+    };
+    let (workspace_idx, tab_idx, pane_id, kind) =
+        (dialog.workspace, dialog.tab, dialog.pane, dialog.kind);
+
+    let Some(pane_state) = state
+        .workspaces
+        .get_mut(workspace_idx)
+        .and_then(|ws| ws.tabs.get_mut(tab_idx))
+        .and_then(|t| t.pane_mut(pane_id))
+        .filter(|p| p.accepts_agent_title(kind))
+    else {
+        super::menu::close_overlay(state);
+        return;
+    };
+    pane_state.set_agent_worktree(
+        kind,
+        Some(AgentWorktreeBinding {
+            path: chosen.path,
+            branch: chosen.branch,
+            manual: true,
+        }),
+    );
+    super::workspace::mark_workspace_layout_dirty(state, workspace_idx);
+    state.overlay = None;
+    state.bind_worktree_click = None;
+    state.bind_worktree_scroll_drag = None;
+    super::interaction::show_toast_at(
+        state,
+        None,
+        crate::app::toast::Toast::new(
+            crate::app::toast::ToastKind::Default,
+            crate::ui::text::TOAST_WORKTREE_BOUND,
+            None,
+            Instant::now(),
+        ),
+    );
+}
+
 #[cfg(test)]
 #[path = "agent_worktree/tests.rs"]
 mod tests;
