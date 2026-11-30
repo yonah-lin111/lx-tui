@@ -253,6 +253,9 @@ fn restore_skips_legacy_lx_agent_slot_and_dirty_workspace_and_delete_evicts_cach
             terminal_agent_exited: false,
             terminal_session_id: None,
             terminal_session_title: None,
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_manual: false,
             title: Some("Bad".to_string()),
             prompt_item_id: None,
             prompt_page_id: None,
@@ -380,6 +383,9 @@ fn retained_exited_terminal_agent_persists_without_auto_relaunch() {
             terminal_agent_exited: true,
             terminal_session_id: None,
             terminal_session_title: None,
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_manual: false,
             title: None,
             prompt_item_id: None,
             prompt_page_id: None,
@@ -566,6 +572,9 @@ fn restore_silently_skips_removed_legacy_agent_kinds() {
             terminal_agent_exited: false,
             terminal_session_id: Some("legacy-ses".to_string()),
             terminal_session_title: Some("Old".to_string()),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_manual: false,
             title: Some("Old Gemini".to_string()),
             prompt_item_id: None,
             prompt_page_id: None,
@@ -582,4 +591,85 @@ fn restore_silently_skips_removed_legacy_agent_kinds() {
     assert!(pane.agent.is_none());
     assert!(pane.pending_launch.is_none());
     assert!(pane.terminal_agent_session.is_none());
+}
+
+#[test]
+fn restore_workspace_layout_restores_existing_worktree_and_drops_missing_dir() {
+    let dir = std::env::temp_dir().join(format!(
+        "lx-tui-layout-wt-{}-{}",
+        std::process::id(),
+        crate::db::now_ms()
+    ));
+    let ws_path = dir.join("repo");
+    let wt_alive = dir.join("wt-alive");
+    let wt_missing = dir.join("wt-missing");
+    std::fs::create_dir_all(&ws_path).expect("ws dir");
+    std::fs::create_dir_all(&wt_alive).expect("wt alive");
+
+    let db = crate::db::Database::open_in_memory().expect("db");
+    db.trust_workspace(&ws_path, "repo").expect("trust");
+    let mut persistence = Persistence::with_database(db);
+
+    let mut base = AppState::demo();
+    base.workspaces[0] = Workspace::single_terminal("repo".to_string(), Some(ws_path.clone()));
+    base.workspaces[0].tabs.push(Tab::single_terminal());
+    let p0 = base.workspaces[0].tabs[0].root_pane().expect("p0");
+    let p1 = base.workspaces[0].tabs[1].root_pane().expect("p1");
+    if let Some(pane) = base.pane_mut_anywhere(p0) {
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: crate::detect::AgentKind::Claude,
+            state: crate::detect::AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_worktree = Some((
+            crate::detect::AgentKind::Claude,
+            crate::app::state::AgentWorktreeBinding {
+                path: wt_alive.clone(),
+                branch: Some("feat/alive".to_string()),
+                manual: true,
+            },
+        ));
+    }
+    if let Some(pane) = base.pane_mut_anywhere(p1) {
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: crate::detect::AgentKind::OpenCode,
+            state: crate::detect::AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_worktree = Some((
+            crate::detect::AgentKind::OpenCode,
+            crate::app::state::AgentWorktreeBinding {
+                path: wt_missing,
+                branch: Some("feat/missing".to_string()),
+                manual: false,
+            },
+        ));
+    }
+    let persisted = base.workspaces[0].to_persisted_layout();
+    persistence
+        .with_db(|db| db.save_workspace_layout(&ws_path, &persisted))
+        .expect("save");
+
+    let mut restored = AppState::demo();
+    restored.workspaces[0] = Workspace::single_terminal("repo".to_string(), Some(ws_path));
+    assert!(persistence.restore_workspace_layout(&mut restored, 0));
+
+    let rp0 = restored.workspaces[0].tabs[0].root_pane().expect("rp0");
+    let rp1 = restored.workspaces[0].tabs[1].root_pane().expect("rp1");
+    let wt0 = restored
+        .pane_anywhere(rp0)
+        .and_then(|p| p.bound_worktree(crate::detect::AgentKind::Claude))
+        .expect("alive worktree restored");
+    assert_eq!(wt0.path, super::canonical_path(&wt_alive));
+    assert_eq!(wt0.branch.as_deref(), Some("feat/alive"));
+    assert!(wt0.manual);
+    assert!(
+        restored
+            .pane_anywhere(rp1)
+            .and_then(|p| p.bound_worktree(crate::detect::AgentKind::OpenCode))
+            .is_none(),
+        "missing worktree dir must be discarded on restore"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

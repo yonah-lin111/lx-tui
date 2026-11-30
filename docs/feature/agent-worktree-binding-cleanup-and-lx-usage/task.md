@@ -128,11 +128,11 @@
 ## Phase 3：左侧栏 Agents Git Worktree 绑定、自动记录与 2/3 行混排渲染
 
 ### 3.1 状态与持久化接入
-- [ ] 修改 `src/app/state/pane.rs`：新增 `AgentWorktreeBinding { path, branch, manual }` 及 `display_name()`；`Pane` 新增 `terminal_agent_worktree: Option<(AgentKind, AgentWorktreeBinding)>`、`terminal_agent_cwd: Option<PathBuf>` 及 getter/setter。
-- [ ] 修改 `src/db/workspace_layout.rs`、`src/app/state/workspace_layout.rs`、`src/db/service/layout.rs`：
+- [x] 修改 `src/app/state/pane.rs`：新增 `AgentWorktreeBinding { path, branch, manual }` 及 `display_name()`；`Pane` 新增 `terminal_agent_worktree: Option<(AgentKind, AgentWorktreeBinding)>`、`terminal_agent_cwd: Option<PathBuf>` 及 getter/setter。
+- [x] 修改 `src/db/workspace_layout.rs`、`src/app/state/workspace_layout.rs`、`src/db/service/layout.rs`：
   - `PersistedAgent` 读写 `worktree_path` / `worktree_branch` / `worktree_manual`；
   - 启动/打开工作区恢复时校验目录存在性，不存在则丢弃，保留原启动目录不强切。
-- [ ] 在 `src/db/workspace_layout/tests.rs` 补充 worktree 字段往返持久化与目录缺失忽略测试。
+- [x] 在 `src/db/workspace_layout/tests.rs` 与 `src/db/service/layout/tests.rs` 补充 worktree 字段往返持久化与目录缺失忽略测试。
 
 ### 3.2 多信号自动探测与保守归属引擎
 - [ ] 新建 `src/app/update/agent_worktree.rs`（≤ 450 行）：

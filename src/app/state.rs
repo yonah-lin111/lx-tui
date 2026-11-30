@@ -71,8 +71,8 @@ pub use lx::{
 pub use openclaw::OpenClawRuntimeState;
 pub use openclaw_notice::{MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind};
 pub use pane::{
-    AgentPromptRef, AgentSessionBinding, AgentTitleOverride, Direction, Pane, PaneKind, PaneView,
-    PendingAgentLaunch, SidebarAgentEntry, Tab,
+    AgentPromptRef, AgentSessionBinding, AgentTitleOverride, AgentWorktreeBinding, Direction, Pane,
+    PaneKind, PaneView, PendingAgentLaunch, SidebarAgentEntry, Tab,
 };
 pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory};
 pub use sidebar_agents::AgentPromptPairState;

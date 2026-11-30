@@ -40,6 +40,7 @@ impl AppState {
                         state: agent_state,
                         exited: pane.agent.is_none() && pane.terminal_agent_exited,
                         has_session: pane.bound_session(kind).is_some(),
+                        has_worktree: pane.bound_worktree(kind).is_some(),
                     });
                 }
             }

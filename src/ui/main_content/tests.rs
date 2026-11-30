@@ -113,6 +113,8 @@ fn pane_with(view: PaneView, terminal: Terminal) -> Pane {
         restoring_agent: None,
         terminal_agent_exited: false,
         terminal_agent_session: None,
+        terminal_agent_worktree: None,
+        terminal_agent_cwd: None,
         terminal_agent_pid: None,
         terminal_in_shell: true,
     }

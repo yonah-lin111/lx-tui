@@ -197,6 +197,9 @@ impl Workspace {
                                     .or_else(|| {
                                         pane.terminal_agent_session.as_ref().map(|(kind, _)| *kind)
                                     })
+                                    .or_else(|| {
+                                        pane.terminal_agent_worktree.as_ref().map(|(kind, _)| *kind)
+                                    })
                             })
                             .flatten()
                     });
@@ -227,6 +230,11 @@ impl Workspace {
                         session_binding.map(|binding| binding.session_id.clone());
                     let terminal_session_title =
                         session_binding.and_then(|binding| binding.title.clone());
+                    let worktree_binding = pane.bound_worktree(kind);
+                    let worktree_path =
+                        worktree_binding.map(|b| b.path.to_string_lossy().into_owned());
+                    let worktree_branch = worktree_binding.and_then(|b| b.branch.clone());
+                    let worktree_manual = worktree_binding.is_some_and(|b| b.manual);
                     agents.push(PersistedAgent {
                         tab_position,
                         pane_ordinal,
@@ -243,6 +251,9 @@ impl Workspace {
                         terminal_agent_exited: exited_retained,
                         terminal_session_id,
                         terminal_session_title,
+                        worktree_path,
+                        worktree_branch,
+                        worktree_manual,
                         title,
                         prompt_item_id,
                         prompt_page_id,
