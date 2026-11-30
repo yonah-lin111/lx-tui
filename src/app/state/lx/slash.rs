@@ -109,6 +109,8 @@ pub enum SlashCommand {
     Compact,
     /// `/recap`：生成最近对话的接续回顾。
     Recap,
+    /// `/usage`（别名 `/cost`、`/stats`）：展示整棵会话树的用量与花费统计卡。
+    Usage,
     /// `/subagents`（别名 `/agents`）：打开后台子 agent 面板。
     Subagents,
     /// `/rename`（别名 `/title`）：重命名当前会话。
@@ -141,7 +143,7 @@ pub enum SlashCommand {
 
 impl SlashCommand {
     /// 全部命令（固定顺序）。
-    pub const ALL: [SlashCommand; 16] = [
+    pub const ALL: [SlashCommand; 17] = [
         SlashCommand::Model,
         SlashCommand::Resume,
         SlashCommand::Fork,
@@ -149,6 +151,7 @@ impl SlashCommand {
         SlashCommand::Rewind,
         SlashCommand::Compact,
         SlashCommand::Recap,
+        SlashCommand::Usage,
         SlashCommand::Subagents,
         SlashCommand::Rename,
         SlashCommand::Connect,
@@ -191,6 +194,7 @@ impl SlashCommand {
             Self::Rewind => "rewind",
             Self::Compact => "compact",
             Self::Recap => "recap",
+            Self::Usage => "usage",
             Self::Subagents => "subagents",
             Self::Rename => "rename",
             Self::Connect => "connect",
@@ -218,6 +222,7 @@ impl SlashCommand {
             Self::Rewind => &["undo"],
             Self::Compact => &["summarize"],
             Self::Recap => &[],
+            Self::Usage => &["cost", "stats"],
             Self::Subagents => &["agents"],
             Self::Rename => &["title"],
             Self::Connect => &[],
@@ -245,6 +250,7 @@ impl SlashCommand {
             Self::Rewind => "/rewind",
             Self::Compact => "/compact",
             Self::Recap => "/recap",
+            Self::Usage => "/usage",
             Self::Subagents => "/subagents",
             Self::Rename => "/rename",
             Self::Connect => "/connect",
@@ -272,6 +278,7 @@ impl SlashCommand {
             Self::Rewind => "Undo the latest turn (files and conversation)",
             Self::Compact => crate::ui::text::LX_COMPACT_COMMAND_DESC,
             Self::Recap => crate::ui::text::LX_RECAP_COMMAND_DESC,
+            Self::Usage => crate::ui::text::LX_USAGE_COMMAND_DESC,
             Self::Subagents => "Open background subagents panel",
             Self::Rename => crate::ui::text::LX_RENAME_COMMAND_DESC,
             Self::Connect => crate::ui::text::LX_CONNECT_COMMAND_DESC,

@@ -59,6 +59,7 @@ pub fn apply_rewind_effects(
                     | Effect::ExecuteDetailRewind(_)
                     | Effect::RevertModelSwitch(_)
                     | Effect::DeleteRecap(_)
+                    | Effect::DeleteUsageCard(_)
             )
         })
         .cloned()
@@ -75,6 +76,7 @@ pub fn apply_rewind_effects(
                 | Effect::ExecuteDetailRewind(_)
                 | Effect::RevertModelSwitch(_)
                 | Effect::DeleteRecap(_)
+                | Effect::DeleteUsageCard(_)
         )
     });
     for effect in effects {
@@ -97,6 +99,7 @@ pub fn apply_rewind_effects(
             }
             Effect::RevertModelSwitch(request) => revert_model_switch(state, persistence, request),
             Effect::DeleteRecap(request) => delete_recap(state, persistence, request),
+            Effect::DeleteUsageCard(request) => delete_usage_card(state, persistence, request),
             _ => {}
         }
     }
@@ -239,6 +242,72 @@ fn delete_recap(
                 request.pane,
                 crate::app::state::InputHintLevel::Warning,
                 crate::ui::text::LX_RECAP_REWOUND,
+            );
+        }
+        Err(error) => {
+            crate::app::update::on_rewind_failed(state, request.pane, error.code());
+        }
+    }
+}
+
+/// `/usage` 卡片删除：同步 DB 事务后重载卡片列表并同步同会话窗格。
+fn delete_usage_card(
+    state: &mut AppState,
+    persistence: &Persistence,
+    request: crate::app::effects::UsageDeleteRequest,
+) {
+    let expected_revision = i64::try_from(request.expected_revision).unwrap_or(-1);
+    let result = persistence.delete_usage_card(
+        &request.workspace,
+        &request.session_id,
+        &request.message_id,
+        expected_revision,
+        &request.operation_id,
+    );
+    match result {
+        Ok(()) => {
+            let loaded = persistence.load_rewind_view(&request.workspace, &request.session_id);
+            for pane in state.all_pane_ids() {
+                if !state.pane_anywhere(pane).is_some_and(|target| {
+                    target.lx.chat.session_id.as_deref() == Some(request.session_id.as_str())
+                }) {
+                    continue;
+                }
+                match &loaded {
+                    Ok(view) => {
+                        crate::app::update::set_message_usage_cards(state, pane, &view.usage_cards);
+                        if let Some(target) = state.pane_mut_anywhere(pane) {
+                            target.lx.chat.revision = u64::try_from(view.revision).unwrap_or(0);
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "usage card deleted but reload failed");
+                        if let Some(target) = state.pane_mut_anywhere(pane) {
+                            target.lx.usage_cards.entries.remove(&request.message_id);
+                        }
+                    }
+                }
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target.lx.clear_rewind();
+                    if matches!(
+                        target.lx.slash,
+                        Some(crate::app::state::SlashPanel::Rewind(_))
+                    ) {
+                        target.lx.slash = None;
+                    }
+                    target.lx.chat.follow_bottom = true;
+                }
+                crate::app::update::refresh_lx_status(state, pane);
+            }
+            crate::app::update::show_lx_toast(
+                state,
+                request.pane,
+                crate::app::toast::Toast::new(
+                    crate::app::toast::ToastKind::Default,
+                    crate::ui::text::LX_USAGE_REWOUND,
+                    Some(request.pane),
+                    std::time::Instant::now(),
+                ),
             );
         }
         Err(error) => {
@@ -404,6 +473,7 @@ pub fn handle_rewind_finished(
                         target.lx.permission_switch.reset();
                         target.lx.cwd_switch.reset();
                         target.lx.recap.reset();
+                        target.lx.usage_cards.reset();
                         target.lx.clear_rewind();
                         target.lx.reset_session_sandbox_state();
                         crate::app::update::sync_lx_mention_root(state, target_pane);
@@ -478,6 +548,11 @@ pub fn handle_rewind_finished(
                                 crate::app::update::set_sandbox_rules(state, other, rules);
                             }
                             crate::app::update::set_message_recaps(state, other, &view.recaps);
+                            crate::app::update::set_message_usage_cards(
+                                state,
+                                other,
+                                &view.usage_cards,
+                            );
                             if let Some(selection) = &restored_selection
                                 && let Some(target) = state.pane_mut_anywhere(other)
                             {

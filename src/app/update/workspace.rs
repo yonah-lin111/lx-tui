@@ -571,7 +571,10 @@ fn clear_pane_interaction_state(state: &mut AppState, pane: PaneId) {
     {
         state.lx_history_scroll_drag = None;
     }
-    if state.task_list_scroll_drag.is_some_and(|(id, _)| id == pane) {
+    if state
+        .task_list_scroll_drag
+        .is_some_and(|(id, _)| id == pane)
+    {
         state.task_list_scroll_drag = None;
     }
     if state

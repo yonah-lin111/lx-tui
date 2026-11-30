@@ -38,6 +38,7 @@ pub mod shell;
 pub mod slash;
 pub mod stop;
 pub mod task;
+pub mod usage;
 pub mod web;
 
 use history::HistoryBrowse;
@@ -106,6 +107,7 @@ pub use slash::{
 };
 pub use stop::{StopAction, StopAvailability, StopPanel};
 pub use task::{AgentFilter, ProcessEntry, TaskPage, TaskTab};
+pub use usage::{LxUsageCards, MessageUsageCardView};
 pub use web::{
     AI_WEB_DEEPSEEK_SESSION_PREFIX, AI_WEB_GEMINI_SESSION_PREFIX, AI_WEB_GROK_SESSION_PREFIX,
     AI_WEB_SESSION_PREFIX, AiWebConfig, AiWebSite, DeepseekThinkingMode, GeminiThinkingLevel,
@@ -261,6 +263,8 @@ pub struct Lx {
     pub cwd_switch: LxCwdSwitch,
     /// 本会话回顾：已生成条目、在途请求与自动触发进度。
     pub recap: LxRecap,
+    /// 本会话 `/usage` 内联快照卡片集合（按消息 ID 挂接）。
+    pub usage_cards: LxUsageCards,
     /// 运行时 Hook 状态机（300ms/600ms 防闪烁、持久化卡片与待审查计数）。
     pub hooks: LxHooksState,
     /// 本页自己的 toast 槽；`Some` 时覆盖绘制在**窗格内容区内部**。
@@ -372,6 +376,7 @@ impl Lx {
                 .iter()
                 .any(|sw| sw.source == crate::db::chat::CwdSwitchSource::User)
             || !self.recap.is_empty()
+            || !self.usage_cards.is_empty()
             || !self.hooks.is_empty()
     }
 
@@ -439,6 +444,7 @@ impl Lx {
             permission_switch: LxPermissionSwitch::default(),
             cwd_switch: LxCwdSwitch::default(),
             recap: LxRecap::default(),
+            usage_cards: LxUsageCards::default(),
             hooks: LxHooksState::default(),
             toast: None,
             task: None,

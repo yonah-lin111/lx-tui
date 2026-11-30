@@ -648,6 +648,7 @@ pub fn on_ai_web_session_loaded(
     target.lx.model_switch.reset();
     target.lx.cwd_switch.reset();
     target.lx.recap.reset();
+    target.lx.usage_cards.reset();
     target.lx.clear_rewind();
     target.lx.web_report = None;
     target.lx.ai_web_site_focus = false;

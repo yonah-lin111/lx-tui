@@ -394,6 +394,7 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
             }
         }
         SlashCommand::Recap => super::recap::recap_command(state, pane),
+        SlashCommand::Usage => super::usage::usage_command(state, pane),
         SlashCommand::Subagents => super::session::open_subagents_page(state, pane),
         SlashCommand::Connect => super::connect::open_connect_panel(state, pane),
         SlashCommand::Mcp => super::mcp::open_mcp_panel(state, pane),

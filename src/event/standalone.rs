@@ -282,6 +282,7 @@ async fn run_loop(
         );
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
+        dirty |= chat::apply_usage_effects(state, persistence);
         dirty |= chat::prune_pending_guards(state, &mut chat_streams);
         dirty |= chat::pump_user_shells(state, &mut chat_streams, &sender, persistence);
         dirty |= chat::apply_process_effects(state, &mut chat_streams);

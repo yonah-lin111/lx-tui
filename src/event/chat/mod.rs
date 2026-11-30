@@ -30,6 +30,7 @@ pub(crate) mod subagent;
 mod timeline;
 pub mod title;
 mod tool_calls;
+pub mod usage;
 pub mod user_shell;
 pub mod web;
 
@@ -41,6 +42,7 @@ pub use process_page::{
     sync_background_task_counts, tick_task_pages,
 };
 pub use recap::apply_recap_effects;
+pub use usage::apply_usage_effects;
 pub use user_shell::pump_user_shells;
 // 工具握手与时间线辅助的实现在子模块；本模块保留唯一入口。
 pub use timeline::DRAFT_EXCEEDS_CONTEXT_CODE;
@@ -267,6 +269,11 @@ impl ChatStreams {
     /// 取消一条指定轮次流（供事件层清理模块调用）。
     pub(crate) fn cancel_stream(&mut self, key: &RequestKey) -> bool {
         self.cancel(key)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_test_cancel(&mut self, key: RequestKey, tx: watch::Sender<bool>) {
+        self.cancels.insert(key, tx);
     }
 
     /// 该进程本次输出快照是否到落库时间（每进程最多一个待合并快照）。

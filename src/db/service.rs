@@ -660,6 +660,8 @@ impl Persistence {
             | Effect::RevertCompact(_)
             | Effect::RevertModelSwitch(_)
             | Effect::DeleteRecap(_)
+            | Effect::RequestUsageSnapshot(_)
+            | Effect::DeleteUsageCard(_)
             | Effect::GenerateSessionTitle { .. }
             | Effect::GenerateRecap { .. }
             | Effect::GeneratePromptBlockTitle { .. }
@@ -756,6 +758,8 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::RevertCompact(_)
             | Effect::RevertModelSwitch(_)
             | Effect::DeleteRecap(_)
+            | Effect::RequestUsageSnapshot(_)
+            | Effect::DeleteUsageCard(_)
             | Effect::GenerateSessionTitle { .. }
             | Effect::GenerateRecap { .. }
             | Effect::GeneratePromptBlockTitle { .. }

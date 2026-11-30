@@ -525,6 +525,10 @@ pub enum Effect {
     RevertModelSwitch(ModelSwitchRevertRequest),
     /// 删除一条消息 recap（只删回顾，不动消息与文件）。
     DeleteRecap(RecapDeleteRequest),
+    /// 聚合当前会话树用量并生成/刷新内联 `/usage` 卡片。
+    RequestUsageSnapshot(UsageSnapshotRequest),
+    /// 删除一条 `/usage` 卡片（只删卡片，不动消息与文件）。
+    DeleteUsageCard(UsageDeleteRequest),
     /// 后台生成新对话标题（首轮提交后并行触发，不阻塞主对话流）。
     GenerateSessionTitle {
         workspace: PathBuf,
@@ -1022,6 +1026,31 @@ pub struct RecapDeleteRequest {
     pub workspace: PathBuf,
     pub session_id: String,
     /// 被删 recap 挂接的 assistant 消息 id（表内唯一）。
+    pub message_id: String,
+    pub expected_revision: u64,
+    pub operation_id: String,
+}
+
+/// 一次 `/usage` 快照生成/刷新请求。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageSnapshotRequest {
+    pub pane: crate::tiling::PaneId,
+    pub workspace: PathBuf,
+    pub session_id: String,
+    /// 挂接的最新已落库消息 id（表内唯一）。
+    pub message_id: String,
+    pub end_turn: i64,
+    pub end_sequence: i64,
+    pub context_tokens: Option<u64>,
+    pub context_limit: Option<u64>,
+}
+
+/// 一次 `/usage` 卡片删除请求。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageDeleteRequest {
+    pub pane: crate::tiling::PaneId,
+    pub workspace: PathBuf,
+    pub session_id: String,
     pub message_id: String,
     pub expected_revision: u64,
     pub operation_id: String,

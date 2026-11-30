@@ -108,6 +108,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.model_switch.reset();
     target.lx.cwd_switch.reset();
     target.lx.recap.reset();
+    target.lx.usage_cards.reset();
     target.lx.hooks.reset_session();
     target.lx.clear_rewind();
     target.lx.strip_report_chips();
@@ -402,6 +403,7 @@ pub fn on_session_loaded_full(
     target.lx.model_switch.reset();
     target.lx.permission_switch.reset();
     target.lx.recap.reset();
+    target.lx.usage_cards.reset();
     target.lx.hooks.reset_session();
     target.lx.clear_rewind();
     target.lx.web_report = None;
@@ -593,6 +595,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.model_switch.reset();
         target.lx.cwd_switch.reset();
         target.lx.recap.reset();
+        target.lx.usage_cards.reset();
         target.lx.clear_rewind();
         target.lx.web_report = None;
         target.lx.ai_web_site_focus = false;

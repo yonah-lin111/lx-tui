@@ -95,17 +95,17 @@
 - [x] 新建 `src/db/chat/usage_card/tests.rs`：覆盖 Main + 嵌套 Subagents + BTW + External + 无定价/部分定价 + 同消息 UPSERT + `delete_usage_card` 乐观锁与级联删除。
 
 ### 2.4 `/usage` 状态、命令分派与 `/rewind` 集成
-- [ ] 新建 `src/app/state/lx/usage.rs`：定义 `MessageUsageCardView`、`LxUsageCards`（含 `entries: HashMap<String, MessageUsageCardView>` 与 `expanded: HashSet<String>`）。
-- [ ] 修改 `src/app/state/lx/chat.rs` / `src/app/state/lx.rs`：挂入 `usage_cards: LxUsageCards`，并在 `reset_session_view()` 中重置。
-- [ ] 修改 `src/app/state/lx/slash.rs` 与 `src/ui/text.rs`：新增 `SlashCommand::Usage`（仅 `ALL`，别名 `cost`/`stats`，英文描述 `LX_USAGE_COMMAND_DESC`）及卡片/toast 英文文案常量。
-- [ ] 修改 `src/app/state/lx/rewind.rs`：新增 `RewindAction::DeleteUsage`、`RewindTargetKind::Usage`、`RewindPanel::for_usage()`。
-- [ ] 修改 `src/app/effects.rs`：新增 `UsageSnapshotRequest`、`UsageDeleteRequest`、`Effect::RequestUsageSnapshot`、`Effect::DeleteUsageCard`。
-- [ ] 新建 `src/app/update/chat/usage.rs`：实现 `usage_command`（入口校验、空会话 lx toast、流式允许、入队请求）、`apply_usage_card`（同步全部同会话窗格）、`set_usage_cards`、`toggle_usage_card`。
-- [ ] 修改 `src/app/update/chat/slash.rs`：分派 `SlashCommand::Usage => super::usage::usage_command(state, pane)`。
-- [ ] 修改 `src/app/update/chat/rewind.rs`（注意 ≤ 1000 行，必要时将 `apply_usage_enter` 放 `src/app/update/chat/usage.rs`）：
+- [x] 新建 `src/app/state/lx/usage.rs`：定义 `MessageUsageCardView`、`LxUsageCards`。
+- [x] 修改 `src/app/state/lx/chat.rs` / `src/app/state/lx.rs`：挂入 `usage_cards: LxUsageCards`，并在会话切换/复位路径中重置。
+- [x] 修改 `src/app/state/lx/slash.rs` 与 `src/ui/text.rs`：新增 `SlashCommand::Usage`（仅 `ALL`，别名 `cost`/`stats`，英文描述 `LX_USAGE_COMMAND_DESC`）及卡片/toast 英文文案常量。
+- [x] 修改 `src/app/state/lx/rewind.rs`：新增 `RewindAction::DeleteUsage`、`RewindTargetKind::Usage`、`RewindPanel::for_usage()`。
+- [x] 修改 `src/app/effects.rs`：新增 `UsageSnapshotRequest`、`UsageDeleteRequest`、`Effect::RequestUsageSnapshot`、`Effect::DeleteUsageCard`。
+- [x] 新建 `src/app/update/chat/usage.rs`（并拆出 `src/app/update/chat/rewind_system.rs` 控制 `rewind.rs <= 1000` 行）：实现 `usage_command`、`apply_usage_card`、`set_message_usage_cards`、`toggle_usage_card`、`select_usage`、`apply_usage_enter`。
+- [x] 修改 `src/app/update/chat/slash.rs`：分派 `SlashCommand::Usage => super::usage::usage_command(state, pane)`。
+- [x] 修改 `src/app/update/chat/rewind.rs`：
   - `select_latest()` 纳入最新 `usage_cards`（按 `end_sequence` 排序，同 `sequence` 按 `created_at_ms` 优先最新）；
   - `open_panel` 构造 `RewindPanel::for_usage()`；`apply_enter` 分派 `DeleteUsage`。
-- [ ] 新建 `src/event/chat/usage.rs` 并接入 `src/event/mod.rs` / `src/event/standalone.rs` / `src/event/chat/rewind.rs` / `src/db/service/chat_load.rs`：
+- [x] 新建 `src/event/chat/usage.rs` 并接入 `src/event/mod.rs` / `src/event/standalone.rs` / `src/event/chat/rewind.rs` / `src/db/service/chat_load.rs`：
   - 处理 `Effect::RequestUsageSnapshot` 与 `Effect::DeleteUsageCard`；
   - 会话加载与普通 `/rewind` 重载时同步恢复 `usage_cards`。
 

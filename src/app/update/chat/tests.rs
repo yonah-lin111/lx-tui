@@ -29,6 +29,7 @@ mod system_rewind;
 mod task_page;
 mod thinking;
 mod timeline;
+mod usage;
 mod user_shell;
 mod viewport_anchor;
 

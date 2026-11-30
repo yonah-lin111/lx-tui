@@ -470,7 +470,9 @@ fn close(
         streams.interrupted_subagents.remove(&agent.agent_id);
         streams.paused_by_interrupt.remove(&agent.agent_id);
         streams.subagent_budgets.remove(&agent.agent_id);
-        streams.pinned_subagent_models.remove(&agent.child_session_id);
+        streams
+            .pinned_subagent_models
+            .remove(&agent.child_session_id);
         if let Some(pane) = state.pane_mut_anywhere(key.pane)
             && let Some(run) = pane.lx.agents.by_agent_mut(&agent.agent_id)
             && run.status == STATUS_IDLE

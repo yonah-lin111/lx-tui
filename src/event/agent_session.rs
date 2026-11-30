@@ -75,7 +75,15 @@ impl AgentSessionTracker {
             .retain(|pane, _| live_panes.contains(pane));
         self.consumed_argv
             .retain(|pane, _| live_panes.contains(pane));
-        self.last_seen_ts.retain(|(cwd, _), _| live_cwds.contains(cwd));
+        self.last_seen_ts
+            .retain(|(cwd, _), _| live_cwds.contains(cwd));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pane(&self, pane_id: PaneId) -> bool {
+        self.cached_argv.contains_key(&pane_id)
+            || self.last_osc_titles.contains_key(&pane_id)
+            || self.consumed_argv.contains_key(&pane_id)
     }
 
     /// 返回下一次自动同步的唤醒截止时刻（仅当有需要轮询的运行中 Agent 时）。
