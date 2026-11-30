@@ -897,13 +897,23 @@ fn ai_web_prompt_border_badge_renders_three_states_and_downgrades_on_narrow_widt
     let none_top: String = (rect.x..rect.right()).map(|x| grid.cell(x, 0).ch).collect();
     assert!(none_top.ends_with("─Prompt: None─"), "{none_top:?}");
 
-    // 窄宽 10 列：Active 降级为 `Prompt`；极窄 7 列：隐藏保留完整横线
+    // 窄宽 10 列：Active 降级为 `Prompt`、Off 降级为 `Off`、Unconfigured 降级为 `None`；极窄 7 列：隐藏保留完整横线
     let narrow = Rect::new(0, 0, 10, 3);
     let mut narrow_grid = Grid::new(narrow);
     reset(&mut narrow_grid, narrow);
     draw_ai_web_prompt_label(&mut narrow_grid, narrow, AiWebPromptIndicator::Active);
     let narrow_top: String = (0..10).map(|x| narrow_grid.cell(x, 0).ch).collect();
     assert_eq!(narrow_top, "───Prompt─", "{narrow_top:?}");
+
+    reset(&mut narrow_grid, narrow);
+    draw_ai_web_prompt_label(&mut narrow_grid, narrow, AiWebPromptIndicator::Off);
+    let narrow_off_top: String = (0..10).map(|x| narrow_grid.cell(x, 0).ch).collect();
+    assert_eq!(narrow_off_top, "──────Off─", "{narrow_off_top:?}");
+
+    reset(&mut narrow_grid, narrow);
+    draw_ai_web_prompt_label(&mut narrow_grid, narrow, AiWebPromptIndicator::Unconfigured);
+    let narrow_none_top: String = (0..10).map(|x| narrow_grid.cell(x, 0).ch).collect();
+    assert_eq!(narrow_none_top, "─────None─", "{narrow_none_top:?}");
 
     let tiny = Rect::new(0, 0, 7, 3);
     let mut tiny_grid = Grid::new(tiny);

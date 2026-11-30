@@ -111,10 +111,14 @@ pub(super) fn draw_ai_web_prompt_label(
             text::LX_AI_WEB_PROMPT_BADGE_ON,
             text::LX_AI_WEB_PROMPT_BADGE_ON_SHORT,
         ],
-        crate::app::state::AiWebPromptIndicator::Off => &[text::LX_AI_WEB_PROMPT_BADGE_OFF],
-        crate::app::state::AiWebPromptIndicator::Unconfigured => {
-            &[text::LX_AI_WEB_PROMPT_BADGE_NONE]
-        }
+        crate::app::state::AiWebPromptIndicator::Off => &[
+            text::LX_AI_WEB_PROMPT_BADGE_OFF,
+            text::LX_AI_WEB_PROMPT_BADGE_OFF_SHORT,
+        ],
+        crate::app::state::AiWebPromptIndicator::Unconfigured => &[
+            text::LX_AI_WEB_PROMPT_BADGE_NONE,
+            text::LX_AI_WEB_PROMPT_BADGE_NONE_SHORT,
+        ],
     };
     let label_style = style::ai_web_prompt_on_border(indicator);
     for label in candidates {

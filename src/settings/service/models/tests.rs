@@ -730,7 +730,7 @@ async fn oversized_put_body_is_rejected() {
 
     let huge = format!(
         r#"{{"providers": [{{"key": "p", "id": "p", "type": "openai-compatible", "name": "{}", "baseUrl": "https://api.example.invalid/v1", "models": []}}], "revision": ""}}"#,
-        "x".repeat(300 * 1024)
+        "x".repeat(super::super::MAX_BODY_BYTES + 1024)
     );
     let response = super::super::tests_helpers::request_lossy(
         port,

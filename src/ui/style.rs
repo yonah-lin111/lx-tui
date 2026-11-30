@@ -119,30 +119,6 @@ pub fn sandbox_mode_on_border(mode: crate::config::sandbox::SandboxMode) -> Styl
         .remove_modifier(Modifier::BOLD)
 }
 
-/// AI Web 输入框顶边框提示词注入状态色（显式去掉 DIM/BOLD、无背景色，与 `sandbox_mode_on_border` 一致）：
-/// `Active` 亮绿、`Off` / `Unconfigured` 边框次要灰。
-pub fn ai_web_prompt_on_border(indicator: crate::app::state::AiWebPromptIndicator) -> Style {
-    match indicator {
-        crate::app::state::AiWebPromptIndicator::Active => Style::default()
-            .fg(Color::Green)
-            .remove_modifier(Modifier::DIM)
-            .remove_modifier(Modifier::BOLD),
-        crate::app::state::AiWebPromptIndicator::Off
-        | crate::app::state::AiWebPromptIndicator::Unconfigured => muted_on_border(),
-    }
-}
-
-/// AI Web 首页站点下方提示词注入说明主文案色：`Active` 亮绿、其余 `muted`。
-pub fn ai_web_prompt_home(indicator: crate::app::state::AiWebPromptIndicator) -> Style {
-    match indicator {
-        crate::app::state::AiWebPromptIndicator::Active => Style::default()
-            .fg(Color::Green)
-            .remove_modifier(Modifier::DIM),
-        crate::app::state::AiWebPromptIndicator::Off
-        | crate::app::state::AiWebPromptIndicator::Unconfigured => muted(),
-    }
-}
-
 /// 边框上的正文（页重命名输入、页控件空白位）：显式重置前景，
 /// 避免继承聚焦态边框的强调色；不带 dim，保证可编辑内容清晰。
 pub fn text_on_border() -> Style {

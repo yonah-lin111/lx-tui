@@ -7,7 +7,7 @@
   - 右侧面板 `Web` Tab（`src/ui/right_panel/web.rs`，`Lx::web_only()`）
   - 统一 Web 控制台设置页（`assets/web.html` + `assets/settings_ai_web.js` + `src/settings/service/ai_web.rs`）
   - 持久化配置与热同步（`src/config/web.rs` + `src/event/config_reload/`）
-- **当前状态**：设计待用户审核（确认后再开始编码）
+- **当前状态**：已完成实现与评审修复（待用户运行 `cargo run` 验收及确认合并）
 
 ---
 
@@ -102,8 +102,8 @@
 | `src/chat/prepare/web.rs` | **[修改]** | 新增 `wrap_ai_web_prompt` 与 `strip_ai_web_injected_prompt` 纯函数及常量。 |
 | `src/chat/prepare/tests.rs` | **[修改]** | 补充 XML 包裹、仅附件空文本、换行归一、`/resume` 剥离与防误伤单元测试。 |
 | `src/app/state.rs` | **[修改]** | `AppState` 新增 `pub ai_web_prompts: AiWebPromptsConfig`，重导出 `AiWebPromptIndicator`。 |
-| `src/app/state/lx.rs` | **[修改]** | `Lx` 新增 `pub ai_web_session_prompt_injected: Option<bool>` 与 `is_web_home_toggleable()`。 |
-| `src/app/state/lx/web.rs` | **[修改]** | 新增 `AiWebPromptIndicator`、`resolve_ai_web_prompt_indicator()`；`Effect::is_ai_web` 纳入 `SaveAiWebPromptEnabled`。 |
+| `src/app/state/lx.rs` | **[修改]** | `Lx` 新增 `pub ai_web_session_prompt_injected: Option<bool>`。 |
+| `src/app/state/lx/web.rs` | **[修改]** | 新增 `AiWebPromptIndicator`、`resolve_ai_web_prompt_indicator()`、`Lx::is_web_home_toggleable()`；`Effect::is_ai_web` 纳入 `SaveAiWebPromptEnabled`。 |
 | `src/app/effects.rs` | **[修改]** | 新增 `Effect::SaveAiWebPromptEnabled { site: AiWebSite, enabled: bool }`。 |
 | `src/app/update/chat/web.rs` | **[修改]** | 首轮发送注入 XML（消息保留原 `draft`）、锁定 `ai_web_session_prompt_injected`、`/rewind` 归空复位、`/resume` 剥离 XML 并还原锁定态、新增 `toggle_ai_web_prompt_injection()`。 |
 | `src/app/update/chat/mod.rs` | **[修改]** | 导出 `toggle_ai_web_prompt_injection`。 |
@@ -114,15 +114,15 @@
 | `src/event/config_reload/mod.rs` | **[修改]** | `ConfigPaths` / `DiskConfigWatcher` / `ReloadReport` 纳入 `config/web.json`；新增 `has_save_ai_web_prompt_enabled()`。 |
 | `src/event/inventory.rs` | **[修改]** | `drain_settings_events` 处理 `SettingsEvent::AiWebPromptsChanged`。 |
 | `src/event/mod.rs` & `src/event/standalone.rs` | **[修改]** | 启动加载 `state.ai_web_prompts`；`SaveAiWebPromptEnabled` 后 `mark_synced`。 |
-| `src/ui/text.rs` | **[修改]** | 新增提示词注入英文常量与 `lx_ai_web_prompt_not_configured(site)`。 |
-| `src/ui/style.rs` | **[修改]** | 新增 `ai_web_prompt_on_border`、`ai_web_prompt_home` 语义样式函数。 |
+| `src/ui/text/web.rs` | **[新增]** | 新增提示词注入英文常量（含窄宽短文案、保存失败提示）与 `lx_ai_web_prompt_not_configured(site)`（经 `src/ui/text.rs` 重导出）。 |
+| `src/ui/style/lx.rs` | **[修改]** | 新增 `ai_web_prompt_on_border`、`ai_web_prompt_home` 语义样式函数（经 `src/ui/style.rs` 重导出）。 |
 | `src/ui/main_content/lx/input.rs` | **[修改]** | 新增 `draw_ai_web_prompt_label()` 在输入框顶边右上角绘制注入状态标识。 |
 | `src/ui/main_content/lx/page_layout.rs` | **[修改]** | `Layout` 新增 `web_prompt_hint: Option<Rect>`，同时适配独立 `lx` Web 与 `web_only` 右侧面板。 |
 | `src/ui/main_content/lx/brand.rs` | **[修改]** | 新增 `draw_ai_web_prompt_hint()` 绘制 Web 站点行下方的提示词注入说明标记。 |
 | `src/ui/main_content/lx.rs` | **[修改]** | 新增 `LxRenderContext` 与 `render_with_context()`，在首页与聊天态绘制右上角标识，在首页绘制下方说明。 |
 | `src/ui/standalone.rs` & `src/ui/right_panel/web.rs` | **[修改]** | 改调 `render_with_context` 传入 `&state.ai_web_prompts`。 |
-| `src/settings/service/ai_web.rs` | **[新增]** | `GET /api/ai-web` 与 `PUT /api/ai-web` 处理器（鉴权/同源由上层 `route` 统一保障）。 |
-| `src/settings/service.rs` | **[修改]** | 新增 `SettingsEvent::AiWebPromptsChanged`、`ServiceState::ai_web_path()`。 |
+| `src/settings/service/ai_web.rs` | **[新增]** | `GET /api/ai-web` 与 `PUT /api/ai-web` 处理器（支持 `AiWebPromptsPatch` 按站点合并写盘，鉴权/同源由上层 `route` 统一保障）。 |
+| `src/settings/service.rs` | **[修改]** | 新增 `SettingsEvent::AiWebPromptsChanged`、`ServiceState::ai_web_path()`，并将 `MAX_BODY_BYTES` 提升至 `512 * 1024`。 |
 | `src/settings/service/handlers.rs` | **[修改]** | 注册 `/api/ai-web` 路由。 |
 | `src/settings/service/page.rs` | **[修改]** | 静态资源白名单登记 `/settings_ai_web.js`。 |
 | `assets/web.html` | **[修改]** | Settings 侧栏新增可折叠分组 `AI Web`（子 Tab `DeepSeek` / `Gemini` / `Grok`）、3 个 `<section>` 视图与 `<script src="/settings_ai_web.js">`。 |

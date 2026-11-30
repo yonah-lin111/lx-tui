@@ -1425,3 +1425,48 @@ fn resume_strips_lx_web_xml_prompt_and_restores_session_injection_lock() {
         None
     );
 }
+
+#[test]
+fn failed_first_turn_still_injects_xml_prompt_on_retry() {
+    let (mut state, pane) = ai_web_state();
+    state.ai_web_prompts.deepseek.enabled = true;
+    state.ai_web_prompts.deepseek.prompt = "Keep brief.".into();
+
+    draft(&mut state, pane, "first attempt");
+    assert!(super::super::try_send(&mut state, pane));
+    let key = match &state.pane_anywhere(pane).expect("pane").lx.chat.request {
+        RequestState::Streaming { key, .. } => key.clone(),
+        other => panic!("expected streaming request, got {other:?}"),
+    };
+    assert!(super::super::on_stream_finished(
+        &mut state,
+        &key,
+        &StopReason::Failed {
+            code: "network error".into(),
+        },
+        Usage::default(),
+        Usage::default(),
+        Default::default(),
+    ));
+
+    state.effects.clear();
+    draft(&mut state, pane, "second attempt");
+    assert!(super::super::try_send(&mut state, pane));
+
+    let wire_prompt = state.effects.iter().find_map(|effect| match effect {
+        Effect::StartAiWebStream { prompt, .. } => Some(prompt.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        wire_prompt.as_deref(),
+        Some("<system_prompt source=\"lx-web\">\nKeep brief.\n</system_prompt>\n\nsecond attempt")
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .ai_web_session_prompt_injected,
+        Some(true)
+    );
+}

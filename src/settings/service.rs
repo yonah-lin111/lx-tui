@@ -377,7 +377,7 @@ pub struct SettingsService {
 /// 请求行与 header 总字节上限。
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 /// 请求体上限。
-const MAX_BODY_BYTES: usize = 256 * 1024;
+const MAX_BODY_BYTES: usize = 512 * 1024;
 /// 单连接处理上限等待。
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);
 /// accept 轮询粒度：以该间隔醒来检查关闭标记。

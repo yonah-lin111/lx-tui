@@ -1,6 +1,6 @@
 //! AI Web 提示词注入配置 API（`GET /api/ai-web`、`PUT /api/ai-web`）。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::ConfigError;
 use crate::config::web::{
@@ -9,6 +9,16 @@ use crate::config::web::{
 };
 
 use super::{Request, Response, ServiceState, SettingsEvent};
+
+#[derive(Debug, Default, Deserialize)]
+struct AiWebPromptsPatch {
+    #[serde(default)]
+    deepseek: Option<AiWebSitePromptConfig>,
+    #[serde(default)]
+    gemini: Option<AiWebSitePromptConfig>,
+    #[serde(default)]
+    grok: Option<AiWebSitePromptConfig>,
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,33 +65,55 @@ fn get_ai_web(state: &ServiceState) -> Response {
     }
 }
 
+fn config_error_response(error: &ConfigError) -> Response {
+    let status = match error {
+        ConfigError::Invalid(_) => 400,
+        ConfigError::Io(_) | ConfigError::HomeMissing => 500,
+    };
+    Response::error(status, &error.to_string())
+}
+
 fn put_ai_web(request: &Request, state: &ServiceState) -> Response {
-    let mut next: AiWebPromptsConfig = match serde_json::from_str(&request.body) {
+    let patch: AiWebPromptsPatch = match serde_json::from_str(&request.body) {
         Ok(parsed) => parsed,
         Err(error) => return Response::error(400, &format!("malformed json: {error}")),
     };
-    next.normalize();
-    if let Err(error) = next.validate() {
-        return Response::error(400, &error.to_string());
-    }
     let path = state.ai_web_path();
-    let save_res = {
+    let merged_res = (|| -> Result<AiWebPromptsConfig, ConfigError> {
         let _io_guard = ai_web_config_io_lock()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        save_ai_web_prompts_to(&path, &next)
-    };
-    if let Err(error) = save_res {
-        let status = match error {
-            ConfigError::Invalid(_) => 400,
-            ConfigError::Io(_) | ConfigError::HomeMissing => 500,
+        let mut merged = match load_ai_web_prompts_or_default(&path) {
+            Ok(cfg) => cfg,
+            Err(_)
+                if patch.deepseek.is_some() && patch.gemini.is_some() && patch.grok.is_some() =>
+            {
+                AiWebPromptsConfig::default()
+            }
+            Err(error) => return Err(error),
         };
-        return Response::error(status, &error.to_string());
-    }
+        if let Some(cfg) = patch.deepseek {
+            merged.deepseek = cfg;
+        }
+        if let Some(cfg) = patch.gemini {
+            merged.gemini = cfg;
+        }
+        if let Some(cfg) = patch.grok {
+            merged.grok = cfg;
+        }
+        merged.normalize();
+        merged.validate()?;
+        save_ai_web_prompts_to(&path, &merged)?;
+        Ok(merged)
+    })();
+    let merged = match merged_res {
+        Ok(merged) => merged,
+        Err(error) => return config_error_response(&error),
+    };
     let _ = state
         .sender()
-        .send(SettingsEvent::AiWebPromptsChanged(Box::new(next.clone())));
-    match payload_json(&next, None) {
+        .send(SettingsEvent::AiWebPromptsChanged(Box::new(merged.clone())));
+    match payload_json(&merged, None) {
         Ok(body) => Response::json(200, body),
         Err(error) => Response::error(500, &error),
     }

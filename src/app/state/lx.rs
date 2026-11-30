@@ -640,23 +640,6 @@ impl Lx {
             && self.ask.is_none()
     }
 
-    /// 当前是否允许在 Web 首页用 `Shift+Tab` 切换提示词注入开关。
-    ///
-    /// 相比 `is_home()`：
-    /// 1. 允许输入框非空（用户已打草稿仍可一键切换）；
-    /// 2. 允许 `/rewind` 撤回第 1 轮后 `messages.is_empty()` 且保留 `session_id` 的首页态。
-    pub fn is_web_home_toggleable(&self) -> bool {
-        self.entry == LxEntry::AiWeb
-            && self.chat.messages.is_empty()
-            && self.chat.notices.is_empty()
-            && !self.chat.loading_session
-            && !self.chat.request.is_busy()
-            && self.web_report.is_none()
-            && self.task.is_none()
-            && self.approvals.is_empty()
-            && self.ask.is_none()
-    }
-
     /// 后台面板当前是否停在 Agents 标签页。
     pub fn is_agents_tab(&self) -> bool {
         self.task

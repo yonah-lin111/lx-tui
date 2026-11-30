@@ -332,12 +332,11 @@ pub(super) fn layout_with_openclaw(
                 content_w,
                 ENTRY_HEIGHT + brand::UNDERLINE_ROWS,
             ));
-            let hint_y = entries_top
-                .saturating_add(ENTRY_HEIGHT)
-                .saturating_add(brand::UNDERLINE_ROWS)
-                .saturating_add(1);
-            if hint_y < top_limit {
-                out.web_prompt_hint = Some(Rect::new(content_x, hint_y, content_w, 1));
+            if let Some(web_row) = out.web_row {
+                let hint_y = web_row.bottom().saturating_add(1);
+                if hint_y < top_limit {
+                    out.web_prompt_hint = Some(Rect::new(content_x, hint_y, content_w, 1));
+                }
             }
         } else {
             out.entries = place_entries(

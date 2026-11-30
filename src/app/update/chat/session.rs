@@ -318,6 +318,8 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
         target.lx.slash = None;
         target.lx.web_report = None;
         target.lx.ai_web_site_focus = false;
+        target.lx.ai_web_edit_user_index = None;
+        target.lx.ai_web_edit_cloud_files.clear();
         target.lx.chat.loading_session = true;
     }
     true

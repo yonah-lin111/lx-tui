@@ -164,4 +164,14 @@ fn right_panel_web_renders_prompt_injection_hint_and_badge_from_app_state() {
     let off_text = buffer_text(terminal.backend().buffer());
     assert!(off_text.contains("○ Prompt injection: Off"), "{off_text}");
     assert!(off_text.contains("─Prompt: Off─"), "{off_text}");
+
+    state.ai_web_prompts.deepseek.prompt.clear();
+    terminal
+        .draw(|frame| {
+            let _ = crate::ui::right_panel::render(frame, &view, &state, &mut cache);
+        })
+        .expect("draw unconfigured");
+    let none_text = buffer_text(terminal.backend().buffer());
+    assert!(none_text.contains("○ No prompt configured"), "{none_text}");
+    assert!(none_text.contains("─Prompt: None─"), "{none_text}");
 }

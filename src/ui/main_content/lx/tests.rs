@@ -1018,23 +1018,27 @@ fn ai_web_renders_home_hint_and_border_badge_in_home_and_chat_without_affecting_
     prompts.deepseek.enabled = true;
     prompts.deepseek.prompt = "Always summarize first.".into();
 
+    let render_page_with_focus =
+        |lx: &Lx, prompts: &AiWebPromptsConfig, area: Rect, focused: bool| -> String {
+            let mut buf = Buffer::empty(area);
+            let _ = render_with_context(
+                area,
+                &mut buf,
+                lx,
+                focused,
+                None,
+                &mut PaneCache::default(),
+                LxRenderContext {
+                    sandbox_mode: crate::config::sandbox::SandboxMode::WorkspaceWrite,
+                    openclaw: None,
+                    custom_paste_items: &[],
+                    ai_web_prompts: prompts,
+                },
+            );
+            buffer_text(&buf)
+        };
     let render_page = |lx: &Lx, prompts: &AiWebPromptsConfig, area: Rect| -> String {
-        let mut buf = Buffer::empty(area);
-        let _ = render_with_context(
-            area,
-            &mut buf,
-            lx,
-            true,
-            None,
-            &mut PaneCache::default(),
-            LxRenderContext {
-                sandbox_mode: crate::config::sandbox::SandboxMode::WorkspaceWrite,
-                openclaw: None,
-                custom_paste_items: &[],
-                ai_web_prompts: prompts,
-            },
-        );
-        buffer_text(&buf)
+        render_page_with_focus(lx, prompts, area, true)
     };
 
     // 1. 首页 Active 态：站点行下方显示 `● Prompt injection: On · Shift+Tab to toggle`，右上角显示 `Prompt: On`
@@ -1089,6 +1093,33 @@ fn ai_web_renders_home_hint_and_border_badge_in_home_and_chat_without_affecting_
     assert!(short_lay.inventory.is_some());
     assert!(short_lay.web_prompt_hint.is_none());
     let _ = render_page(&lx, &prompts, short);
+
+    // 4b. 未聚焦或命令面板激活不可切换时：保留状态文案，但隐藏 `Shift+Tab to toggle`
+    let unfocused_text = render_page_with_focus(&lx, &prompts, area, false);
+    assert!(
+        unfocused_text.contains("● Prompt injection: On"),
+        "{unfocused_text}"
+    );
+    assert!(
+        !unfocused_text.contains("Shift+Tab to toggle"),
+        "失焦时不应显示快捷键提示: {unfocused_text}"
+    );
+
+    lx.slash = Some(SlashPanel::Commands {
+        items: Vec::new(),
+        window: PanelWindow::new(0),
+        query: "/".into(),
+    });
+    let slash_text = render_page(&lx, &prompts, area);
+    assert!(
+        slash_text.contains("● Prompt injection: On"),
+        "{slash_text}"
+    );
+    assert!(
+        !slash_text.contains("Shift+Tab to toggle"),
+        "命令面板激活时不应显示快捷键提示: {slash_text}"
+    );
+    lx.slash = None;
 
     // 5. 对话态：隐藏首页提示行，输入框右上角保留锁定态 `Prompt: On`
     lx.ai_web_session_prompt_injected = Some(true);

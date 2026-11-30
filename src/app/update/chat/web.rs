@@ -185,7 +185,24 @@ pub fn try_send_ai_web(
     }
     state.prompt_history.record(&draft);
     let (site, is_first_turn) = match state.pane_anywhere(pane) {
-        Some(target) => (target.lx.ai_web_site, target.lx.chat.messages.is_empty()),
+        Some(target) => {
+            let no_remote_session = target
+                .lx
+                .chat
+                .session_id
+                .as_deref()
+                .and_then(ai_web_remote_session)
+                .is_none();
+            let no_completed_reply = !target
+                .lx
+                .chat
+                .messages
+                .iter()
+                .any(|m| m.role == "assistant" && m.status == "complete");
+            let first_turn =
+                target.lx.chat.messages.is_empty() || (no_remote_session && no_completed_reply);
+            (target.lx.ai_web_site, first_turn)
+        }
         None => return false,
     };
     let injected_prompt = is_first_turn

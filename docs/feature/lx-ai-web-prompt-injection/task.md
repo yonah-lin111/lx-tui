@@ -1,7 +1,7 @@
 # AI Web 提示词注入功能 — 执行任务清单 (`task.md`)
 
 - **关联设计文档**：[`design.md`](design.md)
-- **当前状态**：待用户审核确认后执行
+- **当前状态**：已完成阶段 1–5 及评审修复（详见 [`review.md`](review.md)）
 - **执行原则**：
   - 严格按阶段推进，单文件控制在 1000 行以内，生产代码严禁 `unwrap()` / `expect()`；
   - 遵循 `app/`（纯状态更新）与 `ui/`（纯渲染）边界；TUI 与浏览器默认文案一律英文；
@@ -93,7 +93,7 @@
 - [x] `src/ui/main_content/lx/input.rs`：新增 `draw_ai_web_prompt_label(grid, rect, indicator)`（右对齐、最右保留 1 列 `─`、无外侧空格、窄宽降级 `Prompt: On` → `Prompt` → 隐藏）。
 - [x] `src/ui/main_content/lx/page_layout.rs`：
   - `Layout` 新增 `pub web_prompt_hint: Option<Rect>`；
-  - `desired_below` 为 `lx.web_only` 与 `!lx.web_only && lx.entry == LxEntry::AiWeb` 预留 2 行（1 行呼吸空行 + 1 行提示），保持 `web_row` / `inventory` 高度不变，空间不足时优雅省略 `web_prompt_hint`。
+  - `desired_below` 为 `lx.web_only` 预留 2 行（1 行呼吸空行 + 1 行提示），为 `!lx.web_only && lx.entry == LxEntry::AiWeb` 预留 5 行（1 行空行 + 站点行 + 下划线行 + 1 行呼吸空行 + 1 行提示），保持 `web_row` / `inventory` 高度不变，空间不足时优雅省略 `web_prompt_hint`。
 - [x] `src/ui/main_content/lx/brand.rs`：新增 `draw_ai_web_prompt_hint(grid, rect, indicator)`（居中绘制，窄宽优先省去 `· Shift+Tab to toggle` 再截断）。
 - [x] `src/ui/main_content/lx.rs`：
   - 新增 `pub struct LxRenderContext<'a>` 与 `pub fn render_with_context(...)`（保留既有 `render_with_paste_items` 等封装作为兼容层）；
@@ -168,3 +168,16 @@
 - [x] 运行 `rtk cargo clippy --all-targets -- -D warnings`
 - [x] 运行全部受影响测试集（config / chat::prepare / app::update::chat::web / home_nav / ui::main_content::lx / ui::right_panel::web / settings::service / web_assets / web_i18n）
 - [x] 汇报变更摘要、风险项，请用户运行 `cargo run` 在 TUI（独立 `lx` Web 与右侧 `Web` Tab）及浏览器 Web 控制台（Default + Glass 主题、EN + 中文）确认交互与外观。
+
+---
+
+## 阶段 6：Code Review 问题修复（详见 `review.md`）
+
+- [x] **P1-1**：`try_send_ai_web` 在首轮失败/取消（未绑定云端会话且无已完成回复）后重发仍注入 XML，并补充回归测试 `failed_first_turn_still_injects_xml_prompt_on_retry`。
+- [x] **P1-2**：`assets/settings_ai_web.js` 补全 C1 控制字符校验（`\x7f-\x9f`），并在 `src/config/web/tests.rs` 与 `tests/web_i18n.rs` 补充 `\u{0085}` 用例。
+- [x] **P2-1**：`src/event/chat/web.rs` 在 `SaveAiWebPromptEnabled` 写盘失败时回滚内存开关并在当前/Web 窗格弹出 Danger Toast。
+- [x] **P2-2 / P2-3**：`PUT /api/ai-web` 改为 `AiWebPromptsPatch` 锁内合并、`MAX_BODY_BYTES` 提升至 `512 * 1024`，前端 `saveAiWebPrompts()` 仅提交脏站点，补充局部合并与超大载荷测试。
+- [x] **P2-4**：`assets/settings_ai_web.js` 的 `loadAiWeb(true)` 增加未保存修改确认；初始加载失败时禁用表单输入并在重载成功后恢复。
+- [x] **P2-5 / P2-6**：`draw_ai_web_prompt_hint` 改用 `text::agent::STEP_MARK_DOT_*` 且仅在 `can_toggle` 为真时展示 `Shift+Tab to toggle`；`draw_ai_web_prompt_label` 为 `Off` / `Unconfigured` 增加短文案降级。
+- [x] **P2-7**：将新增样式与文案分别迁入 `src/ui/style/lx.rs`、`src/ui/text/web.rs`，并将 `Lx::is_web_home_toggleable` 迁入 `src/app/state/lx/web.rs`，使 `style.rs` 与 `text.rs` 回到 1000 行以内。
+- [x] **P3-1 ~ P3-5**：`resume_session` 清理编辑残留态、`hint_y` 改用 `web_row.bottom() + 1`、复用 `AI_WEB_SYSTEM_PROMPT_CLOSE_TAG` 并移除死代码 `save_ai_web_prompts`、更新过时文档注释、补齐 `data-i18n` 与 Node/TUI 回归测试。

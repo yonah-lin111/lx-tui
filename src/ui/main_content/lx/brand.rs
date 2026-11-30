@@ -374,11 +374,12 @@ pub(super) fn draw_tip(grid: &mut Grid, rect: Rect, entry: LxEntry) {
     grid.put(start + prefix_w, rect.y, rest, style::muted());
 }
 
-/// 绘制 AI Web 首页站点行正下方的提示词注入状态说明（居中，窄宽先省略快捷键提示再截断）。
+/// 绘制 AI Web 首页站点行正下方的提示词注入状态说明（居中，窄宽或当前不可切换时省略快捷键提示再截断）。
 pub(super) fn draw_ai_web_prompt_hint(
     grid: &mut Grid,
     rect: Rect,
     indicator: crate::app::state::AiWebPromptIndicator,
+    can_toggle: bool,
 ) {
     if rect.width == 0 || rect.height == 0 {
         return;
@@ -386,24 +387,41 @@ pub(super) fn draw_ai_web_prompt_hint(
     let primary_style = style::ai_web_prompt_home(indicator);
     let (primary, suffix) = match indicator {
         crate::app::state::AiWebPromptIndicator::Active => (
-            format!("● {}", text::LX_AI_WEB_PROMPT_HOME_ON),
-            Some(format!(
-                " {} {}",
-                text::LX_ENTRY_SEPARATOR,
-                text::LX_AI_WEB_PROMPT_HOME_TOGGLE_HINT
-            )),
+            format!(
+                "{} {}",
+                text::agent::STEP_MARK_DOT_FILLED,
+                text::LX_AI_WEB_PROMPT_HOME_ON
+            ),
+            can_toggle.then(|| {
+                format!(
+                    " {} {}",
+                    text::LX_ENTRY_SEPARATOR,
+                    text::LX_AI_WEB_PROMPT_HOME_TOGGLE_HINT
+                )
+            }),
         ),
         crate::app::state::AiWebPromptIndicator::Off => (
-            format!("○ {}", text::LX_AI_WEB_PROMPT_HOME_OFF),
-            Some(format!(
-                " {} {}",
-                text::LX_ENTRY_SEPARATOR,
-                text::LX_AI_WEB_PROMPT_HOME_TOGGLE_HINT
-            )),
+            format!(
+                "{} {}",
+                text::agent::STEP_MARK_DOT_HOLLOW,
+                text::LX_AI_WEB_PROMPT_HOME_OFF
+            ),
+            can_toggle.then(|| {
+                format!(
+                    " {} {}",
+                    text::LX_ENTRY_SEPARATOR,
+                    text::LX_AI_WEB_PROMPT_HOME_TOGGLE_HINT
+                )
+            }),
         ),
-        crate::app::state::AiWebPromptIndicator::Unconfigured => {
-            (format!("○ {}", text::LX_AI_WEB_PROMPT_HOME_NONE), None)
-        }
+        crate::app::state::AiWebPromptIndicator::Unconfigured => (
+            format!(
+                "{} {}",
+                text::agent::STEP_MARK_DOT_HOLLOW,
+                text::LX_AI_WEB_PROMPT_HOME_NONE
+            ),
+            None,
+        ),
     };
     let primary_w = primary.width();
     let suffix_w = suffix.as_ref().map_or(0, |s| s.width());

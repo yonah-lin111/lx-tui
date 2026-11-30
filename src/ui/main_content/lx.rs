@@ -111,8 +111,7 @@ fn drawable_char(ch: char) -> char {
     if ch.is_control() { ' ' } else { ch }
 }
 
-/// 测试便捷入口：按 `lx.sandbox_mode.unwrap_or_default()` 渲染 lx 页；
-/// 生产调用方一律经 [`render_with_sandbox`] 传入有效全局配置。
+/// 测试便捷入口：按 `lx.sandbox_mode.unwrap_or_default()` 渲染 lx 页（仅测试使用；生产主入口为 [`render_with_context`]）。
 #[cfg(test)]
 pub fn render(
     area: Rect,
@@ -133,7 +132,7 @@ pub fn render(
     )
 }
 
-/// 按显式有效沙箱权限模式渲染 lx 页（测试便捷入口；生产调用方经 [`render_with_openclaw`]）。
+/// 按显式有效沙箱权限模式渲染 lx 页（仅测试使用；生产主入口为 [`render_with_context`]）。
 #[cfg(test)]
 pub fn render_with_sandbox(
     area: Rect,
@@ -147,7 +146,7 @@ pub fn render_with_sandbox(
     render_with_openclaw(area, buf, lx, focused, selection, cache, sandbox_mode, None)
 }
 
-/// 携带 OpenClaw 运行态上下文渲染 lx 页（测试便捷入口；生产调用方经 [`render_with_paste_items`]）。
+/// 携带 OpenClaw 运行态上下文渲染 lx 页（仅测试使用；生产主入口为 [`render_with_context`]）。
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn render_with_openclaw(
@@ -498,11 +497,19 @@ fn build_with_context(
             }
         }
     }
-    if lx.entry == LxEntry::AiWeb
-        && let Some(rect) = lay.web_prompt_hint
-    {
-        let indicator = crate::app::state::resolve_ai_web_prompt_indicator(lx, ctx.ai_web_prompts);
-        brand::draw_ai_web_prompt_hint(&mut grid, rect, indicator);
+    let ai_web_indicator = (lx.entry == LxEntry::AiWeb)
+        .then(|| crate::app::state::resolve_ai_web_prompt_indicator(lx, ctx.ai_web_prompts));
+    if let (Some(indicator), Some(rect)) = (ai_web_indicator, lay.web_prompt_hint) {
+        let can_toggle = focused
+            && lx.is_web_home_toggleable()
+            && !lx.shell_mode()
+            && !lx.mention_visible()
+            && !lx.refer_active()
+            && lx.slash.is_none()
+            && lx.panel.is_none()
+            && lx.paste_panel().is_none()
+            && lx.text_paste_panel().is_none();
+        brand::draw_ai_web_prompt_hint(&mut grid, rect, indicator, can_toggle);
     }
 
     if let Some(rect) = lay.pending {
@@ -596,9 +603,7 @@ fn build_with_context(
                 current_cwd,
                 is_switched,
             );
-        } else if lx.entry == LxEntry::AiWeb {
-            let indicator =
-                crate::app::state::resolve_ai_web_prompt_indicator(lx, ctx.ai_web_prompts);
+        } else if let Some(indicator) = ai_web_indicator {
             input::draw_ai_web_prompt_label(&mut grid, input, indicator);
         }
     }

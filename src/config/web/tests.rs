@@ -59,6 +59,10 @@ fn validate_rejects_closing_tag_control_chars_and_oversized_prompt() {
     assert!(cfg.validate().is_err());
 
     let mut cfg = AiWebPromptsConfig::default();
+    cfg.gemini.prompt = "bad\u{0085}nel".to_string();
+    assert!(cfg.validate().is_err());
+
+    let mut cfg = AiWebPromptsConfig::default();
     cfg.grok.prompt = "a".repeat(AI_WEB_PROMPT_MAX_CHARS + 1);
     assert!(cfg.validate().is_err());
 

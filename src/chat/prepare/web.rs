@@ -14,8 +14,8 @@ use super::{
 
 /// AI Web 注入提示词的 XML 起始标签（带 `source="lx-web"` 以与用户手写标签区分）。
 pub const AI_WEB_SYSTEM_PROMPT_OPEN_TAG: &str = "<system_prompt source=\"lx-web\">";
-/// AI Web 注入提示词的 XML 闭合标签。
-pub const AI_WEB_SYSTEM_PROMPT_CLOSE_TAG: &str = "</system_prompt>";
+/// AI Web 注入提示词的 XML 闭合标签（与 `config::web` 共享唯一常量）。
+pub use crate::config::web::AI_WEB_SYSTEM_PROMPT_CLOSE_TAG;
 
 /// 将站点提示词以 XML 标签前置拼接到首轮发往网页端的消息正文。
 ///

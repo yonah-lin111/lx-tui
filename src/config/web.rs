@@ -13,8 +13,8 @@ use super::{ConfigError, user_data_root};
 /// 单份 Web 注入提示词的字符上限（防止误贴超大文本卡死浏览器输入框）。
 pub const AI_WEB_PROMPT_MAX_CHARS: usize = 32_768;
 
-/// 闭合 XML 标记（大小写不敏感校验，禁止出现在提示词正文中以确保 `/resume` 剥离无歧义）。
-const FORBIDDEN_CLOSE_TAG: &str = "</system_prompt>";
+/// AI Web 注入提示词的 XML 闭合标签（大小写不敏感校验，禁止出现在提示词正文中以确保 `/resume` 剥离无歧义）。
+pub const AI_WEB_SYSTEM_PROMPT_CLOSE_TAG: &str = "</system_prompt>";
 
 /// AI Web 配置层站点标识（与 `app::state::AiWebSite` 一一对应，保持 `config` 层不反向依赖 `app`）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -136,9 +136,12 @@ impl AiWebPromptsConfig {
                     "{name}.prompt contains unsupported control characters"
                 )));
             }
-            if prompt.to_ascii_lowercase().contains(FORBIDDEN_CLOSE_TAG) {
+            if prompt
+                .to_ascii_lowercase()
+                .contains(AI_WEB_SYSTEM_PROMPT_CLOSE_TAG)
+            {
                 return Err(ConfigError::Invalid(format!(
-                    "{name}.prompt must not contain {FORBIDDEN_CLOSE_TAG}"
+                    "{name}.prompt must not contain {AI_WEB_SYSTEM_PROMPT_CLOSE_TAG}"
                 )));
             }
         }
@@ -186,12 +189,6 @@ pub fn load_ai_web_prompts_from(path: &Path) -> Result<Option<AiWebPromptsConfig
 /// 从指定路径载入 AI Web 提示词配置；文件缺失返回三站点均开启的默认配置，损坏/非法返回 `Err`。
 pub fn load_ai_web_prompts_or_default(path: &Path) -> Result<AiWebPromptsConfig, ConfigError> {
     Ok(load_ai_web_prompts_from(path)?.unwrap_or_default())
-}
-
-/// 校验并原子保存默认路径的 `config/web.json`。
-pub fn save_ai_web_prompts(config: &AiWebPromptsConfig) -> Result<(), ConfigError> {
-    let path = ai_web_config_path()?;
-    save_ai_web_prompts_to(&path, config)
 }
 
 /// 校验并原子保存 AI Web 提示词配置到指定路径（0600 临时文件 + 原子替换）。

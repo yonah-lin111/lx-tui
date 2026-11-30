@@ -51,7 +51,7 @@ function validateAiWebPromptText(promptText) {
   if (promptText.toLowerCase().includes('</system_prompt>')) {
     return t('Prompt must not contain </system_prompt>');
   }
-  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(promptText)) {
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(promptText)) {
     return t('Prompt contains unsupported control characters');
   }
   if (Array.from(promptText).length > aiWebMaxChars) {
@@ -110,7 +110,20 @@ function renderAiWebMeta() {
   }
 }
 
+function setAiWebInputsDisabled(disabled) {
+  const flag = !!disabled;
+  for (const site of AI_WEB_SITES) {
+    const enabledEl = aiWebEnabledEl(site);
+    const promptEl = aiWebPromptEl(site);
+    if (enabledEl) { enabledEl.disabled = flag; }
+    if (promptEl) { promptEl.disabled = flag; }
+  }
+}
+
 function applyAiWebPayloadToDom(payload) {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Invalid AI Web config payload');
+  }
   aiWebMaxChars = Number(payload && payload.maxChars) || AI_WEB_DEFAULT_MAX_CHARS;
   aiWebWarning = (payload && payload.warning) || null;
   const nextBaseline = {};
@@ -127,6 +140,7 @@ function applyAiWebPayloadToDom(payload) {
   aiWebBaseline = nextBaseline;
   aiWebLoaded = true;
   aiWebLoadError = '';
+  setAiWebInputsDisabled(false);
   renderAiWebMeta();
 }
 
@@ -144,6 +158,9 @@ function resetAiWebSite(site) {
 function loadAiWeb(force) {
   if (aiWebLoaded && !force) { return Promise.resolve(); }
   if (aiWebLoadingPromise) { return aiWebLoadingPromise; }
+  if (force && AI_WEB_SITES.some(aiWebSiteDirty) && !confirm(t('Discard unsaved changes?'))) {
+    return Promise.resolve();
+  }
   aiWebLoadError = '';
   if (!aiWebLoaded) {
     for (const site of AI_WEB_SITES) {
@@ -161,6 +178,7 @@ function loadAiWeb(force) {
       }
     } catch (error) {
       aiWebLoadError = error.message;
+      if (!aiWebLoaded) { setAiWebInputsDisabled(true); }
       renderAiWebMeta();
       showToast(error.message, 'error');
     } finally {
@@ -171,7 +189,9 @@ function loadAiWeb(force) {
 }
 
 async function saveAiWebPrompts() {
+  const body = {};
   for (const site of AI_WEB_SITES) {
+    if (!aiWebSiteDirty(site)) { continue; }
     const values = aiWebSiteValues(site);
     const validationErr = validateAiWebPromptText(values.prompt);
     if (validationErr) {
@@ -181,11 +201,9 @@ async function saveAiWebPrompts() {
       showToast(err.message, 'error');
       throw err;
     }
+    body[site] = values;
   }
-  const body = {};
-  for (const site of AI_WEB_SITES) {
-    body[site] = aiWebSiteValues(site);
-  }
+  if (Object.keys(body).length === 0) { return; }
   try {
     const payload = await api('/api/ai-web', {
       method: 'PUT',
