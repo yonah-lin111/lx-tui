@@ -36,7 +36,11 @@ pub(super) fn message_at(rows: &[MessageRows], scroll: usize) -> Option<(usize, 
         .partition_point(|range| range.start <= scroll)
         .checked_sub(1)?;
     let range = rows.get(index)?;
-    (scroll < range.end).then_some((index, scroll - range.start))
+    if scroll < range.end {
+        scroll.checked_sub(range.start).map(|offset| (index, offset))
+    } else {
+        None
+    }
 }
 
 /// 置顶候选：顶行落在用户消息自己的行上 → None（自带上下文）；

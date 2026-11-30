@@ -60,10 +60,13 @@
   - [x] 将 `src/ui/right_panel/prompt/geometry.rs` L144 与 L155 改为惰性 `.then(|| ...)` 并使用 `inner.right().saturating_sub(1)` / `inner.y.saturating_add(PROMPT_TREE_HEADER_HEIGHT)`。
 
 ### Task 2.4：加固 `src/ui/main_content/lx/history/sticky.rs:39`（M5）
-- **状态**：[ ] 待开始
-- **修改文件**：`src/ui/main_content/lx/history/sticky.rs`
+- **状态**：[x] 已完成（`ui::main_content::lx::history::tests::sticky::` 13 passed，含新增空切片与非单调防御测试）
+- **修改文件**：
+  - `src/ui/main_content/lx/history/sticky.rs`
+  - `src/ui/main_content/lx/history/tests/sticky.rs`
 - **核心改动**：
-  - [ ] 将 `(scroll < range.end).then_some((index, scroll - range.start))` 改为显式 `if scroll < range.end { scroll.checked_sub(range.start).map(|offset| (index, offset)) } else { None }`。
+  - [x] 将 `(scroll < range.end).then_some((index, scroll - range.start))` 改为显式 `if scroll < range.end { scroll.checked_sub(range.start).map(|offset| (index, offset)) } else { None }`；
+  - [x] 在 `src/ui/main_content/lx/history/tests/sticky.rs` 新增 `message_at_guards_against_empty_and_unsorted_rows_without_underflow`。
 
 ---
 
