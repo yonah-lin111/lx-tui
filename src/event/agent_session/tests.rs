@@ -72,3 +72,60 @@ fn sync_completion_guard_finish_sends_single_normal_event_without_duplicate_fall
         "finish 消费后 Drop 不得再补发兜底事件"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verify_v6_real_spawn_blocking_panic_resets_tracker_and_restores_next_deadline() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut initial = HashMap::new();
+    initial.insert(("/repo/live".to_string(), AgentKind::OpenCode), 5_000);
+
+    let mut state = AppState::demo();
+    let pane_id = state.active_tab().layout.focus();
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::OpenCode,
+            state: AgentState::Idle,
+            title: None,
+        });
+    }
+
+    let mut tracker = AgentSessionTracker {
+        inflight_sync: true,
+        sync_generation: 11,
+        last_seen_ts: initial.clone(),
+        ..Default::default()
+    };
+    assert!(
+        tracker.next_deadline(&state).is_none(),
+        "inflight_sync=true 时调度器暂停下一次轮询"
+    );
+
+    // 真实在 Tokio 阻塞线程池上触发 panic，验证跨线程 unwind 仍经 Drop 回投事件并恢复调度。
+    let guard = SyncCompletionGuard::new(tx, 11, initial.clone());
+    let handle = tokio::task::spawn_blocking(move || {
+        let _active = guard;
+        panic!("real blocking worker panic");
+    });
+    assert!(handle.await.is_err(), "spawn_blocking 任务应以 panic 结束");
+
+    let event = rx.recv().await.expect("跨线程 unwind 必须回投同步事件");
+    let AppEvent::AgentSessionSynced {
+        generation,
+        updates,
+        last_seen_ts,
+    } = event
+    else {
+        panic!("应收到 AgentSessionSynced");
+    };
+    record_sync_tracker(&mut tracker, generation, &updates, last_seen_ts);
+    assert!(
+        !tracker.inflight_sync,
+        "跨线程 panic 后 inflight_sync 必须复位"
+    );
+    assert_eq!(tracker.last_seen_ts, initial);
+    assert!(
+        tracker.next_deadline(&state).is_some(),
+        "复位后调度器必须恢复下一次自动同步"
+    );
+}
