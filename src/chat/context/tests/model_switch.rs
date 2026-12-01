@@ -590,3 +590,92 @@ fn trimmed_history_retains_latest_prior_and_narrow_cwd_switch_and_counts_tokens(
         ]
     );
 }
+
+#[test]
+fn tool_source_cwd_switches_are_never_replayed_as_system_updates() {
+    let base_reserve =
+        super::super::ENVELOPE_RESERVE_TOKENS + super::super::USER_SHELL_INJECTION_RESERVE_TOKENS;
+    let messages = vec![
+        message("u0", 0, 0, "user", "complete", "turn 1"),
+        message("a0", 1, 0, "assistant", "complete", "ans 1"),
+        message("u1", 4, 1, "user", "complete", &"u".repeat(1_600)),
+        message("a1", 5, 1, "assistant", "complete", "ans 2"),
+    ];
+    let mut legacy_auto_tool = cwd_switch_record(
+        6,
+        "/tmp/deleted-desktop-dir",
+        "Automatically switched to /tmp/deleted-desktop-dir before write",
+    );
+    legacy_auto_tool.source = crate::db::chat::CwdSwitchSource::Tool;
+    let mut explicit_tool_back = cwd_switch_record(7, "/work", "");
+    explicit_tool_back.source = crate::db::chat::CwdSwitchSource::Tool;
+    let manual_cd = cwd_switch_record(2, "/work/sub", "Manual cd to /work/sub");
+
+    let cwd_switches = vec![manual_cd, legacy_auto_tool, explicit_tool_back];
+
+    // 1. 常规回放：即便历史库中残留非空 injected_prompt 的 Tool 记录，也绝不注入 `<system-update>`；
+    //    仅 User 来源（手动 `/cd`）照常注入。
+    let assembly = assemble(&AssemblyInput {
+        messages: &messages,
+        draft: "turn 3",
+        draft_attachments: &[],
+        model: &model(),
+        context_limit: None,
+        output_limit: None,
+        variant_params: None,
+        compact: None,
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[],
+        permission_switches: &[],
+        cwd_switches: &cwd_switches,
+        skill_blocks: &[],
+        supports_image_input: true,
+        runtime_summary: None,
+        hook_contexts: &[],
+    });
+    let serialized = format!("{:?}", assembly.request.items);
+    assert!(
+        serialized.contains("Manual cd to /work/sub"),
+        "手动 /cd 必须正常注入: {serialized}"
+    );
+    assert!(
+        !serialized.contains("deleted-desktop-dir"),
+        "Tool 来源（含历史遗留非空 AutoBeforeWrite）绝不得跨轮倒置重放: {serialized}"
+    );
+
+    // 2. 裁剪历史轮（omitted_turns > 0）：前置保留也只挑 User 来源，不把 Tool 记录当最后一条。
+    let trimmed = assemble(&AssemblyInput {
+        messages: &messages,
+        draft: "go",
+        draft_attachments: &[],
+        model: &model(),
+        context_limit: Some(base_reserve + 200),
+        output_limit: Some(0),
+        variant_params: None,
+        compact: None,
+        model_identity: None,
+        environment: None,
+        instructions: None,
+        skills: None,
+        mcp: None,
+        model_switches: &[],
+        permission_switches: &[],
+        cwd_switches: &cwd_switches,
+        skill_blocks: &[],
+        supports_image_input: true,
+        runtime_summary: None,
+        hook_contexts: &[],
+    });
+    assert_eq!(trimmed.omitted_turns, 2);
+    assert_eq!(
+        trimmed.request.items,
+        vec![
+            ModelItem::UserText("<system-update>\nManual cd to /work/sub\n</system-update>".into()),
+            ModelItem::UserText("go".into()),
+        ]
+    );
+}

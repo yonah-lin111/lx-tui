@@ -1,7 +1,7 @@
 //! 会话中途模型切换、沙箱权限切换、工作目录切换与 Hook 上下文注入的归并与裁剪保留。
 
 use crate::db::chat::{
-    CwdSwitchRecord, HookContextRecord, ModelSwitchRecord, PermissionSwitchRecord,
+    CwdSwitchRecord, CwdSwitchSource, HookContextRecord, ModelSwitchRecord, PermissionSwitchRecord,
 };
 
 /// 按 `sequence` 排序的系统/Hook 上下文更新条目。
@@ -104,10 +104,11 @@ pub(super) fn collect_retained_updates<'a>(
                 order: 1,
             });
         }
-        if let Some(prior) = cwd_switches
-            .iter()
-            .rfind(|sw| sw.sequence > start_after && sw.sequence < min_sequence)
-        {
+        if let Some(prior) = cwd_switches.iter().rfind(|sw| {
+            sw.source == CwdSwitchSource::User
+                && sw.sequence > start_after
+                && sw.sequence < min_sequence
+        }) {
             updates.push(SystemUpdateRef {
                 sequence: prior.sequence,
                 injected_prompt: &prior.injected_prompt,
@@ -138,7 +139,12 @@ pub(super) fn collect_retained_updates<'a>(
             order: 1,
         });
     }
-    for sw in cwd_switches.iter().filter(|sw| sw.sequence > min_sequence) {
+    // 仅用户手动 `/cd`（`User`）在轮间注入 `<system-update>`；轮内 `Tool` 切换已由工具结果/尾注与下轮
+    // `<environment_context>` 表达，不作轮尾重放（同步兼容治愈历史库中遗留的非空 `Tool` 记录）。
+    for sw in cwd_switches
+        .iter()
+        .filter(|sw| sw.source == CwdSwitchSource::User && sw.sequence > min_sequence)
+    {
         updates.push(SystemUpdateRef {
             sequence: sw.sequence,
             injected_prompt: &sw.injected_prompt,

@@ -141,23 +141,21 @@ pub fn prompt_content_rect(panel: Rect) -> Rect {
 /// prompt 滚动条槽矩形：与文本区起始行及高度一致，取内容区最右一列；内容区过窄时为 None。
 pub fn prompt_scrollbar_rect(panel: Rect) -> Option<Rect> {
     let inner = prompt_body_rect(pane_inner_rect(panel));
-    (inner.width >= 2 && inner.height > 0).then_some(Rect::new(
-        inner.right() - 1,
-        inner.y,
-        1,
-        inner.height,
-    ))
+    (inner.width >= 2 && inner.height > 0)
+        .then(|| Rect::new(inner.right().saturating_sub(1), inner.y, 1, inner.height))
 }
 
 /// 树视图滚动条槽：搜索框与分割线之下、贴右缘 1 列（搜索框固定不滚动）。
 pub fn prompt_tree_scrollbar_rect(panel: Rect) -> Option<Rect> {
     let inner = prompt_body_rect(pane_inner_rect(panel));
-    (inner.width >= 2 && inner.height > PROMPT_TREE_HEADER_HEIGHT).then_some(Rect::new(
-        inner.right() - 1,
-        inner.y + PROMPT_TREE_HEADER_HEIGHT,
-        1,
-        inner.height - PROMPT_TREE_HEADER_HEIGHT,
-    ))
+    (inner.width >= 2 && inner.height > PROMPT_TREE_HEADER_HEIGHT).then(|| {
+        Rect::new(
+            inner.right().saturating_sub(1),
+            inner.y.saturating_add(PROMPT_TREE_HEADER_HEIGHT),
+            1,
+            inner.height - PROMPT_TREE_HEADER_HEIGHT,
+        )
+    })
 }
 
 /// 工具栏按钮矩形；按钮在内容区放不下时为 None（`[refDir]` / `[tmp]` / `[rec]`
@@ -214,15 +212,18 @@ pub fn prompt_toolbar_button_rect(
     let show_undo_redo = mode == PromptMode::Editor
         && inner.width >= PROMPT_LEFT_GROUP_MIN_WIDTH
         && bar.x.saturating_add(compact_editor_left) <= right_limit;
-    let undo_x = bar.x
-        + PROMPT_TOOLBAR_BUTTON_WIDTH
-        + PROMPT_TOOLBAR_BUTTON_GAP
-        + if show_recent {
+    let undo_x = bar
+        .x
+        .saturating_add(PROMPT_TOOLBAR_BUTTON_WIDTH)
+        .saturating_add(PROMPT_TOOLBAR_BUTTON_GAP)
+        .saturating_add(if show_recent {
             PROMPT_RECENT_WIDTH + PROMPT_TOOLBAR_BUTTON_GAP
         } else {
             0
-        };
-    let redo_x = undo_x + PROMPT_UNDO_REDO_WIDTH + PROMPT_TOOLBAR_BUTTON_GAP;
+        });
+    let redo_x = undo_x
+        .saturating_add(PROMPT_UNDO_REDO_WIDTH)
+        .saturating_add(PROMPT_TOOLBAR_BUTTON_GAP);
     let rect = match button {
         PromptToolbarButton::Mode => Rect::new(bar.x, bar.y, PROMPT_TOOLBAR_BUTTON_WIDTH, 1),
         PromptToolbarButton::Recent => {
@@ -230,7 +231,9 @@ pub fn prompt_toolbar_button_rect(
                 return None;
             }
             Rect::new(
-                bar.x + PROMPT_TOOLBAR_BUTTON_WIDTH + PROMPT_TOOLBAR_BUTTON_GAP,
+                bar.x
+                    .saturating_add(PROMPT_TOOLBAR_BUTTON_WIDTH)
+                    .saturating_add(PROMPT_TOOLBAR_BUTTON_GAP),
                 bar.y,
                 PROMPT_RECENT_WIDTH,
                 1,
@@ -266,11 +269,11 @@ pub fn prompt_toolbar_button_rect(
                     .checked_sub(1 + PROMPT_TOOLBAR_BUTTON_GAP + PROMPT_FOLDERS_WIDTH)?,
             };
             let left_end = if show_undo_redo {
-                redo_x + PROMPT_UNDO_REDO_WIDTH
+                redo_x.saturating_add(PROMPT_UNDO_REDO_WIDTH)
             } else if show_recent {
-                bar.x + tree_recent_left
+                bar.x.saturating_add(tree_recent_left)
             } else {
-                bar.x + PROMPT_TOOLBAR_BUTTON_WIDTH
+                bar.x.saturating_add(PROMPT_TOOLBAR_BUTTON_WIDTH)
             };
             if x <= left_end {
                 return None;

@@ -1019,3 +1019,32 @@ fn supplement_without_anchor_skips_unclosed_fence() {
     );
     assert!(p.cursor() <= p.text().len());
 }
+
+#[test]
+fn supple_body_at_start_returns_none_for_empty_closed_or_trailing_unclosed_block() {
+    // 1. 空闭合补充块（from > to）：不得急求值切片 panic，应返回 None。
+    let empty_closed = prompt_with(60, 20, "+++ supplement --start\n+++ supplement --end");
+    assert_eq!(empty_closed.supple_body_at_start(0), None);
+
+    // 2. 文档末行未闭合补充块（from == len + 1 > to == len）：不得 panic，应返回 None。
+    let trailing_unclosed = prompt_with(60, 20, "+++ supplement --start");
+    assert_eq!(trailing_unclosed.supple_body_at_start(0), None);
+
+    // 3. 含单空行的闭合补充块（from == to）：临界相等边界返回 Some("")。
+    let single_blank_line = prompt_with(60, 20, "+++ supplement --start\n\n+++ supplement --end");
+    assert_eq!(
+        single_blank_line.supple_body_at_start(0).as_deref(),
+        Some("")
+    );
+
+    // 4. 正常正文块保持原样返回。
+    let normal = prompt_with(
+        60,
+        20,
+        "+++ supplement --start\nhello world\n+++ supplement --end",
+    );
+    assert_eq!(
+        normal.supple_body_at_start(0).as_deref(),
+        Some("hello world")
+    );
+}

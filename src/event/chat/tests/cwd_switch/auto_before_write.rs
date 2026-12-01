@@ -118,10 +118,8 @@ async fn auto_switch_before_write_nested_worktree_persists_user_card_and_writes(
     assert_eq!(switches.len(), 1);
     assert_eq!(switches[0].source, CwdSwitchSource::Tool);
     assert!(
-        switches[0]
-            .injected_prompt
-            .contains("Automatically switched the session working directory"),
-        "{}",
+        switches[0].injected_prompt.is_empty(),
+        "AutoBeforeWrite 不应写入跨轮 injected_prompt: {:?}",
         switches[0].injected_prompt
     );
     let pane = state.pane_anywhere(key.pane).expect("pane");

@@ -614,3 +614,157 @@ fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].session_id, "ses_exact_older");
 }
+
+#[test]
+fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking() {
+    let pane_a = PaneId::alloc();
+    let pane_b = PaneId::alloc();
+    let pane_c = PaneId::alloc();
+    let sessions = vec![
+        AgentSessionSummary {
+            id: "ses_bound".into(),
+            title: Some("Bound task".into()),
+            updated_at_ms: 1000,
+            viewed_at_ms: None,
+        },
+        AgentSessionSummary {
+            id: "ses_new".into(),
+            title: Some("New long task".into()),
+            updated_at_ms: 2000,
+            viewed_at_ms: None,
+        },
+    ];
+
+    // 1. 复现线上崩溃：同工作区 3 个 OpenCode 窗格，其中 1 个已由 Level 2 解析，
+    //    其余 2 个未绑定且均未 working、均未 focused（例如焦点在其他窗格/标签页）。
+    let mut ts_zero_focused = Some(1000);
+    let panes_zero_focused = vec![
+        PaneProbeInput {
+            pane_id: pane_a,
+            kind: AgentKind::OpenCode,
+            pid: Some(101),
+            argv: vec!["opencode".into()],
+            osc_title: Some("OC | Bound task".into()),
+            is_focused: false,
+            is_working: false,
+            current_session_id: Some("ses_bound".into()),
+            current_title: Some("Bound task".into()),
+            manual: false,
+            consumed_argv_session: None,
+        },
+        PaneProbeInput {
+            pane_id: pane_b,
+            kind: AgentKind::OpenCode,
+            pid: Some(102),
+            argv: vec!["opencode".into()],
+            osc_title: None,
+            is_focused: false,
+            is_working: false,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+        PaneProbeInput {
+            pane_id: pane_c,
+            kind: AgentKind::OpenCode,
+            pid: Some(103),
+            argv: vec!["opencode".into()],
+            osc_title: None,
+            is_focused: false,
+            is_working: false,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+    ];
+    let updates = match_workspace_sessions(
+        &panes_zero_focused,
+        &sessions,
+        &HashMap::new(),
+        &mut ts_zero_focused,
+    );
+    assert!(updates.is_empty(), "无唯一聚焦空闲窗格时不得盲绑");
+    assert_eq!(ts_zero_focused, Some(2000), "无法唯一归属时照常推进时间戳");
+
+    // 2. 正向保持：2 个未绑定空闲窗格中恰有 1 个聚焦，正常归属该窗格。
+    let mut ts_one_focused = Some(1000);
+    let panes_one_focused = vec![
+        PaneProbeInput {
+            pane_id: pane_b,
+            kind: AgentKind::OpenCode,
+            pid: Some(102),
+            argv: vec!["opencode".into()],
+            osc_title: None,
+            is_focused: true,
+            is_working: false,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+        PaneProbeInput {
+            pane_id: pane_c,
+            kind: AgentKind::OpenCode,
+            pid: Some(103),
+            argv: vec!["opencode".into()],
+            osc_title: None,
+            is_focused: false,
+            is_working: false,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+    ];
+    let updates_one = match_workspace_sessions(
+        &panes_one_focused,
+        &sessions,
+        &HashMap::new(),
+        &mut ts_one_focused,
+    );
+    assert_eq!(updates_one.len(), 1);
+    assert_eq!(updates_one[0].pane_id, pane_b);
+    assert_eq!(updates_one[0].session_id, "ses_new");
+    assert_eq!(ts_one_focused, Some(2000));
+
+    // 3. 防御性多焦点：2 个未绑定空闲窗格均标记 focused，不 panic、不歧义绑定且推进时间戳。
+    let mut ts_multi_focused = Some(1000);
+    let panes_multi_focused = vec![
+        PaneProbeInput {
+            pane_id: pane_b,
+            kind: AgentKind::OpenCode,
+            pid: Some(102),
+            argv: vec!["opencode".into()],
+            osc_title: None,
+            is_focused: true,
+            is_working: false,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+        PaneProbeInput {
+            pane_id: pane_c,
+            kind: AgentKind::OpenCode,
+            pid: Some(103),
+            argv: vec!["opencode".into()],
+            osc_title: None,
+            is_focused: true,
+            is_working: false,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+    ];
+    let updates_multi = match_workspace_sessions(
+        &panes_multi_focused,
+        &sessions,
+        &HashMap::new(),
+        &mut ts_multi_focused,
+    );
+    assert!(updates_multi.is_empty());
+    assert_eq!(ts_multi_focused, Some(2000));
+}

@@ -370,3 +370,27 @@ fn message_at_skips_zero_row_placeholders() {
         "越过消息区间（空行/呼吸行）不钉"
     );
 }
+
+#[test]
+fn message_at_guards_against_empty_and_unsorted_rows_without_underflow() {
+    assert_eq!(super::super::sticky::message_at(&[], 0), None);
+    // 防御性冒烟测试：针对 `partition_point` 未分区输入行为未指定的契约，确认乱序切片不会 panic。
+    let unsorted = vec![
+        MessageRows {
+            start: 0,
+            end: 2,
+            is_user: true,
+        },
+        MessageRows {
+            start: 10,
+            end: 20,
+            is_user: false,
+        },
+        MessageRows {
+            start: 0,
+            end: 1,
+            is_user: false,
+        },
+    ];
+    assert_eq!(super::super::sticky::message_at(&unsorted, 5), None);
+}

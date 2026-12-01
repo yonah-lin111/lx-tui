@@ -1133,10 +1133,8 @@ async fn exec_auto_switch_before_write_allows_subdir_and_rejects_external_withou
     assert_eq!(switches.len(), 1);
     assert_eq!(switches[0].source, CwdSwitchSource::Tool);
     assert!(
-        switches[0]
-            .injected_prompt
-            .contains("Automatically switched the session working directory"),
-        "{}",
+        switches[0].injected_prompt.is_empty(),
+        "AutoBeforeWrite 不应写入跨轮 injected_prompt: {:?}",
         switches[0].injected_prompt
     );
     if let Some(ext_file) = ext_blocked_path {

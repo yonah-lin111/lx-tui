@@ -234,3 +234,21 @@ fn prompt_border_rect_covers_top_border_row() {
         "零高度无边框行"
     );
 }
+
+#[test]
+fn prompt_scrollbars_handle_zero_and_short_panels_without_underflow() {
+    for panel in [
+        Rect::new(0, 0, 0, 0),
+        Rect::new(0, 0, 1, 1),
+        Rect::new(0, 0, 2, 10),
+        Rect::new(0, 0, 3, 10),
+    ] {
+        assert_eq!(prompt_scrollbar_rect(panel), None);
+        assert_eq!(prompt_tree_scrollbar_rect(panel), None);
+    }
+
+    // 高度不足 PROMPT_TREE_HEADER_HEIGHT（inner.height == 1 < 2）：不发生无符号减法下溢。
+    for panel in [Rect::new(0, 0, 20, 3), Rect::new(0, 0, 20, 5)] {
+        assert_eq!(prompt_tree_scrollbar_rect(panel), None);
+    }
+}

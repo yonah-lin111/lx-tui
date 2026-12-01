@@ -338,7 +338,10 @@ pub fn match_workspace_sessions(
         } else {
             let focused: Vec<&PaneProbeInput> =
                 pool.iter().copied().filter(|p| p.is_focused).collect();
-            (focused.len() == 1).then_some(focused[0])
+            match focused.as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            }
         }
     };
 

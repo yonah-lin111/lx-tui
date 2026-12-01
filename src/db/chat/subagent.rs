@@ -1044,7 +1044,9 @@ impl Database {
         Ok(updated)
     }
 
-    /// 关闭 idle 子 agent：`agent_subagent` 置 `cancelled`，其全部 `queued` 输入同事务置 `cancelled`。
+    /// 关闭 idle/被终止子 agent：`agent_subagent` 置 `cancelled` 且标结汇报，
+    /// 其全部 `queued`/`interrupted` 输入同事务置 `cancelled`，未投递的逐轮报告同事务标为已完结
+    /// （保留 `report_json` 供历史面板查阅，但不再进入 `pending_reports()` 唤醒父轮）。
     pub fn close_idle_subagent(
         &self,
         workspace: &Path,
@@ -1059,7 +1061,8 @@ impl Database {
         ensure_session_owned(&transaction, parent_session_id, &workspace_external)?;
         let updated = transaction.execute(
             r#"UPDATE agent_subagent
-               SET status = 'cancelled', completed_at_ms = ?1, updated_at_ms = ?1
+               SET status = 'cancelled', completed_at_ms = ?1, updated_at_ms = ?1,
+                   report_delivered = 1
                WHERE external_id = ?2 AND parent_session_id = ?3"#,
             params![now, agent_id, parent_session_id],
         )?;
@@ -1070,6 +1073,12 @@ impl Database {
             r#"UPDATE agent_subagent_input
                SET status = 'cancelled', completed_at_ms = ?1, error_code = NULL
                WHERE agent_id = ?2 AND status IN ('queued', 'interrupted')"#,
+            params![now, agent_id],
+        )?;
+        transaction.execute(
+            r#"UPDATE agent_subagent_report
+               SET delivered_at_ms = ?1
+               WHERE agent_id = ?2 AND delivered_at_ms IS NULL"#,
             params![now, agent_id],
         )?;
         transaction.commit()?;

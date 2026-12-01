@@ -252,8 +252,8 @@ pub(crate) fn maybe_schedule_sync(
     tracker.sync_generation = tracker.sync_generation.saturating_add(1);
     let generation = tracker.sync_generation;
     let mut last_seen = tracker.last_seen_ts.clone();
+    let guard = SyncCompletionGuard::new(sender.clone(), generation, last_seen.clone());
     let lx_db_path = persistence.database_path();
-    let sink = sender.clone();
 
     tokio::task::spawn_blocking(move || {
         let mut all_updates = Vec::new();
@@ -276,12 +276,61 @@ pub(crate) fn maybe_schedule_sync(
             }
             all_updates.extend(updates);
         }
-        let _ = sink.send(AppEvent::AgentSessionSynced {
-            generation,
-            updates: all_updates,
-            last_seen_ts: last_seen,
-        });
+        guard.finish(all_updates, last_seen);
     });
+}
+
+/// 后台会话同步任务的完成/异常 unwind 兜底守卫：
+/// 正常结束经 `finish` 投递结果；若中途 panic unwind，则在 `Drop` 中回投空更新并保留原始基线，
+/// 防止 `AgentSessionTracker::inflight_sync` 永久卡在 `true`。
+struct SyncCompletionGuard {
+    sink: mpsc::UnboundedSender<AppEvent>,
+    generation: u64,
+    fallback_last_seen: Option<HashMap<(String, AgentKind), i64>>,
+}
+
+impl SyncCompletionGuard {
+    fn new(
+        sink: mpsc::UnboundedSender<AppEvent>,
+        generation: u64,
+        initial_last_seen: HashMap<(String, AgentKind), i64>,
+    ) -> Self {
+        Self {
+            sink,
+            generation,
+            fallback_last_seen: Some(initial_last_seen),
+        }
+    }
+
+    fn finish(
+        mut self,
+        updates: Vec<SessionBindingUpdate>,
+        last_seen_ts: HashMap<(String, AgentKind), i64>,
+    ) {
+        self.fallback_last_seen = None;
+        let _ = self.sink.send(AppEvent::AgentSessionSynced {
+            generation: self.generation,
+            updates,
+            last_seen_ts,
+        });
+    }
+}
+
+impl Drop for SyncCompletionGuard {
+    fn drop(&mut self) {
+        if let Some(last_seen_ts) = self.fallback_last_seen.take() {
+            tracing::error!(
+                target: "lx::agent_session",
+                generation = self.generation,
+                "background session sync terminated abnormally; resetting inflight_sync"
+            );
+            let _ = self.sink.send(AppEvent::AgentSessionSynced {
+                generation: self.generation,
+                updates: Vec::new(),
+                last_seen_ts,
+            });
+        }
+    }
 }
 
 /// 合并后台追踪元数据到 `AgentSessionTracker`（由主事件循环调用）。
@@ -325,3 +374,6 @@ pub(crate) fn apply_sync_updates(state: &mut AppState, updates: Vec<SessionBindi
         );
     }
 }
+
+#[cfg(test)]
+mod tests;
