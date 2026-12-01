@@ -1,0 +1,216 @@
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::*;
+
+static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn temp_config_path(label: &str) -> PathBuf {
+    let seq = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "lx-tui-remote-cfg-{}-{}-{seq}",
+        std::process::id(),
+        label
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir.join("config").join("remote.json")
+}
+
+fn sample_host(id: &str, ip: &str, username: &str, password: &str) -> RemoteHostConfig {
+    RemoteHostConfig {
+        id: id.into(),
+        ip: ip.into(),
+        username: username.into(),
+        password: password.into(),
+        host_key_fingerprint: None,
+    }
+}
+
+#[test]
+fn parse_remote_ip_accepts_ipv4_ipv6_and_optional_port() {
+    assert_eq!(
+        parse_remote_ip("192.168.1.10").expect("ipv4"),
+        ParsedRemoteAddr {
+            ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
+            port: 22,
+        }
+    );
+    assert_eq!(
+        parse_remote_ip("192.168.1.10:2222").expect("ipv4+port"),
+        ParsedRemoteAddr {
+            ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
+            port: 2222,
+        }
+    );
+    assert_eq!(
+        parse_remote_ip("::1").expect("ipv6"),
+        ParsedRemoteAddr {
+            ip: IpAddr::V6(Ipv6Addr::LOCALHOST),
+            port: 22,
+        }
+    );
+    assert_eq!(
+        parse_remote_ip("[::1]:2200").expect("ipv6+port"),
+        ParsedRemoteAddr {
+            ip: IpAddr::V6(Ipv6Addr::LOCALHOST),
+            port: 2200,
+        }
+    );
+    assert_eq!(
+        parse_remote_ip("fe80::1")
+            .expect("ipv6 link local")
+            .display_host(),
+        "[fe80::1]"
+    );
+    assert_eq!(
+        parse_remote_ip("10.0.0.5:22")
+            .expect("default port")
+            .display_target("ubuntu"),
+        "ubuntu@10.0.0.5"
+    );
+    assert_eq!(
+        parse_remote_ip("10.0.0.5:2222")
+            .expect("custom port")
+            .display_target("ubuntu"),
+        "ubuntu@10.0.0.5:2222"
+    );
+}
+
+#[test]
+fn parse_remote_ip_rejects_hostnames_bad_ports_and_control_chars() {
+    for bad in [
+        "",
+        "   ",
+        "example.com",
+        "example.com:22",
+        "192.168.1.10:0",
+        "192.168.1.10:70000",
+        "192.168.1.10:abc",
+        "192.168.1.10:",
+        "192.168.1.10\n",
+        "192.168.1.10 22",
+        "[::1",
+        "[::1]22",
+        "[::1]:0",
+    ] {
+        assert!(parse_remote_ip(bad).is_err(), "expected error for {bad:?}");
+    }
+}
+
+#[test]
+fn validate_rejects_duplicates_empty_password_and_invalid_ids() {
+    let dup_target = RemoteSettings {
+        hosts: vec![
+            sample_host("remote-1", "192.168.1.10", "root", "pw1"),
+            sample_host("remote-2", "192.168.1.10:22", "root", "pw2"),
+        ],
+    };
+    assert!(validate_remote_settings(&dup_target).is_err());
+
+    let dup_id = RemoteSettings {
+        hosts: vec![
+            sample_host("remote-1", "192.168.1.10", "root", "pw1"),
+            sample_host("remote-1", "192.168.1.11", "root", "pw2"),
+        ],
+    };
+    assert!(validate_remote_settings(&dup_id).is_err());
+
+    let empty_pw = RemoteSettings {
+        hosts: vec![sample_host("remote-1", "192.168.1.10", "root", "")],
+    };
+    assert!(validate_remote_settings(&empty_pw).is_err());
+
+    let bad_id = RemoteSettings {
+        hosts: vec![sample_host("Bad ID", "192.168.1.10", "root", "secret")],
+    };
+    assert!(validate_remote_settings(&bad_id).is_err());
+
+    let bad_fp = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            host_key_fingerprint: Some("MD5:abc".into()),
+            ..sample_host("remote-1", "192.168.1.10", "root", "secret")
+        }],
+    };
+    assert!(validate_remote_settings(&bad_fp).is_err());
+}
+
+#[test]
+fn debug_implementation_redacts_password() {
+    let host = sample_host("remote-1", "192.168.1.10", "admin", "SuperSecret123!");
+    let rendered = format!("{host:?}");
+    assert!(
+        !rendered.contains("SuperSecret123!"),
+        "password leaked in Debug output: {rendered}"
+    );
+    assert!(rendered.contains("[REDACTED]"));
+}
+
+#[test]
+fn save_and_load_round_trip_with_0600_permissions() {
+    let path = temp_config_path("roundtrip");
+    let settings = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            host_key_fingerprint: Some("SHA256:abcdef123456".into()),
+            ..sample_host("remote-1", "192.168.211.135", "admin", "pw-with-space ")
+        }],
+    };
+    save_remote_to(&path, &settings).expect("save succeeds");
+    let loaded = load_remote_or_default(&path).expect("load succeeds");
+    assert_eq!(loaded, settings);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "remote.json must be 0600");
+    }
+
+    let _ = std::fs::remove_dir_all(path.parent().and_then(|p| p.parent()).expect("root"));
+}
+
+#[test]
+fn save_learned_host_key_at_persists_once_and_skips_changed_ip_or_deleted_host() {
+    let path = temp_config_path("tofu");
+    let settings = RemoteSettings {
+        hosts: vec![sample_host("remote-1", "192.168.1.10", "ubuntu", "secret")],
+    };
+    save_remote_to(&path, &settings).expect("save initial");
+
+    let addr = parse_remote_ip("192.168.1.10").expect("addr");
+    let wrong_addr = parse_remote_ip("192.168.1.99").expect("wrong addr");
+
+    // IP 不匹配时不写回。
+    assert!(
+        save_learned_host_key_at(&path, "remote-1", wrong_addr, "SHA256:first")
+            .expect("skip wrong addr")
+            .is_none()
+    );
+    // 未知 ID 不写回。
+    assert!(
+        save_learned_host_key_at(&path, "missing", addr, "SHA256:first")
+            .expect("skip missing")
+            .is_none()
+    );
+    // 首次成功写回。
+    let updated = save_learned_host_key_at(&path, "remote-1", addr, "SHA256:first")
+        .expect("persist tofu")
+        .expect("updated settings");
+    assert_eq!(
+        updated.hosts[0].host_key_fingerprint.as_deref(),
+        Some("SHA256:first")
+    );
+    // 已有指纹时不再覆盖。
+    assert!(
+        save_learned_host_key_at(&path, "remote-1", addr, "SHA256:second")
+            .expect("skip existing")
+            .is_none()
+    );
+    let on_disk = load_remote_or_default(&path).expect("reload");
+    assert_eq!(
+        on_disk.hosts[0].host_key_fingerprint.as_deref(),
+        Some("SHA256:first")
+    );
+
+    let _ = std::fs::remove_dir_all(path.parent().and_then(|p| p.parent()).expect("root"));
+}

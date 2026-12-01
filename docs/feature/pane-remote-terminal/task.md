@@ -21,18 +21,18 @@
 
 ## P1. 配置层（`src/config/remote.rs`）
 
-- [ ] 新建 `src/config/remote.rs`，在 `src/config/mod.rs` 注册并按需导出。
-  - [ ] 定义 `DEFAULT_SSH_PORT = 22`、`ParsedRemoteAddr`、`RemoteHostConfig`（含自定义脱敏 `Debug`）、`RemoteSettings`。
-  - [ ] 实现 `parse_remote_ip(&str) -> Result<ParsedRemoteAddr, String>`：支持 IPv4、`IPv4:port`、IPv6、`[IPv6]:port`，拒绝域名、空白、控制字符、端口 `0` 或越界。
-  - [ ] 实现 `validate_remote_settings(&RemoteSettings)`：校验 ID 格式与唯一性、IP/端口、用户名、密码非空无控制符、`(ParsedRemoteAddr, username)` 去重、可选 `host_key_fingerprint` 格式。
-  - [ ] 实现路径解析 `remote_config_path()`（`~/.lx-t[-dev]/config/remote.json`）、IO 锁 `remote_config_io_lock()`、`load_remote_from` / `load_remote_or_default`、`save_remote_to`（复用 `super::openclaw::write_private_file_atomic` 保持 `0600` 原子写）。
-  - [ ] 实现 TOFU 指纹原地安全回写 `save_learned_host_key_at(path, host_id, expected_addr, fingerprint)`（持锁 RMW，若主机已被删除或改 IP 则静默跳过）。
-- [ ] 新建单元测试 `src/config/remote/tests.rs`：
-  - [ ] IPv4 / IPv6 / 带端口 / 非法格式 / 域名 / 端口 0 解析覆盖；
-  - [ ] 重复 `(addr, username)`、空密码、非法 ID 校验拒绝；
-  - [ ] `Debug` 输出不含明文密码断言；
-  - [ ] 原子读写往返与 Unix `0600` 权限断言；
-  - [ ] TOFU 回写命中、已删主机跳过、改 IP 后跳过断言。
+- [x] 新建 `src/config/remote.rs`，在 `src/config/mod.rs` 注册并按需导出。
+  - [x] 定义 `DEFAULT_SSH_PORT = 22`、`ParsedRemoteAddr`、`RemoteHostConfig`（含自定义脱敏 `Debug`）、`RemoteSettings`。
+  - [x] 实现 `parse_remote_ip(&str) -> Result<ParsedRemoteAddr, String>`：支持 IPv4、`IPv4:port`、IPv6、`[IPv6]:port`，拒绝域名、空白、控制字符、端口 `0` 或越界。
+  - [x] 实现 `validate_remote_settings(&RemoteSettings)`：校验 ID 格式与唯一性、IP/端口、用户名、密码非空无控制符、`(ParsedRemoteAddr, username)` 去重、可选 `host_key_fingerprint` 格式。
+  - [x] 实现路径解析 `remote_config_path()`（`~/.lx-t[-dev]/config/remote.json`）、IO 锁 `remote_config_io_lock()`、`load_remote_from` / `load_remote_or_default`、`save_remote_to`（复用 `super::openclaw::write_private_file_atomic` 保持 `0600` 原子写）。
+  - [x] 实现 TOFU 指纹原地安全回写 `save_learned_host_key_at(path, host_id, expected_addr, fingerprint)`（持锁 RMW，若主机已被删除或改 IP 则静默跳过）。
+- [x] 新建单元测试 `src/config/remote/tests.rs`：
+  - [x] IPv4 / IPv6 / 带端口 / 非法格式 / 域名 / 端口 0 解析覆盖；
+  - [x] 重复 `(addr, username)`、空密码、非法 ID 校验拒绝；
+  - [x] `Debug` 输出不含明文密码断言；
+  - [x] 原子读写往返与 Unix `0600` 权限断言；
+  - [x] TOFU 回写命中、已删主机跳过、改 IP 后跳过断言。
 
 ---
 

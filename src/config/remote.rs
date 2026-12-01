@@ -1,0 +1,372 @@
+//! 远程终端连接配置（`config/remote.json`）：仅支持 IP（含可选端口，默认 22）、用户名与密码，
+//! 以及 TOFU 首次连接自动学习的 SSH 主机公钥 SHA-256 指纹。
+
+use std::collections::HashSet;
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+use serde::{Deserialize, Serialize};
+
+use super::{ConfigError, user_data_root};
+
+/// 默认 SSH 端口。
+pub const DEFAULT_SSH_PORT: u16 = 22;
+
+/// 用户名最大字符数。
+pub const REMOTE_USERNAME_MAX_CHARS: usize = 128;
+
+/// 密码最大字符数。
+pub const REMOTE_PASSWORD_MAX_CHARS: usize = 1024;
+
+/// 主机 ID 最大字符数。
+pub const REMOTE_ID_MAX_CHARS: usize = 64;
+
+/// 解析后的标准 IP 与端口。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ParsedRemoteAddr {
+    pub ip: IpAddr,
+    pub port: u16,
+}
+
+impl ParsedRemoteAddr {
+    /// 转为标准网络套接字地址。
+    pub fn socket_addr(self) -> SocketAddr {
+        SocketAddr::new(self.ip, self.port)
+    }
+
+    /// 规范化主机展示文本：默认 22 端口隐藏端口，非 22 端口显示 `ip:port` 或 `[ipv6]:port`。
+    pub fn display_host(self) -> String {
+        match (self.ip, self.port) {
+            (IpAddr::V4(v4), DEFAULT_SSH_PORT) => v4.to_string(),
+            (IpAddr::V4(v4), port) => format!("{v4}:{port}"),
+            (IpAddr::V6(v6), DEFAULT_SSH_PORT) => format!("[{v6}]"),
+            (IpAddr::V6(v6), port) => format!("[{v6}]:{port}"),
+        }
+    }
+
+    /// 组合 `user@host`（非 22 端口带 `:port`）。
+    pub fn display_target(self, username: &str) -> String {
+        format!("{}@{}", username.trim(), self.display_host())
+    }
+}
+
+/// 单条远程主机配置（用户仅配置 IP、用户名、密码三项，id 与 TOFU 指纹由系统维护）。
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteHostConfig {
+    /// 稳定唯一标识（内部引用键，如 `remote-1`）。
+    pub id: String,
+    /// 用户配置的 IP 或 `IP:port`（支持 IPv4 / IPv6 / `[IPv6]:port`）。
+    pub ip: String,
+    /// SSH 登录用户名。
+    pub username: String,
+    /// SSH 登录密码（0600 落盘；Debug 与 GET API 严禁透出明文）。
+    pub password: String,
+    /// TOFU 首次连接自动保存的 SSH 服务器公钥 SHA-256 指纹（`SHA256:...`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_key_fingerprint: Option<String>,
+}
+
+/// 自定义 Debug：始终脱敏密码，避免日志或测试失败泄漏凭据。
+impl fmt::Debug for RemoteHostConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoteHostConfig")
+            .field("id", &self.id)
+            .field("ip", &self.ip)
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .field("host_key_fingerprint", &self.host_key_fingerprint)
+            .finish()
+    }
+}
+
+impl RemoteHostConfig {
+    /// 解析地址与端口。
+    pub fn parsed_addr(&self) -> Result<ParsedRemoteAddr, String> {
+        parse_remote_ip(&self.ip)
+    }
+
+    /// 展示用目标（`user@ip` 或 `user@ip:port`）；无法解析时回退 `user@raw_ip`。
+    pub fn display_target(&self) -> String {
+        match self.parsed_addr() {
+            Ok(addr) => addr.display_target(&self.username),
+            Err(_) => format!("{}@{}", self.username.trim(), self.ip.trim()),
+        }
+    }
+}
+
+/// 远程主机配置根对象（对应 `config/remote.json`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteSettings {
+    #[serde(default)]
+    pub hosts: Vec<RemoteHostConfig>,
+}
+
+impl RemoteSettings {
+    /// 按 ID 查找远程主机配置。
+    pub fn host(&self, id: &str) -> Option<&RemoteHostConfig> {
+        self.hosts.iter().find(|host| host.id == id)
+    }
+
+    /// 规范化字段首尾空白（保留密码原样，避免误裁密码首尾空格）。
+    pub fn normalize(&mut self) {
+        for host in &mut self.hosts {
+            host.id = host.id.trim().to_string();
+            host.ip = host.ip.trim().to_string();
+            host.username = host.username.trim().to_string();
+            if let Some(fp) = host.host_key_fingerprint.as_mut() {
+                let trimmed = fp.trim();
+                if trimmed.is_empty() {
+                    host.host_key_fingerprint = None;
+                } else if trimmed.len() != fp.len() {
+                    *fp = trimmed.to_string();
+                }
+            }
+        }
+    }
+}
+
+/// 解析用户输入的 IP 字符串：
+/// - `192.168.1.10`         -> `(192.168.1.10, 22)`
+/// - `192.168.1.10:2222`    -> `(192.168.1.10, 2222)`
+/// - `::1` / `fe80::1`      -> `(::1, 22)`
+/// - `[::1]:2222`           -> `(::1, 2222)`
+///
+/// 拒绝域名、空白、控制字符、端口 `0` 或超范围端口。
+pub fn parse_remote_ip(raw: &str) -> Result<ParsedRemoteAddr, String> {
+    if raw.chars().any(char::is_control) {
+        return Err("IP address must not contain control characters".into());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("IP address is required".into());
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err("IP address must not contain whitespace".into());
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some((ip_part, after)) = rest.split_once(']') else {
+            return Err(format!("invalid IPv6 address: {trimmed}"));
+        };
+        let v6: Ipv6Addr = ip_part
+            .parse()
+            .map_err(|_| format!("invalid IPv6 address: {trimmed}"))?;
+        let port = if after.is_empty() {
+            DEFAULT_SSH_PORT
+        } else if let Some(port_str) = after.strip_prefix(':') {
+            parse_port(port_str)?
+        } else {
+            return Err(format!("invalid IPv6 port syntax: {trimmed}"));
+        };
+        return Ok(ParsedRemoteAddr {
+            ip: IpAddr::V6(v6),
+            port,
+        });
+    }
+    if trimmed.matches(':').count() >= 2 {
+        let v6: Ipv6Addr = trimmed
+            .parse()
+            .map_err(|_| format!("invalid IPv6 address: {trimmed}"))?;
+        return Ok(ParsedRemoteAddr {
+            ip: IpAddr::V6(v6),
+            port: DEFAULT_SSH_PORT,
+        });
+    }
+    if let Some((ip_part, port_str)) = trimmed.split_once(':') {
+        let v4: Ipv4Addr = ip_part
+            .parse()
+            .map_err(|_| format!("invalid IPv4 address: {trimmed}"))?;
+        let port = parse_port(port_str)?;
+        return Ok(ParsedRemoteAddr {
+            ip: IpAddr::V4(v4),
+            port,
+        });
+    }
+    let v4: Ipv4Addr = trimmed
+        .parse()
+        .map_err(|_| format!("invalid IP address (IPv4 or IPv6 required): {trimmed}"))?;
+    Ok(ParsedRemoteAddr {
+        ip: IpAddr::V4(v4),
+        port: DEFAULT_SSH_PORT,
+    })
+}
+
+fn parse_port(raw: &str) -> Result<u16, String> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("invalid port number: {raw}"));
+    }
+    let port: u16 = raw
+        .parse()
+        .map_err(|_| format!("invalid port number: {raw}"))?;
+    if port == 0 {
+        return Err("port must be between 1 and 65535".into());
+    }
+    Ok(port)
+}
+
+/// 校验主机 ID：仅允许非空 ASCII 小写字母、数字、`-`、`_`，长度不超过上限。
+pub fn is_valid_remote_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= REMOTE_ID_MAX_CHARS
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// 校验整份远程主机配置；任何非法字段或重复项返回 `ConfigError::Invalid`。
+pub fn validate_remote_settings(settings: &RemoteSettings) -> Result<(), ConfigError> {
+    let mut seen_ids = HashSet::new();
+    let mut seen_targets = HashSet::new();
+    for (idx, host) in settings.hosts.iter().enumerate() {
+        let label = format!("host #{}", idx + 1);
+        if !is_valid_remote_id(&host.id) {
+            return Err(ConfigError::Invalid(format!(
+                "{label}: invalid id {:?} (lowercase letters, digits, '-' or '_' only)",
+                host.id
+            )));
+        }
+        if !seen_ids.insert(host.id.as_str()) {
+            return Err(ConfigError::Invalid(format!(
+                "duplicate remote host id: {}",
+                host.id
+            )));
+        }
+        let parsed = parse_remote_ip(&host.ip)
+            .map_err(|reason| ConfigError::Invalid(format!("{label}: {reason}")))?;
+        let username = host.username.trim();
+        if username.is_empty() {
+            return Err(ConfigError::Invalid(format!(
+                "{label}: username is required"
+            )));
+        }
+        if username.chars().count() > REMOTE_USERNAME_MAX_CHARS {
+            return Err(ConfigError::Invalid(format!(
+                "{label}: username exceeds {REMOTE_USERNAME_MAX_CHARS} characters"
+            )));
+        }
+        if username
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+        {
+            return Err(ConfigError::Invalid(format!(
+                "{label}: username must not contain whitespace or control characters"
+            )));
+        }
+        if host.password.is_empty() {
+            return Err(ConfigError::Invalid(format!(
+                "{label}: password is required"
+            )));
+        }
+        if host.password.chars().count() > REMOTE_PASSWORD_MAX_CHARS {
+            return Err(ConfigError::Invalid(format!(
+                "{label}: password exceeds {REMOTE_PASSWORD_MAX_CHARS} characters"
+            )));
+        }
+        if host
+            .password
+            .chars()
+            .any(|ch| matches!(ch, '\0' | '\r' | '\n'))
+        {
+            return Err(ConfigError::Invalid(format!(
+                "{label}: password must not contain null or newline characters"
+            )));
+        }
+        if !seen_targets.insert((parsed, username.to_string())) {
+            return Err(ConfigError::Invalid(format!(
+                "duplicate remote target: {}",
+                parsed.display_target(username)
+            )));
+        }
+        if let Some(fp) = host.host_key_fingerprint.as_deref()
+            && (!fp.starts_with("SHA256:")
+                || fp.len() <= "SHA256:".len()
+                || fp.chars().any(|ch| ch.is_control() || ch.is_whitespace()))
+        {
+            return Err(ConfigError::Invalid(format!(
+                "{label}: invalid host_key_fingerprint"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// 进程内 `config/remote.json` 读写锁（避免 Web PUT 与 TOFU 指纹回写并发覆写）。
+pub fn remote_config_io_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// `config/remote.json` 默认路径（`~/.lx-t[-dev]/config/remote.json`）。
+pub fn remote_config_path() -> Result<PathBuf, ConfigError> {
+    Ok(user_data_root()?.join("config").join("remote.json"))
+}
+
+/// 载入默认路径的 `config/remote.json`；缺失或 HOME 不可用返回默认空列表。
+pub fn load_remote() -> Result<RemoteSettings, ConfigError> {
+    let path = match remote_config_path() {
+        Ok(path) => path,
+        Err(ConfigError::HomeMissing) => return Ok(RemoteSettings::default()),
+        Err(error) => return Err(error),
+    };
+    load_remote_or_default(&path)
+}
+
+/// 从指定路径载入远程配置；文件不存在返回 `Ok(None)`，损坏或非法返回 `Err`。
+pub fn load_remote_from(path: &Path) -> Result<Option<RemoteSettings>, ConfigError> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(ConfigError::Io(error)),
+    };
+    let mut settings: RemoteSettings = serde_json::from_str(&text)
+        .map_err(|error| ConfigError::Invalid(format!("malformed json: {error}")))?;
+    settings.normalize();
+    validate_remote_settings(&settings)?;
+    Ok(Some(settings))
+}
+
+/// 从指定路径载入远程配置；文件缺失返回空列表，损坏/非法返回 `Err`。
+pub fn load_remote_or_default(path: &Path) -> Result<RemoteSettings, ConfigError> {
+    Ok(load_remote_from(path)?.unwrap_or_default())
+}
+
+/// 校验并以 `0600` 原子保存到指定路径（调用方若需与 TOFU 串行请持有 `remote_config_io_lock()`）。
+pub fn save_remote_to(path: &Path, settings: &RemoteSettings) -> Result<(), ConfigError> {
+    let mut normalized = settings.clone();
+    normalized.normalize();
+    validate_remote_settings(&normalized)?;
+    let body = serde_json::to_string_pretty(&normalized)
+        .map_err(|error| ConfigError::Invalid(format!("serialize failed: {error}")))?;
+    super::openclaw::write_private_file_atomic(path, &format!("{body}\n"))
+}
+
+/// 在 IO 锁保护下原地回写首次连接学习的 TOFU 主机指纹。
+///
+/// 若连接期间用户已删除该主机、修改了 IP 或已存在指纹，静默返回 `Ok(None)` 不覆写磁盘最新改动。
+pub fn save_learned_host_key_at(
+    path: &Path,
+    host_id: &str,
+    expected_addr: ParsedRemoteAddr,
+    fingerprint: &str,
+) -> Result<Option<RemoteSettings>, ConfigError> {
+    let _guard = remote_config_io_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut settings = load_remote_or_default(path)?;
+    let Some(host) = settings.hosts.iter_mut().find(|h| h.id == host_id) else {
+        return Ok(None);
+    };
+    if parse_remote_ip(&host.ip).ok() != Some(expected_addr) {
+        return Ok(None);
+    }
+    if host.host_key_fingerprint.is_some() {
+        return Ok(None);
+    }
+    host.host_key_fingerprint = Some(fingerprint.trim().to_string());
+    save_remote_to(path, &settings)?;
+    Ok(Some(settings))
+}
+
+#[cfg(test)]
+mod tests;
