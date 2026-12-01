@@ -1,6 +1,6 @@
 # 左侧 Agents 会话隔离、lx `/cd` 与 `@` 面板解耦、统一 Git 自动刷新与编辑区下划线去斜体：设计文档
 
-> 状态：**待用户审核确认（未开始编码）**
+> 状态：**已完成（分支 `feat/agent-session-git-refresh-cd-mention-and-md-underscore`，待用户审核确认是否合并至 `dev`）**
 > 日期：2026-12-01
 > 目标模块：`src/agent_session/`、`src/event/`、`src/app/`、`src/db/service/`、`src/ui/`
 > 相关规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`
