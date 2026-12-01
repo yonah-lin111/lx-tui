@@ -77,17 +77,17 @@
 
 ## P4. UI 文案与渲染层（`src/ui/`）
 
-- [ ] 新建 `src/ui/text/remote.rs` 并在 `src/ui/text.rs` 注册导出：集中全部英文菜单项、弹窗标题/占位/按钮/空态/标签与 Toast 文案。
-- [ ] `src/ui/overlay/menu.rs`：`menu_labels` 补充 `MenuCommand::RemoteTerminal` 与 `MenuCommand::DisconnectRemote`（含 `confirming` 文案）。
-- [ ] 新建 `src/ui/overlay/remote_connect.rs` 并在 `src/ui/overlay.rs` 注册与分派渲染：
-  - [ ] 实现 `RemoteConnectButton::{Connect, Clear, Cancel}`、`remote_connect_shell`、`remote_connect_max_rows`、`remote_connect_visible_start`、`remote_connect_search_rect`、`remote_connect_scrollbar`、`remote_connect_row_at`、`remote_connect_button_at` 与 `render_remote_connect`。
-  - [ ] 视觉严格对齐 `AgentTitleDialog`（宽 56、高 9–17、顶部 `render_input`、`── remote hosts ──` 紧凑分割线、最多 5 条双行主机列表、`(connected)` 标记、溢出右侧 `▐` 滚动条、底部 3 枚胶囊按钮、无可选时 `connect` 置灰、极小屏防重叠）。
-- [ ] `src/ui/main_content/panes.rs`：
-  - [ ] 远程连接态窗格顶部标题显示 `SSH <display_target>`（带 OSC 标题时为 `SSH <display_target> · <osc>`），前缀使用强调色便于与本地终端区分；
-  - [ ] 远程连接态跳过本地 Agent 路径绘制。
-- [ ] 单元测试：
-  - [ ] `src/ui/overlay/remote_connect/tests.rs`：几何高度夹取、双行命中、滚动条命中与避让、按钮命中、空态与无匹配渲染、极窄/极矮屏安全降级；
-  - [ ] 补充 `src/ui/main_content/panes.rs` 测试：远程窗格顶部标题展示与超宽截断。
+- [x] 新建 `src/ui/text/remote.rs` 并在 `src/ui/text.rs` 注册导出：集中全部英文菜单项、弹窗标题/占位/按钮/空态/标签与 Toast 文案。
+- [x] `src/ui/overlay/menu.rs`：`menu_labels` 补充 `MenuCommand::RemoteTerminal` 与 `MenuCommand::DisconnectRemote`（含 `confirming` 文案）。
+- [x] 新建 `src/ui/overlay/remote_connect.rs` 并在 `src/ui/overlay.rs` 注册与分派渲染：
+  - [x] 实现 `RemoteConnectButton::{Connect, Clear, Cancel}`、`remote_connect_shell`、`remote_connect_max_rows`、`remote_connect_visible_start`、`remote_connect_search_rect`、`remote_connect_scrollbar`、`remote_connect_row_at`、`remote_connect_button_at` 与 `render_remote_connect`。
+  - [x] 视觉严格对齐 `AgentTitleDialog`（宽 56、高 9–17、顶部 `render_input`、`── remote hosts ──` 紧凑分割线、最多 5 条双行主机列表、`(connected)` 标记、溢出右侧 `▐` 滚动条、底部 3 枚胶囊按钮、无可选时 `connect` 置灰、极小屏防重叠）。
+- [x] `src/ui/main_content/panes.rs`：
+  - [x] 远程连接态窗格顶部标题显示 `SSH <display_target>`（带 OSC 标题时为 `SSH <display_target> · <osc>`），前缀使用强调色便于与本地终端区分；
+  - [x] 远程连接态跳过本地 Agent 路径绘制。
+- [x] 单元测试：
+  - [x] `src/ui/overlay/remote_connect/tests.rs`：几何高度夹取、双行命中、滚动条命中与避让、按钮命中、空态与无匹配渲染、极窄/极矮屏安全降级；
+  - [x] 补充 `src/ui/main_content/panes.rs` 测试：远程窗格顶部标题展示与超宽截断。
 
 ---
 

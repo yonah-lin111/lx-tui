@@ -54,7 +54,7 @@ pub(crate) fn render_panes(
         let block = Block::bordered().border_style(style::border(focused));
         let inner = block.inner(*rect);
         frame.render_widget(block, *rect);
-        let display_cwd = (pane.kind == PaneKind::Terminal)
+        let display_cwd = (pane.kind == PaneKind::Terminal && !pane.is_remote_connected())
             .then(|| pane_agent_path(pane, workspace_cwd))
             .flatten();
         let abbreviated_path = display_cwd.map(crate::chat::tools::cwd::abbreviate_home);
@@ -70,13 +70,28 @@ pub(crate) fn render_panes(
             let limit_x = rect
                 .right()
                 .saturating_sub(1 + widgets::border_text::EDGE_DASHES);
-            widgets::border_text::paint_left_spans(
-                frame.buffer_mut(),
-                widgets::border_text::left_padded_start(rect.x),
-                rect.y,
-                limit_x,
-                &[(clipped.as_str(), style::border_title())],
-            )
+            if pane.is_remote_connected()
+                && let Some(rest) = clipped.strip_prefix(text::PANE_REMOTE_PREFIX)
+            {
+                widgets::border_text::paint_left_spans(
+                    frame.buffer_mut(),
+                    widgets::border_text::left_padded_start(rect.x),
+                    rect.y,
+                    limit_x,
+                    &[
+                        (text::PANE_REMOTE_PREFIX, style::accent()),
+                        (rest, style::border_title()),
+                    ],
+                )
+            } else {
+                widgets::border_text::paint_left_spans(
+                    frame.buffer_mut(),
+                    widgets::border_text::left_padded_start(rect.x),
+                    rect.y,
+                    limit_x,
+                    &[(clipped.as_str(), style::border_title())],
+                )
+            }
         };
         if let (Some(cwd), Some(abbr)) = (display_cwd, abbreviated_path.as_deref())
             && path_budget > 0
@@ -191,8 +206,19 @@ fn render_border_right_label(
     widgets::border_text::paint_right_spans(frame.buffer_mut(), min_x, end_x, rect.y, spans);
 }
 
-/// 窗格标题：OSC 标题 → cwd → `pane N`。
+/// 窗格标题：远程连接态优先 `SSH <user@ip>`（附加非空远端 OSC 标题），否则 OSC 标题 → cwd → `pane N`。
 fn pane_display_title(id: PaneId, pane: &Pane) -> String {
+    if let Some(target) = pane.remote_display_target() {
+        let osc = pane
+            .terminal
+            .title()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        return match osc {
+            Some(osc) => format!("{}{target} · {osc}", text::PANE_REMOTE_PREFIX),
+            None => format!("{}{target}", text::PANE_REMOTE_PREFIX),
+        };
+    }
     text::pane_title(id, pane.terminal.title(), pane.cwd_label.as_deref())
 }
 
@@ -645,5 +671,31 @@ mod tests {
         }
         let top = render_top_row(&state, 60);
         assert!(top.ends_with("─~/projects/lx-tui┐"), "{top:?}");
+    }
+
+    #[test]
+    fn remote_connected_pane_renders_ssh_title_and_hides_local_agent_path() {
+        let mut state = AppState::demo();
+        state.workspaces[0].cwd = Some(PathBuf::from("/tmp/local-ws"));
+        let id = state.active_tab().layout.focus();
+        if let Some(pane) = state.pane_mut_anywhere(id) {
+            pane.cwd = Some(PathBuf::from("/tmp/local-ws"));
+            pane.agent = Some(PaneAgentSnapshot {
+                kind: AgentKind::Codex,
+                state: AgentState::Working,
+                title: None,
+            });
+            pane.remote = Some(crate::app::state::PaneRemoteState {
+                host_id: "remote-1".into(),
+                display_target: "ubuntu@192.168.1.20".into(),
+                status: crate::app::state::PaneRemoteStatus::Connected,
+            });
+        }
+        let top = render_top_row(&state, 60);
+        assert!(top.contains("SSH ubuntu@192.168.1.20"), "{top:?}");
+        assert!(
+            !top.contains("/tmp/local-ws"),
+            "remote pane must hide local workspace path: {top:?}"
+        );
     }
 }
