@@ -137,11 +137,12 @@ pub fn update_pane_agent(
 
     let identity_changed = match snapshot {
         None => {
-            // 退出 Agent 回到 shell：自动清空会话绑定与残留 `lx-session` 缓存，
-            // 避免左侧 `Agents` 残留旧会话标题或无手动绑定的灰色幽灵条目。
-            // 仅当窗格仍持有手动标题/Prompt 绑定或 worktree 绑定时保留为已退出态。
+            // 退出 Agent 回到 shell：自动清空会话绑定、残留 `lx-session` 缓存与上次启动命令，
+            // 避免左侧 `Agents` 残留旧会话标题、记住旧 Agent 启动命令或提供 Restart。
+            // 仅当窗格仍持有手动标题/Prompt 绑定或 worktree 绑定时保留为已退出占位态（第一行显示 `exited`）。
             pane.terminal_agent_session = None;
             pane.terminal.clear_lx_session_id();
+            pane.terminal_agent_command = None;
             let retain =
                 pane.terminal_agent_title.is_some() || pane.terminal_agent_worktree.is_some();
             if retain {
@@ -157,24 +158,15 @@ pub fn update_pane_agent(
                     {
                         pane.terminal_agent_worktree = Some((retained_kind, wt_binding));
                     }
-                    let stripped_cmd = pane
-                        .terminal_agent_command
-                        .as_deref()
-                        .map(|cmd| strip_resume_args(retained_kind, cmd))
-                        .filter(|cmd| !cmd.trim().is_empty())
-                        .unwrap_or_else(|| launch_names(retained_kind)[0].to_string());
-                    pane.terminal_agent_command = Some(stripped_cmd);
                     pane.terminal_agent_exited = true;
                 } else {
                     pane.terminal_agent_title = None;
                     pane.terminal_agent_worktree = None;
-                    pane.terminal_agent_command = None;
                     pane.terminal_agent_exited = false;
                 }
             } else {
                 pane.terminal_agent_title = None;
                 pane.terminal_agent_worktree = None;
-                pane.terminal_agent_command = None;
                 pane.terminal_agent_exited = false;
             }
             pane.terminal_agent_cwd = None;

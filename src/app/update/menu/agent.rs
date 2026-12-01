@@ -32,11 +32,12 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     } else {
         state.agent_title_has_binding(entry.pane_id, entry.kind)
     };
-    let mut commands = vec![
-        MenuCommand::NewAgent,
-        MenuCommand::RestartAgent,
-        MenuCommand::BindAgentSession,
-    ];
+    let mut commands = vec![MenuCommand::NewAgent];
+    // 已退出保留条目不再记住旧 Agent 身份，也不提供 Restart 或按旧 Agent 种类拉会话的 Bind session。
+    if !entry.exited {
+        commands.push(MenuCommand::RestartAgent);
+        commands.push(MenuCommand::BindAgentSession);
+    }
     if entry.has_session {
         commands.push(MenuCommand::UnbindAgentSession);
     }
@@ -117,7 +118,12 @@ pub(super) fn activate_agent_menu(
                 ..
             },
         ) => {
-            super::super::pane::restart_terminal_agent(state, workspace, tab, pane, kind);
+            if state
+                .pane_anywhere(pane)
+                .is_some_and(|target| target.agent.is_some())
+            {
+                super::super::pane::restart_terminal_agent(state, workspace, tab, pane, kind);
+            }
             true
         }
         (
@@ -130,7 +136,12 @@ pub(super) fn activate_agent_menu(
                 ..
             },
         ) => {
-            open_bind_session_dialog(state, workspace, tab, pane, kind);
+            if state
+                .pane_anywhere(pane)
+                .is_some_and(|target| target.agent.is_some())
+            {
+                open_bind_session_dialog(state, workspace, tab, pane, kind);
+            }
             true
         }
         (

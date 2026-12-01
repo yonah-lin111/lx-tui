@@ -175,6 +175,9 @@ impl Persistence {
                             if agent.terminal_agent_exited {
                                 if pane.has_retained_agent_metadata(None) {
                                     pane.terminal_agent_exited = true;
+                                    if pane.terminal_agent_session.is_none() {
+                                        pane.terminal_agent_command = None;
+                                    }
                                 } else {
                                     pane.terminal_agent_exited = false;
                                     pane.terminal_agent_command = None;

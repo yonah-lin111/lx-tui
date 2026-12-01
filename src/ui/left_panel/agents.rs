@@ -151,9 +151,12 @@ pub fn agent_items<'a>(state: &'a AppState) -> Vec<AgentListItem<'a>> {
         .into_iter()
         .map(|entry| {
             let pane = state.pane_anywhere(entry.pane_id);
-            let label = pane
-                .and_then(|target| target.agent.as_ref())
-                .map_or_else(|| text::agent_label(entry.kind), text::agent_snapshot_label);
+            let label = if entry.exited {
+                text::AGENT_EXITED_LABEL
+            } else {
+                pane.and_then(|target| target.agent.as_ref())
+                    .map_or_else(|| text::agent_label(entry.kind), text::agent_snapshot_label)
+            };
             let title = pane.and_then(|target| target.agent_display_title(entry.kind));
             let session_title = pane.and_then(|target| target.bound_session_title(entry.kind));
             let status =

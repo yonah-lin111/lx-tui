@@ -342,10 +342,7 @@ fn retained_exited_terminal_agent_persists_without_auto_relaunch() {
         "已退出保留态重启后不得自动拉起"
     );
     assert!(rp.restoring_agent.is_none());
-    assert_eq!(
-        rp.terminal_agent_command.as_deref(),
-        Some("claude --model opus")
-    );
+    assert_eq!(rp.terminal_agent_command.as_deref(), None);
     assert_eq!(
         rp.terminal_agent_title,
         Some((

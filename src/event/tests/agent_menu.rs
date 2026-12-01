@@ -1207,7 +1207,7 @@ fn right_and_left_click_retained_exited_agent_in_sidebar_works_end_to_end() {
     let col = sections.agents.x + 2;
     let row = sections.agents.y;
 
-    // Right click hits the retained exited agent item (NOT blank agents area) and shows Restart.
+    // Right click hits the retained exited agent item (NOT blank agents area) and omits Restart / Bind session.
     assert!(send_mouse(
         &mut state,
         &geo,
@@ -1224,7 +1224,18 @@ fn right_and_left_click_retained_exited_agent_in_sidebar_works_end_to_end() {
         "must target the exited agent, got {:?}",
         menu.target
     );
-    assert!(menu.commands.contains(&MenuCommand::RestartAgent));
+    assert!(menu.commands.contains(&MenuCommand::NewAgent));
+    assert!(menu.commands.contains(&MenuCommand::EditAgentTitle));
+    assert!(menu.commands.contains(&MenuCommand::RemoveAgentTitle));
+    assert!(menu.commands.contains(&MenuCommand::CloseAgent));
+    assert!(
+        !menu.commands.contains(&MenuCommand::RestartAgent),
+        "exited agent menu must not offer Restart"
+    );
+    assert!(
+        !menu.commands.contains(&MenuCommand::BindAgentSession),
+        "exited agent menu must not offer Bind session"
+    );
 
     // Close menu, switch to another tab, then left click the retained exited item -> jumps back.
     state.overlay = None;

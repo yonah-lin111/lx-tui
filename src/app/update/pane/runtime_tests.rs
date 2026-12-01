@@ -122,7 +122,7 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
             Some(AgentTitleOverride::custom("Auth Agent")),
         );
 
-    // Whole shell PTY exits -> retained as Idle with title & command preserved.
+    // Whole shell PTY exits -> retained as Idle with title preserved and old command cleared.
     mark_pane_exited(&mut state, pane);
     let entries = state.agent_entries();
     assert_eq!(entries.len(), 1);
@@ -134,7 +134,7 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
             .unwrap()
             .terminal_agent_command
             .as_deref(),
-        Some("claude")
+        None
     );
 
     // Editing title while in exited retained state succeeds.
