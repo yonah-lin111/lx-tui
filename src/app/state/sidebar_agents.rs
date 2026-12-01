@@ -96,6 +96,9 @@ impl AppState {
     /// 当前工作区内启用的 Agent 条目总数（不计算 `agent_state`、不分配 `Vec`，供滚动钳制与命中边界高频查询）。
     pub fn agent_entry_count(&self) -> usize {
         let workspace = self.active_workspace();
+        if workspace.is_remote() {
+            return 0;
+        }
         let mut count = 0;
         for tab in &workspace.tabs {
             for pane_id in tab.layout.pane_ids() {

@@ -136,7 +136,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - `commit_rename`（`Workspace` 与 `WorkspaceHistory`）、`close_workspace`、`sync_active_order_to_history` 统一通过 `persistence_key()` 同步落库。
   - 单测：`src/app/update/workspace_history/tests.rs` 与 `delete/tests.rs` 补充远程历史打开、重命名、拖拽排序与 `delete_missing` 不误删有效远程回归测试。
 
-- [ ] **4.3 左侧 Agents 强制空态与菜单精简**
+- [x] **4.3 左侧 Agents 强制空态与菜单精简**
   - 文件：`src/app/state/compact.rs`、`src/app/state/sidebar_agents.rs`、`src/app/update/menu/{mod.rs,agent.rs}`、`src/event/overlay/mod.rs`
   - 关键改动：
     - `agent_entries_for_workspace` 与 `agent_entry_count` 对 Remote 返回空 / 0；

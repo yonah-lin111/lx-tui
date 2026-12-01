@@ -737,8 +737,11 @@ pub(crate) fn open_right_click_menu(
         update::open_agent_menu(state, index, (column, row));
         return true;
     }
-    // Agents 列表空白区域：只提供 `New agent`；滚动条列与折叠按钮不算空白。
+    // Agents 列表空白区域：只提供 `New agent`；远程工作区禁用；滚动条列与折叠按钮不算空白。
     if ui::agents_blank_at(view, state, column, row) {
+        if state.active_workspace().is_remote() {
+            return false;
+        }
         state.installed_agents = crate::detect::installed_agents_with_builtin_lx();
         update::open_agents_blank_menu(state, state.active_workspace, (column, row));
         return true;

@@ -320,3 +320,132 @@ fn scroll_and_set_viewport_ignore_zero_visible() {
     assert!(!dialog.set_viewport(2, 0));
     assert!(dialog.viewport.is_none());
 }
+
+#[test]
+fn remote_workspace_agents_empty_and_menus_trimmed() {
+    use crate::app::state::{Workspace, WorkspaceRemote};
+    use crate::app::update::{
+        create_remote_workspace, open_agents_blank_menu, open_workspace_menu,
+    };
+    use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
+
+    let mut state = AppState::demo();
+    state.remote_config = sample_settings();
+    assert!(create_remote_workspace(&mut state, "remote-1"));
+    assert_eq!(state.active_workspace, 1);
+    let pane = state.active_tab().layout.focus();
+
+    // 即使窗格上存在伪造 agent 元数据，Remote workspace 的 Agents 也必须强制为空，且禁止弹出空白右键 New agent。
+    if let Some(p) = state.pane_mut_anywhere(pane) {
+        p.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Claude,
+            state: AgentState::Working,
+            title: None,
+        });
+    }
+    assert!(state.agent_entries().is_empty());
+    assert_eq!(state.agent_entry_count(), 0);
+    open_agents_blank_menu(&mut state, 1, (2, 2));
+    assert!(state.overlay.is_none());
+
+    // Remote workspace 右键菜单隐藏 CopyPath 与 Git worktrees，提供 CopyRemoteTarget。
+    open_workspace_menu(&mut state, 1, (3, 3));
+    let Some(Overlay::Menu(ws_menu)) = state.overlay.as_ref() else {
+        panic!("expected workspace menu");
+    };
+    assert_eq!(
+        ws_menu.commands,
+        vec![
+            MenuCommand::NewTerminal,
+            MenuCommand::OpenPrompt,
+            MenuCommand::CopyRemoteTarget,
+            MenuCommand::RenameWorkspace,
+            MenuCommand::CloseWorkspace,
+        ]
+    );
+    let copy_idx = ws_menu
+        .commands
+        .iter()
+        .position(|cmd| *cmd == MenuCommand::CopyRemoteTarget)
+        .expect("copy target");
+    if let Some(Overlay::Menu(ws_menu)) = state.overlay.as_mut() {
+        ws_menu.selected = copy_idx;
+    }
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::CopyToClipboard {
+            text: "ubuntu@192.168.1.20".into(),
+            anchor: None,
+        }]
+    );
+
+    // Remote 窗格在 Disconnected 态右键菜单显示 Reconnect、隐藏 DisconnectRemote 与所有本地路径项，点击 Reconnect 推 ConnectRemoteHost。
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Disconnected { reason: None },
+    });
+    open_pane_menu(&mut state, pane, (4, 4));
+    let Some(Overlay::Menu(pane_menu)) = state.overlay.as_ref() else {
+        panic!("expected pane menu");
+    };
+    assert_eq!(
+        pane_menu.commands,
+        vec![
+            MenuCommand::SplitRight,
+            MenuCommand::SplitDown,
+            MenuCommand::OpenPrompt,
+            MenuCommand::ReconnectRemote,
+            MenuCommand::RemoteTerminal,
+        ]
+    );
+    let recon_idx = pane_menu
+        .commands
+        .iter()
+        .position(|cmd| *cmd == MenuCommand::ReconnectRemote)
+        .expect("reconnect");
+    if let Some(Overlay::Menu(pane_menu)) = state.overlay.as_mut() {
+        pane_menu.selected = recon_idx;
+    }
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::ConnectRemoteHost {
+            pane,
+            host_id: "remote-1".into(),
+        }]
+    );
+
+    // Connecting / Connected 态显示 DisconnectRemote、隐藏 ReconnectRemote。
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Connecting { connect_id: 1 },
+    });
+    open_pane_menu(&mut state, pane, (4, 4));
+    let Some(Overlay::Menu(pane_menu)) = state.overlay.as_ref() else {
+        panic!("expected pane menu");
+    };
+    assert!(pane_menu.commands.contains(&MenuCommand::DisconnectRemote));
+    assert!(!pane_menu.commands.contains(&MenuCommand::ReconnectRemote));
+
+    // 只剩 1 个远程工作区时隐藏 CloseWorkspace。
+    let mut single_remote = AppState::demo();
+    single_remote.workspaces[0] = Workspace::single_remote(
+        "ubuntu@192.168.1.20".into(),
+        WorkspaceRemote {
+            host_id: "remote-1".into(),
+            display_target: "ubuntu@192.168.1.20".into(),
+            scope_key: std::path::PathBuf::from("remote://remote-1"),
+            host_available: true,
+        },
+    );
+    open_workspace_menu(&mut single_remote, 0, (1, 1));
+    let Some(Overlay::Menu(single_menu)) = single_remote.overlay.as_ref() else {
+        panic!("menu");
+    };
+    assert!(!single_menu.commands.contains(&MenuCommand::CloseWorkspace));
+}

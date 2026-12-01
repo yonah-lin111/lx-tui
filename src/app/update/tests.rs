@@ -2360,7 +2360,7 @@ fn open_pane_menu_offers_split_switch_prompt_path_and_close() {
 
 #[test]
 fn open_pane_menu_hides_close_and_path_for_last_pane_without_cwd() {
-    let mut state = demo_lx();
+    let mut state = demo_terminal();
     state.workspaces[0].cwd = None;
     let only = state.active_tab().layout.focus();
     open_pane_menu(&mut state, only, (0, 0));
