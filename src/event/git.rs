@@ -73,8 +73,8 @@ pub(crate) struct GitRefreshMonitor {
     pending_urgent: HashMap<PathBuf, (Instant, PathBuf)>,
     /// 上次观察到各窗格 Agent 是否处于 `Working` 态（用于检测 `Working -> Idle`）。
     was_working: HashMap<PaneId, bool>,
-    /// 上次观察到的激活工作区索引（用于检测切换工作区）。
-    last_active_workspace: Option<usize>,
+    /// 上次观察到的激活工作区稳定标识（首标签页根窗格 ID，避免增删/重排导致下标错位）。
+    last_active_workspace: Option<PaneId>,
 }
 
 impl GitRefreshMonitor {
@@ -99,7 +99,7 @@ impl GitRefreshMonitor {
         }
     }
 
-    /// 返回下一次自动调度的唤醒截止时刻（待补发高敏事件与 5s 周期刷新取最早；跳过在途键避免空转）。
+    /// 返回下一次自动调度的唤醒截止时刻（待补发高敏事件与 5s 周期刷新取最早；跳过在途键与退避期避免空转）。
     pub(crate) fn next_deadline(&self, state: &AppState) -> Option<Instant> {
         let mut next = self
             .pending_urgent
@@ -107,18 +107,17 @@ impl GitRefreshMonitor {
             .filter(|(key, _)| !self.inflight.contains(*key))
             .map(|(_, (at, _))| *at)
             .min();
-        let mut seen = HashSet::new();
-        for ws in &state.workspaces {
-            let Some(git) = ws.git.as_ref() else {
-                continue;
-            };
-            if !seen.insert(&git.repo_root) || self.inflight.contains(&git.repo_root) {
+        for (repo_root, refresh_cwd) in collect_open_git_repos(state) {
+            if self.inflight.contains(&repo_root) {
                 continue;
             }
-            let due = self
+            let mut due = self
                 .last_refresh_at
-                .get(&git.repo_root)
+                .get(&repo_root)
                 .map_or_else(Instant::now, |at| *at + GIT_AUTO_REFRESH_INTERVAL);
+            if let Some(retry_at) = git_retry_backoff_until(state, &repo_root, &refresh_cwd) {
+                due = due.max(retry_at);
+            }
             next = Some(next.map_or(due, |cur| cur.min(due)));
         }
         next
@@ -146,21 +145,18 @@ impl GitRefreshMonitor {
         pump_trust_resolutions(state, sender);
     }
 
-    /// 后台结果回投时释放单飞行占用（同时清理 `query_key` 与解析出的 `repo_root`）。
+    /// 后台结果回投时仅释放自身 `query_key` 的单飞行占用，并把解析出的 `repo_root` 刷新时刻同步回记录。
     pub(crate) fn finish_refresh(&mut self, query_key: &Path, result: &update::GitRefresh) {
         self.inflight.remove(query_key);
         if let update::GitRefresh::Resolved(resolved) = result
             && let Some(repo_root) = resolved.repo_root.as_deref()
+            && repo_root != query_key
+            && let Some(at) = self.last_refresh_at.get(query_key).copied()
         {
-            self.inflight.remove(repo_root);
-            if repo_root != query_key
-                && let Some(at) = self.last_refresh_at.get(query_key).copied()
-            {
-                self.last_refresh_at
-                    .entry(repo_root.to_path_buf())
-                    .and_modify(|cur| *cur = (*cur).max(at))
-                    .or_insert(at);
-            }
+            self.last_refresh_at
+                .entry(repo_root.to_path_buf())
+                .and_modify(|cur| *cur = (*cur).max(at))
+                .or_insert(at);
         }
     }
 
@@ -230,9 +226,11 @@ impl GitRefreshMonitor {
             self.schedule_urgent(state, root, cwd, now);
         }
 
-        // 2. 检测激活工作区切换：立即刷新目标工作区（含非 git 工作区探测）。
-        let prev_active = self.last_active_workspace.replace(state.active_workspace);
-        if prev_active.is_some_and(|prev| prev != state.active_workspace)
+        // 2. 检测激活工作区切换：用首个标签页的根窗格 ID 追踪身份，避免增删/重排导致下标错位。
+        let cur_active = active_workspace_identity(state);
+        let prev_active = std::mem::replace(&mut self.last_active_workspace, cur_active);
+        if prev_active.is_some()
+            && prev_active != cur_active
             && let Some(ws) = state.workspaces.get(state.active_workspace)
             && let Some(cwd) = ws.cwd.clone()
         {
@@ -276,9 +274,14 @@ impl GitRefreshMonitor {
             update::request_git_refresh(state, &cwd);
         }
 
-        // 5. 为所有已打开 git 仓库排入 5s 周期自动刷新（按 `repo_root` 去重，跳过在途键）。
+        // 5. 为所有已打开 git 仓库排入 5s 周期自动刷新（按 `repo_root` 去重，跳过在途与退避期内的仓库）。
         for (repo_root, refresh_cwd) in open_git_repos {
             if self.inflight.contains(&repo_root) {
+                continue;
+            }
+            if git_retry_backoff_until(state, &repo_root, &refresh_cwd)
+                .is_some_and(|retry_at| retry_at > now)
+            {
                 continue;
             }
             let due = self
@@ -356,11 +359,36 @@ fn collect_open_git_repos(state: &AppState) -> Vec<(PathBuf, PathBuf)> {
         .collect()
 }
 
+/// 取激活工作区的稳定标识（首个标签页的根窗格 ID），不随工作区列表下标移动而变化。
+fn active_workspace_identity(state: &AppState) -> Option<PaneId> {
+    state
+        .workspaces
+        .get(state.active_workspace)?
+        .tabs
+        .first()
+        .and_then(|tab| tab.layout.pane_ids().into_iter().next())
+}
+
+/// 查询仓库根或刷新路径当前挂起的 `git_retry` 最晚退避截止时刻。
+fn git_retry_backoff_until(
+    state: &AppState,
+    repo_root: &Path,
+    refresh_cwd: &Path,
+) -> Option<Instant> {
+    let by_root = state.git_retry.get(repo_root).map(|r| r.next_at);
+    let by_cwd = state.git_retry.get(refresh_cwd).map(|r| r.next_at);
+    match (by_root, by_cwd) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) | (None, Some(a)) => Some(a),
+        (None, None) => None,
+    }
+}
+
 /// 为待查 `cwd` 映射单飞行键：若属于已知 git 仓库则归一到 `repo_root`，否则用 `cwd` 本身。
 fn query_key_for_cwd(state: &AppState, cwd: &Path) -> PathBuf {
     for ws in &state.workspaces {
         if let Some(git) = ws.git.as_ref()
-            && (ws.cwd.as_deref() == Some(cwd) || git.repo_root == cwd)
+            && (ws.cwd.as_deref() == Some(cwd) || git.repo_root == cwd || git.checkout_path == cwd)
         {
             return git.repo_root.clone();
         }

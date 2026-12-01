@@ -805,7 +805,7 @@ fn restore_standalone_session(persistence: &Persistence, state: &mut AppState, s
         .or_else(|| std::env::current_dir().ok());
     let loaded = cwd.is_some_and(|dir| {
         let git_refresh = super::git::resolve_workspace_git(&dir);
-        update::apply_git_refresh(state, &dir, git_refresh);
+        update::apply_git_refresh(state, &dir, &dir, git_refresh);
         let workspace = state
             .chat_session_key_for_pane(pane)
             .unwrap_or_else(|| dir.clone());

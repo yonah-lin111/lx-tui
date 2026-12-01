@@ -3443,6 +3443,7 @@ fn apply_git_refresh_updates_workspaces_with_matching_cwd_only() {
     apply_git_refresh(
         &mut state,
         Path::new("/repo"),
+        Path::new("/repo"),
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: Some(git_info("/repo", "/repo", false, Some("main"))),
             repo_root: Some(PathBuf::from("/repo")),
@@ -3454,6 +3455,7 @@ fn apply_git_refresh_updates_workspaces_with_matching_cwd_only() {
 
     apply_git_refresh(
         &mut state,
+        Path::new("/repo"),
         Path::new("/repo"),
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: None,
@@ -3473,7 +3475,7 @@ fn apply_git_refresh_failure_keeps_old_metadata_and_schedules_retry() {
     let old = git_info("/repo", "/repo", false, Some("main"));
     state.workspaces[0].git = Some(old.clone());
 
-    apply_git_refresh(&mut state, &cwd, GitRefresh::Failed);
+    apply_git_refresh(&mut state, &cwd, &cwd, GitRefresh::Failed);
 
     assert_eq!(
         state.workspaces[0].git.as_ref(),
@@ -3490,7 +3492,7 @@ fn failed_git_refresh_retries_with_backoff_and_clears_on_success() {
     let mut state = demo_lx();
     let cwd = PathBuf::from("/repo");
     state.workspaces[0].cwd = Some(cwd.clone());
-    apply_git_refresh(&mut state, &cwd, GitRefresh::Failed);
+    apply_git_refresh(&mut state, &cwd, &cwd, GitRefresh::Failed);
 
     let first_at = state.git_retry[&cwd].next_at;
     assert!(
@@ -3512,6 +3514,7 @@ fn failed_git_refresh_retries_with_backoff_and_clears_on_success() {
 
     apply_git_refresh(
         &mut state,
+        &cwd,
         &cwd,
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: Some(git_info("/repo", "/repo", false, Some("main"))),
@@ -3594,6 +3597,7 @@ fn apply_git_refresh_auto_opens_parent_for_first_linked_workspace() {
     apply_git_refresh(
         &mut state,
         Path::new("/repo/.worktrees/feat"),
+        Path::new("/repo/.worktrees/feat"),
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: Some(git_info(
                 "/repo",
@@ -3619,6 +3623,7 @@ fn apply_git_refresh_auto_opens_parent_for_first_linked_workspace() {
 
     apply_git_refresh(
         &mut state,
+        Path::new("/repo"),
         Path::new("/repo/.worktrees/feat"),
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: Some(git_info(
@@ -4776,6 +4781,30 @@ fn lx_mention_root_prefers_pane_cwd_then_workspace() {
         lx_mention_root_for_pane(&state, pane),
         Some(PathBuf::from("/pane")),
         "pane cwd 优先"
+    );
+    // sync_lx_mention_root 的 startup_cwd 与 session_cwd_for_pane 一致：优先 workspace_cwd，无工作区时回退 web_reference_root。
+    sync_lx_mention_root(&mut state, pane);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .cwd_switch
+            .startup_cwd,
+        Some(PathBuf::from("/ws")),
+        "startup_cwd 必须优先 workspace_cwd_for_pane"
+    );
+    state.workspaces[0].cwd = None;
+    sync_lx_mention_root(&mut state, pane);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .cwd_switch
+            .startup_cwd,
+        Some(PathBuf::from("/pane")),
+        "workspace_cwd 缺失时回退 web_reference_root_for_pane"
     );
 }
 

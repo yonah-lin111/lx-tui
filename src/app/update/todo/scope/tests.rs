@@ -289,11 +289,12 @@ fn apply_git_refresh_realigns_linked_worktree_to_repo_root() {
     // Git 元数据异步回流：识别为 linked worktree 并补开主工作区，Todo 立即对齐到 repo_root。
     apply_git_refresh(
         &mut state,
-        &wt_path.clone(),
+        &wt_path,
+        &wt_path,
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: Some(WorkspaceGit {
                 repo_root: repo_root.clone(),
-                checkout_path: wt_path,
+                checkout_path: wt_path.clone(),
                 is_linked: true,
                 branch: Some("feat".into()),
                 main_branch: Some("main".into()),

@@ -408,4 +408,17 @@ fn pump_prompt_worktree_hydrates_from_cache_and_queues_unified_git_refresh() {
     commands::pump_prompt_worktree(&mut state);
     assert!(state.git_requests.is_empty());
     assert!(state.prompt.worktree_candidates().is_none());
+
+    // 缓存为空列表时，pump_prompt_worktree 不得提前写入空候选（保持 loading… 直到刷新返回）。
+    state.right_tab = RightTab::Prompt;
+    state.repo_worktrees.insert(repo.clone(), Vec::new());
+    state.prompt.set_worktree_repo(None);
+    state.prompt.set_worktree_repo(Some(repo.clone()));
+    commands::pump_prompt_worktree(&mut state);
+    assert!(
+        state.prompt.worktree_loading(),
+        "空缓存应维持 loading… 等待最新 git 刷新"
+    );
+    assert!(state.prompt.worktree_candidates().is_none());
+    assert!(state.git_requests.contains(&repo));
 }

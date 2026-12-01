@@ -83,11 +83,12 @@ pub fn open_workspace_menu(state: &mut AppState, target: usize, anchor: (u16, u1
     state.workspace_drag_moved = false;
     let mut commands = vec![MenuCommand::NewTerminal];
     let mut refresh_cwd = None;
-    if let Some(workspace) = state.workspaces.get(target)
-        && let Some(git) = workspace.git.as_ref()
-    {
+    if let Some(workspace) = state.workspaces.get(target) {
         refresh_cwd = workspace.cwd.clone();
-        if !git.is_linked && state.repo_has_linked_worktrees(&git.repo_root) {
+        if let Some(git) = workspace.git.as_ref()
+            && !git.is_linked
+            && state.repo_has_linked_worktrees(&git.repo_root)
+        {
             commands.push(if state.is_git_worktrees_shown(&git.repo_root) {
                 MenuCommand::HideGitWorktrees
             } else {
@@ -96,7 +97,7 @@ pub fn open_workspace_menu(state: &mut AppState, target: usize, anchor: (u16, u1
         }
     }
     if let Some(cwd) = refresh_cwd.as_deref() {
-        // 仅对 git 工作区异步刷新元数据，让终端里新 `git worktree add` 出的目录能及时被发现。
+        // 异步刷新元数据（非 git 工作区同步复查，以便及时发现外部 `git init` 或新 `git worktree add`）。
         request_git_refresh(state, cwd);
     }
     commands.push(MenuCommand::OpenPrompt);

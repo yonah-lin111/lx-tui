@@ -41,8 +41,12 @@ pub(crate) fn handle_app_event(
             errors,
             entries,
         } => inventory::apply_skills_loaded(state, root, total, errors, &entries),
-        AppEvent::GitRefreshed { cwd, result, .. } => {
-            update::apply_git_refresh(state, &cwd, result);
+        AppEvent::GitRefreshed {
+            query_key,
+            cwd,
+            result,
+        } => {
+            update::apply_git_refresh(state, &query_key, &cwd, result);
         }
         AppEvent::TrustRootResolved {
             path,

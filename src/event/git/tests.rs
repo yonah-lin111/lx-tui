@@ -3,12 +3,15 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
-use crate::app::state::{AppState, Workspace, WorkspaceGit};
+use crate::app::state::{AppState, GitRetry, Workspace, WorkspaceGit};
 use crate::app::update::{self, GitRefresh, ResolvedWorkspaceGit};
 use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
 use crate::tiling::PaneId;
 
-use super::{GIT_AUTO_REFRESH_INTERVAL, GIT_EVENT_DEBOUNCE, GitRefreshGuard, GitRefreshMonitor};
+use super::{
+    GIT_AUTO_REFRESH_INTERVAL, GIT_EVENT_DEBOUNCE, GitRefreshGuard, GitRefreshMonitor,
+    query_key_for_cwd,
+};
 use crate::event::AppEvent;
 
 fn git_info(repo_root: &Path, checkout: &Path, linked: bool, branch: &str) -> WorkspaceGit {
@@ -236,7 +239,7 @@ fn focus_gained_and_workspace_switch_refresh_git_and_probe_non_git() {
 }
 
 #[test]
-fn finish_refresh_releases_both_query_key_and_resolved_repo_root_and_prunes_closed() {
+fn finish_refresh_releases_only_query_key_preserving_concurrent_repo_root_and_prunes_closed() {
     let link = PathBuf::from("/symlink/repo");
     let canonical = PathBuf::from("/real/repo");
     let mut monitor = GitRefreshMonitor::default();
@@ -251,8 +254,15 @@ fn finish_refresh_releases_both_query_key_and_resolved_repo_root_and_prunes_clos
         worktrees: Vec::new(),
     });
     monitor.finish_refresh(&link, &resolved);
-    assert!(monitor.inflight.is_empty());
+    assert!(!monitor.inflight.contains(&link));
+    assert!(
+        monitor.inflight.contains(&canonical),
+        "query_key != repo_root 完成时不得误删并发在途的 repo_root 单飞行锁"
+    );
     assert_eq!(monitor.last_refresh_at.get(&canonical), Some(&t0));
+
+    monitor.finish_refresh(&canonical, &resolved);
+    assert!(monitor.inflight.is_empty());
 
     // 关闭工作区后陈旧记录被清理。
     let mut empty = AppState::demo();
@@ -264,4 +274,122 @@ fn finish_refresh_releases_both_query_key_and_resolved_repo_root_and_prunes_clos
     monitor.schedule_due_refreshes(&mut empty, t0 + Duration::from_secs(1));
     assert!(monitor.last_refresh_at.is_empty());
     assert!(monitor.pending_urgent.is_empty());
+}
+
+#[test]
+fn next_deadline_skips_git_workspace_without_cwd_and_query_key_matches_checkout_path() {
+    let root = PathBuf::from("/repo-no-cwd");
+    let checkout = PathBuf::from("/repo-no-cwd/.worktrees/feat");
+
+    let mut state = AppState::demo();
+    state.workspaces[0].cwd = None;
+    state.workspaces[0].git = Some(git_info(&root, &checkout, true, "feat"));
+
+    let monitor = GitRefreshMonitor::default();
+    assert!(
+        monitor.next_deadline(&state).is_none(),
+        "git.is_some() 但 cwd.is_none() 时不得返回立即到期 deadline 引发忙轮询"
+    );
+    assert_eq!(
+        query_key_for_cwd(&state, &checkout),
+        root,
+        "query_key_for_cwd 应匹配 git.checkout_path 并归一到 repo_root"
+    );
+}
+
+#[test]
+fn periodic_refresh_skips_unexpired_git_retry_backoff_and_resumes_after_expiry() {
+    let root = PathBuf::from("/repo-backoff");
+    let wt_feat = PathBuf::from("/repo-backoff/.worktrees/feat");
+    let mut state = AppState::demo();
+    state.workspaces[0].cwd = Some(wt_feat.clone());
+    state.workspaces[0].git = Some(git_info(&root, &wt_feat, true, "feat"));
+
+    let mut monitor = GitRefreshMonitor::default();
+    let t0 = Instant::now();
+    monitor.schedule_due_refreshes(&mut state, t0);
+    assert_eq!(state.git_requests, vec![wt_feat.clone()]);
+    state.git_requests.clear();
+
+    // 在 5s 周期到期前设置退避至 t0 + 12s（登记在 refresh_cwd 上）。
+    let backoff_until = t0 + Duration::from_secs(12);
+    state.git_retry.insert(
+        wt_feat.clone(),
+        GitRetry {
+            attempts: 3,
+            next_at: backoff_until,
+        },
+    );
+
+    // t0 + 6s：虽已超过 5s，但仍处于 git_retry 退避期内，周期刷新必须跳过且 next_deadline 对齐退避时刻。
+    let t_during = t0 + Duration::from_secs(6);
+    monitor.schedule_due_refreshes(&mut state, t_during);
+    assert!(
+        state.git_requests.is_empty(),
+        "退避期内 5s 周期刷新应避让 git_retry"
+    );
+    assert_eq!(monitor.next_deadline(&state), Some(backoff_until));
+
+    // t0 + 12s：退避到期后允许周期刷新继续派发。
+    monitor.schedule_due_refreshes(&mut state, backoff_until);
+    assert_eq!(state.git_requests, vec![wt_feat]);
+    state.git_requests.clear();
+
+    // 同样校验登记在 repo_root 上的未到期退避。
+    let root_backoff = backoff_until + Duration::from_secs(10);
+    state.git_retry.clear();
+    state.git_retry.insert(
+        root,
+        GitRetry {
+            attempts: 2,
+            next_at: root_backoff,
+        },
+    );
+    monitor.schedule_due_refreshes(&mut state, backoff_until + Duration::from_secs(6));
+    assert!(state.git_requests.is_empty());
+    assert_eq!(monitor.next_deadline(&state), Some(root_backoff));
+}
+
+#[test]
+fn workspace_switch_tracks_stable_identity_across_close_and_reorder() {
+    let dir_a = PathBuf::from("/plain-a");
+    let dir_b = PathBuf::from("/plain-b");
+    let dir_c = PathBuf::from("/plain-c");
+
+    let mut state = AppState::demo();
+    state.workspaces[0].cwd = Some(dir_a);
+    state.workspaces[0].git = None;
+    state
+        .workspaces
+        .push(Workspace::single_terminal("b".into(), Some(dir_b.clone())));
+    state
+        .workspaces
+        .push(Workspace::single_terminal("c".into(), Some(dir_c.clone())));
+    state.active_workspace = 1;
+
+    let mut monitor = GitRefreshMonitor::default();
+    let t0 = Instant::now();
+    monitor.schedule_due_refreshes(&mut state, t0);
+    assert!(state.git_requests.is_empty());
+
+    // 关闭前面的工作区 0：原工作区 b 从索引 1 平移到索引 0，但仍是同一工作区，不得误触发切换刷新。
+    state.workspaces.remove(0);
+    state.active_workspace = 0;
+    let t1 = t0 + Duration::from_secs(2);
+    monitor.schedule_due_refreshes(&mut state, t1);
+    assert!(
+        state.git_requests.is_empty(),
+        "仅因前序工作区关闭导致下标平移时，不得误触发工作区切换刷新"
+    );
+
+    // 关闭当前激活的工作区 0（b）：原工作区 c 顶到索引 0（下标仍是 0 但身份已变），必须触发探测刷新。
+    state.workspaces.remove(0);
+    state.active_workspace = 0;
+    let t2 = t1 + Duration::from_secs(2);
+    monitor.schedule_due_refreshes(&mut state, t2);
+    assert_eq!(
+        state.git_requests,
+        vec![dir_c],
+        "关闭激活工作区后下标未变但身份改变，必须触发新激活工作区刷新"
+    );
 }

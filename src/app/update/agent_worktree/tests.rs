@@ -138,6 +138,7 @@ fn git_refresh_attributes_new_worktree_to_sole_working_agent_only_and_clears_rem
     apply_git_refresh(
         &mut state,
         Path::new("/repo"),
+        Path::new("/repo"),
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: checkout.clone(),
             repo_root: Some(PathBuf::from("/repo")),
@@ -159,6 +160,7 @@ fn git_refresh_attributes_new_worktree_to_sole_working_agent_only_and_clears_rem
     apply_git_refresh(
         &mut state,
         Path::new("/repo"),
+        Path::new("/repo"),
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: checkout.clone(),
             repo_root: Some(PathBuf::from("/repo")),
@@ -178,6 +180,7 @@ fn git_refresh_attributes_new_worktree_to_sole_working_agent_only_and_clears_rem
 
     apply_git_refresh(
         &mut state,
+        Path::new("/repo"),
         Path::new("/repo"),
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout,
@@ -217,6 +220,7 @@ fn git_refresh_refuses_to_guess_when_multiple_agents_are_working() {
     let checkout = state.workspaces[0].git.clone();
     apply_git_refresh(
         &mut state,
+        Path::new("/repo"),
         Path::new("/repo"),
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout,
@@ -630,6 +634,7 @@ fn p1_3_rule_b_counts_linked_worktree_and_already_bound_workers_as_ambiguity() {
     apply_git_refresh(
         &mut state,
         Path::new("/repo"),
+        Path::new("/repo"),
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: main_checkout.clone(),
             repo_root: Some(PathBuf::from("/repo")),
@@ -684,6 +689,7 @@ fn p1_3_rule_b_counts_linked_worktree_and_already_bound_workers_as_ambiguity() {
     );
     apply_git_refresh(
         &mut state2,
+        Path::new("/repo"),
         Path::new("/repo"),
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: main_checkout,

@@ -161,7 +161,7 @@ pub(crate) fn pump_prompt_worktree(state: &mut AppState) {
     };
     if let Some(entries) = state.repo_worktrees.get(&repo).cloned() {
         let candidates = update::worktree_candidates(entries);
-        if state.prompt.apply_worktree_entries(candidates) {
+        if !candidates.is_empty() && state.prompt.apply_worktree_entries(candidates) {
             state.prompt.rebuild_worktree_entries();
         }
     }

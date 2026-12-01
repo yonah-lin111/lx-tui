@@ -521,6 +521,7 @@ fn apply_git_refresh_refreshes_open_move_todo_targets() {
     apply_git_refresh(
         &mut state,
         &wt_path,
+        &wt_path,
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: Some(WorkspaceGit {
                 repo_root: repo_root.clone(),
