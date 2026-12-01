@@ -553,6 +553,7 @@ impl DiskConfigWatcher {
                 if changed {
                     state.remote_config = next;
                 }
+                let synced = crate::app::update::sync_remote_workspaces_with_config(state);
                 if let Some(crate::app::overlay::Overlay::RemoteConnect(dialog)) =
                     state.overlay.as_ref()
                 {
@@ -569,7 +570,7 @@ impl DiskConfigWatcher {
                         dialog.refresh_hosts(&state.remote_config, connected_host_id.as_deref());
                     }
                 }
-                changed
+                changed || synced
             }
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "remote.json reload failed; keeping previous hosts");

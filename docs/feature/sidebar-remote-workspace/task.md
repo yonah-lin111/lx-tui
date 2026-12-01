@@ -193,7 +193,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - `Reconnect` 重新转 `Connecting`；
     - 窗格顶边框三态标题与配色断言。
 
-- [ ] **6.3 `remote.json` 配置热重载联动**
+- [x] **6.3 `remote.json` 配置热重载联动**
   - 文件：`src/event/inventory.rs`、`src/event/config_reload/mod.rs`
   - 关键改动：
     - `SettingsEvent::RemoteChanged` 与 `DiskConfigWatcher::reload_remote` 同步调用 `update::sync_remote_workspaces_with_config(state)`，并刷新打开中的 `Overlay::NewWorkspace` 主机列表。
