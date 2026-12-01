@@ -17,7 +17,9 @@ use crate::app::effects::Effect;
 use crate::app::overlay::{
     Menu, MenuCommand, Overlay, OverlayTarget, Rename, RenameTarget, TextInput,
 };
-use crate::app::state::{AppState, Pane, TodoEditTarget, UnopenedWorktreeTarget, tab_label};
+use crate::app::state::{
+    AppState, Pane, PaneKind, PaneView, TodoEditTarget, UnopenedWorktreeTarget, tab_label,
+};
 use crate::app::trust::{TrustTrigger, WorktreeOpenAction};
 use crate::tiling::PaneId;
 
@@ -219,14 +221,18 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
     state.selection_autoscroll = None;
     state.lx_selection_autoscroll = None;
     let pane_state = state.active_tab().pane(pane);
+    let is_terminal_view = pane_state
+        .is_some_and(|pane| pane.kind == PaneKind::Terminal && pane.view == PaneView::Terminal);
     let is_remote_connected = pane_state.is_some_and(Pane::is_remote_connected);
     let has_remote_state = pane_state.is_some_and(|pane| pane.remote.is_some());
     let mut commands = vec![
         MenuCommand::SplitRight,
         MenuCommand::SplitDown,
         MenuCommand::OpenPrompt,
-        MenuCommand::RemoteTerminal,
     ];
+    if is_terminal_view {
+        commands.push(MenuCommand::RemoteTerminal);
+    }
     if has_remote_state {
         commands.push(MenuCommand::DisconnectRemote);
     }
@@ -439,11 +445,12 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
                 workspace, pane, ..
             },
         ) => {
-            // 已在菜单内完成二次确认：触发信任检查，信任通过后直接执行同步。
+            // 已在菜单内完成二次确认：触发信任检查，信任通过后直接执行同步（远程连接态下忽略）。
             if let Some(path) = state
                 .workspaces
                 .get(workspace)
                 .and_then(|ws| ws.tabs.iter().find_map(|t| t.pane(pane)))
+                .filter(|pane_state| !pane_state.is_remote_connected())
                 .and_then(pane_effective_cwd)
             {
                 state.effects.push(Effect::CheckTrust {
@@ -627,13 +634,14 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
                 pane,
             },
         ) => {
-            let path = state.workspaces.get(workspace).and_then(|ws| {
-                ws.tabs
-                    .get(tab)
-                    .and_then(|t| t.pane(pane))
-                    .and_then(pane_effective_cwd)
-                    .or_else(|| ws.cwd.clone())
-            });
+            let ws = state.workspaces.get(workspace)?;
+            let target_pane = ws.tabs.get(tab).and_then(|t| t.pane(pane));
+            if target_pane.is_some_and(Pane::is_remote_connected) {
+                return None;
+            }
+            let path = target_pane
+                .and_then(pane_effective_cwd)
+                .or_else(|| ws.cwd.clone());
             if let Some(path) = path {
                 state.effects.push(Effect::CopyToClipboard {
                     text: path.display().to_string(),

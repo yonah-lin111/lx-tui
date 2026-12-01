@@ -160,3 +160,42 @@ fn tiny_screen_degrades_without_panic() {
     let dialog = RemoteConnectDialog::new(0, 0, PaneId::alloc(), &settings(3), None);
     let (_lines, _, _) = draw(&dialog, 20, 6);
 }
+
+#[test]
+fn scrollbar_track_height_clamps_to_rendered_double_rows_on_odd_list_height() {
+    let dialog = RemoteConnectDialog::new(0, 0, PaneId::alloc(), &settings(8), None);
+    // inner.height = 8 -> list_height = 5 -> visible = 2 -> 实际双行区高 4 行，滚动条轨道应夹在 4。
+    let shell = widgets::modal::ModalShell {
+        area: Rect::new(0, 0, 56, 12),
+        inner: Rect::new(2, 3, 52, 8),
+    };
+    let bar = remote_connect_scrollbar(&shell, &dialog).expect("scrollbar");
+    assert_eq!(remote_connect_max_rows(&shell), 2);
+    assert_eq!(bar.track.height, 4);
+}
+
+#[test]
+fn selected_connected_badge_keeps_accent_foreground_on_selection_bg() {
+    let dialog = RemoteConnectDialog::new(0, 0, PaneId::alloc(), &settings(2), Some("remote-0"));
+    assert_eq!(dialog.selected, 0);
+    let (lines, buffer, _) = draw(&dialog, SCREEN.width, SCREEN.height);
+    let row_y = lines
+        .iter()
+        .position(|line| line.contains(text::REMOTE_CONNECTED_TAG))
+        .expect("connected badge rendered");
+    let tag_x = (0..buffer.area.width)
+        .find(|&x| {
+            let candidate: String = (x..buffer.area.width)
+                .take(text::REMOTE_CONNECTED_TAG.len())
+                .map(|cx| buffer[(cx, row_y as u16)].symbol())
+                .collect();
+            candidate == text::REMOTE_CONNECTED_TAG
+        })
+        .expect("badge column");
+    let cell = &buffer[(tag_x, row_y as u16)];
+    assert_eq!(cell.fg, style::accent().fg.expect("accent fg"));
+    assert_eq!(
+        cell.bg,
+        style::overlay_selection().bg.expect("selection bg")
+    );
+}

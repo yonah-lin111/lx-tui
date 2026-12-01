@@ -50,7 +50,26 @@ impl RemoteConnectDialog {
         settings: &RemoteSettings,
         connected_host_id: Option<&str>,
     ) -> Self {
-        let rows: Vec<RemoteHostRow> = settings
+        let rows = Self::build_rows(settings, connected_host_id);
+        let selected = rows.iter().position(|row| row.connected).unwrap_or(0);
+        Self {
+            workspace,
+            tab,
+            pane,
+            query: TextInput::new(String::new()),
+            rows,
+            selected,
+            viewport: None,
+            scroll_drag: None,
+            last_click: None,
+        }
+    }
+
+    fn build_rows(
+        settings: &RemoteSettings,
+        connected_host_id: Option<&str>,
+    ) -> Vec<RemoteHostRow> {
+        settings
             .hosts
             .iter()
             .map(|host| {
@@ -67,19 +86,24 @@ impl RemoteConnectDialog {
                     connected: connected_host_id == Some(host.id.as_str()),
                 }
             })
-            .collect();
-        let selected = rows.iter().position(|row| row.connected).unwrap_or(0);
-        Self {
-            workspace,
-            tab,
-            pane,
-            query: TextInput::new(String::new()),
-            rows,
-            selected,
-            viewport: None,
-            scroll_drag: None,
-            last_click: None,
+            .collect()
+    }
+
+    /// 配置热更新后原地刷新主机列表：保留当前搜索词、重算过滤集、钳制高亮与视口并清空双击/拖拽现场。
+    pub fn refresh_hosts(&mut self, settings: &RemoteSettings, connected_host_id: Option<&str>) {
+        self.rows = Self::build_rows(settings, connected_host_id);
+        let filtered_len = self.filtered_indices().len();
+        if filtered_len == 0 {
+            self.selected = 0;
+            self.viewport = None;
+        } else {
+            self.selected = self.selected.min(filtered_len - 1);
+            if let Some(viewport) = self.viewport.as_mut() {
+                *viewport = (*viewport).min(filtered_len - 1);
+            }
         }
+        self.scroll_drag = None;
+        self.last_click = None;
     }
 
     /// 按搜索词大小写不敏感子串过滤主机（匹配 `display_target`、`ip`、`username` 与端口）。
@@ -158,6 +182,9 @@ impl RemoteConnectDialog {
 
     /// 滚轮滚动列表视口（只动视口不动高亮）；返回视口是否变化。
     pub fn scroll_viewport(&mut self, delta: isize, current_start: usize, visible: usize) -> bool {
+        if visible == 0 {
+            return false;
+        }
         let count = self.filtered_indices().len();
         let max_start = count.saturating_sub(visible);
         if max_start == 0 {
@@ -177,6 +204,9 @@ impl RemoteConnectDialog {
 
     /// 滚动条点击/拖拽直接设定视口起点。
     pub fn set_viewport(&mut self, offset: usize, visible: usize) -> bool {
+        if visible == 0 {
+            return false;
+        }
         let count = self.filtered_indices().len();
         let max_start = count.saturating_sub(visible);
         let clamped = offset.min(max_start);

@@ -1,7 +1,7 @@
 # 主区域窗格远程终端（SSH Console）— 详细设计
 
-> 状态：**已实现并通过自动化校验（工作区分支 `feat/pane-remote-terminal`，待用户人工实测并确认是否合并）**
-> 关联任务：[task.md](task.md)
+> 状态：**已实现并完成 Code Review 修复与自动化校验（工作区分支 `feat/pane-remote-terminal`，待用户人工实测并确认是否合并）**
+> 关联任务：[task.md](task.md) · [review.md](review.md)
 > 依据：用户需求 + Grill Me 7 轮边界确认（D1–D7）+ 既有代码架构实测核对。
 
 ---
@@ -12,7 +12,7 @@
 
 核心目标与硬约束：
 
-1. **Web 控制台极简配置**：在 `assets/web.html` 的 Settings 页新增 `Remote` 导航项，页面交互与脏态批量保存严格对齐现有 Settings 页（`OpenClaw` / `Provider` / `MCP`），**只提供 IP、用户名、密码 3 个配置输入框**（IP 默认 22 端口，同时兼容 `IP:端口` 与 IPv6）。
+1. **Web 控制台极简配置**：在 `assets/web.html` 的 Settings 页新增 `Remote` 导航项，页面采用对齐 `Prompt` 的主从分栏布局（左侧主机列表 + 可拖拽分隔条 + 右侧编辑卡片 + 顶栏 `Saved / Reset / Save` 脏态批量保存），**只提供 IP、用户名、密码 3 个配置输入框**（IP 默认 22 端口，同时兼容 `IP:端口` 与 IPv6）。
 2. **原生模态选择弹窗**：主区域窗格右键点击 `Remote terminal` 后弹出居中模态框，布局与交互参考左侧 `Agents` 条目的 `Edit title` 弹窗（顶部单行输入框 + 紧凑分割线 + 双行列表 + 底部 3 枚胶囊按钮），顶部输入框承担实时搜索过滤，支持键盘与鼠标操作及滚动条。
 3. **跨平台内置 SSH 客户端**：引入纯 Rust 异步 SSH 2.0 客户端 `russh`（选用 `ring` 加密后端复用既有依赖，避免 Windows 编译 CMake/NASM 依赖），支持本机 macOS / Linux / Windows 直连远端 Linux / macOS / Windows 10+（OpenSSH Server），自动兼容密码认证与 macOS/PAM 的 `keyboard-interactive` 认证。
 4. **就地接管与严格资源释放**：先后台握手认证（失败不破坏原本地终端），成功后再替换当前窗格会话并清屏；支持 TOFU 主机指纹持久化校验；断开远程、关闭窗格/标签/工作区或退出 `lx-tui` 时确保释放全部 SSH 通道、网络连接与 Tokio 任务，不留僵尸任务或泄漏句柄。
@@ -27,7 +27,7 @@
 | D2 | 远程终端打开位置 | 在被右键的主区域窗格内**就地进入**，不新建标签页、不自动分屏。 |
 | D3 | 窗格会话生命周期与资源释放 | 先在后台完成 TCP + SSH 握手 + 主机指纹校验 + 认证 + 打开 shell 通道；**失败不破坏原本地终端**；成功后再终止原本地 PTY 并清屏切换为远程会话。处于远程态时右键菜单提供 `Disconnect remote`（行内二次确认）并隐藏本地路径项。远程断开（`exit` / 主动断开 / 断网）后立即释放 SSH 资源并自动拉起新的本地 shell。关闭窗格/标签/工作区或退出 `lx-tui` 时全量断开并终止全部 SSH 会话及在途连接任务。 |
 | D4 | 模态弹窗交互 | 样式对齐左侧 Agents `Edit title`（宽 56、高 9–17 自适应、顶部单行 `>` 输入框 + `── remote hosts ──` 分割线 + 最多 5 条双行主机列表 + 底部 `↵ connect` / `^c clear` / `esc cancel`）。顶部输入框做实时模糊搜索（匹配 IP/用户名）；支持 `↑`/`↓`、滚轮与右侧滚动条 `▐`；单击选中，双击或 `Enter` / `↵ connect` 连接；`^c` / `clear` 清空搜索；`Esc` / `cancel` / 点击外部关闭。 |
-| D5 | Web 配置字段与交互 | `assets/web.html` Settings 侧栏新增 `Remote` 页签，交互与脏态批量保存对齐 `OpenClaw` / 其他 Settings 页。表单**严格保留 IP、用户名、密码 3 个输入框**；IP 默认 22 端口，兼容 `IP:端口` 与 `[IPv6]:端口`；密码输入支持明文切换眼标，编辑已有项留空密码则保留旧密码（修改 IP 时要求重填密码并清空旧指纹）；配置文件 `~/.lx-t[-dev]/config/remote.json` 采用 `0600` 原子写入，GET API 严禁返回明文密码。 |
+| D5 | Web 配置字段与交互 | `assets/web.html` Settings 侧栏新增 `Remote` 页签，主区布局对齐 `Prompt` 主从分栏（工具栏 + 左侧主机列表与底部 `+ Add Host` + 可拖拽分隔条 `remote-resizer` + 右侧 `.editor-card` 空态/编辑区），脏态批量保存对齐 `actionBars`。表单**严格保留 IP、用户名、密码 3 个输入框**；IP 默认 22 端口，兼容 `IP:端口` 与 `[IPv6]:端口`；密码输入支持明文切换眼标，编辑已有项留空密码则保留旧密码（修改 IP 时要求重填密码并清空旧指纹，同批次删旧加新严禁复用旧 ID 继承旧密码/指纹）；配置文件 `~/.lx-t[-dev]/config/remote.json` 采用 `0600` 原子写入，GET API 严禁返回明文密码。 |
 | D6 | SSH 主机指纹校验 | 采用 **TOFU（Trust On First Use）**：首次连接自动信任并把服务器公钥 SHA-256 指纹写入 `remote.json`；后续连接校验一致才放行认证；指纹变动时在发送密码前拦截并弹错误 Toast。修改 IP 或删除重加自动清空指纹；Web 编辑区在存在已保存指纹时额外展示只读指纹摘要与 `Reset Host Key` 操作按钮（不增加配置输入字段）。 |
 | D7 | 重启持久化语义 | 远程会话为纯运行时内存态，不写入工作区布局数据库；退出并重启 `lx-tui` 后，所有窗格一律恢复为普通本地 shell，不自动重连远程。 |
 
@@ -845,7 +845,7 @@ pub(crate) struct RemoteConnectManager {
 }
 ```
 
-在 `AppEvent`（`src/event/mod.rs`）新增两个事件：
+在 `AppEvent`（`src/event/app_event.rs`）新增两个事件：
 
 ```rust
 RemoteConnected {
@@ -875,18 +875,20 @@ RemoteConnectFailed {
    - `tokio::spawn` 执行 `remote::connect_ssh(...)`（带 10s 超时、TOFU 校验、密码 + PAM 回退、PTY + Shell），完成后通过 `sender` 回投 `RemoteConnected` 或 `RemoteConnectFailed`。
 2. **连接成功**（`AppEvent::RemoteConnected`）：
    - 校验 `remote_mgr.take_if_matching(pane, connect_id)` 且 `state.pane_mut_anywhere(pane)` 仍存活；若已过期或窗格已被关闭，**立刻调用 `session.kill()` 并丢弃**（防止竞态泄漏连接！）；
-   - 若 `learned_fingerprint` 为 `Some(fp)`：后台或短暂同步调用 `config::remote::save_learned_host_key(...)` 落盘，更新 `state.remote_config` 并 `disk_config.mark_synced(state)`；
+   - 若 `learned_fingerprint` 为 `Some(fp)`：先调用 `config::remote::save_learned_host_key(...)` 落盘；若并发首连遇到磁盘已有不同指纹（`SaveLearnedHostKeyOutcome::Conflict`），**在替换本地终端前直接 `session.kill()` 并弹出 `HostKeyMismatch` 危险提示**；若为 `Saved(updated)` 则更新 `state.remote_config` 并 `disk_config.mark_synced(state)`；
+   - 关闭指向该窗格的过期 `Overlay::Menu`（防 `Connecting` 期间打开的本地路径菜单误写入远端）；
    - 从 `sessions` 移除旧会话并调用 `old.kill()`；插入 `PaneSession::Remote(session)`；
-   - 重置 `pane.terminal = Terminal::new(cols, rows)`，清理 `exited/cwd/cwd_label/agent/terminal_agent_pid`，设置 `pane.remote = Some(PaneRemoteState { host_id, display_target, status: Connected })`；
-   - 同步当前实际窗格几何尺寸（防止连接耗时期间用户拖了边框导致列宽过期）；
+   - 重置 `pane.terminal = Terminal::new(cols, rows)`，彻底清理本地运行态（`exited/cwd/cwd_label/agent/terminal_agent_pid/pending_launch/restoring_agent/terminal_agent_*` 及终端选区/滚动拖拽），设置 `pane.remote = Some(PaneRemoteState { host_id, display_target, status: Connected })`；
+   - 同步当前实际窗格几何尺寸（防止连接耗时期间用户拖了边框导致列宽过期），然后调用 `session.start()` 放行 `run_io_pump` 启动闸门（确保首屏输出与远端退出事件严格晚于会话就位）；
    - 弹窗格锚定 Toast `Connected to <user@ip>`。
 3. **连接失败**（`AppEvent::RemoteConnectFailed`）：
-   - 校验 `remote_mgr.take_if_matching(pane, connect_id)`；
+   - 校验 `remote_mgr.take_if_matching(pane, connect_id)` 且 `state.pane_anywhere(pane).is_some()`（窗格已关则静默早退，避免降级为全局幻影 Toast）；
    - 若 `pane.remote` 正是该 `Connecting { connect_id }`，清回 `None`（原本地终端毫发无损！）；
    - 弹窗格锚定 Danger Toast（区分认证失败、超时、网络不可达、主机指纹变更）。
 4. **远端退出或断网**（`AppEvent::PaneExit(pane, token)`）：
    - 校验 `sessions.get(&pane).map(PaneSession::token) == Some(token)`；
    - 若该会话是 `PaneSession::Remote`：
+     - 取消该窗格可能挂起的切换连接 `remote_mgr.cancel(pane)`，并关闭指向该窗格的 `Overlay::Menu`；
      - 移除会话并调用 `old.kill()`；
      - 取出 `display_target`，清空 `pane.remote = None`，重置 `pane.terminal = Terminal::new(cols, rows)`，`pane.exited = false`，`pane.terminal_in_shell = true`；
      - 弹窗格锚定 Toast `Disconnected from <user@ip>`；
@@ -905,7 +907,7 @@ RemoteConnectFailed {
 | 右键 `Disconnect remote` | `remote_mgr.cancel(pane)` + `session.kill()`（发 `Disconnect` + 300ms 超时 `abort()`）→ 重起本地 shell | 不阻塞 UI 线程，后台限时回收 |
 | 窗格切换到另一台远程主机 | 新连接成功后才移除旧 `PaneSession` 并 `kill()`；若重复点连接则先 `abort()` 旧在途任务 | `connect_id` + `token` 双重防竞态 |
 | 关闭窗格 / 关闭标签 / 关闭工作区 | `reconcile_sessions_with_host` 中 `sessions.retain(...)` 对被移除窗格执行 `session.kill()`，同时 `remote_mgr.prune_to_live_panes(...)` 中止已关窗格的在途连接 | `Pane` 消失即回收 |
-| 退出 `lx-tui`（`shutdown_for_exit`） | 1) `remote_mgr.abort_all()` 中止全部在途握手任务；<br>2) `shutdown_all_sessions` 并发对所有 `PaneSession::Remote` 执行 `session.shutdown().await`（最多 300ms 优雅断开否则 `abort()`），对所有 `PaneSession::Local` 走原有 SIGTERM→200ms→SIGKILL；<br>3) `sessions.clear()` | `Drop for RemoteSshSession` 兜底 `abort()`，panic 展开也不漏任务 |
+| 退出 `lx-tui`（`shutdown_for_exit`） | 1) `remote_mgr.abort_all()` 中止全部在途握手任务（配合 `AbortableStream` 立刻中断 KEX 阻塞套接字）；<br>2) `shutdown_all_ptys` 并发对所有 `PaneSession::Remote` 执行 `session.shutdown().await`（最多 300ms 优雅断开否则 `abort()`），对所有 `PaneSession::Local` 走原有 SIGTERM→200ms→SIGKILL；<br>3) `sessions.clear()` | `Drop for RemoteSshSession` 兜底 `abort()`，panic 展开也不漏任务 |
 
 ### 8.4 键鼠事件路由补齐
 
@@ -954,99 +956,117 @@ RemoteConnectFailed {
     2. 已有 `id` 但解析后的 `(ip, port)` **发生了变化**：
        - 强制清空 `host_key_fingerprint = None`；
        - **禁止把旧密码继承到新 IP**（防密码误发往陌生主机），若 `password` 为空直接返回 `400 Bad Request` 提示重新输入密码；
-    3. 新建主机（`id` 为空或磁盘不存在）：
-       - 自动分配唯一 ID（如 `remote-1`, `remote-2`... 跳过已用 ID）；
-       - `password` 必填；
-    4. 校验 `validate_remote_settings`（400 返回清晰错误消息）→ 0600 原子写入 → 广播 `SettingsEvent::RemoteChanged(Box::new(next))` → 返回最新脱敏 JSON。
+    3. 新建主机（`id` 为空）：
+       - 自动分配唯一 ID（`used_ids` 预填充磁盘既有 ID + 本次提交 ID，避免同批次删旧加新复用旧 ID）；
+       - 严禁从被删旧条目继承密码或 TOFU 指纹；`password` 必填；
+    4. 请求体必须显式包含 `hosts` 数组（缺字段返回 `400 Bad Request`，防 `{}` 误清空）；校验 `validate_remote_settings`（400 返回清晰错误消息）→ 0600 原子写入 → 广播 `SettingsEvent::RemoteChanged(Box::new(next))` → 返回最新脱敏 JSON。
 
-### 9.2 `assets/web.html` 结构（对齐现有 Settings 交互）
+### 9.2 `assets/web.html` 结构（对齐 `Prompt` 主从分栏交互）
 
-1. Settings 侧栏 `<nav class="side">` 新增按钮（位于 `OpenClaw` 后或 `Hooks` 后，这里放在 `OpenClaw` 之后，便于与主机连接类设置聚合）：
+1. Settings 侧栏 `<nav class="side">` 新增按钮（位于 `OpenClaw` 之后）：
    ```html
    <button id="tab-remote" onclick="showTab('remote')" data-i18n>Remote</button>
    ```
-2. `<main class="settings-main">` 新增视图：
+2. `<main class="settings-main">` 新增视图（复用 `.commands-toolbar`、`.models-grid`、`.commands-nav`、`.command-list`、`.models-resizer`、`.editor-card` / `.editor-empty`）：
    ```html
    <section id="view-remote" class="view hidden">
      <div class="view-head">
        <h2 data-i18n>Remote</h2>
        <div id="actions-remote" class="view-actions"></div>
      </div>
-     <p class="status" id="remote-status">Loading…</p>
-     <fieldset>
-       <legend data-i18n>Remote Hosts</legend>
-       <div class="remote-section-bar">
-         <span id="remote-hosts-summary" class="status">0 host(s)</span>
-         <button id="remote-add-host-btn" type="button" class="ghost" data-i18n>Add Host</button>
-       </div>
-       <div id="remote-hosts-list" class="remote-hosts-list"></div>
-       <div id="remote-host-editor" class="card remote-host-editor hidden">
-         <div class="editor-head">
-           <h3 id="remote-editor-title">Edit Host</h3>
-           <div class="actions">
-             <button id="remote-editor-close-btn" type="button" class="ghost" data-i18n="Done (action)">Done</button>
-           </div>
-         </div>
-         <div class="field-grid">
-           <div>
-             <label for="remote-host-ip" data-i18n>IP</label>
-             <input id="remote-host-ip" type="text" autocomplete="off" spellcheck="false" placeholder="192.168.1.10 or 192.168.1.10:2222" data-i18n-placeholder>
-           </div>
-           <div>
-             <label for="remote-host-username" data-i18n>Username</label>
-             <input id="remote-host-username" type="text" autocomplete="off" spellcheck="false" placeholder="root" data-i18n-placeholder>
-           </div>
-           <div class="field-wide">
-             <label for="remote-host-password" data-i18n>Password</label>
-             <div class="input-with-action">
-               <input id="remote-host-password" type="password" autocomplete="new-password" placeholder="Enter password" data-i18n-placeholder>
-               <button id="remote-host-password-toggle" type="button" class="input-action" aria-label="Show password" aria-pressed="false" data-i18n-aria>
-                 <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2C4.7 3.2 2.2 5.7 1.3 8c.9 2.3 3.4 4.8 6.7 4.8s5.8-2.5 6.7-4.8C13.8 5.7 11.3 3.2 8 3.2Z"/><circle cx="8" cy="8" r="2.1"/></svg>
-               </button>
-             </div>
-           </div>
-           <div id="remote-host-key-row" class="field-wide hidden">
-             <label data-i18n>Trusted Host Key</label>
-             <div class="remote-host-key-bar">
-               <code id="remote-host-key-fp">—</code>
-               <button id="remote-reset-host-key-btn" type="button" class="ghost" data-i18n>Reset Host Key</button>
-             </div>
-           </div>
-         </div>
-       </div>
-     </fieldset>
-     <div class="actions">
+     <div class="commands-toolbar">
+       <h3 class="view-section-title" data-i18n>Remote Hosts</h3>
+       <span id="remote-hosts-summary" class="status" data-i18n>0 host(s)</span>
        <button id="remote-reload-btn" type="button" class="ghost" onclick="loadRemote(true)" data-i18n>Reload</button>
+       <span class="status" id="remote-status" data-i18n>Loading…</span>
+     </div>
+     <div class="models-grid">
+       <nav class="commands-nav" aria-label="Remote hosts" data-i18n-aria>
+         <div id="remote-hosts-list" class="command-list"></div>
+         <button id="remote-add-host-btn" type="button" class="nav-item new">
+           <span class="nav-slash">+</span>
+           <span class="nav-name" data-i18n>Add Host</span>
+         </button>
+       </nav>
+       <div class="models-resizer" id="remote-resizer" role="separator" aria-orientation="vertical" aria-label="Resize remote host list" data-i18n-aria></div>
+
+       <section class="editor-card">
+         <div id="remote-editor-empty" class="editor-empty">
+           <p data-i18n>Select a host to edit.</p>
+           <button id="remote-empty-add-btn" type="button" class="primary" data-i18n>Add Host</button>
+         </div>
+
+         <div id="remote-host-editor" class="hidden">
+           <div class="editor-head">
+             <h3 id="remote-editor-title" data-i18n>Edit Host</h3>
+             <div class="actions">
+               <button id="remote-editor-close-btn" type="button" class="ghost" data-i18n="Done (action)">Done</button>
+               <button id="remote-editor-delete-btn" type="button" class="danger" data-i18n>Delete</button>
+             </div>
+           </div>
+           <div class="editor-body">
+             <fieldset>
+               <div class="field-grid">
+                 <div>
+                   <label for="remote-host-ip" data-i18n>IP</label>
+                   <input id="remote-host-ip" type="text" autocomplete="off" spellcheck="false" placeholder="192.168.1.10 or 192.168.1.10:2222" data-i18n-placeholder>
+                 </div>
+                 <div>
+                   <label for="remote-host-username" data-i18n>Username</label>
+                   <input id="remote-host-username" type="text" autocomplete="off" spellcheck="false" placeholder="root" data-i18n-placeholder>
+                 </div>
+                 <div class="field-wide">
+                   <label for="remote-host-password" data-i18n>Password</label>
+                   <div class="input-with-action">
+                     <input id="remote-host-password" type="password" autocomplete="new-password" placeholder="Enter password" data-i18n-placeholder>
+                     <button id="remote-host-password-toggle" type="button" class="input-action" aria-label="Show password" aria-pressed="false" data-i18n-aria>
+                       <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2C4.7 3.2 2.2 5.7 1.3 8c.9 2.3 3.4 4.8 6.7 4.8s5.8-2.5 6.7-4.8C13.8 5.7 11.3 3.2 8 3.2Z"/><circle cx="8" cy="8" r="2.1"/></svg>
+                     </button>
+                   </div>
+                 </div>
+                 <div id="remote-host-key-row" class="field-wide hidden">
+                   <label data-i18n>Trusted Host Key</label>
+                   <div class="remote-host-key-bar">
+                     <code id="remote-host-key-fp">—</code>
+                     <button id="remote-reset-host-key-btn" type="button" class="ghost" data-i18n>Reset Host Key</button>
+                   </div>
+                 </div>
+               </div>
+             </fieldset>
+           </div>
+         </div>
+       </section>
      </div>
    </section>
    ```
-   > 严格核对：用户输入字段仅有 **IP / Username / Password** 三项；`Trusted Host Key` 为只读 TOFU 指纹展示与重置按钮，仅在该主机已建立过 TOFU 信任时显示。
+   > 严格核对：用户输入字段仅有 **IP / Username / Password** 三项；`Trusted Host Key` 为只读 TOFU 指纹展示与重置按钮，仅在该主机已建立过 TOFU 信任且 IP 未变更时显示。
 
 3. 脚本与资源登记（四处严格同序）：
    - `assets/web.html` 底部在 `settings_ai_web.js` 后追加 `<script src="/settings_remote.js"></script>`；
    - `src/settings/service/page.rs::asset` 新增 `"/settings_remote.js"`；
    - `assets/settings.js`：
      - `TAB_KEYS` 加入 `'remote'`；
+     - `initSettingsView` 将 `['remote-resizer', '#view-remote .models-grid']` 注册进列表拖拽宽度组；
      - `showTab` 切走时重置密码明文显示（`resetRemotePasswordReveal()`），切入 `'remote'` 时懒加载 `loadRemote(false)`；
      - `refreshSettingsI18n` 增加 `if (typeof renderRemoteView === 'function') renderRemoteView();`；
-   - `tests/web_assets/main.rs::SCRIPTS` 同序追加 `"settings_remote.js"`。
+   - `tests/web_assets/main.rs::SCRIPTS` 同序追加 `"settings_remote.js"`；`tests/web_assets/glass.rs` 纳入 `"settings_remote.js"`。
 
 ### 9.3 `assets/settings_remote.js` 交互细节
 
-- 严格遵守 `html-assets.md` 安全与 DOM 规范：禁止 `.innerHTML`、禁止外部 URL、使用 `domEl` / `textContent` 构建主机列表卡片；
+- 严格遵守 `html-assets.md` 安全与 DOM 规范：禁止 `.innerHTML`、禁止外部 URL、使用 `domEl(tag, className, text)` / `textContent` 构建列表行；
+- 列表渲染使用 `clearSegmentList(listEl)` 以保留 Glass 主题 `.seg-pill` 滑动胶囊；选中项标记 `.selected` 与 `aria-current="true"`，未保存项标记 `.dirty` 黄点；
 - 脏态管理与批量保存：
   - 注册 `actionBars.remote = createActionBar('actions-remote', { isDirty: remoteDirty, save: saveRemote, reset: resetRemote })`；
-  - `remoteDirty()` 对比草稿与基线（`hosts[{id, ip, username, password, reset_host_key}]`）；
-  - 列表每张卡片展示 `username@ip`（含端口）、`SSH · port N`、已保存/未保存密码状态，以及 `Edit` / `Delete` 按钮；
-  - 点击 `Add Host` 创建草稿条目并自动展开编辑器、聚焦 `IP` 输入框；
-  - 点击 `Reload` 在存在未保存改动时先走 `confirm(t('Discard unsaved changes?'))`（对齐 `settings_ai_web.js`）；
-  - 保存成功后清空草稿密码框、把 placeholder 切换为 `Leave empty to keep saved password`，刷新基线并弹成功 Toast。
+  - `remoteDirty()` 对比草稿与基线（`hosts[{id, ip, username, password, reset_host_key}]`）；初始加载未完成/失败（`remoteBaseline === null`）时禁用新增按钮防误编辑；
+  - 前端使用 `normalizeRemoteAddrKey` 对 `:22` / IPv6 括号做与后端一致的归一化比对；IP 变更时同步隐藏右侧指纹栏与左侧列表指纹标签；
+  - `Reload` 与 `Save` 返回后按 `host.id` 重新定位正在编辑的主机，避免外部删改导致编辑错位；
+  - 保存成功弹出 `'ok'` Toast，失败弹出 `'error'` Toast 并重新抛出供 `actionBars` 标红。
 
 ### 9.4 样式与多语言
 
-- `assets/settings.css`：新增 `.remote-section-bar` / `.remote-hosts-list` / `.remote-host-card` / `.remote-host-editor` / `.remote-host-key-bar`（全部引用 `:root` 令牌，严禁出现 `--glass-*` 变量），`#view-remote { overflow-y: auto; }`；
-- `assets/theme.css`：在 `html[data-theme="glass"]` 作用域下将 `.remote-host-card` / `.remote-host-editor` 纳入玻璃卡片风格（与 `.openclaw-host-card` / `.openclaw-host-editor` 对齐）；
-- `assets/i18n_dict.js`：补全全部新增 `data-i18n*` 与 `t()` / `tf()` 英文原文的简体中文翻译，保证无重复键、占位符完全匹配。
+- `assets/settings.css`：复用 Prompt/Models 主从分栏样式（`#remote-host-editor` 加入编辑区 flex 组，`@media (max-width: 900px)` 下 `.models-grid` 支持纵排滚动），仅新增 `.remote-host-key-bar` 与 `#remote-host-key-fp`（严禁出现 `--glass-*` 变量）；
+- `assets/theme.css`：Glass 主题自动继承 `.command-list` / `.editor-card` / `.nav-item` 玻璃胶囊与圆角规则，并将 `#remote-host-key-fp` 纳入代码徽标圆角样式；
+- `assets/i18n_dict.js`：补全全部新增 `data-i18n*` 与 `t()` / `tf()` 英文原文的简体中文翻译，无死键、无重复键、占位符完全匹配。
 
 ---
 

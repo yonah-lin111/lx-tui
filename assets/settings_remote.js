@@ -42,6 +42,96 @@ function remoteDirty() {
   return remoteComparableState(remoteDraft) !== remoteBaseline;
 }
 
+function canonicalizeIpv4(raw) {
+  const parts = raw.split('.');
+  if (parts.length !== 4) { return null; }
+  const nums = [];
+  for (const part of parts) {
+    if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) { return null; }
+    const value = Number(part);
+    if (value > 255) { return null; }
+    nums.push(String(value));
+  }
+  return nums.join('.');
+}
+
+function canonicalizeIpv6(raw) {
+  let work = raw.toLowerCase();
+  const lastColon = work.lastIndexOf(':');
+  if (lastColon !== -1 && work.indexOf('.', lastColon) !== -1) {
+    const v4 = canonicalizeIpv4(work.slice(lastColon + 1));
+    if (!v4) { return null; }
+    const nums = v4.split('.').map(Number);
+    const hi = ((nums[0] << 8) | nums[1]).toString(16);
+    const lo = ((nums[2] << 8) | nums[3]).toString(16);
+    work = work.slice(0, lastColon + 1) + hi + ':' + lo;
+  }
+  const halves = work.split('::');
+  if (halves.length > 2) { return null; }
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  let groups;
+  if (halves.length === 2) {
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) { return null; }
+    groups = left.concat(Array(missing).fill('0'), right);
+  } else {
+    if (left.length !== 8) { return null; }
+    groups = left;
+  }
+  const parsed = [];
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) { return null; }
+    parsed.push(parseInt(group, 16).toString(16));
+  }
+  return parsed.join(':');
+}
+
+function parseRemotePort(raw) {
+  if (!/^\d+$/.test(raw)) { return null; }
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) { return null; }
+  return port;
+}
+
+function normalizeRemoteAddrKey(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) { return ''; }
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx === -1) { return trimmed; }
+    const v6 = canonicalizeIpv6(trimmed.slice(1, closeIdx));
+    if (!v6) { return trimmed; }
+    const after = trimmed.slice(closeIdx + 1);
+    let port = 22;
+    if (after) {
+      if (!after.startsWith(':')) { return trimmed; }
+      const parsedPort = parseRemotePort(after.slice(1));
+      if (parsedPort === null) { return trimmed; }
+      port = parsedPort;
+    }
+    return '[' + v6 + ']:' + port;
+  }
+  const firstColon = trimmed.indexOf(':');
+  if (firstColon !== -1 && trimmed.indexOf(':', firstColon + 1) !== -1) {
+    const v6 = canonicalizeIpv6(trimmed);
+    return v6 ? ('[' + v6 + ']:22') : trimmed;
+  }
+  if (firstColon !== -1) {
+    const v4 = canonicalizeIpv4(trimmed.slice(0, firstColon));
+    const port = parseRemotePort(trimmed.slice(firstColon + 1));
+    if (v4 && port !== null) { return v4 + ':' + port; }
+    return trimmed;
+  }
+  const v4 = canonicalizeIpv4(trimmed);
+  return v4 ? (v4 + ':22') : trimmed;
+}
+
+function isRemoteIpChanged(host) {
+  if (!host || !host.id || !host.saved_ip) { return false; }
+  return normalizeRemoteAddrKey(host.ip) !== normalizeRemoteAddrKey(host.saved_ip);
+}
+
 function remoteDisplayTarget(host) {
   const ip = (host.ip || '').trim();
   const user = (host.username || '').trim();
@@ -111,7 +201,7 @@ function updateRemoteEditorFields() {
   if (userInput && userInput.value !== host.username) { userInput.value = host.username; }
   if (pwInput && pwInput.value !== host.password) { pwInput.value = host.password; }
 
-  const ipChanged = Boolean(host.id && host.saved_ip && host.ip.trim() !== host.saved_ip.trim());
+  const ipChanged = isRemoteIpChanged(host);
   if (pwInput) {
     pwInput.placeholder = (host.has_password && !ipChanged)
       ? t('Leave empty to keep saved password')
@@ -152,7 +242,11 @@ function renderRemoteHostsList() {
     ? t('0 host(s)')
     : tf('{n} host(s)', {n: remoteDraft.length});
 
-  listEl.replaceChildren();
+  if (typeof clearSegmentList === 'function') {
+    clearSegmentList(listEl);
+  } else {
+    listEl.replaceChildren();
+  }
   if (remoteDraft.length === 0) {
     listEl.appendChild(domEl('p', 'nav-empty', t('No remote hosts configured yet.')));
     return;
@@ -166,12 +260,17 @@ function renderRemoteHostsList() {
       'nav-item' + (isEditing ? ' selected' : '') + (isDirty ? ' dirty' : '')
     );
     item.type = 'button';
+    if (isEditing) {
+      item.setAttribute('aria-current', 'true');
+    }
     item.appendChild(domEl('span', 'nav-slash', '@'));
     item.appendChild(domEl('span', 'nav-name', remoteDisplayTarget(host)));
-    if (host.host_key_fingerprint && !host.reset_host_key) {
-      item.appendChild(domEl('span', 'tag', t('Host key trusted')));
-    } else if (host.reset_host_key) {
-      item.appendChild(domEl('span', 'tag', t('Host key reset pending')));
+    if (!isRemoteIpChanged(host)) {
+      if (host.host_key_fingerprint && !host.reset_host_key) {
+        item.appendChild(domEl('span', 'tag', t('Host key trusted')));
+      } else if (host.reset_host_key) {
+        item.appendChild(domEl('span', 'tag', t('Host key reset pending')));
+      }
     }
     item.addEventListener('click', () => selectRemoteHost(idx));
     listEl.appendChild(item);
@@ -183,6 +282,12 @@ function renderRemoteView() {
   if (statusEl) {
     statusEl.textContent = remoteStatusText();
     statusEl.classList.toggle('error', remoteLoadError !== null);
+    statusEl.classList.toggle('warn', remoteLoadError === null && Boolean(remoteWarning));
+  }
+  const addDisabled = remoteBaseline === null;
+  for (const id of ['remote-add-host-btn', 'remote-empty-add-btn']) {
+    const btn = document.getElementById(id);
+    if (btn) { btn.disabled = addDisabled; }
   }
   renderRemoteHostsList();
   updateRemoteEditorFields();
@@ -203,6 +308,7 @@ function selectRemoteHost(index) {
 }
 
 function addRemoteHost() {
+  if (remoteBaseline === null) { return; }
   remoteDraft.push({
     id: '',
     ip: '',
@@ -265,6 +371,9 @@ function resetRemoteHostKey() {
 }
 
 function applyRemoteServerPayload(payload) {
+  const prevEditing = (remoteEditingIndex >= 0 && remoteEditingIndex < remoteDraft.length)
+    ? remoteDraft[remoteEditingIndex]
+    : null;
   remoteState = payload || {hosts: []};
   remoteLoadError = null;
   remoteWarning = payload && payload.warning ? payload.warning : null;
@@ -272,12 +381,28 @@ function applyRemoteServerPayload(payload) {
   remoteSavedConfig = cloneRemoteHosts(saved);
   remoteDraft = cloneRemoteHosts(saved);
   remoteBaseline = remoteComparableState(remoteDraft);
-  if (remoteEditingIndex >= remoteDraft.length) {
+  if (prevEditing) {
+    if (prevEditing.id) {
+      remoteEditingIndex = remoteDraft.findIndex((host) => host.id === prevEditing.id);
+    } else {
+      const prevAddr = normalizeRemoteAddrKey(prevEditing.ip);
+      const prevUser = (prevEditing.username || '').trim();
+      remoteEditingIndex = (prevAddr || prevUser)
+        ? remoteDraft.findIndex(
+            (host) => normalizeRemoteAddrKey(host.ip) === prevAddr
+              && (host.username || '').trim() === prevUser
+          )
+        : -1;
+    }
+  } else {
     remoteEditingIndex = -1;
   }
   resetRemotePasswordReveal();
   renderRemoteView();
   refreshActionBars();
+  if (remoteWarning) {
+    showToast(remoteWarning, 'error');
+  }
 }
 
 function loadRemote(force) {
@@ -290,6 +415,9 @@ function loadRemote(force) {
   if (!force && remoteLoadingPromise) {
     return remoteLoadingPromise;
   }
+  if (remoteBaseline === null) {
+    renderRemoteView();
+  }
   const promise = api('/api/remote')
     .then((payload) => {
       applyRemoteServerPayload(payload);
@@ -297,6 +425,7 @@ function loadRemote(force) {
     .catch((error) => {
       remoteLoadError = error && error.message ? error.message : String(error);
       renderRemoteView();
+      showToast(remoteLoadError, 'error');
     })
     .finally(() => {
       if (remoteLoadingPromise === promise) {
@@ -317,10 +446,15 @@ function saveRemote() {
       reset_host_key: Boolean(host.reset_host_key),
     })),
   };
-  return api('/api/remote', {method: 'PUT', body: JSON.stringify(payload)}).then((saved) => {
-    applyRemoteServerPayload(saved);
-    showToast(t('Remote hosts saved'));
-  });
+  return api('/api/remote', {method: 'PUT', body: JSON.stringify(payload)})
+    .then((saved) => {
+      applyRemoteServerPayload(saved);
+      showToast(t('Remote hosts saved'), 'ok');
+    })
+    .catch((error) => {
+      showToast(error && error.message ? error.message : String(error), 'error');
+      throw error;
+    });
 }
 
 function resetRemote() {

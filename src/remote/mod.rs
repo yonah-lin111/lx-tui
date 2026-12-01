@@ -11,11 +11,11 @@ mod client;
 use std::fmt;
 use std::io;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::config::remote::ParsedRemoteAddr;
 use crate::pty::PtyEvent;
@@ -92,9 +92,12 @@ impl std::error::Error for RemoteConnectError {}
 /// 单个窗格的远端 SSH 会话句柄。
 ///
 /// 写入与尺寸调整均经无界 channel 异步送往独占 Tokio 泵任务，不阻塞 TUI 事件循环；
+/// 构造后泵任务会等待 [`RemoteSshSession::start`] 放行再向上层投递输出与退出事件，
+/// 避免会话尚未安装到窗格时丢弃首屏输出或提前收到退出通知；
 /// `kill` / `shutdown` / `Drop` 均会置位 `closed` 阻断迟到事件并终止后台任务，防止泄漏。
 pub struct RemoteSshSession {
     cmd_tx: Option<mpsc::UnboundedSender<RemoteCommand>>,
+    start_tx: Mutex<Option<oneshot::Sender<()>>>,
     task: Option<tokio::task::JoinHandle<()>>,
     closed: Arc<AtomicBool>,
     size: (u16, u16),
@@ -102,6 +105,7 @@ pub struct RemoteSshSession {
 }
 
 impl RemoteSshSession {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn from_parts(
         cmd_tx: mpsc::UnboundedSender<RemoteCommand>,
         task: tokio::task::JoinHandle<()>,
@@ -111,11 +115,49 @@ impl RemoteSshSession {
     ) -> Self {
         Self {
             cmd_tx: Some(cmd_tx),
+            start_tx: Mutex::new(None),
             task: Some(task),
             closed,
             size,
             token,
         }
+    }
+
+    pub(crate) fn from_parts_with_start_gate(
+        cmd_tx: mpsc::UnboundedSender<RemoteCommand>,
+        start_tx: oneshot::Sender<()>,
+        task: tokio::task::JoinHandle<()>,
+        closed: Arc<AtomicBool>,
+        size: (u16, u16),
+        token: u64,
+    ) -> Self {
+        Self {
+            cmd_tx: Some(cmd_tx),
+            start_tx: Mutex::new(Some(start_tx)),
+            task: Some(task),
+            closed,
+            size,
+            token,
+        }
+    }
+
+    /// 放行后台 I/O 泵开始向上层投递输出与退出事件（幂等，重复调用静默忽略）。
+    pub fn start(&self) {
+        let mut guard = self
+            .start_tx
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(tx) = guard.take() {
+            let _ = tx.send(());
+        }
+    }
+
+    fn drop_start_gate(&self) {
+        let mut guard = self
+            .start_tx
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = guard.take();
     }
 
     /// 会话代次令牌（与本地 `PtySession::token` 共用递增序列，丢弃旧会话迟到事件）。
@@ -157,6 +199,7 @@ impl RemoteSshSession {
     /// 非阻塞触发断开：置位 `closed` 阻断后续输出/退出回调，通知泵任务优雅断开并在超时后强制 abort。
     pub fn kill(&mut self) {
         self.closed.store(true, Ordering::Release);
+        self.drop_start_gate();
         if let Some(tx) = self.cmd_tx.take() {
             let _ = tx.send(RemoteCommand::Disconnect);
         }
@@ -179,6 +222,7 @@ impl RemoteSshSession {
     /// 退出 `lx-tui` 时的同步受控关闭：限时等待优雅发完 `SSH_MSG_DISCONNECT`，超时立即 abort。
     pub async fn shutdown(&mut self) {
         self.closed.store(true, Ordering::Release);
+        self.drop_start_gate();
         if let Some(tx) = self.cmd_tx.take() {
             let _ = tx.send(RemoteCommand::Disconnect);
         }
@@ -213,6 +257,7 @@ impl fmt::Debug for RemoteSshSession {
 impl Drop for RemoteSshSession {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::Release);
+        self.drop_start_gate();
         if let Some(tx) = self.cmd_tx.take() {
             let _ = tx.send(RemoteCommand::Disconnect);
         }

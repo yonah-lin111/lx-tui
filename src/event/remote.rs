@@ -8,10 +8,11 @@ use std::time::Instant;
 use tokio::sync::mpsc;
 
 use crate::app::effects::Effect;
-use crate::app::state::{AppState, PaneRemoteState, PaneRemoteStatus};
+use crate::app::overlay::{Overlay, OverlayTarget};
+use crate::app::state::{AppState, PaneKind, PaneRemoteState, PaneRemoteStatus, PaneView};
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
-use crate::config::remote::ParsedRemoteAddr;
+use crate::config::remote::{ParsedRemoteAddr, SaveLearnedHostKeyOutcome};
 use crate::pty::{PtyEvent, PtySession};
 use crate::remote::{RemoteConnectError, RemoteConnectTarget, RemoteSshSession, connect_ssh};
 use crate::terminal::Terminal;
@@ -111,6 +112,11 @@ pub(crate) struct RemoteConnectManager {
 impl RemoteConnectManager {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// 是否没有任何在途远程 SSH 连接任务。
+    pub(crate) fn is_empty(&self) -> bool {
+        self.inflight.is_empty()
     }
 
     /// 预分配连接代号（用于任务闭包捕获 `connect_id` 后再登记句柄）。
@@ -234,6 +240,13 @@ fn start_remote_connect(
     pane: PaneId,
     host_id: &str,
 ) {
+    let Some((cols, rows)) = state
+        .pane_anywhere(pane)
+        .filter(|p| p.kind == PaneKind::Terminal && p.view == PaneView::Terminal)
+        .map(|p| (p.terminal.size().cols, p.terminal.size().rows))
+    else {
+        return;
+    };
     let Some(host) = state.remote_config.host(host_id).cloned() else {
         show_pane_toast(state, pane, ToastKind::Warning, text::REMOTE_HOST_NOT_FOUND);
         return;
@@ -249,12 +262,6 @@ fn start_remote_connect(
             );
             return;
         }
-    };
-    let Some((cols, rows)) = state
-        .pane_anywhere(pane)
-        .map(|p| (p.terminal.size().cols, p.terminal.size().rows))
-    else {
-        return;
     };
 
     let display_target = host.display_target();
@@ -356,7 +363,7 @@ pub(crate) fn disconnect_remote_pane(
     }
 
     if let Some(pane_state) = state.pane_mut_anywhere(pane)
-        && pane_state.is_remote_connecting()
+        && pane_state.remote.is_some()
     {
         pane_state.remote = None;
     }
@@ -371,7 +378,7 @@ pub(crate) fn disconnect_remote_pane(
     false
 }
 
-/// 后台 SSH 连接成功回投：验证竞态、持久化 TOFU 指纹、替换旧会话、清屏并同步尺寸。
+/// 后台 SSH 连接成功回投：验证竞态、持久化 TOFU 指纹、替换旧会话、清屏、同步尺寸并启动远端 IO 泵。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_remote_connected(
     state: &mut AppState,
@@ -384,25 +391,81 @@ pub(crate) fn handle_remote_connected(
     display_target: String,
     addr: ParsedRemoteAddr,
     learned_fingerprint: Option<String>,
+    new_session: RemoteSshSession,
+) {
+    let config_path = crate::config::remote::remote_config_path().ok();
+    handle_remote_connected_with_config_path(
+        state,
+        sessions,
+        remote_mgr,
+        disk_config,
+        config_path.as_deref(),
+        pane,
+        connect_id,
+        host_id,
+        display_target,
+        addr,
+        learned_fingerprint,
+        new_session,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn handle_remote_connected_with_config_path(
+    state: &mut AppState,
+    sessions: &mut HashMap<PaneId, PaneSession>,
+    remote_mgr: &mut RemoteConnectManager,
+    disk_config: Option<&mut DiskConfigWatcher>,
+    remote_config_path: Option<&Path>,
+    pane: PaneId,
+    connect_id: u64,
+    host_id: String,
+    display_target: String,
+    addr: ParsedRemoteAddr,
+    learned_fingerprint: Option<String>,
     mut new_session: RemoteSshSession,
 ) {
-    if !remote_mgr.take_if_matching(pane, connect_id) || state.pane_anywhere(pane).is_none() {
+    if !remote_mgr.take_if_matching(pane, connect_id)
+        || !state
+            .pane_anywhere(pane)
+            .is_some_and(|p| p.kind == PaneKind::Terminal && p.view == PaneView::Terminal)
+    {
         new_session.kill();
         return;
     }
 
-    // TOFU 首次学习到的指纹持久化至 config/remote.json，并同步内存快照避免触发多余磁盘重载。
+    // TOFU 首次学习到的指纹持久化至 config/remote.json，并同步内存快照避免触发多余磁盘重载；
+    // 若并发期间磁盘已记录不同指纹，拒绝切换会话、释放新连接并保留旧会话。
     if let Some(fp) = learned_fingerprint.as_deref()
-        && let Ok(path) = crate::config::remote::remote_config_path()
+        && let Some(path) = remote_config_path
     {
-        match crate::config::remote::save_learned_host_key_at(&path, &host_id, addr, fp) {
-            Ok(Some(updated)) => {
+        match crate::config::remote::save_learned_host_key_at(path, &host_id, addr, fp) {
+            Ok(SaveLearnedHostKeyOutcome::Saved(updated)) => {
                 state.remote_config = updated;
                 if let Some(watcher) = disk_config {
                     watcher.mark_synced(state);
                 }
             }
-            Ok(None) => {}
+            Ok(SaveLearnedHostKeyOutcome::Conflict { expected, observed }) => {
+                new_session.kill();
+                if let Some(pane_state) = state.pane_mut_anywhere(pane)
+                    && matches!(
+                        pane_state.remote.as_ref().map(|r| &r.status),
+                        Some(PaneRemoteStatus::Connecting { connect_id: id }) if *id == connect_id
+                    )
+                {
+                    pane_state.remote = None;
+                }
+                let error = RemoteConnectError::HostKeyMismatch { expected, observed };
+                show_pane_toast(
+                    state,
+                    pane,
+                    ToastKind::Danger,
+                    text::remote_connect_failed_toast(&display_target, &error.short_reason()),
+                );
+                return;
+            }
+            Ok(SaveLearnedHostKeyOutcome::AlreadyMatched | SaveLearnedHostKeyOutcome::Ignored) => {}
             Err(error) => {
                 tracing::warn!(%error, host_id, "failed to persist learned SSH host key");
             }
@@ -420,6 +483,15 @@ pub(crate) fn handle_remote_connected(
         pane_state.cwd = None;
         pane_state.cwd_label = None;
         pane_state.agent = None;
+        pane_state.terminal_agent_title = None;
+        pane_state.pending_launch = None;
+        pane_state.terminal_agent_command = None;
+        pane_state.restoring_agent = None;
+        pane_state.terminal_agent_exited = false;
+        pane_state.terminal_agent_session = None;
+        pane_state.terminal_agent_worktree = None;
+        pane_state.terminal_agent_cwd = None;
+        pane_state.terminal_session_cwd = None;
         pane_state.terminal_agent_pid = None;
         pane_state.terminal_in_shell = false;
         pane_state.remote = Some(PaneRemoteState {
@@ -432,10 +504,16 @@ pub(crate) fn handle_remote_connected(
         new_session.kill();
         return;
     };
+    state.agent_last_working_at.remove(&pane);
+    clear_pane_terminal_interaction(state, pane);
+    close_stale_pane_menu(state, pane);
 
-    // 连接耗时期间窗口可能被缩放，连接成功后补齐一次尺寸同步。
+    // 连接耗时期间窗口可能被缩放，连接成功后补齐一次尺寸同步，安装会话后再启动远端 IO 泵。
     let _ = new_session.resize(cols, rows);
     sessions.insert(pane, PaneSession::Remote(new_session));
+    if let Some(PaneSession::Remote(session)) = sessions.get(&pane) {
+        session.start();
+    }
     show_pane_toast(
         state,
         pane,
@@ -453,7 +531,7 @@ pub(crate) fn handle_remote_connect_failed(
     display_target: String,
     error: RemoteConnectError,
 ) {
-    if !remote_mgr.take_if_matching(pane, connect_id) {
+    if !remote_mgr.take_if_matching(pane, connect_id) || state.pane_anywhere(pane).is_none() {
         return;
     }
     if let Some(pane_state) = state.pane_mut_anywhere(pane)
@@ -472,10 +550,11 @@ pub(crate) fn handle_remote_connect_failed(
     );
 }
 
-/// 远端 SSH 会话自然退出或断网：清理远程会话、重置终端、弹提示并重新拉起本地 shell。
+/// 远端 SSH 会话自然退出或断网：取消在途切换、清理远程会话、重置终端、弹提示并重新拉起本地 shell。
 pub(crate) fn handle_remote_session_exit(
     state: &mut AppState,
     sessions: &mut HashMap<PaneId, PaneSession>,
+    remote_mgr: &mut RemoteConnectManager,
     sender: &mpsc::UnboundedSender<AppEvent>,
     host_db: Option<&Path>,
     pane: PaneId,
@@ -487,6 +566,7 @@ pub(crate) fn handle_remote_session_exit(
     if !matches_remote {
         return false;
     }
+    remote_mgr.cancel(pane);
     if let Some(mut old) = sessions.remove(&pane) {
         old.kill();
     }
@@ -495,6 +575,7 @@ pub(crate) fn handle_remote_session_exit(
         .and_then(|p| p.remote.as_ref())
         .map(|r| r.display_target.clone());
     reset_pane_to_local_shell_state(state, pane);
+    close_stale_pane_menu(state, pane);
     if let Some(target) = display_target {
         show_pane_toast(
             state,
@@ -560,7 +641,9 @@ pub(crate) fn try_handle_remote_event(
             None
         }
         AppEvent::PaneExit(pane, token)
-            if handle_remote_session_exit(state, sessions, sender, host_db, pane, token) =>
+            if handle_remote_session_exit(
+                state, sessions, remote_mgr, sender, host_db, pane, token,
+            ) =>
         {
             None
         }
@@ -575,6 +658,32 @@ fn reset_pane_to_local_shell_state(state: &mut AppState, pane: PaneId) {
         pane_state.exited = false;
         pane_state.remote = None;
         pane_state.terminal_in_shell = true;
+    }
+    clear_pane_terminal_interaction(state, pane);
+}
+
+fn clear_pane_terminal_interaction(state: &mut AppState, pane: PaneId) {
+    if state.terminal_selection == Some(pane) {
+        state.terminal_selection = None;
+    }
+    if state.terminal_scroll_drag.is_some_and(|(id, _)| id == pane) {
+        state.terminal_scroll_drag = None;
+    }
+    if state
+        .selection_autoscroll
+        .is_some_and(|plan| plan.pane == pane)
+    {
+        state.selection_autoscroll = None;
+    }
+}
+
+fn close_stale_pane_menu(state: &mut AppState, pane: PaneId) {
+    if matches!(
+        state.overlay,
+        Some(Overlay::Menu(ref menu))
+            if matches!(menu.target, OverlayTarget::Pane { pane: target, .. } if target == pane)
+    ) {
+        update::close_overlay(state);
     }
 }
 

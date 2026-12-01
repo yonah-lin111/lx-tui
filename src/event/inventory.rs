@@ -141,6 +141,22 @@ pub(crate) fn drain_settings_events(
             }
             SettingsEvent::RemoteChanged(updated) => {
                 state.remote_config = *updated;
+                if let Some(crate::app::overlay::Overlay::RemoteConnect(dialog)) =
+                    state.overlay.as_ref()
+                {
+                    let connected_host_id = state
+                        .pane_anywhere(dialog.pane)
+                        .and_then(|pane| pane.remote.as_ref())
+                        .filter(|remote| {
+                            remote.status == crate::app::state::PaneRemoteStatus::Connected
+                        })
+                        .map(|remote| remote.host_id.clone());
+                    if let Some(crate::app::overlay::Overlay::RemoteConnect(dialog)) =
+                        state.overlay.as_mut()
+                    {
+                        dialog.refresh_hosts(&state.remote_config, connected_host_id.as_deref());
+                    }
+                }
             }
         }
         changed = true;

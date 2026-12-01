@@ -170,7 +170,7 @@ fn save_and_load_round_trip_with_0600_permissions() {
 }
 
 #[test]
-fn save_learned_host_key_at_persists_once_and_skips_changed_ip_or_deleted_host() {
+fn save_learned_host_key_at_covers_ignored_saved_matched_and_conflict() {
     let path = temp_config_path("tofu");
     let settings = RemoteSettings {
         hosts: vec![sample_host("remote-1", "192.168.1.10", "ubuntu", "secret")],
@@ -180,31 +180,41 @@ fn save_learned_host_key_at_persists_once_and_skips_changed_ip_or_deleted_host()
     let addr = parse_remote_ip("192.168.1.10").expect("addr");
     let wrong_addr = parse_remote_ip("192.168.1.99").expect("wrong addr");
 
-    // IP 不匹配时不写回。
-    assert!(
-        save_learned_host_key_at(&path, "remote-1", wrong_addr, "SHA256:first")
-            .expect("skip wrong addr")
-            .is_none()
-    );
-    // 未知 ID 不写回。
-    assert!(
-        save_learned_host_key_at(&path, "missing", addr, "SHA256:first")
-            .expect("skip missing")
-            .is_none()
-    );
-    // 首次成功写回。
-    let updated = save_learned_host_key_at(&path, "remote-1", addr, "SHA256:first")
-        .expect("persist tofu")
-        .expect("updated settings");
+    // IP 不匹配 -> Ignored
     assert_eq!(
-        updated.hosts[0].host_key_fingerprint.as_deref(),
-        Some("SHA256:first")
+        save_learned_host_key_at(&path, "remote-1", wrong_addr, "SHA256:first")
+            .expect("skip wrong addr"),
+        SaveLearnedHostKeyOutcome::Ignored
     );
-    // 已有指纹时不再覆盖。
-    assert!(
-        save_learned_host_key_at(&path, "remote-1", addr, "SHA256:second")
-            .expect("skip existing")
-            .is_none()
+    // 未知 ID -> Ignored
+    assert_eq!(
+        save_learned_host_key_at(&path, "missing", addr, "SHA256:first").expect("skip missing"),
+        SaveLearnedHostKeyOutcome::Ignored
+    );
+    // 首次成功写回 -> Saved
+    let saved =
+        save_learned_host_key_at(&path, "remote-1", addr, "SHA256:first").expect("persist tofu");
+    match saved {
+        SaveLearnedHostKeyOutcome::Saved(updated) => {
+            assert_eq!(
+                updated.hosts[0].host_key_fingerprint.as_deref(),
+                Some("SHA256:first")
+            );
+        }
+        other => panic!("expected Saved, got {other:?}"),
+    }
+    // 相同指纹再次写回 -> AlreadyMatched
+    assert_eq!(
+        save_learned_host_key_at(&path, "remote-1", addr, "SHA256:first").expect("same fp"),
+        SaveLearnedHostKeyOutcome::AlreadyMatched
+    );
+    // 不同指纹并发冲突 -> Conflict，且不覆盖磁盘
+    assert_eq!(
+        save_learned_host_key_at(&path, "remote-1", addr, "SHA256:second").expect("conflict fp"),
+        SaveLearnedHostKeyOutcome::Conflict {
+            expected: "SHA256:first".into(),
+            observed: "SHA256:second".into(),
+        }
     );
     let on_disk = load_remote_or_default(&path).expect("reload");
     assert_eq!(

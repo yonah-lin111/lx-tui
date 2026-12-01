@@ -100,8 +100,12 @@ pub fn remote_connect_scrollbar(
     if visible == 0 {
         return None;
     }
+    let track_height = u16::try_from(visible.saturating_mul(2))
+        .unwrap_or(u16::MAX)
+        .min(area.height);
+    let track_area = Rect::new(area.x, area.y, area.width, track_height);
     let start = remote_connect_visible_start(dialog, visible);
-    widgets::scrollbar::layout(area, total, visible, start)
+    widgets::scrollbar::layout(track_area, total, visible, start)
 }
 
 /// 命中列表某条主机；返回 `dialog.filtered_indices()` 下标（同一条目两行命中同一下标，排除滚动条列）。
@@ -332,7 +336,7 @@ fn render_host_row(frame: &mut Frame<'_>, area: Rect, y: u16, row: &RemoteHostRo
         Span::styled(" ".repeat(padding), Style::default().patch(highlight)),
     ];
     if !tag.is_empty() {
-        line1.push(Span::styled(tag, style::accent().patch(highlight)));
+        line1.push(Span::styled(tag, highlight.patch(style::accent())));
     }
     frame.render_widget(
         Paragraph::new(Line::from(line1)),

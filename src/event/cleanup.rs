@@ -13,7 +13,7 @@ use crate::ui;
 
 use super::agent_session::AgentSessionTracker;
 use super::chat::{self, ChatStreams};
-use super::remote::PaneSession;
+use super::remote::{PaneSession, RemoteConnectManager};
 
 /// 退出阶段并行等待 PTY 进程组 `SIGTERM` 收尾的最大时间预算。
 const PTY_SIGTERM_GRACE: Duration = Duration::from_millis(200);
@@ -53,12 +53,25 @@ pub(crate) fn prune_pane_caches(
 }
 
 /// 处理主 TUI 队列中的 `ReleasePanes` 与 `ReconcileMcpRoots` 效应。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_cleanup_effects(
     state: &mut AppState,
     streams: &mut ChatStreams,
     persistence: &Persistence,
     tracker: &mut AgentSessionTracker,
     cache: &mut ui::RenderCache,
+) -> bool {
+    apply_cleanup_effects_with_remote(state, streams, persistence, tracker, cache, None)
+}
+
+/// 处理主 TUI 队列中的 `ReleasePanes` 与 `ReconcileMcpRoots` 效应，并同步取消已关闭窗格的在途远程连接。
+pub(crate) fn apply_cleanup_effects_with_remote(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    tracker: &mut AgentSessionTracker,
+    cache: &mut ui::RenderCache,
+    mut remote_mgr: Option<&mut RemoteConnectManager>,
 ) -> bool {
     let mut released = Vec::new();
     let mut mcp_roots: Option<Vec<PathBuf>> = None;
@@ -74,6 +87,11 @@ pub(crate) fn apply_cleanup_effects(
 
     let mut changed = false;
     if !released.is_empty() {
+        if let Some(ref mut mgr) = remote_mgr {
+            for item in &released {
+                mgr.cancel(item.pane);
+            }
+        }
         changed |= release_panes(state, streams, persistence, &released);
         prune_pane_caches(state, tracker, cache);
     }

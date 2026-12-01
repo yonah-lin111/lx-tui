@@ -341,31 +341,60 @@ pub fn save_remote_to(path: &Path, settings: &RemoteSettings) -> Result<(), Conf
     super::openclaw::write_private_file_atomic(path, &format!("{body}\n"))
 }
 
+/// TOFU 首次学习主机指纹回写结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveLearnedHostKeyOutcome {
+    Saved(RemoteSettings),
+    AlreadyMatched,
+    Conflict { expected: String, observed: String },
+    Ignored,
+}
+
 /// 在 IO 锁保护下原地回写首次连接学习的 TOFU 主机指纹。
 ///
-/// 若连接期间用户已删除该主机、修改了 IP 或已存在指纹，静默返回 `Ok(None)` 不覆写磁盘最新改动。
+/// - 主机已删除或 IP 已修改 -> `Ok(SaveLearnedHostKeyOutcome::Ignored)`
+/// - 磁盘已存在相同指纹 -> `Ok(SaveLearnedHostKeyOutcome::AlreadyMatched)`
+/// - 磁盘已存在不同指纹（并发 TOFU 冲突） -> `Ok(SaveLearnedHostKeyOutcome::Conflict { .. })`
+/// - 磁盘无指纹 -> 落盘并返回 `Ok(SaveLearnedHostKeyOutcome::Saved(settings))`
 pub fn save_learned_host_key_at(
     path: &Path,
     host_id: &str,
     expected_addr: ParsedRemoteAddr,
     fingerprint: &str,
-) -> Result<Option<RemoteSettings>, ConfigError> {
+) -> Result<SaveLearnedHostKeyOutcome, ConfigError> {
+    let normalized_fp = fingerprint.trim();
     let _guard = remote_config_io_lock()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut settings = load_remote_or_default(path)?;
     let Some(host) = settings.hosts.iter_mut().find(|h| h.id == host_id) else {
-        return Ok(None);
+        return Ok(SaveLearnedHostKeyOutcome::Ignored);
     };
-    if parse_remote_ip(&host.ip).ok() != Some(expected_addr) {
-        return Ok(None);
+    if host.parsed_addr() != Ok(expected_addr) {
+        return Ok(SaveLearnedHostKeyOutcome::Ignored);
     }
-    if host.host_key_fingerprint.is_some() {
-        return Ok(None);
+    if let Some(existing) = host.host_key_fingerprint.as_deref() {
+        if existing == normalized_fp {
+            return Ok(SaveLearnedHostKeyOutcome::AlreadyMatched);
+        }
+        return Ok(SaveLearnedHostKeyOutcome::Conflict {
+            expected: existing.to_string(),
+            observed: normalized_fp.to_string(),
+        });
     }
-    host.host_key_fingerprint = Some(fingerprint.trim().to_string());
+    host.host_key_fingerprint = Some(normalized_fp.to_string());
     save_remote_to(path, &settings)?;
-    Ok(Some(settings))
+    Ok(SaveLearnedHostKeyOutcome::Saved(settings))
+}
+
+/// 使用默认 `config/remote.json` 路径回写首次连接学习的 TOFU 主机指纹。
+pub fn save_learned_host_key(
+    host_id: &str,
+    expected_addr: ParsedRemoteAddr,
+    fingerprint: &str,
+) -> Result<SaveLearnedHostKeyOutcome, ConfigError> {
+    let path = remote_config_path()?;
+    save_learned_host_key_at(&path, host_id, expected_addr, fingerprint)
 }
 
 #[cfg(test)]

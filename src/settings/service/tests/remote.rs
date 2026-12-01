@@ -176,3 +176,119 @@ async fn get_and_put_remote_redacts_password_validates_and_broadcasts_event() {
     service.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn put_remote_delete_and_readd_same_ip_never_reuses_id_password_or_tofu() {
+    let (service, mut rx, dir) = start("remote-api-readd").await;
+    let port = service.port();
+    let token = service.token().to_string();
+
+    let create_res = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"ip":"192.168.1.20","username":"ubuntu","password":"OldSecretPassword!"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&create_res), 200, "{create_res}");
+    let create_json: serde_json::Value = serde_json::from_str(body(&create_res)).expect("json");
+    assert_eq!(create_json["hosts"][0]["id"], "remote-1");
+    let _ = rx.try_recv();
+
+    // 写入旧主机 TOFU 指纹
+    let remote_path = dir.join("root").join("config").join("remote.json");
+    let addr = crate::config::remote::parse_remote_ip("192.168.1.20").expect("addr");
+    crate::config::remote::save_learned_host_key_at(
+        &remote_path,
+        "remote-1",
+        addr,
+        "SHA256:oldtofu123",
+    )
+    .expect("save tofu");
+
+    // 1. 同一次 PUT 删除 remote-1 并新增同 IP 主机但留空密码：严禁复活旧密码，必须 400 拒绝
+    let readd_empty_pw = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"","ip":"192.168.1.20","username":"ubuntu","password":""}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&readd_empty_pw), 400, "{readd_empty_pw}");
+
+    // 2. 提供新密码后：必须分配新 ID（remote-2），不得复用 remote-1，且旧 TOFU 指纹必须清空
+    let readd_ok = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"","ip":"192.168.1.20","username":"ubuntu","password":"BrandNewPassword!"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&readd_ok), 200, "{readd_ok}");
+    assert!(!readd_ok.contains("BrandNewPassword!"));
+    let readd_json: serde_json::Value = serde_json::from_str(body(&readd_ok)).expect("json");
+    assert_eq!(readd_json["hosts"].as_array().map(Vec::len), Some(1));
+    assert_eq!(readd_json["hosts"][0]["id"], "remote-2");
+    assert!(
+        readd_json["hosts"][0].get("host_key_fingerprint").is_none(),
+        "new host must not inherit old TOFU fingerprint: {readd_json}"
+    );
+    let event = rx.try_recv().expect("RemoteChanged event");
+    assert!(matches!(
+        event,
+        SettingsEvent::RemoteChanged(ref cfg)
+            if cfg.hosts.len() == 1
+                && cfg.hosts[0].id == "remote-2"
+                && cfg.hosts[0].password == "BrandNewPassword!"
+                && cfg.hosts[0].host_key_fingerprint.is_none()
+    ));
+
+    service.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn put_remote_missing_hosts_field_returns_400_without_wiping_existing() {
+    let (service, mut rx, dir) = start("remote-api-missing-hosts").await;
+    let port = service.port();
+    let token = service.token().to_string();
+
+    let create_res = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"ip":"10.0.0.5","username":"root","password":"secret"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&create_res), 200, "{create_res}");
+    let _ = rx.try_recv();
+
+    // 缺少 hosts 字段的空对象必须返回 400，不得静默清空已保存主机
+    let empty_obj = request(
+        port,
+        &write("PUT", &format!("/api/remote?token={token}"), "{}", None),
+    )
+    .await;
+    assert_eq!(status(&empty_obj), 400, "{empty_obj}");
+
+    let after_get = request(port, &get(&format!("/api/remote?token={token}"))).await;
+    assert_eq!(status(&after_get), 200);
+    let after_json: serde_json::Value = serde_json::from_str(body(&after_get)).expect("json");
+    assert_eq!(after_json["hosts"].as_array().map(Vec::len), Some(1));
+    assert_eq!(after_json["hosts"][0]["ip"], "10.0.0.5");
+
+    service.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}

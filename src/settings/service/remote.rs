@@ -15,7 +15,7 @@ use crate::config::remote::{
 use super::handlers::{Request, Response};
 use super::{ServiceState, SettingsEvent};
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct PutRemoteHostRequest {
     #[serde(default)]
     id: String,
@@ -29,9 +29,8 @@ struct PutRemoteHostRequest {
     reset_host_key: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct PutRemoteRequest {
-    #[serde(default)]
     hosts: Vec<PutRemoteHostRequest>,
 }
 
@@ -120,12 +119,14 @@ fn merge_put_hosts(
         .iter()
         .map(|host| (host.id.as_str(), host))
         .collect();
-    let mut used_ids: HashSet<String> = submitted
+    let mut used_ids: HashSet<String> = existing
+        .hosts
         .iter()
-        .filter_map(|item| {
+        .map(|host| host.id.clone())
+        .chain(submitted.iter().filter_map(|item| {
             let trimmed = item.id.trim();
             (!trimmed.is_empty() && is_valid_remote_id(trimmed)).then(|| trimmed.to_string())
-        })
+        }))
         .collect();
     let mut next_seq: usize = 1;
     let mut hosts = Vec::with_capacity(submitted.len());
@@ -133,7 +134,8 @@ fn merge_put_hosts(
     for (idx, item) in submitted.into_iter().enumerate() {
         let label = format!("host #{}", idx + 1);
         let raw_id = item.id.trim();
-        let id = if raw_id.is_empty() {
+        let is_new = raw_id.is_empty();
+        let id = if is_new {
             allocate_host_id(&mut used_ids, &mut next_seq)
         } else {
             raw_id.to_string()
@@ -142,7 +144,12 @@ fn merge_put_hosts(
         let new_addr = parse_remote_ip(&ip).map_err(|reason| format!("{label}: {reason}"))?;
         let username = item.username.trim().to_string();
 
-        let (password, host_key_fingerprint) = if let Some(prev) = existing_by_id.get(id.as_str()) {
+        let existing_host = if is_new {
+            None
+        } else {
+            existing_by_id.get(id.as_str()).copied()
+        };
+        let (password, host_key_fingerprint) = if let Some(prev) = existing_host {
             let same_addr = prev.parsed_addr().ok() == Some(new_addr);
             if same_addr {
                 let pw = if item.password.is_empty() {

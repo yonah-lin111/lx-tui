@@ -5,7 +5,7 @@ use std::time::Instant;
 use crate::app::actions::OverlayKey;
 use crate::app::effects::Effect;
 use crate::app::overlay::{Overlay, RemoteConnectDialog};
-use crate::app::state::{AppState, PaneRemoteStatus};
+use crate::app::state::{AppState, PaneKind, PaneRemoteStatus, PaneView};
 use crate::tiling::PaneId;
 
 use super::menu::close_overlay;
@@ -22,6 +22,7 @@ pub fn open_remote_connect_dialog(
         .get(workspace)
         .and_then(|ws| ws.tabs.get(tab))
         .and_then(|t| t.pane(pane))
+        .filter(|p| p.kind == PaneKind::Terminal && p.view == PaneView::Terminal)
     else {
         return;
     };
@@ -118,7 +119,10 @@ pub fn commit_remote_connect(state: &mut AppState) {
     };
     let pane = dialog.pane;
     let host_id = host.id.clone();
-    if state.pane_anywhere(pane).is_none() {
+    if !state
+        .pane_anywhere(pane)
+        .is_some_and(|p| p.kind == PaneKind::Terminal && p.view == PaneView::Terminal)
+    {
         close_overlay(state);
         return;
     }

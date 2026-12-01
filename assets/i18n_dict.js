@@ -1022,9 +1022,6 @@ const I18N_ZH = {
   'Host key reset pending': '待重置指纹',
   '{n} host(s)': '{n} 台主机',
   'No remote hosts configured yet.': '尚未配置任何远程主机。',
-  'Password staged (unsaved)': '已暂存新密码（未保存）',
-  'Password saved': '已保存密码',
-  'Password required': '需填写密码',
   'Remote hosts loaded': '远程主机配置已加载',
   'Remote hosts saved': '远程主机配置已保存'
 };

@@ -24,7 +24,10 @@ pub(super) fn handle_remote_connect_click(
     column: u16,
     row: u16,
 ) -> Option<(PaneId, Vec<u8>)> {
-    let shell = ui::overlay::remote_connect_shell(screen, row_count)?;
+    let Some(shell) = ui::overlay::remote_connect_shell(screen, row_count) else {
+        update::close_overlay(state);
+        return None;
+    };
     if modal_dismissed(state, &shell, column, row) {
         return None;
     }

@@ -232,6 +232,8 @@ async fn run_loop(
         if session::reconcile_sessions_with_host(state, &mut sessions, &sender, host_db.as_deref())
         {
             cleanup::prune_pane_caches(state, &mut agent_session_tracker, &mut ui_cache);
+        }
+        if !remote_mgr.is_empty() {
             remote_mgr.prune_to_live_panes(&state.all_pane_ids().into_iter().collect());
         }
         // 新建 Agent 标签等到 PTY 就绪且延时到点后再写入启动命令。
@@ -357,6 +359,7 @@ async fn run_loop(
             &sender,
             host_db.as_deref(),
             Some(&mut agent_session_tracker),
+            Some(&mut remote_mgr),
         );
         dirty |= remote::apply_remote_effects(
             state,
@@ -398,13 +401,17 @@ async fn run_loop(
         if saved_ai_web_prompt {
             disk_config.mark_synced(state);
         }
-        dirty |= cleanup::apply_cleanup_effects(
+        dirty |= cleanup::apply_cleanup_effects_with_remote(
             state,
             &mut chat_streams,
             persistence,
             &mut agent_session_tracker,
             &mut ui_cache,
+            Some(&mut remote_mgr),
         );
+        if !remote_mgr.is_empty() {
+            remote_mgr.prune_to_live_panes(&state.all_pane_ids().into_iter().collect());
+        }
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
         dirty |= chat::apply_usage_effects(state, persistence);

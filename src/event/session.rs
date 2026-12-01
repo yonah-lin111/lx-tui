@@ -22,7 +22,7 @@ use crate::ui;
 use crate::ui::text;
 
 use super::AppEvent;
-use super::remote::PaneSession;
+use super::remote::{PaneSession, RemoteConnectManager};
 
 /// PTY 输出后的 cwd 去抖检查延迟。
 pub(crate) const CWD_CHECK_DELAY: Duration = Duration::from_millis(300);
@@ -157,6 +157,13 @@ pub(crate) fn poll_process_cwds(
     let home = home_dir();
     let mut changed = false;
     for id in state.all_pane_ids() {
+        if state
+            .pane_anywhere(id)
+            .is_some_and(crate::app::state::Pane::is_remote_connected)
+            || sessions.get(&id).is_some_and(PaneSession::is_remote)
+        {
+            continue;
+        }
         let shell_pid = sessions.get(&id).and_then(PaneSession::process_id);
         let agent_pid = state
             .pane_anywhere(id)
@@ -222,7 +229,11 @@ pub(crate) fn poll_active_agents_with_tracker(
         let Some(pane) = state.pane_anywhere(id) else {
             continue;
         };
-        if pane.kind != PaneKind::Terminal || pane.exited {
+        if pane.kind != PaneKind::Terminal
+            || pane.exited
+            || pane.is_remote_connected()
+            || sessions.get(&id).is_some_and(PaneSession::is_remote)
+        {
             continue;
         }
         let proc_info = sessions
@@ -359,16 +370,17 @@ pub(crate) fn apply_pty_effects_with_host(
     sender: &mpsc::UnboundedSender<AppEvent>,
     host_db: Option<&Path>,
 ) -> bool {
-    apply_pty_effects_with_tracker(state, sessions, sender, host_db, None)
+    apply_pty_effects_with_tracker(state, sessions, sender, host_db, None, None)
 }
 
-/// 执行终端 PTY 生命周期效应，并在重启窗格时清理会话追踪器状态。
+/// 执行终端 PTY 生命周期效应，并在重启窗格时清理会话追踪器与远程连接态。
 pub(crate) fn apply_pty_effects_with_tracker(
     state: &mut AppState,
     sessions: &mut HashMap<PaneId, PaneSession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
     host_db: Option<&Path>,
     mut tracker: Option<&mut super::agent_session::AgentSessionTracker>,
+    mut remote_mgr: Option<&mut RemoteConnectManager>,
 ) -> bool {
     if !state
         .effects
@@ -382,6 +394,12 @@ pub(crate) fn apply_pty_effects_with_tracker(
     let mut restarted = false;
     for effect in effects {
         if let Effect::RestartPanePty { pane } = effect {
+            if let Some(ref mut mgr) = remote_mgr {
+                mgr.cancel(pane);
+            }
+            if let Some(pane_state) = state.pane_mut_anywhere(pane) {
+                pane_state.remote = None;
+            }
             if let Some(mut old) = sessions.remove(&pane) {
                 old.kill();
             }
@@ -548,10 +566,13 @@ pub(crate) fn flush_pending_agent_launches_at(
 ) -> bool {
     let mut launches = Vec::new();
     for id in state.all_active_pty_pane_ids() {
+        if sessions.get(&id).is_some_and(PaneSession::is_remote) {
+            continue;
+        }
         let Some(pane) = state.pane_mut_anywhere(id) else {
             continue;
         };
-        if pane.kind != PaneKind::Terminal {
+        if pane.kind != PaneKind::Terminal || pane.is_remote_connected() {
             continue;
         }
         let Some(launch) = pane.pending_launch.as_ref() else {

@@ -1,7 +1,7 @@
 # 主区域窗格远程终端（SSH Console）— 执行任务
 
-> 状态：**已实现并通过自动化校验（工作区分支 `feat/pane-remote-terminal`，待用户人工实测并确认是否合并）**
-> 设计依据：[design.md](design.md)
+> 状态：**已实现并完成 Code Review 全部 P0–P3 修复与自动化校验（工作区分支 `feat/pane-remote-terminal`，待用户人工实测并确认是否合并）**
+> 设计依据：[design.md](design.md) · [review.md](review.md)
 > 执行红线：
 > - 生产代码禁止 `unwrap()` / `expect()`；错误统一 `Result` + `?` 向上传播；
 > - 单生产文件严格控制在 1000 行以内（新增逻辑按职责建独立子模块）；
@@ -120,12 +120,12 @@
   - [x] 新建 `src/settings/service/remote.rs`：实现 `GET /api/remote`（严格脱敏、无明文密码）与 `PUT /api/remote`（持写锁、同 IP 留空继承旧密码、改 IP 强制重填密码并清指纹、`reset_host_key` 支持、校验 400、落盘并广播 `RemoteChanged`）。
   - [x] `src/settings/service/handlers.rs`：注册 `/api/remote` 路由。
   - [x] `src/settings/service/page.rs`：静态资源白名单新增 `"/settings_remote.js"`。
-- [x] 浏览器前端：
-  - [x] `assets/web.html`：Settings 侧栏新增 `#tab-remote`、主区新增 `#view-remote`（严格仅 IP / Username / Password 3 个输入字段 + 已有指纹时的只读摘要与 `Reset Host Key` 按钮）、底部按序引入 `/settings_remote.js`。
-  - [x] `assets/settings.js`：`TAB_KEYS` 追加 `'remote'`，`showTab` 增加切走隐藏密码与切入懒加载 `loadRemote(false)`，`refreshSettingsI18n` 增加 `renderRemoteView()`。
-  - [x] 新建 `assets/settings_remote.js`：完整主机列表渲染（无 `innerHTML`）、增删改草稿、`actionBars.remote` 脏态批量保存/重置、密码显隐切换、`Reset Host Key`、`Reload` 脏态确认。
-  - [x] `assets/settings.css`：补齐 Default 与 Glass 兼容样式（严禁出现 `--glass-*` 令牌）。
-  - [x] `assets/i18n_dict.js`：补全全部新增英文文案的简体中文翻译（无重复键、占位符对齐）。
+- [x] 浏览器前端（对齐 `Prompt` 主从分栏布局）：
+  - [x] `assets/web.html`：Settings 侧栏新增 `#tab-remote`、主区新增 `#view-remote`（顶部 `.commands-toolbar` + `.models-grid` 左列表 `#remote-hosts-list` / `+ Add Host` + 可拖拽 `#remote-resizer` + 右侧 `.editor-card` 空态/编辑区；严格仅 IP / Username / Password 3 个输入字段 + 已有指纹时的只读摘要与 `Reset Host Key` 按钮）、底部按序引入 `/settings_remote.js`。
+  - [x] `assets/settings.js`：`TAB_KEYS` 追加 `'remote'`，`initSettingsView` 注册 `remote-resizer`，`showTab` 增加切走隐藏密码与切入懒加载 `loadRemote(false)`，`refreshSettingsI18n` 增加 `renderRemoteView()`。
+  - [x] 新建 `assets/settings_remote.js`：主从列表渲染（无 `innerHTML`，`clearSegmentList` 保留 Glass 胶囊）、增删改草稿、`actionBars.remote` 脏态批量保存/重置、`:22`/IPv6 归一化、密码显隐切换、`Reset Host Key`、`Reload` 脏态确认与错误 Toast。
+  - [x] `assets/settings.css` / `assets/theme.css`：补齐 Default 与 Glass 兼容样式及窄屏响应式滚动（`settings.css` 严禁出现 `--glass-*` 令牌）。
+  - [x] `assets/i18n_dict.js`：补全全部新增英文文案的简体中文翻译（无死键、无重复键、占位符对齐）。
 - [x] 契约与服务测试：
   - [x] 新建 `src/settings/service/tests/remote.rs` 并在 `src/settings/service/tests.rs` 注册：覆盖 GET 脱敏、PUT 校验/继承密码/改 IP 拒继承并清指纹/`reset_host_key`/403 token 与跨源拦截/`RemoteChanged` 广播。
   - [x] 更新 `src/settings/service/tests/page.rs`：断言 `GET /settings_remote.js` 返回 200 且不含 `innerHTML`。
@@ -153,3 +153,32 @@
   1. 在 Web 设置页 `Settings -> Remote` 添加/编辑/删除远程主机（验证仅 IP/用户/密码三字段、默认/玻璃双主题与中英切换）；
   2. 在主区域窗格右键点击 `Remote terminal`，验证搜索过滤、键盘上下/回车、鼠标单击选中/双击连接、滚轮/滚动条；
   3. 实测连接 Linux / macOS / Windows 目标主机（密码登录、输入/颜色/vim/窗口 resize、`exit` 自动恢复本地 shell、右键 `Disconnect remote`、TOFU 指纹记录与重置、关闭窗格与退出 `lx-tui` 资源释放）。
+
+---
+
+## P8. Code Review 缺陷修复（见 `review.md`）
+
+- [x] **P0 修复**：
+  - [x] P0-1：`run_io_pump` 启动闸门 + `RemoteSshSession::start()`（`sessions.insert` 与 `resize` 后放行，消除首屏丢帧与秒退僵尸态）。
+  - [x] P0-2：`run_io_pump` 拆分并发读写半部（`channel.split()`），消除大文本粘贴/并发刷屏双向有界队列死锁。
+  - [x] P0-3：`PUT /api/remote` 预填既有 ID 且新主机严禁继承被删旧主机的密码与 TOFU 指纹。
+- [x] **P1 修复**：
+  - [x] P1-1：`open_interactive_shell` 显式等待 `pty-req` / `shell` 的 `ChannelMsg::Success`/`Failure` 回执并缓存早到输出。
+  - [x] P1-2：远端窗格跳过本地 Agent 轮询与延迟启动、`handle_remote_connected` 清空残留本地态、`RestartPanePty` 清理 `pane.remote` 并取消在途连接。
+  - [x] P1-3：`switch_to_workspace_cwd` / `SyncWorkspaceToTerminalCwd` / `CopyPath` 复检 `!is_remote_connected()`，异步连接/退出时关闭过期窗格菜单。
+  - [x] P1-4：`ReleasePanes` 与主循环完整裁剪 `remote_mgr`，`handle_remote_connect_failed` 守卫已关窗格防降级全局 Toast。
+  - [x] P1-5：远端会话退出时取消该窗格挂起的切换连接 `remote_mgr.cancel(pane)`。
+  - [x] P1-6：`AbortableStream` 封装 `TcpStream` 防止 KEX 超时/取消泄漏 `russh` 内部任务与 TCP 套接字。
+  - [x] P1-7：Web `saveRemote()` 补齐 `'ok'` Toast 与 `.catch()` 错误 Toast。
+  - [x] P1-8：Web `renderRemoteHostsList()` 改用 `clearSegmentList` 保留 Glass `.seg-pill` 并纳入 `tests/web_assets/glass.rs`。
+- [x] **P2 修复**：
+  - [x] P2-1：收紧 `authenticate_with_password_fallback`（不重复试错、拒绝 `echo: true`/2FA 误送密码、认证断连映射 `AuthFailed`）。
+  - [x] P2-2：补齐 `scroll_drag` 清理、极小屏点击关闭、`PaneKind/PaneView::Terminal` 校验及 `RemoteConnectDialog::refresh_hosts` 热重载刷新。
+  - [x] P2-3：移除 `PutRemoteRequest.hosts` 的 `#[serde(default)]` 防 `{}` 误清空。
+  - [x] P2-4：补齐窄屏 `.models-grid` 滚动、`:22`/IPv6 归一化、`remoteBaseline === null` 保护与 `Reload` 按 `id` 保持编辑项。
+  - [x] P2-5：同步更新 `design.md` 与 `task.md`。
+- [x] **P3 修复**：
+  - [x] P3-1：TOFU 首连会话内锁定公钥（Rekey 校验）及双窗格并发首连冲突（`SaveLearnedHostKeyOutcome::Conflict`）拦截。
+  - [x] P3-2：`visible == 0` 滚轮守卫、滚动条轨道高度钳制、`(connected)` 标签青色强调。
+  - [x] P3-3：移除 `PutRemoteHostRequest` 的 `Debug` 派生、补 `.warn` 样式与 `aria-current="true"`、清理 3 条死翻译键及 Glass 指纹圆角。
+- [x] 复验通过：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与全部受影响单测/集成契约测试全绿（`config::remote` 6、`remote::` 42、`remote_connect` 23、`event::remote` 12、`event::config_reload` 18、`event::inventory` 7、`settings::service` 107、`ui::main_content::panes` 12、`web_assets` 16、`web_i18n` 3）。
