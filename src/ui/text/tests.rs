@@ -106,6 +106,16 @@ fn user_visible_labels_are_clean_ascii() {
         MENU_FOLD_AS_LOG,
         MENU_TITLE_PASTE_TAG,
         MENU_UNWRAP_PASTE_TAG,
+        WORKSPACE_REMOTE_ICON,
+        NEW_WORKSPACE_TAB_LOCAL,
+        NEW_WORKSPACE_TAB_REMOTE,
+        PROMPT_REMOTE_PREFIX,
+        REMOTE_OPENED_TAG,
+        BUTTON_OPEN,
+        MENU_RECONNECT_REMOTE,
+        MENU_COPY_REMOTE_TARGET,
+        PANE_REMOTE_CONNECTING_SUFFIX,
+        PANE_REMOTE_DISCONNECTED_SUFFIX,
     ] {
         assert!(!label.is_empty(), "文案不得为空");
         assert!(!label.contains('\u{fffd}'), "文案禁止替换字符: {label}");
@@ -114,6 +124,7 @@ fn user_visible_labels_are_clean_ascii() {
             "TUI 文案统一为英文与单宽符号，不得含中文或宽字符: {label:?}"
         );
     }
+    assert_eq!(WORKSPACE_REMOTE_ICON.width(), 1);
     assert_eq!(
         confirm_delete_page_question("Page 1"),
         "delete page \"Page 1\"?"

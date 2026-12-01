@@ -46,6 +46,12 @@ pub fn workspace_worktree() -> Style {
     Style::default().fg(Color::Cyan)
 }
 
+/// 侧栏远程工作区（Remote workspace）图标与名称样式：
+/// 非加粗洋红，视觉上明确区别于本地白字工作区、青色 Git worktree 与红色失效项。
+pub fn workspace_remote() -> Style {
+    Style::default().fg(Color::Magenta)
+}
+
 /// shell 模式前缀：浅红色，明确区别于聊天的 accent。
 pub fn shell_prompt() -> Style {
     Style::default().fg(Color::LightRed)

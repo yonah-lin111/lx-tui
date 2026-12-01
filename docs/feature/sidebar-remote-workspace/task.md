@@ -50,7 +50,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - `WorkspaceHistoryPanel` 更新 `refresh_existence()`（不对 remote 调 `is_dir()`）并新增 `refresh_remote_availability(&mut self, settings: &RemoteSettings)`。
   - 单测：补充 `PaneRemoteStatus::Disconnected` 判定与 `WorkspaceHistoryPanel::refresh_remote_availability` 单元测试。
 
-- [ ] **1.3 新增样式 Token 与用户可见英文文案**
+- [x] **1.3 新增样式 Token 与用户可见英文文案**
   - 文件：`src/ui/style.rs`、`src/ui/text/workspace.rs`、`src/ui/text/remote.rs`、`src/ui/text/mod.rs`、`src/ui/text/tests.rs`
   - 关键改动：
     - `style.rs` 新增 `pub fn workspace_remote() -> Style`（非加粗 `Color::Magenta`）；

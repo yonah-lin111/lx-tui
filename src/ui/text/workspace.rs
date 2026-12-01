@@ -101,6 +101,8 @@ pub const RIGHT_TAB_WEB_LABEL: &str = "Web";
 pub const PROMPT_BRANCH_PREFIX: &str = "b:";
 /// prompt 底边框 linked worktree 标记前缀。
 pub const PROMPT_WORKTREE_PREFIX: &str = "wt:";
+/// 远程工作区右侧底边框前缀（对应本地 `b:` / `wt:`）。
+pub const PROMPT_REMOTE_PREFIX: &str = "remote:";
 /// prompt 工具栏按钮与保存状态点。
 pub const PROMPT_UNDO_LABEL: &str = "[←]";
 pub const PROMPT_REDO_LABEL: &str = "[→]";
@@ -263,6 +265,11 @@ pub const INITIAL_WORKSPACE_MARKER: &str = " *";
 
 /// 非组父项的工作区条目标识：普通顶层项占分组箭头列，linked 子项跟在连接符后。
 pub const WORKSPACE_ITEM_ICON: &str = "•";
+/// 侧栏远程工作区图标（严格占 1 列宽，与 `•` 和 `▾`/`▸` 同列对齐）。
+pub const WORKSPACE_REMOTE_ICON: &str = "◈";
+/// 新建工作区弹窗 Tab 文案。
+pub const NEW_WORKSPACE_TAB_LOCAL: &str = "Local";
+pub const NEW_WORKSPACE_TAB_REMOTE: &str = "Remote";
 
 /// 工作区分组折叠箭头：展开 / 折叠。
 pub const WORKSPACE_GROUP_EXPANDED: &str = "▾";
