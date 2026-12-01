@@ -1,6 +1,6 @@
 # Feature Code Review：`fix-matcher-and-then-some-eager-panics`
 
-> 审查基线：`dev...HEAD`（merge-base `0f857bb1`..`375ba3e8`）
+> 审查基线：`dev...HEAD`（merge-base `0f857bb1`..`375ba3e8`；已修复于 `b40b57dd` / `320ada50` / `c882e86b`，合并入 `dev` 提交 `8dadad05`）
 > 审查日期：2026-11-30
 > 审查范围：
 > 1. 本分支已实施的 5 处 `.then_some` 急求值修复（`src/agent_session/matcher.rs`、`src/app/prompt/template.rs`、`src/app/prompt/geometry.rs`、`src/ui/right_panel/prompt/geometry.rs`、`src/ui/main_content/lx/history/sticky.rs`）及对应 5 组新增回归测试；

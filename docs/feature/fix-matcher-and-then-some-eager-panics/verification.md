@@ -3,7 +3,7 @@
 > 关联设计文档：`docs/feature/fix-matcher-and-then-some-eager-panics/design.md`
 > 关联任务清单：`docs/feature/fix-matcher-and-then-some-eager-panics/task.md`
 > 关联审查报告：`docs/feature/fix-matcher-and-then-some-eager-panics/review.md`
-> 验证基线：分支 `fix/matcher-and-then-some-eager-panics`（工作区 `/Users/yonah/projects/agent/lx-tui/.worktrees/fix-matcher-and-then-some-eager-panics`）
+> 验证基线：分支 `fix/matcher-and-then-some-eager-panics`（已合并入 `dev` 提交 `8dadad05`，worktree 与特性分支已清理）
 > 验证日期：2026-11-30
 > 验证原则：全部验证项均为**重新编写的独立跨模块集成用例 + 真实 CLI 端到端会话实测**，与 `src/` 中已有单元测试完全分离、不重复断言。
 

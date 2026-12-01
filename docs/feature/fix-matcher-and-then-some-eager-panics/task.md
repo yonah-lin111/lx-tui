@@ -2,7 +2,8 @@
 
 > 对应设计文档：`docs/feature/fix-matcher-and-then-some-eager-panics/design.md`
 > 审查报告：`docs/feature/fix-matcher-and-then-some-eager-panics/review.md`
-> 状态：**Phase 1–5（含 Review P1–P3 与 `sess-18eccea8fc8da878-0` 两个上下文 Bug 修复）已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 全部完成，待用户确认是否合并至 `dev`**
+> 验证报告：`docs/feature/fix-matcher-and-then-some-eager-panics/verification.md`
+> 状态：**已合并入 `dev`（提交 `8dadad05`），Phase 1–5 全部完成，worktree 与特性分支已清理**
 
 ---
 

@@ -3,7 +3,8 @@
 > 目录：`docs/feature/fix-matcher-and-then-some-eager-panics/`
 > 关联任务清单：`docs/feature/fix-matcher-and-then-some-eager-panics/task.md`
 > 审查报告：`docs/feature/fix-matcher-and-then-some-eager-panics/review.md`
-> 状态：**已在 worktree 分支 `fix/matcher-and-then-some-eager-panics` 完成 Phase 1–5 全部实现、Review 与测试验收，待用户确认是否合并至 `dev`**
+> 验证报告：`docs/feature/fix-matcher-and-then-some-eager-panics/verification.md`
+> 状态：**已合并入 `dev`（提交 `8dadad05`），Phase 1–5 全部完成，worktree 与特性分支已清理**
 
 ---
 
