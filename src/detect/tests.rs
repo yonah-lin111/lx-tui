@@ -718,3 +718,151 @@ fn antigravity_background_states() {
         );
     }
 }
+
+#[test]
+fn footer_lines_windows_skip_blank_lines_from_bottom() {
+    let raw = lines(&[
+        "line 1", "line 2", "", "line 3", "   ", "line 4", "line 5", "\t", "line 6", "", "   ",
+    ]);
+    let tail = Tail::new(&raw);
+
+    let bottom5: Vec<&str> = tail.footer_lines(FOOTER_NON_EMPTY_LINES).collect();
+    assert_eq!(
+        bottom5,
+        vec!["line 6", "line 5", "line 4", "line 3", "line 2"]
+    );
+
+    let strict2: Vec<&str> = tail.footer_lines(OPENCODE_STRICT_FOOTER_LINES).collect();
+    assert_eq!(strict2, vec!["line 6", "line 5"]);
+}
+
+#[test]
+fn positive_count_phrase_primitives_enforce_boundaries_and_utf8() {
+    // starts_with_positive_count_phrase
+    assert_eq!(
+        starts_with_positive_count_phrase("1 shell", OPENCODE_LIVE_UNITS),
+        Some("1 shell".len())
+    );
+    assert_eq!(
+        starts_with_positive_count_phrase("12\t local agents · ↓ to view", CLAUDE_BG_UNITS),
+        Some("12\t local agents".len())
+    );
+    assert_eq!(
+        starts_with_positive_count_phrase("1 subagent(s)", ANTIGRAVITY_BG_UNITS),
+        Some("1 subagent".len())
+    );
+    assert_eq!(
+        starts_with_positive_count_phrase("1 shell中文", OPENCODE_LIVE_UNITS),
+        Some("1 shell".len())
+    );
+    for invalid in [
+        "",
+        "0 shells",
+        "01 shell",
+        "1",
+        "1 ",
+        "1shell",
+        "1 shellscript",
+        "1 shell_v2",
+    ] {
+        assert_eq!(
+            starts_with_positive_count_phrase(invalid, OPENCODE_LIVE_UNITS),
+            None,
+            "{invalid:?} 不应匹配前缀正整数短语"
+        );
+    }
+
+    // contains_positive_count_phrase
+    assert!(contains_positive_count_phrase(
+        "1 background terminal running",
+        CODEX_BG_TERMINAL_PHRASES
+    ));
+    assert!(contains_positive_count_phrase(
+        "~/工作区 ↓1 shell · $0.10",
+        OPENCODE_LIVE_UNITS
+    ));
+    assert!(contains_positive_count_phrase(
+        "[2 shells]",
+        OPENCODE_LIVE_UNITS
+    ));
+    for invalid in [
+        "~/proj v1 shell",
+        "~/proj 1.5 shells",
+        "phase-1 subagent",
+        "task_1 shell",
+        "0 shells",
+        "中文 1 shellscript",
+    ] {
+        assert!(
+            !contains_positive_count_phrase(invalid, OPENCODE_LIVE_UNITS),
+            "{invalid:?} 不应误匹配正整数短语"
+        );
+    }
+
+    // contains_prefixed_positive_count
+    assert!(contains_prefixed_positive_count(
+        "~/工作区 ↓ 1 shell · $1.00",
+        '↓',
+        OPENCODE_LIVE_UNITS
+    ));
+    assert!(contains_prefixed_positive_count(
+        "m · high · 500(50%) · 1 process",
+        '·',
+        LX_ACTIVITY_UNITS
+    ));
+    assert!(!contains_prefixed_positive_count(
+        "m · 0 processes · v1 subagent · 1.5 processes",
+        '·',
+        LX_ACTIVITY_UNITS
+    ));
+
+    // is_exact_positive_count_phrase
+    assert!(is_exact_positive_count_phrase(
+        "2 background tasks",
+        CLAUDE_BG_UNITS
+    ));
+    assert!(!is_exact_positive_count_phrase(
+        "ran 1 shell command",
+        CLAUDE_BG_UNITS
+    ));
+    assert!(!is_exact_positive_count_phrase(
+        "1 subagent(s)",
+        ANTIGRAVITY_BG_UNITS
+    ));
+}
+
+#[test]
+fn opencode_footer_anchor_and_antigravity_duration_helpers() {
+    assert!(is_opencode_footer_anchor("~/proj ctrl+p commands"));
+    assert!(is_opencode_footer_anchor("~/proj 1 subagent · 1 shell"));
+    assert!(is_opencode_footer_anchor("~/proj 1 shell · 45k (22%)"));
+    assert!(is_opencode_footer_anchor("~/proj 1 shell · $0.12"));
+    assert!(!is_opencode_footer_anchor("中文说明：1 shell 测试结束"));
+    assert!(!is_opencode_footer_anchor("ran 1 shell command"));
+
+    for dur in ["10s", "7m2s", "12m31s", "1h2m", "1h02m03s"] {
+        assert!(
+            is_compact_duration_token(dur),
+            "{dur:?} 应判定为合法紧凑耗时"
+        );
+    }
+    for bad in ["", "summary", "10", "s", "1s2m", "1s2s", "10ms", "10秒"] {
+        assert!(
+            !is_compact_duration_token(bad),
+            "{bad:?} 不应判定为合法紧凑耗时"
+        );
+    }
+
+    assert!(is_antigravity_active_subagent_row(
+        "● agent(self: command runner)  sleep command · 10s"
+    ));
+    assert!(is_antigravity_active_subagent_row(
+        "● agent(deepcoder)  generating · 12m31s"
+    ));
+    assert!(!is_antigravity_active_subagent_row(
+        "● agent(self) done · summary"
+    ));
+    assert!(!is_antigravity_active_subagent_row(
+        "agent(self) generating · 10s"
+    ));
+}

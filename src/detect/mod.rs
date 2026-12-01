@@ -164,6 +164,52 @@ fn normalized_process_name(process_name: &str) -> String {
     name
 }
 
+/// 后台任务/子 agent 状态扫描的底部非空行窗口（对齐 herdr `bottom_non_empty_lines(5)`）。
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+const FOOTER_NON_EMPTY_LINES: usize = 5;
+
+/// OpenCode 无 `↓` 图标时的严格底栏窗口：只看最底 2 个非空行，彻底隔离输入框与聊天正文。
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+const OPENCODE_STRICT_FOOTER_LINES: usize = 2;
+
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+const OPENCODE_LIVE_UNITS: &[&str] = &[
+    "shell",
+    "shells",
+    "subagent",
+    "subagents",
+    "script",
+    "scripts",
+];
+
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+const CLAUDE_BG_UNITS: &[&str] = &[
+    "shell",
+    "shells",
+    "local agent",
+    "local agents",
+    "background task",
+    "background tasks",
+    "background workflow",
+    "background workflows",
+    "monitor",
+    "monitors",
+    "cloud session",
+    "cloud sessions",
+];
+
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+const CODEX_BG_TERMINAL_PHRASES: &[&str] = &[
+    "background terminal running",
+    "background terminals running",
+];
+
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+const LX_ACTIVITY_UNITS: &[&str] = &["process", "processes", "subagent", "subagents"];
+
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+const ANTIGRAVITY_BG_UNITS: &[&str] = &["task", "tasks", "subagent", "subagents"];
+
 /// 尾部行视图：小写聚合文本用于 contains 匹配，行扫描用于形态匹配。
 struct Tail<'a> {
     lines: &'a [String],
@@ -184,6 +230,17 @@ impl<'a> Tail<'a> {
 
     fn any_has(&self, needles: &[&str]) -> bool {
         needles.iter().any(|needle| self.has(needle))
+    }
+
+    /// 自底向上取最多 `limit` 个非空行（原样保留，调用方按需转小写）。
+    #[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+    fn footer_lines(&self, limit: usize) -> impl Iterator<Item = &'a str> {
+        self.lines
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .filter(|line| !line.trim().is_empty())
+            .take(limit)
     }
 
     /// 阻塞卡点提示。
@@ -352,6 +409,166 @@ fn is_elapsed_duration_token(text: &str) -> bool {
 /// 转轮符：盲文点阵与 Claude 半圆。
 fn is_spinner(ch: char) -> bool {
     matches!(ch, '\u{2800}'..='\u{28FF}' | '\u{25D0}'..='\u{25D3}')
+}
+
+/// 从行首（或切片起点）匹配 `<positive_int><ws><phrase><boundary>`，返回消费的字节长度。
+///
+/// `<positive_int>` 首字符必须为 `'1'..='9'`；`<boundary>` 要求到达行尾或紧随字符满足
+/// `!ch.is_ascii_alphanumeric() && ch != '_'`，防止把 `1 shellscript` / `1 shell_v2` 误判。
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+fn starts_with_positive_count_phrase(text: &str, phrases: &[&str]) -> Option<usize> {
+    let mut chars = text.char_indices();
+    let (_, first) = chars.next()?;
+    if !matches!(first, '1'..='9') {
+        return None;
+    }
+
+    let mut ws_start = None;
+    for (idx, ch) in chars {
+        if ch.is_ascii_digit() {
+            continue;
+        }
+        ws_start = Some(idx);
+        break;
+    }
+    let ws_start = ws_start?;
+    let after_digits = text.get(ws_start..)?;
+
+    let mut phrase_rel_start = None;
+    let mut saw_ws = false;
+    for (idx, ch) in after_digits.char_indices() {
+        if matches!(ch, ' ' | '\t') {
+            saw_ws = true;
+            continue;
+        }
+        if saw_ws {
+            phrase_rel_start = Some(idx);
+        }
+        break;
+    }
+    let phrase_start = ws_start + phrase_rel_start?;
+    let rest = text.get(phrase_start..)?;
+
+    for phrase in phrases {
+        let Some(after_phrase) = rest.strip_prefix(phrase) else {
+            continue;
+        };
+        let boundary_ok = after_phrase
+            .chars()
+            .next()
+            .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '_');
+        if boundary_ok {
+            return Some(phrase_start + phrase.len());
+        }
+    }
+    None
+}
+
+/// 扫描单行小写文本中是否包含词边界安全的 `<positive_int> <phrase>`。
+///
+/// 前置字符必须为行首或 `!ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '-' | '_')`，
+/// 拦截 `v1 shell`、`1.5 shells`、`phase-1 shell`、`task_1 shell`。
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+fn contains_positive_count_phrase(text: &str, phrases: &[&str]) -> bool {
+    let mut prev: Option<char> = None;
+    for (idx, ch) in text.char_indices() {
+        let sep_ok =
+            prev.is_none_or(|p| !p.is_ascii_alphanumeric() && !matches!(p, '.' | '-' | '_'));
+        if sep_ok
+            && matches!(ch, '1'..='9')
+            && text
+                .get(idx..)
+                .is_some_and(|slice| starts_with_positive_count_phrase(slice, phrases).is_some())
+        {
+            return true;
+        }
+        prev = Some(ch);
+    }
+    false
+}
+
+/// 匹配 `<prefix>[ws*]<positive_int><ws><phrase><boundary>`（如 `↓ 1 shell`、`· 1 process`）。
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+fn contains_prefixed_positive_count(text: &str, prefix: char, phrases: &[&str]) -> bool {
+    let prefix_len = prefix.len_utf8();
+    for (idx, ch) in text.char_indices() {
+        if ch != prefix {
+            continue;
+        }
+        let Some(after_prefix) = text.get(idx + prefix_len..) else {
+            continue;
+        };
+        let trimmed_ws = after_prefix.trim_start_matches([' ', '\t']);
+        if starts_with_positive_count_phrase(trimmed_ws, phrases).is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+/// 判断整行（已 trim + lowercase）恰好是一个 `<N> <phrase>`，用于极窄屏仅保留计数胶囊的场景。
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+fn is_exact_positive_count_phrase(trimmed: &str, phrases: &[&str]) -> bool {
+    starts_with_positive_count_phrase(trimmed, phrases)
+        .is_some_and(|consumed| consumed == trimmed.len())
+}
+
+/// OpenCode 底栏结构锚点（用于无 `↓` 前缀时的最底 2 行回退校验）：
+/// - 右侧快捷提示 `commands`（如 `ctrl+p commands`）；
+/// - 或 `·` 连接的同类后台项（如 `1 subagent · 1 shell`）；
+/// - 或 `·` 连接的上下文百分比/费用（如 `· 226.9k (22%)` / `· $10.02`）。
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+fn is_opencode_footer_anchor(lower: &str) -> bool {
+    lower.trim_end().ends_with("commands")
+        || contains_prefixed_positive_count(lower, '·', OPENCODE_LIVE_UNITS)
+        || (lower.contains('·') && (lower.contains("%)") || lower.contains(" $")))
+}
+
+/// Antigravity 输入框下方的活跃子 agent 行：`● agent(<name>) <desc> · <compact_duration>`。
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+fn is_antigravity_active_subagent_row(trimmed: &str) -> bool {
+    let Some(rest) = trimmed.strip_prefix("● agent(") else {
+        return false;
+    };
+    let Some((_, after_name)) = rest.split_once(')') else {
+        return false;
+    };
+    let Some((_, tail)) = after_name.rsplit_once('·') else {
+        return false;
+    };
+    is_compact_duration_token(tail.trim())
+}
+
+/// 匹配紧凑耗时标记：`10s`、`7m2s`、`12m31s`、`1h2m`、`1h02m03s`。
+#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
+fn is_compact_duration_token(token: &str) -> bool {
+    if token.is_empty() || !token.is_ascii() {
+        return false;
+    }
+    let bytes = token.as_bytes();
+    let mut i = 0;
+    let mut last_rank = 0u8; // 1=h, 2=m, 3=s，严格递增防重复单位
+    while i < bytes.len() {
+        let digit_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == digit_start || i >= bytes.len() {
+            return false;
+        }
+        let rank = match bytes[i] {
+            b'h' => 1,
+            b'm' => 2,
+            b's' => 3,
+            _ => return false,
+        };
+        if rank <= last_rank {
+            return false;
+        }
+        last_rank = rank;
+        i += 1;
+    }
+    last_rank > 0
 }
 
 /// 独立 `lx` 窗口通过 OSC 0 标题通告的运行模式标签（与窗格角标 / 侧栏一致）。
