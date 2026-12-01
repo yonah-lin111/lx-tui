@@ -203,11 +203,11 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
 
 ## Phase 7：规范文档同步、行数核查与全量校验
 
-- [ ] **7.1 同步项目设计规范文档**
+- [x] **7.1 同步项目设计规范文档**
   - 文件：`docs/standards/tui-design-requirements.md`、`docs/standards/project-directory-structure.md`
   - 内容：补充侧栏 Remote workspace 样式/持久化/双 Tab 新建弹窗/Prompt & Todo 隔离/Agents 空态/安全断连规范，以及新增子模块路径登记。
 
-- [ ] **7.2 代码质量与全量验证**
+- [x] **7.2 代码质量与全量验证**
   - 检查所有改动生产文件 ≤ 1000 行、测试文件 ≤ 1500 行、生产代码无 `unwrap()`/`expect()`、所有用户可见文案集中于 `src/ui/text/` 且全英文。
   - 执行精确到全量的校验：
     - `cargo fmt --check`

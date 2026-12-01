@@ -465,7 +465,7 @@ fn restore_active_workspaces_restores_remote_workspaces_dedups_and_handles_missi
     // Seed Prompt + Todo for the missing-host remote workspace to ensure data remains intact.
     db.create_folder(&remote_missing, None, "runbooks").unwrap();
     let todo = TodoRecord::new_on(
-        &today_date(),
+        today_date(),
         "check deleted host backup",
         TodoStatus::Todo,
         TodoPriority::P1,
