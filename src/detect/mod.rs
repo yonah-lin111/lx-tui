@@ -165,14 +165,11 @@ fn normalized_process_name(process_name: &str) -> String {
 }
 
 /// 后台任务/子 agent 状态扫描的底部非空行窗口（对齐 herdr `bottom_non_empty_lines(5)`）。
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 const FOOTER_NON_EMPTY_LINES: usize = 5;
 
 /// OpenCode 无 `↓` 图标时的严格底栏窗口：只看最底 2 个非空行，彻底隔离输入框与聊天正文。
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 const OPENCODE_STRICT_FOOTER_LINES: usize = 2;
 
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 const OPENCODE_LIVE_UNITS: &[&str] = &[
     "shell",
     "shells",
@@ -182,7 +179,6 @@ const OPENCODE_LIVE_UNITS: &[&str] = &[
     "scripts",
 ];
 
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 const CLAUDE_BG_UNITS: &[&str] = &[
     "shell",
     "shells",
@@ -198,16 +194,13 @@ const CLAUDE_BG_UNITS: &[&str] = &[
     "cloud sessions",
 ];
 
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 const CODEX_BG_TERMINAL_PHRASES: &[&str] = &[
     "background terminal running",
     "background terminals running",
 ];
 
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 const LX_ACTIVITY_UNITS: &[&str] = &["process", "processes", "subagent", "subagents"];
 
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 const ANTIGRAVITY_BG_UNITS: &[&str] = &["task", "tasks", "subagent", "subagents"];
 
 /// 尾部行视图：小写聚合文本用于 contains 匹配，行扫描用于形态匹配。
@@ -233,7 +226,6 @@ impl<'a> Tail<'a> {
     }
 
     /// 自底向上取最多 `limit` 个非空行（原样保留，调用方按需转小写）。
-    #[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
     fn footer_lines(&self, limit: usize) -> impl Iterator<Item = &'a str> {
         self.lines
             .iter()
@@ -247,18 +239,22 @@ impl<'a> Tail<'a> {
     fn blocked(&self, kind: AgentKind) -> bool {
         match kind {
             AgentKind::Lx => self.lx_blocked(),
-            AgentKind::Claude => self.any_has(&[
-                "esc to cancel",
-                "waiting for permission",
-                "do you want to proceed",
-            ]),
-            AgentKind::Codex => self.any_has(&[
-                "press enter to confirm",
-                "enter to submit",
-                "[y/n]",
-                "action required",
-                "do you want to",
-            ]),
+            AgentKind::Claude => {
+                self.any_has(&[
+                    "esc to cancel",
+                    "waiting for permission",
+                    "do you want to proceed",
+                ]) || self.claude_blocked_ultraplan()
+            }
+            AgentKind::Codex => {
+                self.any_has(&[
+                    "press enter to confirm",
+                    "enter to submit",
+                    "[y/n]",
+                    "action required",
+                    "do you want to",
+                ]) || self.codex_blocked_subagent()
+            }
             AgentKind::Antigravity => self.has("requesting permission for:"),
             AgentKind::OpenCode => {
                 self.has("permission required")
@@ -278,12 +274,21 @@ impl<'a> Tail<'a> {
                     "mcp tasks still running",
                     "background agent",
                 ]) || self.spinner_with_gerund()
+                    || self.claude_background_working()
             }
             AgentKind::Codex => {
-                self.any_has(&["esc to interrupt", "working ("]) || self.spinner_line()
+                self.any_has(&["esc to interrupt", "working ("])
+                    || self.spinner_line()
+                    || self.codex_background_working()
             }
-            AgentKind::Antigravity => self.spinner_with_gerund(),
-            AgentKind::OpenCode => self.has("interrupt") || self.any_has(&["■■■■", "⬝⬝⬝⬝"]),
+            AgentKind::Antigravity => {
+                self.spinner_with_gerund() || self.antigravity_background_working()
+            }
+            AgentKind::OpenCode => {
+                self.has("interrupt")
+                    || self.any_has(&["■■■■", "⬝⬝⬝⬝"])
+                    || self.opencode_background_working()
+            }
         }
     }
 
@@ -309,11 +314,14 @@ impl<'a> Tail<'a> {
             || self.lx_blocked_subagent()
     }
 
-    /// 底部状态行的阻塞子 agent 指标：`1 subagent · 1 blocked`。
+    /// 独立 `lx` 底部状态行的阻塞子 agent 指标：
+    /// 覆盖 `M · 1 blocked` 与 `M · 1 subagent · 1 blocked`（以及窄屏整行 `1 blocked`）。
     fn lx_blocked_subagent(&self) -> bool {
-        self.lines.iter().any(|line| {
-            let line = line.to_lowercase();
-            line.contains("blocked") && line.contains("subagent")
+        self.footer_lines(FOOTER_NON_EMPTY_LINES).any(|raw| {
+            let lower = raw.to_lowercase();
+            let trimmed = lower.trim();
+            contains_prefixed_positive_count(trimmed, '·', &["blocked"])
+                || is_exact_positive_count_phrase(trimmed, &["blocked"])
         })
     }
 
@@ -335,6 +343,95 @@ impl<'a> Tail<'a> {
             "esc again: stop",
             "esc stop",
         ]) || self.lx_stream_stats()
+            || self.lx_background_working()
+    }
+
+    /// 独立 `lx` 底部状态行的后台进程 / 运行中子 agent 指标：
+    /// 覆盖 `M · 500(50%) · 1 process`、`M · 2 subagents`（以及极窄屏整行 `1 process`）。
+    fn lx_background_working(&self) -> bool {
+        self.footer_lines(FOOTER_NON_EMPTY_LINES).any(|raw| {
+            let lower = raw.to_lowercase();
+            let trimmed = lower.trim();
+            contains_prefixed_positive_count(trimmed, '·', LX_ACTIVITY_UNITS)
+                || is_exact_positive_count_phrase(trimmed, LX_ACTIVITY_UNITS)
+        })
+    }
+
+    /// OpenCode 后台 shell / subagent / script 底栏指示器：
+    /// 1. 底部 5 非空行内命中默认箭头前缀 `↓ <N> shell(s)/subagent(s)/script(s)`；
+    /// 2. 兼容自定义或隐藏 `session.child.first` 快捷键：最底 2 非空行内命中
+    ///    `<N> <unit>` 且同行携带 OpenCode 底栏锚点（`commands`、用量百分比/费用或同类 `·` 组合）。
+    fn opencode_background_working(&self) -> bool {
+        for (idx, raw) in self.footer_lines(FOOTER_NON_EMPTY_LINES).enumerate() {
+            let lower = raw.to_lowercase();
+            if contains_prefixed_positive_count(&lower, '↓', OPENCODE_LIVE_UNITS) {
+                return true;
+            }
+            if idx < OPENCODE_STRICT_FOOTER_LINES
+                && contains_positive_count_phrase(&lower, OPENCODE_LIVE_UNITS)
+                && is_opencode_footer_anchor(&lower)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Claude Code 后台任务胶囊（`BackgroundTaskStatus`）：
+    /// 扫描底部 5 非空行，要求命中正整数任务计数且带有 Claude 底栏结构锚点
+    /// （`↓ to view`、`·`、模式/状态符号前缀 `⏸`/`⏵`/`◇`、或整行即胶囊文案）；
+    /// 同时识别 `◇ ultraplan`（排除已完成 `ready` 与待输入 `needs your input`）。
+    fn claude_background_working(&self) -> bool {
+        self.footer_lines(FOOTER_NON_EMPTY_LINES).any(|raw| {
+            let lower = raw.to_lowercase();
+            let trimmed = lower.trim();
+            if contains_positive_count_phrase(trimmed, CLAUDE_BG_UNITS)
+                && (trimmed.contains("↓ to view")
+                    || trimmed.contains('·')
+                    || trimmed.starts_with(['⏸', '⏵', '◇'])
+                    || is_exact_positive_count_phrase(trimmed, CLAUDE_BG_UNITS))
+            {
+                return true;
+            }
+            trimmed.contains("◇ ultraplan")
+                && !trimmed.contains("ultraplan ready")
+                && !trimmed.contains("needs your input")
+        })
+    }
+
+    /// Claude Code 云端 ultraplan 等待用户输入（底部 5 非空行）。
+    fn claude_blocked_ultraplan(&self) -> bool {
+        self.footer_lines(FOOTER_NON_EMPTY_LINES).any(|raw| {
+            let lower = raw.to_lowercase();
+            lower.contains("◇ ultraplan needs your input")
+        })
+    }
+
+    /// Codex CLI 后台终端底栏（`UnifiedExecFooter`）与轮询等待提示。
+    fn codex_background_working(&self) -> bool {
+        self.footer_lines(FOOTER_NON_EMPTY_LINES).any(|raw| {
+            let lower = raw.to_lowercase();
+            contains_positive_count_phrase(&lower, CODEX_BG_TERMINAL_PHRASES)
+                || lower.contains("waiting for background terminal")
+        })
+    }
+
+    /// Codex CLI 子 agent 待审批提醒（`PendingThreadApprovals`）。
+    fn codex_blocked_subagent(&self) -> bool {
+        self.has("approval needed in") && self.has("/subagents to review requests")
+    }
+
+    /// Antigravity (`agy`) 后台任务与活跃子 agent 提示（对齐 `herdr` manifest 与实录）：
+    /// 1. 底栏 `· <N> task(s)`（`herdr` `antigravity.toml`）；
+    /// 2. 底栏 `· <N> subagent(s)`（`herdr#2354` 实录）；
+    /// 3. 输入框下方活跃子 agent 行 `● Agent(...) ... · <紧凑耗时>`（`herdr#2354` 实录）。
+    fn antigravity_background_working(&self) -> bool {
+        self.footer_lines(FOOTER_NON_EMPTY_LINES).any(|raw| {
+            let lower = raw.to_lowercase();
+            let trimmed = lower.trim();
+            contains_prefixed_positive_count(trimmed, '·', ANTIGRAVITY_BG_UNITS)
+                || is_antigravity_active_subagent_row(trimmed)
+        })
     }
 
     /// chat_bar 专属实时统计 `(3s · ↓320 tok)` 或首 token 前的纯计时 `(3s)` / `(1m 05s)`。
@@ -415,7 +512,6 @@ fn is_spinner(ch: char) -> bool {
 ///
 /// `<positive_int>` 首字符必须为 `'1'..='9'`；`<boundary>` 要求到达行尾或紧随字符满足
 /// `!ch.is_ascii_alphanumeric() && ch != '_'`，防止把 `1 shellscript` / `1 shell_v2` 误判。
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 fn starts_with_positive_count_phrase(text: &str, phrases: &[&str]) -> Option<usize> {
     let mut chars = text.char_indices();
     let (_, first) = chars.next()?;
@@ -468,7 +564,6 @@ fn starts_with_positive_count_phrase(text: &str, phrases: &[&str]) -> Option<usi
 ///
 /// 前置字符必须为行首或 `!ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '-' | '_')`，
 /// 拦截 `v1 shell`、`1.5 shells`、`phase-1 shell`、`task_1 shell`。
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 fn contains_positive_count_phrase(text: &str, phrases: &[&str]) -> bool {
     let mut prev: Option<char> = None;
     for (idx, ch) in text.char_indices() {
@@ -488,7 +583,6 @@ fn contains_positive_count_phrase(text: &str, phrases: &[&str]) -> bool {
 }
 
 /// 匹配 `<prefix>[ws*]<positive_int><ws><phrase><boundary>`（如 `↓ 1 shell`、`· 1 process`）。
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 fn contains_prefixed_positive_count(text: &str, prefix: char, phrases: &[&str]) -> bool {
     let prefix_len = prefix.len_utf8();
     for (idx, ch) in text.char_indices() {
@@ -507,7 +601,6 @@ fn contains_prefixed_positive_count(text: &str, prefix: char, phrases: &[&str]) 
 }
 
 /// 判断整行（已 trim + lowercase）恰好是一个 `<N> <phrase>`，用于极窄屏仅保留计数胶囊的场景。
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 fn is_exact_positive_count_phrase(trimmed: &str, phrases: &[&str]) -> bool {
     starts_with_positive_count_phrase(trimmed, phrases)
         .is_some_and(|consumed| consumed == trimmed.len())
@@ -517,7 +610,6 @@ fn is_exact_positive_count_phrase(trimmed: &str, phrases: &[&str]) -> bool {
 /// - 右侧快捷提示 `commands`（如 `ctrl+p commands`）；
 /// - 或 `·` 连接的同类后台项（如 `1 subagent · 1 shell`）；
 /// - 或 `·` 连接的上下文百分比/费用（如 `· 226.9k (22%)` / `· $10.02`）。
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 fn is_opencode_footer_anchor(lower: &str) -> bool {
     lower.trim_end().ends_with("commands")
         || contains_prefixed_positive_count(lower, '·', OPENCODE_LIVE_UNITS)
@@ -525,7 +617,6 @@ fn is_opencode_footer_anchor(lower: &str) -> bool {
 }
 
 /// Antigravity 输入框下方的活跃子 agent 行：`● agent(<name>) <desc> · <compact_duration>`。
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 fn is_antigravity_active_subagent_row(trimmed: &str) -> bool {
     let Some(rest) = trimmed.strip_prefix("● agent(") else {
         return false;
@@ -540,7 +631,6 @@ fn is_antigravity_active_subagent_row(trimmed: &str) -> bool {
 }
 
 /// 匹配紧凑耗时标记：`10s`、`7m2s`、`12m31s`、`1h2m`、`1h02m03s`。
-#[allow(dead_code)] // T2.1 基础设施，将在 T2.2 接入后移除
 fn is_compact_duration_token(token: &str) -> bool {
     if token.is_empty() || !token.is_ascii() {
         return false;
