@@ -13,7 +13,9 @@ use crate::config::Config;
 use crate::event::remote::PaneSession;
 use crate::tiling::{self, PaneId};
 use crate::ui;
-use crate::ui::right_panel::prompt::geometry::{PromptToolbarButton, prompt_toolbar_button_at};
+use crate::ui::right_panel::prompt::geometry::{
+    PromptToolbarButton, prompt_toolbar_button_at_with_options,
+};
 
 use super::super::overlay::handle_overlay_click;
 use super::super::paste;
@@ -420,12 +422,13 @@ pub(crate) fn handle_mouse_down_left(
         apply_block_button(state, hit);
         *dirty = true;
     } else if !state.prompt_collapsed
-        && let Some(button) = prompt_toolbar_button_at(
+        && let Some(button) = prompt_toolbar_button_at_with_options(
             view.right_panel,
             mouse.column,
             mouse.row,
             state.prompt_owner().prompt_panel.mode,
             prompt_counter(state).as_deref(),
+            !state.prompt_owner().is_remote(),
         )
     {
         // 工具栏按钮是控件：执行动作，不抢焦点、不移动文本光标。

@@ -168,6 +168,17 @@ pub fn prompt_toolbar_button_rect(
     mode: PromptMode,
     counter: Option<&str>,
 ) -> Option<Rect> {
+    prompt_toolbar_button_rect_with_options(panel, button, mode, counter, true)
+}
+
+/// 工具栏按钮矩形（支持按工作区类型控制是否展示 `[refDir]`）。
+pub fn prompt_toolbar_button_rect_with_options(
+    panel: Rect,
+    button: PromptToolbarButton,
+    mode: PromptMode,
+    counter: Option<&str>,
+    show_ref_dir: bool,
+) -> Option<Rect> {
     let bar = prompt_toolbar_rect(panel)?;
     if bar.width == 0 {
         return None;
@@ -251,7 +262,7 @@ pub fn prompt_toolbar_button_rect(
             )
         }
         PromptToolbarButton::Folders => {
-            if mode != PromptMode::Editor {
+            if mode != PromptMode::Editor || !show_ref_dir {
                 return None;
             }
             let x = match counter {
@@ -310,6 +321,18 @@ pub fn prompt_toolbar_button_at(
     mode: PromptMode,
     counter: Option<&str>,
 ) -> Option<PromptToolbarButton> {
+    prompt_toolbar_button_at_with_options(panel, column, row, mode, counter, true)
+}
+
+/// 命中 prompt 工具栏按钮（支持按工作区类型控制是否允许命中 `[refDir]`）。
+pub fn prompt_toolbar_button_at_with_options(
+    panel: Rect,
+    column: u16,
+    row: u16,
+    mode: PromptMode,
+    counter: Option<&str>,
+    show_ref_dir: bool,
+) -> Option<PromptToolbarButton> {
     let bar = prompt_toolbar_rect(panel)?;
     if row != bar.y {
         return None;
@@ -325,7 +348,7 @@ pub fn prompt_toolbar_button_at(
     ]
     .into_iter()
     .find(|button| {
-        prompt_toolbar_button_rect(panel, *button, mode, counter)
+        prompt_toolbar_button_rect_with_options(panel, *button, mode, counter, show_ref_dir)
             .is_some_and(|rect| rect.contains((column, row).into()))
     })
 }

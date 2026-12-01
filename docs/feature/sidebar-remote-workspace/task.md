@@ -150,7 +150,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
 
 ## Phase 5：右侧栏 Prompt 与 Todo 的 Remote 作用域适配
 
-- [ ] **5.1 Prompt 面板适配（隔离、隐藏 `[refDir]`、底边框身份）**
+- [x] **5.1 Prompt 面板适配（隔离、隐藏 `[refDir]`、底边框身份）**
   - 文件：`src/ui/right_panel/mod.rs`、`src/ui/right_panel/prompt/{mod.rs,geometry.rs}`、`src/ui/text/workspace.rs`、`src/event/mouse/press.rs`、`src/db/service/workspace.rs`
   - 关键改动：
     - `workspace_identity_spans` 支持 `identity.remote`（未重命名显示 `remote: user@ip`，重命名显示 `alias · remote: user@ip`）；

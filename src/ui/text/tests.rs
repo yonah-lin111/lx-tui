@@ -748,6 +748,43 @@ fn workspace_identity_spans_degrade_in_order() {
 }
 
 #[test]
+fn workspace_identity_spans_formats_remote_and_aliased_remote() {
+    let default_remote = WorkspaceIdentity {
+        project: "root@10.0.0.1".into(),
+        branch: None,
+        worktree: None,
+        remote: Some("root@10.0.0.1".into()),
+    };
+    let line: String = workspace_identity_spans(&default_remote, 40)
+        .expect("fits")
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect();
+    assert_eq!(line, "remote: root@10.0.0.1");
+
+    let aliased_remote = WorkspaceIdentity {
+        project: "lab-box".into(),
+        branch: None,
+        worktree: None,
+        remote: Some("root@10.0.0.1".into()),
+    };
+    let line: String = workspace_identity_spans(&aliased_remote, 40)
+        .expect("fits")
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect();
+    assert_eq!(line, "lab-box · remote: root@10.0.0.1");
+
+    // 窄宽先省略别名再退回 remote: target。
+    let narrowed: String = workspace_identity_spans(&aliased_remote, 22)
+        .expect("fits")
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect();
+    assert_eq!(narrowed, "remote: root@10.0.0.1");
+}
+
+#[test]
 fn toast_copied_counts_unicode_characters_and_pluralizes() {
     assert_eq!(toast_copied("a"), "Copied 1 char");
     assert_eq!(toast_copied("hello"), "Copied 5 chars");

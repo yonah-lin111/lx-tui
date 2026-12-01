@@ -738,3 +738,62 @@ fn tabs_drop_web_before_todo_and_web_bottom_hides_pin_with_active_workspace_iden
     assert!(bottom.ends_with("─[▶]┘"), "{bottom:?}");
     assert!(!crate::ui::controls::prompt_pin_at(&view, &state, 0, 0));
 }
+
+#[test]
+fn remote_workspace_prompt_renders_remote_identity_and_hides_ref_dir_button() {
+    use crate::app::state::{Workspace, WorkspaceRemote};
+    use crate::ui::right_panel::prompt::geometry::prompt_toolbar_button_at_with_options;
+
+    let mut state = AppState::demo();
+    let remote = Workspace::single_remote(
+        "root@10.0.0.10".into(),
+        WorkspaceRemote {
+            host_id: "h1".into(),
+            display_target: "root@10.0.0.10".into(),
+            scope_key: std::path::PathBuf::from("remote://h1"),
+            host_available: true,
+        },
+    );
+    state.workspaces.push(remote);
+    crate::app::update::switch_workspace(&mut state, 1);
+
+    state.prompt_width = 48;
+    let view = view_for(&state);
+    let buffer = render_buffer(&state);
+    let toolbar = panel_row(&buffer, &view, view.right_panel.y + 1);
+    let bottom = panel_row(&buffer, &view, view.right_panel.bottom() - 1);
+
+    assert!(
+        !toolbar.contains(text::PROMPT_FOLDERS_LABEL),
+        "Remote workspace must hide [refDir]: {toolbar:?}"
+    );
+    assert!(
+        bottom.contains("remote: root@10.0.0.10"),
+        "Bottom border must show remote target: {bottom:?}"
+    );
+    assert_eq!(
+        prompt_toolbar_button_at_with_options(
+            view.right_panel,
+            view.right_panel.x + 20,
+            view.right_panel.y + 1,
+            state.prompt_owner().prompt_panel.mode,
+            None,
+            !state.prompt_owner().is_remote(),
+        ),
+        None
+    );
+
+    // 重命名后底边框同时显示别名与 remote target。
+    state.workspaces[1].name = "prod-box".into();
+    state.workspaces[1].name_is_manual = true;
+    let buffer = render_buffer(&state);
+    let bottom = panel_row(&buffer, &view, view.right_panel.bottom() - 1);
+    assert!(
+        bottom.contains("prod-box · remote: root@10.0.0.10"),
+        "{bottom:?}"
+    );
+
+    // Remote 触发 @ 不应发起本地磁盘扫描。
+    state.prompt.insert_str("@");
+    assert!(state.prompt.take_mention_scan_request().is_none());
+}

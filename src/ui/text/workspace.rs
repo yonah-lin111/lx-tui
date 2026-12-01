@@ -690,6 +690,9 @@ pub fn workspace_identity_spans(
         return None;
     }
     let project = identity.project.as_str();
+    if let Some(remote) = identity.remote.as_deref() {
+        return Some(remote_identity_spans(project, remote, available));
+    }
     let branch = identity.branch.as_deref();
     let worktree = identity.worktree.as_deref();
     let full = identity_spans(project, branch, worktree);
@@ -715,6 +718,78 @@ pub fn workspace_identity_spans(
         text: ellipsize_middle(project, available),
         emphasis: true,
     }])
+}
+
+fn remote_identity_spans(project: &str, remote: &str, available: usize) -> Vec<IdentitySpan> {
+    let make_remote_only = |target: &str| {
+        vec![
+            IdentitySpan {
+                text: PROMPT_REMOTE_PREFIX.to_string(),
+                emphasis: true,
+            },
+            IdentitySpan {
+                text: " ".to_string(),
+                emphasis: false,
+            },
+            IdentitySpan {
+                text: target.to_string(),
+                emphasis: false,
+            },
+        ]
+    };
+    let make_aliased = |alias: &str, target: &str| {
+        let mut spans = vec![
+            IdentitySpan {
+                text: alias.to_string(),
+                emphasis: true,
+            },
+            IdentitySpan {
+                text: IDENTITY_SEPARATOR.to_string(),
+                emphasis: false,
+            },
+        ];
+        spans.extend(make_remote_only(target));
+        spans
+    };
+
+    if project != remote {
+        let full = make_aliased(project, remote);
+        if spans_display_width(&full) <= available {
+            return full;
+        }
+        let remote_only = make_remote_only(remote);
+        let overhead = IDENTITY_SEPARATOR.width() + spans_display_width(&remote_only);
+        let project_budget = available.saturating_sub(overhead);
+        if project_budget >= 2 {
+            return make_aliased(&ellipsize_middle(project, project_budget), remote);
+        }
+        if spans_display_width(&remote_only) <= available {
+            return remote_only;
+        }
+        let prefix_w = PROMPT_REMOTE_PREFIX.width() + 1;
+        let target_budget = available.saturating_sub(prefix_w);
+        if target_budget >= 2 {
+            return make_remote_only(&ellipsize_middle(remote, target_budget));
+        }
+        return vec![IdentitySpan {
+            text: ellipsize_middle(project, available),
+            emphasis: true,
+        }];
+    }
+
+    let remote_only = make_remote_only(remote);
+    if spans_display_width(&remote_only) <= available {
+        return remote_only;
+    }
+    let prefix_w = PROMPT_REMOTE_PREFIX.width() + 1;
+    let target_budget = available.saturating_sub(prefix_w);
+    if target_budget >= 2 {
+        return make_remote_only(&ellipsize_middle(remote, target_budget));
+    }
+    vec![IdentitySpan {
+        text: ellipsize_middle(remote, available),
+        emphasis: true,
+    }]
 }
 
 /// 按给定段组装身份标签片段。

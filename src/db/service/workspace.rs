@@ -382,7 +382,13 @@ impl Persistence {
     ///
     /// 数据库不可用时标记 `failed`（菜单展示不可用状态），不伪装成空表已持久化。
     pub(super) fn ensure_referenced_loaded(&self, state: &mut AppState) -> bool {
-        let key = state.referenced_key();
+        let key = if state.prompt_owner().is_remote() {
+            None
+        } else {
+            state
+                .referenced_key()
+                .filter(|path| !is_remote_workspace_key(path))
+        };
         if state.referenced.loaded && state.referenced.key == key {
             return false;
         }
