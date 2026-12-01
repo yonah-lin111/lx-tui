@@ -48,7 +48,13 @@ pub fn delete_missing_workspace_history_entries(state: &mut AppState) -> usize {
         .workspace_history
         .entries
         .iter()
-        .filter(|entry| !entry.exists && !entry.path.is_dir())
+        .filter(|entry| {
+            if entry.is_remote() {
+                !entry.exists
+            } else {
+                !entry.exists && !entry.path.is_dir()
+            }
+        })
         .map(|entry| {
             let linked = entry.git.as_ref().is_some_and(|git| git.is_linked);
             (entry.path.clone(), linked)
@@ -56,6 +62,9 @@ pub fn delete_missing_workspace_history_entries(state: &mut AppState) -> usize {
         .collect();
     // 快照中已被跳过（目录恢复或弹窗后才失效）的条目同步回真实存在态。
     state.workspace_history.refresh_existence();
+    state
+        .workspace_history
+        .refresh_remote_availability(&state.remote_config);
     if missing.is_empty() {
         return 0;
     }
@@ -80,9 +89,8 @@ fn purge_workspace_history_paths(state: &mut AppState, paths_to_delete: Vec<Path
         .iter()
         .enumerate()
         .filter(|(_, ws)| {
-            ws.cwd
-                .as_ref()
-                .is_some_and(|cwd| paths_to_delete.contains(cwd))
+            ws.persistence_key()
+                .is_some_and(|key| paths_to_delete.iter().any(|p| p == key))
                 || ws
                     .git
                     .as_ref()

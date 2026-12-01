@@ -750,3 +750,68 @@ fn history_drag_inside_same_block_does_not_persist_order() {
         "未改变顺序时松开不得写库"
     );
 }
+
+#[test]
+fn remote_history_entry_opens_renames_and_syncs_order_with_active() {
+    use crate::app::overlay::{Overlay, Rename, RenameTarget};
+    use crate::app::update::apply_overlay_key;
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let mut state = AppState::demo();
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "h1".into(),
+            ip: "10.0.0.10".into(),
+            username: "root".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    let remote_entry = WorkspaceHistoryEntry {
+        name: "root@10.0.0.10".into(),
+        path: PathBuf::from("remote://h1"),
+        exists: true,
+        name_is_manual: false,
+        position: 0,
+        trusted: true,
+        git: None,
+        remote_host_id: Some("h1".into()),
+    };
+    let local_cwd = state.workspaces[0].cwd.clone().expect("demo cwd");
+    let local_entry = plain_entry("demo", local_cwd, true);
+
+    apply_workspace_history(&mut state, vec![local_entry, remote_entry]);
+    assert!(state.workspace_history.entries[1].exists);
+
+    // 从 History 打开远程工作区：不走 is_dir() / CheckTrust，直接创建并切入。
+    show_workspace_history(&mut state);
+    assert!(open_workspace_history_entry(&mut state, 1));
+    assert_eq!(state.workspaces.len(), 2);
+    assert_eq!(state.active_workspace, 1);
+    assert!(state.workspaces[1].is_remote());
+    assert_eq!(state.workspace_history.mode, WorkspaceMode::Active);
+
+    // 在 Active 中重命名远程工作区：同步 History 与 RenameWorkspace 效应。
+    state.effects.clear();
+    state.overlay = Some(Overlay::Rename(Rename {
+        target: RenameTarget::Workspace(1),
+        input: crate::app::overlay::TextInput::new("prod-box"),
+    }));
+    apply_overlay_key(&mut state, OverlayKey::Enter);
+    assert_eq!(state.workspaces[1].name, "prod-box");
+    assert_eq!(state.workspace_history.entries[1].name, "prod-box");
+    assert!(state.effects.iter().any(|eff| matches!(
+        eff,
+        Effect::RenameWorkspace { path, name }
+            if path == std::path::Path::new("remote://h1") && name == "prod-box"
+    )));
+
+    // 拖拽 Active 顺序将远程工作区移到首位并回写 History。
+    begin_workspace_drag(&mut state, 1);
+    assert!(drag_workspace_to(&mut state, 0));
+    end_workspace_drag(&mut state);
+    assert_eq!(
+        state.workspace_history.entries[0].path,
+        PathBuf::from("remote://h1")
+    );
+}

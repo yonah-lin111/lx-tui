@@ -127,7 +127,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - History 列表：`entry.is_remote()` 渲染 `◈ ` + `style::workspace_remote()`（`!entry.exists` 时用 `style::error()`）。
   - 单测：`src/ui/left_panel/tests/` 新增 `remote.rs` 覆盖 Active/History 的洋红样式、失效标红、激活 `❯`、悬停保留前景与截断对齐。
 
-- [ ] **4.2 History 打开/重命名/删除与防误删保护**
+- [x] **4.2 History 打开/重命名/删除与防误删保护**
   - 文件：`src/app/update/workspace_history/{mod.rs,delete.rs}`、`src/app/update/dialog.rs`、`src/app/update/workspace.rs`
   - 关键改动：
     - `apply_workspace_history` 自动同步远程条目的 `exists` 与 `name_is_manual`；

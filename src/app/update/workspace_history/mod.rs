@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use crate::app::actions::OverlayKey;
 use crate::app::effects::Effect;
 use crate::app::state::{
-    AppState, Workspace, WorkspaceHistoryEntry, WorkspaceMode, home_dir, unique_workspace_name,
-    workspace_label,
+    AppState, Workspace, WorkspaceHistoryEntry, WorkspaceMode, home_dir,
+    parse_remote_workspace_key, unique_workspace_name, workspace_label,
 };
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::trust::TrustTrigger;
@@ -268,7 +268,7 @@ pub fn sync_active_order_to_history(state: &mut AppState) -> bool {
         .iter()
         .map(|workspace| {
             entries.iter().position(|entry| {
-                workspace.cwd.as_deref() == Some(entry.path.as_path())
+                workspace.persistence_key() == Some(entry.path.as_path())
                     || workspace
                         .git
                         .as_ref()
@@ -325,8 +325,8 @@ pub fn sync_history_entries_from_active(state: &mut AppState) -> bool {
         .iter()
         .filter_map(|workspace| {
             workspace
-                .cwd
-                .clone()
+                .persistence_key()
+                .map(std::path::Path::to_path_buf)
                 .or_else(|| workspace.git.as_ref().map(|git| git.checkout_path.clone()))
         })
         .collect();
@@ -389,10 +389,36 @@ pub fn apply_workspace_history(
             .contains(&entry.path)
     });
     for entry in &mut new_entries {
-        entry.exists = entry.path.is_dir();
+        if entry.is_remote() {
+            let host_id = entry
+                .remote_host_id
+                .as_deref()
+                .or_else(|| parse_remote_workspace_key(&entry.path))
+                .map(str::to_string);
+            if entry.remote_host_id.is_none() {
+                entry.remote_host_id = host_id.clone();
+            }
+            let host = host_id
+                .as_deref()
+                .and_then(|id| state.remote_config.host(id));
+            entry.exists = host.is_some();
+            entry.trusted = true;
+            if let Some(host) = host {
+                let target = host.display_target();
+                let manual = !entry.name.trim().is_empty() && entry.name != target;
+                entry.name_is_manual = manual;
+                if !manual {
+                    entry.name = target;
+                }
+            } else {
+                entry.name_is_manual = !entry.name.trim().is_empty();
+            }
+        } else {
+            entry.exists = entry.path.is_dir();
+        }
         if entry.name_is_manual {
             for ws in &mut state.workspaces {
-                if !ws.name_is_manual && ws.cwd.as_deref() == Some(entry.path.as_path()) {
+                if !ws.name_is_manual && ws.persistence_key() == Some(entry.path.as_path()) {
                     ws.name = entry.name.clone();
                     ws.name_is_manual = true;
                     ws_renamed = true;
@@ -578,6 +604,9 @@ pub fn open_workspace_history_entry(state: &mut AppState, entry_index: usize) ->
     let Some(entry) = state.workspace_history.entries.get(entry_index).cloned() else {
         return false;
     };
+    if entry.is_remote() {
+        return super::remote_workspace::open_remote_workspace_from_history(state, &entry);
+    }
     if !entry.path.is_dir() {
         mark_history_entry_missing(state, entry_index);
         return true;
@@ -647,6 +676,12 @@ fn mark_history_entry_missing(state: &mut AppState, entry_index: usize) {
 
 /// 已有同路径工作区时返回其活跃列表下标（cwd 或 git checkout 路径任一匹配）。
 fn open_history_workspace_index(state: &AppState, entry: &WorkspaceHistoryEntry) -> Option<usize> {
+    if entry.is_remote() {
+        return state
+            .workspaces
+            .iter()
+            .position(|workspace| workspace.persistence_key() == Some(entry.path.as_path()));
+    }
     state.workspaces.iter().position(|workspace| {
         workspace
             .cwd

@@ -795,3 +795,55 @@ fn target_delete_entries_missing_workspaces_uses_branch_label_for_grouped_child(
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn delete_missing_never_deletes_valid_remote_and_deletes_orphan_remote() {
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let mut state = AppState::demo();
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "alive".into(),
+            ip: "10.0.0.1".into(),
+            username: "root".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    let alive_remote = WorkspaceHistoryEntry {
+        name: "root@10.0.0.1".into(),
+        path: PathBuf::from("remote://alive"),
+        exists: true,
+        name_is_manual: false,
+        position: 0,
+        trusted: true,
+        git: None,
+        remote_host_id: Some("alive".into()),
+    };
+    let orphan_remote = WorkspaceHistoryEntry {
+        name: "old@10.0.0.9".into(),
+        path: PathBuf::from("remote://orphan"),
+        exists: false,
+        name_is_manual: false,
+        position: 1,
+        trusted: true,
+        git: None,
+        remote_host_id: Some("orphan".into()),
+    };
+
+    apply_workspace_history(&mut state, vec![alive_remote, orphan_remote]);
+    assert!(state.workspace_history.entries[0].exists);
+    assert!(!state.workspace_history.entries[1].exists);
+
+    state.effects.clear();
+    assert_eq!(delete_missing_workspace_history_entries(&mut state), 1);
+    assert_eq!(state.workspace_history.entries.len(), 1);
+    assert_eq!(
+        state.workspace_history.entries[0].path,
+        PathBuf::from("remote://alive")
+    );
+    assert!(state.effects.iter().any(|eff| matches!(
+        eff,
+        Effect::DeleteWorkspaceHistory { path } if path == std::path::Path::new("remote://orphan")
+    )));
+}
