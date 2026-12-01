@@ -191,3 +191,41 @@ fn exiting_agent_clears_session_title_and_removes_unpinned_item_while_keeping_wo
         "有 worktree 绑定但无手动标题的退出项第二行应显示 (no title): {line2:?}"
     );
 }
+
+#[test]
+fn opencode_background_shell_highlights_sidebar_dot_until_idle() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+
+    let working_lines = vec![
+        "Ask anything".to_string(),
+        ".../pane-remote-termi... design.md ↓ 1 shell · 226.9K (22%) · $10.02 ctrl+p commands"
+            .to_string(),
+    ];
+    let snapshot = crate::detect::pane_agent_snapshot("opencode", &working_lines, None);
+    update::update_pane_agent(&mut state, pane, snapshot);
+
+    let view = view_for(&state);
+    let sections =
+        layout::sidebar_sections(view.left_panel, state.agents_collapsed).expect("agents section");
+    let dot_pos = (sections.agents.x + 2, sections.agents.y);
+
+    let buf = render_buffer(&state);
+    let cell = &buf[dot_pos];
+    assert_eq!(cell.symbol(), text::AGENT_STATUS_DOT);
+    assert_eq!(cell.fg, Color::Green);
+    assert!(cell.modifier.contains(Modifier::BOLD));
+
+    let idle_lines = vec![
+        "Ask anything".to_string(),
+        "~/proj 226.9K (22%) · $10.02 ctrl+p commands".to_string(),
+    ];
+    let idle_snapshot = crate::detect::pane_agent_snapshot("opencode", &idle_lines, None);
+    update::update_pane_agent(&mut state, pane, idle_snapshot);
+
+    let idle_buf = render_buffer(&state);
+    let idle_cell = &idle_buf[dot_pos];
+    assert_eq!(idle_cell.symbol(), text::AGENT_STATUS_RING);
+    assert_eq!(idle_cell.fg, Color::Reset);
+    assert!(idle_cell.modifier.contains(Modifier::DIM));
+}

@@ -371,3 +371,498 @@ fn parse_lx_mode_title_extracts_known_modes() {
     assert_eq!(parse_lx_mode_title(Some("lx")), None);
     assert_eq!(parse_lx_mode_title(Some("zsh")), None);
 }
+
+#[test]
+fn opencode_background_states() {
+    // 正向：截图原场景与默认 ↓ 前缀后台计数（含单复数、组合、窄屏、尾随空行与 UTF-8 中文路径）
+    for working in [
+        vec![
+            ".../pane-remote-termi... design.md ↓ 1 shell · 226.9K (22%) · $10.02 ctrl+p commands",
+        ],
+        vec!["~/proj ↓ 1 subagent"],
+        vec!["~/proj ↓ 2 subagents"],
+        vec!["~/proj ↓ 1 script"],
+        vec!["~/proj ↓ 1 script · 1 subagent · 2 shells"],
+        vec!["~/proj ↓ 1 shell"],
+        vec!["~/proj ↓ 1 shell", "", "   "],
+        vec!["~/工作区/中文项目 ↓ 1 shell · 12K (5%) ctrl+p commands"],
+        // 正向：自定义快捷键无 ↓，但位于最底 2 个非空行且携带底栏锚点
+        vec![
+            "chat history line",
+            "~/proj ctrl+j 1 subagent · 45K (22%) · $0.12 ctrl+p commands",
+        ],
+        vec!["~/proj 1 subagent · 1 shell", "ctrl+p commands"],
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::OpenCode, &lines(&working)),
+            AgentState::Working,
+            "OpenCode 后台状态应判定为 Working: {working:?}"
+        );
+    }
+
+    // 阻塞优先：权限弹窗与后台任务并存时判定为 Blocked
+    assert_eq!(
+        arbitrate_state(
+            AgentKind::OpenCode,
+            &lines(&[
+                "△ Permission required",
+                "~/proj ↓ 1 shell · 226.9K (22%) · $10.02 ctrl+p commands",
+            ])
+        ),
+        AgentState::Blocked,
+        "OpenCode 权限阻塞应优先于后台 shell"
+    );
+
+    // 负向防误报：聊天正文（底部 5 行之上或第 5 非空行）、0 计数、词边界、输入框文本、中文普通文本
+    for idle in [
+        vec![
+            "I ran 1 shell and 2 subagents",
+            "1 shell · finished",
+            "line 3",
+            "line 4",
+            "line 5",
+            "Ask anything",
+            "> ",
+            "~/proj 226.9K (22%) · $10.02 ctrl+p commands",
+        ],
+        vec![
+            "I ran 1 shell and 2 subagents",
+            "1 shell · finished",
+            "Ask anything",
+            "> ",
+            "~/proj 226.9K (22%) · $10.02 ctrl+p commands",
+        ],
+        vec!["~/proj ↓ 0 shells · $0.00 ctrl+p commands"],
+        vec!["~/proj 0 shells · $0.00 ctrl+p commands"],
+        vec!["~/proj ↓ v1 shell · $0.00 ctrl+p commands"],
+        vec!["~/proj ↓ 1.5 shells · $0.00 ctrl+p commands"],
+        vec!["~/proj ↓ 1 shellscript · $0.00 ctrl+p commands"],
+        vec!["~/proj ↓ phase-1 subagent · $0.00 ctrl+p commands"],
+        vec![
+            "Ask anything",
+            "> fix 1 shell bug",
+            "~/proj 226.9K (22%) · $10.02 ctrl+p commands",
+        ],
+        vec![
+            "刚才运行了 1 shell 并完成清理",
+            "Ask anything",
+            "~/proj 226.9K (22%) · $10.02 ctrl+p commands",
+        ],
+        vec!["中文说明：1 shell 测试结束", "~/proj ctrl+p commands"],
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::OpenCode, &lines(&idle)),
+            AgentState::Idle,
+            "OpenCode 非后台场景不应误报 Working: {idle:?}"
+        );
+    }
+}
+
+#[test]
+fn claude_background_states() {
+    // 正向：底栏任务胶囊、模式前缀、窄屏独行胶囊、ultraplan 运行态与尾随空行
+    for working in [
+        vec!["1 shell · ↓ to view"],
+        vec!["2 shells · ↓ to view"],
+        vec!["1 local agent · ↓ to view"],
+        vec!["3 local agents · ↓ to view"],
+        vec!["2 background tasks · ↓ to view"],
+        vec!["1 background workflow · ↓ to view"],
+        vec!["1 monitor · ↓ to view"],
+        vec!["⏵⏵ bypass permissions on · 1 shell"],
+        vec!["⏸ plan mode on · 2 local agents"],
+        vec!["1 shell"],
+        vec!["2 background tasks"],
+        vec!["◇ 1 cloud session"],
+        vec!["◇ ultraplan"],
+        vec!["1 shell · ↓ to view", "", "   "],
+        vec!["中文对话上下文 1 shell 说明", "❯ ", "1 shell · ↓ to view"],
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Claude, &lines(&working)),
+            AgentState::Working,
+            "Claude Code 后台状态应判定为 Working: {working:?}"
+        );
+    }
+
+    // 阻塞优先：ultraplan 等待用户输入
+    assert_eq!(
+        arbitrate_state(AgentKind::Claude, &lines(&["◇ ultraplan needs your input"])),
+        AgentState::Blocked
+    );
+    assert_eq!(
+        arbitrate_state(
+            AgentKind::Claude,
+            &lines(&[
+                "2 background tasks · ↓ to view",
+                "◇ ultraplan needs your input"
+            ])
+        ),
+        AgentState::Blocked,
+        "Claude ultraplan 待输入阻塞应优先于后台任务"
+    );
+
+    // 负向防误报：ultraplan 已就绪、6+ 行之上聊天正文、0 计数、词边界、普通句子与输入草稿
+    for idle in [
+        vec!["◇ ultraplan ready"],
+        vec![
+            "1 shell · ↓ to view",
+            "chat line 1",
+            "chat line 2",
+            "chat line 3",
+            "chat line 4",
+            "❯ ",
+            "? for shortcuts",
+        ],
+        vec!["0 shells · ↓ to view"],
+        vec!["0 shells"],
+        vec!["ran 1 shell command"],
+        vec!["v1 shell · ↓ to view"],
+        vec!["1.5 shells · ↓ to view"],
+        vec!["1 shellscript · ↓ to view"],
+        vec!["phase-1 local agent · ↓ to view"],
+        vec!["中文说明 ran 1 shell command", "? for shortcuts"],
+        vec!["❯ fix 1 shell bug", "? for shortcuts"],
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Claude, &lines(&idle)),
+            AgentState::Idle,
+            "Claude Code 非后台场景不应误报 Working: {idle:?}"
+        );
+    }
+}
+
+#[test]
+fn codex_background_states() {
+    // 正向：后台终端底栏、轮询等待与尾随空行
+    for working in [
+        vec!["1 background terminal running · /ps to view · /stop to close"],
+        vec!["3 background terminals running · /ps to view · /stop to close"],
+        vec!["Waiting for background terminal"],
+        vec![
+            "1 background terminal running · /ps to view · /stop to close",
+            "",
+            "  ",
+        ],
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Codex, &lines(&working)),
+            AgentState::Working,
+            "Codex 后台终端状态应判定为 Working: {working:?}"
+        );
+    }
+
+    // 阻塞优先：子 agent 待审批且高于后台终端运行态
+    assert_eq!(
+        arbitrate_state(
+            AgentKind::Codex,
+            &lines(&[
+                "! Approval needed in Robie [explorer]",
+                "/subagents to review requests",
+            ])
+        ),
+        AgentState::Blocked
+    );
+    assert_eq!(
+        arbitrate_state(
+            AgentKind::Codex,
+            &lines(&[
+                "1 background terminal running · /ps to view · /stop to close",
+                "! Approval needed in Robie [explorer]",
+                "/subagents to review requests",
+            ])
+        ),
+        AgentState::Blocked,
+        "Codex 子 agent 审批阻塞应优先于后台终端"
+    );
+
+    // 负向防误报：0 计数、词边界、6+ 行之上旧输出与空闲提示符
+    for idle in [
+        vec!["0 background terminals running"],
+        vec!["0 background terminals running · /ps to view · /stop to close"],
+        vec!["v1 background terminal running · /ps to view · /stop to close"],
+        vec!["1.5 background terminals running · /ps to view · /stop to close"],
+        vec![
+            "1 background terminal running · /ps to view · /stop to close",
+            "Waiting for background terminal",
+            "chat line 1",
+            "chat line 2",
+            "chat line 3",
+            "chat line 4",
+            "chat line 5",
+            "› ",
+        ],
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Codex, &lines(&idle)),
+            AgentState::Idle,
+            "Codex 非后台场景不应误报 Working: {idle:?}"
+        );
+    }
+}
+
+#[test]
+fn lx_background_and_blocked_states() {
+    // 正向：独立 lx 底栏后台进程与子 agent 计数（含窄屏独行与尾随空行）
+    for working in [
+        vec!["deepseek-v4.1-flash · high · 720k(72%) · 1 process"],
+        vec!["M · 500(50%) · 2 processes · 1 subagent"],
+        vec!["M · 2 subagents"],
+        vec!["1 process"],
+        vec!["M · 2 subagents", "", "  "],
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Lx, &lines(&working)),
+            AgentState::Working,
+            "独立 lx 后台状态应判定为 Working: {working:?}"
+        );
+    }
+
+    // 阻塞与优先级：单独 blocked（无 subagent 字样）以及与 process/subagent 并列
+    for blocked in [
+        vec!["M · 500(50%) · 1 blocked"],
+        vec!["1 blocked"],
+        vec!["M · 1 process · 1 subagent · 1 blocked"],
+        vec!["M · 500(50%) · 2 processes", "M · 1 blocked"],
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Lx, &lines(&blocked)),
+            AgentState::Blocked,
+            "独立 lx 阻塞指标应判定为 Blocked: {blocked:?}"
+        );
+    }
+
+    // 负向防误报：6+ 行之上聊天正文、0 计数、词边界与无锚点输入文本
+    for idle in [
+        vec![
+            "this subagent is blocked",
+            "1 process completed",
+            "chat line 1",
+            "chat line 2",
+            "chat line 3",
+            "chat line 4",
+            "chat line 5",
+            "M · 500(50%)",
+        ],
+        vec!["this subagent is blocked on IO", "M · 500(50%)"],
+        vec!["M · 0 processes"],
+        vec!["M · 0 subagents"],
+        vec!["M · 0 blocked"],
+        vec!["M · v1 process"],
+        vec!["M · 1.5 processes"],
+        vec!["M · phase-1 subagent"],
+        vec!["> fix 1 process bug", "M · 500(50%)"],
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Lx, &lines(&idle)),
+            AgentState::Idle,
+            "独立 lx 非后台/非阻塞场景不应误报: {idle:?}"
+        );
+    }
+}
+
+#[test]
+fn antigravity_background_states() {
+    // 正向：底栏 task(s) / subagent(s)、输入框下方活跃子 agent 行与尾随空行
+    for working in [
+        vec!["accept-edits · Gemini 3.8 Flash · high · 1 task"],
+        vec!["accept-edits · Gemini 3.8 Flash · high · 2 tasks"],
+        vec![
+            "-- INSERT -- ? for shortcuts   accept-edits · Gemini 3.8 Flash · high · 1 subagent(s)",
+        ],
+        vec!["  ● Agent(self: Command Runner)  Sleep command · 10s"],
+        vec!["● Agent(DeepCoder)  Generating · 12m31s"],
+        vec!["accept-edits · Gemini 3.8 Flash · high · 1 task", "", "  "],
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Antigravity, &lines(&working)),
+            AgentState::Working,
+            "Antigravity 后台状态应判定为 Working: {working:?}"
+        );
+    }
+
+    // 阻塞优先：权限审批与后台任务并存
+    assert_eq!(
+        arbitrate_state(
+            AgentKind::Antigravity,
+            &lines(&[
+                "requesting permission for: run command",
+                "accept-edits · Gemini 3.8 Flash · high · 1 task",
+            ])
+        ),
+        AgentState::Blocked
+    );
+
+    // 负向防误报：6+ 行之上旧记录、非合法耗时后缀、0 计数与词边界
+    for idle in [
+        vec![
+            "● Agent(DeepCoder)  Generating · 12m31s",
+            "chat line 1",
+            "chat line 2",
+            "chat line 3",
+            "chat line 4",
+            "chat line 5",
+            "agy ready",
+        ],
+        vec!["● Agent(self) Done · summary"],
+        vec!["accept-edits · 0 tasks"],
+        vec!["accept-edits · 0 subagent(s)"],
+        vec!["accept-edits · v1 task"],
+        vec!["accept-edits · 1.5 tasks"],
+        vec!["accept-edits · 1 tasklist"],
+    ] {
+        assert_eq!(
+            arbitrate_state(AgentKind::Antigravity, &lines(&idle)),
+            AgentState::Idle,
+            "Antigravity 非后台场景不应误报 Working: {idle:?}"
+        );
+    }
+}
+
+#[test]
+fn footer_lines_windows_skip_blank_lines_from_bottom() {
+    let raw = lines(&[
+        "line 1", "line 2", "", "line 3", "   ", "line 4", "line 5", "\t", "line 6", "", "   ",
+    ]);
+    let tail = Tail::new(&raw);
+
+    let bottom5: Vec<&str> = tail.footer_lines(FOOTER_NON_EMPTY_LINES).collect();
+    assert_eq!(
+        bottom5,
+        vec!["line 6", "line 5", "line 4", "line 3", "line 2"]
+    );
+
+    let strict2: Vec<&str> = tail.footer_lines(OPENCODE_STRICT_FOOTER_LINES).collect();
+    assert_eq!(strict2, vec!["line 6", "line 5"]);
+}
+
+#[test]
+fn positive_count_phrase_primitives_enforce_boundaries_and_utf8() {
+    // starts_with_positive_count_phrase
+    assert_eq!(
+        starts_with_positive_count_phrase("1 shell", OPENCODE_LIVE_UNITS),
+        Some("1 shell".len())
+    );
+    assert_eq!(
+        starts_with_positive_count_phrase("12\t local agents · ↓ to view", CLAUDE_BG_UNITS),
+        Some("12\t local agents".len())
+    );
+    assert_eq!(
+        starts_with_positive_count_phrase("1 subagent(s)", ANTIGRAVITY_BG_UNITS),
+        Some("1 subagent".len())
+    );
+    assert_eq!(
+        starts_with_positive_count_phrase("1 shell中文", OPENCODE_LIVE_UNITS),
+        Some("1 shell".len())
+    );
+    for invalid in [
+        "",
+        "0 shells",
+        "01 shell",
+        "1",
+        "1 ",
+        "1shell",
+        "1 shellscript",
+        "1 shell_v2",
+    ] {
+        assert_eq!(
+            starts_with_positive_count_phrase(invalid, OPENCODE_LIVE_UNITS),
+            None,
+            "{invalid:?} 不应匹配前缀正整数短语"
+        );
+    }
+
+    // contains_positive_count_phrase
+    assert!(contains_positive_count_phrase(
+        "1 background terminal running",
+        CODEX_BG_TERMINAL_PHRASES
+    ));
+    assert!(contains_positive_count_phrase(
+        "~/工作区 ↓1 shell · $0.10",
+        OPENCODE_LIVE_UNITS
+    ));
+    assert!(contains_positive_count_phrase(
+        "[2 shells]",
+        OPENCODE_LIVE_UNITS
+    ));
+    for invalid in [
+        "~/proj v1 shell",
+        "~/proj 1.5 shells",
+        "phase-1 subagent",
+        "task_1 shell",
+        "0 shells",
+        "中文 1 shellscript",
+    ] {
+        assert!(
+            !contains_positive_count_phrase(invalid, OPENCODE_LIVE_UNITS),
+            "{invalid:?} 不应误匹配正整数短语"
+        );
+    }
+
+    // contains_prefixed_positive_count
+    assert!(contains_prefixed_positive_count(
+        "~/工作区 ↓ 1 shell · $1.00",
+        '↓',
+        OPENCODE_LIVE_UNITS
+    ));
+    assert!(contains_prefixed_positive_count(
+        "m · high · 500(50%) · 1 process",
+        '·',
+        LX_ACTIVITY_UNITS
+    ));
+    assert!(!contains_prefixed_positive_count(
+        "m · 0 processes · v1 subagent · 1.5 processes",
+        '·',
+        LX_ACTIVITY_UNITS
+    ));
+
+    // is_exact_positive_count_phrase
+    assert!(is_exact_positive_count_phrase(
+        "2 background tasks",
+        CLAUDE_BG_UNITS
+    ));
+    assert!(!is_exact_positive_count_phrase(
+        "ran 1 shell command",
+        CLAUDE_BG_UNITS
+    ));
+    assert!(!is_exact_positive_count_phrase(
+        "1 subagent(s)",
+        ANTIGRAVITY_BG_UNITS
+    ));
+}
+
+#[test]
+fn opencode_footer_anchor_and_antigravity_duration_helpers() {
+    assert!(is_opencode_footer_anchor("~/proj ctrl+p commands"));
+    assert!(is_opencode_footer_anchor("~/proj 1 subagent · 1 shell"));
+    assert!(is_opencode_footer_anchor("~/proj 1 shell · 45k (22%)"));
+    assert!(is_opencode_footer_anchor("~/proj 1 shell · $0.12"));
+    assert!(!is_opencode_footer_anchor("中文说明：1 shell 测试结束"));
+    assert!(!is_opencode_footer_anchor("ran 1 shell command"));
+
+    for dur in ["10s", "7m2s", "12m31s", "1h2m", "1h02m03s"] {
+        assert!(
+            is_compact_duration_token(dur),
+            "{dur:?} 应判定为合法紧凑耗时"
+        );
+    }
+    for bad in ["", "summary", "10", "s", "1s2m", "1s2s", "10ms", "10秒"] {
+        assert!(
+            !is_compact_duration_token(bad),
+            "{bad:?} 不应判定为合法紧凑耗时"
+        );
+    }
+
+    assert!(is_antigravity_active_subagent_row(
+        "● agent(self: command runner)  sleep command · 10s"
+    ));
+    assert!(is_antigravity_active_subagent_row(
+        "● agent(deepcoder)  generating · 12m31s"
+    ));
+    assert!(!is_antigravity_active_subagent_row(
+        "● agent(self) done · summary"
+    ));
+    assert!(!is_antigravity_active_subagent_row(
+        "agent(self) generating · 10s"
+    ));
+}
