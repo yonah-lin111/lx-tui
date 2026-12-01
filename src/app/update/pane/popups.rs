@@ -36,7 +36,9 @@ pub enum MentionScanOwner {
 /// 为指定窗格同步 `@` 提及扫描根、启动目录镜像与引用文件夹快照；任一变化返回 true（供置脏）。
 pub fn sync_lx_mention_root(state: &mut AppState, id: PaneId) -> bool {
     let root = lx_mention_root_for_pane(state, id);
-    let startup = state.web_reference_root_for_pane(id);
+    let startup = state
+        .workspace_cwd_for_pane(id)
+        .or_else(|| state.web_reference_root_for_pane(id));
     let project = state.chat_project_root_for_pane(id);
     let referenced = state.referenced.folders.clone();
     state.pane_mut_anywhere(id).is_some_and(|pane| {

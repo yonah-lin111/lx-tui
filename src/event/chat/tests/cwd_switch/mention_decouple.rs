@@ -392,3 +392,107 @@ fn rewind_restores_mixed_user_and_tool_active_and_mention_cwd() {
         Some(fixture.workspace().to_path_buf())
     );
 }
+
+#[test]
+fn rewind_before_tool_switch_preserves_draft_cd_mention_cwd() {
+    use crate::app::effects::{Effect, RewindRequest};
+    use crate::app::state::RewindAction;
+    use crate::db::chat::{CwdSwitchCommit, Usage};
+
+    let fixture = Fixture::new("cd-rewind-draft-mention");
+    let dir_b = fixture.root.join("draft-b");
+    let dir_c = fixture.root.join("tool-c");
+    std::fs::create_dir_all(&dir_b).expect("dir_b");
+    std::fs::create_dir_all(&dir_c).expect("dir_c");
+    let canonical_b = canonical_or_self(&dir_b);
+    let canonical_c = canonical_or_self(&dir_c);
+
+    let db = fixture.database();
+    let persistence = Persistence::with_database_at(fixture.reopen(), fixture.db_path());
+    let model = crate::db::chat::ModelSnapshot {
+        provider: "p".into(),
+        model: "m".into(),
+        variant: None,
+    };
+    let finish_turn = |text: &str, sid: Option<&str>| {
+        let turn = db
+            .begin_turn(fixture.workspace(), sid, text, &model)
+            .expect("turn");
+        db.finish(
+            fixture.workspace(),
+            &turn.assistant_message_id,
+            &[],
+            &crate::db::chat::TurnOutcome::Complete {
+                stop_reason: Some("complete".into()),
+            },
+            Usage::default(),
+        )
+        .expect("finish");
+        turn
+    };
+
+    // 草稿态 `/cd /B` 后发首轮（仅写 agent_session.cwd = /B，无 agent_cwd_switch 行），
+    // 第 2 轮中 Agent 调用 `change_directory(/C)` 产生首条 Tool(/B -> /C) 记录。
+    let turn1 = finish_turn("turn 1", None);
+    db.set_session_cwd(fixture.workspace(), &turn1.session_id, Some(&canonical_b))
+        .expect("set draft cwd");
+    let turn2 = finish_turn("turn 2", Some(&turn1.session_id));
+    db.record_cwd_switch(
+        fixture.workspace(),
+        &CwdSwitchCommit {
+            session_id: turn1.session_id.clone(),
+            from_cwd: canonical_b.to_string_lossy().into_owned(),
+            to_cwd: canonical_c.to_string_lossy().into_owned(),
+            source: CwdSwitchSource::Tool,
+            injected_prompt: String::new(),
+        },
+    )
+    .expect("tool C");
+
+    let mut state = AppState::demo_lx();
+    state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
+    state.models = models_with();
+    let pane = state.active_tab().layout.focus();
+    state.effects.push(Effect::LoadChatSession {
+        pane,
+        session_id: turn1.session_id.clone(),
+    });
+    let mut mut_persistence = Persistence::with_database(fixture.reopen());
+    mut_persistence.pump(&mut state);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.cwd_switch.active_cwd, Some(canonical_c));
+    assert_eq!(target.lx.cwd_switch.mention_cwd, Some(canonical_b.clone()));
+
+    // `/rewind` 删除 turn 2（撤销 Tool(/B -> /C)）：agent_session.cwd 回滚到 /B，
+    // switches 为空，但 mention_cwd 必须保留 Some(/B)。
+    let rev = db.session_revision(&turn1.session_id).expect("rev");
+    let req = RewindRequest {
+        pane,
+        session_id: turn1.session_id.clone(),
+        target_user_message_id: turn2.user_message_id,
+        expected_revision: u64::try_from(rev).expect("rev u64"),
+        action: RewindAction::RevertAndDelete,
+        workspace: fixture.workspace().to_path_buf(),
+        input_at_open: String::new(),
+        user_text: "turn 2".into(),
+        operation_id: "op-rewind-draft-tool".into(),
+    };
+    let outcome = crate::event::chat::rewind::execute_rewind(&db, fixture.workspace(), &req);
+    assert!(crate::event::chat::rewind::handle_rewind_finished(
+        &mut state,
+        &persistence,
+        pane,
+        &turn1.session_id,
+        fixture.workspace(),
+        "op-rewind-draft-tool",
+        outcome,
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.cwd_switch.switches.is_empty());
+    assert_eq!(target.lx.cwd_switch.active_cwd, Some(canonical_b.clone()));
+    assert_eq!(target.lx.cwd_switch.mention_cwd, Some(canonical_b.clone()));
+    assert_eq!(
+        update::lx_mention_root_for_pane(&state, pane),
+        Some(canonical_b)
+    );
+}

@@ -335,9 +335,16 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
         );
         return true;
     };
+    let fallback_root = state.workspace_cwd_for_pane(pane);
     let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
+        .or_else(|| fallback_root.clone())
         .unwrap_or_else(|| workspace.clone());
-    let prepared = match crate::chat::prepare_user_message(&reference_root, &draft, &[]) {
+    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback(
+        &reference_root,
+        fallback_root.as_deref().or(Some(workspace.as_path())),
+        &draft,
+        &[],
+    ) {
         Ok(prepared) => prepared,
         Err(err) => {
             let msg = crate::ui::text::chat::image_error_message(&err);

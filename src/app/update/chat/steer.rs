@@ -70,11 +70,14 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
             return true;
         }
         let selection = target.lx.chat.effective_selection(&state.models);
-        let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
+        let fallback_root = state
+            .workspace_cwd_for_pane(pane)
             .or_else(|| state.chat_session_key_for_pane(pane));
-        (draft, selection, reference_root)
+        let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
+            .or_else(|| fallback_root.clone());
+        (draft, selection, reference_root, fallback_root)
     };
-    let (draft, selection, reference_root) = context;
+    let (draft, selection, reference_root, fallback_root) = context;
     let Some(selection) = selection else {
         show_lx_hint(state, pane, InputHintLevel::Error, text::LX_CHAT_NO_MODEL);
         return true;
@@ -92,7 +95,12 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
         );
         return true;
     };
-    let prepared = match crate::chat::prepare_user_message(&reference_root, &draft, &[]) {
+    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback(
+        &reference_root,
+        fallback_root.as_deref(),
+        &draft,
+        &[],
+    ) {
         Ok(prepared) => prepared,
         Err(err) => {
             let msg = crate::ui::text::chat::image_error_message(&err);

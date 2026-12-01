@@ -359,7 +359,8 @@ fn mention_root_follows_mention_cwd_not_active_cwd_for_lx_panes_only() {
     );
     assert_eq!(
         target.lx.cwd_switch.startup_cwd,
-        Some(PathBuf::from("/pane-term"))
+        Some(PathBuf::from("/ws")),
+        "startup_cwd 与 session_cwd_for_pane 对齐，优先工作区 cwd"
     );
     assert_eq!(
         target.lx.mention().root(),

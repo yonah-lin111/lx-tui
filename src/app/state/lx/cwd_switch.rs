@@ -4,7 +4,7 @@
 //! 只保存 UI 与决策需要的纯内存状态；DB 写入与重载经 `Effect` 交给持久化层。
 //! `ui/` 只读本状态，渲染不修改它。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::db::chat::{CwdSwitchRecord, CwdSwitchSource};
 
@@ -124,6 +124,30 @@ impl LxCwdSwitch {
             .rev()
             .find(|record| record.source == CwdSwitchSource::User)
             .map(|record| PathBuf::from(&record.to_cwd))
+    }
+
+    /// 从持久化切换记录与会话生效目录推算用户通过 `/cd` 设定的 `@` 根目录（纯函数，无磁盘 IO）：
+    /// 1. 优先取最近一次 `CwdSwitchSource::User` 记录的 `to_cwd`；
+    /// 2. 否则若切换记录为空（草稿态 / 零消息 `/cd` 不插 `agent_cwd_switch` 行，仅写 `agent_session.cwd`），
+    ///    回退 `effective_cwd`；
+    /// 3. 否则若首条记录不是 `User`（草稿态 `/cd` 后首次由 Agent `change_directory` 产生记录），
+    ///    回退首条记录的 `from_cwd`（即草稿态 `/cd` 设定的起始目录）。
+    ///
+    /// 调用方（IO/事件层）需对返回值执行 `.is_dir()` 校验并相对 `startup_cwd` 归一化。
+    pub fn persisted_mention_cwd(
+        records: &[CwdSwitchRecord],
+        effective_cwd: Option<&Path>,
+    ) -> Option<PathBuf> {
+        if let Some(user_cwd) = Self::latest_user_switch_cwd(records) {
+            return Some(user_cwd);
+        }
+        if records.is_empty() {
+            return effective_cwd
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .map(Path::to_path_buf);
+        }
+        (records[0].source != CwdSwitchSource::User && !records[0].from_cwd.trim().is_empty())
+            .then(|| PathBuf::from(&records[0].from_cwd))
     }
 
     /// 是否有任何目录切换记录。

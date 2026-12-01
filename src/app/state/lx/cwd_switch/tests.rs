@@ -187,3 +187,36 @@ fn latest_user_switch_cwd_returns_most_recent_user_record_only() {
         Some(PathBuf::from("/d"))
     );
 }
+
+#[test]
+fn persisted_mention_cwd_recovers_draft_cd_with_empty_or_tool_only_records() {
+    use std::path::Path;
+
+    // 1. 无记录且 effective_cwd 为 None：返回 None。
+    assert_eq!(LxCwdSwitch::persisted_mention_cwd(&[], None), None);
+
+    // 2. 草稿态 `/cd /B` 后首条消息落库（无 agent_cwd_switch 行，agent_session.cwd = /B）：回退 effective_cwd。
+    assert_eq!(
+        LxCwdSwitch::persisted_mention_cwd(&[], Some(Path::new("/b"))),
+        Some(PathBuf::from("/b"))
+    );
+
+    // 3. 草稿态 `/cd /B` 后 Agent 调用 `change_directory(/C)`（仅 [Tool(/B -> /C)]）：回退首条记录 from_cwd (/B)。
+    let tool_after_draft = vec![make_record("csw-t1", 1, "/b", "/c")];
+    assert_eq!(
+        LxCwdSwitch::persisted_mention_cwd(&tool_after_draft, Some(Path::new("/c"))),
+        Some(PathBuf::from("/b"))
+    );
+
+    // 4. 存在 User 记录时仍优先取最近一次 User 记录的 to_cwd。
+    let mut user_d = make_record("csw-u2", 2, "/c", "/d");
+    user_d.source = CwdSwitchSource::User;
+    let tool_e = make_record("csw-t3", 3, "/d", "/e");
+    assert_eq!(
+        LxCwdSwitch::persisted_mention_cwd(
+            &[tool_after_draft[0].clone(), user_d, tool_e],
+            Some(Path::new("/e"))
+        ),
+        Some(PathBuf::from("/d"))
+    );
+}

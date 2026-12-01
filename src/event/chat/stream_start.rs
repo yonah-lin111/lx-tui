@@ -166,9 +166,18 @@ pub(super) fn start_stream(
             Vec::new()
         };
         if !synthetic_report {
-            if let Some(refs_block) =
-                crate::chat::prepare::render_user_references_block(&draft_attachments)
-            {
+            let mention_root = crate::app::update::lx_mention_root_for_pane(state, key.pane);
+            let reference_root = mention_root
+                .as_deref()
+                .map(|root| {
+                    crate::chat::prepare::effective_reference_root(root, workspace_root.as_deref())
+                })
+                .or(workspace_root.as_deref());
+            if let Some(refs_block) = crate::chat::prepare::render_user_references_block_for_cwd(
+                &draft_attachments,
+                reference_root,
+                session_cwd.as_deref(),
+            ) {
                 skill_blocks.push(refs_block);
             }
             skill_blocks.extend(subagent::snapshot::subagent_reference_blocks(

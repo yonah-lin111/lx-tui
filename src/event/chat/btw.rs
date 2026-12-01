@@ -125,10 +125,11 @@ struct BtwPending {
     recipient_id: String,
     qa_id: String,
     child_session_id: String,
-    /// 提交时冻结的 DB 工作区、启动工作区根与执行 cwd：关闭源窗格/切换工作区后仍按原归属运行。
+    /// 提交时冻结的 DB 工作区、启动工作区根、执行 cwd 与 `@` 提及根：关闭源窗格/切换工作区后仍按原归属运行。
     workspace: PathBuf,
     workspace_root: PathBuf,
     cwd: PathBuf,
+    mention_root: Option<PathBuf>,
     pane: PaneId,
     parent_session_id: String,
 }
@@ -509,6 +510,14 @@ fn submit(
         })
         .and_then(|_| state.session_cwd_for_pane(submission.pane))
         .unwrap_or_else(|| submission.cwd.clone());
+    let mention_root = submission.mention_root.clone().or_else(|| {
+        state
+            .pane_anywhere(submission.pane)
+            .filter(|t| {
+                t.lx.chat.session_id.as_deref() == Some(submission.parent_session_id.as_str())
+            })
+            .and_then(|_| crate::app::update::lx_mention_root_for_pane(state, submission.pane))
+    });
     for recipient in &accepted.recipients {
         streams.btw.pending.push_back(BtwPending {
             thread_id: accepted.thread.id.clone(),
@@ -519,6 +528,7 @@ fn submit(
             workspace: submission.workspace.clone(),
             workspace_root: workspace_root.clone(),
             cwd: cwd.clone(),
+            mention_root: mention_root.clone(),
             pane: submission.pane,
             parent_session_id: submission.parent_session_id.clone(),
         });

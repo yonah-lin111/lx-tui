@@ -562,8 +562,9 @@ pub fn handle_rewind_finished(
                     }
                     if deleted {
                         let persisted_mention_cwd =
-                            crate::app::state::LxCwdSwitch::latest_user_switch_cwd(
+                            crate::app::state::LxCwdSwitch::persisted_mention_cwd(
                                 &view.cwd_switches,
+                                view.cwd.as_deref(),
                             )
                             .filter(|dir| dir.is_dir());
                         crate::app::update::sync_session_cwd_after_rewind(

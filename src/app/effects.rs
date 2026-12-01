@@ -914,6 +914,8 @@ pub struct BtwSubmission {
     pub workspace: PathBuf,
     /// 工具执行的冻结工作目录。
     pub cwd: PathBuf,
+    /// 提交时冻结的 `@` 引用根目录（用于 `mention_root != cwd` 时重定位 `@path`）。
+    pub mention_root: Option<PathBuf>,
     pub submit_id: String,
     /// 草稿修订号：ACK 时只有相同修订号才清空输入。
     pub draft_revision: u64,

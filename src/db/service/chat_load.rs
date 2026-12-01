@@ -263,18 +263,20 @@ impl Persistence {
             }
             None => (None, None),
         };
-        let effective_mention_cwd =
-            crate::app::state::LxCwdSwitch::latest_user_switch_cwd(&cwd_switches)
-                .filter(|dir| dir.is_dir())
-                .and_then(|saved| {
-                    let canonical = std::fs::canonicalize(&saved)
-                        .map(|path| crate::platform::sandbox::roots::normalize_path(&path))
-                        .unwrap_or(saved);
-                    let same_as_startup = startup_cwd.as_deref().is_some_and(|start| {
-                        crate::chat::tools::cwd::paths_same(&canonical, start)
-                    });
-                    (!same_as_startup).then_some(canonical)
-                });
+        let effective_mention_cwd = crate::app::state::LxCwdSwitch::persisted_mention_cwd(
+            &cwd_switches,
+            effective_cwd.as_deref(),
+        )
+        .filter(|dir| dir.is_dir())
+        .and_then(|saved| {
+            let canonical = std::fs::canonicalize(&saved)
+                .map(|path| crate::platform::sandbox::roots::normalize_path(&path))
+                .unwrap_or(saved);
+            let same_as_startup = startup_cwd
+                .as_deref()
+                .is_some_and(|start| crate::chat::tools::cwd::paths_same(&canonical, start));
+            (!same_as_startup).then_some(canonical)
+        });
         let (prev_active_cwd, prev_mention_cwd, prev_approved_empty) = state
             .pane_anywhere(pane)
             .map(|target| {
