@@ -379,6 +379,7 @@ impl Database {
                         branch: main_branch.clone(),
                         main_branch: main_branch.clone(),
                     }),
+                    remote_host_id: None,
                 });
 
                 // 组内子项：实时 worktree 与数据库历史记录合并后按 position 排序；
@@ -422,6 +423,7 @@ impl Database {
                                 branch: wt.branch.clone(),
                                 main_branch: main_branch.clone(),
                             }),
+                            remote_host_id: None,
                         },
                     ));
                 }
@@ -456,6 +458,7 @@ impl Database {
                                     branch: None,
                                     main_branch: main_branch.clone(),
                                 }),
+                                remote_host_id: None,
                             },
                         ));
                     }
@@ -480,6 +483,7 @@ impl Database {
                     position: record.position,
                     trusted: record.trusted,
                     git: None,
+                    remote_host_id: None,
                 });
             }
         }

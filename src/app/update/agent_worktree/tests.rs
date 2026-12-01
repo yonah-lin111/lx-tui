@@ -901,6 +901,7 @@ fn p2_4_remaps_pending_indices_across_insert_drag_reorder_and_clears_pane_state(
             position: 0,
             trusted: true,
             git: None,
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "a".into(),
@@ -910,6 +911,7 @@ fn p2_4_remaps_pending_indices_across_insert_drag_reorder_and_clears_pane_state(
             position: 1,
             trusted: true,
             git: None,
+            remote_host_id: None,
         },
     ];
     assert!(sync_active_order_to_history(&mut state));

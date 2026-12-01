@@ -111,6 +111,7 @@ fn scope_list_pins_global_dedups_open_workspaces_and_includes_nonempty_closed_hi
             position: 0,
             trusted: true,
             git: None,
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "closed-proj".into(),
@@ -120,6 +121,7 @@ fn scope_list_pins_global_dedups_open_workspaces_and_includes_nonempty_closed_hi
             position: 1,
             trusted: true,
             git: None,
+            remote_host_id: None,
         },
     ];
 

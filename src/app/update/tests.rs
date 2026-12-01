@@ -1088,6 +1088,7 @@ fn history_menu_entry(name: &str, path: PathBuf) -> WorkspaceHistoryEntry {
         position: 0,
         trusted: true,
         git: None,
+        remote_host_id: None,
     }
 }
 

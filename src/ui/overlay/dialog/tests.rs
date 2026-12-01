@@ -61,6 +61,7 @@ fn history_entry(
         position: 0,
         trusted: true,
         git,
+        remote_host_id: None,
     }
 }
 
@@ -439,6 +440,7 @@ fn missing_workspaces_confirm_shows_bulk_question_and_count() {
             position: index,
             trusted: false,
             git: None,
+            remote_host_id: None,
         })
         .collect();
     let target = OverlayTarget::MissingWorkspaces;
@@ -879,6 +881,7 @@ fn workspace_history_group_delete_question_lists_worktrees() {
                 branch: Some("dev".into()),
                 main_branch: Some("dev".into()),
             }),
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "feat".into(),
@@ -894,6 +897,7 @@ fn workspace_history_group_delete_question_lists_worktrees() {
                 branch: Some("feat".into()),
                 main_branch: Some("dev".into()),
             }),
+            remote_host_id: None,
         },
     ];
 

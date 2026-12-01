@@ -454,6 +454,7 @@ fn confirm_close_scroll_uses_real_visible_rows() {
             position: index,
             trusted: true,
             git: None,
+            remote_host_id: None,
         })
         .collect();
     state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(

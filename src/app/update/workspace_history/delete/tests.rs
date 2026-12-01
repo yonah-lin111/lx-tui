@@ -20,6 +20,7 @@ fn plain_entry(name: &str, path: PathBuf) -> WorkspaceHistoryEntry {
         position: 0,
         trusted: true,
         git: None,
+        remote_host_id: None,
     }
 }
 
@@ -33,6 +34,7 @@ fn git_entry(name: &str, path: PathBuf, git: WorkspaceGit) -> WorkspaceHistoryEn
         position: 0,
         trusted: true,
         git: Some(git),
+        remote_host_id: None,
     }
 }
 

@@ -691,6 +691,7 @@ fn todo_bottom_border_uses_manual_primary_name_and_prefers_primary_over_worktree
         position: 0,
         trusted: true,
         git: None,
+        remote_host_id: None,
     }];
     assert!(state.todo.select_scope(TodoScope::Workspace(archived)));
     let buffer = render_buffer(&state);

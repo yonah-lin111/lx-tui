@@ -810,6 +810,7 @@ fn todo_scope_label_and_rows_prefer_non_linked_primary_over_earlier_linked_workt
                 branch: Some("wt-1".into()),
                 main_branch: Some("main".into()),
             }),
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "ClosedBlog".into(),
@@ -825,6 +826,7 @@ fn todo_scope_label_and_rows_prefer_non_linked_primary_over_earlier_linked_workt
                 branch: Some("main".into()),
                 main_branch: Some("main".into()),
             }),
+            remote_host_id: None,
         },
     ];
     apply_todo_list(

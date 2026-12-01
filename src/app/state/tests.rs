@@ -974,3 +974,79 @@ fn remote_workspace_key_roundtrip_and_queries() {
     let persisted = state.to_persisted_active_workspaces();
     assert!(persisted.open.iter().any(|item| item.path == key));
 }
+
+#[test]
+fn pane_remote_disconnected_and_history_remote_availability() {
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let mut pane = Pane::new();
+    assert!(!pane.has_remote_state());
+    assert!(!pane.is_remote_disconnected());
+    assert_eq!(pane.remote_header_target(), None);
+
+    pane.remote = Some(PaneRemoteState {
+        host_id: "h1".into(),
+        display_target: "root@10.0.0.1".into(),
+        status: PaneRemoteStatus::Connecting { connect_id: 7 },
+    });
+    assert!(pane.has_remote_state());
+    assert!(pane.is_remote_connecting());
+    assert!(!pane.is_remote_disconnected());
+    assert_eq!(pane.remote_display_target(), None);
+    assert_eq!(pane.remote_header_target(), Some("root@10.0.0.1"));
+
+    pane.remote = Some(PaneRemoteState {
+        host_id: "h1".into(),
+        display_target: "root@10.0.0.1".into(),
+        status: PaneRemoteStatus::Disconnected {
+            reason: Some("connection reset".into()),
+        },
+    });
+    assert!(pane.has_remote_state());
+    assert!(pane.is_remote_disconnected());
+    assert!(!pane.is_remote_connected());
+    assert_eq!(pane.remote_display_target(), None);
+    assert_eq!(pane.remote_header_target(), Some("root@10.0.0.1"));
+
+    let mut panel = WorkspaceHistoryPanel::new();
+    panel.entries = vec![
+        WorkspaceHistoryEntry {
+            name: "old-target".into(),
+            path: PathBuf::from("remote://h1"),
+            exists: false,
+            name_is_manual: false,
+            position: 0,
+            trusted: true,
+            git: None,
+            remote_host_id: Some("h1".into()),
+        },
+        WorkspaceHistoryEntry {
+            name: "my-box".into(),
+            path: PathBuf::from("remote://h2"),
+            exists: true,
+            name_is_manual: true,
+            position: 1,
+            trusted: true,
+            git: None,
+            remote_host_id: Some("h2".into()),
+        },
+    ];
+
+    // refresh_existence 不应把远程工作区标为不存在。
+    assert!(!panel.refresh_existence());
+
+    let settings = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "h1".into(),
+            ip: "10.0.0.9:2222".into(),
+            username: "deploy".into(),
+            password: "secret".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    assert!(panel.refresh_remote_availability(&settings));
+    assert!(panel.entries[0].exists);
+    assert_eq!(panel.entries[0].name, "deploy@10.0.0.9:2222");
+    assert!(!panel.entries[1].exists);
+    assert_eq!(panel.entries[1].name, "my-box");
+}

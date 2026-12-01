@@ -41,7 +41,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - `AppState` 新增只读查询 `pane_belongs_to_remote_workspace(PaneId)`、`remote_workspace_host_for_pane(PaneId)`、`find_remote_workspace_index(&str)`、`opened_remote_host_ids()`。
   - 单测：`src/app/state/workspace/tests.rs`（或现有 workspace 测试文件）补充 `remote_workspace_key` 解析、`cwd == None` + `repo_key`/`persistence_key`、`identity()` 单元测试。
 
-- [ ] **1.2 扩展 `PaneRemoteStatus` 与 `WorkspaceHistoryEntry`**
+- [x] **1.2 扩展 `PaneRemoteStatus` 与 `WorkspaceHistoryEntry`**
   - 文件：`src/app/state/pane.rs`、`src/app/state/workspace_history.rs`
   - 关键改动：
     - `PaneRemoteStatus` 新增 `Disconnected { reason: Option<String> }`；

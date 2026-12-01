@@ -20,6 +20,7 @@ fn plain_entry(name: &str, path: PathBuf, manual: bool) -> WorkspaceHistoryEntry
         position: 0,
         trusted: true,
         git: None,
+        remote_host_id: None,
     }
 }
 
@@ -47,6 +48,7 @@ fn git_entry(name: &str, path: PathBuf, position: i64, git: WorkspaceGit) -> Wor
         position,
         trusted: true,
         git: Some(git),
+        remote_host_id: None,
     }
 }
 
@@ -177,6 +179,7 @@ fn git_tree_grouping_collapse_and_opening_linked_worktree_auto_opens_main_parent
                     branch: Some("dev".into()),
                     main_branch: Some("dev".into()),
                 }),
+                remote_host_id: None,
             },
             WorkspaceHistoryEntry {
                 name: "workspace-history-list".into(),
@@ -192,6 +195,7 @@ fn git_tree_grouping_collapse_and_opening_linked_worktree_auto_opens_main_parent
                     branch: Some("feature/workspace-history-list".into()),
                     main_branch: Some("dev".into()),
                 }),
+                remote_host_id: None,
             },
         ],
     );

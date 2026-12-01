@@ -141,6 +141,7 @@ fn mouse_click_mode_button_toggles_history_and_typing_filters_rows() {
                 position: 0,
                 trusted: true,
                 git: None,
+                remote_host_id: None,
             },
             crate::app::state::WorkspaceHistoryEntry {
                 name: "BrokenWorkspace".into(),
@@ -150,6 +151,7 @@ fn mouse_click_mode_button_toggles_history_and_typing_filters_rows() {
                 position: 1,
                 trusted: true,
                 git: None,
+                remote_host_id: None,
             },
         ],
     );
@@ -560,6 +562,7 @@ fn missing_history_entries() -> Vec<WorkspaceHistoryEntry> {
             position: index,
             trusted: true,
             git: None,
+            remote_host_id: None,
         })
         .collect()
 }
@@ -844,6 +847,7 @@ fn wheel_during_history_drag_scrolls_list_and_moves_drop_target() {
             position: index,
             trusted: true,
             git: None,
+            remote_host_id: None,
         })
         .collect();
     update::apply_workspace_history(&mut state, entries);

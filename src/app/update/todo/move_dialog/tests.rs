@@ -76,6 +76,7 @@ fn open_excludes_current_scope_dedupes_worktrees_and_loads_history() {
         position: 0,
         trusted: true,
         git: None,
+        remote_host_id: None,
     }];
 
     assert!(select_right_tab(&mut state, RightTab::Todo));
@@ -169,6 +170,7 @@ fn apply_workspace_history_refreshes_open_dialog_preserving_query_mode_and_selec
                 position: 0,
                 trusted: true,
                 git: None,
+                remote_host_id: None,
             },
             WorkspaceHistoryEntry {
                 name: "ws-hist".into(),
@@ -178,6 +180,7 @@ fn apply_workspace_history_refreshes_open_dialog_preserving_query_mode_and_selec
                 position: 1,
                 trusted: true,
                 git: None,
+                remote_host_id: None,
             },
         ],
     ));
@@ -622,6 +625,7 @@ fn open_and_history_refresh_populate_and_update_source_label() {
             position: 0,
             trusted: true,
             git: None,
+            remote_host_id: None,
         }],
     );
     assert!(matches!(

@@ -763,6 +763,7 @@ pub fn record_workspace_in_history_list(state: &mut AppState, cwd: std::path::Pa
             position,
             trusted: true,
             git: None,
+            remote_host_id: None,
         });
     }
     let filtered = state.workspace_history.filtered_indices();
