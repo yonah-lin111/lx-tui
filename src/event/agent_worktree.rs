@@ -1,6 +1,5 @@
-//! 侧栏 Agents Git Worktree 多信号后台探测与低频 git 刷新调度。
+//! 侧栏 Agents Git Worktree 会话源 `cwd` 后台补采。
 
-use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -9,15 +8,11 @@ use tokio::sync::mpsc;
 use crate::app::state::AppState;
 use crate::app::update;
 use crate::db::service::Persistence;
-use crate::detect::{AgentKind, AgentState};
+use crate::detect::AgentKind;
 use crate::tiling::PaneId;
 
 use super::AppEvent;
 
-/// Agent 处于 `Working` 态时低频刷新 `git worktree list` 的周期。
-const WORKING_GIT_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
-/// `Working -> Idle` 跃迁触发刷新后的最小去抖间隔。
-const TRANSITION_DEBOUNCE: Duration = Duration::from_secs(1);
 /// 从 CLI 会话源补采 `cwd` 的轮询周期。
 const SESSION_CWD_SYNC_INTERVAL: Duration = Duration::from_millis(1500);
 
@@ -31,15 +26,9 @@ pub struct SessionCwdUpdate {
     pub expected_session_id: Option<String>,
 }
 
-/// 事件循环持有的 Agent Worktree 后台探测与刷新调度器。
+/// 事件循环持有的 Agent Worktree 会话源 `cwd` 补采调度器。
 #[derive(Debug, Default)]
 pub(crate) struct AgentWorktreeMonitor {
-    /// 每个 `repo_root` 上次发起 git 刷新的时刻。
-    last_git_refresh_at: HashMap<PathBuf, Instant>,
-    /// 被 1s 去抖拦截的 `Working -> Idle` 跃迁待重试截止时刻。
-    pending_transition_at: HashMap<PathBuf, Instant>,
-    /// 上一次观察到每个窗格 Agent 是否处于 `Working` 态。
-    was_working: HashMap<PaneId, bool>,
     /// 会话源 `cwd` 同步单飞行标记与代次。
     inflight_sync: bool,
     sync_generation: u64,
@@ -49,139 +38,13 @@ pub(crate) struct AgentWorktreeMonitor {
 impl AgentWorktreeMonitor {
     /// 返回下一次自动调度的唤醒截止时刻。
     pub(crate) fn next_deadline(&self, state: &AppState) -> Option<Instant> {
-        let mut next: Option<Instant> = None;
-        let has_working = state.workspaces.iter().any(|ws| {
-            ws.git.is_some()
-                && ws.tabs.iter().any(|tab| {
-                    tab.layout.pane_ids().into_iter().any(|id| {
-                        tab.pane(id).is_some_and(|p| {
-                            p.agent
-                                .as_ref()
-                                .is_some_and(|s| s.state == AgentState::Working)
-                        })
-                    })
-                })
-        });
-        if has_working {
-            let earliest = state
-                .workspaces
-                .iter()
-                .filter_map(|ws| ws.git.as_ref().map(|g| &g.repo_root))
-                .map(|root| {
-                    self.last_git_refresh_at
-                        .get(root)
-                        .map_or_else(Instant::now, |at| *at + WORKING_GIT_REFRESH_INTERVAL)
-                })
-                .min();
-            next = earliest;
-        }
-        if let Some(transition_due) = self.pending_transition_at.values().copied().min() {
-            next = Some(match next {
-                Some(cur) => cur.min(transition_due),
-                None => transition_due,
-            });
-        }
         if !self.inflight_sync && has_session_cwd_targets(state) {
-            let cwd_due = self
-                .last_sync_at
-                .map_or_else(Instant::now, |at| at + SESSION_CWD_SYNC_INTERVAL);
-            next = Some(match next {
-                Some(cur) => cur.min(cwd_due),
-                None => cwd_due,
-            });
+            return Some(
+                self.last_sync_at
+                    .map_or_else(Instant::now, |at| at + SESSION_CWD_SYNC_INTERVAL),
+            );
         }
-        next
-    }
-
-    /// 存在活跃 Agent 的 git 仓库：`Working` 态每 5s 刷新，`Working -> Idle` 立即刷新（1s 去抖不丢事件）。
-    pub(crate) fn maybe_schedule_git_refresh(&mut self, state: &mut AppState, now: Instant) {
-        let mut live_panes = HashSet::new();
-        let mut repos_to_refresh: HashMap<PathBuf, PathBuf> = HashMap::new();
-        let mut pending_transitions: HashMap<PathBuf, Instant> = HashMap::new();
-
-        for ws in &state.workspaces {
-            let Some(git) = ws.git.as_ref() else {
-                continue;
-            };
-            let Some(ws_cwd) = ws.cwd.as_ref() else {
-                continue;
-            };
-            let mut has_working = false;
-            let mut transitioned_idle = false;
-            for tab in &ws.tabs {
-                for pane_id in tab.layout.pane_ids() {
-                    let Some(pane) = tab.pane(pane_id) else {
-                        continue;
-                    };
-                    live_panes.insert(pane_id);
-                    let cur_working = pane
-                        .agent
-                        .as_ref()
-                        .is_some_and(|s| s.state == AgentState::Working);
-                    let prev_working = self
-                        .was_working
-                        .insert(pane_id, cur_working)
-                        .unwrap_or(false);
-                    if cur_working {
-                        has_working = true;
-                    } else if prev_working {
-                        transitioned_idle = true;
-                    }
-                }
-            }
-            let pending_at = self.pending_transition_at.get(&git.repo_root).copied();
-            if !has_working && !transitioned_idle && pending_at.is_none() {
-                continue;
-            }
-            let wants_transition = transitioned_idle || pending_at.is_some();
-            let min_gap = if wants_transition {
-                TRANSITION_DEBOUNCE
-            } else {
-                WORKING_GIT_REFRESH_INTERVAL
-            };
-            let due = self
-                .last_git_refresh_at
-                .get(&git.repo_root)
-                .is_none_or(|at| now.saturating_duration_since(*at) >= min_gap);
-            if due {
-                repos_to_refresh
-                    .entry(git.repo_root.clone())
-                    .or_insert_with(|| ws_cwd.clone());
-                self.pending_transition_at.remove(&git.repo_root);
-            } else if transitioned_idle {
-                let retry_at = self
-                    .last_git_refresh_at
-                    .get(&git.repo_root)
-                    .map_or(now, |at| *at + TRANSITION_DEBOUNCE);
-                pending_transitions
-                    .entry(git.repo_root.clone())
-                    .and_modify(|cur| *cur = (*cur).min(retry_at))
-                    .or_insert(retry_at);
-            }
-        }
-
-        for (root, retry_at) in pending_transitions {
-            self.pending_transition_at
-                .entry(root)
-                .and_modify(|cur| *cur = (*cur).min(retry_at))
-                .or_insert(retry_at);
-        }
-
-        self.was_working.retain(|id, _| live_panes.contains(id));
-        let active_roots: HashSet<&PathBuf> = state
-            .workspaces
-            .iter()
-            .filter_map(|ws| ws.git.as_ref().map(|g| &g.repo_root))
-            .collect();
-        self.last_git_refresh_at
-            .retain(|root, _| active_roots.contains(root));
-        self.pending_transition_at
-            .retain(|root, _| active_roots.contains(root));
-
-        for (repo_root, refresh_cwd) in repos_to_refresh {
-            self.last_git_refresh_at.insert(repo_root, now);
-            update::request_git_refresh(state, &refresh_cwd);
-        }
+        None
     }
 
     /// 定期从各 CLI 会话元数据（`lx` / `opencode` / `claude` / `codex`）补采工作目录。
@@ -337,7 +200,7 @@ mod tests {
     use super::*;
     use crate::app::state::WorkspaceGit;
     use crate::app::state::pane::{AgentSessionBinding, PendingAgentLaunch};
-    use crate::detect::PaneAgentSnapshot;
+    use crate::detect::{AgentState, PaneAgentSnapshot};
     use crate::git::WorktreeEntry;
     use std::path::Path;
 
@@ -378,43 +241,6 @@ mod tests {
             ],
         );
         (state, pane)
-    }
-
-    #[test]
-    fn transition_debounce_schedules_pending_retry_without_dropping_refresh() {
-        let root = temp_dir("debounce");
-        let wt = root.join("wt-a");
-        let (mut state, pane) = setup_git_state(&root, &wt);
-        state.pane_mut_anywhere(pane).unwrap().agent = Some(PaneAgentSnapshot {
-            kind: AgentKind::Claude,
-            state: AgentState::Working,
-            title: None,
-        });
-        let mut monitor = AgentWorktreeMonitor::default();
-        let t0 = Instant::now();
-        monitor.maybe_schedule_git_refresh(&mut state, t0);
-        assert_eq!(state.git_requests.len(), 1);
-        state.git_requests.clear();
-
-        // 0.3s 后变为 Idle：落在 1s 去抖窗口内，必须登记 pending_transition_at 并在到期后补发。
-        state
-            .pane_mut_anywhere(pane)
-            .unwrap()
-            .agent
-            .as_mut()
-            .unwrap()
-            .state = AgentState::Idle;
-        let t1 = t0 + Duration::from_millis(300);
-        monitor.maybe_schedule_git_refresh(&mut state, t1);
-        assert!(state.git_requests.is_empty());
-        let deadline = monitor.next_deadline(&state).expect("pending deadline");
-        assert!(deadline <= t0 + TRANSITION_DEBOUNCE);
-
-        let t2 = t0 + TRANSITION_DEBOUNCE;
-        monitor.maybe_schedule_git_refresh(&mut state, t2);
-        assert_eq!(state.git_requests.len(), 1);
-        assert!(monitor.next_deadline(&state).is_none());
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

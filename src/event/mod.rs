@@ -79,6 +79,7 @@ pub enum AppEvent {
     },
     /// 工作区 git 元数据查询结果。
     GitRefreshed {
+        query_key: PathBuf,
         cwd: PathBuf,
         result: crate::app::update::GitRefresh,
     },
@@ -87,12 +88,6 @@ pub enum AppEvent {
         path: PathBuf,
         root: PathBuf,
         trigger: crate::app::trust::TrustTrigger,
-    },
-    /// prompt 模板块绑定用的 worktree 候选查询结果。
-    PromptWorktreeListed {
-        repo_root: PathBuf,
-        candidates: Vec<crate::app::markdown::WorktreeCandidate>,
-        failed: bool,
     },
     /// 引用文件夹内容扫描结果。
     ReferencedScanned {
@@ -384,8 +379,6 @@ async fn run_loop(
     let mut cwd_check: Option<Instant> = None;
     // PTY 输出后的 Agent 去抖扫描时刻；与 cwd 检查同窗口合并。
     let mut agent_check: Option<Instant> = None;
-    // prompt 模板块 worktree 候选查询在途的仓库根；结果返回前不重复发起。
-    let mut git_inflight: HashSet<PathBuf> = HashSet::new();
     // 后台任务面板的列表轮询节拍：不能每个事件循环都拉一次 SQLite。
     let mut task_page_refresh_at: Option<Instant> = None;
     // lx 聊天在途流的取消句柄 + 会话进程运行实例。
@@ -415,6 +408,7 @@ async fn run_loop(
     let mut agents_scopes = inventory::agents_md_scopes(state, persistence);
     let mut agent_session_tracker = agent_session::AgentSessionTracker::default();
     let mut agent_worktree_monitor = agent_worktree::AgentWorktreeMonitor::default();
+    let mut git_refresh_monitor = git::GitRefreshMonitor::default();
     inventory::refresh_agents_md(state, persistence);
     inventory::refresh_subagent_mentions(state, persistence);
     chat::hybrid::sync_catalog_to_state(state);
@@ -641,7 +635,6 @@ async fn run_loop(
             &sender,
             Instant::now(),
         );
-        agent_worktree_monitor.maybe_schedule_git_refresh(state, Instant::now());
         agent_worktree_monitor.maybe_schedule_session_cwd_sync(
             state,
             persistence,
@@ -658,7 +651,9 @@ async fn run_loop(
         }
         commands::pump_mention_scan(state, &sender);
         commands::pump_lx_mention_scan(state, &sender);
-        git::pump_git_queries(state, &sender);
+        let git_now = Instant::now();
+        update::retry_git_queries(state, git_now);
+        git_refresh_monitor.tick_and_pump(state, &sender, git_now);
         let geometry = match session::current_geometry(tui, state, &config) {
             Ok(geometry) => geometry,
             Err(error) => {
@@ -713,7 +708,6 @@ async fn run_loop(
         if mouse::autoscroll::tick(state, &geometry, &mut ui_cache, now) {
             dirty = true;
         }
-        update::retry_git_queries(state, now);
         // lx loading 转轮：流中/压缩中每 `LX_LOADING_FRAME_MS` 推进一帧（空闲不计时）。
         let streaming = state.has_streaming_lx();
         if streaming {
@@ -792,6 +786,9 @@ async fn run_loop(
         if let Some(at) = agent_worktree_monitor.next_deadline(state) {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
+        if let Some(at) = git_refresh_monitor.next_deadline(state) {
+            wait = wait.min(at.saturating_duration_since(Instant::now()));
+        }
 
         tokio::select! {
             event = events.next() => match event {
@@ -808,6 +805,7 @@ async fn run_loop(
                             )
                             .any();
                     }
+                    let is_focus_gained = matches!(event, TerminalEvent::FocusGained);
                     handle_terminal_event(
                         event,
                         state,
@@ -817,14 +815,17 @@ async fn run_loop(
                         &mut ui_cache,
                         &mut dirty,
                     );
+                    if is_focus_gained {
+                        git_refresh_monitor.on_focus_gained(state, Instant::now());
+                    }
                     openclaw_bridge.sync_activation(
                         &state.openclaw_config,
                         &chat::openclaw::active_automation_gateways(state),
                     );
                     commands::pump_mention_scan(state, &sender);
                     commands::pump_lx_mention_scan(state, &sender);
-                    commands::pump_prompt_worktree(state, &sender, &mut git_inflight);
-                    git::pump_git_queries(state, &sender);
+                    commands::pump_prompt_worktree(state);
+                    git_refresh_monitor.tick_and_pump(state, &sender, Instant::now());
                     commands::pump_referenced_requests(state, &sender);
                 }
                 Some(Err(error)) => {
@@ -885,11 +886,18 @@ async fn run_loop(
                             }
                             continue;
                         }
+                        if let AppEvent::GitRefreshed {
+                            ref query_key,
+                            ref result,
+                            ..
+                        } = message
+                        {
+                            git_refresh_monitor.finish_refresh(query_key, result);
+                        }
                         handle_app_event(
                             message,
                             state,
                             &mut sessions,
-                            &mut git_inflight,
                             &mut chat_streams,
                             persistence,
                         );

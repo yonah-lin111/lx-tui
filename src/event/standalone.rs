@@ -143,7 +143,7 @@ async fn run_loop(
     );
     state.openclaw.device_id = openclaw_bridge.device_id();
     chat_streams.set_openclaw_bridge(openclaw_bridge.clone());
-    let mut git_inflight: HashSet<PathBuf> = HashSet::new();
+    let mut git_refresh_monitor = git::GitRefreshMonitor::default();
 
     let mut mcp_roots = chat::mcp::project_roots(state);
     let mut disk_config = super::config_reload::DiskConfigWatcher::new(&mcp_roots);
@@ -322,21 +322,21 @@ async fn run_loop(
             dirty = true;
         }
         super::commands::pump_lx_mention_scan(state, &sender);
-        git::pump_git_queries(state, &sender);
+        let now = Instant::now();
+        update::retry_git_queries(state, now);
+        git_refresh_monitor.pump_requests(state, &sender, now);
         if state
             .lx_quit_armed_at
-            .is_some_and(|at| Instant::now().duration_since(at) > QUIT_ARM_WINDOW)
+            .is_some_and(|at| now.duration_since(at) > QUIT_ARM_WINDOW)
         {
             state.lx_quit_armed_at = None;
         }
-        let now = Instant::now();
         if update::tick(state, now) {
             dirty = true;
         }
         if mouse::autoscroll::tick(state, &geometry, &mut ui_cache, now) {
             dirty = true;
         }
-        update::retry_git_queries(state, now);
         let streaming = state.has_streaming_lx();
         if streaming {
             let at = spinner_at.get_or_insert_with(|| Instant::now() + LOADING_FRAME_INTERVAL);
@@ -448,33 +448,13 @@ async fn run_loop(
                 }
             }
             message = receiver.recv() => {
-                if let Some(message) = message {
+                if let Some(first) = message {
                     let mut sessions: HashMap<PaneId, PtySession> = HashMap::new();
-                    let mut wrote_connect = super::config_reload::is_connect_disk_write(&message);
-                    let mut sync_openclaw_status = matches!(
-                        &message,
-                        AppEvent::OpenClaw(crate::openclaw::GatewayOpenClawEvent {
-                            event: crate::openclaw::OpenClawEvent::ConnectionChanged { .. }
-                                | crate::openclaw::OpenClawEvent::CatalogLoaded { .. },
-                            ..
-                        })
-                    );
-                    let mut wrote_openclaw = matches!(
-                        &message,
-                        AppEvent::OpenClawAutoDetected {
-                            detection: Some(_),
-                            ..
-                        }
-                    );
-                    handle_app_event(
-                        message,
-                        state,
-                        &mut sessions,
-                        &mut git_inflight,
-                        &mut chat_streams,
-                        persistence,
-                    );
-                    while let Ok(message) = receiver.try_recv() {
+                    let mut wrote_connect = false;
+                    let mut sync_openclaw_status = false;
+                    let mut wrote_openclaw = false;
+                    let mut pending = Some(first);
+                    while let Some(message) = pending.take().or_else(|| receiver.try_recv().ok()) {
                         wrote_connect |= super::config_reload::is_connect_disk_write(&message);
                         sync_openclaw_status |= matches!(
                             &message,
@@ -491,11 +471,18 @@ async fn run_loop(
                                 ..
                             }
                         );
+                        if let AppEvent::GitRefreshed {
+                            ref query_key,
+                            ref result,
+                            ..
+                        } = message
+                        {
+                            git_refresh_monitor.finish_refresh(query_key, result);
+                        }
                         handle_app_event(
                             message,
                             state,
                             &mut sessions,
-                            &mut git_inflight,
                             &mut chat_streams,
                             persistence,
                         );

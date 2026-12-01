@@ -260,7 +260,7 @@ async fn streaming_anchors_non_stop_hooks_inline_and_defers_stop_until_finished(
     use crate::config::hooks::{HookEventName, HookSource};
     use crate::db::chat::{ModelSnapshot, Usage};
     use crate::event::{AppEvent, handle_app_event};
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
 
     let fixture = Fixture::new("event-hooks-stop-defer");
     let ws = fixture.workspace().to_path_buf();
@@ -356,7 +356,6 @@ async fn streaming_anchors_non_stop_hooks_inline_and_defers_stop_until_finished(
 
     let mut streams = ChatStreams::default();
     let mut sessions = HashMap::new();
-    let mut git_inflight = HashSet::new();
 
     // 1. 轮内非 Stop 带内容 Hook 完成：立刻内联进 assistant.steps（位置 1）并持久化；空内容 Hook 不显示。
     let silent_model = HookRunSummary {
@@ -388,7 +387,6 @@ async fn streaming_anchors_non_stop_hooks_inline_and_defers_stop_until_finished(
         },
         &mut state,
         &mut sessions,
-        &mut git_inflight,
         &mut streams,
         &persistence,
     );
@@ -430,7 +428,6 @@ async fn streaming_anchors_non_stop_hooks_inline_and_defers_stop_until_finished(
         },
         &mut state,
         &mut sessions,
-        &mut git_inflight,
         &mut streams,
         &persistence,
     );
@@ -497,7 +494,6 @@ async fn streaming_anchors_non_stop_hooks_inline_and_defers_stop_until_finished(
             },
             &mut state,
             &mut sessions,
-            &mut git_inflight,
             &mut streams,
             &persistence,
         );

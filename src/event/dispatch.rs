@@ -1,7 +1,6 @@
 //! 应用后台事件分派：将 `AppEvent` 路由至会话、状态更新与持久化处理器。
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::app::state::AppState;
@@ -16,7 +15,6 @@ pub(crate) fn handle_app_event(
     message: AppEvent,
     state: &mut AppState,
     sessions: &mut HashMap<PaneId, PtySession>,
-    git_inflight: &mut HashSet<PathBuf>,
     chat_streams: &mut chat::ChatStreams,
     persistence: &Persistence,
 ) {
@@ -43,7 +41,9 @@ pub(crate) fn handle_app_event(
             errors,
             entries,
         } => inventory::apply_skills_loaded(state, root, total, errors, &entries),
-        AppEvent::GitRefreshed { cwd, result } => update::apply_git_refresh(state, &cwd, result),
+        AppEvent::GitRefreshed { cwd, result, .. } => {
+            update::apply_git_refresh(state, &cwd, result);
+        }
         AppEvent::TrustRootResolved {
             path,
             root,
@@ -278,31 +278,6 @@ pub(crate) fn handle_app_event(
                 &message_id,
                 &code,
             );
-        }
-        AppEvent::PromptWorktreeListed {
-            repo_root,
-            candidates,
-            failed,
-        } => {
-            git_inflight.remove(&repo_root);
-            // 面板不可交互时丢弃结果：clear() 只 bump generation、不清 cache，
-            // 否则 Todo 期间到达的回调会把刚收起的提及面板重新置 Some（看不见却仍吞滚轮）。
-            if !update::prompt_panel_active(state) {
-                return;
-            }
-            let targeted = state
-                .prompt_owner()
-                .git
-                .as_ref()
-                .is_some_and(|git| git.repo_root == repo_root);
-            if targeted {
-                if failed {
-                    state.prompt.worktree_failed();
-                } else if state.prompt.apply_worktree_entries(candidates) {
-                    // 列表变化时重建选择器并把高亮对齐当前绑定；未变化保留用户浏览位置。
-                    state.prompt.rebuild_worktree_entries();
-                }
-            }
         }
         AppEvent::HookStarted {
             pane,

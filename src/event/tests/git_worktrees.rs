@@ -355,3 +355,57 @@ fn unopened_worktree_menu_copy_path_and_open_actions() {
     let _ = std::fs::remove_dir_all(&untrusted_base);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn pump_prompt_worktree_hydrates_from_cache_and_queues_unified_git_refresh() {
+    let repo = PathBuf::from("/repo-prompt-wt");
+    let wt_feat = PathBuf::from("/repo-prompt-wt/.worktrees/feat");
+
+    let mut state = demo_terminal();
+    state.workspaces[0].cwd = Some(repo.clone());
+    state.workspaces[0].git = Some(WorkspaceGit {
+        repo_root: repo.clone(),
+        checkout_path: repo.clone(),
+        is_linked: false,
+        branch: Some("main".into()),
+        main_branch: Some("main".into()),
+    });
+    state.repo_worktrees.insert(
+        repo.clone(),
+        vec![
+            WorktreeEntry {
+                path: repo.clone(),
+                branch: Some("main".into()),
+                is_bare: false,
+            },
+            WorktreeEntry {
+                path: wt_feat,
+                branch: Some("feature/unified".into()),
+                is_bare: false,
+            },
+        ],
+    );
+    commands::sync_prompt_repo(&mut state);
+    assert!(state.prompt.worktree_candidates().is_none());
+
+    commands::pump_prompt_worktree(&mut state);
+    let candidates = state
+        .prompt
+        .worktree_candidates()
+        .expect("cache hydrated immediately");
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[1].branch, "feature/unified");
+    assert!(
+        state.git_requests.contains(&repo),
+        "同时应向统一 GitRefreshMonitor 登记一次最新刷新"
+    );
+
+    // Todo 页激活时 pump_prompt_worktree 直接跳过。
+    state.git_requests.clear();
+    state.prompt.set_worktree_repo(None);
+    state.prompt.set_worktree_repo(Some(repo.clone()));
+    state.right_tab = RightTab::Todo;
+    commands::pump_prompt_worktree(&mut state);
+    assert!(state.git_requests.is_empty());
+    assert!(state.prompt.worktree_candidates().is_none());
+}
