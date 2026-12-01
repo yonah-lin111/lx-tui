@@ -3,7 +3,7 @@
 //! 本文件专门覆盖本分支 Phase 1–5 全部改动的跨模块边界与真实场景，
 //! 与 `src/` 内既有单元测试保持用例隔离、不重复断言。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use ratatui::Terminal;
@@ -60,6 +60,7 @@ fn probe(
         osc_title: osc_title.map(str::to_string),
         is_focused,
         is_working,
+        was_working_since_sync: false,
         current_session_id: current_session_id.map(str::to_string),
         current_title: osc_title
             .filter(|_| current_session_id.is_some())
@@ -102,7 +103,14 @@ fn verify_v1_matcher_multi_round_mixed_four_panes_never_panics() {
         probe(p_idle_1, 3, None, false, false, None, false),
         probe(p_idle_2, 4, None, false, false, None, false),
     ];
-    let u1 = match_workspace_sessions(&r1_panes, &r1_sessions, &HashMap::new(), &mut last_ts);
+    let empty_claimed = HashSet::new();
+    let u1 = match_workspace_sessions(
+        &r1_panes,
+        &r1_sessions,
+        &HashMap::new(),
+        &empty_claimed,
+        &mut last_ts,
+    );
     assert_eq!(u1.len(), 1);
     assert_eq!(u1[0].pane_id, p_osc);
     assert_eq!(last_ts, Some(1000));
@@ -124,7 +132,13 @@ fn verify_v1_matcher_multi_round_mixed_four_panes_never_panics() {
         probe(p_idle_1, 3, None, false, false, None, false),
         probe(p_idle_2, 4, None, false, false, None, false),
     ];
-    let u2 = match_workspace_sessions(&r2_panes, &r2_sessions, &HashMap::new(), &mut last_ts);
+    let u2 = match_workspace_sessions(
+        &r2_panes,
+        &r2_sessions,
+        &HashMap::new(),
+        &empty_claimed,
+        &mut last_ts,
+    );
     assert!(u2.is_empty());
     assert_eq!(last_ts, Some(2000));
 
@@ -145,7 +159,13 @@ fn verify_v1_matcher_multi_round_mixed_four_panes_never_panics() {
         probe(p_idle_1, 3, None, false, true, None, false),
         probe(p_idle_2, 4, None, false, true, None, false),
     ];
-    let u3 = match_workspace_sessions(&r3_panes, &r3_sessions, &HashMap::new(), &mut last_ts);
+    let u3 = match_workspace_sessions(
+        &r3_panes,
+        &r3_sessions,
+        &HashMap::new(),
+        &empty_claimed,
+        &mut last_ts,
+    );
     assert!(u3.is_empty());
     assert_eq!(last_ts, Some(2000), "双路 working 并发时不得吞掉时间戳");
 
@@ -164,7 +184,13 @@ fn verify_v1_matcher_multi_round_mixed_four_panes_never_panics() {
         probe(p_idle_1, 3, None, false, true, None, false),
         probe(p_idle_2, 4, None, false, false, None, false),
     ];
-    let u4 = match_workspace_sessions(&r4_panes, &r3_sessions, &HashMap::new(), &mut last_ts);
+    let u4 = match_workspace_sessions(
+        &r4_panes,
+        &r3_sessions,
+        &HashMap::new(),
+        &empty_claimed,
+        &mut last_ts,
+    );
     assert_eq!(u4.len(), 1);
     assert_eq!(u4[0].pane_id, p_idle_1);
     assert_eq!(u4[0].session_id, "s-new-2");

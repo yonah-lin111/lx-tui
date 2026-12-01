@@ -1,6 +1,6 @@
 //! `agent_session` 模块单元测试：命令剥离/拼装、5 Agent 发现与切会话防串号匹配。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -402,12 +402,19 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
         osc_title: None,
         is_focused: true,
         is_working: false,
+        was_working_since_sync: false,
         current_session_id: None,
         current_title: None,
         manual: false,
         consumed_argv_session: None,
     }];
-    let updates = match_workspace_sessions(&panes, &sessions, &HashMap::new(), &mut last_ts);
+    let updates = match_workspace_sessions(
+        &panes,
+        &sessions,
+        &HashMap::new(),
+        &HashSet::new(),
+        &mut last_ts,
+    );
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0].session_id, "ses_alpha");
     assert_eq!(
@@ -426,6 +433,7 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
             osc_title: Some("OC | Beta review".into()),
             is_focused: true,
             is_working: false,
+            was_working_since_sync: false,
             current_session_id: Some("ses_alpha".into()),
             current_title: Some("Alpha task".into()),
             manual: false,
@@ -440,14 +448,20 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
             osc_title: Some("OC | Alpha task".into()),
             is_focused: false,
             is_working: false,
+            was_working_since_sync: false,
             current_session_id: None,
             current_title: None,
             manual: false,
             consumed_argv_session: None,
         },
     ];
-    let updates2 =
-        match_workspace_sessions(&panes_switched, &sessions, &HashMap::new(), &mut last_ts);
+    let updates2 = match_workspace_sessions(
+        &panes_switched,
+        &sessions,
+        &HashMap::new(),
+        &HashSet::new(),
+        &mut last_ts,
+    );
     assert_eq!(updates2.len(), 2);
     assert!(
         updates2
@@ -473,7 +487,7 @@ fn matcher_does_not_blindly_bind_old_history_on_cold_start_and_tracks_new_activi
     let mut last_ts: Option<i64> = None;
 
     // 1. 冷启动空白 Codex（无 argv / 无 OSC 标题）：只记录基线 Some(1000)，不盲绑昨天旧会话。
-    let panes = vec![PaneProbeInput {
+    let idle_panes = vec![PaneProbeInput {
         pane_id: pane,
         kind: AgentKind::Codex,
         pid: Some(300),
@@ -481,17 +495,29 @@ fn matcher_does_not_blindly_bind_old_history_on_cold_start_and_tracks_new_activi
         osc_title: None,
         is_focused: true,
         is_working: false,
+        was_working_since_sync: false,
         current_session_id: None,
         current_title: None,
         manual: false,
         consumed_argv_session: None,
     }];
     assert!(
-        match_workspace_sessions(&panes, &old_sessions, &HashMap::new(), &mut last_ts).is_empty()
+        match_workspace_sessions(
+            &idle_panes,
+            &old_sessions,
+            &HashMap::new(),
+            &HashSet::new(),
+            &mut last_ts
+        )
+        .is_empty()
     );
     assert_eq!(last_ts, Some(1000));
 
-    // 2. 用户发消息产生新会话（ts=2000 > 1000）：立即绑定到新会话。
+    // 2. 用户发消息使该窗格进入 Working 并产生新会话（ts=2000 > 1000）：立即绑定到新会话。
+    let working_panes = vec![PaneProbeInput {
+        is_working: true,
+        ..idle_panes[0].clone()
+    }];
     let next_sessions = vec![
         AgentSessionSummary {
             id: "new-2".into(),
@@ -501,17 +527,37 @@ fn matcher_does_not_blindly_bind_old_history_on_cold_start_and_tracks_new_activi
         },
         old_sessions[0].clone(),
     ];
-    let updates = match_workspace_sessions(&panes, &next_sessions, &HashMap::new(), &mut last_ts);
+    let updates = match_workspace_sessions(
+        &working_panes,
+        &next_sessions,
+        &HashMap::new(),
+        &HashSet::new(),
+        &mut last_ts,
+    );
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0].session_id, "new-2");
     assert_eq!(last_ts, Some(2000));
 
-    // 3. 空目录初始化为 Some(0) 后，第一条会话（ts=500）立即绑定，不再漏绑。
+    // 3. 空目录初始化为 Some(0) 后，用户在该窗格发消息（Working）产生第一条会话（ts=500）立即绑定。
     let mut empty_ts: Option<i64> = None;
-    assert!(match_workspace_sessions(&panes, &[], &HashMap::new(), &mut empty_ts).is_empty());
+    assert!(
+        match_workspace_sessions(
+            &idle_panes,
+            &[],
+            &HashMap::new(),
+            &HashSet::new(),
+            &mut empty_ts
+        )
+        .is_empty()
+    );
     assert_eq!(empty_ts, Some(0));
-    let first_updates =
-        match_workspace_sessions(&panes, &old_sessions, &HashMap::new(), &mut empty_ts);
+    let first_updates = match_workspace_sessions(
+        &working_panes,
+        &old_sessions,
+        &HashMap::new(),
+        &HashSet::new(),
+        &mut empty_ts,
+    );
     assert_eq!(first_updates.len(), 1);
     assert_eq!(first_updates[0].session_id, "old-1");
 }
@@ -537,13 +583,21 @@ fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title
         osc_title: None,
         is_focused: true,
         is_working: true,
+        was_working_since_sync: true,
         current_session_id: Some("manual-ses".into()),
         current_title: Some("Manual".into()),
         manual: true,
         consumed_argv_session: None,
     }];
     assert!(
-        match_workspace_sessions(&manual_panes, &sessions, &HashMap::new(), &mut ts).is_empty()
+        match_workspace_sessions(
+            &manual_panes,
+            &sessions,
+            &HashMap::new(),
+            &HashSet::new(),
+            &mut ts
+        )
+        .is_empty()
     );
 
     let mut ts2 = Some(1000);
@@ -556,6 +610,7 @@ fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title
             osc_title: None,
             is_focused: true,
             is_working: true,
+            was_working_since_sync: true,
             current_session_id: None,
             current_title: None,
             manual: false,
@@ -569,6 +624,7 @@ fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title
             osc_title: None,
             is_focused: false,
             is_working: true,
+            was_working_since_sync: true,
             current_session_id: None,
             current_title: None,
             manual: false,
@@ -576,7 +632,14 @@ fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title
         },
     ];
     assert!(
-        match_workspace_sessions(&dual_working, &sessions, &HashMap::new(), &mut ts2).is_empty()
+        match_workspace_sessions(
+            &dual_working,
+            &sessions,
+            &HashMap::new(),
+            &HashSet::new(),
+            &mut ts2
+        )
+        .is_empty()
     );
     assert_eq!(ts2, Some(1000), "多路并发歧义不得吞掉时间戳");
 
@@ -604,13 +667,19 @@ fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title
         osc_title: Some("OC | Refactor sidebar".into()),
         is_focused: true,
         is_working: false,
+        was_working_since_sync: false,
         current_session_id: None,
         current_title: None,
         manual: false,
         consumed_argv_session: None,
     }];
-    let matched =
-        match_workspace_sessions(&title_panes, &title_sessions, &HashMap::new(), &mut ts3);
+    let matched = match_workspace_sessions(
+        &title_panes,
+        &title_sessions,
+        &HashMap::new(),
+        &HashSet::new(),
+        &mut ts3,
+    );
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].session_id, "ses_exact_older");
 }
@@ -647,6 +716,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             osc_title: Some("OC | Bound task".into()),
             is_focused: false,
             is_working: false,
+            was_working_since_sync: false,
             current_session_id: Some("ses_bound".into()),
             current_title: Some("Bound task".into()),
             manual: false,
@@ -660,6 +730,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             osc_title: None,
             is_focused: false,
             is_working: false,
+            was_working_since_sync: false,
             current_session_id: None,
             current_title: None,
             manual: false,
@@ -673,6 +744,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             osc_title: None,
             is_focused: false,
             is_working: false,
+            was_working_since_sync: false,
             current_session_id: None,
             current_title: None,
             manual: false,
@@ -683,12 +755,13 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
         &panes_zero_focused,
         &sessions,
         &HashMap::new(),
+        &HashSet::new(),
         &mut ts_zero_focused,
     );
-    assert!(updates.is_empty(), "无唯一聚焦空闲窗格时不得盲绑");
+    assert!(updates.is_empty(), "全部空闲窗格时不得盲绑");
     assert_eq!(ts_zero_focused, Some(2000), "无法唯一归属时照常推进时间戳");
 
-    // 2. 正向保持：2 个未绑定空闲窗格中恰有 1 个聚焦，正常归属该窗格。
+    // 2. 即使 2 个未绑定空闲窗格中恰有 1 个聚焦，只要从未 Working 也绝不经 Level 3 偷绑。
     let mut ts_one_focused = Some(1000);
     let panes_one_focused = vec![
         PaneProbeInput {
@@ -699,6 +772,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             osc_title: None,
             is_focused: true,
             is_working: false,
+            was_working_since_sync: false,
             current_session_id: None,
             current_title: None,
             manual: false,
@@ -712,6 +786,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             osc_title: None,
             is_focused: false,
             is_working: false,
+            was_working_since_sync: false,
             current_session_id: None,
             current_title: None,
             manual: false,
@@ -722,11 +797,10 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
         &panes_one_focused,
         &sessions,
         &HashMap::new(),
+        &HashSet::new(),
         &mut ts_one_focused,
     );
-    assert_eq!(updates_one.len(), 1);
-    assert_eq!(updates_one[0].pane_id, pane_b);
-    assert_eq!(updates_one[0].session_id, "ses_new");
+    assert!(updates_one.is_empty(), "空闲聚焦新窗格绝不经 Level 3 盲绑");
     assert_eq!(ts_one_focused, Some(2000));
 
     // 3. 防御性多焦点：2 个未绑定空闲窗格均标记 focused，不 panic、不歧义绑定且推进时间戳。
@@ -740,6 +814,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             osc_title: None,
             is_focused: true,
             is_working: false,
+            was_working_since_sync: false,
             current_session_id: None,
             current_title: None,
             manual: false,
@@ -753,6 +828,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             osc_title: None,
             is_focused: true,
             is_working: false,
+            was_working_since_sync: false,
             current_session_id: None,
             current_title: None,
             manual: false,
@@ -763,8 +839,330 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
         &panes_multi_focused,
         &sessions,
         &HashMap::new(),
+        &HashSet::new(),
         &mut ts_multi_focused,
     );
     assert!(updates_multi.is_empty());
     assert_eq!(ts_multi_focused, Some(2000));
+}
+
+#[test]
+fn matcher_lx_disables_osc_title_and_level3_heuristics_allowing_only_explicit_argv() {
+    let pane_t2 = PaneId::alloc();
+    let pane_argv = PaneId::alloc();
+    let sessions = vec![AgentSessionSummary {
+        id: "ses_lx_active".into(),
+        title: Some("Analyze project agents".into()),
+        updated_at_ms: 5000,
+        viewed_at_ms: None,
+    }];
+
+    // 场景 1 & 2：同工作区 T1 已绑定 ses_lx_active（经 pre_claimed 传入或即使未传入），
+    // 新建空白 Lx 窗格 T2（聚焦、空闲、哪怕 OSC 标题偶然一致且时间戳递增）绝不走 Level 2/3。
+    let mut last_ts = Some(1000);
+    let pre_claimed = HashSet::from(["ses_lx_active".to_string()]);
+    let blank_lx = vec![PaneProbeInput {
+        pane_id: pane_t2,
+        kind: AgentKind::Lx,
+        pid: Some(501),
+        argv: vec!["lx".into(), "chat".into()],
+        osc_title: Some("lx · Analyze project agents".into()),
+        is_focused: true,
+        is_working: true,
+        was_working_since_sync: true,
+        current_session_id: None,
+        current_title: None,
+        manual: false,
+        consumed_argv_session: None,
+    }];
+    let updates_with_claimed = match_workspace_sessions(
+        &blank_lx,
+        &sessions,
+        &HashMap::new(),
+        &pre_claimed,
+        &mut last_ts,
+    );
+    assert!(
+        updates_with_claimed.is_empty(),
+        "空白 Lx 绝不复用已占用会话"
+    );
+    assert_eq!(last_ts, Some(1000), "Lx 不得污染时间戳基线");
+
+    // 即使 pre_claimed 为空，空白 Lx 仍禁用 Level 2 OSC 标题与 Level 3 时间增量。
+    let updates_unclaimed = match_workspace_sessions(
+        &blank_lx,
+        &sessions,
+        &HashMap::new(),
+        &HashSet::new(),
+        &mut last_ts,
+    );
+    assert!(
+        updates_unclaimed.is_empty(),
+        "空白 Lx 禁用 Level 2/3，不得按标题或时间戳绑定"
+    );
+    assert_eq!(last_ts, Some(1000));
+
+    // 仅当 Lx 显式携带未消费 `--session` argv 时，允许经 Level 1 锚定。
+    let argv_lx = vec![PaneProbeInput {
+        pane_id: pane_argv,
+        kind: AgentKind::Lx,
+        pid: Some(502),
+        argv: vec![
+            "lx".into(),
+            "chat".into(),
+            "--session".into(),
+            "ses_lx_active".into(),
+        ],
+        osc_title: None,
+        is_focused: true,
+        is_working: false,
+        was_working_since_sync: false,
+        current_session_id: None,
+        current_title: None,
+        manual: false,
+        consumed_argv_session: None,
+    }];
+    let argv_updates = match_workspace_sessions(
+        &argv_lx,
+        &sessions,
+        &HashMap::new(),
+        &HashSet::new(),
+        &mut last_ts,
+    );
+    assert_eq!(argv_updates.len(), 1);
+    assert_eq!(argv_updates[0].pane_id, pane_argv);
+    assert_eq!(argv_updates[0].session_id, "ses_lx_active");
+    assert_eq!(
+        argv_updates[0].mark_argv_consumed,
+        Some((502, "ses_lx_active".to_string()))
+    );
+}
+
+#[test]
+fn matcher_external_idle_new_pane_never_steals_from_working_or_external_activity() {
+    let pane_working = PaneId::alloc();
+    let pane_new_idle = PaneId::alloc();
+
+    // 场景 3：T1（Codex 已绑定旧会话、正在 Working 切到新会话）+ T2（新建、未绑定、空闲、聚焦）。
+    // 活跃新会话必须归属 T1，绝不被空闲的 T2 抢走。
+    let mut ts = Some(1000);
+    let sessions = vec![
+        AgentSessionSummary {
+            id: "codex_old".into(),
+            title: Some("Old session".into()),
+            updated_at_ms: 900,
+            viewed_at_ms: None,
+        },
+        AgentSessionSummary {
+            id: "codex_new".into(),
+            title: Some("Switched session".into()),
+            updated_at_ms: 2500,
+            viewed_at_ms: None,
+        },
+    ];
+    let panes = vec![
+        PaneProbeInput {
+            pane_id: pane_working,
+            kind: AgentKind::Codex,
+            pid: Some(601),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: false,
+            is_working: true,
+            was_working_since_sync: true,
+            current_session_id: Some("codex_old".into()),
+            current_title: Some("Old session".into()),
+            manual: false,
+            consumed_argv_session: None,
+        },
+        PaneProbeInput {
+            pane_id: pane_new_idle,
+            kind: AgentKind::Codex,
+            pid: Some(602),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: true,
+            is_working: false,
+            was_working_since_sync: false,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+    ];
+    let pre_claimed = HashSet::from(["codex_old".to_string()]);
+    let updates =
+        match_workspace_sessions(&panes, &sessions, &HashMap::new(), &pre_claimed, &mut ts);
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].pane_id, pane_working);
+    assert_eq!(updates[0].session_id, "codex_new");
+    assert_eq!(ts, Some(2500));
+
+    // 场景 4：工作区仅有 1 个刚新建的空闲 OpenCode 窗格，外部终端更新了同目录会话：
+    // 因该窗格从未 Working，必须保持未绑定并推进时间戳。
+    let mut ts_single = Some(1000);
+    let single_idle = vec![PaneProbeInput {
+        pane_id: pane_new_idle,
+        kind: AgentKind::OpenCode,
+        pid: Some(603),
+        argv: vec!["opencode".into()],
+        osc_title: None,
+        is_focused: true,
+        is_working: false,
+        was_working_since_sync: false,
+        current_session_id: None,
+        current_title: None,
+        manual: false,
+        consumed_argv_session: None,
+    }];
+    let external_sessions = vec![AgentSessionSummary {
+        id: "ext_ses".into(),
+        title: Some("External terminal task".into()),
+        updated_at_ms: 3000,
+        viewed_at_ms: None,
+    }];
+    let single_updates = match_workspace_sessions(
+        &single_idle,
+        &external_sessions,
+        &HashMap::new(),
+        &HashSet::new(),
+        &mut ts_single,
+    );
+    assert!(
+        single_updates.is_empty(),
+        "单一空闲新窗格绝不吸走外部终端活跃会话"
+    );
+    assert_eq!(ts_single, Some(3000));
+}
+
+#[test]
+fn matcher_external_short_turn_via_was_working_since_sync_and_pre_claimed_protection() {
+    let pane_short = PaneId::alloc();
+    let pane_idle = PaneId::alloc();
+    let pane_other = PaneId::alloc();
+
+    // 场景 5a：短轮次（<1.5s Working -> Idle）窗格 `was_working_since_sync = true` 且唯一时可归属新会话，
+    // 即便同工作区另有聚焦的空闲新窗格也不干扰。
+    let mut ts = Some(1000);
+    let sessions = vec![AgentSessionSummary {
+        id: "ses_short_turn".into(),
+        title: Some("Quick answer".into()),
+        updated_at_ms: 2000,
+        viewed_at_ms: None,
+    }];
+    let panes = vec![
+        PaneProbeInput {
+            pane_id: pane_short,
+            kind: AgentKind::Codex,
+            pid: Some(701),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: false,
+            is_working: false,
+            was_working_since_sync: true,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+        PaneProbeInput {
+            pane_id: pane_idle,
+            kind: AgentKind::Codex,
+            pid: Some(702),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: true,
+            is_working: false,
+            was_working_since_sync: false,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+    ];
+    let updates =
+        match_workspace_sessions(&panes, &sessions, &HashMap::new(), &HashSet::new(), &mut ts);
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].pane_id, pane_short);
+    assert_eq!(updates[0].session_id, "ses_short_turn");
+    assert_eq!(ts, Some(2000));
+
+    // 场景 5b：两个窗格同时在刚过去周期内工作过（短轮次并发歧义），不得盲绑且推进时间戳。
+    let mut ts_ambiguous = Some(1000);
+    let both_recent = vec![
+        PaneProbeInput {
+            pane_id: pane_short,
+            kind: AgentKind::Codex,
+            pid: Some(701),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: true,
+            is_working: false,
+            was_working_since_sync: true,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+        PaneProbeInput {
+            pane_id: pane_other,
+            kind: AgentKind::Codex,
+            pid: Some(703),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: false,
+            is_working: false,
+            was_working_since_sync: true,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+    ];
+    let ambiguous_updates = match_workspace_sessions(
+        &both_recent,
+        &sessions,
+        &HashMap::new(),
+        &HashSet::new(),
+        &mut ts_ambiguous,
+    );
+    assert!(ambiguous_updates.is_empty());
+    assert_eq!(ts_ambiguous, Some(2000));
+
+    // 场景 6：已退出保留窗格绑定着 S1（通过 pre_claimed 传入），新建同类型活跃窗格绝不复用 S1，
+    // 无论是经 Level 2 OSC 标题还是 Level 3 时间增量均被严格拦截。
+    let mut ts_claimed = Some(1000);
+    let pre_claimed = HashSet::from(["ses_retained".to_string()]);
+    let retained_sessions = vec![AgentSessionSummary {
+        id: "ses_retained".into(),
+        title: Some("Retained exited session".into()),
+        updated_at_ms: 4000,
+        viewed_at_ms: None,
+    }];
+    let new_pane = vec![PaneProbeInput {
+        pane_id: pane_idle,
+        kind: AgentKind::OpenCode,
+        pid: Some(704),
+        argv: vec!["opencode".into()],
+        osc_title: Some("OC | Retained exited session".into()),
+        is_focused: true,
+        is_working: true,
+        was_working_since_sync: true,
+        current_session_id: None,
+        current_title: None,
+        manual: false,
+        consumed_argv_session: None,
+    }];
+    let claimed_updates = match_workspace_sessions(
+        &new_pane,
+        &retained_sessions,
+        &HashMap::new(),
+        &pre_claimed,
+        &mut ts_claimed,
+    );
+    assert!(
+        claimed_updates.is_empty(),
+        "pre_claimed 保护已退出保留窗格的会话不被新建窗格抢占"
+    );
+    assert_eq!(ts_claimed, Some(4000));
 }

@@ -271,6 +271,9 @@ pub(crate) fn poll_active_agents_with_tracker(
                         t.clear_consumed_argv(id);
                     }
                     t.record_foreground_process(id, info.pid, info.argv.clone());
+                    if snap.state == crate::detect::AgentState::Working {
+                        t.mark_working(id);
+                    }
                 }
             } else if snapshot.is_none() {
                 target.terminal_agent_pid = None;
