@@ -18,6 +18,7 @@ pub mod mcp;
 pub mod openclaw;
 pub mod platform;
 pub mod pty;
+pub mod remote;
 pub mod settings;
 pub mod skills;
 pub mod terminal;

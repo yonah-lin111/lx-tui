@@ -38,17 +38,17 @@
 
 ## P2. 内置纯 Rust SSH 客户端（`src/remote/`）
 
-- [ ] 新建 `src/remote/mod.rs` 与 `src/remote/client.rs`，并在 `src/lib.rs` 注册 `pub mod remote;`。
-  - [ ] 定义 `RemoteConnectTarget`（自定义脱敏 `Debug`）、`RemoteConnectError`（`Timeout` / `Unreachable` / `HostKeyMismatch { expected, observed }` / `AuthFailed` / `Protocol`）、`RemoteConnectOutcome`、`RemoteSshSession`。
-  - [ ] 实现 `SshClientHandler::check_server_key`（TOFU：无预期指纹则记录并放行；有预期指纹则精确比对，不一致记录 mismatch 并返回 `Ok(false)` 在发送密码前中止握手）。
-  - [ ] 实现 `authenticate_with_password_fallback`：先 `authenticate_password`，若服务端拒绝且返回 `MethodKind::KeyboardInteractive`（覆盖 macOS PAM 默认配置）则自动完成 `keyboard-interactive` 问答（上限 4 轮）。
-  - [ ] 实现 `connect_ssh`：配置 `nodelay: true`、`inactivity_timeout: None`、`keepalive_interval: Some(30s)`、`keepalive_max: 3`；受 10s `tokio::time::timeout` 保护完成建连 → 认证 → `channel_open_session` → `request_pty("xterm-256color", cols, rows, 0, 0, &[])` → `request_shell(true)`。
-  - [ ] 实现双向 `tokio::select!` I/O 泵：处理 `RemoteCommand::{Write, Resize, Disconnect}` 与 `ChannelMsg::{Data, ExtendedData, ExitStatus, Eof, Close}`；退出时执行带 300ms 超时的 `channel.close()` + `handle.disconnect()`，仅非主动关闭时回调 `PtyEvent::Exited`。
-  - [ ] 实现 `RemoteSshSession::{token, write, resize, kill, shutdown}` 与 `Drop`（兜底置位 `closed` + `abort()`，彻底防止任务/连接泄漏）。
-- [ ] 新建单元测试 `src/remote/tests.rs`：
-  - [ ] `RemoteConnectTarget` 的 `Debug` 脱敏断言；
-  - [ ] TOFU 状态机（首次学习 / 匹配放行 / 不匹配拦截）；
-  - [ ] `RemoteSshSession::resize` 同尺寸去重、`write` 在关闭后返回 `BrokenPipe`、`kill` / `shutdown` / `Drop` 正确中止后台任务断言。
+- [x] 新建 `src/remote/mod.rs` 与 `src/remote/client.rs`，并在 `src/lib.rs` 注册 `pub mod remote;`。
+  - [x] 定义 `RemoteConnectTarget`（自定义脱敏 `Debug`）、`RemoteConnectError`（`Timeout` / `Unreachable` / `HostKeyMismatch { expected, observed }` / `AuthFailed` / `Protocol`）、`RemoteConnectOutcome`、`RemoteSshSession`。
+  - [x] 实现 `SshClientHandler::check_server_key`（TOFU：无预期指纹则记录并放行；有预期指纹则精确比对，不一致记录 mismatch 并返回 `Ok(false)` 在发送密码前中止握手）。
+  - [x] 实现 `authenticate_with_password_fallback`：先 `authenticate_password`，若服务端拒绝且返回 `MethodKind::KeyboardInteractive`（覆盖 macOS PAM 默认配置）则自动完成 `keyboard-interactive` 问答（上限 4 轮）。
+  - [x] 实现 `connect_ssh`：配置 `nodelay: true`、`inactivity_timeout: None`、`keepalive_interval: Some(30s)`、`keepalive_max: 3`；受 10s `tokio::time::timeout` 保护完成建连 → 认证 → `channel_open_session` → `request_pty("xterm-256color", cols, rows, 0, 0, &[])` → `request_shell(true)`。
+  - [x] 实现双向 `tokio::select!` I/O 泵：处理 `RemoteCommand::{Write, Resize, Disconnect}` 与 `ChannelMsg::{Data, ExtendedData, ExitStatus, Eof, Close}`；退出时执行带 300ms 超时的 `channel.close()` + `handle.disconnect()`，仅非主动关闭时回调 `PtyEvent::Exited`。
+  - [x] 实现 `RemoteSshSession::{token, write, resize, kill, shutdown}` 与 `Drop`（兜底置位 `closed` + `abort()`，彻底防止任务/连接泄漏）。
+- [x] 新建单元测试 `src/remote/tests.rs`：
+  - [x] `RemoteConnectTarget` 的 `Debug` 脱敏断言；
+  - [x] TOFU 状态机（首次学习 / 匹配放行 / 不匹配拦截）；
+  - [x] `RemoteSshSession::resize` 同尺寸去重、`write` 在关闭后返回 `BrokenPipe`、`kill` / `shutdown` / `Drop` 正确中止后台任务断言。
 
 ---
 
