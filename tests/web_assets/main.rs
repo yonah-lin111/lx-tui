@@ -11,6 +11,7 @@ mod glass;
 mod hooks;
 mod i18n;
 mod openclaw;
+mod remote;
 
 use std::collections::HashSet;
 use std::fs;
@@ -35,6 +36,7 @@ const SCRIPTS: &[&str] = &[
     "settings_hooks.js",
     "settings_openclaw.js",
     "settings_ai_web.js",
+    "settings_remote.js",
     "usage_charts.js",
     "usage.js",
     "todo_charts.js",

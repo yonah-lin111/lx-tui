@@ -674,7 +674,9 @@ impl Persistence {
             | Effect::CancelUserShells { .. }
             | Effect::RefreshMcpCatalog { .. }
             | Effect::RestartMcpServer { .. }
-            | Effect::RestartPanePty { .. } => {
+            | Effect::RestartPanePty { .. }
+            | Effect::ConnectRemoteHost { .. }
+            | Effect::DisconnectRemoteHost { .. } => {
                 tracing::warn!("user shell/mcp/pty effect reached persistence pump");
                 false
             }
@@ -769,6 +771,8 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::RefreshMcpCatalog { .. }
             | Effect::RestartMcpServer { .. }
             | Effect::RestartPanePty { .. }
+            | Effect::ConnectRemoteHost { .. }
+            | Effect::DisconnectRemoteHost { .. }
             | Effect::ChangeSessionCwd { .. }
     )
 }

@@ -77,7 +77,7 @@ fn glass_tabs_lock_pill_to_active_and_distinguish_text_states() {
             "web.js must not retain hover/focus pill tracking symbol `{forbidden}`"
         );
     }
-    // 5 个设置列表重绘时必须通过 clearSegmentList 保留 .seg-pill，保证切项平滑滑动。
+    // 设置列表重绘时必须通过 clearSegmentList 保留 .seg-pill，保证切项平滑滑动。
     for script in [
         "settings.js",
         "settings_models.js",
@@ -85,6 +85,7 @@ fn glass_tabs_lock_pill_to_active_and_distinguish_text_states() {
         "settings_skills.js",
         "settings_subagents.js",
         "settings_hooks.js",
+        "settings_remote.js",
     ] {
         assert!(
             read(script).contains("clearSegmentList("),

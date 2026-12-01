@@ -72,7 +72,8 @@ pub use openclaw::OpenClawRuntimeState;
 pub use openclaw_notice::{MAX_OPENCLAW_NOTICES, OpenClawNotice, OpenClawNoticeKind};
 pub use pane::{
     AgentPromptRef, AgentSessionBinding, AgentTitleOverride, AgentWorktreeBinding, Direction, Pane,
-    PaneKind, PaneView, PendingAgentLaunch, SidebarAgentEntry, Tab,
+    PaneKind, PaneRemoteState, PaneRemoteStatus, PaneView, PendingAgentLaunch, SidebarAgentEntry,
+    Tab,
 };
 pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory};
 pub use sidebar_agents::AgentPromptPairState;
@@ -332,6 +333,8 @@ pub struct AppState {
     pub sandbox: crate::config::sandbox::SandboxSettings,
     /// OpenClaw 连接与通知配置快照（`config/openclaw.json`）。
     pub openclaw_config: crate::config::openclaw::OpenClawSettings,
+    /// 远程 SSH 终端主机配置快照（`config/remote.json`）：启动加载、设置页保存与磁盘变更后热更新。
+    pub remote_config: crate::config::remote::RemoteSettings,
     /// AI Web 三站点提示词注入配置快照（`config/web.json`）：启动加载、TUI `Shift+Tab` 与设置页保存后热更新。
     pub ai_web_prompts: crate::config::web::AiWebPromptsConfig,
     /// OpenClaw 全局运行态快照（连接状态、Agents/Models/Commands/Tasks/Cron）。
@@ -623,6 +626,7 @@ impl AppState {
             paste_config: crate::config::paste::PasteConfig::default(),
             sandbox: crate::config::sandbox::SandboxSettings::default(),
             openclaw_config: crate::config::openclaw::OpenClawSettings::default(),
+            remote_config: crate::config::remote::RemoteSettings::default(),
             ai_web_prompts: crate::config::web::AiWebPromptsConfig::default(),
             openclaw: OpenClawRuntimeState::default(),
             openclaw_notices: Vec::new(),

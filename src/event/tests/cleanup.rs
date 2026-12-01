@@ -1052,14 +1052,14 @@ async fn shutdown_for_exit_stops_runtimes_ptys_and_all_cached_hook_engines_withi
         reaped_pty.try_reap(),
         "reaped_pty must exit before shutdown"
     );
-    sessions.insert(reaped_pane, reaped_pty);
+    sessions.insert(reaped_pane, reaped_pty.into());
 
     let live_pane = PaneId::alloc();
     let mut live_pty = PtySession::spawn(live_pane, 80, 24, Some(active_repo.clone()), |_| {})
         .expect("spawn live pty");
     let live_pty_pid = live_pty.process_id().expect("live pty pid");
     live_pty.write(b"sleep 30\n").expect("write sleep");
-    sessions.insert(live_pane, live_pty);
+    sessions.insert(live_pane, live_pty.into());
 
     // 3. Hook 缓存：一个已关会话留下来的引擎（带在途异步任务）+ 一个慢 SessionEnd 引擎。
     struct DropFlag(Arc<AtomicBool>);

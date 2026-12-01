@@ -7,13 +7,13 @@ use std::time::Duration;
 use crate::app::effects::{Effect, ReleasedPane};
 use crate::app::state::AppState;
 use crate::db::service::Persistence;
-use crate::pty::PtySession;
 use crate::settings::service::SettingsService;
 use crate::tiling::PaneId;
 use crate::ui;
 
 use super::agent_session::AgentSessionTracker;
 use super::chat::{self, ChatStreams};
+use super::remote::{PaneSession, RemoteConnectManager};
 
 /// 退出阶段并行等待 PTY 进程组 `SIGTERM` 收尾的最大时间预算。
 const PTY_SIGTERM_GRACE: Duration = Duration::from_millis(200);
@@ -53,12 +53,25 @@ pub(crate) fn prune_pane_caches(
 }
 
 /// 处理主 TUI 队列中的 `ReleasePanes` 与 `ReconcileMcpRoots` 效应。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_cleanup_effects(
     state: &mut AppState,
     streams: &mut ChatStreams,
     persistence: &Persistence,
     tracker: &mut AgentSessionTracker,
     cache: &mut ui::RenderCache,
+) -> bool {
+    apply_cleanup_effects_with_remote(state, streams, persistence, tracker, cache, None)
+}
+
+/// 处理主 TUI 队列中的 `ReleasePanes` 与 `ReconcileMcpRoots` 效应，并同步取消已关闭窗格的在途远程连接。
+pub(crate) fn apply_cleanup_effects_with_remote(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    tracker: &mut AgentSessionTracker,
+    cache: &mut ui::RenderCache,
+    mut remote_mgr: Option<&mut RemoteConnectManager>,
 ) -> bool {
     let mut released = Vec::new();
     let mut mcp_roots: Option<Vec<PathBuf>> = None;
@@ -74,6 +87,11 @@ pub(crate) fn apply_cleanup_effects(
 
     let mut changed = false;
     if !released.is_empty() {
+        if let Some(ref mut mgr) = remote_mgr {
+            for item in &released {
+                mgr.cancel(item.pane);
+            }
+        }
         changed |= release_panes(state, streams, persistence, &released);
         prune_pane_caches(state, tracker, cache);
     }
@@ -309,7 +327,7 @@ impl ExitCleanupReport {
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn shutdown_for_exit(
     state: &mut AppState,
-    sessions: Option<&mut HashMap<PaneId, PtySession>>,
+    sessions: Option<&mut HashMap<PaneId, PaneSession>>,
     chat_streams: &mut ChatStreams,
     persistence: &mut Persistence,
     settings_service: Option<&SettingsService>,
@@ -386,13 +404,24 @@ pub(crate) async fn shutdown_for_exit(
     report
 }
 
-async fn shutdown_all_ptys(sessions: &mut HashMap<PaneId, PtySession>) -> usize {
+async fn shutdown_all_ptys(sessions: &mut HashMap<PaneId, PaneSession>) -> usize {
     let count = sessions.len();
     if count == 0 {
         return 0;
     }
+    // 先通知本地 PTY 进程组优雅退出，再并发限时优雅断开所有远端 SSH 会话。
     for session in sessions.values() {
         session.send_group_sigterm();
+    }
+    {
+        let remote_shutdowns: Vec<_> = sessions
+            .values_mut()
+            .filter(|s| s.is_remote())
+            .map(PaneSession::shutdown_remote)
+            .collect();
+        if !remote_shutdowns.is_empty() {
+            futures::future::join_all(remote_shutdowns).await;
+        }
     }
     let deadline = tokio::time::Instant::now() + PTY_SIGTERM_GRACE;
     while tokio::time::Instant::now() < deadline {

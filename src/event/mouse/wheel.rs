@@ -7,8 +7,8 @@ use ratatui::layout::Rect;
 
 use crate::app::state::{AppState, PaneKind, PaneView};
 use crate::app::update::{self, WHEEL_LINES};
+use crate::event::remote::PaneSession;
 use crate::input;
-use crate::pty::PtySession;
 use crate::terminal::WheelRouting;
 use crate::tiling::PaneId;
 use crate::ui;
@@ -181,7 +181,7 @@ fn wheel_prompt_todo_selection(
 /// 前两种由应用接管滚动，本地视口吸回底部；返回事件是否被消费（需要重绘）。
 pub(crate) fn handle_pane_wheel(
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     pane: PaneId,
     inner: Rect,
     mouse: &MouseEvent,
@@ -235,7 +235,7 @@ pub(crate) fn handle_pane_wheel(
 /// 拖拽与无按键移动还需应用分别开启 1002/1003 才上报，避免多发未订阅的事件。
 pub(crate) fn forward_pane_mouse_event(
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     pane: PaneId,
     inner: Rect,
     mouse: &MouseEvent,
@@ -282,7 +282,7 @@ pub(crate) fn forward_pane_mouse_event(
 pub(crate) fn handle_mouse_wheel(
     mouse: &MouseEvent,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     geometry: &Geometry,
     cache: &mut ui::RenderCache,
     dirty: &mut bool,

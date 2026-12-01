@@ -10,8 +10,8 @@ use crate::app::overlay::Overlay;
 use crate::app::state::AppState;
 use crate::app::update;
 use crate::config::Config;
+use crate::event::remote::PaneSession;
 use crate::platform::PointerShape;
-use crate::pty::PtySession;
 use crate::tiling::{self, PaneId};
 use crate::ui;
 
@@ -55,7 +55,7 @@ pub(crate) fn reset_pointer_shape() {
 pub(crate) fn handle_mouse_moved(
     mouse: &MouseEvent,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     geometry: &Geometry,
     config: &Config,
     cache: &mut ui::RenderCache,

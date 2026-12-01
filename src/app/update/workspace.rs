@@ -320,7 +320,7 @@ pub(crate) fn switch_cwd_command(path: &Path) -> Vec<u8> {
 }
 
 /// 切换终端窗格到工作区固定路径：返回写入目标窗格的 `cd` 命令；
-/// 工作区无固定路径、目标窗格已不存在或非终端时返回 None。
+/// 工作区无固定路径、目标窗格已不存在、处于远程连接态或非终端时返回 None。
 pub(crate) fn switch_to_workspace_cwd(
     state: &AppState,
     workspace: usize,
@@ -330,6 +330,9 @@ pub(crate) fn switch_to_workspace_cwd(
     let ws = state.workspaces.get(workspace)?;
     let path = ws.cwd.as_deref()?;
     let pane_state = ws.tabs.get(tab)?.pane(pane)?;
+    if pane_state.is_remote_connected() {
+        return None;
+    }
     (pane_state.kind == PaneKind::Terminal).then(|| (pane, switch_cwd_command(path)))
 }
 

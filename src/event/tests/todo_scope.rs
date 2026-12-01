@@ -11,7 +11,7 @@ fn todo_scope_list_mouse_keyboard_wheel_scrollbar_and_menu_wiring() {
 
     struct Env {
         state: AppState,
-        sessions: HashMap<PaneId, PtySession>,
+        sessions: HashMap<PaneId, super::super::remote::PaneSession>,
         geo: super::super::session::Geometry,
         config: Config,
         cache: ui::RenderCache,

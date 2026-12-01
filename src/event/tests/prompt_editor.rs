@@ -85,18 +85,19 @@ fn ctrl_s_ignores_empty_prompt_content() {
     let mut sessions = HashMap::new();
     let mut dirty = false;
     state.set_focus(crate::app::state::FocusedContainer::Prompt);
-    let press =
-        |state: &mut AppState, sessions: &mut HashMap<PaneId, PtySession>, dirty: &mut bool| {
-            handle_terminal_event(
-                TerminalEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)),
-                state,
-                sessions,
-                &geo,
-                &config,
-                &mut ui::RenderCache::default(),
-                dirty,
-            );
-        };
+    let press = |state: &mut AppState,
+                 sessions: &mut HashMap<PaneId, super::super::remote::PaneSession>,
+                 dirty: &mut bool| {
+        handle_terminal_event(
+            TerminalEvent::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)),
+            state,
+            sessions,
+            &geo,
+            &config,
+            &mut ui::RenderCache::default(),
+            dirty,
+        );
+    };
 
     // 空草稿：不响应（不开保存选择器、无落库效应）。
     press(&mut state, &mut sessions, &mut dirty);
@@ -312,7 +313,7 @@ fn mouse_status_label_and_clean_button_clear_selection() {
     let mut sessions = HashMap::new();
     let mut dirty = false;
     let click = |state: &mut AppState,
-                 sessions: &mut HashMap<PaneId, PtySession>,
+                 sessions: &mut HashMap<PaneId, super::super::remote::PaneSession>,
                  dirty: &mut bool,
                  x: u16,
                  y: u16| {

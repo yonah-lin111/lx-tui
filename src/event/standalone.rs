@@ -15,6 +15,7 @@ use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 
+use super::remote::PaneSession;
 use crate::app::state::AppState;
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
@@ -22,7 +23,6 @@ use crate::chat::process::ProcessUiEvent;
 use crate::config::Config;
 use crate::db::service::Persistence;
 use crate::mcp::McpEvent;
-use crate::pty::PtySession;
 use crate::settings::service::{McpStatusView, SettingsEvent, SettingsService};
 use crate::tiling::PaneId;
 use crate::tui::Tui;
@@ -449,7 +449,7 @@ async fn run_loop(
             }
             message = receiver.recv() => {
                 if let Some(first) = message {
-                    let mut sessions: HashMap<PaneId, PtySession> = HashMap::new();
+                    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
                     let mut wrote_connect = false;
                     let mut sync_openclaw_status = false;
                     let mut wrote_openclaw = false;

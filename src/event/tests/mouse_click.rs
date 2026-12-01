@@ -523,8 +523,8 @@ fn poll_active_agents_ignores_plain_shell() {
     let mut state = demo_terminal();
     let pane = state.active_tab().layout.focus();
     let mut sessions = HashMap::new();
-    let session = PtySession::spawn(pane, 80, 24, None, |_| {}).expect("shell spawns");
-    sessions.insert(pane, session);
+    let session = crate::pty::PtySession::spawn(pane, 80, 24, None, |_| {}).expect("shell spawns");
+    sessions.insert(pane, session.into());
 
     assert!(
         !poll_active_agents(&mut state, &sessions),

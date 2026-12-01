@@ -13,6 +13,7 @@ mod mcp;
 mod models;
 mod openclaw;
 mod page;
+mod remote;
 mod sandbox;
 mod skills;
 mod subagents;
@@ -128,6 +129,8 @@ pub enum SettingsEvent {
     HooksChanged,
     /// AI Web 三站点提示词注入配置已保存（热更新到运行中 `AppState`）。
     AiWebPromptsChanged(Box<crate::config::web::AiWebPromptsConfig>),
+    /// 远程 SSH 主机配置已保存（热更新到运行中 `AppState`）。
+    RemoteChanged(Box<crate::config::remote::RemoteSettings>),
 }
 
 /// 服务共享状态：token、事件发送端、命令快照与关闭标记。
@@ -347,6 +350,15 @@ impl ServiceState {
             Some(root) => root.join("config").join("web.json"),
             None => crate::config::web::ai_web_config_path()
                 .unwrap_or_else(|_| PathBuf::from("config/web.json")),
+        }
+    }
+
+    /// 远程 SSH 主机配置文件（`config/remote.json`）路径：测试注入的用户根优先。
+    pub(super) fn remote_path(&self) -> PathBuf {
+        match self.user_root() {
+            Some(root) => root.join("config").join("remote.json"),
+            None => crate::config::remote::remote_config_path()
+                .unwrap_or_else(|_| PathBuf::from("config/remote.json")),
         }
     }
 }

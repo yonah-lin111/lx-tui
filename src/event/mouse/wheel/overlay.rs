@@ -94,6 +94,17 @@ pub(super) fn handle_overlay_wheel(
         }
         return true;
     }
+    if let Some(crate::app::overlay::Overlay::RemoteConnect(dialog)) = state.overlay.as_ref()
+        && let Some(shell) = ui::overlay::remote_connect_shell(geometry.screen, dialog.rows.len())
+        && shell.area.contains((mouse.column, mouse.row).into())
+    {
+        let visible = ui::overlay::remote_connect_max_rows(&shell);
+        let start = ui::overlay::remote_connect_visible_start(dialog, visible);
+        if update::scroll_remote_connect(state, delta, start, visible) {
+            *dirty = true;
+        }
+        return true;
+    }
     if let Some(crate::app::overlay::Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
         && let Some(shell) = ui::overlay::move_todo_shell(geometry.screen, dialog)
         && shell.area.contains((mouse.column, mouse.row).into())

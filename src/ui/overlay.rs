@@ -12,6 +12,7 @@ mod new_agent;
 pub mod openclaw_notice;
 pub mod openclaw_tasks;
 mod referenced;
+mod remote_connect;
 pub mod save_draft;
 
 pub use agent_title::{
@@ -60,6 +61,11 @@ pub use referenced::{
     referenced_menu_row_at, referenced_search_copy_at, referenced_search_item_at,
     referenced_search_layout,
 };
+pub use remote_connect::{
+    RemoteConnectButton, remote_connect_button_at, remote_connect_max_rows, remote_connect_row_at,
+    remote_connect_rows_rect, remote_connect_scrollbar, remote_connect_search_rect,
+    remote_connect_shell, remote_connect_visible_start,
+};
 pub use save_draft::*;
 
 #[cfg(test)]
@@ -76,6 +82,7 @@ use referenced::{
     render_referenced_input, render_referenced_menu, render_referenced_menu_footer,
     render_referenced_search, render_referenced_search_footer,
 };
+use remote_connect::render_remote_connect;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -155,6 +162,7 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
             render_hook_review(frame, screen, dialog);
             None
         }
+        Overlay::RemoteConnect(dialog) => render_remote_connect(frame, screen, dialog),
     }
 }
 

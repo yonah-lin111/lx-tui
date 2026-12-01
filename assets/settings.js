@@ -74,6 +74,7 @@ function showTab(name) {
   if (!TAB_KEYS.includes(name)) { return; }
   resetWebSearchReveals();
   if (typeof resetOpenClawTokenReveal === 'function') { resetOpenClawTokenReveal(); }
+  if (typeof resetRemotePasswordReveal === 'function') { resetRemotePasswordReveal(); }
   for (const key of TAB_KEYS) {
     const active = key === name;
     document.getElementById('tab-' + key).classList.toggle('active', active);
@@ -99,6 +100,7 @@ function showTab(name) {
   if (name === 'skills' && (typeof skillsState === 'undefined' || skillsState === null)) { loadSkills(); }
   if (name === 'sandbox' && (typeof sandboxState === 'undefined' || sandboxState === null)) { loadSandbox(); }
   if (name === 'openclaw' && (typeof openclawState === 'undefined' || openclawState === null)) { loadOpenClaw(); }
+  if (name === 'remote' && (typeof remoteState === 'undefined' || remoteState === null) && typeof loadRemote === 'function') { loadRemote(false); }
   if ((name === 'deepseek' || name === 'gemini' || name === 'grok')
       && typeof loadAiWeb === 'function' && !aiWebLoaded) {
     loadAiWeb(false);
@@ -119,7 +121,7 @@ function showTab(name) {
 // 每个视图注册一个控制器（isDirty/save/reset），标题行右侧只有这一套按钮；
 // 页面内不再有其它保存入口。状态圆点：绿=已保存，白=未保存，红=保存失败，灰脉冲=保存中。
 const actionBars = {};
-const TAB_KEYS = ['general', 'sandbox', 'openclaw', 'deepseek', 'gemini', 'grok', 'prompt', 'todo', 'model', 'provider', 'mcp', 'skills', 'subagents', 'hooks'];
+const TAB_KEYS = ['general', 'sandbox', 'openclaw', 'remote', 'deepseek', 'gemini', 'grok', 'prompt', 'todo', 'model', 'provider', 'mcp', 'skills', 'subagents', 'hooks'];
 let settingsSaving = false;
 let settingsFailed = false;
 function anySettingsDirty() {
@@ -892,6 +894,7 @@ function refreshSettingsI18n() {
   if (typeof renderPasteItems === 'function') { renderPasteItems(); }
   if (typeof renderTodoTypes === 'function') { renderTodoTypes(); }
   if (typeof refreshModelI18n === 'function') { refreshModelI18n(); }
+  if (typeof renderRemoteView === 'function') { renderRemoteView(); }
   refreshActionBars();
 }
 
@@ -950,7 +953,8 @@ function initSettingsView() {
     ['mcp-resizer', '#view-mcp .models-grid'],
     ['skill-resizer', '#view-skills .models-grid'],
     ['subagent-resizer', '#view-subagents .models-grid'],
-    ['hooks-resizer', '#view-hooks .models-grid']
+    ['hooks-resizer', '#view-hooks .models-grid'],
+    ['remote-resizer', '#view-remote .models-grid']
   ]) {
     let listWidth = 220;
     setupResizer(

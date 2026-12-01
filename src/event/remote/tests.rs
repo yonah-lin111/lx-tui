@@ -1,0 +1,610 @@
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::PathBuf;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
+use std::time::{Duration, Instant};
+
+use ratatui::layout::Rect;
+use tokio::sync::mpsc;
+
+use crate::app::effects::Effect;
+use crate::app::overlay::{Menu, MenuCommand, Overlay, OverlayTarget, RemoteConnectDialog};
+use crate::app::state::{
+    AgentSessionBinding, AgentTitleOverride, AgentWorktreeBinding, AppState, PaneRemoteState,
+    PaneRemoteStatus, PendingAgentLaunch,
+};
+use crate::app::toast::ToastKind;
+use crate::config::remote::{ParsedRemoteAddr, RemoteHostConfig, RemoteSettings, save_remote_to};
+use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
+use crate::event::session;
+use crate::remote::{RemoteConnectError, RemoteSshSession};
+use crate::tiling::PaneId;
+
+use super::{
+    PaneSession, RemoteConnectManager, disconnect_remote_pane, handle_remote_connect_failed,
+    handle_remote_connected, handle_remote_connected_with_config_path, handle_remote_session_exit,
+};
+
+fn temp_remote_config_path(label: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "lx-tui-event-remote-{label}-{}-{seq}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join("remote.json")
+}
+
+fn dummy_remote_session(token: u64) -> (RemoteSshSession, Arc<AtomicBool>) {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let closed = Arc::new(AtomicBool::new(false));
+    let task_closed = Arc::clone(&closed);
+    let task = tokio::spawn(async move {
+        while rx.recv().await.is_some() {}
+        task_closed.store(true, Ordering::Release);
+    });
+    let session = RemoteSshSession::from_parts(tx, task, Arc::clone(&closed), (80, 24), token);
+    (session, closed)
+}
+
+#[tokio::test]
+async fn connect_failure_clears_connecting_and_preserves_local_pane() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    let mut mgr = RemoteConnectManager::new();
+    let cid = mgr.alloc_id();
+    let task = tokio::spawn(async {});
+    mgr.insert_with_id(pane, cid, task);
+
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.10".into(),
+        status: PaneRemoteStatus::Connecting { connect_id: cid },
+    });
+
+    handle_remote_connect_failed(
+        &mut state,
+        &mut mgr,
+        pane,
+        cid,
+        "ubuntu@192.168.1.10".into(),
+        RemoteConnectError::AuthFailed,
+    );
+
+    let pane_state = state.pane_anywhere(pane).expect("pane");
+    assert!(pane_state.remote.is_none());
+    assert!(!pane_state.exited);
+    let toast = state.toast.as_ref().expect("danger toast");
+    assert_eq!(toast.kind, ToastKind::Danger);
+    assert!(toast.message.contains("authentication failed"));
+}
+
+#[tokio::test]
+async fn connect_success_replaces_session_and_stale_connect_kills_late_session() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
+    let mut mgr = RemoteConnectManager::new();
+
+    // 1. 正常成功路径
+    let cid = mgr.alloc_id();
+    mgr.insert_with_id(pane, cid, tokio::spawn(async {}));
+    let (session1, closed1) = dummy_remote_session(101);
+    let addr = ParsedRemoteAddr {
+        ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
+        port: 22,
+    };
+
+    handle_remote_connected(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        None,
+        pane,
+        cid,
+        "remote-1".into(),
+        "ubuntu@192.168.1.10".into(),
+        addr,
+        None,
+        session1,
+    );
+
+    assert!(sessions.get(&pane).is_some_and(PaneSession::is_remote));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .is_remote_connected()
+    );
+    assert!(!closed1.load(Ordering::Acquire));
+
+    // 2. 过期 connect_id 回投必须立刻 kill 迟到会话，不能泄漏也不能覆盖当前会话
+    let (late_session, late_closed) = dummy_remote_session(202);
+    handle_remote_connected(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        None,
+        pane,
+        cid + 99,
+        "remote-2".into(),
+        "root@10.0.0.2".into(),
+        addr,
+        None,
+        late_session,
+    );
+    assert!(late_closed.load(Ordering::Acquire));
+    assert_eq!(sessions.get(&pane).map(PaneSession::token), Some(101));
+}
+
+#[tokio::test]
+async fn disconnect_and_remote_exit_release_session_and_reset_pane() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
+    let mut mgr = RemoteConnectManager::new();
+
+    let (session, closed) = dummy_remote_session(55);
+    sessions.insert(pane, PaneSession::Remote(session));
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.10".into(),
+        status: PaneRemoteStatus::Connected,
+    });
+
+    assert!(disconnect_remote_pane(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        pane
+    ));
+    assert!(closed.load(Ordering::Acquire));
+    assert!(!sessions.contains_key(&pane));
+    assert!(state.pane_anywhere(pane).expect("pane").remote.is_none());
+
+    // 远端自然退出也会释放远程会话、清空 remote 状态并自动重起本地 shell
+    let (session2, closed2) = dummy_remote_session(77);
+    sessions.insert(pane, PaneSession::Remote(session2));
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.10".into(),
+        status: PaneRemoteStatus::Connected,
+    });
+    let (tx, _rx) = mpsc::unbounded_channel();
+    assert!(handle_remote_session_exit(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        &tx,
+        None,
+        pane,
+        77
+    ));
+    assert!(closed2.load(Ordering::Acquire));
+    assert!(state.pane_anywhere(pane).expect("pane").remote.is_none());
+    // 已自动拉起新的本地 PTY（非 Remote）。
+    assert!(sessions.get(&pane).is_some_and(|s| !s.is_remote()));
+    for (_, mut s) in sessions.drain() {
+        s.terminate(true);
+    }
+}
+
+#[tokio::test]
+async fn manager_prune_and_abort_all_cancel_inflight_tasks() {
+    let mut mgr = RemoteConnectManager::new();
+    let p1 = PaneId::alloc();
+    let p2 = PaneId::alloc();
+
+    let dropped1 = Arc::new(AtomicBool::new(false));
+    let dropped2 = Arc::new(AtomicBool::new(false));
+    let ready = Arc::new(tokio::sync::Notify::new());
+
+    struct Guard(Arc<AtomicBool>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    let d1 = Arc::clone(&dropped1);
+    let r1 = Arc::clone(&ready);
+    let t1 = tokio::spawn(async move {
+        let _g = Guard(d1);
+        r1.notify_one();
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    });
+    ready.notified().await;
+    let c1 = mgr.alloc_id();
+    mgr.insert_with_id(p1, c1, t1);
+
+    let d2 = Arc::clone(&dropped2);
+    let r2 = Arc::clone(&ready);
+    let t2 = tokio::spawn(async move {
+        let _g = Guard(d2);
+        r2.notify_one();
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    });
+    ready.notified().await;
+    let c2 = mgr.alloc_id();
+    mgr.insert_with_id(p2, c2, t2);
+
+    let mut live = HashSet::new();
+    live.insert(p2);
+    mgr.prune_to_live_panes(&live);
+    assert_eq!(mgr.abort_all(), 1);
+
+    for _ in 0..10 {
+        if dropped1.load(Ordering::Acquire) && dropped2.load(Ordering::Acquire) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(dropped1.load(Ordering::Acquire));
+    assert!(dropped2.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn handle_remote_connected_clears_local_agent_selection_and_stale_pane_menu() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
+    let mut mgr = RemoteConnectManager::new();
+
+    {
+        let pane_state = state.pane_mut_anywhere(pane).expect("pane");
+        pane_state.cwd = Some(PathBuf::from("/tmp/local"));
+        pane_state.cwd_label = Some("local".into());
+        pane_state.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Claude,
+            state: AgentState::Working,
+            title: Some("working".into()),
+        });
+        pane_state.terminal_agent_title =
+            Some((AgentKind::Claude, AgentTitleOverride::custom("custom")));
+        pane_state.pending_launch = Some(PendingAgentLaunch {
+            command: "claude".into(),
+            at: Instant::now() + Duration::from_secs(5),
+        });
+        pane_state.terminal_agent_command = Some("claude".into());
+        pane_state.restoring_agent =
+            Some((AgentKind::Claude, Instant::now() + Duration::from_secs(5)));
+        pane_state.terminal_agent_exited = true;
+        pane_state.terminal_agent_session = Some((
+            AgentKind::Claude,
+            AgentSessionBinding {
+                session_id: "sess-1".into(),
+                title: Some("t".into()),
+                manual: false,
+            },
+        ));
+        pane_state.terminal_agent_worktree = Some((
+            AgentKind::Claude,
+            AgentWorktreeBinding {
+                path: PathBuf::from("/tmp/wt"),
+                branch: Some("feat".into()),
+                manual: false,
+            },
+        ));
+        pane_state.terminal_agent_cwd = Some(PathBuf::from("/tmp/agent"));
+        pane_state.terminal_session_cwd = Some(PathBuf::from("/tmp/session"));
+        pane_state.terminal_agent_pid = Some(12345);
+        pane_state.terminal_in_shell = true;
+    }
+    state.agent_last_working_at.insert(pane, Instant::now());
+    state.terminal_selection = Some(pane);
+    state.terminal_scroll_drag = Some((pane, 2));
+    state.overlay = Some(Overlay::Menu(Menu {
+        anchor: (4, 4),
+        target: OverlayTarget::Pane {
+            workspace: 0,
+            tab: 0,
+            pane,
+        },
+        commands: vec![MenuCommand::CopyPath],
+        selected: 0,
+        confirming: false,
+        scroll: None,
+    }));
+
+    let cid = mgr.alloc_id();
+    mgr.insert_with_id(pane, cid, tokio::spawn(async {}));
+    let (session, _closed) = dummy_remote_session(303);
+    let addr = ParsedRemoteAddr {
+        ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+        port: 22,
+    };
+
+    handle_remote_connected(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        None,
+        pane,
+        cid,
+        "remote-1".into(),
+        "ubuntu@192.168.1.20".into(),
+        addr,
+        None,
+        session,
+    );
+
+    let pane_state = state.pane_anywhere(pane).expect("pane");
+    assert!(pane_state.is_remote_connected());
+    assert!(pane_state.cwd.is_none());
+    assert!(pane_state.cwd_label.is_none());
+    assert!(pane_state.agent.is_none());
+    assert!(pane_state.terminal_agent_title.is_none());
+    assert!(pane_state.pending_launch.is_none());
+    assert!(pane_state.terminal_agent_command.is_none());
+    assert!(pane_state.restoring_agent.is_none());
+    assert!(!pane_state.terminal_agent_exited);
+    assert!(pane_state.terminal_agent_session.is_none());
+    assert!(pane_state.terminal_agent_worktree.is_none());
+    assert!(pane_state.terminal_agent_cwd.is_none());
+    assert!(pane_state.terminal_session_cwd.is_none());
+    assert!(pane_state.terminal_agent_pid.is_none());
+    assert!(!pane_state.terminal_in_shell);
+    assert!(!state.agent_last_working_at.contains_key(&pane));
+    assert!(state.terminal_selection.is_none());
+    assert!(state.terminal_scroll_drag.is_none());
+    assert!(state.overlay.is_none());
+}
+
+#[tokio::test]
+async fn handle_remote_connected_tofu_conflict_kills_new_session_and_keeps_existing_session() {
+    let path = temp_remote_config_path("tofu-conflict");
+    let settings = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "remote-1".into(),
+            ip: "192.168.1.20".into(),
+            username: "ubuntu".into(),
+            password: "pw".into(),
+            host_key_fingerprint: Some("SHA256:expected-existing-key".into()),
+        }],
+    };
+    save_remote_to(&path, &settings).expect("write remote config");
+
+    let mut state = AppState::demo();
+    state.remote_config = settings;
+    let pane = state.active_tab().layout.focus();
+    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
+    let mut mgr = RemoteConnectManager::new();
+
+    // 原有会话保持不动，模拟当前窗格正处于 Connecting 态。
+    let (existing_session, existing_closed) = dummy_remote_session(11);
+    sessions.insert(pane, PaneSession::Remote(existing_session));
+    let cid = mgr.alloc_id();
+    mgr.insert_with_id(pane, cid, tokio::spawn(async {}));
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Connecting { connect_id: cid },
+    });
+
+    let (new_session, new_closed) = dummy_remote_session(22);
+    let addr = ParsedRemoteAddr {
+        ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+        port: 22,
+    };
+
+    handle_remote_connected_with_config_path(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        None,
+        Some(&path),
+        pane,
+        cid,
+        "remote-1".into(),
+        "ubuntu@192.168.1.20".into(),
+        addr,
+        Some("SHA256:observed-different-key".into()),
+        new_session,
+    );
+
+    assert!(new_closed.load(Ordering::Acquire));
+    assert!(!existing_closed.load(Ordering::Acquire));
+    assert_eq!(sessions.get(&pane).map(PaneSession::token), Some(11));
+    assert!(state.pane_anywhere(pane).expect("pane").remote.is_none());
+    let toast = state.toast.as_ref().expect("host key mismatch toast");
+    assert_eq!(toast.kind, ToastKind::Danger);
+    assert!(toast.message.contains("host key changed"));
+
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[tokio::test]
+async fn handle_remote_session_exit_cancels_inflight_switch_clears_selection_and_closes_menu() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
+    let mut mgr = RemoteConnectManager::new();
+
+    let (session, closed) = dummy_remote_session(88);
+    sessions.insert(pane, PaneSession::Remote(session));
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Connected,
+    });
+    let switch_cid = mgr.alloc_id();
+    mgr.insert_with_id(
+        pane,
+        switch_cid,
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }),
+    );
+    state.terminal_selection = Some(pane);
+    state.terminal_scroll_drag = Some((pane, 3));
+    state.overlay = Some(Overlay::Menu(Menu {
+        anchor: (4, 4),
+        target: OverlayTarget::Pane {
+            workspace: 0,
+            tab: 0,
+            pane,
+        },
+        commands: vec![MenuCommand::DisconnectRemote],
+        selected: 0,
+        confirming: false,
+        scroll: None,
+    }));
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    assert!(handle_remote_session_exit(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        &tx,
+        None,
+        pane,
+        88
+    ));
+
+    assert!(closed.load(Ordering::Acquire));
+    assert!(mgr.is_empty());
+    assert!(state.terminal_selection.is_none());
+    assert!(state.terminal_scroll_drag.is_none());
+    assert!(state.overlay.is_none());
+    for (_, mut s) in sessions.drain() {
+        s.terminate(true);
+    }
+}
+
+#[tokio::test]
+async fn handle_remote_connect_failed_ignores_closed_pane_without_toast() {
+    let mut state = AppState::demo();
+    let missing = PaneId::alloc();
+    let mut mgr = RemoteConnectManager::new();
+    let cid = mgr.alloc_id();
+    mgr.insert_with_id(missing, cid, tokio::spawn(async {}));
+
+    handle_remote_connect_failed(
+        &mut state,
+        &mut mgr,
+        missing,
+        cid,
+        "ubuntu@192.168.1.20".into(),
+        RemoteConnectError::Timeout,
+    );
+
+    assert!(mgr.is_empty());
+    assert!(state.toast.is_none());
+}
+
+#[tokio::test]
+async fn disconnect_clears_stale_remote_state_when_no_remote_session() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
+    let mut mgr = RemoteConnectManager::new();
+
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Connected,
+    });
+
+    assert!(!disconnect_remote_pane(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        pane
+    ));
+    assert!(state.pane_anywhere(pane).expect("pane").remote.is_none());
+}
+
+#[tokio::test]
+async fn restart_pane_pty_clears_remote_state_and_cancels_inflight_connect() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
+    let mut mgr = RemoteConnectManager::new();
+
+    let cid = mgr.alloc_id();
+    mgr.insert_with_id(
+        pane,
+        cid,
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }),
+    );
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Connecting { connect_id: cid },
+    });
+    state.effects.push(Effect::RestartPanePty { pane });
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    assert!(session::apply_pty_effects_with_tracker(
+        &mut state,
+        &mut sessions,
+        &tx,
+        None,
+        None,
+        Some(&mut mgr),
+    ));
+    assert!(mgr.is_empty());
+    assert!(state.pane_anywhere(pane).expect("pane").remote.is_none());
+    for (_, mut s) in sessions.drain() {
+        s.terminate(true);
+    }
+}
+
+#[tokio::test]
+async fn flush_pending_agent_launches_skips_remote_connected_pane() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
+
+    let (session, _closed) = dummy_remote_session(99);
+    sessions.insert(pane, PaneSession::Remote(session));
+    let now = Instant::now();
+    {
+        let pane_state = state.pane_mut_anywhere(pane).expect("pane");
+        pane_state.remote = Some(PaneRemoteState {
+            host_id: "remote-1".into(),
+            display_target: "ubuntu@192.168.1.20".into(),
+            status: PaneRemoteStatus::Connected,
+        });
+        pane_state.pending_launch = Some(PendingAgentLaunch {
+            command: "claude".into(),
+            at: now - Duration::from_secs(1),
+        });
+    }
+
+    assert!(!session::flush_pending_agent_launches_at(
+        &mut state,
+        &mut sessions,
+        now
+    ));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .pending_launch
+            .is_some()
+    );
+}
+
+#[test]
+fn tiny_screen_click_closes_remote_connect_dialog() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    state.overlay = Some(Overlay::RemoteConnect(RemoteConnectDialog::new(
+        0,
+        0,
+        pane,
+        &RemoteSettings::default(),
+        None,
+    )));
+    let _ = crate::event::handle_overlay_click(&mut state, Rect::new(0, 0, 2, 2), 0, 0);
+    assert!(state.overlay.is_none());
+}

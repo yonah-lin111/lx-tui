@@ -118,6 +118,7 @@ fn pane_with(view: PaneView, terminal: Terminal) -> Pane {
         terminal_session_cwd: None,
         terminal_agent_pid: None,
         terminal_in_shell: true,
+        remote: None,
     }
 }
 

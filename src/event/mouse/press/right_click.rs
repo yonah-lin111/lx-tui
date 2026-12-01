@@ -8,7 +8,7 @@ use crate::app::overlay::Overlay;
 use crate::app::state::AppState;
 use crate::app::update;
 use crate::config::Config;
-use crate::pty::PtySession;
+use crate::event::remote::PaneSession;
 use crate::tiling::PaneId;
 use crate::ui;
 
@@ -20,7 +20,7 @@ use crate::event::session::Geometry;
 pub(crate) fn handle_mouse_down_right(
     mouse: &MouseEvent,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     geometry: &Geometry,
     config: &Config,
     cache: &mut ui::RenderCache,

@@ -10,7 +10,7 @@ use crate::app::overlay::Overlay;
 use crate::app::state::{AppState, DragScrollSurface, WorkspaceMode};
 use crate::app::update;
 use crate::config::Config;
-use crate::pty::PtySession;
+use crate::event::remote::PaneSession;
 use crate::tiling::PaneId;
 use crate::ui;
 use crate::ui::right_panel::prompt::geometry::prompt_content_rect;
@@ -26,7 +26,7 @@ use overlay::{finish_overlay_scroll_drag, handle_overlay_scroll_drag};
 pub(crate) fn handle_mouse_drag(
     mouse: &MouseEvent,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     geometry: &Geometry,
     config: &Config,
     cache: &mut ui::RenderCache,
@@ -649,7 +649,7 @@ pub(crate) fn handle_mouse_drag(
 pub(crate) fn handle_mouse_up_left(
     mouse: &MouseEvent,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     geometry: &Geometry,
     cache: &mut ui::RenderCache,
     dirty: &mut bool,

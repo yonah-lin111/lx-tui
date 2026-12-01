@@ -11,9 +11,9 @@ use std::collections::HashMap;
 
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
+use super::remote::PaneSession;
 use crate::app::state::AppState;
 use crate::config::Config;
-use crate::pty::PtySession;
 use crate::tiling::PaneId;
 
 use super::session::Geometry;
@@ -22,7 +22,7 @@ use super::session::Geometry;
 pub(crate) fn handle_mouse_event(
     mouse: MouseEvent,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     geometry: &Geometry,
     config: &Config,
     cache: &mut crate::ui::RenderCache,

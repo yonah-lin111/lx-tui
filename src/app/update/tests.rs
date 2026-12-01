@@ -2345,6 +2345,7 @@ fn open_pane_menu_offers_split_switch_prompt_path_and_close() {
             MenuCommand::SplitRight,
             MenuCommand::SplitDown,
             MenuCommand::OpenPrompt,
+            MenuCommand::RemoteTerminal,
             MenuCommand::SwitchToWorkspaceCwd,
             MenuCommand::CopyPath,
             MenuCommand::ClosePane
@@ -2370,7 +2371,8 @@ fn open_pane_menu_hides_close_and_path_for_last_pane_without_cwd() {
         vec![
             MenuCommand::SplitRight,
             MenuCommand::SplitDown,
-            MenuCommand::OpenPrompt
+            MenuCommand::OpenPrompt,
+            MenuCommand::RemoteTerminal
         ]
     );
 }
@@ -3420,6 +3422,7 @@ fn menus_follow_new_open_switch_rename_close_order() {
             MenuCommand::SplitRight,
             MenuCommand::SplitDown,
             MenuCommand::OpenPrompt,
+            MenuCommand::RemoteTerminal,
             MenuCommand::SwitchToWorkspaceCwd,
             MenuCommand::SyncWorkspaceToTerminalCwd,
             MenuCommand::CopyPath,

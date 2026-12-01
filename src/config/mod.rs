@@ -9,6 +9,7 @@ pub mod hybrid;
 pub mod mcp;
 pub mod openclaw;
 pub mod paste;
+pub mod remote;
 pub mod sandbox;
 pub mod skills;
 pub mod subagents;

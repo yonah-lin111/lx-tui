@@ -651,7 +651,8 @@ html[data-theme="glass"] .editor-empty {
 }
 html[data-theme="glass"] .fetch-candidates { border-radius: 12px; border-color: var(--border-strong); }
 html[data-theme="glass"] #log_path,
-html[data-theme="glass"] .preset-oauth-code {
+html[data-theme="glass"] .preset-oauth-code,
+html[data-theme="glass"] #remote-host-key-fp {
   border-radius: 8px;
   padding: 2px 8px;
   background: rgba(118, 118, 128, .18);

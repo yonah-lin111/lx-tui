@@ -1,0 +1,55 @@
+//! 主区域窗格远程终端（SSH）用户可见英文文案。
+
+/// 右键菜单：打开远程终端选择弹窗。
+pub const MENU_REMOTE_TERMINAL: &str = "Remote terminal";
+/// 右键菜单：断开当前窗格远程连接。
+pub const MENU_DISCONNECT_REMOTE: &str = "Disconnect remote";
+/// 右键菜单：断开远程连接的行内二次确认文案。
+pub const MENU_CONFIRM_DISCONNECT_REMOTE: &str = "Confirm disconnect remote";
+
+/// 远程终端选择弹窗标题。
+pub const REMOTE_CONNECT_TITLE: &str = "Remote terminal";
+/// 远程终端弹窗搜索框占位文案。
+pub const REMOTE_CONNECT_SEARCH: &str = "search remote hosts";
+/// 远程终端弹窗分割线标签。
+pub const REMOTE_CONNECT_SECTION: &str = "remote hosts";
+/// 未配置任何远程主机时的空态引导文案。
+pub const REMOTE_CONNECT_EMPTY: &str = "No remote hosts configured · add in Web Settings";
+/// 搜索过滤无命中时的空态文案。
+pub const REMOTE_CONNECT_NO_MATCH: &str = "No matching remote hosts";
+/// 远程终端弹窗主确认按钮。
+pub const BUTTON_CONNECT: &str = " ↵ connect ";
+/// 当前窗格已连接主机标注。
+pub const REMOTE_CONNECTED_TAG: &str = "(connected)";
+/// 列表次行协议与端口前缀。
+pub const REMOTE_SSH_PORT_PREFIX: &str = "SSH · port ";
+/// 远程连接态窗格顶边框标题前缀。
+pub const PANE_REMOTE_PREFIX: &str = "SSH ";
+
+/// Toast：后台正在连接指定远程主机。
+pub fn remote_connecting_toast(target: &str) -> String {
+    format!("Connecting to {target}…")
+}
+
+/// Toast：成功连接到指定远程主机。
+pub fn remote_connected_toast(target: &str) -> String {
+    format!("Connected to {target}")
+}
+
+/// Toast：远程连接已断开，恢复本地终端。
+pub fn remote_disconnected_toast(target: &str) -> String {
+    format!("Disconnected from {target}")
+}
+
+/// Toast：取消在途远程连接。
+pub fn remote_connect_cancelled_toast(target: &str) -> String {
+    format!("Cancelled connection to {target}")
+}
+
+/// Toast：配置中已不存在该远程主机。
+pub const REMOTE_HOST_NOT_FOUND: &str = "Remote host configuration no longer exists";
+
+/// Toast：远程连接失败（原因已经脱敏，不含密码）。
+pub fn remote_connect_failed_toast(target: &str, reason: &str) -> String {
+    format!("Failed to connect to {target}: {reason}")
+}

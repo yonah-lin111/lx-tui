@@ -49,6 +49,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "s
 tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 # OpenClaw 远程设备 Ed25519 身份签名（已在依赖树中，零新增传递依赖）。
 ring = "0.17"
+# 主区域窗格远程终端内置纯 Rust SSH 2.0 客户端：启用 ring 后端复用既有依赖，避免 Windows 引入 aws-lc-rs 构建链。
+russh = { version = "0.63", default-features = false, features = ["ring", "flate2", "rsa"] }
 similar = "2.7"
 # OAuth PKCE（S256）：只用于对 verifier 做 SHA-256，已在依赖树中复用。
 sha2 = "0.10"

@@ -2,6 +2,7 @@
 
 mod bind_session;
 mod bind_worktree;
+mod remote_connect;
 
 use std::time::Instant;
 
@@ -550,6 +551,10 @@ pub(crate) fn handle_overlay_click(
             }
             None
         }
+        Some(Overlay::RemoteConnect(dialog)) => {
+            let count = dialog.rows.len();
+            remote_connect::handle_remote_connect_click(state, count, screen, column, row)
+        }
         None => None,
     }
 }
@@ -655,6 +660,10 @@ pub(crate) fn overlay_input_rect(state: &AppState, screen: Rect) -> Option<Rect>
         Overlay::MoveTodo(d) => {
             let shell = ui::overlay::move_todo_shell(screen, d)?;
             ui::overlay::move_todo_search_rect(&shell, d)
+        }
+        Overlay::RemoteConnect(d) => {
+            let shell = ui::overlay::remote_connect_shell(screen, d.rows.len())?;
+            ui::overlay::remote_connect_search_rect(&shell)
         }
         Overlay::ReferencedFolderInput(i) if !i.validating => {
             let shell = ui::overlay::referenced_input_shell(screen)?;

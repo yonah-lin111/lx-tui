@@ -6,6 +6,7 @@ pub mod hook_review;
 pub mod move_todo;
 pub mod openclaw_notice;
 pub mod openclaw_tasks;
+pub mod remote_connect;
 mod text_input;
 
 use std::path::PathBuf;
@@ -18,6 +19,7 @@ pub use hook_review::{HookReviewButton, HookReviewDialog, HookReviewItem};
 pub use move_todo::{MoveTodoDialog, MoveTodoMode, MoveTodoTarget};
 pub use openclaw_notice::OpenClawNoticeDialog;
 pub use openclaw_tasks::OpenClawTasksDialog;
+pub use remote_connect::{RemoteConnectDialog, RemoteHostRow};
 pub use text_input::TextInput;
 
 use super::prompt::{PromptEditing, PromptPageId, RecentPageRow};
@@ -69,6 +71,8 @@ pub enum OverlayKind {
     OpenClawTasks,
     /// 仓库 `.lx/hooks.json` 信任审查弹窗。
     HookReview,
+    /// 主区域窗格：选择并连接已配置的远程 SSH 终端。
+    RemoteConnect,
 }
 
 /// 浮层：同一时刻最多一个，由 `Option` 保证。
@@ -105,6 +109,8 @@ pub enum Overlay {
     OpenClawTasks(OpenClawTasksDialog),
     /// 仓库 `.lx/hooks.json` 信任审查弹窗。
     HookReview(HookReviewDialog),
+    /// 主区域窗格：选择并连接已配置的远程 SSH 终端。
+    RemoteConnect(RemoteConnectDialog),
 }
 
 impl Overlay {
@@ -132,6 +138,7 @@ impl Overlay {
             Self::OpenClawNotice(_) => OverlayKind::OpenClawNotice,
             Self::OpenClawTasks(_) => OverlayKind::OpenClawTasks,
             Self::HookReview(_) => OverlayKind::HookReview,
+            Self::RemoteConnect(_) => OverlayKind::RemoteConnect,
         }
     }
 
@@ -152,6 +159,7 @@ impl Overlay {
             Self::BindSession(dialog) => Some(&dialog.query),
             Self::BindWorktree(dialog) => Some(&dialog.query),
             Self::MoveTodo(dialog) => Some(&dialog.query),
+            Self::RemoteConnect(dialog) => Some(&dialog.query),
             _ => None,
         }
     }
@@ -175,6 +183,7 @@ impl Overlay {
             Self::BindSession(dialog) => Some(&mut dialog.query),
             Self::BindWorktree(dialog) => Some(&mut dialog.query),
             Self::MoveTodo(dialog) => Some(&mut dialog.query),
+            Self::RemoteConnect(dialog) => Some(&mut dialog.query),
             _ => None,
         }
     }
@@ -201,6 +210,7 @@ impl Overlay {
             Self::BindSession(dialog) => dialog.query.clear_selection(),
             Self::BindWorktree(dialog) => dialog.query.clear_selection(),
             Self::MoveTodo(dialog) => dialog.query.clear_selection(),
+            Self::RemoteConnect(dialog) => dialog.query.clear_selection(),
             _ => {}
         }
     }
@@ -577,6 +587,10 @@ pub enum MenuCommand {
     WrapAsCustom(usize),
     /// `[Pasted ...]` 芯片右键：移除包裹标签，还原原始正文。
     UnwrapPasteTag,
+    /// 主区域窗格右键：打开远程 SSH 终端选择弹窗。
+    RemoteTerminal,
+    /// 主区域窗格右键：断开当前远程 SSH 连接并恢复本地终端（行内二次确认）。
+    DisconnectRemote,
 }
 
 impl MenuCommand {
@@ -587,6 +601,7 @@ impl MenuCommand {
             Self::CloseWorkspace
                 | Self::CloseTab
                 | Self::ClosePane
+                | Self::DisconnectRemote
                 | Self::DeleteFolder
                 | Self::DeletePrompt
                 | Self::DeleteTodo
