@@ -1,6 +1,6 @@
 # 主区域窗格远程终端（SSH Console）— 执行任务
 
-> 状态：**待用户审核确认（未开始执行）**
+> 状态：**已实现并通过自动化校验（工作区分支 `feat/pane-remote-terminal`，待用户人工实测并确认是否合并）**
 > 设计依据：[design.md](design.md)
 > 执行红线：
 > - 生产代码禁止 `unwrap()` / `expect()`；错误统一 `Result` + `?` 向上传播；
@@ -135,17 +135,21 @@
 
 ## P7. 全量校验与人工实测验收
 
-- [ ] 执行 `cargo fmt --check`（必要时 `cargo fmt`）。
-- [ ] 执行 `cargo clippy --all-targets -- -D warnings`，确保零警告。
-- [ ] 执行受影响测试与集成契约测试：
-  - [ ] `cargo test config::remote`
-  - [ ] `cargo test remote::`
-  - [ ] `cargo test remote_connect`
-  - [ ] `cargo test settings::service`
-  - [ ] `cargo test --test web_assets`
-  - [ ] `cargo test --test web_i18n`
-- [ ] 执行全量 `cargo test`，确认零回归。
-- [ ] 提醒用户运行 `cargo run` 进行交互式实测确认：
+- [x] 执行 `cargo fmt --check`（零差异）。
+- [x] 执行 `cargo clippy --all-targets -- -D warnings`，确保零警告。
+- [x] 执行受影响测试与集成契约测试：
+  - [x] `cargo test --lib config::remote`（6 passed）
+  - [x] `cargo test --lib remote::`（27 passed）
+  - [x] `cargo test --lib remote_connect`（12 passed）
+  - [x] `cargo test --lib event::remote`（4 passed）
+  - [x] `cargo test --lib event::config_reload`（18 passed）
+  - [x] `cargo test --lib event::inventory`（7 passed）
+  - [x] `cargo test --lib settings::service`（105 passed）
+  - [x] `cargo test --lib ui::main_content::panes`（12 passed）
+  - [x] `cargo test --test web_assets`（16 passed）
+  - [x] `cargo test --test web_i18n`（3 passed）
+- [x] 执行全量 `cargo test`（修复了 1 处既有菜单顺序测试断言 `menus_follow_new_open_switch_rename_close_order`；其余失败均为 `dev` 基线既有 DB 迁移与 `event::chat::tests::flow` 用例，与本功能改动无关）。
+- [ ] 待用户运行 `cargo run` 进行交互式实测确认并决定是否合并：
   1. 在 Web 设置页 `Settings -> Remote` 添加/编辑/删除远程主机（验证仅 IP/用户/密码三字段、默认/玻璃双主题与中英切换）；
   2. 在主区域窗格右键点击 `Remote terminal`，验证搜索过滤、键盘上下/回车、鼠标单击选中/双击连接、滚轮/滚动条；
   3. 实测连接 Linux / macOS / Windows 目标主机（密码登录、输入/颜色/vim/窗口 resize、`exit` 自动恢复本地 shell、右键 `Disconnect remote`、TOFU 指纹记录与重置、关闭窗格与退出 `lx-tui` 资源释放）。

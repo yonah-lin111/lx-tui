@@ -3422,6 +3422,7 @@ fn menus_follow_new_open_switch_rename_close_order() {
             MenuCommand::SplitRight,
             MenuCommand::SplitDown,
             MenuCommand::OpenPrompt,
+            MenuCommand::RemoteTerminal,
             MenuCommand::SwitchToWorkspaceCwd,
             MenuCommand::SyncWorkspaceToTerminalCwd,
             MenuCommand::CopyPath,
