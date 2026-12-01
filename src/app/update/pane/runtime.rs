@@ -26,33 +26,38 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
         .terminal
         .title()
         .and_then(|title| normalize_osc_title(AgentKind::Lx, title));
+    let is_running_lx = pane.agent.as_ref().is_some_and(|s| s.kind == AgentKind::Lx);
     if let Some(session_update) = pane.terminal.take_lx_session_update() {
-        match session_update {
-            Some(session_id) => {
-                let keep_manual = pane
-                    .bound_session(AgentKind::Lx)
-                    .is_some_and(|b| b.session_id == session_id && b.manual);
-                pane.terminal_agent_session = Some((
-                    AgentKind::Lx,
-                    AgentSessionBinding {
-                        session_id,
-                        title: osc_title.clone(),
-                        manual: keep_manual,
-                    },
-                ));
-            }
-            None => {
-                if pane
-                    .terminal_agent_session
-                    .as_ref()
-                    .is_some_and(|(kind, _)| *kind == AgentKind::Lx)
-                {
-                    pane.terminal_agent_session = None;
+        // 仅在轮询已识别当前运行 `Lx` 时直接写入绑定；探测前的早期 OSC 由 `terminal.lx_session_id` 缓冲，
+        // 防止退出保留态在 300ms 窗口内提前写入会话并在 `update_pane_agent` 中被 `was_exited` 误删。
+        if is_running_lx {
+            match session_update {
+                Some(session_id) => {
+                    let keep_manual = pane
+                        .bound_session(AgentKind::Lx)
+                        .is_some_and(|b| b.session_id == session_id && b.manual);
+                    pane.terminal_agent_session = Some((
+                        AgentKind::Lx,
+                        AgentSessionBinding {
+                            session_id,
+                            title: osc_title.clone(),
+                            manual: keep_manual,
+                        },
+                    ));
+                }
+                None => {
+                    if pane
+                        .terminal_agent_session
+                        .as_ref()
+                        .is_some_and(|(kind, _)| *kind == AgentKind::Lx)
+                    {
+                        pane.terminal_agent_session = None;
+                    }
                 }
             }
+            layout_dirty = true;
         }
-        layout_dirty = true;
-    } else if pane.agent.as_ref().is_some_and(|s| s.kind == AgentKind::Lx)
+    } else if is_running_lx
         && let Some((AgentKind::Lx, binding)) = pane.terminal_agent_session.as_mut()
         && let Some(new_title) = osc_title
         && binding.title.as_deref() != Some(new_title.as_str())
@@ -158,7 +163,8 @@ pub fn update_pane_agent(
                     {
                         pane.terminal_agent_worktree = Some((retained_kind, wt_binding));
                     }
-                    pane.terminal_agent_exited = true;
+                    pane.terminal_agent_exited =
+                        pane.has_retained_agent_metadata(Some(retained_kind));
                 } else {
                     pane.terminal_agent_title = None;
                     pane.terminal_agent_worktree = None;
@@ -178,11 +184,13 @@ pub fn update_pane_agent(
         Some(next) => {
             if next.kind != AgentKind::Lx {
                 pane.terminal.clear_lx_cwd();
+                pane.terminal.clear_lx_session_id();
             }
             if let Some((_, existing_title)) = pane.terminal_agent_title.take() {
                 pane.terminal_agent_title = Some((next.kind, existing_title));
             }
-            // 跨种类切换，或已退出条目被用户在 shell 内手动重新启动（非经侧栏重开路径）时，清掉陈旧会话/worktree 绑定。
+            // 跨种类切换，或已退出条目被用户在 shell 内手动重新启动（非经侧栏重开路径）时，清掉陈旧会话绑定；
+            // 目标为 `Lx` 时保留 `terminal.lx_session_id`（退出时已清空，此时非空必属新 `lx` 进程的早期 OSC）。
             if pane
                 .terminal_agent_session
                 .as_ref()
@@ -190,15 +198,17 @@ pub fn update_pane_agent(
                 || (was_exited && pane.terminal_agent_session.is_some())
             {
                 pane.terminal_agent_session = None;
-                pane.terminal.clear_lx_session_id();
+                if next.kind != AgentKind::Lx {
+                    pane.terminal.clear_lx_session_id();
+                }
             }
-            if pane
-                .terminal_agent_worktree
-                .as_ref()
-                .is_some_and(|(kind, _)| *kind != next.kind)
-                || (was_exited && pane.terminal_agent_worktree.is_some())
-            {
-                pane.terminal_agent_worktree = None;
+            // 手动绑定的 worktree 随标题一起迁移到新 Agent 种类；自动探测绑定在退出重开或跨类切换时清空。
+            if let Some((wt_kind, wt_binding)) = pane.terminal_agent_worktree.take() {
+                if wt_binding.manual {
+                    pane.terminal_agent_worktree = Some((next.kind, wt_binding));
+                } else if wt_kind == next.kind && !was_exited {
+                    pane.terminal_agent_worktree = Some((wt_kind, wt_binding));
+                }
             }
             if next.kind == AgentKind::Lx
                 && pane.terminal_agent_session.is_none()

@@ -62,9 +62,13 @@ fn probe(
         is_working,
         was_working_since_sync: false,
         current_session_id: current_session_id.map(str::to_string),
-        current_title: osc_title
-            .filter(|_| current_session_id.is_some())
-            .map(|t| t.trim_start_matches("OC | ").to_string()),
+        current_title: if manual && current_session_id == Some("s-manual") {
+            Some("Pinned".to_string())
+        } else {
+            osc_title
+                .filter(|_| current_session_id.is_some())
+                .map(|t| t.trim_start_matches("OC | ").to_string())
+        },
         manual,
         consumed_argv_session: None,
     }

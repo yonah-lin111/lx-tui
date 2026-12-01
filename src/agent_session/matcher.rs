@@ -232,7 +232,7 @@ pub fn match_workspace_sessions(
         if candidates.is_empty() {
             continue;
         }
-        // 优先：精确标题 > 未被同工作区其他窗格占用 > 当前已绑定会话 > 最近活跃时间。
+        // 优先：未被同工作区其他窗格占用 > 精确标题 > 当前已绑定会话 > 最近活跃时间。
         candidates.sort_by(|a, b| {
             let a_exact = title_exact_matches(a.title.as_deref(), &osc_norm);
             let b_exact = title_exact_matches(b.title.as_deref(), &osc_norm);
@@ -240,9 +240,9 @@ pub fn match_workspace_sessions(
             let b_current = pane.current_session_id.as_deref() == Some(b.id.as_str());
             let a_available = !claimed_sessions.contains(&a.id) || a_current;
             let b_available = !claimed_sessions.contains(&b.id) || b_current;
-            b_exact
-                .cmp(&a_exact)
-                .then_with(|| b_available.cmp(&a_available))
+            b_available
+                .cmp(&a_available)
+                .then_with(|| b_exact.cmp(&a_exact))
                 .then_with(|| b_current.cmp(&a_current))
                 .then_with(|| b.activity_ts_ms().cmp(&a.activity_ts_ms()))
         });
@@ -269,17 +269,34 @@ pub fn match_workspace_sessions(
         }
     }
 
-    // Lx 永不走 Level 3 时间增量猜测。
+    // Lx 永不走精确 ID 标题刷新或 Level 3 时间增量猜测。
     if panes.iter().all(|p| p.kind == AgentKind::Lx) {
         return updates;
     }
 
-    // 将其余已绑定但尚未被占用的当前会话也记入已占用集合，供 Level 3 避让。
+    // Level 2.5: 对未在 Level 1/2 解析、但已绑定精确 `session_id` 的外部 CLI Agent 窗格刷新异步标题
+    //（不改变 `session_id`，零串号风险），同时记入已占用集合供 Level 3 避让。
     for pane in panes {
-        if !resolved_panes.contains(&pane.pane_id)
-            && let Some(id) = pane.current_session_id.as_ref()
-        {
-            claimed_sessions.insert(id.clone());
+        if resolved_panes.contains(&pane.pane_id) {
+            continue;
+        }
+        let Some(sid) = pane.current_session_id.as_ref() else {
+            continue;
+        };
+        claimed_sessions.insert(sid.clone());
+        if pane.kind == AgentKind::Lx {
+            continue;
+        }
+        let new_title = lookup_title(sessions, sid);
+        if new_title.is_some() && new_title != pane.current_title {
+            updates.push(SessionBindingUpdate {
+                pane_id: pane.pane_id,
+                kind: pane.kind,
+                session_id: sid.clone(),
+                title: new_title,
+                expected_pid: pane.pid,
+                mark_argv_consumed: None,
+            });
         }
     }
 
@@ -306,26 +323,22 @@ pub fn match_workspace_sessions(
         return updates;
     }
 
-    // 归属仲裁：唯一正在工作窗格 > 唯一本同步周期内刚结束工作的窗格；全部空闲或多路歧义均严禁绑定。
-    let working_now: Vec<&PaneProbeInput> = unresolved
+    // 归属仲裁：仅当本同步窗口内活跃窗格（正在工作或本轮刚结束工作）唯一时允许归属；
+    // 多路并发活跃时禁止串号：若仍有窗格正在工作则保留时间戳待后续消歧，否则推进时间戳但不绑定。
+    let active_in_window: Vec<&PaneProbeInput> = unresolved
         .iter()
         .copied()
-        .filter(|p| p.is_working)
+        .filter(|p| p.is_working || p.was_working_since_sync)
         .collect();
-    let target = if working_now.len() > 1 {
-        // 多路同时 working 且无标题/PID 区分：存在并发歧义，保持不动且不吞掉时间戳。
-        return updates;
-    } else if working_now.len() == 1 {
-        Some(working_now[0])
-    } else {
-        let active_recent: Vec<&PaneProbeInput> = unresolved
-            .iter()
-            .copied()
-            .filter(|p| p.was_working_since_sync)
-            .collect();
-        match active_recent.as_slice() {
-            [only] => Some(*only),
-            _ => None,
+    let working_now_any = active_in_window.iter().any(|p| p.is_working);
+    let target = match active_in_window.as_slice() {
+        [only] => Some(*only),
+        [] => None,
+        _ => {
+            if working_now_any {
+                return updates;
+            }
+            None
         }
     };
 
@@ -349,14 +362,19 @@ pub fn match_workspace_sessions(
     if pane.current_session_id.as_deref() != Some(newest.id.as_str())
         || (newest.title.is_some() && newest.title != pane.current_title)
     {
-        updates.push(SessionBindingUpdate {
-            pane_id: pane.pane_id,
-            kind: pane.kind,
-            session_id: newest.id.clone(),
-            title: newest.title.clone(),
-            expected_pid: pane.pid,
-            mark_argv_consumed: None,
-        });
+        if let Some(existing) = updates.iter_mut().find(|u| u.pane_id == pane.pane_id) {
+            existing.session_id = newest.id.clone();
+            existing.title = newest.title.clone();
+        } else {
+            updates.push(SessionBindingUpdate {
+                pane_id: pane.pane_id,
+                kind: pane.kind,
+                session_id: newest.id.clone(),
+                title: newest.title.clone(),
+                expected_pid: pane.pid,
+                mark_argv_consumed: None,
+            });
+        }
     }
 
     updates

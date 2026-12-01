@@ -18,6 +18,8 @@ fn snap(kind: AgentKind) -> PaneAgentSnapshot {
 fn feed_pane_updates_lx_session_binding_on_osc_777() {
     let mut state = AppState::demo();
     let pane_id = state.active_tab().layout.focus();
+    update_pane_agent(&mut state, pane_id, Some(snap(AgentKind::Lx)));
+    state.active_workspace_mut().layout_dirty = false;
     feed_pane(
         &mut state,
         pane_id,

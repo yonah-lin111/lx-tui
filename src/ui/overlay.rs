@@ -139,7 +139,7 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
         Overlay::AgentTitle(dialog) => render_agent_title(frame, screen, dialog),
         Overlay::NewAgent(dialog) => render_new_agent(frame, screen, dialog),
         Overlay::BindSession(dialog) => render_bind_session(frame, screen, dialog),
-        Overlay::BindWorktree(dialog) => render_bind_worktree(frame, screen, dialog),
+        Overlay::BindWorktree(dialog) => render_bind_worktree(frame, screen, state, dialog),
         Overlay::MoveTodo(dialog) => render_move_todo(frame, screen, dialog),
         Overlay::OpenClawNotice(dialog) => {
             let now_ms = crate::ui::main_content::lx::current_epoch_ms();

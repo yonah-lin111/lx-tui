@@ -138,7 +138,6 @@ fn collect_pre_claimed_covers_running_restoring_pending_exited_and_lx_worktrees(
     let mut state = AppState::demo();
     let repo_root = PathBuf::from("/tmp/lx-preclaimed-repo");
     let wt_path = PathBuf::from("/tmp/lx-preclaimed-repo-wt");
-    let norm_repo = crate::db::external_agents::normalize_fs_path(&repo_root);
 
     {
         let ws0 = state.active_workspace_mut();
@@ -227,18 +226,12 @@ fn collect_pre_claimed_covers_running_restoring_pending_exited_and_lx_worktrees(
         ));
     }
 
-    // 5. 同仓库 linked worktree 中的 Lx 会话必须按 repo_key 归一到主仓库键，与主仓库共享已占用集合。
+    // 5. 同仓库 linked worktree 中的 Lx 会话与 cwd 漂移/无 git 信息的窗格会话均按 AgentKind 全局归集，防串号。
     let mut wt_ws = Workspace::single_terminal("wt".into(), Some(wt_path.clone()));
-    wt_ws.git = Some(WorkspaceGit {
-        repo_root: repo_root.clone(),
-        checkout_path: wt_path,
-        is_linked: true,
-        branch: Some("feat".into()),
-        main_branch: Some("main".into()),
-    });
     let wt_pane_id = wt_ws.tabs[0].layout.focus();
     {
         let wt_pane = wt_ws.tabs[0].pane_mut(wt_pane_id).expect("wt pane");
+        wt_pane.cwd = Some(PathBuf::from("/tmp/drifted-subdir"));
         wt_pane.terminal_agent_session = Some((
             AgentKind::Lx,
             AgentSessionBinding {
@@ -251,17 +244,13 @@ fn collect_pre_claimed_covers_running_restoring_pending_exited_and_lx_worktrees(
     state.workspaces.push(wt_ws);
 
     let claimed = collect_pre_claimed_sessions(&state);
-    let codex_set = claimed
-        .get(&(norm_repo.clone(), AgentKind::Codex))
-        .expect("codex pre_claimed");
+    let codex_set = claimed.get(&AgentKind::Codex).expect("codex pre_claimed");
     assert!(codex_set.contains("codex-running"));
     assert!(codex_set.contains("codex-restoring"));
     assert!(codex_set.contains("codex-pending"));
     assert!(codex_set.contains("codex-exited"));
 
-    let lx_set = claimed
-        .get(&(norm_repo, AgentKind::Lx))
-        .expect("lx pre_claimed normalized by repo_key");
+    let lx_set = claimed.get(&AgentKind::Lx).expect("lx pre_claimed");
     assert!(lx_set.contains("lx-wt-session"));
 }
 
@@ -428,4 +417,278 @@ async fn tracker_recently_working_lifecycle_preserves_until_scheduled_and_clears
     assert!(tracker.recently_working.contains(&other_pane));
     tracker.retain_panes(&HashSet::new(), &HashSet::new());
     assert!(!tracker.has_pane(other_pane));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lx_already_bound_with_session_argv_records_consumed_and_does_not_rebind_after_unbind() {
+    use crate::app::state::AgentSessionBinding;
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let persistence = Persistence::without_database();
+    let mut state = AppState::demo();
+    state.active_workspace_mut().cwd = Some(PathBuf::from("/tmp/lx-consumed-argv-repro"));
+    let pane_id = state.active_tab().layout.focus();
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_pid = Some(3001);
+        pane.terminal_agent_session = Some((
+            AgentKind::Lx,
+            AgentSessionBinding {
+                session_id: "ses_initial".into(),
+                title: Some("Initial".into()),
+                manual: false,
+            },
+        ));
+    }
+
+    let mut tracker = AgentSessionTracker::default();
+    tracker.record_foreground_process(
+        pane_id,
+        3001,
+        vec![
+            "lx".into(),
+            "chat".into(),
+            "--session".into(),
+            "ses_initial".into(),
+        ],
+    );
+
+    // 启动瞬间已绑定 ses_initial：本拍跳过同步，但必须立刻登记 consumed_argv。
+    let t0 = Instant::now();
+    maybe_schedule_sync(&mut tracker, &state, &persistence, &tx, t0);
+    assert!(!tracker.inflight_sync);
+    assert_eq!(
+        tracker.consumed_argv.get(&pane_id),
+        Some(&(3001, "ses_initial".to_string())),
+        "已绑定 Lx 必须立即登记启动 argv 中的 --session 为已消费"
+    );
+
+    // 模拟用户在进程内执行 `/new` 或点击 `Unbind session` 清空绑定：后续同步不得强拉回旧会话。
+    state
+        .pane_mut_anywhere(pane_id)
+        .expect("pane")
+        .terminal_agent_session = None;
+    maybe_schedule_sync(
+        &mut tracker,
+        &state,
+        &persistence,
+        &tx,
+        t0 + Duration::from_secs(5),
+    );
+    assert!(
+        !tracker.inflight_sync,
+        "清空会话后不得再被同一 PID 的启动 --session argv 强拉回旧会话"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tracker_keeps_recently_working_while_working_and_marks_on_working_to_idle() {
+    use crate::event::session::apply_polled_pane_agent;
+    use crate::platform::ForegroundProcess;
+
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let persistence = Persistence::without_database();
+    let mut state = AppState::demo();
+    state.active_workspace_mut().cwd = Some(PathBuf::from("/tmp/lx-working-to-idle"));
+    let pane_id = state.active_tab().layout.focus();
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::Codex,
+            state: AgentState::Working,
+            title: None,
+        });
+        pane.terminal_agent_pid = Some(4001);
+    }
+
+    let mut tracker = AgentSessionTracker::default();
+    let t0 = Instant::now();
+    maybe_schedule_sync(&mut tracker, &state, &persistence, &tx, t0);
+    assert!(tracker.inflight_sync);
+    assert!(
+        tracker.recently_working.contains(&pane_id),
+        "派发同步时仍处于 Working 的窗格必须保留 recently_working"
+    );
+    let AppEvent::AgentSessionSynced {
+        generation,
+        updates,
+        last_seen_ts,
+    } = rx.recv().await.expect("sync event")
+    else {
+        panic!("expected AgentSessionSynced");
+    };
+    record_sync_tracker(&mut tracker, generation, &updates, last_seen_ts);
+
+    // 即使在途期间被清理，观测到 Working -> Idle 跃迁时也必须补记一次 recently_working。
+    tracker.recently_working.remove(&pane_id);
+    let proc_info = ForegroundProcess {
+        pid: 4001,
+        name: "codex".into(),
+        argv: vec!["codex".into()],
+    };
+    apply_polled_pane_agent(
+        &mut state,
+        pane_id,
+        Some(&proc_info),
+        Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::Codex,
+            state: AgentState::Idle,
+            title: None,
+        }),
+        None,
+        Some(&mut tracker),
+    );
+    assert!(
+        tracker.recently_working.contains(&pane_id),
+        "Working -> Idle 跃迁必须补记 recently_working，确保下一轮同步可见"
+    );
+
+    // 下一轮同步观测到 Idle 后才清除 recently_working。
+    maybe_schedule_sync(
+        &mut tracker,
+        &state,
+        &persistence,
+        &tx,
+        t0 + AGENT_SESSION_SYNC_INTERVAL,
+    );
+    assert!(tracker.inflight_sync);
+    assert!(
+        !tracker.recently_working.contains(&pane_id),
+        "同步已观测到窗格 Idle 后应清除 recently_working"
+    );
+    let _ = rx.recv().await;
+}
+
+#[test]
+fn apply_polled_pane_agent_fast_restart_clears_stale_session_and_preserves_matching_lx_osc() {
+    use crate::app::state::AgentSessionBinding;
+    use crate::event::session::apply_polled_pane_agent;
+    use crate::platform::ForegroundProcess;
+
+    let mut state = AppState::demo();
+    let pane_id = state.active_tab().layout.focus();
+    let mut tracker = AgentSessionTracker::default();
+
+    // 1. 外部 CLI Agent（Codex）在 300ms 内同类快重启（pid 100 -> 200）：清掉旧会话绑定与追踪器缓存。
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::Codex,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_pid = Some(100);
+        pane.terminal_agent_session = Some((
+            AgentKind::Codex,
+            AgentSessionBinding {
+                session_id: "codex_old".into(),
+                title: Some("Old".into()),
+                manual: false,
+            },
+        ));
+    }
+    tracker.mark_working(pane_id);
+    tracker
+        .consumed_argv
+        .insert(pane_id, (100, "codex_old".into()));
+    state.active_workspace_mut().layout_dirty = false;
+
+    let codex_new = ForegroundProcess {
+        pid: 200,
+        name: "codex".into(),
+        argv: vec!["codex".into()],
+    };
+    let changed = apply_polled_pane_agent(
+        &mut state,
+        pane_id,
+        Some(&codex_new),
+        Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::Codex,
+            state: AgentState::Idle,
+            title: None,
+        }),
+        None,
+        Some(&mut tracker),
+    );
+    assert!(changed);
+    assert!(state.active_workspace().layout_dirty);
+    assert_eq!(
+        state
+            .pane_anywhere(pane_id)
+            .expect("pane")
+            .bound_session(AgentKind::Codex),
+        None
+    );
+    assert!(!tracker.recently_working.contains(&pane_id));
+    assert!(!tracker.consumed_argv.contains_key(&pane_id));
+
+    // 2. Lx 同类快重启：启动参数带 `--session lx_new` 且新 OSC 已先到时保留新绑定；无参快重启时清空旧绑定。
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_pid = Some(300);
+        pane.terminal.feed(b"\x1b]777;lx-session;lx_new\x07");
+        pane.terminal_agent_session = Some((
+            AgentKind::Lx,
+            AgentSessionBinding {
+                session_id: "lx_new".into(),
+                title: None,
+                manual: false,
+            },
+        ));
+    }
+    let lx_with_session = ForegroundProcess {
+        pid: 301,
+        name: "lx".into(),
+        argv: vec!["lx".into(), "--session".into(), "lx_new".into()],
+    };
+    apply_polled_pane_agent(
+        &mut state,
+        pane_id,
+        Some(&lx_with_session),
+        Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: None,
+        }),
+        None,
+        Some(&mut tracker),
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane_id)
+            .expect("pane")
+            .bound_session_id(AgentKind::Lx),
+        Some("lx_new")
+    );
+
+    let lx_blank = ForegroundProcess {
+        pid: 302,
+        name: "lx".into(),
+        argv: vec!["lx".into()],
+    };
+    apply_polled_pane_agent(
+        &mut state,
+        pane_id,
+        Some(&lx_blank),
+        Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: None,
+        }),
+        None,
+        Some(&mut tracker),
+    );
+    let pane = state.pane_anywhere(pane_id).expect("pane");
+    assert_eq!(pane.bound_session(AgentKind::Lx), None);
+    assert_eq!(pane.terminal.lx_session_id(), None);
 }

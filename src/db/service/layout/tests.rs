@@ -328,6 +328,11 @@ fn retained_exited_terminal_agent_persists_without_auto_relaunch() {
         pane.agent = None;
     }
     state.workspaces[0].layout_dirty = true;
+    // 退出保留项落库时不得再合成伪启动命令。
+    let persisted_exited = state.workspaces[0].to_persisted_layout();
+    assert_eq!(persisted_exited.agents.len(), 1);
+    assert!(persisted_exited.agents[0].terminal_agent_exited);
+    assert_eq!(persisted_exited.agents[0].terminal_command, None);
     persistence.pump(&mut state);
 
     let mut restarted = AppState::demo();
@@ -525,20 +530,78 @@ fn terminal_agent_session_binding_persists_resumes_running_and_retains_exited() 
         Some("Refactor layout")
     );
 
-    // 2. 已退出且仅绑定了 session_id（无自定义标题）的条目保留休眠态，不自动拉起。
+    // 2. 旧库残留的已退出且仅绑定 session_id（无标题/worktree）的条目，恢复时自动清理旧会话与命令且不保留退出态。
     let r_exited_id = restarted.workspaces[0].tabs[1].root_pane().expect("p1");
     let r_exited = restarted.pane_anywhere(r_exited_id).expect("pane1");
-    assert!(r_exited.terminal_agent_exited);
+    assert!(!r_exited.terminal_agent_exited);
     assert!(r_exited.agent.is_none());
     assert!(r_exited.pending_launch.is_none());
+    assert_eq!(r_exited.terminal_agent_command, None);
+    assert_eq!(r_exited.bound_session_id(AgentKind::Lx), None);
+    assert_eq!(r_exited.retained_terminal_agent(), None);
+
+    // 3. 旧库残留的已退出条目同时带标题和 session_id：恢复时清掉 session_id 与命令、保留标题与 exited 态，
+    //    且左键点击不会隐式拉起旧 Agent。
+    let legacy_path = PathBuf::from("/tmp/lx-tui-layout-legacy-exited-with-session");
+    let mut legacy_state = AppState::demo();
+    legacy_state.workspaces[0] =
+        Workspace::single_terminal("legacy".to_string(), Some(legacy_path.clone()));
+    let mut legacy_layout = legacy_state.workspaces[0].to_persisted_layout();
+    legacy_layout
+        .agents
+        .push(crate::db::workspace_layout::PersistedAgent {
+            tab_position: 0,
+            pane_ordinal: 0,
+            slot: crate::db::workspace_layout::PersistedAgentSlot::Terminal,
+            lx_entry: None,
+            ai_web_site: None,
+            lx_session_id: None,
+            lx_session_title: None,
+            model_provider: None,
+            model_id: None,
+            model_variant: None,
+            terminal_agent_kind: Some("claude".to_string()),
+            terminal_command: Some("claude".to_string()),
+            terminal_agent_exited: true,
+            terminal_session_id: Some("ses_legacy_claude".to_string()),
+            terminal_session_title: Some("Old session".to_string()),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_manual: false,
+            title: Some("Keep Manual Title".to_string()),
+            prompt_item_id: None,
+            prompt_page_id: None,
+        });
+    persistence
+        .with_db(|db| {
+            db.trust_workspace(&legacy_path, "legacy")?;
+            db.save_workspace_layout(&legacy_path, &legacy_layout)
+        })
+        .expect("save legacy");
+    let mut restored_legacy = AppState::demo();
+    restored_legacy.workspaces[0] =
+        Workspace::single_terminal("legacy".to_string(), Some(legacy_path));
+    assert!(persistence.restore_workspace_layout(&mut restored_legacy, 0));
+    let rl_id = restored_legacy.workspaces[0].tabs[0]
+        .root_pane()
+        .expect("pane");
+    let rl = restored_legacy.pane_anywhere(rl_id).expect("pane");
+    assert!(rl.terminal_agent_exited);
+    assert!(rl.agent.is_none());
+    assert_eq!(rl.terminal_agent_session, None);
+    assert_eq!(rl.terminal_agent_command, None);
     assert_eq!(
-        r_exited.bound_session_id(AgentKind::Lx),
-        Some("ses_lx_dormant")
+        rl.agent_display_title(AgentKind::Claude),
+        Some("Keep Manual Title")
     );
-    assert_eq!(
-        r_exited.retained_terminal_agent(),
-        Some((AgentKind::Lx, AgentState::Idle))
-    );
+    // 左键点击仅聚焦，不隐式重启旧 Agent。
+    assert!(crate::app::update::activate_agent_item(
+        &mut restored_legacy,
+        rl_id
+    ));
+    let rl_after = restored_legacy.pane_anywhere(rl_id).expect("pane");
+    assert!(rl_after.pending_launch.is_none());
+    assert!(rl_after.agent.is_none());
 }
 
 #[test]

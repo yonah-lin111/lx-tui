@@ -207,17 +207,21 @@ impl Workspace {
                     let exited_retained = pane.agent.is_none()
                         && pane.pending_launch.is_none()
                         && pane.terminal_agent_exited;
-                    let raw_command = pane
-                        .terminal_agent_command
-                        .clone()
-                        .filter(|cmd| !cmd.trim().is_empty())
-                        .or_else(|| pane.pending_launch.as_ref().map(|l| l.command.clone()))
-                        .unwrap_or_else(|| launch_names(kind)[0].to_string());
-                    let stripped = crate::agent_session::strip_resume_args(kind, &raw_command);
-                    let command = if stripped.is_empty() {
-                        launch_names(kind)[0].to_string()
+                    let terminal_command = if exited_retained {
+                        None
                     } else {
-                        stripped
+                        let raw_command = pane
+                            .terminal_agent_command
+                            .clone()
+                            .filter(|cmd| !cmd.trim().is_empty())
+                            .or_else(|| pane.pending_launch.as_ref().map(|l| l.command.clone()))
+                            .unwrap_or_else(|| launch_names(kind)[0].to_string());
+                        let stripped = crate::agent_session::strip_resume_args(kind, &raw_command);
+                        Some(if stripped.is_empty() {
+                            launch_names(kind)[0].to_string()
+                        } else {
+                            stripped
+                        })
                     };
                     let title_override = pane
                         .terminal_agent_title
@@ -247,7 +251,7 @@ impl Workspace {
                         model_id: None,
                         model_variant: None,
                         terminal_agent_kind: Some(agent_kind_to_str(kind).to_string()),
-                        terminal_command: Some(command),
+                        terminal_command,
                         terminal_agent_exited: exited_retained,
                         terminal_session_id,
                         terminal_session_title,

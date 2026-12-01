@@ -80,7 +80,7 @@ pub struct AgentListItem<'a> {
     /// 展示名：`lx` 带 OSC 模式时为 `lx-native` 等，其余同 `agent_label(kind)`。
     pub label: &'static str,
     pub state: AgentState,
-    /// 终端 CLI Agent 是否已退出（保留原 Agent 名并用 muted 灰字渲染）。
+    /// 终端 CLI Agent 是否已退出（第一行脱敏为 `exited` 并用 muted 灰字渲染）。
     pub exited: bool,
     /// 第二行优先标题：来自内存覆盖（Recent 页快照或自定义输入），无覆盖为 None。
     pub title: Option<&'a str>,

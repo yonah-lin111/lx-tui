@@ -179,9 +179,10 @@ fn session_group_norm_cwd(ws: Option<&Workspace>, ws_cwd: &Path, kind: AgentKind
     crate::db::external_agents::normalize_fs_path(ws_cwd)
 }
 
-/// 预收集全部工作区所有窗格（运行中、恢复宽限期、待启动及已退出保留态）已绑定的 `session_id`。
-fn collect_pre_claimed_sessions(state: &AppState) -> HashMap<(String, AgentKind), HashSet<String>> {
-    let mut pre_claimed: HashMap<(String, AgentKind), HashSet<String>> = HashMap::new();
+/// 预收集全部工作区所有窗格（运行中、恢复宽限期、待启动及已退出保留态）已绑定的 `session_id`；
+/// 同类 Agent 的 `session_id` 全局唯一，按 `AgentKind` 归集可避免 cwd 漂移或冷启动 `ws.git == None` 时漏防串号。
+fn collect_pre_claimed_sessions(state: &AppState) -> HashMap<AgentKind, HashSet<String>> {
+    let mut pre_claimed: HashMap<AgentKind, HashSet<String>> = HashMap::new();
     for ws in &state.workspaces {
         for tab in &ws.tabs {
             for pane_id in tab.layout.pane_ids() {
@@ -191,17 +192,8 @@ fn collect_pre_claimed_sessions(state: &AppState) -> HashMap<(String, AgentKind)
                 let Some((kind, binding)) = pane.terminal_agent_session.as_ref() else {
                     continue;
                 };
-                let Some(ws_cwd) = pane
-                    .cwd
-                    .as_deref()
-                    .or(ws.cwd.as_deref())
-                    .or_else(|| ws.repo_key())
-                else {
-                    continue;
-                };
-                let norm_cwd = session_group_norm_cwd(Some(ws), ws_cwd, *kind);
                 pre_claimed
-                    .entry((norm_cwd, *kind))
+                    .entry(*kind)
                     .or_default()
                     .insert(binding.session_id.clone());
             }
@@ -225,7 +217,7 @@ pub(crate) fn maybe_schedule_sync(
     let pre_claimed = collect_pre_claimed_sessions(state);
     let focused_pane = state.active_tab().layout.focus();
     let mut grouped: HashMap<(String, AgentKind), (PathBuf, Vec<PaneProbeInput>)> = HashMap::new();
-    let mut scheduled_panes: Vec<PaneId> = Vec::new();
+    let mut scheduled_idle_panes: Vec<PaneId> = Vec::new();
     let mut title_changed = false;
 
     for pane_id in state.all_active_pty_pane_ids() {
@@ -252,6 +244,11 @@ pub(crate) fn maybe_schedule_sync(
         // Lx 已通过实时 `OSC 777;lx-session` 在 `feed_pane` 同步；仅在尚未绑定且 argv 带未消费 `--session` 时入组。
         if snap.kind == AgentKind::Lx {
             if pane.bound_session(AgentKind::Lx).is_some() {
+                if let Some(current_pid) = pid
+                    && let Some(sid) = parse_session_from_argv(AgentKind::Lx, &argv)
+                {
+                    tracker.consumed_argv.insert(pane_id, (current_pid, sid));
+                }
                 continue;
             }
             let has_unconsumed_argv = pid.is_some_and(|current_pid| {
@@ -280,6 +277,7 @@ pub(crate) fn maybe_schedule_sync(
             title_changed = true;
         }
         let binding = pane.bound_session(snap.kind);
+        let is_working = snap.state == AgentState::Working;
         let was_working_since_sync = tracker.recently_working.contains(&pane_id);
         let input = PaneProbeInput {
             pane_id,
@@ -288,14 +286,16 @@ pub(crate) fn maybe_schedule_sync(
             argv,
             osc_title,
             is_focused: pane_id == focused_pane,
-            is_working: snap.state == AgentState::Working,
+            is_working,
             was_working_since_sync,
             current_session_id: binding.map(|b| b.session_id.clone()),
             current_title: binding.and_then(|b| b.title.clone()),
             manual: binding.is_some_and(|b| b.manual),
             consumed_argv_session: tracker.consumed_argv.get(&pane_id).cloned(),
         };
-        scheduled_panes.push(pane_id);
+        if !is_working {
+            scheduled_idle_panes.push(pane_id);
+        }
         grouped
             .entry((norm_cwd, snap.kind))
             .or_insert_with(|| (ws_cwd, Vec::new()))
@@ -318,7 +318,9 @@ pub(crate) fn maybe_schedule_sync(
         return;
     }
 
-    for pane_id in scheduled_panes {
+    // 仅对本轮已观测为空闲的窗格清掉 `recently_working`；仍在 `Working` 的窗格保留标记，
+    // 直到后续同步观测到其切入 `Idle`，避免后台读盘在途 `Working -> Idle` 导致时间戳被吞。
+    for pane_id in scheduled_idle_panes {
         tracker.recently_working.remove(&pane_id);
     }
     tracker.inflight_sync = true;
@@ -344,9 +346,7 @@ pub(crate) fn maybe_schedule_sync(
                 }
             }
             let sessions = discover_sessions(kind, &cwd, lx_db_path.as_deref());
-            let group_pre_claimed = pre_claimed
-                .get(&(norm_cwd.clone(), kind))
-                .unwrap_or(&empty_claimed);
+            let group_pre_claimed = pre_claimed.get(&kind).unwrap_or(&empty_claimed);
             let mut baseline = last_seen.get(&(norm_cwd.clone(), kind)).copied();
             let updates = match_workspace_sessions(
                 &panes,

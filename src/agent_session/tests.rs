@@ -1166,3 +1166,178 @@ fn matcher_external_short_turn_via_was_working_since_sync_and_pre_claimed_protec
     );
     assert_eq!(ts_claimed, Some(4000));
 }
+
+#[test]
+fn matcher_level3_blocks_when_recent_working_competes_with_current_working() {
+    let pane_a = PaneId::alloc();
+    let pane_b = PaneId::alloc();
+    let sessions = vec![AgentSessionSummary {
+        id: "ses_from_a".into(),
+        title: None,
+        updated_at_ms: 2000,
+        viewed_at_ms: None,
+    }];
+    let panes = vec![
+        PaneProbeInput {
+            pane_id: pane_a,
+            kind: AgentKind::Codex,
+            pid: Some(801),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: false,
+            is_working: false,
+            was_working_since_sync: true,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+        PaneProbeInput {
+            pane_id: pane_b,
+            kind: AgentKind::Codex,
+            pid: Some(802),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: true,
+            is_working: true,
+            was_working_since_sync: true,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+    ];
+    let mut ts = Some(1000);
+    let updates =
+        match_workspace_sessions(&panes, &sessions, &HashMap::new(), &HashSet::new(), &mut ts);
+    assert!(
+        updates.is_empty(),
+        "同期存在刚结束工作的窗格与正在工作的窗格时必须拒绝 Level 3 归属"
+    );
+    assert_eq!(
+        ts,
+        Some(1000),
+        "存在正在工作的并发歧义时不得提前消费 last_seen_activity_ts"
+    );
+}
+
+#[test]
+fn matcher_refreshes_async_title_for_bound_idle_and_manual_external_panes() {
+    let pane_idle = PaneId::alloc();
+    let pane_manual = PaneId::alloc();
+    let pane_lx = PaneId::alloc();
+    let sessions = vec![
+        AgentSessionSummary {
+            id: "ses_idle_1".into(),
+            title: Some("Async Generated Title".into()),
+            updated_at_ms: 1000,
+            viewed_at_ms: None,
+        },
+        AgentSessionSummary {
+            id: "ses_manual_2".into(),
+            title: Some("Manual Updated Title".into()),
+            updated_at_ms: 1000,
+            viewed_at_ms: None,
+        },
+        AgentSessionSummary {
+            id: "ses_lx_3".into(),
+            title: Some("Should Not Touch Lx".into()),
+            updated_at_ms: 1000,
+            viewed_at_ms: None,
+        },
+    ];
+    let panes = vec![
+        PaneProbeInput {
+            pane_id: pane_idle,
+            kind: AgentKind::Codex,
+            pid: Some(901),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: false,
+            is_working: false,
+            was_working_since_sync: false,
+            current_session_id: Some("ses_idle_1".into()),
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+        PaneProbeInput {
+            pane_id: pane_manual,
+            kind: AgentKind::Codex,
+            pid: Some(902),
+            argv: vec!["codex".into()],
+            osc_title: None,
+            is_focused: false,
+            is_working: false,
+            was_working_since_sync: false,
+            current_session_id: Some("ses_manual_2".into()),
+            current_title: Some("Old Title".into()),
+            manual: true,
+            consumed_argv_session: None,
+        },
+        PaneProbeInput {
+            pane_id: pane_lx,
+            kind: AgentKind::Lx,
+            pid: Some(903),
+            argv: vec!["lx".into()],
+            osc_title: None,
+            is_focused: false,
+            is_working: false,
+            was_working_since_sync: false,
+            current_session_id: Some("ses_lx_3".into()),
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        },
+    ];
+    let mut ts = Some(1000);
+    let updates =
+        match_workspace_sessions(&panes, &sessions, &HashMap::new(), &HashSet::new(), &mut ts);
+    assert_eq!(updates.len(), 2);
+    assert_eq!(updates[0].pane_id, pane_idle);
+    assert_eq!(updates[0].session_id, "ses_idle_1");
+    assert_eq!(updates[0].title.as_deref(), Some("Async Generated Title"));
+    assert_eq!(updates[1].pane_id, pane_manual);
+    assert_eq!(updates[1].session_id, "ses_manual_2");
+    assert_eq!(updates[1].title.as_deref(), Some("Manual Updated Title"));
+}
+
+#[test]
+fn matcher_level2_prefers_available_candidate_over_claimed_exact_match() {
+    let pane = PaneId::alloc();
+    let sessions = vec![
+        AgentSessionSummary {
+            id: "ses_claimed_exact".into(),
+            title: Some("Refactor auth".into()),
+            updated_at_ms: 3000,
+            viewed_at_ms: None,
+        },
+        AgentSessionSummary {
+            id: "ses_available_prefix".into(),
+            title: Some("Refactor auth middleware cleanup".into()),
+            updated_at_ms: 2000,
+            viewed_at_ms: None,
+        },
+    ];
+    let panes = vec![PaneProbeInput {
+        pane_id: pane,
+        kind: AgentKind::OpenCode,
+        pid: Some(950),
+        argv: vec!["opencode".into()],
+        osc_title: Some("OC | Refactor auth".into()),
+        is_focused: true,
+        is_working: false,
+        was_working_since_sync: false,
+        current_session_id: None,
+        current_title: None,
+        manual: false,
+        consumed_argv_session: None,
+    }];
+    let pre_claimed = HashSet::from(["ses_claimed_exact".to_string()]);
+    let mut ts = Some(3000);
+    let updates =
+        match_workspace_sessions(&panes, &sessions, &HashMap::new(), &pre_claimed, &mut ts);
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].pane_id, pane);
+    assert_eq!(updates[0].session_id, "ses_available_prefix");
+}
