@@ -176,20 +176,30 @@ fn paint_rows(buf: &mut Buffer, rows_area: Rect, state: &AppState) {
         };
         // 磁盘路径已不存在的条目使用红色（style::error()），hover 时只借用选中底色、保留红色前景；
         // 存在的 git worktree 子项分支名与 Active 列表一致使用非加粗青色，树连接符 `├─`/`└─` 固定暗灰。
+        let is_remote = entry.is_remote();
+        let remote_style = if entry.exists {
+            highlight.patch(style::workspace_remote())
+        } else {
+            highlight.patch(style::error())
+        };
         let base_style = if entry.exists {
             style::text().patch(highlight)
         } else {
             highlight.patch(style::error())
         };
-        let item_style = if entry.exists && row.child {
+        let item_style = if is_remote {
+            remote_style
+        } else if entry.exists && row.child {
             highlight.patch(style::workspace_worktree())
         } else {
             base_style
         };
-        // 组父项之外的工作区条目一律用 `•`：普通顶层项占分组箭头列，linked 子项跟在连接符后。
+        // 组父项之外的工作区条目一律用 `•`（远程工作区用 `◈`）：普通顶层项占分组箭头列，linked 子项跟在连接符后。
         // 历史列表没有激活工作区概念，标记恒压暗；树形连接符 `├─`/`└─` 固定暗灰，不随路径是否存在变色。
         let flat_item = !row.parent && !row.child;
-        let prefix_style = if row.child {
+        let prefix_style = if is_remote {
+            remote_style
+        } else if row.child {
             highlight.patch(style::muted_on_border())
         } else if row.parent && entry.exists {
             highlight.patch(style::accent())
@@ -208,7 +218,9 @@ fn paint_rows(buf: &mut Buffer, rows_area: Rect, state: &AppState) {
         } else {
             "  ".to_string()
         };
-        let group_prefix = if row.parent {
+        let group_prefix = if is_remote {
+            format!("{} ", text::WORKSPACE_REMOTE_ICON)
+        } else if row.parent {
             let arrow = if row.collapsed {
                 text::WORKSPACE_GROUP_COLLAPSED
             } else {

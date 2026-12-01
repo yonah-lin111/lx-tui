@@ -120,7 +120,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
 
 ## Phase 4：左侧栏 WS 列表样式/菜单/历史与 Agents 强制空态
 
-- [ ] **4.1 Active 与 History 列表差异化渲染**
+- [x] **4.1 Active 与 History 列表差异化渲染**
   - 文件：`src/ui/left_panel/mod.rs`、`src/ui/left_panel/history.rs`
   - 关键改动：
     - Active 列表：`workspace.is_remote()` 渲染 `◈ ` + `style::workspace_remote()`（`!is_remote_available()` 时用 `style::error()`），悬停/拖拽保持前景；

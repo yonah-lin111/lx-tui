@@ -1189,3 +1189,4 @@ mod agent_worktrees;
 mod agents_lifecycle;
 mod git_worktrees;
 mod pair_sync;
+mod remote;
