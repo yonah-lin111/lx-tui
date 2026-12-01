@@ -996,5 +996,32 @@ const I18N_ZH = {
   'Aliases: {aliases}': '兼容别名：{aliases}',
   'No matching tools': '无匹配工具',
   '{n} selected': '已选 {n} 项',
-  'Mapped legacy aliases ({aliases}) to canonical tool names.': '已将历史别名（{aliases}）映射为规范工具名。'
+  'Mapped legacy aliases ({aliases}) to canonical tool names.': '已将历史别名（{aliases}）映射为规范工具名。',
+
+  // ===== Settings -> Remote =====
+  'Remote Hosts': '远程主机',
+  'Add Host': '添加主机',
+  'Edit Host': '编辑主机',
+  'New Host': '新建主机',
+  'IP': 'IP 地址',
+  '192.168.1.10 or 192.168.1.10:2222': '192.168.1.10 或 192.168.1.10:2222',
+  'Username': '用户名',
+  'root': 'root',
+  'Password': '密码',
+  'Enter password': '输入密码',
+  'Leave empty to keep saved password': '留空则保留已保存的密码',
+  'Show password': '显示密码',
+  'Hide password': '隐藏密码',
+  'Trusted Host Key': '已信任主机指纹',
+  'Reset Host Key': '重置主机指纹',
+  'Host key will be cleared on Save': '保存时将清除已信任的主机指纹',
+  'Host key trusted': '已信任指纹',
+  'Host key reset pending': '待重置指纹',
+  '{n} host(s)': '{n} 台主机',
+  'No remote hosts configured yet.': '尚未配置任何远程主机。',
+  'Password staged (unsaved)': '已暂存新密码（未保存）',
+  'Password saved': '已保存密码',
+  'Password required': '需填写密码',
+  'Remote hosts loaded': '远程主机配置已加载',
+  'Remote hosts saved': '远程主机配置已保存'
 };

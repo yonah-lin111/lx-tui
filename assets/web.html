@@ -201,6 +201,7 @@
         <button id="tab-general" class="active" onclick="showTab('general')" data-i18n>General</button>
         <button id="tab-sandbox" onclick="showTab('sandbox')" data-i18n>Sandbox</button>
         <button id="tab-openclaw" onclick="showTab('openclaw')" data-i18n>OpenClaw</button>
+        <button id="tab-remote" onclick="showTab('remote')" data-i18n>Remote</button>
         <button id="tab-group-ai-web" type="button" class="side-group-toggle" aria-expanded="false" aria-controls="side-group-ai-web-children" onclick="toggleSideGroup('ai-web')">
           <span data-i18n>AI Web</span>
           <svg class="side-group-chevron" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg>
@@ -518,6 +519,59 @@
               </div>
             </div>
           </fieldset>
+        </section>
+
+        <section id="view-remote" class="view hidden">
+          <div class="view-head">
+            <h2 data-i18n>Remote</h2>
+            <div id="actions-remote" class="view-actions"></div>
+          </div>
+          <p class="status" id="remote-status" data-i18n>Loading…</p>
+          <fieldset>
+            <legend data-i18n>Remote Hosts</legend>
+            <div class="remote-section-bar">
+              <span id="remote-hosts-summary" class="status" data-i18n>0 host(s)</span>
+              <button id="remote-add-host-btn" type="button" class="ghost" data-i18n>Add Host</button>
+            </div>
+            <div id="remote-hosts-list" class="remote-hosts-list"></div>
+            <div id="remote-host-editor" class="card remote-host-editor hidden">
+              <div class="editor-head">
+                <h3 id="remote-editor-title" data-i18n>Edit Host</h3>
+                <div class="actions">
+                  <button id="remote-editor-close-btn" type="button" class="ghost" data-i18n="Done (action)">Done</button>
+                </div>
+              </div>
+              <div class="field-grid">
+                <div>
+                  <label for="remote-host-ip" data-i18n>IP</label>
+                  <input id="remote-host-ip" type="text" autocomplete="off" spellcheck="false" placeholder="192.168.1.10 or 192.168.1.10:2222" data-i18n-placeholder>
+                </div>
+                <div>
+                  <label for="remote-host-username" data-i18n>Username</label>
+                  <input id="remote-host-username" type="text" autocomplete="off" spellcheck="false" placeholder="root" data-i18n-placeholder>
+                </div>
+                <div class="field-wide">
+                  <label for="remote-host-password" data-i18n>Password</label>
+                  <div class="input-with-action">
+                    <input id="remote-host-password" type="password" autocomplete="new-password" placeholder="Enter password" data-i18n-placeholder>
+                    <button id="remote-host-password-toggle" type="button" class="input-action" aria-label="Show password" aria-pressed="false" data-i18n-aria>
+                      <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2C4.7 3.2 2.2 5.7 1.3 8c.9 2.3 3.4 4.8 6.7 4.8s5.8-2.5 6.7-4.8C13.8 5.7 11.3 3.2 8 3.2Z"/><circle cx="8" cy="8" r="2.1"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div id="remote-host-key-row" class="field-wide hidden">
+                  <label data-i18n>Trusted Host Key</label>
+                  <div class="remote-host-key-bar">
+                    <code id="remote-host-key-fp">—</code>
+                    <button id="remote-reset-host-key-btn" type="button" class="ghost" data-i18n>Reset Host Key</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </fieldset>
+          <div class="actions">
+            <button id="remote-reload-btn" type="button" class="ghost" onclick="loadRemote(true)" data-i18n>Reload</button>
+          </div>
         </section>
 
         <section id="view-deepseek" class="view hidden">
@@ -1601,6 +1655,7 @@
 <script src="/settings_hooks.js"></script>
 <script src="/settings_openclaw.js"></script>
 <script src="/settings_ai_web.js"></script>
+<script src="/settings_remote.js"></script>
 <script src="/usage_charts.js"></script>
 <script src="/usage.js"></script>
 <script src="/todo_charts.js"></script>

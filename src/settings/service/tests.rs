@@ -2,6 +2,7 @@ mod ai_web;
 mod api;
 mod hooks;
 mod page;
+mod remote;
 mod subagents;
 mod todo_types;
 

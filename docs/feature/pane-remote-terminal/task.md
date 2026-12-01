@@ -115,21 +115,21 @@
 
 ## P6. Web 设置服务与浏览器前端（`src/settings/service/` + `assets/`）
 
-- [ ] 后端 API：
-  - [ ] `src/settings/service.rs`：`SettingsEvent` 新增 `RemoteChanged(Box<RemoteSettings>)`；`ServiceState` 新增 `remote_path(&self) -> PathBuf`（支持测试隔离 `user_root`）。
-  - [ ] 新建 `src/settings/service/remote.rs`：实现 `GET /api/remote`（严格脱敏、无明文密码）与 `PUT /api/remote`（持写锁、同 IP 留空继承旧密码、改 IP 强制重填密码并清指纹、`reset_host_key` 支持、校验 400、落盘并广播 `RemoteChanged`）。
-  - [ ] `src/settings/service/handlers.rs`：注册 `/api/remote` 路由。
-  - [ ] `src/settings/service/page.rs`：静态资源白名单新增 `"/settings_remote.js"`。
-- [ ] 浏览器前端：
-  - [ ] `assets/web.html`：Settings 侧栏新增 `#tab-remote`、主区新增 `#view-remote`（严格仅 IP / Username / Password 3 个输入字段 + 已有指纹时的只读摘要与 `Reset Host Key` 按钮）、底部按序引入 `/settings_remote.js`。
-  - [ ] `assets/settings.js`：`TAB_KEYS` 追加 `'remote'`，`showTab` 增加切走隐藏密码与切入懒加载 `loadRemote(false)`，`refreshSettingsI18n` 增加 `renderRemoteView()`。
-  - [ ] 新建 `assets/settings_remote.js`：完整主机列表渲染（无 `innerHTML`）、增删改草稿、`actionBars.remote` 脏态批量保存/重置、密码显隐切换、`Reset Host Key`、`Reload` 脏态确认。
-  - [ ] `assets/settings.css` 与 `assets/theme.css`：补齐 Default 与 Glass 主题样式（Default CSS 严禁出现 `--glass-*` 令牌）。
-  - [ ] `assets/i18n_dict.js`：补全全部新增英文文案的简体中文翻译（无重复键、占位符对齐）。
-- [ ] 契约与服务测试：
-  - [ ] 新建 `src/settings/service/tests/remote.rs` 并在 `src/settings/service/tests.rs` 注册：覆盖 GET 脱敏、PUT 校验/继承密码/改 IP 拒继承并清指纹/`reset_host_key`/403 token 与跨源拦截/`RemoteChanged` 广播。
-  - [ ] 更新 `src/settings/service/tests/page.rs`：断言 `GET /settings_remote.js` 返回 200 且不含 `innerHTML`。
-  - [ ] 更新 `tests/web_assets/main.rs`：`SCRIPTS` 同序追加 `"settings_remote.js"`；新增 `tests/web_assets/remote.rs`（DOM ID 契约、无外部 URL、Node VM 模拟 GET/脏态/编辑/保存/重置/密码占位往返）。
+- [x] 后端 API：
+  - [x] `src/settings/service.rs`：`SettingsEvent` 新增 `RemoteChanged(Box<RemoteSettings>)`；`ServiceState` 新增 `remote_path(&self) -> PathBuf`（支持测试隔离 `user_root`）。
+  - [x] 新建 `src/settings/service/remote.rs`：实现 `GET /api/remote`（严格脱敏、无明文密码）与 `PUT /api/remote`（持写锁、同 IP 留空继承旧密码、改 IP 强制重填密码并清指纹、`reset_host_key` 支持、校验 400、落盘并广播 `RemoteChanged`）。
+  - [x] `src/settings/service/handlers.rs`：注册 `/api/remote` 路由。
+  - [x] `src/settings/service/page.rs`：静态资源白名单新增 `"/settings_remote.js"`。
+- [x] 浏览器前端：
+  - [x] `assets/web.html`：Settings 侧栏新增 `#tab-remote`、主区新增 `#view-remote`（严格仅 IP / Username / Password 3 个输入字段 + 已有指纹时的只读摘要与 `Reset Host Key` 按钮）、底部按序引入 `/settings_remote.js`。
+  - [x] `assets/settings.js`：`TAB_KEYS` 追加 `'remote'`，`showTab` 增加切走隐藏密码与切入懒加载 `loadRemote(false)`，`refreshSettingsI18n` 增加 `renderRemoteView()`。
+  - [x] 新建 `assets/settings_remote.js`：完整主机列表渲染（无 `innerHTML`）、增删改草稿、`actionBars.remote` 脏态批量保存/重置、密码显隐切换、`Reset Host Key`、`Reload` 脏态确认。
+  - [x] `assets/settings.css`：补齐 Default 与 Glass 兼容样式（严禁出现 `--glass-*` 令牌）。
+  - [x] `assets/i18n_dict.js`：补全全部新增英文文案的简体中文翻译（无重复键、占位符对齐）。
+- [x] 契约与服务测试：
+  - [x] 新建 `src/settings/service/tests/remote.rs` 并在 `src/settings/service/tests.rs` 注册：覆盖 GET 脱敏、PUT 校验/继承密码/改 IP 拒继承并清指纹/`reset_host_key`/403 token 与跨源拦截/`RemoteChanged` 广播。
+  - [x] 更新 `src/settings/service/tests/page.rs`：断言 `GET /settings_remote.js` 返回 200 且不含 `innerHTML`。
+  - [x] 更新 `tests/web_assets/main.rs`：`SCRIPTS` 同序追加 `"settings_remote.js"`；新增 `tests/web_assets/remote.rs`（DOM ID 契约、严格 3 个输入字段、无外部 URL、Node VM 模拟 GET/脏态/编辑/保存/重置/密码占位往返）。
 
 ---
 

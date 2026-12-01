@@ -629,6 +629,17 @@ async fn page_requires_token_and_serves_self_contained_assets() {
             && !ai_web_js_body.contains(".innerHTML"),
         "settings_ai_web.js wires /api/ai-web without innerHTML"
     );
+
+    let remote_js = request(port, &get("/settings_remote.js")).await;
+    assert_eq!(status(&remote_js), 200);
+    assert!(remote_js.contains("javascript"), "remote js content type");
+    let remote_js_body = body(&remote_js);
+    assert!(
+        remote_js_body.contains("/api/remote")
+            && remote_js_body.contains("saveRemote")
+            && !remote_js_body.contains(".innerHTML"),
+        "settings_remote.js wires /api/remote without innerHTML"
+    );
     assert!(i18n_js.contains("javascript"), "i18n js content type");
     let i18n_js_body = body(&i18n_js);
     for entry in [

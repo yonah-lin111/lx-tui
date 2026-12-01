@@ -17,7 +17,7 @@ nav.side .side-sub-tab { padding-left: 28px; font-size: 13px; }
 .view { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
 .view.hidden { display: none; }
 #view-general, #view-model, #view-sandbox { overflow-y: auto; }
-#view-openclaw { overflow-y: auto; }
+#view-openclaw, #view-remote { overflow-y: auto; }
 #view-todo { overflow-y: auto; }
 #view-deepseek, #view-gemini, #view-grok { overflow-y: auto; }
 h2 { font-size: 16px; margin: 0 0 16px; }
@@ -231,6 +231,24 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .openclaw-pairing-cmd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .openclaw-pairing-cmd-row code { overflow-wrap: anywhere; word-break: break-all; border: 1px solid var(--border-strong); padding: 2px 8px; background: var(--field); color: var(--text); }
 .openclaw-paste-input { min-height: 54px; resize: vertical; font-size: 12px; }
+
+/* ===== Remote SSH Hosts ===== */
+.remote-section-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.remote-section-bar .status { margin-left: 0; }
+.remote-hosts-list { display: flex; flex-direction: column; gap: 8px; }
+.remote-host-card { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); background: var(--panel-raised); padding: 10px 12px; }
+.remote-host-card.is-editing { border-color: var(--accent); }
+.remote-host-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.remote-host-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.remote-host-name { font-weight: 600; color: var(--text); }
+.remote-host-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.remote-host-actions button { padding: 4px 10px; font-size: 12px; }
+.remote-host-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+.remote-badge { font-size: 11px; border: 1px solid var(--border-strong); padding: 1px 6px; color: var(--muted); }
+.remote-badge.warn { color: var(--warn); border-color: var(--warn); }
+.remote-host-editor { margin-top: 12px; margin-bottom: 0; background: var(--panel-raised); }
+.remote-host-key-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#remote-host-key-fp { overflow-wrap: anywhere; word-break: break-all; font-size: 12px; border: 1px solid var(--border-strong); padding: 2px 8px; background: var(--field); color: var(--text); }
 
 /* ===== Right Panel: Todo Types ===== */
 .todo-type-hint { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
