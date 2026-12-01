@@ -463,16 +463,17 @@ fn overlay_key(key: KeyEvent, kind: OverlayKind) -> Option<OverlayKey> {
             KeyCode::Char('d' | 'D') if ctrl => Some(OverlayKey::Remove),
             _ => overlay_text_edit_key(key),
         },
-        // New agent / Bind session / Bind worktree 单选列表：搜索框接受文本编辑，Enter 确认当前高亮，Esc 关闭。
-        OverlayKind::NewAgent | OverlayKind::BindSession | OverlayKind::BindWorktree => {
-            match key.code {
-                KeyCode::Esc => Some(OverlayKey::Esc),
-                KeyCode::Enter => Some(OverlayKey::Enter),
-                KeyCode::Up => Some(OverlayKey::Up),
-                KeyCode::Down => Some(OverlayKey::Down),
-                _ => overlay_text_edit_key(key),
-            }
-        }
+        // New agent / Bind session / Bind worktree / Remote terminal 单选列表：搜索框接受文本编辑，Enter 确认当前高亮，Esc 关闭。
+        OverlayKind::NewAgent
+        | OverlayKind::BindSession
+        | OverlayKind::BindWorktree
+        | OverlayKind::RemoteConnect => match key.code {
+            KeyCode::Esc => Some(OverlayKey::Esc),
+            KeyCode::Enter => Some(OverlayKey::Enter),
+            KeyCode::Up => Some(OverlayKey::Up),
+            KeyCode::Down => Some(OverlayKey::Down),
+            _ => overlay_text_edit_key(key),
+        },
         // Move todo 模态：搜索框编辑、上下移动、Tab 切换单条/整组模式、Enter 确认移动、Esc 关闭。
         OverlayKind::MoveTodo => match key.code {
             KeyCode::Esc => Some(OverlayKey::Esc),

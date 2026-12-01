@@ -169,6 +169,14 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
                 }
                 MenuCommand::SplitRight => text::MENU_SPLIT_RIGHT,
                 MenuCommand::SplitDown => text::MENU_SPLIT_DOWN,
+                MenuCommand::RemoteTerminal => text::MENU_REMOTE_TERMINAL,
+                MenuCommand::DisconnectRemote => {
+                    if confirming {
+                        text::MENU_CONFIRM_DISCONNECT_REMOTE
+                    } else {
+                        text::MENU_DISCONNECT_REMOTE
+                    }
+                }
                 MenuCommand::SwitchToWorkspaceCwd => {
                     if confirming {
                         text::MENU_CONFIRM_SWITCH_TO_WORKSPACE_CWD

@@ -218,40 +218,50 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
     state.terminal_scroll_drag = None;
     state.selection_autoscroll = None;
     state.lx_selection_autoscroll = None;
+    let pane_state = state.active_tab().pane(pane);
+    let is_remote_connected = pane_state.is_some_and(Pane::is_remote_connected);
+    let has_remote_state = pane_state.is_some_and(|pane| pane.remote.is_some());
     let mut commands = vec![
         MenuCommand::SplitRight,
         MenuCommand::SplitDown,
         MenuCommand::OpenPrompt,
+        MenuCommand::RemoteTerminal,
     ];
-    // 仅工作区有固定路径时提供切回工作区路径。
-    if state
-        .workspaces
-        .get(workspace)
-        .is_some_and(|workspace| workspace.cwd.is_some())
-    {
-        commands.push(MenuCommand::SwitchToWorkspaceCwd);
+    if has_remote_state {
+        commands.push(MenuCommand::DisconnectRemote);
     }
-    // 仅目标窗格已探测到有效终端路径，且与当前工作区路径不一致时提供同步工作区路径。
-    if let Some(pane_target) = state.active_tab().pane(pane)
-        && let Some(terminal_cwd) = pane_effective_cwd(pane_target)
-        && state
+    // 远程连接态下隐藏本地工作区路径命令，避免将本地路径误写入远端主机。
+    if !is_remote_connected {
+        // 仅工作区有固定路径时提供切回工作区路径。
+        if state
             .workspaces
             .get(workspace)
-            .is_some_and(|ws| ws.cwd.as_deref() != Some(terminal_cwd.as_path()))
-    {
-        commands.push(MenuCommand::SyncWorkspaceToTerminalCwd);
-    }
-    // 目标窗格或工作区具备有效路径时提供复制路径。
-    if state.workspaces.get(workspace).is_some_and(|ws| {
-        ws.cwd.is_some()
-            || ws
-                .tabs
-                .get(tab)
-                .and_then(|t| t.pane(pane))
-                .and_then(pane_effective_cwd)
-                .is_some()
-    }) {
-        commands.push(MenuCommand::CopyPath);
+            .is_some_and(|workspace| workspace.cwd.is_some())
+        {
+            commands.push(MenuCommand::SwitchToWorkspaceCwd);
+        }
+        // 仅目标窗格已探测到有效终端路径，且与当前工作区路径不一致时提供同步工作区路径。
+        if let Some(pane_target) = state.active_tab().pane(pane)
+            && let Some(terminal_cwd) = pane_effective_cwd(pane_target)
+            && state
+                .workspaces
+                .get(workspace)
+                .is_some_and(|ws| ws.cwd.as_deref() != Some(terminal_cwd.as_path()))
+        {
+            commands.push(MenuCommand::SyncWorkspaceToTerminalCwd);
+        }
+        // 目标窗格或工作区具备有效路径时提供复制路径。
+        if state.workspaces.get(workspace).is_some_and(|ws| {
+            ws.cwd.is_some()
+                || ws
+                    .tabs
+                    .get(tab)
+                    .and_then(|t| t.pane(pane))
+                    .and_then(pane_effective_cwd)
+                    .is_some()
+        }) {
+            commands.push(MenuCommand::CopyPath);
+        }
     }
     if state.active_tab().layout.pane_ids().len() > 1 {
         commands.push(MenuCommand::ClosePane);
@@ -399,6 +409,19 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
         }
         (Some(MenuCommand::OpenPrompt), OverlayTarget::Pane { pane, .. }) => {
             open_prompt_for_pane(state, pane);
+        }
+        (
+            Some(MenuCommand::RemoteTerminal),
+            OverlayTarget::Pane {
+                workspace,
+                tab,
+                pane,
+            },
+        ) => {
+            super::remote_connect::open_remote_connect_dialog(state, workspace, tab, pane);
+        }
+        (Some(MenuCommand::DisconnectRemote), OverlayTarget::Pane { pane, .. }) => {
+            state.effects.push(Effect::DisconnectRemoteHost { pane });
         }
         (
             Some(MenuCommand::SwitchToWorkspaceCwd),

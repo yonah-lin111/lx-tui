@@ -550,6 +550,7 @@ pub(crate) fn handle_overlay_click(
             }
             None
         }
+        Some(Overlay::RemoteConnect(_)) => None,
         None => None,
     }
 }

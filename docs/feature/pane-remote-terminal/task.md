@@ -54,24 +54,24 @@
 
 ## P3. 应用状态、浮层模型与更新层（`src/app/`）
 
-- [ ] 状态扩展：
-  - [ ] `src/app/state.rs`：`AppState` 新增 `pub remote_config: RemoteSettings` 并默认初始化。
-  - [ ] `src/app/state/pane.rs`：新增 `PaneRemoteStatus`、`PaneRemoteState` 与 `Pane.remote: Option<PaneRemoteState>` 及只读辅助方法（不写入任何 DB 持久化路径）。
-  - [ ] `src/app/effects.rs`：新增 `Effect::ConnectRemoteHost { pane: PaneId, host_id: String }` 与 `Effect::DisconnectRemoteHost { pane: PaneId }`。
-- [ ] 浮层与菜单模型：
-  - [ ] `src/app/overlay/remote_connect.rs`（新文件）：实现 `RemoteHostRow` 与 `RemoteConnectDialog`（`filtered_indices`、`selected_host`、`normalize_selection`、`move_selection`、`select`、`clear_query`、`scroll_viewport`、`set_viewport`、`double_click` 状态、内建 `scroll_drag`）。
-  - [ ] `src/app/overlay/mod.rs`：注册 `mod remote_connect; pub use remote_connect::*;`，向 `OverlayKind`、`Overlay`、`Overlay::kind`、`Overlay::input` / `input_mut`、`Overlay::clear_selection` 增加 `RemoteConnect`；向 `MenuCommand` 增加 `RemoteTerminal` 与 `DisconnectRemote`（后者进入 `requires_confirm()`）。
-- [ ] 菜单与弹窗更新逻辑：
-  - [ ] `src/app/update/menu/mod.rs`：
-    - [ ] `open_pane_menu` 按分组规范在 `OpenPrompt` 后追加 `RemoteTerminal`，有远程态时追加 `DisconnectRemote`，处于远程连接态时隐藏 `SwitchToWorkspaceCwd` / `SyncWorkspaceToTerminalCwd` / `CopyPath`。
-    - [ ] `activate_menu` 处理 `(RemoteTerminal, Pane)` → `open_remote_connect_dialog`，处理 `(DisconnectRemote, Pane)` → 推入 `Effect::DisconnectRemoteHost { pane }`。
-  - [ ] `src/app/update/remote_connect.rs`（新文件）并在 `src/app/update.rs` 导出：
-    - [ ] 实现 `open_remote_connect_dialog`、`apply_remote_connect_key`、`commit_remote_connect`、`set_remote_connect_selection`、`clear_remote_connect_query`、`scroll_remote_connect`、`set_remote_connect_viewport`、`remote_connect_double_click`。
-  - [ ] `src/app/update/dialog.rs`：`apply_overlay_key` 与 `apply_overlay_paste` 增加 `Overlay::RemoteConnect` 分派与粘贴后 `normalize_selection()`。
-  - [ ] `src/input/mod.rs`：`overlay_key` 增加 `OverlayKind::RemoteConnect` 键位路由。
-- [ ] 单元测试：
-  - [ ] `src/app/update/remote_connect/tests.rs`：搜索过滤、空列表、无匹配、上下切换、清空搜索、回车/双击提交、目标窗格失效保护；
-  - [ ] 补充 `src/app/update/tests.rs`：本地窗格右键菜单含 `RemoteTerminal` 且不含 `DisconnectRemote`；远程态窗格含 `DisconnectRemote`（行内二次确认）且隐藏本地路径三项。
+- [x] 状态扩展：
+  - [x] `src/app/state.rs`：`AppState` 新增 `pub remote_config: RemoteSettings` 并默认初始化。
+  - [x] `src/app/state/pane.rs`：新增 `PaneRemoteStatus`、`PaneRemoteState` 与 `Pane.remote: Option<PaneRemoteState>` 及只读辅助方法（不写入任何 DB 持久化路径）。
+  - [x] `src/app/effects.rs`：新增 `Effect::ConnectRemoteHost { pane: PaneId, host_id: String }` 与 `Effect::DisconnectRemoteHost { pane: PaneId }`。
+- [x] 浮层与菜单模型：
+  - [x] `src/app/overlay/remote_connect.rs`（新文件）：实现 `RemoteHostRow` 与 `RemoteConnectDialog`（`filtered_indices`、`selected_host`、`normalize_selection`、`move_selection`、`select`、`clear_query`、`scroll_viewport`、`set_viewport`、`double_click` 状态、内建 `scroll_drag`）。
+  - [x] `src/app/overlay/mod.rs`：注册 `mod remote_connect; pub use remote_connect::*;`，向 `OverlayKind`、`Overlay`、`Overlay::kind`、`Overlay::input` / `input_mut`、`Overlay::clear_selection` 增加 `RemoteConnect`；向 `MenuCommand` 增加 `RemoteTerminal` 与 `DisconnectRemote`（后者进入 `requires_confirm()`）。
+- [x] 菜单与弹窗更新逻辑：
+  - [x] `src/app/update/menu/mod.rs`：
+    - [x] `open_pane_menu` 按分组规范在 `OpenPrompt` 后追加 `RemoteTerminal`，有远程态时追加 `DisconnectRemote`，处于远程连接态时隐藏 `SwitchToWorkspaceCwd` / `SyncWorkspaceToTerminalCwd` / `CopyPath`。
+    - [x] `activate_menu` 处理 `(RemoteTerminal, Pane)` → `open_remote_connect_dialog`，处理 `(DisconnectRemote, Pane)` → 推入 `Effect::DisconnectRemoteHost { pane }`。
+  - [x] `src/app/update/remote_connect.rs`（新文件）并在 `src/app/update.rs` 导出：
+    - [x] 实现 `open_remote_connect_dialog`、`apply_remote_connect_key`、`commit_remote_connect`、`set_remote_connect_selection`、`clear_remote_connect_query`、`scroll_remote_connect`、`set_remote_connect_viewport`、`remote_connect_double_click`。
+  - [x] `src/app/update/dialog.rs`：`apply_overlay_key` 与 `apply_overlay_paste` 增加 `Overlay::RemoteConnect` 分派与粘贴后 `normalize_selection()`。
+  - [x] `src/input/mod.rs`：`overlay_key` 增加 `OverlayKind::RemoteConnect` 键位路由。
+- [x] 单元测试：
+  - [x] `src/app/update/remote_connect/tests.rs`：搜索过滤、空列表、无匹配、上下切换、清空搜索、回车/双击提交、目标窗格失效保护；
+  - [x] 补充 `src/app/update/tests.rs`：本地窗格右键菜单含 `RemoteTerminal` 且不含 `DisconnectRemote`；远程态窗格含 `DisconnectRemote`（行内二次确认）且隐藏本地路径三项。
 
 ---
 

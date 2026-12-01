@@ -137,6 +137,24 @@ pub struct SidebarAgentEntry {
     pub has_worktree: bool,
 }
 
+/// 窗格远程 SSH 连接阶段（纯运行时内存，不写入工作区布局持久化）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaneRemoteStatus {
+    /// 后台正在握手/认证，此时原本地终端保持完整可用。
+    Connecting { connect_id: u64 },
+    /// 已切换至远端 SSH 控制台。
+    Connected,
+}
+
+/// 窗格当前关联的远程连接元信息（纯运行时内存，重启恢复本地终端）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaneRemoteState {
+    pub host_id: String,
+    /// 展示目标：`user@ip`（默认 22 端口）或 `user@ip:port`。
+    pub display_target: String,
+    pub status: PaneRemoteStatus,
+}
+
 /// 窗格载荷：种类、终端仿真状态与退出标记。
 #[derive(Debug)]
 pub struct Pane {
@@ -178,6 +196,8 @@ pub struct Pane {
     pub terminal_agent_pid: Option<u32>,
     /// 窗格当前前台是否回到空闲交互 shell（纯内存、不落库；非 shell 如 vim/ssh 时点击重开需新建 PTY）。
     pub terminal_in_shell: bool,
+    /// 窗格当前关联的远程 SSH 连接态（纯运行时内存，重启后不自动重连）。
+    pub remote: Option<PaneRemoteState>,
 }
 
 impl Tab {
@@ -281,7 +301,32 @@ impl Pane {
             terminal_session_cwd: None,
             terminal_agent_pid: None,
             terminal_in_shell: true,
+            remote: None,
         }
+    }
+
+    /// 窗格是否已切换进入远端 SSH 控制台。
+    pub fn is_remote_connected(&self) -> bool {
+        matches!(
+            self.remote.as_ref().map(|r| &r.status),
+            Some(PaneRemoteStatus::Connected)
+        )
+    }
+
+    /// 窗格是否正在后台发起远端 SSH 连接。
+    pub fn is_remote_connecting(&self) -> bool {
+        matches!(
+            self.remote.as_ref().map(|r| &r.status),
+            Some(PaneRemoteStatus::Connecting { .. })
+        )
+    }
+
+    /// 窗格处于远程连接态时的展示目标（`user@ip` 或 `user@ip:port`）。
+    pub fn remote_display_target(&self) -> Option<&str> {
+        self.remote
+            .as_ref()
+            .filter(|r| r.status == PaneRemoteStatus::Connected)
+            .map(|r| r.display_target.as_str())
     }
 
     /// 构造右侧容器全局 `Web` 面板专用的纯内存 `Lx` 占位窗格（不启动 PTY）。

@@ -155,6 +155,7 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
             render_hook_review(frame, screen, dialog);
             None
         }
+        Overlay::RemoteConnect(_dialog) => None,
     }
 }
 

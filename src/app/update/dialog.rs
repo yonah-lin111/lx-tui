@@ -43,6 +43,11 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
         apply_new_agent_key(state, key);
         return None;
     }
+    // Remote terminal：搜索过滤、上下选择、Clear 清空搜索、Enter 连接、Esc 关闭。
+    if matches!(state.overlay, Some(Overlay::RemoteConnect(_))) {
+        super::remote_connect::apply_remote_connect_key(state, key);
+        return None;
+    }
     // Bind session：搜索过滤、上下选择、Enter 确认绑定/重开、Esc 关闭。
     if matches!(state.overlay, Some(Overlay::BindSession(_))) {
         super::bind_session::apply_bind_session_key(state, key);
@@ -241,7 +246,8 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
                 | OverlayKind::MoveTodo
                 | OverlayKind::OpenClawNotice
                 | OverlayKind::OpenClawTasks
-                | OverlayKind::HookReview,
+                | OverlayKind::HookReview
+                | OverlayKind::RemoteConnect,
             )
             | None => None,
         },
@@ -609,6 +615,9 @@ pub fn apply_overlay_paste(state: &mut AppState, text: &str) -> bool {
             Overlay::MoveTodo(dialog) if inserted && dialog.query.text() != before => {
                 dialog.normalize_selection();
             }
+            Overlay::RemoteConnect(dialog) if inserted && dialog.query.text() != before => {
+                dialog.normalize_selection();
+            }
             _ => {}
         }
         (
@@ -668,6 +677,7 @@ pub fn cut_overlay_selected_text(state: &mut AppState) -> Option<String> {
             Overlay::BindSession(dialog) => dialog.normalize_selection(),
             Overlay::BindWorktree(dialog) => dialog.normalize_selection(),
             Overlay::MoveTodo(dialog) => dialog.normalize_selection(),
+            Overlay::RemoteConnect(dialog) => dialog.normalize_selection(),
             _ => {}
         }
         (
