@@ -106,7 +106,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - `apply_overlay_paste` 仅在 `Local` Tab 启用本地路径规范化，`Remote` Tab 粘贴纯文本进搜索框。
   - 单测：`src/app/update/new_workspace/tests.rs` 覆盖双 Tab 切换、`Local` 二次确认回归、`Remote` 过滤/回车创建/重选防重切换/粘贴与清空。
 
-- [ ] **3.3 模态 UI 渲染与鼠标事件路由**
+- [x] **3.3 模态 UI 渲染与鼠标事件路由**
   - 文件：`src/ui/overlay/new_workspace.rs`（新增）、`src/ui/overlay/dialog.rs`、`src/ui/overlay.rs`、`src/event/overlay/new_workspace.rs`（新增）、`src/event/overlay/mod.rs`、`src/event/mouse/{press.rs,press/overlay_scrollbar.rs,drag/overlay.rs,wheel/overlay.rs,hover.rs}`
   - 关键改动：
     - `ui/overlay/new_workspace.rs` 实现 `new_workspace_shell`、`new_workspace_tab_rects`、`new_workspace_tab_at`、`new_workspace_input_rect`、`new_workspace_remote_rows_rect`、`new_workspace_remote_row_at`、`new_workspace_remote_scrollbar`、`new_workspace_button_at`、`render_new_workspace`；

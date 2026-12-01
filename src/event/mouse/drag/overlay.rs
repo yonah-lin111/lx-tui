@@ -116,6 +116,20 @@ pub(super) fn handle_overlay_scroll_drag(
         }
         return true;
     }
+    if let Some(Overlay::NewWorkspace(dialog)) = state.overlay.as_ref()
+        && dialog.tab == crate::app::overlay::NewWorkspaceTab::Remote
+        && let Some(grab) = dialog.remote_scroll_drag
+    {
+        if let Some(shell) = ui::overlay::new_workspace_shell(geometry.screen, dialog)
+            && let Some(bar) = ui::overlay::new_workspace_remote_scrollbar(&shell, dialog)
+        {
+            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
+            if update::set_new_workspace_remote_viewport(state, offset, bar.visible) {
+                *dirty = true;
+            }
+        }
+        return true;
+    }
     if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
         && let Some(grab) = dialog.scroll_drag
     {
@@ -189,6 +203,13 @@ pub(super) fn finish_overlay_scroll_drag(state: &mut AppState, dirty: &mut bool)
     }
     if let Some(Overlay::RemoteConnect(dialog)) = state.overlay.as_mut()
         && dialog.scroll_drag.take().is_some()
+    {
+        state.overlay_input_drag = false;
+        *dirty = true;
+        return true;
+    }
+    if let Some(Overlay::NewWorkspace(dialog)) = state.overlay.as_mut()
+        && dialog.remote_scroll_drag.take().is_some()
     {
         state.overlay_input_drag = false;
         *dirty = true;

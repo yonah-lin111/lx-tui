@@ -31,6 +31,19 @@ pub fn switch_new_workspace_tab(state: &mut AppState, next: NewWorkspaceTab) -> 
     dialog.switch_tab(next)
 }
 
+/// 更新新建工作区弹窗 Tab 悬停状态；仅当悬停在未激活 Tab 时触发变化。
+pub fn hover_new_workspace_tab(state: &mut AppState, hover: Option<NewWorkspaceTab>) -> bool {
+    let Some(Overlay::NewWorkspace(dialog)) = state.overlay.as_mut() else {
+        return false;
+    };
+    let next = hover.filter(|tab| *tab != dialog.tab);
+    if dialog.tab_hover == next {
+        return false;
+    }
+    dialog.tab_hover = next;
+    true
+}
+
 /// 切换 `NewWorkspace` Remote Tab 选中行（循环）。
 pub fn move_new_workspace_remote_selection(state: &mut AppState, delta: isize) -> bool {
     let Some(Overlay::NewWorkspace(dialog)) = state.overlay.as_mut() else {

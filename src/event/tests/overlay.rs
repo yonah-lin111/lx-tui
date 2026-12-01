@@ -972,3 +972,88 @@ fn clicking_toast_while_modal_open_dismisses_toast_without_closing_modal() {
         "点击 toast 本身不得误关底层正在编辑的模态弹窗"
     );
 }
+
+#[test]
+fn new_workspace_mouse_switches_tabs_double_clicks_remote_and_creates_workspace() {
+    use crate::app::overlay::NewWorkspaceTab;
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let mut state = demo_terminal();
+    state.remote_config = RemoteSettings {
+        hosts: vec![
+            RemoteHostConfig {
+                id: "h1".into(),
+                ip: "192.168.1.10".into(),
+                username: "root".into(),
+                password: "pw".into(),
+                host_key_fingerprint: None,
+            },
+            RemoteHostConfig {
+                id: "h2".into(),
+                ip: "10.0.0.8:2222".into(),
+                username: "deploy".into(),
+                password: "pw".into(),
+                host_key_fingerprint: None,
+            },
+        ],
+    };
+    update::open_new_workspace_dialog(&mut state);
+    let (config, geo) = toolbar_geometry(&mut state);
+    let mut sessions = HashMap::new();
+    let mut dirty = false;
+
+    let shell = {
+        let Some(Overlay::NewWorkspace(d)) = state.overlay.as_ref() else {
+            panic!("new workspace dialog");
+        };
+        ui::overlay::new_workspace_shell(geo.screen, d).expect("shell")
+    };
+    let (_, remote_tab_rect) = ui::overlay::new_workspace_tab_rects(&shell).expect("tabs");
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            remote_tab_rect.x + 1,
+            remote_tab_rect.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut ui::RenderCache::default(),
+        &mut dirty,
+    );
+    assert!(matches!(
+        state.overlay,
+        Some(Overlay::NewWorkspace(ref d)) if d.tab == NewWorkspaceTab::Remote
+    ));
+
+    let rows_rect = {
+        let Some(Overlay::NewWorkspace(d)) = state.overlay.as_ref() else {
+            panic!("new workspace dialog");
+        };
+        let remote_shell = ui::overlay::new_workspace_shell(geo.screen, d).expect("shell");
+        ui::overlay::new_workspace_remote_rows_rect(&remote_shell).expect("rows")
+    };
+    // 单击第 2 台主机选中，再双击提交创建远程工作区。
+    let row2_y = rows_rect.y + 2;
+    for _ in 0..2 {
+        handle_terminal_event(
+            mouse(
+                MouseEventKind::Down(MouseButton::Left),
+                rows_rect.x + 2,
+                row2_y,
+            ),
+            &mut state,
+            &mut sessions,
+            &geo,
+            &config,
+            &mut ui::RenderCache::default(),
+            &mut dirty,
+        );
+    }
+    assert!(state.overlay.is_none());
+    assert_eq!(state.workspaces.len(), 2);
+    assert_eq!(state.active_workspace, 1);
+    assert!(state.workspaces[1].is_remote());
+    assert_eq!(state.workspaces[1].remote_host_id(), Some("h2"));
+}

@@ -2,6 +2,7 @@
 
 mod bind_session;
 mod bind_worktree;
+mod new_workspace;
 mod remote_connect;
 
 use std::time::Instant;
@@ -105,27 +106,7 @@ pub(crate) fn handle_overlay_click(
             }
         }
         Some(Overlay::NewWorkspace(_)) => {
-            let Some(shell) = ui::overlay::new_workspace_shell(screen) else {
-                update::close_overlay(state);
-                return None;
-            };
-            if modal_dismissed(state, &shell, column, row) {
-                return None;
-            }
-            match ui::overlay::new_workspace_button_at(&shell, column, row) {
-                Some(ui::overlay::NewWorkspaceButton::Create) => {
-                    update::apply_overlay_key(state, OverlayKey::Enter)
-                }
-                Some(ui::overlay::NewWorkspaceButton::Clear) => {
-                    update::apply_overlay_key(state, OverlayKey::Clear)
-                }
-                Some(ui::overlay::NewWorkspaceButton::Cancel) => {
-                    update::close_overlay(state);
-                    None
-                }
-                // 内部空白：保持打开。
-                None => None,
-            }
+            new_workspace::handle_new_workspace_click(state, screen, column, row)
         }
         Some(Overlay::ConfirmClose(confirm)) => {
             let Some(layout) = ui::overlay::confirm_close_layout(state, screen, confirm) else {
@@ -609,14 +590,9 @@ pub(crate) fn overlay_input_rect(state: &AppState, screen: Rect) -> Option<Rect>
         Overlay::ConfirmClose(confirm) => {
             ui::overlay::confirm_close_layout(state, screen, confirm).map(|layout| layout.input)
         }
-        Overlay::NewWorkspace(_) => {
-            let shell = ui::overlay::new_workspace_shell(screen)?;
-            Some(Rect::new(
-                shell.inner.x,
-                shell.inner.y,
-                shell.inner.width,
-                1,
-            ))
+        Overlay::NewWorkspace(d) => {
+            let shell = ui::overlay::new_workspace_shell(screen, d)?;
+            ui::overlay::new_workspace_input_rect(&shell)
         }
         Overlay::NewNode(_) => {
             let shell = ui::overlay::new_node_shell(screen)?;

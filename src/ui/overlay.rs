@@ -9,6 +9,7 @@ pub mod hook_review;
 pub mod menu;
 mod move_todo;
 mod new_agent;
+mod new_workspace;
 pub mod openclaw_notice;
 pub mod openclaw_tasks;
 mod referenced;
@@ -45,6 +46,12 @@ pub use move_todo::{
 pub use new_agent::{
     NewAgentButton, new_agent_button_at, new_agent_max_rows, new_agent_row_at, new_agent_scrollbar,
     new_agent_search_rect, new_agent_shell, new_agent_visible_start,
+};
+pub use new_workspace::{
+    NewWorkspaceButton, new_workspace_button_at, new_workspace_input_rect,
+    new_workspace_remote_max_rows, new_workspace_remote_row_at, new_workspace_remote_rows_rect,
+    new_workspace_remote_scrollbar, new_workspace_remote_visible_start, new_workspace_shell,
+    new_workspace_tab_at, new_workspace_tab_rects,
 };
 pub use openclaw_notice::{
     MAX_EXPANDED_BODY_LINES, NoticeItemLayout, NoticeModalHit, NoticeModalLayout,
@@ -114,7 +121,7 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
         }
         Overlay::Rename(rename) => dialog::render_rename(frame, screen, rename),
         Overlay::ResumeSessionEdit(edit) => dialog::render_resume_session_edit(frame, screen, edit),
-        Overlay::NewWorkspace(new_ws) => dialog::render_new_workspace(
+        Overlay::NewWorkspace(new_ws) => new_workspace::render_new_workspace(
             frame,
             screen,
             new_ws,
