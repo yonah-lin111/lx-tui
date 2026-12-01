@@ -486,6 +486,7 @@ async fn user_shell_runs_in_session_cwd_and_persists_draft_cwd() {
         &canonical_b,
         None,
         true,
+        true,
     ));
     assert!(update::try_send(&mut state, pane), "shell Enter 立即受理");
     let (sender, mut receiver, process_sender, mut process_receiver) = channels();
@@ -597,6 +598,7 @@ async fn user_shell_auto_reverts_deleted_active_cwd_and_shows_warning_toast() {
         Some(&session_id),
         &canonical_b,
         None,
+        true,
         true,
     ));
     persistence

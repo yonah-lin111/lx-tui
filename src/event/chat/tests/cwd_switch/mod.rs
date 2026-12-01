@@ -208,11 +208,25 @@ async fn tool_change_directory_within_workspace_auto_allows_and_updates_same_tur
 
     let pane = state.pane_anywhere(key.pane).expect("pane");
     assert_eq!(pane.lx.cwd_switch.active_cwd, Some(canonical_sub.clone()));
+    assert_eq!(
+        pane.lx.cwd_switch.mention_cwd, None,
+        "Agent 工具 change_directory 不得修改 mention_cwd"
+    );
     assert!(pane.lx.cwd_switch.approved_external_dirs.is_empty());
     assert_eq!(pane.lx.chat.project_root, Some(canonical_sub.clone()));
     assert_eq!(
-        update::lx_mention_root_for_pane(&state, key.pane),
+        state.session_cwd_for_pane(key.pane),
         Some(canonical_sub.clone())
+    );
+    assert_eq!(
+        update::lx_mention_root_for_pane(&state, key.pane),
+        Some(fixture.workspace().to_path_buf()),
+        "Agent 工具 change_directory 后 `@` 面板扫描根必须保持启动目录"
+    );
+    assert_eq!(
+        pane.lx.mention().root(),
+        Some(fixture.workspace()),
+        "输入框 `@` 候选根保持启动目录"
     );
     assert!(
         observer
@@ -1135,3 +1149,4 @@ async fn tool_change_directory_rejects_when_target_deleted_during_approval_wait(
 }
 
 mod auto_before_write;
+mod mention_decouple;

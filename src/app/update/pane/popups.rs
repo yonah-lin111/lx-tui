@@ -6,16 +6,16 @@ use crate::app::state::AppState;
 use crate::tiling::PaneId;
 
 /// 单一窗格的有效 `@` 扫描根：
-/// - `PaneView::Lx` 优先取会话生效目录覆盖 `pane.lx.cwd_switch.active_cwd`；
+/// - `PaneView::Lx` 仅优先取用户 `/cd` 设置的 `pane.lx.cwd_switch.mention_cwd`（Agent 自切目录不改变此值）；
 /// - 否则 `pane.cwd` 优先，回退所属工作区 cwd；皆无时 None。
 ///
 /// 不使用当前进程 cwd、右侧 prompt 根或其它 pane 的 cwd。
 pub fn lx_mention_root_for_pane(state: &AppState, id: PaneId) -> Option<PathBuf> {
     if let Some(pane) = state.pane_anywhere(id)
         && pane.view == crate::app::state::PaneView::Lx
-        && let Some(active_cwd) = pane.lx.cwd_switch.active_cwd.clone()
+        && let Some(mention_cwd) = pane.lx.cwd_switch.mention_cwd.clone()
     {
-        return Some(active_cwd);
+        return Some(mention_cwd);
     }
     state.web_reference_root_for_pane(id)
 }
@@ -33,18 +33,21 @@ pub enum MentionScanOwner {
     Agent(String),
 }
 
-/// 为指定窗格同步 `@` 提及扫描根与引用文件夹快照；任一变化返回 true（供置脏）。
+/// 为指定窗格同步 `@` 提及扫描根、启动目录镜像与引用文件夹快照；任一变化返回 true（供置脏）。
 pub fn sync_lx_mention_root(state: &mut AppState, id: PaneId) -> bool {
     let root = lx_mention_root_for_pane(state, id);
+    let startup = state.web_reference_root_for_pane(id);
     let project = state.chat_project_root_for_pane(id);
     let referenced = state.referenced.folders.clone();
     state.pane_mut_anywhere(id).is_some_and(|pane| {
+        let startup_changed = pane.lx.cwd_switch.startup_cwd != startup;
+        pane.lx.cwd_switch.startup_cwd = startup;
         let ref_changed = pane.lx.sync_referenced_folders(&referenced);
         let mention = pane.lx.set_mention_root(root.clone());
         let project_changed = pane.lx.set_project_root(project.clone());
         let composer = pane.lx.sync_btw_composer_context(root, project);
         let agent_composer = pane.lx.sync_agent_composer_context();
-        ref_changed || mention || project_changed || composer || agent_composer
+        startup_changed || ref_changed || mention || project_changed || composer || agent_composer
     })
 }
 

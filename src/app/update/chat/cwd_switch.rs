@@ -21,8 +21,9 @@ pub fn set_cwd_switches(state: &mut AppState, pane: PaneId, records: &[CwdSwitch
 }
 
 /// 将一次工作目录切换结果同步到目标窗格（及同会话全部绑定窗格）：
-/// 更新 `active_cwd`（与启动目录一致时归一为 `None`）、可选登记已批准目录、
-/// 可选替换切换记录，并刷新 `@` 提及根与工具卡片相对路径基准。
+/// - `update_mention = true`（用户 `/cd`）：同步更新 `active_cwd` 与 `mention_cwd`；
+/// - `update_mention = false`（Agent `change_directory` / 写前自动切换 / 失效目录回退）：只更新 `active_cwd`，保持 `mention_cwd` 不变。
+#[allow(clippy::too_many_arguments)]
 pub fn apply_session_cwd_switched(
     state: &mut AppState,
     pane: PaneId,
@@ -30,6 +31,7 @@ pub fn apply_session_cwd_switched(
     new_cwd: &Path,
     records: Option<&[CwdSwitchRecord]>,
     approve: bool,
+    update_mention: bool,
 ) -> bool {
     let resolved = canonical_or_self(new_cwd);
     let panes: Vec<PaneId> = match session_id {
@@ -64,6 +66,10 @@ pub fn apply_session_cwd_switched(
                 target.lx.cwd_switch.active_cwd = next_active.clone();
                 changed = true;
             }
+            if update_mention && target.lx.cwd_switch.mention_cwd != next_active {
+                target.lx.cwd_switch.mention_cwd = next_active.clone();
+                changed = true;
+            }
             if approve && next_active.is_some() {
                 let prev_len = target.lx.cwd_switch.approved_external_dirs.len();
                 target.lx.cwd_switch.approve_external_dir(resolved.clone());
@@ -80,15 +86,18 @@ pub fn apply_session_cwd_switched(
     changed
 }
 
-/// `/rewind` 成功后把持久化的会话工作目录与切换记录同步到所有绑定该会话的窗格，
+/// `/rewind` 成功后把持久化的会话工作目录、最近一次用户 `/cd` 目录与切换记录同步到所有绑定该会话的窗格，
 /// 同时清空内存态已批准外部目录列表并刷新 `@` 提及根与 `project_root`。
+/// `persisted_mention_cwd` 由调用方（事件层/服务层）校验 `is_dir()` 后传入，`app/` 保持纯内存无 IO。
 pub fn sync_session_cwd_after_rewind(
     state: &mut AppState,
     session_id: &str,
     persisted_cwd: Option<&Path>,
+    persisted_mention_cwd: Option<&Path>,
     records: &[CwdSwitchRecord],
 ) -> bool {
     let resolved_persisted = persisted_cwd.map(canonical_or_self);
+    let resolved_mention = persisted_mention_cwd.map(canonical_or_self);
     let mut changed = false;
     for target_pane in state.all_pane_ids() {
         let matches = state
@@ -108,9 +117,23 @@ pub fn sync_session_cwd_after_rewind(
                 Some(saved.clone())
             }
         });
+        let next_mention = resolved_mention.as_ref().and_then(|saved| {
+            if startup_cwd
+                .as_deref()
+                .is_some_and(|start| paths_same(saved, start))
+            {
+                None
+            } else {
+                Some(saved.clone())
+            }
+        });
         if let Some(target) = state.pane_mut_anywhere(target_pane) {
             if target.lx.cwd_switch.active_cwd != next_active {
                 target.lx.cwd_switch.active_cwd = next_active;
+                changed = true;
+            }
+            if target.lx.cwd_switch.mention_cwd != next_mention {
+                target.lx.cwd_switch.mention_cwd = next_mention;
                 changed = true;
             }
             if !target.lx.cwd_switch.approved_external_dirs.is_empty() {

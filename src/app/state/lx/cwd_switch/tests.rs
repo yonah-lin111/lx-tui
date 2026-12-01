@@ -125,6 +125,8 @@ fn approve_external_dir_deduplicates_normalized_and_canonical_paths() {
 fn reset_clears_all_cwd_switch_fields_and_sandbox_reset_clears_approved_dirs() {
     let mut lx = Lx::new();
     lx.cwd_switch.active_cwd = Some(PathBuf::from("/tmp/target"));
+    lx.cwd_switch.mention_cwd = Some(PathBuf::from("/tmp/mention"));
+    lx.cwd_switch.startup_cwd = Some(PathBuf::from("/tmp/startup"));
     lx.cwd_switch
         .approve_external_dir(PathBuf::from("/tmp/ext-a"));
     lx.cwd_switch
@@ -143,8 +145,45 @@ fn reset_clears_all_cwd_switch_fields_and_sandbox_reset_clears_approved_dirs() {
         Some(PathBuf::from("/tmp/target")),
         "沙箱重置不抹除当前生效目录"
     );
+    assert_eq!(
+        lx.cwd_switch.mention_cwd,
+        Some(PathBuf::from("/tmp/mention")),
+        "沙箱重置不抹除用户 /cd 设置的 @ 根目录"
+    );
     assert_eq!(lx.cwd_switch.switches.len(), 1);
 
     lx.cwd_switch.reset();
-    assert_eq!(lx.cwd_switch, LxCwdSwitch::default());
+    assert_eq!(lx.cwd_switch.active_cwd, None);
+    assert_eq!(lx.cwd_switch.mention_cwd, None);
+    assert_eq!(
+        lx.cwd_switch.startup_cwd,
+        Some(PathBuf::from("/tmp/startup")),
+        "reset 保留窗格启动目录镜像"
+    );
+    assert!(lx.cwd_switch.approved_external_dirs.is_empty());
+    assert!(lx.cwd_switch.switches.is_empty());
+    assert!(lx.cwd_switch.expanded.is_empty());
+}
+
+#[test]
+fn latest_user_switch_cwd_returns_most_recent_user_record_only() {
+    assert_eq!(LxCwdSwitch::latest_user_switch_cwd(&[]), None);
+
+    let tool_only = vec![make_record("csw-t1", 1, "/a", "/b")];
+    assert_eq!(LxCwdSwitch::latest_user_switch_cwd(&tool_only), None);
+
+    let mut user_b = make_record("csw-u1", 1, "/a", "/b");
+    user_b.source = CwdSwitchSource::User;
+    let tool_c = make_record("csw-t2", 2, "/b", "/c");
+    let mut user_d = make_record("csw-u2", 3, "/c", "/d");
+    user_d.source = CwdSwitchSource::User;
+
+    assert_eq!(
+        LxCwdSwitch::latest_user_switch_cwd(&[user_b.clone(), tool_c.clone()]),
+        Some(PathBuf::from("/b"))
+    );
+    assert_eq!(
+        LxCwdSwitch::latest_user_switch_cwd(&[user_b, tool_c, user_d]),
+        Some(PathBuf::from("/d"))
+    );
 }

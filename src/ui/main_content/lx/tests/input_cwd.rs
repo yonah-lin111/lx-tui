@@ -196,3 +196,33 @@ fn standalone_mode_hides_input_cwd_when_width_left_of_sandbox_label_is_below_fou
     );
     assert!(top.ends_with("─Workspace Write─"), "{top:?}");
 }
+
+#[test]
+fn top_rule_displays_startup_cwd_when_active_cwd_is_none_even_if_mention_cwd_differs() {
+    let area = Rect::new(0, 0, 80, 16);
+    let mut lx = Lx::new();
+    lx.cwd_switch.startup_cwd = Some(PathBuf::from("/repo/startup"));
+    lx.cwd_switch.mention_cwd = Some(PathBuf::from("/repo/manual-cd"));
+    lx.cwd_switch.active_cwd = None;
+    lx.set_mention_root(Some(PathBuf::from("/repo/manual-cd")));
+
+    let mut buf = Buffer::empty(area);
+    let _ = render_with_input_cwd(
+        area,
+        &mut buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+        true,
+    );
+    let top = input_top_rule_row(area, &buf, &lx);
+    assert!(
+        top.starts_with("─/repo/startup──"),
+        "Agent 切回启动目录且 mention_cwd 仍在别处时，顶边必须显示启动目录而非 mention_cwd: {top:?}"
+    );
+    assert!(
+        !top.contains("/repo/manual-cd"),
+        "顶边不得误显 mention_cwd: {top:?}"
+    );
+}

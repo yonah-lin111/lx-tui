@@ -458,6 +458,7 @@ fn commit_tool_move(
         &target,
         Some(&switches),
         approved_by_user,
+        false,
     );
     let rules = persistence
         .with_db(|db| db.sandbox_rules(&workspace, &key.session))
@@ -540,7 +541,11 @@ fn finish_manual_cd(
         }
     };
     let actual_current = state.session_cwd_for_pane(pane).unwrap_or(current_cwd);
-    if paths_same(&target, &actual_current) {
+    let actual_mention =
+        update::lx_mention_root_for_pane(state, pane).unwrap_or_else(|| actual_current.clone());
+    let same_active = paths_same(&target, &actual_current);
+    let same_mention = paths_same(&target, &actual_mention);
+    if same_active && same_mention {
         if let Some(target_pane) = state.pane_mut_anywhere(pane)
             && target_pane.lx.revision() == draft_revision
         {
@@ -561,15 +566,28 @@ fn finish_manual_cd(
     let effective_startup = startup_cwd.or_else(|| state.workspace_cwd_for_pane(pane));
     if let (Some(sid), Some(ws)) = (session_id.as_deref(), workspace.as_deref()) {
         let effective_sandbox = state.effective_sandbox_for_pane(pane);
-        let injected_prompt = render_cwd_switch_update(
-            &actual_current,
-            &target,
-            &effective_sandbox,
-            effective_startup.as_deref(),
-        );
+        // 若 Agent 此前已通过工具切到 `target`（`same_active == true`），本次 `/cd` 仅将用户的
+        // `@` 面板与引用根从 `actual_mention` 对齐到 `target`：
+        // - `from_cwd` 取 `actual_mention`（满足 `from != to`，确保 `record_cwd_switch` 落库
+        //   `CwdSwitchSource::User` 供 `/resume` 与 `/rewind` 恢复 `mention_cwd`，同时时间线
+        //   展示 `actual_mention -> target` 而非冗余的 `target -> target`）；
+        // - `injected_prompt` 置空，避免向模型注入无意义的 `target -> target` `<system-update>`。
+        let (record_from, injected_prompt) = if same_active {
+            (&actual_mention, String::new())
+        } else {
+            (
+                &actual_current,
+                render_cwd_switch_update(
+                    &actual_current,
+                    &target,
+                    &effective_sandbox,
+                    effective_startup.as_deref(),
+                ),
+            )
+        };
         let commit = CwdSwitchCommit {
             session_id: sid.to_string(),
-            from_cwd: actual_current.to_string_lossy().into_owned(),
+            from_cwd: record_from.to_string_lossy().into_owned(),
             to_cwd: target.to_string_lossy().into_owned(),
             source: CwdSwitchSource::User,
             injected_prompt,
@@ -600,14 +618,30 @@ fn finish_manual_cd(
         {
             target_pane.lx.clear();
         }
-        update::apply_session_cwd_switched(state, pane, Some(sid), &target, Some(&switches), true);
+        update::apply_session_cwd_switched(
+            state,
+            pane,
+            Some(sid),
+            &target,
+            Some(&switches),
+            true,
+            true,
+        );
     } else {
         if let Some(target_pane) = state.pane_mut_anywhere(pane)
             && target_pane.lx.revision() == draft_revision
         {
             target_pane.lx.clear();
         }
-        update::apply_session_cwd_switched(state, pane, session_id.as_deref(), &target, None, true);
+        update::apply_session_cwd_switched(
+            state,
+            pane,
+            session_id.as_deref(),
+            &target,
+            None,
+            true,
+            true,
+        );
         if state.workspace_cwd_for_pane(pane).is_none()
             && effective_startup
                 .as_deref()
@@ -615,6 +649,7 @@ fn finish_manual_cd(
         {
             if let Some(target_pane) = state.pane_mut_anywhere(pane) {
                 target_pane.lx.cwd_switch.active_cwd = None;
+                target_pane.lx.cwd_switch.mention_cwd = None;
             }
             update::sync_lx_mention_root(state, pane);
         }

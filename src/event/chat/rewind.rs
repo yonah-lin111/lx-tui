@@ -561,10 +561,16 @@ pub fn handle_rewind_finished(
                         }
                     }
                     if deleted {
+                        let persisted_mention_cwd =
+                            crate::app::state::LxCwdSwitch::latest_user_switch_cwd(
+                                &view.cwd_switches,
+                            )
+                            .filter(|dir| dir.is_dir());
                         crate::app::update::sync_session_cwd_after_rewind(
                             state,
                             session_id,
                             view.cwd.as_deref(),
+                            persisted_mention_cwd.as_deref(),
                             &view.cwd_switches,
                         );
                     }

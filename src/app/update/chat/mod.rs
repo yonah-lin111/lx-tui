@@ -335,8 +335,7 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
         );
         return true;
     };
-    let reference_root = state
-        .session_cwd_for_pane(pane)
+    let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
         .unwrap_or_else(|| workspace.clone());
     let prepared = match crate::chat::prepare_user_message(&reference_root, &draft, &[]) {
         Ok(prepared) => prepared,

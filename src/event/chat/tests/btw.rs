@@ -184,6 +184,7 @@ async fn btw_uses_session_cwd_for_execution_and_sandbox_while_preserving_workspa
         &canonical_ext,
         None,
         true,
+        true,
     ));
 
     let database = persistence.database().expect("db");
