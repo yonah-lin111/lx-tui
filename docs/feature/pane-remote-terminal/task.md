@@ -1,0 +1,151 @@
+# 主区域窗格远程终端（SSH Console）— 执行任务
+
+> 状态：**待用户审核确认（未开始执行）**
+> 设计依据：[design.md](design.md)
+> 执行红线：
+> - 生产代码禁止 `unwrap()` / `expect()`；错误统一 `Result` + `?` 向上传播；
+> - 单生产文件严格控制在 1000 行以内（新增逻辑按职责建独立子模块）；
+> - TUI 用户可见文案全部英文并收敛到 `src/ui/text/remote.rs`；Web 控制台默认英文并同步补齐 `assets/i18n_dict.js` 中文映射；
+> - 密码绝不出现在日志、Debug 输出与 GET API 响应中；配置文件 `remote.json` 使用 `0600` 原子写入；
+> - 关闭远程连接、关闭窗格/标签/工作区及退出 `lx-tui` 全路径必须彻底释放 SSH 连接与 Tokio 任务。
+
+---
+
+## P0. 基线核对与依赖引入
+
+- [x] 用户审核确认 [design.md](design.md) 与本任务清单。
+- [x] 在 `Cargo.toml` 添加 `russh = { version = "0.63", default-features = false, features = ["ring", "flate2", "rsa"] }`（按实际 crates.io 兼容版本锁定并确认不与既有 `ring` 冲突）。
+- [x] 执行 `cargo check --lib` 验证依赖解析与编译基线通过。
+
+---
+
+## P1. 配置层（`src/config/remote.rs`）
+
+- [ ] 新建 `src/config/remote.rs`，在 `src/config/mod.rs` 注册并按需导出。
+  - [ ] 定义 `DEFAULT_SSH_PORT = 22`、`ParsedRemoteAddr`、`RemoteHostConfig`（含自定义脱敏 `Debug`）、`RemoteSettings`。
+  - [ ] 实现 `parse_remote_ip(&str) -> Result<ParsedRemoteAddr, String>`：支持 IPv4、`IPv4:port`、IPv6、`[IPv6]:port`，拒绝域名、空白、控制字符、端口 `0` 或越界。
+  - [ ] 实现 `validate_remote_settings(&RemoteSettings)`：校验 ID 格式与唯一性、IP/端口、用户名、密码非空无控制符、`(ParsedRemoteAddr, username)` 去重、可选 `host_key_fingerprint` 格式。
+  - [ ] 实现路径解析 `remote_config_path()`（`~/.lx-t[-dev]/config/remote.json`）、IO 锁 `remote_config_io_lock()`、`load_remote_from` / `load_remote_or_default`、`save_remote_to`（复用 `super::openclaw::write_private_file_atomic` 保持 `0600` 原子写）。
+  - [ ] 实现 TOFU 指纹原地安全回写 `save_learned_host_key_at(path, host_id, expected_addr, fingerprint)`（持锁 RMW，若主机已被删除或改 IP 则静默跳过）。
+- [ ] 新建单元测试 `src/config/remote/tests.rs`：
+  - [ ] IPv4 / IPv6 / 带端口 / 非法格式 / 域名 / 端口 0 解析覆盖；
+  - [ ] 重复 `(addr, username)`、空密码、非法 ID 校验拒绝；
+  - [ ] `Debug` 输出不含明文密码断言；
+  - [ ] 原子读写往返与 Unix `0600` 权限断言；
+  - [ ] TOFU 回写命中、已删主机跳过、改 IP 后跳过断言。
+
+---
+
+## P2. 内置纯 Rust SSH 客户端（`src/remote/`）
+
+- [ ] 新建 `src/remote/mod.rs` 与 `src/remote/client.rs`，并在 `src/lib.rs` 注册 `pub mod remote;`。
+  - [ ] 定义 `RemoteConnectTarget`（自定义脱敏 `Debug`）、`RemoteConnectError`（`Timeout` / `Unreachable` / `HostKeyMismatch { expected, observed }` / `AuthFailed` / `Protocol`）、`RemoteConnectOutcome`、`RemoteSshSession`。
+  - [ ] 实现 `SshClientHandler::check_server_key`（TOFU：无预期指纹则记录并放行；有预期指纹则精确比对，不一致记录 mismatch 并返回 `Ok(false)` 在发送密码前中止握手）。
+  - [ ] 实现 `authenticate_with_password_fallback`：先 `authenticate_password`，若服务端拒绝且返回 `MethodKind::KeyboardInteractive`（覆盖 macOS PAM 默认配置）则自动完成 `keyboard-interactive` 问答（上限 4 轮）。
+  - [ ] 实现 `connect_ssh`：配置 `nodelay: true`、`inactivity_timeout: None`、`keepalive_interval: Some(30s)`、`keepalive_max: 3`；受 10s `tokio::time::timeout` 保护完成建连 → 认证 → `channel_open_session` → `request_pty("xterm-256color", cols, rows, 0, 0, &[])` → `request_shell(true)`。
+  - [ ] 实现双向 `tokio::select!` I/O 泵：处理 `RemoteCommand::{Write, Resize, Disconnect}` 与 `ChannelMsg::{Data, ExtendedData, ExitStatus, Eof, Close}`；退出时执行带 300ms 超时的 `channel.close()` + `handle.disconnect()`，仅非主动关闭时回调 `PtyEvent::Exited`。
+  - [ ] 实现 `RemoteSshSession::{token, write, resize, kill, shutdown}` 与 `Drop`（兜底置位 `closed` + `abort()`，彻底防止任务/连接泄漏）。
+- [ ] 新建单元测试 `src/remote/tests.rs`：
+  - [ ] `RemoteConnectTarget` 的 `Debug` 脱敏断言；
+  - [ ] TOFU 状态机（首次学习 / 匹配放行 / 不匹配拦截）；
+  - [ ] `RemoteSshSession::resize` 同尺寸去重、`write` 在关闭后返回 `BrokenPipe`、`kill` / `shutdown` / `Drop` 正确中止后台任务断言。
+
+---
+
+## P3. 应用状态、浮层模型与更新层（`src/app/`）
+
+- [ ] 状态扩展：
+  - [ ] `src/app/state.rs`：`AppState` 新增 `pub remote_config: RemoteSettings` 并默认初始化。
+  - [ ] `src/app/state/pane.rs`：新增 `PaneRemoteStatus`、`PaneRemoteState` 与 `Pane.remote: Option<PaneRemoteState>` 及只读辅助方法（不写入任何 DB 持久化路径）。
+  - [ ] `src/app/effects.rs`：新增 `Effect::ConnectRemoteHost { pane: PaneId, host_id: String }` 与 `Effect::DisconnectRemoteHost { pane: PaneId }`。
+- [ ] 浮层与菜单模型：
+  - [ ] `src/app/overlay/remote_connect.rs`（新文件）：实现 `RemoteHostRow` 与 `RemoteConnectDialog`（`filtered_indices`、`selected_host`、`normalize_selection`、`move_selection`、`select`、`clear_query`、`scroll_viewport`、`set_viewport`、`double_click` 状态、内建 `scroll_drag`）。
+  - [ ] `src/app/overlay/mod.rs`：注册 `mod remote_connect; pub use remote_connect::*;`，向 `OverlayKind`、`Overlay`、`Overlay::kind`、`Overlay::input` / `input_mut`、`Overlay::clear_selection` 增加 `RemoteConnect`；向 `MenuCommand` 增加 `RemoteTerminal` 与 `DisconnectRemote`（后者进入 `requires_confirm()`）。
+- [ ] 菜单与弹窗更新逻辑：
+  - [ ] `src/app/update/menu/mod.rs`：
+    - [ ] `open_pane_menu` 按分组规范在 `OpenPrompt` 后追加 `RemoteTerminal`，有远程态时追加 `DisconnectRemote`，处于远程连接态时隐藏 `SwitchToWorkspaceCwd` / `SyncWorkspaceToTerminalCwd` / `CopyPath`。
+    - [ ] `activate_menu` 处理 `(RemoteTerminal, Pane)` → `open_remote_connect_dialog`，处理 `(DisconnectRemote, Pane)` → 推入 `Effect::DisconnectRemoteHost { pane }`。
+  - [ ] `src/app/update/remote_connect.rs`（新文件）并在 `src/app/update.rs` 导出：
+    - [ ] 实现 `open_remote_connect_dialog`、`apply_remote_connect_key`、`commit_remote_connect`、`set_remote_connect_selection`、`clear_remote_connect_query`、`scroll_remote_connect`、`set_remote_connect_viewport`、`remote_connect_double_click`。
+  - [ ] `src/app/update/dialog.rs`：`apply_overlay_key` 与 `apply_overlay_paste` 增加 `Overlay::RemoteConnect` 分派与粘贴后 `normalize_selection()`。
+  - [ ] `src/input/mod.rs`：`overlay_key` 增加 `OverlayKind::RemoteConnect` 键位路由。
+- [ ] 单元测试：
+  - [ ] `src/app/update/remote_connect/tests.rs`：搜索过滤、空列表、无匹配、上下切换、清空搜索、回车/双击提交、目标窗格失效保护；
+  - [ ] 补充 `src/app/update/tests.rs`：本地窗格右键菜单含 `RemoteTerminal` 且不含 `DisconnectRemote`；远程态窗格含 `DisconnectRemote`（行内二次确认）且隐藏本地路径三项。
+
+---
+
+## P4. UI 文案与渲染层（`src/ui/`）
+
+- [ ] 新建 `src/ui/text/remote.rs` 并在 `src/ui/text.rs` 注册导出：集中全部英文菜单项、弹窗标题/占位/按钮/空态/标签与 Toast 文案。
+- [ ] `src/ui/overlay/menu.rs`：`menu_labels` 补充 `MenuCommand::RemoteTerminal` 与 `MenuCommand::DisconnectRemote`（含 `confirming` 文案）。
+- [ ] 新建 `src/ui/overlay/remote_connect.rs` 并在 `src/ui/overlay.rs` 注册与分派渲染：
+  - [ ] 实现 `RemoteConnectButton::{Connect, Clear, Cancel}`、`remote_connect_shell`、`remote_connect_max_rows`、`remote_connect_visible_start`、`remote_connect_search_rect`、`remote_connect_scrollbar`、`remote_connect_row_at`、`remote_connect_button_at` 与 `render_remote_connect`。
+  - [ ] 视觉严格对齐 `AgentTitleDialog`（宽 56、高 9–17、顶部 `render_input`、`── remote hosts ──` 紧凑分割线、最多 5 条双行主机列表、`(connected)` 标记、溢出右侧 `▐` 滚动条、底部 3 枚胶囊按钮、无可选时 `connect` 置灰、极小屏防重叠）。
+- [ ] `src/ui/main_content/panes.rs`：
+  - [ ] 远程连接态窗格顶部标题显示 `SSH <display_target>`（带 OSC 标题时为 `SSH <display_target> · <osc>`），前缀使用强调色便于与本地终端区分；
+  - [ ] 远程连接态跳过本地 Agent 路径绘制。
+- [ ] 单元测试：
+  - [ ] `src/ui/overlay/remote_connect/tests.rs`：几何高度夹取、双行命中、滚动条命中与避让、按钮命中、空态与无匹配渲染、极窄/极矮屏安全降级；
+  - [ ] 补充 `src/ui/main_content/panes.rs` 测试：远程窗格顶部标题展示与超宽截断。
+
+---
+
+## P5. 事件循环、会话替换、键鼠路由与资源清理（`src/event/`）
+
+- [ ] 新建 `src/event/remote.rs` 并在 `src/event/mod.rs` 注册：
+  - [ ] 定义 `PaneSession::{Local(PtySession), Remote(RemoteSshSession)}`（提供 `token` / `write` / `resize` / `process_id` / `is_remote` / `kill`）。
+  - [ ] 实现 `RemoteConnectManager`（管理按 `PaneId` 追踪的在途 `(connect_id, JoinHandle)`，提供 `start` / `take_if_matching` / `cancel` / `prune_to_live_panes` / `abort_all`）。
+  - [ ] 实现 `apply_remote_effects`、`handle_remote_connected`（含 TOFU 指纹回写与旧会话释放、清屏、`Terminal::new` 与尺寸对齐）、`handle_remote_connect_failed`、`handle_remote_session_exit`（释放远程会话、清理 `pane.remote`、重置 `Terminal`、弹 Toast 并调用 `reconcile_sessions_with_host` 恢复本地 shell）。
+- [ ] 贯穿 `PaneSession` 与清理链路：
+  - [ ] `src/event/mod.rs`：`sessions` 类型切为 `HashMap<PaneId, PaneSession>`；启动加载 `remote_config`；`AppEvent` 新增 `RemoteConnected` / `RemoteConnectFailed`；实例化 `RemoteConnectManager`；退出调用清理。
+  - [ ] `src/event/session.rs`、`src/event/dispatch.rs`、`src/event/input.rs`、`src/event/layout.rs`、`src/event/mouse/`：签名适配 `&mut HashMap<PaneId, PaneSession>`（`handle_pane_exit` 识别 `PaneSession::Remote` 分流至 `handle_remote_session_exit`；`reconcile_sessions_with_host` 同步裁剪 `remote_mgr`）。
+  - [ ] `src/event/cleanup.rs`：`shutdown_for_exit` 先 `remote_mgr.abort_all()`，再在 `shutdown_all_sessions` 中同时优雅关闭全部 `PaneSession::Remote`（300ms 宽限超时 `abort()`）与本地 `PtySession`（SIGTERM→200ms→SIGKILL）并清空表。
+- [ ] 浮层键鼠路由：
+  - [ ] 新建 `src/event/overlay/remote_connect.rs` 并在 `src/event/overlay/mod.rs` 分派（单击选中、双击连接、按钮点击、点外部关闭、`overlay_input_rect` 文本选区支持）。
+  - [ ] `src/event/mouse/press/overlay_scrollbar.rs`、`src/event/mouse/drag/overlay.rs`、`src/event/mouse/wheel/overlay.rs` 补齐 `Overlay::RemoteConnect` 滚动条点击/拖拽与滚轮支持。
+- [ ] 配置热重载与 Settings 事件：
+  - [ ] `src/event/config_reload/mod.rs`：`ConfigPaths`、`ReloadReport`、`DiskConfigWatcher` 增加 `remote` 路径与 `reload_remote`（损坏保留旧值）。
+  - [ ] `src/event/inventory.rs`：`drain_settings_events` 处理 `SettingsEvent::RemoteChanged`。
+- [ ] 单元测试：
+  - [ ] `src/event/remote/tests.rs`：连接失败保留本地终端、连接成功替换会话并清屏、过期 `connect_id` 自动 `kill()` 丢弃、关闭窗格/退出时中止在途任务与释放远程会话、远程退出自动恢复本地 shell；
+  - [ ] 补充 `src/event/config_reload/tests.rs` 与 `src/event/inventory/tests.rs` 覆盖 `remote.json` 热重载与损坏保护。
+
+---
+
+## P6. Web 设置服务与浏览器前端（`src/settings/service/` + `assets/`）
+
+- [ ] 后端 API：
+  - [ ] `src/settings/service.rs`：`SettingsEvent` 新增 `RemoteChanged(Box<RemoteSettings>)`；`ServiceState` 新增 `remote_path(&self) -> PathBuf`（支持测试隔离 `user_root`）。
+  - [ ] 新建 `src/settings/service/remote.rs`：实现 `GET /api/remote`（严格脱敏、无明文密码）与 `PUT /api/remote`（持写锁、同 IP 留空继承旧密码、改 IP 强制重填密码并清指纹、`reset_host_key` 支持、校验 400、落盘并广播 `RemoteChanged`）。
+  - [ ] `src/settings/service/handlers.rs`：注册 `/api/remote` 路由。
+  - [ ] `src/settings/service/page.rs`：静态资源白名单新增 `"/settings_remote.js"`。
+- [ ] 浏览器前端：
+  - [ ] `assets/web.html`：Settings 侧栏新增 `#tab-remote`、主区新增 `#view-remote`（严格仅 IP / Username / Password 3 个输入字段 + 已有指纹时的只读摘要与 `Reset Host Key` 按钮）、底部按序引入 `/settings_remote.js`。
+  - [ ] `assets/settings.js`：`TAB_KEYS` 追加 `'remote'`，`showTab` 增加切走隐藏密码与切入懒加载 `loadRemote(false)`，`refreshSettingsI18n` 增加 `renderRemoteView()`。
+  - [ ] 新建 `assets/settings_remote.js`：完整主机列表渲染（无 `innerHTML`）、增删改草稿、`actionBars.remote` 脏态批量保存/重置、密码显隐切换、`Reset Host Key`、`Reload` 脏态确认。
+  - [ ] `assets/settings.css` 与 `assets/theme.css`：补齐 Default 与 Glass 主题样式（Default CSS 严禁出现 `--glass-*` 令牌）。
+  - [ ] `assets/i18n_dict.js`：补全全部新增英文文案的简体中文翻译（无重复键、占位符对齐）。
+- [ ] 契约与服务测试：
+  - [ ] 新建 `src/settings/service/tests/remote.rs` 并在 `src/settings/service/tests.rs` 注册：覆盖 GET 脱敏、PUT 校验/继承密码/改 IP 拒继承并清指纹/`reset_host_key`/403 token 与跨源拦截/`RemoteChanged` 广播。
+  - [ ] 更新 `src/settings/service/tests/page.rs`：断言 `GET /settings_remote.js` 返回 200 且不含 `innerHTML`。
+  - [ ] 更新 `tests/web_assets/main.rs`：`SCRIPTS` 同序追加 `"settings_remote.js"`；新增 `tests/web_assets/remote.rs`（DOM ID 契约、无外部 URL、Node VM 模拟 GET/脏态/编辑/保存/重置/密码占位往返）。
+
+---
+
+## P7. 全量校验与人工实测验收
+
+- [ ] 执行 `cargo fmt --check`（必要时 `cargo fmt`）。
+- [ ] 执行 `cargo clippy --all-targets -- -D warnings`，确保零警告。
+- [ ] 执行受影响测试与集成契约测试：
+  - [ ] `cargo test config::remote`
+  - [ ] `cargo test remote::`
+  - [ ] `cargo test remote_connect`
+  - [ ] `cargo test settings::service`
+  - [ ] `cargo test --test web_assets`
+  - [ ] `cargo test --test web_i18n`
+- [ ] 执行全量 `cargo test`，确认零回归。
+- [ ] 提醒用户运行 `cargo run` 进行交互式实测确认：
+  1. 在 Web 设置页 `Settings -> Remote` 添加/编辑/删除远程主机（验证仅 IP/用户/密码三字段、默认/玻璃双主题与中英切换）；
+  2. 在主区域窗格右键点击 `Remote terminal`，验证搜索过滤、键盘上下/回车、鼠标单击选中/双击连接、滚轮/滚动条；
+  3. 实测连接 Linux / macOS / Windows 目标主机（密码登录、输入/颜色/vim/窗口 resize、`exit` 自动恢复本地 shell、右键 `Disconnect remote`、TOFU 指纹记录与重置、关闭窗格与退出 `lx-tui` 资源释放）。
