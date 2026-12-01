@@ -14,9 +14,7 @@ fn text_overlays(state: &AppState) -> Vec<Overlay> {
             target: RenameTarget::Workspace(0),
             input: TextInput::new(""),
         }),
-        Overlay::NewWorkspace(NewWorkspace {
-            input: TextInput::new(""),
-        }),
+        Overlay::NewWorkspace(NewWorkspace::local_only()),
         Overlay::NewNode(NewNode {
             kind: NewNodeKind::Folder { parent_id: None },
             name: TextInput::new(""),
@@ -155,9 +153,7 @@ fn overlay_paste_normalizes_path_text_in_path_dialogs() {
     ];
     for form in forms {
         let mut state = AppState::demo();
-        state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-            input: TextInput::new(""),
-        }));
+        state.overlay = Some(Overlay::NewWorkspace(NewWorkspace::local_only()));
         assert!(apply_overlay_paste(&mut state, &form), "{form}");
         assert_eq!(
             state
@@ -200,9 +196,9 @@ fn overlay_paste_replaces_full_selection_with_normalized_path() {
     let dir = spaced_temp_dir("paste selection");
     let text = dir.to_string_lossy().to_string();
     let mut state = AppState::demo();
-    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new("/old path"),
-    }));
+    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace::local_with_input(
+        "/old path",
+    )));
     if let Some(input) = state.overlay.as_mut().and_then(Overlay::input_mut) {
         input.select_all();
     }
@@ -481,9 +477,7 @@ fn confirm_close_scroll_uses_real_visible_rows() {
 #[test]
 fn overlay_paste_replaces_whitespace_only_path_input() {
     let mut state = AppState::demo();
-    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new("   "),
-    }));
+    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace::local_with_input("   ")));
     assert!(apply_overlay_paste(&mut state, "/tmp"));
     assert_eq!(
         state
@@ -500,9 +494,7 @@ fn overlay_paste_replaces_whitespace_only_path_input() {
 fn overlay_paste_ignores_empty_quoted_path() {
     for raw in ["''", "\"\""] {
         let mut state = AppState::demo();
-        state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-            input: TextInput::new(""),
-        }));
+        state.overlay = Some(Overlay::NewWorkspace(NewWorkspace::local_only()));
         assert!(!apply_overlay_paste(&mut state, raw), "{raw}");
         assert_eq!(
             state

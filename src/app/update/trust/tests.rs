@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use super::*;
 use crate::app::actions::OverlayKey;
 use crate::app::effects::Effect;
-use crate::app::overlay::{NewWorkspace, Overlay, TextInput};
+use crate::app::overlay::{NewWorkspace, Overlay};
 use crate::app::state::AppState;
 use crate::app::trust::TrustTrigger;
 use crate::app::update::apply_overlay_key;
@@ -16,9 +16,7 @@ fn workspace_dir(label: &str) -> PathBuf {
 
 /// 打开新建工作区弹窗并输入显式路径。
 fn new_workspace_dialog_with(state: &mut AppState, path: &str) {
-    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new(path),
-    }));
+    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace::local_with_input(path)));
 }
 
 #[test]

@@ -220,9 +220,7 @@ fn overlay_kind_reports_variant() {
         tab: 1,
     }));
     assert_eq!(confirm.kind(), OverlayKind::ConfirmClose);
-    let new_ws = Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new(""),
-    });
+    let new_ws = Overlay::NewWorkspace(NewWorkspace::local_only());
     assert_eq!(new_ws.kind(), OverlayKind::NewWorkspace);
     let trust = Overlay::TrustWorkspace(TrustWorkspace {
         path: PathBuf::from("/tmp/ws"),

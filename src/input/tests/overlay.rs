@@ -737,3 +737,29 @@ fn openclaw_tasks_overlay_routes_tabs_navigation_and_actions() {
     }
     assert_eq!(route_tasks(KeyCode::Char('x'), KeyModifiers::NONE), None);
 }
+
+#[test]
+fn new_workspace_overlay_routes_tab_navigation_and_text_keys() {
+    let key = |code, modifiers| {
+        crate::input::overlay_key(KeyEvent::new(code, modifiers), OverlayKind::NewWorkspace)
+    };
+    assert_eq!(key(KeyCode::Tab, KeyModifiers::NONE), Some(OverlayKey::Tab));
+    assert_eq!(
+        key(KeyCode::BackTab, KeyModifiers::SHIFT),
+        Some(OverlayKey::Tab)
+    );
+    assert_eq!(key(KeyCode::Up, KeyModifiers::NONE), Some(OverlayKey::Up));
+    assert_eq!(
+        key(KeyCode::Down, KeyModifiers::NONE),
+        Some(OverlayKey::Down)
+    );
+    assert_eq!(key(KeyCode::Esc, KeyModifiers::NONE), Some(OverlayKey::Esc));
+    assert_eq!(
+        key(KeyCode::Enter, KeyModifiers::NONE),
+        Some(OverlayKey::Enter)
+    );
+    assert_eq!(
+        key(KeyCode::Char('r'), KeyModifiers::NONE),
+        Some(OverlayKey::Char('r'))
+    );
+}

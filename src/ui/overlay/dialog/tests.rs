@@ -603,9 +603,9 @@ fn rename_modal_uses_tab_title_for_tab_target() {
 #[test]
 fn new_workspace_renders_title_buttons_and_cursor() {
     let mut state = AppState::demo();
-    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new("/test/path"),
-    }));
+    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace::local_with_input(
+        "/test/path",
+    )));
     let (lines, cursor) = draw_overlay(&state);
     assert!(cursor.is_some(), "text input must place cursor");
     let joined = lines.join("\n");
@@ -623,9 +623,7 @@ fn new_workspace_renders_title_buttons_and_cursor() {
 #[test]
 fn new_workspace_renders_placeholder_when_empty() {
     let mut state = AppState::demo();
-    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new(""),
-    }));
+    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace::local_only()));
     let (lines, _) = draw_overlay(&state);
     let joined = lines.join("\n");
     assert!(joined.contains(text::NEW_WORKSPACE_PLACEHOLDER), "{joined}");

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::app::overlay::{NewWorkspace, Overlay, TextInput};
+use crate::app::overlay::{NewWorkspace, Overlay};
 use crate::app::state::{
     AppState, Pane, PaneKind, PendingAgentLaunch, Tab, Workspace, current_workspace_identity,
     home_dir, unique_workspace_name, workspace_label,
@@ -44,9 +44,7 @@ pub fn open_new_workspace_dialog(state: &mut AppState) {
     state.workspace_dragging = false;
     state.workspace_drag_moved = false;
     state.workspace_history.new_workspace_confirming = false;
-    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new(String::new()),
-    }));
+    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace::local_only()));
 }
 
 /// 解析用户输入的工作区路径：

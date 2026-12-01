@@ -89,7 +89,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
 
 ## Phase 3：新建工作区双 Tab 模态弹窗（`NewWorkspace`）
 
-- [ ] **3.1 App 浮层状态与按键路由**
+- [x] **3.1 App 浮层状态与按键路由**
   - 文件：`src/app/overlay/new_workspace.rs`（新增）、`src/app/overlay/mod.rs`、`src/input/mod.rs`
   - 关键改动：
     - 在 `overlay/new_workspace.rs` 实现 `NewWorkspaceTab`、`NewWorkspaceRemoteRow`、`NewWorkspace`（搜索过滤、循环移动、视口滚动、滚动条偏移、配置热刷新）；

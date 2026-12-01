@@ -351,9 +351,7 @@ fn overlays_clear_own_selection_first_and_ignore_occluded_background_selections(
             target: RenameTarget::Workspace(0),
             input: TextInput::new("ws"),
         }),
-        Overlay::NewWorkspace(NewWorkspace {
-            input: TextInput::new("new-ws"),
-        }),
+        Overlay::NewWorkspace(NewWorkspace::local_with_input("new-ws")),
         Overlay::NewNode(NewNode {
             kind: NewNodeKind::Folder { parent_id: None },
             name: TextInput::new("folder"),
