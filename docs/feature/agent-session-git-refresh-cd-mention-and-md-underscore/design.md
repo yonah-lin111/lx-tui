@@ -29,6 +29,7 @@
 | D2 | `lx` `@` 面板目录与发送引用解析 | 拆分为双目录状态：`active_cwd`（Agent 执行目录、沙箱边界、输入框顶边路径展示）与 `mention_cwd`（`@` 面板目录，仅由用户 `/cd` 更新；`/resume` 与 `/rewind` 从既有 `agent_cwd_switch` 中取最近一次 `source = user` 恢复，零 DB 迁移；`/new` 复位）。发送消息（含普通发送与 `steer`）时，`prepare_user_message` 按 **`@` 面板目录（`mention_cwd` 回退启动目录）** 解析相对 `@path` 文件/图片引用，保证所见即所得；Agent 执行目录与沙箱仍维持 `active_cwd`。 |
 | D3 | 统一 Git 自动刷新策略 | 抽取单一 `GitRefreshMonitor` + 统一 `apply_git_refresh` 广播管线，取代分散的 `AgentWorktreeMonitor` git 定时器和 `commands::pump_prompt_worktree` 独立查询。采用 **「5s 低频定时轮询 + 1s 去抖高敏事件即时触发」**：已识别的 git 仓库按仓库根去重、单飞行每 5s 自动刷新；Agent `Working → Idle`、终端 `FocusGained`、切换工作区、展开 worktree、右键菜单、打开 `/gitWorkTree` 时立即刷新（1s 去抖）；非 git 工作区仅在焦点返回/切工作区/右键时轻量复查以发现 `git init`。单次刷新同步更新同仓库**全部**已打开工作区（主仓库 + 所有 linked worktree）、Prompt 底栏、Prompt `/gitWorkTree` 候选与 Agents `wt:` 绑定。 |
 | D4 | 编辑区下划线 Markdown 格式 | 在共享编辑区词法器 `src/ui/markdown.rs` 中**同时移除 `_…_` 斜体和 `__…__` 粗体**，只保留 `*…*`（斜体）和 `**…**`（粗体）；块级水平线 `___` 不变；面向阅读的聊天消息渲染器 `src/ui/markdown_render/inline.rs` 保持不变。 |
+| D5 | Agent 退出后左侧条目与标题清理 | 运行中 Agent 退出回到 shell 时（`update_pane_agent(..., None)`）自动清空 `terminal_agent_session` 与 `terminal.lx_session_id()`：无手动标题/Prompt 绑定或 worktree 绑定时整条从左侧 `Agents` 移除；有手动标题或 worktree 绑定时保留灰色退出态，但不再显示旧会话标题（仅 worktree 时显示 `(no title)`）。应用退出时 `shutdown_for_exit` 先落库运行态布局，重启恢复运行中 Agent 的会话续接不受影响。 |
 
 ---
 

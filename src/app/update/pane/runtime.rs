@@ -137,22 +137,20 @@ pub fn update_pane_agent(
 
     let identity_changed = match snapshot {
         None => {
-            let retain = pane.terminal_agent_title.is_some()
-                || pane.terminal_agent_session.is_some()
-                || pane.terminal_agent_worktree.is_some();
+            // 退出 Agent 回到 shell：自动清空会话绑定与残留 `lx-session` 缓存，
+            // 避免左侧 `Agents` 残留旧会话标题或无手动绑定的灰色幽灵条目。
+            // 仅当窗格仍持有手动标题/Prompt 绑定或 worktree 绑定时保留为已退出态。
+            pane.terminal_agent_session = None;
+            pane.terminal.clear_lx_session_id();
+            let retain =
+                pane.terminal_agent_title.is_some() || pane.terminal_agent_worktree.is_some();
             if retain {
                 let retained_kind = previous_kind
                     .or_else(|| pane.terminal_agent_title.as_ref().map(|(kind, _)| *kind))
-                    .or_else(|| pane.terminal_agent_session.as_ref().map(|(kind, _)| *kind))
                     .or_else(|| pane.terminal_agent_worktree.as_ref().map(|(kind, _)| *kind));
                 if let Some(retained_kind) = retained_kind {
                     if let Some((_, existing_title)) = pane.terminal_agent_title.take() {
                         pane.terminal_agent_title = Some((retained_kind, existing_title));
-                    }
-                    if let Some((ses_kind, binding)) = pane.terminal_agent_session.take()
-                        && ses_kind == retained_kind
-                    {
-                        pane.terminal_agent_session = Some((retained_kind, binding));
                     }
                     if let Some((wt_kind, wt_binding)) = pane.terminal_agent_worktree.take()
                         && wt_kind == retained_kind
@@ -169,14 +167,12 @@ pub fn update_pane_agent(
                     pane.terminal_agent_exited = true;
                 } else {
                     pane.terminal_agent_title = None;
-                    pane.terminal_agent_session = None;
                     pane.terminal_agent_worktree = None;
                     pane.terminal_agent_command = None;
                     pane.terminal_agent_exited = false;
                 }
             } else {
                 pane.terminal_agent_title = None;
-                pane.terminal_agent_session = None;
                 pane.terminal_agent_worktree = None;
                 pane.terminal_agent_command = None;
                 pane.terminal_agent_exited = false;

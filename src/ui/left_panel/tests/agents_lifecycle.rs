@@ -76,12 +76,18 @@ fn exited_retained_agent_renders_muted_original_agent_name_and_title_priority() 
         "exited agent label uses muted style"
     );
 
-    // Removing custom title falls back to muted bound session title on line 2.
+    // Removing custom title after exit: session was already cleared on exit, so the exited item disappears cleanly.
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .bound_session(AgentKind::Claude),
+        None
+    );
     update::remove_agent_title(&mut state, 0, 0, pane, AgentKind::Claude);
-    let line2_session = agent_item_line(&state, 0, 1);
     assert!(
-        line2_session.contains("└─ Session fallback"),
-        "expected session title fallback: {line2_session:?}"
+        agent_items(&state).is_empty(),
+        "exited item without custom title or worktree must not retain old session title"
     );
 
     // Launching a new agent in the same pane restores live agent label on line 1.
@@ -96,4 +102,81 @@ fn exited_retained_agent_renders_muted_original_agent_name_and_title_priority() 
     ));
     let line1_relaunched = agent_item_line(&state, 0, 0);
     assert!(line1_relaunched.contains("● codex"), "{line1_relaunched:?}");
+}
+
+#[test]
+fn exiting_agent_clears_session_title_and_removes_unpinned_item_while_keeping_worktree_as_no_title()
+{
+    use crate::app::state::AgentWorktreeBinding;
+    use std::path::PathBuf;
+
+    // 1. 仅绑定会话的 lx 退出回到 shell：清空会话绑定与 lx_session_id，侧栏整条移除，不残留旧标题。
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    update::update_pane_agent(
+        &mut state,
+        pane,
+        Some(PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: Some("lx-native · 桌面新建文件夹".into()),
+        }),
+    );
+    update::feed_pane(
+        &mut state,
+        pane,
+        b"\x1b]0;lx-native \xc2\xb7 \xe6\xa1\x8c\xe9\x9d\xa2\xe6\x96\xb0\xe5\xbb\xba\xe6\x96\x87\xe4\xbb\xb6\xe5\xa4\xb9\x07\x1b]777;lx-session;ses_lx_1\x07",
+    );
+    assert_eq!(agent_items(&state).len(), 1);
+    assert_eq!(agent_items(&state)[0].session_title, Some("桌面新建文件夹"));
+
+    assert!(update::update_pane_agent(&mut state, pane, None));
+    assert!(
+        agent_items(&state).is_empty(),
+        "退出仅绑定会话的 lx 后，左侧 Agents 不应残留旧条目与旧标题"
+    );
+    let p = state.pane_anywhere(pane).expect("pane");
+    assert!(!p.terminal_agent_exited);
+    assert_eq!(p.bound_session(AgentKind::Lx), None);
+    assert_eq!(p.terminal.lx_session_id(), None);
+
+    // 2. 绑定了 worktree（但无手动标题）的 Agent 退出：保留灰色条目，第二行显示 `(no title)` 而非旧会话标题。
+    update::update_pane_agent(
+        &mut state,
+        pane,
+        Some(PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: None,
+        }),
+    );
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.set_agent_session(
+            AgentKind::Lx,
+            Some(AgentSessionBinding {
+                session_id: "ses_lx_2".into(),
+                title: Some("Old session title".into()),
+                manual: false,
+            }),
+        );
+        p.set_agent_worktree(
+            AgentKind::Lx,
+            Some(AgentWorktreeBinding {
+                path: PathBuf::from("/repo/.worktrees/feat"),
+                branch: Some("feat".into()),
+                manual: true,
+            }),
+        );
+    }
+    assert!(update::update_pane_agent(&mut state, pane, None));
+    let items = agent_items(&state);
+    assert_eq!(items.len(), 1);
+    assert!(items[0].exited);
+    assert_eq!(items[0].session_title, None);
+    let line2 = agent_item_line(&state, 0, 1);
+    assert!(
+        line2.contains(text::AGENT_NO_TITLE),
+        "有 worktree 绑定但无手动标题的退出项第二行应显示 (no title): {line2:?}"
+    );
 }

@@ -1276,7 +1276,12 @@ fn left_click_exited_session_bound_agent_and_bind_session_modal_work_end_to_end(
             }),
         );
     }
-    assert!(update::update_pane_agent(&mut state, pane, None));
+    // 模拟重启恢复出的休眠已退出绑定会话条目（运行中直接退出回到 shell 会清空会话绑定）。
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.agent = None;
+        p.terminal_agent_exited = true;
+    }
 
     let sections = ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
         .expect("agents section");
