@@ -660,6 +660,7 @@ fn workspace_identity_spans_full_format() {
         project: "lx-tui".into(),
         branch: Some("dev".into()),
         worktree: Some("lx-file-tool-diff".into()),
+        remote: None,
     };
     let spans = workspace_identity_spans(&identity, 40).expect("fits");
     let line: String = spans.iter().map(|span| span.text.as_str()).collect();
@@ -681,6 +682,7 @@ fn workspace_identity_spans_drop_missing_segments() {
         project: "lx-tui".into(),
         branch: None,
         worktree: None,
+        remote: None,
     };
     let line: String = workspace_identity_spans(&plain, 20)
         .expect("fits")
@@ -693,6 +695,7 @@ fn workspace_identity_spans_drop_missing_segments() {
         project: "lx-tui".into(),
         branch: Some("dev".into()),
         worktree: None,
+        remote: None,
     };
     let line: String = workspace_identity_spans(&main, 20)
         .expect("fits")
@@ -709,6 +712,7 @@ fn workspace_identity_spans_degrade_in_order() {
         project: "lx-tui".into(),
         branch: Some("dev".into()),
         worktree: Some("worktree-name".into()),
+        remote: None,
     };
     let render = |available: usize| -> String {
         workspace_identity_spans(&identity, available)

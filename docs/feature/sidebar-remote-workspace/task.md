@@ -29,7 +29,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
 
 ## Phase 1：核心状态模型、样式 Token 与英文文案
 
-- [ ] **1.1 扩展工作区领域模型与逻辑键原语**
+- [x] **1.1 扩展工作区领域模型与逻辑键原语**
   - 文件：`src/app/state/workspace.rs`、`src/app/state.rs`
   - 关键改动：
     - 新增 `REMOTE_WORKSPACE_KEY_PREFIX = "remote://"`、`remote_workspace_key`、`parse_remote_workspace_key`、`is_remote_workspace_key`；

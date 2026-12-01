@@ -79,9 +79,11 @@ pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptH
 pub use sidebar_agents::AgentPromptPairState;
 pub use todo::{TodoEdit, TodoEditTarget, TodoGroupRole, TodoPanel, WeekDayView};
 pub use workspace::{
-    GitRetry, PromptDraft, UnopenedWorktreeTarget, Workspace, WorkspaceGit, WorkspaceIdentity,
-    WorkspaceRow, WorkspaceRowKind, current_workspace_identity, home_dir, path_tail_two, tab_label,
-    unique_workspace_name, workspace_label, workspace_name,
+    GitRetry, PromptDraft, REMOTE_WORKSPACE_KEY_PREFIX, UnopenedWorktreeTarget, Workspace,
+    WorkspaceGit, WorkspaceIdentity, WorkspaceRemote, WorkspaceRow, WorkspaceRowKind,
+    current_workspace_identity, home_dir, is_remote_workspace_key, parse_remote_workspace_key,
+    path_tail_two, remote_workspace_key, tab_label, unique_workspace_name, workspace_label,
+    workspace_name,
 };
 pub use workspace_history::{
     WorkspaceHistoryEntry, WorkspaceHistoryPanel, WorkspaceHistoryRow, WorkspaceMode,
@@ -557,6 +559,7 @@ impl AppState {
                 layout_dirty: false,
                 git_pending: false,
                 pty_active: true,
+                remote: None,
             }],
             active_workspace: 0,
             workspace_history: WorkspaceHistoryPanel::new(),
@@ -873,6 +876,33 @@ impl AppState {
         self.workspaces
             .iter()
             .find(|workspace| workspace.tabs.iter().any(|tab| tab.pane(id).is_some()))
+    }
+
+    /// 窗格是否属于某个远程工作区。
+    pub fn pane_belongs_to_remote_workspace(&self, id: PaneId) -> bool {
+        self.workspace_for_pane(id)
+            .is_some_and(Workspace::is_remote)
+    }
+
+    /// 若窗格属于远程工作区，返回其绑定的远程主机 ID；否则返回 `None`。
+    pub fn remote_workspace_host_for_pane(&self, id: PaneId) -> Option<&str> {
+        self.workspace_for_pane(id)
+            .and_then(Workspace::remote_host_id)
+    }
+
+    /// 按主机 ID 查找当前已打开的远程工作区下标。
+    pub fn find_remote_workspace_index(&self, host_id: &str) -> Option<usize> {
+        self.workspaces
+            .iter()
+            .position(|workspace| workspace.remote_host_id() == Some(host_id))
+    }
+
+    /// 当前已打开的所有远程工作区对应的主机 ID 集合。
+    pub fn opened_remote_host_ids(&self) -> std::collections::HashSet<String> {
+        self.workspaces
+            .iter()
+            .filter_map(|workspace| workspace.remote_host_id().map(str::to_string))
+            .collect()
     }
 
     /// 窗格所属工作区的工作目录；PTY 启动目录、git 查询与 agent 工具根依据。

@@ -13,6 +13,40 @@ use super::pane::Tab;
 /// 当前路径无最后一段且显示为空时的兜底工作区名。
 const FALLBACK_WORKSPACE_NAME: &str = "workspace";
 
+/// 远程工作区在数据库 `workspace.path` 与 `todo.workspace_key` 中使用的逻辑前缀。
+/// 不会与任何规范化本地绝对路径冲突，且在所有平台作为不透明字符串键读写（永不传给文件系统 API）。
+pub const REMOTE_WORKSPACE_KEY_PREFIX: &str = "remote://";
+
+/// 由远程主机 ID 构造稳定的逻辑作用域键（如 `remote://remote-1`）。
+pub fn remote_workspace_key(host_id: &str) -> PathBuf {
+    PathBuf::from(format!("{REMOTE_WORKSPACE_KEY_PREFIX}{host_id}"))
+}
+
+/// 若路径为远程工作区逻辑键，提取其中的 `host_id`；否则返回 `None`。
+pub fn parse_remote_workspace_key(path: &Path) -> Option<&str> {
+    path.to_str()?
+        .strip_prefix(REMOTE_WORKSPACE_KEY_PREFIX)
+        .filter(|id| !id.is_empty())
+}
+
+/// 判断持久化键是否代表远程工作区。
+pub fn is_remote_workspace_key(path: &Path) -> bool {
+    parse_remote_workspace_key(path).is_some()
+}
+
+/// 远程工作区绑定元数据（与 `config/remote.json` 中单台主机 1:1 对应）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceRemote {
+    /// 对应 `RemoteHostConfig::id`（唯一稳定标识）。
+    pub host_id: String,
+    /// 最近一次已知展示目标（`user@ip` 或 `user@ip:port`）；配置变更时同步更新。
+    pub display_target: String,
+    /// 持久化逻辑键（恒为 `remote_workspace_key(&host_id)`），供 `repo_key()` 零分配返回 `&Path`。
+    pub scope_key: PathBuf,
+    /// 当前 `AppState.remote_config` 中该主机配置是否仍存在；false 时列表标红展示失效态。
+    pub host_available: bool,
+}
+
 /// 工作区。
 #[derive(Debug)]
 pub struct Workspace {
@@ -40,6 +74,8 @@ pub struct Workspace {
     pub git_pending: bool,
     /// 本工作区终端窗格是否允许启动 PTY（默认 true；启动恢复的后台工作区初始为 false，切入时激活）。
     pub pty_active: bool,
+    /// 远程工作区绑定信息；Some 时 `cwd` 与 `git` 恒为 None。
+    pub remote: Option<WorkspaceRemote>,
 }
 
 /// 工作区挂起的 prompt 草稿：编辑器完整状态与显式上下文根绑定。
@@ -285,7 +321,51 @@ impl Workspace {
             layout_dirty: false,
             git_pending: false,
             pty_active: true,
+            remote: None,
         }
+    }
+
+    /// 单窗格远程终端工作区；初始自动命名取 `remote.display_target`。
+    pub fn single_remote(name: String, remote: WorkspaceRemote) -> Self {
+        Self {
+            name,
+            tabs: vec![Tab::single_terminal()],
+            active_tab: 0,
+            name_is_manual: false,
+            cwd: None,
+            is_initial: false,
+            git: None,
+            prompt: Some(PromptDraft::new()),
+            prompt_panel: PromptPanel::new(),
+            lx_model: None,
+            layout_dirty: false,
+            git_pending: false,
+            pty_active: true,
+            remote: Some(remote),
+        }
+    }
+
+    /// 是否为远程工作区。
+    pub fn is_remote(&self) -> bool {
+        self.remote.is_some()
+    }
+
+    /// 远程工作区绑定的主机 ID。
+    pub fn remote_host_id(&self) -> Option<&str> {
+        self.remote.as_ref().map(|r| r.host_id.as_str())
+    }
+
+    /// 远程工作区对应主机配置是否仍然存在。
+    pub fn is_remote_available(&self) -> bool {
+        self.remote.as_ref().is_some_and(|r| r.host_available)
+    }
+
+    /// 工作区级持久化键：远程工作区取 `remote.scope_key`，本地工作区取 `cwd`。
+    pub fn persistence_key(&self) -> Option<&Path> {
+        self.remote
+            .as_ref()
+            .map(|r| r.scope_key.as_path())
+            .or(self.cwd.as_deref())
     }
 
     /// 身份窗格：第一个标签的根窗格，工作区命名跟随它的 cwd。
@@ -293,20 +373,31 @@ impl Workspace {
         self.tabs.first().and_then(|tab| tab.root_pane())
     }
 
-    /// 仓库级持久化键：git 工作区取仓库主 checkout（同一仓库的主 checkout 与
-    /// linked worktree 共享一棵树），其余取工作区 cwd。
+    /// 仓库级持久化键：远程工作区取 `remote.scope_key`，git 工作区取仓库主 checkout
+    /// （同一仓库的主 checkout 与 linked worktree 共享一棵树），其余取工作区 cwd。
     ///
     /// prompt 面板、提示词与 chat 会话共用此键；agent 执行 cwd 另用
     /// [`AppState::workspace_cwd_for_pane`]，不得混用。
     pub fn repo_key(&self) -> Option<&Path> {
+        if let Some(remote) = self.remote.as_ref() {
+            return Some(remote.scope_key.as_path());
+        }
         self.git
             .as_ref()
             .map(|git| git.repo_root.as_path())
             .or(self.cwd.as_deref())
     }
 
-    /// 边框身份标签的分段数据：项目名必填，分支与工作区名按可用信息可选。
+    /// 边框身份标签的分段数据：项目名必填，分支、工作区名与远程目标按可用信息可选。
     pub fn identity(&self) -> WorkspaceIdentity {
+        if let Some(remote) = self.remote.as_ref() {
+            return WorkspaceIdentity {
+                project: self.name.clone(),
+                branch: None,
+                worktree: None,
+                remote: Some(remote.display_target.clone()),
+            };
+        }
         let project = self
             .git
             .as_ref()
@@ -332,16 +423,19 @@ impl Workspace {
             project,
             branch,
             worktree,
+            remote: None,
         }
     }
 }
 
-/// 边框身份标签分段：`项目 · b:分支 · wt:工作区名`，缺项为 None。
+/// 边框身份标签分段：`项目 · b:分支 · wt:工作区名` 或远程工作区 `remote:<target>`，缺项为 None。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceIdentity {
     pub project: String,
     pub branch: Option<String>,
     pub worktree: Option<String>,
+    /// 远程工作区目标（`user@ip` 或 `user@ip:port`）；本地工作区恒为 None。
+    pub remote: Option<String>,
 }
 
 /// 自动工作区名：HOME 显示 `~`，否则取路径末段；根路径等无末段时显示完整路径。
@@ -747,7 +841,7 @@ impl AppState {
             .iter()
             .enumerate()
             .filter_map(|(idx, ws)| {
-                let path = ws.cwd.as_ref()?.clone();
+                let path = ws.persistence_key()?.to_path_buf();
                 Some(PersistedOpenWorkspace {
                     path,
                     name: ws.name.clone(),

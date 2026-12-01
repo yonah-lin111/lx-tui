@@ -911,3 +911,66 @@ fn right_web_pane_is_isolated_from_workspace_panes_and_reachable_via_lx_helpers(
             .contains(&standalone.right_web_id)
     );
 }
+
+#[test]
+fn remote_workspace_key_roundtrip_and_queries() {
+    use crate::app::state::{
+        WorkspaceRemote, is_remote_workspace_key, parse_remote_workspace_key, remote_workspace_key,
+    };
+
+    let key = remote_workspace_key("host-1");
+    assert_eq!(key, PathBuf::from("remote://host-1"));
+    assert!(is_remote_workspace_key(&key));
+    assert_eq!(parse_remote_workspace_key(&key), Some("host-1"));
+
+    assert!(!is_remote_workspace_key(Path::new("/tmp/local")));
+    assert_eq!(parse_remote_workspace_key(Path::new("remote://")), None);
+
+    let mut state = AppState::demo();
+    let local_pane = state.active_tab().layout.focus();
+    assert!(!state.pane_belongs_to_remote_workspace(local_pane));
+    assert_eq!(state.remote_workspace_host_for_pane(local_pane), None);
+
+    let remote_ws = Workspace::single_remote(
+        "prod-box".into(),
+        WorkspaceRemote {
+            host_id: "host-1".into(),
+            display_target: "root@10.0.0.5:2222".into(),
+            scope_key: key.clone(),
+            host_available: true,
+        },
+    );
+    let remote_pane = remote_ws.root_pane().expect("remote root pane");
+    assert!(remote_ws.is_remote());
+    assert!(remote_ws.is_remote_available());
+    assert_eq!(remote_ws.cwd, None);
+    assert_eq!(remote_ws.persistence_key(), Some(key.as_path()));
+    assert_eq!(remote_ws.repo_key(), Some(key.as_path()));
+    assert_eq!(
+        remote_ws.identity(),
+        WorkspaceIdentity {
+            project: "prod-box".into(),
+            branch: None,
+            worktree: None,
+            remote: Some("root@10.0.0.5:2222".into()),
+        }
+    );
+
+    state.workspaces.push(remote_ws);
+    assert_eq!(state.find_remote_workspace_index("host-1"), Some(1));
+    assert_eq!(state.find_remote_workspace_index("missing"), None);
+    assert!(state.opened_remote_host_ids().contains("host-1"));
+    assert!(state.pane_belongs_to_remote_workspace(remote_pane));
+    assert_eq!(
+        state.remote_workspace_host_for_pane(remote_pane),
+        Some("host-1")
+    );
+    assert_eq!(state.workspace_cwd_for_pane(remote_pane), None);
+    assert_eq!(
+        state.chat_session_key_for_pane(remote_pane),
+        Some(key.clone())
+    );
+
+    let persisted = state.to_persisted_active_workspaces();
+    assert!(persisted.open.iter().any(|item| item.path == key));
+}
