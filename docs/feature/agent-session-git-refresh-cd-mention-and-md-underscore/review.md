@@ -1,6 +1,6 @@
 # 代码审查报告：Agents 会话隔离与退出态、lx `/cd` 与 `@` 解耦、统一 Git 刷新、编辑区下划线
 
-> 审查基线：`dev..HEAD`（分支 `feat/agent-session-git-refresh-cd-mention-and-md-underscore`，覆盖提交 `cedaffc3`–`064f84cd`）
+> 审查基线：`dev..HEAD`（分支 `feat/agent-session-git-refresh-cd-mention-and-md-underscore`，覆盖提交 `cedaffc3`–`064f84cd`；全部 P0–P3 问题已修复并随分支合并至 `dev`）
 > 审查日期：2026-12-01
 > 审查范围：D1（Agents 会话隔离）、D2（`lx` `/cd` 与 `@` 面板解耦）、D3（统一 Git 自动刷新管线）、D4（编辑区下划线去斜体/粗体）、D5/D6（Agent 退出清理、`exited` 脱敏与菜单收敛）、文档与工程规范合规性
 > 严重度分级：`P0`（核心契约破坏 / 静默读错文件 / 会话强拉回或丢绑）→ `P1`（并发边界 / 状态卡死 / 持久化或绑定丢失）→ `P2`（脱敏遗漏 / 体验不一致 / 防御缺口 / 文档滞后）→ `P3`（细节优化与维护性）

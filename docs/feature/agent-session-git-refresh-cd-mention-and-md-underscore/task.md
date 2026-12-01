@@ -1,6 +1,6 @@
 # 左侧 Agents 会话隔离、lx `/cd` 与 `@` 面板解耦、统一 Git 自动刷新与编辑区下划线去斜体：实施任务清单
 
-> 状态：**已完成 Phase 1–7（含 `review.md` P0–P3 全部修复，待用户确认是否合并至 `dev`）**
+> 状态：**已合并至 `dev`（Phase 1–7 全部完成，对应 worktree 与特性分支已清理）**
 > 对应设计：`docs/feature/agent-session-git-refresh-cd-mention-and-md-underscore/design.md`
 > 执行原则：用户审核确认后按 Phase 推进；互不耦合的 Phase/任务并行委派 subagent（最大并行 3 个，按复杂度选用 `simple-task` / `complex-task`）；每个子任务先补复现/契约测试再改实现；每 Phase 做受影响模块精确校验，最后全量运行 `cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。
 
