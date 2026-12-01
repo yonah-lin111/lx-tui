@@ -114,8 +114,8 @@ rtk cargo clippy --all-targets -- -D warnings
 
 ### T3.2 验收标准
 
-- [ ] `src/detect/tests.rs` 覆盖 5 类 Agent 全部正向、负向防误报、阻塞优先级用例并通过；
-- [ ] `src/ui/left_panel/tests/` 端到端渲染测试通过（OpenCode 后台 shell 时渲染绿色加粗 `●`，结束后回到暗灰 `○`）；
-- [ ] `cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 零告警；
-- [ ] `src/detect/mod.rs` 与 `src/detect/tests.rs` 均在规范行数上限内，生产代码无 `unwrap()`/`expect()`；
-- [ ] 未改动非相关模块，不修改 Git 状态。
+- [x] `src/detect/tests.rs` 覆盖 5 类 Agent 全部正向、负向防误报、阻塞优先级用例并通过；
+- [x] `src/ui/left_panel/tests/` 端到端渲染测试通过（OpenCode 后台 shell 时渲染绿色加粗 `●`，结束后回到暗灰 `○`）；
+- [x] `cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings` 零告警；
+- [x] `src/detect/mod.rs` 与 `src/detect/tests.rs` 均在规范行数上限内，生产代码无 `unwrap()`/`expect()`；
+- [x] 所有任务均在独立工作区 `.worktrees/sidebar-agent-background-status`（分支 `feat/sidebar-agent-background-status`）内按任务提交，主工作区未改动，等待用户确认是否合并。
