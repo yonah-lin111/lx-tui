@@ -1,27 +1,29 @@
-# 左侧 Agents 会话隔离、lx `/cd` 与 `@` 面板解耦、统一 Git 自动刷新与编辑区下划线去斜体：设计文档
+# 左侧 Agents 会话隔离与退出态收敛、lx `/cd` 与 `@` 面板解耦、统一 Git 自动刷新与编辑区下划线去斜体：设计文档
 
-> 状态：**已完成（分支 `feat/agent-session-git-refresh-cd-mention-and-md-underscore`，待用户审核确认是否合并至 `dev`）**
+> 状态：**已完成（含 D1–D6 实现及 `review.md` P0–P3 全部修复，待用户审核确认是否合并至 `dev`）**
 > 日期：2026-12-01
-> 目标模块：`src/agent_session/`、`src/event/`、`src/app/`、`src/db/service/`、`src/ui/`
+> 目标模块：`src/agent_session/`、`src/chat/`、`src/event/`、`src/app/`、`src/db/service/`、`src/ui/`
 > 相关规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`
 > 数据库变更：**否**（`SCHEMA_VERSION` 保持不变，零迁移；`/cd` 与 Agent 切目录的区分直接复用既有 `agent_cwd_switch.source` 列）
 
 ---
 
-## 1. 背景与本次涵盖的四项需求
+## 1. 背景与本次涵盖的六项需求
 
-本次任务收敛四项独立但互补的体验与正确性修复：
+本次任务收敛四项初始需求与两项补充退出态修复：
 
 1. **修复 Bug（左侧 `Agents` 新建会话串号）**：在左侧 `Agents` 面板新建 `lx`（或其他 CLI Agent）窗格后，新条目（处于空闲/欢迎态）会错误复用同工作区已有运行中会话的标题与 `session_id`。需要从根因彻底杜绝 `lx` 与其他外部 CLI Agent（`opencode` / `codex` / `claude` / `agy`）的会话串号。
-2. **行为调整（`lx` 中 Agent 自己切目录不影响 `@` 面板）**：在 `src/ui/main_content/lx/` 及对应状态/事件链路中，Agent 自身调用 `change_directory`（含写前自动切换）改变工作目录时，不得改变输入框 `@` 命令面板的扫描目录与候选内容；**只有用户手动使用 `/cd`** 时才切换 `@` 面板内容（及发送时 `@` 引用解析基准）。
+2. **行为调整（`lx` 中 Agent 自己切目录不影响 `@` 面板）**：在 `src/ui/main_content/lx/` 及对应状态/事件链路中，Agent 自身调用 `change_directory`（含写前自动切换）改变工作目录时，不得改变输入框 `@` 命令面板的扫描目录与候选内容；**只有用户手动使用 `/cd`** 时才切换 `@` 面板内容（及发送时 `@` 引用解析基准；当 `mention_root != active_cwd` 时，发给模型的 `<user_references>` 展开为绝对路径，确保模型在 `active_cwd` 下准确读取）。
 3. **修复 Bug + 架构抽取（左侧 Workspaces Git 自动刷新与全量 Git 刷新统一）**：目前左侧 Workspaces 的 git worktree 列表与分支名在空闲时不会自动刷新，必须右键点击 workspace item 才会触发刷新；同时全项目内 4 处 git 展示/消费逻辑分散在不同调度链路里。需要抽取为**一套统一的 `GitRefreshMonitor` + `apply_git_refresh` 广播管线**，覆盖 Workspaces、Prompt 底栏、Prompt `/gitWorkTree` 与 `{wt:}` 绑定、以及 Agents `wt:` 绑定。
 4. **修复体验（编辑区 Markdown 移除 `_…_` 与 `__…__` 格式）**：在 `lx` 输入框与右侧 `prompt` 编辑区中，形如 `file_version in read_versions` 或 `__init__` 的下划线标识符会被误渲染为斜体/粗体，需要在编辑区词法高亮 `src/ui/markdown.rs` 中移除 `_…_` 斜体和 `__…__` 粗体，仅保留 `*…*` 与 `**…**`。
+5. **补充修复（Agent 退出回到 shell 时清空会话绑定与残留标题）**：当运行中的 Agent 退出回到 shell 时，自动清空 `terminal_agent_session` 与 `terminal.lx_session_id()`；无手动标题/Prompt 或 worktree 绑定时整条从左侧 `Agents` 移除，避免留下带旧会话标题的灰色幽灵项。
+6. **补充修复（退出保留态身份脱敏与菜单收敛）**：手动设置了标题/Prompt/worktree 的 Agent 退出后，不再记录之前打开的 Agent 名称与启动命令——第一行压暗显示 `exited`（含右键菜单与 `Bind worktree` 弹窗标题），右键菜单隐藏 `Restart` 与 `Bind session`，重启持久化不合成旧命令，且手动 `worktree` 绑定在后续新启动任意 Agent 时保留迁移。
 
 ---
 
 ## 2. 已确认的边界决策（Grill Me 收口）
 
-以下 4 项核心边界决策已与用户逐一确认：
+以下 6 项核心边界决策已与用户逐一确认：
 
 | # | 议题 | 已确认结论 |
 | --- | --- | --- |
@@ -589,13 +591,13 @@ impl GitRefreshMonitor {
         self.pump_requests(state, sender, now);
     }
 
-    /// 后台结果回投时释放单飞行占用（同时按 query_key 与 resolved repo_root 清理）。
-    pub(crate) fn finish_refresh(&mut self, query_key: &Path, result: &update::GitRefresh) {
+    /// 后台结果回投时释放单飞行占用（仅释放本任务对应的 `query_key`，避免误删并发的 `repo_root` 锁；同时同步 `last_refresh_at`）。
+    pub(crate) fn finish_refresh(&mut self, query_key: &Path, result: &update::GitRefresh, now: Instant) {
         self.inflight.remove(query_key);
         if let update::GitRefresh::Resolved(resolved) = result
             && let Some(repo_root) = resolved.repo_root.as_deref()
         {
-            self.inflight.remove(repo_root);
+            self.last_refresh_at.insert(repo_root.to_path_buf(), now);
         }
     }
 }
@@ -749,28 +751,39 @@ fn emphasis_delimiter(rest: &str) -> Option<char> {
 
 ---
 
+### 3.5 补充需求五 & 六：Agent 退出清理、退出保留态身份脱敏与菜单收敛（D5 / D6）
+
+1. **退出回到 shell 时的状态清理（`src/app/update/pane/runtime.rs`）**：
+   - `update_pane_agent(..., None)` 统一清空 `pane.terminal_agent_session = None`、`pane.terminal.clear_lx_session_id()`、`pane.terminal_agent_command = None`。
+   - 仅当窗格仍持有用户手动标题/Prompt 绑定（`terminal_agent_title`）或 worktree 绑定（`terminal_agent_worktree`）时，保留为已退出占位态（`terminal_agent_exited = pane.has_retained_agent_metadata(Some(retained_kind))`）；无手动绑定时整条从左侧 `Agents` 移除。
+   - 后续在该窗格启动新/同类 Agent 时（`update_pane_agent(..., Some(next))`）：迁移 `terminal_agent_title` 与 `wt_binding.manual == true` 的手动 worktree 绑定（自动探测 worktree 绑定清空）；若 `next.kind == AgentKind::Lx`，保留新进程提前到达的 `terminal.lx_session_id` 供立即绑定（`feed_pane` 在未探测到 `Lx` 前仅由 `terminal.lx_session_id` 缓冲，不提前写入 `terminal_agent_session`）。
+2. **退出保留态身份脱敏与菜单/弹窗收敛**：
+   - 侧栏第一行（`src/ui/left_panel/agents.rs`）、右键菜单标题（`src/ui/overlay/menu.rs`）与 `Bind worktree` 弹窗标题（`src/ui/overlay/bind_worktree.rs`）对已退出保留态统一显示 `text::AGENT_EXITED_LABEL`（`"exited"`），不再显示原 Agent 名。
+   - 右键菜单（`src/app/update/menu/agent.rs`）对 `entry.exited` 隐藏 `Restart` 与 `Bind session`，并在 `activate_agent_menu` 中加运行态守卫。
+   - 持久化与恢复（`src/app/state/workspace_layout.rs`、`src/db/service/layout.rs`）：退出保留项落库 `terminal_command: None`，恢复 `terminal_agent_exited` 时统一清空旧 `terminal_agent_session` 与 `terminal_agent_command`，不触发点击隐式 resume。
+
+---
+
 ## 4. 文件变更矩阵与规范核对
 
 | 文件路径 | 变更性质 | 对应需求 | 行数约束核查 |
 | --- | --- | --- | --- |
-| `src/agent_session/matcher.rs` | 修改：`PaneProbeInput` 加 `was_working_since_sync`、`match_workspace_sessions` 接收 `pre_claimed`、禁用 `Lx` Level 2/3、收紧外部 Agent Level 3 | 需求一 | ~370 行（≤1000） |
-| `src/agent_session/tests.rs` | 修改：补充 `Lx` 屏蔽与外部 Agent 空闲新窗格不串号回归测试 | 需求一 | ≤1500 |
-| `src/event/agent_session.rs` | 修改：预收集全窗格 `pre_claimed`、`Lx` 过滤、`recently_working` 追踪 | 需求一 | ~400 行（≤1000） |
-| `src/event/session.rs` | 修改：`poll_active_agents_with_tracker` 在观测到 `Working` 时调用 `tracker.mark_working(id)` | 需求一 | ≤1000 |
-| `src/app/state/lx/cwd_switch.rs` | 修改：新增 `mention_cwd`、`startup_cwd`、`latest_user_switch_cwd` | 需求二 | ~220 行（≤1000） |
-| `src/app/update/pane/popups.rs` | 修改：`lx_mention_root_for_pane` 改读 `mention_cwd`；`sync_lx_mention_root` 同步 `startup_cwd` | 需求二 | ~380 行（≤1000） |
-| `src/app/update/chat/cwd_switch.rs` | 修改：`apply_session_cwd_switched` 增加 `update_mention` 参数；`sync_session_cwd_after_rewind` 恢复 `mention_cwd` | 需求二 | ~240 行（≤1000） |
-| `src/app/update/chat/mod.rs` & `steer.rs` | 修改：`prepare_user_message` 使用 `lx_mention_root_for_pane` | 需求二 | ≤1000 |
-| `src/app/update/chat/slash.rs` | 修改：空 `/cd` 重置检查 `active_cwd.is_some() \|\| mention_cwd.is_some()` | 需求二 | ≤1000 |
-| `src/event/chat/cwd_switch.rs` | 修改：`commit_tool_move` 传 `update_mention = false`；`finish_manual_cd` 传 `true` 且允许同步 `mention_cwd` | 需求二 | ~650 行（≤1000） |
-| `src/db/service/chat_load.rs` & `src/event/chat/rewind.rs` & `src/event/chat/stream_start.rs` | 修改：`/resume`、`/rewind` 与启动校验恢复/校验 `mention_cwd` | 需求二 | ≤1000 |
+| `src/agent_session/matcher.rs` | 修改：`PaneProbeInput` 加 `was_working_since_sync`、`match_workspace_sessions` 接收 `pre_claimed`、禁用 `Lx` Level 2/3、精确 ID 标题刷新、收紧外部 Agent Level 3 并发仲裁 | 需求一 / Review | ≤1000 |
+| `src/agent_session/tests.rs` | 修改：补充 `Lx` 屏蔽、外部 Agent 空闲新窗格不串号、并发消歧与空闲标题刷新测试 | 需求一 / Review | ≤1500 |
+| `src/event/agent_session.rs` | 修改：按 `AgentKind` 预收集全窗格 `pre_claimed`、`Lx --session` 消费标记登记、`recently_working` 追踪 | 需求一 / Review | ≤1000 |
+| `src/event/session.rs` | 修改：`poll_active_agents_with_tracker` 记录 `Working` 及 `Working → Idle` 跃迁、处理同种类快重启 `pid_changed` | 需求一 / Review | ≤1000 |
+| `src/app/state/lx/cwd_switch.rs` | 修改：新增 `mention_cwd`、`startup_cwd`、`latest_user_switch_cwd`、`persisted_mention_cwd` | 需求二 / Review | ≤1000 |
+| `src/app/update/pane/popups.rs` | 修改：`lx_mention_root_for_pane` 改读 `mention_cwd`；`sync_lx_mention_root` 同步 `startup_cwd`（与 `workspace_cwd_for_pane` 对齐） | 需求二 / Review | ≤1000 |
+| `src/app/update/chat/cwd_switch.rs` | 修改：`apply_session_cwd_switched` 增加 `update_mention` 参数；`sync_session_cwd_after_rewind` 恢复 `mention_cwd` | 需求二 | ≤1000 |
+| `src/app/update/chat/mod.rs` & `steer.rs` & `slash.rs` | 修改：`prepare_user_message` 使用 `lx_mention_root_for_pane`（支持失效回退）；空 `/cd` 复位检查 `mention_cwd` | 需求二 / Review | ≤1000 |
+| `src/chat/prepare.rs` & `src/chat/btw.rs` | 修改：`mention_root != active_cwd` 时 `<user_references>` 相对路径展开为绝对路径；`/btw` 同步重定位 `@` 引用 | Review (P0-1/P2-3) | ≤1000 |
+| `src/event/chat/cwd_switch.rs` & `stream_start.rs` & `steer.rs` & `rewind.rs` & `btw.rs` & `src/db/service/chat_load.rs` | 修改：工具/手动 `/cd` 分流、`/resume`/`/rewind` 恢复（含草稿 `/cd`）、发送与 steer 展开引用路径 | 需求二 / Review | ≤1000 |
 | `src/ui/main_content/lx.rs` | 修改：`draw_local_input_top_labels` 优先回退 `startup_cwd` | 需求二 | ≤1000 |
-| `src/event/git.rs`（+ 单元测试） | 重构/扩展：新增统一 `GitRefreshMonitor`、单飞行守卫、5s 定时 + 1s 去抖事件触发 | 需求三 | ~320 行（≤1000） |
-| `src/event/agent_worktree.rs` | 瘦身：移除重复的 git 调度，专注 `session_cwd_sync` | 需求三 | ~250 行（≤1000） |
-| `src/event/commands.rs` | 简化：`pump_prompt_worktree` 复用 `repo_worktrees` + `request_git_refresh` | 需求三 | ≤1000 |
-| `src/event/mod.rs` & `src/event/dispatch.rs` | 修改：接入 `GitRefreshMonitor`（含 `FocusGained`、定时唤醒与回投释放），移除 `PromptWorktreeListed` 与 `git_inflight` | 需求三 | 严格控制 `event/mod.rs` 不超 1000 行 |
-| `src/app/update/worktree.rs` | 修改：`apply_git_refresh` 按仓库根全量同步兄弟工作区与 Prompt worktree 候选；处理失败回退 | 需求三 | ~580 行（≤1000） |
-| `src/ui/markdown.rs` & `src/ui/markdown/tests.rs` | 修改：移除 `_…_` 与 `__…__` 匹配并更新/补充单测 | 需求四 | ~700 行（≤1000） |
+| `src/event/git.rs`（+ `tests.rs`） | 重构/扩展：统一 `GitRefreshMonitor`、单飞行守卫、5s 定时（避让退避）+ 1s 去抖、稳定工作区切换检测 | 需求三 / Review | ≤1000 |
+| `src/event/agent_worktree.rs` & `commands.rs` & `mod.rs` & `dispatch.rs` & `standalone.rs` | 修改：接入 `GitRefreshMonitor`，传入 `query_key`，空缓存保护，移除 `PromptWorktreeListed` 与 `git_inflight` | 需求三 / Review | ≤1000 |
+| `src/app/update/worktree.rs` & `menu/mod.rs` & `src/app/prompt/mention.rs` | 修改：`apply_git_refresh` 全仓库广播（含 `ws.git == None` 兄弟初始化与按 `query_key` 失败回退）、展开 worktree 与非 git 右键刷新 | 需求三 / Review | ≤1000 |
+| `src/ui/markdown.rs` & `src/ui/markdown/tests.rs` | 修改：移除 `_…_` 与 `__…__` 匹配并更新/补充单测 | 需求四 | ≤1000 |
+| `src/app/update/pane/runtime.rs` & `menu/agent.rs` & `src/ui/left_panel/agents.rs` & `src/ui/text/workspace.rs` & `src/ui/overlay/{menu,bind_worktree}.rs` & `src/app/state/workspace_layout.rs` & `src/db/service/layout.rs` | 修改：Agent 退出清理会话与命令、手动 worktree 保留、OSC 抢跑保护、`exited` 脱敏、右键菜单收敛与持久化对齐 | 需求五 & 六 / Review | ≤1000 |
 
 **规范红线复核**：
 - `app/` 保持纯内存、零 IO（`mention_cwd` 磁盘 `is_dir()` 校验全部放在 `db/service` 与 `event/` 完成）。

@@ -1,6 +1,6 @@
 # 左侧 Agents 会话隔离、lx `/cd` 与 `@` 面板解耦、统一 Git 自动刷新与编辑区下划线去斜体：实施任务清单
 
-> 状态：**已完成 Phase 1–5（分支 `feat/agent-session-git-refresh-cd-mention-and-md-underscore`，待用户确认是否合并至 `dev`）**
+> 状态：**已完成 Phase 1–7（含 `review.md` P0–P3 全部修复，待用户确认是否合并至 `dev`）**
 > 对应设计：`docs/feature/agent-session-git-refresh-cd-mention-and-md-underscore/design.md`
 > 执行原则：用户审核确认后按 Phase 推进；互不耦合的 Phase/任务并行委派 subagent（最大并行 3 个，按复杂度选用 `simple-task` / `complex-task`）；每个子任务先补复现/契约测试再改实现；每 Phase 做受影响模块精确校验，最后全量运行 `cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。
 
@@ -15,6 +15,8 @@
 | Phase 3 | 需求二：`lx` Agent 自切目录与 `/cd` 对 `@` 面板及发送引用解耦 | 无 | `complex-task`（可与 Phase 1、Phase 2 并行） |
 | Phase 4 | 需求三：抽取统一 `GitRefreshMonitor` + 广播式 `apply_git_refresh`（含清理 `PromptWorktreeListed` 与 `AgentWorktreeMonitor` git 重复逻辑） | Phase 2（共享 `event/mod.rs` 与 `event/dispatch.rs`，串行合并避免冲突） | `complex-task` |
 | Phase 5 | 规范文档同步、全量校验门禁与回归收尾 | Phase 1–4 | 主 Agent 执行 |
+| Phase 6 | 补充需求五 & 六：Agent 退出清理、退出保留态 `exited` 脱敏与菜单收敛（D5 / D6） | Phase 5 | 主 Agent 执行（已完成） |
+| Phase 7 | 代码审查（`review.md`）P0–P3 缺陷修复、文档同步与最终校验 | Phase 6 | 3 路 `complex-task` 并行修复 + 主 Agent 校验 |
 
 > 说明：Phase 1 / 2 / 3 触及的文件集合基本无重叠（仅 `src/event/mod.rs` / `src/event/dispatch.rs` 留在 Phase 4 集中整理），可在确认后第一批并行启动 3 个 subagent 推进 Phase 1、2、3，完成后立即执行 Phase 4，最后 Phase 5 收尾。
 
@@ -214,3 +216,32 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 - 核查所有修改的 `.rs` 生产文件行数 ≤ 1000、无新增 `unwrap()`/`expect()`、无新增 `println!`/`eprintln!`、无中文文案泄漏到 TUI 用户界面。
+
+---
+
+## Phase 6：Agent 退出清理与退出保留态脱敏（D5 / D6，已完成）
+
+### T6.1 Agent 退出回到 shell 时清空会话绑定与残留标题（`3bec1998`）
+- `src/app/update/pane/runtime.rs`：`update_pane_agent(..., None)` 清空 `terminal_agent_session` 与 `terminal.lx_session_id()`；无手动标题/Prompt 或 worktree 绑定时直接从左侧 `Agents` 移除，仅 worktree 绑定时第二行显示 `(no title)`。
+- 同步测试与规范文档：`src/ui/left_panel/tests/agents_lifecycle.rs`、`src/app/update/bind_session/tests.rs`、`src/event/tests/agent_menu.rs`。
+
+### T6.2 退出保留态身份脱敏与菜单收敛（`064f84cd`）
+- `src/ui/text/workspace.rs`、`src/ui/left_panel/agents.rs`：新增 `AGENT_EXITED_LABEL = "exited"`，已退出保留项第一行压暗显示 `exited`。
+- `src/app/update/pane/runtime.rs`、`src/db/service/layout.rs`：退出及恢复无会话退出项时清空 `terminal_agent_command = None`。
+- `src/app/update/menu/agent.rs`：隐藏 `Restart` 与 `Bind session` 并添加运行态守卫。
+
+---
+
+## Phase 7：代码审查（`review.md`）P0–P3 修复与文档收尾
+
+### T7.1 Agents 会话隔离与退出生命周期修复（P0-2、P0-3、P1-1、P1-2、P1-3、P2-1、P2-2、P3-2）
+- 修复 `Lx --session` `consumed_argv` 登记、退出重开 `lx` 300ms 内 `OSC 777` 抢跑、Level 3 并发消歧与 `recently_working` 清理时机、手动 `worktree` 迁移、菜单/弹窗标题脱敏与旧库退出项清理、空闲外部 Agent 标题刷新、全局 `pre_claimed` 简化与 `pid_changed`/Level 2 排序细节。
+
+### T7.2 `lx` `/cd` 与 `@` 面板解耦修复（P0-1、P1-4、P2-3、P3-3）
+- 修复 `mention_root != active_cwd` 时 `<user_references>` 相对路径展开为绝对路径、草稿/零消息 `/cd` 的 `/resume`/`/rewind` 恢复、`startup_cwd` 优先级统一、`/btw` `@` 引用重定位及失效 `mention_cwd` 发送前容错回退。
+
+### T7.3 统一 Git 自动刷新管线修复（P1-5、P1-6、P1-7、P2-4、P3-1）
+- 修复 `finish_refresh` 误删并发 `repo_root` 锁、`apply_git_refresh` 按 `query_key` 失败回退与 `ws.git == None` 兄弟初始化、展开 worktree/非 git 右键触发、`next_deadline` 守卫、`pump_prompt_worktree` 空缓存保护、`query_key_for_cwd` 匹配 `checkout_path`、周期刷新避让 `git_retry` 与稳定工作区切换标识。
+
+### T7.4 文档与最终门禁（P2-5）
+- 同步 `design.md`、`task.md`、`review.md` 与 `docs/standards/tui-design-requirements.md`，运行 `cargo fmt`、`cargo clippy --all-targets -- -D warnings` 及全部受影响测试套件。
