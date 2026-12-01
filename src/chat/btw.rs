@@ -38,6 +38,7 @@ pub struct BtwContextInput<'a> {
     pub database: &'a Database,
     pub workspace: &'a Path,
     pub workspace_root: Option<&'a Path>,
+    pub mention_root: Option<&'a Path>,
     pub parent_session_id: &'a str,
     pub qa_anchor_id: &'a str,
     pub child_session_id: &'a str,
@@ -121,11 +122,19 @@ pub fn assemble_btw_context(input: BtwContextInput<'_>) -> Result<ModelContext, 
     );
     // 系统提示保持纯静态；环境快照挂到首条上下文项，避免每轮改写系统前缀。
     let system_prompt = crate::chat::prompt::btw_system_prompt(None);
-    let items = vec![
+    let mut items = vec![
         ModelItem::UserText(environment),
         ModelItem::UserText(reference),
         ModelItem::UserText(input.question.to_string()),
     ];
+    if let Some(refs_block) = btw_relocated_references_block(
+        input.question,
+        input.mention_root,
+        input.workspace_root,
+        input.cwd,
+    ) {
+        items.push(ModelItem::UserText(refs_block));
+    }
     let request = ChatRequest {
         turns: Vec::new(),
         items,
@@ -140,6 +149,54 @@ pub fn assemble_btw_context(input: BtwContextInput<'_>) -> Result<ModelContext, 
         .with_prompt_cache(input.child_session_id)
         .with_subagent_depth(1, 1)
         .with_context_limit(input.context_limit))
+}
+
+/// 当 `/btw` 的 `@` 补全根（`mention_root`）与执行目录（`active_cwd`）不同时，
+/// 解析问题文本中的 `@` 文件/目录引用并生成绝对路径 `<user_references>` 块。
+/// 无法解析的 `@` 词元（如子 agent 昵称或普通文本）静默跳过，不阻断 BTW。
+fn btw_relocated_references_block(
+    question: &str,
+    mention_root: Option<&Path>,
+    workspace_root: Option<&Path>,
+    active_cwd: &Path,
+) -> Option<String> {
+    let mention_root = mention_root?;
+    let effective_root =
+        crate::chat::prepare::effective_reference_root(mention_root, workspace_root);
+    if crate::chat::tools::cwd::paths_same(effective_root, active_cwd) {
+        return None;
+    }
+    let prepared =
+        crate::chat::prepare::prepare_user_message(effective_root, question, &[]).ok()?;
+    let file_metas: Vec<crate::db::chat::MessageAttachmentMeta> = prepared
+        .attachments
+        .into_iter()
+        .filter(|att| {
+            matches!(
+                att.kind,
+                crate::db::chat::MessageAttachmentKind::File
+                    | crate::db::chat::MessageAttachmentKind::Folder
+            )
+        })
+        .enumerate()
+        .map(|(idx, att)| crate::db::chat::MessageAttachmentMeta {
+            id: format!("btw-ref-{idx}"),
+            position: idx as i64,
+            kind: att.kind,
+            label: att.label,
+            marker_start: att.marker_start,
+            marker_end: att.marker_end,
+            source_path: att.source_path,
+            mime: att.mime,
+            width: att.width,
+            height: att.height,
+        })
+        .collect();
+    crate::chat::prepare::render_user_references_block_for_cwd(
+        &file_metas,
+        Some(effective_root),
+        Some(active_cwd),
+    )
 }
 
 /// 渲染主历史：只保留已完成正文与已封口工具结果；半截内容不进参考。

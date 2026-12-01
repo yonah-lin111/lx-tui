@@ -1,7 +1,7 @@
 //! 侧栏 Agents 会话列表异步加载与运行中切会话后台追踪。
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
@@ -10,8 +10,9 @@ use crate::agent_session::discovery::{discover_claude_pid_session, discover_sess
 use crate::agent_session::matcher::{
     PaneProbeInput, SessionBindingUpdate, match_workspace_sessions,
 };
+use crate::agent_session::parse_session_from_argv;
 use crate::app::effects::Effect;
-use crate::app::state::AppState;
+use crate::app::state::{AppState, Workspace};
 use crate::app::update;
 use crate::db::service::Persistence;
 use crate::detect::{AgentKind, AgentState};
@@ -39,6 +40,8 @@ pub(crate) struct AgentSessionTracker {
     cached_argv: HashMap<PaneId, (u32, Vec<String>)>,
     /// 最近一次观测到的各运行中窗格 OSC 标题（标题变动立即触发一轮同步）。
     last_osc_titles: HashMap<PaneId, Option<String>>,
+    /// 自上次后台同步快照以来曾处于 `Working` 态的窗格集合（用于 Level 3 识别刚完成短轮次的活跃窗格）。
+    recently_working: HashSet<PaneId>,
 }
 
 impl AgentSessionTracker {
@@ -57,24 +60,32 @@ impl AgentSessionTracker {
         self.consumed_argv.remove(&pane_id);
     }
 
+    /// 记录窗格在本轮后台同步周期内曾进入 `Working` 态。
+    pub(crate) fn mark_working(&mut self, pane_id: PaneId) {
+        self.recently_working.insert(pane_id);
+    }
+
     /// 窗格退回纯 shell 或退出时清理缓存的进程状态。
     pub(crate) fn clear_pane(&mut self, pane_id: PaneId) {
         self.cached_argv.remove(&pane_id);
         self.last_osc_titles.remove(&pane_id);
         self.consumed_argv.remove(&pane_id);
+        self.recently_working.remove(&pane_id);
     }
 
     /// 按当前存活窗格与工作目录裁剪缓存映射，防止已关闭窗格无限滞留。
     pub(crate) fn retain_panes(
         &mut self,
-        live_panes: &std::collections::HashSet<PaneId>,
-        live_cwds: &std::collections::HashSet<String>,
+        live_panes: &HashSet<PaneId>,
+        live_cwds: &HashSet<String>,
     ) {
         self.cached_argv.retain(|pane, _| live_panes.contains(pane));
         self.last_osc_titles
             .retain(|pane, _| live_panes.contains(pane));
         self.consumed_argv
             .retain(|pane, _| live_panes.contains(pane));
+        self.recently_working
+            .retain(|pane| live_panes.contains(pane));
         self.last_seen_ts
             .retain(|(cwd, _), _| live_cwds.contains(cwd));
     }
@@ -84,6 +95,7 @@ impl AgentSessionTracker {
         self.cached_argv.contains_key(&pane_id)
             || self.last_osc_titles.contains_key(&pane_id)
             || self.consumed_argv.contains_key(&pane_id)
+            || self.recently_working.contains(&pane_id)
     }
 
     /// 返回下一次自动同步的唤醒截止时刻（仅当有需要轮询的运行中 Agent 时）。
@@ -157,6 +169,39 @@ pub(crate) fn apply_effects(
     spawned
 }
 
+/// 计算 `(norm_cwd, kind)` 分组与预占用键：`Lx` 按仓库根归位以共享 linked worktree 会话池。
+fn session_group_norm_cwd(ws: Option<&Workspace>, ws_cwd: &Path, kind: AgentKind) -> String {
+    if kind == AgentKind::Lx
+        && let Some(repo_key) = ws.and_then(Workspace::repo_key)
+    {
+        return crate::db::external_agents::normalize_fs_path(repo_key);
+    }
+    crate::db::external_agents::normalize_fs_path(ws_cwd)
+}
+
+/// 预收集全部工作区所有窗格（运行中、恢复宽限期、待启动及已退出保留态）已绑定的 `session_id`；
+/// 同类 Agent 的 `session_id` 全局唯一，按 `AgentKind` 归集可避免 cwd 漂移或冷启动 `ws.git == None` 时漏防串号。
+fn collect_pre_claimed_sessions(state: &AppState) -> HashMap<AgentKind, HashSet<String>> {
+    let mut pre_claimed: HashMap<AgentKind, HashSet<String>> = HashMap::new();
+    for ws in &state.workspaces {
+        for tab in &ws.tabs {
+            for pane_id in tab.layout.pane_ids() {
+                let Some(pane) = tab.pane(pane_id) else {
+                    continue;
+                };
+                let Some((kind, binding)) = pane.terminal_agent_session.as_ref() else {
+                    continue;
+                };
+                pre_claimed
+                    .entry(*kind)
+                    .or_default()
+                    .insert(binding.session_id.clone());
+            }
+        }
+    }
+    pre_claimed
+}
+
 /// 定时或在 OSC 标题变更时发起一轮非阻塞的后台会话同步（单飞行去重）。
 pub(crate) fn maybe_schedule_sync(
     tracker: &mut AgentSessionTracker,
@@ -169,8 +214,10 @@ pub(crate) fn maybe_schedule_sync(
         return;
     }
 
+    let pre_claimed = collect_pre_claimed_sessions(state);
     let focused_pane = state.active_tab().layout.focus();
     let mut grouped: HashMap<(String, AgentKind), (PathBuf, Vec<PaneProbeInput>)> = HashMap::new();
+    let mut scheduled_idle_panes: Vec<PaneId> = Vec::new();
     let mut title_changed = false;
 
     for pane_id in state.all_active_pty_pane_ids() {
@@ -184,23 +231,6 @@ pub(crate) fn maybe_schedule_sync(
         let Some(snap) = pane.agent.as_ref() else {
             continue;
         };
-        // Lx 已通过实时 `OSC 777;lx-session` 在 `feed_pane` 同步；仅在尚未绑定且刚由 `argv` 启动时兜底。
-        if snap.kind == AgentKind::Lx && pane.bound_session(AgentKind::Lx).is_some() {
-            continue;
-        }
-        let Some(ws_cwd) = pane
-            .cwd
-            .clone()
-            .or_else(|| state.workspace_cwd_for_pane(pane_id))
-        else {
-            continue;
-        };
-        let norm_cwd = crate::db::external_agents::normalize_fs_path(&ws_cwd);
-        let osc_title = pane.terminal.title().map(str::to_string);
-        if tracker.last_osc_titles.get(&pane_id) != Some(&osc_title) {
-            tracker.last_osc_titles.insert(pane_id, osc_title.clone());
-            title_changed = true;
-        }
         let pid = pane.terminal_agent_pid;
         let argv = pid
             .and_then(|current_pid| {
@@ -211,7 +241,44 @@ pub(crate) fn maybe_schedule_sync(
                     .map(|(_, argv)| argv.clone())
             })
             .unwrap_or_default();
+        // Lx 已通过实时 `OSC 777;lx-session` 在 `feed_pane` 同步；仅在尚未绑定且 argv 带未消费 `--session` 时入组。
+        if snap.kind == AgentKind::Lx {
+            if pane.bound_session(AgentKind::Lx).is_some() {
+                if let Some(current_pid) = pid
+                    && let Some(sid) = parse_session_from_argv(AgentKind::Lx, &argv)
+                {
+                    tracker.consumed_argv.insert(pane_id, (current_pid, sid));
+                }
+                continue;
+            }
+            let has_unconsumed_argv = pid.is_some_and(|current_pid| {
+                parse_session_from_argv(AgentKind::Lx, &argv).is_some_and(|sid| {
+                    tracker.consumed_argv.get(&pane_id) != Some(&(current_pid, sid))
+                })
+            });
+            if !has_unconsumed_argv {
+                continue;
+            }
+        } else if snap.state == AgentState::Working {
+            tracker.mark_working(pane_id);
+        }
+        let Some(ws_cwd) = pane
+            .cwd
+            .clone()
+            .or_else(|| state.workspace_cwd_for_pane(pane_id))
+        else {
+            continue;
+        };
+        let norm_cwd =
+            session_group_norm_cwd(state.workspace_for_pane(pane_id), &ws_cwd, snap.kind);
+        let osc_title = pane.terminal.title().map(str::to_string);
+        if tracker.last_osc_titles.get(&pane_id) != Some(&osc_title) {
+            tracker.last_osc_titles.insert(pane_id, osc_title.clone());
+            title_changed = true;
+        }
         let binding = pane.bound_session(snap.kind);
+        let is_working = snap.state == AgentState::Working;
+        let was_working_since_sync = tracker.recently_working.contains(&pane_id);
         let input = PaneProbeInput {
             pane_id,
             kind: snap.kind,
@@ -219,12 +286,16 @@ pub(crate) fn maybe_schedule_sync(
             argv,
             osc_title,
             is_focused: pane_id == focused_pane,
-            is_working: snap.state == AgentState::Working,
+            is_working,
+            was_working_since_sync,
             current_session_id: binding.map(|b| b.session_id.clone()),
             current_title: binding.and_then(|b| b.title.clone()),
             manual: binding.is_some_and(|b| b.manual),
             consumed_argv_session: tracker.consumed_argv.get(&pane_id).cloned(),
         };
+        if !is_working {
+            scheduled_idle_panes.push(pane_id);
+        }
         grouped
             .entry((norm_cwd, snap.kind))
             .or_insert_with(|| (ws_cwd, Vec::new()))
@@ -247,6 +318,11 @@ pub(crate) fn maybe_schedule_sync(
         return;
     }
 
+    // 仅对本轮已观测为空闲的窗格清掉 `recently_working`；仍在 `Working` 的窗格保留标记，
+    // 直到后续同步观测到其切入 `Idle`，避免后台读盘在途 `Working -> Idle` 导致时间戳被吞。
+    for pane_id in scheduled_idle_panes {
+        tracker.recently_working.remove(&pane_id);
+    }
     tracker.inflight_sync = true;
     tracker.last_sync_at = Some(now);
     tracker.sync_generation = tracker.sync_generation.saturating_add(1);
@@ -257,6 +333,7 @@ pub(crate) fn maybe_schedule_sync(
 
     tokio::task::spawn_blocking(move || {
         let mut all_updates = Vec::new();
+        let empty_claimed = HashSet::new();
         for ((norm_cwd, kind), (cwd, panes)) in grouped {
             let mut claude_pids = HashMap::new();
             if kind == AgentKind::Claude {
@@ -269,8 +346,15 @@ pub(crate) fn maybe_schedule_sync(
                 }
             }
             let sessions = discover_sessions(kind, &cwd, lx_db_path.as_deref());
+            let group_pre_claimed = pre_claimed.get(&kind).unwrap_or(&empty_claimed);
             let mut baseline = last_seen.get(&(norm_cwd.clone(), kind)).copied();
-            let updates = match_workspace_sessions(&panes, &sessions, &claude_pids, &mut baseline);
+            let updates = match_workspace_sessions(
+                &panes,
+                &sessions,
+                &claude_pids,
+                group_pre_claimed,
+                &mut baseline,
+            );
             if let Some(ts) = baseline {
                 last_seen.insert((norm_cwd, kind), ts);
             }

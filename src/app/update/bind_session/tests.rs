@@ -18,6 +18,8 @@ fn snap(kind: AgentKind) -> PaneAgentSnapshot {
 fn feed_pane_updates_lx_session_binding_on_osc_777() {
     let mut state = AppState::demo();
     let pane_id = state.active_tab().layout.focus();
+    update_pane_agent(&mut state, pane_id, Some(snap(AgentKind::Lx)));
+    state.active_workspace_mut().layout_dirty = false;
     feed_pane(
         &mut state,
         pane_id,
@@ -51,8 +53,12 @@ fn activate_agent_item_relaunches_exited_session_and_focuses_running() {
             }),
         );
     }
-    // 进程退出（shell 仍在）：保留在侧栏且携带 session。
-    update_pane_agent(&mut state, p_id, None);
+    // 模拟从持久化恢复出的休眠已退出且绑定会话的条目（普通进程退出回到 shell 会自动清空会话绑定）。
+    {
+        let pane = state.pane_mut_anywhere(p_id).expect("pane");
+        pane.agent = None;
+        pane.terminal_agent_exited = true;
+    }
     let pane = state.pane_anywhere(p_id).expect("pane");
     assert!(pane.terminal_agent_exited);
     assert_eq!(
@@ -195,7 +201,7 @@ fn unbind_agent_session_keeps_running_process_and_removes_titleless_exited_item(
     assert!(pane.agent.is_some());
     assert_eq!(pane.bound_session(AgentKind::Codex), None);
 
-    // 3. 重新绑定后退出：无标题则解绑后从侧栏移除；有标题则仍保留。
+    // 3. 重新绑定后退出：进程退出回到 shell 直接清空会话绑定并移除无手动标题/worktree 的条目。
     assert!(sync_pane_agent_session(
         &mut state,
         p_id,
@@ -204,12 +210,25 @@ fn unbind_agent_session_keeps_running_process_and_removes_titleless_exited_item(
         Some("New title".into())
     ));
     update_pane_agent(&mut state, p_id, None);
-    assert!(
-        state
-            .pane_anywhere(p_id)
-            .expect("pane")
-            .terminal_agent_exited
-    );
+    let exited_pane = state.pane_anywhere(p_id).expect("pane");
+    assert!(!exited_pane.terminal_agent_exited);
+    assert_eq!(exited_pane.bound_session(AgentKind::Codex), None);
+
+    // 3b. 持久化恢复出的已退出仅绑 session 条目，手动 Unbind session 后从侧栏移除。
+    {
+        let pane = state.pane_mut_anywhere(p_id).expect("pane");
+        pane.agent = Some(snap(AgentKind::Codex));
+        pane.set_agent_session(
+            AgentKind::Codex,
+            Some(AgentSessionBinding {
+                session_id: "codex-restored".into(),
+                title: Some("Restored title".into()),
+                manual: false,
+            }),
+        );
+        pane.agent = None;
+        pane.terminal_agent_exited = true;
+    }
     unbind_agent_session(&mut state, 0, 0, p_id, AgentKind::Codex);
     assert!(
         !state
@@ -218,7 +237,7 @@ fn unbind_agent_session_keeps_running_process_and_removes_titleless_exited_item(
             .terminal_agent_exited
     );
 
-    // 4. 有自定义标题时解绑不移除已退出项。
+    // 4. 有自定义标题时退出保留手动标题并清空会话绑定；解绑不移除已退出项。
     update_pane_agent(&mut state, p_id, Some(snap(AgentKind::Codex)));
     {
         let pane = state.pane_mut_anywhere(p_id).expect("pane");
@@ -236,6 +255,13 @@ fn unbind_agent_session_keeps_running_process_and_removes_titleless_exited_item(
         );
     }
     update_pane_agent(&mut state, p_id, None);
+    assert_eq!(
+        state
+            .pane_anywhere(p_id)
+            .expect("pane")
+            .bound_session(AgentKind::Codex),
+        None
+    );
     unbind_agent_session(&mut state, 0, 0, p_id, AgentKind::Codex);
     assert!(
         state
@@ -279,12 +305,13 @@ fn activate_restarts_when_not_in_shell_and_sync_preserves_manual_and_title() {
     assert_eq!(binding.title.as_deref(), Some("Keep Title"));
     assert!(binding.manual);
 
-    // 退出后前台被非 shell 交互程序占用（terminal_in_shell = false）：点击必须走 RestartPanePty。
-    update_pane_agent(&mut state, p_id, None);
-    state
-        .pane_mut_anywhere(p_id)
-        .expect("pane")
-        .terminal_in_shell = false;
+    // 模拟休眠态已退出绑定会话但前台被非 shell 交互程序占用（terminal_in_shell = false）：点击必须走 RestartPanePty。
+    {
+        let pane = state.pane_mut_anywhere(p_id).expect("pane");
+        pane.agent = None;
+        pane.terminal_agent_exited = true;
+        pane.terminal_in_shell = false;
+    }
     assert!(activate_agent_item(&mut state, p_id));
     assert!(
         state

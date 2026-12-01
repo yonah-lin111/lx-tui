@@ -623,25 +623,19 @@ fn scan_inline(line: &str, base: usize, tokens: &mut Vec<Token>) {
     }
 }
 
-/// 粗体分隔符；`**` 优先于 `__`。
+/// 粗体分隔符：仅支持 `**`（不将 `__…__` 解析为粗体，避免误高亮 `__init__` 等代码标识符）。
 fn strong_delimiter(rest: &str) -> Option<&str> {
-    if rest.starts_with("**") {
-        Some("**")
-    } else if rest.starts_with("__") {
-        Some("__")
-    } else {
-        None
-    }
+    rest.starts_with("**").then_some("**")
 }
 
-/// 斜体分隔符；排除双写（粗体）前缀。
+/// 斜体分隔符：仅支持单个 `*`（排除 `**`；不将 `_…_` 解析为斜体，避免误高亮 `file_version` 等蛇形命名）。
 fn emphasis_delimiter(rest: &str) -> Option<char> {
     let mut chars = rest.chars();
     let ch = chars.next()?;
-    if ch != '*' && ch != '_' {
+    if ch != '*' {
         return None;
     }
-    (chars.next() != Some(ch)).then_some(ch)
+    (chars.next() != Some('*')).then_some('*')
 }
 
 /// 链接 `[文字](URL)`；返回消耗的字节数，不匹配返回 None。

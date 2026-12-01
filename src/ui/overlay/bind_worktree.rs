@@ -8,6 +8,7 @@ use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::overlay::{BindWorktreeDialog, BindWorktreeEntry};
+use crate::app::state::AppState;
 use crate::ui::widgets;
 use crate::ui::{style, text};
 
@@ -169,18 +170,27 @@ pub fn bind_worktree_button_at(
     }
 }
 
+/// 计算 `Bind worktree` 弹窗标题：已退出保留项脱敏为 `exited`，运行态显示 Agent 名称。
+pub(crate) fn bind_worktree_title(state: &AppState, dialog: &BindWorktreeDialog) -> String {
+    let target_label = state
+        .pane_anywhere(dialog.pane)
+        .filter(|target| target.agent.is_none() && target.terminal_agent_exited)
+        .map_or_else(
+            || text::agent_label(dialog.kind),
+            |_| text::AGENT_EXITED_LABEL,
+        );
+    format!("{} · {}", text::BIND_WORKTREE_TITLE_PREFIX, target_label)
+}
+
 /// 渲染 `Bind worktree` 弹窗：标题、搜索框、分隔线、双行 worktree 列表、滚动条与按钮。
 pub(super) fn render_bind_worktree(
     frame: &mut Frame<'_>,
     screen: Rect,
+    state: &AppState,
     dialog: &BindWorktreeDialog,
 ) -> Option<(u16, u16)> {
     let shell = bind_worktree_shell(screen, dialog.worktrees.len())?;
-    let title = format!(
-        "{} · {}",
-        text::BIND_WORKTREE_TITLE_PREFIX,
-        text::agent_label(dialog.kind)
-    );
+    let title = bind_worktree_title(state, dialog);
     widgets::modal::render(frame, &shell, &title);
     if shell.inner.width == 0 || shell.inner.height == 0 {
         return None;
@@ -368,4 +378,47 @@ fn render_worktree_entry(
         Paragraph::new(Line::from(line2_spans)),
         Rect::new(area.x, y.saturating_add(1), area.width, 1),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
+
+    #[test]
+    fn bind_worktree_title_desensitizes_exited_pane_and_shows_running_agent_name() {
+        let mut state = AppState::demo();
+        let pane_id = state.active_tab().layout.focus();
+        {
+            let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+            pane.agent = Some(PaneAgentSnapshot {
+                kind: AgentKind::Codex,
+                state: AgentState::Idle,
+                title: None,
+            });
+        }
+        let dialog = BindWorktreeDialog::new(0, 0, pane_id, AgentKind::Codex, None, Vec::new());
+        assert_eq!(
+            bind_worktree_title(&state, &dialog),
+            format!(
+                "{} · {}",
+                text::BIND_WORKTREE_TITLE_PREFIX,
+                text::agent_label(AgentKind::Codex)
+            )
+        );
+
+        {
+            let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+            pane.agent = None;
+            pane.terminal_agent_exited = true;
+        }
+        assert_eq!(
+            bind_worktree_title(&state, &dialog),
+            format!(
+                "{} · {}",
+                text::BIND_WORKTREE_TITLE_PREFIX,
+                text::AGENT_EXITED_LABEL
+            )
+        );
+    }
 }

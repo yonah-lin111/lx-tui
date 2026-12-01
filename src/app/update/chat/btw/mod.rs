@@ -465,6 +465,7 @@ pub fn submit_current(state: &mut AppState, pane: PaneId) -> bool {
     } else {
         targets
     };
+    let mention_root = crate::app::update::lx_mention_root_for_pane(state, pane);
     let Some(thread) = state
         .pane_mut_anywhere(pane)
         .and_then(|target| target.lx.btw.active_thread_mut())
@@ -497,6 +498,7 @@ pub fn submit_current(state: &mut AppState, pane: PaneId) -> bool {
             qa_id,
             workspace,
             cwd,
+            mention_root,
             submit_id,
             draft_revision: revision,
             text: text_value,

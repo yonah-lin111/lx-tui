@@ -1207,7 +1207,7 @@ fn right_and_left_click_retained_exited_agent_in_sidebar_works_end_to_end() {
     let col = sections.agents.x + 2;
     let row = sections.agents.y;
 
-    // Right click hits the retained exited agent item (NOT blank agents area) and shows Restart.
+    // Right click hits the retained exited agent item (NOT blank agents area) and omits Restart / Bind session.
     assert!(send_mouse(
         &mut state,
         &geo,
@@ -1224,7 +1224,18 @@ fn right_and_left_click_retained_exited_agent_in_sidebar_works_end_to_end() {
         "must target the exited agent, got {:?}",
         menu.target
     );
-    assert!(menu.commands.contains(&MenuCommand::RestartAgent));
+    assert!(menu.commands.contains(&MenuCommand::NewAgent));
+    assert!(menu.commands.contains(&MenuCommand::EditAgentTitle));
+    assert!(menu.commands.contains(&MenuCommand::RemoveAgentTitle));
+    assert!(menu.commands.contains(&MenuCommand::CloseAgent));
+    assert!(
+        !menu.commands.contains(&MenuCommand::RestartAgent),
+        "exited agent menu must not offer Restart"
+    );
+    assert!(
+        !menu.commands.contains(&MenuCommand::BindAgentSession),
+        "exited agent menu must not offer Bind session"
+    );
 
     // Close menu, switch to another tab, then left click the retained exited item -> jumps back.
     state.overlay = None;
@@ -1276,7 +1287,12 @@ fn left_click_exited_session_bound_agent_and_bind_session_modal_work_end_to_end(
             }),
         );
     }
-    assert!(update::update_pane_agent(&mut state, pane, None));
+    // 模拟重启恢复出的休眠已退出绑定会话条目（运行中直接退出回到 shell 会清空会话绑定）。
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.agent = None;
+        p.terminal_agent_exited = true;
+    }
 
     let sections = ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
         .expect("agents section");

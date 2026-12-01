@@ -41,6 +41,7 @@ async fn multi_target_btw_batch_starts_every_recipient() {
         qa_id,
         workspace: fixture.workspace().to_path_buf(),
         cwd: fixture.workspace().to_path_buf(),
+        mention_root: None,
         submit_id: "btw-multi-1".into(),
         draft_revision: 0,
         text: "compare".into(),
@@ -184,6 +185,7 @@ async fn btw_uses_session_cwd_for_execution_and_sandbox_while_preserving_workspa
         &canonical_ext,
         None,
         true,
+        true,
     ));
 
     let database = persistence.database().expect("db");
@@ -209,6 +211,7 @@ async fn btw_uses_session_cwd_for_execution_and_sandbox_while_preserving_workspa
         workspace: fixture.workspace().to_path_buf(),
         // 刻意传入启动工作区 cwd，验证事件层 btw 仍会切换到窗格当前 session_cwd。
         cwd: fixture.workspace().to_path_buf(),
+        mention_root: None,
         submit_id: "btw-cd-1".into(),
         draft_revision: 0,
         text: "read btw-rel.txt".into(),

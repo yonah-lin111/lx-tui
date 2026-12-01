@@ -48,13 +48,16 @@ fn emphasis_family() {
         ]
     );
     assert_eq!(
-        kinds("_i_"),
+        kinds("*i*"),
         vec![
-            (TokenKind::Marker, "_"),
+            (TokenKind::Marker, "*"),
             (TokenKind::Emphasis, "i"),
-            (TokenKind::Marker, "_"),
+            (TokenKind::Marker, "*"),
         ]
     );
+    assert_eq!(kinds("_i_"), vec![]);
+    assert_eq!(kinds("__bold__"), vec![]);
+    assert_eq!(kinds("compare __init__ and __main__"), vec![]);
     assert_eq!(
         kinds("~~s~~"),
         vec![
@@ -80,15 +83,9 @@ fn nested_emphasis_is_not_parsed() {
 }
 
 #[test]
-fn intraword_underscores_follow_naive_scan() {
-    assert_eq!(
-        kinds("text_with_underscores"),
-        vec![
-            (TokenKind::Marker, "_"),
-            (TokenKind::Emphasis, "with"),
-            (TokenKind::Marker, "_"),
-        ]
-    );
+fn underscore_identifiers_do_not_trigger_emphasis_or_strong() {
+    assert_eq!(kinds("file_version in read_versions"), vec![]);
+    assert_eq!(kinds("text_with_underscores"), vec![]);
 }
 
 #[test]
@@ -130,6 +127,7 @@ fn quotes_lists_and_rules() {
     assert_eq!(kinds("*item"), vec![]);
     assert_eq!(kinds("---"), vec![(TokenKind::Marker, "---")]);
     assert_eq!(kinds("* * *"), vec![(TokenKind::Marker, "* * *")]);
+    assert_eq!(kinds("___"), vec![(TokenKind::Marker, "___")]);
 }
 
 #[test]

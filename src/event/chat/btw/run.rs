@@ -129,6 +129,7 @@ pub(super) fn start_recipient(
         database,
         workspace: &workspace,
         workspace_root: Some(&workspace_root),
+        mention_root: pending.mention_root.as_deref(),
         parent_session_id: &start.parent_session_id,
         qa_anchor_id: &start.qa_message_id,
         child_session_id: &start.child_session_id,

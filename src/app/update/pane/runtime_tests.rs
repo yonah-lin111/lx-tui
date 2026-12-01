@@ -122,7 +122,7 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
             Some(AgentTitleOverride::custom("Auth Agent")),
         );
 
-    // Whole shell PTY exits -> retained as Idle with title & command preserved.
+    // Whole shell PTY exits -> retained as Idle with title preserved and old command cleared.
     mark_pane_exited(&mut state, pane);
     let entries = state.agent_entries();
     assert_eq!(entries.len(), 1);
@@ -134,7 +134,7 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
             .unwrap()
             .terminal_agent_command
             .as_deref(),
-        Some("claude")
+        None
     );
 
     // Editing title while in exited retained state succeeds.
@@ -341,5 +341,172 @@ fn lx_cwd_clears_on_pane_exit_or_agent_switch_and_survives_lx_activation() {
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").terminal.lx_cwd(),
         None
+    );
+}
+
+#[test]
+fn exited_retained_pane_preserves_early_lx_session_osc_until_agent_detected() {
+    use crate::app::state::AgentTitleOverride;
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Lx, AgentState::Idle)),
+    );
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .set_agent_title_override(
+            AgentKind::Lx,
+            Some(AgentTitleOverride::custom("Saved note")),
+        );
+    // 退出后进入保留态：旧会话与 lx_session_id 均被清空。
+    update_pane_agent(&mut state, pane, None);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal_agent_exited
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal
+            .lx_session_id(),
+        None
+    );
+
+    // 300ms 轮询尚未探测到新 lx 进程前，先收到 OSC 777;lx-session;<new_id>：
+    // 不得提前写入 terminal_agent_session（防左键误判唤醒），由 terminal.lx_session_id 缓冲。
+    feed_pane(
+        &mut state,
+        pane,
+        b"\x1b]0;lx-native \xc2\xb7 New Task\x07\x1b]777;lx-session;ses_lx_new\x07",
+    );
+    {
+        let target = state.pane_anywhere(pane).expect("pane");
+        assert!(target.terminal_agent_exited);
+        assert_eq!(target.terminal_agent_session, None);
+        assert_eq!(target.terminal.lx_session_id(), Some("ses_lx_new"));
+    }
+
+    // 300ms 后轮询探测到新 Lx：不得因 was_exited 误删 lx_session_id，应立即完成绑定。
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Lx, AgentState::Idle))
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(!target.terminal_agent_exited);
+    assert_eq!(target.bound_session_id(AgentKind::Lx), Some("ses_lx_new"));
+    assert_eq!(target.bound_session_title(AgentKind::Lx), Some("New Task"));
+}
+
+#[test]
+fn manual_worktree_survives_exited_relaunch_and_kind_switch_while_auto_clears_and_empty_exit_not_retained()
+ {
+    use crate::app::state::AgentWorktreeBinding;
+    use std::path::PathBuf;
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+
+    // 1. 手动绑定的 worktree 在退出保留后重开同类/跨类 Agent 时均必须保留并迁移种类。
+    update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Codex, AgentState::Idle)),
+    );
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .terminal_agent_worktree = Some((
+        AgentKind::Codex,
+        AgentWorktreeBinding {
+            path: PathBuf::from("/repo/.worktrees/feat-a"),
+            branch: Some("feat-a".into()),
+            manual: true,
+        },
+    ));
+    update_pane_agent(&mut state, pane, None);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal_agent_exited
+    );
+
+    update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Lx, AgentState::Idle)),
+    );
+    let migrated = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .bound_worktree(AgentKind::Lx)
+        .expect("manual worktree migrated to Lx");
+    assert!(migrated.manual);
+    assert_eq!(migrated.path, PathBuf::from("/repo/.worktrees/feat-a"));
+
+    // 2. 自动探测的 worktree（manual == false）在退出重开时应清空。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .terminal_agent_worktree = Some((
+        AgentKind::Lx,
+        AgentWorktreeBinding {
+            path: PathBuf::from("/repo/.worktrees/auto-wt"),
+            branch: Some("auto-wt".into()),
+            manual: false,
+        },
+    ));
+    update_pane_agent(&mut state, pane, None);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal_agent_exited
+    );
+    update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Lx, AgentState::Idle)),
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal_agent_worktree,
+        None
+    );
+
+    // 3. 退出时若唯一元数据因种类不匹配被丢弃且无标题，不得残留空 terminal_agent_exited = true。
+    update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Codex, AgentState::Idle)),
+    );
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.terminal_agent_title = None;
+        target.terminal_agent_worktree = Some((
+            AgentKind::Lx,
+            AgentWorktreeBinding {
+                path: PathBuf::from("/repo/.worktrees/stale"),
+                branch: Some("stale".into()),
+                manual: false,
+            },
+        ));
+    }
+    update_pane_agent(&mut state, pane, None);
+    let after_exit = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(after_exit.terminal_agent_worktree, None);
+    assert!(
+        !after_exit.terminal_agent_exited,
+        "无任何保留元数据时不得残留 terminal_agent_exited = true"
     );
 }

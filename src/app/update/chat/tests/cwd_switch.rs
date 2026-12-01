@@ -329,7 +329,7 @@ fn cd_is_ignored_in_shell_mode_and_non_local_entries() {
 }
 
 #[test]
-fn mention_root_follows_active_cwd_for_lx_panes_only() {
+fn mention_root_follows_mention_cwd_not_active_cwd_for_lx_panes_only() {
     let mut state = ready_state("");
     state.workspaces[0].cwd = Some(PathBuf::from("/ws"));
     let pane = focus_pane(&state);
@@ -342,26 +342,47 @@ fn mention_root_follows_active_cwd_for_lx_panes_only() {
         Some(PathBuf::from("/pane-term"))
     );
 
+    // 仅设置 active_cwd（模拟 Agent 自身 change_directory）：不影响 `@` 提及根，仅更新 project_root。
     if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.cwd_switch.active_cwd = Some(PathBuf::from("/session-cwd"));
+        target.lx.cwd_switch.active_cwd = Some(PathBuf::from("/agent-cwd"));
     }
     assert_eq!(
         lx_mention_root_for_pane(&state, pane),
-        Some(PathBuf::from("/session-cwd")),
-        "Lx 视图必须优先使用 session active_cwd"
+        Some(PathBuf::from("/pane-term")),
+        "Agent 切目录（仅 active_cwd）不得改变 `@` 扫描根"
+    );
+    assert!(sync_lx_mention_root(&mut state, pane));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.chat.project_root,
+        Some(PathBuf::from("/agent-cwd"))
+    );
+    assert_eq!(
+        target.lx.cwd_switch.startup_cwd,
+        Some(PathBuf::from("/ws")),
+        "startup_cwd 与 session_cwd_for_pane 对齐，优先工作区 cwd"
+    );
+    assert_eq!(
+        target.lx.mention().root(),
+        Some(PathBuf::from("/pane-term").as_path())
+    );
+
+    // 设置 mention_cwd（模拟用户 `/cd`）：Lx 视图的 `@` 扫描根切换到 mention_cwd。
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.cwd_switch.mention_cwd = Some(PathBuf::from("/manual-cd"));
+    }
+    assert_eq!(
+        lx_mention_root_for_pane(&state, pane),
+        Some(PathBuf::from("/manual-cd")),
+        "Lx 视图必须优先使用用户 /cd 设置的 mention_cwd"
     );
     assert!(sync_lx_mention_root(&mut state, pane));
     assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .expect("pane")
-            .lx
-            .chat
-            .project_root,
-        Some(PathBuf::from("/session-cwd"))
+        state.pane_anywhere(pane).expect("pane").lx.mention().root(),
+        Some(PathBuf::from("/manual-cd").as_path())
     );
 
-    // 切到终端视图时忽略 lx.cwd_switch.active_cwd，保持 pane.cwd 优先。
+    // 切到终端视图时忽略 lx.cwd_switch.mention_cwd，保持 pane.cwd 优先。
     state.pane_mut_anywhere(pane).expect("pane").view = PaneView::Terminal;
     assert_eq!(
         lx_mention_root_for_pane(&state, pane),
@@ -384,6 +405,37 @@ fn apply_session_cwd_switched_and_rewind_sync_across_panes() {
         target.lx.chat.session_id = Some("sess-shared".into());
     }
 
+    // 1. Agent 工具切目录（update_mention = false）：仅更新 active_cwd，不改变 mention_cwd 与 `@` 根。
+    let tool_records = vec![cwd_record(
+        "csw-t0",
+        2,
+        "/ws-startup",
+        "/agent-repo",
+        CwdSwitchSource::Tool,
+    )];
+    assert!(apply_session_cwd_switched(
+        &mut state,
+        pane1,
+        Some("sess-shared"),
+        PathBuf::from("/agent-repo").as_path(),
+        Some(&tool_records),
+        false,
+        false,
+    ));
+    for pane in [pane1, pane2] {
+        let target = state.pane_anywhere(pane).expect("pane");
+        assert_eq!(
+            target.lx.cwd_switch.active_cwd,
+            Some(PathBuf::from("/agent-repo"))
+        );
+        assert_eq!(target.lx.cwd_switch.mention_cwd, None);
+        assert_eq!(
+            lx_mention_root_for_pane(&state, pane),
+            Some(PathBuf::from("/ws-startup"))
+        );
+    }
+
+    // 2. 用户手动 `/cd`（update_mention = true）：同步更新 active_cwd 与 mention_cwd。
     let records = vec![cwd_record(
         "csw-1",
         3,
@@ -398,12 +450,17 @@ fn apply_session_cwd_switched_and_rewind_sync_across_panes() {
         PathBuf::from("/external-repo").as_path(),
         Some(&records),
         true,
+        true,
     ));
 
     for pane in [pane1, pane2] {
         let target = state.pane_anywhere(pane).expect("pane");
         assert_eq!(
             target.lx.cwd_switch.active_cwd,
+            Some(PathBuf::from("/external-repo"))
+        );
+        assert_eq!(
+            target.lx.cwd_switch.mention_cwd,
             Some(PathBuf::from("/external-repo"))
         );
         assert_eq!(
@@ -421,7 +478,7 @@ fn apply_session_cwd_switched_and_rewind_sync_across_panes() {
         );
     }
 
-    // 切回启动目录：active_cwd 归一为 None。
+    // 3. 手动切回启动目录：active_cwd 与 mention_cwd 均归一为 None。
     assert!(apply_session_cwd_switched(
         &mut state,
         pane1,
@@ -429,10 +486,12 @@ fn apply_session_cwd_switched_and_rewind_sync_across_panes() {
         PathBuf::from("/ws-startup").as_path(),
         Some(&[]),
         true,
+        true,
     ));
     for pane in [pane1, pane2] {
         let target = state.pane_anywhere(pane).expect("pane");
         assert_eq!(target.lx.cwd_switch.active_cwd, None);
+        assert_eq!(target.lx.cwd_switch.mention_cwd, None);
         assert!(target.lx.cwd_switch.switches.is_empty());
         assert_eq!(
             lx_mention_root_for_pane(&state, pane),
@@ -440,18 +499,28 @@ fn apply_session_cwd_switched_and_rewind_sync_across_panes() {
         );
     }
 
-    // Rewind 恢复旧目录并清空内存态已批准外部目录。
-    let rewind_records = vec![cwd_record(
-        "csw-2",
-        5,
-        "/ws-startup",
-        "/rewound-dir",
-        CwdSwitchSource::Tool,
-    )];
+    // 4. Rewind 恢复旧目录（含独立的 persisted_mention_cwd）并清空内存态已批准外部目录。
+    let rewind_records = vec![
+        cwd_record(
+            "csw-u",
+            4,
+            "/ws-startup",
+            "/user-dir",
+            CwdSwitchSource::User,
+        ),
+        cwd_record(
+            "csw-2",
+            5,
+            "/user-dir",
+            "/rewound-dir",
+            CwdSwitchSource::Tool,
+        ),
+    ];
     assert!(sync_session_cwd_after_rewind(
         &mut state,
         "sess-shared",
         Some(PathBuf::from("/rewound-dir").as_path()),
+        Some(PathBuf::from("/user-dir").as_path()),
         &rewind_records,
     ));
     for pane in [pane1, pane2] {
@@ -460,11 +529,19 @@ fn apply_session_cwd_switched_and_rewind_sync_across_panes() {
             target.lx.cwd_switch.active_cwd,
             Some(PathBuf::from("/rewound-dir"))
         );
+        assert_eq!(
+            target.lx.cwd_switch.mention_cwd,
+            Some(PathBuf::from("/user-dir"))
+        );
+        assert_eq!(
+            lx_mention_root_for_pane(&state, pane),
+            Some(PathBuf::from("/user-dir"))
+        );
         assert!(
             target.lx.cwd_switch.approved_external_dirs.is_empty(),
             "rewind 后必须清空已批准外部目录"
         );
-        assert_eq!(target.lx.cwd_switch.switches.len(), 1);
+        assert_eq!(target.lx.cwd_switch.switches.len(), 2);
         assert_eq!(
             target.lx.chat.project_root,
             Some(PathBuf::from("/rewound-dir"))
@@ -584,6 +661,7 @@ fn permission_switch_after_cd_emits_writable_root_for_switched_cwd() {
         &switched_canon,
         None,
         true,
+        true,
     ));
     state.effects.clear();
 
@@ -621,6 +699,158 @@ fn permission_switch_after_cd_emits_writable_root_for_switched_cwd() {
         "PersistSandboxMode commit must match switched writable_root: {:?}",
         state.effects
     );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cd_empty_when_only_mention_cwd_switched_resets_to_startup_cwd() {
+    let mut state = ready_state("");
+    state.workspaces[0].cwd = Some(PathBuf::from("/startup-ws"));
+    let pane = focus_pane(&state);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some("sess-1".into());
+        // Agent 已切回启动目录（active_cwd == None），但用户曾 /cd 过（mention_cwd == Some）。
+        target.lx.cwd_switch.active_cwd = None;
+        target.lx.cwd_switch.mention_cwd = Some(PathBuf::from("/other-repo"));
+    }
+    for ch in "/cd ".chars() {
+        crate::app::update::apply_lx_input(&mut state, LxInput::Char(ch));
+    }
+    state.effects.clear();
+
+    crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
+
+    assert!(
+        state.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::ChangeSessionCwd {
+                pane: p,
+                startup_cwd: Some(start),
+                raw_path,
+                ..
+            } if *p == pane
+                && start == &PathBuf::from("/startup-ws")
+                && raw_path == "/startup-ws"
+        )),
+        "仅 mention_cwd 偏离启动目录时空参 `/cd ` 也应派发重置回启动目录: {:?}",
+        state.effects
+    );
+}
+
+#[test]
+fn try_send_and_steer_resolve_at_references_from_mention_root_while_execution_uses_active_cwd() {
+    use crate::chat::tools::cwd::canonical_or_self;
+
+    let root = std::env::temp_dir().join(format!(
+        "lx-send-mention-root-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default()
+    ));
+    let dir_a = root.join("dir-a");
+    let dir_b = root.join("dir-b");
+    std::fs::create_dir_all(&dir_a).expect("dir_a");
+    std::fs::create_dir_all(&dir_b).expect("dir_b");
+    std::fs::write(dir_a.join("file_in_a.rs"), "pub fn from_a() {}\n").expect("write a");
+    std::fs::write(dir_b.join("file_in_b.rs"), "pub fn from_b() {}\n").expect("write b");
+    let canon_a = canonical_or_self(&dir_a);
+    let canon_b = canonical_or_self(&dir_b);
+
+    let mut state = ready_state("");
+    state.workspaces[0].cwd = Some(canon_a.clone());
+    let pane = focus_pane(&state);
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.session_id = Some("sess-ref".into());
+    }
+
+    // Agent 通过工具切到 dir_b（update_mention = false）：执行 cwd 为 B，@ 面板根保持 A。
+    assert!(apply_session_cwd_switched(
+        &mut state,
+        pane,
+        Some("sess-ref"),
+        &canon_b,
+        None,
+        false,
+        false,
+    ));
+    assert_eq!(state.session_cwd_for_pane(pane), Some(canon_b.clone()));
+    assert_eq!(
+        lx_mention_root_for_pane(&state, pane),
+        Some(canon_a.clone())
+    );
+
+    // 1. 普通发送：@file_in_a.rs 按 A（mention root）解析成附件，而仅存在于 B 的 @file_in_b.rs 不会被解析，同时执行 cwd 仍为 B。
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target
+            .lx
+            .replace_input("please check @file_in_a.rs and @file_in_b.rs");
+    }
+    state.effects.clear();
+    assert!(crate::app::update::try_send(&mut state, pane));
+    let begin_attachments = state
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::BeginChatTurn { attachments, .. } => Some(attachments.clone()),
+            _ => None,
+        })
+        .expect("BeginChatTurn emitted");
+    assert!(
+        begin_attachments
+            .iter()
+            .any(|att| att.source_path.as_deref() == Some("file_in_a.rs")),
+        "普通发送的 @file_in_a.rs 必须按 mention root (/A) 解析: {begin_attachments:?}"
+    );
+    assert!(
+        !begin_attachments
+            .iter()
+            .any(|att| att.source_path.as_deref() == Some("file_in_b.rs")),
+        "普通发送不应按 active_cwd (/B) 解析 @file_in_b.rs: {begin_attachments:?}"
+    );
+    assert_eq!(state.session_cwd_for_pane(pane), Some(canon_b.clone()));
+
+    // 2. 流中 steer：同样按 mention root (/A) 解析 @file_in_a.rs，不解析 @file_in_b.rs，执行 cwd 仍为 B。
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.request = RequestState::Streaming {
+            key: crate::app::state::RequestKey {
+                pane,
+                session: "sess-ref".into(),
+                generation: 1,
+            },
+            assistant_id: "asst-1".into(),
+        };
+        target
+            .lx
+            .replace_input("also read @file_in_a.rs and @file_in_b.rs");
+    }
+    assert!(crate::app::update::try_send(&mut state, pane));
+    let pending = &state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .pending_steers;
+    assert_eq!(pending.len(), 1);
+    assert!(
+        pending[0]
+            .attachments
+            .iter()
+            .any(|att| att.source_path.as_deref() == Some("file_in_a.rs")),
+        "steer 的 @file_in_a.rs 必须按 mention root (/A) 解析: {:?}",
+        pending[0].attachments
+    );
+    assert!(
+        !pending[0]
+            .attachments
+            .iter()
+            .any(|att| att.source_path.as_deref() == Some("file_in_b.rs")),
+        "steer 不应按 active_cwd (/B) 解析 @file_in_b.rs: {:?}",
+        pending[0].attachments
+    );
+    assert_eq!(state.session_cwd_for_pane(pane), Some(canon_b));
 
     let _ = std::fs::remove_dir_all(&root);
 }

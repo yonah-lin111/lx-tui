@@ -922,3 +922,25 @@ fn ai_web_prompt_border_badge_renders_three_states_and_downgrades_on_narrow_widt
     let tiny_top: String = (0..7).map(|x| tiny_grid.cell(x, 0).ch).collect();
     assert_eq!(tiny_top, "───────", "{tiny_top:?}");
 }
+
+#[test]
+fn lx_input_does_not_italicize_underscores() {
+    let area = Rect::new(0, 0, 50, 10);
+    let mut lx = Lx::new();
+    let sample = "file_version in read_versions";
+    lx.insert_str(sample);
+
+    let input = layout(area, &lx).input.expect("input rect");
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let text_y = input.y + 1;
+    let content_x = input.x + INPUT_PREFIX;
+    for (offset, ch) in sample.chars().enumerate() {
+        let cell = &buf[(content_x + offset as u16, text_y)];
+        assert_eq!(cell.symbol(), ch.to_string());
+        assert!(
+            !cell.modifier.contains(Modifier::ITALIC),
+            "underscore identifier char `{ch}` at offset {offset} must not be italic"
+        );
+    }
+}

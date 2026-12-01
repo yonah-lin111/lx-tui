@@ -288,7 +288,8 @@ pub const MENU_SWITCH_TO_WORKSPACE_CWD: &str = "Switch to ws path";
 pub const MENU_SYNC_WS_TO_TERMINAL_CWD: &str = "Sync ws to terminal path";
 pub const MENU_COPY_PATH: &str = "Copy path";
 pub const MENU_CLOSE_PANE: &str = "Close";
-/// Agents 分区第二行无标题占位与条目右键菜单。
+/// Agents 分区退出保留态第一行标签、第二行无标题占位与条目右键菜单。
+pub const AGENT_EXITED_LABEL: &str = "exited";
 pub const AGENT_NO_TITLE: &str = "(no title)";
 pub const MENU_AGENT_EDIT_TITLE: &str = "Edit title";
 /// 侧栏 Agents：快速同步激活该 Agent 窗格并打开绑定 Prompt 页。

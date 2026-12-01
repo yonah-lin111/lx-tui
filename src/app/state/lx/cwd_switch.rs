@@ -4,7 +4,7 @@
 //! 只保存 UI 与决策需要的纯内存状态；DB 写入与重载经 `Effect` 交给持久化层。
 //! `ui/` 只读本状态，渲染不修改它。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::db::chat::{CwdSwitchRecord, CwdSwitchSource};
 
@@ -91,8 +91,13 @@ impl From<CwdSwitchRecord> for CwdSwitchNoticeView {
 /// 单个窗格持有的工作目录切换状态（随会话重置）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LxCwdSwitch {
-    /// 当前会话生效的工作目录覆盖（`None` = 跟随工作区启动目录）。
+    /// 当前会话 Agent 生效的工作目录覆盖（`None` = 跟随工作区启动目录）。
     pub active_cwd: Option<PathBuf>,
+    /// 用户通过 `/cd` 设置的 `@` 命令面板根目录覆盖（`None` = 跟随工作区启动目录）。
+    /// Agent 自身调用 `change_directory` 不修改此字段。
+    pub mention_cwd: Option<PathBuf>,
+    /// 窗格启动目录镜像（由状态同步填充，供纯渲染层在 `active_cwd == None` 时显示真实启动路径）。
+    pub startup_cwd: Option<PathBuf>,
     /// 本会话已批准自动放行的外部目录列表（按规范化路径语义去重；切档/重置时清空）。
     pub approved_external_dirs: Vec<PathBuf>,
     /// 按 `sequence` 升序排列的工作目录切换记录。
@@ -105,10 +110,45 @@ impl LxCwdSwitch {
     /// 空引用（子 agent 详情视图无独立目录切换时间线时借用）。
     pub const EMPTY: Self = Self {
         active_cwd: None,
+        mention_cwd: None,
+        startup_cwd: None,
         approved_external_dirs: Vec::new(),
         switches: Vec::new(),
         expanded: Vec::new(),
     };
+
+    /// 从持久化切换记录中提取最近一次用户手动 `/cd`（`CwdSwitchSource::User`）的目标目录。
+    pub fn latest_user_switch_cwd(records: &[CwdSwitchRecord]) -> Option<PathBuf> {
+        records
+            .iter()
+            .rev()
+            .find(|record| record.source == CwdSwitchSource::User)
+            .map(|record| PathBuf::from(&record.to_cwd))
+    }
+
+    /// 从持久化切换记录与会话生效目录推算用户通过 `/cd` 设定的 `@` 根目录（纯函数，无磁盘 IO）：
+    /// 1. 优先取最近一次 `CwdSwitchSource::User` 记录的 `to_cwd`；
+    /// 2. 否则若切换记录为空（草稿态 / 零消息 `/cd` 不插 `agent_cwd_switch` 行，仅写 `agent_session.cwd`），
+    ///    回退 `effective_cwd`；
+    /// 3. 否则若首条记录不是 `User`（草稿态 `/cd` 后首次由 Agent `change_directory` 产生记录），
+    ///    回退首条记录的 `from_cwd`（即草稿态 `/cd` 设定的起始目录）。
+    ///
+    /// 调用方（IO/事件层）需对返回值执行 `.is_dir()` 校验并相对 `startup_cwd` 归一化。
+    pub fn persisted_mention_cwd(
+        records: &[CwdSwitchRecord],
+        effective_cwd: Option<&Path>,
+    ) -> Option<PathBuf> {
+        if let Some(user_cwd) = Self::latest_user_switch_cwd(records) {
+            return Some(user_cwd);
+        }
+        if records.is_empty() {
+            return effective_cwd
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .map(Path::to_path_buf);
+        }
+        (records[0].source != CwdSwitchSource::User && !records[0].from_cwd.trim().is_empty())
+            .then(|| PathBuf::from(&records[0].from_cwd))
+    }
 
     /// 是否有任何目录切换记录。
     pub fn is_empty(&self) -> bool {
@@ -186,9 +226,10 @@ impl LxCwdSwitch {
         self.approved_external_dirs.clear();
     }
 
-    /// 会话切换/新建时整体清空生效目录、已批准外部目录、切换记录与展开状态。
+    /// 会话切换/新建时整体清空生效目录、`@` 提及目录覆盖、已批准外部目录、切换记录与展开状态。
     pub fn reset(&mut self) {
         self.active_cwd = None;
+        self.mention_cwd = None;
         self.approved_external_dirs.clear();
         self.switches.clear();
         self.expanded.clear();

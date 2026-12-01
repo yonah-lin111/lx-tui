@@ -263,24 +263,41 @@ impl Persistence {
             }
             None => (None, None),
         };
-        let (prev_active_cwd, prev_approved_empty) = state
+        let effective_mention_cwd = crate::app::state::LxCwdSwitch::persisted_mention_cwd(
+            &cwd_switches,
+            effective_cwd.as_deref(),
+        )
+        .filter(|dir| dir.is_dir())
+        .and_then(|saved| {
+            let canonical = std::fs::canonicalize(&saved)
+                .map(|path| crate::platform::sandbox::roots::normalize_path(&path))
+                .unwrap_or(saved);
+            let same_as_startup = startup_cwd
+                .as_deref()
+                .is_some_and(|start| crate::chat::tools::cwd::paths_same(&canonical, start));
+            (!same_as_startup).then_some(canonical)
+        });
+        let (prev_active_cwd, prev_mention_cwd, prev_approved_empty) = state
             .pane_anywhere(pane)
             .map(|target| {
                 (
                     target.lx.cwd_switch.active_cwd.clone(),
+                    target.lx.cwd_switch.mention_cwd.clone(),
                     target.lx.cwd_switch.approved_external_dirs.is_empty(),
                 )
             })
-            .unwrap_or((None, true));
+            .unwrap_or((None, None, true));
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.cwd_switch.active_cwd = effective_cwd.clone();
+            target.lx.cwd_switch.mention_cwd = effective_mention_cwd.clone();
             target.lx.cwd_switch.clear_approved_external_dirs();
             if let Some(dir) = effective_cwd.clone() {
                 target.lx.cwd_switch.approve_external_dir(dir);
             }
         }
-        let cwd_active_changed =
-            prev_active_cwd != effective_cwd || (effective_cwd.is_some() && prev_approved_empty);
+        let cwd_active_changed = prev_active_cwd != effective_cwd
+            || prev_mention_cwd != effective_mention_cwd
+            || (effective_cwd.is_some() && prev_approved_empty);
         let cwd_switches_changed = update::set_cwd_switches(state, pane, &cwd_switches);
         let mention_changed = update::sync_lx_mention_root(state, pane);
         if cwd_active_changed || mention_changed {

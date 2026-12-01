@@ -449,6 +449,11 @@ impl MentionState {
         self.worktree_pending && self.worktree_candidates.is_none()
     }
 
+    /// worktree 查询是否在途（含已有缓存时的后台重试）。
+    pub fn worktree_pending(&self) -> bool {
+        self.worktree_pending
+    }
+
     /// 光标所在块的 worktree 绑定；无块或无绑定返回 None。
     pub fn block_binding(&self, text: &str, cursor: usize) -> Option<WorktreeBinding> {
         let (_, branch) = block_worktree_branch(text, cursor)?;
@@ -562,11 +567,13 @@ impl MentionState {
         self.refresh_if_active(text, cursor);
     }
 
-    /// worktree 查询失败：清空候选并允许后续重试（节流由查询时刻控制）。
+    /// worktree 查询失败：清除在途标记并允许后续重试（无缓存时保持空态并刷新活跃面板，
+    /// 已有缓存时保留旧候选避免闪空）。
     pub fn worktree_failed(&mut self, text: &str, cursor: usize) {
         self.worktree_pending = false;
-        self.worktree_candidates = None;
-        self.refresh_if_active(text, cursor);
+        if self.worktree_candidates.is_none() {
+            self.refresh_if_active(text, cursor);
+        }
     }
 
     /// 取根选择器确认：记录选择、作废旧候选并转为文件面板；返回是否消费。

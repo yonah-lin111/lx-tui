@@ -128,11 +128,12 @@ pub fn retry_git_queries(state: &mut AppState, now: Instant) -> bool {
     true
 }
 
-/// 查询结果落地：cwd 与工作区当前 cwd 精确匹配时更新元数据（可能命中多个），
-/// 并缓存同仓库完整的磁盘 worktree 列表（不自动展开显示）；
+/// 查询结果落地：更新精确匹配的工作区元数据，按 `repo_root` 广播同步同仓库兄弟工作区的
+/// `branch` / `main_branch` / `is_linked`，缓存完整磁盘 worktree 列表（不自动展开显示），
+/// 并在右侧 Prompt 可交互且归属同仓库时同步 `/gitWorkTree` 候选；
 /// 工作区首次识别为 linked worktree 时自动补开主 checkout，保持树形结构。
 /// 查询失败时保留旧元数据并安排退避重试，避免把“未知”误判成“无分支”。
-pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
+pub fn apply_git_refresh(state: &mut AppState, query_key: &Path, cwd: &Path, result: GitRefresh) {
     let GitRefresh::Resolved(resolved) = result else {
         for workspace in &mut state.workspaces {
             if workspace.cwd.as_deref() == Some(cwd) {
@@ -146,6 +147,16 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
                 attempts: 1,
                 next_at: Instant::now() + git_retry_delay(1),
             });
+        if super::prompt_panel_active(state)
+            && state.prompt.worktree_pending()
+            && state.prompt_owner().git.as_ref().is_some_and(|git| {
+                same_checkout_path(&git.repo_root, query_key)
+                    || same_checkout_path(&git.repo_root, cwd)
+                    || same_checkout_path(&git.checkout_path, cwd)
+            })
+        {
+            state.prompt.worktree_failed();
+        }
         return;
     };
     state.git_retry.remove(cwd);
@@ -171,20 +182,62 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
         refreshed_repo = Some((repo_root, prev_entries, next_entries));
     }
     let git = resolved.checkout;
+    let sibling_sync = refreshed_repo.as_ref().map(|(repo_root, _, next_entries)| {
+        let main_branch = next_entries.first().and_then(|entry| entry.branch.clone());
+        (repo_root.as_path(), next_entries.as_slice(), main_branch)
+    });
     let mut first_linked = Vec::new();
     for (index, workspace) in state.workspaces.iter_mut().enumerate() {
-        if workspace.cwd.as_deref() != Some(cwd) {
+        if workspace.cwd.as_deref() == Some(cwd) {
+            let first_metadata = workspace.git.is_none();
+            workspace.git_pending = false;
+            workspace.git = git.clone();
+            if first_metadata && git.as_ref().is_some_and(|git| git.is_linked) {
+                first_linked.push(index);
+            }
             continue;
         }
-        let first_metadata = workspace.git.is_none();
-        workspace.git_pending = false;
-        workspace.git = git.clone();
-        if first_metadata && git.as_ref().is_some_and(|git| git.is_linked) {
-            first_linked.push(index);
+        let Some((repo_root, entries, ref main_branch)) = sibling_sync else {
+            continue;
+        };
+        let ws_cwd = workspace.cwd.as_deref();
+        if let Some(ws_git) = workspace.git.as_mut() {
+            if !same_checkout_path(&ws_git.repo_root, repo_root) {
+                continue;
+            }
+            if let Some((entry_index, entry)) = entries.iter().enumerate().find(|(_, entry)| {
+                same_checkout_path(&entry.path, &ws_git.checkout_path)
+                    || ws_cwd.is_some_and(|dir| same_checkout_path(&entry.path, dir))
+            }) {
+                workspace.git_pending = false;
+                ws_git.branch = entry.branch.clone();
+                ws_git.main_branch = main_branch.clone();
+                ws_git.is_linked = entry_index > 0;
+            }
+        } else if let Some(dir) = ws_cwd
+            && let Some((entry_index, entry)) = entries
+                .iter()
+                .enumerate()
+                .find(|(_, entry)| same_checkout_path(&entry.path, dir))
+        {
+            let is_linked = entry_index > 0;
+            workspace.git_pending = false;
+            workspace.git = Some(WorkspaceGit {
+                repo_root: repo_root.to_path_buf(),
+                checkout_path: entry.path.clone(),
+                is_linked,
+                branch: entry.branch.clone(),
+                main_branch: main_branch.clone(),
+            });
+            if is_linked {
+                first_linked.push(index);
+            }
         }
     }
     for index in first_linked {
-        ensure_main_workspace(state, index);
+        if ensure_main_workspace(state, index).is_some() {
+            break;
+        }
     }
     if let Some((repo_root, prev_entries, next_entries)) = refreshed_repo {
         super::agent_worktree::sync_agent_worktrees_on_git_refresh(
@@ -194,6 +247,19 @@ pub fn apply_git_refresh(state: &mut AppState, cwd: &Path, result: GitRefresh) {
             &next_entries,
         );
         super::agent_worktree::refresh_bind_worktree_dialog(state, &repo_root);
+        // 统一同步右侧 Prompt 的 worktree 候选（仅在 Prompt 面板可交互时更新，避免 Todo 期间唤醒提及面板）。
+        if super::prompt_panel_active(state)
+            && state
+                .prompt_owner()
+                .git
+                .as_ref()
+                .is_some_and(|git| same_checkout_path(&git.repo_root, &repo_root))
+        {
+            let candidates = worktree_candidates(next_entries);
+            if state.prompt.apply_worktree_entries(candidates) {
+                state.prompt.rebuild_worktree_entries();
+            }
+        }
     }
     super::todo::sync_todo_scope_with_workspace(state, false);
     super::todo::refresh_move_todo_targets(state);
@@ -516,6 +582,7 @@ pub fn toggle_workspace_group(state: &mut AppState, index: usize) {
         return;
     };
     let key = git.repo_root.clone();
+    let refresh_cwd = workspace.cwd.clone().unwrap_or_else(|| key.clone());
     let has_opened_child = state.workspaces.iter().enumerate().any(|(i, ws)| {
         i > index
             && ws
@@ -532,6 +599,7 @@ pub fn toggle_workspace_group(state: &mut AppState, index: usize) {
         .position(|group| *group == key)
     {
         state.collapsed_groups.remove(position);
+        request_git_refresh(state, &refresh_cwd);
     } else {
         state.collapsed_groups.push(key);
     }

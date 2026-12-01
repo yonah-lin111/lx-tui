@@ -247,49 +247,118 @@ pub(crate) fn poll_active_agents_with_tracker(
                 target.restoring_agent = None;
             }
         }
-        let mut detected_agent_cwd: Option<(crate::detect::AgentKind, std::path::PathBuf)> = None;
-        if let Some(target) = state.pane_mut_anywhere(id) {
-            if let Some(snap) = snapshot.as_ref()
-                && let Some(info) = proc_info.as_ref()
-            {
-                let pid_changed = target.terminal_agent_pid != Some(info.pid);
-                target.terminal_agent_pid = Some(info.pid);
-                target.terminal_in_shell = false;
-                let agent_cwd = crate::platform::process_cwd(info.pid);
-                if target.terminal_agent_cwd != agent_cwd {
-                    target.terminal_agent_cwd = agent_cwd.clone();
-                    if let Some(cwd) = agent_cwd {
-                        detected_agent_cwd = Some((snap.kind, cwd));
+        let agent_cwd = if snapshot.is_some() {
+            proc_info
+                .as_ref()
+                .and_then(|info| crate::platform::process_cwd(info.pid))
+        } else {
+            None
+        };
+        if apply_polled_pane_agent(
+            state,
+            id,
+            proc_info.as_ref(),
+            snapshot,
+            agent_cwd,
+            tracker.as_deref_mut(),
+        ) {
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// 将单窗格前台进程与 Agent 快照探测结果应用到状态和 `AgentSessionTracker`。
+pub(crate) fn apply_polled_pane_agent(
+    state: &mut AppState,
+    id: PaneId,
+    proc_info: Option<&crate::platform::ForegroundProcess>,
+    snapshot: Option<crate::detect::PaneAgentSnapshot>,
+    agent_cwd: Option<std::path::PathBuf>,
+    tracker: Option<&mut super::agent_session::AgentSessionTracker>,
+) -> bool {
+    let mut changed = false;
+    let mut detected_agent_cwd: Option<(crate::detect::AgentKind, std::path::PathBuf)> = None;
+    let mut fast_restart_cleared_session = false;
+    if let Some(target) = state.pane_mut_anywhere(id) {
+        if let Some(snap) = snapshot.as_ref()
+            && let Some(info) = proc_info
+        {
+            let pid_changed = target.terminal_agent_pid != Some(info.pid);
+            let pid_replaced = target
+                .terminal_agent_pid
+                .is_some_and(|prev| prev != info.pid);
+            let prev_same_kind = target
+                .agent
+                .as_ref()
+                .is_some_and(|prev| prev.kind == snap.kind);
+            let prev_was_working = !pid_replaced
+                && target.agent.as_ref().is_some_and(|prev| {
+                    prev.kind == snap.kind && prev.state == crate::detect::AgentState::Working
+                });
+            // 300ms 内同类 Agent 快重启：清掉上一进程残留的会话绑定；
+            // `Lx` 若新进程 `--session` 与当前绑定一致（启动 OSC 先到），保留新会话不误删。
+            if pid_replaced && prev_same_kind {
+                let keep_matching_lx_session = snap.kind == crate::detect::AgentKind::Lx
+                    && crate::agent_session::parse_session_from_argv(
+                        crate::detect::AgentKind::Lx,
+                        &info.argv,
+                    )
+                    .as_deref()
+                        == target.bound_session_id(crate::detect::AgentKind::Lx)
+                    && target
+                        .bound_session_id(crate::detect::AgentKind::Lx)
+                        .is_some();
+                if !keep_matching_lx_session {
+                    if target.terminal_agent_session.take().is_some() {
+                        changed = true;
+                        fast_restart_cleared_session = true;
                     }
-                }
-                if target.terminal_agent_command.is_none() {
-                    target.terminal_agent_command =
-                        Some(derive_manual_agent_command(snap.kind, info));
-                }
-                if let Some(ref mut t) = tracker {
-                    if pid_changed {
-                        t.clear_consumed_argv(id);
-                    }
-                    t.record_foreground_process(id, info.pid, info.argv.clone());
-                }
-            } else if snapshot.is_none() {
-                target.terminal_agent_pid = None;
-                target.terminal_agent_cwd = None;
-                target.terminal_session_cwd = None;
-                target.terminal_in_shell = is_idle_shell_process(proc_info.as_ref());
-                if let Some(ref mut t) = tracker {
-                    t.clear_pane(id);
+                    target.terminal.clear_lx_session_id();
                 }
             }
+            target.terminal_agent_pid = Some(info.pid);
+            target.terminal_in_shell = false;
+            if target.terminal_agent_cwd != agent_cwd {
+                target.terminal_agent_cwd = agent_cwd.clone();
+                if let Some(cwd) = agent_cwd {
+                    detected_agent_cwd = Some((snap.kind, cwd));
+                }
+            }
+            if target.terminal_agent_command.is_none() {
+                target.terminal_agent_command = Some(derive_manual_agent_command(snap.kind, info));
+            }
+            if let Some(t) = tracker {
+                if pid_replaced {
+                    t.clear_pane(id);
+                } else if pid_changed {
+                    t.clear_consumed_argv(id);
+                }
+                t.record_foreground_process(id, info.pid, info.argv.clone());
+                if snap.state == crate::detect::AgentState::Working || prev_was_working {
+                    t.mark_working(id);
+                }
+            }
+        } else if snapshot.is_none() {
+            target.terminal_agent_pid = None;
+            target.terminal_agent_cwd = None;
+            target.terminal_session_cwd = None;
+            target.terminal_in_shell = is_idle_shell_process(proc_info);
+            if let Some(t) = tracker {
+                t.clear_pane(id);
+            }
         }
-        if update::update_pane_agent(state, id, snapshot) {
-            changed = true;
-        }
-        if let Some((kind, cwd)) = detected_agent_cwd
-            && update::apply_agent_cwd_signal(state, id, kind, &cwd)
-        {
-            changed = true;
-        }
+    }
+    if fast_restart_cleared_session {
+        update::mark_pane_layout_dirty(state, id);
+    }
+    if update::update_pane_agent(state, id, snapshot) {
+        changed = true;
+    }
+    if let Some((kind, cwd)) = detected_agent_cwd
+        && update::apply_agent_cwd_signal(state, id, kind, &cwd)
+    {
+        changed = true;
     }
     changed
 }

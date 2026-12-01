@@ -9,10 +9,11 @@ fn worktree_candidates_do_not_resurrect_mention_panel_on_todo() {
     // generation、不清 cache。若 Todo 期间的回调仍被处理，刚收起的提及面板会被
     // 重新置 Some —— 一个看不见、却能吞滚轮的面板。
     use crate::app::markdown::{MentionEntry, WorktreeCandidate};
+    use crate::app::update::{GitRefresh, ResolvedWorkspaceGit};
     use crate::db::Database;
     use crate::db::service::Persistence;
     use crate::event::chat::ChatStreams;
-    use std::collections::HashSet;
+    use crate::git::WorktreeEntry;
 
     fn candidates() -> Vec<WorktreeCandidate> {
         vec![WorktreeCandidate {
@@ -87,16 +88,29 @@ fn worktree_candidates_do_not_resurrect_mention_panel_on_todo() {
     let untrusted = Database::open(&db_path).expect("open side db");
     let persistence = Persistence::with_database(untrusted);
     let mut streams = ChatStreams::default();
-    let mut inflight = HashSet::new();
+    let repo = PathBuf::from("/tmp/lx-tui-wt");
     handle_app_event(
-        AppEvent::PromptWorktreeListed {
-            repo_root: PathBuf::from("/tmp/lx-tui-wt"),
-            candidates: candidates(),
-            failed: false,
+        AppEvent::GitRefreshed {
+            query_key: repo.clone(),
+            cwd: repo.clone(),
+            result: GitRefresh::Resolved(ResolvedWorkspaceGit {
+                checkout: Some(crate::app::state::WorkspaceGit {
+                    repo_root: repo.clone(),
+                    checkout_path: repo.clone(),
+                    is_linked: false,
+                    branch: Some("main".into()),
+                    main_branch: Some("main".into()),
+                }),
+                repo_root: Some(repo.clone()),
+                worktrees: vec![WorktreeEntry {
+                    path: repo,
+                    branch: Some("main".into()),
+                    is_bare: false,
+                }],
+            }),
         },
         &mut state,
         &mut HashMap::new(),
-        &mut inflight,
         &mut streams,
         &persistence,
     );

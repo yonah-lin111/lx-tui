@@ -582,6 +582,7 @@ async fn subagent_spawn_and_send_input_use_session_cwd_while_preserving_workspac
         &canonical_ext,
         None,
         true,
+        true,
     ));
 
     let mut streams = ChatStreams::default();
@@ -849,6 +850,7 @@ async fn subagent_keeps_frozen_cwd_across_parent_cd_resume_and_switched_pane_con
         &canonical_b,
         None,
         true,
+        true,
     ));
 
     let mut streams = ChatStreams::default();
@@ -929,6 +931,7 @@ async fn subagent_keeps_frozen_cwd_across_parent_cd_resume_and_switched_pane_con
         Some(&session_id),
         &canonical_c,
         None,
+        true,
         true,
     ));
     let (tx2, rx2) = tokio::sync::oneshot::channel();

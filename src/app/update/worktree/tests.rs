@@ -36,6 +36,7 @@ fn git_refresh_caches_repo_worktrees_without_auto_showing() {
     apply_git_refresh(
         &mut state,
         Path::new("/repo"),
+        Path::new("/repo"),
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: Some(git_info("/repo", "/repo", false, Some("main"))),
             repo_root: Some(PathBuf::from("/repo")),
@@ -311,6 +312,7 @@ fn open_worktree_checkout_inherits_manual_name_and_apply_git_refresh_cleans_remo
     apply_git_refresh(
         &mut state,
         &repo,
+        &repo,
         GitRefresh::Resolved(ResolvedWorkspaceGit {
             checkout: main_checkout,
             repo_root: Some(repo.clone()),
@@ -320,4 +322,318 @@ fn open_worktree_checkout_inherits_manual_name_and_apply_git_refresh_cleans_remo
     assert!(!state.is_git_worktrees_shown(&repo));
     assert!(!state.collapsed_groups.contains(&repo));
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn apply_git_refresh_fans_out_branch_and_main_branch_to_sibling_worktrees() {
+    let mut state = AppState::demo();
+    state.workspaces[0].cwd = Some(PathBuf::from("/repo"));
+    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
+
+    let mut linked = Workspace::single_terminal(
+        "feat".to_string(),
+        Some(PathBuf::from("/repo/.worktrees/feat")),
+    );
+    linked.git = Some(git_info(
+        "/repo",
+        "/repo/.worktrees/feat",
+        true,
+        Some("old-feat"),
+    ));
+    state.workspaces.push(linked);
+
+    // 另一条同仓库但本次结果列表里缺失的兄弟工作区：应保持原状而非误清空为 None。
+    let mut missing = Workspace::single_terminal(
+        "stale".to_string(),
+        Some(PathBuf::from("/repo/.worktrees/stale")),
+    );
+    missing.git = Some(git_info(
+        "/repo",
+        "/repo/.worktrees/stale",
+        true,
+        Some("stale-branch"),
+    ));
+    state.workspaces.push(missing);
+
+    // Prompt 当前绑定到 linked worktree，用于验证底栏数据源 `prompt_owner().git` 同步更新。
+    state.active_workspace = 1;
+
+    apply_git_refresh(
+        &mut state,
+        Path::new("/repo"),
+        Path::new("/repo"),
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(WorkspaceGit {
+                repo_root: PathBuf::from("/repo"),
+                checkout_path: PathBuf::from("/repo"),
+                is_linked: false,
+                branch: Some("develop".to_string()),
+                main_branch: Some("develop".to_string()),
+            }),
+            repo_root: Some(PathBuf::from("/repo")),
+            worktrees: vec![
+                wt("/repo", Some("develop")),
+                wt("/repo/.worktrees/feat", Some("new-feat")),
+            ],
+        }),
+    );
+
+    let main_git = state.workspaces[0].git.as_ref().expect("main git");
+    assert_eq!(main_git.branch.as_deref(), Some("develop"));
+    assert_eq!(main_git.main_branch.as_deref(), Some("develop"));
+    assert!(!main_git.is_linked);
+
+    let linked_git = state.prompt_owner().git.as_ref().expect("linked git");
+    assert_eq!(linked_git.branch.as_deref(), Some("new-feat"));
+    assert_eq!(linked_git.main_branch.as_deref(), Some("develop"));
+    assert!(linked_git.is_linked);
+
+    let missing_git = state.workspaces[2].git.as_ref().expect("missing kept");
+    assert_eq!(missing_git.branch.as_deref(), Some("stale-branch"));
+}
+
+#[test]
+fn apply_git_refresh_syncs_prompt_worktree_candidates_and_failure_only_when_prompt_active() {
+    let mut state = AppState::demo();
+    let repo = PathBuf::from("/repo");
+    state.workspaces[0].cwd = Some(repo.clone());
+    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
+    state.prompt.set_worktree_repo(Some(repo.clone()));
+
+    // 1. Prompt 激活时，apply_git_refresh 直接同步 worktree_candidates。
+    apply_git_refresh(
+        &mut state,
+        &repo,
+        &repo,
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(git_info("/repo", "/repo", false, Some("main"))),
+            repo_root: Some(repo.clone()),
+            worktrees: vec![
+                wt("/repo", Some("main")),
+                wt("/repo/.worktrees/feat", Some("feature/x")),
+            ],
+        }),
+    );
+    let candidates = state
+        .prompt
+        .worktree_candidates()
+        .expect("prompt worktree candidates synced");
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0].branch, "main");
+    assert!(candidates[0].is_main);
+    assert_eq!(candidates[1].branch, "feature/x");
+    assert!(!candidates[1].is_main);
+
+    // 2. 切到 Todo 页后，apply_git_refresh 不再改写 Prompt 候选。
+    state.right_tab = crate::app::state::RightTab::Todo;
+    apply_git_refresh(
+        &mut state,
+        &repo,
+        &repo,
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(git_info("/repo", "/repo", false, Some("main"))),
+            repo_root: Some(repo.clone()),
+            worktrees: vec![wt("/repo", Some("main"))],
+        }),
+    );
+    assert_eq!(
+        state.prompt.worktree_candidates().map(<[_]>::len),
+        Some(2),
+        "Todo 激活时不得触碰 Prompt worktree 候选"
+    );
+
+    // 3. 切回 Prompt 且处于 loading 时，GitRefresh::Failed 调用 worktree_failed 清除 loading。
+    state.right_tab = crate::app::state::RightTab::Prompt;
+    state.prompt.set_worktree_repo(None);
+    state.prompt.set_worktree_repo(Some(repo.clone()));
+    assert_eq!(state.prompt.take_worktree_request(), Some(repo.clone()));
+    assert!(state.prompt.worktree_loading());
+    apply_git_refresh(&mut state, &repo, &repo, GitRefresh::Failed);
+    assert!(
+        !state.prompt.worktree_loading(),
+        "失败回投应结束 Prompt 的 loading 状态"
+    );
+}
+
+#[test]
+fn apply_git_refresh_sibling_failure_clears_prompt_loading_and_preserves_cached_candidates() {
+    let mut state = AppState::demo();
+    let repo = PathBuf::from("/repo");
+    let wt_a = PathBuf::from("/repo/.worktrees/feat-a");
+    let wt_b = PathBuf::from("/repo/.worktrees/feat-b");
+
+    // Prompt 归属在 linked worktree A，但失败事件由兄弟 worktree B（query_key = repo）回投。
+    state.workspaces[0].cwd = Some(wt_a.clone());
+    state.workspaces[0].git = Some(git_info(
+        "/repo",
+        "/repo/.worktrees/feat-a",
+        true,
+        Some("feat-a"),
+    ));
+    state.prompt.set_worktree_repo(Some(repo.clone()));
+
+    // 1. 无缓存时：按 query_key 匹配并清除 loading。
+    assert_eq!(state.prompt.take_worktree_request(), Some(repo.clone()));
+    assert!(state.prompt.worktree_loading());
+    assert!(state.prompt.worktree_pending());
+    apply_git_refresh(&mut state, &repo, &wt_b, GitRefresh::Failed);
+    assert!(!state.prompt.worktree_loading());
+    assert!(!state.prompt.worktree_pending());
+    assert!(state.prompt.worktree_candidates().is_none());
+
+    // 2. 已有缓存且块内绑定未解析（后台重试置 worktree_pending = true）：
+    //    失败时应清除 worktree_pending，同时保留已有 worktree_candidates 避免闪空。
+    let mut cached_state = AppState::demo();
+    cached_state.workspaces[0].cwd = Some(wt_a);
+    cached_state.workspaces[0].git = Some(git_info(
+        "/repo",
+        "/repo/.worktrees/feat-a",
+        true,
+        Some("feat-a"),
+    ));
+    cached_state.prompt.set_worktree_repo(Some(repo.clone()));
+    cached_state
+        .prompt
+        .set_text("&&& addTemplate --start\nbody\n\n{wt:missing-branch}\n&&& addTemplate --end\n");
+    cached_state.prompt.set_cursor_offset_for_test(26);
+    cached_state
+        .prompt
+        .apply_worktree_entries(vec![crate::app::markdown::WorktreeCandidate {
+            branch: "main".into(),
+            path: repo.clone(),
+            is_main: true,
+        }]);
+    assert_eq!(
+        cached_state.prompt.take_worktree_request(),
+        Some(repo.clone())
+    );
+    assert!(
+        !cached_state.prompt.worktree_loading(),
+        "有缓存时不应显示 loading"
+    );
+    assert!(
+        cached_state.prompt.worktree_pending(),
+        "有缓存重试应处于 pending"
+    );
+
+    apply_git_refresh(&mut cached_state, &repo, &wt_b, GitRefresh::Failed);
+    assert!(
+        !cached_state.prompt.worktree_pending(),
+        "有缓存时失败也必须复位 worktree_pending"
+    );
+    assert_eq!(
+        cached_state.prompt.worktree_candidates().map(<[_]>::len),
+        Some(1),
+        "有缓存时失败应保留已有候选而非清空"
+    );
+}
+
+#[test]
+fn apply_git_refresh_initializes_pending_sibling_workspace_with_none_git() {
+    let mut state = AppState::demo();
+    let repo = PathBuf::from("/repo");
+    let wt_feat = PathBuf::from("/repo/.worktrees/feat");
+
+    // ws0 是已打开的 linked worktree；ws1 是刚打开的主仓库（git = None, git_pending = true）。
+    state.workspaces[0].cwd = Some(wt_feat.clone());
+    state.workspaces[0].git = Some(git_info(
+        "/repo",
+        "/repo/.worktrees/feat",
+        true,
+        Some("feat"),
+    ));
+
+    let mut pending_main = Workspace::single_terminal("repo".to_string(), Some(repo.clone()));
+    pending_main.git = None;
+    pending_main.git_pending = true;
+    state.workspaces.push(pending_main);
+
+    // 另一条同仓库、刚打开的 linked worktree（git = None, git_pending = true）。
+    let wt_other = PathBuf::from("/repo/.worktrees/other");
+    let mut pending_other = Workspace::single_terminal("other".to_string(), Some(wt_other.clone()));
+    pending_other.git = None;
+    pending_other.git_pending = true;
+    state.workspaces.push(pending_other);
+
+    // 后台刷新以 ws0（linked worktree）的 cwd 回投 Resolved。
+    apply_git_refresh(
+        &mut state,
+        &repo,
+        &wt_feat,
+        GitRefresh::Resolved(ResolvedWorkspaceGit {
+            checkout: Some(git_info(
+                "/repo",
+                "/repo/.worktrees/feat",
+                true,
+                Some("feat"),
+            )),
+            repo_root: Some(repo.clone()),
+            worktrees: vec![
+                wt("/repo", Some("main")),
+                wt("/repo/.worktrees/feat", Some("feat")),
+                wt("/repo/.worktrees/other", Some("other-branch")),
+            ],
+        }),
+    );
+
+    assert!(
+        !state.workspaces[1].git_pending,
+        "主仓库兄弟工作区 git_pending 必须清零"
+    );
+    let main_git = state.workspaces[1]
+        .git
+        .as_ref()
+        .expect("主仓库兄弟工作区 git 必须初始化");
+    assert_eq!(main_git.repo_root, repo);
+    assert_eq!(main_git.checkout_path, repo);
+    assert!(!main_git.is_linked);
+    assert_eq!(main_git.branch.as_deref(), Some("main"));
+    assert_eq!(main_git.main_branch.as_deref(), Some("main"));
+
+    assert!(!state.workspaces[2].git_pending);
+    let other_git = state.workspaces[2]
+        .git
+        .as_ref()
+        .expect("linked 兄弟工作区 git 必须初始化");
+    assert_eq!(other_git.repo_root, repo);
+    assert_eq!(other_git.checkout_path, wt_other);
+    assert!(other_git.is_linked);
+    assert_eq!(other_git.branch.as_deref(), Some("other-branch"));
+    assert_eq!(other_git.main_branch.as_deref(), Some("main"));
+}
+
+#[test]
+fn toggle_workspace_group_expand_and_non_git_workspace_menu_request_git_refresh() {
+    let mut state = AppState::demo();
+    let repo = PathBuf::from("/repo");
+    let plain = PathBuf::from("/plain-workspace");
+
+    state.workspaces[0].cwd = Some(repo.clone());
+    state.workspaces[0].git = Some(git_info("/repo", "/repo", false, Some("main")));
+    state.repo_worktrees.insert(
+        repo.clone(),
+        vec![
+            wt("/repo", Some("main")),
+            wt("/repo/.worktrees/feat", Some("feat")),
+        ],
+    );
+    state.shown_git_worktrees.push(repo.clone());
+    state.workspaces.push(Workspace::single_terminal(
+        "plain".to_string(),
+        Some(plain.clone()),
+    ));
+
+    // 折叠分组不触发刷新，展开分组触发 request_git_refresh。
+    toggle_workspace_group(&mut state, 0);
+    assert!(state.collapsed_groups.contains(&repo));
+    assert!(state.git_requests.is_empty());
+
+    toggle_workspace_group(&mut state, 0);
+    assert!(!state.collapsed_groups.contains(&repo));
+    assert_eq!(state.git_requests, vec![repo]);
+    state.git_requests.clear();
+
+    // 非 git 工作区右键菜单也必须触发一次 git 刷新以探测外部 `git init`。
+    open_workspace_menu(&mut state, 1, (0, 0));
+    assert_eq!(state.git_requests, vec![plain]);
 }

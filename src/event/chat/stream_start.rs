@@ -166,9 +166,18 @@ pub(super) fn start_stream(
             Vec::new()
         };
         if !synthetic_report {
-            if let Some(refs_block) =
-                crate::chat::prepare::render_user_references_block(&draft_attachments)
-            {
+            let mention_root = crate::app::update::lx_mention_root_for_pane(state, key.pane);
+            let reference_root = mention_root
+                .as_deref()
+                .map(|root| {
+                    crate::chat::prepare::effective_reference_root(root, workspace_root.as_deref())
+                })
+                .or(workspace_root.as_deref());
+            if let Some(refs_block) = crate::chat::prepare::render_user_references_block_for_cwd(
+                &draft_attachments,
+                reference_root,
+                session_cwd.as_deref(),
+            ) {
                 skill_blocks.push(refs_block);
             }
             skill_blocks.extend(subagent::snapshot::subagent_reference_blocks(
@@ -698,7 +707,10 @@ fn plan_summary_fallback(plan: &Option<crate::app::state::PlanSnapshotView>) -> 
     Some(lines.join("\n"))
 }
 
-/// 校验窗格当前切换目录仍存在；若目录已失效，则自动回退到启动目录、清理 DB 覆盖并弹窗格告警。
+/// 校验窗格当前切换目录仍存在；若 `active_cwd` 已失效，则自动回退到启动目录、清理 DB 覆盖并弹窗格告警
+/// （不干扰仍有效的 `mention_cwd`）；同时独立清理已失效的 `mention_cwd`。
+///
+/// 返回 `true` 仅表示 `active_cwd` 已失效并被回退到启动目录。
 pub(super) fn validate_pane_active_cwd(
     state: &mut AppState,
     persistence: &Persistence,
@@ -706,6 +718,33 @@ pub(super) fn validate_pane_active_cwd(
     workspace: Option<&std::path::Path>,
     session_id: Option<&str>,
 ) -> bool {
+    let panes: Vec<PaneId> = match session_id {
+        Some(sid) => state
+            .all_pane_ids()
+            .into_iter()
+            .filter(|&id| {
+                state
+                    .pane_anywhere(id)
+                    .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(sid))
+            })
+            .collect(),
+        None => vec![pane],
+    };
+    // 独立检查并清理已失效的 `mention_cwd`（与 `active_cwd` 解耦）。
+    for &target_pane in &panes {
+        let stale_mention = state
+            .pane_anywhere(target_pane)
+            .and_then(|target| target.lx.cwd_switch.mention_cwd.as_deref())
+            .is_some_and(|dir| !dir.is_dir());
+        if stale_mention {
+            if let Some(target) = state.pane_mut_anywhere(target_pane) {
+                target.lx.cwd_switch.mention_cwd = None;
+            }
+            update::sync_lx_mention_root(state, target_pane);
+            update::refresh_lx_status(state, target_pane);
+            update::mark_pane_layout_dirty(state, target_pane);
+        }
+    }
     let Some(missing) = state
         .pane_anywhere(pane)
         .and_then(|target| target.lx.cwd_switch.active_cwd.clone())
@@ -728,20 +767,16 @@ pub(super) fn validate_pane_active_cwd(
         );
     }
     if let Some(startup_dir) = startup.as_deref() {
-        update::apply_session_cwd_switched(state, pane, session_id, startup_dir, None, false);
+        update::apply_session_cwd_switched(
+            state,
+            pane,
+            session_id,
+            startup_dir,
+            None,
+            false,
+            false,
+        );
     }
-    let panes: Vec<PaneId> = match session_id {
-        Some(sid) => state
-            .all_pane_ids()
-            .into_iter()
-            .filter(|&id| {
-                state
-                    .pane_anywhere(id)
-                    .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(sid))
-            })
-            .collect(),
-        None => vec![pane],
-    };
     for target_pane in panes {
         let mut changed = false;
         if let Some(target) = state.pane_mut_anywhere(target_pane) {

@@ -1,6 +1,5 @@
 //! 自定义命令重载、作用域根确定与命令视图转换。
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use tokio::sync::mpsc;
@@ -145,13 +144,9 @@ pub(crate) fn seed_git_requests(state: &mut AppState) {
     }
 }
 
-/// prompt 模板块的 worktree 绑定：选择器打开或块内绑定未解析时发起后台查询。
-/// `inflight` 记录在途仓库根，避免同一仓库重复发起。
-pub(crate) fn pump_prompt_worktree(
-    state: &mut AppState,
-    sender: &mpsc::UnboundedSender<AppEvent>,
-    inflight: &mut HashSet<PathBuf>,
-) {
+/// prompt 模板块的 worktree 绑定：优先复用已缓存的 `repo_worktrees` 立即填充，
+/// 同时向统一 git 刷新管线登记一次最新查询（结果经 `apply_git_refresh` 自动回推）。
+pub(crate) fn pump_prompt_worktree(state: &mut AppState) {
     if !update::prompt_panel_active(state) {
         return;
     }
@@ -164,21 +159,13 @@ pub(crate) fn pump_prompt_worktree(
     let Some(repo) = repo else {
         return;
     };
-    if !inflight.insert(repo.clone()) {
-        return;
+    if let Some(entries) = state.repo_worktrees.get(&repo).cloned() {
+        let candidates = update::worktree_candidates(entries);
+        if !candidates.is_empty() && state.prompt.apply_worktree_entries(candidates) {
+            state.prompt.rebuild_worktree_entries();
+        }
     }
-    let sender = sender.clone();
-    tokio::task::spawn_blocking(move || {
-        let (candidates, failed) = match crate::git::list_worktrees(&repo) {
-            Some(list) => (update::worktree_candidates(list.entries), false),
-            None => (Vec::new(), true),
-        };
-        let _ = sender.send(AppEvent::PromptWorktreeListed {
-            repo_root: repo,
-            candidates,
-            failed,
-        });
-    });
+    update::request_git_refresh(state, &repo);
 }
 
 /// 引用文件夹后台请求：扫描目录内容或校验新增路径；结果按请求代号投递回主循环。

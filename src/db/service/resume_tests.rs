@@ -703,6 +703,7 @@ fn draft_cd_persists_session_cwd_on_first_begin_chat_turn() {
         &canonical_target,
         None,
         true,
+        true,
     ));
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.replace_input("first prompt after draft cd");
@@ -866,5 +867,188 @@ fn resume_with_missing_saved_directory_reverts_clears_db_and_warns_in_pane() {
             .as_str(),
         )),
         "必须在窗格内弹出 Warning Toast 提示回退"
+    );
+}
+
+#[test]
+fn resume_restores_active_cwd_and_latest_user_mention_cwd_separately() {
+    let (mut service, mut state, cwd, _) = trusted_service("resume-mixed-cwd");
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let dir_b = workspace_path("resume-mixed-cwd-b");
+    let dir_c = workspace_path("resume-mixed-cwd-c");
+    std::fs::create_dir_all(&dir_b).expect("dir_b");
+    std::fs::create_dir_all(&dir_c).expect("dir_c");
+    let _guards = (
+        TempDirGuard(cwd.clone()),
+        TempDirGuard(dir_b.clone()),
+        TempDirGuard(dir_c.clone()),
+    );
+    let canonical_ws = crate::chat::tools::cwd::canonical_or_self(&cwd);
+    let canonical_b = crate::chat::tools::cwd::canonical_or_self(&dir_b);
+    let canonical_c = crate::chat::tools::cwd::canonical_or_self(&dir_c);
+
+    let (sess_mixed, sess_tool_only) = {
+        let db = service.db.as_ref().expect("db");
+        let s1 = seed_session(db, &cwd, "mixed session");
+        db.record_cwd_switch(
+            &cwd,
+            &crate::db::chat::CwdSwitchCommit {
+                session_id: s1.clone(),
+                from_cwd: canonical_ws.to_string_lossy().into_owned(),
+                to_cwd: canonical_b.to_string_lossy().into_owned(),
+                source: crate::db::chat::CwdSwitchSource::User,
+                injected_prompt: "Working directory switched to B".into(),
+            },
+        )
+        .expect("record user switch");
+        db.record_cwd_switch(
+            &cwd,
+            &crate::db::chat::CwdSwitchCommit {
+                session_id: s1.clone(),
+                from_cwd: canonical_b.to_string_lossy().into_owned(),
+                to_cwd: canonical_c.to_string_lossy().into_owned(),
+                source: crate::db::chat::CwdSwitchSource::Tool,
+                injected_prompt: String::new(),
+            },
+        )
+        .expect("record tool switch");
+
+        let s2 = seed_session(db, &cwd, "tool only session");
+        db.record_cwd_switch(
+            &cwd,
+            &crate::db::chat::CwdSwitchCommit {
+                session_id: s2.clone(),
+                from_cwd: canonical_ws.to_string_lossy().into_owned(),
+                to_cwd: canonical_c.to_string_lossy().into_owned(),
+                source: crate::db::chat::CwdSwitchSource::Tool,
+                injected_prompt: String::new(),
+            },
+        )
+        .expect("record tool only");
+        (s1, s2)
+    };
+
+    let pane = focused_pane(&state);
+
+    // 1. 混合 [User(/B), Tool(/C)]：active_cwd 恢复 /C，mention_cwd 恢复 /B。
+    assert!(crate::app::update::resume_session(
+        &mut state,
+        pane,
+        &sess_mixed
+    ));
+    service.pump(&mut state);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.cwd_switch.active_cwd, Some(canonical_c.clone()));
+    assert_eq!(target.lx.cwd_switch.mention_cwd, Some(canonical_b.clone()));
+    assert_eq!(
+        crate::app::update::lx_mention_root_for_pane(&state, pane),
+        Some(canonical_b)
+    );
+
+    // 2. 仅 Tool(/C)：active_cwd 恢复 /C，mention_cwd 为 None（@ 面板保持启动目录）。
+    assert!(crate::app::update::resume_session(
+        &mut state,
+        pane,
+        &sess_tool_only
+    ));
+    service.pump(&mut state);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.cwd_switch.active_cwd, Some(canonical_c.clone()));
+    assert_eq!(target.lx.cwd_switch.mention_cwd, None);
+    assert_eq!(
+        crate::app::update::lx_mention_root_for_pane(&state, pane),
+        Some(cwd.clone())
+    );
+
+    // 3. 混合会话中 User 目录 (/B) 已被删除而 Tool 目录 (/C) 仍在：active_cwd 保持 /C，mention_cwd 回退 None。
+    std::fs::remove_dir_all(&dir_b).expect("remove dir_b");
+    assert!(crate::app::update::resume_session(
+        &mut state,
+        pane,
+        &sess_mixed
+    ));
+    service.pump(&mut state);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.cwd_switch.active_cwd, Some(canonical_c));
+    assert_eq!(target.lx.cwd_switch.mention_cwd, None);
+    assert_eq!(
+        crate::app::update::lx_mention_root_for_pane(&state, pane),
+        Some(cwd)
+    );
+}
+
+#[test]
+fn resume_restores_draft_cd_mention_cwd_with_zero_switches_and_after_tool_switch() {
+    let (mut service, mut state, cwd, _) = trusted_service("resume-draft-cd-mention");
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let dir_b = workspace_path("resume-draft-cd-b");
+    let dir_c = workspace_path("resume-draft-cd-c");
+    std::fs::create_dir_all(&dir_b).expect("dir_b");
+    std::fs::create_dir_all(&dir_c).expect("dir_c");
+    let _guards = (
+        TempDirGuard(cwd.clone()),
+        TempDirGuard(dir_b.clone()),
+        TempDirGuard(dir_c.clone()),
+    );
+    let canonical_b = crate::chat::tools::cwd::canonical_or_self(&dir_b);
+    let canonical_c = crate::chat::tools::cwd::canonical_or_self(&dir_c);
+
+    let (sess_draft_only, sess_draft_then_tool) = {
+        let db = service.db.as_ref().expect("db");
+        // (a) 草稿态 `/cd /B` → 首轮发送：仅 `agent_session.cwd = /B`，`agent_cwd_switch` 为空。
+        let s1 = seed_session(db, &cwd, "draft cd only");
+        db.set_session_cwd(&cwd, &s1, Some(&canonical_b))
+            .expect("persist draft cwd");
+
+        // (b) 草稿态 `/cd /B` → 首轮发送 → Agent `change_directory(/C)`：
+        //     `agent_session.cwd = /C`，`agent_cwd_switch = [Tool(/B -> /C)]`。
+        let s2 = seed_session(db, &cwd, "draft cd then tool");
+        db.set_session_cwd(&cwd, &s2, Some(&canonical_b))
+            .expect("persist draft cwd for s2");
+        db.record_cwd_switch(
+            &cwd,
+            &crate::db::chat::CwdSwitchCommit {
+                session_id: s2.clone(),
+                from_cwd: canonical_b.to_string_lossy().into_owned(),
+                to_cwd: canonical_c.to_string_lossy().into_owned(),
+                source: crate::db::chat::CwdSwitchSource::Tool,
+                injected_prompt: String::new(),
+            },
+        )
+        .expect("record tool switch");
+        (s1, s2)
+    };
+
+    let pane = focused_pane(&state);
+
+    // (a) `/resume` 恢复草稿态 `/cd /B` 会话：active_cwd 与 mention_cwd 均为 Some(/B)。
+    assert!(crate::app::update::resume_session(
+        &mut state,
+        pane,
+        &sess_draft_only
+    ));
+    service.pump(&mut state);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.cwd_switch.active_cwd, Some(canonical_b.clone()));
+    assert_eq!(target.lx.cwd_switch.mention_cwd, Some(canonical_b.clone()));
+    assert_eq!(
+        crate::app::update::lx_mention_root_for_pane(&state, pane),
+        Some(canonical_b.clone())
+    );
+
+    // (b) `/resume` 恢复草稿态 `/cd /B` + Agent `change_directory(/C)` 会话：
+    //     active_cwd 恢复 /C，mention_cwd 保留 /B。
+    assert!(crate::app::update::resume_session(
+        &mut state,
+        pane,
+        &sess_draft_then_tool
+    ));
+    service.pump(&mut state);
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.cwd_switch.active_cwd, Some(canonical_c));
+    assert_eq!(target.lx.cwd_switch.mention_cwd, Some(canonical_b.clone()));
+    assert_eq!(
+        crate::app::update::lx_mention_root_for_pane(&state, pane),
+        Some(canonical_b)
     );
 }

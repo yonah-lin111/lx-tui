@@ -51,6 +51,33 @@ pub struct PreparedUserMessage {
     pub skill_notices: Vec<SkillNotice>,
 }
 
+/// 计算有效的 `@` 引用解析根目录：当首选目录已从磁盘删除且提供了存在的回退目录
+/// （如工作区启动目录）时自动回退，避免失效的 `mention_cwd` 阻断发送或 steer 提交。
+pub fn effective_reference_root<'a>(
+    reference_root: &'a Path,
+    fallback_root: Option<&'a Path>,
+) -> &'a Path {
+    if !reference_root.is_dir()
+        && let Some(fallback) = fallback_root
+        && fallback.is_dir()
+    {
+        fallback
+    } else {
+        reference_root
+    }
+}
+
+/// 准备一条用户消息，并在 `reference_root` 已从磁盘删除时容错回退到 `fallback_root`。
+pub fn prepare_user_message_with_fallback(
+    reference_root: &Path,
+    fallback_root: Option<&Path>,
+    raw_text: &str,
+    draft_images: &[DraftImageAttachment],
+) -> Result<PreparedUserMessage, ImagePrepareError> {
+    let root = effective_reference_root(reference_root, fallback_root);
+    prepare_user_message(root, raw_text, draft_images)
+}
+
 /// 准备一条用户消息。
 ///
 /// 1. 提取所有直接草稿附件；
@@ -405,6 +432,23 @@ pub fn prepare_user_message(
 pub fn render_user_references_block(
     attachments: &[crate::db::chat::MessageAttachmentMeta],
 ) -> Option<String> {
+    render_user_references_block_for_cwd(attachments, None, None)
+}
+
+/// 生成 `<user_references>` XML 提示块；当 `reference_root`（`@` 补全根）与 `active_cwd`
+/// （模型工具执行目录）指向不同目录时，将 `file` / `folder` 的相对 `target` 基于
+/// `reference_root` 展开为绝对路径，避免模型在 `active_cwd` 下读错同名文件或 `NotFound`。
+pub fn render_user_references_block_for_cwd(
+    attachments: &[crate::db::chat::MessageAttachmentMeta],
+    reference_root: Option<&Path>,
+    active_cwd: Option<&Path>,
+) -> Option<String> {
+    let expand_root = match (reference_root, active_cwd) {
+        (Some(ref_root), Some(cwd)) if !crate::chat::tools::cwd::paths_same(ref_root, cwd) => {
+            Some(ref_root)
+        }
+        _ => None,
+    };
     let mut seen = std::collections::HashSet::new();
     let mut lines = Vec::new();
     for att in attachments {
@@ -421,7 +465,7 @@ pub fn render_user_references_block(
             | MessageAttachmentKind::Subagent
             | MessageAttachmentKind::External => continue,
         };
-        let target = match att.kind {
+        let raw_target = match att.kind {
             // 图片的 `source_path` 可能是 `~/.lx-t[-dev]/session/.../image/<hash>.png` 归档副本；
             // 与渲染层 `paint.rs` 保持一致，始终暴露用户可见 `label`。
             MessageAttachmentKind::Image => att.label.trim(),
@@ -432,9 +476,30 @@ pub fn render_user_references_block(
                 .unwrap_or(&att.label)
                 .trim(),
         };
-        if target.is_empty() {
+        if raw_target.is_empty() {
             continue;
         }
+        let target: std::borrow::Cow<'_, str> = match (att.kind, expand_root) {
+            (MessageAttachmentKind::File | MessageAttachmentKind::Folder, Some(root))
+                if !Path::new(raw_target).is_absolute() =>
+            {
+                let trailing_slash =
+                    att.kind == MessageAttachmentKind::Folder && raw_target.ends_with('/');
+                let trimmed = raw_target.trim_end_matches('/');
+                let joined = if trimmed == "." {
+                    root.to_path_buf()
+                } else {
+                    root.join(trimmed)
+                };
+                let normalized = crate::platform::sandbox::roots::normalize_path(&joined);
+                let mut rendered = normalized.to_string_lossy().into_owned();
+                if trailing_slash && !rendered.ends_with('/') {
+                    rendered.push('/');
+                }
+                std::borrow::Cow::Owned(rendered)
+            }
+            _ => std::borrow::Cow::Borrowed(raw_target),
+        };
         let dedup_target = {
             let trimmed = target.trim_end_matches('/');
             if trimmed.is_empty() { "/" } else { trimmed }
@@ -444,7 +509,7 @@ pub fn render_user_references_block(
         }
         lines.push(format!(
             "  <reference kind=\"{kind}\" target=\"{}\" note=\"{note}\" />",
-            escape_xml_attr(target),
+            escape_xml_attr(&target),
         ));
     }
     if lines.is_empty() {

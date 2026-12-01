@@ -521,7 +521,7 @@ pub fn try_submit_rename_command(state: &mut AppState, pane: PaneId) -> bool {
 /// 返回 `true` 表示草稿是 `/cd` 命令（无论派发切换、忙碌拦截还是空参提醒），
 /// 调用方 `try_send` 应立即返回，绝不将其作为普通消息发给模型。
 pub(super) fn try_submit_cd_command(state: &mut AppState, pane: PaneId) -> bool {
-    let Some((input, session_id, has_active_cwd, busy)) =
+    let Some((input, session_id, has_switched_cwd, busy)) =
         state.pane_anywhere(pane).and_then(|target| {
             if target.view != crate::app::state::PaneView::Lx
                 || target.lx.shell_mode()
@@ -545,7 +545,8 @@ pub(super) fn try_submit_cd_command(state: &mut AppState, pane: PaneId) -> bool 
             Some((
                 target.lx.input.clone(),
                 target.lx.chat.session_id.clone(),
-                target.lx.cwd_switch.active_cwd.is_some(),
+                target.lx.cwd_switch.active_cwd.is_some()
+                    || target.lx.cwd_switch.mention_cwd.is_some(),
                 busy,
             ))
         })
@@ -564,7 +565,7 @@ pub(super) fn try_submit_cd_command(state: &mut AppState, pane: PaneId) -> bool 
     }
     let startup_cwd = state.workspace_cwd_for_pane(pane);
     let target_path = if raw_path.is_empty() {
-        if has_active_cwd {
+        if has_switched_cwd {
             let Some(startup) = startup_cwd.as_ref() else {
                 show_lx_hint(
                     state,

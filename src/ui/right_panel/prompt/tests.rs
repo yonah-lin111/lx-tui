@@ -1384,3 +1384,21 @@ fn template_block_renders_list_hanging_indent_with_continuous_left_bar() {
     assert_eq!(hits.len(), 3);
     assert!(hits.iter().all(|h| h.rect.y == 1));
 }
+
+#[test]
+fn prompt_editor_does_not_italicize_underscores() {
+    let sample = "file_version in read_versions";
+    let area = Rect::new(0, 0, 40, 4);
+    let editor = prompt(40, 4, sample);
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &editor, None);
+
+    for (col, ch) in sample.chars().enumerate() {
+        let cell = &buf[(col as u16, 0)];
+        assert_eq!(cell.symbol(), ch.to_string());
+        assert!(
+            !cell.modifier.contains(Modifier::ITALIC),
+            "underscore identifier char `{ch}` at col {col} must not be italic"
+        );
+    }
+}

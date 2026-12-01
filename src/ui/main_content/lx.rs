@@ -807,6 +807,7 @@ fn draw_local_input_top_labels(
             lx.cwd_switch
                 .active_cwd
                 .as_deref()
+                .or(lx.cwd_switch.startup_cwd.as_deref())
                 .or_else(|| lx.mention().root()),
             lx.cwd_switch.active_cwd.is_some(),
         )

@@ -727,6 +727,11 @@ impl Prompt {
         self.mention.worktree_loading()
     }
 
+    /// worktree 查询是否在途（含已有缓存时的后台重试）。
+    pub fn worktree_pending(&self) -> bool {
+        self.mention.worktree_pending()
+    }
+
     /// 斜杠面板是否处于 worktree 选择器模式。
     pub fn worktree_chooser_open(&self) -> bool {
         matches!(
@@ -748,7 +753,7 @@ impl Prompt {
         changed
     }
 
-    /// worktree 查询失败：清空候选并允许后续重试。
+    /// worktree 查询失败：清除在途标记并允许后续重试（无缓存时保持空态，已有缓存时保留旧候选）。
     pub fn worktree_failed(&mut self) {
         self.mention.worktree_failed(&self.text, self.cursor);
     }

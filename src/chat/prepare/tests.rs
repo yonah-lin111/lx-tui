@@ -616,3 +616,141 @@ fn strip_ai_web_injected_prompt_does_not_touch_plain_system_prompt_or_unclosed_t
         (unclosed.to_string(), false)
     );
 }
+
+#[test]
+fn render_user_references_block_for_cwd_preserves_relative_when_same_and_expands_when_different() {
+    use crate::db::chat::MessageAttachmentMeta;
+    let dir_a = temp_dir("refs-cwd-a");
+    let dir_b = temp_dir("refs-cwd-b");
+    let att = |kind: MessageAttachmentKind, label: &str, source_path: Option<&str>| {
+        MessageAttachmentMeta {
+            id: format!("id-{label}"),
+            position: 0,
+            kind,
+            label: label.into(),
+            marker_start: Some(0),
+            marker_end: Some(5),
+            source_path: source_path.map(str::to_string),
+            mime: None,
+            width: None,
+            height: None,
+        }
+    };
+    let attachments = vec![
+        att(
+            MessageAttachmentKind::File,
+            "src/main.rs",
+            Some("src/main.rs"),
+        ),
+        att(MessageAttachmentKind::Folder, "src/ui/", Some("src/ui/")),
+        att(MessageAttachmentKind::Folder, "src/ui", Some("src/ui")),
+        att(
+            MessageAttachmentKind::File,
+            "/abs/fixed.rs",
+            Some("/abs/fixed.rs"),
+        ),
+        att(
+            MessageAttachmentKind::Image,
+            "assets/pic.png",
+            Some("/archive/pic.png"),
+        ),
+        att(MessageAttachmentKind::Mcp, "codegraph", None),
+    ];
+
+    // 1. reference_root == active_cwd：保留相对路径。
+    let same_xml = render_user_references_block_for_cwd(&attachments, Some(&dir_a), Some(&dir_a))
+        .expect("same cwd xml");
+    assert!(
+        same_xml.contains("kind=\"file\" target=\"src/main.rs\""),
+        "{same_xml}"
+    );
+    assert!(
+        same_xml.contains("kind=\"folder\" target=\"src/ui/\""),
+        "{same_xml}"
+    );
+    assert_eq!(same_xml.matches("kind=\"folder\"").count(), 1, "{same_xml}");
+    assert!(
+        same_xml.contains("kind=\"file\" target=\"/abs/fixed.rs\""),
+        "{same_xml}"
+    );
+    assert!(
+        same_xml.contains("kind=\"image\" target=\"assets/pic.png\""),
+        "{same_xml}"
+    );
+    assert!(
+        same_xml.contains("kind=\"mcp\" target=\"codegraph\""),
+        "{same_xml}"
+    );
+
+    // 2. reference_root != active_cwd：File/Folder 相对路径按 reference_root 展开为绝对路径，
+    //    已绝对路径、Image label 与 Mcp 保持原样，且 folder 仍按归一目标去重。
+    let diff_xml = render_user_references_block_for_cwd(&attachments, Some(&dir_a), Some(&dir_b))
+        .expect("diff cwd xml");
+    let expected_file = dir_a.join("src/main.rs");
+    let expected_folder = format!("{}/", dir_a.join("src/ui").display());
+    assert!(
+        diff_xml.contains(&format!(
+            "kind=\"file\" target=\"{}\"",
+            expected_file.display()
+        )),
+        "{diff_xml}"
+    );
+    assert!(
+        diff_xml.contains(&format!("kind=\"folder\" target=\"{expected_folder}\"")),
+        "{diff_xml}"
+    );
+    assert_eq!(diff_xml.matches("kind=\"folder\"").count(), 1, "{diff_xml}");
+    assert!(
+        diff_xml.contains("kind=\"file\" target=\"/abs/fixed.rs\""),
+        "{diff_xml}"
+    );
+    assert!(
+        diff_xml.contains("kind=\"image\" target=\"assets/pic.png\""),
+        "{diff_xml}"
+    );
+    assert!(
+        diff_xml.contains("kind=\"mcp\" target=\"codegraph\""),
+        "{diff_xml}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir_a);
+    let _ = std::fs::remove_dir_all(&dir_b);
+}
+
+#[test]
+fn prepare_user_message_with_fallback_uses_workspace_when_mention_root_missing() {
+    let fallback = temp_dir("prepare-fallback-ws");
+    let missing = fallback.join("deleted-mention-root");
+    let file_path = fallback.join("notes.txt");
+    std::fs::write(&file_path, "hello").expect("write notes");
+
+    let prepared =
+        prepare_user_message_with_fallback(&missing, Some(&fallback), "check @notes.txt", &[])
+            .expect("fallback prepare");
+    assert_eq!(prepared.attachments.len(), 1);
+    assert_eq!(prepared.attachments[0].kind, MessageAttachmentKind::File);
+    assert_eq!(
+        prepared.attachments[0].source_path.as_deref(),
+        Some("notes.txt")
+    );
+
+    // 首选目录存在时不回退到 fallback。
+    let live = temp_dir("prepare-live-mention");
+    let live_file = live.join("only_in_live.txt");
+    std::fs::write(&live_file, "live").expect("write live");
+    let live_prepared = prepare_user_message_with_fallback(
+        &live,
+        Some(&fallback),
+        "check @only_in_live.txt @notes.txt",
+        &[],
+    )
+    .expect("live prepare");
+    assert_eq!(live_prepared.attachments.len(), 1);
+    assert_eq!(
+        live_prepared.attachments[0].source_path.as_deref(),
+        Some("only_in_live.txt")
+    );
+
+    let _ = std::fs::remove_dir_all(&fallback);
+    let _ = std::fs::remove_dir_all(&live);
+}
