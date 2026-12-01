@@ -97,7 +97,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - `src/input/mod.rs` 为 `OverlayKind::NewWorkspace` 映射 `Tab`/`BackTab` → `OverlayKey::Tab`、`Up`/`Down` → `OverlayKey::Up`/`Down`。
   - 单测：`src/app/overlay/new_workspace/tests.rs`（或 `src/app/overlay/tests.rs`）、`src/input/tests.rs`。
 
-- [ ] **3.2 App 更新逻辑（双 Tab 交互 + Remote Workspace 创建）**
+- [x] **3.2 App 更新逻辑（双 Tab 交互 + Remote Workspace 创建）**
   - 文件：`src/app/update/new_workspace.rs`（新增）、`src/app/update/remote_workspace.rs`（新增）、`src/app/update/dialog.rs`、`src/app/update/mod.rs`
   - 关键改动：
     - `open_new_workspace_dialog` 构造带 `state.remote_config` 与已开主机集合的双 Tab `NewWorkspace`（默认 `Local`）；

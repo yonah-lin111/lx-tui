@@ -8,9 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lx_tui::app::actions::{EditorCommand, OverlayKey};
-use lx_tui::app::overlay::{
-    MenuCommand, NewNodeKind, NewWorkspace, Overlay, OverlayTarget, TextInput,
-};
+use lx_tui::app::overlay::{MenuCommand, NewNodeKind, NewWorkspace, Overlay, OverlayTarget};
 use lx_tui::app::prompt::{PromptEditing, PromptMode};
 use lx_tui::app::state::AppState;
 use lx_tui::app::update;

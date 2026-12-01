@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::app::actions::OverlayKey;
 use crate::app::effects::Effect;
-use crate::app::overlay::{Overlay, OverlayKind, RenameTarget};
+use crate::app::overlay::{NewWorkspaceTab, Overlay, OverlayKind, RenameTarget};
 use crate::app::state::AppState;
 use crate::app::toast::{Toast, ToastKind};
 use crate::tiling::PaneId;
@@ -41,6 +41,11 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
     // New agent：搜索过滤、上下选择、Enter 创建、Esc 关闭。
     if matches!(state.overlay, Some(Overlay::NewAgent(_))) {
         apply_new_agent_key(state, key);
+        return None;
+    }
+    // New workspace：双 Tab（Local | Remote）切换、路径输入或主机选择、Esc 关闭。
+    if matches!(state.overlay, Some(Overlay::NewWorkspace(_))) {
+        super::new_workspace::apply_new_workspace_key(state, key);
         return None;
     }
     // Remote terminal：搜索过滤、上下选择、Clear 清空搜索、Enter 连接、Esc 关闭。
@@ -395,10 +400,12 @@ fn commit_rename(state: &mut AppState) {
                 state.overlay = None;
                 return;
             };
-            let cwd = workspace.cwd.clone();
+            let key = workspace
+                .persistence_key()
+                .map(std::path::Path::to_path_buf);
             workspace.name = name.clone();
             workspace.name_is_manual = true;
-            if let Some(path) = cwd {
+            if let Some(path) = key {
                 for entry in &mut state.workspace_history.entries {
                     if entry.path == path {
                         entry.name = name.clone();
@@ -417,7 +424,7 @@ fn commit_rename(state: &mut AppState) {
             entry.name = name.clone();
             entry.name_is_manual = true;
             for workspace in &mut state.workspaces {
-                if workspace.cwd.as_deref() == Some(path.as_path()) {
+                if workspace.persistence_key() == Some(path.as_path()) {
                     workspace.name = name.clone();
                     workspace.name_is_manual = true;
                 }
@@ -567,8 +574,8 @@ pub fn apply_overlay_paste(state: &mut AppState, text: &str) -> bool {
         }
         let path_dialog = matches!(
             overlay,
-            Overlay::NewWorkspace(_) | Overlay::ReferencedFolderInput(_)
-        );
+            Overlay::NewWorkspace(d) if d.tab == NewWorkspaceTab::Local
+        ) || matches!(overlay, Overlay::ReferencedFolderInput(_));
         let Some(input) = overlay.input_mut() else {
             return false;
         };
@@ -617,6 +624,13 @@ pub fn apply_overlay_paste(state: &mut AppState, text: &str) -> bool {
             }
             Overlay::RemoteConnect(dialog) if inserted && dialog.query.text() != before => {
                 dialog.normalize_selection();
+            }
+            Overlay::NewWorkspace(dialog)
+                if dialog.tab == NewWorkspaceTab::Remote
+                    && inserted
+                    && dialog.remote_query.text() != before =>
+            {
+                dialog.normalize_remote_selection();
             }
             _ => {}
         }
@@ -678,6 +692,9 @@ pub fn cut_overlay_selected_text(state: &mut AppState) -> Option<String> {
             Overlay::BindWorktree(dialog) => dialog.normalize_selection(),
             Overlay::MoveTodo(dialog) => dialog.normalize_selection(),
             Overlay::RemoteConnect(dialog) => dialog.normalize_selection(),
+            Overlay::NewWorkspace(dialog) if dialog.tab == NewWorkspaceTab::Remote => {
+                dialog.normalize_remote_selection();
+            }
             _ => {}
         }
         (

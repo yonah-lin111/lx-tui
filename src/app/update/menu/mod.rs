@@ -25,6 +25,7 @@ use crate::tiling::PaneId;
 
 use super::agent_title::{open_bound_agent_for_prompt, unbind_agent_for_prompt};
 use super::focus_prompt;
+use super::new_workspace::open_new_workspace_dialog;
 use super::prompt::{
     commit_editing_prompt, copy_page_content, copy_prompt_content, copy_prompt_temp_content,
     create_or_toast_new_page, delete_prompt_folder, delete_prompt_item, delete_prompt_temp,
@@ -41,8 +42,7 @@ use super::todo::{
 };
 use super::workspace::{
     close_pane, close_tab, close_workspace, create_tab, create_terminal_in_workspace,
-    open_new_workspace_dialog, open_prompt_for_pane, open_prompt_for_workspace,
-    switch_to_workspace_cwd,
+    open_prompt_for_pane, open_prompt_for_workspace, switch_to_workspace_cwd,
 };
 use super::worktree::{
     open_unopened_worktree_with_action, request_git_refresh, toggle_git_worktrees,
