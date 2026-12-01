@@ -261,13 +261,22 @@ fn paint_scope_row(
     let base = style::text().patch(highlight);
     let muted = style::muted().patch(highlight);
     let accent = highlight.patch(style::accent());
+    let label_style = if row.is_remote {
+        highlight.patch(style::workspace_remote())
+    } else {
+        base
+    };
 
     let marker = if selected {
         format!("{} ", text::AGENT_SELECTED_MARKER)
     } else {
         "  ".to_string()
     };
-    let x = paint_text(buf, area.x, y, &marker, base, area.right());
+    let mut x = paint_text(buf, area.x, y, &marker, base, area.right());
+    if row.is_remote {
+        let remote_prefix = format!("{} ", text::WORKSPACE_REMOTE_ICON);
+        x = paint_text(buf, x, y, &remote_prefix, label_style, area.right());
+    }
 
     let count_text = format!("{}/{}", row.open_count, row.total_count);
     let count_w = u16::try_from(count_text.width()).unwrap_or(u16::MAX);
@@ -302,7 +311,7 @@ fn paint_scope_row(
     } else {
         (avail, false, false)
     };
-    let mut next_x = paint_name(buf, x, y, &row.label, base, label_budget, text_right);
+    let mut next_x = paint_name(buf, x, y, &row.label, label_style, label_budget, text_right);
     if draw_closed {
         next_x = paint_text(buf, next_x, y, closed, muted, text_right);
     }

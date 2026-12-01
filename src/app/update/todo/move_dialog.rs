@@ -7,12 +7,12 @@ use std::time::Instant;
 use crate::app::actions::OverlayKey;
 use crate::app::effects::Effect;
 use crate::app::overlay::{MoveTodoDialog, MoveTodoMode, MoveTodoTarget, Overlay};
-use crate::app::state::AppState;
 use crate::app::state::todo::TodoScope;
+use crate::app::state::{AppState, is_remote_workspace_key};
 use crate::app::toast::{Toast, ToastKind};
 
 use super::commit_todo_edit;
-use super::scope::{history_entry_label, history_entry_repo_key, scope_basename};
+use super::scope::{history_entry_label, history_entry_repo_key, remote_scope_label};
 
 /// 收集可移动的目标作用域列表：
 /// 1. `Global` 置顶（当源作用域不是 `Global` 时）；
@@ -28,6 +28,7 @@ pub fn build_move_todo_targets(state: &AppState, source_scope: &TodoScope) -> Ve
             scope: TodoScope::Global,
             label: crate::ui::text::TODO_SCOPE_GLOBAL.to_string(),
             closed: false,
+            is_remote: false,
         });
     }
     if let TodoScope::Workspace(source_path) = source_scope {
@@ -47,6 +48,7 @@ pub fn build_move_todo_targets(state: &AppState, source_scope: &TodoScope) -> Ve
             scope: TodoScope::Workspace(key_buf),
             label,
             closed: false,
+            is_remote: workspace.is_remote(),
         });
     }
 
@@ -61,6 +63,7 @@ pub fn build_move_todo_targets(state: &AppState, source_scope: &TodoScope) -> Ve
             scope: TodoScope::Workspace(key_buf),
             label,
             closed: true,
+            is_remote: entry.is_remote(),
         });
     }
 
@@ -70,8 +73,9 @@ pub fn build_move_todo_targets(state: &AppState, source_scope: &TodoScope) -> Ve
         {
             targets.push(MoveTodoTarget {
                 scope: scope.clone(),
-                label: scope_basename(path),
+                label: remote_scope_label(state, path),
                 closed: true,
+                is_remote: is_remote_workspace_key(path),
             });
         }
     }

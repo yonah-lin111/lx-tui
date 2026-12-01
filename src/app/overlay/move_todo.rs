@@ -28,6 +28,7 @@ pub struct MoveTodoTarget {
     pub scope: crate::app::state::todo::TodoScope,
     pub label: String,
     pub closed: bool,
+    pub is_remote: bool,
 }
 
 /// Todo 移动模态弹窗状态（视觉与交互对齐 `NewAgentDialog`）。

@@ -87,6 +87,8 @@ pub struct TodoScopeRow {
     pub label: String,
     /// 是否属于当前未打开的历史工作区。
     pub closed: bool,
+    /// 是否为远程工作区作用域。
+    pub is_remote: bool,
     /// 是否为 Todo 面板当前正在查看的作用域。
     pub current: bool,
     /// 该作用域下所有日期的未完成条目数（`status != Done`）。

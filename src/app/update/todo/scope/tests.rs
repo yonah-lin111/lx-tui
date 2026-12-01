@@ -869,3 +869,85 @@ fn todo_scope_label_and_rows_prefer_non_linked_primary_over_earlier_linked_workt
     assert_eq!(closed_row.label, "ClosedBlog");
     assert!(closed_row.closed);
 }
+
+#[test]
+fn remote_workspace_todo_scope_follows_persists_and_formats_orphan_label() {
+    use crate::app::state::WorkspaceRemote;
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let mut state = AppState::demo();
+    state.remote_config = RemoteSettings {
+        hosts: vec![
+            RemoteHostConfig {
+                id: "h1".into(),
+                ip: "10.0.0.10".into(),
+                username: "root".into(),
+                password: "pw".into(),
+                host_key_fingerprint: None,
+            },
+            RemoteHostConfig {
+                id: "h2".into(),
+                ip: "10.0.0.20:2222".into(),
+                username: "deploy".into(),
+                password: "pw".into(),
+                host_key_fingerprint: None,
+            },
+        ],
+    };
+
+    let remote_ws = Workspace::single_remote(
+        "prod-box".into(),
+        WorkspaceRemote {
+            host_id: "h1".into(),
+            display_target: "root@10.0.0.10".into(),
+            scope_key: PathBuf::from("remote://h1"),
+            host_available: true,
+        },
+    );
+    state.workspaces.push(remote_ws);
+    crate::app::update::switch_workspace(&mut state, 1);
+
+    let remote_scope = TodoScope::Workspace(PathBuf::from("remote://h1"));
+    assert_eq!(state.todo.active_scope(), &remote_scope);
+    assert_eq!(todo_scope_label(&state, &remote_scope), "prod-box");
+
+    // 孤儿 remote://h2 作用域（已关闭且无历史条目）优先展示配置里的 display_target。
+    let orphan_scope = TodoScope::Workspace(PathBuf::from("remote://h2"));
+    assert_eq!(
+        todo_scope_label(&state, &orphan_scope),
+        "deploy@10.0.0.20:2222"
+    );
+
+    apply_todo_list(
+        &mut state,
+        vec![
+            seeded_record("r1", "remote://h1", "remote todo", TodoStatus::Todo, 0),
+            seeded_record("r2", "remote://h2", "orphan todo", TodoStatus::Todo, 0),
+        ],
+    );
+    let rows = build_todo_scope_rows(&state);
+    let r1 = rows.iter().find(|r| r.scope == remote_scope).expect("r1");
+    assert!(r1.is_remote);
+    assert!(!r1.closed);
+    assert_eq!(r1.label, "prod-box");
+
+    let r2 = rows.iter().find(|r| r.scope == orphan_scope).expect("r2");
+    assert!(r2.is_remote);
+    assert!(r2.closed);
+    assert_eq!(r2.label, "deploy@10.0.0.20:2222");
+
+    // MoveTodo 目标包含 remote 标记并支持跨作用域迁移。
+    let targets = crate::app::update::build_move_todo_targets(&state, &TodoScope::Global);
+    assert!(
+        targets
+            .iter()
+            .any(|t| t.scope == remote_scope && t.is_remote)
+    );
+    assert_eq!(
+        state
+            .todo
+            .move_items_to_scope(&["r1".to_string()], &TodoScope::Global, false),
+        1
+    );
+    assert_eq!(state.todo.scope_of_id("r1"), Some(TodoScope::Global));
+}

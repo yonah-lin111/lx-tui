@@ -456,6 +456,7 @@ fn move_todo_dialog_select_preserves_viewport_while_move_selection_clears_it() {
             scope: TodoScope::Workspace(PathBuf::from(format!("/ws-{i}"))),
             label: format!("ws-{i}"),
             closed: false,
+            is_remote: false,
         })
         .collect();
     let mut dialog = MoveTodoDialog::new(

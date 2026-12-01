@@ -159,7 +159,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - 验证 `open_prompt_for_workspace`、`sync_mention_root`、`swap_display_prompt`、`ensure_tree_loaded` 在 Remote 下零本地扫描且完全隔离持久化。
   - 单测：`src/ui/right_panel/tests.rs` 补充底边框 `remote:` 渲染（默认名/重命名/窄宽降级）与 `[refDir]` 隐藏测试；`src/db/service/tests/prompt_todo.rs` 补充 Remote Prompt 树 CRUD 与本地工作区完全隔离集成测试。
 
-- [ ] **5.2 Todo 面板适配（自动跟随、作用域列表、MoveTodo 弹窗）**
+- [x] **5.2 Todo 面板适配（自动跟随、作用域列表、MoveTodo 弹窗）**
   - 文件：`src/app/state/todo/scope.rs`、`src/app/overlay/move_todo.rs`、`src/app/update/todo/{scope.rs,move_dialog.rs}`、`src/ui/right_panel/todo/scope_list.rs`、`src/ui/overlay/move_todo.rs`
   - 关键改动：
     - `TodoScopeRow` 与 `MoveTodoTarget` 新增 `is_remote: bool`；

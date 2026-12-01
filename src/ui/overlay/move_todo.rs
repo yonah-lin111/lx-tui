@@ -412,12 +412,17 @@ fn render_row(frame: &mut Frame<'_>, area: Rect, y: u16, target: &MoveTodoTarget
     } else {
         "  ".to_string()
     };
+    let remote_prefix = if target.is_remote {
+        format!("{} ", text::WORKSPACE_REMOTE_ICON)
+    } else {
+        String::new()
+    };
     let closed_tag = if target.closed {
         text::TODO_SCOPE_CLOSED_TAG
     } else {
         ""
     };
-    let marker_w = marker.width();
+    let marker_w = marker.width() + remote_prefix.width();
     let closed_w = closed_tag.width();
     let avail = width.saturating_sub(marker_w);
     let (label_budget, draw_closed) = if target.closed && avail > closed_w {
@@ -426,10 +431,16 @@ fn render_row(frame: &mut Frame<'_>, area: Rect, y: u16, target: &MoveTodoTarget
         (avail, false)
     };
     let label = text::ellipsize_width(&target.label, label_budget);
-    let mut spans = vec![
-        Span::styled(marker, style::strong().patch(highlight)),
-        Span::styled(label, style::text().patch(highlight)),
-    ];
+    let label_style = if target.is_remote {
+        highlight.patch(style::workspace_remote())
+    } else {
+        style::text().patch(highlight)
+    };
+    let mut spans = vec![Span::styled(marker, style::strong().patch(highlight))];
+    if !remote_prefix.is_empty() {
+        spans.push(Span::styled(remote_prefix, label_style));
+    }
+    spans.push(Span::styled(label, label_style));
     if draw_closed {
         spans.push(Span::styled(closed_tag, style::muted().patch(highlight)));
     }
