@@ -18,10 +18,14 @@ fn remote_view_dom_ids_strict_three_inputs_and_no_external_urls() {
         "remote-status",
         "remote-hosts-summary",
         "remote-add-host-btn",
+        "remote-empty-add-btn",
+        "remote-resizer",
         "remote-hosts-list",
+        "remote-editor-empty",
         "remote-host-editor",
         "remote-editor-title",
         "remote-editor-close-btn",
+        "remote-editor-delete-btn",
         "remote-host-ip",
         "remote-host-username",
         "remote-host-password",
@@ -100,7 +104,8 @@ function makeEl(id) {{
 const els = {{}};
 for (const id of [
   'actions-remote', 'remote-status', 'remote-hosts-summary', 'remote-add-host-btn',
-  'remote-hosts-list', 'remote-host-editor', 'remote-editor-title', 'remote-editor-close-btn',
+  'remote-empty-add-btn', 'remote-hosts-list', 'remote-editor-empty', 'remote-host-editor',
+  'remote-editor-title', 'remote-editor-close-btn', 'remote-editor-delete-btn',
   'remote-host-ip', 'remote-host-username', 'remote-host-password', 'remote-host-password-toggle',
   'remote-host-key-row', 'remote-host-key-fp', 'remote-reset-host-key-btn', 'remote-reload-btn'
 ]) {{

@@ -71,7 +71,7 @@ function syncRemotePasswordRevealUi(revealed) {
   input.type = revealed ? 'text' : 'password';
   btn.setAttribute('aria-pressed', revealed ? 'true' : 'false');
   btn.setAttribute('aria-label', revealed ? t('Hide password') : t('Show password'));
-  btn.classList.toggle('is-revealed', revealed);
+  btn.classList.toggle('revealed', revealed);
 }
 
 function resetRemotePasswordReveal() {
@@ -86,8 +86,11 @@ function toggleRemotePasswordReveal() {
 
 function updateRemoteEditorFields() {
   const editor = document.getElementById('remote-host-editor');
+  const empty = document.getElementById('remote-editor-empty');
   if (!editor) { return; }
-  if (remoteEditingIndex < 0 || remoteEditingIndex >= remoteDraft.length) {
+  const hasSelection = remoteEditingIndex >= 0 && remoteEditingIndex < remoteDraft.length;
+  if (empty) { empty.classList.toggle('hidden', hasSelection); }
+  if (!hasSelection) {
     editor.classList.add('hidden');
     resetRemotePasswordReveal();
     return;
@@ -130,6 +133,16 @@ function updateRemoteEditorFields() {
   }
 }
 
+function remoteHostIsDirty(host) {
+  if (!host.id) { return true; }
+  const saved = remoteSavedConfig.find((item) => item.id === host.id);
+  if (!saved) { return true; }
+  return (host.ip || '').trim() !== (saved.ip || '').trim()
+    || (host.username || '').trim() !== (saved.username || '').trim()
+    || Boolean(host.password)
+    || Boolean(host.reset_host_key);
+}
+
 function renderRemoteHostsList() {
   const listEl = document.getElementById('remote-hosts-list');
   const summaryEl = document.getElementById('remote-hosts-summary');
@@ -141,47 +154,27 @@ function renderRemoteHostsList() {
 
   listEl.replaceChildren();
   if (remoteDraft.length === 0) {
-    listEl.appendChild(domEl('p', 'status', t('No remote hosts configured yet.')));
+    listEl.appendChild(domEl('p', 'nav-empty', t('No remote hosts configured yet.')));
     return;
   }
 
   remoteDraft.forEach((host, idx) => {
     const isEditing = idx === remoteEditingIndex;
-    const card = domEl('div', 'remote-host-card' + (isEditing ? ' is-editing' : ''));
-
-    const head = domEl('div', 'remote-host-head');
-    const titleWrap = domEl('div', 'remote-host-title');
-    titleWrap.appendChild(domEl('span', 'remote-host-name', remoteDisplayTarget(host)));
+    const isDirty = remoteHostIsDirty(host);
+    const item = domEl(
+      'button',
+      'nav-item' + (isEditing ? ' selected' : '') + (isDirty ? ' dirty' : '')
+    );
+    item.type = 'button';
+    item.appendChild(domEl('span', 'nav-slash', '@'));
+    item.appendChild(domEl('span', 'nav-name', remoteDisplayTarget(host)));
     if (host.host_key_fingerprint && !host.reset_host_key) {
-      titleWrap.appendChild(domEl('span', 'remote-badge', t('Host key trusted')));
+      item.appendChild(domEl('span', 'tag', t('Host key trusted')));
     } else if (host.reset_host_key) {
-      titleWrap.appendChild(domEl('span', 'remote-badge warn', t('Host key reset pending')));
+      item.appendChild(domEl('span', 'tag', t('Host key reset pending')));
     }
-
-    const actions = domEl('div', 'remote-host-actions');
-    const editBtn = domEl('button', 'ghost', t('Edit'));
-    editBtn.type = 'button';
-    editBtn.addEventListener('click', () => selectRemoteHost(idx));
-    const delBtn = domEl('button', 'ghost danger', t('Delete'));
-    delBtn.type = 'button';
-    delBtn.addEventListener('click', () => deleteRemoteHost(idx));
-    actions.appendChild(editBtn);
-    actions.appendChild(delBtn);
-
-    head.appendChild(titleWrap);
-    head.appendChild(actions);
-
-    const meta = domEl('div', 'remote-host-meta');
-    meta.appendChild(domEl('span', '', t('IP') + ': ' + ((host.ip || '').trim() || '—')));
-    meta.appendChild(domEl('span', '', t('Username') + ': ' + ((host.username || '').trim() || '—')));
-    const pwLabel = host.password
-      ? t('Password staged (unsaved)')
-      : (host.has_password ? t('Password saved') : t('Password required'));
-    meta.appendChild(domEl('span', '', pwLabel));
-
-    card.appendChild(head);
-    card.appendChild(meta);
-    listEl.appendChild(card);
+    item.addEventListener('click', () => selectRemoteHost(idx));
+    listEl.appendChild(item);
   });
 }
 
@@ -344,8 +337,16 @@ function ensureRemoteEventsBound() {
 
   const addBtn = document.getElementById('remote-add-host-btn');
   if (addBtn) { addBtn.addEventListener('click', addRemoteHost); }
+  const emptyAddBtn = document.getElementById('remote-empty-add-btn');
+  if (emptyAddBtn) { emptyAddBtn.addEventListener('click', addRemoteHost); }
   const closeBtn = document.getElementById('remote-editor-close-btn');
   if (closeBtn) { closeBtn.addEventListener('click', closeRemoteEditor); }
+  const deleteBtn = document.getElementById('remote-editor-delete-btn');
+  if (deleteBtn) {
+    deleteBtn.addEventListener('click', () => {
+      if (remoteEditingIndex >= 0) { deleteRemoteHost(remoteEditingIndex); }
+    });
+  }
   const pwToggle = document.getElementById('remote-host-password-toggle');
   if (pwToggle) { pwToggle.addEventListener('click', toggleRemotePasswordReveal); }
   const resetKeyBtn = document.getElementById('remote-reset-host-key-btn');

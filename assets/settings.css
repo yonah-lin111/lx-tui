@@ -17,7 +17,7 @@ nav.side .side-sub-tab { padding-left: 28px; font-size: 13px; }
 .view { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
 .view.hidden { display: none; }
 #view-general, #view-model, #view-sandbox { overflow-y: auto; }
-#view-openclaw, #view-remote { overflow-y: auto; }
+#view-openclaw { overflow-y: auto; }
 #view-todo { overflow-y: auto; }
 #view-deepseek, #view-gemini, #view-grok { overflow-y: auto; }
 h2 { font-size: 16px; margin: 0 0 16px; }
@@ -75,8 +75,8 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .editor-empty { display: flex; min-height: 280px; flex: 1 1 auto; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border: 1px dashed var(--border-strong); color: var(--muted); font-size: 12px; text-align: center; }
 #editor { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
 #editor.hidden { display: none; }
-#provider-editor, #mcp-editor, #skill-editor, #subagent-editor { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
-#provider-editor.hidden, #mcp-editor.hidden, #skill-editor.hidden, #subagent-editor.hidden { display: none; }
+#provider-editor, #mcp-editor, #skill-editor, #subagent-editor, #remote-host-editor { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
+#provider-editor.hidden, #mcp-editor.hidden, #skill-editor.hidden, #subagent-editor.hidden, #remote-host-editor.hidden { display: none; }
 .editor-head { display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px 12px; border-bottom: 1px solid var(--border); margin-bottom: 12px; padding-bottom: 8px; }
 .editor-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .editor-head .actions { margin: 0; }
@@ -233,20 +233,6 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .openclaw-paste-input { min-height: 54px; resize: vertical; font-size: 12px; }
 
 /* ===== Remote SSH Hosts ===== */
-.remote-section-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
-.remote-section-bar .status { margin-left: 0; }
-.remote-hosts-list { display: flex; flex-direction: column; gap: 8px; }
-.remote-host-card { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); background: var(--panel-raised); padding: 10px 12px; }
-.remote-host-card.is-editing { border-color: var(--accent); }
-.remote-host-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.remote-host-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.remote-host-name { font-weight: 600; color: var(--text); }
-.remote-host-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.remote-host-actions button { padding: 4px 10px; font-size: 12px; }
-.remote-host-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--muted); }
-.remote-badge { font-size: 11px; border: 1px solid var(--border-strong); padding: 1px 6px; color: var(--muted); }
-.remote-badge.warn { color: var(--warn); border-color: var(--warn); }
-.remote-host-editor { margin-top: 12px; margin-bottom: 0; background: var(--panel-raised); }
 .remote-host-key-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #remote-host-key-fp { overflow-wrap: anywhere; word-break: break-all; font-size: 12px; border: 1px solid var(--border-strong); padding: 2px 8px; background: var(--field); color: var(--text); }
 

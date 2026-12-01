@@ -953,7 +953,8 @@ function initSettingsView() {
     ['mcp-resizer', '#view-mcp .models-grid'],
     ['skill-resizer', '#view-skills .models-grid'],
     ['subagent-resizer', '#view-subagents .models-grid'],
-    ['hooks-resizer', '#view-hooks .models-grid']
+    ['hooks-resizer', '#view-hooks .models-grid'],
+    ['remote-resizer', '#view-remote .models-grid']
   ]) {
     let listWidth = 220;
     setupResizer(

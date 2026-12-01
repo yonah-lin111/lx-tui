@@ -1000,6 +1000,9 @@ const I18N_ZH = {
 
   // ===== Settings -> Remote =====
   'Remote Hosts': '远程主机',
+  'Remote hosts': '远程主机',
+  'Resize remote host list': '调整远程主机列表宽度',
+  'Select a host to edit.': '选择一台主机以编辑。',
   'Add Host': '添加主机',
   'Edit Host': '编辑主机',
   'New Host': '新建主机',
