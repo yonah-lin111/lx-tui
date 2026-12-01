@@ -115,10 +115,10 @@ const ctx = {{
     getElementById: (id) => els[id] || null,
     createElement: (tag) => makeEl(tag),
   }},
-  domEl: (tag, opts) => {{
+  domEl: (tag, className, text) => {{
     const el = makeEl(tag);
-    if (opts && opts.className) el.className = opts.className;
-    if (opts && opts.text !== undefined) el.textContent = opts.text;
+    if (className) el.className = className;
+    if (text !== undefined && text !== null) el.textContent = String(text);
     return el;
   }},
   t: (s) => s,
@@ -128,7 +128,8 @@ const ctx = {{
   actionBars: {{}},
   createActionBar: (_host, ctrl) => ctrl,
   refreshActionBars: () => {{}},
-  api: (method, path, body) => {{
+  api: (path, options) => {{
+    const method = (options && options.method) ? options.method : 'GET';
     if (method === 'GET' && path === '/api/remote') {{
       return Promise.resolve({{
         hosts: [{{
@@ -142,6 +143,7 @@ const ctx = {{
       }});
     }}
     if (method === 'PUT' && path === '/api/remote') {{
+      const body = JSON.parse((options && options.body) || '{{}}');
       lastPut = body;
       return Promise.resolve({{
         hosts: body.hosts.map((h, i) => ({{

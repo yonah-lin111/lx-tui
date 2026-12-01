@@ -141,49 +141,29 @@ function renderRemoteHostsList() {
 
   listEl.replaceChildren();
   if (remoteDraft.length === 0) {
-    listEl.appendChild(domEl('p', {
-      className: 'status',
-      text: t('No remote hosts configured yet.'),
-    }));
+    listEl.appendChild(domEl('p', 'status', t('No remote hosts configured yet.')));
     return;
   }
 
   remoteDraft.forEach((host, idx) => {
     const isEditing = idx === remoteEditingIndex;
-    const card = domEl('div', {
-      className: 'remote-host-card' + (isEditing ? ' is-editing' : ''),
-    });
+    const card = domEl('div', 'remote-host-card' + (isEditing ? ' is-editing' : ''));
 
-    const head = domEl('div', {className: 'remote-host-head'});
-    const titleWrap = domEl('div', {className: 'remote-host-title'});
-    titleWrap.appendChild(domEl('span', {
-      className: 'remote-host-name',
-      text: remoteDisplayTarget(host),
-    }));
+    const head = domEl('div', 'remote-host-head');
+    const titleWrap = domEl('div', 'remote-host-title');
+    titleWrap.appendChild(domEl('span', 'remote-host-name', remoteDisplayTarget(host)));
     if (host.host_key_fingerprint && !host.reset_host_key) {
-      titleWrap.appendChild(domEl('span', {
-        className: 'remote-badge',
-        text: t('Host key trusted'),
-      }));
+      titleWrap.appendChild(domEl('span', 'remote-badge', t('Host key trusted')));
     } else if (host.reset_host_key) {
-      titleWrap.appendChild(domEl('span', {
-        className: 'remote-badge warn',
-        text: t('Host key reset pending'),
-      }));
+      titleWrap.appendChild(domEl('span', 'remote-badge warn', t('Host key reset pending')));
     }
 
-    const actions = domEl('div', {className: 'remote-host-actions'});
-    const editBtn = domEl('button', {
-      type: 'button',
-      className: 'ghost',
-      text: t('Edit'),
-    });
+    const actions = domEl('div', 'remote-host-actions');
+    const editBtn = domEl('button', 'ghost', t('Edit'));
+    editBtn.type = 'button';
     editBtn.addEventListener('click', () => selectRemoteHost(idx));
-    const delBtn = domEl('button', {
-      type: 'button',
-      className: 'ghost danger',
-      text: t('Delete'),
-    });
+    const delBtn = domEl('button', 'ghost danger', t('Delete'));
+    delBtn.type = 'button';
     delBtn.addEventListener('click', () => deleteRemoteHost(idx));
     actions.appendChild(editBtn);
     actions.appendChild(delBtn);
@@ -191,17 +171,13 @@ function renderRemoteHostsList() {
     head.appendChild(titleWrap);
     head.appendChild(actions);
 
-    const meta = domEl('div', {className: 'remote-host-meta'});
-    meta.appendChild(domEl('span', {
-      text: t('IP') + ': ' + ((host.ip || '').trim() || '—'),
-    }));
-    meta.appendChild(domEl('span', {
-      text: t('Username') + ': ' + ((host.username || '').trim() || '—'),
-    }));
+    const meta = domEl('div', 'remote-host-meta');
+    meta.appendChild(domEl('span', '', t('IP') + ': ' + ((host.ip || '').trim() || '—')));
+    meta.appendChild(domEl('span', '', t('Username') + ': ' + ((host.username || '').trim() || '—')));
     const pwLabel = host.password
       ? t('Password staged (unsaved)')
       : (host.has_password ? t('Password saved') : t('Password required'));
-    meta.appendChild(domEl('span', {text: pwLabel}));
+    meta.appendChild(domEl('span', '', pwLabel));
 
     card.appendChild(head);
     card.appendChild(meta);
@@ -321,7 +297,7 @@ function loadRemote(force) {
   if (!force && remoteLoadingPromise) {
     return remoteLoadingPromise;
   }
-  const promise = api('GET', '/api/remote')
+  const promise = api('/api/remote')
     .then((payload) => {
       applyRemoteServerPayload(payload);
     })
@@ -348,7 +324,7 @@ function saveRemote() {
       reset_host_key: Boolean(host.reset_host_key),
     })),
   };
-  return api('PUT', '/api/remote', payload).then((saved) => {
+  return api('/api/remote', {method: 'PUT', body: JSON.stringify(payload)}).then((saved) => {
     applyRemoteServerPayload(saved);
     showToast(t('Remote hosts saved'));
   });
