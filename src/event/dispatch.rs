@@ -7,15 +7,15 @@ use std::time::Instant;
 use crate::app::state::AppState;
 use crate::app::update;
 use crate::db::service::Persistence;
-use crate::pty::PtySession;
 use crate::tiling::PaneId;
 
+use super::remote::PaneSession;
 use super::{AppEvent, chat, inventory, session};
 
 pub(crate) fn handle_app_event(
     message: AppEvent,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     git_inflight: &mut HashSet<PathBuf>,
     chat_streams: &mut chat::ChatStreams,
     persistence: &Persistence,
@@ -352,5 +352,7 @@ pub(crate) fn handle_app_event(
             }
         }
         AppEvent::AgentWorktreeCwdsSynced { .. } => {}
+        AppEvent::RemoteConnected { mut session, .. } => session.kill(),
+        AppEvent::RemoteConnectFailed { .. } => {}
     }
 }

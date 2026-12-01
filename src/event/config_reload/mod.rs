@@ -91,6 +91,7 @@ pub(crate) struct ConfigPaths {
     pub openclaw: Option<PathBuf>,
     pub todo: Option<PathBuf>,
     pub ai_web: Option<PathBuf>,
+    pub remote: Option<PathBuf>,
 }
 
 impl ConfigPaths {
@@ -113,6 +114,7 @@ impl ConfigPaths {
             openclaw: crate::config::openclaw::openclaw_config_path().ok(),
             todo: crate::config::todo::todo_config_path().ok(),
             ai_web: crate::config::web::ai_web_config_path().ok(),
+            remote: crate::config::remote::remote_config_path().ok(),
         }
     }
 }
@@ -130,6 +132,7 @@ pub(crate) struct ReloadReport {
     pub openclaw: bool,
     pub todo: bool,
     pub ai_web: bool,
+    pub remote: bool,
 }
 
 impl ReloadReport {
@@ -145,6 +148,7 @@ impl ReloadReport {
             || self.openclaw
             || self.todo
             || self.ai_web
+            || self.remote
     }
 }
 
@@ -164,6 +168,7 @@ pub(crate) struct DiskConfigWatcher {
     openclaw: Option<FileStamp>,
     todo: Option<FileStamp>,
     ai_web: Option<FileStamp>,
+    remote: Option<FileStamp>,
     project_mcps: BTreeMap<PathBuf, Option<FileStamp>>,
     project_hooks: BTreeMap<PathBuf, Option<FileStamp>>,
 }
@@ -190,6 +195,7 @@ impl DiskConfigWatcher {
             openclaw: None,
             todo: None,
             ai_web: None,
+            remote: None,
             project_mcps: BTreeMap::new(),
             project_hooks: BTreeMap::new(),
         };
@@ -227,6 +233,7 @@ impl DiskConfigWatcher {
         let openclaw = self.reload_openclaw(state, streams);
         let todo = self.reload_todo(state);
         let ai_web = self.reload_ai_web(state);
+        let remote = self.reload_remote(state);
         super::chat::hybrid::reload_configured_defaults(state, streams);
         inventory::refresh_agents_md(state, persistence);
         self.snapshot_stamps(&roots);
@@ -241,6 +248,7 @@ impl DiskConfigWatcher {
             openclaw,
             todo,
             ai_web,
+            remote,
         }
     }
 
@@ -334,6 +342,12 @@ impl DiskConfigWatcher {
             report.ai_web = self.reload_ai_web(state);
         }
 
+        let next_remote = stamp_opt(self.paths.remote.as_deref());
+        if next_remote != self.remote {
+            self.remote = next_remote;
+            report.remote = self.reload_remote(state);
+        }
+
         report
     }
 
@@ -350,6 +364,7 @@ impl DiskConfigWatcher {
         self.openclaw = stamp_opt(self.paths.openclaw.as_deref());
         self.todo = stamp_opt(self.paths.todo.as_deref());
         self.ai_web = stamp_opt(self.paths.ai_web.as_deref());
+        self.remote = stamp_opt(self.paths.remote.as_deref());
         self.project_mcps = collect_project_mcp_stamps(project_roots);
         self.project_hooks = collect_project_hook_stamps(project_roots);
     }
@@ -522,6 +537,26 @@ impl DiskConfigWatcher {
             }
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "web.json reload failed; keeping previous prompts");
+                false
+            }
+        }
+    }
+
+    /// 重读 `config/remote.json`；损坏 JSON / 校验失败时保留当前远程主机配置。
+    fn reload_remote(&self, state: &mut AppState) -> bool {
+        let Some(path) = self.paths.remote.as_deref() else {
+            return false;
+        };
+        match crate::config::remote::load_remote_or_default(path) {
+            Ok(next) => {
+                let changed = state.remote_config != next;
+                if changed {
+                    state.remote_config = next;
+                }
+                changed
+            }
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "remote.json reload failed; keeping previous hosts");
                 false
             }
         }

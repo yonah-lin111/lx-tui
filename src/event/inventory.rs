@@ -139,6 +139,9 @@ pub(crate) fn drain_settings_events(
             SettingsEvent::AiWebPromptsChanged(updated) => {
                 state.ai_web_prompts = *updated;
             }
+            SettingsEvent::RemoteChanged(updated) => {
+                state.remote_config = *updated;
+            }
         }
         changed = true;
     }

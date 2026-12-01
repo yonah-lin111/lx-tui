@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use alacritty_terminal::term::TermMode;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use super::remote::PaneSession;
 use crate::app::actions::OverlayKey;
 use crate::app::overlay::Overlay;
 use crate::app::state::{AppState, PaneView};
 use crate::app::update;
 use crate::input::{self, Routed, TodoKey};
-use crate::pty::PtySession;
 use crate::tiling::PaneId;
 use crate::ui;
 
@@ -22,7 +22,7 @@ use super::session::{Geometry, ensure_workspace_visible, reveal_active_tab, writ
 pub(crate) fn handle_key_event(
     key: KeyEvent,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     geometry: &Geometry,
     cache: &mut ui::RenderCache,
     dirty: &mut bool,
@@ -427,7 +427,7 @@ fn is_ctrl_q(key: KeyEvent) -> bool {
 pub(crate) fn handle_paste_event(
     text: String,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     dirty: &mut bool,
 ) {
     // 浮层打开时粘贴只进入当前浮层的单行输入框，绝不穿透到底层终端。

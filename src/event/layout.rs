@@ -5,9 +5,9 @@ use std::time::Instant;
 
 use tokio::sync::mpsc;
 
+use super::remote::PaneSession;
 use crate::app::state::{AppState, PaneKind};
 use crate::db::service::Persistence;
-use crate::pty::PtySession;
 use crate::tiling::PaneId;
 
 use super::{AppEvent, session};
@@ -29,7 +29,7 @@ pub(crate) fn restoring_agent_due(state: &AppState, now: Instant) -> bool {
 pub(crate) fn pump_with_layout_sync(
     state: &mut AppState,
     persistence: &mut Persistence,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
 ) -> bool {
     let changed = persistence.pump(state);

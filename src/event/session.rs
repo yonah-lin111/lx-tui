@@ -22,6 +22,7 @@ use crate::ui;
 use crate::ui::text;
 
 use super::AppEvent;
+use super::remote::PaneSession;
 
 /// PTY 输出后的 cwd 去抖检查延迟。
 pub(crate) const CWD_CHECK_DELAY: Duration = Duration::from_millis(300);
@@ -101,7 +102,7 @@ pub(crate) fn current_geometry(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_layout_geometry(
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     ui_cache: &mut ui::RenderCache,
     geometry: &Geometry,
     last_rects: &mut Vec<(PaneId, Rect)>,
@@ -151,12 +152,12 @@ pub(crate) fn sync_layout_geometry(
 /// 工作区路径在生命周期内不可变，不随窗格 cwd 漂移；窗格退出或读不到 cwd 时保持原值。
 pub(crate) fn poll_process_cwds(
     state: &mut AppState,
-    sessions: &HashMap<PaneId, PtySession>,
+    sessions: &HashMap<PaneId, PaneSession>,
 ) -> bool {
     let home = home_dir();
     let mut changed = false;
     for id in state.all_pane_ids() {
-        let shell_pid = sessions.get(&id).and_then(PtySession::process_id);
+        let shell_pid = sessions.get(&id).and_then(PaneSession::process_id);
         let agent_pid = state
             .pane_anywhere(id)
             .and_then(|pane| pane.terminal_agent_pid);
@@ -180,7 +181,7 @@ pub(crate) fn poll_process_cwds(
 #[cfg(test)]
 pub(crate) fn poll_active_agents(
     state: &mut AppState,
-    sessions: &HashMap<PaneId, PtySession>,
+    sessions: &HashMap<PaneId, PaneSession>,
 ) -> bool {
     poll_active_agents_at(state, sessions, Instant::now())
 }
@@ -189,7 +190,7 @@ pub(crate) fn poll_active_agents(
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn poll_active_agents_at(
     state: &mut AppState,
-    sessions: &HashMap<PaneId, PtySession>,
+    sessions: &HashMap<PaneId, PaneSession>,
     now: Instant,
 ) -> bool {
     poll_active_agents_with_tracker(state, sessions, now, None)
@@ -198,7 +199,7 @@ pub(crate) fn poll_active_agents_at(
 /// 终端 Agent 轮询并同步前台进程 PID / argv 到 `AgentSessionTracker`。
 pub(crate) fn poll_active_agents_with_tracker(
     state: &mut AppState,
-    sessions: &HashMap<PaneId, PtySession>,
+    sessions: &HashMap<PaneId, PaneSession>,
     now: Instant,
     mut tracker: Option<&mut super::agent_session::AgentSessionTracker>,
 ) -> bool {
@@ -226,7 +227,7 @@ pub(crate) fn poll_active_agents_with_tracker(
         }
         let proc_info = sessions
             .get(&id)
-            .and_then(PtySession::process_id)
+            .and_then(PaneSession::process_id)
             .and_then(crate::platform::foreground_process_info);
         let snapshot = proc_info.as_ref().and_then(|info| {
             let lines = pane.terminal.tail_lines(STATE_TAIL_LINES);
@@ -336,11 +337,16 @@ fn derive_manual_agent_command(
 
 static NEXT_PTY_TOKEN: AtomicU64 = AtomicU64::new(1);
 
+/// 分配单调递增的窗格会话代次令牌（本地 PTY 与远端 SSH 共用）。
+pub(crate) fn next_session_token() -> u64 {
+    NEXT_PTY_TOKEN.fetch_add(1, Ordering::Relaxed)
+}
+
 /// 执行终端 PTY 生命周期效应（`RestartPanePty`）：先杀掉并移除旧 PTY，再立即原地重建。
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_pty_effects(
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
 ) -> bool {
     apply_pty_effects_with_host(state, sessions, sender, None)
@@ -349,7 +355,7 @@ pub(crate) fn apply_pty_effects(
 /// 执行终端 PTY 生命周期效应并透传宿主数据库路径。
 pub(crate) fn apply_pty_effects_with_host(
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
     host_db: Option<&Path>,
 ) -> bool {
@@ -359,7 +365,7 @@ pub(crate) fn apply_pty_effects_with_host(
 /// 执行终端 PTY 生命周期效应，并在重启窗格时清理会话追踪器状态。
 pub(crate) fn apply_pty_effects_with_tracker(
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
     host_db: Option<&Path>,
     mut tracker: Option<&mut super::agent_session::AgentSessionTracker>,
@@ -398,7 +404,7 @@ pub(crate) fn apply_pty_effects_with_tracker(
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn reconcile_sessions(
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
 ) {
     reconcile_sessions_with_host(state, sessions, sender, None);
@@ -407,7 +413,7 @@ pub(crate) fn reconcile_sessions(
 /// 按状态对齐 PTY 会话并向新启动窗格注入 `LX_TUI_HOST_EXE` / `LX_TUI_HOST_DB`。
 pub(crate) fn reconcile_sessions_with_host(
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     sender: &mpsc::UnboundedSender<AppEvent>,
     host_db: Option<&Path>,
 ) -> bool {
@@ -448,7 +454,7 @@ pub(crate) fn reconcile_sessions_with_host(
         match result {
             Ok(mut session) => {
                 session.set_token(token);
-                sessions.insert(id, session);
+                sessions.insert(id, PaneSession::Local(session));
                 let spawn_now = Instant::now();
                 if let Some(pane) = state.pane_mut_anywhere(id) {
                     if let Some(launch) = pane.pending_launch.as_mut() {
@@ -467,7 +473,7 @@ pub(crate) fn reconcile_sessions_with_host(
 
 /// 随几何变化同步 PTY 窗口尺寸。
 pub(crate) fn resize_sessions(
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     rects: &[(PaneId, Rect)],
 ) {
     for (id, rect) in rects {
@@ -483,7 +489,7 @@ pub(crate) fn resize_sessions(
 /// 处理 PTY 读线程回传的输出字节；仅当会话代号仍匹配当前活跃 PTY 时喂入终端。
 pub(crate) fn handle_pane_output(
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     id: PaneId,
     token: u64,
     bytes: &[u8],
@@ -502,7 +508,7 @@ pub(crate) fn handle_pane_output(
 /// 处理 PTY 读线程回传的退出事件；丢弃已被重启/替换的旧 PTY 迟到 EOF。
 pub(crate) fn handle_pane_exit(
     state: &mut AppState,
-    sessions: &HashMap<PaneId, PtySession>,
+    sessions: &HashMap<PaneId, PaneSession>,
     id: PaneId,
     token: u64,
 ) {
@@ -515,7 +521,7 @@ pub(crate) fn handle_pane_exit(
 }
 
 /// 向指定窗格对应的 PTY 会话写入字节。
-pub(crate) fn write_to_pane(sessions: &mut HashMap<PaneId, PtySession>, id: PaneId, bytes: &[u8]) {
+pub(crate) fn write_to_pane(sessions: &mut HashMap<PaneId, PaneSession>, id: PaneId, bytes: &[u8]) {
     if let Some(session) = sessions.get_mut(&id)
         && let Err(error) = session.write(bytes)
     {
@@ -529,7 +535,7 @@ pub(crate) fn write_to_pane(sessions: &mut HashMap<PaneId, PtySession>, id: Pane
 /// 时清掉队列并提示，保留空白终端供用户手动输入。
 pub(crate) fn flush_pending_agent_launches(
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
 ) -> bool {
     flush_pending_agent_launches_at(state, sessions, Instant::now())
 }
@@ -537,7 +543,7 @@ pub(crate) fn flush_pending_agent_launches(
 /// 到期判断与写入的显式时刻版本：测试不依赖真实时钟。
 pub(crate) fn flush_pending_agent_launches_at(
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     now: Instant,
 ) -> bool {
     let mut launches = Vec::new();

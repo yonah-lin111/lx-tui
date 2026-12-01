@@ -10,7 +10,7 @@ use crate::app::overlay::Overlay;
 use crate::app::state::{AppState, CardTarget, PaneView, TaskTab};
 use crate::app::update;
 use crate::config::Config;
-use crate::pty::PtySession;
+use crate::event::remote::PaneSession;
 use crate::tiling::PaneId;
 use crate::ui;
 
@@ -582,7 +582,7 @@ pub(super) fn handle_lx_ctrl_right_click(
 pub(super) fn forward_nested_lx_right_click(
     mouse: &MouseEvent,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     rects: &[(PaneId, Rect)],
     dirty: &mut bool,
 ) -> bool {

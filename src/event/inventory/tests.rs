@@ -491,4 +491,27 @@ fn drain_settings_events_applies_openclaw_changed() {
         None,
     ));
     assert_eq!(state.ai_web_prompts, next_prompts);
+
+    let next_remote = crate::config::remote::RemoteSettings {
+        hosts: vec![crate::config::remote::RemoteHostConfig {
+            id: "remote-1".into(),
+            ip: "192.168.1.20".into(),
+            username: "ubuntu".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    tx.send(SettingsEvent::RemoteChanged(Box::new(next_remote.clone())))
+        .expect("send RemoteChanged");
+    assert!(drain_settings_events(
+        &mut rx,
+        &mut state,
+        &persistence,
+        &mut config,
+        &mut commands_reload,
+        &mut skills_reload,
+        &mut mcp_statuses,
+        None,
+    ));
+    assert_eq!(state.remote_config, next_remote);
 }

@@ -117,6 +117,26 @@ pub(super) fn handle_overlay_scrollbar_press(
         }
         return true;
     }
+    if let Some(Overlay::RemoteConnect(dialog)) = state.overlay.as_ref()
+        && let Some(shell) = ui::overlay::remote_connect_shell(screen, dialog.rows.len())
+        && let Some(bar) = ui::overlay::remote_connect_scrollbar(&shell, dialog)
+        && bar.track.contains((mouse.column, mouse.row).into())
+    {
+        match ui::widgets::scrollbar::thumb_grab_offset(&bar, mouse.row) {
+            Some(grab) => {
+                if let Some(Overlay::RemoteConnect(dialog)) = state.overlay.as_mut() {
+                    dialog.scroll_drag = Some(grab);
+                }
+            }
+            None => {
+                let offset = ui::widgets::scrollbar::offset_from_track_row(&bar, mouse.row);
+                if update::set_remote_connect_viewport(state, offset, bar.visible) {
+                    *dirty = true;
+                }
+            }
+        }
+        return true;
+    }
     if let Some(Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
         && let Some(shell) = ui::overlay::move_todo_shell(screen, dialog)
         && let Some(bar) = ui::overlay::move_todo_scrollbar(&shell, dialog)

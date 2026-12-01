@@ -2,6 +2,7 @@
 
 pub(crate) mod agent_session;
 pub(crate) mod agent_worktree;
+mod app_event;
 pub(crate) mod chat;
 pub(crate) mod cleanup;
 pub(crate) mod commands;
@@ -14,10 +15,12 @@ mod layout;
 pub(crate) mod mouse;
 pub(crate) mod overlay;
 mod paste;
+pub(crate) mod remote;
 pub(crate) mod session;
 mod standalone;
 mod trust;
 
+pub use app_event::AppEvent;
 pub use chat::web::report::{WebReportHandoff, consume_web_report_handoff};
 pub(crate) use dispatch::handle_app_event;
 pub use standalone::{run_standalone, run_standalone_with_session};
@@ -38,227 +41,18 @@ use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 
-use crate::app::markdown::MentionEntry;
 use crate::app::state::AppState;
 use crate::app::update;
 use crate::chat::process::ProcessUiEvent;
 use crate::config::Config;
 use crate::db::service::Persistence;
 use crate::mcp::McpEvent;
-use crate::pty::PtySession;
 use crate::settings::service::{McpStatusView, SettingsEvent, SettingsService};
 use crate::tiling::PaneId;
 use crate::tui::Tui;
 use crate::ui;
 
-/// 应用级事件：后台任务（PTY 读线程、提及扫描与 git 查询）经此汇入主循环。
-#[derive(Debug)]
-pub enum AppEvent {
-    PaneOutput(PaneId, u64, Vec<u8>),
-    PaneExit(PaneId, u64),
-    MentionScanned {
-        /// 发起扫描的 prompt 编辑器标识；结果按此路由到显示中或挂起的草稿。
-        prompt: PaneId,
-        generation: u64,
-        entries: Vec<MentionEntry>,
-    },
-    /// lx 输入框 `@` 面板的目录扫描结果；按窗格、编辑器归属、代号与根路由。
-    LxMentionScanned {
-        pane: PaneId,
-        owner: update::MentionScanOwner,
-        generation: u64,
-        root: PathBuf,
-        entries: Vec<MentionEntry>,
-    },
-    /// 首页 skill 计数：后台预扫描完成。
-    SkillsLoaded {
-        root: Option<PathBuf>,
-        total: usize,
-        errors: usize,
-        entries: Vec<crate::skills::SkillEntry>,
-    },
-    /// 工作区 git 元数据查询结果。
-    GitRefreshed {
-        cwd: PathBuf,
-        result: crate::app::update::GitRefresh,
-    },
-    /// 信任检查的仓库根解析结果；主循环以其重新入队信任检查。
-    TrustRootResolved {
-        path: PathBuf,
-        root: PathBuf,
-        trigger: crate::app::trust::TrustTrigger,
-    },
-    /// prompt 模板块绑定用的 worktree 候选查询结果。
-    PromptWorktreeListed {
-        repo_root: PathBuf,
-        candidates: Vec<crate::app::markdown::WorktreeCandidate>,
-        failed: bool,
-    },
-    /// 引用文件夹内容扫描结果。
-    ReferencedScanned {
-        id: u64,
-        outcome: Result<crate::app::referenced::ReferencedScanOutcome, ()>,
-    },
-    /// 引用文件夹新增路径后台校验结果：规范化绝对路径或失败原因（含重复）。
-    ReferencedValidated {
-        id: u64,
-        outcome: Result<PathBuf, crate::app::referenced::PathValidation>,
-    },
-    /// lx 聊天网络流事件（delta / finished）；按 request key 过滤。
-    ChatNet(chat::ChatNetEvent),
-    /// 旁路问答（`/btw`）的加载、提交与回答状态回投。
-    Btw(chat::btw::BtwEvent),
-    /// lx agent loop 的工具调用握手（pending/running/结果落库 ack）。
-    /// 事件层在 DB 与状态都就绪后才回执，因此 loop 拿到 ticket 才执行文件 IO。
-    AgentHost(chat::AgentHostEvent),
-    /// 子 agent 轮次终态（需要 DB，回投事件循环结算）。
-    SubagentFinished {
-        key: crate::app::state::RequestKey,
-        reason: crate::chat::events::StopReason,
-        /// 多步累计 Token 预算耗尽（子轮专用）；与普通取消区分。
-        budget_exceeded: bool,
-        usage: crate::db::chat::Usage,
-        billing: crate::db::chat::Usage,
-        /// 整轮累计吞吐（tok/s 口径）。
-        throughput: crate::chat::agent_loop::TurnThroughput,
-    },
-    /// 子 agent 运行时自动压缩完成：把摘要作为 compact 检查点写入 DB 并挂到子 agent 面板。
-    SubagentAutoCompact {
-        key: crate::app::state::RequestKey,
-        notice: crate::chat::compact::AutoCompactNotice,
-        reply: Option<tokio::sync::oneshot::Sender<Result<(), crate::chat::agent_loop::HostError>>>,
-    },
-    /// 子 agent `wait_agent` 到期：事件层读库结算并回执。
-    SubagentWaitReady {
-        key: crate::app::state::RequestKey,
-        targets: Vec<String>,
-        timed_out: bool,
-        all: bool,
-        mode: crate::chat::agent::WaitMode,
-        timeout_ms: u64,
-        auto_continue: bool,
-        reply: tokio::sync::oneshot::Sender<
-            Result<crate::chat::agent::SubagentOutcome, crate::chat::agent_loop::HostError>,
-        >,
-    },
-    /// 会话运行实例被回收后其进程的终态快照；停止在后台执行，终态必须回投落库。
-    ProcessesReaped {
-        workspace: PathBuf,
-        epoch: String,
-        snapshots: Vec<crate::chat::process::ProcessSnapshot>,
-    },
-    /// `/compact` 的后台执行结果（摘要请求 + 检查点事务）。
-    CompactFinished {
-        pane: PaneId,
-        session_id: String,
-        /// 会话 DB 工作区键（回执重载只认它）。
-        workspace: PathBuf,
-        /// 发起时的 operation id：迟到回执不得覆盖更新的一次执行。
-        operation_id: String,
-        outcome: chat::compact::CompactOutcome,
-    },
-    /// compact 撤销的后台执行结果（只切检查点状态与指针）。
-    CompactReverted {
-        pane: PaneId,
-        session_id: String,
-        /// 发起时冻结的会话 DB 工作区键；回执不得按当前窗格重新解析。
-        workspace: PathBuf,
-        /// 发起时的 operation id：迟到回执不得覆盖更新的一次执行。
-        operation_id: String,
-        outcome: Result<(), String>,
-    },
-    /// 最新轮次撤销的后台执行结果（文件恢复 + 最终事务）。
-    RewindFinished {
-        pane: PaneId,
-        session_id: String,
-        /// 发起时冻结的会话 DB 工作区键（回执重载只认它）。
-        workspace: std::path::PathBuf,
-        /// 发起时的 operation id：迟到回执不得覆盖更新的一次执行。
-        operation_id: String,
-        outcome: chat::RewindOutcome,
-    },
-    /// 本地命令 spawn 成功：登记进程 ID，按修订号决定是否清空草稿。
-    UserShellSpawned {
-        pane: PaneId,
-        generation: u64,
-        message_id: String,
-        process_id: u64,
-    },
-    /// 本地命令 spawn 失败：记录失败原因，保留草稿可重试。
-    UserShellSpawnFailed {
-        pane: PaneId,
-        generation: u64,
-        message_id: String,
-        code: String,
-    },
-    /// `lx` 会话自动标题或 Prompt 模板块 `/title` 后台生成完成。
-    TitleGenerated(chat::TitleGeneratedEvent),
-    /// 会话回顾（recap）后台生成完成。
-    RecapGenerated(chat::recap::RecapGeneratedEvent),
-    /// `/connect` 快捷连接的后台结果（凭证保存、OAuth 回调）。
-    Connect(chat::connect::ConnectEvent),
-    /// AI Web 后台会话事件（会话绑定、历史列表、历史加载与错误提示）。
-    AiWeb(chat::web::AiWebEvent),
-    /// OpenClaw Gateway 后台客户端事件（携带来源主机 ID）。
-    OpenClaw(crate::openclaw::GatewayOpenClawEvent),
-    /// OpenClaw 本机配置探测结果回投。
-    OpenClawAutoDetected {
-        pane: PaneId,
-        detection: Option<crate::config::openclaw::LocalOpenClawDetection>,
-    },
-    /// OpenClaw 后台异步操作产生的窗格内反馈 Toast（如超限附件路径降级）。
-    OpenClawToast {
-        pane: PaneId,
-        kind: crate::app::toast::ToastKind,
-        message: String,
-    },
-    /// 远程 OpenClaw 附件打包失败拦截：不发送消息、回滚乐观轮次、恢复草稿并弹窗格错误 Toast。
-    OpenClawRemoteAttachmentRejected {
-        pane: PaneId,
-        draft: String,
-        reason: String,
-    },
-    /// 远程 OpenClaw 附件自动压缩或文件夹打包完成后的窗格内提示 Toast。
-    OpenClawRemoteAttachmentNote {
-        pane: PaneId,
-        message: String,
-    },
-    /// Hybrid 外部 ACP Agent 异步事件（流式更新、等待就绪、轮次完成、启动/恢复就绪）。
-    HybridAcp(chat::hybrid::HybridAcpEvent),
-    /// 侧栏 Agents `Bind session` 弹窗历史会话异步列表回投。
-    AgentSessionsListed {
-        request_id: u64,
-        pane: PaneId,
-        kind: crate::detect::AgentKind,
-        sessions: Vec<crate::agent_session::AgentSessionSummary>,
-    },
-    /// 运行中 Agent 切会话后台追踪结果回投。
-    AgentSessionSynced {
-        generation: u64,
-        updates: Vec<crate::agent_session::matcher::SessionBindingUpdate>,
-        last_seen_ts: HashMap<(String, crate::detect::AgentKind), i64>,
-    },
-    /// 后台从 CLI 会话元数据补采的 Agent 工作目录回投。
-    AgentWorktreeCwdsSynced {
-        generation: u64,
-        updates: Vec<agent_worktree::SessionCwdUpdate>,
-    },
-    /// 运行时 Hook 开始执行（驱动 `chat_bar` 与 300ms 呼吸态防闪烁）。
-    HookStarted {
-        pane: PaneId,
-        session_id: String,
-        summary: crate::chat::hooks::HookRunSummary,
-    },
-    /// 运行时 Hook 执行完成（更新实时卡片并按需落库 `agent_hook_event`）。
-    HookCompleted {
-        pane: PaneId,
-        workspace: PathBuf,
-        session_id: String,
-        summary: crate::chat::hooks::HookRunSummary,
-        contexts: Vec<crate::chat::hooks::HookContextPayload>,
-        persist: bool,
-    },
-}
+use remote::PaneSession;
 
 /// 最小帧间隔；PTY 洪峰经此合并。
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
@@ -354,6 +148,10 @@ async fn run_loop(
             crate::config::web::AiWebPromptsConfig::default()
         }
     };
+    state.remote_config = crate::config::remote::load_remote().unwrap_or_else(|error| {
+        tracing::warn!(%error, "loading remote.json failed; using defaults");
+        crate::config::remote::RemoteSettings::default()
+    });
     let (_, _, used_auto_detect) =
         crate::config::openclaw::effective_connection_params(&state.openclaw_config);
     state.openclaw.used_auto_detect = used_auto_detect;
@@ -364,7 +162,8 @@ async fn run_loop(
     let mut last_prompt_workspace = state.prompt_workspace();
     session::initialize_layout_widths(tui, state, &config)?;
     let (sender, mut receiver) = mpsc::unbounded_channel::<AppEvent>();
-    let mut sessions: HashMap<PaneId, PtySession> = HashMap::new();
+    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
+    let mut remote_mgr = remote::RemoteConnectManager::new();
     let mut events = EventStream::new();
     let mut dirty = true;
     let mut last_draw = Instant::now();
@@ -433,6 +232,7 @@ async fn run_loop(
         if session::reconcile_sessions_with_host(state, &mut sessions, &sender, host_db.as_deref())
         {
             cleanup::prune_pane_caches(state, &mut agent_session_tracker, &mut ui_cache);
+            remote_mgr.prune_to_live_panes(&state.all_pane_ids().into_iter().collect());
         }
         // 新建 Agent 标签等到 PTY 就绪且延时到点后再写入启动命令。
         if session::flush_pending_agent_launches(state, &mut sessions) {
@@ -557,6 +357,13 @@ async fn run_loop(
             &sender,
             host_db.as_deref(),
             Some(&mut agent_session_tracker),
+        );
+        dirty |= remote::apply_remote_effects(
+            state,
+            &mut sessions,
+            &mut remote_mgr,
+            &sender,
+            host_db.as_deref(),
         );
         dirty |= chat::hooks::apply_hook_effects(state, &mut chat_streams, &mut disk_config);
         dirty |= chat::hooks::sync_missing_hooks_catalog(state, &mut chat_streams);
@@ -885,6 +692,18 @@ async fn run_loop(
                             }
                             continue;
                         }
+                        let host_db = persistence.database_path();
+                        let Some(message) = remote::try_handle_remote_event(
+                            message,
+                            state,
+                            &mut sessions,
+                            &mut remote_mgr,
+                            &mut disk_config,
+                            &sender,
+                            host_db.as_deref(),
+                        ) else {
+                            continue;
+                        };
                         handle_app_event(
                             message,
                             state,
@@ -918,6 +737,7 @@ async fn run_loop(
         }
     }
 
+    remote_mgr.abort_all();
     cleanup::shutdown_for_exit(
         state,
         Some(&mut sessions),
@@ -933,7 +753,7 @@ async fn run_loop(
 fn handle_terminal_event(
     event: TerminalEvent,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     geometry: &session::Geometry,
     config: &Config,
     cache: &mut ui::RenderCache,

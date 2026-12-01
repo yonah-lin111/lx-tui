@@ -93,23 +93,23 @@
 
 ## P5. 事件循环、会话替换、键鼠路由与资源清理（`src/event/`）
 
-- [ ] 新建 `src/event/remote.rs` 并在 `src/event/mod.rs` 注册：
-  - [ ] 定义 `PaneSession::{Local(PtySession), Remote(RemoteSshSession)}`（提供 `token` / `write` / `resize` / `process_id` / `is_remote` / `kill`）。
-  - [ ] 实现 `RemoteConnectManager`（管理按 `PaneId` 追踪的在途 `(connect_id, JoinHandle)`，提供 `start` / `take_if_matching` / `cancel` / `prune_to_live_panes` / `abort_all`）。
-  - [ ] 实现 `apply_remote_effects`、`handle_remote_connected`（含 TOFU 指纹回写与旧会话释放、清屏、`Terminal::new` 与尺寸对齐）、`handle_remote_connect_failed`、`handle_remote_session_exit`（释放远程会话、清理 `pane.remote`、重置 `Terminal`、弹 Toast 并调用 `reconcile_sessions_with_host` 恢复本地 shell）。
-- [ ] 贯穿 `PaneSession` 与清理链路：
-  - [ ] `src/event/mod.rs`：`sessions` 类型切为 `HashMap<PaneId, PaneSession>`；启动加载 `remote_config`；`AppEvent` 新增 `RemoteConnected` / `RemoteConnectFailed`；实例化 `RemoteConnectManager`；退出调用清理。
-  - [ ] `src/event/session.rs`、`src/event/dispatch.rs`、`src/event/input.rs`、`src/event/layout.rs`、`src/event/mouse/`：签名适配 `&mut HashMap<PaneId, PaneSession>`（`handle_pane_exit` 识别 `PaneSession::Remote` 分流至 `handle_remote_session_exit`；`reconcile_sessions_with_host` 同步裁剪 `remote_mgr`）。
-  - [ ] `src/event/cleanup.rs`：`shutdown_for_exit` 先 `remote_mgr.abort_all()`，再在 `shutdown_all_sessions` 中同时优雅关闭全部 `PaneSession::Remote`（300ms 宽限超时 `abort()`）与本地 `PtySession`（SIGTERM→200ms→SIGKILL）并清空表。
-- [ ] 浮层键鼠路由：
-  - [ ] 新建 `src/event/overlay/remote_connect.rs` 并在 `src/event/overlay/mod.rs` 分派（单击选中、双击连接、按钮点击、点外部关闭、`overlay_input_rect` 文本选区支持）。
-  - [ ] `src/event/mouse/press/overlay_scrollbar.rs`、`src/event/mouse/drag/overlay.rs`、`src/event/mouse/wheel/overlay.rs` 补齐 `Overlay::RemoteConnect` 滚动条点击/拖拽与滚轮支持。
-- [ ] 配置热重载与 Settings 事件：
-  - [ ] `src/event/config_reload/mod.rs`：`ConfigPaths`、`ReloadReport`、`DiskConfigWatcher` 增加 `remote` 路径与 `reload_remote`（损坏保留旧值）。
-  - [ ] `src/event/inventory.rs`：`drain_settings_events` 处理 `SettingsEvent::RemoteChanged`。
-- [ ] 单元测试：
-  - [ ] `src/event/remote/tests.rs`：连接失败保留本地终端、连接成功替换会话并清屏、过期 `connect_id` 自动 `kill()` 丢弃、关闭窗格/退出时中止在途任务与释放远程会话、远程退出自动恢复本地 shell；
-  - [ ] 补充 `src/event/config_reload/tests.rs` 与 `src/event/inventory/tests.rs` 覆盖 `remote.json` 热重载与损坏保护。
+- [x] 新建 `src/event/remote.rs` 并在 `src/event/mod.rs` 注册：
+  - [x] 定义 `PaneSession::{Local(PtySession), Remote(RemoteSshSession)}`（提供 `token` / `write` / `resize` / `process_id` / `is_remote` / `kill`）。
+  - [x] 实现 `RemoteConnectManager`（管理按 `PaneId` 追踪的在途 `(connect_id, JoinHandle)`，提供 `alloc_id` / `insert_with_id` / `take_if_matching` / `cancel` / `prune_to_live_panes` / `abort_all`）。
+  - [x] 实现 `apply_remote_effects`、`handle_remote_connected`（含 TOFU 指纹回写与旧会话释放、清屏、`Terminal::new` 与尺寸对齐）、`handle_remote_connect_failed`、`handle_remote_session_exit`（释放远程会话、清理 `pane.remote`、重置 `Terminal`、弹 Toast 并调用 `reconcile_sessions_with_host` 恢复本地 shell）。
+- [x] 贯穿 `PaneSession` 与清理链路：
+  - [x] `src/event/mod.rs`：`sessions` 类型切为 `HashMap<PaneId, PaneSession>`；启动加载 `remote_config`；`AppEvent` 拆出 `src/event/app_event.rs` 并新增 `RemoteConnected` / `RemoteConnectFailed`；实例化 `RemoteConnectManager`；退出调用清理。
+  - [x] `src/event/session.rs`、`src/event/dispatch.rs`、`src/event/input.rs`、`src/event/layout.rs`、`src/event/mouse/`：签名适配 `&mut HashMap<PaneId, PaneSession>`（远端 `PaneExit` 分流至 `handle_remote_session_exit`；`reconcile_sessions_with_host` 同步裁剪 `remote_mgr`）。
+  - [x] `src/event/cleanup.rs`：`shutdown_for_exit` 先 `remote_mgr.abort_all()`，再在 `shutdown_all_ptys` 中并发优雅关闭全部 `PaneSession::Remote`（300ms 宽限超时 `abort()`）与本地 `PtySession`（SIGTERM→200ms→SIGKILL）并清空表。
+- [x] 浮层键鼠路由：
+  - [x] 新建 `src/event/overlay/remote_connect.rs` 并在 `src/event/overlay/mod.rs` 分派（单击选中、双击连接、按钮点击、点外部关闭、`overlay_input_rect` 文本选区支持）。
+  - [x] `src/event/mouse/press/overlay_scrollbar.rs`、`src/event/mouse/drag/overlay.rs`、`src/event/mouse/wheel/overlay.rs` 补齐 `Overlay::RemoteConnect` 滚动条点击/拖拽与滚轮支持。
+- [x] 配置热重载与 Settings 事件：
+  - [x] `src/event/config_reload/mod.rs`：`ConfigPaths`、`ReloadReport`、`DiskConfigWatcher` 增加 `remote` 路径与 `reload_remote`（损坏保留旧值）。
+  - [x] `src/event/inventory.rs`：`drain_settings_events` 处理 `SettingsEvent::RemoteChanged`。
+- [x] 单元测试：
+  - [x] `src/event/remote/tests.rs`：连接失败保留本地终端、连接成功替换会话并清屏、过期 `connect_id` 自动 `kill()` 丢弃、关闭窗格/退出时中止在途任务与释放远程会话、远程退出自动恢复本地 shell；
+  - [x] 补充 `src/event/config_reload/tests.rs` 与 `src/event/inventory/tests.rs` 覆盖 `remote.json` 热重载与损坏保护。
 
 ---
 

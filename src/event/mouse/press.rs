@@ -10,7 +10,7 @@ use crate::app::overlay::Overlay;
 use crate::app::state::{AppState, PaneKind};
 use crate::app::update;
 use crate::config::Config;
-use crate::pty::PtySession;
+use crate::event::remote::PaneSession;
 use crate::tiling::{self, PaneId};
 use crate::ui;
 use crate::ui::right_panel::prompt::geometry::{PromptToolbarButton, prompt_toolbar_button_at};
@@ -41,7 +41,7 @@ pub(crate) use right_click::handle_mouse_down_right;
 pub(crate) fn handle_mouse_down_left(
     mouse: &MouseEvent,
     state: &mut AppState,
-    sessions: &mut HashMap<PaneId, PtySession>,
+    sessions: &mut HashMap<PaneId, PaneSession>,
     geometry: &Geometry,
     config: &Config,
     cache: &mut ui::RenderCache,

@@ -200,6 +200,16 @@ impl RemoteSshSession {
     }
 }
 
+impl fmt::Debug for RemoteSshSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoteSshSession")
+            .field("size", &self.size)
+            .field("token", &self.token)
+            .field("closed", &self.closed.load(Ordering::Relaxed))
+            .finish()
+    }
+}
+
 impl Drop for RemoteSshSession {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::Release);
