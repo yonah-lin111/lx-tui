@@ -172,7 +172,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
 
 ## Phase 6：Event 循环 PTY 拦截、自动 SSH 连接、安全断连与配置热重载
 
-- [ ] **6.1 拦截本地 PTY 启动与自动触发 SSH 连接**
+- [x] **6.1 拦截本地 PTY 启动与自动触发 SSH 连接**
   - 文件：`src/event/session.rs`
   - 关键改动：
     - `reconcile_sessions_with_host`：在 `all_active_pty_pane_ids()` 循环内优先检查 `state.remote_workspace_host_for_pane(id)`——**严禁调用 `PtySession::spawn_with_host`**，仅当 `pane.remote.is_none()` 时推入 `Effect::ConnectRemoteHost { pane, host_id }`；

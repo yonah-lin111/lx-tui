@@ -157,9 +157,10 @@ pub(crate) fn poll_process_cwds(
     let home = home_dir();
     let mut changed = false;
     for id in state.all_pane_ids() {
-        if state
-            .pane_anywhere(id)
-            .is_some_and(crate::app::state::Pane::is_remote_connected)
+        if state.pane_belongs_to_remote_workspace(id)
+            || state
+                .pane_anywhere(id)
+                .is_some_and(crate::app::state::Pane::is_remote_connected)
             || sessions.get(&id).is_some_and(PaneSession::is_remote)
         {
             continue;
@@ -231,6 +232,7 @@ pub(crate) fn poll_active_agents_with_tracker(
         };
         if pane.kind != PaneKind::Terminal
             || pane.exited
+            || state.pane_belongs_to_remote_workspace(id)
             || pane.is_remote_connected()
             || sessions.get(&id).is_some_and(PaneSession::is_remote)
         {
@@ -525,6 +527,18 @@ pub(crate) fn reconcile_sessions_with_host(
         if pane.kind != PaneKind::Terminal {
             continue;
         }
+        if let Some(host_id) = state.remote_workspace_host_for_pane(id).map(str::to_string) {
+            if pane.remote.is_none()
+                && !state.effects.iter().any(|effect| {
+                    matches!(effect, Effect::ConnectRemoteHost { pane: p, .. } if *p == id)
+                })
+            {
+                state
+                    .effects
+                    .push(Effect::ConnectRemoteHost { pane: id, host_id });
+            }
+            continue;
+        }
         let size = pane.terminal.size();
         let sink = sender.clone();
         let cwd = state.workspace_cwd_for_pane(id);
@@ -635,7 +649,9 @@ pub(crate) fn flush_pending_agent_launches_at(
 ) -> bool {
     let mut launches = Vec::new();
     for id in state.all_active_pty_pane_ids() {
-        if sessions.get(&id).is_some_and(PaneSession::is_remote) {
+        if state.pane_belongs_to_remote_workspace(id)
+            || sessions.get(&id).is_some_and(PaneSession::is_remote)
+        {
             continue;
         }
         let Some(pane) = state.pane_mut_anywhere(id) else {
