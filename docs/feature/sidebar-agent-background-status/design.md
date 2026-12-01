@@ -1,5 +1,8 @@
 # 侧栏 Agents 后台任务 / 子 Agent 运行状态高亮设计
 
+> 状态：**已合并至 `dev`（对应 worktree 与特性分支 `feat/sidebar-agent-background-status` 已清理）**
+> 关联文档：[task.md](task.md) · [review.md](review.md)
+
 ## 1. 背景与问题现象
 
 在 `lx-tui` 左侧面板的 `Agents` 分区（`src/ui/left_panel/agents.rs`）中，每个终端 CLI Agent 条目首行以状态圆点区分运行态：

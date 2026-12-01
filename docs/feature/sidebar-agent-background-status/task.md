@@ -1,8 +1,7 @@
 # 任务拆解：侧栏 Agents 后台任务 / 子 Agent 运行状态高亮
 
-关联设计文档：`docs/feature/sidebar-agent-background-status/design.md`
-
-> 执行前置条件：本任务清单与 `design.md` 经用户审核确认后方可修改生产代码与测试代码。
+> 状态：**已合并至 `dev`（P1–P3 全部完成，对应 worktree 与特性分支已清理）**
+> 关联设计文档：[design.md](design.md) · [review.md](review.md)
 
 ---
 
