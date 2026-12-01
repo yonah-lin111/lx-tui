@@ -608,3 +608,170 @@ fn tiny_screen_click_closes_remote_connect_dialog() {
     let _ = crate::event::handle_overlay_click(&mut state, Rect::new(0, 0, 2, 2), 0, 0);
     assert!(state.overlay.is_none());
 }
+
+#[tokio::test]
+async fn remote_workspace_pane_failures_exits_and_disconnect_stay_disconnected_without_local_shell()
+{
+    use crate::app::state::{Workspace, WorkspaceRemote};
+
+    let mut state = AppState::demo();
+    state.workspaces[0].pty_active = false;
+    let mut remote_ws = Workspace::single_remote(
+        "ubuntu@192.168.1.20".into(),
+        WorkspaceRemote {
+            host_id: "remote-1".into(),
+            display_target: "ubuntu@192.168.1.20".into(),
+            scope_key: PathBuf::from("remote://remote-1"),
+            host_available: true,
+        },
+    );
+    remote_ws.pty_active = true;
+    let pane = remote_ws.root_pane().expect("remote pane");
+    state.workspaces.push(remote_ws);
+    state.active_workspace = 1;
+
+    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
+    let mut mgr = RemoteConnectManager::new();
+    let (tx, _rx) = mpsc::unbounded_channel();
+
+    // 1. 缺失主机配置：落入 Disconnected（不回落本机、不无限重连）。
+    super::start_remote_connect(&mut state, &mut mgr, &tx, pane, "remote-1");
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .is_remote_disconnected()
+    );
+    state.effects.clear();
+    session::reconcile_sessions_with_host(&mut state, &mut sessions, &tx, None);
+    assert!(sessions.is_empty());
+    assert!(state.effects.is_empty());
+
+    // 2. 连接失败（AuthFailed）：落入 Disconnected。
+    let cid = mgr.alloc_id();
+    mgr.insert_with_id(pane, cid, tokio::spawn(async {}));
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Connecting { connect_id: cid },
+    });
+    handle_remote_connect_failed(
+        &mut state,
+        &mut mgr,
+        pane,
+        cid,
+        "ubuntu@192.168.1.20".into(),
+        RemoteConnectError::AuthFailed,
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .is_remote_disconnected()
+    );
+
+    // 3. TOFU 指纹冲突：落入 Disconnected。
+    let config_path = temp_remote_config_path("remote-ws-tofu-conflict");
+    save_remote_to(
+        &config_path,
+        &RemoteSettings {
+            hosts: vec![RemoteHostConfig {
+                id: "remote-1".into(),
+                ip: "192.168.1.20".into(),
+                username: "ubuntu".into(),
+                password: "pw".into(),
+                host_key_fingerprint: Some("SHA256:expected".into()),
+            }],
+        },
+    )
+    .expect("save");
+    let cid2 = mgr.alloc_id();
+    mgr.insert_with_id(pane, cid2, tokio::spawn(async {}));
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Connecting { connect_id: cid2 },
+    });
+    let (session_conflict, closed_conflict) = dummy_remote_session(55);
+    handle_remote_connected_with_config_path(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        None,
+        Some(&config_path),
+        pane,
+        cid2,
+        "remote-1".into(),
+        "ubuntu@192.168.1.20".into(),
+        ParsedRemoteAddr {
+            ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+            port: 22,
+        },
+        Some("SHA256:other".into()),
+        session_conflict,
+    );
+    tokio::task::yield_now().await;
+    assert!(closed_conflict.load(Ordering::Acquire));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .is_remote_disconnected()
+    );
+
+    // 4. 远端自然退出：保留最后屏幕输出、置 Disconnected、绝不启动本地 shell。
+    let (remote_sess, remote_closed) = dummy_remote_session(77);
+    sessions.insert(pane, PaneSession::Remote(remote_sess));
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Connected,
+    });
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .terminal
+        .feed(b"last-remote-line\r\n");
+    assert!(handle_remote_session_exit(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        &tx,
+        None,
+        pane,
+        77,
+    ));
+    tokio::task::yield_now().await;
+    assert!(remote_closed.load(Ordering::Acquire));
+    assert!(sessions.is_empty());
+    let p = state.pane_anywhere(pane).expect("pane");
+    assert!(p.is_remote_disconnected());
+    assert!(
+        p.terminal
+            .tail_lines(24)
+            .join("\n")
+            .contains("last-remote-line")
+    );
+
+    // 5. 手动 DisconnectRemote：返回 false（不触发 reconcile），留在 Disconnected。
+    let (remote_sess2, _) = dummy_remote_session(88);
+    sessions.insert(pane, PaneSession::Remote(remote_sess2));
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Connected,
+    });
+    assert!(!disconnect_remote_pane(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        pane
+    ));
+    assert!(sessions.is_empty());
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .is_remote_disconnected()
+    );
+}

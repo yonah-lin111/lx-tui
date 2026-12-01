@@ -178,7 +178,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - `reconcile_sessions_with_host`：在 `all_active_pty_pane_ids()` 循环内优先检查 `state.remote_workspace_host_for_pane(id)`——**严禁调用 `PtySession::spawn_with_host`**，仅当 `pane.remote.is_none()` 时推入 `Effect::ConnectRemoteHost { pane, host_id }`；
     - `poll_process_cwds`、`poll_active_agents_with_tracker`、`flush_pending_agent_launches_at` 显式跳过 `pane_belongs_to_remote_workspace(id)`。
 
-- [ ] **6.2 远程工作区窗格安全断连/失败保护与标题三态渲染**
+- [x] **6.2 远程工作区窗格安全断连/失败保护与标题三态渲染**
   - 文件：`src/event/remote.rs`、`src/ui/main_content/panes.rs`
   - 关键改动：
     - `start_remote_connect`：若为远程工作区窗格且主机配置缺失/地址非法，写入 `PaneRemoteStatus::Disconnected { reason }` 而非留 `None`（防死循环重试）；
