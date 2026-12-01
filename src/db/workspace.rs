@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 use rusqlite::{OptionalExtension, params};
 
 use super::{Database, DbError, Result, new_external_id, path_string};
-use crate::app::state::{WorkspaceGit, WorkspaceHistoryEntry, home_dir, workspace_label};
+use crate::app::state::{
+    WorkspaceGit, WorkspaceHistoryEntry, home_dir, is_remote_workspace_key,
+    parse_remote_workspace_key, workspace_label,
+};
 
 /// 数据库中的工作区历史记录。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +20,20 @@ pub struct WorkspaceRecord {
     pub position: i64,
     /// 路径或仓库根是否已信任（决定历史列表打开时是否仍需信任浮层）。
     pub trusted: bool,
+    /// 是否为远程工作区（`"type" = 'remote'` 或 `remote://` 逻辑键）。
+    pub is_remote: bool,
+}
+
+pub(super) fn workspace_row_type(path: &Path) -> &'static str {
+    if is_remote_workspace_key(path) {
+        "remote"
+    } else {
+        "filesystem"
+    }
+}
+
+pub(super) fn workspace_default_trusted(path: &Path) -> i64 {
+    i64::from(is_remote_workspace_key(path))
 }
 
 impl Database {
@@ -37,6 +54,9 @@ impl Database {
             .optional()?;
         if let Some(found) = found {
             return Ok(Some(PathBuf::from(found)));
+        }
+        if is_remote_workspace_key(path) {
+            return Ok(None);
         }
         let Ok(target) = std::fs::canonicalize(path) else {
             return Ok(None);
@@ -82,10 +102,15 @@ impl Database {
         }
         self.conn.execute(
             r#"INSERT INTO workspace (external_id, name, "type", path, is_trusted, position, created_at, updated_at)
-               VALUES (?1, ?2, 'filesystem', ?3, 1,
+               VALUES (?1, ?2, ?3, ?4, 1,
                        COALESCE((SELECT MAX(position) + 1 FROM workspace), 0),
                        datetime('now'), datetime('now'))"#,
-            params![new_external_id("ws"), name, path_string(path)],
+            params![
+                new_external_id("ws"),
+                name,
+                workspace_row_type(path),
+                path_string(path)
+            ],
         )?;
         Ok(())
     }
@@ -95,21 +120,30 @@ impl Database {
         if self.workspace_row_path(path)?.is_some() {
             return Ok(());
         }
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| path_string(path));
+        let name = if let Some(host_id) = parse_remote_workspace_key(path) {
+            host_id.to_string()
+        } else {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path_string(path))
+        };
         self.conn.execute(
             r#"INSERT INTO workspace (external_id, name, "type", path, is_trusted, position, created_at, updated_at)
-               VALUES (?1, ?2, 'filesystem', ?3, 0,
+               VALUES (?1, ?2, ?3, ?4, ?5,
                        COALESCE((SELECT MAX(position) + 1 FROM workspace), 0),
                        datetime('now'), datetime('now'))"#,
-            params![new_external_id("ws"), name, path_string(path)],
+            params![
+                new_external_id("ws"),
+                name,
+                workspace_row_type(path),
+                path_string(path),
+                workspace_default_trusted(path)
+            ],
         )?;
         Ok(())
     }
 
-    /// 记录工作区显式创建/打开：新路径写入 `default_name`（不隐式授予信任）并追加到顺序末尾；
+    /// 记录工作区显式创建/打开：新路径写入 `default_name`（本地路径不隐式授予信任，远程工作区默认信任）并追加到顺序末尾；
     /// 已有路径保留数据库中的名称、信任位与顺序并刷新 `updated_at`；
     /// 返回数据库中保存的名称（供打开时恢复自定义名称）。
     pub fn record_workspace_open(&self, path: &Path, default_name: &str) -> Result<String> {
@@ -127,10 +161,16 @@ impl Database {
         }
         self.conn.execute(
             r#"INSERT INTO workspace (external_id, name, "type", path, is_trusted, position, created_at, updated_at)
-               VALUES (?1, ?2, 'filesystem', ?3, 0,
+               VALUES (?1, ?2, ?3, ?4, ?5,
                        COALESCE((SELECT MAX(position) + 1 FROM workspace), 0),
                        datetime('now'), datetime('now'))"#,
-            params![new_external_id("ws"), default_name, path_string(path)],
+            params![
+                new_external_id("ws"),
+                default_name,
+                workspace_row_type(path),
+                path_string(path),
+                workspace_default_trusted(path)
+            ],
         )?;
         Ok(default_name.to_string())
     }
@@ -146,10 +186,16 @@ impl Database {
         }
         self.conn.execute(
             r#"INSERT INTO workspace (external_id, name, "type", path, is_trusted, position, created_at, updated_at)
-               VALUES (?1, ?2, 'filesystem', ?3, 0,
+               VALUES (?1, ?2, ?3, ?4, ?5,
                        COALESCE((SELECT MAX(position) + 1 FROM workspace), 0),
                        datetime('now'), datetime('now'))"#,
-            params![new_external_id("ws"), name, path_string(path)],
+            params![
+                new_external_id("ws"),
+                name,
+                workspace_row_type(path),
+                path_string(path),
+                workspace_default_trusted(path)
+            ],
         )?;
         Ok(())
     }
@@ -157,7 +203,7 @@ impl Database {
     /// 按全局展示顺序返回全部工作区历史记录。
     pub fn list_workspaces(&self) -> Result<Vec<WorkspaceRecord>> {
         let mut statement = self.conn.prepare(
-            r#"SELECT name, path, position, is_trusted
+            r#"SELECT name, path, position, is_trusted, "type"
                FROM workspace
                WHERE path IS NOT NULL AND path != ''
                ORDER BY position ASC, id ASC"#,
@@ -167,11 +213,15 @@ impl Database {
             let raw_path: String = row.get(1)?;
             let position: i64 = row.get(2)?;
             let trusted: i64 = row.get(3)?;
+            let ws_type: String = row.get(4)?;
+            let path = PathBuf::from(raw_path);
+            let is_remote = ws_type == "remote" || is_remote_workspace_key(&path);
             Ok(WorkspaceRecord {
                 name,
-                path: PathBuf::from(raw_path),
+                path,
                 position,
                 trusted: trusted == 1,
+                is_remote,
             })
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -200,12 +250,14 @@ impl Database {
         for (position, (path, name)) in rows.iter().enumerate() {
             transaction.execute(
                 r#"INSERT INTO workspace (external_id, name, "type", path, is_trusted, position, created_at, updated_at)
-                   VALUES (?1, ?2, 'filesystem', ?3, 0, ?4, datetime('now'), datetime('now'))
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'), datetime('now'))
                    ON CONFLICT(path) DO UPDATE SET position = excluded.position"#,
                 params![
                     new_external_id("ws"),
                     name,
+                    workspace_row_type(path),
                     path_string(path),
+                    workspace_default_trusted(path),
                     position as i64
                 ],
             )?;
@@ -239,7 +291,9 @@ impl Database {
                 .entry(record.path.clone())
                 .and_modify(|trusted| *trusted |= record.trusted)
                 .or_insert(record.trusted);
-            if let Ok(canon) = std::fs::canonicalize(&record.path) {
+            if !record.is_remote
+                && let Ok(canon) = std::fs::canonicalize(&record.path)
+            {
                 db_names
                     .entry(canon.clone())
                     .or_insert_with(|| record.name.clone());
@@ -256,7 +310,8 @@ impl Database {
         let mut repo_lists: HashMap<PathBuf, crate::git::WorktreeList> = HashMap::new();
         let mut path_to_repo: HashMap<PathBuf, PathBuf> = HashMap::new();
         for record in &records {
-            if path_to_repo.contains_key(&record.path) || !record.path.is_dir() {
+            if record.is_remote || path_to_repo.contains_key(&record.path) || !record.path.is_dir()
+            {
                 continue;
             }
             if let Some(list) = crate::git::list_worktrees(&record.path) {
@@ -288,7 +343,7 @@ impl Database {
             .flat_map(|root| deleted_worktree_paths(root))
             .collect();
         for record in &records {
-            if path_to_repo.contains_key(&record.path) {
+            if record.is_remote || path_to_repo.contains_key(&record.path) {
                 continue;
             }
             let record_canon =
@@ -311,7 +366,7 @@ impl Database {
 
         let mut repo_trusted: HashMap<PathBuf, bool> = HashMap::new();
         for record in &records {
-            if !record.trusted {
+            if record.is_remote || !record.trusted {
                 continue;
             }
             if let Some(root) = path_to_repo.get(&record.path) {
@@ -328,6 +383,22 @@ impl Database {
         let mut out = Vec::with_capacity(records.len());
 
         for record in &records {
+            if record.is_remote {
+                if !seen_paths.insert(record.path.clone()) {
+                    continue;
+                }
+                out.push(WorkspaceHistoryEntry {
+                    name: record.name.clone(),
+                    path: record.path.clone(),
+                    exists: true,
+                    name_is_manual: false,
+                    position: record.position,
+                    trusted: true,
+                    git: None,
+                    remote_host_id: parse_remote_workspace_key(&record.path).map(str::to_string),
+                });
+                continue;
+            }
             if is_hidden(&record.path) {
                 continue;
             }
@@ -493,6 +564,13 @@ impl Database {
     /// 删除指定路径的工作区行；外键 `ON DELETE CASCADE` 自动级联删除该工作区下的
     /// 文件夹、提示词、分页、引用目录与全部聊天会话及子表数据。
     pub fn delete_workspace(&self, path: &Path) -> Result<()> {
+        if is_remote_workspace_key(path) {
+            self.conn.execute(
+                "DELETE FROM workspace WHERE path = ?1",
+                params![path_string(path)],
+            )?;
+            return Ok(());
+        }
         // 旧库可能因尾斜杠/符号链接/`..` 留下同一目录的多行文本；按 canonical 等价全部清理，
         // 避免只删到其中一行、历史列表仍从另一行复活。
         let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -579,6 +657,9 @@ impl Database {
 
     /// 与 `path` 指向同一目录的隐藏行（精确 + canonical 等价）。
     fn matching_hidden_paths(&self, path: &Path) -> Result<Vec<PathBuf>> {
+        if is_remote_workspace_key(path) {
+            return Ok(vec![path.to_path_buf()]);
+        }
         let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let mut statement = self.conn.prepare("SELECT path FROM workspace_hidden")?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
@@ -874,6 +955,62 @@ mod tests {
             !db.is_trusted(&worktree).expect("trust query"),
             "历史列表补建的 worktree 行不得隐式授予信任"
         );
+    }
+
+    #[test]
+    fn remote_workspace_crud_history_order_and_cascade_delete() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        let local = PathBuf::from("/tmp/lx-remote-mix-local");
+        let remote = PathBuf::from("remote://host-1");
+
+        db.record_workspace_open(&local, "local")
+            .expect("record local");
+        let saved_name = db
+            .record_workspace_open(&remote, "root@10.0.0.1")
+            .expect("record remote");
+        assert_eq!(saved_name, "root@10.0.0.1");
+        assert!(db.is_trusted(&remote).expect("remote defaults trusted"));
+
+        let list = db.list_workspaces().expect("list workspaces");
+        assert_eq!(list.len(), 2);
+        assert!(!list[0].is_remote);
+        assert!(list[1].is_remote);
+        assert_eq!(list[1].path, remote);
+
+        db.rename_workspace(&remote, "prod-box")
+            .expect("rename remote");
+        db.save_workspace_order(&[
+            (remote.clone(), "prod-box".into()),
+            (local.clone(), "local".into()),
+        ])
+        .expect("save order");
+
+        let history = db
+            .list_workspace_history_entries()
+            .expect("history entries");
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].path, remote);
+        assert_eq!(history[0].name, "prod-box");
+        assert_eq!(history[0].remote_host_id.as_deref(), Some("host-1"));
+        assert!(history[0].is_remote());
+        assert!(history[0].exists);
+        assert!(history[0].trusted);
+
+        // Cascade delete removes prompts/folders/sessions scoped to remote://host-1.
+        let folder_id = db
+            .create_folder(&remote, None, "remote-folder")
+            .expect("folder");
+        db.create_prompt(
+            &remote,
+            Some(folder_id),
+            "remote-prompt",
+            &[("Page 1".into(), "body".into())],
+        )
+        .expect("prompt");
+        db.delete_workspace(&remote).expect("delete remote");
+        assert!(db.list_folders(&remote).expect("folders").is_empty());
+        assert!(db.list_prompts(&remote).expect("prompts").is_empty());
+        assert_eq!(db.list_workspaces().expect("list after delete").len(), 1);
     }
 }
 

@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{OptionalExtension, params};
 
+use super::workspace::{workspace_default_trusted, workspace_row_type};
 use super::{Database, DbError, Result, new_external_id, path_string};
+use crate::app::state::{is_remote_workspace_key, parse_remote_workspace_key};
 
 /// 一条已打开工作区的持久化快照。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,6 +14,7 @@ pub struct PersistedOpenWorkspace {
     pub path: PathBuf,
     pub name: String,
     pub is_active: bool,
+    pub is_remote: bool,
 }
 
 /// 一个 Git 仓库的分组展开/worktree 展示开关持久化快照。
@@ -71,7 +74,7 @@ impl Database {
     /// 读取上次退出时保存的已打开工作区列表与 Git 分组开关状态。
     pub fn load_active_workspaces(&self) -> Result<PersistedActiveWorkspaces> {
         let mut open_stmt = self.conn.prepare(
-            r#"SELECT w.path, w.name, o.is_active
+            r#"SELECT w.path, w.name, o.is_active, w."type"
                FROM workspace_open o
                JOIN workspace w ON w.external_id = o.workspace_id
                WHERE w.path IS NOT NULL AND w.path != ''
@@ -81,10 +84,14 @@ impl Database {
             let raw_path: String = row.get(0)?;
             let name: String = row.get(1)?;
             let is_active: i64 = row.get(2)?;
+            let ws_type: String = row.get(3)?;
+            let path = PathBuf::from(raw_path);
+            let is_remote = ws_type == "remote" || is_remote_workspace_key(&path);
             Ok(PersistedOpenWorkspace {
-                path: PathBuf::from(raw_path),
+                path,
                 name,
                 is_active: is_active != 0,
+                is_remote,
             })
         })?;
         let open = open_rows
@@ -131,7 +138,9 @@ fn ensure_workspace_id_in_tx(
     {
         return Ok(existing);
     }
-    if let Ok(target) = std::fs::canonicalize(path) {
+    if !is_remote_workspace_key(path)
+        && let Ok(target) = std::fs::canonicalize(path)
+    {
         let mut statement = transaction.prepare(
             "SELECT external_id, path FROM workspace WHERE path IS NOT NULL AND path != ''",
         )?;
@@ -149,6 +158,8 @@ fn ensure_workspace_id_in_tx(
         let trimmed = preferred_name.trim();
         if !trimmed.is_empty() {
             trimmed.to_string()
+        } else if let Some(host_id) = parse_remote_workspace_key(path) {
+            host_id.to_string()
         } else {
             path.file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -158,10 +169,16 @@ fn ensure_workspace_id_in_tx(
     let external_id = new_external_id("ws");
     transaction.execute(
         r#"INSERT INTO workspace (external_id, name, "type", path, is_trusted, position, created_at, updated_at)
-           VALUES (?1, ?2, 'filesystem', ?3, 0,
+           VALUES (?1, ?2, ?3, ?4, ?5,
                    COALESCE((SELECT MAX(position) + 1 FROM workspace), 0),
                    datetime('now'), datetime('now'))"#,
-        params![&external_id, &fallback_name, &exact],
+        params![
+            &external_id,
+            &fallback_name,
+            workspace_row_type(path),
+            &exact,
+            workspace_default_trusted(path)
+        ],
     )?;
     Ok(external_id)
 }

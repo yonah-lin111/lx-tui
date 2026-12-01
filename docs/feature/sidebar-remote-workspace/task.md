@@ -62,7 +62,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
 
 ## Phase 2：SQLite 持久层、活跃列表恢复与安全删除防护
 
-- [ ] **2.1 升级 `db/workspace.rs` 与 `db/workspace_active.rs` 支持 `"type" = 'remote'`**
+- [x] **2.1 升级 `db/workspace.rs` 与 `db/workspace_active.rs` 支持 `"type" = 'remote'`**
   - 文件：`src/db/workspace.rs`、`src/db/workspace_active.rs`
   - 关键改动：
     - `WorkspaceRecord` 新增 `pub is_remote: bool`；`list_workspaces` 读取 `"type"` 列；

@@ -846,6 +846,7 @@ impl AppState {
                     path,
                     name: ws.name.clone(),
                     is_active: idx == self.active_workspace,
+                    is_remote: ws.is_remote(),
                 })
             })
             .collect();
