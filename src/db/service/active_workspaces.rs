@@ -4,10 +4,11 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use crate::app::state::{
-    AppState, PromptDraft, Workspace, WorkspaceGit, home_dir, unique_workspace_name,
-    workspace_label,
+    AppState, PromptDraft, Workspace, WorkspaceGit, WorkspaceRemote, home_dir,
+    is_remote_workspace_key, parse_remote_workspace_key, unique_workspace_name, workspace_label,
 };
 use crate::app::update;
+use crate::config::remote::RemoteHostConfig;
 
 use super::Persistence;
 use super::layout::canonical_path;
@@ -37,8 +38,62 @@ impl Persistence {
         let home = home_dir();
         let mut restored: Vec<Workspace> = Vec::with_capacity(persisted.open.len() + 1);
         let mut saved_active_idx: Option<usize> = None;
+        let mut seen_remote_hosts: HashSet<String> = HashSet::new();
 
         for entry in &persisted.open {
+            if entry.is_remote || is_remote_workspace_key(&entry.path) {
+                let Some(host_id) = parse_remote_workspace_key(&entry.path) else {
+                    continue;
+                };
+                if !seen_remote_hosts.insert(host_id.to_string()) {
+                    continue;
+                }
+                let host_cfg = state.remote_config.host(host_id);
+                let host_available = host_cfg.is_some();
+                let display_target = host_cfg
+                    .map(RemoteHostConfig::display_target)
+                    .unwrap_or_else(|| {
+                        let trimmed = entry.name.trim();
+                        if trimmed.is_empty() {
+                            host_id.to_string()
+                        } else {
+                            trimmed.to_string()
+                        }
+                    });
+                let history_match = state
+                    .workspace_history
+                    .entries
+                    .iter()
+                    .find(|hist| hist.remote_host_id.as_deref() == Some(host_id));
+                let saved_manual = history_match
+                    .filter(|hist| hist.name_is_manual && !hist.name.trim().is_empty())
+                    .map(|hist| hist.name.clone())
+                    .or_else(|| {
+                        let trimmed = entry.name.trim();
+                        (!trimmed.is_empty() && trimmed != display_target)
+                            .then(|| trimmed.to_string())
+                    });
+                let effective_base = saved_manual.as_deref().unwrap_or(&display_target);
+                let name = unique_workspace_name(effective_base, |candidate| {
+                    restored.iter().any(|ws| ws.name == candidate)
+                });
+                let mut ws = Workspace::single_remote(
+                    name,
+                    WorkspaceRemote {
+                        host_id: host_id.to_string(),
+                        display_target,
+                        scope_key: entry.path.clone(),
+                        host_available,
+                    },
+                );
+                ws.name_is_manual = saved_manual.is_some();
+                ws.pty_active = false;
+                restored.push(ws);
+                if entry.is_active && saved_active_idx.is_none() {
+                    saved_active_idx = Some(restored.len() - 1);
+                }
+                continue;
+            }
             if !entry.path.is_dir() {
                 continue;
             }

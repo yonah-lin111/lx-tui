@@ -72,7 +72,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - `PersistedOpenWorkspace` 新增 `pub is_remote: bool`，`load_active_workspaces` 读取 `w."type"`。
   - 单测：`src/db/workspace.rs` 内联测试与 `src/db/workspace_active/tests.rs` 补充远程工作区登记、改名、排序、活跃列表往返、级联删除与本地工作区混排测试。
 
-- [ ] **2.2 升级启动恢复、布局持久化与历史删除服务**
+- [x] **2.2 升级启动恢复、布局持久化与历史删除服务**
   - 文件：`src/db/service/active_workspaces.rs`、`src/db/service/layout.rs`、`src/db/service/workspace.rs`、`src/main.rs`
   - 关键改动：
     - `main.rs` 在调用 `load_workspace_history` / `restore_active_workspaces` 之前先初始化 `state.remote_config = config::remote::load_remote().unwrap_or_default()`；

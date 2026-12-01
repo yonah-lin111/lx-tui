@@ -85,6 +85,10 @@ fn run_tui(config: Config, db_worktree: Option<&Path>) -> Result<(), Box<dyn std
         let _ = lx_tui::chat::agent::ensure_global_agents_md(&root);
     }
     let mut state = AppState::demo();
+    state.remote_config = lx_tui::config::remote::load_remote().unwrap_or_else(|error| {
+        tracing::warn!(target: "lx::config", %error, "loading remote.json failed; using defaults");
+        lx_tui::config::remote::RemoteSettings::default()
+    });
     let mut persistence = Persistence::start(db_worktree);
     // 全局 prompt 历史：库不可用时内部降级为空历史，不阻断启动。
     persistence.load_prompt_history(&mut state);

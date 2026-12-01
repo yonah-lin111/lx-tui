@@ -440,3 +440,121 @@ fn standalone_lx_shutdown_never_overwrites_host_active_workspaces() {
     assert_eq!(reloaded, expected);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn restore_active_workspaces_restores_remote_workspaces_dedups_and_handles_missing_host() {
+    use crate::app::state::todo::TodoScope;
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+    use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus, today_date};
+
+    let root = temp_dir("restore-remote-active");
+    let local = root.join("local");
+    std::fs::create_dir_all(&local).unwrap();
+
+    let remote_ok = PathBuf::from("remote://host-ok");
+    let remote_missing = PathBuf::from("remote://host-deleted");
+
+    let db = Database::open(&root.join("lx.db")).expect("db");
+    db.trust_workspace(&local, "local").unwrap();
+    db.record_workspace_open(&remote_ok, "root@10.0.0.10")
+        .unwrap();
+    db.rename_workspace(&remote_ok, "prod-api").unwrap();
+    db.record_workspace_open(&remote_missing, "ops@10.0.0.99")
+        .unwrap();
+
+    // Seed Prompt + Todo for the missing-host remote workspace to ensure data remains intact.
+    db.create_folder(&remote_missing, None, "runbooks").unwrap();
+    let todo = TodoRecord::new_on(
+        &today_date(),
+        "check deleted host backup",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    )
+    .with_workspace_key("remote://host-deleted");
+    db.save_todo(&todo).unwrap();
+
+    // Persist duplicate host-ok rows + local + host-deleted (active).
+    db.save_active_workspaces(&PersistedActiveWorkspaces {
+        open: vec![
+            PersistedOpenWorkspace {
+                path: local.clone(),
+                name: "local".into(),
+                is_active: false,
+                is_remote: false,
+            },
+            PersistedOpenWorkspace {
+                path: remote_ok.clone(),
+                name: "prod-api".into(),
+                is_active: false,
+                is_remote: true,
+            },
+            PersistedOpenWorkspace {
+                path: remote_ok.clone(),
+                name: "duplicate-ignored".into(),
+                is_active: false,
+                is_remote: true,
+            },
+            PersistedOpenWorkspace {
+                path: remote_missing.clone(),
+                name: "ops@10.0.0.99".into(),
+                is_active: true,
+                is_remote: true,
+            },
+        ],
+        groups: vec![],
+    })
+    .unwrap();
+
+    let mut persistence = Persistence::with_database(db);
+    let mut state = AppState::demo();
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "host-ok".into(),
+            ip: "10.0.0.10".into(),
+            username: "root".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    state.workspaces[0] = Workspace::single_terminal("local".into(), Some(local.clone()));
+    state.workspaces[0].prompt = None;
+
+    persistence.load_todos(&mut state);
+    persistence.load_workspace_history(&mut state);
+    assert!(persistence.restore_active_workspaces(&mut state));
+
+    // Duplicate remote host-ok was deduplicated -> 3 workspaces total.
+    assert_eq!(state.workspaces.len(), 3);
+    assert_eq!(state.active_workspace, 2);
+
+    // Background remote workspace stays lazy (pty_active = false), keeps manual name, host_available = true.
+    let ws_ok = &state.workspaces[1];
+    assert!(ws_ok.is_remote());
+    assert!(ws_ok.is_remote_available());
+    assert_eq!(ws_ok.name, "prod-api");
+    assert!(ws_ok.name_is_manual);
+    assert!(!ws_ok.pty_active);
+    assert_eq!(ws_ok.cwd, None);
+
+    // Active remote workspace with missing host restores with host_available = false and pty_active = true.
+    let ws_missing = &state.workspaces[2];
+    assert!(ws_missing.is_remote());
+    assert!(!ws_missing.is_remote_available());
+    assert_eq!(ws_missing.name, "ops@10.0.0.99");
+    assert!(ws_missing.pty_active);
+
+    // Prompt & Todo switched to remote://host-deleted and preserved its data.
+    assert_eq!(state.prompt_root, None);
+    assert_eq!(
+        state.todo.active_scope(),
+        &TodoScope::Workspace(remote_missing.clone())
+    );
+    assert_eq!(state.todo.items().len(), 1);
+    assert_eq!(state.todo.items()[0].text, "check deleted host backup");
+
+    persistence.pump(&mut state);
+    assert_eq!(state.workspaces[2].prompt_panel.tree.folders().len(), 1);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
