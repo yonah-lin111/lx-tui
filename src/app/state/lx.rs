@@ -101,9 +101,9 @@ pub use rewind::{
     RewindTarget, RewindTargetKind, SnapshotState,
 };
 pub use slash::{
-    ForkEntry, ForkPanel, HistoryEntry, HistoryPanel, ModelCandidate, ModelPicker,
-    ModelPickerStage, PanelWindow, PermissionPicker, SlashCommand, SlashEntry, SlashPanel,
-    permission_candidates,
+    CdCandidate, CdPanel, ForkEntry, ForkPanel, HistoryEntry, HistoryPanel, ModelCandidate,
+    ModelPicker, ModelPickerStage, PanelWindow, PermissionPicker, SlashCommand, SlashEntry,
+    SlashPanel, permission_candidates,
 };
 pub use stop::{StopAction, StopAvailability, StopPanel};
 pub use task::{AgentFilter, ProcessEntry, TaskPage, TaskTab};

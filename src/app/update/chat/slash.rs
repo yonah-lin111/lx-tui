@@ -119,13 +119,22 @@ pub fn open_history(state: &mut AppState, pane: PaneId) -> bool {
     true
 }
 
-/// `/` 面板确认（Enter / Tab / 鼠标点击）：按当前视图与高亮项推进。
+/// `/` 面板确认（Enter / 鼠标点击）：按当前视图与高亮项推进。
 ///
 /// - 命令候选 → 消费命令文本并执行（`/model`、`/resume`、`/new`）。
 /// - `/model` 第一级 → 有 variants 进入第二级，否则直接完成。
 /// - `/model` 第二级 → 以高亮 variant 完成选择（真正写入下一轮选择）。
 /// - `/resume` → 打开高亮会话。
 pub fn apply_slash_enter(state: &mut AppState, pane: PaneId) -> bool {
+    apply_slash_confirm(state, pane, false)
+}
+
+/// `/` 面板 `Tab` 采纳：与 `Enter` 语义一致，但 `/cd` 在无匹配占位行不提交未输完路径。
+pub(crate) fn apply_slash_tab(state: &mut AppState, pane: PaneId) -> bool {
+    apply_slash_confirm(state, pane, true)
+}
+
+fn apply_slash_confirm(state: &mut AppState, pane: PaneId, from_tab: bool) -> bool {
     // 详情 composer：命令集与主输入不同，交给 composer 路由。
     if super::composer::context_of(state, pane).is_some() {
         return super::composer::apply_enter(state, pane);
@@ -270,6 +279,8 @@ pub fn apply_slash_enter(state: &mut AppState, pane: PaneId) -> bool {
         SlashPanel::Mcp(_) => super::mcp::toggle_mcp_entry(state, pane),
         // `/hooks` 面板：第一级进入该事件列表，第二级切换启用状态。
         SlashPanel::Hooks(_) => super::hooks::apply_hooks_panel_enter(state, pane),
+        // `/cd` 二级目录选择面板：有匹配切高亮项，无匹配时仅 Enter 按手敲路径提交。
+        SlashPanel::Cd(_) => super::slash_cd::apply_cd_panel_enter(state, pane, from_tab),
         SlashPanel::OpenClawAgent(panel) => {
             let Some(entry) = panel.active_entry().cloned() else {
                 return true;
@@ -425,17 +436,7 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
             }
             false
         }
-        SlashCommand::Cd => {
-            if let Some(target) = state.pane_mut_anywhere(pane)
-                && target.lx.entry.uses_local_chat()
-                && let Some(prefix) = command.echo_prefix()
-            {
-                target.lx.replace_input(prefix);
-                target.lx.slash = None;
-                return true;
-            }
-            false
-        }
+        SlashCommand::Cd => super::slash_cd::open_cd_panel(state, pane),
         // `/btw` 与 AI Web `/report` 采纳后回显为带参命令，参数由用户继续输入。
         SlashCommand::Btw | SlashCommand::Report => {
             if let Some(target) = state.pane_mut_anywhere(pane)
@@ -516,12 +517,30 @@ pub fn try_submit_rename_command(state: &mut AppState, pane: PaneId) -> bool {
     true
 }
 
+/// 判定窗格（或其共享同一会话的其他窗格）当前是否处于流式生成或压缩中，忙碌时禁止 `/cd`。
+pub(super) fn is_cd_session_busy(state: &AppState, pane: PaneId) -> bool {
+    let Some(target) = state.pane_anywhere(pane) else {
+        return false;
+    };
+    let session_busy = target.lx.chat.session_id.as_deref().is_some_and(|session| {
+        state.all_pane_ids().into_iter().any(|other| {
+            other != pane
+                && state.pane_anywhere(other).is_some_and(|pane_state| {
+                    pane_state.lx.chat.session_id.as_deref() == Some(session)
+                        && (pane_state.lx.compact.is_running()
+                            || pane_state.lx.chat.request.is_busy())
+                })
+        })
+    });
+    !target.lx.chat.request.can_send() || target.lx.compact.is_running() || session_busy
+}
+
 /// 尝试将当前输入框草稿作为 `/cd`（或别名 `/dir`、`/cwd`）命令提交。
 ///
 /// 返回 `true` 表示草稿是 `/cd` 命令（无论派发切换、忙碌拦截还是空参提醒），
 /// 调用方 `try_send` 应立即返回，绝不将其作为普通消息发给模型。
 pub(super) fn try_submit_cd_command(state: &mut AppState, pane: PaneId) -> bool {
-    let Some((input, session_id, has_switched_cwd, busy)) =
+    let Some((input, session_id, has_switched_cwd)) =
         state.pane_anywhere(pane).and_then(|target| {
             if target.view != crate::app::state::PaneView::Lx
                 || target.lx.shell_mode()
@@ -529,30 +548,17 @@ pub(super) fn try_submit_cd_command(state: &mut AppState, pane: PaneId) -> bool 
             {
                 return None;
             }
-            let session_busy = target.lx.chat.session_id.as_deref().is_some_and(|session| {
-                state.all_pane_ids().into_iter().any(|other| {
-                    other != pane
-                        && state.pane_anywhere(other).is_some_and(|pane_state| {
-                            pane_state.lx.chat.session_id.as_deref() == Some(session)
-                                && (pane_state.lx.compact.is_running()
-                                    || pane_state.lx.chat.request.is_busy())
-                        })
-                })
-            });
-            let busy = !target.lx.chat.request.can_send()
-                || target.lx.compact.is_running()
-                || session_busy;
             Some((
                 target.lx.input.clone(),
                 target.lx.chat.session_id.clone(),
                 target.lx.cwd_switch.active_cwd.is_some()
                     || target.lx.cwd_switch.mention_cwd.is_some(),
-                busy,
             ))
         })
     else {
         return false;
     };
+    let busy = is_cd_session_busy(state, pane);
     let Some(raw_path) = crate::app::state::lx::slash::parse_cd_command(&input) else {
         return false;
     };
@@ -655,6 +661,9 @@ pub(crate) fn refresh_slash_panel(state: &mut AppState, pane: PaneId) {
     // 二级面板（`/model`、`/resume`、`/fork`、`/mcp`）的过滤词是**输入框全文**：任何编辑后都重算一次，
     // 且二级面板打开期间禁止 `/` 命令候选触发逻辑将其覆盖为 `SlashPanel::Commands`。
     refresh_slash_filter(state, pane);
+    if super::slash_cd::sync_cd_panel_after_edit(state, pane) {
+        return;
+    }
     if state.pane_anywhere(pane).is_some_and(|target| {
         !matches!(
             target.lx.slash,
@@ -787,6 +796,11 @@ pub fn accept_slash_command(state: &mut AppState, pane: PaneId) -> bool {
                 crate::app::state::InputHintLevel::Warning,
                 hint,
             );
+            return true;
+        }
+        if command == crate::app::state::SlashCommand::Cd
+            && super::slash_cd::open_cd_panel(state, pane)
+        {
             return true;
         }
         if let Some(target) = state.pane_mut_anywhere(pane) {

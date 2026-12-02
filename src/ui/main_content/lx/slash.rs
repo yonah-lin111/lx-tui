@@ -267,6 +267,7 @@ fn items_with_extra<'a>(
         SlashPanel::Hooks(panel) => {
             super::slash_hooks::items(panel, extra_labels, extra_previews, extra_tags)
         }
+        SlashPanel::Cd(panel) => super::slash_cd::items(panel),
         SlashPanel::OpenClawAgent(panel) => {
             if panel.all_entries.is_empty() {
                 return vec![CommandItem::Inline {
@@ -603,6 +604,7 @@ fn is_placeholder(panel: &crate::app::state::SlashPanel) -> bool {
         crate::app::state::SlashPanel::Mcp(p) => p.entries.is_empty() || p.is_filter_empty(),
         crate::app::state::SlashPanel::Hooks(p) => p.item_count() == 0,
         crate::app::state::SlashPanel::Permission(p) => p.is_filter_empty(),
+        crate::app::state::SlashPanel::Cd(p) => super::slash_cd::is_placeholder(p),
         crate::app::state::SlashPanel::OpenClawAgent(p) => {
             p.all_entries.is_empty() || p.is_filter_empty()
         }
@@ -675,6 +677,11 @@ fn view<'a>(
             text::LX_PERMISSION_PANEL_TITLE,
             picker.window,
             text::LX_SLASH_PANEL_FOOTER,
+        ),
+        SlashPanel::Cd(panel) => (
+            super::slash_cd::title(),
+            panel.window,
+            super::slash_cd::footer(),
         ),
         SlashPanel::History(history) => (
             text::LX_HISTORY_PANEL_TITLE,

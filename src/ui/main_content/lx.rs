@@ -20,6 +20,7 @@ mod page_layout;
 mod panels;
 mod refer;
 mod selection;
+mod slash_cd;
 mod slash_hooks;
 
 pub(crate) use approval::{

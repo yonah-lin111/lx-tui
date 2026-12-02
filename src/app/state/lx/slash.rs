@@ -4,12 +4,14 @@
 
 use crate::config::ai::{AiSettings, ModelSelection};
 
+mod cd;
 pub mod composer;
 mod history;
 pub mod openclaw;
 mod parse;
 mod permission;
 
+pub use cd::{CdCandidate, CdPanel};
 pub use composer::{DetailCommand, DetailContext};
 #[cfg(test)]
 use history::format_date;
@@ -567,6 +569,8 @@ pub enum SlashPanel {
     Hooks(Box<super::hooks::HooksPanel>),
     /// `/permission` 沙箱模式选择。
     Permission(Box<PermissionPicker>),
+    /// `/cd` 二级目录选择面板（原项目置顶 + 会话历史切换倒序）。
+    Cd(Box<CdPanel>),
     /// `/agent` OpenClaw Agent 选择面板。
     OpenClawAgent(Box<super::openclaw::OpenClawAgentPanel>),
     /// Automation `/resume` 第一级 OpenClaw 主机选择面板。
@@ -671,6 +675,7 @@ impl SlashPanel {
             Self::Mcp(panel) => panel.filtered.len(),
             Self::Hooks(panel) => panel.item_count(),
             Self::Permission(picker) => picker.candidate_count(),
+            Self::Cd(panel) => panel.filtered.len(),
             Self::OpenClawAgent(panel) => panel.filtered.len(),
             Self::OpenClawResumeHost(panel) => panel.filtered.len(),
             Self::OpenClawQueue(panel) => panel.items.len(),
@@ -691,6 +696,7 @@ impl SlashPanel {
             Self::Mcp(panel) => panel.window,
             Self::Hooks(panel) => panel.window,
             Self::Permission(picker) => picker.window,
+            Self::Cd(panel) => panel.window,
             Self::OpenClawAgent(panel) => panel.window,
             Self::OpenClawResumeHost(panel) => panel.window,
             Self::OpenClawQueue(panel) => panel.window,
@@ -723,6 +729,7 @@ impl SlashPanel {
             Self::Mcp(_) => None,
             Self::Hooks(_) => None,
             Self::Permission(picker) => picker.current_index(),
+            Self::Cd(panel) => panel.current_index(),
             Self::OpenClawAgent(panel) => panel.current_filtered_index(),
             Self::OpenClawResumeHost(panel) => panel.current_filtered_index(),
             Self::OpenClawQueue(_) => None,
@@ -745,6 +752,7 @@ impl SlashPanel {
             Self::Mcp(panel) => panel.window = window,
             Self::Hooks(panel) => panel.window = window,
             Self::Permission(picker) => picker.window = window,
+            Self::Cd(panel) => panel.window = window,
             Self::OpenClawAgent(panel) => panel.sync_window(window),
             Self::OpenClawResumeHost(panel) => panel.window = window,
             Self::OpenClawQueue(panel) => panel.sync_window(window),

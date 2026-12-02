@@ -62,6 +62,18 @@ pub fn apply_session_cwd_switched(
             Some(resolved.clone())
         };
         if let Some(target) = state.pane_mut_anywhere(target_pane) {
+            let prev_cwd = target
+                .lx
+                .cwd_switch
+                .active_cwd
+                .clone()
+                .or_else(|| startup_cwd.clone());
+            if let Some(prev) = prev_cwd
+                && !paths_same(&prev, &resolved)
+            {
+                target.lx.cwd_switch.record_visited_cwd(prev);
+            }
+            target.lx.cwd_switch.record_visited_cwd(resolved.clone());
             if target.lx.cwd_switch.active_cwd != next_active {
                 target.lx.cwd_switch.active_cwd = next_active.clone();
                 changed = true;
@@ -138,6 +150,10 @@ pub fn sync_session_cwd_after_rewind(
             }
             if !target.lx.cwd_switch.approved_external_dirs.is_empty() {
                 target.lx.cwd_switch.clear_approved_external_dirs();
+                changed = true;
+            }
+            if !target.lx.cwd_switch.draft_history.is_empty() {
+                target.lx.cwd_switch.draft_history.clear();
                 changed = true;
             }
         }

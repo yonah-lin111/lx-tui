@@ -12,6 +12,7 @@ use ratatui::style::Color;
 use std::path::Path;
 
 mod bottom_bar;
+mod cd_panel;
 mod chat_bar_and_history;
 mod external_popup;
 mod fork_panels;

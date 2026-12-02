@@ -3,6 +3,7 @@
 
 mod approval;
 mod ask;
+mod cd_panel;
 mod compact;
 mod connect;
 mod cwd_switch;

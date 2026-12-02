@@ -49,7 +49,10 @@ fn selecting_cd_from_slash_panel_echoes_prefix_and_handles_standalone() {
     crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
 
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
-    assert!(lx.slash.is_none(), "采纳 /cd 后关闭命令面板");
+    assert!(
+        matches!(lx.slash, Some(SlashPanel::Cd(_))),
+        "采纳 /cd 后打开二级目录选择面板"
+    );
     assert_eq!(lx.input, "/cd ");
     assert_eq!(lx.cursor, 4);
     assert_eq!(
@@ -57,7 +60,7 @@ fn selecting_cd_from_slash_panel_echoes_prefix_and_handles_standalone() {
         Some(crate::ui::text::LX_CD_ARG_HINT)
     );
 
-    // 退格删掉空格：回到 `/cd` 并重新打开命令候选面板。
+    // 退格删掉空格：关闭 /cd 二级面板并无缝恢复命令候选面板。
     crate::app::update::apply_lx_input(&mut state, LxInput::Backspace);
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
     assert_eq!(lx.input, "/cd");
@@ -82,20 +85,27 @@ fn selecting_cd_from_slash_panel_echoes_prefix_and_handles_standalone() {
 
 #[test]
 fn cd_empty_at_startup_keeps_echo_and_warns_without_effect() {
+    // 1. 面板打开态直接回车选中当前项目目录：关闭面板、清空输入并提示 Already in ...，不派发切换。
     let mut state = ready_state("");
+    state.workspaces[0].cwd = Some(PathBuf::from("/startup-ws"));
     let pane = focus_pane(&state);
     for ch in "/cd ".chars() {
         crate::app::update::apply_lx_input(&mut state, LxInput::Char(ch));
     }
+    assert!(matches!(
+        state.pane_anywhere(pane).and_then(|t| t.lx.slash.as_ref()),
+        Some(SlashPanel::Cd(_))
+    ));
     state.effects.clear();
 
     crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
 
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
-    assert_eq!(lx.input, "/cd ", "已在启动目录时保留 `/cd ` 回显");
+    assert!(lx.slash.is_none(), "选中当前目录后关闭面板");
+    assert!(lx.input.is_empty(), "选中当前目录后清空输入");
     assert_eq!(
         lx.toast.as_ref().map(|t| t.message.as_str()),
-        Some(crate::ui::text::LX_CD_EMPTY_AT_STARTUP)
+        Some(crate::ui::text::cwd_already_in_toast("/startup-ws").as_str())
     );
     assert!(
         !state.effects.iter().any(|effect| matches!(
@@ -104,6 +114,25 @@ fn cd_empty_at_startup_keeps_echo_and_warns_without_effect() {
         )),
         "已在启动目录且空参时不得派发切目录或发消息"
     );
+
+    // 2. Esc 关闭面板保留 `/cd ` 后再回车：走标准 `/cd` 空参提示并保留 `/cd ` 回显。
+    for ch in "/cd ".chars() {
+        crate::app::update::apply_lx_input(&mut state, LxInput::Char(ch));
+    }
+    crate::app::update::apply_lx_input(&mut state, LxInput::Escape);
+    state.effects.clear();
+    crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
+
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert_eq!(lx.input, "/cd ", "关闭面板后空参提交仍保留 `/cd ` 回显");
+    assert_eq!(
+        lx.toast.as_ref().map(|t| t.message.as_str()),
+        Some(crate::ui::text::LX_CD_EMPTY_AT_STARTUP)
+    );
+    assert!(!state.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::ChangeSessionCwd { .. } | Effect::BeginChatTurn { .. }
+    )));
 }
 
 #[test]
