@@ -10,18 +10,18 @@
 
 **目标**：建立全局 `docs_folder` 与 `docs_item` 表及完整事务级 CRUD（含 2 层嵌套与级联删除校验），升级 `SCHEMA_VERSION` 至 `48`。
 
-- [ ] `src/db/migration/schema/v48_docs.rs`（新建）：定义 `SCHEMA_V48_DOCS`（`docs_folder`、`docs_item` 建表与索引）。
-- [ ] `src/db/migration/schema/mod.rs`：注册 `mod v48_docs;` 并精确重导出 `SCHEMA_V48_DOCS`。
-- [ ] `src/db/migration/v48_docs.rs`（新建）：实现 `Database::migrate_v48_docs(&mut self) -> Result<()>`（事务建表 + `ensure_no_foreign_key_violation` + `user_version = 48`）。
-- [ ] `src/db/migration.rs`：声明 `mod v48_docs;`，在 `migrate()` 尾部追加 `if version < 48 { self.migrate_v48_docs()?; }`（必要时将 `migrate_v47_worktree_and_usage` 顺手迁入 `v47_worktree_and_usage.rs` 确保 `migration.rs` 稳居 `< 1000` 行）。
-- [ ] `src/db/docs.rs`（新建）：
+- [x] `src/db/migration/schema/v48_docs.rs`（新建）：定义 `SCHEMA_V48_DOCS`（`docs_folder`、`docs_item` 建表与索引）。
+- [x] `src/db/migration/schema/mod.rs`：注册 `mod v48_docs;` 并精确重导出 `SCHEMA_V48_DOCS`。
+- [x] `src/db/migration/v48_docs.rs`（新建）：实现 `Database::migrate_v48_docs(&mut self) -> Result<()>`（事务建表 + `ensure_no_foreign_key_violation` + `user_version = 48`）。
+- [x] `src/db/migration.rs`：声明 `mod v48_docs;`，在 `migrate()` 尾部追加 `if version < 48 { self.migrate_v48_docs()?; }`（必要时将 `migrate_v47_worktree_and_usage` 顺手迁入 `v47_worktree_and_usage.rs` 确保 `migration.rs` 稳居 `< 1000` 行）。
+- [x] `src/db/docs.rs`（新建）：
   - 定义 `DocFolderRecord { id, parent_id, name }` 与 `DocRecord { id, folder_id, name, content, updated_at }`；
   - 实现 `list_doc_folders`、`list_docs`、`create_doc_folder`（2 层校验）、`rename_doc_folder`、`delete_doc_folder`、`move_doc_folder`（自身/2 层/`FolderHasChildren` 三重校验）、`create_doc`、`rename_doc`、`update_doc_content`、`move_doc`、`delete_doc`。
-- [ ] `src/db/mod.rs`：
+- [x] `src/db/mod.rs`：
   - `SCHEMA_VERSION: i64 = 48`；
-  - `DbError` 新增 `DocMissing`（`Display` 与 `code() = "doc_missing"`）；
+  - `DbError` 新增 `DocMissing`（`Display` 与 `code() = "doc missing"`）；
   - 声明 `mod docs;` 并 `pub use docs::{DocFolderRecord, DocRecord};`。
-- [ ] `src/db/docs/tests.rs`（新建，通过 `#[cfg(test)] mod tests;` 挂载）：覆盖空库建表、v47→v48 升级幂等、全部 CRUD、2 层深度阻断、含子文件夹移动阻断、级联删除。
+- [x] `src/db/docs/tests.rs`（新建，通过 `#[cfg(test)] mod tests;` 挂载）：覆盖空库建表、v47→v48 升级幂等、全部 CRUD、2 层深度阻断、含子文件夹移动阻断、级联删除。
 
 **验收**：`rtk cargo test db::docs`、`rtk cargo test db::migration` 全绿。
 

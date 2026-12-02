@@ -11,6 +11,7 @@
 
 pub mod chat;
 pub(crate) mod cwd_switch;
+pub mod docs;
 pub mod external_agents;
 pub mod history;
 mod image_migration;
@@ -25,6 +26,7 @@ pub mod workspace;
 pub mod workspace_active;
 pub mod workspace_layout;
 
+pub use docs::{DocFolderRecord, DocRecord};
 pub use paths::{
     active_or_default_db_path, database_dir, database_path, default_db_path, is_dev_environment,
 };
@@ -40,7 +42,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// 当前 Schema 版本；版本号保留自管理截图资产的开发期结构，避免旧库被判为过新。
-pub const SCHEMA_VERSION: i64 = 47;
+pub const SCHEMA_VERSION: i64 = 48;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]
@@ -66,6 +68,8 @@ pub enum DbError {
     PromptMissing,
     /// 目标提示词页不存在。
     PageMissing,
+    /// 目标文档不存在（已被删除或从未落库）。
+    DocMissing,
     /// 文件夹嵌套超过 2 层约束。
     DepthExceeded,
     /// 目标文件夹仍含子文件夹，不能整体移入另一个文件夹。
@@ -134,6 +138,7 @@ impl fmt::Display for DbError {
             Self::FolderMissing => write!(formatter, "folder not found"),
             Self::PromptMissing => write!(formatter, "prompt not found"),
             Self::PageMissing => write!(formatter, "prompt page not found"),
+            Self::DocMissing => write!(formatter, "doc not found"),
             Self::DepthExceeded => write!(formatter, "folder nesting depth exceeded"),
             Self::FolderHasChildren => write!(formatter, "folder still contains subfolders"),
             Self::ForeignKeyViolation => write!(formatter, "foreign key violation after rebuild"),
@@ -186,6 +191,7 @@ impl DbError {
             Self::FolderMissing => "folder missing",
             Self::PromptMissing => "prompt missing",
             Self::PageMissing => "page missing",
+            Self::DocMissing => "doc missing",
             Self::DepthExceeded => "depth exceeded",
             Self::FolderHasChildren => "folder has children",
             Self::ForeignKeyViolation => "foreign key violation",
