@@ -444,6 +444,7 @@ impl MentionState {
     pub fn mark_cache_dirty(&mut self) {
         self.cache_dirty = true;
         self.remote.abs_cache_dirty = true;
+        self.remote.clear_error_for_new_session();
     }
 
     /// 需要 worktree 列表时返回仓库根；查询在途或仓库未知时 None。

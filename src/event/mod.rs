@@ -16,6 +16,7 @@ pub(crate) mod mouse;
 pub(crate) mod overlay;
 mod paste;
 pub(crate) mod remote;
+pub(crate) mod remote_mention;
 pub(crate) mod session;
 mod standalone;
 mod trust;
@@ -170,6 +171,7 @@ async fn run_loop(
     let (sender, mut receiver) = mpsc::unbounded_channel::<AppEvent>();
     let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
     let mut remote_mgr = remote::RemoteConnectManager::new();
+    let mut remote_mention_mgr = remote_mention::RemoteMentionScanManager::default();
     let mut events = EventStream::new();
     let mut dirty = true;
     let mut last_draw = Instant::now();
@@ -492,7 +494,7 @@ async fn run_loop(
         if state.sync_lx_inventory() {
             dirty = true;
         }
-        commands::pump_mention_scan(state, &sender);
+        commands::pump_mention_scan(state, &sessions, &mut remote_mention_mgr, &sender);
         commands::pump_docs_mention_scan(state, &sender);
         commands::pump_lx_mention_scan(state, &sender);
         let git_now = Instant::now();
@@ -666,7 +668,7 @@ async fn run_loop(
                         &state.openclaw_config,
                         &chat::openclaw::active_automation_gateways(state),
                     );
-                    commands::pump_mention_scan(state, &sender);
+                    commands::pump_mention_scan(state, &sessions, &mut remote_mention_mgr, &sender);
                     commands::pump_docs_mention_scan(state, &sender);
                     commands::pump_lx_mention_scan(state, &sender);
                     commands::pump_prompt_worktree(state);
@@ -784,6 +786,7 @@ async fn run_loop(
     }
 
     remote_mgr.abort_all();
+    remote_mention_mgr.abort_all();
     cleanup::shutdown_for_exit(
         state,
         Some(&mut sessions),

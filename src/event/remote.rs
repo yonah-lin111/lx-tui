@@ -320,6 +320,7 @@ fn start_remote_connect(
             remote_cwd: None,
         });
     }
+    crate::app::update::sync_mention_root(state);
     show_pane_toast(
         state,
         pane,
@@ -396,6 +397,7 @@ pub(crate) fn disconnect_remote_pane(
         }
         if in_remote_ws {
             mark_remote_workspace_pane_disconnected(state, pane, None);
+            crate::app::update::sync_mention_root(state);
             if let Some(target) = display_target {
                 show_pane_toast(
                     state,
@@ -407,6 +409,7 @@ pub(crate) fn disconnect_remote_pane(
             return false;
         }
         reset_pane_to_local_shell_state(state, pane);
+        crate::app::update::sync_mention_root(state);
         if let Some(target) = display_target {
             show_pane_toast(
                 state,
@@ -421,11 +424,13 @@ pub(crate) fn disconnect_remote_pane(
     if in_remote_ws {
         if had_inflight {
             mark_remote_workspace_pane_disconnected(state, pane, None);
+            crate::app::update::sync_mention_root(state);
         }
     } else if let Some(pane_state) = state.pane_mut_anywhere(pane)
         && pane_state.remote.is_some()
     {
         pane_state.remote = None;
+        crate::app::update::sync_mention_root(state);
     }
     if had_inflight && let Some(target) = display_target {
         show_pane_toast(
@@ -592,6 +597,15 @@ pub(crate) fn handle_remote_connected_with_config_path(
     if let Some(PaneSession::Remote(session)) = sessions.get(&pane) {
         session.start();
     }
+    crate::app::update::sync_mention_root(state);
+    if state
+        .prompt_owner()
+        .tabs
+        .iter()
+        .any(|tab| tab.pane(pane).is_some())
+    {
+        state.prompt.mark_mention_cache_dirty();
+    }
     show_pane_toast(
         state,
         pane,
@@ -636,6 +650,7 @@ pub(crate) fn handle_remote_connect_failed(
         ToastKind::Danger,
         text::remote_connect_failed_toast(&display_target, &reason),
     );
+    crate::app::update::sync_mention_root(state);
 }
 
 /// 远端 SSH 会话自然退出或断网：
@@ -670,6 +685,7 @@ pub(crate) fn handle_remote_session_exit(
     } else {
         reset_pane_to_local_shell_state(state, pane);
     }
+    crate::app::update::sync_mention_root(state);
     close_stale_pane_menu(state, pane);
     if let Some(target) = display_target {
         show_pane_toast(
@@ -763,6 +779,7 @@ fn mark_remote_workspace_pane_disconnected(
     if let Some(pane_state) = state.pane_mut_anywhere(pane) {
         if let Some(remote) = pane_state.remote.as_mut() {
             remote.status = PaneRemoteStatus::Disconnected { reason };
+            remote.remote_cwd = None;
         } else if let Some(host_id) = fallback_host {
             pane_state.remote = Some(PaneRemoteState {
                 display_target: fallback_target.unwrap_or_else(|| host_id.clone()),

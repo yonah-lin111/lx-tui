@@ -1,5 +1,6 @@
 //! 自定义命令重载、作用域根确定与命令视图转换。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use tokio::sync::mpsc;
@@ -7,6 +8,7 @@ use tokio::sync::mpsc;
 use crate::app::state::AppState;
 use crate::app::update;
 use crate::settings::commands::{self, CommandKind, CommandRecord, CommandScope, MdScope};
+use crate::tiling::PaneId;
 
 use super::AppEvent;
 
@@ -334,25 +336,54 @@ pub(crate) fn pump_docs_mention_scan(
 }
 
 /// `@` 提及面板需要缓存且无在途扫描时，发起后台扫描并投递回主循环（未聚焦不扫）。
-pub(crate) fn pump_mention_scan(state: &mut AppState, sender: &mpsc::UnboundedSender<AppEvent>) {
+pub(crate) fn pump_mention_scan(
+    state: &mut AppState,
+    sessions: &HashMap<PaneId, super::remote::PaneSession>,
+    remote_mention_mgr: &mut super::remote_mention::RemoteMentionScanManager,
+    sender: &mpsc::UnboundedSender<AppEvent>,
+) {
     if !state.prompt_focused() {
         return;
     }
     let prompt = state.prompt.id();
-    let Some(crate::app::prompt::MentionScanRequest::Local { generation, root }) =
-        state.prompt.take_mention_scan_request()
-    else {
+    let Some(req) = state.prompt.take_mention_scan_request() else {
         return;
     };
-    let sender = sender.clone();
-    tokio::task::spawn_blocking(move || {
-        let entries = crate::files::scan(&root);
-        let _ = sender.send(AppEvent::MentionScanned {
-            prompt,
+    match req {
+        crate::app::prompt::MentionScanRequest::Local { generation, root } => {
+            remote_mention_mgr.cancel(prompt);
+            let sender = sender.clone();
+            tokio::task::spawn_blocking(move || {
+                let entries = crate::files::scan(&root);
+                let _ = sender.send(AppEvent::MentionScanned {
+                    prompt,
+                    generation,
+                    entries,
+                });
+            });
+        }
+        crate::app::prompt::MentionScanRequest::Remote {
             generation,
-            entries,
-        });
-    });
+            host_id: _,
+            os,
+            base_dir,
+            mount_prefix,
+            max_depth,
+        } => {
+            super::remote_mention::spawn_remote_mention_scan(
+                state,
+                sessions,
+                remote_mention_mgr,
+                sender,
+                prompt,
+                generation,
+                os,
+                base_dir,
+                mount_prefix,
+                max_depth,
+            );
+        }
+    }
 }
 
 /// lx `@` 面板需要扫描的窗格：取走请求并在后台按根扫描（同一根在 pane 内缓存）。
