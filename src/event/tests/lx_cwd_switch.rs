@@ -216,7 +216,7 @@ async fn slash_cd_flow_switches_cwd_syncs_mention_and_highlights_top_rule() {
     let mut h = Harness::new(Rect::new(0, 0, 120, 30));
     h.set_workspace(&ws);
 
-    // 1. Type `/cd` -> slash panel opens -> Enter adopts `/cd ` with `[path]` argument hint.
+    // 1. Type `/cd` -> slash panel opens -> Enter opens `/cd` secondary panel with `/cd ` and `[path]` argument hint.
     h.type_text("/cd");
     assert!(matches!(
         h.lx().slash.as_ref(),
@@ -224,7 +224,7 @@ async fn slash_cd_flow_switches_cwd_syncs_mention_and_highlights_top_rule() {
     ));
 
     h.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(h.lx().slash.is_none());
+    assert!(matches!(h.lx().slash.as_ref(), Some(SlashPanel::Cd(_))));
     assert_eq!(h.lx().input, "/cd ");
     assert_eq!(h.lx().active_argument_hint(), Some("[path]"));
 

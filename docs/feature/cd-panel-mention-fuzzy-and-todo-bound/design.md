@@ -1,6 +1,6 @@
 # `lx` `/cd` 二级命令面板、`@` 全路径模糊匹配与 `/addTodo` 绑定标记设计文档
 
-> 状态：**设计待审核（等待用户确认后执行）**
+> 状态：**已完成开发与测试校验（待确认合并至 `dev`）**
 > 关联文档：[task.md](task.md)
 > 目标目录：`docs/feature/cd-panel-mention-fuzzy-and-todo-bound/`
 > 参考基线：`/Users/yonah/projects/agent/opencode-v2`（`packages/cli-rs/crates/ui/src/fuzzy.rs`、`packages/cli-rs/crates/tui/src/prompt/autocomplete/mod.rs`）
