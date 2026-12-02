@@ -407,3 +407,30 @@ fn hidden_workspace_paths_persist_until_unhidden() {
     db.unhide_workspace(&path).expect("unhide");
     assert!(db.hidden_workspace_paths().expect("hidden").is_empty());
 }
+
+#[test]
+fn hidden_remote_workspace_is_omitted_from_history_until_unhidden() {
+    let db = Database::open_in_memory().expect("in-memory db");
+    let remote = PathBuf::from("remote://host-hidden");
+    db.record_workspace_open(&remote, "ops@10.0.0.2")
+        .expect("record remote");
+    assert_eq!(
+        db.list_workspace_history_entries()
+            .expect("before hide")
+            .len(),
+        1
+    );
+
+    db.hide_workspace(&remote).expect("hide remote");
+    assert!(
+        db.list_workspace_history_entries()
+            .expect("after hide")
+            .is_empty(),
+        "hidden remote workspace must not appear in history"
+    );
+
+    db.unhide_workspace(&remote).expect("unhide remote");
+    let restored = db.list_workspace_history_entries().expect("after unhide");
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].path, remote);
+}

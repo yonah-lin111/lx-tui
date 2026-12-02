@@ -142,14 +142,16 @@ fn ensure_workspace_id_in_tx(
         && let Ok(target) = std::fs::canonicalize(path)
     {
         let mut statement = transaction.prepare(
-            "SELECT external_id, path FROM workspace WHERE path IS NOT NULL AND path != ''",
+            r#"SELECT external_id, path FROM workspace WHERE path IS NOT NULL AND path != '' AND "type" != 'remote'"#,
         )?;
         let rows = statement.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         for row in rows {
             let (external_id, saved_path) = row?;
-            if std::fs::canonicalize(&saved_path).is_ok_and(|candidate| candidate == target) {
+            if !is_remote_workspace_key(Path::new(&saved_path))
+                && std::fs::canonicalize(&saved_path).is_ok_and(|candidate| candidate == target)
+            {
                 return Ok(external_id);
             }
         }

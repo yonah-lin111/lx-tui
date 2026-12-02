@@ -461,8 +461,14 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
         }
         (Some(MenuCommand::ReconnectRemote), OverlayTarget::Pane { pane, .. }) => {
             if let Some(host_id) = state
-                .remote_workspace_host_for_pane(pane)
-                .map(str::to_string)
+                .pane_anywhere(pane)
+                .and_then(|p| p.remote.as_ref())
+                .map(|r| r.host_id.clone())
+                .or_else(|| {
+                    state
+                        .remote_workspace_host_for_pane(pane)
+                        .map(str::to_string)
+                })
             {
                 state
                     .effects

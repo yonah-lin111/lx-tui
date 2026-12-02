@@ -58,7 +58,7 @@ pub fn build_move_todo_targets(state: &AppState, source_scope: &TodoScope) -> Ve
         if !seen_keys.insert(key_buf.clone()) {
             continue;
         }
-        let label = history_entry_label(entry, &key_buf);
+        let label = history_entry_label(state, entry, &key_buf);
         targets.push(MoveTodoTarget {
             scope: TodoScope::Workspace(key_buf),
             label,

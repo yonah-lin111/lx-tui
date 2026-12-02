@@ -250,15 +250,21 @@ fn start_remote_connect(
     let in_remote_ws = state
         .remote_workspace_host_for_pane(pane)
         .map(str::to_string);
+    let ws_display_target = state
+        .workspace_for_pane(pane)
+        .and_then(|ws| ws.remote.as_ref())
+        .map(|r| r.display_target.clone());
     let Some(host) = state.remote_config.host(host_id).cloned() else {
         if let Some(ws_host_id) = in_remote_ws
             && let Some(pane_state) = state.pane_mut_anywhere(pane)
             && !pane_state.is_remote_connected()
         {
+            remote_mgr.cancel(pane);
             let target = pane_state
                 .remote
                 .as_ref()
                 .map(|r| r.display_target.clone())
+                .or(ws_display_target)
                 .unwrap_or_else(|| ws_host_id.clone());
             pane_state.remote = Some(PaneRemoteState {
                 host_id: ws_host_id,
@@ -278,6 +284,7 @@ fn start_remote_connect(
                 && let Some(pane_state) = state.pane_mut_anywhere(pane)
                 && !pane_state.is_remote_connected()
             {
+                remote_mgr.cancel(pane);
                 pane_state.remote = Some(PaneRemoteState {
                     host_id: host.id.clone(),
                     display_target: host.display_target(),
@@ -491,6 +498,7 @@ pub(crate) fn handle_remote_connected_with_config_path(
         match crate::config::remote::save_learned_host_key_at(path, &host_id, addr, fp) {
             Ok(SaveLearnedHostKeyOutcome::Saved(updated)) => {
                 state.remote_config = updated;
+                update::sync_remote_workspaces_with_config(state);
                 if let Some(watcher) = disk_config {
                     watcher.mark_synced(state);
                 }
@@ -530,6 +538,12 @@ pub(crate) fn handle_remote_connected_with_config_path(
             }
         }
     }
+
+    let display_target = state
+        .remote_config
+        .host(&host_id)
+        .map(crate::config::remote::RemoteHostConfig::display_target)
+        .unwrap_or(display_target);
 
     if let Some(mut old) = sessions.remove(&pane) {
         old.kill();
@@ -737,12 +751,16 @@ fn mark_remote_workspace_pane_disconnected(
     let fallback_host = state
         .remote_workspace_host_for_pane(pane)
         .map(str::to_string);
+    let fallback_target = state
+        .workspace_for_pane(pane)
+        .and_then(|ws| ws.remote.as_ref())
+        .map(|r| r.display_target.clone());
     if let Some(pane_state) = state.pane_mut_anywhere(pane) {
         if let Some(remote) = pane_state.remote.as_mut() {
             remote.status = PaneRemoteStatus::Disconnected { reason };
         } else if let Some(host_id) = fallback_host {
             pane_state.remote = Some(PaneRemoteState {
-                display_target: host_id.clone(),
+                display_target: fallback_target.unwrap_or_else(|| host_id.clone()),
                 host_id,
                 status: PaneRemoteStatus::Disconnected { reason },
             });

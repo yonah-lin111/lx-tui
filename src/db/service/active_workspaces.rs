@@ -1,6 +1,6 @@
 //! 侧栏 WS 活跃工作区列表、Git 分组展示/折叠开关的启动恢复与增量持久化同步。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::app::state::{
@@ -38,14 +38,17 @@ impl Persistence {
         let home = home_dir();
         let mut restored: Vec<Workspace> = Vec::with_capacity(persisted.open.len() + 1);
         let mut saved_active_idx: Option<usize> = None;
-        let mut seen_remote_hosts: HashSet<String> = HashSet::new();
+        let mut seen_remote_hosts: HashMap<String, usize> = HashMap::new();
 
         for entry in &persisted.open {
             if entry.is_remote || is_remote_workspace_key(&entry.path) {
                 let Some(host_id) = parse_remote_workspace_key(&entry.path) else {
                     continue;
                 };
-                if !seen_remote_hosts.insert(host_id.to_string()) {
+                if let Some(&existing_idx) = seen_remote_hosts.get(host_id) {
+                    if entry.is_active && saved_active_idx.is_none() {
+                        saved_active_idx = Some(existing_idx);
+                    }
                     continue;
                 }
                 let host_cfg = state.remote_config.host(host_id);
@@ -73,8 +76,9 @@ impl Persistence {
                         let trimmed = entry.name.trim();
                         (!trimmed.is_empty()
                             && trimmed != display_target
-                            && target_addr.as_deref() != Some(trimmed))
-                        .then(|| trimmed.to_string())
+                            && target_addr.as_deref() != Some(trimmed)
+                            && trimmed != host_id)
+                            .then(|| trimmed.to_string())
                     });
                 let effective_base = saved_manual.as_deref().unwrap_or(&display_target);
                 let name = unique_workspace_name(effective_base, |candidate| {
@@ -91,9 +95,11 @@ impl Persistence {
                 );
                 ws.name_is_manual = saved_manual.is_some();
                 ws.pty_active = false;
+                let idx = restored.len();
+                seen_remote_hosts.insert(host_id.to_string(), idx);
                 restored.push(ws);
                 if entry.is_active && saved_active_idx.is_none() {
-                    saved_active_idx = Some(restored.len() - 1);
+                    saved_active_idx = Some(idx);
                 }
                 continue;
             }

@@ -15,8 +15,8 @@ use super::dialog::{BUTTON_GAP, render_buttons, render_input};
 
 const NEW_WORKSPACE_WIDTH: u16 = 56;
 const NEW_WORKSPACE_LOCAL_HEIGHT: u16 = 8;
-const NEW_WORKSPACE_REMOTE_MIN_HEIGHT: u16 = 12;
-const NEW_WORKSPACE_REMOTE_MAX_HEIGHT: u16 = 20;
+const NEW_WORKSPACE_REMOTE_MIN_HEIGHT: u16 = 11;
+const NEW_WORKSPACE_REMOTE_MAX_HEIGHT: u16 = 19;
 const NEW_WORKSPACE_REMOTE_MAX_ENTRIES: usize = 5;
 
 pub(crate) const NEW_WORKSPACE_BUTTONS: [&str; 3] =
@@ -49,7 +49,7 @@ pub fn new_workspace_shell(
                 .remote_rows
                 .len()
                 .clamp(1, NEW_WORKSPACE_REMOTE_MAX_ENTRIES) as u16;
-            entries.saturating_mul(2).saturating_add(10).clamp(
+            entries.saturating_mul(2).saturating_add(9).clamp(
                 NEW_WORKSPACE_REMOTE_MIN_HEIGHT,
                 NEW_WORKSPACE_REMOTE_MAX_HEIGHT,
             )

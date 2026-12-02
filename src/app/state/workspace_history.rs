@@ -42,6 +42,13 @@ impl WorkspaceHistoryEntry {
         self.remote_host_id.is_some() || is_remote_workspace_key(&self.path)
     }
 
+    /// 远程工作区绑定的主机 ID（优先取 `remote_host_id`，缺失时从 `remote://<host_id>` 路径解析）。
+    pub fn host_id(&self) -> Option<&str> {
+        self.remote_host_id
+            .as_deref()
+            .or_else(|| parse_remote_workspace_key(&self.path))
+    }
+
     /// 历史列表条目展示名：作为分组子项且未手动改名时展示分支短名，否则展示工作区名。
     pub fn display_label(&self, grouped_child: bool) -> String {
         if grouped_child
@@ -506,11 +513,7 @@ impl WorkspaceHistoryPanel {
             if !entry.is_remote() {
                 continue;
             }
-            let host_id = entry
-                .remote_host_id
-                .as_deref()
-                .or_else(|| parse_remote_workspace_key(&entry.path));
-            let host = host_id.and_then(|id| settings.host(id));
+            let host = entry.host_id().and_then(|id| settings.host(id));
             let exists = host.is_some();
             if entry.exists != exists {
                 entry.exists = exists;

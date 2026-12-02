@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use crate::app::actions::OverlayKey;
 use crate::app::effects::Effect;
 use crate::app::state::{
-    AppState, Workspace, WorkspaceHistoryEntry, WorkspaceMode, home_dir,
-    parse_remote_workspace_key, unique_workspace_name, workspace_label,
+    AppState, Workspace, WorkspaceHistoryEntry, WorkspaceMode, home_dir, unique_workspace_name,
+    workspace_label,
 };
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::trust::TrustTrigger;
@@ -57,15 +57,18 @@ pub fn show_workspace_history(state: &mut AppState) -> bool {
     state.workspace_history.dragging = false;
     state.workspace_history.drag_moved = false;
     state.workspace_history.refresh_existence();
+    state
+        .workspace_history
+        .refresh_remote_availability(&state.remote_config);
     // 默认将选中行对齐到当前激活工作区对应的历史项（若存在）。
-    if let Some(active_cwd) = state.active_workspace().cwd.as_deref() {
+    if let Some(active_key) = state.active_workspace().persistence_key() {
         let filtered = state.workspace_history.filtered_indices();
         if let Some(pos) = filtered.iter().position(|&idx| {
             state
                 .workspace_history
                 .entries
                 .get(idx)
-                .is_some_and(|entry| entry.path == active_cwd)
+                .is_some_and(|entry| entry.path == active_key)
         }) {
             state.workspace_history.selected = pos;
         }
@@ -390,11 +393,7 @@ pub fn apply_workspace_history(
     });
     for entry in &mut new_entries {
         if entry.is_remote() {
-            let host_id = entry
-                .remote_host_id
-                .as_deref()
-                .or_else(|| parse_remote_workspace_key(&entry.path))
-                .map(str::to_string);
+            let host_id = entry.host_id().map(str::to_string);
             if entry.remote_host_id.is_none() {
                 entry.remote_host_id = host_id.clone();
             }
@@ -405,13 +404,18 @@ pub fn apply_workspace_history(
             entry.trusted = true;
             if let Some(host) = host {
                 let target = host.display_target();
-                let manual = !entry.name.trim().is_empty() && entry.name != target;
+                let addr = host.target_addr();
+                let trimmed = entry.name.trim();
+                let manual = !trimmed.is_empty()
+                    && trimmed != target
+                    && trimmed != addr
+                    && trimmed != host.id;
                 entry.name_is_manual = manual;
                 if !manual {
                     entry.name = target;
                 }
             } else {
-                entry.name_is_manual = !entry.name.trim().is_empty();
+                entry.name_is_manual = false;
             }
         } else {
             entry.exists = entry.path.is_dir();

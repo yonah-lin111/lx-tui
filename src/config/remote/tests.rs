@@ -255,13 +255,43 @@ fn custom_name_and_os_round_trip_and_display_priority() {
 
     assert_eq!(loaded.hosts[2].display_target(), "root@10.0.0.5:2222");
 
-    let bad_name = RemoteSettings {
-        hosts: vec![RemoteHostConfig {
-            name: "bad\nname".into(),
-            ..sample_host("bad-1", "10.0.0.9", "root", "secret")
-        }],
-    };
-    assert!(validate_remote_settings(&bad_name).is_err());
+    for raw_bad in ["bad\nname", "box\n", "\tbox", "box\r"] {
+        let bad_name = RemoteSettings {
+            hosts: vec![RemoteHostConfig {
+                name: raw_bad.into(),
+                ..sample_host("bad-1", "10.0.0.9", "root", "secret")
+            }],
+        };
+        assert!(
+            validate_remote_settings(&bad_name).is_err(),
+            "expected control-char error for {raw_bad:?}"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(path.parent().and_then(|p| p.parent()).expect("root"));
+}
+
+#[test]
+fn remote_os_deserializes_case_insensitively_and_empty_string_as_none() {
+    let json = r#"{
+        "hosts": [
+            {"id": "h1", "os": "Linux", "ip": "10.0.0.1", "username": "root", "password": "pw"},
+            {"id": "h2", "os": "macOS", "ip": "10.0.0.2", "username": "root", "password": "pw"},
+            {"id": "h3", "os": "DARWIN", "ip": "10.0.0.3", "username": "root", "password": "pw"},
+            {"id": "h4", "os": "Windows", "ip": "10.0.0.4", "username": "root", "password": "pw"},
+            {"id": "h5", "os": "", "ip": "10.0.0.5", "username": "root", "password": "pw"},
+            {"id": "h6", "os": "   ", "ip": "10.0.0.6", "username": "root", "password": "pw"}
+        ]
+    }"#;
+    let parsed: RemoteSettings = serde_json::from_str(json).expect("case-insensitive os json");
+    assert_eq!(parsed.hosts[0].os, Some(RemoteOs::Linux));
+    assert_eq!(parsed.hosts[1].os, Some(RemoteOs::Mac));
+    assert_eq!(parsed.hosts[2].os, Some(RemoteOs::Mac));
+    assert_eq!(parsed.hosts[3].os, Some(RemoteOs::Windows));
+    assert_eq!(parsed.hosts[4].os, None);
+    assert_eq!(parsed.hosts[5].os, None);
+
+    let bad_json =
+        r#"{"hosts":[{"id":"h1","os":"Plan9","ip":"10.0.0.1","username":"root","password":"pw"}]}"#;
+    assert!(serde_json::from_str::<RemoteSettings>(bad_json).is_err());
 }

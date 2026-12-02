@@ -240,9 +240,7 @@ impl Persistence {
                 }
                 if let Some(name) = open_name {
                     self.with_db(|db| db.trust_workspace(&path, &name));
-                    if !is_remote {
-                        self.with_db(|db| db.hide_workspace(&path));
-                    }
+                    self.with_db(|db| db.hide_workspace(&path));
                 }
                 if deleted.is_some() {
                     changed |= self.reload_saved_prompt_bindings(state);

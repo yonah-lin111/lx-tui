@@ -13,7 +13,11 @@ use super::workspace::create_agent_tab;
 ///
 /// 安装列表由事件层在右键 Agents 分区时扫描；`app/` 不做 IO。
 pub fn open_new_agent_dialog(state: &mut AppState, workspace: usize) {
-    if state.workspaces.get(workspace).is_none() {
+    if state
+        .workspaces
+        .get(workspace)
+        .is_none_or(|ws| ws.is_remote())
+    {
         return;
     }
     state.new_agent_click = None;

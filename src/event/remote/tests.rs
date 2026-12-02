@@ -779,3 +779,180 @@ async fn remote_workspace_pane_failures_exits_and_disconnect_stay_disconnected_w
             .is_remote_disconnected()
     );
 }
+
+#[tokio::test]
+async fn handle_remote_connected_resolves_latest_display_target_and_syncs_after_tofu_save() {
+    use crate::app::state::{Workspace, WorkspaceRemote};
+
+    let path = temp_remote_config_path("tofu-save-sync");
+    // 磁盘配置已由外部更新为自定义名 `prod-box`，内存旧快照仍为 `ubuntu@192.168.1.20`。
+    let disk_settings = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "remote-1".into(),
+            name: "prod-box".into(),
+            os: None,
+            ip: "192.168.1.20".into(),
+            username: "ubuntu".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    save_remote_to(&path, &disk_settings).expect("write disk remote config");
+
+    let mut state = AppState::demo();
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "remote-1".into(),
+            name: String::new(),
+            os: None,
+            ip: "192.168.1.20".into(),
+            username: "ubuntu".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    let remote_ws = Workspace::single_remote(
+        "ubuntu@192.168.1.20".into(),
+        WorkspaceRemote {
+            host_id: "remote-1".into(),
+            display_target: "ubuntu@192.168.1.20".into(),
+            scope_key: PathBuf::from("remote://remote-1"),
+            host_available: true,
+        },
+    );
+    let pane = remote_ws.root_pane().expect("remote pane");
+    state.workspaces.push(remote_ws);
+    state.active_workspace = 1;
+
+    let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
+    let mut mgr = RemoteConnectManager::new();
+    let cid = mgr.alloc_id();
+    mgr.insert_with_id(pane, cid, tokio::spawn(async {}));
+
+    let (session, _closed) = dummy_remote_session(404);
+    let addr = ParsedRemoteAddr {
+        ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+        port: 22,
+    };
+    handle_remote_connected_with_config_path(
+        &mut state,
+        &mut sessions,
+        &mut mgr,
+        None,
+        Some(&path),
+        pane,
+        cid,
+        "remote-1".into(),
+        "ubuntu@192.168.1.20".into(),
+        addr,
+        Some("SHA256:learned-key".into()),
+        session,
+    );
+
+    // TOFU 回写 `Saved(updated)` 同步了工作区与窗格最新 `display_target`，Toast 也显示最新名称。
+    assert_eq!(state.workspaces[1].name, "prod-box");
+    assert_eq!(
+        state.workspaces[1]
+            .remote
+            .as_ref()
+            .map(|r| r.display_target.as_str()),
+        Some("prod-box")
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| p.remote.as_ref())
+            .map(|r| r.display_target.as_str()),
+        Some("prod-box")
+    );
+    let toast = state.toast.as_ref().expect("connected toast");
+    assert!(toast.message.contains("prod-box"), "{}", toast.message);
+
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[tokio::test]
+async fn start_remote_connect_early_error_cancels_inflight_and_preserves_workspace_display_target()
+{
+    use crate::app::state::{Workspace, WorkspaceRemote};
+
+    let mut state = AppState::demo();
+    let remote_ws = Workspace::single_remote(
+        "lab-box".into(),
+        WorkspaceRemote {
+            host_id: "remote-1".into(),
+            display_target: "lab-box".into(),
+            scope_key: PathBuf::from("remote://remote-1"),
+            host_available: true,
+        },
+    );
+    let pane = remote_ws.root_pane().expect("remote pane");
+    state.workspaces.push(remote_ws);
+    state.active_workspace = 1;
+
+    let mut mgr = RemoteConnectManager::new();
+    let (tx, _rx) = mpsc::unbounded_channel();
+
+    // 1. 缺失配置早退：取消旧在途连接，且在 pane.remote == None 时回退 WorkspaceRemote.display_target（非内部 host_id）。
+    let old_cid = mgr.alloc_id();
+    mgr.insert_with_id(
+        pane,
+        old_cid,
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }),
+    );
+    super::start_remote_connect(&mut state, &mut mgr, &tx, pane, "remote-1");
+    assert!(
+        mgr.is_empty(),
+        "missing host config must cancel older inflight connect"
+    );
+    let remote = state
+        .pane_anywhere(pane)
+        .and_then(|p| p.remote.as_ref())
+        .expect("disconnected remote state");
+    assert_eq!(remote.display_target, "lab-box");
+    assert!(matches!(
+        remote.status,
+        PaneRemoteStatus::Disconnected { .. }
+    ));
+
+    // 2. 地址非法早退：同样必须取消旧在途连接。
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "remote-1".into(),
+            name: "lab-box".into(),
+            os: None,
+            ip: "not-an-ip".into(),
+            username: "ubuntu".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    let old_cid2 = mgr.alloc_id();
+    mgr.insert_with_id(
+        pane,
+        old_cid2,
+        tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }),
+    );
+    super::start_remote_connect(&mut state, &mut mgr, &tx, pane, "remote-1");
+    assert!(
+        mgr.is_empty(),
+        "invalid remote address must cancel older inflight connect"
+    );
+
+    // 3. mark_remote_workspace_pane_disconnected 在 pane.remote == None 时也优先使用 WorkspaceRemote.display_target。
+    state.pane_mut_anywhere(pane).expect("pane").remote = None;
+    super::mark_remote_workspace_pane_disconnected(&mut state, pane, None);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| p.remote.as_ref())
+            .map(|r| r.display_target.as_str()),
+        Some("lab-box")
+    );
+}

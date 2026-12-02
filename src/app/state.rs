@@ -828,10 +828,11 @@ impl AppState {
     }
 
     /// 引用文件夹的归属键：显示中 prompt 所属工作区的 prompt 键；
-    /// 钉住时取被钉住工作区，切换侧栏活动工作区不改变归属。
+    /// 钉住时取被钉住工作区，切换侧栏活动工作区不改变归属；远程工作区不支持本地引用目录。
     pub fn referenced_key(&self) -> Option<PathBuf> {
         self.workspaces
             .get(self.prompt_workspace())
+            .filter(|workspace| !workspace.is_remote())
             .and_then(|workspace| workspace.repo_key())
             .map(PathBuf::from)
     }

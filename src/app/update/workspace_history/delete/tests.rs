@@ -849,3 +849,39 @@ fn delete_missing_never_deletes_valid_remote_and_deletes_orphan_remote() {
         Effect::DeleteWorkspaceHistory { path } if path == std::path::Path::new("remote://orphan")
     )));
 }
+
+#[test]
+fn delete_missing_skips_remote_entry_restored_in_config_before_confirm() {
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let mut state = AppState::demo();
+    // 确认弹窗快照时条目为 !exists，但确认前配置已热重载恢复该主机。
+    state.workspace_history.entries = vec![WorkspaceHistoryEntry {
+        name: "root@10.0.0.7".into(),
+        path: PathBuf::from("remote://restored"),
+        exists: false,
+        name_is_manual: false,
+        position: 0,
+        trusted: true,
+        git: None,
+        remote_host_id: None,
+    }];
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "restored".into(),
+            name: "Restored".into(),
+            os: None,
+            ip: "10.0.0.7".into(),
+            username: "root".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    state.effects.clear();
+
+    assert_eq!(delete_missing_workspace_history_entries(&mut state), 0);
+    assert_eq!(state.workspace_history.entries.len(), 1);
+    assert!(state.workspace_history.entries[0].exists);
+    assert_eq!(state.workspace_history.entries[0].name, "Restored");
+    assert!(state.effects.is_empty());
+}

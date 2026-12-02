@@ -560,3 +560,75 @@ fn restore_active_workspaces_restores_remote_workspaces_dedups_and_handles_missi
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn restore_active_workspaces_dedup_remote_preserves_active_and_ignores_host_id_as_manual_name() {
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let root = temp_dir("restore-remote-dup-active-and-host-id");
+    let local = root.join("local");
+    std::fs::create_dir_all(&local).unwrap();
+
+    let remote = PathBuf::from("remote://host-ok");
+    let db = Database::open(&root.join("lx.db")).expect("db");
+    db.trust_workspace(&local, "local").unwrap();
+    // 模拟 ensure_workspace 以 host_id 作为默认名称落库（并非用户手动改名）。
+    db.ensure_workspace(&remote).unwrap();
+
+    // 同一 remote://host-ok 出现两次，且激活位落在第二条重复行上。
+    db.save_active_workspaces(&PersistedActiveWorkspaces {
+        open: vec![
+            PersistedOpenWorkspace {
+                path: local.clone(),
+                name: "local".into(),
+                is_active: false,
+                is_remote: false,
+            },
+            PersistedOpenWorkspace {
+                path: remote.clone(),
+                name: "host-ok".into(),
+                is_active: false,
+                is_remote: true,
+            },
+            PersistedOpenWorkspace {
+                path: remote.clone(),
+                name: "host-ok".into(),
+                is_active: true,
+                is_remote: true,
+            },
+        ],
+        groups: vec![],
+    })
+    .unwrap();
+
+    let mut persistence = Persistence::with_database(db);
+    let mut state = AppState::demo();
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "host-ok".into(),
+            name: "prod-box".into(),
+            os: None,
+            ip: "10.0.0.10".into(),
+            username: "root".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    state.workspaces[0] = Workspace::single_terminal("local".into(), Some(local.clone()));
+    state.workspaces[0].prompt = None;
+
+    persistence.load_workspace_history(&mut state);
+    assert!(persistence.restore_active_workspaces(&mut state));
+
+    assert_eq!(state.workspaces.len(), 2);
+    // 重复行携带的 is_active 必须回写到已去重保留的那条远程工作区（索引 1）。
+    assert_eq!(state.active_workspace, 1);
+    let ws_remote = &state.workspaces[1];
+    assert!(ws_remote.is_remote());
+    assert!(ws_remote.pty_active);
+    // DB 中回退保存的 host_id 不得被误判为手动名称，应展示配置里的 display_target。
+    assert_eq!(ws_remote.name, "prod-box");
+    assert!(!ws_remote.name_is_manual);
+
+    let _ = std::fs::remove_dir_all(&root);
+}

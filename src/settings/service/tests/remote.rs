@@ -92,10 +92,12 @@ async fn get_and_put_remote_redacts_password_validates_and_broadcasts_event() {
     )
     .expect("save tofu");
 
-    // 5. 同 IP 编辑留空密码：保留旧密码与指纹；reset_host_key=true 时清空指纹
+    // 5. 同 IP 编辑 name / os 且留空密码：保留旧密码与指纹；reset_host_key=true 时清空指纹
     let keep_body = serde_json::json!({
         "hosts": [{
             "id": host_id,
+            "name": "ubuntu-prod",
+            "os": "Linux",
             "ip": "192.168.1.20",
             "username": "ubuntu",
             "password": "",
@@ -115,6 +117,8 @@ async fn get_and_put_remote_redacts_password_validates_and_broadcasts_event() {
     .await;
     assert_eq!(status(&keep_res), 200);
     let keep_json: serde_json::Value = serde_json::from_str(body(&keep_res)).expect("json");
+    assert_eq!(keep_json["hosts"][0]["name"], "ubuntu-prod");
+    assert_eq!(keep_json["hosts"][0]["os"], "linux");
     assert_eq!(
         keep_json["hosts"][0]["host_key_fingerprint"].as_str(),
         Some("SHA256:learnedfp123")
@@ -289,13 +293,24 @@ async fn put_remote_missing_hosts_field_returns_400_without_wiping_existing() {
     assert_eq!(after_json["hosts"].as_array().map(Vec::len), Some(1));
     assert_eq!(after_json["hosts"][0]["ip"], "10.0.0.5");
 
-    // 支持设置自定义 name 与 os，以及拒绝非法 os 值
+    // 写入 TOFU 指纹后仅更新 name 与大小写混合的 os：必须保留 host_key_fingerprint。
+    let remote_path = dir.join("root").join("config").join("remote.json");
+    let addr = crate::config::remote::parse_remote_ip("10.0.0.5").expect("addr");
+    crate::config::remote::save_learned_host_key_at(
+        &remote_path,
+        "remote-1",
+        addr,
+        "SHA256:preservefp456",
+    )
+    .expect("save tofu");
+
+    // 支持设置自定义 name 与大小写不敏感的 os，以及拒绝非法 os 值
     let named_res = request(
         port,
         &write(
             "PUT",
             &format!("/api/remote?token={token}"),
-            r#"{"hosts":[{"id":"remote-1","name":"win-box","os":"windows","ip":"10.0.0.5","username":"root"}]}"#,
+            r#"{"hosts":[{"id":"remote-1","name":"win-box","os":"Windows","ip":"10.0.0.5","username":"root"}]}"#,
             None,
         ),
     )
@@ -304,6 +319,10 @@ async fn put_remote_missing_hosts_field_returns_400_without_wiping_existing() {
     let named_json: serde_json::Value = serde_json::from_str(body(&named_res)).expect("json");
     assert_eq!(named_json["hosts"][0]["name"], "win-box");
     assert_eq!(named_json["hosts"][0]["os"], "windows");
+    assert_eq!(
+        named_json["hosts"][0]["host_key_fingerprint"].as_str(),
+        Some("SHA256:preservefp456")
+    );
 
     let bad_os = request(
         port,

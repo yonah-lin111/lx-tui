@@ -183,3 +183,26 @@ fn new_workspace_remote_prefers_custom_name_and_hides_at_ip() {
     assert!(!joined.contains("Lenovo@192.168.210.61"), "{joined}");
     assert!(!joined.contains("@192.168.210.61"), "{joined}");
 }
+
+#[test]
+fn new_workspace_remote_shell_height_has_no_extra_blank_row() {
+    for (count, expected_height, expected_visible) in
+        [(0, 11, 1), (1, 11, 1), (2, 13, 2), (5, 19, 5), (8, 19, 5)]
+    {
+        let mut dialog = NewWorkspace::new(&sample_settings(count), &HashSet::new());
+        dialog.switch_tab(NewWorkspaceTab::Remote);
+        let shell = new_workspace_shell(SCREEN, &dialog).expect("remote fits");
+        assert_eq!(shell.area.height, expected_height, "count={count}");
+        let rows = super::new_workspace_remote_rows_rect(&shell).expect("rows rect");
+        assert_eq!(
+            usize::from(rows.height),
+            expected_visible * 2,
+            "list rect height must be exact multiple of 2 without extra blank row (count={count})"
+        );
+        assert_eq!(
+            super::new_workspace_remote_max_rows(&shell),
+            expected_visible,
+            "count={count}"
+        );
+    }
+}

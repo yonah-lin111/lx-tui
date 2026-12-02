@@ -51,6 +51,9 @@ pub fn delete_missing_workspace_history_entries(state: &mut AppState) -> usize {
         .filter(|entry| {
             if entry.is_remote() {
                 !entry.exists
+                    && entry
+                        .host_id()
+                        .is_none_or(|id| state.remote_config.host(id).is_none())
             } else {
                 !entry.exists && !entry.path.is_dir()
             }

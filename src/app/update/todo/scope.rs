@@ -118,7 +118,7 @@ pub fn build_todo_scope_rows(state: &AppState) -> Vec<TodoScopeRow> {
         }
         seen_keys.insert(key_buf.clone());
         let preferred = preferred_history_entry(state, &key_buf).unwrap_or(entry);
-        let label = history_entry_label(preferred, &key_buf);
+        let label = history_entry_label(state, preferred, &key_buf);
         rows.push(TodoScopeRow {
             current: *active == scope,
             scope,
@@ -633,7 +633,7 @@ pub fn todo_scope_label(state: &AppState, scope: &TodoScope) -> String {
                 return workspace_scope_label(ws);
             }
             if let Some(entry) = preferred_history_entry(state, path) {
-                return history_entry_label(entry, path);
+                return history_entry_label(state, entry, path);
             }
             remote_scope_label(state, path)
         }
@@ -660,12 +660,20 @@ pub(super) fn history_entry_repo_key(entry: &WorkspaceHistoryEntry) -> &Path {
         .unwrap_or(entry.path.as_path())
 }
 
-pub(super) fn history_entry_label(entry: &WorkspaceHistoryEntry, key: &Path) -> String {
+pub(super) fn history_entry_label(
+    state: &AppState,
+    entry: &WorkspaceHistoryEntry,
+    key: &Path,
+) -> String {
     if entry.git.as_ref().is_some_and(|git| git.is_linked) {
         return scope_basename(key);
     }
     if entry.name.trim().is_empty() {
-        scope_basename(key)
+        if entry.is_remote() {
+            remote_scope_label(state, key)
+        } else {
+            scope_basename(key)
+        }
     } else {
         entry.name.clone()
     }

@@ -226,16 +226,13 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
                 commit_rename(state);
                 None
             }
-            Some(OverlayKind::NewWorkspace) => {
-                commit_new_workspace(state);
-                None
-            }
             Some(OverlayKind::ConfirmClose) => {
                 confirm_close(state);
                 None
             }
             Some(
-                OverlayKind::TrustWorkspace
+                OverlayKind::NewWorkspace
+                | OverlayKind::TrustWorkspace
                 | OverlayKind::NewNode
                 | OverlayKind::SaveDraft
                 | OverlayKind::ReferencedFolderMenu
@@ -291,11 +288,8 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
     }
 }
 
-/// 对单行输入类浮层（重命名、新建工作区路径、删除确认口令）执行一次编辑；其他浮层忽略。
+/// 对单行输入类浮层（重命名、删除确认口令）执行一次编辑；其他浮层忽略。
 fn edit_text_input(state: &mut AppState, key: OverlayKey) {
-    if matches!(state.overlay, Some(Overlay::NewWorkspace(_))) {
-        state.workspace_history.new_workspace_confirming = false;
-    }
     if let Some(input) = state.overlay.as_mut().and_then(Overlay::input_mut) {
         input.apply_edit_key(key);
     }

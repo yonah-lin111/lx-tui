@@ -485,3 +485,63 @@ fn remote_workspace_prompt_tree_and_draft_are_isolated_from_local_workspace() {
     crate::app::update::switch_workspace(&mut state, 0);
     assert_eq!(state.prompt.text(), "local body");
 }
+
+#[test]
+fn delete_last_open_remote_workspace_history_hides_until_reopened() {
+    use crate::app::state::{Workspace, WorkspaceRemote};
+
+    let (mut service, mut state, _local_cwd, _db_path) =
+        trusted_service("remote-delete-history-hide");
+    let remote_key = PathBuf::from("remote://host-last-open");
+    state.workspaces = vec![Workspace::single_remote(
+        "prod-box".into(),
+        WorkspaceRemote {
+            host_id: "host-last-open".into(),
+            display_target: "prod-box".into(),
+            scope_key: remote_key.clone(),
+            host_available: true,
+        },
+    )];
+    state.active_workspace = 0;
+
+    state.effects.push(Effect::RecordWorkspace {
+        path: remote_key.clone(),
+        name: "prod-box".into(),
+    });
+    assert!(service.pump(&mut state));
+    assert!(
+        state
+            .workspace_history
+            .entries
+            .iter()
+            .any(|entry| entry.path == remote_key)
+    );
+
+    // 最后一个打开的远程工作区无法关闭，但从 History 删除后不得立即复活到历史列表。
+    state.effects.push(Effect::DeleteWorkspaceHistory {
+        path: remote_key.clone(),
+    });
+    assert!(service.pump(&mut state));
+    assert!(
+        !state
+            .workspace_history
+            .entries
+            .iter()
+            .any(|entry| entry.path == remote_key),
+        "deleted last-open remote workspace must remain hidden in history"
+    );
+
+    // 再次显式登记该远程工作区应解除隐藏并重新出现在历史列表中。
+    state.effects.push(Effect::RecordWorkspace {
+        path: remote_key.clone(),
+        name: "prod-box".into(),
+    });
+    assert!(service.pump(&mut state));
+    assert!(
+        state
+            .workspace_history
+            .entries
+            .iter()
+            .any(|entry| entry.path == remote_key)
+    );
+}

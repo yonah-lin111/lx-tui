@@ -128,9 +128,11 @@ pub fn clear_new_workspace_input(state: &mut AppState) -> bool {
     };
     match dialog.tab {
         NewWorkspaceTab::Local => {
-            state.workspace_history.new_workspace_confirming = false;
+            let had_text = !dialog.input.text().is_empty();
+            let was_confirming =
+                std::mem::replace(&mut state.workspace_history.new_workspace_confirming, false);
             dialog.input.apply_edit_key(OverlayKey::Clear);
-            true
+            had_text || was_confirming
         }
         NewWorkspaceTab::Remote => dialog.clear_remote_query(),
     }
@@ -170,8 +172,7 @@ pub fn sync_new_workspace_remote_hosts(state: &mut AppState) -> bool {
     let Some(Overlay::NewWorkspace(dialog)) = state.overlay.as_mut() else {
         return false;
     };
-    dialog.refresh_remote_hosts(&state.remote_config, &opened);
-    true
+    dialog.refresh_remote_hosts(&state.remote_config, &opened)
 }
 
 /// 处理 `Overlay::NewWorkspace` 键盘事件。

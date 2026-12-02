@@ -549,11 +549,11 @@ impl DiskConfigWatcher {
         };
         match crate::config::remote::load_remote_or_default(path) {
             Ok(next) => {
-                let changed = state.remote_config != next;
-                if changed {
-                    state.remote_config = next;
+                if state.remote_config == next {
+                    return false;
                 }
-                let synced = crate::app::update::sync_remote_workspaces_with_config(state);
+                state.remote_config = next;
+                crate::app::update::sync_remote_workspaces_with_config(state);
                 if let Some(crate::app::overlay::Overlay::RemoteConnect(dialog)) =
                     state.overlay.as_ref()
                 {
@@ -570,7 +570,7 @@ impl DiskConfigWatcher {
                         dialog.refresh_hosts(&state.remote_config, connected_host_id.as_deref());
                     }
                 }
-                changed || synced
+                true
             }
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "remote.json reload failed; keeping previous hosts");
@@ -801,3 +801,5 @@ fn collect_project_hook_stamps(roots: &[PathBuf]) -> BTreeMap<PathBuf, Option<Fi
 mod tests;
 #[cfg(test)]
 mod tests_hooks;
+#[cfg(test)]
+mod tests_remote;

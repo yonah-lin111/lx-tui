@@ -122,13 +122,18 @@ impl NewWorkspace {
             .collect()
     }
 
-    /// 配置热更新或工作区变更后原地刷新主机列表：保留搜索词并钳制选中/视口。
+    /// 配置热更新或工作区变更后原地刷新主机列表：内容未变时直接返回 false（不打断拖拽/双击），
+    /// 有变化时保留搜索词并钳制选中/视口。
     pub fn refresh_remote_hosts(
         &mut self,
         settings: &RemoteSettings,
         opened_host_ids: &HashSet<String>,
-    ) {
-        self.remote_rows = Self::build_remote_rows(settings, opened_host_ids);
+    ) -> bool {
+        let next_rows = Self::build_remote_rows(settings, opened_host_ids);
+        if next_rows == self.remote_rows {
+            return false;
+        }
+        self.remote_rows = next_rows;
         let filtered_len = self.filtered_remote_indices().len();
         if filtered_len == 0 {
             self.remote_selected = 0;
@@ -141,11 +146,12 @@ impl NewWorkspace {
         }
         self.remote_scroll_drag = None;
         self.remote_last_click = None;
+        true
     }
 
-    /// 按搜索词大小写不敏感子串过滤远程主机（匹配 `display_target`、`ip`、`username` 与端口）。
+    /// 按搜索词大小写不敏感子串过滤远程主机（匹配 `display_target`、`username@ip`、`ip`、`username`、OS 与端口）。
     pub fn filtered_remote_indices(&self) -> Vec<usize> {
-        let needle = self.remote_query.text().trim().to_ascii_lowercase();
+        let needle = self.remote_query.text().trim().to_lowercase();
         if needle.is_empty() {
             return (0..self.remote_rows.len()).collect();
         }
@@ -154,14 +160,13 @@ impl NewWorkspace {
             .enumerate()
             .filter_map(|(idx, row)| {
                 let port_str = row.port.to_string();
+                let user_at_ip = format!("{}@{}", row.username, row.ip).to_lowercase();
                 let os_matched = row.os.is_some_and(|os| {
-                    os.label().to_ascii_lowercase().contains(&needle)
-                        || os.as_str().contains(&needle)
+                    os.label().to_lowercase().contains(&needle) || os.as_str().contains(&needle)
                 });
-                let matched = row.display_target.to_ascii_lowercase().contains(&needle)
+                let matched = row.display_target.to_lowercase().contains(&needle)
+                    || user_at_ip.contains(&needle)
                     || os_matched
-                    || row.ip.to_ascii_lowercase().contains(&needle)
-                    || row.username.to_ascii_lowercase().contains(&needle)
                     || port_str.contains(&needle);
                 matched.then_some(idx)
             })
@@ -269,6 +274,7 @@ impl NewWorkspace {
         }
         self.input.clear_selection();
         self.remote_query.clear_selection();
+        self.tab_hover = None;
         self.remote_scroll_drag = None;
         self.remote_last_click = None;
         self.tab = next;

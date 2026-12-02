@@ -87,3 +87,41 @@ fn new_workspace_remote_selection_wraps_scrolls_and_refreshes_hosts() {
     assert!(dialog.clear_remote_query());
     assert_eq!(dialog.remote_query.text(), "");
 }
+
+#[test]
+fn new_workspace_remote_search_unicode_user_at_ip_refresh_noop_and_tab_hover_reset() {
+    use std::time::Instant;
+
+    let mut settings = sample_settings();
+    settings.hosts[0].name = "München Box".into();
+    let opened = HashSet::new();
+    let mut dialog = NewWorkspace::new(&settings, &opened);
+
+    // 切 Tab 清空 tab_hover。
+    dialog.tab_hover = Some(NewWorkspaceTab::Remote);
+    assert!(dialog.switch_tab(NewWorkspaceTab::Remote));
+    assert_eq!(dialog.tab_hover, None);
+
+    // 自定义 name 存在时，搜索 user@ip 仍可命中；Unicode 大小写不敏感。
+    dialog.remote_query.insert_str("root@192.168.1.10");
+    assert_eq!(dialog.filtered_remote_indices(), vec![0]);
+    dialog.clear_remote_query();
+    dialog.remote_query.insert_str("MÜNCHEN");
+    assert_eq!(dialog.filtered_remote_indices(), vec![0]);
+    dialog.clear_remote_query();
+
+    // 列表内容未变时 refresh_remote_hosts 返回 false 且不重置视口、滚动拖拽与双击现场。
+    dialog.remote_viewport = Some(1);
+    dialog.remote_scroll_drag = Some(2);
+    dialog.remote_last_click = Some((0, Instant::now()));
+    assert!(!dialog.refresh_remote_hosts(&settings, &opened));
+    assert_eq!(dialog.remote_viewport, Some(1));
+    assert_eq!(dialog.remote_scroll_drag, Some(2));
+    assert!(dialog.remote_last_click.is_some());
+
+    // 列表变化时返回 true 并清空交互现场。
+    let changed_opened = HashSet::from(["h1".to_string()]);
+    assert!(dialog.refresh_remote_hosts(&settings, &changed_opened));
+    assert!(dialog.remote_scroll_drag.is_none());
+    assert!(dialog.remote_last_click.is_none());
+}

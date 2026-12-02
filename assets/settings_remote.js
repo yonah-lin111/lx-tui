@@ -257,7 +257,8 @@ function updateRemoteEditorFields() {
   const userInput = document.getElementById('remote-host-username');
   const pwInput = document.getElementById('remote-host-password');
   if (nameInput && nameInput.value !== host.name) { nameInput.value = host.name; }
-  refreshRemoteOsSelect(host.os);
+  ensureRemoteOsSelect();
+  if (remoteOsSelect) { remoteOsSelect.setValue(normalizeRemoteOs(host.os)); }
   if (ipInput && ipInput.value !== host.ip) { ipInput.value = host.ip; }
   if (userInput && userInput.value !== host.username) { userInput.value = host.username; }
   if (pwInput && pwInput.value !== host.password) { pwInput.value = host.password; }
@@ -356,6 +357,7 @@ function renderRemoteView() {
     const btn = document.getElementById(id);
     if (btn) { btn.disabled = addDisabled; }
   }
+  refreshRemoteOsSelect();
   renderRemoteHostsList();
   updateRemoteEditorFields();
   syncRemotePasswordRevealUi(

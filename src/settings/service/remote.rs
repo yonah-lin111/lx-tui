@@ -151,10 +151,10 @@ fn merge_put_hosts(
         let name = item.name.trim().to_string();
         let os = match item.os.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             None => None,
-            Some("linux") => Some(RemoteOs::Linux),
-            Some("mac" | "macos" | "darwin") => Some(RemoteOs::Mac),
-            Some("windows") => Some(RemoteOs::Windows),
-            Some(other) => return Err(format!("{label}: unsupported os {other:?}")),
+            Some(value) => match RemoteOs::parse(value) {
+                Some(parsed) => Some(parsed),
+                None => return Err(format!("{label}: unsupported os {value:?}")),
+            },
         };
         let ip = item.ip.trim().to_string();
         let new_addr = parse_remote_ip(&ip).map_err(|reason| format!("{label}: {reason}"))?;

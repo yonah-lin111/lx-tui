@@ -250,6 +250,13 @@ pub fn create_agent_tab_with_launch_command(
     persisted_command: &str,
     launch_command: &str,
 ) -> Option<PaneId> {
+    if state
+        .workspaces
+        .get(workspace)
+        .is_none_or(Workspace::is_remote)
+    {
+        return None;
+    }
     let pane = create_terminal_tab(state, workspace)?;
     let target = state.pane_mut_anywhere(pane)?;
     target.agent = None;
@@ -681,6 +688,7 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     let active_roots: Vec<PathBuf> = state
         .workspaces
         .iter()
+        .filter(|ws| !ws.is_remote())
         .filter_map(|ws| ws.repo_key().map(Path::to_path_buf))
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()

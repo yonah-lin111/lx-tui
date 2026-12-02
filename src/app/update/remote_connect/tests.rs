@@ -455,3 +455,129 @@ fn remote_workspace_agents_empty_and_menus_trimmed() {
     };
     assert!(!single_menu.commands.contains(&MenuCommand::CloseWorkspace));
 }
+
+#[test]
+fn remote_connect_filters_user_at_ip_unicode_and_refresh_noop_preserves_drag() {
+    use std::time::Instant;
+
+    let mut settings = RemoteSettings {
+        hosts: vec![
+            RemoteHostConfig {
+                id: "h1".into(),
+                name: "München Prod".into(),
+                os: None,
+                ip: "10.0.0.10:2222".into(),
+                username: "deploy".into(),
+                password: "pw".into(),
+                host_key_fingerprint: None,
+            },
+            RemoteHostConfig {
+                id: "h2".into(),
+                name: "Tokyo Dev".into(),
+                os: None,
+                ip: "10.0.0.20".into(),
+                username: "root".into(),
+                password: "pw".into(),
+                host_key_fingerprint: None,
+            },
+        ],
+    };
+    let mut dialog = crate::app::overlay::RemoteConnectDialog::new(
+        0,
+        0,
+        PaneId::from_raw_for_test(1),
+        &settings,
+        None,
+    );
+
+    // 自定义 name 存在时，搜索 user@ip 仍应命中；Unicode 大小写不敏感。
+    dialog.query.insert_str("deploy@10.0.0.10");
+    assert_eq!(dialog.filtered_indices(), vec![0]);
+    dialog.clear_query();
+    dialog.query.insert_str("MÜNCHEN");
+    assert_eq!(dialog.filtered_indices(), vec![0]);
+    dialog.clear_query();
+
+    // 内容未变化时 refresh_hosts 返回 false 且不清空 viewport / scroll_drag / last_click。
+    dialog.viewport = Some(1);
+    dialog.scroll_drag = Some(3);
+    dialog.last_click = Some((0, Instant::now()));
+    assert!(!dialog.refresh_hosts(&settings, None));
+    assert_eq!(dialog.viewport, Some(1));
+    assert_eq!(dialog.scroll_drag, Some(3));
+    assert!(dialog.last_click.is_some());
+
+    // 内容变化时返回 true 并清空交互现场。
+    settings.hosts[0].name = "Berlin Prod".into();
+    assert!(dialog.refresh_hosts(&settings, None));
+    assert!(dialog.scroll_drag.is_none());
+    assert!(dialog.last_click.is_none());
+}
+
+#[test]
+fn reconnect_remote_prefers_pane_host_id_over_workspace_default() {
+    use crate::app::overlay::MenuCommand;
+    use crate::app::state::{PaneRemoteState, PaneRemoteStatus, Workspace, WorkspaceRemote};
+    use crate::app::update::menu::{activate_menu, open_pane_menu};
+
+    let mut state = AppState::demo();
+    state.workspaces.push(Workspace::single_remote(
+        "ws-host".into(),
+        WorkspaceRemote {
+            host_id: "remote-1".into(),
+            display_target: "ws-host".into(),
+            scope_key: std::path::PathBuf::from("remote://remote-1"),
+            host_available: true,
+        },
+    ));
+    state.active_workspace = 1;
+    let pane = state.workspaces[1].tabs[0].layout.focus();
+
+    // 窗格切换到另一台主机 remote-2 后断开：Reconnect 必须重连 remote-2 而非工作区默认 remote-1。
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-2".into(),
+        display_target: "other@10.0.0.9".into(),
+        status: PaneRemoteStatus::Disconnected { reason: None },
+    });
+    open_pane_menu(&mut state, pane, (4, 4));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_mut() else {
+        panic!("expected pane menu");
+    };
+    let idx = menu
+        .commands
+        .iter()
+        .position(|cmd| *cmd == MenuCommand::ReconnectRemote)
+        .expect("ReconnectRemote");
+    menu.selected = idx;
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::ConnectRemoteHost {
+            pane,
+            host_id: "remote-2".into(),
+        }]
+    );
+
+    // pane.remote 为 None 时回退到工作区默认主机 remote-1。
+    state.pane_mut_anywhere(pane).expect("pane").remote = None;
+    open_pane_menu(&mut state, pane, (4, 4));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_mut() else {
+        panic!("expected pane menu");
+    };
+    let idx = menu
+        .commands
+        .iter()
+        .position(|cmd| *cmd == MenuCommand::ReconnectRemote)
+        .expect("ReconnectRemote");
+    menu.selected = idx;
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::ConnectRemoteHost {
+            pane,
+            host_id: "remote-1".into(),
+        }]
+    );
+}

@@ -27,16 +27,25 @@ pub const REMOTE_ID_MAX_CHARS: usize = 64;
 pub const REMOTE_NAME_MAX_CHARS: usize = 128;
 
 /// 远程主机操作系统类型（可选）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RemoteOs {
     Linux,
-    #[serde(alias = "macos", alias = "darwin")]
     Mac,
     Windows,
 }
 
 impl RemoteOs {
+    /// 大小写不敏感解析操作系统标识（支持 `linux` / `mac` / `macos` / `darwin` / `windows`）。
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "linux" => Some(Self::Linux),
+            "mac" | "macos" | "darwin" => Some(Self::Mac),
+            "windows" => Some(Self::Windows),
+            _ => None,
+        }
+    }
+
     /// 序列化与配置使用的标准小写值。
     pub fn as_str(self) -> &'static str {
         match self {
@@ -53,6 +62,35 @@ impl RemoteOs {
             Self::Mac => "macOS",
             Self::Windows => "Windows",
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for RemoteOs {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unsupported os {raw:?} (expected linux, mac, macos, darwin, or windows)"
+            ))
+        })
+    }
+}
+
+fn deserialize_optional_remote_os<'de, D>(deserializer: D) -> Result<Option<RemoteOs>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    match raw.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(value) => RemoteOs::parse(value).map(Some).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unsupported os {value:?} (expected linux, mac, macos, darwin, or windows)"
+            ))
+        }),
     }
 }
 
@@ -94,7 +132,11 @@ pub struct RemoteHostConfig {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     /// 远程主机操作系统（可选）。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_remote_os",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub os: Option<RemoteOs>,
     /// 用户配置的 IP 或 `IP:port`（支持 IPv4 / IPv6 / `[IPv6]:port`）。
     pub ip: String,
@@ -286,15 +328,15 @@ pub fn validate_remote_settings(settings: &RemoteSettings) -> Result<(), ConfigE
         }
         let parsed = parse_remote_ip(&host.ip)
             .map_err(|reason| ConfigError::Invalid(format!("{label}: {reason}")))?;
+        if host.name.chars().any(char::is_control) {
+            return Err(ConfigError::Invalid(format!(
+                "{label}: name must not contain control characters"
+            )));
+        }
         let name = host.name.trim();
         if name.chars().count() > REMOTE_NAME_MAX_CHARS {
             return Err(ConfigError::Invalid(format!(
                 "{label}: name exceeds {REMOTE_NAME_MAX_CHARS} characters"
-            )));
-        }
-        if name.chars().any(char::is_control) {
-            return Err(ConfigError::Invalid(format!(
-                "{label}: name must not contain control characters"
             )));
         }
         let username = host.username.trim();

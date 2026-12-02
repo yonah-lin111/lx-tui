@@ -1,6 +1,6 @@
 # 侧栏 Remote Workspace（远程工作区）与持久化设计文档
 
-> **状态：设计待审核**（审核确认后进入 Phase 1–7 实施；实施前不修改任何生产代码）
+> **状态：已实现（含 P0–P3 审查修复与自定义名称/OS 扩展）**
 > **任务目录**：`docs/feature/sidebar-remote-workspace/`
 > **关联任务清单**：`docs/feature/sidebar-remote-workspace/task.md`
 
@@ -20,8 +20,8 @@
 | **D1** | **领域模型与 1:1 主机绑定** | 1 个 `RemoteHostConfig`（`config/remote.json` 中的 `host_id`）唯一对应 1 个 Remote workspace（不额外绑定远端目录）；工作区内所有终端窗格（初始根窗格、新建 Tab、Split 分屏）自动 SSH 连接到该主机；后台未激活的 Remote workspace 采用懒连接策略（首次切入时才发起 SSH）；在新建弹窗重选已打开主机时直接切换激活、不重复创建。 |
 | **D2** | **持久化与默认展示生命周期** | 复用现有 `workspace`（`"type" = 'remote'`）+ `workspace_open` 持久化模型；通过新建弹窗添加后写入 `workspace` 与 `workspace_open`，重启 `lx-tui`（无论从何目录启动）自动恢复并默认显示在左侧 Active 列表（跳过本地 `is_dir()` 与磁盘信任门）；Active 右键 `Close` 仅从当前列表收起并关闭 SSH 会话，永久保留于数据库与 History（`[≡]`）供快捷重开，彻底清理走 History 右键 `Delete`（级联删除）。 |
 | **D3** | **新建模态弹窗交互** | `Overlay::NewWorkspace` 改造为**单弹窗双 Tab（`Local` \| `Remote`）**，默认打开在 `Local` Tab；支持点击 Tab、`Tab`/`Shift+Tab` 键、或输入为空时 `←`/`→` 切换。`Local` Tab 保持现有本地路径输入与弹窗内二次确认不变；`Remote` Tab 复用 `RemoteConnectDialog` 的搜索过滤、分割线、双行主机列表、滚动条、单击选中/双击或回车创建交互，已打开主机右对齐标注 `(opened)`，底部按钮为 ` ↵ create `（已打开项显示 ` ↵ open `）/ ` ^c clear ` / ` esc cancel `。 |
-| **D4** | **右侧 Prompt 与 Todo 归属** | 数据保存在**本机 SQLite**，按 Remote workspace 稳定作用域键 `remote://<host_id>` 独立隔离。切到某台 Remote workspace 时，右侧 **Prompt**（文件夹树、正文草稿、Recent 页）与右侧 **Todo**（`FollowWorkspace` 模式、作用域列表、MoveTodo 弹窗）自动切到该 Remote 内容；依赖本地磁盘的功能干净降级——右栏底边框显示 `remote: user@ip[:port]`，跳过本地 `@` 文件扫描、隐藏 `[refDir]` 按钮与本地 git 刷新。 |
-| **D5** | **左侧样式、命名与排序** | Active 与 History 列表中的 Remote item 统一使用严格 1 列图标 `◈`（对齐 `•` 与 `▾`/`▸`）+ 专属语义色 `style::workspace_remote()`（非加粗洋红 `Color::Magenta`）；悬停/拖拽仅叠加 `style::selection()` 底色并保留前景；对应主机从 `config/remote.json` 删除后以 `style::error()`（红色）展示失效态。默认名取 `host.display_target()`（`user@ip` 或 `user@ip:port`），支持右键 `Rename` 自定义别名，与普通本地工作区同级支持上下拖拽排序。 |
+| **D4** | **右侧 Prompt 与 Todo 归属** | 数据保存在**本机 SQLite**，按 Remote workspace 稳定作用域键 `remote://<host_id>` 独立隔离。切到某台 Remote workspace 时，右侧 **Prompt**（文件夹树、正文草稿、Recent 页）与右侧 **Todo**（`FollowWorkspace` 模式、作用域列表、MoveTodo 弹窗）自动切到该 Remote 内容；依赖本地磁盘的功能干净降级——右栏底边框显示 `remote: <display_target>`（或重命名后 `<alias> · remote: <display_target>`），跳过本地 `@` 文件扫描、隐藏 `[refDir]` 按钮与本地 git 刷新。 |
+| **D5** | **左侧样式、命名与排序** | Active 与 History 列表中的 Remote item 统一使用严格 1 列图标 `◈`（对齐 `•` 与 `▾`/`▸`）+ 专属语义色 `style::workspace_remote()`（非加粗洋红 `Color::Magenta`）；悬停/拖拽仅叠加 `style::selection()` 底色并保留前景；对应主机从 `config/remote.json` 删除后以 `style::error()`（红色）展示失效态。默认名取 `host.display_target()`（优先自定义 `name`，为空时回退 `target_addr()` 即 `user@ip[:port]`），支持右键 `Rename` 自定义别名，与普通本地工作区同级支持上下拖拽排序。 |
 | **D6** | **安全断连、Agents 空态与菜单精简** | Remote workspace 内的终端窗格在 SSH 握手失败、网络断开或远端 `exit` 退出后**严禁静默回落本机 shell**，保持在远程断开态（保留最后输出、顶边框标红 `SSH <target> (disconnected)` + Toast），仅允许通过窗格右键 `Reconnect` / `Remote terminal` 重连或关闭窗格。激活工作区为 Remote 时，左侧 `Agents` 分区强制返回空态（显示 `no agents running`）并禁用空白右键 `New agent`；工作区与窗格右键菜单隐藏所有不适用于远端的本地目录操作。 |
 
 ---
@@ -32,36 +32,39 @@
 
 ### 1.1 文件改动与拆分规划矩阵
 
-| 模块层 | 文件路径 | 变更类型 | 现有行数 | 预估行数 | 职责说明 |
-|---|---|---|---:|---:|---|
-| **App 状态** | `src/app/state/workspace.rs` | 修改 | 779 | ~890 | 新增 `REMOTE_WORKSPACE_KEY_PREFIX`、`remote_workspace_key`、`parse_remote_workspace_key`、`is_remote_workspace_key`、`WorkspaceRemote`、`Workspace::single_remote`、`is_remote`、`persistence_key`；扩展 `repo_key`、`identity`、`to_persisted_active_workspaces` |
-| **App 状态** | `src/app/state/workspace_history.rs` | 修改 | 592 | ~635 | `WorkspaceHistoryEntry` 新增 `remote_host_id: Option<String>`、`is_remote()`、`sync_remote_availability(&RemoteSettings)`；`refresh_existence` 区分本地/远程 |
-| **App 状态** | `src/app/state/pane.rs` | 修改 | 502 | ~540 | `PaneRemoteStatus` 新增 `Disconnected { reason: Option<String> }`；新增 `Pane::is_remote_disconnected()`、`Pane::remote_header_target()` |
-| **App 状态** | `src/app/state.rs` | 修改 | ~950 | ~975 | 新增只读辅助 `pane_belongs_to_remote_workspace(PaneId)`、`remote_workspace_host_for_pane(PaneId)`、`find_remote_workspace_index(&str)` |
-| **App 状态** | `src/app/state/compact.rs` + `sidebar_agents.rs` | 修改 | — | +12 | `agent_entries_for_workspace` 与 `agent_entry_count` 对 Remote workspace 直接返回空 / 0 |
-| **App 浮层** | `src/app/overlay/new_workspace.rs` | **新增** | 0 | ~240 | 抽离 `NewWorkspaceTab`、`NewWorkspaceRemoteRow`、`NewWorkspace` 完整状态机与过滤/选中/滚动原语（防止 `overlay/mod.rs` 超 1000 行） |
-| **App 浮层** | `src/app/overlay/mod.rs` | 修改 | 873 | ~875 | 声明 `mod new_workspace;` 并重导出；更新 `Overlay::input` / `input_mut` / `clear_selection` 按 `NewWorkspace.tab` 分流；`MenuCommand` 新增 `ReconnectRemote`、`CopyRemoteTarget` |
-| **App 更新** | `src/app/update/new_workspace.rs` | **新增** | 0 | ~230 | `open_new_workspace_dialog`、双 Tab 切换、Remote 搜索/选中/双击/滚动/提交、`sync_new_workspace_remote_hosts` |
-| **App 更新** | `src/app/update/remote_workspace.rs` | **新增** | 0 | ~210 | `create_remote_workspace`、`open_remote_workspace_from_history`、`record_remote_workspace_in_history`、`sync_remote_workspaces_with_config` |
-| **App 更新** | `src/app/update/dialog.rs` | 修改 | 717 | ~740 | `apply_overlay_key`、`apply_overlay_paste`、`cut_overlay_selected_text` 将 `NewWorkspace` 委派至 `new_workspace` 子模块；重命名 `RenameTarget::Workspace` / `WorkspaceHistory` 统一走 `persistence_key()` |
-| **App 更新** | `src/app/update/workspace.rs` | 修改 | 830 | ~855 | 适配 `open_prompt_for_workspace`、`close_workspace`（布局抢救走 `persistence_key()`）、`switch_workspace`（确保 Remote 切换不触发本地 git） |
-| **App 更新** | `src/app/update/workspace_history/{mod.rs,delete.rs}` | 修改 | 881 / ~160 | ~920 / ~175 | 历史列表支持 Remote 条目打开（跳过 `is_dir` & `CheckTrust`）、重命名、排序同步、`delete_missing` 仅清理真正缺失配置的 Remote 条目 |
-| **App 更新** | `src/app/update/menu/{mod.rs,agent.rs}` | 修改 | 865 / ~100 | ~925 / ~110 | Remote 工作区菜单（隐藏 Worktree & 本地 CopyPath、新增 `CopyRemoteTarget`）；Remote 窗格菜单（隐藏本地路径项、断开态提供 `ReconnectRemote`）；`open_agents_blank_menu` 对 Remote 早退 |
-| **App 更新** | `src/app/update/todo/{scope.rs,move_dialog.rs}` | 修改 | 665 / 315 | ~700 / ~330 | `TodoScopeRow` / `MoveTodoTarget` 标记 `is_remote`；`todo_scope_label` 对孤儿 `remote://<host_id>` 优先回显配置中的 `display_target` |
-| **输入层** | `src/input/mod.rs` | 修改 | 691 | ~710 | `OverlayKind::NewWorkspace` 补齐 `Tab`/`BackTab` → `OverlayKey::Tab`、`Up`/`Down` → `OverlayKey::Up`/`Down` |
-| **DB 持久层** | `src/db/workspace.rs` | 修改 | ~690 | ~740 | `WorkspaceRecord` 新增 `is_remote: bool`；5 处 INSERT 根据 `is_remote_workspace_key` 写 `'remote'`/`'filesystem'` 且 remote 默认 `is_trusted = 1`；`workspace_row_path` 对 remote key 跳过 `canonicalize`；`list_workspace_history_entries` 对 remote 跳过 `is_dir`/git |
-| **DB 持久层** | `src/db/workspace_active.rs` | 修改 | 171 | ~195 | `PersistedOpenWorkspace` 新增 `is_remote: bool`；`load_active_workspaces` 增加 `w."type"` 列；`ensure_workspace_id_in_tx` 支持 `'remote'` 写入与 `is_trusted = 1` |
-| **DB 服务层** | `src/db/service/active_workspaces.rs` | 修改 | 281 | ~340 | `restore_active_workspaces` 对 remote 条目跳过 `is_dir` 与信任门，结合 `state.remote_config` 构造 `Workspace::single_remote`（`pty_active = false`）并按 `host_id` 去重 |
-| **DB 服务层** | `src/db/service/layout.rs` + `workspace.rs` | 修改 | 316 / 525 | ~340 / ~555 | `cwd` 切为 `persistence_key()`；Remote 布局恢复跳过 `workspace_agent`；`DeleteWorkspaceHistory` 对 remote 跳过 `.git` hide 检查且保持 `open_name` 不误 hide |
-| **UI 样式与文案** | `src/ui/style.rs` + `src/ui/text/{workspace.rs,remote.rs,mod.rs}` | 修改 | — | +60 | 新增 `style::workspace_remote()`（非加粗 `Color::Magenta`）、`WORKSPACE_REMOTE_ICON = "◈"`、`NEW_WORKSPACE_TAB_LOCAL/REMOTE`、`REMOTE_OPENED_TAG`、`BUTTON_OPEN`、`MENU_RECONNECT_REMOTE`、`MENU_COPY_REMOTE_TARGET`、`PANE_REMOTE_CONNECTING_SUFFIX`、`PANE_REMOTE_DISCONNECTED_SUFFIX`、`PROMPT_REMOTE_PREFIX` |
-| **UI 浮层** | `src/ui/overlay/new_workspace.rs` | **新增** | 0 | ~360 | 独立承载双 Tab `NewWorkspace` 模态的几何、Tab 条、Local 输入视图、Remote 搜索+双行列表+滚动条视图、按钮命中与渲染（防止 `dialog.rs` 超限） |
-| **UI 浮层** | `src/ui/overlay.rs` + `src/ui/overlay/dialog.rs` | 修改 | — / 897 | — / ~820 | 从 `dialog.rs` 迁出 `NewWorkspace` 相关代码至 `overlay/new_workspace.rs` 并从 `overlay.rs` 重导出 |
-| **UI 侧栏** | `src/ui/left_panel/mod.rs` + `history.rs` | 修改 | 573 / 459 | ~605 / ~490 | Active & History 列表对 Remote item 渲染 `◈ ` + `style::workspace_remote()`（失效标 `style::error()`） |
-| **UI 右栏与主区** | `src/ui/right_panel/mod.rs` + `prompt/{mod.rs,geometry.rs}` + `main_content/panes.rs` | 修改 | — | +80 | 底边框 `remote: user@ip[:port]`；Remote 时隐藏 Prompt `[refDir]`；窗格顶边框区分 `Connected`（青）/ `Connecting`（黄/弱）/ `Disconnected`（红） |
-| **事件层** | `src/event/overlay/new_workspace.rs` | **新增** | 0 | ~105 | `NewWorkspace` 双 Tab 点击、主机行单击/双击、按钮点击路由（避免 `event/overlay/mod.rs` 超 1000 行） |
-| **事件层** | `src/event/overlay/mod.rs` + `mouse/{press.rs,press/overlay_scrollbar.rs,drag/overlay.rs,wheel/overlay.rs,hover.rs}` | 修改 | ~960 / — | ~950 / +90 | 接入 `NewWorkspace` Tab 悬停、Remote 列表滚动条按下/拖拽/释放、滚轮滚动、`overlay_input_rect` 偏移修正、Agents 空白右键对 Remote 早退 |
-| **事件层** | `src/event/session.rs` + `src/event/remote.rs` | 修改 | 690 / 701 | ~710 / ~790 | `reconcile_sessions_with_host` 拦截 Remote 窗格绝不 spawn 本地 PTY 并按 `remote == None` 触发 `ConnectRemoteHost`；`remote.rs` 对 Remote 窗格失败/断开/退出置 `Disconnected` 绝不回落本机 shell |
-| **事件层** | `src/event/inventory.rs` + `src/event/config_reload/mod.rs` | 修改 | — | +35 | `remote.json` 变更热刷新打开中的 `Overlay::NewWorkspace` 与全部已开/历史 Remote workspace 的 `display_target` & `host_available` |
+| 模块层 | 文件路径 | 变更类型 | 职责说明 |
+|---|---|---|---|
+| **Config** | `src/config/remote.rs` | 修改 | 新增 `RemoteOs`（`Linux` / `Mac` / `Windows`，含大小写/别名兼容与 `.label()`）、`RemoteHostConfig` 扩展可选 `name` 与 `os`、`target_addr()`（`user@ip[:port]`）与 `display_target()`（优先自定义 `name`，否则回退 `target_addr()`） |
+| **Web Settings** | `src/settings/service/remote.rs` + `assets/{web.html,settings_remote.js,i18n_dict.js}` | 修改 | 设置页 Remote 主机表单新增自定义 `Name` 输入与 `OS` 下拉选择器（`None` / `Linux` / `macOS` / `Windows`），`GET`/`PUT /api/remote` 透传 `name` 与 `os` 并保留既有 TOFU 指纹 |
+| **App 状态** | `src/app/state/workspace.rs` | 修改 | 新增 `REMOTE_WORKSPACE_KEY_PREFIX`、`remote_workspace_key`、`parse_remote_workspace_key`、`is_remote_workspace_key`、`WorkspaceRemote`、`Workspace::single_remote`、`is_remote`、`persistence_key`；扩展 `repo_key`、`identity`、`to_persisted_active_workspaces` |
+| **App 状态** | `src/app/state/workspace_history.rs` | 修改 | `WorkspaceHistoryEntry` 新增 `remote_host_id: Option<String>`、`is_remote()`、`refresh_remote_availability(&RemoteSettings)`；`refresh_existence` 区分本地/远程 |
+| **App 状态** | `src/app/state/pane.rs` | 修改 | `PaneRemoteStatus` 新增 `Disconnected { reason: Option<String> }`；新增 `Pane::is_remote_disconnected()`、`Pane::has_remote_state()`、`Pane::remote_header_target()` |
+| **App 状态** | `src/app/state.rs` + `src/app/state/tests.rs` | 修改 | 新增只读辅助 `pane_belongs_to_remote_workspace(PaneId)`、`remote_workspace_host_for_pane(PaneId)`、`find_remote_workspace_index(&str)`、`opened_remote_host_ids()`；`referenced_key` 过滤远程工作区 |
+| **App 状态** | `src/app/state/compact.rs` + `sidebar_agents.rs` | 修改 | `agent_entries_for_workspace` 与 `agent_entry_count` 对 Remote workspace 直接返回空 / 0 |
+| **App 浮层** | `src/app/overlay/new_workspace.rs` | **新增** | 抽离 `NewWorkspaceTab`、`NewWorkspaceRemoteRow`（含 `os` 与 `display_target`）、`NewWorkspace` 完整状态机与过滤/选中/滚动原语（防止 `overlay/mod.rs` 超 1000 行） |
+| **App 浮层** | `src/app/overlay/remote_connect.rs` | 修改 | `RemoteHostRow` 新增 `os: Option<RemoteOs>`，搜索过滤支持自定义 `name`、`os`、`user@ip` 与端口 |
+| **App 浮层** | `src/app/overlay/mod.rs` | 修改 | 声明 `mod new_workspace;` 并重导出；更新 `Overlay::input` / `input_mut` / `clear_selection` 按 `NewWorkspace.tab` 分流；`MenuCommand` 新增 `ReconnectRemote`、`CopyRemoteTarget` |
+| **App 更新** | `src/app/update/new_workspace.rs` | **新增** | `open_new_workspace_dialog`、双 Tab 切换、Remote 搜索/选中/双击/滚动/提交、`sync_new_workspace_remote_hosts` |
+| **App 更新** | `src/app/update/remote_workspace.rs` | **新增** | `create_remote_workspace`、`open_remote_workspace_from_history`、`sync_remote_workspaces_with_config`（同步已开工作区、历史条目、各窗格 `PaneRemoteState.display_target`、打开中弹窗与持久化名称） |
+| **App 更新** | `src/app/update/dialog.rs` | 修改 | `apply_overlay_key`、`apply_overlay_paste`、`cut_overlay_selected_text` 将 `NewWorkspace` 委派至 `new_workspace` 子模块；重命名 `RenameTarget::Workspace` / `WorkspaceHistory` 统一走 `persistence_key()` |
+| **App 更新** | `src/app/update/workspace.rs` + `new_agent.rs` | 修改 | 适配 `open_prompt_for_workspace`、`close_workspace`（布局抢救走 `persistence_key()`，MCP 根目录排除远程）、`switch_workspace`（Remote 不触发本地 git）；拦截远程工作区的 Agent 创建入口 |
+| **App 更新** | `src/app/update/workspace_history/{mod.rs,delete.rs}` | 修改 | 历史列表支持 Remote 条目打开（跳过 `is_dir` & `CheckTrust`）、`target_addr` 非手动名守卫、重命名、排序同步、`delete_missing` 仅清理真正缺失配置的 Remote 条目 |
+| **App 更新** | `src/app/update/menu/{mod.rs,agent.rs}` | 修改 | Remote 工作区菜单（隐藏 Worktree & 本地 `CopyPath`、新增 `CopyRemoteTarget` 复制 `target_addr()`）；Remote 窗格菜单（隐藏本地路径项、断开态提供 `ReconnectRemote`）；`open_agents_blank_menu` 对 Remote 早退 |
+| **App 更新** | `src/app/update/todo/{scope.rs,move_dialog.rs}` | 修改 | `TodoScopeRow` / `MoveTodoTarget` 标记 `is_remote`；`todo_scope_label` 对孤儿 `remote://<host_id>` 优先回显配置中的 `display_target` |
+| **输入层** | `src/input/mod.rs` | 修改 | `OverlayKind::NewWorkspace` 补齐 `Tab`/`BackTab` → `OverlayKey::Tab`、`Up`/`Down` → `OverlayKey::Up`/`Down` |
+| **DB 持久层** | `src/db/workspace.rs` + `src/db/workspace/tests.rs` | 修改 / **拆分** | `WorkspaceRecord` 新增 `is_remote: bool`；统一写 `'remote'`/`'filesystem'` 且 remote 默认 `is_trusted = 1`；对 remote key 跳过 `canonicalize`、`is_dir` 与 git；测试拆至 `src/db/workspace/tests.rs` |
+| **DB 持久层** | `src/db/workspace_active.rs` | 修改 | `PersistedOpenWorkspace` 新增 `is_remote: bool`；`load_active_workspaces` 增加 `w."type"` 列；`ensure_workspace_id_in_tx` 支持 `'remote'` 写入与 `is_trusted = 1` |
+| **DB 服务层** | `src/db/service/active_workspaces.rs` | 修改 | `restore_active_workspaces` 对 remote 条目跳过 `is_dir` 与信任门，结合 `state.remote_config` 与 `target_addr` 守卫构造 `Workspace::single_remote`（`pty_active = false`）并按 `host_id` 去重 |
+| **DB 服务层** | `src/db/service/layout.rs` + `workspace.rs` | 修改 | `cwd` 切为 `persistence_key()`；Remote 布局恢复跳过 `workspace_agent`；`DeleteWorkspaceHistory` 对 remote 跳过 `.git` hide 检查且保持唯一打开工作区不误复活 |
+| **UI 样式与文案** | `src/ui/style.rs` + `src/ui/text/{workspace.rs,remote.rs,mod.rs}` | 修改 | 新增 `style::workspace_remote()`（非加粗 `Color::Magenta`）、`WORKSPACE_REMOTE_ICON = "◈"`、`NEW_WORKSPACE_TAB_LOCAL/REMOTE`、`REMOTE_OPENED_TAG`、`BUTTON_OPEN`、`MENU_RECONNECT_REMOTE`、`MENU_COPY_REMOTE_TARGET`、`PANE_REMOTE_CONNECTING_SUFFIX`、`PANE_REMOTE_DISCONNECTED_SUFFIX`、`PROMPT_REMOTE_PREFIX` |
+| **UI 浮层** | `src/ui/overlay/new_workspace.rs` + `remote_connect.rs` | **新增** / 修改 | 双 Tab `NewWorkspace` 模态几何（`+ 9` 夹取 `11..=19`）、Tab 条、Local/Remote 视图（副标题支持 `<OS> · SSH · port <N>`）、按钮命中与渲染；`remote_connect.rs` 同步渲染 `OS` 副标题与自定义 `display_target` |
+| **UI 浮层** | `src/ui/overlay.rs` + `src/ui/overlay/dialog.rs` | 修改 | 从 `dialog.rs` 迁出 `NewWorkspace` 相关代码至 `overlay/new_workspace.rs` 并从 `overlay.rs` 重导出 |
+| **UI 侧栏** | `src/ui/left_panel/mod.rs` + `history.rs` | 修改 | Active & History 列表对 Remote item 渲染 `◈ ` + `style::workspace_remote()`（失效标 `style::error()`） |
+| **UI 右栏与主区** | `src/ui/right_panel/mod.rs` + `prompt/{frame,header,geometry,mod}.rs` + `src/ui/tooltip.rs` + `main_content/panes.rs` | 修改 | 底边框 `remote: <display_target>`；Remote 时隐藏 Prompt `[refDir]` 渲染、点击与 tooltip；窗格顶边框区分 `Connected`（`accent`）/ `Connecting`（`agent_warn`）/ `Disconnected`（`agent_fail`） |
+| **事件层** | `src/event/overlay/new_workspace.rs` | **新增** | `NewWorkspace` 双 Tab 点击、主机行单击/双击、按钮点击路由（避免 `event/overlay/mod.rs` 超 1000 行） |
+| **事件层** | `src/event/overlay/mod.rs` + `mouse/{press.rs,press/overlay_scrollbar.rs,drag/overlay.rs,wheel/overlay.rs,hover.rs}` | 修改 | 接入 `NewWorkspace` Tab 悬停、Remote 列表滚动条按下/拖拽/释放、滚轮滚动、`overlay_input_rect` 偏移修正、Agents 空白右键对 Remote 早退 |
+| **事件层** | `src/event/session.rs` + `src/event/remote.rs` + `src/event/chat/mcp.rs` + `src/event/mod.rs` | 修改 | `reconcile_sessions_with_host` 拦截 Remote 窗格绝不 spawn 本地 PTY；`remote.rs` 早退取消旧在途连接、回退 `WorkspaceRemote.display_target`、建连成功取最新 `display_target`、TOFU 回写同步工作区；`mcp.rs` 过滤远程工作区；`event/mod.rs` 启动去重加载 `remote.json` |
+| **事件层** | `src/event/inventory.rs` + `src/event/config_reload/{mod.rs,tests_remote.rs}` | 修改 / **拆分** | `remote.json` 变更热刷新打开中的弹窗与全部已开/历史 Remote workspace；内容未变化时保留弹窗拖拽/双击现场；远程重载测试拆至 `src/event/config_reload/tests_remote.rs` |
 
 ---
 
@@ -200,6 +203,16 @@ pub struct WorkspaceIdentity {
 `AppState::to_persisted_active_workspaces(&self)`（`src/app/state/workspace.rs:736-778`）：
 - 将 `let path = ws.cwd.as_ref()?.clone();` 替换为 `let path = ws.persistence_key()?.to_path_buf();`，并在 `PersistedOpenWorkspace` 填充 `is_remote: ws.is_remote()`。
 
+### 2.3 自定义主机名称与操作系统（`src/config/remote.rs` & Web Settings）
+
+- `RemoteHostConfig` 扩展两个可选字段：
+  - `name: String`（`#[serde(default, skip_serializing_if = "String::is_empty")]`，最大 128 字符，禁止控制字符）；
+  - `os: Option<RemoteOs>`（`Linux` / `Mac` / `Windows`，序列化小写 `"linux"` / `"mac"` / `"windows"`，反序列化兼容 `"macos"` / `"darwin"` 及大小写，展示标签 `.label()` 为 `"Linux"` / `"macOS"` / `"Windows"`）。
+- 展示目标与连接地址明确分离：
+  - `host.target_addr()`：始终返回规范化的 `user@ip`（默认 22 端口）或 `user@ip:port`（用于底层连接展示与 `CopyRemoteTarget` 剪贴板复制）；
+  - `host.display_target()`：若 `name.trim()` 非空则返回自定义 `name`，否则回退 `target_addr()`（用于侧栏工作区/历史默认名、弹窗主标题、窗格顶边框 `SSH <target>` 与右栏底边框 `remote: <target>`，配置了自定义 `name` 时界面隐藏 `@ip`）。
+- Web Settings（`src/settings/service/remote.rs`、`assets/{web.html,settings_remote.js,i18n_dict.js}`）在 Remote 主机编辑表单提供 `Name` 输入框与 `OS` 下拉选择器；`PUT /api/remote` 保存修改时严格保留既有 `host_key_fingerprint`。
+
 ---
 
 ## 3. 模块二设计：SQLite 持久层与启动恢复（零破坏性迁移）
@@ -273,12 +286,16 @@ for entry in &persisted.open {
             .entries
             .iter()
             .find(|hist| hist.remote_host_id.as_deref() == Some(host_id));
+        let target_addr = host_cfg.map(RemoteHostConfig::target_addr);
         let saved_manual = history_match
             .filter(|hist| hist.name_is_manual && !hist.name.trim().is_empty())
             .map(|hist| hist.name.clone())
             .or_else(|| {
                 let trimmed = entry.name.trim();
-                (!trimmed.is_empty() && trimmed != display_target).then(|| trimmed.to_string())
+                (!trimmed.is_empty()
+                    && trimmed != display_target
+                    && target_addr.as_deref() != Some(trimmed))
+                .then(|| trimmed.to_string())
             });
         let name = saved_manual.clone().unwrap_or_else(|| display_target.clone());
         let mut ws = Workspace::single_remote(
@@ -304,9 +321,11 @@ for entry in &persisted.open {
 }
 ```
 
+> 补充说明（`target_addr` 守卫与 DB 回写）：当主机早期未配置自定义 `name` 而写入过 `user@ip`（`target_addr`）时，`active_workspaces.rs` 与 `apply_workspace_history` 均排除 `trimmed == target_addr`，避免误判为手动别名并锁死自定义 `name` 同步；配置变更更新默认展示名时同步回写数据库。
+
 **启动顺序核查（`src/event/mod.rs` / `src/main.rs`）**：
-- 必须确保 `state.remote_config = config::remote::load_remote()` 在 `persistence.load_workspace_history(&mut state)` 与 `persistence.restore_active_workspaces(&mut state)` **之前**执行（目前 `event/mod.rs:151` 是在进入 `run()` 时加载，而 `restore_active_workspaces` 在 `main.rs` 启动阶段调用——**这是一个关键发现！**）。
-- **解决方案**：在 `main.rs`（或 `AppState` 初始化 / `restore_active_workspaces` 之前）提前加载 `state.remote_config = config::remote::load_remote().unwrap_or_default()`，使 `load_workspace_history` 与 `restore_active_workspaces` 第一时间拿到真实主机列表；进入 `event/mod.rs` 后无需重复覆盖或再补一次 `sync_remote_workspaces_with_config(state)`。
+- `main.rs` 在调用 `persistence.load_workspace_history(&mut state)` 与 `persistence.restore_active_workspaces(&mut state)` 之前加载 `state.remote_config = config::remote::load_remote().unwrap_or_else(...)`；
+- 进入 `event/mod.rs` 后仅静默检查 `if let Ok(latest) = load_remote() && latest != state.remote_config`，有变化时更新并调用 `sync_remote_workspaces_with_config(state)`，避免坏配置重复打印 warn 日志。
 
 ### 3.4 布局持久化与 `DeleteWorkspaceHistory` / `DeleteMissing` 防护
 
@@ -340,7 +359,7 @@ for entry in &persisted.open {
 
 ### 4.1 视觉布局与几何（`src/ui/overlay/new_workspace.rs`）
 
-复用 `widgets::modal::render_plain` + 顶栏 Tab 条（风格完全对齐 `OpenClawTasksDialog` 与 `right_panel::paint_tabs`：`style::right_tab_active()` / `style::right_tab_hover()` / `style::muted()`，中间 `│` 分隔）。
+常规高度（`shell.area.height >= 6`）复用 `widgets::modal::render` 绘制粗体标题与顶栏 Tab 条（风格完全对齐 `OpenClawTasksDialog` 与 `right_panel::paint_tabs`：`style::right_tab_active()` / `style::right_tab_hover()` / `style::muted()`，中间 `│` 分隔）；极短屏（`< 6` 行）自动降级为 `widgets::modal::render_plain` 跳过标题行。
 
 #### Local Tab（宽度 56，高度 8）
 
@@ -355,7 +374,7 @@ for entry in &persisted.open {
 └──────────────────────────────────────────────────────┘  y+7 边框
 ```
 
-#### Remote Tab（宽度 56，高度动态 `entries.clamp(1, 5) * 2 + 10`，夹取 `12..=20`）
+#### Remote Tab（宽度 56，高度动态 `entries.clamp(1, 5) * 2 + 9`，夹取 `11..=19`）
 
 ```text
 ┌──────────────────────────────────────────────────────┐  y+0 边框
@@ -364,13 +383,13 @@ for entry in &persisted.open {
 │                                                      │  y+3 呼吸空行
 │ > search remote hosts                                │  y+4 搜索框（style::modal_input 底条）
 │ ── remote hosts ──────────────────────────────────── │  y+5 分割线（muted_on_border）
-│ ❯ root@192.168.1.10                        (opened) ▐│  y+6 主机 1 第 1 行（选中 overlay_selection）
-│   SSH · port 22                                     ▐│  y+7 主机 1 第 2 行
+│ ❯ win-box                                  (opened) ▐│  y+6 主机 1 第 1 行（display_target）
+│   Windows · SSH · port 22                           ▐│  y+7 主机 1 第 2 行（可选 OS 前缀）
 │   deploy@10.0.0.8:2222                              ▐│  y+8 主机 2 第 1 行
 │   SSH · port 2222                                    │  y+9 主机 2 第 2 行
-│                                                      │  y+10 底边留白（或紧贴按钮）
-│         ↵ create     ^c clear     esc cancel         │  按钮行（选中已打开项显示 ↵ open）
-└──────────────────────────────────────────────────────┘  底边框
+│                                                      │  y+10 底边留白（1 行呼吸区）
+│         ↵ create     ^c clear     esc cancel         │  y+11 按钮行（选中已打开项显示 ↵ open）
+└──────────────────────────────────────────────────────┘  y+12 底边框
 ```
 
 > 窄高终端降级保护：与 `remote_connect.rs` 相同，按 `inner.height` 分级降级——高度不足 2 行不画按钮、不足 3 行不画分割线和列表，永不重叠输入框或 panic。
@@ -551,7 +570,7 @@ let group_prefix = if is_remote {
 - 对 Remote workspace：
   1. `MenuCommand::NewTerminal`（追加自动连该主机的远程标签）
   2. `MenuCommand::OpenPrompt`（展开并聚焦右侧 Prompt，不设置本地 `prompt_root`）
-  3. `MenuCommand::CopyRemoteTarget`（复制 `remote.display_target` 到剪贴板）
+  3. `MenuCommand::CopyRemoteTarget`（优先从 `state.remote_config` 复制 `host.target_addr()` 即 `user@ip[:port]`，主机已删时回退 `remote.display_target`）
   4. `MenuCommand::RenameWorkspace`（重命名别名，写入 DB 并同步 Active + History）
   5. `MenuCommand::CloseWorkspace`（仅 `workspaces.len() > 1` 时显示，行内二次确认）
 - 隐藏 `ShowGitWorktrees` / `HideGitWorktrees` / 本地 `CopyPath`；不调用 `request_git_refresh`。
@@ -569,7 +588,7 @@ let group_prefix = if is_remote {
 2. **本地磁盘专属功能干净降级**：
    - `workspace.cwd == None` → `sync_mention_root` 写入 `None` → 编辑器输入 `@` 不扫描本机目录；`open_prompt_for_workspace` 设 `state.prompt_root = None`。
    - **隐藏 `[refDir]` 工具栏按钮**：
-     - `src/ui/right_panel/prompt/geometry.rs` 与 `mod.rs`、`src/event/mouse/press.rs` 为 `prompt_toolbar_button_rect` / `render_toolbar` 增加 `show_ref_dir: bool` 参数（取 `!state.prompt_owner().is_remote()`，或新增 `prompt_toolbar_button_rect_with_options` 保持既有测试签名兼容）。
+     - `src/ui/right_panel/prompt/{frame,header,geometry,mod}.rs`、`src/ui/tooltip.rs` 与 `src/event/mouse/press.rs` 按 `show_ref_dir = !state.prompt_owner().is_remote()` 控制 `[refDir]` 渲染、悬停提示与点击命中（`prompt_toolbar_button_rect_with_options` 保持既有测试签名兼容）。
      - 当 `prompt_owner().is_remote()` 时，不绘制、不命中 `[refDir]`，且 `ensure_referenced_loaded` 对 remote 直接跳过。
 3. **右栏底边框身份（`src/ui/right_panel/mod.rs` & `src/ui/text/workspace.rs`）**：
    - `workspace_identity_spans(identity, available)` 增加 `identity.remote` 分支：
@@ -638,9 +657,9 @@ pub enum PaneRemoteStatus {
 
 #### 窗格顶边框标题渲染（`src/ui/main_content/panes.rs`）
 
-- `Connected`：`SSH <user@ip>[ · <osc>]` — `SSH ` 用 `style::accent()`（青粗），其余用 `style::border_title()`。
-- `Connecting`：`SSH <user@ip> (connecting…)` — `SSH ` 用 `style::warning()`（黄），其余用 `style::muted_on_border()`。
-- `Disconnected`：`SSH <user@ip> (disconnected)` — `SSH ` 用 `style::error()`（红），其余用 `style::muted_on_border()`。
+- `Connected`：`SSH <display_target>[ · <osc>]` — `SSH ` 用 `style::accent()`（青粗），其余用 `style::border_title()`。
+- `Connecting`：`SSH <display_target> (connecting…)` — `SSH ` 用 `style::agent_warn()`（黄），其余用 `style::muted_on_border()`。
+- `Disconnected`：`SSH <display_target> (disconnected)` — `SSH ` 用 `style::agent_fail()`（红），其余用 `style::muted_on_border()`。
 - 三种远程状态下均隐藏右上角本地 Agent 路径标签（`display_cwd = None`）。
 
 #### 远程工作区窗格右键菜单（`src/app/update/menu/mod.rs::open_pane_menu`）

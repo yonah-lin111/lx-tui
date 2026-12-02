@@ -1,7 +1,7 @@
 # 任务清单：侧栏 Remote Workspace（远程工作区）与持久化
 
 > **关联设计文档**：`docs/feature/sidebar-remote-workspace/design.md`
-> **状态：待审核**（需用户审阅 `design.md` 与本 `task.md` 确认后方可进入实施）
+> **状态：已完成**（含自定义主机名称 / OS 扩展及 P0–P3 审查修复）
 
 ---
 
@@ -39,7 +39,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - `WorkspaceIdentity` 增加 `pub remote: Option<String>` 并更新 `Workspace::identity()`；
     - 更新 `AppState::to_persisted_active_workspaces()` 使用 `ws.persistence_key()` 并填充 `is_remote`；
     - `AppState` 新增只读查询 `pane_belongs_to_remote_workspace(PaneId)`、`remote_workspace_host_for_pane(PaneId)`、`find_remote_workspace_index(&str)`、`opened_remote_host_ids()`。
-  - 单测：`src/app/state/workspace/tests.rs`（或现有 workspace 测试文件）补充 `remote_workspace_key` 解析、`cwd == None` + `repo_key`/`persistence_key`、`identity()` 单元测试。
+  - 单测：`src/app/state/tests.rs` 补充 `remote_workspace_key` 解析、`cwd == None` + `repo_key`/`persistence_key`、`identity()` 单元测试。
 
 - [x] **1.2 扩展 `PaneRemoteStatus` 与 `WorkspaceHistoryEntry`**
   - 文件：`src/app/state/pane.rs`、`src/app/state/workspace_history.rs`
@@ -70,7 +70,7 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - `workspace_row_path`、`delete_workspace`、`ensure_workspace_id_in_tx` 对 `is_remote_workspace_key` 走精确串匹配、跳过 `canonicalize`；
     - `list_workspace_history_entries` 对 `record.is_remote` 跳过 `is_dir` 与 `git::list_worktrees`，填入 `remote_host_id`；
     - `PersistedOpenWorkspace` 新增 `pub is_remote: bool`，`load_active_workspaces` 读取 `w."type"`。
-  - 单测：`src/db/workspace.rs` 内联测试与 `src/db/workspace_active/tests.rs` 补充远程工作区登记、改名、排序、活跃列表往返、级联删除与本地工作区混排测试。
+  - 单测：`src/db/workspace/tests.rs`（已从 `src/db/workspace.rs` 拆分独立）与 `src/db/workspace_active/tests.rs` 补充远程工作区登记、改名、排序、活跃列表往返、级联删除与本地工作区混排测试。
 
 - [x] **2.2 升级启动恢复、布局持久化与历史删除服务**
   - 文件：`src/db/service/active_workspaces.rs`、`src/db/service/layout.rs`、`src/db/service/workspace.rs`、`src/main.rs`
@@ -194,10 +194,17 @@ Phase 7 (规范文档同步、全量 Review 与精确校验)
     - 窗格顶边框三态标题与配色断言。
 
 - [x] **6.3 `remote.json` 配置热重载联动**
-  - 文件：`src/event/inventory.rs`、`src/event/config_reload/mod.rs`
+  - 文件：`src/event/inventory.rs`、`src/event/config_reload/mod.rs`、`src/event/config_reload/tests_remote.rs`、`src/event/remote.rs`、`src/event/mod.rs`、`src/event/chat/mcp.rs`
   - 关键改动：
-    - `SettingsEvent::RemoteChanged` 与 `DiskConfigWatcher::reload_remote` 同步调用 `update::sync_remote_workspaces_with_config(state)`，并刷新打开中的 `Overlay::NewWorkspace` 主机列表。
-  - 单测：`src/event/config_reload/tests.rs` 与 `src/event/remote/tests.rs` 补充配置增删改主机后 Active/History/打开中弹窗实时同步测试。
+    - `SettingsEvent::RemoteChanged`、`DiskConfigWatcher::reload_remote` 与 TOFU `SaveLearnedHostKeyOutcome::Saved` 同步调用 `update::sync_remote_workspaces_with_config(state)`，并刷新打开中的 `Overlay::NewWorkspace` / `Overlay::RemoteConnect` 主机列表（内容未变化时跳过刷新以保留拖拽/双击现场）；
+    - `src/event/chat/mcp.rs` 的 `project_roots` / `project_views` 过滤远程工作区；`src/event/mod.rs` 避免与 `main.rs` 重复加载告警。
+  - 单测：`src/event/config_reload/tests_remote.rs` 与 `src/event/remote/tests.rs` 补充配置增删改主机后 Active/History/窗格/打开中弹窗实时同步、未变更保留拖拽现场、早退取消旧在途连接测试。
+
+- [x] **6.4 自定义主机名称 / OS 扩展与 P0–P3 审查修复**
+  - 文件：`src/config/remote.rs`、`src/settings/service/remote.rs`、`assets/{web.html,settings_remote.js,i18n_dict.js}`、`src/app/overlay/{new_workspace.rs,remote_connect.rs}`、`src/ui/overlay/{new_workspace.rs,remote_connect.rs}`、`src/ui/tooltip.rs` 及 P0–P3 审查修复涉及的 DB / App / Event / UI 文件。
+  - 关键改动：
+    - `RemoteHostConfig` 新增可选 `name` 与 `os`（`RemoteOs`），分离 `target_addr()` 与 `display_target()`，Web 设置页与弹窗列表同步展示（含 `OS · SSH · port N` 副标题）；`CopyRemoteTarget` 优先复制 `target_addr()`；
+    - 修复 `review.md` 中 P0–P3 全部缺陷（`target_addr` 非手动名守卫与 DB 回写、窗格 `display_target` 同步与建连最新值解析、History 远程高亮与防复活、MCP/引用目录/Agent 入口隔离、早退取消在途连接、弹窗高度 `+ 9` 消除多余空行、`tests.rs` 拆分与文档同步）。
 
 ---
 

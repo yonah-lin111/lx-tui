@@ -61,13 +61,15 @@ impl Database {
         let Ok(target) = std::fs::canonicalize(path) else {
             return Ok(None);
         };
-        let mut statement = self
-            .conn
-            .prepare("SELECT path FROM workspace WHERE path IS NOT NULL AND path != ''")?;
+        let mut statement = self.conn.prepare(
+            r#"SELECT path FROM workspace WHERE path IS NOT NULL AND path != '' AND "type" != 'remote'"#,
+        )?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         for saved in rows {
             let saved = PathBuf::from(saved?);
-            if std::fs::canonicalize(&saved).is_ok_and(|candidate| candidate == target) {
+            if !is_remote_workspace_key(&saved)
+                && std::fs::canonicalize(&saved).is_ok_and(|candidate| candidate == target)
+            {
                 return Ok(Some(saved));
             }
         }
@@ -272,7 +274,8 @@ impl Database {
         let hidden = self.hidden_workspace_paths()?;
         let is_hidden = |path: &Path| -> bool {
             hidden.contains(path)
-                || std::fs::canonicalize(path).is_ok_and(|canon| hidden.contains(&canon))
+                || (!is_remote_workspace_key(path)
+                    && std::fs::canonicalize(path).is_ok_and(|canon| hidden.contains(&canon)))
         };
         let home = home_dir();
         let home_ref = home.as_deref();
@@ -383,6 +386,9 @@ impl Database {
         let mut out = Vec::with_capacity(records.len());
 
         for record in &records {
+            if is_hidden(&record.path) {
+                continue;
+            }
             if record.is_remote {
                 if !seen_paths.insert(record.path.clone()) {
                     continue;
@@ -397,9 +403,6 @@ impl Database {
                     git: None,
                     remote_host_id: parse_remote_workspace_key(&record.path).map(str::to_string),
                 });
-                continue;
-            }
-            if is_hidden(&record.path) {
                 continue;
             }
             if let Some(repo_root) = path_to_repo.get(&record.path).cloned() {
@@ -501,6 +504,9 @@ impl Database {
 
                 let historical_base = wt_list.entries.len();
                 for (record_index, r) in records.iter().enumerate() {
+                    if r.is_remote {
+                        continue;
+                    }
                     let canon_r = std::fs::canonicalize(&r.path).unwrap_or_else(|_| r.path.clone());
                     if path_to_repo.get(&r.path) == Some(&repo_root)
                         && !is_hidden(&r.path)
@@ -574,14 +580,17 @@ impl Database {
         // 旧库可能因尾斜杠/符号链接/`..` 留下同一目录的多行文本；按 canonical 等价全部清理，
         // 避免只删到其中一行、历史列表仍从另一行复活。
         let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let mut statement = self
-            .conn
-            .prepare("SELECT path FROM workspace WHERE path IS NOT NULL AND path != ''")?;
+        let mut statement = self.conn.prepare(
+            r#"SELECT path FROM workspace WHERE path IS NOT NULL AND path != '' AND "type" != 'remote'"#,
+        )?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         let mut keys = Vec::new();
         for saved in rows {
             let saved = PathBuf::from(saved?);
-            if saved == path || std::fs::canonicalize(&saved).is_ok_and(|c| c == target) {
+            if saved == path
+                || (!is_remote_workspace_key(&saved)
+                    && std::fs::canonicalize(&saved).is_ok_and(|c| c == target))
+            {
                 keys.push(saved);
             }
         }
@@ -647,7 +656,9 @@ impl Database {
         let mut out = HashSet::new();
         for saved in rows {
             let path = PathBuf::from(saved?);
-            if let Ok(canon) = std::fs::canonicalize(&path) {
+            if !is_remote_workspace_key(&path)
+                && let Ok(canon) = std::fs::canonicalize(&path)
+            {
                 out.insert(canon);
             }
             out.insert(path);
@@ -666,7 +677,10 @@ impl Database {
         let mut out = Vec::new();
         for saved in rows {
             let saved = PathBuf::from(saved?);
-            if saved == path || std::fs::canonicalize(&saved).is_ok_and(|c| c == target) {
+            if saved == path
+                || (!is_remote_workspace_key(&saved)
+                    && std::fs::canonicalize(&saved).is_ok_and(|c| c == target))
+            {
                 out.push(saved);
             }
         }
