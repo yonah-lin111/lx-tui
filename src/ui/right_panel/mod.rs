@@ -25,6 +25,7 @@ const TAB_PAD: u16 = 1;
 fn tab_label(tab: RightTab) -> &'static str {
     match tab {
         RightTab::Prompt => text::RIGHT_TAB_PROMPT_LABEL,
+        RightTab::Docs => text::RIGHT_TAB_DOCS_LABEL,
         RightTab::Todo => text::RIGHT_TAB_TODO_LABEL,
         RightTab::Web => text::RIGHT_TAB_WEB_LABEL,
     }
@@ -91,6 +92,7 @@ pub(crate) fn render(
     // 容器聚不聚焦只看单一焦点源：主区持焦点时右栏一律 muted，反之亦然。
     let focused = match state.right_tab {
         RightTab::Prompt => state.prompt_focused(),
+        RightTab::Docs => state.docs_focused(),
         RightTab::Todo => state.todo_focused(),
         RightTab::Web => state.web_focused(),
     };
@@ -110,6 +112,8 @@ pub(crate) fn render(
     match state.right_tab {
         // Prompt 体：功能按钮行 + 标题行 + 正文/树 + 滚动条 + 硬件光标
         RightTab::Prompt => frame::render_body(frame, area, state),
+        // Docs：T6 接入独立渲染模块
+        RightTab::Docs => None,
         // Todo：工具栏按钮 + 三态列表 + 行内编辑 + 滚动条
         RightTab::Todo => todo::render(frame, area, state),
         // Web：复用 lx 纯 Web 对话页面 + 硬件光标

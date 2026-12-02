@@ -425,6 +425,20 @@ pub fn has_visible_selection(state: &AppState) -> bool {
                     return true;
                 }
             }
+            crate::app::state::RightTab::Docs => {
+                if state.docs_panel.mode == crate::app::docs::DocsMode::Tree {
+                    if state.docs_panel.search.has_selection() {
+                        return true;
+                    }
+                } else if state.docs.preview_selection().is_some()
+                    || state
+                        .selection
+                        .as_ref()
+                        .is_some_and(|sel| sel.pane() == state.docs.id() && sel.range().is_some())
+                {
+                    return true;
+                }
+            }
             crate::app::state::RightTab::Web => {
                 if lx_pane_has_visible_selection(state, state.right_web_id, &state.right_web.lx) {
                     return true;

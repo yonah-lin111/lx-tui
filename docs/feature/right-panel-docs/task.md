@@ -53,17 +53,17 @@
 
 **目标**：建立全局 `DocsTree`、`DocsPanel`、`DocsDrag`、`DocsEffect` 与 `AppState` 焦点/可见性/动态根查询。
 
-- [ ] `src/app/state/interaction.rs`：`RightTab` 新增 `Docs`；`FocusedContainer` 新增 `Docs`；新增 `DocsDragSource`、`DocsDropMark`、`DocsDrag`（或放 `src/app/docs/panel.rs` 重导出）。
-- [ ] `src/app/docs/mod.rs`（新建）：导出 `tree`、`panel`、`effects`。
-- [ ] `src/app/docs/tree.rs`（新建）：实现 `DocsFolder`、`DocsItem`、`DocsRowKind`、`DocsRow`、`DocsDropHit`、`DocsTree`（`replace` 保留折叠态、`folder_depth`、`can_create_subfolder`、`rows`、`filtered_rows`、`folder_of_row`、`item_of_row`、`From<DocFolderRecord>`、`From<DocRecord>`）。
-- [ ] `src/app/docs/panel.rs`（新建）：实现 `DocsMode { Tree, Editor }`、`DocsEditorStash`、`DocsPanel`（`pending_saves`、`editor_stash`、`enter_tree_view`、`tree_restore_target`、`rows`、`clamp_selection`）。
-- [ ] `src/app/docs/effects.rs`（新建）：定义 `DocsEffect` 枚举（Folder/Doc CRUD、Move、SaveContent）。
-- [ ] `src/app/effects.rs`：`Effect` 新增 `Docs(DocsEffect)`（仅增 1 个变体，保持 `< 1000` 行）；更新 `is_network_effect` 确认 `Effect::Docs` 走本地 DB 泵。
-- [ ] `src/app/state.rs` & `src/app/state/docs.rs`（新建）：
-  - `AppState` 新增 `pub docs: Prompt`、`pub docs_panel: DocsPanel`、`pub docs_hover: Option<usize>`、`pub docs_drag: Option<DocsDrag>`、`pub docs_row_click: Option<(Instant, DocsDragSource)>`（`demo()` 初始化 `Prompt::new_docs(PaneId::alloc())`）；
+- [x] `src/app/state/interaction.rs`：`RightTab` 新增 `Docs`；`FocusedContainer` 新增 `Docs`；新增 `DocsDragSource`、`DocsDropMark`、`DocsDrag`（或放 `src/app/docs/panel.rs` 重导出）。
+- [x] `src/app/docs/mod.rs`（新建）：导出 `tree`、`panel`、`effects`。
+- [x] `src/app/docs/tree.rs`（新建）：实现 `DocsFolder`、`DocsItem`、`DocsRowKind`、`DocsRow`、`DocsDropHit`、`DocsTree`（`replace` 保留折叠态、`folder_depth`、`can_create_subfolder`、`rows`、`filtered_rows`、`folder_of_row`、`item_of_row`、`From<DocFolderRecord>`、`From<DocRecord>`）。
+- [x] `src/app/docs/panel.rs`（新建）：实现 `DocsMode { Tree, Editor }`、`DocsEditorStash`、`DocsPanel`（`pending_saves`、`editor_stash`、`enter_tree_view`、`tree_restore_target`、`rows`、`clamp_selection`）。
+- [x] `src/app/docs/effects.rs`（新建）：定义 `DocsEffect` 枚举（Folder/Doc CRUD、Move、SaveContent）。
+- [x] `src/app/effects.rs`：`Effect` 新增 `Docs(DocsEffect)`（仅增 1 个变体，保持 `< 1000` 行）；更新 `is_network_effect` 确认 `Effect::Docs` 走本地 DB 泵。
+- [x] `src/app/state.rs` & `src/app/state/docs.rs`（新建）：
+  - `AppState` 新增 `pub docs: Prompt`、`pub docs_panel: DocsPanel`、`pub docs_hover: Option<usize>`、`pub docs_drag: Option<DocsDrag>`、`pub docs_row_click: Option<(DocsDragSource, Instant)>`（`demo()` 初始化 `Prompt::new_docs(PaneId::alloc())`）；
   - `src/app/state/docs.rs` 实现 `docs_focused()`、`docs_panel_visible()`、`docs_mention_root()`（焦点终端实时 cwd → 回退激活工作区 cwd）；
   - `state.rs`：`compact_panel()` 将 `FocusedContainer::Docs` 映射至 `Some(CompactPanel::Right)`；`referenced_key()` 在 `right_tab == RightTab::Docs` 时取 `active_workspace.repo_key()`。
-- [ ] `src/app/docs/tests.rs`（新建）：覆盖 `DocsTree` 排序/折叠/过滤/祖先链、`DocsPanel` 模式与 stash。
+- [x] `src/app/docs/tests.rs`（新建）：覆盖 `DocsTree` 排序/折叠/过滤/祖先链、`DocsPanel` 模式与 stash。
 
 **验收**：`rtk cargo test app::docs`、`rtk cargo test app::state` 全绿。
 

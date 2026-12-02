@@ -35,7 +35,10 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
             // 焦点仍在全屏右栏时保留展开，避免把正在编辑的面板重新折叠。
             if !matches!(
                 state.focused,
-                FocusedContainer::Prompt | FocusedContainer::Todo | FocusedContainer::Web
+                FocusedContainer::Prompt
+                    | FocusedContainer::Docs
+                    | FocusedContainer::Todo
+                    | FocusedContainer::Web
             ) {
                 state.prompt_collapsed = restore.prompt_collapsed;
             }
@@ -67,6 +70,7 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
         // 焦点是紧凑面板的唯一真源；每次同步都保证右栏 tab 与焦点一致。
         match state.focused {
             FocusedContainer::Prompt => state.right_tab = RightTab::Prompt,
+            FocusedContainer::Docs => state.right_tab = RightTab::Docs,
             FocusedContainer::Todo => state.right_tab = RightTab::Todo,
             FocusedContainer::Web => state.right_tab = RightTab::Web,
             _ => {}

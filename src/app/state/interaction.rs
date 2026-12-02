@@ -83,6 +83,7 @@ pub enum DragScrollSurface {
 pub enum RightTab {
     #[default]
     Prompt,
+    Docs,
     Todo,
     Web,
 }
@@ -144,6 +145,32 @@ pub struct TodoDrag {
     pub target_index: Option<usize>,
 }
 
+/// Docs 列表拖拽起点：被拖对象的持久身份。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocsDragSource {
+    Folder(i64),
+    Item(i64),
+}
+
+/// Docs 拖动中的落点反馈：已通过容器校验，渲染照着铺 hover 底色即可。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocsDropMark {
+    None,
+    Row(usize),
+    Root,
+}
+
+/// 一次 Docs 列表拖拽现场；只在 Down→Up 之间存活。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DocsDrag {
+    pub source: DocsDragSource,
+    pub from_row: usize,
+    pub pressed_at: Instant,
+    pub dragging: bool,
+    pub drop_mark: DocsDropMark,
+    pub enabled: bool,
+}
+
 /// 持有键盘焦点的容器：同一时刻**只有一个**。
 ///
 /// 高亮、硬件光标归属与按键去向全部由它决定，杜绝「主区与右侧容器同时描边强调色」
@@ -157,6 +184,8 @@ pub enum FocusedContainer {
     Panes,
     /// 右侧容器的 Prompt 面板。
     Prompt,
+    /// 右侧容器的 Docs 面板。
+    Docs,
     /// 右侧容器的 Todo 面板。
     Todo,
     /// 右侧容器的 Web 面板。

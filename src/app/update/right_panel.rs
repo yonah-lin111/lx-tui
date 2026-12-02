@@ -40,6 +40,10 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
             state.prompt_resize_pending = true;
             state.todo.scope_list.search.clear_selection();
         }
+        RightTab::Docs => {
+            state.prompt_resize_pending = true;
+            state.todo.scope_list.search.clear_selection();
+        }
         RightTab::Todo => {}
         RightTab::Web => {
             state.prompt_resize_pending = true;
@@ -92,6 +96,7 @@ pub(crate) fn clear_right_web_transient_state(state: &mut AppState) {
 fn focus_right_tab(state: &mut AppState, tab: RightTab) -> bool {
     state.set_focus(match tab {
         RightTab::Prompt => FocusedContainer::Prompt,
+        RightTab::Docs => FocusedContainer::Docs,
         RightTab::Todo => FocusedContainer::Todo,
         RightTab::Web => FocusedContainer::Web,
     })

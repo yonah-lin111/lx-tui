@@ -219,6 +219,10 @@ pub fn route_for_pane(
             }
         };
     }
+    if focus == FocusedContainer::Docs {
+        // Docs 面板持焦点：T7 接入专用路由，期间先吞掉避免写进终端 PTY。
+        return None;
+    }
     if focus == FocusedContainer::Todo {
         // todo 面板持焦点：未映射键一律吞掉（同 prompt 口径），绝不写进隐藏终端。
         return todo_key(key).map(Routed::Todo);
