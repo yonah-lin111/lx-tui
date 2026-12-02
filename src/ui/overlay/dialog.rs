@@ -333,8 +333,11 @@ fn rename_title(target: RenameTarget) -> &'static str {
             text::RENAME_WORKSPACE_TITLE
         }
         RenameTarget::Tab { .. } => text::RENAME_TAB_TITLE,
-        RenameTarget::PromptFolder { .. } => text::RENAME_FOLDER_TITLE,
+        RenameTarget::PromptFolder { .. } | RenameTarget::DocsFolder { .. } => {
+            text::RENAME_FOLDER_TITLE
+        }
         RenameTarget::PromptItem { .. } => text::RENAME_PROMPT_TITLE,
+        RenameTarget::DocsItem { .. } => text::RENAME_DOC_TITLE,
     }
 }
 
@@ -473,8 +476,11 @@ pub(crate) fn render_new_node(
 ) -> Option<(u16, u16)> {
     let shell = new_node_shell(screen)?;
     let (title, placeholder) = match node.kind {
-        NewNodeKind::Folder { .. } => (text::NEW_FOLDER_TITLE, text::PROMPT_FOLDER_DEFAULT_NAME),
+        NewNodeKind::Folder { .. } | NewNodeKind::DocsFolder { .. } => {
+            (text::NEW_FOLDER_TITLE, text::PROMPT_FOLDER_DEFAULT_NAME)
+        }
         NewNodeKind::Prompt { .. } => (text::NEW_PROMPT_TITLE, text::PROMPT_DEFAULT_NAME),
+        NewNodeKind::DocsItem { .. } => (text::NEW_DOC_TITLE, text::DOCS_DEFAULT_NAME),
     };
     widgets::modal::render(frame, &shell, title);
     if shell.inner.width == 0 || shell.inner.height == 0 {

@@ -61,7 +61,11 @@ impl Persistence {
                 let added = self.with_db(|db| db.add_referenced_folder(&key, &path));
                 if added.is_none() {
                     // 写失败：不制造“已保存”假象，在输入弹窗上显示错误并保留输入重试（弹窗未关，show_toast_at 走全局）。
-                    let source = Some(state.prompt.id());
+                    let source = Some(if state.right_tab == crate::app::state::RightTab::Docs {
+                        state.docs.id()
+                    } else {
+                        state.prompt.id()
+                    });
                     update::show_toast_at(
                         state,
                         source,
@@ -84,7 +88,11 @@ impl Persistence {
                 let deleted = self.with_db(|db| db.delete_referenced_folder(&key, id));
                 if deleted.is_none() {
                     // 删除确认弹窗点击后已立即关闭，Toast 回到打开弹窗的右侧面板容器显示。
-                    let source = Some(state.prompt.id());
+                    let source = Some(if state.right_tab == crate::app::state::RightTab::Docs {
+                        state.docs.id()
+                    } else {
+                        state.prompt.id()
+                    });
                     update::show_toast_at(
                         state,
                         source,

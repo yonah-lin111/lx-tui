@@ -94,12 +94,12 @@
 
 **目标**：实现 Docs 全部纯状态转换（树导航/搜索/折叠/CRUD/拖拽/编辑/保存/右键菜单/浮层提交），以及右栏切换、焦点、紧凑布局、选区、`[refDir]` 与 Toast 锚点协同。
 
-- [ ] `src/app/overlay/mod.rs`：
-  - `OverlayTarget` 新增 `DocsFolder { folder_id }`、`DocsItem { item_id }`、`DocsTree`、`DocsEditor { item_id }`；
+- [x] `src/app/overlay/mod.rs`：
+  - `OverlayTarget` 新增 `DocsFolder { folder_id }`、`DocsItem { item_id }`、`DocsTree`、`DocsEditor { item_id }`（含 `DocsSelectionWrap` / `DocsPasteChip`）；
   - `NewNodeKind` 新增 `DocsFolder { parent_id }`、`DocsItem { folder_id, open }`；
   - `RenameTarget` 新增 `DocsFolder { folder_id }`、`DocsItem { item_id }`；
   - `MenuCommand` 新增 `NewDoc` / `NewDocFolder` / `NewDocSubFolder` / `EditDoc` / `RenameDocFolder` / `DeleteDocFolder` / `RenameDoc` / `DeleteDoc` / `CopyDocContent` / `DocsSelectAll`（`DeleteDoc` / `DeleteDocFolder` 纳入 `requires_confirm` 行内二次确认）。
-- [ ] `src/app/update/docs/`（新建子模块目录）：
+- [x] `src/app/update/docs/`（新建子模块目录）：
   - `mod.rs`：`apply_docs_tree`（保留 `pending_saves` 脏正文、处理删除解绑）、`focus_docs`、`show_docs_tree`、`toggle_docs_panel_mode`、`restore_or_edit_selected_doc`；
   - `tree_view.rs`：树选中移动/单击/400ms 双击/回车打开或折叠/搜索框编辑与光标/滚动钳制/`select_docs_folder`/`select_docs_item`；
   - `items.rs`：`edit_docs_item`（stash 恢复历史）、`open_new_doc`、`open_new_doc_folder`、`commit_new_doc_node`、`commit_docs_rename`、`copy_docs_content`、`delete_docs_item`、`delete_docs_folder`；
@@ -107,7 +107,7 @@
   - `drag.rs`：`begin_docs_drag`（搜索非空禁拖）、`drag_docs_to`、`docs_drop_mark`、`finish_docs_drag`、`docs_drop_container`（2 层与含子文件夹校验）；
   - `save.rs`：`commit_editing_doc`（先 `paste_cancel`/`text_paste_cancel` 再入队 `DocsEffect::SaveContent`）、`mark_doc_persisted`、`reset_docs_autosave`、`save_docs_now`、`save_docs_shortcut`；
   - `editor.rs`：`apply_docs_editor(state, cmd)`（面板路由顺序：Paste → Mention → Refer → Block，无 Slash；树态路由至搜索框与树导航；编辑态直接驱动 `state.docs` 并处理 `Ctrl/Cmd+L`、`SelectAll`、选区复制/剪切）。
-- [ ] 既有 `app/update/` 接线：
+- [x] 既有 `app/update/` 接线：
   - `src/app/update/right_panel.rs`：`focus_right_tab`、`select_right_tab`（切离 Docs 提交编辑并清理瞬态选区/面板/悬停/拖拽，切入置 `prompt_resize_pending = true`）、新增 `docs_panel_active`；
   - `src/app/update/compact_layout.rs`：`sync_compact_layout`、`toggle_compact_right`、`back_to_compact_chat`、`clear_compact_transition_drags` 纳入 `Docs`；
   - `src/app/update/selection/mod.rs`：`clear_selection`、`has_visible_selection`、`selection_text` 覆盖 `state.docs.id()` 与 `docs_panel.search`；
@@ -115,7 +115,7 @@
   - `src/app/update/interaction.rs`：`tick` 追加 `tick_docs_autosave`、`next_deadline` 纳入 `state.docs` 自动保存与提及重扫截止时间、`show_toast_at` 放行 `state.docs.id()` 锚点；
   - `src/app/update/menu/mod.rs` & `src/app/update/dialog.rs`：分派 `Docs*` 菜单命令、`NewNodeKind::Docs*` 与 `RenameTarget::Docs*`；
   - `src/app/update/referenced.rs` & `src/app/update/referenced/search.rs`：`open_referenced_folder_menu` 支持 `RightTab::Docs && DocsMode::Editor`，关闭弹窗后的 Toast 锚点与搜索插入目标按 `state.right_tab` 分流到 `state.docs` 或 `state.prompt`。
-- [ ] `src/app/update/docs/tests.rs`（新建）：覆盖树操作、CRUD、拖拽校验、800ms 自动保存与 `revision` 竞争、切 Tab 保留编辑态与撤销栈恢复、紧凑布局与 `[refDir]` 插入回流。
+- [x] `src/app/update/docs/tests.rs`（新建）：覆盖树操作、CRUD、拖拽校验、800ms 自动保存与 `revision` 竞争、切 Tab 保留编辑态与撤销栈恢复、紧凑布局与 `[refDir]` 插入回流。
 
 **验收**：`rtk cargo test app::update::docs`、`rtk cargo test app::update::right_panel`、`rtk cargo test app::update::compact_layout`、`rtk cargo test app::update::selection` 全绿。
 

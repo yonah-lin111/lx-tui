@@ -175,8 +175,26 @@ fn autoscroll_step(
         AutoscrollDirection::Down => 1,
     };
     let terminal = state.terminal_selection == Some(pane);
+    let is_docs = pane == state.docs.id();
     let moved = if terminal {
         scroll_pane_lines(state, pane, step, lines)
+    } else if is_docs {
+        match direction {
+            AutoscrollDirection::Up => state.docs.scroll_by(-lines),
+            AutoscrollDirection::Down => {
+                let cap = state.docs.text_max_scroll();
+                let before = state.docs.scroll();
+                if before >= cap {
+                    false
+                } else {
+                    state.docs.scroll_by(lines);
+                    if state.docs.scroll() > cap {
+                        state.docs.scroll_to(cap);
+                    }
+                    state.docs.scroll() != before
+                }
+            }
+        }
     } else {
         // 拖选自动滚动到真实正文边界即停，不进入底部虚拟留白；向上从底部同样允许回滚到顶。
         match direction {
@@ -208,7 +226,11 @@ fn autoscroll_step(
             .selection
             .is_none_or(|sel| sel.unit() == SelectionUnit::Character)
         {
-            place_prompt_cursor(state, row, col);
+            if is_docs {
+                super::super::docs::place_docs_cursor(state, row, col);
+            } else {
+                place_prompt_cursor(state, row, col);
+            }
         }
         drag_selection(state, pane, row, col);
     }

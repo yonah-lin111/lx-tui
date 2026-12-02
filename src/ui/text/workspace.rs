@@ -215,6 +215,12 @@ pub const PROMPT_FOLDER_DEFAULT_NAME: &str = "New folder";
 pub const PROMPT_PLACEHOLDER: &str = "Write your prompt…";
 /// Docs 编辑器空内容时的输入说明占位。
 pub const DOCS_PLACEHOLDER: &str = "Write notes... (# md, @ files)";
+/// Docs 树空态、无命中与搜索框占位，以及工具栏 `[+]` 与默认名。
+pub const DOCS_TREE_EMPTY: &str = "no docs yet";
+pub const DOCS_TREE_NO_MATCHES: &str = "no matching docs";
+pub const DOCS_TREE_SEARCH_PLACEHOLDER: &str = "search docs…";
+pub const DOCS_NEW_BUTTON_LABEL: &str = "[+]";
+pub const DOCS_DEFAULT_NAME: &str = "New doc";
 
 // ===== 布局标签、右键菜单与模态弹窗 =====
 
@@ -352,6 +358,7 @@ pub const MENU_PROMPT_EDIT: &str = "Edit";
 pub const MENU_PROMPT_RENAME: &str = "Rename";
 pub const MENU_PROMPT_COPY: &str = "Copy content";
 pub const MENU_PROMPT_DELETE: &str = "Delete";
+pub const MENU_DOCS_NEW_DOC: &str = "New doc";
 
 /// 右键菜单项行内二次确认文案。
 pub const MENU_CONFIRM_CLOSE: &str = "Confirm close";
@@ -430,6 +437,8 @@ pub const RENAME_PROMPT_TITLE: &str = "Rename prompt";
 pub const RENAME_FOLDER_TITLE: &str = "Rename folder";
 pub const NEW_FOLDER_TITLE: &str = "New folder";
 pub const NEW_PROMPT_TITLE: &str = "New prompt";
+pub const NEW_DOC_TITLE: &str = "New doc";
+pub const RENAME_DOC_TITLE: &str = "Rename doc";
 /// rename 浮层输入为空时的输入说明占位（工作区与标签共用）。
 pub const RENAME_PLACEHOLDER: &str = "new name";
 /// new workspace 路径输入为空时的输入说明占位。

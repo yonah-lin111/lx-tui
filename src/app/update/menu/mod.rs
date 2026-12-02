@@ -653,6 +653,53 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
         (Some(MenuCommand::DeleteTemp), OverlayTarget::TempPrompt { workspace, temp_id }) => {
             delete_prompt_temp(state, workspace, temp_id);
         }
+        (Some(MenuCommand::NewDoc), OverlayTarget::DocsFolder { folder_id }) => {
+            super::docs::open_new_doc(state, Some(folder_id), false);
+        }
+        (Some(MenuCommand::NewDoc), OverlayTarget::DocsTree) => {
+            super::docs::open_new_doc(state, None, false);
+        }
+        (
+            Some(MenuCommand::NewDocFolder | MenuCommand::NewDocSubFolder),
+            OverlayTarget::DocsFolder { folder_id },
+        ) => {
+            super::docs::open_new_doc_folder(state, Some(folder_id));
+        }
+        (Some(MenuCommand::NewDocFolder), OverlayTarget::DocsTree) => {
+            super::docs::open_new_doc_folder(state, None);
+        }
+        (Some(MenuCommand::RenameDocFolder), OverlayTarget::DocsFolder { folder_id }) => {
+            super::docs::open_docs_rename(state, RenameTarget::DocsFolder { folder_id });
+        }
+        (Some(MenuCommand::DeleteDocFolder), OverlayTarget::DocsFolder { folder_id }) => {
+            super::docs::delete_docs_folder(state, folder_id);
+        }
+        (Some(MenuCommand::EditDoc), OverlayTarget::DocsItem { item_id }) => {
+            super::docs::edit_docs_item(state, item_id);
+        }
+        (
+            Some(MenuCommand::RenameDoc),
+            OverlayTarget::DocsItem { item_id } | OverlayTarget::DocsEditor { item_id },
+        ) => {
+            super::docs::open_docs_rename(state, RenameTarget::DocsItem { item_id });
+        }
+        (
+            Some(MenuCommand::CopyDocContent),
+            OverlayTarget::DocsItem { item_id } | OverlayTarget::DocsEditor { item_id },
+        ) => {
+            super::docs::copy_docs_content(state, item_id);
+        }
+        (
+            Some(MenuCommand::DeleteDoc),
+            OverlayTarget::DocsItem { item_id } | OverlayTarget::DocsEditor { item_id },
+        ) => {
+            super::docs::delete_docs_item(state, item_id);
+        }
+        (Some(MenuCommand::DocsSelectAll), OverlayTarget::DocsEditor { .. }) => {
+            clear_selection(state);
+            state.select_all_docs();
+            super::docs::focus_docs(state);
+        }
         (Some(MenuCommand::NewTodo), OverlayTarget::TodoBlank) => {
             focus_todo(state);
             begin_todo_edit(state, TodoEditTarget::New);

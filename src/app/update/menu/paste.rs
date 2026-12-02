@@ -194,6 +194,28 @@ pub(super) fn activate_paste_menu(
             }
             true
         }
+        (
+            Some(cmd),
+            OverlayTarget::DocsSelectionWrap {
+                range,
+                custom_names,
+            },
+        ) => {
+            if let Some(kind) = wrap_kind(cmd, custom_names)
+                && state.docs.wrap_range_as_pasted(range.clone(), kind)
+            {
+                clear_selection(state);
+                super::super::docs::focus_docs(state);
+            }
+            true
+        }
+        (Some(MenuCommand::UnwrapPasteTag), OverlayTarget::DocsPasteChip { raw_range }) => {
+            if state.docs.unwrap_paste_at(raw_range.clone()) {
+                clear_selection(state);
+                super::super::docs::focus_docs(state);
+            }
+            true
+        }
         _ => false,
     }
 }

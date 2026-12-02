@@ -26,7 +26,14 @@ use crate::ui::text;
 /// 无有效项目键、当前处于树视图或右栏折叠时返回 false（不打开）。
 /// 打开时高亮最后一条记录（新增后滚动到新项）。
 pub fn open_referenced_folder_menu(state: &mut AppState, anchor: (u16, u16)) -> bool {
-    if state.prompt_collapsed || super::prompt::prompt_tree_mode(state) {
+    if state.prompt_collapsed {
+        return false;
+    }
+    if state.right_tab == crate::app::state::RightTab::Docs {
+        if state.docs_panel.mode != crate::app::docs::DocsMode::Editor {
+            return false;
+        }
+    } else if super::prompt::prompt_tree_mode(state) {
         return false;
     }
     let Some(key) = state.referenced_key() else {
@@ -330,9 +337,18 @@ pub fn copy_referenced_menu_selected(state: &mut AppState) -> bool {
     };
     state.effects.push(Effect::CopyToClipboard {
         text: text_value,
-        anchor: Some(state.prompt.id()),
+        anchor: Some(active_referenced_anchor(state)),
     });
     true
+}
+
+/// 引用文件夹弹窗对应的源右栏容器锚点（Docs 或 Prompt）。
+pub(super) fn active_referenced_anchor(state: &AppState) -> crate::tiling::PaneId {
+    if state.right_tab == crate::app::state::RightTab::Docs {
+        state.docs.id()
+    } else {
+        state.prompt.id()
+    }
 }
 
 /// 打开目录弹窗高亮记录的删除确认浮层（仅移除记录，不删磁盘内容）。

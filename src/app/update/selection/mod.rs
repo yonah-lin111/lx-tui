@@ -53,6 +53,13 @@ pub fn begin_selection_with_clicks(
         );
         state.selection = Some(Selection::begin_range(pane, start, end, unit));
         state.prompt.set_cursor_offset(end_byte);
+    } else if pane == state.docs.id() && unit != SelectionUnit::Character {
+        let ((start, end), (_start_byte, end_byte)) =
+            state
+                .docs
+                .unit_cell_range(usize::try_from(content_row.max(0)).unwrap_or(0), col, unit);
+        state.selection = Some(Selection::begin_range(pane, start, end, unit));
+        state.docs.set_cursor_offset(end_byte);
     } else {
         state.selection = Some(Selection::begin(pane, content_row, col));
     }
@@ -80,15 +87,31 @@ pub fn drag_selection(state: &mut AppState, pane: PaneId, row: u16, col: u16) {
         } else {
             end_byte
         });
+    } else if pane == state.docs.id() && unit != SelectionUnit::Character {
+        let ((start, end), (start_byte, end_byte)) =
+            state
+                .docs
+                .unit_cell_range(usize::try_from(content_row.max(0)).unwrap_or(0), col, unit);
+        let origin_start = selection.origin().0;
+        if let Some(sel) = state.selection.as_mut() {
+            sel.drag_range(start, end);
+        }
+        state.docs.set_cursor_offset(if start < origin_start {
+            start_byte
+        } else {
+            end_byte
+        });
     } else if let Some(sel) = state.selection.as_mut() {
         sel.drag(content_row, col);
     }
 }
 
-/// 视口行换算成内容行：只有 prompt 视口会滚动，加回滚动量即可。
+/// 视口行换算成内容行：只有 prompt / docs 视口会滚动，加回滚动量即可。
 fn selection_content_row(state: &AppState, pane: PaneId, row: u16) -> i32 {
     if pane == state.prompt.id() {
         i32::from(row) + state.prompt.scroll() as i32
+    } else if pane == state.docs.id() {
+        i32::from(row) + state.docs.scroll() as i32
     } else {
         i32::from(row)
     }
@@ -302,6 +325,9 @@ pub fn clear_selection(state: &mut AppState) {
         overlay.clear_selection();
     }
     state.prompt.clear_preview_selection();
+    state.docs.clear_preview_selection();
+    state.docs_panel.search.clear_selection();
+    state.docs_search_drag = false;
     state.todo.clear_selection();
     state.todo.scope_list.search.clear_selection();
     for workspace in &mut state.workspaces {

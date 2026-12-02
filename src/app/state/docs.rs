@@ -35,4 +35,18 @@ impl AppState {
             .and_then(|workspace| workspace.repo_key())
             .map(PathBuf::from)
     }
+
+    /// 全选 Docs 编辑器正文：按视觉行数与文本区宽度构造覆盖全文的选区。
+    pub fn select_all_docs(&mut self) {
+        self.docs.clear_preview_selection();
+        let rows = self.docs.visual_rows().len();
+        let (width, _) = self.docs.size();
+        let max_row = rows.saturating_sub(1) as i32;
+        let max_col = if self.docs.text().is_empty() {
+            0
+        } else {
+            width.saturating_sub(1).max(u16::from(max_row == 0))
+        };
+        self.selection = Some(super::Selection::full(self.docs.id(), max_row, max_col));
+    }
 }
