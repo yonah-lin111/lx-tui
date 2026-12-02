@@ -72,6 +72,7 @@ pub enum DragScrollSurface {
     WorkspaceHistory,
     Todo,
     PromptTree,
+    DocsTree,
     PromptTodoSelection,
 }
 

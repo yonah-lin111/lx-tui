@@ -18,6 +18,7 @@ pub(crate) mod test_support;
 mod agent_menu;
 mod cleanup;
 mod compact;
+mod docs;
 mod focus_and_paste;
 mod git_worktrees;
 mod layout_persistence;

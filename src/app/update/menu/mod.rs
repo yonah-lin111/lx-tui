@@ -9,8 +9,8 @@ mod paste;
 
 pub use agent::{open_agent_menu, open_agents_blank_menu};
 pub use paste::{
-    open_lx_paste_chip_menu, open_lx_selection_wrap_menu, open_prompt_paste_chip_menu,
-    open_prompt_selection_wrap_menu,
+    open_docs_paste_chip_menu, open_docs_selection_wrap_menu, open_lx_paste_chip_menu,
+    open_lx_selection_wrap_menu, open_prompt_paste_chip_menu, open_prompt_selection_wrap_menu,
 };
 
 use crate::app::effects::Effect;

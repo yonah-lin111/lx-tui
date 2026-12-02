@@ -239,6 +239,12 @@ pub(crate) fn handle_mouse_drag(
         }
         return;
     }
+    if super::docs::handle_docs_scroll_drag(mouse, state, view, dirty)
+        || super::docs::handle_docs_tree_drag(mouse, state, view, dirty)
+        || super::docs::handle_docs_search_drag(mouse, state, view, dirty)
+    {
+        return;
+    }
     if let Some(grab) = state.prompt_scroll_drag {
         let Some(bar) = ui::right_panel::prompt::frame::prompt_scrollbar(view, state) else {
             return;
@@ -591,6 +597,9 @@ pub(crate) fn handle_mouse_drag(
         *dirty = true;
         return;
     }
+    if super::docs::handle_docs_selection_drag(mouse, state, view, dirty) {
+        return;
+    }
     if state.prompt.is_preview_dragging() {
         let pane = state.prompt.id();
         if let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane) {
@@ -716,6 +725,9 @@ pub(crate) fn handle_mouse_up_left(
         return;
     }
     if finish_overlay_scroll_drag(state, dirty) {
+        return;
+    }
+    if super::docs::handle_docs_mouse_up(mouse, state, view, dirty) {
         return;
     }
     // prompt 列表拖拽：必须在任何更早的早退之前收尾，保证一次 Down 必被一次 Up 清理；
@@ -883,10 +895,9 @@ pub(crate) fn handle_mouse_up_left(
         *dirty = true;
         return;
     }
-    if state
-        .selection
-        .is_some_and(|selection| selection.pane() == state.prompt.id())
-    {
+    if state.selection.is_some_and(|selection| {
+        selection.pane() == state.prompt.id() || selection.pane() == state.docs.id()
+    }) {
         update::end_selection_drag(state);
         *dirty = true;
         return;

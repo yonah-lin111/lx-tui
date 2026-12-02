@@ -145,7 +145,7 @@ fn route_docs_panel(state: &mut AppState, command: &EditorCommand) -> PanelRoute
         || match command {
             EditorCommand::Up => state.docs.panel_move(-1),
             EditorCommand::Down => state.docs.panel_move(1),
-            EditorCommand::Newline => state.docs.panel_confirm(),
+            EditorCommand::Newline | EditorCommand::Indent => state.docs.panel_confirm(),
             EditorCommand::Escape => state.docs.panel_escape(),
             _ => false,
         };
@@ -234,7 +234,7 @@ fn route_docs_mention_panel(state: &mut AppState, command: &EditorCommand) -> bo
         EditorCommand::Down => state.docs.mention_move(1),
         EditorCommand::Left => state.docs.mention_switch_tab(-1),
         EditorCommand::Right => state.docs.mention_switch_tab(1),
-        EditorCommand::Newline => state.docs.mention_confirm(),
+        EditorCommand::Newline | EditorCommand::Indent => state.docs.mention_confirm(),
         EditorCommand::Escape => state.docs.mention_escape(),
         EditorCommand::EnterFolder => {
             state.docs.mention_enter_folder();
@@ -248,10 +248,120 @@ fn route_docs_refer_panel(state: &mut AppState, command: &EditorCommand) -> bool
     match command {
         EditorCommand::Up => state.docs.refer_move(-1),
         EditorCommand::Down => state.docs.refer_move(1),
-        EditorCommand::Newline => state.docs.refer_confirm(),
+        EditorCommand::Newline | EditorCommand::Indent => state.docs.refer_confirm(),
         EditorCommand::Escape => state.docs.refer_escape(),
         _ => false,
     }
+}
+
+/// Docs 编辑器撤销（鼠标工具栏 `[←]`）；返回是否产生变更。
+pub fn undo_docs_editor(state: &mut AppState) -> bool {
+    if !super::save::docs_item_editing(state) || !state.docs.can_undo() {
+        return false;
+    }
+    state.docs.undo();
+    true
+}
+
+/// Docs 编辑器重做（鼠标工具栏 `[→]`）；返回是否产生变更。
+pub fn redo_docs_editor(state: &mut AppState) -> bool {
+    if !super::save::docs_item_editing(state) || !state.docs.can_redo() {
+        return false;
+    }
+    state.docs.redo();
+    true
+}
+
+/// 滚轮滚动 Docs 编辑区视口。
+pub fn scroll_docs(state: &mut AppState, direction: isize) -> bool {
+    state
+        .docs
+        .scroll_by(direction.saturating_mul(crate::app::update::WHEEL_LINES))
+}
+
+/// 直接设置 Docs 编辑区视口滚动偏移（滚动条轨道/拖拽）。
+pub fn set_docs_scroll(state: &mut AppState, offset: usize) -> bool {
+    let before = state.docs.scroll();
+    state.docs.scroll_to(offset);
+    state.docs.scroll() != before
+}
+
+/// 鼠标拖选期间滚轮滚动 Docs 编辑区并延伸选区。
+pub fn wheel_docs_selection(state: &mut AppState, direction: isize, row: u16, col: u16) -> bool {
+    let moved = match direction.cmp(&0) {
+        std::cmp::Ordering::Less => state.docs.scroll_by(-crate::app::update::WHEEL_LINES),
+        std::cmp::Ordering::Greater => {
+            let cap = state.docs.text_max_scroll();
+            let before = state.docs.scroll();
+            if before >= cap {
+                false
+            } else {
+                state.docs.scroll_by(crate::app::update::WHEEL_LINES);
+                if state.docs.scroll() > cap {
+                    state.docs.scroll_to(cap);
+                }
+                state.docs.scroll() != before
+            }
+        }
+        std::cmp::Ordering::Equal => false,
+    };
+    if !moved {
+        return false;
+    }
+    let pane = state.docs.id();
+    if state
+        .selection
+        .is_none_or(|sel| sel.unit() == SelectionUnit::Character)
+    {
+        place_docs_cursor(state, row, col);
+    }
+    crate::app::update::drag_selection(state, pane, row, col);
+    true
+}
+
+/// 鼠标点选 Docs 字母快捷候选：确认插入。
+pub fn select_docs_refer(state: &mut AppState, index: usize) {
+    state.docs.refer_set_active(index);
+    let _ = state.docs.refer_confirm();
+}
+
+/// 鼠标点选 Docs 粘贴面板操作项。
+pub fn select_docs_paste(state: &mut AppState, index: usize) {
+    if let Some(action) = state
+        .docs
+        .text_paste_panel()
+        .and_then(|panel| panel.action_at(index).cloned())
+    {
+        if state.docs.text_paste_confirm(action) {
+            clear_selection(state);
+        }
+        return;
+    }
+    if state.docs.text_paste_panel().is_some() {
+        return;
+    }
+    if let Some(action) = crate::app::prompt::PasteAction::ALL.get(index).copied()
+        && state.docs.paste_confirm(action)
+    {
+        clear_selection(state);
+    }
+}
+
+/// 鼠标点击 Docs `@` 面板顶部 Tab。
+pub fn switch_docs_mention_tab(state: &mut AppState, tab: usize) {
+    if let Some(tab) = crate::app::prompt::MentionTab::from_prompt_index(tab) {
+        state.docs.mention_set_tab(tab);
+    }
+}
+
+/// 鼠标点选 Docs `@` 面板条目。
+pub fn select_docs_mention(state: &mut AppState, index: usize) {
+    let _ = state.docs.mention_confirm_at(index);
+}
+
+/// 鼠标点选 Docs `md` 块命令条目。
+pub fn select_docs_panel(state: &mut AppState, index: usize) {
+    let _ = state.docs.panel_confirm_at(index);
 }
 
 /// 在 Docs 编辑区指定视口坐标落光标（鼠标点击/拖选辅助）。

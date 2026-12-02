@@ -173,6 +173,9 @@ pub(crate) fn handle_mouse_moved(
         if update::set_prompt_tree_hover(state, None) {
             *dirty = true;
         }
+        if update::set_docs_hover(state, None) {
+            *dirty = true;
+        }
         if update::set_todo_hover(state, None) {
             *dirty = true;
         }
@@ -220,6 +223,9 @@ pub(crate) fn handle_mouse_moved(
     item_hover_changed |= update::set_agent_hover(state, agent_hover);
     if item_hover_changed {
         *dirty = true;
+    }
+    if super::docs::handle_docs_hover(mouse, state, view, hovering_toast, dirty) {
+        return;
     }
     if let Some(index) = paste::paste_item_at(state, view, mouse.column, mouse.row) {
         if update::hover_paste(state, index) {
@@ -471,6 +477,7 @@ pub(crate) fn handle_mouse_moved(
         || state.workspace_drag.is_some()
         || state.workspace_history.drag.is_some()
         || state.prompt_drag.is_some()
+        || state.docs_drag.is_some()
         || state.todo_drag.is_some()
     {
         None

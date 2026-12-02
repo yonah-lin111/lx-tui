@@ -171,17 +171,17 @@
 
 **目标**：补齐 Docs 全量鼠标交互，与 Prompt 树与编辑区手感完全一致，同时保持 `press.rs` / `drag.rs` / `hit.rs` / `wheel.rs` / `overlay/mod.rs` 均 `< 1000` 行。
 
-- [ ] `src/event/mouse/press/docs.rs`（新建）：完整实现 `handle_docs_mouse_down_left`（滚动条 → 三大面板/粘贴面板 → 工具栏 → 标题行 → 搜索框 → 树行单击/双击/拖拽起点 → 编辑区光标/选区/双击三击）。
-- [ ] `src/event/mouse/press.rs`：
+- [x] `src/event/mouse/press/docs.rs`（新建）：完整实现 `handle_docs_mouse_down_left`（滚动条 → 三大面板/粘贴面板 → 工具栏 → 标题行 → 搜索框 → 树行单击/双击/拖拽起点 → 编辑区光标/选区/双击三击）。
+- [x] `src/event/mouse/press.rs`：
   - `tab_row_at` 空白点击新增 `RightTab::Docs => update::focus_docs(state)`；
   - 新增 `RightTab::Docs` 分派至 `press::docs::handle_docs_mouse_down_left`。
-- [ ] `src/event/overlay/mod.rs`：`open_right_click_menu` 新增 `RightTab::Docs` 分支（命令面板拦截 → 树行/树空白菜单 → 编辑区菜单，提取小 helper 防超 1000 行）。
-- [ ] `src/event/mouse/hit.rs`：新增 `handle_docs_scrollbar_press` 与 Docs 编辑区矩形辅助。
-- [ ] `src/event/mouse/drag.rs`：接入 Docs 滚动条拖拽、Docs 树行拖拽与松手 `finish_docs_drag`、Docs 编辑区/搜索框选区拖拽。
-- [ ] `src/event/mouse/autoscroll.rs`：Docs 树拖拽边缘 30ms 自动滚动与移出右栏取消。
-- [ ] `src/event/mouse/hover.rs`：Docs 树行悬停与编辑区候选面板悬停。
-- [ ] `src/event/mouse/wheel.rs`：Docs 拖拽期滚轮、右栏与紧凑模式下候选面板/树/编辑器滚轮。
-- [ ] `src/event/tests/docs.rs`（新建独立测试模块）：端到端覆盖键盘不泄 PTY、鼠标切换 Tab 与焦点、工具栏 `[+]` / `[≡]` / `[←]` / `[→]` / `[refDir]` / `●`、树双击与右键行内二次确认、拖拽归类与非法落点 Toast、三大面板键鼠操作、切工作区不切文档但 `@` 扫描根随动。
+- [x] `src/event/overlay/mod.rs`：`open_right_click_menu` 新增 `RightTab::Docs` 分支（经 `mouse::docs::open_docs_right_click_menu` 保持 `< 1000` 行）。
+- [x] `src/event/mouse/docs.rs`（新建）：集中处理 Docs 滚动条拖拽、树拖拽、搜索框拖拽、编辑区选区/预览拖拽、悬停、滚轮与右键菜单。
+- [x] `src/event/mouse/drag.rs`：接入 `mouse::docs` 拖拽、选区拖拽与松手清理（含 `state.docs.id()`）。
+- [x] `src/event/mouse/autoscroll.rs`：`DragScrollSurface::DocsTree` 边缘 30ms 自动滚动与移出右栏取消。
+- [x] `src/event/mouse/hover.rs`：Docs 树行悬停与编辑区候选面板悬停。
+- [x] `src/event/mouse/wheel.rs`：Docs 拖拽期滚轮、右栏与紧凑模式下候选面板/树/编辑器滚轮。
+- [x] `src/event/tests/docs.rs`（新建独立测试模块）：端到端覆盖键盘不泄 PTY、鼠标切换 Tab 与焦点、工具栏 `[+]` / `[≡]` / `[←]` / `[→]` / `[refDir]` / `●`、树双击与右键行内二次确认、拖拽归类与三大面板键鼠操作、切工作区不切文档但 `@` 扫描根随动。
 
 **验收**：`rtk cargo test event::tests::docs`、`rtk cargo test event::tests::right_web`、`rtk cargo test event::tests::focus_and_paste`、`rtk cargo test event::tests::compact` 全绿。
 

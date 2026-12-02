@@ -101,6 +101,15 @@ pub fn open_docs_row(state: &mut AppState, row: usize) -> bool {
     }
 }
 
+/// 设置 Docs 树视图悬停行；未变化返回 false。
+pub fn set_docs_hover(state: &mut AppState, hover: Option<usize>) -> bool {
+    if state.docs_hover == hover {
+        return false;
+    }
+    state.docs_hover = hover;
+    true
+}
+
 /// 滚动 Docs 树视口；返回是否变化。
 pub fn scroll_docs_tree(state: &mut AppState, direction: isize, visible: usize) -> bool {
     let max = state.docs_panel.rows().len().saturating_sub(visible.max(1));

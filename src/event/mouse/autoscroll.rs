@@ -255,6 +255,7 @@ fn horizontal_in_bounds(surface: DragScrollSurface, view: &ViewLayout, column: u
         // Todo/Prompt 树与底部 Todo 栏选区保持与右栏对齐（含滚动条列），横移离开右栏进主区时停止滚动。
         DragScrollSurface::Todo
         | DragScrollSurface::PromptTree
+        | DragScrollSurface::DocsTree
         | DragScrollSurface::PromptTodoSelection => {
             column >= view.right_panel.x && column < view.right_panel.right()
         }
@@ -284,6 +285,14 @@ fn drag_active(state: &AppState, surface: DragScrollSurface, distance: u16) -> b
                 && update::prompt_tree_mode(state)
                 && state
                     .prompt_drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.enabled && (drag.dragging || distance > 0))
+        }
+        DragScrollSurface::DocsTree => {
+            update::docs_panel_active(state)
+                && update::docs_tree_mode(state)
+                && state
+                    .docs_drag
                     .as_ref()
                     .is_some_and(|drag| drag.enabled && (drag.dragging || distance > 0))
         }
@@ -319,6 +328,21 @@ fn surface_rect(state: &AppState, surface: DragScrollSurface, view: &ViewLayout)
                 return None;
             }
             let area = ui::right_panel::prompt::frame::prompt_main_rect(view.right_panel, state);
+            let area = Rect {
+                y: area.y.saturating_add(2),
+                height: area.height.saturating_sub(2),
+                ..area
+            };
+            (area.width > 0 && area.height > 0).then_some(area)
+        }
+        DragScrollSurface::DocsTree => {
+            if !update::docs_panel_active(state)
+                || !update::docs_tree_mode(state)
+                || view.right_panel.width <= crate::tiling::COLLAPSED_STRIP
+            {
+                return None;
+            }
+            let area = ui::right_panel::docs::frame::docs_main_rect(view.right_panel, state);
             let area = Rect {
                 y: area.y.saturating_add(2),
                 height: area.height.saturating_sub(2),
@@ -385,6 +409,16 @@ fn step(
             }
             let hit = prompt_drag_hit(view, state, mouse.0, mouse.1);
             update::drag_prompt_to(state, hit);
+            true
+        }
+        DragScrollSurface::DocsTree => {
+            let area = ui::right_panel::docs::frame::docs_main_rect(view.right_panel, state);
+            let visible = usize::from(area.height.saturating_sub(2).max(1));
+            if !update::scroll_docs_tree(state, delta, visible) {
+                return false;
+            }
+            let hit = super::docs::docs_drag_hit(view, state, mouse.0, mouse.1);
+            update::drag_docs_to(state, hit);
             true
         }
         DragScrollSurface::PromptTodoSelection => {
