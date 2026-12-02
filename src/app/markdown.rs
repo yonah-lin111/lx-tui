@@ -2,6 +2,7 @@
 
 mod blocks;
 mod docs_slash;
+pub mod fuzzy;
 mod mention_paths;
 mod refer;
 mod refer_shortcut;
@@ -245,17 +246,36 @@ pub struct MentionPanel {
     active: usize,
     anchor: usize,
     viewport: Option<usize>,
+    scope: Option<String>,
 }
 
 impl MentionPanel {
     /// 组装面板状态；`items` 不可为空，`active` 调用方保证在界内。
+    ///
+    /// 由 `trigger.query` 派生目录 `scope`（兼容既有直接构造测试）；
+    /// 正式过滤路径请使用 [`Self::with_scope`] 传入经真实目录校验的 `scope`。
     pub fn new(trigger: MentionTrigger, items: Vec<MentionEntry>, active: usize) -> Self {
+        let scope = split_mention_scope(&trigger.query)
+            .0
+            .and_then(scope_last_segment)
+            .map(str::to_string);
+        Self::with_scope(trigger, items, active, scope)
+    }
+
+    /// 组装面板状态并显式指定经目录存在性校验的 `scope`（供面板右上角显示当前目录名）。
+    pub fn with_scope(
+        trigger: MentionTrigger,
+        items: Vec<MentionEntry>,
+        active: usize,
+        scope: Option<String>,
+    ) -> Self {
         Self {
             trigger,
             items,
             active,
             anchor: active,
             viewport: None,
+            scope,
         }
     }
 
@@ -269,12 +289,9 @@ impl MentionPanel {
         &self.items
     }
 
-    /// 当前浏览目录的末段名（query 最后一个 `/` 之前的部分）；未进入目录返回 None。
+    /// 当前精确浏览目录的末段名；未命中真实根目录前缀时返回 None。
     pub fn scope_name(&self) -> Option<&str> {
-        let query = self.trigger.query.as_str();
-        let scope = &query[..=query.rfind('/')?];
-        let scope = scope.strip_suffix('/')?;
-        (!scope.is_empty()).then(|| scope.rsplit('/').next().unwrap_or(scope))
+        self.scope.as_deref()
     }
 
     /// 高亮索引。
@@ -377,39 +394,80 @@ pub(crate) fn is_mention_query_char(ch: char) -> bool {
         )
 }
 
-/// 按查询过滤候选：文件名优先打分排序后截取展示上限。
-///
-/// query 含 `/` 时按「目录范围 + 过滤词」解释：候选必须是范围目录的后代（范围自身除外），
-/// 空过滤词只保留直接子项；其余在范围内的相对路径上打分，无范围时保持全局打分。
-/// 空查询按路径排序全部展示。
-pub fn filter_mentions(entries: &[MentionEntry], query: &str) -> Vec<MentionEntry> {
-    let query = query.trim().to_lowercase();
-    let (scope, rest) = split_mention_scope(&query);
-    let mut scored: Vec<(u32, &MentionEntry)> = entries
-        .iter()
-        .filter_map(|entry| {
-            let path = match scope {
-                Some(scope) => scope_relative(&entry.path, scope)?,
-                None => entry.path.as_str(),
-            };
-            if scope.is_some() && rest.is_empty() && path.contains('/') {
-                return None;
-            }
-            let score = mention_score(path, rest);
-            (score > 0).then_some((score, entry))
-        })
-        .collect();
-    scored.sort_by(|left, right| {
-        right
-            .0
-            .cmp(&left.0)
-            .then_with(|| left.1.path.cmp(&right.1.path))
+/// 过滤结果：匹配后的候选列表 + 若处于精确根目录浏览/过滤态时的目录末段名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MentionFilterResult {
+    pub items: Vec<MentionEntry>,
+    pub scope: Option<String>,
+}
+
+/// 按查询过滤候选（兼顾 `opencode-v2` 全路径模糊匹配与精确目录 `/` 直属浏览）：
+/// 1. 空查询：按路径字典序返回前 `MENTION_LIMIT` 项；
+/// 2. 以 `/` 结尾且精确命中真实根目录前缀（如 `@src/` 或 `@src/ui/`）：
+///    仅列出该目录的直接子项（按路径排序），`scope` 返回目录末段名；
+/// 3. 其余全部情况（如 `@ui/lx`、`@prompt/sl`、`@ui/`、`@src/ma`、`@main`）：
+///    走全路径 `fuzzy::rank_paths` 模糊打分排序；
+///    若 `/` 前缀恰好是真实根目录（如进入 `@src/ui/` 后继续敲 `ma`），仍保留 `scope = Some("ui")` 供右上角展示。
+pub fn filter_mentions_with_scope(entries: &[MentionEntry], query: &str) -> MentionFilterResult {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        let mut sorted: Vec<&MentionEntry> = entries.iter().collect();
+        sorted.sort_by(|a, b| a.path.cmp(&b.path));
+        return MentionFilterResult {
+            items: sorted.into_iter().take(MENTION_LIMIT).cloned().collect(),
+            scope: None,
+        };
+    }
+
+    let (raw_prefix_scope, _) = split_mention_scope(trimmed);
+    let query_lower = trimmed.to_lowercase();
+    let (prefix_scope, rest) = split_mention_scope(&query_lower);
+    let exact_dir_exists = prefix_scope.is_some_and(|scope| {
+        scope != "/"
+            && entries
+                .iter()
+                .any(|entry| scope_relative(&entry.path, scope).is_some())
     });
-    scored
-        .into_iter()
-        .take(MENTION_LIMIT)
-        .map(|(_, entry)| entry.clone())
-        .collect()
+
+    // 模式 A：精确根目录 + 尾 `/`（无后续过滤词）→ 列直接子项，保持 `→` 目录钻取手感
+    if let Some(scope) = prefix_scope
+        && rest.is_empty()
+        && exact_dir_exists
+    {
+        let mut children: Vec<&MentionEntry> = entries
+            .iter()
+            .filter(|entry| {
+                scope_relative(&entry.path, scope).is_some_and(|rel| !rel.contains('/'))
+            })
+            .collect();
+        children.sort_by(|a, b| a.path.cmp(&b.path));
+        return MentionFilterResult {
+            items: children.into_iter().take(MENTION_LIMIT).cloned().collect(),
+            scope: raw_prefix_scope
+                .and_then(scope_last_segment)
+                .map(str::to_string),
+        };
+    }
+
+    // 模式 B：全路径 fuzzysort 模糊匹配（不再要求 `/` 前面从根目录起精确匹配）
+    let indices = fuzzy::rank_paths(
+        entries,
+        trimmed,
+        MENTION_LIMIT,
+        |entry| entry.path.as_str(),
+        |entry| entry.is_directory,
+    );
+    let items = indices.into_iter().map(|i| entries[i].clone()).collect();
+    let scope = raw_prefix_scope
+        .filter(|_| exact_dir_exists)
+        .and_then(scope_last_segment)
+        .map(str::to_string);
+    MentionFilterResult { items, scope }
+}
+
+/// 按查询过滤候选（兼容简化调用方与既有测试）。
+pub fn filter_mentions(entries: &[MentionEntry], query: &str) -> Vec<MentionEntry> {
+    filter_mentions_with_scope(entries, query).items
 }
 
 /// 拆分提及 query 的目录范围与过滤词：`src/ui/ma` → (`Some("src/ui/")`, `"ma"`)；
@@ -419,6 +477,12 @@ fn split_mention_scope(query: &str) -> (Option<&str>, &str) {
         Some(index) => (Some(&query[..=index]), &query[index + 1..]),
         None => (None, query),
     }
+}
+
+/// 提取带尾 `/` 目录前缀的末段目录名：`"src/ui/"` → `Some("ui")`，`"/"` → `None`。
+fn scope_last_segment(scope: &str) -> Option<&str> {
+    let trimmed = scope.strip_suffix('/')?;
+    (!trimmed.is_empty()).then(|| trimmed.rsplit('/').next().unwrap_or(trimmed))
 }
 
 /// query 的目录范围前缀（含尾 `/`）；无 `/` 返回 None。
@@ -437,52 +501,6 @@ fn scope_relative<'a>(path: &'a str, scope: &str) -> Option<&'a str> {
         return None;
     }
     Some(path.get(scope.len()..).unwrap_or(path))
-}
-
-/// 文件名优先的模糊打分；对齐 lx-agent 的 `getProjectFileMatchScore`。
-fn mention_score(path: &str, query: &str) -> u32 {
-    if query.is_empty() {
-        return 1;
-    }
-    let normalized = path.to_lowercase();
-    let file_name = path.rsplit('/').next().unwrap_or(path);
-    let normalized_name = file_name.to_lowercase();
-    if normalized_name == query {
-        return 5000;
-    }
-    if normalized == query {
-        return 4000;
-    }
-    if normalized_name.starts_with(query) {
-        return 3000;
-    }
-    if normalized.starts_with(query) {
-        return 2000;
-    }
-    let caps: String = file_name
-        .chars()
-        .filter(|ch| ch.is_ascii_uppercase())
-        .map(|ch| ch.to_ascii_lowercase())
-        .collect();
-    if !caps.is_empty() && caps.starts_with(query) {
-        return 2800 + u32::from(caps.len() == query.len()) * 100;
-    }
-    if !caps.is_empty() && caps.contains(query) {
-        return 2500;
-    }
-    if normalized_name.contains(query) {
-        return 1800;
-    }
-    if let Some(span) = subsequence_span(&normalized_name, query) {
-        return 1200.max(1500_u32.saturating_sub(span * 10));
-    }
-    if normalized.contains(query) {
-        return 800;
-    }
-    if let Some(span) = subsequence_span(&normalized, query) {
-        return 100.max(500_u32.saturating_sub(span));
-    }
-    0
 }
 
 /// 子序列匹配的字符跨度（首末距离 + 1）；未命中返回 None。

@@ -14,7 +14,8 @@ mod model;
 mod subagent;
 
 use crate::app::markdown::{
-    self, MentionEntry, MentionPanel, filter_mentions, mention_insertion, mention_trigger,
+    self, MentionEntry, MentionPanel, filter_mentions_with_scope, mention_insertion,
+    mention_trigger,
 };
 pub use crate::app::prompt::{McpMentionEntry, MentionTab};
 pub use external::{
@@ -546,8 +547,8 @@ impl LxMention {
             self.panel = None;
             return;
         };
-        let items = filter_mentions(cache, &trigger.query);
-        if items.is_empty() {
+        let result = filter_mentions_with_scope(cache, &trigger.query);
+        if result.items.is_empty() {
             self.panel = None;
             return;
         }
@@ -562,9 +563,14 @@ impl LxMention {
             });
             previous
                 .map_or(0, MentionPanel::active)
-                .min(items.len() - 1)
+                .min(result.items.len() - 1)
         };
-        self.panel = Some(MentionPanel::new(trigger, items, active));
+        self.panel = Some(MentionPanel::with_scope(
+            trigger,
+            result.items,
+            active,
+            result.scope,
+        ));
     }
 
     /// 键盘或悬停移动高亮；面板未打开返回 false。
