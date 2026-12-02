@@ -61,6 +61,8 @@ lx-tui/
                                 跨日顺延与周带投影（schedule.rs）
       prompt/                   Prompt 纯状态与纯几何：编辑器/页/树/视口、`geometry.rs`（app 使用的 gutter、
                                 列表头高度、`PromptBodySplit` 与 `prompt_body_split`；UI 从 app 重导出）
+      docs/                     全局 Docs 笔记管理器纯状态：2 层文件夹树（tree.rs）、视图/防抖/暂存（panel.rs）、
+                                持久化效应（effects.rs）
       update/                   行为到状态的转换（含 update/pane/popups.rs：lx 输入框浮层更新；
                                 update/pane/task_page.rs：后台任务页按键与关闭；
                                 update/todo/：右侧 Todo 焦点/点击/编辑/菜单（todo.rs）、聚合/拆分与状态联动（group.rs）、
@@ -77,6 +79,8 @@ lx-tui/
                                 （toggle_lx_card；无 hover 态）；
                                 update/prompt/：Prompt 树/编辑/页列表（mod.rs）、保存（save.rs）、
                                 条目/临时提示词生命周期（items.rs）、右键菜单/重命名（menu.rs）；
+                                update/docs/：全局 Docs 树/编辑切换与重构（mod.rs / tree_view.rs）、CRUD/右键（items.rs / menu.rs）、
+                                拖拽归类（drag.rs）、自动保存（save.rs）、编辑器命令与面板路由（editor.rs）；
                                 update/quit.rs：退出请求/二次确认（首次显示全局 toast，
                                 确认窗口内再次请求才退出；测试在 quit/tests.rs））
     ui/                         渲染层，只读状态
@@ -92,9 +96,11 @@ lx-tui/
       main_content/             主内容渲染：工作区窗格恒为终端网格（mod.rs / panes.rs）；lx 页代码由独立窗口复用（lx/）
       standalone.rs             独立 lx 单窗口全屏渲染（无侧栏/标签栏/Prompt 外框）
       main_content/lx/          lx 页渲染：欢迎页（brand.rs 品牌区）、网格（grid.rs）、输入框关联几何与浮层面板（panels.rs）、命令面板（slash.rs）、历史（history.rs（置顶用户消息行在 history/sticky.rs；本轮统计行在 history/stats.rs；卡片命中类型 CardKind/CardHit 在 history/cards.rs）；history/tool.rs 是工具步骤分派与共用行能力，标题与分段折行原语在 history/tool/header.rs：方块/动词/路径/行范围/增删计数与状态，样式 token 与文案均取自 style / text::agent；history/tool/file_summary.rs 是普通工具的第二行摘要组装；history/tool/file_diff.rs 是 edit/write 的文件差异卡片——每文件 3 行预览与完整展开、增删行底色与轻量语法高亮，rows/draw 共用同一布局；history/tool/group.rs 是连续同名工具的组头/分组键与 headerless 调用体分派；history/snapshot/steps.rs 是消息步骤时间线与合并组扫描；history/tool_summary.rs 是过程步骤的单行折叠摘要组（可折叠步骤扫描、英文摘要构造、单行裁切绘制与文字列命中）；history/paint/legacy.rs 是 Legacy 块的绘制分派）；history/user_shell.rs 是本地命令卡片：与工具步骤共用直角树体（`│`/`└─`），标题 `■ Running` / `■ You run command · exit 0 · 1.2s` 不带连接符；参数区与输出区各自独立折叠（参数恒为浅黄、不响应 hover（`… N more lines` 同色）；输出折叠 dim、悬停或展开为默认前景（只有真的能展开才响应 hover），不铺灰底；`└─` 只收口参数区），运行中只给 `open task panel · live output` 一行引导，rows/draw/regions 共用同一布局）、聊天历史命中与视口入口（history_hit.rs：置顶行/回到底部、工具卡片点击面与折叠内容 hover 区（`CardHit { card, fold }`）、滚动条与行数口径）、消息底部通知（notice.rs）、状态（status.rs，绘制在输入框下方、窗格底边框上方）、聊天栏（chat_bar.rs，动态任务/阶段文案 `修复输入框布局 (3s · ↓320 tok)`——会话计划当前的 `in_progress` 步骤，无 todo 时 `Thinking...` / `Running tools...` / `Working...`；统计优先布局、长 todo 截断不挤掉统计、极窄降级 + Esc 待命提示 + 回到底部；提示类反馈已改走 main content 的 toast；组件测试在 chat_bar/tests.rs 及 tests/{label,layout,animation,stop_and_lifecycle,task_panel}.rs）、提及面板（mention.rs）；页面级单测拆分为 tests.rs 及 tests/{bottom_bar,chat_bar_and_history,fork_panels,mention_and_slash,open_entry,selection_copy,slash_panels}.rs
-      right_panel/              右侧统一容器：外框 + `Prompt`/`Todo`/`Web` tab（mod.rs）、
+      right_panel/              右侧统一容器：外框 + `Prompt`/`Docs`/`Todo`/`Web` tab（mod.rs）、
                                 全局 Web 面板体（web.rs，复用 `ui::main_content::lx`）、
                                 右栏通用几何（geometry.rs：border/header/toolbar/divider/body rect）
+      right_panel/docs/         全局 Docs 面板渲染：工具栏/标题/主渲染（mod.rs）、几何（geometry.rs）、
+                                2 层树视图（tree.rs）、命中与滚动条导出（frame.rs）
       right_panel/todo/         右侧 Todo 面板渲染：面板布局与几何命中（todo.rs）、单条与聚合组树形连接符渲染（item.rs）、
                                 7 日周感知带与顺延横幅（schedule.rs）
       right_panel/prompt/       Prompt 编辑器渲染：mod.rs、frame.rs（几何/命中 helper）、geometry.rs（prompt 专属几何，
@@ -122,15 +128,16 @@ lx-tui/
                                 队列分派、停止与下一次采样前的增量注入握手
       chat/process/rtk/         rtk 集成：外部二进制检测/命令包装（mod.rs）与
                                 内置输出过滤（builtin.rs）；agent 与本地命令共用
-      mouse/                    鼠标事件路由：按下分派（press.rs、press/lx.rs、press/todo.rs、press/right_click.rs、press/overlay_scrollbar.rs）、
-                                拖拽与释放（drag.rs）、悬停与指针样式（hover.rs）、滚轮（wheel.rs）、几何命中辅助（hit.rs）
+      mouse/                    鼠标事件路由：按下分派（press.rs、press/lx.rs、press/docs.rs、press/todo.rs、press/right_click.rs、press/overlay_scrollbar.rs）、
+                                Docs 拖拽/滚轮/悬停/右键（docs.rs）、拖拽与释放（drag.rs）、悬停与指针样式（hover.rs）、滚轮（wheel.rs）、几何命中辅助（hit.rs）
     terminal/                   终端仿真：alacritty_terminal 封装，纯内存、无 IO（含 OSC 777;lx-rc 与 OSC 777;lx-session 旁观解析）
     pty/                        PTY 会话：spawn / 读写 / 尺寸 / 终止（注入 `LX_TUI_PANE` / `LX_TUI_HOST_EXE` / `LX_TUI_HOST_DB`）
     agent_session/              Agent 会话命令拼装、本地只读会话发现（lx/opencode/codex/claude/agy）与动态切会话匹配器（不依赖 app/ui/event）
     git/                        git 查询：worktree 列表的执行与解析（唯一执行 git 命令的模块；含编译期 `CARGO_MANIFEST_DIR` 优先的开发库隔离根解析）
     db/                         SQLite 持久层：工作区信任、提示词/文件夹、聊天会话 CRUD（唯一使用 rusqlite 的模块）
       paths.rs                  数据库目录/路径解析、linked worktree 隔离与同源宿主 `LX_TUI_HOST_DB` 继承
-      migration.rs              Schema 迁移（v4~v42）：建表、表重建、数据回填与 `user_version` 推进
+      migration.rs              Schema 迁移（v4~v48，含 v48 全局 Docs 建表）：建表、表重建、数据回填与 `user_version` 推进
+      docs.rs                   全局 Docs 文件夹与单正文文档条目 CRUD（2 层文件夹约束与级联删除）
       external_agents.rs        外部 Agent 本地 SQLite 会话库的非阻塞只读查询（opencode / agy / lx）
       chat.rs                   聊天会话/消息/内容块读写与按序加载
       chat/attachment.rs        消息附件（文件/文件夹/图片引用元数据与会话归档图片路径）读写与按需加载
@@ -143,7 +150,8 @@ lx-tui/
       todo.rs                   全局 Todo 面板持久化：按日读取、UPSERT、重排、跨日顺延与聚合组清理
       todo/query.rs             Web 控制台 Todo 看板只读查询：筛选、分页、汇总、优先级分布、按日聚合与聚合组统计
       service.rs                同步持久化服务入口与连接管理（聊天会话落库见 service/chat.rs，
-                                工作区/提示词/引用文件夹/Todo 效应执行见 service/workspace.rs）
+                                工作区/提示词/引用文件夹/Todo 效应执行见 service/workspace.rs，
+                                全局 Docs 惰性加载/CRUD/保存回执见 service/docs.rs）
     tui/                        终端生命周期：原始模式、备用屏幕、恢复
     config/                     配置模型、默认值与校验
       web.rs                    AI Web 三站点（DeepSeek / Gemini / Grok）提示词注入配置与原子保存（`config/web.json`）

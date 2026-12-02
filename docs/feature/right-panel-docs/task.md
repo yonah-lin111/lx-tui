@@ -191,10 +191,10 @@
 
 **目标**：更新项目架构与设计规范文档，确保格式、静态检查、行数规范与测试全部通过。
 
-- [ ] 更新 `docs/standards/project-directory-structure.md`（补充 `app/docs/`、`db/docs.rs`、`db/service/docs.rs`、`ui/right_panel/docs/`、`event/mouse/press/docs.rs` 与 `v48` 描述）。
-- [ ] 更新 `docs/standards/tui-design-requirements.md`（右栏顶边框 `Prompt │ Docs │ Todo │ Web`、`Docs` 面板交互与底边框 `Global` 规范）。
-- [ ] 检查所有改动与新增生产文件行数严格 `< 1000` 行，生产代码无 `unwrap()` / `expect()`，界面无中文文案泄漏。
-- [ ] 执行验证命令：
+- [x] 更新 `docs/standards/project-directory-structure.md`（补充 `app/docs/`、`app/update/docs/`、`db/docs.rs`、`db/service/docs.rs`、`ui/right_panel/docs/`、`event/mouse/press/docs.rs`、`event/mouse/docs.rs` 与 `v48` 描述）。
+- [x] 更新 `docs/standards/tui-design-requirements.md`（右栏顶边框 `Prompt │ Docs │ Todo │ Web`、`Docs` 面板交互与底边框 `Global` 规范）。
+- [x] 检查所有改动与新增生产文件行数严格 `< 1000` 行，生产代码无 `unwrap()` / `expect()`，界面无中文文案泄漏。
+- [x] 执行验证命令：
   ```bash
   rtk cargo fmt --check
   rtk cargo clippy --all-targets -- -D warnings

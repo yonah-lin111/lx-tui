@@ -215,6 +215,29 @@ pub const PROMPT_FOLDER_DEFAULT_NAME: &str = "New folder";
 pub const PROMPT_PLACEHOLDER: &str = "Write your prompt…";
 /// Docs 编辑器空内容时的输入说明占位。
 pub const DOCS_PLACEHOLDER: &str = "Write notes... (# md, @ files)";
+/// 提示词保存失败：内容保留脏状态，自动保存将重试。
+pub const TOAST_PROMPT_SAVE_FAILED: &str = "Prompt save failed; will retry";
+/// Docs 保存失败：内容保留脏状态，自动保存将重试。
+pub const TOAST_DOCS_SAVE_FAILED: &str = "Doc save failed; will retry";
+/// 提示词/文件夹移动失败（写库失败）。
+pub const TOAST_PROMPT_MOVE_FAILED: &str = "Failed to move; unchanged";
+/// 目标会形成第 3 层文件夹，或该层不收文件夹。
+pub const TOAST_PROMPT_MOVE_DEPTH: &str = "Cannot move: folders support two levels";
+/// 被拖文件夹内含子文件夹，不能整体移入另一文件夹。
+pub const TOAST_PROMPT_MOVE_NESTED: &str = "Cannot move: folder contains subfolders";
+/// 已有未编辑的空页提示。
+pub const TOAST_PAGE_ALREADY_NEW: &str = "Already have a new page";
+/// 新页创建成功提示。
+pub const TOAST_PAGE_CREATED: &str = "New page created";
+/// 页面 Fork 成功提示。
+pub const TOAST_PAGE_FORKED: &str = "Page forked";
+/// 当前页面未找到可重命名的 `{title:}` 提示。
+pub const TOAST_PAGE_NO_TITLE: &str = "No {title:} found in current page";
+/// Prompt 模板块 `/title` 生成中占位与提示文案（英文）。
+pub const PROMPT_TITLE_GENERATING: &str = "Generating title...";
+pub const PROMPT_TITLE_EMPTY_BLOCK: &str = "Template block is empty";
+pub const PROMPT_TITLE_NO_MODEL: &str = "No title model or default model configured";
+pub const PROMPT_TITLE_FAILED: &str = "Failed to generate title";
 /// Docs 树空态、无命中与搜索框占位，以及工具栏 `[+]` 与默认名。
 pub const DOCS_TREE_EMPTY: &str = "no docs yet";
 pub const DOCS_TREE_NO_MATCHES: &str = "no matching docs";
