@@ -33,7 +33,9 @@ pub use todo_selection::TodoBarSelection;
 mod viewport;
 pub(crate) mod wrap;
 
-pub use mention::{McpMentionEntry, MentionTab};
+pub use mention::{
+    McpMentionEntry, MentionScanRequest, MentionTab, RemoteMentionContext, RemoteMentionStatus,
+};
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -824,15 +826,52 @@ impl Prompt {
         self.mention.worktree_failed(&self.text, self.cursor);
     }
 
-    /// 需要新扫描时返回（代号，根路径）并标记处理中；仅事件循环调用。
-    pub fn take_mention_scan_request(&mut self) -> Option<(u64, PathBuf)> {
+    /// 需要新扫描时返回本地或远端扫描请求并标记处理中；仅事件循环调用。
+    pub fn take_mention_scan_request(&mut self) -> Option<self::mention::MentionScanRequest> {
         self.mention.take_scan_request(&self.text, self.cursor)
     }
 
-    /// 写入扫描结果；代号过期（根变化或失焦）时丢弃；返回是否采纳。
+    /// 写入本地扫描结果；代号过期（根变化或失焦）时丢弃；返回是否采纳。
     pub fn apply_mention_entries(&mut self, generation: u64, entries: Vec<MentionEntry>) -> bool {
         self.mention
             .apply_entries(generation, entries, &self.text, self.cursor)
+    }
+
+    /// 写入远端 `@` 扫描结果；代号过期或上下文失效时丢弃；返回是否采纳。
+    pub fn apply_remote_mention_entries(
+        &mut self,
+        generation: u64,
+        mount_prefix: &str,
+        resolved_root: Option<String>,
+        result: Result<Vec<MentionEntry>, String>,
+    ) -> bool {
+        self.mention.apply_remote_entries(
+            generation,
+            mount_prefix,
+            resolved_root,
+            result,
+            &self.text,
+            self.cursor,
+        )
+    }
+
+    /// 同步 Remote 工作区远端 `@` 上下文。
+    pub fn set_remote_mention_context(
+        &mut self,
+        context: Option<self::mention::RemoteMentionContext>,
+    ) {
+        self.mention
+            .set_remote_context(context, &self.text, self.cursor);
+    }
+
+    /// 当前 Remote 工作区远端 `@` 连接态；本地工作区为 `None`。
+    pub fn remote_mention_status(&self) -> Option<self::mention::RemoteMentionStatus> {
+        self.mention.remote_status()
+    }
+
+    /// 最近一次远端 `@` 扫描失败摘要。
+    pub fn remote_mention_error(&self) -> Option<&str> {
+        self.mention.remote_error()
     }
 
     /// 用插入文本替换字节范围（选区删除/替换）；文本会先净化，作为独立撤销步。

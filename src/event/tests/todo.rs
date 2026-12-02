@@ -31,10 +31,11 @@ fn worktree_candidates_do_not_resurrect_mention_panel_on_todo() {
         &mut state,
         crate::app::actions::EditorCommand::InsertChar('@'),
     );
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested");
+        .expect("scan requested")
+        .generation();
     let prompt = state.prompt.id();
     update::apply_mention_entries(
         &mut state,
@@ -57,10 +58,11 @@ fn worktree_candidates_do_not_resurrect_mention_panel_on_todo() {
     });
     // 先建立 worktree 候选，再补一次扫描缓存（候选取值变化会清 cache）。
     state.prompt.apply_worktree_entries(candidates());
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested again");
+        .expect("scan requested again")
+        .generation();
     update::apply_mention_entries(
         &mut state,
         prompt,

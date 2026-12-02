@@ -166,7 +166,10 @@ fn scan_result_after_move_stays_closed() {
     let mut prompt = prompt(40, 8);
     prompt.set_mention_root(Some(PathBuf::from("/tmp/ws")));
     prompt.insert_char('@');
-    let (generation, _) = prompt.take_mention_scan_request().expect("scan requested");
+    let generation = prompt
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .generation();
     // 移动到触发点之前关闭会话，再移回；纯移动不得重建会话。
     prompt.move_left();
     assert!(prompt.mention_trigger().is_none());

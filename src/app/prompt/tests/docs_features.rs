@@ -104,7 +104,10 @@ fn docs_editor_keeps_md_block_mention_and_full_doc_refer_panels() {
     // 2. `@` 面板正常打开并插入提及。
     prompt.set_mention_root(Some(PathBuf::from("/repo")));
     prompt.insert_str("\n@lib");
-    let (generation, _) = prompt.take_mention_scan_request().expect("scan requested");
+    let generation = prompt
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .generation();
     prompt.apply_mention_entries(
         generation,
         vec![MentionEntry {

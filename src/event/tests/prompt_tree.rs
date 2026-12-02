@@ -384,10 +384,11 @@ fn mouse_wheel_over_mention_panel_scrolls_viewport_only() {
         &mut state,
         crate::app::actions::EditorCommand::InsertChar('@'),
     );
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested");
+        .expect("scan requested")
+        .generation();
     let entries: Vec<crate::app::markdown::MentionEntry> = (0..8)
         .map(|index| crate::app::markdown::MentionEntry {
             path: format!("src/f{index}.rs"),

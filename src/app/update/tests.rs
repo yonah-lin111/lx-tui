@@ -1672,10 +1672,11 @@ fn mention_scan_result_routes_to_parked_prompt_draft() {
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested");
+        .expect("scan requested")
+        .generation();
     let parked = state.prompt.id();
     create_workspace(&mut state);
 
@@ -3014,10 +3015,11 @@ fn mention_panel_keys_are_consumed_before_editing() {
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested");
+        .expect("scan requested")
+        .generation();
     let prompt = state.prompt.id();
     apply_mention_entries(
         &mut state,
@@ -3042,10 +3044,11 @@ fn mention_state(entries: Vec<MentionEntry>) -> AppState {
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested");
+        .expect("scan requested")
+        .generation();
     let prompt = state.prompt.id();
     apply_mention_entries(&mut state, prompt, generation, entries);
     state
@@ -3129,10 +3132,12 @@ fn switching_workspace_root_invalidates_mention_cache() {
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
-    let (generation, first_roots) = state
+    let first_req = state
         .prompt
         .take_mention_scan_request()
         .expect("scan requested");
+    let generation = first_req.generation();
+    let first_roots = first_req.local_root().cloned().expect("local root");
     let prompt = state.prompt.id();
     apply_mention_entries(
         &mut state,
@@ -3148,10 +3153,13 @@ fn switching_workspace_root_invalidates_mention_cache() {
     state.workspaces[0].cwd = Some(std::path::PathBuf::from("/tmp/other"));
     apply_editor(&mut state, EditorCommand::InsertChar('a'));
     assert!(state.prompt.mention().is_none());
-    let (_, next_roots) = state
+    let next_roots = state
         .prompt
         .take_mention_scan_request()
-        .expect("rescan requested");
+        .expect("rescan requested")
+        .local_root()
+        .cloned()
+        .expect("local root");
     assert_ne!(next_roots, first_roots);
     assert_eq!(next_roots, std::path::PathBuf::from("/tmp/other"));
 }
@@ -3162,10 +3170,11 @@ fn clear_panel_hides_mention_panel_on_focus_loss() {
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested");
+        .expect("scan requested")
+        .generation();
     let prompt = state.prompt.id();
     apply_mention_entries(
         &mut state,
@@ -3188,10 +3197,11 @@ fn mouse_mention_hover_select_and_wheel_flow() {
     state.prompt.resize(40, 8);
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested");
+        .expect("scan requested")
+        .generation();
     let prompt = state.prompt.id();
     apply_mention_entries(
         &mut state,
@@ -4184,10 +4194,11 @@ fn paste_panel_escape_reverts_placeholder() {
 fn paste_panel_takes_priority_over_mention_and_slash() {
     let mut state = demo_lx();
     apply_editor(&mut state, EditorCommand::InsertText("see @ab".into()));
-    let (generation, _root) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan request");
+        .expect("scan request")
+        .generation();
     state.prompt.apply_mention_entries(
         generation,
         vec![crate::app::markdown::MentionEntry {
@@ -5585,10 +5596,11 @@ fn select_right_tab_commits_rename_and_clears_transient_state() {
     focus_prompt(&mut state);
     apply_editor(&mut state, EditorCommand::Newline);
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested");
+        .expect("scan requested")
+        .generation();
     let prompt_id = state.prompt.id();
     apply_mention_entries(
         &mut state,
@@ -5630,10 +5642,11 @@ fn select_right_tab_clears_each_transient_panel() {
         }),
         ("提及", |state| {
             apply_editor(state, EditorCommand::InsertChar('@'));
-            let (generation, _) = state
+            let generation = state
                 .prompt
                 .take_mention_scan_request()
-                .expect("scan requested");
+                .expect("scan requested")
+                .generation();
             let prompt = state.prompt.id();
             apply_mention_entries(
                 state,

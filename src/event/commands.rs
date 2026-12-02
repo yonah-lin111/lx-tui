@@ -317,7 +317,9 @@ pub(crate) fn pump_docs_mention_scan(
         return;
     }
     let editor = state.docs.id();
-    let Some((generation, root)) = state.docs.take_mention_scan_request() else {
+    let Some(crate::app::prompt::MentionScanRequest::Local { generation, root }) =
+        state.docs.take_mention_scan_request()
+    else {
         return;
     };
     let sender = sender.clone();
@@ -337,7 +339,9 @@ pub(crate) fn pump_mention_scan(state: &mut AppState, sender: &mpsc::UnboundedSe
         return;
     }
     let prompt = state.prompt.id();
-    let Some((generation, root)) = state.prompt.take_mention_scan_request() else {
+    let Some(crate::app::prompt::MentionScanRequest::Local { generation, root }) =
+        state.prompt.take_mention_scan_request()
+    else {
         return;
     };
     let sender = sender.clone();

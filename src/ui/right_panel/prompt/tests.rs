@@ -318,7 +318,10 @@ fn renders_mention_panel_stacked_and_hit_tests_items() {
     editor.resize(30, 20);
     editor.set_mention_root(Some(std::path::PathBuf::from("/tmp/ws")));
     editor.insert_str("@");
-    let (generation, _) = editor.take_mention_scan_request().expect("scan requested");
+    let generation = editor
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .generation();
     editor.apply_mention_entries(
         generation,
         vec![
@@ -420,7 +423,9 @@ fn mention_panel_asks_root_choice_then_titles_with_choice() {
     // 选 wt 后进入文件面板：标题追加 -[wt]，条目无右侧标签。
     assert!(editor.mention_move(1));
     assert!(editor.mention_confirm());
-    let (generation, root) = editor.take_mention_scan_request().expect("scan request");
+    let req = editor.take_mention_scan_request().expect("scan request");
+    let generation = req.generation();
+    let root = req.local_root().cloned().expect("local root");
     assert_eq!(root, std::path::PathBuf::from("/repo/.worktrees/feat"));
     editor.apply_mention_entries(
         generation,
@@ -447,7 +452,9 @@ fn mention_panel_asks_root_choice_then_titles_with_choice() {
     plain.set_cursor_offset_for_test(body_end);
     plain.insert_char(' ');
     plain.insert_char('@');
-    let (generation, root) = plain.take_mention_scan_request().expect("scan request");
+    let req = plain.take_mention_scan_request().expect("scan request");
+    let generation = req.generation();
+    let root = req.local_root().cloned().expect("local root");
     assert_eq!(root, std::path::PathBuf::from("/fallback"));
     plain.apply_mention_entries(
         generation,
@@ -471,7 +478,10 @@ fn mention_panel_marks_directory_and_file_icons() {
     editor.resize(30, 20);
     editor.set_mention_root(Some(std::path::PathBuf::from("/tmp/ws")));
     editor.insert_str("@");
-    let (generation, _) = editor.take_mention_scan_request().expect("scan requested");
+    let generation = editor
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .generation();
     editor.apply_mention_entries(
         generation,
         vec![
@@ -509,7 +519,10 @@ fn mention_panel_renders_title_folder_name_and_footer() {
     editor.resize(50, 20);
     editor.set_mention_root(Some(std::path::PathBuf::from("/tmp/ws")));
     editor.insert_str("@");
-    let (generation, _) = editor.take_mention_scan_request().expect("scan requested");
+    let generation = editor
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .generation();
     editor.apply_mention_entries(
         generation,
         vec![
@@ -563,7 +576,10 @@ fn mention_panel_middle_truncates_overlong_parent_path() {
     editor.resize(30, 20);
     editor.set_mention_root(Some(std::path::PathBuf::from("/tmp/ws")));
     editor.insert_str("@");
-    let (generation, _) = editor.take_mention_scan_request().expect("scan requested");
+    let generation = editor
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .generation();
     editor.apply_mention_entries(
         generation,
         vec![MentionEntry {
@@ -604,7 +620,10 @@ fn mention_panel_window_keeps_still_when_hovering_visible_item() {
     editor.resize(30, 28);
     editor.set_mention_root(Some(std::path::PathBuf::from("/tmp/ws")));
     editor.insert_str("@");
-    let (generation, _) = editor.take_mention_scan_request().expect("scan requested");
+    let generation = editor
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .generation();
     let entries: Vec<MentionEntry> = (0..10)
         .map(|index| MentionEntry {
             path: format!("src/f{index}.rs"),
