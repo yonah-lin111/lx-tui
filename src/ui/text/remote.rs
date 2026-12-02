@@ -65,3 +65,12 @@ pub const REMOTE_HOST_NOT_FOUND: &str = "Remote host configuration no longer exi
 pub fn remote_connect_failed_toast(target: &str, reason: &str) -> String {
     format!("Failed to connect to {target}: {reason}")
 }
+
+/// Remote `@` 面板空态提示：终端正在连接。
+pub const REMOTE_MENTION_CONNECTING: &str = "Connecting remote…";
+/// Remote `@` 面板空态提示：终端已断开。
+pub const REMOTE_MENTION_DISCONNECTED: &str = "Remote disconnected (reconnect terminal)";
+/// Remote `@` 面板空态提示：主机配置已删除或不可用。
+pub const REMOTE_MENTION_HOST_UNAVAILABLE: &str = "Remote host unavailable";
+/// Remote `@` 面板空态提示：远端目录扫描失败。
+pub const REMOTE_MENTION_SCAN_FAILED: &str = "Remote scan failed";

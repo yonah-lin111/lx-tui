@@ -473,7 +473,10 @@ fn mention_panel_data(prompt: &Prompt, width: u16) -> Option<MentionPanelData> {
                     anchor: panel.anchor(),
                     viewport: panel.viewport(),
                     anchor_row,
-                    scope: panel.scope_name().map(str::to_string),
+                    scope: panel
+                        .scope_name()
+                        .map(str::to_string)
+                        .or_else(|| (panel.trigger().query == "/").then(|| "/".to_string())),
                     title: mention_title(prompt),
                     chooser: false,
                     tab,
@@ -481,10 +484,21 @@ fn mention_panel_data(prompt: &Prompt, width: u16) -> Option<MentionPanelData> {
                     root_label: prompt.mention_root_label(),
                 })
             } else if prompt.mention_active() {
-                let empty_label = if prompt.mention_loading() {
-                    text::LX_MENTION_LOADING
-                } else {
-                    text::LX_MENTION_EMPTY
+                let empty_label = match prompt.remote_mention_status() {
+                    Some(crate::app::prompt::RemoteMentionStatus::Connecting) => {
+                        text::REMOTE_MENTION_CONNECTING
+                    }
+                    Some(crate::app::prompt::RemoteMentionStatus::Disconnected) => {
+                        text::REMOTE_MENTION_DISCONNECTED
+                    }
+                    Some(crate::app::prompt::RemoteMentionStatus::HostUnavailable) => {
+                        text::REMOTE_MENTION_HOST_UNAVAILABLE
+                    }
+                    _ if prompt.mention_loading() => text::LX_MENTION_LOADING,
+                    _ if prompt.remote_mention_error().is_some() => {
+                        text::REMOTE_MENTION_SCAN_FAILED
+                    }
+                    _ => text::LX_MENTION_EMPTY,
                 };
                 Some(MentionPanelData {
                     rows: vec![MentionRowText::Empty(empty_label)],
