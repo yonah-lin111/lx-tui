@@ -73,6 +73,7 @@ struct ClearWatcher {
     lx_rc_update: Option<Option<Rect>>,
     lx_session_update: Option<Option<String>>,
     lx_cwd_update: Option<Option<PathBuf>>,
+    osc_cwd_update: Option<String>,
 }
 
 impl Perform for ClearWatcher {
@@ -110,23 +111,146 @@ impl Perform for ClearWatcher {
                 if params.len() == 3 && params[2] == b"none" {
                     self.lx_cwd_update = Some(None);
                 } else {
-                    let total_len: usize = params[2..].iter().map(|part| part.len()).sum::<usize>()
-                        + params[2..].len().saturating_sub(1);
-                    let mut joined = Vec::with_capacity(total_len);
-                    for (idx, part) in params[2..].iter().enumerate() {
-                        if idx > 0 {
-                            joined.push(b';');
-                        }
-                        joined.extend_from_slice(part);
-                    }
+                    let joined = join_osc_params(&params[2..]);
                     if let Some(path) = parse_lx_cwd(&joined) {
                         self.lx_cwd_update = Some(Some(path));
                     }
                 }
             }
+            // `OSC 9;9;<path>`：Windows Terminal / PowerShell CWD 上报序列。
+            params if params.len() >= 3 && params[0] == b"9" && params[1] == b"9" => {
+                let joined = join_osc_params(&params[2..]);
+                if let Some(cwd) = parse_osc_cwd_raw(&joined) {
+                    self.osc_cwd_update = Some(cwd);
+                }
+            }
+            // `OSC 7;file://<host>/<path>`：跨平台标准终端 CWD 上报序列。
+            params if params.len() >= 2 && params[0] == b"7" => {
+                let joined = join_osc_params(&params[1..]);
+                if let Some(cwd) = parse_osc7_uri(&joined) {
+                    self.osc_cwd_update = Some(cwd);
+                }
+            }
             _ => {}
         }
     }
+}
+
+/// 将被 VTE 按 `;` 切分的 OSC 参数切片重新拼回原始字节载荷。
+fn join_osc_params(parts: &[&[u8]]) -> Vec<u8> {
+    let total_len: usize =
+        parts.iter().map(|part| part.len()).sum::<usize>() + parts.len().saturating_sub(1);
+    let mut joined = Vec::with_capacity(total_len);
+    for (idx, part) in parts.iter().enumerate() {
+        if idx > 0 {
+            joined.push(b';');
+        }
+        joined.extend_from_slice(part);
+    }
+    joined
+}
+
+/// 解析 `OSC 9;9;<path>` 原始路径载荷并规范化。
+fn parse_osc_cwd_raw(payload: &[u8]) -> Option<String> {
+    if payload.is_empty() || payload.len() > 4096 {
+        return None;
+    }
+    let text = std::str::from_utf8(payload).ok()?.trim();
+    if text.is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    normalize_remote_cwd(text)
+}
+
+/// 解析 `OSC 7;file://[host]/<path>` URI 并规范化为统一 `/` 分隔路径。
+fn parse_osc7_uri(payload: &[u8]) -> Option<String> {
+    if payload.is_empty() || payload.len() > 4096 {
+        return None;
+    }
+    let text = std::str::from_utf8(payload).ok()?.trim();
+    let prefix = text.get(..7)?;
+    if !prefix.eq_ignore_ascii_case("file://") {
+        return None;
+    }
+    let after_scheme = &text[7..];
+    let slash_idx = after_scheme.find('/')?;
+    let raw_path = &after_scheme[slash_idx..];
+    let decoded = percent_decode_utf8(raw_path)?;
+    if decoded.is_empty() || decoded.len() > 4096 || decoded.chars().any(char::is_control) {
+        return None;
+    }
+    let bytes = decoded.as_bytes();
+    let trimmed = if bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+        && matches!(bytes.get(3), None | Some(b'/'))
+    {
+        &decoded[1..]
+    } else {
+        decoded.as_str()
+    };
+    normalize_remote_cwd(trimmed)
+}
+
+/// 对 URI 路径段执行 RFC 3986 `%XX` 解码并校验 UTF-8 完整性。
+fn percent_decode_utf8(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'%' {
+            let hi = hex_nibble(*bytes.get(idx + 1)?)?;
+            let lo = hex_nibble(*bytes.get(idx + 2)?)?;
+            out.push((hi << 4) | lo);
+            idx += 3;
+        } else {
+            out.push(bytes[idx]);
+            idx += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// 将 Windows / POSIX 远端目录规范化为统一 `/` 分隔格式：
+/// - Windows 盘符根统一为 `D:/`（盘符大写）；普通目录去除尾 `/`（`D:/project`）；
+/// - POSIX 根保留 `/`，普通目录去除尾 `/`（`/Users/foo`）；
+/// - 拒绝相对路径与非法载荷。
+pub fn normalize_remote_cwd(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 4096 || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let normalized = trimmed.replace('\\', "/");
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        if bytes.len() > 2 && bytes[2] != b'/' {
+            return None;
+        }
+        let drive = (bytes[0] as char).to_ascii_uppercase();
+        let rest = normalized[2..].trim_end_matches('/');
+        if rest.is_empty() {
+            return Some(format!("{drive}:/"));
+        }
+        return Some(format!("{drive}:{rest}"));
+    }
+    if normalized.starts_with('/') {
+        let stripped = normalized.trim_end_matches('/');
+        if stripped.is_empty() {
+            return Some("/".to_string());
+        }
+        return Some(stripped.to_string());
+    }
+    None
 }
 
 /// 解析 `OSC 777;lx-cwd;<path>` 载荷：仅接受非空、无控制字符、绝对路径且长度不超过 4096 字节的 UTF-8 路径。
@@ -187,6 +311,10 @@ pub struct Terminal {
     lx_session_update: Option<Option<String>>,
     /// 嵌套 `lx` 经 `OSC 777;lx-cwd` 上报的当前会话工作目录；仅备用屏有效。
     lx_cwd: Option<PathBuf>,
+    /// 远端或本地 shell 经 `OSC 7` / `OSC 9;9` 上报的最新工作目录（统一 `/` 分隔，不随备用屏退出清空）。
+    osc_cwd: Option<String>,
+    /// 最近一次 `feed` 捕获到的 `osc_cwd` 变更，供应用层同步 `PaneRemoteState.remote_cwd`。
+    osc_cwd_update: Option<String>,
 }
 
 impl Terminal {
@@ -221,6 +349,8 @@ impl Terminal {
             lx_session_id: None,
             lx_session_update: None,
             lx_cwd: None,
+            osc_cwd: None,
+            osc_cwd_update: None,
         }
     }
 
@@ -230,11 +360,13 @@ impl Terminal {
         self.clear_watcher.lx_rc_update = None;
         self.clear_watcher.lx_session_update = None;
         self.clear_watcher.lx_cwd_update = None;
+        self.clear_watcher.osc_cwd_update = None;
         self.clear_parser.advance(&mut self.clear_watcher, bytes);
         let erase_display = self.clear_watcher.erase_display;
         let lx_rc_update = self.clear_watcher.lx_rc_update.take();
         let lx_session_update = self.clear_watcher.lx_session_update.take();
         let lx_cwd_update = self.clear_watcher.lx_cwd_update.take();
+        let osc_cwd_update = self.clear_watcher.osc_cwd_update.take();
 
         self.parser.advance(&mut self.term, bytes);
 
@@ -247,6 +379,12 @@ impl Terminal {
         }
         if let Some(cwd_update) = lx_cwd_update {
             self.lx_cwd = cwd_update;
+        }
+        if let Some(next_cwd) = osc_cwd_update
+            && self.osc_cwd.as_deref() != Some(next_cwd.as_str())
+        {
+            self.osc_cwd = Some(next_cwd.clone());
+            self.osc_cwd_update = Some(next_cwd);
         }
         if !self.term.mode().contains(TermMode::ALT_SCREEN) {
             self.lx_right_click_zone = None;
@@ -335,6 +473,22 @@ impl Terminal {
     /// 清空嵌套 `lx` 上报的当前工作目录（例如进程退出或窗格切换为其他 Agent 时）。
     pub fn clear_lx_cwd(&mut self) {
         self.lx_cwd = None;
+    }
+
+    /// 终端经 `OSC 7` / `OSC 9;9` 上报的最新工作目录（统一 `/` 分隔）。
+    pub fn osc_cwd(&self) -> Option<&str> {
+        self.osc_cwd.as_deref()
+    }
+
+    /// 取出最近一次 `feed` 捕获到的 `OSC 7` / `OSC 9;9` 目录变更。
+    pub fn take_osc_cwd_update(&mut self) -> Option<String> {
+        self.osc_cwd_update.take()
+    }
+
+    /// 清空缓存的 `OSC 7` / `OSC 9;9` 目录（例如终端进程重建前）。
+    pub fn clear_osc_cwd(&mut self) {
+        self.osc_cwd = None;
+        self.osc_cwd_update = None;
     }
 
     /// 清除残留 OSC 终端标题（例如复用存活 shell 重开新会话前）。

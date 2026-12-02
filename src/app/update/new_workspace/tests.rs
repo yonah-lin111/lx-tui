@@ -196,6 +196,7 @@ fn sync_remote_config_writes_db_rename_updates_all_panes_and_refreshes_move_todo
         host_id: "h2".into(),
         display_target: "deploy@10.0.0.8:2222".into(),
         status: PaneRemoteStatus::Connected,
+        remote_cwd: None,
     });
     let remote_pane = state.workspaces[1].tabs[0].layout.focus();
     state
@@ -205,6 +206,7 @@ fn sync_remote_config_writes_db_rename_updates_all_panes_and_refreshes_move_todo
         host_id: "h1".into(),
         display_target: "root@192.168.1.10".into(),
         status: PaneRemoteStatus::Connected,
+        remote_cwd: None,
     });
 
     // 打开 MoveTodo 弹窗观察目标名热刷新。

@@ -272,6 +272,7 @@ fn start_remote_connect(
                 status: PaneRemoteStatus::Disconnected {
                     reason: Some(text::REMOTE_HOST_NOT_FOUND.to_string()),
                 },
+                remote_cwd: None,
             });
         }
         show_pane_toast(state, pane, ToastKind::Warning, text::REMOTE_HOST_NOT_FOUND);
@@ -291,6 +292,7 @@ fn start_remote_connect(
                     status: PaneRemoteStatus::Disconnected {
                         reason: Some(reason.clone()),
                     },
+                    remote_cwd: None,
                 });
             }
             show_pane_toast(
@@ -315,6 +317,7 @@ fn start_remote_connect(
             host_id: host.id.clone(),
             display_target: display_target.clone(),
             status: PaneRemoteStatus::Connecting { connect_id },
+            remote_cwd: None,
         });
     }
     show_pane_toast(
@@ -571,6 +574,7 @@ pub(crate) fn handle_remote_connected_with_config_path(
             host_id,
             display_target: display_target.clone(),
             status: PaneRemoteStatus::Connected,
+            remote_cwd: None,
         });
         (size.cols, size.rows)
     } else {
@@ -763,6 +767,7 @@ fn mark_remote_workspace_pane_disconnected(
                 display_target: fallback_target.unwrap_or_else(|| host_id.clone()),
                 host_id,
                 status: PaneRemoteStatus::Disconnected { reason },
+                remote_cwd: None,
             });
         }
         pane_state.terminal_in_shell = false;

@@ -719,6 +719,7 @@ mod tests {
                 host_id: "remote-1".into(),
                 display_target: "ubuntu@192.168.1.20".into(),
                 status: crate::app::state::PaneRemoteStatus::Connected,
+                remote_cwd: None,
             });
         }
         let top = render_top_row(&state, 60);
@@ -740,6 +741,7 @@ mod tests {
                 host_id: "h1".into(),
                 display_target: "root@10.0.0.1".into(),
                 status: PaneRemoteStatus::Connecting { connect_id: 1 },
+                remote_cwd: None,
             });
         let top = render_top_row(&state, 60);
         assert!(top.contains("SSH root@10.0.0.1 (connecting…)"), "{top:?}");
@@ -752,6 +754,7 @@ mod tests {
                 host_id: "h1".into(),
                 display_target: "root@10.0.0.1".into(),
                 status: PaneRemoteStatus::Disconnected { reason: None },
+                remote_cwd: None,
             });
         let top = render_top_row(&state, 60);
         assert!(top.contains("SSH root@10.0.0.1 (disconnected)"), "{top:?}");

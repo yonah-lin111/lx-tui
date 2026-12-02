@@ -155,6 +155,8 @@ pub struct PaneRemoteState {
     /// 展示目标：`user@ip`（默认 22 端口）或 `user@ip:port`。
     pub display_target: String,
     pub status: PaneRemoteStatus,
+    /// 远端交互 shell 经 `OSC 7` / `OSC 9;9` 实时上报的当前工作目录（统一 `/` 分隔）。
+    pub remote_cwd: Option<String>,
 }
 
 /// 窗格载荷：种类、终端仿真状态与退出标记。
@@ -342,6 +344,14 @@ impl Pane {
             .as_ref()
             .filter(|r| r.status == PaneRemoteStatus::Connected)
             .map(|r| r.display_target.as_str())
+    }
+
+    /// 窗格处于远程连接态且已收到 shell 上报时的远端当前工作目录（统一 `/` 分隔）。
+    pub fn remote_cwd(&self) -> Option<&str> {
+        self.remote
+            .as_ref()
+            .filter(|r| r.status == PaneRemoteStatus::Connected)
+            .and_then(|r| r.remote_cwd.as_deref())
     }
 
     /// 窗格在任意远程阶段下用于顶边框渲染的目标文本。

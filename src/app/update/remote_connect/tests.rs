@@ -55,6 +55,7 @@ fn open_dialog_snapshots_hosts_and_highlights_connected_host() {
         host_id: "remote-2".into(),
         display_target: "admin@192.168.211.135".into(),
         status: PaneRemoteStatus::Connected,
+        remote_cwd: None,
     });
 
     open_remote_connect_dialog(&mut state, 0, 0, pane);
@@ -173,6 +174,7 @@ fn remote_pane_menu_shows_disconnect_and_hides_local_path_commands() {
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Connected,
+        remote_cwd: None,
     });
 
     open_pane_menu(&mut state, pane, (4, 4));
@@ -248,6 +250,7 @@ fn stale_pane_menu_local_actions_bail_out_when_pane_becomes_remote_connected() {
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Connected,
+        remote_cwd: None,
     });
 
     // 模拟连接前打开的陈旧菜单包含本地路径命令：激活时必须全部静默跳过。
@@ -392,6 +395,7 @@ fn remote_workspace_agents_empty_and_menus_trimmed() {
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Disconnected { reason: None },
+        remote_cwd: None,
     });
     open_pane_menu(&mut state, pane, (4, 4));
     let Some(Overlay::Menu(pane_menu)) = state.overlay.as_ref() else {
@@ -430,6 +434,7 @@ fn remote_workspace_agents_empty_and_menus_trimmed() {
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Connecting { connect_id: 1 },
+        remote_cwd: None,
     });
     open_pane_menu(&mut state, pane, (4, 4));
     let Some(Overlay::Menu(pane_menu)) = state.overlay.as_ref() else {
@@ -538,6 +543,7 @@ fn reconnect_remote_prefers_pane_host_id_over_workspace_default() {
         host_id: "remote-2".into(),
         display_target: "other@10.0.0.9".into(),
         status: PaneRemoteStatus::Disconnected { reason: None },
+        remote_cwd: None,
     });
     open_pane_menu(&mut state, pane, (4, 4));
     let Some(Overlay::Menu(menu)) = state.overlay.as_mut() else {
