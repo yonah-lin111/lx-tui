@@ -911,3 +911,144 @@ fn right_web_pane_is_isolated_from_workspace_panes_and_reachable_via_lx_helpers(
             .contains(&standalone.right_web_id)
     );
 }
+
+#[test]
+fn remote_workspace_key_roundtrip_and_queries() {
+    use crate::app::state::{
+        WorkspaceRemote, is_remote_workspace_key, parse_remote_workspace_key, remote_workspace_key,
+    };
+
+    let key = remote_workspace_key("host-1");
+    assert_eq!(key, PathBuf::from("remote://host-1"));
+    assert!(is_remote_workspace_key(&key));
+    assert_eq!(parse_remote_workspace_key(&key), Some("host-1"));
+
+    assert!(!is_remote_workspace_key(Path::new("/tmp/local")));
+    assert_eq!(parse_remote_workspace_key(Path::new("remote://")), None);
+
+    let mut state = AppState::demo();
+    let local_pane = state.active_tab().layout.focus();
+    assert!(!state.pane_belongs_to_remote_workspace(local_pane));
+    assert_eq!(state.remote_workspace_host_for_pane(local_pane), None);
+
+    let remote_ws = Workspace::single_remote(
+        "prod-box".into(),
+        WorkspaceRemote {
+            host_id: "host-1".into(),
+            display_target: "root@10.0.0.5:2222".into(),
+            scope_key: key.clone(),
+            host_available: true,
+        },
+    );
+    let remote_pane = remote_ws.root_pane().expect("remote root pane");
+    assert!(remote_ws.is_remote());
+    assert!(remote_ws.is_remote_available());
+    assert_eq!(remote_ws.cwd, None);
+    assert_eq!(remote_ws.persistence_key(), Some(key.as_path()));
+    assert_eq!(remote_ws.repo_key(), Some(key.as_path()));
+    assert_eq!(
+        remote_ws.identity(),
+        WorkspaceIdentity {
+            project: "prod-box".into(),
+            branch: None,
+            worktree: None,
+            remote: Some("root@10.0.0.5:2222".into()),
+        }
+    );
+
+    state.workspaces.push(remote_ws);
+    assert_eq!(state.find_remote_workspace_index("host-1"), Some(1));
+    assert_eq!(state.find_remote_workspace_index("missing"), None);
+    assert!(state.opened_remote_host_ids().contains("host-1"));
+    assert!(state.pane_belongs_to_remote_workspace(remote_pane));
+    assert_eq!(
+        state.remote_workspace_host_for_pane(remote_pane),
+        Some("host-1")
+    );
+    assert_eq!(state.workspace_cwd_for_pane(remote_pane), None);
+    assert_eq!(
+        state.chat_session_key_for_pane(remote_pane),
+        Some(key.clone())
+    );
+
+    let persisted = state.to_persisted_active_workspaces();
+    assert!(persisted.open.iter().any(|item| item.path == key));
+}
+
+#[test]
+fn pane_remote_disconnected_and_history_remote_availability() {
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let mut pane = Pane::new();
+    assert!(!pane.has_remote_state());
+    assert!(!pane.is_remote_disconnected());
+    assert_eq!(pane.remote_header_target(), None);
+
+    pane.remote = Some(PaneRemoteState {
+        host_id: "h1".into(),
+        display_target: "root@10.0.0.1".into(),
+        status: PaneRemoteStatus::Connecting { connect_id: 7 },
+    });
+    assert!(pane.has_remote_state());
+    assert!(pane.is_remote_connecting());
+    assert!(!pane.is_remote_disconnected());
+    assert_eq!(pane.remote_display_target(), None);
+    assert_eq!(pane.remote_header_target(), Some("root@10.0.0.1"));
+
+    pane.remote = Some(PaneRemoteState {
+        host_id: "h1".into(),
+        display_target: "root@10.0.0.1".into(),
+        status: PaneRemoteStatus::Disconnected {
+            reason: Some("connection reset".into()),
+        },
+    });
+    assert!(pane.has_remote_state());
+    assert!(pane.is_remote_disconnected());
+    assert!(!pane.is_remote_connected());
+    assert_eq!(pane.remote_display_target(), None);
+    assert_eq!(pane.remote_header_target(), Some("root@10.0.0.1"));
+
+    let mut panel = WorkspaceHistoryPanel::new();
+    panel.entries = vec![
+        WorkspaceHistoryEntry {
+            name: "old-target".into(),
+            path: PathBuf::from("remote://h1"),
+            exists: false,
+            name_is_manual: false,
+            position: 0,
+            trusted: true,
+            git: None,
+            remote_host_id: Some("h1".into()),
+        },
+        WorkspaceHistoryEntry {
+            name: "my-box".into(),
+            path: PathBuf::from("remote://h2"),
+            exists: true,
+            name_is_manual: true,
+            position: 1,
+            trusted: true,
+            git: None,
+            remote_host_id: Some("h2".into()),
+        },
+    ];
+
+    // refresh_existence 不应把远程工作区标为不存在。
+    assert!(!panel.refresh_existence());
+
+    let settings = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "h1".into(),
+            name: String::new(),
+            os: None,
+            ip: "10.0.0.9:2222".into(),
+            username: "deploy".into(),
+            password: "secret".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    assert!(panel.refresh_remote_availability(&settings));
+    assert!(panel.entries[0].exists);
+    assert_eq!(panel.entries[0].name, "deploy@10.0.0.9:2222");
+    assert!(!panel.entries[1].exists);
+    assert_eq!(panel.entries[1].name, "my-box");
+}

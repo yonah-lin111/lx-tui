@@ -81,9 +81,11 @@ pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptH
 pub use sidebar_agents::AgentPromptPairState;
 pub use todo::{TodoEdit, TodoEditTarget, TodoGroupRole, TodoPanel, WeekDayView};
 pub use workspace::{
-    GitRetry, PromptDraft, UnopenedWorktreeTarget, Workspace, WorkspaceGit, WorkspaceIdentity,
-    WorkspaceRow, WorkspaceRowKind, current_workspace_identity, home_dir, path_tail_two, tab_label,
-    unique_workspace_name, workspace_label, workspace_name,
+    GitRetry, PromptDraft, REMOTE_WORKSPACE_KEY_PREFIX, UnopenedWorktreeTarget, Workspace,
+    WorkspaceGit, WorkspaceIdentity, WorkspaceRemote, WorkspaceRow, WorkspaceRowKind,
+    current_workspace_identity, home_dir, is_remote_workspace_key, parse_remote_workspace_key,
+    path_tail_two, remote_workspace_key, tab_label, unique_workspace_name, workspace_label,
+    workspace_name,
 };
 pub use workspace_history::{
     WorkspaceHistoryEntry, WorkspaceHistoryPanel, WorkspaceHistoryRow, WorkspaceMode,
@@ -517,6 +519,7 @@ impl AppState {
                 layout_dirty: false,
                 git_pending: false,
                 pty_active: true,
+                remote: None,
             }],
             active_workspace: 0,
             workspace_history: WorkspaceHistoryPanel::new(),
@@ -784,7 +787,8 @@ impl AppState {
         &self.workspaces[self.prompt_workspace()]
     }
 
-    /// 引用文件夹的归属键：`Docs` 标签页跟随当前激活工作区，其余跟随显示中 prompt 所属工作区。
+    /// 引用文件夹的归属键：`Docs` 标签页跟随当前激活工作区，其余跟随显示中 prompt 所属工作区；
+    /// 钉住时取被钉住工作区，切换侧栏活动工作区不改变归属；远程工作区不支持本地引用目录。
     pub fn referenced_key(&self) -> Option<PathBuf> {
         let workspace = if self.right_tab == RightTab::Docs {
             self.active_workspace
@@ -793,6 +797,7 @@ impl AppState {
         };
         self.workspaces
             .get(workspace)
+            .filter(|workspace| !workspace.is_remote())
             .and_then(|workspace| workspace.repo_key())
             .map(PathBuf::from)
     }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::app::effects::Effect;
-use crate::app::state::AppState;
+use crate::app::state::{AppState, is_remote_workspace_key};
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::update;
 use crate::db::{DbError, Result};
@@ -190,12 +190,12 @@ impl Persistence {
                 self.reload_workspace_history(state)
             }
             Effect::DeleteWorkspaceHistory { path } => {
-                // 最后一个打开的工作区无法关闭：删除历史后保留一条已信任隐藏行，避免以未信任默认名复活。
+                // 最后一个打开的工作区无法关闭：删除历史后保留一条已信任行，避免以未信任默认名复活。
                 let open_name = state
                     .workspaces
                     .iter()
                     .find(|workspace| {
-                        workspace.cwd.as_deref() == Some(path.as_path())
+                        workspace.persistence_key() == Some(path.as_path())
                             || workspace
                                 .git
                                 .as_ref()
@@ -229,9 +229,11 @@ impl Persistence {
                     }
                     offset += page_len;
                 }
+                let is_remote = is_remote_workspace_key(&path);
                 // linked worktree（`.git` 为文件或已记入 hidden_worktrees）持久化隐藏，避免被主仓库重新扫描复活。
-                if path.join(".git").is_file()
-                    || state.workspace_history.hidden_worktrees.contains(&path)
+                if !is_remote
+                    && (path.join(".git").is_file()
+                        || state.workspace_history.hidden_worktrees.contains(&path))
                 {
                     self.with_db(|db| db.hide_workspace(&path));
                 }
@@ -386,7 +388,9 @@ impl Persistence {
     ///
     /// 数据库不可用时标记 `failed`（菜单展示不可用状态），不伪装成空表已持久化。
     pub(super) fn ensure_referenced_loaded(&self, state: &mut AppState) -> bool {
-        let key = state.referenced_key();
+        let key = state
+            .referenced_key()
+            .filter(|path| !is_remote_workspace_key(path));
         if state.referenced.loaded && state.referenced.key == key {
             return false;
         }
@@ -505,12 +509,12 @@ fn mark_panel_loaded(state: &mut AppState, index: usize, key: Option<&Path>) {
     }
 }
 
-/// 按 cwd 定位工作区索引（效应携带的路径即来源工作区 cwd 克隆）。
+/// 按 cwd 或远程持久化键定位工作区索引。
 pub(super) fn workspace_index(state: &AppState, path: &Path) -> Option<usize> {
     state
         .workspaces
         .iter()
-        .position(|workspace| workspace.cwd.as_deref() == Some(path))
+        .position(|workspace| workspace.persistence_key() == Some(path))
 }
 
 /// 效应目标工作区的仓库键：git 工作区为仓库主 checkout，其余为 cwd；
@@ -531,7 +535,10 @@ pub(super) fn move_reject_message(error: &DbError) -> &'static str {
     }
 }
 
-/// 规范化路径；失败时保留原路径（路径可能刚被删除）。
+/// 规范化路径；远程工作区逻辑键或无法规范化的路径保持原样。
 fn canonical_path(path: &Path) -> PathBuf {
+    if is_remote_workspace_key(path) {
+        return path.to_path_buf();
+    }
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }

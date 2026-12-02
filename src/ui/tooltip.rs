@@ -10,7 +10,8 @@ use crate::app::state::{AppState, RightTab};
 use crate::app::tooltip::{BlockButtonKind, TemplateButtonKind, TooltipTarget};
 use crate::ui::layout::ViewLayout;
 use crate::ui::right_panel::prompt::geometry::{
-    PromptToolbarButton, prompt_toolbar_button_rect, prompt_toolbar_rect, toolbar_page_controls,
+    PromptToolbarButton, prompt_toolbar_button_rect_with_options, prompt_toolbar_rect,
+    toolbar_page_controls,
 };
 use crate::ui::widgets::clear;
 use crate::ui::{self, left_panel, style, tab_bar, text};
@@ -179,8 +180,11 @@ pub(crate) fn targets(
         }
     }
     if !state.prompt_collapsed && state.right_tab == RightTab::Docs {
-        use ui::right_panel::docs::geometry::{DocsToolbarButton, docs_toolbar_button_rect};
+        use ui::right_panel::docs::geometry::{
+            DocsToolbarButton, docs_toolbar_button_rect_with_options,
+        };
         let mode = state.docs_panel.mode;
+        let show_ref_dir = !state.active_workspace().is_remote();
         for (button, target) in [
             (DocsToolbarButton::Mode, TooltipTarget::DocsMode),
             (DocsToolbarButton::New, TooltipTarget::DocsNew),
@@ -189,7 +193,9 @@ pub(crate) fn targets(
             (DocsToolbarButton::Folders, TooltipTarget::DocsFolders),
             (DocsToolbarButton::Save, TooltipTarget::DocsSave),
         ] {
-            if let Some(area) = docs_toolbar_button_rect(view.right_panel, button, mode) {
+            if let Some(area) =
+                docs_toolbar_button_rect_with_options(view.right_panel, button, mode, show_ref_dir)
+            {
                 targets.push((target, area));
             }
         }
@@ -212,9 +218,13 @@ pub(crate) fn targets(
             (PromptToolbarButton::Redo, TooltipTarget::PromptRedo),
             (PromptToolbarButton::Save, TooltipTarget::PromptSave),
         ] {
-            if let Some(area) =
-                prompt_toolbar_button_rect(view.right_panel, button, mode, counter.as_deref())
-            {
+            if let Some(area) = prompt_toolbar_button_rect_with_options(
+                view.right_panel,
+                button,
+                mode,
+                counter.as_deref(),
+                !state.prompt_owner().is_remote(),
+            ) {
                 targets.push((target, area));
             }
         }

@@ -105,6 +105,18 @@ pub(super) fn handle_overlay_wheel(
         }
         return true;
     }
+    if let Some(crate::app::overlay::Overlay::NewWorkspace(dialog)) = state.overlay.as_ref()
+        && dialog.tab == crate::app::overlay::NewWorkspaceTab::Remote
+        && let Some(shell) = ui::overlay::new_workspace_shell(geometry.screen, dialog)
+        && shell.area.contains((mouse.column, mouse.row).into())
+    {
+        let visible = ui::overlay::new_workspace_remote_max_rows(&shell);
+        let start = ui::overlay::new_workspace_remote_visible_start(dialog, visible);
+        if update::scroll_new_workspace_remote(state, delta, start, visible) {
+            *dirty = true;
+        }
+        return true;
+    }
     if let Some(crate::app::overlay::Overlay::MoveTodo(dialog)) = state.overlay.as_ref()
         && let Some(shell) = ui::overlay::move_todo_shell(geometry.screen, dialog)
         && shell.area.contains((mouse.column, mouse.row).into())

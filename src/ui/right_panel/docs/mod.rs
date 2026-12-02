@@ -19,7 +19,7 @@ use crate::ui::right_panel::prompt::{render_rule, render_with_paste_items};
 use crate::ui::{style, text, widgets};
 
 use self::geometry::{
-    DocsToolbarButton, docs_text_rect, docs_title_row_rect, docs_toolbar_button_rect,
+    DocsToolbarButton, docs_text_rect, docs_title_row_rect, docs_toolbar_button_rect_with_options,
     docs_toolbar_rect,
 };
 
@@ -135,8 +135,10 @@ fn render_header(panel: Rect, buf: &mut Buffer, state: &AppState, focused: bool,
             ),
         ],
     };
+    let show_ref_dir = !state.active_workspace().is_remote();
     for &(button, label, btn_style) in buttons {
-        let Some(rect) = docs_toolbar_button_rect(panel, button, mode) else {
+        let Some(rect) = docs_toolbar_button_rect_with_options(panel, button, mode, show_ref_dir)
+        else {
             continue;
         };
         for x in rect.x..rect.right() {

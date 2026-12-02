@@ -148,10 +148,14 @@ async fn run_loop(
             crate::config::web::AiWebPromptsConfig::default()
         }
     };
-    state.remote_config = crate::config::remote::load_remote().unwrap_or_else(|error| {
-        tracing::warn!(%error, "loading remote.json failed; using defaults");
-        crate::config::remote::RemoteSettings::default()
-    });
+    // `main.rs` 已在恢复工作区之前加载 `remote.json`；这里仅静默检测启动信任页期间磁盘是否变化，
+    // 避免坏配置重复打告警，并在确有变更时同步已恢复的远程工作区与历史条目。
+    if let Ok(latest) = crate::config::remote::load_remote()
+        && latest != state.remote_config
+    {
+        state.remote_config = latest;
+        update::sync_remote_workspaces_with_config(state);
+    }
     let (_, _, used_auto_detect) =
         crate::config::openclaw::effective_connection_params(&state.openclaw_config);
     state.openclaw.used_auto_detect = used_auto_detect;

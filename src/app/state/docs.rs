@@ -22,8 +22,12 @@ impl AppState {
     }
 
     /// Docs `@` 文件扫描根目录：全局共享，动态跟随当前激活工作区
-    /// （优先本地焦点终端实时 cwd，远端连接中/已连接终端不作为本地根，回退激活工作区路径）。
+    /// （远程工作区返回 `None`；优先本地焦点终端实时 cwd，远端连接中/已连接终端不作为本地根，回退激活工作区路径）。
     pub fn docs_mention_root(&self) -> Option<PathBuf> {
+        let active = self.workspaces.get(self.active_workspace)?;
+        if active.is_remote() {
+            return None;
+        }
         let terminal_cwd = self
             .active_pane()
             .filter(|pane| {
@@ -32,13 +36,14 @@ impl AppState {
                     && !pane.is_remote_connecting()
             })
             .and_then(|pane| pane.cwd.clone());
-        terminal_cwd.or_else(|| self.active_workspace().cwd.clone())
+        terminal_cwd.or_else(|| active.cwd.clone())
     }
 
-    /// Docs `[refDir]` 与 `@` `refDir` 列表所属工作区仓库键：始终跟随当前激活工作区。
+    /// Docs `[refDir]` 与 `@` `refDir` 列表所属工作区仓库键：始终跟随当前激活工作区（远程工作区不支持本地引用目录）。
     pub fn docs_referenced_key(&self) -> Option<PathBuf> {
         self.workspaces
             .get(self.active_workspace)
+            .filter(|workspace| !workspace.is_remote())
             .and_then(|workspace| workspace.repo_key())
             .map(PathBuf::from)
     }

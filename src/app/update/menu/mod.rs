@@ -18,13 +18,15 @@ use crate::app::overlay::{
     Menu, MenuCommand, Overlay, OverlayTarget, Rename, RenameTarget, TextInput,
 };
 use crate::app::state::{
-    AppState, Pane, PaneKind, PaneView, TodoEditTarget, UnopenedWorktreeTarget, tab_label,
+    AppState, Pane, PaneKind, PaneView, TodoEditTarget, UnopenedWorktreeTarget, Workspace,
+    tab_label,
 };
 use crate::app::trust::{TrustTrigger, WorktreeOpenAction};
 use crate::tiling::PaneId;
 
 use super::agent_title::{open_bound_agent_for_prompt, unbind_agent_for_prompt};
 use super::focus_prompt;
+use super::new_workspace::open_new_workspace_dialog;
 use super::prompt::{
     commit_editing_prompt, copy_page_content, copy_prompt_content, copy_prompt_temp_content,
     create_or_toast_new_page, delete_prompt_folder, delete_prompt_item, delete_prompt_temp,
@@ -41,8 +43,7 @@ use super::todo::{
 };
 use super::workspace::{
     close_pane, close_tab, close_workspace, create_tab, create_terminal_in_workspace,
-    open_new_workspace_dialog, open_prompt_for_pane, open_prompt_for_workspace,
-    switch_to_workspace_cwd,
+    open_prompt_for_pane, open_prompt_for_workspace, switch_to_workspace_cwd,
 };
 use super::worktree::{
     open_unopened_worktree_with_action, request_git_refresh, toggle_git_worktrees,
@@ -84,8 +85,12 @@ pub fn open_workspace_menu(state: &mut AppState, target: usize, anchor: (u16, u1
     state.workspace_dragging = false;
     state.workspace_drag_moved = false;
     let mut commands = vec![MenuCommand::NewTerminal];
+    let is_remote = state
+        .workspaces
+        .get(target)
+        .is_some_and(Workspace::is_remote);
     let mut refresh_cwd = None;
-    if let Some(workspace) = state.workspaces.get(target) {
+    if !is_remote && let Some(workspace) = state.workspaces.get(target) {
         refresh_cwd = workspace.cwd.clone();
         if let Some(git) = workspace.git.as_ref()
             && !git.is_linked
@@ -103,7 +108,9 @@ pub fn open_workspace_menu(state: &mut AppState, target: usize, anchor: (u16, u1
         request_git_refresh(state, cwd);
     }
     commands.push(MenuCommand::OpenPrompt);
-    if state
+    if is_remote {
+        commands.push(MenuCommand::CopyRemoteTarget);
+    } else if state
         .workspaces
         .get(target)
         .is_some_and(|workspace| workspace.cwd.is_some())
@@ -135,6 +142,9 @@ pub fn open_workspace_list_menu(state: &mut AppState, anchor: (u16, u16)) {
     let mut commands = vec![MenuCommand::NewWorkspace];
     if super::workspace_history::workspace_history_mode(state) {
         state.workspace_history.refresh_existence();
+        state
+            .workspace_history
+            .refresh_remote_availability(&state.remote_config);
         if state.workspace_history.has_missing_entries() {
             commands.push(MenuCommand::DeleteMissingWorkspaces);
         }
@@ -162,6 +172,9 @@ pub fn open_workspace_history_menu(state: &mut AppState, visible_row: usize, anc
         return;
     };
     state.workspace_history.refresh_existence();
+    state
+        .workspace_history
+        .refresh_remote_availability(&state.remote_config);
     if state.workspace_history.entries.get(entry_index).is_none() {
         return;
     }
@@ -222,6 +235,10 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
     state.selection_autoscroll = None;
     state.lx_selection_autoscroll = None;
     let pane_state = state.active_tab().pane(pane);
+    let in_remote_workspace = state
+        .workspaces
+        .get(workspace)
+        .is_some_and(Workspace::is_remote);
     let is_terminal_view = pane_state
         .is_some_and(|pane| pane.kind == PaneKind::Terminal && pane.view == PaneView::Terminal);
     let is_remote_connected = pane_state.is_some_and(Pane::is_remote_connected);
@@ -231,14 +248,26 @@ pub fn open_pane_menu(state: &mut AppState, pane: PaneId, anchor: (u16, u16)) {
         MenuCommand::SplitDown,
         MenuCommand::OpenPrompt,
     ];
-    if is_terminal_view {
-        commands.push(MenuCommand::RemoteTerminal);
+    if in_remote_workspace {
+        if pane_state.is_some_and(|p| p.is_remote_disconnected() || p.remote.is_none()) {
+            commands.push(MenuCommand::ReconnectRemote);
+        }
+        if is_terminal_view {
+            commands.push(MenuCommand::RemoteTerminal);
+        }
+        if pane_state.is_some_and(|p| p.is_remote_connected() || p.is_remote_connecting()) {
+            commands.push(MenuCommand::DisconnectRemote);
+        }
+    } else {
+        if is_terminal_view {
+            commands.push(MenuCommand::RemoteTerminal);
+        }
+        if has_remote_state {
+            commands.push(MenuCommand::DisconnectRemote);
+        }
     }
-    if has_remote_state {
-        commands.push(MenuCommand::DisconnectRemote);
-    }
-    // 远程连接态下隐藏本地工作区路径命令，避免将本地路径误写入远端主机。
-    if !is_remote_connected {
+    // 远程工作区或远程连接态下隐藏本地工作区路径命令，避免将本地路径误写入远端主机。
+    if !in_remote_workspace && !is_remote_connected {
         // 仅工作区有固定路径时提供切回工作区路径。
         if state
             .workspaces
@@ -430,6 +459,22 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
         (Some(MenuCommand::DisconnectRemote), OverlayTarget::Pane { pane, .. }) => {
             state.effects.push(Effect::DisconnectRemoteHost { pane });
         }
+        (Some(MenuCommand::ReconnectRemote), OverlayTarget::Pane { pane, .. }) => {
+            if let Some(host_id) = state
+                .pane_anywhere(pane)
+                .and_then(|p| p.remote.as_ref())
+                .map(|r| r.host_id.clone())
+                .or_else(|| {
+                    state
+                        .remote_workspace_host_for_pane(pane)
+                        .map(str::to_string)
+                })
+            {
+                state
+                    .effects
+                    .push(Effect::ConnectRemoteHost { pane, host_id });
+            }
+        }
         (
             Some(MenuCommand::SwitchToWorkspaceCwd),
             OverlayTarget::Pane {
@@ -493,6 +538,9 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             OverlayTarget::WorkspaceHistory(_) | OverlayTarget::WorkspaceList,
         ) => {
             state.workspace_history.refresh_existence();
+            state
+                .workspace_history
+                .refresh_remote_availability(&state.remote_config);
             if state.workspace_history.has_missing_entries() {
                 state.overlay = Some(Overlay::ConfirmClose(
                     crate::app::overlay::ConfirmClose::new(OverlayTarget::MissingWorkspaces),
@@ -614,6 +662,23 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             OverlayTarget::TempPrompt { workspace, temp_id },
         ) => {
             copy_prompt_temp_content(state, workspace, temp_id);
+        }
+        (Some(MenuCommand::CopyRemoteTarget), OverlayTarget::Workspace(target)) => {
+            if let Some(remote) = state
+                .workspaces
+                .get(target)
+                .and_then(|workspace| workspace.remote.as_ref())
+            {
+                let copied = state
+                    .remote_config
+                    .host(&remote.host_id)
+                    .map(crate::config::remote::RemoteHostConfig::target_addr)
+                    .unwrap_or_else(|| remote.display_target.clone());
+                state.effects.push(Effect::CopyToClipboard {
+                    text: copied,
+                    anchor: None,
+                });
+            }
         }
         (Some(MenuCommand::CopyPath), OverlayTarget::Workspace(target)) => {
             if let Some(path) = state

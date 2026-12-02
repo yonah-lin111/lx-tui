@@ -197,6 +197,8 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
                 MenuCommand::SplitRight => text::MENU_SPLIT_RIGHT,
                 MenuCommand::SplitDown => text::MENU_SPLIT_DOWN,
                 MenuCommand::RemoteTerminal => text::MENU_REMOTE_TERMINAL,
+                MenuCommand::ReconnectRemote => text::MENU_RECONNECT_REMOTE,
+                MenuCommand::CopyRemoteTarget => text::MENU_COPY_REMOTE_TARGET,
                 MenuCommand::DisconnectRemote => {
                     if confirming {
                         text::MENU_CONFIRM_DISCONNECT_REMOTE

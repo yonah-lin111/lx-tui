@@ -168,11 +168,26 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                 };
                 let item_style = style::text().patch(highlight);
                 let worktree_style = highlight.patch(style::workspace_worktree());
-                let content_style = if *child { worktree_style } else { item_style };
+                let is_remote = workspace.is_remote();
+                let remote_style = if workspace.is_remote_available() {
+                    highlight.patch(style::workspace_remote())
+                } else {
+                    highlight.patch(style::error())
+                };
+                let content_style = if is_remote {
+                    remote_style
+                } else if *child {
+                    worktree_style
+                } else {
+                    item_style
+                };
                 // 组父项之外的普通顶层项用 `•`；分组父项小三角未开启列表时默认色、开启后蓝色；
-                // 已打开树形子项的连接符 `├─`/`└─` 固定暗灰，仅分支名使用非加粗青色，去掉 `•`。
+                // 已打开树形子项的连接符 `├─`/`└─` 固定暗灰，仅分支名使用非加粗青色，去掉 `•`；
+                // 远程工作区统一使用 `◈` + 非加粗洋红（配置缺失时标红）。
                 let flat_item = !*parent && !*child;
-                let prefix_style = if *parent {
+                let prefix_style = if is_remote {
+                    remote_style
+                } else if *parent {
                     if *git_worktrees_shown {
                         highlight.patch(style::accent())
                     } else {
@@ -183,7 +198,9 @@ fn workspace_items(state: &AppState, width: usize) -> Vec<ListItem<'_>> {
                 } else {
                     item_style
                 };
-                let group_prefix = if *parent {
+                let group_prefix = if is_remote {
+                    format!("{} ", text::WORKSPACE_REMOTE_ICON)
+                } else if *parent {
                     let arrow = if *collapsed {
                         text::WORKSPACE_GROUP_COLLAPSED
                     } else {

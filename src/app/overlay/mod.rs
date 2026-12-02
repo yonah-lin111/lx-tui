@@ -4,6 +4,7 @@ pub mod bind_session;
 pub mod bind_worktree;
 pub mod hook_review;
 pub mod move_todo;
+pub mod new_workspace;
 pub mod openclaw_notice;
 pub mod openclaw_tasks;
 pub mod remote_connect;
@@ -17,6 +18,7 @@ pub use bind_session::BindSessionDialog;
 pub use bind_worktree::{BindWorktreeDialog, BindWorktreeEntry};
 pub use hook_review::{HookReviewButton, HookReviewDialog, HookReviewItem};
 pub use move_todo::{MoveTodoDialog, MoveTodoMode, MoveTodoTarget};
+pub use new_workspace::{NewWorkspace, NewWorkspaceRemoteRow, NewWorkspaceTab};
 pub use openclaw_notice::OpenClawNoticeDialog;
 pub use openclaw_tasks::OpenClawTasksDialog;
 pub use remote_connect::{RemoteConnectDialog, RemoteHostRow};
@@ -147,7 +149,7 @@ impl Overlay {
         match self {
             Self::Rename(r) => Some(&r.input),
             Self::ConfirmClose(c) => Some(&c.input),
-            Self::NewWorkspace(ws) => Some(&ws.input),
+            Self::NewWorkspace(ws) => Some(ws.active_input()),
             Self::NewNode(n) => Some(&n.name),
             Self::SaveDraft(d) => Some(&d.name),
             Self::ReferencedFolderInput(i) => Some(&i.input),
@@ -169,7 +171,7 @@ impl Overlay {
         match self {
             Self::Rename(r) => Some(&mut r.input),
             Self::ConfirmClose(c) => Some(&mut c.input),
-            Self::NewWorkspace(ws) => Some(&mut ws.input),
+            Self::NewWorkspace(ws) => Some(ws.active_input_mut()),
             Self::NewNode(n) => Some(&mut n.name),
             Self::SaveDraft(d) => Some(&mut d.name),
             Self::ReferencedFolderInput(i) => Some(&mut i.input),
@@ -198,7 +200,7 @@ impl Overlay {
         match self {
             Self::Rename(r) => r.input.clear_selection(),
             Self::ConfirmClose(c) => c.input.clear_selection(),
-            Self::NewWorkspace(ws) => ws.input.clear_selection(),
+            Self::NewWorkspace(ws) => ws.active_input_mut().clear_selection(),
             Self::NewNode(n) => n.name.clear_selection(),
             Self::SaveDraft(d) => d.name.clear_selection(),
             Self::ReferencedFolderInput(i) => i.input.clear_selection(),
@@ -627,6 +629,10 @@ pub enum MenuCommand {
     UnwrapPasteTag,
     /// 主区域窗格右键：打开远程 SSH 终端选择弹窗。
     RemoteTerminal,
+    /// 远程工作区窗格右键：重新连接远程主机。
+    ReconnectRemote,
+    /// 远程工作区右键：复制远程目标地址（`user@ip[:port]`）。
+    CopyRemoteTarget,
     /// 主区域窗格右键：断开当前远程 SSH 连接并恢复本地终端（行内二次确认）。
     DisconnectRemote,
 }
@@ -903,12 +909,6 @@ impl ConfirmClose {
             .trim()
             .eq_ignore_ascii_case(CONFIRM_DELETE_PHRASE)
     }
-}
-
-/// 新建工作区浮层：单行路径输入。
-#[derive(Debug)]
-pub struct NewWorkspace {
-    pub input: TextInput,
 }
 
 #[cfg(test)]

@@ -8,9 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lx_tui::app::actions::{EditorCommand, OverlayKey};
-use lx_tui::app::overlay::{
-    MenuCommand, NewNodeKind, NewWorkspace, Overlay, OverlayTarget, TextInput,
-};
+use lx_tui::app::overlay::{MenuCommand, NewNodeKind, NewWorkspace, Overlay, OverlayTarget};
 use lx_tui::app::prompt::{PromptEditing, PromptMode};
 use lx_tui::app::state::AppState;
 use lx_tui::app::update;
@@ -111,9 +109,9 @@ fn in_app_trust_inline_folder_nesting_persistence_and_workspace_isolation() {
     assert!(state.overlay.is_none());
 
     // 2. 新建未信任工作区 b：首个 NewWorkspace 弹窗内联确认，不再弹第二个 TrustWorkspace。
-    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new(workspace_b.to_string_lossy()),
-    }));
+    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace::local_with_input(
+        workspace_b.to_string_lossy(),
+    )));
     // 第一次 Enter 只切到 Confirm，第二次 Enter 才提交。
     update::apply_overlay_key(&mut state, OverlayKey::Enter);
     assert!(

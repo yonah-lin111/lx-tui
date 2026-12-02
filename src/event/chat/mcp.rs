@@ -56,10 +56,13 @@ pub(crate) fn snapshot_for_turn_with_disabled(
     snapshot_for_turn(persistence, workspace_root).without_servers(disabled_servers)
 }
 
-/// 当前打开工作区的仓库根（去重、保持稳定顺序）。
+/// 当前打开工作区的仓库根（去重、保持稳定顺序；跳过逻辑远程工作区）。
 pub(crate) fn project_roots(state: &AppState) -> Vec<PathBuf> {
     let mut seen = BTreeSet::new();
     for workspace in &state.workspaces {
+        if workspace.is_remote() {
+            continue;
+        }
         if let Some(root) = workspace.repo_key() {
             seen.insert(root.to_path_buf());
         }
@@ -67,11 +70,12 @@ pub(crate) fn project_roots(state: &AppState) -> Vec<PathBuf> {
     seen.into_iter().collect()
 }
 
-/// 推送给设置页的项目视图。
+/// 推送给设置页的项目视图（跳过逻辑远程工作区）。
 pub(crate) fn project_views(state: &AppState, persistence: &Persistence) -> Vec<ProjectView> {
     state
         .workspaces
         .iter()
+        .filter(|workspace| !workspace.is_remote())
         .filter_map(|workspace| workspace.repo_key())
         .map(|root| {
             let name = root
@@ -122,4 +126,44 @@ pub(crate) fn restart_projects(persistence: &Persistence, roots: &[PathBuf], ser
             manager.prewarm(root, servers);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::state::{Workspace, WorkspaceRemote};
+
+    #[test]
+    fn project_roots_and_views_exclude_remote_workspaces() {
+        let mut state = AppState::demo();
+        let local_root = state.workspaces[0].repo_key().map(Path::to_path_buf);
+        state.workspaces.push(Workspace::single_remote(
+            "prod-box".into(),
+            WorkspaceRemote {
+                host_id: "remote-1".into(),
+                display_target: "prod-box".into(),
+                scope_key: PathBuf::from("remote://remote-1"),
+                host_available: true,
+            },
+        ));
+
+        let roots = project_roots(&state);
+        assert!(
+            roots.iter().all(|root| !root.starts_with("remote://")),
+            "remote logical key must not leak into project_roots: {roots:?}"
+        );
+        if let Some(local) = local_root.as_ref() {
+            assert!(roots.contains(local));
+        }
+
+        let persistence = Persistence::without_database();
+        let views = project_views(&state, &persistence);
+        assert!(
+            views.iter().all(|view| !view.root.starts_with("remote://")),
+            "remote logical key must not leak into project_views: {views:?}"
+        );
+        if let Some(local) = local_root.as_ref() {
+            assert!(views.iter().any(|view| &view.root == local));
+        }
+    }
 }

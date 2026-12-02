@@ -19,7 +19,7 @@ pub use crate::ui::right_panel::prompt::geometry::{
     PageControl, PromptPageControls, toolbar_page_controls,
 };
 
-use super::{render_divider, render_toolbar};
+use super::{render_divider, render_toolbar_with_options};
 
 /// 标题行页信息：当前页序号（从 1 起）、总页数、副标题（页名或 `pages`）与是否显示左右箭头。
 pub struct PageHeaderData<'a> {
@@ -258,12 +258,34 @@ pub fn render_header(
     draft: bool,
     page: Option<&PageHeaderData<'_>>,
 ) {
+    render_header_with_options(panel, buf, prompt, focused, mode, draft, page, true);
+}
+
+/// 绘制 prompt 顶部工具栏与固定分割线（支持按工作区类型控制 `[refDir]` 显隐）。
+pub fn render_header_with_options(
+    panel: Rect,
+    buf: &mut Buffer,
+    prompt: &Prompt,
+    focused: bool,
+    mode: PromptMode,
+    draft: bool,
+    page: Option<&PageHeaderData<'_>>,
+    show_ref_dir: bool,
+) {
     let Some(header) = crate::ui::right_panel::prompt::geometry::prompt_header_rect(panel) else {
         return;
     };
     render_divider(panel, header, buf, focused);
     let counter = page.map(|page| text::page_counter(page.current, page.total));
-    render_toolbar(panel, buf, prompt, mode, draft, counter.as_deref());
+    render_toolbar_with_options(
+        panel,
+        buf,
+        prompt,
+        mode,
+        draft,
+        counter.as_deref(),
+        show_ref_dir,
+    );
     if let (Some(page), Some(counter), Some(bar)) = (
         page,
         counter.as_deref(),

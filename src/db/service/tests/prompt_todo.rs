@@ -418,3 +418,130 @@ fn delete_folder_effect_refreshes_saved_prompt_bindings_for_closed_workspace() {
     assert!(state.todo.saved_prompt_bindings().is_empty());
     assert!(!state.is_todo_record_bound(&todo));
 }
+
+#[test]
+fn remote_workspace_prompt_tree_and_draft_are_isolated_from_local_workspace() {
+    use crate::app::state::{Workspace, WorkspaceRemote};
+
+    let (mut service, mut state, local_cwd, _db_path) = trusted_service("remote-prompt-iso");
+    let remote_key = PathBuf::from("remote://host-iso");
+    state.workspaces.push(Workspace::single_remote(
+        "root@10.0.0.5".into(),
+        WorkspaceRemote {
+            host_id: "host-iso".into(),
+            display_target: "root@10.0.0.5".into(),
+            scope_key: remote_key.clone(),
+            host_available: true,
+        },
+    ));
+
+    // 给本地工作区写入并保存 Prompt 条目（workspace 0 当前为激活态）。
+    state.effects.push(Effect::RecordWorkspace {
+        path: remote_key.clone(),
+        name: "root@10.0.0.5".into(),
+    });
+    state.effects.push(Effect::SaveDraft {
+        workspace: local_cwd.clone(),
+        folder_id: None,
+        name: "Local Only".into(),
+        pages: vec![PromptPageDraft {
+            name: "Page 1".into(),
+            content: "local body".into(),
+            todo_binding: None,
+        }],
+        active: 0,
+    });
+    assert!(service.pump(&mut state));
+    assert_eq!(state.prompt.text(), "local body");
+
+    // 切到远程工作区并保存 Remote Prompt 条目。
+    crate::app::update::switch_workspace(&mut state, 1);
+    assert_eq!(state.prompt.text(), "");
+    state.effects.push(Effect::SaveDraft {
+        workspace: remote_key.clone(),
+        folder_id: None,
+        name: "Remote Only".into(),
+        pages: vec![PromptPageDraft {
+            name: "Page 1".into(),
+            content: "remote body".into(),
+            todo_binding: None,
+        }],
+        active: 0,
+    });
+    assert!(service.pump(&mut state));
+    assert_eq!(state.workspaces[0].prompt_panel.tree.items().len(), 1);
+    assert_eq!(
+        state.workspaces[0].prompt_panel.tree.items()[0].name,
+        "Local Only"
+    );
+    assert_eq!(state.workspaces[1].prompt_panel.tree.items().len(), 1);
+    assert_eq!(
+        state.workspaces[1].prompt_panel.tree.items()[0].name,
+        "Remote Only"
+    );
+    assert_eq!(state.prompt.text(), "remote body");
+    assert!(state.referenced.folders.is_empty());
+
+    crate::app::update::switch_workspace(&mut state, 0);
+    assert_eq!(state.prompt.text(), "local body");
+}
+
+#[test]
+fn delete_last_open_remote_workspace_history_hides_until_reopened() {
+    use crate::app::state::{Workspace, WorkspaceRemote};
+
+    let (mut service, mut state, _local_cwd, _db_path) =
+        trusted_service("remote-delete-history-hide");
+    let remote_key = PathBuf::from("remote://host-last-open");
+    state.workspaces = vec![Workspace::single_remote(
+        "prod-box".into(),
+        WorkspaceRemote {
+            host_id: "host-last-open".into(),
+            display_target: "prod-box".into(),
+            scope_key: remote_key.clone(),
+            host_available: true,
+        },
+    )];
+    state.active_workspace = 0;
+
+    state.effects.push(Effect::RecordWorkspace {
+        path: remote_key.clone(),
+        name: "prod-box".into(),
+    });
+    assert!(service.pump(&mut state));
+    assert!(
+        state
+            .workspace_history
+            .entries
+            .iter()
+            .any(|entry| entry.path == remote_key)
+    );
+
+    // 最后一个打开的远程工作区无法关闭，但从 History 删除后不得立即复活到历史列表。
+    state.effects.push(Effect::DeleteWorkspaceHistory {
+        path: remote_key.clone(),
+    });
+    assert!(service.pump(&mut state));
+    assert!(
+        !state
+            .workspace_history
+            .entries
+            .iter()
+            .any(|entry| entry.path == remote_key),
+        "deleted last-open remote workspace must remain hidden in history"
+    );
+
+    // 再次显式登记该远程工作区应解除隐藏并重新出现在历史列表中。
+    state.effects.push(Effect::RecordWorkspace {
+        path: remote_key.clone(),
+        name: "prod-box".into(),
+    });
+    assert!(service.pump(&mut state));
+    assert!(
+        state
+            .workspace_history
+            .entries
+            .iter()
+            .any(|entry| entry.path == remote_key)
+    );
+}

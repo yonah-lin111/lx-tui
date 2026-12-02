@@ -1,6 +1,6 @@
 # 右侧容器新增 `Docs` Tab（全局笔记与文档管理器）设计文档
 
-> 状态：**已完成核心实现与补充需求，Review 修复收尾中**
+> 状态：**已完成开发、Review 修复与 `dev` 合并校验（已合入 `dev`）**
 > 关联文档：[task.md](task.md) | [review.md](review.md)
 > 目标目录：`docs/feature/right-panel-docs/`
 

@@ -61,6 +61,7 @@ fn history_entry(
         position: 0,
         trusted: true,
         git,
+        remote_host_id: None,
     }
 }
 
@@ -380,7 +381,11 @@ fn confirm_and_new_workspace_dialogs_width_is_56_on_wide_screen() {
         .map(|layout| layout.shell)
         .expect("confirm fits");
     assert_eq!(confirm.area.width, 56);
-    let workspace = new_workspace_shell(screen).expect("new workspace fits");
+    let workspace = crate::ui::overlay::new_workspace_shell(
+        screen,
+        &crate::app::overlay::NewWorkspace::local_only(),
+    )
+    .expect("new workspace fits");
     assert_eq!(workspace.area.width, 56);
 }
 
@@ -439,6 +444,7 @@ fn missing_workspaces_confirm_shows_bulk_question_and_count() {
             position: index,
             trusted: false,
             git: None,
+            remote_host_id: None,
         })
         .collect();
     let target = OverlayTarget::MissingWorkspaces;
@@ -596,60 +602,6 @@ fn rename_modal_uses_tab_title_for_tab_target() {
     let (lines, _) = draw_overlay(&state);
     assert!(lines[9].contains(text::RENAME_TAB_TITLE));
     assert!(lines[11].contains("tab 2"));
-}
-
-#[test]
-fn new_workspace_renders_title_buttons_and_cursor() {
-    let mut state = AppState::demo();
-    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new("/test/path"),
-    }));
-    let (lines, cursor) = draw_overlay(&state);
-    assert!(cursor.is_some(), "text input must place cursor");
-    let joined = lines.join("\n");
-    assert!(joined.contains(text::NEW_WORKSPACE_TITLE), "{joined}");
-    assert!(joined.contains("/test/path"), "{joined}");
-    assert!(
-        !joined.contains(text::NEW_WORKSPACE_PLACEHOLDER),
-        "{joined}"
-    );
-    assert!(joined.contains(text::BUTTON_CREATE), "{joined}");
-    assert!(joined.contains(text::BUTTON_CLEAR), "{joined}");
-    assert!(joined.contains(text::BUTTON_CANCEL), "{joined}");
-}
-
-#[test]
-fn new_workspace_renders_placeholder_when_empty() {
-    let mut state = AppState::demo();
-    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new(""),
-    }));
-    let (lines, _) = draw_overlay(&state);
-    let joined = lines.join("\n");
-    assert!(joined.contains(text::NEW_WORKSPACE_PLACEHOLDER), "{joined}");
-}
-
-#[test]
-fn new_workspace_buttons_hit_their_cells() {
-    let shell = new_workspace_shell(SCREEN).expect("dialog fits");
-    let buttons = widgets::modal::button_row(
-        shell.inner,
-        &NEW_WORKSPACE_BUTTONS,
-        BUTTON_GAP,
-        NEW_WORKSPACE_BUTTON_ROW,
-    );
-    assert_eq!(
-        new_workspace_button_at(&shell, buttons[0].x, buttons[0].y),
-        Some(NewWorkspaceButton::Create)
-    );
-    assert_eq!(
-        new_workspace_button_at(&shell, buttons[1].x, buttons[1].y),
-        Some(NewWorkspaceButton::Clear)
-    );
-    assert_eq!(
-        new_workspace_button_at(&shell, buttons[2].x, buttons[2].y),
-        Some(NewWorkspaceButton::Cancel)
-    );
 }
 
 #[test]
@@ -879,6 +831,7 @@ fn workspace_history_group_delete_question_lists_worktrees() {
                 branch: Some("dev".into()),
                 main_branch: Some("dev".into()),
             }),
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "feat".into(),
@@ -894,6 +847,7 @@ fn workspace_history_group_delete_question_lists_worktrees() {
                 branch: Some("feat".into()),
                 main_branch: Some("dev".into()),
             }),
+            remote_host_id: None,
         },
     ];
 

@@ -597,3 +597,35 @@ fn stop_active_selection_drags_and_split_pane_clean_docs_drag_and_panels() {
         "分屏移交焦点到主区时必须清理 Docs 命令面板"
     );
 }
+
+#[test]
+fn docs_remote_workspace_guards_referenced_key_and_mention_root() {
+    let mut state = docs_state();
+    state.right_tab = RightTab::Docs;
+    let local_cwd = PathBuf::from("/local/repo");
+    state.workspaces[0].cwd = Some(local_cwd.clone());
+    let remote = crate::app::state::Workspace::single_remote(
+        "win-box".into(),
+        crate::app::state::WorkspaceRemote {
+            host_id: "h1".into(),
+            display_target: "root@10.0.0.1".into(),
+            scope_key: PathBuf::from("remote://h1"),
+            host_available: true,
+        },
+    );
+    state.workspaces.push(remote);
+
+    // 激活本地工作区时返回本地键与根目录（即使 prompt 被钉到远端工作区）。
+    state.active_workspace = 0;
+    state.prompt_pinned = Some(1);
+    assert_eq!(state.referenced_key(), Some(local_cwd.clone()));
+    assert_eq!(state.docs_referenced_key(), Some(local_cwd.clone()));
+    assert_eq!(state.docs_mention_root(), Some(local_cwd));
+
+    // 激活远程工作区时全部返回 None，避免把 remote:// 合成键当作本地仓库路径。
+    state.active_workspace = 1;
+    state.prompt_pinned = Some(0);
+    assert_eq!(state.referenced_key(), None);
+    assert_eq!(state.docs_referenced_key(), None);
+    assert_eq!(state.docs_mention_root(), None);
+}

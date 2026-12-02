@@ -1,7 +1,7 @@
 # 右侧容器新增 `Docs` Tab — 执行任务清单 (`task.md`)
 
 - **关联设计**：[`design.md`](design.md) | [`review.md`](review.md)
-- **当前状态**：**已完成核心实现与补充需求，Review 修复收尾中**
+- **当前状态**：**已完成开发、Review 修复与 `dev` 合并校验（已合入 `dev`）**
 - **行数硬约束**：所有新增及修改的生产文件必须严格 `< 1000` 行，单测试文件建议 `≤ 1000` 行；禁止生产代码出现 `unwrap()` / `expect()`；所有用户可见文案统一收敛至 `src/ui/text/` 且全英文。
 
 ---
@@ -211,7 +211,7 @@
 - [x] **P1-5 / P1-7 / P1-8**：为 `#docs-editor` 与 `#docs-cmd-body` 补充 Flex 滚动 CSS；拆出 `assets/settings_commands.js` 将 `assets/settings.js` 压回 `< 1000` 行；在 `src/settings/docs_commands.rs` 独立定义保留名常量以消除对 `crate::app` 的反向依赖。
 - [x] **P1-9 / P1-10 / P1-11**：修复 `Prompt::set_custom_commands()` 仅在 `SlashPanelKind::Commands` 已打开时刷新；修复 `save_docs_now()` 不提前 `mark_saved()` 且 `SaveContent` 失败路径返回 `true`；统一 `can_return_to_docs_editor()` 与 `restore_or_edit_selected_doc()` 判定口径。
 - [x] **P1-12 / P1-13 / P1-14 / P1-15**：修复 `docs_drag_hit` 在边缘自动滚动区与滚动条列钳位；修复树分割线右端 `┤` 对齐外框；为 `handle_docs_selection_drag` 补全 `selection.is_dragging()` 与 `state.overlay.is_none()` 守卫；右键按下时清理 `docs_drag` / `docs_scroll_drag` / `docs_search_drag`。
-- [x] **P1-16 / P1-17**：将 `sync_docs_mentions` 的磁盘 Skills 扫描改为异步 `spawn_blocking`；加固 `docs_mention_root()` 过滤远端连接窗格（并在合入 `dev` 时于 `referenced_key()` / `docs_referenced_key()` / `ensure_referenced_loaded` 补充 `!workspace.is_remote()` 校验）。
+- [x] **P1-16 / P1-17**：将 `sync_docs_mentions` 的磁盘 Skills 扫描改为异步 `spawn_blocking`；已合入 `dev` 并于 `referenced_key()`、`docs_referenced_key()`、`docs_mention_root()`、`ensure_referenced_loaded` 补齐 `!workspace.is_remote()` 与远端连接窗格过滤，同时在激活远程工作区时隐藏 Docs 工具栏 `[refDir]` 按钮与 tooltip。
 
 ### P2 修复（中优先级）
 - [x] **P2-1 ~ P2-6**：完善 `tooltip.rs` 面板抑制与 `handle_docs_hover` 拦截；统一面板点击/悬停顺序与聚焦行为；钳位 `search_char_at` 拖拽边界；防止终端鼠标上报劫持 Docs 预览拖选；防御零宽/零高 `text_area` 光标与补全 `stop_active_selection_drags` 清理。

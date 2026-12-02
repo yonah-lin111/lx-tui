@@ -41,7 +41,7 @@ lx-tui/
     app/                        应用状态与更新逻辑，纯数据、无 IO、可测试
       mod.rs
       state.rs                  唯一应用状态定义（含窗格种类与终端仿真状态）
-      overlay/                  浮层模型（mod.rs：右键菜单、重命名输入与关闭确认；bind_session.rs：BindSessionDialog；move_todo.rs：MoveTodoDialog；text_input.rs；openclaw_notice/tasks）
+      overlay/                  浮层模型（mod.rs：右键菜单、重命名输入与关闭确认；new_workspace.rs：双 Tab `Local | Remote` 新建工作区模态；bind_session.rs：BindSessionDialog；move_todo.rs：MoveTodoDialog；text_input.rs；openclaw_notice/tasks）
       selection.rs              选区模型（终端窗格内文本选择）
       actions.rs                行为枚举
       state/lx/                 lx 页状态：编辑器、聊天会话（chat.rs 会话/请求状态机）、
@@ -81,6 +81,8 @@ lx-tui/
                                 条目/临时提示词生命周期（items.rs）、右键菜单/重命名（menu.rs）；
                                 update/docs/：全局 Docs 树/编辑切换与重构（mod.rs / tree_view.rs）、CRUD/右键（items.rs / menu.rs）、
                                 拖拽归类（drag.rs）、自动保存（save.rs）、编辑器命令与面板路由（editor.rs）；
+                                update/new_workspace.rs：双 Tab 新建工作区状态更新；
+                                update/remote_workspace.rs：远程工作区创建/历史重开/配置热同步；
                                 update/quit.rs：退出请求/二次确认（首次显示全局 toast，
                                 确认窗口内再次请求才退出；测试在 quit/tests.rs））
     ui/                         渲染层，只读状态
@@ -113,7 +115,7 @@ lx-tui/
       encode.rs                 按键到终端字节序列
     event/                      唯一事件循环：tokio select、PTY 消息与渲染调度
       agent_session.rs          侧栏 Agents 历史会话异步列表与运行中切会话后台同步
-      overlay/                  浮层点击路由与鼠标命中（mod.rs / bind_session.rs）
+      overlay/                  浮层点击路由与鼠标命中（mod.rs / new_workspace.rs / bind_session.rs / bind_worktree.rs / remote_connect.rs）
       standalone.rs             独立 lx 单窗口事件循环：聊天泵复用、OSC 0 标题、OSC 777;lx-session 上报、/exit 与空闲退出
       config_reload/            跨进程磁盘配置重读（mod.rs + tests.rs）：`/new` 全量重读与聚焦/面板键/轮次边界纯本地 `mtime+len` 增量同步
       chat/mod.rs               聊天轮次编排：取走网络效应、装配上下文、启动 agent turn、

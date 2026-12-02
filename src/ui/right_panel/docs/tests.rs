@@ -322,3 +322,52 @@ fn docs_editor_hides_cursor_on_zero_text_area_and_save_dot_aligns_with_prompt() 
     .expect("prompt save");
     assert_eq!(docs_save, prompt_save);
 }
+
+#[test]
+fn docs_hides_ref_dir_button_when_active_workspace_is_remote() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Docs;
+    update::apply_docs_tree(
+        &mut state,
+        vec![],
+        vec![DocRecord {
+            id: 10,
+            folder_id: None,
+            name: "Note".into(),
+            content: "abc".into(),
+            updated_at: 10,
+        }],
+    );
+    assert!(update::edit_docs_item(&mut state, 10));
+    state
+        .workspaces
+        .push(crate::app::state::Workspace::single_remote(
+            "win-box".into(),
+            crate::app::state::WorkspaceRemote {
+                host_id: "h1".into(),
+                display_target: "root@10.0.0.1".into(),
+                scope_key: std::path::PathBuf::from("remote://h1"),
+                host_available: true,
+            },
+        ));
+    let panel = Rect::new(0, 0, 50, 20);
+    let folders_rect =
+        docs_toolbar_button_rect(panel, DocsToolbarButton::Folders, DocsMode::Editor)
+            .expect("folders rect");
+    let cx = folders_rect.x + 1;
+    let cy = folders_rect.y;
+
+    // 本地工作区：命中 [refDir] 按钮。
+    state.active_workspace = 0;
+    assert_eq!(
+        crate::ui::right_panel::docs::frame::docs_toolbar_button_at(panel, &state, cx, cy),
+        Some(DocsToolbarButton::Folders)
+    );
+
+    // 远程工作区：隐藏 [refDir]，不再命中按钮。
+    state.active_workspace = 1;
+    assert_eq!(
+        crate::ui::right_panel::docs::frame::docs_toolbar_button_at(panel, &state, cx, cy),
+        None
+    );
+}

@@ -8,7 +8,7 @@ use crate::ui::{layout, widgets};
 
 use super::geometry::{
     DocsToolbarButton, docs_scrollbar_gutter, docs_search_rect, docs_text_rect,
-    docs_title_row_rect, docs_toolbar_button_rect,
+    docs_title_row_rect, docs_toolbar_button_rect_with_options,
 };
 
 /// Docs 主区域矩形（树视图或编辑正文区，不含右缘滚动条槽）。
@@ -43,8 +43,9 @@ pub fn docs_toolbar_button_at(
         ]
         .as_slice(),
     };
+    let show_ref_dir = !state.active_workspace().is_remote();
     candidates.iter().copied().find(|&button| {
-        docs_toolbar_button_rect(panel, button, mode)
+        docs_toolbar_button_rect_with_options(panel, button, mode, show_ref_dir)
             .is_some_and(|rect| rect.contains((column, row).into()))
     })
 }

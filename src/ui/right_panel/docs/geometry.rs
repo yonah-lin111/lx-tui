@@ -73,6 +73,16 @@ pub fn docs_toolbar_button_rect(
     button: DocsToolbarButton,
     mode: DocsMode,
 ) -> Option<Rect> {
+    docs_toolbar_button_rect_with_options(panel, button, mode, true)
+}
+
+/// 工具栏按钮矩形（支持按当前工作区类型隐藏 `[refDir]`）。
+pub fn docs_toolbar_button_rect_with_options(
+    panel: Rect,
+    button: DocsToolbarButton,
+    mode: DocsMode,
+    show_ref_dir: bool,
+) -> Option<Rect> {
     let bar = docs_toolbar_rect(panel)?;
     if bar.width == 0 {
         return None;
@@ -111,10 +121,14 @@ pub fn docs_toolbar_button_rect(
             } else {
                 bar.x.saturating_add(BUTTON_WIDTH)
             };
-            let folders_rect = save_rect.and_then(|save| {
-                let fx = save.x.checked_sub(1 + PROMPT_FOLDERS_WIDTH)?;
-                (fx > left_end).then(|| Rect::new(fx, bar.y, PROMPT_FOLDERS_WIDTH, 1))
-            });
+            let folders_rect = show_ref_dir
+                .then(|| {
+                    save_rect.and_then(|save| {
+                        let fx = save.x.checked_sub(1 + PROMPT_FOLDERS_WIDTH)?;
+                        (fx > left_end).then(|| Rect::new(fx, bar.y, PROMPT_FOLDERS_WIDTH, 1))
+                    })
+                })
+                .flatten();
             match button {
                 DocsToolbarButton::Mode => mode_rect,
                 DocsToolbarButton::Undo => {

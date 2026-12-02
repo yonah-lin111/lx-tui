@@ -14,7 +14,9 @@ use crate::app::actions::EditorCommand;
 use crate::app::effects::Effect;
 use crate::app::overlay::{Menu, MenuCommand, Overlay, OverlayTarget};
 use crate::app::state::todo::{TodoScope, TodoScopeMode, TodoScopeRow, TodoViewMode};
-use crate::app::state::{AppState, WorkspaceHistoryEntry};
+use crate::app::state::{
+    AppState, WorkspaceHistoryEntry, is_remote_workspace_key, parse_remote_workspace_key,
+};
 use crate::app::toast::{Toast, ToastKind};
 
 use super::commit_todo_edit;
@@ -72,6 +74,7 @@ pub fn build_todo_scope_rows(state: &AppState) -> Vec<TodoScopeRow> {
         scope: TodoScope::Global,
         label: crate::ui::text::TODO_SCOPE_GLOBAL.to_string(),
         closed: false,
+        is_remote: false,
         current: *active == TodoScope::Global,
         open_count: global_open,
         total_count: global_total,
@@ -94,6 +97,7 @@ pub fn build_todo_scope_rows(state: &AppState) -> Vec<TodoScopeRow> {
             scope,
             label,
             closed: false,
+            is_remote: workspace.is_remote(),
             open_count,
             total_count,
         });
@@ -114,12 +118,13 @@ pub fn build_todo_scope_rows(state: &AppState) -> Vec<TodoScopeRow> {
         }
         seen_keys.insert(key_buf.clone());
         let preferred = preferred_history_entry(state, &key_buf).unwrap_or(entry);
-        let label = history_entry_label(preferred, &key_buf);
+        let label = history_entry_label(state, preferred, &key_buf);
         rows.push(TodoScopeRow {
             current: *active == scope,
             scope,
             label,
             closed: true,
+            is_remote: preferred.is_remote(),
             open_count,
             total_count,
         });
@@ -134,8 +139,9 @@ pub fn build_todo_scope_rows(state: &AppState) -> Vec<TodoScopeRow> {
         {
             rows.push(TodoScopeRow {
                 scope: scope.clone(),
-                label: scope_basename(path),
+                label: remote_scope_label(state, path),
                 closed: true,
+                is_remote: is_remote_workspace_key(path),
                 current: *active == *scope,
                 open_count,
                 total_count,
@@ -627,11 +633,23 @@ pub fn todo_scope_label(state: &AppState, scope: &TodoScope) -> String {
                 return workspace_scope_label(ws);
             }
             if let Some(entry) = preferred_history_entry(state, path) {
-                return history_entry_label(entry, path);
+                return history_entry_label(state, entry, path);
             }
-            scope_basename(path)
+            remote_scope_label(state, path)
         }
     }
+}
+
+/// 孤儿作用域（既未打开也已删历史）的显示名：远程作用域优先查配置 `display_target`，否则回退 `host_id` / 目录末段。
+pub(super) fn remote_scope_label(state: &AppState, path: &Path) -> String {
+    if let Some(host_id) = parse_remote_workspace_key(path) {
+        return state
+            .remote_config
+            .host(host_id)
+            .map(|host| host.display_target())
+            .unwrap_or_else(|| host_id.to_string());
+    }
+    scope_basename(path)
 }
 
 pub(super) fn history_entry_repo_key(entry: &WorkspaceHistoryEntry) -> &Path {
@@ -642,12 +660,20 @@ pub(super) fn history_entry_repo_key(entry: &WorkspaceHistoryEntry) -> &Path {
         .unwrap_or(entry.path.as_path())
 }
 
-pub(super) fn history_entry_label(entry: &WorkspaceHistoryEntry, key: &Path) -> String {
+pub(super) fn history_entry_label(
+    state: &AppState,
+    entry: &WorkspaceHistoryEntry,
+    key: &Path,
+) -> String {
     if entry.git.as_ref().is_some_and(|git| git.is_linked) {
         return scope_basename(key);
     }
     if entry.name.trim().is_empty() {
-        scope_basename(key)
+        if entry.is_remote() {
+            remote_scope_label(state, key)
+        } else {
+            scope_basename(key)
+        }
     } else {
         entry.name.clone()
     }

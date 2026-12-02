@@ -149,6 +149,9 @@ impl AppState {
         let Some(workspace) = self.workspaces.get(workspace_index) else {
             return Vec::new();
         };
+        if workspace.is_remote() {
+            return Vec::new();
+        }
         let mut entries = Vec::new();
         for (tab_index, tab) in workspace.tabs.iter().enumerate() {
             for (pane_index, pane_id) in tab.layout.pane_ids().into_iter().enumerate() {

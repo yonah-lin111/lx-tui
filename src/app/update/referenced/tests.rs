@@ -653,9 +653,9 @@ fn invalidate_overlays_drops_all_referenced_dialogs() {
     assert!(state.overlay.is_none());
     // 非引用文件夹浮层不受影响。
     let mut state = state_with_folders();
-    state.overlay = Some(Overlay::NewWorkspace(crate::app::overlay::NewWorkspace {
-        input: crate::app::overlay::TextInput::new(""),
-    }));
+    state.overlay = Some(Overlay::NewWorkspace(
+        crate::app::overlay::NewWorkspace::local_only(),
+    ));
     assert!(!invalidate_referenced_overlays(&mut state));
     assert!(state.overlay.is_some());
 }

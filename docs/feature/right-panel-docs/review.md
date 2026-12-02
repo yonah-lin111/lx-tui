@@ -1,8 +1,8 @@
 # Code Review：右侧容器新增 `Docs` Tab（全局笔记与文档管理器）
 
-> **审查分支**：`feat/right-panel-docs`（对比 merge-base `c2b30282..HEAD` + 当前工作区未提交改动）
+> **审查分支**：`feat/right-panel-docs`（已合入 `dev` 最新变更 `sidebar-remote-workspace`）
 > **审查范围**：SQLite v48 持久化 / App 状态与状态机 / Prompt 内核复用 / Input 键盘路由 / UI 渲染 / 鼠标与事件循环 / Settings 存储与 HTTP API / Web 控制台与文档规范
-> **结论分级**：P0 × 0、P1 × 17（已修复 16，1 项合入 `dev` 兼容项已在当前分支先行加固并标明合并步骤）、P2 × 20（已全部修复）、P3 × 9（已修复或核实保留契约）
+> **结论分级**：P0 × 0、P1 × 17（已全部修复，含合入 `dev` 的远程工作区兼容项 `P1-17`）、P2 × 20（已全部修复）、P3 × 9（已修复或核实保留契约）
 
 ---
 
@@ -134,7 +134,7 @@
 - **错误原因**：
   1. 当前工作区终端若处于远端连接中/已连接（`pane.is_remote_connected() || pane.is_remote_connecting()`），`docs_mention_root()` 未显式排除远端窗格 `cwd`；
   2. `dev` 已合入 `sidebar-remote-workspace`（`Workspace::is_remote()` 对远程工作区返回合成键 `remote://<host_id>`）。本分支合入 `dev` 时，`referenced_key()` / `docs_referenced_key()` / `docs_mention_root()` 必须过滤 `!workspace.is_remote()`，且 `ensure_referenced_loaded` 需统一跟随 `state.referenced_key()` 判空，避免把 `remote://...` 写入 `referenced_folder` 或在切工作区时错清空 Docs `refDir`。
-- **修复状态**：本分支先行加固 `docs_mention_root()` 过滤远端连接窗格；合入 `dev` 时补充 `!workspace.is_remote()` 过滤（记录于合并校验步骤）。
+- **修复状态**：已修复（已合入 `dev` 并在 `AppState::referenced_key()`、`docs_referenced_key()`、`docs_mention_root()`、`ensure_referenced_loaded()` 补全 `!workspace.is_remote()` 过滤，同时在激活远程工作区时隐藏 Docs 工具栏 `[refDir]` 按钮与 tooltip）。
 
 ---
 

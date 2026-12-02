@@ -17,6 +17,8 @@ fn sample_settings() -> RemoteSettings {
         hosts: vec![
             RemoteHostConfig {
                 id: "remote-1".into(),
+                name: String::new(),
+                os: None,
                 ip: "192.168.1.20".into(),
                 username: "ubuntu".into(),
                 password: "pw1".into(),
@@ -24,6 +26,8 @@ fn sample_settings() -> RemoteSettings {
             },
             RemoteHostConfig {
                 id: "remote-2".into(),
+                name: String::new(),
+                os: None,
                 ip: "192.168.211.135".into(),
                 username: "admin".into(),
                 password: "pw2".into(),
@@ -31,6 +35,8 @@ fn sample_settings() -> RemoteSettings {
             },
             RemoteHostConfig {
                 id: "remote-3".into(),
+                name: String::new(),
+                os: None,
                 ip: "10.0.0.8:2222".into(),
                 username: "dev".into(),
                 password: "pw3".into(),
@@ -319,4 +325,259 @@ fn scroll_and_set_viewport_ignore_zero_visible() {
     assert!(!dialog.scroll_viewport(1, 0, 0));
     assert!(!dialog.set_viewport(2, 0));
     assert!(dialog.viewport.is_none());
+}
+
+#[test]
+fn remote_workspace_agents_empty_and_menus_trimmed() {
+    use crate::app::state::{Workspace, WorkspaceRemote};
+    use crate::app::update::{
+        create_remote_workspace, open_agents_blank_menu, open_workspace_menu,
+    };
+    use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
+
+    let mut state = AppState::demo();
+    state.remote_config = sample_settings();
+    assert!(create_remote_workspace(&mut state, "remote-1"));
+    assert_eq!(state.active_workspace, 1);
+    let pane = state.active_tab().layout.focus();
+
+    // 即使窗格上存在伪造 agent 元数据，Remote workspace 的 Agents 也必须强制为空，且禁止弹出空白右键 New agent。
+    if let Some(p) = state.pane_mut_anywhere(pane) {
+        p.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Claude,
+            state: AgentState::Working,
+            title: None,
+        });
+    }
+    assert!(state.agent_entries().is_empty());
+    assert_eq!(state.agent_entry_count(), 0);
+    open_agents_blank_menu(&mut state, 1, (2, 2));
+    assert!(state.overlay.is_none());
+
+    // Remote workspace 右键菜单隐藏 CopyPath 与 Git worktrees，提供 CopyRemoteTarget。
+    open_workspace_menu(&mut state, 1, (3, 3));
+    let Some(Overlay::Menu(ws_menu)) = state.overlay.as_ref() else {
+        panic!("expected workspace menu");
+    };
+    assert_eq!(
+        ws_menu.commands,
+        vec![
+            MenuCommand::NewTerminal,
+            MenuCommand::OpenPrompt,
+            MenuCommand::CopyRemoteTarget,
+            MenuCommand::RenameWorkspace,
+            MenuCommand::CloseWorkspace,
+        ]
+    );
+    let copy_idx = ws_menu
+        .commands
+        .iter()
+        .position(|cmd| *cmd == MenuCommand::CopyRemoteTarget)
+        .expect("copy target");
+    if let Some(Overlay::Menu(ws_menu)) = state.overlay.as_mut() {
+        ws_menu.selected = copy_idx;
+    }
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::CopyToClipboard {
+            text: "ubuntu@192.168.1.20".into(),
+            anchor: None,
+        }]
+    );
+
+    // Remote 窗格在 Disconnected 态右键菜单显示 Reconnect、隐藏 DisconnectRemote 与所有本地路径项，点击 Reconnect 推 ConnectRemoteHost。
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Disconnected { reason: None },
+    });
+    open_pane_menu(&mut state, pane, (4, 4));
+    let Some(Overlay::Menu(pane_menu)) = state.overlay.as_ref() else {
+        panic!("expected pane menu");
+    };
+    assert_eq!(
+        pane_menu.commands,
+        vec![
+            MenuCommand::SplitRight,
+            MenuCommand::SplitDown,
+            MenuCommand::OpenPrompt,
+            MenuCommand::ReconnectRemote,
+            MenuCommand::RemoteTerminal,
+        ]
+    );
+    let recon_idx = pane_menu
+        .commands
+        .iter()
+        .position(|cmd| *cmd == MenuCommand::ReconnectRemote)
+        .expect("reconnect");
+    if let Some(Overlay::Menu(pane_menu)) = state.overlay.as_mut() {
+        pane_menu.selected = recon_idx;
+    }
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::ConnectRemoteHost {
+            pane,
+            host_id: "remote-1".into(),
+        }]
+    );
+
+    // Connecting / Connected 态显示 DisconnectRemote、隐藏 ReconnectRemote。
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-1".into(),
+        display_target: "ubuntu@192.168.1.20".into(),
+        status: PaneRemoteStatus::Connecting { connect_id: 1 },
+    });
+    open_pane_menu(&mut state, pane, (4, 4));
+    let Some(Overlay::Menu(pane_menu)) = state.overlay.as_ref() else {
+        panic!("expected pane menu");
+    };
+    assert!(pane_menu.commands.contains(&MenuCommand::DisconnectRemote));
+    assert!(!pane_menu.commands.contains(&MenuCommand::ReconnectRemote));
+
+    // 只剩 1 个远程工作区时隐藏 CloseWorkspace。
+    let mut single_remote = AppState::demo();
+    single_remote.workspaces[0] = Workspace::single_remote(
+        "ubuntu@192.168.1.20".into(),
+        WorkspaceRemote {
+            host_id: "remote-1".into(),
+            display_target: "ubuntu@192.168.1.20".into(),
+            scope_key: std::path::PathBuf::from("remote://remote-1"),
+            host_available: true,
+        },
+    );
+    open_workspace_menu(&mut single_remote, 0, (1, 1));
+    let Some(Overlay::Menu(single_menu)) = single_remote.overlay.as_ref() else {
+        panic!("menu");
+    };
+    assert!(!single_menu.commands.contains(&MenuCommand::CloseWorkspace));
+}
+
+#[test]
+fn remote_connect_filters_user_at_ip_unicode_and_refresh_noop_preserves_drag() {
+    use std::time::Instant;
+
+    let mut settings = RemoteSettings {
+        hosts: vec![
+            RemoteHostConfig {
+                id: "h1".into(),
+                name: "München Prod".into(),
+                os: None,
+                ip: "10.0.0.10:2222".into(),
+                username: "deploy".into(),
+                password: "pw".into(),
+                host_key_fingerprint: None,
+            },
+            RemoteHostConfig {
+                id: "h2".into(),
+                name: "Tokyo Dev".into(),
+                os: None,
+                ip: "10.0.0.20".into(),
+                username: "root".into(),
+                password: "pw".into(),
+                host_key_fingerprint: None,
+            },
+        ],
+    };
+    let mut dialog = crate::app::overlay::RemoteConnectDialog::new(
+        0,
+        0,
+        PaneId::from_raw_for_test(1),
+        &settings,
+        None,
+    );
+
+    // 自定义 name 存在时，搜索 user@ip 仍应命中；Unicode 大小写不敏感。
+    dialog.query.insert_str("deploy@10.0.0.10");
+    assert_eq!(dialog.filtered_indices(), vec![0]);
+    dialog.clear_query();
+    dialog.query.insert_str("MÜNCHEN");
+    assert_eq!(dialog.filtered_indices(), vec![0]);
+    dialog.clear_query();
+
+    // 内容未变化时 refresh_hosts 返回 false 且不清空 viewport / scroll_drag / last_click。
+    dialog.viewport = Some(1);
+    dialog.scroll_drag = Some(3);
+    dialog.last_click = Some((0, Instant::now()));
+    assert!(!dialog.refresh_hosts(&settings, None));
+    assert_eq!(dialog.viewport, Some(1));
+    assert_eq!(dialog.scroll_drag, Some(3));
+    assert!(dialog.last_click.is_some());
+
+    // 内容变化时返回 true 并清空交互现场。
+    settings.hosts[0].name = "Berlin Prod".into();
+    assert!(dialog.refresh_hosts(&settings, None));
+    assert!(dialog.scroll_drag.is_none());
+    assert!(dialog.last_click.is_none());
+}
+
+#[test]
+fn reconnect_remote_prefers_pane_host_id_over_workspace_default() {
+    use crate::app::overlay::MenuCommand;
+    use crate::app::state::{PaneRemoteState, PaneRemoteStatus, Workspace, WorkspaceRemote};
+    use crate::app::update::menu::{activate_menu, open_pane_menu};
+
+    let mut state = AppState::demo();
+    state.workspaces.push(Workspace::single_remote(
+        "ws-host".into(),
+        WorkspaceRemote {
+            host_id: "remote-1".into(),
+            display_target: "ws-host".into(),
+            scope_key: std::path::PathBuf::from("remote://remote-1"),
+            host_available: true,
+        },
+    ));
+    state.active_workspace = 1;
+    let pane = state.workspaces[1].tabs[0].layout.focus();
+
+    // 窗格切换到另一台主机 remote-2 后断开：Reconnect 必须重连 remote-2 而非工作区默认 remote-1。
+    state.pane_mut_anywhere(pane).expect("pane").remote = Some(PaneRemoteState {
+        host_id: "remote-2".into(),
+        display_target: "other@10.0.0.9".into(),
+        status: PaneRemoteStatus::Disconnected { reason: None },
+    });
+    open_pane_menu(&mut state, pane, (4, 4));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_mut() else {
+        panic!("expected pane menu");
+    };
+    let idx = menu
+        .commands
+        .iter()
+        .position(|cmd| *cmd == MenuCommand::ReconnectRemote)
+        .expect("ReconnectRemote");
+    menu.selected = idx;
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::ConnectRemoteHost {
+            pane,
+            host_id: "remote-2".into(),
+        }]
+    );
+
+    // pane.remote 为 None 时回退到工作区默认主机 remote-1。
+    state.pane_mut_anywhere(pane).expect("pane").remote = None;
+    open_pane_menu(&mut state, pane, (4, 4));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_mut() else {
+        panic!("expected pane menu");
+    };
+    let idx = menu
+        .commands
+        .iter()
+        .position(|cmd| *cmd == MenuCommand::ReconnectRemote)
+        .expect("ReconnectRemote");
+    menu.selected = idx;
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert_eq!(
+        state.effects,
+        vec![Effect::ConnectRemoteHost {
+            pane,
+            host_id: "remote-1".into(),
+        }]
+    );
 }

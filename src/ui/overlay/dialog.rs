@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::app::overlay::{
-    ConfirmClose, NewNode, NewNodeKind, NewWorkspace, OverlayTarget, Rename, RenameTarget,
+    ConfirmClose, NewNode, NewNodeKind, OverlayTarget, Rename, RenameTarget,
 };
 use crate::app::state::AppState;
 use crate::app::trust::TrustWorkspace;
@@ -21,9 +21,6 @@ const RENAME_HEIGHT: u16 = 7;
 /// 新建节点浮层尺寸（列，行）：顶栏 3 行 + 输入行 + 底栏 3 行（容纳三个按钮）。
 const NEW_NODE_WIDTH: u16 = 42;
 const NEW_NODE_HEIGHT: u16 = 7;
-/// 新建工作区浮层尺寸（列，行）：顶栏 3 行 + 输入行 + 底栏 3 行。
-const NEW_WORKSPACE_WIDTH: u16 = 56;
-const NEW_WORKSPACE_HEIGHT: u16 = 7;
 /// 关闭确认浮层最小宽度（列）；高度 = 问题换行行数 + 顶栏 3 行 + 底栏 3 行。
 pub(crate) const CONFIRM_WIDTH: u16 = 56;
 /// 信任浮层尺寸（列，行）：顶栏 3 行 + 问题行 + 路径行 + 底栏 3 行。
@@ -32,7 +29,6 @@ const TRUST_HEIGHT: u16 = 8;
 /// 按钮间距与所在内容行。
 pub(crate) const BUTTON_GAP: u16 = 2;
 pub(crate) const RENAME_BUTTON_ROW: u16 = 3;
-pub(crate) const NEW_WORKSPACE_BUTTON_ROW: u16 = 3;
 
 const RENAME_BUTTONS: [&str; 3] = [text::BUTTON_SAVE, text::BUTTON_CLEAR, text::BUTTON_CANCEL];
 /// `/resume` 会话编辑模态尺寸与按钮组（编辑态 3 个、确认删除态 2 个）。
@@ -43,13 +39,6 @@ const RESUME_EDIT_BUTTONS: [&str; 3] =
 const RESUME_EDIT_CONFIRM_BUTTONS: [&str; 2] = [text::BUTTON_CONFIRM_DELETE, text::BUTTON_CANCEL];
 pub(crate) const NEW_NODE_BUTTONS: [&str; 3] =
     [text::BUTTON_CREATE, text::BUTTON_CLEAR, text::BUTTON_CANCEL];
-pub(crate) const NEW_WORKSPACE_BUTTONS: [&str; 3] =
-    [text::BUTTON_CREATE, text::BUTTON_CLEAR, text::BUTTON_CANCEL];
-pub(crate) const NEW_WORKSPACE_CONFIRM_BUTTONS: [&str; 3] = [
-    text::BUTTON_CONFIRM,
-    text::BUTTON_CLEAR,
-    text::BUTTON_CANCEL,
-];
 const CONFIRM_BUTTONS: [&str; 2] = [text::BUTTON_CONFIRM, text::BUTTON_CANCEL];
 pub(crate) const TRUST_BUTTONS: [&str; 2] = [text::BUTTON_TRUST, text::BUTTON_DONT_TRUST];
 /// 信任浮层按钮行号（相对内容区）。
@@ -59,14 +48,6 @@ pub(crate) const TRUST_BUTTON_ROW: u16 = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenameButton {
     Save,
-    Clear,
-    Cancel,
-}
-
-/// 新建工作区浮层按钮。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NewWorkspaceButton {
-    Create,
     Clear,
     Cancel,
 }
@@ -229,11 +210,6 @@ pub fn rename_button_at(
     }
 }
 
-/// 新建工作区浮层几何。
-pub fn new_workspace_shell(screen: Rect) -> Option<widgets::modal::ModalShell> {
-    widgets::modal::layout(screen, NEW_WORKSPACE_WIDTH, NEW_WORKSPACE_HEIGHT)
-}
-
 /// 新建节点浮层几何。
 pub fn new_node_shell(screen: Rect) -> Option<widgets::modal::ModalShell> {
     widgets::modal::layout(screen, NEW_NODE_WIDTH, NEW_NODE_HEIGHT)
@@ -255,34 +231,6 @@ pub fn new_node_button_at(
         Some(0) => Some(NewNodeButton::Create),
         Some(1) => Some(NewNodeButton::Clear),
         Some(2) => Some(NewNodeButton::Cancel),
-        _ => None,
-    }
-}
-
-/// 命中新建工作区按钮。
-pub fn new_workspace_button_at(
-    shell: &widgets::modal::ModalShell,
-    column: u16,
-    row: u16,
-) -> Option<NewWorkspaceButton> {
-    let rects = widgets::modal::button_row(
-        shell.inner,
-        &NEW_WORKSPACE_BUTTONS,
-        BUTTON_GAP,
-        RENAME_BUTTON_ROW,
-    );
-    let confirm_rects = widgets::modal::button_row(
-        shell.inner,
-        &NEW_WORKSPACE_CONFIRM_BUTTONS,
-        BUTTON_GAP,
-        RENAME_BUTTON_ROW,
-    );
-    match widgets::modal::button_at(&rects, column, row)
-        .or_else(|| widgets::modal::button_at(&confirm_rects, column, row))
-    {
-        Some(0) => Some(NewWorkspaceButton::Create),
-        Some(1) => Some(NewWorkspaceButton::Clear),
-        Some(2) => Some(NewWorkspaceButton::Cancel),
         _ => None,
     }
 }
@@ -424,47 +372,6 @@ pub(crate) fn render_rename(
         rename.input.cursor(),
         rename.input.selection(),
         Some(text::RENAME_PLACEHOLDER),
-    )
-}
-
-/// 新建工作区浮层：单行路径输入 + 底部按钮（首次提交进入弹窗内二次确认态，主按钮切换为 Confirm）。
-pub(crate) fn render_new_workspace(
-    frame: &mut Frame<'_>,
-    screen: Rect,
-    new_ws: &NewWorkspace,
-    confirming: bool,
-) -> Option<(u16, u16)> {
-    let shell = new_workspace_shell(screen)?;
-    widgets::modal::render(frame, &shell, text::NEW_WORKSPACE_TITLE);
-    if shell.inner.width == 0 || shell.inner.height == 0 {
-        return None;
-    }
-    let labels = if confirming {
-        &NEW_WORKSPACE_CONFIRM_BUTTONS
-    } else {
-        &NEW_WORKSPACE_BUTTONS
-    };
-    let primary_label = if confirming {
-        text::BUTTON_CONFIRM
-    } else {
-        text::BUTTON_CREATE
-    };
-    render_buttons(
-        frame,
-        &widgets::modal::button_row(shell.inner, labels, BUTTON_GAP, NEW_WORKSPACE_BUTTON_ROW),
-        &[
-            (primary_label, style::button_primary()),
-            (text::BUTTON_CLEAR, style::button_secondary()),
-            (text::BUTTON_CANCEL, style::button_secondary()),
-        ],
-    );
-    render_input(
-        frame,
-        Rect::new(shell.inner.x, shell.inner.y, shell.inner.width, 1),
-        new_ws.input.text(),
-        new_ws.input.cursor(),
-        new_ws.input.selection(),
-        Some(text::NEW_WORKSPACE_PLACEHOLDER),
     )
 }
 

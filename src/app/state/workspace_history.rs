@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::app::overlay::TextInput;
-use crate::app::state::WorkspaceGit;
+use crate::app::state::{WorkspaceGit, is_remote_workspace_key, parse_remote_workspace_key};
 
 /// 左侧栏上半区（Workspaces）的展示模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -32,9 +32,23 @@ pub struct WorkspaceHistoryEntry {
     pub trusted: bool,
     /// 所属 git checkout 的元数据（主 checkout 或 linked worktree）；非 Git 目录为 None。
     pub git: Option<WorkspaceGit>,
+    /// 远程工作区绑定的主机 ID；本地工作区为 None。
+    pub remote_host_id: Option<String>,
 }
 
 impl WorkspaceHistoryEntry {
+    /// 该历史条目是否为远程工作区。
+    pub fn is_remote(&self) -> bool {
+        self.remote_host_id.is_some() || is_remote_workspace_key(&self.path)
+    }
+
+    /// 远程工作区绑定的主机 ID（优先取 `remote_host_id`，缺失时从 `remote://<host_id>` 路径解析）。
+    pub fn host_id(&self) -> Option<&str> {
+        self.remote_host_id
+            .as_deref()
+            .or_else(|| parse_remote_workspace_key(&self.path))
+    }
+
     /// 历史列表条目展示名：作为分组子项且未手动改名时展示分支短名，否则展示工作区名。
     pub fn display_label(&self, grouped_child: bool) -> String {
         if grouped_child
@@ -473,13 +487,44 @@ impl WorkspaceHistoryPanel {
     }
 
     /// 刷新每条记录的路径存在性（在进入历史视图或加载列表时调用）；返回是否有变化。
+    /// 远程条目不检查本地磁盘目录，由 [`Self::refresh_remote_availability`] 单独同步。
     pub fn refresh_existence(&mut self) -> bool {
         let mut changed = false;
         for entry in &mut self.entries {
+            if entry.is_remote() {
+                continue;
+            }
             let exists = entry.path.is_dir();
             if entry.exists != exists {
                 entry.exists = exists;
                 changed = true;
+            }
+        }
+        changed
+    }
+
+    /// 结合当前 `RemoteSettings` 同步所有远程历史条目的可用性与默认展示名。
+    pub fn refresh_remote_availability(
+        &mut self,
+        settings: &crate::config::remote::RemoteSettings,
+    ) -> bool {
+        let mut changed = false;
+        for entry in &mut self.entries {
+            if !entry.is_remote() {
+                continue;
+            }
+            let host = entry.host_id().and_then(|id| settings.host(id));
+            let exists = host.is_some();
+            if entry.exists != exists {
+                entry.exists = exists;
+                changed = true;
+            }
+            if let Some(host) = host {
+                let target = host.display_target();
+                if !entry.name_is_manual && entry.name != target {
+                    entry.name = target;
+                    changed = true;
+                }
             }
         }
         changed

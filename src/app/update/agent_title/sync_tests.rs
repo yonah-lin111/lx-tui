@@ -872,6 +872,7 @@ fn deleting_bound_page_or_closing_bound_pane_clears_pending_agent_title_sync() {
             position: 0,
             trusted: true,
             git: None,
+            remote_host_id: None,
         }],
     );
     state

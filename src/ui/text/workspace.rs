@@ -102,6 +102,8 @@ pub const RIGHT_TAB_WEB_LABEL: &str = "Web";
 pub const PROMPT_BRANCH_PREFIX: &str = "b:";
 /// prompt 底边框 linked worktree 标记前缀。
 pub const PROMPT_WORKTREE_PREFIX: &str = "wt:";
+/// 远程工作区右侧底边框前缀（对应本地 `b:` / `wt:`）。
+pub const PROMPT_REMOTE_PREFIX: &str = "remote:";
 /// prompt 工具栏按钮与保存状态点。
 pub const PROMPT_UNDO_LABEL: &str = "[←]";
 pub const PROMPT_REDO_LABEL: &str = "[→]";
@@ -299,6 +301,11 @@ pub const INITIAL_WORKSPACE_MARKER: &str = " *";
 
 /// 非组父项的工作区条目标识：普通顶层项占分组箭头列，linked 子项跟在连接符后。
 pub const WORKSPACE_ITEM_ICON: &str = "•";
+/// 侧栏远程工作区图标（严格占 1 列宽，与 `•` 和 `▾`/`▸` 同列对齐）。
+pub const WORKSPACE_REMOTE_ICON: &str = "◈";
+/// 新建工作区弹窗 Tab 文案。
+pub const NEW_WORKSPACE_TAB_LOCAL: &str = "Local";
+pub const NEW_WORKSPACE_TAB_REMOTE: &str = "Remote";
 
 /// 工作区分组折叠箭头：展开 / 折叠。
 pub const WORKSPACE_GROUP_EXPANDED: &str = "▾";
@@ -722,6 +729,9 @@ pub fn workspace_identity_spans(
         return None;
     }
     let project = identity.project.as_str();
+    if let Some(remote) = identity.remote.as_deref() {
+        return Some(remote_identity_spans(project, remote, available));
+    }
     let branch = identity.branch.as_deref();
     let worktree = identity.worktree.as_deref();
     let full = identity_spans(project, branch, worktree);
@@ -747,6 +757,78 @@ pub fn workspace_identity_spans(
         text: ellipsize_middle(project, available),
         emphasis: true,
     }])
+}
+
+fn remote_identity_spans(project: &str, remote: &str, available: usize) -> Vec<IdentitySpan> {
+    let make_remote_only = |target: &str| {
+        vec![
+            IdentitySpan {
+                text: PROMPT_REMOTE_PREFIX.to_string(),
+                emphasis: true,
+            },
+            IdentitySpan {
+                text: " ".to_string(),
+                emphasis: false,
+            },
+            IdentitySpan {
+                text: target.to_string(),
+                emphasis: false,
+            },
+        ]
+    };
+    let make_aliased = |alias: &str, target: &str| {
+        let mut spans = vec![
+            IdentitySpan {
+                text: alias.to_string(),
+                emphasis: true,
+            },
+            IdentitySpan {
+                text: IDENTITY_SEPARATOR.to_string(),
+                emphasis: false,
+            },
+        ];
+        spans.extend(make_remote_only(target));
+        spans
+    };
+
+    if project != remote {
+        let full = make_aliased(project, remote);
+        if spans_display_width(&full) <= available {
+            return full;
+        }
+        let remote_only = make_remote_only(remote);
+        let overhead = IDENTITY_SEPARATOR.width() + spans_display_width(&remote_only);
+        let project_budget = available.saturating_sub(overhead);
+        if project_budget >= 2 {
+            return make_aliased(&ellipsize_middle(project, project_budget), remote);
+        }
+        if spans_display_width(&remote_only) <= available {
+            return remote_only;
+        }
+        let prefix_w = PROMPT_REMOTE_PREFIX.width() + 1;
+        let target_budget = available.saturating_sub(prefix_w);
+        if target_budget >= 2 {
+            return make_remote_only(&ellipsize_middle(remote, target_budget));
+        }
+        return vec![IdentitySpan {
+            text: ellipsize_middle(project, available),
+            emphasis: true,
+        }];
+    }
+
+    let remote_only = make_remote_only(remote);
+    if spans_display_width(&remote_only) <= available {
+        return remote_only;
+    }
+    let prefix_w = PROMPT_REMOTE_PREFIX.width() + 1;
+    let target_budget = available.saturating_sub(prefix_w);
+    if target_budget >= 2 {
+        return make_remote_only(&ellipsize_middle(remote, target_budget));
+    }
+    vec![IdentitySpan {
+        text: ellipsize_middle(remote, available),
+        emphasis: true,
+    }]
 }
 
 /// 按给定段组装身份标签片段。

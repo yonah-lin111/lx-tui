@@ -10,7 +10,7 @@ use ratatui::style::Style;
 use ratatui::widgets::Block;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::state::{AppState, Pane, PaneKind};
+use crate::app::state::{AppState, Pane, PaneKind, PaneRemoteStatus};
 use crate::detect::AgentKind;
 use crate::tiling::PaneId;
 use crate::ui::{main_content, style, text, widgets};
@@ -54,7 +54,9 @@ pub(crate) fn render_panes(
         let block = Block::bordered().border_style(style::border(focused));
         let inner = block.inner(*rect);
         frame.render_widget(block, *rect);
-        let display_cwd = (pane.kind == PaneKind::Terminal && !pane.is_remote_connected())
+        let hide_local_path =
+            pane.has_remote_state() || state.pane_belongs_to_remote_workspace(*id);
+        let display_cwd = (pane.kind == PaneKind::Terminal && !hide_local_path)
             .then(|| pane_agent_path(pane, workspace_cwd))
             .flatten();
         let abbreviated_path = display_cwd.map(crate::chat::tools::cwd::abbreviate_home);
@@ -70,18 +72,24 @@ pub(crate) fn render_panes(
             let limit_x = rect
                 .right()
                 .saturating_sub(1 + widgets::border_text::EDGE_DASHES);
-            if pane.is_remote_connected()
+            if pane.has_remote_state()
                 && let Some(rest) = clipped.strip_prefix(text::PANE_REMOTE_PREFIX)
             {
+                let (prefix_style, rest_style) = match pane.remote.as_ref().map(|r| &r.status) {
+                    Some(PaneRemoteStatus::Connected) => (style::accent(), style::border_title()),
+                    Some(PaneRemoteStatus::Connecting { .. }) => {
+                        (style::agent_warn(), style::muted_on_border())
+                    }
+                    Some(PaneRemoteStatus::Disconnected { .. }) | None => {
+                        (style::agent_fail(), style::muted_on_border())
+                    }
+                };
                 widgets::border_text::paint_left_spans(
                     frame.buffer_mut(),
                     widgets::border_text::left_padded_start(rect.x),
                     rect.y,
                     limit_x,
-                    &[
-                        (text::PANE_REMOTE_PREFIX, style::accent()),
-                        (rest, style::border_title()),
-                    ],
+                    &[(text::PANE_REMOTE_PREFIX, prefix_style), (rest, rest_style)],
                 )
             } else {
                 widgets::border_text::paint_left_spans(
@@ -206,17 +214,39 @@ fn render_border_right_label(
     widgets::border_text::paint_right_spans(frame.buffer_mut(), min_x, end_x, rect.y, spans);
 }
 
-/// 窗格标题：远程连接态优先 `SSH <user@ip>`（附加非空远端 OSC 标题），否则 OSC 标题 → cwd → `pane N`。
+/// 窗格标题：远程连接态优先 `SSH <user@ip>`（附加状态后缀或非空远端 OSC 标题），否则 OSC 标题 → cwd → `pane N`。
 fn pane_display_title(id: PaneId, pane: &Pane) -> String {
-    if let Some(target) = pane.remote_display_target() {
-        let osc = pane
-            .terminal
-            .title()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        return match osc {
-            Some(osc) => format!("{}{target} · {osc}", text::PANE_REMOTE_PREFIX),
-            None => format!("{}{target}", text::PANE_REMOTE_PREFIX),
+    if let Some(remote) = pane.remote.as_ref() {
+        return match &remote.status {
+            PaneRemoteStatus::Connected => {
+                let osc = pane
+                    .terminal
+                    .title()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                match osc {
+                    Some(osc) => {
+                        format!(
+                            "{}{} · {osc}",
+                            text::PANE_REMOTE_PREFIX,
+                            remote.display_target
+                        )
+                    }
+                    None => format!("{}{}", text::PANE_REMOTE_PREFIX, remote.display_target),
+                }
+            }
+            PaneRemoteStatus::Connecting { .. } => format!(
+                "{}{}{}",
+                text::PANE_REMOTE_PREFIX,
+                remote.display_target,
+                text::PANE_REMOTE_CONNECTING_SUFFIX
+            ),
+            PaneRemoteStatus::Disconnected { .. } => format!(
+                "{}{}{}",
+                text::PANE_REMOTE_PREFIX,
+                remote.display_target,
+                text::PANE_REMOTE_DISCONNECTED_SUFFIX
+            ),
         };
     }
     text::pane_title(id, pane.terminal.title(), pane.cwd_label.as_deref())
@@ -697,5 +727,35 @@ mod tests {
             !top.contains("/tmp/local-ws"),
             "remote pane must hide local workspace path: {top:?}"
         );
+    }
+
+    #[test]
+    fn remote_pane_top_border_colors_connected_connecting_and_disconnected() {
+        let mut state = AppState::demo();
+        let id = state.active_tab().layout.focus();
+
+        // Connecting: 黄色 SSH + (connecting…)
+        state.pane_mut_anywhere(id).expect("pane").remote =
+            Some(crate::app::state::PaneRemoteState {
+                host_id: "h1".into(),
+                display_target: "root@10.0.0.1".into(),
+                status: PaneRemoteStatus::Connecting { connect_id: 1 },
+            });
+        let top = render_top_row(&state, 60);
+        assert!(top.contains("SSH root@10.0.0.1 (connecting…)"), "{top:?}");
+        let buf = render_pane_buffer(&state, 60);
+        assert_eq!(buf[(2, 0)].fg, Color::Yellow);
+
+        // Disconnected: 红色 SSH + (disconnected)
+        state.pane_mut_anywhere(id).expect("pane").remote =
+            Some(crate::app::state::PaneRemoteState {
+                host_id: "h1".into(),
+                display_target: "root@10.0.0.1".into(),
+                status: PaneRemoteStatus::Disconnected { reason: None },
+            });
+        let top = render_top_row(&state, 60);
+        assert!(top.contains("SSH root@10.0.0.1 (disconnected)"), "{top:?}");
+        let buf = render_pane_buffer(&state, 60);
+        assert_eq!(buf[(2, 0)].fg, Color::Red);
     }
 }

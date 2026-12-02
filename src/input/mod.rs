@@ -530,10 +530,15 @@ fn overlay_key(key: KeyEvent, kind: OverlayKind) -> Option<OverlayKey> {
             KeyCode::Char('r' | 'R') if ctrl => Some(OverlayKey::Refresh),
             _ => overlay_text_edit_key(key),
         },
-        OverlayKind::Rename
-        | OverlayKind::NewWorkspace
-        | OverlayKind::NewNode
-        | OverlayKind::ConfirmClose => match key.code {
+        OverlayKind::NewWorkspace => match key.code {
+            KeyCode::Esc => Some(OverlayKey::Esc),
+            KeyCode::Enter => Some(OverlayKey::Enter),
+            KeyCode::Tab | KeyCode::BackTab => Some(OverlayKey::Tab),
+            KeyCode::Up => Some(OverlayKey::Up),
+            KeyCode::Down => Some(OverlayKey::Down),
+            _ => overlay_text_edit_key(key),
+        },
+        OverlayKind::Rename | OverlayKind::NewNode | OverlayKind::ConfirmClose => match key.code {
             KeyCode::Esc => Some(OverlayKey::Esc),
             KeyCode::Enter => Some(OverlayKey::Enter),
             KeyCode::Up if kind == OverlayKind::ConfirmClose => Some(OverlayKey::Up),

@@ -144,6 +144,8 @@ pub enum PaneRemoteStatus {
     Connecting { connect_id: u64 },
     /// 已切换至远端 SSH 控制台。
     Connected,
+    /// 远程工作区窗格的断开/失败终态：停留在远程壳中等待重连，绝不回落本机 shell。
+    Disconnected { reason: Option<String> },
 }
 
 /// 窗格当前关联的远程连接元信息（纯运行时内存，重启恢复本地终端）。
@@ -321,12 +323,30 @@ impl Pane {
         )
     }
 
+    /// 窗格是否处于远程断开/失败终态。
+    pub fn is_remote_disconnected(&self) -> bool {
+        matches!(
+            self.remote.as_ref().map(|r| &r.status),
+            Some(PaneRemoteStatus::Disconnected { .. })
+        )
+    }
+
+    /// 窗格是否持有任意远程连接态（Connecting / Connected / Disconnected）。
+    pub fn has_remote_state(&self) -> bool {
+        self.remote.is_some()
+    }
+
     /// 窗格处于远程连接态时的展示目标（`user@ip` 或 `user@ip:port`）。
     pub fn remote_display_target(&self) -> Option<&str> {
         self.remote
             .as_ref()
             .filter(|r| r.status == PaneRemoteStatus::Connected)
             .map(|r| r.display_target.as_str())
+    }
+
+    /// 窗格在任意远程阶段下用于顶边框渲染的目标文本。
+    pub fn remote_header_target(&self) -> Option<&str> {
+        self.remote.as_ref().map(|r| r.display_target.as_str())
     }
 
     /// 构造右侧容器全局 `Web` 面板专用的纯内存 `Lx` 占位窗格（不启动 PTY）。

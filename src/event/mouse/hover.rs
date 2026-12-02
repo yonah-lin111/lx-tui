@@ -170,6 +170,14 @@ pub(crate) fn handle_mouse_moved(
                 *dirty = true;
             }
         }
+        if let Some(Overlay::NewWorkspace(dialog)) = state.overlay.as_ref() {
+            let hovered = ui::overlay::new_workspace_shell(*screen, dialog).and_then(|shell| {
+                ui::overlay::new_workspace_tab_at(&shell, mouse.column, mouse.row)
+            });
+            if update::hover_new_workspace_tab(state, hovered) {
+                *dirty = true;
+            }
+        }
         if update::set_prompt_tree_hover(state, None) {
             *dirty = true;
         }

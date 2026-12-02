@@ -77,6 +77,7 @@ fn missing_directory_entry_renders_in_error_color_and_git_tree_renders_connector
                 branch: Some("dev".into()),
                 main_branch: Some("dev".into()),
             }),
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "workspace-history-list".into(),
@@ -92,6 +93,7 @@ fn missing_directory_entry_renders_in_error_color_and_git_tree_renders_connector
                 branch: Some("feature/workspace-history-list".into()),
                 main_branch: Some("dev".into()),
             }),
+            remote_host_id: None,
         },
     ];
     state.workspace_history.mode = WorkspaceMode::History;
@@ -178,6 +180,7 @@ fn dragged_history_item_renders_selection_across_full_row() {
             position: 0,
             trusted: true,
             git: None,
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "beta".into(),
@@ -187,6 +190,7 @@ fn dragged_history_item_renders_selection_across_full_row() {
             position: 1,
             trusted: true,
             git: None,
+            remote_host_id: None,
         },
     ];
     state.workspace_history.mode = WorkspaceMode::History;
@@ -256,6 +260,7 @@ fn history_marks_entries_after_group_parent() {
             position: 0,
             trusted: true,
             git: None,
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "repo".into(),
@@ -271,6 +276,7 @@ fn history_marks_entries_after_group_parent() {
                 branch: None,
                 main_branch: None,
             }),
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "feat-a".into(),
@@ -286,6 +292,7 @@ fn history_marks_entries_after_group_parent() {
                 branch: Some("feat-a".into()),
                 main_branch: None,
             }),
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "detached".into(),
@@ -301,6 +308,7 @@ fn history_marks_entries_after_group_parent() {
                 branch: None,
                 main_branch: None,
             }),
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "git-flat".into(),
@@ -316,6 +324,7 @@ fn history_marks_entries_after_group_parent() {
                 branch: Some("topic".into()),
                 main_branch: Some("topic".into()),
             }),
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "gone".into(),
@@ -325,6 +334,7 @@ fn history_marks_entries_after_group_parent() {
             position: 5,
             trusted: true,
             git: None,
+            remote_host_id: None,
         },
     ];
     state.workspace_history.mode = WorkspaceMode::History;
@@ -515,6 +525,7 @@ fn drop_index_clamps_blank_area_to_last_item() {
             position: index as i64,
             trusted: true,
             git: None,
+            remote_host_id: None,
         })
         .collect();
     state.workspace_history.mode = WorkspaceMode::History;
@@ -559,6 +570,7 @@ fn group_toggle_is_disabled_while_searching() {
                 branch: Some("dev".into()),
                 main_branch: Some("dev".into()),
             }),
+            remote_host_id: None,
         },
         WorkspaceHistoryEntry {
             name: "feat".into(),
@@ -574,6 +586,7 @@ fn group_toggle_is_disabled_while_searching() {
                 branch: Some("feat".into()),
                 main_branch: Some("dev".into()),
             }),
+            remote_host_id: None,
         },
     ];
     state.workspace_history.mode = WorkspaceMode::History;
