@@ -27,6 +27,16 @@ pub fn todo_bound_bracket() -> Style {
     Style::default().fg(Color::Indexed(214))
 }
 
+/// `/addTodo` 选择器：当前页已绑定标签（与左侧 `❯` 一致的青色强调色）。
+pub fn todo_chooser_current_tag() -> Style {
+    accent()
+}
+
+/// `/addTodo` 选择器：其他页已绑定标签（与已绑定状态框方括号一致的橙色 Amber）。
+pub fn todo_chooser_bound_tag() -> Style {
+    todo_bound_bracket()
+}
+
 /// 聚合组树形连接符样式（`┌─ / ├─ / └─ / │`）：跟随整组状态着色，但已完成时不加删除线以免糊掉框线。
 pub fn todo_group_connector(status: TodoStatus) -> Style {
     match status {

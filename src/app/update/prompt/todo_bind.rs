@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use ratatui::layout::Rect;
 
 use crate::app::effects::Effect;
-use crate::app::markdown::{self, SlashItem, TemplateStatus, TodoChooserEntry, TodoChooserTab};
+use crate::app::markdown::{
+    self, SlashItem, TemplateStatus, TodoBindState, TodoChooserEntry, TodoChooserTab,
+};
 use crate::app::prompt::geometry::{body_text_rect, bound_todo_layout, prompt_body_rect};
 use crate::app::prompt::todo_selection::{TodoBarSelection, TodoTextPos};
 use crate::app::prompt::{PromptEditing, PromptMode, PromptPageId, PromptTodoAction};
@@ -759,6 +761,22 @@ fn current_prompt_workspace_todos_empty(state: &AppState) -> bool {
     }
 }
 
+fn todo_candidate_bind_state(
+    state: &AppState,
+    candidate: &crate::app::state::todo::TodoBindCandidate,
+    current_page_binding: Option<&PromptTodoBinding>,
+) -> TodoBindState {
+    if current_page_binding
+        .is_some_and(|binding| state.binding_matches_candidate(candidate, binding))
+    {
+        TodoBindState::BoundCurrent
+    } else if state.is_todo_candidate_bound(candidate) {
+        TodoBindState::BoundOther
+    } else {
+        TodoBindState::Unbound
+    }
+}
+
 fn build_todo_chooser_items_for_tab(
     state: &AppState,
     tab: TodoChooserTab,
@@ -778,13 +796,13 @@ fn build_todo_chooser_items_for_tab(
             continue;
         }
         let target_binding = candidate.binding();
-        let is_bound = bound.as_ref() == Some(&target_binding);
+        let bind_state = todo_candidate_bind_state(state, candidate, bound.as_ref());
         items.push(SlashItem::todo_entry(TodoChooserEntry {
             binding: target_binding,
             status: candidate.status(),
             priority: candidate.priority(),
             lines: candidate.member_lines(),
-            bound: is_bound,
+            bind_state,
         }));
     }
     if items.is_empty() {
@@ -800,3 +818,5 @@ fn build_todo_chooser_items_for_tab(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_bound_marker;

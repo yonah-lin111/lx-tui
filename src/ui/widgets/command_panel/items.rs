@@ -45,6 +45,7 @@ pub(super) fn tree_row_width(item: &CommandItem<'_>) -> Option<usize> {
     let CommandItem::TreeRow {
         status,
         badge,
+        bind_tag,
         prefix1,
         line1,
         prefix2,
@@ -55,7 +56,12 @@ pub(super) fn tree_row_width(item: &CommandItem<'_>) -> Option<usize> {
     else {
         return None;
     };
-    let w_meta = status.width() + text::IDENTITY_SEPARATOR.width() + badge.width();
+    let tag_w = if bind_tag.is_empty() {
+        0
+    } else {
+        COLUMN_GAP + bind_tag.width()
+    };
+    let w_meta = status.width() + text::IDENTITY_SEPARATOR.width() + badge.width() + tag_w;
     let w1 = if prefix1.is_empty() && line1.is_empty() {
         0
     } else {
@@ -323,8 +329,11 @@ fn render_item(
         CommandItem::TreeRow {
             status,
             status_style,
+            bracket_style,
             badge,
             badge_style,
+            bind_tag,
+            bind_tag_style,
             prefix1,
             line1,
             prefix2,
@@ -341,9 +350,26 @@ fn render_item(
             if marker > 0 {
                 meta_spans.push(Span::styled(marker_span, marker_style));
             }
-            meta_spans.push(Span::styled(*status, *status_style));
+            if let Some(b_style) = *bracket_style {
+                let mut chars = status.chars();
+                if let (Some(open), Some(mid), Some(close), None) =
+                    (chars.next(), chars.next(), chars.next(), chars.next())
+                {
+                    meta_spans.push(Span::styled(open.to_string(), b_style));
+                    meta_spans.push(Span::styled(mid.to_string(), *status_style));
+                    meta_spans.push(Span::styled(close.to_string(), b_style));
+                } else {
+                    meta_spans.push(Span::styled(*status, *status_style));
+                }
+            } else {
+                meta_spans.push(Span::styled(*status, *status_style));
+            }
             meta_spans.push(Span::styled(text::IDENTITY_SEPARATOR, style::muted()));
             meta_spans.push(Span::styled(*badge, *badge_style));
+            if !bind_tag.is_empty() {
+                meta_spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
+                meta_spans.push(Span::styled(*bind_tag, *bind_tag_style));
+            }
             let mut lines = vec![Line::from(meta_spans)];
             let indent = " ".repeat(lead + marker);
             if !prefix1.is_empty() || !line1.is_empty() {

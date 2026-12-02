@@ -385,6 +385,30 @@ impl CommandSource {
     }
 }
 
+/// `/addTodo` 选择器条目的 Prompt 绑定状态（全局口径 + 区分当前页）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TodoBindState {
+    /// 未被任何 Prompt 页绑定。
+    #[default]
+    Unbound,
+    /// 已被其他 Prompt 页绑定（跨工作区 / 其他分页 / 临时页 / 聚合组成员均计入）。
+    BoundOther,
+    /// 已绑定到当前正在编辑的 Prompt 页（同时计入 `CommandPanelView.current` 显示左侧 `❯`）。
+    BoundCurrent,
+}
+
+impl TodoBindState {
+    /// 是否已被任意 Prompt 页绑定（用于点亮橙色方括号）。
+    pub const fn is_bound(self) -> bool {
+        !matches!(self, Self::Unbound)
+    }
+
+    /// 是否绑定在当前正在编辑的 Prompt 页。
+    pub const fn is_current(self) -> bool {
+        matches!(self, Self::BoundCurrent)
+    }
+}
+
 /// `/addTodo` 二级选择器条目载荷（含展示所需状态、优先级与行文本，纯内存快照）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TodoChooserEntry {
@@ -393,7 +417,7 @@ pub struct TodoChooserEntry {
     pub priority: crate::db::todo::TodoPriority,
     /// 单条时为 1 项，聚合组为各成员单行文本列表。
     pub lines: Vec<String>,
-    pub bound: bool,
+    pub bind_state: TodoBindState,
 }
 
 /// 候选命令的插入动作。

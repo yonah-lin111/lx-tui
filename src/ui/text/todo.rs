@@ -19,6 +19,10 @@ pub const TODO_SCOPE_NO_MATCHES: &str = "no matching workspaces";
 pub const TODO_CHOOSER_TAB_WORKSPACE: &str = "Workspace";
 pub const TODO_CHOOSER_TAB_WORKSPACE_EMPTY: &str = "Workspace (none)";
 pub const TODO_CHOOSER_TAB_GLOBAL: &str = "Global";
+/// `/addTodo` 选择器：已绑定到当前正在编辑 Prompt 页的短标签。
+pub const TODO_CHOOSER_TAG_CURRENT: &str = "[current]";
+/// `/addTodo` 选择器：已被其他 Prompt 页绑定的短标签。
+pub const TODO_CHOOSER_TAG_BOUND: &str = "[bound]";
 
 /// 状态框（三态各 3 列；`[ ]` 内含一个空格，与 markdown 任务列表口径一致）。
 pub const TODO_STATUS_TODO: &str = "[ ]";

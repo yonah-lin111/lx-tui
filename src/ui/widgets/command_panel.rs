@@ -52,8 +52,13 @@ pub enum CommandItem<'a> {
     TreeRow {
         status: &'a str,
         status_style: Style,
+        /// 已绑定时状态框左右方括号 `[` / `]` 的高亮样式（橙色）；未绑定为 `None`。
+        bracket_style: Option<Style>,
         badge: &'a str,
         badge_style: Style,
+        /// 状态行右侧可选绑定标签（`"[current]"` / `"[bound]"`，未绑定为空串 `""`）。
+        bind_tag: &'a str,
+        bind_tag_style: Style,
         prefix1: &'a str,
         line1: &'a str,
         prefix2: &'a str,
