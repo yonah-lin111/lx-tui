@@ -31,19 +31,19 @@
 
 **目标**：为 `Prompt` 引入 `PromptFeatures`（`FULL` / `DOCS`），精确门控 `/` 斜杠与 `&&&`/`+++` 模板块，零复制提供 Docs 所需的全部编辑与三大面板内核。
 
-- [ ] `src/app/prompt.rs`：
+- [x] `src/app/prompt.rs`：
   - 新增 `PromptFeatures { pub slash: bool, pub templates: bool }`（`FULL` / `DOCS`）；
   - `Prompt` 新增 `features: PromptFeatures`、`Prompt::with_features(id, features)`、`Prompt::new_docs(id)`、`Prompt::features(&self)`；
   - `protected_edit` 在 `!self.features.templates` 时直接返回 `false`；
   - `settle_panels` 在 `!self.features.slash` 时跳过 `refresh_slash_panel()`。
-- [ ] `src/app/prompt/panel.rs`：`refresh_slash_panel` 首行在 `!self.features.slash` 时清空 `self.slash` 并返回。
-- [ ] `src/app/prompt/viewport.rs`：`visual_rows` 与 `line_gutter` 在 `!self.features.templates` 时跳过 `markdown::block_scan` 与 block gutter 计算。
-- [ ] `src/app/prompt/mention.rs`：`MentionState` 增加 `allow_block_binding: bool`（默认 `true`，`Prompt::new_docs` 置 `false`），`block_binding` 在关闭时早退 `None`。
-- [ ] `src/app/prompt/refer.rs`：`refresh_refer_panel` 在 `!self.features.templates` 时使用纯全文作用域 `vec![0..masked.len()]`（配合 `refer_shortcut.rs` 无模板结构行拦截的触发辅助），保证全篇文档内 `@` 引用均可快捷复用。
-- [ ] `src/ui/right_panel/prompt/mod.rs`：
-  - `render_with_paste_items` 在 `!prompt.features().templates` 时传空 `infos`、跳过 `render_block_buttons` / `render_template_buttons`；
+- [x] `src/app/prompt/panel.rs`：`refresh_slash_panel` 首行在 `!self.features.slash` 时清空 `self.slash` 并返回。
+- [x] `src/app/prompt/viewport.rs`：`visual_rows` 与 `line_gutter` 在 `!self.features.templates` 时跳过 `markdown::block_scan` 与 block gutter 计算。
+- [x] `src/app/prompt/mention.rs`：`MentionState` 增加 `allow_block_binding: bool`（默认 `true`，`Prompt::new_docs` 置 `false`），`block_binding` 在关闭时早退 `None`。
+- [x] `src/app/prompt/refer.rs`：`refresh_refer_panel` 在 `!self.features.templates` 时使用纯全文作用域（配合 `refer_shortcut.rs` 无模板结构行拦截的触发辅助 `refer_trigger_plain`），保证全篇文档内 `@` 引用均可快捷复用。
+- [x] `src/ui/right_panel/prompt/mod.rs`：
+  - `render_with_paste_items` 在 `!prompt.features().templates` 时传空 `infos`、跳过 `render_block_buttons` / `render_template_buttons`（并走 `ui::markdown::scan_plain`）；
   - 空文本占位文案按 `prompt.features().templates` 区分 `PROMPT_PLACEHOLDER` 与 `DOCS_PLACEHOLDER`。
-- [ ] 新增门控单测：验证 `Prompt::new_docs` 下 `/` 不弹面板、`&&&`/`+++` 按普通文本折行且无保护行/无块按钮，`@` 提及四 Tab / `References` 全文复用 / `md` `#` 块面板 / 粘贴面板均正常；现有 `Prompt` 测试 100% 不变。
+- [x] 新增门控单测：验证 `Prompt::new_docs` 下 `/` 不弹面板、`&&&`/`+++` 按普通文本折行且无保护行/无块按钮，`@` 提及四 Tab / `References` 全文复用 / `md` `#` 块面板 / 粘贴面板均正常；现有 `Prompt` 测试 100% 不变。
 
 **验收**：`rtk cargo test app::prompt`、`rtk cargo test ui::right_panel::prompt` 全绿。
 

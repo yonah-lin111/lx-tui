@@ -718,6 +718,10 @@ impl Prompt {
     /// 同步：光标离开该行或该行文本变化即关闭（对齐 lx-agent 的二级面板同步），
     /// 关闭不改文本（`Esc` 同样只关闭）。
     pub(super) fn refresh_slash_panel(&mut self) {
+        if !self.features.slash {
+            self.slash = None;
+            return;
+        }
         let masked = crate::app::paste::mask_pasted_text(&self.text);
         if self.worktree_chooser_open() {
             let anchored = self

@@ -81,10 +81,39 @@ pub enum PromptTodoAction {
     SetBinding(Option<crate::db::PromptTodoBinding>),
 }
 
+/// 编辑器特性开关：Prompt 开启完整能力；Docs 仅保留基础 Markdown、@ 提及、References、md 块与粘贴面板。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromptFeatures {
+    /// 是否启用 `/` 斜杠模板命令面板。
+    pub slash: bool,
+    /// 是否启用 `&&&` / `+++` 模板块与补充块（视觉边框、gutter、保护行、块按钮与 worktree 块绑定）。
+    pub templates: bool,
+}
+
+impl PromptFeatures {
+    /// Prompt 完整能力。
+    pub const FULL: Self = Self {
+        slash: true,
+        templates: true,
+    };
+    /// Docs 全局笔记能力：禁用 `/` 斜杠与 `&&&`/`+++` 模板块。
+    pub const DOCS: Self = Self {
+        slash: false,
+        templates: false,
+    };
+}
+
+impl Default for PromptFeatures {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
 /// prompt 右栏：全局面板标识与可编辑 markdown 文本状态。
 #[derive(Debug)]
 pub struct Prompt {
     id: PaneId,
+    features: PromptFeatures,
     text: String,
     /// 光标字节偏移；始终位于字符边界。
     cursor: usize,
@@ -201,10 +230,21 @@ enum EditKind {
 }
 
 impl Prompt {
-    /// 创建空编辑器。
+    /// 创建空编辑器（完整 Prompt 能力）。
     pub fn new(id: PaneId) -> Self {
+        Self::with_features(id, PromptFeatures::FULL)
+    }
+
+    /// 创建 Docs 全局笔记编辑器（禁用 `/` 斜杠与 `&&&`/`+++` 模板块）。
+    pub fn new_docs(id: PaneId) -> Self {
+        Self::with_features(id, PromptFeatures::DOCS)
+    }
+
+    /// 按特性开关创建编辑器。
+    pub fn with_features(id: PaneId, features: PromptFeatures) -> Self {
         Self {
             id,
+            features,
             text: String::new(),
             cursor: 0,
             scroll: 0,
@@ -218,7 +258,7 @@ impl Prompt {
             custom: Vec::new(),
             worktree_available: false,
             page_todo_bound: false,
-            mention: MentionState::default(),
+            mention: MentionState::with_block_binding(features.templates),
             paste: PasteState::default(),
             text_paste: TextPasteState::default(),
             expanded_pastes: ExpandedPastes::default(),
@@ -232,6 +272,11 @@ impl Prompt {
             revision: 0,
             autosave: None,
         }
+    }
+
+    /// 面板特性开关。
+    pub fn features(&self) -> PromptFeatures {
+        self.features
     }
 
     /// 面板标识；文本选择按此标识归属。
@@ -795,6 +840,9 @@ impl Prompt {
 
     /// 编辑是否触碰受保护的绑定行或标题行；触碰时拒绝该次编辑。
     fn protected_edit(&self, from: usize, to: usize) -> bool {
+        if !self.features.templates {
+            return false;
+        }
         let masked = crate::app::paste::mask_pasted_text(&self.text);
         markdown::edit_touches_worktree_line(&masked, from, to)
             || markdown::edit_touches_title_line(&masked, from, to)
@@ -896,10 +944,14 @@ impl Prompt {
             self.panel = None;
             return;
         }
-        self.refresh_slash_panel();
-        if self.slash.is_some() {
-            self.panel = None;
-            return;
+        if self.features.slash {
+            self.refresh_slash_panel();
+            if self.slash.is_some() {
+                self.panel = None;
+                return;
+            }
+        } else {
+            self.slash = None;
         }
         self.refresh_panel();
     }

@@ -163,6 +163,15 @@ fn is_refer_word_char(ch: char) -> bool {
 /// 触发条件：至少 2 个路径字符、位于单词边界之后且不以 `@` 开头、不在围栏代码块、
 /// 不在引用标记内部、不在模板块结构行（起止行、标题/绑定分割行）上。
 pub fn refer_trigger(text: &str, cursor: usize) -> Option<ReferTrigger> {
+    refer_trigger_inner(text, cursor, true)
+}
+
+/// 纯文本模式（无模板块结构约束）的光标前快捷触发，供 Docs 编辑器使用。
+pub fn refer_trigger_plain(text: &str, cursor: usize) -> Option<ReferTrigger> {
+    refer_trigger_inner(text, cursor, false)
+}
+
+fn refer_trigger_inner(text: &str, cursor: usize, respect_templates: bool) -> Option<ReferTrigger> {
     if cursor > text.len() || !text.is_char_boundary(cursor) {
         return None;
     }
@@ -170,20 +179,22 @@ pub fn refer_trigger(text: &str, cursor: usize) -> Option<ReferTrigger> {
     if super::open_fence(&text[..line_start]).is_some() {
         return None;
     }
-    let line = text[..cursor].matches('\n').count();
-    if is_structural_line(text, line) {
-        return None;
-    }
-    if let Some(block) = super::block_at(text, cursor)
-        && (block.role != super::BlockRole::Middle || block.separator)
-    {
-        return None;
-    }
-    let infos = template_line_infos(text);
-    if let Some(info) = infos.get(line).copied().flatten()
-        && (info.role != TemplateLineRole::Middle || info.separator)
-    {
-        return None;
+    if respect_templates {
+        let line = text[..cursor].matches('\n').count();
+        if is_structural_line(text, line) {
+            return None;
+        }
+        if let Some(block) = super::block_at(text, cursor)
+            && (block.role != super::BlockRole::Middle || block.separator)
+        {
+            return None;
+        }
+        let infos = template_line_infos(text);
+        if let Some(info) = infos.get(line).copied().flatten()
+            && (info.role != TemplateLineRole::Middle || info.separator)
+        {
+            return None;
+        }
     }
     let mut start = cursor;
     for (offset, ch) in text[..cursor].char_indices().rev() {

@@ -212,6 +212,8 @@ pub const PROMPT_DEFAULT_NAME: &str = "New prompt";
 pub const PROMPT_FOLDER_DEFAULT_NAME: &str = "New folder";
 /// prompt 编辑器空内容时的输入说明占位。
 pub const PROMPT_PLACEHOLDER: &str = "Write your prompt…";
+/// Docs 编辑器空内容时的输入说明占位。
+pub const DOCS_PLACEHOLDER: &str = "Write notes... (# md, @ files)";
 
 // ===== 布局标签、右键菜单与模态弹窗 =====
 

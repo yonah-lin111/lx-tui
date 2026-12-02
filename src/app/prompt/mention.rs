@@ -174,6 +174,8 @@ pub struct MentionState {
     ref_viewport: Option<usize>,
     /// 当前触发区间与查询词。
     trigger: Option<markdown::MentionTrigger>,
+    /// 是否解析 `&&&` 块内的 `{wt:...}` 取根选择；Docs 编辑器禁用。
+    allow_block_binding: bool,
 }
 
 impl Default for MentionState {
@@ -202,6 +204,7 @@ impl Default for MentionState {
             ref_anchor: 0,
             ref_viewport: None,
             trigger: None,
+            allow_block_binding: true,
         }
     }
 }
@@ -220,6 +223,14 @@ impl MentionRootChoice {
 }
 
 impl MentionState {
+    /// 按是否启用模板块 worktree 绑定构造状态。
+    pub(super) fn with_block_binding(allow_block_binding: bool) -> Self {
+        Self {
+            allow_block_binding,
+            ..Self::default()
+        }
+    }
+
     /// 当前面板；未打开时为 None。
     pub fn panel(&self) -> Option<&MentionPanel> {
         self.panel.as_ref()
@@ -456,6 +467,9 @@ impl MentionState {
 
     /// 光标所在块的 worktree 绑定；无块或无绑定返回 None。
     pub fn block_binding(&self, text: &str, cursor: usize) -> Option<WorktreeBinding> {
+        if !self.allow_block_binding {
+            return None;
+        }
         let (_, branch) = block_worktree_branch(text, cursor)?;
         let Some(candidates) = self.worktree_candidates.as_ref() else {
             // 候选未加载：绑定存在但结果未知，按缺失处理（调用方触发加载）。
@@ -918,7 +932,11 @@ impl MentionState {
         // 绑定签名变化（换块、改分支、脱离块）才复位取根选择；签名随会话记录，
         // 同一会话内的重算不得复位：事件层每次按键都会先同步根并走到这里，
         // 否则选择器高亮每次都被打回 main（键盘选 wt 按回车写成 main）。
-        let binding = markdown::block_worktree_branch(text, cursor);
+        let binding = if self.allow_block_binding {
+            markdown::block_worktree_branch(text, cursor)
+        } else {
+            None
+        };
         if self.choice_binding.as_ref() != binding.as_ref() {
             if self.choice.take().is_some() {
                 self.cache = None;
