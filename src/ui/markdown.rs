@@ -125,6 +125,14 @@ pub fn scan(text: &str) -> Vec<Vec<Token>> {
         .collect()
 }
 
+/// 纯 Markdown 扫描（忽略 `&&&`/`+++` 模板块结构），供 Docs 编辑器使用。
+pub fn scan_plain(text: &str) -> Vec<Vec<Token>> {
+    let mut state = ScanState::default();
+    text.split('\n')
+        .map(|line| scan_line(line, None, &mut state))
+        .collect()
+}
+
 /// 跨行扫描状态：围栏的开合与定界符（块归属由 `block_scan` 提供）。
 #[derive(Debug, Default, Clone, Copy)]
 struct ScanState {

@@ -24,6 +24,51 @@ pub(crate) fn reload_custom_commands(state: &mut AppState, force: bool) -> bool 
     changed
 }
 
+/// 重载 Docs 全局 `/` 自定义纯 Markdown 命令；命令集变化时返回 true。
+pub(crate) fn reload_docs_commands(state: &mut AppState, force: bool) -> bool {
+    if !force {
+        return false;
+    }
+    let (items, _) = docs_commands_for();
+    let changed = items != state.docs.custom_commands().to_vec();
+    state.docs.set_custom_commands(items);
+    changed
+}
+
+/// 装载全局 Docs `/` 自定义纯 Markdown 命令与设置页视图快照。
+pub(crate) fn docs_commands_for() -> (
+    Vec<crate::app::markdown::SlashItem>,
+    Vec<crate::settings::service::DocsCommandView>,
+) {
+    let user_root = match crate::config::user_data_root() {
+        Ok(root) => root,
+        Err(_) => return (Vec::new(), Vec::new()),
+    };
+    let (records, _errors) = crate::settings::docs_commands::list_docs_commands(&user_root);
+    let views = records
+        .iter()
+        .map(crate::settings::service::DocsCommandView::of)
+        .collect();
+    let items = records
+        .iter()
+        .map(|record| {
+            crate::app::markdown::SlashItem::custom_markdown(
+                &record.name,
+                crate::app::markdown::CommandSource::User,
+                crate::app::markdown::SlashScope::Global,
+                &record.body,
+                &record.description,
+            )
+        })
+        .collect();
+    (items, views)
+}
+
+/// 设置页 Docs 命令快照。
+pub(crate) fn docs_command_views() -> Vec<crate::settings::service::DocsCommandView> {
+    docs_commands_for().1
+}
+
 /// 依据显示中 prompt 的工作区装载有效自定义命令与设置页视图快照。
 pub(crate) fn custom_commands_for(
     state: &AppState,
@@ -248,6 +293,42 @@ fn validate_referenced_path(
         return Err(PathValidation::Duplicate);
     }
     Ok(canonical)
+}
+
+/// 同步 Docs 的 `@` 提及扫描根到当前激活工作区。
+pub(crate) fn sync_docs_mention_root(state: &mut AppState) -> bool {
+    let next = state.docs_mention_root();
+    let changed = state.docs.mention_root() != next.as_deref();
+    if changed {
+        state.docs.set_mention_root(next);
+    }
+    changed
+}
+
+/// Docs `@` 面板需要缓存且无在途扫描时，发起后台扫描并投递回主循环。
+pub(crate) fn pump_docs_mention_scan(
+    state: &mut AppState,
+    sender: &mpsc::UnboundedSender<AppEvent>,
+) {
+    if !state.docs_focused()
+        || state.right_tab != crate::app::state::RightTab::Docs
+        || update::docs_tree_mode(state)
+    {
+        return;
+    }
+    let editor = state.docs.id();
+    let Some((generation, root)) = state.docs.take_mention_scan_request() else {
+        return;
+    };
+    let sender = sender.clone();
+    tokio::task::spawn_blocking(move || {
+        let entries = crate::files::scan(&root);
+        let _ = sender.send(AppEvent::DocsMentionScanned {
+            editor,
+            generation,
+            entries,
+        });
+    });
 }
 
 /// `@` 提及面板需要缓存且无在途扫描时，发起后台扫描并投递回主循环（未聚焦不扫）。

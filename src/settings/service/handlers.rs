@@ -2,7 +2,7 @@
 
 mod json;
 
-use json::json_object_pairs;
+pub(super) use json::json_object_pairs;
 
 use super::models;
 use super::{MAX_BODY_BYTES, MAX_HEADER_BYTES, ServiceState, SettingsEvent, ai_path, page};
@@ -264,6 +264,9 @@ pub async fn route(request: &Request, state: &Arc<ServiceState>) -> Response {
             command_request(request, path, state)
         }
         ("GET", "/api/commands") => commands_json(state),
+        (_, path) if path == "/api/docs-commands" || path.starts_with("/api/docs-commands/") => {
+            super::docs_commands::route(request, path, state)
+        }
         (_, path) if path.starts_with("/api/models/") => models::route(request, state).await,
         (_, path) if path.starts_with("/api/mcp") => super::mcp::route(request, state).await,
         (_, path) if path.starts_with("/api/hooks") => super::hooks::route(request, state).await,
@@ -341,6 +344,7 @@ fn state_json(state: &ServiceState) -> Response {
         }
     };
     let commands = state.commands();
+    let docs_commands = super::docs_commands::load_docs_commands_views(state);
     // 页面需要能展示当前 Key；读取失败时退回默认 Key，不让整个设置页失效。
     let web_search = load_ai_settings(state)
         .map(|settings| settings.web_search)
@@ -348,7 +352,7 @@ fn state_json(state: &ServiceState) -> Response {
     Response::json(
         200,
         format!(
-            "{{\"config\":{},\"paste_meta\":{},\"logging\":{},\"web_search\":{},\"commands\":[{}],\"project_available\":false}}",
+            "{{\"config\":{},\"paste_meta\":{},\"logging\":{},\"web_search\":{},\"commands\":[{}],\"docs_commands\":[{}],\"project_available\":false}}",
             config_json(&config),
             paste_meta_json(),
             super::logs::logging_json(),
@@ -356,6 +360,11 @@ fn state_json(state: &ServiceState) -> Response {
             commands
                 .iter()
                 .map(command_view_json)
+                .collect::<Vec<_>>()
+                .join(","),
+            docs_commands
+                .iter()
+                .map(super::docs_commands::docs_command_view_json)
                 .collect::<Vec<_>>()
                 .join(",")
         ),

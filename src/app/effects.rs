@@ -144,6 +144,8 @@ pub enum Effect {
     },
     /// 删除引用文件夹记录（仅移除记录，不动磁盘内容）。
     DeleteReferencedFolder { workspace: PathBuf, id: i64 },
+    /// 全局 Docs 持久化效应（文件夹与文档条目 CRUD、移动与内容保存）。
+    Docs(crate::app::docs::DocsEffect),
     /// 复制文本到系统剪贴板并弹出反馈 toast。
     ///
     /// `anchor` 决定 toast 位置：`None` 走屏幕顶部居中；`Some(pane)` 落在该窗格

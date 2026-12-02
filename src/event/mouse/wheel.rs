@@ -324,6 +324,9 @@ pub(crate) fn handle_mouse_wheel(
         }
         return;
     }
+    if super::docs::handle_docs_drag_wheel(mouse, state, view, dirty) {
+        return;
+    }
     if state.overlay.is_none()
         && state.prompt_drag.is_some()
         && view.right_panel.width > crate::tiling::COLLAPSED_STRIP
@@ -424,19 +427,29 @@ pub(crate) fn handle_mouse_wheel(
         }
         return;
     }
-    // prompt 拖拽选区：滚轮滚动视口，锚点钉在文本上，终点跟到鼠标。
+    // prompt/docs 拖拽选区：滚轮滚动视口，锚点钉在文本上，终点跟到鼠标。
     if let Some(selection) = state.selection
         && selection.is_dragging()
     {
-        if let Some(direction) = vertical_wheel_direction(mouse.kind)
-            && let Some((_, rect)) = rects.iter().find(|(id, _)| *id == selection.pane())
-        {
-            let inner = pane_content_inner(state, view, selection.pane(), state.pane_inner(*rect));
-            if inner.width > 0 && inner.height > 0 {
-                let row = mouse.row.clamp(inner.y, inner.bottom() - 1) - inner.y;
-                let col = mouse.column.clamp(inner.x, inner.right() - 1) - inner.x;
-                if update::wheel_prompt_selection(state, direction, row, col) {
-                    *dirty = true;
+        if let Some(direction) = vertical_wheel_direction(mouse.kind) {
+            if selection.pane() == state.docs.id() {
+                let inner = ui::right_panel::docs::frame::docs_main_rect(view.right_panel, state);
+                if inner.width > 0 && inner.height > 0 {
+                    let row = mouse.row.clamp(inner.y, inner.bottom() - 1) - inner.y;
+                    let col = mouse.column.clamp(inner.x, inner.right() - 1) - inner.x;
+                    if update::wheel_docs_selection(state, direction, row, col) {
+                        *dirty = true;
+                    }
+                }
+            } else if let Some((_, rect)) = rects.iter().find(|(id, _)| *id == selection.pane()) {
+                let inner =
+                    pane_content_inner(state, view, selection.pane(), state.pane_inner(*rect));
+                if inner.width > 0 && inner.height > 0 {
+                    let row = mouse.row.clamp(inner.y, inner.bottom() - 1) - inner.y;
+                    let col = mouse.column.clamp(inner.x, inner.right() - 1) - inner.x;
+                    if update::wheel_prompt_selection(state, direction, row, col) {
+                        *dirty = true;
+                    }
                 }
             }
         }
@@ -477,6 +490,13 @@ pub(crate) fn handle_mouse_wheel(
     }
     if let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row) {
         if pane == state.prompt.id() {
+            // Docs 面板：候选面板优先，再树/编辑器滚动。
+            if state.right_tab == crate::app::state::RightTab::Docs
+                && (!state.prompt_collapsed || view.compact)
+            {
+                super::docs::handle_docs_wheel(mouse, state, view, dirty);
+                return;
+            }
             // Todo 面板：滚轮只滚列表视口（不动高亮、不聚焦）。
             if state.right_tab == crate::app::state::RightTab::Todo
                 && (!state.prompt_collapsed || view.compact)
@@ -581,6 +601,12 @@ pub(crate) fn handle_mouse_wheel(
         {
             *dirty = true;
         }
+    } else if view.compact
+        && state.right_tab == crate::app::state::RightTab::Docs
+        && crate::tiling::pane_inner_rect(view.right_panel)
+            .contains((mouse.column, mouse.row).into())
+    {
+        super::docs::handle_docs_wheel(mouse, state, view, dirty);
     } else if view.compact
         && state.right_tab == crate::app::state::RightTab::Todo
         && crate::tiling::pane_inner_rect(view.right_panel)

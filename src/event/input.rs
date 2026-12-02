@@ -178,6 +178,10 @@ pub(crate) fn handle_key_event(
             }
             *dirty = true;
         }
+        Routed::DocsEditor(command) => {
+            update::apply_docs_editor(state, command);
+            *dirty = true;
+        }
         Routed::Overlay(key) => {
             if matches!(key, OverlayKey::Clear | OverlayKey::Copy)
                 && let Some(text) = overlay_selected_text(state)
@@ -244,7 +248,28 @@ pub(crate) fn handle_key_event(
             update::save_prompt_shortcut(state);
             *dirty = true;
         }
+        Routed::SaveDocs => {
+            update::save_docs_shortcut(state);
+            *dirty = true;
+        }
         Routed::Copy => {
+            if state.docs_focused() {
+                let anchor = Some(state.docs.id());
+                if update::docs_tree_mode(state) {
+                    if let Some(text) = update::docs_search_selection(state) {
+                        if !text.is_empty() {
+                            copy_with_toast(state, &text, anchor);
+                        }
+                    } else {
+                        update::clear_docs_search(state);
+                    }
+                    *dirty = true;
+                } else if let Some(text) = update::docs_copy_text(state) {
+                    copy_with_toast(state, &text, anchor);
+                    *dirty = true;
+                }
+                return;
+            }
             let anchor = Some(state.prompt.id());
             if let Some(text) =
                 ui::right_panel::prompt::frame::prompt_todo_copy_text(view.right_panel, state)
@@ -277,6 +302,22 @@ pub(crate) fn handle_key_event(
             }
         }
         Routed::Cut => {
+            if state.docs_focused() {
+                let anchor = Some(state.docs.id());
+                if update::docs_tree_mode(state) {
+                    if let Some(text) = update::cut_docs_search(state)
+                        && !text.is_empty()
+                    {
+                        copy_with_toast(state, &text, anchor);
+                    }
+                } else if let Some(text) = update::cut_docs_selection(state)
+                    && !text.is_empty()
+                {
+                    copy_with_toast(state, &text, anchor);
+                }
+                *dirty = true;
+                return;
+            }
             let anchor = Some(state.prompt.id());
             if update::prompt_tree_mode(state) {
                 if let Some(text) = update::cut_prompt_search(state)
@@ -451,6 +492,11 @@ pub(crate) fn handle_paste_event(
         if update::apply_todo_paste(state, &text) {
             *dirty = true;
         }
+        return;
+    }
+    if state.docs_focused() {
+        paste::handle_docs_paste(state, text);
+        *dirty = true;
         return;
     }
     if state.prompt_focused() {

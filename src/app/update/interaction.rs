@@ -220,7 +220,10 @@ pub fn show_toast_at(state: &mut AppState, anchor: Option<PaneId>, toast: Toast)
             show_lx_toast(state, pane, toast);
         }
         Some(pane) => {
-            if state.pane_anywhere(pane).is_none() && pane != state.prompt.id() {
+            if state.pane_anywhere(pane).is_none()
+                && pane != state.prompt.id()
+                && pane != state.docs.id()
+            {
                 toast.anchor = None;
             }
             show_toast(state, toast);
@@ -342,6 +345,7 @@ pub fn tick(state: &mut AppState, now: Instant) -> bool {
         .is_some_and(|tooltip| tooltip.reveal(now));
     let title_synced = super::agent_title::tick_agent_title_sync(state, now);
     let saved = tick_prompt_autosave(state, now);
+    let docs_saved = tick_docs_autosave(state, now);
     let scrolled = tick_selection_autoscroll(state, now);
     // `/resume` 面板停留期间刷新"现在"，相对时间随之自然推进。
     let retimed = tick_slash_panel_clock(state);
@@ -353,6 +357,7 @@ pub fn tick(state: &mut AppState, now: Instant) -> bool {
         || revealed
         || title_synced
         || saved
+        || docs_saved
         || scrolled
         || retimed
         || recapped
@@ -401,6 +406,18 @@ fn tick_prompt_autosave(state: &mut AppState, now: Instant) -> bool {
     true
 }
 
+/// Docs 自动保存轮询：编辑视图下缓冲静置 800ms 后提交落库；粘贴提案未收束时不落库。
+fn tick_docs_autosave(state: &mut AppState, now: Instant) -> bool {
+    if !super::docs::docs_item_editing(state)
+        || state.docs.paste_proposal_open()
+        || !state.docs.autosave_due(now, PROMPT_AUTOSAVE_DELAY)
+    {
+        return false;
+    }
+    super::docs::commit_editing_doc(state);
+    true
+}
+
 /// 最近一次定时到期时间（toast 消失、tooltip 显示、自动滚动或 prompt 自动保存）；
 /// 事件循环据此安排唤醒。
 pub fn next_deadline(state: &AppState) -> Option<Instant> {
@@ -423,6 +440,9 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
     let drag_autoscroll = state.drag_autoscroll.map(|autoscroll| autoscroll.next_at);
     let autosave = prompt_item_editing(state)
         .then(|| state.prompt.autosave_deadline(PROMPT_AUTOSAVE_DELAY))
+        .flatten();
+    let docs_autosave = super::docs::docs_item_editing(state)
+        .then(|| state.docs.autosave_deadline(PROMPT_AUTOSAVE_DELAY))
         .flatten();
     let title_sync = (!state.prompt.paste_proposal_open())
         .then(|| state.agent_title_sync.map(|pending| pending.due_at))
@@ -468,6 +488,10 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
     let prompt_rescan = state
         .prompt_focused()
         .then(|| state.prompt.next_mention_rescan_deadline())
+        .flatten();
+    let docs_rescan = state
+        .docs_focused()
+        .then(|| state.docs.next_mention_rescan_deadline())
         .flatten();
     let lx_rescan = state
         .active_tab()
@@ -518,6 +542,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         lx_autoscroll,
         drag_autoscroll,
         autosave,
+        docs_autosave,
         title_sync,
         slash_clock,
         recap,
@@ -525,6 +550,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         agent_launch,
         restoring_agent,
         prompt_rescan,
+        docs_rescan,
         lx_rescan,
         hooks_deadline,
     ]

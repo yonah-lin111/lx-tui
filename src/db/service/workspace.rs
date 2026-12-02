@@ -61,7 +61,11 @@ impl Persistence {
                 let added = self.with_db(|db| db.add_referenced_folder(&key, &path));
                 if added.is_none() {
                     // 写失败：不制造“已保存”假象，在输入弹窗上显示错误并保留输入重试（弹窗未关，show_toast_at 走全局）。
-                    let source = Some(state.prompt.id());
+                    let source = Some(if state.right_tab == crate::app::state::RightTab::Docs {
+                        state.docs.id()
+                    } else {
+                        state.prompt.id()
+                    });
                     update::show_toast_at(
                         state,
                         source,
@@ -73,7 +77,7 @@ impl Persistence {
                         ),
                     );
                     update::apply_referenced_add_failure(state);
-                    return false;
+                    return true;
                 }
                 let mut changed = self.reload_referenced(state, &key);
                 changed |= update::finish_referenced_add(state, anchor);
@@ -84,7 +88,11 @@ impl Persistence {
                 let deleted = self.with_db(|db| db.delete_referenced_folder(&key, id));
                 if deleted.is_none() {
                     // 删除确认弹窗点击后已立即关闭，Toast 回到打开弹窗的右侧面板容器显示。
-                    let source = Some(state.prompt.id());
+                    let source = Some(if state.right_tab == crate::app::state::RightTab::Docs {
+                        state.docs.id()
+                    } else {
+                        state.prompt.id()
+                    });
                     update::show_toast_at(
                         state,
                         source,
@@ -95,7 +103,7 @@ impl Persistence {
                             Instant::now(),
                         ),
                     );
-                    return false;
+                    return true;
                 }
                 let mut changed = update::invalidate_referenced_search(state, id);
                 changed |= self.reload_referenced(state, &key);
@@ -380,13 +388,9 @@ impl Persistence {
     ///
     /// 数据库不可用时标记 `failed`（菜单展示不可用状态），不伪装成空表已持久化。
     pub(super) fn ensure_referenced_loaded(&self, state: &mut AppState) -> bool {
-        let key = if state.prompt_owner().is_remote() {
-            None
-        } else {
-            state
-                .referenced_key()
-                .filter(|path| !is_remote_workspace_key(path))
-        };
+        let key = state
+            .referenced_key()
+            .filter(|path| !is_remote_workspace_key(path));
         if state.referenced.loaded && state.referenced.key == key {
             return false;
         }
@@ -401,6 +405,7 @@ impl Persistence {
                     state.referenced.key.is_some() || !state.referenced.folders.is_empty();
                 state.referenced.reset(None);
                 state.referenced.loaded = true;
+                state.docs.sync_referenced_folders(&[]);
                 changed |= had_data;
             }
         }
@@ -411,6 +416,7 @@ impl Persistence {
     pub(super) fn reload_referenced(&self, state: &mut AppState, key: &Path) -> bool {
         let Some(db) = &self.db else {
             state.referenced.apply(key.to_path_buf(), Vec::new(), true);
+            state.docs.sync_referenced_folders(&[]);
             return true;
         };
         match db.list_referenced_folders(key) {
@@ -420,11 +426,15 @@ impl Persistence {
                     .map(update::referenced_folder_from_record)
                     .collect();
                 state.referenced.apply(key.to_path_buf(), folders, false);
+                state
+                    .docs
+                    .sync_referenced_folders(&state.referenced.folders);
                 true
             }
             Err(error) => {
                 tracing::warn!(%error, "referenced folder load failed");
                 state.referenced.apply(key.to_path_buf(), Vec::new(), true);
+                state.docs.sync_referenced_folders(&[]);
                 true
             }
         }

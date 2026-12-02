@@ -1030,5 +1030,16 @@ const I18N_ZH = {
   '{n} host(s)': '{n} 台主机',
   'No remote hosts configured yet.': '尚未配置任何远程主机。',
   'Remote hosts loaded': '远程主机配置已加载',
-  'Remote hosts saved': '远程主机配置已保存'
+  'Remote hosts saved': '远程主机配置已保存',
+
+  // ===== Settings -> Right Panel -> Docs =====
+  'Docs': '文档',
+  'Docs commands': '文档命令',
+  'Docs Markdown Templates': '文档 Markdown 模板',
+  'Global pure-Markdown "/" templates for the Docs panel (saved to command/docsMD).': 'Docs 面板全局纯 Markdown "/" 模板（保存在 command/docsMD）。',
+  'Built-in: /note, /meeting, /checklist, /table, /callout': '内置：/note、/meeting、/checklist、/table、/callout',
+  'Resize docs command list': '调整文档命令列表宽度',
+  'Docs command saved': '文档命令已保存',
+  'Docs command deleted': '文档命令已删除',
+  'Markdown body is required': 'Markdown 正文不能为空'
 };

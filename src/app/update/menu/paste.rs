@@ -30,6 +30,54 @@ pub fn open_prompt_paste_chip_menu(
     }));
 }
 
+/// 打开 Docs `[Pasted ...]` 芯片右键解包菜单（仅 `Remove tag`）。
+pub fn open_docs_paste_chip_menu(
+    state: &mut AppState,
+    raw_range: Range<usize>,
+    anchor: (u16, u16),
+) {
+    state.drag_autoscroll = None;
+    state.selection_autoscroll = None;
+    state.docs_drag = None;
+    state.overlay = Some(Overlay::Menu(Menu {
+        anchor,
+        target: OverlayTarget::DocsPasteChip { raw_range },
+        commands: vec![MenuCommand::UnwrapPasteTag],
+        selected: 0,
+        confirming: false,
+        scroll: None,
+    }));
+}
+
+/// 打开 Docs 选区右键包裹菜单（内置 `text` / `code` / `log` + 自定义项）。
+pub fn open_docs_selection_wrap_menu(
+    state: &mut AppState,
+    range: Range<usize>,
+    anchor: (u16, u16),
+) {
+    state.drag_autoscroll = None;
+    state.selection_autoscroll = None;
+    state.docs_drag = None;
+    let custom_names: Vec<String> = state
+        .paste_config
+        .custom_names()
+        .into_iter()
+        .filter(|name| FoldedKind::from_name(name).is_some())
+        .collect();
+    let commands = wrap_menu_commands(custom_names.len());
+    state.overlay = Some(Overlay::Menu(Menu {
+        anchor,
+        target: OverlayTarget::DocsSelectionWrap {
+            range,
+            custom_names,
+        },
+        commands,
+        selected: 0,
+        confirming: false,
+        scroll: None,
+    }));
+}
+
 /// 打开 Prompt 选区右键包裹菜单（内置 `text` / `code` / `log` + 自定义项）。
 pub fn open_prompt_selection_wrap_menu(
     state: &mut AppState,
@@ -191,6 +239,28 @@ pub(super) fn activate_paste_menu(
                 p.lx.with_active_editor(|ed| ed.unwrap_paste_at(raw_range.clone()))
             }) {
                 state.lx_input_drag = None;
+            }
+            true
+        }
+        (
+            Some(cmd),
+            OverlayTarget::DocsSelectionWrap {
+                range,
+                custom_names,
+            },
+        ) => {
+            if let Some(kind) = wrap_kind(cmd, custom_names)
+                && state.docs.wrap_range_as_pasted(range.clone(), kind)
+            {
+                clear_selection(state);
+                super::super::docs::focus_docs(state);
+            }
+            true
+        }
+        (Some(MenuCommand::UnwrapPasteTag), OverlayTarget::DocsPasteChip { raw_range }) => {
+            if state.docs.unwrap_paste_at(raw_range.clone()) {
+                clear_selection(state);
+                super::super::docs::focus_docs(state);
             }
             true
         }

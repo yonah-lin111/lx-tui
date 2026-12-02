@@ -16,14 +16,29 @@ impl Prompt {
     pub(super) fn refresh_refer_panel(&mut self) {
         self.refer = None;
         let masked = crate::app::paste::mask_pasted_text(&self.text);
-        let Some(trigger) = markdown::refer_trigger(&masked, self.cursor) else {
-            return;
+        let (trigger, candidates) = if self.features.templates {
+            let Some(trigger) = markdown::refer_trigger(&masked, self.cursor) else {
+                return;
+            };
+            let Some(scope) = markdown::refer_scope(&masked, self.cursor) else {
+                return;
+            };
+            let candidates =
+                markdown::refer_candidates(&masked, &scope, &trigger.range, self.mention.entries());
+            (trigger, candidates)
+        } else {
+            let Some(trigger) = markdown::refer_trigger_plain(&masked, self.cursor) else {
+                return;
+            };
+            let full = 0..masked.len();
+            let candidates = markdown::refer_candidates(
+                &masked,
+                std::slice::from_ref(&full),
+                &trigger.range,
+                self.mention.entries(),
+            );
+            (trigger, candidates)
         };
-        let Some(scope) = markdown::refer_scope(&masked, self.cursor) else {
-            return;
-        };
-        let candidates =
-            markdown::refer_candidates(&masked, &scope, &trigger.range, self.mention.entries());
         let filtered = markdown::filter_refer_candidates(candidates, &trigger.query);
         if filtered.is_empty() {
             return;

@@ -2,7 +2,7 @@
 
 /// 极简 JSON 值：数字、字符串、对象、null 与其它（数组/布尔）。
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum JsonValue {
+pub(in crate::settings::service) enum JsonValue {
     Number(u64),
     String(String),
     Bool(bool),
@@ -12,7 +12,7 @@ pub(super) enum JsonValue {
 }
 
 impl JsonValue {
-    pub(super) fn as_string(&self) -> Option<String> {
+    pub(in crate::settings::service) fn as_string(&self) -> Option<String> {
         match self {
             Self::String(text) => Some(text.clone()),
             _ => None,
@@ -21,7 +21,9 @@ impl JsonValue {
 }
 
 /// 解析顶层对象为键值对；格式非法返回 None。
-pub(super) fn json_object_pairs(text: &str) -> Option<Vec<(String, JsonValue)>> {
+pub(in crate::settings::service) fn json_object_pairs(
+    text: &str,
+) -> Option<Vec<(String, JsonValue)>> {
     let mut parser = JsonParser::new(text);
     let entries = parser.object().ok()?;
     parser.finish().ok()?;

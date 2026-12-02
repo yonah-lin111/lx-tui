@@ -346,6 +346,10 @@ pub enum NewNodeKind {
     Folder { parent_id: Option<i64> },
     /// 新建提示词：`folder_id` 为所属文件夹（`None` 为根层）。
     Prompt { folder_id: Option<i64> },
+    /// 新建全局 Docs 文件夹：`parent_id` 为父文件夹（`None` 为根层）。
+    DocsFolder { parent_id: Option<i64> },
+    /// 新建全局 Docs 文档：`open` 为 true 时创建后立即进入编辑视图。
+    DocsItem { folder_id: Option<i64>, open: bool },
 }
 
 /// 草稿保存选择器：工作区、提示词名称输入、候选目标与高亮项。
@@ -467,6 +471,29 @@ pub enum OverlayTarget {
     PromptPasteChip {
         raw_range: std::ops::Range<usize>,
     },
+    /// 全局 Docs 树文件夹。
+    DocsFolder {
+        folder_id: i64,
+    },
+    /// 全局 Docs 文档条目。
+    DocsItem {
+        item_id: i64,
+    },
+    /// 全局 Docs 树空白区域。
+    DocsTree,
+    /// 全局 Docs 编辑区。
+    DocsEditor {
+        item_id: i64,
+    },
+    /// Docs 编辑器选区右键包裹目标。
+    DocsSelectionWrap {
+        range: std::ops::Range<usize>,
+        custom_names: Vec<String>,
+    },
+    /// Docs 编辑器 `[Pasted ...]` 芯片右键解包目标。
+    DocsPasteChip {
+        raw_range: std::ops::Range<usize>,
+    },
     /// `lx` 输入框选区右键包裹目标（作用于当前激活编辑器）。
     LxSelectionWrap {
         pane: PaneId,
@@ -509,6 +536,17 @@ pub enum MenuCommand {
     DeleteTemp,
     EditPrompt,
     CopyPromptContent,
+    /// Docs：新建文档 / 文件夹 / 子文件夹 / 编辑 / 重命名 / 删除 / 复制内容 / 全选。
+    NewDoc,
+    NewDocFolder,
+    NewDocSubFolder,
+    EditDoc,
+    RenameDocFolder,
+    DeleteDocFolder,
+    RenameDoc,
+    DeleteDoc,
+    CopyDocContent,
+    DocsSelectAll,
     CopyPath,
     NewTodo,
     EditTodo,
@@ -610,6 +648,8 @@ impl MenuCommand {
                 | Self::DisconnectRemote
                 | Self::DeleteFolder
                 | Self::DeletePrompt
+                | Self::DeleteDocFolder
+                | Self::DeleteDoc
                 | Self::DeleteTodo
                 | Self::UnbindTodoPrompt
                 | Self::UnbindBoundAgent
@@ -638,6 +678,8 @@ pub enum RenameTarget {
     Tab { workspace: usize, tab: usize },
     PromptFolder { workspace: usize, folder_id: i64 },
     PromptItem { workspace: usize, item_id: i64 },
+    DocsFolder { folder_id: i64 },
+    DocsItem { item_id: i64 },
 }
 
 /// 重命名浮层：目标与单行输入。

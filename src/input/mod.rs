@@ -17,6 +17,8 @@ pub enum Routed {
     Action(Action),
     /// prompt 编辑器命令。
     Editor(EditorCommand),
+    /// Docs 编辑器命令。
+    DocsEditor(EditorCommand),
     /// 浮层按键。
     Overlay(OverlayKey),
     /// 复制 prompt 选区（无选区为全文）到系统剪贴板。
@@ -25,6 +27,8 @@ pub enum Routed {
     Cut,
     /// 立即保存 prompt（Ctrl/Cmd+S）：条目落库；临时提示词走保存选择器。
     SavePrompt,
+    /// 立即保存 Docs（Ctrl/Cmd+S）。
+    SaveDocs,
     /// 复制光标所在模板块/补充块正文到系统剪贴板。
     CopyTemplateBlock,
     /// lx 页单行输入命令。
@@ -215,6 +219,40 @@ pub fn route_for_pane(
             None => {
                 // 终端编码差异排查用：prompt 聚焦时被吞掉的按键（仅 debug 级）。
                 tracing::debug!(?key, "prompt key swallowed");
+                None
+            }
+        };
+    }
+    if focus == FocusedContainer::Docs {
+        let copy_chord = matches!(key.code, KeyCode::Char('c' | 'C'))
+            && (key.modifiers.contains(KeyModifiers::CONTROL)
+                || key.modifiers.contains(KeyModifiers::SUPER))
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT);
+        if copy_chord {
+            return Some(Routed::Copy);
+        }
+        let cut_chord = matches!(key.code, KeyCode::Char('x' | 'X'))
+            && (key.modifiers.contains(KeyModifiers::CONTROL)
+                || key.modifiers.contains(KeyModifiers::SUPER))
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT);
+        if cut_chord {
+            return Some(Routed::Cut);
+        }
+        let save_chord = matches!(key.code, KeyCode::Char('s' | 'S'))
+            && (key.modifiers.contains(KeyModifiers::CONTROL)
+                || key.modifiers.contains(KeyModifiers::SUPER))
+            && !key.modifiers.contains(KeyModifiers::ALT);
+        if save_chord {
+            return Some(Routed::SaveDocs);
+        }
+        return match docs_editor_command(key) {
+            Some(command) => Some(Routed::DocsEditor(command)),
+            None => {
+                tracing::debug!(?key, "docs key swallowed");
                 None
             }
         };
@@ -594,6 +632,18 @@ pub fn sidebar_history_key(key: KeyEvent) -> Option<OverlayKey> {
         return None;
     }
     overlay_key(key, OverlayKind::SaveDraft)
+}
+
+/// Docs 编辑器按键映射：复用 `editor_command` 并过滤掉 Prompt 专属分页与 recent 抽屉快捷键。
+fn docs_editor_command(key: KeyEvent) -> Option<EditorCommand> {
+    match editor_command(key)? {
+        EditorCommand::PagePrev
+        | EditorCommand::PageNext
+        | EditorCommand::NewPage
+        | EditorCommand::TogglePageList
+        | EditorCommand::ToggleRecentPages => None,
+        other => Some(other),
+    }
 }
 
 /// 编辑键映射；Shift 用于字符输入、@ 面板目录导航与 `Ctrl/Cmd+Enter` 变体。

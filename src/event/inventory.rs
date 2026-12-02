@@ -69,6 +69,9 @@ pub(crate) fn drain_settings_events(
                 *config = updated;
             }
             SettingsEvent::CommandsChanged => *commands_reload = true,
+            SettingsEvent::DocsCommandsChanged => {
+                let _ = super::commands::reload_docs_commands(state, true);
+            }
             SettingsEvent::ModelsChanged(settings) => {
                 // 模型配置已落盘：更新快照；在途请求继续持有旧快照到结束，
                 // 下一轮发送才用新配置。
@@ -343,6 +346,9 @@ fn apply_mcp_mentions(
         .map(std::path::Path::to_path_buf);
     if prompt_root.as_deref() == Some(root) {
         state.prompt.set_mention_mcp_servers(mentions.to_vec());
+    }
+    if state.docs_referenced_key().as_deref() == Some(root) {
+        state.docs.set_mention_mcp_servers(mentions.to_vec());
     }
     for workspace in &mut state.workspaces {
         if workspace.repo_key() != Some(root) {
@@ -653,6 +659,9 @@ pub(crate) fn apply_skills_loaded(
     {
         state.prompt.set_mention_skills(entries.to_vec());
     }
+    if state.docs_referenced_key() == root {
+        state.docs.set_mention_skills(entries.to_vec());
+    }
     for workspace in &mut state.workspaces {
         if workspace.repo_key().map(std::path::Path::to_path_buf) != root {
             continue;
@@ -686,6 +695,53 @@ pub(crate) fn sync_prompt_mcp_mentions(state: &mut AppState, persistence: &Persi
             })
             .collect();
     state.prompt.set_mention_mcp_servers(mentions);
+}
+
+/// 当 Docs 关联的激活工作区变化时，同步该工作区下的 MCP 与 Skills `@` 候选。
+pub(crate) fn sync_docs_mentions(
+    state: &mut AppState,
+    persistence: &Persistence,
+    sender: Option<&UnboundedSender<AppEvent>>,
+) {
+    let key = state.docs_referenced_key();
+    if let Some(root) = key.as_deref() {
+        let mentions: Vec<crate::app::prompt::McpMentionEntry> =
+            super::chat::mcp::effective_for_root(persistence, root)
+                .into_iter()
+                .filter(|server| server.config.enabled)
+                .map(|server| {
+                    crate::app::prompt::McpMentionEntry::new(server.name, server.config.summary())
+                })
+                .collect();
+        state.docs.set_mention_mcp_servers(mentions);
+    } else {
+        state.docs.set_mention_mcp_servers(Vec::new());
+    }
+    let Some(job) = super::chat::skills::prepare_preload(persistence, key.as_deref(), false) else {
+        state.docs.set_mention_skills(Vec::new());
+        return;
+    };
+    let has_runtime = tokio::runtime::Handle::try_current().is_ok();
+    if !has_runtime || sender.is_none() {
+        let (root, total, errors, entries) = job.run();
+        apply_skills_loaded(state, root, total, errors, &entries);
+        return;
+    }
+    if let Some(sender) = sender {
+        if !state.skill_inventory.contains_key(&key) {
+            state.skill_inventory.entry(key).or_default().loading = true;
+        }
+        let sender = sender.clone();
+        tokio::task::spawn_blocking(move || {
+            let (root, total, errors, entries) = job.run();
+            let _ = sender.send(AppEvent::SkillsLoaded {
+                root,
+                total,
+                errors,
+                entries,
+            });
+        });
+    }
 }
 
 /// 当前所有打开工作区的 `AGENTS.md` 作用域指纹（`(config_root, workspace_root, trusted)`），

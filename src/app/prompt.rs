@@ -81,10 +81,50 @@ pub enum PromptTodoAction {
     SetBinding(Option<crate::db::PromptTodoBinding>),
 }
 
+/// `/` 斜杠命令面板工作模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlashMode {
+    /// 禁用 `/` 命令面板。
+    None,
+    /// Prompt 完整模式：内置模板块、`&&&`/`+++` 与自定义命令。
+    Prompt,
+    /// Docs 全局笔记模式：内置纯 Markdown 模板与 `docsMD` 自定义命令（不含 `&&&`/`+++`）。
+    Docs,
+}
+
+/// 编辑器特性开关：Prompt 开启完整能力；Docs 启用纯 Markdown `/` 模板，禁用 `&&&`/`+++` 模板块。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromptFeatures {
+    /// `/` 斜杠命令面板工作模式。
+    pub slash: SlashMode,
+    /// 是否启用 `&&&` / `+++` 模板块与补充块（视觉边框、gutter、保护行、块按钮与 worktree 块绑定）。
+    pub templates: bool,
+}
+
+impl PromptFeatures {
+    /// Prompt 完整能力。
+    pub const FULL: Self = Self {
+        slash: SlashMode::Prompt,
+        templates: true,
+    };
+    /// Docs 全局笔记能力：启用纯 Markdown `/` 命令，禁用 `&&&`/`+++` 模板块。
+    pub const DOCS: Self = Self {
+        slash: SlashMode::Docs,
+        templates: false,
+    };
+}
+
+impl Default for PromptFeatures {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
 /// prompt 右栏：全局面板标识与可编辑 markdown 文本状态。
 #[derive(Debug)]
 pub struct Prompt {
     id: PaneId,
+    features: PromptFeatures,
     text: String,
     /// 光标字节偏移；始终位于字符边界。
     cursor: usize,
@@ -201,10 +241,21 @@ enum EditKind {
 }
 
 impl Prompt {
-    /// 创建空编辑器。
+    /// 创建空编辑器（完整 Prompt 能力）。
     pub fn new(id: PaneId) -> Self {
+        Self::with_features(id, PromptFeatures::FULL)
+    }
+
+    /// 创建 Docs 全局笔记编辑器（启用纯 Markdown `/` 命令，禁用 `&&&`/`+++` 模板块）。
+    pub fn new_docs(id: PaneId) -> Self {
+        Self::with_features(id, PromptFeatures::DOCS)
+    }
+
+    /// 按特性开关创建编辑器。
+    pub fn with_features(id: PaneId, features: PromptFeatures) -> Self {
         Self {
             id,
+            features,
             text: String::new(),
             cursor: 0,
             scroll: 0,
@@ -218,7 +269,7 @@ impl Prompt {
             custom: Vec::new(),
             worktree_available: false,
             page_todo_bound: false,
-            mention: MentionState::default(),
+            mention: MentionState::with_block_binding(features.templates),
             paste: PasteState::default(),
             text_paste: TextPasteState::default(),
             expanded_pastes: ExpandedPastes::default(),
@@ -232,6 +283,11 @@ impl Prompt {
             revision: 0,
             autosave: None,
         }
+    }
+
+    /// 面板特性开关。
+    pub fn features(&self) -> PromptFeatures {
+        self.features
     }
 
     /// 面板标识；文本选择按此标识归属。
@@ -669,6 +725,11 @@ impl Prompt {
     ///
     /// `panel_suppressed` 为真（Esc/确认后尚未再次编辑）时保持面板压制，
     /// 移动与根同步都不解除；只有文本编辑才重新武装。
+    /// 当前提及扫描根（供事件层比较是否需要重同步）。
+    pub fn mention_root(&self) -> Option<&std::path::Path> {
+        self.mention.root()
+    }
+
     pub fn set_mention_root(&mut self, root: Option<PathBuf>) {
         if self.panel_suppressed {
             self.mention.suppress();
@@ -697,14 +758,19 @@ impl Prompt {
         &self.custom
     }
 
-    /// 注入有效自定义命令；候选变化时关闭旧面板并由后续编辑重算。
+    /// 注入有效自定义命令；候选变化时仅在普通 `/` 面板打开时重算列表，避免后台重载扰动其它视图与二级选择器。
     pub fn set_custom_commands(&mut self, items: Vec<SlashItem>) {
         if self.custom == items {
             return;
         }
         self.custom = items;
-        self.slash = None;
-        self.refresh_slash_panel();
+        if self
+            .slash
+            .as_ref()
+            .is_some_and(|panel| matches!(panel.kind(), markdown::SlashPanelKind::Commands))
+        {
+            self.refresh_slash_panel();
+        }
     }
 
     /// 光标所在块的 worktree 绑定；无块或无绑定返回 None。
@@ -795,6 +861,9 @@ impl Prompt {
 
     /// 编辑是否触碰受保护的绑定行或标题行；触碰时拒绝该次编辑。
     fn protected_edit(&self, from: usize, to: usize) -> bool {
+        if !self.features.templates {
+            return false;
+        }
         let masked = crate::app::paste::mask_pasted_text(&self.text);
         markdown::edit_touches_worktree_line(&masked, from, to)
             || markdown::edit_touches_title_line(&masked, from, to)
@@ -896,10 +965,14 @@ impl Prompt {
             self.panel = None;
             return;
         }
-        self.refresh_slash_panel();
-        if self.slash.is_some() {
-            self.panel = None;
-            return;
+        if self.features.slash != SlashMode::None {
+            self.refresh_slash_panel();
+            if self.slash.is_some() {
+                self.panel = None;
+                return;
+            }
+        } else {
+            self.slash = None;
         }
         self.refresh_panel();
     }

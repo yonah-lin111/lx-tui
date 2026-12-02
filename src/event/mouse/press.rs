@@ -32,6 +32,7 @@ use super::hit::{
 use super::hover::reset_pointer_shape;
 use super::wheel::forward_pane_mouse_event;
 
+mod docs;
 mod lx;
 mod overlay_scrollbar;
 mod right_click;
@@ -55,6 +56,9 @@ pub(crate) fn handle_mouse_down_left(
     }
     // 新的一次按下意味着上一轮 Down→Up 已结束：拖出窗口丢失 Up 后残留的手势与滚动条状态在此清空。
     state.prompt_drag = None;
+    state.docs_drag = None;
+    state.docs_scroll_drag = None;
+    state.docs_search_drag = false;
     state.todo_drag = None;
     state.todo_input_drag = false;
     state.todo.scope_list.scroll_drag = None;
@@ -278,11 +282,17 @@ pub(crate) fn handle_mouse_down_left(
         // Todo 面板例外：点容器任意位置都应让容器进入选中态（用户口径）。
         if (state.right_tab == crate::app::state::RightTab::Todo
             && update::focus_todo_from_click(state))
+            || (state.right_tab == crate::app::state::RightTab::Docs && update::focus_docs(state))
             || (state.right_tab == crate::app::state::RightTab::Web
                 && update::focus_right_web(state))
         {
             *dirty = true;
         }
+    } else if state.right_tab == crate::app::state::RightTab::Docs
+        && (!state.prompt_collapsed || view.compact)
+        && view.right_panel.contains((mouse.column, mouse.row).into())
+    {
+        docs::handle_docs_mouse_down_left(mouse, state, view, dirty);
     } else if state.right_tab == crate::app::state::RightTab::Todo
         && (!state.prompt_collapsed || view.compact)
         && view.right_panel.contains((mouse.column, mouse.row).into())

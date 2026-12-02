@@ -217,6 +217,7 @@
         </button>
         <div id="side-group-right-panel-children" class="side-group-children" hidden>
           <button id="tab-prompt" type="button" class="side-sub-tab" onclick="showTab('prompt')" data-i18n>Prompt</button>
+          <button id="tab-docs" type="button" class="side-sub-tab" onclick="showTab('docs')" data-i18n>Docs</button>
           <button id="tab-todo" type="button" class="side-sub-tab" onclick="showTab('todo')" data-i18n>Todo</button>
         </div>
         <button id="tab-model" onclick="showTab('model')" data-i18n>Model</button>
@@ -764,6 +765,65 @@
                   <fieldset class="editor-markdown">
                     <legend data-i18n>Markdown body</legend>
                     <textarea id="cmd-body"></textarea>
+                  </fieldset>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section id="view-docs" class="view hidden">
+          <div class="view-head">
+            <h2 data-i18n>Docs</h2>
+            <div id="actions-docs" class="view-actions"></div>
+          </div>
+          <p class="todo-type-hint" data-i18n>Global pure-Markdown "/" templates for the Docs panel (saved to command/docsMD).</p>
+          <p class="todo-type-hint" data-i18n>Built-in: /note, /meeting, /checklist, /table, /callout</p>
+          <div class="commands-toolbar">
+            <h3 class="view-section-title" data-i18n>Docs Markdown Templates</h3>
+            <button class="ghost" onclick="reloadDocsCommands(true)" data-i18n>Reload</button>
+            <span class="status" id="docs-commands-status">Loading…</span>
+          </div>
+          <div class="commands-grid">
+            <nav class="commands-nav" aria-label="Docs commands" data-i18n-aria>
+              <div id="docs-command-list" class="command-list"></div>
+              <button id="new-docs-command-row" type="button" class="nav-item new" onclick="newDocsCommand()">
+                <span class="nav-slash">+</span>
+                <span class="nav-name" data-i18n>New command</span>
+              </button>
+            </nav>
+            <div class="cmd-resizer" id="docs-cmd-resizer" role="separator" aria-orientation="vertical" aria-label="Resize docs command list" data-i18n-aria></div>
+
+            <section class="editor-card">
+              <div id="docs-editor-empty" class="editor-empty">
+                <p id="docs-editor-empty-text" data-i18n>Select a command to edit.</p>
+                <button class="primary" onclick="newDocsCommand()" data-i18n>New command</button>
+              </div>
+
+              <div id="docs-editor" class="hidden">
+                <div class="editor-head">
+                  <h3 id="docs-editor-legend">Edit command</h3>
+                  <div class="actions">
+                    <button class="ghost" onclick="hideDocsCommandEditor()" data-i18n>Cancel</button>
+                    <button class="danger" onclick="deleteDocsCommand()" data-i18n>Delete</button>
+                  </div>
+                </div>
+                <div class="editor-body">
+                  <fieldset>
+                    <div class="field-grid">
+                      <div>
+                        <label for="docs-cmd-name" data-i18n>Name</label>
+                        <input id="docs-cmd-name" type="text" placeholder="my-template">
+                      </div>
+                      <div>
+                        <label for="docs-cmd-description" data-i18n>Description</label>
+                        <input id="docs-cmd-description" type="text">
+                      </div>
+                    </div>
+                  </fieldset>
+                  <fieldset class="editor-markdown">
+                    <legend data-i18n>Markdown body</legend>
+                    <textarea id="docs-cmd-body"></textarea>
                   </fieldset>
                 </div>
               </div>
@@ -1668,6 +1728,8 @@
 <script src="/i18n.js"></script>
 <script src="/settings_paste.js"></script>
 <script src="/settings.js"></script>
+<script src="/settings_commands.js"></script>
+<script src="/settings_docs.js"></script>
 <script src="/settings_todo_types.js"></script>
 <script src="/settings_models_card.js"></script>
 <script src="/settings_models.js"></script>

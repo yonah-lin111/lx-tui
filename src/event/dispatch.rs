@@ -28,6 +28,15 @@ pub(crate) fn handle_app_event(
             generation,
             entries,
         } => update::apply_mention_entries(state, prompt, generation, entries),
+        AppEvent::DocsMentionScanned {
+            editor,
+            generation,
+            entries,
+        } => {
+            if state.docs.id() == editor {
+                state.docs.apply_mention_entries(generation, entries);
+            }
+        }
         AppEvent::LxMentionScanned {
             pane,
             owner,

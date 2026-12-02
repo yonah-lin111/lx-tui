@@ -920,6 +920,16 @@ pub fn resize_panes(state: &mut AppState, pane_rects: &[(PaneId, Rect)]) {
                 clear_selection(state);
             }
             state.prompt.resize(cols, rows);
+            let docs_split = crate::app::prompt::geometry::prompt_body_split_with_todo(
+                *rect, false, 0, 0, false,
+            );
+            let (docs_cols, docs_rows) =
+                (docs_split.main.width.max(1), docs_split.main.height.max(1));
+            if state.docs.size() != (docs_cols, docs_rows) {
+                clear_selection(state);
+            }
+            state.docs.resize(docs_cols, docs_rows);
+            super::docs::clamp_docs_tree_scroll(state);
             let workspace = state.prompt_workspace();
             if let Some(workspace_state) = state.workspaces.get_mut(workspace) {
                 workspace_state.prompt_panel.recent_visible = split.visible_entries;

@@ -14,7 +14,11 @@ impl Prompt {
         let width = usize::from(self.width.max(1));
         let margins = usize::from(super::geometry::PROMPT_BLOCK_GUTTER_LEFT);
         let masked = mask_pasted_text(&self.text);
-        let scan = markdown::block_scan(&masked);
+        let scan_infos = if self.features.templates {
+            markdown::block_scan(&masked).infos
+        } else {
+            Vec::new()
+        };
         let fences = super::wrap::fence_lines(&masked);
         let proj = self.projection();
         let proj_text = proj.text();
@@ -26,7 +30,7 @@ impl Prompt {
         for segment in &lines {
             let line_end = line_start + segment.len();
             let line = proj.raw_line_of_display(line_start);
-            let info = scan.infos.get(line).copied().flatten();
+            let info = scan_infos.get(line).copied().flatten();
             if prev_raw_line != Some(line)
                 && info.is_some_and(|info| info.role == markdown::BlockRole::Start)
             {
@@ -517,6 +521,9 @@ impl Prompt {
 
     /// 块行左侧色条槽宽度；非块行为 0（渲染、光标与鼠标坐标映射共用）。
     pub(super) fn line_gutter(&self, line: usize) -> u16 {
+        if !self.features.templates {
+            return 0;
+        }
         let masked = mask_pasted_text(&self.text);
         if markdown::block_span_at_line(&masked, line).is_some() {
             super::geometry::PROMPT_BLOCK_GUTTER_LEFT

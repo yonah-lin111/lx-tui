@@ -48,7 +48,7 @@ pub fn rect(
     let (width, height) = box_size(toast);
     let width = width.min(screen.width);
     let container = match toast.anchor {
-        Some(id) if id == state.prompt.id() => Some(view.right_panel),
+        Some(id) if id == state.prompt.id() || id == state.docs.id() => Some(view.right_panel),
         Some(id) if state.is_right_web_pane(id) => {
             state.is_right_web_visible().then_some(view.right_panel)
         }

@@ -32,6 +32,9 @@ pub(crate) fn handle_mouse_down_right(
     let Geometry { rects, view, .. } = geometry;
     let mut canceled_drag = state.todo_drag.take().is_some()
         | state.prompt_drag.take().is_some()
+        | state.docs_drag.take().is_some()
+        | state.docs_scroll_drag.take().is_some()
+        | std::mem::take(&mut state.docs_search_drag)
         | state.prompt_todo_scroll_drag.take().is_some()
         | state.workspace_drag.take().is_some()
         | state.workspace_history.drag.take().is_some()

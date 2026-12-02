@@ -10,7 +10,7 @@ use crate::app::overlay::{Overlay, ReferencedFolderSearch, TextInput};
 use crate::app::referenced::{ReferencedRequest, ReferencedScanOutcome};
 use crate::app::state::AppState;
 
-use super::{next_generation, open_referenced_folder_menu};
+use super::{active_referenced_anchor, next_generation, open_referenced_folder_menu};
 
 /// 打开内容搜索弹窗：以目录为根，登记后台扫描（代号随请求递增）。
 pub fn open_referenced_folder_search(
@@ -245,7 +245,7 @@ pub fn copy_referenced_entry_reference(state: &mut AppState) -> bool {
     };
     state.effects.push(Effect::CopyToClipboard {
         text: text_value,
-        anchor: Some(state.prompt.id()),
+        anchor: Some(active_referenced_anchor(state)),
     });
     true
 }
@@ -258,7 +258,7 @@ pub fn copy_referenced_root_path(state: &mut AppState) -> bool {
     let path = search.root.to_string_lossy().into_owned();
     state.effects.push(Effect::CopyToClipboard {
         text: path,
-        anchor: Some(state.prompt.id()),
+        anchor: Some(active_referenced_anchor(state)),
     });
     true
 }

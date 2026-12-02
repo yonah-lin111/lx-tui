@@ -68,6 +68,18 @@ pub fn tooltip_hint(target: TooltipTarget, state: &AppState) -> &'static str {
         TooltipTarget::PromptUndo => "undo (^z)",
         TooltipTarget::PromptRedo => "redo (^y)",
         TooltipTarget::PromptSave => "mark saved",
+        TooltipTarget::DocsMode => {
+            if state.docs_panel.mode == crate::app::docs::DocsMode::Editor {
+                "open doc list"
+            } else {
+                "open editor"
+            }
+        }
+        TooltipTarget::DocsNew => "new doc",
+        TooltipTarget::DocsUndo => "undo (^z)",
+        TooltipTarget::DocsRedo => "redo (^y)",
+        TooltipTarget::DocsFolders => "referenced folders",
+        TooltipTarget::DocsSave => "mark saved",
         TooltipTarget::PromptPin if state.prompt_pinned.is_some() => "unpin prompt",
         TooltipTarget::PromptPin => "pin prompt",
         TooltipTarget::SwapPromptSide => "swap prompt side",

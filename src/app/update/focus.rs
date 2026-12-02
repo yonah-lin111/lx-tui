@@ -15,8 +15,10 @@ use super::todo::commit_todo_edit;
 pub fn focus_sidebar(state: &mut AppState) -> bool {
     commit_todo_edit(state);
     state.todo_drag = None;
+    state.docs_drag = None;
     clear_selection(state);
     state.prompt.clear_panel();
+    state.docs.clear_panel();
     state.set_focus(FocusedContainer::Sidebar)
 }
 
@@ -28,6 +30,7 @@ pub fn focus_sidebar(state: &mut AppState) -> bool {
 pub fn focus_panes(state: &mut AppState) -> bool {
     commit_todo_edit(state);
     state.todo_drag = None;
+    state.docs_drag = None;
     state.set_focus(FocusedContainer::Panes)
 }
 
@@ -35,6 +38,7 @@ pub fn focus_panes(state: &mut AppState) -> bool {
 pub fn focus_pane(state: &mut AppState, id: PaneId) {
     focus_panes(state);
     state.prompt.clear_panel();
+    state.docs.clear_panel();
     if state.active_tab_mut().layout.focus_pane(id) {
         super::workspace::mark_pane_layout_dirty(state, id);
     }
@@ -47,7 +51,9 @@ pub fn focus_right_web(state: &mut AppState) -> bool {
     }
     commit_todo_edit(state);
     state.todo_drag = None;
+    state.docs_drag = None;
     state.prompt.clear_panel();
+    state.docs.clear_panel();
     state.set_focus(FocusedContainer::Web)
 }
 

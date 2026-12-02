@@ -1,5 +1,6 @@
 //! 单元测试；仅测试构建编译。
 
+mod docs_features;
 mod paste_folded;
 mod template_fields;
 

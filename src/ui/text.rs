@@ -241,28 +241,6 @@ pub const TOAST_WEB_UNAVAILABLE: &str = "Web console unavailable";
 /// 新建 Agent 标签的启动命令写入 PTY 失败。
 pub const TOAST_AGENT_LAUNCH_FAILED: &str = "Failed to start agent";
 
-/// 提示词保存失败：内容保留脏状态，自动保存将重试。
-pub const TOAST_PROMPT_SAVE_FAILED: &str = "Prompt save failed; will retry";
-/// 提示词/文件夹移动失败（写库失败）。
-pub const TOAST_PROMPT_MOVE_FAILED: &str = "Failed to move; unchanged";
-/// 目标会形成第 3 层文件夹，或该层不收文件夹。
-pub const TOAST_PROMPT_MOVE_DEPTH: &str = "Cannot move: folders support two levels";
-/// 被拖文件夹内含子文件夹，不能整体移入另一文件夹。
-pub const TOAST_PROMPT_MOVE_NESTED: &str = "Cannot move: folder contains subfolders";
-/// 已有未编辑的空页提示。
-pub const TOAST_PAGE_ALREADY_NEW: &str = "Already have a new page";
-/// 新页创建成功提示。
-pub const TOAST_PAGE_CREATED: &str = "New page created";
-/// 页面 Fork 成功提示。
-pub const TOAST_PAGE_FORKED: &str = "Page forked";
-/// 当前页面未找到可重命名的 `{title:}` 提示。
-pub const TOAST_PAGE_NO_TITLE: &str = "No {title:} found in current page";
-/// Prompt 模板块 `/title` 生成中占位与提示文案（英文）。
-pub const PROMPT_TITLE_GENERATING: &str = "Generating title...";
-pub const PROMPT_TITLE_EMPTY_BLOCK: &str = "Template block is empty";
-pub const PROMPT_TITLE_NO_MODEL: &str = "No title model or default model configured";
-pub const PROMPT_TITLE_FAILED: &str = "Failed to generate title";
-
 /// lx 聊天相关提示与状态文案。
 ///
 /// **一律极简**：这些文案显示在输入框上方那一行（`chat_bar`），空间只有一行宽，
@@ -969,6 +947,20 @@ pub fn ellipsize_middle(text: &str, max_width: usize) -> String {
         take_prefix_width(text, keep_start),
         take_suffix_width(text, keep_end)
     )
+}
+
+/// 从左侧省略超宽文本（保留末尾）：用于 `/a/b/c/xxx` 等路径标题，优先保留文档名。
+pub fn truncate_left_to_width(text: &str, max_width: usize) -> String {
+    if text.width() <= max_width {
+        return text.to_string();
+    }
+    if max_width == 0 {
+        return String::new();
+    }
+    if max_width == 1 {
+        return "…".to_string();
+    }
+    format!("…{}", take_suffix_width(text, max_width - 1))
 }
 
 pub use workspace::compact_path_middle;

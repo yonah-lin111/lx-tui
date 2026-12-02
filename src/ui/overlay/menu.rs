@@ -128,12 +128,25 @@ pub(crate) fn menu_title(state: &AppState, menu: &Menu) -> String {
             )
             .to_string(),
         OverlayTarget::AgentsBlank { .. } => text::MENU_TITLE_AGENTS.to_string(),
-        OverlayTarget::PromptSelectionWrap { .. } | OverlayTarget::LxSelectionWrap { .. } => {
-            text::MENU_TITLE_PASTE_WRAP.to_string()
-        }
-        OverlayTarget::PromptPasteChip { .. } | OverlayTarget::LxPasteChip { .. } => {
-            text::MENU_TITLE_PASTE_TAG.to_string()
-        }
+        OverlayTarget::PromptSelectionWrap { .. }
+        | OverlayTarget::DocsSelectionWrap { .. }
+        | OverlayTarget::LxSelectionWrap { .. } => text::MENU_TITLE_PASTE_WRAP.to_string(),
+        OverlayTarget::PromptPasteChip { .. }
+        | OverlayTarget::DocsPasteChip { .. }
+        | OverlayTarget::LxPasteChip { .. } => text::MENU_TITLE_PASTE_TAG.to_string(),
+        OverlayTarget::DocsFolder { folder_id } => state
+            .docs_panel
+            .tree
+            .folder(*folder_id)
+            .map(|folder| folder.name.clone())
+            .unwrap_or_else(|| text::MENU_TITLE_FOLDER.to_string()),
+        OverlayTarget::DocsItem { item_id } | OverlayTarget::DocsEditor { item_id } => state
+            .docs_panel
+            .tree
+            .item(*item_id)
+            .map(|item| item.name.clone())
+            .unwrap_or_else(|| text::RIGHT_TAB_DOCS_LABEL.to_string()),
+        OverlayTarget::DocsTree => text::RIGHT_TAB_DOCS_LABEL.to_string(),
     }
 }
 
@@ -147,6 +160,7 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
             if let MenuCommand::WrapAsCustom(custom_idx) = command {
                 let name = match &menu.target {
                     OverlayTarget::PromptSelectionWrap { custom_names, .. }
+                    | OverlayTarget::DocsSelectionWrap { custom_names, .. }
                     | OverlayTarget::LxSelectionWrap { custom_names, .. } => {
                         custom_names.get(*custom_idx).map(String::as_str)
                     }
@@ -229,6 +243,20 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
                 MenuCommand::CopyPromptContent | MenuCommand::CopyPageContent => {
                     text::MENU_PROMPT_COPY
                 }
+                MenuCommand::NewDoc => text::MENU_DOCS_NEW_DOC,
+                MenuCommand::NewDocFolder => text::MENU_PROMPT_NEW_FOLDER,
+                MenuCommand::NewDocSubFolder => text::MENU_PROMPT_NEW_SUBFOLDER,
+                MenuCommand::EditDoc => text::MENU_PROMPT_EDIT,
+                MenuCommand::RenameDocFolder | MenuCommand::RenameDoc => text::MENU_PROMPT_RENAME,
+                MenuCommand::DeleteDocFolder | MenuCommand::DeleteDoc => {
+                    if confirming {
+                        text::MENU_CONFIRM_DELETE
+                    } else {
+                        text::MENU_PROMPT_DELETE
+                    }
+                }
+                MenuCommand::CopyDocContent => text::MENU_PROMPT_COPY,
+                MenuCommand::DocsSelectAll => text::MENU_PAGE_SELECT_ALL,
                 MenuCommand::CopyPath => text::MENU_COPY_PATH,
                 MenuCommand::NewTodo => text::MENU_TODO_NEW,
                 MenuCommand::EditTodo => text::MENU_TODO_EDIT,

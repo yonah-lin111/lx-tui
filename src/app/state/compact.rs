@@ -20,6 +20,70 @@ pub enum CompactPanel {
 }
 
 impl AppState {
+    /// 紧凑模式下当前应全屏显示的侧栏；None 表示显示 Chat。
+    ///
+    /// 焦点是唯一真源：焦点在侧栏就是全屏左栏，焦点在 Prompt/Docs/Todo/Web 就是全屏右栏，
+    /// 回到主区即回到 Chat。
+    pub fn compact_panel(&self) -> Option<CompactPanel> {
+        match self.focused {
+            super::FocusedContainer::Sidebar => Some(CompactPanel::Left),
+            super::FocusedContainer::Prompt
+            | super::FocusedContainer::Docs
+            | super::FocusedContainer::Todo
+            | super::FocusedContainer::Web => Some(CompactPanel::Right),
+            super::FocusedContainer::Panes => None,
+        }
+    }
+
+    /// 指定标识是否为全局右侧 `Web` 面板（独立 `lx` 窗口模式下恒为 false）。
+    pub fn is_right_web_pane(&self, id: PaneId) -> bool {
+        !self.standalone_lx && id == self.right_web_id
+    }
+
+    /// 右侧 `Web` 面板当前是否处于可见状态（桌面未折叠或紧凑正展示右栏）。
+    pub fn is_right_web_visible(&self) -> bool {
+        !self.standalone_lx
+            && self.right_tab == super::RightTab::Web
+            && if self.compact_restore.is_some() {
+                self.compact_panel() == Some(CompactPanel::Right)
+            } else {
+                !self.prompt_collapsed
+            }
+    }
+
+    /// 当前接收 `Lx` 输入/粘贴/选区复制的目标窗格标识。
+    pub fn active_lx_pane_id(&self) -> Option<PaneId> {
+        if !self.standalone_lx && self.web_focused() && self.right_tab == super::RightTab::Web {
+            return Some(self.right_web_id);
+        }
+        let id = self.active_tab().layout.focus();
+        self.pane_anywhere(id)
+            .filter(|pane| pane.view == super::PaneView::Lx)
+            .map(|_| id)
+    }
+
+    /// 全部可能承载 `Lx` 视图的窗格标识：工作区窗格 + 全局右侧 `Web` 面板。
+    pub fn all_lx_pane_ids(&self) -> Vec<PaneId> {
+        let mut ids = self.all_pane_ids();
+        if !self.standalone_lx {
+            ids.push(self.right_web_id);
+        }
+        ids
+    }
+
+    /// AI Web 路径引用（`@` 扫描与发送文件解析）的工作目录基准。
+    /// 右侧 `Web` 全局共享，动态跟随当前激活工作区（优先焦点终端实时 cwd，回退工作区 cwd）。
+    pub fn web_reference_root_for_pane(&self, id: PaneId) -> Option<std::path::PathBuf> {
+        if self.is_right_web_pane(id) {
+            return self
+                .active_terminal_cwd()
+                .or_else(|| self.active_workspace().cwd.clone());
+        }
+        self.pane_anywhere(id)
+            .and_then(|pane| pane.cwd.clone())
+            .or_else(|| self.workspace_cwd_for_pane(id))
+    }
+
     /// 全部可运行 PTY 的窗格标识；prompt 编辑器不启动进程，不在其中。
     pub fn all_pane_ids(&self) -> Vec<PaneId> {
         self.workspaces

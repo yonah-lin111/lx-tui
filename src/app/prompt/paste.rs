@@ -231,11 +231,15 @@ impl Prompt {
         had
     }
 
-    /// 回滚占位插入：弹出该步快照、恢复重做栈、保存态与修订号，编辑痕迹归零。
+    /// 回滚占位插入：弹出该步快照、恢复重做栈、保存态与修订号，编辑痕迹归零且不弹出补全面板。
     fn restore_staged(&mut self, staged: Staged) {
         if let Some(snapshot) = self.undo.pop() {
-            self.restore(snapshot);
+            self.text = snapshot.text;
+            self.cursor = snapshot.cursor;
+            self.last_edit = None;
         }
+        self.clear_other_panels();
+        self.scroll_cursor_into_view();
         self.redo = staged.redo;
         self.is_saved = staged.was_saved;
         self.revision = staged.revision;

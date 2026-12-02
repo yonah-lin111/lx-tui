@@ -214,8 +214,17 @@ pub fn render_with_paste_items(
     let rows = prompt.visual_rows();
     let proj = prompt.projection();
     let masked = mask_pasted_text(prompt.text());
-    let tokens = markdown::scan(&masked);
-    let infos = block_line_infos(&masked);
+    let templates = prompt.features().templates;
+    let tokens = if templates {
+        markdown::scan(&masked)
+    } else {
+        markdown::scan_plain(&masked)
+    };
+    let infos = if templates {
+        block_line_infos(&masked)
+    } else {
+        Vec::new()
+    };
     let mut raw_line_starts = Vec::new();
     let mut offset = 0;
     for line in prompt.text().split('\n') {
@@ -279,21 +288,28 @@ pub fn render_with_paste_items(
             }
         }
     }
-    render_block_buttons(buf, area, prompt);
-    render_template_buttons(buf, area, prompt);
-    for (y, info) in separator_rows {
-        paint_block_separator(buf, area, y, info);
+    if templates {
+        render_block_buttons(buf, area, prompt);
+        render_template_buttons(buf, area, prompt);
+        for (y, info) in separator_rows {
+            paint_block_separator(buf, area, y, info);
+        }
     }
     if prompt.text().is_empty() {
-        paint_placeholder(buf, area);
+        paint_placeholder(buf, area, templates);
     }
     render_panels(buf, area, prompt);
 }
 
 /// 空内容输入说明：内容区首行左侧暗色占位，超出宽度的部分裁剪。
-fn paint_placeholder(buf: &mut Buffer, area: Rect) {
+fn paint_placeholder(buf: &mut Buffer, area: Rect, templates: bool) {
+    let placeholder = if templates {
+        text::PROMPT_PLACEHOLDER
+    } else {
+        text::DOCS_PLACEHOLDER
+    };
     let mut x = area.x;
-    for ch in text::PROMPT_PLACEHOLDER.chars() {
+    for ch in placeholder.chars() {
         let width = ch.width().unwrap_or(0);
         if x.saturating_add(width as u16) > area.right() {
             break;

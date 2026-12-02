@@ -1,5 +1,6 @@
 mod ai_web;
 mod api;
+mod docs_commands;
 mod hooks;
 mod page;
 mod remote;

@@ -125,6 +125,13 @@ pub fn commit_new_node(state: &mut AppState) {
         return;
     };
     state.overlay = dialog.resume.map(|dialog| Overlay::SaveDraft(*dialog));
+    if matches!(
+        kind,
+        NewNodeKind::DocsFolder { .. } | NewNodeKind::DocsItem { .. }
+    ) {
+        crate::app::update::commit_new_doc_node(state, kind, name);
+        return;
+    }
     let Some(cwd) = displayed_workspace_cwd(state) else {
         return;
     };
@@ -145,6 +152,7 @@ pub fn commit_new_node(state: &mut AppState) {
                 name,
             });
         }
+        NewNodeKind::DocsFolder { .. } | NewNodeKind::DocsItem { .. } => {}
     }
 }
 

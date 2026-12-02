@@ -440,6 +440,9 @@ fn commit_rename(state: &mut AppState) {
         RenameTarget::PromptFolder { .. } | RenameTarget::PromptItem { .. } => {
             commit_prompt_rename(state, target, name);
         }
+        RenameTarget::DocsFolder { .. } | RenameTarget::DocsItem { .. } => {
+            super::docs::commit_docs_rename(state, target, name);
+        }
     }
     state.overlay = None;
 }

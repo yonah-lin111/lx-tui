@@ -181,6 +181,17 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     let settings_js_pos = html
         .find("<script src=\"/settings.js\">")
         .expect("settings.js linked");
+    let settings_commands_js_pos = html
+        .find("<script src=\"/settings_commands.js\">")
+        .expect("settings_commands.js linked");
+    let settings_docs_js_pos = html
+        .find("<script src=\"/settings_docs.js\">")
+        .expect("settings_docs.js linked");
+    assert!(
+        settings_js_pos < settings_commands_js_pos
+            && settings_commands_js_pos < settings_docs_js_pos,
+        "settings.js loads before settings_commands.js and settings_docs.js"
+    );
     let hooks_tools_js_pos = html
         .find("<script src=\"/settings_hooks_tools.js\">")
         .expect("settings_hooks_tools.js linked");
@@ -219,6 +230,11 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(css.contains("text/css"), "css content type");
     assert!(body(&css).contains(".models-grid"), "models layout styles");
     assert!(
+        body(&css).contains("#editor, #docs-editor")
+            && body(&css).contains("#cmd-body, #docs-cmd-body"),
+        "docs editor and markdown body participate in the flex scroll layout"
+    );
+    assert!(
         body(&css).contains("#mcp-editor") && body(&css).contains("#skill-editor"),
         "mcp/skills editors participate in the flex scroll layout"
     );
@@ -247,6 +263,32 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(
         js_body.contains("function initSettingsView"),
         "settings initialises lazily"
+    );
+
+    let commands_js = request(port, &get("/settings_commands.js")).await;
+    assert_eq!(status(&commands_js), 200);
+    assert!(
+        commands_js.contains("javascript"),
+        "commands js content type"
+    );
+    let commands_js_body = body(&commands_js);
+    assert!(
+        commands_js_body.contains("renderCommands")
+            && commands_js_body.contains("saveCommand")
+            && !commands_js_body.contains(".innerHTML"),
+        "commands js serves prompt commands controller safely"
+    );
+
+    let docs_js = request(port, &get("/settings_docs.js")).await;
+    assert_eq!(status(&docs_js), 200);
+    assert!(docs_js.contains("javascript"), "docs js content type");
+    let docs_js_body = body(&docs_js);
+    assert!(
+        docs_js_body.contains("renderDocsCommands")
+            && docs_js_body.contains("saveDocsCommands")
+            && docs_js_body.contains("/api/docs-commands")
+            && !docs_js_body.contains(".innerHTML"),
+        "docs js serves docs commands controller safely"
     );
 
     // Models 视图独立资源：加载/保存/复制/删除/远端获取与模态、思考等级入口。
@@ -1002,7 +1044,8 @@ async fn page_preserves_subtab_drafts_and_dirty_dots_across_views() {
 
     let html = body(&request(port, &get(&format!("/?token={token}"))).await).to_string();
     let css = body(&request(port, &get("/settings.css")).await).to_string();
-    let js = body(&request(port, &get("/settings.js")).await).to_string();
+    let commands_js = body(&request(port, &get("/settings_commands.js")).await).to_string();
+    let docs_js = body(&request(port, &get("/settings_docs.js")).await).to_string();
     let models_js = body(&request(port, &get("/settings_models.js")).await).to_string();
     let mcp_js = body(&request(port, &get("/settings_mcp.js")).await).to_string();
     let skills_js = body(&request(port, &get("/settings_skills.js")).await).to_string();
@@ -1014,6 +1057,7 @@ async fn page_preserves_subtab_drafts_and_dirty_dots_across_views() {
     for hook in [
         "loadGeneral()",
         "reloadCommands(true)",
+        "reloadDocsCommands(true)",
         "loadMcp(true)",
         "loadSkills(true)",
         "cancelProvider()",
@@ -1029,7 +1073,21 @@ async fn page_preserves_subtab_drafts_and_dirty_dots_across_views() {
         "isNewCommandDirty",
         "updateCommandDirtyDots",
     ] {
-        assert!(js.contains(symbol), "commands draft symbol: {symbol}");
+        assert!(
+            commands_js.contains(symbol),
+            "commands draft symbol: {symbol}"
+        );
+    }
+    for symbol in [
+        "docsCmdBaselines",
+        "docsCmdDrafts",
+        "docsCmdNewDraft",
+        "syncDocsCommandEditorToDraft",
+        "isDocsCommandItemDirty",
+        "isDocsNewCommandDirty",
+        "updateDocsCommandDirtyDots",
+    ] {
+        assert!(docs_js.contains(symbol), "docs draft symbol: {symbol}");
     }
     for symbol in [
         "isProviderDirty",
@@ -1064,7 +1122,8 @@ async fn page_preserves_subtab_drafts_and_dirty_dots_across_views() {
         assert!(skills_js.contains(symbol), "skills draft symbol: {symbol}");
     }
     assert!(
-        js.contains("already exists")
+        commands_js.contains("already exists")
+            && docs_js.contains("already exists")
             && mcp_js.contains("already exists")
             && skills_js.contains("already exists"),
         "duplicate creation guard across views"

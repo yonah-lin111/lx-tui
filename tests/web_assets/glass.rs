@@ -79,7 +79,8 @@ fn glass_tabs_lock_pill_to_active_and_distinguish_text_states() {
     }
     // 设置列表重绘时必须通过 clearSegmentList 保留 .seg-pill，保证切项平滑滑动。
     for script in [
-        "settings.js",
+        "settings_commands.js",
+        "settings_docs.js",
         "settings_models.js",
         "settings_mcp.js",
         "settings_skills.js",

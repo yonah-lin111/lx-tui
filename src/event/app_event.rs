@@ -20,6 +20,12 @@ pub enum AppEvent {
         generation: u64,
         entries: Vec<MentionEntry>,
     },
+    /// Docs `@` 面板文件扫描结果；按编辑器标识与代号路由。
+    DocsMentionScanned {
+        editor: PaneId,
+        generation: u64,
+        entries: Vec<MentionEntry>,
+    },
     /// lx 输入框 `@` 面板的目录扫描结果；按窗格、编辑器归属、代号与根路由。
     LxMentionScanned {
         pane: PaneId,

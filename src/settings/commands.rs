@@ -448,7 +448,7 @@ pub fn parse_file(
 }
 
 /// 拆分 frontmatter 与正文：仅当文件以 `---` 行开头时按 frontmatter 解析。
-fn split_frontmatter(text: &str) -> (&str, &str) {
+pub(super) fn split_frontmatter(text: &str) -> (&str, &str) {
     let rest = text.strip_prefix("---").and_then(|rest| {
         rest.strip_prefix("\r\n")
             .or_else(|| rest.strip_prefix('\n'))
@@ -559,7 +559,7 @@ pub fn rename(path: &Path, new_name: &str) -> Result<PathBuf> {
 }
 
 /// 同目录临时文件原子写入。
-fn write_atomic(path: &Path, content: &str) -> Result<()> {
+pub(super) fn write_atomic(path: &Path, content: &str) -> Result<()> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

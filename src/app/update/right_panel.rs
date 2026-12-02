@@ -32,6 +32,15 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
         state.prompt.clear_panel(); // 块/斜杠/提及/引用/粘贴面板
         state.prompt_tree_hover = None; // 列表悬停行
         state.prompt_recent_hover = None; // recent 抽屉悬停行
+    } else if prev == RightTab::Docs {
+        super::docs::commit_editing_doc(state);
+        clear_selection(state);
+        state.docs.clear_panel();
+        state.docs_hover = None;
+        state.docs_drag = None;
+        state.docs_row_click = None;
+        state.docs_scroll_drag = None;
+        state.docs_search_drag = false;
     } else if prev == RightTab::Web {
         clear_right_web_transient_state(state);
     }
@@ -39,6 +48,11 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
         RightTab::Prompt => {
             state.prompt_resize_pending = true;
             state.todo.scope_list.search.clear_selection();
+        }
+        RightTab::Docs => {
+            state.prompt_resize_pending = true;
+            state.todo.scope_list.search.clear_selection();
+            super::docs::sync_docs_mention_root(state);
         }
         RightTab::Todo => {}
         RightTab::Web => {
@@ -92,6 +106,7 @@ pub(crate) fn clear_right_web_transient_state(state: &mut AppState) {
 fn focus_right_tab(state: &mut AppState, tab: RightTab) -> bool {
     state.set_focus(match tab {
         RightTab::Prompt => FocusedContainer::Prompt,
+        RightTab::Docs => FocusedContainer::Docs,
         RightTab::Todo => FocusedContainer::Todo,
         RightTab::Web => FocusedContainer::Web,
     })
@@ -109,6 +124,11 @@ pub fn set_right_tab_hover(state: &mut AppState, hover: Option<RightTab>) -> boo
 /// prompt 面板当前是否可交互（面板可见且容器停在 Prompt）。
 pub fn prompt_panel_active(state: &AppState) -> bool {
     state.right_tab == RightTab::Prompt && !state.prompt_collapsed
+}
+
+/// Docs 面板当前是否可交互（面板可见且容器停在 Docs）。
+pub fn docs_panel_active(state: &AppState) -> bool {
+    state.right_tab == RightTab::Docs && !state.prompt_collapsed
 }
 
 /// 右侧 Web 面板当前是否处于激活可见态。

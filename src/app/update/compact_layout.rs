@@ -35,7 +35,10 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
             // 焦点仍在全屏右栏时保留展开，避免把正在编辑的面板重新折叠。
             if !matches!(
                 state.focused,
-                FocusedContainer::Prompt | FocusedContainer::Todo | FocusedContainer::Web
+                FocusedContainer::Prompt
+                    | FocusedContainer::Docs
+                    | FocusedContainer::Todo
+                    | FocusedContainer::Web
             ) {
                 state.prompt_collapsed = restore.prompt_collapsed;
             }
@@ -67,6 +70,7 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
         // 焦点是紧凑面板的唯一真源；每次同步都保证右栏 tab 与焦点一致。
         match state.focused {
             FocusedContainer::Prompt => state.right_tab = RightTab::Prompt,
+            FocusedContainer::Docs => state.right_tab = RightTab::Docs,
             FocusedContainer::Todo => state.right_tab = RightTab::Todo,
             FocusedContainer::Web => state.right_tab = RightTab::Web,
             _ => {}
@@ -92,6 +96,9 @@ fn clear_compact_transition_drags(state: &mut AppState) {
     state.workspace_history.drag_moved = false;
     state.workspace_history.scroll_drag = None;
     state.prompt_drag = None;
+    state.docs_drag = None;
+    state.docs_scroll_drag = None;
+    state.docs_search_drag = false;
     state.todo_drag = None;
     state.workspace_scroll_drag = None;
     state.agent_scroll_drag = None;
@@ -111,6 +118,7 @@ fn clear_compact_transition_drags(state: &mut AppState) {
 pub fn back_to_compact_chat(state: &mut AppState) {
     super::selection::clear_selection(state);
     state.prompt.clear_panel();
+    state.docs.clear_panel();
     super::right_panel::clear_right_web_transient_state(state);
     focus_panes(state);
 }
@@ -126,7 +134,8 @@ pub fn toggle_compact_left(state: &mut AppState) {
 
 /// 右栏按钮：未打开时聚焦当前右栏页，已打开时返回 Chat。
 pub fn toggle_compact_right(state: &mut AppState) {
-    if state.prompt_focused() || state.todo_focused() || state.web_focused() {
+    if state.prompt_focused() || state.docs_focused() || state.todo_focused() || state.web_focused()
+    {
         back_to_compact_chat(state);
     } else {
         super::selection::clear_selection(state);

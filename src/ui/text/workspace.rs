@@ -95,6 +95,7 @@ pub fn agent_location(tab_index: usize, pane_index: usize) -> String {
 
 /// 右侧容器顶边框标签页文案。
 pub const RIGHT_TAB_PROMPT_LABEL: &str = "Prompt";
+pub const RIGHT_TAB_DOCS_LABEL: &str = "Docs";
 pub const RIGHT_TAB_TODO_LABEL: &str = "Todo";
 pub const RIGHT_TAB_WEB_LABEL: &str = "Web";
 /// prompt 底边框分支前缀。
@@ -214,6 +215,41 @@ pub const PROMPT_DEFAULT_NAME: &str = "New prompt";
 pub const PROMPT_FOLDER_DEFAULT_NAME: &str = "New folder";
 /// prompt 编辑器空内容时的输入说明占位。
 pub const PROMPT_PLACEHOLDER: &str = "Write your prompt…";
+/// Docs 编辑器空内容时的输入说明占位。
+pub const DOCS_PLACEHOLDER: &str = "Write notes... (/ cmd, # md, @)";
+/// 提示词保存失败：内容保留脏状态，自动保存将重试。
+pub const TOAST_PROMPT_SAVE_FAILED: &str = "Prompt save failed; will retry";
+/// Docs 保存失败：内容保留脏状态，自动保存将重试。
+pub const TOAST_DOCS_SAVE_FAILED: &str = "Doc save failed; will retry";
+/// 提示词/文件夹移动失败（写库失败）。
+pub const TOAST_PROMPT_MOVE_FAILED: &str = "Failed to move; unchanged";
+/// 目标会形成第 3 层文件夹，或该层不收文件夹。
+pub const TOAST_PROMPT_MOVE_DEPTH: &str = "Cannot move: folders support two levels";
+/// 被拖文件夹内含子文件夹，不能整体移入另一文件夹。
+pub const TOAST_PROMPT_MOVE_NESTED: &str = "Cannot move: folder contains subfolders";
+/// Docs 目标会超过 3 层文件夹上限。
+pub const TOAST_DOCS_MOVE_DEPTH: &str = "Cannot move: folders support three levels";
+/// Docs 被拖文件夹子树过深，移入目标会超过 3 层。
+pub const TOAST_DOCS_MOVE_NESTED: &str = "Cannot move: folder exceeds three-level depth";
+/// 已有未编辑的空页提示。
+pub const TOAST_PAGE_ALREADY_NEW: &str = "Already have a new page";
+/// 新页创建成功提示。
+pub const TOAST_PAGE_CREATED: &str = "New page created";
+/// 页面 Fork 成功提示。
+pub const TOAST_PAGE_FORKED: &str = "Page forked";
+/// 当前页面未找到可重命名的 `{title:}` 提示。
+pub const TOAST_PAGE_NO_TITLE: &str = "No {title:} found in current page";
+/// Prompt 模板块 `/title` 生成中占位与提示文案（英文）。
+pub const PROMPT_TITLE_GENERATING: &str = "Generating title...";
+pub const PROMPT_TITLE_EMPTY_BLOCK: &str = "Template block is empty";
+pub const PROMPT_TITLE_NO_MODEL: &str = "No title model or default model configured";
+pub const PROMPT_TITLE_FAILED: &str = "Failed to generate title";
+/// Docs 树空态、无命中与搜索框占位，以及工具栏 `[+]` 与默认名。
+pub const DOCS_TREE_EMPTY: &str = "no docs yet";
+pub const DOCS_TREE_NO_MATCHES: &str = "no matching docs";
+pub const DOCS_TREE_SEARCH_PLACEHOLDER: &str = "search docs…";
+pub const DOCS_NEW_BUTTON_LABEL: &str = "[+]";
+pub const DOCS_DEFAULT_NAME: &str = "New doc";
 
 // ===== 布局标签、右键菜单与模态弹窗 =====
 
@@ -356,6 +392,7 @@ pub const MENU_PROMPT_EDIT: &str = "Edit";
 pub const MENU_PROMPT_RENAME: &str = "Rename";
 pub const MENU_PROMPT_COPY: &str = "Copy content";
 pub const MENU_PROMPT_DELETE: &str = "Delete";
+pub const MENU_DOCS_NEW_DOC: &str = "New doc";
 
 /// 右键菜单项行内二次确认文案。
 pub const MENU_CONFIRM_CLOSE: &str = "Confirm close";
@@ -434,6 +471,8 @@ pub const RENAME_PROMPT_TITLE: &str = "Rename prompt";
 pub const RENAME_FOLDER_TITLE: &str = "Rename folder";
 pub const NEW_FOLDER_TITLE: &str = "New folder";
 pub const NEW_PROMPT_TITLE: &str = "New prompt";
+pub const NEW_DOC_TITLE: &str = "New doc";
+pub const RENAME_DOC_TITLE: &str = "Rename doc";
 /// rename 浮层输入为空时的输入说明占位（工作区与标签共用）。
 pub const RENAME_PLACEHOLDER: &str = "new name";
 /// new workspace 路径输入为空时的输入说明占位。

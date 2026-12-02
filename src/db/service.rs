@@ -22,6 +22,7 @@ mod active_workspaces;
 mod chat;
 mod chat_load;
 mod chat_sidecars;
+mod docs;
 mod layout;
 mod workspace;
 
@@ -241,6 +242,7 @@ impl Persistence {
             break;
         }
         changed |= self.ensure_tree_loaded(state);
+        changed |= self.ensure_docs_loaded(state);
         changed |= self.ensure_referenced_loaded(state);
         changed |= update::apply_pending_todo_prompt_open(state);
         self.sync_dirty_workspace_layouts(state);
@@ -253,11 +255,12 @@ impl Persistence {
         !state.prompt_committed_for_quit
     }
 
-    /// 退出前收尾：提交编辑中的提示词、执行待办效应并兜底同步所有在开工作区布局。
+    /// 退出前收尾：提交编辑中的提示词、Docs 文档、执行待办效应并兜底同步所有在开工作区布局。
     pub fn shutdown(&mut self, state: &mut AppState) {
         if Self::shutdown_commits_prompt(state) {
             update::commit_editing_prompt(state);
         }
+        update::commit_editing_doc(state);
         update::commit_todo_edit(state);
         self.pump(state);
         self.sync_all_open_layouts(state);
@@ -293,6 +296,9 @@ impl Persistence {
         }
         if workspace::handles(&effect) {
             return self.execute_workspace_effect(state, effect);
+        }
+        if docs::handles(&effect) {
+            return self.execute_docs_effect(state, effect);
         }
         match effect {
             Effect::SaveWorkspaceLayoutSnapshot { path, layout } => {
@@ -796,6 +802,8 @@ fn session_busy_feedback(state: &mut AppState, session_id: &str) {
     }
 }
 
+#[cfg(test)]
+mod docs_tests;
 #[cfg(test)]
 mod effect_routing_tests;
 #[cfg(test)]
