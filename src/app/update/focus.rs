@@ -41,6 +41,7 @@ pub fn focus_pane(state: &mut AppState, id: PaneId) {
     state.docs.clear_panel();
     if state.active_tab_mut().layout.focus_pane(id) {
         super::workspace::mark_pane_layout_dirty(state, id);
+        super::editor::sync_mention_root(state);
     }
 }
 
