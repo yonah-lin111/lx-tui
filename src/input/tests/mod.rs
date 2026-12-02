@@ -1055,3 +1055,65 @@ fn web_focus_routes_keys_to_lx_and_never_leaks_to_pty() {
         None
     );
 }
+
+#[test]
+fn docs_focus_routes_editor_save_copy_cut_and_never_leaks_to_pty() {
+    let mode = TermMode::empty();
+    let focus = crate::app::state::FocusedContainer::Docs;
+    assert_eq!(
+        super::route_for_pane(
+            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
+            mode,
+            focus,
+            None,
+            false,
+            false,
+        ),
+        Some(Routed::DocsEditor(EditorCommand::InsertChar('a')))
+    );
+    assert_eq!(
+        super::route_for_pane(
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+            mode,
+            focus,
+            None,
+            false,
+            false,
+        ),
+        Some(Routed::SaveDocs)
+    );
+    assert_eq!(
+        super::route_for_pane(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            mode,
+            focus,
+            None,
+            false,
+            false,
+        ),
+        Some(Routed::Copy)
+    );
+    assert_eq!(
+        super::route_for_pane(
+            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
+            mode,
+            focus,
+            None,
+            false,
+            false,
+        ),
+        Some(Routed::Cut)
+    );
+    // Prompt 专属分页/recent 快捷键在 Docs 下被吞掉，绝不泄漏进 PTY。
+    for code in [KeyCode::Char('p'), KeyCode::Char('r'), KeyCode::Left] {
+        let res = super::route_for_pane(
+            KeyEvent::new(code, KeyModifiers::CONTROL),
+            mode,
+            focus,
+            None,
+            false,
+            false,
+        );
+        assert!(!matches!(res, Some(Routed::Pane(_))));
+    }
+}

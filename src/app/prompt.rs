@@ -714,6 +714,11 @@ impl Prompt {
     ///
     /// `panel_suppressed` 为真（Esc/确认后尚未再次编辑）时保持面板压制，
     /// 移动与根同步都不解除；只有文本编辑才重新武装。
+    /// 当前提及扫描根（供事件层比较是否需要重同步）。
+    pub fn mention_root(&self) -> Option<&std::path::Path> {
+        self.mention.root()
+    }
+
     pub fn set_mention_root(&mut self, root: Option<PathBuf>) {
         if self.panel_suppressed {
             self.mention.suppress();

@@ -343,6 +343,9 @@ fn apply_mcp_mentions(
     if prompt_root.as_deref() == Some(root) {
         state.prompt.set_mention_mcp_servers(mentions.to_vec());
     }
+    if state.docs_referenced_key().as_deref() == Some(root) {
+        state.docs.set_mention_mcp_servers(mentions.to_vec());
+    }
     for workspace in &mut state.workspaces {
         if workspace.repo_key() != Some(root) {
             continue;
@@ -652,6 +655,9 @@ pub(crate) fn apply_skills_loaded(
     {
         state.prompt.set_mention_skills(entries.to_vec());
     }
+    if state.docs_referenced_key() == root {
+        state.docs.set_mention_skills(entries.to_vec());
+    }
     for workspace in &mut state.workspaces {
         if workspace.repo_key().map(std::path::Path::to_path_buf) != root {
             continue;
@@ -685,6 +691,30 @@ pub(crate) fn sync_prompt_mcp_mentions(state: &mut AppState, persistence: &Persi
             })
             .collect();
     state.prompt.set_mention_mcp_servers(mentions);
+}
+
+/// 当 Docs 关联的激活工作区变化时，同步该工作区下的 MCP 与 Skills `@` 候选。
+pub(crate) fn sync_docs_mentions(state: &mut AppState, persistence: &Persistence) {
+    let key = state.docs_referenced_key();
+    if let Some(root) = key.as_deref() {
+        let mentions: Vec<crate::app::prompt::McpMentionEntry> =
+            super::chat::mcp::effective_for_root(persistence, root)
+                .into_iter()
+                .filter(|server| server.config.enabled)
+                .map(|server| {
+                    crate::app::prompt::McpMentionEntry::new(server.name, server.config.summary())
+                })
+                .collect();
+        state.docs.set_mention_mcp_servers(mentions);
+    } else {
+        state.docs.set_mention_mcp_servers(Vec::new());
+    }
+    if let Some(job) = super::chat::skills::prepare_preload(persistence, key.as_deref(), false) {
+        let (_, _, _, entries) = job.run();
+        state.docs.set_mention_skills(entries);
+    } else {
+        state.docs.set_mention_skills(Vec::new());
+    }
 }
 
 /// 当前所有打开工作区的 `AGENTS.md` 作用域指纹（`(config_root, workspace_root, trusted)`），

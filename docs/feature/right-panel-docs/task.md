@@ -150,19 +150,18 @@
 
 **目标**：打通 `FocusedContainer::Docs` 键盘路由、系统粘贴、动态工作区 `@` 扫描与 Skills/MCP 同步。
 
-- [ ] `src/input/mod.rs`：
+- [x] `src/input/mod.rs`：
   - `Routed` 新增 `DocsEditor(EditorCommand)`、`SaveDocs`；
   - `route_for_pane` 在 `FocusedContainer::Prompt` 后新增 `FocusedContainer::Docs` 分支（`Ctrl/Cmd+C`/`X`/`S` + `docs_editor_command(key)`，过滤分页/recent/模板快捷，未映射吞掉绝不写 PTY）。
-- [ ] `src/event/input.rs`：
+- [x] `src/event/input.rs`：
   - 消费 `Routed::DocsEditor` / `Routed::SaveDocs`，更新 `Routed::Copy` / `Routed::Cut` 覆盖 `docs_focused()`；
   - `handle_paste_event` 新增 `state.docs_focused() && state.right_tab == RightTab::Docs` 分流（树态进搜索框，编辑态进 `paste::handle_docs_paste`）。
-- [ ] `src/event/paste.rs`：抽取与 `Prompt` 共用的编辑器粘贴核心（路径/长文本粘贴面板），提供 `handle_docs_paste(state, text, sender)` 与异步路径读取回投到 `state.docs`。
-- [ ] `src/event/commands.rs`：新增 `sync_docs_mention_root(state)` 与 `pump_docs_mention_scan(state, sender)`。
-- [ ] `src/event/inventory.rs`：Skills 刷新同步写入 `state.docs.set_mention_skills(...)`；新增 `sync_docs_mcp_mentions(state, persistence)` 按 `active_workspace.repo_key()` 同步 MCP 列表。
-- [ ] `src/event/mod.rs`：
-  - `AppEvent` 新增 `DocsMentionScanned { generation: u64, root: PathBuf, entries: Vec<MentionEntry> }` 及回投处理；
-  - 粘贴路径读取回投按目标区分 `Prompt` 与 `Docs`；
-  - 每轮循环同步 `docs` 提及根、MCP（工作区变化/配置重载时）并调用 `commands::pump_docs_mention_scan(state, &sender)`。
+- [x] `src/event/paste.rs`：实现 `handle_docs_paste(state, text)` 与 `docs_paste_anchor`（路径/长文本粘贴面板及多行缩进对齐）。
+- [x] `src/event/commands.rs`：新增 `sync_docs_mention_root(state)` 与 `pump_docs_mention_scan(state, sender)`。
+- [x] `src/event/inventory.rs`：Skills 刷新同步写入 `state.docs.set_mention_skills(...)`；新增 `sync_docs_mentions(state, persistence)` 按 `active_workspace.repo_key()` 同步 MCP 与 Skills 列表。
+- [x] `src/event/mod.rs`：
+  - `AppEvent` 新增 `DocsMentionScanned { editor: PaneId, generation: u64, entries: Vec<MentionEntry> }` 及回投处理；
+  - 每轮循环同步 `docs` 提及根、MCP/Skills（工作区变化时）并调用 `commands::pump_docs_mention_scan(state, &sender)`。
 
 **验收**：`rtk cargo test input::` 与粘贴/扫描相关单测全绿。
 

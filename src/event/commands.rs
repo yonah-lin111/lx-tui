@@ -250,6 +250,42 @@ fn validate_referenced_path(
     Ok(canonical)
 }
 
+/// 同步 Docs 的 `@` 提及扫描根到当前激活工作区。
+pub(crate) fn sync_docs_mention_root(state: &mut AppState) -> bool {
+    let next = state.docs_mention_root();
+    let changed = state.docs.mention_root() != next.as_deref();
+    if changed {
+        state.docs.set_mention_root(next);
+    }
+    changed
+}
+
+/// Docs `@` 面板需要缓存且无在途扫描时，发起后台扫描并投递回主循环。
+pub(crate) fn pump_docs_mention_scan(
+    state: &mut AppState,
+    sender: &mpsc::UnboundedSender<AppEvent>,
+) {
+    if !state.docs_focused()
+        || state.right_tab != crate::app::state::RightTab::Docs
+        || update::docs_tree_mode(state)
+    {
+        return;
+    }
+    let editor = state.docs.id();
+    let Some((generation, root)) = state.docs.take_mention_scan_request() else {
+        return;
+    };
+    let sender = sender.clone();
+    tokio::task::spawn_blocking(move || {
+        let entries = crate::files::scan(&root);
+        let _ = sender.send(AppEvent::DocsMentionScanned {
+            editor,
+            generation,
+            entries,
+        });
+    });
+}
+
 /// `@` 提及面板需要缓存且无在途扫描时，发起后台扫描并投递回主循环（未聚焦不扫）。
 pub(crate) fn pump_mention_scan(state: &mut AppState, sender: &mpsc::UnboundedSender<AppEvent>) {
     if !state.prompt_focused() {

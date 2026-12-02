@@ -195,6 +195,64 @@ fn candidates_from_paths(paths: &[PathBuf]) -> Option<Vec<PasteCandidate>> {
     Some(candidates)
 }
 
+pub(super) fn handle_docs_paste(state: &mut AppState, text: String) {
+    state.docs.text_paste_cancel();
+    state.docs.paste_cancel();
+    if update::docs_tree_mode(state) {
+        update::apply_docs_editor(state, EditorCommand::InsertText(text));
+        return;
+    }
+    if state.docs_panel.editing.is_none() || text.is_empty() {
+        return;
+    }
+    if let Some(paths) = crate::platform::parse_path_text(&text)
+        && let Some(candidates) = candidates_from_paths(&paths)
+    {
+        let anchor = docs_paste_anchor(state);
+        let request = state.docs.begin_paste_read(anchor);
+        if state.docs.paste_stage(request, candidates) {
+            update::clear_selection(state);
+            return;
+        }
+    }
+    if let Some(candidate) =
+        crate::app::paste::text_paste_candidate(&text, state.paste_config.line_threshold)
+    {
+        let anchor = docs_paste_anchor(state);
+        let custom_names = state.paste_config.custom_names();
+        if state.docs.begin_text_paste_with_custom(
+            candidate.content,
+            candidate.full_text,
+            anchor,
+            &custom_names,
+        ) {
+            return;
+        }
+    }
+    let insert_at = docs_paste_anchor(state).range().0;
+    let indent = crate::app::prompt::wrap::paste_continuation_indent(state.docs.text(), insert_at);
+    let aligned = crate::app::prompt::wrap::indent_pasted_lines(&text, indent);
+    update::apply_docs_pasted_text(state, aligned);
+}
+
+fn docs_paste_anchor(state: &AppState) -> PasteAnchor {
+    let cursor = state.docs.cursor();
+    let selection = state
+        .selection
+        .filter(|selection| selection.pane() == state.docs.id())
+        .and_then(|selection| {
+            let (start, end) = selection.range()?;
+            let row = |row: i32| u16::try_from(row).ok();
+            let bounds = ((row(start.0)?, start.1), (row(end.0)?, end.1));
+            let allow_single_cell =
+                selection.unit() != crate::app::selection::SelectionUnit::Character;
+            state
+                .docs
+                .selection_bounds_with(bounds.0, bounds.1, allow_single_cell)
+        });
+    PasteAnchor { selection, cursor }
+}
+
 /// 当前编辑器的粘贴锚点：选区优先，回退光标。
 pub(super) fn paste_anchor(state: &AppState) -> PasteAnchor {
     let cursor = state.prompt.cursor();

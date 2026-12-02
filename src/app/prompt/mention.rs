@@ -428,6 +428,11 @@ impl MentionState {
         (main != candidate.path).then_some((main, candidate.path))
     }
 
+    /// 当前提及扫描根（调用方比较变化用）。
+    pub(super) fn root(&self) -> Option<&std::path::Path> {
+        self.root.as_deref()
+    }
+
     /// 当前仓库根（调用方比较变化用）。
     pub fn worktree_repo(&self) -> Option<&std::path::Path> {
         self.worktree_repo.as_deref()

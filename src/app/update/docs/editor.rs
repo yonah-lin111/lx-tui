@@ -309,3 +309,14 @@ pub fn docs_copy_text(state: &AppState) -> Option<String> {
     }
     (!state.docs.text().is_empty()).then(|| state.docs.text().to_string())
 }
+
+/// 剪切 Docs 选区正文：删除选区并清除高亮。
+pub fn cut_docs_selection(state: &mut AppState) -> Option<String> {
+    let (start, end) = docs_selection_bounds(state)?;
+    let text = state.docs.text().get(start..end)?.to_string();
+    if !state.docs.replace_range(start, end, "") {
+        return None;
+    }
+    clear_selection(state);
+    Some(text)
+}
