@@ -2,6 +2,7 @@
 //! 异步结果代号与模板块 worktree 绑定解析。
 
 pub mod remote;
+mod types;
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -11,130 +12,12 @@ use super::super::markdown::{
     self, MentionEntry, MentionPanel, WorktreeBinding, WorktreeCandidate, block_worktree_branch,
     resolve_binding,
 };
+use remote::RemoteMentionState;
 pub use remote::{MentionScanRequest, RemoteMentionContext, RemoteMentionStatus};
-use remote::{
-    REMOTE_MENTION_CACHE_TTL, RemoteMentionState, is_absolute_mount_prefix, is_scope_covered_in,
-    join_remote_dir, merge_remote_entries, query_relative_scope,
-};
+pub use types::{McpMentionEntry, MentionRootChoice, MentionTab};
 
 /// 未解析绑定的 worktree 列表最小重试间隔：避免持续停在块内时反复起 git。
 const WORKTREE_RETRY_INTERVAL: Duration = Duration::from_secs(2);
-
-/// @ 面板取根选择：绑定 linked worktree 时先选主 checkout 或绑定 checkout。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MentionRootChoice {
-    Main,
-    Worktree,
-}
-
-/// @ 命令面板顶栏 Tab。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MentionTab {
-    #[default]
-    Files,
-    RefDir,
-    Skills,
-    Mcp,
-    Subagents,
-    External,
-}
-
-impl MentionTab {
-    /// `lx` 主输入框（Native）完整 Tab 列表（5 项）。
-    pub const ALL: [Self; 5] = [
-        Self::Files,
-        Self::RefDir,
-        Self::Skills,
-        Self::Mcp,
-        Self::Subagents,
-    ];
-
-    /// `lx` Hybrid 入口完整 Tab 列表（6 项，含 `External`）。
-    pub const HYBRID_ALL: [Self; 6] = [
-        Self::Files,
-        Self::RefDir,
-        Self::Skills,
-        Self::Mcp,
-        Self::Subagents,
-        Self::External,
-    ];
-
-    /// 右侧 `Prompt` 编辑器 Tab 列表（保持 4 项，不含会话态 `Subagents` 与 `External`）。
-    pub const PROMPT_ALL: [Self; 4] = [Self::Files, Self::RefDir, Self::Skills, Self::Mcp];
-
-    /// 由顶栏 Tab 下标（0..5）解析。
-    pub fn from_index(index: usize) -> Option<Self> {
-        Self::ALL.get(index).copied()
-    }
-
-    /// 由 Hybrid 顶栏 Tab 下标（0..6）解析。
-    pub fn from_hybrid_index(index: usize) -> Option<Self> {
-        Self::HYBRID_ALL.get(index).copied()
-    }
-
-    /// 由右侧 `Prompt` 顶栏 Tab 下标（0..4）解析。
-    pub fn from_prompt_index(index: usize) -> Option<Self> {
-        Self::PROMPT_ALL.get(index).copied()
-    }
-
-    /// `lx` 主输入框向后循环切换（5 Tab）。
-    pub fn next(self) -> Self {
-        match self {
-            Self::Files => Self::RefDir,
-            Self::RefDir => Self::Skills,
-            Self::Skills => Self::Mcp,
-            Self::Mcp => Self::Subagents,
-            Self::Subagents | Self::External => Self::Files,
-        }
-    }
-
-    /// `lx` 主输入框向前循环切换（5 Tab）。
-    pub fn prev(self) -> Self {
-        match self {
-            Self::Files => Self::Subagents,
-            Self::RefDir => Self::Files,
-            Self::Skills => Self::RefDir,
-            Self::Mcp => Self::Skills,
-            Self::Subagents | Self::External => Self::Mcp,
-        }
-    }
-
-    /// 右侧 `Prompt` 编辑器向后循环切换（4 Tab）。
-    pub fn next_prompt(self) -> Self {
-        match self {
-            Self::Files => Self::RefDir,
-            Self::RefDir => Self::Skills,
-            Self::Skills => Self::Mcp,
-            Self::Mcp | Self::Subagents | Self::External => Self::Files,
-        }
-    }
-
-    /// 右侧 `Prompt` 编辑器向前循环切换（4 Tab）。
-    pub fn prev_prompt(self) -> Self {
-        match self {
-            Self::Files | Self::Subagents | Self::External => Self::Mcp,
-            Self::RefDir => Self::Files,
-            Self::Skills => Self::RefDir,
-            Self::Mcp => Self::Skills,
-        }
-    }
-}
-
-/// `@` 面板 `MCP` Tab 的候选条目（纯数据，由事件层按生效配置同步）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct McpMentionEntry {
-    pub name: String,
-    pub detail: String,
-}
-
-impl McpMentionEntry {
-    pub fn new(name: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            detail: detail.into(),
-        }
-    }
-}
 
 /// 文件提及面板状态：面板、扫描根、缓存、在途代号、高亮与 worktree / 远端绑定。
 #[derive(Debug)]
@@ -215,19 +98,6 @@ impl Default for MentionState {
             trigger: None,
             allow_block_binding: true,
             remote: RemoteMentionState::default(),
-        }
-    }
-}
-
-impl MentionRootChoice {
-    /// 全部选项；面板按此顺序展示（0 = main，1 = wt）。
-    pub const ALL: [Self; 2] = [Self::Main, Self::Worktree];
-
-    /// 条目与面板标题后缀文案。
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Main => "main",
-            Self::Worktree => "wt",
         }
     }
 }
@@ -545,81 +415,6 @@ impl MentionState {
         })
     }
 
-    fn take_remote_scan_request(&mut self) -> Option<MentionScanRequest> {
-        let ctx = self.remote.context.as_ref()?.clone();
-        if ctx.status != RemoteMentionStatus::Connected {
-            return None;
-        }
-        let query = self.trigger.as_ref()?.query.as_str();
-
-        if let Some((base_dir, mount_prefix)) = markdown::parse_remote_absolute_scope(query) {
-            if !self.remote.needs_abs_rescan(&mount_prefix) {
-                return None;
-            }
-            if self.remote.last_error_scope.as_deref() == Some(mount_prefix.as_str()) {
-                return None;
-            }
-            let max_depth = crate::remote::choose_remote_scan_depth(Some(&base_dir), false);
-            self.pending = true;
-            self.remote.abs_cache_dirty = false;
-            self.remote.inflight_scope = Some(mount_prefix.clone());
-            self.remote.inflight_depth = max_depth;
-            return Some(MentionScanRequest::Remote {
-                generation: self.generation,
-                host_id: ctx.host_id,
-                os: ctx.os,
-                base_dir: Some(base_dir),
-                mount_prefix,
-                max_depth,
-            });
-        }
-
-        let scope = query_relative_scope(query);
-        if !scope.is_empty() && !is_scope_covered_in(&self.remote.scanned_scopes, &scope) {
-            if self.remote.last_error_scope.as_deref() == Some(scope.as_str()) {
-                return None;
-            }
-            let base_cwd = ctx
-                .cwd
-                .as_deref()
-                .or(self.remote.resolved_base_cwd.as_deref());
-            let base_dir = join_remote_dir(base_cwd, &scope);
-            let max_depth = crate::remote::choose_remote_scan_depth(base_dir.as_deref(), true);
-            self.pending = true;
-            self.remote.inflight_scope = Some(scope.clone());
-            self.remote.inflight_depth = max_depth;
-            return Some(MentionScanRequest::Remote {
-                generation: self.generation,
-                host_id: ctx.host_id,
-                os: ctx.os,
-                base_dir,
-                mount_prefix: scope,
-                max_depth,
-            });
-        }
-
-        if !self.needs_remote_relative_rescan() {
-            return None;
-        }
-        if self.remote.last_error_scope.as_deref() == Some("") {
-            return None;
-        }
-        let max_depth = crate::remote::choose_remote_scan_depth(ctx.cwd.as_deref(), false);
-        self.pending = true;
-        self.cache_dirty = false;
-        self.remote.inflight_scope = Some(String::new());
-        self.remote.inflight_depth = max_depth;
-        Some(MentionScanRequest::Remote {
-            generation: self.generation,
-            host_id: ctx.host_id,
-            os: ctx.os,
-            base_dir: ctx.cwd,
-            mount_prefix: String::new(),
-            max_depth,
-        })
-    }
-
-    /// 缓存是否需要后台重扫（无缓存、显式置脏或超过 TTL）。
     fn needs_rescan(&self) -> bool {
         self.cache.is_none()
             || self.cache_dirty
@@ -628,41 +423,13 @@ impl MentionState {
                 .is_none_or(|at| at.elapsed() >= markdown::MENTION_CACHE_TTL)
     }
 
-    fn needs_remote_relative_rescan(&self) -> bool {
-        self.cache.is_none()
-            || self.cache_dirty
-            || self
-                .cached_at
-                .is_none_or(|at| at.elapsed() >= REMOTE_MENTION_CACHE_TTL)
-    }
-
     /// 下一次 `@` 后台 SWR 过期重扫的唤醒时刻（仅在面板打开、有效根就绪且等待 TTL 时返回）。
     pub fn next_rescan_deadline(&self) -> Option<Instant> {
         if self.pending || self.suppressed || self.trigger.is_none() || self.chooser.is_some() {
             return None;
         }
-        if let Some(ctx) = self.remote.context.as_ref() {
-            if ctx.status != RemoteMentionStatus::Connected || self.remote.last_error.is_some() {
-                return None;
-            }
-            let query = self
-                .trigger
-                .as_ref()
-                .map(|t| t.query.as_str())
-                .unwrap_or("");
-            if markdown::parse_remote_absolute_scope(query).is_some() {
-                if self.remote.abs_cache_dirty || self.remote.abs_cache.is_none() {
-                    return None;
-                }
-                return self
-                    .remote
-                    .abs_cached_at
-                    .map(|at| at + REMOTE_MENTION_CACHE_TTL);
-            }
-            if self.cache_dirty || self.cache.is_none() {
-                return None;
-            }
-            return self.cached_at.map(|at| at + REMOTE_MENTION_CACHE_TTL);
+        if self.remote.context.is_some() {
+            return self.remote_next_rescan_deadline();
         }
         if self.cache_dirty
             || self.cache.is_none()
@@ -978,75 +745,6 @@ impl MentionState {
         }
     }
 
-    /// 同步 Remote 工作区远端上下文（支持 Pin 与 `remote_cwd` 实时变化）。
-    pub fn set_remote_context(
-        &mut self,
-        next: Option<RemoteMentionContext>,
-        text: &str,
-        cursor: usize,
-    ) {
-        if self.remote.context == next {
-            return;
-        }
-        let had_session = self.trigger.is_some() || self.suppressed;
-        let masked = crate::app::paste::mask_pasted_text(text);
-        let text = masked.as_ref();
-        let prev = self.remote.context.take();
-        self.remote.context = next.clone();
-
-        match next {
-            None => {
-                self.remote.reset();
-                self.cache = None;
-                self.cached_at = None;
-                self.cache_dirty = true;
-                self.pending = false;
-                self.generation = self.generation.wrapping_add(1);
-            }
-            Some(next_ctx) => {
-                let host_changed =
-                    prev.as_ref().map(|p| p.host_id.as_str()) != Some(next_ctx.host_id.as_str());
-                if host_changed {
-                    self.remote.clear_all_caches();
-                    self.cache = None;
-                    self.cached_at = None;
-                    self.cache_dirty = true;
-                    self.pending = false;
-                    self.generation = self.generation.wrapping_add(1);
-                } else {
-                    let prev_cwd = prev.as_ref().and_then(|p| p.cwd.as_deref());
-                    let next_cwd = next_ctx.cwd.as_deref();
-                    let matches_resolved =
-                        next_cwd.is_some() && self.remote.resolved_base_cwd.as_deref() == next_cwd;
-                    if prev_cwd != next_cwd && !matches_resolved {
-                        self.remote.clear_relative_cache();
-                        self.cache = None;
-                        self.cached_at = None;
-                        self.cache_dirty = true;
-                        self.pending = false;
-                        self.generation = self.generation.wrapping_add(1);
-                    }
-                    let prev_status = prev.as_ref().map(|p| p.status);
-                    if prev_status != Some(next_ctx.status) {
-                        self.pending = false;
-                        self.remote.inflight_scope = None;
-                        if next_ctx.status == RemoteMentionStatus::Connected {
-                            self.cache_dirty = true;
-                            self.remote.abs_cache_dirty = true;
-                            self.remote.clear_error_for_new_session();
-                        } else {
-                            self.generation = self.generation.wrapping_add(1);
-                        }
-                    }
-                }
-            }
-        }
-
-        if had_session {
-            self.refresh(text, cursor);
-        }
-    }
-
     /// 面板压制标记：Esc 关闭或确认插入后不再重新弹出，只有文本编辑才解除。
     pub fn suppress(&mut self) {
         self.reset_session();
@@ -1083,79 +781,7 @@ impl MentionState {
         true
     }
 
-    /// 写入远端扫描结果（含相对根、钻入子目录与绝对跨盘扫描，以及失败态收口）。
-    pub fn apply_remote_entries(
-        &mut self,
-        generation: u64,
-        mount_prefix: &str,
-        resolved_root: Option<String>,
-        result: Result<Vec<MentionEntry>, String>,
-        text: &str,
-        cursor: usize,
-    ) -> bool {
-        if generation != self.generation || self.remote.context.is_none() {
-            return false;
-        }
-        let depth = self.remote.inflight_depth.max(1);
-        self.pending = false;
-        self.remote.inflight_scope = None;
-        self.remote.inflight_depth = 0;
-
-        match result {
-            Err(err) => {
-                self.remote.last_error = Some(err);
-                self.remote.last_error_scope = Some(mount_prefix.to_string());
-                self.refresh_if_active(text, cursor);
-                true
-            }
-            Ok(entries) => {
-                self.remote.last_error = None;
-                self.remote.last_error_scope = None;
-                let prev_state = if mount_prefix.is_empty() {
-                    self.panel.as_ref().map(|panel| {
-                        let active = panel.active();
-                        let active_path = panel.items().get(active).map(|e| e.path.clone());
-                        (active_path, active, panel.anchor(), panel.viewport())
-                    })
-                } else {
-                    None
-                };
-
-                if is_absolute_mount_prefix(mount_prefix) {
-                    merge_remote_entries(
-                        &mut self.remote.abs_cache,
-                        &mut self.remote.abs_scanned_scopes,
-                        mount_prefix,
-                        depth,
-                        entries,
-                    );
-                    self.remote.abs_cached_at = Some(Instant::now());
-                    self.remote.abs_cache_dirty = false;
-                } else {
-                    if mount_prefix.is_empty()
-                        && let Some(root) = resolved_root
-                    {
-                        self.remote.resolved_base_cwd = Some(root);
-                    }
-                    merge_remote_entries(
-                        &mut self.cache,
-                        &mut self.remote.scanned_scopes,
-                        mount_prefix,
-                        depth,
-                        entries,
-                    );
-                    self.cached_at = Some(Instant::now());
-                    self.cache_dirty = false;
-                }
-
-                self.refresh_if_active(text, cursor);
-                self.restore_swr_panel_state(prev_state);
-                true
-            }
-        }
-    }
-
-    fn restore_swr_panel_state(
+    pub(super) fn restore_swr_panel_state(
         &mut self,
         prev_state: Option<(Option<String>, usize, usize, Option<usize>)>,
     ) {

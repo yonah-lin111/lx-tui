@@ -255,3 +255,253 @@ pub(super) fn merge_remote_entries(
 pub(super) fn query_relative_scope(query: &str) -> String {
     markdown::mention_scope(query).unwrap_or("").to_string()
 }
+
+impl super::MentionState {
+    pub(super) fn take_remote_scan_request(&mut self) -> Option<MentionScanRequest> {
+        let ctx = self.remote.context.as_ref()?.clone();
+        if ctx.status != RemoteMentionStatus::Connected {
+            return None;
+        }
+        let query = self.trigger.as_ref()?.query.as_str();
+
+        if let Some((base_dir, mount_prefix)) = markdown::parse_remote_absolute_scope(query) {
+            if !self.remote.needs_abs_rescan(&mount_prefix) {
+                return None;
+            }
+            if self.remote.last_error_scope.as_deref() == Some(mount_prefix.as_str()) {
+                return None;
+            }
+            let max_depth = crate::remote::choose_remote_scan_depth(Some(&base_dir), false);
+            self.pending = true;
+            self.remote.abs_cache_dirty = false;
+            self.remote.inflight_scope = Some(mount_prefix.clone());
+            self.remote.inflight_depth = max_depth;
+            return Some(MentionScanRequest::Remote {
+                generation: self.generation,
+                host_id: ctx.host_id,
+                os: ctx.os,
+                base_dir: Some(base_dir),
+                mount_prefix,
+                max_depth,
+            });
+        }
+
+        let scope = query_relative_scope(query);
+        if !scope.is_empty() && !is_scope_covered_in(&self.remote.scanned_scopes, &scope) {
+            if self.remote.last_error_scope.as_deref() == Some(scope.as_str()) {
+                return None;
+            }
+            let base_cwd = ctx
+                .cwd
+                .as_deref()
+                .or(self.remote.resolved_base_cwd.as_deref());
+            let base_dir = join_remote_dir(base_cwd, &scope);
+            let max_depth = crate::remote::choose_remote_scan_depth(base_dir.as_deref(), true);
+            self.pending = true;
+            self.remote.inflight_scope = Some(scope.clone());
+            self.remote.inflight_depth = max_depth;
+            return Some(MentionScanRequest::Remote {
+                generation: self.generation,
+                host_id: ctx.host_id,
+                os: ctx.os,
+                base_dir,
+                mount_prefix: scope,
+                max_depth,
+            });
+        }
+
+        if !self.needs_remote_relative_rescan() {
+            return None;
+        }
+        if self.remote.last_error_scope.as_deref() == Some("") {
+            return None;
+        }
+        let max_depth = crate::remote::choose_remote_scan_depth(ctx.cwd.as_deref(), false);
+        self.pending = true;
+        self.cache_dirty = false;
+        self.remote.inflight_scope = Some(String::new());
+        self.remote.inflight_depth = max_depth;
+        Some(MentionScanRequest::Remote {
+            generation: self.generation,
+            host_id: ctx.host_id,
+            os: ctx.os,
+            base_dir: ctx.cwd,
+            mount_prefix: String::new(),
+            max_depth,
+        })
+    }
+
+    pub(super) fn needs_remote_relative_rescan(&self) -> bool {
+        self.cache.is_none()
+            || self.cache_dirty
+            || self
+                .cached_at
+                .is_none_or(|at| at.elapsed() >= REMOTE_MENTION_CACHE_TTL)
+    }
+
+    pub(super) fn remote_next_rescan_deadline(&self) -> Option<Instant> {
+        let ctx = self.remote.context.as_ref()?;
+        if ctx.status != RemoteMentionStatus::Connected || self.remote.last_error.is_some() {
+            return None;
+        }
+        let query = self
+            .trigger
+            .as_ref()
+            .map(|t| t.query.as_str())
+            .unwrap_or("");
+        if markdown::parse_remote_absolute_scope(query).is_some() {
+            if self.remote.abs_cache_dirty || self.remote.abs_cache.is_none() {
+                return None;
+            }
+            return self
+                .remote
+                .abs_cached_at
+                .map(|at| at + REMOTE_MENTION_CACHE_TTL);
+        }
+        if self.cache_dirty || self.cache.is_none() {
+            return None;
+        }
+        self.cached_at.map(|at| at + REMOTE_MENTION_CACHE_TTL)
+    }
+
+    /// 同步 Remote 工作区远端上下文（支持 Pin 与 `remote_cwd` 实时变化）。
+    pub fn set_remote_context(
+        &mut self,
+        next: Option<RemoteMentionContext>,
+        text: &str,
+        cursor: usize,
+    ) {
+        if self.remote.context == next {
+            return;
+        }
+        let had_session = self.trigger.is_some() || self.suppressed;
+        let masked = crate::app::paste::mask_pasted_text(text);
+        let text = masked.as_ref();
+        let prev = self.remote.context.take();
+        self.remote.context = next.clone();
+
+        match next {
+            None => {
+                self.remote.reset();
+                self.cache = None;
+                self.cached_at = None;
+                self.cache_dirty = true;
+                self.pending = false;
+                self.generation = self.generation.wrapping_add(1);
+            }
+            Some(next_ctx) => {
+                let host_changed =
+                    prev.as_ref().map(|p| p.host_id.as_str()) != Some(next_ctx.host_id.as_str());
+                if host_changed {
+                    self.remote.clear_all_caches();
+                    self.cache = None;
+                    self.cached_at = None;
+                    self.cache_dirty = true;
+                    self.pending = false;
+                    self.generation = self.generation.wrapping_add(1);
+                } else {
+                    let prev_cwd = prev.as_ref().and_then(|p| p.cwd.as_deref());
+                    let next_cwd = next_ctx.cwd.as_deref();
+                    let matches_resolved =
+                        next_cwd.is_some() && self.remote.resolved_base_cwd.as_deref() == next_cwd;
+                    if prev_cwd != next_cwd && !matches_resolved {
+                        self.remote.clear_relative_cache();
+                        self.cache = None;
+                        self.cached_at = None;
+                        self.cache_dirty = true;
+                        self.pending = false;
+                        self.generation = self.generation.wrapping_add(1);
+                    }
+                    let prev_status = prev.as_ref().map(|p| p.status);
+                    if prev_status != Some(next_ctx.status) {
+                        self.pending = false;
+                        self.remote.inflight_scope = None;
+                        if next_ctx.status == RemoteMentionStatus::Connected {
+                            self.cache_dirty = true;
+                            self.remote.abs_cache_dirty = true;
+                            self.remote.clear_error_for_new_session();
+                        } else {
+                            self.generation = self.generation.wrapping_add(1);
+                        }
+                    }
+                }
+            }
+        }
+
+        if had_session {
+            self.refresh(text, cursor);
+        }
+    }
+
+    /// 写入远端扫描结果（含相对根、钻入子目录与绝对跨盘扫描，以及失败态收口）。
+    pub fn apply_remote_entries(
+        &mut self,
+        generation: u64,
+        mount_prefix: &str,
+        resolved_root: Option<String>,
+        result: Result<Vec<MentionEntry>, String>,
+        text: &str,
+        cursor: usize,
+    ) -> bool {
+        if generation != self.generation || self.remote.context.is_none() {
+            return false;
+        }
+        let depth = self.remote.inflight_depth.max(1);
+        self.pending = false;
+        self.remote.inflight_scope = None;
+        self.remote.inflight_depth = 0;
+
+        match result {
+            Err(err) => {
+                self.remote.last_error = Some(err);
+                self.remote.last_error_scope = Some(mount_prefix.to_string());
+                self.refresh_if_active(text, cursor);
+                true
+            }
+            Ok(entries) => {
+                self.remote.last_error = None;
+                self.remote.last_error_scope = None;
+                let prev_state = if mount_prefix.is_empty() {
+                    self.panel.as_ref().map(|panel| {
+                        let active = panel.active();
+                        let active_path = panel.items().get(active).map(|e| e.path.clone());
+                        (active_path, active, panel.anchor(), panel.viewport())
+                    })
+                } else {
+                    None
+                };
+
+                if is_absolute_mount_prefix(mount_prefix) {
+                    merge_remote_entries(
+                        &mut self.remote.abs_cache,
+                        &mut self.remote.abs_scanned_scopes,
+                        mount_prefix,
+                        depth,
+                        entries,
+                    );
+                    self.remote.abs_cached_at = Some(Instant::now());
+                    self.remote.abs_cache_dirty = false;
+                } else {
+                    if mount_prefix.is_empty()
+                        && let Some(root) = resolved_root
+                    {
+                        self.remote.resolved_base_cwd = Some(root);
+                    }
+                    merge_remote_entries(
+                        &mut self.cache,
+                        &mut self.remote.scanned_scopes,
+                        mount_prefix,
+                        depth,
+                        entries,
+                    );
+                    self.cached_at = Some(Instant::now());
+                    self.cache_dirty = false;
+                }
+
+                self.refresh_if_active(text, cursor);
+                self.restore_swr_panel_state(prev_state);
+                true
+            }
+        }
+    }
+}
