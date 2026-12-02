@@ -733,3 +733,74 @@ fn restore_workspace_layout_restores_existing_worktree_and_drops_missing_dir() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn remote_workspace_layout_persists_tabs_and_splits_without_restoring_agents() {
+    use crate::app::state::WorkspaceRemote;
+
+    let db = Database::open_in_memory().expect("in-memory db");
+    let remote_key = PathBuf::from("remote://host-layout");
+    db.record_workspace_open(&remote_key, "root@10.0.0.5")
+        .expect("record remote");
+    let mut persistence = Persistence::with_database(db);
+
+    let mut state = AppState::demo();
+    state.workspaces[0] = Workspace::single_remote(
+        "root@10.0.0.5".into(),
+        WorkspaceRemote {
+            host_id: "host-layout".into(),
+            display_target: "root@10.0.0.5".into(),
+            scope_key: remote_key.clone(),
+            host_available: true,
+        },
+    );
+    {
+        let ws = &mut state.workspaces[0];
+        ws.tabs[0].name = Some("Remote Main".into());
+        let p0 = ws.tabs[0].layout.focus();
+        let _p1 = ws.tabs[0]
+            .split_pane(p0, Direction::Vertical)
+            .expect("split");
+        if let Some(pane) = ws.tabs[0].pane_mut(p0) {
+            // Simulate stale agent metadata that must NOT restore on remote workspaces.
+            pane.agent = Some(PaneAgentSnapshot {
+                kind: AgentKind::Claude,
+                state: AgentState::Working,
+                title: None,
+            });
+            pane.terminal_agent_command = Some("claude".into());
+        }
+        ws.tabs.push(Tab::single_terminal());
+        ws.active_tab = 1;
+        ws.layout_dirty = true;
+    }
+
+    persistence.pump(&mut state);
+    assert!(!state.workspaces[0].layout_dirty);
+
+    let mut restarted = AppState::demo();
+    restarted.workspaces[0] = Workspace::single_remote(
+        "root@10.0.0.5".into(),
+        WorkspaceRemote {
+            host_id: "host-layout".into(),
+            display_target: "root@10.0.0.5".into(),
+            scope_key: remote_key,
+            host_available: true,
+        },
+    );
+    assert!(persistence.restore_workspace_layout(&mut restarted, 0));
+
+    let ws = &restarted.workspaces[0];
+    assert_eq!(ws.tabs.len(), 2);
+    assert_eq!(ws.active_tab, 1);
+    assert_eq!(ws.tabs[0].name.as_deref(), Some("Remote Main"));
+    let ids = ws.tabs[0].layout.pane_ids();
+    assert_eq!(ids.len(), 2);
+    let rp0 = ws.tabs[0].pane(ids[0]).expect("rp0");
+    assert!(
+        rp0.agent.is_none(),
+        "remote workspace must skip agent restore"
+    );
+    assert!(rp0.pending_launch.is_none());
+    assert!(rp0.terminal_agent_command.is_none());
+}

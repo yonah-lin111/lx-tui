@@ -76,6 +76,13 @@ fn selected_item_fills_accent_with_contrast_foreground() {
 }
 
 #[test]
+fn workspace_remote_is_non_bold_magenta() {
+    let style = workspace_remote();
+    assert_eq!(style.fg, Some(Color::Magenta));
+    assert!(!style.add_modifier.contains(Modifier::BOLD));
+}
+
+#[test]
 fn overlay_panel_stays_transparent_with_default_foreground() {
     let style = overlay_panel();
     assert_eq!(style.fg, None);

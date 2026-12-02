@@ -343,7 +343,15 @@ fn render_host_row(frame: &mut Frame<'_>, area: Rect, y: u16, row: &RemoteHostRo
         Rect::new(area.x, y, area.width, 1),
     );
 
-    let subtitle = format!("{}{}", text::REMOTE_SSH_PORT_PREFIX, row.port);
+    let subtitle = match row.os {
+        Some(os) => format!(
+            "{} · {}{}",
+            os.label(),
+            text::REMOTE_SSH_PORT_PREFIX,
+            row.port
+        ),
+        None => format!("{}{}", text::REMOTE_SSH_PORT_PREFIX, row.port),
+    };
     let sub_width = width.saturating_sub(2);
     frame.render_widget(
         Paragraph::new(Line::from(vec![

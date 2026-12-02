@@ -20,6 +20,7 @@ fn plain_entry(name: &str, path: PathBuf, manual: bool) -> WorkspaceHistoryEntry
         position: 0,
         trusted: true,
         git: None,
+        remote_host_id: None,
     }
 }
 
@@ -47,6 +48,7 @@ fn git_entry(name: &str, path: PathBuf, position: i64, git: WorkspaceGit) -> Wor
         position,
         trusted: true,
         git: Some(git),
+        remote_host_id: None,
     }
 }
 
@@ -177,6 +179,7 @@ fn git_tree_grouping_collapse_and_opening_linked_worktree_auto_opens_main_parent
                     branch: Some("dev".into()),
                     main_branch: Some("dev".into()),
                 }),
+                remote_host_id: None,
             },
             WorkspaceHistoryEntry {
                 name: "workspace-history-list".into(),
@@ -192,6 +195,7 @@ fn git_tree_grouping_collapse_and_opening_linked_worktree_auto_opens_main_parent
                     branch: Some("feature/workspace-history-list".into()),
                     main_branch: Some("dev".into()),
                 }),
+                remote_host_id: None,
             },
         ],
     );
@@ -745,4 +749,298 @@ fn history_drag_inside_same_block_does_not_persist_order() {
             .any(|effect| matches!(effect, Effect::SaveWorkspaceOrder { .. })),
         "未改变顺序时松开不得写库"
     );
+}
+
+#[test]
+fn remote_history_entry_opens_renames_and_syncs_order_with_active() {
+    use crate::app::overlay::{Overlay, Rename, RenameTarget};
+    use crate::app::update::apply_overlay_key;
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let mut state = AppState::demo();
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "h1".into(),
+            name: String::new(),
+            os: None,
+            ip: "10.0.0.10".into(),
+            username: "root".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    let remote_entry = WorkspaceHistoryEntry {
+        name: "root@10.0.0.10".into(),
+        path: PathBuf::from("remote://h1"),
+        exists: true,
+        name_is_manual: false,
+        position: 0,
+        trusted: true,
+        git: None,
+        remote_host_id: Some("h1".into()),
+    };
+    let local_cwd = state.workspaces[0].cwd.clone().expect("demo cwd");
+    let local_entry = plain_entry("demo", local_cwd, true);
+
+    apply_workspace_history(&mut state, vec![local_entry, remote_entry]);
+    assert!(state.workspace_history.entries[1].exists);
+
+    // 从 History 打开远程工作区：不走 is_dir() / CheckTrust，直接创建并切入。
+    show_workspace_history(&mut state);
+    assert!(open_workspace_history_entry(&mut state, 1));
+    assert_eq!(state.workspaces.len(), 2);
+    assert_eq!(state.active_workspace, 1);
+    assert!(state.workspaces[1].is_remote());
+    assert_eq!(state.workspace_history.mode, WorkspaceMode::Active);
+
+    // 在 Active 中重命名远程工作区：同步 History 与 RenameWorkspace 效应。
+    state.effects.clear();
+    state.overlay = Some(Overlay::Rename(Rename {
+        target: RenameTarget::Workspace(1),
+        input: crate::app::overlay::TextInput::new("prod-box"),
+    }));
+    apply_overlay_key(&mut state, OverlayKey::Enter);
+    assert_eq!(state.workspaces[1].name, "prod-box");
+    assert_eq!(state.workspace_history.entries[1].name, "prod-box");
+    assert!(state.effects.iter().any(|eff| matches!(
+        eff,
+        Effect::RenameWorkspace { path, name }
+            if path == std::path::Path::new("remote://h1") && name == "prod-box"
+    )));
+
+    // 拖拽 Active 顺序将远程工作区移到首位并回写 History。
+    begin_workspace_drag(&mut state, 1);
+    assert!(drag_workspace_to(&mut state, 0));
+    end_workspace_drag(&mut state);
+    assert_eq!(
+        state.workspace_history.entries[0].path,
+        PathBuf::from("remote://h1")
+    );
+}
+
+#[test]
+fn apply_workspace_history_remote_excludes_target_addr_and_keeps_missing_host_non_manual() {
+    use crate::app::state::{Workspace, WorkspaceRemote};
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let mut state = AppState::demo();
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "h1".into(),
+            name: "Prod Box".into(),
+            os: None,
+            ip: "10.0.0.10".into(),
+            username: "root".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    state.workspaces.push(Workspace::single_remote(
+        "Prod Box".into(),
+        WorkspaceRemote {
+            host_id: "h1".into(),
+            display_target: "Prod Box".into(),
+            scope_key: PathBuf::from("remote://h1"),
+            host_available: true,
+        },
+    ));
+    state.workspaces.push(Workspace::single_remote(
+        "temp-missing".into(),
+        WorkspaceRemote {
+            host_id: "h2".into(),
+            display_target: "temp-missing".into(),
+            scope_key: PathBuf::from("remote://h2"),
+            host_available: false,
+        },
+    ));
+
+    // h1 在 DB 中存的是旧 target_addr (root@10.0.0.10)：不得误判为 manual，应同步为 Prod Box 且不覆盖打开的工作区。
+    let h1_entry = WorkspaceHistoryEntry {
+        name: "root@10.0.0.10".into(),
+        path: PathBuf::from("remote://h1"),
+        exists: true,
+        name_is_manual: false,
+        position: 0,
+        trusted: true,
+        git: None,
+        remote_host_id: None,
+    };
+    // h2 暂时缺失配置：不得强制置 name_is_manual = true，也不得锁死打开的工作区。
+    let h2_entry = WorkspaceHistoryEntry {
+        name: "old@10.0.0.20".into(),
+        path: PathBuf::from("remote://h2"),
+        exists: false,
+        name_is_manual: false,
+        position: 1,
+        trusted: true,
+        git: None,
+        remote_host_id: Some("h2".into()),
+    };
+    apply_workspace_history(&mut state, vec![h1_entry, h2_entry]);
+
+    assert_eq!(state.workspace_history.entries[0].name, "Prod Box");
+    assert!(!state.workspace_history.entries[0].name_is_manual);
+    assert_eq!(state.workspaces[1].name, "Prod Box");
+    assert!(!state.workspaces[1].name_is_manual);
+
+    assert!(!state.workspace_history.entries[1].exists);
+    assert!(!state.workspace_history.entries[1].name_is_manual);
+    assert_eq!(state.workspaces[2].name, "temp-missing");
+    assert!(!state.workspaces[2].name_is_manual);
+
+    // 重新加回 h2 配置后，非 manual 历史与工作区名应自动同步为新 display_target。
+    state.remote_config.hosts.push(RemoteHostConfig {
+        id: "h2".into(),
+        name: "Restored Host".into(),
+        os: None,
+        ip: "10.0.0.20".into(),
+        username: "old".into(),
+        password: "pw".into(),
+        host_key_fingerprint: None,
+    });
+    assert!(crate::app::update::sync_remote_workspaces_with_config(
+        &mut state
+    ));
+    assert!(state.workspace_history.entries[1].exists);
+    assert_eq!(state.workspace_history.entries[1].name, "Restored Host");
+    assert_eq!(state.workspaces[2].name, "Restored Host");
+
+    // 真正的自定义重命名（不等于 display_target / target_addr / host.id）仍应识别为 manual 并回填工作区。
+    let manual_entry = WorkspaceHistoryEntry {
+        name: "My Custom Label".into(),
+        path: PathBuf::from("remote://h1"),
+        exists: true,
+        name_is_manual: false,
+        position: 0,
+        trusted: true,
+        git: None,
+        remote_host_id: Some("h1".into()),
+    };
+    apply_workspace_history(&mut state, vec![manual_entry]);
+    assert!(state.workspace_history.entries[0].name_is_manual);
+    assert_eq!(state.workspaces[1].name, "My Custom Label");
+    assert!(state.workspaces[1].name_is_manual);
+}
+
+#[test]
+fn show_workspace_history_refreshes_remote_availability_and_selects_active_remote() {
+    use crate::app::state::{Workspace, WorkspaceRemote};
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let mut state = AppState::demo();
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "h1".into(),
+            name: "Alpha".into(),
+            os: None,
+            ip: "10.0.0.1".into(),
+            username: "root".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    state.workspaces.push(Workspace::single_remote(
+        "Alpha".into(),
+        WorkspaceRemote {
+            host_id: "h1".into(),
+            display_target: "Alpha".into(),
+            scope_key: PathBuf::from("remote://h1"),
+            host_available: true,
+        },
+    ));
+    state.active_workspace = 1;
+
+    let local_cwd = state.workspaces[0].cwd.clone().expect("demo cwd");
+    state.workspace_history.entries = vec![
+        plain_entry("demo", local_cwd, true),
+        WorkspaceHistoryEntry {
+            name: "stale@10.0.0.1".into(),
+            path: PathBuf::from("remote://h1"),
+            exists: false,
+            name_is_manual: false,
+            position: 1,
+            trusted: true,
+            git: None,
+            remote_host_id: Some("h1".into()),
+        },
+        WorkspaceHistoryEntry {
+            name: "gone@10.0.0.2".into(),
+            path: PathBuf::from("remote://h2"),
+            exists: true,
+            name_is_manual: false,
+            position: 2,
+            trusted: true,
+            git: None,
+            remote_host_id: Some("h2".into()),
+        },
+    ];
+
+    show_workspace_history(&mut state);
+    assert!(state.workspace_history.entries[1].exists);
+    assert_eq!(state.workspace_history.entries[1].name, "Alpha");
+    assert!(!state.workspace_history.entries[2].exists);
+    assert_eq!(state.workspace_history.selected, 1);
+}
+
+#[test]
+fn open_remote_workspace_from_history_falls_back_to_host_id_and_records_synced_name() {
+    use crate::config::remote::{RemoteHostConfig, RemoteSettings};
+
+    let mut state = AppState::demo();
+    let empty_orphan = WorkspaceHistoryEntry {
+        name: "   ".into(),
+        path: PathBuf::from("remote://orphan-1"),
+        exists: false,
+        name_is_manual: false,
+        position: 0,
+        trusted: true,
+        git: None,
+        remote_host_id: None,
+    };
+    state.workspace_history.entries = vec![empty_orphan];
+    state.effects.clear();
+    assert!(open_workspace_history_entry(&mut state, 0));
+    assert_eq!(state.workspaces[1].name, "orphan-1");
+    assert_eq!(
+        state.workspaces[1]
+            .remote
+            .as_ref()
+            .map(|r| r.display_target.as_str()),
+        Some("orphan-1")
+    );
+    assert!(state.effects.iter().any(|eff| matches!(
+        eff,
+        Effect::RecordWorkspace { path, name }
+            if path == std::path::Path::new("remote://orphan-1") && name == "orphan-1"
+    )));
+
+    // 非 manual 条目名称滞后时，RecordWorkspace 应写入同步后的 display_target。
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "h1".into(),
+            name: "NewName".into(),
+            os: None,
+            ip: "10.0.0.5".into(),
+            username: "root".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    state.workspace_history.entries.push(WorkspaceHistoryEntry {
+        name: "root@10.0.0.5".into(),
+        path: PathBuf::from("remote://h1"),
+        exists: true,
+        name_is_manual: false,
+        position: 1,
+        trusted: true,
+        git: None,
+        remote_host_id: Some("h1".into()),
+    });
+    state.effects.clear();
+    assert!(open_workspace_history_entry(&mut state, 1));
+    assert!(state.effects.iter().any(|eff| matches!(
+        eff,
+        Effect::RecordWorkspace { path, name }
+            if path == std::path::Path::new("remote://h1") && name == "NewName"
+    )));
 }

@@ -220,9 +220,7 @@ fn overlay_kind_reports_variant() {
         tab: 1,
     }));
     assert_eq!(confirm.kind(), OverlayKind::ConfirmClose);
-    let new_ws = Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new(""),
-    });
+    let new_ws = Overlay::NewWorkspace(NewWorkspace::local_only());
     assert_eq!(new_ws.kind(), OverlayKind::NewWorkspace);
     let trust = Overlay::TrustWorkspace(TrustWorkspace {
         path: PathBuf::from("/tmp/ws"),
@@ -458,6 +456,7 @@ fn move_todo_dialog_select_preserves_viewport_while_move_selection_clears_it() {
             scope: TodoScope::Workspace(PathBuf::from(format!("/ws-{i}"))),
             label: format!("ws-{i}"),
             closed: false,
+            is_remote: false,
         })
         .collect();
     let mut dialog = MoveTodoDialog::new(

@@ -23,6 +23,77 @@ pub const REMOTE_PASSWORD_MAX_CHARS: usize = 1024;
 /// 主机 ID 最大字符数。
 pub const REMOTE_ID_MAX_CHARS: usize = 64;
 
+/// 自定义名称最大字符数。
+pub const REMOTE_NAME_MAX_CHARS: usize = 128;
+
+/// 远程主机操作系统类型（可选）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteOs {
+    Linux,
+    Mac,
+    Windows,
+}
+
+impl RemoteOs {
+    /// 大小写不敏感解析操作系统标识（支持 `linux` / `mac` / `macos` / `darwin` / `windows`）。
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "linux" => Some(Self::Linux),
+            "mac" | "macos" | "darwin" => Some(Self::Mac),
+            "windows" => Some(Self::Windows),
+            _ => None,
+        }
+    }
+
+    /// 序列化与配置使用的标准小写值。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Mac => "mac",
+            Self::Windows => "windows",
+        }
+    }
+
+    /// 界面展示的操作系统名称。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Linux => "Linux",
+            Self::Mac => "macOS",
+            Self::Windows => "Windows",
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for RemoteOs {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unsupported os {raw:?} (expected linux, mac, macos, darwin, or windows)"
+            ))
+        })
+    }
+}
+
+fn deserialize_optional_remote_os<'de, D>(deserializer: D) -> Result<Option<RemoteOs>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    match raw.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(value) => RemoteOs::parse(value).map(Some).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unsupported os {value:?} (expected linux, mac, macos, darwin, or windows)"
+            ))
+        }),
+    }
+}
+
 /// 解析后的标准 IP 与端口。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ParsedRemoteAddr {
@@ -52,11 +123,21 @@ impl ParsedRemoteAddr {
     }
 }
 
-/// 单条远程主机配置（用户仅配置 IP、用户名、密码三项，id 与 TOFU 指纹由系统维护）。
+/// 单条远程主机配置（支持自定义名称、操作系统、IP、用户名、密码及 TOFU 指纹）。
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteHostConfig {
     /// 稳定唯一标识（内部引用键，如 `remote-1`）。
     pub id: String,
+    /// 用户自定义显示名称（可选，未设置时回退 `user@ip[:port]`）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// 远程主机操作系统（可选）。
+    #[serde(
+        default,
+        deserialize_with = "deserialize_optional_remote_os",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub os: Option<RemoteOs>,
     /// 用户配置的 IP 或 `IP:port`（支持 IPv4 / IPv6 / `[IPv6]:port`）。
     pub ip: String,
     /// SSH 登录用户名。
@@ -73,6 +154,8 @@ impl fmt::Debug for RemoteHostConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RemoteHostConfig")
             .field("id", &self.id)
+            .field("name", &self.name)
+            .field("os", &self.os)
             .field("ip", &self.ip)
             .field("username", &self.username)
             .field("password", &"[REDACTED]")
@@ -87,11 +170,21 @@ impl RemoteHostConfig {
         parse_remote_ip(&self.ip)
     }
 
-    /// 展示用目标（`user@ip` 或 `user@ip:port`）；无法解析时回退 `user@raw_ip`。
-    pub fn display_target(&self) -> String {
+    /// 实际连接地址目标（`user@ip` 或 `user@ip:port`）；无法解析时回退 `user@raw_ip`。
+    pub fn target_addr(&self) -> String {
         match self.parsed_addr() {
             Ok(addr) => addr.display_target(&self.username),
             Err(_) => format!("{}@{}", self.username.trim(), self.ip.trim()),
+        }
+    }
+
+    /// 展示用目标：优先显示自定义名称，未设置时回退 `user@ip[:port]`。
+    pub fn display_target(&self) -> String {
+        let name = self.name.trim();
+        if !name.is_empty() {
+            name.to_string()
+        } else {
+            self.target_addr()
         }
     }
 }
@@ -113,6 +206,7 @@ impl RemoteSettings {
     pub fn normalize(&mut self) {
         for host in &mut self.hosts {
             host.id = host.id.trim().to_string();
+            host.name = host.name.trim().to_string();
             host.ip = host.ip.trim().to_string();
             host.username = host.username.trim().to_string();
             if let Some(fp) = host.host_key_fingerprint.as_mut() {
@@ -234,6 +328,17 @@ pub fn validate_remote_settings(settings: &RemoteSettings) -> Result<(), ConfigE
         }
         let parsed = parse_remote_ip(&host.ip)
             .map_err(|reason| ConfigError::Invalid(format!("{label}: {reason}")))?;
+        if host.name.chars().any(char::is_control) {
+            return Err(ConfigError::Invalid(format!(
+                "{label}: name must not contain control characters"
+            )));
+        }
+        let name = host.name.trim();
+        if name.chars().count() > REMOTE_NAME_MAX_CHARS {
+            return Err(ConfigError::Invalid(format!(
+                "{label}: name exceeds {REMOTE_NAME_MAX_CHARS} characters"
+            )));
+        }
         let username = host.username.trim();
         if username.is_empty() {
             return Err(ConfigError::Invalid(format!(

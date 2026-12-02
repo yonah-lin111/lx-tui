@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use crate::config::remote::{DEFAULT_SSH_PORT, RemoteSettings};
+use crate::config::remote::{DEFAULT_SSH_PORT, RemoteOs, RemoteSettings};
 use crate::tiling::PaneId;
 
 use super::TextInput;
@@ -11,8 +11,10 @@ use super::TextInput;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteHostRow {
     pub id: String,
-    /// 第 1 行主标识：`user@ip`（默认 22 端口）或 `user@ip:port`。
+    /// 第 1 行主标识：优先自定义名称，未设置时为 `user@ip[:port]`。
     pub display_target: String,
+    /// 远程主机操作系统（可选）。
+    pub os: Option<RemoteOs>,
     /// 原始 IP 配置（用于搜索过滤）。
     pub ip: String,
     /// 解析后的端口号（默认 22）。
@@ -80,6 +82,7 @@ impl RemoteConnectDialog {
                 RemoteHostRow {
                     id: host.id.clone(),
                     display_target: host.display_target(),
+                    os: host.os,
                     ip: host.ip.clone(),
                     port,
                     username: host.username.clone(),
@@ -89,9 +92,18 @@ impl RemoteConnectDialog {
             .collect()
     }
 
-    /// 配置热更新后原地刷新主机列表：保留当前搜索词、重算过滤集、钳制高亮与视口并清空双击/拖拽现场。
-    pub fn refresh_hosts(&mut self, settings: &RemoteSettings, connected_host_id: Option<&str>) {
-        self.rows = Self::build_rows(settings, connected_host_id);
+    /// 配置热更新后原地刷新主机列表：内容未变时直接返回 false（不打断拖拽/双击），
+    /// 有变化时保留当前搜索词、重算过滤集、钳制高亮与视口并清空双击/拖拽现场。
+    pub fn refresh_hosts(
+        &mut self,
+        settings: &RemoteSettings,
+        connected_host_id: Option<&str>,
+    ) -> bool {
+        let next_rows = Self::build_rows(settings, connected_host_id);
+        if next_rows == self.rows {
+            return false;
+        }
+        self.rows = next_rows;
         let filtered_len = self.filtered_indices().len();
         if filtered_len == 0 {
             self.selected = 0;
@@ -104,11 +116,12 @@ impl RemoteConnectDialog {
         }
         self.scroll_drag = None;
         self.last_click = None;
+        true
     }
 
-    /// 按搜索词大小写不敏感子串过滤主机（匹配 `display_target`、`ip`、`username` 与端口）。
+    /// 按搜索词大小写不敏感子串过滤主机（匹配 `display_target`、`username@ip`、`ip`、`username`、OS 与端口）。
     pub fn filtered_indices(&self) -> Vec<usize> {
-        let needle = self.query.text().trim().to_ascii_lowercase();
+        let needle = self.query.text().trim().to_lowercase();
         if needle.is_empty() {
             return (0..self.rows.len()).collect();
         }
@@ -117,9 +130,13 @@ impl RemoteConnectDialog {
             .enumerate()
             .filter_map(|(idx, row)| {
                 let port_str = row.port.to_string();
-                let matched = row.display_target.to_ascii_lowercase().contains(&needle)
-                    || row.ip.to_ascii_lowercase().contains(&needle)
-                    || row.username.to_ascii_lowercase().contains(&needle)
+                let user_at_ip = format!("{}@{}", row.username, row.ip).to_lowercase();
+                let os_matched = row.os.is_some_and(|os| {
+                    os.label().to_lowercase().contains(&needle) || os.as_str().contains(&needle)
+                });
+                let matched = row.display_target.to_lowercase().contains(&needle)
+                    || user_at_ip.contains(&needle)
+                    || os_matched
                     || port_str.contains(&needle);
                 matched.then_some(idx)
             })

@@ -1,5 +1,5 @@
-// ===== 远程 SSH 终端主机设置视图（仅支持 IP、用户名、密码三项配置 + TOFU 指纹重置）=====
-// 依赖 web.js（api/domEl/showToast）、i18n.js（t/tf）与 settings.js（actionBars/createActionBar/refreshActionBars）。
+// ===== 远程 SSH 终端主机设置视图（自定义名称、操作系统、IP、用户名、密码 + TOFU 指纹重置）=====
+// 依赖 web.js（api/domEl/showToast/createSelect）、i18n.js（t/tf）与 settings.js（actionBars/createActionBar/refreshActionBars）。
 
 let remoteState = null;
 let remoteSavedConfig = [];
@@ -10,10 +10,64 @@ let remoteLoadingPromise = null;
 let remoteLoadError = null;
 let remoteWarning = null;
 let remoteEventsBound = false;
+let remoteOsSelect = null;
+
+function normalizeRemoteOs(raw) {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (val === 'linux') { return 'linux'; }
+  if (val === 'mac' || val === 'macos' || val === 'darwin') { return 'mac'; }
+  if (val === 'windows') { return 'windows'; }
+  return '';
+}
+
+function remoteOsLabel(os) {
+  const normalized = normalizeRemoteOs(os);
+  if (normalized === 'linux') { return 'Linux'; }
+  if (normalized === 'mac') { return 'macOS'; }
+  if (normalized === 'windows') { return 'Windows'; }
+  return '';
+}
+
+function remoteOsOptions() {
+  return [
+    {value: '', label: t('Not specified')},
+    {value: 'linux', label: t('Linux')},
+    {value: 'mac', label: t('macOS')},
+    {value: 'windows', label: t('Windows')},
+  ];
+}
+
+function ensureRemoteOsSelect() {
+  if (remoteOsSelect || typeof createSelect !== 'function') { return; }
+  const host = document.getElementById('remote-host-os-select');
+  if (!host) { return; }
+  remoteOsSelect = createSelect(host, {
+    ariaLabel: t('Operating system'),
+    value: '',
+    options: remoteOsOptions(),
+    onChange: (value) => {
+      if (remoteEditingIndex < 0 || remoteEditingIndex >= remoteDraft.length) { return; }
+      remoteDraft[remoteEditingIndex].os = normalizeRemoteOs(value);
+      renderRemoteHostsList();
+      updateRemoteEditorFields();
+      refreshActionBars();
+    },
+  });
+}
+
+function refreshRemoteOsSelect(value) {
+  ensureRemoteOsSelect();
+  if (!remoteOsSelect) { return; }
+  const nextVal = value !== undefined ? normalizeRemoteOs(value) : normalizeRemoteOs(remoteOsSelect.value());
+  remoteOsSelect.setAriaLabel(t('Operating system'));
+  remoteOsSelect.setOptions(remoteOsOptions(), nextVal);
+}
 
 function cloneRemoteHosts(hosts) {
   return (Array.isArray(hosts) ? hosts : []).map((host) => ({
     id: typeof host.id === 'string' ? host.id : '',
+    name: typeof host.name === 'string' ? host.name : '',
+    os: normalizeRemoteOs(host.os),
     ip: typeof host.ip === 'string' ? host.ip : '',
     port: typeof host.port === 'number' ? host.port : 22,
     username: typeof host.username === 'string' ? host.username : '',
@@ -30,6 +84,8 @@ function cloneRemoteHosts(hosts) {
 function remoteComparableState(hosts) {
   return JSON.stringify((Array.isArray(hosts) ? hosts : []).map((host) => ({
     id: host.id || '',
+    name: (host.name || '').trim(),
+    os: normalizeRemoteOs(host.os),
     ip: (host.ip || '').trim(),
     username: (host.username || '').trim(),
     password: host.password || '',
@@ -133,6 +189,8 @@ function isRemoteIpChanged(host) {
 }
 
 function remoteDisplayTarget(host) {
+  const name = (host.name || '').trim();
+  if (name) { return name; }
   const ip = (host.ip || '').trim();
   const user = (host.username || '').trim();
   if (user && ip) { return user + '@' + ip; }
@@ -194,9 +252,13 @@ function updateRemoteEditorFields() {
       ? tf('Edit Host · {name}', {name: remoteDisplayTarget(host)})
       : t('New Host');
   }
+  const nameInput = document.getElementById('remote-host-name');
   const ipInput = document.getElementById('remote-host-ip');
   const userInput = document.getElementById('remote-host-username');
   const pwInput = document.getElementById('remote-host-password');
+  if (nameInput && nameInput.value !== host.name) { nameInput.value = host.name; }
+  ensureRemoteOsSelect();
+  if (remoteOsSelect) { remoteOsSelect.setValue(normalizeRemoteOs(host.os)); }
   if (ipInput && ipInput.value !== host.ip) { ipInput.value = host.ip; }
   if (userInput && userInput.value !== host.username) { userInput.value = host.username; }
   if (pwInput && pwInput.value !== host.password) { pwInput.value = host.password; }
@@ -227,7 +289,9 @@ function remoteHostIsDirty(host) {
   if (!host.id) { return true; }
   const saved = remoteSavedConfig.find((item) => item.id === host.id);
   if (!saved) { return true; }
-  return (host.ip || '').trim() !== (saved.ip || '').trim()
+  return (host.name || '').trim() !== (saved.name || '').trim()
+    || normalizeRemoteOs(host.os) !== normalizeRemoteOs(saved.os)
+    || (host.ip || '').trim() !== (saved.ip || '').trim()
     || (host.username || '').trim() !== (saved.username || '').trim()
     || Boolean(host.password)
     || Boolean(host.reset_host_key);
@@ -263,8 +327,12 @@ function renderRemoteHostsList() {
     if (isEditing) {
       item.setAttribute('aria-current', 'true');
     }
-    item.appendChild(domEl('span', 'nav-slash', '@'));
+    item.appendChild(domEl('span', 'nav-slash', '◈'));
     item.appendChild(domEl('span', 'nav-name', remoteDisplayTarget(host)));
+    const osLabel = remoteOsLabel(host.os);
+    if (osLabel) {
+      item.appendChild(domEl('span', 'tag', t(osLabel)));
+    }
     if (!isRemoteIpChanged(host)) {
       if (host.host_key_fingerprint && !host.reset_host_key) {
         item.appendChild(domEl('span', 'tag', t('Host key trusted')));
@@ -289,6 +357,7 @@ function renderRemoteView() {
     const btn = document.getElementById(id);
     if (btn) { btn.disabled = addDisabled; }
   }
+  refreshRemoteOsSelect();
   renderRemoteHostsList();
   updateRemoteEditorFields();
   syncRemotePasswordRevealUi(
@@ -311,6 +380,8 @@ function addRemoteHost() {
   if (remoteBaseline === null) { return; }
   remoteDraft.push({
     id: '',
+    name: '',
+    os: '',
     ip: '',
     port: 22,
     username: '',
@@ -324,8 +395,13 @@ function addRemoteHost() {
   resetRemotePasswordReveal();
   renderRemoteView();
   refreshActionBars();
-  const ipInput = document.getElementById('remote-host-ip');
-  if (ipInput && typeof ipInput.focus === 'function') { ipInput.focus(); }
+  const nameInput = document.getElementById('remote-host-name');
+  if (nameInput && typeof nameInput.focus === 'function') {
+    nameInput.focus();
+  } else {
+    const ipInput = document.getElementById('remote-host-ip');
+    if (ipInput && typeof ipInput.focus === 'function') { ipInput.focus(); }
+  }
 }
 
 function deleteRemoteHost(index) {
@@ -350,9 +426,12 @@ function closeRemoteEditor() {
 function syncRemoteEditorToDraft() {
   if (remoteEditingIndex < 0 || remoteEditingIndex >= remoteDraft.length) { return; }
   const host = remoteDraft[remoteEditingIndex];
+  const nameInput = document.getElementById('remote-host-name');
   const ipInput = document.getElementById('remote-host-ip');
   const userInput = document.getElementById('remote-host-username');
   const pwInput = document.getElementById('remote-host-password');
+  if (nameInput) { host.name = nameInput.value; }
+  if (remoteOsSelect) { host.os = normalizeRemoteOs(remoteOsSelect.value()); }
   if (ipInput) { host.ip = ipInput.value; }
   if (userInput) { host.username = userInput.value; }
   if (pwInput) { host.password = pwInput.value; }
@@ -440,6 +519,8 @@ function saveRemote() {
   const payload = {
     hosts: remoteDraft.map((host) => ({
       id: host.id || '',
+      name: (host.name || '').trim(),
+      os: normalizeRemoteOs(host.os) || null,
       ip: (host.ip || '').trim(),
       username: (host.username || '').trim(),
       password: host.password || '',
@@ -486,7 +567,8 @@ function ensureRemoteEventsBound() {
   const resetKeyBtn = document.getElementById('remote-reset-host-key-btn');
   if (resetKeyBtn) { resetKeyBtn.addEventListener('click', resetRemoteHostKey); }
 
-  for (const id of ['remote-host-ip', 'remote-host-username', 'remote-host-password']) {
+  ensureRemoteOsSelect();
+  for (const id of ['remote-host-name', 'remote-host-ip', 'remote-host-username', 'remote-host-password']) {
     const el = document.getElementById(id);
     if (el) { el.addEventListener('input', syncRemoteEditorToDraft); }
   }

@@ -106,6 +106,16 @@ fn user_visible_labels_are_clean_ascii() {
         MENU_FOLD_AS_LOG,
         MENU_TITLE_PASTE_TAG,
         MENU_UNWRAP_PASTE_TAG,
+        WORKSPACE_REMOTE_ICON,
+        NEW_WORKSPACE_TAB_LOCAL,
+        NEW_WORKSPACE_TAB_REMOTE,
+        PROMPT_REMOTE_PREFIX,
+        REMOTE_OPENED_TAG,
+        BUTTON_OPEN,
+        MENU_RECONNECT_REMOTE,
+        MENU_COPY_REMOTE_TARGET,
+        PANE_REMOTE_CONNECTING_SUFFIX,
+        PANE_REMOTE_DISCONNECTED_SUFFIX,
     ] {
         assert!(!label.is_empty(), "文案不得为空");
         assert!(!label.contains('\u{fffd}'), "文案禁止替换字符: {label}");
@@ -114,6 +124,7 @@ fn user_visible_labels_are_clean_ascii() {
             "TUI 文案统一为英文与单宽符号，不得含中文或宽字符: {label:?}"
         );
     }
+    assert_eq!(WORKSPACE_REMOTE_ICON.width(), 1);
     assert_eq!(
         confirm_delete_page_question("Page 1"),
         "delete page \"Page 1\"?"
@@ -660,6 +671,7 @@ fn workspace_identity_spans_full_format() {
         project: "lx-tui".into(),
         branch: Some("dev".into()),
         worktree: Some("lx-file-tool-diff".into()),
+        remote: None,
     };
     let spans = workspace_identity_spans(&identity, 40).expect("fits");
     let line: String = spans.iter().map(|span| span.text.as_str()).collect();
@@ -681,6 +693,7 @@ fn workspace_identity_spans_drop_missing_segments() {
         project: "lx-tui".into(),
         branch: None,
         worktree: None,
+        remote: None,
     };
     let line: String = workspace_identity_spans(&plain, 20)
         .expect("fits")
@@ -693,6 +706,7 @@ fn workspace_identity_spans_drop_missing_segments() {
         project: "lx-tui".into(),
         branch: Some("dev".into()),
         worktree: None,
+        remote: None,
     };
     let line: String = workspace_identity_spans(&main, 20)
         .expect("fits")
@@ -709,6 +723,7 @@ fn workspace_identity_spans_degrade_in_order() {
         project: "lx-tui".into(),
         branch: Some("dev".into()),
         worktree: Some("worktree-name".into()),
+        remote: None,
     };
     let render = |available: usize| -> String {
         workspace_identity_spans(&identity, available)
@@ -730,6 +745,43 @@ fn workspace_identity_spans_degrade_in_order() {
     assert!(project_only.chars().count() <= 5, "{project_only}");
     // 连省略号都放不下：不绘制。
     assert!(workspace_identity_spans(&identity, 1).is_none());
+}
+
+#[test]
+fn workspace_identity_spans_formats_remote_and_aliased_remote() {
+    let default_remote = WorkspaceIdentity {
+        project: "root@10.0.0.1".into(),
+        branch: None,
+        worktree: None,
+        remote: Some("root@10.0.0.1".into()),
+    };
+    let line: String = workspace_identity_spans(&default_remote, 40)
+        .expect("fits")
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect();
+    assert_eq!(line, "remote: root@10.0.0.1");
+
+    let aliased_remote = WorkspaceIdentity {
+        project: "lab-box".into(),
+        branch: None,
+        worktree: None,
+        remote: Some("root@10.0.0.1".into()),
+    };
+    let line: String = workspace_identity_spans(&aliased_remote, 40)
+        .expect("fits")
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect();
+    assert_eq!(line, "lab-box · remote: root@10.0.0.1");
+
+    // 窄宽先省略别名再退回 remote: target。
+    let narrowed: String = workspace_identity_spans(&aliased_remote, 22)
+        .expect("fits")
+        .iter()
+        .map(|s| s.text.as_str())
+        .collect();
+    assert_eq!(narrowed, "remote: root@10.0.0.1");
 }
 
 #[test]

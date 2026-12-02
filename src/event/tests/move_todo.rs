@@ -31,6 +31,7 @@ fn todo_move_state(
             position: i as i64,
             trusted: true,
             git: None,
+            remote_host_id: None,
         })
         .collect();
     assert!(update::select_right_tab(&mut state, RightTab::Todo));

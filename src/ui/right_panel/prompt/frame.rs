@@ -332,7 +332,8 @@ pub(crate) fn render_body(
         page: page_header_data(page),
         pair_state,
     };
-    super::render_header(
+    let show_ref_dir = !state.prompt_owner().is_remote();
+    super::render_header_with_options(
         area,
         frame.buffer_mut(),
         &state.prompt,
@@ -340,6 +341,7 @@ pub(crate) fn render_body(
         mode,
         draft,
         page_data.page.as_ref(),
+        show_ref_dir,
     );
     if split.recent_divider.is_some() {
         let counter = page_data

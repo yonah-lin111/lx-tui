@@ -290,6 +290,7 @@ fn open_worktree_checkout_inherits_manual_name_and_apply_git_refresh_cleans_remo
             position: 0,
             name_is_manual: true,
             git: None,
+            remote_host_id: None,
         });
 
     open_worktree_checkout(

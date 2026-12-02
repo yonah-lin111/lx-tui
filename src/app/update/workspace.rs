@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::app::overlay::{NewWorkspace, Overlay, TextInput};
 use crate::app::state::{
     AppState, Pane, PaneKind, PendingAgentLaunch, Tab, Workspace, current_workspace_identity,
     home_dir, unique_workspace_name, workspace_label,
@@ -35,18 +34,6 @@ pub fn mark_pane_layout_dirty(state: &mut AppState, pane: PaneId) {
             break;
         }
     }
-}
-
-/// 打开新建工作区弹窗：清空滚动与拖拽状态，输入框初始为空。
-pub fn open_new_workspace_dialog(state: &mut AppState) {
-    state.workspace_scroll_drag = None;
-    state.workspace_drag = None;
-    state.workspace_dragging = false;
-    state.workspace_drag_moved = false;
-    state.workspace_history.new_workspace_confirming = false;
-    state.overlay = Some(Overlay::NewWorkspace(NewWorkspace {
-        input: TextInput::new(String::new()),
-    }));
 }
 
 /// 解析用户输入的工作区路径：
@@ -263,6 +250,13 @@ pub fn create_agent_tab_with_launch_command(
     persisted_command: &str,
     launch_command: &str,
 ) -> Option<PaneId> {
+    if state
+        .workspaces
+        .get(workspace)
+        .is_none_or(Workspace::is_remote)
+    {
+        return None;
+    }
     let pane = create_terminal_tab(state, workspace)?;
     let target = state.pane_mut_anywhere(pane)?;
     target.agent = None;
@@ -650,20 +644,32 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     if display_removed {
         commit_prompt_buffer(state, target);
     }
-    // 关闭工作区前若为该 canonical 目录首个打开实例，抢救其当前布局快照落库（副本不覆盖主记录）。
-    if let Some(cwd) = state.workspaces[target].cwd.clone() {
-        let canon = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
-        let has_earlier_same_cwd = state.workspaces[..target].iter().any(|ws| {
-            ws.cwd.as_deref().is_some_and(|other| {
-                std::fs::canonicalize(other).unwrap_or_else(|_| other.to_path_buf()) == canon
+    // 关闭工作区前若为该 canonical 目录或远程作用域键首个打开实例，抢救其当前布局快照落库（副本不覆盖主记录）。
+    if let Some(key) = state.workspaces[target]
+        .persistence_key()
+        .map(Path::to_path_buf)
+    {
+        let is_remote = state.workspaces[target].is_remote();
+        let canon = if is_remote {
+            key.clone()
+        } else {
+            std::fs::canonicalize(&key).unwrap_or_else(|_| key.clone())
+        };
+        let has_earlier_same_key = state.workspaces[..target].iter().any(|ws| {
+            ws.persistence_key().is_some_and(|other| {
+                if ws.is_remote() {
+                    other == canon.as_path()
+                } else {
+                    std::fs::canonicalize(other).unwrap_or_else(|_| other.to_path_buf()) == canon
+                }
             })
         });
-        if !has_earlier_same_cwd {
+        if !has_earlier_same_key {
             let layout = state.workspaces[target].to_persisted_layout();
             state
                 .effects
                 .push(crate::app::effects::Effect::SaveWorkspaceLayoutSnapshot {
-                    path: cwd,
+                    path: key,
                     layout,
                 });
         }
@@ -682,6 +688,7 @@ pub(crate) fn close_workspace(state: &mut AppState, target: usize) {
     let active_roots: Vec<PathBuf> = state
         .workspaces
         .iter()
+        .filter(|ws| !ws.is_remote())
         .filter_map(|ws| ws.repo_key().map(Path::to_path_buf))
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()

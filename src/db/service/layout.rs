@@ -10,7 +10,7 @@ use crate::app::state::workspace_layout::{
 };
 use crate::app::state::{
     AgentPromptRef, AgentSessionBinding, AgentTitleOverride, AgentWorktreeBinding, AppState, Pane,
-    PaneKind, PendingAgentLaunch, Tab,
+    PaneKind, PendingAgentLaunch, Tab, is_remote_workspace_key,
 };
 use crate::app::update;
 use crate::db::workspace_layout::{PersistedAgentSlot, PersistedWorkspaceLayout};
@@ -23,6 +23,9 @@ use super::Persistence;
 pub(crate) const TERMINAL_AGENT_RESTORE_GRACE: Duration = Duration::from_secs(5);
 
 pub(super) fn canonical_path(path: &Path) -> PathBuf {
+    if is_remote_workspace_key(path) {
+        return path.to_path_buf();
+    }
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -54,21 +57,21 @@ impl Persistence {
         let Some(ws) = state.workspaces.get(workspace_index) else {
             return false;
         };
-        let Some(cwd) = ws.cwd.clone() else {
+        let is_remote = ws.is_remote();
+        let Some(key) = ws.persistence_key().map(Path::to_path_buf) else {
             return false;
         };
-        let canon = canonical_path(&cwd);
+        let canon = canonical_path(&key);
         let has_duplicate_open = state.workspaces.iter().enumerate().any(|(i, other)| {
             i < workspace_index
                 && other
-                    .cwd
-                    .as_deref()
-                    .is_some_and(|other_cwd| canonical_path(other_cwd) == canon)
+                    .persistence_key()
+                    .is_some_and(|other_key| canonical_path(other_key) == canon)
         });
         if has_duplicate_open {
             return false;
         }
-        let Some(persisted) = self.with_db(|db| db.load_workspace_layout(&cwd)).flatten() else {
+        let Some(persisted) = self.with_db(|db| db.load_workspace_layout(&key)).flatten() else {
             return false;
         };
         if persisted.tabs.is_empty() {
@@ -101,7 +104,9 @@ impl Persistence {
                     pane.kind = pane_kind_from_str(&pane_rec.kind);
                 }
                 for agent in persisted.agents.iter().filter(|item| {
-                    item.tab_position == tab_rec.position && item.pane_ordinal == ordinal
+                    !is_remote
+                        && item.tab_position == tab_rec.position
+                        && item.pane_ordinal == ordinal
                 }) {
                     let title_override = restore_title(
                         agent.title.clone(),
@@ -228,13 +233,12 @@ impl Persistence {
         true
     }
 
-    /// 按路径定位刚打开的未修改空白工作区并恢复其布局；已有重复同路径工作区、已产生改动或未找到时跳过。
+    /// 按路径或远程作用域键定位刚打开的未修改空白工作区并恢复其布局；已有重复工作区、已产生改动或未找到时跳过。
     pub fn restore_workspace_layout_for_path(&mut self, state: &mut AppState, path: &Path) -> bool {
         let target = canonical_path(path);
         let Some(index) = state.workspaces.iter().rposition(|ws| {
-            ws.cwd
-                .as_deref()
-                .is_some_and(|cwd| canonical_path(cwd) == target)
+            ws.persistence_key()
+                .is_some_and(|key| canonical_path(key) == target)
                 && !ws.layout_dirty
                 && ws.tabs.len() == 1
                 && ws.tabs[0].layout.pane_ids().len() == 1
@@ -290,12 +294,12 @@ impl Persistence {
         }
         let mut seen_paths: HashSet<PathBuf> = HashSet::new();
         for ws in &mut state.workspaces {
-            let Some(cwd) = ws.cwd.clone() else {
+            let Some(key) = ws.persistence_key().map(Path::to_path_buf) else {
                 ws.layout_dirty = false;
                 continue;
             };
-            let canon = canonical_path(&cwd);
-            // 同一目录开多个工作区副本时，只以首个工作区为准持久化。
+            let canon = canonical_path(&key);
+            // 同一目录/远程主机开多个工作区副本时，只以首个工作区为准持久化。
             if !seen_paths.insert(canon.clone()) {
                 ws.layout_dirty = false;
                 continue;
@@ -306,7 +310,7 @@ impl Persistence {
             let snapshot = ws.to_persisted_layout();
             if self.cached_layouts.get(&canon) != Some(&snapshot)
                 && self
-                    .with_db(|db| db.save_workspace_layout(&cwd, &snapshot))
+                    .with_db(|db| db.save_workspace_layout(&key, &snapshot))
                     .is_some()
             {
                 self.cached_layouts.insert(canon, snapshot);

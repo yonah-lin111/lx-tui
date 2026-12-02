@@ -27,12 +27,14 @@ fn target(name: &str, closed: bool) -> MoveTodoTarget {
             scope: TodoScope::Global,
             label: "Global".to_string(),
             closed,
+            is_remote: false,
         }
     } else {
         MoveTodoTarget {
             scope: TodoScope::Workspace(PathBuf::from(format!("/tmp/{name}"))),
             label: name.to_string(),
             closed,
+            is_remote: false,
         }
     }
 }

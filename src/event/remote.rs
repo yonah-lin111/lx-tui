@@ -247,13 +247,52 @@ fn start_remote_connect(
     else {
         return;
     };
+    let in_remote_ws = state
+        .remote_workspace_host_for_pane(pane)
+        .map(str::to_string);
+    let ws_display_target = state
+        .workspace_for_pane(pane)
+        .and_then(|ws| ws.remote.as_ref())
+        .map(|r| r.display_target.clone());
     let Some(host) = state.remote_config.host(host_id).cloned() else {
+        if let Some(ws_host_id) = in_remote_ws
+            && let Some(pane_state) = state.pane_mut_anywhere(pane)
+            && !pane_state.is_remote_connected()
+        {
+            remote_mgr.cancel(pane);
+            let target = pane_state
+                .remote
+                .as_ref()
+                .map(|r| r.display_target.clone())
+                .or(ws_display_target)
+                .unwrap_or_else(|| ws_host_id.clone());
+            pane_state.remote = Some(PaneRemoteState {
+                host_id: ws_host_id,
+                display_target: target,
+                status: PaneRemoteStatus::Disconnected {
+                    reason: Some(text::REMOTE_HOST_NOT_FOUND.to_string()),
+                },
+            });
+        }
         show_pane_toast(state, pane, ToastKind::Warning, text::REMOTE_HOST_NOT_FOUND);
         return;
     };
     let addr = match host.parsed_addr() {
         Ok(addr) => addr,
         Err(reason) => {
+            if in_remote_ws.is_some()
+                && let Some(pane_state) = state.pane_mut_anywhere(pane)
+                && !pane_state.is_remote_connected()
+            {
+                remote_mgr.cancel(pane);
+                pane_state.remote = Some(PaneRemoteState {
+                    host_id: host.id.clone(),
+                    display_target: host.display_target(),
+                    status: PaneRemoteStatus::Disconnected {
+                        reason: Some(reason.clone()),
+                    },
+                });
+            }
             show_pane_toast(
                 state,
                 pane,
@@ -341,6 +380,7 @@ pub(crate) fn disconnect_remote_pane(
 ) -> bool {
     let had_inflight = remote_mgr.cancel(pane);
     let was_remote_session = sessions.get(&pane).is_some_and(PaneSession::is_remote);
+    let in_remote_ws = state.pane_belongs_to_remote_workspace(pane);
     let display_target = state
         .pane_anywhere(pane)
         .and_then(|p| p.remote.as_ref())
@@ -349,6 +389,18 @@ pub(crate) fn disconnect_remote_pane(
     if was_remote_session {
         if let Some(mut old) = sessions.remove(&pane) {
             old.kill();
+        }
+        if in_remote_ws {
+            mark_remote_workspace_pane_disconnected(state, pane, None);
+            if let Some(target) = display_target {
+                show_pane_toast(
+                    state,
+                    pane,
+                    ToastKind::Default,
+                    text::remote_disconnected_toast(&target),
+                );
+            }
+            return false;
         }
         reset_pane_to_local_shell_state(state, pane);
         if let Some(target) = display_target {
@@ -362,7 +414,11 @@ pub(crate) fn disconnect_remote_pane(
         return true;
     }
 
-    if let Some(pane_state) = state.pane_mut_anywhere(pane)
+    if in_remote_ws {
+        if had_inflight {
+            mark_remote_workspace_pane_disconnected(state, pane, None);
+        }
+    } else if let Some(pane_state) = state.pane_mut_anywhere(pane)
         && pane_state.remote.is_some()
     {
         pane_state.remote = None;
@@ -442,26 +498,37 @@ pub(crate) fn handle_remote_connected_with_config_path(
         match crate::config::remote::save_learned_host_key_at(path, &host_id, addr, fp) {
             Ok(SaveLearnedHostKeyOutcome::Saved(updated)) => {
                 state.remote_config = updated;
+                update::sync_remote_workspaces_with_config(state);
                 if let Some(watcher) = disk_config {
                     watcher.mark_synced(state);
                 }
             }
             Ok(SaveLearnedHostKeyOutcome::Conflict { expected, observed }) => {
                 new_session.kill();
+                let in_remote_ws = state.pane_belongs_to_remote_workspace(pane);
+                let error = RemoteConnectError::HostKeyMismatch { expected, observed };
+                let reason = error.short_reason();
                 if let Some(pane_state) = state.pane_mut_anywhere(pane)
                     && matches!(
                         pane_state.remote.as_ref().map(|r| &r.status),
                         Some(PaneRemoteStatus::Connecting { connect_id: id }) if *id == connect_id
                     )
                 {
-                    pane_state.remote = None;
+                    if in_remote_ws {
+                        if let Some(remote) = pane_state.remote.as_mut() {
+                            remote.status = PaneRemoteStatus::Disconnected {
+                                reason: Some(reason.clone()),
+                            };
+                        }
+                    } else {
+                        pane_state.remote = None;
+                    }
                 }
-                let error = RemoteConnectError::HostKeyMismatch { expected, observed };
                 show_pane_toast(
                     state,
                     pane,
                     ToastKind::Danger,
-                    text::remote_connect_failed_toast(&display_target, &error.short_reason()),
+                    text::remote_connect_failed_toast(&display_target, &reason),
                 );
                 return;
             }
@@ -471,6 +538,12 @@ pub(crate) fn handle_remote_connected_with_config_path(
             }
         }
     }
+
+    let display_target = state
+        .remote_config
+        .host(&host_id)
+        .map(crate::config::remote::RemoteHostConfig::display_target)
+        .unwrap_or(display_target);
 
     if let Some(mut old) = sessions.remove(&pane) {
         old.kill();
@@ -534,23 +607,35 @@ pub(crate) fn handle_remote_connect_failed(
     if !remote_mgr.take_if_matching(pane, connect_id) || state.pane_anywhere(pane).is_none() {
         return;
     }
+    let in_remote_ws = state.pane_belongs_to_remote_workspace(pane);
+    let reason = error.short_reason();
     if let Some(pane_state) = state.pane_mut_anywhere(pane)
         && matches!(
             pane_state.remote.as_ref().map(|r| &r.status),
             Some(PaneRemoteStatus::Connecting { connect_id: id }) if *id == connect_id
         )
     {
-        pane_state.remote = None;
+        if in_remote_ws {
+            if let Some(remote) = pane_state.remote.as_mut() {
+                remote.status = PaneRemoteStatus::Disconnected {
+                    reason: Some(reason.clone()),
+                };
+            }
+        } else {
+            pane_state.remote = None;
+        }
     }
     show_pane_toast(
         state,
         pane,
         ToastKind::Danger,
-        text::remote_connect_failed_toast(&display_target, &error.short_reason()),
+        text::remote_connect_failed_toast(&display_target, &reason),
     );
 }
 
-/// 远端 SSH 会话自然退出或断网：取消在途切换、清理远程会话、重置终端、弹提示并重新拉起本地 shell。
+/// 远端 SSH 会话自然退出或断网：
+/// - 本地工作区窗格：取消在途切换、清理远程会话、重置终端并重新拉起本地 shell；
+/// - 远程工作区窗格：保留最后屏幕输出并置为 `Disconnected`，严禁回落本机 shell。
 pub(crate) fn handle_remote_session_exit(
     state: &mut AppState,
     sessions: &mut HashMap<PaneId, PaneSession>,
@@ -574,7 +659,12 @@ pub(crate) fn handle_remote_session_exit(
         .pane_anywhere(pane)
         .and_then(|p| p.remote.as_ref())
         .map(|r| r.display_target.clone());
-    reset_pane_to_local_shell_state(state, pane);
+    let in_remote_ws = state.pane_belongs_to_remote_workspace(pane);
+    if in_remote_ws {
+        mark_remote_workspace_pane_disconnected(state, pane, None);
+    } else {
+        reset_pane_to_local_shell_state(state, pane);
+    }
     close_stale_pane_menu(state, pane);
     if let Some(target) = display_target {
         show_pane_toast(
@@ -584,7 +674,9 @@ pub(crate) fn handle_remote_session_exit(
             text::remote_disconnected_toast(&target),
         );
     }
-    session::reconcile_sessions_with_host(state, sessions, sender, host_db);
+    if !in_remote_ws {
+        session::reconcile_sessions_with_host(state, sessions, sender, host_db);
+    }
     true
 }
 
@@ -649,6 +741,33 @@ pub(crate) fn try_handle_remote_event(
         }
         other => Some(other),
     }
+}
+
+fn mark_remote_workspace_pane_disconnected(
+    state: &mut AppState,
+    pane: PaneId,
+    reason: Option<String>,
+) {
+    let fallback_host = state
+        .remote_workspace_host_for_pane(pane)
+        .map(str::to_string);
+    let fallback_target = state
+        .workspace_for_pane(pane)
+        .and_then(|ws| ws.remote.as_ref())
+        .map(|r| r.display_target.clone());
+    if let Some(pane_state) = state.pane_mut_anywhere(pane) {
+        if let Some(remote) = pane_state.remote.as_mut() {
+            remote.status = PaneRemoteStatus::Disconnected { reason };
+        } else if let Some(host_id) = fallback_host {
+            pane_state.remote = Some(PaneRemoteState {
+                display_target: fallback_target.unwrap_or_else(|| host_id.clone()),
+                host_id,
+                status: PaneRemoteStatus::Disconnected { reason },
+            });
+        }
+        pane_state.terminal_in_shell = false;
+    }
+    clear_pane_terminal_interaction(state, pane);
 }
 
 fn reset_pane_to_local_shell_state(state: &mut AppState, pane: PaneId) {

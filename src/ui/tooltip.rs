@@ -10,7 +10,8 @@ use crate::app::state::{AppState, RightTab};
 use crate::app::tooltip::{BlockButtonKind, TemplateButtonKind, TooltipTarget};
 use crate::ui::layout::ViewLayout;
 use crate::ui::right_panel::prompt::geometry::{
-    PromptToolbarButton, prompt_toolbar_button_rect, prompt_toolbar_rect, toolbar_page_controls,
+    PromptToolbarButton, prompt_toolbar_button_rect_with_options, prompt_toolbar_rect,
+    toolbar_page_controls,
 };
 use crate::ui::widgets::clear;
 use crate::ui::{self, left_panel, style, tab_bar, text};
@@ -184,9 +185,13 @@ pub(crate) fn targets(
             (PromptToolbarButton::Redo, TooltipTarget::PromptRedo),
             (PromptToolbarButton::Save, TooltipTarget::PromptSave),
         ] {
-            if let Some(area) =
-                prompt_toolbar_button_rect(view.right_panel, button, mode, counter.as_deref())
-            {
+            if let Some(area) = prompt_toolbar_button_rect_with_options(
+                view.right_panel,
+                button,
+                mode,
+                counter.as_deref(),
+                !state.prompt_owner().is_remote(),
+            ) {
                 targets.push((target, area));
             }
         }

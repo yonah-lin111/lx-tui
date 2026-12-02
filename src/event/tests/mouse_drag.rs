@@ -536,6 +536,7 @@ fn history_drag_autoscroll_runs_from_bottom_band() {
             position: index,
             trusted: true,
             git: None,
+            remote_host_id: None,
         })
         .collect();
     crate::app::update::apply_workspace_history(&mut state, entries);

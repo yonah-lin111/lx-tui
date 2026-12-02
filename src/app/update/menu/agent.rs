@@ -1,7 +1,7 @@
 //! 侧栏 Agents 分区右键菜单构建与动作执行。
 
 use crate::app::overlay::{Menu, MenuCommand, Overlay, OverlayTarget};
-use crate::app::state::AppState;
+use crate::app::state::{AppState, Workspace};
 use crate::tiling::PaneId;
 
 use super::super::agent_title::{
@@ -80,8 +80,15 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     }));
 }
 
-/// 打开 Agents 列表空白区域的右键菜单：只提供 `New agent`。
+/// 打开 Agents 列表空白区域的右键菜单：只提供 `New agent`（远程工作区禁用）。
 pub fn open_agents_blank_menu(state: &mut AppState, workspace: usize, anchor: (u16, u16)) {
+    if state
+        .workspaces
+        .get(workspace)
+        .is_some_and(Workspace::is_remote)
+    {
+        return;
+    }
     state.agent_scroll_drag = None;
     state.agent_hover = None;
     state.overlay = Some(Overlay::Menu(Menu {

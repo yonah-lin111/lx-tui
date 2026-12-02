@@ -26,6 +26,8 @@ fn remote_view_dom_ids_strict_three_inputs_and_no_external_urls() {
         "remote-editor-title",
         "remote-editor-close-btn",
         "remote-editor-delete-btn",
+        "remote-host-name",
+        "remote-host-os-select",
         "remote-host-ip",
         "remote-host-username",
         "remote-host-password",
@@ -41,11 +43,11 @@ fn remote_view_dom_ids_strict_three_inputs_and_no_external_urls() {
         );
     }
 
-    // 严格核对：编辑表单内仅保留 IP、Username、Password 三个 <input> 控件。
+    // 严格核对：编辑表单内保留 Name、IP、Username、Password 四个 <input> 控件与一个 OS 下拉宿主。
     assert_eq!(
         view.matches("<input ").count(),
-        3,
-        "view-remote must have strictly 3 input fields (IP, Username, Password)"
+        4,
+        "view-remote must have 4 input fields (Name, IP, Username, Password)"
     );
     assert!(
         !js.contains(".innerHTML"),
@@ -106,6 +108,7 @@ for (const id of [
   'actions-remote', 'remote-status', 'remote-hosts-summary', 'remote-add-host-btn',
   'remote-empty-add-btn', 'remote-hosts-list', 'remote-editor-empty', 'remote-host-editor',
   'remote-editor-title', 'remote-editor-close-btn', 'remote-editor-delete-btn',
+  'remote-host-name', 'remote-host-os-select',
   'remote-host-ip', 'remote-host-username', 'remote-host-password', 'remote-host-password-toggle',
   'remote-host-key-row', 'remote-host-key-fp', 'remote-reset-host-key-btn', 'remote-reload-btn'
 ]) {{
@@ -137,6 +140,15 @@ const ctx = {{
   }},
   t: (s) => s,
   tf: (s, vars) => s.replace(/\{{(\w+)\}}/g, (_, k) => String(vars[k])),
+  createSelect: (_host, opts) => {{
+    let current = opts.value || '';
+    return {{
+      value: () => current,
+      setValue: (v) => {{ current = String(v || ''); }},
+      setOptions: (_o, v) => {{ if (v !== undefined) current = String(v || ''); }},
+      setAriaLabel: () => {{}},
+    }};
+  }},
   showToast: (message, level) => toasts.push({{ message, level }}),
   confirm: () => confirmResult,
   actionBars: {{}},
@@ -173,6 +185,8 @@ const ctx = {{
       return Promise.resolve({{
         hosts: body.hosts.map((h, i) => ({{
           id: h.id || ('remote-' + (i + 1)),
+          name: h.name || '',
+          os: h.os || undefined,
           ip: h.ip,
           port: 22,
           username: h.username,
@@ -277,14 +291,22 @@ vm.runInContext(fs.readFileSync(dir + '/settings_remote.js', 'utf8'), ctx);
   assert.strictEqual(ctx.remoteDirty(), false);
   assert.ok(toasts.some((item) => item.message === 'Remote hosts saved' && item.level === 'ok'));
 
-  // 新增主机并保存：applyRemoteServerPayload 按 (ip, username) 保留正在编辑的新建主机。
+  // 新增主机并保存（含自定义名称与 OS）：列表优先显示名称，不显示 @ip；applyRemoteServerPayload 按 (ip, username) 保留选中。
   ctx.addRemoteHost();
+  els['remote-host-name'].value = 'win-box';
+  vm.runInContext("remoteOsSelect.setValue('windows')", ctx);
   els['remote-host-ip'].value = '10.0.0.8:2222';
   els['remote-host-username'].value = 'dev';
   els['remote-host-password'].value = 'pw';
   ctx.syncRemoteEditorToDraft();
   assert.strictEqual(ctx.remoteDirty(), true);
+  const namedItem = els['remote-hosts-list'].children.filter((c) => c.className && c.className.includes('nav-item'))[1];
+  assert.ok(namedItem.children.some((c) => c.className === 'nav-name' && c.textContent === 'win-box'));
+  assert.ok(!namedItem.children.some((c) => c.className === 'nav-name' && c.textContent.includes('@')));
+  assert.ok(namedItem.children.some((c) => c.className === 'tag' && c.textContent === 'Windows'));
   await ctx.saveRemote();
+  assert.strictEqual(lastPut.hosts[1].name, 'win-box');
+  assert.strictEqual(lastPut.hosts[1].os, 'windows');
   assert.strictEqual(vm.runInContext('remoteEditingIndex', ctx), 1, 'new host remains selected after save');
 
   // Reload 时列表顺序变化：按 id 保留选中项；目标被删除时置为 -1。

@@ -2,6 +2,10 @@
 
 /// 右键菜单：打开远程终端选择弹窗。
 pub const MENU_REMOTE_TERMINAL: &str = "Remote terminal";
+/// 右键菜单：重连远程工作区窗格。
+pub const MENU_RECONNECT_REMOTE: &str = "Reconnect";
+/// 右键菜单：复制远程工作区目标地址。
+pub const MENU_COPY_REMOTE_TARGET: &str = "Copy target";
 /// 右键菜单：断开当前窗格远程连接。
 pub const MENU_DISCONNECT_REMOTE: &str = "Disconnect remote";
 /// 右键菜单：断开远程连接的行内二次确认文案。
@@ -19,12 +23,20 @@ pub const REMOTE_CONNECT_EMPTY: &str = "No remote hosts configured · add in Web
 pub const REMOTE_CONNECT_NO_MATCH: &str = "No matching remote hosts";
 /// 远程终端弹窗主确认按钮。
 pub const BUTTON_CONNECT: &str = " ↵ connect ";
+/// 新建远程工作区弹窗对已打开主机的主确认按钮。
+pub const BUTTON_OPEN: &str = " ↵ open ";
 /// 当前窗格已连接主机标注。
 pub const REMOTE_CONNECTED_TAG: &str = "(connected)";
+/// 新建远程工作区弹窗中已在 Active 列表打开的主机标注。
+pub const REMOTE_OPENED_TAG: &str = "(opened)";
 /// 列表次行协议与端口前缀。
 pub const REMOTE_SSH_PORT_PREFIX: &str = "SSH · port ";
 /// 远程连接态窗格顶边框标题前缀。
 pub const PANE_REMOTE_PREFIX: &str = "SSH ";
+/// 远程工作区窗格正在连接后缀。
+pub const PANE_REMOTE_CONNECTING_SUFFIX: &str = " (connecting…)";
+/// 远程工作区窗格断开连接后缀。
+pub const PANE_REMOTE_DISCONNECTED_SUFFIX: &str = " (disconnected)";
 
 /// Toast：后台正在连接指定远程主机。
 pub fn remote_connecting_toast(target: &str) -> String {

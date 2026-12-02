@@ -91,3 +91,51 @@ fn launch_bytes_end_with_carriage_return() {
     assert_eq!(agent_launch_bytes("opencode2"), b"opencode2\r".to_vec());
     assert_eq!(agent_launch_bytes(""), b"\r".to_vec());
 }
+
+#[test]
+fn reconcile_intercepts_remote_workspace_panes_and_queues_connect_when_active() {
+    use crate::app::effects::Effect;
+    use crate::app::state::{Workspace, WorkspaceRemote};
+    use crate::event::session::reconcile_sessions_with_host;
+    use std::path::PathBuf;
+    use tokio::sync::mpsc;
+
+    let mut state = demo_terminal();
+    // 禁用本地默认工作区 PTY，专注验证远程工作区的拦截行为。
+    state.workspaces[0].pty_active = false;
+
+    let mut remote_ws = Workspace::single_remote(
+        "root@10.0.0.10".into(),
+        WorkspaceRemote {
+            host_id: "h1".into(),
+            display_target: "root@10.0.0.10".into(),
+            scope_key: PathBuf::from("remote://h1"),
+            host_available: true,
+        },
+    );
+    remote_ws.pty_active = false; // 后台懒连接：尚未激活时不触发连接。
+    let remote_pane = remote_ws.root_pane().expect("remote pane");
+    state.workspaces.push(remote_ws);
+
+    let mut sessions = HashMap::new();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    reconcile_sessions_with_host(&mut state, &mut sessions, &tx, None);
+    assert!(sessions.is_empty());
+    assert!(state.effects.is_empty(), "后台远程工作区不得发起 SSH 连接");
+
+    // 切入激活后，reconcile 不得 spawn 本地 PTY，而是推入 ConnectRemoteHost。
+    crate::app::update::switch_workspace(&mut state, 1);
+    reconcile_sessions_with_host(&mut state, &mut sessions, &tx, None);
+    assert!(!sessions.contains_key(&remote_pane));
+    assert_eq!(
+        state.effects,
+        vec![Effect::ConnectRemoteHost {
+            pane: remote_pane,
+            host_id: "h1".into(),
+        }]
+    );
+
+    // 幂等：队列已有 ConnectRemoteHost 时不重复追加。
+    reconcile_sessions_with_host(&mut state, &mut sessions, &tx, None);
+    assert_eq!(state.effects.len(), 1);
+}
