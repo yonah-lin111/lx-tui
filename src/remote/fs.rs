@@ -106,7 +106,7 @@ pub(crate) async fn exec_capture(
                 } => {
                     exit_status = Some(status);
                 }
-                ChannelMsg::Eof | ChannelMsg::Close => break,
+                ChannelMsg::Close => break,
                 _ => {}
             }
         }
