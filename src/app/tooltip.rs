@@ -61,6 +61,12 @@ pub enum TooltipTarget {
     PromptRedo,
     PromptSave,
     PromptPin,
+    DocsMode,
+    DocsNew,
+    DocsUndo,
+    DocsRedo,
+    DocsFolders,
+    DocsSave,
     /// 侧栏底边框统一 Web 控制台入口 `[WEB]`。
     SidebarWeb,
     /// 引用文件夹内容搜索弹窗标题行的原始路径复制按钮。

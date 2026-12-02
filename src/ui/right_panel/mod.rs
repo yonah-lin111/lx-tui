@@ -13,6 +13,7 @@ use self::prompt::frame;
 use super::controls::{PANEL_BUTTON_MARGIN, PANEL_BUTTON_WIDTH, render_collapsed_strip};
 use super::{layout, style, text, widgets};
 
+pub mod docs;
 pub mod geometry;
 pub mod prompt;
 pub(crate) mod todo;
@@ -47,7 +48,12 @@ pub fn tab_rects(panel: Rect) -> Vec<(RightTab, Rect)> {
     }
     let mut out = Vec::new();
     let mut x = row.x.saturating_add(1);
-    for tab in [RightTab::Prompt, RightTab::Todo, RightTab::Web] {
+    for tab in [
+        RightTab::Prompt,
+        RightTab::Docs,
+        RightTab::Todo,
+        RightTab::Web,
+    ] {
         let width = u16::try_from(UnicodeWidthStr::width(tab_label(tab)))
             .unwrap_or(u16::MAX)
             .saturating_add(TAB_PAD.saturating_mul(2));
@@ -112,8 +118,8 @@ pub(crate) fn render(
     match state.right_tab {
         // Prompt 体：功能按钮行 + 标题行 + 正文/树 + 滚动条 + 硬件光标
         RightTab::Prompt => frame::render_body(frame, area, state),
-        // Docs：T6 接入独立渲染模块
-        RightTab::Docs => None,
+        // Docs：工具栏 + 标题行 + 树视图或实时 Markdown 编辑视图 + 滚动条 + 硬件光标
+        RightTab::Docs => docs::render_body(frame, area, state),
         // Todo：工具栏按钮 + 三态列表 + 行内编辑 + 滚动条
         RightTab::Todo => todo::render(frame, area, state),
         // Web：复用 lx 纯 Web 对话页面 + 硬件光标
@@ -180,7 +186,7 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
     let end = if compact {
         area.right()
             .saturating_sub(1 + widgets::border_text::EDGE_DASHES)
-    } else if state.right_tab == RightTab::Web {
+    } else if matches!(state.right_tab, RightTab::Docs | RightTab::Web) {
         area.right()
             .saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN + 1)
     } else {
@@ -195,6 +201,19 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
             .saturating_sub(widgets::border_text::TEXT_PAD * 2),
     );
     if avail == 0 {
+        return;
+    }
+    if state.right_tab == RightTab::Docs {
+        if avail >= 2 {
+            let label = text::ellipsize_middle(text::TODO_SCOPE_GLOBAL, avail);
+            widgets::border_text::paint_left_spans(
+                frame.buffer_mut(),
+                start,
+                row,
+                end,
+                &[(label.as_str(), style::border_label_value())],
+            );
+        }
         return;
     }
     if state.right_tab == RightTab::Todo {

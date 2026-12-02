@@ -42,9 +42,19 @@ pub fn render(
     if view.compact {
         return None;
     }
-    let command_panel_open = state.prompt.mention().is_some()
-        || state.prompt.slash_panel().is_some()
-        || state.prompt.panel().is_some();
+    let command_panel_open = match state.right_tab {
+        RightTab::Prompt => {
+            state.prompt.mention().is_some()
+                || state.prompt.slash_panel().is_some()
+                || state.prompt.panel().is_some()
+        }
+        RightTab::Docs => {
+            state.docs.mention().is_some()
+                || state.docs.panel().is_some()
+                || state.docs.refer_panel().is_some()
+        }
+        _ => false,
+    };
     // 边框按钮提示例外（引用文件夹内容弹窗）：由调用方在浮层之后渲染（覆盖浮层）。
     let border_tooltip_open = matches!(state.overlay, Some(Overlay::ReferencedFolderSearch(_)));
     if command_panel_open || (state.overlay.is_some() && !border_tooltip_open) {
@@ -104,7 +114,7 @@ pub(crate) fn targets(
         targets.push((target, button.area));
     }
     if !state.prompt_collapsed
-        && state.right_tab != RightTab::Web
+        && matches!(state.right_tab, RightTab::Prompt | RightTab::Todo)
         && let Some(area) = ui::prompt_pin_button(view.right_panel, state.prompt_pinned.is_some())
     {
         targets.push((TooltipTarget::PromptPin, area));
@@ -163,6 +173,22 @@ pub(crate) fn targets(
             {
                 targets.push((TooltipTarget::TodoWeekPrev, prev));
                 targets.push((TooltipTarget::TodoWeekNext, next));
+            }
+        }
+    }
+    if !state.prompt_collapsed && state.right_tab == RightTab::Docs {
+        use ui::right_panel::docs::geometry::{DocsToolbarButton, docs_toolbar_button_rect};
+        let mode = state.docs_panel.mode;
+        for (button, target) in [
+            (DocsToolbarButton::Mode, TooltipTarget::DocsMode),
+            (DocsToolbarButton::New, TooltipTarget::DocsNew),
+            (DocsToolbarButton::Undo, TooltipTarget::DocsUndo),
+            (DocsToolbarButton::Redo, TooltipTarget::DocsRedo),
+            (DocsToolbarButton::Folders, TooltipTarget::DocsFolders),
+            (DocsToolbarButton::Save, TooltipTarget::DocsSave),
+        ] {
+            if let Some(area) = docs_toolbar_button_rect(view.right_panel, button, mode) {
+                targets.push((target, area));
             }
         }
     }

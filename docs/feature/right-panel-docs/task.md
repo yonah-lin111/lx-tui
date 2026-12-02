@@ -125,22 +125,22 @@
 
 **目标**：渲染 `Prompt │ Docs │ Todo │ Web` 顶边框、`Global` 底边框（隐藏 `[pin]`）、Docs 工具栏/标题行/树视图/编辑视图/滚动条/三大面板/Tooltip 与 Toast 锚点。
 
-- [ ] `src/ui/text/workspace.rs`：新增英文文案常量（`RIGHT_TAB_DOCS_LABEL = "Docs"`、`DOCS_PLACEHOLDER`、`DOCS_TREE_EMPTY`、`DOCS_TREE_SEARCH_PLACEHOLDER`、`DOCS_NEW_BUTTON_LABEL = "[+]"`、`MENU_NEW_DOC`、`DIALOG_NEW_DOC_TITLE`、`TOAST_DOCS_SAVE_FAILED`、tooltip 文案等）。
-- [ ] `src/ui/right_panel/docs/`（新建子模块目录）：
+- [x] `src/ui/text/workspace.rs`：新增英文文案常量（`RIGHT_TAB_DOCS_LABEL = "Docs"`、`DOCS_PLACEHOLDER`、`DOCS_TREE_EMPTY`、`DOCS_TREE_SEARCH_PLACEHOLDER`、`DOCS_NEW_BUTTON_LABEL = "[+]"`、`MENU_DOCS_NEW_DOC`、`NEW_DOC_TITLE`、`RENAME_DOC_TITLE`、`TOAST_DOCS_SAVE_FAILED`、tooltip 文案等）。
+- [x] `src/ui/right_panel/docs/`（新建子模块目录）：
   - `geometry.rs`：`DocsToolbarButton { Mode, New, Undo, Redo, Folders, Save }`、工具栏按钮矩形与窄屏退让优先级、正文与滚动条区域计算；
   - `tree.rs`：渲染搜索框 `> search docs…`、分割线、2 层树连接符 `├─`/`└─`/`│`、`▾`/`▸` 与 `•`、空态/无命中占位、拖拽源压暗与目标高亮/`→ move to root`、`row_at` / `drop_hit_at` / `search_char_at`；
-  - `mod.rs`：`render_body(frame, area, state) -> Option<(u16, u16)>`（工具栏 + 标题行 + 树或编辑态 `prompt::render_with_paste_items` + 主滚动条 + `prompt::panels::render_panels` + 硬件光标）；
+  - `mod.rs`：`render_body(frame, area, state) -> Option<(u16, u16)>`（工具栏 + 标题行 + 树或编辑态 `prompt::render_with_paste_items` + 主滚动条 + 硬件光标）；
   - `frame.rs`：命中与几何导出（`docs_scrollbar`、`docs_main_rect`、`docs_title_at`、`docs_toolbar_button_at`、`docs_command_panel_contains` 等，统一校验 `right_tab == RightTab::Docs && !collapsed`）。
-- [ ] `src/ui/right_panel/mod.rs`：
+- [x] `src/ui/right_panel/mod.rs`：
   - 注册 `pub mod docs;`；
   - `tab_label` / `tab_rects` 改为 `[RightTab::Prompt, RightTab::Docs, RightTab::Todo, RightTab::Web]`；
   - `render()` 聚焦判断与面板体分发支持 `RightTab::Docs`；
   - `render_bottom()` 在 `RightTab::Docs` 左侧绘制 `Global`，不预留 `[pin]`。
-- [ ] `src/ui/controls/panels.rs`：`[pin]` 绘制与命中条件改为 `matches!(state.right_tab, RightTab::Prompt | RightTab::Todo)`（Docs 与 Web 均隐藏 `[pin]`）。
-- [ ] `src/ui/tooltip.rs`：`PromptPin` 仅对 `Prompt | Todo` 生效；新增 `RightTab::Docs` 下各工具栏按钮 tooltip。
-- [ ] `src/ui/toast.rs`：锚点匹配 `Some(id) if id == state.prompt.id() || id == state.docs.id() => Some(view.right_panel)`。
-- [ ] `src/ui/widgets/compact_header.rs`：`right_active` 纳入 `state.docs_focused()`。
-- [ ] `src/ui/right_panel/docs/tests.rs`（新建）与更新 `src/ui/right_panel/tests.rs`：覆盖 4 Tab 顺序与窄屏尾部丢弃、底边框 `Global` 且无 `[pin]`、树/编辑渲染、三大面板与光标位置。
+- [x] `src/ui/controls/panels.rs`：`[pin]` 绘制与命中条件改为 `matches!(state.right_tab, RightTab::Prompt | RightTab::Todo)`（Docs 与 Web 均隐藏 `[pin]`）。
+- [x] `src/ui/tooltip.rs`：`PromptPin` 仅对 `Prompt | Todo` 生效；新增 `RightTab::Docs` 下各工具栏按钮 tooltip。
+- [x] `src/ui/toast.rs`：锚点匹配 `Some(id) if id == state.prompt.id() || id == state.docs.id() => Some(view.right_panel)`。
+- [x] `src/ui/widgets/compact_header.rs`：`right_active` 纳入 `state.docs_focused()`。
+- [x] `src/ui/right_panel/docs/tests.rs`（新建）与更新 `src/ui/right_panel/tests.rs`：覆盖 4 Tab 顺序与窄屏尾部丢弃、底边框 `Global` 且无 `[pin]`、树/编辑渲染、三大面板与光标位置。
 
 **验收**：`rtk cargo test ui::right_panel`、`rtk cargo test ui::toast`、`rtk cargo test ui::tooltip`、`rtk cargo test ui::controls`、`rtk cargo test ui::widgets::compact_header` 全绿。
 
