@@ -1038,6 +1038,8 @@ fn pane_remote_disconnected_and_history_remote_availability() {
     let settings = RemoteSettings {
         hosts: vec![RemoteHostConfig {
             id: "h1".into(),
+            name: String::new(),
+            os: None,
             ip: "10.0.0.9:2222".into(),
             username: "deploy".into(),
             password: "secret".into(),

@@ -41,6 +41,8 @@ fn sample_settings(count: usize) -> RemoteSettings {
         hosts: (0..count)
             .map(|i| RemoteHostConfig {
                 id: format!("h{}", i + 1),
+                name: String::new(),
+                os: None,
                 ip: format!("10.0.0.{}", i + 10),
                 username: "deploy".into(),
                 password: "pw".into(),
@@ -152,4 +154,32 @@ fn new_workspace_tabs_and_buttons_hit_their_cells() {
         new_workspace_remote_row_at(&remote_shell, dialog, remote_shell.inner.x, bar.track.y + 2),
         Some(1)
     );
+}
+
+#[test]
+fn new_workspace_remote_prefers_custom_name_and_hides_at_ip() {
+    use crate::config::remote::RemoteOs;
+
+    let settings = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: "win-1".into(),
+            name: "win-box".into(),
+            os: Some(RemoteOs::Windows),
+            ip: "192.168.210.61".into(),
+            username: "Lenovo".into(),
+            password: "pw".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+    let mut dialog = NewWorkspace::new(&settings, &HashSet::new());
+    dialog.switch_tab(NewWorkspaceTab::Remote);
+
+    let mut state = AppState::demo();
+    state.overlay = Some(Overlay::NewWorkspace(dialog));
+    let (lines, _) = draw_overlay(&state);
+    let joined = lines.join("\n");
+    assert!(joined.contains("win-box"), "{joined}");
+    assert!(joined.contains("Windows · SSH · port 22"), "{joined}");
+    assert!(!joined.contains("Lenovo@192.168.210.61"), "{joined}");
+    assert!(!joined.contains("@192.168.210.61"), "{joined}");
 }

@@ -17,6 +17,8 @@ fn sample_settings() -> RemoteSettings {
         hosts: vec![
             RemoteHostConfig {
                 id: "remote-1".into(),
+                name: String::new(),
+                os: None,
                 ip: "192.168.1.20".into(),
                 username: "ubuntu".into(),
                 password: "pw1".into(),
@@ -24,6 +26,8 @@ fn sample_settings() -> RemoteSettings {
             },
             RemoteHostConfig {
                 id: "remote-2".into(),
+                name: String::new(),
+                os: None,
                 ip: "192.168.211.135".into(),
                 username: "admin".into(),
                 password: "pw2".into(),
@@ -31,6 +35,8 @@ fn sample_settings() -> RemoteSettings {
             },
             RemoteHostConfig {
                 id: "remote-3".into(),
+                name: String::new(),
+                os: None,
                 ip: "10.0.0.8:2222".into(),
                 username: "dev".into(),
                 password: "pw3".into(),

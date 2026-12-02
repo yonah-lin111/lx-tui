@@ -983,6 +983,8 @@ fn new_workspace_mouse_switches_tabs_double_clicks_remote_and_creates_workspace(
         hosts: vec![
             RemoteHostConfig {
                 id: "h1".into(),
+                name: String::new(),
+                os: None,
                 ip: "192.168.1.10".into(),
                 username: "root".into(),
                 password: "pw".into(),
@@ -990,6 +992,8 @@ fn new_workspace_mouse_switches_tabs_double_clicks_remote_and_creates_workspace(
             },
             RemoteHostConfig {
                 id: "h2".into(),
+                name: String::new(),
+                os: None,
                 ip: "10.0.0.8:2222".into(),
                 username: "deploy".into(),
                 password: "pw".into(),

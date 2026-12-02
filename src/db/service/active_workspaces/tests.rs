@@ -511,6 +511,8 @@ fn restore_active_workspaces_restores_remote_workspaces_dedups_and_handles_missi
     state.remote_config = RemoteSettings {
         hosts: vec![RemoteHostConfig {
             id: "host-ok".into(),
+            name: String::new(),
+            os: None,
             ip: "10.0.0.10".into(),
             username: "root".into(),
             password: "pw".into(),

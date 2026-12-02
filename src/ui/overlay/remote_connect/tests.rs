@@ -22,6 +22,8 @@ fn settings(count: usize) -> RemoteSettings {
         hosts: (0..count)
             .map(|idx| RemoteHostConfig {
                 id: format!("remote-{idx}"),
+                name: String::new(),
+                os: None,
                 ip: if idx % 2 == 0 {
                     format!("192.168.1.{}", 10 + idx)
                 } else {

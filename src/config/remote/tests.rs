@@ -20,6 +20,8 @@ fn temp_config_path(label: &str) -> PathBuf {
 fn sample_host(id: &str, ip: &str, username: &str, password: &str) -> RemoteHostConfig {
     RemoteHostConfig {
         id: id.into(),
+        name: String::new(),
+        os: None,
         ip: ip.into(),
         username: username.into(),
         password: password.into(),
@@ -221,6 +223,45 @@ fn save_learned_host_key_at_covers_ignored_saved_matched_and_conflict() {
         on_disk.hosts[0].host_key_fingerprint.as_deref(),
         Some("SHA256:first")
     );
+
+    let _ = std::fs::remove_dir_all(path.parent().and_then(|p| p.parent()).expect("root"));
+}
+
+#[test]
+fn custom_name_and_os_round_trip_and_display_priority() {
+    let path = temp_config_path("name-os");
+    let mut named = sample_host("win-1", "192.168.210.61", "Lenovo", "secret");
+    named.name = "  win-box  ".into();
+    named.os = Some(RemoteOs::Windows);
+    let mut mac = sample_host("mac-1", "192.168.210.179", "beyondpower", "secret");
+    mac.name = "mac-deploy".into();
+    mac.os = Some(RemoteOs::Mac);
+    let unnamed = sample_host("plain-1", "10.0.0.5:2222", "root", "secret");
+
+    let settings = RemoteSettings {
+        hosts: vec![named, mac, unnamed],
+    };
+    save_remote_to(&path, &settings).expect("save with name and os");
+    let loaded = load_remote_or_default(&path).expect("reload");
+
+    assert_eq!(loaded.hosts[0].name, "win-box");
+    assert_eq!(loaded.hosts[0].os, Some(RemoteOs::Windows));
+    assert_eq!(loaded.hosts[0].display_target(), "win-box");
+    assert_eq!(loaded.hosts[0].target_addr(), "Lenovo@192.168.210.61");
+
+    assert_eq!(loaded.hosts[1].name, "mac-deploy");
+    assert_eq!(loaded.hosts[1].os, Some(RemoteOs::Mac));
+    assert_eq!(loaded.hosts[1].display_target(), "mac-deploy");
+
+    assert_eq!(loaded.hosts[2].display_target(), "root@10.0.0.5:2222");
+
+    let bad_name = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            name: "bad\nname".into(),
+            ..sample_host("bad-1", "10.0.0.9", "root", "secret")
+        }],
+    };
+    assert!(validate_remote_settings(&bad_name).is_err());
 
     let _ = std::fs::remove_dir_all(path.parent().and_then(|p| p.parent()).expect("root"));
 }

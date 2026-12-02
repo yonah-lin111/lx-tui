@@ -663,8 +663,13 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
                 .get(target)
                 .and_then(|workspace| workspace.remote.as_ref())
             {
+                let copied = state
+                    .remote_config
+                    .host(&remote.host_id)
+                    .map(crate::config::remote::RemoteHostConfig::target_addr)
+                    .unwrap_or_else(|| remote.display_target.clone());
                 state.effects.push(Effect::CopyToClipboard {
-                    text: remote.display_target.clone(),
+                    text: copied,
                     anchor: None,
                 });
             }

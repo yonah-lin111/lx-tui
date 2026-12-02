@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::ConfigError;
 use crate::config::remote::{
-    DEFAULT_SSH_PORT, RemoteHostConfig, RemoteSettings, is_valid_remote_id, load_remote_or_default,
-    parse_remote_ip, remote_config_io_lock, save_remote_to, validate_remote_settings,
+    DEFAULT_SSH_PORT, RemoteHostConfig, RemoteOs, RemoteSettings, is_valid_remote_id,
+    load_remote_or_default, parse_remote_ip, remote_config_io_lock, save_remote_to,
+    validate_remote_settings,
 };
 
 use super::handlers::{Request, Response};
@@ -19,6 +20,10 @@ use super::{ServiceState, SettingsEvent};
 struct PutRemoteHostRequest {
     #[serde(default)]
     id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    os: Option<String>,
     #[serde(default)]
     ip: String,
     #[serde(default)]
@@ -38,6 +43,9 @@ struct PutRemoteRequest {
 #[derive(Debug, Serialize)]
 struct RedactedRemoteHostView {
     id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    os: Option<RemoteOs>,
     ip: String,
     port: u16,
     username: String,
@@ -140,6 +148,14 @@ fn merge_put_hosts(
         } else {
             raw_id.to_string()
         };
+        let name = item.name.trim().to_string();
+        let os = match item.os.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            None => None,
+            Some("linux") => Some(RemoteOs::Linux),
+            Some("mac" | "macos" | "darwin") => Some(RemoteOs::Mac),
+            Some("windows") => Some(RemoteOs::Windows),
+            Some(other) => return Err(format!("{label}: unsupported os {other:?}")),
+        };
         let ip = item.ip.trim().to_string();
         let new_addr = parse_remote_ip(&ip).map_err(|reason| format!("{label}: {reason}"))?;
         let username = item.username.trim().to_string();
@@ -179,6 +195,8 @@ fn merge_put_hosts(
 
         hosts.push(RemoteHostConfig {
             id,
+            name,
+            os,
             ip,
             username,
             password,
@@ -211,6 +229,8 @@ fn build_payload_response(
         .iter()
         .map(|host| RedactedRemoteHostView {
             id: host.id.clone(),
+            name: host.name.clone(),
+            os: host.os,
             ip: host.ip.clone(),
             port: host
                 .parsed_addr()

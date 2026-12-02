@@ -50,6 +50,7 @@ impl Persistence {
                 }
                 let host_cfg = state.remote_config.host(host_id);
                 let host_available = host_cfg.is_some();
+                let target_addr = host_cfg.map(RemoteHostConfig::target_addr);
                 let display_target = host_cfg
                     .map(RemoteHostConfig::display_target)
                     .unwrap_or_else(|| {
@@ -70,8 +71,10 @@ impl Persistence {
                     .map(|hist| hist.name.clone())
                     .or_else(|| {
                         let trimmed = entry.name.trim();
-                        (!trimmed.is_empty() && trimmed != display_target)
-                            .then(|| trimmed.to_string())
+                        (!trimmed.is_empty()
+                            && trimmed != display_target
+                            && target_addr.as_deref() != Some(trimmed))
+                        .then(|| trimmed.to_string())
                     });
                 let effective_base = saved_manual.as_deref().unwrap_or(&display_target);
                 let name = unique_workspace_name(effective_base, |candidate| {

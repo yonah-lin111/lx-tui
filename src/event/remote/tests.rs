@@ -360,6 +360,8 @@ async fn handle_remote_connected_tofu_conflict_kills_new_session_and_keeps_exist
     let settings = RemoteSettings {
         hosts: vec![RemoteHostConfig {
             id: "remote-1".into(),
+            name: String::new(),
+            os: None,
             ip: "192.168.1.20".into(),
             username: "ubuntu".into(),
             password: "pw".into(),
@@ -677,6 +679,8 @@ async fn remote_workspace_pane_failures_exits_and_disconnect_stay_disconnected_w
         &RemoteSettings {
             hosts: vec![RemoteHostConfig {
                 id: "remote-1".into(),
+                name: String::new(),
+                os: None,
                 ip: "192.168.1.20".into(),
                 username: "ubuntu".into(),
                 password: "pw".into(),

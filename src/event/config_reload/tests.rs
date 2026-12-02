@@ -1347,6 +1347,8 @@ fn reload_all_and_sync_if_changed_reload_remote_config_and_keep_previous_on_malf
     let cfg = crate::config::remote::RemoteSettings {
         hosts: vec![crate::config::remote::RemoteHostConfig {
             id: "remote-1".into(),
+            name: String::new(),
+            os: None,
             ip: "192.168.1.20".into(),
             username: "ubuntu".into(),
             password: "pw1".into(),
@@ -1380,6 +1382,8 @@ fn reload_all_and_sync_if_changed_reload_remote_config_and_keep_previous_on_malf
     let updated = crate::config::remote::RemoteSettings {
         hosts: vec![crate::config::remote::RemoteHostConfig {
             id: "remote-2".into(),
+            name: String::new(),
+            os: None,
             ip: "10.0.0.8:2222".into(),
             username: "dev".into(),
             password: "pw2".into(),
@@ -1422,6 +1426,8 @@ fn remote_config_reload_syncs_open_workspaces_history_and_new_workspace_dialog()
     let cfg = crate::config::remote::RemoteSettings {
         hosts: vec![crate::config::remote::RemoteHostConfig {
             id: "remote-1".into(),
+            name: String::new(),
+            os: None,
             ip: "192.168.1.20".into(),
             username: "ubuntu".into(),
             password: "pw1".into(),
@@ -1497,6 +1503,8 @@ fn remote_config_reload_syncs_open_workspaces_history_and_new_workspace_dialog()
     let restored = crate::config::remote::RemoteSettings {
         hosts: vec![crate::config::remote::RemoteHostConfig {
             id: "remote-1".into(),
+            name: String::new(),
+            os: None,
             ip: "10.10.0.5:2222".into(),
             username: "admin".into(),
             password: "pw2".into(),

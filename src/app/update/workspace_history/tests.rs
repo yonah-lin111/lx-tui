@@ -761,6 +761,8 @@ fn remote_history_entry_opens_renames_and_syncs_order_with_active() {
     state.remote_config = RemoteSettings {
         hosts: vec![RemoteHostConfig {
             id: "h1".into(),
+            name: String::new(),
+            os: None,
             ip: "10.0.0.10".into(),
             username: "root".into(),
             password: "pw".into(),

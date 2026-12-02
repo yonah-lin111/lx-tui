@@ -495,6 +495,8 @@ fn drain_settings_events_applies_openclaw_changed() {
     let next_remote = crate::config::remote::RemoteSettings {
         hosts: vec![crate::config::remote::RemoteHostConfig {
             id: "remote-1".into(),
+            name: String::new(),
+            os: None,
             ip: "192.168.1.20".into(),
             username: "ubuntu".into(),
             password: "pw".into(),

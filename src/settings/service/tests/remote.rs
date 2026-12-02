@@ -289,6 +289,34 @@ async fn put_remote_missing_hosts_field_returns_400_without_wiping_existing() {
     assert_eq!(after_json["hosts"].as_array().map(Vec::len), Some(1));
     assert_eq!(after_json["hosts"][0]["ip"], "10.0.0.5");
 
+    // 支持设置自定义 name 与 os，以及拒绝非法 os 值
+    let named_res = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"remote-1","name":"win-box","os":"windows","ip":"10.0.0.5","username":"root"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&named_res), 200, "{named_res}");
+    let named_json: serde_json::Value = serde_json::from_str(body(&named_res)).expect("json");
+    assert_eq!(named_json["hosts"][0]["name"], "win-box");
+    assert_eq!(named_json["hosts"][0]["os"], "windows");
+
+    let bad_os = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"remote-1","name":"win-box","os":"plan9","ip":"10.0.0.5","username":"root"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&bad_os), 400, "{bad_os}");
+
     service.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }

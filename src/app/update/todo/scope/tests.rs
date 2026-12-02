@@ -880,6 +880,8 @@ fn remote_workspace_todo_scope_follows_persists_and_formats_orphan_label() {
         hosts: vec![
             RemoteHostConfig {
                 id: "h1".into(),
+                name: String::new(),
+                os: None,
                 ip: "10.0.0.10".into(),
                 username: "root".into(),
                 password: "pw".into(),
@@ -887,6 +889,8 @@ fn remote_workspace_todo_scope_follows_persists_and_formats_orphan_label() {
             },
             RemoteHostConfig {
                 id: "h2".into(),
+                name: String::new(),
+                os: None,
                 ip: "10.0.0.20:2222".into(),
                 username: "deploy".into(),
                 password: "pw".into(),

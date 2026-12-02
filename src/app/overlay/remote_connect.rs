@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use crate::config::remote::{DEFAULT_SSH_PORT, RemoteSettings};
+use crate::config::remote::{DEFAULT_SSH_PORT, RemoteOs, RemoteSettings};
 use crate::tiling::PaneId;
 
 use super::TextInput;
@@ -11,8 +11,10 @@ use super::TextInput;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteHostRow {
     pub id: String,
-    /// 第 1 行主标识：`user@ip`（默认 22 端口）或 `user@ip:port`。
+    /// 第 1 行主标识：优先自定义名称，未设置时为 `user@ip[:port]`。
     pub display_target: String,
+    /// 远程主机操作系统（可选）。
+    pub os: Option<RemoteOs>,
     /// 原始 IP 配置（用于搜索过滤）。
     pub ip: String,
     /// 解析后的端口号（默认 22）。
@@ -80,6 +82,7 @@ impl RemoteConnectDialog {
                 RemoteHostRow {
                     id: host.id.clone(),
                     display_target: host.display_target(),
+                    os: host.os,
                     ip: host.ip.clone(),
                     port,
                     username: host.username.clone(),
@@ -117,7 +120,12 @@ impl RemoteConnectDialog {
             .enumerate()
             .filter_map(|(idx, row)| {
                 let port_str = row.port.to_string();
+                let os_matched = row.os.is_some_and(|os| {
+                    os.label().to_ascii_lowercase().contains(&needle)
+                        || os.as_str().contains(&needle)
+                });
                 let matched = row.display_target.to_ascii_lowercase().contains(&needle)
+                    || os_matched
                     || row.ip.to_ascii_lowercase().contains(&needle)
                     || row.username.to_ascii_lowercase().contains(&needle)
                     || port_str.contains(&needle);

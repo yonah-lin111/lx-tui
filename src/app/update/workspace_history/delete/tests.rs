@@ -804,6 +804,8 @@ fn delete_missing_never_deletes_valid_remote_and_deletes_orphan_remote() {
     state.remote_config = RemoteSettings {
         hosts: vec![RemoteHostConfig {
             id: "alive".into(),
+            name: String::new(),
+            os: None,
             ip: "10.0.0.1".into(),
             username: "root".into(),
             password: "pw".into(),

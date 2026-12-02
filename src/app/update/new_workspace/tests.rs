@@ -15,6 +15,8 @@ fn state_with_remote_hosts() -> AppState {
         hosts: vec![
             RemoteHostConfig {
                 id: "h1".into(),
+                name: String::new(),
+                os: None,
                 ip: "192.168.1.10".into(),
                 username: "root".into(),
                 password: "pw".into(),
@@ -22,6 +24,8 @@ fn state_with_remote_hosts() -> AppState {
             },
             RemoteHostConfig {
                 id: "h2".into(),
+                name: String::new(),
+                os: None,
                 ip: "10.0.0.8:2222".into(),
                 username: "deploy".into(),
                 password: "pw".into(),
@@ -130,6 +134,8 @@ fn sync_remote_workspaces_with_config_updates_target_and_availability() {
     state.remote_config = RemoteSettings {
         hosts: vec![RemoteHostConfig {
             id: "h1".into(),
+            name: String::new(),
+            os: None,
             ip: "192.168.1.99:2200".into(),
             username: "admin".into(),
             password: "pw".into(),
