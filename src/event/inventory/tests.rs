@@ -515,3 +515,54 @@ fn drain_settings_events_applies_openclaw_changed() {
     ));
     assert_eq!(state.remote_config, next_remote);
 }
+
+#[tokio::test]
+async fn sync_docs_mentions_runs_skills_preload_asynchronously_and_applies_result() {
+    let dir = std::env::temp_dir().join(format!(
+        "lx-inventory-docs-skills-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let persistence = Persistence::without_database();
+    let mut state = AppState::demo();
+    state.workspaces[0].cwd = Some(dir.clone());
+    state.workspaces[0].git = None;
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    sync_docs_mentions(&mut state, &persistence, Some(&tx));
+
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .expect("timed out waiting for SkillsLoaded")
+        .expect("channel closed before SkillsLoaded");
+    match event {
+        AppEvent::SkillsLoaded {
+            root,
+            total,
+            errors,
+            entries,
+        } => {
+            assert_eq!(root, Some(dir.clone()));
+            let custom = vec![crate::skills::SkillEntry {
+                name: "docs-skill".into(),
+                description: "Helper skill".into(),
+                path: dir.join("SKILL.md"),
+                scope: crate::skills::SkillScope::User,
+                source: crate::skills::SkillSource::Lx,
+                enabled: true,
+                shadowed_by: None,
+            }];
+            apply_skills_loaded(&mut state, root, total, errors, &custom);
+            let skills = state.docs.mention_filtered_skills();
+            assert_eq!(skills.len(), 1);
+            assert_eq!(skills[0].name, "docs-skill");
+            let _ = entries;
+        }
+        other => panic!("expected SkillsLoaded, got {other:?}"),
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

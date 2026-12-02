@@ -1,7 +1,7 @@
 # 右侧容器新增 `Docs` Tab（全局笔记与文档管理器）设计文档
 
-> 状态：**待审核（方案设计完成，未开始代码实现）**
-> 关联文档：[task.md](task.md)
+> 状态：**已完成核心实现与补充需求，Review 修复收尾中**
+> 关联文档：[task.md](task.md) | [review.md](review.md)
 > 目标目录：`docs/feature/right-panel-docs/`
 
 ---
@@ -12,13 +12,14 @@
 
 本需求在右侧容器顶边框新增 **`Docs`** Tab，排布顺序为 **`Prompt │ Docs │ Todo │ Web`**，提供：
 
-1. **全局持久化文档树**：跨所有工作区共享，支持 2 层文件夹嵌套、文档条目、实时搜索过滤、右键 CRUD（行内二次确认）与鼠标拖拽归类（reparent），数据落盘至现有 SQLite 数据库（Schema `v47 → v48`）。
+1. **全局持久化文档树**：跨所有工作区共享，支持 **3 层文件夹嵌套**（`depth 0/1/2`，文档条目最高 `depth 3`；区别于 `Prompt` 的 2 层上限）、文档条目、实时搜索过滤、右键 CRUD（行内二次确认）与鼠标拖拽归类（reparent），数据落盘至现有 SQLite 数据库（Schema `v47 → v48`）。
 2. **复用 `Prompt` 编辑器内核的实时 Markdown 编辑体验**：一文档一正文、Markdown 语法高亮、列表续行、撤销/重做、选区复制、800ms 防抖自动保存与 `Ctrl/Cmd+S` 手动保存。
-3. **三大内嵌辅助面板**：
+3. **四大内嵌辅助面板**：
+   - **`/` 纯 Markdown 命令面板**（`SlashMode::Docs`：5 个内置纯 Markdown 模板 `/note`、`/meeting`、`/checklist`、`/table`、`/callout` + 全局 `docsMD` 自定义命令，并在浏览器 Web 设置页 `Right Panel -> Docs` 管理）；
    - **`@` 命令面板**（`Files` / `refDir` / `Skills` / `MCP` 四 Tab，其中 `Files` 扫描根与 `refDir` 列表动态跟随当前激活工作区）；
    - **`References` 面板**（正文打字触发的快捷复用面板 `ReferPanel` + 工具栏 `[refDir]` 引用文件夹管理弹窗）；
    - **`md` 命令面板**（行尾 `#` / `-` / `1.` / `>` / ```` ``` ```` / `|` 触发的 Markdown 块命令面板 `BlockPanel`）。
-4. **严格剔除 Prompt 专属复杂度**：无多页分页（`‹ n/m ›` / `Pages`）、无内存 `tmp:` 临时草稿区、无 `[rec]` 最近抽屉、无 `/` 斜杠模板命令、无 `&&&`/`+++` 任务状态块与块按钮、无 Agent `[⇄]` 配对与 Todo 绑定。
+4. **严格剔除 Prompt 专属复杂度**：无多页分页（`‹ n/m ›` / `Pages`）、无内存 `tmp:` 临时草稿区、无 `[rec]` 最近抽屉、无 Prompt 专属模板斜杠命令（`/gitWorkTree`、`/addTodo`、`/title` 等）、无 `&&&`/`+++` 任务状态块与块按钮、无 Agent `[⇄]` 配对与 Todo 绑定。
 
 ---
 
@@ -27,12 +28,12 @@
 | 序号 | 决策项 | 已确认结论 | 关键约束与影响 |
 |---|---|---|---|
 | 1 | **数据作用域** | **纯全局级**（跨所有工作区共用同一棵文档树） | 切工作区不切文档与编辑态；底边框左侧显示 `Global`，右侧仅留 `[▶]` 折叠按钮（隐藏 `[pin]`）；无需 per-workspace draft 泊车 |
-| 2 | **文档结构模型** | **精简笔记模型**：2 层文件夹 + 单正文文档条目，直接落库 | 无多页（无 `docs_page` 表、无 `‹ n/m ›`）；无内存 `tmp:` 临时区；无 `[rec]` 抽屉；保留搜索过滤、右键 CRUD（行内二次确认）、拖拽归类、800ms 自动保存与 `Ctrl/Cmd+S` |
+| 2 | **文档结构模型** | **精简笔记模型**：3 层文件夹 + 单正文文档条目，直接落库 | `Docs` 支持 3 层文件夹嵌套（`depth 0/1/2`，文档条目最高 `depth 3`），`Prompt` 仍保持 2 层上限；无多页（无 `docs_page` 表、无 `‹ n/m ›`）；无内存 `tmp:` 临时区；无 `[rec]` 抽屉；保留搜索过滤、右键 CRUD（行内二次确认）、拖拽归类、800ms 自动保存与 `Ctrl/Cmd+S` |
 | 3 | **持久化后端** | **现有 SQLite 数据库**（`SCHEMA_VERSION`: `47 → 48`） | 新增全局表 `docs_folder` 与 `docs_item`；经 `Effect::Docs(DocsEffect)` → `db::service::docs` 执行，自动继承主库与开发 worktree 隔离库 |
-| 4 | **三大面板与能力边界** | **保留 `@`（四 Tab）+ `References`（复用面板 + `[refDir]`）+ `md` 块命令面板**；剔除 Prompt 专属能力 | `Files` 扫描根与 `refDir` 列表动态跟随当前激活工作区（焦点终端实时 cwd → 回退工作区 cwd）；禁用 `/` 斜杠命令、`&&&`/`+++` 块渲染与按钮、模板保护行与 worktree 块绑定 |
+| 4 | **面板与能力边界** | **保留 `/` 纯 Markdown 面板 + `@`（四 Tab）+ `References`（复用面板 + `[refDir]`）+ `md` 块命令面板**；剔除 Prompt 专属能力 | `SlashMode::Docs` 仅提供 5 个内置纯 Markdown 模板与 `<user-root>/command/docsMD` 全局自定义命令；`Files` 扫描根与 `refDir` 列表动态跟随当前激活工作区（焦点终端实时 cwd → 回退工作区 cwd）；禁用 `&&&`/`+++` 块渲染与按钮、模板保护行、worktree 块绑定及 `/gitWorkTree`、`/addTodo`、`/title` 等 Prompt 专属命令 |
 | 5 | **编辑/阅读模式** | **仅保留实时 Markdown 语法高亮编辑态** | 不引入独立的只读渲染预览模式；首次打开 `Docs` 默认落 **Tree 视图**（工具栏右侧提供 `[+]` 快捷新建文档），进入文档后切走其他右栏 Tab 再切回保持原视图与编辑状态 |
 | 6 | **Tab 栏顺序** | **`Prompt │ Docs │ Todo │ Web`** | 窄屏按尾部丢弃顺序依次隐藏 `Web → Todo → Docs → Prompt` |
-| 7 | **本轮范围边界** | **仅覆盖 TUI** | 不包含无头 CLI（`lx-tui docs`）与浏览器 Web 控制台（后续按需扩展，表结构天然兼容） |
+| 7 | **本轮范围边界** | **覆盖 TUI 与浏览器 Web 设置页 `Right Panel -> Docs`** | TUI 完整笔记与面板体验 + 浏览器 Web 控制台 `Right Panel -> Docs` 全局 `docsMD` `/` 自定义命令管理；暂不包含无头 CLI（`lx-tui docs`） |
 
 ---
 
@@ -44,15 +45,16 @@
 
 因此本设计采用 **“核心复用 + 独立子模块 + 极薄接线”** 策略，严禁向上述临近上限的文件堆积业务代码：
 
-1. **编辑器内核零复制**：在 `src/app/prompt.rs` 中引入 `PromptFeatures { slash: bool, templates: bool }`（仅增 ~25 行），`AppState.docs: Prompt` 通过 `Prompt::new_docs(PaneId::alloc())` 构造，直接复用 100% 的文本编辑、软折行、列表续行、撤销重做、选区、`@` 提及、`References`、`md` 块命令与粘贴面板逻辑，以及 `ui::right_panel::prompt::render_with_paste_items` / `panels::render_panels` 渲染与命中逻辑。
+1. **编辑器内核零复制**：在 `src/app/prompt.rs` 中引入 `SlashMode`（`None` / `Prompt` / `Docs`）与 `PromptFeatures { slash: SlashMode, templates: bool }`，`AppState.docs: Prompt` 通过 `Prompt::new_docs(PaneId::alloc())`（`PromptFeatures::DOCS`：`SlashMode::Docs` + `templates: false`）构造，直接复用 100% 的文本编辑、软折行、列表续行、撤销重做、选区、`/` 纯 Markdown 面板（由 `src/app/markdown/docs_slash.rs` 提供候选）、`@` 提及、`References`、`md` 块命令与粘贴面板逻辑，以及 `ui::right_panel::prompt::render_with_paste_items` / `panels::render_panels` 渲染与命中逻辑。
 2. **数据与业务全独立子模块**：
-   - DB CRUD：`src/db/docs.rs`（新建，~220 行）
+   - DB CRUD：`src/db/docs.rs`（新建，~280 行）
    - DB 迁移 DDL：`src/db/migration/schema/v48_docs.rs`（新建，~35 行）+ `src/db/migration/v48_docs.rs`（新建，~30 行；同时将 `migration.rs` 尾部调用保持单行，确保 `migration.rs` ≤ 1000 行）
    - DB Service：`src/db/service/docs.rs`（新建，~200 行）
-   - App 纯状态与树模型：`src/app/docs/`（`mod.rs` / `tree.rs` / `panel.rs` / `effects.rs`，新建，单文件 ≤ 400 行）
-   - App 状态转换：`src/app/update/docs/`（`mod.rs` / `editor.rs` / `tree_view.rs` / `items.rs` / `menu.rs` / `drag.rs` / `save.rs`，新建，单文件 ≤ 350 行）
+   - App 纯状态与树模型：`src/app/docs/`（`mod.rs` / `tree.rs` / `panel.rs` / `effects.rs`，新建，单文件 ≤ 400 行）与 `src/app/markdown/docs_slash.rs`（新建，~110 行）
+   - App 状态转换：`src/app/update/docs/`（`mod.rs` / `editor.rs` / `tree_view.rs` / `items.rs` / `menu.rs` / `drag.rs` / `save.rs`，新建，单文件 ≤ 400 行）
    - UI 渲染与几何命中：`src/ui/right_panel/docs/`（`mod.rs` / `geometry.rs` / `tree.rs` / `frame.rs`，新建，单文件 ≤ 450 行）
-   - 鼠标分派：`src/event/mouse/press/docs.rs`（新建，~220 行，镜像 `press/todo.rs`）
+   - 鼠标分派：`src/event/mouse/press/docs.rs`（新建，~220 行，镜像 `press/todo.rs`）与 `src/event/mouse/docs.rs`（新建，~450 行）
+   - Web 设置与全局命令存储：`src/settings/docs_commands.rs`（`<user-root>/command/docsMD/<name>.md`）+ `src/settings/service/docs_commands.rs`（`/api/docs-commands`）+ `assets/settings_docs.js` / `assets/settings_commands.js`（从 `settings.js` 拆出 Prompt 命令以控行）。
 
 ### 3.2 端到端数据流
 
@@ -97,7 +99,7 @@
 ### 4.1 Schema 变更（`src/db/migration/schema/v48_docs.rs`）
 
 - `src/db/mod.rs`：`pub const SCHEMA_VERSION: i64 = 48;`
-- 新增两张**全局表**（无 `workspace_id` 列），通过 `parent_id` 自引用实现 2 层文件夹，`ON DELETE CASCADE` 保证删文件夹自动级联删除其子文件夹与下属文档：
+- 新增两张**全局表**（无 `workspace_id` 列），通过 `parent_id` 自引用实现 **3 层文件夹嵌套**（`depth 0/1/2`），`ON DELETE CASCADE` 保证删文件夹自动级联删除其子文件夹与下属文档：
 
 ```sql
 -- src/db/migration/schema/v48_docs.rs
@@ -174,16 +176,16 @@ impl Database {
   1. `list_doc_folders(&self) -> Result<Vec<DocFolderRecord>>`（`ORDER BY id ASC`）
   2. `list_docs(&self) -> Result<Vec<DocRecord>>`（`ORDER BY id ASC`）
   3. `create_doc_folder(&self, parent_id: Option<i64>, name: &str) -> Result<i64>`
-     - 若 `parent_id == Some(pid)`：查 `docs_folder WHERE id = pid`，不存在返 `DbError::FolderMissing`，若该父文件夹自身 `parent_id.is_some()` 则返 `DbError::DepthExceeded`（双重阻止第 3 层嵌套）。
+     - 若 `parent_id == Some(pid)`：沿祖先链查 `docs_folder` 计算父节点深度（`depth` 从 `0` 起），不存在返 `DbError::FolderMissing`，若 `parent_depth >= 2`（或成环）则返 `DbError::DepthExceeded`（强制 3 层上限，允许 `depth 0/1/2`，禁止第 4 层）。
   4. `rename_doc_folder(&self, id: i64, name: &str) -> Result<()>`（0 行影响返 `FolderMissing`）
   5. `delete_doc_folder(&self, id: i64) -> Result<()>`（外键级联删除子文件夹与文档）
   6. `move_doc_folder(&self, id: i64, parent_id: Option<i64>) -> Result<()>`
      - 事务内校验：
-       - 源文件夹存在且非移入自身；
+       - 源文件夹存在且非移入自身及自身后代（防环，否则 `DepthExceeded`）；
        - 若 `parent_id == Some(target)`：
          - 目标存在（否则 `FolderMissing`）；
-         - 目标为根层（`target.parent_id.is_none()`，否则 `DepthExceeded`）；
-         - 源文件夹不含任何子文件夹（`SELECT EXISTS(SELECT 1 FROM docs_folder WHERE parent_id = ?1)`，若为真返 `FolderHasChildren`）。
+         - 沿祖先链计算目标深度 `target_depth`，并计算源文件夹的子树高度 `subtree_height`（`folder_subtree_height_tx`）；
+         - 若 `target_depth + 1 + subtree_height > 2`：当 `subtree_height > 0` 时返 `DbError::FolderHasChildren`（对应 `TOAST_DOCS_MOVE_NESTED`），否则返 `DbError::DepthExceeded`（对应 `TOAST_DOCS_MOVE_DEPTH`）。
   7. `create_doc(&self, folder_id: Option<i64>, name: &str, content: &str) -> Result<i64>`（若 `folder_id == Some(fid)` 先校验存在）
   8. `rename_doc(&self, id: i64, name: &str) -> Result<()>`（0 行影响返 `DocMissing`）
   9. `update_doc_content(&self, id: i64, content: &str) -> Result<i64>`（返回新 `updated_at`，0 行影响返 `DocMissing`）
@@ -220,7 +222,7 @@ pub enum DocsEffect {
 - `execute_docs_effect(&mut self, state: &mut AppState, effect: DocsEffect) -> bool`：
   - `CreateFolder` → `create_doc_folder` → `reload_docs_tree` → `select_docs_folder(state, id)`；
   - `CreateDoc { folder_id, name, open }` → `create_doc(folder_id, &name, "")` → `reload_docs_tree` → `select_docs_item(state, id)`，若 `open` 则 `edit_docs_item(state, id)`；
-  - `MoveDoc` / `MoveFolder` → 失败时同样 `reload_docs_tree` 回灌 DB 真值，并通过 `show_toast_at(state, Some(state.docs.id()), Toast::danger(move_reject_message(err)))` 给出精确原因（第 3 层 / 含子文件夹 / 通用失败）；
+  - `MoveDoc` / `MoveFolder` → 失败时同样 `reload_docs_tree` 回灌 DB 真值，并通过 `show_toast_at(state, Some(state.docs.id()), Toast::danger(move_reject_message(err)))` 给出精确原因（`TOAST_DOCS_MOVE_DEPTH` / `TOAST_DOCS_MOVE_NESTED` / 通用失败）；
   - `SaveContent { id, content, editor, revision }` → `update_doc_content(id, &content)` → 成功调 `mark_doc_persisted(state, id, &content, updated_at, editor, revision)`；失败调 `reset_docs_autosave(state)` 并弹 `Toast::danger(text::TOAST_DOCS_SAVE_FAILED)`（锚点 `Some(state.docs.id())`）。
 - `Persistence::shutdown`：在关闭前追加调用 `update::commit_editing_doc(state)`，保证退出应用前未满 800ms 的脏正文必定落盘。
 
@@ -232,22 +234,33 @@ pub enum DocsEffect {
 
 `Prompt` 编辑器（`src/app/prompt.rs` + `wrap.rs` + `viewport.rs` + `navigation.rs` + `list.rs` + `text.rs` + `folded.rs` + `mention.rs` + `refer.rs` + `paste.rs` + `panel.rs`）合计超过 4,000 行，覆盖了中文/宽字符软折行、光标与选区、列表自动续行、撤销重做、`@` 提及四 Tab、`References` 快捷复用、`md` 块命令与粘贴折叠芯片。
 
-对全目录精确扫描后确认：**Prompt 专属的 `/` 斜杠与 `&&&`/`+++` 模板块逻辑只耦合在 6 个精确入口点**。通过引入 `PromptFeatures` 即可实现 100% 零复制复用：
+对全目录精确扫描后确认：**Prompt 专属的 `/` 模板命令与 `&&&`/`+++` 模板块逻辑只耦合在 6 个精确入口点**。通过引入 `SlashMode` 与 `PromptFeatures` 即可实现 100% 零复制复用，同时让 `Docs` 拥有独立的纯 Markdown `/` 命令面板（`SlashMode::Docs`）：
 
 ```rust
 // src/app/prompt.rs
-/// 编辑器特性开关：Prompt 开启完整能力；Docs 仅保留基础 Markdown、@ 提及、References、md 块与粘贴面板。
+/// `/` 斜杠命令面板工作模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlashMode {
+    /// 禁用 `/` 命令面板。
+    None,
+    /// Prompt 完整模式：内置模板块、`&&&`/`+++` 与自定义命令。
+    Prompt,
+    /// Docs 全局笔记模式：内置纯 Markdown 模板与 `docsMD` 自定义命令（不含 `&&&`/`+++`）。
+    Docs,
+}
+
+/// 编辑器特性开关：Prompt 开启完整能力；Docs 启用纯 Markdown `/` 模板，禁用 `&&&`/`+++` 模板块。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PromptFeatures {
-    /// 是否启用 `/` 斜杠模板命令面板。
-    pub slash: bool,
+    /// `/` 斜杠命令面板工作模式。
+    pub slash: SlashMode,
     /// 是否启用 `&&&` / `+++` 模板块与补充块（视觉边框、gutter、保护行、块按钮与 worktree 块绑定）。
     pub templates: bool,
 }
 
 impl PromptFeatures {
-    pub const FULL: Self = Self { slash: true, templates: true };
-    pub const DOCS: Self = Self { slash: false, templates: false };
+    pub const FULL: Self = Self { slash: SlashMode::Prompt, templates: true };
+    pub const DOCS: Self = Self { slash: SlashMode::Docs, templates: false };
 }
 ```
 
@@ -256,11 +269,11 @@ impl PromptFeatures {
 | # | 文件与位置 | 当前行为 | `features` 门控修改 |
 |---|---|---|---|
 | 1 | `src/app/prompt.rs` (`Prompt` 构造与 `features()`) | 仅有 `Prompt::new(id)` | 新增 `features: PromptFeatures` 字段、`Prompt::with_features(id, features)`、`Prompt::new_docs(id)`、`Prompt::features(&self)` |
-| 2 | `src/app/prompt.rs:797` (`protected_edit`) | 阻止编辑 `{wt:}` 与 `{title:}` 行 | 首行加 `if !self.features.templates { return false; }` |
-| 3 | `src/app/prompt.rs:899` (`settle_panels`) + `src/app/prompt/panel.rs:720` (`refresh_slash_panel`) | 文本变更后重算 `SlashPanel` | `settle_panels` 与 `refresh_slash_panel` 均判 `if !self.features.slash { self.slash = None; return; }` |
-| 4 | `src/app/prompt/viewport.rs:17` (`visual_rows`) 与 `:519` (`line_gutter`) | 扫描 `&&&`/`+++` 计算 `top_border` 行与 2 列 block gutter | `!self.features.templates` 时跳过 `markdown::block_scan`，`line_gutter` 恒返回 `0`，保证笔记里的 `&&&`/`+++` 文本按普通行折行与定位 |
-| 5 | `src/app/prompt/mention.rs:458` (`block_binding`) | 在 `&&&` 块内解析 `{wt:...}` 触发取根选择器 | `MentionState` 增加 `allow_block_binding: bool`（`PromptFeatures::DOCS` 下为 `false`），`block_binding` 首行早退 `None` |
-| 6 | `src/app/prompt/refer.rs:16` (`refresh_refer_panel`) + `src/ui/right_panel/prompt/mod.rs:211` (`render_with_paste_items`) | `refer_scope` 按模板块切分作用域；渲染层画块边框与块按钮 | 1. `!self.features.templates` 时，`refresh_refer_panel` 使用纯全文作用域 `vec![0..masked.len()]` 与无模板行过滤的触发检测（使全篇文档内的 `@` 引用均可互相快捷复用）；<br>2. `render_with_paste_items` 在 `!prompt.features().templates` 时传空 `infos` 并跳过 `render_block_buttons` / `render_template_buttons` |
+| 2 | `src/app/prompt.rs` (`protected_edit`) | 阻止编辑 `{wt:}` 与 `{title:}` 行 | 首行加 `if !self.features.templates { return false; }` |
+| 3 | `src/app/prompt.rs` (`settle_panels`) + `src/app/prompt/panel.rs` (`refresh_slash_panel`) + `src/app/markdown/docs_slash.rs` | 文本变更后重算 `SlashPanel` | `SlashMode::None` 清空早退；`SlashMode::Docs` 走 `docs_slash_filter(&self.custom, &query)`（仅匹配 5 个内置纯 Markdown 模板 `/note`、`/meeting`、`/checklist`、`/table`、`/callout` 与全局 `docsMD` `SlashInsertion::Raw` 命令，屏蔽 `/gitWorkTree`、`/addTodo`、`/title` 等 Prompt 模板）；`SlashMode::Prompt` 保持原有逻辑 |
+| 4 | `src/app/prompt/viewport.rs` (`visual_rows` 与 `line_gutter`) | 扫描 `&&&`/`+++` 计算 `top_border` 行与 2 列 block gutter | `!self.features.templates` 时跳过 `markdown::block_scan`，`line_gutter` 恒返回 `0`，保证笔记里的 `&&&`/`+++` 文本按普通行折行与定位 |
+| 5 | `src/app/prompt/mention.rs` (`block_binding`) | 在 `&&&` 块内解析 `{wt:...}` 触发取根选择器 | `MentionState` 增加 `allow_block_binding: bool`（`PromptFeatures::DOCS` 下为 `false`），`block_binding` 首行早退 `None` |
+| 6 | `src/app/prompt/refer.rs` (`refresh_refer_panel`) + `src/ui/right_panel/prompt/mod.rs` (`render_with_paste_items`) | `refer_scope` 按模板块切分作用域；渲染层画块边框与块按钮 | 1. `!self.features.templates` 时，`refresh_refer_panel` 使用纯全文作用域 `vec![0..masked.len()]` 与无模板行过滤的触发检测（使全篇文档内的 `@` 引用均可互相快捷复用）；<br>2. `render_with_paste_items` 在 `!prompt.features().templates` 时传空 `infos` 并跳过 `render_block_buttons` / `render_template_buttons` |
 
 > 验证不变量：当 `PromptFeatures::FULL` 时，上述 6 处行为与既有代码逐字节等价，**对现有 `Prompt` 零行为改变**。
 
@@ -326,7 +339,7 @@ pub struct DocsRow {
     pub kind: DocsRowKind,
     /// `DocsTree::folders` 或 `DocsTree::items` 的下标。
     pub index: usize,
-    /// 树缩进深度：0 根层，1 一级文件夹内，2 二级文件夹内。
+    /// 树缩进深度：文件夹 `0..=2`（3 层嵌套），文档条目 `0..=3`。
     pub depth: u8,
 }
 
@@ -344,10 +357,11 @@ pub struct DocsTree {
 }
 ```
 
-树排序与层级规则与 `PromptTree` 完全一致：
+树排序与层级规则与 `PromptTree` 保持一致（深度上限放宽至 3 层）：
 - 同级内按 `id ASC` 稳定排序；
 - `rows()` 展开顺序：根文件夹（先子文件夹及其文档，再该文件夹直属文档）→ 根层文档；
-- `can_create_subfolder(id)` 仅 `parent_id.is_none()` 时为 `true`（严格 2 层上限）；
+- `can_create_subfolder(id)` 判 `self.folder_depth(id).is_some_and(|depth| depth < 2)`（允许 depth 0 与 depth 1 创建子文件夹，禁止 depth 2，实现严格 **3 层文件夹嵌套**；`Prompt` 仍保持 2 层上限）；
+- `doc_path(item_id)` 沿祖先文件夹拼接生成完整嵌套路径（如 `/a/b/c/xxx`，根目录文档为 `/xxx`），供编辑态标题行展示；
 - 搜索过滤（大小写不敏感子串匹配）：命中文件夹展示整棵子树、命中文档展示祖先链；过滤词非空时忽略折叠状态，清空后自动恢复原折叠状态。
 
 ```rust
@@ -428,7 +442,7 @@ pub struct DocsDrag {
 
 ---
 
-## 7. 编辑器三大面板与动态活跃工作区同步
+## 7. 编辑器辅助面板与动态活跃工作区同步
 
 ### 7.1 `@` 命令面板（`MentionState` 四 Tab）
 
@@ -470,10 +484,13 @@ pub struct DocsDrag {
      - `ReferencedFolderMenu` / `ReferencedFolderInput` / `ReferencedFolderDelete` / `ReferencedFolderSearch` 关闭全部模态弹窗后，Toast 源锚点根据当前 `state.right_tab` 传入 `Some(state.docs.id())`（模态未全关时依然按规范走顶部居中全局 Toast `anchor: None`）；
      - 在 `ReferencedFolderSearch` 里回车选中文件插入引用时，按 `state.right_tab` 写入 `state.docs` 还是 `state.prompt`（必须核对插入目标，防止从 `Docs` 打开 `[refDir]` 搜索却误插进 `Prompt`！）。
 
-### 7.3 `md` 命令面板（`BlockPanel`）与粘贴面板
+### 7.3 `/` 纯 Markdown 命令面板、`md` 命令面板与粘贴面板
 
-- **`md` 命令面板**：行尾敲 `#` / `-` / `1.` / `>` / ```` ``` ```` / `|` 弹出 `Commands` 面板（标题 `text::BLOCK_PANEL_TITLE`，复用 `prompt::panels::render_panels` 与 `panel_item_at` / `panel_layout`），`↑`/`↓` 移动、`Tab`/`Enter` 采纳、`Esc` 关闭。
-- **粘贴面板**：粘贴文件/目录路径或超长文本时复用 `PasteState` / `TextPasteState` 与 `paste::handle_docs_paste`（抽取 `paste::handle_editor_paste(editor, ...)` 与 `Prompt` 共享），面板优先级保持 `Paste > Mention > Refer > Block`（无 Slash）。
+- **`/` 纯 Markdown 命令面板（`SlashPanel`，`SlashMode::Docs`）**：
+  - 由 `src/app/markdown/docs_slash.rs` 提供候选：5 个内置纯 Markdown 模板（`/note`、`/meeting`、`/checklist`、`/table`、`/callout`，对应 `DocsSlashId` 与保留名 `DOCS_RESERVED_NAMES`）+ 全局自定义 `docsMD` 命令（仅过滤 `SlashInsertion::Raw`），**不注入** `/gitWorkTree`、`/addTodo`、`/title` 等 `Prompt` 专属模板命令，也不使用 `&&&`/`+++` 包裹。
+  - `src/app/update/docs/editor.rs` 通过 `route_docs_slash_panel` 与 `select_docs_slash` 支持 `↑`/`↓`/`Tab`/`Enter`/`Esc` 与点击确认；`src/event/mouse/press/docs.rs` 与 `src/event/mouse/docs.rs` 支持 Slash 面板点击、悬停与滚轮。
+- **`md` 命令面板（`BlockPanel`）**：行尾敲 `#` / `-` / `1.` / `>` / ```` ``` ```` / `|` 弹出 `Commands` 面板（标题 `text::BLOCK_PANEL_TITLE`，复用 `prompt::panels::render_panels` 与 `panel_item_at` / `panel_layout`），`↑`/`↓` 移动、`Tab`/`Enter` 采纳、`Esc` 关闭。
+- **粘贴面板**：粘贴文件/目录路径或超长文本时复用 `PasteState` / `TextPasteState` 与 `paste::handle_docs_paste`（抽取 `paste::handle_editor_paste(editor, ...)` 与 `Prompt` 共享），面板优先级保持 `Paste > Mention > Refer > Slash > Block`。
 
 ---
 
@@ -503,7 +520,7 @@ pub struct DocsDrag {
    - **主体区**：
      - 顶部常显搜索框：`> search docs…`（硬件光标随焦点态显示，复用 `widgets::input::view`）；
      - 下方 `├───┤` 分割线；
-     - 文档与文件夹树列表（2 层缩进连接符 `├─` / `└─` + 祖先续接线 `│`，文件夹 `▾`/`▸` 用 `accent` 色，文档 `•`，无 `tmp:` 分区、无右侧 `n|m|x` 状态计数）；
+     - 文档与文件夹树列表（3 层文件夹缩进连接符 `├─` / `└─` + 祖先续接线 `│`，文件夹 `depth 0/1/2`、文档条目最高 `depth 3`；文件夹 `▾`/`▸` 用 `accent` 色，文档 `•`，无 `tmp:` 分区、无右侧 `n|m|x` 状态计数）；
      - 空树居中 muted `no docs yet`，搜索无命中居中 muted `no matches`；
      - 溢出时右缘 1 列滚动条（仅画 thumb `▐`，不画轨道竖线）；
      - 拖拽中：源行压暗 `muted`，合法目标容器行铺 `selection`，根层落点在末行下空白铺 `→ move to root`。
@@ -513,10 +530,10 @@ pub struct DocsDrag {
      - 左侧组：`[≡]`（宽 3，切回树视图）+ `[←]`（撤销，宽 3）+ `[→]`（重做，宽 3）；
      - 右侧组（自右向左）：保存状态点 `●`（宽 1，已保存绿实心 / 未保存黄实心；点击或 `Ctrl/Cmd+S` 立即保存）+ `[refDir]`（宽 8，距保存点 1 列）；
      - 窄屏退让优先级：先隐藏 `[refDir]` → 再隐藏 `[←] [→]`，始终优先保留 `[≡]` 与保存点 `●`。
-   - **第 2 行标题行**：贯穿 `├───┤`，左侧内嵌当前文档标题（`style::border_title()`，超宽 `…` 截断），点击标题行吞掉点击并聚焦编辑器（不移动光标）。
+   - **第 2 行标题行**：贯穿 `├───┤`，左侧内嵌当前文档完整嵌套路径（由 `DocsTree::doc_path` 生成，如 `/a/b/c/xxx`，根目录文档为 `/xxx`，使用 `style::border_title()`；窄屏超宽时调用 `text::truncate_left_to_width` 从左侧省略截断，如 `…/c/xxx`，确保末尾文件名保留），点击标题行吞掉点击并聚焦编辑器（不移动光标）。
    - **主体区**：
      - 复用 `ui::right_panel::prompt::render_with_paste_items(text_area, buf, &state.docs, selection, paste_items)`（`!templates` 模式，无 `&&&`/`+++` 块渲染与按钮）；
-     - 空文档占位文案：`text::DOCS_PLACEHOLDER = "Write notes... (# md, @ files)"`（dim 样式，按 `prompt.features().templates` 切换占位文案，避免在 Docs 里显示 Prompt 专属的 `/ commands` 提示）；
+     - 空文档占位文案：`text::DOCS_PLACEHOLDER = "Write notes... (/ cmd, # md, @)"`（dim 样式，按 `prompt.features().templates` 切换占位文案，既提示 `/` 纯 Markdown 命令又避免在 Docs 里混淆为 Prompt 模板）；
      - 溢出时右缘 1 列滚动条 `▐`；
      - 顶层浮层面板复用 `ui::right_panel::prompt::panels::render_panels(buf, text_area, &state.docs)`。
 
@@ -554,8 +571,8 @@ DocsSelectAll,     // "Select All"
 
 菜单项编排（遵循「新建/打开 → 重命名/复制 → 删除」规范，删除恒在末位且行内二次确认）：
 - **文档行**：`Edit` / `Rename` / `Copy content` / `Delete`
-- **根文件夹行**：`New doc` / `New subfolder` / `Rename` / `Delete`
-- **子文件夹行（第 2 层）**：`New doc` / `Rename` / `Delete`（无 `New subfolder`）
+- **第 1/2 层文件夹行（`depth 0 / 1`）**：`New doc` / `New subfolder` / `Rename` / `Delete`
+- **第 3 层文件夹行（`depth 2`，最深层）**：`New doc` / `Rename` / `Delete`（无 `New subfolder`）
 - **树空白区**：`New doc` / `New folder`
 - **编辑区正文**：`Select All` / `Copy content` / `Rename` / `Delete`（若命中粘贴芯片或选区则复用既有粘贴芯片/包裹菜单或保持选区复制）
 
@@ -578,12 +595,12 @@ DocsSelectAll,     // "Select All"
 | 模块 | 精确改动点 |
 |---|---|
 | `src/event/mouse/press.rs` | 1. `tab_row_at` 空白点击新增 `RightTab::Docs => update::focus_docs(state)`；<br>2. 在 `RightTab::Todo` / `RightTab::Web` 旁新增 `RightTab::Docs` 分派，委托 `press::docs::handle_docs_mouse_down_left(...)`（不膨胀 `press.rs`）。 |
-| `src/event/mouse/press/docs.rs`（新建） | 处理顺序与 Prompt 一致：滚动条按下 → 候选面板（paste/refer/mention tab+item/block item + `command_panel_contains` 兜底吞掉）→ 工具栏按钮（`Mode`/`New`/`Undo`/`Redo`/`Folders`/`Save`）→ 标题行吞点击并聚焦 → 树搜索框落光标/拖选 → 树行按下登记拖拽起点与双击计数 → 编辑器选区/双击/三击落光标。 |
+| `src/event/mouse/press/docs.rs`（新建） | 处理顺序与 Prompt 一致：滚动条按下 → 候选面板（paste/mention/refer/slash/block tab+item + `command_panel_contains` 兜底吞掉）→ 工具栏按钮（`Mode`/`New`/`Undo`/`Redo`/`Folders`/`Save`）→ 标题行吞点击并聚焦 → 树搜索框落光标/拖选 → 树行按下登记拖拽起点与双击计数 → 编辑器选区/双击/三击落光标。 |
 | `src/event/overlay/mod.rs` | `open_right_click_menu` 在 `RightTab::Docs` 下：命令面板拦截 → 树视图按行/空白打开 `DocsFolder`/`DocsItem`/`DocsTree` 菜单 → 编辑视图打开 `DocsEditor` 菜单（含粘贴芯片处理）。 |
 | `src/event/mouse/drag.rs` | 1. 新增 Docs 树滚动条/编辑器滚动条拖拽；<br>2. 新增 Docs 树行拖拽（`docs_drag` 更新与松手 `finish_docs_drag`）；<br>3. 文本选区拖拽与搜索框拖拽支持 `state.docs.id()`。 |
 | `src/event/mouse/autoscroll.rs` | 树拖拽期间支持上下 2 行边缘 30ms 自动滚动（同 `prompt_drag`），拖出右栏进入主区自动取消。 |
-| `src/event/mouse/hover.rs` | 1. `RightTab::Docs` 树视图行悬停更新 `state.docs_hover`（拖拽期抑制悬停）；<br>2. 编辑视图候选面板（paste/refer/mention/block）悬停联动 `state.docs`。 |
-| `src/event/mouse/wheel.rs` | 1. Docs 拖拽期间滚轮滚动树并刷新落点高亮；<br>2. 命中右栏且 `RightTab::Docs`（含紧凑模式兜底）：候选面板优先吃滚轮 → 树视口按行滚 → 编辑器视口滚。 |
+| `src/event/mouse/hover.rs` | 1. `RightTab::Docs` 树视图行悬停更新 `state.docs_hover`（拖拽期抑制悬停）；<br>2. 编辑视图候选面板（paste/mention/refer/slash/block）悬停联动 `state.docs`。 |
+| `src/event/mouse/wheel.rs` | 1. Docs 拖拽期间滚轮滚动树并刷新落点高亮；<br>2. 命中右栏且 `RightTab::Docs`（含紧凑模式兜底）：候选面板（paste/mention/refer/slash/block）优先吃滚轮 → 树视口按行滚 → 编辑器视口滚。 |
 | `src/event/mouse/hit.rs` | 新增 `handle_docs_scrollbar_press` 与 `docs_text_rect` 辅助（小而薄，控制文件 < 1000 行）。 |
 | `src/event/paste.rs` & `src/event/input.rs` | `handle_paste_event` 新增 `state.docs_focused() && state.right_tab == RightTab::Docs`：树视图写入 `docs_panel.search`，编辑视图走 `paste::handle_docs_paste`（复用路径/长文本粘贴状态机）。 |
 
@@ -605,14 +622,34 @@ DocsSelectAll,     // "Select All"
    - `tick(state, now)` 追加 `tick_docs_autosave(state, now)`（同样 `800ms` 静置防抖，粘贴提案打开时暂停）；
    - `next_deadline(state)` 纳入 `state.docs.autosave_deadline(PROMPT_AUTOSAVE_DELAY)` 与 `mention_rescan_deadline()`；
    - `show_toast_at` 与 `ui/toast.rs` 均将 `state.docs.id()` 识别为右栏容器锚点（与 `state.prompt.id()` 等价）。
-6. **`src/event/mod.rs`**：
+6. **`src/event/mod.rs` & `src/event/commands.rs` & `src/event/inventory.rs`**：
    - 切工作区 / 聚焦变化 / `FocusGained` 时同步 `docs` 提及根、MCP 与 Skills；
+   - 启动与收到 `SettingsEvent::DocsCommandsChanged` 时调用 `commands::reload_docs_commands(state, force)`，将全局 `docsMD` 命令加载并写入 `state.docs.set_custom_commands(...)`；
    - 每轮循环追加 `commands::pump_docs_mention_scan(state, &sender)`；
    - 新增 `AppEvent::DocsMentionScanned { generation, root, entries }` 处理分支。
 
 ---
 
-## 10. 边界条件、错误处理与一致性保障
+## 10. Web 设置页（`Right Panel -> Docs`）与 `docsMD` 全局命令管理
+
+为支持用户在浏览器设置页可视化维护 `Docs` 专属的 `/` 纯 Markdown 自定义模板命令，新增全局文件存储与设置页视图（不涉及数据库 Schema 变更）：
+
+1. **全局文件存储（`src/settings/docs_commands.rs`）**：
+   - 存储路径：`<user-root>/command/docsMD/<name>.md`（`~/.lx-t[-dev]/command/docsMD`），与 `Prompt` 的 `<user-root>/command/<name>.md` 及工作区 `.lx-t/command/` 物理隔离；
+   - 格式与校验：Frontmatter（`description`）+ 纯 Markdown 正文，独立校验保留名（`note` / `meeting` / `checklist` / `table` / `callout`，避免反向依赖 `crate::app`）与合法文件名，支持 `list_docs_commands`、`save_docs_command`、`rename_docs_command`、`delete_docs_command`。
+2. **HTTP API 与热更新（`src/settings/service/docs_commands.rs`）**：
+   - `GET /api/state` 附带 `docs_commands` 字段；
+   - 新增 `/api/docs-commands` 路由组：`GET /api/docs-commands`、`PUT /api/docs-commands/<name>`、`POST /api/docs-commands/<name>/rename`、`DELETE /api/docs-commands/<name>`（严格按 HTTP 方法与后缀边界分派，避免 `"rename"` 合法命令名冲突）；
+   - 写盘成功后广播 `SettingsEvent::DocsCommandsChanged` → TUI `event/inventory.rs` 调用 `commands::reload_docs_commands(state, true)` 实时刷新 `state.docs` 自定义 `/` 列表。
+3. **浏览器前端资源（`assets/`）**：
+   - `assets/web.html`：侧边栏 `Right Panel` 分组下排布 **`Prompt` / `Docs` / `Todo`**，新增 `#view-docs` 视图与 `#docs-editor` 编辑区；
+   - `assets/settings_docs.js`：独立实现 `Docs` 自定义命令列表、草稿脏点追踪、新建/重命名/保存/删除与 i18n 刷新；
+   - `assets/settings.js` & `assets/settings_commands.js`：接入 `Docs` 面板 resizer 与全局刷新，同时按 `< 1000` 行红线将 `Prompt` Custom Commands 逻辑从 `settings.js` 拆入 `assets/settings_commands.js`；
+   - `assets/settings.css` & `assets/i18n_dict.js`：为 `#docs-editor` / `#docs-cmd-body` 提供 Flex 滚动约束，并在字典补充 `Right Panel -> Docs` 完整中英文对照词条。
+
+---
+
+## 11. 边界条件、错误处理与一致性保障
 
 1. **脏正文并发保护（`pending_saves` + `revision`）**：
    - 编辑停顿 800ms 或切回树视图/切 Tab/切文档/关闭应用时，均调用 `commit_editing_doc`：先 `paste_cancel` / `text_paste_cancel` 回滚未确认粘贴占位符，再将正文写入内存树节点、登记 `pending_saves.push(id)` 并发出 `Effect::Docs(DocsEffect::SaveContent { id, content, editor, revision })`。
@@ -621,23 +658,24 @@ DocsSelectAll,     // "Select All"
 2. **编辑中文档被删除或重命名**：
    - 编辑视图右键 `Delete`（行内二次确认）删除当前文档后：解除 `editing = None`，切回 `DocsMode::Tree`，清空编辑器与 stash，并弹提示。
    - 重命名当前文档后：`apply_docs_tree` 自动更新标题行，不打断编辑光标与撤销栈。
-3. **2 层文件夹嵌套与拖拽归类双重防线**：
-   - App 层（`app/update/docs/drag.rs` + 菜单隐藏 `New subfolder`）与 DB 层（`db/docs.rs` 事务校验 `DepthExceeded` / `FolderHasChildren`）双重阻断第 3 层嵌套。
-   - 搜索过滤词非空时禁用树拖拽；拖到自身或原容器为静默 no-op；拖到非法落点不亮目标高亮，松手弹 Danger Toast 解释原因；写库失败自动重载 DB 真值。
+3. **3 层文件夹嵌套与拖拽归类双重防线**：
+   - App 层（`app/update/docs/drag.rs` `target_depth + 1 + subtree_height <= 2` + `can_create_subfolder` `depth < 2` 隐藏第 3 层 `New subfolder`）与 DB 层（`db/docs.rs` 事务校验 `DepthExceeded` / `FolderHasChildren` 与防环校验）双重阻断第 4 层嵌套（`Prompt` 仍保持 2 层上限）。
+   - 搜索过滤词非空时禁用树拖拽；拖到自身或原容器为静默 no-op；拖到非法落点不亮目标高亮，松手弹 Danger Toast（`TOAST_DOCS_MOVE_DEPTH` / `TOAST_DOCS_MOVE_NESTED`）解释原因；写库失败自动重载 DB 真值。
 4. **切出编辑视图再返回同一文档保留撤销栈**：
    - `show_docs_tree` 时将 `(doc_id, state.docs.history())` 暂存入 `docs_panel.editor_stash`；点击 `[/]` 或再次打开同一文档时经 `restore_history` 无损恢复撤销栈、光标与滚动位置。
 5. **全英文界面文案**：
-   - 全部用户可见文本集中在 `src/ui/text/workspace.rs`（`RIGHT_TAB_DOCS_LABEL`、`DOCS_PLACEHOLDER`、`DOCS_TREE_EMPTY`、`DOCS_TREE_SEARCH_PLACEHOLDER`、`MENU_NEW_DOC`、`TOAST_DOCS_SAVE_FAILED` 等），严禁中文文案泄漏到 TUI。
+   - 全部用户可见文本集中在 `src/ui/text/workspace.rs`（`RIGHT_TAB_DOCS_LABEL`、`DOCS_PLACEHOLDER`、`DOCS_TREE_EMPTY`、`DOCS_TREE_SEARCH_PLACEHOLDER`、`DOCS_NEW_BUTTON_LABEL`、`MENU_DOCS_NEW_DOC`、`TOAST_DOCS_SAVE_FAILED`、`TOAST_DOCS_MOVE_DEPTH`、`TOAST_DOCS_MOVE_NESTED` 等），严禁中文文案泄漏到 TUI。
 
 ---
 
-## 11. 测试策略（严格遵守单测文件 ≤ 1000 行规范）
+## 12. 测试策略（严格遵守单测文件 ≤ 1000 行规范）
 
 所有新增测试严格镜像生产模块目录，不向已有超大测试文件（如 `src/app/update/tests.rs` 5749 行）堆积：
 
-1. **DB 与迁移测试**：`src/db/docs/tests.rs`（v47→v48 升级幂等性、空库直建、`docs_folder` / `docs_item` CRUD、2 层深度拒绝、含子文件夹移动拒绝、文件夹级联删除）。
+1. **DB 与迁移测试**：`src/db/docs/tests.rs`（v47→v48 升级幂等性、空库直建、`docs_folder` / `docs_item` CRUD、3 层深度允许与第 4 层拒绝、子树超 3 层移动拒绝、成环拒绝、文件夹级联删除）。
 2. **Persistence Service 测试**：`src/db/service/docs_tests.rs`（惰性加载、`CreateFolder`/`CreateDoc`/`MoveDoc`/`MoveFolder`/`SaveContent` 成功与失败回滚、`shutdown` 自动提交脏文档）。
-3. **PromptFeatures 门控测试**：`src/app/prompt/tests.rs`（新增小型子场景模块或少量用例，验证 `Prompt::new_docs` 下 `/` 不弹斜杠、`&&&`/`+++` 不触发 gutter/保护行/模板按钮、`@` 面板 4 Tab / `References` 全文复用 / `md` 块命令全部正常工作，且 `Prompt::new` 行为 100% 不变）。
-4. **Docs 状态机与交互测试**：`src/app/docs/tests.rs`、`src/app/update/docs/tests.rs`（树过滤/折叠恢复、CRUD、拖拽 2 层校验与落点反显、800ms 自动保存与 `revision` 竞争、切 Tab 保留编辑态与撤销栈恢复、紧凑模式切换）。
-5. **UI 渲染与命中测试**：`src/ui/right_panel/docs/tests.rs` + 更新 `src/ui/right_panel/tests.rs`（4 Tab 顺序 `Prompt │ Docs │ Todo │ Web`、窄屏逐个尾部丢弃、底边框 `Global` 且隐藏 `[pin]`、工具栏按钮退让、树连接符/搜索框/拖拽落点渲染、编辑态三大面板渲染与光标定位）。
-6. **输入与事件层集成测试**：`src/event/tests/docs.rs`（新建独立场景文件：键盘路由不泄 PTY、鼠标点击/双击/右键行内确认/拖拽与滚轮、粘贴、`[refDir]` 从 Docs 打开并插回 `state.docs`、跨工作区切换动态更新 `@` 扫描根而文档内容不变）。
+3. **PromptFeatures 与 Docs Slash 门控测试**：`src/app/prompt/tests.rs` 与 `src/app/markdown/` 测试（验证 `Prompt::new_docs` 下 `SlashMode::Docs` 仅弹出 5 个内置纯 Markdown 命令与 `docsMD` 自定义命令而不出现 `/gitWorkTree`/`/addTodo`/`/title`，`&&&`/`+++` 不触发 gutter/保护行/模板按钮，`@` 面板 4 Tab / `References` 全文复用 / `md` 块命令全部正常工作，且 `Prompt::new` 行为 100% 不变）。
+4. **Docs 状态机与交互测试**：`src/app/docs/tests.rs`、`src/app/update/docs/tests.rs`（树过滤/折叠恢复、`doc_path` 嵌套路径、CRUD、拖拽 3 层校验与落点反显、800ms 自动保存与 `revision` 竞争、切 Tab 保留编辑态与撤销栈恢复、紧凑模式切换）。
+5. **UI 渲染与命中测试**：`src/ui/right_panel/docs/tests.rs` + 更新 `src/ui/right_panel/tests.rs`（4 Tab 顺序 `Prompt │ Docs │ Todo │ Web`、窄屏逐个尾部丢弃、底边框 `Global` 且隐藏 `[pin]`、工具栏按钮退让、标题行完整路径与 `truncate_left_to_width` 左侧截断、树连接符/搜索框/拖拽落点渲染、编辑态 `/` / `@` / `References` / `md` 面板渲染与光标定位）。
+6. **输入与事件层集成测试**：`src/event/tests/docs.rs`（新建独立场景文件：键盘路由不泄 PTY、鼠标点击/双击/右键行内确认/拖拽与滚轮、粘贴、`[refDir]` 从 Docs 打开并插回 `state.docs`、跨工作区切换动态更新 `@` 扫描根而文档内容不变、Web 设置页变更触发 `reload_docs_commands`）。
+7. **Settings 与 Web 前端测试**：`src/settings/docs_commands.rs`（单测）、`src/settings/service/tests/`（`/api/docs-commands` CRUD/重命名/405/多行校验与 `/settings_docs.js`、`/settings_commands.js` 路由）、`tests/web_assets/` 与 `tests/web_i18n.rs`（DOM 约束与 `settings_docs.js` 词条/草稿回归）。

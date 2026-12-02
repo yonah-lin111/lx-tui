@@ -25,6 +25,9 @@ pub fn edit_docs_item(state: &mut AppState, item_id: i64) -> bool {
         && stash.history.text() == item.content
     {
         state.docs.restore_history(stash.history);
+        if !state.docs_panel.is_pending(item_id) {
+            state.docs.mark_saved();
+        }
     } else {
         state.docs.set_text(&item.content);
         state.docs.mark_saved();
@@ -35,13 +38,7 @@ pub fn edit_docs_item(state: &mut AppState, item_id: i64) -> bool {
     state.docs_hover = None;
     state.docs_drag = None;
     state.docs_row_click = None;
-    if state
-        .selection
-        .as_ref()
-        .is_some_and(|sel| sel.pane() == state.docs.id())
-    {
-        state.selection = None;
-    }
+    super::clear_docs_selection(state);
     true
 }
 
@@ -54,7 +51,7 @@ pub fn open_new_doc(state: &mut AppState, folder_id: Option<i64>, open: bool) {
     }));
 }
 
-/// 打开新建 Docs 文件夹命名浮层（限制 2 层嵌套）。
+/// 打开新建 Docs 文件夹命名浮层（限制 3 层嵌套）。
 pub fn open_new_doc_folder(state: &mut AppState, parent_id: Option<i64>) {
     if let Some(id) = parent_id
         && !state.docs_panel.tree.can_create_subfolder(id)
@@ -129,15 +126,23 @@ pub fn copy_docs_content(state: &mut AppState, item_id: i64) {
     });
 }
 
-/// 删除 Docs 文档：如正处于该文档编辑态先退回树视图并清理缓冲。
+/// 删除 Docs 文档：清理待确认与暂存历史；如正处于该文档编辑态先退回树视图并清理缓冲与选区。
 pub fn delete_docs_item(state: &mut AppState, item_id: i64) {
     state.docs_panel.clear_pending(item_id);
+    if state
+        .docs_panel
+        .editor_stash()
+        .is_some_and(|stash| stash.doc_id == item_id)
+    {
+        state.docs_panel.clear_editor_stash();
+    }
     if state.docs_panel.editing == Some(item_id) {
         state.docs_panel.editing = None;
         state.docs_panel.mode = DocsMode::Tree;
         state.docs_panel.clear_editor_stash();
         state.docs.set_text("");
         state.docs.mark_saved();
+        super::clear_docs_selection(state);
         state.prompt_resize_pending = true;
     }
     state
@@ -147,19 +152,40 @@ pub fn delete_docs_item(state: &mut AppState, item_id: i64) {
     clamp_docs_tree_scroll(state);
 }
 
-/// 删除 Docs 文件夹：如当前编辑文档在其子树内先退回树视图并清理缓冲。
+/// 删除 Docs 文件夹：清理子树内全部文档的待确认与暂存历史；如当前编辑文档在其子树内先退回树视图并清理缓冲与选区。
 pub fn delete_docs_folder(state: &mut AppState, folder_id: i64) {
+    let removed_doc_ids: Vec<i64> = state
+        .docs_panel
+        .tree
+        .items()
+        .iter()
+        .filter(|item| {
+            item.folder_id
+                .is_some_and(|fid| state.docs_panel.tree.is_folder_descendant(fid, folder_id))
+        })
+        .map(|item| item.id)
+        .collect();
+    for doc_id in &removed_doc_ids {
+        state.docs_panel.clear_pending(*doc_id);
+    }
+    if state
+        .docs_panel
+        .editor_stash()
+        .is_some_and(|stash| removed_doc_ids.contains(&stash.doc_id))
+    {
+        state.docs_panel.clear_editor_stash();
+    }
     let editing_removed = state
         .docs_panel
         .editing
-        .and_then(|id| state.docs_panel.tree.item(id))
-        .is_some_and(|item| removed_with_folder(state, folder_id, item.folder_id));
+        .is_some_and(|id| removed_doc_ids.contains(&id));
     if editing_removed {
         state.docs_panel.editing = None;
         state.docs_panel.mode = DocsMode::Tree;
         state.docs_panel.clear_editor_stash();
         state.docs.set_text("");
         state.docs.mark_saved();
+        super::clear_docs_selection(state);
         state.prompt_resize_pending = true;
     }
     state
@@ -167,19 +193,4 @@ pub fn delete_docs_folder(state: &mut AppState, folder_id: i64) {
         .push(Effect::Docs(DocsEffect::DeleteFolder { id: folder_id }));
     state.docs_panel.clamp_selection();
     clamp_docs_tree_scroll(state);
-}
-
-fn removed_with_folder(state: &AppState, folder_id: i64, item_folder: Option<i64>) -> bool {
-    let mut current = item_folder;
-    while let Some(id) = current {
-        if id == folder_id {
-            return true;
-        }
-        current = state
-            .docs_panel
-            .tree
-            .folder(id)
-            .and_then(|folder| folder.parent_id);
-    }
-    false
 }

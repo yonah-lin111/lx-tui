@@ -81,11 +81,22 @@ pub enum PromptTodoAction {
     SetBinding(Option<crate::db::PromptTodoBinding>),
 }
 
-/// 编辑器特性开关：Prompt 开启完整能力；Docs 仅保留基础 Markdown、@ 提及、References、md 块与粘贴面板。
+/// `/` 斜杠命令面板工作模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlashMode {
+    /// 禁用 `/` 命令面板。
+    None,
+    /// Prompt 完整模式：内置模板块、`&&&`/`+++` 与自定义命令。
+    Prompt,
+    /// Docs 全局笔记模式：内置纯 Markdown 模板与 `docsMD` 自定义命令（不含 `&&&`/`+++`）。
+    Docs,
+}
+
+/// 编辑器特性开关：Prompt 开启完整能力；Docs 启用纯 Markdown `/` 模板，禁用 `&&&`/`+++` 模板块。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PromptFeatures {
-    /// 是否启用 `/` 斜杠模板命令面板。
-    pub slash: bool,
+    /// `/` 斜杠命令面板工作模式。
+    pub slash: SlashMode,
     /// 是否启用 `&&&` / `+++` 模板块与补充块（视觉边框、gutter、保护行、块按钮与 worktree 块绑定）。
     pub templates: bool,
 }
@@ -93,12 +104,12 @@ pub struct PromptFeatures {
 impl PromptFeatures {
     /// Prompt 完整能力。
     pub const FULL: Self = Self {
-        slash: true,
+        slash: SlashMode::Prompt,
         templates: true,
     };
-    /// Docs 全局笔记能力：禁用 `/` 斜杠与 `&&&`/`+++` 模板块。
+    /// Docs 全局笔记能力：启用纯 Markdown `/` 命令，禁用 `&&&`/`+++` 模板块。
     pub const DOCS: Self = Self {
-        slash: false,
+        slash: SlashMode::Docs,
         templates: false,
     };
 }
@@ -235,7 +246,7 @@ impl Prompt {
         Self::with_features(id, PromptFeatures::FULL)
     }
 
-    /// 创建 Docs 全局笔记编辑器（禁用 `/` 斜杠与 `&&&`/`+++` 模板块）。
+    /// 创建 Docs 全局笔记编辑器（启用纯 Markdown `/` 命令，禁用 `&&&`/`+++` 模板块）。
     pub fn new_docs(id: PaneId) -> Self {
         Self::with_features(id, PromptFeatures::DOCS)
     }
@@ -747,14 +758,19 @@ impl Prompt {
         &self.custom
     }
 
-    /// 注入有效自定义命令；候选变化时关闭旧面板并由后续编辑重算。
+    /// 注入有效自定义命令；候选变化时仅在普通 `/` 面板打开时重算列表，避免后台重载扰动其它视图与二级选择器。
     pub fn set_custom_commands(&mut self, items: Vec<SlashItem>) {
         if self.custom == items {
             return;
         }
         self.custom = items;
-        self.slash = None;
-        self.refresh_slash_panel();
+        if self
+            .slash
+            .as_ref()
+            .is_some_and(|panel| matches!(panel.kind(), markdown::SlashPanelKind::Commands))
+        {
+            self.refresh_slash_panel();
+        }
     }
 
     /// 光标所在块的 worktree 绑定；无块或无绑定返回 None。
@@ -949,7 +965,7 @@ impl Prompt {
             self.panel = None;
             return;
         }
-        if self.features.slash {
+        if self.features.slash != SlashMode::None {
             self.refresh_slash_panel();
             if self.slash.is_some() {
                 self.panel = None;

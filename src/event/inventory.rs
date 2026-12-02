@@ -69,6 +69,9 @@ pub(crate) fn drain_settings_events(
                 *config = updated;
             }
             SettingsEvent::CommandsChanged => *commands_reload = true,
+            SettingsEvent::DocsCommandsChanged => {
+                let _ = super::commands::reload_docs_commands(state, true);
+            }
             SettingsEvent::ModelsChanged(settings) => {
                 // 模型配置已落盘：更新快照；在途请求继续持有旧快照到结束，
                 // 下一轮发送才用新配置。
@@ -694,7 +697,11 @@ pub(crate) fn sync_prompt_mcp_mentions(state: &mut AppState, persistence: &Persi
 }
 
 /// 当 Docs 关联的激活工作区变化时，同步该工作区下的 MCP 与 Skills `@` 候选。
-pub(crate) fn sync_docs_mentions(state: &mut AppState, persistence: &Persistence) {
+pub(crate) fn sync_docs_mentions(
+    state: &mut AppState,
+    persistence: &Persistence,
+    sender: Option<&UnboundedSender<AppEvent>>,
+) {
     let key = state.docs_referenced_key();
     if let Some(root) = key.as_deref() {
         let mentions: Vec<crate::app::prompt::McpMentionEntry> =
@@ -709,11 +716,30 @@ pub(crate) fn sync_docs_mentions(state: &mut AppState, persistence: &Persistence
     } else {
         state.docs.set_mention_mcp_servers(Vec::new());
     }
-    if let Some(job) = super::chat::skills::prepare_preload(persistence, key.as_deref(), false) {
-        let (_, _, _, entries) = job.run();
-        state.docs.set_mention_skills(entries);
-    } else {
+    let Some(job) = super::chat::skills::prepare_preload(persistence, key.as_deref(), false) else {
         state.docs.set_mention_skills(Vec::new());
+        return;
+    };
+    let has_runtime = tokio::runtime::Handle::try_current().is_ok();
+    if !has_runtime || sender.is_none() {
+        let (root, total, errors, entries) = job.run();
+        apply_skills_loaded(state, root, total, errors, &entries);
+        return;
+    }
+    if let Some(sender) = sender {
+        if !state.skill_inventory.contains_key(&key) {
+            state.skill_inventory.entry(key).or_default().loading = true;
+        }
+        let sender = sender.clone();
+        tokio::task::spawn_blocking(move || {
+            let (root, total, errors, entries) = job.run();
+            let _ = sender.send(AppEvent::SkillsLoaded {
+                root,
+                total,
+                errors,
+                entries,
+            });
+        });
     }
 }
 

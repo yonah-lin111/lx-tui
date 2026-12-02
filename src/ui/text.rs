@@ -949,6 +949,20 @@ pub fn ellipsize_middle(text: &str, max_width: usize) -> String {
     )
 }
 
+/// 从左侧省略超宽文本（保留末尾）：用于 `/a/b/c/xxx` 等路径标题，优先保留文档名。
+pub fn truncate_left_to_width(text: &str, max_width: usize) -> String {
+    if text.width() <= max_width {
+        return text.to_string();
+    }
+    if max_width == 0 {
+        return String::new();
+    }
+    if max_width == 1 {
+        return "…".to_string();
+    }
+    format!("…{}", take_suffix_width(text, max_width - 1))
+}
+
 pub use workspace::compact_path_middle;
 
 /// 取显示列不超过 `max_width` 的前缀；宽字符放不下时在字符边界处截断。

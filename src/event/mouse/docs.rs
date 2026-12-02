@@ -21,15 +21,24 @@ pub(crate) fn docs_active(state: &AppState, view: &ui::layout::ViewLayout) -> bo
         && view.right_panel.width > tiling::COLLAPSED_STRIP
 }
 
-/// Docs 树拖拽落点命中。
+/// Docs 树拖拽落点命中（右栏水平范围内包含滚动条列，纵向钳到树行区以保持边沿落点；拖出右栏返回 Outside）。
 pub(crate) fn docs_drag_hit(
     view: &ui::layout::ViewLayout,
     state: &AppState,
     column: u16,
     row: u16,
 ) -> DocsDropHit {
+    if column < view.right_panel.x || column >= view.right_panel.right() {
+        return DocsDropHit::Outside;
+    }
     let area = ui::right_panel::docs::frame::docs_main_rect(view.right_panel, state);
-    ui::right_panel::docs::tree::drop_hit_at(area, &state.docs_panel, column, row)
+    if area.width == 0 || area.height <= 2 {
+        return DocsDropHit::Outside;
+    }
+    let rows_y = area.y.saturating_add(2);
+    let col = column.clamp(area.x, area.right().saturating_sub(1));
+    let clamped_row = row.clamp(rows_y, area.bottom().saturating_sub(1));
+    ui::right_panel::docs::tree::drop_hit_at(area, &state.docs_panel, col, clamped_row)
 }
 
 /// Docs 滚动条按下：thumb 开始拖拽，轨道点击跳转；返回是否命中。
@@ -131,7 +140,7 @@ pub(crate) fn handle_docs_search_drag(
     }
     let area = ui::right_panel::docs::frame::docs_main_rect(view.right_panel, state);
     if let Some(char_idx) =
-        ui::right_panel::docs::tree::search_char_at(area, &state.docs_panel, mouse.column, area.y)
+        ui::right_panel::docs::tree::search_char_at_clamped(area, &state.docs_panel, mouse.column)
     {
         state.docs_panel.search.drag_selection(char_idx);
         *dirty = true;
@@ -147,6 +156,14 @@ pub(crate) fn handle_docs_selection_drag(
     dirty: &mut bool,
 ) -> bool {
     if state.docs.is_preview_dragging() {
+        if state.overlay.is_some()
+            || !docs_active(state, view)
+            || state.docs_panel.mode != DocsMode::Editor
+        {
+            state.docs.finish_preview_selection();
+            *dirty = true;
+            return true;
+        }
         let inner = ui::right_panel::docs::frame::docs_main_rect(view.right_panel, state);
         if inner.width > 0 && inner.height > 0 {
             let row = mouse.row.clamp(inner.y, inner.bottom() - 1) - inner.y;
@@ -156,10 +173,13 @@ pub(crate) fn handle_docs_selection_drag(
         }
         return true;
     }
+    if state.overlay.is_some() {
+        return false;
+    }
     let Some(selection) = state.selection else {
         return false;
     };
-    if selection.pane() != state.docs.id() {
+    if selection.pane() != state.docs.id() || !selection.is_dragging() {
         return false;
     }
     let inner = ui::right_panel::docs::frame::docs_main_rect(view.right_panel, state);
@@ -273,44 +293,60 @@ pub(crate) fn handle_docs_wheel(
     if !docs_active(state, view) {
         return;
     }
-    if state.docs_panel.mode == DocsMode::Editor
-        && let Some(delta) = vertical_wheel_delta(mouse.kind)
-    {
-        let area = ui::right_panel::docs::frame::docs_main_rect(view.right_panel, state);
-        if let Some(panel) = ui::right_panel::prompt::paste_layout(&state.docs, area)
-            && panel.rect.contains((mouse.column, mouse.row).into())
-        {
-            if state.docs.text_paste_panel().is_some()
-                && state
-                    .docs
-                    .text_paste_scroll(delta, panel.start, panel.visible)
+    if state.docs_panel.mode == DocsMode::Editor {
+        if let Some(delta) = vertical_wheel_delta(mouse.kind) {
+            let area = ui::right_panel::docs::frame::docs_main_rect(view.right_panel, state);
+            if let Some(panel) = ui::right_panel::prompt::paste_layout(&state.docs, area)
+                && panel.rect.contains((mouse.column, mouse.row).into())
             {
-                *dirty = true;
+                if state.docs.text_paste_panel().is_some()
+                    && state
+                        .docs
+                        .text_paste_scroll(delta, panel.start, panel.visible)
+                {
+                    *dirty = true;
+                }
+                return;
             }
-            return;
+            if let Some(panel) = ui::right_panel::prompt::mention_layout(&state.docs, area)
+                && panel.rect.contains((mouse.column, mouse.row).into())
+            {
+                if state.docs.mention_scroll(delta, panel.start) {
+                    *dirty = true;
+                }
+                return;
+            }
+            if let Some(panel) = ui::right_panel::prompt::refer_layout(&state.docs, area)
+                && panel.rect.contains((mouse.column, mouse.row).into())
+            {
+                if state.docs.refer_scroll(delta, panel.start) {
+                    *dirty = true;
+                }
+                return;
+            }
+            if let Some(panel) = ui::right_panel::prompt::slash_layout(&state.docs, area)
+                && panel.rect.contains((mouse.column, mouse.row).into())
+            {
+                if state.docs.slash_scroll(delta, panel.start) {
+                    *dirty = true;
+                }
+                return;
+            }
+            if let Some(panel) = ui::right_panel::prompt::panel_layout(&state.docs, area)
+                && panel.rect.contains((mouse.column, mouse.row).into())
+            {
+                if state.docs.panel_scroll(delta, panel.start) {
+                    *dirty = true;
+                }
+                return;
+            }
         }
-        if let Some(panel) = ui::right_panel::prompt::mention_layout(&state.docs, area)
-            && panel.rect.contains((mouse.column, mouse.row).into())
-        {
-            if state.docs.mention_scroll(delta, panel.start) {
-                *dirty = true;
-            }
-            return;
-        }
-        if let Some(panel) = ui::right_panel::prompt::refer_layout(&state.docs, area)
-            && panel.rect.contains((mouse.column, mouse.row).into())
-        {
-            if state.docs.refer_scroll(delta, panel.start) {
-                *dirty = true;
-            }
-            return;
-        }
-        if let Some(panel) = ui::right_panel::prompt::panel_layout(&state.docs, area)
-            && panel.rect.contains((mouse.column, mouse.row).into())
-        {
-            if state.docs.panel_scroll(delta, panel.start) {
-                *dirty = true;
-            }
+        if ui::right_panel::docs::frame::docs_command_panel_contains(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+        ) {
             return;
         }
     }
@@ -358,6 +394,17 @@ pub(crate) fn handle_docs_hover(
             return true;
         }
         if let Some(index) =
+            ui::right_panel::prompt::mention_item_at(&state.docs, area, mouse.column, mouse.row)
+        {
+            if state.docs.mention_set_active(index) {
+                *dirty = true;
+            }
+            if update::clear_tooltip(state) {
+                *dirty = true;
+            }
+            return true;
+        }
+        if let Some(index) =
             ui::right_panel::prompt::refer_item_at(&state.docs, area, mouse.column, mouse.row)
         {
             if state.docs.refer_set_active(index) {
@@ -369,9 +416,9 @@ pub(crate) fn handle_docs_hover(
             return true;
         }
         if let Some(index) =
-            ui::right_panel::prompt::mention_item_at(&state.docs, area, mouse.column, mouse.row)
+            ui::right_panel::prompt::slash_item_at(&state.docs, area, mouse.column, mouse.row)
         {
-            if state.docs.mention_set_active(index) {
+            if state.docs.slash_set_active(index) {
                 *dirty = true;
             }
             if update::clear_tooltip(state) {
@@ -385,6 +432,17 @@ pub(crate) fn handle_docs_hover(
             if state.docs.panel_set_active(index) {
                 *dirty = true;
             }
+            if update::clear_tooltip(state) {
+                *dirty = true;
+            }
+            return true;
+        }
+        if ui::right_panel::docs::frame::docs_command_panel_contains(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+        ) {
             if update::clear_tooltip(state) {
                 *dirty = true;
             }

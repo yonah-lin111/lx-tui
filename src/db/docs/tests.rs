@@ -83,10 +83,13 @@ fn docs_folder_and_item_crud_and_cascade_work() {
 
     let root = db.create_doc_folder(None, "Notes").expect("root folder");
     let sub = db.create_doc_folder(Some(root), "Sub").expect("sub folder");
+    let leaf = db
+        .create_doc_folder(Some(sub), "Leaf")
+        .expect("level-3 leaf folder");
 
-    // 拒绝第 3 层文件夹。
+    // 拒绝第 4 层文件夹。
     assert!(matches!(
-        db.create_doc_folder(Some(sub), "TooDeep"),
+        db.create_doc_folder(Some(leaf), "TooDeep"),
         Err(DbError::DepthExceeded)
     ));
     assert!(matches!(
@@ -136,8 +139,9 @@ fn docs_folder_and_item_crud_and_cascade_work() {
     assert!(matches!(db.move_doc(9999, None), Err(DbError::DocMissing)));
 
     let folders = db.list_doc_folders().expect("list folders");
-    assert_eq!(folders.len(), 2);
+    assert_eq!(folders.len(), 3);
     assert_eq!(folders[1].name, "Renamed Sub");
+    assert_eq!(folders[2].name, "Leaf");
     let docs = db.list_docs().expect("list docs");
     assert_eq!(docs.len(), 2);
     assert_eq!(docs[0].folder_id, Some(root));
@@ -156,39 +160,49 @@ fn docs_folder_and_item_crud_and_cascade_work() {
 }
 
 #[test]
-fn move_doc_folder_enforces_two_level_and_children_constraints() {
+fn move_doc_folder_enforces_three_level_and_cycle_constraints() {
     let db = Database::open_in_memory().expect("in-memory db");
 
     let f1 = db.create_doc_folder(None, "F1").expect("f1");
     let f2 = db.create_doc_folder(None, "F2").expect("f2");
     let f3 = db.create_doc_folder(None, "F3").expect("f3");
-    let sub1 = db.create_doc_folder(Some(f1), "Sub1").expect("sub1");
+    let _sub1 = db.create_doc_folder(Some(f1), "Sub1").expect("sub1");
+    let deep_root = db.create_doc_folder(None, "DeepRoot").expect("deep root");
+    let deep_sub = db
+        .create_doc_folder(Some(deep_root), "DeepSub")
+        .expect("deep sub");
+    let deep_leaf = db
+        .create_doc_folder(Some(deep_sub), "DeepLeaf")
+        .expect("deep leaf");
 
-    // 移入自身被拒。
+    // 移入自身或后代被拒。
     assert!(matches!(
         db.move_doc_folder(f1, Some(f1)),
         Err(DbError::DepthExceeded)
     ));
-
-    // 含子文件夹不能整体移入另一文件夹。
     assert!(matches!(
-        db.move_doc_folder(f1, Some(f2)),
+        db.move_doc_folder(deep_root, Some(deep_leaf)),
+        Err(DbError::DepthExceeded)
+    ));
+
+    // 高度为 1 的子树 F1(->Sub1) 可整体移入根层 F2（形成 3 层：F2 -> F1 -> Sub1）。
+    db.move_doc_folder(f1, Some(f2)).expect("f1 into f2");
+    // 已占满 3 层时，再把 F2 移入 F3 会超限。
+    assert!(matches!(
+        db.move_doc_folder(f2, Some(f3)),
         Err(DbError::FolderHasChildren)
     ));
-
-    // 子文件夹不能直接移入另一根层文件夹，但可移回根层。
+    // 叶节点移入第 3 层 deep_leaf 会超限。
     assert!(matches!(
-        db.move_doc_folder(sub1, Some(f2)),
+        db.move_doc_folder(f3, Some(deep_leaf)),
         Err(DbError::DepthExceeded)
     ));
-    db.move_doc_folder(sub1, None).expect("sub1 to root");
+    // 叶节点可移入第 2 层 deep_sub 成为第 3 层。
+    db.move_doc_folder(f3, Some(deep_sub))
+        .expect("f3 into deep_sub");
+    // 第 2 层移回根层成功。
+    db.move_doc_folder(f1, None).expect("f1 back to root");
 
-    // 根层无子文件夹的 F2 可移入 F3；再尝试将 F1 移入已成为子层的 F2 应被拒。
-    db.move_doc_folder(f2, Some(f3)).expect("f2 into f3");
-    assert!(matches!(
-        db.move_doc_folder(f1, Some(f2)),
-        Err(DbError::DepthExceeded)
-    ));
     assert!(matches!(
         db.move_doc_folder(f1, Some(9999)),
         Err(DbError::FolderMissing)
@@ -196,5 +210,24 @@ fn move_doc_folder_enforces_two_level_and_children_constraints() {
     assert!(matches!(
         db.move_doc_folder(9999, None),
         Err(DbError::FolderMissing)
+    ));
+}
+
+#[test]
+fn move_doc_folder_guards_against_corrupted_cyclic_subtree() {
+    let db = Database::open_in_memory().expect("in-memory db");
+    let f1 = db.create_doc_folder(None, "F1").expect("f1");
+    let f2 = db.create_doc_folder(Some(f1), "F2").expect("f2");
+    let target = db.create_doc_folder(None, "Target").expect("target");
+    // 人工注入成环数据（f1 -> f2 -> f1），验证子树高度递归有深度守卫不会栈溢出。
+    db.conn
+        .execute(
+            "UPDATE docs_folder SET parent_id = ?1 WHERE id = ?2",
+            rusqlite::params![f2, f1],
+        )
+        .expect("inject cycle");
+    assert!(matches!(
+        db.move_doc_folder(f1, Some(target)),
+        Err(DbError::DepthExceeded)
     ));
 }

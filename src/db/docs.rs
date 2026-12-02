@@ -57,21 +57,12 @@ impl Database {
             .map_err(DbError::from)
     }
 
-    /// 新建 Docs 文件夹；`parent_id` 必须为根层文件夹（嵌套最多 2 层）。
+    /// 新建 Docs 文件夹；支持最多 3 层文件夹嵌套（深度 0/1/2）。
     pub fn create_doc_folder(&self, parent_id: Option<i64>, name: &str) -> Result<i64> {
         let transaction = self.write_transaction()?;
         if let Some(pid) = parent_id {
-            let nested_parent: Option<Option<i64>> = transaction
-                .query_row(
-                    "SELECT parent_id FROM docs_folder WHERE id = ?1",
-                    params![pid],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(nested_parent) = nested_parent else {
-                return Err(DbError::FolderMissing);
-            };
-            if nested_parent.is_some() {
+            let parent_depth = folder_depth_tx(&transaction, pid)?;
+            if parent_depth >= 2 {
                 return Err(DbError::DepthExceeded);
             }
         }
@@ -107,44 +98,31 @@ impl Database {
 
     /// 移动 Docs 文件夹到指定父文件夹（None 回根层）。
     ///
-    /// 2 层上限校验：被拖文件夹不能移入自身、不能含子文件夹、不能本身为子文件夹移入另一文件夹，
-    /// 目标文件夹必须为根层。
+    /// 3 层上限校验：禁止移入自身或其后代（防止成环），且 `目标深度 + 1 + 被拖子树高度 <= 2`。
     pub fn move_doc_folder(&self, id: i64, parent_id: Option<i64>) -> Result<()> {
         let transaction = self.write_transaction()?;
-        let dragged_parent: Option<Option<i64>> = transaction
+        let exists: Option<i64> = transaction
             .query_row(
-                "SELECT parent_id FROM docs_folder WHERE id = ?1",
+                "SELECT id FROM docs_folder WHERE id = ?1",
                 params![id],
                 |row| row.get(0),
             )
             .optional()?;
-        let Some(dragged_parent) = dragged_parent else {
+        if exists.is_none() {
             return Err(DbError::FolderMissing);
-        };
+        }
         if let Some(target) = parent_id {
             if target == id {
                 return Err(DbError::DepthExceeded);
             }
-            let has_children: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM docs_folder WHERE parent_id = ?1)",
-                params![id],
-                |row| row.get(0),
-            )?;
-            if has_children {
-                return Err(DbError::FolderHasChildren);
-            }
-            let target_parent: Option<Option<i64>> = transaction
-                .query_row(
-                    "SELECT parent_id FROM docs_folder WHERE id = ?1",
-                    params![target],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(target_parent) = target_parent else {
-                return Err(DbError::FolderMissing);
-            };
-            if target_parent.is_some() || dragged_parent.is_some() {
-                return Err(DbError::DepthExceeded);
+            let target_depth = folder_depth_checking_cycle_tx(&transaction, target, id)?;
+            let subtree_height = folder_subtree_height_tx(&transaction, id, 0)?;
+            if target_depth + 1 + subtree_height > 2 {
+                return Err(if subtree_height > 0 {
+                    DbError::FolderHasChildren
+                } else {
+                    DbError::DepthExceeded
+                });
             }
         }
         transaction.execute(
@@ -238,6 +216,66 @@ impl Database {
             .execute("DELETE FROM docs_item WHERE id = ?1", params![id])?;
         Ok(())
     }
+}
+
+fn folder_depth_tx(transaction: &rusqlite::Transaction<'_>, folder_id: i64) -> Result<usize> {
+    folder_depth_checking_cycle_tx(transaction, folder_id, -1)
+}
+
+fn folder_depth_checking_cycle_tx(
+    transaction: &rusqlite::Transaction<'_>,
+    folder_id: i64,
+    forbidden_ancestor: i64,
+) -> Result<usize> {
+    let mut current = Some(folder_id);
+    let mut depth = 0usize;
+    let mut hops = 0usize;
+    while let Some(id) = current {
+        if id == forbidden_ancestor {
+            return Err(DbError::DepthExceeded);
+        }
+        let parent: Option<Option<i64>> = transaction
+            .query_row(
+                "SELECT parent_id FROM docs_folder WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(parent) = parent else {
+            return Err(DbError::FolderMissing);
+        };
+        if parent.is_none() {
+            return Ok(depth);
+        }
+        depth += 1;
+        hops += 1;
+        if hops > 16 {
+            return Err(DbError::DepthExceeded);
+        }
+        current = parent;
+    }
+    Err(DbError::FolderMissing)
+}
+
+fn folder_subtree_height_tx(
+    transaction: &rusqlite::Transaction<'_>,
+    root_id: i64,
+    depth_guard: usize,
+) -> Result<usize> {
+    if depth_guard > 16 {
+        return Err(DbError::DepthExceeded);
+    }
+    let mut statement = transaction.prepare("SELECT id FROM docs_folder WHERE parent_id = ?1")?;
+    let children: Vec<i64> = statement
+        .query_map(params![root_id], |row| row.get(0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    drop(statement);
+    let mut max_child = 0usize;
+    for child in children {
+        let h = 1 + folder_subtree_height_tx(transaction, child, depth_guard + 1)?;
+        max_child = max_child.max(h);
+    }
+    Ok(max_child)
 }
 
 #[cfg(test)]

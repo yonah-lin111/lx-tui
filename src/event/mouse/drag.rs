@@ -489,6 +489,8 @@ pub(crate) fn handle_mouse_drag(
         && state.lx_input_drag.is_none()
         && !state.todo_input_drag
         && state.ask_input_drag.is_none()
+        && !state.docs.is_preview_dragging()
+        && !state.prompt.is_preview_dragging()
         && let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row)
         && forward_pane_mouse_event(state, sessions, pane, inner, mouse)
     {

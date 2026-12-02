@@ -39,12 +39,11 @@ pub fn commit_editing_doc(state: &mut AppState) {
     }));
 }
 
-/// 立即保存（工具栏保存点 `●`）：粘贴提案开放时忽略。
+/// 立即保存（工具栏保存点 `●`）：粘贴提案开放时忽略；不提前置已保存，等待落库回执确认。
 pub fn save_docs_now(state: &mut AppState) {
     if !docs_item_editing(state) || state.docs.paste_proposal_open() {
         return;
     }
-    state.docs.mark_saved();
     commit_editing_doc(state);
 }
 
@@ -53,7 +52,8 @@ pub fn save_docs_shortcut(state: &mut AppState) {
     save_docs_now(state);
 }
 
-/// DB 保存成功回执：更新树中正文与时间戳、清除待确认标记，并在修订号匹配时确认保存点。
+/// DB 保存成功回执：更新树中正文与时间戳、清除待确认标记，并在修订号匹配时确认保存点；
+/// 若当前正编辑同一文档且已有更新修订，则不覆盖树中较新的本地正文也不清除待确认保护。
 pub fn mark_doc_persisted(
     state: &mut AppState,
     id: i64,
@@ -62,15 +62,21 @@ pub fn mark_doc_persisted(
     editor: PaneId,
     revision: u64,
 ) -> bool {
+    let editing_this = state.docs_panel.editing == Some(id);
+    let confirmed = editing_this && state.docs.id() == editor && state.docs.confirm_saved(revision);
+    let is_latest = !editing_this
+        || confirmed
+        || (state.docs.id() == editor && state.docs.revision() == revision);
     let mut found = false;
     if let Some(item) = state.docs_panel.tree.item_mut(id) {
-        item.content = content.to_string();
-        item.updated_at = updated_at;
+        if is_latest {
+            item.content = content.to_string();
+            item.updated_at = updated_at;
+        }
         found = true;
     }
-    state.docs_panel.clear_pending(id);
-    if state.docs.id() == editor && state.docs_panel.editing == Some(id) {
-        state.docs.confirm_saved(revision);
+    if is_latest {
+        state.docs_panel.clear_pending(id);
     }
     found
 }

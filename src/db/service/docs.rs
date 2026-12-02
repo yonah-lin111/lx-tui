@@ -10,7 +10,14 @@ use crate::app::update;
 use crate::ui::text;
 
 use super::Persistence;
-use super::workspace::move_reject_message;
+
+fn docs_move_reject_message(error: &crate::db::DbError) -> &'static str {
+    match error {
+        crate::db::DbError::DepthExceeded => text::TOAST_DOCS_MOVE_DEPTH,
+        crate::db::DbError::FolderHasChildren => text::TOAST_DOCS_MOVE_NESTED,
+        _ => text::TOAST_PROMPT_MOVE_FAILED,
+    }
+}
 
 /// 是否属于 Docs 持久化效应。
 pub(super) fn handles(effect: &Effect) -> bool {
@@ -83,7 +90,7 @@ impl Persistence {
                         anchor,
                         Toast::new(
                             ToastKind::Danger,
-                            move_reject_message(error),
+                            docs_move_reject_message(error),
                             anchor,
                             Instant::now(),
                         ),
@@ -125,7 +132,7 @@ impl Persistence {
                         anchor,
                         Toast::new(
                             ToastKind::Danger,
-                            move_reject_message(error),
+                            docs_move_reject_message(error),
                             anchor,
                             Instant::now(),
                         ),
@@ -156,7 +163,7 @@ impl Persistence {
                             Instant::now(),
                         ),
                     );
-                    false
+                    true
                 }
             }
         }

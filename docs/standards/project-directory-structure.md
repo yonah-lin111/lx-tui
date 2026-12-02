@@ -61,7 +61,7 @@ lx-tui/
                                 跨日顺延与周带投影（schedule.rs）
       prompt/                   Prompt 纯状态与纯几何：编辑器/页/树/视口、`geometry.rs`（app 使用的 gutter、
                                 列表头高度、`PromptBodySplit` 与 `prompt_body_split`；UI 从 app 重导出）
-      docs/                     全局 Docs 笔记管理器纯状态：2 层文件夹树（tree.rs）、视图/防抖/暂存（panel.rs）、
+      docs/                     全局 Docs 笔记管理器纯状态：3 层文件夹树（tree.rs）、视图/防抖/暂存（panel.rs）、
                                 持久化效应（effects.rs）
       update/                   行为到状态的转换（含 update/pane/popups.rs：lx 输入框浮层更新；
                                 update/pane/task_page.rs：后台任务页按键与关闭；
@@ -100,7 +100,7 @@ lx-tui/
                                 全局 Web 面板体（web.rs，复用 `ui::main_content::lx`）、
                                 右栏通用几何（geometry.rs：border/header/toolbar/divider/body rect）
       right_panel/docs/         全局 Docs 面板渲染：工具栏/标题/主渲染（mod.rs）、几何（geometry.rs）、
-                                2 层树视图（tree.rs）、命中与滚动条导出（frame.rs）
+                                3 层树视图（tree.rs）、命中与滚动条导出（frame.rs）
       right_panel/todo/         右侧 Todo 面板渲染：面板布局与几何命中（todo.rs）、单条与聚合组树形连接符渲染（item.rs）、
                                 7 日周感知带与顺延横幅（schedule.rs）
       right_panel/prompt/       Prompt 编辑器渲染：mod.rs、frame.rs（几何/命中 helper）、geometry.rs（prompt 专属几何，
@@ -137,7 +137,7 @@ lx-tui/
     db/                         SQLite 持久层：工作区信任、提示词/文件夹、聊天会话 CRUD（唯一使用 rusqlite 的模块）
       paths.rs                  数据库目录/路径解析、linked worktree 隔离与同源宿主 `LX_TUI_HOST_DB` 继承
       migration.rs              Schema 迁移（v4~v48，含 v48 全局 Docs 建表）：建表、表重建、数据回填与 `user_version` 推进
-      docs.rs                   全局 Docs 文件夹与单正文文档条目 CRUD（2 层文件夹约束与级联删除）
+      docs.rs                   全局 Docs 文件夹与单正文文档条目 CRUD（3 层文件夹约束与级联删除）
       external_agents.rs        外部 Agent 本地 SQLite 会话库的非阻塞只读查询（opencode / agy / lx）
       chat.rs                   聊天会话/消息/内容块读写与按序加载
       chat/attachment.rs        消息附件（文件/文件夹/图片引用元数据与会话归档图片路径）读写与按需加载
@@ -217,7 +217,9 @@ lx-tui/
                                 （详见 `docs/web/web-deepseek.md`、`docs/web/web-gemini.md`、`docs/web/web-grok.md`）
     settings/                   设置与命令文件持久化，及本地回环设置 Web 服务
       commands.rs               自定义命令 Markdown 文件的读写
+      docs_commands.rs          全局 Docs `/` 自定义纯 Markdown 命令存储（`command/docsMD`）
       service.rs                回环 HTTP 服务：静态设置页、JSON API 与事件投递（路由 async，禁止在运行时内再建运行时）
+      service/docs_commands.rs  Docs `/` 自定义纯 Markdown 命令 HTTP API（`/api/docs-commands*`）
       service/models/           模型设置与 Quick Connect API：GET/PUT `/api/models/settings`、POST `/api/models/fetch`（mod.rs）、
                                 `/api/models/connect/*` 预设保存/断开与 OAuth 授权流（connect.rs）
       service/usage.rs          模型用量统计看板 API：GET `/api/usage/overview` 与 GET `/api/usage/logs`
@@ -234,7 +236,9 @@ lx-tui/
     theme.css                   可选 Glass 主题：令牌、壁纸与 `html[data-theme="glass"]` 覆盖
     home.js                     Home Todo 摘要卡：读取 `/api/todo/home`、渲染计数与条目、转交 Todo 搜索
     settings.css                Settings 视图样式（按 media 挂起）
-    settings.js                 设置页骨架与 General / Commands 业务
+    settings.js                 设置页骨架、侧栏分组、操作条与 General 业务
+    settings_commands.js        设置页 Right Panel -> Prompt 自定义斜杠命令视图脚本
+    settings_docs.js            设置页 Right Panel -> Docs 全局纯 Markdown `/` 模板视图脚本
     settings_models_card.js     设置页模型卡片、单价、模态与思考等级编辑组件
     settings_models.js          设置页 Models 视图脚本
     settings_connect.js         设置页 Quick Connect 视图脚本

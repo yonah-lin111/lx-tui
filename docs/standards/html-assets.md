@@ -23,7 +23,10 @@ assets/
   home_charts.js          Home 52 周使用热力图渲染（分位数 5 级色阶、悬停明细与点击下钻 Usage 单日）
   home.js                 Home 聚合仪表盘控制器（读取 `/api/home`，驱动 Editorial Hero / 4 格 KPI / 52 周热力图 / Focus Todos / Runtime & Settings，处理 `Tokens/Requests` 与 `7d/30d` 切换、下钻 Usage 单日与 Todo 搜索）
   settings.css            Settings 视图样式（非当前视图时以 media="not all" 挂起）
-  settings.js             设置页骨架与 General / Right Panel（Prompt / Todo）业务（首次进入 Settings 视图才初始化）
+  settings_paste.js       General 页粘贴菜单自定义项编辑组件
+  settings.js             设置页骨架、侧栏分组、操作条与 General 业务（首次进入 Settings 视图才初始化）
+  settings_commands.js    Right Panel -> Prompt 自定义斜杠命令管理（`command/{agentMD,agentBlock}`）
+  settings_docs.js        Right Panel -> Docs 全局纯 Markdown `/` 模板管理（`command/docsMD`）
   settings_todo_types.js  Right Panel -> Todo 页 Todo 类型前缀（内置只读类型、自定义类型与预设调色板）
   settings_models_card.js 模型卡片渲染、单价（Pricing）、模态与思考等级编辑组件
   settings_models.js      Models 视图脚本（全局草稿、供应商编辑与保存）
@@ -49,7 +52,7 @@ assets/
 - 文件名使用小写 `snake_case`，一名一页；同一页面的 HTML / CSS / JS 共用词干（`<name>.html` / `.css` / `.js`）。
 - `web.html` 是唯一 HTML 文档：`GET /`、`GET /settings`、`GET /usage`、`GET /todo` 都返回它，前端读取 `location.pathname` / `location.hash` 决定初始视图；页面内顶部 bar 用 hash（`#/`、`#/settings`、`#/usage`、`#/todo`）切换，旧地址启动时规范化为 `/?token=...#/<view>`。
 - **视图级样式隔离**：`home.css`、`settings.css`、`usage.css` 与 `todo.css` 都以 `media="not all"` 引入，`web.js` 只切换当前视图样式表的 `media`，多套通用选择器不会同时生效；`web.css` 只放全局外壳、共享反馈组件、统一滚动条与全局 `.hidden`，`.select-*` 等存在视图差异的样式仍留在各自视图 CSS。视图 CSS 不得再重复定义这些全局能力；`home.css` / `todo.css` 为保持视图隔离刻意重复必要的图表/tooltip 样式，修改任一侧不得连带另一侧。**主题覆盖集中在 `theme.css`**：全部规则以 `html[data-theme="glass"]` 前缀限定，并在视图样式表之后加载；不得把玻璃主题规则散落到视图 CSS。
-- 单页脚本超过 1000 行时按职责拆分：共享核心与路由固定在 `web.js`，各视图主脚本保留页面骨架与业务函数并暴露 `init<View>View`，其余子视图拆为 `<name>_<section>.js`，均在 `page::asset` 登记并按 HTML 中的顺序加载（`web.js` → `i18n_dict.js` → `i18n.js` → `settings_paste.js` → `settings.js` → `settings_todo_types.js` → `settings_models_card.js` → `settings_models.js` → `settings_connect.js` → `settings_mcp.js` → `settings_skills.js` → `settings_subagents.js` → `settings_sandbox.js` → `settings_hooks_tools.js` → `settings_hooks.js` → `settings_openclaw.js` → `settings_ai_web.js` → `usage_charts.js` → `usage.js` → `todo_charts.js` → `todo.js` → `home_charts.js` → `home.js`）。拆分后的脚本共享同一全局作用域，加载顺序即依赖顺序：后加载文件可调用先加载文件定义的全局函数与变量；`web.js` 必须最先加载，且只定义共享核心与路由，不立即发数据请求。跨文件禁止重复声明顶层 `const` / `let` / `function`。
+- 单页脚本超过 1000 行时按职责拆分：共享核心与路由固定在 `web.js`，各视图主脚本保留页面骨架与业务函数并暴露 `init<View>View`，其余子视图拆为 `<name>_<section>.js`，均在 `page::asset` 登记并按 HTML 中的顺序加载（`web.js` → `i18n_dict.js` → `i18n.js` → `settings_paste.js` → `settings.js` → `settings_commands.js` → `settings_docs.js` → `settings_todo_types.js` → `settings_models_card.js` → `settings_models.js` → `settings_connect.js` → `settings_mcp.js` → `settings_skills.js` → `settings_subagents.js` → `settings_sandbox.js` → `settings_hooks_tools.js` → `settings_hooks.js` → `settings_openclaw.js` → `settings_ai_web.js` → `settings_remote.js` → `usage_charts.js` → `usage.js` → `todo_charts.js` → `todo.js` → `home_charts.js` → `home.js`）。拆分后的脚本共享同一全局作用域，加载顺序即依赖顺序：后加载文件可调用先加载文件定义的全局函数与变量；`web.js` 必须最先加载，且只定义共享核心与路由，不立即发数据请求。跨文件禁止重复声明顶层 `const` / `let` / `function`。
 - **首屏加载态**：`init<View>View` 必须返回首次数据加载 Promise（同步视图除外），由 `web.js` 的顶部进度条 `#page-loading` 等待 settle，进度条最短 180ms、不遮挡内容；数据容器在首次加载时绘制与最终布局同尺寸的局部骨架（骨架原语在 `web.css`），骨架切数据只淡入一次，刷新/筛选保留旧数据。状态指示器（`.action-status`）宽度跟随文案、不预留固定 `min-width`，使用 `tabular-nums` 与 `nowrap`；spinner 只占自身槽位，容器整体右对齐保证右侧按钮位置稳定。已有数据时刷新只转 `.status-spinner`，不得把 `Updated HH:MM:SS` 改成 `Refreshing…`。
 - **结构、样式、脚本分文件维护**：HTML 不含内联 `<style>` / `<script>` 正文，改为 `<link rel="stylesheet" href="/<name>.css">` 与 `<script src="/<name>.js"></script>`。
 - 若确需嵌入非 HTML 资源（图标、字体等二进制），单独放置并以扩展名区分；二进制用 `include_bytes!`，文本用 `include_str!`。

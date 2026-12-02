@@ -28,7 +28,7 @@ pub fn open_docs_item_menu(state: &mut AppState, item_id: i64, anchor: (u16, u16
     }));
 }
 
-/// Docs 文件夹行右键菜单：根层含 `New subfolder`，第 2 层仅 `New doc` / `Rename` / `Delete`。
+/// Docs 文件夹行右键菜单：根层与第 2 层含 `New subfolder`，第 3 层仅 `New doc` / `Rename` / `Delete`。
 pub fn open_docs_folder_menu(state: &mut AppState, folder_id: i64, anchor: (u16, u16)) {
     if state.docs_panel.tree.folder(folder_id).is_none() {
         return;

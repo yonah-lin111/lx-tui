@@ -65,6 +65,9 @@ pub(crate) fn render_body(
     match mode {
         DocsMode::Tree => focused.then_some(tree_cursor).flatten(),
         DocsMode::Editor => {
+            if text_area.width == 0 || text_area.height == 0 {
+                return None;
+            }
             let (row, col) = focused.then(|| state.docs.cursor_cell()).flatten()?;
             Some((
                 text_area.x + col.min(text_area.width.saturating_sub(1)),
@@ -155,20 +158,15 @@ fn render_title_row(buf: &mut Buffer, area: Rect, state: &AppState, mode: DocsMo
     let Some(doc_id) = state.docs_panel.editing else {
         return;
     };
-    let Some(title) = state
-        .docs_panel
-        .tree
-        .item(doc_id)
-        .map(|item| item.name.as_str())
-    else {
+    let Some(path) = state.docs_panel.tree.doc_path(doc_id) else {
         return;
     };
     let start_x = area.x.saturating_add(1);
     let max_width = usize::from(area.width.saturating_sub(2));
-    if max_width == 0 || title.is_empty() {
+    if max_width == 0 || path.is_empty() {
         return;
     }
-    let clipped = text::truncate_to_width(title, max_width);
+    let clipped = text::truncate_left_to_width(&path, max_width);
     buf.set_stringn(
         start_x,
         area.y,

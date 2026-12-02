@@ -181,7 +181,7 @@ pub fn slash_filter(custom: &[SlashItem], context: SlashContext, query: &str) ->
 
 /// 短名优先的模糊打分；分层与数值对齐 `mention_score`（文件名优先）：
 /// 精确 > 短名前缀 > 长名前缀 > 短名包含 > 短名子序列 > 长名包含 > 长名子序列。
-fn slash_score(item: &SlashItem, query: &str) -> u32 {
+pub(super) fn slash_score(item: &SlashItem, query: &str) -> u32 {
     if query.is_empty() {
         return 1;
     }
@@ -267,6 +267,7 @@ pub fn slash_insertion(item: &SlashItem) -> Option<(String, usize)> {
             let (content, cursor) = slash_template_content(*id);
             Some((content.to_string(), cursor))
         }
+        SlashInsertion::DocsBuiltin(id) => Some(super::docs_slash_content(*id)),
         SlashInsertion::Raw(body) => Some((body.clone(), body.len())),
         SlashInsertion::AgentBlock {
             command,
@@ -400,6 +401,8 @@ pub struct TodoChooserEntry {
 pub enum SlashInsertion {
     /// 内置命令：整行替换为内置模板块，光标落在标题占位符内。
     BuiltinTemplate(SlashCommandId),
+    /// Docs 内置纯 Markdown 模板：整行替换为纯 Markdown 并把光标落到预定偏移。
+    DocsBuiltin(super::DocsSlashId),
     /// 自定义 Markdown：整行替换为正文，光标落在正文末尾。
     Raw(String),
     /// 自定义模板块：整行替换为 `&&& <name> --start/--end` 块，光标落在标题内。

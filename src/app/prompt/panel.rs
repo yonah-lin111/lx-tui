@@ -441,6 +441,26 @@ impl Prompt {
                 let Some((content, cursor)) = markdown::slash_insertion(&item) else {
                     return false;
                 };
+                let (content, cursor) = match &item.insertion {
+                    markdown::SlashInsertion::Raw(_) => {
+                        let sanitized = super::text::sanitize(&content);
+                        let end = sanitized.len();
+                        (sanitized, end)
+                    }
+                    _ => {
+                        let split = cursor.min(content.len());
+                        if content.is_char_boundary(split) {
+                            let head = super::text::sanitize(&content[..split]);
+                            let tail = super::text::sanitize(&content[split..]);
+                            let next_cursor = head.len();
+                            (format!("{head}{tail}"), next_cursor)
+                        } else {
+                            let sanitized = super::text::sanitize(&content);
+                            let end = sanitized.len();
+                            (sanitized, end)
+                        }
+                    }
+                };
                 self.slash = None;
                 self.break_group();
                 self.record(EditKind::Other);
@@ -718,9 +738,22 @@ impl Prompt {
     /// 同步：光标离开该行或该行文本变化即关闭（对齐 lx-agent 的二级面板同步），
     /// 关闭不改文本（`Esc` 同样只关闭）。
     pub(super) fn refresh_slash_panel(&mut self) {
-        if !self.features.slash {
-            self.slash = None;
-            return;
+        match self.features.slash {
+            super::SlashMode::None => {
+                self.slash = None;
+                return;
+            }
+            super::SlashMode::Docs => {
+                let masked = crate::app::paste::mask_pasted_text(&self.text);
+                let Some(trigger) = markdown::slash_trigger(&masked, self.cursor) else {
+                    self.slash = None;
+                    return;
+                };
+                let items = markdown::docs_slash_filter(&self.custom, &trigger.query);
+                self.apply_slash_items(trigger, items);
+                return;
+            }
+            super::SlashMode::Prompt => {}
         }
         let masked = crate::app::paste::mask_pasted_text(&self.text);
         if self.worktree_chooser_open() {
@@ -771,6 +804,19 @@ impl Prompt {
             unclosed_block: scan.spans.iter().any(|span| !span.closed),
             page_todo_bound: self.page_todo_bound,
         };
+        let items = markdown::slash_filter(&self.custom, context, &trigger.query);
+        self.apply_slash_items(trigger, items);
+    }
+
+    fn apply_slash_items(
+        &mut self,
+        trigger: markdown::SlashTrigger,
+        items: Vec<markdown::SlashItem>,
+    ) {
+        if items.is_empty() {
+            self.slash = None;
+            return;
+        }
         let line_changed =
             self.slash.as_ref().map(|panel| panel.trigger().line_start) != Some(trigger.line_start);
         let query_changed = self
@@ -778,11 +824,6 @@ impl Prompt {
             .as_ref()
             .map(|panel| panel.trigger().query.as_str())
             != Some(trigger.query.as_str());
-        let items = markdown::slash_filter(&self.custom, context, &trigger.query);
-        if items.is_empty() {
-            self.slash = None;
-            return;
-        }
         // 触发所在行或过滤词变化时，对齐 codex 重置高亮至首项 (0)；未变时保留原高亮。
         let active = if line_changed || query_changed {
             0

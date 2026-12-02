@@ -27,13 +27,7 @@ pub(super) fn handle_docs_mouse_down_left(
             ui::right_panel::prompt::paste_item_at(&state.docs, main, mouse.column, mouse.row)
         {
             update::select_docs_paste(state, index);
-            *dirty = true;
-            return;
-        }
-        if let Some(index) =
-            ui::right_panel::prompt::refer_item_at(&state.docs, main, mouse.column, mouse.row)
-        {
-            update::select_docs_refer(state, index);
+            update::focus_docs(state);
             *dirty = true;
             return;
         }
@@ -41,6 +35,7 @@ pub(super) fn handle_docs_mouse_down_left(
             ui::right_panel::prompt::mention_tab_at(&state.docs, main, mouse.column, mouse.row)
         {
             update::switch_docs_mention_tab(state, tab);
+            update::focus_docs(state);
             *dirty = true;
             return;
         }
@@ -48,6 +43,23 @@ pub(super) fn handle_docs_mouse_down_left(
             ui::right_panel::prompt::mention_item_at(&state.docs, main, mouse.column, mouse.row)
         {
             update::select_docs_mention(state, index);
+            update::focus_docs(state);
+            *dirty = true;
+            return;
+        }
+        if let Some(index) =
+            ui::right_panel::prompt::refer_item_at(&state.docs, main, mouse.column, mouse.row)
+        {
+            update::select_docs_refer(state, index);
+            update::focus_docs(state);
+            *dirty = true;
+            return;
+        }
+        if let Some(index) =
+            ui::right_panel::prompt::slash_item_at(&state.docs, main, mouse.column, mouse.row)
+        {
+            update::select_docs_slash(state, index);
+            update::focus_docs(state);
             *dirty = true;
             return;
         }
@@ -55,6 +67,7 @@ pub(super) fn handle_docs_mouse_down_left(
             ui::right_panel::prompt::panel_item_at(&state.docs, main, mouse.column, mouse.row)
         {
             update::select_docs_panel(state, index);
+            update::focus_docs(state);
             *dirty = true;
             return;
         }

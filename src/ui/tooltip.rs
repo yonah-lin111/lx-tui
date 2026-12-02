@@ -43,16 +43,8 @@ pub fn render(
         return None;
     }
     let command_panel_open = match state.right_tab {
-        RightTab::Prompt => {
-            state.prompt.mention().is_some()
-                || state.prompt.slash_panel().is_some()
-                || state.prompt.panel().is_some()
-        }
-        RightTab::Docs => {
-            state.docs.mention().is_some()
-                || state.docs.panel().is_some()
-                || state.docs.refer_panel().is_some()
-        }
+        RightTab::Prompt => editor_command_panel_open(&state.prompt),
+        RightTab::Docs => editor_command_panel_open(&state.docs),
         _ => false,
     };
     // 边框按钮提示例外（引用文件夹内容弹窗）：由调用方在浮层之后渲染（覆盖浮层）。
@@ -86,6 +78,16 @@ pub fn render(
         inner,
     );
     Some(area)
+}
+
+/// 编辑器（Prompt / Docs）任意命令浮层面板是否处于打开态。
+fn editor_command_panel_open(editor: &crate::app::prompt::Prompt) -> bool {
+    editor.mention_active()
+        || editor.slash_panel().is_some()
+        || editor.panel().is_some()
+        || editor.refer_panel().is_some()
+        || editor.paste_panel().is_some()
+        || editor.text_paste_panel().is_some()
 }
 
 /// 全部可提示按钮及其矩形；渲染与鼠标命中共用同一几何。

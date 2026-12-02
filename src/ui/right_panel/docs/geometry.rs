@@ -95,7 +95,7 @@ pub fn docs_toolbar_button_rect(
             _ => None,
         },
         DocsMode::Editor => {
-            let save_x = bar.right().checked_sub(2)?;
+            let save_x = bar.right().checked_sub(1)?;
             let mode_rect =
                 (bar.width >= BUTTON_WIDTH).then(|| Rect::new(bar.x, bar.y, BUTTON_WIDTH, 1));
             let save_rect = (save_x >= bar.x.saturating_add(BUTTON_WIDTH + 1))

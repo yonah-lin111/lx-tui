@@ -1,4 +1,4 @@
-//! Docs 树鼠标拖拽归类（reparent）：2 层文件夹嵌套校验与落点实时反显。
+//! Docs 树鼠标拖拽归类（reparent）：3 层文件夹嵌套校验与落点实时反显。
 
 use std::time::Instant;
 
@@ -187,26 +187,19 @@ pub fn docs_drop_container(
             let Some(target) = target else {
                 return Ok(None);
             };
-            if target == id {
+            if state.docs_panel.tree.is_folder_descendant(target, id) {
                 return Err(DocsMoveReject::Noop);
             }
-            if state
-                .docs_panel
-                .tree
-                .folders()
-                .iter()
-                .any(|sub| sub.parent_id == Some(id))
-            {
-                return Err(DocsMoveReject::Nested);
-            }
-            if folder.parent_id.is_some() {
-                return Err(DocsMoveReject::Depth);
-            }
-            let Some(target_folder) = state.docs_panel.tree.folder(target) else {
+            let Some(target_depth) = state.docs_panel.tree.folder_depth(target) else {
                 return Err(DocsMoveReject::Noop);
             };
-            if target_folder.parent_id.is_some() {
-                return Err(DocsMoveReject::Depth);
+            let subtree_height = state.docs_panel.tree.folder_subtree_height(id);
+            if target_depth + 1 + subtree_height > 2 {
+                return Err(if subtree_height > 0 {
+                    DocsMoveReject::Nested
+                } else {
+                    DocsMoveReject::Depth
+                });
             }
             Ok(Some(target))
         }
@@ -215,8 +208,8 @@ pub fn docs_drop_container(
 
 fn show_reject_toast(state: &mut AppState, reason: DocsMoveReject) {
     let message = match reason {
-        DocsMoveReject::Depth => text::TOAST_PROMPT_MOVE_DEPTH,
-        DocsMoveReject::Nested => text::TOAST_PROMPT_MOVE_NESTED,
+        DocsMoveReject::Depth => text::TOAST_DOCS_MOVE_DEPTH,
+        DocsMoveReject::Nested => text::TOAST_DOCS_MOVE_NESTED,
         DocsMoveReject::Noop => return,
     };
     let anchor = Some(state.docs.id());

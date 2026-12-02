@@ -1,4 +1,4 @@
-//! Docs 编辑器按键命令分派、三大面板路由与选区坐标辅助。
+//! Docs 编辑器按键命令分派、命令面板路由与选区坐标辅助。
 
 use crate::app::actions::EditorCommand;
 use crate::app::selection::SelectionUnit;
@@ -25,7 +25,7 @@ pub fn apply_docs_pasted_text(state: &mut AppState, text: String) {
     }
 }
 
-/// Docs 面板按键分派：树视图路由至搜索框与列表导航；编辑视图优先路由至面板（Paste > Mention > Refer > Block），
+/// Docs 面板按键分派：树视图路由至搜索框与列表导航；编辑视图优先路由至面板（Paste > Mention > Refer > Slash > Block），
 /// 再执行常规文本编辑与选区操作。
 pub fn apply_docs_editor(state: &mut AppState, command: EditorCommand) {
     if command == EditorCommand::Escape && crate::app::update::escape_clear_selection(state) {
@@ -142,6 +142,7 @@ fn route_docs_panel(state: &mut AppState, command: &EditorCommand) -> PanelRoute
     }
     let handled = route_docs_mention_panel(state, command)
         || route_docs_refer_panel(state, command)
+        || route_docs_slash_panel(state, command)
         || match command {
             EditorCommand::Up => state.docs.panel_move(-1),
             EditorCommand::Down => state.docs.panel_move(1),
@@ -254,6 +255,16 @@ fn route_docs_refer_panel(state: &mut AppState, command: &EditorCommand) -> bool
     }
 }
 
+fn route_docs_slash_panel(state: &mut AppState, command: &EditorCommand) -> bool {
+    match command {
+        EditorCommand::Up => state.docs.slash_move(-1),
+        EditorCommand::Down => state.docs.slash_move(1),
+        EditorCommand::Newline | EditorCommand::Indent => state.docs.slash_confirm(),
+        EditorCommand::Escape => state.docs.slash_escape(),
+        _ => false,
+    }
+}
+
 /// Docs 编辑器撤销（鼠标工具栏 `[←]`）；返回是否产生变更。
 pub fn undo_docs_editor(state: &mut AppState) -> bool {
     if !super::save::docs_item_editing(state) || !state.docs.can_undo() {
@@ -323,6 +334,11 @@ pub fn wheel_docs_selection(state: &mut AppState, direction: isize, row: u16, co
 pub fn select_docs_refer(state: &mut AppState, index: usize) {
     state.docs.refer_set_active(index);
     let _ = state.docs.refer_confirm();
+}
+
+/// 鼠标点选 Docs `/` 命令候选：确认插入。
+pub fn select_docs_slash(state: &mut AppState, index: usize) {
+    let _ = state.docs.slash_confirm_at(index);
 }
 
 /// 鼠标点选 Docs 粘贴面板操作项。

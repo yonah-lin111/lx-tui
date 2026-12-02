@@ -287,7 +287,9 @@ function makeSelectFactory(aliveMenus) {
     calcCacheHitRate: () => null
   });
   vm.runInContext(
+    'let state = null;\n' +
     read('i18n_dict.js') + '\n' + read('i18n.js') + '\n' +
+    read('settings_commands.js') + '\n' + read('settings_docs.js') + '\n' +
     read('settings_mcp.js') + '\n' + read('settings_skills.js') + '\n' +
     read('settings_sandbox.js') + '\n' + read('settings_openclaw.js') + '\n' +
     read('settings_ai_web.js') + '\n' +
@@ -438,6 +440,31 @@ function makeSelectFactory(aliveMenus) {
     ctx.validateAiWebPromptText('bad\u0085nel'),
     '提示词包含不支持的控制字符'
   );
+
+  // 2g) Docs commands keeps Loading… before state arrives, preserves drafts across lang switch, and closes new draft on Reload(true).
+  ctx.applyWebLanguage('en');
+  ctx.renderDocsCommands();
+  assert.equal(getEl('docs-commands-status').textContent, 'Loading…');
+  ctx.applyWebLanguage('zh');
+  ctx.refreshDocsCommandI18n();
+  assert.equal(getEl('docs-commands-status').textContent, '加载中…');
+  ctx.applyWebLanguage('en');
+  ctx.applyDocsCommandsData([{ name: 'standup', description: 'Daily', body: '## Today' }], true);
+  assert.equal(getEl('docs-commands-status').textContent, '1 command(s)');
+  ctx.newDocsCommand();
+  getEl('docs-cmd-name').value = 'weekly';
+  getEl('docs-cmd-description').value = 'Weekly note';
+  getEl('docs-cmd-body').value = '# Weekly\n';
+  ctx.applyWebLanguage('zh');
+  ctx.refreshDocsCommandI18n();
+  assert.equal(getEl('docs-cmd-name').value, 'weekly');
+  assert.equal(getEl('docs-cmd-body').value, '# Weekly\n');
+  assert.equal(getEl('docs-editor-legend').textContent, '新建命令');
+  assert.equal(ctx.docsCommandsDirty(), true);
+  ctx.applyDocsCommandsData([{ name: 'standup', description: 'Daily', body: '## Today' }], true);
+  assert.equal(getEl('docs-editor').classList.contains('hidden'), true);
+  assert.equal(getEl('docs-editor-empty').classList.contains('hidden'), false);
+  assert.equal(ctx.docsCommandsDirty(), false);
 }).catch((err) => {
   console.error(err);
   process.exit(1);

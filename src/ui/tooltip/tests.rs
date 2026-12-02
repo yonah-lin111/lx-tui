@@ -630,3 +630,82 @@ fn prompt_pin_tooltip_is_hidden_on_right_web_tab() {
     crate::app::update::select_right_tab(&mut state, crate::app::state::RightTab::Web);
     assert_eq!(target_at(&view, &state, SCREEN, pin.x, pin.y), None);
 }
+
+#[test]
+fn render_suppresses_tooltip_when_docs_or_prompt_command_panels_are_open() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Docs;
+    state.set_focus(crate::app::state::FocusedContainer::Docs);
+    crate::app::update::apply_docs_tree(
+        &mut state,
+        vec![],
+        vec![crate::db::DocRecord {
+            id: 1,
+            folder_id: None,
+            name: "Doc".into(),
+            content: String::new(),
+            updated_at: 1,
+        }],
+    );
+    assert!(crate::app::update::edit_docs_item(&mut state, 1));
+    let view = view_for(&state);
+    let now = Instant::now();
+    let anchor = collapse_area(&view, ui::CollapseTarget::Sidebar);
+    let hint = text::tooltip_hint(TooltipTarget::CollapseSidebar, &state);
+    let area = rect(SCREEN, anchor, text::TOOLTIP_TITLE, hint).expect("rect resolves");
+    state.tooltip = Some(Tooltip::new(TooltipTarget::CollapseSidebar, now));
+    assert!(crate::app::update::tick(&mut state, now + TOOLTIP_DELAY));
+
+    let tooltip_visible = |state: &AppState| -> bool {
+        let buf = render_buffer(state);
+        let row: String = (area.x + 1..area.right() - 1)
+            .map(|x| buf[(x, area.y + 1)].symbol())
+            .collect();
+        row.contains(hint)
+    };
+    assert!(tooltip_visible(&state), "无命令面板时 tooltip 正常绘制");
+
+    // Docs `/` 斜杠命令面板打开时必须抑制 tooltip。
+    state.docs.insert_str("/no");
+    assert!(state.docs.slash_panel().is_some());
+    assert!(!tooltip_visible(&state));
+
+    // Docs 文本粘贴提案面板打开时必须抑制 tooltip。
+    state.docs.set_text("");
+    let anchor_zero = crate::app::paste::PasteAnchor {
+        selection: None,
+        cursor: 0,
+    };
+    assert!(state.docs.begin_text_paste(
+        "line1\nline2\nline3\nline4".into(),
+        "line1\nline2\nline3\nline4".into(),
+        anchor_zero,
+    ));
+    assert!(state.docs.text_paste_panel().is_some());
+    assert!(!tooltip_visible(&state));
+    state.docs.text_paste_cancel();
+
+    // Docs 路径粘贴提案面板打开时必须抑制 tooltip。
+    let req = state.docs.begin_paste_read(anchor_zero);
+    assert!(state.docs.paste_stage(
+        req,
+        vec![crate::app::paste::PasteCandidate {
+            path: std::path::PathBuf::from("/tmp/example.txt"),
+            kind: crate::app::paste::PasteCandidateKind::File,
+            reference_ok: true,
+        }],
+    ));
+    assert!(state.docs.paste_panel().is_some());
+    assert!(!tooltip_visible(&state));
+    state.docs.paste_cancel();
+
+    // Prompt 文本粘贴提案面板打开时同样抑制 tooltip。
+    state.right_tab = RightTab::Prompt;
+    assert!(state.prompt.begin_text_paste(
+        "line1\nline2\nline3\nline4".into(),
+        "line1\nline2\nline3\nline4".into(),
+        anchor_zero,
+    ));
+    assert!(state.prompt.text_paste_panel().is_some());
+    assert!(!tooltip_visible(&state));
+}

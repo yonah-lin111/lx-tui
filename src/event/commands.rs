@@ -24,6 +24,51 @@ pub(crate) fn reload_custom_commands(state: &mut AppState, force: bool) -> bool 
     changed
 }
 
+/// 重载 Docs 全局 `/` 自定义纯 Markdown 命令；命令集变化时返回 true。
+pub(crate) fn reload_docs_commands(state: &mut AppState, force: bool) -> bool {
+    if !force {
+        return false;
+    }
+    let (items, _) = docs_commands_for();
+    let changed = items != state.docs.custom_commands().to_vec();
+    state.docs.set_custom_commands(items);
+    changed
+}
+
+/// 装载全局 Docs `/` 自定义纯 Markdown 命令与设置页视图快照。
+pub(crate) fn docs_commands_for() -> (
+    Vec<crate::app::markdown::SlashItem>,
+    Vec<crate::settings::service::DocsCommandView>,
+) {
+    let user_root = match crate::config::user_data_root() {
+        Ok(root) => root,
+        Err(_) => return (Vec::new(), Vec::new()),
+    };
+    let (records, _errors) = crate::settings::docs_commands::list_docs_commands(&user_root);
+    let views = records
+        .iter()
+        .map(crate::settings::service::DocsCommandView::of)
+        .collect();
+    let items = records
+        .iter()
+        .map(|record| {
+            crate::app::markdown::SlashItem::custom_markdown(
+                &record.name,
+                crate::app::markdown::CommandSource::User,
+                crate::app::markdown::SlashScope::Global,
+                &record.body,
+                &record.description,
+            )
+        })
+        .collect();
+    (items, views)
+}
+
+/// 设置页 Docs 命令快照。
+pub(crate) fn docs_command_views() -> Vec<crate::settings::service::DocsCommandView> {
+    docs_commands_for().1
+}
+
 /// 依据显示中 prompt 的工作区装载有效自定义命令与设置页视图快照。
 pub(crate) fn custom_commands_for(
     state: &AppState,

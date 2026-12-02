@@ -611,9 +611,11 @@ function hidePageLoading(seq) {
 function settingsTabFromHash() {
   const rawHash = location.hash.replace(/^#\/?/, '');
   const queryIndex = rawHash.indexOf('?');
-  if (queryIndex < 0) { return ''; }
-  const params = new URLSearchParams(rawHash.slice(queryIndex + 1));
-  return params.get('tab') || '';
+  if (queryIndex >= 0) {
+    const fromHash = new URLSearchParams(rawHash.slice(queryIndex + 1)).get('tab');
+    if (fromHash) { return fromHash; }
+  }
+  return new URLSearchParams(location.search).get('tab') || '';
 }
 
 function viewFromLocation() {

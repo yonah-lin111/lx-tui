@@ -24,6 +24,8 @@ const SCRIPTS: &[&str] = &[
     "i18n.js",
     "settings_paste.js",
     "settings.js",
+    "settings_commands.js",
+    "settings_docs.js",
     "settings_todo_types.js",
     "settings_models_card.js",
     "settings_models.js",
@@ -194,8 +196,10 @@ fn settings_right_panel_group_and_tab_contract() {
         "tab-group-right-panel",
         "side-group-right-panel-children",
         "tab-prompt",
+        "tab-docs",
         "tab-todo",
         "view-prompt",
+        "view-docs",
         "view-todo",
     ] {
         assert!(
@@ -234,6 +238,27 @@ fn settings_right_panel_group_and_tab_contract() {
         "Prompt view labels its first section"
     );
 
+    let docs = view_markup(&html, "view-docs");
+    for id in [
+        "actions-docs",
+        "docs-commands-status",
+        "docs-command-list",
+        "new-docs-command-row",
+        "docs-cmd-resizer",
+        "docs-cmd-name",
+        "docs-cmd-description",
+        "docs-cmd-body",
+    ] {
+        assert!(
+            docs.contains(&format!("id=\"{id}\"")),
+            "view-docs missing Docs command editor DOM id `{id}`"
+        );
+    }
+    assert!(
+        docs.contains("Docs Markdown Templates"),
+        "Docs view labels its templates section"
+    );
+
     let todo = view_markup(&html, "view-todo");
     for id in [
         "todo-type-builtins",
@@ -254,11 +279,21 @@ fn settings_right_panel_group_and_tab_contract() {
     );
 
     let settings_js = read("settings.js");
+    let commands_js = read("settings_commands.js");
+    let docs_js = read("settings_docs.js");
     assert!(
         settings_js.contains("actionBars.prompt")
             && settings_js.contains("actions-prompt")
-            && settings_js.contains("'prompt', 'todo'"),
-        "settings.js wires the Prompt action bar and both sub-tabs"
+            && settings_js.contains("'prompt', 'docs', 'todo'")
+            && !commands_js.contains(".innerHTML")
+            && !commands_js.contains("http://")
+            && !commands_js.contains("https://")
+            && docs_js.contains("actionBars.docs")
+            && docs_js.contains("/api/docs-commands")
+            && !docs_js.contains(".innerHTML")
+            && !docs_js.contains("http://")
+            && !docs_js.contains("https://"),
+        "settings.js, settings_commands.js, and settings_docs.js wire Right Panel action bars and sub-tabs safely"
     );
 }
 

@@ -214,7 +214,7 @@ pub const PROMPT_FOLDER_DEFAULT_NAME: &str = "New folder";
 /// prompt 编辑器空内容时的输入说明占位。
 pub const PROMPT_PLACEHOLDER: &str = "Write your prompt…";
 /// Docs 编辑器空内容时的输入说明占位。
-pub const DOCS_PLACEHOLDER: &str = "Write notes... (# md, @ files)";
+pub const DOCS_PLACEHOLDER: &str = "Write notes... (/ cmd, # md, @)";
 /// 提示词保存失败：内容保留脏状态，自动保存将重试。
 pub const TOAST_PROMPT_SAVE_FAILED: &str = "Prompt save failed; will retry";
 /// Docs 保存失败：内容保留脏状态，自动保存将重试。
@@ -225,6 +225,10 @@ pub const TOAST_PROMPT_MOVE_FAILED: &str = "Failed to move; unchanged";
 pub const TOAST_PROMPT_MOVE_DEPTH: &str = "Cannot move: folders support two levels";
 /// 被拖文件夹内含子文件夹，不能整体移入另一文件夹。
 pub const TOAST_PROMPT_MOVE_NESTED: &str = "Cannot move: folder contains subfolders";
+/// Docs 目标会超过 3 层文件夹上限。
+pub const TOAST_DOCS_MOVE_DEPTH: &str = "Cannot move: folders support three levels";
+/// Docs 被拖文件夹子树过深，移入目标会超过 3 层。
+pub const TOAST_DOCS_MOVE_NESTED: &str = "Cannot move: folder exceeds three-level depth";
 /// 已有未编辑的空页提示。
 pub const TOAST_PAGE_ALREADY_NEW: &str = "Already have a new page";
 /// 新页创建成功提示。

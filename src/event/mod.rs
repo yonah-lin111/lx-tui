@@ -157,11 +157,11 @@ async fn run_loop(
     state.openclaw.used_auto_detect = used_auto_detect;
     // 自定义命令重载触发：启动、切换显示工作区与设置页写入后。
     let mut commands_reload = true;
+    let mut docs_commands_reload = true;
     // skill 目录缓存刷新触发：切换显示工作区与设置页写入后；启动时单独预扫描。
     let mut skills_reload = false;
     let mut last_prompt_workspace = state.prompt_workspace();
     let mut last_docs_key = state.docs_referenced_key();
-    inventory::sync_docs_mentions(state, persistence);
     session::initialize_layout_widths(tui, state, &config)?;
     let (sender, mut receiver) = mpsc::unbounded_channel::<AppEvent>();
     let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
@@ -220,6 +220,7 @@ async fn run_loop(
     chat::hybrid::sync_catalog_to_state(state);
     inventory::initialize_mcp(state, persistence, &mcp_roots);
     inventory::spawn_skills_preload(state, persistence, &sender);
+    inventory::sync_docs_mentions(state, persistence, Some(&sender));
 
     let mut loop_result: io::Result<()> = Ok(());
     while !state.should_quit {
@@ -319,7 +320,7 @@ async fn run_loop(
         let docs_key = state.docs_referenced_key();
         if docs_key != last_docs_key {
             last_docs_key = docs_key;
-            inventory::sync_docs_mentions(state, persistence);
+            inventory::sync_docs_mentions(state, persistence, Some(&sender));
         }
         if commands::sync_docs_mention_root(state) {
             dirty = true;
@@ -333,6 +334,15 @@ async fn run_loop(
             }
         }
         commands_reload = false;
+        if commands::reload_docs_commands(state, docs_commands_reload) {
+            dirty = true;
+            if let Some(service) = settings_service.as_ref() {
+                service.set_docs_commands_snapshot(&commands::docs_command_views());
+            }
+        } else if docs_commands_reload && let Some(service) = settings_service.as_ref() {
+            service.set_docs_commands_snapshot(&commands::docs_command_views());
+        }
+        docs_commands_reload = false;
         if skills_reload {
             skills_reload = false;
             agents_scopes = inventory::agents_md_scopes(state, persistence);

@@ -68,13 +68,7 @@ pub fn show_docs_tree(state: &mut AppState) {
     state.docs_panel.mode = DocsMode::Tree;
     state.docs_panel.editing = None;
     state.docs.clear_panel();
-    if state
-        .selection
-        .as_ref()
-        .is_some_and(|sel| sel.pane() == state.docs.id())
-    {
-        state.selection = None;
-    }
+    clear_docs_selection(state);
     state.prompt_resize_pending = true;
     if let Some(target) = state.docs_panel.tree_restore_target() {
         select_docs_item(state, target);
@@ -96,24 +90,41 @@ pub fn toggle_docs_panel_mode(state: &mut AppState) -> bool {
     }
 }
 
-/// 从树视图返回编辑视图：未改过选中时恢复原文档，改过选中时打开选中文档（非文档回退原文档）。
+/// 从树视图返回编辑视图：未改过选中时优先恢复原文档（无原文档时回退当前选中文档），
+/// 改过选中时打开选中文档（非文档回退原文档），判定口径与 `can_return_to_docs_editor` 一致。
 pub fn restore_or_edit_selected_doc(state: &mut AppState) -> bool {
-    let target = if !state.docs_panel.tree_selection_touched() {
-        state.docs_panel.tree_restore_target()
-    } else {
-        let selected = state
+    let selected_doc_id = || {
+        state
             .docs_panel
             .rows()
             .get(state.docs_panel.selected)
             .copied()
             .and_then(|row| state.docs_panel.tree.item_of_row(row))
-            .map(|item| item.id);
-        selected.or_else(|| state.docs_panel.tree_restore_target())
+            .map(|item| item.id)
+    };
+    let target = if !state.docs_panel.tree_selection_touched() {
+        state
+            .docs_panel
+            .tree_restore_target()
+            .or_else(selected_doc_id)
+    } else {
+        selected_doc_id().or_else(|| state.docs_panel.tree_restore_target())
     };
     let Some(doc_id) = target else {
         return false;
     };
     edit_docs_item(state, doc_id)
+}
+
+/// 清除归属 Docs 编辑器的文本选区。
+pub(super) fn clear_docs_selection(state: &mut AppState) {
+    if state
+        .selection
+        .as_ref()
+        .is_some_and(|sel| sel.pane() == state.docs.id())
+    {
+        state.selection = None;
+    }
 }
 
 /// 用数据库真值替换 Docs 树；保留仍在途待保存文档的本地脏正文，
@@ -146,6 +157,13 @@ pub fn apply_docs_tree(
         .map(|item| item.id)
         .collect();
     state.docs_panel.retain_pending(&valid_ids);
+    if state
+        .docs_panel
+        .editor_stash()
+        .is_some_and(|stash| !valid_ids.contains(&stash.doc_id))
+    {
+        state.docs_panel.clear_editor_stash();
+    }
 
     if let Some(editing_id) = state.docs_panel.editing {
         if let Some(doc) = state.docs_panel.tree.item(editing_id).cloned() {
@@ -159,6 +177,8 @@ pub fn apply_docs_tree(
             state.docs_panel.clear_editor_stash();
             state.docs.set_text("");
             state.docs.mark_saved();
+            clear_docs_selection(state);
+            state.prompt_resize_pending = true;
         }
     }
     state.docs_panel.clamp_selection();

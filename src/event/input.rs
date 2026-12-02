@@ -494,7 +494,7 @@ pub(crate) fn handle_paste_event(
         }
         return;
     }
-    if state.docs_focused() && state.right_tab == crate::app::state::RightTab::Docs {
+    if state.docs_focused() {
         paste::handle_docs_paste(state, text);
         *dirty = true;
         return;

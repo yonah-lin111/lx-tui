@@ -1,4 +1,4 @@
-//! Docs 树视图渲染与坐标命中：常显搜索框、分割线、2 层树连接符、拖拽落点反显与空态。
+//! Docs 树视图渲染与坐标命中：常显搜索框、分割线、3 层树连接符、拖拽落点反显与空态。
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -172,22 +172,49 @@ pub fn search_char_at(area: Rect, panel: &DocsPanel, column: u16, row: u16) -> O
     ))
 }
 
+/// 搜索框拖拽列对应的全文字符索引：左越界钳到 `0`，右越界钳到文本末尾。
+pub fn search_char_at_clamped(area: Rect, panel: &DocsPanel, column: u16) -> Option<usize> {
+    if area.width == 0 || area.height == 0 {
+        return None;
+    }
+    let text_x = area
+        .x
+        .saturating_add(width_of(text::INPUT_PREFIX_ICON) as u16)
+        .saturating_add(1);
+    if column < text_x {
+        return Some(0);
+    }
+    if column >= area.right() {
+        return Some(panel.search.text().chars().count());
+    }
+    let width = usize::from(area.right().saturating_sub(text_x));
+    Some(widgets::input::char_index_at_col(
+        panel.search.text(),
+        panel.search.cursor(),
+        width,
+        column - text_x,
+    ))
+}
+
 fn paint_divider(buf: &mut Buffer, area: Rect, y: u16, focused: bool) {
     let divider_style = style::border(focused);
     let left_join = area.x.saturating_sub(1);
     for x in left_join..=area.right() {
         if let Some(cell) = buf.cell_mut((x, y)) {
             cell.reset();
-            let symbol = if x == left_join {
+            let symbol = if x == left_join && left_join < area.x {
                 text::DIVIDER_LEFT_JOIN
-            } else if x == area.right() {
-                text::DIVIDER_RIGHT_JOIN
             } else {
                 text::DIVIDER_MID
             };
             cell.set_symbol(symbol);
             cell.set_style(divider_style);
         }
+    }
+    if let Some(cell) = buf.cell_mut((area.right().saturating_add(1), y)) {
+        cell.reset();
+        cell.set_symbol(text::DIVIDER_RIGHT_JOIN);
+        cell.set_style(divider_style);
     }
 }
 

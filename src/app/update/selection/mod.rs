@@ -236,6 +236,7 @@ pub fn stop_active_selection_drags(state: &mut AppState) {
     state.ask_input_drag = None;
     state.todo_input_drag = false;
     state.prompt_search_drag = false;
+    state.docs_search_drag = false;
     state.workspace_history.search_drag = false;
     end_selection_drag(state);
     let _ = end_lx_selection_drag(state);
@@ -249,6 +250,12 @@ pub fn stop_active_selection_drags(state: &mut AppState) {
     }
     if state.prompt.is_preview_dragging() {
         state.prompt.finish_preview_selection();
+    }
+    if state.docs.is_preview_dragging() {
+        state.docs.finish_preview_selection();
+    }
+    if !state.docs_panel.search.has_selection() {
+        state.docs_panel.search.clear_selection();
     }
     if !state.workspace_history.search.has_selection() {
         state.workspace_history.search.clear_selection();
@@ -327,7 +334,6 @@ pub fn clear_selection(state: &mut AppState) {
     state.prompt.clear_preview_selection();
     state.docs.clear_preview_selection();
     state.docs_panel.search.clear_selection();
-    state.docs_search_drag = false;
     state.todo.clear_selection();
     state.todo.scope_list.search.clear_selection();
     for workspace in &mut state.workspaces {

@@ -3,7 +3,7 @@
 use crate::app::overlay::TextInput;
 use crate::app::prompt::PromptHistory;
 
-use super::tree::{DocsFolder, DocsRow, DocsRowKind, DocsTree};
+use super::tree::{DocsRow, DocsRowKind, DocsTree};
 
 /// Docs 面板视图模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -152,66 +152,7 @@ impl DocsPanel {
             if folder.parent_id.is_some() {
                 continue;
             }
-            let full = name_matches(&folder.name, &query);
-            let sub_visible = |sub: &DocsFolder| {
-                full || name_matches(&sub.name, &query)
-                    || items.iter().any(|item| {
-                        item.folder_id == Some(sub.id) && name_matches(&item.name, &query)
-                    })
-            };
-            let any_child = folders
-                .iter()
-                .any(|sub| sub.parent_id == Some(folder.id) && sub_visible(sub))
-                || items.iter().any(|item| {
-                    item.folder_id == Some(folder.id) && name_matches(&item.name, &query)
-                });
-            if !(full || any_child) {
-                continue;
-            }
-            rows.push(DocsRow {
-                kind: DocsRowKind::Folder,
-                index,
-                depth: 0,
-            });
-            for (sub_index, sub) in folders.iter().enumerate() {
-                if sub.parent_id != Some(folder.id) {
-                    continue;
-                }
-                let sub_full = full || name_matches(&sub.name, &query);
-                let child_items: Vec<usize> = items
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, item)| {
-                        item.folder_id == Some(sub.id)
-                            && (sub_full || name_matches(&item.name, &query))
-                    })
-                    .map(|(item_index, _)| item_index)
-                    .collect();
-                if !sub_full && child_items.is_empty() {
-                    continue;
-                }
-                rows.push(DocsRow {
-                    kind: DocsRowKind::Folder,
-                    index: sub_index,
-                    depth: 1,
-                });
-                for item_index in child_items {
-                    rows.push(DocsRow {
-                        kind: DocsRowKind::Item,
-                        index: item_index,
-                        depth: 2,
-                    });
-                }
-            }
-            for (item_index, item) in items.iter().enumerate() {
-                if item.folder_id == Some(folder.id) && (full || name_matches(&item.name, &query)) {
-                    rows.push(DocsRow {
-                        kind: DocsRowKind::Item,
-                        index: item_index,
-                        depth: 1,
-                    });
-                }
-            }
+            self.push_filtered_folder(&mut rows, index, 0, false, &query);
         }
         for (item_index, item) in items.iter().enumerate() {
             if item.folder_id.is_none() && name_matches(&item.name, &query) {
@@ -223,6 +164,55 @@ impl DocsPanel {
             }
         }
         rows
+    }
+
+    /// 递归把命中的文件夹子树追加到可见行；`ancestor_matched` 为真时直接展示整棵子树。
+    fn push_filtered_folder(
+        &self,
+        rows: &mut Vec<DocsRow>,
+        folder_index: usize,
+        depth: u8,
+        ancestor_matched: bool,
+        query: &str,
+    ) -> bool {
+        if depth > 4 {
+            return false;
+        }
+        let folders = self.tree.folders();
+        let items = self.tree.items();
+        let folder = &folders[folder_index];
+        let self_matched = ancestor_matched || name_matches(&folder.name, query);
+        let start = rows.len();
+        rows.push(DocsRow {
+            kind: DocsRowKind::Folder,
+            index: folder_index,
+            depth,
+        });
+        let mut child_matched = false;
+        for (sub_index, sub) in folders.iter().enumerate() {
+            if sub.parent_id == Some(folder.id) {
+                child_matched |=
+                    self.push_filtered_folder(rows, sub_index, depth + 1, self_matched, query);
+            }
+        }
+        for (item_index, item) in items.iter().enumerate() {
+            if item.folder_id == Some(folder.id)
+                && (self_matched || name_matches(&item.name, query))
+            {
+                child_matched = true;
+                rows.push(DocsRow {
+                    kind: DocsRowKind::Item,
+                    index: item_index,
+                    depth: depth + 1,
+                });
+            }
+        }
+        if self_matched || child_matched {
+            true
+        } else {
+            rows.truncate(start);
+            false
+        }
     }
 
     /// 查找指定文档在当前可见行中的下标。

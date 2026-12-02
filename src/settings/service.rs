@@ -5,6 +5,7 @@
 //! 与 `config` 的存储函数。浏览器启动由 `src/platform/` 负责。
 
 mod ai_web;
+mod docs_commands;
 mod handlers;
 mod home;
 mod hooks;
@@ -40,6 +41,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::Config;
 
+pub use docs_commands::DocsCommandView;
 pub use handlers::{CommandView, Request, Response};
 pub(crate) use models::fetch_remote_models;
 
@@ -107,6 +109,8 @@ pub enum SettingsEvent {
     ConfigChanged(Config),
     /// 命令文件发生增删改，TUI 应重载自定义命令。
     CommandsChanged,
+    /// Docs `/` 自定义纯 Markdown 命令发生增删改，TUI 应重载。
+    DocsCommandsChanged,
     /// 模型配置已保存；携带合并后的新配置快照。
     ModelsChanged(Box<crate::config::ai::AiSettings>),
     /// MCP 配置发生增删改：事件层重新合并并预热。
@@ -145,6 +149,8 @@ pub struct ServiceState {
     port: u16,
     /// 命令快照（由 TUI 推送）。
     commands: std::sync::Mutex<Vec<CommandView>>,
+    /// Docs `/` 自定义纯 Markdown 命令快照。
+    docs_commands: std::sync::Mutex<Vec<DocsCommandView>>,
     /// 已打开项目（由 TUI 推送；scope → root 的唯一来源）。
     projects: std::sync::Mutex<Vec<ProjectView>>,
     /// MCP 运行状态快照（由 TUI 推送）。
@@ -224,6 +230,21 @@ impl ServiceState {
     /// 命令快照副本。
     pub fn commands(&self) -> Vec<CommandView> {
         self.commands
+            .lock()
+            .map(|slot| slot.clone())
+            .unwrap_or_default()
+    }
+
+    /// 替换 Docs 自定义命令快照。
+    pub fn replace_docs_commands(&self, commands: Vec<DocsCommandView>) {
+        if let Ok(mut slot) = self.docs_commands.lock() {
+            *slot = commands;
+        }
+    }
+
+    /// Docs 自定义命令快照副本。
+    pub fn docs_commands(&self) -> Vec<DocsCommandView> {
+        self.docs_commands
             .lock()
             .map(|slot| slot.clone())
             .unwrap_or_default()
@@ -428,6 +449,7 @@ impl SettingsService {
             user_root,
             port,
             commands: std::sync::Mutex::new(Vec::new()),
+            docs_commands: std::sync::Mutex::new(Vec::new()),
             projects: std::sync::Mutex::new(Vec::new()),
             mcp_status: std::sync::Mutex::new(Vec::new()),
             openclaw_status: std::sync::Mutex::new(None),
@@ -477,6 +499,11 @@ impl SettingsService {
         if let Ok(mut slot) = self.state.commands.lock() {
             *slot = commands.to_vec();
         }
+    }
+
+    /// 刷新服务端的 Docs `/` 自定义命令快照。
+    pub fn set_docs_commands_snapshot(&self, commands: &[DocsCommandView]) {
+        self.state.replace_docs_commands(commands.to_vec());
     }
 
     /// 推送已打开项目列表；返回是否变化。

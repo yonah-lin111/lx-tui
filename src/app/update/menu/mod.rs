@@ -882,6 +882,7 @@ pub(crate) fn split_pane(
     };
     super::focus::focus_panes(state);
     state.prompt.clear_panel();
+    state.docs.clear_panel();
     clear_selection(state);
     // 新窗格继承源窗格视图（源为 lx 时即 lx 欢迎页），并继承本工作区最近使用的模型，
     // 然后立即解析状态；否则会停在 `no model` 或错误落到全局 default/recent。

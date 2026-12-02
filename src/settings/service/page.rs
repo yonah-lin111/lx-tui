@@ -76,6 +76,14 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
             "text/javascript; charset=utf-8",
             include_str!("../../../assets/settings.js"),
         )),
+        "/settings_commands.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("../../../assets/settings_commands.js"),
+        )),
+        "/settings_docs.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("../../../assets/settings_docs.js"),
+        )),
         "/settings_todo_types.js" => Some((
             "text/javascript; charset=utf-8",
             include_str!("../../../assets/settings_todo_types.js"),

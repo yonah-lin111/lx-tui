@@ -87,10 +87,11 @@ fn docs_move_rejects_invalid_drop_with_db_reload_and_danger_toast() {
     let db = svc.database().expect("db");
     let f1 = db.create_doc_folder(None, "F1").expect("f1");
     let f2 = db.create_doc_folder(None, "F2").expect("f2");
-    let _sub = db.create_doc_folder(Some(f1), "Sub").expect("sub");
+    let sub = db.create_doc_folder(Some(f1), "Sub").expect("sub");
+    let _leaf = db.create_doc_folder(Some(sub), "Leaf").expect("leaf");
     svc.reload_docs_tree(&mut state);
 
-    // 含子文件夹不能整体移入另一文件夹。
+    // 含 2 层子孙的 F1（总高 3 层）不能整体移入另一文件夹。
     state.effects.push(Effect::Docs(DocsEffect::MoveFolder {
         id: f1,
         parent_id: Some(f2),
@@ -102,20 +103,20 @@ fn docs_move_rejects_invalid_drop_with_db_reload_and_danger_toast() {
     );
     let toast = state.toast.as_ref().expect("danger toast");
     assert_eq!(toast.kind, ToastKind::Danger);
-    assert_eq!(toast.message, text::TOAST_PROMPT_MOVE_NESTED);
+    assert_eq!(toast.message, text::TOAST_DOCS_MOVE_NESTED);
     assert_eq!(toast.anchor, Some(state.docs.id()));
 }
 
 #[test]
 fn docs_save_content_failure_resets_autosave_and_shutdown_commits_dirty_doc() {
-    // 1. 失败分支：无数据库时 SaveContent 弹 Toast 并重置 autosave。
+    // 1. 失败分支：无数据库时 SaveContent 弹 Toast、重置 autosave 并返回 changed = true。
     let mut no_db = Persistence::without_database();
     let mut state = AppState::demo();
     state.docs_panel.loaded = true;
     state.docs.insert_str("unsaved");
     let rev = state.docs.revision();
     let editor_id = state.docs.id();
-    no_db.execute_docs_effect(
+    let changed = no_db.execute_docs_effect(
         &mut state,
         Effect::Docs(DocsEffect::SaveContent {
             id: 1,
@@ -123,6 +124,10 @@ fn docs_save_content_failure_resets_autosave_and_shutdown_commits_dirty_doc() {
             editor: editor_id,
             revision: rev,
         }),
+    );
+    assert!(
+        changed,
+        "SaveContent 失败写入 Toast 时必须返回 changed = true"
     );
     assert!(!state.docs.is_saved());
     let toast = state.toast.as_ref().expect("save failed toast");
@@ -156,4 +161,60 @@ fn docs_save_content_failure_resets_autosave_and_shutdown_commits_dirty_doc() {
         .expect("saved doc");
     assert_eq!(saved.content, "persisted on shutdown");
     let _ = update::docs_tree_visible_rows(&state);
+}
+
+#[test]
+fn referenced_folder_db_failures_return_changed_and_clear_docs_sync() {
+    let mut no_db = Persistence::without_database();
+    let mut state = AppState::demo();
+    let ws = std::path::PathBuf::from("/tmp/ws-ref-fail");
+    state.workspaces[0].cwd = Some(ws.clone());
+    state.docs_panel.loaded = true;
+    state.right_tab = crate::app::state::RightTab::Docs;
+
+    // 预填充一条 Docs refDir，确认无 DB 重载时会同步清空。
+    state
+        .docs
+        .sync_referenced_folders(&[crate::app::referenced::ReferencedFolder {
+            id: 7,
+            path: std::path::PathBuf::from("/tmp/ref-a"),
+        }]);
+    assert!(no_db.reload_referenced(&mut state, &ws));
+    state.docs.insert_str("@");
+    state
+        .docs
+        .mention_set_tab(crate::app::prompt::MentionTab::RefDir);
+    assert!(
+        state
+            .docs
+            .mention()
+            .is_none_or(|panel| panel.items().is_empty()),
+        "无数据库分支重载 referenced 后必须同步清空 Docs refDir"
+    );
+    state.docs.clear_panel();
+
+    // AddReferencedFolder 失败返回 changed = true 且挂载错误 Toast。
+    state.toast = None;
+    state.effects.push(Effect::AddReferencedFolder {
+        workspace: ws.clone(),
+        path: "/tmp/ref-b".into(),
+        anchor: (5, 5),
+    });
+    assert!(no_db.pump(&mut state));
+    assert_eq!(
+        state.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::TOAST_REFERENCED_SAVE_FAILED)
+    );
+
+    // DeleteReferencedFolder 失败返回 changed = true 且挂载错误 Toast。
+    state.toast = None;
+    state.effects.push(Effect::DeleteReferencedFolder {
+        workspace: ws,
+        id: 7,
+    });
+    assert!(no_db.pump(&mut state));
+    assert_eq!(
+        state.toast.as_ref().map(|t| t.message.as_str()),
+        Some(text::TOAST_REFERENCED_DELETE_FAILED)
+    );
 }

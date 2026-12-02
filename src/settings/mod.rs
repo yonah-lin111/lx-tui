@@ -4,8 +4,10 @@
 //! 一律经事件消息进入，浏览器设置页与 TUI 共享同一套存储函数。
 
 pub mod commands;
+pub mod docs_commands;
 pub mod service;
 
 pub use commands::{
     CommandKind, CommandParseError, CommandRecord, CommandScope, CommandsError, MdScope,
 };
+pub use docs_commands::DocsCommandRecord;

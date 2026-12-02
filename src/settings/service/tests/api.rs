@@ -177,7 +177,7 @@ async fn page_editor_supports_rename_flow() {
     assert_eq!(status(&page), 200);
     let html = body(&page).to_string();
     let css = body(&request(port, &get("/settings.css")).await).to_string();
-    let js = body(&request(port, &get("/settings.js")).await).to_string();
+    let js = body(&request(port, &get("/settings_commands.js")).await).to_string();
     let name_start = html.find("id=\"cmd-name\"").expect("name input present");
     let tag_start = html[..name_start].rfind('<').expect("input tag start");
     let tag_end = name_start + html[name_start..].find('>').expect("input tag end");

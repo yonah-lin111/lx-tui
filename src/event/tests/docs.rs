@@ -334,4 +334,250 @@ fn docs_tree_drag_reparent_wheel_panels_and_workspace_switch_mention_root_work()
         &mut cache,
         &mut dirty,
     );
+
+    // 3. `/` 命令面板键盘触发与确认插入纯 Markdown 模板。
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    for ch in ['/', 'n', 'o'] {
+        handle_terminal_event(
+            TerminalEvent::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)),
+            &mut state,
+            &mut sessions,
+            &geo,
+            &config,
+            &mut cache,
+            &mut dirty,
+        );
+    }
+    assert!(state.docs.slash_panel().is_some());
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(state.docs.slash_panel().is_none());
+    assert!(state.docs.text().contains("# \n\n- "));
+}
+
+#[test]
+fn docs_drag_hit_clamps_scrollbar_and_edges_and_right_click_cancels_drags() {
+    let (mut state, config, geo) = setup_docs_event_state();
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+    update::select_right_tab(&mut state, RightTab::Docs);
+    let main = ui::right_panel::docs::frame::docs_main_rect(geo.view.right_panel, &state);
+
+    // P1-12: 滚动条列与上下自动滚动边沿仍命中树内有效落点，仅离开右栏才返回 Outside。
+    assert_eq!(
+        crate::event::mouse::docs::docs_drag_hit(&geo.view, &state, main.right(), main.y + 2),
+        crate::app::docs::DocsDropHit::Row(0)
+    );
+    assert_eq!(
+        crate::event::mouse::docs::docs_drag_hit(
+            &geo.view,
+            &state,
+            main.x + 1,
+            geo.view.right_panel.y
+        ),
+        crate::app::docs::DocsDropHit::Row(0)
+    );
+    assert_eq!(
+        crate::event::mouse::docs::docs_drag_hit(
+            &geo.view,
+            &state,
+            main.x + 1,
+            geo.view.right_panel.bottom().saturating_sub(1),
+        ),
+        crate::app::docs::DocsDropHit::Root
+    );
+    assert_eq!(
+        crate::event::mouse::docs::docs_drag_hit(
+            &geo.view,
+            &state,
+            geo.view.right_panel.x.saturating_sub(1),
+            main.y + 2,
+        ),
+        crate::app::docs::DocsDropHit::Outside
+    );
+
+    // P1-15: 右键按下立即取消 docs_drag / docs_scroll_drag / docs_search_drag。
+    update::begin_docs_drag(&mut state, 1);
+    state.docs_scroll_drag = Some(2);
+    state.docs_search_drag = true;
+    handle_terminal_event(
+        mouse(MouseEventKind::Down(MouseButton::Right), 0, 0),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(state.docs_drag.is_none());
+    assert!(state.docs_scroll_drag.is_none());
+    assert!(!state.docs_search_drag);
+}
+
+#[test]
+fn docs_selection_drag_guards_non_dragging_and_overlay_and_search_drag_clamps() {
+    let (mut state, config, geo) = setup_docs_event_state();
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+    update::select_right_tab(&mut state, RightTab::Docs);
+    let main = ui::right_panel::docs::frame::docs_main_rect(geo.view.right_panel, &state);
+
+    // P2-3: 树搜索框拖出左/右界仍更新选区到 0 / 末字符。
+    state.docs_panel.search.insert_str("hello");
+    state.docs_panel.search.begin_selection_with_clicks(3, 1);
+    state.docs_search_drag = true;
+    handle_terminal_event(
+        mouse(MouseEventKind::Drag(MouseButton::Left), 0, main.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(state.docs_panel.search.selection(), Some((0, 3)));
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Drag(MouseButton::Left),
+            geo.view.right_panel.right(),
+            main.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(state.docs_panel.search.selection(), Some((3, 5)));
+    state.docs_search_drag = false;
+
+    // P1-14: 松手后的非拖拽态选区不得在后续拖动中改写光标或登记自动滚动。
+    assert!(update::edit_docs_item(&mut state, 10));
+    state.docs.set_text("hello world");
+    let docs_id = state.docs.id();
+    update::begin_selection_with_clicks(&mut state, docs_id, 0, 1, 1);
+    update::drag_selection(&mut state, docs_id, 0, 4);
+    state.selection = state.selection.map(|mut sel| {
+        sel.finish();
+        sel
+    });
+    let cursor_before = state.docs.cursor_cell();
+    handle_terminal_event(
+        mouse(MouseEventKind::Drag(MouseButton::Left), main.x + 8, main.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(state.docs.cursor_cell(), cursor_before);
+    assert!(state.selection_autoscroll.is_none());
+
+    // 浮层打开时，即便选区处于 dragging 也不得响应拖动。
+    update::begin_selection_with_clicks(&mut state, docs_id, 0, 1, 1);
+    update::open_tab_menu(&mut state, 0, (1, 1));
+    let cursor_before = state.docs.cursor_cell();
+    handle_terminal_event(
+        mouse(MouseEventKind::Drag(MouseButton::Left), main.x + 8, main.y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(state.docs.cursor_cell(), cursor_before);
+    assert!(state.selection_autoscroll.is_none());
+}
+
+#[test]
+fn docs_command_panel_hover_click_focus_and_horizontal_wheel_behave_consistently() {
+    let (mut state, config, geo) = setup_docs_event_state();
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+    update::select_right_tab(&mut state, RightTab::Docs);
+    assert!(update::edit_docs_item(&mut state, 10));
+    state.docs.set_text("");
+    state.docs.insert_str("/no");
+    assert!(state.docs.slash_panel().is_some());
+
+    let main = ui::right_panel::docs::frame::docs_main_rect(geo.view.right_panel, &state);
+    let slash_layout =
+        ui::right_panel::prompt::slash_layout(&state.docs, main).expect("slash panel layout");
+
+    // P2-1: 悬停在命令面板边框上应拦截并清空 tooltip。
+    state.tooltip = Some(crate::app::tooltip::Tooltip::new(
+        crate::app::tooltip::TooltipTarget::DocsSave,
+        std::time::Instant::now(),
+    ));
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::Moved,
+            slash_layout.rect.x,
+            slash_layout.rect.y,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(state.tooltip.is_none());
+
+    // P3-5: 命令面板打开时横向滚轮不得清空编辑区选区。
+    let docs_id = state.docs.id();
+    update::begin_selection_with_clicks(&mut state, docs_id, 0, 0, 1);
+    update::drag_selection(&mut state, docs_id, 0, 2);
+    handle_terminal_event(
+        mouse(
+            MouseEventKind::ScrollRight,
+            slash_layout.rect.x + 1,
+            slash_layout.rect.y + 1,
+        ),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(state.selection.is_some());
+
+    // P2-2: 焦点在主区时点击 Docs 命令面板条目，确认插入并把焦点切回 Docs。
+    state.set_focus(FocusedContainer::Panes);
+    let item_y = slash_layout.content.y;
+    let item_x = slash_layout.content.x;
+    assert!(ui::right_panel::prompt::slash_item_at(&state.docs, main, item_x, item_y).is_some());
+    handle_terminal_event(
+        mouse(MouseEventKind::Down(MouseButton::Left), item_x, item_y),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(state.focus(), FocusedContainer::Docs);
+    assert!(state.docs.slash_panel().is_none());
 }

@@ -77,7 +77,7 @@ impl Persistence {
                         ),
                     );
                     update::apply_referenced_add_failure(state);
-                    return false;
+                    return true;
                 }
                 let mut changed = self.reload_referenced(state, &key);
                 changed |= update::finish_referenced_add(state, anchor);
@@ -103,7 +103,7 @@ impl Persistence {
                             Instant::now(),
                         ),
                     );
-                    return false;
+                    return true;
                 }
                 let mut changed = update::invalidate_referenced_search(state, id);
                 changed |= self.reload_referenced(state, &key);
@@ -412,6 +412,7 @@ impl Persistence {
     pub(super) fn reload_referenced(&self, state: &mut AppState, key: &Path) -> bool {
         let Some(db) = &self.db else {
             state.referenced.apply(key.to_path_buf(), Vec::new(), true);
+            state.docs.sync_referenced_folders(&[]);
             return true;
         };
         match db.list_referenced_folders(key) {
