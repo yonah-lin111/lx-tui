@@ -73,18 +73,18 @@
 
 **目标**：打通 `Effect::Docs(DocsEffect)` 的同步落库、惰性加载、失败回灌与退出兜底保存。
 
-- [ ] `src/db/service/docs.rs`（新建）：
+- [x] `src/db/service/docs.rs`（新建）：
   - `handles(effect: &Effect) -> bool`
   - `ensure_docs_loaded(&self, state: &mut AppState) -> bool`
   - `reload_docs_tree(&self, state: &mut AppState) -> bool`
   - `execute_docs_effect(&mut self, state: &mut AppState, effect: DocsEffect) -> bool`（全部 CRUD + `CreateDoc.open` 打开行为 + Move 失败回灌 DB 并弹精准 Danger Toast + `SaveContent` 确认/失败回调）。
-- [ ] `src/db/service.rs`：
+- [x] `src/db/service.rs`：
   - 声明 `mod docs;`；
   - `execute()` 分派 `docs::handles(&effect)` → `self.execute_docs_effect(state, ...)`；
   - `pump()` 末尾追加 `self.ensure_docs_loaded(state)`；
   - `shutdown()` 在退出落库前追加 `update::commit_editing_doc(state)`。
-- [ ] `src/db/service/workspace.rs`：`reload_referenced` / `ensure_referenced_loaded` 同步 `state.docs.sync_referenced_folders(&folders)`。
-- [ ] `src/db/service/docs_tests.rs`（新建）：覆盖惰性加载、Folder/Doc CRUD、`CreateDoc { open: true/false }`、Move 非法落点回灌与 Toast、SaveContent 成功与失败、shutdown 兜底落库。
+- [x] `src/db/service/workspace.rs`：`reload_referenced` / `ensure_referenced_loaded` 同步 `state.docs.sync_referenced_folders(&folders)`。
+- [x] `src/db/service/docs_tests.rs`（新建）：覆盖惰性加载、Folder/Doc CRUD、`CreateDoc { open: true/false }`、Move 非法落点回灌与 Toast、SaveContent 成功与失败、shutdown 兜底落库。
 
 **验收**：`rtk cargo test db::service` 全绿。
 

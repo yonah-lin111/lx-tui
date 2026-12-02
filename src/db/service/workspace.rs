@@ -393,6 +393,7 @@ impl Persistence {
                     state.referenced.key.is_some() || !state.referenced.folders.is_empty();
                 state.referenced.reset(None);
                 state.referenced.loaded = true;
+                state.docs.sync_referenced_folders(&[]);
                 changed |= had_data;
             }
         }
@@ -412,11 +413,15 @@ impl Persistence {
                     .map(update::referenced_folder_from_record)
                     .collect();
                 state.referenced.apply(key.to_path_buf(), folders, false);
+                state
+                    .docs
+                    .sync_referenced_folders(&state.referenced.folders);
                 true
             }
             Err(error) => {
                 tracing::warn!(%error, "referenced folder load failed");
                 state.referenced.apply(key.to_path_buf(), Vec::new(), true);
+                state.docs.sync_referenced_folders(&[]);
                 true
             }
         }

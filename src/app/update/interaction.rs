@@ -220,7 +220,10 @@ pub fn show_toast_at(state: &mut AppState, anchor: Option<PaneId>, toast: Toast)
             show_lx_toast(state, pane, toast);
         }
         Some(pane) => {
-            if state.pane_anywhere(pane).is_none() && pane != state.prompt.id() {
+            if state.pane_anywhere(pane).is_none()
+                && pane != state.prompt.id()
+                && pane != state.docs.id()
+            {
                 toast.anchor = None;
             }
             show_toast(state, toast);

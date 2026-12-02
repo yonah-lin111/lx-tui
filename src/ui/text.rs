@@ -243,6 +243,8 @@ pub const TOAST_AGENT_LAUNCH_FAILED: &str = "Failed to start agent";
 
 /// 提示词保存失败：内容保留脏状态，自动保存将重试。
 pub const TOAST_PROMPT_SAVE_FAILED: &str = "Prompt save failed; will retry";
+/// Docs 保存失败：内容保留脏状态，自动保存将重试。
+pub const TOAST_DOCS_SAVE_FAILED: &str = "Doc save failed; will retry";
 /// 提示词/文件夹移动失败（写库失败）。
 pub const TOAST_PROMPT_MOVE_FAILED: &str = "Failed to move; unchanged";
 /// 目标会形成第 3 层文件夹，或该层不收文件夹。
