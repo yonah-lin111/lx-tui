@@ -306,7 +306,7 @@ impl Drop for ConnectAbortGuard {
     }
 }
 
-struct SshClientHandler {
+pub struct SshClientHandler {
     host_key: Arc<Mutex<HostKeyState>>,
 }
 
@@ -403,17 +403,18 @@ async fn connect_ssh_inner(
 
     let cols = target.cols.max(1);
     let rows = target.rows.max(1);
-    let (channel, early_output) = match open_interactive_shell(&handle, cols, rows).await {
-        Ok(result) => result,
-        Err(error) => {
-            let _ = tokio::time::timeout(
-                SSH_DISCONNECT_GRACE,
-                handle.disconnect(Disconnect::ByApplication, "", "en"),
-            )
-            .await;
-            return Err(error);
-        }
-    };
+    let (channel, early_output, windows_shell) =
+        match super::shell::open_interactive_shell(&handle, target.os, cols, rows).await {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = tokio::time::timeout(
+                    SSH_DISCONNECT_GRACE,
+                    handle.disconnect(Disconnect::ByApplication, "", "en"),
+                )
+                .await;
+                return Err(error);
+            }
+        };
 
     // 建连、认证与交互式 shell 均已就绪，解除建连阶段的中止守卫，交由会话泵接管生命周期。
     abort_guard.disarm();
@@ -423,6 +424,8 @@ async fn connect_ssh_inner(
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .learned_fingerprint();
 
+    let handle = Arc::new(handle);
+    let pump_handle = Arc::clone(&handle);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (start_tx, start_rx) = oneshot::channel();
     let closed = Arc::new(AtomicBool::new(false));
@@ -430,7 +433,7 @@ async fn connect_ssh_inner(
 
     let task = tokio::spawn(async move {
         run_io_pump(
-            handle,
+            pump_handle,
             channel,
             early_output,
             start_rx,
@@ -449,6 +452,8 @@ async fn connect_ssh_inner(
             closed,
             (cols, rows),
             token,
+            Some(handle),
+            windows_shell,
         ),
         learned_fingerprint,
     })
@@ -541,7 +546,7 @@ async fn authenticate_with_password_fallback(
     Err(RemoteConnectError::AuthFailed)
 }
 
-async fn wait_channel_request_success(
+pub(crate) async fn wait_channel_request_success(
     channel: &mut russh::Channel<client::Msg>,
     request_name: &str,
     early_output: &mut Vec<Vec<u8>>,
@@ -569,40 +574,6 @@ async fn wait_channel_request_success(
     }
 }
 
-async fn open_interactive_shell(
-    handle: &client::Handle<SshClientHandler>,
-    cols: u16,
-    rows: u16,
-) -> Result<(russh::Channel<client::Msg>, Vec<Vec<u8>>), RemoteConnectError> {
-    let mut channel = handle
-        .channel_open_session()
-        .await
-        .map_err(|error| RemoteConnectError::Protocol(error.to_string()))?;
-    let mut early_output = Vec::new();
-    // 传空 terminal_modes 兼顾 Linux/macOS POSIX sshd 与 Windows ConPTY OpenSSH Server。
-    channel
-        .request_pty(
-            true,
-            "xterm-256color",
-            u32::from(cols),
-            u32::from(rows),
-            0,
-            0,
-            &[],
-        )
-        .await
-        .map_err(|error| RemoteConnectError::Protocol(error.to_string()))?;
-    wait_channel_request_success(&mut channel, "pty", &mut early_output).await?;
-
-    channel
-        .request_shell(true)
-        .await
-        .map_err(|error| RemoteConnectError::Protocol(error.to_string()))?;
-    wait_channel_request_success(&mut channel, "shell", &mut early_output).await?;
-
-    Ok((channel, early_output))
-}
-
 /// 等待宿主调用 [`RemoteSshSession::start`] 放行事件投递；若 `start_tx` 在启动前被丢弃则返回 `false`。
 pub(crate) async fn wait_start_gate(
     start_rx: oneshot::Receiver<()>,
@@ -622,7 +593,7 @@ pub(crate) async fn wait_start_gate(
 }
 
 async fn run_io_pump(
-    handle: client::Handle<SshClientHandler>,
+    handle: Arc<client::Handle<SshClientHandler>>,
     channel: russh::Channel<client::Msg>,
     early_output: Vec<Vec<u8>>,
     start_rx: oneshot::Receiver<()>,

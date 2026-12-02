@@ -30,6 +30,7 @@ fn connect_target_debug_redacts_password() {
         username: "ubuntu".into(),
         password: "VerySecretPassword!".into(),
         expected_fingerprint: None,
+        os: None,
         cols: 80,
         rows: 24,
     };
@@ -275,6 +276,8 @@ async fn start_gate_holds_output_and_exit_until_start_is_called() {
         Arc::clone(&closed),
         (80, 24),
         99,
+        None,
+        None,
     );
 
     // 未调用 start() 前不得投递任何输出或退出事件
@@ -323,6 +326,8 @@ async fn drop_or_shutdown_before_start_emits_no_output_or_exit() {
         Arc::clone(&closed),
         (80, 24),
         100,
+        None,
+        None,
     );
     session.shutdown().await;
     assert!(session.is_task_finished());
@@ -352,6 +357,8 @@ async fn drop_or_shutdown_before_start_emits_no_output_or_exit() {
         Arc::clone(&closed2),
         (80, 24),
         101,
+        None,
+        None,
     );
     drop(session2);
     tokio::time::sleep(Duration::from_millis(30)).await;
@@ -396,4 +403,159 @@ async fn abortable_stream_wakes_pending_read_and_write() {
         .expect("write join ok");
     let write_err = write_res.expect_err("write must fail after abort");
     assert_eq!(write_err.kind(), io::ErrorKind::BrokenPipe);
+}
+
+fn decode_utf16le_base64_command(cmd: &str) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+    let b64 = cmd
+        .rsplit("-EncodedCommand ")
+        .next()
+        .expect("encoded command");
+    let bytes = BASE64.decode(b64).expect("valid base64");
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    String::from_utf16(&units).expect("valid utf16")
+}
+
+#[test]
+fn windows_interactive_ps_command_emits_osc9_9_and_osc7() {
+    use super::shell::{WindowsShellKind, build_windows_interactive_ps_command};
+
+    assert_eq!(
+        build_windows_interactive_ps_command(WindowsShellKind::Cmd),
+        None
+    );
+
+    let pwsh_cmd = build_windows_interactive_ps_command(WindowsShellKind::Pwsh).expect("pwsh");
+    assert!(pwsh_cmd.starts_with("pwsh -NoLogo -NoExit -EncodedCommand "));
+    let ps_cmd =
+        build_windows_interactive_ps_command(WindowsShellKind::WindowsPowerShell).expect("ps");
+    assert!(ps_cmd.starts_with("powershell.exe -NoLogo -NoExit -EncodedCommand "));
+
+    let script = decode_utf16le_base64_command(&ps_cmd);
+    assert!(script.contains("function global:prompt"));
+    assert!(script.contains("9;9;$p"));
+    assert!(script.contains("7;file:///$u"));
+}
+
+#[test]
+fn windows_list_command_uses_base64_path_and_single_quoted_skip_list() {
+    use super::fs::build_windows_list_command;
+    use super::shell::WindowsShellKind;
+    use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+
+    let tricky_path = "D:\\my project\\「开始」菜单 $(whoami); rm -rf 'x'";
+    let cmd = build_windows_list_command(
+        WindowsShellKind::WindowsPowerShell,
+        Some(tricky_path),
+        3,
+        2000,
+    );
+    assert!(cmd.starts_with("powershell.exe -NoProfile -NonInteractive -EncodedCommand "));
+
+    let script = decode_utf16le_base64_command(&cmd);
+    let expected_b64 = BASE64.encode(tricky_path.as_bytes());
+    assert!(script.contains(&expected_b64));
+    assert!(
+        !script.contains(tricky_path),
+        "raw tricky path must never be interpolated into script"
+    );
+    assert!(
+        script.contains("'$RECYCLE.BIN'"),
+        "must single-quote $RECYCLE.BIN to avoid PS variable expansion"
+    );
+    assert!(!script.contains("\"$RECYCLE.BIN\""));
+    assert!(script.contains("ReparsePoint"));
+}
+
+#[test]
+fn posix_list_command_quotes_tricky_paths_safely() {
+    use super::fs::{build_posix_list_command, posix_single_quote};
+
+    assert_eq!(posix_single_quote("a'b"), "'a'\\''b'");
+    let cmd = build_posix_list_command(Some("/Users/a'b/$(id)/dir"), 2, 500);
+    assert!(cmd.contains("'/Users/a'\\''b/$(id)/dir'"));
+    assert!(cmd.contains("find -H"));
+    assert!(cmd.contains("head -n \"$3\""));
+}
+
+#[test]
+fn remote_scan_depth_selection_matches_root_home_and_project() {
+    use super::fs::choose_remote_scan_depth;
+
+    assert_eq!(choose_remote_scan_depth(None, false), 2);
+    assert_eq!(choose_remote_scan_depth(Some("/"), false), 1);
+    assert_eq!(choose_remote_scan_depth(Some("C:/"), false), 1);
+    assert_eq!(choose_remote_scan_depth(Some("D:\\"), false), 1);
+    assert_eq!(choose_remote_scan_depth(Some("D:"), false), 1);
+    assert_eq!(choose_remote_scan_depth(Some("C:/Users/Lenovo"), false), 2);
+    assert_eq!(choose_remote_scan_depth(Some("/Users/alice"), false), 2);
+    assert_eq!(choose_remote_scan_depth(Some("/home/ubuntu"), false), 2);
+    assert_eq!(choose_remote_scan_depth(Some("D:/project"), false), 3);
+    assert_eq!(choose_remote_scan_depth(Some("D:/project"), true), 2);
+}
+
+#[test]
+fn parse_remote_scan_output_handles_windows_posix_mount_dedup_and_truncation() {
+    use super::fs::{RemoteScanEntry, RemoteScanError, parse_remote_scan_output};
+
+    // 1. Windows 相对输出 + 去重 + 挂载前缀
+    let win_out = "ROOT\tD:\\project\\\r\nD\tsrc\r\nF\tsrc\\main.rs\r\nF\tsrc/main.rs\r\n";
+    let res = parse_remote_scan_output(win_out, "D:/project/", false).expect("parse ok");
+    assert_eq!(res.resolved_root, "D:/project");
+    assert!(!res.truncated);
+    assert_eq!(
+        res.entries,
+        vec![
+            RemoteScanEntry {
+                path: "D:/project/src".into(),
+                is_directory: true,
+            },
+            RemoteScanEntry {
+                path: "D:/project/src/main.rs".into(),
+                is_directory: false,
+            },
+        ]
+    );
+
+    // 2. POSIX find 绝对输出（含 `/` 根双斜杠 `//Users`）
+    let posix_out = "ROOT\t/\nD\t//Users\nD\t/Users/alice\nF\t/Users/alice/.env\n";
+    let res2 = parse_remote_scan_output(posix_out, "/", false).expect("parse posix");
+    assert_eq!(res2.resolved_root, "/");
+    assert_eq!(
+        res2.entries,
+        vec![
+            RemoteScanEntry {
+                path: "/Users".into(),
+                is_directory: true,
+            },
+            RemoteScanEntry {
+                path: "/Users/alice".into(),
+                is_directory: true,
+            },
+            RemoteScanEntry {
+                path: "/Users/alice/.env".into(),
+                is_directory: false,
+            },
+        ]
+    );
+
+    // 3. 截断末尾残缺行安全忽略
+    let trunc_out = "ROOT\t/repo\nD\t/repo/src\nF\t/repo/incomplete";
+    let res3 = parse_remote_scan_output(trunc_out, "", true).expect("parse truncated");
+    assert!(res3.truncated);
+    assert_eq!(res3.entries.len(), 1);
+    assert_eq!(res3.entries[0].path, "src");
+
+    // 4. 空输出或缺少 ROOT 头报错
+    assert!(matches!(
+        parse_remote_scan_output("", "", false),
+        Err(RemoteScanError::Failed(_))
+    ));
+    assert!(matches!(
+        parse_remote_scan_output("D\tsrc\n", "", false),
+        Err(RemoteScanError::Failed(_))
+    ));
 }

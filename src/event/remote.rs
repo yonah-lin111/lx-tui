@@ -332,6 +332,7 @@ fn start_remote_connect(
         username: host.username.clone(),
         password: host.password.clone(),
         expected_fingerprint: host.host_key_fingerprint.clone(),
+        os: host.os,
         cols,
         rows,
     };

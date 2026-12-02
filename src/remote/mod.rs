@@ -7,6 +7,8 @@
 //! - 申请 `xterm-256color` 远端 PTY 与交互式 shell，驱动双向字节泵并严格释放连接与任务。
 
 mod client;
+pub mod fs;
+pub mod shell;
 
 use std::fmt;
 use std::io;
@@ -17,14 +19,19 @@ use std::sync::{
 
 use tokio::sync::{mpsc, oneshot};
 
-use crate::config::remote::ParsedRemoteAddr;
+use crate::config::remote::{ParsedRemoteAddr, RemoteOs};
 use crate::pty::PtyEvent;
 
-pub(crate) use client::RemoteCommand;
+pub(crate) use client::{RemoteCommand, SshClientHandler};
 pub use client::{
     SSH_CONNECT_TIMEOUT, SSH_DISCONNECT_GRACE, SSH_KEEPALIVE_INTERVAL, SSH_KEEPALIVE_MAX,
     connect_ssh,
 };
+pub use fs::{
+    REMOTE_SCAN_LIMIT, REMOTE_SCAN_MAX_OUTPUT_BYTES, REMOTE_SCAN_TIMEOUT, RemoteExecOutput,
+    RemoteScanEntry, RemoteScanError, RemoteScanResult, choose_remote_scan_depth, scan_remote_dir,
+};
+pub use shell::WindowsShellKind;
 
 /// 发起 SSH 连接所需的目标参数（自定义 Debug 脱敏密码）。
 #[derive(Clone, PartialEq, Eq)]
@@ -34,6 +41,8 @@ pub struct RemoteConnectTarget {
     pub password: String,
     /// 已持久化的 TOFU 主机指纹；`None` 表示首次连接将学习并记录。
     pub expected_fingerprint: Option<String>,
+    /// 远端系统类型（用于 Windows 交互式 shell 自动升级 PowerShell）。
+    pub os: Option<RemoteOs>,
     pub cols: u16,
     pub rows: u16,
 }
@@ -45,6 +54,7 @@ impl fmt::Debug for RemoteConnectTarget {
             .field("username", &self.username)
             .field("password", &"[REDACTED]")
             .field("expected_fingerprint", &self.expected_fingerprint)
+            .field("os", &self.os)
             .field("cols", &self.cols)
             .field("rows", &self.rows)
             .finish()
@@ -95,6 +105,8 @@ impl std::error::Error for RemoteConnectError {}
 /// 构造后泵任务会等待 [`RemoteSshSession::start`] 放行再向上层投递输出与退出事件，
 /// 避免会话尚未安装到窗格时丢弃首屏输出或提前收到退出通知；
 /// `kill` / `shutdown` / `Drop` 均会置位 `closed` 阻断迟到事件并终止后台任务，防止泄漏。
+pub type RemoteExecHandle = russh::client::Handle<SshClientHandler>;
+
 pub struct RemoteSshSession {
     cmd_tx: Option<mpsc::UnboundedSender<RemoteCommand>>,
     start_tx: Mutex<Option<oneshot::Sender<()>>>,
@@ -102,6 +114,8 @@ pub struct RemoteSshSession {
     closed: Arc<AtomicBool>,
     size: (u16, u16),
     token: u64,
+    exec_handle: Option<Arc<RemoteExecHandle>>,
+    windows_shell: Option<WindowsShellKind>,
 }
 
 impl RemoteSshSession {
@@ -120,9 +134,12 @@ impl RemoteSshSession {
             closed,
             size,
             token,
+            exec_handle: None,
+            windows_shell: None,
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // 内部构造门控：一次性交接连接态与 exec 复用句柄。
     pub(crate) fn from_parts_with_start_gate(
         cmd_tx: mpsc::UnboundedSender<RemoteCommand>,
         start_tx: oneshot::Sender<()>,
@@ -130,6 +147,8 @@ impl RemoteSshSession {
         closed: Arc<AtomicBool>,
         size: (u16, u16),
         token: u64,
+        exec_handle: Option<Arc<RemoteExecHandle>>,
+        windows_shell: Option<WindowsShellKind>,
     ) -> Self {
         Self {
             cmd_tx: Some(cmd_tx),
@@ -138,7 +157,27 @@ impl RemoteSshSession {
             closed,
             size,
             token,
+            exec_handle,
+            windows_shell,
         }
+    }
+
+    /// 供同连接多路复用 `exec` 通道使用的存活 SSH Handle；连接已关闭时返回 `None`。
+    pub fn exec_handle(&self) -> Option<Arc<RemoteExecHandle>> {
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
+        self.exec_handle.as_ref().map(Arc::clone)
+    }
+
+    /// 远端 Windows 建连时探测到的交互壳类型（非 Windows 主机为 `None`）。
+    pub fn windows_shell(&self) -> Option<WindowsShellKind> {
+        self.windows_shell
+    }
+
+    /// 会话是否已标记关闭。
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
     }
 
     /// 放行后台 I/O 泵开始向上层投递输出与退出事件（幂等，重复调用静默忽略）。
@@ -199,6 +238,7 @@ impl RemoteSshSession {
     /// 非阻塞触发断开：置位 `closed` 阻断后续输出/退出回调，通知泵任务优雅断开并在超时后强制 abort。
     pub fn kill(&mut self) {
         self.closed.store(true, Ordering::Release);
+        self.exec_handle = None;
         self.drop_start_gate();
         if let Some(tx) = self.cmd_tx.take() {
             let _ = tx.send(RemoteCommand::Disconnect);
@@ -222,6 +262,7 @@ impl RemoteSshSession {
     /// 退出 `lx-tui` 时的同步受控关闭：限时等待优雅发完 `SSH_MSG_DISCONNECT`，超时立即 abort。
     pub async fn shutdown(&mut self) {
         self.closed.store(true, Ordering::Release);
+        self.exec_handle = None;
         self.drop_start_gate();
         if let Some(tx) = self.cmd_tx.take() {
             let _ = tx.send(RemoteCommand::Disconnect);
@@ -257,6 +298,7 @@ impl fmt::Debug for RemoteSshSession {
 impl Drop for RemoteSshSession {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::Release);
+        self.exec_handle = None;
         self.drop_start_gate();
         if let Some(tx) = self.cmd_tx.take() {
             let _ = tx.send(RemoteCommand::Disconnect);
