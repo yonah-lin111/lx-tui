@@ -1,6 +1,6 @@
 # `@` 命令面板、左侧 `Agents` 树形缩进与右侧 `Todo` 合并布局统一调整设计文档
 
-> 状态：**已完成实现与验证（待用户确认是否合并至 `dev`）**
+> 状态：**已完成实现、Review 并合并至 `dev`**
 > 关联文档：[task.md](task.md)
 > 目标目录：`docs/feature/tree-indent-and-todo-group-layout/`
 
