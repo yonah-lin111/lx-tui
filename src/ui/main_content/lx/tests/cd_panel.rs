@@ -154,3 +154,90 @@ fn cd_panel_renders_empty_placeholder_when_no_directories_exist() {
         None
     );
 }
+
+#[test]
+fn cd_panel_narrow_width_ellipsizes_middle_preserving_worktree_names_and_project_tag() {
+    let area = Rect::new(0, 0, 50, 24);
+    let startup = Path::new("/Users/developer/projects/company/lx-tui/.worktrees/main-branch");
+    let wt_a = PathBuf::from("/Users/developer/projects/company/lx-tui/.worktrees/feat-a");
+    let wt_b = PathBuf::from("/Users/developer/projects/company/lx-tui/.worktrees/feat-b");
+
+    let mut lx = Lx::new();
+    lx.replace_input("/cd ");
+    lx.slash = Some(SlashPanel::Cd(Box::new(CdPanel::new(
+        Some(startup),
+        Some(&wt_a),
+        &[wt_a.clone(), wt_b],
+    ))));
+
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let lines = buffer_lines(&buf, area);
+    let full = lines.join("\n");
+
+    let project_line = lines
+        .iter()
+        .find(|line| line.contains("[Project]"))
+        .expect("project row visible with [Project] tag");
+    assert!(
+        project_line.contains('…') && project_line.contains("main-branch"),
+        "原项目超长路径应中间省略并保留尾段与 [Project]: {project_line:?}"
+    );
+    let feat_a_line = lines
+        .iter()
+        .find(|line| line.contains("feat-a"))
+        .expect("feat-a row visible");
+    assert!(
+        feat_a_line.contains('…'),
+        "worktree feat-a 应使用中间省略保留可辨识尾段:\n{full}"
+    );
+    let feat_b_line = lines
+        .iter()
+        .find(|line| line.contains("feat-b"))
+        .expect("feat-b row visible");
+    assert!(
+        feat_b_line.contains('…'),
+        "worktree feat-b 应使用中间省略保留可辨识尾段:\n{full}"
+    );
+
+    // 超过 8 条溢出出现滚动条（占用最右 1 列）时，同样不得把尾部目录名或 [Project] 挤截。
+    let mut many: Vec<PathBuf> = (0..10)
+        .map(|i| {
+            PathBuf::from(format!(
+                "/Users/developer/projects/company/lx-tui/.worktrees/branch-{i}"
+            ))
+        })
+        .collect();
+    many[0] = PathBuf::from("/Users/developer/projects/company/lx-tui/.worktrees/feat-a");
+    many[1] = PathBuf::from("/Users/developer/projects/company/lx-tui/.worktrees/feat-b");
+    let mut lx_overflow = Lx::new();
+    lx_overflow.replace_input("/cd ");
+    lx_overflow.slash = Some(SlashPanel::Cd(Box::new(CdPanel::new(
+        Some(startup),
+        Some(&many[0]),
+        &many,
+    ))));
+    let mut buf_overflow = Buffer::empty(area);
+    let _ = render(
+        area,
+        &mut buf_overflow,
+        &lx_overflow,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    let overflow_lines = buffer_lines(&buf_overflow, area);
+    let overflow_full = overflow_lines.join("\n");
+    let overflow_project = overflow_lines
+        .iter()
+        .find(|line| line.contains("[Project]"))
+        .expect("overflow project row");
+    assert!(
+        overflow_project.contains('…') && overflow_project.contains("main-branch"),
+        "滚动条存在时仍需扣减滚动条列并保留尾段: {overflow_project:?}"
+    );
+    assert!(
+        overflow_full.contains("feat-a") && overflow_full.contains("feat-b"),
+        "滚动条存在时相邻 worktree 尾段仍需可区分:\n{overflow_full}"
+    );
+}

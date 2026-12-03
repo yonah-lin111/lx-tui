@@ -61,8 +61,7 @@ pub fn rank_paths<T>(
         return Vec::new();
     }
     let prepared_q = prepare_query(query);
-    let query_lower = query.to_lowercase();
-    let query_has_slash = query_lower.contains('/');
+    let query_has_slash = query.contains('/');
     let mut scratch = MatchScratch::default();
     let mut scored: Vec<(f64, usize)> = Vec::new();
     let mut dir_buf = String::new();
@@ -81,21 +80,17 @@ pub fn rank_paths<T>(
             continue;
         };
         // 对齐 opencode-v2 `autocomplete::rank`：路径开头前缀命中 2.0x；
-        // 无 `/` 查询时对文件名精确/前缀命中追加微幅加权，避免深层同名目录压过目标文件。
+        // 无 `/` 查询时直接从 `target_lower` 切片提取文件名（剥离尾 `/`），零分配完成精确/前缀加权。
         let starts_bonus = if scratch.target_lower.starts_with(&prepared_q.lower) {
             2.0
         } else {
             1.0
         };
         let name_bonus = if !query_has_slash {
-            let file_name = raw_path
-                .rsplit('/')
-                .next()
-                .unwrap_or(raw_path)
-                .to_lowercase();
-            if file_name == query_lower {
+            let file_name = utf16_file_name(&scratch.target_lower);
+            if file_name == prepared_q.lower.as_slice() {
                 1.5
-            } else if file_name.starts_with(&query_lower) {
+            } else if file_name.starts_with(&prepared_q.lower) {
                 1.25
             } else {
                 1.0
@@ -109,12 +104,34 @@ pub fn rank_paths<T>(
         }
     }
 
-    scored.sort_by(|a, b| {
+    let cmp = |a: &(f64, usize), b: &(f64, usize)| {
         b.0.total_cmp(&a.0)
             .then_with(|| path_of(&entries[a.1]).cmp(path_of(&entries[b.1])))
-    });
-    scored.truncate(limit);
+            .then_with(|| a.1.cmp(&b.1))
+    };
+    if scored.len() > limit
+        && let Some(nth) = limit.checked_sub(1)
+    {
+        // 大仓库仅用 O(M) 划分选出前 limit 项，再对截取后的前 limit 项做 O(K log K) 精排。
+        scored.select_nth_unstable_by(nth, cmp);
+        scored.truncate(limit);
+    }
+    scored.sort_by(cmp);
     scored.into_iter().map(|(_, idx)| idx).collect()
+}
+
+/// 从小写 UTF-16 路径码元切片中提取最后一段文件/目录名（剥离所有尾部 `'/'`）。
+fn utf16_file_name(target_lower: &[u16]) -> &[u16] {
+    const SLASH_U16: u16 = b'/' as u16;
+    let mut end = target_lower.len();
+    while end > 0 && target_lower[end - 1] == SLASH_U16 {
+        end -= 1;
+    }
+    let trimmed = &target_lower[..end];
+    match trimmed.iter().rposition(|&code| code == SLASH_U16) {
+        Some(pos) => &trimmed[pos + 1..],
+        None => trimmed,
+    }
 }
 
 /// 预处理查询词为小写 UTF-16 码元与位掩码。

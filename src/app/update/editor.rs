@@ -470,8 +470,8 @@ pub(crate) fn swap_display_prompt(state: &mut AppState, from: usize, to: usize) 
     if from == to {
         return;
     }
-    // 工作区切换取消在途粘贴提案。
-    state.prompt.paste_cancel();
+    // 工作区切换关闭瞬态面板并取消在途粘贴提案，避免 TodoChooser 等携带陈旧快照。
+    state.prompt.clear_panel();
     commit_prompt_buffer(state, from);
     if let Some(workspace) = state.workspaces.get_mut(from) {
         workspace.prompt_panel.drop_blank_temp_binding();

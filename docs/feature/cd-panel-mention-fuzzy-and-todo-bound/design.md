@@ -1,6 +1,6 @@
 # `lx` `/cd` 二级命令面板、`@` 全路径模糊匹配与 `/addTodo` 绑定标记设计文档
 
-> 状态：**已完成开发与测试校验（待确认合并至 `dev`）**
+> 状态：**已完成开发、Code Review 修复并准备合入主工作区**
 > 关联文档：[task.md](task.md)
 > 目标目录：`docs/feature/cd-panel-mention-fuzzy-and-todo-bound/`
 > 参考基线：`/Users/yonah/projects/agent/opencode-v2`（`packages/cli-rs/crates/ui/src/fuzzy.rs`、`packages/cli-rs/crates/tui/src/prompt/autocomplete/mod.rs`）
@@ -16,7 +16,7 @@
    - 目标：为 `/cd` 新增二级命令面板 `SlashPanel::Cd(Box<CdPanel>)`，展示**当前项目启动目录（固定第 1 位并带 `[Project]` 标记）**与**当前会话历史切换过的目录**，支持实时模糊过滤、点选/回车切换、手敲全新路径无缝回退及 `Esc` 保留草稿。
 2. **`@` 文件/文件夹匹配逻辑在包含 `/` 时失准**（`src/app/markdown.rs`、`Prompt` / `Docs` / `lx` 共用）：
    - 现状：`filter_mentions` 在 `query` 出现 `/` 时强制用 `split_mention_scope` + `scope_relative` 做**项目根起点的精确前缀剥离**（`path.strip_prefix(scope)`）。因此输入 `@ui/lx`、`@prompt/sl`、`@right/pro` 或 `@ui/` 时几乎全部匹配为空，必须从根路径一字不差敲到最后一个 `/` 之后才能出结果。
-   - 目标：参考 `opencode-v2` 的 `fuzzysort` 匹配算法，构建零依赖纯 Rust 全路径模糊匹配器（`src/app/markdown/fuzzy.rs`），支持跨目录段与词边界加权打分；同时对「精确根目录 + 尾 `/`」（如按 `→` 钻入目录形成的 `@src/`）保留直接子项浏览，统一服务 `lx`、`Prompt` 与共享编辑器的 `Docs`。
+   - 目标：参考 `opencode-v2` 的 `fuzzysort` 匹配算法，构建零依赖纯 Rust 全路径模糊匹配器（`src/app/markdown/fuzzy.rs`），支持跨目录段与词边界加权打分；同时对「精确根目录 + 尾 `/`」（如按 `Shift+Enter` / `⇧↵` 钻入目录形成的 `@src/`）保留直接子项浏览，统一服务 `lx`、`Prompt` 与共享编辑器的 `Docs`。
 3. **`Prompt` 容器 `/addTodo` 选择器条目缺少全局绑定标记**（`src/ui/right_panel/prompt/`、`src/app/update/prompt/todo_bind.rs`、`src/ui/widgets/command_panel/`）：
    - 现状：`TodoChooserEntry.bound` 仅用 `==` 对比当前正在编辑的那一页 Prompt，既看不到该 Todo 是否已被其他 Prompt 页绑定，也在「页绑了聚合组成员 `Item` 但候选已折叠为 `Group`」时漏判；UI 上仅靠左侧单槽 `❯` 表示当前页，条目本身无绑定标识。
    - 目标：统一采用右侧 `Todo` 面板的全局绑定判定口径（跨工作区 Prompt 树 + 临时页 + DB 索引 + 聚合组成员），将每个条目分为三态：当前页已绑（左蓝 `❯` + 橙色 `[ ]` 括号 + 蓝色 `[current]`）、其他页已绑（橙色 `[ ]` 括号 + 橙色 `[bound]`）、未绑定（普通状态色括号，留白无噪音）。
@@ -30,7 +30,7 @@
 | 1 | `/cd` 二级面板 | **列表选择与手动输入新路径共存** | 选 `/cd` 或敲出 `/cd ` 时保持 `/cd ` 并打开二级面板；后续打字过滤历史列表；命中时回车切高亮项，无匹配时回车按手敲路径切换；`Esc` 关闭面板并保留输入框文字 | 绝不破坏原有 `/cd <任意新路径>` 及别名 `/dir`、`/cwd` 手动切换能力；`Tab` 在无匹配占位行不误提交 |
 | 2 | `/cd` 二级面板 | **原项目目录位置与标记** | 原本的项目启动目录（`startup_cwd`）**固定排在第 1 位**，并带 `[Project]` 标记 | 无过滤词时永远位于下标 `0`；有过滤词时若命中则仍排首位，未命中则被过滤掉 |
 | 3 | `/cd` 二级面板 | **历史目录来源、排序与当前态** | 同时收录**用户手动 `/cd`**（`CwdSwitchSource::User`）、**Agent 工具 `change_directory`**（`CwdSwitchSource::Tool`）及**草稿态（0 消息）内存切换记录**；按最近切换倒序去重；当前生效目录沿用 `lx` 蓝色 `❯` 高亮，选当前目录仅关闭并轻提示 | 同一规范路径去重只留最新；原项目若恰好为当前目录则同时保留蓝色 `❯` 与 `[Project]`；草稿态切走再切回仍能在面板里看到去过的路径 |
-| 4 | `@` 文件匹配 | **全路径模糊匹配与目录钻取衔接** | 默认全面改为 `opencode-v2` 同款全路径 `fuzzysort` 匹配；**仅当查询以 `/` 结尾且精确命中真实根相对目录**（如 `@src/`）时列直接子项并显示 `right_title` 目录名，其余一律走全路径模糊匹配 | `Prompt`、`Docs`、`lx` 经 `filter_mentions` 统一生效；`→` (`mention_enter_folder`) 单步撤销与 `MENTION_LIMIT = 100` 保持不变；非精确目录（如 `@ui/`）自动回退全路径模糊匹配 |
+| 4 | `@` 文件匹配 | **全路径模糊匹配与目录钻取衔接** | 默认全面改为 `opencode-v2` 同款全路径 `fuzzysort` 匹配；**仅当查询以 `/` 结尾且精确命中真实根相对目录**（如 `@src/`）时列直接子项并显示 `right_title` 目录名，其余一律走全路径模糊匹配 | `Prompt`、`Docs`、`lx` 经 `filter_mentions` 统一生效；`Shift+Enter` (`⇧↵` / `mention_enter_folder`) 单步撤销与 `MENTION_LIMIT = 100` 保持不变；非精确目录（如 `@ui/`）自动回退全路径模糊匹配 |
 | 5 | `/addTodo` 绑定标记 | **判定口径与视觉样式** | 全局判定口径（对齐 `Todo` 面板 `is_todo_record_bound`，含跨工作区与聚合组成员）；卡片第 1 行状态栏复用橙色方括号 + 英文短标签：当前页 `❯` + 橙色 `[]` + 蓝 `[current]`，其他页 橙色 `[]` + 橙 `[bound]`，未绑定 普通 `[]` 留白 | 全部 TUI 文案英文；选中行高亮底色不被橙色括号抹除；允许继续选中已被其他页绑定的 Todo 进行复用绑定 |
 
 ---
@@ -575,11 +575,11 @@ pub const LX_CD_PANEL_EMPTY: &str = "No directories available";
 3. **连续子串与词首子串强加权**：检测连续子串（`is_substring`）与位于词首的连续子串（`substring_beginning`），分别除以 `1 + query_len^2` 显著提升紧贴词边界的精准匹配（例如 `prompt/sl` 命中 `.../prompt/panels/slash.rs`）。
 4. **开头前缀 2x 加权与短路径优先**：与 `opencode-v2` 的 `autocomplete::rank` 一致，路径开头前缀命中（`starts_with`）乘 `2.0` 加成，未匹配跨度与过长路径轻微扣分；且对**文件名本身命中**保留自然优势（因为最后一个 `/` 之后正是词边界且长度短）。
 5. **与 `lx-tui` 目录浏览的精准衔接**：
-   - **模式 A（精确目录直属子项模式）**：当且仅当 `query` **以 `/` 结尾**（`query.ends_with('/')` 且非纯 `"/"`）且缓存 `entries` 中**真实存在**以该小写前缀开头的后代路径时（如按 `→` 进入 `src` 得到的 `src/`，或手打 `src/ui/`），保留原有直属子项展示（排除目录自身、排除更深层嵌套子项、按路径字典序排序），并在 `MentionPanel` 记录 `scope = Some(last_segment)` 供面板右上角显示当前目录名。
+   - **模式 A（精确目录直属子项模式）**：当且仅当 `query` **以 `/` 结尾**（`query.ends_with('/')` 且非纯 `"/"`）且缓存 `entries` 中**真实存在**该根目录（存在同名目录项或其后代路径，如按 `Shift+Enter` / `⇧↵` 进入 `src` 得到的 `src/`、手打 `src/ui/` 或空目录 `empty_dir/`）时，保留原有直属子项展示（排除目录自身、排除更深层嵌套子项、按路径字典序排序），并在 `MentionPanel` 记录 `scope = Some(last_segment)` 供面板右上角显示当前目录名。
    - **模式 B（全路径 `fuzzysort` 模糊匹配模式）**：其余全部情况（空查询按路径字典序返回前 `MENTION_LIMIT`；不含 `/` 如 `slash`；含 `/` 但不以 `/` 结尾如 `ui/lx`、`src/ma`、`prompt/sl`、`sr/ui`；以 `/` 结尾但不是根相对目录如 `ui/`、`panels/`），统一走 `opencode-v2` 全路径 `fuzzysort` 打分排序！
    - **关于 `scope_name()`**：
-     - 在模式 A（精确目录 + 尾 `/`），`scope_name()` 返回该目录末段名（如 `src/` → `Some("src")`、`src/ui/` → `Some("ui")`）；
-     - 在模式 B 且 `query` 含 `/` 时，若 `/` 之前的精确目录前缀确实存在于 `entries`（例如用户先按 `→` 进了 `@src/ui/`，接着继续敲 `ma` 变成 `@src/ui/ma`），`scope_name()` 仍返回 `Some("ui")`（保持向后兼容与视觉连贯）；若 `/` 之前不是根相对目录（如 `@ui/lx`），`scope_name()` 返回 `None`，避免右上角误把 `ui` 显示成根目录！
+     - 在模式 A（精确目录 + 尾 `/`），`scope_name()` 返回该目录末段名（如 `src/` → `Some("src")`、`src/ui/` → `Some("ui")`、`empty_dir/` → `Some("empty_dir")`）；
+     - 在模式 B 且 `query` 含 `/` 时，仅当 `/` 之前的精确目录前缀确实存在于 `entries`、结果非空且**全部返回条目均位于该 `scope` 前缀下**（例如用户先按 `Shift+Enter` 进了 `@src/ui/`，接着继续敲 `ma` 变成 `@src/ui/ma` 且全部命中均在 `src/ui/` 内），`scope_name()` 才返回 `Some("ui")`；若命中包含 `scope` 外部路径（如 `@src/zzz` 命中 `packages/web/src/zzz.rs`）或 `/` 之前不是根相对目录（如 `@ui/lx`），`scope_name()` 返回 `None`，避免右上角标题与实际候选范围矛盾！
 
 ### 5.3 核心实现代码（`src/app/markdown/fuzzy.rs` 与 `src/app/markdown.rs`）
 
@@ -780,7 +780,7 @@ pub fn filter_mentions(entries: &[MentionEntry], query: &str) -> Vec<MentionEntr
 >   - `@prompt/sl` → `exact_dir_exists == false` → 全路径 `fuzzysort` 命中 `src/ui/right_panel/prompt/panels/slash.rs`（`scope_name() == None`）；
 >   - `@ui/lx` → `exact_dir_exists == false` → 全路径 `fuzzysort` 命中 `src/ui/main_content/lx` 及下属文件；
 >   - `@ui/` → `exact_dir_exists == false`（根目录没有 `ui/`）→ 自动回退全路径 `fuzzysort` 命中 `src/ui/` 及其后代；
->   - `@src/`（按 `→` 进入或手打）→ `exact_dir_exists == true && rest.is_empty()` → 仅列 `src` 直接子项，`scope_name() == Some("src")`；
+>   - `@src/`（按 `Shift+Enter` / `⇧↵` 进入或手打）→ `exact_dir_exists == true && rest.is_empty()` → 仅列 `src` 直接子项，`scope_name() == Some("src")`；
 >   - `@src/ma` → `exact_dir_exists == true && rest == "ma"` → 全路径 `fuzzysort` 命中 `src/main.rs`、`src/ui/main_map.rs`（`docs/main.md` 不含 `src/` 不会匹配），且 `scope_name() == Some("src")`。
 > - **性能验证**：20,000 条路径下，位掩码剪枝 + 复用 `MatchScratch` 单次按键过滤耗时 < 2ms（远低于 16ms 帧预算）。
 
@@ -1078,7 +1078,7 @@ if !bind_tag.is_empty() {
 | R2 | **`/cd` 输入手敲全新路径后按 `Enter` vs `Tab`** | 无匹配时显示单行提示占位，`Enter` 直接走 `try_submit_cd_command` 提交手敲路径；`Tab` 消费不提交，防止用户习惯按 `Tab` 补全时误执行 |
 | R3 | **`/cd` 面板 `Esc` 后再直接回车** | `Esc` 仅关面板保留输入文本，不触发 `after_editor_edit`，此时直接按 `Enter` 由 `try_send` 里的 `try_submit_cd_command` 正常执行切换 |
 | R4 | **`/cd` 别名 `/dir ` 与 `/cwd `** | `sync_cd_panel_after_edit` 统一经 `parse_cd_command` 判定，三大命令名均一致弹出 `/cd` 面板并实时过滤 |
-| R5 | **`@` 模糊匹配与既有 `→` 目录钻取回归** | 仅当 `query.ends_with('/')` 且命中真实根目录时走直属子项模式并设 `scope`；`mention_enter_folder` 仍插入 `@{path}/` 且保持单步撤销 |
+| R5 | **`@` 模糊匹配与既有 `Shift+Enter` 目录钻取回归** | 仅当 `query.ends_with('/')` 且命中真实根目录时走直属子项模式并设 `scope`；`mention_enter_folder` 仍插入 `@{path}/` 且保持单步撤销 |
 | R6 | **`@` 大仓库（20,000 文件）实时按键卡顿** | 位掩码 32-bit O(1) 剪枝 + 复用 `MatchScratch` 无循环堆分配 + 回溯上限 200 次，保持亚毫秒~2ms 级延迟 |
 | R7 | **`/addTodo` 聚合组成员被单条 `Item` 绑定** | `binding_matches_candidate` 与 `is_todo_candidate_bound` 复用 `binding_matches_record` 扫描组成员，彻底修复 `==` 漏判 |
 | R8 | **既有测试断言更新** | 仅更新确实因新需求变更语义的测试（如 `selecting_cd_from_slash_panel_echoes_prefix_and_handles_standalone` 从“关闭面板”更新为“打开 `SlashPanel::Cd`”），其余全部既有测试保持全绿 |

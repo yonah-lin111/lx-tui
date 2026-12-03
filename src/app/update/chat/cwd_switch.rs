@@ -92,6 +92,7 @@ pub fn apply_session_cwd_switched(
             changed |= set_cwd_switches(state, target_pane, records);
         }
         changed |= crate::app::update::sync_lx_mention_root(state, target_pane);
+        changed |= super::slash_cd::refresh_open_cd_panel(state, target_pane);
         super::refresh_lx_status(state, target_pane);
         crate::app::update::mark_pane_layout_dirty(state, target_pane);
     }
@@ -159,6 +160,7 @@ pub fn sync_session_cwd_after_rewind(
         }
         changed |= set_cwd_switches(state, target_pane, records);
         changed |= crate::app::update::sync_lx_mention_root(state, target_pane);
+        changed |= super::slash_cd::refresh_open_cd_panel(state, target_pane);
         super::refresh_lx_status(state, target_pane);
         crate::app::update::mark_pane_layout_dirty(state, target_pane);
     }

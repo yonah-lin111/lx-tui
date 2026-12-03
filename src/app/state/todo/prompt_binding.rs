@@ -226,9 +226,10 @@ impl AppState {
             super::binding::TodoBindCandidate::Item { record, .. } => {
                 self.is_todo_record_bound(record)
             }
+            // 同组全员共用同一 group_id，binding_matches_record 已按等价类匹配，取首个代表成员即可。
             super::binding::TodoBindCandidate::Group { records, .. } => records
-                .iter()
-                .any(|record| self.is_todo_record_bound(record)),
+                .first()
+                .is_some_and(|record| self.is_todo_record_bound(record)),
         }
     }
 

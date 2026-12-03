@@ -58,7 +58,7 @@ fn cd_panel_pins_project_first_dedups_and_marks_current() {
         Some(startup)
     );
     assert!(panel.has_matches());
-    assert_eq!(panel.item_count(), 3);
+    assert_eq!(panel.filtered, vec![0, 1, 2]);
 }
 
 #[test]
@@ -99,9 +99,9 @@ fn cd_panel_fuzzy_filter_keeps_project_pinned_when_matched_and_handles_no_match(
     // 无匹配：进入占位态。
     panel.set_query("/brand/new/unseen");
     assert!(!panel.has_matches());
+    assert!(panel.filtered.is_empty());
     assert_eq!(panel.active_entry(), None);
     assert_eq!(panel.current_index(), None);
-    assert_eq!(panel.item_count(), 1);
 
     // 清空过滤词恢复完整列表。
     panel.set_query("");
@@ -167,4 +167,59 @@ fn cwd_switch_visited_history_combines_sources_dedups_and_resets() {
     cwd_switch.reset();
     assert!(cwd_switch.draft_history.is_empty());
     assert!(cwd_switch.visited_history_newest_first().is_empty());
+}
+
+#[test]
+fn visited_history_newest_first_preserves_order_after_user_cd_and_multiple_tool_switches() {
+    // 1. 已落时间线场景：User `/cd` 后 Agent 连续调用 2 次 `change_directory`，`mention_cwd` 仍停在 `/user-dir`。
+    let persisted = LxCwdSwitch {
+        active_cwd: Some(PathBuf::from("/tool-2")),
+        mention_cwd: Some(PathBuf::from("/user-dir")),
+        switches: vec![
+            notice("s1", 1, "/startup", "/user-dir", CwdSwitchSource::User),
+            notice("s2", 2, "/user-dir", "/tool-1", CwdSwitchSource::Tool),
+            notice("s3", 3, "/tool-1", "/tool-2", CwdSwitchSource::Tool),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(
+        persisted.visited_history_newest_first(),
+        vec![
+            PathBuf::from("/tool-2"),
+            PathBuf::from("/tool-1"),
+            PathBuf::from("/user-dir"),
+            PathBuf::from("/startup"),
+        ]
+    );
+
+    // 2. 草稿态（时间线为空，仅 `draft_history`）：顺序同样为 `[tool2, tool1, user_dir, startup]`。
+    let mut draft = LxCwdSwitch {
+        active_cwd: Some(PathBuf::from("/tool-2")),
+        mention_cwd: Some(PathBuf::from("/user-dir")),
+        ..Default::default()
+    };
+    draft.record_visited_cwd(PathBuf::from("/startup"));
+    draft.record_visited_cwd(PathBuf::from("/user-dir"));
+    draft.record_visited_cwd(PathBuf::from("/tool-1"));
+    draft.record_visited_cwd(PathBuf::from("/tool-2"));
+    assert_eq!(
+        draft.visited_history_newest_first(),
+        vec![
+            PathBuf::from("/tool-2"),
+            PathBuf::from("/tool-1"),
+            PathBuf::from("/user-dir"),
+            PathBuf::from("/startup"),
+        ]
+    );
+
+    // 3. 兜底场景：无时间线与草稿栈时，仍补入 `mention_cwd`。
+    let fallback = LxCwdSwitch {
+        active_cwd: Some(PathBuf::from("/tool-2")),
+        mention_cwd: Some(PathBuf::from("/user-dir")),
+        ..Default::default()
+    };
+    assert_eq!(
+        fallback.visited_history_newest_first(),
+        vec![PathBuf::from("/tool-2"), PathBuf::from("/user-dir")]
+    );
 }

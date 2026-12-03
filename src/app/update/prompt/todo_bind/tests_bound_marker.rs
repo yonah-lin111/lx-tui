@@ -269,3 +269,188 @@ fn chooser_detects_direct_group_binding_and_allows_rebinding_other_bound_todo() 
         TodoBindState::Unbound
     );
 }
+
+#[test]
+fn chooser_marks_group_bound_current_when_members_bound_to_current_and_other_pages() {
+    let mut state = seed_state();
+
+    // grp-1: 成员 A 绑当前页、成员 B 绑另一页；grp-2: 成员 A 绑另一页、成员 B 绑第 3 页。
+    apply_prompt_tree(
+        &mut state,
+        0,
+        std::path::Path::new("/ws-a"),
+        Vec::new(),
+        vec![prompt_with_pages(
+            10,
+            "Prompt Overlap",
+            vec![
+                page(100, 0, Some(PromptTodoBinding::Item("g1-a".into()))),
+                page(101, 1, Some(PromptTodoBinding::Item("g1-b".into()))),
+                page(102, 2, Some(PromptTodoBinding::Item("g2-b".into()))),
+            ],
+        )],
+    );
+    assert!(crate::app::update::open_prompt_item_page(
+        &mut state, 0, 10, 100
+    ));
+    let entries_p100 = chooser_entries(&state, TodoChooserTab::Global);
+    assert_eq!(
+        bind_state_of(&entries_p100, &PromptTodoBinding::Group("grp-1".into())),
+        TodoBindState::BoundCurrent,
+        "同组两成员分别绑定当前页与其他页时，BoundCurrent 必须胜出"
+    );
+    assert_eq!(
+        bind_state_of(&entries_p100, &PromptTodoBinding::Group("grp-2".into())),
+        TodoBindState::BoundOther
+    );
+
+    // 切到绑定 grp-2 次席成员 g2-b 的页 102：grp-2 升为 BoundCurrent，grp-1 退为 BoundOther。
+    assert!(crate::app::update::open_prompt_item_page(
+        &mut state, 0, 10, 102
+    ));
+    let entries_p102 = chooser_entries(&state, TodoChooserTab::Global);
+    assert_eq!(
+        bind_state_of(&entries_p102, &PromptTodoBinding::Group("grp-2".into())),
+        TodoBindState::BoundCurrent,
+        "仅检查代表首成员时也必须命中绑定了次席成员的当前页"
+    );
+    assert_eq!(
+        bind_state_of(&entries_p102, &PromptTodoBinding::Group("grp-1".into())),
+        TodoBindState::BoundOther
+    );
+}
+
+#[test]
+fn deleting_or_splitting_bound_group_member_reverts_remaining_to_unbound() {
+    let mut state = seed_state();
+    let mut records = state.todo.items().to_vec();
+    records.extend([
+        todo_record("g3-a", "Group 3 member A", Some("grp-3"), 10),
+        todo_record("g3-b", "Group 3 member B", Some("grp-3"), 11),
+        todo_record("g3-c", "Group 3 member C", Some("grp-3"), 12),
+    ]);
+    state.todo.replace(records);
+
+    apply_prompt_tree(
+        &mut state,
+        0,
+        std::path::Path::new("/ws-a"),
+        Vec::new(),
+        vec![prompt_with_pages(
+            10,
+            "Prompt Group Mutate",
+            vec![
+                page(100, 0, None),
+                page(101, 1, Some(PromptTodoBinding::Item("g1-b".into()))),
+                page(102, 2, Some(PromptTodoBinding::Item("g3-c".into()))),
+            ],
+        )],
+    );
+    assert!(crate::app::update::open_prompt_item_page(
+        &mut state, 0, 10, 100
+    ));
+
+    let before = chooser_entries(&state, TodoChooserTab::Global);
+    assert_eq!(
+        bind_state_of(&before, &PromptTodoBinding::Group("grp-1".into())),
+        TodoBindState::BoundOther
+    );
+    assert_eq!(
+        bind_state_of(&before, &PromptTodoBinding::Group("grp-3".into())),
+        TodoBindState::BoundOther
+    );
+
+    // 删除 2 人组 grp-1 中被绑定的成员 g1-b：幸存成员 g1-a 退化为独立条目且恢复 Unbound。
+    assert!(crate::app::update::delete_todo_by_id(&mut state, "g1-b"));
+    // 拆出 3 人组 grp-3 中被绑定的成员 g3-c：剩余 2 人组 grp-3 恢复 Unbound，g3-c 仍为 BoundOther。
+    assert!(crate::app::update::split_todo_by_id(&mut state, "g3-c"));
+
+    let after = chooser_entries(&state, TodoChooserTab::Global);
+    assert_eq!(
+        bind_state_of(&after, &PromptTodoBinding::Item("g1-a".into())),
+        TodoBindState::Unbound
+    );
+    assert_eq!(
+        bind_state_of(&after, &PromptTodoBinding::Group("grp-3".into())),
+        TodoBindState::Unbound
+    );
+    assert_eq!(
+        bind_state_of(&after, &PromptTodoBinding::Item("g3-c".into())),
+        TodoBindState::BoundOther
+    );
+}
+
+#[test]
+fn workspace_switch_and_focus_panes_close_open_todo_chooser() {
+    use crate::app::actions::EditorCommand;
+    use crate::app::update::{
+        apply_editor, create_tab, focus_panes, focus_prompt, swap_display_prompt, switch_tab,
+        switch_workspace,
+    };
+
+    let mut state = AppState::demo();
+    state.workspaces[0].cwd = Some(PathBuf::from("/ws-a"));
+    state.workspaces[0].git = None;
+    let mut ws_b = Workspace::single_terminal("ws-b".into(), Some(PathBuf::from("/ws-b")));
+    ws_b.git = None;
+    state.workspaces.push(ws_b);
+    state.prompt.resize(40, 16);
+    state.todo.set_today_date("2026-12-02");
+    let _ = state.todo.select_date("2026-12-02");
+    state
+        .todo
+        .replace(vec![todo_record("t-ws", "Task for chooser", None, 0)]);
+
+    let open_chooser = |state: &mut AppState| {
+        focus_prompt(state);
+        state.prompt.set_text("");
+        for ch in "/addTodo".chars() {
+            apply_editor(state, EditorCommand::InsertChar(ch));
+        }
+        apply_editor(state, EditorCommand::Newline);
+        assert!(state.prompt.todo_chooser_open(), "前提：TodoChooser 已打开");
+    };
+
+    // 1. 直接调用 swap_display_prompt（即便焦点不在 Prompt）：换出的草稿内 TodoChooser 必须关闭。
+    open_chooser(&mut state);
+    state.set_focus(crate::app::state::FocusedContainer::Panes);
+    swap_display_prompt(&mut state, 0, 1);
+    let parked = state.workspaces[0].prompt.as_ref().expect("parked draft");
+    assert!(
+        !parked.editor.todo_chooser_open() && parked.editor.slash_panel().is_none(),
+        "swap_display_prompt 换出工作区草稿时必须收起 TodoChooser"
+    );
+    swap_display_prompt(&mut state, 1, 0);
+
+    // 2. 切到另一工作区并在其上修改绑定后切回：原工作区不得残留带陈旧 bind_state 快照的 TodoChooser。
+    open_chooser(&mut state);
+    switch_workspace(&mut state, 1);
+    assert!(set_current_page_todo_binding(
+        &mut state,
+        Some(PromptTodoBinding::Item("t-ws".into())),
+    ));
+    switch_workspace(&mut state, 0);
+    assert!(
+        !state.prompt.todo_chooser_open() && state.prompt.slash_panel().is_none(),
+        "切回原工作区时不得重新展示旧 TodoChooser 快照"
+    );
+
+    // 3. focus_panes 以及顶部标签栏新建/切换标签：焦点离开 Prompt 后关闭 TodoChooser。
+    open_chooser(&mut state);
+    assert!(focus_panes(&mut state));
+    assert!(!state.prompt_focused());
+    assert!(!state.prompt.todo_chooser_open());
+    assert!(state.prompt.slash_panel().is_none());
+
+    open_chooser(&mut state);
+    create_tab(&mut state);
+    assert!(!state.prompt_focused());
+    assert!(!state.prompt.todo_chooser_open());
+    assert!(state.prompt.slash_panel().is_none());
+
+    open_chooser(&mut state);
+    switch_tab(&mut state, 0);
+    assert!(!state.prompt_focused());
+    assert!(!state.prompt.todo_chooser_open());
+    assert!(state.prompt.slash_panel().is_none());
+}

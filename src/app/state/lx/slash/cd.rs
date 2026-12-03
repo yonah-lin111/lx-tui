@@ -138,11 +138,6 @@ impl CdPanel {
             .iter()
             .position(|&idx| self.all_entries.get(idx).is_some_and(|e| e.is_current))
     }
-
-    /// 面板条目数（含无匹配时的单行占位）。
-    pub fn item_count(&self) -> usize {
-        self.filtered.len().max(1)
-    }
 }
 
 #[cfg(test)]

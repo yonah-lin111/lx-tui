@@ -267,7 +267,7 @@ fn items_with_extra<'a>(
         SlashPanel::Hooks(panel) => {
             super::slash_hooks::items(panel, extra_labels, extra_previews, extra_tags)
         }
-        SlashPanel::Cd(panel) => super::slash_cd::items(panel),
+        SlashPanel::Cd(panel) => super::slash_cd::items(panel, extra_labels),
         SlashPanel::OpenClawAgent(panel) => {
             if panel.all_entries.is_empty() {
                 return vec![CommandItem::Inline {
@@ -455,6 +455,8 @@ fn action_label(action: crate::app::state::RewindAction) -> &'static str {
 /// 当前面板的额外标签、主列文案与预览文案（`OpenClawAgent` 走 `build_agent_panel_model`）。
 fn panel_extras(
     panel: &crate::app::state::SlashPanel,
+    input: Rect,
+    area: Rect,
 ) -> (
     Vec<String>,
     Vec<String>,
@@ -496,6 +498,12 @@ fn panel_extras(
             let (labels, previews, tags) = super::slash_hooks::extras(hooks_panel);
             (labels, previews, tags, None)
         }
+        SlashPanel::Cd(cd) => (
+            super::slash_cd::labels(cd, input, area),
+            Vec::new(),
+            Vec::new(),
+            None,
+        ),
         _ => (Vec::new(), Vec::new(), Vec::new(), None),
     }
 }
@@ -859,7 +867,7 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
     let panel = editor.slash.as_ref()?;
     let input = super::input_rect(area, lx)?;
     let time_labels = history_time_labels(panel);
-    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel);
+    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel, input, area);
     let items = items_with_extra(
         panel,
         &time_labels,
@@ -905,7 +913,7 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
     }
     let input = super::input_rect(area, lx)?;
     let time_labels = history_time_labels(panel);
-    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel);
+    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel, input, area);
     let items = items_with_extra(
         panel,
         &time_labels,
@@ -959,7 +967,7 @@ pub(super) fn render_with_openclaw(
         return;
     };
     let time_labels = history_time_labels(panel);
-    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel);
+    let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel, input, area);
     let items = items_with_extra(
         panel,
         &time_labels,

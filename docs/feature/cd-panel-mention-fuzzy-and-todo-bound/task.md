@@ -1,6 +1,6 @@
 # 实施任务清单：`lx` `/cd` 二级面板、`@` 全路径模糊匹配与 `/addTodo` 绑定标记
 
-> 状态：**已完成开发与校验（待确认合并至 `dev`）**
+> 状态：**已完成开发、Code Review 修复并合入主工作区**
 > 关联设计：[design.md](design.md)
 > 执行原则：先写/更新单元测试锁定预期，严格控制所有生产与测试文件行数 ≤ 1000 行；可独立并行的 Phase 按最大并行 3 个 subagent 推进。
 
@@ -22,7 +22,7 @@
     - `src/app/prompt/mention.rs`（997 行，`MentionState::refresh` 改用 `filter_mentions_with_scope` + `MentionPanel::with_scope`）
     - `src/app/state/lx/mention.rs`（837 行，`LxMention::refresh` 同步改用 `filter_mentions_with_scope` + `MentionPanel::with_scope`）
   - **关键点**：
-    - 仅当 `query.ends_with('/')` 且非 `"/"` 且存在真实根相对后代时进入直属子项模式（保留 `→` 进目录体验）
+    - 仅当 `query.ends_with('/')` 且非 `"/"` 且存在真实根目录（含空目录或后代）时进入直属子项模式（保留 `Shift+Enter` / `⇧↵` 进目录体验）
     - 其余一律走 `fuzzy::rank_paths` 全路径匹配（含 `@ui/lx`、`@prompt/sl`、`@ui/`、`@sr/ui`）
     - `scope_name()` 在精确目录前缀命中时返回目录末段名，非根相对路径模糊匹配时返回 `None`
 
@@ -93,6 +93,28 @@
   - `rtk cargo clippy --all-targets -- -D warnings` 0 errors
   - 受影响模块单测与集成测试全部通过；全量 `cargo test` 7837 passed（已核实 35 条 `db::*` 与 1 条 `event::chat::tests::flow` 失败为 `dev` 基线既有问题，`event::tests::lx_cwd_switch` 已同步更新并通过）
 - [ ] **T4.3 交付用户手工 TUI 验收清单**（供 `cargo run` 实测）
+
+---
+
+## Phase 5：Code Review 与按 P0–P3 优先级修复（详见 [review.md](review.md)）
+
+- [x] **T5.1 三路并行对抗性 Code Review 与 `review.md` 落盘**
+  - 输出 `docs/feature/cd-panel-mention-fuzzy-and-todo-bound/review.md`（0 项 P0、6 项 P1、8 项 P2、1 项 P3）
+- [x] **T5.2 修复全部 P1 缺陷**
+  - P1-1：`src/event/paste.rs`、`src/event/input.rs`、`src/app/update/chat/slash.rs` 修复 `/cd` 面板粘贴被 `PastePanel` 劫持、粘贴未刷新过滤及多行粘贴折行冲突
+  - P1-2：`src/app/update/pane.rs` 拦截 `/cd` 面板打开期间的 `Newline` / `EnterFolder`（`Ctrl+Enter` / `Shift+Enter`）
+  - P1-3：`src/app/markdown.rs` 重写 `PreparedScope` 消除 UTF-8 变长大小写折叠目录（`İ` / `K`）丢直属子项缺陷
+  - P1-4：`src/app/markdown.rs` 识别空目录 `@empty_dir/` 并约束 Mode B `scope` 仅在全结果位于前缀下时返回
+  - P1-5：`src/app/update/editor.rs`（`swap_display_prompt`）与 `src/app/update/focus.rs`（`focus_panes`）统一 `clear_panel()` 防止陈旧 `/addTodo` 快照与失焦残留
+  - P1-6：修正 `design.md` 与 `task.md` 中 `@` 进入目录键位为 `Shift+Enter`（`⇧↵`）
+- [x] **T5.3 修复全部本分支 P2 与 P3 项并补齐回归测试**
+  - P2-1：`src/app/state/lx/cwd_switch.rs` 将 `mention_cwd` 移至 `switches`/`draft_history` 之后作为兜底
+  - P2-2：`src/app/update/chat/slash_cd.rs` 与 `cwd_switch.rs` 增加 `refresh_open_cd_panel`，跨窗格切目录与 `/rewind` 同步刷新已打开 `CdPanel`
+  - P2-3：`src/ui/main_content/lx/slash_cd.rs` 与 `slash.rs` 引入 `ellipsize_middle` 中间省略保留长路径首尾目录名
+  - P2-4 / P2-5：`src/app/markdown.rs` 零分配 ASCII 前缀快路径 + 单趟模式 A；`src/app/markdown/fuzzy.rs` 零分配 UTF-16 文件名切片 + `select_nth_unstable_by` 局部排序；清理 `scope_last_segment("src//")` 与冗余 `mention_scope` 比较
+  - P2-6 / P2-7：`src/app/state/todo/prompt_binding.rs` 聚合组仅检代表首成员消除 `K` 倍重复扫描；补齐 `tests_bound_marker.rs` 与 `panels/tests.rs` 边界回归测试
+  - P3-1：删除 `src/app/state/lx/slash/cd.rs` 中未使用的 `CdPanel::item_count()`
+  - P2-8：`CommandPanelView` 窄面板 `tabs` 挤占 `right_title` 属既有公共布局策略，留档不改
   1. `lx` 中输入 `/cd` 选中或敲 `/cd `，验证原项目 `[Project]` 固定首位、历史切换倒序展示、输入过滤、回车切换与手敲新路径直切、`Esc` 保留输入；
-  2. `lx` 与右侧 `Prompt`（及 `Docs`）中输入 `@ui/lx`、`@prompt/sl`、`@ui/`、`@src/`，验证跨段全路径模糊匹配与 `→` 进目录钻取；
+  2. `lx` 与右侧 `Prompt`（及 `Docs`）中输入 `@ui/lx`、`@prompt/sl`、`@ui/`、`@src/`，验证跨段全路径模糊匹配与 `Shift+Enter`（`⇧↵`）进目录钻取；
   3. 右侧 `Prompt` 中输入 `/addTodo`，验证当前页（`❯` + 橙色 `[]` + 蓝 `[current]`）、其他页（橙色 `[]` + 橙 `[bound]`）与未绑定（普通 `[]` 留白）三态展示。

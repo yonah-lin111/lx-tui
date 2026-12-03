@@ -973,11 +973,10 @@ impl MentionState {
         let active = if from_changed || query_changed {
             0
         } else {
-            let previous = self.panel.as_ref().filter(|panel| {
-                panel.trigger().from == trigger.from
-                    && markdown::mention_scope(&panel.trigger().query)
-                        == markdown::mention_scope(&trigger.query)
-            });
+            let previous = self
+                .panel
+                .as_ref()
+                .filter(|panel| panel.trigger().from == trigger.from);
             previous
                 .map_or(0, MentionPanel::active)
                 .min(items.len() - 1)

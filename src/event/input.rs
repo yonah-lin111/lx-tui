@@ -548,6 +548,7 @@ pub(crate) fn handle_paste_event(
             return;
         }
         if paste::handle_lx_paste_for(state, id, text) {
+            update::refresh_slash_panel(state, id);
             *dirty = true;
         }
         return;

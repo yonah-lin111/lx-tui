@@ -243,9 +243,10 @@ impl LxCwdSwitch {
     }
 
     /// 汇总本会话所有历史切过的目录（按最近访问倒序、规范路径语义去重）：
-    /// 1. 当前 `active_cwd` 与 `mention_cwd`；
+    /// 1. 当前 `active_cwd`；
     /// 2. 持久化时间线 `switches`（逆序，含 `User` 与 `Tool` 两种来源，每条先 `to_cwd` 再 `from_cwd`）；
-    /// 3. 内存访问栈 `draft_history`（逆序，补足草稿态未落时间线表的切换）。
+    /// 3. 内存访问栈 `draft_history`（逆序，补足草稿态未落时间线表的切换）；
+    /// 4. `mention_cwd` 兜底（仅当时间线与访问栈均未记录时补全）。
     ///
     /// 纯内存计算，不做任何磁盘 IO。
     pub fn visited_history_newest_first(&self) -> Vec<PathBuf> {
@@ -264,15 +265,15 @@ impl LxCwdSwitch {
         if let Some(active) = self.active_cwd.clone() {
             push_unique(active);
         }
-        if let Some(mention) = self.mention_cwd.clone() {
-            push_unique(mention);
-        }
         for notice in self.switches.iter().rev() {
             push_unique(PathBuf::from(&notice.to_cwd));
             push_unique(PathBuf::from(&notice.from_cwd));
         }
         for dir in self.draft_history.iter().rev() {
             push_unique(dir.clone());
+        }
+        if let Some(mention) = self.mention_cwd.clone() {
+            push_unique(mention);
         }
         out
     }

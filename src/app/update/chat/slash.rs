@@ -658,6 +658,23 @@ pub(crate) fn refresh_slash_panel(state: &mut AppState, pane: PaneId) {
         }
         return;
     }
+    // 粘贴参照或长文本折叠面板优先级高于 `/` 面板：粘贴后触发刷新不得将其顶掉或叠加重开。
+    if state.pane_anywhere(pane).is_some_and(|target| {
+        target.lx.paste_panel().is_some() || target.lx.text_paste_panel().is_some()
+    }) {
+        if let Some(target) = state.pane_mut_anywhere(pane)
+            && matches!(
+                target.lx.slash,
+                Some(
+                    crate::app::state::SlashPanel::Commands { .. }
+                        | crate::app::state::SlashPanel::Cd(_)
+                )
+            )
+        {
+            target.lx.slash = None;
+        }
+        return;
+    }
     // 二级面板（`/model`、`/resume`、`/fork`、`/mcp`）的过滤词是**输入框全文**：任何编辑后都重算一次，
     // 且二级面板打开期间禁止 `/` 命令候选触发逻辑将其覆盖为 `SlashPanel::Commands`。
     refresh_slash_filter(state, pane);

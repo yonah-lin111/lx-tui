@@ -109,6 +109,49 @@ pub(super) fn sync_cd_panel_after_edit(state: &mut AppState, pane: PaneId) -> bo
     false
 }
 
+/// 当会话工作目录或切换历史更新时（如另一窗格切目录、Agent 调用 `change_directory` 或 `/rewind`），
+/// 原地重建已打开的 `/cd` 二级面板并保留过滤词与仍存在的高亮项，使 `is_current` 与历史顺序即时同步。
+pub(super) fn refresh_open_cd_panel(state: &mut AppState, pane: PaneId) -> bool {
+    let Some((query, prev_active_path, prev_viewport)) =
+        state
+            .pane_anywhere(pane)
+            .and_then(|target| match &target.lx.slash {
+                Some(SlashPanel::Cd(panel)) => Some((
+                    panel.query.clone(),
+                    panel.active_entry().map(|entry| entry.path.clone()),
+                    panel.window.viewport,
+                )),
+                _ => None,
+            })
+    else {
+        return false;
+    };
+    let Some(mut next) = build_cd_panel(state, pane, &query) else {
+        return false;
+    };
+    if let Some(prev_path) = prev_active_path
+        && let Some(pos) = next.filtered.iter().position(|&idx| {
+            next.all_entries
+                .get(idx)
+                .is_some_and(|entry| crate::chat::tools::cwd::paths_same(&entry.path, &prev_path))
+        })
+    {
+        next.window.active = pos;
+        next.window.anchor = pos;
+        next.window.viewport =
+            prev_viewport.map(|start| start.min(next.filtered.len().saturating_sub(1)));
+    }
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let changed = match target.lx.slash.as_ref() {
+        Some(SlashPanel::Cd(prev)) => prev.as_ref() != &next,
+        _ => true,
+    };
+    target.lx.slash = Some(SlashPanel::Cd(Box::new(next)));
+    changed
+}
+
 /// 确认 `/cd` 二级面板高亮项（`from_tab = true` 时在无匹配占位行不做提交）。
 pub(super) fn apply_cd_panel_enter(state: &mut AppState, pane: PaneId, from_tab: bool) -> bool {
     let selected = state

@@ -359,3 +359,195 @@ fn mouse_click_selects_cd_entry_and_ignores_placeholder() {
     assert!(!crate::app::update::select_lx_slash(&mut state, pane, 0));
     assert!(state.effects.is_empty());
 }
+
+#[test]
+fn newline_and_enter_folder_are_noop_while_cd_panel_is_open() {
+    let mut state = ready_state("");
+    state.workspaces[0].cwd = Some(PathBuf::from("/work/main-project"));
+    let pane = focus_pane(&state);
+    assert!(apply_session_cwd_switched(
+        &mut state,
+        pane,
+        None,
+        PathBuf::from("/work/api-service").as_path(),
+        None,
+        true,
+        true,
+    ));
+
+    type_str(&mut state, "/cd ");
+    crate::app::update::apply_lx_input(&mut state, LxInput::Newline);
+    crate::app::update::apply_lx_input(&mut state, LxInput::EnterFolder);
+    {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert_eq!(lx.input, "/cd ");
+        assert_eq!(lx.cursor, 4);
+        assert!(matches!(lx.slash, Some(SlashPanel::Cd(_))));
+    }
+
+    type_str(&mut state, "main");
+    crate::app::update::apply_lx_input(&mut state, LxInput::Newline);
+    crate::app::update::apply_lx_input(&mut state, LxInput::EnterFolder);
+    {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert_eq!(lx.input, "/cd main");
+        assert!(!lx.input.contains('\n'));
+        let Some(SlashPanel::Cd(panel)) = lx.slash.as_ref() else {
+            panic!("CdPanel should stay open and valid");
+        };
+        assert_eq!(panel.query, "main");
+        assert_eq!(
+            panel.active_entry().map(|e| e.path.as_path()),
+            Some(PathBuf::from("/work/main-project").as_path())
+        );
+    }
+
+    // 回车仍可正常触发切换到原项目目录。
+    state.effects.clear();
+    crate::app::update::apply_lx_input(&mut state, LxInput::Enter);
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::ChangeSessionCwd { raw_path, .. } if raw_path == "/work/main-project"
+    )));
+}
+
+#[test]
+fn multi_pane_same_session_cwd_switch_and_rewind_refresh_open_cd_panel() {
+    let mut state = ready_state("");
+    state.workspaces[0].cwd = Some(PathBuf::from("/work/main-project"));
+    let pane1 = focus_pane(&state);
+    let pane2 = state
+        .active_tab_mut()
+        .split_pane(pane1, crate::app::state::Direction::Horizontal)
+        .expect("split");
+    for pane in [pane1, pane2] {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = crate::app::state::PaneView::Lx;
+        target.lx.chat.session_id = Some("sess-cd-sync".into());
+    }
+
+    // 1. 先切到 dir-a，并在 pane2 打开 /cd 面板（此时 dir-a 为 is_current）。
+    let rec1 = CwdSwitchRecord {
+        id: "c1".into(),
+        sequence: 1,
+        from_cwd: "/work/main-project".into(),
+        to_cwd: "/work/dir-a".into(),
+        source: CwdSwitchSource::User,
+        injected_prompt: String::new(),
+        created_at_ms: 1_000,
+    };
+    assert!(apply_session_cwd_switched(
+        &mut state,
+        pane1,
+        Some("sess-cd-sync"),
+        PathBuf::from("/work/dir-a").as_path(),
+        Some(std::slice::from_ref(&rec1)),
+        true,
+        true,
+    ));
+
+    state.active_tab_mut().layout.focus_pane(pane2);
+    type_str(&mut state, "/cd dir");
+    // 在 pane2 把高亮落到 dir-a。
+    {
+        let lx2 = &state.pane_anywhere(pane2).expect("pane2").lx;
+        let Some(SlashPanel::Cd(panel2)) = lx2.slash.as_ref() else {
+            panic!("pane2 expected CdPanel");
+        };
+        assert_eq!(panel2.query, "dir");
+        assert_eq!(panel2.all_entries.len(), 2);
+        assert!(panel2.all_entries[1].is_current);
+    }
+
+    // 2. pane1 发生同会话目录切换（如 Agent 切到 dir-b）时，pane2 已打开的 CdPanel 同步刷新。
+    let rec2 = CwdSwitchRecord {
+        id: "c2".into(),
+        sequence: 2,
+        from_cwd: "/work/dir-a".into(),
+        to_cwd: "/work/dir-b".into(),
+        source: CwdSwitchSource::Tool,
+        injected_prompt: String::new(),
+        created_at_ms: 2_000,
+    };
+    assert!(apply_session_cwd_switched(
+        &mut state,
+        pane1,
+        Some("sess-cd-sync"),
+        PathBuf::from("/work/dir-b").as_path(),
+        Some(&[rec1.clone(), rec2]),
+        false,
+        false,
+    ));
+
+    let dir_a_vis_idx = {
+        let lx2 = &state.pane_anywhere(pane2).expect("pane2").lx;
+        let Some(SlashPanel::Cd(panel2)) = lx2.slash.as_ref() else {
+            panic!("pane2 CdPanel should stay open after sync");
+        };
+        assert_eq!(panel2.query, "dir", "刷新需保留 pane2 原过滤词");
+        let cur_idx = panel2.current_index().expect("dir-b current");
+        assert_eq!(
+            panel2.all_entries[panel2.filtered[cur_idx]].path,
+            PathBuf::from("/work/dir-b")
+        );
+        let dir_a_entry = panel2
+            .all_entries
+            .iter()
+            .find(|e| e.path == std::path::Path::new("/work/dir-a"))
+            .expect("dir-a entry");
+        assert!(
+            !dir_a_entry.is_current,
+            "dir-a 的 is_current 必须被刷新为 false，允许用户切回"
+        );
+        panel2
+            .filtered
+            .iter()
+            .position(|&idx| panel2.all_entries[idx].path == std::path::Path::new("/work/dir-a"))
+            .expect("dir-a visible index")
+    };
+
+    // 3. 在 pane2 点选切回 dir-a：不得误判为 Already in，必须正常派发 Effect::ChangeSessionCwd。
+    state.effects.clear();
+    assert!(crate::app::update::select_lx_slash(
+        &mut state,
+        pane2,
+        dir_a_vis_idx
+    ));
+    assert!(
+        state.effects.iter().any(|effect| matches!(
+            effect,
+            Effect::ChangeSessionCwd { pane: p, raw_path, .. }
+                if *p == pane2 && raw_path == "/work/dir-a"
+        )),
+        "刷新后从 pane2 切回 dir-a 应派发切换: {:?}",
+        state.effects
+    );
+
+    // 4. Rewind 时同样同步刷新 pane2 已打开的 CdPanel。
+    state.pane_mut_anywhere(pane2).expect("pane2").lx.clear();
+    type_str(&mut state, "/cd dir");
+    assert!(sync_session_cwd_after_rewind(
+        &mut state,
+        "sess-cd-sync",
+        Some(PathBuf::from("/work/dir-a").as_path()),
+        Some(PathBuf::from("/work/dir-a").as_path()),
+        &[rec1],
+    ));
+    let lx2 = &state.pane_anywhere(pane2).expect("pane2").lx;
+    let Some(SlashPanel::Cd(panel2)) = lx2.slash.as_ref() else {
+        panic!("pane2 CdPanel should remain open after rewind");
+    };
+    assert_eq!(panel2.query, "dir");
+    assert!(
+        !panel2
+            .all_entries
+            .iter()
+            .any(|e| e.path == std::path::Path::new("/work/dir-b")),
+        "rewind 后已回滚目录 dir-b 应从 CdPanel 移除"
+    );
+    let cur_idx = panel2.current_index().expect("dir-a current after rewind");
+    assert_eq!(
+        panel2.all_entries[panel2.filtered[cur_idx]].path,
+        PathBuf::from("/work/dir-a")
+    );
+}

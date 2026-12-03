@@ -377,3 +377,178 @@ fn mention_panel_with_scope_overrides_raw_query_scope_derivation() {
     let legacy = MentionPanel::new(trigger, items, 0);
     assert_eq!(legacy.scope_name(), Some("ui"));
 }
+
+#[test]
+fn case_folding_length_changing_directory_preserves_direct_children() {
+    let entries = vec![
+        entry("İİ", true),
+        entry("İİ/中.rs", false),
+        entry("İİ/sub/deep.rs", false),
+        entry("K", true),
+        entry("K/a.rs", false),
+        entry("K/nested/b.rs", false),
+        entry("src", true),
+        entry("src/中文.rs", false),
+        entry("src/nested", true),
+        entry("src/nested/deep.rs", false),
+    ];
+
+    // `'İ'` 小写折叠后 UTF-8 字节 2→3，必须完整保留直属子项 `İİ/中.rs` 且排除更深层子项。
+    let turkish = filter_mentions_with_scope(&entries, "İİ/");
+    assert_eq!(turkish.scope.as_deref(), Some("İİ"));
+    assert_eq!(
+        turkish
+            .items
+            .iter()
+            .map(|e| e.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["İİ/中.rs"]
+    );
+
+    // `'K'`（U+212A）小写折叠后 UTF-8 字节 3→1，用 `@k/` 与 `@K/` 均应命中直属子项 `K/a.rs`。
+    for query in ["k/", "K/"] {
+        let kelvin = filter_mentions_with_scope(&entries, query);
+        assert_eq!(
+            kelvin.scope.as_deref(),
+            Some(query.strip_suffix('/').unwrap_or(query))
+        );
+        assert_eq!(
+            kelvin
+                .items
+                .iter()
+                .map(|e| e.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["K/a.rs"]
+        );
+    }
+
+    // ASCII 目录前缀 + 非 ASCII 文件名快路径同样只返回直属子项。
+    let ascii_prefix = filter_mentions_with_scope(&entries, "src/");
+    assert_eq!(ascii_prefix.scope.as_deref(), Some("src"));
+    assert_eq!(
+        ascii_prefix
+            .items
+            .iter()
+            .map(|e| e.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["src/nested", "src/中文.rs"]
+    );
+}
+
+#[test]
+fn empty_directory_query_enters_mode_a_without_fuzzy_fallback() {
+    let entries = vec![
+        entry("empty_dir", true),
+        entry("empty_dir_notes.md", false),
+        entry("nested/sub_empty/", true),
+        entry("nested/sub_empty_notes.md", false),
+        entry("README", false),
+    ];
+
+    let empty = filter_mentions_with_scope(&entries, "empty_dir/");
+    assert!(
+        empty.items.is_empty(),
+        "真实空目录应返回空列表而非回退全局模糊匹配: {:?}",
+        empty.items
+    );
+    assert_eq!(empty.scope.as_deref(), Some("empty_dir"));
+
+    let empty_upper = filter_mentions_with_scope(&entries, "EMPTY_DIR/");
+    assert!(empty_upper.items.is_empty());
+    assert_eq!(empty_upper.scope.as_deref(), Some("EMPTY_DIR"));
+
+    let trailing_slash_dir = filter_mentions_with_scope(&entries, "nested/sub_empty/");
+    assert!(trailing_slash_dir.items.is_empty());
+    assert_eq!(trailing_slash_dir.scope.as_deref(), Some("sub_empty"));
+
+    // 同名普通文件不能冒充空目录进入模式 A。
+    let non_dir = filter_mentions_with_scope(&entries, "README/");
+    assert_eq!(non_dir.scope, None);
+}
+
+#[test]
+fn mode_b_clears_scope_when_matches_include_paths_outside_scope() {
+    let mut entries = project_entries();
+    entries.push(entry("packages/web/src/zzz.rs", false));
+    entries.push(entry("packages/web/src/alpha.rs", false));
+    entries.push(entry("src/alpha.rs", false));
+
+    // 仅命中 `src/` 外部路径时，即使根下存在 `src/` 也不得保留误导性 `scope`。
+    let outside_only = filter_mentions_with_scope(&entries, "src/zzz");
+    assert_eq!(outside_only.scope, None);
+    assert_eq!(
+        outside_only
+            .items
+            .iter()
+            .map(|e| e.path.as_str())
+            .collect::<Vec<_>>(),
+        vec!["packages/web/src/zzz.rs"]
+    );
+
+    // 混合命中 `src/` 内外路径时同样清空 `scope`。
+    let mixed = filter_mentions_with_scope(&entries, "src/alpha");
+    assert_eq!(mixed.scope, None);
+    let mixed_paths: Vec<&str> = mixed.items.iter().map(|e| e.path.as_str()).collect();
+    assert!(mixed_paths.contains(&"src/alpha.rs"));
+    assert!(mixed_paths.contains(&"packages/web/src/alpha.rs"));
+
+    // 全部命中均位于 `src/` 内时保留 `scope = Some("src")`。
+    let scoped_only = filter_mentions_with_scope(&entries, "src/ma");
+    assert_eq!(scoped_only.scope.as_deref(), Some("src"));
+    assert!(!scoped_only.items.is_empty());
+    assert!(scoped_only.items.iter().all(|e| e.path.starts_with("src/")));
+}
+
+#[test]
+fn scope_last_segment_rejects_double_slash_and_empty_segments() {
+    assert_eq!(crate::app::markdown::scope_last_segment("src//"), None);
+    assert_eq!(crate::app::markdown::scope_last_segment("/"), None);
+    assert_eq!(crate::app::markdown::scope_last_segment("//"), None);
+    assert_eq!(crate::app::markdown::scope_last_segment("src"), None);
+    assert_eq!(
+        crate::app::markdown::scope_last_segment("src/"),
+        Some("src")
+    );
+    assert_eq!(
+        crate::app::markdown::scope_last_segment("src/ui/"),
+        Some("ui")
+    );
+
+    let entries = project_entries();
+    let double_slash = filter_mentions_with_scope(&entries, "src//");
+    assert_eq!(double_slash.scope, None);
+}
+
+#[test]
+fn rank_paths_with_trailing_slash_directory_still_boosts_filename() {
+    let entries = vec![entry("dir/apps", false), entry("dir/app/", true)];
+    let ranked = rank_paths(&entries, "app", 10, |e| e.path.as_str(), |e| e.is_directory);
+    assert_eq!(
+        ranked,
+        vec![1, 0],
+        "带尾 / 目录名剥离尾斜杠后应拿到 1.5x 精确文件名加成并排在前缀命中前"
+    );
+}
+
+#[test]
+fn rank_paths_partial_selection_matches_full_sort_top_k() {
+    let entries: Vec<MentionEntry> = (0..250)
+        .map(|i| entry(&format!("pkg_{:02}/item_{i:03}.rs", i % 10), false))
+        .collect();
+    let top_25 = rank_paths(
+        &entries,
+        "item",
+        25,
+        |e| e.path.as_str(),
+        |e| e.is_directory,
+    );
+    let full = rank_paths(
+        &entries,
+        "item",
+        entries.len(),
+        |e| e.path.as_str(),
+        |e| e.is_directory,
+    );
+    assert_eq!(top_25.len(), 25);
+    assert_eq!(top_25, full[..25]);
+}
