@@ -131,4 +131,10 @@
   - `cargo fmt --check`
   - `cargo clippy --all-targets -- -D warnings`
   - `cargo test`
-- [x] 将 `design.md` 与 `task.md` 状态更新为已完成，并提示用户执行 `cargo run` 验收视觉与鼠标交互效果。
+## Phase 7：补充需求调整 —— 合并组子项去除 `P(n)` 统一收敛
+
+- [x] Todo 面板主列表（`src/ui/right_panel/todo.rs`、`todo/item.rs`）：仅首条显示并点击命中组级最高优先级 `P(n)`（恢复 `group_priority`），子项不展示 `P(n)`，单条与合并组所有首行/合并组续行正文统一对齐 `list.x + 9`。
+- [x] Prompt 底部 Todo 栏（`src/app/prompt/geometry.rs`、`src/ui/right_panel/prompt/todo_bar.rs`）：分割线保留 `todo · [ ] · P1`，展开正文区去除重复 `P(n)` 改为纯树形（首条无 `┌─ `、子项 `├─ `/`└─ `、续行 `│  `/`   `）。
+- [x] Prompt `/addTodo` 列表（`src/ui/widgets/command_panel*`、`src/ui/right_panel/prompt/panels/slash.rs`）：首行使用组级最高优先级 `entry.priority`，子项去除 `P(n)`（精简 `TreeSubLine` / `SlashRowSubLine`）。
+- [x] 同步更新三处单元测试及 `docs/standards/tui-design-requirements.md`、`design.md`、`task.md`，验证 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与受影响模块全量测试通过。
+
