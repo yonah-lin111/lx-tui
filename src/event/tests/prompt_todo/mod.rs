@@ -142,7 +142,7 @@ pub(super) fn text_origin(
     geo: &crate::event::session::Geometry,
     row: usize,
 ) -> (u16, u16) {
-    use crate::app::prompt::geometry::{BoundTodoRow, PROMPT_TODO_GROUP_BRANCH_WIDTH};
+    use crate::app::prompt::geometry::BoundTodoRow;
     use crate::ui::right_panel::prompt::{frame, todo_bar};
 
     let panel = geo.view.right_panel;
@@ -152,10 +152,7 @@ pub(super) fn text_origin(
     let (_, layout) = frame::bound_todo_for_panel(panel, state).expect("bound todo layout");
     let paint = todo_bar::paint_area(divider, area, layout.rows.len(), split.todo_visible_rows);
     let block_x = todo_bar::todo_block_start_x(paint, &layout.rows);
-    let prefix = match layout.rows.get(row) {
-        Some(BoundTodoRow::Item { grouped, .. }) if *grouped => PROMPT_TODO_GROUP_BRANCH_WIDTH,
-        _ => 0,
-    };
+    let prefix = layout.rows.get(row).map_or(0, BoundTodoRow::text_offset);
     let screen_row =
         paint.y + u16::try_from(row - state.prompt_owner().prompt_panel.todo_scroll).unwrap();
     (block_x + prefix, screen_row)

@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthChar;
 
 use crate::app::state::todo::ResolvedTodoBinding;
-use crate::db::todo::TodoStatus;
+use crate::db::todo::{TodoPriority, TodoStatus};
 use crate::tiling::pane_inner_rect;
 
 use super::{MAX_RECENT_PAGES, RECENT_MIN_VISIBLE_ENTRIES};
@@ -27,11 +27,10 @@ pub const PROMPT_BLOCK_GUTTER_LEFT: u16 = 1;
 pub const PROMPT_TODO_MAX_ITEM_ROWS: usize = 3;
 /// 底部固定 Todo 栏正文（单条）与树形连接符（聚合组）起始列偏移（相对内容区左缘 `area.x`）。
 pub const PROMPT_TODO_TEXT_OFFSET: u16 = 1;
-/// 底部固定 Todo 栏树形连线槽宽（`"┌─ "` / `"├─ "` / `"└─ "` / `"│  "` / `"   "`）。
+/// 底部固定 Todo 栏树形连线槽宽（`"├─ "` / `"└─ "` / `"│  "` / `"   "`）。
 pub const PROMPT_TODO_GROUP_BRANCH_WIDTH: u16 = 3;
-/// 底部固定 Todo 栏聚合组正文起始列偏移（`text_offset + branch_width`）。
-pub const PROMPT_TODO_GROUP_TEXT_OFFSET: u16 =
-    PROMPT_TODO_TEXT_OFFSET + PROMPT_TODO_GROUP_BRANCH_WIDTH;
+/// 合并组内优先级徽标 + 间隔的固定列宽（`"P0 "` = 3 列）。
+pub const PROMPT_TODO_PRIORITY_WIDTH: u16 = 3;
 
 /// 主视图、可选 `recent` 抽屉与可选底部固定 Todo 栏的上下分割几何。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,14 +59,18 @@ pub struct PromptBodySplit {
 
 /// 底部固定 Todo 栏的单行视觉布局（app 算高度、ui 渲染与命中唯一真源）。
 ///
-/// 状态与优先级已移至分割线 `├todo · [ ] · P(n)───[▼]┤`，正文行只承载全宽文本与组连接符。
+/// 分割线始终保留摘要 `├todo · [ ] · P(n)───[▼]┤`；单条正文保持无前缀居中，
+/// 合并组各成员首行额外携带自身 `P(n)` 徽标与 `├─` / `└─` 连接符。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoundTodoRow {
     Missing,
     Item {
         text: String,
         status: TodoStatus,
+        /// 仅合并组各成员首行携带自身优先级徽标；单条与所有续行为 `None`。
+        priority: Option<TodoPriority>,
         grouped: bool,
+        /// 位于块左缘 `block_x` 的 3 列树形连接符（`""` / `"├─ "` / `"└─ "` / `"│  "` / `"   "`）。
         branch: &'static str,
         /// 该视觉行是否以硬换行开始（条目首行或源文本 `\n` 之后）；false 表示同一条目的软折行续行。
         hard_break: bool,
@@ -76,6 +79,30 @@ pub enum BoundTodoRow {
         /// 该视觉行在条目首逻辑行内的起始显示列偏移；非首逻辑行（源文本 `\n` 之后）为 None。
         prefix_offset: Option<usize>,
     },
+}
+
+impl BoundTodoRow {
+    /// 正文起点相对内容块左缘 `block_x` 的列偏移（覆盖 `branch` 与 `priority` 徽标，选区与复制自动排除）。
+    pub fn text_offset(&self) -> u16 {
+        match self {
+            Self::Missing => 0,
+            Self::Item {
+                branch, priority, ..
+            } => {
+                let branch_w = if branch.is_empty() {
+                    0
+                } else {
+                    PROMPT_TODO_GROUP_BRANCH_WIDTH
+                };
+                let badge_w = if priority.is_some() {
+                    PROMPT_TODO_PRIORITY_WIDTH
+                } else {
+                    0
+                };
+                branch_w.saturating_add(badge_w)
+            }
+        }
+    }
 }
 
 /// 底部固定 Todo 栏视觉行集合。
@@ -97,11 +124,12 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
                 .saturating_sub(usize::from(PROMPT_TODO_TEXT_OFFSET))
                 .max(1);
             for (text, hard_break, prefix_offset) in
-                wrap_todo_lines(&record.text, text_w, PROMPT_TODO_MAX_ITEM_ROWS)
+                wrap_todo_lines_indented(&record.text, text_w, text_w, PROMPT_TODO_MAX_ITEM_ROWS)
             {
                 rows.push(BoundTodoRow::Item {
                     text,
                     status: record.status,
+                    priority: None,
                     grouped: false,
                     branch: "",
                     hard_break,
@@ -112,16 +140,37 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
         }
         ResolvedTodoBinding::Group { records, .. } => {
             let count = records.len();
-            let text_w = width
-                .saturating_sub(usize::from(PROMPT_TODO_GROUP_TEXT_OFFSET))
+            let base_w = width.saturating_sub(usize::from(PROMPT_TODO_TEXT_OFFSET));
+            let head_w = base_w
+                .saturating_sub(usize::from(PROMPT_TODO_PRIORITY_WIDTH))
+                .max(1);
+            let child_first_w = base_w
+                .saturating_sub(usize::from(
+                    PROMPT_TODO_GROUP_BRANCH_WIDTH + PROMPT_TODO_PRIORITY_WIDTH,
+                ))
+                .max(1);
+            let child_cont_w = base_w
+                .saturating_sub(usize::from(PROMPT_TODO_GROUP_BRANCH_WIDTH))
                 .max(1);
             for (member_idx, record) in records.iter().enumerate() {
-                let lines = wrap_todo_lines(&record.text, text_w, PROMPT_TODO_MAX_ITEM_ROWS);
+                let (first_w, cont_w) = if member_idx == 0 {
+                    (head_w, head_w)
+                } else {
+                    (child_first_w, child_cont_w)
+                };
+                let lines = wrap_todo_lines_indented(
+                    &record.text,
+                    first_w,
+                    cont_w,
+                    PROMPT_TODO_MAX_ITEM_ROWS,
+                );
                 for (line_idx, (text, hard_break, prefix_offset)) in lines.into_iter().enumerate() {
                     let branch = group_branch_glyph(member_idx, count, line_idx);
+                    let priority = (line_idx == 0).then_some(record.priority);
                     rows.push(BoundTodoRow::Item {
                         text,
                         status: record.status,
+                        priority,
                         grouped: true,
                         branch,
                         hard_break,
@@ -140,7 +189,7 @@ fn group_branch_glyph(offset: usize, count: usize, line_offset: usize) -> &'stat
         return if offset + 1 < count { "│  " } else { "   " };
     }
     if offset == 0 {
-        "┌─ "
+        ""
     } else if offset + 1 < count {
         "├─ "
     } else {
@@ -148,16 +197,19 @@ fn group_branch_glyph(offset: usize, count: usize, line_offset: usize) -> &'stat
     }
 }
 
-/// 绑定 Todo 正文的软折行：折行规则与 [`wrap_clamped_indented`] 一致，
+/// 绑定 Todo 正文的软折行（支持首行与续行使用不同宽度）：折行规则与 [`wrap_clamped_indented`] 一致，
 /// 同时标记每行是否起始于硬换行（供拖选取词区分换行与软折行）以及在首逻辑行内的列偏移
 /// （供 `<type>:` 前缀跨软折行连续着色，并避免对 `\n` 之后的次行误再匹配）。
-fn wrap_todo_lines(
+fn wrap_todo_lines_indented(
     text: &str,
-    width: usize,
+    first_width: usize,
+    cont_width: usize,
     max_rows: usize,
 ) -> Vec<(String, bool, Option<usize>)> {
-    let width = width.max(1);
+    let first_width = first_width.max(1);
+    let cont_width = cont_width.max(1);
     let max_rows = max_rows.max(1);
+    let line_limit = |idx: usize| if idx == 0 { first_width } else { cont_width };
     let mut lines: Vec<(String, bool, Option<usize>)> = Vec::new();
     for (raw_idx, raw_line) in text.split('\n').enumerate() {
         let mut current = String::new();
@@ -167,7 +219,8 @@ fn wrap_todo_lines(
         let mut hard_break = true;
         for ch in raw_line.chars() {
             let cells = ch.width().unwrap_or(0);
-            if col + cells > width && col > 0 {
+            let limit = line_limit(lines.len());
+            if col + cells > limit && col > 0 {
                 lines.push((
                     std::mem::take(&mut current),
                     hard_break,
@@ -188,8 +241,13 @@ fn wrap_todo_lines(
     }
     if lines.len() > max_rows {
         lines.truncate(max_rows);
+        let last_width = if max_rows <= 1 {
+            first_width
+        } else {
+            cont_width
+        };
         if let Some((last, _, _)) = lines.last_mut() {
-            *last = truncate_ellipsis(last, width);
+            *last = truncate_ellipsis(last, last_width);
         }
     }
     lines

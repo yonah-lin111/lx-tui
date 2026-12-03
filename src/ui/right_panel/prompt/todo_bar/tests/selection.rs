@@ -109,33 +109,68 @@ fn selection_highlights_only_text_cells_and_skips_tree_connectors() {
 
     let paint = paint_area(divider, area, layout.rows.len(), 3);
     let block_x = todo_block_start_x(paint, &layout.rows);
-    let text_x = block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH;
+    let text_x0 = block_x + layout.rows[0].text_offset();
+    let text_x1 = block_x + layout.rows[1].text_offset();
+    let text_x2 = block_x + layout.rows[2].text_offset();
+    assert_eq!(text_x0, block_x + PROMPT_TODO_PRIORITY_WIDTH);
+    assert_eq!(text_x1, block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH);
+    assert_eq!(
+        text_x2,
+        block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH + PROMPT_TODO_PRIORITY_WIDTH
+    );
 
-    // 连接符（`┌─ ` + 续行 `│  `）永远不吃选区底色。
-    for y in [area.y, area.y + 1] {
+    // 优先级徽标（`P2 `）与续行连接符（`│  `）永远不吃选区底色。
+    for (y, text_x) in [(area.y, text_x0), (area.y + 1, text_x1)] {
         for x in block_x..text_x {
             assert_ne!(
                 buf[(x, y)].bg,
                 Color::Indexed(240),
-                "连接符 (x={x}, y={y}) 不得被选中"
+                "连接符/徽标 (x={x}, y={y}) 不得被选中"
             );
         }
     }
     // 首行正文 8 列全部选中。
     for offset in 0..8u16 {
         assert_eq!(
-            buf[(text_x + offset, area.y)].bg,
+            buf[(text_x0 + offset, area.y)].bg,
             Color::Indexed(240),
             "正文列 {offset} 应高亮"
         );
     }
-    // 续行 `cont` 的 4 列全部选中（0..=3），第五列（不存在）不受影响。
+    // 续行 `cont` 的 4 列全部选中（0..=3）。
     for offset in 0..4u16 {
-        assert_eq!(buf[(text_x + offset, area.y + 1)].bg, Color::Indexed(240));
+        assert_eq!(buf[(text_x1 + offset, area.y + 1)].bg, Color::Indexed(240));
     }
-    // 未选中的组员行保持原样。
+    // 未选中的组员行及其徽标保持原样。
     for offset in 0..4u16 {
-        assert_ne!(buf[(text_x + offset, area.y + 2)].bg, Color::Indexed(240));
+        assert_ne!(buf[(text_x2 + offset, area.y + 2)].bg, Color::Indexed(240));
+    }
+
+    // 跨到子项（row 2）选中时，`└─ ` 与 `P2 ` 同样永不吃选区底色，仅正文 `Done` 高亮。
+    let all_picked = selection((0, 0), (2, 3));
+    let all_buf = render_with(
+        panel,
+        divider,
+        Some(area),
+        &resolved,
+        &layout,
+        0,
+        3,
+        false,
+        Some(&all_picked),
+    );
+    for x in block_x..text_x2 {
+        assert_ne!(
+            all_buf[(x, area.y + 2)].bg,
+            Color::Indexed(240),
+            "子项连接符与 P2 徽标 (x={x}) 不得吃选区底色"
+        );
+    }
+    for offset in 0..4u16 {
+        assert_eq!(
+            all_buf[(text_x2 + offset, area.y + 2)].bg,
+            Color::Indexed(240)
+        );
     }
 }
 
@@ -161,8 +196,17 @@ fn selection_scrolls_with_layout_rows() {
 
     let paint = paint_area(divider, area, layout.rows.len(), 2);
     let block_x = todo_block_start_x(paint, &layout.rows);
-    let text_x = block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH;
-    // 滚动后首屏显示 rows[1]（被选中）与 rows[2]（被选中）。
+    let text_x = block_x + layout.rows[1].text_offset();
+    assert_eq!(
+        text_x,
+        block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH + PROMPT_TODO_PRIORITY_WIDTH
+    );
+    // 滚动后首屏显示 rows[1]（被选中）与 rows[2]（被选中），连接符与 P2 徽标均不吃选区底色。
+    for y in [area.y, area.y + 1] {
+        for x in block_x..text_x {
+            assert_ne!(buf[(x, y)].bg, Color::Indexed(240));
+        }
+    }
     for offset in 0..3u16 {
         assert_eq!(
             buf[(text_x + offset, area.y)].bg,
@@ -222,20 +266,42 @@ fn text_cell_at_excludes_connector_columns_and_clamps() {
     let layout = bound_todo_layout(&resolved, area.width);
     let paint = paint_area(divider, area, layout.rows.len(), 3);
     let block_x = todo_block_start_x(paint, &layout.rows);
-    let text_x = block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH;
+    let text_x0 = block_x + layout.rows[0].text_offset();
+    let text_x1 = block_x + layout.rows[1].text_offset();
+    assert_eq!(text_x0, block_x + PROMPT_TODO_PRIORITY_WIDTH);
+    assert_eq!(
+        text_x1,
+        block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH + PROMPT_TODO_PRIORITY_WIDTH
+    );
 
     assert_eq!(
-        text_cell_at(divider, area, &layout, 0, 3, text_x, area.y),
+        text_cell_at(divider, area, &layout, 0, 3, text_x0, area.y),
         Some(TodoTextPos::new(0, 0))
     );
     assert_eq!(
-        text_cell_at(divider, area, &layout, 0, 3, text_x + 2, area.y + 1),
+        text_cell_at(divider, area, &layout, 0, 3, text_x1 + 2, area.y + 1),
         Some(TodoTextPos::new(1, 2))
     );
-    // 连接符列吸附到正文首列；行尾之后吸附到行尾列。
+    // 首条徽标列（`P2 `）与子项连接符/徽标列（`└─ P2 `）均吸附到正文首列；行尾之后吸附到行尾列。
     assert_eq!(
         text_cell_at(divider, area, &layout, 0, 3, block_x, area.y),
         Some(TodoTextPos::new(0, 0))
+    );
+    assert_eq!(
+        text_cell_at(divider, area, &layout, 0, 3, block_x, area.y + 1),
+        Some(TodoTextPos::new(1, 0))
+    );
+    assert_eq!(
+        text_cell_at(
+            divider,
+            area,
+            &layout,
+            0,
+            3,
+            block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH,
+            area.y + 1
+        ),
+        Some(TodoTextPos::new(1, 0))
     );
     assert_eq!(
         text_cell_at(divider, area, &layout, 0, 3, area.right() - 1, area.y + 1),
@@ -247,7 +313,7 @@ fn text_cell_at_excludes_connector_columns_and_clamps() {
         None
     );
     assert_eq!(
-        text_cell_at(divider, area, &layout, 0, 3, text_x, area.bottom()),
+        text_cell_at(divider, area, &layout, 0, 3, text_x0, area.bottom()),
         None
     );
 
@@ -289,9 +355,40 @@ fn unit_range_at_enforces_strict_bounds_while_clamped_keeps_drag_alive() {
     let layout = bound_todo_layout(&resolved, area.width);
     let paint = paint_area(divider, area, layout.rows.len(), 2);
     let block_x = todo_block_start_x(paint, &layout.rows);
-    let text_x = block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH;
+    let text_x0 = block_x + layout.rows[0].text_offset();
+    let text_x1 = block_x + layout.rows[1].text_offset();
 
-    // 1. Word 严格命中：连接符列、左侧留白、右侧留白均返回 None；正文字符列返回词区间。
+    // 1. Word 严格命中：首条 P2 徽标列、子项连接符/P2 徽标列、左侧留白、右侧留白均返回 None；正文字符列返回词区间。
+    for col in [block_x, block_x + 2, block_x - 1, text_x0 + 7] {
+        assert_eq!(
+            unit_range_at(
+                divider,
+                area,
+                &layout,
+                0,
+                2,
+                col,
+                area.y,
+                SelectionUnit::Word
+            ),
+            None
+        );
+    }
+    for col in [block_x, block_x + 3, block_x + 5] {
+        assert_eq!(
+            unit_range_at(
+                divider,
+                area,
+                &layout,
+                0,
+                2,
+                col,
+                area.y + 1,
+                SelectionUnit::Word
+            ),
+            None
+        );
+    }
     assert_eq!(
         unit_range_at(
             divider,
@@ -299,53 +396,27 @@ fn unit_range_at_enforces_strict_bounds_while_clamped_keeps_drag_alive() {
             &layout,
             0,
             2,
-            block_x,
-            area.y,
-            SelectionUnit::Word
-        ),
-        None
-    );
-    assert_eq!(
-        unit_range_at(
-            divider,
-            area,
-            &layout,
-            0,
-            2,
-            block_x - 1,
-            area.y,
-            SelectionUnit::Word
-        ),
-        None
-    );
-    assert_eq!(
-        unit_range_at(
-            divider,
-            area,
-            &layout,
-            0,
-            2,
-            text_x + 7,
-            area.y,
-            SelectionUnit::Word
-        ),
-        None
-    );
-    assert_eq!(
-        unit_range_at(
-            divider,
-            area,
-            &layout,
-            0,
-            2,
-            text_x + 1,
+            text_x0 + 1,
             area.y,
             SelectionUnit::Word
         ),
         Some((TodoTextPos::new(0, 0), TodoTextPos::new(0, 2)))
     );
+    assert_eq!(
+        unit_range_at(
+            divider,
+            area,
+            &layout,
+            0,
+            2,
+            text_x1,
+            area.y + 1,
+            SelectionUnit::Word
+        ),
+        Some((TodoTextPos::new(1, 0), TodoTextPos::new(1, 2)))
+    );
 
-    // 2. Line 严格命中：拒绝连接符与左侧留白，允许同行右侧留白。
+    // 2. Line 严格命中：拒绝徽标/连接符与左侧留白，允许同行右侧留白。
     assert_eq!(
         unit_range_at(
             divider,
@@ -366,7 +437,20 @@ fn unit_range_at_enforces_strict_bounds_while_clamped_keeps_drag_alive() {
             &layout,
             0,
             2,
-            text_x + 12,
+            block_x + 4,
+            area.y + 1,
+            SelectionUnit::Line
+        ),
+        None
+    );
+    assert_eq!(
+        unit_range_at(
+            divider,
+            area,
+            &layout,
+            0,
+            2,
+            text_x0 + 12,
             area.y,
             SelectionUnit::Line
         ),
@@ -400,11 +484,11 @@ fn unit_range_at_enforces_strict_bounds_while_clamped_keeps_drag_alive() {
         SelectionUnit::Line,
     ] {
         assert_eq!(
-            unit_range_at(divider, area, &missing, 0, 2, text_x, area.y, unit),
+            unit_range_at(divider, area, &missing, 0, 2, text_x0, area.y, unit),
             None
         );
         assert_eq!(
-            unit_range_at_clamped(divider, area, &missing, 0, 2, text_x, area.y, unit),
+            unit_range_at_clamped(divider, area, &missing, 0, 2, text_x0, area.y, unit),
             None
         );
     }

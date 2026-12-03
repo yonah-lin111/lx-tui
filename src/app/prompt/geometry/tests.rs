@@ -141,6 +141,7 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
 
     let missing = bound_todo_layout(&ResolvedTodoBinding::Missing, 30);
     assert_eq!(missing.rows, vec![BoundTodoRow::Missing]);
+    assert_eq!(missing.rows[0].text_offset(), 0);
 
     let mut g1 = TodoRecord::new_on(
         "2026-11-18",
@@ -181,18 +182,21 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
         BoundTodoRow::Item {
             text,
             status: TodoStatus::InProgress,
+            priority: Some(TodoPriority::P2),
             grouped: true,
-            branch: "┌─ ",
+            branch: "",
             hard_break: true,
             item_index: 0,
             prefix_offset: Some(0),
         } if text == "alpha"
     ));
+    assert_eq!(group_layout.rows[0].text_offset(), 3);
     assert!(matches!(
         &group_layout.rows[1],
         BoundTodoRow::Item {
             text,
             status: TodoStatus::InProgress,
+            priority: Some(TodoPriority::P0),
             grouped: true,
             branch: "├─ ",
             hard_break: true,
@@ -200,11 +204,13 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
             prefix_offset: Some(0),
         } if text == "beta"
     ));
+    assert_eq!(group_layout.rows[1].text_offset(), 6);
     assert!(matches!(
         &group_layout.rows[2],
         BoundTodoRow::Item {
             text,
             status: TodoStatus::InProgress,
+            priority: Some(TodoPriority::P1),
             grouped: true,
             branch: "└─ ",
             hard_break: true,
@@ -212,6 +218,7 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
             prefix_offset: Some(0),
         } if text == "gamma"
     ));
+    assert_eq!(group_layout.rows[2].text_offset(), 6);
 
     // 单条正文从 PROMPT_TODO_TEXT_OFFSET(1) 开始全宽排布：宽度 16 时可用 15 列，不因旧状态/优先级占位提前折行。
     let mut single = TodoRecord::new_on(
@@ -234,6 +241,7 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
         &single_layout.rows[0],
         BoundTodoRow::Item {
             text,
+            priority: None,
             grouped: false,
             branch: "",
             item_index: 0,
@@ -241,6 +249,172 @@ fn bound_todo_layout_formats_group_tree_and_missing() {
             ..
         } if text == "123456789012345"
     ));
+    assert_eq!(single_layout.rows[0].text_offset(), 0);
+}
+
+#[test]
+fn bound_todo_layout_wraps_group_head_and_children_with_indented_widths() {
+    use crate::app::state::todo::ResolvedTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
+
+    // content_width = 16 -> base_w = 15:
+    // - 首条：first_w = cont_w = 12（扣 3 列 P(n) / │  ）
+    // - 子项：first_w = 9（扣 6 列 ├─ P(n)），cont_w = 12（扣 3 列 │   /    ）
+    let mut g1 = TodoRecord::new_on(
+        "2026-11-18",
+        "123456789012head",
+        TodoStatus::Todo,
+        TodoPriority::P0,
+        0,
+    );
+    g1.id = "g1".into();
+    let mut g2 = TodoRecord::new_on(
+        "2026-11-18",
+        "123456789mid123456789\nbug: tail",
+        TodoStatus::InProgress,
+        TodoPriority::P1,
+        1,
+    );
+    g2.id = "g2".into();
+    let mut g3 = TodoRecord::new_on(
+        "2026-11-18",
+        "123456789abcdefghijklmnoopqrstuvwxyz",
+        TodoStatus::Done,
+        TodoPriority::P2,
+        2,
+    );
+    g3.id = "g3".into();
+
+    let layout = bound_todo_layout(
+        &ResolvedTodoBinding::Group {
+            date: "2026-11-18".into(),
+            group_id: "wrap-grp".into(),
+            records: vec![g1.clone(), g2.clone(), g3.clone()],
+        },
+        16,
+    );
+    assert_eq!(layout.rows.len(), 8);
+
+    // 首条首行与续行（宽度均为 12，text_offset = 3）
+    assert!(matches!(
+        &layout.rows[0],
+        BoundTodoRow::Item {
+            text,
+            priority: Some(TodoPriority::P0),
+            branch: "",
+            hard_break: true,
+            item_index: 0,
+            prefix_offset: Some(0),
+            ..
+        } if text == "123456789012"
+    ));
+    assert_eq!(layout.rows[0].text_offset(), 3);
+    assert!(matches!(
+        &layout.rows[1],
+        BoundTodoRow::Item {
+            text,
+            priority: None,
+            branch: "│  ",
+            hard_break: false,
+            item_index: 0,
+            prefix_offset: Some(12),
+            ..
+        } if text == "head"
+    ));
+    assert_eq!(layout.rows[1].text_offset(), 3);
+
+    // 中间子项：首行宽 9（├─ P1），软折行续行宽 12（│  ），\n 后续行宽 12 且 prefix_offset = None
+    assert!(matches!(
+        &layout.rows[2],
+        BoundTodoRow::Item {
+            text,
+            priority: Some(TodoPriority::P1),
+            branch: "├─ ",
+            hard_break: true,
+            item_index: 1,
+            prefix_offset: Some(0),
+            ..
+        } if text == "123456789"
+    ));
+    assert_eq!(layout.rows[2].text_offset(), 6);
+    assert!(matches!(
+        &layout.rows[3],
+        BoundTodoRow::Item {
+            text,
+            priority: None,
+            branch: "│  ",
+            hard_break: false,
+            item_index: 1,
+            prefix_offset: Some(9),
+            ..
+        } if text == "mid123456789"
+    ));
+    assert_eq!(layout.rows[3].text_offset(), 3);
+    assert!(matches!(
+        &layout.rows[4],
+        BoundTodoRow::Item {
+            text,
+            priority: None,
+            branch: "│  ",
+            hard_break: true,
+            item_index: 1,
+            prefix_offset: None,
+            ..
+        } if text == "bug: tail"
+    ));
+    assert_eq!(layout.rows[4].text_offset(), 3);
+
+    // 末项：首行宽 9（└─ P2），续行宽 12（"   "），超出 3 行时按 cont_width(12) 截断并加 `…`
+    assert!(matches!(
+        &layout.rows[5],
+        BoundTodoRow::Item {
+            text,
+            priority: Some(TodoPriority::P2),
+            branch: "└─ ",
+            hard_break: true,
+            item_index: 2,
+            prefix_offset: Some(0),
+            ..
+        } if text == "123456789"
+    ));
+    assert_eq!(layout.rows[5].text_offset(), 6);
+    assert!(matches!(
+        &layout.rows[6],
+        BoundTodoRow::Item {
+            text,
+            priority: None,
+            branch: "   ",
+            hard_break: false,
+            item_index: 2,
+            prefix_offset: Some(9),
+            ..
+        } if text == "abcdefghijkl"
+    ));
+    assert!(matches!(
+        &layout.rows[7],
+        BoundTodoRow::Item {
+            text,
+            priority: None,
+            branch: "   ",
+            hard_break: false,
+            item_index: 2,
+            prefix_offset: Some(21),
+            ..
+        } if text == "mnoopqrstuv…"
+    ));
+
+    // 极窄宽度（0 / 4）安全钳制，不 panic 且不发生下溢。
+    for tiny_w in [0u16, 4] {
+        let narrow = bound_todo_layout(
+            &ResolvedTodoBinding::Group {
+                date: "2026-11-18".into(),
+                group_id: "tiny-grp".into(),
+                records: vec![g1.clone(), g2.clone()],
+            },
+            tiny_w,
+        );
+        assert!(!narrow.rows.is_empty());
+    }
 }
 
 #[test]

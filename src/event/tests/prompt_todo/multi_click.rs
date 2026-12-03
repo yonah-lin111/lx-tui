@@ -55,11 +55,20 @@ fn double_click_selects_words_cjk_single_chars_punct_and_ignores_connectors_or_m
         assert!(state.prompt_todo_selection.is_none(), "Esc 清除双击选区");
     }
 
-    // 3. 双击树形连接符（`┌─ `）或右侧空白边距不得留下任何选区。
-    let connector_x = r0_x - crate::app::prompt::geometry::PROMPT_TODO_GROUP_BRANCH_WIDTH;
-    for (col, label) in [(connector_x, "connector"), (r0_x + 23, "right margin")] {
+    // 3. 双击首条 P1 徽标、子项树形连接符（`├─ `）/ P1 徽标或右侧空白边距不得留下任何选区。
+    let head_badge_x = r0_x - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
+    let child_conn_x = r1_x
+        - crate::app::prompt::geometry::PROMPT_TODO_GROUP_BRANCH_WIDTH
+        - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
+    let child_badge_x = r1_x - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
+    for (col, y, label) in [
+        (head_badge_x, r0_y, "head priority badge"),
+        (child_conn_x, r1_y, "child connector"),
+        (child_badge_x, r1_y, "child priority badge"),
+        (r0_x + 23, r0_y, "right margin"),
+    ] {
         state.selection_click = None;
-        multi_click(&mut state, &geo, 2, col, r0_y);
+        multi_click(&mut state, &geo, 2, col, y);
         assert!(
             state.prompt_todo_selection.is_none(),
             "双击 {label} 不得留下空壳选区"
@@ -126,9 +135,20 @@ fn triple_click_selects_logical_line_across_wraps_and_drags_group_items() {
     let (g1_x, g1_y) = text_origin(&gstate, &ggeo, 1);
     let (g2_x, g2_y) = text_origin(&gstate, &ggeo, 2);
 
-    let conn_x = g0_x - crate::app::prompt::geometry::PROMPT_TODO_GROUP_BRANCH_WIDTH;
-    multi_click(&mut gstate, &ggeo, 3, conn_x, g0_y);
-    assert!(gstate.prompt_todo_selection.is_none());
+    let head_badge_x = g0_x - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
+    let child_conn_x = g1_x
+        - crate::app::prompt::geometry::PROMPT_TODO_GROUP_BRANCH_WIDTH
+        - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
+    let child_badge_x = g1_x - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
+    for (col, y) in [
+        (head_badge_x, g0_y),
+        (child_conn_x, g1_y),
+        (child_badge_x, g1_y),
+    ] {
+        gstate.selection_click = None;
+        multi_click(&mut gstate, &ggeo, 3, col, y);
+        assert!(gstate.prompt_todo_selection.is_none());
+    }
 
     gstate.selection_click = None;
     multi_click_down(&mut gstate, &ggeo, 3, g1_x + 14, g1_y);
@@ -193,20 +213,21 @@ fn wheel_during_drag_extends_selection_to_newly_scrolled_rows() {
     let (visible, _) =
         ui::right_panel::prompt::frame::prompt_todo_metrics(geo.view.right_panel, &state)
             .expect("metrics");
+    let (child_x, _) = text_origin(&state, &geo, visible);
     let bottom_y = body_y + u16::try_from(visible - 1).unwrap_or(0);
 
     // 1. 字符拖选期间滚轮下滚，选区延伸到新滚入视口的条目行。
     click(&mut state, &geo, text_x, body_y);
-    mouse_drag(&mut state, &geo, text_x + 3, bottom_y);
+    mouse_drag(&mut state, &geo, child_x + 3, bottom_y);
     wheel(
         &mut state,
         &geo,
         MouseEventKind::ScrollDown,
-        text_x + 3,
+        child_x + 3,
         bottom_y,
     );
     assert_eq!(state.prompt_owner().prompt_panel.todo_scroll, 1);
-    mouse_up(&mut state, &geo, text_x + 3, bottom_y);
+    mouse_up(&mut state, &geo, child_x + 3, bottom_y);
     assert!(state.toast.is_none());
     let expected_char = (0..visible)
         .map(|i| format!("Member {i}"))

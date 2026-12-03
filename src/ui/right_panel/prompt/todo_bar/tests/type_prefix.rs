@@ -266,3 +266,96 @@ fn prompt_todo_bar_does_not_color_prefix_on_newline_second_line() {
         "多行条目 \\n 次行不得误匹配 <type>: 前缀: {row1:?}"
     );
 }
+
+#[test]
+fn prompt_todo_bar_colors_type_prefixes_in_grouped_items_after_badges_and_branches() {
+    let panel = Rect::new(0, 0, 26, 12);
+    let divider = Rect::new(1, 5, 24, 1);
+    let area = Rect::new(1, 6, 24, 4);
+    let mut g1 = TodoRecord::new_on(
+        "2026-11-18",
+        "bug: head",
+        TodoStatus::Todo,
+        TodoPriority::P0,
+        0,
+    );
+    g1.id = "tg1".into();
+    let mut g2 = TodoRecord::new_on(
+        "2026-11-18",
+        "fix: child wraps nicely",
+        TodoStatus::InProgress,
+        TodoPriority::P1,
+        1,
+    );
+    g2.id = "tg2".into();
+    let mut g3 = TodoRecord::new_on(
+        "2026-11-18",
+        "add: done item",
+        TodoStatus::Done,
+        TodoPriority::P2,
+        2,
+    );
+    g3.id = "tg3".into();
+    let resolved = ResolvedTodoBinding::Group {
+        date: "2026-11-18".into(),
+        group_id: "grp-types".into(),
+        records: vec![g1, g2, g3],
+    };
+    let layout = bound_todo_layout(&resolved, area.width);
+    // width=24 -> child_first_w = 24 - 1 - 6 = 17, child_cont_w = 24 - 1 - 3 = 20:
+    // "fix: child wraps nicely" (23) -> "fix: child wraps " (17) + "nicely" (6) => 4 rows total.
+    assert_eq!(layout.rows.len(), 4);
+
+    let buf = render_with_types(
+        panel,
+        divider,
+        Some(area),
+        &resolved,
+        &layout,
+        0,
+        4,
+        false,
+        None,
+        &DEFAULT_TYPES,
+    );
+    let paint = paint_area(divider, area, layout.rows.len(), 4);
+    let block_x = todo_block_start_x(paint, &layout.rows);
+
+    let bug_color = Color::Indexed(TodoTypeColor::Red.ansi_256());
+    let fix_color = Color::Indexed(TodoTypeColor::Orange.ansi_256());
+    let add_color = Color::Indexed(TodoTypeColor::Emerald.ansi_256());
+
+    // 首条：P0 在 block_x..block_x+2，`bug:` 在 block_x+3..block_x+7 着红色。
+    let r0_x = block_x + layout.rows[0].text_offset();
+    let r0_prefix = prefix_cells(&buf, Rect::new(r0_x, paint.y, 4, 1), 4);
+    assert_eq!(
+        r0_prefix.iter().map(|(ch, _, _)| *ch).collect::<String>(),
+        "bug:"
+    );
+    assert!(r0_prefix.iter().all(|(_, fg, _)| *fg == bug_color));
+    assert_ne!(buf[(block_x, paint.y)].fg, bug_color);
+
+    // 子项首行：`├─ P1 fix: ...`，`fix:` 在 block_x+6..block_x+10 着橙色，续行不着前缀色。
+    let r1_x = block_x + layout.rows[1].text_offset();
+    let r1_prefix = prefix_cells(&buf, Rect::new(r1_x, paint.y + 1, 4, 1), 4);
+    assert_eq!(
+        r1_prefix.iter().map(|(ch, _, _)| *ch).collect::<String>(),
+        "fix:"
+    );
+    assert!(r1_prefix.iter().all(|(_, fg, _)| *fg == fix_color));
+    assert_ne!(buf[(block_x + 3, paint.y + 1)].fg, fix_color);
+    let r2_x = block_x + layout.rows[2].text_offset();
+    assert_eq!(buf[(r2_x, paint.y + 2)].symbol(), "n");
+    assert_ne!(buf[(r2_x, paint.y + 2)].fg, fix_color);
+
+    // Done 末项：`└─ P2 add: ...`，`add:` 在 block_x+6..block_x+10 着压暗删除线祖母绿。
+    let r3_x = block_x + layout.rows[3].text_offset();
+    let r3_prefix = prefix_cells(&buf, Rect::new(r3_x, paint.y + 3, 4, 1), 4);
+    assert_eq!(
+        r3_prefix.iter().map(|(ch, _, _)| *ch).collect::<String>(),
+        "add:"
+    );
+    assert!(r3_prefix.iter().all(|(_, fg, m)| *fg == add_color
+        && m.contains(Modifier::DIM)
+        && m.contains(Modifier::CROSSED_OUT)));
+}

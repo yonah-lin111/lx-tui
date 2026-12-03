@@ -4,7 +4,7 @@ use super::{TodoBarSelection, TodoTextPos, cell_slice, selection_text, snap_col,
 use crate::app::prompt::geometry::{BoundTodoLayout, BoundTodoRow};
 use crate::app::selection::SelectionUnit;
 use crate::db::PromptTodoBinding;
-use crate::db::todo::TodoStatus;
+use crate::db::todo::{TodoPriority, TodoStatus};
 
 fn rows_layout(rows: Vec<(&str, bool)>) -> BoundTodoLayout {
     BoundTodoLayout {
@@ -13,6 +13,7 @@ fn rows_layout(rows: Vec<(&str, bool)>) -> BoundTodoLayout {
             .map(|(text, hard_break)| BoundTodoRow::Item {
                 text: text.into(),
                 status: TodoStatus::Todo,
+                priority: None,
                 grouped: false,
                 branch: "",
                 hard_break,
@@ -88,16 +89,24 @@ fn hard_break_and_group_members_join_with_newline() {
 
     let mut group = rows_layout(vec![("step one", true), ("step two", true)]);
     if let Some(BoundTodoRow::Item {
-        grouped, branch, ..
+        priority,
+        grouped,
+        branch,
+        ..
     }) = group.rows.first_mut()
     {
+        *priority = Some(TodoPriority::P0);
         *grouped = true;
-        *branch = "┌─ ";
+        *branch = "";
     }
     if let Some(BoundTodoRow::Item {
-        grouped, branch, ..
+        priority,
+        grouped,
+        branch,
+        ..
     }) = group.rows.get_mut(1)
     {
+        *priority = Some(TodoPriority::P1);
         *grouped = true;
         *branch = "└─ ";
     }
@@ -105,7 +114,7 @@ fn hard_break_and_group_members_join_with_newline() {
     assert_eq!(
         selection_text(&group, &picked).as_deref(),
         Some("step one\nstep two"),
-        "连接符不在 rows 文本内，天然不会被复制"
+        "连接符与优先级不在 rows 文本内，天然不会被复制"
     );
 }
 
@@ -339,8 +348,9 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
             BoundTodoRow::Item {
                 text: "alpha ".into(),
                 status: TodoStatus::Todo,
+                priority: Some(TodoPriority::P0),
                 grouped: true,
-                branch: "┌─ ",
+                branch: "",
                 hard_break: true,
                 item_index: 0,
                 prefix_offset: Some(0),
@@ -348,6 +358,7 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
             BoundTodoRow::Item {
                 text: "beta".into(),
                 status: TodoStatus::Todo,
+                priority: None,
                 grouped: true,
                 branch: "│  ",
                 hard_break: false,
@@ -357,6 +368,7 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
             BoundTodoRow::Item {
                 text: "中文".into(),
                 status: TodoStatus::Todo,
+                priority: Some(TodoPriority::P1),
                 grouped: true,
                 branch: "├─ ",
                 hard_break: true,
@@ -366,6 +378,7 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
             BoundTodoRow::Item {
                 text: "a".into(),
                 status: TodoStatus::Done,
+                priority: Some(TodoPriority::P2),
                 grouped: true,
                 branch: "└─ ",
                 hard_break: true,
@@ -375,7 +388,7 @@ fn unit_text_range_line_spans_soft_wraps_and_excludes_group_connectors() {
         ],
     };
 
-    // 三击软折行首行或续行都选中整个逻辑行，且不包含 `┌─ ` / `│  `。
+    // 三击软折行首行或续行都选中整个逻辑行，且不包含 `P0 ` / `│  `。
     let from_head =
         unit_text_range(&layout, TodoTextPos::new(0, 2), SelectionUnit::Line).expect("head");
     let from_cont =
