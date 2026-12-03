@@ -761,7 +761,8 @@ pub(crate) fn file_mention_body_len(text: &str, body_start: usize) -> usize {
     end
 }
 
-/// 在同一非空白词段内前瞻是否存在配对闭合括号，避免吞入未闭合的句法括号。
+/// 在同一非空白词段内前瞻是否存在配对闭合括号，且括号内仅含合法路径字符（无 `,` / `:` 等中断标点），
+/// 避免遇到 `@file(1,2).txt` 时吞入半截未闭合括号。
 fn has_matching_delimiter(tail: &str, open: char, close: char) -> bool {
     let mut depth = 1usize;
     for ch in tail.chars() {
@@ -775,6 +776,8 @@ fn has_matching_delimiter(tail: &str, open: char, close: char) -> bool {
             if depth == 0 {
                 return true;
             }
+        } else if ch == '@' || !is_mention_query_char(ch) {
+            return false;
         }
     }
     false

@@ -626,6 +626,16 @@ impl Lx {
             || candidates
                 .iter()
                 .all(|c| c.kind != crate::app::paste::PasteCandidateKind::Folder);
+        let (start, end) = match self.text_selection_range() {
+            Some((s, e)) => {
+                let snapped = crate::app::paste::snap_pasted_range(&self.input, s..e);
+                (snapped.start, snapped.end)
+            }
+            None => {
+                let pos = crate::app::paste::clamp_cursor(&self.input, self.cursor);
+                (pos, pos)
+            }
+        };
         let reference = allow_reference
             .then(|| {
                 candidates
@@ -634,13 +644,12 @@ impl Lx {
                     .collect::<Option<Vec<_>>>()
             })
             .flatten()
-            .map(|references| self.paste_insertion(&references))
+            .map(|references| self.paste_insertion_at(start, &references))
             .filter(|reference| !reference.is_empty());
-        let insertion = self.paste_insertion(&plain);
+        let insertion = self.paste_insertion_at(start, &plain);
         let redo = std::mem::take(&mut self.redo);
         self.snapshot();
-        let start = self.cursor;
-        self.splice_input(start..start, &insertion);
+        self.splice_input(start..end, &insertion);
         self.cursor = start + insertion.len();
         self.spans.register_pasted_segments(
             start,
@@ -712,7 +721,11 @@ impl Lx {
 
     /// 粘贴跨系统/远端等纯路径形态文本：直接写入并登记 `PastedPath` 高亮区间（不弹参照面板）。
     pub fn paste_path_like(&mut self, paths: &[String]) -> bool {
-        if paths.is_empty() || self.plain || self.input_mode == LxInputMode::Shell {
+        if paths.is_empty()
+            || paths.iter().any(String::is_empty)
+            || self.plain
+            || self.input_mode == LxInputMode::Shell
+        {
             return false;
         }
         let (start, end) = match self.text_selection_range() {
@@ -748,13 +761,17 @@ impl Lx {
     }
 
     /// 原样粘贴单行未加引号的远程/不存在 Unix 路径：不改写反斜杠、不追加多余空白，
-    /// 并登记 `TrackedSpanKind::PastedPath` 覆盖整段路径。
+    /// 并登记 `TrackedSpanKind::PastedPath`（不含尾随空白，且不吞并前邻区间）。
     pub fn paste_verbatim_path(&mut self, raw_path: &str) -> bool {
         if raw_path.is_empty()
             || raw_path.contains('\n')
             || self.plain
             || self.input_mode == LxInputMode::Shell
         {
+            return false;
+        }
+        let span_len = raw_path.trim_end_matches([' ', '\t']).len();
+        if span_len == 0 {
             return false;
         }
         let (start, end) = match self.text_selection_range() {
@@ -768,10 +785,10 @@ impl Lx {
             }
         };
         self.snapshot();
-        self.splice_input(start..end, raw_path);
+        self.splice_input_no_extend(start..end, raw_path);
         self.cursor = start + raw_path.len();
         self.spans.insert(
-            start..start + raw_path.len(),
+            start..start + span_len,
             TrackedSpanKind::PastedPath,
             &self.input,
         );
@@ -789,6 +806,7 @@ impl Lx {
     /// 光标紧跟有效 `@` 后粘贴路径：合并紧接 `@` 写入并登记整段 `FileMention`（不弹参照面板）。
     pub fn paste_path_after_at(&mut self, paths: &[String]) -> bool {
         if paths.is_empty()
+            || paths.iter().any(String::is_empty)
             || self.plain
             || self.input_mode == LxInputMode::Shell
             || self.text_selection_range().is_some()
@@ -824,11 +842,6 @@ impl Lx {
         self.mention.suppress();
         self.scroll_cursor_into_view();
         true
-    }
-
-    /// 构造粘贴插入文本：左邻非空白先补空格，末尾补空格。
-    fn paste_insertion(&self, parts: &[String]) -> String {
-        self.paste_insertion_at(self.cursor, parts)
     }
 
     /// 在指定偏移处构造粘贴插入文本：左邻非空白先补空格，末尾补空格。

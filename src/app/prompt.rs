@@ -840,6 +840,13 @@ impl Prompt {
         self.spans.apply_edit(from, to, insert, &self.text);
     }
 
+    /// 替换正文区间但不延伸前邻追踪区间右边界（供紧邻粘贴新路径使用）。
+    fn splice_text_no_extend(&mut self, from: usize, to: usize, insert: &str) {
+        self.text.replace_range(from..to, insert);
+        self.spans
+            .apply_edit_without_right_extend(from, to, insert, &self.text);
+    }
+
     /// 在光标处插入已净化的文本并推进光标；触碰受保护绑定行时忽略。
     fn insert_at(&mut self, insert: &str) {
         self.cursor = crate::app::paste::clamp_cursor(&self.text, self.cursor);

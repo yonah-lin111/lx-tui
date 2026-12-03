@@ -489,4 +489,17 @@ fn refer_confirm_and_paste_cancel_keep_tracked_spans_in_sync() {
     assert_eq!(lx.tracked_spans().as_slice().len(), 2);
     lx.replace_input("fresh");
     assert!(lx.tracked_spans().is_empty());
+
+    // paste_open 必须替换当前选中文字，而非在光标旁残留原选区文本。
+    lx.replace_input("see OLD end");
+    lx.begin_text_selection(0, 4);
+    lx.drag_text_selection(0, 7);
+    assert!(lx.paste_open(vec![PasteCandidate::external(
+        PathBuf::from("/tmp/my dir"),
+        PasteCandidateKind::Folder,
+    )]));
+    assert_eq!(lx.input, "see /tmp/my dir  end");
+    let spans = lx.tracked_spans().as_slice();
+    assert_eq!(spans.len(), 1);
+    assert_eq!(&lx.input[spans[0].range.clone()], "/tmp/my dir");
 }

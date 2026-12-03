@@ -364,9 +364,9 @@ fn is_path_like(s: &str) -> bool {
     if let Some(rest) = s.strip_prefix("~/") {
         return !rest.is_empty();
     }
-    // Unix 绝对路径：排除 `//注释` 及单段斜杠命令 `/model`
+    // Unix 绝对路径：排除 `//` 单行注释、`/*` 块注释及单段斜杠命令 `/model`
     if let Some(rest) = s.strip_prefix('/') {
-        return !rest.starts_with('/') && rest.contains('/');
+        return !rest.starts_with('/') && !rest.starts_with('*') && rest.contains('/');
     }
     false
 }

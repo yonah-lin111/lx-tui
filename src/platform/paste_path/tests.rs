@@ -428,6 +428,7 @@ fn parse_path_like_rejects_slash_commands_plain_text_and_invalid_lines() {
         "/",
         "//comment",
         "//",
+        "/* TODO: fix */",
         "hello world",
         "src/main.rs",
         "/etc/hosts\nhello world",

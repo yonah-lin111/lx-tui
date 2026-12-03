@@ -768,4 +768,9 @@ fn file_mention_lexical_fallback_supports_drive_lines_brackets_and_scoped_at() {
         vec![(TokenKind::FileMention, "@src/main.rs")],
         "外层方括号不应被吞入提及"
     );
+    assert_eq!(
+        kinds("@file(1,2).txt"),
+        vec![(TokenKind::FileMention, "@file")],
+        "括号内含非法逗号标点时不吞入半截未闭合括号"
+    );
 }

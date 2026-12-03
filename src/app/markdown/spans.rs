@@ -74,6 +74,28 @@ impl TrackedSpans {
         inserted: &str,
         new_text: &str,
     ) {
+        self.apply_edit_inner(edit_start, edit_end, inserted, new_text, true);
+    }
+
+    /// 与 [`Self::apply_edit`] 相同，但禁止在既有区间右边界自动向右延伸（供紧邻粘贴新路径使用）。
+    pub fn apply_edit_without_right_extend(
+        &mut self,
+        edit_start: usize,
+        edit_end: usize,
+        inserted: &str,
+        new_text: &str,
+    ) {
+        self.apply_edit_inner(edit_start, edit_end, inserted, new_text, false);
+    }
+
+    fn apply_edit_inner(
+        &mut self,
+        edit_start: usize,
+        edit_end: usize,
+        inserted: &str,
+        new_text: &str,
+        extend_right_edge: bool,
+    ) {
         if self.items.is_empty() {
             return;
         }
@@ -87,6 +109,8 @@ impl TrackedSpans {
         for span in self.items.drain(..) {
             let s = span.range.start;
             let e = span.range.end;
+            let allows_right_extend =
+                extend_right_edge && !matches!(span.kind, TrackedSpanKind::Reference(_));
 
             // 1. 编辑严格在区间之后：偏移不变。
             if edit_start > e {
@@ -96,9 +120,10 @@ impl TrackedSpans {
                 continue;
             }
 
-            // 2. 在区间右边界纯插入：非空白路径字符向后延伸，空白不吞后续正文。
+            // 2. 在区间右边界纯插入：`FileMention`/`PastedPath` 遇到非空白路径字符自动延伸，
+            //    `Reference`（已在 `)` 处闭合）与空白/新路径粘贴不向右延伸。
             if edit_start == e && edit_end == e {
-                let new_end = if !inserted.is_empty() && !has_whitespace {
+                let new_end = if allows_right_extend && !inserted.is_empty() && !has_whitespace {
                     e.saturating_add(added)
                 } else {
                     e
@@ -141,7 +166,7 @@ impl TrackedSpans {
                 s
             };
             let new_end = if edit_end > e {
-                if !inserted.is_empty() && !has_whitespace {
+                if allows_right_extend && !inserted.is_empty() && !has_whitespace {
                     edit_start.saturating_add(added)
                 } else {
                     edit_start
@@ -269,7 +294,11 @@ fn validate_span(text: &str, range: Range<usize>, kind: TrackedSpanKind) -> bool
         return false;
     }
     match kind {
-        TrackedSpanKind::FileMention => slice.starts_with('@') && slice.len() > 1,
+        TrackedSpanKind::FileMention => {
+            slice.starts_with('@')
+                && !slice[1..].trim().is_empty()
+                && !slice[1..].starts_with(char::is_whitespace)
+        }
         TrackedSpanKind::PastedPath => true,
         TrackedSpanKind::Reference(expected) => reference_at(text, range.start)
             .is_some_and(|parsed| parsed.kind == expected && parsed.range.end == range.end),
@@ -292,7 +321,11 @@ pub fn at_mention_paste_boundary(text: &str, cursor: usize) -> Option<usize> {
             .chars()
             .next_back()
             .is_some_and(|ch| ch.is_whitespace() || ch == '[');
-    if !boundary || super::open_fence(&text[..at]).is_some() {
+    if !boundary {
+        return None;
+    }
+    let masked = crate::app::paste::mask_pasted_text(text);
+    if super::open_fence(&masked[..at]).is_some() {
         return None;
     }
     Some(at)

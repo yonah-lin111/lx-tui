@@ -136,8 +136,7 @@ impl Prompt {
         let Some(anchor) = self.paste.settle(request, self.revision) else {
             return false;
         };
-        let (start, end) = anchor.range();
-        let end = end.min(self.text.len());
+        let (start, end) = self.snap_paste_anchor(anchor);
         if start > end
             || !self.text.is_char_boundary(start)
             || !self.text.is_char_boundary(end)
@@ -235,8 +234,7 @@ impl Prompt {
         if paths.is_empty() || paths.iter().any(String::is_empty) {
             return false;
         }
-        let (start, end) = anchor.range();
-        let end = end.min(self.text.len());
+        let (start, end) = self.snap_paste_anchor(anchor);
         if start > end
             || !self.text.is_char_boundary(start)
             || !self.text.is_char_boundary(end)
@@ -259,13 +257,16 @@ impl Prompt {
     }
 
     /// 原样粘贴单行未加引号的远程/不存在 Unix 路径：不改写反斜杠、不追加多余空白，
-    /// 直接落库并登记 `TrackedSpanKind::PastedPath` 覆盖整段路径。
+    /// 直接落库并登记 `TrackedSpanKind::PastedPath`（不含尾随空白，且不吞并前邻区间）。
     pub fn paste_verbatim_path(&mut self, anchor: PasteAnchor, raw_path: &str) -> bool {
         if raw_path.is_empty() || raw_path.contains('\n') {
             return false;
         }
-        let (start, end) = anchor.range();
-        let end = end.min(self.text.len());
+        let span_len = raw_path.trim_end_matches([' ', '\t']).len();
+        if span_len == 0 {
+            return false;
+        }
+        let (start, end) = self.snap_paste_anchor(anchor);
         if start > end
             || !self.text.is_char_boundary(start)
             || !self.text.is_char_boundary(end)
@@ -273,15 +274,29 @@ impl Prompt {
         {
             return false;
         }
-        if !self.replace_at(start, end, raw_path) {
-            return false;
-        }
+        self.break_group();
+        self.record(EditKind::Other);
+        self.splice_text_no_extend(start, end, raw_path);
+        self.cursor = start + raw_path.len();
+        self.clear_other_panels();
+        self.scroll_cursor_into_view();
         self.spans.insert(
-            start..start + raw_path.len(),
+            start..start + span_len,
             TrackedSpanKind::PastedPath,
             &self.text,
         );
         true
+    }
+
+    /// 折叠芯片边界对齐：粘贴锚点落入或覆盖折叠芯片时扩展到完整 token 边界。
+    fn snap_paste_anchor(&self, anchor: PasteAnchor) -> (usize, usize) {
+        let (start, end) = anchor.range();
+        let end = end.min(self.text.len());
+        if start > end {
+            return (start, end);
+        }
+        let snapped = crate::app::paste::snap_pasted_range(&self.text, start..end);
+        (snapped.start, snapped.end)
     }
 
     /// 光标紧跟 `@` 后粘贴路径：直接拼在已有 `@` 之后（首条不补前导空格，后续按 ` @` 拼接），

@@ -35,6 +35,13 @@ impl Lx {
             .apply_edit(range.start, range.end, insert, &self.input);
     }
 
+    /// 原地替换输入缓冲区但不延伸前邻追踪区间右边界（供紧邻粘贴新路径使用）。
+    pub(super) fn splice_input_no_extend(&mut self, range: std::ops::Range<usize>, insert: &str) {
+        self.input.replace_range(range.clone(), insert);
+        self.spans
+            .apply_edit_without_right_extend(range.start, range.end, insert, &self.input);
+    }
+
     /// 消费斜杠命令时的无撤销整框清空（仅用于 `/exit` / `/rewind` 命令消费）。
     pub(crate) fn clear_for_command(&mut self) {
         self.input.clear();

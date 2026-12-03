@@ -192,4 +192,46 @@ fn at_mention_paste_boundary_validates_left_context_and_fence() {
     assert_eq!(super::at_mention_paste_boundary("foo@", 4), None);
     assert_eq!(super::at_mention_paste_boundary("@abc", 4), None);
     assert_eq!(super::at_mention_paste_boundary("```\n@", 5), None);
+    // 折叠粘贴芯片内部的未闭合围栏不应阻断后续 `@` 合并粘贴
+    let chip = "<pasted-text lines=\"2\">```\ncode</pasted-text> @";
+    assert_eq!(
+        super::at_mention_paste_boundary(chip, chip.len()),
+        Some(chip.len() - 1)
+    );
+}
+
+#[test]
+fn reference_span_does_not_extend_or_dissolve_on_right_edge_punctuation() {
+    let mut text = "# @[refer-file](/tmp/a.md) ".to_string();
+    let mut spans = TrackedSpans::default();
+    let start = text.find('@').unwrap();
+    let end = text.len() - 1;
+    spans.insert(
+        start..end,
+        TrackedSpanKind::Reference(ReferKind::File),
+        &text,
+    );
+
+    // 在 `)` 紧邻右边界插入标点 `.`：引用区间保持 `start..end` 不被破坏
+    apply(&mut text, &mut spans, end, end, ".");
+    assert_eq!(text, "# @[refer-file](/tmp/a.md). ");
+    assert_eq!(
+        spans.as_slice(),
+        &[TrackedSpan {
+            range: start..end,
+            kind: TrackedSpanKind::Reference(ReferKind::File),
+        }]
+    );
+}
+
+#[test]
+fn file_mention_dissolves_when_reduced_to_at_plus_space() {
+    let mut text = "@a b".to_string();
+    let mut spans = TrackedSpans::default();
+    spans.insert(0..4, TrackedSpanKind::FileMention, &text);
+    // 删掉 `a` 和 `b` 仅剩 `"@ "`：首字符后紧跟空白，不再是有效 FileMention
+    apply(&mut text, &mut spans, 1, 2, "");
+    apply(&mut text, &mut spans, 2, 3, "");
+    assert_eq!(text, "@ ");
+    assert!(spans.is_empty());
 }

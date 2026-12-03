@@ -388,7 +388,8 @@ fn paint_line(
                         .find(|token| token.range.contains(&rel_raw))
                 });
                 if let Some(token) = lex_token
-                    && matches!(token.kind, TokenKind::CodeBlock | TokenKind::InlineCode)
+                    && (matches!(token.kind, TokenKind::CodeBlock | TokenKind::InlineCode)
+                        || (token.kind == TokenKind::Marker && matches!(ch, '`' | '~')))
                 {
                     crate::ui::right_panel::prompt::token_style(token.kind)
                 } else if let Some(span) = tracked_spans.span_at(raw_pos) {
