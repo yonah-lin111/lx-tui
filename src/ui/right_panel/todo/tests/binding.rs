@@ -186,6 +186,68 @@ fn any_group_member_binding_lights_the_group_anchor() {
     assert_eq!(open.fg, Color::Indexed(214));
     assert_eq!(close.fg, Color::Indexed(214));
     assert_eq!(center.fg, status_fg(TodoStatus::InProgress));
+    assert!(
+        row_text(&buffer, list, list.y).starts_with("❯ [~] P1 group a"),
+        "首条应保留组级 P1 与列 9 正文: {:?}",
+        row_text(&buffer, list, list.y)
+    );
+    assert!(
+        row_text(&buffer, list, list.y + 1).starts_with("      └─ group b"),
+        "子项无 P(n) 且正文从列 9 起: {:?}",
+        row_text(&buffer, list, list.y + 1)
+    );
+}
+
+#[test]
+fn bound_group_displays_highest_member_priority_on_anchor_only() {
+    let mut state = AppState::demo();
+    let today = state.todo.today_date().to_string();
+    let mut first = TodoRecord::new_on(
+        &today,
+        "group a",
+        TodoStatus::InProgress,
+        TodoPriority::P2,
+        0,
+    )
+    .with_group_id(Some("grp-bound-prio".into()));
+    first.id = "ga".into();
+    let mut second = TodoRecord::new_on(
+        &today,
+        "group b",
+        TodoStatus::InProgress,
+        TodoPriority::P0,
+        1,
+    )
+    .with_group_id(Some("grp-bound-prio".into()));
+    second.id = "gb".into();
+    state.todo.replace(vec![first, second]);
+    bind_via_index(&mut state, PromptTodoBinding::Item("gb".into()));
+
+    let area = panel(44);
+    let list = list_rect(area);
+    let (buffer, _) = render_panel(&state, area);
+    let [open, center, close] = bracket_cells(&buffer, list, list.y);
+    assert_eq!(open.fg, Color::Indexed(214));
+    assert_eq!(close.fg, Color::Indexed(214));
+    assert_eq!(center.fg, status_fg(TodoStatus::InProgress));
+    assert!(
+        row_text(&buffer, list, list.y).starts_with("❯ [~] P0 group a"),
+        "已绑定组首条仍展示组内最高 P0: {:?}",
+        row_text(&buffer, list, list.y)
+    );
+    assert!(
+        row_text(&buffer, list, list.y + 1).starts_with("      └─ group b"),
+        "已绑定组子项不展示 P(n) 且正文在列 9: {:?}",
+        row_text(&buffer, list, list.y + 1)
+    );
+    assert_eq!(
+        priority_at(area, &state, row_priority_x(list), list.y),
+        Some(1)
+    );
+    assert_eq!(
+        priority_at(area, &state, row_priority_x(list), list.y + 1),
+        None
+    );
 }
 
 #[test]

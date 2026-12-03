@@ -267,10 +267,7 @@ fn wrapped_long_custom_type_prefix_colors_continuously_in_display_and_edit_modes
     // 19 列前缀 "super_long_feature:" 将跨 2 行："super_long_f"（12 列）+ "eature: ship"（12 列）。
     let area = panel(22);
     let list = list_rect(area);
-    assert_eq!(
-        text_width_for(list, item::DisplayGroupRole::Single, true),
-        12
-    );
+    assert_eq!(crate::ui::right_panel::todo::text_width(list), 12);
 
     // 1. 列表展示态
     let mut state = AppState::demo();
@@ -278,7 +275,7 @@ fn wrapped_long_custom_type_prefix_colors_continuously_in_display_and_edit_modes
     replace(&mut state, &[(&text, TodoStatus::Todo)]);
     let (buffer, _) = render_panel(&state, area);
 
-    let row0_x = row_line_x_for(list, item::DisplayGroupRole::Single, true, 0);
+    let row0_x = row_line_x_for(list, false, 0);
     let row0: Vec<_> = (0..12)
         .map(|off| {
             let cell = &buffer[(row0_x + off, list.y)];
@@ -294,7 +291,7 @@ fn wrapped_long_custom_type_prefix_colors_continuously_in_display_and_edit_modes
         "展示态首行前缀段应全着类型色: {row0:?}"
     );
 
-    let row1_x = row_line_x_for(list, item::DisplayGroupRole::Single, true, 1);
+    let row1_x = row_line_x_for(list, false, 1);
     let row1: Vec<_> = (0..12)
         .map(|off| {
             let cell = &buffer[(row1_x + off, list.y + 1)];
@@ -363,4 +360,41 @@ fn wrapped_long_custom_type_prefix_colors_continuously_in_display_and_edit_modes
         edit_row1[7..].iter().all(|(_, fg)| *fg == Color::Reset),
         "编辑态冒号后正文恢复默认色: {edit_row1:?}"
     );
+}
+
+#[test]
+fn grouped_rows_align_type_prefix_at_column_nine_without_child_badges() {
+    let mut state = AppState::demo();
+    let today = state.todo.today_date().to_string();
+    state.todo.replace(vec![
+        TodoRecord::new_on(&today, "bug: aaaaa", TodoStatus::Todo, TodoPriority::P2, 0)
+            .with_group_id(Some("bug-grp".into())),
+        TodoRecord::new_on(&today, "bug: bbbbb", TodoStatus::Todo, TodoPriority::P1, 1)
+            .with_group_id(Some("bug-grp".into())),
+        TodoRecord::new_on(&today, "bug: ccccc", TodoStatus::Todo, TodoPriority::P3, 2)
+            .with_group_id(Some("bug-grp".into())),
+    ]);
+
+    let area = panel(40);
+    let (buffer, _) = render_panel(&state, area);
+    let list = list_rect(area);
+    let red = Color::Indexed(TodoTypeColor::Red.ansi_256());
+
+    assert!(row_text(&buffer, list, list.y).starts_with("❯ [ ] P1 bug: aaaaa"));
+    assert!(row_text(&buffer, list, list.y + 1).starts_with("      ├─ bug: bbbbb"));
+    assert!(row_text(&buffer, list, list.y + 2).starts_with("      └─ bug: ccccc"));
+
+    for row_offset in 0..3u16 {
+        let y = list.y + row_offset;
+        let prefix = colored_prefix(&buffer, list, y, 4);
+        assert_eq!(
+            prefix.iter().map(|(ch, _, _)| *ch).collect::<String>(),
+            "bug:",
+            "第 {row_offset} 行的类型前缀必须全部从列 9 起"
+        );
+        assert!(
+            prefix.iter().all(|(_, fg, _)| *fg == red),
+            "第 {row_offset} 行的类型前缀必须着红色: {prefix:?}"
+        );
+    }
 }

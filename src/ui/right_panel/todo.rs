@@ -264,30 +264,11 @@ pub(super) fn row_status_x(list: Rect) -> u16 {
     list.x.saturating_add(MARKER_WIDTH).saturating_add(1)
 }
 
-/// 条目是否绘制独立优先级徽标：独立或组内新建幽灵行（无持久化条目）不画死徽标，其余真实成员一律绘制。
-fn item_has_priority_badge(state: &AppState, display: usize) -> bool {
-    let ghost = state
-        .todo
-        .editing()
-        .filter(|edit| edit.target.is_none())
-        .map(|edit| edit.at);
-    ghost != Some(display)
-}
-
-/// 优先级徽标基准起始 X 坐标（`list.x + 6`，单条与组首使用）。
+/// 优先级徽标起始 X 坐标（`list.x + 6`，单条与聚合组首条共用）。
 pub(super) fn row_priority_x(list: Rect) -> u16 {
     row_status_x(list)
         .saturating_add(STATUS_WIDTH)
         .saturating_add(1)
-}
-
-/// 某行 `P(n)` 徽标的起始列：单条与组首位于 `list.x + 6`，组非首条子项位于 `list.x + 9`（紧跟 `├─ ` / `└─ `）。
-fn row_priority_x_for(list: Rect, role: item::DisplayGroupRole) -> u16 {
-    if role.is_group_child() {
-        row_branch_x(list).saturating_add(GROUP_BRANCH_WIDTH)
-    } else {
-        row_priority_x(list)
-    }
 }
 
 /// 聚合组树形连接符起始 X 坐标（`list.x + 6`，宽 3 列，与单条/组首 `P(n)` 同列）。
@@ -295,32 +276,18 @@ pub(super) fn row_branch_x(list: Rect) -> u16 {
     row_priority_x(list)
 }
 
-/// 某行正文首行起始 X 坐标：
-/// - 单条与组首：`list.x + 9`；
-/// - 组非首条真实子项（带 `P(n)`）：`list.x + 12`；
-/// - 组内新建幽灵子项（无 `P(n)`）：`list.x + 9`（紧跟 `├─ ` / `└─ `）。
-fn row_text_x_for(list: Rect, role: item::DisplayGroupRole, has_badge: bool) -> u16 {
-    if role.is_group_child() {
-        let after_branch = row_branch_x(list).saturating_add(GROUP_BRANCH_WIDTH);
-        if has_badge {
-            after_branch
-                .saturating_add(PRIORITY_WIDTH)
-                .saturating_add(1)
-        } else {
-            after_branch
-        }
-    } else {
-        row_priority_x(list)
-            .saturating_add(PRIORITY_WIDTH)
-            .saturating_add(1)
-    }
+/// 条目首行正文起始 X 坐标（`list.x + 9`，所有单条、组首、组子项与幽灵子项统一对齐）。
+pub(super) fn row_text_x(list: Rect) -> u16 {
+    row_priority_x(list)
+        .saturating_add(PRIORITY_WIDTH)
+        .saturating_add(1)
 }
 
 /// 某行折行续行（`offset > 0`）起始 X 坐标：
 /// - 单条：`list.x + 6`（与 `P(n)` 左对齐）；
 /// - 聚合组（首条与子项统一）：`list.x + 9`（紧跟列 6..9 的 `│  ` / `"   "`）。
-fn row_cont_x_for(list: Rect, role: item::DisplayGroupRole) -> u16 {
-    if role.is_grouped() {
+pub(super) fn row_cont_x_for(list: Rect, grouped: bool) -> u16 {
+    if grouped {
         row_branch_x(list).saturating_add(GROUP_BRANCH_WIDTH)
     } else {
         row_priority_x(list)
@@ -328,32 +295,22 @@ fn row_cont_x_for(list: Rect, role: item::DisplayGroupRole) -> u16 {
 }
 
 /// 条目第 `offset` 个可见行的正文起始 X 坐标。
-fn row_line_x_for(list: Rect, role: item::DisplayGroupRole, has_badge: bool, offset: usize) -> u16 {
+pub(super) fn row_line_x_for(list: Rect, grouped: bool, offset: usize) -> u16 {
     if offset == 0 {
-        row_text_x_for(list, role, has_badge)
+        row_text_x(list)
     } else {
-        row_cont_x_for(list, role)
+        row_cont_x_for(list, grouped)
     }
 }
 
 /// 条目首行正文可用显示列数（至少 1）。
-fn text_width_for(list: Rect, role: item::DisplayGroupRole, has_badge: bool) -> usize {
-    usize::from(
-        list.right()
-            .saturating_sub(row_text_x_for(list, role, has_badge)),
-    )
-    .max(1)
+pub(super) fn text_width(list: Rect) -> usize {
+    usize::from(list.right().saturating_sub(row_text_x(list))).max(1)
 }
 
 /// 条目折行续行正文可用显示列数（至少 1）。
-fn cont_width_for(list: Rect, role: item::DisplayGroupRole) -> usize {
-    usize::from(list.right().saturating_sub(row_cont_x_for(list, role))).max(1)
-}
-
-/// 普通单条首行正文起始 X 坐标（`list.x + 9`）。
-#[cfg(test)]
-fn row_text_x(list: Rect) -> u16 {
-    row_text_x_for(list, item::DisplayGroupRole::Single, true)
+pub(super) fn cont_width_for(list: Rect, grouped: bool) -> usize {
+    usize::from(list.right().saturating_sub(row_cont_x_for(list, grouped))).max(1)
 }
 
 /// 可见列表项的纯几何：渲染、`row_at`、`status_at`、`priority_at` 与 `edit_input_char_at` 共用。
@@ -398,37 +355,29 @@ pub fn viewport_metrics(
         .filter(|edit| edit.target.is_none())
         .map(|edit| edit.at);
     let total = state.todo.display_len();
+    let first_width = text_width(list);
     let heights = (0..total)
         .map(|display| {
-            let role = item::display_group_role(state, display, ghost, total);
-            let has_badge = ghost != Some(display);
+            let grouped = item::display_group_role(state, display, ghost, total).is_grouped();
             item::item_rows(
                 state,
                 display,
                 ghost,
-                text_width_for(list, role, has_badge),
-                cont_width_for(list, role),
+                first_width,
+                cont_width_for(list, grouped),
             )
         })
         .collect();
-    let edit_target = state.todo.editing().and_then(|edit| match &edit.target {
-        None => Some((edit.at, false)),
-        Some(id) => state
-            .todo
-            .items()
-            .iter()
-            .position(|item| item.id == *id)
-            .map(|display| (display, true)),
-    });
-    let (edit_role, edit_has_badge) = match edit_target {
-        Some((display, has_badge)) => (
-            item::display_group_role(state, display, ghost, total),
-            has_badge,
-        ),
-        None => (item::DisplayGroupRole::Single, true),
-    };
-    let edit_text_width = text_width_for(list, edit_role, edit_has_badge);
-    let edit_cont_width = cont_width_for(list, edit_role);
+    let edit_grouped = state
+        .todo
+        .editing()
+        .and_then(|edit| match &edit.target {
+            None => Some(edit.at),
+            Some(id) => state.todo.items().iter().position(|item| item.id == *id),
+        })
+        .is_some_and(|display| item::display_group_role(state, display, ghost, total).is_grouped());
+    let edit_text_width = first_width;
+    let edit_cont_width = cont_width_for(list, edit_grouped);
     let edit_scroll_row = state
         .todo
         .editing()
@@ -477,6 +426,7 @@ fn layout_visible_items(panel: Rect, state: &AppState) -> VisibleList {
         .filter(|edit| edit.target.is_none())
         .map(|edit| edit.at);
     let total = state.todo.len() + usize::from(ghost.is_some());
+    let first_width = text_width(list);
     let mut items = Vec::new();
     let mut y = list.y;
     while y < list.bottom() {
@@ -485,13 +435,12 @@ fn layout_visible_items(panel: Rect, state: &AppState) -> VisibleList {
             break;
         }
         let role = item::display_group_role(state, display, ghost, total);
-        let has_badge = ghost != Some(display);
         let height = item::item_rows(
             state,
             display,
             ghost,
-            text_width_for(list, role, has_badge),
-            cont_width_for(list, role),
+            first_width,
+            cont_width_for(list, role.is_grouped()),
         );
         let rendered_rows = height.min(list.bottom().saturating_sub(y));
         items.push(VisibleItem {
@@ -540,23 +489,29 @@ pub fn status_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option
     Some(item.display)
 }
 
-/// 命中某行的优先级徽标区域（返回被点击条目的显示下标；幽灵行与续行不命中）。
+/// 命中某行的优先级徽标区域（返回**徽标归属条目的显示下标**；仅锚点行首行命中）。
 ///
-/// 单条与组首徽标位于 `list.x + 6..8`，组非首条子项徽标紧跟连接符位于 `list.x + 9..11`。
+/// 徽标统一位于 `list.x + 6..8`，聚合组只在首条锚点行绘制一次并取组内最高优先级（幽灵行与子项不命中）。
 pub fn priority_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<usize> {
     let layout = layout_visible_items(panel, state);
     if !layout.list.contains((column, row).into()) {
         return None;
     }
     let item = layout.item_at(row)?;
-    if row != item.y || !item_has_priority_badge(state, item.display) {
+    if row != item.y || !item.role.is_status_anchor() {
         return None;
     }
-    let px = row_priority_x_for(layout.list, item.role);
+    let px = row_priority_x(layout.list);
     if column < px || column >= px.saturating_add(PRIORITY_WIDTH) {
         return None;
     }
-    Some(item.display)
+    let ghost = state
+        .todo
+        .editing()
+        .filter(|edit| edit.target.is_none())
+        .map(|edit| edit.at);
+    let total = state.todo.len() + usize::from(ghost.is_some());
+    item::group_priority(state, item.display, ghost, total).map(|badge| badge.display)
 }
 
 /// 显示下标 → 列表下标；落在幽灵行上返回 None（它不是任何条目）。
@@ -587,17 +542,17 @@ pub fn edit_input_char_at(panel: Rect, state: &AppState, column: u16, row: u16) 
     if row < item.y || row >= item.y.saturating_add(item.rendered_rows) {
         return None;
     }
-    let has_badge = item_has_priority_badge(state, item.display);
+    let grouped = item.role.is_grouped();
     let visual_row_offset = usize::from(row - item.y);
-    let line_x = row_line_x_for(layout.list, item.role, has_badge, visual_row_offset);
+    let line_x = row_line_x_for(layout.list, grouped, visual_row_offset);
     if column < line_x || column >= layout.list.right() {
         return None;
     }
     Some(widgets::input::multiline_char_index_at_scrolled_indented(
         edit.input.text(),
         edit.input.cursor(),
-        text_width_for(layout.list, item.role, has_badge),
-        cont_width_for(layout.list, item.role),
+        text_width(layout.list),
+        cont_width_for(layout.list, grouped),
         MAX_TODO_ITEM_ROWS,
         edit.scroll_row,
         visual_row_offset,
@@ -608,7 +563,7 @@ pub fn edit_input_char_at(panel: Rect, state: &AppState, column: u16, row: u16) 
 /// 拖拽选区时将鼠标坐标钳制到正在编辑的 Todo 文本区边界并换算为全文字符索引。
 ///
 /// 行号钳制到该编辑项的可见行范围 `[item.y, item.y + item.rendered_rows - 1]`，
-/// 列号落入该行左侧缩进区（单条 9/6 列、组首 9/9 列、组真实子项 12/9 列、组幽灵子项 9/9 列）时钳为 `0`（行首），越过列表右缘时钳为 `u16::MAX`（行尾）。
+/// 列号落入该行左侧缩进区（单条 9/6 列、聚合组 9/9 列）时钳为 `0`（行首），越过列表右缘时钳为 `u16::MAX`（行尾）。
 pub fn edit_input_drag_char_at(
     panel: Rect,
     state: &AppState,
@@ -622,8 +577,8 @@ pub fn edit_input_drag_char_at(
     };
     let layout = layout_visible_items(panel, state);
     let item = layout.items.iter().find(|item| item.display == display)?;
-    let has_badge = item_has_priority_badge(state, item.display);
-    let text_x = row_text_x_for(layout.list, item.role, has_badge);
+    let grouped = item.role.is_grouped();
+    let text_x = row_text_x(layout.list);
     if item.rendered_rows == 0 || layout.list.right() <= text_x {
         return None;
     }
@@ -632,7 +587,7 @@ pub fn edit_input_drag_char_at(
         item.y.saturating_add(item.rendered_rows.saturating_sub(1)),
     );
     let visual_row_offset = usize::from(clamped_row - item.y);
-    let line_x = row_line_x_for(layout.list, item.role, has_badge, visual_row_offset);
+    let line_x = row_line_x_for(layout.list, grouped, visual_row_offset);
     let rel_col = if column < line_x {
         0
     } else if column >= layout.list.right() {
@@ -643,8 +598,8 @@ pub fn edit_input_drag_char_at(
     Some(widgets::input::multiline_char_index_at_scrolled_indented(
         edit.input.text(),
         edit.input.cursor(),
-        text_width_for(layout.list, item.role, has_badge),
-        cont_width_for(layout.list, item.role),
+        text_width(layout.list),
+        cont_width_for(layout.list, grouped),
         MAX_TODO_ITEM_ROWS,
         edit.scroll_row,
         visual_row_offset,

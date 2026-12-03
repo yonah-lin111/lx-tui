@@ -77,23 +77,16 @@ fn deferred_group_ghost_previews_anchor_and_ghost_as_two_item_group() {
         priority_at(area, &state, row_priority_x(list), list.y),
         Some(0)
     );
-    assert_eq!(
-        priority_at(area, &state, row_priority_x(list), list.y + 1),
-        None
-    );
-    assert_eq!(
-        priority_at(
-            area,
-            &state,
-            row_priority_x_for(list, layout.items[1].role),
-            list.y + 1
-        ),
-        None,
-        "幽灵子项列 9 处无死徽标，不得命中优先级"
-    );
+    for col in (list.x + 6)..=(list.x + 11) {
+        assert_eq!(
+            priority_at(area, &state, col, list.y + 1),
+            None,
+            "幽灵子项列 {col} 不得命中优先级"
+        );
+    }
 
     // 输入后幽灵行仍以 └─ 对齐列 9 展示正文，折行续行同样对齐列 9。
-    let ghost_w = text_width_for(list, layout.items[1].role, false);
+    let ghost_w = text_width(list);
     let long_peer = format!("{}tail", "p".repeat(ghost_w));
     for ch in long_peer.chars() {
         crate::app::update::apply_todo_key(&mut state, crate::input::TodoKey::Char(ch));

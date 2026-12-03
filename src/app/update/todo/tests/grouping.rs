@@ -415,31 +415,32 @@ fn status_click_and_tab_work_on_editing_anchor_and_in_group_ghost_row() {
 }
 
 #[test]
-fn click_todo_priority_cycles_each_group_member_independently_and_sort_uses_group_min() {
+fn click_todo_priority_cycles_resolved_group_badge_owner_and_sort_uses_group_min() {
     let mut state = todo_state(&[]);
     let today = state.todo.today_date().to_string();
     let ws_key = state.todo.active_workspace_key();
     state.todo.replace(vec![
-        TodoRecord::new_on(&today, "g0", TodoStatus::Todo, TodoPriority::P0, 0)
+        TodoRecord::new_on(&today, "g0", TodoStatus::Todo, TodoPriority::P2, 0)
             .with_group_id(Some("grp".into()))
             .with_workspace_key(&ws_key),
-        TodoRecord::new_on(&today, "g1", TodoStatus::Todo, TodoPriority::P1, 1)
+        TodoRecord::new_on(&today, "g1", TodoStatus::Todo, TodoPriority::P0, 1)
             .with_group_id(Some("grp".into()))
             .with_workspace_key(&ws_key),
-        TodoRecord::new_on(&today, "g2", TodoStatus::Todo, TodoPriority::P2, 2)
+        TodoRecord::new_on(&today, "g2", TodoStatus::Todo, TodoPriority::P1, 2)
             .with_group_id(Some("grp".into()))
             .with_workspace_key(&ws_key),
         TodoRecord::new_on(&today, "solo", TodoStatus::Todo, TodoPriority::P1, 3)
             .with_workspace_key(&ws_key),
     ]);
 
-    // 点击组内非首条（display 1）：只切换 g1（P1 -> P2），首条与末条不变。
+    // 首行组级徽标由 priority_at 解析到组内最高成员 g1 (display 1)：
+    // 点击仅切换 g1（P0 -> P1）并选中 g1，首条 g0 与末条 g2 不变。
     state.effects.clear();
     assert!(click_todo_priority(&mut state, 1));
     assert_eq!(state.todo.selected(), Some(1));
-    assert_eq!(state.todo.items()[0].priority, TodoPriority::P0);
-    assert_eq!(state.todo.items()[1].priority, TodoPriority::P2);
-    assert_eq!(state.todo.items()[2].priority, TodoPriority::P2);
+    assert_eq!(state.todo.items()[0].priority, TodoPriority::P2);
+    assert_eq!(state.todo.items()[1].priority, TodoPriority::P1);
+    assert_eq!(state.todo.items()[2].priority, TodoPriority::P1);
     assert_eq!(state.todo.items()[3].priority, TodoPriority::P1);
     let saved_ids: Vec<String> = state
         .effects
@@ -451,16 +452,16 @@ fn click_todo_priority_cycles_each_group_member_independently_and_sort_uses_grou
         .collect();
     assert_eq!(saved_ids, vec![state.todo.items()[1].id.clone()]);
 
-    // 将 g2 从 P2 -> P3 -> P0，将 g0 从 P0 -> P1：
-    // 组内各自持有 [P1, P2, P0]，整组最高仍为 P0（优于 solo 的 P1）。
+    // 将 g2 从 P1 -> P2 -> P3 -> P0，组内各自持有 [P2, P1, P0]，
+    // 整组最高仍为 P0（优于 solo 的 P1），一键排序将组移前并按成员优先级重排为 [g2, g1, g0]。
     assert!(click_todo_priority(&mut state, 2));
     assert!(click_todo_priority(&mut state, 2));
-    assert!(click_todo_priority(&mut state, 0));
-    assert_eq!(state.todo.items()[0].priority, TodoPriority::P1);
-    assert_eq!(state.todo.items()[1].priority, TodoPriority::P2);
+    assert!(click_todo_priority(&mut state, 2));
+    assert_eq!(state.todo.items()[0].priority, TodoPriority::P2);
+    assert_eq!(state.todo.items()[1].priority, TodoPriority::P1);
     assert_eq!(state.todo.items()[2].priority, TodoPriority::P0);
 
     assert!(sort_todos(&mut state));
-    assert_eq!(texts(&state), vec!["g2", "g0", "g1", "solo"]);
+    assert_eq!(texts(&state), vec!["g2", "g1", "g0", "solo"]);
     assert_eq!(state.todo.group_range(0), 0..3);
 }
