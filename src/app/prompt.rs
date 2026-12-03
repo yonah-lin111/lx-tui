@@ -41,9 +41,7 @@ use std::time::{Duration, Instant};
 use self::text::*;
 
 use self::mention::MentionState;
-use super::markdown::{
-    self, BlockPanel, MentionEntry, SlashItem, SlashPanel, WorktreeBinding, WorktreeCandidate,
-};
+use super::markdown::{self, BlockPanel, MentionEntry, SlashItem, SlashPanel, TrackedSpans};
 use crate::tiling::PaneId;
 
 /// 粘贴文本中的制表符展开内容。
@@ -126,6 +124,8 @@ pub struct Prompt {
     id: PaneId,
     features: PromptFeatures,
     text: String,
+    /// 弹性高亮追踪区间（纯内存，随编辑/撤销/重做与历史暂存同步）。
+    spans: TrackedSpans,
     /// 光标字节偏移；始终位于字符边界。
     cursor: usize,
     /// 首个可见视觉行索引。
@@ -189,11 +189,12 @@ pub struct VisualRow {
     pub hang: u16,
 }
 
-/// 历史快照：文本与光标位置。
+/// 历史快照：文本、光标位置与追踪高亮区间。
 #[derive(Debug, Clone)]
 struct Snapshot {
     text: String,
     cursor: usize,
+    spans: TrackedSpans,
 }
 
 /// 编辑器完整历史状态：文本、光标、撤销/重做栈、已保存标记与滚动位置。
@@ -208,6 +209,7 @@ pub struct PromptHistory {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     is_saved: bool,
+    spans: TrackedSpans,
 }
 
 impl PromptHistory {
@@ -257,6 +259,7 @@ impl Prompt {
             id,
             features,
             text: String::new(),
+            spans: TrackedSpans::default(),
             cursor: 0,
             scroll: 0,
             width: 1,
@@ -308,6 +311,11 @@ impl Prompt {
     /// 当前文本。
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// 弹性高亮追踪区间（供渲染层优先命中）。
+    pub fn tracked_spans(&self) -> &crate::app::markdown::TrackedSpans {
+        &self.spans
     }
 
     /// 光标字节偏移；始终位于字符边界。
@@ -414,6 +422,7 @@ impl Prompt {
     /// 覆盖正文并重置编辑态；光标与滚动由调用方决定（载入新文档或后台同步）。
     fn replace_text(&mut self, text: &str) {
         self.text = sanitize(text);
+        self.spans.clear();
         self.undo.clear();
         self.redo.clear();
         self.last_edit = None;
@@ -454,6 +463,7 @@ impl Prompt {
             undo: self.undo.clone(),
             redo: self.redo.clone(),
             is_saved: self.is_saved,
+            spans: self.spans.clone(),
         }
     }
 
@@ -463,6 +473,7 @@ impl Prompt {
     pub fn restore_history(&mut self, history: PromptHistory) {
         self.text = history.text;
         self.cursor = history.cursor.min(self.text.len());
+        self.spans = history.spans;
         self.undo = history.undo;
         self.redo = history.redo;
         self.last_edit = None;
@@ -564,7 +575,10 @@ impl Prompt {
             return;
         }
         if self.mention.panel().is_none()
-            && let Some(range) = markdown::mention_deletion_range(&self.text, self.cursor)
+            && let Some(range) = self
+                .spans
+                .deletion_range(&self.text, self.cursor)
+                .or_else(|| markdown::mention_deletion_range(&self.text, self.cursor))
                 .or_else(|| markdown::reference_deletion_range(&self.text, self.cursor))
                 .or_else(|| markdown::short_ref_deletion_range(&self.text, self.cursor))
         {
@@ -687,6 +701,8 @@ impl Prompt {
         self.break_group();
         self.record(EditKind::Other);
         self.splice_text(range.start, range.end, &insertion);
+        self.spans
+            .register_inserted_mention(range.start, &insertion, &self.text);
         self.cursor = range.start + insertion.len();
         self.panel_suppressed = true;
         self.scroll_cursor_into_view();
@@ -773,57 +789,6 @@ impl Prompt {
         }
     }
 
-    /// 光标所在块的 worktree 绑定；无块或无绑定返回 None。
-    pub fn block_binding(&self) -> Option<WorktreeBinding> {
-        self.mention.block_binding(&self.text, self.cursor)
-    }
-
-    /// 需要 worktree 列表时返回仓库根；仅事件循环调用。
-    pub fn take_worktree_request(&mut self) -> Option<PathBuf> {
-        self.mention.take_worktree_request(&self.text, self.cursor)
-    }
-
-    /// 选择器打开期间的强制刷新请求；仅事件循环调用。
-    pub fn take_worktree_refresh(&mut self) -> Option<PathBuf> {
-        self.mention.request_worktree_refresh()
-    }
-
-    /// 选择器是否正在等待 worktree 列表。
-    pub fn worktree_loading(&self) -> bool {
-        self.mention.worktree_loading()
-    }
-
-    /// worktree 查询是否在途（含已有缓存时的后台重试）。
-    pub fn worktree_pending(&self) -> bool {
-        self.mention.worktree_pending()
-    }
-
-    /// 斜杠面板是否处于 worktree 选择器模式。
-    pub fn worktree_chooser_open(&self) -> bool {
-        matches!(
-            self.slash.as_ref().map(super::markdown::SlashPanel::kind),
-            Some(super::markdown::SlashPanelKind::WorktreeChooser { .. })
-        )
-    }
-
-    /// worktree 候选（已加载时）；选择器渲染用。
-    pub fn worktree_candidates(&self) -> Option<&[WorktreeCandidate]> {
-        self.mention.worktree_candidates()
-    }
-
-    /// 写入 worktree 列表结果并重算绑定；代号过期由 mention 状态自行判定。
-    pub fn apply_worktree_entries(&mut self, candidates: Vec<WorktreeCandidate>) -> bool {
-        let changed = self.mention.worktree_candidates() != Some(candidates.as_slice());
-        self.mention
-            .apply_worktree_entries(candidates, &self.text, self.cursor);
-        changed
-    }
-
-    /// worktree 查询失败：清除在途标记并允许后续重试（无缓存时保持空态，已有缓存时保留旧候选）。
-    pub fn worktree_failed(&mut self) {
-        self.mention.worktree_failed(&self.text, self.cursor);
-    }
-
     /// 需要新扫描时返回（代号，根路径）并标记处理中；仅事件循环调用。
     pub fn take_mention_scan_request(&mut self) -> Option<(u64, PathBuf)> {
         self.mention.take_scan_request(&self.text, self.cursor)
@@ -872,6 +837,7 @@ impl Prompt {
     /// 替换正文区间；调用方负责历史、光标与收尾。
     fn splice_text(&mut self, from: usize, to: usize, insert: &str) {
         self.text.replace_range(from..to, insert);
+        self.spans.apply_edit(from, to, insert, &self.text);
     }
 
     /// 在光标处插入已净化的文本并推进光标；触碰受保护绑定行时忽略。
@@ -903,6 +869,7 @@ impl Prompt {
         Snapshot {
             text: self.text.clone(),
             cursor: self.cursor,
+            spans: self.spans.clone(),
         }
     }
 
@@ -916,6 +883,7 @@ impl Prompt {
     fn restore(&mut self, snapshot: Snapshot) {
         self.text = snapshot.text;
         self.cursor = snapshot.cursor;
+        self.spans = snapshot.spans;
         self.last_edit = None;
         self.settle();
     }

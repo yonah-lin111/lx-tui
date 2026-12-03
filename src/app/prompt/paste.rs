@@ -5,6 +5,7 @@
 
 use std::ops::Range;
 
+use crate::app::markdown::TrackedSpanKind;
 use crate::app::paste::refer_kind;
 
 use super::{EditKind, Prompt, Snapshot};
@@ -162,6 +163,13 @@ impl Prompt {
             self.redo = redo;
             return false;
         }
+        self.spans.register_pasted_segments(
+            start,
+            &insertion,
+            &plain,
+            TrackedSpanKind::PastedPath,
+            &self.text,
+        );
         let reference = references
             .map(|references| self.paste_insertion(start, &references))
             .filter(|reference| !reference.is_empty());
@@ -214,9 +222,98 @@ impl Prompt {
             if !self.rewrite_at(&panel.inserted, &reference) {
                 return false;
             }
+            self.spans
+                .register_pasted_references(panel.inserted.start, &reference, &self.text);
         }
         self.paste.cancel();
         self.paste.clear_staged();
+        true
+    }
+
+    /// 跨系统/远程路径形态粘贴：无本地候选面板，直接按空白分隔插回缓冲并登记 `PastedPath` 高亮。
+    pub fn paste_path_like(&mut self, anchor: PasteAnchor, paths: &[String]) -> bool {
+        if paths.is_empty() || paths.iter().any(String::is_empty) {
+            return false;
+        }
+        let (start, end) = anchor.range();
+        let end = end.min(self.text.len());
+        if start > end
+            || !self.text.is_char_boundary(start)
+            || !self.text.is_char_boundary(end)
+            || self.protected_edit(start, end)
+        {
+            return false;
+        }
+        let insertion = self.paste_insertion(start, paths);
+        if !self.replace_at(start, end, &insertion) {
+            return false;
+        }
+        self.spans.register_pasted_segments(
+            start,
+            &insertion,
+            paths,
+            TrackedSpanKind::PastedPath,
+            &self.text,
+        );
+        true
+    }
+
+    /// 原样粘贴单行未加引号的远程/不存在 Unix 路径：不改写反斜杠、不追加多余空白，
+    /// 直接落库并登记 `TrackedSpanKind::PastedPath` 覆盖整段路径。
+    pub fn paste_verbatim_path(&mut self, anchor: PasteAnchor, raw_path: &str) -> bool {
+        if raw_path.is_empty() || raw_path.contains('\n') {
+            return false;
+        }
+        let (start, end) = anchor.range();
+        let end = end.min(self.text.len());
+        if start > end
+            || !self.text.is_char_boundary(start)
+            || !self.text.is_char_boundary(end)
+            || self.protected_edit(start, end)
+        {
+            return false;
+        }
+        if !self.replace_at(start, end, raw_path) {
+            return false;
+        }
+        self.spans.insert(
+            start..start + raw_path.len(),
+            TrackedSpanKind::PastedPath,
+            &self.text,
+        );
+        true
+    }
+
+    /// 光标紧跟 `@` 后粘贴路径：直接拼在已有 `@` 之后（首条不补前导空格，后续按 ` @` 拼接），
+    /// 并把每条 `@<path>` 登记为 `TrackedSpanKind::FileMention`。
+    pub fn paste_path_after_at(&mut self, anchor: PasteAnchor, paths: &[String]) -> bool {
+        if paths.is_empty() || paths.iter().any(String::is_empty) {
+            return false;
+        }
+        let (start, end) = anchor.range();
+        if start != end {
+            return false;
+        }
+        let Some(at) = crate::app::markdown::at_mention_paste_boundary(&self.text, start) else {
+            return false;
+        };
+        if self.protected_edit(start, start) {
+            return false;
+        }
+        let insertion = format!("{} ", paths.join(" @"));
+        if !self.replace_at(start, start, &insertion) {
+            return false;
+        }
+        let first_end = at.saturating_add(1).saturating_add(paths[0].len());
+        self.spans
+            .insert(at..first_end, TrackedSpanKind::FileMention, &self.text);
+        let mut pos = first_end.saturating_add(1);
+        for path in &paths[1..] {
+            let span_end = pos.saturating_add(1).saturating_add(path.len());
+            self.spans
+                .insert(pos..span_end, TrackedSpanKind::FileMention, &self.text);
+            pos = span_end.saturating_add(1);
+        }
         true
     }
 
@@ -236,6 +333,7 @@ impl Prompt {
         if let Some(snapshot) = self.undo.pop() {
             self.text = snapshot.text;
             self.cursor = snapshot.cursor;
+            self.spans = snapshot.spans;
             self.last_edit = None;
         }
         self.clear_other_panels();

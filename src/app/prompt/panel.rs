@@ -1,6 +1,10 @@
 //! prompt 命令面板生命周期：块命令与斜杠命令面板的导航、确认、关闭与重算。
 
-use super::super::markdown::{self, BlockPanel, MentionPanel, SlashPanel};
+use std::path::PathBuf;
+
+use super::super::markdown::{
+    self, BlockPanel, MentionPanel, SlashPanel, WorktreeBinding, WorktreeCandidate,
+};
 use super::EditKind;
 use super::Prompt;
 use super::mention::{McpMentionEntry, MentionTab};
@@ -835,5 +839,56 @@ impl Prompt {
             previous.map_or(0, SlashPanel::active).min(items.len() - 1)
         };
         self.slash = Some(SlashPanel::new(trigger, items, active));
+    }
+
+    /// 光标所在块的 worktree 绑定；无块或无绑定返回 None。
+    pub fn block_binding(&self) -> Option<WorktreeBinding> {
+        self.mention.block_binding(&self.text, self.cursor)
+    }
+
+    /// 需要 worktree 列表时返回仓库根；仅事件循环调用。
+    pub fn take_worktree_request(&mut self) -> Option<PathBuf> {
+        self.mention.take_worktree_request(&self.text, self.cursor)
+    }
+
+    /// 选择器打开期间的强制刷新请求；仅事件循环调用。
+    pub fn take_worktree_refresh(&mut self) -> Option<PathBuf> {
+        self.mention.request_worktree_refresh()
+    }
+
+    /// 选择器是否正在等待 worktree 列表。
+    pub fn worktree_loading(&self) -> bool {
+        self.mention.worktree_loading()
+    }
+
+    /// worktree 查询是否在途（含已有缓存时的后台重试）。
+    pub fn worktree_pending(&self) -> bool {
+        self.mention.worktree_pending()
+    }
+
+    /// 斜杠面板是否处于 worktree 选择器模式。
+    pub fn worktree_chooser_open(&self) -> bool {
+        matches!(
+            self.slash.as_ref().map(super::markdown::SlashPanel::kind),
+            Some(super::markdown::SlashPanelKind::WorktreeChooser { .. })
+        )
+    }
+
+    /// worktree 候选（已加载时）；选择器渲染用。
+    pub fn worktree_candidates(&self) -> Option<&[WorktreeCandidate]> {
+        self.mention.worktree_candidates()
+    }
+
+    /// 写入 worktree 列表结果并重算绑定；代号过期由 mention 状态自行判定。
+    pub fn apply_worktree_entries(&mut self, candidates: Vec<WorktreeCandidate>) -> bool {
+        let changed = self.mention.worktree_candidates() != Some(candidates.as_slice());
+        self.mention
+            .apply_worktree_entries(candidates, &self.text, self.cursor);
+        changed
+    }
+
+    /// worktree 查询失败：清除在途标记并允许后续重试（无缓存时保持空态，已有缓存时保留旧候选）。
+    pub fn worktree_failed(&mut self) {
+        self.mention.worktree_failed(&self.text, self.cursor);
     }
 }

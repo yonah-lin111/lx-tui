@@ -25,7 +25,7 @@ use ratatui::style::{Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use self::geometry::PromptToolbarButton;
-use crate::app::markdown::{BlockKind, BlockLineInfo, BlockRole, block_line_infos};
+use crate::app::markdown::{BlockKind, BlockLineInfo, BlockRole, TrackedSpans, block_line_infos};
 use crate::app::paste::{Projection, SegmentKind, mask_pasted_text};
 use crate::app::prompt::{Prompt, PromptMode, VisualRow};
 use crate::app::selection::Selection;
@@ -274,6 +274,7 @@ pub fn render_with_paste_items(
             row,
             &tokens,
             &raw_line_starts,
+            prompt.tracked_spans(),
             preview_sel,
             geometry,
             custom_paste_items,
@@ -647,6 +648,7 @@ fn paint_row(
     row: &VisualRow,
     tokens: &[Vec<Token>],
     raw_line_starts: &[usize],
+    tracked_spans: &TrackedSpans,
     preview_selection: Option<(usize, usize)>,
     geometry: RowGeometry,
     custom_paste_items: &[crate::config::paste::CustomPasteItem],
@@ -683,14 +685,20 @@ fn paint_row(
                     .saturating_sub(1);
                 let line_start = raw_line_starts.get(raw_line).copied().unwrap_or(0);
                 let rel_raw = raw_pos.saturating_sub(line_start);
-                tokens
-                    .get(raw_line)
-                    .and_then(|line_tokens| {
-                        line_tokens
-                            .iter()
-                            .find(|token| token.range.contains(&rel_raw))
-                    })
-                    .map_or_else(style::text, |token| token_style(token.kind))
+                let lex_token = tokens.get(raw_line).and_then(|line_tokens| {
+                    line_tokens
+                        .iter()
+                        .find(|token| token.range.contains(&rel_raw))
+                });
+                if let Some(token) = lex_token
+                    && matches!(token.kind, TokenKind::CodeBlock | TokenKind::InlineCode)
+                {
+                    token_style(token.kind)
+                } else if let Some(span) = tracked_spans.span_at(raw_pos) {
+                    token_style(markdown::tracked_span_token_kind(span.kind))
+                } else {
+                    lex_token.map_or_else(style::text, |token| token_style(token.kind))
+                }
             }
         };
         if preview_selection.is_some_and(|(s, e)| disp_pos >= s && disp_pos < e) {

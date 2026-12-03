@@ -696,33 +696,25 @@ impl MentionState {
                 return None;
             }
             let range = trigger.from..trigger.to;
-            let ref_text = match self.tab {
+            let (kind, target) = match self.tab {
                 MentionTab::RefDir => {
                     let folder = *self.filtered_ref_folders().get(self.ref_active)?;
-                    crate::app::markdown::format_reference(
-                        crate::app::markdown::ReferKind::Folder,
-                        &folder.path,
-                    )
-                    .unwrap_or_else(|| format!("@[refer-folder]({})", folder.path.display()))
+                    (markdown::ReferKind::Folder, folder.path.as_path())
                 }
                 MentionTab::Skills => {
                     let skill = *self.filtered_skills().get(self.ref_active)?;
-                    crate::app::markdown::format_reference(
-                        crate::app::markdown::ReferKind::Skill,
-                        &skill.path,
-                    )
-                    .unwrap_or_else(|| format!("@[refer-skill]({})", skill.path.display()))
+                    (markdown::ReferKind::Skill, skill.path.as_path())
                 }
                 MentionTab::Mcp => {
                     let server = *self.filtered_mcp_servers().get(self.ref_active)?;
-                    crate::app::markdown::format_reference(
-                        crate::app::markdown::ReferKind::Mcp,
-                        std::path::Path::new(&server.name),
-                    )
-                    .unwrap_or_else(|| format!("@[refer-mcp]({})", server.name))
+                    (markdown::ReferKind::Mcp, std::path::Path::new(&server.name))
                 }
                 MentionTab::Files | MentionTab::Subagents | MentionTab::External => return None,
             };
+            let ref_text = markdown::format_reference(kind, target).unwrap_or_else(|| {
+                let encoded = markdown::encode_path(&target.to_string_lossy());
+                format!("@[refer-{}]({encoded})", kind.as_str())
+            });
             let insertion = format!("{ref_text} ");
             self.reset_session();
             return Some((range, insertion));
