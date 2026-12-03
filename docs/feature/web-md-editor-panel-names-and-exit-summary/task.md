@@ -89,7 +89,7 @@
     - 参数化会话白名单并自动归集 `agent_subagent` 派生子会话
     - 聚合 `usage_log`（请求数、4 维 Token、成本、Top 2 模型）、`agent_message`（活跃会话数与用户轮次 `turns`）、`agent_tool_call`（工具调用总数）
   - 新增 `src/db/usage/exit_stats/tests.rs`：覆盖时间窗截断、多实例独立模式白名单隔离、子 Agent 费用归集、空会话零结果、无定价模型排序
-- [ ] **T3.3 实现 4 档响应式终端退出卡片渲染器 `src/ui/exit_summary.rs`**
+- [x] **T3.3 实现 4 档响应式终端退出卡片渲染器 `src/ui/exit_summary.rs`**
   - 在 `src/ui/mod.rs` 导出 `pub mod exit_summary;`
   - 复用 `crate::ui::main_content::lx::brand::{ICON_LX, LOGO_WIDTH, LOGO_ROWS}` 与 `crate::ui::style::{logo_pixel, lx_entry_label_style}` 编码 ANSI 256 / 无色半块像素 Logo（零透明格底色）
   - 实现基于 `StyledSpan` 的纯宽度测量、折行、截断与 4 档响应式排版：

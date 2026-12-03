@@ -1,6 +1,7 @@
 //! 渲染层：只读取状态，禁止修改状态或执行 IO。
 
 pub mod controls;
+pub mod exit_summary;
 pub mod layout;
 pub mod left_panel;
 pub mod main_content;
