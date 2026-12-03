@@ -259,7 +259,7 @@ fn mention_panel_renders_top_rule_with_title_and_tabs_and_borderless_footer() {
     let panel = mention::layout(area, &lx).expect("panel");
     let mut buf = Buffer::empty(area);
     let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
-    // 顶部第 0 行为独立蓝色横线，第 1 行为干净的标题行（嵌 @Command 标题与 Tab，无横线穿透）
+    // 顶部第 0 行为独立蓝色横线，第 1 行为干净的标题行（嵌 Mention 标题与 Tab，无横线穿透）
     assert_eq!(
         buf[(panel.rect.x, panel.rect.y)].symbol(),
         "─",
@@ -274,8 +274,8 @@ fn mention_panel_renders_top_rule_with_title_and_tabs_and_borderless_footer() {
         .map(|x| buf[(x, panel.rect.y + 1)].symbol())
         .collect();
     assert!(
-        header_row.contains("@Command"),
-        "标题行包含 @Command 标题: {header_row}"
+        header_row.contains(crate::ui::text::MENTION_PANEL_TITLE),
+        "标题行包含 Mention 标题: {header_row}"
     );
     assert!(
         header_row.contains("Files"),

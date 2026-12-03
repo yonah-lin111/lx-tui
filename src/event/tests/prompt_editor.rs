@@ -868,7 +868,7 @@ fn clicking_prompt_command_panel_chrome_does_not_penetrate_to_editor_cursor() {
     let mut sessions = HashMap::new();
     let mut dirty = false;
 
-    // 点击面板标题 @Command 所在行或底部快捷键提示行：面板保持打开、光标不跳到底层文本行。
+    // 点击面板标题 Mention 所在行或底部快捷键提示行：面板保持打开、光标不跳到底层文本行。
     handle_terminal_event(
         mouse(
             MouseEventKind::Down(MouseButton::Left),

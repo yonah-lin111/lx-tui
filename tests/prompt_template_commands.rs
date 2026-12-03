@@ -106,7 +106,7 @@ fn slash_command_inserts_template_with_highlight_and_buttons() {
     );
     let terminal = draw(&state, &config);
     assert!(
-        line_text(&terminal, panel.rect.y + 1).contains("/Command"),
+        line_text(&terminal, panel.rect.y + 1).contains(ui::text::SLASH_PANEL_TITLE),
         "面板标题"
     );
 

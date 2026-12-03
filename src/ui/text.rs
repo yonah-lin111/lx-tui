@@ -368,7 +368,7 @@ pub const LX_CHAT_STATS_INPUT_SUFFIX: &str = " in";
 pub const LX_CHAT_STATS_OUTPUT_SUFFIX: &str = " out";
 pub const LX_CHAT_STATS_SPEED_SUFFIX: &str = " tok/s";
 /// `/` 命令面板标题。
-pub const LX_SLASH_PANEL_TITLE: &str = "/Command";
+pub const LX_SLASH_PANEL_TITLE: &str = "Actions";
 /// `/` 命令面板底边快捷键提示（无边框面板里的单行 muted 提示）。
 pub const LX_SLASH_PANEL_FOOTER: &str = "↑↓ select · ↵ open · esc close";
 /// `/mcp` 命令描述。

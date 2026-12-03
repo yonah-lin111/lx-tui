@@ -302,7 +302,7 @@ fn block_items<'a>(data: &'a BlockPanelData) -> Vec<CommandItem<'a>> {
         .collect()
 }
 
-/// 块命令面板视图：窗口锚定面板状态，显式视口优先，不设高度上限；顶边左侧为 `Commands` 标题。
+/// 块命令面板视图：窗口锚定面板状态，显式视口优先，不设高度上限；顶边左侧为 `Markdown` 标题。
 fn block_view<'a>(items: &'a [CommandItem<'a>], data: &BlockPanelData) -> CommandPanelView<'a> {
     CommandPanelView {
         current: None,

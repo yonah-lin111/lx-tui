@@ -441,7 +441,7 @@ fn todo_chooser_caps_height_to_half_area_and_survives_small_viewport() {
     let lay = slash_layout(&editor, area).expect("todo chooser layout");
     assert!(
         lay.rect.height <= area.height / 2,
-        "max height must match @Command (area.height / 2 = {}): {:?}",
+        "max height must match Mention (area.height / 2 = {}): {:?}",
         area.height / 2,
         lay.rect
     );

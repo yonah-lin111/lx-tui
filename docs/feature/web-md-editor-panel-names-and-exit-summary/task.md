@@ -7,7 +7,7 @@
 
 ## Phase 1：TUI 快捷输入面板去 `Command` 化改名（模块二）
 
-- [ ] **T1.1 更新面板标题常量定义**
+- [x] **T1.1 更新面板标题常量定义**
   - `src/ui/text/workspace.rs`：
     - `BLOCK_PANEL_TITLE`：`"Commands"` → `"Markdown"`
     - `MENTION_PANEL_TITLE`：`"@Command"` → `"Mention"`
@@ -18,7 +18,7 @@
     - 重导出 `TODO_TYPE_PANEL_TITLE`
   - `src/ui/right_panel/todo/type_panel.rs`：
     - 将 `title: Some(text::SLASH_PANEL_TITLE)` 切换为 `title: Some(text::TODO_TYPE_PANEL_TITLE)`
-- [ ] **T1.2 更新关联注释与单元测试**
+- [x] **T1.2 更新关联注释与单元测试**
   - `src/ui/text/tests.rs`：补充 `BLOCK_PANEL_TITLE`、`TODO_TYPE_PANEL_TITLE`、`LX_SLASH_PANEL_TITLE` 到全英文单宽文案断言表
   - `src/ui/right_panel/todo/tests/type_panel.rs`：将 `text::SLASH_PANEL_TITLE` 断言切换为 `text::TODO_TYPE_PANEL_TITLE`
   - 全仓排查并更新任何硬编码旧标题字面量（`"Commands"` / `"/Command"` / `"@Command"`）的注释与单测

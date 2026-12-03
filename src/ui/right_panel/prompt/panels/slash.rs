@@ -412,7 +412,7 @@ pub(super) fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
         .collect()
 }
 
-/// 斜杠命令面板视图：窗口锚定面板状态，显式视口优先；选择器换标题，`/addTodo` 与 `@Command` 共享半高上限。
+/// 斜杠命令面板视图：窗口锚定面板状态，显式视口优先；选择器换标题，`/addTodo` 与 `Mention` 共享半高上限。
 fn slash_view<'a>(
     items: &'a [CommandItem<'a>],
     data: &'a SlashPanelData,

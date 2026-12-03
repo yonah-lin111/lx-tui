@@ -1,4 +1,4 @@
-//! `/` 类型命令面板渲染与几何：青色强调边框、框内 `/Command` + Tab 顶栏、
+//! `/` 类型命令面板渲染与几何：青色强调边框、框内 `Types` + Tab 顶栏、
 //! 呼吸空行、彩色候选 + 右对齐 tag、多行编辑上下锚定、空态居中、底栏提示与滚动条。
 
 use super::*;
@@ -159,12 +159,12 @@ fn panel_renders_cyan_border_header_tabs_breathing_rows_tags_and_footer() {
         "边框采用青色强调色"
     );
 
-    // 框内首行：`/Command` + `All · Built-in · Custom` 三个 Tab。
+    // 框内首行：`Types` + `All · Built-in · Custom` 三个 Tab。
     let header_y = rect.y + 1;
     let header = line_text(&buffer, Rect::new(rect.x + 1, header_y, rect.width - 2, 1));
     assert!(
-        header.contains(text::SLASH_PANEL_TITLE),
-        "顶栏包含 /Command: {header:?}"
+        header.contains(text::TODO_TYPE_PANEL_TITLE),
+        "顶栏包含 Types: {header:?}"
     );
     assert!(header.contains(text::TODO_TYPE_PANEL_TAB_ALL), "{header:?}");
     assert!(
@@ -464,8 +464,8 @@ fn panel_flips_above_instead_of_degrading_when_below_is_tighter_than_above() {
         ),
     );
     assert!(
-        header.contains(text::SLASH_PANEL_TITLE),
-        "向上翻转后顶栏包含 /Command: {header:?}"
+        header.contains(text::TODO_TYPE_PANEL_TITLE),
+        "向上翻转后顶栏包含 Types: {header:?}"
     );
     assert!(header.contains(text::TODO_TYPE_PANEL_TAB_ALL), "{header:?}");
     assert!(

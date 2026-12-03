@@ -548,7 +548,7 @@ fn mention_panel_renders_title_folder_name_and_footer() {
         ],
     );
 
-    // 根范围：左上 @Command 与 Tab，底边提示，右上不显示目录名。
+    // 根范围：左上 Mention 与 Tab，底边提示，右上不显示目录名。
     let root_rect = mention_panel_rect(&editor, area).expect("panel visible");
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &editor, None);
@@ -558,7 +558,7 @@ fn mention_panel_renders_title_folder_name_and_footer() {
     let root_bottom: String = (0..area.width)
         .map(|x| buf[(x, root_rect.bottom() - 2)].symbol())
         .collect();
-    assert!(root_top.contains("@Command"), "{root_top}");
+    assert!(root_top.contains(text::MENTION_PANEL_TITLE), "{root_top}");
     assert!(root_top.contains(text::MENTION_TAB_FILES), "{root_top}");
     assert!(root_top.contains(text::MENTION_TAB_REF_DIR), "{root_top}");
     assert!(root_bottom.contains("tab"), "{root_bottom}");
@@ -574,7 +574,7 @@ fn mention_panel_renders_title_folder_name_and_footer() {
     let bottom: String = (0..area.width)
         .map(|x| buf[(x, rect.bottom() - 2)].symbol())
         .collect();
-    assert!(top.contains("@Command"), "{top}");
+    assert!(top.contains(text::MENTION_PANEL_TITLE), "{top}");
     assert!(top.contains(text::MENTION_TAB_FILES), "{top}");
     assert!(top.contains("src"), "{top}");
     assert!(bottom.contains("tab"), "{bottom}");

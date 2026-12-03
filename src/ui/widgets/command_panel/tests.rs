@@ -647,7 +647,7 @@ fn borderless_panel_renders_top_blue_rule_and_no_background_or_side_borders() {
         width: Some(30),
         placement: PanelPlacement::Above,
         borderless: true,
-        title: Some("/Command"),
+        title: Some("Actions"),
         ..Default::default()
     };
     let rect = render(area, &mut buf, &v).expect("borderless renders");
@@ -659,7 +659,7 @@ fn borderless_panel_renders_top_blue_rule_and_no_background_or_side_borders() {
     assert_eq!(buf[(29, 1)].symbol(), "─");
     assert_eq!(buf[(29, 1)].fg, Color::Cyan);
     assert!(
-        row_text(&buf, area, 2).contains("/Command"),
+        row_text(&buf, area, 2).contains("Actions"),
         "row 2 is clean title row"
     );
 
@@ -851,7 +851,7 @@ fn bordered_panel_with_title_and_tabs_expands_width_and_omits_tabs_when_cramped(
         items: &items,
         active: 0,
         anchor_row: 12,
-        title: Some("@Command"),
+        title: Some("Mention"),
         tabs: Some(&tabs),
         hide_active_marker: true,
         ..Default::default()
@@ -860,7 +860,7 @@ fn bordered_panel_with_title_and_tabs_expands_width_and_omits_tabs_when_cramped(
     assert_eq!(
         l.tabs.len(),
         4,
-        "即使候选行极短，自适应宽度也须容纳 @Command 与全部 4 个 Tab"
+        "即使候选行极短，自适应宽度也须容纳 Mention 与全部 4 个 Tab"
     );
 
     // 极矮退化态（available_rows < 7 -> top_rows == 1）：不生成与首条候选重叠的 Tab 命中框。
@@ -869,7 +869,7 @@ fn bordered_panel_with_title_and_tabs_expands_width_and_omits_tabs_when_cramped(
         items: &items,
         active: 0,
         anchor_row: 4,
-        title: Some("@Command"),
+        title: Some("Mention"),
         tabs: Some(&tabs),
         ..Default::default()
     };

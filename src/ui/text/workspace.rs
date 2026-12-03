@@ -610,8 +610,8 @@ pub const MENU_TITLE_FOLDER: &str = "Folder";
 pub const MENU_TITLE_PROMPT_TREE: &str = "Prompts";
 
 /// 浮层命令面板顶边左侧标题：markdown 块命令 / 文件提及 / 斜杠命令 / worktree 选择器。
-pub const BLOCK_PANEL_TITLE: &str = "Commands";
-pub const MENTION_PANEL_TITLE: &str = "@Command";
+pub const BLOCK_PANEL_TITLE: &str = "Markdown";
+pub const MENTION_PANEL_TITLE: &str = "Mention";
 pub const MENTION_TAB_FILES: &str = "Files";
 pub const MENTION_TAB_REF_DIR: &str = "refDir";
 pub const MENTION_TAB_SKILLS: &str = "Skills";
@@ -625,9 +625,10 @@ pub const MENTION_MCP_LABEL: &str = "MCP";
 pub const MENTION_SUBAGENT_ACTIVE_LABEL: &str = "Active";
 pub const MENTION_SUBAGENT_BUILTIN_LABEL: &str = "Built-in";
 pub const MENTION_SUBAGENT_CUSTOM_LABEL: &str = "Custom";
-pub const SLASH_PANEL_TITLE: &str = "/Command";
+pub const SLASH_PANEL_TITLE: &str = "Insert";
 pub const WORKTREE_PANEL_TITLE: &str = "Worktrees";
 pub const TODO_PANEL_TITLE: &str = "Todo";
+pub const TODO_TYPE_PANEL_TITLE: &str = "Types";
 
 /// 斜杠命令面板右侧来源标签（不含方括号）。
 pub const SLASH_TAG_BUILTIN: &str = "Built-in";
