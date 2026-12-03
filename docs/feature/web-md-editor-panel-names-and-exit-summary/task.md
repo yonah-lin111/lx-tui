@@ -1,7 +1,7 @@
 # 任务清单：Web 长文本 Markdown 编辑器、TUI 快捷面板改名与退出终端统计卡片
 
 > 关联设计：`docs/feature/web-md-editor-panel-names-and-exit-summary/design.md`
-> 状态：**待用户审核确认后开始执行**
+> 状态：**全部任务已完成并逐项提交，待用户确认是否合并至 `dev`**
 
 ---
 
@@ -114,13 +114,13 @@
 
 ## Phase 4：全量验证与规范收口
 
-- [ ] **T4.1 运行完整代码质量门禁**
+- [x] **T4.1 运行完整代码质量门禁**
   - `cargo fmt`
   - `cargo clippy --all-targets -- -D warnings`
   - `cargo test`
-- [ ] **T4.2 文件行数与规范自检**
+- [x] **T4.2 文件行数与规范自检**
   - 确认所有修改/新增生产代码单文件 ≤ 1000 行，测试文件 ≤ 1500 行
   - 确认生产代码零 `unwrap()` / `expect()`，TUI 文案全英文，Web 零 `innerHTML` / 零外链
   - 确认 `src/tui/mod.rs` 终端恢复顺序未受任何破坏
-- [ ] **T4.3 交付汇总与人工验收指引**
+- [x] **T4.3 交付汇总与人工验收指引**
   - 汇总变更文件、验证结果、潜在风险与用户本地 `cargo run` 验收要点
