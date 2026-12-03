@@ -1119,3 +1119,50 @@ fn p3_1_and_p3_2_dialog_scroll_external_path_refresh_sync_and_open_without_ws_gi
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn apply_agent_cwd_signal_requests_git_refresh_when_new_worktree_not_yet_cached() {
+    let (mut state, pane) = setup_git_state("/repo");
+    // 缓存里尚未刷新出新建的 `.worktrees/feat-fresh`。
+    state.repo_worktrees.insert(
+        PathBuf::from("/repo"),
+        vec![wt("/repo", Some("dev"), false)],
+    );
+    state.git_requests.clear();
+    if let Some(p) = state.pane_mut_anywhere(pane) {
+        p.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::OpenCode,
+            state: AgentState::Working,
+            title: None,
+        });
+        p.terminal_session_cwd = Some(PathBuf::from("/repo/.worktrees/feat-fresh"));
+    }
+
+    assert!(!apply_agent_cwd_signal(
+        &mut state,
+        pane,
+        AgentKind::OpenCode,
+        Path::new("/repo/.worktrees/feat-fresh"),
+    ));
+    assert!(
+        state.git_requests.contains(&PathBuf::from("/repo")),
+        "unmatched external cwd signal must trigger git refresh so newly created worktree binds promptly"
+    );
+
+    // 刷新落库后，规则 A 立即借助已写入的 terminal_session_cwd 完成绑定。
+    sync_agent_worktrees_on_git_refresh(
+        &mut state,
+        Path::new("/repo"),
+        &[wt("/repo", Some("dev"), false)],
+        &[
+            wt("/repo", Some("dev"), false),
+            wt("/repo/.worktrees/feat-fresh", Some("feat/fresh"), false),
+        ],
+    );
+    let bound = state
+        .pane_anywhere(pane)
+        .and_then(|p| p.bound_worktree(AgentKind::OpenCode))
+        .expect("bound after git refresh");
+    assert_eq!(bound.branch.as_deref(), Some("feat/fresh"));
+    assert!(!bound.manual);
+}

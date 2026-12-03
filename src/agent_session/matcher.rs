@@ -120,6 +120,13 @@ fn title_exact_matches(session_title: Option<&str>, osc_norm: &str) -> bool {
     !s_norm.is_empty() && s_norm == osc_norm
 }
 
+fn strip_truncation_ellipsis(text: &str) -> Option<&str> {
+    text.strip_suffix('…')
+        .or_else(|| text.strip_suffix("..."))
+        .map(str::trim_end)
+        .filter(|prefix| !prefix.is_empty())
+}
+
 fn title_matches(session_title: Option<&str>, osc_norm: &str) -> bool {
     let Some(raw) = session_title else {
         return false;
@@ -131,11 +138,14 @@ fn title_matches(session_title: Option<&str>, osc_norm: &str) -> bool {
     if s_norm == osc_norm {
         return true;
     }
-    // 终端可能截断超长 OSC 标题；至少 12 个字符时允许前缀匹配。
-    let osc_chars = osc_norm.chars().count();
-    let s_chars = s_norm.chars().count();
-    (osc_chars >= 12 && s_norm.starts_with(osc_norm))
-        || (s_chars >= 12 && osc_norm.starts_with(&s_norm))
+    // 终端或 Agent（如 OpenCode >40 字符加 `…`）可能截断超长 OSC 标题；
+    // 剥离尾部省略号后，至少 12 个字符时允许前缀匹配。
+    let osc_prefix = strip_truncation_ellipsis(osc_norm).unwrap_or(osc_norm);
+    let s_prefix = strip_truncation_ellipsis(&s_norm).unwrap_or(&s_norm);
+    let osc_chars = osc_prefix.chars().count();
+    let s_chars = s_prefix.chars().count();
+    (osc_chars >= 12 && s_norm.starts_with(osc_prefix))
+        || (s_chars >= 12 && osc_norm.starts_with(s_prefix))
 }
 
 fn lookup_title(sessions: &[AgentSessionSummary], session_id: &str) -> Option<String> {

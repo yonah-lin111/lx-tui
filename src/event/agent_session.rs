@@ -202,6 +202,24 @@ fn collect_pre_claimed_sessions(state: &AppState) -> HashMap<AgentKind, HashSet<
     pre_claimed
 }
 
+type SyncGroupEntry = ((String, AgentKind), (PathBuf, bool, Vec<PaneProbeInput>));
+
+/// 同步分组排序：linked worktree 工作区优先于主仓库执行，避免主仓库在汇总全仓库会话池时抢占子工作区活跃会话。
+fn order_sync_groups(
+    groups: HashMap<(String, AgentKind), (PathBuf, bool, Vec<PaneProbeInput>)>,
+) -> Vec<SyncGroupEntry> {
+    let mut ordered: Vec<SyncGroupEntry> = groups.into_iter().collect();
+    ordered.sort_by(
+        |((a_norm, _), (_, a_linked, _)), ((b_norm, _), (_, b_linked, _))| {
+            b_linked
+                .cmp(a_linked)
+                .then_with(|| b_norm.len().cmp(&a_norm.len()))
+                .then_with(|| a_norm.cmp(b_norm))
+        },
+    );
+    ordered
+}
+
 /// 定时或在 OSC 标题变更时发起一轮非阻塞的后台会话同步（单飞行去重）。
 pub(crate) fn maybe_schedule_sync(
     tracker: &mut AgentSessionTracker,
@@ -216,7 +234,8 @@ pub(crate) fn maybe_schedule_sync(
 
     let pre_claimed = collect_pre_claimed_sessions(state);
     let focused_pane = state.active_tab().layout.focus();
-    let mut grouped: HashMap<(String, AgentKind), (PathBuf, Vec<PaneProbeInput>)> = HashMap::new();
+    let mut grouped: HashMap<(String, AgentKind), (PathBuf, bool, Vec<PaneProbeInput>)> =
+        HashMap::new();
     let mut scheduled_idle_panes: Vec<PaneId> = Vec::new();
     let mut title_changed = false;
 
@@ -269,8 +288,11 @@ pub(crate) fn maybe_schedule_sync(
         else {
             continue;
         };
-        let norm_cwd =
-            session_group_norm_cwd(state.workspace_for_pane(pane_id), &ws_cwd, snap.kind);
+        let pane_ws = state.workspace_for_pane(pane_id);
+        let is_linked_ws = pane_ws
+            .and_then(|ws| ws.git.as_ref())
+            .is_some_and(|git| git.is_linked);
+        let norm_cwd = session_group_norm_cwd(pane_ws, &ws_cwd, snap.kind);
         let osc_title = pane.terminal.title().map(str::to_string);
         if tracker.last_osc_titles.get(&pane_id) != Some(&osc_title) {
             tracker.last_osc_titles.insert(pane_id, osc_title.clone());
@@ -296,11 +318,11 @@ pub(crate) fn maybe_schedule_sync(
         if !is_working {
             scheduled_idle_panes.push(pane_id);
         }
-        grouped
+        let entry = grouped
             .entry((norm_cwd, snap.kind))
-            .or_insert_with(|| (ws_cwd, Vec::new()))
-            .1
-            .push(input);
+            .or_insert_with(|| (ws_cwd, is_linked_ws, Vec::new()));
+        entry.1 |= is_linked_ws;
+        entry.2.push(input);
     }
 
     // 工作区某类 Agent 全员退出后清理对应时间戳基线，避免下次冷启动盲绑离场期间外部旧会话。
@@ -333,8 +355,8 @@ pub(crate) fn maybe_schedule_sync(
 
     tokio::task::spawn_blocking(move || {
         let mut all_updates = Vec::new();
-        let empty_claimed = HashSet::new();
-        for ((norm_cwd, kind), (cwd, panes)) in grouped {
+        let mut claimed_by_kind = pre_claimed;
+        for ((norm_cwd, kind), (cwd, _, panes)) in order_sync_groups(grouped) {
             let mut claude_pids = HashMap::new();
             if kind == AgentKind::Claude {
                 for pane in &panes {
@@ -346,7 +368,7 @@ pub(crate) fn maybe_schedule_sync(
                 }
             }
             let sessions = discover_sessions(kind, &cwd, lx_db_path.as_deref());
-            let group_pre_claimed = pre_claimed.get(&kind).unwrap_or(&empty_claimed);
+            let group_pre_claimed = claimed_by_kind.entry(kind).or_default();
             let mut baseline = last_seen.get(&(norm_cwd.clone(), kind)).copied();
             let updates = match_workspace_sessions(
                 &panes,
@@ -357,6 +379,9 @@ pub(crate) fn maybe_schedule_sync(
             );
             if let Some(ts) = baseline {
                 last_seen.insert((norm_cwd, kind), ts);
+            }
+            for update in &updates {
+                group_pre_claimed.insert(update.session_id.clone());
             }
             all_updates.extend(updates);
         }

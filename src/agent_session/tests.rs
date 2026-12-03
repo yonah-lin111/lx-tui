@@ -1341,3 +1341,39 @@ fn matcher_level2_prefers_available_candidate_over_claimed_exact_match() {
     assert_eq!(updates[0].pane_id, pane);
     assert_eq!(updates[0].session_id, "ses_available_prefix");
 }
+
+#[test]
+fn matcher_level2_matches_opencode_ellipsis_truncated_osc_title() {
+    let pane = PaneId::alloc();
+    let sessions = vec![AgentSessionSummary {
+        id: "ses_long".into(),
+        title: Some("UI input highlight, todo time, and agent fuzzy search".into()),
+        updated_at_ms: 4000,
+        viewed_at_ms: Some(4001),
+    }];
+    // OpenCode 标题超过 40 字符会截断为前 37 字符 + `…`（或 ASCII `...`）。
+    for osc in [
+        "OC | UI input highlight, todo time, and ag…",
+        "OC | UI input highlight, todo time, and ag...",
+    ] {
+        let panes = vec![PaneProbeInput {
+            pane_id: pane,
+            kind: AgentKind::OpenCode,
+            pid: Some(960),
+            argv: vec!["opencode".into()],
+            osc_title: Some(osc.into()),
+            is_focused: true,
+            is_working: false,
+            was_working_since_sync: false,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        }];
+        let mut ts = Some(4001);
+        let updates =
+            match_workspace_sessions(&panes, &sessions, &HashMap::new(), &HashSet::new(), &mut ts);
+        assert_eq!(updates.len(), 1, "expected match for osc title: {osc}");
+        assert_eq!(updates[0].session_id, "ses_long");
+    }
+}

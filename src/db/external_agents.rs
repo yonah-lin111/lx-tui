@@ -46,6 +46,17 @@ pub fn normalize_fs_path(path: &Path) -> String {
     text
 }
 
+/// 判断已规范化的路径 `candidate` 是否等于 `base` 或位于其子目录下（严格校验路径分隔符边界）。
+pub fn is_same_or_under_normalized_path(candidate: &str, base: &str) -> bool {
+    if candidate == base {
+        return true;
+    }
+    let Some(rest) = candidate.strip_prefix(base) else {
+        return false;
+    };
+    base.ends_with('/') || base.ends_with('\\') || rest.starts_with('/') || rest.starts_with('\\')
+}
+
 /// 从本地 `lx.db` 只读列出指定工作区的 native 聊天会话。
 pub fn list_lx_sessions_at(
     db_path: &Path,
@@ -116,6 +127,19 @@ pub fn list_opencode_sessions_at(
     workspace_cwd: &Path,
     limit: usize,
 ) -> Vec<ExternalSessionRow> {
+    list_opencode_sessions_in_scope(db_path, workspace_cwd, &[], limit)
+}
+
+/// 从 OpenCode `~/.local/share/opencode/opencode.db` 只读查询当前工作区及附加 linked worktree 的会话。
+///
+/// 主目录按精确匹配，附加的 `linked_worktrees` 匹配其自身及子目录，
+/// 避免在主仓库启动后经 `session.move` 迁入 linked worktree 的会话从候选池消失。
+pub fn list_opencode_sessions_in_scope(
+    db_path: &Path,
+    workspace_cwd: &Path,
+    linked_worktrees: &[PathBuf],
+    limit: usize,
+) -> Vec<ExternalSessionRow> {
     let Some(conn) = open_read_only(db_path) else {
         return Vec::new();
     };
@@ -126,6 +150,11 @@ pub fn list_opencode_sessions_at(
     }
 
     let target_dir = normalize_fs_path(workspace_cwd);
+    let linked_dirs: Vec<String> = linked_worktrees
+        .iter()
+        .map(|path| normalize_fs_path(path))
+        .filter(|dir| *dir != target_dir)
+        .collect();
     let sql = if has_v2 {
         "SELECT id, directory, title, time_updated, time_viewed
          FROM session_v2
@@ -155,7 +184,12 @@ pub fn list_opencode_sessions_at(
     let mut out = Vec::new();
     for row in rows.flatten() {
         let (id, directory, title, updated_at_ms, viewed_at_ms) = row;
-        if normalize_fs_path(Path::new(&directory)) != target_dir {
+        let dir_norm = normalize_fs_path(Path::new(&directory));
+        let matched = dir_norm == target_dir
+            || linked_dirs
+                .iter()
+                .any(|wt| is_same_or_under_normalized_path(&dir_norm, wt));
+        if !matched {
             continue;
         }
         out.push(ExternalSessionRow {

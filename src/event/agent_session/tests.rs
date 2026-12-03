@@ -692,3 +692,27 @@ fn apply_polled_pane_agent_fast_restart_clears_stale_session_and_preserves_match
     assert_eq!(pane.bound_session(AgentKind::Lx), None);
     assert_eq!(pane.terminal.lx_session_id(), None);
 }
+
+#[test]
+fn order_sync_groups_runs_linked_worktree_before_main_checkout_even_when_path_shorter() {
+    let mut grouped = HashMap::new();
+    grouped.insert(
+        (
+            "/very/long/path/to/main-repo".to_string(),
+            AgentKind::OpenCode,
+        ),
+        (
+            PathBuf::from("/very/long/path/to/main-repo"),
+            false,
+            Vec::new(),
+        ),
+    );
+    grouped.insert(
+        ("/wt/a".to_string(), AgentKind::OpenCode),
+        (PathBuf::from("/wt/a"), true, Vec::new()),
+    );
+    let ordered = order_sync_groups(grouped);
+    assert_eq!(ordered.len(), 2);
+    assert_eq!(ordered[0].0.0, "/wt/a");
+    assert_eq!(ordered[1].0.0, "/very/long/path/to/main-repo");
+}

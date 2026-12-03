@@ -95,22 +95,35 @@ pub fn apply_agent_cwd_signal(
         .or_else(|| state.repo_worktrees.get(&canon_path(&git_meta.repo_root)))
         .cloned()
         .unwrap_or_default();
-    if entries.is_empty() {
+    let is_manual_bound = state
+        .pane_anywhere(pane_id)
+        .and_then(|pane| pane.bound_worktree(kind))
+        .is_some_and(|b| b.manual);
+    if is_manual_bound {
         return false;
     }
-    let Some(pane) = state.pane_mut_anywhere(pane_id) else {
+    let matched = if entries.is_empty() {
+        None
+    } else {
+        state.pane_anywhere(pane_id).and_then(|pane| {
+            match_pane_linked_worktree(
+                pane,
+                &git_meta.checkout_path,
+                &git_meta.repo_root,
+                &entries,
+                Some(cwd),
+            )
+            .cloned()
+        })
+    };
+    let Some(matched) = matched else {
+        // 新建 worktree 可能尚未进入 5s 周期缓存：收到偏离当前工作区目录的信号时立即补刷一次 git。
+        if !same_checkout_path(cwd, &git_meta.checkout_path) {
+            super::worktree::request_git_refresh(state, &git_meta.checkout_path);
+        }
         return false;
     };
-    if pane.bound_worktree(kind).is_some_and(|b| b.manual) {
-        return false;
-    }
-    let Some(matched) = match_pane_linked_worktree(
-        pane,
-        &git_meta.checkout_path,
-        &git_meta.repo_root,
-        &entries,
-        Some(cwd),
-    ) else {
+    let Some(pane) = state.pane_mut_anywhere(pane_id) else {
         return false;
     };
     let next_path = canon_path(&matched.path);
