@@ -723,6 +723,72 @@ html[data-theme="glass"] .hooks-badge.ok { background: rgba(48, 209, 88, .12); }
 html[data-theme="glass"] .hooks-badge.warn { background: rgba(255, 214, 10, .12); }
 html[data-theme="glass"] .hooks-badge.err { background: rgba(255, 69, 58, .12); }
 
+/* Markdown 叠层编辑器与快捷菜单：保持等宽排版与透明输入层，面板采用液态玻璃材质。 */
+html[data-theme="glass"] .md-editor {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--field);
+  transition: background-color .18s ease, border-color .18s ease;
+}
+html[data-theme="glass"] .md-editor:hover {
+  background: var(--field-hover);
+  border-color: var(--border-strong);
+}
+html[data-theme="glass"] .md-editor:focus-within {
+  outline: 3px solid rgba(255, 255, 255, .12);
+  outline-offset: 0;
+  border-color: rgba(255, 255, 255, .42);
+}
+html[data-theme="glass"] .md-editor-content,
+html[data-theme="glass"] .md-editor .md-editor-input,
+html[data-theme="glass"] .md-editor .md-editor-input:hover,
+html[data-theme="glass"] .md-editor .md-editor-input:focus {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+html[data-theme="glass"] .md-editor .md-editor-input,
+html[data-theme="glass"] .md-editor .md-editor-input:hover,
+html[data-theme="glass"] .md-editor .md-editor-input:focus {
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text);
+}
+html[data-theme="glass"] .md-quick-menu {
+  border: 1px solid var(--border-overlay);
+  border-radius: 14px;
+  padding: 6px;
+  background: var(--overlay);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: var(--shadow-overlay);
+  animation: glass-menu-in .2s var(--spring-ease);
+}
+html[data-theme="glass"] .md-quick-menu-title,
+html[data-theme="glass"] .md-quick-menu-footer {
+  border-color: rgba(255, 255, 255, .08);
+}
+html[data-theme="glass"] .md-quick-menu-item {
+  border-radius: 9px;
+  background: transparent;
+  color: var(--glass-tab-idle);
+  transition: background-color .14s ease, color .14s ease;
+}
+html[data-theme="glass"] .md-quick-menu-item:hover {
+  background: rgba(255, 255, 255, .10);
+  color: var(--glass-tab-hover);
+}
+html[data-theme="glass"] .md-quick-menu-item.active,
+html[data-theme="glass"] .md-quick-menu-item.active:hover {
+  background: var(--pill-indicator-bg);
+  color: var(--text);
+  box-shadow: var(--pill-indicator-shadow);
+}
+html[data-theme="glass"] .md-quick-menu-item.active .md-quick-menu-preview {
+  color: var(--muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html[data-theme="glass"] .home-card { transition: none; }
   html[data-theme="glass"] .home-todo-row { transition: none; }
@@ -730,4 +796,5 @@ html[data-theme="glass"] .hooks-badge.err { background: rgba(255, 69, 58, .12); 
   html[data-theme="glass"] .seg-pill { transition: none; }
   html[data-theme="glass"] .web-view.glass-enter { animation: none; will-change: auto; }
   html[data-theme="glass"] .select-menu { animation: none; }
+  html[data-theme="glass"] .md-quick-menu { animation: none; }
 }

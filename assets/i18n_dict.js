@@ -1041,5 +1041,20 @@ const I18N_ZH = {
   'Resize docs command list': '调整文档命令列表宽度',
   'Docs command saved': '文档命令已保存',
   'Docs command deleted': '文档命令已删除',
-  'Markdown body is required': 'Markdown 正文不能为空'
+  'Markdown body is required': 'Markdown 正文不能为空',
+
+  // ===== Settings -> Markdown Editor Quick Menu =====
+  'Heading 1': '一级标题',
+  'Heading 2': '二级标题',
+  'Heading 3': '三级标题',
+  'Heading 4': '四级标题',
+  'Heading 5': '五级标题',
+  'Heading 6': '六级标题',
+  'Bullet List': '无序列表',
+  'Task List': '任务列表',
+  'Numbered List': '有序列表',
+  'Quote': '引用',
+  'Code Block': '代码块',
+  'Table': '表格',
+  '↑↓ select · ↵ insert · esc close': '↑↓ 选择 · ↵ 插入 · esc 关闭'
 };

@@ -10,6 +10,7 @@ mod ai_web;
 mod glass;
 mod hooks;
 mod i18n;
+mod md_editor;
 mod openclaw;
 mod remote;
 
@@ -23,6 +24,8 @@ const SCRIPTS: &[&str] = &[
     "i18n_dict.js",
     "i18n.js",
     "settings_paste.js",
+    "settings_md_lex.js",
+    "settings_md_editor.js",
     "settings.js",
     "settings_commands.js",
     "settings_docs.js",

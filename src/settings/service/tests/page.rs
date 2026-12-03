@@ -178,6 +178,12 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     let i18n_js_pos = html
         .find("<script src=\"/i18n.js\">")
         .expect("i18n.js linked");
+    let settings_md_lex_pos = html
+        .find("<script src=\"/settings_md_lex.js\">")
+        .expect("settings_md_lex.js linked");
+    let settings_md_editor_pos = html
+        .find("<script src=\"/settings_md_editor.js\">")
+        .expect("settings_md_editor.js linked");
     let settings_js_pos = html
         .find("<script src=\"/settings.js\">")
         .expect("settings.js linked");
@@ -188,9 +194,11 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         .find("<script src=\"/settings_docs.js\">")
         .expect("settings_docs.js linked");
     assert!(
-        settings_js_pos < settings_commands_js_pos
+        settings_md_lex_pos < settings_md_editor_pos
+            && settings_md_editor_pos < settings_js_pos
+            && settings_js_pos < settings_commands_js_pos
             && settings_commands_js_pos < settings_docs_js_pos,
-        "settings.js loads before settings_commands.js and settings_docs.js"
+        "settings_md_lex.js and settings_md_editor.js load before settings.js"
     );
     let hooks_tools_js_pos = html
         .find("<script src=\"/settings_hooks_tools.js\">")
@@ -241,6 +249,36 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     assert!(
         body(&css).contains("#skill-body"),
         "skill body height style"
+    );
+
+    let md_lex_js = request(port, &get("/settings_md_lex.js")).await;
+    assert_eq!(status(&md_lex_js), 200);
+    assert!(
+        md_lex_js.contains("text/javascript"),
+        "settings_md_lex.js content type"
+    );
+    let md_lex_js_body = body(&md_lex_js);
+    assert!(
+        md_lex_js_body.contains("mdScanMarkdown")
+            && md_lex_js_body.contains("mdMatchBlockTrigger")
+            && !md_lex_js_body.contains(".innerHTML"),
+        "settings_md_lex.js serves pure markdown lexer safely"
+    );
+
+    let md_editor_js = request(port, &get("/settings_md_editor.js")).await;
+    assert_eq!(status(&md_editor_js), 200);
+    assert!(
+        md_editor_js.contains("text/javascript"),
+        "settings_md_editor.js content type"
+    );
+    let md_editor_js_body = body(&md_editor_js);
+    assert!(
+        md_editor_js_body.contains("enhanceMarkdownEditor")
+            && md_editor_js_body.contains("initMarkdownEditors")
+            && md_editor_js_body.contains("syncVisibleMarkdownEditors")
+            && md_editor_js_body.contains("refreshMarkdownMenuI18n")
+            && !md_editor_js_body.contains(".innerHTML"),
+        "settings_md_editor.js serves markdown overlay editor safely"
     );
 
     let js = request(port, &get("/settings.js")).await;
@@ -854,6 +892,8 @@ async fn page_requires_token_and_serves_self_contained_assets() {
     for (name, text) in [
         ("html", html),
         ("css", body(&css)),
+        ("md_lex_js", md_lex_js_body),
+        ("md_editor_js", md_editor_js_body),
         ("js", js_body),
         ("models_js", models_js_body),
         ("models_card_js", models_card_js_body),

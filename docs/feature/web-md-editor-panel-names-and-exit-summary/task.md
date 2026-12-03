@@ -28,7 +28,7 @@
 
 ## Phase 2：Web 设置页长文本 Markdown 编辑器（模块一）
 
-- [ ] **T2.1 编写纯函数词法与缩进引擎 `assets/settings_md_lex.js`**
+- [x] **T2.1 编写纯函数词法与缩进引擎 `assets/settings_md_lex.js`**
   - 实现围栏检测 `mdFenceDelimiter` / `mdOpenFence`
   - 实现 `&&&` / `+++` 模板块扫描 `mdScanBlocks(lines)`（含单页单 `&&&` 规则、`--start`/`--end`、空行分隔判定）
   - 实现全文词法扫描 `mdScanMarkdown(text, templates)`，覆盖全部语义类：
@@ -38,7 +38,7 @@
   - 实现快捷输入菜单纯判定：`mdMatchBlockTrigger(text, cursor)`、`MD_BLOCK_COMMANDS`（100% 对齐 `src/app/markdown.rs`）
   - 实现缩进与列表编辑纯函数：`mdComputeTabEdit`（单光标 + 围栏内 + 多行框选批量）、`mdComputeEnterEdit`（列表续写 + 空项退出/降级）、`mdComputeNewlineBelowEdit`、`mdComputeBackspaceListEdit`（三态删除）、`mdComputePasteEdit`（净化 + 多行续行基缩进）
   - 严禁出现 `innerHTML` 及顶层变量名冲突，行数控制在 350 行内
-- [ ] **T2.2 编写 DOM 叠层渲染与快捷浮层菜单 `assets/settings_md_editor.js`**
+- [x] **T2.2 编写 DOM 叠层渲染与快捷浮层菜单 `assets/settings_md_editor.js`**
   - 实现 `enhanceMarkdownEditor(textarea, { templates, sizeClass })`：
     - 原地包裹 `.md-editor` + `.md-editor-backdrop` + `.md-editor-content`，纯 DOM `createElement`/`textContent` 构建高亮行，零 `innerHTML`
     - 包装实例 `value` 属性描述符，确保 6 个 `settings_*.js` 直接写入 `.value` 时零改动自动同步高亮
@@ -53,7 +53,7 @@
     - 鼠标悬停高亮、`mousedown` 防失焦点击采纳、`blur`/滚动/切 Tab 自动关闭
   - 导出 `initMarkdownEditors()`（挂载 A 类全部 8 个目标 ID：`#cmd-body` `templates: true`，其余 7 个 `templates: false`）、`syncVisibleMarkdownEditors()`、`refreshMarkdownMenuI18n()`
   - 行数控制在 500 行内
-- [ ] **T2.3 样式、多语言与资源注册**
+- [x] **T2.3 样式、多语言与资源注册**
   - `assets/settings.css`：新增 `:root` Markdown 语义配色变量、`.md-editor` 叠层等宽排版规则、`&&&`/`+++` 左竖条 `▎` 与块顶细线样式、`.md-quick-menu` Default 主题样式、8 个目标框高度/resize 变体类
   - `assets/theme.css`：在 `html[data-theme="glass"]` 下补充 `.md-editor` 玻璃边框/圆角/聚焦态与 `.md-quick-menu` 液态玻璃浮层样式（强制保留编辑器等宽字体不漂移）
   - `assets/i18n_dict.js`：补充快捷菜单英文键的简体中文翻译
@@ -61,7 +61,7 @@
   - `assets/settings.js`：在 `initSettingsView()` 调用 `initMarkdownEditors()`，在 `showTab()` 调用 `syncVisibleMarkdownEditors()`，在 `refreshSettingsI18n()` 调用 `refreshMarkdownMenuI18n()`
   - `src/settings/service/page.rs`：`asset()` 注册 `/settings_md_lex.js` 与 `/settings_md_editor.js`
   - `docs/standards/html-assets.md`：更新脚本目录与加载顺序清单
-- [ ] **T2.4 补齐 Web 编辑器自动化测试**
+- [x] **T2.4 补齐 Web 编辑器自动化测试**
   - `tests/web_assets/main.rs`：更新 `SCRIPTS` 数组并引入 `mod md_editor;`
   - `tests/web_assets/md_editor.rs`（新增）：
     - Node.js VM 单元测试：验证词法高亮（标题/代码围栏/列表/任务/粗斜体不误染 `_` 与 `__`/`@ref`/`&&&` 模板块与 8 预设字段）、`mdMatchBlockTrigger`（6 类触发、代码围栏内抑制、连续列表抑制）、`mdComputeTabEdit`（单光标/代码围栏内/多行框选/反缩进）、`mdComputeEnterEdit`（无序/有序递增/任务重置/空项退出与降级）、`mdComputeNewlineBelowEdit`、`mdComputeBackspaceListEdit`（Sibling/Nested/TopLevel 三态）、`mdComputePasteEdit`（多行基缩进与 `\t` 净化）

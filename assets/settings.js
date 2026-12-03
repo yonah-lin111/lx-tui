@@ -113,6 +113,7 @@ function showTab(name) {
     }
   }
   refreshActionBars();
+  if (typeof syncVisibleMarkdownEditors === 'function') { syncVisibleMarkdownEditors(); }
 }
 
 // ===== 页面级组件：视图操作条（状态 + Reset + Save）=====
@@ -470,6 +471,7 @@ function refreshSettingsI18n() {
   if (typeof renderTodoTypes === 'function') { renderTodoTypes(); }
   if (typeof refreshModelI18n === 'function') { refreshModelI18n(); }
   if (typeof renderRemoteView === 'function') { renderRemoteView(); }
+  if (typeof refreshMarkdownMenuI18n === 'function') { refreshMarkdownMenuI18n(); }
   refreshActionBars();
 }
 
@@ -563,6 +565,7 @@ function initSettingsView() {
   if (typeof initTodoTypes === 'function') { initTodoTypes(); }
   syncSideGroupState('ai-web');
   syncSideGroupState('right-panel');
+  if (typeof initMarkdownEditors === 'function') { initMarkdownEditors(); }
   if (!settingsLangRegistered && typeof onWebLangChange === 'function') {
     settingsLangRegistered = true;
     onWebLangChange(refreshSettingsI18n);
