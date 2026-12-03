@@ -101,9 +101,32 @@ fn command_match_target_strips_quotes_args_and_parent_dirs() {
         command_match_target("\"/opt/local/bin/opencode2\" --serve"),
         "opencode2"
     );
+    assert_eq!(
+        command_match_target(r"'/Users/o'\''neil/bin/lx-tui' chat"),
+        "lx-tui"
+    );
+    assert_eq!(
+        command_match_target(r#""C:\Program Files\lx\lx-tui.exe" chat"#),
+        "lx-tui"
+    );
+    assert_eq!(command_match_target(r"C:\tools\OPENCODE.CMD"), "OPENCODE");
+    assert_eq!(command_match_target("codex.Bat --quiet"), "codex");
+    assert_eq!(command_match_target("claude.PS1"), "claude");
+    assert_eq!(command_match_target("/usr/bin/"), "");
+    assert_eq!(command_match_target("/"), "");
+    assert_eq!(command_match_target(r"C:\"), "");
     assert_eq!(command_match_target("codex --quiet"), "codex");
     assert_eq!(command_match_target("  claude  "), "claude");
     assert_eq!(command_match_target("   "), "");
+
+    // Windows 可执行扩展名剥离后，扩展名片段不再误命中命令。
+    let win_lx = vec![agent(
+        AgentKind::Lx,
+        r#""C:\Program Files\lx\lx-tui.exe" chat"#,
+    )];
+    assert!(dialog_with(win_lx, "exe").filtered_indices().is_empty());
+    let cmd_lx = vec![agent(AgentKind::Lx, r"C:\tools\lx-tui.cmd chat")];
+    assert!(dialog_with(cmd_lx, "cd").filtered_indices().is_empty());
 }
 
 #[test]
@@ -201,4 +224,79 @@ fn selection_normalization_move_and_empty_match_behavior() {
     assert!(dialog.selected_agent().is_none());
     assert!(!dialog.move_selection(1));
     assert_eq!(dialog.viewport, None);
+}
+
+#[test]
+fn select_preserves_viewport_and_non_overflow_scroll_keeps_none() {
+    let mut dialog = dialog_with(all_agents(), "");
+
+    // 非溢出列表滚动不应写入脏视口 Some(0)。
+    assert!(!dialog.scroll_viewport(1, 0, 5));
+    assert_eq!(dialog.viewport, None);
+
+    // 溢出滚动后鼠标点击行（select）必须保留 viewport，防止双击跳行。
+    assert!(dialog.scroll_viewport(1, 0, 3));
+    assert_eq!(dialog.viewport, Some(1));
+    assert!(dialog.select(2));
+    assert_eq!(dialog.selected, 2);
+    assert_eq!(dialog.viewport, Some(1));
+
+    // 重复点击同一行返回 false 且继续保留 viewport。
+    assert!(!dialog.select(2));
+    assert_eq!(dialog.viewport, Some(1));
+}
+
+#[test]
+fn multi_word_queries_match_expected_agents() {
+    assert_eq!(
+        filtered_kinds(&dialog_with(all_agents(), "open code")),
+        vec![AgentKind::OpenCode]
+    );
+    assert_eq!(
+        filtered_kinds(&dialog_with(all_agents(), "lx tui")),
+        vec![AgentKind::Lx]
+    );
+    assert_eq!(
+        filtered_kinds(&dialog_with(all_agents(), "claude code")),
+        vec![AgentKind::Claude]
+    );
+    // 任意词元未命中即淘汰。
+    assert!(
+        dialog_with(all_agents(), "open missing")
+            .filtered_indices()
+            .is_empty()
+    );
+}
+
+#[test]
+fn optimal_subsequence_ranking_and_tie_breakers() {
+    // 紧凑词边界命中优于更长的松散匹配与无词边界命中。
+    let ranked = dialog_with(
+        vec![
+            agent(AgentKind::Codex, "axby-a-c"),
+            agent(AgentKind::Codex, "a-x-b-c"),
+            agent(AgentKind::Codex, "axbyc"),
+        ],
+        "ac",
+    );
+    assert_eq!(ranked.filtered_indices(), vec![1, 0, 2]);
+
+    // Tie-breaker：主别名（+2）> 实际命令名（+1）> 次级别名（+0）。
+    let tie = dialog_with(
+        vec![
+            agent(AgentKind::Lx, "custom-lx"), // 仅次级别名 "lx-tui" 精确命中 (+0)
+            agent(AgentKind::OpenCode, "lx-tui"), // 实际命令名 "lx-tui" 精确命中 (+1)
+        ],
+        "lx-tui",
+    );
+    assert_eq!(tie.filtered_indices(), vec![1, 0]);
+
+    let primary_vs_command = dialog_with(
+        vec![
+            agent(AgentKind::Lx, "codex"),
+            agent(AgentKind::Codex, "codex-alt"),
+        ],
+        "codex",
+    );
+    assert_eq!(primary_vs_command.filtered_indices(), vec![1, 0]);
 }

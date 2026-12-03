@@ -1,7 +1,5 @@
 //! 侧栏 Agents「New agent」单选模态弹窗状态与模糊过滤。
 
-use std::path::Path;
-
 use crate::detect::InstalledAgent;
 
 use super::TextInput;
@@ -17,7 +15,7 @@ pub struct NewAgentDialog {
     pub query: TextInput,
     /// 当前高亮行（`filtered_indices` 中的下标）；空列表时为 0 且不指向任何条目。
     pub selected: usize,
-    /// 滚轮/滚动条滚动后的显式窗口起点；键盘移动、点选或改搜索词后清空。
+    /// 滚轮/滚动条滚动后的显式窗口起点；键盘移动或改搜索词后清空。
     pub viewport: Option<usize>,
 }
 
@@ -86,14 +84,13 @@ impl NewAgentDialog {
         moved
     }
 
-    /// 选中一行（越界忽略）；返回是否变化。
+    /// 选中一行（越界忽略）；保留鼠标滚动视口以免双击跳行，返回是否变化。
     pub fn select(&mut self, index: usize) -> bool {
         if index >= self.filtered_indices().len() {
             return false;
         }
-        let changed = index != self.selected || self.viewport.is_some();
+        let changed = index != self.selected;
         self.selected = index;
-        self.viewport = None;
         changed
     }
 
@@ -101,6 +98,9 @@ impl NewAgentDialog {
     pub fn scroll_viewport(&mut self, delta: isize, start: usize, visible: usize) -> bool {
         let visible = visible.max(1);
         let max_start = self.filtered_indices().len().saturating_sub(visible);
+        if max_start == 0 && self.viewport.is_none() {
+            return false;
+        }
         let current = self.viewport.unwrap_or(start).min(max_start);
         let next = (current as isize + delta).clamp(0, max_start as isize) as usize;
         if next == current && self.viewport.is_some() {
@@ -123,41 +123,111 @@ impl NewAgentDialog {
     }
 }
 
-/// 从启动命令中提取用于模糊匹配的命令名（剥离外层引号、参数与父目录路径）。
-///
-/// 例如：`'/Users/yonah/projects/agent/lx-tui/target/debug/lx-tui' chat` → `lx-tui`；
-/// `opencode2` → `opencode2`。
-fn command_match_target(command: &str) -> &str {
+/// 解码命令行的首个 shell token（支持单引号内 `'\''` 拼接与双引号内 `\"` 转义，保留 Windows 反斜杠）。
+fn decode_first_shell_token(command: &str) -> String {
     let trimmed = command.trim();
     if trimmed.is_empty() {
-        return "";
+        return String::new();
     }
-    let first = if let Some(rest) = trimmed.strip_prefix('\'') {
-        rest.split_once('\'').map_or(rest, |(head, _)| head)
-    } else if let Some(rest) = trimmed.strip_prefix('"') {
-        rest.split_once('"').map_or(rest, |(head, _)| head)
-    } else {
-        trimmed.split_whitespace().next().unwrap_or(trimmed)
-    };
-    Path::new(first)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or(first)
+    let mut out = String::new();
+    let mut chars = trimmed.chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+
+    while let Some(ch) = chars.next() {
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                out.push(ch);
+            }
+        } else if in_double {
+            if ch == '\\' && chars.peek() == Some(&'"') {
+                chars.next();
+                out.push('"');
+            } else if ch == '"' {
+                in_double = false;
+            } else {
+                out.push(ch);
+            }
+        } else if ch.is_whitespace() {
+            break;
+        } else if ch == '\'' {
+            in_single = true;
+        } else if ch == '"' {
+            in_double = true;
+        } else if ch == '\\'
+            && let Some(&next) = chars.peek()
+            && (next == '\'' || next == '"' || next.is_whitespace())
+        {
+            chars.next();
+            out.push(next);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// 从启动命令中提取用于模糊匹配的命令名（解码外层引号、剥离参数、跨平台父目录与 Windows 可执行后缀）。
+///
+/// 例如：`'/Users/yonah/projects/agent/lx-tui/target/debug/lx-tui' chat` → `lx-tui`；
+/// `"C:\Program Files\lx\lx-tui.exe" chat` → `lx-tui`；`"/usr/bin/"` → `""`。
+fn command_match_target(command: &str) -> String {
+    let token = decode_first_shell_token(command);
+    if token.is_empty() || token.ends_with(['/', '\\']) {
+        return String::new();
+    }
+    let basename = token.rsplit(['/', '\\']).next().unwrap_or("");
+    if basename.is_empty() {
+        return String::new();
+    }
+    let lower = basename.to_ascii_lowercase();
+    let stem = [".exe", ".cmd", ".bat", ".ps1"]
+        .iter()
+        .find_map(|ext| {
+            lower
+                .ends_with(ext)
+                .then(|| basename.get(..basename.len().saturating_sub(ext.len())))
+                .flatten()
+        })
+        .unwrap_or(basename);
+    stem.to_string()
 }
 
 /// 计算单个已安装 Agent 相对小写查询词的最高模糊得分；未命中返回 None。
 fn agent_match_score(agent: &InstalledAgent, query: &str) -> Option<u32> {
+    if !query.contains(char::is_whitespace) {
+        return single_token_agent_score(agent, query);
+    }
+    if let Some(full) = single_token_agent_score(agent, query) {
+        return Some(full);
+    }
+    let mut total: u64 = 0;
+    let mut count: u64 = 0;
+    for token in query.split_whitespace() {
+        let score = single_token_agent_score(agent, token)?;
+        total += u64::from(score);
+        count += 1;
+    }
+    if count == 0 {
+        return None;
+    }
+    let avg = total / count;
+    // 略低于单串精确（5_000）与前缀（3_500..=4_000），保证整串精确或前缀命中在同分时占优。
+    let scaled = u32::try_from((avg * 2) / 3).unwrap_or(u32::MAX);
+    Some(scaled.max(100))
+}
+
+/// 单个查询词元对 Agent 全部候选名与实际命令名的最高得分。
+fn single_token_agent_score(agent: &InstalledAgent, query: &str) -> Option<u32> {
     let mut best: Option<u32> = None;
     for (idx, name) in crate::detect::launch_names(agent.kind).iter().enumerate() {
         let lower = name.to_lowercase();
         if let Some(score) = fuzzy_field_score(&lower, query) {
-            // 主名称（index 0）在完全同分时略优于次级别名（+1 tie-breaker）。
-            let adjusted = if idx == 0 {
-                score.saturating_add(1)
-            } else {
-                score
-            };
+            // 主名称（index 0）+2、实际命令名 +1、次级别名 +0，避免主别名与命令同分冲突。
+            let tie = if idx == 0 { 2 } else { 0 };
+            let adjusted = score.saturating_add(tie);
             best = Some(best.map_or(adjusted, |cur| cur.max(adjusted)));
         }
     }
@@ -171,7 +241,7 @@ fn agent_match_score(agent: &InstalledAgent, query: &str) -> Option<u32> {
     best
 }
 
-/// 单个小写目标串的分层模糊打分：精确 > 前缀 > 连续子串 > 有序子序列（紧密度 + 词边界加权）。
+/// 单个小写目标串的分层模糊打分：精确 > 前缀 > 连续子串 > `fuzzy_score` 词边界回溯最优子序列。
 fn fuzzy_field_score(target: &str, query: &str) -> Option<u32> {
     if query.is_empty() {
         return Some(100);
@@ -189,43 +259,9 @@ fn fuzzy_field_score(target: &str, query: &str) -> Option<u32> {
         let pos_penalty = u32::try_from(pos).unwrap_or(u32::MAX).min(500);
         return Some(3_000 - pos_penalty);
     }
-    let (span, boundary_hits) = subsequence_metrics(target, query)?;
-    let span_penalty = u32::try_from(span).unwrap_or(u32::MAX).saturating_mul(10);
-    let boundary_bonus = u32::try_from(boundary_hits)
-        .unwrap_or(u32::MAX)
-        .saturating_mul(40);
-    Some(
-        2_000_u32
-            .saturating_add(boundary_bonus)
-            .saturating_sub(span_penalty)
-            .clamp(100, 2_490),
-    )
-}
-
-/// 有序子序列匹配：返回 `(匹配字符跨度 span, 命中词边界次数)`；不匹配返回 None。
-///
-/// 词边界定义为首字符或紧跟 `-` / `_` 之后的字符（例如 `open-code` 的 `o`/`c`、`lx-tui` 的 `l`/`t`）。
-fn subsequence_metrics(target: &str, query: &str) -> Option<(usize, usize)> {
-    let mut query_chars = query.chars();
-    let mut current = query_chars.next()?;
-    let mut start = None;
-    let mut boundary_hits = 0usize;
-    let mut prev: Option<char> = None;
-
-    for (pos, ch) in target.chars().enumerate() {
-        if ch == current {
-            let start_pos = *start.get_or_insert(pos);
-            if prev.is_none_or(|p| p == '-' || p == '_') {
-                boundary_hits += 1;
-            }
-            match query_chars.next() {
-                Some(next) => current = next,
-                None => return Some((pos - start_pos + 1, boundary_hits)),
-            }
-        }
-        prev = Some(ch);
-    }
-    None
+    let score = crate::app::markdown::fuzzy::fuzzy_score(query, target)?;
+    let scaled = 100 + (score.clamp(0.0, 1.0) * 2_390.0).round() as u32;
+    Some(scaled.clamp(100, 2_490))
 }
 
 #[cfg(test)]
