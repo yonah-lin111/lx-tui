@@ -64,6 +64,7 @@ async fn connect_failure_clears_connecting_and_preserves_local_pane() {
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.10".into(),
         status: PaneRemoteStatus::Connecting { connect_id: cid },
+        remote_cwd: None,
     });
 
     handle_remote_connect_failed(
@@ -154,6 +155,7 @@ async fn disconnect_and_remote_exit_release_session_and_reset_pane() {
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.10".into(),
         status: PaneRemoteStatus::Connected,
+        remote_cwd: None,
     });
 
     assert!(disconnect_remote_pane(
@@ -173,6 +175,7 @@ async fn disconnect_and_remote_exit_release_session_and_reset_pane() {
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.10".into(),
         status: PaneRemoteStatus::Connected,
+        remote_cwd: None,
     });
     let (tx, _rx) = mpsc::unbounded_channel();
     assert!(handle_remote_session_exit(
@@ -385,6 +388,7 @@ async fn handle_remote_connected_tofu_conflict_kills_new_session_and_keeps_exist
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Connecting { connect_id: cid },
+        remote_cwd: None,
     });
 
     let (new_session, new_closed) = dummy_remote_session(22);
@@ -434,6 +438,7 @@ async fn handle_remote_session_exit_cancels_inflight_switch_clears_selection_and
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Connected,
+        remote_cwd: None,
     });
     let switch_cid = mgr.alloc_id();
     mgr.insert_with_id(
@@ -511,6 +516,7 @@ async fn disconnect_clears_stale_remote_state_when_no_remote_session() {
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Connected,
+        remote_cwd: None,
     });
 
     assert!(!disconnect_remote_pane(
@@ -541,6 +547,7 @@ async fn restart_pane_pty_clears_remote_state_and_cancels_inflight_connect() {
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Connecting { connect_id: cid },
+        remote_cwd: None,
     });
     state.effects.push(Effect::RestartPanePty { pane });
 
@@ -575,6 +582,7 @@ async fn flush_pending_agent_launches_skips_remote_connected_pane() {
             host_id: "remote-1".into(),
             display_target: "ubuntu@192.168.1.20".into(),
             status: PaneRemoteStatus::Connected,
+            remote_cwd: None,
         });
         pane_state.pending_launch = Some(PendingAgentLaunch {
             command: "claude".into(),
@@ -656,6 +664,7 @@ async fn remote_workspace_pane_failures_exits_and_disconnect_stay_disconnected_w
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Connecting { connect_id: cid },
+        remote_cwd: None,
     });
     handle_remote_connect_failed(
         &mut state,
@@ -695,6 +704,7 @@ async fn remote_workspace_pane_failures_exits_and_disconnect_stay_disconnected_w
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Connecting { connect_id: cid2 },
+        remote_cwd: None,
     });
     let (session_conflict, closed_conflict) = dummy_remote_session(55);
     handle_remote_connected_with_config_path(
@@ -730,6 +740,7 @@ async fn remote_workspace_pane_failures_exits_and_disconnect_stay_disconnected_w
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Connected,
+        remote_cwd: None,
     });
     state
         .pane_mut_anywhere(pane)
@@ -764,6 +775,7 @@ async fn remote_workspace_pane_failures_exits_and_disconnect_stay_disconnected_w
         host_id: "remote-1".into(),
         display_target: "ubuntu@192.168.1.20".into(),
         status: PaneRemoteStatus::Connected,
+        remote_cwd: None,
     });
     assert!(!disconnect_remote_pane(
         &mut state,

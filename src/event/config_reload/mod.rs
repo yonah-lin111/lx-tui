@@ -554,6 +554,7 @@ impl DiskConfigWatcher {
                 }
                 state.remote_config = next;
                 crate::app::update::sync_remote_workspaces_with_config(state);
+                crate::app::update::sync_mention_root(state);
                 if let Some(crate::app::overlay::Overlay::RemoteConnect(dialog)) =
                     state.overlay.as_ref()
                 {

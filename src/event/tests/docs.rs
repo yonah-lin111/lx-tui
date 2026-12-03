@@ -293,10 +293,12 @@ fn docs_tree_drag_reparent_wheel_panels_and_workspace_switch_mention_root_work()
         &mut cache,
         &mut dirty,
     );
-    let (generation, root) = state
+    let req = state
         .docs
         .take_mention_scan_request()
         .expect("scan request");
+    let generation = req.generation();
+    let root = req.local_root().cloned().expect("local root");
     assert_eq!(root, PathBuf::from("/tmp/ws-alpha"));
     handle_app_event(
         AppEvent::DocsMentionScanned {

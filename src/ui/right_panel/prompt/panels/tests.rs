@@ -857,3 +857,85 @@ fn todo_chooser_active_on_bound_other_preserves_selection_bg_and_aligns_with_cur
     assert_eq!(bracket2_x, bracket0_x);
     assert_ne!(buf[(bracket2_x, y2)].bg, sel_bg);
 }
+
+#[test]
+fn remote_mention_panel_renders_status_placeholders_and_drive_scope() {
+    use crate::app::markdown::MentionEntry;
+    use crate::app::prompt::{RemoteMentionContext, RemoteMentionStatus};
+    use crate::config::remote::RemoteOs;
+
+    let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
+    editor.resize(60, 20);
+    editor.insert_char('@');
+
+    let set_status = |ed: &mut Prompt, status: RemoteMentionStatus| {
+        ed.set_remote_mention_context(Some(RemoteMentionContext {
+            host_id: "win-1".into(),
+            os: Some(RemoteOs::Windows),
+            status,
+            cwd: (status == RemoteMentionStatus::Connected).then(|| "D:/project".into()),
+        }));
+    };
+
+    // 1. Connecting / Disconnected / HostUnavailable 状态各自展示对应英文占位行。
+    for (status, expected) in [
+        (
+            RemoteMentionStatus::Connecting,
+            text::REMOTE_MENTION_CONNECTING,
+        ),
+        (
+            RemoteMentionStatus::Disconnected,
+            text::REMOTE_MENTION_DISCONNECTED,
+        ),
+        (
+            RemoteMentionStatus::HostUnavailable,
+            text::REMOTE_MENTION_HOST_UNAVAILABLE,
+        ),
+    ] {
+        set_status(&mut editor, status);
+        let data = mention_panel_data(&editor, 60).expect("empty status panel");
+        assert!(matches!(
+            data.rows.as_slice(),
+            [MentionRowText::Empty(msg)] if *msg == expected
+        ));
+    }
+
+    // 2. 已连接发起扫描后处于 Loading…，失败则展示 Remote scan failed。
+    set_status(&mut editor, RemoteMentionStatus::Connected);
+    let req = editor.take_mention_scan_request().expect("remote scan");
+    let loading = mention_panel_data(&editor, 60).expect("loading panel");
+    assert!(matches!(
+        loading.rows.as_slice(),
+        [MentionRowText::Empty(msg)] if *msg == text::LX_MENTION_LOADING
+    ));
+
+    assert!(editor.apply_remote_mention_entries(
+        req.generation(),
+        "",
+        None,
+        false,
+        Err("timeout".into()),
+    ));
+    let failed = mention_panel_data(&editor, 60).expect("error panel");
+    assert!(matches!(
+        failed.rows.as_slice(),
+        [MentionRowText::Empty(msg)] if *msg == text::REMOTE_MENTION_SCAN_FAILED
+    ));
+
+    // 3. 跨盘 `@D:/` 与根目录 `@/` scope 渲染。
+    editor.insert_str("D:/");
+    let req2 = editor.take_mention_scan_request().expect("abs scan");
+    assert!(editor.apply_remote_mention_entries(
+        req2.generation(),
+        "D:/",
+        Some("D:/".into()),
+        false,
+        Ok(vec![MentionEntry {
+            path: "D:/project".into(),
+            is_directory: true,
+        }]),
+    ));
+    let abs_data = mention_panel_data(&editor, 60).expect("abs panel");
+    assert_eq!(abs_data.scope.as_deref(), Some("D:"));
+    assert_eq!(abs_data.rows.len(), 1);
+}

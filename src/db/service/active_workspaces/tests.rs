@@ -296,7 +296,7 @@ fn restore_active_workspaces_preserves_first_duplicate_layout_and_hidden_open_cu
         state
             .prompt
             .take_mention_scan_request()
-            .map(|(_, root)| root),
+            .and_then(|req| req.local_root().cloned()),
         Some(ws1.clone())
     );
 

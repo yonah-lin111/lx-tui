@@ -33,7 +33,9 @@ pub use todo_selection::TodoBarSelection;
 mod viewport;
 pub(crate) mod wrap;
 
-pub use mention::{McpMentionEntry, MentionTab};
+pub use mention::{
+    McpMentionEntry, MentionScanRequest, MentionTab, RemoteMentionContext, RemoteMentionStatus,
+};
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -824,12 +826,12 @@ impl Prompt {
         self.mention.worktree_failed(&self.text, self.cursor);
     }
 
-    /// 需要新扫描时返回（代号，根路径）并标记处理中；仅事件循环调用。
-    pub fn take_mention_scan_request(&mut self) -> Option<(u64, PathBuf)> {
+    /// 需要新扫描时返回本地或远端扫描请求并标记处理中；仅事件循环调用。
+    pub fn take_mention_scan_request(&mut self) -> Option<self::mention::MentionScanRequest> {
         self.mention.take_scan_request(&self.text, self.cursor)
     }
 
-    /// 写入扫描结果；代号过期（根变化或失焦）时丢弃；返回是否采纳。
+    /// 写入本地扫描结果；代号过期（根变化或失焦）时丢弃；返回是否采纳。
     pub fn apply_mention_entries(&mut self, generation: u64, entries: Vec<MentionEntry>) -> bool {
         self.mention
             .apply_entries(generation, entries, &self.text, self.cursor)

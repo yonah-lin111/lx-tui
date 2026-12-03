@@ -451,6 +451,7 @@ fn docs_mention_root_ignores_remote_connected_and_connecting_terminal_cwd() {
             host_id: "h1".into(),
             display_target: "root@10.0.0.1".into(),
             status: crate::app::state::PaneRemoteStatus::Connecting { connect_id: 1 },
+            remote_cwd: None,
         });
     }
     assert_eq!(state.docs_mention_root(), Some(ws_cwd.clone()));
@@ -461,6 +462,7 @@ fn docs_mention_root_ignores_remote_connected_and_connecting_terminal_cwd() {
             host_id: "h1".into(),
             display_target: "root@10.0.0.1".into(),
             status: crate::app::state::PaneRemoteStatus::Connected,
+            remote_cwd: None,
         });
     }
     assert_eq!(state.docs_mention_root(), Some(ws_cwd));

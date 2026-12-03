@@ -358,7 +358,7 @@ pub fn mention_trigger(text: &str, cursor: usize) -> Option<MentionTrigger> {
         return None;
     }
     let query = &text[at + 1..cursor];
-    if query.chars().any(|ch| !is_mention_query_char(ch)) {
+    if !is_valid_mention_query(query) {
         return None;
     }
     Some(MentionTrigger {
@@ -366,6 +366,77 @@ pub fn mention_trigger(text: &str, cursor: usize) -> Option<MentionTrigger> {
         to: cursor,
         query: query.to_string(),
     })
+}
+
+/// 判断 `@` 后查询串是否合法：
+/// - 普通字符须满足 `is_mention_query_char`；
+/// - 特例：允许 Windows 盘符前缀 `[A-Za-z]:`（`:` 位于第 1 字节、前接 ASCII 字母、后接结尾或 `/`），
+///   同时保持 `@user: hi` 与 `@a:b` 等自然语言拦截语义不变。
+pub(crate) fn is_valid_mention_query(query: &str) -> bool {
+    let bytes = query.as_bytes();
+    for (idx, ch) in query.char_indices() {
+        if ch == ':' {
+            let is_drive_colon = idx == 1
+                && bytes[0].is_ascii_alphabetic()
+                && matches!(bytes.get(2), None | Some(b'/'));
+            if !is_drive_colon {
+                return false;
+            }
+            continue;
+        }
+        if !is_mention_query_char(ch) {
+            return false;
+        }
+    }
+    true
+}
+
+/// 识别远端 `@` 查询中的显式绝对路径作用域，返回 `(base_dir, mount_prefix)`：
+/// - Windows 盘符：`"D:/"` -> `Some(("D:/", "D:/"))`；`"D:/project/ap"` -> `Some(("D:/project", "D:/project/"))`；
+/// - POSIX 根：`"/"` -> `Some(("/", "/"))`；`"/var/log/ng"` -> `Some(("/var/log", "/var/log/"))`；
+/// - 相对查询（如 `""`、`"src"`、`"src/ui/"`）-> `None`。
+pub fn parse_remote_absolute_scope(query: &str) -> Option<(String, String)> {
+    let normalized = query.replace('\\', "/");
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
+        let drive = (bytes[0] as char).to_ascii_uppercase();
+        let rest = &normalized[3..];
+        let scope_rel = match rest.rfind('/') {
+            Some(pos) => &rest[..=pos],
+            None => "",
+        };
+        let cleaned_rel = scope_rel.trim_matches('/');
+        let mount_prefix = if cleaned_rel.is_empty() {
+            format!("{drive}:/")
+        } else {
+            format!("{drive}:/{cleaned_rel}/")
+        };
+        let base_dir = if cleaned_rel.is_empty() {
+            format!("{drive}:/")
+        } else {
+            format!("{drive}:/{cleaned_rel}")
+        };
+        return Some((base_dir, mount_prefix));
+    }
+    if let Some(rest) = normalized.strip_prefix('/') {
+        let scope_rel = match rest.rfind('/') {
+            Some(pos) => &rest[..=pos],
+            None => "",
+        };
+        let cleaned_rel = scope_rel.trim_matches('/');
+        let mount_prefix = if cleaned_rel.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{cleaned_rel}/")
+        };
+        let base_dir = if cleaned_rel.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{cleaned_rel}")
+        };
+        return Some((base_dir, mount_prefix));
+    }
+    None
 }
 
 /// 查询字符：非空白且非提及边界标点；允许中文等多字节字符，`.` 属于文件名字符。
@@ -669,9 +740,14 @@ pub(crate) fn mention_token_ranges(text: &str) -> Vec<Range<usize>> {
             .next_back()
             .is_none_or(|previous| previous.is_whitespace());
         if boundary && open_fence(&text[..at]).is_none() {
+            let bytes = text.as_bytes();
             let mut end = at + 1;
             for ch in text[end..].chars() {
-                if !is_mention_query_char(ch) || ch == '@' {
+                let is_drive_colon = ch == ':'
+                    && end == at + 2
+                    && bytes[at + 1].is_ascii_alphabetic()
+                    && matches!(bytes.get(at + 3), Some(b'/'));
+                if (!is_drive_colon && !is_mention_query_char(ch)) || ch == '@' {
                     break;
                 }
                 end += ch.len_utf8();

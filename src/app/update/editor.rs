@@ -445,7 +445,11 @@ pub(crate) fn prompt_item_editing(state: &AppState) -> bool {
 /// 提及根在 `MentionState` 内按光标所在块优先取 `{wt:}` 绑定，这里只提供
 /// 显式绑定路径（回退显示中工作区 cwd）与仓库根；worktree 根取工作区 git
 /// 元数据（非 git 工作区不提供 `/gitWorkTree` 候选）。
-pub(crate) fn sync_mention_root(state: &mut AppState) {
+pub fn sync_mention_root(state: &mut AppState) {
+    if super::remote_mention::sync_remote_mention_context(state) {
+        return;
+    }
+    state.prompt.set_remote_mention_context(None);
     let root = state
         .prompt_root
         .clone()

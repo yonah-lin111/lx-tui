@@ -242,7 +242,11 @@ fn default_and_suppress_mark_cache_dirty_and_reset_session() {
 
     state.set_root(Some(PathBuf::from("/ws")), "@", 1);
     state.refresh("@", 1);
-    let (generation, root) = state.take_scan_request("@", 1).expect("first scan");
+    let MentionScanRequest::Local { generation, root } =
+        state.take_scan_request("@", 1).expect("first scan")
+    else {
+        panic!("expected local scan");
+    };
     assert_eq!(root, PathBuf::from("/ws"));
     assert!(state.apply_entries(generation, vec![file("a.rs")], "@", 1));
     assert!(!state.cache_dirty);
@@ -269,7 +273,7 @@ fn next_rescan_deadline_and_ttl_swr() {
         "无缓存时无 TTL 唤醒"
     );
 
-    let (generation, _) = state.take_scan_request("@", 1).expect("scan");
+    let generation = state.take_scan_request("@", 1).expect("scan").generation();
     assert!(state.next_rescan_deadline().is_none(), "在途期间不唤醒");
 
     assert!(state.apply_entries(generation, vec![file("a.rs"), file("b.rs")], "@", 1));
@@ -282,7 +286,10 @@ fn next_rescan_deadline_and_ttl_swr() {
     // 显式标脏后，立即可发起后台重扫，期间旧缓存继续可用。
     state.mark_cache_dirty();
     assert!(state.next_rescan_deadline().is_none());
-    let (gen2, _) = state.take_scan_request("@", 1).expect("dirty rescan");
+    let gen2 = state
+        .take_scan_request("@", 1)
+        .expect("dirty rescan")
+        .generation();
     assert!(!state.is_loading(), "SWR 重扫期间保留旧缓存，不闪 Loading");
     assert!(state.apply_entries(gen2, vec![file("a.rs"), file("b.rs")], "@", 1));
 
@@ -307,7 +314,7 @@ fn swr_apply_entries_preserves_anchor_and_viewport() {
     let mut state = MentionState::default();
     state.set_root(Some(PathBuf::from("/ws")), "@", 1);
     state.refresh("@", 1);
-    let (generation, _) = state.take_scan_request("@", 1).expect("scan");
+    let generation = state.take_scan_request("@", 1).expect("scan").generation();
     let initial = vec![file("a.rs"), file("b.rs"), file("c.rs"), file("d.rs")];
     assert!(state.apply_entries(generation, initial, "@", 1));
 
@@ -321,7 +328,10 @@ fn swr_apply_entries_preserves_anchor_and_viewport() {
     assert_eq!(before.items()[2].path, "c.rs");
 
     state.mark_cache_dirty();
-    let (gen2, _) = state.take_scan_request("@", 1).expect("rescan");
+    let gen2 = state
+        .take_scan_request("@", 1)
+        .expect("rescan")
+        .generation();
     let updated = vec![
         file("00_new.rs"),
         file("a.rs"),
@@ -338,10 +348,299 @@ fn swr_apply_entries_preserves_anchor_and_viewport() {
 
     // 选中项消失后安全钳制。
     state.mark_cache_dirty();
-    let (gen3, _) = state.take_scan_request("@", 1).expect("rescan 3");
+    let gen3 = state
+        .take_scan_request("@", 1)
+        .expect("rescan 3")
+        .generation();
     assert!(state.apply_entries(gen3, vec![file("00_new.rs"), file("a.rs")], "@", 1));
     let shrunk = state.panel().expect("panel shrunk");
     assert!(shrunk.active() <= 1);
     assert!(shrunk.anchor() <= 1);
     assert_eq!(shrunk.viewport(), Some(1));
+}
+
+fn dir(path: &str) -> MentionEntry {
+    MentionEntry {
+        path: path.into(),
+        is_directory: true,
+    }
+}
+
+fn remote_ctx(
+    host_id: &str,
+    os: Option<crate::config::remote::RemoteOs>,
+    status: RemoteMentionStatus,
+    cwd: Option<&str>,
+) -> RemoteMentionContext {
+    RemoteMentionContext {
+        host_id: host_id.into(),
+        os,
+        status,
+        cwd: cwd.map(str::to_string),
+    }
+}
+
+#[test]
+fn remote_mention_relative_drilldown_and_abs_cross_drive_caching() {
+    use crate::config::remote::RemoteOs;
+
+    let mut state = MentionState::default();
+    state.set_remote_context(
+        Some(remote_ctx(
+            "win-box",
+            Some(RemoteOs::Windows),
+            RemoteMentionStatus::Connected,
+            Some("D:/project"),
+        )),
+        "@",
+        1,
+    );
+    state.refresh("@", 1);
+
+    let MentionScanRequest::Remote {
+        generation,
+        host_id,
+        os,
+        base_dir,
+        mount_prefix,
+        max_depth,
+    } = state
+        .take_scan_request("@", 1)
+        .expect("remote relative scan")
+    else {
+        panic!("expected remote scan");
+    };
+    assert_eq!(host_id, "win-box");
+    assert_eq!(os, Some(RemoteOs::Windows));
+    assert_eq!(base_dir.as_deref(), Some("D:/project"));
+    assert_eq!(mount_prefix, "");
+    assert_eq!(max_depth, 3);
+    assert!(state.is_loading());
+
+    // 模拟深度边界：仅返回到 depth=3（a/b/c 目录本身在缓存里，但其子项未拉取）。
+    assert!(state.apply_remote_entries(
+        generation,
+        "",
+        Some("D:/project".into()),
+        false,
+        Ok(vec![dir("a"), dir("a/b"), dir("a/b/c"), file("README.md"),]),
+        "@",
+        1,
+    ));
+    assert!(!state.is_loading());
+
+    // 在 `a/b/c` 边界目录上按 Ctrl+Enter 允许进入并触发按需补扫！
+    state.refresh("@a/b/c", 6);
+    assert_eq!(state.enter_folder(6), Some((0..6, "@a/b/c/".to_string())));
+    state.refresh("@a/b/c/", 7);
+    let MentionScanRequest::Remote {
+        generation: gen_sub,
+        base_dir: sub_base,
+        mount_prefix: sub_mount,
+        max_depth: sub_depth,
+        ..
+    } = state
+        .take_scan_request("@a/b/c/", 7)
+        .expect("drilldown rescan")
+    else {
+        panic!("expected drilldown remote scan");
+    };
+    assert_eq!(sub_base.as_deref(), Some("D:/project/a/b/c"));
+    assert_eq!(sub_mount, "a/b/c/");
+    assert_eq!(sub_depth, 2);
+    assert!(state.is_loading(), "钻入尚未拉取子项的目录显示 Loading");
+
+    assert!(state.apply_remote_entries(
+        gen_sub,
+        "a/b/c/",
+        Some("D:/project/a/b/c".into()),
+        false,
+        Ok(vec![file("a/b/c/deep.rs")]),
+        "@a/b/c/",
+        7,
+    ));
+    let panel = state.panel().expect("panel open after drilldown");
+    assert_eq!(panel.items().len(), 1);
+    assert_eq!(panel.items()[0].path, "a/b/c/deep.rs");
+
+    // 显式跨盘 `@C:/` 使用独立的 abs_cache，不污染默认 `D:/project` 相对缓存。
+    state.refresh("@C:/", 4);
+    let MentionScanRequest::Remote {
+        generation: gen_abs,
+        base_dir: abs_base,
+        mount_prefix: abs_mount,
+        max_depth: abs_depth,
+        ..
+    } = state.take_scan_request("@C:/", 4).expect("abs scan")
+    else {
+        panic!("expected abs scan");
+    };
+    assert_eq!(abs_base.as_deref(), Some("C:/"));
+    assert_eq!(abs_mount, "C:/");
+    assert_eq!(abs_depth, 1, "盘符根目录深度为 1");
+
+    assert!(state.apply_remote_entries(
+        gen_abs,
+        "C:/",
+        Some("C:/".into()),
+        false,
+        Ok(vec![dir("C:/Users"), file("C:/notes.txt")]),
+        "@C:/",
+        4,
+    ));
+    assert_eq!(state.confirm(4), Some((0..4, "@C:/Users/ ".to_string())));
+}
+
+#[test]
+fn remote_mention_disconnected_never_scans_and_cwd_change_invalidates_relative_cache() {
+    use crate::config::remote::RemoteOs;
+
+    let mut state = MentionState::default();
+    state.set_remote_context(
+        Some(remote_ctx(
+            "win-box",
+            Some(RemoteOs::Windows),
+            RemoteMentionStatus::Disconnected,
+            None,
+        )),
+        "@",
+        1,
+    );
+    state.refresh("@", 1);
+    assert!(state.view_open());
+    assert!(!state.is_loading());
+    assert!(
+        state.take_scan_request("@", 1).is_none(),
+        "断连态绝不发起远端扫描"
+    );
+
+    // 重连成功并切换到 D:/project。
+    state.set_remote_context(
+        Some(remote_ctx(
+            "win-box",
+            Some(RemoteOs::Windows),
+            RemoteMentionStatus::Connected,
+            Some("C:/Users/Lenovo"),
+        )),
+        "@",
+        1,
+    );
+    let req1 = state
+        .take_scan_request("@", 1)
+        .expect("scan after reconnect");
+    let gen1 = req1.generation();
+    assert!(state.apply_remote_entries(
+        gen1,
+        "",
+        Some("C:/Users/Lenovo".into()),
+        false,
+        Ok(vec![file("old.txt")]),
+        "@",
+        1,
+    ));
+    assert_eq!(state.panel().expect("panel").items()[0].path, "old.txt");
+
+    // 终端 cd 到 D:/project：作废相对缓存与旧代号，需要重扫。
+    state.set_remote_context(
+        Some(remote_ctx(
+            "win-box",
+            Some(RemoteOs::Windows),
+            RemoteMentionStatus::Connected,
+            Some("D:/project"),
+        )),
+        "@",
+        1,
+    );
+    assert!(state.panel().is_none(), "cwd 变更作废旧相对缓存");
+    let req2 = state.take_scan_request("@", 1).expect("rescan new cwd");
+    assert_ne!(req2.generation(), gen1);
+    // 迟到的旧代号结果被丢弃。
+    assert!(!state.apply_remote_entries(
+        gen1,
+        "",
+        Some("C:/Users/Lenovo".into()),
+        false,
+        Ok(vec![file("stale.txt")]),
+        "@",
+        1,
+    ));
+
+    // 扫描错误记录后不再死循环重扫；直到开启新会话或切换目录。
+    assert!(state.apply_remote_entries(
+        req2.generation(),
+        "",
+        None,
+        false,
+        Err("remote scan failed".into()),
+        "@",
+        1,
+    ));
+    assert_eq!(state.remote_error(), Some("remote scan failed"));
+    assert!(state.take_scan_request("@", 1).is_none());
+}
+
+#[test]
+fn remote_mention_unknown_base_cwd_scans_root_first_and_truncated_allows_drilldown() {
+    use crate::config::remote::RemoteOs;
+
+    let mut state = MentionState::default();
+    state.set_remote_context(
+        Some(remote_ctx(
+            "linux-box",
+            Some(RemoteOs::Linux),
+            RemoteMentionStatus::Connected,
+            None,
+        )),
+        "@src/ui/",
+        8,
+    );
+    state.refresh("@src/ui/", 8);
+    // P1-1: base_cwd 未知时绝不以 base_dir=None + mount_prefix="src/ui/" 误挂 $HOME，
+    // 而是先发根扫描（mount_prefix=""）解析真实家目录。
+    let MentionScanRequest::Remote {
+        generation: gen_root,
+        base_dir,
+        mount_prefix,
+        ..
+    } = state
+        .take_scan_request("@src/ui/", 8)
+        .expect("root scan first")
+    else {
+        panic!("expected remote root scan");
+    };
+    assert_eq!(base_dir, None);
+    assert_eq!(mount_prefix, "");
+
+    // P2-5: 根扫描被截断（truncated=true）后，子目录仍可按需补扫。
+    assert!(state.apply_remote_entries(
+        gen_root,
+        "",
+        Some("/home/dev".into()),
+        true,
+        Ok(vec![dir("src"), dir("src/ui")]),
+        "@src/ui/",
+        8,
+    ));
+    let MentionScanRequest::Remote {
+        base_dir: sub_base,
+        mount_prefix: sub_mount,
+        ..
+    } = state
+        .take_scan_request("@src/ui/", 8)
+        .expect("truncated root must allow sub-scope rescan")
+    else {
+        panic!("expected remote sub scan");
+    };
+    assert_eq!(sub_base.as_deref(), Some("/home/dev/src/ui"));
+    assert_eq!(sub_mount, "src/ui/");
+
+    // P3-4: 扫描在途时用户切换作用域，递增代号立即产出替换请求；
+    // P3-2: `@D:` 未完成盘符中间态不发扫描。
+    state.refresh("@D:", 3);
+    assert!(state.take_scan_request("@D:", 3).is_none());
+    state.refresh("@D:/", 4);
+    let req_abs = state
+        .take_scan_request("@D:/", 4)
+        .expect("replace inflight on scope switch");
+    assert_ne!(req_abs.generation(), gen_root);
 }

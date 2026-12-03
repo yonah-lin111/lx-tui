@@ -16,6 +16,7 @@ pub(crate) mod mouse;
 pub(crate) mod overlay;
 mod paste;
 pub(crate) mod remote;
+pub(crate) mod remote_mention;
 pub(crate) mod session;
 mod standalone;
 mod trust;
@@ -170,6 +171,7 @@ async fn run_loop(
     let (sender, mut receiver) = mpsc::unbounded_channel::<AppEvent>();
     let mut sessions: HashMap<PaneId, PaneSession> = HashMap::new();
     let mut remote_mgr = remote::RemoteConnectManager::new();
+    let mut remote_mention_mgr = remote_mention::RemoteMentionScanManager::default();
     let mut events = EventStream::new();
     let mut dirty = true;
     let mut last_draw = Instant::now();
@@ -435,6 +437,7 @@ async fn run_loop(
         if !remote_mgr.is_empty() {
             remote_mgr.prune_to_live_panes(&state.all_pane_ids().into_iter().collect());
         }
+        remote_mention_mgr.reconcile(state);
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
         dirty |= chat::apply_usage_effects(state, persistence);
@@ -492,7 +495,7 @@ async fn run_loop(
         if state.sync_lx_inventory() {
             dirty = true;
         }
-        commands::pump_mention_scan(state, &sender);
+        commands::pump_mention_scan(state, &sessions, &mut remote_mention_mgr, &sender);
         commands::pump_docs_mention_scan(state, &sender);
         commands::pump_lx_mention_scan(state, &sender);
         let git_now = Instant::now();
@@ -666,7 +669,7 @@ async fn run_loop(
                         &state.openclaw_config,
                         &chat::openclaw::active_automation_gateways(state),
                     );
-                    commands::pump_mention_scan(state, &sender);
+                    commands::pump_mention_scan(state, &sessions, &mut remote_mention_mgr, &sender);
                     commands::pump_docs_mention_scan(state, &sender);
                     commands::pump_lx_mention_scan(state, &sender);
                     commands::pump_prompt_worktree(state);
@@ -739,6 +742,12 @@ async fn run_loop(
                         {
                             git_refresh_monitor.finish_refresh(query_key, result);
                         }
+                        if let AppEvent::RemoteMentionScanned {
+                            prompt, generation, ..
+                        } = message
+                        {
+                            remote_mention_mgr.finish(prompt, generation);
+                        }
                         let host_db = persistence.database_path();
                         let Some(message) = remote::try_handle_remote_event(
                             message,
@@ -749,6 +758,7 @@ async fn run_loop(
                             &sender,
                             host_db.as_deref(),
                         ) else {
+                            remote_mention_mgr.reconcile(state);
                             continue;
                         };
                         handle_app_event(
@@ -758,6 +768,7 @@ async fn run_loop(
                             &mut chat_streams,
                             persistence,
                         );
+                        remote_mention_mgr.reconcile(state);
                     }
                     if wrote_connect || wrote_openclaw {
                         disk_config.mark_synced(state);
@@ -784,6 +795,7 @@ async fn run_loop(
     }
 
     remote_mgr.abort_all();
+    remote_mention_mgr.abort_all();
     cleanup::shutdown_for_exit(
         state,
         Some(&mut sessions),

@@ -1091,9 +1091,9 @@ fn mention_prompt(entries: Vec<MentionEntry>) -> Prompt {
     let mut prompt = prompt(40, 8);
     prompt.set_mention_root(Some(PathBuf::from("/tmp/ws")));
     prompt.insert_char('@');
-    let (generation, root) = prompt.take_mention_scan_request().expect("scan requested");
-    assert_eq!(root, PathBuf::from("/tmp/ws"));
-    assert!(prompt.apply_mention_entries(generation, entries));
+    let req = prompt.take_mention_scan_request().expect("scan requested");
+    assert_eq!(req.local_root(), Some(&PathBuf::from("/tmp/ws")));
+    assert!(prompt.apply_mention_entries(req.generation(), entries));
     prompt
 }
 
@@ -1103,7 +1103,10 @@ fn mention_panel_opens_after_scan_and_filters_locally() {
     prompt.set_mention_root(Some(PathBuf::from("/tmp/ws")));
     prompt.insert_char('@');
     assert!(prompt.mention().is_none());
-    let (generation, _) = prompt.take_mention_scan_request().expect("scan requested");
+    let generation = prompt
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .generation();
     assert!(prompt.take_mention_scan_request().is_none());
     let entries = vec![file("src/app.rs"), file("docs/readme.md")];
     assert!(prompt.apply_mention_entries(generation, entries));
@@ -1220,15 +1223,18 @@ fn mention_scan_result_is_dropped_after_root_change() {
     let mut prompt = prompt(40, 8);
     prompt.set_mention_root(Some(PathBuf::from("/tmp/a")));
     prompt.insert_char('@');
-    let (generation, _) = prompt.take_mention_scan_request().expect("scan requested");
+    let generation = prompt
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .generation();
     prompt.set_mention_root(Some(PathBuf::from("/tmp/b")));
     assert!(!prompt.apply_mention_entries(generation, vec![file("app.rs")]));
     assert!(prompt.mention().is_none());
-    let (next_generation, root) = prompt
+    let req = prompt
         .take_mention_scan_request()
         .expect("rescan on new root");
-    assert_ne!(next_generation, generation);
-    assert_eq!(root, PathBuf::from("/tmp/b"));
+    assert_ne!(req.generation(), generation);
+    assert_eq!(req.local_root(), Some(&PathBuf::from("/tmp/b")));
 }
 
 #[test]
@@ -1248,7 +1254,10 @@ fn clear_panel_invalidates_pending_mention_scan() {
     let mut prompt = prompt(40, 8);
     prompt.set_mention_root(Some(PathBuf::from("/tmp/ws")));
     prompt.insert_char('@');
-    let (generation, _) = prompt.take_mention_scan_request().expect("scan requested");
+    let generation = prompt
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .generation();
     prompt.clear_panel();
     assert!(!prompt.apply_mention_entries(generation, vec![file("app.rs")]));
     assert!(prompt.mention().is_none());
@@ -2493,7 +2502,9 @@ fn bound_linked_block_asks_root_before_listing_files() {
     assert_eq!(prompt.mention_chooser(), Some(1));
     assert!(prompt.mention_confirm(), "确认取根");
     assert!(prompt.mention_chooser().is_none());
-    let (generation, root) = prompt.take_mention_scan_request().expect("scan requested");
+    let req = prompt.take_mention_scan_request().expect("scan requested");
+    let generation = req.generation();
+    let root = req.local_root().cloned().expect("local root");
     assert_eq!(root, PathBuf::from("/repo/.worktrees/feat"), "wt 取根");
     prompt.apply_mention_entries(
         generation,
@@ -2510,7 +2521,12 @@ fn bound_linked_block_asks_root_before_listing_files() {
     prompt.insert_char('@');
     assert_eq!(prompt.mention_chooser(), Some(0));
     assert!(prompt.mention_confirm(), "默认取根 main");
-    let (_, root) = prompt.take_mention_scan_request().expect("scan requested");
+    let root = prompt
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .local_root()
+        .cloned()
+        .expect("local root");
     assert_eq!(root, PathBuf::from("/repo"), "main 取主 checkout");
     assert_eq!(prompt.mention_root_label(), Some("main"));
 }
@@ -2543,7 +2559,12 @@ fn chooser_highlight_survives_context_sync() {
     prompt.mention_move(1);
     prompt.set_mention_root(Some(PathBuf::from("/fallback")));
     assert!(prompt.mention_confirm(), "确认取根");
-    let (_, root) = prompt.take_mention_scan_request().expect("scan requested");
+    let root = prompt
+        .take_mention_scan_request()
+        .expect("scan requested")
+        .local_root()
+        .cloned()
+        .expect("local root");
     assert_eq!(
         root,
         PathBuf::from("/repo/.worktrees/feat"),
@@ -2569,7 +2590,12 @@ fn binding_the_main_checkout_lists_files_without_root_choice() {
         prompt.mention_chooser().is_none(),
         "绑定主 checkout 不询问取根"
     );
-    let (_, root) = prompt.take_mention_scan_request().expect("scan request");
+    let root = prompt
+        .take_mention_scan_request()
+        .expect("scan request")
+        .local_root()
+        .cloned()
+        .expect("local root");
     assert_eq!(root, PathBuf::from("/repo"));
     assert_eq!(prompt.mention_root_label(), None, "主 checkout 无标题后缀");
 }
@@ -2592,9 +2618,11 @@ fn mention_entries_from_bound_checkout_survive_explicit_root_change() {
     prompt.insert_char('@');
     assert!(prompt.mention_confirm(), "默认取根 main");
     assert!(prompt.mention().is_none(), "无缓存时候选面板隐藏");
-    let (generation, root) = prompt
+    let req = prompt
         .take_mention_scan_request()
         .expect("scan request for chosen root");
+    let generation = req.generation();
+    let root = req.local_root().cloned().expect("local root");
     assert_eq!(root, PathBuf::from("/repo"), "取根后扫描对应 checkout");
     prompt.apply_mention_entries(
         generation,
@@ -3036,7 +3064,10 @@ fn prompt_mention_dirty_cache_rescans_in_background() {
         is_directory: false,
     }]);
     prompt.mark_mention_cache_dirty();
-    let (generation, _root) = prompt.take_mention_scan_request().expect("SWR 重扫");
+    let generation = prompt
+        .take_mention_scan_request()
+        .expect("SWR 重扫")
+        .generation();
     assert!(prompt.mention().is_some(), "重扫期间旧缓存可用");
     prompt.apply_mention_entries(
         generation,

@@ -9,10 +9,11 @@ fn state_with_mention_cache() -> AppState {
     state.workspaces[0].cwd = Some(std::path::PathBuf::from("/tmp/ws"));
     apply_editor(&mut state, EditorCommand::InsertChar(' '));
     apply_editor(&mut state, EditorCommand::InsertChar('@'));
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("工作区 cwd 提供扫描根");
+        .expect("工作区 cwd 提供扫描根")
+        .generation();
     assert!(state.prompt.apply_mention_entries(
         generation,
         vec![MentionEntry {

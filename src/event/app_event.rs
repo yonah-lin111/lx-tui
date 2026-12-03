@@ -20,6 +20,15 @@ pub enum AppEvent {
         generation: u64,
         entries: Vec<MentionEntry>,
     },
+    /// Remote 工作区 Prompt `@` 远端目录扫描结果。
+    RemoteMentionScanned {
+        prompt: PaneId,
+        generation: u64,
+        mount_prefix: String,
+        resolved_root: Option<String>,
+        truncated: bool,
+        result: Result<Vec<MentionEntry>, String>,
+    },
     /// Docs `@` 面板文件扫描结果；按编辑器标识与代号路由。
     DocsMentionScanned {
         editor: PaneId,

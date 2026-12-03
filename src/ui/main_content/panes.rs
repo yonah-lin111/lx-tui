@@ -56,10 +56,17 @@ pub(crate) fn render_panes(
         frame.render_widget(block, *rect);
         let hide_local_path =
             pane.has_remote_state() || state.pane_belongs_to_remote_workspace(*id);
+        let remote_cwd = (pane.kind == PaneKind::Terminal)
+            .then(|| pane.remote_cwd())
+            .flatten();
         let display_cwd = (pane.kind == PaneKind::Terminal && !hide_local_path)
             .then(|| pane_agent_path(pane, workspace_cwd))
             .flatten();
-        let abbreviated_path = display_cwd.map(crate::chat::tools::cwd::abbreviate_home);
+        let abbreviated_path = if let Some(remote_path) = remote_cwd {
+            Some(remote_path.to_string())
+        } else {
+            display_cwd.map(crate::chat::tools::cwd::abbreviate_home)
+        };
         let raw_path_w = abbreviated_path
             .as_deref()
             .map_or(0, UnicodeWidthStr::width);
@@ -101,11 +108,13 @@ pub(crate) fn render_panes(
                 )
             }
         };
-        if let (Some(cwd), Some(abbr)) = (display_cwd, abbreviated_path.as_deref())
+        if let Some(abbr) = abbreviated_path.as_deref()
             && path_budget > 0
         {
             let clipped_path = text::compact_path_middle(abbr, path_budget);
-            let path_style = if is_path_switched(cwd, workspace_cwd) {
+            let path_style = if let Some(cwd) = display_cwd
+                && is_path_switched(cwd, workspace_cwd)
+            {
                 style::lx_cwd_switched()
             } else {
                 style::border_label_value()
@@ -219,6 +228,9 @@ fn pane_display_title(id: PaneId, pane: &Pane) -> String {
     if let Some(remote) = pane.remote.as_ref() {
         return match &remote.status {
             PaneRemoteStatus::Connected => {
+                if remote.remote_cwd.is_some() {
+                    return format!("{}{}", text::PANE_REMOTE_PREFIX, remote.display_target);
+                }
                 let osc = pane
                     .terminal
                     .title()
@@ -719,6 +731,7 @@ mod tests {
                 host_id: "remote-1".into(),
                 display_target: "ubuntu@192.168.1.20".into(),
                 status: crate::app::state::PaneRemoteStatus::Connected,
+                remote_cwd: None,
             });
         }
         let top = render_top_row(&state, 60);
@@ -740,6 +753,7 @@ mod tests {
                 host_id: "h1".into(),
                 display_target: "root@10.0.0.1".into(),
                 status: PaneRemoteStatus::Connecting { connect_id: 1 },
+                remote_cwd: None,
             });
         let top = render_top_row(&state, 60);
         assert!(top.contains("SSH root@10.0.0.1 (connecting…)"), "{top:?}");
@@ -752,10 +766,67 @@ mod tests {
                 host_id: "h1".into(),
                 display_target: "root@10.0.0.1".into(),
                 status: PaneRemoteStatus::Disconnected { reason: None },
+                remote_cwd: None,
             });
         let top = render_top_row(&state, 60);
         assert!(top.contains("SSH root@10.0.0.1 (disconnected)"), "{top:?}");
         let buf = render_pane_buffer(&state, 60);
         assert_eq!(buf[(2, 0)].fg, Color::Red);
+    }
+
+    #[test]
+    fn remote_connected_pane_renders_live_remote_cwd_replacing_conhost_title() {
+        let mut state = AppState::demo();
+        let id = state.active_tab().layout.focus();
+        {
+            let pane = state.pane_mut_anywhere(id).expect("pane");
+            pane.terminal
+                .feed("\x1b]0;管理员: C:\\WINDOWS\\system32\\conhost.exe\x07".as_bytes());
+            pane.remote = Some(crate::app::state::PaneRemoteState {
+                host_id: "win-1".into(),
+                display_target: "win-box".into(),
+                status: PaneRemoteStatus::Connected,
+                remote_cwd: Some("D:/project/my-app".into()),
+            });
+        }
+        let top = render_top_row(&state, 64);
+        assert!(top.contains("SSH win-box"), "{top:?}");
+        assert!(top.contains("D:/project/my-app"), "{top:?}");
+        assert!(
+            !top.contains("conhost.exe"),
+            "live remote_cwd must replace Windows conhost.exe title: {top:?}"
+        );
+
+        // 窄屏时中间省略路径并保持左侧 SSH win-box 完整。
+        state.pane_mut_anywhere(id).expect("pane").remote =
+            Some(crate::app::state::PaneRemoteState {
+                host_id: "win-1".into(),
+                display_target: "win-box".into(),
+                status: PaneRemoteStatus::Connected,
+                remote_cwd: Some("D:/very/deep/nested/workspace/my-app".into()),
+            });
+        let narrow_top = render_top_row(&state, 36);
+        assert!(narrow_top.contains("SSH win-box"), "{narrow_top:?}");
+        assert!(narrow_top.contains('…'), "{narrow_top:?}");
+        assert!(narrow_top.contains("my-app"), "{narrow_top:?}");
+
+        // remote_cwd 为 None 时回退原 OSC 0 标题。
+        state.pane_mut_anywhere(id).expect("pane").remote =
+            Some(crate::app::state::PaneRemoteState {
+                host_id: "lin-1".into(),
+                display_target: "ubuntu@10.0.0.1".into(),
+                status: PaneRemoteStatus::Connected,
+                remote_cwd: None,
+            });
+        state
+            .pane_mut_anywhere(id)
+            .expect("pane")
+            .terminal
+            .feed(b"\x1b]0;bash\x07");
+        let fallback_top = render_top_row(&state, 60);
+        assert!(
+            fallback_top.contains("SSH ubuntu@10.0.0.1 · bash"),
+            "{fallback_top:?}"
+        );
     }
 }

@@ -477,6 +477,7 @@ pub fn switch_tab(state: &mut AppState, index: usize) {
     };
     if changed {
         mark_workspace_layout_dirty(state, state.active_workspace);
+        super::editor::sync_mention_root(state);
     }
     clear_selection(state);
     super::focus::focus_panes(state);
@@ -806,6 +807,7 @@ pub(crate) fn close_tab(state: &mut AppState, workspace: usize, tab: usize) {
     }
     mark_workspace_layout_dirty(state, workspace);
     super::agent_title::clear_pending_agent_title_sync_if_unbound(state, workspace);
+    super::editor::sync_mention_root(state);
     clear_selection(state);
 }
 
@@ -834,4 +836,5 @@ pub(crate) fn close_pane(state: &mut AppState, workspace: usize, tab: usize, pan
     clear_pane_interaction_state(state, pane);
     mark_workspace_layout_dirty(state, workspace);
     super::agent_title::clear_pending_agent_title_sync_if_unbound(state, workspace);
+    super::editor::sync_mention_root(state);
 }

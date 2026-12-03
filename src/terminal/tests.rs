@@ -385,3 +385,84 @@ fn osc_777_lx_cwd_preserves_semicolons_and_rejects_relative_paths() {
     assert_eq!(parse_lx_cwd(b"../../etc"), None);
     assert_eq!(term.lx_cwd(), Some(Path::new("/Users/me/proj;v2")));
 }
+
+#[test]
+fn tracks_osc_9_9_and_osc_7_cwd_with_normalization_and_dedup() {
+    let mut term = Terminal::new(80, 24);
+    assert_eq!(term.osc_cwd(), None);
+    assert_eq!(term.take_osc_cwd_update(), None);
+
+    // 1. Windows PowerShell OSC 9;9 上报带反斜杠路径，应统一为 `/` 且大小写盘符归一化。
+    term.feed(b"\x1b]9;9;C:\\Users\\Lenovo\\\x07");
+    assert_eq!(term.osc_cwd(), Some("C:/Users/Lenovo"));
+    assert_eq!(
+        term.take_osc_cwd_update(),
+        Some("C:/Users/Lenovo".to_string())
+    );
+    assert_eq!(term.take_osc_cwd_update(), None);
+
+    // 重复上报相同路径（即使尾斜杠或斜杠方向不同）不重复产生变更。
+    term.feed(b"\x1b]9;9;c:/Users/Lenovo\x07");
+    assert_eq!(term.take_osc_cwd_update(), None);
+
+    // 2. Windows 盘符根 `d:\` -> `D:/`。
+    term.feed(b"\x1b]9;9;d:\\\x07");
+    assert_eq!(term.osc_cwd(), Some("D:/"));
+    assert_eq!(term.take_osc_cwd_update(), Some("D:/".to_string()));
+
+    // 3. OSC 7 file:// URI（含空格 %20 与 UTF-8 中文百分号编码），Windows 前导 `/` 剥离。
+    term.feed(b"\x1b]7;file:///d:/my%20project/%E4%B8%AD%E6%96%87/\x07");
+    assert_eq!(term.osc_cwd(), Some("D:/my project/中文"));
+    assert_eq!(
+        term.take_osc_cwd_update(),
+        Some("D:/my project/中文".to_string())
+    );
+
+    // 4. POSIX OSC 7（含主机名 authority）与根目录保留 `/`。
+    term.feed(b"\x1b]7;file://mac-deploy/Users/alice/app%20one\x07");
+    assert_eq!(term.osc_cwd(), Some("/Users/alice/app one"));
+    assert_eq!(
+        term.take_osc_cwd_update(),
+        Some("/Users/alice/app one".to_string())
+    );
+    term.feed(b"\x1b]7;file://mac-deploy/\x07");
+    assert_eq!(term.osc_cwd(), Some("/"));
+    assert_eq!(term.take_osc_cwd_update(), Some("/".to_string()));
+
+    // 5. 进入并退出备用屏（如 vim）不清空 osc_cwd。
+    term.feed(b"\x1b[?1049h");
+    term.feed(b"\x1b[?1049l");
+    assert_eq!(term.osc_cwd(), Some("/"));
+
+    // 6. UNC 路径在 OSC 9;9 与 OSC 7 下折叠多余前导斜杠为双斜杠 `//server/share`。
+    term.feed(b"\x1b]9;9;\\\\server\\share\\proj\x07");
+    assert_eq!(term.osc_cwd(), Some("//server/share/proj"));
+    assert_eq!(
+        term.take_osc_cwd_update(),
+        Some("//server/share/proj".to_string())
+    );
+    term.feed(b"\x1b]7;file://///server/share/proj\x07");
+    assert_eq!(term.osc_cwd(), Some("//server/share/proj"));
+    assert_eq!(term.take_osc_cwd_update(), None);
+}
+
+#[test]
+fn osc_cwd_rejects_invalid_and_control_payloads() {
+    let mut term = Terminal::new(80, 24);
+    term.feed(b"\x1b]9;9;D:\\project\x07");
+    assert_eq!(term.take_osc_cwd_update(), Some("D:/project".to_string()));
+
+    // 非法载荷：空、相对路径、非 file:// URI、坏百分号编码、含控制字符、超长。
+    term.feed(b"\x1b]9;9;\x07");
+    term.feed(b"\x1b]9;9;relative/path\x07");
+    term.feed(b"\x1b]9;9;C:relative\x07");
+    term.feed(b"\x1b]7;http://example.com/foo\x07");
+    term.feed(b"\x1b]7;file://host/bad%ZZpath\x07");
+    term.feed(b"\x1b]7;file://host\x07");
+    term.feed(b"\x1b]9;9;/bad\x7fpath\x07");
+    let too_long = format!("\x1b]9;9;/{}\x07", "a".repeat(4097));
+    term.feed(too_long.as_bytes());
+
+    assert_eq!(term.osc_cwd(), Some("D:/project"));
+    assert_eq!(term.take_osc_cwd_update(), None);
+}

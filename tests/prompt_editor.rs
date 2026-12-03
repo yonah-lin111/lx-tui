@@ -223,10 +223,11 @@ fn mention_panel_renders_and_confirms_insertion() {
     let (mut state, config, view) = ready_state();
     update::focus_prompt(&mut state);
     update::apply_editor(&mut state, EditorCommand::InsertChar('@'));
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested");
+        .expect("scan requested")
+        .generation();
     let prompt = state.prompt.id();
     update::apply_mention_entries(
         &mut state,
@@ -313,10 +314,11 @@ fn mention_panel_wheel_scrolls_viewport_and_keeps_active() {
     let (mut state, config, view) = ready_state();
     update::focus_prompt(&mut state);
     update::apply_editor(&mut state, EditorCommand::InsertChar('@'));
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested");
+        .expect("scan requested")
+        .generation();
     let entries: Vec<MentionEntry> = (0..8)
         .map(|index| MentionEntry {
             path: format!("src/f{index}.rs"),
@@ -362,10 +364,11 @@ fn mention_panel_folder_navigation_flow() {
     let (mut state, config, view) = ready_state();
     update::focus_prompt(&mut state);
     update::apply_editor(&mut state, EditorCommand::InsertChar('@'));
-    let (generation, _) = state
+    let generation = state
         .prompt
         .take_mention_scan_request()
-        .expect("scan requested");
+        .expect("scan requested")
+        .generation();
     let prompt = state.prompt.id();
     update::apply_mention_entries(
         &mut state,

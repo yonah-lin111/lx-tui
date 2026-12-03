@@ -237,6 +237,41 @@ fn mention_trigger_forms() {
     assert_eq!(mention("@a,b"), None);
     assert_eq!(mention("@a b"), None);
     assert_eq!(mention("@@a"), None);
+    assert_eq!(mention("@user: hi"), None);
+    assert_eq!(mention("@a:b"), None);
+    assert_eq!(mention("@D:").map(|t| t.query), Some("D:".into()));
+    assert_eq!(mention("@D:/").map(|t| t.query), Some("D:/".into()));
+    assert_eq!(
+        mention("@D:/project/app.rs").map(|t| t.query),
+        Some("D:/project/app.rs".into())
+    );
+    assert_eq!(
+        mention("@/var/log").map(|t| t.query),
+        Some("/var/log".into())
+    );
+}
+
+#[test]
+fn parse_remote_absolute_scope_handles_windows_posix_and_relative() {
+    assert_eq!(
+        parse_remote_absolute_scope("D:/"),
+        Some(("D:/".into(), "D:/".into()))
+    );
+    assert_eq!(
+        parse_remote_absolute_scope("d:/project/ap"),
+        Some(("D:/project".into(), "D:/project/".into()))
+    );
+    assert_eq!(
+        parse_remote_absolute_scope("/"),
+        Some(("/".into(), "/".into()))
+    );
+    assert_eq!(
+        parse_remote_absolute_scope("/var/log/ng"),
+        Some(("/var/log".into(), "/var/log/".into()))
+    );
+    assert_eq!(parse_remote_absolute_scope(""), None);
+    assert_eq!(parse_remote_absolute_scope("src/ui/"), None);
+    assert_eq!(parse_remote_absolute_scope("D:"), None);
 }
 
 #[test]
@@ -461,6 +496,10 @@ fn mention_deletion_range_covers_token_and_trailing_blank() {
     assert_eq!(mention_deletion_range(text, text.len()), Some(2..8));
     let text = "@主页 ";
     assert_eq!(mention_deletion_range(text, text.len()), Some(0..8));
+    let text = "@D:/project/app.rs ";
+    assert_eq!(mention_deletion_range(text, text.len()), Some(0..19));
+    let text = "open @/var/log/ ";
+    assert_eq!(mention_deletion_range(text, text.len()), Some(5..16));
 }
 
 #[test]

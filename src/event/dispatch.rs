@@ -28,6 +28,22 @@ pub(crate) fn handle_app_event(
             generation,
             entries,
         } => update::apply_mention_entries(state, prompt, generation, entries),
+        AppEvent::RemoteMentionScanned {
+            prompt,
+            generation,
+            mount_prefix,
+            resolved_root,
+            truncated,
+            result,
+        } => update::apply_remote_mention_entries(
+            state,
+            prompt,
+            generation,
+            &mount_prefix,
+            resolved_root,
+            truncated,
+            result,
+        ),
         AppEvent::DocsMentionScanned {
             editor,
             generation,

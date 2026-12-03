@@ -988,11 +988,13 @@ fn pane_remote_disconnected_and_history_remote_availability() {
         host_id: "h1".into(),
         display_target: "root@10.0.0.1".into(),
         status: PaneRemoteStatus::Connecting { connect_id: 7 },
+        remote_cwd: Some("D:/stale".into()),
     });
     assert!(pane.has_remote_state());
     assert!(pane.is_remote_connecting());
     assert!(!pane.is_remote_disconnected());
     assert_eq!(pane.remote_display_target(), None);
+    assert_eq!(pane.remote_cwd(), None);
     assert_eq!(pane.remote_header_target(), Some("root@10.0.0.1"));
 
     pane.remote = Some(PaneRemoteState {
@@ -1001,12 +1003,22 @@ fn pane_remote_disconnected_and_history_remote_availability() {
         status: PaneRemoteStatus::Disconnected {
             reason: Some("connection reset".into()),
         },
+        remote_cwd: Some("D:/stale".into()),
     });
     assert!(pane.has_remote_state());
     assert!(pane.is_remote_disconnected());
     assert!(!pane.is_remote_connected());
     assert_eq!(pane.remote_display_target(), None);
+    assert_eq!(pane.remote_cwd(), None);
     assert_eq!(pane.remote_header_target(), Some("root@10.0.0.1"));
+
+    pane.remote = Some(PaneRemoteState {
+        host_id: "h1".into(),
+        display_target: "root@10.0.0.1".into(),
+        status: PaneRemoteStatus::Connected,
+        remote_cwd: Some("D:/project".into()),
+    });
+    assert_eq!(pane.remote_cwd(), Some("D:/project"));
 
     let mut panel = WorkspaceHistoryPanel::new();
     panel.entries = vec![

@@ -22,6 +22,15 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
     };
     let responses = pane.terminal.feed(bytes);
     let mut layout_dirty = false;
+    let mut remote_cwd_changed = false;
+    if let Some(next_cwd) = pane.terminal.take_osc_cwd_update()
+        && let Some(remote) = pane.remote.as_mut()
+        && remote.status == crate::app::state::PaneRemoteStatus::Connected
+        && remote.remote_cwd.as_deref() != Some(next_cwd.as_str())
+    {
+        remote.remote_cwd = Some(next_cwd);
+        remote_cwd_changed = true;
+    }
     let osc_title = pane
         .terminal
         .title()
@@ -67,6 +76,15 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
     }
     if layout_dirty {
         workspace::mark_pane_layout_dirty(state, id);
+    }
+    if remote_cwd_changed
+        && state
+            .prompt_owner()
+            .tabs
+            .iter()
+            .any(|tab| tab.pane(id).is_some())
+    {
+        super::super::editor::sync_mention_root(state);
     }
     responses
 }
