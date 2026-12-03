@@ -11,10 +11,7 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
     // 点 tab 就是「点了右侧容器」：**无论 tab 有没有变**都要把焦点交给它。
     // 先聚焦再判早退——否则「主区持焦点、右栏已停在 Todo」时再点 Todo tab
     // 会因同 tab 早退，高亮留在主区（用户报告的错位）。
-    let mut changed = focus_right_tab(state, tab);
-    if tab == RightTab::Todo {
-        changed |= super::todo::sync_todo_today_date(state);
-    }
+    let changed = focus_right_tab(state, tab);
     if state.right_tab == tab {
         return changed;
     }

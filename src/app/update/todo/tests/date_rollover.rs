@@ -70,14 +70,8 @@ fn editing_in_progress_defers_rollover_until_commit_or_cancel() {
     cancel_state.todo.set_today_date("2026-10-30");
     let cancel_ws = cancel_state.todo.active_workspace_key();
     cancel_state.todo.replace(vec![
-        TodoRecord::new_on(
-            "2026-10-30",
-            "keep",
-            TodoStatus::Todo,
-            TodoPriority::P1,
-            0,
-        )
-        .with_workspace_key(&cancel_ws),
+        TodoRecord::new_on("2026-10-30", "keep", TodoStatus::Todo, TodoPriority::P1, 0)
+            .with_workspace_key(&cancel_ws),
     ]);
     assert!(begin_todo_edit(
         &mut cancel_state,
