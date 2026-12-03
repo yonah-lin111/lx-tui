@@ -3,7 +3,7 @@
 > 审查分支：`feat/input-highlight-todo-rollover-and-agent-fuzzy`（基线 `6a1073e7`）
 > 关联文档：[design.md](design.md) | [task.md](task.md)
 > 审查方式：3 路并行 `explore` 只读深度审查（覆盖 45 个改动文件、全量关联调用链与仓库开发规范）
-> 状态：**待逐项修复**
+> 状态：**全部 P0–P3 问题已完成修复并通过 `cargo fmt`、`cargo clippy --all-targets -- -D warnings` 与 222 项专项单测验证**
 
 ---
 

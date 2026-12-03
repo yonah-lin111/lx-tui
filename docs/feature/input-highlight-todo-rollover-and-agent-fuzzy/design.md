@@ -1,7 +1,7 @@
 # 输入框 `@` / 粘贴路径高亮修复、Todo 跨日自动更新与 New Agent 弹窗模糊匹配设计文档
 
-> 状态：**已完成实现与单元测试验证（待用户确认是否合并到 `dev`）**
-> 关联文档：[task.md](task.md)
+> 状态：**已完成实现、Review（P0–P3）全量修复与单元测试验证（待用户确认是否合并到 `dev`）**
+> 关联文档：[task.md](task.md) | [review.md](review.md)
 > 目标目录：`docs/feature/input-highlight-todo-rollover-and-agent-fuzzy/`
 > 参考基线：`/Users/yonah/projects/agent/opencode-v2`（`packages/cli-rs/crates/tui/src/prompt/autocomplete/parts.rs`、`packages/cli-rs/crates/tui/src/prompt/paste.rs`、`packages/tui/src/component/prompt/index.tsx`）
 
@@ -14,7 +14,7 @@
 1. **`Prompt` 与 `lx` 输入框中 `@` 内容与粘贴路径高亮异常（后半截断亮 / 裸路径不亮）**（`src/app/markdown/`、`src/app/prompt/`、`src/app/state/lx/`、`src/event/paste.rs`、`src/platform/paste_path.rs`、`src/ui/markdown.rs`、`src/ui/right_panel/prompt/mod.rs`、`src/ui/main_content/lx/input.rs`）：
    - **现象与复现**：如参考截图所示，原地址 `"C:\Users\Lenovo\Desktop\eol config"` 经 `@` 引用形成 `@CLenovo\Desktop\eol config` 后，仅 `@CLenovo\Desktop\eol` 呈现黄色下划线高亮，空格后的 `config` 丢失高亮；同时，在含 Windows 盘符 `:`、路径括号 `()`/`[]`、路径内二次 `@`（如 `@types`）或通过 `PastePanel` 选择 `Insert path`、直接粘贴跨系统/远程路径时，均会出现半截断亮或整段不亮。
    - **目标**：参考 `opencode-v2` 的 Extmark 区间追踪思路，为 `Prompt`（含共享同一编辑器内核的 `Docs`）与 `Lx`（含主输入框、Web、BTW/Agents 追问框）引入轻量纯内存**弹性高亮区间追踪层 `TrackedSpans`**，同步覆盖 `@` 补全确认、字母快捷引用与三类路径粘贴场景，并补强词法扫描兜底，彻底消除半截断亮与裸路径不亮问题。
-2. **右侧 `Todo` 面板跨日挂机后时间停留在昨天**（`src/platform/environment.rs`、`src/app/update/todo.rs`、`src/app/update/interaction.rs`、`src/app/update/chat/recap.rs`、`src/app/update/right_panel.rs`）：
+2. **右侧 `Todo` 面板跨日挂机后时间停留在昨天**（`src/platform/environment.rs`、`src/app/update/todo.rs`、`src/app/update/prompt/todo_bind.rs`、`src/app/update/interaction.rs`、`src/app/update/chat/recap.rs`、`src/event/mod.rs`）：
    - **现象与复现**：应用跨零点常驻运行到第二天后，`Todo` 面板分割线日期（`yyyy/mm/dd`）、7 日周感知带的今日圆点 `•`、历史未完成顺延横幅（`! N past unfinished`）以及完成日期 `completed_date`、`/addTodo` 候选仍全部停留在昨天。
    - **目标**：接入零点精准唤醒（带 60s 休眠唤醒安全封顶）+ 事件循环/窗口重获焦点/切入 Todo Tab 的多路径日期校对，在跨日时按「智能跟随 + 编辑/拖拽保护」策略自动推进 `today_date` 与 `selected_date`。
 3. **左侧 `Agents` 新建弹窗输入框支持模糊匹配**（`src/app/overlay/new_agent.rs`、`src/app/overlay/mod.rs`）：
@@ -41,33 +41,19 @@
 
 经 `wc -l` 实测，`src/app/prompt.rs`（982 行）、`src/app/prompt/mention.rs`（996 行）与 `src/app/state/lx.rs`（968 行）均已接近 1000 行上限。本方案采用**新增独立子模块承载核心逻辑 + 原文件极薄接线**策略，同时借需求三把 `NewAgentDialog` 从 `src/app/overlay/mod.rs`（915 行）拆出到独立文件，确保**所有生产文件严格 ≤ 1000 行**：
 
-| 模块/文件 | 性质 | 现有行数 | 预计改动 | 改后行数 | 职责 |
-|---|---|---|---|---|---|
-| `src/app/markdown/spans.rs` | **新建** | 0 | +260 | ~260 | `TrackedSpanKind`、`TrackedSpan`、`TrackedSpans`（插入、编辑偏移同步、弹性伸缩、不变量校验、尾部整块退格、二分命中） |
-| `src/app/markdown.rs` | 修改 | 858 | +55 | ~913 | 导出 `spans`；新增共享词法长度函数 `file_mention_len`（支持 Windows 盘符 `:`、行号 `:N`、平衡 `()`/`[]`、路径内 `@`），统一供 `mention_token_ranges` 与 `ui::markdown` 调用 |
-| `src/app/prompt.rs` | 修改 | 982 | +14 | ~996 | `Prompt` / `Snapshot` / `PromptHistory` 增加 `spans: TrackedSpans` 字段；`splice_text` 同步偏移；`backspace` 优先查 `spans.deletion_range`；`tracked_spans()` 只读导出 |
-| `src/app/prompt/paste.rs` | 修改 | 305 | +95 | ~400 | `paste_stage` / `paste_confirm` 登记路径/引用区间；新增 `paste_path_like`（跨机/远端路径粘贴）与 `paste_path_after_at`（`@` 后粘贴路径合并）；`restore_staged` 恢复快照 `spans` |
-| `src/app/prompt/panel.rs` | 修改 | ~260 | +18 | ~278 | `mention_confirm` / `refer_confirm` 确认插入后登记对应 `TrackedSpanKind` |
-| `src/app/prompt/mention.rs` | 修改 | 996 | +2 | ~998 | `format_reference` 回退分支统一走 `encode_path`（避免未转义 `)` 破坏引用高亮） |
-| `src/app/state/lx.rs` | 修改 | 968 | +16 | ~984 | `Lx` / `LxSnapshot` 增加 `spans: TrackedSpans`；`tracked_spans()` 只读导出；清空/设置输入同步清 `spans` |
-| `src/app/state/lx/edit.rs` | 修改 | ~580 | +38 | ~618 | 新增 `splice_input` 统一改写入口同步 `self.spans`；`backspace` 优先查 `spans.deletion_range`；`undo`/`redo` 恢复 `spans` |
-| `src/app/state/lx/panels.rs` | 修改 | 717 | +88 | ~805 | `mention_confirm` / `paste_open` / `paste_confirm` 登记区间；新增 `paste_path_like` 与 `paste_path_after_at`；`Lx::refer_confirm` 在 `refer.rs` 同步登记 |
-| `src/app/state/lx/refer.rs` | 修改 | ~160 | +10 | ~170 | `refer_confirm` 确认插入后登记 `TrackedSpan` |
-| `src/app/state/lx/mention.rs` | 修改 | 836 | +4 | ~840 | `format_reference` 回退分支统一走 `encode_path` |
-| `src/app/state/lx/mention/external.rs` | 修改 | ~450 | +4 | ~454 | `format_external_insert` 经 `encode_path` 转义 |
-| `src/platform/paste_path.rs` | 修改 | 342 | +95 | ~437 | 新增 `parse_path_like_text`（纯语法跨平台路径形态解析，含防 `/model` 单斜杠误判） |
-| `src/platform/mod.rs` | 修改 | ~140 | +2 | ~142 | 重导出 `parse_path_like_text` 与 `seconds_until_next_local_midnight` |
-| `src/event/paste.rs` | 修改 | 579 | +70 | ~649 | `handle_terminal_paste` / `handle_lx_paste_for` / `handle_docs_paste` 接入 `@` 后路径粘贴合并与跨系统/远程路径形态粘贴高亮 |
-| `src/ui/markdown.rs` | 修改 | 708 | -8 / +14 | ~714 | `file_mention_end` 委托给 `app::markdown::file_mention_len`，导出 `tracked_span_token_kind` 映射函数 |
-| `src/ui/right_panel/prompt/mod.rs` | 修改 | 776 | +24 | ~800 | `paint_row` 传入 `prompt.tracked_spans()`，在非芯片、非代码保护区优先命中 `TrackedSpans` 再回退 `tokens` |
-| `src/ui/main_content/lx/input.rs` | 修改 | 475 | +24 | ~499 | `paint_line` 传入 `lx.tracked_spans()`（Shell 模式传空），与 Prompt 完全一致的高亮优先级 |
-| `src/platform/environment.rs` | 修改 | ~330 | +42 | ~372 | 新增 `seconds_until_next_local_midnight()` 及纯函数 `seconds_until_midnight_from_hms` |
-| `src/app/update/todo.rs` | 修改 | 887 | +38 | ~925 | 新增 `sync_todo_today_date` / `sync_todo_today_date_to`（含编辑/拖拽保护与瞬态指针清理）；`apply_todo_list` 前同步日期 |
-| `src/app/update/interaction.rs` | 修改 | 560 | +18 | ~578 | `tick` 调用 `sync_todo_today_date`；`next_deadline` 纳入零点唤醒 + 60s 休眠封顶 |
-| `src/app/update/chat/recap.rs` | 修改 | 474 | +3 | ~477 | `on_terminal_focus_gained` 调用 `sync_todo_today_date` |
-| `src/app/update/right_panel.rs` | 修改 | ~155 | +5 | ~160 | `select_right_tab` 切入（含同 tab 聚焦）`RightTab::Todo` 时即时校对日期 |
-| `src/app/overlay/new_agent.rs` | **新建** | 0 | +185 | ~185 | 从 `overlay/mod.rs` 迁出 `NewAgentDialog`，新增 `command_match_target` + 分层模糊打分排序 |
-| `src/app/overlay/mod.rs` | 修改 | 915 | -108 / +2 | ~809 | 声明 `mod new_agent; pub use new_agent::NewAgentDialog;`，移除原内联定义 |
+| 模块/文件 | 性质 | 职责（与最终落地实现同步） |
+|---|---|---|
+| `src/app/markdown/spans.rs` | **新建** | `TrackedSpanKind`、`TrackedSpan`、`TrackedSpans`（插入、编辑偏移同步含 `apply_edit_without_right_extend`、`Reference` 不向右延伸、不变量校验、`at_mention_paste_boundary` 含折叠遮蔽、尾部整块退格、二分命中） |
+| `src/app/markdown.rs` | 修改 | 导出 `spans`；新增共享词法长度函数 `file_mention_body_len`（支持 Windows 盘符 `:`、行号 `:N`、安全闭合 `()`/`[]`、路径内 `@`、`@[refer-` 保留拒绝），供 `mention_token_ranges`、`ui::markdown` 与 `chat::prepare` 共用 |
+| `src/app/prompt.rs` / `panel.rs` / `paste.rs` / `refer.rs` / `mention.rs` | 修改 | `Prompt` / `Snapshot` / `PromptHistory` 接入 `TrackedSpans`；新增 `splice_text_no_extend`、`paste_path_like`、`paste_verbatim_path`、`paste_path_after_at` 及折叠芯片锚点吸附；回退引用统一走 `encode_path` |
+| `src/app/state/lx.rs` / `edit.rs` / `panels.rs` / `refer.rs` / `mention.rs` / `mention/external.rs` / `selection.rs` / `folded.rs` / `update/chat/slash.rs` | 修改 | `Lx` / `LxSnapshot` 接入 `TrackedSpans` 与统一 `splice_input` / `splice_input_no_extend`；`paste_open` 支持选区替换与芯片边界对齐；新增 `paste_path_like`、`paste_verbatim_path`、`paste_path_after_at`；外部引用与回退统一走 `encode_path` |
+| `src/chat/prepare.rs` / `src/chat/prepare/web.rs` / `src/app/update/chat/{mod,steer,web}.rs` | 修改 | 发送前附件解析升级复用 `file_mention_body_len`，新增 `tracked_mention_ranges_for_trimmed`、`prepare_user_message_with_spans`、`prepare_user_message_with_fallback_and_spans`、`prepare_ai_web_message_with_spans`，同步支持含空格 `@` 提及附件/图片 |
+| `src/platform/paste_path.rs` / `src/platform/mod.rs` | 修改 | 新增跨平台纯语法路径形态解析 `parse_path_like_text`（排除 `/model` 单斜杠命令、`//` 与 `/* ... */` 注释） |
+| `src/event/paste.rs` / `src/event/paste/tests.rs` / `src/event/input.rs` | 修改 | 接入三类粘贴路径分派（含 `unquoted_single_unix_path` 原样保留）、将 `agents_editing()` 路由至 `handle_lx_paste_for`，并将内联测试拆分至 `src/event/paste/tests.rs` |
+| `src/ui/markdown.rs` / `src/ui/right_panel/prompt/mod.rs` / `src/ui/main_content/lx/input.rs` | 修改 | 导出 `tracked_span_token_kind`；渲染优先级为折叠芯片 > `CodeBlock`/`InlineCode`/反引号与围栏 `Marker` > `TrackedSpans` > 词法 `tokens`（Shell 模式传空） |
+| `src/platform/environment.rs` | 修改 | 新增 `seconds_until_next_local_midnight()` 及纯函数 `seconds_until_midnight_from_hms` |
+| `src/app/update/todo.rs` / `src/app/update/prompt/todo_bind.rs` / `src/app/update/interaction.rs` / `src/app/update/chat/recap.rs` / `src/event/mod.rs` | 修改 | 新增 `sync_todo_today_date` / `sync_todo_today_date_to`（含编辑/拖拽/Todo 浮层暂缓保护、`ScopeList` 拖拽保护与刷新已打开 `/addTodo` 选择器）及独立 `todo_day_rollover_deadline`；接入 `update::tick`、`FocusGained`、`apply_todo_list` 与主事件循环 `wait`（`select_right_tab` 保持纯确定性不隐式读墙钟） |
+| `src/app/overlay/new_agent.rs` / `src/app/overlay/mod.rs` | **新建**/修改 | 从 `overlay/mod.rs` 迁出 `NewAgentDialog`；保留 `select` 视口防双击跳行；跨平台 shell 引号与 `.exe`/`.cmd`/`.bat`/`.ps1` 命令名提取；复用 `markdown::fuzzy::fuzzy_score` 与多词查询分层打分 |
 
 > - **数据库 Schema 零变更**：不修改 `src/db/migration.rs` 与 `SCHEMA_VERSION`。
 > - **依赖方向合规**：`ui -> app` 只读访问 `tracked_spans()`；`app` 不引入 `ui`、`event`、`pty`；所有 OS `localtime_r` 逻辑严格收敛在 `src/platform/environment.rs` 内并按 `#[cfg(unix)]` 门控。
@@ -552,22 +538,17 @@ pub(crate) fn sync_todo_today_date_to(state: &mut AppState, today: &str) -> bool
 
 1. **主循环周期推进（`src/app/update/interaction.rs::tick`）**：
    - 每次 `tick` 执行 `let todo_date_synced = super::todo::sync_todo_today_date(state);` 并并入返回值（驱动 `dirty = true` 重绘）。
-2. **空闲唤醒截止时间（`src/app/update/interaction.rs::next_deadline`）**：
-   - 定义 `const TODO_CLOCK_POLL_CAP: Duration = Duration::from_secs(60);`；
-   - 计算：
-     ```rust
-     // Todo 跨日零点唤醒：临近零点时精准在 00:00:01 唤醒；同时以 60s 封顶，
-     // 兜底 macOS/Linux 系统休眠导致 `Instant` 暂停后醒来未触发 FocusGained 的场景。
-     let todo_midnight_secs = crate::platform::seconds_until_next_local_midnight().saturating_add(1);
-     let todo_day_rollover = Some(
-         Instant::now() + std::time::Duration::from_secs(todo_midnight_secs).min(TODO_CLOCK_POLL_CAP),
-     );
-     ```
-   - 纳入 `next_deadline` 的 `.min()` 数组。当系统日期未变时，`tick` 仅做一次 `localtime_r` 与 10 字节字符串比较并返回 `false`，**零重绘、零 IO**。
+2. **空闲唤醒截止时间（`src/app/update/todo.rs::todo_day_rollover_deadline` + `src/event/mod.rs`）**：
+   - 为保持 `update::next_deadline(state)` 仅表达 `AppState` 瞬态定时器（不破坏全仓空闲态 `next_deadline == None` 语义），零点唤醒拆分为独立函数 `todo_day_rollover_deadline(now: Instant) -> Instant`（`TODO_CLOCK_POLL_CAP = 60s`），由主事件循环 `src/event/mod.rs` 直接并入 `wait`：
+     - 临近本地零点时精准在 `00:00:01` 唤醒；
+     - 其余时段以 60s 封顶，兜底 macOS/Linux 系统休眠导致 `Instant` 暂停后醒来未触发 `FocusGained` 的场景；
+     - 系统日期未变时 `tick` 仅做一次 `localtime_r` 与 10 字节字符串比较并返回 `false`，**零重绘、零 IO**。
 3. **窗口重获焦点（`src/app/update/chat/recap.rs::on_terminal_focus_gained`）**：
    - 追加 `changed |= crate::app::update::todo::sync_todo_today_date(state);`，笔记本合盖过夜次日点回终端瞬间立刻刷新，零延迟。
-4. **切入 Todo Tab（`src/app/update/right_panel.rs::select_right_tab`）**：
-   - 在 `tab == RightTab::Todo` 时（含已在 Todo Tab 但重新点击聚焦的场景）同步调用 `changed |= super::todo::sync_todo_today_date(state);`。
+4. **编辑/拖拽/Todo 浮层保护与 `/addTodo` 联动**：
+   - 若正在行内编辑、拖拽排序或打开了 Todo 相关浮层（`Overlay::MoveTodo` / `Overlay::Menu(TodoItem | TodoBlank)`），暂缓切换直至关闭后的下一帧 `tick`；
+   - 跨日成功后若 Prompt 中已打开 `/addTodo` 选择器（`TodoChooser`），立即调用 `refresh_open_todo_chooser(state)` 重建当日候选；
+   - `select_right_tab` 保持纯确定性不隐式读墙钟（避免打断 `[↗]` 跳转历史绑定 Todo，实际交互中点击 Tab 后的同轮事件循环 `tick` 已保证日期刷新）。
 
 ### 5.5 跨日边界场景矩阵
 

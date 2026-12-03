@@ -1,7 +1,7 @@
 # 任务执行清单：输入框 `@` / 粘贴路径高亮修复、Todo 跨日自动更新与 New Agent 弹窗模糊匹配
 
-> 状态：**已完成实现与单元测试验证（待用户确认是否合并到 `dev`）**
-> 关联设计文档：[design.md](design.md)
+> 状态：**已完成实现、Review（P0–P3）全量修复与单元测试验证（待用户确认是否合并到 `dev`）**
+> 关联设计文档：[design.md](design.md) | [review.md](review.md)
 > 纪律：修复 bug 遵循「先补复现测试 → 再实现 → 验证通过」；所有生产单文件严格 ≤ 1000 行；生产代码禁止 `unwrap()` / `expect()`；TUI 用户可见文案保持全英文。
 
 ---
@@ -74,12 +74,11 @@
   - 保护边界：`state.todo.is_editing() || state.todo_drag.is_some()` 时返回 `false` 暂缓切换；
   - 若 `was_viewing_today` 为真并跟随切换了 `selected_date`，同步清理 `todo_row_click` / `todo_hover` / `todo_scroll_drag` / `todo_input_drag`；
   - 在 `apply_todo_list` 中调用 `sync_todo_today_date(state)`。
-- [x] 修改 `src/app/update/interaction.rs`：
+- [x] 修改 `src/app/update/interaction.rs`、`src/app/update/todo.rs` 与 `src/event/mod.rs`：
   - `tick` 中调用 `super::todo::sync_todo_today_date(state)` 并并入返回脏标记；
-  - `next_deadline` 纳入 `todo_day_rollover = Some(Instant::now() + Duration::from_secs(seconds_until_next_local_midnight() + 1).min(Duration::from_secs(60)))`。
-- [x] 修改 `src/app/update/chat/recap.rs` 与 `src/app/update/right_panel.rs`：
-  - `on_terminal_focus_gained` 追加 `sync_todo_today_date(state)`；
-  - `select_right_tab` 在目标为 `RightTab::Todo` 时（含同 Tab 点击聚焦）即时调用 `sync_todo_today_date(state)`。
+  - 独立导出 `todo_day_rollover_deadline(now)`（零点 `00:00:01` + 60s 封顶）并由主事件循环 `src/event/mod.rs` 并入 `wait`（不改动 `next_deadline` 空闲态契约）。
+- [x] 修改 `src/app/update/chat/recap.rs`：
+  - `on_terminal_focus_gained` 追加 `sync_todo_today_date(state)`（`select_right_tab` 保持纯确定性不隐式读墙钟，避免干扰 `[↗]` 跳转历史绑定 Todo）。
 - [x] 补充单元测试（遵循单测试文件 ≤ 1000 行拆分规则）：
   - 挂机停在旧今日 → 跨日自动跟随新今日 + 清理瞬态指针 + 弹出顺延横幅；
   - 停在历史某日 → 仅推进 `today_date`，不切走 `selected_date`；
@@ -114,3 +113,14 @@
   - `cargo clippy --all-targets -- -D warnings`
   - `cargo test`（优先跑受影响模块单测，最后跑全量回归）
 - [x] 如结构/行为有文档级变化，按需同步更新 `docs/standards/project-directory-structure.md` 或状态标记，并提示用户运行 `cargo run` 验收 TUI 交互与视觉效果。
+
+---
+
+## Phase 5：代码 Review（P0–P3）逐项修复与回归验证
+
+- [x] **P0-1**：`src/chat/prepare.rs`、`src/chat/prepare/web.rs` 与 `src/app/update/chat/{mod,steer,web}.rs` 接入 `file_mention_body_len` 与 `TrackedSpans`（`tracked_mention_ranges_for_trimmed` / `*_with_spans`），彻底解决含空格与特殊符号 `@` 提及发送期丢附件/图片问题，并补 5 项单测。
+- [x] **P1-1 / P1-2 / P1-3**：`paste_verbatim_path` 排除尾随空白并采用 `splice_*_no_extend` 避免吞并前邻区间；`Lx::paste_open` 接入选区替换与芯片边界对齐并移除死代码 `paste_insertion`；`TrackedSpans` 禁止 `Reference` 右边界自动延伸。
+- [x] **P1-4 / P2-1 / P3-1**：跨日后即时刷新已打开的 `/addTodo` 选择器（`refresh_open_todo_chooser`）；`Overlay::MoveTodo` 与 Todo 右键菜单打开期间暂缓跨日；`ScopeList` 保留 `todo_input_drag`；修正 `apply_todo_list` 清理与日期对齐顺序。
+- [x] **P1-5 / P1-6 / P3-2**：`NewAgentDialog::select` 保留 `viewport` 防双击跳行；`command_match_target` 跨平台剥离 `/` 与 `\`、支持 shell 转义引号及 `.exe`/`.cmd`/`.bat`/`.ps1` 后缀；接入 `markdown::fuzzy::fuzzy_score` 与多词空白查询；修复尾斜杠/非溢出滚动与主别名 tie-breaker。
+- [x] **P1-7 / P1-8**：将 `src/event/paste.rs` 内联测试拆分至 `src/event/paste/tests.rs`；同步更新 `design.md`、`task.md`、`review.md` 与 `docs/standards/project-directory-structure.md`。
+- [x] **P2-2 / P2-3 / P2-4 / P2-5 / P2-6 / P3-3**：`at_mention_paste_boundary` 先经 `mask_pasted_text` 遮蔽折叠芯片；`is_path_like` 排除 `/* ... */` 块注释；`event/input.rs` 将 `agents_editing()` 路由至 `handle_lx_paste_for`；收紧 `has_matching_delimiter` 与 `"@ "` 校验；保护反引号/围栏 `TokenKind::Marker`；`Prompt` 粘贴对齐 `snap_pasted_range`、`Lx` 补空路径防御。
