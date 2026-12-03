@@ -160,6 +160,32 @@ pub fn format_utc_timestamp_secs(secs: i64) -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
 }
 
+/// 距离下一个本地零点（`00:00:00`）的剩余秒数（范围 `1..=86_400`）。
+///
+/// Unix 下走 `localtime_r` 按本机时区计算；非 Unix 或系统调用失败时退回 UTC 零点。
+pub fn seconds_until_next_local_midnight() -> u64 {
+    #[cfg(unix)]
+    {
+        if let Some(secs) = unix::seconds_until_next_local_midnight() {
+            return secs;
+        }
+    }
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let elapsed = now_secs % 86_400;
+    86_400 - elapsed
+}
+
+/// 纯函数：根据本地 `HH:MM:SS` 计算距次日零点的剩余秒数（闰秒 `sec == 60` 安全钳制）。
+pub(crate) fn seconds_until_midnight_from_hms(hour: i32, min: i32, sec: i32) -> u64 {
+    let h = hour.clamp(0, 23) as u64;
+    let m = min.clamp(0, 59) as u64;
+    let s = sec.clamp(0, 59) as u64;
+    let elapsed = h * 3_600 + m * 60 + s;
+    86_400 - elapsed
+}
+
 /// 当前 UTC Unix 秒数；系统时钟不可用时返回 0。
 pub fn current_unix_secs() -> i64 {
     SystemTime::now()
@@ -328,6 +354,14 @@ mod unix {
     pub(super) fn local_time_label(ms: i64) -> Option<String> {
         let tm = tm_at(ms.div_euclid(1_000))?;
         Some(format!("{:02}:{:02}", tm.tm_hour, tm.tm_min))
+    }
+
+    /// 距离下一个本地零点的剩余秒数（范围 `1..=86_400`）；`localtime_r` 失败时返回 None。
+    pub(super) fn seconds_until_next_local_midnight() -> Option<u64> {
+        let tm = local_tm()?;
+        Some(super::seconds_until_midnight_from_hms(
+            tm.tm_hour, tm.tm_min, tm.tm_sec,
+        ))
     }
 
     /// 当前时刻的 `struct tm` 副本。

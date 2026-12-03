@@ -14,7 +14,7 @@ mod environment;
 pub use environment::{
     EnvironmentFacts, current_unix_secs, current_utc_timestamp, format_relative_time,
     format_utc_timestamp_secs, local_datetime, local_time_label, network_available, os_name,
-    timezone_name,
+    seconds_until_next_local_midnight, timezone_name,
 };
 
 mod executable;

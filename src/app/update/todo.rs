@@ -376,12 +376,49 @@ pub fn begin_todo_edit(state: &mut AppState, target: TodoEditTarget) -> bool {
     true
 }
 
+/// Todo 跨日零点唤醒截止时间：临近本地零点精准在 `00:00:01` 唤醒，并封顶 60s
+/// 以兜底 macOS/Linux 系统休眠导致 `Instant` 暂停后醒来未触发 FocusGained 的场景。
+pub fn todo_day_rollover_deadline(now: Instant) -> Instant {
+    const TODO_CLOCK_POLL_CAP: std::time::Duration = std::time::Duration::from_secs(60);
+    let secs = crate::platform::seconds_until_next_local_midnight().saturating_add(1);
+    now + std::time::Duration::from_secs(secs).min(TODO_CLOCK_POLL_CAP)
+}
+
+/// 校对 Todo 面板今日日期基准；跨日时按「智能跟随 + 编辑/拖拽保护」策略推进，返回是否变化。
+pub fn sync_todo_today_date(state: &mut AppState) -> bool {
+    let today = crate::db::todo::today_date();
+    sync_todo_today_date_to(state, &today)
+}
+
+/// 可注入目标日期的纯状态跨日同步（便于单元测试覆盖跨日/历史日/编辑中/拖拽中）。
+pub(crate) fn sync_todo_today_date_to(state: &mut AppState, today: &str) -> bool {
+    if today.is_empty() || state.todo.today_date() == today {
+        return false;
+    }
+    // 跨日瞬间若正在行内编辑或拖拽排序：暂缓切换，避免 select_date 丢弃未保存草稿或破坏拖拽索引；
+    // 编辑提交/取消或松手后的下一轮事件循环 tick 会立刻完成补同步。
+    if state.todo.is_editing() || state.todo_drag.is_some() {
+        return false;
+    }
+    let was_viewing_today = state.todo.is_viewing_today();
+    state.todo.set_today_date(today);
+    if was_viewing_today {
+        // 跟随切换了 selected_date：同步清理指向旧日期行索引的瞬态交互指针。
+        state.todo_row_click = None;
+        state.todo_hover = None;
+        state.todo_scroll_drag = None;
+        state.todo_input_drag = false;
+    }
+    true
+}
+
 /// 启动加载：按当前激活工作区对齐初始作用域后整体替换列表并重置选中/视口/编辑/撤销槽。
 pub fn apply_todo_list(state: &mut AppState, items: Vec<TodoRecord>) {
     if *state.todo.scope_mode() == crate::app::state::todo::TodoScopeMode::FollowWorkspace {
         let target = desired_workspace_scope(state);
         state.todo.select_scope(target);
     }
+    sync_todo_today_date(state);
     state.todo.replace(items);
     state.todo_scroll_drag = None;
     state.todo_hover = None;
