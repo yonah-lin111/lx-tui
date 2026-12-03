@@ -337,6 +337,7 @@ fn render_item(
             badge,
             badge_style,
             line1,
+            line1_type_prefix,
             bind_tag,
             bind_tag_style,
             sub1,
@@ -382,7 +383,12 @@ fn render_item(
                         let max_line1_w = avail.saturating_sub(tag_w + COLUMN_GAP);
                         let clipped = text::truncate_to_width(line1, max_line1_w);
                         let clipped_w = clipped.width();
-                        meta_spans.push(Span::styled(clipped, *text_style));
+                        push_typed_text_spans(
+                            &mut meta_spans,
+                            clipped,
+                            *line1_type_prefix,
+                            *text_style,
+                        );
                         let pad = avail.saturating_sub(clipped_w + tag_w);
                         if pad > 0 {
                             meta_spans.push(Span::raw(" ".repeat(pad)));
@@ -391,7 +397,12 @@ fn render_item(
                     } else {
                         let clipped = text::truncate_to_width(line1, avail);
                         if !clipped.is_empty() {
-                            meta_spans.push(Span::styled(clipped, *text_style));
+                            push_typed_text_spans(
+                                &mut meta_spans,
+                                clipped,
+                                *line1_type_prefix,
+                                *text_style,
+                            );
                         }
                     }
                 }
@@ -419,13 +430,23 @@ fn render_item(
                     let text_max = sub_rem - sub.suffix.width();
                     let clipped = text::truncate_to_width(sub.text, text_max);
                     if !clipped.is_empty() {
-                        sub_spans.push(Span::styled(clipped, *text_style));
+                        push_typed_text_spans(
+                            &mut sub_spans,
+                            clipped,
+                            sub.type_prefix,
+                            *text_style,
+                        );
                     }
                     sub_spans.push(Span::styled(sub.suffix, *suffix_style));
                 } else if !sub.text.is_empty() {
                     let clipped = text::truncate_to_width(sub.text, sub_rem);
                     if !clipped.is_empty() {
-                        sub_spans.push(Span::styled(clipped, *text_style));
+                        push_typed_text_spans(
+                            &mut sub_spans,
+                            clipped,
+                            sub.type_prefix,
+                            *text_style,
+                        );
                     }
                 } else if !sub.suffix.is_empty() && sub_rem >= sub.suffix.width() {
                     sub_spans.push(Span::styled(sub.suffix, *suffix_style));
@@ -435,4 +456,30 @@ fn render_item(
             Paragraph::new(lines).style(row_style).render(inner, buf);
         }
     }
+}
+
+/// 将带可选 `<type>:` 前缀着色的文本拆成 1–2 个 Span 追加到行尾（按字符边界切分，安全兼容截断与宽字符）。
+fn push_typed_text_spans(
+    spans: &mut Vec<Span<'_>>,
+    text: String,
+    type_prefix: Option<(usize, Style)>,
+    text_style: Style,
+) {
+    if let Some((prefix_chars, prefix_style)) = type_prefix
+        && prefix_chars > 0
+    {
+        let split = text
+            .char_indices()
+            .nth(prefix_chars)
+            .map_or(text.len(), |(byte, _)| byte);
+        let (head, rest) = text.split_at(split);
+        if !head.is_empty() {
+            spans.push(Span::styled(head.to_string(), prefix_style));
+        }
+        if !rest.is_empty() {
+            spans.push(Span::styled(rest.to_string(), text_style));
+        }
+        return;
+    }
+    spans.push(Span::styled(text, text_style));
 }

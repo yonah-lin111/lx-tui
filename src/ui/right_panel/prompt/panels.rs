@@ -12,7 +12,7 @@ use crate::ui::widgets::command_panel::{self, CommandItem, CommandPanelView, Pan
 
 mod slash;
 
-use self::slash::{SlashRow, render_slash_panel, slash_row_items};
+use self::slash::{SlashRow, render_slash_panel_with_types, slash_row_items};
 pub use self::slash::{slash_item_at, slash_layout, slash_panel_rect, slash_tab_at};
 #[cfg(test)]
 use self::slash::{slash_items, slash_panel_data};
@@ -219,9 +219,25 @@ pub fn refer_panel_rect(prompt: &Prompt, area: Rect) -> Option<Rect> {
 /// 提及条目父路径可用宽度：面板最宽占满文本区，扣除两侧边框、滚动条列与行内前导空格。
 const MENTION_DETAIL_MARGIN: usize = crate::ui::mention::MENTION_DETAIL_MARGIN;
 
+/// 绘制浮层面板（使用默认内置 Todo 类型配色，供单测复用）。
+#[cfg(test)]
+pub(super) fn render_panels(buf: &mut Buffer, area: Rect, prompt: &Prompt) {
+    render_panels_with_todo_types(
+        buf,
+        area,
+        prompt,
+        &crate::config::todo::TodoTypesConfig::default(),
+    );
+}
+
 /// 绘制浮层面板：粘贴选择优先，其次文件提及、字母快捷、斜杠命令，最后块命令；
 /// 状态由 app 层维护，这里只做只读映射。
-pub(super) fn render_panels(buf: &mut Buffer, area: Rect, prompt: &Prompt) {
+pub(super) fn render_panels_with_todo_types(
+    buf: &mut Buffer,
+    area: Rect,
+    prompt: &Prompt,
+    todo_types: &crate::config::todo::TodoTypesConfig,
+) {
     let area = panel_content_area(area);
     if let Some(data) = paste_panel_data(prompt) {
         let items = paste_items(&data);
@@ -238,7 +254,7 @@ pub(super) fn render_panels(buf: &mut Buffer, area: Rect, prompt: &Prompt) {
         command_panel::render(area, buf, &refer_view(&items, &data));
         return;
     }
-    if render_slash_panel(buf, area, prompt) {
+    if render_slash_panel_with_types(buf, area, prompt, todo_types) {
         return;
     }
     let Some(data) = block_panel_data(prompt) else {

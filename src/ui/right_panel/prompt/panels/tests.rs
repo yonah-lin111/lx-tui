@@ -303,6 +303,7 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
                 prefix: "    ",
                 text,
                 suffix: "",
+                ..
             }),
             sub2: None,
             text_style,
@@ -319,6 +320,7 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
                 prefix: "    └─ ",
                 text: "two b",
                 suffix: "",
+                ..
             }),
             sub2: None,
             ..
@@ -334,11 +336,13 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
                 prefix: "    ├─ ",
                 text: "second member",
                 suffix: "",
+                ..
             }),
             sub2: Some(TreeSubLine {
                 prefix: "    └─ ",
                 text: "third member",
                 suffix: " (+2)",
+                ..
             }),
             ..
         }
@@ -540,6 +544,7 @@ fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
                     prefix,
                     text: line2,
                     suffix: "",
+                    ..
                 }),
             sub2: None,
             ..
@@ -1162,4 +1167,108 @@ fn mention_all_tabs_prefix_detail_with_tree_last_and_align_with_label() {
             lines[label_idx], detail_line
         );
     }
+}
+
+#[test]
+fn add_todo_chooser_highlights_builtin_and_custom_type_prefixes() {
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry, TodoChooserMember};
+    use crate::config::todo::{CustomTodoType, TodoTypeColor, TodoTypesConfig};
+    use crate::db::PromptTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoStatus};
+    use crate::ui::style;
+    use ratatui::style::Modifier;
+
+    let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
+    editor.resize(50, 24);
+    editor.insert_str("/addTodo");
+    assert!(editor.slash_confirm());
+    editor.set_todo_chooser_entries(vec![
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Group("g-types".into()),
+            status: TodoStatus::Todo,
+            priority: TodoPriority::P1,
+            members: vec![
+                TodoChooserMember {
+                    priority: TodoPriority::P1,
+                    text: "bug: fix crash".into(),
+                },
+                TodoChooserMember {
+                    priority: TodoPriority::P2,
+                    text: "add: export button".into(),
+                },
+                TodoChooserMember {
+                    priority: TodoPriority::P2,
+                    text: "ops: deploy script".into(),
+                },
+            ],
+            bind_state: TodoBindState::Unbound,
+        }),
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Item("t-done".into()),
+            status: TodoStatus::Done,
+            priority: TodoPriority::P2,
+            members: vec![TodoChooserMember {
+                priority: TodoPriority::P2,
+                text: "add: already shipped".into(),
+            }],
+            bind_state: TodoBindState::Unbound,
+        }),
+    ]);
+
+    let custom_types = TodoTypesConfig {
+        custom_types: vec![CustomTodoType {
+            name: "ops".into(),
+            color: TodoTypeColor::Purple,
+        }],
+    };
+    let area = Rect::new(0, 0, 50, 24);
+    let mut buf = Buffer::empty(area);
+    render_panels_with_todo_types(&mut buf, area, &editor, &custom_types);
+
+    let find_row = |needle: &str| -> (u16, u16) {
+        for y in 0..area.height {
+            let line: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+            if let Some(byte_idx) = line.find(needle) {
+                let col = u16::try_from(line[..byte_idx].chars().count()).expect("col");
+                return (col, y);
+            }
+        }
+        panic!("missing {needle:?} in rendered buffer");
+    };
+
+    // 第 1 项被选中：`<type>:` 保留类型前景色，同时继承选中行底色；普通正文保持正文前景。
+    let (bug_x, bug_y) = find_row("bug: fix crash");
+    let bug_style = style::todo_type_prefix(TodoTypeColor::Red, TodoStatus::Todo, false);
+    assert_eq!(buf[(bug_x, bug_y)].fg, bug_style.fg.expect("bug fg"));
+    assert_eq!(buf[(bug_x + 3, bug_y)].fg, bug_style.fg.expect("colon fg"));
+    assert_eq!(
+        buf[(bug_x, bug_y)].bg,
+        style::overlay_selection().bg.expect("sel bg")
+    );
+    assert_eq!(
+        buf[(bug_x + 5, bug_y)].fg,
+        style::overlay_selection().fg.expect("body fg")
+    );
+
+    let (add_x, add_y) = find_row("add: export button");
+    let add_style = style::todo_type_prefix(TodoTypeColor::Emerald, TodoStatus::Todo, false);
+    assert_eq!(buf[(add_x, add_y)].fg, add_style.fg.expect("add fg"));
+
+    let (ops_x, ops_y) = find_row("ops: deploy script");
+    let ops_style = style::todo_type_prefix(TodoTypeColor::Purple, TodoStatus::Todo, false);
+    assert_eq!(buf[(ops_x, ops_y)].fg, ops_style.fg.expect("ops fg"));
+
+    // 已完成条目：`add:` 仍带绿色前景且叠加 DIM + CROSSED_OUT。
+    let (done_x, done_y) = find_row("add: already shipped");
+    let done_style = style::todo_type_prefix(TodoTypeColor::Emerald, TodoStatus::Done, false);
+    assert_eq!(
+        buf[(done_x, done_y)].fg,
+        done_style.fg.expect("done add fg")
+    );
+    assert!(buf[(done_x, done_y)].modifier.contains(Modifier::DIM));
+    assert!(
+        buf[(done_x, done_y)]
+            .modifier
+            .contains(Modifier::CROSSED_OUT)
+    );
 }

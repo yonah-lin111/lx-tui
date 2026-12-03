@@ -24,6 +24,7 @@ const TODO_CHOOSER_SINGLE_CONT: &str = "    ";
 pub(super) struct SlashRowSubLine {
     prefix: &'static str,
     text: String,
+    type_prefix: Option<(usize, ratatui::style::Style)>,
     suffix: String,
 }
 
@@ -32,6 +33,7 @@ impl SlashRowSubLine {
         TreeSubLine {
             prefix: self.prefix,
             text: self.text.as_str(),
+            type_prefix: self.type_prefix,
             suffix: self.suffix.as_str(),
         }
     }
@@ -45,6 +47,7 @@ pub(super) struct SlashTodoTree {
     badge: &'static str,
     badge_style: ratatui::style::Style,
     line1: String,
+    line1_type_prefix: Option<(usize, ratatui::style::Style)>,
     bind_tag: &'static str,
     bind_tag_style: ratatui::style::Style,
     sub1: Option<SlashRowSubLine>,
@@ -78,8 +81,21 @@ pub(super) struct SlashPanelData {
     pub(super) tabs: Option<[command_panel::PanelTab<'static>; 2]>,
 }
 
-/// 斜杠命令面板渲染数据；面板未打开或光标滚出视口返回 None。
+/// 斜杠命令面板渲染数据（使用默认内置 Todo 类型色板，供布局命中与单测复用）；面板未打开或光标滚出视口返回 None。
 pub(super) fn slash_panel_data(prompt: &Prompt, panel_width: u16) -> Option<SlashPanelData> {
+    slash_panel_data_with_types(
+        prompt,
+        panel_width,
+        &crate::config::todo::TodoTypesConfig::default(),
+    )
+}
+
+/// 携带 Todo 类型色板的斜杠命令面板渲染数据；面板未打开或光标滚出视口返回 None。
+pub(super) fn slash_panel_data_with_types(
+    prompt: &Prompt,
+    panel_width: u16,
+    todo_types: &crate::config::todo::TodoTypesConfig,
+) -> Option<SlashPanelData> {
     use crate::app::markdown::{SlashPanelKind, TodoChooserTab};
     use unicode_width::UnicodeWidthStr;
     let panel = prompt.slash_panel()?;
@@ -135,7 +151,7 @@ pub(super) fn slash_panel_data(prompt: &Prompt, panel_width: u16) -> Option<Slas
         rows: panel
             .items()
             .iter()
-            .map(|item| slash_row(item, content_avail))
+            .map(|item| slash_row(item, content_avail, todo_types))
             .collect(),
         active: panel.active(),
         current,
@@ -149,8 +165,25 @@ pub(super) fn slash_panel_data(prompt: &Prompt, panel_width: u16) -> Option<Slas
     })
 }
 
+/// 匹配单条 Todo 文本行首 `<type>:` 前缀并返回 `(前缀字符数, 着色样式)`；未命中返回 `None`。
+fn match_todo_type_prefix(
+    raw: &str,
+    status: crate::db::todo::TodoStatus,
+    todo_types: &crate::config::todo::TodoTypesConfig,
+) -> Option<(usize, ratatui::style::Style)> {
+    let (entry, len) = todo_types.match_prefix(raw)?;
+    Some((
+        len,
+        crate::ui::style::todo_type_prefix(entry.color, status, false),
+    ))
+}
+
 /// 单条候选的渲染行：`/addTodo` 选择器采用树形同款对齐（无日期、无 `[todo]` 标签）。
-fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> SlashRow {
+fn slash_row(
+    item: &crate::app::markdown::SlashItem,
+    content_avail: usize,
+    todo_types: &crate::config::todo::TodoTypesConfig,
+) -> SlashRow {
     use crate::app::markdown::{CommandSource, SlashInsertion, TodoBindState};
     use crate::db::PromptTodoBinding;
     use crate::db::todo::TodoStatus;
@@ -235,55 +268,76 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                     0
                 };
                 let first_w = head_avail.saturating_sub(tag_reserve).max(1);
-                let (line1, sub1, sub2) = if matches!(entry.binding, PromptTodoBinding::Group(_)) {
-                    let line1 = text::truncate_to_width(first_raw, first_w);
-                    let sub1 = entry.members.get(1).map(|m1| {
-                        let prefix = if entry.members.len() >= 3 {
-                            TODO_CHOOSER_CHILD_MIDDLE
-                        } else {
-                            TODO_CHOOSER_CHILD_LAST
-                        };
-                        let child_w = content_avail.saturating_sub(prefix.width()).max(1);
-                        SlashRowSubLine {
-                            prefix,
-                            text: text::truncate_to_width(&m1.text, child_w),
-                            suffix: String::new(),
-                        }
-                    });
-                    let sub2 = entry.members.get(2).map(|m2| {
-                        let prefix = TODO_CHOOSER_CHILD_LAST;
-                        let suffix = if entry.members.len() > 3 {
-                            format!(" (+{})", entry.members.len() - 3)
-                        } else {
-                            String::new()
-                        };
-                        let third_w = content_avail
-                            .saturating_sub(prefix.width() + suffix.width())
+                let (line1, line1_type_prefix, sub1, sub2) =
+                    if matches!(entry.binding, PromptTodoBinding::Group(_)) {
+                        let line1 = text::truncate_to_width(first_raw, first_w);
+                        let line1_type_prefix =
+                            match_todo_type_prefix(first_raw, entry.status, todo_types);
+                        let sub1 = entry.members.get(1).map(|m1| {
+                            let prefix = if entry.members.len() >= 3 {
+                                TODO_CHOOSER_CHILD_MIDDLE
+                            } else {
+                                TODO_CHOOSER_CHILD_LAST
+                            };
+                            let child_w = content_avail.saturating_sub(prefix.width()).max(1);
+                            SlashRowSubLine {
+                                prefix,
+                                text: text::truncate_to_width(&m1.text, child_w),
+                                type_prefix: match_todo_type_prefix(
+                                    &m1.text,
+                                    entry.status,
+                                    todo_types,
+                                ),
+                                suffix: String::new(),
+                            }
+                        });
+                        let sub2 = entry.members.get(2).map(|m2| {
+                            let prefix = TODO_CHOOSER_CHILD_LAST;
+                            let suffix = if entry.members.len() > 3 {
+                                format!(" (+{})", entry.members.len() - 3)
+                            } else {
+                                String::new()
+                            };
+                            let third_w = content_avail
+                                .saturating_sub(prefix.width() + suffix.width())
+                                .max(1);
+                            SlashRowSubLine {
+                                prefix,
+                                text: text::truncate_to_width(&m2.text, third_w),
+                                type_prefix: match_todo_type_prefix(
+                                    &m2.text,
+                                    entry.status,
+                                    todo_types,
+                                ),
+                                suffix,
+                            }
+                        });
+                        (line1, line1_type_prefix, sub1, sub2)
+                    } else {
+                        let cont_w = content_avail
+                            .saturating_sub(TODO_CHOOSER_SINGLE_CONT.width())
                             .max(1);
-                        SlashRowSubLine {
-                            prefix,
-                            text: text::truncate_to_width(&m2.text, third_w),
-                            suffix,
-                        }
-                    });
-                    (line1, sub1, sub2)
-                } else {
-                    let cont_w = content_avail
-                        .saturating_sub(TODO_CHOOSER_SINGLE_CONT.width())
-                        .max(1);
-                    let wrapped = crate::app::prompt::geometry::wrap_clamped_indented(
-                        first_raw, first_w, cont_w, 2,
-                    );
-                    let line1 = wrapped.first().cloned().unwrap_or_default();
-                    let sub1 = wrapped.get(1).filter(|line| !line.is_empty()).map(|line| {
-                        SlashRowSubLine {
-                            prefix: TODO_CHOOSER_SINGLE_CONT,
-                            text: line.clone(),
-                            suffix: String::new(),
-                        }
-                    });
-                    (line1, sub1, None)
-                };
+                        let wrapped = crate::app::prompt::geometry::wrap_clamped_indented(
+                            first_raw, first_w, cont_w, 2,
+                        );
+                        let line1 = wrapped.first().cloned().unwrap_or_default();
+                        let full_type_prefix =
+                            match_todo_type_prefix(first_raw, entry.status, todo_types);
+                        let line1_chars = line1.chars().count();
+                        let sub1 = wrapped.get(1).filter(|line| !line.is_empty()).map(|line| {
+                            let cont_prefix = full_type_prefix.and_then(|(len, style)| {
+                                let rem = len.saturating_sub(line1_chars);
+                                (rem > 0).then_some((rem, style))
+                            });
+                            SlashRowSubLine {
+                                prefix: TODO_CHOOSER_SINGLE_CONT,
+                                text: line.clone(),
+                                type_prefix: cont_prefix,
+                                suffix: String::new(),
+                            }
+                        });
+                        (line1, full_type_prefix, sub1, None)
+                    };
                 SlashRow::TodoTree(Box::new(SlashTodoTree {
                     status,
                     status_style,
@@ -291,6 +345,7 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                     badge,
                     badge_style,
                     line1,
+                    line1_type_prefix,
                     bind_tag,
                     bind_tag_style,
                     sub1,
@@ -344,6 +399,7 @@ pub(super) fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
                 badge: tree.badge,
                 badge_style: tree.badge_style,
                 line1: tree.line1.as_str(),
+                line1_type_prefix: tree.line1_type_prefix,
                 bind_tag: tree.bind_tag,
                 bind_tag_style: tree.bind_tag_style,
                 sub1: tree.sub1.as_ref().map(SlashRowSubLine::as_tree_sub_line),
@@ -381,8 +437,13 @@ fn slash_view<'a>(
 }
 
 /// 绘制斜杠命令面板（调用方已通过 `panel_content_area` 缩进）；面板未打开或光标滚出视口时返回 `false`。
-pub(super) fn render_slash_panel(buf: &mut Buffer, area: Rect, prompt: &Prompt) -> bool {
-    let Some(data) = slash_panel_data(prompt, area.width) else {
+pub(super) fn render_slash_panel_with_types(
+    buf: &mut Buffer,
+    area: Rect,
+    prompt: &Prompt,
+    todo_types: &crate::config::todo::TodoTypesConfig,
+) -> bool {
+    let Some(data) = slash_panel_data_with_types(prompt, area.width, todo_types) else {
         return false;
     };
     let items = slash_items(&data);

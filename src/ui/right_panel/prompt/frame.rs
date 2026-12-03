@@ -371,12 +371,13 @@ pub(crate) fn render_body(
             state.prompt_tree_hover,
         ),
         PromptMode::Editor => {
-            super::render_with_paste_items(
+            super::render_with_config(
                 text_area,
                 frame.buffer_mut(),
                 &state.prompt,
                 state.selection_for(state.prompt.id()),
                 &state.paste_config.custom_items,
+                state.todo.types(),
             );
             None
         }

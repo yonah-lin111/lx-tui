@@ -37,6 +37,8 @@ pub struct TreeSubLine<'a> {
     /// 行首固定前缀（单条续行 `"    "`；聚合组子项 `"    ├─ "` / `"    └─ "`）。
     pub prefix: &'a str,
     pub text: &'a str,
+    /// 行首 `<type>:` 前缀高亮（字符数 + 样式）；未命中为 `None`。
+    pub type_prefix: Option<(usize, Style)>,
     /// 可选尾部溢出提示（如 `" (+2)"`，无溢出为 `""`）。
     pub suffix: &'a str,
 }
@@ -73,6 +75,8 @@ pub enum CommandItem<'a> {
         badge_style: Style,
         /// 第 1 行正文（紧跟 `[ ] P(n) `）。
         line1: &'a str,
+        /// 第 1 行行首 `<type>:` 前缀高亮（字符数 + 样式）；未命中为 `None`。
+        line1_type_prefix: Option<(usize, Style)>,
         /// 第 1 行右端可选绑定标签（`"[current]"` / `"[bound]"`，未绑定为空串 `""`）。
         bind_tag: &'a str,
         bind_tag_style: Style,

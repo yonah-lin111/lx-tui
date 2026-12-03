@@ -11,7 +11,7 @@ pub mod tree;
 
 pub use header::*;
 
-use self::panels::render_panels;
+use self::panels::render_panels_with_todo_types;
 pub use self::panels::{
     command_panel_contains, mention_item_at, mention_layout, mention_panel_rect, mention_tab_at,
     panel_item_at, panel_layout, panel_rect, paste_item_at, paste_layout, paste_panel_rect,
@@ -200,13 +200,32 @@ pub fn render(area: Rect, buf: &mut Buffer, prompt: &Prompt, selection: Option<&
     render_with_paste_items(area, buf, prompt, selection, &[]);
 }
 
-/// 携带自定义粘贴项色板渲染 prompt 文本区（生产主路径）。
+/// 携带自定义粘贴项色板渲染 prompt 文本区（默认内置 Todo 类型色板，供 Docs 与测试复用）。
 pub fn render_with_paste_items(
     area: Rect,
     buf: &mut Buffer,
     prompt: &Prompt,
     selection: Option<&Selection>,
     custom_paste_items: &[crate::config::paste::CustomPasteItem],
+) {
+    render_with_config(
+        area,
+        buf,
+        prompt,
+        selection,
+        custom_paste_items,
+        &crate::config::todo::TodoTypesConfig::default(),
+    );
+}
+
+/// 携带自定义粘贴项与 Todo 类型色板渲染 prompt 文本区（Prompt 生产主路径）。
+pub fn render_with_config(
+    area: Rect,
+    buf: &mut Buffer,
+    prompt: &Prompt,
+    selection: Option<&Selection>,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+    todo_types: &crate::config::todo::TodoTypesConfig,
 ) {
     if area.width == 0 || area.height == 0 {
         return;
@@ -299,7 +318,7 @@ pub fn render_with_paste_items(
     if prompt.text().is_empty() {
         paint_placeholder(buf, area, templates);
     }
-    render_panels(buf, area, prompt);
+    render_panels_with_todo_types(buf, area, prompt, todo_types);
 }
 
 /// 空内容输入说明：内容区首行左侧暗色占位，超出宽度的部分裁剪。
