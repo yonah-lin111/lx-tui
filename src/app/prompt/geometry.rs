@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthChar;
 
 use crate::app::state::todo::ResolvedTodoBinding;
-use crate::db::todo::{TodoPriority, TodoStatus};
+use crate::db::todo::TodoStatus;
 use crate::tiling::pane_inner_rect;
 
 use super::{MAX_RECENT_PAGES, RECENT_MIN_VISIBLE_ENTRIES};
@@ -29,8 +29,6 @@ pub const PROMPT_TODO_MAX_ITEM_ROWS: usize = 3;
 pub const PROMPT_TODO_TEXT_OFFSET: u16 = 1;
 /// 底部固定 Todo 栏树形连线槽宽（`"├─ "` / `"└─ "` / `"│  "` / `"   "`）。
 pub const PROMPT_TODO_GROUP_BRANCH_WIDTH: u16 = 3;
-/// 合并组内优先级徽标 + 间隔的固定列宽（`"P0 "` = 3 列）。
-pub const PROMPT_TODO_PRIORITY_WIDTH: u16 = 3;
 
 /// 主视图、可选 `recent` 抽屉与可选底部固定 Todo 栏的上下分割几何。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,15 +58,13 @@ pub struct PromptBodySplit {
 /// 底部固定 Todo 栏的单行视觉布局（app 算高度、ui 渲染与命中唯一真源）。
 ///
 /// 分割线始终保留摘要 `├todo · [ ] · P(n)───[▼]┤`；单条正文保持无前缀居中，
-/// 合并组各成员首行额外携带自身 `P(n)` 徽标与 `├─` / `└─` 连接符。
+/// 合并组首条首行无连线（续行补 `│  ` / `   `），子项携带 `├─ ` / `└─ `（续行 `│  ` / `   `）构成纯树形结构。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoundTodoRow {
     Missing,
     Item {
         text: String,
         status: TodoStatus,
-        /// 仅合并组各成员首行携带自身优先级徽标；单条与所有续行为 `None`。
-        priority: Option<TodoPriority>,
         grouped: bool,
         /// 位于块左缘 `block_x` 的 3 列树形连接符（`""` / `"├─ "` / `"└─ "` / `"│  "` / `"   "`）。
         branch: &'static str,
@@ -82,24 +78,16 @@ pub enum BoundTodoRow {
 }
 
 impl BoundTodoRow {
-    /// 正文起点相对内容块左缘 `block_x` 的列偏移（覆盖 `branch` 与 `priority` 徽标，选区与复制自动排除）。
+    /// 正文起点相对内容块左缘 `block_x` 的列偏移（覆盖 `branch`，选区与复制自动排除）。
     pub fn text_offset(&self) -> u16 {
         match self {
             Self::Missing => 0,
-            Self::Item {
-                branch, priority, ..
-            } => {
-                let branch_w = if branch.is_empty() {
+            Self::Item { branch, .. } => {
+                if branch.is_empty() {
                     0
                 } else {
                     PROMPT_TODO_GROUP_BRANCH_WIDTH
-                };
-                let badge_w = if priority.is_some() {
-                    PROMPT_TODO_PRIORITY_WIDTH
-                } else {
-                    0
-                };
-                branch_w.saturating_add(badge_w)
+                }
             }
         }
     }
@@ -129,7 +117,6 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
                 rows.push(BoundTodoRow::Item {
                     text,
                     status: record.status,
-                    priority: None,
                     grouped: false,
                     branch: "",
                     hard_break,
@@ -141,22 +128,15 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
         ResolvedTodoBinding::Group { records, .. } => {
             let count = records.len();
             let base_w = width.saturating_sub(usize::from(PROMPT_TODO_TEXT_OFFSET));
-            let head_w = base_w
-                .saturating_sub(usize::from(PROMPT_TODO_PRIORITY_WIDTH))
-                .max(1);
-            let child_first_w = base_w
-                .saturating_sub(usize::from(
-                    PROMPT_TODO_GROUP_BRANCH_WIDTH + PROMPT_TODO_PRIORITY_WIDTH,
-                ))
-                .max(1);
-            let child_cont_w = base_w
+            let head_first_w = base_w.max(1);
+            let indented_w = base_w
                 .saturating_sub(usize::from(PROMPT_TODO_GROUP_BRANCH_WIDTH))
                 .max(1);
             for (member_idx, record) in records.iter().enumerate() {
                 let (first_w, cont_w) = if member_idx == 0 {
-                    (head_w, head_w)
+                    (head_first_w, indented_w)
                 } else {
-                    (child_first_w, child_cont_w)
+                    (indented_w, indented_w)
                 };
                 let lines = wrap_todo_lines_indented(
                     &record.text,
@@ -166,11 +146,9 @@ pub fn bound_todo_layout(resolved: &ResolvedTodoBinding, content_width: u16) -> 
                 );
                 for (line_idx, (text, hard_break, prefix_offset)) in lines.into_iter().enumerate() {
                     let branch = group_branch_glyph(member_idx, count, line_idx);
-                    let priority = (line_idx == 0).then_some(record.priority);
                     rows.push(BoundTodoRow::Item {
                         text,
                         status: record.status,
-                        priority,
                         grouped: true,
                         branch,
                         hard_break,

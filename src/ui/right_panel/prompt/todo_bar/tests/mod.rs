@@ -5,8 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
 use crate::app::prompt::geometry::{
-    BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_BRANCH_WIDTH, PROMPT_TODO_PRIORITY_WIDTH,
-    bound_todo_layout,
+    BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_BRANCH_WIDTH, bound_todo_layout,
 };
 use crate::app::prompt::todo_selection::{TodoBarSelection, TodoTextPos};
 use crate::app::state::todo::ResolvedTodoBinding;
@@ -329,31 +328,19 @@ fn renders_group_tree_with_flush_right_collapse_and_jump_buttons() {
     assert!(btn_cell.modifier.contains(ratatui::style::Modifier::BOLD));
     assert!(!btn_cell.modifier.contains(ratatui::style::Modifier::DIM));
 
-    // 正文区按整栏内宽 38 列整体水平居中：最宽行 "└─ P0 Second step" 宽 6 + 11 = 17，offset = (38 - 17) / 2 = 10。
+    // 正文区按整栏内宽 38 列整体水平居中：最宽行 "└─ Second step" 宽 3 + 11 = 14，offset = (38 - 14) / 2 = 12。
     let paint = paint_area(divider, area, layout.rows.len(), 3);
     let block_x = todo_block_start_x(paint, &layout.rows);
-    assert_eq!(block_x, area.x + 10);
+    assert_eq!(block_x, area.x + 12);
     let row0 = line_string(&buf, paint, area.y);
     let row1 = line_string(&buf, paint, area.y + 1);
+    assert!(row0.starts_with(&format!("{:12}First step", "")), "{row0}");
     assert!(
-        row0.starts_with(&format!("{:10}P2 First step", "")),
-        "{row0}"
-    );
-    assert!(
-        row1.starts_with(&format!("{:10}└─ P0 Second step", "")),
+        row1.starts_with(&format!("{:12}└─ Second step", "")),
         "{row1}"
     );
-    for (x, y, prio) in [
-        (block_x, area.y, TodoPriority::P2),
-        (
-            block_x + PROMPT_TODO_GROUP_BRANCH_WIDTH,
-            area.y + 1,
-            TodoPriority::P0,
-        ),
-    ] {
-        let s = style::todo_priority_badge(prio, TodoStatus::InProgress);
-        assert_eq!((Some(buf[(x, y)].fg), Some(buf[(x, y)].bg)), (s.fg, s.bg));
-    }
+    let conn_style = style::todo_group_connector(TodoStatus::InProgress);
+    assert_eq!(Some(buf[(block_x, area.y + 1)].fg), conn_style.fg);
 }
 
 #[test]
@@ -676,19 +663,16 @@ fn centers_grouped_three_items_and_continuation_with_aligned_connectors() {
         None,
     );
 
-    // 整栏内宽 38 列：最宽行 "├─ P0 Middle step longer" 宽 6 + 18 = 24，offset = (38 - 24) / 2 = 7。
+    // 整栏内宽 38 列：最宽行 "├─ Middle step longer" 宽 3 + 18 = 21，offset = (38 - 21) / 2 = 8。
     let paint = paint_area(divider, area, layout.rows.len(), 4);
     let block_x = todo_block_start_x(paint, &layout.rows);
-    assert_eq!(block_x, area.x + 7);
-    assert_eq!(buf[(block_x, area.y)].symbol(), "P");
-    assert_eq!(buf[(block_x + 1, area.y)].symbol(), "2");
+    assert_eq!(block_x, area.x + 8);
+    assert_eq!(buf[(block_x, area.y)].symbol(), "S");
     assert_eq!(buf[(block_x, area.y + 1)].symbol(), "│");
     assert_eq!(buf[(block_x, area.y + 2)].symbol(), "├");
-    assert_eq!(buf[(block_x + 3, area.y + 2)].symbol(), "P");
-    assert_eq!(buf[(block_x + 4, area.y + 2)].symbol(), "0");
+    assert_eq!(buf[(block_x + 3, area.y + 2)].symbol(), "M");
     assert_eq!(buf[(block_x, area.y + 3)].symbol(), "└");
-    assert_eq!(buf[(block_x + 3, area.y + 3)].symbol(), "P");
-    assert_eq!(buf[(block_x + 4, area.y + 3)].symbol(), "1");
+    assert_eq!(buf[(block_x + 3, area.y + 3)].symbol(), "D");
 
     for (idx, first) in ["S", "c", "M", "D"].iter().enumerate() {
         let y = area.y + u16::try_from(idx).unwrap_or(0);
@@ -698,35 +682,35 @@ fn centers_grouped_three_items_and_continuation_with_aligned_connectors() {
         );
     }
 
-    // Done 末项连接符 muted 不带删除线，而自身 P1 徽标遵循 todo_status_done 压暗并加删除线。
+    // Done 末项连接符 muted 不带删除线，正文遵循 todo_status_done 压暗并加删除线。
     let done_conn = &buf[(block_x, area.y + 3)];
     assert!(done_conn.modifier.contains(Modifier::DIM));
     assert!(!done_conn.modifier.contains(Modifier::CROSSED_OUT));
-    let done_badge = &buf[(block_x + 3, area.y + 3)];
-    assert!(done_badge.modifier.contains(Modifier::DIM));
-    assert!(done_badge.modifier.contains(Modifier::CROSSED_OUT));
+    let done_text = &buf[(block_x + 3, area.y + 3)];
+    assert!(done_text.modifier.contains(Modifier::DIM));
+    assert!(done_text.modifier.contains(Modifier::CROSSED_OUT));
 
     assert_eq!(
         line_string(&buf, paint, area.y),
-        format!("{:7}P2 Step one{:20}", "", "")
+        format!("{:8}Step one{:22}", "", "")
     );
     assert_eq!(
         line_string(&buf, paint, area.y + 1),
-        format!("{:7}│  cont{:24}", "", "")
+        format!("{:8}│  cont{:23}", "", "")
     );
     assert_eq!(
         line_string(&buf, paint, area.y + 2),
-        format!("{:7}├─ P0 Middle step longer{:7}", "", "")
+        format!("{:8}├─ Middle step longer{:9}", "", "")
     );
     assert_eq!(
         line_string(&buf, paint, area.y + 3),
-        format!("{:7}└─ P1 Done{:21}", "", "")
+        format!("{:8}└─ Done{:23}", "", "")
     );
 }
 
 #[test]
 fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
-    // 1. 窄宽度聚合组（area 宽 4，首行 P2 占 3 列 + CJK 2 列 = 5 > 4）：回落左沿且不在末列写出半个中文字符。
+    // 1. 窄宽度聚合组（area 宽 4）：首行宽 3 拆出 "中"/"文"，续行 "│  " 占 3 列后只剩 1 列，不在末列写出半个中文字符。
     let panel = Rect::new(0, 0, 6, 10);
     let divider = Rect::new(1, 4, 4, 1);
     let area = Rect::new(1, 5, 4, 3);
@@ -746,11 +730,10 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         false,
         None,
     );
-    assert_eq!(buf[(area.x, area.y)].symbol(), "P");
-    assert_eq!(buf[(area.x + 1, area.y)].symbol(), "2");
+    assert_eq!(buf[(area.x, area.y)].symbol(), "中");
+    assert_eq!(buf[(area.x + 1, area.y)].diff_option, CellDiffOption::Skip);
     assert_eq!(buf[(area.x + 2, area.y)].symbol(), " ");
     assert_eq!(buf[(area.x + 3, area.y)].symbol(), " ");
-    assert_ne!(buf[(area.x + 3, area.y)].diff_option, CellDiffOption::Skip);
     assert_eq!(buf[(area.x, area.y + 1)].symbol(), "│");
     assert_eq!(buf[(area.x + 3, area.y + 1)].symbol(), " ");
     assert_ne!(
@@ -758,7 +741,7 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         CellDiffOption::Skip
     );
     assert_eq!(buf[(area.x, area.y + 2)].symbol(), "└");
-    assert_eq!(buf[(area.x + 3, area.y + 2)].symbol(), "P");
+    assert_eq!(buf[(area.x + 3, area.y + 2)].symbol(), "a");
 
     // 2. 单条右边界 CJK 裁剪："a中文" 在宽 3 内容区仅绘制 "a中"（带 Skip），"文" 被安全截掉。
     let single_panel = Rect::new(0, 0, 5, 6);
@@ -769,7 +752,6 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         rows: vec![BoundTodoRow::Item {
             text: "a中文".into(),
             status: TodoStatus::Todo,
-            priority: None,
             grouped: false,
             branch: "",
             hard_break: true,
@@ -808,7 +790,6 @@ fn narrow_width_falls_back_to_left_and_clips_cjk_without_half_glyph() {
         rows: vec![BoundTodoRow::Item {
             text: "中".into(),
             status: TodoStatus::Todo,
-            priority: None,
             grouped: false,
             branch: "",
             hard_break: true,
@@ -858,8 +839,8 @@ fn scroll_keeps_block_start_x_invariant_across_scroll_offsets() {
     let layout = bound_todo_layout(&resolved, area.width);
     assert_eq!(layout.rows.len(), 4);
 
-    // 整份 layout.rows 最宽行 "P1 Very long first group item" 宽 29，offset = (37 - 29) / 2 = 4。
-    let expected_block_x = area.x + 4;
+    // 整份 layout.rows 最宽行 "Very long first group item" 宽 26，offset = (37 - 26) / 2 = 5。
+    let expected_block_x = area.x + 5;
     assert_eq!(todo_block_start_x(area, &layout.rows), expected_block_x);
 
     let top_buf = render_with(
@@ -873,11 +854,10 @@ fn scroll_keeps_block_start_x_invariant_across_scroll_offsets() {
         false,
         None,
     );
-    assert_eq!(top_buf[(expected_block_x, area.y)].symbol(), "P");
-    assert_eq!(top_buf[(expected_block_x + 1, area.y)].symbol(), "1");
+    assert_eq!(top_buf[(expected_block_x, area.y)].symbol(), "V");
     assert_eq!(top_buf[(expected_block_x, area.y + 1)].symbol(), "├");
 
-    // 滚动到仅含极短条目 ("a", "b") 的底部切片时，起始列仍保持 area.x + 4 不左右抖动。
+    // 滚动到仅含极短条目 ("a", "b") 的底部切片时，起始列仍保持 area.x + 5 不左右抖动。
     let bottom_buf = render_with(
         panel,
         divider,
@@ -893,16 +873,16 @@ fn scroll_keeps_block_start_x_invariant_across_scroll_offsets() {
     assert_eq!(bottom_buf[(expected_block_x, area.y + 1)].symbol(), "└");
     assert_eq!(
         line_string(&bottom_buf, area, area.y),
-        format!("{:4}├─ P0 a{:26}", "", "")
+        format!("{:5}├─ a{:28}", "", "")
     );
     assert_eq!(
         line_string(&bottom_buf, area, area.y + 1),
-        format!("{:4}└─ P2 b{:26}", "", "")
+        format!("{:5}└─ b{:28}", "", "")
     );
 }
 
 #[test]
-fn group_divider_and_per_item_badges_align_across_wraps() {
+fn group_divider_and_tree_rows_align_across_wraps() {
     let panel = Rect::new(0, 0, 44, 14);
     let divider = Rect::new(1, 5, 42, 1);
     let area = Rect::new(1, 6, 41, 6);
@@ -922,7 +902,7 @@ fn group_divider_and_per_item_badges_align_across_wraps() {
     let collapsed = render_with(panel, divider, None, &resolved, &layout, 0, 0, true, None);
     assert!(line_string(&collapsed, panel, divider.y).contains("├todo · [ ] · P0─"));
 
-    // 2. 预填脏背景后绘制展开体，验证非 Done 徽标先行 cell.reset() 且每条续行精准对齐。
+    // 2. 预填脏背景后绘制展开体，验证正文中不再重复绘制 P(n)，且每条续行精准对齐并重置单元格背景。
     let mut buf = Buffer::empty(panel);
     buf.set_style(area, ratatui::style::Style::default().bg(Color::Red));
     render(
@@ -945,22 +925,19 @@ fn group_divider_and_per_item_badges_align_across_wraps() {
 
     let paint = paint_area(divider, area, layout.rows.len(), 6);
     let block_x = todo_block_start_x(paint, &layout.rows);
-    for (idx, expected) in ["P2 h1", "│  h2", "├─ P0 m1", "│  m2", "└─ P1 l1", "   l2"]
+    for (idx, expected) in ["h1", "│  h2", "├─ m1", "│  m2", "└─ l1", "   l2"]
         .iter()
         .enumerate()
     {
         let row = line_string(&buf, paint, area.y + u16::try_from(idx).unwrap_or(0));
         assert!(row.contains(expected), "row {idx} got {row:?}");
+        assert!(!row.contains("P0") && !row.contains("P1") && !row.contains("P2"));
     }
-    for (x, y, prio) in [
-        (block_x, area.y, TodoPriority::P2),
-        (block_x + 3, area.y + 2, TodoPriority::P0),
-        (block_x + 3, area.y + 4, TodoPriority::P1),
+    for (x, y) in [
+        (block_x, area.y),
+        (block_x, area.y + 2),
+        (block_x + 3, area.y + 4),
     ] {
-        assert_eq!(
-            Some(buf[(x, y)].bg),
-            style::todo_priority_badge(prio, TodoStatus::Todo).bg
-        );
         assert_ne!(buf[(x, y)].bg, Color::Red);
     }
 }

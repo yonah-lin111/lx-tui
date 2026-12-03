@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::prompt::geometry::{BoundTodoLayout, BoundTodoRow, PROMPT_TODO_GROUP_BRANCH_WIDTH};
+use crate::app::prompt::geometry::{BoundTodoLayout, BoundTodoRow};
 use crate::app::prompt::todo_selection::{
     TodoBarSelection, TodoTextPos, snap_col, unit_text_range,
 };
@@ -196,7 +196,6 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
         let BoundTodoRow::Item {
             text: row_text,
             status,
-            priority,
             branch,
             item_index,
             prefix_offset,
@@ -215,15 +214,6 @@ pub fn render(buf: &mut Buffer, data: &TodoBarRender<'_>) {
                 style::todo_group_connector(*status),
                 paint_area.right(),
             );
-        }
-        if let Some(prio) = *priority {
-            // 优先级徽标永不吃选区底色；非 Done 先重置单元格防止背景色残留。
-            let badge_x = block_x.saturating_add(if branch.is_empty() {
-                0
-            } else {
-                PROMPT_TODO_GROUP_BRANCH_WIDTH
-            });
-            paint_priority_badge(buf, badge_x, y, prio, *status, paint_area.right());
         }
         let text_x = block_x.saturating_add(visual.text_offset());
         let selected = selection.and_then(|selection| selection.row_range(start + offset));
@@ -319,7 +309,7 @@ pub fn text_cell_at_clamped(
     text_pos(&paint, layout, index, column)
 }
 
-/// 把屏幕列换算成指定正文行的文本列（左侧连接符/优先级徽标吸附到 0，右侧越界吸附到行尾）。
+/// 把屏幕列换算成指定正文行的文本列（左侧连接符吸附到 0，右侧越界吸附到行尾）。
 fn text_pos(
     paint: &Rect,
     layout: &BoundTodoLayout,
@@ -336,7 +326,7 @@ fn text_pos(
     Some(TodoTextPos::new(index, snap_col(text, col)))
 }
 
-/// 屏幕坐标 → 按选区粒度计算 Todo 正文区起止位置；落在连接符/优先级徽标、空白边距或失效占位时返回 None。
+/// 屏幕坐标 → 按选区粒度计算 Todo 正文区起止位置；落在连接符、空白边距或失效占位时返回 None。
 #[allow(clippy::too_many_arguments)]
 pub fn unit_range_at(
     divider: Rect,
@@ -472,7 +462,7 @@ fn paint_body_row(
 /// 计算 Todo 内容块在 `area` 内的整体水平居中起始列。
 ///
 /// 按整份 `layout.rows` 的最大视觉行宽计算（而非仅可见切片），确保上下滚动时整块不左右抖动；
-/// 聚合组通过 `row.text_offset()` 将树形连接符与每行 `P(n)` 徽标计入整块宽度，保证树形连线垂直对齐。
+/// 聚合组通过 `row.text_offset()` 将树形连接符计入整块宽度，保证树形连线垂直对齐。
 pub fn todo_block_start_x(area: Rect, rows: &[BoundTodoRow]) -> u16 {
     let max_width = rows
         .iter()
@@ -552,31 +542,6 @@ fn render_divider_title(
                 style::todo_priority_badge(priority, status),
                 limit_x,
             );
-        }
-    }
-}
-
-/// 绘制合并组行内优先级徽标：未完成条目每格先重置以隔离残留背景，再写入专属前景与底色。
-fn paint_priority_badge(
-    buf: &mut Buffer,
-    x: u16,
-    y: u16,
-    priority: TodoPriority,
-    status: TodoStatus,
-    right: u16,
-) {
-    let badge_style = style::todo_priority_badge(priority, status);
-    for (offset, ch) in priority.as_str().chars().enumerate() {
-        let cell_x = x.saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
-        if cell_x >= right {
-            break;
-        }
-        if let Some(cell) = buf.cell_mut((cell_x, y)) {
-            if status != TodoStatus::Done {
-                cell.reset();
-            }
-            cell.set_char(ch);
-            cell.set_style(badge_style);
         }
     }
 }

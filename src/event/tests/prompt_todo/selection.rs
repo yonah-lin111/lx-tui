@@ -71,7 +71,7 @@ fn drag_across_group_tree_excludes_connectors_from_copied_text() {
     assert_eq!(
         todo_copied(&state, &geo).as_deref(),
         Some("Step one\ncont\nDone"),
-        "连接符 `│ / └─`、`P(n)` 徽标与缩进不进入复制文本，硬换行保留"
+        "连接符 `│ / └─` 与缩进不进入复制文本，硬换行保留"
     );
     assert_copy_shortcut_toast_and_highlight(
         &mut state,
@@ -80,25 +80,25 @@ fn drag_across_group_tree_excludes_connectors_from_copied_text() {
         "Step one\ncont\nDone",
     );
 
-    // 从首条 P1 徽标列拖到末行正文，以及在子项 `└─ P1` 前缀内拖选，均不得把徽标或连接符混入复制文本。
-    let badge_x = row0_x - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
-    drag(&mut state, &geo, (badge_x, row0_y), (row2_x + 3, row2_y));
-    assert_eq!(
-        todo_copied(&state, &geo).as_deref(),
-        Some("Step one\ncont\nDone")
-    );
-    let child_prefix_x = row2_x
-        - crate::app::prompt::geometry::PROMPT_TODO_GROUP_BRANCH_WIDTH
-        - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
+    // 从首条左侧留白拖到末行正文，以及在子项 `└─ ` 连接符内拖选，均不得把连接符混入复制文本。
+    let (_, row1_y) = text_origin(&state, &geo, 1);
+    let child_conn_x = row2_x - crate::app::prompt::geometry::PROMPT_TODO_GROUP_BRANCH_WIDTH;
     drag(
         &mut state,
         &geo,
-        (child_prefix_x, row2_y),
+        (child_conn_x, row1_y),
+        (row2_x + 3, row2_y),
+    );
+    assert_eq!(todo_copied(&state, &geo).as_deref(), Some("cont\nDone"));
+    drag(
+        &mut state,
+        &geo,
+        (child_conn_x, row2_y),
         (row2_x - 1, row2_y),
     );
     assert!(
         todo_copied(&state, &geo).is_none(),
-        "仅在树形符与 P(n) 徽标列内拖选不得产生文本选区"
+        "仅在树形连接符列内拖选不得产生文本选区"
     );
 }
 

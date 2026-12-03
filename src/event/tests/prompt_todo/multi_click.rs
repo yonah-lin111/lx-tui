@@ -55,16 +55,11 @@ fn double_click_selects_words_cjk_single_chars_punct_and_ignores_connectors_or_m
         assert!(state.prompt_todo_selection.is_none(), "Esc 清除双击选区");
     }
 
-    // 3. 双击首条 P1 徽标、子项树形连接符（`├─ `）/ P1 徽标或右侧空白边距不得留下任何选区。
-    let head_badge_x = r0_x - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
-    let child_conn_x = r1_x
-        - crate::app::prompt::geometry::PROMPT_TODO_GROUP_BRANCH_WIDTH
-        - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
-    let child_badge_x = r1_x - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
+    // 3. 双击首条左侧留白、子项树形连接符（`├─ `）或右侧空白边距不得留下任何选区。
+    let child_conn_x = r1_x - crate::app::prompt::geometry::PROMPT_TODO_GROUP_BRANCH_WIDTH;
     for (col, y, label) in [
-        (head_badge_x, r0_y, "head priority badge"),
+        (r0_x - 1, r0_y, "head left margin"),
         (child_conn_x, r1_y, "child connector"),
-        (child_badge_x, r1_y, "child priority badge"),
         (r0_x + 23, r0_y, "right margin"),
     ] {
         state.selection_click = None;
@@ -135,16 +130,8 @@ fn triple_click_selects_logical_line_across_wraps_and_drags_group_items() {
     let (g1_x, g1_y) = text_origin(&gstate, &ggeo, 1);
     let (g2_x, g2_y) = text_origin(&gstate, &ggeo, 2);
 
-    let head_badge_x = g0_x - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
-    let child_conn_x = g1_x
-        - crate::app::prompt::geometry::PROMPT_TODO_GROUP_BRANCH_WIDTH
-        - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
-    let child_badge_x = g1_x - crate::app::prompt::geometry::PROMPT_TODO_PRIORITY_WIDTH;
-    for (col, y) in [
-        (head_badge_x, g0_y),
-        (child_conn_x, g1_y),
-        (child_badge_x, g1_y),
-    ] {
+    let child_conn_x = g1_x - crate::app::prompt::geometry::PROMPT_TODO_GROUP_BRANCH_WIDTH;
+    for (col, y) in [(g0_x - 1, g0_y), (child_conn_x, g1_y)] {
         gstate.selection_click = None;
         multi_click(&mut gstate, &ggeo, 3, col, y);
         assert!(gstate.prompt_todo_selection.is_none());
