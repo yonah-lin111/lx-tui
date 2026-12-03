@@ -437,6 +437,7 @@ async fn run_loop(
         if !remote_mgr.is_empty() {
             remote_mgr.prune_to_live_panes(&state.all_pane_ids().into_iter().collect());
         }
+        remote_mention_mgr.reconcile(state);
         dirty |= chat::apply_title_effects(state, &sender);
         dirty |= chat::apply_recap_effects(state, &sender);
         dirty |= chat::apply_usage_effects(state, persistence);
@@ -741,6 +742,12 @@ async fn run_loop(
                         {
                             git_refresh_monitor.finish_refresh(query_key, result);
                         }
+                        if let AppEvent::RemoteMentionScanned {
+                            prompt, generation, ..
+                        } = message
+                        {
+                            remote_mention_mgr.finish(prompt, generation);
+                        }
                         let host_db = persistence.database_path();
                         let Some(message) = remote::try_handle_remote_event(
                             message,
@@ -751,6 +758,7 @@ async fn run_loop(
                             &sender,
                             host_db.as_deref(),
                         ) else {
+                            remote_mention_mgr.reconcile(state);
                             continue;
                         };
                         handle_app_event(
@@ -760,6 +768,7 @@ async fn run_loop(
                             &mut chat_streams,
                             persistence,
                         );
+                        remote_mention_mgr.reconcile(state);
                     }
                     if wrote_connect || wrote_openclaw {
                         disk_config.mark_synced(state);

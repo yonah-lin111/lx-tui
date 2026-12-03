@@ -54,8 +54,29 @@ pub enum RemoteScanError {
     Failed(String),
 }
 
+/// 确保超时或任务被 `abort()` 时仍向远端发送 `CHANNEL_CLOSE`，避免滞留会话通道耗尽 `MaxSessions`。
+struct CloseChannelOnDrop(Option<russh::ChannelWriteHalf<client::Msg>>);
+
+impl CloseChannelOnDrop {
+    async fn close_now(&mut self) {
+        if let Some(write_half) = self.0.take() {
+            let _ = write_half.close().await;
+        }
+    }
+}
+
+impl Drop for CloseChannelOnDrop {
+    fn drop(&mut self) {
+        if let Some(write_half) = self.0.take() {
+            tokio::spawn(async move {
+                let _ = write_half.close().await;
+            });
+        }
+    }
+}
+
 /// 在已认证的 SSH Handle 上新开独立 `exec` 通道执行命令并受控捕获 stdout/stderr。
-/// 通道在退出或超时后立即关闭，绝不干扰同一连接上的交互式终端通道。
+/// 通道在退出、超时或取消后均会发送 `CHANNEL_CLOSE`，绝不干扰同一连接上的交互式终端通道。
 pub(crate) async fn exec_capture(
     handle: &client::Handle<SshClientHandler>,
     command: &str,
@@ -63,7 +84,7 @@ pub(crate) async fn exec_capture(
     max_stdout_bytes: usize,
 ) -> Result<RemoteExecOutput, RemoteScanError> {
     tokio::time::timeout(timeout, async {
-        let mut channel = handle
+        let channel = handle
             .channel_open_session()
             .await
             .map_err(map_channel_error)?;
@@ -71,16 +92,18 @@ pub(crate) async fn exec_capture(
             .exec(true, command.as_bytes())
             .await
             .map_err(map_channel_error)?;
+        let (mut read_half, write_half) = channel.split();
+        let mut close_guard = CloseChannelOnDrop(Some(write_half));
 
         let mut stdout_bytes = Vec::new();
         let mut stderr_bytes = Vec::new();
         let mut exit_status = None;
         let mut truncated = false;
 
-        while let Some(msg) = channel.wait().await {
+        while let Some(msg) = read_half.wait().await {
             match msg {
                 ChannelMsg::Failure => {
-                    let _ = channel.close().await;
+                    close_guard.close_now().await;
                     return Err(RemoteScanError::Failed(
                         "remote exec request rejected".to_string(),
                     ));
@@ -111,7 +134,7 @@ pub(crate) async fn exec_capture(
             }
         }
 
-        let _ = channel.close().await;
+        close_guard.close_now().await;
         Ok(RemoteExecOutput {
             stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
             stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
@@ -176,7 +199,10 @@ pub fn is_likely_home_dir(dir: &str) -> bool {
         return !rest.is_empty() && !rest.contains('/');
     }
     let bytes = norm.as_bytes();
-    if bytes.len() > 9 && bytes[0].is_ascii_alphabetic() && norm[1..].starts_with(":/Users/") {
+    if bytes.len() > 9
+        && bytes[0].is_ascii_alphabetic()
+        && norm[1..9].eq_ignore_ascii_case(":/Users/")
+    {
         let rest = &norm[9..];
         return !rest.is_empty() && !rest.contains('/');
     }
@@ -217,21 +243,23 @@ pub fn build_windows_list_command(
             "$count = 0; $limit = {cap}; $maxDepth = {depth};\n",
             "while ($q.Count -gt 0 -and $count -lt $limit) {{\n",
             "  $cur = $q.Dequeue(); $dir = $cur[0]; $rel = $cur[1]; $d = [int]$cur[2];\n",
-            "  try {{ $items = [System.IO.DirectoryInfo]::new($dir).EnumerateFileSystemInfos() }} catch {{ continue }};\n",
-            "  foreach ($it in $items) {{\n",
-            "    if ($count -ge $limit) {{ break }};\n",
-            "    $attrs = $it.Attributes;\n",
-            "    if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {{ continue }};\n",
-            "    $name = $it.Name;\n",
-            "    if ($name.StartsWith('.') -or $skip.Contains($name)) {{ continue }};\n",
-            "    $p = if ($rel) {{ \"$rel/$name\" }} else {{ $name }};\n",
-            "    if (($attrs -band [System.IO.FileAttributes]::Directory) -ne 0) {{\n",
-            "      [Console]::Out.WriteLine(\"D`t$p\"); $count++;\n",
-            "      if ($d + 1 -lt $maxDepth) {{ $q.Enqueue(@($it.FullName, $p, $d + 1)) }};\n",
-            "    }} else {{\n",
-            "      [Console]::Out.WriteLine(\"F`t$p\"); $count++;\n",
+            "  try {{\n",
+            "    $items = [System.IO.DirectoryInfo]::new($dir).EnumerateFileSystemInfos();\n",
+            "    foreach ($it in $items) {{\n",
+            "      if ($count -ge $limit) {{ break }};\n",
+            "      $attrs = $it.Attributes;\n",
+            "      if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {{ continue }};\n",
+            "      $name = $it.Name;\n",
+            "      if ($name.StartsWith('.') -or $skip.Contains($name)) {{ continue }};\n",
+            "      $p = if ($rel) {{ \"$rel/$name\" }} else {{ $name }};\n",
+            "      if (($attrs -band [System.IO.FileAttributes]::Directory) -ne 0) {{\n",
+            "        [Console]::Out.WriteLine(\"D`t$p\"); $count++;\n",
+            "        if ($d + 1 -lt $maxDepth) {{ $q.Enqueue(@($it.FullName, $p, $d + 1)) }};\n",
+            "      }} else {{\n",
+            "        [Console]::Out.WriteLine(\"F`t$p\"); $count++;\n",
+            "      }}\n",
             "    }}\n",
-            "  }}\n",
+            "  }} catch {{ continue }};\n",
             "}}"
         ),
         root_b64 = root_b64,
@@ -403,6 +431,11 @@ pub async fn scan_remote_dir(
     mount_prefix: &str,
     max_depth: u8,
 ) -> Result<RemoteScanResult, RemoteScanError> {
+    if base_dir.map(str::trim).is_none_or(str::is_empty) && !mount_prefix.is_empty() {
+        return Err(RemoteScanError::Failed(
+            "cannot scan relative mount prefix without resolved base directory".to_string(),
+        ));
+    }
     let is_windows = os == Some(RemoteOs::Windows) || windows_shell.is_some();
     let command = if is_windows {
         let shell = match windows_shell {

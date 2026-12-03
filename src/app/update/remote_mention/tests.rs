@@ -137,6 +137,7 @@ fn remote_workspace_tracks_osc_cwd_and_respects_prompt_pin() {
         generation,
         "",
         Some("D:/project".into()),
+        false,
         Ok(vec![MentionEntry {
             path: "src/main.rs".into(),
             is_directory: false,
@@ -145,6 +146,22 @@ fn remote_workspace_tracks_osc_cwd_and_respects_prompt_pin() {
     assert_eq!(
         state.prompt.mention().expect("panel open").items()[0].path,
         "src/main.rs"
+    );
+
+    // P1-2: 若远端工作区窗格被切连到另一台主机（host_id 不匹配），绝不作为当前工作区 `@` 扫描源。
+    if let Some(pane) = state.pane_mut_anywhere(remote_pane) {
+        pane.remote = Some(PaneRemoteState {
+            host_id: "other-host".into(),
+            display_target: "other".into(),
+            status: PaneRemoteStatus::Connected,
+            remote_cwd: Some("/srv/other".into()),
+        });
+    }
+    sync_mention_root(&mut state);
+    assert_eq!(resolve_remote_mention_pane(&state), None);
+    assert_eq!(
+        state.prompt.remote_mention_status(),
+        Some(RemoteMentionStatus::Disconnected)
     );
 
     // 主机配置被移除后，同步上下文应进入 HostUnavailable。

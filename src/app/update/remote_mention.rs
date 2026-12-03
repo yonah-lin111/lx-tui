@@ -6,17 +6,24 @@ use crate::app::state::AppState;
 use crate::tiling::PaneId;
 
 /// 定位 `state.prompt_owner()` 下用于执行远端 `@` 扫描的已连接窗格：
-/// 优先取当前激活 Tab 的焦点窗格（若已连接），否则回退同工作区任意已连接窗格。
+/// 优先取当前激活 Tab 的焦点窗格（若已连且主机匹配工作区），否则回退同工作区任意主机匹配的已连接窗格。
 ///
 /// 严格遵循工作区归属隔离（D8）：本地工作区即便某个窗格临时连了 `Remote terminal`，
-/// 也不作为 Prompt `@` 的远端扫描源（恒返回 `None`）。
+/// 也不作为 Prompt `@` 的远端扫描源（恒返回 `None`）；Remote 工作区中临时切连到其他主机的窗格
+/// 同样被排除，避免跨主机污染与 OS 错配。
 pub fn resolve_remote_mention_pane(state: &AppState) -> Option<PaneId> {
     let workspace = state.prompt_owner();
-    workspace.remote.as_ref()?;
+    let ws_remote = workspace.remote.as_ref()?;
+    let matches_host_connected = |pane: &crate::app::state::Pane| {
+        pane.remote.as_ref().is_some_and(|r| {
+            r.host_id == ws_remote.host_id
+                && r.status == crate::app::state::PaneRemoteStatus::Connected
+        })
+    };
     let active_tab = workspace.tabs.get(workspace.active_tab);
     if let Some(tab) = active_tab {
         let focus = tab.layout.focus();
-        if tab.pane(focus).is_some_and(|p| p.is_remote_connected()) {
+        if tab.pane(focus).is_some_and(matches_host_connected) {
             return Some(focus);
         }
     }
@@ -24,7 +31,7 @@ pub fn resolve_remote_mention_pane(state: &AppState) -> Option<PaneId> {
         tab.layout
             .pane_ids()
             .into_iter()
-            .find(|id| tab.pane(*id).is_some_and(|p| p.is_remote_connected()))
+            .find(|id| tab.pane(*id).is_some_and(matches_host_connected))
     })
 }
 
@@ -61,7 +68,15 @@ pub(crate) fn resolve_remote_mention_context(state: &AppState) -> Option<RemoteM
             .pane_ids()
             .into_iter()
             .filter_map(|id| tab.pane(id))
-            .any(|pane| pane.is_remote_connecting())
+            .any(|pane| {
+                pane.remote.as_ref().is_some_and(|r| {
+                    r.host_id == ws_remote.host_id
+                        && matches!(
+                            r.status,
+                            crate::app::state::PaneRemoteStatus::Connecting { .. }
+                        )
+                })
+            })
     });
     let status = if any_connecting {
         RemoteMentionStatus::Connecting
@@ -94,12 +109,17 @@ pub fn apply_remote_mention_entries(
     generation: u64,
     mount_prefix: &str,
     resolved_root: Option<String>,
+    truncated: bool,
     result: Result<Vec<MentionEntry>, String>,
 ) {
     if state.prompt.id() == prompt {
-        state
-            .prompt
-            .apply_remote_mention_entries(generation, mount_prefix, resolved_root, result);
+        state.prompt.apply_remote_mention_entries(
+            generation,
+            mount_prefix,
+            resolved_root,
+            truncated,
+            result,
+        );
         return;
     }
     for workspace in &mut state.workspaces {
@@ -110,6 +130,7 @@ pub fn apply_remote_mention_entries(
                 generation,
                 mount_prefix,
                 resolved_root,
+                truncated,
                 result,
             );
             return;

@@ -33,6 +33,7 @@ pub(crate) fn handle_app_event(
             generation,
             mount_prefix,
             resolved_root,
+            truncated,
             result,
         } => update::apply_remote_mention_entries(
             state,
@@ -40,6 +41,7 @@ pub(crate) fn handle_app_event(
             generation,
             &mount_prefix,
             resolved_root,
+            truncated,
             result,
         ),
         AppEvent::DocsMentionScanned {

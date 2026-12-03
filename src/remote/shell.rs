@@ -12,7 +12,7 @@ use super::client::SshClientHandler;
 use super::fs::exec_capture;
 
 /// 探测远端 Windows PowerShell 的单次超时。
-const SHELL_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+const SHELL_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 /// 探测 `where.exe` 输出的最大字节数。
 const SHELL_PROBE_MAX_BYTES: usize = 4 * 1024;
 
@@ -50,18 +50,22 @@ pub fn encode_powershell_utf16le(script: &str) -> String {
 
 /// 构造 Windows 交互式 PowerShell 启动命令：
 /// - `-NoLogo -NoExit` 保持干净首屏并进入交互循环；
-/// - 重定义 `global:prompt`，每次渲染提示符时通过 `[Console]::Write` 发出
-///   `OSC 9;9;<ProviderPath>`（Windows Terminal 标准）与 `OSC 7;file:///<slash-path>`；
-/// - 提示符正文显示 `PS <ProviderPath>> `。
+/// - 保留已有 `$function:prompt`（兼容 Starship / oh-my-posh 等自定义提示符）；
+/// - 仅在 `FileSystem` provider 下通过 `[Console]::Write` 发出 `OSC 9;9;<ProviderPath>`
+///   与 `OSC 7;file:///<slash-path>`，避免 `HKLM:\` / `Env:` 等非文件系统驱动器污染 `remote_cwd`。
 pub fn build_windows_interactive_ps_command(shell: WindowsShellKind) -> Option<String> {
     let exe = shell.executable()?;
     let script = concat!(
+        "$__lxPrevPrompt = $function:prompt; ",
         "function global:prompt { ",
-        "$p = (Get-Location).ProviderPath; ",
+        "$loc = Get-Location; ",
+        "if ($loc.Provider.Name -eq 'FileSystem') { ",
+        "$p = $loc.ProviderPath; ",
         "$e = [char]27; $b = [char]7; ",
         "$u = ($p -replace '\\\\','/') -replace '%','%25'; ",
         "[Console]::Write(\"$e]9;9;$p$b$e]7;file:///$u$b\"); ",
-        "\"PS $p> \" ",
+        "}; ",
+        "if ($__lxPrevPrompt) { & $__lxPrevPrompt } else { \"PS $($loc.ProviderPath)> \" } ",
         "}"
     );
     let encoded = encode_powershell_utf16le(script);

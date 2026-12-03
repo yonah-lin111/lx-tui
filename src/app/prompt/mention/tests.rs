@@ -422,6 +422,7 @@ fn remote_mention_relative_drilldown_and_abs_cross_drive_caching() {
         generation,
         "",
         Some("D:/project".into()),
+        false,
         Ok(vec![dir("a"), dir("a/b"), dir("a/b/c"), file("README.md"),]),
         "@",
         1,
@@ -453,6 +454,7 @@ fn remote_mention_relative_drilldown_and_abs_cross_drive_caching() {
         gen_sub,
         "a/b/c/",
         Some("D:/project/a/b/c".into()),
+        false,
         Ok(vec![file("a/b/c/deep.rs")]),
         "@a/b/c/",
         7,
@@ -481,6 +483,7 @@ fn remote_mention_relative_drilldown_and_abs_cross_drive_caching() {
         gen_abs,
         "C:/",
         Some("C:/".into()),
+        false,
         Ok(vec![dir("C:/Users"), file("C:/notes.txt")]),
         "@C:/",
         4,
@@ -530,6 +533,7 @@ fn remote_mention_disconnected_never_scans_and_cwd_change_invalidates_relative_c
         gen1,
         "",
         Some("C:/Users/Lenovo".into()),
+        false,
         Ok(vec![file("old.txt")]),
         "@",
         1,
@@ -555,6 +559,7 @@ fn remote_mention_disconnected_never_scans_and_cwd_change_invalidates_relative_c
         gen1,
         "",
         Some("C:/Users/Lenovo".into()),
+        false,
         Ok(vec![file("stale.txt")]),
         "@",
         1,
@@ -565,10 +570,77 @@ fn remote_mention_disconnected_never_scans_and_cwd_change_invalidates_relative_c
         req2.generation(),
         "",
         None,
+        false,
         Err("remote scan failed".into()),
         "@",
         1,
     ));
     assert_eq!(state.remote_error(), Some("remote scan failed"));
     assert!(state.take_scan_request("@", 1).is_none());
+}
+
+#[test]
+fn remote_mention_unknown_base_cwd_scans_root_first_and_truncated_allows_drilldown() {
+    use crate::config::remote::RemoteOs;
+
+    let mut state = MentionState::default();
+    state.set_remote_context(
+        Some(remote_ctx(
+            "linux-box",
+            Some(RemoteOs::Linux),
+            RemoteMentionStatus::Connected,
+            None,
+        )),
+        "@src/ui/",
+        8,
+    );
+    state.refresh("@src/ui/", 8);
+    // P1-1: base_cwd 未知时绝不以 base_dir=None + mount_prefix="src/ui/" 误挂 $HOME，
+    // 而是先发根扫描（mount_prefix=""）解析真实家目录。
+    let MentionScanRequest::Remote {
+        generation: gen_root,
+        base_dir,
+        mount_prefix,
+        ..
+    } = state
+        .take_scan_request("@src/ui/", 8)
+        .expect("root scan first")
+    else {
+        panic!("expected remote root scan");
+    };
+    assert_eq!(base_dir, None);
+    assert_eq!(mount_prefix, "");
+
+    // P2-5: 根扫描被截断（truncated=true）后，子目录仍可按需补扫。
+    assert!(state.apply_remote_entries(
+        gen_root,
+        "",
+        Some("/home/dev".into()),
+        true,
+        Ok(vec![dir("src"), dir("src/ui")]),
+        "@src/ui/",
+        8,
+    ));
+    let MentionScanRequest::Remote {
+        base_dir: sub_base,
+        mount_prefix: sub_mount,
+        ..
+    } = state
+        .take_scan_request("@src/ui/", 8)
+        .expect("truncated root must allow sub-scope rescan")
+    else {
+        panic!("expected remote sub scan");
+    };
+    assert_eq!(sub_base.as_deref(), Some("/home/dev/src/ui"));
+    assert_eq!(sub_mount, "src/ui/");
+
+    // P3-4: 扫描在途时用户切换作用域，递增代号立即产出替换请求；
+    // P3-2: `@D:` 未完成盘符中间态不发扫描。
+    state.refresh("@D:", 3);
+    assert!(state.take_scan_request("@D:", 3).is_none());
+    state.refresh("@D:/", 4);
+    let req_abs = state
+        .take_scan_request("@D:/", 4)
+        .expect("replace inflight on scope switch");
+    assert_ne!(req_abs.generation(), gen_root);
 }

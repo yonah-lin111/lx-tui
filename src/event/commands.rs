@@ -364,7 +364,7 @@ pub(crate) fn pump_mention_scan(
         }
         crate::app::prompt::MentionScanRequest::Remote {
             generation,
-            host_id: _,
+            host_id,
             os,
             base_dir,
             mount_prefix,
@@ -377,6 +377,7 @@ pub(crate) fn pump_mention_scan(
                 sender,
                 prompt,
                 generation,
+                &host_id,
                 os,
                 base_dir,
                 mount_prefix,

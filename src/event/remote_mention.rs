@@ -39,6 +39,42 @@ impl RemoteMentionScanManager {
         }
     }
 
+    /// 扫描回投完成时移除已结束任务句柄，避免长会话下 map 只增不减。
+    pub(crate) fn finish(&mut self, prompt: PaneId, generation: u64) {
+        if self
+            .inflight
+            .get(&prompt)
+            .is_some_and(|(inflight_gen, _)| *inflight_gen == generation)
+        {
+            self.inflight.remove(&prompt);
+        }
+    }
+
+    /// 按存活编辑器列表清理已关闭工作区或断连的在途扫描任务。
+    pub(crate) fn reconcile(&mut self, state: &AppState) {
+        let mut stale = Vec::new();
+        for &prompt_id in self.inflight.keys() {
+            let keep = if state.prompt.id() == prompt_id {
+                state.prompt.remote_mention_status()
+                    == Some(crate::app::prompt::RemoteMentionStatus::Connected)
+            } else {
+                state.workspaces.iter().any(|ws| {
+                    ws.prompt.as_ref().is_some_and(|draft| {
+                        draft.editor.id() == prompt_id
+                            && draft.editor.remote_mention_status()
+                                == Some(crate::app::prompt::RemoteMentionStatus::Connected)
+                    })
+                })
+            };
+            if !keep {
+                stale.push(prompt_id);
+            }
+        }
+        for prompt_id in stale {
+            self.cancel(prompt_id);
+        }
+    }
+
     pub(crate) fn abort_all(&mut self) {
         for (_, (_, handle)) in self.inflight.drain() {
             handle.abort();
@@ -52,7 +88,7 @@ impl Drop for RemoteMentionScanManager {
     }
 }
 
-/// 定位 `prompt_owner()` 下存活的 SSH 会话并启动受限深度远端目录扫描。
+/// 定位 `prompt_owner()` 下存活且主机匹配的 SSH 会话并启动受限深度远端目录扫描。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_remote_mention_scan(
     state: &AppState,
@@ -61,37 +97,60 @@ pub(crate) fn spawn_remote_mention_scan(
     sender: &mpsc::UnboundedSender<AppEvent>,
     prompt: PaneId,
     generation: u64,
+    host_id: &str,
     os: Option<RemoteOs>,
     base_dir: Option<String>,
     mount_prefix: String,
     max_depth: u8,
 ) {
     let Some(pane_id) = update::resolve_remote_mention_pane(state) else {
+        mgr.cancel(prompt);
         let _ = sender.send(AppEvent::RemoteMentionScanned {
             prompt,
             generation,
             mount_prefix,
             resolved_root: None,
+            truncated: false,
             result: Err("remote terminal disconnected".to_string()),
         });
         return;
     };
-    let Some(PaneSession::Remote(session)) = sessions.get(&pane_id) else {
+    let host_matches = state
+        .pane_anywhere(pane_id)
+        .and_then(|pane| pane.remote.as_ref())
+        .is_some_and(|r| r.host_id == host_id);
+    if !host_matches {
+        mgr.cancel(prompt);
         let _ = sender.send(AppEvent::RemoteMentionScanned {
             prompt,
             generation,
             mount_prefix,
             resolved_root: None,
+            truncated: false,
+            result: Err("remote host mismatch".to_string()),
+        });
+        return;
+    }
+    let Some(PaneSession::Remote(session)) = sessions.get(&pane_id) else {
+        mgr.cancel(prompt);
+        let _ = sender.send(AppEvent::RemoteMentionScanned {
+            prompt,
+            generation,
+            mount_prefix,
+            resolved_root: None,
+            truncated: false,
             result: Err("remote session unavailable".to_string()),
         });
         return;
     };
     let Some(exec_handle) = session.exec_handle() else {
+        mgr.cancel(prompt);
         let _ = sender.send(AppEvent::RemoteMentionScanned {
             prompt,
             generation,
             mount_prefix,
             resolved_root: None,
+            truncated: false,
             result: Err("remote session closed".to_string()),
         });
         return;
@@ -108,7 +167,7 @@ pub(crate) fn spawn_remote_mention_scan(
             max_depth,
         )
         .await;
-        let (resolved_root, result) = match scan_res {
+        let (resolved_root, truncated, result) = match scan_res {
             Ok(res) => {
                 let entries = res
                     .entries
@@ -118,15 +177,16 @@ pub(crate) fn spawn_remote_mention_scan(
                         is_directory: entry.is_directory,
                     })
                     .collect();
-                (Some(res.resolved_root), Ok(entries))
+                (Some(res.resolved_root), res.truncated, Ok(entries))
             }
-            Err(err) => (None, Err(format_scan_error(err))),
+            Err(err) => (None, false, Err(format_scan_error(err))),
         };
         let _ = tx.send(AppEvent::RemoteMentionScanned {
             prompt,
             generation,
             mount_prefix,
             resolved_root,
+            truncated,
             result,
         });
     });

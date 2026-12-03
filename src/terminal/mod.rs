@@ -244,11 +244,15 @@ pub fn normalize_remote_cwd(raw: &str) -> Option<String> {
         return Some(format!("{drive}:{rest}"));
     }
     if normalized.starts_with('/') {
-        let stripped = normalized.trim_end_matches('/');
-        if stripped.is_empty() {
+        let is_unc = normalized.starts_with("//");
+        let rest = normalized.trim_start_matches('/').trim_end_matches('/');
+        if rest.is_empty() {
             return Some("/".to_string());
         }
-        return Some(stripped.to_string());
+        if is_unc {
+            return Some(format!("//{rest}"));
+        }
+        return Some(format!("/{rest}"));
     }
     None
 }
@@ -483,12 +487,6 @@ impl Terminal {
     /// 取出最近一次 `feed` 捕获到的 `OSC 7` / `OSC 9;9` 目录变更。
     pub fn take_osc_cwd_update(&mut self) -> Option<String> {
         self.osc_cwd_update.take()
-    }
-
-    /// 清空缓存的 `OSC 7` / `OSC 9;9` 目录（例如终端进程重建前）。
-    pub fn clear_osc_cwd(&mut self) {
-        self.osc_cwd = None;
-        self.osc_cwd_update = None;
     }
 
     /// 清除残留 OSC 终端标题（例如复用存活 shell 重开新会话前）。

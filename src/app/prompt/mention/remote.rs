@@ -71,6 +71,8 @@ pub(super) struct RemoteMentionState {
     pub resolved_base_cwd: Option<String>,
     /// 相对模式下已完成子项拉取的 `mount_prefix -> depth` 映射（如 `"" -> 3`、`"a/b/c/" -> 2`）。
     pub scanned_scopes: HashMap<String, u8>,
+    /// 相对模式下按作用域独立记录的最近成功扫描时间（避免子目录刷新掩盖根 TTL 过期）。
+    pub rel_scope_cached_at: HashMap<String, Instant>,
     /// 本轮在途扫描的目标 `mount_prefix` 与请求深度。
     pub inflight_scope: Option<String>,
     pub inflight_depth: u8,
@@ -80,7 +82,8 @@ pub(super) struct RemoteMentionState {
     /// 显式跨盘/跨根绝对路径浏览缓存（与相对缓存隔离，避免 `@D:/` 污染默认 `remote_cwd` 列表）。
     pub abs_cache: Option<Vec<MentionEntry>>,
     pub abs_scanned_scopes: HashMap<String, u8>,
-    pub abs_cached_at: Option<Instant>,
+    /// 绝对模式下按作用域独立记录的最近成功扫描时间（避免 `D:/` 刷新掩盖 `C:/` TTL 过期）。
+    pub abs_scope_cached_at: HashMap<String, Instant>,
     pub abs_cache_dirty: bool,
 }
 
@@ -88,6 +91,7 @@ impl RemoteMentionState {
     pub(super) fn clear_relative_cache(&mut self) {
         self.resolved_base_cwd = None;
         self.scanned_scopes.clear();
+        self.rel_scope_cached_at.clear();
         self.inflight_scope = None;
         self.inflight_depth = 0;
         if self
@@ -106,7 +110,7 @@ impl RemoteMentionState {
         self.last_error_scope = None;
         self.abs_cache = None;
         self.abs_scanned_scopes.clear();
-        self.abs_cached_at = None;
+        self.abs_scope_cached_at.clear();
         self.abs_cache_dirty = true;
     }
 
@@ -115,29 +119,47 @@ impl RemoteMentionState {
         self.clear_all_caches();
     }
 
+    pub(super) fn is_windows(&self) -> bool {
+        self.context.as_ref().and_then(|c| c.os) == Some(RemoteOs::Windows)
+    }
+
+    pub(super) fn scope_key(&self, scope: &str) -> String {
+        scope_key_for(scope, self.is_windows())
+    }
+
     pub(super) fn is_scope_covered(&self, scope: &str) -> bool {
+        let key = self.scope_key(scope);
         if is_absolute_mount_prefix(scope) {
-            is_scope_covered_in(&self.abs_scanned_scopes, scope)
+            is_scope_covered_in(&self.abs_scanned_scopes, &key)
         } else {
-            is_scope_covered_in(&self.scanned_scopes, scope)
+            is_scope_covered_in(&self.scanned_scopes, &key)
         }
     }
 
     pub(super) fn needs_abs_rescan(&self, mount_prefix: &str) -> bool {
-        if self.abs_cache.is_none() || !is_scope_covered_in(&self.abs_scanned_scopes, mount_prefix)
-        {
+        let key = self.scope_key(mount_prefix);
+        if self.abs_cache.is_none() || !is_scope_covered_in(&self.abs_scanned_scopes, &key) {
             return true;
         }
         if self.abs_cache_dirty {
             return true;
         }
-        self.abs_cached_at
+        self.abs_scope_cached_at
+            .get(&key)
             .is_none_or(|at| at.elapsed() >= REMOTE_MENTION_CACHE_TTL)
     }
 
     pub(super) fn clear_error_for_new_session(&mut self) {
         self.last_error = None;
         self.last_error_scope = None;
+    }
+}
+
+fn scope_key_for(scope: &str, case_insensitive: bool) -> String {
+    if case_insensitive {
+        scope.to_ascii_lowercase()
+    } else {
+        scope.to_string()
     }
 }
 
@@ -149,7 +171,13 @@ pub(super) fn is_absolute_mount_prefix(prefix: &str) -> bool {
     }
 }
 
-/// 判断目标 `scope`（相对目录以 `/` 结尾或 `""`，绝对目录以 `/` 结尾）是否已被父扫描深度覆盖。
+/// 是否为尚未输入 `/` 的盘符中间态（如 `D:`）；等待 `/` 后再触发绝对路径扫描。
+fn is_incomplete_drive_prefix(query: &str) -> bool {
+    let b = query.as_bytes();
+    b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
+/// 判断目标 `scope`（已按 OS 归一大小写）是否已被父扫描深度覆盖。
 pub(super) fn is_scope_covered_in(scanned: &HashMap<String, u8>, scope: &str) -> bool {
     if scanned.contains_key(scope) {
         return true;
@@ -224,8 +252,10 @@ pub(super) fn merge_remote_entries(
     scanned_scopes: &mut HashMap<String, u8>,
     mount_prefix: &str,
     depth: u8,
+    case_insensitive: bool,
     incoming: Vec<MentionEntry>,
 ) {
+    let scope_key = scope_key_for(mount_prefix, case_insensitive);
     if mount_prefix.is_empty() {
         *cache = Some(incoming);
         scanned_scopes.clear();
@@ -233,22 +263,27 @@ pub(super) fn merge_remote_entries(
         return;
     }
 
-    let prefix_dir = mount_prefix.trim_end_matches('/');
+    let prefix_dir_key = scope_key.trim_end_matches('/').to_string();
     let mut merged = cache.take().unwrap_or_default();
-    if scanned_scopes.contains_key(mount_prefix) {
+    if scanned_scopes.contains_key(&scope_key) {
         // 刷新已有作用域时移除旧直系/子作用域，保留其余不相关根缓存。
-        merged.retain(|entry| !entry.path.starts_with(mount_prefix));
-        scanned_scopes.retain(|scope, _| scope == mount_prefix || !scope.starts_with(mount_prefix));
+        merged
+            .retain(|entry| !scope_key_for(&entry.path, case_insensitive).starts_with(&scope_key));
+        scanned_scopes.retain(|scope, _| scope == &scope_key || !scope.starts_with(&scope_key));
     }
-    let mut seen: HashSet<String> = merged.iter().map(|e| e.path.clone()).collect();
+    let mut seen: HashSet<String> = merged
+        .iter()
+        .map(|e| scope_key_for(&e.path, case_insensitive))
+        .collect();
     for entry in incoming {
-        if entry.path != prefix_dir && seen.insert(entry.path.clone()) {
+        let key = scope_key_for(&entry.path, case_insensitive);
+        if key != prefix_dir_key && seen.insert(key) {
             merged.push(entry);
         }
     }
     merged.sort_by(|a, b| a.path.cmp(&b.path));
     *cache = Some(merged);
-    scanned_scopes.insert(mount_prefix.to_string(), depth);
+    scanned_scopes.insert(scope_key, depth);
 }
 
 /// 从相对/绝对 query 提取需要补扫的目录范围（例如 `src/ui/sub/fi` -> `"src/ui/sub/"`）。
@@ -263,18 +298,30 @@ impl super::MentionState {
             return None;
         }
         let query = self.trigger.as_ref()?.query.as_str();
+        if is_incomplete_drive_prefix(query) {
+            return None;
+        }
+        let case_insensitive = ctx.os == Some(RemoteOs::Windows);
 
         if let Some((base_dir, mount_prefix)) = markdown::parse_remote_absolute_scope(query) {
+            let scope_key = scope_key_for(&mount_prefix, case_insensitive);
+            if self.pending && self.remote.inflight_scope.as_deref() == Some(scope_key.as_str()) {
+                return None;
+            }
             if !self.remote.needs_abs_rescan(&mount_prefix) {
                 return None;
             }
-            if self.remote.last_error_scope.as_deref() == Some(mount_prefix.as_str()) {
+            if self.remote.last_error_scope.as_deref() == Some(scope_key.as_str()) {
                 return None;
+            }
+            if self.pending {
+                // 目标作用域已切换：递增代号以便事件层立即中止旧在途扫描。
+                self.generation = self.generation.wrapping_add(1);
             }
             let max_depth = crate::remote::choose_remote_scan_depth(Some(&base_dir), false);
             self.pending = true;
             self.remote.abs_cache_dirty = false;
-            self.remote.inflight_scope = Some(mount_prefix.clone());
+            self.remote.inflight_scope = Some(scope_key);
             self.remote.inflight_depth = max_depth;
             return Some(MentionScanRequest::Remote {
                 generation: self.generation,
@@ -287,18 +334,30 @@ impl super::MentionState {
         }
 
         let scope = query_relative_scope(query);
-        if !scope.is_empty() && !is_scope_covered_in(&self.remote.scanned_scopes, &scope) {
-            if self.remote.last_error_scope.as_deref() == Some(scope.as_str()) {
+        let scope_key = scope_key_for(&scope, case_insensitive);
+        let base_cwd = ctx
+            .cwd
+            .as_deref()
+            .or(self.remote.resolved_base_cwd.as_deref());
+        // 仅当已知基准目录（remote_cwd 或已解析的家目录）时才允许发起相对子目录扫描；
+        // 基准目录未知时回落下方根扫描，先解析真实家目录，避免把 $HOME 错误挂载到子前缀下。
+        if !scope.is_empty()
+            && base_cwd.is_some()
+            && !is_scope_covered_in(&self.remote.scanned_scopes, &scope_key)
+        {
+            if self.pending && self.remote.inflight_scope.as_deref() == Some(scope_key.as_str()) {
                 return None;
             }
-            let base_cwd = ctx
-                .cwd
-                .as_deref()
-                .or(self.remote.resolved_base_cwd.as_deref());
+            if self.remote.last_error_scope.as_deref() == Some(scope_key.as_str()) {
+                return None;
+            }
+            if self.pending {
+                self.generation = self.generation.wrapping_add(1);
+            }
             let base_dir = join_remote_dir(base_cwd, &scope);
             let max_depth = crate::remote::choose_remote_scan_depth(base_dir.as_deref(), true);
             self.pending = true;
-            self.remote.inflight_scope = Some(scope.clone());
+            self.remote.inflight_scope = Some(scope_key);
             self.remote.inflight_depth = max_depth;
             return Some(MentionScanRequest::Remote {
                 generation: self.generation,
@@ -310,11 +369,17 @@ impl super::MentionState {
             });
         }
 
+        if self.pending && self.remote.inflight_scope.as_deref() == Some("") {
+            return None;
+        }
         if !self.needs_remote_relative_rescan() {
             return None;
         }
         if self.remote.last_error_scope.as_deref() == Some("") {
             return None;
+        }
+        if self.pending {
+            self.generation = self.generation.wrapping_add(1);
         }
         let max_depth = crate::remote::choose_remote_scan_depth(ctx.cwd.as_deref(), false);
         self.pending = true;
@@ -333,15 +398,18 @@ impl super::MentionState {
 
     pub(super) fn needs_remote_relative_rescan(&self) -> bool {
         self.cache.is_none()
+            || !self.remote.scanned_scopes.contains_key("")
             || self.cache_dirty
             || self
-                .cached_at
+                .remote
+                .rel_scope_cached_at
+                .get("")
                 .is_none_or(|at| at.elapsed() >= REMOTE_MENTION_CACHE_TTL)
     }
 
     pub(super) fn remote_next_rescan_deadline(&self) -> Option<Instant> {
         let ctx = self.remote.context.as_ref()?;
-        if ctx.status != RemoteMentionStatus::Connected || self.remote.last_error.is_some() {
+        if ctx.status != RemoteMentionStatus::Connected {
             return None;
         }
         let query = self
@@ -349,19 +417,34 @@ impl super::MentionState {
             .as_ref()
             .map(|t| t.query.as_str())
             .unwrap_or("");
-        if markdown::parse_remote_absolute_scope(query).is_some() {
+        if is_incomplete_drive_prefix(query) {
+            return None;
+        }
+        let case_insensitive = ctx.os == Some(RemoteOs::Windows);
+        if let Some((_, mount_prefix)) = markdown::parse_remote_absolute_scope(query) {
+            let key = scope_key_for(&mount_prefix, case_insensitive);
+            if self.remote.last_error_scope.as_deref() == Some(key.as_str()) {
+                return None;
+            }
             if self.remote.abs_cache_dirty || self.remote.abs_cache.is_none() {
                 return None;
             }
             return self
                 .remote
-                .abs_cached_at
-                .map(|at| at + REMOTE_MENTION_CACHE_TTL);
+                .abs_scope_cached_at
+                .get(&key)
+                .map(|at| *at + REMOTE_MENTION_CACHE_TTL);
+        }
+        if self.remote.last_error_scope.as_deref() == Some("") {
+            return None;
         }
         if self.cache_dirty || self.cache.is_none() {
             return None;
         }
-        self.cached_at.map(|at| at + REMOTE_MENTION_CACHE_TTL)
+        self.remote
+            .rel_scope_cached_at
+            .get("")
+            .map(|at| *at + REMOTE_MENTION_CACHE_TTL)
     }
 
     /// 同步 Remote 工作区远端上下文（支持 Pin 与 `remote_cwd` 实时变化）。
@@ -390,9 +473,10 @@ impl super::MentionState {
                 self.generation = self.generation.wrapping_add(1);
             }
             Some(next_ctx) => {
-                let host_changed =
-                    prev.as_ref().map(|p| p.host_id.as_str()) != Some(next_ctx.host_id.as_str());
-                if host_changed {
+                let host_or_os_changed = prev.as_ref().map(|p| p.host_id.as_str())
+                    != Some(next_ctx.host_id.as_str())
+                    || prev.as_ref().map(|p| p.os) != Some(next_ctx.os);
+                if host_or_os_changed {
                     self.remote.clear_all_caches();
                     self.cache = None;
                     self.cached_at = None;
@@ -434,11 +518,13 @@ impl super::MentionState {
     }
 
     /// 写入远端扫描结果（含相对根、钻入子目录与绝对跨盘扫描，以及失败态收口）。
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_remote_entries(
         &mut self,
         generation: u64,
         mount_prefix: &str,
         resolved_root: Option<String>,
+        truncated: bool,
         result: Result<Vec<MentionEntry>, String>,
         text: &str,
         cursor: usize,
@@ -446,7 +532,15 @@ impl super::MentionState {
         if generation != self.generation || self.remote.context.is_none() {
             return false;
         }
-        let depth = self.remote.inflight_depth.max(1);
+        let case_insensitive = self.remote.is_windows();
+        let scope_key = scope_key_for(mount_prefix, case_insensitive);
+        // 截断时覆盖深度记为 0：当前作用域本身已登记（避免原地死循环重扫），
+        // 但其子目录不被误判为“已被父扫描完整覆盖”，允许用户按 Ctrl+Enter 按需钻入补扫。
+        let coverage_depth = if truncated {
+            0
+        } else {
+            self.remote.inflight_depth.max(1)
+        };
         self.pending = false;
         self.remote.inflight_scope = None;
         self.remote.inflight_depth = 0;
@@ -454,13 +548,17 @@ impl super::MentionState {
         match result {
             Err(err) => {
                 self.remote.last_error = Some(err);
-                self.remote.last_error_scope = Some(mount_prefix.to_string());
+                self.remote.last_error_scope = Some(scope_key);
                 self.refresh_if_active(text, cursor);
                 true
             }
             Ok(entries) => {
-                self.remote.last_error = None;
-                self.remote.last_error_scope = None;
+                if mount_prefix.is_empty()
+                    || self.remote.last_error_scope.as_deref() == Some(scope_key.as_str())
+                {
+                    self.remote.last_error = None;
+                    self.remote.last_error_scope = None;
+                }
                 let prev_state = if mount_prefix.is_empty() {
                     self.panel.as_ref().map(|panel| {
                         let active = panel.active();
@@ -471,15 +569,17 @@ impl super::MentionState {
                     None
                 };
 
+                let now = Instant::now();
                 if is_absolute_mount_prefix(mount_prefix) {
                     merge_remote_entries(
                         &mut self.remote.abs_cache,
                         &mut self.remote.abs_scanned_scopes,
                         mount_prefix,
-                        depth,
+                        coverage_depth,
+                        case_insensitive,
                         entries,
                     );
-                    self.remote.abs_cached_at = Some(Instant::now());
+                    self.remote.abs_scope_cached_at.insert(scope_key, now);
                     self.remote.abs_cache_dirty = false;
                 } else {
                     if mount_prefix.is_empty()
@@ -491,11 +591,15 @@ impl super::MentionState {
                         &mut self.cache,
                         &mut self.remote.scanned_scopes,
                         mount_prefix,
-                        depth,
+                        coverage_depth,
+                        case_insensitive,
                         entries,
                     );
-                    self.cached_at = Some(Instant::now());
-                    self.cache_dirty = false;
+                    self.remote.rel_scope_cached_at.insert(scope_key, now);
+                    if mount_prefix.is_empty() {
+                        self.cached_at = Some(now);
+                        self.cache_dirty = false;
+                    }
                 }
 
                 self.refresh_if_active(text, cursor);
@@ -503,5 +607,43 @@ impl super::MentionState {
                 true
             }
         }
+    }
+}
+
+impl super::super::Prompt {
+    /// 写入远端 `@` 扫描结果；代号过期或上下文失效时丢弃；返回是否采纳。
+    pub fn apply_remote_mention_entries(
+        &mut self,
+        generation: u64,
+        mount_prefix: &str,
+        resolved_root: Option<String>,
+        truncated: bool,
+        result: Result<Vec<MentionEntry>, String>,
+    ) -> bool {
+        self.mention.apply_remote_entries(
+            generation,
+            mount_prefix,
+            resolved_root,
+            truncated,
+            result,
+            &self.text,
+            self.cursor,
+        )
+    }
+
+    /// 同步 Remote 工作区远端 `@` 上下文。
+    pub fn set_remote_mention_context(&mut self, context: Option<RemoteMentionContext>) {
+        self.mention
+            .set_remote_context(context, &self.text, self.cursor);
+    }
+
+    /// 当前 Remote 工作区远端 `@` 连接态；本地工作区为 `None`。
+    pub fn remote_mention_status(&self) -> Option<RemoteMentionStatus> {
+        self.mention.remote_status()
+    }
+
+    /// 最近一次远端 `@` 扫描失败摘要。
+    pub fn remote_mention_error(&self) -> Option<&str> {
+        self.mention.remote_error()
     }
 }

@@ -663,9 +663,13 @@ fn remote_mention_panel_renders_status_placeholders_and_drive_scope() {
         [MentionRowText::Empty(msg)] if *msg == text::LX_MENTION_LOADING
     ));
 
-    assert!(
-        editor.apply_remote_mention_entries(req.generation(), "", None, Err("timeout".into()),)
-    );
+    assert!(editor.apply_remote_mention_entries(
+        req.generation(),
+        "",
+        None,
+        false,
+        Err("timeout".into()),
+    ));
     let failed = mention_panel_data(&editor, 60).expect("error panel");
     assert!(matches!(
         failed.rows.as_slice(),
@@ -679,6 +683,7 @@ fn remote_mention_panel_renders_status_placeholders_and_drive_scope() {
         req2.generation(),
         "D:/",
         Some("D:/".into()),
+        false,
         Ok(vec![MentionEntry {
             path: "D:/project".into(),
             is_directory: true,

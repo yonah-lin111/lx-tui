@@ -546,11 +546,15 @@ async fn authenticate_with_password_fallback(
     Err(RemoteConnectError::AuthFailed)
 }
 
+/// 建连阶段请求确认前允许缓存的早期输出字节上限（256 KiB），避免异常服务端打满内存。
+const EARLY_OUTPUT_MAX_BYTES: usize = 256 * 1024;
+
 pub(crate) async fn wait_channel_request_success(
     channel: &mut russh::Channel<client::Msg>,
     request_name: &str,
     early_output: &mut Vec<Vec<u8>>,
 ) -> Result<(), RemoteConnectError> {
+    let mut buffered_bytes: usize = early_output.iter().map(Vec::len).sum();
     loop {
         match channel.wait().await {
             Some(ChannelMsg::Success) => return Ok(()),
@@ -560,8 +564,10 @@ pub(crate) async fn wait_channel_request_success(
                 )));
             }
             Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
-                if !data.is_empty() {
-                    early_output.push(data.to_vec());
+                if !data.is_empty() && buffered_bytes < EARLY_OUTPUT_MAX_BYTES {
+                    let take = data.len().min(EARLY_OUTPUT_MAX_BYTES - buffered_bytes);
+                    early_output.push(data[..take].to_vec());
+                    buffered_bytes += take;
                 }
             }
             Some(ChannelMsg::Eof | ChannelMsg::Close) | None => {

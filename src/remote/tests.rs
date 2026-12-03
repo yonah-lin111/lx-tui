@@ -435,7 +435,9 @@ fn windows_interactive_ps_command_emits_osc9_9_and_osc7() {
     assert!(ps_cmd.starts_with("powershell.exe -NoLogo -NoExit -EncodedCommand "));
 
     let script = decode_utf16le_base64_command(&ps_cmd);
+    assert!(script.contains("$__lxPrevPrompt = $function:prompt"));
     assert!(script.contains("function global:prompt"));
+    assert!(script.contains("$loc.Provider.Name -eq 'FileSystem'"));
     assert!(script.contains("9;9;$p"));
     assert!(script.contains("7;file:///$u"));
 }
@@ -468,6 +470,11 @@ fn windows_list_command_uses_base64_path_and_single_quoted_skip_list() {
     );
     assert!(!script.contains("\"$RECYCLE.BIN\""));
     assert!(script.contains("ReparsePoint"));
+    // foreach 必须位于 try 块内，避免惰性枚举抛出 UnauthorizedAccessException 中断脚本。
+    let try_pos = script.find("try {").expect("try block");
+    let foreach_pos = script.find("foreach ($it in $items)").expect("foreach");
+    let catch_pos = script.find("} catch { continue }").expect("catch block");
+    assert!(try_pos < foreach_pos && foreach_pos < catch_pos);
 }
 
 #[test]
@@ -491,6 +498,10 @@ fn remote_scan_depth_selection_matches_root_home_and_project() {
     assert_eq!(choose_remote_scan_depth(Some("D:\\"), false), 1);
     assert_eq!(choose_remote_scan_depth(Some("D:"), false), 1);
     assert_eq!(choose_remote_scan_depth(Some("C:/Users/Lenovo"), false), 2);
+    assert_eq!(
+        choose_remote_scan_depth(Some("c:\\users\\lenovo"), false),
+        2
+    );
     assert_eq!(choose_remote_scan_depth(Some("/Users/alice"), false), 2);
     assert_eq!(choose_remote_scan_depth(Some("/home/ubuntu"), false), 2);
     assert_eq!(choose_remote_scan_depth(Some("D:/project"), false), 3);

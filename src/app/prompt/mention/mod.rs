@@ -396,11 +396,17 @@ impl MentionState {
 
     /// 需要新扫描时返回（本地或远端请求）并标记处理中；仅事件循环调用。
     pub fn take_scan_request(&mut self, text: &str, cursor: usize) -> Option<MentionScanRequest> {
-        if self.pending || self.suppressed || self.trigger.is_none() {
+        if self.suppressed || self.trigger.is_none() {
             return None;
         }
         if self.remote.context.is_some() {
+            if self.tab != MentionTab::Files {
+                return None;
+            }
             return self.take_remote_scan_request();
+        }
+        if self.pending {
+            return None;
         }
         let masked = crate::app::paste::mask_pasted_text(text);
         let root = self.effective_root(masked.as_ref(), cursor)?;

@@ -148,6 +148,7 @@ async fn pump_mention_scan_without_live_session_fails_gracefully_and_dispatch_ap
             generation: req.generation(),
             mount_prefix: String::new(),
             resolved_root: Some("D:/project".into()),
+            truncated: false,
             result: Ok(vec![MentionEntry {
                 path: "src/main.rs".into(),
                 is_directory: false,

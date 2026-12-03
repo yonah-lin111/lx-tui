@@ -276,6 +276,7 @@ fn start_remote_connect(
             });
         }
         show_pane_toast(state, pane, ToastKind::Warning, text::REMOTE_HOST_NOT_FOUND);
+        crate::app::update::sync_mention_root(state);
         return;
     };
     let addr = match host.parsed_addr() {
@@ -301,6 +302,7 @@ fn start_remote_connect(
                 ToastKind::Danger,
                 text::remote_connect_failed_toast(&host.display_target(), &reason),
             );
+            crate::app::update::sync_mention_root(state);
             return;
         }
     };
@@ -539,6 +541,7 @@ pub(crate) fn handle_remote_connected_with_config_path(
                     ToastKind::Danger,
                     text::remote_connect_failed_toast(&display_target, &reason),
                 );
+                crate::app::update::sync_mention_root(state);
                 return;
             }
             Ok(SaveLearnedHostKeyOutcome::AlreadyMatched | SaveLearnedHostKeyOutcome::Ignored) => {}

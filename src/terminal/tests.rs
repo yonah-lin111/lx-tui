@@ -434,9 +434,15 @@ fn tracks_osc_9_9_and_osc_7_cwd_with_normalization_and_dedup() {
     term.feed(b"\x1b[?1049l");
     assert_eq!(term.osc_cwd(), Some("/"));
 
-    // 6. clear_osc_cwd 手动清空。
-    term.clear_osc_cwd();
-    assert_eq!(term.osc_cwd(), None);
+    // 6. UNC 路径在 OSC 9;9 与 OSC 7 下折叠多余前导斜杠为双斜杠 `//server/share`。
+    term.feed(b"\x1b]9;9;\\\\server\\share\\proj\x07");
+    assert_eq!(term.osc_cwd(), Some("//server/share/proj"));
+    assert_eq!(
+        term.take_osc_cwd_update(),
+        Some("//server/share/proj".to_string())
+    );
+    term.feed(b"\x1b]7;file://///server/share/proj\x07");
+    assert_eq!(term.osc_cwd(), Some("//server/share/proj"));
     assert_eq!(term.take_osc_cwd_update(), None);
 }
 

@@ -473,10 +473,10 @@ fn mention_panel_data(prompt: &Prompt, width: u16) -> Option<MentionPanelData> {
                     anchor: panel.anchor(),
                     viewport: panel.viewport(),
                     anchor_row,
-                    scope: panel
-                        .scope_name()
-                        .map(str::to_string)
-                        .or_else(|| (panel.trigger().query == "/").then(|| "/".to_string())),
+                    scope: panel.scope_name().map(str::to_string).or_else(|| {
+                        (crate::app::markdown::mention_scope(&panel.trigger().query) == Some("/"))
+                            .then(|| "/".to_string())
+                    }),
                     title: mention_title(prompt),
                     chooser: false,
                     tab,
