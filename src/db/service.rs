@@ -353,6 +353,7 @@ impl Persistence {
                 let Some(id) = self.with_db(|db| db.create_folder(&key, parent_id, &name)) else {
                     return false;
                 };
+                state.run_stats.prompt_folders_created += 1;
                 let changed = self.reload_tree(state, &key);
                 // 来自草稿保存选择器：刷新条目并选中新文件夹（选择器已同步恢复）。
                 if matches!(state.overlay, Some(Overlay::SaveDraft(_))) {
@@ -373,6 +374,7 @@ impl Persistence {
                 else {
                     return false;
                 };
+                state.run_stats.prompts_created += 1;
                 let changed = self.reload_tree(state, &key);
                 let selection = workspace_index(state, &workspace)
                     .is_some_and(|index| update::select_prompt_item(state, index, id));
@@ -400,6 +402,8 @@ impl Persistence {
                     // 失败：TempPrompt 仍在，保存选择器可重试。
                     return false;
                 };
+                state.run_stats.prompts_created += 1;
+                state.run_stats.prompt_pages_created += pages.len().saturating_sub(1);
                 let changed = self.reload_tree(state, &key);
                 let Some(index) = workspace_index(state, &workspace) else {
                     return changed;
@@ -526,6 +530,7 @@ impl Persistence {
                 }) else {
                     return false;
                 };
+                state.run_stats.prompt_pages_created += 1;
                 let changed = self.reload_tree(state, &key);
                 let activated = workspace_index(state, &workspace).is_some_and(|index| {
                     update::open_created_page(state, index, id, page_id, &name)

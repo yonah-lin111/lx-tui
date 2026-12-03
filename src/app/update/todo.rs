@@ -510,6 +510,7 @@ pub fn commit_todo_edit(state: &mut AppState) -> bool {
             .with_workspace_key(state.todo.active_workspace_key())
             .with_group_id(group_id.clone());
             let index = state.todo.insert(at, record.clone());
+            state.run_stats.todos_created += 1;
             state.todo.select(index);
             let mut grouped = group_id.is_some();
             if let Some(anchor_index) = anchor_to_merge

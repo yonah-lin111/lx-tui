@@ -73,7 +73,7 @@
 
 ## Phase 3：运行操作统计、SQLite 退出查询与终端卡片渲染（模块三）
 
-- [ ] **T3.1 新建进程运行统计状态 `src/app/state/run_stats.rs` 并接入采集点**
+- [x] **T3.1 新建进程运行统计状态 `src/app/state/run_stats.rs` 并接入采集点**
   - 新增 `src/app/state/run_stats.rs`：`RunStats`、`RunActivitySummary`、`RunUsageSnapshot`、`RunModelUsage`、`ExitSummaryData` 及辅助方法（`record_touched_session`、`to_activity_summary`、`elapsed`）
   - `src/app/state.rs`：在 `AppState` 新增 `pub run_stats: RunStats` 字段（控制总行数 ≤ 970）
   - 接入精准内存采集点：

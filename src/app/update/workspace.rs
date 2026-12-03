@@ -218,6 +218,7 @@ fn create_terminal_tab(state: &mut AppState, target: usize) -> Option<PaneId> {
     let created = tab.root_pane();
     workspace.tabs.push(tab);
     workspace.active_tab = workspace.tabs.len().saturating_sub(1);
+    state.run_stats.tabs_created += 1;
     let from = state.active_workspace;
     state.active_workspace = target;
     mark_workspace_layout_dirty(state, target);
@@ -442,6 +443,7 @@ pub fn create_tab(state: &mut AppState) {
     }
     workspace.tabs.push(tab);
     workspace.active_tab = workspace.tabs.len().saturating_sub(1);
+    state.run_stats.tabs_created += 1;
     clear_selection(state);
     super::focus::focus_panes(state);
     // 新标签默认落在 lx 欢迎页；先继承本工作区最近使用的模型，再解析状态。

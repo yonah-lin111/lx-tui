@@ -277,9 +277,18 @@ pub(crate) fn sync_bound_todo_after_prompt_edit(
     match (prev_status, next_status) {
         (Some(old), Some(new)) if old != new => {
             let todo_status = template_status_to_todo(new);
+            let prev_non_done = todo_status == TodoStatus::Done
+                && state
+                    .todo
+                    .resolve_bound_todo(&binding)
+                    .status()
+                    .is_some_and(|status| status != TodoStatus::Done);
             let updated = state.todo.set_bound_status(&binding, todo_status);
             if updated.is_empty() {
                 return false;
+            }
+            if prev_non_done {
+                state.run_stats.todos_completed += updated.len();
             }
             for record in updated {
                 state.effects.push(Effect::SaveTodo { record });

@@ -173,6 +173,9 @@ impl Persistence {
         let changed = update::on_session_loaded_full(
             state, pane, session_id, &messages, &notices, revision, selection,
         );
+        if changed {
+            state.run_stats.record_touched_session(session_id);
+        }
         if let Some(target) = state.pane_mut_anywhere(pane) {
             target.lx.entry = target_entry;
             if !target_entry.is_hybrid() {

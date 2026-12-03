@@ -68,6 +68,7 @@ impl Persistence {
                 let Some(id) = self.with_db(|db| db.create_doc_folder(parent_id, &name)) else {
                     return false;
                 };
+                state.run_stats.doc_folders_created += 1;
                 let changed = self.reload_docs_tree(state);
                 let selected = update::select_docs_folder(state, id);
                 changed || selected
@@ -106,6 +107,7 @@ impl Persistence {
                 let Some(id) = self.with_db(|db| db.create_doc(folder_id, &name, "")) else {
                     return false;
                 };
+                state.run_stats.docs_created += 1;
                 let changed = self.reload_docs_tree(state);
                 let opened = if open {
                     update::edit_docs_item(state, id)

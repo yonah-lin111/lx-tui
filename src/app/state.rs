@@ -24,6 +24,7 @@ pub mod openclaw;
 pub mod openclaw_notice;
 pub mod pane;
 pub mod prompt_history;
+mod run_stats;
 mod sidebar_agents;
 pub mod todo;
 pub mod workspace;
@@ -78,6 +79,9 @@ pub use pane::{
     Tab,
 };
 pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory};
+pub use run_stats::{
+    ExitSummaryData, RunActivitySummary, RunModelUsage, RunStats, RunUsageSnapshot,
+};
 pub use sidebar_agents::AgentPromptPairState;
 pub use todo::{TodoEdit, TodoEditTarget, TodoGroupRole, TodoPanel, WeekDayView};
 pub use workspace::{
@@ -410,6 +414,7 @@ pub struct AppState {
     pub nested_in_tui: bool,
     /// 独立 `lx` 模式下空输入框连续按两次 `Ctrl+C` 退出的待命截止时刻。
     pub lx_quit_armed_at: Option<Instant>,
+    pub run_stats: RunStats,
 }
 
 impl AppState {
@@ -617,6 +622,7 @@ impl AppState {
             standalone_lx: false,
             nested_in_tui: false,
             lx_quit_armed_at: None,
+            run_stats: RunStats::default(),
         }
     }
 

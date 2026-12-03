@@ -945,6 +945,7 @@ pub(crate) fn split_pane(
     let Some(created) = tab_state.split_pane(pane, direction) else {
         return false;
     };
+    state.run_stats.panes_split += 1;
     super::focus::focus_panes(state);
     state.prompt.clear_panel();
     state.docs.clear_panel();

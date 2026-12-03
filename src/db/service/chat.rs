@@ -554,6 +554,9 @@ impl Persistence {
                 });
                 match committed {
                     Some(committed) => {
+                        state
+                            .run_stats
+                            .record_touched_session(committed.session_id.clone());
                         if session_id.is_none()
                             && let Some(cwd) = draft_cwd.as_deref()
                             && let Err(error) =

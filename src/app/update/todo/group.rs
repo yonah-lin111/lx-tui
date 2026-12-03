@@ -2,10 +2,32 @@
 
 use crate::app::effects::Effect;
 use crate::app::state::AppState;
+use crate::db::todo::{TodoRecord, TodoStatus};
 
 use super::{
     commit_todo_edit, editing_layout, focus_todo, resolve_display_index, sync_current_date_todos,
 };
+
+/// 循环切换指定索引条目（或所在聚合组）的状态，并累计首次转为 `Done` 的条数。
+fn cycle_todo_status_at(state: &mut AppState, index: usize) -> Vec<TodoRecord> {
+    let prev_non_done: Vec<String> = if index < state.todo.len() {
+        let range = state.todo.group_range(index);
+        state.todo.items()[range]
+            .iter()
+            .filter(|item| item.status != TodoStatus::Done)
+            .map(|item| item.id.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let records = state.todo.cycle_status(index);
+    let newly_done = records
+        .iter()
+        .filter(|record| record.status == TodoStatus::Done && prev_non_done.contains(&record.id))
+        .count();
+    state.run_stats.todos_completed += newly_done;
+    records
+}
 
 /// 循环当前选中项（或所在聚合组全员）的状态并登记写库。
 pub fn cycle_todo_status(state: &mut AppState) -> bool {
@@ -15,7 +37,7 @@ pub fn cycle_todo_status(state: &mut AppState) -> bool {
     let Some(index) = state.todo.selected() else {
         return false;
     };
-    let records = state.todo.cycle_status(index);
+    let records = cycle_todo_status_at(state, index);
     if records.is_empty() {
         return false;
     }
@@ -47,7 +69,7 @@ pub(super) fn cycle_editing_status(state: &mut AppState) -> bool {
     let Some(index) = index else {
         return false;
     };
-    let records = state.todo.cycle_status(index);
+    let records = cycle_todo_status_at(state, index);
     if records.is_empty() {
         return false;
     }
@@ -90,7 +112,7 @@ pub fn click_todo_status(state: &mut AppState, display: usize) -> bool {
         };
         if let Some(index) = target_index {
             changed |= state.todo.select(index);
-            let records = state.todo.cycle_status(index);
+            let records = cycle_todo_status_at(state, index);
             if !records.is_empty() {
                 for record in records {
                     state.effects.push(Effect::SaveTodo { record });
@@ -112,7 +134,7 @@ pub fn click_todo_status(state: &mut AppState, display: usize) -> bool {
     };
     changed |= state.todo.select(index);
     changed |= focus_todo(state);
-    let records = state.todo.cycle_status(index);
+    let records = cycle_todo_status_at(state, index);
     if !records.is_empty() {
         for record in records {
             state.effects.push(Effect::SaveTodo { record });
