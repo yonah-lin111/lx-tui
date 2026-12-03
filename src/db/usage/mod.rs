@@ -564,6 +564,7 @@ impl Database {
     }
 }
 
+mod exit_stats;
 mod queries;
 
 #[cfg(test)]

@@ -82,7 +82,7 @@
     - `src/app/update/todo.rs` & `src/app/update/todo/group.rs`：新建 Todo 递增 `todos_created`，状态首次变为 `Done` 递增 `todos_completed`
     - `src/app/update/workspace.rs` & `src/app/update/menu/mod.rs`：新建 Tab 递增 `tabs_created`，分屏 Pane 递增 `panes_split`
     - `src/db/service/chat.rs` & `src/event/standalone.rs`：`BeginChatTurn` / `LoadChatSession` / `ForkChatSession` 及独立模式初始 `--session` 登记 `touched_sessions` 与 `last_session_id`
-- [ ] **T3.2 新增 SQLite 退出只读聚合查询 `src/db/usage/exit_stats.rs`**
+- [x] **T3.2 新增 SQLite 退出只读聚合查询 `src/db/usage/exit_stats.rs`**
   - 在 `src/db/usage/mod.rs` 引入 `mod exit_stats;`
   - 实现 `Database::run_exit_usage_snapshot(&self, started_at_ms: i64, session_filter: Option<&[String]>) -> Result<RunUsageSnapshot>`：
     - 独立 `lx` 模式空会话过滤短路返回默认零快照
