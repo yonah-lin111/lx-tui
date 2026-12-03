@@ -108,6 +108,46 @@ fn mention_panel_renders_tabs_and_directory_rows() {
     assert!(text.contains("refDir"), "顶部 refDir Tab 可见: {text}");
     assert!(text.contains("src/"), "目录以 / 结尾展示: {text}");
     assert!(text.contains("main.rs"), "文件候选可见: {text}");
+    assert!(text.contains("└─ src"), "文件父目录带 └─ 前缀: {text}");
+    let rows: Vec<String> = (0..area.height)
+        .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect())
+        .collect();
+    let label_idx = rows
+        .iter()
+        .position(|line| line.contains("main.rs"))
+        .expect("main.rs row");
+    let label_col = rows[label_idx][..rows[label_idx].find("main.rs").expect("col")]
+        .chars()
+        .count();
+    let branch_col = rows[label_idx + 1][..rows[label_idx + 1].find("└─ ").expect("branch")]
+        .chars()
+        .count();
+    assert_eq!(branch_col, label_col, "└ 必须与 main.rs 首字符同列");
+}
+
+#[test]
+fn mention_panel_narrow_width_truncates_tree_detail_within_panel() {
+    let area = Rect::new(0, 0, 26, 20);
+    let lx = mention_lx(vec![MentionEntry {
+        path: "alpha/beta/gamma/delta/epsilon/main.rs".into(),
+        is_directory: false,
+    }]);
+    let panel = mention::layout(area, &lx).expect("panel");
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    let detail_row: String = (panel.rect.x..panel.rect.right())
+        .map(|x| buf[(x, panel.content.y + 1)].symbol())
+        .collect();
+    assert!(detail_row.contains("└─ "), "{detail_row:?}");
+    assert!(
+        detail_row.contains('…'),
+        "窄宽长路径中间省略: {detail_row:?}"
+    );
+    assert!(
+        unicode_width::UnicodeWidthStr::width(detail_row.trim_end())
+            <= usize::from(panel.rect.width),
+        "明细不得超出面板右缘: {detail_row:?}"
+    );
 }
 
 #[test]

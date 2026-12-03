@@ -349,7 +349,17 @@ fn renders_mention_panel_stacked_and_hit_tests_items() {
     assert!(buf[(4, 4)].modifier.contains(Modifier::DIM));
     assert!(dir_row.contains("src"));
     assert!(dir_row.contains(text::WORKSPACE_TREE_LAST), "{dir_row}");
-    assert!(buf[(4, 5)].modifier.contains(Modifier::DIM));
+    assert_eq!(buf[(6, 4)].symbol(), "a");
+    assert_eq!(buf[(6, 5)].symbol(), "└");
+    assert!(buf[(6, 5)].modifier.contains(Modifier::DIM));
+    assert_eq!(
+        dir_row[..dir_row.find("└─ ").expect("branch")]
+            .chars()
+            .count(),
+        name_row[..name_row.find("app.rs").expect("label")]
+            .chars()
+            .count(),
+    );
     assert_eq!(buf[(3, 4)].bg, Color::Indexed(240));
 
     assert_eq!(mention_item_at(&editor, area, 2, 4), Some(0));

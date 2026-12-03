@@ -377,6 +377,42 @@ fn mention_panel_tabs_render_and_hit_test_in_lx() {
         );
     }
 
+    let assert_branch_aligned = |buf: &Buffer, label: &str, detail_needle: &str| {
+        let lines = buffer_lines(buf, area);
+        let label_idx = lines
+            .iter()
+            .position(|line| line.contains(label))
+            .unwrap_or_else(|| panic!("missing label {label:?}: {lines:?}"));
+        let label_col = lines[label_idx][..lines[label_idx].find(label).expect("label")]
+            .chars()
+            .count();
+        let detail_line = &lines[label_idx + 1];
+        assert!(
+            detail_line.contains(detail_needle),
+            "missing {detail_needle:?} in {detail_line:?}"
+        );
+        let branch_col = detail_line[..detail_line.find("└─ ").expect("branch")]
+            .chars()
+            .count();
+        assert_eq!(
+            branch_col, label_col,
+            "`└` 必须对齐首行名称左缘: label={:?} detail={:?}",
+            lines[label_idx], detail_line
+        );
+    };
+
+    // Files Tab 文件条目的父目录带 `└─ ` 且与首行名称左缘对齐。
+    let mut files_buf = Buffer::empty(area);
+    let _ = render(
+        area,
+        &mut files_buf,
+        &lx,
+        true,
+        None,
+        &mut PaneCache::default(),
+    );
+    assert_branch_aligned(&files_buf, "main.rs", "└─ src");
+
     // 切到 refDir 后渲染出引用文件夹条目，且顶边为蓝色横线、无边框。
     assert!(lx.mention_switch_tab(1));
     let panel = mention::layout(area, &lx).expect("refDir layout");
@@ -384,6 +420,7 @@ fn mention_panel_tabs_render_and_hit_test_in_lx() {
     let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
     let all = buffer_lines(&buf, area).join("\n");
     assert!(all.contains("codex-main/"), "refDir 条目可见: {all}");
+    assert_branch_aligned(&buf, "codex-main/", "└─ /Users/yonah/projects/codex-main");
     assert_eq!(
         buf[(panel.rect.x, panel.rect.y)].symbol(),
         "─",
@@ -402,9 +439,10 @@ fn mention_panel_tabs_render_and_hit_test_in_lx() {
     let all = buffer_lines(&buf, area).join("\n");
     assert!(all.contains("release-checklist"), "Skills 条目可见: {all}");
     assert!(
-        all.contains("Skill · Release steps"),
-        "Skills 描述可见: {all}"
+        all.contains("└─ Skill · Release steps"),
+        "Skills 描述带 └─ 前缀: {all}"
     );
+    assert_branch_aligned(&buf, "release-checklist", "└─ Skill · Release steps");
 
     // 切到 MCP Tab 渲染 MCP server 条目。
     assert!(lx.mention_switch_tab(1));
@@ -413,9 +451,10 @@ fn mention_panel_tabs_render_and_hit_test_in_lx() {
     let all = buffer_lines(&buf, area).join("\n");
     assert!(all.contains("codegraph"), "MCP 条目可见: {all}");
     assert!(
-        all.contains("MCP · stdio · codegraph serve --mcp"),
-        "MCP 描述可见: {all}"
+        all.contains("└─ MCP · stdio · codegraph serve --mcp"),
+        "MCP 描述带 └─ 前缀: {all}"
     );
+    assert_branch_aligned(&buf, "codegraph", "└─ MCP · stdio · codegraph serve --mcp");
 
     // 切到 Subagents Tab 渲染默认内置角色条目。
     assert!(lx.mention_switch_tab(1));
@@ -424,9 +463,10 @@ fn mention_panel_tabs_render_and_hit_test_in_lx() {
     let all = buffer_lines(&buf, area).join("\n");
     assert!(all.contains("explorer"), "Subagents 内置角色可见: {all}");
     assert!(
-        all.contains("Built-in ·"),
-        "Subagents 内置角色描述前缀可见: {all}"
+        all.contains("└─ Built-in ·"),
+        "Subagents 内置角色描述带 └─ 前缀: {all}"
     );
+    assert_branch_aligned(&buf, "explorer", "└─ Built-in ·");
 }
 
 #[test]

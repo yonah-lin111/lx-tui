@@ -936,6 +936,91 @@ fn remote_mention_panel_renders_status_placeholders_and_drive_scope() {
         }]),
     ));
     let abs_data = mention_panel_data(&editor, 60).expect("abs panel");
-    assert_eq!(abs_data.scope.as_deref(), Some("D:"));
+    assert!(abs_data.scope.as_deref() == Some("D:"));
     assert_eq!(abs_data.rows.len(), 1);
+}
+
+#[test]
+fn mention_all_tabs_prefix_detail_with_tree_last_and_align_with_label() {
+    use crate::app::markdown::MentionEntry;
+    use crate::app::prompt::McpMentionEntry;
+    use crate::skills::{SkillEntry, SkillScope, SkillSource};
+
+    let area = Rect::new(0, 0, 60, 20);
+    let mut editor = create_editor_with_ref_folders();
+    editor.set_mention_root(Some(PathBuf::from("/tmp/ws")));
+    editor.set_mention_skills(vec![SkillEntry {
+        name: "grill-me".into(),
+        description: "Review architecture".into(),
+        path: PathBuf::from("/skills/grill-me/SKILL.md"),
+        scope: SkillScope::User,
+        source: SkillSource::Lx,
+        enabled: true,
+        shadowed_by: None,
+    }]);
+    editor.set_mention_mcp_servers(vec![McpMentionEntry::new(
+        "codegraph",
+        "stdio · codegraph serve",
+    )]);
+
+    editor.insert_char('@');
+    let gen_id = editor
+        .take_mention_scan_request()
+        .expect("scan request")
+        .generation();
+    editor.apply_mention_entries(
+        gen_id,
+        vec![MentionEntry {
+            path: "src/app.rs".into(),
+            is_directory: false,
+        }],
+    );
+
+    let expected_by_tab = [
+        (0usize, "app.rs", "└─ src"),
+        (
+            1usize,
+            "herdr-master/",
+            "└─ /Users/yonah/projects/herdr-master",
+        ),
+        (2usize, "grill-me", "└─ Skill · Review architecture"),
+        (3usize, "codegraph", "└─ MCP · stdio · codegraph serve"),
+    ];
+
+    for (tab_idx, label, detail_prefix) in expected_by_tab {
+        while editor.mention_tab() != MentionTab::from_index(tab_idx).expect("tab") {
+            assert!(editor.mention_switch_tab(1));
+        }
+        let data = mention_panel_data(&editor, area.width).expect("panel data");
+        let items = data.items();
+        let mut buf = Buffer::empty(area);
+        let rect = command_panel::render(area, &mut buf, &mention_view(&items, &data, 10))
+            .expect("panel renders");
+
+        let lines: Vec<String> = (rect.y..rect.bottom())
+            .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        let label_idx = lines
+            .iter()
+            .position(|line| line.contains(label))
+            .unwrap_or_else(|| panic!("tab {tab_idx} missing label {label:?}: {lines:?}"));
+        let label_col = lines[label_idx]
+            .find(label)
+            .map(|byte_idx| lines[label_idx][..byte_idx].chars().count())
+            .expect("label col");
+        let detail_line = &lines[label_idx + 1];
+        assert!(
+            detail_line.contains(detail_prefix),
+            "tab {tab_idx} missing detail {detail_prefix:?}: {detail_line:?}"
+        );
+        let branch_col = detail_line
+            .find("└─ ")
+            .map(|byte_idx| detail_line[..byte_idx].chars().count())
+            .expect("branch col");
+        assert_eq!(
+            branch_col, label_col,
+            "tab {tab_idx} `└` 必须与首行名称左缘对齐: label={:?} detail={:?}",
+            lines[label_idx], detail_line
+        );
+    }
 }

@@ -14,6 +14,11 @@ use super::{
     marker_width,
 };
 
+/// `Stacked` 条目第 2 行相对第 1 行图标的附加缩进宽度（`icon` 宽 + 1 格间隔；无图标为 0）。
+pub(super) fn stacked_detail_indent(icon: Option<&str>) -> usize {
+    icon.map_or(0, |glyph| glyph.width() + 1)
+}
+
 /// `Stacked` 条目在显示右侧 `[tag]` 时为名称保留的最小列宽，不足则隐藏标签保名称。
 const STACKED_MIN_NAME_WIDTH: usize = 4;
 
@@ -319,8 +324,9 @@ fn render_item(
             }
             let mut lines = vec![Line::from(spans)];
             if !detail.is_empty() {
+                let detail_indent = lead + marker + stacked_detail_indent(*icon);
                 lines.push(Line::from(vec![
-                    Span::raw(" ".repeat(lead + marker)),
+                    Span::raw(" ".repeat(detail_indent)),
                     Span::styled(*detail, style::muted()),
                 ]));
             }

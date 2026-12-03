@@ -426,6 +426,57 @@ fn renders_stacked_icon_muted_before_label() {
     assert_eq!(buf[(4, 2)].symbol(), " ");
     assert_eq!(buf[(5, 2)].symbol(), "a");
     assert!(row_text(&buf, area, 2).contains("app.rs"));
+    // 次行相对图标右移 2 列，与首行名称左缘对齐。
+    assert_eq!(buf[(3, 3)].symbol(), " ");
+    assert_eq!(buf[(4, 3)].symbol(), " ");
+    assert_eq!(buf[(5, 3)].symbol(), "s");
+}
+
+#[test]
+fn stacked_detail_aligns_with_label_in_bordered_and_borderless_modes_and_expands_width() {
+    let items = stacked_icons(&[("◆", "ab", "└─ long detail text")]);
+
+    // 1. 有边框模式：panel_width 计入 stacked_detail_indent（2 + 19 + 4 = 25），次行 `└` 与首行 `a` 同列。
+    let bordered_area = Rect::new(0, 0, 40, 10);
+    let mut bordered_buf = Buffer::empty(bordered_area);
+    let bordered_rect = render(bordered_area, &mut bordered_buf, &view(&items, 0, 0, None))
+        .expect("bordered panel renders");
+    assert_eq!(bordered_rect.width, 25);
+    assert_eq!(bordered_buf[(3, 2)].symbol(), "◆");
+    assert_eq!(bordered_buf[(5, 2)].symbol(), "a");
+    assert_eq!(bordered_buf[(5, 3)].symbol(), "└");
+    assert_eq!(
+        bordered_buf[(24, 3)].symbol(),
+        "│",
+        "右边框不得被长明细写穿"
+    );
+
+    // 2. 无边框模式：次行 `└` 同样与首行 `a` 同列（marker 2 + icon_indent 2 = 4）。
+    let borderless_area = Rect::new(0, 0, 40, 10);
+    let mut borderless_buf = Buffer::empty(borderless_area);
+    let borderless_view = CommandPanelView {
+        borderless: true,
+        ..view(&items, 0, 0, None)
+    };
+    let borderless_rect = render(borderless_area, &mut borderless_buf, &borderless_view)
+        .expect("borderless panel renders");
+    assert_eq!(borderless_rect.width, 23);
+    assert_eq!(borderless_buf[(0, 3)].symbol(), "❯");
+    assert_eq!(borderless_buf[(2, 3)].symbol(), "◆");
+    assert_eq!(borderless_buf[(4, 3)].symbol(), "a");
+    assert_eq!(borderless_buf[(4, 4)].symbol(), "└");
+
+    // 3. 无图标条目：次行不额外缩进，直接与首行名称同列。
+    let plain_items = stacked(&[("app.rs", "src")]);
+    let mut plain_buf = Buffer::empty(bordered_area);
+    render(
+        bordered_area,
+        &mut plain_buf,
+        &view(&plain_items, 0, 0, None),
+    )
+    .expect("plain panel renders");
+    assert_eq!(plain_buf[(3, 2)].symbol(), "a");
+    assert_eq!(plain_buf[(3, 3)].symbol(), "s");
 }
 
 #[test]

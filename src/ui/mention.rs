@@ -9,8 +9,25 @@ use crate::app::markdown::MentionEntry;
 use crate::ui::text;
 use crate::ui::widgets::command_panel::CommandItem;
 
-/// 父目录明细相对面板宽度的留白（图标列 + 两边框 + 左侧内边距）。
-pub const MENTION_DETAIL_MARGIN: usize = 5;
+/// 父目录/描述明细相对面板宽度的留白（外框/标记 + 左侧内边距 + 图标对齐 2 列 + 滚动条余量）。
+pub const MENTION_DETAIL_MARGIN: usize = 7;
+
+/// 为路径类明细加 `└─ ` 前缀并按中间省略截断。
+fn format_tree_path_detail(path: &str, detail_width: usize) -> String {
+    let prefix = format!("{} ", text::WORKSPACE_TREE_LAST);
+    let body_width = detail_width.saturating_sub(prefix.width());
+    format!("{prefix}{}", text::ellipsize_middle(path, body_width))
+}
+
+/// 为纯描述类明细加 `└─ ` 前缀并按尾部截断（空串返回空串）。
+fn format_tree_text_detail(body: &str, detail_width: usize) -> String {
+    if body.is_empty() {
+        return String::new();
+    }
+    let prefix = format!("{} ", text::WORKSPACE_TREE_LAST);
+    let body_width = detail_width.saturating_sub(prefix.width());
+    format!("{prefix}{}", text::truncate_to_width(body, body_width))
+}
 
 /// 提及条目的展示行：文件/目录/skill/MCP/subagent（图标 + 名称 + 次行明细）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,9 +69,7 @@ pub fn file_row(entry: &MentionEntry, detail_width: usize) -> MentionRow {
     let detail = if directory.is_empty() {
         String::new()
     } else {
-        let prefix = format!("{} ", text::WORKSPACE_TREE_LAST);
-        let path_width = detail_width.saturating_sub(prefix.width());
-        format!("{prefix}{}", text::ellipsize_middle(directory, path_width))
+        format_tree_path_detail(directory, detail_width)
     };
     let icon = if entry.is_directory {
         text::MENTION_DIR_ICON
@@ -94,11 +109,11 @@ pub fn skill_row(name: &str, description: &str, detail_width: usize) -> MentionR
         icon_style: skill,
         label_style: skill,
         label: name.to_string(),
-        detail: text::truncate_to_width(&detail, detail_width),
+        detail: format_tree_text_detail(&detail, detail_width),
     }
 }
 
-/// 构造 MCP server 条目展示：`◆ name` + `MCP · detail`。
+/// 构造 MCP server 条目展示：`◆ name` + `└─ MCP · detail`。
 pub fn mcp_row(name: &str, detail: &str, detail_width: usize) -> MentionRow {
     let detail_text = if detail.is_empty() {
         text::MENTION_MCP_LABEL.to_string()
@@ -116,7 +131,7 @@ pub fn mcp_row(name: &str, detail: &str, detail_width: usize) -> MentionRow {
         icon_style: skill,
         label_style: skill,
         label: name.to_string(),
-        detail: text::truncate_to_width(&detail_text, detail_width),
+        detail: format_tree_text_detail(&detail_text, detail_width),
     }
 }
 
@@ -148,7 +163,7 @@ pub fn subagent_row(
         icon_style: style,
         label_style: style,
         label,
-        detail: text::truncate_to_width(&detail, detail_width),
+        detail: format_tree_text_detail(&detail, detail_width),
     }
 }
 
@@ -260,17 +275,15 @@ pub fn external_agent_row(
         icon: text::MENTION_SKILL_ICON,
         icon_style: style,
         label_style: style,
-        label: text::truncate_to_width(&label, detail_width),
-        detail: text::truncate_to_width(&detail, detail_width),
+        label: text::truncate_to_width(&label, detail_width.saturating_add(2)),
+        detail: format_tree_text_detail(&detail, detail_width),
     }
 }
 
 /// 构造引用文件夹条目展示：第一行目录图标 + 目录名 `/`，第二行 `└─ 绝对路径`。
 pub fn folder_row(name: &str, path: &str, detail_width: usize) -> MentionRow {
     let label = format!("{name}/");
-    let prefix = format!("{} ", text::WORKSPACE_TREE_LAST);
-    let path_width = detail_width.saturating_sub(prefix.width());
-    let detail = format!("{prefix}{}", text::ellipsize_middle(path, path_width));
+    let detail = format_tree_path_detail(path, detail_width);
     let directory = crate::ui::style::directory();
     MentionRow {
         icon: text::MENTION_DIR_ICON,

@@ -244,11 +244,11 @@ fn hybrid_external_tab_pins_active_runs_above_ready_above_missing() {
     let text = buffer_text(&buf);
 
     let active_primary = "ext_active_1 [opencode]";
-    let active_detail = "Active · running · Refactor auth flow";
+    let active_detail = "└─ Active · running · Refactor auth flow";
     let ready_primary = "OpenCode (opencode)";
-    let ready_detail = "Ready · OpenCode coding agent via ACP";
+    let ready_detail = "└─ Ready · OpenCode coding agent via ACP";
     let missing_primary = "Codex (codex)";
-    let missing_detail = "Not installed · install 'codex' in PATH";
+    let missing_detail = "└─ Not installed · install 'codex' in PATH";
 
     assert!(text.contains(active_primary), "{text}");
     assert!(text.contains(active_detail), "{text}");
@@ -303,6 +303,11 @@ fn hybrid_external_tab_pins_active_runs_above_ready_above_missing() {
         mention_item_at(area, &lx, panel.content.x, missing_y),
         Some(2)
     );
+    // 次行 `└` 与首行名称左缘（`◆ ` 后第 1 列 = diamond_x + 2）严格同列对齐。
+    let name_col = diamond_x + 2;
+    assert_eq!(buf[(name_col, active_y + 1)].symbol(), "└");
+    assert_eq!(buf[(name_col, ready_y + 1)].symbol(), "└");
+    assert_eq!(buf[(name_col, missing_y + 1)].symbol(), "└");
 }
 
 #[test]
@@ -353,9 +358,9 @@ fn external_agent_row_truncates_unicode_width_safely() {
         panic!("expected Stacked command item");
     };
     assert_eq!(icon, Some(text::MENTION_SKILL_ICON));
-    assert!(label.width() <= 20, "label width overflow: {label:?}");
+    assert!(label.width() <= 22, "label width overflow: {label:?}");
     assert!(detail.width() <= 20, "detail width overflow: {detail:?}");
-    assert!(detail.starts_with("Active · idle · "));
+    assert!(detail.starts_with("└─ Active · idle · "), "{detail:?}");
     assert!(detail.ends_with('…'));
 
     let empty_run = ExternalMentionCandidate::ActiveRun(ExternalAgentMentionEntry {
@@ -371,7 +376,7 @@ fn external_agent_row_truncates_unicode_width_safely() {
         panic!("expected Stacked command item");
     };
     assert_eq!(label, "ext_01 [opencode]");
-    assert_eq!(detail, "Active · running");
+    assert_eq!(detail, "└─ Active · running");
 
     let cjk_catalog = ExternalMentionCandidate::Catalog(ExternalAgentCatalogEntry {
         id: "opencode".into(),
@@ -389,12 +394,13 @@ fn external_agent_row_truncates_unicode_width_safely() {
     let CommandItem::Stacked { label, detail, .. } = cat_row.item() else {
         panic!("expected Stacked command item");
     };
-    assert!(label.width() <= 14, "cjk label width overflow: {label:?}");
+    assert!(label.width() <= 16, "cjk label width overflow: {label:?}");
     assert!(
         detail.width() <= 14,
         "cjk detail width overflow: {detail:?}"
     );
     assert!(label.ends_with('…'));
+    assert!(detail.starts_with("└─ "), "{detail:?}");
     assert!(detail.ends_with('…'));
 }
 
@@ -601,6 +607,7 @@ fn external_agent_row_displays_default_model_for_catalog_and_current_model_for_a
         panic!("expected Stacked command item");
     };
     assert_eq!(label, "OpenCode (opencode)");
+    assert!(detail.starts_with("└─ "), "{detail:?}");
     assert!(
         detail.contains("default: opencode-go/deepseek-v4.1-flash#medium"),
         "catalog row must show default model: {detail}"
@@ -615,6 +622,7 @@ fn external_agent_row_displays_default_model_for_catalog_and_current_model_for_a
     let CommandItem::Stacked { detail, .. } = run_row.item() else {
         panic!("expected Stacked command item");
     };
+    assert!(detail.starts_with("└─ "), "{detail:?}");
     assert!(
         detail.contains("openai/gpt-5"),
         "active run row must show current model: {detail}"

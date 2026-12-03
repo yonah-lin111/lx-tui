@@ -651,8 +651,10 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
     let detail = items
         .iter()
         .filter_map(|item| match item {
-            CommandItem::Stacked { detail, .. } => Some(detail.width()),
-            CommandItem::Inline { .. } | CommandItem::TreeRow { .. } => None,
+            CommandItem::Stacked { icon, detail, .. } if !detail.is_empty() => {
+                Some(items::stacked_detail_indent(*icon) + detail.width())
+            }
+            _ => None,
         })
         .max()
         .unwrap_or(0);
