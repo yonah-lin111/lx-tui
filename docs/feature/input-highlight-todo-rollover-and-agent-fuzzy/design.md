@@ -1,6 +1,6 @@
 # 输入框 `@` / 粘贴路径高亮修复、Todo 跨日自动更新与 New Agent 弹窗模糊匹配设计文档
 
-> 状态：**设计待审核（等待用户确认后执行）**
+> 状态：**已完成实现与单元测试验证（待用户确认是否合并到 `dev`）**
 > 关联文档：[task.md](task.md)
 > 目标目录：`docs/feature/input-highlight-todo-rollover-and-agent-fuzzy/`
 > 参考基线：`/Users/yonah/projects/agent/opencode-v2`（`packages/cli-rs/crates/tui/src/prompt/autocomplete/parts.rs`、`packages/cli-rs/crates/tui/src/prompt/paste.rs`、`packages/tui/src/component/prompt/index.tsx`）
