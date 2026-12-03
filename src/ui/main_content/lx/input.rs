@@ -10,10 +10,11 @@
 use ratatui::style::Modifier;
 use unicode_width::UnicodeWidthChar;
 
+use crate::app::markdown::TrackedSpans;
 use crate::app::paste::{Projection, SegmentKind, mask_pasted_text};
 use crate::app::state::lx::LxRow;
 use crate::app::state::{Lx, LxEntry, OpenClawSendMode};
-use crate::ui::markdown::Token;
+use crate::ui::markdown::{Token, TokenKind};
 use crate::ui::{style, text};
 
 use super::grid::{CONTINUATION, Grid};
@@ -181,6 +182,12 @@ pub(super) fn draw_with_paste_items(
     } else {
         crate::ui::markdown::scan(&masked)
     };
+    let empty_spans = TrackedSpans::default();
+    let tracked_spans = if shell {
+        &empty_spans
+    } else {
+        lx.tracked_spans()
+    };
     let mut raw_line_starts = Vec::new();
     let mut offset = 0;
     for line in lx.input.split('\n') {
@@ -278,6 +285,7 @@ pub(super) fn draw_with_paste_items(
             &proj,
             row,
             &tokens,
+            tracked_spans,
             &raw_line_starts,
             content_w,
             selection,
@@ -339,6 +347,7 @@ fn paint_line(
     proj: &Projection<'_>,
     row: &LxRow,
     tokens: &[Vec<Token>],
+    tracked_spans: &TrackedSpans,
     raw_line_starts: &[usize],
     max_w: u16,
     selection: Option<(usize, usize)>,
@@ -373,16 +382,24 @@ fn paint_line(
                     .saturating_sub(1);
                 let line_start = raw_line_starts.get(raw_line).copied().unwrap_or(0);
                 let rel_raw = raw_pos.saturating_sub(line_start);
-                tokens
-                    .get(raw_line)
-                    .and_then(|line_tokens| {
-                        line_tokens
-                            .iter()
-                            .find(|token| token.range.contains(&rel_raw))
-                    })
-                    .map_or_else(style::text, |token| {
+                let lex_token = tokens.get(raw_line).and_then(|line_tokens| {
+                    line_tokens
+                        .iter()
+                        .find(|token| token.range.contains(&rel_raw))
+                });
+                if let Some(token) = lex_token
+                    && matches!(token.kind, TokenKind::CodeBlock | TokenKind::InlineCode)
+                {
+                    crate::ui::right_panel::prompt::token_style(token.kind)
+                } else if let Some(span) = tracked_spans.span_at(raw_pos) {
+                    crate::ui::right_panel::prompt::token_style(
+                        crate::ui::markdown::tracked_span_token_kind(span.kind),
+                    )
+                } else {
+                    lex_token.map_or_else(style::text, |token| {
                         crate::ui::right_panel::prompt::token_style(token.kind)
                     })
+                }
             }
         };
         if preview_selection.is_some_and(|(s, e)| disp_pos >= s && disp_pos < e) {

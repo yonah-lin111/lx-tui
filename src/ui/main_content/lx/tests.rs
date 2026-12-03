@@ -24,6 +24,7 @@ mod open_entry;
 mod openclaw;
 mod selection_copy;
 mod slash_panels;
+mod tracked_spans;
 
 /// 测试辅助：仅构建聊天历史网格并 blit（不含输入框与面板）。
 pub(crate) fn render_history_for_test(area: Rect, buf: &mut Buffer, lx: &Lx, scroll: usize) {

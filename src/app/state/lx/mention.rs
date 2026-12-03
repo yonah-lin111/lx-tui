@@ -694,7 +694,12 @@ impl LxMention {
                             crate::app::markdown::ReferKind::Folder,
                             &folder.path,
                         )
-                        .unwrap_or_else(|| format!("@[refer-folder]({})", folder.path.display()))
+                        .unwrap_or_else(|| {
+                            format!(
+                                "@[refer-folder]({})",
+                                crate::app::markdown::encode_path(&folder.path.to_string_lossy())
+                            )
+                        })
                     }
                 }
                 MentionTab::Skills => {
@@ -706,7 +711,12 @@ impl LxMention {
                             crate::app::markdown::ReferKind::Skill,
                             &skill.path,
                         )
-                        .unwrap_or_else(|| format!("@[refer-skill]({})", skill.path.display()))
+                        .unwrap_or_else(|| {
+                            format!(
+                                "@[refer-skill]({})",
+                                crate::app::markdown::encode_path(&skill.path.to_string_lossy())
+                            )
+                        })
                     }
                 }
                 MentionTab::Mcp => {
@@ -718,7 +728,12 @@ impl LxMention {
                             crate::app::markdown::ReferKind::Mcp,
                             Path::new(&server.name),
                         )
-                        .unwrap_or_else(|| format!("@[refer-mcp]({})", server.name))
+                        .unwrap_or_else(|| {
+                            format!(
+                                "@[refer-mcp]({})",
+                                crate::app::markdown::encode_path(&server.name)
+                            )
+                        })
                     }
                 }
                 MentionTab::Subagents => {

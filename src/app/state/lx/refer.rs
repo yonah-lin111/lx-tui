@@ -130,8 +130,10 @@ impl Lx {
         }
         let insertion = refer_insertion(&candidate);
         self.snapshot();
-        self.input.replace_range(range.start..range.end, &insertion);
+        self.splice_input(range.clone(), &insertion);
         self.cursor = range.start + insertion.len();
+        self.spans
+            .register_inserted_mention(range.start, &insertion, &self.input);
         self.refer_suppressed = true;
         self.scroll_cursor_into_view();
         self.refresh_panel();
