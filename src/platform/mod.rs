@@ -120,7 +120,8 @@ pub(crate) fn test_db_override() -> Option<std::path::PathBuf> {
 mod paste_path;
 pub(crate) use paste_path::{expand_tilde_path, home_dir};
 pub use paste_path::{
-    normalize_pasted_path_input, parse_path_text, resolve_pasted_path, sniff_image_file,
+    normalize_pasted_path_input, parse_path_like_text, parse_path_text, resolve_pasted_path,
+    sniff_image_file,
 };
 
 pub mod log;

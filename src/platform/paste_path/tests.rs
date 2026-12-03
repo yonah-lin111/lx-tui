@@ -309,3 +309,136 @@ fn parse_file_uri_accepts_case_insensitive_localhost_and_rejects_nul() {
         "解码出 NUL 的 URI 必须拒绝"
     );
 }
+
+#[test]
+fn parse_path_like_accepts_windows_drive_and_unc_paths() {
+    assert_eq!(
+        crate::platform::parse_path_like_text(r#""C:\Users\Lenovo\Desktop\eol config""#),
+        Some(vec![r"C:\Users\Lenovo\Desktop\eol config".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text(r"C:\Users\Lenovo\Desktop\eol config "),
+        Some(vec![r"C:\Users\Lenovo\Desktop\eol config".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text(r"'C:\Users\Lenovo\Desktop\eol config'"),
+        Some(vec![r"C:\Users\Lenovo\Desktop\eol config".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text("D:/proj/a.rs"),
+        Some(vec!["D:/proj/a.rs".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text(r"\\server\share\dir name"),
+        Some(vec![r"\\server\share\dir name".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text(r#""\\server\share\dir name""#),
+        Some(vec![r"\\server\share\dir name".to_string()])
+    );
+    // 残缺 UNC 形态必须拒绝
+    assert_eq!(parse_path_like_text(r"\\server"), None);
+    assert_eq!(parse_path_like_text(r"\\server\"), None);
+    assert_eq!(parse_path_like_text(r"\\\share"), None);
+}
+
+#[test]
+fn parse_path_like_accepts_home_and_unix_multi_segment_paths() {
+    assert_eq!(
+        parse_path_like_text("~/Documents/my file.md"),
+        Some(vec!["~/Documents/my file.md".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text("~/Documents/my\\ file.md"),
+        Some(vec!["~/Documents/my file.md".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text("/opt/my app/a.conf"),
+        Some(vec!["/opt/my app/a.conf".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text("'/Users/a/eol config'"),
+        Some(vec!["/Users/a/eol config".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text(r"/Users/a/eol\ config"),
+        Some(vec!["/Users/a/eol config".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text(r"/Users/a/eol\ config "),
+        Some(vec!["/Users/a/eol config".to_string()])
+    );
+    assert_eq!(parse_path_like_text("~"), None);
+    assert_eq!(parse_path_like_text("~/"), None);
+}
+
+#[test]
+fn parse_path_like_accepts_cross_platform_file_uris() {
+    assert_eq!(
+        parse_path_like_text("file:///C:/Users/Lenovo/Desktop/eol%20config"),
+        Some(vec!["C:/Users/Lenovo/Desktop/eol config".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text("'file:///C:/Users/Lenovo/Desktop/eol%20config'"),
+        Some(vec!["C:/Users/Lenovo/Desktop/eol config".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text("file://localhost/D:/proj/a.rs"),
+        Some(vec!["D:/proj/a.rs".to_string()])
+    );
+    assert_eq!(
+        parse_path_like_text("file:///opt/my%20app/a.conf"),
+        Some(vec!["/opt/my app/a.conf".to_string()])
+    );
+    assert_eq!(parse_path_like_text("file://example.com/opt/a.conf"), None);
+    assert_eq!(parse_path_like_text("file:///model"), None);
+    assert_eq!(parse_path_like_text("file:///tmp/%zz"), None);
+    assert_eq!(parse_path_like_text("file:///tmp/a%00b"), None);
+    assert_eq!(parse_path_like_text("file:///tmp/a%0Ab"), None);
+}
+
+#[test]
+fn parse_path_like_handles_multiline_and_crlf() {
+    assert_eq!(
+        parse_path_like_text(
+            "\"C:\\Users\\Lenovo\\Desktop\\eol config\"\r\n/opt/my app/a.conf\r\n"
+        ),
+        Some(vec![
+            r"C:\Users\Lenovo\Desktop\eol config".to_string(),
+            "/opt/my app/a.conf".to_string(),
+        ])
+    );
+    assert_eq!(
+        parse_path_like_text("~/a.md\nD:/proj/a.rs\n"),
+        Some(vec!["~/a.md".to_string(), "D:/proj/a.rs".to_string()])
+    );
+}
+
+#[test]
+fn parse_path_like_rejects_slash_commands_plain_text_and_invalid_lines() {
+    for rejected in [
+        "",
+        "\n",
+        "\r\n",
+        "   ",
+        "/model",
+        "/cd",
+        "/resume",
+        "/help",
+        "/",
+        "//comment",
+        "//",
+        "hello world",
+        "src/main.rs",
+        "/etc/hosts\nhello world",
+        "/etc/hosts\n\n/opt/a.conf",
+        "/etc/hosts\r\n\r\n/opt/a.conf",
+        "/etc/hosts\n\n",
+        "/etc/a\0b",
+        "/etc/a\x1bb",
+        "/etc/a\tb",
+        "/etc/a\rb",
+    ] {
+        assert_eq!(parse_path_like_text(rejected), None, "input={rejected:?}");
+    }
+}
