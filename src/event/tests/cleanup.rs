@@ -1120,15 +1120,27 @@ async fn shutdown_for_exit_stops_runtimes_ptys_and_all_cached_hook_engines_withi
     assert_eq!(report.hook_sessions, 1);
     assert_eq!(report.hook_engines, 2);
     assert!(report.database_flushed);
+    assert_eq!(
+        report.format_compact_footer_items(),
+        vec![
+            "2 PTY".to_string(),
+            format!("{} bg proc", report.background_processes),
+            "2 hooks".to_string(),
+            "db flushed".to_string(),
+        ]
+    );
     let summary = state
         .exit_cleanup_summary
         .as_deref()
         .expect("exit cleanup summary populated");
-    assert!(summary.contains("lx-tui exited; released resources:"));
-    assert!(summary.contains("PTY terminal sessions: 2"));
-    assert!(summary.contains("background processes:"));
-    assert!(summary.contains("hooks: 1 session, 2 engines"));
-    assert!(summary.contains("database & layouts: flushed"));
+    let plain = strip_ansi(summary);
+    assert!(plain.contains("lx-tui"));
+    assert!(plain.contains(env!("CARGO_PKG_VERSION")));
+    assert!(plain.contains("Activity"));
+    assert!(plain.contains("lx usage"));
+    assert!(plain.contains("Released"));
+    assert!(plain.contains("2 PTY · "));
+    assert!(plain.contains("bg proc · 2 hooks"));
     let elapsed = started_at.elapsed();
     assert!(
         elapsed < Duration::from_secs(4),
@@ -1174,25 +1186,22 @@ async fn shutdown_for_exit_stops_runtimes_ptys_and_all_cached_hook_engines_withi
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn exit_cleanup_report_formats_empty_and_standalone_summaries() {
-    let empty = cleanup::ExitCleanupReport::default();
-    assert_eq!(
-        empty.format_terminal_summary(),
-        "lx-tui exited (no active resources to release)."
-    );
+mod exit_summary;
 
-    let standalone_report = cleanup::ExitCleanupReport {
-        standalone: true,
-        cancelled_streams: 2,
-        mcp_servers: 1,
-        database_flushed: true,
-        ..cleanup::ExitCleanupReport::default()
-    };
-    let text = standalone_report.format_terminal_summary();
-    assert!(text.starts_with("lx exited; released resources:\n"));
-    assert!(text.contains("active streams: 2"));
-    assert!(text.contains("MCP servers: 1"));
-    assert!(text.contains("database & layouts: flushed"));
-    assert!(!text.contains("PTY terminal sessions"));
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for code in chars.by_ref() {
+                if ('@'..='~').contains(&code) {
+                    break;
+                }
+            }
+            continue;
+        }
+        out.push(ch);
+    }
+    out
 }

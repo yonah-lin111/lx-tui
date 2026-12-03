@@ -1,11 +1,12 @@
 //! 统一资源释放编排：窗格/标签/工作区关闭回收与应用完全退出全链路清理。
 
 use std::collections::{HashMap, HashSet};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::app::effects::{Effect, ReleasedPane};
-use crate::app::state::AppState;
+use crate::app::state::{AppState, ExitSummaryData};
 use crate::db::service::Persistence;
 use crate::settings::service::SettingsService;
 use crate::tiling::PaneId;
@@ -248,10 +249,9 @@ fn spawn_reconcile_mcp_roots(active_roots: Vec<PathBuf>) {
         .schedule_retain_roots(active_roots);
 }
 
-/// 应用完全退出时各子系统释放的资源统计（供恢复终端后打印给用户）。
+/// 应用完全退出时各子系统释放的资源统计（供恢复终端后拼接到退出卡片底部脚注）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ExitCleanupReport {
-    pub standalone: bool,
     pub cancelled_streams: usize,
     pub external_acp_runs: usize,
     pub pty_sessions: usize,
@@ -266,63 +266,46 @@ pub(crate) struct ExitCleanupReport {
 }
 
 impl ExitCleanupReport {
-    /// 格式化退出后终端展示的资源释放摘要（全英文）。
-    pub(crate) fn format_terminal_summary(&self) -> String {
-        let app = if self.standalone { "lx" } else { "lx-tui" };
+    /// 提取退出阶段实际释放的非零资源条目，作为退出统计卡片底部的紧凑脚注（全英文）。
+    pub(crate) fn format_compact_footer_items(&self) -> Vec<String> {
         let mut items = Vec::new();
         if self.cancelled_streams > 0 {
-            items.push(format!("  - active streams: {}", self.cancelled_streams));
+            let n = self.cancelled_streams;
+            items.push(format!("{n} stream{}", if n == 1 { "" } else { "s" }));
         }
         if self.external_acp_runs > 0 {
-            items.push(format!(
-                "  - external ACP agents: {}",
-                self.external_acp_runs
-            ));
+            items.push(format!("{} ACP", self.external_acp_runs));
         }
         if self.pty_sessions > 0 {
-            items.push(format!("  - PTY terminal sessions: {}", self.pty_sessions));
+            items.push(format!("{} PTY", self.pty_sessions));
         }
-        if self.background_processes > 0 || self.runtime_sessions > 0 {
-            items.push(format!(
-                "  - background processes: {} ({} session{})",
-                self.background_processes,
-                self.runtime_sessions,
-                if self.runtime_sessions == 1 { "" } else { "s" }
-            ));
+        if self.background_processes > 0 {
+            items.push(format!("{} bg proc", self.background_processes));
+        } else if self.runtime_sessions > 0 {
+            items.push(format!("{} runtime", self.runtime_sessions));
         }
         if self.hook_sessions > 0 || self.hook_engines > 0 {
-            items.push(format!(
-                "  - hooks: {} session{}, {} engine{}",
-                self.hook_sessions,
-                if self.hook_sessions == 1 { "" } else { "s" },
-                self.hook_engines,
-                if self.hook_engines == 1 { "" } else { "s" }
-            ));
+            let n = self.hook_sessions.max(self.hook_engines);
+            items.push(format!("{n} hook{}", if n == 1 { "" } else { "s" }));
         }
         if self.mcp_servers > 0 {
-            items.push(format!("  - MCP servers: {}", self.mcp_servers));
+            items.push(format!("{} MCP", self.mcp_servers));
         }
         if self.settings_web {
-            items.push("  - settings web server: stopped".to_string());
+            items.push("web".to_string());
         }
         if self.openclaw_clients > 0 {
-            items.push(format!(
-                "  - openclaw gateway clients: {}",
-                self.openclaw_clients
-            ));
+            items.push(format!("{} openclaw", self.openclaw_clients));
         }
         if self.database_flushed {
-            items.push("  - database & layouts: flushed".to_string());
+            items.push("db flushed".to_string());
         }
-        if items.is_empty() {
-            return format!("{app} exited (no active resources to release).");
-        }
-        format!("{app} exited; released resources:\n{}", items.join("\n"))
+        items
     }
 }
 
 /// 应用完全退出全链路清理：确保活跃流、子代理、BTW、AI Web、ACP、PTY 进程组、
-/// 后台进程管理器、Hooks、MCP、本地服务与数据库全部有序收尾，并将摘要写入 `state.exit_cleanup_summary`。
+/// 后台进程管理器、Hooks、MCP、本地服务与数据库全部有序收尾，并将退出统计卡片写入 `state.exit_cleanup_summary`。
 // 退出清理需集中协调应用状态、PTY 集合、流运行时、持久层与可选外部服务句柄，保持显式参数。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn shutdown_for_exit(
@@ -333,10 +316,7 @@ pub(crate) async fn shutdown_for_exit(
     settings_service: Option<&SettingsService>,
     openclaw_bridge: Option<&mut chat::openclaw::OpenClawBridge>,
 ) -> ExitCleanupReport {
-    let mut report = ExitCleanupReport {
-        standalone: state.standalone_lx,
-        ..ExitCleanupReport::default()
-    };
+    let mut report = ExitCleanupReport::default();
 
     // 1. 取消全部在途 LLM 流（含主轮、Subagents、BTW、AI Web）并唤醒挂起交互。
     let has_web = chat_streams.has_active_web_runs();
@@ -397,10 +377,42 @@ pub(crate) async fn shutdown_for_exit(
         report.openclaw_clients = bridge.shutdown();
     }
 
-    // 8. 提交编辑器草稿与布局快照并关闭数据库连接。
+    // 8. 提交编辑器草稿与布局快照（数据库连接保持打开供第 9 步只读汇总）。
     report.database_flushed = persistence.has_database();
     persistence.shutdown(state);
-    state.exit_cleanup_summary = Some(report.format_terminal_summary());
+
+    // 9. 在持久化提交之后、连接随 `persistence` 析构关闭之前只读聚合本次 `lx` 用量，
+    //    并结合运行期统计与紧凑释放脚注渲染退出统计卡片。
+    let session_filter = if state.standalone_lx {
+        Some(state.run_stats.touched_session_list())
+    } else {
+        None
+    };
+    let usage = persistence
+        .with_db(|db| {
+            db.run_exit_usage_snapshot(state.run_stats.started_at_ms, session_filter.as_deref())
+        })
+        .unwrap_or_default();
+    let summary_data = ExitSummaryData {
+        standalone: state.standalone_lx,
+        version: env!("CARGO_PKG_VERSION"),
+        duration: state.run_stats.elapsed(),
+        activity: state.run_stats.to_activity_summary(),
+        usage,
+        resume_session_id: if state.standalone_lx {
+            state.run_stats.last_session_id.clone()
+        } else {
+            None
+        },
+        released_items: report.format_compact_footer_items(),
+    };
+    let cols = crossterm::terminal::size().map(|(w, _)| w).unwrap_or(80);
+    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    state.exit_cleanup_summary = Some(crate::ui::exit_summary::format_exit_summary(
+        &summary_data,
+        cols,
+        color,
+    ));
     report
 }
 

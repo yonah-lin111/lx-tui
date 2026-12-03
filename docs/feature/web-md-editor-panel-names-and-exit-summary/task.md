@@ -101,7 +101,7 @@
   - 新增 `src/ui/exit_summary/tests.rs`：
     - 剥离 ANSI 转义序列验证 `W = 20, 25, 26, 36, 43, 44, 60, 71, 72, 74, 80, 120` 全部宽度下每行严格满足 `visible_width <= W` 且框内各行宽度一致
     - 覆盖 `lx-tui` 模式、独立 `lx` 模式、全零空态、非 TTY / 无色模式、超长模型名与长会话 ID 截断
-- [ ] **T3.4 接入 `src/event/cleanup.rs` 与端到端测试**
+- [x] **T3.4 接入 `src/event/cleanup.rs` 与端到端测试**
   - `ExitCleanupReport` 新增 `format_compact_footer_items(&self) -> Vec<String>`（保留原有紧凑语义，不再拼装旧版多行列表）
   - `shutdown_for_exit` 在 `persistence.shutdown(state)` 之后：
     - 查询 `persistence.with_db(|db| db.run_exit_usage_snapshot(...))`
