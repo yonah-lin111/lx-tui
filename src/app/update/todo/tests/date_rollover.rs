@@ -134,3 +134,167 @@ fn todo_day_rollover_deadline_is_bounded_within_61_seconds() {
     assert!(deadline > now);
     assert!(deadline <= now + Duration::from_secs(61));
 }
+
+#[test]
+fn open_todo_chooser_refreshes_candidates_immediately_on_rollover() {
+    use crate::app::actions::EditorCommand;
+    use crate::app::markdown::{SlashPanelKind, TodoChooserTab};
+    use crate::app::update::{apply_editor, apply_prompt_tree, edit_prompt_item};
+    use crate::db::{PromptPageRecord, PromptRecord};
+
+    let mut state = AppState::demo();
+    let prompts = vec![PromptRecord {
+        id: 10,
+        folder_id: None,
+        name: "Alpha".into(),
+        content: String::new(),
+        active_page_id: Some(100),
+        pages: vec![PromptPageRecord {
+            id: 100,
+            position: 0,
+            name: "Page 1".into(),
+            content: String::new(),
+            updated_at: 0,
+            todo_binding: None,
+        }],
+    }];
+    apply_prompt_tree(
+        &mut state,
+        0,
+        std::path::Path::new("/ws"),
+        Vec::new(),
+        prompts,
+    );
+    state.workspaces[0].cwd = Some(std::path::PathBuf::from("/ws"));
+    state.prompt.resize(40, 12);
+    assert!(edit_prompt_item(&mut state, 0, 10));
+
+    state.todo.set_today_date("2026-10-30");
+    let _ = state.todo.select_date("2026-10-30");
+    let ws_key = super::scope::desired_workspace_scope(&state).to_db_key();
+    let mut d1 = TodoRecord::new_on(
+        "2026-10-30",
+        "day1-task",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    )
+    .with_workspace_key(&ws_key);
+    d1.id = "todo-d1".into();
+    let mut d2 = TodoRecord::new_on(
+        "2026-10-31",
+        "day2-task",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    )
+    .with_workspace_key(&ws_key);
+    d2.id = "todo-d2".into();
+    state.todo.replace(vec![d1, d2]);
+
+    for ch in "/addTodo".chars() {
+        apply_editor(&mut state, EditorCommand::InsertChar(ch));
+    }
+    apply_editor(&mut state, EditorCommand::Newline);
+
+    let chooser = state.prompt.slash_panel().expect("TodoChooser open");
+    assert_eq!(
+        chooser.kind(),
+        &SlashPanelKind::TodoChooser {
+            tab: TodoChooserTab::Workspace,
+            workspace_empty: false,
+        }
+    );
+    assert_eq!(chooser.items().len(), 1);
+    assert!(chooser.items()[0].name.contains("day1-task"));
+
+    assert!(sync_todo_today_date_to(&mut state, "2026-10-31"));
+    let chooser = state.prompt.slash_panel().expect("TodoChooser refreshed");
+    assert_eq!(
+        chooser.kind(),
+        &SlashPanelKind::TodoChooser {
+            tab: TodoChooserTab::Workspace,
+            workspace_empty: false,
+        }
+    );
+    assert_eq!(chooser.items().len(), 1);
+    assert!(chooser.items()[0].name.contains("day2-task"));
+}
+
+#[test]
+fn todo_overlays_defer_rollover_until_closed() {
+    let mut state = todo_state(&[]);
+    state.todo.set_today_date("2026-10-30");
+    let ws_key = state.todo.active_workspace_key();
+    let mut record = TodoRecord::new_on(
+        "2026-10-30",
+        "menu-target",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    )
+    .with_workspace_key(&ws_key);
+    record.id = "todo-overlay-1".into();
+    state.todo.replace(vec![record]);
+
+    open_todo_item_menu(&mut state, "todo-overlay-1", (0, 0));
+    assert!(matches!(
+        state.overlay,
+        Some(Overlay::Menu(ref m)) if matches!(m.target, OverlayTarget::TodoItem { .. })
+    ));
+    assert!(!sync_todo_today_date_to(&mut state, "2026-10-31"));
+    assert_eq!(state.todo.today_date(), "2026-10-30");
+
+    state.overlay = None;
+    assert!(sync_todo_today_date_to(&mut state, "2026-10-31"));
+    assert_eq!(state.todo.today_date(), "2026-10-31");
+
+    open_todo_blank_menu(&mut state, (0, 0));
+    assert!(matches!(
+        state.overlay,
+        Some(Overlay::Menu(ref m)) if matches!(m.target, OverlayTarget::TodoBlank)
+    ));
+    assert!(!sync_todo_today_date_to(&mut state, "2026-11-01"));
+    assert_eq!(state.todo.today_date(), "2026-10-31");
+
+    state.overlay = None;
+    assert!(sync_todo_today_date_to(&mut state, "2026-11-01"));
+    assert_eq!(state.todo.today_date(), "2026-11-01");
+
+    let mut move_state = todo_state(&[]);
+    move_state.todo.set_today_date("2026-10-30");
+    let move_ws = move_state.todo.active_workspace_key();
+    let mut move_record = TodoRecord::new_on(
+        "2026-10-30",
+        "move-target",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    )
+    .with_workspace_key(&move_ws);
+    move_record.id = "todo-move-1".into();
+    move_state.todo.replace(vec![move_record]);
+
+    assert!(open_move_todo_dialog(&mut move_state, "todo-move-1".into()));
+    assert!(matches!(move_state.overlay, Some(Overlay::MoveTodo(_))));
+    assert!(!sync_todo_today_date_to(&mut move_state, "2026-10-31"));
+    assert_eq!(move_state.todo.today_date(), "2026-10-30");
+
+    move_state.overlay = None;
+    assert!(sync_todo_today_date_to(&mut move_state, "2026-10-31"));
+    assert_eq!(move_state.todo.today_date(), "2026-10-31");
+}
+
+#[test]
+fn scope_list_mode_preserves_todo_input_drag_during_rollover() {
+    let mut state = todo_state(&[]);
+    state.todo.set_today_date("2026-10-30");
+    assert!(toggle_todo_scope_list(&mut state));
+    assert_eq!(state.todo.view_mode(), TodoViewMode::ScopeList);
+    state.todo_input_drag = true;
+
+    assert!(sync_todo_today_date_to(&mut state, "2026-10-31"));
+    assert_eq!(state.todo.today_date(), "2026-10-31");
+    assert_eq!(state.todo.selected_date(), "2026-10-31");
+    assert!(state.todo_input_drag);
+}

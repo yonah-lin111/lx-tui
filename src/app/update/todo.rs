@@ -34,6 +34,8 @@ pub use scope::{
 };
 
 use crate::app::effects::Effect;
+use crate::app::overlay::{Overlay, OverlayTarget};
+use crate::app::state::todo::TodoViewMode;
 use crate::app::state::{AppState, FocusedContainer, RightTab, TodoEdit, TodoEditTarget};
 use crate::app::toast::{Toast, ToastKind};
 use crate::app::tooltip::TodoButton;
@@ -390,25 +392,44 @@ pub fn sync_todo_today_date(state: &mut AppState) -> bool {
     sync_todo_today_date_to(state, &today)
 }
 
+/// 判断当前浮层是否正作用在 Todo 列表条目或空白区上，防止跨日切表导致菜单动作静默失效或落错日。
+fn todo_overlay_blocking_rollover(overlay: Option<&Overlay>) -> bool {
+    match overlay {
+        Some(Overlay::MoveTodo(_)) => true,
+        Some(Overlay::Menu(menu)) => matches!(
+            menu.target,
+            OverlayTarget::TodoItem { .. } | OverlayTarget::TodoBlank
+        ),
+        _ => false,
+    }
+}
+
 /// 可注入目标日期的纯状态跨日同步（便于单元测试覆盖跨日/历史日/编辑中/拖拽中）。
 pub(crate) fn sync_todo_today_date_to(state: &mut AppState, today: &str) -> bool {
     if today.is_empty() || state.todo.today_date() == today {
         return false;
     }
-    // 跨日瞬间若正在行内编辑或拖拽排序：暂缓切换，避免 select_date 丢弃未保存草稿或破坏拖拽索引；
-    // 编辑提交/取消或松手后的下一轮事件循环 tick 会立刻完成补同步。
-    if state.todo.is_editing() || state.todo_drag.is_some() {
+    // 跨日瞬间若正在行内编辑、拖拽排序或打开了 Todo 相关浮层：暂缓切换，避免丢弃未保存草稿、
+    // 破坏拖拽索引或让右键菜单 / MoveTodo 弹窗引用已归档的旧日期条目；结束后下一轮 tick 会立即补同步。
+    if state.todo.is_editing()
+        || state.todo_drag.is_some()
+        || todo_overlay_blocking_rollover(state.overlay.as_ref())
+    {
         return false;
     }
     let was_viewing_today = state.todo.is_viewing_today();
     state.todo.set_today_date(today);
     if was_viewing_today {
-        // 跟随切换了 selected_date：同步清理指向旧日期行索引的瞬态交互指针。
+        // 跟随切换了 selected_date：同步清理指向旧日期行索引的瞬态交互指针；
+        // `todo_input_drag` 同时服务于 `ScopeList` 搜索框选区，仅在 `Items` 视图下清理。
         state.todo_row_click = None;
         state.todo_hover = None;
         state.todo_scroll_drag = None;
-        state.todo_input_drag = false;
+        if state.todo.view_mode() == TodoViewMode::Items {
+            state.todo_input_drag = false;
+        }
     }
+    super::prompt::refresh_open_todo_chooser(state);
     true
 }
 
@@ -418,13 +439,14 @@ pub fn apply_todo_list(state: &mut AppState, items: Vec<TodoRecord>) {
         let target = desired_workspace_scope(state);
         state.todo.select_scope(target);
     }
-    sync_todo_today_date(state);
+    state.todo_drag = None;
+    state.todo.set_today_date(crate::db::todo::today_date());
     state.todo.replace(items);
     state.todo_scroll_drag = None;
     state.todo_hover = None;
-    state.todo_drag = None;
     state.prompt_todo_selection = None;
     state.prompt_todo_scroll_drag = None;
+    super::prompt::refresh_open_todo_chooser(state);
     crate::app::update::sync_all_bound_pages_from_todos(state);
 }
 

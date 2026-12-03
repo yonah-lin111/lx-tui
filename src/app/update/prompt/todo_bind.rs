@@ -119,6 +119,25 @@ pub fn flush_prompt_todo_action(state: &mut AppState) -> bool {
     }
 }
 
+/// 刷新已打开的 `/addTodo` 二级选择器候选列表与工作区空态标记；未打开时返回 `false`。
+pub(crate) fn refresh_open_todo_chooser(state: &mut AppState) -> bool {
+    if !state.prompt.todo_chooser_open() {
+        return false;
+    }
+    let Some(tab) = state.prompt.todo_chooser_tab() else {
+        return false;
+    };
+    let query = state
+        .prompt
+        .slash_panel()
+        .map(|p| p.trigger().query.clone())
+        .unwrap_or_default();
+    let ws_empty = current_prompt_workspace_todos_empty(state);
+    let items = build_todo_chooser_items_for_tab(state, tab, &query);
+    state.prompt.set_todo_chooser_state(tab, ws_empty, items);
+    true
+}
+
 /// 更新当前编辑页的 Todo 绑定（支持 Saved 页持久化与 Temp 页纯内存更新）。
 ///
 /// 绑定/换绑时自动展开底部 Todo 栏，并以 Todo 当前状态为准同步对齐 Page 的首个闭合 `&&&` 模板块。
