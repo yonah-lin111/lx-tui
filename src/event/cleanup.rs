@@ -304,6 +304,12 @@ impl ExitCleanupReport {
     }
 }
 
+/// 按 no-color.org 规范判定终端退出摘要是否启用 ANSI 颜色：
+/// 仅当 stdout 为 TTY 且 `NO_COLOR` 未设置或为空字符串时启用。
+pub(super) fn should_use_color(is_tty: bool, no_color: Option<&std::ffi::OsStr>) -> bool {
+    is_tty && no_color.is_none_or(|val| val.is_empty())
+}
+
 /// 应用完全退出全链路清理：确保活跃流、子代理、BTW、AI Web、ACP、PTY 进程组、
 /// 后台进程管理器、Hooks、MCP、本地服务与数据库全部有序收尾，并将退出统计卡片写入 `state.exit_cleanup_summary`。
 // 退出清理需集中协调应用状态、PTY 集合、流运行时、持久层与可选外部服务句柄，保持显式参数。
@@ -406,8 +412,13 @@ pub(crate) async fn shutdown_for_exit(
         },
         released_items: report.format_compact_footer_items(),
     };
-    let cols = crossterm::terminal::size().map(|(w, _)| w).unwrap_or(80);
-    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let cols = crossterm::terminal::size()
+        .ok()
+        .map(|(w, _)| w)
+        .filter(|&w| w > 0)
+        .unwrap_or(80);
+    let no_color = std::env::var_os("NO_COLOR");
+    let color = should_use_color(std::io::stdout().is_terminal(), no_color.as_deref());
     state.exit_cleanup_summary = Some(crate::ui::exit_summary::format_exit_summary(
         &summary_data,
         cols,

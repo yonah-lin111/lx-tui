@@ -119,6 +119,8 @@ fn md_editor_assets_contracts_css_glass_and_i18n() {
         ".md-editor-input",
         ".md-quick-menu",
         "font-synthesis-weight: none",
+        "-webkit-text-fill-color: transparent;",
+        "-webkit-text-fill-color: var(--muted);",
     ] {
         assert!(
             settings_css.contains(token),
@@ -151,8 +153,22 @@ fn md_editor_assets_contracts_css_glass_and_i18n() {
     assert!(
         theme_css.contains("html[data-theme=\"glass\"] .md-editor")
             && theme_css.contains("html[data-theme=\"glass\"] .md-quick-menu")
-            && theme_css.contains("ui-monospace, SFMono-Regular, Menlo, monospace"),
-        "theme.css must style glass .md-editor / .md-quick-menu and preserve monospace font"
+            && theme_css.contains("ui-monospace, SFMono-Regular, Menlo, monospace")
+            && theme_css.contains("-webkit-text-fill-color: transparent;"),
+        "theme.css must style glass .md-editor / .md-quick-menu, preserve monospace font, and set -webkit-text-fill-color"
+    );
+
+    // web.js showView() 切页时必须收起残留的 Markdown 快捷菜单。
+    let web_js = read("web.js");
+    let show_view_start = web_js.find("function showView(").expect("showView defined");
+    let show_view_end = web_js[show_view_start..]
+        .find("function initOnce(")
+        .map(|off| show_view_start + off)
+        .expect("initOnce follows showView");
+    assert!(
+        web_js[show_view_start..show_view_end]
+            .contains("if (typeof mdCloseQuickMenu === 'function') { mdCloseQuickMenu(); }"),
+        "web.js showView() must close any open markdown quick menu"
     );
 
     // i18n 词典覆盖快捷菜单全部键。
@@ -553,6 +569,8 @@ const edCtx = vm.createContext({
       winListeners.get(type).push(fn);
     },
   },
+  winListeners,
+  docListeners,
   nodes,
 });
 
@@ -644,6 +662,164 @@ vm.runInContext(`(() => {
     clipboardData: { types: ['text/plain'], getData: () => 'line1\\n\\tline2' },
   });
   assert.equal(docsTa.value, '  - line1\\n      line2');
+
+  // P1-1: backdrop firing capture scroll does NOT close open quick menu; ancestor scroll DOES close it.
+  cmdTa.value = '#';
+  cmdTa.setSelectionRange(1, 1);
+  cmdTa.dispatchEvent({ type: 'input' });
+  assert.equal(mdMenuState.editor.textarea, cmdTa);
+  const cmdBackdrop = cmdTa.parentNode.children[0];
+  const docsBackdrop = docsTa.parentNode.children[0];
+  for (const fn of (winListeners.get('scroll') || [])) { fn({ type: 'scroll', target: cmdBackdrop }); }
+  assert.equal(mdMenuState.editor.textarea, cmdTa, 'own backdrop scroll keeps quick menu open');
+  for (const fn of (winListeners.get('scroll') || [])) { fn({ type: 'scroll', target: docsBackdrop }); }
+  assert.equal(mdMenuState.editor.textarea, cmdTa, 'other editor backdrop scroll keeps quick menu open');
+
+  // P2-4: mdMenuEl itself prevents default mousedown (clicking header/footer/padding will not blur textarea).
+  let menuMouseDownPrevented = false;
+  mdMenuEl.dispatchEvent({ type: 'mousedown', target: mdMenuTitleEl, preventDefault() { menuMouseDownPrevented = true; } });
+  assert.equal(menuMouseDownPrevented, true, 'mdMenuEl prevents mousedown default');
+
+  for (const fn of (winListeners.get('scroll') || [])) { fn({ type: 'scroll', target: document.body }); }
+  assert.equal(mdMenuState.editor, null, 'non-exempt scroll closes quick menu');
+
+  // P1-2: Shift+ArrowDown does NOT hijack menu selection; Cmd/Ctrl+A / select / non-empty selection / cursor move closes menu.
+  cmdTa.value = '#';
+  cmdTa.setSelectionRange(1, 1);
+  cmdTa.dispatchEvent({ type: 'input' });
+  assert.equal(mdMenuState.active, 0);
+  let shiftArrowPrevented = false;
+  cmdTa.dispatchEvent({
+    type: 'keydown', key: 'ArrowDown', shiftKey: true,
+    preventDefault() { shiftArrowPrevented = true; },
+  });
+  assert.equal(shiftArrowPrevented, false, 'Shift+ArrowDown not hijacked');
+  assert.equal(mdMenuState.active, 0, 'Shift+ArrowDown leaves active unchanged');
+
+  let ctrlArrowUpPrevented = false;
+  cmdTa.dispatchEvent({
+    type: 'keydown', key: 'ArrowUp', ctrlKey: true,
+    preventDefault() { ctrlArrowUpPrevented = true; },
+  });
+  assert.equal(ctrlArrowUpPrevented, false, 'Ctrl+ArrowUp not hijacked');
+
+  cmdTa.dispatchEvent({ type: 'keydown', key: 'ArrowDown', preventDefault() {} });
+  assert.equal(mdMenuState.active, 1);
+  cmdTa.dispatchEvent({ type: 'keyup', key: 'ArrowDown' });
+  assert.equal(mdMenuState.editor.textarea, cmdTa, 'unmodified ArrowDown keyup keeps menu open');
+
+  cmdTa.setSelectionRange(0, 1);
+  cmdTa.dispatchEvent({ type: 'keyup', key: 'ArrowDown', shiftKey: true });
+  assert.equal(mdMenuState.editor, null, 'Shift+ArrowDown with non-empty selection closes menu');
+
+  cmdTa.value = '#';
+  cmdTa.setSelectionRange(1, 1);
+  cmdTa.dispatchEvent({ type: 'input' });
+  assert.equal(mdMenuState.editor.textarea, cmdTa);
+  cmdTa.setSelectionRange(0, 1);
+  cmdTa.dispatchEvent({ type: 'select' });
+  assert.equal(mdMenuState.editor, null, 'select event on non-empty selection closes menu');
+
+  cmdTa.value = '#';
+  cmdTa.setSelectionRange(1, 1);
+  cmdTa.dispatchEvent({ type: 'input' });
+  assert.equal(mdMenuState.editor.textarea, cmdTa);
+  cmdTa.setSelectionRange(0, 1);
+  cmdTa.dispatchEvent({ type: 'keyup', key: 'a', metaKey: true });
+  assert.equal(mdMenuState.editor, null, 'Cmd+A keyup closes menu');
+
+  cmdTa.value = '#';
+  cmdTa.setSelectionRange(1, 1);
+  cmdTa.dispatchEvent({ type: 'input' });
+  assert.equal(mdMenuState.editor.textarea, cmdTa);
+  cmdTa.setSelectionRange(0, 0);
+  cmdTa.dispatchEvent({ type: 'keyup', key: 'e', ctrlKey: true });
+  assert.equal(mdMenuState.editor, null, 'Ctrl+E moving cursor off trigger closes menu');
+
+  // P2-4 & P2-5: disabled / readOnly suppress quick menu, Tab, Enter, Backspace, paste, and mdConfirmMenuActive.
+  for (const mode of ['disabled', 'readOnly']) {
+    docsTa[mode] = true;
+    docsTa.value = '#';
+    docsTa.setSelectionRange(1, 1);
+    docsTa.dispatchEvent({ type: 'input' });
+    assert.equal(mdMenuState.editor, null, mode + ' suppresses quick menu on input');
+    docsTa.dispatchEvent({ type: 'compositionend' });
+    assert.equal(mdMenuState.editor, null, mode + ' suppresses quick menu on compositionend');
+
+    let intercepted = false;
+    docsTa.value = '- item';
+    docsTa.setSelectionRange(6, 6);
+    docsTa.dispatchEvent({ type: 'keydown', key: 'Tab', preventDefault() { intercepted = true; } });
+    docsTa.dispatchEvent({ type: 'keydown', key: 'Enter', preventDefault() { intercepted = true; } });
+    docsTa.dispatchEvent({ type: 'keydown', key: 'Enter', shiftKey: true, preventDefault() { intercepted = true; } });
+    docsTa.value = '- ';
+    docsTa.setSelectionRange(2, 2);
+    docsTa.dispatchEvent({ type: 'keydown', key: 'Backspace', preventDefault() { intercepted = true; } });
+    docsTa.dispatchEvent({
+      type: 'paste',
+      preventDefault() { intercepted = true; },
+      clipboardData: { types: ['text/plain'], getData: () => 'pasted' },
+    });
+    assert.equal(intercepted, false, mode + ' does not intercept Tab/Enter/Backspace/paste');
+    assert.equal(docsTa.value, '- ', mode + ' does not mutate value');
+
+    docsTa[mode] = false;
+    docsTa.value = '#';
+    docsTa.setSelectionRange(1, 1);
+    docsTa.dispatchEvent({ type: 'input' });
+    assert.equal(mdMenuState.editor.textarea, docsTa);
+    docsTa[mode] = true;
+    mdConfirmMenuActive();
+    assert.equal(mdMenuState.editor, null, mode + ' mdConfirmMenuActive closes menu');
+    assert.equal(docsTa.value, '#', mode + ' mdConfirmMenuActive does not insert');
+    docsTa[mode] = false;
+  }
+
+  // P2-3: applyMdTextEdit fallback re-dispatches input even if execCommand fired a stale input.
+  docsTa.value = '- item';
+  docsTa.setSelectionRange(6, 6);
+  const tabInputValues = [];
+  const onTabInput = () => { tabInputValues.push(docsTa.value); };
+  docsTa.addEventListener('input', onTabInput);
+  document.execCommand = () => {
+    docsTa._rawVal = 'stale-exec';
+    docsTa.dispatchEvent(new Event('input', { bubbles: true }));
+    return false;
+  };
+  try {
+    docsTa.dispatchEvent({ type: 'keydown', key: 'Tab', preventDefault() {} });
+  } finally {
+    delete document.execCommand;
+    docsTa.removeEventListener('input', onTabInput);
+  }
+  assert.equal(docsTa.value, '  - item');
+  assert.deepEqual(tabInputValues, ['stale-exec', '  - item'], 'fallback re-dispatches input after stale execCommand input');
+
+  // Stale input during mdConfirmMenuActive fallback also re-dispatches input while keeping quick menu suppressed.
+  cmdTa.value = '#';
+  cmdTa.setSelectionRange(1, 1);
+  cmdTa.dispatchEvent({ type: 'input' });
+  assert.equal(mdMenuState.editor.textarea, cmdTa);
+  assert.equal(mdMenuState.active, 0);
+  const confirmInputValues = [];
+  const onConfirmInput = () => { confirmInputValues.push(cmdTa.value); };
+  cmdTa.addEventListener('input', onConfirmInput);
+  document.execCommand = () => {
+    cmdTa._rawVal = 'stale-confirm';
+    cmdTa.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  };
+  try {
+    cmdTa.dispatchEvent({ type: 'keydown', key: 'Enter', preventDefault() {} });
+  } finally {
+    delete document.execCommand;
+    cmdTa.removeEventListener('input', onConfirmInput);
+  }
+  assert.equal(cmdTa.value, '# ');
+  assert.equal(cmdTa.selectionStart, 2);
+  assert.deepEqual(confirmInputValues, ['stale-confirm', '# '], 'confirm fallback re-dispatches input');
+  assert.equal(mdMenuState.editor, null, 'quick menu stays suppressed after confirm fallback');
+  assert.equal(mdEditors[0].suppressNextInput, false, 'suppressNextInput cleanly reset');
 })()`, edCtx);
 
 lang = 'zh';

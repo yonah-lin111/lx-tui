@@ -18,7 +18,7 @@ const TOP_MODELS_LIMIT: usize = 2;
 /// 预编译的会话白名单递归作用域 SQL 片段与绑定参数。
 struct SessionScopeSql {
     cte_prefix: String,
-    session_predicate: String,
+    has_filter: bool,
     params: Vec<SqlValue>,
 }
 
@@ -29,7 +29,7 @@ impl SessionScopeSql {
         let Some(sessions) = sessions else {
             return Self {
                 cte_prefix: String::new(),
-                session_predicate: String::new(),
+                has_filter: false,
                 params,
             };
         };
@@ -41,20 +41,36 @@ impl SessionScopeSql {
         for sid in sessions {
             params.push(SqlValue::Text(sid.to_string()));
         }
-        // 使用 `UNION`（非 `UNION ALL`）去重并在遇到环形边时自动收敛退出递归。
+        // 使用 `UNION`（非 `UNION ALL`）去重并在遇到环形边时自动收敛退出递归；
+        // `sub_scope` 沿 `agent_subagent` 递归展开，`scope` 再并入关联的 `agent_btw_thread` 支线子会话。
         let cte_prefix = format!(
-            "WITH RECURSIVE scope(sid) AS (\n\
+            "WITH RECURSIVE sub_scope(sid) AS (\n\
                  VALUES {placeholders}\n\
                  UNION\n\
                  SELECT s.child_session_id\n\
                  FROM agent_subagent s\n\
-                 JOIN scope ON s.parent_session_id = scope.sid\n\
+                 JOIN sub_scope ON s.parent_session_id = sub_scope.sid\n\
+             ),\n\
+             scope(sid) AS (\n\
+                 SELECT sid FROM sub_scope\n\
+                 UNION\n\
+                 SELECT b.child_session_id\n\
+                 FROM agent_btw_thread b\n\
+                 JOIN sub_scope ON b.parent_session_id = sub_scope.sid\n\
              )\n"
         );
         Self {
             cte_prefix,
-            session_predicate: String::from("AND session_id IN (SELECT sid FROM scope)"),
+            has_filter: true,
             params,
+        }
+    }
+
+    fn session_predicate(&self, column: &str) -> String {
+        if self.has_filter {
+            format!("AND {column} IN (SELECT sid FROM scope)")
+        } else {
+            String::new()
         }
     }
 }
@@ -96,8 +112,8 @@ impl Database {
     /// 只读聚合从 `started_at_ms` 起当前进程运行窗口内的 `lx` 用量快照。
     ///
     /// - `session_filter = None`：统计窗口内全部会话与请求（`lx-tui` 模式）；
-    /// - `session_filter = Some(sessions)`：仅统计白名单会话及 `agent_subagent` 派生子会话；
-    ///   若过滤空白后为空列表，立即返回默认零快照且不执行任何 SQL。
+    /// - `session_filter = Some(sessions)`：仅统计白名单会话、`agent_subagent` 派生子会话与
+    ///   `agent_btw_thread` 支线子会话；若过滤空白后为空列表，立即返回默认零快照且不执行任何 SQL。
     pub fn run_exit_usage_snapshot(
         &self,
         started_at_ms: i64,
@@ -114,11 +130,7 @@ impl Database {
         let (turns, msg_sessions) = self.exit_message_counts(&scope)?;
         let tool_calls = self.exit_tool_call_count(&scope)?;
 
-        let sessions = if msg_sessions == 0 {
-            usage.usage_sessions
-        } else {
-            msg_sessions
-        };
+        let sessions = msg_sessions.max(usage.usage_sessions);
 
         Ok(RunUsageSnapshot {
             sessions,
@@ -138,18 +150,22 @@ impl Database {
         let sql = format!(
             r#"{cte}SELECT
                    COUNT(*) AS requests,
-                   COALESCE(SUM(input_tokens), 0) AS input_tokens,
-                   COALESCE(SUM(output_tokens), 0) AS output_tokens,
-                   COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
-                   COALESCE(SUM(cache_write_tokens), 0) AS cache_write_tokens,
-                   COALESCE(SUM(CASE WHEN total_cost_usd IS NOT NULL THEN 1 ELSE 0 END), 0) AS priced_count,
-                   SUM(total_cost_usd) AS total_cost_usd,
-                   COUNT(DISTINCT NULLIF(TRIM(session_id), '')) AS usage_sessions
-               FROM usage_log
-               WHERE created_at_ms >= ?1
+                   COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
+                   COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
+                   COALESCE(SUM(u.cache_read_tokens), 0) AS cache_read_tokens,
+                   COALESCE(SUM(u.cache_write_tokens), 0) AS cache_write_tokens,
+                   COALESCE(SUM(CASE WHEN u.total_cost_usd IS NOT NULL THEN 1 ELSE 0 END), 0) AS priced_count,
+                   SUM(u.total_cost_usd) AS total_cost_usd,
+                   COUNT(DISTINCT CASE
+                       WHEN COALESCE(s.source, 'native') = 'native'
+                       THEN NULLIF(TRIM(u.session_id), '')
+                   END) AS usage_sessions
+               FROM usage_log u
+               LEFT JOIN agent_session s ON s.external_id = u.session_id
+               WHERE u.created_at_ms >= ?1
                  {pred}"#,
             cte = scope.cte_prefix,
-            pred = scope.session_predicate,
+            pred = scope.session_predicate("u.session_id"),
         );
         self.conn
             .query_row(&sql, params_from_iter(scope.params.iter()), |row| {
@@ -188,6 +204,7 @@ impl Database {
                    SUM(total_cost_usd) AS total_cost_usd
                FROM usage_log
                WHERE created_at_ms >= ?1
+                 AND TRIM(model) != ''
                  {pred}
                GROUP BY model
                ORDER BY (SUM(total_cost_usd) IS NULL) ASC,
@@ -196,7 +213,7 @@ impl Database {
                         model ASC
                LIMIT {limit}"#,
             cte = scope.cte_prefix,
-            pred = scope.session_predicate,
+            pred = scope.session_predicate("session_id"),
             limit = TOP_MODELS_LIMIT,
         );
         let mut stmt = self.conn.prepare(&sql)?;
@@ -224,14 +241,17 @@ impl Database {
         let sql = format!(
             r#"{cte}SELECT
                    COUNT(*) AS turns,
-                   COUNT(DISTINCT NULLIF(TRIM(session_id), '')) AS sessions
-               FROM agent_message
-               WHERE created_at_ms >= ?1
-                 AND role = 'user'
-                 AND COALESCE(kind, 'chat') = 'chat'
+                   COUNT(DISTINCT NULLIF(TRIM(m.session_id), '')) AS sessions
+               FROM agent_message m
+               JOIN agent_session s ON s.external_id = m.session_id
+               WHERE m.created_at_ms >= ?1
+                 AND m.role = 'user'
+                 AND COALESCE(m.kind, 'chat') = 'chat'
+                 AND m.subagent_report_json IS NULL
+                 AND s.source = 'native'
                  {pred}"#,
             cte = scope.cte_prefix,
-            pred = scope.session_predicate,
+            pred = scope.session_predicate("m.session_id"),
         );
         self.conn
             .query_row(&sql, params_from_iter(scope.params.iter()), |row| {
@@ -249,7 +269,7 @@ impl Database {
                WHERE started_at_ms >= ?1
                  {pred}"#,
             cte = scope.cte_prefix,
-            pred = scope.session_predicate,
+            pred = scope.session_predicate("session_id"),
         );
         self.conn
             .query_row(&sql, params_from_iter(scope.params.iter()), |row| {

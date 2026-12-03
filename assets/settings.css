@@ -378,6 +378,7 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
   outline: none;
   background: transparent;
   color: transparent;
+  -webkit-text-fill-color: transparent;
   caret-color: var(--text);
   overflow-y: auto;
   overflow-x: hidden;

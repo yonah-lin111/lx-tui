@@ -48,6 +48,30 @@ fn insert_subagent_link(db: &Database, parent_id: &str, child_id: &str, ts: i64)
         .expect("insert subagent link");
 }
 
+fn insert_btw_link(
+    db: &Database,
+    parent_id: &str,
+    parent_user_msg_id: &str,
+    child_id: &str,
+    ts: i64,
+) {
+    db.connection()
+        .execute(
+            r#"INSERT INTO agent_btw_thread
+                   (external_id, parent_session_id, parent_user_message_id, child_session_id,
+                    title, answerer_set_json, created_at_ms, updated_at_ms)
+               VALUES (?1, ?2, ?3, ?4, 'btw', '[]', ?5, ?5)"#,
+            params![
+                new_external_id("btw"),
+                parent_id,
+                parent_user_msg_id,
+                child_id,
+                ts
+            ],
+        )
+        .expect("insert btw link");
+}
+
 fn insert_message(
     db: &Database,
     session_id: &str,
@@ -65,6 +89,25 @@ fn insert_message(
             params![ext, session_id, sequence, role, kind, created_at_ms],
         )
         .expect("insert message");
+    ext
+}
+
+fn insert_subagent_report_message(
+    db: &Database,
+    session_id: &str,
+    sequence: i64,
+    created_at_ms: i64,
+) -> String {
+    let ext = new_external_id("msg");
+    db.connection()
+        .execute(
+            r#"INSERT INTO agent_message
+                   (external_id, session_id, sequence, turn_index, role, kind, status,
+                    subagent_report_json, created_at_ms)
+               VALUES (?1, ?2, ?3, ?3, 'user', 'chat', 'complete', '{"reports":[]}', ?4)"#,
+            params![ext, session_id, sequence, created_at_ms],
+        )
+        .expect("insert subagent report message");
     ext
 }
 
@@ -663,4 +706,228 @@ fn zero_cost_priced_model_distinguished_from_unpriced_models() {
     assert_eq!(snap.top_models[1].model, "unpriced-many");
     assert_eq!(snap.top_models[1].requests, 4);
     assert_eq!(snap.top_models[1].total_cost_usd, None);
+}
+
+#[test]
+fn subagent_btw_and_synthetic_report_excluded_from_turns_and_sessions_but_counted_in_usage_and_tools()
+ {
+    let (db, ws_id) = setup_db();
+    let cutoff: i64 = 60_000;
+
+    insert_session(&db, &ws_id, "sess-native", "native", cutoff);
+    insert_session(&db, &ws_id, "sess-sub", "subagent", cutoff + 5);
+    insert_session(&db, &ws_id, "sess-btw", "btw", cutoff + 6);
+    insert_session(&db, &ws_id, "sess-sub-btw", "btw", cutoff + 7);
+    insert_subagent_link(&db, "sess-native", "sess-sub", cutoff + 5);
+
+    // 主会话真实用户提问（唯一应计入 turns 的 user 消息）。
+    let native_user = insert_message(&db, "sess-native", 0, "user", "chat", cutoff + 10);
+    // 主会话挂接 BTW 支线会话；子会话下也挂接一个 BTW 支线会话，验证 CTE `scope` 联动 `sub_scope`。
+    insert_btw_link(&db, "sess-native", &native_user, "sess-btw", cutoff + 11);
+    let sub_user = insert_message(&db, "sess-sub", 0, "user", "chat", cutoff + 12);
+    insert_btw_link(&db, "sess-sub", &sub_user, "sess-sub-btw", cutoff + 13);
+
+    // 这些 user/chat 行不得计入 turns 或 sessions：
+    // 1) 合成子代理汇报消息（subagent_report_json IS NOT NULL）
+    // 2) 子代理的 user prompt（s.source = 'subagent'）
+    // 3) BTW 的 user 提问（s.source = 'btw'）
+    insert_subagent_report_message(&db, "sess-native", 1, cutoff + 14);
+    insert_message(&db, "sess-btw", 0, "user", "chat", cutoff + 15);
+    insert_message(&db, "sess-sub-btw", 0, "user", "chat", cutoff + 16);
+
+    // 各会话的工具调用与模型用量都必须纳入汇总。
+    let native_asst = insert_message(&db, "sess-native", 2, "assistant", "chat", cutoff + 20);
+    insert_tool_call(&db, "sess-native", &native_asst, cutoff + 21);
+    insert_usage(
+        &db,
+        Some("sess-native"),
+        UsagePurpose::Chat,
+        "claude-sonnet-4",
+        1_000,
+        200,
+        100,
+        10,
+        Some(0.10),
+        cutoff + 22,
+    );
+
+    let sub_asst = insert_message(&db, "sess-sub", 1, "assistant", "chat", cutoff + 23);
+    insert_tool_call(&db, "sess-sub", &sub_asst, cutoff + 24);
+    insert_tool_call(&db, "sess-sub", &sub_asst, cutoff + 25);
+    insert_usage(
+        &db,
+        Some("sess-sub"),
+        UsagePurpose::Subagent,
+        "claude-sonnet-4",
+        500,
+        100,
+        0,
+        0,
+        Some(0.05),
+        cutoff + 26,
+    );
+
+    let btw_asst = insert_message(&db, "sess-btw", 1, "assistant", "chat", cutoff + 27);
+    insert_tool_call(&db, "sess-btw", &btw_asst, cutoff + 28);
+    insert_usage(
+        &db,
+        Some("sess-btw"),
+        UsagePurpose::Chat,
+        "gpt-5",
+        300,
+        60,
+        0,
+        0,
+        Some(0.02),
+        cutoff + 29,
+    );
+
+    let sub_btw_asst = insert_message(&db, "sess-sub-btw", 1, "assistant", "chat", cutoff + 30);
+    insert_tool_call(&db, "sess-sub-btw", &sub_btw_asst, cutoff + 31);
+    insert_usage(
+        &db,
+        Some("sess-sub-btw"),
+        UsagePurpose::Chat,
+        "gpt-5",
+        200,
+        40,
+        0,
+        0,
+        Some(0.01),
+        cutoff + 32,
+    );
+
+    // 在并发会话写入前，先验证 lx-tui 模式（session_filter = None）。
+    let tui_before = db
+        .run_exit_usage_snapshot(cutoff, None)
+        .expect("tui snapshot");
+    assert_eq!(tui_before.sessions, 1);
+    assert_eq!(tui_before.turns, 1);
+    assert_eq!(tui_before.tool_calls, 5);
+    assert_eq!(tui_before.requests, 4);
+    assert_eq!(tui_before.input_tokens, 2_000);
+    assert_eq!(tui_before.output_tokens, 400);
+    assert_cost_eq(tui_before.total_cost_usd, 0.18);
+
+    // 注入无关并发会话及其 BTW 子会话：独立模式不得串入，lx-tui 模式按原生会话累计。
+    insert_session(&db, &ws_id, "sess-other", "native", cutoff + 40);
+    insert_session(&db, &ws_id, "sess-other-btw", "btw", cutoff + 41);
+    let other_user = insert_message(&db, "sess-other", 0, "user", "chat", cutoff + 42);
+    insert_btw_link(
+        &db,
+        "sess-other",
+        &other_user,
+        "sess-other-btw",
+        cutoff + 43,
+    );
+    insert_message(&db, "sess-other-btw", 0, "user", "chat", cutoff + 44);
+    let other_btw_asst = insert_message(&db, "sess-other-btw", 1, "assistant", "chat", cutoff + 45);
+    insert_tool_call(&db, "sess-other-btw", &other_btw_asst, cutoff + 46);
+    insert_usage(
+        &db,
+        Some("sess-other-btw"),
+        UsagePurpose::Chat,
+        "gpt-5-other",
+        9_999,
+        9_999,
+        0,
+        0,
+        Some(99.0),
+        cutoff + 47,
+    );
+
+    let standalone = db
+        .run_exit_usage_snapshot(cutoff, Some(&["sess-native".to_string()]))
+        .expect("standalone snapshot");
+    assert_eq!(standalone.sessions, 1);
+    assert_eq!(standalone.turns, 1);
+    assert_eq!(standalone.tool_calls, 5);
+    assert_eq!(standalone.requests, 4);
+    assert_eq!(standalone.input_tokens, 2_000);
+    assert_eq!(standalone.output_tokens, 400);
+    assert_eq!(standalone.cache_read_tokens, 100);
+    assert_eq!(standalone.cache_write_tokens, 10);
+    assert_cost_eq(standalone.total_cost_usd, 0.18);
+
+    let tui_after = db
+        .run_exit_usage_snapshot(cutoff, None)
+        .expect("tui snapshot with concurrent btw");
+    assert_eq!(tui_after.sessions, 2);
+    assert_eq!(tui_after.turns, 2);
+    assert_eq!(tui_after.tool_calls, 6);
+    assert_eq!(tui_after.requests, 5);
+}
+
+#[test]
+fn compact_only_native_session_alongside_turn_session_is_counted_and_blank_models_ignored() {
+    let (db, ws_id) = setup_db();
+    let cutoff: i64 = 70_000;
+
+    insert_session(&db, &ws_id, "sess-turn", "native", cutoff);
+    insert_session(&db, &ws_id, "sess-compact", "native", cutoff - 1_000);
+    insert_session(&db, &ws_id, "sess-sub", "subagent", cutoff + 1);
+    insert_subagent_link(&db, "sess-turn", "sess-sub", cutoff + 1);
+
+    // sess-turn 有真实对话轮次与用量；sess-compact 仅执行 /compact（无新 user 消息）。
+    insert_message(&db, "sess-turn", 0, "user", "chat", cutoff + 10);
+    insert_usage(
+        &db,
+        Some("sess-turn"),
+        UsagePurpose::Chat,
+        "claude-sonnet-4",
+        500,
+        100,
+        0,
+        0,
+        Some(0.20),
+        cutoff + 11,
+    );
+    insert_usage(
+        &db,
+        Some("sess-compact"),
+        UsagePurpose::Compaction,
+        "gpt-5",
+        300,
+        80,
+        0,
+        0,
+        Some(0.05),
+        cutoff + 12,
+    );
+    // subagent 的 usage_log 不得把 sessions 抬升到 3。
+    insert_usage(
+        &db,
+        Some("sess-sub"),
+        UsagePurpose::Subagent,
+        "claude-haiku-4",
+        200,
+        40,
+        0,
+        0,
+        Some(0.01),
+        cutoff + 13,
+    );
+    // 空白模型名称（直接写库模拟异常/历史脏数据）即使费用最高也不得挤占 top_models 的 LIMIT 2 槽位。
+    for (blank_model, cost, offset) in [("   ", 99.0, 14), ("", 50.0, 15)] {
+        db.connection()
+            .execute(
+                r#"INSERT INTO usage_log
+                       (external_id, session_id, purpose, provider, model,
+                        input_tokens, output_tokens, total_cost_usd, created_at_ms)
+                   VALUES (?1, 'sess-turn', 'chat', 'anthropic', ?2, 100, 20, ?3, ?4)"#,
+                params![new_external_id("ulog"), blank_model, cost, cutoff + offset],
+            )
+            .expect("insert blank model usage row");
+    }
+
+    let snap = db
+        .run_exit_usage_snapshot(cutoff, None)
+        .expect("combined sessions and non-blank top models");
+    assert_eq!(snap.sessions, 2);
+    assert_eq!(snap.turns, 1);
+    assert_eq!(snap.requests, 5);
+    assert_eq!(snap.top_models.len(), 2);
+    assert_eq!(snap.top_models[0].model, "claude-sonnet-4");
+    assert_eq!(snap.top_models[1].model, "gpt-5");
+    assert!(snap.top_models.iter().all(|m| !m.model.trim().is_empty()));
 }

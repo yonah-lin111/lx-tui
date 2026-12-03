@@ -753,6 +753,7 @@ html[data-theme="glass"] .md-editor .md-editor-input:focus {
   outline: none;
   background: transparent;
   color: transparent;
+  -webkit-text-fill-color: transparent;
   caret-color: var(--text);
 }
 html[data-theme="glass"] .md-quick-menu {

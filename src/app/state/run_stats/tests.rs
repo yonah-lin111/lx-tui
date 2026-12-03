@@ -6,9 +6,11 @@ use crate::app::docs::DocsEffect;
 use crate::app::effects::{Effect, PromptPageDraft};
 use crate::app::state::{AppState, Direction, RequestKey, RequestState, RightTab, TodoEditTarget};
 use crate::app::update::{
-    self, apply_prompt_tree, apply_todo_key, apply_todo_list, begin_todo_edit, click_todo_status,
-    commit_todo_edit, create_tab, create_terminal_in_workspace, cycle_page_template_status,
-    cycle_todo_status, set_current_page_todo_binding,
+    self, apply_prompt_tree, apply_todo_key, apply_todo_list, begin_todo_edit,
+    begin_todo_row_press, click_todo_status, commit_todo_edit, create_tab,
+    create_terminal_in_workspace, cycle_page_template_status, cycle_todo_status, drag_todo_to,
+    finish_todo_drag, group_todo_by_id_with_next, group_todo_with_next,
+    set_current_page_todo_binding,
 };
 use crate::chat::agent_loop::TurnThroughput;
 use crate::chat::events::StopReason;
@@ -676,4 +678,200 @@ fn chat_turn_load_fork_and_standalone_resume_record_touched_sessions() {
         standalone.run_stats.last_session_id.as_deref(),
         Some(s1.as_str())
     );
+}
+
+#[test]
+fn delete_chat_session_clears_last_session_id_but_keeps_touched_sessions() {
+    struct HomeGuard(PathBuf);
+    impl Drop for HomeGuard {
+        fn drop(&mut self) {
+            crate::platform::set_test_env(None, None);
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let home = std::env::temp_dir().join(format!("lx-run-stats-del-{nanos:x}"));
+    std::fs::create_dir_all(&home).expect("create temp home");
+    crate::platform::set_test_env(Some(home.clone()), None);
+    let _guard = HomeGuard(home);
+
+    let ws = PathBuf::from("/tmp/run-stats-delete-ws");
+    let db = Database::open_in_memory().expect("in-memory db");
+    db.trust_workspace(&ws, "ws").expect("trust workspace");
+    let mut service = Persistence::with_database(db);
+
+    let mut state = AppState::standalone_lx();
+    state.active_workspace_mut().cwd = Some(ws.clone());
+    let pane = state.standalone_pane_id().expect("standalone pane");
+
+    // 依次创建 s1、s2，使 last_session_id 指向 s2。
+    state.pane_mut_anywhere(pane).expect("pane").lx.chat.request = RequestState::Committing {
+        generation: 1,
+        draft: "first".into(),
+    };
+    state.effects.push(Effect::BeginChatTurn {
+        pane,
+        generation: 1,
+        workspace: ws.clone(),
+        session_id: None,
+        draft: "first".into(),
+        attachments: Vec::new(),
+        model: model_snapshot(),
+    });
+    service.pump(&mut state);
+    let s1 = state
+        .pane_anywhere(pane)
+        .and_then(|p| p.lx.chat.session_id.clone())
+        .expect("s1");
+    finish_streaming_turn(&mut service, &mut state, pane);
+
+    assert!(update::new_session(&mut state, pane));
+    state.pane_mut_anywhere(pane).expect("pane").lx.chat.request = RequestState::Committing {
+        generation: 2,
+        draft: "second".into(),
+    };
+    state.effects.push(Effect::BeginChatTurn {
+        pane,
+        generation: 2,
+        workspace: ws.clone(),
+        session_id: None,
+        draft: "second".into(),
+        attachments: Vec::new(),
+        model: model_snapshot(),
+    });
+    service.pump(&mut state);
+    let s2 = state
+        .pane_anywhere(pane)
+        .and_then(|p| p.lx.chat.session_id.clone())
+        .expect("s2");
+    finish_streaming_turn(&mut service, &mut state, pane);
+    assert_eq!(
+        state.run_stats.last_session_id.as_deref(),
+        Some(s2.as_str())
+    );
+
+    // 删除非最近会话 s1：last_session_id 仍保留 s2，touched_sessions 也不移除 s1。
+    state.effects.push(Effect::DeleteChatSession {
+        workspace: ws.clone(),
+        session_id: s1.clone(),
+    });
+    service.pump(&mut state);
+    assert_eq!(
+        state.run_stats.last_session_id.as_deref(),
+        Some(s2.as_str())
+    );
+    assert!(state.run_stats.touched_sessions.contains(&s1));
+    assert!(state.run_stats.touched_sessions.contains(&s2));
+
+    // 删除不存在会话：不得误清 last_session_id。
+    state.effects.push(Effect::DeleteChatSession {
+        workspace: ws.clone(),
+        session_id: "sess-missing".into(),
+    });
+    service.pump(&mut state);
+    assert_eq!(
+        state.run_stats.last_session_id.as_deref(),
+        Some(s2.as_str())
+    );
+
+    // 删除最近会话 s2：last_session_id 必须清空为 None，但 touched_sessions 必须保留以便计费汇总。
+    state.effects.push(Effect::DeleteChatSession {
+        workspace: ws.clone(),
+        session_id: s2.clone(),
+    });
+    service.pump(&mut state);
+    assert_eq!(state.run_stats.last_session_id, None);
+    assert!(state.run_stats.touched_sessions.contains(&s1));
+    assert!(state.run_stats.touched_sessions.contains(&s2));
+}
+
+#[test]
+fn user_shell_session_creation_records_touched_session() {
+    let ws = PathBuf::from("/tmp/run-stats-user-shell-ws");
+    let db = Database::open_in_memory().expect("in-memory db");
+    db.trust_workspace(&ws, "ws").expect("trust workspace");
+    let persistence = Persistence::with_database(db);
+
+    let mut state = AppState::standalone_lx();
+    state.active_workspace_mut().cwd = Some(ws);
+    let pane = state.standalone_pane_id().expect("standalone pane");
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .import_full_text("!echo hello");
+    assert!(update::try_send(&mut state, pane));
+
+    let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+    let mut streams = crate::event::chat::ChatStreams::default();
+    assert!(crate::event::chat::user_shell::pump_user_shells(
+        &mut state,
+        &mut streams,
+        &sender,
+        &persistence,
+    ));
+
+    let sid = state
+        .pane_anywhere(pane)
+        .and_then(|p| p.lx.chat.session_id.clone())
+        .expect("user shell session created");
+    assert!(state.run_stats.touched_sessions.contains(&sid));
+    assert_eq!(
+        state.run_stats.last_session_id.as_deref(),
+        Some(sid.as_str())
+    );
+}
+
+#[test]
+fn merging_non_done_todos_into_done_item_increments_todos_completed() {
+    // 1. group_todo_with_next：Done(0) 向下吞并 Todo(1) -> +1
+    let d1 = TodoRecord::new("done-1", TodoStatus::Done, 0);
+    let t1 = TodoRecord::new("todo-1", TodoStatus::Todo, 1);
+    let t2 = TodoRecord::new("todo-2", TodoStatus::InProgress, 2);
+    let mut state = todo_state(vec![d1, t1, t2]);
+    assert_eq!(state.todo.selected(), Some(0));
+    assert!(group_todo_with_next(&mut state));
+    assert_eq!(state.todo.items()[1].status, TodoStatus::Done);
+    assert_eq!(state.run_stats.todos_completed, 1);
+
+    // 2. group_todo_by_id_with_next：已含 2 条 Done 的聚合组吞并 InProgress(2) -> 再 +1
+    let done_id = state.todo.items()[0].id.clone();
+    assert!(group_todo_by_id_with_next(&mut state, &done_id));
+    assert_eq!(state.todo.items()[2].status, TodoStatus::Done);
+    assert_eq!(state.run_stats.todos_completed, 2);
+
+    // 3. group_todo_with_next：Todo 锚点向下吞并 Done 项时变为 Todo，不得增加 todos_completed
+    let t_anchor = TodoRecord::new("todo-anchor", TodoStatus::Todo, 0);
+    let d_next = TodoRecord::new("done-next", TodoStatus::Done, 1);
+    let mut rev_state = todo_state(vec![t_anchor, d_next]);
+    assert_eq!(rev_state.todo.selected(), Some(0));
+    assert!(group_todo_with_next(&mut rev_state));
+    assert_eq!(rev_state.todo.items()[1].status, TodoStatus::Todo);
+    assert_eq!(rev_state.run_stats.todos_completed, 0);
+
+    // 4. finish_todo_drag：把 Todo(0) 拖入 Done(1) -> +1；再把 Done(2) 拖入 Done 组 -> +0
+    let drag_todo = TodoRecord::new("drag-todo", TodoStatus::Todo, 0);
+    let drag_done_target = TodoRecord::new("drag-done-target", TodoStatus::Done, 1);
+    let drag_done_extra = TodoRecord::new("drag-done-extra", TodoStatus::Done, 2);
+    let mut drag_state = todo_state(vec![drag_todo, drag_done_target, drag_done_extra]);
+    let now = std::time::Instant::now();
+    begin_todo_row_press(&mut drag_state, 0, now);
+    assert!(drag_state.todo_drag.is_some());
+    assert!(drag_todo_to(&mut drag_state, Some(1)));
+    assert!(finish_todo_drag(&mut drag_state));
+    assert_eq!(drag_state.todo.items()[1].status, TodoStatus::Done);
+    assert_eq!(drag_state.run_stats.todos_completed, 1);
+
+    assert!(begin_todo_row_press(
+        &mut drag_state,
+        2,
+        now + Duration::from_secs(1)
+    ));
+    assert!(drag_todo_to(&mut drag_state, Some(0)));
+    assert!(finish_todo_drag(&mut drag_state));
+    assert_eq!(drag_state.run_stats.todos_completed, 1);
 }

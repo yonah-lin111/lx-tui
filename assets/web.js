@@ -635,6 +635,7 @@ function showView(view) {
   // 切页先收起上一页尚未结束的加载遮罩、下拉与图表 tooltip，避免样式表切换后残留。
   resetPageLoading();
   openSelects.forEach((inst) => inst.close());
+  if (typeof mdCloseQuickMenu === 'function') { mdCloseQuickMenu(); }
   if (typeof hideChartTooltip === 'function') { hideChartTooltip(); }
   if (typeof todoChartHideTooltip === 'function') { todoChartHideTooltip(); }
   const current = VIEWS.find((name) => {

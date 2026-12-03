@@ -257,7 +257,11 @@ async fn shutdown_for_exit_end_to_end_tui_mode_builds_card_from_db_and_run_stats
         .exit_cleanup_summary
         .as_deref()
         .expect("exit summary populated");
-    let cols = crossterm::terminal::size().map(|(w, _)| w).unwrap_or(80);
+    let cols = crossterm::terminal::size()
+        .ok()
+        .map(|(w, _)| w)
+        .filter(|&w| w > 0)
+        .unwrap_or(80);
     if cols >= 44 {
         assert!(has_logo_glyphs(summary), "must render LX pixel logo");
     }
@@ -344,7 +348,11 @@ async fn shutdown_for_exit_end_to_end_standalone_isolates_sessions_and_shows_res
         .exit_cleanup_summary
         .as_deref()
         .expect("standalone summary populated");
-    let cols = crossterm::terminal::size().map(|(w, _)| w).unwrap_or(80);
+    let cols = crossterm::terminal::size()
+        .ok()
+        .map(|(w, _)| w)
+        .filter(|&w| w > 0)
+        .unwrap_or(80);
     if cols >= 44 {
         assert!(has_logo_glyphs(summary), "must render LX pixel logo");
     }
@@ -365,4 +373,18 @@ async fn shutdown_for_exit_end_to_end_standalone_isolates_sessions_and_shows_res
     assert!(plain.contains("db flushed"));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn should_use_color_follows_no_color_spec_for_none_empty_and_non_empty() {
+    use std::ffi::OsStr;
+
+    assert!(cleanup::should_use_color(true, None));
+    assert!(cleanup::should_use_color(true, Some(OsStr::new(""))));
+    assert!(!cleanup::should_use_color(true, Some(OsStr::new("1"))));
+    assert!(!cleanup::should_use_color(true, Some(OsStr::new("0"))));
+
+    assert!(!cleanup::should_use_color(false, None));
+    assert!(!cleanup::should_use_color(false, Some(OsStr::new(""))));
+    assert!(!cleanup::should_use_color(false, Some(OsStr::new("1"))));
 }

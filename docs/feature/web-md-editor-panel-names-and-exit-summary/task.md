@@ -1,7 +1,7 @@
 # 任务清单：Web 长文本 Markdown 编辑器、TUI 快捷面板改名与退出终端统计卡片
 
 > 关联设计：`docs/feature/web-md-editor-panel-names-and-exit-summary/design.md`
-> 状态：**全部任务已完成并逐项提交，待用户确认是否合并至 `dev`**
+> 状态：**全部任务已完成、Review 缺陷已全部修复并合入 `dev`**
 
 ---
 

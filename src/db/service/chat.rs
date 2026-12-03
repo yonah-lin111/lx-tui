@@ -734,6 +734,9 @@ impl Persistence {
                 // 删除成功后解绑引用该会话的窗格（所有工作区内的窗格都可能持有），
                 // 并从已打开的 `/resume` 列表里就地移除该行。
                 if deleted.is_some() {
+                    if state.run_stats.last_session_id.as_deref() == Some(session_id.as_str()) {
+                        state.run_stats.last_session_id = None;
+                    }
                     let mut changed = false;
                     // 子树 turn 仍在跑：取消它们，否则会把结果写进已删除的子会话。
                     state.effects.push(Effect::CancelSubagents {

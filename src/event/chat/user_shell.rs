@@ -275,6 +275,9 @@ fn begin(
             return true;
         }
     };
+    state
+        .run_stats
+        .record_touched_session(committed.session_id.clone());
     if let Some(cwd) = draft_cwd.as_deref()
         && let Err(error) =
             persistence.set_session_cwd(&request.workspace, &committed.session_id, Some(cwd))

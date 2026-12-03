@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use crate::app::state::{AppState, TodoDrag};
+use crate::db::todo::TodoStatus;
 
 use super::{
     click_todo_row, editing_display_index, resolve_display_index, sync_current_date_todos,
@@ -93,10 +94,24 @@ pub fn finish_todo_drag(state: &mut AppState) -> bool {
             .items()
             .iter()
             .position(|item| item.id == drag.source_id)
-        && state.todo.merge_item_into(source_idx, target_idx)
     {
-        sync_current_date_todos(state);
-        crate::app::update::sync_all_bound_pages_from_todos(state);
+        let became_done = state
+            .todo
+            .items()
+            .get(target_idx)
+            .is_some_and(|target| target.status == TodoStatus::Done)
+            && state
+                .todo
+                .items()
+                .get(source_idx)
+                .is_some_and(|source| source.status != TodoStatus::Done);
+        if state.todo.merge_item_into(source_idx, target_idx) {
+            if became_done {
+                state.run_stats.todos_completed += 1;
+            }
+            sync_current_date_todos(state);
+            crate::app::update::sync_all_bound_pages_from_todos(state);
+        }
     }
     true
 }

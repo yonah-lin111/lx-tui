@@ -1,8 +1,8 @@
 # Web 长文本 Markdown 编辑器、TUI 快捷面板改名与退出终端统计卡片：详细设计
 
-> 状态：**已完成实现与自动化验证（在 `.worktrees/web-md-editor-panel-names-and-exit-summary` 分支待用户确认合并）**
+> 状态：**已完成实现、深度 Review 修复并合并至 `dev`**
 > 日期：2026-12-03
-> 任务目录：`docs/feature/web-md-editor-panel-names-and-exit-summary/`（含 `design.md`、`task.md`）
+> 任务目录：`docs/feature/web-md-editor-panel-names-and-exit-summary/`（含 `design.md`、`task.md`、`review.md`）
 > 数据库变更：**无**（不修改 SQLite schema，不递增 `SCHEMA_VERSION`；仅在退出前对现有 `usage_log` / `agent_session` / `agent_message` / `agent_tool_call` 表执行一次只读聚合查询）
 > 相关规范：`docs/standards/project-directory-structure.md`、`docs/standards/code-writing-standards.md`、`docs/standards/tui-design-requirements.md`、`docs/standards/html-assets.md`
 

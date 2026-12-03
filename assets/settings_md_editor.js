@@ -29,6 +29,7 @@ function mdEnsureMenuDom() {
   menu.className = 'md-quick-menu hidden';
   menu.setAttribute('role', 'listbox');
   menu.setAttribute('aria-label', mdTranslate('Markdown'));
+  menu.addEventListener('mousedown', (e) => { e.preventDefault(); });
   const title = document.createElement('div'); title.className = 'md-quick-menu-title';
   const items = document.createElement('div'); items.className = 'md-quick-menu-items';
   const footer = document.createElement('div'); footer.className = 'md-quick-menu-footer';
@@ -68,7 +69,6 @@ function mdRenderMenuContent() {
     const label = document.createElement('span'); label.className = 'md-quick-menu-label'; label.textContent = mdTranslate(item.label);
     const preview = document.createElement('span'); preview.className = 'md-quick-menu-preview'; preview.textContent = item.preview;
     btn.appendChild(label); btn.appendChild(preview);
-    btn.addEventListener('mousedown', (e) => { e.preventDefault(); });
     btn.addEventListener('mouseenter', () => { if (mdMenuState.active !== idx) { mdMenuState.active = idx; mdSyncMenuActiveRow(); } });
     btn.addEventListener('click', (e) => { e.preventDefault(); mdMenuState.active = idx; mdConfirmMenuActive(); });
     return btn;
@@ -122,14 +122,18 @@ function mdOpenQuickMenu(editor, trigger) {
 function mdConfirmMenuActive() {
   const editor = mdMenuState.editor, trigger = mdMenuState.trigger, item = mdMenuState.items[mdMenuState.active];
   if (!editor || !trigger || !item) { mdCloseQuickMenu(); return; }
+  if (editor.textarea.disabled || editor.textarea.readOnly) { mdCloseQuickMenu(); return; }
   editor.suppressed = true;
   editor.suppressNextInput = true;
   mdCloseQuickMenu();
-  applyMdTextEdit(editor, {
-    from: trigger.from, to: trigger.to, insert: item.text,
-    nextStart: trigger.from + item.cursor, nextEnd: trigger.from + item.cursor,
-  });
-  editor.suppressNextInput = false;
+  try {
+    applyMdTextEdit(editor, {
+      from: trigger.from, to: trigger.to, insert: item.text,
+      nextStart: trigger.from + item.cursor, nextEnd: trigger.from + item.cursor,
+    });
+  } finally {
+    editor.suppressNextInput = false;
+  }
 }
 
 function applyMdTextEdit(editor, edit) {
@@ -148,14 +152,19 @@ function applyMdTextEdit(editor, edit) {
         ? document.execCommand('delete', false) : document.execCommand('insertText', false, edit.insert);
     }
   } catch (_err) { applied = false; }
-  if (!applied || textarea.value !== expected) {
-    if (typeof textarea.setRangeText === 'function') { textarea.setRangeText(edit.insert, edit.from, edit.to, 'end'); }
-    else { textarea.value = expected; }
+  const needFallback = !applied || textarea.value !== expected;
+  if (needFallback) {
+    if (typeof textarea.setRangeText === 'function') {
+      if (textarea.value === before) { textarea.setRangeText(edit.insert, edit.from, edit.to, 'end'); }
+      else { textarea.setRangeText(expected, 0, (textarea.value || '').length, 'end'); }
+    } else {
+      textarea.value = expected;
+    }
   }
   textarea.removeEventListener('input', onInputFlag);
   if (typeof textarea.setSelectionRange === 'function') { textarea.setSelectionRange(edit.nextStart, edit.nextEnd); }
   editor.deferQuickMenu = false;
-  if (!sawInput) {
+  if (!sawInput || needFallback) {
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
   } else if (editor.suppressNextInput) {
     editor.suppressNextInput = false;
@@ -209,7 +218,8 @@ function mdBindGlobalEvents() {
   window.addEventListener('resize', () => { mdCloseQuickMenu(); syncVisibleMarkdownEditors(); });
   window.addEventListener('scroll', (e) => {
     if (mdMenuEl && (e.target === mdMenuEl || mdMenuEl.contains(e.target))) { return; }
-    if (mdMenuState.editor && e.target === mdMenuState.editor.textarea) { return; }
+    if (mdMenuState.editor && (e.target === mdMenuState.editor.textarea || e.target === mdMenuState.editor.backdrop)) { return; }
+    if (mdEditors.some((ed) => e.target === ed.backdrop)) { return; }
     mdCloseQuickMenu();
   }, true);
 }
@@ -274,7 +284,7 @@ function enhanceMarkdownEditor(textarea, opts) {
     if (mdMenuState.editor !== editor) { return; }
     if (textarea.selectionStart !== textarea.selectionEnd) { mdCloseQuickMenu(); return; }
     const trigger = mdMatchBlockTrigger(textarea.value || '', textarea.selectionStart);
-    if (!trigger || trigger.kind !== mdMenuState.trigger.kind || trigger.to !== mdMenuState.trigger.to) { mdCloseQuickMenu(); }
+    if (!trigger || !mdMenuState.trigger || trigger.kind !== mdMenuState.trigger.kind || trigger.to !== mdMenuState.trigger.to) { mdCloseQuickMenu(); }
   };
 
   textarea.addEventListener('compositionstart', () => { editor.isComposing = true; if (mdMenuState.editor === editor) { mdCloseQuickMenu(); } });
@@ -285,11 +295,12 @@ function enhanceMarkdownEditor(textarea, opts) {
   textarea.addEventListener('scroll', () => { editor.syncScroll(); if (mdMenuState.editor === editor) { mdCloseQuickMenu(); } });
   textarea.addEventListener('blur', () => { if (mdMenuState.editor === editor) { mdCloseQuickMenu(); } });
   textarea.addEventListener('mouseup', validateOpenMenuCursor);
+  textarea.addEventListener('select', validateOpenMenuCursor);
   textarea.addEventListener('keyup', (e) => {
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End' ||
-        e.key === 'PageUp' || e.key === 'PageDown' || ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && mdMenuState.editor !== editor)) {
-      validateOpenMenuCursor();
-    }
+    if (mdMenuState.editor !== editor) { return; }
+    const unmodified = !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (unmodified && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Escape')) { return; }
+    validateOpenMenuCursor();
   });
   textarea.addEventListener('input', (e) => {
     editor.render(); editor.syncLayout();
@@ -301,9 +312,10 @@ function enhanceMarkdownEditor(textarea, opts) {
   textarea.addEventListener('keydown', (e) => {
     if (editor.isComposing || e.isComposing || e.keyCode === 229 || textarea.disabled || textarea.readOnly) { return; }
     if (mdMenuState.editor === editor) {
-      if (e.key === 'ArrowDown') { e.preventDefault(); mdMenuState.active = (mdMenuState.active + 1) % mdMenuState.items.length; mdSyncMenuActiveRow(); return; }
-      if (e.key === 'ArrowUp') { e.preventDefault(); mdMenuState.active = (mdMenuState.active - 1 + mdMenuState.items.length) % mdMenuState.items.length; mdSyncMenuActiveRow(); return; }
-      if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); mdConfirmMenuActive(); return; }
+      const unmodified = !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (unmodified && e.key === 'ArrowDown') { e.preventDefault(); mdMenuState.active = (mdMenuState.active + 1) % mdMenuState.items.length; mdSyncMenuActiveRow(); return; }
+      if (unmodified && e.key === 'ArrowUp') { e.preventDefault(); mdMenuState.active = (mdMenuState.active - 1 + mdMenuState.items.length) % mdMenuState.items.length; mdSyncMenuActiveRow(); return; }
+      if (unmodified && (e.key === 'Enter' || e.key === 'Tab')) { e.preventDefault(); mdConfirmMenuActive(); return; }
       if (e.key === 'Escape') { e.preventDefault(); editor.suppressed = true; mdCloseQuickMenu(); return; }
     }
     if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {

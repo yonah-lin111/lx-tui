@@ -145,6 +145,34 @@ pub fn click_todo_status(state: &mut AppState, display: usize) -> bool {
     changed
 }
 
+/// 将 `index` 所在条目（或所在聚合组）与紧邻下一项（或下一组）合并，并累计新转为 `Done` 的条数。
+fn merge_with_next_at(state: &mut AppState, index: usize) -> bool {
+    let newly_done = if state
+        .todo
+        .items()
+        .get(index)
+        .is_some_and(|item| item.status == TodoStatus::Done)
+    {
+        let range = state.todo.group_range(index);
+        if range.end < state.todo.len() {
+            let next_range = state.todo.group_range(range.end);
+            state.todo.items()[range.start..next_range.end]
+                .iter()
+                .filter(|item| item.status != TodoStatus::Done)
+                .count()
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    if !state.todo.merge_with_next(index) {
+        return false;
+    }
+    state.run_stats.todos_completed += newly_done;
+    true
+}
+
 /// 将当前选中项（或所在聚合组）与紧邻的下一项（或下一组）聚合成同一组。
 pub fn group_todo_with_next(state: &mut AppState) -> bool {
     state.todo.set_pending_g(false);
@@ -154,7 +182,7 @@ pub fn group_todo_with_next(state: &mut AppState) -> bool {
     let Some(index) = state.todo.selected() else {
         return changed;
     };
-    if state.todo.merge_with_next(index) {
+    if merge_with_next_at(state, index) {
         sync_current_date_todos(state);
         crate::app::update::sync_all_bound_pages_from_todos(state);
         changed = true;
@@ -202,7 +230,7 @@ pub fn group_todo_by_id_with_next(state: &mut AppState, id: &str) -> bool {
         return changed;
     };
     changed |= state.todo.select(index);
-    if state.todo.merge_with_next(index) {
+    if merge_with_next_at(state, index) {
         sync_current_date_todos(state);
         crate::app::update::sync_all_bound_pages_from_todos(state);
         changed = true;
