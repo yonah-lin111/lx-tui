@@ -383,7 +383,7 @@ fn status_click_and_tab_work_on_editing_anchor_and_in_group_ghost_row() {
     assert_eq!(state.todo.items()[0].status, TodoStatus::InProgress);
     assert_eq!(state.todo.items()[1].status, TodoStatus::InProgress);
 
-    // 2. 在组内第 0 项后按 o 打开组内新建幽灵行（显示槽位 1，承载 3 槽位组的唯一状态框）：
+    // 2. 在组内第 0 项后按 o 打开组内新建幽灵行（显示槽位 1，状态框已锚定在首条，app 层仍支持直接传入槽位测试提交与切换）：
     // 按 Tab 循环切换整组状态（InProgress -> Done），且不退出幽灵行编辑。
     assert_eq!(state.todo.selected(), Some(0));
     assert!(apply_todo_key(&mut state, TodoKey::Char('o')));
@@ -398,8 +398,7 @@ fn status_click_and_tab_work_on_editing_anchor_and_in_group_ghost_row() {
     assert_eq!(state.todo.items()[1].status, TodoStatus::Done);
     assert_eq!(take_saved(&mut state).len(), 2);
 
-    // 3. 在组内幽灵行输入文本后点击幽灵行（display = 1）上的状态框：
-    // 先提交新成员入组，再将整组 3 条成员状态循环切换回 Todo。
+    // 3. 在组内幽灵行输入文本后点击状态框完成提交，再将整组 3 条成员状态循环切换回 Todo。
     type_text(&mut state, "mid");
     state.effects.clear();
     assert!(click_todo_status(&mut state, 1));
@@ -413,4 +412,55 @@ fn status_click_and_tab_work_on_editing_anchor_and_in_group_ghost_row() {
             .iter()
             .all(|item| item.status == TodoStatus::Todo)
     );
+}
+
+#[test]
+fn click_todo_priority_cycles_each_group_member_independently_and_sort_uses_group_min() {
+    let mut state = todo_state(&[]);
+    let today = state.todo.today_date().to_string();
+    let ws_key = state.todo.active_workspace_key();
+    state.todo.replace(vec![
+        TodoRecord::new_on(&today, "g0", TodoStatus::Todo, TodoPriority::P0, 0)
+            .with_group_id(Some("grp".into()))
+            .with_workspace_key(&ws_key),
+        TodoRecord::new_on(&today, "g1", TodoStatus::Todo, TodoPriority::P1, 1)
+            .with_group_id(Some("grp".into()))
+            .with_workspace_key(&ws_key),
+        TodoRecord::new_on(&today, "g2", TodoStatus::Todo, TodoPriority::P2, 2)
+            .with_group_id(Some("grp".into()))
+            .with_workspace_key(&ws_key),
+        TodoRecord::new_on(&today, "solo", TodoStatus::Todo, TodoPriority::P1, 3)
+            .with_workspace_key(&ws_key),
+    ]);
+
+    // 点击组内非首条（display 1）：只切换 g1（P1 -> P2），首条与末条不变。
+    state.effects.clear();
+    assert!(click_todo_priority(&mut state, 1));
+    assert_eq!(state.todo.selected(), Some(1));
+    assert_eq!(state.todo.items()[0].priority, TodoPriority::P0);
+    assert_eq!(state.todo.items()[1].priority, TodoPriority::P2);
+    assert_eq!(state.todo.items()[2].priority, TodoPriority::P2);
+    assert_eq!(state.todo.items()[3].priority, TodoPriority::P1);
+    let saved_ids: Vec<String> = state
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::SaveTodo { record } => Some(record.id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(saved_ids, vec![state.todo.items()[1].id.clone()]);
+
+    // 将 g2 从 P2 -> P3 -> P0，将 g0 从 P0 -> P1：
+    // 组内各自持有 [P1, P2, P0]，整组最高仍为 P0（优于 solo 的 P1）。
+    assert!(click_todo_priority(&mut state, 2));
+    assert!(click_todo_priority(&mut state, 2));
+    assert!(click_todo_priority(&mut state, 0));
+    assert_eq!(state.todo.items()[0].priority, TodoPriority::P1);
+    assert_eq!(state.todo.items()[1].priority, TodoPriority::P2);
+    assert_eq!(state.todo.items()[2].priority, TodoPriority::P0);
+
+    assert!(sort_todos(&mut state));
+    assert_eq!(texts(&state), vec!["g2", "g0", "g1", "solo"]);
+    assert_eq!(state.todo.group_range(0), 0..3);
 }

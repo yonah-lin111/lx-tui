@@ -33,86 +33,119 @@ fn two_and_three_item_groups_render_shared_status_and_tree_connectors() {
     let (buffer, _) = render_panel(&state, area);
     let list = list_rect(area);
 
-    // 2 条聚合组（g2）：anchor = (2 - 1) / 2 = 0，首行画 `[ ] P1 ┌─ `，次行只画 `└─ `
+    // 2 条聚合组（g2）：首条固定为锚点，首行 `[ ] P1 login api`（无 ┌─），次行 `      └─ P2 login test`
     let row0 = row_text(&buffer, list, list.y);
     let row1 = row_text(&buffer, list, list.y + 1);
     assert!(
-        row0.starts_with("❯ [ ] P1 ┌─ login api"),
-        "2 条组首行应带共享状态框、组徽标与 ┌─: {row0:?}"
+        row0.starts_with("❯ [ ] P1 login api"),
+        "2 条组首行应带共享状态框、自身 P1 与无 ┌─ 正文: {row0:?}"
     );
     assert!(
-        row1.starts_with("         └─ login test"),
-        "2 条组末行状态槽与徽标槽应留空并画 └─: {row1:?}"
+        row1.starts_with("      └─ P2 login test"),
+        "2 条组末行状态槽留空并在列 6 画 └─、列 9 画自身 P2: {row1:?}"
     );
 
-    // 3 条聚合组（g3）：anchor = (3 - 1) / 2 = 1，中行画 `[~] P0 ├─ `（组内最高 P0）
+    // 3 条聚合组（g3）：首条 `[~] P0 schema`、中行 `      ├─ P1 migrate`、末行 `      └─ P2 docs`
     let row2 = row_text(&buffer, list, list.y + 2);
     let row3 = row_text(&buffer, list, list.y + 3);
     let row4 = row_text(&buffer, list, list.y + 4);
     assert!(
-        row2.starts_with("         ┌─ schema"),
-        "3 条组首行只画 ┌─: {row2:?}"
+        row2.starts_with("  [~] P0 schema"),
+        "3 条组首行应带共享状态框与自身 P0（无 ┌─）: {row2:?}"
     );
     assert!(
-        row3.starts_with("  [~] P0 ├─ migrate"),
-        "3 条组中行应带共享状态框、组内最高 P0 与 ├─: {row3:?}"
+        row3.starts_with("      ├─ P1 migrate"),
+        "3 条组中行应在列 6 画 ├─ 并紧跟自身 P1: {row3:?}"
     );
     assert!(
-        row4.starts_with("         └─ docs"),
-        "3 条组末行只画 └─: {row4:?}"
+        row4.starts_with("      └─ P2 docs"),
+        "3 条组末行应在列 6 画 └─ 并紧跟自身 P2: {row4:?}"
     );
 
-    // 已完成聚合组的连接符使用 muted 但不叠加 CROSSED_OUT 删除线，保证框线清晰。
+    // 已完成聚合组的连接符位于子项行（list.y + 1），使用 muted 但不叠加 CROSSED_OUT 删除线，保证框线清晰。
     state.todo.replace(vec![
-        TodoRecord::new_on(&today, "done a", TodoStatus::Done, TodoPriority::P1, 0)
+        TodoRecord::new_on(&today, "done a", TodoStatus::Done, TodoPriority::P0, 0)
             .with_group_id(Some("gd".into())),
-        TodoRecord::new_on(&today, "done b", TodoStatus::Done, TodoPriority::P1, 1)
+        TodoRecord::new_on(&today, "done b", TodoStatus::Done, TodoPriority::P2, 1)
             .with_group_id(Some("gd".into())),
     ]);
     let (done_buf, _) = render_panel(&state, area);
-    let conn_cell = &done_buf[(row_branch_x(list), list.y)];
-    assert_eq!(conn_cell.symbol(), "┌");
+    let conn_cell = &done_buf[(row_branch_x(list), list.y + 1)];
+    assert_eq!(conn_cell.symbol(), "└");
     assert!(conn_cell.modifier.contains(Modifier::DIM));
     assert!(
         !conn_cell.modifier.contains(Modifier::CROSSED_OUT),
         "连接符不得带删除线: {conn_cell:?}"
     );
+    assert_eq!(done_buf[(row_priority_x(list), list.y)].symbol(), "P");
+    assert_eq!(done_buf[(row_priority_x(list) + 1, list.y)].symbol(), "0");
+    assert_eq!(done_buf[(list.x + 9, list.y + 1)].symbol(), "P");
+    assert_eq!(done_buf[(list.x + 10, list.y + 1)].symbol(), "2");
 }
 
 #[test]
 fn grouped_wrapped_item_draws_vertical_trunk_on_non_last_and_blank_on_last() {
     let mut state = AppState::demo();
-    // 面板高度设高以便容纳多条 2 行折行子项。
+    // 面板高度设高以便容纳 3 条各占 2 行的折行子项。
     let area = Rect::new(0, 0, 40, 20);
     let list = list_rect(area);
-    let grouped_first_w = text_width_for(list, true);
+    let head_role = item::DisplayGroupRole::Member {
+        offset: 0,
+        count: 3,
+    };
+    let mid_role = item::DisplayGroupRole::Member {
+        offset: 1,
+        count: 3,
+    };
+    let last_role = item::DisplayGroupRole::Member {
+        offset: 2,
+        count: 3,
+    };
+    let head_w = text_width_for(list, head_role, true);
+    let mid_w = text_width_for(list, mid_role, true);
+    let last_w = text_width_for(list, last_role, true);
+    assert_eq!(head_w, usize::from(list.width - 9));
+    assert_eq!(mid_w, usize::from(list.width - 12));
+    assert_eq!(last_w, usize::from(list.width - 12));
+
     let today = state.todo.today_date().to_string();
-    let long_first = format!("{}tail1", "a".repeat(grouped_first_w));
-    let long_last = format!("{}tail2", "b".repeat(grouped_first_w));
+    let long_head = format!("{}tail0", "a".repeat(head_w));
+    let long_mid = format!("{}tail1", "b".repeat(mid_w));
+    let long_last = format!("{}tail2", "c".repeat(last_w));
     state.todo.replace(vec![
-        TodoRecord::new_on(&today, long_first, TodoStatus::Todo, TodoPriority::P1, 0)
+        TodoRecord::new_on(&today, long_head, TodoStatus::Todo, TodoPriority::P0, 0)
             .with_group_id(Some("wrap-g".into())),
-        TodoRecord::new_on(&today, long_last, TodoStatus::Todo, TodoPriority::P2, 1)
+        TodoRecord::new_on(&today, long_mid, TodoStatus::Todo, TodoPriority::P1, 1)
+            .with_group_id(Some("wrap-g".into())),
+        TodoRecord::new_on(&today, long_last, TodoStatus::Todo, TodoPriority::P2, 2)
             .with_group_id(Some("wrap-g".into())),
     ]);
 
     let layout = layout_visible_items(area, &state);
-    assert_eq!(layout.items[0].rendered_rows, 2, "非末项折为 2 行");
-    assert_eq!(layout.items[1].rendered_rows, 2, "末项折为 2 行");
+    assert_eq!(layout.items[0].rendered_rows, 2, "组首折为 2 行");
+    assert_eq!(layout.items[1].rendered_rows, 2, "中间子项折为 2 行");
+    assert_eq!(layout.items[2].rendered_rows, 2, "末项折为 2 行");
 
     let (buffer, _) = render_panel(&state, area);
-    // 非末项（y = list.y）续行（y = list.y + 1）：连接符槽画 "│  "，正文从 list.x + 12 起
+    // 组首（y = list.y）续行（y = list.y + 1）：列 6..9 画 "│  "，正文从 list.x + 9 起对齐首行正文
     let row0_cont = row_text(&buffer, list, list.y + 1);
     assert!(
-        row0_cont.starts_with("         │  tail1"),
-        "非末项折行续行必须延续竖线 │ 并与首行正文对齐: {row0_cont:?}"
+        row0_cont.starts_with("      │  tail0"),
+        "组首折行续行必须在列 6 画 │  并从列 9 对齐首行正文: {row0_cont:?}"
     );
 
-    // 末项（y = list.y + 2）续行（y = list.y + 3）：连接符槽画 3 列空格，正文从 list.x + 12 起
+    // 中间子项（y = list.y + 2）续行（y = list.y + 3）：列 6..9 画 "│  "，正文从 list.x + 9 起对齐 P1
     let row1_cont = row_text(&buffer, list, list.y + 3);
     assert!(
-        row1_cont.starts_with("            tail2"),
-        "末项折行续行连接符槽必须留空并与首行正文对齐: {row1_cont:?}"
+        row1_cont.starts_with("      │  tail1"),
+        "中间子项折行续行必须在列 6 画 │  并从列 9 对齐 P1: {row1_cont:?}"
+    );
+
+    // 末项（y = list.y + 4）续行（y = list.y + 5）：列 6..9 画 3 列空格，正文从 list.x + 9 起对齐 P2
+    let row2_cont = row_text(&buffer, list, list.y + 5);
+    assert!(
+        row2_cont.starts_with("         tail2"),
+        "末项折行续行连接符槽必须留空并从列 9 对齐 P2: {row2_cont:?}"
     );
 }
 
@@ -136,130 +169,133 @@ fn mixed_single_and_grouped_items_align_status_and_hit_priority_badges_accuratel
     let px = row_priority_x(list);
     assert_eq!(sx, list.x + 2);
     assert_eq!(px, list.x + 6);
-    assert_eq!(row_branch_x(list), list.x + 9);
+    assert_eq!(row_branch_x(list), list.x + 6);
+    let child_px = row_priority_x_for(
+        list,
+        item::DisplayGroupRole::Member {
+            offset: 1,
+            count: 3,
+        },
+    );
+    assert_eq!(child_px, list.x + 9);
 
-    // 状态框命中：单条（row 0）与 3 条组的锚点（row 2，offset = 1）命中，非锚点（row 1, row 3）不命中。
+    // 状态框命中：单条（row 0）与 3 条组首条（row 1，offset = 0）命中，子项（row 2, row 3）不命中。
     assert_eq!(status_at(area, &state, sx, list.y), Some(0));
     assert_eq!(status_at(area, &state, sx + 2, list.y), Some(0));
     assert_eq!(status_at(area, &state, list.x + 1, list.y), None);
-    assert_eq!(status_at(area, &state, sx, list.y + 1), None);
-    assert_eq!(status_at(area, &state, sx, list.y + 2), Some(2));
+    assert_eq!(status_at(area, &state, sx, list.y + 1), Some(1));
+    assert_eq!(status_at(area, &state, sx, list.y + 2), None);
     assert_eq!(status_at(area, &state, sx, list.y + 3), None);
 
-    // 优先级徽标命中：单条与组锚点共用 list.x + 6..8。
-    // 组徽标取组内最高优先级 grp-0（display 1），点击锚点行返回徽标来源而非被点行。
+    // 优先级徽标命中：单条与组首位于 list.x + 6..8，组子项各自独立位于 list.x + 9..11。
     assert_eq!(priority_at(area, &state, px, list.y), Some(0));
     assert_eq!(priority_at(area, &state, px + 1, list.y), Some(0));
     assert_eq!(
         priority_at(area, &state, px + PRIORITY_WIDTH, list.y),
         None,
-        "徽标右缘之外不得命中"
+        "单条徽标右缘之外不得命中"
     );
+    assert_eq!(priority_at(area, &state, px, list.y + 1), Some(1));
+    assert_eq!(priority_at(area, &state, px + 1, list.y + 1), Some(1));
     assert_eq!(
-        priority_at(area, &state, px, list.y + 1),
-        None,
-        "组内非锚点行不绘制徽标，不得命中"
+        priority_at(area, &state, px + PRIORITY_WIDTH, list.y + 1),
+        None
     );
     assert_eq!(
         priority_at(area, &state, px, list.y + 2),
-        Some(1),
-        "锚点行必须返回组内最高优先级条目的 display"
+        None,
+        "子项列 6..9 为连接符 ├─，不得命中优先级"
     );
     assert_eq!(
-        priority_at(area, &state, row_branch_x(list), list.y + 2),
-        None,
-        "连接符列不得误命中优先级"
+        priority_at(area, &state, child_px, list.y + 2),
+        Some(2),
+        "中间子项列 9..11 必须独立命中自身"
+    );
+    assert_eq!(priority_at(area, &state, child_px + 1, list.y + 2), Some(2));
+    assert_eq!(
+        priority_at(area, &state, child_px + PRIORITY_WIDTH, list.y + 2),
+        None
     );
     assert_eq!(
         priority_at(area, &state, px, list.y + 3),
         None,
-        "组内非锚点行不绘制徽标，不得命中"
+        "末项列 6..9 为连接符 └─，不得命中优先级"
+    );
+    assert_eq!(
+        priority_at(area, &state, child_px, list.y + 3),
+        Some(3),
+        "末项列 9..11 必须独立命中自身"
     );
 
     let (buffer, _) = render_panel(&state, area);
     assert!(
-        row_text(&buffer, list, list.y + 2).starts_with("  [ ] P1 ├─ grp-1"),
-        "锚点行必须显示组内最高 P1 而非自身 P2: {:?}",
+        row_text(&buffer, list, list.y + 1).starts_with("  [ ] P1 grp-0"),
+        "组首必须直接展示自身 P1（无 ┌─）: {:?}",
+        row_text(&buffer, list, list.y + 1)
+    );
+    assert!(
+        row_text(&buffer, list, list.y + 2).starts_with("      ├─ P2 grp-1"),
+        "中间子项必须展示 ├─ 与自身 P2: {:?}",
         row_text(&buffer, list, list.y + 2)
     );
     assert!(
-        row_text(&buffer, list, list.y + 1).starts_with("         ┌─ grp-0"),
-        "非锚点行不得重复绘制徽标: {:?}",
-        row_text(&buffer, list, list.y + 1)
+        row_text(&buffer, list, list.y + 3).starts_with("      └─ P3 grp-2"),
+        "末项必须展示 └─ 与自身 P3: {:?}",
+        row_text(&buffer, list, list.y + 3)
     );
 }
 
 #[test]
-fn group_priority_picks_highest_and_breaks_ties_by_first_member() {
-    let mut state = AppState::demo();
-    let today = state.todo.today_date().to_string();
-    state.todo.replace(vec![
-        TodoRecord::new_on(&today, "grp-0", TodoStatus::Todo, TodoPriority::P2, 0)
-            .with_group_id(Some("g".into())),
-        TodoRecord::new_on(&today, "grp-1", TodoStatus::Todo, TodoPriority::P1, 1)
-            .with_group_id(Some("g".into())),
-        TodoRecord::new_on(&today, "grp-2", TodoStatus::Todo, TodoPriority::P1, 2)
-            .with_group_id(Some("g".into())),
-    ]);
-
-    let total = state.todo.len();
-    for display in 0..total {
-        let badge = item::group_priority(&state, display, None, total).expect("group badge");
-        assert_eq!(
-            (badge.display, badge.priority),
-            (1, TodoPriority::P1),
-            "组内最高优先级并列时必须归属最靠前的一条（display {display}）"
-        );
-    }
-
-    // 组首后插入幽灵行：显示序列 [grp-0, ghost, grp-1, grp-2]，幽灵行无落库优先级、不参与比较。
-    assert!(crate::app::update::begin_todo_edit(
-        &mut state,
-        crate::app::state::TodoEditTarget::After(0)
-    ));
-    let total = state.todo.len() + 1;
-    let badge = item::group_priority(&state, 1, Some(1), total).expect("group badge");
-    assert_eq!(
-        (badge.display, badge.priority),
-        (2, TodoPriority::P1),
-        "幽灵行必须跳过，徽标仍归属最靠前的 P1 实体条目"
-    );
-}
-
-#[test]
-fn clicking_group_badge_cycles_and_selects_badge_owner() {
+fn clicking_each_group_member_badge_cycles_only_clicked_member() {
     let mut state = AppState::demo();
     let area = panel(44);
     let today = state.todo.today_date().to_string();
     state.todo.replace(vec![
-        TodoRecord::new_on(&today, "owner", TodoStatus::Todo, TodoPriority::P0, 0)
+        TodoRecord::new_on(&today, "head", TodoStatus::Todo, TodoPriority::P0, 0)
             .with_group_id(Some("g".into())),
-        TodoRecord::new_on(&today, "anchor", TodoStatus::Todo, TodoPriority::P1, 1)
+        TodoRecord::new_on(&today, "mid", TodoStatus::Todo, TodoPriority::P1, 1)
             .with_group_id(Some("g".into())),
         TodoRecord::new_on(&today, "tail", TodoStatus::Todo, TodoPriority::P2, 2)
             .with_group_id(Some("g".into())),
     ]);
     let list = list_rect(area);
-    let px = row_priority_x(list);
-    // 3 条组锚点在中间行；徽标归属组内最高 P0 的 display 0。
-    let owner = priority_at(area, &state, px, list.y + 1).expect("badge hit");
-    assert_eq!(owner, 0, "组徽标归属最高优先级条目");
-    assert!(crate::app::update::click_todo_priority(&mut state, owner));
-    assert_eq!(
-        state.todo.items()[0].priority,
-        TodoPriority::P1,
-        "点击徽标必须循环徽标归属条目，而不是锚点自身"
-    );
-    assert_eq!(
-        state.todo.items()[1].priority,
-        TodoPriority::P1,
-        "锚点条目不得被误改"
-    );
-    assert_eq!(state.todo.selected(), Some(0), "点击后选中徽标归属条目");
+    let head_px = row_priority_x(list);
+    let child_px = list.x + 9;
+
+    // 点击中项（display 1）徽标：只切换中项 P1 -> P2 并选中它。
+    let mid_hit = priority_at(area, &state, child_px, list.y + 1).expect("mid badge hit");
+    assert_eq!(mid_hit, 1);
+    assert!(crate::app::update::click_todo_priority(&mut state, mid_hit));
+    assert_eq!(state.todo.items()[0].priority, TodoPriority::P0);
+    assert_eq!(state.todo.items()[1].priority, TodoPriority::P2);
+    assert_eq!(state.todo.items()[2].priority, TodoPriority::P2);
+    assert_eq!(state.todo.selected(), Some(1));
+
+    // 点击末项（display 2）徽标：只切换末项 P2 -> P3 并选中它。
+    let tail_hit = priority_at(area, &state, child_px, list.y + 2).expect("tail badge hit");
+    assert_eq!(tail_hit, 2);
+    assert!(crate::app::update::click_todo_priority(
+        &mut state, tail_hit
+    ));
+    assert_eq!(state.todo.items()[0].priority, TodoPriority::P0);
+    assert_eq!(state.todo.items()[1].priority, TodoPriority::P2);
+    assert_eq!(state.todo.items()[2].priority, TodoPriority::P3);
+    assert_eq!(state.todo.selected(), Some(2));
+
+    // 点击首项（display 0）徽标：只切换首项 P0 -> P1 并选中它。
+    let head_hit = priority_at(area, &state, head_px, list.y).expect("head badge hit");
+    assert_eq!(head_hit, 0);
+    assert!(crate::app::update::click_todo_priority(
+        &mut state, head_hit
+    ));
+    assert_eq!(state.todo.items()[0].priority, TodoPriority::P1);
+    assert_eq!(state.todo.items()[1].priority, TodoPriority::P2);
+    assert_eq!(state.todo.items()[2].priority, TodoPriority::P3);
+    assert_eq!(state.todo.selected(), Some(0));
 }
 
 #[test]
-fn clicking_group_badge_with_ghost_commits_then_updates_owner() {
+fn group_ghost_child_has_no_badge_and_clicking_peer_commits_then_cycles() {
     let mut state = AppState::demo();
     let area = panel(44);
     let today = state.todo.today_date().to_string();
@@ -274,48 +310,25 @@ fn clicking_group_badge_with_ghost_commits_then_updates_owner() {
         crate::app::state::TodoEditTarget::After(0)
     ));
     let list = list_rect(area);
-    let px = row_priority_x(list);
-    // 显示序列 [first, ghost, second]：锚点落在 ghost（row 1），但徽标归属 first。
-    let owner = priority_at(area, &state, px, list.y + 1).expect("ghost anchor badge hit");
-    assert_eq!(owner, 0);
-    assert!(crate::app::update::click_todo_priority(&mut state, owner));
-    assert!(state.todo.editing().is_none(), "点击徽标必须先提交幽灵行");
-    assert_eq!(state.todo.items()[0].priority, TodoPriority::P1);
-    assert_eq!(state.todo.selected(), Some(0));
-}
-
-#[test]
-fn group_priority_handles_n_gt_3_with_highest_at_last() {
-    let mut state = AppState::demo();
-    let today = state.todo.today_date().to_string();
-    state.todo.replace(vec![
-        TodoRecord::new_on(&today, "a", TodoStatus::Todo, TodoPriority::P2, 0)
-            .with_group_id(Some("g".into())),
-        TodoRecord::new_on(&today, "b", TodoStatus::Todo, TodoPriority::P3, 1)
-            .with_group_id(Some("g".into())),
-        TodoRecord::new_on(&today, "c", TodoStatus::Todo, TodoPriority::P1, 2)
-            .with_group_id(Some("g".into())),
-        TodoRecord::new_on(&today, "d", TodoStatus::Todo, TodoPriority::P0, 3)
-            .with_group_id(Some("g".into())),
-    ]);
-    let badge = item::group_priority(&state, 1, None, 4).expect("group badge");
-    assert_eq!(
-        (badge.display, badge.priority),
-        (3, TodoPriority::P0),
-        "4 条组的最高优先级在末位时也必须归属末位成员"
+    let (buffer, _) = render_panel(&state, area);
+    let ghost_row = row_text(&buffer, list, list.y + 1);
+    assert!(
+        ghost_row.starts_with("❯     ├─ new todo"),
+        "组内新建幽灵子项不得画死 P(n) 徽标，正文紧跟 ├─ 在列 9: {ghost_row:?}"
     );
+    assert_eq!(priority_at(area, &state, list.x + 6, list.y + 1), None);
+    assert_eq!(priority_at(area, &state, list.x + 9, list.y + 1), None);
 
-    // 组尾幽灵行（After(last)）只占槽位，不参与比较。
-    assert!(crate::app::update::begin_todo_edit(
-        &mut state,
-        crate::app::state::TodoEditTarget::After(3)
+    // 显示序列 [first(0), ghost(1), second(2)]：点击 second 的列 9 徽标先提交空幽灵行再切换 second。
+    let second_hit = priority_at(area, &state, list.x + 9, list.y + 2).expect("second badge hit");
+    assert_eq!(second_hit, 2);
+    assert!(crate::app::update::click_todo_priority(
+        &mut state, second_hit
     ));
-    let badge = item::group_priority(&state, 2, Some(4), 5).expect("group badge");
-    assert_eq!(
-        (badge.display, badge.priority),
-        (3, TodoPriority::P0),
-        "组尾幽灵行不得改变徽标归属"
-    );
+    assert!(state.todo.editing().is_none(), "点击徽标必须先提交幽灵行");
+    assert_eq!(state.todo.items()[0].priority, TodoPriority::P0);
+    assert_eq!(state.todo.items()[1].priority, TodoPriority::P2);
+    assert_eq!(state.todo.selected(), Some(1));
 }
 
 #[test]
@@ -387,7 +400,7 @@ fn dragging_source_row_suppresses_hover_selection_background() {
     );
     assert!(crate::app::update::cancel_todo_edit(&mut state));
 
-    // 2 条聚合组首项后打开组内新建幽灵行：显示序列为 [0, ghost(1), 2]，状态锚点在 display = 1（幽灵行）。
+    // 2 条聚合组首项后打开组内新建幽灵行：显示序列为 [0, ghost(1), 2]，状态锚点固定在首条 display = 0。
     state.todo.replace(vec![
         TodoRecord::new_on(&today, "grp-a", TodoStatus::Todo, TodoPriority::P1, 0)
             .with_group_id(Some("g".into())),
@@ -398,11 +411,176 @@ fn dragging_source_row_suppresses_hover_selection_background() {
         &mut state,
         crate::app::state::TodoEditTarget::After(0)
     ));
-    assert_eq!(status_at(area, &state, sx, list.y), None);
     assert_eq!(
-        status_at(area, &state, sx, list.y + 1),
-        Some(1),
-        "组内幽灵行作为 3 行聚合组的状态锚点时必须可命中状态框"
+        status_at(area, &state, sx, list.y),
+        Some(0),
+        "组内有幽灵行时状态框仍锚定在首条"
     );
+    assert_eq!(status_at(area, &state, sx, list.y + 1), None);
     assert_eq!(status_at(area, &state, sx, list.y + 2), None);
+}
+
+#[test]
+fn grouped_edit_mode_aligns_connectors_badges_cursor_and_drag_coordinates() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Todo;
+    state.set_focus(crate::app::state::FocusedContainer::Todo);
+    let area = Rect::new(0, 0, 40, 20);
+    let list = list_rect(area);
+    let today = state.todo.today_date().to_string();
+
+    let head_role = item::DisplayGroupRole::Member {
+        offset: 0,
+        count: 3,
+    };
+    let mid_role = item::DisplayGroupRole::Member {
+        offset: 1,
+        count: 3,
+    };
+    let last_role = item::DisplayGroupRole::Member {
+        offset: 2,
+        count: 3,
+    };
+    let head_w = text_width_for(list, head_role, true);
+    let mid_w = text_width_for(list, mid_role, true);
+    let cont_w = cont_width_for(list, mid_role);
+    assert_eq!(head_w, usize::from(list.width - 9));
+    assert_eq!(mid_w, usize::from(list.width - 12));
+    assert_eq!(cont_w, usize::from(list.width - 9));
+
+    let head_text = format!("{}tail", "h".repeat(head_w));
+    let mid_text = format!("{}tail", "m".repeat(mid_w));
+    let last_text = format!("{}tail", "t".repeat(mid_w));
+    state.todo.replace(vec![
+        TodoRecord::new_on(&today, head_text, TodoStatus::Todo, TodoPriority::P0, 0)
+            .with_group_id(Some("edit-g".into())),
+        TodoRecord::new_on(&today, mid_text, TodoStatus::Todo, TodoPriority::P1, 1)
+            .with_group_id(Some("edit-g".into())),
+        TodoRecord::new_on(&today, last_text, TodoStatus::Todo, TodoPriority::P2, 2)
+            .with_group_id(Some("edit-g".into())),
+    ]);
+
+    // 1. 编辑首条（offset 0）：首行 text_x = 9，续行画 │  且 cont_x = 9。
+    assert!(crate::app::update::begin_todo_edit(
+        &mut state,
+        crate::app::state::TodoEditTarget::Current(0)
+    ));
+    let (buf, cursor) = render_panel(&state, area);
+    assert!(row_text(&buf, list, list.y).starts_with("❯ [ ] P0 h"));
+    assert!(row_text(&buf, list, list.y + 1).starts_with("      │  tail"));
+    assert_eq!(cursor, Some((list.x + 9 + 4, list.y + 1)));
+    assert_eq!(
+        edit_input_char_at(area, &state, list.x + 8, list.y + 1),
+        None
+    );
+    assert_eq!(
+        edit_input_char_at(area, &state, list.x + 9, list.y + 1),
+        Some(head_w)
+    );
+    assert_eq!(
+        edit_input_drag_char_at(area, &state, list.x, list.y + 1),
+        Some(head_w)
+    );
+
+    // 2. 编辑中间子项（offset 1）：首行保留 ├─ P1 与 text_x = 12，续行画 │  与 cont_x = 9。
+    assert!(crate::app::update::begin_todo_edit(
+        &mut state,
+        crate::app::state::TodoEditTarget::Current(1)
+    ));
+    let (buf, cursor) = render_panel(&state, area);
+    let mid_y = list.y + 2;
+    assert!(row_text(&buf, list, mid_y).starts_with("❯     ├─ P1 m"));
+    assert!(row_text(&buf, list, mid_y + 1).starts_with("      │  tail"));
+    assert_eq!(cursor, Some((list.x + 9 + 4, mid_y + 1)));
+    assert_eq!(priority_at(area, &state, list.x + 9, mid_y), Some(1));
+    assert_eq!(edit_input_char_at(area, &state, list.x + 11, mid_y), None);
+    assert_eq!(
+        edit_input_char_at(area, &state, list.x + 12, mid_y),
+        Some(0)
+    );
+    assert_eq!(
+        edit_input_char_at(area, &state, list.x + 8, mid_y + 1),
+        None
+    );
+    assert_eq!(
+        edit_input_char_at(area, &state, list.x + 9, mid_y + 1),
+        Some(mid_w)
+    );
+    assert_eq!(
+        edit_input_drag_char_at(area, &state, list.x, mid_y),
+        Some(0)
+    );
+    assert_eq!(
+        edit_input_drag_char_at(area, &state, list.x + 8, mid_y + 1),
+        Some(mid_w)
+    );
+
+    // 3. 编辑末项（offset 2）：首行保留 └─ P2 与 text_x = 12，续行无竖线且 cont_x = 9。
+    assert!(crate::app::update::begin_todo_edit(
+        &mut state,
+        crate::app::state::TodoEditTarget::Current(2)
+    ));
+    let (buf, cursor) = render_panel(&state, area);
+    let last_y = list.y + 4;
+    assert!(row_text(&buf, list, last_y).starts_with("❯     └─ P2 t"));
+    assert!(row_text(&buf, list, last_y + 1).starts_with("         tail"));
+    assert_eq!(cursor, Some((list.x + 9 + 4, last_y + 1)));
+    assert_eq!(
+        edit_input_char_at(area, &state, list.x + 9, last_y + 1),
+        Some(text_width_for(list, last_role, true))
+    );
+
+    // 4. 组内新建幽灵子项（After(0) 为中间槽位、After(2) 为末槽位）：无死 P(n)，首行与续行均按 9/9 对齐。
+    assert!(crate::app::update::begin_todo_edit(
+        &mut state,
+        crate::app::state::TodoEditTarget::After(0)
+    ));
+    let ghost_mid_text = format!("{}tail", "g".repeat(head_w));
+    for ch in ghost_mid_text.chars() {
+        crate::app::update::apply_todo_key(&mut state, crate::input::TodoKey::Char(ch));
+    }
+    let (buf, cursor) = render_panel(&state, area);
+    let ghost_mid_y = list.y + 2;
+    assert!(row_text(&buf, list, ghost_mid_y).starts_with("❯     ├─ g"));
+    assert!(row_text(&buf, list, ghost_mid_y + 1).starts_with("      │  tail"));
+    assert_eq!(cursor, Some((list.x + 9 + 4, ghost_mid_y + 1)));
+    assert_eq!(
+        edit_input_char_at(area, &state, list.x + 8, ghost_mid_y),
+        None
+    );
+    assert_eq!(
+        edit_input_char_at(area, &state, list.x + 9, ghost_mid_y),
+        Some(0)
+    );
+    assert_eq!(
+        edit_input_char_at(area, &state, list.x + 8, ghost_mid_y + 1),
+        None
+    );
+    assert_eq!(
+        edit_input_char_at(area, &state, list.x + 9, ghost_mid_y + 1),
+        Some(head_w)
+    );
+    assert_eq!(
+        edit_input_drag_char_at(area, &state, list.x, ghost_mid_y),
+        Some(0)
+    );
+    assert_eq!(
+        edit_input_drag_char_at(area, &state, list.x, ghost_mid_y + 1),
+        Some(head_w)
+    );
+    assert!(crate::app::update::cancel_todo_edit(&mut state));
+
+    assert!(crate::app::update::begin_todo_edit(
+        &mut state,
+        crate::app::state::TodoEditTarget::After(2)
+    ));
+    let ghost_last_text = format!("{}tail", "z".repeat(head_w));
+    for ch in ghost_last_text.chars() {
+        crate::app::update::apply_todo_key(&mut state, crate::input::TodoKey::Char(ch));
+    }
+    let (buf, cursor) = render_panel(&state, area);
+    let ghost_last_y = list.y + 6;
+    assert!(row_text(&buf, list, ghost_last_y).starts_with("❯     └─ z"));
+    assert!(row_text(&buf, list, ghost_last_y + 1).starts_with("         tail"));
+    assert_eq!(cursor, Some((list.x + 9 + 4, ghost_last_y + 1)));
 }

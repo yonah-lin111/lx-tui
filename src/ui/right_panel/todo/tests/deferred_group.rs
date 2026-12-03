@@ -17,6 +17,14 @@ fn deferred_group_ghost_previews_anchor_and_ghost_as_two_item_group() {
         ),
         TodoRecord::new_on(&today, "tail", TodoStatus::Todo, TodoPriority::P2, 1),
     ]);
+    let list = list_rect(area);
+    let (before_buf, _) = render_panel(&state, area);
+    let before_anchor = row_text(&before_buf, list, list.y);
+    assert!(
+        before_anchor.starts_with("❯ [~] P1 anchor"),
+        "触发延迟聚合前单条形态: {before_anchor:?}"
+    );
+
     assert!(crate::app::update::begin_todo_edit(
         &mut state,
         crate::app::state::TodoEditTarget::AfterGrouped(0)
@@ -44,20 +52,24 @@ fn deferred_group_ghost_previews_anchor_and_ghost_as_two_item_group() {
         "幽灵行下方的 tail 不得被卷入预演组"
     );
 
-    let list = list_rect(area);
     let (buffer, _) = render_panel(&state, area);
     let row0 = row_text(&buffer, list, list.y);
     let row1 = row_text(&buffer, list, list.y + 1);
     assert!(
-        row0.starts_with("❯ [~] P1 ┌─ anchor"),
-        "锚点行必须承载组状态框、徽标与 ┌─: {row0:?}"
+        row0.starts_with("❯ [~] P1 anchor"),
+        "延迟聚合预演时原首条必须原地不动（无 ┌─，正文仍在列 9）: {row0:?}"
     );
     assert!(
-        row1.starts_with("❯        └─ new todo"),
-        "幽灵行必须以 └─ 预览并留空状态/徽标槽: {row1:?}"
+        row1.starts_with("❯     └─ new todo"),
+        "幽灵子项必须呈现 └─ new todo 且不画死 P(n) 徽标: {row1:?}"
+    );
+    assert_eq!(
+        buffer[(list.x + 9, list.y + 1)].bg,
+        Color::Reset,
+        "幽灵子项列 9 不得有优先级徽标底色"
     );
 
-    // 命中：状态框只落在锚点行；幽灵行不承载状态锚点。
+    // 命中：状态框与 P1 只落在首条锚点行；幽灵子项既不承载状态框也不承载死 P(n)。
     let sx = row_status_x(list);
     assert_eq!(status_at(area, &state, sx, list.y), Some(0));
     assert_eq!(status_at(area, &state, sx, list.y + 1), None);
@@ -69,15 +81,33 @@ fn deferred_group_ghost_previews_anchor_and_ghost_as_two_item_group() {
         priority_at(area, &state, row_priority_x(list), list.y + 1),
         None
     );
+    assert_eq!(
+        priority_at(
+            area,
+            &state,
+            row_priority_x_for(list, layout.items[1].role),
+            list.y + 1
+        ),
+        None,
+        "幽灵子项列 9 处无死徽标，不得命中优先级"
+    );
 
-    // 输入后幽灵行仍以 └─ 展示正文。
-    for ch in "peer".chars() {
+    // 输入后幽灵行仍以 └─ 对齐列 9 展示正文，折行续行同样对齐列 9。
+    let ghost_w = text_width_for(list, layout.items[1].role, false);
+    let long_peer = format!("{}tail", "p".repeat(ghost_w));
+    for ch in long_peer.chars() {
         crate::app::update::apply_todo_key(&mut state, crate::input::TodoKey::Char(ch));
     }
-    let (typed, _) = render_panel(&state, area);
+    let (typed, cursor) = render_panel(&state, area);
     assert!(
-        row_text(&typed, list, list.y + 1).starts_with("❯        └─ peer"),
-        "幽灵行正文必须与组内子项对齐: {:?}",
+        row_text(&typed, list, list.y + 1).starts_with("❯     └─ p"),
+        "幽灵子项正文必须紧跟 └─ 从列 9 起: {:?}",
         row_text(&typed, list, list.y + 1)
     );
+    assert!(
+        row_text(&typed, list, list.y + 2).starts_with("         tail"),
+        "幽灵子项折行续行必须从列 9 起对齐首行正文: {:?}",
+        row_text(&typed, list, list.y + 2)
+    );
+    assert_eq!(cursor, Some((list.x + 9 + 4, list.y + 2)));
 }

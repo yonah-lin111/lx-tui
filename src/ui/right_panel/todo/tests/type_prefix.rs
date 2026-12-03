@@ -267,7 +267,10 @@ fn wrapped_long_custom_type_prefix_colors_continuously_in_display_and_edit_modes
     // 19 列前缀 "super_long_feature:" 将跨 2 行："super_long_f"（12 列）+ "eature: ship"（12 列）。
     let area = panel(22);
     let list = list_rect(area);
-    assert_eq!(text_width_for(list, false), 12);
+    assert_eq!(
+        text_width_for(list, item::DisplayGroupRole::Single, true),
+        12
+    );
 
     // 1. 列表展示态
     let mut state = AppState::demo();
@@ -275,7 +278,7 @@ fn wrapped_long_custom_type_prefix_colors_continuously_in_display_and_edit_modes
     replace(&mut state, &[(&text, TodoStatus::Todo)]);
     let (buffer, _) = render_panel(&state, area);
 
-    let row0_x = row_line_x_for(list, false, 0);
+    let row0_x = row_line_x_for(list, item::DisplayGroupRole::Single, true, 0);
     let row0: Vec<_> = (0..12)
         .map(|off| {
             let cell = &buffer[(row0_x + off, list.y)];
@@ -291,7 +294,7 @@ fn wrapped_long_custom_type_prefix_colors_continuously_in_display_and_edit_modes
         "展示态首行前缀段应全着类型色: {row0:?}"
     );
 
-    let row1_x = row_line_x_for(list, false, 1);
+    let row1_x = row_line_x_for(list, item::DisplayGroupRole::Single, true, 1);
     let row1: Vec<_> = (0..12)
         .map(|off| {
             let cell = &buffer[(row1_x + off, list.y + 1)];

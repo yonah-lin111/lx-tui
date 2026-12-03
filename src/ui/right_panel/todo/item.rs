@@ -10,9 +10,9 @@ use crate::db::todo::{TodoPriority, TodoRecord, TodoStatus};
 use crate::ui::{style, text, widgets};
 
 use super::{
-    MAX_TODO_ITEM_ROWS, VisibleItem, cont_width_for, display_record, layout_visible_items,
-    list_index, row_branch_x, row_line_x_for, row_priority_x, row_status_x, row_text_x_for,
-    text_width_for, write_cell, write_string_in,
+    MAX_TODO_ITEM_ROWS, VisibleItem, cont_width_for, display_record, item_has_priority_badge,
+    layout_visible_items, list_index, row_branch_x, row_line_x_for, row_priority_x_for,
+    row_status_x, row_text_x_for, text_width_for, write_cell, write_string_in,
 };
 
 /// 显示层条目（含正在组内新建的幽灵行槽位）在列表中的聚合角色。
@@ -35,12 +35,17 @@ impl DisplayGroupRole {
         matches!(self, Self::Member { .. })
     }
 
-    /// 是否承载唯一的状态框 `[ ]`（单条恒为真；聚合组仅锚定在 `offset == (count - 1) / 2`）。
+    /// 是否承载整组唯一的状态框 `[ ]`：单条恒为真；聚合组固定锚定在首条（`offset == 0`）。
     pub(super) fn is_status_anchor(self) -> bool {
         match self {
             Self::Single => true,
-            Self::Member { offset, count } => offset == (count.saturating_sub(1)) / 2,
+            Self::Member { offset, .. } => offset == 0,
         }
+    }
+
+    /// 是否属于聚合组的非首条子项（`offset >= 1`，承载 `├─ ` / `└─ `）。
+    pub(super) fn is_group_child(self) -> bool {
+        matches!(self, Self::Member { offset, .. } if offset > 0)
     }
 }
 
@@ -111,50 +116,6 @@ pub(super) fn display_group_role(
     }
 }
 
-/// 聚合组徽标的归属：组内最高优先级的显示槽位与优先级（并列取最靠前；忽略幽灵行）。
-pub(super) struct GroupPriority {
-    pub display: usize,
-    pub priority: TodoPriority,
-}
-
-/// 计算显示槽位 `display` 所在聚合组的徽标归属；单条返回自身。
-pub(super) fn group_priority(
-    state: &AppState,
-    display: usize,
-    ghost: Option<usize>,
-    total: usize,
-) -> Option<GroupPriority> {
-    let role = display_group_role(state, display, ghost, total);
-    let DisplayGroupRole::Member { offset, count } = role else {
-        let record = display_record(state, display)?;
-        return Some(GroupPriority {
-            display,
-            priority: record.priority,
-        });
-    };
-    let start = display.saturating_sub(offset);
-    let end = start.saturating_add(count).min(total);
-    let mut best: Option<GroupPriority> = None;
-    for candidate in start..end {
-        if ghost == Some(candidate) {
-            continue;
-        }
-        let Some(record) = display_record(state, candidate) else {
-            continue;
-        };
-        if best
-            .as_ref()
-            .is_none_or(|current| record.priority < current.priority)
-        {
-            best = Some(GroupPriority {
-                display: candidate,
-                priority: record.priority,
-            });
-        }
-    }
-    best
-}
-
 /// 计算显示槽位 `display` 所在聚合组是否存在已绑定 Prompt 页的真实成员（忽略幽灵行）。
 fn group_bound(state: &AppState, display: usize, ghost: Option<usize>, total: usize) -> bool {
     let role = display_group_role(state, display, ghost, total);
@@ -177,23 +138,21 @@ fn group_bound(state: &AppState, display: usize, ghost: Option<usize>, total: us
     false
 }
 
-/// 聚合组子项首行与折行续行的 3 列连接符（位于 `list.x + 9..list.x + 12`）。
-///
-/// 锚点行的状态框与 `P(n)` 已移到连接符左侧，`─` 前导不再需要，锚点与非锚点同形。
+/// 聚合组各行位于 `list.x + 6..list.x + 9` 的 3 列树形连接符（首条首行留给 `P(n)`，返回 `None`）。
 pub(super) fn group_connector_glyph(
     offset: usize,
     count: usize,
     line_offset: usize,
-) -> &'static str {
+) -> Option<&'static str> {
     if line_offset > 0 {
-        return if offset + 1 < count { "│  " } else { "   " };
+        return Some(if offset + 1 < count { "│  " } else { "   " });
     }
     if offset == 0 {
-        "┌─ "
+        None
     } else if offset + 1 < count {
-        "├─ "
+        Some("├─ ")
     } else {
-        "└─ "
+        Some("└─ ")
     }
 }
 
@@ -307,10 +266,11 @@ pub(super) fn render_rows(panel: Rect, buf: &mut Buffer, state: &AppState) -> Op
     }
     let mut cursor = None;
     for item in &layout.items {
-        let grouped = item.role.is_grouped();
-        let text_width = text_width_for(list, grouped);
-        let cont_width = cont_width_for(list, grouped);
-        let Some(row) = row_view(state, *item, pending_new, text_width, cont_width) else {
+        let has_badge = item_has_priority_badge(state, item.display);
+        let text_width = text_width_for(list, item.role, has_badge);
+        let cont_width = cont_width_for(list, item.role);
+        let Some(row) = row_view(state, *item, pending_new, has_badge, text_width, cont_width)
+        else {
             continue;
         };
         cursor = cursor.or(render_item(buf, list, *item, &row, state.todo.types()));
@@ -322,6 +282,8 @@ pub(super) fn render_rows(panel: Rect, buf: &mut Buffer, state: &AppState) -> Op
 struct RowView<'a> {
     status: TodoStatus,
     priority: TodoPriority,
+    /// 是否绘制独立优先级徽标（新建幽灵行无持久化条目，不画死徽标）。
+    has_badge: bool,
     /// 非编辑态：折行后的正文（`1..=MAX_TODO_ITEM_ROWS` 行）。
     lines: Vec<String>,
     selected: bool,
@@ -340,6 +302,7 @@ fn row_view<'a>(
     state: &'a AppState,
     item: VisibleItem,
     pending_new: Option<usize>,
+    has_badge: bool,
     text_width: usize,
     cont_width: usize,
 ) -> Option<RowView<'a>> {
@@ -347,17 +310,12 @@ fn row_view<'a>(
     if pending_new == Some(item.display) {
         let edit = state.todo.editing();
         let status = edit.map_or(TodoStatus::Todo, |e| e.initial_status);
-        let priority = if item.role.is_status_anchor() {
-            group_priority(state, item.display, pending_new, total)
-                .map_or(TodoPriority::P1, |badge| badge.priority)
-        } else {
-            TodoPriority::P1
-        };
         let bound =
             item.role.is_status_anchor() && group_bound(state, item.display, pending_new, total);
         return Some(RowView {
             status,
-            priority,
+            priority: TodoPriority::default(),
+            has_badge,
             lines: vec![String::new()],
             selected: false,
             marker: state.todo_focused(),
@@ -378,16 +336,10 @@ fn row_view<'a>(
     let row_selected =
         state.todo_focused() && state.todo.selected() == Some(index) && !drag_source_dimmed;
     let hovered = active_drag.is_none() && state.todo_hover == Some(index);
-    // 聚合组只在状态锚点行绘制一次徽标，取组内最高优先级；非锚点行的值仅占位。
-    let priority = if item.role.is_status_anchor() {
-        group_priority(state, item.display, pending_new, total)
-            .map_or(record.priority, |badge| badge.priority)
-    } else {
-        record.priority
-    };
     Some(RowView {
         status: record.status,
-        priority,
+        priority: record.priority,
+        has_badge,
         lines: widgets::input::wrap_clamped_lines_indented(
             &record.text,
             text_width,
@@ -500,39 +452,36 @@ fn render_item(
             let y = item
                 .y
                 .saturating_add(u16::try_from(line_offset).unwrap_or(u16::MAX));
-            let glyph = group_connector_glyph(offset, count, line_offset);
-            write_string_in(buf, list, branch_x, y, glyph, conn_style);
+            if let Some(glyph) = group_connector_glyph(offset, count, line_offset) {
+                write_string_in(buf, list, branch_x, y, glyph, conn_style);
+            }
         }
     }
-    let grouped = row.role.is_grouped();
-    // 独立新建幽灵行没有可归属的真实条目，P1 徽标是不可点击的死控件；组内幽灵行
-    // 仍作为组锚点显示组级徽标（点击可循环组内最高优先级条目）。
-    let standalone_ghost = !grouped && row.edit.is_some_and(|edit| edit.target.is_none());
-    if row.role.is_status_anchor() && !standalone_ghost {
+    if row.has_badge {
         render_priority_badge(
             buf,
             list,
-            row_priority_x(list),
+            row_priority_x_for(list, row.role),
             item.y,
             row.priority,
             row.status,
         );
     }
     match row.edit {
-        Some(edit) => render_edit_item(buf, list, item, edit, grouped, types),
+        Some(edit) => render_edit_item(buf, list, item, edit, row.role, row.has_badge, types),
         None => {
             let cell_style = if row.drag_source_dimmed {
                 style::muted()
             } else {
                 text_style(row.status)
             };
-            render_wrapped_text(buf, list, item, row, grouped, cell_style);
+            render_wrapped_text(buf, list, item, row, cell_style);
             None
         }
     }
 }
 
-/// 逐行绘制折行正文：单条首行缩进 9 列/续行 6 列，聚合组子项首行与续行统一缩进 12 列。
+/// 逐行绘制折行正文：单条首行 9/续行 6，组首 9/9，组真实子项 12/9，组新建幽灵子项 9/9。
 ///
 /// 命中 `<type>:` 时按累计字符偏移跨软折行连续着色（已完成压暗 + 删除线、拖拽源压暗），
 /// 其余部分沿用行正文样式；选中底色保留（只覆盖前景与修饰符）。
@@ -541,7 +490,6 @@ fn render_wrapped_text(
     list: Rect,
     item: VisibleItem,
     row: &RowView<'_>,
-    grouped: bool,
     cell_style: Style,
 ) {
     let mut consumed = 0usize;
@@ -554,7 +502,7 @@ fn render_wrapped_text(
         let y = item
             .y
             .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
-        let line_x = row_line_x_for(list, grouped, offset);
+        let line_x = row_line_x_for(list, row.role, row.has_badge, offset);
         let remaining = row
             .type_prefix
             .map(|(color, len)| (color, len.saturating_sub(consumed)));
@@ -644,7 +592,7 @@ fn render_empty(list: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
     None
 }
 
-/// 绘制行内编辑：1~3 行软折行（单条续行与 `P(n)` 左对齐、聚合组续行与正文对齐），并返回硬件光标坐标。
+/// 绘制行内编辑：1~3 行软折行（单条 9/6、组首 9/9、组真实子项 12/9、组新建幽灵子项 9/9），并返回硬件光标坐标。
 ///
 /// 与行内多行输入共用 `widgets::input::multiline_view_scrolled_indented` 的视口与光标算法。
 fn render_edit_item(
@@ -652,10 +600,11 @@ fn render_edit_item(
     list: Rect,
     item: VisibleItem,
     edit: &TodoEdit,
-    grouped: bool,
+    role: DisplayGroupRole,
+    has_badge: bool,
     types: &TodoTypesConfig,
 ) -> Option<(u16, u16)> {
-    let text_x = row_text_x_for(list, grouped);
+    let text_x = row_text_x_for(list, role, has_badge);
     if list.right() <= text_x {
         return None;
     }
@@ -671,8 +620,8 @@ fn render_edit_item(
         );
         return Some((text_x.min(list.right().saturating_sub(1)), item.y));
     }
-    let text_width = text_width_for(list, grouped);
-    let cont_width = cont_width_for(list, grouped);
+    let text_width = text_width_for(list, role, has_badge);
+    let cont_width = cont_width_for(list, role);
     let view = edit_view(edit, text_width, cont_width);
     let prefix = types.match_prefix(text);
     for (offset, line) in view
@@ -686,7 +635,7 @@ fn render_edit_item(
             .saturating_add(u16::try_from(offset).unwrap_or(u16::MAX));
         let spans =
             widgets::input::build_styled_spans(line.text, line.start_char, edit.input.selection());
-        let mut cur_x = row_line_x_for(list, grouped, offset);
+        let mut cur_x = row_line_x_for(list, role, has_badge, offset);
         // 跨软折行连续前缀着色：按全文字符偏移只染未被选区覆盖的字符，保留选中字符的反显高亮。
         let mut char_cursor = line.start_char;
         for span in spans {
@@ -735,7 +684,7 @@ fn render_edit_item(
             char_cursor = char_cursor.saturating_add(span_chars);
         }
     }
-    let cursor_line_x = row_line_x_for(list, grouped, usize::from(view.cursor_row_offset));
+    let cursor_line_x = row_line_x_for(list, role, has_badge, usize::from(view.cursor_row_offset));
     let cursor_x = cursor_line_x
         .saturating_add(view.cursor_col)
         .min(list.right().saturating_sub(1));
