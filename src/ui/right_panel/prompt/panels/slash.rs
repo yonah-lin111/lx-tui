@@ -26,8 +26,11 @@ pub(super) enum SlashRow {
     TodoTree {
         status: &'static str,
         status_style: ratatui::style::Style,
+        bracket_style: Option<ratatui::style::Style>,
         badge: &'static str,
         badge_style: ratatui::style::Style,
+        bind_tag: &'static str,
+        bind_tag_style: ratatui::style::Style,
         prefix1: &'static str,
         line1: String,
         prefix2: &'static str,
@@ -94,7 +97,7 @@ pub(super) fn slash_panel_data(prompt: &Prompt, panel_width: u16) -> Option<Slas
     let current = panel.items().iter().position(|item| {
         matches!(
             &item.insertion,
-            crate::app::markdown::SlashInsertion::TodoBind(entry) if entry.bound
+            crate::app::markdown::SlashInsertion::TodoBind(entry) if entry.bind_state.is_current()
         )
     });
     // 面板内容区可用列数：扣除左右边框(2)、左内边距(1)、lead(1)、滚动条(1)及可选 `❯ ` 标记列。
@@ -126,10 +129,11 @@ pub(super) fn slash_panel_data(prompt: &Prompt, panel_width: u16) -> Option<Slas
 
 /// 单条候选的渲染行：`/addTodo` 选择器采用树形同款对齐（无日期、无 `[todo]` 标签）。
 fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> SlashRow {
-    use crate::app::markdown::{CommandSource, SlashInsertion};
+    use crate::app::markdown::{CommandSource, SlashInsertion, TodoBindState};
     use crate::db::PromptTodoBinding;
     use crate::db::todo::TodoStatus;
     use crate::ui::style;
+    use ratatui::style::Style;
     use unicode_width::UnicodeWidthStr;
     // tag 存纯文案，方括号由命令面板渲染层统一包裹。
     let tag = item.source.label().to_string();
@@ -172,6 +176,18 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                     TodoStatus::InProgress => style::todo_status_active(),
                     TodoStatus::Done => style::todo_status_done(),
                 };
+                let bracket_style = entry.bind_state.is_bound().then(style::todo_bound_bracket);
+                let (bind_tag, bind_tag_style) = match entry.bind_state {
+                    TodoBindState::BoundCurrent => (
+                        text::TODO_CHOOSER_TAG_CURRENT,
+                        style::todo_chooser_current_tag(),
+                    ),
+                    TodoBindState::BoundOther => (
+                        text::TODO_CHOOSER_TAG_BOUND,
+                        style::todo_chooser_bound_tag(),
+                    ),
+                    TodoBindState::Unbound => ("", Style::default()),
+                };
                 let badge = entry.priority.as_str();
                 let badge_style = style::todo_priority_badge(entry.priority, entry.status);
                 let prefix_style = style::todo_group_connector(entry.status);
@@ -206,8 +222,11 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                     SlashRow::TodoTree {
                         status,
                         status_style,
+                        bracket_style,
                         badge,
                         badge_style,
+                        bind_tag,
+                        bind_tag_style,
                         prefix1: TODO_CHOOSER_BULLET,
                         line1,
                         prefix2,
@@ -231,8 +250,11 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                     SlashRow::TodoTree {
                         status,
                         status_style,
+                        bracket_style,
                         badge,
                         badge_style,
+                        bind_tag,
+                        bind_tag_style,
                         prefix1: TODO_CHOOSER_BULLET,
                         line1,
                         prefix2,
@@ -284,8 +306,11 @@ pub(super) fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
             SlashRow::TodoTree {
                 status,
                 status_style,
+                bracket_style,
                 badge,
                 badge_style,
+                bind_tag,
+                bind_tag_style,
                 prefix1,
                 line1,
                 prefix2,
@@ -297,8 +322,11 @@ pub(super) fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
             } => CommandItem::TreeRow {
                 status,
                 status_style: *status_style,
+                bracket_style: *bracket_style,
                 badge,
                 badge_style: *badge_style,
+                bind_tag,
+                bind_tag_style: *bind_tag_style,
                 prefix1,
                 line1: line1.as_str(),
                 prefix2,

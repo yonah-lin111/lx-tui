@@ -963,7 +963,8 @@ impl MentionState {
             self.panel = None;
             return;
         };
-        let items = markdown::filter_mentions(cache, &trigger.query);
+        let markdown::MentionFilterResult { items, scope } =
+            markdown::filter_mentions_with_scope(cache, &trigger.query);
         if items.is_empty() {
             self.panel = None;
             return;
@@ -972,16 +973,15 @@ impl MentionState {
         let active = if from_changed || query_changed {
             0
         } else {
-            let previous = self.panel.as_ref().filter(|panel| {
-                panel.trigger().from == trigger.from
-                    && markdown::mention_scope(&panel.trigger().query)
-                        == markdown::mention_scope(&trigger.query)
-            });
+            let previous = self
+                .panel
+                .as_ref()
+                .filter(|panel| panel.trigger().from == trigger.from);
             previous
                 .map_or(0, MentionPanel::active)
                 .min(items.len() - 1)
         };
-        self.panel = Some(MentionPanel::new(trigger, items, active));
+        self.panel = Some(MentionPanel::with_scope(trigger, items, active, scope));
     }
 }
 

@@ -216,7 +216,7 @@ async fn slash_cd_flow_switches_cwd_syncs_mention_and_highlights_top_rule() {
     let mut h = Harness::new(Rect::new(0, 0, 120, 30));
     h.set_workspace(&ws);
 
-    // 1. Type `/cd` -> slash panel opens -> Enter adopts `/cd ` with `[path]` argument hint.
+    // 1. Type `/cd` -> slash panel opens -> Enter opens `/cd` secondary panel with `/cd ` and `[path]` argument hint.
     h.type_text("/cd");
     assert!(matches!(
         h.lx().slash.as_ref(),
@@ -224,7 +224,7 @@ async fn slash_cd_flow_switches_cwd_syncs_mention_and_highlights_top_rule() {
     ));
 
     h.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(h.lx().slash.is_none());
+    assert!(matches!(h.lx().slash.as_ref(), Some(SlashPanel::Cd(_))));
     assert_eq!(h.lx().input, "/cd ");
     assert_eq!(h.lx().active_argument_hint(), Some("[path]"));
 
@@ -472,5 +472,110 @@ fn clicking_change_directory_tool_card_and_working_directory_system_card_toggles
     assert!(
         !h.lx().cwd_switch.is_expanded("csw-1"),
         "cwd switch notice should be collapsed"
+    );
+}
+
+#[test]
+fn paste_while_cd_panel_open_refreshes_filter_skips_paste_panel_and_closes_on_multiline() {
+    let temp = TempDir::new("cd-paste");
+    let ws = temp.path().join("ws");
+    let target_dir = temp.path().join("zq9target-repo");
+    let other_dir = temp.path().join("other-repo");
+    std::fs::create_dir_all(&ws).expect("create ws");
+    std::fs::create_dir_all(&target_dir).expect("create target_dir");
+    std::fs::create_dir_all(&other_dir).expect("create other_dir");
+    let canon_ws = canonical_or_self(&ws);
+    let canon_target = canonical_or_self(&target_dir);
+    let canon_other = canonical_or_self(&other_dir);
+
+    let mut h = Harness::new(Rect::new(0, 0, 120, 30));
+    h.set_workspace(&canon_ws);
+    assert!(update::apply_session_cwd_switched(
+        &mut h.state,
+        h.pane,
+        None,
+        &canon_target,
+        None,
+        true,
+        true,
+    ));
+    assert!(update::apply_session_cwd_switched(
+        &mut h.state,
+        h.pane,
+        None,
+        &canon_other,
+        None,
+        true,
+        true,
+    ));
+
+    let paste = |h: &mut Harness, text: String| {
+        let mut sessions = HashMap::new();
+        let mut dirty = false;
+        handle_terminal_event(
+            TerminalEvent::Paste(text),
+            &mut h.state,
+            &mut sessions,
+            &h.geo,
+            &h.config,
+            &mut h.cache,
+            &mut dirty,
+        );
+        dirty
+    };
+
+    // 1. 打开 `/cd ` 面板后粘贴普通文本过滤词 -> 实时刷新 CdPanel 过滤结果。
+    h.type_text("/cd ");
+    assert!(matches!(h.lx().slash.as_ref(), Some(SlashPanel::Cd(_))));
+    assert!(paste(&mut h, "zq9target".into()));
+    assert_eq!(h.lx().input, "/cd zq9target");
+    let Some(SlashPanel::Cd(panel)) = h.lx().slash.as_ref() else {
+        panic!("expected CdPanel after text paste");
+    };
+    assert_eq!(panel.query, "zq9target");
+    assert_eq!(panel.filtered.len(), 1);
+    assert_eq!(
+        panel.active_entry().map(|e| e.path.as_path()),
+        Some(canon_target.as_path())
+    );
+
+    // 2. 清空回到 `/cd ` 后粘贴磁盘上存在的目录路径 -> 跳过 PastePanel，直接写入字面量并刷新过滤。
+    h.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(h.lx().input.is_empty());
+    h.type_text("/cd ");
+    assert!(matches!(h.lx().slash.as_ref(), Some(SlashPanel::Cd(_))));
+
+    let target_str = canon_target.to_string_lossy().into_owned();
+    assert!(paste(&mut h, target_str.clone()));
+    assert!(
+        h.lx().paste_panel().is_none(),
+        "CdPanel 打开时粘贴已有目录不得打开 PastePanel"
+    );
+    assert_eq!(h.lx().input, format!("/cd {target_str}"));
+    let Some(SlashPanel::Cd(panel)) = h.lx().slash.as_ref() else {
+        panic!("expected CdPanel after existing dir path paste");
+    };
+    assert_eq!(panel.query, target_str);
+    assert_eq!(
+        panel.active_entry().map(|e| e.path.as_path()),
+        Some(canon_target.as_path())
+    );
+
+    // 3. 粘贴短多行文本 -> 写入换行并关闭 CdPanel。
+    assert!(paste(&mut h, "\nextra-line".into()));
+    assert!(h.lx().slash.is_none(), "粘贴多行文本后应关闭 CdPanel");
+
+    // 4. 达到折叠阈值（5 行）的多行粘贴 -> 打开 TextPastePanel 且不得被 refresh_slash_panel 重开 CdPanel。
+    h.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    h.type_text("/cd ");
+    assert!(matches!(h.lx().slash.as_ref(), Some(SlashPanel::Cd(_))));
+    assert!(paste(&mut h, "l1\nl2\nl3\nl4\nl5".into()));
+    assert!(
+        h.lx().text_paste_panel().is_some(),
+        "达到阈值时打开长文本折叠面板"
+    );
+    assert!(
+        h.lx().slash.is_none(),
+        "TextPastePanel 打开后不得重开 CdPanel"
     );
 }

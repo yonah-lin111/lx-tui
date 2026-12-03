@@ -31,6 +31,7 @@ pub fn focus_panes(state: &mut AppState) -> bool {
     commit_todo_edit(state);
     state.todo_drag = None;
     state.docs_drag = None;
+    state.prompt.clear_panel();
     state.set_focus(FocusedContainer::Panes)
 }
 

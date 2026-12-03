@@ -23,6 +23,12 @@ pub const LX_CD_ARG_HINT: &str = "[path]";
 pub const LX_CD_STANDALONE_FAILED: &str = "Run /cd on its own line";
 pub const LX_CD_BUSY: &str = "Cannot change directory while a response is running";
 pub const LX_CD_EMPTY_AT_STARTUP: &str = "Already in startup directory; enter a path to switch";
+/// `/cd` 二级目录选择面板标题、页脚、原项目标签与空态/手敲提示文案。
+pub const LX_CD_PANEL_TITLE: &str = "/cd";
+pub const LX_CD_PANEL_FOOTER: &str = "[select ↑↓] [switch ↵] [close esc]";
+pub const LX_CD_TAG_PROJECT: &str = "Project";
+pub const LX_CD_PANEL_CUSTOM_HINT: &str = "No history match · press Enter to cd to typed path";
+pub const LX_CD_PANEL_EMPTY: &str = "No directories available";
 
 /// `/permission` 命令描述。
 pub const LX_PERMISSION_COMMAND_DESC: &str = "Switch the sandbox mode for this session";

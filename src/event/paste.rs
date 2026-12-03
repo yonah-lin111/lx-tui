@@ -131,7 +131,10 @@ pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: S
         });
         return true;
     }
-    if let Some(paths) = crate::platform::parse_path_text(&text)
+    // `/cd` 二级面板打开期间粘贴路径只插入字面量文本，不弹出 `@[refer-folder]` 参照面板。
+    let skip_path_paste = matches!(active.slash, Some(crate::app::state::SlashPanel::Cd(_)));
+    if !skip_path_paste
+        && let Some(paths) = crate::platform::parse_path_text(&text)
         && let Some(candidates) = candidates_from_paths(&paths)
     {
         return pane.lx.with_active_editor(|lx| {

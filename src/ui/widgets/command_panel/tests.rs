@@ -868,8 +868,11 @@ fn tree_row_three_line_card_degrades_frame_under_max_height_cap_and_hit_tests() 
         CommandItem::TreeRow {
             status: "[~]",
             status_style: style::todo_status_active(),
+            bracket_style: None,
             badge: "P1",
             badge_style: style::accent(),
+            bind_tag: "",
+            bind_tag_style: Style::default(),
             prefix1: "• ",
             line1: "first line",
             prefix2: "• ",
@@ -882,8 +885,11 @@ fn tree_row_three_line_card_degrades_frame_under_max_height_cap_and_hit_tests() 
         CommandItem::TreeRow {
             status: "[ ]",
             status_style: style::todo_status_open(),
+            bracket_style: None,
             badge: "P2",
             badge_style: style::muted(),
+            bind_tag: "",
+            bind_tag_style: Style::default(),
             prefix1: "• ",
             line1: "another task",
             prefix2: "",
@@ -1070,3 +1076,5 @@ fn inline_item_keeps_label_visible_when_double_tag_does_not_fit() {
         );
     }
 }
+
+mod tree_row;

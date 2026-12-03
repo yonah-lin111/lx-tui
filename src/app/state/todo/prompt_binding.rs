@@ -195,6 +195,44 @@ fn push_unique(targets: &mut Vec<PromptTodoBinding>, binding: PromptTodoBinding)
 }
 
 impl AppState {
+    /// 判定给定单个 `binding` 是否命中该 `/addTodo` 候选（单条或聚合组任一成员）。
+    pub(crate) fn binding_matches_candidate(
+        &self,
+        candidate: &super::binding::TodoBindCandidate,
+        binding: &PromptTodoBinding,
+    ) -> bool {
+        match candidate {
+            super::binding::TodoBindCandidate::Item { record, .. } => {
+                binding_matches_record(&self.todo, record, binding)
+            }
+            super::binding::TodoBindCandidate::Group {
+                group_id, records, ..
+            } => {
+                matches!(binding, PromptTodoBinding::Group(gid) if gid == group_id)
+                    || records
+                        .iter()
+                        .any(|record| binding_matches_record(&self.todo, record, binding))
+            }
+        }
+    }
+
+    /// 判定该 `/addTodo` 候选是否已被任意 Prompt 页绑定（与右侧 `Todo` 面板完全同源：
+    /// 覆盖全部已打开工作区的权威 Prompt 树、临时页以及已关闭工作区的 DB 绑定索引）。
+    pub(crate) fn is_todo_candidate_bound(
+        &self,
+        candidate: &super::binding::TodoBindCandidate,
+    ) -> bool {
+        match candidate {
+            super::binding::TodoBindCandidate::Item { record, .. } => {
+                self.is_todo_record_bound(record)
+            }
+            // 同组全员共用同一 group_id，binding_matches_record 已按等价类匹配，取首个代表成员即可。
+            super::binding::TodoBindCandidate::Group { records, .. } => records
+                .first()
+                .is_some_and(|record| self.is_todo_record_bound(record)),
+        }
+    }
+
     /// 条目（或所属聚合组任一成员）是否绑定到至少一个 Prompt 页。
     pub fn is_todo_record_bound(&self, record: &TodoRecord) -> bool {
         for workspace in &self.workspaces {

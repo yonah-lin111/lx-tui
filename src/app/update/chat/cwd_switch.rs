@@ -62,6 +62,18 @@ pub fn apply_session_cwd_switched(
             Some(resolved.clone())
         };
         if let Some(target) = state.pane_mut_anywhere(target_pane) {
+            let prev_cwd = target
+                .lx
+                .cwd_switch
+                .active_cwd
+                .clone()
+                .or_else(|| startup_cwd.clone());
+            if let Some(prev) = prev_cwd
+                && !paths_same(&prev, &resolved)
+            {
+                target.lx.cwd_switch.record_visited_cwd(prev);
+            }
+            target.lx.cwd_switch.record_visited_cwd(resolved.clone());
             if target.lx.cwd_switch.active_cwd != next_active {
                 target.lx.cwd_switch.active_cwd = next_active.clone();
                 changed = true;
@@ -80,6 +92,7 @@ pub fn apply_session_cwd_switched(
             changed |= set_cwd_switches(state, target_pane, records);
         }
         changed |= crate::app::update::sync_lx_mention_root(state, target_pane);
+        changed |= super::slash_cd::refresh_open_cd_panel(state, target_pane);
         super::refresh_lx_status(state, target_pane);
         crate::app::update::mark_pane_layout_dirty(state, target_pane);
     }
@@ -140,9 +153,14 @@ pub fn sync_session_cwd_after_rewind(
                 target.lx.cwd_switch.clear_approved_external_dirs();
                 changed = true;
             }
+            if !target.lx.cwd_switch.draft_history.is_empty() {
+                target.lx.cwd_switch.draft_history.clear();
+                changed = true;
+            }
         }
         changed |= set_cwd_switches(state, target_pane, records);
         changed |= crate::app::update::sync_lx_mention_root(state, target_pane);
+        changed |= super::slash_cd::refresh_open_cd_panel(state, target_pane);
         super::refresh_lx_status(state, target_pane);
         crate::app::update::mark_pane_layout_dirty(state, target_pane);
     }

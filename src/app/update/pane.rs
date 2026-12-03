@@ -375,7 +375,11 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 panel.move_active(delta);
             }
         };
-        let editable = matches!(slash, super::super::state::SlashPanel::Commands { .. });
+        let editable = matches!(
+            slash,
+            super::super::state::SlashPanel::Commands { .. }
+                | super::super::state::SlashPanel::Cd(_)
+        );
         match command {
             LxInput::Up => {
                 move_panel(lx, -1);
@@ -456,12 +460,19 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                     // 真正关闭二级面板（`/model` 第一级、`/resume`、命令候选）：整框清空。
                     // 命令候选面板（`/`）不清：它的过滤词就是命令本身，由
                     // `accept_slash_command` 按行删除，`Esc` 关闭时草稿应原样保留。
-                    super::super::state::SlashPanel::Commands { .. } => lx.slash = None,
+                    super::super::state::SlashPanel::Commands { .. }
+                    | super::super::state::SlashPanel::Cd(_) => lx.slash = None,
                     _ => {
                         lx.slash = None;
                         lx.clear();
                     }
                 }
+                return;
+            }
+            // `/cd` 面板严格单行：拦截 Shift+Enter / Ctrl+Enter，避免向 `/cd ` 插入换行。
+            LxInput::Newline | LxInput::EnterFolder
+                if matches!(slash, super::super::state::SlashPanel::Cd(_)) =>
+            {
                 return;
             }
             // 命令候选面板：编辑键放行（继续输入过滤 / 删除 `/` 关闭）；二级面板同样放行，
@@ -537,8 +548,12 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                     && command != LxInput::Clear => {}
             _ => return,
         }
-        if command == LxInput::Enter || command == LxInput::Tab {
+        if command == LxInput::Enter {
             super::chat::apply_slash_enter(state, pane_id);
+            return;
+        }
+        if command == LxInput::Tab {
+            super::chat::apply_slash_tab(state, pane_id);
             return;
         }
     }

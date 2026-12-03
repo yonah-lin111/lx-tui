@@ -200,7 +200,7 @@ fn slash_panel_filter_adjusts_selected_item_to_first() {
 
 #[test]
 fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
-    use crate::app::markdown::{SlashItem, TodoChooserEntry};
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry};
     use crate::db::PromptTodoBinding;
     use crate::db::todo::{TodoPriority, TodoStatus};
 
@@ -214,14 +214,14 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
             status: TodoStatus::InProgress,
             priority: TodoPriority::P1,
             lines: vec!["short task".into()],
-            bound: true,
+            bind_state: TodoBindState::BoundCurrent,
         }),
         SlashItem::todo_entry(TodoChooserEntry {
             binding: PromptTodoBinding::Item("t2".into()),
             status: TodoStatus::Todo,
             priority: TodoPriority::P0,
             lines: vec!["fix authentication token refresh bug on session expiry".into()],
-            bound: false,
+            bind_state: TodoBindState::Unbound,
         }),
         SlashItem::todo_entry(TodoChooserEntry {
             binding: PromptTodoBinding::Group("g1".into()),
@@ -232,7 +232,7 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
                 "second member".into(),
                 "third member".into(),
             ],
-            bound: false,
+            bind_state: TodoBindState::Unbound,
         }),
     ];
     editor.set_todo_chooser_entries(items);
@@ -315,7 +315,7 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
 
 #[test]
 fn todo_chooser_caps_height_to_half_area_and_survives_small_viewport() {
-    use crate::app::markdown::{SlashItem, TodoChooserEntry};
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry};
     use crate::db::PromptTodoBinding;
     use crate::db::todo::{TodoPriority, TodoStatus};
 
@@ -331,7 +331,11 @@ fn todo_chooser_caps_height_to_half_area_and_survives_small_viewport() {
                         format!("group {i} second member"),
                         format!("group {i} third member"),
                     ],
-                    bound: i == 0,
+                    bind_state: if i == 0 {
+                        TodoBindState::BoundCurrent
+                    } else {
+                        TodoBindState::Unbound
+                    },
                 })
             })
             .collect::<Vec<_>>()
@@ -415,7 +419,7 @@ fn todo_chooser_placeholder_renders_centered_instead_of_left_aligned() {
 
 #[test]
 fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
-    use crate::app::markdown::{SlashItem, TodoChooserEntry};
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry};
     use crate::app::prompt::Prompt;
     use crate::db::PromptTodoBinding;
     use crate::db::todo::{TodoPriority, TodoStatus};
@@ -433,7 +437,7 @@ fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
         status: TodoStatus::Todo,
         priority: TodoPriority::P1,
         lines: vec![exact_two_lines],
-        bound: false,
+        bind_state: TodoBindState::Unbound,
     })]);
 
     let data = slash_panel_data(&editor, 40).expect("todo chooser data");
@@ -458,7 +462,7 @@ fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
 fn todo_chooser_renders_tabs_active_style_and_hit_tests_including_narrow_widths() {
     use ratatui::style::{Color, Modifier};
 
-    use crate::app::markdown::{SlashItem, TodoChooserEntry, TodoChooserTab};
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry, TodoChooserTab};
     use crate::db::PromptTodoBinding;
     use crate::db::todo::{TodoPriority, TodoStatus};
 
@@ -468,7 +472,7 @@ fn todo_chooser_renders_tabs_active_style_and_hit_tests_including_narrow_widths(
             status: TodoStatus::Todo,
             priority: TodoPriority::P1,
             lines: vec![label.into()],
-            bound: false,
+            bind_state: TodoBindState::Unbound,
         })
     };
 
@@ -610,4 +614,246 @@ fn todo_chooser_renders_tabs_active_style_and_hit_tests_including_narrow_widths(
         ),
         None
     );
+}
+
+#[test]
+fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() {
+    use ratatui::style::Color;
+
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry};
+    use crate::db::PromptTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoStatus};
+    use crate::ui::style;
+
+    let area = Rect::new(0, 0, 44, 24);
+    let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
+    editor.resize(area.width, area.height);
+    editor.insert_str("/addTodo");
+    assert!(editor.slash_confirm());
+    editor.set_todo_chooser_entries(vec![
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Item("t-cur".into()),
+            status: TodoStatus::InProgress,
+            priority: TodoPriority::P1,
+            lines: vec!["current task".into()],
+            bind_state: TodoBindState::BoundCurrent,
+        }),
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Item("t-other".into()),
+            status: TodoStatus::Todo,
+            priority: TodoPriority::P2,
+            lines: vec!["other page task".into()],
+            bind_state: TodoBindState::BoundOther,
+        }),
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Item("t-free".into()),
+            status: TodoStatus::Todo,
+            priority: TodoPriority::P3,
+            lines: vec!["unbound task".into()],
+            bind_state: TodoBindState::Unbound,
+        }),
+    ]);
+
+    let data = slash_panel_data(&editor, area.width).expect("todo chooser data");
+    assert_eq!(
+        data.current,
+        Some(0),
+        "只有 BoundCurrent 计入左侧 ❯ current"
+    );
+    assert_eq!(data.active, 0);
+
+    let layout = slash_layout(&editor, area).expect("layout");
+    let mut buf = Buffer::empty(area);
+    render_panels(&mut buf, area, &editor);
+
+    let line_at = |y: u16| -> String {
+        (0..area.width)
+            .map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' '))
+            .collect()
+    };
+    let find_col = |y: u16, needle: &str| -> u16 {
+        let row = line_at(y);
+        let byte_idx = row
+            .find(needle)
+            .unwrap_or_else(|| panic!("expected {needle:?} in row {y}: {row:?}"));
+        row[..byte_idx].chars().count() as u16
+    };
+
+    let amber = Color::Indexed(214);
+    let accent_fg = style::accent().fg.expect("accent fg");
+    let sel_bg = style::overlay_selection().bg.expect("selection bg");
+    let open_fg = style::todo_status_open().fg.unwrap_or(Color::Reset);
+
+    // 第 1 张卡片（BoundCurrent + active）：蓝色 ❯ + 橙色 [] + 蓝色 ~ + 蓝色 [current]，且保留选中底色。
+    let y0 = layout.content.y;
+    let marker_x = find_col(y0, text::CURRENT_ITEM_MARKER);
+    assert_eq!(buf[(marker_x, y0)].fg, accent_fg);
+    assert_eq!(buf[(marker_x, y0)].bg, sel_bg);
+    let bracket0_x = find_col(y0, "[~]");
+    assert_eq!(buf[(bracket0_x, y0)].fg, amber);
+    assert_eq!(buf[(bracket0_x, y0)].bg, sel_bg);
+    assert_eq!(buf[(bracket0_x + 1, y0)].fg, accent_fg);
+    assert_eq!(buf[(bracket0_x + 1, y0)].bg, sel_bg);
+    assert_eq!(buf[(bracket0_x + 2, y0)].fg, amber);
+    assert_eq!(buf[(bracket0_x + 2, y0)].bg, sel_bg);
+    let cur_tag_x = find_col(y0, text::TODO_CHOOSER_TAG_CURRENT);
+    assert_eq!(buf[(cur_tag_x, y0)].fg, accent_fg);
+    assert_eq!(buf[(cur_tag_x, y0)].bg, sel_bg);
+
+    // 第 2 张卡片（BoundOther）：无 ❯，橙色 [] + 橙色 [bound]。
+    let y1 = layout.content.y + 2;
+    let row1 = line_at(y1);
+    assert!(
+        !row1.contains(text::CURRENT_ITEM_MARKER),
+        "BoundOther 不得显示 ❯: {row1:?}"
+    );
+    let bracket1_x = find_col(y1, "[ ]");
+    assert_eq!(buf[(bracket1_x, y1)].fg, amber);
+    assert_eq!(buf[(bracket1_x + 2, y1)].fg, amber);
+    let bound_tag_x = find_col(y1, text::TODO_CHOOSER_TAG_BOUND);
+    assert_eq!(buf[(bound_tag_x, y1)].fg, amber);
+
+    // 第 3 张卡片（Unbound）：无 ❯，普通状态色 []，无 [current]/[bound] 标签。
+    let y2 = layout.content.y + 4;
+    let row2 = line_at(y2);
+    assert!(!row2.contains(text::CURRENT_ITEM_MARKER), "{row2:?}");
+    assert!(!row2.contains(text::TODO_CHOOSER_TAG_CURRENT), "{row2:?}");
+    assert!(!row2.contains(text::TODO_CHOOSER_TAG_BOUND), "{row2:?}");
+    let bracket2_x = find_col(y2, "[ ]");
+    assert_eq!(buf[(bracket2_x, y2)].fg, open_fg);
+    assert_ne!(buf[(bracket2_x, y2)].fg, amber);
+
+    // 极窄面板（18 列）仍可正常布局与绘制，保留 `[~]` / `P1` 且四边边框完整不越界。
+    let narrow = Rect::new(0, 0, 18, 16);
+    let mut narrow_buf = Buffer::empty(narrow);
+    editor.resize(narrow.width, narrow.height);
+    let narrow_layout = slash_layout(&editor, narrow).expect("narrow layout");
+    render_panels(&mut narrow_buf, narrow, &editor);
+    let rect = narrow_layout.rect;
+    assert_eq!(narrow_buf[(rect.x, rect.y)].symbol(), "┌");
+    assert_eq!(narrow_buf[(rect.right() - 1, rect.y)].symbol(), "┐");
+    assert_eq!(narrow_buf[(rect.x, rect.bottom() - 1)].symbol(), "└");
+    assert_eq!(
+        narrow_buf[(rect.right() - 1, rect.bottom() - 1)].symbol(),
+        "┘"
+    );
+    let narrow_y0 = narrow_layout.content.y;
+    assert_eq!(narrow_buf[(rect.x, narrow_y0)].symbol(), "│");
+    assert_eq!(narrow_buf[(rect.right() - 1, narrow_y0)].symbol(), "│");
+    let narrow_row0: String = (rect.x..rect.right())
+        .map(|x| {
+            narrow_buf[(x, narrow_y0)]
+                .symbol()
+                .chars()
+                .next()
+                .unwrap_or(' ')
+        })
+        .collect();
+    assert!(narrow_row0.contains("[~]"), "{narrow_row0:?}");
+    assert!(narrow_row0.contains("P1"), "{narrow_row0:?}");
+}
+
+#[test]
+fn todo_chooser_active_on_bound_other_preserves_selection_bg_and_aligns_with_current() {
+    use ratatui::style::Color;
+
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry};
+    use crate::db::PromptTodoBinding;
+    use crate::db::todo::{TodoPriority, TodoStatus};
+    use crate::ui::style;
+
+    let area = Rect::new(0, 0, 44, 24);
+    let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
+    editor.resize(area.width, area.height);
+    editor.insert_str("/addTodo");
+    assert!(editor.slash_confirm());
+    editor.set_todo_chooser_entries(vec![
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Item("t-cur".into()),
+            status: TodoStatus::InProgress,
+            priority: TodoPriority::P1,
+            lines: vec!["current task".into()],
+            bind_state: TodoBindState::BoundCurrent,
+        }),
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Item("t-other".into()),
+            status: TodoStatus::Todo,
+            priority: TodoPriority::P2,
+            lines: vec!["other page task".into()],
+            bind_state: TodoBindState::BoundOther,
+        }),
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Item("t-free".into()),
+            status: TodoStatus::Todo,
+            priority: TodoPriority::P3,
+            lines: vec!["unbound task".into()],
+            bind_state: TodoBindState::Unbound,
+        }),
+    ]);
+    assert!(editor.slash_move(1));
+
+    let data = slash_panel_data(&editor, area.width).expect("todo chooser data");
+    assert_eq!(data.current, Some(0));
+    assert_eq!(data.active, 1);
+
+    let layout = slash_layout(&editor, area).expect("layout");
+    let mut buf = Buffer::empty(area);
+    render_panels(&mut buf, area, &editor);
+
+    let line_at = |y: u16| -> String {
+        (0..area.width)
+            .map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' '))
+            .collect()
+    };
+    let find_col = |y: u16, needle: &str| -> u16 {
+        let row = line_at(y);
+        let byte_idx = row
+            .find(needle)
+            .unwrap_or_else(|| panic!("expected {needle:?} in row {y}: {row:?}"));
+        row[..byte_idx].chars().count() as u16
+    };
+
+    let amber = Color::Indexed(214);
+    let accent_fg = style::accent().fg.expect("accent fg");
+    let sel_fg = style::overlay_selection().fg.expect("selection fg");
+    let sel_bg = style::overlay_selection().bg.expect("selection bg");
+
+    // active != current：第 0 行（BoundCurrent）保留左侧蓝色 ❯ 且无高亮底色。
+    let y0 = layout.content.y;
+    let marker_x = find_col(y0, text::CURRENT_ITEM_MARKER);
+    assert_eq!(buf[(marker_x, y0)].fg, accent_fg);
+    assert_ne!(buf[(marker_x, y0)].bg, sel_bg);
+    let bracket0_x = find_col(y0, "[~]");
+
+    // 第 1 行（BoundOther + active）：无 ❯，橙色 `[ ]` 与橙色 `[bound]` 保留选中底色，且列位置与第 0 行对齐。
+    let y1 = layout.content.y + 2;
+    let row1 = line_at(y1);
+    assert!(!row1.contains(text::CURRENT_ITEM_MARKER), "{row1:?}");
+    let bracket1_x = find_col(y1, "[ ]");
+    assert_eq!(
+        bracket1_x, bracket0_x,
+        "BoundOther 必须与带 ❯ 的 current 行左缘对齐"
+    );
+    assert_eq!(buf[(bracket1_x, y1)].fg, amber);
+    assert_eq!(buf[(bracket1_x, y1)].bg, sel_bg);
+    assert_eq!(buf[(bracket1_x + 1, y1)].fg, sel_fg);
+    assert_eq!(buf[(bracket1_x + 1, y1)].bg, sel_bg);
+    assert_eq!(buf[(bracket1_x + 2, y1)].fg, amber);
+    assert_eq!(buf[(bracket1_x + 2, y1)].bg, sel_bg);
+
+    let bound_tag_x = find_col(y1, text::TODO_CHOOSER_TAG_BOUND);
+    assert_eq!(buf[(bound_tag_x, y1)].fg, amber);
+    assert_eq!(buf[(bound_tag_x, y1)].bg, sel_bg);
+    assert_eq!(buf[(layout.content.x + 1, y1 + 1)].bg, sel_bg);
+    assert_eq!(
+        find_col(y1 + 1, "•"),
+        find_col(y0 + 1, "•"),
+        "正文行前缀 • 必须与 current 行对齐"
+    );
+
+    // 第 2 行（Unbound）：同样与第 0 行对齐，且无选中底色。
+    let y2 = layout.content.y + 4;
+    let bracket2_x = find_col(y2, "[ ]");
+    assert_eq!(bracket2_x, bracket0_x);
+    assert_ne!(buf[(bracket2_x, y2)].bg, sel_bg);
 }

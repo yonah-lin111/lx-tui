@@ -1679,6 +1679,9 @@ fn mention_scan_result_routes_to_parked_prompt_draft() {
     let parked = state.prompt.id();
     create_workspace(&mut state);
 
+    // 即使新工作区自身也触发了同代号 `@`，原工作区的在途结果仍按编辑器标识路由，绝不污染显示中的其它草稿。
+    focus_prompt(&mut state);
+    apply_editor(&mut state, EditorCommand::InsertChar('@'));
     let entries = vec![MentionEntry {
         path: "app.rs".into(),
         is_directory: false,
@@ -1689,7 +1692,10 @@ fn mention_scan_result_routes_to_parked_prompt_draft() {
         "结果不落到显示中的其它草稿"
     );
     switch_workspace(&mut state, 0);
-    assert!(state.prompt.mention().is_some(), "切回后挂起草稿已有缓存");
+    assert!(
+        state.prompt.mention().is_none(),
+        "切走工作区时 clear_panel 已关闭面板并作废挂起草稿的在途扫描"
+    );
     assert_prompt_slots(&state);
 }
 

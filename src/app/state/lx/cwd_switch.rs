@@ -104,6 +104,9 @@ pub struct LxCwdSwitch {
     pub switches: Vec<CwdSwitchNoticeView>,
     /// 已展开的切换记录 ID 集合（默认全部折叠）。
     pub expanded: Vec<String>,
+    /// 本会话纯内存目录访问栈（补足草稿态 / 0 消息 `/cd` 不写 `agent_cwd_switch` 表的记录）；
+    /// 按访问先后升序追加，`reset()` 清空。
+    pub draft_history: Vec<PathBuf>,
 }
 
 impl LxCwdSwitch {
@@ -115,6 +118,7 @@ impl LxCwdSwitch {
         approved_external_dirs: Vec::new(),
         switches: Vec::new(),
         expanded: Vec::new(),
+        draft_history: Vec::new(),
     };
 
     /// 从持久化切换记录中提取最近一次用户手动 `/cd`（`CwdSwitchSource::User`）的目标目录。
@@ -226,13 +230,62 @@ impl LxCwdSwitch {
         self.approved_external_dirs.clear();
     }
 
-    /// 会话切换/新建时整体清空生效目录、`@` 提及目录覆盖、已批准外部目录、切换记录与展开状态。
+    /// 记录一次会话内目录落点（仅内存，供 `/cd` 面板在草稿态也能列出历史目录）。
+    ///
+    /// 按规范路径语义去重后追加到尾部（最新在末尾）。
+    pub fn record_visited_cwd(&mut self, dir: PathBuf) {
+        if dir.as_os_str().is_empty() {
+            return;
+        }
+        self.draft_history
+            .retain(|existing| !crate::chat::tools::cwd::paths_same(existing, &dir));
+        self.draft_history.push(dir);
+    }
+
+    /// 汇总本会话所有历史切过的目录（按最近访问倒序、规范路径语义去重）：
+    /// 1. 当前 `active_cwd`；
+    /// 2. 持久化时间线 `switches`（逆序，含 `User` 与 `Tool` 两种来源，每条先 `to_cwd` 再 `from_cwd`）；
+    /// 3. 内存访问栈 `draft_history`（逆序，补足草稿态未落时间线表的切换）；
+    /// 4. `mention_cwd` 兜底（仅当时间线与访问栈均未记录时补全）。
+    ///
+    /// 纯内存计算，不做任何磁盘 IO。
+    pub fn visited_history_newest_first(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = Vec::new();
+        let mut push_unique = |path: PathBuf| {
+            if path.as_os_str().is_empty() {
+                return;
+            }
+            if !out
+                .iter()
+                .any(|existing| crate::chat::tools::cwd::paths_same(existing, &path))
+            {
+                out.push(path);
+            }
+        };
+        if let Some(active) = self.active_cwd.clone() {
+            push_unique(active);
+        }
+        for notice in self.switches.iter().rev() {
+            push_unique(PathBuf::from(&notice.to_cwd));
+            push_unique(PathBuf::from(&notice.from_cwd));
+        }
+        for dir in self.draft_history.iter().rev() {
+            push_unique(dir.clone());
+        }
+        if let Some(mention) = self.mention_cwd.clone() {
+            push_unique(mention);
+        }
+        out
+    }
+
+    /// 会话切换/新建时整体清空生效目录、`@` 提及目录覆盖、已批准外部目录、切换记录、展开状态与内存访问历史。
     pub fn reset(&mut self) {
         self.active_cwd = None;
         self.mention_cwd = None;
         self.approved_external_dirs.clear();
         self.switches.clear();
         self.expanded.clear();
+        self.draft_history.clear();
     }
 }
 
