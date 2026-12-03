@@ -30,12 +30,35 @@ pub(super) fn handle_terminal_paste(state: &mut AppState, text: String) {
     if text.is_empty() {
         return;
     }
+    let path_like = crate::platform::parse_path_like_text(&text);
+    // 1. 光标紧跟孤立 `@` 后粘贴路径：直接剥离引号并与 `@` 合并为整段 FileMention，不弹本地参照面板。
+    if let Some(paths) = path_like.as_deref() {
+        let anchor = paste_anchor(state);
+        if state.prompt.paste_path_after_at(anchor, paths) {
+            update::clear_selection(state);
+            return;
+        }
+    }
+    // 2. 本机存在的绝对路径：走 PastePanel 提案（Insert reference / Insert path 均登记高亮区间）。
     if let Some(paths) = crate::platform::parse_path_text(&text)
         && let Some(candidates) = candidates_from_paths(&paths)
     {
         let anchor = paste_anchor(state);
         let request = state.prompt.begin_paste_read(anchor);
         if state.prompt.paste_stage(request, candidates) {
+            update::clear_selection(state);
+            return;
+        }
+    }
+    // 3. 跨系统/远程/本机不存在的路径形态：直接插入并登记 PastedPath 高亮（不弹本地参照面板）。
+    if let Some(paths) = path_like.as_deref() {
+        let anchor = paste_anchor(state);
+        let handled = if let Some(raw) = unquoted_single_unix_path(&text) {
+            state.prompt.paste_verbatim_path(anchor, raw)
+        } else {
+            state.prompt.paste_path_like(anchor, paths)
+        };
+        if handled {
             update::clear_selection(state);
             return;
         }
@@ -133,6 +156,20 @@ pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: S
     }
     // `/cd` 二级面板打开期间粘贴路径只插入字面量文本，不弹出 `@[refer-folder]` 参照面板。
     let skip_path_paste = matches!(active.slash, Some(crate::app::state::SlashPanel::Cd(_)));
+    let path_like = (!skip_path_paste)
+        .then(|| crate::platform::parse_path_like_text(&text))
+        .flatten();
+    if let Some(paths) = path_like.as_deref()
+        && pane.lx.with_active_editor(|lx| {
+            let handled = lx.paste_path_after_at(paths);
+            if handled {
+                lx.end_history_browse();
+            }
+            handled
+        })
+    {
+        return true;
+    }
     if !skip_path_paste
         && let Some(paths) = crate::platform::parse_path_text(&text)
         && let Some(candidates) = candidates_from_paths(&paths)
@@ -144,6 +181,21 @@ pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: S
             }
             opened
         });
+    }
+    if let Some(paths) = path_like.as_deref()
+        && pane.lx.with_active_editor(|lx| {
+            let handled = if let Some(raw) = unquoted_single_unix_path(&text) {
+                lx.paste_verbatim_path(raw)
+            } else {
+                lx.paste_path_like(paths)
+            };
+            if handled {
+                lx.end_history_browse();
+            }
+            handled
+        })
+    {
+        return true;
     }
     if let Some(candidate) = crate::app::paste::text_paste_candidate(&text, min_lines)
         && pane.lx.with_active_editor(|lx| {
@@ -170,6 +222,19 @@ pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: S
         lx.insert_str(&aligned);
     });
     true
+}
+
+/// 单行未加引号且非 `file://` 的 Unix 绝对路径原文（剥离末尾单个换行）：
+/// 保留原始反斜杠与无尾随空格形态，兼容 `/api/users` 与不存在的 Unix 路径原样插入。
+fn unquoted_single_unix_path(text: &str) -> Option<&str> {
+    let trimmed = text
+        .strip_suffix('\n')
+        .map(|rest| rest.strip_suffix('\r').unwrap_or(rest))
+        .unwrap_or(text);
+    if trimmed.contains('\n') || trimmed.contains('\r') || !trimmed.starts_with('/') {
+        return None;
+    }
+    Some(trimmed)
 }
 
 /// 路径集合 → 已存在候选；任一项不存在返回 None（调用方回退普通文本）。
@@ -208,12 +273,32 @@ pub(super) fn handle_docs_paste(state: &mut AppState, text: String) {
     if state.docs_panel.editing.is_none() || text.is_empty() {
         return;
     }
+    let path_like = crate::platform::parse_path_like_text(&text);
+    if let Some(paths) = path_like.as_deref() {
+        let anchor = docs_paste_anchor(state);
+        if state.docs.paste_path_after_at(anchor, paths) {
+            update::clear_selection(state);
+            return;
+        }
+    }
     if let Some(paths) = crate::platform::parse_path_text(&text)
         && let Some(candidates) = candidates_from_paths(&paths)
     {
         let anchor = docs_paste_anchor(state);
         let request = state.docs.begin_paste_read(anchor);
         if state.docs.paste_stage(request, candidates) {
+            update::clear_selection(state);
+            return;
+        }
+    }
+    if let Some(paths) = path_like.as_deref() {
+        let anchor = docs_paste_anchor(state);
+        let handled = if let Some(raw) = unquoted_single_unix_path(&text) {
+            state.docs.paste_verbatim_path(anchor, raw)
+        } else {
+            state.docs.paste_path_like(anchor, paths)
+        };
+        if handled {
             update::clear_selection(state);
             return;
         }
@@ -575,5 +660,101 @@ mod tests {
             lx.slash,
             Some(crate::app::state::SlashPanel::WebReport(_))
         ));
+    }
+
+    #[test]
+    fn prompt_and_lx_paste_after_at_merges_quoted_windows_path_with_full_span() {
+        use crate::app::markdown::TrackedSpanKind;
+
+        let pasted = "\"C:\\Users\\Lenovo\\Desktop\\eol config\"".to_string();
+
+        // 1. Prompt：`@` 后粘贴带引号 Windows 路径，剥离引号并整段登记 FileMention。
+        let mut state = AppState::demo();
+        state.set_focus(crate::app::state::FocusedContainer::Prompt);
+        state.prompt.insert_str("see @");
+        handle_terminal_paste(&mut state, pasted.clone());
+        assert!(state.prompt.paste_panel().is_none());
+        assert_eq!(
+            state.prompt.text(),
+            "see @C:\\Users\\Lenovo\\Desktop\\eol config "
+        );
+        let spans = state.prompt.tracked_spans().as_slice();
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].kind, TrackedSpanKind::FileMention);
+        assert_eq!(
+            &state.prompt.text()[spans[0].range.clone()],
+            "@C:\\Users\\Lenovo\\Desktop\\eol config"
+        );
+
+        // 2. Lx：相同场景整段合并高亮，且不弹出 PastePanel。
+        let mut lx_state = AppState::standalone_lx();
+        let pane = lx_state.standalone_pane_id().expect("standalone lx");
+        lx_state
+            .pane_mut_anywhere(pane)
+            .expect("pane")
+            .lx
+            .insert_str("see @");
+        assert!(handle_lx_paste(&mut lx_state, pasted));
+        let lx = &lx_state.pane_anywhere(pane).expect("pane").lx;
+        assert!(lx.paste_panel().is_none());
+        assert_eq!(lx.input, "see @C:\\Users\\Lenovo\\Desktop\\eol config ");
+        let lx_spans = lx.tracked_spans().as_slice();
+        assert_eq!(lx_spans.len(), 1);
+        assert_eq!(lx_spans[0].kind, TrackedSpanKind::FileMention);
+        assert_eq!(
+            &lx.input[lx_spans[0].range.clone()],
+            "@C:\\Users\\Lenovo\\Desktop\\eol config"
+        );
+    }
+
+    #[test]
+    fn direct_cross_os_and_remote_path_paste_registers_pasted_path_span_without_panel() {
+        use crate::app::markdown::TrackedSpanKind;
+
+        let mut state = AppState::demo();
+        state.set_focus(crate::app::state::FocusedContainer::Prompt);
+        handle_terminal_paste(
+            &mut state,
+            "\"C:\\Users\\Lenovo\\Desktop\\eol config\"".to_string(),
+        );
+        assert!(state.prompt.paste_panel().is_none());
+        assert_eq!(
+            state.prompt.text(),
+            "C:\\Users\\Lenovo\\Desktop\\eol config "
+        );
+        let spans = state.prompt.tracked_spans().as_slice();
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].kind, TrackedSpanKind::PastedPath);
+        assert_eq!(
+            &state.prompt.text()[spans[0].range.clone()],
+            "C:\\Users\\Lenovo\\Desktop\\eol config"
+        );
+
+        let mut lx_state = AppState::standalone_lx();
+        let pane = lx_state.standalone_pane_id().expect("standalone lx");
+        assert!(handle_lx_paste(
+            &mut lx_state,
+            "/opt/my app/config.yaml".to_string()
+        ));
+        let lx = &lx_state.pane_anywhere(pane).expect("pane").lx;
+        assert!(lx.paste_panel().is_none());
+        assert_eq!(lx.input, "/opt/my app/config.yaml");
+        let lx_spans = lx.tracked_spans().as_slice();
+        assert_eq!(lx_spans.len(), 1);
+        assert_eq!(lx_spans[0].kind, TrackedSpanKind::PastedPath);
+        assert_eq!(
+            &lx.input[lx_spans[0].range.clone()],
+            "/opt/my app/config.yaml"
+        );
+    }
+
+    #[test]
+    fn slash_command_paste_does_not_trigger_path_highlighting() {
+        let mut lx_state = AppState::standalone_lx();
+        let pane = lx_state.standalone_pane_id().expect("standalone lx");
+        assert!(handle_lx_paste(&mut lx_state, "/model".to_string()));
+        let lx = &lx_state.pane_anywhere(pane).expect("pane").lx;
+        assert_eq!(lx.input, "/model");
+        assert!(lx.tracked_spans().is_empty());
     }
 }
