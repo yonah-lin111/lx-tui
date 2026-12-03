@@ -112,12 +112,21 @@ pub fn normalize_osc_title(kind: AgentKind, raw: &str) -> Option<String> {
     (!collapsed.is_empty()).then_some(collapsed)
 }
 
-fn title_exact_matches(session_title: Option<&str>, osc_norm: &str) -> bool {
+fn title_match_tier(session_title: Option<&str>, osc_norm: &str) -> u8 {
     let Some(raw) = session_title else {
-        return false;
+        return 0;
     };
     let s_norm: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    !s_norm.is_empty() && s_norm == osc_norm
+    if s_norm.is_empty() {
+        return 0;
+    }
+    if s_norm == osc_norm {
+        return 2;
+    }
+    if strip_truncation_ellipsis(osc_norm).is_some_and(|prefix| s_norm == prefix) {
+        return 1;
+    }
+    0
 }
 
 fn strip_truncation_ellipsis(text: &str) -> Option<&str> {
@@ -125,6 +134,14 @@ fn strip_truncation_ellipsis(text: &str) -> Option<&str> {
         .or_else(|| text.strip_suffix("..."))
         .map(str::trim_end)
         .filter(|prefix| !prefix.is_empty())
+}
+
+fn prefix_long_enough(prefix: &str, truncated_with_ellipsis: bool) -> bool {
+    if prefix.chars().count() >= 12 {
+        return true;
+    }
+    // 被 Agent/终端按显示宽度截断并带省略号的 CJK 标题（如 6~11 个汉字 + `…`）按显示宽度达 12 列即放行。
+    truncated_with_ellipsis && unicode_width::UnicodeWidthStr::width(prefix) >= 12
 }
 
 fn title_matches(session_title: Option<&str>, osc_norm: &str) -> bool {
@@ -138,14 +155,17 @@ fn title_matches(session_title: Option<&str>, osc_norm: &str) -> bool {
     if s_norm == osc_norm {
         return true;
     }
-    // 终端或 Agent（如 OpenCode >40 字符加 `…`）可能截断超长 OSC 标题；
-    // 剥离尾部省略号后，至少 12 个字符时允许前缀匹配。
-    let osc_prefix = strip_truncation_ellipsis(osc_norm).unwrap_or(osc_norm);
-    let s_prefix = strip_truncation_ellipsis(&s_norm).unwrap_or(&s_norm);
-    let osc_chars = osc_prefix.chars().count();
-    let s_chars = s_prefix.chars().count();
-    (osc_chars >= 12 && s_norm.starts_with(osc_prefix))
-        || (s_chars >= 12 && osc_norm.starts_with(s_prefix))
+    // 仅对终端/Agent 产出的 `osc_norm` 剥离截断省略号（数据库标题不追加省略号，字面 `...` 不得误剥）。
+    if let Some(osc_prefix) = strip_truncation_ellipsis(osc_norm) {
+        if s_norm == osc_prefix {
+            return true;
+        }
+        return prefix_long_enough(osc_prefix, true) && s_norm.starts_with(osc_prefix);
+    }
+    let osc_chars = osc_norm.chars().count();
+    let s_chars = s_norm.chars().count();
+    (osc_chars >= 12 && s_norm.starts_with(osc_norm))
+        || (s_chars >= 12 && osc_norm.starts_with(&s_norm))
 }
 
 fn lookup_title(sessions: &[AgentSessionSummary], session_id: &str) -> Option<String> {
@@ -242,17 +262,17 @@ pub fn match_workspace_sessions(
         if candidates.is_empty() {
             continue;
         }
-        // 优先：未被同工作区其他窗格占用 > 精确标题 > 当前已绑定会话 > 最近活跃时间。
+        // 优先：未被同工作区其他窗格占用 > 精确标题/去省略号精确匹配 > 当前已绑定会话 > 最近活跃时间。
         candidates.sort_by(|a, b| {
-            let a_exact = title_exact_matches(a.title.as_deref(), &osc_norm);
-            let b_exact = title_exact_matches(b.title.as_deref(), &osc_norm);
+            let a_tier = title_match_tier(a.title.as_deref(), &osc_norm);
+            let b_tier = title_match_tier(b.title.as_deref(), &osc_norm);
             let a_current = pane.current_session_id.as_deref() == Some(a.id.as_str());
             let b_current = pane.current_session_id.as_deref() == Some(b.id.as_str());
             let a_available = !claimed_sessions.contains(&a.id) || a_current;
             let b_available = !claimed_sessions.contains(&b.id) || b_current;
             b_available
                 .cmp(&a_available)
-                .then_with(|| b_exact.cmp(&a_exact))
+                .then_with(|| b_tier.cmp(&a_tier))
                 .then_with(|| b_current.cmp(&a_current))
                 .then_with(|| b.activity_ts_ms().cmp(&a.activity_ts_ms()))
         });

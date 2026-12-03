@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
-use crate::agent_session::discovery::{discover_claude_pid_session, discover_sessions};
+use crate::agent_session::discovery::{
+    discover_claude_pid_session, discover_sessions, discover_sessions_with_linked_worktrees,
+    resolve_git_worktree_scope,
+};
 use crate::agent_session::matcher::{
     PaneProbeInput, SessionBindingUpdate, match_workspace_sessions,
 };
@@ -220,6 +223,21 @@ fn order_sync_groups(
     ordered
 }
 
+/// 过滤主仓库同步作用域的 linked worktree 列表：排除已被同 `kind` 独立子工作区占用的目录，防跨工作区 Level 3 抢占。
+fn filter_unowned_linked_worktrees(
+    linked_worktrees: &[PathBuf],
+    owned_workspace_cwds: Option<&HashSet<String>>,
+) -> Vec<PathBuf> {
+    let Some(owned) = owned_workspace_cwds else {
+        return linked_worktrees.to_vec();
+    };
+    linked_worktrees
+        .iter()
+        .filter(|path| !owned.contains(&crate::db::external_agents::normalize_fs_path(path)))
+        .cloned()
+        .collect()
+}
+
 /// 定时或在 OSC 标题变更时发起一轮非阻塞的后台会话同步（单飞行去重）。
 pub(crate) fn maybe_schedule_sync(
     tracker: &mut AgentSessionTracker,
@@ -236,6 +254,10 @@ pub(crate) fn maybe_schedule_sync(
     let focused_pane = state.active_tab().layout.focus();
     let mut grouped: HashMap<(String, AgentKind), (PathBuf, bool, Vec<PaneProbeInput>)> =
         HashMap::new();
+    // 含 `restoring_agent` / `pending_launch` 过渡态在内的存活键集合，防止短暂重启宽限期误删 `last_seen_ts` 基线。
+    let mut present_keys: HashSet<(String, AgentKind)> = HashSet::new();
+    // 各 Agent 种类当前已作为独立工作区运行/重启/恢复中的目录集合，供主仓库排除避免跨区 Level 3 抢占。
+    let mut owned_ws_cwds_by_kind: HashMap<AgentKind, HashSet<String>> = HashMap::new();
     let mut scheduled_idle_panes: Vec<PaneId> = Vec::new();
     let mut title_changed = false;
 
@@ -243,6 +265,23 @@ pub(crate) fn maybe_schedule_sync(
         let Some(pane) = state.pane_anywhere(pane_id) else {
             continue;
         };
+        let pane_ws = state.workspace_for_pane(pane_id);
+        let base_cwd = state
+            .workspace_cwd_for_pane(pane_id)
+            .or_else(|| pane.cwd.clone());
+        let active_kind = pane
+            .agent
+            .as_ref()
+            .map(|snap| snap.kind)
+            .or_else(|| pane.restoring_agent.map(|(kind, _)| kind));
+        if let (Some(kind), Some(ws_cwd)) = (active_kind, base_cwd.as_deref()) {
+            let norm_cwd = session_group_norm_cwd(pane_ws, ws_cwd, kind);
+            present_keys.insert((norm_cwd.clone(), kind));
+            owned_ws_cwds_by_kind
+                .entry(kind)
+                .or_default()
+                .insert(crate::db::external_agents::normalize_fs_path(ws_cwd));
+        }
         // 启动/重开宽限期或待写命令期间跳过同步，避免陈旧 OSC 标题反咬新绑定。
         if pane.restoring_agent.is_some() || pane.pending_launch.is_some() {
             continue;
@@ -281,14 +320,17 @@ pub(crate) fn maybe_schedule_sync(
         } else if snap.state == AgentState::Working {
             tracker.mark_working(pane_id);
         }
-        let Some(ws_cwd) = pane
-            .cwd
-            .clone()
-            .or_else(|| state.workspace_cwd_for_pane(pane_id))
-        else {
+        let Some(ws_cwd) = base_cwd else {
             continue;
         };
-        let pane_ws = state.workspace_for_pane(pane_id);
+        let discovery_cwd = if snap.kind == AgentKind::Lx {
+            pane_ws
+                .and_then(Workspace::repo_key)
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| ws_cwd.clone())
+        } else {
+            ws_cwd.clone()
+        };
         let is_linked_ws = pane_ws
             .and_then(|ws| ws.git.as_ref())
             .is_some_and(|git| git.is_linked);
@@ -320,15 +362,15 @@ pub(crate) fn maybe_schedule_sync(
         }
         let entry = grouped
             .entry((norm_cwd, snap.kind))
-            .or_insert_with(|| (ws_cwd, is_linked_ws, Vec::new()));
+            .or_insert_with(|| (discovery_cwd, is_linked_ws, Vec::new()));
         entry.1 |= is_linked_ws;
         entry.2.push(input);
     }
 
-    // 工作区某类 Agent 全员退出后清理对应时间戳基线，避免下次冷启动盲绑离场期间外部旧会话。
+    // 工作区某类 Agent 全员退出（且无恢复/启动过渡态）后才清理时间戳基线，避免下次冷启动盲绑离场期间旧会话。
     tracker
         .last_seen_ts
-        .retain(|key, _| grouped.contains_key(key));
+        .retain(|key, _| present_keys.contains(key));
 
     if grouped.is_empty() {
         return;
@@ -356,7 +398,19 @@ pub(crate) fn maybe_schedule_sync(
     tokio::task::spawn_blocking(move || {
         let mut all_updates = Vec::new();
         let mut claimed_by_kind = pre_claimed;
-        for ((norm_cwd, kind), (cwd, _, panes)) in order_sync_groups(grouped) {
+        // 单轮同步内按唯一目录缓存 git worktree 解析结果：既避免同仓库多 Agent 重复拉起 git，
+        // 也能在冷启动 `ws.git == None` 时准确识别 linked worktree 以确保排序优先。
+        let mut git_scope_cache: HashMap<String, (bool, Vec<PathBuf>)> = HashMap::new();
+        for ((norm_cwd, kind), (cwd, is_linked, _)) in &mut grouped {
+            if *kind == AgentKind::Lx {
+                continue;
+            }
+            let (resolved_linked, _) = git_scope_cache
+                .entry(norm_cwd.clone())
+                .or_insert_with(|| resolve_git_worktree_scope(cwd));
+            *is_linked |= *resolved_linked;
+        }
+        for ((norm_cwd, kind), (cwd, is_linked, panes)) in order_sync_groups(grouped) {
             let mut claude_pids = HashMap::new();
             if kind == AgentKind::Claude {
                 for pane in &panes {
@@ -367,7 +421,21 @@ pub(crate) fn maybe_schedule_sync(
                     }
                 }
             }
-            let sessions = discover_sessions(kind, &cwd, lx_db_path.as_deref());
+            let linked_worktrees = if kind == AgentKind::Lx || is_linked {
+                Vec::new()
+            } else {
+                let raw = git_scope_cache
+                    .get(&norm_cwd)
+                    .map(|(_, list)| list.as_slice())
+                    .unwrap_or(&[]);
+                filter_unowned_linked_worktrees(raw, owned_ws_cwds_by_kind.get(&kind))
+            };
+            let sessions = discover_sessions_with_linked_worktrees(
+                kind,
+                &cwd,
+                &linked_worktrees,
+                lx_db_path.as_deref(),
+            );
             let group_pre_claimed = claimed_by_kind.entry(kind).or_default();
             let mut baseline = last_seen.get(&(norm_cwd.clone(), kind)).copied();
             let updates = match_workspace_sessions(

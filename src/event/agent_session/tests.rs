@@ -716,3 +716,43 @@ fn order_sync_groups_runs_linked_worktree_before_main_checkout_even_when_path_sh
     assert_eq!(ordered[0].0.0, "/wt/a");
     assert_eq!(ordered[1].0.0, "/very/long/path/to/main-repo");
 }
+
+#[test]
+fn filter_unowned_linked_worktrees_excludes_active_child_workspace_roots() {
+    let wt_owned = PathBuf::from("/repo/.worktrees/wt-owned");
+    let wt_free = PathBuf::from("/repo/.worktrees/wt-free");
+    let owned = HashSet::from([crate::db::external_agents::normalize_fs_path(&wt_owned)]);
+    let filtered = filter_unowned_linked_worktrees(&[wt_owned, wt_free.clone()], Some(&owned));
+    assert_eq!(filtered, vec![wt_free]);
+}
+
+#[tokio::test]
+async fn maybe_schedule_sync_preserves_last_seen_baseline_during_restoring_grace() {
+    let mut state = AppState::demo();
+    let dir = PathBuf::from("/repo-restore-baseline");
+    state.workspaces[0].cwd = Some(dir.clone());
+    let pane_id = state.active_tab().layout.focus();
+    if let Some(pane) = state.pane_mut_anywhere(pane_id) {
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::OpenCode,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.restoring_agent = Some((AgentKind::OpenCode, Instant::now() + Duration::from_secs(5)));
+    }
+    let key = (
+        crate::db::external_agents::normalize_fs_path(&dir),
+        AgentKind::OpenCode,
+    );
+    let mut tracker = AgentSessionTracker::default();
+    tracker.last_seen_ts.insert(key.clone(), 12_345);
+    let persistence = Persistence::without_database();
+    let (tx, _rx) = mpsc::unbounded_channel();
+
+    maybe_schedule_sync(&mut tracker, &state, &persistence, &tx, Instant::now());
+    assert_eq!(
+        tracker.last_seen_ts.get(&key),
+        Some(&12_345),
+        "restoring_agent 宽限期不得清空已有 last_seen_ts 基线"
+    );
+}

@@ -393,3 +393,35 @@ fn workspace_switch_tracks_stable_identity_across_close_and_reorder() {
         "关闭激活工作区后下标未变但身份改变，必须触发新激活工作区刷新"
     );
 }
+
+#[test]
+fn pump_requests_queues_external_refresh_into_pending_urgent_when_already_inflight() {
+    let root = PathBuf::from("/repo-inflight-queue");
+    let (mut state, _pane) = setup_repo_state(&root);
+    let mut monitor = GitRefreshMonitor::default();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let t0 = Instant::now();
+
+    // 1. 先派发一次在途刷新。
+    update::request_git_refresh(&mut state, &root);
+    monitor.pump_requests_with(&mut state, &tx, t0, stub_resolved);
+    let (qkey, _, res) = recv_git_event(&mut rx);
+    assert!(monitor.inflight.contains(&root));
+    assert!(monitor.pending_urgent.is_empty());
+
+    // 2. 在途期间（仅 0.2s 后，尚在 5s 周期内）外部再次调用 request_git_refresh：
+    //    不得静默丢弃，应转入 pending_urgent 待在途完成后补刷。
+    let t1 = t0 + Duration::from_millis(200);
+    update::request_git_refresh(&mut state, &root);
+    monitor.pump_requests_with(&mut state, &tx, t1, stub_resolved);
+    assert!(rx.try_recv().is_err(), "在途期间不得并发重入");
+    assert!(
+        monitor.pending_urgent.contains_key(&root),
+        "在途期间到来的外部刷新请求必须登记进 pending_urgent"
+    );
+
+    // 3. 在途刷新结束后，即使仍在 5s 周期内，schedule_due_refreshes 也应立刻补发。
+    monitor.finish_refresh(&qkey, &res);
+    monitor.schedule_due_refreshes(&mut state, t1);
+    assert_eq!(state.git_requests, vec![root]);
+}

@@ -29,25 +29,65 @@ fn open_read_only(path: &Path) -> Option<Connection> {
     Some(conn)
 }
 
-/// 规范化本地路径用于工作区归属比较（尽最大努力 canonicalize，回退文本归一化）。
+/// 规范化本地路径用于工作区归属比较（尽最大努力 canonicalize，已删尾段回退规范化最长存在祖先）。
 pub fn normalize_fs_path(path: &Path) -> String {
-    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let resolved = canonicalize_or_ancestor(path);
     let mut text = resolved.to_string_lossy().into_owned();
-    while text.len() > 1 && (text.ends_with('/') || text.ends_with('\\')) {
-        text.pop();
-    }
     #[cfg(windows)]
     {
-        if let Some(stripped) = text.strip_prefix("\\\\?\\") {
+        if let Some(rest) = text.strip_prefix("\\\\?\\UNC\\") {
+            text = format!("\\\\{rest}");
+        } else if let Some(stripped) = text.strip_prefix("\\\\?\\") {
             text = stripped.to_string();
         }
         text = text.replace('/', "\\").to_lowercase();
+        while text.len() > 1 && text.ends_with('\\') {
+            if text.len() == 3 && text.as_bytes().get(1) == Some(&b':') {
+                break;
+            }
+            text.pop();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        while text.len() > 1 && (text.ends_with('/') || text.ends_with('\\')) {
+            text.pop();
+        }
     }
     text
 }
 
+/// 若完整路径不存在（如已删子目录位于 `/tmp -> /private/tmp` 符号链接下），回退规范化最长存在祖先并拼回尾段。
+fn canonicalize_or_ancestor(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cursor = path;
+    while let Some(name) = cursor.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            break;
+        };
+        if parent.as_os_str().is_empty() {
+            break;
+        }
+        if let Ok(mut base) = std::fs::canonicalize(parent) {
+            for seg in tail.into_iter().rev() {
+                base.push(seg);
+            }
+            return base;
+        }
+        cursor = parent;
+    }
+    path.to_path_buf()
+}
+
 /// 判断已规范化的路径 `candidate` 是否等于 `base` 或位于其子目录下（严格校验路径分隔符边界）。
 pub fn is_same_or_under_normalized_path(candidate: &str, base: &str) -> bool {
+    if base.is_empty() {
+        return candidate.is_empty();
+    }
     if candidate == base {
         return true;
     }
@@ -140,6 +180,9 @@ pub fn list_opencode_sessions_in_scope(
     linked_worktrees: &[PathBuf],
     limit: usize,
 ) -> Vec<ExternalSessionRow> {
+    if limit == 0 {
+        return Vec::new();
+    }
     let Some(conn) = open_read_only(db_path) else {
         return Vec::new();
     };
@@ -153,7 +196,7 @@ pub fn list_opencode_sessions_in_scope(
     let linked_dirs: Vec<String> = linked_worktrees
         .iter()
         .map(|path| normalize_fs_path(path))
-        .filter(|dir| *dir != target_dir)
+        .filter(|dir| !dir.is_empty() && *dir != target_dir)
         .collect();
     let sql = if has_v2 {
         "SELECT id, directory, title, time_updated, time_viewed
@@ -246,6 +289,19 @@ pub fn list_agy_sessions_at(
     workspace_cwd: &Path,
     limit: usize,
 ) -> Vec<ExternalSessionRow> {
+    list_agy_sessions_in_scope(db_path, workspace_cwd, &[], limit)
+}
+
+/// 从 Antigravity (`agy`) `conversation_summaries.db` 只读查询当前工作区及附加 linked worktree 的会话。
+pub fn list_agy_sessions_in_scope(
+    db_path: &Path,
+    workspace_cwd: &Path,
+    linked_worktrees: &[PathBuf],
+    limit: usize,
+) -> Vec<ExternalSessionRow> {
+    if limit == 0 {
+        return Vec::new();
+    }
     let Some(conn) = open_read_only(db_path) else {
         return Vec::new();
     };
@@ -253,6 +309,11 @@ pub fn list_agy_sessions_at(
         return Vec::new();
     }
     let target_dir = normalize_fs_path(workspace_cwd);
+    let linked_dirs: Vec<String> = linked_worktrees
+        .iter()
+        .map(|path| normalize_fs_path(path))
+        .filter(|dir| !dir.is_empty() && *dir != target_dir)
+        .collect();
     let Ok(mut stmt) = conn.prepare(
         "SELECT conversation_id, title, preview, last_modified_time, workspace_uris
          FROM conversation_summaries
@@ -276,7 +337,7 @@ pub fn list_agy_sessions_at(
     let mut out = Vec::new();
     for row in rows.flatten() {
         let (id, title, preview, modified, workspace_uris) = row;
-        if !agy_uris_match_workspace(&workspace_uris, &target_dir) {
+        if !agy_uris_match_scope(&workspace_uris, &target_dir, &linked_dirs) {
             continue;
         }
         let updated_at_ms = parse_utc_datetime_ms(&modified).unwrap_or(0);
@@ -326,12 +387,22 @@ fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
     Some(out)
 }
 
-fn agy_uris_match_workspace(workspace_uris_json: &str, normalized_target: &str) -> bool {
+fn agy_uris_match_scope(
+    workspace_uris_json: &str,
+    normalized_target: &str,
+    linked_dirs: &[String],
+) -> bool {
     let Ok(uris) = serde_json::from_str::<Vec<String>>(workspace_uris_json) else {
         return false;
     };
     uris.into_iter().any(|uri| {
-        file_uri_to_path(&uri).is_some_and(|path| normalize_fs_path(&path) == normalized_target)
+        file_uri_to_path(&uri).is_some_and(|path| {
+            let norm = normalize_fs_path(&path);
+            norm == normalized_target
+                || linked_dirs
+                    .iter()
+                    .any(|wt| is_same_or_under_normalized_path(&norm, wt))
+        })
     })
 }
 

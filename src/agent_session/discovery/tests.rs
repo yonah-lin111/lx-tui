@@ -60,6 +60,10 @@ fn normalized_path_prefix_check_enforces_separator_boundary() {
         "/repo/wt-1-extra",
         "/repo/wt-1"
     ));
+    // P1-14: 空 base 绝不得匹配非空绝对路径。
+    assert!(!is_same_or_under_normalized_path("/other/repo", ""));
+    assert!(is_same_or_under_normalized_path("", ""));
+    assert!(is_same_or_under_normalized_path("/repo/a", "/"));
 }
 
 #[test]
@@ -345,6 +349,157 @@ fn end_to_end_opencode_moved_session_long_title_auto_binds_agent_worktree() {
         Some("feat/input-highlight-todo-rollover-and-agent-fuzzy")
     );
     assert!(!bound.manual);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn claude_subdir_jsonl_agy_scope_limit_zero_and_bare_prunable_guards() {
+    let base = temp_dir("review-p1-p2");
+    let repo = base.join("repo");
+    let wt1 = repo.join(".worktrees/wt-1");
+    let wt1_sub = wt1.join("packages/app");
+    let wt1_extra = repo.join(".worktrees/wt-1-extra");
+    for d in [&repo, &wt1, &wt1_sub, &wt1_extra] {
+        std::fs::create_dir_all(d).expect("mkdir");
+    }
+    let wt1_sub_s = normalize_fs_path(&wt1_sub);
+    let wt1_extra_s = normalize_fs_path(&wt1_extra);
+
+    // 1. P1-15: Claude linked worktree 子目录 `.jsonl`（无 history.jsonl）可被发现，
+    //    且前缀相近的 `-wt-1-extra` 不被误匹配。
+    let claude_projects = base.join("claude/projects");
+    let sub_pdir = claude_projects.join(encode_claude_project_dir(Path::new(&wt1_sub_s)));
+    let extra_pdir = claude_projects.join(encode_claude_project_dir(Path::new(&wt1_extra_s)));
+    std::fs::create_dir_all(&sub_pdir).expect("sub pdir");
+    std::fs::create_dir_all(&extra_pdir).expect("extra pdir");
+    std::fs::write(
+        sub_pdir.join("cl_sub_only.jsonl"),
+        format!(
+            "{{\"type\":\"user\",\"cwd\":\"{wt1_sub_s}\",\"message\":{{\"content\":\"Fix subdir\"}}}}\n\
+             {{\"type\":\"summary\",\"summary\":\"Subdir summary title\"}}\n"
+        ),
+    )
+    .expect("sub jsonl");
+    std::fs::write(
+        extra_pdir.join("cl_extra_trap.jsonl"),
+        format!(
+            "{{\"type\":\"user\",\"cwd\":\"{wt1_extra_s}\",\"message\":{{\"content\":\"Trap\"}}}}\n"
+        ),
+    )
+    .expect("extra jsonl");
+    let claude = discover_claude_sessions_in_scope(
+        &claude_projects,
+        None,
+        &repo,
+        std::slice::from_ref(&wt1),
+        10,
+    );
+    assert_eq!(claude.len(), 1);
+    assert_eq!(claude[0].id, "cl_sub_only");
+    assert_eq!(claude[0].title.as_deref(), Some("Subdir summary title"));
+
+    // 2. P2-10: limit == 0 严格返回空（含 OpenCode v1 回退与空 base 路径过滤）。
+    let oc_v1 = base.join("opencode_v1.db");
+    {
+        let conn = Connection::open(&oc_v1).expect("open v1");
+        conn.execute_batch(
+            "CREATE TABLE session (
+                id TEXT PRIMARY KEY,
+                directory TEXT NOT NULL,
+                title TEXT NOT NULL,
+                parent_id TEXT,
+                time_updated INTEGER NOT NULL,
+                time_archived INTEGER
+            );",
+        )
+        .expect("ddl");
+        conn.execute(
+            "INSERT INTO session VALUES ('v1_wt', ?1, 'V1 wt', NULL, 2000, NULL)",
+            params![wt1_sub_s.as_str()],
+        )
+        .expect("insert v1");
+    }
+    assert!(
+        crate::db::external_agents::list_opencode_sessions_in_scope(
+            &oc_v1,
+            &repo,
+            std::slice::from_ref(&wt1),
+            0,
+        )
+        .is_empty()
+    );
+    let v1_found =
+        discover_opencode_sessions_in_scope(&oc_v1, &repo, &[PathBuf::new(), wt1.clone()], 10);
+    assert_eq!(v1_found.len(), 1);
+    assert_eq!(v1_found[0].id, "v1_wt");
+
+    // 3. P2-12: Antigravity 支持主仓库纳入 linked worktree 会话（DB + history）。
+    let agy_db = base.join("agy.db");
+    {
+        let conn = Connection::open(&agy_db).expect("open agy");
+        conn.execute_batch(
+            "CREATE TABLE conversation_summaries (
+                conversation_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                preview TEXT NOT NULL,
+                last_modified_time TEXT NOT NULL,
+                workspace_uris TEXT NOT NULL,
+                parent_conversation_id TEXT NOT NULL
+            );",
+        )
+        .expect("ddl");
+        let uri_json =
+            serde_json::to_string(&vec![format!("file://localhost{wt1_sub_s}")]).expect("json");
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES ('agy_wt', 'Agy wt', '', '2026-12-03 10:00:00+00:00', ?1, '')",
+            params![uri_json],
+        )
+        .expect("agy row");
+    }
+    let agy_found =
+        discover_agy_sessions_in_scope(&agy_db, None, &repo, std::slice::from_ref(&wt1), 10);
+    assert_eq!(agy_found.len(), 1);
+    assert_eq!(agy_found[0].id, "agy_wt");
+
+    // 4. P2-10: bare 仓库不展开，磁盘已删但未 prune 的 worktree 被跳过。
+    let bare = base.join("bare.git");
+    std::fs::create_dir_all(&bare).expect("bare");
+    git_ok(&bare, &["init", "--bare"]);
+    assert!(resolve_main_linked_worktrees(&bare).is_empty());
+
+    let git_repo = base.join("git-prunable");
+    let wt_gone = git_repo.join(".worktrees/gone");
+    std::fs::create_dir_all(&git_repo).expect("git_repo");
+    git_ok(&git_repo, &["init", "-b", "main"]);
+    git_ok(&git_repo, &["config", "user.email", "test@example.com"]);
+    git_ok(&git_repo, &["config", "user.name", "Test"]);
+    std::fs::write(git_repo.join("a.txt"), "1\n").expect("a");
+    git_ok(&git_repo, &["add", "a.txt"]);
+    git_ok(&git_repo, &["commit", "-m", "init"]);
+    git_ok(
+        &git_repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat/gone",
+            wt_gone.to_str().expect("utf8"),
+        ],
+    );
+    assert_eq!(resolve_main_linked_worktrees(&git_repo).len(), 1);
+    std::fs::remove_dir_all(&wt_gone).expect("remove gone wt");
+    assert!(
+        resolve_main_linked_worktrees(&git_repo).is_empty(),
+        "deleted unpruned worktree must be excluded"
+    );
+
+    // 5. P2-10: 已删尾段目录通过最长存活祖先 canonicalize 仍可归属到其 worktree。
+    let deleted_leaf = wt1.join("removed-sub");
+    assert!(is_same_or_under_normalized_path(
+        &normalize_fs_path(&deleted_leaf),
+        &normalize_fs_path(&wt1)
+    ));
 
     let _ = std::fs::remove_dir_all(&base);
 }
