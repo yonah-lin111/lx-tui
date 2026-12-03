@@ -1,14 +1,14 @@
 //! 本地 Agent 历史会话只读发现（Lx / OpenCode / Codex / Claude / Antigravity）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crate::db::external_agents::{
-    ExternalSessionRow, list_agy_sessions_at, list_lx_sessions_at, list_opencode_sessions_at,
-    normalize_fs_path, parse_utc_datetime_ms,
+    ExternalSessionRow, is_same_or_under_normalized_path, list_agy_sessions_in_scope,
+    list_lx_sessions_at, list_opencode_sessions_in_scope, normalize_fs_path, parse_utc_datetime_ms,
 };
 use crate::detect::AgentKind;
 
@@ -27,6 +27,21 @@ const MAX_FILE_PROBE_LINES: usize = 80;
 pub fn discover_sessions(
     kind: AgentKind,
     workspace_cwd: &Path,
+    lx_db_path: Option<&Path>,
+) -> Vec<AgentSessionSummary> {
+    let linked = if kind == AgentKind::Lx {
+        Vec::new()
+    } else {
+        resolve_main_linked_worktrees(workspace_cwd)
+    };
+    discover_sessions_with_linked_worktrees(kind, workspace_cwd, &linked, lx_db_path)
+}
+
+/// 按预先解析好的 linked worktree 列表执行只读会话发现（供后台多分组同步复用来避免重复调用 git 并按工作区隔离过滤）。
+pub fn discover_sessions_with_linked_worktrees(
+    kind: AgentKind,
+    workspace_cwd: &Path,
+    linked_worktrees: &[PathBuf],
     lx_db_path: Option<&Path>,
 ) -> Vec<AgentSessionSummary> {
     let Some(home) = crate::platform::home_dir() else {
@@ -51,35 +66,43 @@ pub fn discover_sessions(
         }
         AgentKind::OpenCode => {
             let db_path = home.join(".local/share/opencode/opencode.db");
-            discover_opencode_sessions_at(&db_path, workspace_cwd, MAX_DISCOVERED_SESSIONS)
+            discover_opencode_sessions_in_scope(
+                &db_path,
+                workspace_cwd,
+                linked_worktrees,
+                MAX_DISCOVERED_SESSIONS,
+            )
         }
         AgentKind::Codex => {
             let sessions_dir = home.join(".codex/sessions");
             let history_path = home.join(".codex/history.jsonl");
-            discover_codex_sessions_at(
+            discover_codex_sessions_in_scope(
                 &sessions_dir,
                 Some(history_path.as_path()),
                 workspace_cwd,
+                linked_worktrees,
                 MAX_DISCOVERED_SESSIONS,
             )
         }
         AgentKind::Claude => {
             let projects_dir = home.join(".claude/projects");
             let history_path = home.join(".claude/history.jsonl");
-            discover_claude_sessions_at(
+            discover_claude_sessions_in_scope(
                 &projects_dir,
                 Some(history_path.as_path()),
                 workspace_cwd,
+                linked_worktrees,
                 MAX_DISCOVERED_SESSIONS,
             )
         }
         AgentKind::Antigravity => {
             let db_path = home.join(".gemini/antigravity-cli/conversation_summaries.db");
             let history_path = home.join(".gemini/antigravity-cli/history.jsonl");
-            discover_agy_sessions_at(
+            discover_agy_sessions_in_scope(
                 &db_path,
                 Some(history_path.as_path()),
                 workspace_cwd,
+                linked_worktrees,
                 MAX_DISCOVERED_SESSIONS,
             )
         }
@@ -160,6 +183,93 @@ fn resolve_lx_workspace_key(workspace_cwd: &Path) -> PathBuf {
         .unwrap_or_else(|| workspace_cwd.to_path_buf())
 }
 
+/// 解析指定目录的 Git worktree 角色：返回 `(is_linked, main_linked_worktrees)`。
+///
+/// 仅当处于非 bare 主 checkout 时返回同仓库所有存活的 linked worktree 路径；
+/// 子 worktree、bare 仓库或非 Git 目录不展开（子 worktree 保持独立隔离）。
+pub fn resolve_git_worktree_scope(workspace_cwd: &Path) -> (bool, Vec<PathBuf>) {
+    let cwd = crate::git::canonical_or_raw(workspace_cwd);
+    let Some(list) = crate::git::list_worktrees(&cwd) else {
+        return (false, Vec::new());
+    };
+    let Some(checkout) = crate::git::checkout(&list, &cwd) else {
+        return (false, Vec::new());
+    };
+    if checkout.is_linked {
+        return (true, Vec::new());
+    }
+    if list.entries.first().is_some_and(|entry| entry.is_bare) {
+        return (false, Vec::new());
+    }
+    let repo_dir_exists = list.repo_root.is_dir();
+    let root_norm = normalize_fs_path(&list.repo_root);
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for entry in list.entries {
+        if entry.is_bare || (repo_dir_exists && !entry.path.is_dir()) {
+            continue;
+        }
+        let norm = normalize_fs_path(&entry.path);
+        if norm.is_empty() || norm == root_norm || !seen.insert(norm) {
+            continue;
+        }
+        out.push(entry.path);
+    }
+    (false, out)
+}
+
+/// 当 `workspace_cwd` 处于 Git 仓库非 bare 主 checkout 时，返回同仓库所有存活 linked worktree 路径；
+/// 若本身是 linked worktree 工作区、bare 仓库或非 Git 仓库则返回空（子 worktree 保持独立隔离）。
+pub fn resolve_main_linked_worktrees(workspace_cwd: &Path) -> Vec<PathBuf> {
+    resolve_git_worktree_scope(workspace_cwd).1
+}
+
+/// 外部 CLI 会话发现的目录范围：主目录精确匹配，附加 linked worktree 匹配自身及子目录。
+struct SessionDirScope {
+    primary: String,
+    linked_worktrees: Vec<String>,
+}
+
+impl SessionDirScope {
+    fn new(workspace_cwd: &Path, linked_worktrees: &[PathBuf]) -> Self {
+        let primary = normalize_fs_path(workspace_cwd);
+        let mut seen = HashSet::new();
+        if !primary.is_empty() {
+            seen.insert(primary.clone());
+        }
+        let mut linked = Vec::new();
+        for path in linked_worktrees {
+            let norm = normalize_fs_path(path);
+            if !norm.is_empty() && seen.insert(norm.clone()) {
+                linked.push(norm);
+            }
+        }
+        Self {
+            primary,
+            linked_worktrees: linked,
+        }
+    }
+
+    fn matches(&self, candidate: &Path) -> bool {
+        let norm = normalize_fs_path(candidate);
+        if norm.is_empty() {
+            return false;
+        }
+        norm == self.primary
+            || self
+                .linked_worktrees
+                .iter()
+                .any(|wt| is_same_or_under_normalized_path(&norm, wt))
+    }
+
+    fn all_roots(&self) -> impl Iterator<Item = &str> {
+        (!self.primary.is_empty())
+            .then_some(self.primary.as_str())
+            .into_iter()
+            .chain(self.linked_worktrees.iter().map(String::as_str))
+    }
+}
+
 fn from_db_rows(rows: Vec<ExternalSessionRow>) -> Vec<AgentSessionSummary> {
     rows.into_iter()
         .map(|row| AgentSessionSummary {
@@ -184,8 +294,23 @@ pub fn discover_opencode_sessions_at(
     workspace_cwd: &Path,
     limit: usize,
 ) -> Vec<AgentSessionSummary> {
+    discover_opencode_sessions_in_scope(db_path, workspace_cwd, &[], limit)
+}
+
+/// OpenCode 会话发现：支持主仓库同时纳入同仓库 linked worktree 会话。
+pub fn discover_opencode_sessions_in_scope(
+    db_path: &Path,
+    workspace_cwd: &Path,
+    linked_worktrees: &[PathBuf],
+    limit: usize,
+) -> Vec<AgentSessionSummary> {
     let mut by_id = HashMap::new();
-    for item in from_db_rows(list_opencode_sessions_at(db_path, workspace_cwd, limit)) {
+    for item in from_db_rows(list_opencode_sessions_in_scope(
+        db_path,
+        workspace_cwd,
+        linked_worktrees,
+        limit,
+    )) {
         upsert_summary(&mut by_id, item);
     }
     finalize_summaries(by_id, limit)
@@ -198,10 +323,21 @@ pub fn discover_codex_sessions_at(
     workspace_cwd: &Path,
     limit: usize,
 ) -> Vec<AgentSessionSummary> {
+    discover_codex_sessions_in_scope(sessions_dir, history_path, workspace_cwd, &[], limit)
+}
+
+/// Codex 会话发现：支持主仓库同时纳入同仓库 linked worktree 会话。
+pub fn discover_codex_sessions_in_scope(
+    sessions_dir: &Path,
+    history_path: Option<&Path>,
+    workspace_cwd: &Path,
+    linked_worktrees: &[PathBuf],
+    limit: usize,
+) -> Vec<AgentSessionSummary> {
     if !sessions_dir.is_dir() {
         return Vec::new();
     }
-    let target_dir = normalize_fs_path(workspace_cwd);
+    let scope = SessionDirScope::new(workspace_cwd, linked_worktrees);
     let history_titles = history_path
         .map(load_codex_history_titles)
         .unwrap_or_default();
@@ -216,7 +352,7 @@ pub fn discover_codex_sessions_at(
         let Some((id, cwd, mut title)) = parse_codex_rollout_meta(&path) else {
             continue;
         };
-        if normalize_fs_path(Path::new(&cwd)) != target_dir {
+        if !scope.matches(Path::new(&cwd)) {
             continue;
         }
         let hist = history_titles.get(&id);
@@ -245,11 +381,22 @@ pub fn discover_claude_sessions_at(
     workspace_cwd: &Path,
     limit: usize,
 ) -> Vec<AgentSessionSummary> {
-    let target_dir = normalize_fs_path(workspace_cwd);
+    discover_claude_sessions_in_scope(projects_dir, history_path, workspace_cwd, &[], limit)
+}
+
+/// Claude 会话发现：支持主仓库同时纳入同仓库 linked worktree 会话。
+pub fn discover_claude_sessions_in_scope(
+    projects_dir: &Path,
+    history_path: Option<&Path>,
+    workspace_cwd: &Path,
+    linked_worktrees: &[PathBuf],
+    limit: usize,
+) -> Vec<AgentSessionSummary> {
+    let scope = SessionDirScope::new(workspace_cwd, linked_worktrees);
     let mut by_id: HashMap<String, AgentSessionSummary> = HashMap::new();
 
     if let Some(hist) = history_path {
-        for (id, title, ts_ms) in load_claude_history(hist, &target_dir) {
+        for (id, title, ts_ms) in load_claude_history(hist, &scope) {
             upsert_summary(
                 &mut by_id,
                 AgentSessionSummary {
@@ -262,49 +409,94 @@ pub fn discover_claude_sessions_at(
         }
     }
 
-    let encoded = encode_claude_project_dir(Path::new(&target_dir));
-    let project_dir = projects_dir.join(encoded);
-    if project_dir.is_dir()
-        && let Ok(entries) = std::fs::read_dir(&project_dir)
+    let mut exact_dir_names: HashSet<String> = HashSet::new();
+    let mut files: Vec<(i64, PathBuf, bool)> = Vec::new();
+    for root in scope.all_roots() {
+        let encoded = encode_claude_project_dir(Path::new(root));
+        exact_dir_names.insert(encoded.clone());
+        collect_claude_project_jsonl(&projects_dir.join(encoded), false, &mut files);
+    }
+    // 同步扫描 linked worktree 子目录对应的编码项目目录，并按 `.jsonl` 内 `cwd` 精确校验归属。
+    if !scope.linked_worktrees.is_empty()
+        && let Ok(entries) = std::fs::read_dir(projects_dir)
     {
-        let mut files: Vec<(i64, PathBuf)> = entries
-            .flatten()
-            .filter_map(|entry| {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
-                    return None;
-                }
-                let name = path.file_stem().and_then(|s| s.to_str())?;
-                if name.starts_with("agent-") {
-                    return None;
-                }
-                Some((file_mtime_ms(&path), path))
-            })
+        let wt_prefixes: Vec<String> = scope
+            .linked_worktrees
+            .iter()
+            .map(|wt| format!("{}-", encode_claude_project_dir(Path::new(wt))))
             .collect();
-        files.sort_by_key(|item| std::cmp::Reverse(item.0));
-        files.truncate(limit * 2);
-
-        for (mtime_ms, path) in files {
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let Some(id) = super::sanitize_session_id(stem) else {
+            if exact_dir_names.contains(name)
+                || !wt_prefixes.iter().any(|prefix| name.starts_with(prefix))
+            {
                 continue;
-            };
-            let title = parse_claude_jsonl_title(&path);
-            upsert_summary(
-                &mut by_id,
-                AgentSessionSummary {
-                    id,
-                    title,
-                    updated_at_ms: mtime_ms,
-                    viewed_at_ms: None,
-                },
-            );
+            }
+            collect_claude_project_jsonl(&path, true, &mut files);
         }
+    }
+    files.sort_by_key(|item| std::cmp::Reverse(item.0));
+    files.truncate(limit * 2);
+
+    for (mtime_ms, path, verify_cwd) in files {
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(id) = super::sanitize_session_id(stem) else {
+            continue;
+        };
+        let (file_cwd, title) = parse_claude_jsonl_meta(&path);
+        if verify_cwd
+            && !file_cwd
+                .as_deref()
+                .is_some_and(|c| scope.matches(Path::new(c)))
+        {
+            continue;
+        }
+        upsert_summary(
+            &mut by_id,
+            AgentSessionSummary {
+                id,
+                title,
+                updated_at_ms: mtime_ms,
+                viewed_at_ms: None,
+            },
+        );
     }
 
     finalize_summaries(by_id, limit)
+}
+
+fn collect_claude_project_jsonl(
+    project_dir: &Path,
+    verify_cwd: bool,
+    out: &mut Vec<(i64, PathBuf, bool)>,
+) {
+    if !project_dir.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(project_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if name.starts_with("agent-") {
+            continue;
+        }
+        out.push((file_mtime_ms(&path), path, verify_cwd));
+    }
 }
 
 /// Antigravity (`agy`) 会话发现：`conversation_summaries.db` + `history.jsonl` 增量补充。
@@ -314,13 +506,29 @@ pub fn discover_agy_sessions_at(
     workspace_cwd: &Path,
     limit: usize,
 ) -> Vec<AgentSessionSummary> {
-    let target_dir = normalize_fs_path(workspace_cwd);
+    discover_agy_sessions_in_scope(db_path, history_path, workspace_cwd, &[], limit)
+}
+
+/// Antigravity (`agy`) 会话发现：支持主仓库同时纳入同仓库 linked worktree 会话。
+pub fn discover_agy_sessions_in_scope(
+    db_path: &Path,
+    history_path: Option<&Path>,
+    workspace_cwd: &Path,
+    linked_worktrees: &[PathBuf],
+    limit: usize,
+) -> Vec<AgentSessionSummary> {
+    let scope = SessionDirScope::new(workspace_cwd, linked_worktrees);
     let mut by_id: HashMap<String, AgentSessionSummary> = HashMap::new();
-    for item in from_db_rows(list_agy_sessions_at(db_path, workspace_cwd, limit * 2)) {
+    for item in from_db_rows(list_agy_sessions_in_scope(
+        db_path,
+        workspace_cwd,
+        linked_worktrees,
+        limit * 2,
+    )) {
         upsert_summary(&mut by_id, item);
     }
     if let Some(hist) = history_path {
-        for (id, title, ts_ms) in load_agy_history(hist, &target_dir) {
+        for (id, title, ts_ms) in load_agy_history(hist, &scope) {
             upsert_summary(
                 &mut by_id,
                 AgentSessionSummary {
@@ -570,7 +778,7 @@ fn load_codex_history_titles(path: &Path) -> HashMap<String, (i64, String)> {
     map
 }
 
-fn load_claude_history(path: &Path, normalized_target: &str) -> Vec<(String, Option<String>, i64)> {
+fn load_claude_history(path: &Path, scope: &SessionDirScope) -> Vec<(String, Option<String>, i64)> {
     let mut out = Vec::new();
     for line in read_tail_lines(path) {
         let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
@@ -579,7 +787,7 @@ fn load_claude_history(path: &Path, normalized_target: &str) -> Vec<(String, Opt
         let Some(project) = val.get("project").and_then(|v| v.as_str()) else {
             continue;
         };
-        if normalize_fs_path(Path::new(project)) != normalized_target {
+        if !scope.matches(Path::new(project)) {
             continue;
         }
         let Some(id) = val
@@ -604,9 +812,13 @@ fn load_claude_history(path: &Path, normalized_target: &str) -> Vec<(String, Opt
     out
 }
 
-fn parse_claude_jsonl_title(path: &Path) -> Option<String> {
-    let file = File::open(path).ok()?;
+fn parse_claude_jsonl_meta(path: &Path) -> (Option<String>, Option<String>) {
+    let Ok(file) = File::open(path) else {
+        return (None, None);
+    };
     let reader = BufReader::new(file);
+    let mut cwd: Option<String> = None;
+    let mut summary_title: Option<String> = None;
     let mut fallback_user: Option<String> = None;
 
     for line in reader.lines().take(MAX_FILE_PROBE_LINES) {
@@ -616,14 +828,23 @@ fn parse_claude_jsonl_title(path: &Path) -> Option<String> {
         let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
             continue;
         };
+        if cwd.is_none()
+            && let Some(raw_cwd) = val.get("cwd").and_then(|v| v.as_str())
+        {
+            let trimmed = raw_cwd.trim();
+            if !trimmed.is_empty() {
+                cwd = Some(trimmed.to_string());
+            }
+        }
         let kind = val.get("type").and_then(|v| v.as_str());
-        if kind == Some("summary")
+        if summary_title.is_none()
+            && kind == Some("summary")
             && let Some(summary) = val
                 .get("summary")
                 .and_then(|v| v.as_str())
                 .and_then(non_empty_single_line)
         {
-            return Some(summary);
+            summary_title = Some(summary);
         }
         if fallback_user.is_none()
             && kind == Some("user")
@@ -632,8 +853,11 @@ fn parse_claude_jsonl_title(path: &Path) -> Option<String> {
         {
             fallback_user = extract_claude_content_text(content);
         }
+        if cwd.is_some() && summary_title.is_some() {
+            break;
+        }
     }
-    fallback_user
+    (cwd, summary_title.or(fallback_user))
 }
 
 fn extract_claude_content_text(val: &serde_json::Value) -> Option<String> {
@@ -652,7 +876,7 @@ fn extract_claude_content_text(val: &serde_json::Value) -> Option<String> {
     None
 }
 
-fn load_agy_history(path: &Path, normalized_target: &str) -> Vec<(String, Option<String>, i64)> {
+fn load_agy_history(path: &Path, scope: &SessionDirScope) -> Vec<(String, Option<String>, i64)> {
     let mut out = Vec::new();
     for line in read_tail_lines(path) {
         let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
@@ -661,7 +885,7 @@ fn load_agy_history(path: &Path, normalized_target: &str) -> Vec<(String, Option
         let Some(ws) = val.get("workspace").and_then(|v| v.as_str()) else {
             continue;
         };
-        if normalize_fs_path(Path::new(ws)) != normalized_target {
+        if !scope.matches(Path::new(ws)) {
             continue;
         }
         let Some(id) = val
@@ -713,3 +937,6 @@ fn non_empty_single_line(raw: &str) -> Option<String> {
     }
     Some(out)
 }
+
+#[cfg(test)]
+mod tests;

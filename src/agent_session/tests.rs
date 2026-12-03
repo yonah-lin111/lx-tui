@@ -1341,3 +1341,112 @@ fn matcher_level2_prefers_available_candidate_over_claimed_exact_match() {
     assert_eq!(updates[0].pane_id, pane);
     assert_eq!(updates[0].session_id, "ses_available_prefix");
 }
+
+#[test]
+fn matcher_level2_matches_opencode_ellipsis_truncated_osc_title() {
+    let pane = PaneId::alloc();
+    let sessions = vec![AgentSessionSummary {
+        id: "ses_long".into(),
+        title: Some("UI input highlight, todo time, and agent fuzzy search".into()),
+        updated_at_ms: 4000,
+        viewed_at_ms: Some(4001),
+    }];
+    // OpenCode 标题超过 40 字符会截断为前 37 字符 + `…`（或 ASCII `...`）。
+    for osc in [
+        "OC | UI input highlight, todo time, and ag…",
+        "OC | UI input highlight, todo time, and ag...",
+    ] {
+        let panes = vec![PaneProbeInput {
+            pane_id: pane,
+            kind: AgentKind::OpenCode,
+            pid: Some(960),
+            argv: vec!["opencode".into()],
+            osc_title: Some(osc.into()),
+            is_focused: true,
+            is_working: false,
+            was_working_since_sync: false,
+            current_session_id: None,
+            current_title: None,
+            manual: false,
+            consumed_argv_session: None,
+        }];
+        let mut ts = Some(4001);
+        let updates =
+            match_workspace_sessions(&panes, &sessions, &HashMap::new(), &HashSet::new(), &mut ts);
+        assert_eq!(updates.len(), 1, "expected match for osc title: {osc}");
+        assert_eq!(updates[0].session_id, "ses_long");
+    }
+}
+
+#[test]
+fn matcher_level2_respects_literal_db_ellipsis_and_handles_cjk_truncated_osc() {
+    let pane = PaneId::alloc();
+    // 1. 数据库标题自身以 `...` 结尾时，不得因剥离数据库 `...` 而误匹配另一条标题。
+    let sessions = vec![AgentSessionSummary {
+        id: "ses_literal_dots".into(),
+        title: Some("Project setup...".into()),
+        updated_at_ms: 1000,
+        viewed_at_ms: None,
+    }];
+    let panes = vec![PaneProbeInput {
+        pane_id: pane,
+        kind: AgentKind::OpenCode,
+        pid: Some(961),
+        argv: vec!["opencode".into()],
+        osc_title: Some("OC | Project setup v2".into()),
+        is_focused: true,
+        is_working: false,
+        was_working_since_sync: false,
+        current_session_id: None,
+        current_title: None,
+        manual: false,
+        consumed_argv_session: None,
+    }];
+    let mut ts = Some(1000);
+    let updates =
+        match_workspace_sessions(&panes, &sessions, &HashMap::new(), &HashSet::new(), &mut ts);
+    assert!(
+        updates.is_empty(),
+        "literal trailing `...` in DB title must not false-match another title"
+    );
+
+    // 2. 带截断省略号的 CJK 标题（7 个汉字 = 14 显示列）可匹配完整标题，且去省略号精确相等优先于更长前缀。
+    let cjk_sessions = vec![
+        AgentSessionSummary {
+            id: "ses_cjk_longer".into(),
+            title: Some("修复输入框高亮显示与待办滚动".into()),
+            updated_at_ms: 3000,
+            viewed_at_ms: None,
+        },
+        AgentSessionSummary {
+            id: "ses_cjk_exact_prefix".into(),
+            title: Some("修复输入框高亮显示".into()),
+            updated_at_ms: 2000,
+            viewed_at_ms: None,
+        },
+    ];
+    let cjk_panes = vec![PaneProbeInput {
+        pane_id: pane,
+        kind: AgentKind::OpenCode,
+        pid: Some(962),
+        argv: vec!["opencode".into()],
+        osc_title: Some("OC | 修复输入框高亮显示…".into()),
+        is_focused: true,
+        is_working: false,
+        was_working_since_sync: false,
+        current_session_id: None,
+        current_title: None,
+        manual: false,
+        consumed_argv_session: None,
+    }];
+    let mut ts2 = Some(3000);
+    let updates2 = match_workspace_sessions(
+        &cjk_panes,
+        &cjk_sessions,
+        &HashMap::new(),
+        &HashSet::new(),
+        &mut ts2,
+    );
+    assert_eq!(updates2.len(), 1);
+    assert_eq!(updates2[0].session_id, "ses_cjk_exact_prefix");
+}

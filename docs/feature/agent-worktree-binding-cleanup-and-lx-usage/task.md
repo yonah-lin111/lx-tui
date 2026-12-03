@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/agent-worktree-binding-cleanup-and-lx-usage/`
 - **设计文档**：[`design.md`](design.md)
-- **状态**：**已完成并合入 `dev`**（原 worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage`、分支 `feat/agent-worktree-binding-cleanup-and-lx-usage` 与对应隔离库已清理）
+- **状态**：**Phase 1–5 已合入 `dev`；Phase 6（`fix/agent-worktree-auto-bind`）已完成并验证通过，待合入 `dev`**
 - **硬性红线**：
   - 生产代码单文件行数严格 `<= 1000`（重点守住 `migration.rs`、`rewind.rs`、`event/mod.rs`、`snapshot.rs`、`event/chat/mod.rs`、`db/mod.rs`）；
   - 测试文件严格按被测模块下沉，单文件建议 `<= 1000`、上限 `<= 1500`；
@@ -203,3 +203,22 @@
 - [x] **全量验证**：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、受影响模块测试（757 passed）与 `review.md` 状态标绿
 - [x] **跨 worktree `lx` 隔离加固**：`sync_active_workspaces` 跳过 `state.standalone_lx` 防嵌套/独立 `lx` 覆写宿主工作区；`platform::process` 补充 `pid == 0` / `pgid == 0` 守卫防广播进程组信号
 - [x] **完全退出终端资源释放摘要**：`shutdown_for_exit` 返回 `ExitCleanupReport` 并写入 `state.exit_cleanup_summary`，`src/main.rs` 在 `tui.restore()?` 恢复终端后打印释放的资源明细
+
+---
+
+## Phase 6：跨 linked worktree 自动绑定失效与第二轮 `review.md` 修复（`fix/agent-worktree-auto-bind`）
+
+- [x] **核心根因修复（`98ce6bc9`）**：
+  - 主 checkout 外部会话发现（OpenCode / Codex / Claude）统一纳入同仓库 linked worktree（自动追踪与手动 `Bind session` 共用口径），子 worktree 保持独立隔离；
+  - `src/agent_session/matcher.rs` 修复 OpenCode 超 40 字符截断 OSC 标题（尾部 `…` / `...`）导致 Level 2 绑定失效；
+  - `src/event/agent_session.rs` 优先调度 linked worktree 同步分组并传播 `claimed_by_kind`；
+  - `src/app/update/agent_worktree.rs` 对未命中缓存的新 worktree `cwd` 信号触发即时 `request_git_refresh`，维持规则 B 严格防错绑守卫。
+- [x] **P1-14**：修复 `is_same_or_under_normalized_path` 空 `base` 越界匹配任意绝对路径，并过滤规范化空串
+- [x] **P1-15**：补齐 `discover_claude_sessions_in_scope` 对 linked worktree 子目录 `.jsonl` 的扫描与 `cwd` 精确校验
+- [x] **P1-16**：单轮后台同步基于 `resolve_git_worktree_scope` 缓存精确判定 `is_linked`（修复冷启动 `ws.git == None` 排序）并排除同 `kind` 已打开子 worktree 目录以杜绝跨区 Level 3 抢占
+- [x] **P1-17**：在会话切换/解绑/退出/快重启/原地重开全路径统一清理 `terminal_session_cwd`，并在换绑/解绑会话时清理非手动自动 worktree 绑定（首次 `None -> Some` 保留规则 B 绑定）
+- [x] **P1-18**：`GitRefreshMonitor::pump_requests_with` 对既有在途 `repo_root` 的外部刷新请求登记 `pending_urgent` 防止静默丢刷
+- [x] **P1-19**：`match_linked_worktree` 与规则 B 在 `repo_root` 存在时过滤 `!entry.path.is_dir()` 的已删未 prune 条目，杜绝步骤 1 清理后同帧重绑
+- [x] **P2-9 ~ P2-12**：`apply_agent_cwd_signal` 补齐窗格存在性与 `pane.agent.kind` 守卫及普通子目录/`repo_root` 过滤；单轮同步缓存 git worktree 解析、排除 bare/prunable 条目、修复 `limit == 0` 越界与已删尾段祖先规范化；修正 `maybe_schedule_sync` 工作区分组与重启宽限期 `last_seen_ts` 保留；补齐 `Antigravity` 跨 linked worktree 会话发现
+- [x] **P3-7 ~ P3-8**：`title_matches` 仅剥离 `osc_norm` 省略号并支持 CJK 显示列宽截断与精确层级排序；补全全部边界单元测试并同步更新 `design.md` / `task.md` / `review.md`
+- [x] **验证与提交**：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、受影响模块测试（79 passed）全绿，已标绿 `review.md` 并提交代码

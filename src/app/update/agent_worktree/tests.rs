@@ -1119,3 +1119,205 @@ fn p3_1_and_p3_2_dialog_scroll_external_path_refresh_sync_and_open_without_ws_gi
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn apply_agent_cwd_signal_requests_git_refresh_when_new_worktree_not_yet_cached() {
+    let (mut state, pane) = setup_git_state("/repo");
+    // 缓存里尚未刷新出新建的 `.worktrees/feat-fresh`。
+    state.repo_worktrees.insert(
+        PathBuf::from("/repo"),
+        vec![wt("/repo", Some("dev"), false)],
+    );
+    state.git_requests.clear();
+    if let Some(p) = state.pane_mut_anywhere(pane) {
+        p.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::OpenCode,
+            state: AgentState::Working,
+            title: None,
+        });
+        p.terminal_session_cwd = Some(PathBuf::from("/repo/.worktrees/feat-fresh"));
+    }
+
+    assert!(!apply_agent_cwd_signal(
+        &mut state,
+        pane,
+        AgentKind::OpenCode,
+        Path::new("/repo/.worktrees/feat-fresh"),
+    ));
+    assert!(
+        state.git_requests.contains(&PathBuf::from("/repo")),
+        "unmatched external cwd signal must trigger git refresh so newly created worktree binds promptly"
+    );
+
+    // 刷新落库后，规则 A 立即借助已写入的 terminal_session_cwd 完成绑定。
+    sync_agent_worktrees_on_git_refresh(
+        &mut state,
+        Path::new("/repo"),
+        &[wt("/repo", Some("dev"), false)],
+        &[
+            wt("/repo", Some("dev"), false),
+            wt("/repo/.worktrees/feat-fresh", Some("feat/fresh"), false),
+        ],
+    );
+    let bound = state
+        .pane_anywhere(pane)
+        .and_then(|p| p.bound_worktree(AgentKind::OpenCode))
+        .expect("bound after git refresh");
+    assert_eq!(bound.branch.as_deref(), Some("feat/fresh"));
+    assert!(!bound.manual);
+}
+
+#[test]
+fn review_p1_p2_deleted_worktree_not_rebound_and_cwd_signal_guards_and_session_switch_cleanup() {
+    let base = std::env::temp_dir().join(format!("lx-wt-review-guards-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let repo = base.join("repo");
+    let plain_src = repo.join("src");
+    let nested_wt = repo.join(".worktrees/nested-new");
+    let gone_wt = repo.join(".worktrees/gone");
+    std::fs::create_dir_all(&plain_src).expect("plain_src");
+    std::fs::create_dir_all(&nested_wt).expect("nested_wt");
+    std::fs::create_dir_all(&gone_wt).expect("gone_wt");
+    std::fs::write(
+        nested_wt.join(".git"),
+        "gitdir: ../../.git/worktrees/nested-new\n",
+    )
+    .expect("nested .git");
+    let repo_c = canon_path(&repo);
+    let gone_c = canon_path(&gone_wt);
+
+    // 1. P1-19: 磁盘已删 worktree 在 git refresh 步骤 1 清理后，步骤 2/3 不得同帧重绑。
+    let (mut state, pane) = setup_git_state(repo_c.to_str().expect("utf8"));
+    let entries = vec![
+        wt(repo_c.to_str().expect("utf8"), Some("dev"), false),
+        wt(gone_c.to_str().expect("utf8"), Some("feat/gone"), false),
+    ];
+    state.repo_worktrees.insert(repo_c.clone(), entries.clone());
+    if let Some(p) = state.pane_mut_anywhere(pane) {
+        p.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::OpenCode,
+            state: AgentState::Working,
+            title: None,
+        });
+        p.terminal_session_cwd = Some(gone_c.clone());
+        p.set_agent_worktree(
+            AgentKind::OpenCode,
+            Some(AgentWorktreeBinding {
+                path: gone_c.clone(),
+                branch: Some("feat/gone".into()),
+                manual: false,
+            }),
+        );
+    }
+    std::fs::remove_dir_all(&gone_wt).expect("remove gone_wt");
+    assert!(sync_agent_worktrees_on_git_refresh(
+        &mut state, &repo_c, &entries, &entries,
+    ));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| p.bound_worktree(AgentKind::OpenCode))
+            .is_none(),
+        "prunable deleted worktree must not be re-bound in the same refresh pass"
+    );
+
+    // 2. P2-9: 普通子目录 `/repo/src` 与错误 Agent 种类不触发 git refresh；嵌套 `.git` worktree 触发。
+    state.git_requests.clear();
+    assert!(!apply_agent_cwd_signal(
+        &mut state,
+        pane,
+        AgentKind::Codex,
+        &nested_wt,
+    ));
+    assert!(
+        state.git_requests.is_empty(),
+        "mismatched agent kind must not trigger git refresh"
+    );
+    assert!(!apply_agent_cwd_signal(
+        &mut state,
+        pane,
+        AgentKind::OpenCode,
+        &plain_src,
+    ));
+    assert!(
+        state.git_requests.is_empty(),
+        "plain subdir inside checkout must not spam git refresh"
+    );
+    assert!(!apply_agent_cwd_signal(
+        &mut state,
+        pane,
+        AgentKind::OpenCode,
+        &nested_wt,
+    ));
+    assert!(
+        state.git_requests.contains(&repo_c),
+        "nested worktree with .git boundary must trigger git refresh"
+    );
+
+    // 3. P1-17: 首次 `None -> Some` 保留规则 B 自动绑定但清空 terminal_session_cwd；
+    //    切换到不同 session 或 unbind 清空 terminal_session_cwd 与非手动自动绑定，保留 manual 绑定。
+    if let Some(p) = state.pane_mut_anywhere(pane) {
+        p.terminal_session_cwd = Some(nested_wt.clone());
+        p.set_agent_worktree(
+            AgentKind::OpenCode,
+            Some(AgentWorktreeBinding {
+                path: canon_path(&nested_wt),
+                branch: Some("feat/nested".into()),
+                manual: false,
+            }),
+        );
+    }
+    assert!(crate::app::update::sync_pane_agent_session(
+        &mut state,
+        pane,
+        AgentKind::OpenCode,
+        "ses_1".into(),
+        Some("First".into()),
+    ));
+    let p = state.pane_anywhere(pane).expect("pane");
+    assert!(p.terminal_session_cwd.is_none());
+    assert!(
+        p.bound_worktree(AgentKind::OpenCode).is_some(),
+        "initial None -> Some session bind must keep existing Rule B worktree binding"
+    );
+
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .terminal_session_cwd = Some(nested_wt.clone());
+    assert!(crate::app::update::sync_pane_agent_session(
+        &mut state,
+        pane,
+        AgentKind::OpenCode,
+        "ses_2".into(),
+        Some("Second".into()),
+    ));
+    let p = state.pane_anywhere(pane).expect("pane");
+    assert!(p.terminal_session_cwd.is_none());
+    assert!(
+        p.bound_worktree(AgentKind::OpenCode).is_none(),
+        "switching to a different session must clear stale auto-bound worktree"
+    );
+
+    // manual 绑定在 unbind session 后仍保留，但 terminal_session_cwd 被清理。
+    if let Some(p) = state.pane_mut_anywhere(pane) {
+        p.terminal_session_cwd = Some(nested_wt.clone());
+        p.set_agent_worktree(
+            AgentKind::OpenCode,
+            Some(AgentWorktreeBinding {
+                path: canon_path(&nested_wt),
+                branch: Some("feat/nested".into()),
+                manual: true,
+            }),
+        );
+    }
+    crate::app::update::unbind_agent_session(&mut state, 0, 0, pane, AgentKind::OpenCode);
+    let p = state.pane_anywhere(pane).expect("pane");
+    assert!(p.terminal_session_cwd.is_none());
+    assert!(
+        p.bound_worktree(AgentKind::OpenCode)
+            .is_some_and(|b| b.manual)
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

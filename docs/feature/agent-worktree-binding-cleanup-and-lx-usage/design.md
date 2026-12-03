@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/agent-worktree-binding-cleanup-and-lx-usage/`
 - **关联任务清单**：[`task.md`](task.md)
-- **状态**：**已完成并合入 `dev`**（原 worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage`、分支 `feat/agent-worktree-binding-cleanup-and-lx-usage` 与对应隔离库已清理）
+- **状态**：**第一轮已合入 `dev`，第二轮修复待合入**（原 worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage` 已清理；跨 linked worktree 自动绑定与截断 OSC 标题修复位于分支 `fix/agent-worktree-auto-bind`）
 - **规范依据**：
   - `AGENTS.md`
   - `docs/standards/project-directory-structure.md`
@@ -661,9 +661,10 @@ impl AgentWorktreeBinding {
 }
 ```
 
-   在 `Pane` 上新增两个字段：
+   在 `Pane` 上新增三个字段：
    - `pub terminal_agent_worktree: Option<(AgentKind, AgentWorktreeBinding)>`（持久化绑定，随 `workspace_agent` 落库与恢复）；
-   - `pub terminal_agent_cwd: Option<PathBuf>`（纯内存，每次轮询前台 Agent 进程 cwd 或会话目录的最新值）。
+   - `pub terminal_agent_cwd: Option<PathBuf>`（纯内存，实时前台 Agent 进程 `process_cwd(pid)` 最新值）；
+   - `pub terminal_session_cwd: Option<PathBuf>`（纯内存，后台从各 CLI 会话源补采的目录；与 `terminal_agent_cwd` 拆分防 1.5s 乒乓覆写，并在会话切换/解绑/退出/快重启/原地重开时同步清空）。
    - `SidebarAgentEntry` 保持 `Copy` 不变；`AgentListItem`（`src/ui/left_panel/agents.rs`）新增 `pub worktree: Option<String>`。
 
 2. **持久化**（`src/db/workspace_layout.rs` + `src/app/state/workspace_layout.rs`）：
@@ -679,8 +680,9 @@ impl AgentWorktreeBinding {
 |---|---|---|
 | **前台进程 cwd** | `src/event/session.rs` `poll_active_agents_with_tracker` | 拿到 `ForegroundProcess { pid, .. }` 后调用 `platform::process_cwd(pid)`，写入 `pane.terminal_agent_cwd` |
 | **外层 Shell cwd** | 已有 `poll_process_cwds` | 写入 `pane.cwd`（若 Agent 退回 shell 或由 shell `cd` 进入 worktree） |
-| **各 CLI 会话源目录** | `src/event/agent_worktree.rs`（复用 `agent_session` 1.5s 周期） | 按 `kind` 采集已绑定会话的最新工作目录：<br>• `Lx`：查 lx DB `agent_session.cwd`（若非空）<br>• `OpenCode`：查只读 `~/.local/share/opencode/opencode.db` `session_v2.directory`<br>• `Claude`：读 `~/.claude/sessions/<pid>.json` 的 `cwd` 字段<br>• `Codex`：读已匹配 rollout jsonl 首行/最近 `cwd` 字段 |
-| **周期 / 跃迁 Git Worktree 刷新** | `src/event/session.rs` | 当某工作区为 git 仓库且存在至少 1 个活跃 Agent 时：<br>• 任一 Agent 处于 `Working` 时每 **5s** 触发一次 `request_git_refresh`；<br>• 任一 Agent 从 `Working → Idle` 跃迁时立即触发一次 `request_git_refresh`（带 1s 去抖）。 |
+| **各 CLI 会话源目录** | `src/event/agent_worktree.rs`（复用 `agent_session` 1.5s 周期） | 按 `kind` 采集已绑定会话的最新工作目录：<br>• `Lx`：查 lx DB `agent_session.cwd`（若非空）<br>• `OpenCode`：查只读 `~/.local/share/opencode/opencode.db` `session_v2.directory`（含 `session` v1 回退）<br>• `Claude`：读 `~/.claude/sessions/<pid>.json` 的 `cwd` 字段<br>• `Codex`：读已匹配 rollout jsonl 的 `cwd` 字段 |
+| **主仓库跨 linked worktree 外部会话发现** | `src/agent_session/discovery.rs` + `src/db/external_agents.rs` + `src/event/agent_session.rs` | • **主 checkout 扩展、子 worktree 隔离**：非 bare 主仓库发现外部 CLI（OpenCode / Codex / Claude / Antigravity）会话时，同时纳入同仓库存活 linked worktree 及其子目录（含 Claude 子目录 `.jsonl` 按 `cwd` 校验），自动追踪与手动 `Bind session` 共用口径；子 worktree 工作区保持自身目录独立隔离。<br>• **防跨区抢占与单轮 git 缓存**：后台同步按唯一目录缓存 `resolve_git_worktree_scope`，优先调度 linked worktree 分组并同步 `claimed_by_kind`，且主仓库自动同步排除已被同 `kind` 独立子工作区占用的 linked worktree。<br>• **截断 OSC 标题匹配**（`src/agent_session/matcher.rs`）：Level 2 仅对 `osc_norm` 剥离尾部省略号（`…` / `...`）并支持 CJK 显示列宽 `>= 12` 前缀匹配，避免 OpenCode 超 40 字符截断标题断链。 |
+| **周期 / 跃迁 / 新 worktree 信号 Git 刷新** | `src/event/git.rs` + `src/app/update/agent_worktree.rs` | • 已打开 git 仓库按 **5s** 周期及 `Working → Idle` / `FocusGained` / 切工作区（1s 去抖）触发 `request_git_refresh`；<br>• `apply_agent_cwd_signal` 收到偏离当前 checkout（排除 `repo_root` 及无 `.git` 边界的普通子目录）且尚未命中缓存的信号时立即触发 `request_git_refresh`；<br>• `GitRefreshMonitor::pump_requests_with` 在目标 `repo_root` 已处于既有在途刷新时将外部请求登记进 `pending_urgent`，待在途完成后立刻补刷不丢事件。 |
 
 #### 5.2.2 路径归位与自动归属仲裁规则（严格确定性）
 
@@ -699,13 +701,15 @@ impl AgentWorktreeBinding {
    - 遍历属于该 `repo_root` 的所有工作区窗格，若某窗格的 `terminal_agent_worktree` 路径在 `removed` 中，或者 `!path.is_dir()`，清除该绑定并置 `workspace.layout_dirty = true`。
    - 若绑定仍在 `entries` 中，同步刷新其 `branch`（用户在 worktree 内切换分支后侧栏第 3 行同步更新！）。
 3. **规则 A — 强信号目录命中（所有信号源）**：
-   - 对每个工作区中运行中且非 `manual` 锁定的 Agent，依次检查 `[terminal_agent_cwd, terminal_session_cwd, pane.cwd]`（实时前台进程 cwd 优先于静态会话元数据 cwd，防 1.5s 乒乓覆写）；
-   - 若命中某 linked worktree（且该 worktree 不等于当前工作区自身的 `checkout_path`，避免已经在某 linked worktree 工作区里打开时重复绑定自己本身？注意：若用户就在主仓库工作区，命中任意 linked worktree 即绑定；若用户本身打开的就是一个 linked worktree 工作区，只有命中**另一个** linked worktree 或手动绑定才额外显示，避免和上方工作区名重复！），直接更新绑定 `manual = false` 并标 `layout_dirty = true`。
+   - 对每个工作区中运行中且种类一致、非 `manual` 锁定的 Agent，依次检查 `[terminal_agent_cwd, terminal_session_cwd, extra, pane.cwd]`（实时前台进程 cwd 优先于静态会话元数据 cwd，防 1.5s 乒乓覆写）；
+   - 当 `repo_root` 在磁盘上真实存在时，规则 A/B 均过滤掉 `!entry.path.is_dir()` 的已删除未 prune 条目，防止步骤 1 清理后在同帧重绑；
+   - 若命中某 linked worktree（且该 worktree 不等于当前工作区自身的 `checkout_path`），直接更新绑定 `manual = false` 并标 `layout_dirty = true`；
+   - 仅在从旧会话切换到不同 `session_id`、解绑会话或进程快重启时清除非手动（`!manual`）自动绑定；首次 `None -> Some` 补齐会话绑定时保留规则 B/前台 cwd 既有绑定并清空 `terminal_session_cwd` 以触发新会话目录补采。
 4. **规则 B — 新增 worktree 唯一 `Working` 归属**：
-   - 对 `added` 中的每一个新建 worktree，若尚未被规则 A 命中任何 Agent：
-   - 查找归属该 `repo_root`（主仓库工作区）下，当前处于 `AgentState::Working` 或刚在最近 **10s** 内从 `Working → Idle` 的所有运行中 Agent；
-   - 若候选集合长度 **恰好等于 1**，且该 Agent 当前无手动绑定（`!manual`），则自动将该新建 worktree 绑定到这个唯一 Agent 并标 `layout_dirty = true`；
-   - 若候选集合为 0 或 ≥ 2（多 Agent 并行歧义），**保持未绑定、绝不瞎猜**。
+   - 对 `added` 中的每一个存活新建 worktree，若尚未被规则 A 命中任何 Agent：
+   - 统计同仓库**所有**工作区（含 linked worktree 工作区与已绑定 Agent）中当前处于 `AgentState::Working` 或最近 **10s** 内刚结束 `Working` 的活跃总人数作严格歧义守卫；
+   - 仅当全仓库活跃工作 Agent 总数 **恰好等于 1**，且该唯一 Agent 位于主仓库工作区且未绑定时，自动将该新建 worktree 绑定到它并标 `layout_dirty = true`；
+   - 若候选集合为 0 或 ≥ 2（多 Agent 并行歧义），**保持未绑定、绝不瞎猜**（并发场景依赖规则 A 强信号精确归属）。
 
 > **为什么避免在 linked worktree 工作区重复显示自身**：如果左侧栏上方已经切进了子工作区 `fix-auth`，里面所有 Agent 天然就在 `fix-auth` 里；只有当 Agent 在主仓库工作区新建/切入 worktree，或从子工作区又另建/切入另一个 worktree，或用户手动 `Bind worktree` 时，第 3 行才显示 `└─ <worktree>`，信息零冗余。
 
@@ -873,7 +877,9 @@ ALTER TABLE workspace_agent ADD COLUMN worktree_manual INTEGER NOT NULL DEFAULT 
 | **PTY 进程组强杀误杀复用 PID** | 杀错无关进程 | 仅在 `process_start_time(pid) == child_start_time` 或 `process_group_has_members(pid)` 成立时才发组信号；无 `start_time` 时退回 `child.kill()`。 |
 | **孤立 MCP 回收与刚打开同仓库 worktree 竞态** | 误关正在使用的 MCP | `active_roots` 统一按 `repo_root`（canonicalized）去重计算，且仅当旧工作区已从 `state.workspaces` 移除后才生成列表。 |
 | **`/usage` 卡片与 `/recap` 挂在同一条消息上时 `/rewind` 选错顺序** | 撤销了早一条卡片 | `select_latest()` 在 `sequence` 相同时按 `created_at_ms` 倒序比较，后生成的卡片优先被 `/rewind` 命中。 |
-| **外部 CLI worktree 路径规范化差异（macOS `/tmp` vs `/private/tmp`）** | 匹配失败或误判失效 | 所有 worktree 路径入库前与比较前统一走 `canonicalize`（不存在时回退词法规范化）。 |
+| **外部 CLI worktree 路径规范化差异（macOS `/tmp` vs `/private/tmp`）** | 匹配失败或误判失效 | 所有 worktree 路径入库前与比较前统一走 `canonicalize`（已删尾段回退规范化最长存活祖先并保留 Windows 盘符根 `\`）。 |
+| **新建 worktree 落在 5s 缓存空窗或撞上在途 git 刷新** | 自动绑定延迟或漏触发 | `apply_agent_cwd_signal` 对有效偏离目录立即 `request_git_refresh`，且 `GitRefreshMonitor::pump_requests_with` 对既有在途键转入 `pending_urgent` 待完成后补刷。 |
+| **主仓库汇总 linked worktree 会话时与已打开子工作区发生 Level 3 抢占** | 跨工作区会话串号 | 单轮后台同步先解析并缓存 `resolve_git_worktree_scope`，子工作区优先匹配、同步 `claimed_by_kind`，且主仓库排除已被同 `kind` 子工作区占用的 worktree 目录。 |
 | **生产代码突破 1000 行上限** | 违反项目红线 | 严守 §0.4 拆分规划，实施完后执行 `wc -l` 核验每个改动文件 ≤ 1000 行。 |
 
 ### 7.2 关键不变量

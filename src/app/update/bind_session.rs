@@ -65,6 +65,7 @@ pub fn activate_agent_item(state: &mut AppState, pane_id: PaneId) -> bool {
     if let Some(pane) = state.pane_mut_anywhere(pane_id) {
         pane.terminal.clear_title();
         pane.terminal.clear_lx_session_id();
+        pane.terminal_session_cwd = None;
         pane.terminal_agent_exited = false;
         pane.terminal_in_shell = false;
         pane.terminal_agent_command = Some(base_cmd);
@@ -264,12 +265,27 @@ pub fn commit_selected_agent_session(state: &mut AppState) {
     state.bind_session_scroll_drag = None;
 
     let new_session_id = chosen.id.clone();
+    let session_changed = prev_session_id.as_deref() != Some(new_session_id.as_str());
+    let switched_from_other_session = prev_session_id
+        .as_deref()
+        .is_some_and(|prev| prev != new_session_id.as_str());
     if let Some(pane) = state
         .workspaces
         .get_mut(workspace_idx)
         .and_then(|ws| ws.tabs.get_mut(tab_idx))
         .and_then(|t| t.pane_mut(pane_id))
     {
+        if session_changed {
+            pane.terminal_session_cwd = None;
+            if switched_from_other_session
+                && pane
+                    .terminal_agent_worktree
+                    .as_ref()
+                    .is_some_and(|(wt_kind, b)| *wt_kind == kind && !b.manual)
+            {
+                pane.terminal_agent_worktree = None;
+            }
+        }
         pane.set_agent_session(
             kind,
             Some(AgentSessionBinding {
@@ -315,6 +331,14 @@ pub fn unbind_agent_session(
         return;
     }
     pane_state.set_agent_session(kind, None);
+    pane_state.terminal_session_cwd = None;
+    if pane_state
+        .terminal_agent_worktree
+        .as_ref()
+        .is_some_and(|(wt_kind, b)| *wt_kind == kind && !b.manual)
+    {
+        pane_state.terminal_agent_worktree = None;
+    }
     if kind == AgentKind::Lx {
         pane_state.terminal.clear_lx_session_id();
     }
@@ -347,17 +371,30 @@ pub fn sync_pane_agent_session(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let (next_title, keep_manual) = if let Some(current) = pane.bound_session(kind)
+    let prev_session_id = pane.bound_session_id(kind).map(str::to_string);
+    let (next_title, keep_manual, session_changed) = if let Some(current) = pane.bound_session(kind)
         && current.session_id == session_id
     {
         let merged_title = clean_title.or_else(|| current.title.clone());
         if current.title == merged_title {
             return false;
         }
-        (merged_title, current.manual)
+        (merged_title, current.manual, false)
     } else {
-        (clean_title, false)
+        (clean_title, false, true)
     };
+    if session_changed {
+        pane.terminal_session_cwd = None;
+        // 仅在从旧会话切换到不同会话时清掉自动 worktree 绑定；首次补齐 `None -> Some` 时保留规则 B/前台 cwd 已有绑定。
+        if prev_session_id.is_some()
+            && pane
+                .terminal_agent_worktree
+                .as_ref()
+                .is_some_and(|(wt_kind, b)| *wt_kind == kind && !b.manual)
+        {
+            pane.terminal_agent_worktree = None;
+        }
+    }
     pane.set_agent_session(
         kind,
         Some(AgentSessionBinding {

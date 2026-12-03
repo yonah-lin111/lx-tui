@@ -1,8 +1,10 @@
 # 代码与文档评审报告（review.md）
 
-- **评审范围**：分支 `feat/agent-worktree-binding-cleanup-and-lx-usage`（对比基线 `merge-base dev HEAD` = `7cba7c74`，截至提交 `c6f7f6b7`），涵盖 Phase 1（关闭 Agent 资源释放与全应用退出清理）、Phase 2（移除底部缓存命中 + `/usage` 命令与 `/rewind` + `◆ Usage` 系统事件卡）、Phase 3（左侧栏 Agents Git Worktree 绑定、多信号自动探测与 2/3 行混排渲染）以及 `design.md` / `task.md` / `AGENTS.md` 规范合规性。
+- **评审范围**：
+  - 第一轮：分支 `feat/agent-worktree-binding-cleanup-and-lx-usage`（基线 `7cba7c74` 至 `c6f7f6b7`），涵盖 Phase 1–3 与规范合规性（`P0-1`–`P0-4`、`P1-1`–`P1-13`、`P2-1`–`P2-8`、`P3-1`–`P3-6`）。
+  - 第二轮：分支 `fix/agent-worktree-auto-bind`（基线 `dev` = `dcf5d451`，评审提交 `98ce6bc9`），涵盖跨 linked worktree 外部会话发现、OpenCode 省略号截断 OSC 标题匹配、同步分组排序与未缓存 `cwd` 即时刷新（`P1-14`–`P1-19`、`P2-9`–`P2-12`、`P3-7`–`P3-8`）。
 - **排序说明**：按严重度由高到低排列（`P0` → `P1` → `P2` → `P3`），每项列出关键点、错误原因与修复方案。
-- **当前状态**：**`P0`–`P3` 全部条目已修复并合入 `dev`**（`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 全绿，受影响模块测试全部通过，全部修改生产文件 `<= 999` 行、测试文件 `<= 1498` 行，生产代码零 `unwrap()`/`expect()`；已清理原 worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage`、分支 `feat/agent-worktree-binding-cleanup-and-lx-usage` 与对应隔离库）。
+- **当前状态**：第一轮 `P0`–`P3` 已合入 `dev`；**第二轮（`fix/agent-worktree-auto-bind`）`P1-14`–`P3-8` 全部已修复并验证通过**（`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 全绿，受影响模块 79 项测试全绿，无 `P0` 缺陷）。
 
 ---
 
@@ -211,6 +213,71 @@
   - 为 `SessionEnd` 派发设定独立短超时（如 350ms），超时后无条件继续对 `streams.hooks.engines` 全部缓存引擎执行 `engine.shutdown().await`。
 - **状态**：**已修复**
 
+### P1-14：`is_same_or_under_normalized_path` 在 `base` 为空串时误匹配任意绝对路径
+- **关键点**：
+  - `src/db/external_agents.rs:50-58, 153-157`
+  - `src/agent_session/discovery.rs:213-218`
+- **错误原因**：
+  - `candidate.strip_prefix("")` 恒返回 `Some(candidate)`，随后 `rest.starts_with('/') || rest.starts_with('\\')` 对任意 Unix 绝对路径或 Windows 根路径均成立，导致 `is_same_or_under_normalized_path("/other/repo", "") == true`；且 `list_opencode_sessions_in_scope` 与 `SessionDirScope::new` 未过滤规范化后的空路径。
+- **修复方案**：
+  - 在 `is_same_or_under_normalized_path` 入口处加入 `if base.is_empty() { return candidate.is_empty(); }` 守卫，并在 `SessionDirScope::new` 与 `list_opencode_sessions_in_scope` 过滤空规范化路径。
+- **状态**：**已修复**
+
+### P1-15：`discover_claude_sessions_in_scope` 遗漏 linked worktree 子目录的 `.jsonl` 会话文件
+- **关键点**：
+  - `src/agent_session/discovery.rs:380-400`
+  - `src/agent_session/discovery/tests.rs:163-179`
+- **错误原因**：
+  - Claude 按完整启动目录编码为 `~/.claude/projects/<encode(cwd)>/<session-id>.jsonl`，`discover_claude_sessions_in_scope` 仅遍历 `scope.all_roots()`（主目录及各 linked worktree 根），漏扫 `<linked_worktree>/<subdir>` 编码目录；当子目录会话超出 `history.jsonl` 2 MiB 尾部窗口或依赖 `.jsonl` 内 `summary` 标题时会彻底丢失。
+- **修复方案**：
+  - 除精确扫描 `scope.all_roots()` 对应的项目目录外，对 `projects_dir` 中以 `format!("{encoded_wt}-")` 开头的子目录读取 `.jsonl` 内 `cwd` 字段（单趟同时提取 `cwd` 与 `title`），通过 `scope.matches(Path::new(&cwd))` 精确归属，避免 `-wt-1` 误命中 `-wt-1-extra`。
+- **状态**：**已修复**
+
+### P1-16：`ws.git == None` 冷启动排序失效，且主仓库 Level 3 仍可跨工作区抢占已打开 linked worktree 的活跃会话
+- **关键点**：
+  - `src/event/agent_session.rs:208-221, 291-294, 356-389`
+  - `src/agent_session/matcher.rs:313-390`
+- **错误原因**：
+  - `maybe_schedule_sync` 仅依赖 `ws.git.is_linked` 判定子工作区，冷启动 `ws.git == None` 时退化为路径长度排序，若 linked worktree 路径短于主仓库则主仓库先执行并抢占会话；
+  - 即使 linked worktree 先执行，当其因多窗格并发歧义、冷启动建基线、`restoring_agent`/`pending_launch` 或 `Idle` 未产出 `updates` 时，活跃会话未进 `claimed_by_kind`，主仓库后续仍会拉入该 worktree 会话并通过 Level 3 误抢。
+- **修复方案**：
+  - 在 `spawn_blocking` 内基于 `git::list_worktrees` + `git::checkout`（按唯一目录去重缓存）精确识别 `is_linked` 并排序；
+  - 主仓库自动同步扩展 linked worktree 作用域时，排除当前已作为独立子工作区打开且持有同 `kind` 存活/过渡态 Agent 的 linked worktree 目录（手动 `Bind session` 仍展示全部 linked worktree），彻底消除跨区 Level 3 抢占。
+- **状态**：**已修复**
+
+### P1-17：会话切换、解绑、退出与快重启未清理 `terminal_session_cwd` 与自动 worktree 绑定，导致残留旧绑定或跳过新信号
+- **关键点**：
+  - `src/app/update/bind_session.rs:65-81, 290-371`
+  - `src/app/update/pane/runtime.rs:39-68, 162-230, 295-381`
+  - `src/event/session.rs:315-333`
+  - `src/event/agent_worktree.rs:187-194`
+- **错误原因**：
+  - `sync_pane_agent_session`（切到不同 `session_id`）、`commit_selected_agent_session`（手动换绑重启）、`unbind_agent_session`、`feed_pane`（`OSC 777;lx-session` 切会话或 `/new`）、`update_pane_agent`（退出/跨类重开）、`activate_agent_item` 与 `apply_polled_pane_agent`（300ms 快重启）未清空 `pane.terminal_session_cwd`，且切换/解绑会话时未清除非手动（`manual == false`）的旧自动 worktree 绑定。
+  - 结果：解绑或切回主仓库会话后滞留的 `terminal_session_cwd` 会在下次 git 刷新把旧 `wt_A` 重新绑回；而换绑同 worktree 新会话时，`apply_cwd_updates` 又因 `pane.terminal_session_cwd == Some(&update.cwd)` 跳过 `apply_agent_cwd_signal`。
+- **修复方案**：
+  - 在上述所有会话变更/解绑/退出/快重启/原地重开路径统一清空 `pane.terminal_session_cwd = None`；在切换到不同 `session_id` 或解绑会话时同步清除非手动（`!manual`）的 `terminal_agent_worktree`（保留手动绑定）。
+- **状态**：**已修复**
+
+### P1-18：`GitRefreshMonitor::pump_requests_with` 在 `repo_root` 处于 `inflight` 时静默丢弃外部 `request_git_refresh`
+- **关键点**：
+  - `src/event/git.rs:308-315`
+  - `src/app/update/agent_worktree.rs:119-124`
+- **错误原因**：
+  - 当 5s 周期刷新在新建 worktree 前发起且仍在途时，`apply_agent_cwd_signal` 触发的 `request_git_refresh` 命中 `if !self.inflight.insert(query_key.clone()) { continue; }` 被直接丢弃；随后 `terminal_session_cwd` 已不变，无法再次触发补刷，绑定被迫推迟到下一周期。
+- **修复方案**：
+  - 在 `pump_requests_with` 中区分本批重复键与既有在途键：对已处于 `inflight`（非本批刚派发）的请求，登记进 `pending_urgent`（保留最早到期时间），待在途任务 `finish_refresh` 后立即补发一次最新刷新。
+- **状态**：**已修复**
+
+### P1-19：`sync_agent_worktrees_on_git_refresh` 清理磁盘已删除的 worktree 后，规则 A/B 同帧将其重新绑定
+- **关键点**：
+  - `src/app/update/agent_worktree.rs:52-73, 216-243, 254-274, 284-334`
+  - `src/git/mod.rs:148-172`
+- **错误原因**：
+  - `git worktree list --porcelain` 在目录被 `rm -rf` 但尚未 `git worktree prune` 时仍保留该记录；步骤 1 通过 `alive_on_disk = !repo_dir_exists || binding.path.is_dir()` 清掉失效绑定后，步骤 2/3（及 `apply_agent_cwd_signal`）未校验 `entry.path.is_dir()`，会立刻按残留 cwd 在同帧把刚删掉的 worktree 重新绑回。
+- **修复方案**：
+  - 当 `repo_root.is_dir()` 为真时，规则 A/B 与 `apply_agent_cwd_signal` 过滤掉 `!entry.path.is_dir()` 的失效 worktree 条目（保留 `repo_root` 不存在时的纯路径单元测试兼容）。
+- **状态**：**已修复**
+
 ---
 
 ## P2 — 中等逻辑一致性、索引漂移与边界缺陷
@@ -263,6 +330,30 @@
 - **修复方案**：当 `inner_width < 21` 时 `build_tables_markdown` 自动切换为无边框紧凑 Markdown 列表格式。
 - **状态**：**已修复**
 
+### P2-9：`apply_agent_cwd_signal` 缺少窗格存在性与 Agent 种类守卫，且对 `repo_root` 与普通子目录误触发 `request_git_refresh`
+- **关键点**：`src/app/update/agent_worktree.rs:98-146`
+- **错误原因**：`pane_anywhere` 缺失或 `pane.agent` 已退出/已切换种类时仍可能触发 `request_git_refresh` 或错误返回 `true` 并标脏布局；未命中缓存时仅比对 `!same_checkout_path(cwd, &checkout_path)`，导致 linked 工作区回跳主根 `repo_root` 或进入 `/repo/src` 等普通子目录也无条件拉起 `git worktree list`。
+- **修复方案**：入口先校验 `pane_anywhere` 存在且 `pane.agent` 种类与 `kind` 一致；补刷条件排除 `repo_root`，对磁盘上真实存在且位于 `checkout_path` 内的子目录仅在检测到独立 `.git` 边界时触发刷新。
+- **状态**：**已修复**
+
+### P2-10：后台同步重复拉起 `git` 子进程、`resolve_main_linked_worktrees` 未排除 bare/prunable 条目、`limit == 0` 越界与路径规范化边界
+- **关键点**：`src/event/agent_session.rs:356-389`、`src/agent_session/discovery.rs:175-200`、`src/db/external_agents.rs:33-47, 185-204`
+- **错误原因**：同仓库多 Agent 种类在单轮 1.5s 同步内重复执行 `git worktree list`；`resolve_main_linked_worktrees` 未跳过 `bare` 主仓库与磁盘已删（prunable）worktree；`list_opencode_sessions_in_scope` 在 `limit == 0` 时先 push 后 break 多返回 1 条；`normalize_fs_path` 对已删子路径未对最长存活祖先 canonicalize 且 Windows 盘符根会剥掉尾随 `\`。
+- **修复方案**：单轮后台同步按唯一 `cwd` 缓存 git worktree 解析结果；`resolve_main_linked_worktrees` 排除 bare 主项并校验 `entry.path.is_dir()`；`list_opencode_sessions_in_scope` 前置 `limit == 0` 早退；增强 `normalize_fs_path` 支持最长存活祖先规范化与 Windows 盘符根保留。
+- **状态**：**已修复**
+
+### P2-11：`maybe_schedule_sync` 用 `pane.cwd` 覆盖工作区根导致分组错位，且 `restoring_agent`/`pending_launch` 误清 `last_seen_ts` 基线
+- **关键点**：`src/event/agent_session.rs:247-249, 284-295, 328-331`
+- **错误原因**：优先使用 `pane.cwd` 而非 `workspace_cwd_for_pane` 导致窗格 `cd` 进子目录或跨目录时拆桶/混桶，并使 `Lx` 传入漂移目录；重启宽限期内 `continue` 使该分组临时缺席 `grouped`，导致 `last_seen_ts.retain` 误删基线。
+- **修复方案**：分组优先取 `workspace_cwd_for_pane(pane_id)`（缺失时回退 `pane.cwd`），`Lx` 传入 `repo_key`；单独收集含 `restoring_agent`/`pending_launch` 的存活键集保留 `last_seen_ts`。
+- **状态**：**已修复**
+
+### P2-12：`discover_sessions` 遗漏 `AgentKind::Antigravity` 的跨 linked worktree 发现
+- **关键点**：`src/agent_session/discovery.rs:86-95, 427-452, 771-803`、`src/db/external_agents.rs:244-301`
+- **错误原因**：`OpenCode`/`Codex`/`Claude` 已支持主仓库纳入 linked worktree 会话，`Antigravity` 仍走单目录精确匹配。
+- **修复方案**：新增 `list_agy_sessions_in_scope` 与 `discover_agy_sessions_in_scope` 并在 `discover_sessions` 接入 `resolve_main_linked_worktrees`，保持全部外部 CLI Agent 一致。
+- **状态**：**已修复**
+
 ---
 
 ## P3 — 低危细节、规范卫生与文档同步
@@ -308,4 +399,18 @@
 - **修复方案**：
   - 同步更新 `design.md` 与 `task.md`（追加 Phase 5 Review 修复清单）；
   - 随各项 `P0`–`P3` 修复补齐对应单元测试与集成验证。
+- **状态**：**已修复**
+
+### P3-7：`title_matches` 对数据库标题过度剥离省略号及 CJK 短截断标题匹配精度
+- **关键点**：`src/agent_session/matcher.rs:123-149, 246-258`
+- **错误原因**：`discovery.rs` 不会给库内标题追加省略号，对 `s_norm` 剥离 `...` 会导致原始标题以 `...` 结尾时误匹配其他前缀相同的会话；仅以字符数 `>= 12` 判定截断前缀，对按显示宽度截断的短 CJK 标题（如 8–11 个汉字 + `…`）可能漏匹配。
+- **修复方案**：仅对 `osc_norm` 剥离截断省略号；检测到截断省略号时同时按字符数或显示列宽 `>= 12` 放行前缀匹配，并在候选排序中优先匹配完整标题与去省略号精确相等的候选。
+- **状态**：**已修复**
+
+### P3-8：补充第二轮边界回归测试并同步更新 `design.md` / `task.md`
+- **关键点**：
+  - `docs/feature/agent-worktree-binding-cleanup-and-lx-usage/{design.md,task.md,review.md}`
+  - `src/agent_session/discovery/tests.rs`、`src/agent_session/tests.rs`、`src/event/agent_session/tests.rs`、`src/event/git/tests.rs`、`src/app/update/agent_worktree/tests.rs`
+- **错误原因**：第二轮新增能力与上述 `P1-14`–`P3-7` 边界尚未同步至特性设计/任务文档，且缺少对应边界单测覆盖。
+- **修复方案**：随各项修复补齐全部边界单元测试，并同步更新 `design.md`、`task.md`（追加 Phase 6）与 `review.md` 状态。
 - **状态**：**已修复**

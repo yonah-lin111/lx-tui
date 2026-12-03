@@ -328,6 +328,16 @@ pub(crate) fn apply_polled_pane_agent(
                         changed = true;
                         fast_restart_cleared_session = true;
                     }
+                    target.terminal_session_cwd = None;
+                    if target
+                        .terminal_agent_worktree
+                        .as_ref()
+                        .is_some_and(|(wt_kind, b)| *wt_kind == snap.kind && !b.manual)
+                    {
+                        target.terminal_agent_worktree = None;
+                        changed = true;
+                        fast_restart_cleared_session = true;
+                    }
                     target.terminal.clear_lx_session_id();
                 }
             }

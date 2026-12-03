@@ -42,9 +42,22 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
         if is_running_lx {
             match session_update {
                 Some(session_id) => {
+                    let prev_id = pane.bound_session_id(AgentKind::Lx).map(str::to_string);
+                    let session_changed = prev_id.as_deref() != Some(session_id.as_str());
                     let keep_manual = pane
                         .bound_session(AgentKind::Lx)
                         .is_some_and(|b| b.session_id == session_id && b.manual);
+                    if session_changed {
+                        pane.terminal_session_cwd = None;
+                        if prev_id.is_some()
+                            && pane
+                                .terminal_agent_worktree
+                                .as_ref()
+                                .is_some_and(|(wt_kind, b)| *wt_kind == AgentKind::Lx && !b.manual)
+                        {
+                            pane.terminal_agent_worktree = None;
+                        }
+                    }
                     pane.terminal_agent_session = Some((
                         AgentKind::Lx,
                         AgentSessionBinding {
@@ -55,12 +68,20 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
                     ));
                 }
                 None => {
+                    pane.terminal_session_cwd = None;
                     if pane
                         .terminal_agent_session
                         .as_ref()
                         .is_some_and(|(kind, _)| *kind == AgentKind::Lx)
                     {
                         pane.terminal_agent_session = None;
+                    }
+                    if pane
+                        .terminal_agent_worktree
+                        .as_ref()
+                        .is_some_and(|(wt_kind, b)| *wt_kind == AgentKind::Lx && !b.manual)
+                    {
+                        pane.terminal_agent_worktree = None;
                     }
                 }
             }
@@ -194,6 +215,7 @@ pub fn update_pane_agent(
                 pane.terminal_agent_exited = false;
             }
             pane.terminal_agent_cwd = None;
+            pane.terminal_session_cwd = None;
             pane.terminal_agent_pid = None;
             pane.agent = None;
             pane.terminal.clear_lx_cwd();
@@ -221,6 +243,9 @@ pub fn update_pane_agent(
                 }
             }
             // 手动绑定的 worktree 随标题一起迁移到新 Agent 种类；自动探测绑定在退出重开或跨类切换时清空。
+            if was_exited || previous_kind.is_some_and(|prev| prev != next.kind) {
+                pane.terminal_session_cwd = None;
+            }
             if let Some((wt_kind, wt_binding)) = pane.terminal_agent_worktree.take() {
                 if wt_binding.manual {
                     pane.terminal_agent_worktree = Some((next.kind, wt_binding));

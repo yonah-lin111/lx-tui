@@ -305,11 +305,24 @@ impl GitRefreshMonitor {
     ) where
         F: Fn(&Path) -> update::GitRefresh + Clone + Send + 'static,
     {
+        let mut dispatched_in_pass = HashSet::new();
         for cwd in update::take_git_requests(state) {
             let query_key = query_key_for_cwd(state, &cwd);
             if !self.inflight.insert(query_key.clone()) {
+                // 若该键在进入本批前已处于在途刷新（如 5s 周期刷新早于新建 worktree 发起），
+                // 登记进 pending_urgent 以便当前在途完成后立刻补刷，避免丢弃最新变更。
+                if !dispatched_in_pass.contains(&query_key) {
+                    self.pending_urgent
+                        .entry(query_key)
+                        .and_modify(|(cur_at, cur_cwd)| {
+                            *cur_at = (*cur_at).min(now);
+                            *cur_cwd = cwd.clone();
+                        })
+                        .or_insert((now, cwd));
+                }
                 continue;
             }
+            dispatched_in_pass.insert(query_key.clone());
             self.last_refresh_at.insert(query_key.clone(), now);
             let sender = sender.clone();
             let resolver = resolver.clone();

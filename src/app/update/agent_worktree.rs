@@ -48,7 +48,7 @@ fn match_pane_linked_worktree<'a>(
     })
 }
 
-/// 在 `entries` 中寻找包含 `candidate` 的最长 linked worktree 前缀（排除主 checkout 与 bare）。
+/// 在 `entries` 中寻找包含 `candidate` 的最长 linked worktree 前缀（排除主 checkout、bare 与磁盘已删条目）。
 pub fn match_linked_worktree<'a>(
     candidate: &Path,
     repo_root: &Path,
@@ -56,12 +56,16 @@ pub fn match_linked_worktree<'a>(
 ) -> Option<&'a git::WorktreeEntry> {
     let cand = canon_path(candidate);
     let root = canon_path(repo_root);
+    let repo_dir_exists = root.is_dir();
     let mut best: Option<(usize, &'a git::WorktreeEntry)> = None;
     for entry in entries {
         if entry.is_bare || same_checkout_path(&entry.path, &root) {
             continue;
         }
         let entry_path = canon_path(&entry.path);
+        if repo_dir_exists && !entry_path.is_dir() {
+            continue;
+        }
         if cand == entry_path || cand.starts_with(&entry_path) {
             let depth = entry_path.as_os_str().len();
             if best.is_none_or(|(best_depth, _)| depth > best_depth) {
@@ -70,6 +74,33 @@ pub fn match_linked_worktree<'a>(
         }
     }
     best.map(|(_, entry)| entry)
+}
+
+/// 判断未命中缓存的 `cwd` 信号是否值得立即触发一次 `request_git_refresh`：
+/// 排除当前 checkout 根与主仓库根，且对磁盘上真实存在、位于当前 checkout 内部的目录，
+/// 仅在路径链上出现独立 `.git` 边界（嵌套 linked worktree）时刷新，放过 `/repo/src` 等普通子目录。
+fn should_request_git_refresh_for_cwd(cwd: &Path, checkout_path: &Path, repo_root: &Path) -> bool {
+    if same_checkout_path(cwd, checkout_path) || same_checkout_path(cwd, repo_root) {
+        return false;
+    }
+    if cwd.is_dir() {
+        let cand = canon_path(cwd);
+        let checkout = canon_path(checkout_path);
+        if cand.starts_with(&checkout) {
+            let mut cur = cand.as_path();
+            while cur != checkout.as_path() {
+                if cur.join(".git").exists() {
+                    return true;
+                }
+                let Some(parent) = cur.parent() else {
+                    break;
+                };
+                cur = parent;
+            }
+            return false;
+        }
+    }
+    true
 }
 
 /// 更新某个运行中 Agent 的实时 `cwd` 信号，并在命中外部 linked worktree 时自动绑定。
@@ -89,28 +120,41 @@ pub fn apply_agent_cwd_signal(
     let Some(git_meta) = state.workspaces[ws_idx].git.clone() else {
         return false;
     };
+    let Some(pane) = state.pane_anywhere(pane_id) else {
+        return false;
+    };
+    if pane.agent.as_ref().is_none_or(|snap| snap.kind != kind) {
+        return false;
+    }
+    if pane.bound_worktree(kind).is_some_and(|b| b.manual) {
+        return false;
+    }
     let entries = state
         .repo_worktrees
         .get(&git_meta.repo_root)
         .or_else(|| state.repo_worktrees.get(&canon_path(&git_meta.repo_root)))
         .cloned()
         .unwrap_or_default();
-    if entries.is_empty() {
-        return false;
-    }
-    let Some(pane) = state.pane_mut_anywhere(pane_id) else {
+    let matched = if entries.is_empty() {
+        None
+    } else {
+        match_pane_linked_worktree(
+            pane,
+            &git_meta.checkout_path,
+            &git_meta.repo_root,
+            &entries,
+            Some(cwd),
+        )
+        .cloned()
+    };
+    let Some(matched) = matched else {
+        // 新建 worktree 可能尚未进入 5s 周期缓存：收到有效偏离目录信号时立即补刷一次 git。
+        if should_request_git_refresh_for_cwd(cwd, &git_meta.checkout_path, &git_meta.repo_root) {
+            super::worktree::request_git_refresh(state, &git_meta.checkout_path);
+        }
         return false;
     };
-    if pane.bound_worktree(kind).is_some_and(|b| b.manual) {
-        return false;
-    }
-    let Some(matched) = match_pane_linked_worktree(
-        pane,
-        &git_meta.checkout_path,
-        &git_meta.repo_root,
-        &entries,
-        Some(cwd),
-    ) else {
+    let Some(pane) = state.pane_mut_anywhere(pane_id) else {
         return false;
     };
     let next_path = canon_path(&matched.path);
@@ -270,7 +314,10 @@ pub fn sync_agent_worktrees_on_git_refresh(
     //    全部计入活跃工作人数作歧义守卫，仅当全仓库活跃工作 Agent 恰好 1 人且位于主工作区未绑定时归属。
     let unassigned_added: Vec<&git::WorktreeEntry> = added
         .into_iter()
-        .filter(|entry| !bound_paths_in_pass.contains(&canon_path(&entry.path)))
+        .filter(|entry| {
+            (!repo_dir_exists || entry.path.is_dir())
+                && !bound_paths_in_pass.contains(&canon_path(&entry.path))
+        })
         .collect();
     if unassigned_added.len() == 1 && (!prev_linked.is_empty() || !prev_entries.is_empty()) {
         let entry = unassigned_added[0];
