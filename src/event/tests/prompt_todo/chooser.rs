@@ -322,7 +322,7 @@ fn add_todo_chooser_renders_single_and_merged_groups_and_clicks_member_rows() {
         "{texts:?}"
     );
     assert!(
-        texts.iter().any(|l| l.contains("    └─ P2 Two B")),
+        texts.iter().any(|l| l.contains("    └─ Two B")),
         "{texts:?}"
     );
     assert!(
@@ -330,11 +330,11 @@ fn add_todo_chooser_renders_single_and_merged_groups_and_clicks_member_rows() {
         "{texts:?}"
     );
     assert!(
-        texts.iter().any(|l| l.contains("    ├─ P1 Three B")),
+        texts.iter().any(|l| l.contains("    ├─ Three B")),
         "{texts:?}"
     );
     assert!(
-        texts.iter().any(|l| l.contains("    └─ P2 Three C")),
+        texts.iter().any(|l| l.contains("    └─ Three C")),
         "{texts:?}"
     );
     assert!(
@@ -342,15 +342,15 @@ fn add_todo_chooser_renders_single_and_merged_groups_and_clicks_member_rows() {
         "{texts:?}"
     );
     assert!(
-        texts.iter().any(|l| l.contains("    ├─ P1 Five B")),
+        texts.iter().any(|l| l.contains("    ├─ Five B")),
         "{texts:?}"
     );
     assert!(
-        texts.iter().any(|l| l.contains("    └─ P2 Five C (+2)")),
+        texts.iter().any(|l| l.contains("    └─ Five C (+2)")),
         "{texts:?}"
     );
 
-    // 点击 5 条合并组第 3 行（`    └─ P2 Five C (+2)`）应命中并绑定整组 grp-5。
+    // 点击 5 条合并组第 3 行（`    └─ Five C (+2)`）应命中并绑定整组 grp-5。
     let area = ui::right_panel::prompt::frame::prompt_main_rect(geo.view.right_panel, &state);
     let lay = ui::right_panel::prompt::slash_layout(&state.prompt, area).expect("slash layout");
     let &(five_c_y, _) = rows

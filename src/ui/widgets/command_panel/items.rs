@@ -72,12 +72,7 @@ pub(super) fn tree_row_width(item: &CommandItem<'_>) -> Option<usize> {
     let w0 = status.width() + 1 + badge.width() + line1_w + tag_w;
     let sub_width = |sub: Option<TreeSubLine<'_>>| {
         sub.map_or(0, |line| {
-            let badge_w = if line.badge.is_empty() {
-                0
-            } else {
-                line.badge.width() + 1
-            };
-            line.prefix.width() + badge_w + line.text.width() + line.suffix.width()
+            line.prefix.width() + line.text.width() + line.suffix.width()
         })
     };
     Some(w0.max(sub_width(*sub1)).max(sub_width(*sub2)))
@@ -417,12 +412,6 @@ fn render_item(
                 }
                 if !sub.prefix.is_empty() {
                     sub_spans.push(Span::styled(sub.prefix, *prefix_style));
-                }
-                if !sub.badge.is_empty() {
-                    sub_spans.push(Span::styled(sub.badge, sub.badge_style));
-                    if !sub.text.is_empty() || !sub.suffix.is_empty() {
-                        sub_spans.push(Span::raw(" "));
-                    }
                 }
                 let used: usize = sub_spans.iter().map(|span| span.content.width()).sum();
                 let sub_rem = available.saturating_sub(used);

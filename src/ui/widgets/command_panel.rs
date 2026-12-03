@@ -36,9 +36,6 @@ pub const TREE_ROW_MIN_LINE1_WIDTH: usize = 4;
 pub struct TreeSubLine<'a> {
     /// 行首固定前缀（单条续行 `"    "`；聚合组子项 `"    ├─ "` / `"    └─ "`）。
     pub prefix: &'a str,
-    /// 可选子成员优先级徽标（单条续行为 `""`，聚合组子项为 `"P0"`..`"P3"`）。
-    pub badge: &'a str,
-    pub badge_style: Style,
     pub text: &'a str,
     /// 可选尾部溢出提示（如 `" (+2)"`，无溢出为 `""`）。
     pub suffix: &'a str,

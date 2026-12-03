@@ -236,11 +236,11 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
             priority: TodoPriority::P0,
             members: vec![
                 TodoChooserMember {
-                    priority: TodoPriority::P0,
+                    priority: TodoPriority::P2,
                     text: "two a".into(),
                 },
                 TodoChooserMember {
-                    priority: TodoPriority::P2,
+                    priority: TodoPriority::P0,
                     text: "two b".into(),
                 },
             ],
@@ -301,10 +301,8 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
             line1,
             sub1: Some(TreeSubLine {
                 prefix: "    ",
-                badge: "",
                 text,
                 suffix: "",
-                ..
             }),
             sub2: None,
             text_style,
@@ -319,10 +317,8 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
             line1: "two a",
             sub1: Some(TreeSubLine {
                 prefix: "    └─ ",
-                badge: "P2",
                 text: "two b",
                 suffix: "",
-                ..
             }),
             sub2: None,
             ..
@@ -336,17 +332,13 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
             line1: "first member",
             sub1: Some(TreeSubLine {
                 prefix: "    ├─ ",
-                badge: "P1",
                 text: "second member",
                 suffix: "",
-                ..
             }),
             sub2: Some(TreeSubLine {
                 prefix: "    └─ ",
-                badge: "P2",
                 text: "third member",
                 suffix: " (+2)",
-                ..
             }),
             ..
         }
@@ -372,7 +364,7 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
         .position(|l| l.contains("[ ] P0 two a"))
         .expect("2-member head");
     assert!(
-        rendered[two_head + 1].contains("    └─ P2 two b"),
+        rendered[two_head + 1].contains("    └─ two b"),
         "{rendered:?}"
     );
     let p0_col = rendered[two_head].find("P0").expect("P0 col");
@@ -389,11 +381,11 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
         .position(|l| l.contains("[ ] P0 first member"))
         .expect("5-member head");
     assert!(
-        rendered[five_head + 1].contains("    ├─ P1 second member"),
+        rendered[five_head + 1].contains("    ├─ second member"),
         "{rendered:?}"
     );
     assert!(
-        rendered[five_head + 2].contains("    └─ P2 third member (+2)"),
+        rendered[five_head + 2].contains("    └─ third member (+2)"),
         "{rendered:?}"
     );
 }
@@ -546,10 +538,8 @@ fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
             sub1:
                 Some(TreeSubLine {
                     prefix,
-                    badge: "",
                     text: line2,
                     suffix: "",
-                    ..
                 }),
             sub2: None,
             ..

@@ -1,4 +1,4 @@
-//! `CommandItem::TreeRow` 绑定方括号、标签渲染、子行徽标与宽度预算测试。
+//! `CommandItem::TreeRow` 绑定方括号、标签渲染、子行与宽度预算测试。
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -50,15 +50,11 @@ fn tree_row_width_accounts_for_bind_tag_and_sub_lines() {
         bind_tag_style: Style::default(),
         sub1: Some(TreeSubLine {
             prefix: "    ├─ ",
-            badge: "P1",
-            badge_style: style::accent(),
             text: "mid",
             suffix: "",
         }),
         sub2: Some(TreeSubLine {
             prefix: "    └─ ",
-            badge: "P2",
-            badge_style: style::muted(),
             text: "longer child",
             suffix: " (+2)",
         }),
@@ -74,7 +70,7 @@ fn tree_row_width_accounts_for_bind_tag_and_sub_lines() {
         w_tag,
         w_base + COLUMN_GAP + text::TODO_CHOOSER_TAG_CURRENT.len()
     );
-    assert_eq!(w_subs, "    └─ P2 longer child (+2)".chars().count());
+    assert_eq!(w_subs, "    └─ longer child (+2)".chars().count());
     assert_eq!(item_height(&base), 1);
     assert_eq!(item_height(&with_subs), 3);
 }
@@ -112,15 +108,11 @@ fn tree_row_renders_colored_brackets_bind_tag_and_preserves_selection_bg() {
             bind_tag_style: style::todo_chooser_bound_tag(),
             sub1: Some(TreeSubLine {
                 prefix: "    ├─ ",
-                badge: "P1",
-                badge_style: style::todo_priority_badge(TodoPriority::P1, TodoStatus::Todo),
                 text: "mid",
                 suffix: "",
             }),
             sub2: Some(TreeSubLine {
                 prefix: "    └─ ",
-                badge: "P2",
-                badge_style: style::todo_priority_badge(TodoPriority::P2, TodoStatus::Todo),
                 text: "tail",
                 suffix: " (+2)",
             }),
@@ -174,7 +166,7 @@ fn tree_row_renders_colored_brackets_bind_tag_and_preserves_selection_bg() {
     assert_eq!(buf[(tag0_x, y0)].fg, accent_fg);
     assert_eq!(buf[(tag0_x, y0)].bg, sel_bg);
 
-    // 第 2 项（BoundOther，3 行合并组）：首行右对齐 `[bound]`，次/三行对齐 P0 并带各自 P(n) 与 (+2)。
+    // 第 2 项（BoundOther，3 行合并组）：首行右对齐 `[bound]`，次/三行对齐 P0（无子行徽标）并带 (+2)。
     let y1 = y0 + 1;
     let row1 = row_text(&buf, lay.rect, y1);
     assert!(row1.contains("[ ] P0 head"), "{row1:?}");
@@ -195,14 +187,14 @@ fn tree_row_renders_colored_brackets_bind_tag_and_preserves_selection_bg() {
     );
 
     let sub1_row = row_text(&buf, lay.rect, y1 + 1);
-    assert!(sub1_row.contains("    ├─ P1 mid"), "{sub1_row:?}");
+    assert!(sub1_row.contains("    ├─ mid"), "{sub1_row:?}");
     let branch1_x = (lay.rect.x..lay.rect.right())
         .find(|&x| buf[(x, y1 + 1)].symbol() == "├")
         .expect("sub1 branch");
     assert_eq!(branch1_x, b1_x + 4, "├─ 必须与首行 P0 同列");
 
     let sub2_row = row_text(&buf, lay.rect, y1 + 2);
-    assert!(sub2_row.contains("    └─ P2 tail (+2)"), "{sub2_row:?}");
+    assert!(sub2_row.contains("    └─ tail (+2)"), "{sub2_row:?}");
     let branch2_x = (lay.rect.x..lay.rect.right())
         .find(|&x| buf[(x, y1 + 2)].symbol() == "└")
         .expect("sub2 branch");

@@ -927,15 +927,11 @@ fn tree_row_three_line_card_degrades_frame_under_max_height_cap_and_hit_tests() 
             bind_tag_style: Style::default(),
             sub1: Some(TreeSubLine {
                 prefix: "    ├─ ",
-                badge: "P1",
-                badge_style: style::accent(),
                 text: "second member",
                 suffix: "",
             }),
             sub2: Some(TreeSubLine {
                 prefix: "    └─ ",
-                badge: "P2",
-                badge_style: style::muted(),
                 text: "third member",
                 suffix: " (+1)",
             }),
@@ -954,8 +950,6 @@ fn tree_row_three_line_card_degrades_frame_under_max_height_cap_and_hit_tests() 
             bind_tag_style: Style::default(),
             sub1: Some(TreeSubLine {
                 prefix: "    ",
-                badge: "",
-                badge_style: Style::default(),
                 text: "wrapped line",
                 suffix: "",
             }),

@@ -23,8 +23,6 @@ const TODO_CHOOSER_SINGLE_CONT: &str = "    ";
 /// `/addTodo` 纵向卡片第 2/3 行（单条续行或聚合组子成员）的拥有权快照。
 pub(super) struct SlashRowSubLine {
     prefix: &'static str,
-    badge: &'static str,
-    badge_style: ratatui::style::Style,
     text: String,
     suffix: String,
 }
@@ -33,8 +31,6 @@ impl SlashRowSubLine {
     fn as_tree_sub_line(&self) -> TreeSubLine<'_> {
         TreeSubLine {
             prefix: self.prefix,
-            badge: self.badge,
-            badge_style: self.badge_style,
             text: self.text.as_str(),
             suffix: self.suffix.as_str(),
         }
@@ -214,12 +210,9 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                     ),
                     TodoBindState::Unbound => ("", Style::default()),
                 };
-                let (first_priority, first_raw) = entry
-                    .members
-                    .first()
-                    .map_or((entry.priority, ""), |m| (m.priority, m.text.as_str()));
-                let badge = first_priority.as_str();
-                let badge_style = style::todo_priority_badge(first_priority, entry.status);
+                let first_raw = entry.members.first().map_or("", |m| m.text.as_str());
+                let badge = entry.priority.as_str();
+                let badge_style = style::todo_priority_badge(entry.priority, entry.status);
                 let prefix_style = style::todo_group_connector(entry.status);
                 let text_style = match entry.status {
                     TodoStatus::Todo => style::text(),
@@ -250,33 +243,25 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                         } else {
                             TODO_CHOOSER_CHILD_LAST
                         };
-                        let m1_badge = m1.priority.as_str();
-                        let child_w = content_avail
-                            .saturating_sub(prefix.width() + m1_badge.width() + 1)
-                            .max(1);
+                        let child_w = content_avail.saturating_sub(prefix.width()).max(1);
                         SlashRowSubLine {
                             prefix,
-                            badge: m1_badge,
-                            badge_style: style::todo_priority_badge(m1.priority, entry.status),
                             text: text::truncate_to_width(&m1.text, child_w),
                             suffix: String::new(),
                         }
                     });
                     let sub2 = entry.members.get(2).map(|m2| {
                         let prefix = TODO_CHOOSER_CHILD_LAST;
-                        let m2_badge = m2.priority.as_str();
                         let suffix = if entry.members.len() > 3 {
                             format!(" (+{})", entry.members.len() - 3)
                         } else {
                             String::new()
                         };
                         let third_w = content_avail
-                            .saturating_sub(prefix.width() + m2_badge.width() + 1 + suffix.width())
+                            .saturating_sub(prefix.width() + suffix.width())
                             .max(1);
                         SlashRowSubLine {
                             prefix,
-                            badge: m2_badge,
-                            badge_style: style::todo_priority_badge(m2.priority, entry.status),
                             text: text::truncate_to_width(&m2.text, third_w),
                             suffix,
                         }
@@ -293,8 +278,6 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                     let sub1 = wrapped.get(1).filter(|line| !line.is_empty()).map(|line| {
                         SlashRowSubLine {
                             prefix: TODO_CHOOSER_SINGLE_CONT,
-                            badge: "",
-                            badge_style: Style::default(),
                             text: line.clone(),
                             suffix: String::new(),
                         }
