@@ -2,7 +2,7 @@
 
 - **特性目录**：`docs/feature/agent-worktree-binding-cleanup-and-lx-usage/`
 - **关联任务清单**：[`task.md`](task.md)
-- **状态**：**第一轮已合入 `dev`，第二轮修复待合入**（原 worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage` 已清理；跨 linked worktree 自动绑定与截断 OSC 标题修复位于分支 `fix/agent-worktree-auto-bind`）
+- **状态**：**已完成并合入 `dev`**（原 worktree `.worktrees/agent-worktree-binding-cleanup-and-lx-usage` 与二轮修复 worktree `.worktrees/fix-agent-worktree-auto-bind`、对应分支及隔离库均已清理）
 - **规范依据**：
   - `AGENTS.md`
   - `docs/standards/project-directory-structure.md`

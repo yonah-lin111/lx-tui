@@ -4,7 +4,7 @@
   - 第一轮：分支 `feat/agent-worktree-binding-cleanup-and-lx-usage`（基线 `7cba7c74` 至 `c6f7f6b7`），涵盖 Phase 1–3 与规范合规性（`P0-1`–`P0-4`、`P1-1`–`P1-13`、`P2-1`–`P2-8`、`P3-1`–`P3-6`）。
   - 第二轮：分支 `fix/agent-worktree-auto-bind`（基线 `dev` = `dcf5d451`，评审提交 `98ce6bc9`），涵盖跨 linked worktree 外部会话发现、OpenCode 省略号截断 OSC 标题匹配、同步分组排序与未缓存 `cwd` 即时刷新（`P1-14`–`P1-19`、`P2-9`–`P2-12`、`P3-7`–`P3-8`）。
 - **排序说明**：按严重度由高到低排列（`P0` → `P1` → `P2` → `P3`），每项列出关键点、错误原因与修复方案。
-- **当前状态**：第一轮 `P0`–`P3` 已合入 `dev`；**第二轮（`fix/agent-worktree-auto-bind`）`P1-14`–`P3-8` 全部已修复并验证通过**（`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 全绿，受影响模块 79 项测试全绿，无 `P0` 缺陷）。
+- **当前状态**：**第一轮与第二轮 `P0`–`P3` 全部已修复并合入 `dev`**（`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 全绿，受影响模块 79 项测试全绿，无 `P0` 缺陷；`.worktrees/fix-agent-worktree-auto-bind`、分支 `fix/agent-worktree-auto-bind` 及对应隔离库已清理）。
 
 ---
 
