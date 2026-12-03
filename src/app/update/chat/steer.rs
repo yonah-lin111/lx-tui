@@ -38,6 +38,10 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
             return false;
         }
         let draft = target.lx.input.trim().to_string();
+        let mention_ranges = crate::chat::prepare::tracked_mention_ranges_for_trimmed(
+            &target.lx.input,
+            target.lx.tracked_spans(),
+        );
         if draft.is_empty() {
             return false;
         }
@@ -75,9 +79,15 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
             .or_else(|| state.chat_session_key_for_pane(pane));
         let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
             .or_else(|| fallback_root.clone());
-        (draft, selection, reference_root, fallback_root)
+        (
+            draft,
+            mention_ranges,
+            selection,
+            reference_root,
+            fallback_root,
+        )
     };
-    let (draft, selection, reference_root, fallback_root) = context;
+    let (draft, mention_ranges, selection, reference_root, fallback_root) = context;
     let Some(selection) = selection else {
         show_lx_hint(state, pane, InputHintLevel::Error, text::LX_CHAT_NO_MODEL);
         return true;
@@ -95,11 +105,12 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
         );
         return true;
     };
-    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback(
+    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback_and_spans(
         &reference_root,
         fallback_root.as_deref(),
         &draft,
         &[],
+        &mention_ranges,
     ) {
         Ok(prepared) => prepared,
         Err(err) => {

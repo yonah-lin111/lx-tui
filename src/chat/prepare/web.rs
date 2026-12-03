@@ -8,8 +8,7 @@ use crate::db::chat::{MessageAttachmentInput, MessageAttachmentKind, MessageAtta
 use crate::platform::sniff_image_file;
 
 use super::{
-    markdown_mention_token_ranges, parse_short_ref_tokens, resolve_reference_path,
-    strip_marker_ranges,
+    collect_mention_ranges, parse_short_ref_tokens, resolve_reference_path, strip_marker_ranges,
 };
 
 /// AI Web 注入提示词的 XML 起始标签（带 `source="lx-web"` 以与用户手写标签区分）。
@@ -122,6 +121,18 @@ pub fn prepare_ai_web_message(
     raw_text: &str,
     cloud_files: &[String],
 ) -> Result<PreparedAiWebMessage, AiWebPrepareError> {
+    prepare_ai_web_message_with_spans(workspace_root, user_id, raw_text, cloud_files, &[])
+}
+
+/// 为 AI Web 模式准备用户消息，并优先消费编辑器追踪的 `@` 提及字节区间
+/// （使含空格或特殊字符的本地文件/图片可正确上传并从网页正文剥离）。
+pub fn prepare_ai_web_message_with_spans(
+    workspace_root: &Path,
+    user_id: &str,
+    raw_text: &str,
+    cloud_files: &[String],
+    extra_mention_ranges: &[std::ops::Range<usize>],
+) -> Result<PreparedAiWebMessage, AiWebPrepareError> {
     let mut inputs: Vec<MessageAttachmentInput> = Vec::new();
     let mut claimed_ranges: Vec<(usize, usize)> = Vec::new();
     let mut remaining_cloud: Vec<String> = cloud_files.to_vec();
@@ -221,8 +232,8 @@ pub fn prepare_ai_web_message(
         }
     }
 
-    // 2. 解析 `@相对路径` 引用
-    for range in markdown_mention_token_ranges(&masked) {
+    // 2. 解析 `@相对路径` 引用（优先消费编辑器追踪区间，再由词法扫描补齐）
+    for range in collect_mention_ranges(raw_text, &masked, extra_mention_ranges) {
         if claimed_ranges
             .iter()
             .any(|(s, e)| range.start < *e && range.end > *s)
