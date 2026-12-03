@@ -361,6 +361,10 @@ pub const MENU_OPEN_AGENT_WORKTREE: &str = "Open worktree";
 pub const MENU_COPY_AGENT_WORKTREE_PATH: &str = "Copy worktree path";
 /// 侧栏 Agents 条目第 3 行 worktree 前缀。
 pub const AGENT_WORKTREE_PREFIX: &str = "wt: ";
+/// 左侧栏 Agents 第 2 行（存在第 3 行 worktree 时）树形分支前缀：4 格缩进，与首行 Agent 名称左缘对齐。
+pub const AGENT_TREE_BRANCH: &str = "    ├─ ";
+/// 左侧栏 Agents 末行（标题或 worktree 行）树形收口前缀：4 格缩进，与首行 Agent 名称左缘对齐。
+pub const AGENT_TREE_LEAF: &str = "    └─ ";
 /// Bind worktree 弹窗标题前缀、搜索占位、空态与 toast。
 pub const BIND_WORKTREE_TITLE_PREFIX: &str = "Bind worktree";
 pub const BIND_WORKTREE_SEARCH_PLACEHOLDER: &str = "search worktrees";

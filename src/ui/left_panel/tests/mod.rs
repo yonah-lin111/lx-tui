@@ -143,7 +143,7 @@ fn agent_title_cell(state: &AppState) -> (Color, Modifier, Color) {
         .left_panel
         .x
         .saturating_add(1)
-        .saturating_add(u16::try_from(text::agent::TREE_LEAF.width()).expect("prefix width"));
+        .saturating_add(u16::try_from(text::AGENT_TREE_LEAF.width()).expect("prefix width"));
     let cell = &buffer[(x, sections.agents.y + 1)];
     (cell.fg, cell.modifier, cell.bg)
 }
@@ -736,16 +736,28 @@ fn agent_title_line_starts_with_tree_leaf_and_shows_placeholder() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].title, None, "无 OSC 标题的终端条目标题为 None");
 
+    let name_line = agent_item_line(&state, 0, 0);
     let title_line = agent_item_line(&state, 0, 1);
-    let expected = format!("{}{}", text::agent::TREE_LEAF, text::AGENT_NO_TITLE);
+    let expected = format!("{}{}", text::AGENT_TREE_LEAF, text::AGENT_NO_TITLE);
     assert!(
         title_line.starts_with(&expected),
-        "第二行必须以树连接符开头并显示无标题占位: {title_line:?}"
+        "第二行必须以 4 格树连接符开头并显示无标题占位: {title_line:?}"
     );
     assert_eq!(
         title_line.trim_end(),
         expected,
         "占位符之后的列全部留空: {title_line:?}"
+    );
+    let name_col = name_line[..name_line.find("claude").expect("agent name")]
+        .chars()
+        .count();
+    let branch_col = title_line[..title_line.find("└─").expect("tree leaf")]
+        .chars()
+        .count();
+    assert_eq!(name_col, 4);
+    assert_eq!(
+        branch_col, name_col,
+        "└─ 左缘必须与首行 Agent 名称首字符严格同列: name={name_line:?}, title={title_line:?}"
     );
 }
 
@@ -940,7 +952,7 @@ fn cjk_agent_title_is_ellipsized_within_content_width() {
     let sections = layout::sidebar_sections(view.left_panel, false).expect("sections are visible");
     assert_eq!(agent_items(&state).len(), 1, "单条目不出现滚动条");
     let width = usize::from(sections.agents.width);
-    let budget = width - text::agent::TREE_LEAF.width();
+    let budget = width - text::AGENT_TREE_LEAF.width();
     let expected = text::ellipsize_width(title, budget);
     assert!(expected.ends_with('…'), "超宽标题必须截断: {expected:?}");
     assert!(
@@ -951,7 +963,7 @@ fn cjk_agent_title_is_ellipsized_within_content_width() {
 
     let line = agent_item_line(&state, 0, 1);
     assert!(
-        line.starts_with(&format!("{}{expected}", text::agent::TREE_LEAF)),
+        line.starts_with(&format!("{}{expected}", text::AGENT_TREE_LEAF)),
         "标题行必须按显示宽度截断: {line:?}"
     );
     assert_eq!(line.width(), width, "标题行铺满内容列且不越界: {line:?}");

@@ -514,9 +514,9 @@ fn agent_list_items<'a>(
         };
         let has_worktree = item.worktree.is_some();
         let prefix = if has_worktree {
-            text::agent::TREE_BRANCH
+            text::AGENT_TREE_BRANCH
         } else {
-            text::agent::TREE_LEAF
+            text::AGENT_TREE_LEAF
         };
         let prefix_w = prefix.width();
         if let Some(pair_state) = item.pair_state {
@@ -557,7 +557,7 @@ fn agent_list_items<'a>(
         }
 
         if let Some(worktree) = item.worktree.as_deref() {
-            let wt_prefix = text::agent::TREE_LEAF;
+            let wt_prefix = text::AGENT_TREE_LEAF;
             let wt_label = text::AGENT_WORKTREE_PREFIX;
             let fixed_w = wt_prefix.width() + wt_label.width();
             if width >= fixed_w {

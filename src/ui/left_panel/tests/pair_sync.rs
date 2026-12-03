@@ -35,8 +35,16 @@ fn bound_agent_renders_sync_icon_at_line2_right_and_highlights_magenta_when_sync
         agent_items(&state)[0].pair_state,
         Some(AgentPromptPairState::Bound)
     );
+    let line0 = agent_item_line(&state, 0, 0);
     let line = agent_item_line(&state, 0, 1);
+    assert!(line.starts_with(text::AGENT_TREE_LEAF), "{line:?}");
     assert!(line.ends_with(text::AGENT_PROMPT_SYNC_ICON), "{line:?}");
+    let name_col = line0[..line0.find("lx").expect("agent name")]
+        .chars()
+        .count();
+    let leaf_col = line[..line.find("└─").expect("leaf")].chars().count();
+    assert_eq!(name_col, 4);
+    assert_eq!(leaf_col, name_col);
     let (sym, fg, modifier, _) = sync_icon_span(&state, 0);
     assert_eq!(sym, text::AGENT_PROMPT_SYNC_ICON);
     assert_eq!(fg, Color::Reset, "未同步时使用默认前景色");
@@ -95,11 +103,32 @@ fn narrow_sidebar_truncates_title_before_sync_icon() {
     let sections = layout::sidebar_sections(view.left_panel, false).expect("sections");
     let line = agent_item_line(&state, 0, 1);
     assert_eq!(line.width(), usize::from(sections.agents.width));
+    assert!(line.starts_with(text::AGENT_TREE_LEAF), "{line:?}");
     assert!(
         line.ends_with(text::AGENT_PROMPT_SYNC_ICON),
         "窄宽下优先保留最右侧同步图标: {line:?}"
     );
     assert!(line.contains('…'), "标题优先截断: {line:?}");
+
+    // 缩窄到最小侧栏宽度（18 列）仍保留 4 格前缀、截断标题与最右侧 `[⇄]`。
+    state.sidebar_width = 18;
+    let narrow_view = view_for(&state);
+    let narrow_sections =
+        layout::sidebar_sections(narrow_view.left_panel, false).expect("narrow sections");
+    let narrow_line = agent_item_line(&state, 0, 1);
+    assert_eq!(
+        narrow_line.width(),
+        usize::from(narrow_sections.agents.width)
+    );
+    assert!(
+        narrow_line.starts_with(text::AGENT_TREE_LEAF),
+        "最小侧栏宽度下保持 4 格前缀: {narrow_line:?}"
+    );
+    assert!(
+        narrow_line.ends_with(text::AGENT_PROMPT_SYNC_ICON),
+        "最小侧栏宽度下保留最右侧 `[⇄]`: {narrow_line:?}"
+    );
+    assert!(narrow_line.contains('…'), "{narrow_line:?}");
 }
 
 #[test]

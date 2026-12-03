@@ -72,7 +72,18 @@ fn exited_retained_agent_renders_muted_original_agent_name_and_title_priority() 
         "exited agent must not display previous agent name: {line1_exited:?}"
     );
     assert!(line1_exited.contains("[T1 P1]"), "{line1_exited:?}");
-    assert!(line2_exited.contains("└─ Auth Flow"), "{line2_exited:?}");
+    assert!(
+        line2_exited.starts_with(&format!("{}Auth Flow", text::AGENT_TREE_LEAF)),
+        "{line2_exited:?}"
+    );
+    let exited_col = line1_exited[..line1_exited.find(text::AGENT_EXITED_LABEL).expect("exited")]
+        .chars()
+        .count();
+    let leaf_col = line2_exited[..line2_exited.find("└─").expect("leaf")]
+        .chars()
+        .count();
+    assert_eq!(exited_col, 4);
+    assert_eq!(leaf_col, exited_col);
 
     let buf = render_buffer(&state);
     let label_x = line1_exited[..line1_exited
@@ -185,10 +196,32 @@ fn exiting_agent_clears_session_title_and_removes_unpinned_item_while_keeping_wo
     assert_eq!(items.len(), 1);
     assert!(items[0].exited);
     assert_eq!(items[0].session_title, None);
+    let line1 = agent_item_line(&state, 0, 0);
     let line2 = agent_item_line(&state, 0, 1);
+    let line3 = agents_row_text_at(&state, 2);
     assert!(
-        line2.contains(text::AGENT_NO_TITLE),
-        "有 worktree 绑定但无手动标题的退出项第二行应显示 (no title): {line2:?}"
+        line2.starts_with(&format!(
+            "{}{}",
+            text::AGENT_TREE_BRANCH,
+            text::AGENT_NO_TITLE
+        )),
+        "有 worktree 绑定但无手动标题的退出项第二行应显示 4 格 ├─ 与 (no title): {line2:?}"
+    );
+    assert!(
+        line3.starts_with(&format!("{}wt: feat", text::AGENT_TREE_LEAF)),
+        "有 worktree 绑定的退出项第三行应显示 4 格 └─ wt:: {line3:?}"
+    );
+    let exited_col = line1[..line1.find(text::AGENT_EXITED_LABEL).expect("exited")]
+        .chars()
+        .count();
+    assert_eq!(exited_col, 4);
+    assert_eq!(
+        line2[..line2.find("├─").expect("branch")].chars().count(),
+        exited_col
+    );
+    assert_eq!(
+        line3[..line3.find("└─").expect("leaf")].chars().count(),
+        exited_col
     );
 }
 

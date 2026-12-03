@@ -60,15 +60,31 @@ fn mixed_two_and_three_row_agents_render_connectors_cyan_worktree_and_hover_bg()
 
     assert!(row0.contains("lx"), "{row0:?}");
     assert!(
-        row1.contains("├─") && row1.contains("fix sidebar"),
+        row1.starts_with(&format!("{}fix sidebar", text::AGENT_TREE_BRANCH)),
         "{row1:?}"
     );
-    assert!(row2.contains("└─ wt: feat/wt"), "{row2:?}");
+    assert!(
+        row2.starts_with(&format!("{}wt: feat/wt", text::AGENT_TREE_LEAF)),
+        "{row2:?}"
+    );
     assert!(row3.contains("claude"), "{row3:?}");
     assert!(
-        row4.contains("└─") && row4.contains("plain task"),
+        row4.starts_with(&format!("{}plain task", text::AGENT_TREE_LEAF)),
         "{row4:?}"
     );
+
+    let char_col = |line: &str, needle: &str| {
+        line.find(needle)
+            .map(|byte| line[..byte].chars().count())
+            .expect("needle present")
+    };
+    let lx_name_col = char_col(&row0, "lx");
+    assert_eq!(lx_name_col, 4);
+    assert_eq!(char_col(&row1, "├─"), lx_name_col);
+    assert_eq!(char_col(&row2, "└─"), lx_name_col);
+    let claude_name_col = char_col(&row3, "claude");
+    assert_eq!(claude_name_col, 4);
+    assert_eq!(char_col(&row4, "└─"), claude_name_col);
 
     // 验证第 3 行 `wt: ` 保持 muted、worktree 名为青色（同 Workspaces 子项）。
     let buf = render_buffer(&state);
@@ -273,5 +289,27 @@ fn two_row_viewport_skips_oversized_three_row_item_and_clamps_max_scroll() {
     assert!(
         row0.contains("claude"),
         "skipped 3-row item, drew 2-row item: {row0:?}"
+    );
+}
+
+#[test]
+fn narrow_sidebar_truncates_worktree_line_safely_with_four_space_indent() {
+    use unicode_width::UnicodeWidthStr;
+
+    let (mut state, _pane_a, _pane_b) = setup_mixed_worktree_state();
+    state.sidebar_width = 18;
+    let view = view_for(&state);
+    let sections = layout::sidebar_sections(view.left_panel, false).expect("sections");
+    let width = usize::from(sections.agents.width);
+
+    let row1 = agents_row_text_at(&state, 1);
+    let row2 = agents_row_text_at(&state, 2);
+    assert!(row1.starts_with(text::AGENT_TREE_BRANCH), "{row1:?}");
+    assert!(row2.starts_with(text::AGENT_TREE_LEAF), "{row2:?}");
+    assert_eq!(row1.width(), width, "{row1:?}");
+    assert_eq!(row2.width(), width, "{row2:?}");
+    assert!(
+        row2.contains("wt:") && row2.contains('…'),
+        "narrow sidebar keeps wt: prefix and truncates branch: {row2:?}"
     );
 }
