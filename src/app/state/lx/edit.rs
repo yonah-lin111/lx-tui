@@ -22,9 +22,45 @@ impl Lx {
             text: self.input.clone(),
             cursor: self.cursor,
             mode: self.input_mode,
+            spans: self.spans.clone(),
         });
         self.redo.clear();
         self.touch();
+    }
+
+    /// 原地替换输入缓冲区字节区间并同步维护追踪高亮区间偏移。
+    pub(super) fn splice_input(&mut self, range: std::ops::Range<usize>, insert: &str) {
+        self.input.replace_range(range.clone(), insert);
+        self.spans
+            .apply_edit(range.start, range.end, insert, &self.input);
+    }
+
+    /// 原地替换输入缓冲区但不延伸前邻追踪区间右边界（供紧邻粘贴新路径使用）。
+    pub(super) fn splice_input_no_extend(&mut self, range: std::ops::Range<usize>, insert: &str) {
+        self.input.replace_range(range.clone(), insert);
+        self.spans
+            .apply_edit_without_right_extend(range.start, range.end, insert, &self.input);
+    }
+
+    /// 消费斜杠命令时的无撤销整框清空（仅用于 `/exit` / `/rewind` 命令消费）。
+    pub(crate) fn clear_for_command(&mut self) {
+        self.input.clear();
+        self.spans.clear();
+        self.cursor = 0;
+        self.slash = None;
+    }
+
+    /// 消费斜杠命令时的无撤销局部删除（并同步更新追踪高亮区间偏移）。
+    pub(crate) fn remove_range_for_command(&mut self, range: std::ops::Range<usize>) {
+        if range.start <= range.end
+            && range.end <= self.input.len()
+            && self.input.is_char_boundary(range.start)
+            && self.input.is_char_boundary(range.end)
+        {
+            self.cursor = range.start;
+            self.splice_input(range, "");
+        }
+        self.slash = None;
     }
 
     /// 在光标处插入一个字符（有选区时替换选区）。
@@ -34,14 +70,18 @@ impl Lx {
             .text_selection_range()
             .map(|(s, e)| snap_pasted_range(&self.input, s..e));
         self.snapshot();
-        if let Some(range) = selection {
-            self.input.replace_range(range.clone(), "");
-            self.cursor = range.start;
-        } else {
-            self.cursor = clamp_cursor(&self.input, self.cursor);
-        }
-        self.input.insert(self.cursor, ch);
-        self.cursor += ch.len_utf8();
+        let mut buf = [0_u8; 4];
+        let ch_str = ch.encode_utf8(&mut buf);
+        let range = match selection {
+            Some(range) => range,
+            None => {
+                let pos = clamp_cursor(&self.input, self.cursor);
+                pos..pos
+            }
+        };
+        let start = range.start;
+        self.splice_input(range, ch_str);
+        self.cursor = start + ch_str.len();
         self.adopt_shell_prefix();
         self.refresh_panel();
     }
@@ -59,14 +99,16 @@ impl Lx {
             .text_selection_range()
             .map(|(s, e)| snap_pasted_range(&self.input, s..e));
         self.snapshot();
-        if let Some(range) = selection {
-            self.input.replace_range(range.clone(), "");
-            self.cursor = range.start;
-        } else {
-            self.cursor = clamp_cursor(&self.input, self.cursor);
-        }
-        self.input.insert_str(self.cursor, &sanitized);
-        self.cursor += sanitized.len();
+        let range = match selection {
+            Some(range) => range,
+            None => {
+                let pos = clamp_cursor(&self.input, self.cursor);
+                pos..pos
+            }
+        };
+        let start = range.start;
+        self.splice_input(range, &sanitized);
+        self.cursor = start + sanitized.len();
         self.adopt_shell_prefix();
         if self.input_mode == LxInputMode::Chat {
             self.panel = None;
@@ -81,8 +123,9 @@ impl Lx {
         if let Some((start, end)) = self.text_selection_range() {
             let range = snap_pasted_range(&self.input, start..end);
             self.snapshot();
-            self.input.replace_range(range.clone(), "\n");
-            self.cursor = range.start + 1;
+            let start = range.start;
+            self.splice_input(range, "\n");
+            self.cursor = start + 1;
             if self.plain || self.input_mode == LxInputMode::Shell {
                 self.scroll_cursor_into_view();
             } else {
@@ -94,15 +137,17 @@ impl Lx {
         // 纯文本缓冲：换行就是换行，不续写列表标记、不刷新面板。
         if self.plain {
             self.snapshot();
-            self.input.insert(self.cursor, '\n');
-            self.cursor += 1;
+            let pos = self.cursor;
+            self.splice_input(pos..pos, "\n");
+            self.cursor = pos + 1;
             self.scroll_cursor_into_view();
             return;
         }
         if self.input_mode == LxInputMode::Shell {
             self.snapshot();
-            self.input.insert(self.cursor, '\n');
-            self.cursor += 1;
+            let pos = self.cursor;
+            self.splice_input(pos..pos, "\n");
+            self.cursor = pos + 1;
             self.scroll_cursor_into_view();
             return;
         }
@@ -113,14 +158,15 @@ impl Lx {
         drop(masked);
         if let Some(edit) = cont {
             self.snapshot();
-            self.input.replace_range(edit.range, &edit.replacement);
+            self.splice_input(edit.range, &edit.replacement);
             self.cursor = edit.cursor;
             self.refresh_panel();
             return;
         }
         self.snapshot();
-        self.input.insert(self.cursor, '\n');
-        self.cursor += 1;
+        let pos = self.cursor;
+        self.splice_input(pos..pos, "\n");
+        self.cursor = pos + 1;
         self.refresh_panel();
     }
 
@@ -142,31 +188,34 @@ impl Lx {
         if let Some(tok) = token_ending_at(&self.input, self.cursor) {
             self.snapshot();
             self.cursor = tok.range.start;
-            self.input.replace_range(tok.range, "");
+            self.splice_input(tok.range, "");
             self.refresh_panel();
             return;
         }
         if !self.mention.is_open()
             && self.refer.is_none()
-            && let Some(range) =
-                crate::app::markdown::mention_deletion_range(&self.input, self.cursor)
-                    .or_else(|| {
-                        crate::app::markdown::reference_deletion_range(&self.input, self.cursor)
-                    })
-                    .or_else(|| {
-                        crate::app::markdown::short_ref_deletion_range(&self.input, self.cursor)
-                    })
+            && let Some(range) = self
+                .spans
+                .deletion_range(&self.input, self.cursor)
+                .or_else(|| crate::app::markdown::mention_deletion_range(&self.input, self.cursor))
+                .or_else(|| {
+                    crate::app::markdown::reference_deletion_range(&self.input, self.cursor)
+                })
+                .or_else(|| {
+                    crate::app::markdown::short_ref_deletion_range(&self.input, self.cursor)
+                })
         {
             self.snapshot();
             self.cursor = range.start;
-            self.input.replace_range(range, "");
+            self.splice_input(range, "");
             self.refresh_panel();
             return;
         }
         if let Some(prev) = self.input[..self.cursor].chars().next_back() {
             self.snapshot();
+            let end = self.cursor;
             self.cursor -= prev.len_utf8();
-            self.input.remove(self.cursor);
+            self.splice_input(self.cursor..end, "");
             self.refresh_panel();
         }
     }
@@ -183,13 +232,15 @@ impl Lx {
         if let Some(tok) = token_starting_at(&self.input, self.cursor) {
             self.snapshot();
             self.cursor = tok.range.start;
-            self.input.replace_range(tok.range, "");
+            self.splice_input(tok.range, "");
             self.refresh_panel();
             return;
         }
-        self.snapshot();
-        self.input.remove(self.cursor);
-        self.refresh_panel();
+        if let Some(next) = self.input[self.cursor..].chars().next() {
+            self.snapshot();
+            self.splice_input(self.cursor..self.cursor + next.len_utf8(), "");
+            self.refresh_panel();
+        }
     }
 
     /// 光标左移一个字符（遇到折叠 token 时整块跨过）；有选区时折叠到选区开头。
@@ -337,13 +388,13 @@ impl Lx {
         self.snapshot();
         if start < self.cursor {
             let range = snap_pasted_range(&self.input, start..self.cursor);
-            self.input.replace_range(range.clone(), "");
             self.cursor = range.start;
+            self.splice_input(range, "");
         } else {
             let previous = prev_pasted_boundary(&self.input, self.cursor);
             let range = snap_pasted_range(&self.input, previous..self.cursor);
-            self.input.replace_range(range.clone(), "");
             self.cursor = range.start;
+            self.splice_input(range, "");
         }
         self.refresh_panel();
     }
@@ -358,8 +409,8 @@ impl Lx {
         if self.cursor < end {
             let range = snap_pasted_range(&self.input, self.cursor..end);
             self.snapshot();
-            self.input.replace_range(range.clone(), "");
             self.cursor = range.start;
+            self.splice_input(range, "");
             self.refresh_panel();
         }
     }
@@ -374,8 +425,8 @@ impl Lx {
         if start < self.cursor {
             let range = snap_pasted_range(&self.input, start..self.cursor);
             self.snapshot();
-            self.input.replace_range(range.clone(), "");
             self.cursor = range.start;
+            self.splice_input(range, "");
             self.refresh_panel();
         }
     }
@@ -390,8 +441,8 @@ impl Lx {
         if self.cursor < end {
             let range = snap_pasted_range(&self.input, self.cursor..end);
             self.snapshot();
-            self.input.replace_range(range.clone(), "");
             self.cursor = range.start;
+            self.splice_input(range, "");
             self.refresh_panel();
         }
     }
@@ -402,10 +453,12 @@ impl Lx {
         self.text_paste = None;
         self.clear_expanded_pastes();
         if self.input.is_empty() && self.input_mode == LxInputMode::Chat {
+            self.spans.clear();
             return;
         }
         self.snapshot();
         self.input.clear();
+        self.spans.clear();
         self.cursor = 0;
         self.input_mode = LxInputMode::Chat;
         self.refresh_panel();
@@ -422,6 +475,7 @@ impl Lx {
                 text: std::mem::replace(&mut self.input, snapshot.text),
                 cursor: self.cursor,
                 mode: self.input_mode,
+                spans: std::mem::replace(&mut self.spans, snapshot.spans),
             };
             self.redo.push(current);
             self.cursor = snapshot.cursor.min(self.input.len());
@@ -443,6 +497,7 @@ impl Lx {
                 text: std::mem::replace(&mut self.input, snapshot.text),
                 cursor: self.cursor,
                 mode: self.input_mode,
+                spans: std::mem::replace(&mut self.spans, snapshot.spans),
             };
             self.undo.push(current);
             self.cursor = snapshot.cursor.min(self.input.len());
@@ -459,6 +514,7 @@ impl Lx {
         self.snapshot();
         let (mode, body) = self.resolve_input_mode(text);
         self.input = body;
+        self.spans.clear();
         self.input_mode = mode;
         self.cursor = self.input.len();
         self.text_selection = None;
@@ -497,6 +553,7 @@ impl Lx {
         }
         self.snapshot();
         self.input = body;
+        self.spans.clear();
         self.input_mode = mode;
         self.cursor = self.input.len();
         self.text_selection = None;

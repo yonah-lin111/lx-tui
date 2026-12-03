@@ -618,6 +618,11 @@ async fn run_loop(
         if let Some(deadline) = update::next_deadline(state) {
             wait = wait.min(deadline.saturating_duration_since(Instant::now()));
         }
+        // Todo 跨日零点唤醒：独立于 AppState 瞬态定时器，避免破坏空闲态 next_deadline 语义。
+        {
+            let now = Instant::now();
+            wait = wait.min(update::todo_day_rollover_deadline(now).saturating_duration_since(now));
+        }
         if let Some(at) = spinner_at {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }

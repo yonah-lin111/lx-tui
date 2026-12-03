@@ -79,6 +79,7 @@ pub fn on_terminal_focus_gained(state: &mut AppState) -> bool {
         }
     }
     crate::app::update::mark_mention_caches_dirty(state);
+    changed |= crate::app::update::todo::sync_todo_today_date(state);
     had_deadline || changed
 }
 

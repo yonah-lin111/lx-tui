@@ -1,6 +1,6 @@
 //! lx 页状态与多行文本输入编辑模型。
 
-use crate::app::markdown::BlockPanel;
+use crate::app::markdown::{BlockPanel, TrackedSpans};
 use crate::app::paste::{
     ExpandedPastes, PastePanel, TextPastePanel, clamp_cursor, snap_pasted_range,
 };
@@ -239,6 +239,8 @@ pub struct Lx {
     preview_drag: Option<(u64, usize, std::ops::Range<usize>)>,
     /// `@` 文件提及面板：扫描根、缓存与候选；与块面板/粘贴面板互斥。
     mention: LxMention,
+    /// 已登记的高亮追踪区间（纯内存编辑辅助，随快照撤销/重做）。
+    spans: TrackedSpans,
     /// 字母快捷输入面板（由正文已出现的引用与会话历史生成候选）。
     pub refer: Option<crate::app::markdown::ReferPanel>,
     /// 快捷面板压制标记：Esc 关闭或确认插入后，等待下一次编辑/移动再重算。
@@ -344,12 +346,13 @@ struct LxTextPaste {
     panel: TextPastePanel,
 }
 
-/// lx 输入缓冲的一份快照（文本 + 光标 + 模式），供撤销/重做。
+/// lx 输入缓冲的一份快照（文本 + 光标 + 模式 + 追踪区间），供撤销/重做。
 #[derive(Debug, Clone)]
 struct LxSnapshot {
     text: String,
     cursor: usize,
     mode: LxInputMode,
+    spans: TrackedSpans,
 }
 
 /// 撤销历史上限。
@@ -435,6 +438,7 @@ impl Lx {
             preview_selection: None,
             preview_drag: None,
             mention: LxMention::default(),
+            spans: TrackedSpans::default(),
             refer: None,
             refer_suppressed: false,
             slash: None,
@@ -602,6 +606,11 @@ impl Lx {
         self.revision
     }
 
+    /// 只读导出当前输入缓冲区追踪的高亮区间集合。
+    pub fn tracked_spans(&self) -> &TrackedSpans {
+        &self.spans
+    }
+
     /// 标记主输入框的 `@` 文件缓存过期（工具写盘/重新聚焦）。
     pub fn mark_mention_cache_dirty(&mut self) {
         self.mention.mark_cache_dirty();
@@ -737,6 +746,7 @@ impl Lx {
         }
         self.snapshot();
         self.input = body;
+        self.spans.clear();
         self.input_mode = mode;
         self.cursor = self.input.len();
         self.text_selection = None;
@@ -766,7 +776,7 @@ impl Lx {
         let Some(marker) = self.input[offset..].chars().next() else {
             return;
         };
-        self.input.remove(offset);
+        self.splice_input(offset..offset + marker.len_utf8(), "");
         if self.cursor > offset {
             self.cursor = self.cursor.saturating_sub(marker.len_utf8());
         }

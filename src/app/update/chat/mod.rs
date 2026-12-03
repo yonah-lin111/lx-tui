@@ -265,6 +265,10 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
         }
         let entry = target.lx.entry;
         let draft = target.lx.input.trim().to_string();
+        let mention_ranges = crate::chat::prepare::tracked_mention_ranges_for_trimmed(
+            &target.lx.input,
+            target.lx.tracked_spans(),
+        );
         // 压缩进行中不能发送；同会话其它 pane 在压缩/跑轮次时，本 pane 发送会推进
         // revision，让那次压缩在 commit 阶段失败。
         let session_busy = target.lx.chat.session_id.as_deref().is_some_and(|session| {
@@ -282,9 +286,10 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
         let selection = target.lx.chat.effective_selection(&state.models);
         let session_id = target.lx.chat.session_id.clone();
         let generation = next_generation(state, pane);
-        (entry, draft, busy, selection, session_id, generation)
+        let draft_bundle = (draft, mention_ranges);
+        (entry, draft_bundle, busy, selection, session_id, generation)
     };
-    let (entry, draft, busy, selection, session_id, generation) = context;
+    let (entry, (draft, mention_ranges), busy, selection, session_id, generation) = context;
     // AI Web 走纯内存网页会话：不校验本地模型/工作区，不写 SQLite。
     if entry == crate::app::state::LxEntry::AiWeb {
         return web::try_send_ai_web(state, pane, draft, busy, generation);
@@ -340,11 +345,12 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
     let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
         .or_else(|| fallback_root.clone())
         .unwrap_or_else(|| workspace.clone());
-    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback(
+    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback_and_spans(
         &reference_root,
         fallback_root.as_deref().or(Some(workspace.as_path())),
         &draft,
         &[],
+        &mention_ranges,
     ) {
         Ok(prepared) => prepared,
         Err(err) => {

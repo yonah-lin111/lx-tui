@@ -644,3 +644,37 @@ fn remote_mention_unknown_base_cwd_scans_root_first_and_truncated_allows_drilldo
         .expect("replace inflight on scope switch");
     assert_ne!(req_abs.generation(), gen_root);
 }
+
+#[test]
+fn confirm_fallback_encodes_parens_when_format_reference_returns_none() {
+    let mut state = MentionState::default();
+    state.sync_referenced_folders(&[ReferencedFolder {
+        id: 1,
+        path: PathBuf::from("/tmp/dir(1)\nnext"),
+    }]);
+    state.set_skills(vec![crate::skills::SkillEntry {
+        name: "sk".into(),
+        description: "desc".into(),
+        path: PathBuf::from("/skills/a(b)\n/SKILL.md"),
+        scope: crate::skills::SkillScope::User,
+        source: crate::skills::SkillSource::Lx,
+        enabled: true,
+        shadowed_by: None,
+    }]);
+    state.set_mcp_servers(vec![McpMentionEntry::new("srv(1)\nnext", "detail")]);
+
+    state.refresh("@", 1);
+    assert!(state.set_tab(MentionTab::RefDir));
+    let (_, folder_insert) = state.confirm(1).expect("refDir fallback confirm");
+    assert_eq!(folder_insert, "@[refer-folder](/tmp/dir\\(1\\)\nnext) ");
+
+    state.refresh("@", 1);
+    assert!(state.set_tab(MentionTab::Skills));
+    let (_, skill_insert) = state.confirm(1).expect("skills fallback confirm");
+    assert_eq!(skill_insert, "@[refer-skill](/skills/a\\(b\\)\n/SKILL.md) ");
+
+    state.refresh("@", 1);
+    assert!(state.set_tab(MentionTab::Mcp));
+    let (_, mcp_insert) = state.confirm(1).expect("mcp fallback confirm");
+    assert_eq!(mcp_insert, "@[refer-mcp](srv\\(1\\)\nnext) ");
+}

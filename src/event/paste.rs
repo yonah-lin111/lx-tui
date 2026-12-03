@@ -30,12 +30,35 @@ pub(super) fn handle_terminal_paste(state: &mut AppState, text: String) {
     if text.is_empty() {
         return;
     }
+    let path_like = crate::platform::parse_path_like_text(&text);
+    // 1. 光标紧跟孤立 `@` 后粘贴路径：直接剥离引号并与 `@` 合并为整段 FileMention，不弹本地参照面板。
+    if let Some(paths) = path_like.as_deref() {
+        let anchor = paste_anchor(state);
+        if state.prompt.paste_path_after_at(anchor, paths) {
+            update::clear_selection(state);
+            return;
+        }
+    }
+    // 2. 本机存在的绝对路径：走 PastePanel 提案（Insert reference / Insert path 均登记高亮区间）。
     if let Some(paths) = crate::platform::parse_path_text(&text)
         && let Some(candidates) = candidates_from_paths(&paths)
     {
         let anchor = paste_anchor(state);
         let request = state.prompt.begin_paste_read(anchor);
         if state.prompt.paste_stage(request, candidates) {
+            update::clear_selection(state);
+            return;
+        }
+    }
+    // 3. 跨系统/远程/本机不存在的路径形态：直接插入并登记 PastedPath 高亮（不弹本地参照面板）。
+    if let Some(paths) = path_like.as_deref() {
+        let anchor = paste_anchor(state);
+        let handled = if let Some(raw) = unquoted_single_unix_path(&text) {
+            state.prompt.paste_verbatim_path(anchor, raw)
+        } else {
+            state.prompt.paste_path_like(anchor, paths)
+        };
+        if handled {
             update::clear_selection(state);
             return;
         }
@@ -133,6 +156,20 @@ pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: S
     }
     // `/cd` 二级面板打开期间粘贴路径只插入字面量文本，不弹出 `@[refer-folder]` 参照面板。
     let skip_path_paste = matches!(active.slash, Some(crate::app::state::SlashPanel::Cd(_)));
+    let path_like = (!skip_path_paste)
+        .then(|| crate::platform::parse_path_like_text(&text))
+        .flatten();
+    if let Some(paths) = path_like.as_deref()
+        && pane.lx.with_active_editor(|lx| {
+            let handled = lx.paste_path_after_at(paths);
+            if handled {
+                lx.end_history_browse();
+            }
+            handled
+        })
+    {
+        return true;
+    }
     if !skip_path_paste
         && let Some(paths) = crate::platform::parse_path_text(&text)
         && let Some(candidates) = candidates_from_paths(&paths)
@@ -144,6 +181,21 @@ pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: S
             }
             opened
         });
+    }
+    if let Some(paths) = path_like.as_deref()
+        && pane.lx.with_active_editor(|lx| {
+            let handled = if let Some(raw) = unquoted_single_unix_path(&text) {
+                lx.paste_verbatim_path(raw)
+            } else {
+                lx.paste_path_like(paths)
+            };
+            if handled {
+                lx.end_history_browse();
+            }
+            handled
+        })
+    {
+        return true;
     }
     if let Some(candidate) = crate::app::paste::text_paste_candidate(&text, min_lines)
         && pane.lx.with_active_editor(|lx| {
@@ -170,6 +222,19 @@ pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: S
         lx.insert_str(&aligned);
     });
     true
+}
+
+/// 单行未加引号且非 `file://` 的 Unix 绝对路径原文（剥离末尾单个换行）：
+/// 保留原始反斜杠与无尾随空格形态，兼容 `/api/users` 与不存在的 Unix 路径原样插入。
+fn unquoted_single_unix_path(text: &str) -> Option<&str> {
+    let trimmed = text
+        .strip_suffix('\n')
+        .map(|rest| rest.strip_suffix('\r').unwrap_or(rest))
+        .unwrap_or(text);
+    if trimmed.contains('\n') || trimmed.contains('\r') || !trimmed.starts_with('/') {
+        return None;
+    }
+    Some(trimmed)
 }
 
 /// 路径集合 → 已存在候选；任一项不存在返回 None（调用方回退普通文本）。
@@ -208,12 +273,32 @@ pub(super) fn handle_docs_paste(state: &mut AppState, text: String) {
     if state.docs_panel.editing.is_none() || text.is_empty() {
         return;
     }
+    let path_like = crate::platform::parse_path_like_text(&text);
+    if let Some(paths) = path_like.as_deref() {
+        let anchor = docs_paste_anchor(state);
+        if state.docs.paste_path_after_at(anchor, paths) {
+            update::clear_selection(state);
+            return;
+        }
+    }
     if let Some(paths) = crate::platform::parse_path_text(&text)
         && let Some(candidates) = candidates_from_paths(&paths)
     {
         let anchor = docs_paste_anchor(state);
         let request = state.docs.begin_paste_read(anchor);
         if state.docs.paste_stage(request, candidates) {
+            update::clear_selection(state);
+            return;
+        }
+    }
+    if let Some(paths) = path_like.as_deref() {
+        let anchor = docs_paste_anchor(state);
+        let handled = if let Some(raw) = unquoted_single_unix_path(&text) {
+            state.docs.paste_verbatim_path(anchor, raw)
+        } else {
+            state.docs.paste_path_like(anchor, paths)
+        };
+        if handled {
             update::clear_selection(state);
             return;
         }
@@ -304,276 +389,4 @@ pub(super) fn prompt_text_area(view: &ui::layout::ViewLayout) -> ratatui::layout
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::app::state::{TaskPage, TaskTab};
-
-    #[test]
-    fn lx_paste_targets_the_btw_composer_not_the_hidden_main_input() {
-        let mut state = AppState::demo();
-        let pane = state.active_tab().layout.focus();
-        {
-            let target = state.pane_mut_anywhere(pane).expect("pane");
-            target.view = PaneView::Lx;
-            target.lx.task = Some(TaskPage {
-                tab: TaskTab::Btw,
-                ..Default::default()
-            });
-            target.lx.btw.ensure_thread("qa-1");
-            target.lx.btw.editing = true;
-        }
-
-        // 1 行文本低于默认 4 行阈值：直接落入 BTW composer，不弹面板。
-        assert!(handle_lx_paste(&mut state, "hello".to_string()));
-        {
-            let target = state.pane_anywhere(pane).expect("pane");
-            let composer = target.lx.btw.active_composer().expect("composer");
-            assert!(composer.text_paste_panel().is_none());
-            assert_eq!(composer.input, "hello");
-        }
-
-        // 达到默认 5 行阈值：粘贴提案必须打开在 BTW composer 上，而非主输入框。
-        assert!(handle_lx_paste(
-            &mut state,
-            "l1\nl2\nl3\nl4\nl5".to_string()
-        ));
-        let target = state.pane_anywhere(pane).expect("pane");
-        assert!(
-            target
-                .lx
-                .btw
-                .active_composer()
-                .expect("composer")
-                .text_paste_panel()
-                .is_some(),
-            "粘贴提案必须打开在 BTW composer 上"
-        );
-        assert!(
-            target.lx.text_paste_panel().is_none(),
-            "主输入框不能收到 BTW 的粘贴提案"
-        );
-    }
-
-    #[test]
-    fn paste_threshold_and_custom_items_apply_to_both_prompt_and_lx() {
-        let mut state = AppState::demo_lx();
-        state.paste_config = crate::config::paste::PasteConfig {
-            line_threshold: 2,
-            custom_items: vec![crate::config::paste::CustomPasteItem {
-                name: "sql".into(),
-                color: crate::config::paste::PasteItemColor::Purple,
-            }],
-        };
-
-        // Prompt: 1 行直接插入，2 行弹出含自定义项 `Paste sql` 的面板。
-        state.set_focus(crate::app::state::FocusedContainer::Prompt);
-        handle_terminal_paste(&mut state, "single".into());
-        assert!(state.prompt.text_paste_panel().is_none());
-        assert_eq!(state.prompt.text(), "single");
-
-        handle_terminal_paste(&mut state, "SELECT 1\nFROM t".into());
-        let panel = state
-            .prompt
-            .text_paste_panel()
-            .expect("panel opens at 2 lines");
-        assert_eq!(panel.actions.len(), 5);
-        assert_eq!(panel.actions[4].label(), "Paste sql");
-        let custom_action = panel.actions[4].clone();
-        assert!(state.prompt.text_paste_confirm(custom_action));
-        assert!(state.prompt.text().contains("<pasted-sql lines=\"2\">"));
-
-        // Lx: 1 行直接插入，2 行弹出含自定义项 `Paste sql` 的面板。
-        state.set_focus(crate::app::state::FocusedContainer::Panes);
-        let pane = state.active_tab().layout.focus();
-        assert!(handle_lx_paste(&mut state, "one".into()));
-        assert_eq!(state.pane_anywhere(pane).expect("pane").lx.input, "one");
-
-        assert!(handle_lx_paste(&mut state, "SELECT 1\nFROM t".into()));
-        let target = state.pane_mut_anywhere(pane).expect("pane");
-        let lx_panel = target
-            .lx
-            .text_paste_panel()
-            .expect("lx panel opens at 2 lines");
-        assert_eq!(lx_panel.actions.len(), 5);
-        assert_eq!(lx_panel.actions[4].label(), "Paste sql");
-        let custom_action = lx_panel.actions[4].clone();
-        assert!(target.lx.text_paste_confirm(custom_action));
-        assert!(target.lx.input.contains("<pasted-sql lines=\"2\">"));
-    }
-
-    #[test]
-    fn multiline_paste_aligns_continuation_lines_to_list_and_space_indent() {
-        let mut state = AppState::demo_lx();
-
-        // 1. Prompt：在 `- text\n  - ` 后粘贴 `11111111\n  22222`（低于 5 行直接粘贴），
-        // 后续行自动补齐列表首行缩进（4 空格），保留原有 2 空格相对缩进 → 共 6 空格。
-        state.set_focus(crate::app::state::FocusedContainer::Prompt);
-        state.prompt.set_text("- text\n  - ");
-        handle_terminal_paste(&mut state, "11111111\n  22222".into());
-        assert!(state.prompt.text_paste_panel().is_none());
-        assert_eq!(state.prompt.text(), "- text\n  - 11111111\n      22222");
-
-        // 2. Prompt：达到 5 行弹出粘贴面板，选择 `Paste raw` 同样对齐列表缩进。
-        state.prompt.set_text("- text\n  - ");
-        handle_terminal_paste(&mut state, "l1\n  l2\nl3\n\nl5".into());
-        assert!(state.prompt.text_paste_panel().is_some());
-        assert!(
-            state
-                .prompt
-                .text_paste_confirm(crate::app::paste::TextPasteAction::Raw)
-        );
-        assert_eq!(
-            state.prompt.text(),
-            "- text\n  - l1\n      l2\n    l3\n\n    l5"
-        );
-
-        // 3. Lx：在 `- text\n  - ` 后直接粘贴 `11111111\n  22222`，效果完全一致。
-        state.set_focus(crate::app::state::FocusedContainer::Panes);
-        let pane = state.active_tab().layout.focus();
-        state
-            .pane_mut_anywhere(pane)
-            .expect("pane")
-            .lx
-            .insert_str("- text\n  - ");
-        assert!(handle_lx_paste(&mut state, "11111111\n  22222".into()));
-        assert_eq!(
-            state.pane_anywhere(pane).expect("pane").lx.input,
-            "- text\n  - 11111111\n      22222"
-        );
-    }
-
-    #[test]
-    fn paste_anchor_respects_single_cell_word_selection() {
-        let mut state = AppState::demo_lx();
-        state.prompt.resize(40, 10);
-        state.prompt.set_text("a x b");
-        state.selection = Some(crate::app::selection::Selection::programmatic_range(
-            state.prompt.id(),
-            (0, 2),
-            (0, 2),
-        ));
-        assert_eq!(paste_anchor(&state).selection, Some((2, 3)));
-
-        // Character 粒度下单点不构成选区，应回退为光标。
-        state.selection = Some(crate::app::selection::Selection::begin(
-            state.prompt.id(),
-            0,
-            2,
-        ));
-        assert_eq!(paste_anchor(&state).selection, None);
-    }
-
-    #[test]
-    fn handle_lx_paste_bypasses_panels_and_indentation_in_plain_mode() {
-        let mut state = AppState::demo_lx();
-        let pane = state.active_tab().layout.focus();
-        {
-            let target = state.pane_mut_anywhere(pane).expect("pane");
-            target.lx = crate::app::state::Lx::plain();
-            target.lx.insert_str("  - ");
-        }
-        assert!(handle_lx_paste(
-            &mut state,
-            "l1\nl2\nl3\nl4\nl5".to_string()
-        ));
-        let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        assert!(lx.text_paste_panel().is_none());
-        assert!(lx.paste_panel().is_none());
-        assert_eq!(lx.input, "  - l1\nl2\nl3\nl4\nl5");
-
-        let dir = env!("CARGO_MANIFEST_DIR").to_string();
-        assert!(handle_lx_paste(&mut state, dir.clone()));
-        let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        assert!(lx.paste_panel().is_none());
-        assert!(lx.input.ends_with(&dir));
-    }
-
-    #[test]
-    fn lx_paste_routes_to_external_model_filter_and_ignores_variants() {
-        use crate::app::actions::LxInput;
-        use crate::app::state::LxEntry;
-        use crate::app::update::apply_lx_input;
-        use crate::chat::hybrid::{AcpModelOption, ExternalAgentCatalogEntry};
-
-        let mut state = AppState::demo();
-        let pane = state.active_tab().layout.focus();
-        {
-            let target = state.pane_mut_anywhere(pane).expect("pane");
-            target.view = PaneView::Lx;
-            target.lx.entry = LxEntry::Hybrid;
-            let mut variants = std::collections::BTreeMap::new();
-            variants.insert("co/ds".into(), vec!["default".into(), "high".into()]);
-            target
-                .lx
-                .set_mention_external_catalog(vec![ExternalAgentCatalogEntry {
-                    id: "opencode".into(),
-                    display_name: "OpenCode".into(),
-                    description: "OpenCode".into(),
-                    installed: true,
-                    command: Some("opencode".into()),
-                    binary_path: None,
-                    default_model: None,
-                    has_configured_default: false,
-                    available_models: vec![AcpModelOption {
-                        value: "co/ds".into(),
-                        name: "co/ds".into(),
-                        description: None,
-                    }],
-                    model_variants: variants,
-                }]);
-        }
-        apply_lx_input(&mut state, LxInput::Char('@'));
-        apply_lx_input(&mut state, LxInput::Left);
-        apply_lx_input(&mut state, LxInput::Enter);
-
-        // 第一级粘贴写入过滤框，剥离换行且不改写主草稿。
-        assert!(handle_lx_paste(&mut state, "co/ds\r\n".to_string()));
-        {
-            let lx = &state.pane_anywhere(pane).expect("pane").lx;
-            assert_eq!(lx.input, "@");
-            assert_eq!(
-                lx.mention().external_model_picker().unwrap().filter.text(),
-                "co/ds"
-            );
-        }
-
-        // 进入第二级 Variants 后，粘贴被忽略且不污染过滤框或主草稿。
-        apply_lx_input(&mut state, LxInput::Enter);
-        assert!(
-            state
-                .pane_anywhere(pane)
-                .unwrap()
-                .lx
-                .mention()
-                .external_model_picker()
-                .unwrap()
-                .in_variants()
-        );
-        assert!(!handle_lx_paste(&mut state, "ignored-paste".to_string()));
-        let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        assert_eq!(lx.input, "@");
-        assert_eq!(
-            lx.mention().external_model_picker().unwrap().filter.text(),
-            "co/ds"
-        );
-    }
-
-    #[test]
-    fn handle_lx_paste_ignores_paste_while_web_report_panel_is_open() {
-        let mut state = AppState::standalone_lx();
-        let pane = state.standalone_pane_id().expect("standalone lx pane");
-        if let Some(target) = state.pane_mut_anywhere(pane) {
-            target.lx.entry = crate::app::state::LxEntry::AiWeb;
-            target.lx.slash = Some(crate::app::state::SlashPanel::WebReport(Box::new(
-                crate::app::state::WebReportPanel::new(String::new()),
-            )));
-        }
-        assert!(!handle_lx_paste(&mut state, "pasted text".into()));
-        let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        assert!(lx.input.is_empty());
-        assert!(matches!(
-            lx.slash,
-            Some(crate::app::state::SlashPanel::WebReport(_))
-        ));
-    }
-}
+mod tests;

@@ -754,3 +754,204 @@ fn prepare_user_message_with_fallback_uses_workspace_when_mention_root_missing()
     let _ = std::fs::remove_dir_all(&fallback);
     let _ = std::fs::remove_dir_all(&live);
 }
+
+#[test]
+fn prepare_user_message_with_spans_resolves_space_containing_file_and_image() {
+    let dir = temp_dir("spans-spaces");
+    std::fs::create_dir_all(dir.join("docs")).expect("mkdir docs");
+    std::fs::create_dir_all(dir.join("assets")).expect("mkdir assets");
+    // 故意同时创建无空格前缀文件 `docs/my`，验证 extra_mention_ranges 优先且不会被词法扫描重复切碎
+    std::fs::write(dir.join("docs/my"), "prefix").expect("write prefix");
+    std::fs::write(dir.join("docs/my file.md"), "# Space File").expect("write md");
+    std::fs::write(dir.join("assets/my pic.png"), create_png_bytes(12, 12)).expect("write png");
+
+    let text = "Inspect @docs/my file.md and @assets/my pic.png together";
+    let file_start = text.find("@docs/my file.md").expect("file start");
+    let file_end = file_start + "@docs/my file.md".len();
+    let img_start = text.find("@assets/my pic.png").expect("img start");
+    let img_end = img_start + "@assets/my pic.png".len();
+
+    let prepared = prepare_user_message_with_spans(
+        &dir,
+        text,
+        &[],
+        &[file_start..file_end, img_start..img_end],
+    )
+    .expect("prepare with spans");
+
+    assert_eq!(prepared.attachments.len(), 2);
+    assert_eq!(prepared.attachments[0].kind, MessageAttachmentKind::File);
+    assert_eq!(prepared.attachments[0].label, "docs/my file.md");
+    assert_eq!(
+        prepared.attachments[0].source_path.as_deref(),
+        Some("docs/my file.md")
+    );
+    assert_eq!(prepared.attachments[1].kind, MessageAttachmentKind::Image);
+    assert_eq!(prepared.attachments[1].label, "assets/my pic.png");
+    assert_eq!(prepared.model_images.len(), 1);
+
+    // 验证 with_fallback_and_spans 同样透传 extra_mention_ranges
+    let missing = dir.join("missing-subdir");
+    let fallback_prepared = prepare_user_message_with_fallback_and_spans(
+        &missing,
+        Some(&dir),
+        text,
+        &[],
+        &[file_start..file_end, img_start..img_end],
+    )
+    .expect("fallback with spans");
+    assert_eq!(fallback_prepared.attachments.len(), 2);
+    assert_eq!(fallback_prepared.model_images.len(), 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn prepare_ai_web_message_with_spans_resolves_space_containing_file() {
+    let dir = temp_dir("web-spans-spaces");
+    std::fs::create_dir_all(dir.join("docs")).expect("mkdir docs");
+    std::fs::write(dir.join("docs/my file.md"), "space doc").expect("write doc");
+
+    let text = "Summarize @docs/my file.md please";
+    let start = text.find("@docs/my file.md").expect("start");
+    let end = start + "@docs/my file.md".len();
+
+    let prepared = prepare_ai_web_message_with_spans(
+        &dir,
+        "u-space",
+        text,
+        &[],
+        std::slice::from_ref(&(start..end)),
+    )
+    .expect("ok");
+
+    assert_eq!(prepared.attachments.len(), 1);
+    assert_eq!(prepared.attachments[0].kind, MessageAttachmentKind::File);
+    assert_eq!(prepared.attachments[0].label, "docs/my file.md");
+    assert_eq!(prepared.files.len(), 1);
+    assert!(
+        prepared.files[0].ends_with("my file.md"),
+        "unexpected files: {:?}",
+        prepared.files
+    );
+    assert_eq!(prepared.web_prompt, "Summarize please");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn prepare_resolves_scoped_at_brackets_and_trailing_punctuation_lexically() {
+    let dir = temp_dir("lexical-special-paths");
+    std::fs::create_dir_all(dir.join("node_modules/@types/node")).expect("mkdir scoped");
+    std::fs::create_dir_all(dir.join("src/app/(auth)")).expect("mkdir parens");
+    std::fs::create_dir_all(dir.join("pages")).expect("mkdir pages");
+    std::fs::write(dir.join("node_modules/@types/node/index.d.ts"), "declare").expect("write dts");
+    std::fs::write(dir.join("src/app/(auth)/login.tsx"), "export {}").expect("write tsx");
+    std::fs::write(dir.join("pages/[id].tsx"), "export default 1").expect("write bracket");
+    std::fs::write(dir.join("src/main.rs"), "fn main() {}").expect("write rs");
+
+    let text = "Check @node_modules/@types/node/index.d.ts @src/app/(auth)/login.tsx @pages/[id].tsx and @src/main.rs,";
+    let prepared = prepare_user_message(&dir, text, &[]).expect("lexical prepare");
+    let labels: Vec<&str> = prepared
+        .attachments
+        .iter()
+        .map(|att| att.label.as_str())
+        .collect();
+    assert_eq!(
+        labels,
+        vec![
+            "node_modules/@types/node/index.d.ts",
+            "src/app/(auth)/login.tsx",
+            "pages/[id].tsx",
+            "src/main.rs",
+        ]
+    );
+
+    let web_prepared = prepare_ai_web_message(&dir, "u-lex", text, &[]).expect("web lexical");
+    assert_eq!(web_prepared.files.len(), 4);
+    assert_eq!(web_prepared.web_prompt, "Check and ,");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tracked_mention_ranges_for_trimmed_maps_offsets_and_filters_kinds() {
+    let raw =
+        "  \n\t@docs/my file.md and /opt/my app and @[refer-file](a.rs) and @assets/my pic.png\t  ";
+    let mut spans = crate::app::markdown::TrackedSpans::default();
+
+    let file_start = raw.find("@docs/my file.md").expect("file");
+    let file_end = file_start + "@docs/my file.md".len();
+    spans.insert(
+        file_start..file_end,
+        crate::app::markdown::TrackedSpanKind::FileMention,
+        raw,
+    );
+
+    let paste_start = raw.find("/opt/my app").expect("paste");
+    let paste_end = paste_start + "/opt/my app".len();
+    spans.insert(
+        paste_start..paste_end,
+        crate::app::markdown::TrackedSpanKind::PastedPath,
+        raw,
+    );
+
+    let ref_start = raw.find("@[refer-file](a.rs)").expect("ref");
+    let ref_end = ref_start + "@[refer-file](a.rs)".len();
+    spans.insert(
+        ref_start..ref_end,
+        crate::app::markdown::TrackedSpanKind::Reference(ReferKind::File),
+        raw,
+    );
+
+    let img_start = raw.find("@assets/my pic.png").expect("img");
+    let img_end = img_start + "@assets/my pic.png".len();
+    spans.insert(
+        img_start..img_end,
+        crate::app::markdown::TrackedSpanKind::FileMention,
+        raw,
+    );
+
+    let trimmed = raw.trim();
+    let ranges = tracked_mention_ranges_for_trimmed(raw, &spans);
+    assert_eq!(ranges.len(), 2);
+    assert_eq!(&trimmed[ranges[0].clone()], "@docs/my file.md");
+    assert_eq!(&trimmed[ranges[1].clone()], "@assets/my pic.png");
+
+    // 纯空白输入应安全返回空集合
+    assert!(tracked_mention_ranges_for_trimmed("   \t\n ", &spans).is_empty());
+}
+
+#[test]
+fn prepare_with_spans_ignores_fenced_inline_and_invalid_ranges() {
+    let dir = temp_dir("spans-guards");
+    std::fs::create_dir_all(dir.join("docs")).expect("mkdir");
+    std::fs::write(dir.join("docs/my file.md"), "content").expect("write");
+
+    let text = "```\n@docs/my file.md\n```\n`@docs/my file.md` ok 中文";
+    let fenced_start = text.find("@docs/my file.md").expect("fenced");
+    let fenced_end = fenced_start + "@docs/my file.md".len();
+    let inline_start = text[fenced_end..]
+        .find("@docs/my file.md")
+        .map(|off| fenced_end + off)
+        .expect("inline");
+    let inline_end = inline_start + "@docs/my file.md".len();
+    let non_boundary = text.find("中文").expect("cjk") + 1;
+
+    let prepared = prepare_user_message_with_spans(
+        &dir,
+        text,
+        &[],
+        &[
+            fenced_start..fenced_end,
+            inline_start..inline_end,
+            non_boundary..text.len(),
+            0..text.len() + 10,
+            5..5,
+        ],
+    )
+    .expect("safe prepare");
+    assert!(prepared.attachments.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

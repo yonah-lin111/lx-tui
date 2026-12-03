@@ -352,6 +352,7 @@ pub fn tick(state: &mut AppState, now: Instant) -> bool {
     let recapped = super::chat::recap::tick_recap(state, now);
     let hooks_ticked =
         super::chat::tick_hooks(state, u64::try_from(crate::db::now_ms()).unwrap_or(0));
+    let todo_date_synced = super::todo::sync_todo_today_date(state);
     expired
         || lx_expired
         || revealed
@@ -362,6 +363,7 @@ pub fn tick(state: &mut AppState, now: Instant) -> bool {
         || retimed
         || recapped
         || hooks_ticked
+        || todo_date_synced
 }
 
 /// 刷新打开中的 `/resume` / `/fork` 面板时间戳；返回是否有面板需要重绘。

@@ -98,3 +98,21 @@ fn relative_time_labels_cover_each_bucket() {
     // 30 天起退化为固定月日（UTC）。
     assert_eq!(format_relative_time(1_697_328_000, now), "[10-15]");
 }
+
+#[test]
+fn seconds_until_midnight_handles_boundaries_and_leap_second() {
+    assert_eq!(seconds_until_midnight_from_hms(0, 0, 0), 86_400);
+    assert_eq!(seconds_until_midnight_from_hms(12, 30, 0), 41_400);
+    assert_eq!(seconds_until_midnight_from_hms(23, 59, 59), 1);
+    // 闰秒 sec == 60 安全钳制到 59，不下溢。
+    assert_eq!(seconds_until_midnight_from_hms(23, 59, 60), 1);
+    // 越界参数安全钳制。
+    assert_eq!(seconds_until_midnight_from_hms(-1, -1, -1), 86_400);
+    assert_eq!(seconds_until_midnight_from_hms(25, 70, 70), 1);
+}
+
+#[test]
+fn seconds_until_next_local_midnight_is_within_one_day() {
+    let secs = seconds_until_next_local_midnight();
+    assert!((1..=86_400).contains(&secs));
+}

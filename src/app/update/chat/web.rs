@@ -153,16 +153,27 @@ pub fn try_send_ai_web(
         .filter(|s| is_ai_web_session(s))
         .map(str::to_string)
         .unwrap_or_else(|| format!("{AI_WEB_SESSION_PREFIX}{}-{generation}", pane.raw()));
-    let cloud_files = state
+    let (cloud_files, mention_ranges) = state
         .pane_anywhere(pane)
-        .map(|t| t.lx.ai_web_edit_cloud_files.clone())
+        .map(|t| {
+            let ranges = if t.lx.input.trim() == draft {
+                crate::chat::prepare::tracked_mention_ranges_for_trimmed(
+                    &t.lx.input,
+                    t.lx.tracked_spans(),
+                )
+            } else {
+                Vec::new()
+            };
+            (t.lx.ai_web_edit_cloud_files.clone(), ranges)
+        })
         .unwrap_or_default();
     let user_id = format!("{session_preview}-u-{generation}");
-    let prepared = match crate::chat::prepare_ai_web_message(
+    let prepared = match crate::chat::prepare::prepare_ai_web_message_with_spans(
         &reference_root,
         &user_id,
         &draft,
         &cloud_files,
+        &mention_ranges,
     ) {
         Ok(prepared) => prepared,
         Err(err) => {

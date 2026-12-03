@@ -17,8 +17,8 @@ impl Lx {
         let range = snap_pasted_range(&self.input, start..end);
         self.refer_suppressed = false;
         self.snapshot();
-        self.input.replace_range(range.clone(), "");
         self.cursor = range.start;
+        self.splice_input(range, "");
         self.adopt_shell_prefix();
         self.refresh_panel();
         true

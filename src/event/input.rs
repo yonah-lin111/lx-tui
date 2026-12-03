@@ -514,7 +514,7 @@ pub(crate) fn handle_paste_event(
         // 也不触发路径粘贴面板。
         if state
             .pane_anywhere(id)
-            .is_some_and(|pane| pane.lx.btw_editing())
+            .is_some_and(|pane| pane.lx.btw_editing() || pane.lx.agents_editing())
         {
             if paste::handle_lx_paste_for(state, id, text) {
                 update::refresh_slash_panel(state, id);

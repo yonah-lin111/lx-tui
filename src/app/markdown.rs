@@ -8,6 +8,7 @@ mod refer;
 mod refer_shortcut;
 mod short_ref;
 mod slash;
+pub mod spans;
 mod supple;
 mod template;
 mod worktree;
@@ -19,6 +20,7 @@ pub use refer::*;
 pub use refer_shortcut::*;
 pub use short_ref::*;
 pub use slash::*;
+pub use spans::{TrackedSpan, TrackedSpanKind, TrackedSpans, at_mention_paste_boundary};
 pub use supple::*;
 pub use template::*;
 pub use worktree::*;
@@ -726,7 +728,7 @@ pub fn mention_deletion_range(text: &str, cursor: usize) -> Option<Range<usize>>
         .map(|range| range.start..cursor)
 }
 
-/// 全文中的 @ 提及区间：`@` 位于行首或空白之后，路径由查询字符组成且非空；跳过代码围栏。
+/// 全文中的 @ 提及区间：`@` 位于行首或空白之后，路径非空；跳过代码围栏。
 ///
 /// 与 `parse_references_in` 同一排除规则：围栏内的 `@abc` 是示例文本而非提及，
 /// 既不作为快捷候选，也不按整块删除。
@@ -740,19 +742,9 @@ pub(crate) fn mention_token_ranges(text: &str) -> Vec<Range<usize>> {
             .next_back()
             .is_none_or(|previous| previous.is_whitespace());
         if boundary && open_fence(&text[..at]).is_none() {
-            let bytes = text.as_bytes();
-            let mut end = at + 1;
-            for ch in text[end..].chars() {
-                let is_drive_colon = ch == ':'
-                    && end == at + 2
-                    && bytes[at + 1].is_ascii_alphabetic()
-                    && matches!(bytes.get(at + 3), Some(b'/'));
-                if (!is_drive_colon && !is_mention_query_char(ch)) || ch == '@' {
-                    break;
-                }
-                end += ch.len_utf8();
-            }
-            if end > at + 1 {
+            let body_len = file_mention_body_len(text, at + 1);
+            let end = at + 1 + body_len;
+            if body_len > 0 {
                 ranges.push(at..end);
             }
             index = end;
@@ -762,6 +754,8 @@ pub(crate) fn mention_token_ranges(text: &str) -> Vec<Range<usize>> {
     }
     ranges
 }
+
+pub(crate) use spans::file_mention_body_len;
 
 /// 光标紧跟 `@[refer-*](path) ` 末尾空白时一次性删除整段引用（含尾随空白）。
 ///

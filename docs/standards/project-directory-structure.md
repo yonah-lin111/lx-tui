@@ -41,7 +41,7 @@ lx-tui/
     app/                        应用状态与更新逻辑，纯数据、无 IO、可测试
       mod.rs
       state.rs                  唯一应用状态定义（含窗格种类与终端仿真状态）
-      overlay/                  浮层模型（mod.rs：右键菜单、重命名输入与关闭确认；new_workspace.rs：双 Tab `Local | Remote` 新建工作区模态；bind_session.rs：BindSessionDialog；move_todo.rs：MoveTodoDialog；text_input.rs；openclaw_notice/tasks）
+      overlay/                  浮层模型（mod.rs：右键菜单、重命名输入与关闭确认；new_agent.rs：NewAgentDialog 模糊匹配单选模态；new_workspace.rs：双 Tab `Local | Remote` 新建工作区模态；bind_session.rs：BindSessionDialog；move_todo.rs：MoveTodoDialog；text_input.rs；openclaw_notice/tasks）
       selection.rs              选区模型（终端窗格内文本选择）
       actions.rs                行为枚举
       state/lx/                 lx 页状态：编辑器、聊天会话（chat.rs 会话/请求状态机）、

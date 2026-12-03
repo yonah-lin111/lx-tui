@@ -1250,6 +1250,7 @@ fn global_button_pins_pathless_workspace_and_current_button_reattaches_explicit_
     assert!(state.todo.is_editing());
 }
 
+mod date_rollover;
 mod grouping;
 mod new_item;
 mod prompt;

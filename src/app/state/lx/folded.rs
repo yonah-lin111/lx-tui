@@ -119,7 +119,7 @@ impl Lx {
             }
         };
         self.snapshot();
-        self.input.replace_range(range.clone(), &insertion);
+        self.splice_input(range.clone(), &insertion);
         for (id, occ) in overwritten.into_iter().rev() {
             self.expanded_pastes.remove_and_shift(id, occ);
         }
@@ -170,7 +170,7 @@ impl Lx {
         if let Some(hit) = existing {
             let old_cursor = self.cursor;
             let old_len = hit.range.len();
-            self.input.replace_range(hit.range.clone(), &token);
+            self.splice_input(hit.range.clone(), &token);
             self.cursor = if old_cursor <= hit.range.start {
                 old_cursor
             } else if old_cursor >= hit.range.end {
@@ -183,7 +183,7 @@ impl Lx {
         } else {
             let prefix = format!("{token}\n\n");
             self.cursor = self.cursor.saturating_add(prefix.len());
-            self.input.insert_str(0, &prefix);
+            self.splice_input(0..0, &prefix);
         }
         self.touch();
         self.scroll_cursor_into_view();
@@ -207,13 +207,13 @@ impl Lx {
             if range.end <= self.cursor {
                 shift = shift.saturating_add(range.len());
             }
-            self.input.replace_range(range, "");
+            self.splice_input(range, "");
         }
         self.cursor = self.cursor.saturating_sub(shift).min(self.input.len());
         // 芯片插入时固定带了两个换行，去掉后同步清掉顶部空行。
         let leading = self.input.len() - self.input.trim_start_matches('\n').len();
         if leading > 0 {
-            self.input.drain(..leading);
+            self.splice_input(0..leading, "");
             self.cursor = self.cursor.saturating_sub(leading);
         }
         self.undo.clear();
@@ -615,7 +615,7 @@ impl Lx {
         self.paste_cancel();
         self.text_paste = None;
         self.snapshot();
-        self.input.replace_range(wrap_range.clone(), &token);
+        self.splice_input(wrap_range.clone(), &token);
         if let Some(id) = new_id {
             self.expanded_pastes.insert_and_shift(id, occurrence);
         }
@@ -651,7 +651,7 @@ impl Lx {
         self.paste_cancel();
         self.text_paste = None;
         self.snapshot();
-        self.input.replace_range(range.clone(), &body);
+        self.splice_input(range.clone(), &body);
         self.cursor = range.start + body.len();
         self.expanded_pastes.remove_and_shift(id, occurrence);
         self.clear_text_selection();

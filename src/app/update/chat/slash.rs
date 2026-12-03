@@ -417,9 +417,7 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
         SlashCommand::Stop => super::openclaw::stop_openclaw_run(state, pane),
         SlashCommand::Exit => {
             if let Some(target) = state.pane_mut_anywhere(pane) {
-                target.lx.slash = None;
-                target.lx.input.clear();
-                target.lx.cursor = 0;
+                target.lx.clear_for_command();
             }
             if state.standalone_lx {
                 state.should_quit = true;
@@ -848,9 +846,7 @@ pub fn accept_slash_command(state: &mut AppState, pane: PaneId) -> bool {
         }
         // 命令文本整条消费（不进入历史/撤销栈）。
         if let Some(target) = state.pane_mut_anywhere(pane) {
-            target.lx.input.clear();
-            target.lx.cursor = 0;
-            target.lx.slash = None;
+            target.lx.clear_for_command();
         }
         apply_slash_command(state, pane, command);
         return true;
@@ -858,9 +854,7 @@ pub fn accept_slash_command(state: &mut AppState, pane: PaneId) -> bool {
     let line_start = input[..cursor].rfind('\n').map_or(0, |offset| offset + 1);
     // 消费整条命令：删除该行命令文本。
     if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.input.replace_range(line_start..cursor, "");
-        target.lx.cursor = line_start;
-        target.lx.slash = None;
+        target.lx.remove_range_for_command(line_start..cursor);
     }
     apply_slash_command(state, pane, command);
     true

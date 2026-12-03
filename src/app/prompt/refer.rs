@@ -95,6 +95,8 @@ impl Prompt {
         self.break_group();
         self.record(EditKind::Other);
         self.splice_text(range.start, range.end, &insertion);
+        self.spans
+            .register_inserted_mention(range.start, &insertion, &self.text);
         self.cursor = range.start + insertion.len();
         self.panel_suppressed = true;
         self.scroll_cursor_into_view();

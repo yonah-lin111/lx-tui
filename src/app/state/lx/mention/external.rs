@@ -84,23 +84,30 @@ pub fn filtered_external_candidates(
 /// 构造确认插入的 `@[refer-external](...) ` 文本；未安装条目返回 `None`（调用方弹 Warning Toast）。
 pub fn format_external_insert(candidate: &ExternalMentionCandidate) -> Option<String> {
     match candidate {
-        ExternalMentionCandidate::ActiveRun(run) => Some(format!(
-            "@[refer-external]({}:{}) ",
-            run.agent_id, run.provider
-        )),
+        ExternalMentionCandidate::ActiveRun(run) => {
+            let target = format!("{}:{}", run.agent_id, run.provider);
+            Some(format!(
+                "@[refer-external]({}) ",
+                crate::app::markdown::encode_path(&target)
+            ))
+        }
         ExternalMentionCandidate::Catalog(entry) => {
             if !entry.installed {
                 return None;
             }
-            match entry
+            let target = match entry
                 .default_model
                 .as_deref()
                 .map(str::trim)
                 .filter(|m| !m.is_empty())
             {
-                Some(model) => Some(format!("@[refer-external]({}:{model}) ", entry.id)),
-                None => Some(format!("@[refer-external]({}) ", entry.id)),
-            }
+                Some(model) => format!("{}:{model}", entry.id),
+                None => entry.id.clone(),
+            };
+            Some(format!(
+                "@[refer-external]({}) ",
+                crate::app::markdown::encode_path(&target)
+            ))
         }
     }
 }

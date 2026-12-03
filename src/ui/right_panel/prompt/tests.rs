@@ -3,6 +3,7 @@
 mod docs_features;
 mod paste_folded;
 mod template_fields;
+mod tracked_spans;
 
 use super::*;
 use crate::app::markdown::MentionEntry;

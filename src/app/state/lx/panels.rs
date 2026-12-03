@@ -1,7 +1,8 @@
 //! lx 输入框的辅助面板操作：markdown 块命令面板、`@` 提及面板与路径粘贴参照面板。
 
 use crate::app::markdown::{
-    BlockPanel, MentionEntry, block_commands, block_insertion, block_trigger,
+    BlockPanel, MentionEntry, TrackedSpanKind, at_mention_paste_boundary, block_commands,
+    block_insertion, block_trigger,
 };
 use crate::app::paste::{PasteAction, PasteCandidate, PastePanel};
 
@@ -116,8 +117,7 @@ impl Lx {
         };
         let trigger = panel.trigger();
         let insertion = block_insertion(id);
-        self.input
-            .replace_range(trigger.from..trigger.to, &insertion.text);
+        self.splice_input(trigger.from..trigger.to, &insertion.text);
         self.cursor = trigger.from + insertion.cursor;
         self.refresh_panel();
         true
@@ -417,8 +417,10 @@ impl Lx {
                 return true;
             };
             self.snapshot();
-            self.input.replace_range(range.clone(), &insertion);
+            self.splice_input(range.clone(), &insertion);
             self.cursor = range.start + insertion.len();
+            self.spans
+                .register_inserted_mention(range.start, &insertion, &self.input);
             self.pending_external_model = switch;
             self.panel = None;
             self.scroll_cursor_into_view();
@@ -442,8 +444,10 @@ impl Lx {
             return opened_models && self.mention.external_models_open();
         };
         self.snapshot();
-        self.input.replace_range(range.clone(), &insertion);
+        self.splice_input(range.clone(), &insertion);
         self.cursor = range.start + insertion.len();
+        self.spans
+            .register_inserted_mention(range.start, &insertion, &self.input);
         self.panel = None;
         self.scroll_cursor_into_view();
         true
@@ -455,7 +459,7 @@ impl Lx {
             return false;
         };
         self.snapshot();
-        self.input.replace_range(range.clone(), &insertion);
+        self.splice_input(range.clone(), &insertion);
         self.cursor = range.start + insertion.len();
         self.mention.refresh(&self.input, self.cursor);
         self.panel = None;
@@ -622,6 +626,16 @@ impl Lx {
             || candidates
                 .iter()
                 .all(|c| c.kind != crate::app::paste::PasteCandidateKind::Folder);
+        let (start, end) = match self.text_selection_range() {
+            Some((s, e)) => {
+                let snapped = crate::app::paste::snap_pasted_range(&self.input, s..e);
+                (snapped.start, snapped.end)
+            }
+            None => {
+                let pos = crate::app::paste::clamp_cursor(&self.input, self.cursor);
+                (pos, pos)
+            }
+        };
         let reference = allow_reference
             .then(|| {
                 candidates
@@ -630,14 +644,20 @@ impl Lx {
                     .collect::<Option<Vec<_>>>()
             })
             .flatten()
-            .map(|references| self.paste_insertion(&references))
+            .map(|references| self.paste_insertion_at(start, &references))
             .filter(|reference| !reference.is_empty());
-        let insertion = self.paste_insertion(&plain);
+        let insertion = self.paste_insertion_at(start, &plain);
         let redo = std::mem::take(&mut self.redo);
         self.snapshot();
-        let start = self.cursor;
-        self.input.insert_str(start, &insertion);
+        self.splice_input(start..end, &insertion);
         self.cursor = start + insertion.len();
+        self.spans.register_pasted_segments(
+            start,
+            &insertion,
+            &plain,
+            TrackedSpanKind::PastedPath,
+            &self.input,
+        );
         self.text_paste = None;
         self.clear_preview_selection();
         self.panel = None;
@@ -672,8 +692,10 @@ impl Lx {
                 return false;
             };
             let range = paste.panel.inserted.clone();
-            self.input.replace_range(range.clone(), &reference);
+            self.splice_input(range.clone(), &reference);
             self.cursor = range.start + reference.len();
+            self.spans
+                .register_pasted_references(range.start, &reference, &self.input);
         }
         self.paste = None;
         self.panel = None;
@@ -689,6 +711,7 @@ impl Lx {
         if let Some(snapshot) = self.undo.pop() {
             self.input = snapshot.text;
             self.cursor = snapshot.cursor;
+            self.spans = snapshot.spans;
         }
         self.redo = paste.redo;
         self.panel = None;
@@ -696,9 +719,129 @@ impl Lx {
         true
     }
 
-    /// 构造粘贴插入文本：左邻非空白先补空格，末尾补空格。
-    fn paste_insertion(&self, parts: &[String]) -> String {
-        self.paste_insertion_at(self.cursor, parts)
+    /// 粘贴跨系统/远端等纯路径形态文本：直接写入并登记 `PastedPath` 高亮区间（不弹参照面板）。
+    pub fn paste_path_like(&mut self, paths: &[String]) -> bool {
+        if paths.is_empty()
+            || paths.iter().any(String::is_empty)
+            || self.plain
+            || self.input_mode == LxInputMode::Shell
+        {
+            return false;
+        }
+        let (start, end) = match self.text_selection_range() {
+            Some((s, e)) => {
+                let snapped = crate::app::paste::snap_pasted_range(&self.input, s..e);
+                (snapped.start, snapped.end)
+            }
+            None => {
+                let pos = crate::app::paste::clamp_cursor(&self.input, self.cursor);
+                (pos, pos)
+            }
+        };
+        let insertion = self.paste_insertion_at(start, paths);
+        self.snapshot();
+        self.splice_input(start..end, &insertion);
+        self.cursor = start + insertion.len();
+        self.spans.register_pasted_segments(
+            start,
+            &insertion,
+            paths,
+            TrackedSpanKind::PastedPath,
+            &self.input,
+        );
+        self.text_paste = None;
+        self.paste = None;
+        self.clear_preview_selection();
+        self.panel = None;
+        self.slash = None;
+        self.refer = None;
+        self.mention.suppress();
+        self.scroll_cursor_into_view();
+        true
+    }
+
+    /// 原样粘贴单行未加引号的远程/不存在 Unix 路径：不改写反斜杠、不追加多余空白，
+    /// 并登记 `TrackedSpanKind::PastedPath`（不含尾随空白，且不吞并前邻区间）。
+    pub fn paste_verbatim_path(&mut self, raw_path: &str) -> bool {
+        if raw_path.is_empty()
+            || raw_path.contains('\n')
+            || self.plain
+            || self.input_mode == LxInputMode::Shell
+        {
+            return false;
+        }
+        let span_len = raw_path.trim_end_matches([' ', '\t']).len();
+        if span_len == 0 {
+            return false;
+        }
+        let (start, end) = match self.text_selection_range() {
+            Some((s, e)) => {
+                let snapped = crate::app::paste::snap_pasted_range(&self.input, s..e);
+                (snapped.start, snapped.end)
+            }
+            None => {
+                let pos = crate::app::paste::clamp_cursor(&self.input, self.cursor);
+                (pos, pos)
+            }
+        };
+        self.snapshot();
+        self.splice_input_no_extend(start..end, raw_path);
+        self.cursor = start + raw_path.len();
+        self.spans.insert(
+            start..start + span_len,
+            TrackedSpanKind::PastedPath,
+            &self.input,
+        );
+        self.text_paste = None;
+        self.paste = None;
+        self.clear_preview_selection();
+        self.panel = None;
+        self.slash = None;
+        self.refer = None;
+        self.mention.suppress();
+        self.scroll_cursor_into_view();
+        true
+    }
+
+    /// 光标紧跟有效 `@` 后粘贴路径：合并紧接 `@` 写入并登记整段 `FileMention`（不弹参照面板）。
+    pub fn paste_path_after_at(&mut self, paths: &[String]) -> bool {
+        if paths.is_empty()
+            || paths.iter().any(String::is_empty)
+            || self.plain
+            || self.input_mode == LxInputMode::Shell
+            || self.text_selection_range().is_some()
+        {
+            return false;
+        }
+        let Some(at) = at_mention_paste_boundary(&self.input, self.cursor) else {
+            return false;
+        };
+        let insertion = format!("{} ", paths.join(" @"));
+        let insert_at = self.cursor;
+        self.snapshot();
+        self.splice_input(insert_at..insert_at, &insertion);
+        self.cursor = insert_at + insertion.len();
+        let mut span_start = at;
+        for path in paths {
+            let span_end = span_start + 1 + path.len();
+            if !path.is_empty() {
+                self.spans.insert(
+                    span_start..span_end,
+                    TrackedSpanKind::FileMention,
+                    &self.input,
+                );
+            }
+            span_start = span_end + 1;
+        }
+        self.text_paste = None;
+        self.paste = None;
+        self.clear_preview_selection();
+        self.panel = None;
+        self.slash = None;
+        self.refer = None;
+        self.mention.suppress();
+        self.scroll_cursor_into_view();
+        true
     }
 
     /// 在指定偏移处构造粘贴插入文本：左邻非空白先补空格，末尾补空格。

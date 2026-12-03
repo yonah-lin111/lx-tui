@@ -4,6 +4,7 @@ mod docs_features;
 mod list_wrap;
 mod mention_timing;
 mod paste_folded;
+mod tracked_spans;
 
 use std::path::PathBuf;
 

@@ -16,8 +16,8 @@ mod web;
 pub use crate::platform::ImagePrepareError;
 pub use web::{
     AI_WEB_SYSTEM_PROMPT_CLOSE_TAG, AI_WEB_SYSTEM_PROMPT_OPEN_TAG, AiWebPrepareError,
-    PreparedAiWebMessage, is_image_filename, prepare_ai_web_message, strip_ai_web_injected_prompt,
-    wrap_ai_web_prompt,
+    PreparedAiWebMessage, is_image_filename, prepare_ai_web_message,
+    prepare_ai_web_message_with_spans, strip_ai_web_injected_prompt, wrap_ai_web_prompt,
 };
 
 /// 草稿中的图片附件。
@@ -67,6 +67,29 @@ pub fn effective_reference_root<'a>(
     }
 }
 
+/// 从原始输入及其追踪区间中提取经 `trim()` 对齐后的 `FileMention` 字节区间列表。
+pub fn tracked_mention_ranges_for_trimmed(
+    raw_input: &str,
+    spans: &crate::app::markdown::TrackedSpans,
+) -> Vec<std::ops::Range<usize>> {
+    let lead = raw_input.len().saturating_sub(raw_input.trim_start().len());
+    let trimmed_end = raw_input.trim_end().len();
+    if lead >= trimmed_end {
+        return Vec::new();
+    }
+    spans
+        .as_slice()
+        .iter()
+        .filter(|span| {
+            span.kind == crate::app::markdown::TrackedSpanKind::FileMention
+                && span.range.start >= lead
+                && span.range.end <= trimmed_end
+                && span.range.start < span.range.end
+        })
+        .map(|span| (span.range.start - lead)..(span.range.end - lead))
+        .collect()
+}
+
 /// 准备一条用户消息，并在 `reference_root` 已从磁盘删除时容错回退到 `fallback_root`。
 pub fn prepare_user_message_with_fallback(
     reference_root: &Path,
@@ -74,8 +97,25 @@ pub fn prepare_user_message_with_fallback(
     raw_text: &str,
     draft_images: &[DraftImageAttachment],
 ) -> Result<PreparedUserMessage, ImagePrepareError> {
+    prepare_user_message_with_fallback_and_spans(
+        reference_root,
+        fallback_root,
+        raw_text,
+        draft_images,
+        &[],
+    )
+}
+
+/// 准备一条用户消息（携带编辑器追踪的 `@` 提及字节区间），并在 `reference_root` 失效时回退到 `fallback_root`。
+pub fn prepare_user_message_with_fallback_and_spans(
+    reference_root: &Path,
+    fallback_root: Option<&Path>,
+    raw_text: &str,
+    draft_images: &[DraftImageAttachment],
+    extra_mention_ranges: &[std::ops::Range<usize>],
+) -> Result<PreparedUserMessage, ImagePrepareError> {
     let root = effective_reference_root(reference_root, fallback_root);
-    prepare_user_message(root, raw_text, draft_images)
+    prepare_user_message_with_spans(root, raw_text, draft_images, extra_mention_ranges)
 }
 
 /// 准备一条用户消息。
@@ -93,6 +133,16 @@ pub fn prepare_user_message(
     workspace_root: &Path,
     raw_text: &str,
     draft_images: &[DraftImageAttachment],
+) -> Result<PreparedUserMessage, ImagePrepareError> {
+    prepare_user_message_with_spans(workspace_root, raw_text, draft_images, &[])
+}
+
+/// 准备一条用户消息，并优先消费编辑器追踪的 `@` 提及区间（支持含空格或特殊字符的路径）。
+pub fn prepare_user_message_with_spans(
+    workspace_root: &Path,
+    raw_text: &str,
+    draft_images: &[DraftImageAttachment],
+    extra_mention_ranges: &[std::ops::Range<usize>],
 ) -> Result<PreparedUserMessage, ImagePrepareError> {
     if raw_text.trim().is_empty() && draft_images.is_empty() {
         return Err(ImagePrepareError::NotAnImage);
@@ -294,8 +344,8 @@ pub fn prepare_user_message(
         }
     }
 
-    // 3. 解析 `@相对路径` 引用
-    for range in markdown_mention_token_ranges(&masked) {
+    // 3. 解析 `@相对路径` 引用（优先消费编辑器追踪区间，再由词法扫描补齐）
+    for range in collect_mention_ranges(raw_text, &masked, extra_mention_ranges) {
         if claimed_ranges
             .iter()
             .any(|(s, e)| range.start < *e && range.end > *s)
@@ -537,13 +587,46 @@ fn escape_xml_attr(value: &str) -> String {
     out
 }
 
-/// 解析文本中全文的 @ 提及 token 区间（跳过代码围栏）。
+/// 合并编辑器追踪的 `@` 提及区间与词法扫描结果：优先消费经边界与代码保护区校验的
+/// `extra_mention_ranges`，再追加 `markdown_mention_token_ranges(masked)`；
+/// 调用方按 `claimed_ranges` 自动去重重叠区间。
+pub(super) fn collect_mention_ranges(
+    raw_text: &str,
+    masked: &str,
+    extra_mention_ranges: &[std::ops::Range<usize>],
+) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::with_capacity(extra_mention_ranges.len());
+    for range in extra_mention_ranges {
+        if range.end <= raw_text.len()
+            && range.start < range.end
+            && range.end - range.start > 1
+            && raw_text.is_char_boundary(range.start)
+            && raw_text.is_char_boundary(range.end)
+            && masked.is_char_boundary(range.start)
+            && masked.is_char_boundary(range.end)
+            && raw_text[range.start..].starts_with('@')
+            && masked[range.start..].starts_with('@')
+            && !raw_text[range.start..].starts_with("@[refer-")
+            && !raw_text[range.start..].starts_with("@ref/")
+            && !raw_text[range.start..range.end].contains('\n')
+            && !raw_text[range.start + 1..range.end].trim().is_empty()
+            && masked[range.start..range.end] == raw_text[range.start..range.end]
+            && !inside_code_fence(masked, range.start)
+        {
+            ranges.push(range.clone());
+        }
+    }
+    ranges.extend(markdown_mention_token_ranges(masked));
+    ranges
+}
+
+/// 解析文本中全文的 @ 提及 token 区间（跳过代码围栏与行内反引号）。
 fn markdown_mention_token_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     let mut index = 0;
     while let Some(offset) = text[index..].find('@') {
         let at = index + offset;
-        // 排除 `@[refer-`
+        // 排除 `@[refer-` 与 `@ref/` 短引用
         if text[at..].starts_with("@[refer-") || text[at..].starts_with("@ref/") {
             index = at + 1;
             continue;
@@ -553,14 +636,9 @@ fn markdown_mention_token_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
             .next_back()
             .is_none_or(|previous| previous.is_whitespace());
         if boundary && !inside_code_fence(text, at) {
-            let mut end = at + 1;
-            for ch in text[end..].chars() {
-                if ch.is_whitespace() || ch == '@' {
-                    break;
-                }
-                end += ch.len_utf8();
-            }
-            if end > at + 1 {
+            let body_len = crate::app::markdown::file_mention_body_len(text, at + 1);
+            let end = at + 1 + body_len;
+            if body_len > 0 {
                 ranges.push(at..end);
             }
             index = end;
