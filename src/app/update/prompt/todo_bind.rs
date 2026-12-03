@@ -7,7 +7,8 @@ use ratatui::layout::Rect;
 
 use crate::app::effects::Effect;
 use crate::app::markdown::{
-    self, SlashItem, TemplateStatus, TodoBindState, TodoChooserEntry, TodoChooserTab,
+    self, SlashItem, TemplateStatus, TodoBindState, TodoChooserEntry, TodoChooserMember,
+    TodoChooserTab,
 };
 use crate::app::prompt::geometry::{body_text_rect, bound_todo_layout, prompt_body_rect};
 use crate::app::prompt::todo_selection::{TodoBarSelection, TodoTextPos};
@@ -820,7 +821,11 @@ fn build_todo_chooser_items_for_tab(
             binding: target_binding,
             status: candidate.status(),
             priority: candidate.priority(),
-            lines: candidate.member_lines(),
+            members: candidate
+                .member_entries()
+                .into_iter()
+                .map(|(priority, text)| TodoChooserMember { priority, text })
+                .collect(),
             bind_state,
         }));
     }

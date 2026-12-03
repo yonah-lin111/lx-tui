@@ -118,6 +118,17 @@ impl TodoBindCandidate {
         }
     }
 
+    /// 供 `/addTodo` 选择器展示的各成员 `(优先级, 单行文本)` 列表。
+    pub fn member_entries(&self) -> Vec<(TodoPriority, String)> {
+        match self {
+            Self::Item { record, .. } => vec![(record.priority, single_line(&record.text))],
+            Self::Group { records, .. } => records
+                .iter()
+                .map(|r| (r.priority, single_line(&r.text)))
+                .collect(),
+        }
+    }
+
     /// 是否命中关键词（大小写不敏感子串；聚合组任一成员或汇总命中即算）。
     pub fn matches_query(&self, query: &str) -> bool {
         let needle = query.trim().to_ascii_lowercase();

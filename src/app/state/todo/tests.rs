@@ -788,8 +788,20 @@ fn bound_todo_resolves_across_dates_degrades_when_ungrouped_and_restores_on_undo
     assert!(
         matches!(&candidates[0], TodoBindCandidate::Group { group_id, records, .. } if group_id == "tgrp-a" && records.len() == 2)
     );
+    assert_eq!(candidates[0].priority(), TodoPriority::P0);
+    assert_eq!(
+        candidates[0].member_entries(),
+        vec![
+            (TodoPriority::P2, "g1".to_string()),
+            (TodoPriority::P0, "g2".to_string()),
+        ]
+    );
     assert!(
         matches!(&candidates[1], TodoBindCandidate::Item { record, .. } if record.id == "id-today-done")
+    );
+    assert_eq!(
+        candidates[1].member_entries(),
+        vec![(TodoPriority::P1, "done today".to_string())]
     );
 
     // 切到未来日时，同样只展示今天(18)全部条目。

@@ -409,14 +409,22 @@ impl TodoBindState {
     }
 }
 
-/// `/addTodo` 二级选择器条目载荷（含展示所需状态、优先级与行文本，纯内存快照）。
+/// `/addTodo` 单个成员的展示快照（优先级 + 单行文本）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TodoChooserMember {
+    pub priority: crate::db::todo::TodoPriority,
+    pub text: String,
+}
+
+/// `/addTodo` 二级选择器条目载荷（含展示所需状态、优先级与各成员快照，纯内存快照）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TodoChooserEntry {
     pub binding: crate::db::PromptTodoBinding,
     pub status: crate::db::todo::TodoStatus,
+    /// 组级最高优先级（兼容摘要与单条回退）。
     pub priority: crate::db::todo::TodoPriority,
-    /// 单条时为 1 项，聚合组为各成员单行文本列表。
-    pub lines: Vec<String>,
+    /// 单条为 1 项，聚合组为各成员（顺序与 Todo 面板一致）。
+    pub members: Vec<TodoChooserMember>,
     pub bind_state: TodoBindState,
 }
 
@@ -639,7 +647,12 @@ impl SlashItem {
 
     /// Todo 选择器条目：绑定指定单条或聚合组。
     pub fn todo_entry(entry: TodoChooserEntry) -> Self {
-        let label = entry.lines.join(" / ");
+        let label = entry
+            .members
+            .iter()
+            .map(|member| member.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
         Self {
             name: label,
             source: CommandSource::Todo,

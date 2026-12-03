@@ -119,6 +119,20 @@ fn slash_todo_keeps_empty_line_syncs_status_and_remove_todo_unbinds() {
         2,
         "不再包含 Unbind 首项，仅 1 单条 + 1 组"
     );
+    assert!(matches!(
+        &chooser.items()[0].insertion,
+        crate::app::markdown::SlashInsertion::TodoBind(entry)
+            if entry.members == vec![
+                crate::app::markdown::TodoChooserMember {
+                    priority: TodoPriority::P1,
+                    text: "Group step A".into(),
+                },
+                crate::app::markdown::TodoChooserMember {
+                    priority: TodoPriority::P2,
+                    text: "Group step B".into(),
+                },
+            ]
+    ));
     assert!(state.prompt.text().starts_with("/addTodo \nhello"));
 
     // 过滤关键词 `step` -> 仅剩 InProgress 的聚合组，确认绑定并同步对齐 Page 状态。

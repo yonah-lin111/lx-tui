@@ -200,12 +200,13 @@ fn slash_panel_filter_adjusts_selected_item_to_first() {
 
 #[test]
 fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
-    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry};
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry, TodoChooserMember};
     use crate::db::PromptTodoBinding;
     use crate::db::todo::{TodoPriority, TodoStatus};
+    use crate::ui::widgets::command_panel::TreeSubLine;
 
     let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
-    editor.resize(40, 32);
+    editor.resize(44, 36);
     editor.insert_str("/addTodo");
     assert!(editor.slash_confirm());
     let items = vec![
@@ -213,30 +214,69 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
             binding: PromptTodoBinding::Item("t1".into()),
             status: TodoStatus::InProgress,
             priority: TodoPriority::P1,
-            lines: vec!["short task".into()],
+            members: vec![TodoChooserMember {
+                priority: TodoPriority::P1,
+                text: "short task".into(),
+            }],
             bind_state: TodoBindState::BoundCurrent,
         }),
         SlashItem::todo_entry(TodoChooserEntry {
             binding: PromptTodoBinding::Item("t2".into()),
             status: TodoStatus::Todo,
             priority: TodoPriority::P0,
-            lines: vec!["fix authentication token refresh bug on session expiry".into()],
+            members: vec![TodoChooserMember {
+                priority: TodoPriority::P0,
+                text: "fix authentication token refresh bug on session expiry".into(),
+            }],
             bind_state: TodoBindState::Unbound,
         }),
         SlashItem::todo_entry(TodoChooserEntry {
-            binding: PromptTodoBinding::Group("g1".into()),
+            binding: PromptTodoBinding::Group("g2".into()),
             status: TodoStatus::Todo,
-            priority: TodoPriority::P2,
-            lines: vec![
-                "first member".into(),
-                "second member".into(),
-                "third member".into(),
+            priority: TodoPriority::P0,
+            members: vec![
+                TodoChooserMember {
+                    priority: TodoPriority::P0,
+                    text: "two a".into(),
+                },
+                TodoChooserMember {
+                    priority: TodoPriority::P2,
+                    text: "two b".into(),
+                },
+            ],
+            bind_state: TodoBindState::Unbound,
+        }),
+        SlashItem::todo_entry(TodoChooserEntry {
+            binding: PromptTodoBinding::Group("g5".into()),
+            status: TodoStatus::Todo,
+            priority: TodoPriority::P0,
+            members: vec![
+                TodoChooserMember {
+                    priority: TodoPriority::P0,
+                    text: "first member".into(),
+                },
+                TodoChooserMember {
+                    priority: TodoPriority::P1,
+                    text: "second member".into(),
+                },
+                TodoChooserMember {
+                    priority: TodoPriority::P2,
+                    text: "third member".into(),
+                },
+                TodoChooserMember {
+                    priority: TodoPriority::P3,
+                    text: "fourth member".into(),
+                },
+                TodoChooserMember {
+                    priority: TodoPriority::P1,
+                    text: "fifth member".into(),
+                },
             ],
             bind_state: TodoBindState::Unbound,
         }),
     ];
     editor.set_todo_chooser_entries(items);
-    let area = Rect::new(0, 0, 40, 32);
+    let area = Rect::new(0, 0, 44, 36);
     let data = slash_panel_data(&editor, area.width).expect("todo chooser data");
     assert_eq!(data.current, Some(0));
     assert!(data.is_todo_chooser);
@@ -246,38 +286,68 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
         CommandItem::TreeRow {
             status: "[~]",
             badge: "P1",
-            prefix1: "• ",
             line1: "short task",
-            prefix2: "",
-            line2: "",
-            suffix2: "",
+            bind_tag,
+            sub1: None,
+            sub2: None,
             ..
-        }
+        } if *bind_tag == text::TODO_CHOOSER_TAG_CURRENT
     ));
     assert!(matches!(
         &command_items[1],
         CommandItem::TreeRow {
             status: "[ ]",
             badge: "P0",
-            prefix1: "• ",
             line1,
-            prefix2: "  ",
-            line2,
-            suffix2: "",
+            sub1: Some(TreeSubLine {
+                prefix: "    ",
+                badge: "",
+                text,
+                suffix: "",
+                ..
+            }),
+            sub2: None,
             text_style,
             ..
-        } if !line1.is_empty() && !line2.is_empty() && *text_style == crate::ui::style::text()
+        } if !line1.is_empty() && !text.is_empty() && *text_style == crate::ui::style::text()
     ));
     assert!(matches!(
         &command_items[2],
         CommandItem::TreeRow {
             status: "[ ]",
-            badge: "P2",
-            prefix1: "• ",
+            badge: "P0",
+            line1: "two a",
+            sub1: Some(TreeSubLine {
+                prefix: "    └─ ",
+                badge: "P2",
+                text: "two b",
+                suffix: "",
+                ..
+            }),
+            sub2: None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &command_items[3],
+        CommandItem::TreeRow {
+            status: "[ ]",
+            badge: "P0",
             line1: "first member",
-            prefix2: "• ",
-            line2: "second member",
-            suffix2: " (+1)",
+            sub1: Some(TreeSubLine {
+                prefix: "    ├─ ",
+                badge: "P1",
+                text: "second member",
+                suffix: "",
+                ..
+            }),
+            sub2: Some(TreeSubLine {
+                prefix: "    └─ ",
+                badge: "P2",
+                text: "third member",
+                suffix: " (+2)",
+                ..
+            }),
             ..
         }
     ));
@@ -292,30 +362,45 @@ fn todo_chooser_renders_vertical_cards_for_single_and_group_items() {
         })
         .collect();
     assert!(
-        rendered.iter().any(|l| l.contains("❯ [~] · P1")),
+        rendered.iter().any(
+            |l| l.contains("❯ [~] P1 short task") && l.contains(text::TODO_CHOOSER_TAG_CURRENT)
+        ),
+        "{rendered:?}"
+    );
+    let two_head = rendered
+        .iter()
+        .position(|l| l.contains("[ ] P0 two a"))
+        .expect("2-member head");
+    assert!(
+        rendered[two_head + 1].contains("    └─ P2 two b"),
+        "{rendered:?}"
+    );
+    let p0_col = rendered[two_head].find("P0").expect("P0 col");
+    assert_eq!(
+        rendered[two_head + 1][..rendered[two_head + 1].find('└').expect("└")]
+            .chars()
+            .count(),
+        rendered[two_head][..p0_col].chars().count(),
+        "2-member └─ must align with P0"
+    );
+
+    let five_head = rendered
+        .iter()
+        .position(|l| l.contains("[ ] P0 first member"))
+        .expect("5-member head");
+    assert!(
+        rendered[five_head + 1].contains("    ├─ P1 second member"),
         "{rendered:?}"
     );
     assert!(
-        rendered.iter().any(|l| l.contains("• short task")),
-        "{rendered:?}"
-    );
-    assert!(
-        rendered.iter().any(|l| l.contains("[ ] · P2")),
-        "{rendered:?}"
-    );
-    assert!(
-        rendered.iter().any(|l| l.contains("• first member")),
-        "{rendered:?}"
-    );
-    assert!(
-        rendered.iter().any(|l| l.contains("• second member (+1)")),
+        rendered[five_head + 2].contains("    └─ P2 third member (+2)"),
         "{rendered:?}"
     );
 }
 
 #[test]
 fn todo_chooser_caps_height_to_half_area_and_survives_small_viewport() {
-    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry};
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry, TodoChooserMember};
     use crate::db::PromptTodoBinding;
     use crate::db::todo::{TodoPriority, TodoStatus};
 
@@ -325,11 +410,20 @@ fn todo_chooser_caps_height_to_half_area_and_survives_small_viewport() {
                 SlashItem::todo_entry(TodoChooserEntry {
                     binding: PromptTodoBinding::Group(format!("g{i}")),
                     status: TodoStatus::Todo,
-                    priority: TodoPriority::P1,
-                    lines: vec![
-                        format!("group {i} first member"),
-                        format!("group {i} second member"),
-                        format!("group {i} third member"),
+                    priority: TodoPriority::P0,
+                    members: vec![
+                        TodoChooserMember {
+                            priority: TodoPriority::P0,
+                            text: format!("group {i} first member"),
+                        },
+                        TodoChooserMember {
+                            priority: TodoPriority::P1,
+                            text: format!("group {i} second member"),
+                        },
+                        TodoChooserMember {
+                            priority: TodoPriority::P2,
+                            text: format!("group {i} third member"),
+                        },
                     ],
                     bind_state: if i == 0 {
                         TodoBindState::BoundCurrent
@@ -419,24 +513,28 @@ fn todo_chooser_placeholder_renders_centered_instead_of_left_aligned() {
 
 #[test]
 fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
-    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry};
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry, TodoChooserMember};
     use crate::app::prompt::Prompt;
     use crate::db::PromptTodoBinding;
     use crate::db::todo::{TodoPriority, TodoStatus};
     use crate::tiling::PaneId;
+    use crate::ui::widgets::command_panel::TreeSubLine;
 
     let mut editor = Prompt::new(PaneId::from_raw_for_test(1));
     editor.resize(40, 20);
     editor.insert_str("/addTodo");
     assert!(editor.slash_confirm());
 
-    // area.width = 40 → content_avail = 35 → body_w = 35 - 2("• ") = 33，恰好 2 行满宽 = 66 列。
-    let exact_two_lines = format!("{}{}", "a".repeat(33), "b".repeat(33));
+    // area.width = 40 → content_avail = 35 → first_w = 35 - 7 = 28，cont_w = 35 - 4 = 31，恰好 2 行满宽 = 59 列。
+    let exact_two_lines = format!("{}{}", "a".repeat(28), "b".repeat(31));
     editor.set_todo_chooser_entries(vec![SlashItem::todo_entry(TodoChooserEntry {
         binding: PromptTodoBinding::Item("t10".into()),
         status: TodoStatus::Todo,
         priority: TodoPriority::P1,
-        lines: vec![exact_two_lines],
+        members: vec![TodoChooserMember {
+            priority: TodoPriority::P1,
+            text: exact_two_lines,
+        }],
         bind_state: TodoBindState::Unbound,
     })]);
 
@@ -445,24 +543,33 @@ fn todo_chooser_single_item_exact_two_lines_is_not_falsely_truncated() {
     let [
         CommandItem::TreeRow {
             line1,
-            line2,
-            prefix2,
+            sub1:
+                Some(TreeSubLine {
+                    prefix,
+                    badge: "",
+                    text: line2,
+                    suffix: "",
+                    ..
+                }),
+            sub2: None,
             ..
         },
     ] = items.as_slice()
     else {
-        panic!("expected single TodoTree row, got {items:?}");
+        panic!("expected single 2-line TodoTree row, got {items:?}");
     };
-    assert_eq!(*line1, "a".repeat(33));
-    assert_eq!(*line2, "b".repeat(33), "满两行文本不得被误截断追加省略号");
-    assert_eq!(*prefix2, "  ");
+    assert_eq!(*line1, "a".repeat(28));
+    assert_eq!(*line2, "b".repeat(31), "满两行文本不得被误截断追加省略号");
+    assert_eq!(*prefix, "    ");
 }
 
 #[test]
 fn todo_chooser_renders_tabs_active_style_and_hit_tests_including_narrow_widths() {
     use ratatui::style::{Color, Modifier};
 
-    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry, TodoChooserTab};
+    use crate::app::markdown::{
+        SlashItem, TodoBindState, TodoChooserEntry, TodoChooserMember, TodoChooserTab,
+    };
     use crate::db::PromptTodoBinding;
     use crate::db::todo::{TodoPriority, TodoStatus};
 
@@ -471,7 +578,10 @@ fn todo_chooser_renders_tabs_active_style_and_hit_tests_including_narrow_widths(
             binding: PromptTodoBinding::Item(id.into()),
             status: TodoStatus::Todo,
             priority: TodoPriority::P1,
-            lines: vec![label.into()],
+            members: vec![TodoChooserMember {
+                priority: TodoPriority::P1,
+                text: label.into(),
+            }],
             bind_state: TodoBindState::Unbound,
         })
     };
@@ -620,7 +730,7 @@ fn todo_chooser_renders_tabs_active_style_and_hit_tests_including_narrow_widths(
 fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() {
     use ratatui::style::Color;
 
-    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry};
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry, TodoChooserMember};
     use crate::db::PromptTodoBinding;
     use crate::db::todo::{TodoPriority, TodoStatus};
     use crate::ui::style;
@@ -635,21 +745,30 @@ fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() 
             binding: PromptTodoBinding::Item("t-cur".into()),
             status: TodoStatus::InProgress,
             priority: TodoPriority::P1,
-            lines: vec!["current task".into()],
+            members: vec![TodoChooserMember {
+                priority: TodoPriority::P1,
+                text: "current task".into(),
+            }],
             bind_state: TodoBindState::BoundCurrent,
         }),
         SlashItem::todo_entry(TodoChooserEntry {
             binding: PromptTodoBinding::Item("t-other".into()),
             status: TodoStatus::Todo,
             priority: TodoPriority::P2,
-            lines: vec!["other page task".into()],
+            members: vec![TodoChooserMember {
+                priority: TodoPriority::P2,
+                text: "other page task".into(),
+            }],
             bind_state: TodoBindState::BoundOther,
         }),
         SlashItem::todo_entry(TodoChooserEntry {
             binding: PromptTodoBinding::Item("t-free".into()),
             status: TodoStatus::Todo,
             priority: TodoPriority::P3,
-            lines: vec!["unbound task".into()],
+            members: vec![TodoChooserMember {
+                priority: TodoPriority::P3,
+                text: "unbound task".into(),
+            }],
             bind_state: TodoBindState::Unbound,
         }),
     ]);
@@ -684,7 +803,7 @@ fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() 
     let sel_bg = style::overlay_selection().bg.expect("selection bg");
     let open_fg = style::todo_status_open().fg.unwrap_or(Color::Reset);
 
-    // 第 1 张卡片（BoundCurrent + active）：蓝色 ❯ + 橙色 [] + 蓝色 ~ + 蓝色 [current]，且保留选中底色。
+    // 第 1 张卡片（BoundCurrent + active，单行）：蓝色 ❯ + 橙色 [] + 蓝色 ~ + 蓝色 [current]，且保留选中底色。
     let y0 = layout.content.y;
     let marker_x = find_col(y0, text::CURRENT_ITEM_MARKER);
     assert_eq!(buf[(marker_x, y0)].fg, accent_fg);
@@ -700,8 +819,8 @@ fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() 
     assert_eq!(buf[(cur_tag_x, y0)].fg, accent_fg);
     assert_eq!(buf[(cur_tag_x, y0)].bg, sel_bg);
 
-    // 第 2 张卡片（BoundOther）：无 ❯，橙色 [] + 橙色 [bound]。
-    let y1 = layout.content.y + 2;
+    // 第 2 张卡片（BoundOther，单行）：无 ❯，橙色 [] + 橙色 [bound]。
+    let y1 = layout.content.y + 1;
     let row1 = line_at(y1);
     assert!(
         !row1.contains(text::CURRENT_ITEM_MARKER),
@@ -713,8 +832,8 @@ fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() 
     let bound_tag_x = find_col(y1, text::TODO_CHOOSER_TAG_BOUND);
     assert_eq!(buf[(bound_tag_x, y1)].fg, amber);
 
-    // 第 3 张卡片（Unbound）：无 ❯，普通状态色 []，无 [current]/[bound] 标签。
-    let y2 = layout.content.y + 4;
+    // 第 3 张卡片（Unbound，单行）：无 ❯，普通状态色 []，无 [current]/[bound] 标签。
+    let y2 = layout.content.y + 2;
     let row2 = line_at(y2);
     assert!(!row2.contains(text::CURRENT_ITEM_MARKER), "{row2:?}");
     assert!(!row2.contains(text::TODO_CHOOSER_TAG_CURRENT), "{row2:?}");
@@ -723,7 +842,7 @@ fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() 
     assert_eq!(buf[(bracket2_x, y2)].fg, open_fg);
     assert_ne!(buf[(bracket2_x, y2)].fg, amber);
 
-    // 极窄面板（18 列）仍可正常布局与绘制，保留 `[~]` / `P1` 且四边边框完整不越界。
+    // 极窄面板（18 列）仍可正常布局与绘制：保留 `[~]` / `P1` 与首行正文前缀，省略放不下的 `[current]` 标签且四边边框完整。
     let narrow = Rect::new(0, 0, 18, 16);
     let mut narrow_buf = Buffer::empty(narrow);
     editor.resize(narrow.width, narrow.height);
@@ -749,15 +868,19 @@ fn todo_chooser_renders_tri_state_bind_markers_brackets_tags_and_selection_bg() 
                 .unwrap_or(' ')
         })
         .collect();
-    assert!(narrow_row0.contains("[~]"), "{narrow_row0:?}");
-    assert!(narrow_row0.contains("P1"), "{narrow_row0:?}");
+    assert!(narrow_row0.contains("[~] P1"), "{narrow_row0:?}");
+    assert!(narrow_row0.contains("cur"), "{narrow_row0:?}");
+    assert!(
+        !narrow_row0.contains(text::TODO_CHOOSER_TAG_CURRENT),
+        "窄宽下放不下时应省略 [current] 保正文: {narrow_row0:?}"
+    );
 }
 
 #[test]
 fn todo_chooser_active_on_bound_other_preserves_selection_bg_and_aligns_with_current() {
     use ratatui::style::Color;
 
-    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry};
+    use crate::app::markdown::{SlashItem, TodoBindState, TodoChooserEntry, TodoChooserMember};
     use crate::db::PromptTodoBinding;
     use crate::db::todo::{TodoPriority, TodoStatus};
     use crate::ui::style;
@@ -769,24 +892,45 @@ fn todo_chooser_active_on_bound_other_preserves_selection_bg_and_aligns_with_cur
     assert!(editor.slash_confirm());
     editor.set_todo_chooser_entries(vec![
         SlashItem::todo_entry(TodoChooserEntry {
-            binding: PromptTodoBinding::Item("t-cur".into()),
+            binding: PromptTodoBinding::Group("g-cur".into()),
             status: TodoStatus::InProgress,
-            priority: TodoPriority::P1,
-            lines: vec!["current task".into()],
+            priority: TodoPriority::P0,
+            members: vec![
+                TodoChooserMember {
+                    priority: TodoPriority::P0,
+                    text: "current head".into(),
+                },
+                TodoChooserMember {
+                    priority: TodoPriority::P1,
+                    text: "current tail".into(),
+                },
+            ],
             bind_state: TodoBindState::BoundCurrent,
         }),
         SlashItem::todo_entry(TodoChooserEntry {
-            binding: PromptTodoBinding::Item("t-other".into()),
+            binding: PromptTodoBinding::Group("g-other".into()),
             status: TodoStatus::Todo,
-            priority: TodoPriority::P2,
-            lines: vec!["other page task".into()],
+            priority: TodoPriority::P1,
+            members: vec![
+                TodoChooserMember {
+                    priority: TodoPriority::P1,
+                    text: "other head".into(),
+                },
+                TodoChooserMember {
+                    priority: TodoPriority::P2,
+                    text: "other tail".into(),
+                },
+            ],
             bind_state: TodoBindState::BoundOther,
         }),
         SlashItem::todo_entry(TodoChooserEntry {
             binding: PromptTodoBinding::Item("t-free".into()),
             status: TodoStatus::Todo,
             priority: TodoPriority::P3,
-            lines: vec!["unbound task".into()],
+            members: vec![TodoChooserMember {
+                priority: TodoPriority::P3,
+                text: "unbound task".into(),
+            }],
             bind_state: TodoBindState::Unbound,
         }),
     ]);
@@ -818,14 +962,14 @@ fn todo_chooser_active_on_bound_other_preserves_selection_bg_and_aligns_with_cur
     let sel_fg = style::overlay_selection().fg.expect("selection fg");
     let sel_bg = style::overlay_selection().bg.expect("selection bg");
 
-    // active != current：第 0 行（BoundCurrent）保留左侧蓝色 ❯ 且无高亮底色。
+    // active != current：第 0 项（BoundCurrent，2 行）保留左侧蓝色 ❯ 且无高亮底色。
     let y0 = layout.content.y;
     let marker_x = find_col(y0, text::CURRENT_ITEM_MARKER);
     assert_eq!(buf[(marker_x, y0)].fg, accent_fg);
     assert_ne!(buf[(marker_x, y0)].bg, sel_bg);
     let bracket0_x = find_col(y0, "[~]");
 
-    // 第 1 行（BoundOther + active）：无 ❯，橙色 `[ ]` 与橙色 `[bound]` 保留选中底色，且列位置与第 0 行对齐。
+    // 第 1 项（BoundOther + active，2 行）：无 ❯，橙色 `[ ]` 与橙色 `[bound]` 保留选中底色，且列位置与第 0 项对齐。
     let y1 = layout.content.y + 2;
     let row1 = line_at(y1);
     assert!(!row1.contains(text::CURRENT_ITEM_MARKER), "{row1:?}");
@@ -846,12 +990,17 @@ fn todo_chooser_active_on_bound_other_preserves_selection_bg_and_aligns_with_cur
     assert_eq!(buf[(bound_tag_x, y1)].bg, sel_bg);
     assert_eq!(buf[(layout.content.x + 1, y1 + 1)].bg, sel_bg);
     assert_eq!(
-        find_col(y1 + 1, "•"),
-        find_col(y0 + 1, "•"),
-        "正文行前缀 • 必须与 current 行对齐"
+        find_col(y1 + 1, "└"),
+        find_col(y0 + 1, "└"),
+        "子行树形前缀 └ 必须与 current 行对齐"
+    );
+    assert_eq!(
+        find_col(y1 + 1, "└"),
+        find_col(y0, "P0"),
+        "子行树形前缀 └ 必须对齐首行 P(n)"
     );
 
-    // 第 2 行（Unbound）：同样与第 0 行对齐，且无选中底色。
+    // 第 2 项（Unbound）：同样与第 0 项对齐，且无选中底色。
     let y2 = layout.content.y + 4;
     let bracket2_x = find_col(y2, "[ ]");
     assert_eq!(bracket2_x, bracket0_x);

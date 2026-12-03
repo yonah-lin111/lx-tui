@@ -28,11 +28,29 @@ const COLUMN_GAP: usize = 1;
 /// 名称/预览列与右侧来源标签之间的最小间距（列）。
 const TAG_GAP: usize = 2;
 
+/// `TreeRow` 首行显示右侧绑定标签时为正文保留的最小列宽，不足则隐藏标签保正文。
+pub const TREE_ROW_MIN_LINE1_WIDTH: usize = 4;
+
+/// `TreeRow` 中第 2/3 行的结构化内容（单条折行续行或聚合组子成员行）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeSubLine<'a> {
+    /// 行首固定前缀（单条续行 `"    "`；聚合组子项 `"    ├─ "` / `"    └─ "`）。
+    pub prefix: &'a str,
+    /// 可选子成员优先级徽标（单条续行为 `""`，聚合组子项为 `"P0"`..`"P3"`）。
+    pub badge: &'a str,
+    pub badge_style: Style,
+    pub text: &'a str,
+    /// 可选尾部溢出提示（如 `" (+2)"`，无溢出为 `""`）。
+    pub suffix: &'a str,
+}
+
 /// 面板条目：单行（名称 + 预览 + 右对齐来源标签）或双行（图标 + 名称在上、明细在下）。
 ///
 /// 单行条目的 `tag` 为右对齐来源标签（如 `[User]`），空串表示无标签；
 /// 超宽时优先保留名称与标签，预览先截断、再整体省略。
 /// 双行条目的 `icon_style` / `label_style` 由调用方按语义传入（如目录与文件分色）。
+// `CommandItem<'a>` 保持 `Copy` 语义并仅作短生命周期切片借用，`TreeRow` 需内联承载最多 2 条 `TreeSubLine` 避免额外堆分配。
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandItem<'a> {
     Inline {
@@ -48,7 +66,7 @@ pub enum CommandItem<'a> {
         detail: &'a str,
         tag: &'a str,
     },
-    /// 纵向 Todo 卡片条目（如 `/addTodo` 候选）：首行 `[ ] · P(n)` 元信息，下方 1–2 行 `• ` 正文。
+    /// 纵向 Todo 卡片条目（如 `/addTodo` 候选）：首行 `[ ] P(n) line1 [tag]`，可选最多 2 条续/子行。
     TreeRow {
         status: &'a str,
         status_style: Style,
@@ -56,14 +74,15 @@ pub enum CommandItem<'a> {
         bracket_style: Option<Style>,
         badge: &'a str,
         badge_style: Style,
-        /// 状态行右侧可选绑定标签（`"[current]"` / `"[bound]"`，未绑定为空串 `""`）。
+        /// 第 1 行正文（紧跟 `[ ] P(n) `）。
+        line1: &'a str,
+        /// 第 1 行右端可选绑定标签（`"[current]"` / `"[bound]"`，未绑定为空串 `""`）。
         bind_tag: &'a str,
         bind_tag_style: Style,
-        prefix1: &'a str,
-        line1: &'a str,
-        prefix2: &'a str,
-        line2: &'a str,
-        suffix2: &'a str,
+        /// 可选第 2 行（单条折行续行，或合并组第 2 成员）。
+        sub1: Option<TreeSubLine<'a>>,
+        /// 可选第 3 行（合并组第 3 成员，超出 3 成员时带 `suffix: " (+N)"`）。
+        sub2: Option<TreeSubLine<'a>>,
         prefix_style: Style,
         text_style: Style,
         suffix_style: Style,
@@ -622,15 +641,8 @@ fn item_height(item: &CommandItem<'_>) -> u16 {
                 2
             }
         }
-        CommandItem::TreeRow {
-            prefix1,
-            line1,
-            prefix2,
-            line2,
-            ..
-        } => {
-            1 + u16::from(!prefix1.is_empty() || !line1.is_empty())
-                + u16::from(!prefix2.is_empty() || !line2.is_empty())
+        CommandItem::TreeRow { sub1, sub2, .. } => {
+            1 + u16::from(sub1.is_some()) + u16::from(sub2.is_some())
         }
     }
 }

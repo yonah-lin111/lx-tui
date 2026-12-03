@@ -10,8 +10,8 @@ use unicode_width::UnicodeWidthStr;
 use crate::ui::{style, text};
 
 use super::{
-    COLUMN_GAP, CommandItem, CommandPanelView, PanelLayout, item_height, item_label_width,
-    marker_width,
+    COLUMN_GAP, CommandItem, CommandPanelView, PanelLayout, TREE_ROW_MIN_LINE1_WIDTH, TreeSubLine,
+    item_height, item_label_width, marker_width,
 };
 
 /// `Stacked` 条目第 2 行相对第 1 行图标的附加缩进宽度（`icon` 宽 + 1 格间隔；无图标为 0）。
@@ -50,34 +50,37 @@ pub(super) fn tree_row_width(item: &CommandItem<'_>) -> Option<usize> {
     let CommandItem::TreeRow {
         status,
         badge,
-        bind_tag,
-        prefix1,
         line1,
-        prefix2,
-        line2,
-        suffix2,
+        bind_tag,
+        sub1,
+        sub2,
         ..
     } = item
     else {
         return None;
+    };
+    let line1_w = if line1.is_empty() {
+        0
+    } else {
+        1 + line1.width()
     };
     let tag_w = if bind_tag.is_empty() {
         0
     } else {
         COLUMN_GAP + bind_tag.width()
     };
-    let w_meta = status.width() + text::IDENTITY_SEPARATOR.width() + badge.width() + tag_w;
-    let w1 = if prefix1.is_empty() && line1.is_empty() {
-        0
-    } else {
-        prefix1.width() + line1.width()
+    let w0 = status.width() + 1 + badge.width() + line1_w + tag_w;
+    let sub_width = |sub: Option<TreeSubLine<'_>>| {
+        sub.map_or(0, |line| {
+            let badge_w = if line.badge.is_empty() {
+                0
+            } else {
+                line.badge.width() + 1
+            };
+            line.prefix.width() + badge_w + line.text.width() + line.suffix.width()
+        })
     };
-    let w2 = if prefix2.is_empty() && line2.is_empty() {
-        0
-    } else {
-        prefix2.width() + line2.width() + suffix2.width()
-    };
-    Some(w_meta.max(w1).max(w2))
+    Some(w0.max(sub_width(*sub1)).max(sub_width(*sub2)))
 }
 
 /// 绘制可见条目；窗口滚动保证高亮项可见，单行预览列按最长标签对齐。
@@ -338,13 +341,11 @@ fn render_item(
             bracket_style,
             badge,
             badge_style,
+            line1,
             bind_tag,
             bind_tag_style,
-            prefix1,
-            line1,
-            prefix2,
-            line2,
-            suffix2,
+            sub1,
+            sub2,
             prefix_style,
             text_style,
             suffix_style,
@@ -370,36 +371,77 @@ fn render_item(
             } else {
                 meta_spans.push(Span::styled(*status, *status_style));
             }
-            meta_spans.push(Span::styled(text::IDENTITY_SEPARATOR, style::muted()));
+            meta_spans.push(Span::raw(" "));
             meta_spans.push(Span::styled(*badge, *badge_style));
-            if !bind_tag.is_empty() {
-                meta_spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
+
+            let available = usize::from(inner.width);
+            let head_w: usize = meta_spans.iter().map(|span| span.content.width()).sum();
+            let rem = available.saturating_sub(head_w);
+            if !line1.is_empty() {
+                if rem > 1 {
+                    meta_spans.push(Span::raw(" "));
+                    let avail = rem - 1;
+                    let tag_w = bind_tag.width();
+                    let min_line1 = line1.width().min(TREE_ROW_MIN_LINE1_WIDTH);
+                    if !bind_tag.is_empty() && avail >= min_line1 + COLUMN_GAP + tag_w {
+                        let max_line1_w = avail.saturating_sub(tag_w + COLUMN_GAP);
+                        let clipped = text::truncate_to_width(line1, max_line1_w);
+                        let clipped_w = clipped.width();
+                        meta_spans.push(Span::styled(clipped, *text_style));
+                        let pad = avail.saturating_sub(clipped_w + tag_w);
+                        if pad > 0 {
+                            meta_spans.push(Span::raw(" ".repeat(pad)));
+                        }
+                        meta_spans.push(Span::styled(*bind_tag, *bind_tag_style));
+                    } else {
+                        let clipped = text::truncate_to_width(line1, avail);
+                        if !clipped.is_empty() {
+                            meta_spans.push(Span::styled(clipped, *text_style));
+                        }
+                    }
+                }
+            } else if !bind_tag.is_empty() && rem >= COLUMN_GAP + bind_tag.width() {
+                let pad = rem - bind_tag.width();
+                meta_spans.push(Span::raw(" ".repeat(pad)));
                 meta_spans.push(Span::styled(*bind_tag, *bind_tag_style));
             }
+
             let mut lines = vec![Line::from(meta_spans)];
-            let indent = " ".repeat(lead + marker);
-            if !prefix1.is_empty() || !line1.is_empty() {
-                let mut spans1 = vec![Span::raw(indent.clone())];
-                if !prefix1.is_empty() {
-                    spans1.push(Span::styled(*prefix1, *prefix_style));
+            for sub in [sub1, sub2].into_iter().flatten() {
+                let mut sub_spans = Vec::new();
+                if lead > 0 {
+                    sub_spans.push(Span::raw(" ".repeat(lead)));
                 }
-                if !line1.is_empty() {
-                    spans1.push(Span::styled(*line1, *text_style));
+                if marker > 0 {
+                    sub_spans.push(Span::raw(" ".repeat(marker)));
                 }
-                lines.push(Line::from(spans1));
-            }
-            if !prefix2.is_empty() || !line2.is_empty() {
-                let mut spans2 = vec![Span::raw(indent)];
-                if !prefix2.is_empty() {
-                    spans2.push(Span::styled(*prefix2, *prefix_style));
+                if !sub.prefix.is_empty() {
+                    sub_spans.push(Span::styled(sub.prefix, *prefix_style));
                 }
-                if !line2.is_empty() {
-                    spans2.push(Span::styled(*line2, *text_style));
+                if !sub.badge.is_empty() {
+                    sub_spans.push(Span::styled(sub.badge, sub.badge_style));
+                    if !sub.text.is_empty() || !sub.suffix.is_empty() {
+                        sub_spans.push(Span::raw(" "));
+                    }
                 }
-                if !suffix2.is_empty() {
-                    spans2.push(Span::styled(*suffix2, *suffix_style));
+                let used: usize = sub_spans.iter().map(|span| span.content.width()).sum();
+                let sub_rem = available.saturating_sub(used);
+                if !sub.suffix.is_empty() && sub_rem > sub.suffix.width() {
+                    let text_max = sub_rem - sub.suffix.width();
+                    let clipped = text::truncate_to_width(sub.text, text_max);
+                    if !clipped.is_empty() {
+                        sub_spans.push(Span::styled(clipped, *text_style));
+                    }
+                    sub_spans.push(Span::styled(sub.suffix, *suffix_style));
+                } else if !sub.text.is_empty() {
+                    let clipped = text::truncate_to_width(sub.text, sub_rem);
+                    if !clipped.is_empty() {
+                        sub_spans.push(Span::styled(clipped, *text_style));
+                    }
+                } else if !sub.suffix.is_empty() && sub_rem >= sub.suffix.width() {
+                    sub_spans.push(Span::styled(sub.suffix, *suffix_style));
                 }
-                lines.push(Line::from(spans2));
+                lines.push(Line::from(sub_spans));
             }
             Paragraph::new(lines).style(row_style).render(inner, buf);
         }

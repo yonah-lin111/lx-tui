@@ -7,14 +7,56 @@ use ratatui::layout::Rect;
 
 use crate::app::prompt::Prompt;
 use crate::ui::text;
-use crate::ui::widgets::command_panel::{self, CommandItem, CommandPanelView, PanelLayout};
+use crate::ui::widgets::command_panel::{
+    self, CommandItem, CommandPanelView, PanelLayout, TreeSubLine,
+};
 
 use super::panel_content_area;
 
-/// `/addTodo` 选择面板每条正文前的圆点前缀。
-const TODO_CHOOSER_BULLET: &str = "• ";
-/// `/addTodo` 选择面板单条正文第 2 行折行对齐缩进（与 `• ` 等宽）。
-const TODO_CHOOSER_CONT_INDENT: &str = "  ";
+/// `/addTodo` 选择面板聚合组中间子项（第 2 条且仍有第 3 条）树形前缀：4 格对齐首行 `P(n)`。
+const TODO_CHOOSER_CHILD_MIDDLE: &str = "    ├─ ";
+/// `/addTodo` 选择面板聚合组末位展示子项树形前缀：4 格对齐首行 `P(n)`。
+const TODO_CHOOSER_CHILD_LAST: &str = "    └─ ";
+/// `/addTodo` 选择面板单条 Todo 第 2 行续行对齐缩进（4 格，对齐首行 `P(n)`）。
+const TODO_CHOOSER_SINGLE_CONT: &str = "    ";
+
+/// `/addTodo` 纵向卡片第 2/3 行（单条续行或聚合组子成员）的拥有权快照。
+pub(super) struct SlashRowSubLine {
+    prefix: &'static str,
+    badge: &'static str,
+    badge_style: ratatui::style::Style,
+    text: String,
+    suffix: String,
+}
+
+impl SlashRowSubLine {
+    fn as_tree_sub_line(&self) -> TreeSubLine<'_> {
+        TreeSubLine {
+            prefix: self.prefix,
+            badge: self.badge,
+            badge_style: self.badge_style,
+            text: self.text.as_str(),
+            suffix: self.suffix.as_str(),
+        }
+    }
+}
+
+/// `/addTodo` 纵向卡片条目载荷（装箱存储，避免拉大 `SlashRow` 枚举尺寸）。
+pub(super) struct SlashTodoTree {
+    status: &'static str,
+    status_style: ratatui::style::Style,
+    bracket_style: Option<ratatui::style::Style>,
+    badge: &'static str,
+    badge_style: ratatui::style::Style,
+    line1: String,
+    bind_tag: &'static str,
+    bind_tag_style: ratatui::style::Style,
+    sub1: Option<SlashRowSubLine>,
+    sub2: Option<SlashRowSubLine>,
+    prefix_style: ratatui::style::Style,
+    text_style: ratatui::style::Style,
+    suffix_style: ratatui::style::Style,
+}
 
 /// 斜杠命令面板条目：普通命令单行，`TodoChooser` 使用纵向卡片 `TodoTree` 布局。
 pub(super) enum SlashRow {
@@ -23,23 +65,7 @@ pub(super) enum SlashRow {
         preview: String,
         tag: String,
     },
-    TodoTree {
-        status: &'static str,
-        status_style: ratatui::style::Style,
-        bracket_style: Option<ratatui::style::Style>,
-        badge: &'static str,
-        badge_style: ratatui::style::Style,
-        bind_tag: &'static str,
-        bind_tag_style: ratatui::style::Style,
-        prefix1: &'static str,
-        line1: String,
-        prefix2: &'static str,
-        line2: String,
-        suffix2: String,
-        prefix_style: ratatui::style::Style,
-        text_style: ratatui::style::Style,
-        suffix_style: ratatui::style::Style,
-    },
+    TodoTree(Box<SlashTodoTree>),
 }
 
 /// 斜杠命令面板渲染数据：条目、高亮索引、当前已绑定项、窗口锚点/显式视口、锚点行、面板模式与顶部 Tab。
@@ -188,83 +214,108 @@ fn slash_row(item: &crate::app::markdown::SlashItem, content_avail: usize) -> Sl
                     ),
                     TodoBindState::Unbound => ("", Style::default()),
                 };
-                let badge = entry.priority.as_str();
-                let badge_style = style::todo_priority_badge(entry.priority, entry.status);
+                let (first_priority, first_raw) = entry
+                    .members
+                    .first()
+                    .map_or((entry.priority, ""), |m| (m.priority, m.text.as_str()));
+                let badge = first_priority.as_str();
+                let badge_style = style::todo_priority_badge(first_priority, entry.status);
                 let prefix_style = style::todo_group_connector(entry.status);
                 let text_style = match entry.status {
                     TodoStatus::Todo => style::text(),
                     TodoStatus::InProgress => style::todo_status_active(),
                     TodoStatus::Done => style::todo_status_done(),
                 };
-                let body_w = content_avail
-                    .saturating_sub(TODO_CHOOSER_BULLET.width())
-                    .max(1);
-                if matches!(entry.binding, PromptTodoBinding::Group(_)) {
-                    let line1 = entry
-                        .lines
-                        .first()
-                        .map_or_else(String::new, |s| text::truncate_to_width(s, body_w));
-                    let (prefix2, line2, suffix2) = if entry.lines.len() >= 3 {
-                        let extra = entry.lines.len() - 2;
-                        let suffix = format!(" (+{extra})");
-                        let second_w = body_w.saturating_sub(suffix.width()).max(1);
-                        let second = text::truncate_to_width(&entry.lines[1], second_w);
-                        (TODO_CHOOSER_BULLET, second, suffix)
-                    } else if entry.lines.len() == 2 {
-                        (
-                            TODO_CHOOSER_BULLET,
-                            text::truncate_to_width(&entry.lines[1], body_w),
-                            String::new(),
-                        )
-                    } else {
-                        ("", String::new(), String::new())
-                    };
-                    SlashRow::TodoTree {
-                        status,
-                        status_style,
-                        bracket_style,
-                        badge,
-                        badge_style,
-                        bind_tag,
-                        bind_tag_style,
-                        prefix1: TODO_CHOOSER_BULLET,
-                        line1,
-                        prefix2,
-                        line2,
-                        suffix2,
-                        prefix_style,
-                        text_style,
-                        suffix_style: style::muted(),
-                    }
+                // 首行固定前缀宽度：`"[ ] "(4) + "P1 "(3) = 7` 列；若放得下 `bind_tag`，再预留 `1 + bind_tag.width()`。
+                let head_fixed = status.width() + 1 + badge.width() + 1;
+                let head_avail = content_avail.saturating_sub(head_fixed);
+                let tag_reserve = if !bind_tag.is_empty()
+                    && head_avail
+                        >= first_raw
+                            .width()
+                            .min(command_panel::TREE_ROW_MIN_LINE1_WIDTH)
+                            + 1
+                            + bind_tag.width()
+                {
+                    1 + bind_tag.width()
                 } else {
-                    let raw = entry.lines.first().map_or("", String::as_str);
-                    let wrapped =
-                        crate::app::prompt::geometry::wrap_clamped_indented(raw, body_w, body_w, 2);
+                    0
+                };
+                let first_w = head_avail.saturating_sub(tag_reserve).max(1);
+                let (line1, sub1, sub2) = if matches!(entry.binding, PromptTodoBinding::Group(_)) {
+                    let line1 = text::truncate_to_width(first_raw, first_w);
+                    let sub1 = entry.members.get(1).map(|m1| {
+                        let prefix = if entry.members.len() >= 3 {
+                            TODO_CHOOSER_CHILD_MIDDLE
+                        } else {
+                            TODO_CHOOSER_CHILD_LAST
+                        };
+                        let m1_badge = m1.priority.as_str();
+                        let child_w = content_avail
+                            .saturating_sub(prefix.width() + m1_badge.width() + 1)
+                            .max(1);
+                        SlashRowSubLine {
+                            prefix,
+                            badge: m1_badge,
+                            badge_style: style::todo_priority_badge(m1.priority, entry.status),
+                            text: text::truncate_to_width(&m1.text, child_w),
+                            suffix: String::new(),
+                        }
+                    });
+                    let sub2 = entry.members.get(2).map(|m2| {
+                        let prefix = TODO_CHOOSER_CHILD_LAST;
+                        let m2_badge = m2.priority.as_str();
+                        let suffix = if entry.members.len() > 3 {
+                            format!(" (+{})", entry.members.len() - 3)
+                        } else {
+                            String::new()
+                        };
+                        let third_w = content_avail
+                            .saturating_sub(prefix.width() + m2_badge.width() + 1 + suffix.width())
+                            .max(1);
+                        SlashRowSubLine {
+                            prefix,
+                            badge: m2_badge,
+                            badge_style: style::todo_priority_badge(m2.priority, entry.status),
+                            text: text::truncate_to_width(&m2.text, third_w),
+                            suffix,
+                        }
+                    });
+                    (line1, sub1, sub2)
+                } else {
+                    let cont_w = content_avail
+                        .saturating_sub(TODO_CHOOSER_SINGLE_CONT.width())
+                        .max(1);
+                    let wrapped = crate::app::prompt::geometry::wrap_clamped_indented(
+                        first_raw, first_w, cont_w, 2,
+                    );
                     let line1 = wrapped.first().cloned().unwrap_or_default();
-                    let line2 = wrapped.get(1).cloned().unwrap_or_default();
-                    let prefix2 = if line2.is_empty() {
-                        ""
-                    } else {
-                        TODO_CHOOSER_CONT_INDENT
-                    };
-                    SlashRow::TodoTree {
-                        status,
-                        status_style,
-                        bracket_style,
-                        badge,
-                        badge_style,
-                        bind_tag,
-                        bind_tag_style,
-                        prefix1: TODO_CHOOSER_BULLET,
-                        line1,
-                        prefix2,
-                        line2,
-                        suffix2: String::new(),
-                        prefix_style,
-                        text_style,
-                        suffix_style: style::muted(),
-                    }
-                }
+                    let sub1 = wrapped.get(1).filter(|line| !line.is_empty()).map(|line| {
+                        SlashRowSubLine {
+                            prefix: TODO_CHOOSER_SINGLE_CONT,
+                            badge: "",
+                            badge_style: Style::default(),
+                            text: line.clone(),
+                            suffix: String::new(),
+                        }
+                    });
+                    (line1, sub1, None)
+                };
+                SlashRow::TodoTree(Box::new(SlashTodoTree {
+                    status,
+                    status_style,
+                    bracket_style,
+                    badge,
+                    badge_style,
+                    line1,
+                    bind_tag,
+                    bind_tag_style,
+                    sub1,
+                    sub2,
+                    prefix_style,
+                    text_style,
+                    suffix_style: style::muted(),
+                }))
             }
             SlashInsertion::Placeholder => SlashRow::Inline {
                 label: item.preview.clone(),
@@ -303,38 +354,20 @@ pub(super) fn slash_row_items(rows: &[SlashRow]) -> Vec<CommandItem<'_>> {
                 preview: preview.as_str(),
                 tag: tag.as_str(),
             },
-            SlashRow::TodoTree {
-                status,
-                status_style,
-                bracket_style,
-                badge,
-                badge_style,
-                bind_tag,
-                bind_tag_style,
-                prefix1,
-                line1,
-                prefix2,
-                line2,
-                suffix2,
-                prefix_style,
-                text_style,
-                suffix_style,
-            } => CommandItem::TreeRow {
-                status,
-                status_style: *status_style,
-                bracket_style: *bracket_style,
-                badge,
-                badge_style: *badge_style,
-                bind_tag,
-                bind_tag_style: *bind_tag_style,
-                prefix1,
-                line1: line1.as_str(),
-                prefix2,
-                line2: line2.as_str(),
-                suffix2: suffix2.as_str(),
-                prefix_style: *prefix_style,
-                text_style: *text_style,
-                suffix_style: *suffix_style,
+            SlashRow::TodoTree(tree) => CommandItem::TreeRow {
+                status: tree.status,
+                status_style: tree.status_style,
+                bracket_style: tree.bracket_style,
+                badge: tree.badge,
+                badge_style: tree.badge_style,
+                line1: tree.line1.as_str(),
+                bind_tag: tree.bind_tag,
+                bind_tag_style: tree.bind_tag_style,
+                sub1: tree.sub1.as_ref().map(SlashRowSubLine::as_tree_sub_line),
+                sub2: tree.sub2.as_ref().map(SlashRowSubLine::as_tree_sub_line),
+                prefix_style: tree.prefix_style,
+                text_style: tree.text_style,
+                suffix_style: tree.suffix_style,
             },
         })
         .collect()
