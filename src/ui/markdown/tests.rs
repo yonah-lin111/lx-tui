@@ -730,3 +730,42 @@ fn template_and_supple_start_do_not_mis_tokenize_flag_inside_title() {
         ]
     );
 }
+
+#[test]
+fn file_mention_lexical_fallback_supports_drive_lines_brackets_and_scoped_at() {
+    assert_eq!(
+        kinds("@C:\\Users\\Lenovo\\Desktop\\eol"),
+        vec![(TokenKind::FileMention, "@C:\\Users\\Lenovo\\Desktop\\eol")]
+    );
+    assert_eq!(
+        kinds("@src/app/(auth)/login.tsx @pages/[id].tsx @file(1).txt"),
+        vec![
+            (TokenKind::FileMention, "@src/app/(auth)/login.tsx"),
+            (TokenKind::FileMention, "@pages/[id].tsx"),
+            (TokenKind::FileMention, "@file(1).txt"),
+        ]
+    );
+    assert_eq!(
+        kinds("@src/main.rs:42 @src/main.rs:10-20 @src/main.rs: note"),
+        vec![
+            (TokenKind::FileMention, "@src/main.rs:42"),
+            (TokenKind::FileMention, "@src/main.rs:10-20"),
+            (TokenKind::FileMention, "@src/main.rs"),
+        ]
+    );
+    assert_eq!(
+        kinds("@node_modules/@types/node/index.d.ts @assets/icon@2x.png"),
+        vec![
+            (
+                TokenKind::FileMention,
+                "@node_modules/@types/node/index.d.ts"
+            ),
+            (TokenKind::FileMention, "@assets/icon@2x.png"),
+        ]
+    );
+    assert_eq!(
+        kinds("[@src/main.rs]"),
+        vec![(TokenKind::FileMention, "@src/main.rs")],
+        "外层方括号不应被吞入提及"
+    );
+}

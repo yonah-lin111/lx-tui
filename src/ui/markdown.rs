@@ -684,7 +684,7 @@ fn next_char_len(rest: &str) -> usize {
 }
 
 /// `@` 起始的文件提及长度（含 `@`）：`@` 位于行首或空白/`[` 之后，
-/// 路径由查询字符组成且非空；否则返回 None。
+/// 路径正文共享 `app::markdown::file_mention_body_len` 且非空；否则返回 None。
 fn file_mention_end(line: &str, index: usize) -> Option<usize> {
     let boundary = index == 0
         || line[..index]
@@ -694,14 +694,18 @@ fn file_mention_end(line: &str, index: usize) -> Option<usize> {
     if !boundary {
         return None;
     }
-    let mut end = 1;
-    for ch in line[index + 1..].chars() {
-        if ch == '@' || !markdown::is_mention_query_char(ch) {
-            break;
+    let body_len = markdown::file_mention_body_len(line, index + 1);
+    (body_len > 0).then_some(1 + body_len)
+}
+
+/// 将编辑器追踪高亮区间类型映射为渲染用 `TokenKind`。
+pub fn tracked_span_token_kind(kind: markdown::TrackedSpanKind) -> TokenKind {
+    match kind {
+        markdown::TrackedSpanKind::FileMention | markdown::TrackedSpanKind::PastedPath => {
+            TokenKind::FileMention
         }
-        end += ch.len_utf8();
+        markdown::TrackedSpanKind::Reference(refer) => refer_token(refer),
     }
-    (end > 1).then_some(end)
 }
 
 #[cfg(test)]

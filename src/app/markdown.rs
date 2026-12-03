@@ -8,6 +8,7 @@ mod refer;
 mod refer_shortcut;
 mod short_ref;
 mod slash;
+pub mod spans;
 mod supple;
 mod template;
 mod worktree;
@@ -19,6 +20,7 @@ pub use refer::*;
 pub use refer_shortcut::*;
 pub use short_ref::*;
 pub use slash::*;
+pub use spans::{TrackedSpan, TrackedSpanKind, TrackedSpans, at_mention_paste_boundary};
 pub use supple::*;
 pub use template::*;
 pub use worktree::*;
@@ -655,7 +657,7 @@ pub fn mention_deletion_range(text: &str, cursor: usize) -> Option<Range<usize>>
         .map(|range| range.start..cursor)
 }
 
-/// 全文中的 @ 提及区间：`@` 位于行首或空白之后，路径由查询字符组成且非空；跳过代码围栏。
+/// 全文中的 @ 提及区间：`@` 位于行首或空白之后，路径非空；跳过代码围栏。
 ///
 /// 与 `parse_references_in` 同一排除规则：围栏内的 `@abc` 是示例文本而非提及，
 /// 既不作为快捷候选，也不按整块删除。
@@ -669,14 +671,9 @@ pub(crate) fn mention_token_ranges(text: &str) -> Vec<Range<usize>> {
             .next_back()
             .is_none_or(|previous| previous.is_whitespace());
         if boundary && open_fence(&text[..at]).is_none() {
-            let mut end = at + 1;
-            for ch in text[end..].chars() {
-                if !is_mention_query_char(ch) || ch == '@' {
-                    break;
-                }
-                end += ch.len_utf8();
-            }
-            if end > at + 1 {
+            let body_len = file_mention_body_len(text, at + 1);
+            let end = at + 1 + body_len;
+            if body_len > 0 {
                 ranges.push(at..end);
             }
             index = end;
@@ -685,6 +682,102 @@ pub(crate) fn mention_token_ranges(text: &str) -> Vec<Range<usize>> {
         }
     }
     ranges
+}
+
+/// `@` 之后路径正文的词法扫描长度（不含开头 `@`）：供高亮与提及提取共享同一套规则。
+///
+/// 在原有 `is_mention_query_char` 基础上，额外兼容常见文件路径形态：
+/// - Windows 盘符冒号：`@C:\...` / `@D:/...`；
+/// - 行号尾缀冒号：`@src/main.rs:42` / `@src/main.rs:10-20`；
+/// - 路径内配对括号：`@src/app/(auth)/login.tsx`、`@pages/[id].tsx`、`@file(1).txt`（不吞外层 `(@a)` / `[@a]`）；
+/// - 路径内二次 `@`：`@node_modules/@types/node/index.d.ts`、`@assets/icon@2x.png`（不放行 `@@foo`）。
+pub(crate) fn file_mention_body_len(text: &str, body_start: usize) -> usize {
+    let Some(rest) = text.get(body_start..) else {
+        return 0;
+    };
+    // `@[refer-...` 保留给显式引用语法，缺路径/未闭合时不得降级为普通文件提及。
+    if rest.starts_with("[refer-") {
+        return 0;
+    }
+    let mut end = 0usize;
+    let mut prev: Option<char> = None;
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+
+    for (rel, ch) in rest.char_indices() {
+        let next_pos = rel + ch.len_utf8();
+        if ch != '@' && is_mention_query_char(ch) {
+            end = next_pos;
+            prev = Some(ch);
+            continue;
+        }
+        if ch == '@'
+            && prev
+                .is_some_and(|p| matches!(p, '/' | '\\' | '-' | '_' | '.') || p.is_alphanumeric())
+        {
+            end = next_pos;
+            prev = Some(ch);
+            continue;
+        }
+        if ch == ':' {
+            let tail = &rest[next_pos..];
+            let is_win_drive = rel == 1
+                && prev.is_some_and(|p| p.is_ascii_alphabetic())
+                && tail.starts_with(['\\', '/']);
+            let is_line_suffix = rel > 0 && tail.as_bytes().first().is_some_and(u8::is_ascii_digit);
+            if is_win_drive || is_line_suffix {
+                end = next_pos;
+                prev = Some(ch);
+                continue;
+            }
+            break;
+        }
+        if ch == '(' && has_matching_delimiter(&rest[next_pos..], '(', ')') {
+            paren_depth += 1;
+            end = next_pos;
+            prev = Some(ch);
+            continue;
+        }
+        if ch == ')' && paren_depth > 0 {
+            paren_depth -= 1;
+            end = next_pos;
+            prev = Some(ch);
+            continue;
+        }
+        if ch == '[' && has_matching_delimiter(&rest[next_pos..], '[', ']') {
+            bracket_depth += 1;
+            end = next_pos;
+            prev = Some(ch);
+            continue;
+        }
+        if ch == ']' && bracket_depth > 0 {
+            bracket_depth -= 1;
+            end = next_pos;
+            prev = Some(ch);
+            continue;
+        }
+        break;
+    }
+    end
+}
+
+/// 在同一非空白词段内前瞻是否存在配对闭合括号，避免吞入未闭合的句法括号。
+fn has_matching_delimiter(tail: &str, open: char, close: char) -> bool {
+    let mut depth = 1usize;
+    for ch in tail.chars() {
+        if ch.is_whitespace() {
+            return false;
+        }
+        if ch == open {
+            depth += 1;
+        } else if ch == close {
+            depth -= 1;
+            if depth == 0 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// 光标紧跟 `@[refer-*](path) ` 末尾空白时一次性删除整段引用（含尾随空白）。
