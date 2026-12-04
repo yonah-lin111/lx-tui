@@ -1,9 +1,9 @@
 # 左侧 Agents 同步与右键菜单精简、Hybrid 多 Agent 接入与 Web Agents 安装管理 — 详细设计 (`design.md`)
 
 - **特性目录**：`docs/feature/agents-sync-menu-hybrid-and-web-installer/`
-- **关联任务**：[`task.md`](task.md)
-- **目标范围**：`src/app/`、`src/ui/`、`src/event/`、`src/chat/hybrid/`、`src/platform/`、`src/settings/`、`assets/`、`tests/web_assets/`
-- **当前状态**：**已实现（等待用户交互验证与合并确认）**
+- **关联任务**：[`task.md`](task.md) · [`review.md`](review.md)
+- **目标范围**：`src/app/`、`src/ui/`、`src/event/`、`src/chat/hybrid/`、`src/db/chat/`、`src/platform/`、`src/settings/`、`assets/`、`tests/web_assets/`
+- **当前状态**：**已完成并合并至 `dev`（含全量 Code Review P1～P3 修复）**
 
 ---
 

@@ -1,7 +1,7 @@
 # 左侧 Agents 同步与右键菜单精简、Hybrid 多 Agent 接入与 Web Agents 安装管理 — 执行任务清单 (`task.md`)
 
-- **状态**：已完成（Phase 1 ～ Phase 6 全部代码、测试与验证均已完成，待用户交互确认与合并）
-- **设计依据**：[`design.md`](design.md)
+- **状态**：已完成并合并至 `dev`（Phase 1 ～ Phase 6 全部代码、测试、Code Review 修复与文档均已收口）
+- **设计依据**：[`design.md`](design.md) · [`review.md`](review.md)
 
 ---
 
