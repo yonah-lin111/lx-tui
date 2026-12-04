@@ -667,6 +667,18 @@ html[data-theme="glass"] .todo-type-chip { border-radius: 999px; }
 html[data-theme="glass"] .todo-type-swatch { border-radius: 999px; }
 html[data-theme="glass"] .todo-type-swatch-button { border-radius: 7px; }
 
+/* Agents：玻璃主题下对齐圆角卡片、命令框与实时日志面板。 */
+html[data-theme="glass"] .agent-card { border-radius: 14px; }
+html[data-theme="glass"] .agent-pill,
+html[data-theme="glass"] .agent-badge,
+html[data-theme="glass"] .agent-ver { border-radius: 999px; }
+html[data-theme="glass"] .agent-cmd-preview,
+html[data-theme="glass"] .agent-job-log {
+  border-radius: 8px;
+  border-color: rgba(255, 255, 255, .10);
+  background: rgba(255, 255, 255, .04);
+}
+
 /* Hooks：玻璃主题下对齐工具栏分段胶囊、警告横幅、分组标题、工具选择器与状态徽标。 */
 html[data-theme="glass"] .hooks-scope-tabs,
 html[data-theme="glass"] .hooks-matcher-mode {

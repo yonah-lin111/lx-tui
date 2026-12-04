@@ -146,21 +146,21 @@
 
 > **目标**：在 `assets/web.html` 新建 `Agents` Tab，实现秒开本地状态 + 进页自动异步查新版 + 命令预览 + 1s 轮询实时安装日志 + 双语 i18n。
 
-- [ ] **5.1 更新 `assets/web.html`、`src/settings/service/page.rs` 与 `tests/web_assets/main.rs`**
+- [x] **5.1 更新 `assets/web.html`、`src/settings/service/page.rs` 与 `tests/web_assets/main.rs`**
   - `assets/web.html`：
     - `<nav class="side">` 在 `Skills` 与 `Subagents` 之间新增 `<button id="tab-agents" onclick="showTab('agents')" data-i18n>Agents</button>`；
     - 新增 `<section id="view-agents" class="view hidden">`，含顶栏 `Refresh` / `Check Updates` 按钮、Hybrid ACP 说明横幅、`#agents-list` 卡片容器；
     - 在 `<script>` 列表引入 `<script src="/settings_agents.js"></script>`。
   - `src/settings/service/page.rs`：`asset()` 注册 `"/settings_agents.js"`。
   - `tests/web_assets/main.rs`：`SCRIPTS` 列表按完全一致顺序登记 `settings_agents.js`。
-- [ ] **5.2 新增 `assets/settings_agents.js`（~360 行）并接入 `assets/settings.js`**
+- [x] **5.2 新增 `assets/settings_agents.js`（~360 行）并接入 `assets/settings.js`**
   - 实现 `loadAgents(forceCheck)`：立即拉取 `GET /api/agents` 渲染 4 张卡片；首次进页自动并发触发 `POST /api/agents/check-updates` 回填远端版本与更新徽标；若有进行中 Job 自动恢复 `1000ms` 轮询。
   - 实现安全 DOM 构建（纯 `createElement` + `textContent`，零 `innerHTML`）：每张卡片展示 CLI 状态/路径/当前版/最新版/命令预览/`Install`或`Update`按钮，以及 `Codex`/`Claude Code` 的内嵌 Hybrid ACP 适配器行；点击后显示实时日志 `<pre>`、耗时与 `Cancel` 按钮。
   - `assets/settings.js`：`TAB_KEYS` 加入 `'agents'`，`showTab('agents')` 调用 `loadAgents(false)`。
-- [ ] **5.3 补充样式与国际化（`assets/settings.css`、`assets/theme.css`、`assets/i18n_dict.js`）**
+- [x] **5.3 补充样式与国际化（`assets/settings.css`、`assets/theme.css`、`assets/i18n_dict.js`）**
   - 新增 `.agents-grid`、`.agent-card`、`.agent-card-head`、`.agent-component-row`、`.agent-badge`（`ready`/`update`/`missing`/`checking`）、`.agent-cmd-preview`、`.agent-job-panel`、`.agent-job-log` 样式（复用 `:root` 颜色 Token，并在 `theme.css` 补充 `html[data-theme="glass"]` 适配）。
   - 在 `assets/i18n_dict.js` 补全全部英文默认文案及简体中文译文。
-- [ ] **5.4 Phase 5 前端契约测试**
+- [x] **5.4 Phase 5 前端契约测试**
   - 运行 `cargo test --test web_assets` 确保 HTML/JS 语法、加载顺序与全部 `getElementById` 契约全绿。
 
 ---

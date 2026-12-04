@@ -224,6 +224,7 @@
         <button id="tab-provider" onclick="showTab('provider')" data-i18n>Provider</button>
         <button id="tab-mcp" onclick="showTab('mcp')" data-i18n>MCP</button>
         <button id="tab-skills" onclick="showTab('skills')" data-i18n>Skills</button>
+        <button id="tab-agents" onclick="showTab('agents')" data-i18n>Agents</button>
         <button id="tab-subagents" onclick="showTab('subagents')" data-i18n>Subagents</button>
         <button id="tab-hooks" onclick="showTab('hooks')" data-i18n>Hooks</button>
       </nav>
@@ -1217,6 +1218,19 @@
           </div>
         </section>
 
+        <section id="view-agents" class="view hidden">
+          <div class="view-head">
+            <h2 data-i18n>Agents</h2>
+            <div class="view-actions">
+              <span id="agents-check-status" class="action-status"></span>
+              <button id="agents-refresh-btn" type="button" class="ghost" onclick="loadAgents(false)" data-i18n>Refresh</button>
+              <button id="agents-check-btn" type="button" class="primary" onclick="loadAgents(true)" data-i18n>Check Updates</button>
+            </div>
+          </div>
+          <p id="agents-note" class="agents-note" data-i18n>Manage external coding agent CLIs and Hybrid ACP adapters. Available CLI updates never block Hybrid delegation.</p>
+          <div id="agents-list" class="agents-grid"></div>
+        </section>
+
         <section id="view-subagents" class="view hidden">
           <div class="view-head">
             <h2 data-i18n>Subagents</h2>
@@ -1739,6 +1753,7 @@
 <script src="/settings_mcp.js"></script>
 <script src="/settings_skills.js"></script>
 <script src="/settings_subagents.js"></script>
+<script src="/settings_agents.js"></script>
 <script src="/settings_sandbox.js"></script>
 <script src="/settings_hooks_tools.js"></script>
 <script src="/settings_hooks.js"></script>

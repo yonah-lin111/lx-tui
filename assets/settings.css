@@ -17,6 +17,7 @@ nav.side .side-sub-tab { padding-left: 28px; font-size: 13px; }
 .view { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; }
 .view.hidden { display: none; }
 #view-general, #view-model, #view-sandbox { overflow-y: auto; }
+#view-agents { overflow-y: auto; }
 #view-openclaw { overflow-y: auto; }
 #view-todo { overflow-y: auto; }
 #view-deepseek, #view-gemini, #view-grok { overflow-y: auto; }
@@ -439,4 +440,45 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .md-quick-menu-preview { flex-shrink: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); }
 .md-quick-menu-item.active .md-quick-menu-preview, .md-quick-menu-item:hover .md-quick-menu-preview { color: var(--text); }
 .md-quick-menu-footer { padding: 5px 8px 3px; border-top: 1px solid var(--border); margin-top: 4px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+/* ===== Settings -> Agents ===== */
+.agents-note { margin: 0 0 14px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.agents-status-checking { color: var(--muted); }
+.agents-status-ok { color: var(--ok); }
+.agents-status-error { color: var(--err); }
+.agents-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 12px; align-items: start; }
+.agent-card { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--border); background: var(--panel); padding: 14px; }
+.agent-card-skeleton { min-height: 160px; }
+.agent-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.agent-card-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.agent-card-title { margin: 0; font-size: 15px; font-weight: 600; }
+.agent-card-desc { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.agent-pill { font-size: 11px; padding: 2px 7px; border: 1px solid var(--border-strong); color: var(--muted); }
+.agent-badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border: 1px solid var(--border-strong); }
+.agent-badge.ready { color: var(--ok); border-color: var(--ok); }
+.agent-badge.missing { color: var(--warn); border-color: var(--warn); }
+.agent-component-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
+.agent-component-info { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 5px; }
+.agent-component-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.agent-component-name { font-size: 13px; font-weight: 600; }
+.agent-ver { font-size: 11px; padding: 1px 6px; border: 1px solid var(--border); color: var(--muted); font-variant-numeric: tabular-nums; }
+.agent-ver.current { color: var(--text); }
+.agent-ver.update { color: var(--warn); border-color: var(--warn); }
+.agent-ver.latest { color: var(--ok); border-color: var(--ok); }
+.agent-ver.warn { color: var(--err); border-color: var(--err); }
+.agent-component-path { font-size: 11px; color: var(--muted); word-break: break-all; }
+.agent-cmd-wrap { min-width: 0; }
+.agent-cmd-preview { display: inline-block; max-width: 100%; overflow-x: auto; padding: 3px 6px; border: 1px solid var(--border); background: var(--field); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.agent-component-actions { flex-shrink: 0; }
+.agent-component-actions button:disabled { opacity: .5; cursor: default; }
+.agent-job-panel { border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.agent-job-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.agent-job-status { font-weight: 600; font-variant-numeric: tabular-nums; }
+.agent-job-status.running { color: var(--accent); }
+.agent-job-status.succeeded { color: var(--ok); }
+.agent-job-status.failed { color: var(--err); }
+.agent-job-status.cancelled { color: var(--warn); }
+.agent-job-target { color: var(--muted); margin-right: auto; font-size: 11px; }
+.agent-job-log { margin: 0; max-height: 160px; overflow: auto; padding: 8px; border: 1px solid var(--border); background: var(--field); font-size: 11px; line-height: 1.45; color: var(--text); white-space: pre-wrap; word-break: break-word; }
+
 

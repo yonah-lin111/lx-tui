@@ -6,6 +6,7 @@
 //! 守住 `getElementById` 引用的静态 id 必须存在于 `web.html`。Node.js 缺失时
 //! 跳过语法检查（不阻断纯 Rust 环境），DOM 契约检查始终执行。
 
+mod agents;
 mod ai_web;
 mod glass;
 mod hooks;
@@ -36,6 +37,7 @@ const SCRIPTS: &[&str] = &[
     "settings_mcp.js",
     "settings_skills.js",
     "settings_subagents.js",
+    "settings_agents.js",
     "settings_sandbox.js",
     "settings_hooks_tools.js",
     "settings_hooks.js",
