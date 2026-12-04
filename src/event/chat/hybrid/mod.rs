@@ -652,6 +652,11 @@ fn build_enriched_catalog(store: Option<&HybridRuntimeStore>) -> Vec<ExternalAge
             && !models.is_empty()
         {
             entry.available_models = models.clone();
+        } else if entry.available_models.is_empty()
+            && store.is_none_or(|s| s.catalog_override.is_none())
+        {
+            entry.available_models =
+                crate::chat::hybrid::detect_provider_models_sync(&entry.id, None);
         }
         let variants = store
             .and_then(|s| s.probed_variants.get(&key).cloned())

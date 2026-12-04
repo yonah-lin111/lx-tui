@@ -12,6 +12,8 @@ use serde_json::Value;
 
 use super::AcpModelOption;
 
+mod external;
+
 /// 外部 CLI 模型探测子进程超时（毫秒）。
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -37,6 +39,17 @@ pub fn detect_provider_default_model(provider: &str, cwd: Option<&Path>) -> Opti
     }
 }
 
+/// 同步只读探测指定 provider 的可用模型列表（零子进程兜底；后台 ACP 探测完成前即可用）。
+pub fn detect_provider_models_sync(provider: &str, _cwd: Option<&Path>) -> Vec<AcpModelOption> {
+    if provider.eq_ignore_ascii_case("claude") {
+        external::detect_claude_models_sync().1
+    } else if provider.eq_ignore_ascii_case("codex") {
+        external::detect_codex_models_sync()
+    } else {
+        Vec::new()
+    }
+}
+
 /// 同步只读探测指定 provider 各模型配置的思考等级列表（不启动子进程）。
 pub fn detect_provider_model_variants(
     provider: &str,
@@ -44,6 +57,8 @@ pub fn detect_provider_model_variants(
 ) -> BTreeMap<String, Vec<String>> {
     if provider.eq_ignore_ascii_case("opencode") {
         detect_opencode_model_variants(cwd)
+    } else if provider.eq_ignore_ascii_case("claude") {
+        external::detect_claude_models_sync().2
     } else {
         BTreeMap::new()
     }
@@ -509,7 +524,7 @@ pub async fn probe_provider_models_async(
     binary_path: PathBuf,
     cwd: Option<PathBuf>,
 ) -> ExternalProviderProbe {
-    let detected_default_model = detect_provider_default_model(&provider, cwd.as_deref());
+    let mut detected_default_model = detect_provider_default_model(&provider, cwd.as_deref());
     let mut model_variants = detect_provider_model_variants(&provider, cwd.as_deref());
     let mut available_models = if provider.eq_ignore_ascii_case("opencode") {
         let (api_models, api_variants) =
@@ -524,6 +539,27 @@ pub async fn probe_provider_models_async(
         }
     } else if provider.eq_ignore_ascii_case("agy") {
         run_agy_models_cli(&binary_path, cwd.as_deref()).await
+    } else if provider.eq_ignore_ascii_case("claude") || provider.eq_ignore_ascii_case("codex") {
+        let sync_fallback = detect_provider_models_sync(&provider, cwd.as_deref());
+        if let Some((live_current, live_options)) =
+            external::probe_acp_session_models(&provider, &binary_path, cwd.as_deref()).await
+        {
+            if detected_default_model.is_none() {
+                detected_default_model = live_current;
+            }
+            if !live_options.is_empty() {
+                if provider.eq_ignore_ascii_case("claude") {
+                    for (k, v) in external::claude_variants_for(&live_options) {
+                        model_variants.entry(k).or_insert(v);
+                    }
+                }
+                live_options
+            } else {
+                sync_fallback
+            }
+        } else {
+            sync_fallback
+        }
     } else {
         Vec::new()
     };
@@ -707,15 +743,13 @@ fn parse_toml_string_literal(raw: &str) -> Option<String> {
 
 /// 只读探测 Claude Code 默认模型：读取 `$CLAUDE_CONFIG_DIR/settings.json` 或 `~/.claude/settings.json`。
 pub fn detect_claude_default_model() -> Option<String> {
-    let base = std::env::var_os("CLAUDE_CONFIG_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| crate::app::state::home_dir().map(|home| home.join(".claude")))?;
-    let raw = std::fs::read_to_string(base.join("settings.json")).ok()?;
-    parse_claude_settings_json(&raw)
+    let raw =
+        external::claude_settings_path().and_then(|path| std::fs::read_to_string(path).ok())?;
+    external::parse_claude_settings_models(&raw).0
 }
 
 /// 解析 Claude `settings.json` 中的顶层 `"model"` 字段。
+#[cfg(test)]
 pub(crate) fn parse_claude_settings_json(raw: &str) -> Option<String> {
     let val: Value = serde_json::from_str(raw).ok()?;
     val.get("model")

@@ -7,6 +7,8 @@ let agentsRemoteAutoChecked = false;
 let agentsRemoteChecking = false;
 let agentsRemoteError = '';
 let agentsPollTimer = null;
+let agentsPollingInFlight = false;
+const agentsToastedJobIds = {};
 let agentsLangRegistered = false;
 
 function agentsEnsureLangHook() {
@@ -94,6 +96,9 @@ async function loadAgents(forceRemoteCheck) {
       for (const job of data.jobs) {
         if (job && job.id) {
           agentsJobsById[job.id] = job;
+          if (job.status !== 'running') {
+            agentsToastedJobIds[job.id] = true;
+          }
         }
       }
     }
@@ -206,39 +211,48 @@ function ensureAgentJobsPolling() {
 }
 
 async function pollActiveAgentJobs() {
+  if (agentsPollingInFlight) { return; }
   const running = agentsRunningJobIds();
   if (running.length === 0) {
     ensureAgentJobsPolling();
     return;
   }
+  agentsPollingInFlight = true;
   let anyChanged = false;
-  for (const jobId of running) {
-    try {
-      const data = await api('/api/agents/jobs/' + encodeURIComponent(jobId));
-      if (!data || !data.job) { continue; }
-      agentsJobsById[jobId] = data.job;
-      anyChanged = true;
-      if (Array.isArray(data.agents) && agentsState) {
-        agentsState.agents = data.agents;
+  try {
+    for (const jobId of running) {
+      try {
+        const data = await api('/api/agents/jobs/' + encodeURIComponent(jobId));
+        if (!data || !data.job) { continue; }
+        agentsJobsById[jobId] = data.job;
+        anyChanged = true;
+        if (Array.isArray(data.agents) && agentsState) {
+          agentsState.agents = data.agents;
+        }
+        if (data.job.status !== 'running' && !agentsToastedJobIds[jobId]) {
+          agentsToastedJobIds[jobId] = true;
+          if (data.job.status === 'succeeded') {
+            showToast(tf('{target} finished successfully', {target: data.job.targetId}), 'ok');
+          } else if (data.job.status === 'failed') {
+            showToast(tf('{target} failed: {msg}', {
+              target: data.job.targetId,
+              msg: data.job.error || 'error'
+            }), 'error');
+          } else if (data.job.status === 'cancelled') {
+            showToast(tf('{target} cancelled', {target: data.job.targetId}), 'warn');
+          }
+        }
+      } catch (_err) {
+        // 单次轮询失败时保持等待下一秒重试，不中断任务展示。
       }
-      if (data.job.status === 'succeeded') {
-        showToast(tf('{target} finished successfully', {target: data.job.targetId}), 'ok');
-      } else if (data.job.status === 'failed') {
-        showToast(tf('{target} failed: {msg}', {
-          target: data.job.targetId,
-          msg: data.job.error || 'error'
-        }), 'error');
-      } else if (data.job.status === 'cancelled') {
-        showToast(tf('{target} cancelled', {target: data.job.targetId}), 'warn');
-      }
-    } catch (_err) {
-      // 单次轮询失败时保持等待下一秒重试，不中断任务展示。
     }
+    if (anyChanged) {
+      renderAgentsCards();
+    }
+  } finally {
+    agentsPollingInFlight = false;
+    ensureAgentJobsPolling();
   }
-  if (anyChanged) {
-    renderAgentsCards();
-  }
-  ensureAgentJobsPolling();
 }
 
 function agentsLatestJobForCard(card) {

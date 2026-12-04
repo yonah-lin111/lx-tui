@@ -227,9 +227,14 @@ vm.runInContext(fs.readFileSync(dir + '/settings_agents.js', 'utf8'), ctx);
 
   await ctx.startAgentAction('codex-acp', 'install');
   assert(intervalFn !== null, 'must start 1s polling for running job');
-  await intervalFn();
+  // 并发触发两次轮询，确保终态 Toast 仅弹出一次。
+  await Promise.all([intervalFn(), intervalFn()]);
   assert(cleared >= 1, 'must stop polling once job finishes');
-  assert(toasts.some((item) => item.kind === 'ok' && item.message.includes('codex-acp')));
+  assert.strictEqual(
+    toasts.filter((item) => item.kind === 'ok' && item.message.includes('codex-acp')).length,
+    1,
+    'terminal toast must fire exactly once'
+  );
 }})().catch((e) => {{ console.error(e); process.exit(1); }});
 "#,
         dir = assets_dir().display()

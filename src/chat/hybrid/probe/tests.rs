@@ -301,3 +301,135 @@ fn parse_claude_settings_json_extracts_model() {
     assert_eq!(parse_claude_settings_json(r#"{"model": "  "}"#), None);
     assert_eq!(parse_claude_settings_json("not json"), None);
 }
+
+#[test]
+fn parse_claude_settings_models_reads_env_defaults_and_aliases() {
+    let raw = r#"{
+        "env": {
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5[1M]",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5[1M]",
+            "ANTHROPIC_DEFAULT_FABLE_MODEL": "claude-fable-5[1M]",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-4-5",
+            "CLAUDE_CODE_SUBAGENT_MODEL": "ocg/deepseek-v4.1-flash[1M]"
+        },
+        "modelSettings": {
+            "deepseek-flash": {"effortLevel": "xhigh"}
+        }
+    }"#;
+    let (default_model, options, variants) = external::parse_claude_settings_models(raw);
+    assert_eq!(default_model.as_deref(), Some("default"));
+    let values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
+    assert!(values.contains(&"default"));
+    assert!(values.contains(&"opus"));
+    assert!(values.contains(&"fable"));
+    assert!(values.contains(&"sonnet"));
+    assert!(values.contains(&"haiku"));
+    assert!(values.contains(&"ocg/deepseek-v4.1-flash[1M]"));
+    assert!(values.contains(&"deepseek-flash"));
+    assert_eq!(
+        options
+            .iter()
+            .find(|o| o.value == "sonnet")
+            .and_then(|o| o.description.as_deref()),
+        Some("claude-sonnet-5[1M]")
+    );
+    assert_eq!(
+        variants.get("opus").map(Vec::as_slice),
+        Some(
+            &[
+                "default".to_string(),
+                "low".to_string(),
+                "medium".to_string(),
+                "high".to_string(),
+                "xhigh".to_string(),
+                "max".to_string()
+            ][..]
+        )
+    );
+}
+
+#[test]
+fn parse_codex_catalog_json_extracts_slug_and_display_name() {
+    let raw = r#"{
+        "models": [
+            {"slug": "gpt-5.6-sol", "display_name": "5.6 Sol", "description": "Frontier"},
+            {"id": "ocg/deepseek-v4", "name": "DeepSeek V4"}
+        ]
+    }"#;
+    let parsed = external::parse_codex_catalog_json(raw);
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].value, "gpt-5.6-sol");
+    assert_eq!(parsed[0].name, "5.6 Sol");
+    assert_eq!(parsed[1].value, "ocg/deepseek-v4");
+    assert_eq!(parsed[1].name, "DeepSeek V4");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn probe_provider_models_async_probes_claude_acp_session_models() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::env::temp_dir().join(format!("lx-probe-claude-acp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let script = dir.join("mock_claude_acp.py");
+    std::fs::write(
+        &script,
+        r#"#!/usr/bin/env python3
+import json, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    rpc_id = msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"close": {}}}}})
+    elif method == "session/new":
+        send({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {
+                "sessionId": "ses_claude_probe",
+                "configOptions": [
+                    {
+                        "id": "model",
+                        "category": "model",
+                        "currentValue": "default",
+                        "options": [
+                            {"value": "default", "name": "Default (recommended)", "description": "Opus"},
+                            {"value": "sonnet", "name": "Sonnet 5", "description": "Custom Sonnet"}
+                        ]
+                    }
+                ]
+            }
+        })
+    elif method == "session/close":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+"#,
+    )
+    .expect("write script");
+    let mut perms = std::fs::metadata(&script).expect("meta").permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&script, perms).expect("chmod");
+
+    let probed = probe_provider_models_async("claude".to_string(), script, Some(dir.clone())).await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(probed.provider, "claude");
+    assert!(
+        probed
+            .available_models
+            .iter()
+            .any(|m| m.value == "sonnet" && m.name == "Sonnet 5"),
+        "available_models={:?}",
+        probed.available_models
+    );
+    assert!(probed.model_variants.contains_key("sonnet"));
+}
