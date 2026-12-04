@@ -20,7 +20,7 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use self::io::{
-    PendingMap, SessionRouters, SharedStderrTail, SharedWriteTx, StdoutReaderCtx,
+    PendingMap, SessionRoute, SessionRouters, SharedStderrTail, SharedWriteTx, StdoutReaderCtx,
     dispatch_process_exited, fail_all_pending, read_stderr_tail, run_stderr_reader,
     run_stdout_reader, run_writer,
 };
@@ -106,8 +106,16 @@ pub struct AcpClient {
     capabilities: AcpCapabilities,
     event_tx: mpsc::UnboundedSender<AcpEvent>,
     session_routers: SessionRouters,
+    /// 一旦注册过会话路由即视为多路复用模式（未命中 `session_id` 时不再回退 `event_tx`）。
+    multiplexed: Arc<AtomicBool>,
+    /// 是否由进程池托管（非池化客户端释放时跳过池槽锁）。
+    pooled: AtomicBool,
     /// 进程池租约计数（持有中的会话/在途初始化数量，归零时方可安全回收进程）。
     session_leases: AtomicUsize,
+    /// stdout 读端是否已关闭（EOF 瞬间即置位，早于 `exit_emitted` 避免存活误判）。
+    stdout_closed: Arc<AtomicBool>,
+    /// 串行化共享客户端的 `shutdown()` 调用，防止并发截断优雅关闭流程。
+    shutdown_lock: AsyncMutex<()>,
     shutdown_tx: watch::Sender<bool>,
     exit_emitted: Arc<AtomicBool>,
     reaped_exit_code: Arc<StdMutex<Option<Option<i32>>>>,
@@ -173,6 +181,8 @@ impl AcpClient {
         let reaped_exit_code = Arc::new(StdMutex::new(None));
         let stderr_tail: SharedStderrTail = Arc::new(StdMutex::new(VecDeque::new()));
         let session_routers: SessionRouters = Arc::new(StdMutex::new(HashMap::new()));
+        let multiplexed = Arc::new(AtomicBool::new(false));
+        let stdout_closed = Arc::new(AtomicBool::new(false));
 
         let writer_handle = tokio::spawn(run_writer(stdin, rx));
         let stderr_handle = tokio::spawn(run_stderr_reader(stderr, Arc::clone(&stderr_tail)));
@@ -182,6 +192,8 @@ impl AcpClient {
             pending: Arc::clone(&pending),
             event_tx: event_tx.clone(),
             session_routers: Arc::clone(&session_routers),
+            multiplexed: Arc::clone(&multiplexed),
+            stdout_closed: Arc::clone(&stdout_closed),
             shutdown_rx,
             child: Arc::clone(&child_arc),
             guard_pid: guard.shared_pid(),
@@ -200,7 +212,11 @@ impl AcpClient {
             capabilities: AcpCapabilities::default(),
             event_tx,
             session_routers,
+            multiplexed,
+            pooled: AtomicBool::new(false),
             session_leases: AtomicUsize::new(0),
+            stdout_closed,
+            shutdown_lock: AsyncMutex::new(()),
             shutdown_tx,
             exit_emitted,
             reaped_exit_code,
@@ -427,20 +443,60 @@ impl AcpClient {
         Ok(())
     }
 
-    /// 注册单个 ACP 会话的事件路由（用于多会话复用同一 ACP 子进程）。
-    pub fn register_session(&self, session_id: &str, tx: mpsc::UnboundedSender<AcpEvent>) {
+    /// 注册单个 ACP 会话的事件路由（用于多会话复用同一 ACP 子进程）；
+    /// 进程已退出或 `session_id` 为空时拒绝注册并返回 `false`。
+    pub fn register_session(&self, session_id: &str, tx: mpsc::UnboundedSender<AcpEvent>) -> bool {
+        let sid = session_id.trim();
+        if sid.is_empty() || !self.is_alive() {
+            return false;
+        }
+        self.multiplexed.store(true, Ordering::Release);
+        let (cancel_tx, _) = watch::channel(false);
         if let Ok(mut map) = self.session_routers.lock() {
-            map.insert(session_id.to_string(), tx);
+            if !self.is_alive() {
+                return false;
+            }
+            if let Some(prev) = map.insert(
+                sid.to_string(),
+                SessionRoute {
+                    event_tx: tx,
+                    cancel_tx,
+                },
+            ) {
+                let _ = prev.cancel_tx.send(true);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// 注销单个 ACP 会话的事件路由并唤醒其挂起的反向请求协程。
+    pub fn unregister_session(&self, session_id: &str) -> bool {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return false;
+        }
+        if let Some(route) = self
+            .session_routers
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(sid))
+        {
+            let _ = route.cancel_tx.send(true);
+            true
+        } else {
+            false
         }
     }
 
-    /// 注销单个 ACP 会话的事件路由。
-    pub fn unregister_session(&self, session_id: &str) -> bool {
-        self.session_routers
-            .lock()
-            .ok()
-            .and_then(|mut map| map.remove(session_id))
-            .is_some()
+    /// 标记本客户端由进程池托管。
+    pub fn mark_pooled(&self) {
+        self.pooled.store(true, Ordering::Release);
+    }
+
+    /// 是否由进程池托管。
+    pub fn is_pooled(&self) -> bool {
+        self.pooled.load(Ordering::Acquire)
     }
 
     /// 当前已注册的复用会话数量。
@@ -477,11 +533,16 @@ impl AcpClient {
         self.session_leases.load(Ordering::Acquire)
     }
 
-    /// 底层 ACP 子进程是否仍然存活且写通道可用。
+    /// 底层 ACP 子进程是否仍然存活且读写通道可用。
     pub fn is_alive(&self) -> bool {
-        !self.exit_emitted.load(Ordering::Acquire)
+        !self.stdout_closed.load(Ordering::Acquire)
+            && !self.exit_emitted.load(Ordering::Acquire)
             && !*self.shutdown_tx.borrow()
-            && self.write_tx.lock().ok().is_some_and(|g| g.is_some())
+            && self
+                .write_tx
+                .lock()
+                .ok()
+                .is_some_and(|g| g.as_ref().is_some_and(|tx| !tx.is_closed()))
     }
 
     /// 仅关闭单个 ACP 会话而不终止共享子进程（发送 `session/cancel` + 有界 `session/close` 并注销路由）。
@@ -491,6 +552,8 @@ impl AcpClient {
             return;
         }
         self.unregister_session(sid);
+        // 让出一次调度，确保该会话挂起的权限/提问协程先发出 `cancelled` 回执。
+        tokio::task::yield_now().await;
         if !self.is_alive() {
             return;
         }
@@ -505,6 +568,7 @@ impl AcpClient {
     /// 4. 最长等待 1500ms 优雅退出；
     /// 5. 超时则向进程组发 SIGTERM 等 300ms，仍未退出则 SIGKILL 进程组并收割。
     pub async fn shutdown(&self, active_session_id: Option<&str>) {
+        let _shutdown_guard = self.shutdown_lock.lock().await;
         let _ = self.shutdown_tx.send(true);
         // 让出一次调度，确保挂起的权限协程有机会先发出 `cancelled` 回执。
         tokio::task::yield_now().await;
@@ -621,6 +685,9 @@ impl AcpClient {
     }
 
     async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+        if self.stdout_closed.load(Ordering::Acquire) {
+            return Err(format!("ACP connection closed before `{method}` sent"));
+        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let line = encode_request(id, method, params)?;
         let (tx, rx) = oneshot::channel();
@@ -629,12 +696,18 @@ impl AcpClient {
                 .pending
                 .lock()
                 .map_err(|_| "ACP pending lock poisoned".to_string())?;
+            if self.stdout_closed.load(Ordering::Acquire) {
+                return Err(format!("ACP connection closed before `{method}` sent"));
+            }
             map.insert(id, tx);
         }
         let _pending_guard = PendingRequestGuard {
             id,
             pending: Arc::clone(&self.pending),
         };
+        if self.stdout_closed.load(Ordering::Acquire) {
+            return Err(format!("ACP connection closed before `{method}` sent"));
+        }
         self.send_line(line)?;
         match rx.await {
             Ok(result) => result,

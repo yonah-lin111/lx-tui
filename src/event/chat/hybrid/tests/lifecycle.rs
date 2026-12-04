@@ -1105,6 +1105,7 @@ async fn p2_5_pending_spawn_stop_cancel_priority_and_retry_count_reset() {
                 completed_at_ms: None,
             },
             outcome: Err("late resume error".into()),
+            pool_cwd: fixture.workspace().to_path_buf(),
             reply: resume_reply_tx,
         },
     );

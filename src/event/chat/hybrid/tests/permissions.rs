@@ -341,6 +341,8 @@ async fn permission_allow_all_and_denied_drain_and_relay_to_acp() {
             waiting_interaction: None,
             interaction_paused: watch::channel(false).0,
             idle_since: None,
+            idle_seq: 0,
+            pool_cwd: fixture.workspace().to_path_buf(),
             last_active_at_ms: 100,
         },
     );
@@ -541,6 +543,8 @@ async fn permission_asked_when_not_running_cancels_without_card_or_toast() {
                 waiting_interaction: None,
                 interaction_paused: watch::channel(false).0,
                 idle_since: None,
+                idle_seq: 0,
+                pool_cwd: fixture.workspace().to_path_buf(),
                 last_active_at_ms: 100,
             },
         );

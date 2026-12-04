@@ -262,6 +262,7 @@ fn interrupt(
         elicitation::cancel_elicitations_for_agent(state, streams, pane, &agent_id);
     }
 
+    let idle_seq = streams.hybrid.alloc_seq();
     let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) else {
         return false;
     };
@@ -270,6 +271,7 @@ fn interrupt(
     handle.turn_id = handle.turn_id.saturating_add(1);
     handle.status = ExternalAgentStatus::Idle;
     handle.idle_since = Some(std::time::Instant::now());
+    handle.idle_seq = idle_seq;
     handle.last_active_at_ms = crate::db::now_ms();
     handle.live_activity = None;
     handle.completed_at_ms = None;
@@ -307,9 +309,8 @@ fn interrupt(
         tracing::warn!(target: "lx::hybrid", agent_id = %agent_id, error = %err, "failed to persist external interrupt state");
     }
 
-    crate::app::update::apply_external_run_update(state, pane, &parent_session, view);
-    crate::app::update::request_external_cards_refresh(state, pane);
-    stream::enforce_idle_cap(state, streams, persistence);
+    stream::broadcast_external_run_update(state, pane, &parent_session, view);
+    stream::enforce_idle_cap(state, streams, persistence, Some(&agent_id));
 
     let _ = reply.send(Ok(HybridOutcome::Interrupted {
         agent_id,

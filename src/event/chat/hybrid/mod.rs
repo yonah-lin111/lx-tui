@@ -95,6 +95,8 @@ pub struct ResumeReadyPayload {
     pub(crate) parent_session: String,
     pub(crate) workspace: PathBuf,
     pub(crate) record: crate::db::chat::ExternalRunRecord,
+    /// 实际用于进程池 `acquire` 的工作目录（回退 `base_cwd` 时与 `record.cwd` 可能不同）。
+    pub(crate) pool_cwd: PathBuf,
     pub(crate) outcome: Result<PreparedAcpClient, String>,
     pub(crate) reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
 }
@@ -170,6 +172,10 @@ pub(crate) struct ExternalRunHandle {
     pub(crate) interaction_paused: watch::Sender<bool>,
     /// 进入 `Idle` 状态的时间点（用于 15 分钟空闲自动关闭）。
     pub(crate) idle_since: Option<Instant>,
+    /// 进入 `Idle` 时的单调递增序号（与 `idle_since` 共同构成无碰撞 LRU 顺序）。
+    pub(crate) idle_seq: u64,
+    /// 实际入池使用的工作目录（`resume` 回退 `base_cwd` 时保证释放与入池键一致）。
+    pub(crate) pool_cwd: PathBuf,
     /// 最后一次活跃/轮次结束时间戳（毫秒；用于空闲自动关闭或退出回收时冻结 `completed_at_ms`）。
     pub(crate) last_active_at_ms: i64,
 }
@@ -628,6 +634,7 @@ pub(crate) async fn shutdown_all_for_exit(
             .or_insert_with(|| (client, Vec::new()));
     }
 
+    let unique_client_count = sessions_by_client.len();
     let mut set = tokio::task::JoinSet::new();
     let tracked: Vec<Arc<AcpClient>> = sessions_by_client
         .values()
@@ -640,6 +647,19 @@ pub(crate) async fn shutdown_all_for_exit(
             } else {
                 for sid in &sids {
                     let _ = client.session_cancel(sid);
+                }
+                if !sids.is_empty() {
+                    let close_all = async {
+                        let mut closes = tokio::task::JoinSet::new();
+                        for sid in sids {
+                            let c = Arc::clone(&client);
+                            closes.spawn(async move {
+                                let _ = c.session_close(&sid).await;
+                            });
+                        }
+                        while closes.join_next().await.is_some() {}
+                    };
+                    let _ = tokio::time::timeout(Duration::from_millis(800), close_all).await;
                 }
                 client.shutdown(None).await;
             }
@@ -664,7 +684,7 @@ pub(crate) async fn shutdown_all_for_exit(
             }
         }
     }
-    count
+    count.max(unique_client_count)
 }
 
 /// 首次 `session/new` 返回可用模型列表时自动回填运行时缓存并广播目录（供 `codex-acp` / `claude-agent-acp` 等补齐列表）。

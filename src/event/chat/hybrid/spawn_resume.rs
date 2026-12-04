@@ -13,8 +13,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::app::state::{AppState, RequestKey};
 use crate::chat::agent_loop::HostError;
 use crate::chat::hybrid::{
-    AcpClient, AcpEvent, ERR_ACP_PROTOCOL, ERR_LIMIT_REACHED, ERR_NOT_FOUND, ERR_UNAVAILABLE,
-    ExternalAgentStatus, ExternalTranscriptItem, HybridOutcome, MAX_CONCURRENT_EXTERNAL_AGENTS,
+    AcpClient, AcpEvent, ERR_ACP_PROTOCOL, ERR_BUSY, ERR_LIMIT_REACHED, ERR_NOT_FOUND,
+    ERR_UNAVAILABLE, ExternalAgentStatus, ExternalTranscriptItem, HybridOutcome,
+    MAX_CONCURRENT_EXTERNAL_AGENTS,
 };
 use crate::db::chat::ExternalRunRecord;
 use crate::db::service::Persistence;
@@ -194,7 +195,13 @@ async fn prepare_new_acp_session(
     let (client, acp_session_id, mut model_config, acp_rx) = match session_new_result {
         Ok((sid, cfg)) => {
             let (acp_tx, acp_rx) = mpsc::unbounded_channel();
-            pooled_client.register_session(&sid, acp_tx);
+            if !pooled_client.register_session(&sid, acp_tx) {
+                pool.release_lease_and_maybe_shutdown(provider, cwd, pooled_client)
+                    .await;
+                return Err(format!(
+                    "{ERR_ACP_PROTOCOL}: pooled ACP process exited before session registration"
+                ));
+            }
             (pooled_client, sid, cfg, acp_rx)
         }
         Err(first_err) if reused => {
@@ -283,7 +290,7 @@ pub(crate) fn handle_spawn_ready(
             shutdown_prepared_quietly(
                 streams.hybrid.client_pool.clone(),
                 payload.provider,
-                payload.cwd,
+                PathBuf::from(payload.cwd),
                 prepared,
             );
         }
@@ -303,7 +310,7 @@ pub(crate) fn handle_spawn_ready(
         shutdown_prepared_quietly(
             streams.hybrid.client_pool.clone(),
             payload.provider,
-            payload.cwd,
+            PathBuf::from(payload.cwd),
             prepared,
         );
         let _ = payload.reply.send(Err(HostError::Failed {
@@ -316,7 +323,7 @@ pub(crate) fn handle_spawn_ready(
         shutdown_prepared_quietly(
             streams.hybrid.client_pool.clone(),
             payload.provider,
-            payload.cwd,
+            PathBuf::from(payload.cwd),
             prepared,
         );
         let _ = payload.reply.send(Err(HostError::Failed {
@@ -382,7 +389,7 @@ pub(crate) fn handle_spawn_ready(
         shutdown_prepared_quietly(
             streams.hybrid.client_pool.clone(),
             payload.provider,
-            payload.cwd,
+            PathBuf::from(payload.cwd),
             prepared,
         );
         let _ = payload.reply.send(Err(HostError::Failed {
@@ -429,6 +436,8 @@ pub(crate) fn handle_spawn_ready(
         waiting_interaction: None,
         interaction_paused: interaction_paused_tx,
         idle_since: None,
+        idle_seq: 0,
+        pool_cwd: PathBuf::from(&payload.cwd),
         last_active_at_ms: payload.created_at_ms,
     };
 
@@ -443,13 +452,12 @@ pub(crate) fn handle_spawn_ready(
 
     streams.hybrid.runs.insert(payload.agent_id.clone(), handle);
 
-    crate::app::update::apply_external_run_update(
+    super::stream::broadcast_external_run_update(
         state,
         payload.pane,
         &payload.parent_session,
         view,
     );
-    crate::app::update::request_external_cards_refresh(state, payload.pane);
 
     let _ = payload.reply.send(Ok(HybridOutcome::Spawned {
         agent_id: payload.agent_id,
@@ -471,23 +479,26 @@ pub(crate) fn resume(
     target: &str,
     reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
 ) {
-    if let Some(agent_id) = resolve_live_handle_id(streams, &key.session, target)
-        && let Some(handle) = streams.hybrid.runs.get_mut(&agent_id)
-        && handle.status.is_active()
-    {
-        if handle.status == ExternalAgentStatus::Idle {
-            handle.idle_since = Some(std::time::Instant::now());
+    if let Some(agent_id) = resolve_live_handle_id(streams, &key.session, target) {
+        let idle_seq = streams.hybrid.alloc_seq();
+        if let Some(handle) = streams.hybrid.runs.get_mut(&agent_id)
+            && handle.status.is_active()
+        {
+            if handle.status == ExternalAgentStatus::Idle {
+                handle.idle_since = Some(std::time::Instant::now());
+                handle.idle_seq = idle_seq;
+            }
+            let _ = reply.send(Ok(HybridOutcome::Resumed {
+                agent_id: handle.agent_id.clone(),
+                provider: handle.provider.clone(),
+                acp_session_id: handle.acp_session_id.clone(),
+                title: handle.title.clone(),
+                cwd: handle.cwd.clone(),
+                model: handle.model.clone(),
+                status: handle.status.as_str().to_string(),
+            }));
+            return;
         }
-        let _ = reply.send(Ok(HybridOutcome::Resumed {
-            agent_id: handle.agent_id.clone(),
-            provider: handle.provider.clone(),
-            acp_session_id: handle.acp_session_id.clone(),
-            title: handle.title.clone(),
-            cwd: handle.cwd.clone(),
-            model: handle.model.clone(),
-            status: handle.status.as_str().to_string(),
-        }));
-        return;
     }
 
     let Some(app_sender) = streams.event_sender.clone() else {
@@ -555,6 +566,17 @@ pub(crate) fn resume(
         return;
     };
 
+    if streams
+        .hybrid
+        .pending_resumes
+        .contains_key(&record.agent_id)
+    {
+        let _ = reply.send(Err(HostError::Failed {
+            code: ERR_BUSY.to_string(),
+        }));
+        return;
+    }
+
     let acp_args = spec.acp_args;
     let acp_session_id = record.acp_session_id.clone();
     let model = record.model.clone();
@@ -584,6 +606,7 @@ pub(crate) fn resume(
                 parent_session,
                 workspace,
                 record,
+                pool_cwd: cwd_path,
                 outcome,
                 reply,
             },
@@ -612,11 +635,29 @@ async fn prepare_resumed_acp_session(
         ));
     }
     let (acp_tx, acp_rx) = mpsc::unbounded_channel();
-    pooled_client.register_session(acp_session_id, acp_tx);
-    let (client, mut model_config, mut acp_rx) = match pooled_client
-        .session_load_with_config(acp_session_id, cwd)
+    if !pooled_client.register_session(acp_session_id, acp_tx) {
+        pool.release_lease_and_maybe_shutdown(provider, cwd, pooled_client)
+            .await;
+        return Err(format!(
+            "{ERR_ACP_PROTOCOL}: pooled ACP process exited before session/load"
+        ));
+    }
+    let load_result = if reused {
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            pooled_client.session_load_with_config(acp_session_id, cwd),
+        )
         .await
-    {
+        {
+            Ok(res) => res,
+            Err(_) => Err("pooled session/load timed out".to_string()),
+        }
+    } else {
+        pooled_client
+            .session_load_with_config(acp_session_id, cwd)
+            .await
+    };
+    let (client, mut model_config, mut acp_rx) = match load_result {
         Ok(config) => (pooled_client, config, acp_rx),
         Err(_first_err) if reused => {
             pooled_client.unregister_session(acp_session_id);
@@ -715,12 +756,31 @@ pub(crate) fn handle_resume_ready(
 
     if !still_pending || payload.reply.is_closed() {
         if let Ok(prepared) = payload.outcome {
-            shutdown_prepared_quietly(
-                streams.hybrid.client_pool.clone(),
-                payload.record.provider,
-                payload.record.cwd,
-                prepared,
-            );
+            let same_live_session = streams
+                .hybrid
+                .runs
+                .get(&payload.record.agent_id)
+                .is_some_and(|existing| {
+                    existing.status.is_active()
+                        && Arc::ptr_eq(&existing.client, &prepared.client)
+                        && existing.acp_session_id == prepared.acp_session_id
+                });
+            if same_live_session {
+                let pool = streams.hybrid.client_pool.clone();
+                let provider = payload.record.provider;
+                let pool_cwd = payload.pool_cwd;
+                tokio::spawn(async move {
+                    pool.release_lease_and_maybe_shutdown(&provider, &pool_cwd, prepared.client)
+                        .await;
+                });
+            } else {
+                shutdown_prepared_quietly(
+                    streams.hybrid.client_pool.clone(),
+                    payload.record.provider,
+                    payload.pool_cwd,
+                    prepared,
+                );
+            }
         }
         let _ = payload.reply.send(Err(HostError::Cancelled));
         return false;
@@ -737,12 +797,24 @@ pub(crate) fn handle_resume_ready(
     if let Some(existing) = streams.hybrid.runs.get(&payload.record.agent_id)
         && existing.status.is_active()
     {
-        shutdown_prepared_quietly(
-            streams.hybrid.client_pool.clone(),
-            payload.record.provider,
-            payload.record.cwd,
-            prepared,
-        );
+        if Arc::ptr_eq(&existing.client, &prepared.client)
+            && existing.acp_session_id == prepared.acp_session_id
+        {
+            let pool = streams.hybrid.client_pool.clone();
+            let provider = payload.record.provider;
+            let pool_cwd = payload.pool_cwd;
+            tokio::spawn(async move {
+                pool.release_lease_and_maybe_shutdown(&provider, &pool_cwd, prepared.client)
+                    .await;
+            });
+        } else {
+            shutdown_prepared_quietly(
+                streams.hybrid.client_pool.clone(),
+                payload.record.provider,
+                payload.pool_cwd,
+                prepared,
+            );
+        }
         let _ = payload.reply.send(Ok(HybridOutcome::Resumed {
             agent_id: existing.agent_id.clone(),
             provider: existing.provider.clone(),
@@ -759,7 +831,7 @@ pub(crate) fn handle_resume_ready(
         shutdown_prepared_quietly(
             streams.hybrid.client_pool.clone(),
             payload.record.provider,
-            payload.record.cwd,
+            payload.pool_cwd,
             prepared,
         );
         let _ = payload.reply.send(Err(HostError::Failed {
@@ -795,6 +867,7 @@ pub(crate) fn handle_resume_ready(
         .as_ref()
         .map(|config| config.options.clone())
         .unwrap_or_default();
+    let idle_seq = streams.hybrid.alloc_seq();
     let handle = ExternalRunHandle {
         parent_pane: payload.pane,
         parent_session: payload.parent_session.clone(),
@@ -824,6 +897,8 @@ pub(crate) fn handle_resume_ready(
         waiting_interaction: None,
         interaction_paused: interaction_paused_tx,
         idle_since: Some(std::time::Instant::now()),
+        idle_seq,
+        pool_cwd: payload.pool_cwd,
         last_active_at_ms: payload
             .record
             .updated_at_ms
@@ -860,14 +935,14 @@ pub(crate) fn handle_resume_ready(
         .runs
         .insert(payload.record.agent_id.clone(), handle);
 
-    crate::app::update::apply_external_run_update(
+    let resumed_id = payload.record.agent_id.clone();
+    super::stream::broadcast_external_run_update(
         state,
         payload.pane,
         &payload.parent_session,
         view,
     );
-    crate::app::update::request_external_cards_refresh(state, payload.pane);
-    super::stream::enforce_idle_cap(state, streams, persistence);
+    super::stream::enforce_idle_cap(state, streams, persistence, Some(&resumed_id));
 
     let _ = payload.reply.send(Ok(HybridOutcome::Resumed {
         agent_id: payload.record.agent_id,
@@ -884,13 +959,13 @@ pub(crate) fn handle_resume_ready(
 fn shutdown_prepared_quietly(
     pool: super::pool::AcpClientPool,
     provider: String,
-    cwd: String,
+    pool_cwd: PathBuf,
     prepared: PreparedAcpClient,
 ) {
     let client = prepared.client;
     let sid = prepared.acp_session_id;
     tokio::spawn(async move {
-        pool.release_session(&provider, Path::new(&cwd), client, Some(&sid))
+        pool.release_session(&provider, &pool_cwd, client, Some(&sid))
             .await;
     });
 }

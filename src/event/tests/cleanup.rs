@@ -425,6 +425,8 @@ async fn close_shared_session_pane_preserves_subagents_and_reanchors_hybrid_runs
             waiting_interaction: None,
             interaction_paused: paused_tx,
             idle_since: None,
+            idle_seq: 0,
+            pool_cwd: dir.clone(),
             last_active_at_ms: 100,
         },
     );

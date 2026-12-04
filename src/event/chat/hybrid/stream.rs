@@ -64,13 +64,19 @@ pub(crate) fn handle_stream_event(
         stderr_tail,
     } = event
     {
-        let Some(handle) = streams.hybrid.runs.remove(agent_id) else {
+        let Some(mut handle) = streams.hybrid.runs.remove(agent_id) else {
             return false;
         };
+        if handle.status == ExternalAgentStatus::Running {
+            close_trailing_thought(&mut handle.transcript, now_ms());
+            if !handle.current_turn_text.trim().is_empty() {
+                handle.last_report = Some(truncate_report(&handle.current_turn_text));
+            }
+        }
         let (final_status, error_msg) =
             if handle.status == ExternalAgentStatus::Idle && exit_code == Some(0) {
                 (ExternalAgentStatus::Completed, None)
-            } else if handle.interrupted_by_user {
+            } else if handle.status == ExternalAgentStatus::Running && handle.interrupted_by_user {
                 (ExternalAgentStatus::Interrupted, None)
             } else {
                 (
@@ -80,8 +86,7 @@ pub(crate) fn handle_stream_event(
             };
         let (view_pane, view_session, view) =
             finalize_removed_handle(state, streams, persistence, handle, final_status, error_msg);
-        crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
-        crate::app::update::request_external_cards_refresh(state, view_pane);
+        broadcast_external_run_update(state, view_pane, &view_session, view);
         return true;
     }
 
@@ -296,6 +301,7 @@ pub(crate) fn handle_turn_finished(
                 permission::cancel_approvals_for_agent(state, streams, pane_id, agent_id);
                 elicitation::cancel_elicitations_for_agent(state, streams, pane_id, agent_id);
             }
+            let idle_seq = streams.hybrid.alloc_seq();
             let Some(handle) = streams.hybrid.runs.get_mut(agent_id) else {
                 return false;
             };
@@ -303,6 +309,7 @@ pub(crate) fn handle_turn_finished(
             close_trailing_thought(&mut handle.transcript, finished_at);
             handle.status = ExternalAgentStatus::Idle;
             handle.idle_since = Some(Instant::now());
+            handle.idle_seq = idle_seq;
             handle.last_active_at_ms = finished_at;
             handle.live_activity = None;
             handle.retry_count = 0;
@@ -337,9 +344,8 @@ pub(crate) fn handle_turn_finished(
                 tracing::warn!(target: "lx::hybrid", agent_id = %agent_id, error = %err, "failed to persist external turn completion");
             }
 
-            crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
-            crate::app::update::request_external_cards_refresh(state, view_pane);
-            enforce_idle_cap(state, streams, persistence);
+            broadcast_external_run_update(state, view_pane, &view_session, view);
+            enforce_idle_cap(state, streams, persistence, Some(agent_id));
             true
         }
         Err(err) => {
@@ -357,8 +363,7 @@ pub(crate) fn handle_turn_finished(
                 ExternalAgentStatus::Failed,
                 Some(err),
             );
-            crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
-            crate::app::update::request_external_cards_refresh(state, view_pane);
+            broadcast_external_run_update(state, view_pane, &view_session, view);
             true
         }
     }
@@ -621,12 +626,21 @@ pub(crate) fn handle_cancel_external_agents(
 
 /// 全局 `Idle` 实例数上限兜底（LRU 淘汰）：当全进程空闲外部实例超过 [`super::MAX_IDLE_EXTERNAL_AGENTS`] 时，
 /// 自动关闭最久未用的空闲实例并落库 `completed`（冻结在最后活跃时间，后续可 `resume` 恢复）。
+///
+/// `protect_id` 为刚转入 `Idle` 的句柄 ID；当上限 >= 1 时绝不自淘汰该句柄。
 pub(crate) fn enforce_idle_cap(
     state: &mut AppState,
     streams: &mut ChatStreams,
     persistence: &Persistence,
+    protect_id: Option<&str>,
 ) -> bool {
-    enforce_idle_cap_with_limit(state, streams, persistence, super::MAX_IDLE_EXTERNAL_AGENTS)
+    enforce_idle_cap_with_limit(
+        state,
+        streams,
+        persistence,
+        super::MAX_IDLE_EXTERNAL_AGENTS,
+        protect_id,
+    )
 }
 
 /// 可指定上限的全局 `Idle` LRU 淘汰（便于单测确定性验证）。
@@ -635,13 +649,14 @@ pub(crate) fn enforce_idle_cap_with_limit(
     streams: &mut ChatStreams,
     persistence: &Persistence,
     max_idle: usize,
+    protect_id: Option<&str>,
 ) -> bool {
-    let mut idle_candidates: Vec<(Option<Instant>, i64, String)> = streams
+    let mut idle_candidates: Vec<(Option<Instant>, u64, String)> = streams
         .hybrid
         .runs
         .values()
         .filter(|h| h.status == ExternalAgentStatus::Idle && h.waiting_interaction.is_none())
-        .map(|h| (h.idle_since, h.last_active_at_ms, h.agent_id.clone()))
+        .map(|h| (h.idle_since, h.idle_seq, h.agent_id.clone()))
         .collect();
 
     if idle_candidates.len() <= max_idle {
@@ -650,8 +665,17 @@ pub(crate) fn enforce_idle_cap_with_limit(
 
     idle_candidates.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
     let evict_count = idle_candidates.len().saturating_sub(max_idle);
+    let evicted_ids: Vec<String> = idle_candidates
+        .into_iter()
+        .filter(|(_, _, id)| !(max_idle >= 1 && protect_id == Some(id.as_str())))
+        .take(evict_count)
+        .map(|(_, _, id)| id)
+        .collect();
+    if evicted_ids.is_empty() {
+        return false;
+    }
 
-    for (_, _, id) in idle_candidates.into_iter().take(evict_count) {
+    for id in evicted_ids {
         let Some(handle) = streams.hybrid.runs.remove(&id) else {
             continue;
         };
@@ -732,7 +756,7 @@ pub(crate) fn reap_idle_external_agents_with_ttl(
 }
 
 /// 将外部实例状态更新与卡片脏标记广播到共享同一父会话的全部窗格（至少覆盖 `primary_pane`）。
-fn broadcast_external_run_update(
+pub(super) fn broadcast_external_run_update(
     state: &mut AppState,
     primary_pane: PaneId,
     session_id: &str,
@@ -820,18 +844,13 @@ pub(crate) fn finalize_removed_handle_at(
     let pane = handle.parent_pane;
     let parent_session = handle.parent_session;
     let provider = handle.provider;
-    let cwd = handle.cwd;
+    let pool_cwd = handle.pool_cwd;
     let client = handle.client;
     let acp_session_id = handle.acp_session_id;
     let pool = streams.hybrid.client_pool.clone();
     tokio::spawn(async move {
-        pool.release_session(
-            &provider,
-            std::path::Path::new(&cwd),
-            client,
-            Some(&acp_session_id),
-        )
-        .await;
+        pool.release_session(&provider, &pool_cwd, client, Some(&acp_session_id))
+            .await;
     });
 
     (pane, parent_session, view)

@@ -68,6 +68,8 @@ fn seed_running_handle(
             waiting_interaction: None,
             interaction_paused: paused_tx,
             idle_since: None,
+            idle_seq: 0,
+            pool_cwd: fixture.workspace().to_path_buf(),
             last_active_at_ms: 100,
         },
     );

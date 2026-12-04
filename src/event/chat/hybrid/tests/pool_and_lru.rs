@@ -303,3 +303,221 @@ async fn global_idle_cap_evicts_oldest_idle_lru_and_preserves_resumability() {
 
     shutdown_all_for_exit(&mut streams, Some(&persistence)).await;
 }
+
+#[tokio::test]
+async fn concurrent_spawns_single_flight_share_one_acp_process_and_crash_broadcasts_all() {
+    let fixture = HybridFixture::new("pool-single-flight-and-crash");
+    let (mut state, key, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    // 1. 同一事件循环内同步发起 3 路并发 spawn（覆盖 AcpClientPool::acquire 单飞锁）。
+    let mut reply_rxs = Vec::new();
+    for (idx, task) in ["followup:one", "followup:two", "hold"]
+        .into_iter()
+        .enumerate()
+    {
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        let _ = super::super::handle_hybrid_op_with_call(
+            &mut state,
+            &mut streams,
+            &persistence,
+            key.clone(),
+            &format!("call_sf_{idx}"),
+            HybridOp::Spawn {
+                provider: "opencode".into(),
+                title: format!("Concurrent {idx}"),
+                task: task.into(),
+                model: None,
+                cwd: None,
+            },
+            reply_tx,
+        );
+        reply_rxs.push(reply_rx);
+    }
+
+    let mut agent_ids = Vec::new();
+    for reply_rx in reply_rxs {
+        let outcome = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut reply_rx = reply_rx;
+            loop {
+                tokio::select! {
+                    res = &mut reply_rx => break res.expect("reply").expect("spawn ok"),
+                    ev = rx.recv() => {
+                        if let Some(crate::event::AppEvent::HybridAcp(ev)) = ev {
+                            super::super::handle_acp_event(&mut state, &mut streams, &persistence, ev);
+                        }
+                    }
+                }
+            }
+        })
+        .await
+        .expect("concurrent spawn timeout");
+        let HybridOutcome::Spawned { agent_id, .. } = outcome else {
+            panic!("expected Spawned");
+        };
+        agent_ids.push(agent_id);
+    }
+
+    // 等待前两个进入 Idle，第 3 个保持 Running（hold）。
+    let _ = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Wait {
+            targets: vec![agent_ids[0].clone(), agent_ids[1].clone()],
+            mode: WaitMode::All,
+            timeout_ms: 5_000,
+        },
+    )
+    .await
+    .expect("wait two idle");
+
+    let c0 = Arc::clone(&streams.hybrid.runs.get(&agent_ids[0]).expect("h0").client);
+    let c1 = Arc::clone(&streams.hybrid.runs.get(&agent_ids[1]).expect("h1").client);
+    let c2 = Arc::clone(&streams.hybrid.runs.get(&agent_ids[2]).expect("h2").client);
+    assert!(Arc::ptr_eq(&c0, &c1) && Arc::ptr_eq(&c0, &c2));
+    assert_eq!(c0.lease_count(), 3);
+    let shared_pid = c0.pid().expect("shared pid");
+
+    // 2. 强杀共享 ACP 进程：Running 与 Idle 兄弟会话都必须收到 ProcessExited 并结算为 Failed。
+    crate::platform::force_kill_process_group_pid(shared_pid);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !streams.hybrid.runs.is_empty() && tokio::time::Instant::now() < deadline {
+        tokio::select! {
+            ev = rx.recv() => {
+                if let Some(crate::event::AppEvent::HybridAcp(ev)) = ev {
+                    super::super::handle_acp_event(&mut state, &mut streams, &persistence, ev);
+                }
+            }
+            _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+    }
+    assert!(
+        streams.hybrid.runs.is_empty(),
+        "all sibling sessions on crashed shared ACP process must be finalized"
+    );
+    assert!(!c0.is_alive());
+    for id in &agent_ids {
+        let view = state
+            .pane_anywhere(key.pane)
+            .expect("pane")
+            .lx
+            .external_agents
+            .by_agent(id)
+            .expect("view");
+        assert_eq!(view.status, ExternalAgentStatus::Failed);
+    }
+}
+
+#[tokio::test]
+async fn global_idle_cap_evicts_across_multiple_parent_sessions() {
+    let fixture = HybridFixture::new("idle-lru-cross-session");
+    let (mut state, key_a, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    // 创建第二个独立的父会话（模拟两个 Hybrid 并行）。
+    let db = persistence.database().expect("db");
+    let snap = crate::db::chat::ModelSnapshot {
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        variant: None,
+    };
+    let turn_b = db
+        .begin_turn(fixture.workspace(), None, "hybrid session B", &snap)
+        .expect("begin session B");
+    let key_b = crate::app::state::RequestKey {
+        pane: key_a.pane,
+        session: turn_b.session_id,
+        generation: key_a.generation,
+    };
+    streams
+        .db_workspaces
+        .insert(key_b.clone(), fixture.workspace().to_path_buf());
+
+    // 会话 A 产生 3 个 Idle，再由会话 B 产生 3 个 Idle（全局共 6 > 4）：应跨会话淘汰会话 A 最旧的 2 个。
+    let mut ids_a = Vec::new();
+    for idx in 0..3 {
+        let spawned = run_op(
+            &mut state,
+            &mut streams,
+            &persistence,
+            &key_a,
+            &mut rx,
+            HybridOp::Spawn {
+                provider: "opencode".into(),
+                title: format!("A-{idx}"),
+                task: format!("followup:a{idx}"),
+                model: None,
+                cwd: None,
+            },
+        )
+        .await
+        .expect("spawn A");
+        let HybridOutcome::Spawned { agent_id, .. } = spawned else {
+            panic!("expected Spawned");
+        };
+        let _ = run_op(
+            &mut state,
+            &mut streams,
+            &persistence,
+            &key_a,
+            &mut rx,
+            HybridOp::Wait {
+                targets: vec![agent_id.clone()],
+                mode: WaitMode::All,
+                timeout_ms: 5_000,
+            },
+        )
+        .await
+        .expect("wait A");
+        ids_a.push(agent_id);
+    }
+
+    let mut ids_b = Vec::new();
+    for idx in 0..3 {
+        let spawned = run_op(
+            &mut state,
+            &mut streams,
+            &persistence,
+            &key_b,
+            &mut rx,
+            HybridOp::Spawn {
+                provider: "opencode".into(),
+                title: format!("B-{idx}"),
+                task: format!("followup:b{idx}"),
+                model: None,
+                cwd: None,
+            },
+        )
+        .await
+        .expect("spawn B");
+        let HybridOutcome::Spawned { agent_id, .. } = spawned else {
+            panic!("expected Spawned");
+        };
+        let _ = run_op(
+            &mut state,
+            &mut streams,
+            &persistence,
+            &key_b,
+            &mut rx,
+            HybridOp::Wait {
+                targets: vec![agent_id.clone()],
+                mode: WaitMode::All,
+                timeout_ms: 5_000,
+            },
+        )
+        .await
+        .expect("wait B");
+        ids_b.push(agent_id);
+    }
+
+    assert_eq!(streams.hybrid.runs.len(), MAX_IDLE_EXTERNAL_AGENTS);
+    assert!(!streams.hybrid.runs.contains_key(&ids_a[0]));
+    assert!(!streams.hybrid.runs.contains_key(&ids_a[1]));
+    assert!(streams.hybrid.runs.contains_key(&ids_a[2]));
+    for id in &ids_b {
+        assert!(streams.hybrid.runs.contains_key(id));
+    }
+
+    shutdown_all_for_exit(&mut streams, Some(&persistence)).await;
+}
