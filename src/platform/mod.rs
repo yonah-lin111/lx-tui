@@ -20,6 +20,12 @@ pub use environment::{
 mod executable;
 pub use executable::find_executable;
 
+mod agent_install;
+pub use agent_install::{
+    AgentCommandSpec, AgentInstallTarget, InstallSource, infer_install_source,
+    install_command_spec, update_command_spec,
+};
+
 mod hook_process;
 pub use hook_process::{HookChildGuard, build_hook_shell_command, spawn_hook_command};
 

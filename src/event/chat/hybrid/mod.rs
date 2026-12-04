@@ -589,7 +589,6 @@ pub(super) fn record_live_model_options(
 }
 
 /// 外部 Agent 或适配器安装/更新后热刷新目录并重新触发后台模型探测（无需重启 TUI）。
-#[allow(dead_code)] // 将在 Phase 4 接入 SettingsEvent::InstalledAgentsChanged
 pub(crate) fn refresh_external_catalog(
     state: &mut AppState,
     streams: &mut ChatStreams,

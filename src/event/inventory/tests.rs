@@ -466,6 +466,7 @@ fn drain_settings_events_applies_openclaw_changed() {
         &mut config,
         &mut commands_reload,
         &mut skills_reload,
+        &mut false,
         &mut mcp_statuses,
         None,
     ));
@@ -487,6 +488,7 @@ fn drain_settings_events_applies_openclaw_changed() {
         &mut config,
         &mut commands_reload,
         &mut skills_reload,
+        &mut false,
         &mut mcp_statuses,
         None,
     ));
@@ -512,6 +514,7 @@ fn drain_settings_events_applies_openclaw_changed() {
         &mut config,
         &mut commands_reload,
         &mut skills_reload,
+        &mut false,
         &mut mcp_statuses,
         None,
     ));

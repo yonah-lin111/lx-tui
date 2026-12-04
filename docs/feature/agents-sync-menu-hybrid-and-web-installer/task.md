@@ -93,25 +93,25 @@
 
 > **目标**：为 Web Settings `Agents` Tab 构建纯本地探测、远端新版异步检查、以及隔离进程组可取消安装/更新任务引擎。
 
-- [ ] **3.1 新增平台命令构造模块 `src/platform/agent_install.rs`（~160 行）并在 `src/platform/mod.rs` 导出**
+- [x] **3.1 新增平台命令构造模块 `src/platform/agent_install.rs`（~160 行）并在 `src/platform/mod.rs` 导出**
   - 定义 `AgentCommandSpec { display, program, args, required_bins }` 与 `InstallSource { Npm, Homebrew, Native }`。
   - 按 `#[cfg(windows)]` / `#[cfg(not(windows))]` 门控构造 `opencode`、`codex`、`codex-acp`、`claude`、`claude-agent-acp`、`agy` 的 Install 与 Update 命令规格（含 npm 同源更新策略）。
   - 提供 `infer_install_source(binary_path: &Path) -> InstallSource`。
-- [ ] **3.2 新增 `src/settings/agents/mod.rs`（~180 行）**
+- [x] **3.2 新增 `src/settings/agents/mod.rs`（~180 行）**
   - 定义 `ManagedAgentId`、`InstallTargetId`（6 个白名单变体 + 解析/序列化）、`AgentCardView`、`ComponentStatusView`、`AgentJobView`、`AgentActionKind { Install, Update }`。
-- [ ] **3.3 新增 `src/settings/agents/detect.rs`（~260 行）**
+- [x] **3.3 新增 `src/settings/agents/detect.rs`（~260 行）**
   - 实现本地纯离线探测 `detect_all_agents`：PATH 查找、规范路径、安装源判定、3s 超时 `--version` 执行与 `extract_semver`、`package.json` 零进程读取适配器版本、`is_newer_version` 数值比较。
-- [ ] **3.4 新增 `src/settings/agents/remote.rs`（~220 行）**
+- [x] **3.4 新增 `src/settings/agents/remote.rs`（~220 行）**
   - 实现 `RemoteVersionCache`（60s TTL）与 `check_all_remote_versions(force)`：并发请求 npm registry（`codex`、`codex-acp`、`claude-agent-acp`、`claude`）与 GitHub Releases（`opencode`，兼容 v2 不被 v1 降级误判）；`agy` 明确返回 `cli_managed`。
   - 8s 超时与单目标隔离降级（单源失败不影响其余卡片）。
-- [ ] **3.5 新增 `src/settings/agents/jobs.rs`（~320 行）**
+- [x] **3.5 新增 `src/settings/agents/jobs.rs`（~320 行）**
   - 实现 `AgentJobManager`：
     - 同目标互斥（运行中返回 `Conflict`）；
     - 前置 `required_bins` 检查；
     - 隔离进程组运行、`stdin(Stdio::null())`、stdout/stderr ANSI 清洗后写入有界环形日志缓冲（400 行 / 64 KiB）、300s 超时保护；
     - `cancel_job(job_id)` 终止整个进程组；
     - 任务成功结束后失效缓存、刷新状态并推送 `SettingsEvent::InstalledAgentsChanged`。
-- [ ] **3.6 Phase 3 单元测试（`src/settings/agents/tests.rs`）**
+- [x] **3.6 Phase 3 单元测试（`src/settings/agents/tests.rs`）**
   - 测试 `extract_semver` 覆盖 `codex-cli 0.167.1`、`2.1.331 (Claude Code)`、`opencode v2.4.3`、`1.5.9` 与异常输出。
   - 测试 `is_newer_version` 边界（主/次/修订号、前导 `v`、prerelease、相同版本、本机高于远端）。
   - 测试 `infer_install_source` 识别 `.nvm` / `node_modules` / `homebrew` / `.local/bin`。

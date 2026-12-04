@@ -267,6 +267,7 @@ async fn run_loop(
         if let Some(service) = settings_service.as_ref() {
             service.set_projects(chat::mcp::project_views(state, persistence));
         }
+        let mut agents_reload = false;
         if inventory::drain_settings_events(
             &mut settings_receiver,
             state,
@@ -274,11 +275,15 @@ async fn run_loop(
             &mut config,
             &mut commands_reload,
             &mut skills_reload,
+            &mut agents_reload,
             &mut mcp_statuses,
             Some(&openclaw_bridge),
         ) {
             disk_config.mark_synced(state);
             dirty = true;
+        }
+        if agents_reload {
+            chat::hybrid::refresh_external_catalog(state, &mut chat_streams, &sender);
         }
         if inventory::drain_mcp_events(
             &mut mcp_receiver,

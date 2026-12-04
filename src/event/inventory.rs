@@ -57,6 +57,7 @@ pub(crate) fn drain_settings_events(
     config: &mut Config,
     commands_reload: &mut bool,
     skills_reload: &mut bool,
+    agents_reload: &mut bool,
     mcp_statuses: &mut BTreeMap<(PathBuf, String), McpStatusView>,
     openclaw_bridge: Option<&super::chat::openclaw::OpenClawBridge>,
 ) -> bool {
@@ -162,6 +163,10 @@ pub(crate) fn drain_settings_events(
                         dialog.refresh_hosts(&state.remote_config, connected_host_id.as_deref());
                     }
                 }
+            }
+            SettingsEvent::InstalledAgentsChanged => {
+                state.installed_agents = crate::detect::installed_agents_with_builtin_lx();
+                *agents_reload = true;
             }
         }
         changed = true;

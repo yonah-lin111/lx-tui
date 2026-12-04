@@ -1422,6 +1422,7 @@ fn settings_sandbox_changed_updates_state_and_refreshes_open_permission_panel() 
         &mut config,
         &mut commands_reload,
         &mut skills_reload,
+        &mut false,
         &mut mcp_statuses,
         None,
     ));
