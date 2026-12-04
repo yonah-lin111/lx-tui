@@ -545,7 +545,11 @@ pub async fn probe_provider_models_async(
             external::probe_acp_session_models(&provider, &binary_path, cwd.as_deref()).await
         {
             if detected_default_model.is_none() {
-                detected_default_model = live_current;
+                detected_default_model = live_current.or_else(|| {
+                    provider
+                        .eq_ignore_ascii_case("claude")
+                        .then(|| "default".to_string())
+                });
             }
             if !live_options.is_empty() {
                 if provider.eq_ignore_ascii_case("claude") {
@@ -558,6 +562,9 @@ pub async fn probe_provider_models_async(
                 sync_fallback
             }
         } else {
+            if detected_default_model.is_none() && provider.eq_ignore_ascii_case("claude") {
+                detected_default_model = Some("default".to_string());
+            }
             sync_fallback
         }
     } else {

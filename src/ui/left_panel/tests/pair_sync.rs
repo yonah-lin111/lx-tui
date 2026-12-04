@@ -68,7 +68,7 @@ fn bound_agent_hides_sync_icon_and_colors_name_purple_only_when_synced() {
         "悬停底色保留"
     );
 
-    // 5. 已退出（exited）且 Synced 的条目：名称使用柔和灰紫色（139）且不加粗。
+    // 5. 已退出（exited）且 Synced 的条目：非悬停与悬停态均使用柔和灰紫色（139）且不加粗。
     let pane = state.active_tab().layout.focus();
     state
         .pane_mut_anywhere(pane)
@@ -93,9 +93,26 @@ fn bound_agent_hides_sync_icon_and_colors_name_purple_only_when_synced() {
         Some(AgentPromptPairState::Synced)
     );
     assert!(agent_items(&state)[0].exited);
+    state.agent_hover = None;
+    let (fg, modifier, _) = agent_name_cell(&state, 0);
+    assert_eq!(
+        fg,
+        Color::Indexed(139),
+        "非悬停已退出同步名称使用柔和灰紫色"
+    );
+    assert!(
+        !modifier.contains(Modifier::BOLD),
+        "非悬停已退出同步名称不加粗"
+    );
+    assert!(!modifier.contains(Modifier::DIM));
+
+    state.agent_hover = Some(0);
     let (fg, modifier, bg) = agent_name_cell(&state, 0);
-    assert_eq!(fg, Color::Indexed(139), "已退出同步名称使用柔和灰紫色");
-    assert!(!modifier.contains(Modifier::BOLD), "已退出同步名称不加粗");
+    assert_eq!(fg, Color::Indexed(139), "悬停已退出同步名称保留柔和灰紫色");
+    assert!(
+        !modifier.contains(Modifier::BOLD),
+        "悬停已退出同步名称不加粗"
+    );
     assert!(!modifier.contains(Modifier::DIM));
     assert_eq!(bg, style::selection().bg.expect("selection background"));
 }

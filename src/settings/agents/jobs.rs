@@ -12,7 +12,8 @@ use tokio::sync::oneshot;
 
 use crate::platform::{
     AgentCommandSpec, configure_background_pipe_command, configure_isolated_process_group,
-    find_executable, force_kill_process_group, install_command_spec, update_command_spec,
+    find_executable, force_kill_process_group, force_kill_process_group_pid, install_command_spec,
+    update_command_spec,
 };
 use crate::settings::service::SettingsEvent;
 
@@ -53,6 +54,7 @@ struct AgentJobRecord {
     finished_at_ms: Option<i64>,
     elapsed_ms: i64,
     cancel_tx: Option<oneshot::Sender<()>>,
+    child_pid: Option<u32>,
 }
 
 impl AgentJobRecord {
@@ -170,17 +172,54 @@ impl AgentJobManager {
         Some(guard.to_view())
     }
 
-    /// 启动安装/更新后台任务（含同目标互斥与前置依赖校验）。
+    /// 退出前终止所有运行中的安装/更新后台任务并强杀隔离进程组（幂等）。
+    pub fn shutdown_all(&self) {
+        if let Ok(mut running) = self.running_by_target.lock() {
+            running.clear();
+        }
+        let records: Vec<Arc<Mutex<AgentJobRecord>>> = self
+            .jobs
+            .lock()
+            .ok()
+            .map(|guard| guard.values().cloned().collect())
+            .unwrap_or_default();
+        for record in records {
+            if let Ok(mut guard) = record.lock() {
+                if let Some(tx) = guard.cancel_tx.take() {
+                    let _ = tx.send(());
+                }
+                if let Some(pid) = guard.child_pid.take() {
+                    force_kill_process_group_pid(pid);
+                }
+            }
+        }
+    }
+
+    /// 启动安装/更新后台任务（含快速互斥检查、前置依赖校验与隔离进程组运行）。
     pub async fn start_job(
         self: &Arc<Self>,
         target: InstallTargetId,
         action: AgentActionKind,
         sender: UnboundedSender<SettingsEvent>,
     ) -> Result<AgentJobView, JobStartError> {
+        // 先行快速校验目标互斥，避免重复点击等待 3s 本地探测后才报 409。
+        if let Ok(running) = self.running_by_target.lock()
+            && let Some(existing) = running.get(&target)
+        {
+            return Err(JobStartError::Conflict(format!(
+                "{} already has an active job ({existing})",
+                target.as_str()
+            )));
+        }
         let spec = resolve_command_spec(target, action).await;
-        self.start_job_with_spec(target, action, spec, sender)
+        let spec_check = spec.clone();
+        tokio::task::spawn_blocking(move || check_required_bins(&spec_check))
+            .await
+            .map_err(|_| JobStartError::Conflict("bin check task failed".to_string()))??;
+        self.start_job_with_spec_unchecked(target, action, spec, sender)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn start_job_with_spec(
         self: &Arc<Self>,
         target: InstallTargetId,
@@ -189,7 +228,16 @@ impl AgentJobManager {
         sender: UnboundedSender<SettingsEvent>,
     ) -> Result<AgentJobView, JobStartError> {
         check_required_bins(&spec)?;
+        self.start_job_with_spec_unchecked(target, action, spec, sender)
+    }
 
+    fn start_job_with_spec_unchecked(
+        self: &Arc<Self>,
+        target: InstallTargetId,
+        action: AgentActionKind,
+        spec: AgentCommandSpec,
+        sender: UnboundedSender<SettingsEvent>,
+    ) -> Result<AgentJobView, JobStartError> {
         let job_id = format!("job_{}", NEXT_JOB_SEQ.fetch_add(1, Ordering::Relaxed));
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let now = Instant::now();
@@ -210,6 +258,7 @@ impl AgentJobManager {
             finished_at_ms: None,
             elapsed_ms: 0,
             cancel_tx: Some(cancel_tx),
+            child_pid: None,
         }));
 
         {
@@ -320,7 +369,12 @@ async fn run_job_task(
     configure_isolated_process_group(&mut cmd);
 
     let mut child = match cmd.spawn() {
-        Ok(c) => c,
+        Ok(c) => {
+            if let Ok(mut g) = record.lock() {
+                g.child_pid = c.id();
+            }
+            c
+        }
         Err(err) => {
             finish_job(
                 &manager,
@@ -336,25 +390,11 @@ async fn run_job_task(
 
     let stdout_task = child.stdout.take().map(|pipe| {
         let rec = Arc::clone(&record);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(pipe).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Ok(mut g) = rec.lock() {
-                    g.push_line(&line);
-                }
-            }
-        })
+        tokio::spawn(read_pipe_lossy(pipe, rec))
     });
     let stderr_task = child.stderr.take().map(|pipe| {
         let rec = Arc::clone(&record);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(pipe).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Ok(mut g) = rec.lock() {
-                    g.push_line(&line);
-                }
-            }
-        })
+        tokio::spawn(read_pipe_lossy(pipe, rec))
     });
 
     enum Outcome {
@@ -467,8 +507,31 @@ fn finish_job(
         g.exit_code = exit_code;
         g.error = error;
         g.cancel_tx = None;
+        g.child_pid = None;
         g.finished_at_ms = Some(current_unix_ms());
         g.elapsed_ms = i64::try_from(g.started_at.elapsed().as_millis()).unwrap_or(i64::MAX);
+    }
+}
+
+/// 逐行按原始字节读取子进程输出并以 UTF-8 lossy 解码，避免非 UTF-8 字节提前关闭管道。
+async fn read_pipe_lossy<R: tokio::io::AsyncRead + Unpin>(
+    pipe: R,
+    rec: Arc<Mutex<AgentJobRecord>>,
+) {
+    let mut reader = BufReader::new(pipe);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf).await {
+            Ok(0) => break,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf);
+                if let Ok(mut g) = rec.lock() {
+                    g.push_line(&line);
+                }
+            }
+            Err(_) => break,
+        }
     }
 }
 
@@ -490,19 +553,39 @@ fn prune_finished_jobs(jobs: &mut HashMap<String, Arc<Mutex<AgentJobRecord>>>) {
     }
 }
 
-/// 剥离 ANSI 转义序列与控制字符，保留可读单行日志文本。
+/// 剥离 ANSI 转义序列（CSI / OSC）、`\r` 进度覆写与控制字符，保留可读单行日志文本。
 pub(crate) fn strip_ansi_line(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
+    let trimmed_nl = raw.trim_end_matches(['\r', '\n']);
+    let effective = trimmed_nl
+        .rsplit('\r')
+        .find(|seg| !seg.trim().is_empty())
+        .unwrap_or(trimmed_nl);
+    let mut out = String::with_capacity(effective.len());
+    let mut chars = effective.chars().peekable();
     while let Some(ch) = chars.next() {
         if ch == '\x1b' {
-            if chars.peek() == Some(&'[') {
-                let _ = chars.next();
-                for next in chars.by_ref() {
-                    if ('@'..='~').contains(&next) {
-                        break;
+            match chars.peek().copied() {
+                Some('[') => {
+                    let _ = chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
                     }
                 }
+                Some(']') => {
+                    let _ = chars.next();
+                    while let Some(next) = chars.next() {
+                        if next == '\x07' {
+                            break;
+                        }
+                        if next == '\x1b' && chars.peek() == Some(&'\\') {
+                            let _ = chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
             }
             continue;
         }

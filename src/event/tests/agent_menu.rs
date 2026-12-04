@@ -1522,4 +1522,50 @@ fn double_click_bound_agent_syncs_pane_and_prompt_end_to_end() {
         fixture.state.overlay,
         Some(Overlay::Menu(ref menu)) if menu.commands.first() == Some(&MenuCommand::SyncBoundPrompt)
     ));
+    // 右键点击必须清空双击记录，避免关掉菜单后再单击误判为双击。
+    assert!(fixture.state.agent_row_click.is_none());
+}
+
+#[test]
+fn double_clicking_unbound_or_switching_items_does_not_open_prompt() {
+    let mut fixture = title_fixture(&[(9, "Auth Flow", "Auth content", 100)]);
+    let unbound_pane = fixture.pane;
+    set_override(
+        &mut fixture,
+        AgentTitleOverride {
+            text: "No prompt".to_string(),
+            prompt: None,
+        },
+    );
+    fixture.state.prompt_collapsed = true;
+    let geo = geometry(&fixture.state, &fixture.config, Rect::new(0, 0, 100, 24));
+    let sections = agents_section(&geo, &fixture.state);
+    let item_x = sections.x + 2;
+    let item_y = sections.y + 1;
+
+    // 连续两次单击未绑定条目：只聚焦窗格，不展开右侧 Prompt。
+    assert!(send_click(
+        &mut fixture.state,
+        &geo,
+        &fixture.config,
+        (item_x, item_y),
+    ));
+    assert!(send_click(
+        &mut fixture.state,
+        &geo,
+        &fixture.config,
+        (item_x, item_y),
+    ));
+    assert_eq!(fixture.state.active_tab().layout.focus(), unbound_pane);
+    assert!(fixture.state.prompt_collapsed);
+
+    // 单击空白区必须清空 agent_row_click。
+    fixture.state.agent_row_click = Some(((0, unbound_pane), std::time::Instant::now()));
+    let _ = send_click(
+        &mut fixture.state,
+        &geo,
+        &fixture.config,
+        (sections.x + 2, sections.bottom().saturating_sub(1)),
+    );
+    assert!(fixture.state.agent_row_click.is_none());
 }

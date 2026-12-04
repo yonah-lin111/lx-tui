@@ -317,7 +317,7 @@ fn parse_claude_settings_models_reads_env_defaults_and_aliases() {
         }
     }"#;
     let (default_model, options, variants) = external::parse_claude_settings_models(raw);
-    assert_eq!(default_model.as_deref(), Some("default"));
+    assert_eq!(default_model, None);
     let values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
     assert!(values.contains(&"default"));
     assert!(values.contains(&"opus"));

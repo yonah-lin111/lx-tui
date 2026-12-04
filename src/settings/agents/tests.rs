@@ -249,3 +249,95 @@ async fn job_manager_runs_command_blocks_conflict_and_cancels() {
     let cancelled_done = cancelled_done.expect("cancelled job finished");
     assert_eq!(cancelled_done.status, "cancelled");
 }
+
+#[test]
+fn semver_prerelease_numeric_and_build_metadata_and_windows_sources() {
+    // SemVer 2.0 数值预发布比较：alpha.2 < alpha.10，且剥离 +build 与标点。
+    assert!(is_newer_version("1.2.3-alpha.2", "1.2.3-alpha.10"));
+    assert!(!is_newer_version("1.2.3-alpha.10", "1.2.3-alpha.2"));
+    assert_eq!(
+        extract_semver("version=\"v2.3.4+build.99\"."),
+        Some("2.3.4".to_string())
+    );
+    assert_eq!(
+        extract_semver("codex:1.0.0-beta.1+sha.abc;"),
+        Some("1.0.0-beta.1".to_string())
+    );
+
+    // Windows 反斜杠路径、nodejs .cmd shim、pnpm 与 Homebrew Caskroom 识别。
+    assert_eq!(
+        infer_install_source(Path::new(r"C:\Program Files\nodejs\codex.cmd")),
+        InstallSource::Npm
+    );
+    assert_eq!(
+        infer_install_source(Path::new(r"C:\Users\me\AppData\Roaming\npm\codex.cmd")),
+        InstallSource::Npm
+    );
+    assert_eq!(
+        infer_install_source(Path::new("/Users/me/.local/share/pnpm/codex")),
+        InstallSource::Npm
+    );
+    assert_eq!(
+        infer_install_source(Path::new("/opt/homebrew/Caskroom/opencode/2.0/opencode")),
+        InstallSource::Homebrew
+    );
+
+    // OSC 序列与 \r 覆写清洗。
+    assert_eq!(
+        strip_ansi_line("\x1b]8;;https://example.com\x07link\x1b]8;;\x07"),
+        "link"
+    );
+    assert_eq!(
+        strip_ansi_line("downloading 10%\rdownloading 50%\rdownloaded 100%\r\n"),
+        "downloaded 100%"
+    );
+}
+
+#[tokio::test]
+async fn shutdown_all_terminates_running_agent_job() {
+    let manager = Arc::new(AgentJobManager::new());
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+
+    #[cfg(not(windows))]
+    let spec = crate::platform::AgentCommandSpec {
+        display: "sleep 30".to_string(),
+        program: "sh".to_string(),
+        args: vec!["-c".to_string(), "sleep 30".to_string()],
+        required_bins: vec!["sh"],
+    };
+    #[cfg(windows)]
+    let spec = crate::platform::AgentCommandSpec {
+        display: "timeout".to_string(),
+        program: "powershell.exe".to_string(),
+        args: vec![
+            "-NoProfile".to_string(),
+            "-Command".to_string(),
+            "Start-Sleep -Seconds 30".to_string(),
+        ],
+        required_bins: vec!["powershell.exe"],
+    };
+
+    let job = manager
+        .start_job_with_spec(
+            InstallTargetId::ClaudeAgentAcp,
+            AgentActionKind::Install,
+            spec,
+            tx,
+        )
+        .expect("start job");
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    manager.shutdown_all();
+
+    let mut finished = None;
+    for _ in 0..40 {
+        if let Some((polled, _)) = manager.get_job(&job.id).await
+            && polled.status != "running"
+        {
+            finished = Some(polled);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let finished = finished.expect("job must terminate promptly on shutdown_all");
+    assert_ne!(finished.status, "running");
+}

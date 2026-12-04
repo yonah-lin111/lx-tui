@@ -34,8 +34,8 @@ impl RemoteVersionCache {
         self.entries.clone()
     }
 
-    pub fn invalidate_target(&mut self, target: InstallTargetId) {
-        self.entries.remove(&target);
+    /// 标记缓存需在下次手动检查时刷新，但保留已有远端版本条目以便立即重算 `Up to date`。
+    pub fn invalidate_target(&mut self, _target: InstallTargetId) {
         self.checked_at = None;
     }
 
@@ -58,10 +58,9 @@ pub async fn check_all_remote_versions(
         return (guard.entries.clone(), guard.checked_at_ms);
     }
 
-    let client = match build_remote_http_client() {
+    let client = match shared_remote_http_client() {
         Ok(c) => c,
-        Err(err) => {
-            let err_msg = format!("http client unavailable: {err}");
+        Err(err_msg) => {
             let mut map = HashMap::new();
             for target in InstallTargetId::ALL {
                 map.insert(
@@ -83,12 +82,22 @@ pub async fn check_all_remote_versions(
     };
 
     let (r_opencode, r_codex, r_codex_acp, r_claude, r_claude_acp) = tokio::join!(
-        fetch_opencode_latest(&client),
-        fetch_npm_latest(&client, "@openai/codex"),
-        fetch_npm_latest(&client, "@agentclientprotocol/codex-acp"),
-        fetch_npm_latest(&client, "@anthropic-ai/claude-code"),
-        fetch_npm_latest(&client, "@agentclientprotocol/claude-agent-acp"),
+        fetch_opencode_latest(client),
+        fetch_npm_latest(client, "@openai/codex"),
+        fetch_npm_latest(client, "@agentclientprotocol/codex-acp"),
+        fetch_npm_latest(client, "@anthropic-ai/claude-code"),
+        fetch_npm_latest(client, "@agentclientprotocol/claude-agent-acp"),
     );
+
+    let any_succeeded = [
+        &r_opencode,
+        &r_codex,
+        &r_codex_acp,
+        &r_claude,
+        &r_claude_acp,
+    ]
+    .iter()
+    .any(|info| info.status == "ok");
 
     let mut entries = HashMap::with_capacity(6);
     entries.insert(InstallTargetId::OpenCode, r_opencode);
@@ -101,7 +110,8 @@ pub async fn check_all_remote_versions(
     let now_ms = current_unix_ms();
     if let Ok(mut guard) = cache.lock() {
         guard.entries = entries.clone();
-        guard.checked_at = Some(Instant::now());
+        // 离线全失败时不写 checked_at，避免 60s 内持续命中错误缓存。
+        guard.checked_at = any_succeeded.then(Instant::now);
         guard.checked_at_ms = now_ms;
     }
     (entries, now_ms)
@@ -115,11 +125,19 @@ fn agy_cli_managed() -> RemoteVersionInfo {
     }
 }
 
-fn build_remote_http_client() -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder()
-        .timeout(REMOTE_REQUEST_TIMEOUT)
-        .user_agent(format!("lx-tui/{}", env!("CARGO_PKG_VERSION")))
-        .build()
+fn shared_remote_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(REMOTE_REQUEST_TIMEOUT)
+                .user_agent(format!("lx-tui/{}", env!("CARGO_PKG_VERSION")))
+                .build()
+                .map_err(|err| format!("http client unavailable: {err}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 async fn fetch_npm_latest(client: &reqwest::Client, package: &str) -> RemoteVersionInfo {

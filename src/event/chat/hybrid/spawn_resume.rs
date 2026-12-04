@@ -280,7 +280,18 @@ pub(crate) fn handle_spawn_ready(
     if let Some(config) = prepared.model_config.as_ref()
         && !config.options.is_empty()
     {
-        super::record_live_model_options(state, streams, &payload.provider, config);
+        let explicit_model = payload
+            .model
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|m| !m.is_empty());
+        super::record_live_model_options(
+            state,
+            streams,
+            &payload.provider,
+            config,
+            !explicit_model,
+        );
     }
     let record = ExternalRunRecord {
         agent_id: payload.agent_id.clone(),
@@ -388,9 +399,12 @@ pub(crate) fn resume(
     reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
 ) {
     if let Some(agent_id) = resolve_live_handle_id(streams, &key.session, target)
-        && let Some(handle) = streams.hybrid.runs.get(&agent_id)
+        && let Some(handle) = streams.hybrid.runs.get_mut(&agent_id)
         && handle.status.is_active()
     {
+        if handle.status == ExternalAgentStatus::Idle {
+            handle.idle_since = Some(std::time::Instant::now());
+        }
         let _ = reply.send(Ok(HybridOutcome::Resumed {
             agent_id: handle.agent_id.clone(),
             provider: handle.provider.clone(),

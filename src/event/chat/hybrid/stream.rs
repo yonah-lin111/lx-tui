@@ -19,7 +19,7 @@ const RETRY_WARN_THRESHOLD: u32 = 3;
 const MAX_ACTIVITY_CHARS: usize = 120;
 
 /// 若尾部仍在思考且只有单块（`ended <= started`），在下一事件到达时封口耗时。
-fn close_trailing_thought(transcript: &mut [ExternalTranscriptItem], ts: i64) {
+pub(super) fn close_trailing_thought(transcript: &mut [ExternalTranscriptItem], ts: i64) {
     if let Some(ExternalTranscriptItem::Thought {
         started_at_ms: Some(started),
         ended_at_ms,
@@ -665,11 +665,35 @@ pub(crate) fn reap_idle_external_agents_with_ttl(
             None,
             completed_at,
         );
-        crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
-        crate::app::update::request_external_cards_refresh(state, view_pane);
+        broadcast_external_run_update(state, view_pane, &view_session, view);
     }
 
     true
+}
+
+/// 将外部实例状态更新与卡片脏标记广播到共享同一父会话的全部窗格（至少覆盖 `primary_pane`）。
+fn broadcast_external_run_update(
+    state: &mut AppState,
+    primary_pane: PaneId,
+    session_id: &str,
+    view: ExternalAgentRunView,
+) {
+    let mut target_panes: Vec<PaneId> = state
+        .all_pane_ids()
+        .into_iter()
+        .filter(|pane_id| {
+            state
+                .pane_anywhere(*pane_id)
+                .is_some_and(|p| p.lx.chat.session_id.as_deref() == Some(session_id))
+        })
+        .collect();
+    if !target_panes.contains(&primary_pane) {
+        target_panes.push(primary_pane);
+    }
+    for pane_id in target_panes {
+        crate::app::update::apply_external_run_update(state, pane_id, session_id, view.clone());
+        crate::app::update::request_external_cards_refresh(state, pane_id);
+    }
 }
 
 /// 结算并回收已摘除的外部运行句柄：取消审批、唤醒等待器、落库终态、后台关进程组。

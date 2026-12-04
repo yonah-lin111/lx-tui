@@ -407,18 +407,24 @@ fn handle_catalog_probed(
             .hybrid
             .detected_defaults
             .insert(key.clone(), default_model);
+    } else {
+        streams.hybrid.detected_defaults.remove(&key);
     }
     if !probe.available_models.is_empty() {
         streams
             .hybrid
             .probed_models
             .insert(key.clone(), probe.available_models);
+    } else {
+        streams.hybrid.probed_models.remove(&key);
     }
     if !probe.model_variants.is_empty() {
         streams
             .hybrid
             .probed_variants
             .insert(key, probe.model_variants);
+    } else {
+        streams.hybrid.probed_variants.remove(&key);
     }
     let catalog = build_enriched_catalog(Some(&streams.hybrid));
     apply_catalog_to_state(state, catalog);
@@ -548,7 +554,7 @@ pub(crate) async fn shutdown_all_for_exit(
         let _ = wait_entry.reply.send(Err(HostError::Cancelled));
     }
 
-    let handles: Vec<ExternalRunHandle> = streams.hybrid.runs.drain().map(|(_, h)| h).collect();
+    let mut handles: Vec<ExternalRunHandle> = streams.hybrid.runs.drain().map(|(_, h)| h).collect();
     let count = handles.len();
     if count == 0 {
         return 0;
@@ -556,16 +562,24 @@ pub(crate) async fn shutdown_all_for_exit(
 
     if let Some(database) = persistence.and_then(Persistence::database) {
         let exit_now = crate::db::now_ms();
-        for handle in &handles {
+        for handle in &mut handles {
             let (final_status, completed_at) = match handle.status {
                 ExternalAgentStatus::Idle => (
                     ExternalAgentStatus::Completed,
                     handle.last_active_at_ms.max(handle.started_at_ms),
                 ),
-                ExternalAgentStatus::Running => (
-                    ExternalAgentStatus::Interrupted,
-                    exit_now.max(handle.started_at_ms),
-                ),
+                ExternalAgentStatus::Running => {
+                    stream::close_trailing_thought(&mut handle.transcript, exit_now);
+                    if !handle.current_turn_text.trim().is_empty() {
+                        handle.last_report = Some(crate::chat::hybrid::truncate_report(
+                            &handle.current_turn_text,
+                        ));
+                    }
+                    (
+                        ExternalAgentStatus::Interrupted,
+                        exit_now.max(handle.started_at_ms),
+                    )
+                }
                 _ => continue,
             };
             let transcript_json =
@@ -626,11 +640,14 @@ pub(crate) async fn shutdown_all_for_exit(
 }
 
 /// 首次 `session/new` 返回可用模型列表时自动回填运行时缓存并广播目录（供 `codex-acp` / `claude-agent-acp` 等补齐列表）。
+///
+/// 仅当 `record_default` 为真（未显式传单次覆盖模型）时才补写 `detected_defaults`，避免单次委派污染全局默认模型。
 pub(super) fn record_live_model_options(
     state: &mut AppState,
     streams: &mut ChatStreams,
     provider: &str,
     config: &crate::chat::hybrid::AcpModelConfig,
+    record_default: bool,
 ) {
     let key = provider.trim().to_ascii_lowercase();
     if key.is_empty() || config.options.is_empty() {
@@ -640,11 +657,12 @@ pub(super) fn record_live_model_options(
         .hybrid
         .probed_models
         .insert(key.clone(), config.options.clone());
-    if let Some(current) = config
-        .current
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    if record_default
+        && let Some(current) = config
+            .current
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     {
         streams
             .hybrid
@@ -663,6 +681,9 @@ pub(crate) fn refresh_external_catalog(
     sender: &mpsc::UnboundedSender<crate::event::AppEvent>,
 ) {
     streams.hybrid.catalog_probe_started = false;
+    streams.hybrid.probed_models.clear();
+    streams.hybrid.probed_variants.clear();
+    streams.hybrid.detected_defaults.clear();
     let catalog = build_enriched_catalog(Some(&streams.hybrid));
     apply_catalog_to_state(state, catalog);
     ensure_catalog_probed(streams, sender);
@@ -696,6 +717,7 @@ fn build_enriched_catalog(store: Option<&HybridRuntimeStore>) -> Vec<ExternalAge
     } else {
         None
     };
+    let has_override = store.is_some_and(|s| s.catalog_override.is_some());
     for entry in &mut catalog {
         if !entry.installed {
             continue;
@@ -711,7 +733,11 @@ fn build_enriched_catalog(store: Option<&HybridRuntimeStore>) -> Vec<ExternalAge
             });
         let detected = store
             .and_then(|s| s.detected_defaults.get(&key).cloned())
-            .or_else(|| crate::chat::hybrid::detect_provider_default_model(&entry.id, None));
+            .or_else(|| {
+                (!has_override)
+                    .then(|| crate::chat::hybrid::detect_provider_default_model(&entry.id, None))
+                    .flatten()
+            });
         entry.has_configured_default = configured.is_some();
         entry.default_model = configured
             .or(detected)
@@ -720,9 +746,7 @@ fn build_enriched_catalog(store: Option<&HybridRuntimeStore>) -> Vec<ExternalAge
             && !models.is_empty()
         {
             entry.available_models = models.clone();
-        } else if entry.available_models.is_empty()
-            && store.is_none_or(|s| s.catalog_override.is_none())
-        {
+        } else if entry.available_models.is_empty() && !has_override {
             entry.available_models =
                 crate::chat::hybrid::detect_provider_models_sync(&entry.id, None);
         }
@@ -730,7 +754,11 @@ fn build_enriched_catalog(store: Option<&HybridRuntimeStore>) -> Vec<ExternalAge
             .and_then(|s| s.probed_variants.get(&key).cloned())
             .filter(|map| !map.is_empty())
             .unwrap_or_else(|| {
-                crate::chat::hybrid::detect_provider_model_variants(&entry.id, None)
+                if has_override {
+                    Default::default()
+                } else {
+                    crate::chat::hybrid::detect_provider_model_variants(&entry.id, None)
+                }
             });
         if !variants.is_empty() {
             entry.model_variants = variants;

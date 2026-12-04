@@ -707,7 +707,7 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
     let summary = known_external_lines(&streams, Some(db), Some(fixture.workspace()), &key.session)
         .expect("summary present");
     assert!(summary.contains("<external_agents>"));
-    assert!(summary.contains("id=ext-db-1 provider=opencode status=idle"));
+    assert!(summary.contains("id=ext-db-1 provider=opencode status=completed"));
     assert!(summary.contains("Audit tests"));
 
     assert!(handle_load_external_agents(

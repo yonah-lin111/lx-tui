@@ -353,7 +353,7 @@ pub const MENU_CONFIRM_RESTART: &str = "Confirm restart";
 pub const MENU_BIND_SESSION: &str = "Bind session";
 pub const MENU_UNBIND_SESSION: &str = "Unbind session";
 pub const MENU_CONFIRM_UNBIND_SESSION: &str = "Confirm unbind session";
-/// 侧栏 Agents：选择并绑定 git worktree / 解绑 / 打开工作区。
+/// 侧栏 Agents：选择并绑定 git worktree / 解绑。
 pub const MENU_BIND_WORKTREE: &str = "Bind worktree";
 pub const MENU_UNBIND_WORKTREE: &str = "Unbind worktree";
 pub const MENU_CONFIRM_UNBIND_WORKTREE: &str = "Confirm unbind worktree";

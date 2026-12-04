@@ -429,10 +429,10 @@ impl Lx {
         if self.entry == super::LxEntry::AiWeb && self.mention.active_is_directory() {
             return self.mention_enter_folder();
         }
-        if let Some(name) = self.mention.selected_unavailable_external_name() {
+        if let Some(hint) = self.mention.selected_unavailable_external_hint() {
             self.toast = Some(crate::app::toast::Toast::new(
                 crate::app::toast::ToastKind::Warning,
-                crate::ui::text::lx_external_not_installed_hint(&name),
+                hint,
                 None,
                 std::time::Instant::now(),
             ));
@@ -493,10 +493,10 @@ impl Lx {
         if self.mention.external_models_open() {
             return true;
         }
-        if let Some(name) = self.mention.selected_unavailable_external_name() {
+        if let Some(hint) = self.mention.selected_unavailable_external_hint() {
             self.toast = Some(crate::app::toast::Toast::new(
                 crate::app::toast::ToastKind::Warning,
-                crate::ui::text::lx_external_not_installed_hint(&name),
+                hint,
                 None,
                 std::time::Instant::now(),
             ));

@@ -95,14 +95,23 @@ pub struct AgentCommandSpec {
 pub fn infer_install_source(binary_path: &Path) -> InstallSource {
     let canonical = std::fs::canonicalize(binary_path).ok();
     let check = |p: &Path| -> Option<InstallSource> {
-        let lower = p.to_string_lossy().to_ascii_lowercase();
+        let lower = p.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+        let is_windows_nodejs_shim = lower.ends_with(".cmd")
+            && (lower.contains("/nodejs/") || lower.contains("/appdata/roaming/npm/"));
         if lower.contains("node_modules")
             || lower.contains("/.nvm/")
+            || lower.contains("/nvm/")
             || lower.contains("/.volta/")
+            || lower.contains("/volta/")
             || lower.contains("/.fnm/")
             || lower.contains("/fnm/")
-            || lower.contains("\\nvm\\")
-            || lower.contains("\\npm\\")
+            || lower.contains("/pnpm/")
+            || lower.contains("/.pnpm/")
+            || lower.contains("/yarn/")
+            || lower.contains("/.yarn/")
+            || lower.contains("/.bun/")
+            || lower.contains("/npm/")
+            || is_windows_nodejs_shim
         {
             return Some(InstallSource::Npm);
         }
@@ -110,6 +119,7 @@ pub fn infer_install_source(binary_path: &Path) -> InstallSource {
             || lower.contains("/linuxbrew/")
             || lower.contains("/opt/homebrew/")
             || lower.contains("/cellar/")
+            || lower.contains("/caskroom/")
         {
             return Some(InstallSource::Homebrew);
         }

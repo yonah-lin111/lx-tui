@@ -63,16 +63,21 @@ pub(super) async fn route(request: &Request, state: &Arc<ServiceState>) -> Respo
         ("POST", "/api/agents/check-updates") => check_updates(request, state).await,
         ("POST", "/api/agents/action") => start_action(request, state).await,
         ("GET", path) if path.starts_with("/api/agents/jobs/") => {
-            let job_id = path.trim_start_matches("/api/agents/jobs/");
+            let Some(job_id) = path.strip_prefix("/api/agents/jobs/") else {
+                return Response::error(404, "not found");
+            };
             if job_id.is_empty() || job_id.contains('/') {
                 return Response::error(404, "not found");
             }
             get_job(state, job_id).await
         }
         ("POST", path) if path.starts_with("/api/agents/jobs/") && path.ends_with("/cancel") => {
-            let rest = path
-                .trim_start_matches("/api/agents/jobs/")
-                .trim_end_matches("/cancel");
+            let Some(rest) = path
+                .strip_prefix("/api/agents/jobs/")
+                .and_then(|s| s.strip_suffix("/cancel"))
+            else {
+                return Response::error(404, "not found");
+            };
             if rest.is_empty() || rest.contains('/') {
                 return Response::error(404, "not found");
             }

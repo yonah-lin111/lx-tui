@@ -388,15 +388,42 @@ fn collect_agent_items(
         if let Some(handle) = streams.hybrid.runs.get(id) {
             items.push(handle.to_item_view(user_stopped));
         } else if let Some(record) = db_records.iter().find(|r| &r.agent_id == id) {
-            items.push(item_view_from_record(record, user_stopped));
+            let status = normalized_db_fallback_status(streams, record);
+            items.push(item_view_from_record_with_status(
+                record,
+                user_stopped,
+                Some(status),
+            ));
         }
     }
     items
 }
 
-pub(crate) fn item_view_from_record(
+/// 对内存中无活跃/在途句柄的 DB 回退记录规范化陈旧状态（`running` → `interrupted`，`idle` → `completed`）。
+pub(super) fn normalized_db_fallback_status(
+    streams: &ChatStreams,
+    record: &ExternalRunRecord,
+) -> String {
+    let is_live_or_pending = streams.hybrid.runs.contains_key(&record.agent_id)
+        || streams.hybrid.pending_spawns.contains_key(&record.agent_id)
+        || streams
+            .hybrid
+            .pending_resumes
+            .contains_key(&record.agent_id);
+    if is_live_or_pending {
+        return record.status.clone();
+    }
+    match ExternalAgentStatus::parse(&record.status) {
+        Some(ExternalAgentStatus::Running) => ExternalAgentStatus::Interrupted.as_str().to_string(),
+        Some(ExternalAgentStatus::Idle) => ExternalAgentStatus::Completed.as_str().to_string(),
+        _ => record.status.clone(),
+    }
+}
+
+pub(crate) fn item_view_from_record_with_status(
     record: &ExternalRunRecord,
     stopped_by_user: bool,
+    status_override: Option<String>,
 ) -> ExternalAgentItemView {
     ExternalAgentItemView {
         agent_id: record.agent_id.clone(),
@@ -405,7 +432,7 @@ pub(crate) fn item_view_from_record(
         status: if stopped_by_user {
             "stopped".to_string()
         } else {
-            record.status.clone()
+            status_override.unwrap_or_else(|| record.status.clone())
         },
         acp_session_id: Some(record.acp_session_id.clone()),
         cwd: record.cwd.clone(),

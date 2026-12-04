@@ -73,10 +73,16 @@
     - 新增 `codex` 默认模型只读探测：解析 `$CODEX_HOME/config.toml` 或 `~/.codex/config.toml` 的 `model` 与 `model_reasoning_effort`。
     - 新增 `claude` 默认模型只读探测：解析 `$CLAUDE_CONFIG_DIR/settings.json` 或 `~/.claude/settings.json` 的 `model`。
   - `src/event/chat/hybrid/mod.rs` 新增 `refresh_external_catalog(state, streams, sender)`，支持安装/更新后无需重启即热刷新目录并重跑探测。
-- [x] **2.4 更新 Hybrid `@` 面板引导与工具 Schema（`src/ui/text/hybrid.rs`、`src/ui/main_content/lx/mention.rs`、`src/chat/hybrid/schema.rs`、`src/event/chat/hybrid/lifecycle.rs`）**
+- [x] **2.4 更新 Hybrid `@` 面板引导与工具 Schema（`src/ui/text/hybrid.rs`、`src/ui/mention.rs`、`src/chat/hybrid/schema.rs`、`src/event/chat/hybrid/lifecycle.rs`）**
   - `src/ui/text/hybrid.rs` 新增 `EXTERNAL_MENTION_ADAPTER_MISSING` 与 `EXTERNAL_MENTION_NOT_INSTALLED` 英文常量。
-  - `mention.rs` 对 `!entry.installed` 条目按 `entry.requires_adapter` 区分展示缺适配器引导或未安装引导。
+  - `src/ui/mention.rs` 对 `!entry.installed` 条目按 `entry.requires_adapter` 区分展示缺适配器引导或未安装引导。
   - `schema.rs`（`enrich_hybrid_tool_decl`）对 4 个外部 Agent 准确列出就绪与缺适配器状态；确认全链路无任何按版本阻塞委派的逻辑。
+- [x] **2.6 Claude / Codex 本地与后台 ACP 模型探测（`src/chat/hybrid/probe/external.rs`）**
+  - 新增 0ms 本地同步兜底解析（`~/.claude/settings.json` `model`/`env.ANTHROPIC_*_MODEL`/`modelSettings` + 默认别名与 effort variants、`~/.codex/config.toml` + `model_catalog_json`）与后台 18s 超时 `probe_acp_session_models` 实时探测。
+- [x] **2.7 退出 DB 终态持久化、陈旧 `idle` 恢复与 15 分钟空闲自动关闭（`src/db/chat/hybrid.rs`、`src/event/chat/hybrid/{mod.rs, stream.rs, lifecycle.rs, spawn_resume.rs}`、`src/event/{cleanup.rs, mod.rs, standalone.rs}`）**
+  - `shutdown_all_for_exit` 落库 `idle -> completed` / `running -> interrupted`；
+  - `recover_stale_external_runs` 与 `handle_load_external_agents` 同时收口无活进程的遗留 `idle` → `completed` 并冻结 `completed_at_ms`；
+  - 新增 `EXTERNAL_IDLE_TTL`（15m）、`next_idle_reap_deadline` 与 `reap_idle_external_agents` 接入双事件循环，自动回收超时 `idle` 进程并支持后续 `resume`。
 - [x] **2.5 Phase 2 单元测试**
   - `src/chat/hybrid/acp/tests.rs`（或子测试）：
     - 测试 `EXTERNAL_AGENT_SPECS` 包含全部 4 个 provider 及各自 `acp_launch_names` / `acp_args`；
@@ -124,10 +130,10 @@
 
 > **目标**：把 `AgentJobManager` 接入 `SettingsService` 路由与 TUI 事件循环。
 
-- [x] **4.1 扩展 `SettingsEvent` 与 `ServiceState`（`src/settings/service.rs`、`src/event/settings.rs`）**
+- [x] **4.1 扩展 `SettingsEvent` 与 `ServiceState`（`src/settings/service.rs`、`src/event/inventory.rs`、`src/event/{mod.rs, standalone.rs}`）**
   - `SettingsEvent` 新增 `InstalledAgentsChanged`。
   - `ServiceState` 挂载 `agents: Arc<crate::settings::agents::AgentJobManager>`。
-  - `src/event/settings.rs` 消费 `SettingsEvent::InstalledAgentsChanged`：刷新 `state.installed_agents = crate::detect::installed_agents_with_builtin_lx()` 并调用 `event::chat::hybrid::refresh_external_catalog(state, streams, &app_tx)`，标 `*dirty = true`。
+  - `src/event/inventory.rs` 消费 `SettingsEvent::InstalledAgentsChanged` 刷新 `state.installed_agents`，主循环调用 `event::chat::hybrid::refresh_external_catalog(state, streams, &sender)` 并标 `dirty = true`。
 - [x] **4.2 新增 `src/settings/service/agents.rs`（~190 行）并注册至 `handlers.rs`**
   - 实现路由分发：
     - `GET /api/agents`
@@ -175,5 +181,6 @@
   - `cargo test`（受影响子系统 649 个单测 + 23 个 Web 集成测试全部通过；注：`dev` 基线既有的 `db::*` `duplicate column name: message_id` 迁移测试与 `event::chat::tests::flow::two_calls_in_one_response_run_serially_in_ordinal_order` 为与本特性无关的基线失败）
 - [x] **6.3 检查单文件行数与规范合规**
   - 核查所有新增/改动生产文件均 ≤ 1000 行（目标 ~500 行内）、无 `unwrap()`/`expect()`、无中文泄漏到 TUI 文案或模型提示词。
-- [x] **6.4 更新文档状态**
-  - 全部通过后更新本目录 `design.md` 与 `task.md` 状态并向用户汇报可运行的交互验证清单。
+- [x] **6.4 更新文档状态与全量 Code Review 修复**
+  - 完成 3 路并行只读 `explore` 评审并输出 [`review.md`](review.md)；
+  - 按 `P0`～`P3` 逐项修复评审问题并补充回归测试，同步更新 `design.md`、`task.md` 与 `docs/standards/html-assets.md`。

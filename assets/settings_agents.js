@@ -8,6 +8,8 @@ let agentsRemoteChecking = false;
 let agentsRemoteError = '';
 let agentsPollTimer = null;
 let agentsPollingInFlight = false;
+let agentsSnapshotSeq = 0;
+const agentsPendingTargets = {};
 const agentsToastedJobIds = {};
 let agentsLangRegistered = false;
 
@@ -36,11 +38,23 @@ function agentsSetCheckStatusText(text, tone) {
   el.appendChild(span);
 }
 
+function agentsFormatCheckedTime(ms) {
+  const date = new Date(ms);
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  return tf('Checked {time}', {time: hh + ':' + mm + ':' + ss});
+}
+
 function renderAgentsCheckStatus() {
   const btn = document.getElementById('agents-check-btn');
   if (btn) { btn.disabled = agentsRemoteChecking; }
   if (agentsRemoteChecking) {
-    agentsSetCheckStatusText(t('Checking updates…'), 'checking');
+    // 已有检查时间时保留原时间文案只转 spinner，遵循 html-assets.md 约束。
+    const text = (agentsState && agentsState.checkedAtMs)
+      ? agentsFormatCheckedTime(agentsState.checkedAtMs)
+      : t('Checking updates…');
+    agentsSetCheckStatusText(text, 'checking');
     return;
   }
   if (agentsRemoteError) {
@@ -48,11 +62,7 @@ function renderAgentsCheckStatus() {
     return;
   }
   if (agentsState && agentsState.checkedAtMs) {
-    const date = new Date(agentsState.checkedAtMs);
-    const hh = String(date.getHours()).padStart(2, '0');
-    const mm = String(date.getMinutes()).padStart(2, '0');
-    const ss = String(date.getSeconds()).padStart(2, '0');
-    agentsSetCheckStatusText(tf('Checked {time}', {time: hh + ':' + mm + ':' + ss}), 'ok');
+    agentsSetCheckStatusText(agentsFormatCheckedTime(agentsState.checkedAtMs), 'ok');
     return;
   }
   agentsSetCheckStatusText('', '');
@@ -85,8 +95,10 @@ async function loadAgents(forceRemoteCheck) {
   if (!agentsState) {
     agentsRenderSkeleton();
   }
+  const seq = ++agentsSnapshotSeq;
   try {
     const data = await api('/api/agents');
+    if (seq < agentsSnapshotSeq) { return; }
     const prevChecked = agentsState ? agentsState.checkedAtMs : null;
     agentsState = {
       agents: Array.isArray(data && data.agents) ? data.agents : [],
@@ -120,6 +132,7 @@ async function triggerAgentsRemoteCheck(force) {
   if (agentsRemoteChecking) { return; }
   agentsRemoteChecking = true;
   agentsRemoteError = '';
+  const seqAtStart = agentsSnapshotSeq;
   renderAgentsCheckStatus();
   try {
     const data = await api('/api/agents/check-updates', {
@@ -129,9 +142,14 @@ async function triggerAgentsRemoteCheck(force) {
     agentsRemoteAutoChecked = true;
     agentsRemoteChecking = false;
     if (agentsState && Array.isArray(data && data.agents)) {
-      agentsState.agents = data.agents;
       agentsState.checkedAtMs = data.checkedAtMs || Date.now();
-      renderAgentsCards();
+      if (seqAtStart === agentsSnapshotSeq) {
+        agentsState.agents = data.agents;
+        renderAgentsCards();
+      } else {
+        // 期间已有安装任务更新过卡片快照：重新拉取最新本机+远端融合态，避免旧响应倒覆。
+        void loadAgents(false);
+      }
     }
     renderAgentsCheckStatus();
   } catch (err) {
@@ -143,12 +161,16 @@ async function triggerAgentsRemoteCheck(force) {
 }
 
 async function startAgentAction(targetId, action) {
+  if (agentsPendingTargets[targetId]) { return; }
+  agentsPendingTargets[targetId] = true;
+  renderAgentsCards();
   try {
     const data = await api('/api/agents/action', {
       method: 'POST',
       body: JSON.stringify({target: targetId, action})
     });
     if (data && data.job && data.job.id) {
+      agentsSnapshotSeq += 1;
       agentsJobsById[data.job.id] = data.job;
       agentsMarkTargetJob(targetId, data.job.id);
       renderAgentsCards();
@@ -157,6 +179,41 @@ async function startAgentAction(targetId, action) {
   } catch (err) {
     const msg = (err && err.message) || String(err || 'error');
     showToast(tf('Failed to start agent task: {msg}', {msg}), 'error');
+  } finally {
+    delete agentsPendingTargets[targetId];
+    renderAgentsCards();
+  }
+}
+
+function agentsTargetDisplayName(targetId) {
+  if (agentsState && Array.isArray(agentsState.agents)) {
+    for (const card of agentsState.agents) {
+      if (card.cli && card.cli.targetId === targetId && card.cli.label) {
+        return t(card.cli.label);
+      }
+      if (card.adapter && card.adapter.targetId === targetId && card.adapter.label) {
+        return t(card.adapter.label);
+      }
+    }
+  }
+  return targetId;
+}
+
+function agentsEmitTerminalToast(job) {
+  if (!job || !job.id || job.status === 'running' || agentsToastedJobIds[job.id]) {
+    return;
+  }
+  agentsToastedJobIds[job.id] = true;
+  const target = agentsTargetDisplayName(job.targetId);
+  if (job.status === 'succeeded') {
+    showToast(tf('{target} finished successfully', {target}), 'ok');
+  } else if (job.status === 'failed') {
+    showToast(tf('{target} failed: {msg}', {
+      target,
+      msg: job.error || 'error'
+    }), 'error');
+  } else if (job.status === 'cancelled') {
+    showToast(tf('{target} cancelled', {target}), 'warn');
   }
 }
 
@@ -181,6 +238,11 @@ async function cancelAgentJob(jobId) {
     if (data && data.job && data.job.id) {
       agentsJobsById[data.job.id] = data.job;
       renderAgentsCards();
+      if (data.job.status !== 'running') {
+        agentsEmitTerminalToast(data.job);
+        ensureAgentJobsPolling();
+        void loadAgents(false);
+      }
     }
   } catch (err) {
     const msg = (err && err.message) || String(err || 'error');
@@ -198,12 +260,16 @@ function agentsRunningJobIds() {
   return ids;
 }
 
+function stopAgentsPolling() {
+  if (agentsPollTimer !== null) {
+    clearInterval(agentsPollTimer);
+    agentsPollTimer = null;
+  }
+}
+
 function ensureAgentJobsPolling() {
   if (agentsRunningJobIds().length === 0) {
-    if (agentsPollTimer !== null) {
-      clearInterval(agentsPollTimer);
-      agentsPollTimer = null;
-    }
+    stopAgentsPolling();
     return;
   }
   if (agentsPollTimer !== null) { return; }
@@ -227,20 +293,11 @@ async function pollActiveAgentJobs() {
         agentsJobsById[jobId] = data.job;
         anyChanged = true;
         if (Array.isArray(data.agents) && agentsState) {
+          agentsSnapshotSeq += 1;
           agentsState.agents = data.agents;
         }
-        if (data.job.status !== 'running' && !agentsToastedJobIds[jobId]) {
-          agentsToastedJobIds[jobId] = true;
-          if (data.job.status === 'succeeded') {
-            showToast(tf('{target} finished successfully', {target: data.job.targetId}), 'ok');
-          } else if (data.job.status === 'failed') {
-            showToast(tf('{target} failed: {msg}', {
-              target: data.job.targetId,
-              msg: data.job.error || 'error'
-            }), 'error');
-          } else if (data.job.status === 'cancelled') {
-            showToast(tf('{target} cancelled', {target: data.job.targetId}), 'warn');
-          }
+        if (data.job.status !== 'running') {
+          agentsEmitTerminalToast(data.job);
         }
       } catch (_err) {
         // 单次轮询失败时保持等待下一秒重试，不中断任务展示。
@@ -277,6 +334,11 @@ function renderAgentsCards() {
   list.replaceChildren();
   for (const card of agentsState.agents) {
     list.appendChild(buildAgentCardElement(card));
+  }
+  if (typeof list.querySelectorAll === 'function') {
+    for (const logEl of list.querySelectorAll('.agent-job-log')) {
+      logEl.scrollTop = logEl.scrollHeight;
+    }
   }
 }
 
@@ -395,11 +457,12 @@ function buildComponentRowElement(comp) {
   const actions = domEl('div', 'agent-component-actions');
   const activeJob = comp.activeJobId ? agentsJobsById[comp.activeJobId] : null;
   const isRunning = !!(activeJob && activeJob.status === 'running');
+  const isPending = !!agentsPendingTargets[comp.targetId];
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = (!comp.installed || comp.updateAvailable) ? 'primary' : 'ghost';
-  btn.disabled = isRunning;
-  btn.textContent = isRunning
+  btn.disabled = isRunning || isPending;
+  btn.textContent = (isRunning || isPending)
     ? t('Running…')
     : (comp.installed ? t('Update') : t('Install'));
   btn.addEventListener('click', () => {
@@ -441,7 +504,6 @@ function buildAgentJobPanel(job) {
     'agent-job-log',
     Array.isArray(job.logLines) ? job.logLines.join('\n') : ''
   );
-  pre.scrollTop = pre.scrollHeight;
   panel.appendChild(pre);
   return panel;
 }

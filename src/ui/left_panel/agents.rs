@@ -1,4 +1,4 @@
-//! 侧栏 Agents 分区：表头、列表渲染、命中检测与 `[⇄]` 配对同步按钮几何。
+//! 侧栏 Agents 分区：表头、列表渲染与命中检测。
 
 use ratatui::Frame;
 use ratatui::layout::Rect;

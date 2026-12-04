@@ -173,11 +173,14 @@ impl LxMention {
             .unwrap_or("")
     }
 
-    /// 若当前 `External` Tab 高亮未安装的外部 Agent，返回其展示名供调用方弹告警。
-    pub fn selected_unavailable_external_name(&self) -> Option<String> {
+    /// 若当前 `External` Tab 高亮未就绪外部 Agent，返回告警提示（区分缺 CLI 与缺 ACP 适配器）。
+    pub fn selected_unavailable_external_hint(&self) -> Option<String> {
         (self.tab == MentionTab::External && self.external_models.is_none())
-            .then(|| external::unavailable_name(&self.filtered_external(), self.ref_active))
+            .then(|| external::unavailable_info(&self.filtered_external(), self.ref_active))
             .flatten()
+            .map(|(name, adapter_missing)| {
+                crate::ui::text::lx_external_unavailable_hint(&name, adapter_missing)
+            })
     }
 
     fn secondary_count(&self) -> usize {

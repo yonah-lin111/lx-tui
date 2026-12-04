@@ -29,6 +29,7 @@ pub(crate) fn handle_mouse_down_right(
     if update::clear_tooltip(state) {
         *dirty = true;
     }
+    state.agent_row_click = None;
     let Geometry { rects, view, .. } = geometry;
     let mut canceled_drag = state.todo_drag.take().is_some()
         | state.prompt_drag.take().is_some()

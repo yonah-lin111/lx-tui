@@ -136,7 +136,7 @@ pub(crate) fn known_external_lines(
             let status = if streams.hybrid.user_stopped.contains(&record.agent_id) {
                 "stopped".to_string()
             } else {
-                record.status
+                super::wait::normalized_db_fallback_status(streams, &record)
             };
             entries.push(ExternalSnapshotRow {
                 agent_id: record.agent_id,

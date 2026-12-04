@@ -63,7 +63,11 @@ pub async fn probe_single_target(target: InstallTargetId) -> LocalTargetProbe {
             current_version: None,
         };
     };
-    let install_source = Some(infer_install_source(&binary_path));
+    let path_for_source = binary_path.clone();
+    let install_source =
+        tokio::task::spawn_blocking(move || infer_install_source(&path_for_source))
+            .await
+            .ok();
     let current_version = probe_local_version(target, &binary_path).await;
     LocalTargetProbe {
         target,
@@ -269,15 +273,21 @@ async fn run_version_flag(binary_path: &Path) -> Option<String> {
 
 /// 从 CLI 输出中提取首个合法 semver（如 `codex-cli 0.167.1` -> `0.167.1`，`opencode v2.4.3` -> `2.4.3`）。
 pub fn extract_semver(raw: &str) -> Option<String> {
-    for token in raw.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | '[' | ']'))
-    {
-        let trimmed = token.trim().trim_start_matches('v');
+    for token in raw.split(|c: char| {
+        c.is_whitespace() || matches!(c, '(' | ')' | ',' | '[' | ']' | '"' | '\'' | '=' | ':')
+    }) {
+        let trimmed = token
+            .trim()
+            .trim_end_matches(['.', ';', '!', '?'])
+            .trim_start_matches(['v', 'V']);
         if trimmed.is_empty() {
             continue;
         }
-        let (core, pre) = match trimmed.split_once('-') {
+        // 剥离 SemVer `+build` 元数据（不参与版本比较）。
+        let without_build = trimmed.split_once('+').map_or(trimmed, |(left, _)| left);
+        let (core, pre) = match without_build.split_once('-') {
             Some((c, p)) => (c, Some(p)),
-            None => (trimmed, None),
+            None => (without_build, None),
         };
         let mut parts = core.split('.');
         let (Some(maj), Some(min), Some(pat), None) =
@@ -301,7 +311,7 @@ pub fn extract_semver(raw: &str) -> Option<String> {
     None
 }
 
-/// 比较两个 semver，`latest > current` 返回 `true`（prerelease 权重低于正式版）。
+/// 比较两个 semver，`latest > current` 返回 `true`（遵循 SemVer 2.0 预发布标识符比较）。
 pub fn is_newer_version(current: &str, latest: &str) -> bool {
     let Some(cur) = parse_semver_key(current) else {
         return false;
@@ -312,6 +322,31 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
     lat > cur
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PreIdentifier {
+    Numeric(u64),
+    Alpha(String),
+}
+
+impl Ord for PreIdentifier {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self, other) {
+            (Self::Numeric(a), Self::Numeric(b)) => a.cmp(b),
+            // SemVer 2.0: numeric identifiers always have lower precedence than non-numeric.
+            (Self::Numeric(_), Self::Alpha(_)) => Ordering::Less,
+            (Self::Alpha(_), Self::Numeric(_)) => Ordering::Greater,
+            (Self::Alpha(a), Self::Alpha(b)) => a.cmp(b),
+        }
+    }
+}
+
+impl PartialOrd for PreIdentifier {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct SemverKey {
     major: u64,
@@ -319,7 +354,7 @@ struct SemverKey {
     patch: u64,
     /// 正式版（true）恒大于同主次修订的 prerelease（false）。
     is_stable: bool,
-    pre: String,
+    pre: Vec<PreIdentifier>,
 }
 
 fn parse_semver_key(raw: &str) -> Option<SemverKey> {
@@ -332,11 +367,22 @@ fn parse_semver_key(raw: &str) -> Option<SemverKey> {
     let major = parts.next()?.parse::<u64>().ok()?;
     let minor = parts.next()?.parse::<u64>().ok()?;
     let patch = parts.next()?.parse::<u64>().ok()?;
+    let pre_parts = pre
+        .map(|raw_pre| {
+            raw_pre
+                .split('.')
+                .map(|seg| match seg.parse::<u64>() {
+                    Ok(n) if seg.bytes().all(|b| b.is_ascii_digit()) => PreIdentifier::Numeric(n),
+                    _ => PreIdentifier::Alpha(seg.to_string()),
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     Some(SemverKey {
         major,
         minor,
         patch,
         is_stable: pre.is_none(),
-        pre: pre.unwrap_or_default().to_string(),
+        pre: pre_parts,
     })
 }

@@ -96,7 +96,11 @@ function showTab(name) {
   if (name === 'mcp' && (typeof mcpState === 'undefined' || mcpState === null)) { loadMcp(); }
   if (name === 'hooks' && (typeof hooksState === 'undefined' || hooksState === null)) { loadHooks(); }
   if (name === 'skills' && (typeof skillsState === 'undefined' || skillsState === null)) { loadSkills(); }
-  if (name === 'agents' && typeof loadAgents === 'function') { loadAgents(false); }
+  if (name === 'agents' && typeof loadAgents === 'function') {
+    loadAgents(false);
+  } else if (name !== 'agents' && typeof stopAgentsPolling === 'function') {
+    stopAgentsPolling();
+  }
   if (name === 'sandbox' && (typeof sandboxState === 'undefined' || sandboxState === null)) { loadSandbox(); }
   if (name === 'openclaw' && (typeof openclawState === 'undefined' || openclawState === null)) { loadOpenClaw(); }
   if (name === 'remote' && (typeof remoteState === 'undefined' || remoteState === null) && typeof loadRemote === 'function') { loadRemote(false); }

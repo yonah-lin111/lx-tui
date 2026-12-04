@@ -684,11 +684,19 @@ function showView(view) {
   }
   // 等目标视图的样式表恢复后再量指示块，避免按无样式布局量出错误宽度。
   syncSegmentPills(false);
+  if (view !== 'settings' && typeof window.stopAgentsPolling === 'function') {
+    window.stopAgentsPolling();
+  }
   if (view === 'settings') {
     initOnce('settings', 'Loading settings…', window.initSettingsView);
     const requestedTab = settingsTabFromHash();
     if (requestedTab && typeof window.showTab === 'function') {
       window.showTab(requestedTab);
+    } else {
+      const agentsView = document.getElementById('view-agents');
+      if (agentsView && !agentsView.classList.contains('hidden') && typeof window.loadAgents === 'function') {
+        window.loadAgents(false);
+      }
     }
   }
   if (view === 'usage') { initOnce('usage', 'Loading usage…', window.initUsageView); }

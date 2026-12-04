@@ -537,9 +537,10 @@ impl SettingsService {
         self.state.replace_user_commands(user);
     }
 
-    /// 请求关闭；监听任务随后退出。幂等。
+    /// 请求关闭；同步终止运行中的 Agent 安装/更新进程组，监听任务随后退出。幂等。
     pub fn shutdown(&self) {
         self.state.shutdown.store(true, Ordering::SeqCst);
+        self.state.agents().shutdown_all();
     }
 }
 

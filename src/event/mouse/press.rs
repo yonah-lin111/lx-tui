@@ -54,6 +54,11 @@ pub(crate) fn handle_mouse_down_left(
     if update::clear_tooltip(state) {
         *dirty = true;
     }
+    if state.overlay.is_some()
+        || ui::agent_item_index_at(view, state, mouse.column, mouse.row).is_none()
+    {
+        state.agent_row_click = None;
+    }
     // 新的一次按下意味着上一轮 Down→Up 已结束：拖出窗口丢失 Up 后残留的手势与滚动条状态在此清空。
     state.prompt_drag = None;
     state.docs_drag = None;

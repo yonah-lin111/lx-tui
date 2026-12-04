@@ -145,6 +145,7 @@ impl AcpClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        crate::platform::configure_background_pipe_command(&mut cmd);
         crate::platform::configure_isolated_process_group(&mut cmd);
 
         let mut child = cmd
@@ -587,6 +588,7 @@ fn should_fallback_legacy_set_model(err: &str) -> bool {
     lower.contains("-32601")
         || lower.contains("method not found")
         || lower.contains("not implemented")
+        || lower.contains("not supported")
         || lower.contains("unsupported")
         || lower.contains("unknown method")
         || lower.contains("unknown config")

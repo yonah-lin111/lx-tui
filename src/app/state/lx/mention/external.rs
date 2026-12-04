@@ -112,15 +112,16 @@ pub fn format_external_insert(candidate: &ExternalMentionCandidate) -> Option<St
     }
 }
 
-/// 若高亮候选是未安装外部 Agent，返回其展示名以构造告警 Toast。
-pub(super) fn unavailable_name(
+/// 若高亮候选是未就绪外部 Agent，返回 `(展示名, 是否仅缺 ACP 适配器)` 以构造告警 Toast。
+pub(super) fn unavailable_info(
     candidates: &[ExternalMentionCandidate],
     active: usize,
-) -> Option<String> {
+) -> Option<(String, bool)> {
     match candidates.get(active)? {
-        ExternalMentionCandidate::Catalog(entry) if !entry.installed => {
-            Some(entry.display_name.clone())
-        }
+        ExternalMentionCandidate::Catalog(entry) if !entry.installed => Some((
+            entry.display_name.clone(),
+            entry.cli_installed && entry.requires_adapter,
+        )),
         _ => None,
     }
 }

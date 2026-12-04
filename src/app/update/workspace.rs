@@ -402,6 +402,7 @@ pub(super) fn reset_workspace_switch_transient_state(state: &mut AppState, switc
     state.agent_scroll = 0;
     state.agent_hover = None;
     state.agent_scroll_drag = None;
+    state.agent_row_click = None;
     if switched {
         super::mark_mention_caches_dirty(state);
         super::chat::refresh_active_tab_lx_status(state);
@@ -601,6 +602,9 @@ fn clear_pane_interaction_state(state: &mut AppState, pane: PaneId) {
     }
     if state.task_list_click.is_some_and(|(id, _, _)| id == pane) {
         state.task_list_click = None;
+    }
+    if state.agent_row_click.is_some_and(|((_, id), _)| id == pane) {
+        state.agent_row_click = None;
     }
     if state.lx_scroll_drag.is_some_and(|(id, _)| id == pane) {
         state.lx_scroll_drag = None;

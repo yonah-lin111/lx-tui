@@ -260,18 +260,18 @@ pub fn select_lx_mention(state: &mut AppState, id: PaneId, index: usize) -> bool
             if !lx.mention_set_active(index) && !lx.mention_open() {
                 return (false, None);
             }
-            let unavailable = lx.mention().selected_unavailable_external_name();
+            let unavailable = lx.mention().selected_unavailable_external_hint();
             let confirmed = lx.mention_confirm();
             (confirmed, unavailable)
         })
     };
     super::drain_pending_external_model(state);
-    if !confirmed && let Some(name) = unavailable {
+    if !confirmed && let Some(hint) = unavailable {
         crate::app::update::chat::show_lx_hint(
             state,
             id,
             crate::app::state::InputHintLevel::Warning,
-            crate::ui::text::lx_external_not_installed_hint(&name),
+            hint,
         );
         return true;
     }

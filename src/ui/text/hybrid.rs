@@ -15,6 +15,15 @@ pub fn lx_external_not_installed_hint(name: &str) -> String {
     format!("{name} CLI not found in PATH")
 }
 
+/// Warning toast shown when confirming an unavailable external agent (distinguishing missing ACP adapter vs CLI).
+pub fn lx_external_unavailable_hint(name: &str, adapter_missing: bool) -> String {
+    if adapter_missing {
+        format!("{name} ACP adapter not installed · install in Settings → Agents")
+    } else {
+        lx_external_not_installed_hint(name)
+    }
+}
+
 /// Detail line hint when an external agent or its ACP adapter is missing locally.
 pub fn mention_external_missing_detail(requires_adapter: bool) -> &'static str {
     if requires_adapter {

@@ -114,12 +114,8 @@ pub(crate) fn parse_claude_settings_models(
         aliases.insert("haiku".to_string(), d);
     }
 
-    let (default_opt, mut options, variants) = default_claude_models(
-        top_model
-            .or(explicit_env_model)
-            .or_else(|| Some("default".to_string())),
-        aliases,
-    );
+    let (default_opt, mut options, variants) =
+        default_claude_models(top_model.or(explicit_env_model), aliases);
     for item in extra {
         if !options.iter().any(|existing| existing.value == item.value) {
             options.push(item);
@@ -293,7 +289,7 @@ pub(crate) fn parse_codex_catalog_json(raw: &str) -> Vec<AcpModelOption> {
     out
 }
 
-/// 后台启动短生命周期 ACP 会话获取 `session/new` 返回的真实可用模型列表，随后干净关闭。
+/// 后台启动短生命周期 ACP 会话获取 `session/new` 返回的真实可用模型列表，随后异步干净关闭。
 pub(super) async fn probe_acp_session_models(
     provider: &str,
     binary_path: &Path,
@@ -311,20 +307,27 @@ pub(super) async fn probe_acp_session_models(
             .await
             .ok()?;
         let res = client.session_new_with_config(&probe_cwd).await;
-        match res {
-            Ok((sid, config)) => {
-                client.shutdown(Some(&sid)).await;
-                config.map(|c| (c.current, c.options))
-            }
-            Err(_) => {
-                client.shutdown(None).await;
-                None
-            }
-        }
+        Some((client, res))
     };
 
-    tokio::time::timeout(ACP_PROBE_TIMEOUT, probe_fut)
+    let (client, res) = tokio::time::timeout(ACP_PROBE_TIMEOUT, probe_fut)
         .await
         .ok()
-        .flatten()
+        .flatten()?;
+
+    match res {
+        Ok((sid, config)) => {
+            let parsed = config.map(|c| (c.current, c.options));
+            tokio::spawn(async move {
+                client.shutdown(Some(&sid)).await;
+            });
+            parsed
+        }
+        Err(_) => {
+            tokio::spawn(async move {
+                client.shutdown(None).await;
+            });
+            None
+        }
+    }
 }

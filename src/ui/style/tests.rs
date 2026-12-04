@@ -1,6 +1,8 @@
 //! 单元测试；仅测试构建编译。
 
 use super::*;
+use crate::app::markdown::SlashCommandId;
+use crate::ui::markdown::TemplateFieldKind;
 
 #[test]
 fn styles_stay_palette_native() {

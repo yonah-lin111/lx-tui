@@ -306,31 +306,41 @@ pub const EXTERNAL_AGENT_SPECS: &[ExternalAgentSpec] = &[
 3. **动态遵循服务端 `load_session` 能力**：
    - 在 `src/event/chat/hybrid/spawn_resume.rs` `resume` 路径中，`AcpClient::spawn` 完成后若 `!client.capabilities().load_session`，立即 shutdown 并返回明确错误 `"external agent `{provider}` server does not advertise loadSession capability"`。
 
-#### 3.2.3 多 Provider 轻量模型探测与 `session/new` 自动回填
-1. **探测模块扩展（`src/chat/hybrid/probe.rs`）**：
+#### 3.2.3 多 Provider 轻量模型探测、实时 ACP 探测与 `session/new` 自动回填
+1. **探测模块扩展（`src/chat/hybrid/probe.rs` + `src/chat/hybrid/probe/external.rs`）**：
    - `detect_provider_default_model(provider, cwd)`：
      - `"opencode"` → 保持现有 `detect_opencode_default_model(cwd)`；
      - `"codex"` → 只读解析 `$CODEX_HOME/config.toml` 或 `~/.codex/config.toml` 中的顶层 `model = "..."`（以及可选 `model_reasoning_effort = "..."` 组合为 `model#effort`）；
-     - `"claude"` → 只读解析 `$CLAUDE_CONFIG_DIR/settings.json` 或 `~/.claude/settings.json` 中的 `"model"` 字段；
+     - `"claude"` → 只读解析 `$CLAUDE_CONFIG_DIR/settings.json` 或 `~/.claude/settings.json` 中的显式 `"model"` / `env.ANTHROPIC_MODEL`；
      - `"agy"` → 默认 `None`（由 `agy models` / `session/new` 返回）。
+   - `detect_provider_models_sync(provider, cwd)`（0ms 零子进程兜底）：
+     - `"claude"` → 解析 `~/.claude/settings.json` 的 `model`、`env.ANTHROPIC_*_MODEL`、`CLAUDE_CODE_SUBAGENT_MODEL`、`modelSettings` 与内置别名（`default`/`opus`/`fable`/`sonnet`/`haiku`）及思考等级（`CLAUDE_EFFORT_VARIANTS`）；
+     - `"codex"` → 解析 `~/.codex/config.toml` 的 `model` 与可选 `model_catalog_json`。
    - `probe_provider_models_async(provider, binary_path, cwd)`：
      - `"opencode"` → 保持现有 `opencode api GET /api/model` → `opencode models`；
-     - `"agy"` → 执行 `<binary_path> models`（5s 超时），解析 `model_id\tDisplay Name` 行（过滤 `"Fetching available models..."` 等非 `\t` 提示行），生成 `Vec<AcpModelOption>`；
-     - `"codex"` / `"claude"` → 返回本地配置探测到的 `detected_default_model`（如存在，自动注入为首条 `AcpModelOption`），其余可用列表由首次 ACP `session/new` 响应自动回填。
+     - `"agy"` → 执行 `<binary_path> models`（5s 超时），解析 `model_id\tDisplay Name` 行（过滤非 `\t` 状态行）；
+     - `"claude"` / `"codex"` → 后台拉起短生命周期 ACP `initialize` + `session/new`（18s 探测超时，拿到结果后异步优雅关闭子进程）获取真实可用模型与当前默认模型，失败时回退 `detect_provider_models_sync`。
 2. **首次 `session/new` 模型回填（`src/event/chat/hybrid/spawn_resume.rs`）**：
-   - 在 `handle_spawn_ready` 收到 `Ok(prepared)` 时，若 `prepared.model_config` 中 `options` 非空，自动调用 `record_live_model_options(state, streams, &provider, &config)`：将 `options` 缓存至 `streams.hybrid.probed_models`、必要时补写 `detected_defaults`，并重建目录广播到所有窗格，使 `@` 面板的模型选择器立刻显示最新真实列表。
+   - 在 `handle_spawn_ready` 收到 `Ok(prepared)` 时，若 `prepared.model_config` 中 `options` 非空，自动调用 `record_live_model_options(state, streams, &provider, &config, payload.model.is_none())`：将 `options` 缓存至 `streams.hybrid.probed_models`（仅未显式覆盖单次 `model` 时补写 `detected_defaults`），并重建目录广播到所有窗格。
 3. **热刷新入口（`src/event/chat/hybrid/mod.rs`）**：
    - 新增 `pub(crate) fn refresh_external_catalog(state: &mut AppState, streams: &mut ChatStreams, sender: &mpsc::UnboundedSender<AppEvent>)`：
-     - 清空 `catalog_probe_started = false`，重建并广播目录到所有窗格，随后调用 `ensure_catalog_probed` 重新探测新安装的外部 Agent / 适配器。
-     - 当 Web Settings 完成任意 Agent 或 ACP 适配器的安装/更新后，事件循环收到 `SettingsEvent::InstalledAgentsChanged` 时调用该方法并刷新 `state.installed_agents`。
+     - 清理旧的 `probed_models`/`probed_variants`/`detected_defaults` 缓存并重置 `catalog_probe_started = false`，重建并广播目录到所有窗格，随后调用 `ensure_catalog_probed` 重新探测新安装的外部 Agent / 适配器。
+     - 当 Web Settings 完成任意 Agent 或 ACP 适配器的安装/更新后，事件循环（`src/event/inventory.rs` + `src/event/{mod.rs, standalone.rs}`）收到 `SettingsEvent::InstalledAgentsChanged` 时调用该方法并刷新 `state.installed_agents`。
 
-#### 3.2.4 Hybrid UI 与 Schema 提示优化（`src/ui/main_content/lx/mention.rs`、`src/chat/hybrid/schema.rs`、`src/ui/text/hybrid.rs`）
+#### 3.2.4 Hybrid UI 与 Schema 提示优化（`src/ui/mention.rs`、`src/chat/hybrid/schema.rs`、`src/ui/text/hybrid.rs`、`src/event/chat/hybrid/lifecycle.rs`）
 - `src/ui/text/hybrid.rs` 新增英文常量：
   - `EXTERNAL_MENTION_ADAPTER_MISSING = "ACP adapter not installed · install in Settings → Agents"`
   - `EXTERNAL_MENTION_NOT_INSTALLED = "not installed · install in Settings → Agents"`
-- `src/ui/main_content/lx/mention.rs`：当 `Catalog(entry)` 满足 `!entry.installed` 时，按 `entry.requires_adapter` 区分渲染上述两条英文引导，避免用户明明装了 `codex` / `claude` 却不知道缺的是 ACP 适配器。
-- `src/chat/hybrid/schema.rs`（`enrich_hybrid_tool_decl`）：将 `unavailable` 项按 `requires_adapter` 细化为例如 `codex (codex-acp adapter not installed; install via Settings -> Agents)`，让主模型在委派前能直接告知用户准确原因，且**绝不检查或阻塞于新版本状态**。
-- `src/event/chat/hybrid/lifecycle.rs`（`resolve_provider_launch`）：当 `!entry.installed && entry.requires_adapter` 时，返回清晰英文错误码/信息（保持 `ERR_NOT_INSTALLED` 前缀兼容已有测试，如 `"external_agent_not_installed: missing ACP adapter for codex (install in Settings -> Agents)"` 或保持精确 `ERR_NOT_INSTALLED` 并在 tool result error message 附带引导）。
+- `src/ui/mention.rs`：当 `Catalog(entry)` 满足 `!entry.installed` 时，按 `entry.requires_adapter` 区分渲染上述两条英文引导；确认选择缺适配器项及 `lifecycle.rs::resolve_provider_launch` 也明确区分 CLI 缺失与 ACP 适配器缺失。
+- `src/chat/hybrid/schema.rs`（`enrich_hybrid_tool_decl`）：将 `unavailable` 项按 `requires_adapter` 细化为例如 `codex (codex-acp adapter not installed; install via Settings -> Agents)`，且**绝不检查或阻塞于新版本状态**。
+
+#### 3.2.5 Hybrid 外部实例生命周期收口与 15 分钟空闲自动关闭（`src/db/chat/hybrid.rs`、`src/event/chat/hybrid/{mod.rs, stream.rs, lifecycle.rs, spawn_resume.rs}`、`src/event/{cleanup.rs, mod.rs, standalone.rs}`）
+- **退出 DB 终态持久化（`shutdown_all_for_exit`）**：退出 `lx` 时除 2.5s 超时收割所有 ACP 子进程组外，同步回写活跃句柄终态：`idle` → `completed`（`completed_at_ms = last_active_at_ms`），`running` → `interrupted`（封口末尾 `Thought` 与 `current_turn_text` 并写 `completed_at_ms = now_ms`）。
+- **崩溃/重开陈旧 `idle` 与 `running` 恢复**：`recover_stale_external_runs` 与 `handle_load_external_agents` 将内存中无活进程（且不在 `pending_spawns`/`pending_resumes`）的遗留 `running` 修正为 `interrupted`、遗留 `idle` 收口为 `completed`，并按最后活跃时间 `updated_at_ms` 冻结 `completed_at_ms`；`known_external_lines`/`list`/`wait` 读取 DB 回退项时也按同样规则归并，杜绝重开后“幽灵 `idle`”与无限计时。
+- **运行期 15 分钟空闲自动关闭（`EXTERNAL_IDLE_TTL = 15m`）**：
+  - `ExternalRunHandle` 维护 `idle_since: Option<Instant>` 与 `last_active_at_ms: i64`；
+  - `next_idle_reap_deadline` 与 `reap_idle_external_agents` 接入 `src/event/mod.rs` 与 `src/event/standalone.rs` 主事件循环；
+  - 连续空闲满 15 分钟且无挂起人工交互的实例自动优雅关闭子进程释放内存、向同会话全部窗格广播 `completed`（冻结在 `last_active_at_ms`），后续需要时仍可通过 `resume` 按 `acp_session_id` 恢复。
 
 ---
 
@@ -446,12 +456,12 @@ pub struct AgentCommandSpec {
 | `GET /api/agents/jobs/<job_id>` | 前端 1s 轮询任务状态与实时日志尾行 | `200 OK` `{ "job": AgentJobView, "agents": Option<Vec<AgentCardView>> }` |
 | `POST /api/agents/jobs/<job_id>/cancel` | 取消运行中的安装/更新任务 | `200 OK` `{ "job": AgentJobView }` |
 
-TUI 事件循环消费 `SettingsEvent::InstalledAgentsChanged`（`src/event/settings.rs`）：
+TUI 事件循环消费 `SettingsEvent::InstalledAgentsChanged`（`src/event/inventory.rs`、`src/event/mod.rs`、`src/event/standalone.rs`）：
 ```rust
 SettingsEvent::InstalledAgentsChanged => {
     state.installed_agents = crate::detect::installed_agents_with_builtin_lx();
-    crate::event::chat::hybrid::refresh_external_catalog(state, streams, &app_tx);
-    *dirty = true;
+    *agents_reload = true; // 由主事件循环随后调用 chat::hybrid::refresh_external_catalog
+    changed = true;
 }
 ```
 
@@ -465,19 +475,19 @@ SettingsEvent::InstalledAgentsChanged => {
     ```
   - `<main class="settings-main">` 新增 `<section id="view-agents" class="view hidden">`：
     - 顶栏 `.view-head`：标题 `Agents` + 操作按钮 `#agents-refresh-btn`（`Refresh`）与 `#agents-check-btn`（`Check Updates`）；
-    - 说明条 `#agents-note`：简明说明 Hybrid 委派需要 ACP 就绪（`OpenCode`/`Antigravity` 原生内置，`Codex`/`Claude Code` 需安装官方 ACP 适配器），且 CLI 有新版本不会阻止 Hybrid 委派；
-    - 卡片列表容器 `#agents-list`（按 4 张卡片渲染，每张卡片内包含：Agent 标题 + `Hybrid Ready` / `ACP Adapter Missing` / `Not Installed` 状态徽标 + CLI 组件行 + 若为 `adapter` 模式则附带 Hybrid ACP 适配器组件行 + 命令明文预览 `<code class="agent-cmd-preview">` + `Install` / `Update` / `Reinstall` 按钮 + 实时任务日志输出区 `<pre class="agent-job-log">` 与 `Cancel` 按钮）；
-    - `<script src="/settings_agents.js"></script>` 紧随 `settings_subagents.js` 引入，并同步登记至 `src/settings/service/page.rs` 与 `tests/web_assets/main.rs`。
-- **`assets/settings_agents.js`**（约 360 行，所有函数以 `agents` 前缀命名防全局冲突）：
+    - 说明条 `#agents-note`（100% 宽度）：简明说明 Hybrid 委派需要 ACP 就绪（`OpenCode`/`Antigravity` 原生内置，`Codex`/`Claude Code` 需安装官方 ACP 适配器），且 CLI 有新版本不会阻止 Hybrid 委派；
+    - 卡片列表容器 `#agents-list`（**100% 宽度单列纵向堆叠**，按 4 张卡片渲染，每张卡片内包含：Agent 标题 + `Hybrid Ready` / `ACP Adapter Missing` / `Not Installed` 状态徽标 + 显式 ACP 类型说明盒 `.agent-acp-box`（`Built-in ACP` vs `External ACP Adapter` 及清晰说明）+ CLI 组件行 + 若为 `adapter` 模式则附带 Hybrid ACP 适配器组件行 + 命令明文预览 `<code class="agent-cmd-preview">` + `Install` / `Update` 按钮 + 实时任务日志输出区 `<pre class="agent-job-log">` 与 `Cancel` 按钮）；
+    - `<script src="/settings_agents.js"></script>` 紧随 `settings_skills.js` 引入，并同步登记至 `src/settings/service/page.rs`、`tests/web_assets/main.rs` 与 `docs/standards/html-assets.md`。
+- **`assets/settings_agents.js`**（所有函数以 `agents` 前缀命名防全局冲突）：
   - `loadAgents(forceRemoteCheck)`：
     1. 立即 `GET /api/agents` 渲染本机状态（毫秒级首屏，零阻塞）；
-    2. 若本会话尚未自动检查远端版本（或 `forceRemoteCheck === true`），立刻并发触发 `POST /api/agents/check-updates`（期间按钮与卡片显示轻量 `Checking…` 状态，完成后静默回填最新版本号与 `Update available` 徽标）；
+    2. 若本会话尚未自动检查远端版本（或 `forceRemoteCheck === true`），立刻并发触发 `POST /api/agents/check-updates`（结合递增请求序号避免覆盖更新快照）；
     3. 若服务端返回存在 `running` 状态 Job（如用户刷新了浏览器页面），自动接管 `1000ms` 轮询继续展示实时输出。
-  - `startAgentAction(targetId, action)`：禁用该目标按钮 → `POST /api/agents/action` → 启动每 `1000ms` 轮询 `GET /api/agents/jobs/<id>` 增量更新日志尾行与耗时 → 终态后刷新全量卡片并弹出 `showToast(...)`。
-  - `cancelAgentJob(jobId)`：调用 `POST /api/agents/jobs/<id>/cancel` 并刷新状态。
+  - `startAgentAction(targetId, action)`：客户端防重入禁用该目标按钮 → `POST /api/agents/action` → 启动每 `1000ms` 轮询（带并发互斥锁 `agentsPollingInFlight` 与 `agentsToastedJobIds` 终态去重，确保每个完成任务仅弹 1 次 Toast）→ 日志区挂载后自动滚动到底部；离开 `Agents` Tab 或 `Settings` 视图时自动调用 `stopAgentsPolling()` 清理定时器。
+  - `cancelAgentJob(jobId)`：调用 `POST /api/agents/jobs/<id>/cancel`，若返回已终态则同步刷新卡片并去重补弹终态 Toast。
 - **`assets/settings.js`**：
   - `TAB_KEYS` 加入 `'agents'`（仅用于面板切换，不挂载 Save/Reset dirty 栏，因为 Agent 安装是即时动作而非表单草稿）。
-  - `showTab('agents')` 时调用 `if (typeof loadAgents === 'function') loadAgents(false);`。
+  - `showTab('agents')` 时调用 `if (typeof loadAgents === 'function') loadAgents(false);`，切离 `'agents'` 时停止轮询。
 
 ---
 

@@ -227,11 +227,16 @@ vm.runInContext(fs.readFileSync(dir + '/settings_agents.js', 'utf8'), ctx);
 
   await ctx.startAgentAction('codex-acp', 'install');
   assert(intervalFn !== null, 'must start 1s polling for running job');
-  // 并发触发两次轮询，确保终态 Toast 仅弹出一次。
+  // 离开 Agents Tab 时必须停止轮询。
+  ctx.stopAgentsPolling();
+  assert(intervalFn === null, 'stopAgentsPolling must clear timer');
+  ctx.ensureAgentJobsPolling();
+  assert(intervalFn !== null, 'must resume polling for running job');
+  // 并发触发两次轮询，确保终态 Toast 仅弹出一次且使用可读组件名。
   await Promise.all([intervalFn(), intervalFn()]);
-  assert(cleared >= 1, 'must stop polling once job finishes');
+  assert(cleared >= 2, 'must stop polling once job finishes');
   assert.strictEqual(
-    toasts.filter((item) => item.kind === 'ok' && item.message.includes('codex-acp')).length,
+    toasts.filter((item) => item.kind === 'ok' && item.message.includes('Codex ACP Adapter')).length,
     1,
     'terminal toast must fire exactly once'
   );

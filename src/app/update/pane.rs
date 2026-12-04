@@ -327,13 +327,13 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             }
             LxInput::Tab | LxInput::Enter => {
                 if !lx.mention_confirm()
-                    && let Some(name) = lx.mention().selected_unavailable_external_name()
+                    && let Some(hint) = lx.mention().selected_unavailable_external_hint()
                 {
                     super::chat::show_lx_hint(
                         state,
                         pane_id,
                         crate::app::state::InputHintLevel::Warning,
-                        crate::ui::text::lx_external_not_installed_hint(&name),
+                        hint,
                     );
                 }
                 return;

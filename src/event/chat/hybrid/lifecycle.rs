@@ -379,11 +379,12 @@ fn list(
             let created = record.created_at_ms;
             let id = record.agent_id.clone();
             let stopped_by_user = streams.hybrid.user_stopped.contains(&id);
+            let status = wait::normalized_db_fallback_status(streams, &record);
             items_by_id.insert(
                 id,
                 (
                     created,
-                    wait::item_view_from_record(&record, stopped_by_user),
+                    wait::item_view_from_record_with_status(&record, stopped_by_user, Some(status)),
                 ),
             );
         }
@@ -518,6 +519,13 @@ pub(super) fn resolve_provider_launch(
         .find(|item| item.id.eq_ignore_ascii_case(spec.id))
         .ok_or_else(|| ERR_NOT_INSTALLED.to_string())?;
     if !entry.installed {
+        if entry.cli_installed && entry.requires_adapter {
+            let pkg = spec.adapter_package.unwrap_or("ACP adapter");
+            return Err(format!(
+                "{ERR_NOT_INSTALLED}: {} ACP adapter ({pkg}) is not installed; install it in Settings -> Agents",
+                spec.display_name
+            ));
+        }
         return Err(ERR_NOT_INSTALLED.to_string());
     }
     let program = entry
