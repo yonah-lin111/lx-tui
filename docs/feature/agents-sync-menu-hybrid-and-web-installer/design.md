@@ -3,7 +3,7 @@
 - **特性目录**：`docs/feature/agents-sync-menu-hybrid-and-web-installer/`
 - **关联任务**：[`task.md`](task.md)
 - **目标范围**：`src/app/`、`src/ui/`、`src/event/`、`src/chat/hybrid/`、`src/platform/`、`src/settings/`、`assets/`、`tests/web_assets/`
-- **当前状态**：**设计待审核（等待用户确认后执行）**
+- **当前状态**：**已实现（等待用户交互验证与合并确认）**
 
 ---
 

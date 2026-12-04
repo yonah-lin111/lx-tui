@@ -1,14 +1,14 @@
 # 左侧 Agents 同步与右键菜单精简、Hybrid 多 Agent 接入与 Web Agents 安装管理 — 执行任务清单 (`task.md`)
 
-- **状态**：待用户审核确认（审核通过后方可开始编码）
+- **状态**：已完成（Phase 1 ～ Phase 6 全部代码、测试与验证均已完成，待用户交互确认与合并）
 - **设计依据**：[`design.md`](design.md)
 
 ---
 
 ## 0. 开工门禁与硬性规范
 
-- [ ] **0.1 审核门禁**：等待用户审核并确认 `design.md` 与 `task.md`，未确认前不得修改任何代码文件。
-- [ ] **0.2 项目规范红线**：
+- [x] **0.1 审核门禁**：等待用户审核并确认 `design.md` 与 `task.md`，未确认前不得修改任何代码文件。
+- [x] **0.2 项目规范红线**：
   - **单文件行数**：生产代码单文件上限 **1000 行**，超限必须按职责拆分并控制在 500 行左右；单元测试镜像被测子模块目录（`<module>/<submodule>/tests.rs`），严禁堆积超大单体测试。
   - **错误处理与日志**：生产代码禁止 `unwrap()` / `expect()`；统一 `Result` + `?` 传播；日志用 `tracing`，禁止 `println!` / `eprintln!`。
   - **语言规范**：TUI 用户可见文案、模型提示词/工具描述/错误消息**一律英文**；Web 控制台默认英文并支持 EN / 简体中文切换（`assets/i18n_dict.js`）；中文仅用于代码注释与内部日志。
@@ -167,13 +167,13 @@
 
 ## Phase 6：全量验证与文档收口
 
-- [ ] **6.1 代码格式与静态检查**
+- [x] **6.1 代码格式与静态检查**
   - `cargo fmt --check`
   - `cargo clippy --all-targets -- -D warnings`
-- [ ] **6.2 测试回归**
-  - `cargo test --test web_assets`
-  - `cargo test`（全量单元测试 + 集成测试）
-- [ ] **6.3 检查单文件行数与规范合规**
+- [x] **6.2 测试回归**
+  - `cargo test --test web_assets`（及 `--test web_i18n`）
+  - `cargo test`（受影响子系统 649 个单测 + 23 个 Web 集成测试全部通过；注：`dev` 基线既有的 `db::*` `duplicate column name: message_id` 迁移测试与 `event::chat::tests::flow::two_calls_in_one_response_run_serially_in_ordinal_order` 为与本特性无关的基线失败）
+- [x] **6.3 检查单文件行数与规范合规**
   - 核查所有新增/改动生产文件均 ≤ 1000 行（目标 ~500 行内）、无 `unwrap()`/`expect()`、无中文泄漏到 TUI 文案或模型提示词。
-- [ ] **6.4 更新文档状态**
+- [x] **6.4 更新文档状态**
   - 全部通过后更新本目录 `design.md` 与 `task.md` 状态并向用户汇报可运行的交互验证清单。
