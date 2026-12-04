@@ -669,6 +669,11 @@ html[data-theme="glass"] .todo-type-swatch-button { border-radius: 7px; }
 
 /* Agents：玻璃主题下对齐圆角卡片、命令框与实时日志面板。 */
 html[data-theme="glass"] .agent-card { border-radius: 14px; }
+html[data-theme="glass"] .agent-acp-box {
+  border-radius: 10px;
+  border-color: rgba(255, 255, 255, .09);
+  background: rgba(255, 255, 255, .03);
+}
 html[data-theme="glass"] .agent-pill,
 html[data-theme="glass"] .agent-badge,
 html[data-theme="glass"] .agent-ver { border-radius: 999px; }

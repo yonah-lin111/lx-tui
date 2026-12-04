@@ -42,6 +42,15 @@ fn agents_view_dom_ids_and_security_constraints() {
         dict.contains("'Check Updates'"),
         "i18n_dict.js must translate Agents UI labels"
     );
+    let css = read("settings.css");
+    assert!(
+        css.contains(".agents-grid { display: flex; flex-direction: column;"),
+        "Agents cards must stack vertically"
+    );
+    assert!(
+        js.contains("agent-acp-box") && js.contains("acpTypeLabel"),
+        "Agents card must render ACP type details"
+    );
 }
 
 #[test]
@@ -102,6 +111,8 @@ const sampleCards = (adapterInstalled, latestVer) => ([
     displayName: 'Codex',
     description: 'OpenAI Codex CLI; Hybrid delegation uses official codex-acp adapter.',
     acpMode: 'adapter',
+    acpTypeLabel: 'External ACP Adapter (codex-acp)',
+    acpTypeDetail: 'Connects via @agentclientprotocol/codex-acp over stdio ACP; requires Codex CLI and codex-acp.',
     hybridReady: adapterInstalled,
     cli: {{
       targetId: 'codex',

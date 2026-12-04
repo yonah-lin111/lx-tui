@@ -275,7 +275,7 @@ function buildAgentCardElement(card) {
   const modePill = domEl(
     'span',
     'agent-pill ' + (card.acpMode === 'native' ? 'native' : 'adapter'),
-    card.acpMode === 'native' ? t('Built-in ACP') : t('ACP Adapter Required')
+    card.acpMode === 'native' ? t('Native ACP') : t('External ACP Adapter')
   );
   titleWrap.appendChild(title);
   titleWrap.appendChild(modePill);
@@ -297,7 +297,21 @@ function buildAgentCardElement(card) {
   head.appendChild(badge);
   root.appendChild(head);
 
-  root.appendChild(domEl('p', 'agent-card-desc', t(card.description)));
+  const acpBox = domEl('div', 'agent-acp-box');
+  const acpRow = domEl('div', 'agent-acp-row');
+  acpRow.appendChild(domEl('span', 'agent-acp-key', t('ACP Type')));
+  acpRow.appendChild(
+    domEl(
+      'code',
+      'agent-acp-type',
+      t(card.acpTypeLabel || (card.acpMode === 'native' ? 'Built-in ACP' : 'ACP Adapter Required'))
+    )
+  );
+  acpBox.appendChild(acpRow);
+  if (card.acpTypeDetail) {
+    acpBox.appendChild(domEl('div', 'agent-acp-detail', t(card.acpTypeDetail)));
+  }
+  root.appendChild(acpBox);
 
   if (card.cli) {
     root.appendChild(buildComponentRowElement(card.cli));

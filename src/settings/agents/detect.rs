@@ -125,6 +125,8 @@ fn build_card(
         display_name: agent.display_name(),
         description: agent.description(),
         acp_mode: agent.acp_mode(),
+        acp_type_label: agent.acp_type_label(),
+        acp_type_detail: agent.acp_type_detail(),
         hybrid_ready,
         cli,
         adapter,

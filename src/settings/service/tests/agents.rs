@@ -33,7 +33,9 @@ async fn agents_api_enforces_auth_returns_four_cards_and_validates_inputs() {
     assert_eq!(ids, vec!["opencode", "codex", "claude", "agy"]);
     assert!(cards[0]["adapter"].is_null());
     assert_eq!(cards[0]["acpMode"], "native");
+    assert_eq!(cards[0]["acpTypeLabel"], "Built-in ACP (opencode acp)");
     assert_eq!(cards[1]["acpMode"], "adapter");
+    assert_eq!(cards[1]["acpTypeLabel"], "External ACP Adapter (codex-acp)");
     assert_eq!(cards[1]["adapter"]["targetId"], "codex-acp");
     assert_eq!(cards[2]["adapter"]["targetId"], "claude-agent-acp");
     assert!(cards[1]["cli"]["installCommand"].is_string());

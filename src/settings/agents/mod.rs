@@ -77,6 +77,28 @@ impl ManagedAgentId {
             "native"
         }
     }
+
+    pub const fn acp_type_label(self) -> &'static str {
+        match self {
+            Self::OpenCode => "Built-in ACP (opencode acp)",
+            Self::Codex => "External ACP Adapter (codex-acp)",
+            Self::Claude => "External ACP Adapter (claude-agent-acp)",
+            Self::Agy => "Built-in ACP (agy acp)",
+        }
+    }
+
+    pub const fn acp_type_detail(self) -> &'static str {
+        match self {
+            Self::OpenCode => "Native ACP server bundled in OpenCode CLI; no extra adapter needed.",
+            Self::Codex => {
+                "Connects via @agentclientprotocol/codex-acp over stdio ACP; requires Codex CLI and codex-acp."
+            }
+            Self::Claude => {
+                "Connects via @agentclientprotocol/claude-agent-acp over stdio ACP; requires Claude Code CLI and claude-agent-acp."
+            }
+            Self::Agy => "Native ACP server bundled in Antigravity CLI; no extra adapter needed.",
+        }
+    }
 }
 
 /// 支持的安装/更新动作类型。
@@ -104,6 +126,8 @@ pub struct AgentCardView {
     pub display_name: &'static str,
     pub description: &'static str,
     pub acp_mode: &'static str,
+    pub acp_type_label: &'static str,
+    pub acp_type_detail: &'static str,
     pub hybrid_ready: bool,
     pub cli: ComponentStatusView,
     pub adapter: Option<ComponentStatusView>,
