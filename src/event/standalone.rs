@@ -339,6 +339,9 @@ async fn run_loop(
         if update::tick(state, now) {
             dirty = true;
         }
+        if chat::hybrid::reap_idle_external_agents(state, &mut chat_streams, persistence, now) {
+            dirty = true;
+        }
         if mouse::autoscroll::tick(state, &geometry, &mut ui_cache, now) {
             dirty = true;
         }
@@ -396,6 +399,9 @@ async fn run_loop(
             wait = wait.min(deadline.saturating_duration_since(Instant::now()));
         }
         if let Some(at) = spinner_at {
+            wait = wait.min(at.saturating_duration_since(Instant::now()));
+        }
+        if let Some(at) = chat::hybrid::next_idle_reap_deadline(&chat_streams) {
             wait = wait.min(at.saturating_duration_since(Instant::now()));
         }
 

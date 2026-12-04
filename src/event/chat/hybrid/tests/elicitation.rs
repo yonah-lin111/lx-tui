@@ -67,6 +67,8 @@ fn seed_running_handle(
             interrupted_by_user: false,
             waiting_interaction: None,
             interaction_paused: paused_tx,
+            idle_since: None,
+            last_active_at_ms: 100,
         },
     );
 }
@@ -187,7 +189,7 @@ async fn form_elicitation_end_to_end_answers_and_updates_waiting_state() {
         other => panic!("unexpected {other:?}"),
     }
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -312,7 +314,7 @@ async fn form_elicitation_cancel_and_agent_close_send_cancel_and_clear_ui() {
     );
     assert!(state.pane_anywhere(pane).expect("pane").lx.ask.is_none());
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -521,7 +523,7 @@ async fn url_elicitation_accept_decline_cancel_and_completed_notice() {
         AcpElicitationDecision::Cancel
     );
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -662,7 +664,7 @@ async fn background_non_external_task_tab_shows_pane_local_toast() {
     ));
     assert!(state.pane_anywhere(pane).expect("pane").lx.toast.is_none());
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -923,7 +925,7 @@ async fn native_permission_options_preserve_option_id_and_allow_all_skips_url() 
         Some(ExternalWaitingKind::Question)
     );
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -1054,7 +1056,7 @@ async fn wait_timeout_pauses_while_waiting_interaction_and_resumes_after_resolut
     }
 
     let _ = AppEvent::HybridAcp;
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -1129,7 +1131,7 @@ async fn elicitation_asked_when_not_running_cancels_without_card_or_toast() {
         assert!(streams.hybrid.elicitations.is_empty());
     }
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -1220,5 +1222,5 @@ async fn elicitation_completed_clears_stale_pending_url_card_and_waiting_state()
         None
     );
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }

@@ -95,7 +95,7 @@ async fn wait_timeout_and_parent_cancel_abort_immediately() {
     assert_eq!(wait_err, Err(HostError::Cancelled));
     assert!(streams.hybrid.runs.contains_key(&agent_id));
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]

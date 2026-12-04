@@ -265,7 +265,7 @@ async fn spawn_stream_wait_send_interrupt_close_and_resume_full_lifecycle() {
         other => panic!("expected Waited, got {other:?}"),
     }
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -418,7 +418,7 @@ async fn concurrency_limit_rejects_fifth_spawn_and_validates_providers() {
         }
     );
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[test]
@@ -681,7 +681,7 @@ async fn p0_1_set_model_with_effort_and_config_update_preserves_and_resets_effor
     );
     assert!(fixture.markers().contains("set_effort:default"));
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -779,7 +779,7 @@ async fn p0_2_interrupt_idle_instance_does_not_mark_stopped_by_user() {
     assert!(snapshot.contains("status=idle"), "{snapshot}");
     assert!(!snapshot.contains("stopped_by_user=true"), "{snapshot}");
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -886,7 +886,7 @@ async fn p1_2_rejected_model_on_spawn_and_resume_records_actual_remote_model() {
         Some("openai/gpt-5")
     );
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -1028,7 +1028,7 @@ async fn p1_4_wait_all_includes_user_stopped_and_snapshot_prioritizes_stopped() 
         "{snapshot}"
     );
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -1260,5 +1260,5 @@ async fn p2_5_pending_spawn_stop_cancel_priority_and_retry_count_reset() {
         Some(0)
     );
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }

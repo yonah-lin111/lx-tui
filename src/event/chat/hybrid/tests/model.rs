@@ -202,5 +202,5 @@ async fn set_model_switches_live_instance_and_rejects_unknown_model() {
         }
     );
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }

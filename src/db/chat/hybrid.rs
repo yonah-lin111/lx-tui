@@ -3,7 +3,7 @@
 //! 职责边界：
 //! - 只负责 SQLite 读写与工作区/父会话归属校验，不感知 ACP 进程或事件循环；
 //! - 支持跨重启 `/resume` 时按 `agent_id`（精确或唯一前缀）查找并恢复 `acp_session_id`；
-//! - 会话加载/启动恢复时通过 `recover_stale_external_runs` 将遗留 `running` 修正为 `interrupted`。
+//! - 会话加载/启动恢复时通过 `recover_stale_external_runs` 将遗留 `running` 修正为 `interrupted`、`idle` 收口为 `completed`。
 
 use std::path::Path;
 
@@ -252,7 +252,8 @@ impl Database {
         Ok(first)
     }
 
-    /// 崩溃/重启恢复：将父会话下遗留的 `running` 状态修正为 `interrupted`。
+    /// 崩溃/重启恢复：将父会话下遗留的 `running` 修正为 `interrupted`、无活进程的 `idle` 收口为 `completed`，
+    /// 并优先按最后活跃时间戳 `updated_at_ms` 冻结 `completed_at_ms`。
     pub fn recover_stale_external_runs(
         &self,
         workspace: &Path,
@@ -263,18 +264,34 @@ impl Database {
         };
         let now = now_ms();
         let transaction = self.write_transaction()?;
-        let updated = transaction.execute(
+        let running_updated = transaction.execute(
             r#"UPDATE agent_external_run
                SET status = 'interrupted',
-                   updated_at_ms = ?1,
-                   completed_at_ms = ?1
+                   completed_at_ms = CASE
+                       WHEN updated_at_ms >= created_at_ms THEN updated_at_ms
+                       ELSE ?1
+                   END,
+                   updated_at_ms = ?1
                WHERE workspace_id = ?2
                  AND parent_session_id = ?3
                  AND status = 'running'"#,
             params![now, workspace_external, parent_session_id],
         )?;
+        let idle_updated = transaction.execute(
+            r#"UPDATE agent_external_run
+               SET status = 'completed',
+                   completed_at_ms = CASE
+                       WHEN updated_at_ms >= created_at_ms THEN updated_at_ms
+                       ELSE ?1
+                   END,
+                   updated_at_ms = ?1
+               WHERE workspace_id = ?2
+                 AND parent_session_id = ?3
+                 AND status = 'idle'"#,
+            params![now, workspace_external, parent_session_id],
+        )?;
         transaction.commit()?;
-        Ok(updated)
+        Ok(running_updated.saturating_add(idle_updated))
     }
 
     /// 读取会话的入口模式（`native` / `hybrid`）；跨工作区或不存在返回 None。

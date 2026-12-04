@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -167,6 +167,10 @@ pub(crate) struct ExternalRunHandle {
     pub(crate) waiting_interaction: Option<ExternalWaitingKind>,
     /// 是否因等待用户审批/提问而暂停 `wait` 倒计时。
     pub(crate) interaction_paused: watch::Sender<bool>,
+    /// 进入 `Idle` 状态的时间点（用于 15 分钟空闲自动关闭）。
+    pub(crate) idle_since: Option<Instant>,
+    /// 最后一次活跃/轮次结束时间戳（毫秒；用于空闲自动关闭或退出回收时冻结 `completed_at_ms`）。
+    pub(crate) last_active_at_ms: i64,
 }
 
 impl ExternalRunHandle {
@@ -495,8 +499,37 @@ pub(crate) fn handle_cancel_external_agents(
     )
 }
 
-/// 应用退出前并行收割所有存活外部 ACP 子进程（总超时 2.5s，超时即强制击杀进程组），返回释放的实例数。
-pub(crate) async fn shutdown_all_for_exit(streams: &mut ChatStreams) -> usize {
+/// 外部 ACP 实例连续空闲自动关闭阈值（15 分钟）。
+pub(crate) const EXTERNAL_IDLE_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// 计算下一次需要唤醒事件循环回收空闲外部实例的截止时刻。
+pub(crate) fn next_idle_reap_deadline(streams: &ChatStreams) -> Option<Instant> {
+    streams
+        .hybrid
+        .runs
+        .values()
+        .filter(|h| h.status == ExternalAgentStatus::Idle && h.waiting_interaction.is_none())
+        .filter_map(|h| h.idle_since)
+        .map(|since| since + EXTERNAL_IDLE_TTL)
+        .min()
+}
+
+/// 回收连续空闲超过 [`EXTERNAL_IDLE_TTL`] 的外部 ACP 实例（优雅关闭进程并落库 `completed`）。
+pub(crate) fn reap_idle_external_agents(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    now: Instant,
+) -> bool {
+    stream::reap_idle_external_agents_with_ttl(state, streams, persistence, now, EXTERNAL_IDLE_TTL)
+}
+
+/// 应用退出前并行收割所有存活外部 ACP 子进程（总超时 2.5s，超时即强制击杀进程组），
+/// 同步将活跃句柄终态回写数据库（`idle` → `completed`，`running` → `interrupted`），返回释放的实例数。
+pub(crate) async fn shutdown_all_for_exit(
+    streams: &mut ChatStreams,
+    persistence: Option<&Persistence>,
+) -> usize {
     streams.hybrid.pending_spawns.clear();
     streams.hybrid.pending_resumes.clear();
 
@@ -519,6 +552,41 @@ pub(crate) async fn shutdown_all_for_exit(streams: &mut ChatStreams) -> usize {
     let count = handles.len();
     if count == 0 {
         return 0;
+    }
+
+    if let Some(database) = persistence.and_then(Persistence::database) {
+        let exit_now = crate::db::now_ms();
+        for handle in &handles {
+            let (final_status, completed_at) = match handle.status {
+                ExternalAgentStatus::Idle => (
+                    ExternalAgentStatus::Completed,
+                    handle.last_active_at_ms.max(handle.started_at_ms),
+                ),
+                ExternalAgentStatus::Running => (
+                    ExternalAgentStatus::Interrupted,
+                    exit_now.max(handle.started_at_ms),
+                ),
+                _ => continue,
+            };
+            let transcript_json =
+                serde_json::to_string(&handle.transcript).unwrap_or_else(|_| "[]".to_string());
+            if let Err(err) = database.update_external_run_state(
+                &handle.workspace,
+                &handle.agent_id,
+                final_status.as_str(),
+                handle.last_report.as_deref(),
+                handle.error_message.as_deref(),
+                Some(&transcript_json),
+                Some(completed_at),
+            ) {
+                tracing::warn!(
+                    target: "lx::hybrid",
+                    agent_id = %handle.agent_id,
+                    error = %err,
+                    "failed to persist external agent terminal state on exit"
+                );
+            }
+        }
     }
 
     let mut clients = Vec::with_capacity(handles.len());

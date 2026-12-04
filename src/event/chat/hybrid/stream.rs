@@ -1,6 +1,7 @@
 //! Hybrid 外部 ACP Agent 流式事件、轮次结算与全路径停机/加载清理。
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use crate::app::state::{AppState, ExternalAgentRunView};
 use crate::app::toast::{Toast, ToastKind};
@@ -298,8 +299,11 @@ pub(crate) fn handle_turn_finished(
             let Some(handle) = streams.hybrid.runs.get_mut(agent_id) else {
                 return false;
             };
-            close_trailing_thought(&mut handle.transcript, now_ms());
+            let finished_at = now_ms();
+            close_trailing_thought(&mut handle.transcript, finished_at);
             handle.status = ExternalAgentStatus::Idle;
+            handle.idle_since = Some(Instant::now());
+            handle.last_active_at_ms = finished_at;
             handle.live_activity = None;
             handle.retry_count = 0;
             handle.completed_at_ms = None;
@@ -380,32 +384,57 @@ pub(crate) fn handle_load_external_agents(
     let mut by_id: HashMap<String, ExternalAgentRunView> = HashMap::new();
 
     if let Some((db, ws)) = persistence.database().zip(workspace.as_deref()) {
-        // 仅在内存不存在该会话在跑实例时批量清理崩溃遗留 `running` 行，避免误伤活进程。
-        let has_live_running =
-            streams.hybrid.runs.values().any(|h| {
-                h.parent_session == session_id && h.status == ExternalAgentStatus::Running
-            });
-        if !has_live_running {
+        // 仅在内存不存在该会话任何活跃或在途实例时批量清理遗留 `running`/`idle` 行，避免误伤活进程。
+        let has_live_active = streams
+            .hybrid
+            .runs
+            .values()
+            .any(|h| h.parent_session == session_id && h.status.is_active())
+            || streams
+                .hybrid
+                .pending_spawns
+                .values()
+                .any(|(_, s)| s == session_id)
+            || streams
+                .hybrid
+                .pending_resumes
+                .values()
+                .any(|(_, s)| s == session_id);
+        if !has_live_active {
             let _ = db.recover_stale_external_runs(ws, session_id);
         }
         if let Ok(records) = db.list_external_runs(ws, session_id) {
             for record in records {
                 let mut view = ExternalAgentRunView::from_record(&record);
-                if view.status == ExternalAgentStatus::Running
-                    && !streams.hybrid.runs.contains_key(&view.agent_id)
+                let is_live_or_pending = streams.hybrid.runs.contains_key(&view.agent_id)
+                    || streams.hybrid.pending_spawns.contains_key(&view.agent_id)
+                    || streams.hybrid.pending_resumes.contains_key(&view.agent_id);
+                if matches!(
+                    view.status,
+                    ExternalAgentStatus::Running | ExternalAgentStatus::Idle
+                ) && !is_live_or_pending
                 {
-                    let now = now_ms();
+                    let recovered_status = if view.status == ExternalAgentStatus::Running {
+                        ExternalAgentStatus::Interrupted
+                    } else {
+                        ExternalAgentStatus::Completed
+                    };
+                    let completed_at = if record.updated_at_ms >= record.created_at_ms {
+                        record.updated_at_ms
+                    } else {
+                        now_ms()
+                    };
                     let _ = db.update_external_run_state(
                         ws,
                         &view.agent_id,
-                        "interrupted",
+                        recovered_status.as_str(),
                         None,
                         None,
                         None,
-                        Some(now),
+                        Some(completed_at),
                     );
-                    view.status = ExternalAgentStatus::Interrupted;
-                    view.completed_at_ms = Some(now);
+                    view.status = recovered_status;
+                    view.completed_at_ms = Some(completed_at);
                 }
                 by_id.insert(view.agent_id.clone(), view);
             }
@@ -589,14 +618,89 @@ pub(crate) fn handle_cancel_external_agents(
     changed
 }
 
+/// 回收连续空闲超过 `ttl` 且无挂起人工交互的外部 ACP 实例：
+/// 落库 `completed`（`completed_at_ms` 冻结在最后活跃时间）并后台优雅关闭子进程。
+pub(crate) fn reap_idle_external_agents_with_ttl(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    now: Instant,
+    ttl: Duration,
+) -> bool {
+    let expired_ids: Vec<String> = streams
+        .hybrid
+        .runs
+        .values()
+        .filter(|h| {
+            h.status == ExternalAgentStatus::Idle
+                && h.waiting_interaction.is_none()
+                && h.idle_since
+                    .is_some_and(|since| now.saturating_duration_since(since) >= ttl)
+        })
+        .map(|h| h.agent_id.clone())
+        .collect();
+
+    if expired_ids.is_empty() {
+        return false;
+    }
+
+    for id in expired_ids {
+        let Some(handle) = streams.hybrid.runs.remove(&id) else {
+            continue;
+        };
+        let completed_at = handle.last_active_at_ms.max(handle.started_at_ms);
+        tracing::info!(
+            target: "lx::hybrid",
+            agent_id = %id,
+            provider = %handle.provider,
+            idle_ttl_secs = ttl.as_secs(),
+            "auto-closing idle external ACP agent after TTL"
+        );
+        let (view_pane, view_session, view) = finalize_removed_handle_at(
+            state,
+            streams,
+            persistence,
+            handle,
+            ExternalAgentStatus::Completed,
+            None,
+            completed_at,
+        );
+        crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
+        crate::app::update::request_external_cards_refresh(state, view_pane);
+    }
+
+    true
+}
+
 /// 结算并回收已摘除的外部运行句柄：取消审批、唤醒等待器、落库终态、后台关进程组。
 pub(crate) fn finalize_removed_handle(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    handle: ExternalRunHandle,
+    final_status: ExternalAgentStatus,
+    error_message: Option<String>,
+) -> (PaneId, String, ExternalAgentRunView) {
+    finalize_removed_handle_at(
+        state,
+        streams,
+        persistence,
+        handle,
+        final_status,
+        error_message,
+        now_ms(),
+    )
+}
+
+/// 结算并回收已摘除的外部运行句柄，允许显式指定 `completed_at`（空闲回收时冻结在最后活跃时间）。
+pub(crate) fn finalize_removed_handle_at(
     state: &mut AppState,
     streams: &mut ChatStreams,
     persistence: &Persistence,
     mut handle: ExternalRunHandle,
     final_status: ExternalAgentStatus,
     error_message: Option<String>,
+    completed_at: i64,
 ) -> (PaneId, String, ExternalAgentRunView) {
     permission::cancel_approvals_for_agent(state, streams, handle.parent_pane, &handle.agent_id);
     elicitation::cancel_elicitations_for_agent(
@@ -605,8 +709,8 @@ pub(crate) fn finalize_removed_handle(
         handle.parent_pane,
         &handle.agent_id,
     );
-    let completed_at = now_ms();
     handle.status = final_status;
+    handle.idle_since = None;
     handle.live_activity = None;
     handle.completed_at_ms = Some(completed_at);
     handle.error_message = error_message.clone();

@@ -171,6 +171,8 @@ fn send(
     handle.interrupted_by_user = false;
     handle.live_activity = Some("Running...".to_string());
     handle.status = ExternalAgentStatus::Running;
+    handle.idle_since = None;
+    handle.last_active_at_ms = crate::db::now_ms();
     handle.waiting_interaction = None;
     let _ = handle.interaction_paused.send_replace(false);
     handle.turn_id = handle.turn_id.saturating_add(1);
@@ -267,6 +269,8 @@ fn interrupt(
     handle.retry_count = 0;
     handle.turn_id = handle.turn_id.saturating_add(1);
     handle.status = ExternalAgentStatus::Idle;
+    handle.idle_since = Some(std::time::Instant::now());
+    handle.last_active_at_ms = crate::db::now_ms();
     handle.live_activity = None;
     handle.completed_at_ms = None;
     handle.waiting_interaction = None;

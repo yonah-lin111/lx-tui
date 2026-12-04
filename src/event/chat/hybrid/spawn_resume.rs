@@ -344,6 +344,8 @@ pub(crate) fn handle_spawn_ready(
         interrupted_by_user: false,
         waiting_interaction: None,
         interaction_paused: interaction_paused_tx,
+        idle_since: None,
+        last_active_at_ms: payload.created_at_ms,
     };
 
     let view = handle.to_run_view();
@@ -681,6 +683,11 @@ pub(crate) fn handle_resume_ready(
         interrupted_by_user: false,
         waiting_interaction: None,
         interaction_paused: interaction_paused_tx,
+        idle_since: Some(std::time::Instant::now()),
+        last_active_at_ms: payload
+            .record
+            .updated_at_ms
+            .max(payload.record.created_at_ms),
     };
 
     if let Some(database) = persistence.database() {

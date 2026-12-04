@@ -424,6 +424,8 @@ async fn close_shared_session_pane_preserves_subagents_and_reanchors_hybrid_runs
             interrupted_by_user: false,
             waiting_interaction: None,
             interaction_paused: paused_tx,
+            idle_since: None,
+            last_active_at_ms: 100,
         },
     );
     streams.hybrid.pending_spawns.insert(

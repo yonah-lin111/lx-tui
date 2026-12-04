@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::snapshot::{external_reference_blocks, known_external_lines};
 use super::*;
 use crate::app::state::{AppState, LxEntry, RequestKey};
+use crate::chat::agent::WaitMode;
 use crate::chat::agent_loop::HostError;
 use crate::chat::hybrid::{
     ExternalAgentCatalogEntry, ExternalAgentStatus, HybridOp, HybridOutcome,
@@ -575,9 +576,12 @@ async fn shutdown_all_for_exit_kills_stubborn_process_groups() {
         .expect("stubborn pid");
     assert!(crate::platform::process_group_has_members(pid));
 
-    tokio::time::timeout(Duration::from_secs(4), shutdown_all_for_exit(&mut streams))
-        .await
-        .expect("shutdown_all_for_exit must honor bounded timeout");
+    tokio::time::timeout(
+        Duration::from_secs(4),
+        shutdown_all_for_exit(&mut streams, None),
+    )
+    .await
+    .expect("shutdown_all_for_exit must honor bounded timeout");
     assert!(streams.hybrid.runs.is_empty());
 
     for _ in 0..30 {
@@ -764,4 +768,356 @@ fn set_external_default_model_rolls_back_optimistic_catalog_on_error_and_reloads
 
     reload_configured_defaults(&mut state, &mut streams);
     assert!(streams.hybrid.configured_defaults.is_none());
+}
+
+#[tokio::test]
+async fn shutdown_all_for_exit_persists_idle_completed_and_running_interrupted() {
+    let fixture = HybridFixture::new("exit-persist-terminal");
+    let (mut state, key, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    // 1. Spawn 并等待第一个实例进入 idle。
+    let idle_spawned = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Idle on exit".into(),
+            task: "quick:done".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn idle");
+    let HybridOutcome::Spawned {
+        agent_id: idle_id, ..
+    } = idle_spawned
+    else {
+        panic!("expected Spawned");
+    };
+    let _ = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Wait {
+            targets: vec![idle_id.clone()],
+            mode: WaitMode::All,
+            timeout_ms: 5_000,
+        },
+    )
+    .await
+    .expect("wait idle");
+
+    let idle_last_active = streams
+        .hybrid
+        .runs
+        .get(&idle_id)
+        .expect("idle handle")
+        .last_active_at_ms;
+    assert!(
+        streams
+            .hybrid
+            .runs
+            .get(&idle_id)
+            .expect("idle handle")
+            .idle_since
+            .is_some()
+    );
+
+    // 2. Spawn 第二个实例保持 running。
+    let running_spawned = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Running on exit".into(),
+            task: "hold".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn running");
+    let HybridOutcome::Spawned {
+        agent_id: running_id,
+        ..
+    } = running_spawned
+    else {
+        panic!("expected Spawned");
+    };
+    assert_eq!(
+        streams.hybrid.runs.get(&running_id).map(|h| h.status),
+        Some(ExternalAgentStatus::Running)
+    );
+
+    // 3. 退出收割：DB 中 idle → completed（冻结在 last_active_at_ms），running → interrupted。
+    let released = shutdown_all_for_exit(&mut streams, Some(&persistence)).await;
+    assert_eq!(released, 2);
+    assert!(streams.hybrid.runs.is_empty());
+
+    let db = fixture.reopen();
+    let idle_rec = db
+        .get_external_run(fixture.workspace(), &key.session, &idle_id)
+        .expect("db")
+        .expect("idle record");
+    assert_eq!(idle_rec.status, "completed");
+    assert_eq!(idle_rec.completed_at_ms, Some(idle_last_active));
+
+    let running_rec = db
+        .get_external_run(fixture.workspace(), &key.session, &running_id)
+        .expect("db")
+        .expect("running record");
+    assert_eq!(running_rec.status, "interrupted");
+    assert!(running_rec.completed_at_ms.is_some());
+}
+
+#[tokio::test]
+async fn load_external_agents_recovers_orphaned_idle_while_keeping_live_idle() {
+    let fixture = HybridFixture::new("load-orphan-vs-live-idle");
+    let (mut state, key, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    // 1. 在 DB 写入一条无活进程的遗留 idle 记录（模拟崩溃/旧版本遗留）。
+    persistence
+        .database()
+        .expect("db")
+        .upsert_external_run(
+            fixture.workspace(),
+            &crate::db::chat::ExternalRunRecord {
+                agent_id: "ext-orphan-idle".into(),
+                workspace_id: String::new(),
+                parent_session_id: key.session.clone(),
+                provider: "opencode".into(),
+                acp_session_id: "ses_orphan".into(),
+                title: "Orphan idle".into(),
+                cwd: fixture.workspace().display().to_string(),
+                model: None,
+                status: "idle".into(),
+                last_report: Some("Old done".into()),
+                error_message: None,
+                transcript_json: "[]".into(),
+                created_at_ms: 1_000,
+                updated_at_ms: 1_500,
+                completed_at_ms: None,
+            },
+        )
+        .expect("seed orphan idle");
+
+    // 2. 同会话再起一个真实活进程并跑到 idle。
+    let live_spawned = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Live idle".into(),
+            task: "quick:live".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn live");
+    let HybridOutcome::Spawned {
+        agent_id: live_id, ..
+    } = live_spawned
+    else {
+        panic!("expected Spawned");
+    };
+    let _ = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Wait {
+            targets: vec![live_id.clone()],
+            mode: WaitMode::All,
+            timeout_ms: 5_000,
+        },
+    )
+    .await
+    .expect("wait live");
+
+    // 3. 重新加载会话列表：遗留 idle 必须收口为 completed 并冻结在 1500；活 idle 保持 idle。
+    assert!(handle_load_external_agents(
+        &mut state,
+        &mut streams,
+        &persistence,
+        key.pane,
+        &key.session,
+    ));
+
+    let runs = &state
+        .pane_anywhere(key.pane)
+        .expect("pane")
+        .lx
+        .external_agents
+        .runs;
+    let orphan = runs
+        .iter()
+        .find(|r| r.agent_id == "ext-orphan-idle")
+        .expect("orphan view");
+    assert_eq!(orphan.status, ExternalAgentStatus::Completed);
+    assert_eq!(orphan.completed_at_ms, Some(1_500));
+
+    let live = runs
+        .iter()
+        .find(|r| r.agent_id == live_id)
+        .expect("live view");
+    assert_eq!(live.status, ExternalAgentStatus::Idle);
+    assert_eq!(live.completed_at_ms, None);
+
+    // 验证 DB 中遗留记录也已同步落盘。
+    let orphan_db = fixture
+        .reopen()
+        .get_external_run(fixture.workspace(), &key.session, "ext-orphan-idle")
+        .expect("db")
+        .expect("orphan record");
+    assert_eq!(orphan_db.status, "completed");
+    assert_eq!(orphan_db.completed_at_ms, Some(1_500));
+
+    shutdown_all_for_exit(&mut streams, Some(&persistence)).await;
+}
+
+#[tokio::test]
+async fn idle_ttl_reaps_expired_external_agent_freezes_time_and_allows_resume() {
+    let fixture = HybridFixture::new("idle-ttl-reap");
+    let (mut state, key, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    // 1. Spawn 并等待进入 idle。
+    let spawned = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Idle TTL".into(),
+            task: "quick:ttl".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn");
+    let HybridOutcome::Spawned { agent_id, .. } = spawned else {
+        panic!("expected Spawned");
+    };
+    let _ = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Wait {
+            targets: vec![agent_id.clone()],
+            mode: WaitMode::All,
+            timeout_ms: 5_000,
+        },
+    )
+    .await
+    .expect("wait");
+
+    let (idle_since, last_active_at_ms, pid_before_reap) = {
+        let handle = streams.hybrid.runs.get(&agent_id).expect("idle handle");
+        (
+            handle.idle_since.expect("idle_since set"),
+            handle.last_active_at_ms,
+            handle.client.pid().expect("child pid"),
+        )
+    };
+    assert_eq!(
+        next_idle_reap_deadline(&streams),
+        Some(idle_since + EXTERNAL_IDLE_TTL)
+    );
+
+    // 未到阈值不回收。
+    assert!(!stream::reap_idle_external_agents_with_ttl(
+        &mut state,
+        &mut streams,
+        &persistence,
+        idle_since + Duration::from_secs(60),
+        EXTERNAL_IDLE_TTL,
+    ));
+    assert!(streams.hybrid.runs.contains_key(&agent_id));
+
+    // 超过 15 分钟阈值后自动关闭：移除句柄、UI/DB 变 completed 并冻结在 last_active_at_ms、进程组退出。
+    assert!(stream::reap_idle_external_agents_with_ttl(
+        &mut state,
+        &mut streams,
+        &persistence,
+        idle_since + EXTERNAL_IDLE_TTL,
+        EXTERNAL_IDLE_TTL,
+    ));
+    assert!(!streams.hybrid.runs.contains_key(&agent_id));
+    assert!(next_idle_reap_deadline(&streams).is_none());
+
+    let ui_run = state
+        .pane_anywhere(key.pane)
+        .expect("pane")
+        .lx
+        .external_agents
+        .by_agent(&agent_id)
+        .expect("ui run");
+    assert_eq!(ui_run.status, ExternalAgentStatus::Completed);
+    assert_eq!(ui_run.completed_at_ms, Some(last_active_at_ms));
+
+    let db_run = fixture
+        .reopen()
+        .get_external_run(fixture.workspace(), &key.session, &agent_id)
+        .expect("db")
+        .expect("record");
+    assert_eq!(db_run.status, "completed");
+    assert_eq!(db_run.completed_at_ms, Some(last_active_at_ms));
+
+    for _ in 0..80 {
+        if !crate::platform::process_group_has_members(pid_before_reap) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        !crate::platform::process_group_has_members(pid_before_reap),
+        "reaped external ACP process group must exit"
+    );
+
+    // 2. 自动关闭后依然可以通过 resume 重新拉起恢复上下文。
+    let resumed = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Resume {
+            target: agent_id.clone(),
+        },
+    )
+    .await
+    .expect("resume after idle reap");
+    assert!(matches!(
+        resumed,
+        HybridOutcome::Resumed { status, .. } if status == "idle"
+    ));
+    assert!(
+        streams
+            .hybrid
+            .runs
+            .get(&agent_id)
+            .expect("resumed handle")
+            .idle_since
+            .is_some()
+    );
+
+    shutdown_all_for_exit(&mut streams, Some(&persistence)).await;
 }

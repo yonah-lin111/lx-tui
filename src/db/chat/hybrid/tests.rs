@@ -318,7 +318,7 @@ fn update_external_run_model_updates_row_and_missing_agent_errors() {
 }
 
 #[test]
-fn recover_stale_external_runs_marks_only_running_interrupted() {
+fn recover_stale_external_runs_marks_running_interrupted_and_idle_completed() {
     let (db, workspace, root) = open_test_db("recover");
     let parent_a = db
         .begin_turn(&workspace, None, "session a", &model_snapshot())
@@ -329,8 +329,10 @@ fn recover_stale_external_runs_marks_only_running_interrupted() {
 
     let mut completed = sample_run("ext_done", &parent_a.session_id, "completed", 100);
     completed.completed_at_ms = Some(150);
-    let idle = sample_run("ext_idle", &parent_a.session_id, "idle", 200);
-    let running_1 = sample_run("ext_run_1", &parent_a.session_id, "running", 300);
+    let mut idle = sample_run("ext_idle", &parent_a.session_id, "idle", 200);
+    idle.updated_at_ms = 260;
+    let mut running_1 = sample_run("ext_run_1", &parent_a.session_id, "running", 300);
+    running_1.updated_at_ms = 340;
     let running_2 = sample_run("ext_run_2", &parent_a.session_id, "running", 400);
     let other_session_running = sample_run("ext_other", &parent_b.session_id, "running", 500);
 
@@ -347,21 +349,20 @@ fn recover_stale_external_runs_marks_only_running_interrupted() {
     let recovered = db
         .recover_stale_external_runs(&workspace, &parent_a.session_id)
         .expect("recover stale");
-    assert_eq!(recovered, 2);
+    assert_eq!(recovered, 3);
 
     let runs_a = db
         .list_external_runs(&workspace, &parent_a.session_id)
         .expect("list a");
     assert_eq!(runs_a[0].status, "completed");
     assert_eq!(runs_a[0].completed_at_ms, Some(150));
-    assert_eq!(runs_a[1].status, "idle");
-    assert_eq!(runs_a[1].completed_at_ms, None);
+    assert_eq!(runs_a[1].status, "completed");
+    assert_eq!(runs_a[1].completed_at_ms, Some(260));
 
-    for idx in [2, 3] {
-        assert_eq!(runs_a[idx].status, "interrupted");
-        assert!(runs_a[idx].completed_at_ms.is_some());
-        assert_eq!(runs_a[idx].completed_at_ms, Some(runs_a[idx].updated_at_ms));
-    }
+    assert_eq!(runs_a[2].status, "interrupted");
+    assert_eq!(runs_a[2].completed_at_ms, Some(340));
+    assert_eq!(runs_a[3].status, "interrupted");
+    assert_eq!(runs_a[3].completed_at_ms, Some(400));
 
     // 不影响其他父会话的 running 记录。
     let runs_b = db

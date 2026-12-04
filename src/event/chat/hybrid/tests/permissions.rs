@@ -287,7 +287,7 @@ async fn permission_bridge_handles_danger_readonly_and_workspace_write_approvals
     );
 
     let _ = approval::sweep_orphans(&mut state, &mut streams);
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -340,6 +340,8 @@ async fn permission_allow_all_and_denied_drain_and_relay_to_acp() {
             interrupted_by_user: false,
             waiting_interaction: None,
             interaction_paused: watch::channel(false).0,
+            idle_since: None,
+            last_active_at_ms: 100,
         },
     );
 
@@ -477,7 +479,7 @@ async fn permission_allow_all_and_denied_drain_and_relay_to_acp() {
         Some(crate::app::state::ToolDetailView::Hybrid(ref v)) if v.action == "spawn" && v.provider.as_deref() == Some("opencode")
     ));
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }
 
 #[tokio::test]
@@ -538,6 +540,8 @@ async fn permission_asked_when_not_running_cancels_without_card_or_toast() {
                 interrupted_by_user: false,
                 waiting_interaction: None,
                 interaction_paused: watch::channel(false).0,
+                idle_since: None,
+                last_active_at_ms: 100,
             },
         );
 
@@ -584,5 +588,5 @@ async fn permission_asked_when_not_running_cancels_without_card_or_toast() {
         );
     }
 
-    shutdown_all_for_exit(&mut streams).await;
+    shutdown_all_for_exit(&mut streams, None).await;
 }

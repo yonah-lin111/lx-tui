@@ -339,8 +339,9 @@ pub(crate) async fn shutdown_for_exit(
         tokio::time::sleep(WEB_CANCEL_GRACE).await;
     }
 
-    // 2. 并行回收所有外部 ACP 子进程（含 2.5s 超时与整组 SIGKILL 兜底）。
-    report.external_acp_runs = chat::hybrid::shutdown_all_for_exit(chat_streams).await;
+    // 2. 并行回收所有外部 ACP 子进程（含 2.5s 超时与整组 SIGKILL 兜底），并回写 DB 终态。
+    report.external_acp_runs =
+        chat::hybrid::shutdown_all_for_exit(chat_streams, Some(persistence)).await;
 
     // 3. 批量优雅退出全部 PTY 终端进程组，200ms 超时后强制整组 SIGKILL 并收割。
     if let Some(sessions) = sessions {
