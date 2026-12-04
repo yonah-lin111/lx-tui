@@ -442,11 +442,11 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .md-quick-menu-footer { padding: 5px 8px 3px; border-top: 1px solid var(--border); margin-top: 4px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 
 /* ===== Settings -> Agents ===== */
-.agents-note { margin: 0 0 14px; font-size: 12px; color: var(--muted); line-height: 1.5; max-width: 920px; }
+.agents-note { margin: 0 0 14px; font-size: 12px; color: var(--muted); line-height: 1.5; width: 100%; }
 .agents-status-checking { color: var(--muted); }
 .agents-status-ok { color: var(--ok); }
 .agents-status-error { color: var(--err); }
-.agents-grid { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 920px; }
+.agents-grid { display: flex; flex-direction: column; gap: 12px; width: 100%; }
 .agent-card { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--border); background: var(--panel); padding: 14px 16px; }
 .agent-card-skeleton { min-height: 140px; }
 .agent-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: nowrap; }

@@ -44,8 +44,10 @@ fn agents_view_dom_ids_and_security_constraints() {
     );
     let css = read("settings.css");
     assert!(
-        css.contains(".agents-grid { display: flex; flex-direction: column;"),
-        "Agents cards must stack vertically"
+        css.contains(
+            ".agents-grid { display: flex; flex-direction: column; gap: 12px; width: 100%; }"
+        ),
+        "Agents cards must stack vertically at 100% width"
     );
     assert!(
         js.contains("agent-acp-box") && js.contains("acpTypeLabel"),
