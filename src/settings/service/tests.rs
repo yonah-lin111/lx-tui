@@ -1,3 +1,4 @@
+mod agents;
 mod ai_web;
 mod api;
 mod docs_commands;

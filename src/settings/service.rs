@@ -4,6 +4,7 @@
 //! TUI 状态变更只发生在事件循环内；命令/设置读写复用 `settings::commands`
 //! 与 `config` 的存储函数。浏览器启动由 `src/platform/` 负责。
 
+mod agents;
 mod ai_web;
 mod docs_commands;
 mod handlers;
@@ -165,6 +166,8 @@ pub struct ServiceState {
     >,
     /// 进行中的 Quick Connect OAuth 尝试（设置页轮询）。
     connect_oauth: models::connect::PendingConnectOAuthMap,
+    /// 外部 Agent CLI 与 ACP 适配器安装/更新管理器。
+    agents: Arc<crate::settings::agents::AgentJobManager>,
     /// 串行化 `PUT /api/config` 的读改写：主题切换与 Settings 保存不能互相覆盖。
     config_write: tokio::sync::Mutex<()>,
     shutdown: AtomicBool,
@@ -189,6 +192,11 @@ impl ServiceState {
     /// 配置写锁：所有 `PUT /api/config` 在锁内读改写，避免并发覆盖。
     pub fn config_write_lock(&self) -> &tokio::sync::Mutex<()> {
         &self.config_write
+    }
+
+    /// 外部 Agent 安装/更新管理器。
+    pub fn agents(&self) -> &Arc<crate::settings::agents::AgentJobManager> {
+        &self.agents
     }
 
     /// 监听端口。
@@ -457,6 +465,7 @@ impl SettingsService {
             openclaw_status: std::sync::Mutex::new(None),
             oauth: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             connect_oauth: models::connect::PendingConnectOAuthMap::default(),
+            agents: Arc::new(crate::settings::agents::AgentJobManager::new()),
             config_write: tokio::sync::Mutex::new(()),
             shutdown: AtomicBool::new(false),
         });
@@ -624,10 +633,12 @@ pub(crate) async fn write_response(
 fn status_text(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        202 => "Accepted",
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        409 => "Conflict",
         413 => "Payload Too Large",
         422 => "Unprocessable Entity",
         500 => "Internal Server Error",

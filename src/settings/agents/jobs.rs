@@ -108,7 +108,6 @@ impl Default for AgentJobManager {
     }
 }
 
-#[allow(dead_code)] // 将在 Phase 4 路由接入后移除
 impl AgentJobManager {
     pub fn new() -> Self {
         Self {

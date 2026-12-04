@@ -124,11 +124,11 @@
 
 > **目标**：把 `AgentJobManager` 接入 `SettingsService` 路由与 TUI 事件循环。
 
-- [ ] **4.1 扩展 `SettingsEvent` 与 `ServiceState`（`src/settings/service.rs`、`src/event/settings.rs`）**
+- [x] **4.1 扩展 `SettingsEvent` 与 `ServiceState`（`src/settings/service.rs`、`src/event/settings.rs`）**
   - `SettingsEvent` 新增 `InstalledAgentsChanged`。
   - `ServiceState` 挂载 `agents: Arc<crate::settings::agents::AgentJobManager>`。
   - `src/event/settings.rs` 消费 `SettingsEvent::InstalledAgentsChanged`：刷新 `state.installed_agents = crate::detect::installed_agents_with_builtin_lx()` 并调用 `event::chat::hybrid::refresh_external_catalog(state, streams, &app_tx)`，标 `*dirty = true`。
-- [ ] **4.2 新增 `src/settings/service/agents.rs`（~190 行）并注册至 `handlers.rs`**
+- [x] **4.2 新增 `src/settings/service/agents.rs`（~190 行）并注册至 `handlers.rs`**
   - 实现路由分发：
     - `GET /api/agents`
     - `POST /api/agents/check-updates`
@@ -136,7 +136,7 @@
     - `GET /api/agents/jobs/<job_id>`
     - `POST /api/agents/jobs/<job_id>/cancel`
   - 复用 `handlers.rs` 既有 `?token=...` 鉴权与非 GET loopback `Origin` 校验。
-- [ ] **4.3 Phase 4 单元测试（`src/settings/service/tests/agents.rs`）**
+- [x] **4.3 Phase 4 单元测试（`src/settings/service/tests/agents.rs`）**
   - 验证未带 token 拒绝、非法 target 名返回 `400`、`GET /api/agents` 返回固定 4 张卡片且结构完整、不存在的 job id 返回 `404`。
   - 局部验证：`cargo test settings::service`。
 
