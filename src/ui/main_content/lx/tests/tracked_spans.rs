@@ -435,6 +435,8 @@ fn inline_code_overrides_tracked_span_and_external_parens_are_escaped() {
         display_name: "OpenV2".into(),
         description: "Test".into(),
         installed: true,
+        cli_installed: true,
+        requires_adapter: false,
         command: Some("opencode".into()),
         binary_path: None,
         default_model: Some("org/model(beta)".into()),

@@ -249,3 +249,55 @@ async fn run_probe_command_timeout_terminates_isolated_process_group() {
         "entire isolated process group {pgid} (including grandchild) must be killed on timeout"
     );
 }
+
+#[test]
+fn parse_agy_models_output_extracts_tab_rows_and_ignores_status_lines() {
+    let raw = "\
+Fetching available models...\n\
+# comment\n\
+\n\
+gemini-2.5-pro\tGemini 2.5 Pro\n\
+gemini-2.5-flash\tGemini 2.5 Flash\n\
+gemini-2.5-pro\tDuplicate Should Be Ignored\n\
+";
+    let parsed = parse_agy_models_output(raw);
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].value, "gemini-2.5-pro");
+    assert_eq!(parsed[0].name, "Gemini 2.5 Pro");
+    assert_eq!(parsed[1].value, "gemini-2.5-flash");
+    assert_eq!(parsed[1].name, "Gemini 2.5 Flash");
+}
+
+#[test]
+fn parse_codex_config_toml_extracts_top_level_model_and_effort() {
+    let raw = r#"
+# user comment
+model = "gpt-5.4" # inline comment
+model_reasoning_effort = 'high'
+
+[profiles.fast]
+model = "gpt-5-mini"
+"#;
+    assert_eq!(
+        parse_codex_config_toml(raw).as_deref(),
+        Some("gpt-5.4#high")
+    );
+
+    let bare = "model = \"o3\"\n";
+    assert_eq!(parse_codex_config_toml(bare).as_deref(), Some("o3"));
+    assert_eq!(
+        parse_codex_config_toml("[profiles.only]\nmodel = \"x\""),
+        None
+    );
+}
+
+#[test]
+fn parse_claude_settings_json_extracts_model() {
+    let raw = r#"{"model": "claude-sonnet-4-5", "permissions": {}}"#;
+    assert_eq!(
+        parse_claude_settings_json(raw).as_deref(),
+        Some("claude-sonnet-4-5")
+    );
+    assert_eq!(parse_claude_settings_json(r#"{"model": "  "}"#), None);
+    assert_eq!(parse_claude_settings_json("not json"), None);
+}

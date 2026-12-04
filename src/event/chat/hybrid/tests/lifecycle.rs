@@ -302,6 +302,8 @@ async fn concurrency_limit_rejects_fifth_spawn_and_validates_providers() {
         display_name: "OpenCode".into(),
         description: "missing".into(),
         installed: false,
+        cli_installed: false,
+        requires_adapter: false,
         command: None,
         binary_path: None,
         default_model: None,

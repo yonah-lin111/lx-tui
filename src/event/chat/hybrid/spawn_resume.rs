@@ -277,6 +277,11 @@ pub(crate) fn handle_spawn_ready(
         .as_ref()
         .map(|config| config.options.clone())
         .unwrap_or_default();
+    if let Some(config) = prepared.model_config.as_ref()
+        && !config.options.is_empty()
+    {
+        super::record_live_model_options(state, streams, &payload.provider, config);
+    }
     let record = ExternalRunRecord {
         agent_id: payload.agent_id.clone(),
         workspace_id: String::new(),
@@ -471,8 +476,10 @@ pub(crate) fn resume(
         .pending_resumes
         .insert(record.agent_id.clone(), (pane, parent_session.clone()));
 
+    let provider_id = spec.id;
     tokio::spawn(async move {
         let outcome = prepare_resumed_acp_session(
+            provider_id,
             program,
             acp_args,
             &cwd_path,
@@ -494,6 +501,7 @@ pub(crate) fn resume(
 }
 
 async fn prepare_resumed_acp_session(
+    provider: &str,
     program: OsString,
     acp_args: &'static [&'static str],
     cwd: &Path,
@@ -509,7 +517,7 @@ async fn prepare_resumed_acp_session(
     if !client.capabilities().load_session {
         client.shutdown(None).await;
         return Err(format!(
-            "{ERR_ACP_PROTOCOL}: external agent did not advertise loadSession capability"
+            "{ERR_ACP_PROTOCOL}: external agent `{provider}` server does not advertise loadSession capability"
         ));
     }
     let mut model_config = match client.session_load_with_config(acp_session_id, cwd).await {

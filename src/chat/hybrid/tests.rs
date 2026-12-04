@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 
 use crate::chat::agent::WaitMode;
 use crate::chat::tools::ToolDecl;
-use crate::detect::AgentKind;
 
 use super::*;
 
@@ -205,40 +204,80 @@ fn hybrid_schema_is_strict_and_all_english() {
 
 #[test]
 fn adapters_discover_catalog_and_enrich_tool_decl() {
-    assert_eq!(EXTERNAL_AGENT_SPECS.len(), 1);
-    let opencode = &EXTERNAL_AGENT_SPECS[0];
-    assert_eq!(opencode.id, "opencode");
-    assert_eq!(opencode.detect_kind, AgentKind::OpenCode);
-    assert_eq!(opencode.acp_args, &["acp"]);
-    assert!(opencode.supports_load_session);
-    assert_english_only(opencode.display_name, "display_name");
-    assert_english_only(opencode.description, "spec description");
+    assert_eq!(EXTERNAL_AGENT_SPECS.len(), 4);
+    let ids: Vec<&str> = EXTERNAL_AGENT_SPECS.iter().map(|s| s.id).collect();
+    assert_eq!(ids, vec!["opencode", "codex", "claude", "agy"]);
+
+    for spec in EXTERNAL_AGENT_SPECS {
+        assert!(!spec.acp_launch_names.is_empty());
+        assert!(spec.supports_load_session);
+        assert_english_only(spec.display_name, "display_name");
+        assert_english_only(spec.description, "spec description");
+    }
 
     assert_eq!(find_spec("opencode").map(|s| s.id), Some("opencode"));
     assert_eq!(find_spec("  OpenCode ").map(|s| s.id), Some("opencode"));
+    assert_eq!(find_spec("codex").map(|s| s.id), Some("codex"));
+    assert_eq!(find_spec("claude").map(|s| s.id), Some("claude"));
+    assert_eq!(find_spec("AGY").map(|s| s.id), Some("agy"));
     assert!(find_spec("").is_none());
     assert!(find_spec("nonexistent").is_none());
 
-    let installed_catalog = discover_catalog_with(|names| {
-        assert!(names.contains(&"opencode"));
-        Some((
-            "opencode2".to_string(),
-            PathBuf::from("/mock/bin/opencode2"),
-        ))
+    // 模拟场景：opencode 与 codex CLI 在 PATH，但仅安装了 opencode 与 claude-agent-acp。
+    let mixed_catalog = discover_catalog_with(|names| {
+        if names.contains(&"opencode") {
+            Some((
+                "opencode2".to_string(),
+                PathBuf::from("/mock/bin/opencode2"),
+            ))
+        } else if names.contains(&"codex") {
+            Some(("codex".to_string(), PathBuf::from("/mock/bin/codex")))
+        } else if names.contains(&"claude-agent-acp") {
+            Some((
+                "claude-agent-acp".to_string(),
+                PathBuf::from("/mock/bin/claude-agent-acp"),
+            ))
+        } else {
+            None
+        }
     });
-    assert_eq!(installed_catalog.len(), 1);
-    assert!(installed_catalog[0].installed);
-    assert_eq!(installed_catalog[0].command.as_deref(), Some("opencode2"));
+    assert_eq!(mixed_catalog.len(), 4);
+    let by_id = |id: &str| {
+        mixed_catalog
+            .iter()
+            .find(|e| e.id == id)
+            .expect("catalog entry")
+    };
+    let oc = by_id("opencode");
+    assert!(oc.installed && oc.cli_installed && !oc.requires_adapter);
+    assert_eq!(oc.command.as_deref(), Some("opencode2"));
     assert_eq!(
-        installed_catalog[0].binary_path.as_deref(),
+        oc.binary_path.as_deref(),
         Some(std::path::Path::new("/mock/bin/opencode2"))
     );
 
+    let codex = by_id("codex");
+    assert!(codex.cli_installed, "codex CLI 已安装");
+    assert!(
+        !codex.installed,
+        "缺少 codex-acp 时 ACP 未就绪，不隐式走 npx"
+    );
+    assert!(codex.requires_adapter);
+
+    let claude = by_id("claude");
+    assert!(!claude.cli_installed);
+    assert!(claude.installed && claude.requires_adapter);
+
+    let agy = by_id("agy");
+    assert!(!agy.cli_installed && !agy.installed && !agy.requires_adapter);
+
     let missing_catalog = discover_catalog_with(|_| None);
-    assert_eq!(missing_catalog.len(), 1);
-    assert!(!missing_catalog[0].installed);
-    assert!(missing_catalog[0].command.is_none());
-    assert!(missing_catalog[0].binary_path.is_none());
+    assert_eq!(missing_catalog.len(), 4);
+    assert!(
+        missing_catalog
+            .iter()
+            .all(|e| !e.installed && e.command.is_none() && e.binary_path.is_none())
+    );
 
     // `enrich_hybrid_tool_decl` 仅增强 `hybrid_agent`，不动其他工具声明。
     let mut unrelated = ToolDecl {
@@ -246,14 +285,32 @@ fn adapters_discover_catalog_and_enrich_tool_decl() {
         description: "Read a file.".into(),
         parameters: json!({}),
     };
-    enrich_hybrid_tool_decl(&mut unrelated, &installed_catalog);
+    enrich_hybrid_tool_decl(&mut unrelated, &mixed_catalog);
     assert_eq!(unrelated.description, "Read a file.");
 
-    let mut hybrid_installed = ToolDecl::from(&hybrid_agent_spec());
-    enrich_hybrid_tool_decl(&mut hybrid_installed, &installed_catalog);
-    assert!(hybrid_installed.description.contains("`opencode`"));
-    assert!(hybrid_installed.description.contains("ready"));
-    assert_english_only(&hybrid_installed.description, "enriched installed decl");
+    let mut hybrid_mixed = ToolDecl::from(&hybrid_agent_spec());
+    enrich_hybrid_tool_decl(&mut hybrid_mixed, &mixed_catalog);
+    assert!(
+        hybrid_mixed
+            .description
+            .contains("`opencode` (OpenCode, ready)")
+    );
+    assert!(
+        hybrid_mixed
+            .description
+            .contains("`claude` (Claude Code, ready)")
+    );
+    assert!(
+        hybrid_mixed
+            .description
+            .contains("ACP adapter not installed; install via Settings -> Agents")
+    );
+    assert!(
+        hybrid_mixed
+            .description
+            .contains("`agy` (Antigravity, not found in PATH")
+    );
+    assert_english_only(&hybrid_mixed.description, "enriched mixed decl");
 
     let mut hybrid_missing = ToolDecl::from(&hybrid_agent_spec());
     enrich_hybrid_tool_decl(&mut hybrid_missing, &missing_catalog);

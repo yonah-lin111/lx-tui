@@ -166,6 +166,14 @@ pub fn session_set_model_params(session_id: &str, model: &str) -> Value {
     })
 }
 
+/// 构造 `session/set_model` 兼容回退切模型参数（部分 ACP 适配器仅实现 `session/set_model`）。
+pub fn session_set_model_legacy_params(session_id: &str, model_id: &str) -> Value {
+    json!({
+        "sessionId": session_id,
+        "modelId": model_id
+    })
+}
+
 /// 构造 `session/set_config_option` 切思考等级参数（OpenCode ACP `configId = "effort"`）。
 pub fn session_set_effort_params(session_id: &str, effort: &str) -> Value {
     json!({
@@ -205,13 +213,18 @@ pub fn parse_initialize_result(result: &Value) -> Result<AcpCapabilities, String
         .get("protocolVersion")
         .and_then(Value::as_u64)
         .unwrap_or(1);
-    let agent_caps = obj.get("agentCapabilities");
+    let agent_caps = obj
+        .get("agentCapabilities")
+        .or_else(|| obj.get("agent_capabilities"));
     let load_session = agent_caps
-        .and_then(|c| c.get("loadSession"))
+        .and_then(|c| c.get("loadSession").or_else(|| c.get("load_session")))
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let supports_close = agent_caps
-        .and_then(|c| c.get("sessionCapabilities"))
+        .and_then(|c| {
+            c.get("sessionCapabilities")
+                .or_else(|| c.get("session_capabilities"))
+        })
         .and_then(|s| s.get("close"))
         .is_some_and(|v| !v.is_null());
     let agent_info = obj.get("agentInfo");

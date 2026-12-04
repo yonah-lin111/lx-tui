@@ -28,6 +28,10 @@ pub struct ExternalProviderProbe {
 pub fn detect_provider_default_model(provider: &str, cwd: Option<&Path>) -> Option<String> {
     if provider.eq_ignore_ascii_case("opencode") {
         detect_opencode_default_model(cwd)
+    } else if provider.eq_ignore_ascii_case("codex") {
+        detect_codex_default_model()
+    } else if provider.eq_ignore_ascii_case("claude") {
+        detect_claude_default_model()
     } else {
         None
     }
@@ -518,6 +522,8 @@ pub async fn probe_provider_models_async(
         } else {
             run_opencode_models_cli(&binary_path, cwd.as_deref()).await
         }
+    } else if provider.eq_ignore_ascii_case("agy") {
+        run_agy_models_cli(&binary_path, cwd.as_deref()).await
     } else {
         Vec::new()
     };
@@ -580,6 +586,143 @@ async fn run_opencode_models_cli(binary_path: &Path, cwd: Option<&Path>) -> Vec<
     };
     let stdout = String::from_utf8_lossy(&bytes);
     parse_opencode_models_output(&stdout)
+}
+
+async fn run_agy_models_cli(binary_path: &Path, cwd: Option<&Path>) -> Vec<AcpModelOption> {
+    let Some(bytes) =
+        run_probe_command(binary_path, &["models"], cwd, PROBE_TIMEOUT, "agy models").await
+    else {
+        return Vec::new();
+    };
+    let stdout = String::from_utf8_lossy(&bytes);
+    parse_agy_models_output(&stdout)
+}
+
+/// 解析 `agy models` 输出：每行 `<model_id>\t<Display Name>`，忽略无制表符的状态/提示行。
+pub(crate) fn parse_agy_models_output(raw: &str) -> Vec<AcpModelOption> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((id_part, name_part)) = trimmed.split_once('\t') else {
+            continue;
+        };
+        let value = id_part.trim();
+        if value.is_empty() || value.eq_ignore_ascii_case("id") {
+            continue;
+        }
+        let name = name_part.trim();
+        let display = if name.is_empty() { value } else { name };
+        if !out.iter().any(|item: &AcpModelOption| item.value == value) {
+            out.push(AcpModelOption {
+                value: value.to_string(),
+                name: display.to_string(),
+                description: None,
+            });
+        }
+    }
+    out
+}
+
+/// 只读探测 Codex 默认模型：读取 `$CODEX_HOME/config.toml` 或 `~/.codex/config.toml`。
+pub fn detect_codex_default_model() -> Option<String> {
+    let base = std::env::var_os("CODEX_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| crate::app::state::home_dir().map(|home| home.join(".codex")))?;
+    let raw = std::fs::read_to_string(base.join("config.toml")).ok()?;
+    parse_codex_config_toml(&raw)
+}
+
+/// 解析 Codex `config.toml` 顶层 `model` 与可选 `model_reasoning_effort`。
+pub(crate) fn parse_codex_config_toml(raw: &str) -> Option<String> {
+    let mut model: Option<String> = None;
+    let mut effort: Option<String> = None;
+    for line in raw.lines() {
+        let stripped = strip_toml_comment_outside_quotes(line).trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        // 进入任意 `[section]` 表头后，不再视为顶层配置键。
+        if stripped.starts_with('[') {
+            break;
+        }
+        let Some((key, val)) = stripped.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let Some(parsed) = parse_toml_string_literal(val.trim()) else {
+            continue;
+        };
+        if key == "model" && !parsed.is_empty() {
+            model = Some(parsed);
+        } else if key == "model_reasoning_effort" && !parsed.is_empty() {
+            effort = Some(parsed);
+        }
+    }
+    let model = model?;
+    Some(match effort {
+        Some(eff) => format!("{model}#{eff}"),
+        None => model,
+    })
+}
+
+fn strip_toml_comment_outside_quotes(line: &str) -> &str {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_double && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' && !in_single {
+            in_double = !in_double;
+        } else if ch == '\'' && !in_double {
+            in_single = !in_single;
+        } else if ch == '#' && !in_double && !in_single {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn parse_toml_string_literal(raw: &str) -> Option<String> {
+    if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
+        return serde_json::from_str::<String>(raw)
+            .ok()
+            .map(|s| s.trim().to_string());
+    }
+    if raw.starts_with('\'') && raw.ends_with('\'') && raw.len() >= 2 {
+        return Some(raw[1..raw.len() - 1].trim().to_string());
+    }
+    None
+}
+
+/// 只读探测 Claude Code 默认模型：读取 `$CLAUDE_CONFIG_DIR/settings.json` 或 `~/.claude/settings.json`。
+pub fn detect_claude_default_model() -> Option<String> {
+    let base = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| crate::app::state::home_dir().map(|home| home.join(".claude")))?;
+    let raw = std::fs::read_to_string(base.join("settings.json")).ok()?;
+    parse_claude_settings_json(&raw)
+}
+
+/// 解析 Claude `settings.json` 中的顶层 `"model"` 字段。
+pub(crate) fn parse_claude_settings_json(raw: &str) -> Option<String> {
+    let val: Value = serde_json::from_str(raw).ok()?;
+    val.get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 /// 在独立进程组中执行只读探测子进程；超时后先 SIGTERM 再升级 SIGKILL 清理整组并收割。

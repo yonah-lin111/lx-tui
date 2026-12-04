@@ -265,7 +265,8 @@ pub fn external_agent_row(
             } else {
                 (
                     label,
-                    text::hybrid::mention_external_missing_detail(&entry.id),
+                    text::hybrid::mention_external_missing_detail(entry.requires_adapter)
+                        .to_string(),
                     crate::ui::style::muted(),
                 )
             }

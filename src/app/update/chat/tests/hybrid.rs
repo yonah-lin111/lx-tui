@@ -64,6 +64,8 @@ fn catalog_entry(id: &str, display_name: &str, installed: bool) -> ExternalAgent
         display_name: display_name.into(),
         description: format!("{display_name} ACP agent"),
         installed,
+        cli_installed: installed,
+        requires_adapter: false,
         command: installed.then(|| id.into()),
         binary_path: installed.then(|| PathBuf::from(format!("/usr/local/bin/{id}"))),
         default_model: None,

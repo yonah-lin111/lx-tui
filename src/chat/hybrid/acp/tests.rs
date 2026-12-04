@@ -1281,3 +1281,111 @@ async fn real_opencode_acp_smoke_handshake_and_clean_shutdown() {
         .await
         .expect("real opencode acp shutdown within 5s");
 }
+
+#[test]
+fn parse_initialize_result_accepts_snake_case_and_old_agent_version() {
+    let payload = json!({
+        "protocolVersion": 1,
+        "agentCapabilities": {
+            "load_session": true,
+            "session_capabilities": { "close": {} }
+        },
+        "agentInfo": {
+            "name": "agy",
+            "version": "1.5.9"
+        }
+    });
+    let caps = parse_initialize_result(&payload).expect("parse init");
+    assert_eq!(caps.protocol_version, 1);
+    assert!(caps.load_session);
+    assert!(caps.supports_close);
+    assert_eq!(caps.agent_name.as_deref(), Some("agy"));
+    assert_eq!(caps.agent_version.as_deref(), Some("1.5.9"));
+}
+
+#[tokio::test]
+async fn session_set_model_falls_back_to_legacy_rpc_when_config_option_unsupported() {
+    let temp = TempDirGuard::new("legacy-set-model");
+    let log_file = temp.dir.join("legacy_calls.log");
+    let script = temp.write_script(
+        "legacy_model_acp.py",
+        r#"import json, sys
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+log_file = sys.argv[1]
+while True:
+    raw = sys.stdin.readline()
+    if not raw:
+        break
+    line = raw.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method = msg.get("method")
+    rpc_id = msg.get("id")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        send({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"close": {}}}
+            }
+        })
+    elif method == "session/new":
+        send({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {
+                "sessionId": "ses_legacy_1",
+                "models": {
+                    "currentModelId": "gpt-5",
+                    "availableModels": [{"modelId": "gpt-5", "name": "GPT-5"}]
+                }
+            }
+        })
+    elif method == "session/set_config_option":
+        send({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "error": {"code": -32601, "message": "Method not found"}
+        })
+    elif method == "session/set_model":
+        with open(log_file, "a") as f:
+            f.write(f"{params.get('sessionId')}:{params.get('modelId')}\n")
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+    elif method == "session/close":
+        send({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+"#,
+    );
+
+    let script_str = script.to_string_lossy().into_owned();
+    let log_str = log_file.to_string_lossy().into_owned();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let client = AcpClient::spawn("python3", &["-u", &script_str, &log_str], &temp.dir, tx)
+        .await
+        .expect("spawn legacy mock");
+    let (sid, initial) = client
+        .session_new_with_config(&temp.dir)
+        .await
+        .expect("session/new");
+    assert_eq!(initial.and_then(|c| c.current).as_deref(), Some("gpt-5"));
+
+    let switched = client
+        .session_set_model(&sid, "claude-opus-4")
+        .await
+        .expect("legacy session/set_model fallback")
+        .expect("model config");
+    assert_eq!(switched.current.as_deref(), Some("claude-opus-4"));
+
+    let logged = std::fs::read_to_string(&log_file).expect("read log");
+    assert_eq!(logged.trim(), "ses_legacy_1:claude-opus-4");
+
+    tokio::time::timeout(Duration::from_secs(4), client.shutdown(Some(&sid)))
+        .await
+        .expect("shutdown legacy mock");
+}

@@ -6,15 +6,22 @@ pub const MENTION_EXTERNAL_EMPTY: &str = "no matching external agents";
 pub const MENTION_EXTERNAL_ACTIVE_PREFIX: &str = "Active";
 pub const MENTION_EXTERNAL_READY_PREFIX: &str = "Ready";
 pub const MENTION_EXTERNAL_MISSING_PREFIX: &str = "Not installed";
+pub const EXTERNAL_MENTION_ADAPTER_MISSING: &str =
+    "ACP adapter not installed · install in Settings → Agents";
+pub const EXTERNAL_MENTION_NOT_INSTALLED: &str = "not installed · install in Settings → Agents";
 
 /// Warning toast shown when confirming an external agent whose CLI is not installed in PATH.
 pub fn lx_external_not_installed_hint(name: &str) -> String {
     format!("{name} CLI not found in PATH")
 }
 
-/// Detail line hint when an external agent CLI is missing from PATH.
-pub fn mention_external_missing_detail(id: &str) -> String {
-    format!("{MENTION_EXTERNAL_MISSING_PREFIX} · install '{id}' in PATH")
+/// Detail line hint when an external agent or its ACP adapter is missing locally.
+pub fn mention_external_missing_detail(requires_adapter: bool) -> &'static str {
+    if requires_adapter {
+        EXTERNAL_MENTION_ADAPTER_MISSING
+    } else {
+        EXTERNAL_MENTION_NOT_INSTALLED
+    }
 }
 
 /// `TaskPage` `External` tab label, empty states, and footer hints.

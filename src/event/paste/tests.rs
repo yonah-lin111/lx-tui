@@ -203,6 +203,8 @@ fn lx_paste_routes_to_external_model_filter_and_ignores_variants() {
                 display_name: "OpenCode".into(),
                 description: "OpenCode".into(),
                 installed: true,
+                cli_installed: true,
+                requires_adapter: false,
                 command: Some("opencode".into()),
                 binary_path: None,
                 default_model: None,

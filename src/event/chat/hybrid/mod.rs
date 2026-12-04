@@ -557,6 +557,50 @@ pub(crate) async fn shutdown_all_for_exit(streams: &mut ChatStreams) -> usize {
     count
 }
 
+/// 首次 `session/new` 返回可用模型列表时自动回填运行时缓存并广播目录（供 `codex-acp` / `claude-agent-acp` 等补齐列表）。
+pub(super) fn record_live_model_options(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    provider: &str,
+    config: &crate::chat::hybrid::AcpModelConfig,
+) {
+    let key = provider.trim().to_ascii_lowercase();
+    if key.is_empty() || config.options.is_empty() {
+        return;
+    }
+    streams
+        .hybrid
+        .probed_models
+        .insert(key.clone(), config.options.clone());
+    if let Some(current) = config
+        .current
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        streams
+            .hybrid
+            .detected_defaults
+            .entry(key)
+            .or_insert_with(|| current.to_string());
+    }
+    let catalog = build_enriched_catalog(Some(&streams.hybrid));
+    apply_catalog_to_state(state, catalog);
+}
+
+/// 外部 Agent 或适配器安装/更新后热刷新目录并重新触发后台模型探测（无需重启 TUI）。
+#[allow(dead_code)] // 将在 Phase 4 接入 SettingsEvent::InstalledAgentsChanged
+pub(crate) fn refresh_external_catalog(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    sender: &mpsc::UnboundedSender<crate::event::AppEvent>,
+) {
+    streams.hybrid.catalog_probe_started = false;
+    let catalog = build_enriched_catalog(Some(&streams.hybrid));
+    apply_catalog_to_state(state, catalog);
+    ensure_catalog_probed(streams, sender);
+}
+
 /// 探测本机外部 Agent 目录并同步写入所有窗格的 `LxMention`（启动与布局恢复时调用）。
 pub(crate) fn sync_catalog_to_state(state: &mut AppState) {
     let catalog = build_enriched_catalog(None);

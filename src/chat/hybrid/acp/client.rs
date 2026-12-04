@@ -284,7 +284,7 @@ impl AcpClient {
         Ok(protocol::parse_model_config(&res))
     }
 
-    /// 切换 ACP 会话模型（`session/set_config_option`），返回响应中的最新模型配置。
+    /// 切换 ACP 会话模型（`session/set_config_option`），若服务端未实现则回退 `session/set_model`。
     ///
     /// 若 `model` 携带 `#<effort>` 后缀（如 `company/ds#high`），按 OpenCode ACP 协议拆成两步：
     /// 先设 `configId = "model"`（基础模型），再设 `configId = "effort"`（思考等级）。
@@ -295,13 +295,30 @@ impl AcpClient {
         model: &str,
     ) -> Result<Option<AcpModelConfig>, String> {
         let (base_model, effort) = protocol::split_model_and_effort(model);
-        let res = self
+        let mut config = match self
             .request(
                 "session/set_config_option",
                 protocol::session_set_model_params(session_id, base_model),
             )
-            .await?;
-        let mut config = protocol::parse_model_config(&res);
+            .await
+        {
+            Ok(res) => protocol::parse_model_config(&res),
+            Err(err) if should_fallback_legacy_set_model(&err) => {
+                let legacy_res = self
+                    .request(
+                        "session/set_model",
+                        protocol::session_set_model_legacy_params(session_id, base_model),
+                    )
+                    .await?;
+                Some(
+                    protocol::parse_model_config(&legacy_res).unwrap_or(AcpModelConfig {
+                        current: Some(base_model.to_string()),
+                        options: Vec::new(),
+                    }),
+                )
+            }
+            Err(err) => return Err(err),
+        };
         if let Some(effort) = effort {
             match self
                 .request(
@@ -562,4 +579,15 @@ async fn reap_before_init(child: &mut Child, guard: &AcpChildGuard) {
     crate::platform::force_kill_process_group(child);
     let _ = tokio::time::timeout(SIGKILL_REAP_TIMEOUT, child.wait()).await;
     guard.disarm();
+}
+
+/// 当 `session/set_config_option` 返回方法不存在或不支持 `configId = "model"` 时，回退 `session/set_model`。
+fn should_fallback_legacy_set_model(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("-32601")
+        || lower.contains("method not found")
+        || lower.contains("not implemented")
+        || lower.contains("unsupported")
+        || lower.contains("unknown method")
+        || lower.contains("unknown config")
 }

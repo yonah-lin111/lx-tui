@@ -22,6 +22,8 @@ fn sample_catalog() -> Vec<ExternalAgentCatalogEntry> {
             display_name: "Codex".into(),
             description: "Codex CLI coding agent".into(),
             installed: false,
+            cli_installed: true,
+            requires_adapter: true,
             command: None,
             binary_path: None,
             default_model: None,
@@ -34,8 +36,24 @@ fn sample_catalog() -> Vec<ExternalAgentCatalogEntry> {
             display_name: "OpenCode".into(),
             description: "OpenCode coding agent via ACP".into(),
             installed: true,
+            cli_installed: true,
+            requires_adapter: false,
             command: Some("opencode".into()),
             binary_path: Some(PathBuf::from("/usr/local/bin/opencode")),
+            default_model: None,
+            has_configured_default: false,
+            available_models: Vec::new(),
+            model_variants: std::collections::BTreeMap::new(),
+        },
+        ExternalAgentCatalogEntry {
+            id: "agy".into(),
+            display_name: "Antigravity".into(),
+            description: "Google Antigravity CLI via native ACP".into(),
+            installed: false,
+            cli_installed: false,
+            requires_adapter: false,
+            command: None,
+            binary_path: None,
             default_model: None,
             has_configured_default: false,
             available_models: Vec::new(),
@@ -248,7 +266,9 @@ fn hybrid_external_tab_pins_active_runs_above_ready_above_missing() {
     let ready_primary = "OpenCode (opencode)";
     let ready_detail = "└─ Ready · OpenCode coding agent via ACP";
     let missing_primary = "Codex (codex)";
-    let missing_detail = "└─ Not installed · install 'codex' in PATH";
+    let missing_detail = "└─ ACP adapter not installed · install in Settings → Agents";
+    let agy_primary = "Antigravity (agy)";
+    let agy_detail = "└─ not installed · install in Settings → Agents";
 
     assert!(text.contains(active_primary), "{text}");
     assert!(text.contains(active_detail), "{text}");
@@ -256,6 +276,8 @@ fn hybrid_external_tab_pins_active_runs_above_ready_above_missing() {
     assert!(text.contains(ready_detail), "{text}");
     assert!(text.contains(missing_primary), "{text}");
     assert!(text.contains(missing_detail), "{text}");
+    assert!(text.contains(agy_primary), "{text}");
+    assert!(text.contains(agy_detail), "{text}");
     assert!(
         !text.contains("Finished task"),
         "非活跃实例不应出现在 External 候选列表: {text}"
@@ -383,6 +405,8 @@ fn external_agent_row_truncates_unicode_width_safely() {
         display_name: "中文外部代理名称测试".into(),
         description: "超长中文描述文本用于验证宽度截断".into(),
         installed: true,
+        cli_installed: true,
+        requires_adapter: false,
         command: Some("opencode".into()),
         binary_path: None,
         default_model: None,

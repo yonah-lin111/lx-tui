@@ -58,26 +58,26 @@
 
 > **目标**：完成需求 2，覆盖左侧栏全部 4 个外部 Agent，增强 ACP 协议兼容性与模型探测，保证新版本绝不阻塞委派。
 
-- [ ] **2.1 扩展 `ExternalAgentSpec` 与目录探测（`src/chat/hybrid/adapters.rs`）**
+- [x] **2.1 扩展 `ExternalAgentSpec` 与目录探测（`src/chat/hybrid/adapters.rs`）**
   - 为 `ExternalAgentSpec` 增加 `acp_launch_names: &'static [&'static str]` 与 `adapter_package: Option<&'static str>`。
   - 在 `EXTERNAL_AGENT_SPECS` 注册 `opencode`、`codex`（`codex-acp`）、`claude`（`claude-agent-acp`）、`agy`（`agy acp`）4 项规格。
   - `ExternalAgentCatalogEntry` 增加 `cli_installed: bool` 与 `requires_adapter: bool`；`discover_catalog_with` 分别探测 `acp_launch_names` 与 `launch_names(spec.detect_kind)`（不回退 `npx`）。
-- [ ] **2.2 ACP 协议兼容增强（`src/chat/hybrid/acp/{protocol.rs, client.rs}`）**
+- [x] **2.2 ACP 协议兼容增强（`src/chat/hybrid/acp/{protocol.rs, client.rs}`）**
   - `parse_initialize_result` 同时兼容 `loadSession`/`load_session` 与 `sessionCapabilities`/`session_capabilities`。
   - `protocol.rs` 新增 `session_set_model_legacy_params(session_id, model_id)`。
   - `AcpClient::session_set_model` 先尝试 `session/set_config_option`，若服务端返回 method-not-found / unsupported 错误则自动回退 `session/set_model`，保证 `agy acp` / `codex-acp` / `claude-agent-acp` 切模型可用。
   - `src/event/chat/hybrid/spawn_resume.rs` 的 `resume` 路径校验 `client.capabilities().load_session`，并在 `handle_spawn_ready` 收到 `model_config.options` 时自动回填到 `streams.hybrid.probed_models` 并广播更新目录。
-- [ ] **2.3 扩展多 Provider 轻量模型探测与目录热刷新（`src/chat/hybrid/probe.rs`、`src/event/chat/hybrid/mod.rs`）**
+- [x] **2.3 扩展多 Provider 轻量模型探测与目录热刷新（`src/chat/hybrid/probe.rs`、`src/event/chat/hybrid/mod.rs`）**
   - `probe.rs`：
     - 新增 `agy` 模型探测：执行 `<agy> models`（5s 超时），解析 `model_id\tdisplay_name` 表格行。
     - 新增 `codex` 默认模型只读探测：解析 `$CODEX_HOME/config.toml` 或 `~/.codex/config.toml` 的 `model` 与 `model_reasoning_effort`。
     - 新增 `claude` 默认模型只读探测：解析 `$CLAUDE_CONFIG_DIR/settings.json` 或 `~/.claude/settings.json` 的 `model`。
   - `src/event/chat/hybrid/mod.rs` 新增 `refresh_external_catalog(state, streams, sender)`，支持安装/更新后无需重启即热刷新目录并重跑探测。
-- [ ] **2.4 更新 Hybrid `@` 面板引导与工具 Schema（`src/ui/text/hybrid.rs`、`src/ui/main_content/lx/mention.rs`、`src/chat/hybrid/schema.rs`、`src/event/chat/hybrid/lifecycle.rs`）**
+- [x] **2.4 更新 Hybrid `@` 面板引导与工具 Schema（`src/ui/text/hybrid.rs`、`src/ui/main_content/lx/mention.rs`、`src/chat/hybrid/schema.rs`、`src/event/chat/hybrid/lifecycle.rs`）**
   - `src/ui/text/hybrid.rs` 新增 `EXTERNAL_MENTION_ADAPTER_MISSING` 与 `EXTERNAL_MENTION_NOT_INSTALLED` 英文常量。
   - `mention.rs` 对 `!entry.installed` 条目按 `entry.requires_adapter` 区分展示缺适配器引导或未安装引导。
   - `schema.rs`（`enrich_hybrid_tool_decl`）对 4 个外部 Agent 准确列出就绪与缺适配器状态；确认全链路无任何按版本阻塞委派的逻辑。
-- [ ] **2.5 Phase 2 单元测试**
+- [x] **2.5 Phase 2 单元测试**
   - `src/chat/hybrid/acp/tests.rs`（或子测试）：
     - 测试 `EXTERNAL_AGENT_SPECS` 包含全部 4 个 provider 及各自 `acp_launch_names` / `acp_args`；
     - 测试 `discover_catalog_with` 区分 `cli_installed` 与 `installed`（如装了 `codex` 未装 `codex-acp`）；

@@ -55,9 +55,14 @@ pub fn enrich_hybrid_tool_decl(decl: &mut ToolDecl, catalog: &[ExternalAgentCata
     for entry in catalog {
         if entry.installed {
             installed.push(format!("`{}` ({}, ready)", entry.id, entry.display_name));
+        } else if entry.requires_adapter {
+            missing.push(format!(
+                "`{}` ({}, ACP adapter not installed; install via Settings -> Agents)",
+                entry.id, entry.display_name
+            ));
         } else {
             missing.push(format!(
-                "`{}` ({}, not found in PATH)",
+                "`{}` ({}, not found in PATH; install via Settings -> Agents)",
                 entry.id, entry.display_name
             ));
         }

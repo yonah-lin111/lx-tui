@@ -529,6 +529,8 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
         display_name: "OpenCode".into(),
         description: "OpenCode coding agent via ACP".into(),
         installed: true,
+        cli_installed: true,
+        requires_adapter: false,
         command: Some("opencode".into()),
         binary_path: Some(std::path::PathBuf::from("/usr/local/bin/opencode")),
         default_model: None,
