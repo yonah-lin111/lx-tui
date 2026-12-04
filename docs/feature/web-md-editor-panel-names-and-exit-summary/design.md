@@ -36,7 +36,7 @@
 | Q5 | 模块二 | TUI 快捷输入面板新标题 | **方案 A**：`BLOCK_PANEL_TITLE`: `"Commands"` → `"Markdown"`（与 `LX_BLOCK_PANEL_TITLE`、Web 菜单三端同名）；`MENTION_PANEL_TITLE`: `"@Command"` → `"Mention"`；`SLASH_PANEL_TITLE`: `"/Command"` → `"Insert"`；新增 `TODO_TYPE_PANEL_TITLE`: `"Types"`（供 Todo 类型面板）；`LX_SLASH_PANEL_TITLE`: `"/Command"` → `"Actions"`。 |
 | Q6 | 模块三 | 退出卡片触发范围与旧摘要 | **方案 A**：`lx-tui` 完整模式与 `lx` 独立模式双模式均显示并按模式裁剪统计项；替换原有纯文本 `released resources` 列表，将非零释放项浓缩为卡片底部的 1 行暗灰 `Released` 脚注；`startup_trust` 拒绝与异常 panic 不显示；非 TTY 或 `NO_COLOR` 自动去色降级。 |
 | Q7 | 模块三 | 统计维度与数据口径 | **方案 A（混合精准口径）**：运行时长由 `AppState.run_stats` 精确计时；`Activity`（Prompts / Pages / Folders / Docs / Todos 新增与完成 / Tabs / Panes，仅 `lx-tui` 模式）由主进程 `RunStats` 精准计数；`lx usage`（Sessions / Turns / Tool calls / Tokens `in · out · cache` / Est. Cost / Top 2 Models）在退出收尾提交 DB 后、关闭前查 SQLite 时间窗口 `created_at_ms >= started_at_ms`（独立 `lx` 模式叠加 `session_id IN touched_sessions` 白名单，并附带 `Resume · lx chat --session <id>`）。零值项自动省略。 |
-| Q8 | 模块三 | 终端打印布局与窄屏降级 | **方案 A（4 档响应式无底色圆角卡片）**：复用 `brand::ICON_LX` 20×7 半块像素彩标（透明底、ANSI 256 粉→蓝品牌色），最大宽 74 列，按退出瞬间终端实测列宽 `W` 分 4 档（`W >= 72` 双栏、`44..72` 上下堆叠、`26..44` 无像素标紧凑卡片、`< 26` 无边框极简行），每行严格保证 `visible_width <= W`。 |
+| Q8 | 模块三 | 终端打印布局与窄屏降级 | **方案 C（无边框纵向极简画报风，后续确认重构）**：彻底移除外框与 `│`/`─` 线条，复用 `brand::ICON_LX` 20×7 半块像素彩标（透明底、ANSI 256 粉→蓝品牌色），左留 2 列呼吸空白，宽屏时在彩标右下角基线紧跟渐变标题/版本/时长，空 1 行后输出 10 列对齐的结构化指标（最大宽 78 列）；中窄屏标题自动回落至彩标下一行，极窄（`< 26` 列）隐藏彩标纯文字输出，每行严格保证 `visible_width <= W`。 |
 
 ---
 

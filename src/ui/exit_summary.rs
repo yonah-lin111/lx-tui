@@ -1,7 +1,9 @@
-//! 应用完全退出后的终端统计卡片渲染器（纯函数，不修改状态，不执行 IO）。
+//! 应用完全退出后的终端统计摘要渲染器（纯函数，不修改状态，不执行 IO）。
 //!
-//! 复用 `brand::ICON_LX` 与 `style::{logo_pixel, lx_entry_label_style}`，
-//! 先基于结构化 `StyledSpan` 完成纯显示宽度测量、折行、截断与补齐，最后序列化 ANSI SGR。
+//! 采用纵向极简画报风（无外框、无横竖分隔线）：左上角复用 `brand::ICON_LX` 与
+//! `style::{logo_pixel, lx_entry_label_style}` 绘制 20×7 半块像素彩标，宽屏时在彩标
+//! 右下角基线紧跟渐变应用名、版本与时长，其下空一行展示左对齐结构化指标。
+//! 全程先基于结构化 `StyledSpan` 完成纯显示宽度测量、折行与截断，最后序列化 ANSI SGR。
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -14,12 +16,14 @@ use crate::ui::main_content::lx::brand::{ICON_LX, LOGO_ROWS, LOGO_WIDTH};
 use crate::ui::style::{logo_pixel, lx_entry_label_style};
 use crate::ui::text;
 
-const MAX_CARD_WIDTH: u16 = 74;
-const TIER1_MIN_COLS: u16 = 72;
-const TIER2_MIN_COLS: u16 = 44;
-const TIER3_MIN_COLS: u16 = 26;
-/// Tier 1 右栏总固定开销：左框(1) + 左栏(22) + 中线(1) + 右框(1) = 25。
-const TIER1_NON_RIGHT_COLS: u16 = 25;
+/// 内容区最大渲染列宽（含左侧 2 列留白）。
+const MAX_EDITORIAL_WIDTH: u16 = 78;
+/// 显示 20×7 像素字标的最小终端列宽（2 列左缩进 + 20 列字标 + 4 列余量）。
+const LOGO_MIN_COLS: u16 = 26;
+/// 像素字标与右下角标题之间的横向间距。
+const HERO_GAP_COLS: usize = 3;
+/// 标准左缩进（无边框画报风的左侧呼吸留白）。
+const LEFT_INDENT: &str = "  ";
 const TABULAR_MIN_CONTENT_W: usize = 36;
 const LABEL_COL_WIDTH: usize = 10;
 
@@ -65,16 +69,12 @@ impl StyledSpan {
 
 type SpanLine = Vec<StyledSpan>;
 
-/// 渲染终端退出统计卡片（支持 4 档列宽响应式降级与 ANSI / 无色双模式）。
+/// 渲染无边框纵向画报风退出摘要（支持宽屏基线合排、中窄屏上下排与极窄无 Logo 降级，兼容 ANSI / 无色双模式）。
 pub fn format_exit_summary(data: &ExitSummaryData, cols: u16, color: bool) -> String {
-    let lines = if cols >= TIER1_MIN_COLS {
-        render_tier1(data, cols)
-    } else if cols >= TIER2_MIN_COLS {
-        render_tier2(data, cols)
-    } else if cols >= TIER3_MIN_COLS {
-        render_tier3(data, cols)
+    let lines = if cols >= LOGO_MIN_COLS {
+        render_editorial(data, cols)
     } else {
-        render_tier4(data, cols)
+        render_ultra_narrow(data, cols)
     };
     lines
         .iter()
@@ -119,149 +119,80 @@ fn logo_row_spans(row: usize) -> SpanLine {
     line
 }
 
-fn render_tier1(data: &ExitSummaryData, cols: u16) -> Vec<SpanLine> {
-    let card_w = cols.min(MAX_CARD_WIDTH);
-    let content_w = usize::from(card_w.saturating_sub(TIER1_NON_RIGHT_COLS)).saturating_sub(2);
-    let right_lines = assemble_metrics(data, content_w, true, true, false);
-    let logo_rows = usize::from(LOGO_ROWS);
-    let body_rows = right_lines.len().max(logo_rows);
-    let logo_top_pad = (body_rows - logo_rows) / 2;
-    let left_blank = " ".repeat(usize::from(LOGO_WIDTH) + 2);
-    let right_blank = " ".repeat(content_w);
-
-    let mut out = Vec::with_capacity(body_rows + 2);
-    out.push(box_border_line('╭', '─', '╮', usize::from(card_w)));
-    for row in 0..body_rows {
-        let mut line = SpanLine::new();
-        push_span(&mut line, "│", SpanStyle::Muted);
-        if row >= logo_top_pad && row < logo_top_pad + logo_rows {
-            push_span(&mut line, " ", SpanStyle::Plain);
-            for span in logo_row_spans(row - logo_top_pad) {
-                push_raw_span(&mut line, span);
-            }
-            push_span(&mut line, " ", SpanStyle::Plain);
-        } else {
-            push_span(&mut line, left_blank.clone(), SpanStyle::Plain);
-        }
-        push_span(&mut line, "│ ", SpanStyle::Muted);
-        if let Some(content) = right_lines.get(row) {
-            let mut fitted = truncate_line(content, content_w);
-            pad_line_right(&mut fitted, content_w);
-            for span in fitted {
-                push_raw_span(&mut line, span);
-            }
-        } else {
-            push_span(&mut line, right_blank.clone(), SpanStyle::Plain);
-        }
-        push_span(&mut line, " ", SpanStyle::Plain);
-        push_span(&mut line, "│", SpanStyle::Muted);
-        out.push(line);
-    }
-    out.push(box_border_line('╰', '─', '╯', usize::from(card_w)));
-    out
-}
-
-fn render_tier2(data: &ExitSummaryData, cols: u16) -> Vec<SpanLine> {
-    let card_w = usize::from(cols);
-    let inner_w = card_w.saturating_sub(2);
-    let content_w = card_w.saturating_sub(4);
+fn render_editorial(data: &ExitSummaryData, cols: u16) -> Vec<SpanLine> {
+    let max_w = usize::from(cols.min(MAX_EDITORIAL_WIDTH));
+    let indent_w = LEFT_INDENT.width();
+    let content_w = max_w.saturating_sub(indent_w).max(1);
     let logo_w = usize::from(LOGO_WIDTH);
-    let left_pad = " ".repeat(inner_w.saturating_sub(logo_w) / 2);
-    let right_pad = " ".repeat(inner_w.saturating_sub(logo_w + left_pad.len()));
-    let metrics = assemble_metrics(
-        data,
-        content_w,
-        true,
-        content_w >= TABULAR_MIN_CONTENT_W,
-        true,
-    );
+    let logo_rows = usize::from(LOGO_ROWS);
 
-    let mut out = Vec::with_capacity(usize::from(LOGO_ROWS) + metrics.len() + 3);
-    out.push(box_border_line('╭', '─', '╮', card_w));
-    for row in 0..usize::from(LOGO_ROWS) {
+    let full_header = build_inline_header_full(data);
+    let inline_slot = content_w.saturating_sub(logo_w + HERO_GAP_COLS);
+    let place_beside_logo = line_width(&full_header) <= inline_slot;
+
+    let mut out = Vec::new();
+    // 顶部留 1 行空白呼吸感。
+    out.push(SpanLine::new());
+
+    for row in 0..logo_rows {
         let mut line = SpanLine::new();
-        push_span(&mut line, "│", SpanStyle::Muted);
-        push_span(&mut line, left_pad.clone(), SpanStyle::Plain);
+        push_span(&mut line, LEFT_INDENT, SpanStyle::Plain);
         for span in logo_row_spans(row) {
             push_raw_span(&mut line, span);
         }
-        push_span(&mut line, right_pad.clone(), SpanStyle::Plain);
-        push_span(&mut line, "│", SpanStyle::Muted);
+        if place_beside_logo && row + 1 == logo_rows {
+            push_span(&mut line, " ".repeat(HERO_GAP_COLS), SpanStyle::Plain);
+            for span in full_header.clone() {
+                push_raw_span(&mut line, span);
+            }
+        }
         out.push(line);
     }
-    out.push(box_border_line('├', '─', '┤', card_w));
-    append_boxed_metrics(&mut out, metrics, content_w);
-    out.push(box_border_line('╰', '─', '╯', card_w));
-    out
-}
 
-fn render_tier3(data: &ExitSummaryData, cols: u16) -> Vec<SpanLine> {
-    let card_w = usize::from(cols);
-    let content_w = card_w.saturating_sub(4);
-    let metrics = assemble_metrics(
-        data,
-        content_w,
-        true,
-        content_w >= TABULAR_MIN_CONTENT_W,
-        true,
-    );
-    let mut out = Vec::with_capacity(metrics.len() + 2);
-    out.push(box_border_line('╭', '─', '╮', card_w));
-    append_boxed_metrics(&mut out, metrics, content_w);
-    out.push(box_border_line('╰', '─', '╯', card_w));
-    out
-}
+    if !place_beside_logo {
+        let mut header_line = SpanLine::new();
+        push_span(&mut header_line, LEFT_INDENT, SpanStyle::Plain);
+        for span in build_header_line(data, content_w) {
+            push_raw_span(&mut header_line, span);
+        }
+        out.push(header_line);
+    }
 
-fn render_tier4(data: &ExitSummaryData, cols: u16) -> Vec<SpanLine> {
-    let max_w = usize::from(cols.max(1));
-    assemble_metrics(data, max_w, false, false, false)
-        .into_iter()
-        .map(|line| truncate_line(&line, max_w))
-        .collect()
-}
+    // 品牌区与统计区之间空 1 行。
+    out.push(SpanLine::new());
 
-fn append_boxed_metrics(out: &mut Vec<SpanLine>, metrics: Vec<SpanLine>, content_w: usize) {
-    for content in metrics {
+    let tabular = content_w >= TABULAR_MIN_CONTENT_W;
+    let metrics = assemble_body_metrics(data, content_w, tabular, !tabular);
+    for row in metrics {
         let mut line = SpanLine::new();
-        push_span(&mut line, "│", SpanStyle::Muted);
-        push_span(&mut line, " ", SpanStyle::Plain);
-        let mut fitted = truncate_line(&content, content_w);
-        pad_line_right(&mut fitted, content_w);
-        for span in fitted {
+        push_span(&mut line, LEFT_INDENT, SpanStyle::Plain);
+        for span in truncate_line(&row, content_w) {
             push_raw_span(&mut line, span);
         }
-        push_span(&mut line, " ", SpanStyle::Plain);
-        push_span(&mut line, "│", SpanStyle::Muted);
         out.push(line);
     }
+
+    // 底部留 1 行空白收口。
+    out.push(SpanLine::new());
+    out
 }
 
-fn box_border_line(left: char, fill: char, right: char, width: usize) -> SpanLine {
-    let mut s = String::with_capacity(width * 3);
-    s.push(left);
-    for _ in 0..width.saturating_sub(2) {
-        s.push(fill);
+fn render_ultra_narrow(data: &ExitSummaryData, cols: u16) -> Vec<SpanLine> {
+    let max_w = usize::from(cols.max(1));
+    let mut out = vec![build_header_line(data, max_w)];
+    for row in assemble_body_metrics(data, max_w, false, false) {
+        out.push(truncate_line(&row, max_w));
     }
-    if width >= 2 {
-        s.push(right);
-    }
-    vec![StyledSpan::new(s, SpanStyle::Muted)]
+    out
 }
 
-fn assemble_metrics(
+fn assemble_body_metrics(
     data: &ExitSummaryData,
     content_w: usize,
-    include_rules: bool,
     tabular: bool,
     indent_narrow: bool,
 ) -> Vec<SpanLine> {
-    let mut lines = vec![build_header_line(data, content_w, !include_rules)];
-    if include_rules {
-        lines.push(vec![StyledSpan::new(
-            "─".repeat(content_w),
-            SpanStyle::Muted,
-        )]);
-    }
+    let mut lines = Vec::new();
     if !data.standalone {
         lines.extend(build_activity_lines(
             &data.activity,
@@ -276,24 +207,13 @@ fn assemble_metrics(
         tabular,
         indent_narrow,
     ));
-
-    let footer = build_footer_lines(data, content_w, tabular, indent_narrow);
-    if !footer.is_empty() {
-        if include_rules {
-            lines.push(vec![StyledSpan::new(
-                "─".repeat(content_w),
-                SpanStyle::Muted,
-            )]);
-        }
-        lines.extend(footer);
-    }
+    lines.extend(build_footer_lines(data, content_w, tabular, indent_narrow));
     lines
 }
 
-fn build_header_line(data: &ExitSummaryData, content_w: usize, compact_gap: bool) -> SpanLine {
+fn build_inline_header_full(data: &ExitSummaryData) -> SpanLine {
     let app_name = if data.standalone { "lx" } else { "lx-tui" };
     let dur = format_duration(data.duration);
-    let dur_w = dur.width();
     let ver_clean = sanitize_inline(data.version);
     let ver_trim = ver_clean.trim();
     let ver_str = if ver_trim.is_empty() {
@@ -304,42 +224,31 @@ fn build_header_line(data: &ExitSummaryData, content_w: usize, compact_gap: bool
         format!(" v{ver_trim}")
     };
 
-    let mut left_full = app_gradient_spans(app_name);
+    let mut line = app_gradient_spans(app_name);
     if !ver_str.is_empty() {
-        push_span(&mut left_full, ver_str, SpanStyle::Muted);
+        push_span(&mut line, ver_str, SpanStyle::Muted);
     }
-    let left_full_w = line_width(&left_full);
-    if left_full_w + 1 + dur_w <= content_w {
-        let gap = if compact_gap {
-            1
-        } else {
-            content_w - left_full_w - dur_w
-        };
-        push_span(&mut left_full, " ".repeat(gap), SpanStyle::Plain);
-        push_span(&mut left_full, dur, SpanStyle::Muted);
-        return left_full;
-    }
+    push_span(&mut line, SEP, SpanStyle::Muted);
+    push_span(&mut line, dur, SpanStyle::Muted);
+    line
+}
 
-    let mut left_short = app_gradient_spans(app_name);
-    let left_short_w = line_width(&left_short);
-    if compact_gap && left_short_w + SEP.width() + dur_w <= content_w {
-        push_span(&mut left_short, SEP, SpanStyle::Muted);
-        push_span(&mut left_short, dur, SpanStyle::Muted);
-        return left_short;
+fn build_header_line(data: &ExitSummaryData, content_w: usize) -> SpanLine {
+    let full = build_inline_header_full(data);
+    if line_width(&full) <= content_w {
+        return full;
     }
-    if left_short_w + 1 + dur_w <= content_w {
-        let gap = if compact_gap {
-            1
-        } else {
-            content_w - left_short_w - dur_w
-        };
-        push_span(&mut left_short, " ".repeat(gap), SpanStyle::Plain);
-        push_span(&mut left_short, dur, SpanStyle::Muted);
-        return left_short;
+    let app_name = if data.standalone { "lx" } else { "lx-tui" };
+    let dur = format_duration(data.duration);
+    let mut short = app_gradient_spans(app_name);
+    if line_width(&short) + SEP.width() + dur.width() <= content_w {
+        push_span(&mut short, SEP, SpanStyle::Muted);
+        push_span(&mut short, dur, SpanStyle::Muted);
+        return short;
     }
-    push_span(&mut left_short, " ", SpanStyle::Plain);
-    push_span(&mut left_short, dur, SpanStyle::Muted);
-    truncate_line(&left_short, content_w)
+    push_span(&mut short, " ", SpanStyle::Plain);
+    push_span(&mut short, dur, SpanStyle::Muted);
+    truncate_line(&short, content_w)
 }
 
 fn app_gradient_spans(app_name: &str) -> SpanLine {
@@ -782,13 +691,6 @@ fn truncate_line(line: &[StyledSpan], max_w: usize) -> SpanLine {
     }
     push_span(&mut out, "…", ellipsis_style);
     out
-}
-
-fn pad_line_right(line: &mut SpanLine, target_w: usize) {
-    let w = line_width(line);
-    if w < target_w {
-        push_span(line, " ".repeat(target_w - w), SpanStyle::Plain);
-    }
 }
 
 fn serialize_line(line: &[StyledSpan], color: bool) -> String {

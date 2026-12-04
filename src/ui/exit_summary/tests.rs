@@ -36,7 +36,14 @@ fn has_logo_glyphs(s: &str) -> bool {
 
 fn has_box_borders(s: &str) -> bool {
     let plain = strip_ansi(s);
-    plain.contains('╭') || plain.contains('╰') || plain.contains('│')
+    plain.contains('╭')
+        || plain.contains('╮')
+        || plain.contains('╰')
+        || plain.contains('╯')
+        || plain.contains('├')
+        || plain.contains('┤')
+        || plain.contains('│')
+        || plain.contains('─')
 }
 
 fn rich_tui_data() -> ExitSummaryData {
@@ -164,51 +171,26 @@ fn assert_layout_invariants(data: &ExitSummaryData, cols: u16, color: bool) -> S
     for (idx, line) in lines.iter().enumerate() {
         let w = visible_width(line);
         assert!(
-            w <= usize::from(cols),
+            w <= usize::from(cols.max(1)),
             "line {idx} exceeded cols={cols} (got {w}): {:?}",
             strip_ansi(line)
         );
-        if cols >= 26 {
-            let expected_w = if cols >= 72 {
-                usize::from(cols.min(74))
-            } else {
-                usize::from(cols)
-            };
-            assert_eq!(
-                w,
-                expected_w,
-                "boxed line {idx} width mismatch at cols={cols}: {:?}",
-                strip_ansi(line)
-            );
-        }
     }
 
-    if cols >= 44 {
+    assert!(
+        !has_box_borders(&rendered),
+        "borderless editorial layout (cols={cols}) must never emit box borders or divider lines"
+    );
+
+    if cols >= LOGO_MIN_COLS {
         assert!(
             has_logo_glyphs(&rendered),
-            "Tier 1/2 (cols={cols}) must render half-block logo glyphs"
-        );
-        assert!(
-            has_box_borders(&rendered),
-            "Tier 1/2 (cols={cols}) must render rounded card borders"
-        );
-    } else if cols >= 26 {
-        assert!(
-            !has_logo_glyphs(&rendered),
-            "Tier 3 (cols={cols}) must hide pixel logo"
-        );
-        assert!(
-            has_box_borders(&rendered),
-            "Tier 3 (cols={cols}) must keep rounded card borders"
+            "editorial layout (cols={cols}) must render half-block logo glyphs"
         );
     } else {
         assert!(
             !has_logo_glyphs(&rendered),
-            "Tier 4 (cols={cols}) must hide pixel logo"
-        );
-        assert!(
-            !has_box_borders(&rendered),
-            "Tier 4 (cols={cols}) must omit box borders"
+            "ultra-narrow layout (cols={cols}) must hide pixel logo"
         );
     }
 
@@ -378,26 +360,40 @@ fn activity_continuation_lines_align_at_column_10_and_requests_fallback_works() 
     assert!(plain.contains("3 requests"));
     assert!(plain.contains("1.25M tok (1.25M in · 0 out) · $12.40"));
     let lines: Vec<&str> = plain.lines().collect();
-    // 找 Activity 及其续行（右栏内容起始于 `│ ` 后的列偏移）。
+    // 找 Activity 及其续行（左侧 2 列缩进 + 10 列标签列 = 12 列）。
     let activity_idx = lines
         .iter()
-        .position(|line| line.contains("Activity  "))
+        .position(|line| line.starts_with("  Activity  "))
         .expect("activity row present");
     let first_col = lines[activity_idx]
-        .chars()
-        .take_while(|_| true)
-        .collect::<String>()
         .split("+1 prompt")
         .next()
         .map(UnicodeWidthStr::width)
         .expect("+1 prompt start");
     let next_line = lines[activity_idx + 1];
-    // 左框(1) + 左栏(22) + 中线(1) + 右内边距(1) = 25 列。
-    assert_eq!(first_col - 25, 10);
-    let cont_slice: String = next_line.chars().skip(25).collect();
+    assert_eq!(first_col, 12);
     assert!(
-        cont_slice.starts_with("          +"),
-        "continuation line must indent 10 spaces: {next_line:?}"
+        next_line.starts_with("            +"),
+        "continuation line must indent 12 spaces (2 margin + 10 label): {next_line:?}"
+    );
+
+    // 宽屏下标题贴在像素标末行右下角基线，窄屏（cols=36）下回落至像素标下一行。
+    let wide_lines: Vec<&str> = plain.lines().collect();
+    let logo_last_row = wide_lines[usize::from(LOGO_ROWS)];
+    assert!(
+        has_logo_glyphs(logo_last_row) && logo_last_row.contains("lx-tui v0.1.0 · 18s"),
+        "wide editorial layout should place header on logo bottom baseline: {logo_last_row:?}"
+    );
+    let narrow_plain = strip_ansi(&format_exit_summary(&data, 36, false));
+    let narrow_lines: Vec<&str> = narrow_plain.lines().collect();
+    assert!(
+        has_logo_glyphs(narrow_lines[usize::from(LOGO_ROWS)])
+            && !narrow_lines[usize::from(LOGO_ROWS)].contains("lx-tui"),
+        "narrow layout should keep logo row clean"
+    );
+    assert!(
+        narrow_lines[usize::from(LOGO_ROWS) + 1].contains("lx-tui v0.1.0 · 18s"),
+        "narrow layout should place header below logo"
     );
 }
 
@@ -424,13 +420,13 @@ fn cost_wraps_to_next_line_when_same_line_overflows() {
         released_items: Vec::new(),
     };
 
-    // Tier 2 cols=60 -> content_w=56 -> value_w=46:
+    // Editorial cols=58 -> content_w=56 -> value_w=46:
     // "96k tok (82k in · 14k out · 24k cache)" (len 38 <= 46),
     // 但加上 " · $0.184" 后 len=47 > 46 -> 费用必须落到下一行！
-    let plain = strip_ansi(&format_exit_summary(&data, 60, false));
+    let plain = strip_ansi(&format_exit_summary(&data, 58, false));
     assert!(plain.contains("96k tok (82k in · 14k out · 24k cache)"));
     assert!(!plain.contains("cache) · $0.184"));
-    assert!(plain.contains("          $0.184"));
+    assert!(plain.contains("            $0.184"));
 }
 
 #[test]

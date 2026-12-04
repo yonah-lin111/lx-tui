@@ -1,5 +1,6 @@
 /target
 .worktrees/
+.DS_Store
 
 .codegraph/
 # 手工验证后台任务功能时留下的临时脚本与日志（不要提交）
