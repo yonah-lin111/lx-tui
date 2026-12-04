@@ -195,13 +195,24 @@ async fn wait_any_returns_on_first_completion_and_stop_cancel_effects_kill_child
         &persistence
     ));
     assert!(!streams.hybrid.runs.contains_key(&slow_id));
-    for _ in 0..40 {
-        if !crate::platform::process_group_has_members(slow_pid) {
-            break;
+    let fast_pid = streams
+        .hybrid
+        .runs
+        .get(&fast_id)
+        .and_then(|h| h.client.pid())
+        .expect("fast pid");
+    if slow_pid != fast_pid {
+        for _ in 0..40 {
+            if !crate::platform::process_group_has_members(slow_pid) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        assert!(!crate::platform::process_group_has_members(slow_pid));
+    } else {
+        // fast 与 slow 复用同一共享 ACP 子进程：仅停止 slow 时进程必须为 fast 保持存活。
+        assert!(crate::platform::process_group_has_members(fast_pid));
     }
-    assert!(!crate::platform::process_group_has_members(slow_pid));
     let slow_db = fixture
         .reopen()
         .get_external_run(fixture.workspace(), &key.session, &slow_id)
@@ -209,13 +220,7 @@ async fn wait_any_returns_on_first_completion_and_stop_cancel_effects_kill_child
         .expect("record");
     assert_eq!(slow_db.status, "interrupted");
 
-    // 通过 Effect::CancelExternalAgents 清理剩余 idle 实例（fast）。
-    let fast_pid = streams
-        .hybrid
-        .runs
-        .get(&fast_id)
-        .and_then(|h| h.client.pid())
-        .expect("fast pid");
+    // 通过 Effect::CancelExternalAgents 清理剩余 idle 实例（fast），共享进程租约归零后应干净退出。
     state
         .effects
         .push(crate::app::effects::Effect::CancelExternalAgents {

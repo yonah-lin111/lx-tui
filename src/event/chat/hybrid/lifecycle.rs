@@ -309,6 +309,7 @@ fn interrupt(
 
     crate::app::update::apply_external_run_update(state, pane, &parent_session, view);
     crate::app::update::request_external_cards_refresh(state, pane);
+    stream::enforce_idle_cap(state, streams, persistence);
 
     let _ = reply.send(Ok(HybridOutcome::Interrupted {
         agent_id,

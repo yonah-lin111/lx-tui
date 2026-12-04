@@ -10,6 +10,7 @@ pub(crate) mod elicitation;
 pub(crate) mod lifecycle;
 pub(crate) mod model;
 pub(crate) mod permission;
+pub(crate) mod pool;
 pub(crate) mod snapshot;
 pub(crate) mod spawn_resume;
 pub(crate) mod stream;
@@ -250,6 +251,8 @@ pub(crate) struct HybridRuntimeStore {
     pub(crate) configured_defaults: Option<HashMap<String, String>>,
     /// 是否已发起过后台目录模型探测（避免每帧重复 spawn 子进程）。
     pub(crate) catalog_probe_started: bool,
+    /// 同 `(provider, canonical_cwd)` 共享 ACP 子进程池。
+    pub(crate) client_pool: pool::AcpClientPool,
 }
 
 impl HybridRuntimeStore {
@@ -507,6 +510,8 @@ pub(crate) fn handle_cancel_external_agents(
 
 /// 外部 ACP 实例连续空闲自动关闭阈值（15 分钟）。
 pub(crate) const EXTERNAL_IDLE_TTL: Duration = Duration::from_secs(15 * 60);
+/// 全局最多同时保留的 `Idle` 外部 ACP 实例数（超出时按 LRU 淘汰最久未用实例并落库 `completed`）。
+pub(crate) const MAX_IDLE_EXTERNAL_AGENTS: usize = 4;
 
 /// 计算下一次需要唤醒事件循环回收空闲外部实例的截止时刻。
 pub(crate) fn next_idle_reap_deadline(streams: &ChatStreams) -> Option<Instant> {
@@ -555,8 +560,9 @@ pub(crate) async fn shutdown_all_for_exit(
     }
 
     let mut handles: Vec<ExternalRunHandle> = streams.hybrid.runs.drain().map(|(_, h)| h).collect();
+    let pool_clients = streams.hybrid.client_pool.drain_all_clients();
     let count = handles.len();
-    if count == 0 {
+    if count == 0 && pool_clients.is_empty() {
         return 0;
     }
 
@@ -603,18 +609,40 @@ pub(crate) async fn shutdown_all_for_exit(
         }
     }
 
-    let mut clients = Vec::with_capacity(handles.len());
+    // 按 Arc 指针去重底层共享 ACP 客户端：先取消该客户端上所有活跃会话，再并行关闭每个唯一子进程。
+    let mut sessions_by_client: HashMap<usize, (Arc<AcpClient>, Vec<String>)> = HashMap::new();
     for handle in handles {
         let _ = handle.interaction_paused.send_replace(false);
         let _ = handle.done.send_replace(true);
-        clients.push((handle.client, handle.acp_session_id));
+        let ptr = Arc::as_ptr(&handle.client) as usize;
+        sessions_by_client
+            .entry(ptr)
+            .or_insert_with(|| (Arc::clone(&handle.client), Vec::new()))
+            .1
+            .push(handle.acp_session_id);
+    }
+    for client in pool_clients {
+        let ptr = Arc::as_ptr(&client) as usize;
+        sessions_by_client
+            .entry(ptr)
+            .or_insert_with(|| (client, Vec::new()));
     }
 
     let mut set = tokio::task::JoinSet::new();
-    let tracked: Vec<Arc<AcpClient>> = clients.iter().map(|(c, _)| Arc::clone(c)).collect();
-    for (client, acp_session_id) in clients {
+    let tracked: Vec<Arc<AcpClient>> = sessions_by_client
+        .values()
+        .map(|(c, _)| Arc::clone(c))
+        .collect();
+    for (_, (client, sids)) in sessions_by_client {
         set.spawn(async move {
-            client.shutdown(Some(&acp_session_id)).await;
+            if sids.len() == 1 {
+                client.shutdown(Some(&sids[0])).await;
+            } else {
+                for sid in &sids {
+                    let _ = client.session_cancel(sid);
+                }
+                client.shutdown(None).await;
+            }
         });
     }
 

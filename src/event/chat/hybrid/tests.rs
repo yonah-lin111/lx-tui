@@ -4,6 +4,7 @@ mod elicitation;
 mod lifecycle;
 mod model;
 mod permissions;
+mod pool_and_lru;
 mod wait;
 
 use std::path::{Path, PathBuf};
@@ -141,6 +142,7 @@ loaded_session = None
 session_counter = 0
 current_model = ""
 current_effort = "default"
+held_prompts = {{}}
 
 while True:
     raw = sys.stdin.readline()
@@ -243,20 +245,7 @@ while True:
             send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
         elif text == "hold":
             send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": "partial before interrupt"}}}})
-            while True:
-                raw2 = sys.stdin.readline()
-                if not raw2:
-                    break
-                msg2 = json.loads(raw2.strip())
-                m2 = msg2.get("method")
-                if m2 == "session/cancel":
-                    record("cancel")
-                    send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "cancelled"}}}})
-                    break
-                elif m2 == "session/close":
-                    send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "cancelled"}}}})
-                    send({{"jsonrpc": "2.0", "id": msg2.get("id"), "result": {{}}}})
-                    sys.exit(0)
+            held_prompts[sid] = rpc_id
         elif text.startswith("slow:"):
             delay_s = float(text.split(":", 1)[1])
             deadline = time.monotonic() + delay_s
@@ -339,7 +328,17 @@ while True:
         else:
             send_update(sid, {{"sessionUpdate": "agent_message_chunk", "content": {{"type": "text", "text": f"echo:{{text}}"}}}})
             send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{"stopReason": "end_turn"}}}})
+    elif method == "session/cancel":
+        sid = params.get("sessionId", "")
+        record("cancel")
+        pending_id = held_prompts.pop(sid, None)
+        if pending_id is not None:
+            send({{"jsonrpc": "2.0", "id": pending_id, "result": {{"stopReason": "cancelled"}}}})
     elif method == "session/close":
+        sid = params.get("sessionId", "")
+        pending_id = held_prompts.pop(sid, None)
+        if pending_id is not None:
+            send({{"jsonrpc": "2.0", "id": pending_id, "result": {{"stopReason": "cancelled"}}}})
         record("close")
         send({{"jsonrpc": "2.0", "id": rpc_id, "result": {{}}}})
 "#,

@@ -24,12 +24,15 @@ const MAX_STDERR_LINE_CHARS: usize = 512;
 pub(super) type PendingMap = Arc<StdMutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 pub(super) type SharedWriteTx = Arc<StdMutex<Option<mpsc::UnboundedSender<String>>>>;
 pub(super) type SharedStderrTail = Arc<StdMutex<VecDeque<String>>>;
+/// 多会话复用时的 `acp_session_id -> event_tx` 路由表。
+pub(super) type SessionRouters = Arc<StdMutex<HashMap<String, mpsc::UnboundedSender<AcpEvent>>>>;
 
 pub(super) struct StdoutReaderCtx {
     pub(super) stdout: ChildStdout,
     pub(super) write_tx: SharedWriteTx,
     pub(super) pending: PendingMap,
     pub(super) event_tx: mpsc::UnboundedSender<AcpEvent>,
+    pub(super) session_routers: SessionRouters,
     pub(super) shutdown_rx: watch::Receiver<bool>,
     pub(super) child: Arc<AsyncMutex<Option<Child>>>,
     pub(super) guard_pid: Arc<AtomicU32>,
@@ -87,7 +90,7 @@ pub(super) async fn run_stdout_reader(ctx: StdoutReaderCtx) {
             Ok(IncomingMessage::Notification { method, params }) => {
                 if method == "session/update" {
                     if let Some(event) = protocol::parse_session_update(&params) {
-                        let _ = ctx.event_tx.send(event);
+                        dispatch_session_event(&ctx.session_routers, &ctx.event_tx, event);
                     }
                 } else if matches!(
                     method.as_str(),
@@ -95,14 +98,17 @@ pub(super) async fn run_stdout_reader(ctx: StdoutReaderCtx) {
                 ) && let Some(elicitation_id) =
                     elicitation::parse_elicitation_complete(&params)
                 {
-                    let _ = ctx
-                        .event_tx
-                        .send(AcpEvent::ElicitationCompleted { elicitation_id });
+                    dispatch_elicitation_completed(
+                        &ctx.session_routers,
+                        &ctx.event_tx,
+                        elicitation_id,
+                    );
                 }
             }
             Ok(IncomingMessage::Request { id, method, params }) => {
                 handle_agent_request(
                     &ctx.write_tx,
+                    &ctx.session_routers,
                     &ctx.event_tx,
                     &ctx.shutdown_rx,
                     id,
@@ -154,11 +160,102 @@ pub(super) async fn run_stdout_reader(ctx: StdoutReaderCtx) {
     // 避免此处抢先发出 `exit_code: None`。
     if !*ctx.shutdown_rx.borrow() && !ctx.exit_emitted.swap(true, Ordering::AcqRel) {
         let stderr_tail = read_stderr_tail(&ctx.stderr_tail);
-        let _ = ctx.event_tx.send(AcpEvent::ProcessExited {
-            exit_code: exit_code.flatten(),
+        dispatch_process_exited(
+            &ctx.session_routers,
+            &ctx.event_tx,
+            exit_code.flatten(),
             stderr_tail,
+        );
+    }
+}
+
+/// 将带 `session_id` 的流式事件优先投递至对应会话路由，未注册时回退单会话默认通道。
+fn dispatch_session_event(
+    routers: &SessionRouters,
+    fallback: &mpsc::UnboundedSender<AcpEvent>,
+    event: AcpEvent,
+) {
+    let session_id = match &event {
+        AcpEvent::ThoughtChunk { session_id, .. }
+        | AcpEvent::TextChunk { session_id, .. }
+        | AcpEvent::ToolCallStart { session_id, .. }
+        | AcpEvent::ToolCallUpdate { session_id, .. }
+        | AcpEvent::RetryNotice { session_id, .. }
+        | AcpEvent::ModelConfigUpdated { session_id, .. } => Some(session_id.as_str()),
+        _ => None,
+    };
+    if let Some(sid) = session_id
+        && let Some(tx) = routers.lock().ok().and_then(|map| map.get(sid).cloned())
+    {
+        let _ = tx.send(event);
+        return;
+    }
+    let _ = fallback.send(event);
+}
+
+/// 将 `ElicitationCompleted` 广播给所有已注册会话（未注册时回退默认通道）。
+fn dispatch_elicitation_completed(
+    routers: &SessionRouters,
+    fallback: &mpsc::UnboundedSender<AcpEvent>,
+    elicitation_id: String,
+) {
+    let targets: Vec<_> = routers
+        .lock()
+        .ok()
+        .map(|map| map.values().cloned().collect())
+        .unwrap_or_default();
+    if targets.is_empty() {
+        let _ = fallback.send(AcpEvent::ElicitationCompleted { elicitation_id });
+        return;
+    }
+    for tx in targets {
+        let _ = tx.send(AcpEvent::ElicitationCompleted {
+            elicitation_id: elicitation_id.clone(),
         });
     }
+}
+
+/// 将 `ProcessExited` 广播给所有已注册会话并清空路由表（未注册时回退默认通道）。
+pub(super) fn dispatch_process_exited(
+    routers: &SessionRouters,
+    fallback: &mpsc::UnboundedSender<AcpEvent>,
+    exit_code: Option<i32>,
+    stderr_tail: Option<String>,
+) {
+    let targets: Vec<_> = routers
+        .lock()
+        .ok()
+        .map(|mut map| map.drain().map(|(_, tx)| tx).collect())
+        .unwrap_or_default();
+    if targets.is_empty() {
+        let _ = fallback.send(AcpEvent::ProcessExited {
+            exit_code,
+            stderr_tail,
+        });
+        return;
+    }
+    for tx in targets {
+        let _ = tx.send(AcpEvent::ProcessExited {
+            exit_code,
+            stderr_tail: stderr_tail.clone(),
+        });
+    }
+}
+
+fn send_routed_event(
+    routers: &SessionRouters,
+    fallback: &mpsc::UnboundedSender<AcpEvent>,
+    session_id: &str,
+    event: AcpEvent,
+) -> bool {
+    if let Some(tx) = routers
+        .lock()
+        .ok()
+        .and_then(|map| map.get(session_id).cloned())
+    {
+        return tx.send(event).is_ok();
+    }
+    fallback.send(event).is_ok()
 }
 
 pub(super) fn fail_all_pending(pending: &PendingMap, reason: &str) {
@@ -182,6 +279,7 @@ pub(super) fn read_stderr_tail(tail: &SharedStderrTail) -> Option<String> {
 
 fn handle_agent_request(
     write_tx: &SharedWriteTx,
+    session_routers: &SessionRouters,
     event_tx: &mpsc::UnboundedSender<AcpEvent>,
     shutdown_rx: &watch::Receiver<bool>,
     id: Value,
@@ -191,14 +289,17 @@ fn handle_agent_request(
     match method {
         "session/request_permission" => {
             let request = protocol::parse_permission_request(id.clone(), params);
+            let session_id = request.session_id.clone();
             let (reply_tx, reply_rx) = oneshot::channel();
-            if event_tx
-                .send(AcpEvent::PermissionAsked {
+            if !send_routed_event(
+                session_routers,
+                event_tx,
+                &session_id,
+                AcpEvent::PermissionAsked {
                     request,
                     reply: reply_tx,
-                })
-                .is_err()
-            {
+                },
+            ) {
                 if let Ok(line) = encode_permission_outcome(&id, &AcpPermissionDecision::Cancelled)
                 {
                     send_shared_line(write_tx, line);
@@ -230,15 +331,18 @@ fn handle_agent_request(
                     return;
                 }
             };
+            let session_id = request.session_id.clone().unwrap_or_default();
 
             let (reply_tx, reply_rx) = oneshot::channel();
-            if event_tx
-                .send(AcpEvent::ElicitationAsked {
+            if !send_routed_event(
+                session_routers,
+                event_tx,
+                &session_id,
+                AcpEvent::ElicitationAsked {
                     request,
                     reply: reply_tx,
-                })
-                .is_err()
-            {
+                },
+            ) {
                 if let Ok(line) = encode_elicitation_decision(&id, &AcpElicitationDecision::Cancel)
                 {
                     send_shared_line(write_tx, line);

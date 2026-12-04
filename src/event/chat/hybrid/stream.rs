@@ -339,6 +339,7 @@ pub(crate) fn handle_turn_finished(
 
             crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
             crate::app::update::request_external_cards_refresh(state, view_pane);
+            enforce_idle_cap(state, streams, persistence);
             true
         }
         Err(err) => {
@@ -618,6 +619,65 @@ pub(crate) fn handle_cancel_external_agents(
     changed
 }
 
+/// 全局 `Idle` 实例数上限兜底（LRU 淘汰）：当全进程空闲外部实例超过 [`super::MAX_IDLE_EXTERNAL_AGENTS`] 时，
+/// 自动关闭最久未用的空闲实例并落库 `completed`（冻结在最后活跃时间，后续可 `resume` 恢复）。
+pub(crate) fn enforce_idle_cap(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+) -> bool {
+    enforce_idle_cap_with_limit(state, streams, persistence, super::MAX_IDLE_EXTERNAL_AGENTS)
+}
+
+/// 可指定上限的全局 `Idle` LRU 淘汰（便于单测确定性验证）。
+pub(crate) fn enforce_idle_cap_with_limit(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    max_idle: usize,
+) -> bool {
+    let mut idle_candidates: Vec<(Option<Instant>, i64, String)> = streams
+        .hybrid
+        .runs
+        .values()
+        .filter(|h| h.status == ExternalAgentStatus::Idle && h.waiting_interaction.is_none())
+        .map(|h| (h.idle_since, h.last_active_at_ms, h.agent_id.clone()))
+        .collect();
+
+    if idle_candidates.len() <= max_idle {
+        return false;
+    }
+
+    idle_candidates.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let evict_count = idle_candidates.len().saturating_sub(max_idle);
+
+    for (_, _, id) in idle_candidates.into_iter().take(evict_count) {
+        let Some(handle) = streams.hybrid.runs.remove(&id) else {
+            continue;
+        };
+        let completed_at = handle.last_active_at_ms.max(handle.started_at_ms);
+        tracing::info!(
+            target: "lx::hybrid",
+            agent_id = %id,
+            provider = %handle.provider,
+            max_idle,
+            "evicted oldest idle external ACP agent due to global idle cap"
+        );
+        let (view_pane, view_session, view) = finalize_removed_handle_at(
+            state,
+            streams,
+            persistence,
+            handle,
+            ExternalAgentStatus::Completed,
+            None,
+            completed_at,
+        );
+        broadcast_external_run_update(state, view_pane, &view_session, view);
+    }
+
+    true
+}
+
 /// 回收连续空闲超过 `ttl` 且无挂起人工交互的外部 ACP 实例：
 /// 落库 `completed`（`completed_at_ms` 冻结在最后活跃时间）并后台优雅关闭子进程。
 pub(crate) fn reap_idle_external_agents_with_ttl(
@@ -759,10 +819,19 @@ pub(crate) fn finalize_removed_handle_at(
     let view = handle.to_run_view();
     let pane = handle.parent_pane;
     let parent_session = handle.parent_session;
+    let provider = handle.provider;
+    let cwd = handle.cwd;
     let client = handle.client;
     let acp_session_id = handle.acp_session_id;
+    let pool = streams.hybrid.client_pool.clone();
     tokio::spawn(async move {
-        client.shutdown(Some(&acp_session_id)).await;
+        pool.release_session(
+            &provider,
+            std::path::Path::new(&cwd),
+            client,
+            Some(&acp_session_id),
+        )
+        .await;
     });
 
     (pane, parent_session, view)

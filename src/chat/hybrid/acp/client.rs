@@ -10,7 +10,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -20,8 +20,9 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use self::io::{
-    PendingMap, SharedStderrTail, SharedWriteTx, StdoutReaderCtx, fail_all_pending,
-    read_stderr_tail, run_stderr_reader, run_stdout_reader, run_writer,
+    PendingMap, SessionRouters, SharedStderrTail, SharedWriteTx, StdoutReaderCtx,
+    dispatch_process_exited, fail_all_pending, read_stderr_tail, run_stderr_reader,
+    run_stdout_reader, run_writer,
 };
 use super::protocol::{self, encode_notification, encode_request};
 use super::{AcpCapabilities, AcpEvent, AcpModelConfig};
@@ -104,6 +105,9 @@ pub struct AcpClient {
     next_id: AtomicU64,
     capabilities: AcpCapabilities,
     event_tx: mpsc::UnboundedSender<AcpEvent>,
+    session_routers: SessionRouters,
+    /// 进程池租约计数（持有中的会话/在途初始化数量，归零时方可安全回收进程）。
+    session_leases: AtomicUsize,
     shutdown_tx: watch::Sender<bool>,
     exit_emitted: Arc<AtomicBool>,
     reaped_exit_code: Arc<StdMutex<Option<Option<i32>>>>,
@@ -168,6 +172,7 @@ impl AcpClient {
         let exit_emitted = Arc::new(AtomicBool::new(false));
         let reaped_exit_code = Arc::new(StdMutex::new(None));
         let stderr_tail: SharedStderrTail = Arc::new(StdMutex::new(VecDeque::new()));
+        let session_routers: SessionRouters = Arc::new(StdMutex::new(HashMap::new()));
 
         let writer_handle = tokio::spawn(run_writer(stdin, rx));
         let stderr_handle = tokio::spawn(run_stderr_reader(stderr, Arc::clone(&stderr_tail)));
@@ -176,6 +181,7 @@ impl AcpClient {
             write_tx: Arc::clone(&write_tx),
             pending: Arc::clone(&pending),
             event_tx: event_tx.clone(),
+            session_routers: Arc::clone(&session_routers),
             shutdown_rx,
             child: Arc::clone(&child_arc),
             guard_pid: guard.shared_pid(),
@@ -193,6 +199,8 @@ impl AcpClient {
             next_id: AtomicU64::new(0),
             capabilities: AcpCapabilities::default(),
             event_tx,
+            session_routers,
+            session_leases: AtomicUsize::new(0),
             shutdown_tx,
             exit_emitted,
             reaped_exit_code,
@@ -419,6 +427,77 @@ impl AcpClient {
         Ok(())
     }
 
+    /// 注册单个 ACP 会话的事件路由（用于多会话复用同一 ACP 子进程）。
+    pub fn register_session(&self, session_id: &str, tx: mpsc::UnboundedSender<AcpEvent>) {
+        if let Ok(mut map) = self.session_routers.lock() {
+            map.insert(session_id.to_string(), tx);
+        }
+    }
+
+    /// 注销单个 ACP 会话的事件路由。
+    pub fn unregister_session(&self, session_id: &str) -> bool {
+        self.session_routers
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(session_id))
+            .is_some()
+    }
+
+    /// 当前已注册的复用会话数量。
+    pub fn active_session_count(&self) -> usize {
+        self.session_routers.lock().ok().map_or(0, |map| map.len())
+    }
+
+    /// 增加进程池租约计数（由进程池在锁内调用）。
+    pub fn acquire_lease(&self) -> usize {
+        self.session_leases.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// 减少进程池租约计数（下限为 0），返回释放后的剩余租约数。
+    pub fn release_lease(&self) -> usize {
+        let mut current = self.session_leases.load(Ordering::Acquire);
+        loop {
+            if current == 0 {
+                return 0;
+            }
+            match self.session_leases.compare_exchange(
+                current,
+                current - 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return current - 1,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    /// 当前进程池租约计数。
+    pub fn lease_count(&self) -> usize {
+        self.session_leases.load(Ordering::Acquire)
+    }
+
+    /// 底层 ACP 子进程是否仍然存活且写通道可用。
+    pub fn is_alive(&self) -> bool {
+        !self.exit_emitted.load(Ordering::Acquire)
+            && !*self.shutdown_tx.borrow()
+            && self.write_tx.lock().ok().is_some_and(|g| g.is_some())
+    }
+
+    /// 仅关闭单个 ACP 会话而不终止共享子进程（发送 `session/cancel` + 有界 `session/close` 并注销路由）。
+    pub async fn close_session_only(&self, session_id: &str) {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return;
+        }
+        self.unregister_session(sid);
+        if !self.is_alive() {
+            return;
+        }
+        let _ = self.session_cancel(sid);
+        let _ = tokio::time::timeout(SHUTDOWN_CLOSE_TIMEOUT, self.session_close(sid)).await;
+    }
+
     /// 5 步防孤儿关闭：
     /// 1. 若有活跃会话先发 `session/cancel` 并唤醒挂起权限回传 `cancelled`；
     /// 2. 800ms 超时内尝试 `session/close`；
@@ -493,10 +572,12 @@ impl AcpClient {
                     .flatten()
             });
             let stderr_tail = read_stderr_tail(&self.stderr_tail);
-            let _ = self.event_tx.send(AcpEvent::ProcessExited {
+            dispatch_process_exited(
+                &self.session_routers,
+                &self.event_tx,
                 exit_code,
                 stderr_tail,
-            });
+            );
         }
     }
 
