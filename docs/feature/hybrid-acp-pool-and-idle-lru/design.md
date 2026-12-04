@@ -3,7 +3,7 @@
 - **特性目录**：`docs/feature/hybrid-acp-pool-and-idle-lru/`
 - **关联文档**：[`task.md`](task.md) · [`review.md`](review.md)
 - **目标范围**：`src/chat/hybrid/acp/`、`src/event/chat/hybrid/`
-- **当前状态**：**已实现（含全量 Code Review P1～P3 修复）**
+- **当前状态**：**已完成并合并至 `dev`（含全量 Code Review P1～P3 修复）**
 
 ---
 

@@ -1,6 +1,6 @@
 # Hybrid 共享 ACP 进程池与全局 Idle LRU 淘汰 — 任务清单 (`task.md`)
 
-- **状态**：已完成（含全量 Code Review P1～P3 修复与回归测试）
+- **状态**：已完成并合并至 `dev`（含全量 Code Review P1～P3 修复与回归测试）
 - **设计依据**：[`design.md`](design.md) · [`review.md`](review.md)
 
 ---
