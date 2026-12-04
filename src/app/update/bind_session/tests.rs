@@ -185,10 +185,10 @@ fn unbind_agent_session_keeps_running_process_and_removes_titleless_exited_item(
         );
     }
 
-    // 1. 右键菜单应包含 Bind session 与 Unbind session。
+    // 1. 已绑定 session 时，右键菜单互斥展示 Unbind session（不重复出现 Bind session）。
     open_agent_menu(&mut state, 0, (0, 0));
     if let Some(Overlay::Menu(menu)) = state.overlay.as_ref() {
-        assert!(menu.commands.contains(&MenuCommand::BindAgentSession));
+        assert!(!menu.commands.contains(&MenuCommand::BindAgentSession));
         assert!(menu.commands.contains(&MenuCommand::UnbindAgentSession));
     } else {
         panic!("expected agent menu");

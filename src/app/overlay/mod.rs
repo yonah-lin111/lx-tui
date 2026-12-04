@@ -611,10 +611,6 @@ pub enum MenuCommand {
     BindAgentWorktree,
     /// 侧栏 Agents：解除 git worktree 绑定（行内二次确认）。
     UnbindAgentWorktree,
-    /// 侧栏 Agents：在新工作区打开已绑定的 git worktree。
-    OpenAgentWorktree,
-    /// 侧栏 Agents：复制已绑定 git worktree 的绝对路径。
-    CopyAgentWorktreePath,
     /// 侧栏 Agents：原地杀掉并重启终端外部 CLI Agent 的 PTY 进程（行内二次确认）。
     RestartAgent,
     /// 侧栏 Agents：关闭条目（关闭所属窗格/标签）。

@@ -56,7 +56,10 @@ fn restart_agent_menu_requires_confirm_and_resets_terminal_preserving_title_and_
         .iter()
         .position(|c| *c == MenuCommand::RestartAgent)
         .expect("RestartAgent in terminal agent menu");
-    assert_eq!(restart_pos, 1, "Restart comes right after NewAgent");
+    assert_eq!(
+        restart_pos, 3,
+        "Restart follows EditAgentTitle, RemoveAgentTitle and BindAgentSession"
+    );
     menu.selected = restart_pos;
 
     // First activation arms inline confirmation and keeps menu open.

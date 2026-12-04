@@ -825,3 +825,44 @@ fn sync_agent_with_prompt_clears_compact_restore_collapsed_flags() {
     assert!(!restore.panes_collapsed);
     assert!(!restore.prompt_collapsed);
 }
+
+#[test]
+fn agent_item_double_click_respects_window_and_identity() {
+    use std::time::{Duration, Instant};
+
+    let mut state = AppState::demo();
+    let pane_a = PaneId::from_raw_for_test(10);
+    let pane_b = PaneId::from_raw_for_test(11);
+    let t0 = Instant::now();
+
+    assert!(!agent_item_double_click(&mut state, pane_a, t0));
+    assert!(agent_item_double_click(
+        &mut state,
+        pane_a,
+        t0 + Duration::from_millis(400)
+    ));
+    // 双击命中后复位记录，第三次紧跟点击不得再误判为双击。
+    assert!(!agent_item_double_click(
+        &mut state,
+        pane_a,
+        t0 + Duration::from_millis(450)
+    ));
+    // 超过 400ms 窗口不触发双击。
+    assert!(!agent_item_double_click(
+        &mut state,
+        pane_a,
+        t0 + Duration::from_millis(851)
+    ));
+    // 不同 pane 或不同工作区不互判为双击。
+    assert!(!agent_item_double_click(
+        &mut state,
+        pane_b,
+        t0 + Duration::from_millis(900)
+    ));
+    state.active_workspace = 1;
+    assert!(!agent_item_double_click(
+        &mut state,
+        pane_b,
+        t0 + Duration::from_millis(950)
+    ));
+}

@@ -129,9 +129,6 @@ pub(crate) fn targets(
     if let Some(area) = left_panel::add_workspace_button(view) {
         targets.push((TooltipTarget::AddWorkspace, area));
     }
-    for (index, area) in left_panel::agent_sync_rects(view, state) {
-        targets.push((TooltipTarget::AgentPromptSync { index }, area));
-    }
     if let Some(area) = ui::web_button(view, state) {
         targets.push((TooltipTarget::SidebarWeb, area));
     }

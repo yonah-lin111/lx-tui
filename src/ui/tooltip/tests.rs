@@ -532,7 +532,7 @@ fn target_at_returns_none_in_compact_mode() {
 }
 
 #[test]
-fn hits_agent_and_prompt_sync_buttons_and_flips_tooltip_hints() {
+fn hits_prompt_sync_button_and_flips_tooltip_hint() {
     use crate::app::prompt::{PromptItem, PromptPageId};
     use crate::app::state::{AgentPromptRef, AgentTitleOverride};
     use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
@@ -566,26 +566,7 @@ fn hits_agent_and_prompt_sync_buttons_and_flips_tooltip_hints() {
             }),
         );
 
-    // 1. 仅左侧绑定（右侧未打开该页）：左侧 `[⇄]` 命中 `AgentPromptSync { index: 0 }`，文案为 sync 动作。
-    let view = view_for(&state);
-    let left_rects = left_panel::agent_sync_rects(&view, &state);
-    assert_eq!(left_rects.len(), 1);
-    let (idx, left_rect) = left_rects[0];
-    assert_eq!(idx, 0);
-    assert_eq!(
-        target_at(&view, &state, SCREEN, left_rect.x, left_rect.y),
-        Some(TooltipTarget::AgentPromptSync { index: 0 })
-    );
-    assert_eq!(
-        target_at(&view, &state, SCREEN, left_rect.x + 2, left_rect.y),
-        Some(TooltipTarget::AgentPromptSync { index: 0 })
-    );
-    assert_eq!(
-        text::tooltip_hint(TooltipTarget::AgentPromptSync { index: 0 }, &state),
-        "sync with bound prompt"
-    );
-
-    // 2. 右侧打开绑定页但主区切去新标签页：右侧 `[⇄]` 命中 `PromptAgentSync`，文案为 sync 动作。
+    // 1. 右侧打开绑定页但主区切去新标签页：右侧 `[⇄]` 命中 `PromptAgentSync`，文案为 sync 动作。
     assert!(crate::app::update::open_prompt_page(
         &mut state,
         7,
@@ -604,12 +585,8 @@ fn hits_agent_and_prompt_sync_buttons_and_flips_tooltip_hints() {
         "sync with bound agent"
     );
 
-    // 3. 切回绑定标签页（两侧 Synced）：两边 tooltip 文案同步翻转为 focus 对端。
+    // 2. 切回绑定标签页（两侧 Synced）：右侧 tooltip 文案同步翻转为 focus 对端。
     crate::app::update::switch_tab(&mut state, 0);
-    assert_eq!(
-        text::tooltip_hint(TooltipTarget::AgentPromptSync { index: 0 }, &state),
-        "focus bound prompt"
-    );
     assert_eq!(
         text::tooltip_hint(TooltipTarget::PromptAgentSync, &state),
         "focus bound agent"

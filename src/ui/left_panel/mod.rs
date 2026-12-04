@@ -9,8 +9,8 @@ pub(super) use agents::agents_button_area;
 use agents::render_agents_header;
 pub use agents::{
     AgentListItem, VisibleAgentSlot, agent_item_height, agent_item_index_at, agent_items,
-    agent_list_rows, agent_scrollbar, agent_sync_at, agent_sync_rects, agent_target_at,
-    agents_blank_at, agents_list_height, agents_section_at, render_agents, visible_agent_slots,
+    agent_list_rows, agent_scrollbar, agent_target_at, agents_blank_at, agents_list_height,
+    agents_section_at, render_agents, visible_agent_slots,
 };
 #[cfg(test)]
 use agents::{agent_content_rect, agent_scrollbar_for};

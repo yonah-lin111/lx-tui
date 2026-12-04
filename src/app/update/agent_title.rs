@@ -20,6 +20,21 @@ use super::prompt::prompt_recent_rows_for_workspace;
 /// 防抖时长：右侧 Prompt 标题编辑停止 300ms 后同步到左侧绑定 Agent。
 pub const AGENT_TITLE_SYNC_DELAY: Duration = Duration::from_millis(300);
 
+/// 左侧 Agents 条目双击判定窗口（与历史工作区双击窗口保持一致）。
+const AGENT_ITEM_DOUBLE_CLICK_WINDOW: Duration = Duration::from_millis(400);
+
+/// 登记左侧 Agents 条目左键点击并判定是否构成双击；双击命中后复位点击记录。
+///
+/// 以 `(active_workspace, pane_id)` 为身份标识，滚动或条目重排不会把不同条目误判为双击。
+pub fn agent_item_double_click(state: &mut AppState, pane: PaneId, now: Instant) -> bool {
+    let identity = (state.active_workspace, pane);
+    let double = state.agent_row_click.is_some_and(|(last, at)| {
+        last == identity && now.saturating_duration_since(at) <= AGENT_ITEM_DOUBLE_CLICK_WINDOW
+    });
+    state.agent_row_click = (!double).then_some((identity, now));
+    double
+}
+
 /// 会话身份变化后关闭指向该窗格的 Agent 菜单/标题弹窗，避免动作落到新会话。
 pub fn close_agent_overlays_for_pane(state: &mut AppState, pane: PaneId) {
     let targeted = match state.overlay.as_ref() {
@@ -494,8 +509,8 @@ pub fn open_bound_agent_for_prompt(
     super::pane::focus_agent_pane(state, pane_id)
 }
 
-/// 点击左侧 Agents 条目的 `[⇄]` 按钮或右键 `Sync prompt`：立刻同步激活该 Agent 窗格并
-/// 在右侧打开其绑定的 Prompt 页，最终将键盘焦点交给右侧 Prompt 编辑器。
+/// 按条目索引同步激活 Agent 窗格与绑定 Prompt 页（仅测试兼容）。
+#[cfg(test)]
 pub fn sync_agent_with_prompt(state: &mut AppState, index: usize) -> bool {
     let Some(entry) = state.agent_entries().get(index).copied() else {
         return false;
@@ -510,7 +525,7 @@ pub fn sync_agent_with_prompt(state: &mut AppState, index: usize) -> bool {
 }
 
 /// 按显式 `(workspace, tab, pane, kind)` 同步 Agent 窗格与绑定 Prompt 页；
-/// 供左侧 `[⇄]` 按钮与 Agent 右键菜单 `Sync prompt` 共用。
+/// 供左侧 Agents 条目双击与 Agent 右键菜单 `Sync prompt` 共用。
 pub fn sync_agent_target_with_prompt(
     state: &mut AppState,
     workspace: usize,

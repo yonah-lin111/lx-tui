@@ -12,9 +12,10 @@ use super::super::new_agent::open_new_agent_dialog;
 use super::super::workspace::create_tab;
 use super::{close_pane, close_tab};
 
-/// 打开 Agents 条目右键菜单：
-/// `New agent` / `Restart` / `Bind session` / 可选 `Unbind session` / `Edit title`
-/// / 可选 `Sync prompt` / 可选 `Unbind recent` or `Remove title` / `Close`。
+/// 打开 Agents 条目右键菜单（5~7 项精简顺序）：
+/// 可选 `Sync prompt`（置顶） / `Edit title` / 可选 `Unbind recent` or `Remove title`
+/// / 互斥 Session（`Bind` or `Unbind`） / 互斥 Worktree（`Bind` or `Unbind`）
+/// / 可选 `Restart` / `Close`。
 pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     let Some(entry) = state.agent_entries().get(index).copied() else {
         return;
@@ -32,36 +33,33 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     } else {
         state.agent_title_has_binding(entry.pane_id, entry.kind)
     };
-    let mut commands = vec![MenuCommand::NewAgent];
-    // 已退出保留条目不再记住旧 Agent 身份，也不提供 Restart 或按旧 Agent 种类拉会话的 Bind session。
-    if !entry.exited {
-        commands.push(MenuCommand::RestartAgent);
-        commands.push(MenuCommand::BindAgentSession);
+    let mut commands = Vec::with_capacity(7);
+    if prompt_target.is_some() {
+        commands.push(MenuCommand::SyncBoundPrompt);
+    }
+    commands.push(MenuCommand::EditAgentTitle);
+    if state
+        .agent_title_override(entry.pane_id, entry.kind)
+        .is_some()
+    {
+        commands.push(MenuCommand::RemoveAgentTitle);
     }
     if entry.has_session {
         commands.push(MenuCommand::UnbindAgentSession);
+    } else if !entry.exited {
+        commands.push(MenuCommand::BindAgentSession);
     }
-    if state
+    if entry.has_worktree {
+        commands.push(MenuCommand::UnbindAgentWorktree);
+    } else if state
         .workspaces
         .get(workspace)
         .is_some_and(|ws| ws.git.is_some())
     {
         commands.push(MenuCommand::BindAgentWorktree);
     }
-    if entry.has_worktree {
-        commands.push(MenuCommand::OpenAgentWorktree);
-        commands.push(MenuCommand::CopyAgentWorktreePath);
-        commands.push(MenuCommand::UnbindAgentWorktree);
-    }
-    commands.push(MenuCommand::EditAgentTitle);
-    if prompt_target.is_some() {
-        commands.push(MenuCommand::SyncBoundPrompt);
-    }
-    if state
-        .agent_title_override(entry.pane_id, entry.kind)
-        .is_some()
-    {
-        commands.push(MenuCommand::RemoveAgentTitle);
+    if !entry.exited {
+        commands.push(MenuCommand::RestartAgent);
     }
     commands.push(MenuCommand::CloseAgent);
     state.overlay = Some(Overlay::Menu(Menu {
@@ -108,10 +106,7 @@ pub(super) fn activate_agent_menu(
     target: OverlayTarget,
 ) -> bool {
     match (command, target) {
-        (
-            MenuCommand::NewAgent,
-            OverlayTarget::Agent { workspace, .. } | OverlayTarget::AgentsBlank { workspace },
-        ) => {
+        (MenuCommand::NewAgent, OverlayTarget::AgentsBlank { workspace }) => {
             open_new_agent_dialog(state, workspace);
             true
         }
@@ -190,36 +185,6 @@ pub(super) fn activate_agent_menu(
             },
         ) => {
             super::super::agent_worktree::unbind_agent_worktree(state, workspace, tab, pane, kind);
-            true
-        }
-        (
-            MenuCommand::OpenAgentWorktree,
-            OverlayTarget::Agent {
-                workspace,
-                tab,
-                pane,
-                kind,
-                ..
-            },
-        ) => {
-            super::super::agent_worktree::open_bound_agent_worktree(
-                state, workspace, tab, pane, kind,
-            );
-            true
-        }
-        (
-            MenuCommand::CopyAgentWorktreePath,
-            OverlayTarget::Agent {
-                workspace,
-                tab,
-                pane,
-                kind,
-                ..
-            },
-        ) => {
-            super::super::agent_worktree::copy_bound_agent_worktree_path(
-                state, workspace, tab, pane, kind,
-            );
             true
         }
         (

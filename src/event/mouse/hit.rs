@@ -62,19 +62,24 @@ pub(crate) fn handle_sidebar_press(
     row: u16,
     dirty: &mut bool,
 ) -> bool {
-    if let Some(index) = ui::agent_sync_at(view, state, column, row) {
-        if update::sync_agent_with_prompt(state, index) {
-            ensure_workspace_visible(state, view);
-            reveal_active_tab(state, view);
-            *dirty = true;
-        }
-        return true;
-    }
-    if let Some(pane) = ui::agent_target_at(view, state, column, row) {
-        if update::activate_agent_item(state, pane) {
-            ensure_workspace_visible(state, view);
-            reveal_active_tab(state, view);
-            *dirty = true;
+    if let Some(index) = ui::agent_item_index_at(view, state, column, row) {
+        if let Some(entry) = state.agent_entries().get(index).copied() {
+            let now = Instant::now();
+            let activated = update::activate_agent_item(state, entry.pane_id);
+            let double = update::agent_item_double_click(state, entry.pane_id, now);
+            let synced = double
+                && update::sync_agent_target_with_prompt(
+                    state,
+                    state.active_workspace,
+                    entry.tab_index,
+                    entry.pane_id,
+                    entry.kind,
+                );
+            if activated || synced {
+                ensure_workspace_visible(state, view);
+                reveal_active_tab(state, view);
+                *dirty = true;
+            }
         }
         return true;
     }

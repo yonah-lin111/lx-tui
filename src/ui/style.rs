@@ -88,17 +88,28 @@ pub fn border_title() -> Style {
         .remove_modifier(Modifier::BOLD)
 }
 
-/// Agent ↔ Prompt 配对同步图标（已同步态）：品红加粗，显式移除 DIM 防止继承边框暗灰。
-pub fn agent_prompt_synced() -> Style {
+/// 左侧 Agents 条目名称（已与右侧绑定 Prompt 同步打开，运行/存活态）：亮品红加粗，移除 DIM。
+pub fn agent_name_synced() -> Style {
     Style::default()
         .fg(Color::Magenta)
         .add_modifier(Modifier::BOLD)
         .remove_modifier(Modifier::DIM)
 }
 
-/// Agent ↔ Prompt 配对同步图标（未同步态，列表行内）：与未打开的 `[rec]` 按钮同色。
-pub fn agent_prompt_bound() -> Style {
-    text()
+/// 左侧 Agents 条目 `exited` 名称（已与右侧绑定 Prompt 同步打开）：柔和灰紫色（ANSI 256 色 139 `#af87af`），不加粗。
+pub fn agent_name_exited_synced() -> Style {
+    Style::default()
+        .fg(Color::Indexed(139))
+        .remove_modifier(Modifier::BOLD)
+        .remove_modifier(Modifier::DIM)
+}
+
+/// Agent ↔ Prompt 配对同步图标（已同步态）：品红加粗，显式移除 DIM 防止继承边框暗灰。
+pub fn agent_prompt_synced() -> Style {
+    Style::default()
+        .fg(Color::Magenta)
+        .add_modifier(Modifier::BOLD)
+        .remove_modifier(Modifier::DIM)
 }
 
 /// Agent ↔ Prompt 配对同步图标（未同步态，边框分割线上）：重置前景并移除 DIM/BOLD，

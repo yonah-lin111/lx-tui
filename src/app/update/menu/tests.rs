@@ -147,10 +147,9 @@ fn lx_agent_menu_offers_edit_and_close_without_binding() {
     assert_eq!(
         menu_commands(&state),
         vec![
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent
         ]
     );
@@ -191,10 +190,9 @@ fn terminal_agent_menu_offers_close_with_multiple_panes() {
     assert_eq!(
         menu_commands(&state),
         vec![
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent
         ]
     );
@@ -216,17 +214,16 @@ fn terminal_agent_menu_offers_close_for_last_pane() {
     assert_eq!(
         menu_commands(&state),
         vec![
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent
         ]
     );
 }
 
 #[test]
-fn bound_title_adds_sync_prompt_after_edit_title() {
+fn bound_title_adds_sync_prompt_at_top_before_edit_title() {
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
     set_lx_agent(&mut state, pane, "session-1");
@@ -245,12 +242,11 @@ fn bound_title_adds_sync_prompt_after_edit_title() {
     assert_eq!(
         menu_commands(&state),
         vec![
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
-            MenuCommand::EditAgentTitle,
             MenuCommand::SyncBoundPrompt,
+            MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent
         ]
     );
@@ -289,15 +285,14 @@ fn terminal_bound_title_adds_sync_prompt_and_syncs_both_sides() {
     assert_eq!(
         menu_commands(&state),
         vec![
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
-            MenuCommand::EditAgentTitle,
             MenuCommand::SyncBoundPrompt,
+            MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent
         ],
-        "唯一窗格的终端 Agent 提供 Close、Sync prompt 与解绑"
+        "唯一窗格的终端 Agent 提供 Sync prompt（置顶）、解绑、编辑与 Close"
     );
     select_command(&mut state, MenuCommand::SyncBoundPrompt);
 
@@ -338,14 +333,13 @@ fn custom_title_offers_remove_title_without_sync_prompt() {
     assert_eq!(
         menu_commands(&state),
         vec![
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent
         ],
-        "自定义标题不提供 Open prompt，但提供移除标题"
+        "自定义标题不提供 Sync prompt，但提供移除标题"
     );
     select_command(&mut state, MenuCommand::RemoveAgentTitle);
     assert_eq!(activate_menu(&mut state), None);
@@ -388,11 +382,10 @@ fn stale_binding_does_not_add_sync_prompt() {
     assert_eq!(
         menu_commands(&state),
         vec![
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent
         ],
         "绑定页已删除时不再提供 Sync prompt，但保留解绑入口"
@@ -628,12 +621,11 @@ fn enter_commits_recent_binding_and_enables_open_prompt() {
     assert_eq!(
         menu_commands(&state),
         vec![
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
-            MenuCommand::EditAgentTitle,
             MenuCommand::SyncBoundPrompt,
+            MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent
         ]
     );
@@ -690,13 +682,12 @@ fn unbind_recent_clears_title_and_binding() {
     assert_eq!(
         menu_commands(&state),
         vec![
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent
         ],
-        "解绑后不再提供 Open prompt / Unbind recent"
+        "解绑后不再提供 Sync prompt / Unbind recent"
     );
 }
 
@@ -1296,7 +1287,12 @@ fn new_agent_menu_command_opens_dialog_with_installed_snapshot() {
             command: "codex".to_string(),
         },
     ];
+    // 条目右键菜单不再包含 NewAgent；仅 Agents 空白区右键菜单保留 NewAgent。
     open_agent_menu(&mut state, 0, (0, 0));
+    assert!(!menu_commands(&state).contains(&MenuCommand::NewAgent));
+    state.overlay = None;
+
+    open_agents_blank_menu(&mut state, 0, (0, 0));
     select_command(&mut state, MenuCommand::NewAgent);
 
     assert_eq!(activate_menu(&mut state), None);

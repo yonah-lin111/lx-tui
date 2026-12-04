@@ -131,9 +131,9 @@ fn mixed_two_and_three_row_agents_render_connectors_cyan_worktree_and_hover_bg()
 }
 
 #[test]
-fn mixed_height_truncation_leaves_partial_bottom_unhittable_and_sync_icon_stays_on_line2() {
+fn mixed_height_truncation_leaves_partial_bottom_unhittable_and_line2_has_no_sync_icon() {
     let (mut state, pane_a, _pane_b) = setup_mixed_worktree_state();
-    // 给第 1 条绑定一个 Prompt 页以激活 `[⇄]` 按钮，验证 `[⇄]` 始终停在第 2 行。
+    // 给第 1 条绑定一个 Prompt 页，确认第 2 行不再绘制 `[⇄]` 按钮。
     let page = PromptPage::saved_at(11, "Prompt WT", "body", 100);
     let item = PromptItem {
         id: 21,
@@ -173,10 +173,7 @@ fn mixed_height_truncation_leaves_partial_bottom_unhittable_and_sync_icon_stays_
         "剩余 1 行不足第 1 条高度（2 行），不得命中残缺条目"
     );
 
-    let rects = agent_sync_rects(&view, &state);
-    assert_eq!(rects.len(), 1);
-    assert_eq!(rects[0].0, 0);
-    assert_eq!(rects[0].1.y, sections.agents.y + 1, "`[⇄]` 恒定位于第 2 行");
+    assert!(!agent_item_line(&state, 0, 1).contains(text::AGENT_PROMPT_SYNC_ICON));
 }
 
 #[test]

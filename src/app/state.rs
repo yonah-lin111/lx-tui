@@ -408,6 +408,8 @@ pub struct AppState {
     pub todo_drag: Option<TodoDrag>,
     /// 侧栏 Agents 条目最近一次处于 `Working` 态的时间戳（用于新建 worktree 后 10s 宽限归属）。
     pub agent_last_working_at: HashMap<PaneId, Instant>,
+    /// 左侧 Agents 条目最近一次左键点击记录（按 `(workspace, pane_id)` 识别，用于 400ms 双击判定）。
+    pub agent_row_click: Option<((usize, PaneId), Instant)>,
     /// 是否为独立单窗口 `lx` Agent 模式：全屏承载 `Lx` 对话，不渲染工作区外框。
     pub standalone_lx: bool,
     /// 当前独立 `lx` 是否嵌套运行在 `lx-tui` 终端窗格内（启动期由 `LX_TUI_PANE` 写入；渲染层只读）。
@@ -619,6 +621,7 @@ impl AppState {
             todo_row_click: None,
             todo_drag: None,
             agent_last_working_at: HashMap::new(),
+            agent_row_click: None,
             standalone_lx: false,
             nested_in_tui: false,
             lx_quit_armed_at: None,

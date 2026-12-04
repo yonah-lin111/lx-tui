@@ -270,15 +270,13 @@ fn agent_menu_offers_bind_unbind_open_worktree_and_modal_commits_manual_binding(
         });
     }
 
-    // 未绑定时：只出现 Bind worktree，不出现 Unbind/Open/Copy worktree path。
+    // 未绑定时：只出现 Bind worktree，不出现 Unbind worktree。
     open_agent_menu(&mut state, 0, (1, 1));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("expected agent menu");
     };
     assert!(menu.commands.contains(&MenuCommand::BindAgentWorktree));
     assert!(!menu.commands.contains(&MenuCommand::UnbindAgentWorktree));
-    assert!(!menu.commands.contains(&MenuCommand::OpenAgentWorktree));
-    assert!(!menu.commands.contains(&MenuCommand::CopyAgentWorktreePath));
 
     // 点击 Bind worktree 打开弹窗并过滤选中 beta。
     let bind_idx = menu
@@ -308,49 +306,16 @@ fn agent_menu_offers_bind_unbind_open_worktree_and_modal_commits_manual_binding(
     assert_eq!(toast.message, crate::ui::text::TOAST_WORKTREE_BOUND);
     assert!(toast.anchor.is_none());
 
-    // 已绑定后：右键菜单出现 Open worktree、Copy worktree path 和 Unbind worktree（二次确认）。
+    // 已绑定后：右键菜单互斥展示 Unbind worktree（二次确认），不再展示 Bind worktree。
     open_agent_menu(&mut state, 0, (1, 1));
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("expected agent menu");
     };
+    assert!(!menu.commands.contains(&MenuCommand::BindAgentWorktree));
     assert!(menu.commands.contains(&MenuCommand::UnbindAgentWorktree));
-    assert!(menu.commands.contains(&MenuCommand::OpenAgentWorktree));
-    assert!(menu.commands.contains(&MenuCommand::CopyAgentWorktreePath));
     assert!(MenuCommand::UnbindAgentWorktree.requires_confirm());
 
-    // 点击 Copy worktree path 推入 CopyToClipboard 效应（左栏菜单 anchor 为 None）。
-    let copy_idx = menu
-        .commands
-        .iter()
-        .position(|c| *c == MenuCommand::CopyAgentWorktreePath)
-        .expect("copy idx");
-    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
-        menu.selected = copy_idx;
-    }
-    state.effects.clear();
-    activate_menu(&mut state);
-    assert!(state.overlay.is_none());
-    let copied = state.effects.iter().find_map(|e| match e {
-        crate::app::effects::Effect::CopyToClipboard { text, anchor } => {
-            Some((text.clone(), *anchor))
-        }
-        _ => None,
-    });
-    assert_eq!(
-        copied,
-        Some((
-            crate::git::canonical_or_raw(Path::new("/repo/.worktrees/beta"))
-                .display()
-                .to_string(),
-            None
-        ))
-    );
-
-    // 重新打开菜单测试 Unbind worktree（二次确认）。
-    open_agent_menu(&mut state, 0, (1, 1));
-    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
-        panic!("expected agent menu");
-    };
+    // 测试 Unbind worktree（二次确认）。
     let unbind_idx = menu
         .commands
         .iter()
@@ -959,10 +924,7 @@ fn p2_4_remaps_pending_indices_across_insert_drag_reorder_and_clears_pane_state(
 
 #[test]
 fn p3_1_and_p3_2_dialog_scroll_external_path_refresh_sync_and_open_without_ws_git() {
-    use crate::app::effects::Effect;
     use crate::app::overlay::BindWorktreeDialog;
-    use crate::app::trust::TrustTrigger;
-    use crate::app::update::trust::resume_trust;
 
     // 1. scroll_viewport 在顶部且 viewport == None 时向上滚动不写 Some(0) 且返回 false。
     let entries = (0..10)
@@ -1051,73 +1013,6 @@ fn p3_1_and_p3_2_dialog_scroll_external_path_refresh_sync_and_open_without_ws_gi
     } else {
         panic!("expected BindWorktree overlay");
     }
-
-    // 4. ws.git == None 时 open_bound_agent_worktree 不静默失败：已打开则切过去，未打开走 CheckTrust。
-    let base = std::env::temp_dir().join(format!("lx-tui-p3-2-{}", std::process::id()));
-    let wt_dir = base.join("wt-cold");
-    let _ = std::fs::create_dir_all(&wt_dir);
-    let wt_canon = canon_path(&wt_dir);
-
-    let mut cold = AppState::demo();
-    cold.workspaces[0] = Workspace::single_terminal("cold".into(), Some(base.clone()));
-    let cold_pane = cold.workspaces[0].tabs[0].root_pane().expect("pane");
-    if let Some(p) = cold.pane_mut_anywhere(cold_pane) {
-        p.agent = Some(PaneAgentSnapshot {
-            kind: AgentKind::Claude,
-            state: AgentState::Idle,
-            title: None,
-        });
-        p.set_agent_worktree(
-            AgentKind::Claude,
-            Some(AgentWorktreeBinding {
-                path: wt_canon.clone(),
-                branch: Some("feat/cold".into()),
-                manual: true,
-            }),
-        );
-    }
-    assert!(open_bound_agent_worktree(
-        &mut cold,
-        0,
-        0,
-        cold_pane,
-        AgentKind::Claude
-    ));
-    let Some(Effect::CheckTrust {
-        path,
-        root,
-        trigger,
-    }) = cold.effects.pop()
-    else {
-        panic!("expected CheckTrust when ws.git is None");
-    };
-    assert_eq!(path, wt_canon);
-    assert_eq!(root, None);
-    assert!(matches!(trigger, TrustTrigger::OpenWorktree { .. }));
-
-    resume_trust(&mut cold, trigger);
-    assert_eq!(cold.workspaces.len(), 2);
-    assert_eq!(cold.active_workspace, 1);
-    assert!(
-        cold.workspaces[1].git.is_none(),
-        "unknown repo_root fallback must wait for git refresh instead of setting bogus repo_root"
-    );
-    assert!(cold.git_requests.contains(&wt_canon));
-
-    // 已打开为工作区时（即使源工作区 ws.git 仍为 None）直接切换过去。
-    crate::app::update::switch_workspace(&mut cold, 0);
-    cold.effects.clear();
-    assert!(open_bound_agent_worktree(
-        &mut cold,
-        0,
-        0,
-        cold_pane,
-        AgentKind::Claude
-    ));
-    assert_eq!(cold.active_workspace, 1);
-    assert!(cold.effects.is_empty());
-
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]

@@ -104,10 +104,9 @@ fn right_click_agent_first_row_opens_agent_menu() {
         expected,
         anchor,
         &[
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent,
         ],
     );
@@ -135,10 +134,9 @@ fn right_click_agent_second_row_opens_same_agent_menu() {
         expected,
         anchor,
         &[
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent,
         ],
     );
@@ -167,10 +165,9 @@ fn right_click_terminal_agent_opens_agent_menu_not_pane_menu() {
         expected,
         anchor,
         &[
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent,
         ],
     );
@@ -204,10 +201,9 @@ fn terminal_agent_in_sole_pane_offers_edit_title_and_close() {
         expected,
         anchor,
         &[
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent,
         ],
     );
@@ -308,10 +304,9 @@ fn wheel_scroll_then_hover_and_right_click_use_new_row_offset() {
         expected,
         anchor,
         &[
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent,
         ],
     );
@@ -605,12 +600,11 @@ fn save_commits_title_and_menu_offers_open_prompt() {
         entry,
         anchor,
         &[
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
-            MenuCommand::EditAgentTitle,
             MenuCommand::SyncBoundPrompt,
+            MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent,
         ],
     );
@@ -681,12 +675,11 @@ fn sync_prompt_menu_item_syncs_pane_and_opens_bound_page_end_to_end() {
     assert_eq!(
         menu_commands(&fixture.state),
         vec![
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
-            MenuCommand::EditAgentTitle,
             MenuCommand::SyncBoundPrompt,
+            MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent,
         ]
     );
@@ -722,12 +715,11 @@ fn unbind_recent_menu_item_clears_title_and_binding() {
     assert_eq!(
         menu_commands(&fixture.state),
         vec![
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
-            MenuCommand::EditAgentTitle,
             MenuCommand::SyncBoundPrompt,
+            MenuCommand::EditAgentTitle,
             MenuCommand::RemoveAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent,
         ]
     );
@@ -765,10 +757,9 @@ fn unbind_recent_menu_item_clears_title_and_binding() {
         entry,
         anchor,
         &[
-            MenuCommand::NewAgent,
-            MenuCommand::RestartAgent,
-            MenuCommand::BindAgentSession,
             MenuCommand::EditAgentTitle,
+            MenuCommand::BindAgentSession,
+            MenuCommand::RestartAgent,
             MenuCommand::CloseAgent,
         ],
     );
@@ -1224,7 +1215,7 @@ fn right_and_left_click_retained_exited_agent_in_sidebar_works_end_to_end() {
         "must target the exited agent, got {:?}",
         menu.target
     );
-    assert!(menu.commands.contains(&MenuCommand::NewAgent));
+    assert!(!menu.commands.contains(&MenuCommand::NewAgent));
     assert!(menu.commands.contains(&MenuCommand::EditAgentTitle));
     assert!(menu.commands.contains(&MenuCommand::RemoveAgentTitle));
     assert!(menu.commands.contains(&MenuCommand::CloseAgent));
@@ -1318,7 +1309,41 @@ fn left_click_exited_session_bound_agent_and_bind_session_modal_work_end_to_end(
         Some("opencode -s ses_old")
     );
 
-    // 2. 右键 -> Bind session -> 填充异步结果 -> 单击第 2 项 -> 点击 Bind 按钮确认。
+    // 2. 模拟重拉起后进入运行态：先 Unbind session（互斥单行），再 Bind session 选 ses_new。
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::OpenCode,
+            state: AgentState::Idle,
+            title: None,
+        });
+        p.terminal_agent_exited = false;
+    }
+    assert!(send_mouse(
+        &mut state,
+        &geo,
+        &config,
+        MouseEventKind::Down(MouseButton::Right),
+        col,
+        row,
+    ));
+    let unbind_idx = match state.overlay.as_ref() {
+        Some(Overlay::Menu(menu)) => {
+            assert!(!menu.commands.contains(&MenuCommand::BindAgentSession));
+            menu.commands
+                .iter()
+                .position(|c| *c == MenuCommand::UnbindAgentSession)
+                .expect("UnbindAgentSession in menu")
+        }
+        _ => panic!("expected menu"),
+    };
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = unbind_idx;
+    }
+    assert_eq!(update::activate_menu(&mut state), None);
+    assert_eq!(update::activate_menu(&mut state), None);
+    assert!(state.overlay.is_none());
+
     assert!(send_mouse(
         &mut state,
         &geo,
@@ -1328,11 +1353,13 @@ fn left_click_exited_session_bound_agent_and_bind_session_modal_work_end_to_end(
         row,
     ));
     let bind_idx = match state.overlay.as_ref() {
-        Some(Overlay::Menu(menu)) => menu
-            .commands
-            .iter()
-            .position(|c| *c == MenuCommand::BindAgentSession)
-            .expect("BindAgentSession in menu"),
+        Some(Overlay::Menu(menu)) => {
+            assert!(!menu.commands.contains(&MenuCommand::UnbindAgentSession));
+            menu.commands
+                .iter()
+                .position(|c| *c == MenuCommand::BindAgentSession)
+                .expect("BindAgentSession in menu")
+        }
         _ => panic!("expected menu"),
     };
     if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
@@ -1407,7 +1434,7 @@ fn left_click_exited_session_bound_agent_and_bind_session_modal_work_end_to_end(
 }
 
 #[test]
-fn left_click_agent_sync_icon_syncs_pane_and_prompt_end_to_end() {
+fn double_click_bound_agent_syncs_pane_and_prompt_end_to_end() {
     use crate::app::state::AgentPromptPairState;
 
     let mut fixture = title_fixture(&[(9, "Auth Flow", "Auth content", 100)]);
@@ -1423,18 +1450,30 @@ fn left_click_agent_sync_icon_syncs_pane_and_prompt_end_to_end() {
 
     let geo = geometry(&fixture.state, &fixture.config, Rect::new(0, 0, 100, 24));
     let sections = agents_section(&geo, &fixture.state);
-    let icon_x = sections.right().saturating_sub(1);
+    let item_x = sections.x + 2;
     let line2_y = sections.y + 1;
     assert_eq!(
-        ui::agent_sync_at(&geo.view, &fixture.state, icon_x, line2_y),
+        ui::agent_item_index_at(&geo.view, &fixture.state, item_x, line2_y),
         Some(0)
     );
 
+    // 1. 第一次单击：只聚焦到绑定窗格，不展开右侧 Prompt。
     assert!(send_click(
         &mut fixture.state,
         &geo,
         &fixture.config,
-        (icon_x, line2_y),
+        (item_x, line2_y),
+    ));
+    assert_eq!(fixture.state.active_workspace().active_tab, 0);
+    assert_eq!(fixture.state.active_tab().layout.focus(), bound_pane);
+    assert!(fixture.state.prompt_collapsed);
+
+    // 2. 400ms 内第二次单击同一条目：同步打开绑定 Prompt 页并聚焦右侧编辑器。
+    assert!(send_click(
+        &mut fixture.state,
+        &geo,
+        &fixture.config,
+        (item_x, line2_y),
     ));
 
     assert_eq!(fixture.state.active_workspace().active_tab, 0);
@@ -1459,28 +1498,28 @@ fn left_click_agent_sync_icon_syncs_pane_and_prompt_end_to_end() {
         Some(AgentPromptPairState::Synced)
     );
 
-    // 悬停 `[⇄]` 按钮：挂载对应的 TooltipTarget。
-    assert!(send_mouse(
+    // 悬停条目第 2 行不再挂载左侧 `[⇄]` tooltip。
+    let _ = send_mouse(
         &mut fixture.state,
         &geo,
         &fixture.config,
         MouseEventKind::Moved,
-        icon_x.saturating_sub(1),
+        sections.right().saturating_sub(2),
         line2_y,
-    ));
-    assert_eq!(
-        fixture.state.tooltip.as_ref().map(|tip| tip.target),
-        Some(crate::app::tooltip::TooltipTarget::AgentPromptSync { index: 0 })
     );
+    assert!(fixture.state.tooltip.is_none());
 
-    // 悬停期间右键打开菜单应立即清理 tooltip，防止后续键盘激活菜单时旧提示残留。
+    // 右键打开条目菜单，`SyncBoundPrompt` 置顶为第 1 项。
     assert!(send_mouse(
         &mut fixture.state,
         &geo,
         &fixture.config,
         MouseEventKind::Down(MouseButton::Right),
-        icon_x.saturating_sub(1),
+        item_x,
         line2_y,
     ));
-    assert!(fixture.state.tooltip.is_none());
+    assert!(matches!(
+        fixture.state.overlay,
+        Some(Overlay::Menu(ref menu)) if menu.commands.first() == Some(&MenuCommand::SyncBoundPrompt)
+    ));
 }

@@ -329,65 +329,6 @@ pub fn agent_target_at(
     state.agent_entries().get(index).map(|entry| entry.pane_id)
 }
 
-/// 可见 Agents 条目第 2 行最右侧 `[⇄]` 配对同步按钮的屏幕矩形列表（渲染、点击与 tooltip 共用）。
-pub fn agent_sync_rects(view: &layout::ViewLayout, state: &AppState) -> Vec<(usize, Rect)> {
-    let Some(list) = agents_list_rect(view, state) else {
-        return Vec::new();
-    };
-    if list.width == 0 || list.height < 2 {
-        return Vec::new();
-    }
-    let entries = state.agent_entries();
-    let heights: Vec<usize> = entries
-        .iter()
-        .map(|entry| agent_item_height(entry.has_worktree))
-        .collect();
-    let content_width = match agent_scrollbar_for(list, state, &heights) {
-        Some(_) => list.width.saturating_sub(1),
-        None => list.width,
-    };
-    let icon_w = u16::try_from(text::AGENT_PROMPT_SYNC_ICON.width()).unwrap_or(1);
-    if content_width < icon_w {
-        return Vec::new();
-    }
-    let icon_x = list.x.saturating_add(content_width.saturating_sub(icon_w));
-    let slots = visible_agent_slots(&heights, state.agent_scroll, usize::from(list.height));
-    let mut out = Vec::new();
-    for slot in slots {
-        let Some(entry) = entries.get(slot.index) else {
-            continue;
-        };
-        let line2_y = list.y.saturating_add(slot.y_offset).saturating_add(1);
-        if line2_y >= list.bottom() {
-            break;
-        }
-        if state
-            .agent_prompt_pair_state(
-                state.active_workspace,
-                entry.tab_index,
-                entry.pane_id,
-                entry.kind,
-            )
-            .is_some()
-        {
-            out.push((slot.index, Rect::new(icon_x, line2_y, icon_w, 1)));
-        }
-    }
-    out
-}
-
-/// Agents 条目第 2 行最右侧 `[⇄]` 同步图标命中：命中返回条目索引（与 `agent_entries()` 一一对应）。
-pub fn agent_sync_at(
-    view: &layout::ViewLayout,
-    state: &AppState,
-    column: u16,
-    row: u16,
-) -> Option<usize> {
-    agent_sync_rects(view, state)
-        .into_iter()
-        .find_map(|(slot, rect)| rect.contains((column, row).into()).then_some(slot))
-}
-
 /// Agents 条目命中（仅测试兼容）：返回被点窗格标识；未命中返回 None。
 #[cfg(test)]
 pub fn agent_item_at(
@@ -489,10 +430,12 @@ fn agent_list_items<'a>(
         let marker_style = style::strong().patch(highlight);
         // 状态圆点特殊色叠在行底之上：hover 只提供背景，不覆盖运行/阻塞状态色。
         let dot_style = highlight.patch(style::agent_status(item.state));
-        let name_style = if item.exited {
-            style::muted().patch(highlight)
-        } else {
-            style::strong().patch(highlight)
+        let is_synced = item.pair_state == Some(AgentPromptPairState::Synced);
+        let name_style = match (is_synced, item.exited) {
+            (true, false) => highlight.patch(style::agent_name_synced()),
+            (true, true) => highlight.patch(style::agent_name_exited_synced()),
+            (false, false) => style::strong().patch(highlight),
+            (false, true) => style::muted().patch(highlight),
         };
         let mut lines = vec![Line::from(vec![
             Span::styled(marker, marker_style),
@@ -519,42 +462,13 @@ fn agent_list_items<'a>(
             text::AGENT_TREE_LEAF
         };
         let prefix_w = prefix.width();
-        if let Some(pair_state) = item.pair_state {
-            let icon = text::AGENT_PROMPT_SYNC_ICON;
-            let icon_w = icon.width();
-            let icon_style = match pair_state {
-                AgentPromptPairState::Synced => highlight.patch(style::agent_prompt_synced()),
-                AgentPromptPairState::Bound => highlight.patch(style::agent_prompt_bound()),
-            };
-            if width >= prefix_w + icon_w {
-                let gap_w = usize::from(width > prefix_w + icon_w);
-                let clipped_title =
-                    text::ellipsize_width(title, width.saturating_sub(prefix_w + icon_w + gap_w));
-                let title_padding = width.saturating_sub(prefix_w + clipped_title.width() + icon_w);
-                lines.push(Line::from(vec![
-                    Span::styled(prefix, style::muted().patch(highlight)),
-                    Span::styled(clipped_title, highlight.patch(title_style)),
-                    Span::styled(" ".repeat(title_padding), Style::default().patch(highlight)),
-                    Span::styled(icon, icon_style),
-                ]));
-            } else if width >= icon_w {
-                let pad_w = width.saturating_sub(icon_w);
-                lines.push(Line::from(vec![
-                    Span::styled(" ".repeat(pad_w), Style::default().patch(highlight)),
-                    Span::styled(icon, icon_style),
-                ]));
-            } else {
-                lines.push(Line::default());
-            }
-        } else {
-            let title = text::ellipsize_width(title, width.saturating_sub(prefix_w));
-            let title_padding = width.saturating_sub(prefix_w + title.width());
-            lines.push(Line::from(vec![
-                Span::styled(prefix, style::muted().patch(highlight)),
-                Span::styled(title, highlight.patch(title_style)),
-                Span::styled(" ".repeat(title_padding), Style::default().patch(highlight)),
-            ]));
-        }
+        let title = text::ellipsize_width(title, width.saturating_sub(prefix_w));
+        let title_padding = width.saturating_sub(prefix_w + title.width());
+        lines.push(Line::from(vec![
+            Span::styled(prefix, style::muted().patch(highlight)),
+            Span::styled(title, highlight.patch(title_style)),
+            Span::styled(" ".repeat(title_padding), Style::default().patch(highlight)),
+        ]));
 
         if let Some(worktree) = item.worktree.as_deref() {
             let wt_prefix = text::AGENT_TREE_LEAF;
