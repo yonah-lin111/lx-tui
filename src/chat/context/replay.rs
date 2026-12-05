@@ -30,7 +30,6 @@ pub(super) struct PlannedTurn {
 ///
 /// 排除 `streaming`（进行中未封口）；`complete` / `interrupted` / `failed` / `cancelled`
 /// 均纳入回放，避免失败或崩溃重启导致整轮上下文（含 user 决策与已完成工具）丢失。
-#[allow(dead_code)]
 pub(crate) fn is_replayable_assistant_status(status: &str) -> bool {
     matches!(status, "complete" | "interrupted" | "failed" | "cancelled")
 }
@@ -40,7 +39,6 @@ pub(crate) fn is_replayable_assistant_status(status: &str) -> bool {
 /// - `complete` → `None`（正常完成轮次不注入额外标记，保持前缀逐字节稳定）；
 /// - `interrupted` / `cancelled` → `Some(SUBAGENT_TURN_ABORTED_MARKER)`；
 /// - `failed` → `Some(format_turn_failed_marker(error_code))`。
-#[allow(dead_code)]
 pub(crate) fn turn_status_marker(status: &str, error_code: Option<&str>) -> Option<String> {
     match status {
         "interrupted" | "cancelled" => {
@@ -85,8 +83,8 @@ pub(super) fn plan_turns(messages: &[ChatMessage]) -> Vec<PlannedTurn> {
         let (Some(user), Some(assistant)) = (user, assistant) else {
             continue;
         };
-        // 失败/中断轮次整体排除：既不回放正文，也不回放其工具（避免伪造）。
-        if user.status != "complete" || assistant.status != "complete" {
+        // user 必须已落盘完成，assistant 必须处于非 streaming 终态（含 failed / interrupted）。
+        if user.status != "complete" || !is_replayable_assistant_status(&assistant.status) {
             continue;
         }
         planned.push(plan_turn(user, assistant));
@@ -114,8 +112,19 @@ fn plan_turn(user: &ChatMessage, assistant: &ChatMessage) -> PlannedTurn {
             ));
         }
     }
-    let assistant_text = message_text_of(assistant);
-    let items = assistant_items(assistant);
+    let mut assistant_text = message_text_of(assistant);
+    let mut items = assistant_items(assistant);
+    if let Some(marker) = turn_status_marker(&assistant.status, assistant.error_code.as_deref()) {
+        // 中断/失败且零产出时，剥离 assistant_items 兜底生成的空 AssistantText("")，
+        // 避免向模型发送空 assistant 气泡；随后追加英文状态标记（UserText）。
+        items.retain(|item| !matches!(item, ModelItem::AssistantText(text) if text.is_empty()));
+        items.push(ModelItem::UserText(marker.clone()));
+        // 同步维护旧纯文本视图 `turns`，保持 user/assistant 严格交替且语义一致。
+        if !assistant_text.is_empty() {
+            assistant_text.push('\n');
+        }
+        assistant_text.push_str(&marker);
+    }
     let user_images: Vec<crate::db::chat::MessageAttachmentMeta> = user
         .attachments
         .iter()

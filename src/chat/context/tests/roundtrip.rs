@@ -179,11 +179,19 @@ fn resume_view_keeps_interrupted_tool_visible_but_not_replayed() {
     assert_eq!(records[1].tools.len(), 2, "两个工具步骤都映射进记录");
     assert_eq!(records[1].tools[1].status, "interrupted");
     let assembly = assemble_unbounded(&records, "继续");
-    // assistant 为 interrupted → 整轮（含已完成工具）都不回放。
+    // assistant 为 interrupted → 保留 user、已有正文与已完成工具并附 <turn_aborted>；
+    // interrupted 工具本身绝不进入请求（只在 UI 可见，绝不伪造结果）。
     assert_eq!(
         item_views(&assembly.request.items),
-        vec![ItemView::User("继续".into())],
-        "中断轮次整体排除，interrupted 与 completed 工具都不进请求"
+        vec![
+            ItemView::User("写两个文件".into()),
+            ItemView::Assistant("先写第一个".into()),
+            ItemView::Call("call_done".into(), "write".into()),
+            ItemView::Result("call_done".into(), false),
+            ItemView::User(crate::chat::agent::SUBAGENT_TURN_ABORTED_MARKER.into()),
+            ItemView::User("继续".into()),
+        ],
+        "中断轮次保留已完成工具并标记 <turn_aborted>，interrupted 工具绝不进入请求"
     );
     assert_no_orphan_results(&assembly.request.items);
 }

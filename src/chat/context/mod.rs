@@ -9,8 +9,10 @@
 //!
 //! 不变量（对应 design §7.3 / §14.2 / §18）：
 //!
-//! 1. 只有 `user.status == "complete"` 且 `assistant.status == "complete"` 的轮次参与回放；
-//!    `failed` / `interrupted` 轮次既不回放正文也不回放工具（不伪造结果）。
+//! 1. 凡 `user.status == "complete"` 且 `assistant.status` 为终态（`complete` / `interrupted` /
+//!    `failed` / `cancelled`，排除 `streaming`）的轮次均参与回放；非 `complete` 轮次保留
+//!    已有正文与已终态工具，剥离空 `AssistantText("")` 并在末尾追加英文状态标记
+//!    （`<turn_aborted>` / `<turn_failed reason="..."/>`）。
 //! 2. 工具只回放 `completed` / `failed` 且有可用结果内容的一对；`pending` / `running` /
 //!    `cancelled` / `interrupted` 只在 UI 可见，绝不进入请求。
 //! 3. 每个 `ToolResult` 前面必须有同 `call_id` 的 `AssistantToolCall` 且**紧邻**；
@@ -190,7 +192,7 @@ const ENVELOPE_RESERVE_TOKENS: u64 = 256;
 
 /// 装配上下文。
 ///
-/// - 按 `turn_index` 分组；只纳入 user/assistant 均 complete 的轮次。
+/// - 按 `turn_index` 分组；纳入 user 为 `complete` 且 assistant 为非 `streaming` 终态的轮次。
 /// - 估算超过 `context - output_reserve - envelope_reserve` 时停止纳入更老轮。
 /// - 单条当前消息超限时 `draft_exceeds` 为真（调用方报错，不截断）。
 pub fn assemble(input: &AssemblyInput<'_>) -> Assembly {
