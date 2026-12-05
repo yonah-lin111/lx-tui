@@ -586,6 +586,9 @@ impl ModelPicker {
     }
 
     /// 配置热更新后原地同步 `/model` 第一级候选与当前标记（保留过滤词；AI Web 与第二级不改动）。
+    ///
+    /// 同步前先记录当前高亮模型的 `(provider, model)` 标识，重排 `candidates`/`recent` 并
+    /// 重算 `filtered` 后按标识找回新下标，避免后台刷新导致用户高亮静默漂移到其他模型。
     pub fn sync_models(
         &mut self,
         settings: &crate::config::ai::AiSettings,
@@ -608,11 +611,30 @@ impl ModelPicker {
         {
             return false;
         }
+        let prev_active = self
+            .active_candidate()
+            .map(|c| (c.selection.provider.clone(), c.selection.model.clone()));
+        let had_viewport = self.window.viewport;
         self.candidates = next_candidates;
         self.recent = next_recent;
         self.current = next_current;
         let query = self.filter.clone();
         self.refilter(&query);
+        if let Some((provider, model)) = prev_active
+            && let Some(new_active) = self.filtered.iter().position(|&cand_idx| {
+                self.candidates
+                    .get(cand_idx)
+                    .is_some_and(|c| c.selection.provider == provider && c.selection.model == model)
+            })
+        {
+            if let Some(vp) = had_viewport {
+                self.window.active = new_active;
+                self.window.anchor = new_active;
+                self.window.viewport = Some(vp.min(self.filtered.len().saturating_sub(1)));
+            } else {
+                self.window = PanelWindow::new(new_active);
+            }
+        }
         true
     }
 

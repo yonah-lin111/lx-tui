@@ -35,6 +35,10 @@ impl GroupedPanelModel {
     }
 
     /// 把 `filtered` 视口锚点换算为可见行锚点。
+    ///
+    /// 无显式视口时，若 `pin_first_header` 开启且锚定首项，返回第 0 行保住顶部 `Recent` 标题；
+    /// 其余情况按 `filtered_to_vis` 换算（`command_panel::window_start` 自锚点向上回溯预算，
+    /// 也会自动把紧贴其上的分组头纳入可见窗口）。
     pub(super) fn window_anchor(&self, window: crate::app::state::PanelWindow) -> Option<usize> {
         if self.pin_first_header && window.viewport.is_none() && window.active == 0 {
             return Some(0);
@@ -45,6 +49,16 @@ impl GroupedPanelModel {
                 .copied()
                 .unwrap_or(window.anchor),
         )
+    }
+
+    /// 把显式视口 `filtered` 下标换算为可见行起点；若该项是某分组首项，回退 1 行保留紧贴其上的分组头。
+    pub(super) fn viewport_to_vis(&self, vp: usize) -> usize {
+        let vis = self.filtered_to_vis.get(vp).copied().unwrap_or(0);
+        if vis > 0 && self.vis_to_filtered.get(vis - 1) == Some(&None) {
+            vis - 1
+        } else {
+            vis
+        }
     }
 
     /// 把可见行首项索引换算回首个非分组头的 `filtered` 下标。

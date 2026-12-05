@@ -208,3 +208,86 @@ fn up_down_navigation_crosses_section_headers_and_keeps_top_recent_visible() {
         "回到首项时顶部 Recent 标题必须保持可见: {first_line:?}"
     );
 }
+
+#[test]
+fn explicit_viewport_on_all_models_first_item_keeps_yellow_header_and_no_oscillation() {
+    // 3 个 Recent + 12 个其余模型：面板超过单屏可见上限（MAX_POPUP_ROWS=10）触发滚动。
+    let models = [
+        ("Model 0", "P"),
+        ("Model 1", "P"),
+        ("Model 2", "P"),
+        ("Model 3", "P"),
+        ("Model 4", "P"),
+        ("Model 5", "P"),
+        ("Model 6", "P"),
+        ("Model 7", "P"),
+        ("Model 8", "P"),
+        ("Model 9", "P"),
+        ("Model 10", "P"),
+        ("Model 11", "P"),
+        ("Model 12", "P"),
+        ("Model 13", "P"),
+        ("Model 14", "P"),
+    ];
+    // recent = [0, 1, 2] -> filtered = [0, 1, 2, 3, 4, ..., 14]
+    // 可见行：0=Recent, 1=M0, 2=M1, 3=M2, 4=All models, 5=M3 (filtered=3), ...
+    let area = Rect::new(0, 0, 80, 24);
+    let mut lx = grouped_model_lx(&models, vec![0, 1, 2], Some(0));
+
+    // 显式视口停在 All models 首项（filtered idx = 3）：应回退 1 行将第 4 行 All models 头保留在视口顶部。
+    if let Some(panel) = lx.slash.as_mut() {
+        let mut win = panel.window();
+        win.viewport = Some(3);
+        panel.set_window(win);
+    }
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
+    let lay = slash_layout(area, &lx).expect("layout at All models start");
+    let lines = buffer_lines(&buf, area);
+    let y0 = lay.content.y;
+    let top_row = &lines[usize::from(y0)];
+    let second_row = &lines[usize::from(y0 + 1)];
+    assert!(
+        top_row.contains(text::chat::LX_MODEL_SECTION_ALL),
+        "显式视口落在 All models 首项时，顶行必须保留 All models 分组头: {top_row:?}"
+    );
+    assert!(
+        second_row.contains("Model 3"),
+        "分组头下一行应紧接 All models 首项 Model 3: {second_row:?}"
+    );
+    let ch_x = (lay.content.x..lay.content.right())
+        .find(|&x| buf[(x, y0)].symbol() == "A")
+        .expect("All models header start char");
+    assert_eq!(buf[(ch_x, y0)].fg, Color::Yellow);
+    assert!(buf[(ch_x, y0)].modifier.contains(Modifier::BOLD));
+
+    // layout().start 必须稳定回算为 3（All models 首项），再次以此作为 base 渲染无任何跳行/抖动。
+    assert_eq!(lay.start, 3, "layout().start 应稳定 round-trip 为 3");
+    if let Some(panel) = lx.slash.as_mut() {
+        let mut win = panel.window();
+        win.viewport = Some(lay.start);
+        panel.set_window(win);
+        assert_eq!(
+            slash_layout(area, &lx).expect("stable").start,
+            3,
+            "重用 layout().start 渲染不得抖动"
+        );
+    }
+    if let Some(panel) = lx.slash.as_mut() {
+        assert!(panel.scroll_viewport(1, lay.start));
+    }
+    let lay_down = slash_layout(area, &lx).expect("scroll down 1");
+    assert_eq!(lay_down.start, 4);
+    if let Some(panel) = lx.slash.as_mut() {
+        assert!(panel.scroll_viewport(-1, lay_down.start));
+    }
+    let lay_back = slash_layout(area, &lx).expect("scroll back to 3");
+    assert_eq!(lay_back.start, 3);
+
+    // 同时验证 slash::rendered_labels 与渲染同源包含 Recent 与 All models 分组头。
+    let panel = lx.slash.as_ref().expect("slash panel");
+    let labels = super::slash::rendered_labels(panel);
+    assert_eq!(labels[0], text::chat::LX_MODEL_SECTION_RECENT);
+    assert_eq!(labels[4], text::chat::LX_MODEL_SECTION_ALL);
+    assert_eq!(labels[5], "Model 3");
+}

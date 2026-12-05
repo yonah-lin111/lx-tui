@@ -975,3 +975,66 @@ fn model_picker_recent_sections_toggle_on_filter_and_sync_models() {
     assert!(provider_only.recent.is_empty());
     assert!(!provider_only.has_recent_sections());
 }
+
+#[test]
+fn model_picker_sync_models_preserves_active_identity_across_recent_and_provider_reordering() {
+    let initial_models = [
+        ("p1", "m0", "Alpha"),
+        ("p1", "m1", "Beta"),
+        ("p1", "m2", "Gamma"),
+        ("p2", "m3", "Delta"),
+    ];
+    let initial_settings = settings_with_models_and_recent(&initial_models, &[("p1", "m0")]);
+    let mut picker = ModelPicker::for_local(&initial_settings, None).expect("picker");
+    // filtered 顺序为 [p1/m0, p1/m1, p1/m2, p2/m3]；把高亮移到 p1/m2（filtered 下标 2）。
+    picker.window = PanelWindow::new(2);
+    assert_eq!(
+        picker
+            .active_candidate()
+            .map(|c| (c.selection.provider.as_str(), c.selection.model.as_str())),
+        Some(("p1", "m2"))
+    );
+
+    // 场景 1：后台更新重排 recentModels 并把 p2/m3 与 p1/m1 提到前面，p1/m2 的 filtered 下标变化。
+    let reordered_recent = settings_with_models_and_recent(
+        &initial_models,
+        &[("p2", "m3"), ("p1", "m1"), ("p1", "m0")],
+    );
+    assert!(picker.sync_models(&reordered_recent, None));
+    assert_eq!(
+        picker
+            .active_candidate()
+            .map(|c| (c.selection.provider.as_str(), c.selection.model.as_str())),
+        Some(("p1", "m2")),
+        "recent 重排后高亮必须继续停在原模型 p1/m2"
+    );
+    assert_eq!(picker.window.active, 3);
+    assert_eq!(picker.window.anchor, 3);
+    assert_eq!(picker.window.viewport, None);
+
+    // 场景 2：在最前方插入全新供应商 p0（含多个模型），原 p1/m2 位移更大，仍须精准追踪。
+    let expanded_models = [
+        ("p0", "a0", "Aardvark"),
+        ("p0", "a1", "Albatross"),
+        ("p1", "m0", "Alpha"),
+        ("p1", "m1", "Beta"),
+        ("p1", "m2", "Gamma"),
+        ("p2", "m3", "Delta"),
+    ];
+    let expanded_settings =
+        settings_with_models_and_recent(&expanded_models, &[("p2", "m3"), ("p1", "m1")]);
+    picker.window.viewport = Some(1);
+    assert!(picker.sync_models(&expanded_settings, None));
+    assert_eq!(
+        picker
+            .active_candidate()
+            .map(|c| (c.selection.provider.as_str(), c.selection.model.as_str())),
+        Some(("p1", "m2")),
+        "前置插入新供应商后高亮仍必须停在 p1/m2"
+    );
+    assert_eq!(
+        picker.window.viewport,
+        Some(1),
+        "已存在的合法视口起点应保留"
+    );
+}

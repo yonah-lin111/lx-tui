@@ -16,11 +16,12 @@ use crate::ui::widgets::command_panel::{
 use super::mention;
 use super::slash_model::{self, GroupedPanelModel};
 
-/// `/` 命令面板条目（与 `render` 同源）；面板在但无候选时给一行空态占位。
+/// 非分组 `/` 命令面板条目测试辅助（与 `render` 同源）；面板在但无候选时给一行空态占位。
 ///
 /// 返回的 `CommandItem` 只借用 `panel` 与切片参数（含 `&'static str` 占位），
 /// 无自有字符串；相对时间由调用方预先算好并以切片传入，避免在条目里持有临时值。
-/// 面板条目；`extra_tags` 是停止/报告/OpenClaw 面板的右端标签（计数或禁用原因）。
+/// 仅用于非分组面板测试；分组面板（`/model` Recent 分组与 `/agent`）会动态构造
+/// `GroupedPanelModel`，单测请改用 `rendered_labels` 或 `layout` / `render`。
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn items<'a>(
     panel: &'a crate::app::state::SlashPanel,
@@ -28,6 +29,29 @@ pub(super) fn items<'a>(
     extra_tags: &'a [String],
 ) -> Vec<CommandItem<'a>> {
     items_with_extra(panel, time_labels, extra_tags, &[], &[], None)
+}
+
+/// 测试辅助：按与 `render` 完全同源的分组模型产出当前面板所有可见行标签（含分组头）。
+#[cfg(test)]
+pub(super) fn rendered_labels(panel: &crate::app::state::SlashPanel) -> Vec<String> {
+    let time_labels = history_time_labels(panel);
+    let dummy = Rect::new(0, 0, 80, 24);
+    let (extra_labels, extra_previews, extra_tags, grouped_model) =
+        panel_extras(panel, dummy, dummy);
+    items_with_extra(
+        panel,
+        &time_labels,
+        &extra_tags,
+        &extra_labels,
+        &extra_previews,
+        grouped_model.as_ref(),
+    )
+    .into_iter()
+    .map(|item| match item {
+        CommandItem::Inline { label, .. } | CommandItem::Stacked { label, .. } => label.to_string(),
+        CommandItem::TreeRow { line1, .. } => line1.to_string(),
+    })
+    .collect()
 }
 
 fn items_with_extra<'a>(
@@ -704,8 +728,7 @@ fn view<'a>(
         None => Some(window.anchor),
     };
     let window_start = match (window.viewport, grouped_model) {
-        (Some(0), Some(_)) => Some(0),
-        (Some(vp), Some(model)) => Some(model.filtered_to_vis.get(vp).copied().unwrap_or(0)),
+        (Some(vp), Some(model)) => Some(model.viewport_to_vis(vp)),
         (other, _) => other,
     };
     let disabled_label_style = grouped_model.and_then(|model| model.header_style);
