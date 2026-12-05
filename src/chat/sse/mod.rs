@@ -24,6 +24,8 @@ pub struct FrameTooLarge;
 pub struct SseParser {
     /// 行缓冲（字节级）。
     line: Vec<u8>,
+    /// 当前帧已累积的字节数（跨多行 `data:` 统计，防 OOM）。
+    frame_bytes: usize,
     /// 当前帧已收的 data 行。
     data: Vec<String>,
     /// 当前帧 event 行。
@@ -33,6 +35,9 @@ pub struct SseParser {
     /// 已产出的完整帧。
     out: Vec<SseFrame>,
 }
+
+/// 单行结束后若 `line` 缓冲容量超过此阈值（64 KiB），重新分配空缓冲释放大帧残留堆内存。
+const LINE_SHRINK_THRESHOLD_BYTES: usize = 64 * 1024;
 
 impl SseParser {
     pub fn new() -> Self {
@@ -48,7 +53,10 @@ impl SseParser {
         for &byte in chunk {
             match byte {
                 b'\n' => {
-                    self.pending_cr = false;
+                    if self.pending_cr {
+                        self.pending_cr = false;
+                        continue;
+                    }
                     self.complete_line(max_frame_bytes)?;
                 }
                 b'\r' => {
@@ -60,7 +68,7 @@ impl SseParser {
                 _ => {
                     // CR 后跟非 LF：CR 已作为行结束符消费，不作为内容字节回填。
                     self.pending_cr = false;
-                    if self.line.len() >= max_frame_bytes {
+                    if self.frame_bytes.saturating_add(self.line.len()) >= max_frame_bytes {
                         return Err(FrameTooLarge);
                     }
                     self.line.push(byte);
@@ -74,10 +82,11 @@ impl SseParser {
     pub fn flush(&mut self) -> Option<SseFrame> {
         if !self.line.is_empty() {
             let line = String::from_utf8_lossy(&self.line).into_owned();
-            self.line.clear();
-            self.absorb_line(&line);
+            self.clear_line();
+            let _ = self.absorb_line(&line);
         }
         self.pending_cr = false;
+        self.frame_bytes = 0;
         if self.data.is_empty() && self.event.is_none() {
             return None;
         }
@@ -92,15 +101,12 @@ impl SseParser {
         std::mem::take(&mut self.out)
     }
 
-    /// 完成一行；空行时当前帧入列。
+    /// 完成一行；空行时当前帧入列并归零 `frame_bytes`。
     fn complete_line(&mut self, max_frame_bytes: usize) -> Result<(), FrameTooLarge> {
-        if self.line.len() > max_frame_bytes {
-            return Err(FrameTooLarge);
-        }
-        let line = String::from_utf8_lossy(&self.line).into_owned();
-        self.line.clear();
-        if line.is_empty() {
-            // 空行：当前帧结束（心跳的空行直接丢弃）。
+        if self.line.is_empty() {
+            // 空行：当前帧结束（心跳的空行直接丢弃），先于非空行上限检查归零，
+            // 避免恰好 `max_frame_bytes` 字节的单行在终止空行处误报超限。
+            self.frame_bytes = 0;
             if !self.data.is_empty() || self.event.is_some() {
                 self.out.push(SseFrame {
                     event: self.event.take(),
@@ -109,21 +115,42 @@ impl SseParser {
             }
             return Ok(());
         }
-        self.absorb_line(&line);
+        if self.frame_bytes.saturating_add(self.line.len()) > max_frame_bytes {
+            return Err(FrameTooLarge);
+        }
+        let line_len = self.line.len();
+        let line = String::from_utf8_lossy(&self.line).into_owned();
+        self.clear_line();
+        if self.absorb_line(&line) {
+            self.frame_bytes = self.frame_bytes.saturating_add(line_len).saturating_add(1);
+        }
         Ok(())
     }
 
-    /// 吸收一个非空行到当前帧。
-    fn absorb_line(&mut self, line: &str) {
+    /// 清空行缓冲；若刚处理过超大行，则释放多余堆容量避免在剩余流生命周期常驻内存。
+    fn clear_line(&mut self) {
+        if self.line.capacity() > LINE_SHRINK_THRESHOLD_BYTES {
+            self.line = Vec::new();
+        } else {
+            self.line.clear();
+        }
+    }
+
+    /// 吸收一个非空行到当前帧；返回是否实际写入帧缓冲（注释行与未知字段返回 `false`）。
+    fn absorb_line(&mut self, line: &str) -> bool {
         if let Some(rest) = line.strip_prefix("data:") {
             self.data
                 .push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            true
         } else if let Some(rest) = line.strip_prefix("event:")
             && self.event.is_none()
         {
             self.event = Some(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            true
+        } else {
+            // 注释行（`:` 开头）与未知字段忽略（心跳），不消耗帧字节预算。
+            false
         }
-        // 注释行（`:` 开头）与未知字段忽略（心跳）。
     }
 }
 

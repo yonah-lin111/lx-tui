@@ -882,6 +882,10 @@ fn decode_frame(
         if let ChatDelta::Part(part) = &delta {
             *total_text += part.text.len();
             if *total_text > MAX_TOTAL_TEXT_BYTES {
+                if !fresh.is_empty() {
+                    timing.observe(&fresh);
+                    on_delta(&fresh);
+                }
                 return Err("response exceeds size limit".into());
             }
         }
