@@ -1,6 +1,6 @@
 # `lxc` 独立启动命令、Web 设置页模型模糊筛选与 `/model` Recent 最近模型设计文档
 
-> 状态：**设计待审核（等待用户确认后实施）**
+> 状态：**已完成开发与自动化验证，待用户确认是否合并至主分支**
 > 关联文档：[task.md](task.md)
 > 目标目录：`docs/feature/lxc-command-web-model-fuzzy-and-recent-models/`
 > 参考基线：`/Users/yonah/projects/agent/opencode-v2`（`packages/tui/src/component/dialog-model.tsx`、`packages/tui/src/model-preference.ts`、`packages/cli-rs/crates/tui/src/dialogs/model.rs`）
