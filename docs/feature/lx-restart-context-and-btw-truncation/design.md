@@ -1,6 +1,6 @@
 # lx 重启后 Agent 上下文丢失与 `/btw` 参考上下文截断修复设计
 
-> 状态：已完成实现、验证与代码评审修复（详见 [task.md](task.md)、[verification.md](verification.md)、[review.md](review.md)）
+> 状态：已合并至 `dev` 分支（详见 [task.md](task.md)、[verification.md](verification.md)、[review.md](review.md)）
 > 关联任务：[task.md](task.md)
 > 问题触发位置：`src/ui/main_content/lx/`（用户侧观测入口与 `/btw` 面板），核心修复落在 `src/chat/context/`、`src/chat/compact.rs`、`src/chat/btw.rs`、`src/event/chat/subagent/context.rs`、`src/chat/agent/exec/subagent/context.rs`
 > 复现会话证据：`~/.lx-t-dev/db/lx.db` 主会话 `sess-18ee390da71899e0-50` 及其 `/btw` 子会话 `sess-18ee3c6018f10818-4e`

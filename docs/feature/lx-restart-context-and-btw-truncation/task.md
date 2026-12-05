@@ -1,6 +1,6 @@
 # lx 重启后 Agent 上下文丢失与 `/btw` 参考上下文截断修复任务拆解
 
-> 状态：全部阶段（T0.1–T4.1 + 评审修复 R1）已完成并通过验证（详见 [verification.md](verification.md)、[review.md](review.md)）
+> 状态：全部阶段（T0.1–T4.1 + 评审修复 R1）已完成验证并合并至 `dev` 分支（详见 [verification.md](verification.md)、[review.md](review.md)）
 > 设计依据：[design.md](design.md)
 > 执行原则：遵循 TDD（先补复现测试，再改生产代码）；严格遵守单生产文件 ≤ 1000 行规范；每阶段完成后执行精确范围测试，全部完成后执行 `cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。
 
