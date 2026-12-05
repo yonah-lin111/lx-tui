@@ -130,17 +130,29 @@ pub struct UsageRates {
 }
 
 impl UsageRates {
-    /// 按模型单价（USD / 1,000,000 tokens）计算单次请求成本。
+    /// 统一计费入口：服务端实报费用优先（含 0），否则按上下文分档单价计算。
     ///
-    /// `input_tokens` 为总输入 Token（包含 `cache_read_tokens` 与 `cache_write_tokens`），
-    /// 因此新鲜输入部分为 `fresh_input = (input - cache_read - cache_write).max(0.0)`。
-    pub fn compute(
+    /// - `input_tokens` 为总输入 Token（包含 `cache_read_tokens` 与 `cache_write_tokens`），
+    ///   新鲜输入 = `input.saturating_sub(cache_read + cache_write)`，
+    ///   分档上下文 = `input.max(cache_read + cache_write)`；
+    /// - `output_tokens` 在全部传输层中已包含 reasoning，此处绝不重复累加。
+    pub fn compute_with_reported(
         input_tokens: i64,
         output_tokens: i64,
         cache_read_tokens: i64,
         cache_write_tokens: i64,
         pricing: Option<&crate::config::ai::ModelPricing>,
+        reported_cost_nano_usd: Option<u64>,
     ) -> Self {
+        if let Some(nano) = reported_cost_nano_usd {
+            return Self {
+                input_cost_usd: None,
+                output_cost_usd: None,
+                cache_read_cost_usd: None,
+                cache_write_cost_usd: None,
+                total_cost_usd: Some(nano as f64 / 1_000_000_000.0),
+            };
+        }
         let Some(pricing) = pricing.filter(|p| p.has_any()) else {
             return Self::default();
         };
@@ -166,6 +178,24 @@ impl UsageRates {
             cache_write_cost_usd: Some(cache_write_cost),
             total_cost_usd: Some(total_cost),
         }
+    }
+
+    /// 按模型单价（USD / 1,000,000 tokens）计算单次请求成本（无实报费用包装）。
+    pub fn compute(
+        input_tokens: i64,
+        output_tokens: i64,
+        cache_read_tokens: i64,
+        cache_write_tokens: i64,
+        pricing: Option<&crate::config::ai::ModelPricing>,
+    ) -> Self {
+        Self::compute_with_reported(
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            pricing,
+            None,
+        )
     }
 }
 
@@ -442,8 +472,8 @@ impl Database {
             .into_iter()
             .filter_map(|(provider, model)| {
                 let pricing = settings
-                    .resolve_model_pricing(&provider, &model)
-                    .filter(crate::config::ai::ModelPricing::has_positive)?;
+                    .resolve_billing_pricing(&provider, &model, None, false)
+                    .filter(crate::config::ai::ModelPricing::has_any)?;
                 Some((provider, model, pricing))
             })
             .collect();
@@ -454,25 +484,64 @@ impl Database {
         let tx = self.write_transaction()?;
         let mut updated = 0usize;
         for (provider, model, pricing) in priced_pairs {
-            let in_rate = pricing.input.unwrap_or(0.0).max(0.0);
-            let out_rate = pricing.output.unwrap_or(0.0).max(0.0);
-            let cr_rate = pricing.cache_read.unwrap_or(0.0).max(0.0);
-            let cw_rate = pricing.cache_write.unwrap_or(0.0).max(0.0);
-            updated += tx.execute(
-                r#"UPDATE usage_log
-                   SET input_cost_usd = MAX(0, input_tokens - cache_read_tokens - cache_write_tokens) * ?1 / 1000000.0,
-                       output_cost_usd = MAX(0, output_tokens) * ?2 / 1000000.0,
-                       cache_read_cost_usd = MAX(0, cache_read_tokens) * ?3 / 1000000.0,
-                       cache_write_cost_usd = MAX(0, cache_write_tokens) * ?4 / 1000000.0,
-                       total_cost_usd = (
-                           MAX(0, input_tokens - cache_read_tokens - cache_write_tokens) * ?1
-                           + MAX(0, output_tokens) * ?2
-                           + MAX(0, cache_read_tokens) * ?3
-                           + MAX(0, cache_write_tokens) * ?4
-                       ) / 1000000.0
-                   WHERE total_cost_usd IS NULL AND provider = ?5 AND model = ?6"#,
-                params![in_rate, out_rate, cr_rate, cw_rate, provider, model],
-            )?;
+            if pricing.tiers.is_empty() {
+                let (in_rate, out_rate, cr_rate, cw_rate) = pricing.effective_rates(0);
+                updated += tx.execute(
+                    r#"UPDATE usage_log
+                       SET input_cost_usd = MAX(0, input_tokens - cache_read_tokens - cache_write_tokens) * ?1 / 1000000.0,
+                           output_cost_usd = MAX(0, output_tokens) * ?2 / 1000000.0,
+                           cache_read_cost_usd = MAX(0, cache_read_tokens) * ?3 / 1000000.0,
+                           cache_write_cost_usd = MAX(0, cache_write_tokens) * ?4 / 1000000.0,
+                           total_cost_usd = (
+                               MAX(0, input_tokens - cache_read_tokens - cache_write_tokens) * ?1
+                               + MAX(0, output_tokens) * ?2
+                               + MAX(0, cache_read_tokens) * ?3
+                               + MAX(0, cache_write_tokens) * ?4
+                           ) / 1000000.0
+                       WHERE total_cost_usd IS NULL AND provider = ?5 AND model = ?6"#,
+                    params![in_rate, out_rate, cr_rate, cw_rate, provider, model],
+                )?;
+            } else {
+                let rows: Vec<(i64, i64, i64, i64, i64)> = {
+                    let mut row_stmt = tx.prepare(
+                        "SELECT id, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+                         FROM usage_log
+                         WHERE total_cost_usd IS NULL AND provider = ?1 AND model = ?2",
+                    )?;
+                    let mapped = row_stmt
+                        .query_map(params![provider, model], |row| {
+                            Ok((
+                                row.get(0)?,
+                                row.get(1)?,
+                                row.get(2)?,
+                                row.get(3)?,
+                                row.get(4)?,
+                            ))
+                        })?
+                        .collect::<std::result::Result<Vec<_>, _>>()?;
+                    mapped
+                };
+                for (id, inp, out, cr, cw) in rows {
+                    let rates = UsageRates::compute(inp, out, cr, cw, Some(&pricing));
+                    updated += tx.execute(
+                        "UPDATE usage_log
+                         SET input_cost_usd = ?1,
+                             output_cost_usd = ?2,
+                             cache_read_cost_usd = ?3,
+                             cache_write_cost_usd = ?4,
+                             total_cost_usd = ?5
+                         WHERE id = ?6",
+                        params![
+                            rates.input_cost_usd,
+                            rates.output_cost_usd,
+                            rates.cache_read_cost_usd,
+                            rates.cache_write_cost_usd,
+                            rates.total_cost_usd,
+                            id,
+                        ],
+                    )?;
+                }
+            }
         }
         tx.commit()?;
         Ok(updated)

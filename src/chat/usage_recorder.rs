@@ -127,12 +127,13 @@ pub fn build_usage_log_insert(
         cache_read: usage.cache_read.unwrap_or(0).max(0),
         cache_write: usage.cache_write.unwrap_or(0).max(0),
     };
-    let rates = UsageRates::compute(
+    let rates = UsageRates::compute_with_reported(
         tokens.input,
         tokens.output,
         tokens.cache_read,
         tokens.cache_write,
         pricing.as_ref(),
+        usage.reported_cost_nano_usd,
     );
     let (status, error_message) = resolve_status(stop);
     let session_id = log
@@ -190,10 +191,9 @@ pub fn record_stream_to_db(
 
 /// 从运行时配置（`ai.json` + `connect.json`）与内置目录解析供应商可读名称与模型单价。
 #[cfg(not(test))]
-fn resolve_runtime_provider_and_pricing(
-    provider_id: &str,
-    model_id: &str,
-) -> (String, Option<ModelPricing>) {
+fn resolve_runtime_provider_and_pricing(request: &ChatRequest) -> (String, Option<ModelPricing>) {
+    let provider_id = request.model.provider.as_str();
+    let model_id = request.model.model.as_str();
     let runtime_settings = crate::config::ai::ai_config_path().ok().and_then(|path| {
         crate::config::ai::connect::load_runtime_ai(&path)
             .ok()
@@ -212,12 +212,19 @@ fn resolve_runtime_provider_and_pricing(
         });
     let pricing = runtime_settings
         .as_ref()
-        .and_then(|settings| settings.resolve_model_pricing(provider_id, model_id))
-        .or_else(|| crate::config::ai::presets::catalog_model_pricing(provider_id, model_id));
+        .and_then(|settings| settings.resolve_billing_pricing(provider_id, model_id, None, false))
+        .or_else(|| {
+            crate::config::ai::pricing::resolve_billing_pricing_from_catalog(
+                provider_id,
+                model_id,
+                None,
+                false,
+            )
+        });
     (provider_name, pricing)
 }
 
-/// 在 `run_stream_with_log` 结束时采集并持久化单次模型请求统计。
+/// 在 `run_stream_with_log` 结束时采集并持久化单次模型请求统计，返回同步计算出的本次美元费用（若已计费）。
 ///
 /// - `log.kind == "unknown"` 的无上下文流（如单元测试直接调用的 `run_stream`）默认跳过；
 /// - 测试编译（`#[cfg(test)]`）下仅当显式设置了 `with_test_db_path` 或 `LX_TUI_DB_PATH` 时落库，
@@ -229,28 +236,29 @@ pub fn record_stream_finish(
     deltas: &[ChatDelta],
     stop: &StopReason,
     duration_ms: i64,
-) {
+) -> Option<f64> {
     #[cfg(test)]
     {
         let explicit_test_db = TEST_DB_PATH.with(|slot| slot.borrow().clone());
         if log.kind == "unknown" && explicit_test_db.is_none() {
-            return;
+            return None;
         }
         let target_path = explicit_test_db.or_else(|| {
             std::env::var_os("LX_TUI_DB_PATH")
                 .filter(|path| !path.is_empty())
                 .map(std::path::PathBuf::from)
         });
-        let Some(db_path) = target_path else {
-            return;
-        };
-        let pricing = crate::config::ai::presets::catalog_model_pricing(
+        let pricing = crate::config::ai::pricing::resolve_billing_pricing_from_catalog(
             &request.model.provider,
             &request.model.model,
+            None,
+            false,
         );
         let entry = build_usage_log_insert(log, request, deltas, stop, duration_ms, pricing);
-        if let Err(error) =
-            crate::db::Database::open(&db_path).and_then(|db| db.record_usage_log(&entry))
+        let total_cost = entry.rates.total_cost_usd;
+        if let Some(db_path) = target_path
+            && let Err(error) =
+                crate::db::Database::open(&db_path).and_then(|db| db.record_usage_log(&entry))
         {
             tracing::warn!(
                 target: "lx::usage",
@@ -258,17 +266,18 @@ pub fn record_stream_finish(
                 "failed to record usage log in test database"
             );
         }
+        total_cost
     }
 
     #[cfg(not(test))]
     {
         if log.kind == "unknown" {
-            return;
+            return None;
         }
-        let (provider_name, pricing) =
-            resolve_runtime_provider_and_pricing(&request.model.provider, &request.model.model);
+        let (provider_name, pricing) = resolve_runtime_provider_and_pricing(request);
         let mut entry = build_usage_log_insert(log, request, deltas, stop, duration_ms, pricing);
         entry.provider = provider_name;
+        let total_cost = entry.rates.total_cost_usd;
         std::thread::spawn(move || {
             let linked_worktree = crate::db::is_dev_environment()
                 .then(|| crate::git::dev_database_worktree(std::path::Path::new(".")))
@@ -283,6 +292,7 @@ pub fn record_stream_finish(
                 );
             }
         });
+        total_cost
     }
 }
 

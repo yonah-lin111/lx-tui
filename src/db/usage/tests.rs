@@ -192,6 +192,47 @@ fn usage_rates_compute_subtracts_cached_tokens_from_fresh_input() {
 }
 
 #[test]
+fn usage_rates_supports_context_tiers_and_authoritative_reported_cost() {
+    let pricing = ModelPricing {
+        input: Some(3.0),
+        output: Some(15.0),
+        cache_read: Some(0.3),
+        cache_write: Some(3.75),
+        tiers: vec![crate::config::ai::ModelPricingTier {
+            context_gt: 200_000,
+            input: Some(6.0),
+            output: Some(22.5),
+            cache_read: Some(0.6),
+            cache_write: Some(7.5),
+        }],
+    };
+    let approx_eq = |a: Option<f64>, b: f64| {
+        let val = a.expect("some cost");
+        assert!((val - b).abs() < 1e-9, "expected {b}, got {val}");
+    };
+
+    // 精确边界：200_000 走基础档
+    let at_boundary = UsageRates::compute(200_000, 1_000, 0, 0, Some(&pricing));
+    // 200_000 * 3.0 / 1e6 + 1_000 * 15.0 / 1e6 = 0.6 + 0.015 = 0.615
+    approx_eq(at_boundary.total_cost_usd, 0.615);
+
+    // 超过边界：200_001 走 >200k 高档
+    let over_boundary = UsageRates::compute(200_001, 1_000, 0, 0, Some(&pricing));
+    // 200_001 * 6.0 / 1e6 + 1_000 * 22.5 / 1e6 = 1.200006 + 0.0225 = 1.222506
+    approx_eq(over_boundary.total_cost_usd, 1.222506);
+
+    // 服务端实报费用（含 0）具有权威性，覆盖高价目录单价
+    let reported_zero =
+        UsageRates::compute_with_reported(250_000, 10_000, 0, 0, Some(&pricing), Some(0));
+    approx_eq(reported_zero.total_cost_usd, 0.0);
+    assert_eq!(reported_zero.input_cost_usd, None);
+
+    let reported_paid =
+        UsageRates::compute_with_reported(250_000, 10_000, 0, 0, Some(&pricing), Some(123_450_000));
+    approx_eq(reported_paid.total_cost_usd, 0.12345);
+}
+
+#[test]
 fn record_usage_log_resolves_workspace_and_survives_session_deletion() {
     let db = Database::open_in_memory().expect("in-memory db");
     let ws_path = PathBuf::from("/tmp/lx-usage-ws-resolve");
