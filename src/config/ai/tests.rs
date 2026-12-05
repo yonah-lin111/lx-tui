@@ -862,7 +862,7 @@ fn parse_ai_with_connect_clears_default_model_pointing_to_removed_builtin_preset
         }
     }"#;
     let connect: connect::ConnectSettings =
-        serde_json::from_str(r#"{"providers":{"poe":{"apiKey":"sk-legacy"}}}"#)
+        serde_json::from_str(r#"{"providers":{"poe":{"id":"poe","apiKey":"sk-legacy"}}}"#)
             .expect("connect json");
     let parsed = parse_ai_with_connect(ai_json, Some(&connect))
         .expect("legacy defaultModel to removed builtin preset should degrade cleanly");
