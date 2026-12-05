@@ -1,0 +1,463 @@
+//! 历史轮次规划与工具调用回放：把持久化消息投影为可回放轮次与有序模型项。
+//!
+//! 本模块同时维护全库统一的 assistant 终态回放判据（[`is_replayable_assistant_status`]）
+//! 与失败/中断英文状态标记（[`turn_status_marker`]），供主会话、子 agent 与 `/compact` 共用。
+
+use crate::chat::events::ModelItem;
+use crate::db::chat::{ChatMessage, ToolCallRecord};
+
+use super::{estimate_tokens, format_user_shell, truncate_result_for_replay};
+
+/// 一个参与回放的组：普通聊天轮次，或一条独立终态本地命令。
+pub(super) struct PlannedTurn {
+    /// 该组起点消息的 sequence（用于与模型切换时间线对齐）。
+    pub(super) user_sequence: i64,
+    /// user 正文（聊天正文，或命令的稳定格式化文本）。
+    pub(super) user_text: String,
+    /// assistant 可见正文（旧纯文本视图用；reasoning 不计入）；命令组为 None。
+    pub(super) assistant_text: Option<String>,
+    /// assistant 的有序步骤：正文、成对 call/result 及可选终态标记（不含 reasoning）；命令组为空。
+    pub(super) items: Vec<ModelItem>,
+    /// 该组估算 token（user 正文 + 上述全部 items）。
+    pub(super) tokens: u64,
+    /// 该轮包含的图片附件元数据。
+    pub(super) user_images: Vec<crate::db::chat::MessageAttachmentMeta>,
+    /// 该用户轮冻结的增量运行上下文（v34；作为独立 `UserText` 项回放）。
+    pub(super) turn_context: Option<String>,
+}
+
+/// assistant 消息是否处于可参与历史回放/压缩的终态。
+///
+/// 排除 `streaming`（进行中未封口）；`complete` / `interrupted` / `failed` / `cancelled`
+/// 均纳入回放，避免失败或崩溃重启导致整轮上下文（含 user 决策与已完成工具）丢失。
+#[allow(dead_code)]
+pub(crate) fn is_replayable_assistant_status(status: &str) -> bool {
+    matches!(status, "complete" | "interrupted" | "failed" | "cancelled")
+}
+
+/// 根据 assistant 终态生成需要追加在轮次末尾的英文引导标记。
+///
+/// - `complete` → `None`（正常完成轮次不注入额外标记，保持前缀逐字节稳定）；
+/// - `interrupted` / `cancelled` → `Some(SUBAGENT_TURN_ABORTED_MARKER)`；
+/// - `failed` → `Some(format_turn_failed_marker(error_code))`。
+#[allow(dead_code)]
+pub(crate) fn turn_status_marker(status: &str, error_code: Option<&str>) -> Option<String> {
+    match status {
+        "interrupted" | "cancelled" => {
+            Some(crate::chat::agent::SUBAGENT_TURN_ABORTED_MARKER.to_string())
+        }
+        "failed" => Some(crate::chat::agent::format_turn_failed_marker(error_code)),
+        _ => None,
+    }
+}
+
+/// 按 `turn_index` 把消息分组，收集可回放的聊天轮次与终态本地命令。
+///
+/// 分组按消息顺序（`sequence` 升序）扫描；同轮多条消息取第一条 user 与第一条 assistant，
+/// 与旧「相邻完整对」行为等价（旧会话每轮恒为相邻两条）。
+pub(super) fn plan_turns(messages: &[ChatMessage]) -> Vec<PlannedTurn> {
+    let mut planned = Vec::new();
+    let mut index = 0;
+    while index < messages.len() {
+        // 独立命令组：终态且 JSON 完好才回放；运行中/损坏记录都不进模型。
+        if messages[index].kind == "user_shell" {
+            if let Some(group) = plan_user_shell(&messages[index]) {
+                planned.push(group);
+            }
+            index += 1;
+            continue;
+        }
+        let turn_index = messages[index].turn_index;
+        let mut user: Option<&ChatMessage> = None;
+        let mut assistant: Option<&ChatMessage> = None;
+        while index < messages.len()
+            && messages[index].turn_index == turn_index
+            && messages[index].kind != "user_shell"
+        {
+            let message = &messages[index];
+            match message.role.as_str() {
+                "user" if user.is_none() => user = Some(message),
+                "assistant" if assistant.is_none() => assistant = Some(message),
+                _ => {}
+            }
+            index += 1;
+        }
+        let (Some(user), Some(assistant)) = (user, assistant) else {
+            continue;
+        };
+        // 失败/中断轮次整体排除：既不回放正文，也不回放其工具（避免伪造）。
+        if user.status != "complete" || assistant.status != "complete" {
+            continue;
+        }
+        planned.push(plan_turn(user, assistant));
+    }
+    planned
+}
+
+/// 展开单轮：user 正文 + assistant 有序步骤 + token 估算。
+fn plan_turn(user: &ChatMessage, assistant: &ChatMessage) -> PlannedTurn {
+    let mut user_text = message_text_of(user);
+    // skill 只在当轮注入全文；历史回放给一行来源摘要，不重新读文件。同一目标只回放一次。
+    let mut replayed_skills = std::collections::HashSet::new();
+    for attachment in user
+        .attachments
+        .iter()
+        .filter(|att| att.kind == crate::db::chat::MessageAttachmentKind::Skill)
+    {
+        if let Some(path) = attachment.source_path.as_deref()
+            && replayed_skills.insert(path)
+        {
+            user_text.push('\n');
+            user_text.push_str(&crate::skills::render_replay_line(
+                &attachment.label,
+                std::path::Path::new(path),
+            ));
+        }
+    }
+    let assistant_text = message_text_of(assistant);
+    let items = assistant_items(assistant);
+    let user_images: Vec<crate::db::chat::MessageAttachmentMeta> = user
+        .attachments
+        .iter()
+        .filter(|att| att.kind == crate::db::chat::MessageAttachmentKind::Image)
+        .cloned()
+        .collect();
+    let turn = PlannedTurn {
+        user_sequence: user.sequence,
+        user_text,
+        assistant_text: Some(assistant_text),
+        items,
+        tokens: 0,
+        user_images,
+        turn_context: user.turn_context.clone(),
+    };
+    let tokens = planned_tokens(&turn);
+    PlannedTurn { tokens, ..turn }
+}
+
+/// 一轮的 token 估算（user 图片与工具图片各 +1600）。
+pub(super) fn planned_tokens(turn: &PlannedTurn) -> u64 {
+    let context_tokens = turn
+        .turn_context
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| estimate_tokens(text) as u64)
+        .unwrap_or(0);
+    let unique_img_count = {
+        let mut seen = std::collections::HashSet::new();
+        turn.user_images
+            .iter()
+            .filter(|att| seen.insert(att.source_path.as_deref().unwrap_or(&att.label)))
+            .count() as u64
+    };
+    turn.items.iter().fold(
+        (estimate_tokens(&turn.user_text) as u64)
+            .saturating_add(unique_img_count * 1600)
+            .saturating_add(context_tokens),
+        |total, item| total.saturating_add(item_tokens(item)),
+    )
+}
+
+/// 从落库结果 JSON 取回工具图片字节；返回 `(可加载图片, 文件缺失张数)`。
+///
+/// 缺失文件不中断回放，由调用方在工具结果末尾追加 `[image no longer available]`，
+/// 让模型知道结果里本来有图、只是字节已不可用。
+fn replay_tool_images(result_json: Option<&str>) -> (Vec<crate::chat::events::ModelImage>, usize) {
+    let Some(value) =
+        result_json.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+    else {
+        return (Vec::new(), 0);
+    };
+    let mut entries: Vec<&serde_json::Value> = Vec::new();
+    if let Some(images) = value.get("images").and_then(serde_json::Value::as_array) {
+        entries.extend(images);
+    }
+    if let Some(image) = value.get("image").filter(|image| image.is_object()) {
+        entries.push(image);
+    }
+    let mut images = Vec::new();
+    let mut missing = 0usize;
+    for image in entries {
+        let Some(path) = image.get("path").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let mime = image
+            .get("mime")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("image/png");
+        match std::fs::read(path) {
+            Ok(bytes) => images.push(crate::chat::events::ModelImage {
+                mime: mime.to_string(),
+                bytes: std::sync::Arc::new(bytes),
+            }),
+            Err(_) => missing = missing.saturating_add(1),
+        }
+    }
+    (images, missing)
+}
+
+/// 一条本地命令组：只有终态记录可回放；格式化文本是唯一事实来源。
+fn plan_user_shell(message: &ChatMessage) -> Option<PlannedTurn> {
+    let record = message.user_shell.as_ref()?;
+    // 运行中或未保存终态不注入模型（顺序屏障由调用方按 sequence 保证）。
+    if matches!(message.status.as_str(), "streaming") || !record.is_terminal() {
+        return None;
+    }
+    let text = format_user_shell(record);
+    Some(PlannedTurn {
+        user_sequence: message.sequence,
+        tokens: estimate_tokens(&text) as u64,
+        user_text: text,
+        assistant_text: None,
+        items: Vec::new(),
+        user_images: Vec::new(),
+        turn_context: None,
+    })
+}
+
+/// assistant 的有序模型项：把 `parts` 与 `tools` 按 `position` 合并成唯一时间线。
+///
+/// - `text` part → `AssistantText`（相邻正文合并成一条，保持顺序）；
+/// - `reasoning` part → 不回放；
+/// - 可回放的工具 → `AssistantToolCall` **紧随**同 `call_id` 的 `ToolResult`
+///   （失败结果 `is_error = true`）；一次工具对在四类协议里都能编码成
+///   「assistant tool_use/tool_calls」+「其后的 tool_result / tool / functionResponse」；
+/// - 其他工具状态（pending/running/cancelled/interrupted）→ 不产生任何 item。
+///
+/// 不变量：结果必须紧邻其调用，且任何文本都不得插进这一对之间（禁止 orphan result）。
+pub(crate) fn assistant_items(message: &ChatMessage) -> Vec<ModelItem> {
+    /// 合并后的时间线步骤（借用消息内的 part / tool）。
+    enum Step<'a> {
+        Part(&'a crate::db::chat::ChatPart),
+        Tool(&'a ToolCallRecord),
+    }
+    // position 在两条表内共用同一编号空间（DB 事务保证唯一），稳定排序即为真实顺序。
+    let mut steps: Vec<(i64, Step<'_>)> = message
+        .parts
+        .iter()
+        .map(|part| (part.position, Step::Part(part)))
+        .chain(
+            message
+                .tools
+                .iter()
+                .map(|tool| (tool.position, Step::Tool(tool))),
+        )
+        .collect();
+    steps.sort_by_key(|(position, _)| *position);
+    let mut items: Vec<ModelItem> = Vec::new();
+    let mut text = String::new();
+    for (_, step) in steps {
+        match step {
+            Step::Part(part) => {
+                if part.kind == "text" {
+                    text.push_str(&part.content);
+                }
+            }
+            Step::Tool(tool) => {
+                // 不可回放的调用跳过；文本缓冲先冲刷，保持「text, call, result, text」顺序。
+                let Some((call, result)) = replay_pair(tool) else {
+                    continue;
+                };
+                if !text.is_empty() {
+                    items.push(ModelItem::AssistantText(std::mem::take(&mut text)));
+                }
+                items.push(call);
+                items.push(result);
+            }
+        }
+    }
+    if !text.is_empty() {
+        items.push(ModelItem::AssistantText(text));
+    } else if items.is_empty() {
+        // 与旧纯文本装配逐字节等价：无正文的 assistant 轮次仍产生一条空正文项。
+        items.push(ModelItem::AssistantText(String::new()));
+    }
+    items
+}
+
+/// 失败调用的回放内容：错误原因 + 已提交变更摘要（`changes` 非空时）。
+fn failure_content(error: &str, result_json: Option<&str>) -> String {
+    let Some(changes) = result_json
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .and_then(|value| value.get("changes").and_then(|c| c.as_array()).cloned())
+        .filter(|changes| !changes.is_empty())
+    else {
+        return error.to_string();
+    };
+    let mut content = String::from(error);
+    content.push_str(&format!(
+        "\npartially applied: {} file(s) already changed on disk (not a rollback)\n",
+        changes.len()
+    ));
+    for change in &changes {
+        content.push_str(&describe_change_json(change));
+        content.push('\n');
+    }
+    content
+}
+
+/// 回放前剥离只服务 UI 的文件差异正文（`edit` / `write` 的 `diff` 字段）。
+pub(crate) fn strip_ui_diff_json(result: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(result) else {
+        return result.to_string();
+    };
+    let file_tool = matches!(
+        value.get("tool").and_then(serde_json::Value::as_str),
+        Some("edit" | "write" | "error")
+    );
+    if !file_tool {
+        return result.to_string();
+    }
+    let mut stripped = false;
+    if let Some(object) = value.as_object_mut() {
+        stripped |= object.remove("diff").is_some();
+        if let Some(changes) = object.get_mut("changes").and_then(|c| c.as_array_mut()) {
+            for change in changes {
+                if let Some(change) = change.as_object_mut() {
+                    stripped |= change.remove("diff").is_some();
+                }
+            }
+        }
+    }
+    if !stripped {
+        return result.to_string();
+    }
+    serde_json::to_string(&value).unwrap_or_else(|_| result.to_string())
+}
+
+/// 单条 `changes[]` 的单行描述（与工具层 `describe_change` 同形）：
+/// `updated path (+1 -1)` / `moved a -> b (+0 -0)`。
+fn describe_change_json(change: &serde_json::Value) -> String {
+    let text = |key: &str| change.get(key).and_then(|value| value.as_str());
+    let count = |key: &str| {
+        change
+            .get(key)
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0)
+    };
+    let kind = text("kind").unwrap_or("changed");
+    let path = text("path").unwrap_or("");
+    let counts = format!("(+{} -{})", count("added"), count("removed"));
+    match (kind, text("to")) {
+        ("moved", Some(to)) => format!("moved {path} -> {to} {counts}"),
+        _ => format!("{kind} {path} {counts}"),
+    }
+}
+
+/// 单次工具调用 → 成对的 (call, result)；不可回放时返回 None 并记 debug 日志。
+///
+/// 只有 `completed` / `failed` 且参数为 JSON 对象、且有可判定结果内容的调用才回放；
+/// 其余状态（pending/running/cancelled/interrupted）与非法参数一律跳过，绝不伪造结果。
+fn replay_pair(tool: &ToolCallRecord) -> Option<(ModelItem, ModelItem)> {
+    // 写前自动目录切换（`auto-cd:<cid>`）仅作时间线内联工具展示，模型上下文由 `agent_cwd_switch`
+    // 的 `<system-update>` 与父调用 `model_output` 尾注承担，不向供应商伪造未生成的 call/result 对。
+    if crate::chat::tools::cwd::auto_switch_parent_call_id(&tool.call_id).is_some() {
+        return None;
+    }
+    let is_error = match tool.status.as_str() {
+        "completed" => false,
+        "failed" => true,
+        _ => return None,
+    };
+    let input = match serde_json::from_str::<serde_json::Value>(&tool.arguments_json) {
+        Ok(value) if value.is_object() => value,
+        _ => {
+            tracing::debug!(
+                target: "lx::agent",
+                call_id = %tool.call_id,
+                name = %tool.name,
+                "skip tool replay: arguments are not a JSON object"
+            );
+            return None;
+        }
+    };
+    // v34 起只回放当轮真实发出去的模型文本；旧行（NULL）才走原 JSON 投影。
+    let recorded = tool.model_output.as_deref().filter(|text| !text.is_empty());
+    let content = match (
+        recorded,
+        is_error,
+        tool.error_text.as_deref(),
+        tool.result_json.as_deref(),
+    ) {
+        (Some(text), _, _, _) => text.to_string(),
+        // 失败：错误原因 +（结果体带已提交变更时）partial 摘要，见 [`failure_content`]。
+        (_, true, Some(error), result_json) if !error.is_empty() => {
+            failure_content(error, result_json)
+        }
+        // 成功 / 无错误文本的失败：回放落库结果体，但先剥掉只服务 UI 的差异正文。
+        (_, _, _, Some(result)) if !result.is_empty() => strip_ui_diff_json(result),
+        _ => {
+            tracing::debug!(
+                target: "lx::agent",
+                call_id = %tool.call_id,
+                name = %tool.name,
+                is_error,
+                "skip tool replay: call has no result body"
+            );
+            return None;
+        }
+    };
+    let call_id = tool.call_id.clone();
+    let skip_images = recorded.is_some_and(|text| text.contains("[image omitted:"));
+    let (images, missing) = if skip_images {
+        (Vec::new(), 0)
+    } else {
+        replay_tool_images(tool.result_json.as_deref())
+    };
+    let mut content = truncate_result_for_replay(&content);
+    for _ in 0..missing {
+        content.push_str("\n[image no longer available]");
+    }
+    Some((
+        ModelItem::AssistantToolCall {
+            call_id: call_id.clone(),
+            name: tool.name.clone(),
+            input,
+        },
+        ModelItem::ToolResult {
+            call_id,
+            content,
+            is_error,
+            images,
+        },
+    ))
+}
+
+/// 单条模型项的 token 估算（含工具参数与结果内容）。
+fn item_tokens(item: &ModelItem) -> u64 {
+    match item {
+        ModelItem::UserText(text) | ModelItem::AssistantText(text) => estimate_tokens(text) as u64,
+        ModelItem::UserContent { text, images } => {
+            (estimate_tokens(text) as u64) + (images.len() as u64) * 1600
+        }
+        ModelItem::AssistantToolCall {
+            call_id,
+            name,
+            input,
+        } => {
+            // `input` 已解析为 JSON 值；按序列化长度估算（与 wire 编码同量级）。
+            let arguments = input.to_string();
+            (estimate_tokens(call_id) + estimate_tokens(name) + estimate_tokens(&arguments)) as u64
+        }
+        ModelItem::ToolResult {
+            call_id,
+            content,
+            images,
+            ..
+        } => {
+            (estimate_tokens(call_id) + estimate_tokens(content)) as u64
+                + (images.len() as u64) * 1600
+        }
+    }
+}
+
+/// 一条消息的可见正文（text parts；reasoning 不回放或回传）。
+fn message_text_of(message: &ChatMessage) -> String {
+    message
+        .parts
+        .iter()
+        .filter(|part| part.kind == "text")
+        .map(|part| part.content.as_str())
+        .collect::<Vec<_>>()
+        .join("")
+}
