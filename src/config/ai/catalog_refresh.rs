@@ -287,9 +287,25 @@ pub async fn refresh_models_catalog() -> Result<usize, String> {
                     last_error = Some("catalog returned 304 without a cache".to_string());
                     continue;
                 };
-                let count = count_models(&cache.models);
-                if !cache.models.is_empty() {
-                    update_catalog_models(cache.models.clone());
+                let filtered: BTreeMap<String, BTreeMap<String, ModelConfig>> = cache
+                    .models
+                    .iter()
+                    .filter(|(provider_id, _)| super::presets::is_builtin_provider(provider_id))
+                    .map(|(provider_id, models)| (provider_id.clone(), models.clone()))
+                    .collect();
+                if filtered.len() != cache.models.len() {
+                    let shrunk = CatalogCache {
+                        source: cache.source.clone(),
+                        etag: cache.etag.clone(),
+                        models: filtered.clone(),
+                    };
+                    if let Err(error) = save_cache(&shrunk) {
+                        tracing::warn!(error = %error, "failed to shrink model catalog cache");
+                    }
+                }
+                let count = count_models(&filtered);
+                if !filtered.is_empty() {
+                    update_catalog_models(filtered);
                 }
                 return Ok(count);
             }

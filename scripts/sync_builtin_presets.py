@@ -77,18 +77,50 @@ def extract_cache_write(cache: Any) -> float | None:
     if not isinstance(cache, dict):
         return None
 
+    def parse_ttl_seconds(key: str) -> int | None:
+        raw = key.strip().lower()
+        if len(raw) < 2:
+            return None
+        unit = raw[-1]
+        mult = {"s": 1, "m": 60, "h": 3600, "d": 86400}.get(unit)
+        if mult is None:
+            return None
+        try:
+            n = int(raw[:-1])
+        except ValueError:
+            return None
+        return n * mult if n >= 0 else None
+
     def first_val(node: Any) -> float | None:
         n = valid_number(node)
         if n is not None:
             return n
         if isinstance(node, dict):
-            # Prefer explicit price field if present, else first TTL entry (e.g. "5m").
             if "price" in node:
                 p = valid_number(node["price"])
                 if p is not None:
                     return p
-            for v in node.values():
+            best_ttl: tuple[int, float] | None = None
+            fallback: float | None = None
+            for k, v in node.items():
                 p = valid_number(v)
+                if p is None and isinstance(v, dict):
+                    p = valid_number(v.get("price"))
+                if p is None:
+                    continue
+                secs = parse_ttl_seconds(k)
+                if secs is not None:
+                    if best_ttl is None or secs < best_ttl[0]:
+                        best_ttl = (secs, p)
+                elif fallback is None:
+                    fallback = p
+            if best_ttl is not None:
+                return best_ttl[1]
+            if fallback is not None:
+                return fallback
+        if isinstance(node, list):
+            for item in node:
+                p = first_val(item)
                 if p is not None:
                     return p
         return None

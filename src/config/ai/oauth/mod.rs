@@ -298,12 +298,10 @@ pub async fn refresh_oauth_credential(
     if !flow.scope().is_empty() {
         form.push(("scope", flow.scope()));
     }
-    // 表单答案（如 GitLab `instanceUrl`）用于展开 token URL；凭证 metadata 优先。
-    let mut url_answers = form_answers.clone();
-    url_answers.extend(credential.metadata.clone());
-    let token_url = expand_flow_url(flow.token_url(), &url_answers);
+    let _ = form_answers;
+    let token_url = flow.token_url();
     let request = client
-        .post(&token_url)
+        .post(token_url)
         .header(reqwest::header::ACCEPT, "application/json");
     let request = if provider_id.starts_with("opencode") {
         request.json(&serde_json::json!({
@@ -427,18 +425,6 @@ pub(super) async fn wait_or_cancel(
         _ = tokio::time::sleep(duration) => false,
         _ = cancel_rx.changed() => true,
     }
-}
-
-pub(super) fn expand_flow_url(url: &str, answers: &BTreeMap<String, String>) -> String {
-    if let Some(instance) = answers
-        .get("instanceUrl")
-        .map(String::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        return url.replace("${instanceUrl}", instance.trim_end_matches('/'));
-    }
-    url.to_string()
 }
 
 pub(super) fn pkce_challenge(verifier: &str) -> String {

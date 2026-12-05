@@ -465,58 +465,18 @@ pub fn resolve_preset_base_url(
         let upper = screaming_snake_case(key);
         let placeholder = format!("${{{upper}}}");
         if base.contains(&placeholder) {
-            let replacement = if upper == "DATABRICKS_HOST" {
-                normalize_host(value)
-            } else {
-                value.to_string()
-            };
-            base = base.replace(&placeholder, &replacement);
+            base = base.replace(&placeholder, value);
         }
     }
 
-    // 已知环境变量占位符与表单 key 不同名，显式展开。
-    let aliases: [(&str, &[&str]); 4] = [
-        ("accountId", &["CLOUDFLARE_ACCOUNT_ID"]),
-        ("gatewayId", &["CLOUDFLARE_GATEWAY_ID"]),
-        ("resourceName", &["AZURE_RESOURCE_NAME"]),
-        ("productId", &["INFOMANIAK_PRODUCT_ID"]),
-    ];
-    for (key, names) in aliases {
-        let Some(value) = form_answers
-            .get(key)
-            .map(String::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        else {
-            continue;
-        };
-        for name in names {
-            base = base.replace(&format!("${{{name}}}"), value);
-        }
-    }
+    // 已知环境变量占位符与表单 key 不同名，显式展开（仅保留 Azure）。
     if let Some(value) = form_answers
         .get("resourceName")
         .map(String::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
-        base = base.replace("${AZURE_COGNITIVE_SERVICES_RESOURCE_NAME}", value);
-    }
-    if let Some(value) = form_answers
-        .get("account")
-        .map(String::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        base = base.replace("${SNOWFLAKE_ACCOUNT}", value);
-    }
-    if let Some(value) = form_answers
-        .get("baseUrl")
-        .map(String::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        base = base.replace("${DATABRICKS_HOST}", &normalize_host(value));
+        base = base.replace("${AZURE_RESOURCE_NAME}", value);
     }
 
     base.trim_end_matches('/').to_string()

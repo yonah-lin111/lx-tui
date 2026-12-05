@@ -275,11 +275,14 @@ fn extract_v2_cache_write(cache: &serde_json::Map<String, Value>) -> Option<f64>
                 return Some(price);
             }
             // 对齐 opencode-v2 `cacheWrite()`：优先取最短 TTL 档位（如 `5m` 优先于 `1h`），
-            // 避免 `serde_json::Map`（BTreeMap 字典序）把 `"1h"` 排在 `"5m"` 前面。
+            // 避免 `serde_json::Map`（BTreeMap 字典序）把 `"1h"` 排在 `"5m"` 前面；
+            // 同时兼容数值形态与 `{ "price": 3.75 }` 对象形态。
             let mut best_ttl: Option<(u64, f64)> = None;
             let mut fallback: Option<f64> = None;
             for (k, val) in obj {
-                let Some(n) = non_neg_f64(Some(val)) else {
+                let Some(n) = non_neg_f64(Some(val))
+                    .or_else(|| val.as_object().and_then(|o| non_neg_f64(o.get("price"))))
+                else {
                     continue;
                 };
                 if let Some(secs) = parse_ttl_seconds(k) {
@@ -314,16 +317,29 @@ fn extract_v2_cache_write(cache: &serde_json::Map<String, Value>) -> Option<f64>
     })
 }
 
+fn json_u64_threshold(value: Option<&Value>) -> Option<u64> {
+    let val = value?;
+    if let Some(u) = val.as_u64() {
+        return Some(u);
+    }
+    let f = val.as_f64()?;
+    if f.is_finite() && f >= 0.0 && f.fract() == 0.0 && f <= u64::MAX as f64 {
+        Some(f as u64)
+    } else {
+        None
+    }
+}
+
 fn parse_v2_context_gt(when: Option<&Value>) -> Option<u64> {
     let obj = when?.as_object()?;
     if obj.len() != 1 {
         return None;
     }
     let ctx = obj.get("context")?.as_object()?;
-    if let Some(gt) = ctx.get("gt").and_then(Value::as_u64) {
+    if let Some(gt) = json_u64_threshold(ctx.get("gt")) {
         return Some(gt);
     }
-    if let Some(gte) = ctx.get("gte").and_then(Value::as_u64) {
+    if let Some(gte) = json_u64_threshold(ctx.get("gte")) {
         return Some(gte.saturating_sub(1));
     }
     None
@@ -332,28 +348,28 @@ fn parse_v2_context_gt(when: Option<&Value>) -> Option<u64> {
 fn parse_v2_text_cost(text: &serde_json::Map<String, Value>) -> Option<ModelPricing> {
     let inp = text.get("input").and_then(Value::as_object);
     let out = text.get("output").and_then(Value::as_object);
+    if inp.is_none() && out.is_none() {
+        return None;
+    }
     let per_token = |side: Option<&serde_json::Map<String, Value>>| -> bool {
         side.and_then(|s| s.get("unit"))
             .and_then(Value::as_str)
             .is_none_or(|unit| unit == "token")
     };
-    let (Some(inp), Some(out)) = (inp, out) else {
-        return None;
-    };
-    if !per_token(Some(inp)) || !per_token(Some(out)) {
+    if !per_token(Some(text)) || !per_token(inp) || !per_token(out) {
         return Some(ModelPricing::zero());
     }
-    let base_in = non_neg_f64(inp.get("price"));
-    let base_out = non_neg_f64(out.get("price"));
+    let base_in = inp.and_then(|m| non_neg_f64(m.get("price")));
+    let base_out = out.and_then(|m| non_neg_f64(m.get("price")));
     let cache_obj = inp
-        .get("cache")
+        .and_then(|m| m.get("cache"))
         .or_else(|| text.get("cache"))
         .and_then(Value::as_object);
     let base_read = cache_obj.and_then(extract_v2_cache_read);
     let base_write = cache_obj.and_then(extract_v2_cache_write);
 
     let mut tiers_map: BTreeMap<u64, ModelPricingTier> = BTreeMap::new();
-    if let Some(overrides) = inp.get("overrides").and_then(Value::as_array) {
+    if let Some(overrides) = inp.and_then(|m| m.get("overrides")).and_then(Value::as_array) {
         for ov in overrides {
             let Some(ov_obj) = ov.as_object() else {
                 continue;
@@ -378,7 +394,7 @@ fn parse_v2_text_cost(text: &serde_json::Map<String, Value>) -> Option<ModelPric
             }
         }
     }
-    if let Some(overrides) = out.get("overrides").and_then(Value::as_array) {
+    if let Some(overrides) = out.and_then(|m| m.get("overrides")).and_then(Value::as_array) {
         for ov in overrides {
             let Some(ov_obj) = ov.as_object() else {
                 continue;
@@ -392,6 +408,56 @@ fn parse_v2_text_cost(text: &serde_json::Map<String, Value>) -> Option<ModelPric
             });
             if let Some(p) = non_neg_f64(ov_obj.get("price")) {
                 entry.output = Some(p);
+            }
+        }
+    }
+    if let Some(cache) = cache_obj {
+        if let Some(read_overrides) = cache
+            .get("read")
+            .and_then(Value::as_object)
+            .and_then(|r| r.get("overrides"))
+            .and_then(Value::as_array)
+        {
+            for ov in read_overrides {
+                let Some(ov_obj) = ov.as_object() else {
+                    continue;
+                };
+                let Some(gt) = parse_v2_context_gt(ov_obj.get("when")) else {
+                    continue;
+                };
+                if let Some(p) = non_neg_f64(ov_obj.get("price")) {
+                    tiers_map
+                        .entry(gt)
+                        .or_insert_with(|| ModelPricingTier {
+                            context_gt: gt,
+                            ..ModelPricingTier::default()
+                        })
+                        .cache_read = Some(p);
+                }
+            }
+        }
+        if let Some(write_overrides) = cache
+            .get("write")
+            .and_then(Value::as_object)
+            .and_then(|w| w.get("overrides"))
+            .and_then(Value::as_array)
+        {
+            for ov in write_overrides {
+                let Some(ov_obj) = ov.as_object() else {
+                    continue;
+                };
+                let Some(gt) = parse_v2_context_gt(ov_obj.get("when")) else {
+                    continue;
+                };
+                if let Some(p) = non_neg_f64(ov_obj.get("price")) {
+                    tiers_map
+                        .entry(gt)
+                        .or_insert_with(|| ModelPricingTier {
+                            context_gt: gt,
+                            ..ModelPricingTier::default()
+                        })
+                        .cache_write = Some(p);
+                }
             }
         }
     }

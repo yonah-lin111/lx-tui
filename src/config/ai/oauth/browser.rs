@@ -10,8 +10,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use super::super::connect::OAuthCredential;
 use super::super::presets::PresetProviderSpec;
 use super::{
-    OAUTH_TIMEOUT, OAuthPromptMode, OAuthStarted, credential_from_token_for, expand_flow_url,
-    http_client, pkce_challenge, random_token,
+    OAUTH_TIMEOUT, OAuthPromptMode, OAuthStarted, credential_from_token_for, http_client,
+    pkce_challenge, random_token,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -23,7 +23,7 @@ pub(super) async fn start_browser_flow(
     client_id: &str,
     scope: &str,
     fixed_port: Option<u16>,
-    form_answers: &BTreeMap<String, String>,
+    _form_answers: &BTreeMap<String, String>,
     attempt_id: String,
     cancel_rx: watch::Receiver<bool>,
     result_tx: oneshot::Sender<Result<OAuthCredential, String>>,
@@ -33,7 +33,7 @@ pub(super) async fn start_browser_flow(
         .local_addr()
         .map_err(|error| format!("OAuth callback listener has no address: {error}"))?
         .port();
-    let callback_path = callback_path(spec.id);
+    let callback_path = callback_path();
     // 固定端口的供应商（OpenAI 1455）要求 localhost 白名单，
     // 监听本身仍只绑定 127.0.0.1。
     let redirect = if fixed_port.is_some() {
@@ -44,8 +44,8 @@ pub(super) async fn start_browser_flow(
     let verifier = random_token(32)?;
     let challenge = pkce_challenge(&verifier);
     let state = random_token(24)?;
-    let authorize = expand_flow_url(authorize_url, form_answers);
-    let token = expand_flow_url(token_url, form_answers);
+    let authorize = authorize_url.to_string();
+    let token = token_url.to_string();
     let url = browser_authorize_url(
         spec.id, &authorize, client_id, scope, &redirect, &state, &challenge,
     );
@@ -231,15 +231,15 @@ pub(super) fn start_code_flow(
     token_url: &str,
     client_id: &str,
     scope: &str,
-    form_answers: &BTreeMap<String, String>,
+    _form_answers: &BTreeMap<String, String>,
     attempt_id: String,
     cancel_rx: watch::Receiver<bool>,
     mut code_rx: mpsc::Receiver<String>,
     result_tx: oneshot::Sender<Result<OAuthCredential, String>>,
 ) -> Result<OAuthStarted, String> {
     let state = random_token(24)?;
-    let authorize = expand_flow_url(authorize_url, form_answers);
-    let token = expand_flow_url(token_url, form_answers);
+    let authorize = authorize_url.to_string();
+    let token = token_url.to_string();
     let url = append_query(
         &authorize,
         &[
@@ -296,7 +296,7 @@ async fn bind_listener(fixed_port: Option<u16>) -> Result<TcpListener, String> {
         })
 }
 
-fn callback_path(_provider_id: &str) -> &'static str {
+fn callback_path() -> &'static str {
     "/auth/callback"
 }
 

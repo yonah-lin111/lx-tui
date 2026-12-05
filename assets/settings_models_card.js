@@ -89,8 +89,9 @@ function serializePricing(pricing, modelId) {
     hasAny = true;
   }
   const tiers = normalizePricingTiers(src.tiers);
-  if (tiers.length > 0 && hasAny) {
+  if (tiers.length > 0) {
     out.tiers = tiers;
+    hasAny = true;
   }
   return hasAny ? out : null;
 }

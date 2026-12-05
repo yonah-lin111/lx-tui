@@ -96,6 +96,12 @@ pub fn merge_discovered_models_for_preset(
                     current.variant = catalog_model.variant.clone();
                 }
             }
+            if current.pricing.is_none()
+                && let Some(catalog_model) = catalog.get(&item.id)
+                && catalog_model.pricing.is_some()
+            {
+                current.pricing = catalog_model.pricing.clone();
+            }
             continue;
         }
         if let Some(model) = catalog.get(&item.id) {
@@ -443,9 +449,8 @@ pub(crate) fn protocol_reasoning_variants(
     model_transport: Option<super::ModelTransport>,
 ) -> BTreeMap<String, Value> {
     let preset_transport = super::presets::find_preset(provider_id).map(|preset| preset.transport);
-    let is_google = provider_id == "google"
-        || provider_id.starts_with("google-vertex")
-        || preset_transport == Some(super::ProviderTransport::Google);
+    let is_google =
+        provider_id == "google" || preset_transport == Some(super::ProviderTransport::Google);
     let is_legacy_gemini = model_id.starts_with("gemini-1") || model_id.starts_with("gemini-2");
     let is_responses =
         model_transport == Some(super::ModelTransport::OpenaiResponses) || provider_id == "openai";

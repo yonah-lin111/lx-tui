@@ -797,6 +797,19 @@ fn parse_ai_with_connect(
     connect: Option<&connect::ConnectSettings>,
 ) -> Result<AiSettings, AiConfigError> {
     let mut settings = parse_ai_root(text)?;
+    if let Some(sel) = settings.default_model.as_ref()
+        && !settings.providers.contains_key(&sel.provider)
+        && presets::find_preset(&sel.provider).is_none()
+        && connect.is_some_and(|c| c.providers.contains_key(&sel.provider))
+    {
+        tracing::warn!(
+            target: "lx::config",
+            provider = %sel.provider,
+            model = %sel.model,
+            "clearing defaultModel pointing to removed builtin preset"
+        );
+        settings.default_model = None;
+    }
     settings.sanitize_optional_selections_with_connect(connect);
     settings.validate_with_connect(connect)?;
     Ok(settings)
