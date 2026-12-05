@@ -183,6 +183,22 @@ pub fn session_renamed(title: &str) -> String {
     format!("Renamed to \"{sample}\"")
 }
 
+/// 格式化底部状态行右侧的当前会话累计费用。
+///
+/// - `micro_usd == 0`：返回 `None`（隐藏，零费用/未计费不产生视觉噪声）；
+/// - `0 < micro_usd < 10_000`（即 `$0.00 < cost < $0.01`）：返回 `Some("<$0.01")`；
+/// - `micro_usd >= 10_000`：按两位小数格式化为 `"$n.mm"`（如 `"$0.15"`、`"$12.34"`）。
+pub fn session_cost_label(micro_usd: u64) -> Option<String> {
+    if micro_usd == 0 {
+        return None;
+    }
+    if micro_usd < 10_000 {
+        return Some("<$0.01".to_string());
+    }
+    let usd = micro_usd as f64 / 1_000_000.0;
+    Some(format!("${usd:.2}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

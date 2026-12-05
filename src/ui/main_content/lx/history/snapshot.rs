@@ -116,6 +116,33 @@ pub(crate) struct CardRegion {
     pub(crate) clickable: bool,
 }
 
+/// 一段已展开的工具折叠摘要组（大折叠）在快照中的完整行范围与渲染元数据。
+///
+/// 按 `body_start` 严格递增且互不重叠，供两处 O(log N) 查询共用：
+/// 1. `render::tint_expanded_summary_rows` 对 `[body_start, body_end)` 铺 `Indexed 235` 底色；
+/// 2. `history::view_source_inner` 判定顶行 `scroll` 是否落入展开体内部以派生置顶大折叠头。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExpandedSummaryRange {
+    /// 所属消息在 `messages` 中的索引。
+    pub(crate) message_index: usize,
+    /// 所属消息稳定 ID（用于构造 `CardTarget::ToolSummary`）。
+    pub(crate) message_id: String,
+    /// 组内首个步骤下标（`message.steps[first_step..first_step + count]`）。
+    pub(crate) first_step: usize,
+    /// 组内首个可折叠工具下标（稳定锚点身份）。
+    pub(crate) anchor_step: usize,
+    /// 组内步骤数。
+    pub(crate) count: usize,
+    /// 组稳定锚点键（非空 `call_id` 或 `pos:<position>`）。
+    pub(crate) anchor_call_id: String,
+    /// 流内 `« ...` 摘要头在快照中的起始行（用于收起时精准锚定视口）。
+    pub(crate) header_start: usize,
+    /// 展开内容体起始行（紧接摘要头之后）。
+    pub(crate) body_start: usize,
+    /// 展开内容体结束行（不含）。
+    pub(crate) body_end: usize,
+}
+
 /// 历史几何快照（内容行空间）。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct HistorySnapshot {
@@ -130,9 +157,8 @@ pub(crate) struct HistorySnapshot {
     pub(crate) thinking: Vec<(usize, usize, (usize, usize))>,
     /// 可折叠块的内容行区间。
     pub(crate) cards: Vec<CardRegion>,
-    /// 展开态工具折叠摘要组的内容行区间 `[start, end)`（不含顶部 `« ...` 摘要头，
-    /// 包含组内所有展开块及其间空行；按 `start` 严格递增且互不重叠）。
-    pub(crate) summary_expanded_ranges: Vec<(usize, usize)>,
+    /// 展开态工具折叠摘要组的完整行区间与渲染元数据（按 `body_start` 严格递增且互不重叠）。
+    pub(crate) summary_expanded_ranges: Vec<ExpandedSummaryRange>,
     /// 内容总行数（滚动上限用）。
     pub(crate) total_rows: usize,
 }

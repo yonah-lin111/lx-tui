@@ -36,7 +36,7 @@ async fn get_settings_separates_custom_providers_and_quick_connect_presets() {
     let presets = parsed["quickConnect"]
         .as_array()
         .expect("quickConnect array");
-    assert!(presets.len() > 100, "preset catalog present");
+    assert_eq!(presets.len(), 30, "preset catalog present");
     let mut names: Vec<String> = presets
         .iter()
         .map(|preset| {
@@ -242,7 +242,7 @@ async fn disconnect_removes_preset_and_clears_dangling_default_model() {
         &write(
             "PUT",
             &format!("/api/models/connect?token={token}"),
-            r#"{"providers":[{"id":"cerebras","apiKey":"sk-disconnect-test","baseUrl":"https://api.example.invalid/v1"}]}"#,
+            r#"{"providers":[{"id":"groq","apiKey":"sk-disconnect-test","baseUrl":"https://api.example.invalid/v1"}]}"#,
             None,
         ),
     )
@@ -256,14 +256,14 @@ async fn disconnect_removes_preset_and_clears_dangling_default_model() {
         .as_array()
         .expect("quickConnect")
         .iter()
-        .find(|preset| preset["id"] == serde_json::json!("cerebras"))
-        .expect("cerebras preset");
+        .find(|preset| preset["id"] == serde_json::json!("groq"))
+        .expect("groq preset");
     let model_id = preset["models"][0]["id"]
         .as_str()
         .expect("preset model id")
         .to_string();
     let payload = format!(
-        r#"{{"providers": [], "enabledProviders": [], "defaultModel": {{"provider": "cerebras", "model": "{model_id}"}}, "revision": ""}}"#
+        r#"{{"providers": [], "enabledProviders": [], "defaultModel": {{"provider": "groq", "model": "{model_id}"}}, "revision": ""}}"#
     );
     let saved = request(
         port,
@@ -283,7 +283,7 @@ async fn disconnect_removes_preset_and_clears_dangling_default_model() {
         &write(
             "POST",
             &format!("/api/models/connect/disconnect?token={token}"),
-            r#"{"providerId":"cerebras"}"#,
+            r#"{"providerId":"groq"}"#,
             None,
         ),
     )
@@ -304,8 +304,8 @@ async fn disconnect_removes_preset_and_clears_dangling_default_model() {
         .as_array()
         .expect("quickConnect")
         .iter()
-        .find(|preset| preset["id"] == serde_json::json!("cerebras"))
-        .expect("cerebras preset");
+        .find(|preset| preset["id"] == serde_json::json!("groq"))
+        .expect("groq preset");
     assert_eq!(preset["connected"], serde_json::json!(false));
     assert_eq!(
         preset["connectionLabel"],
@@ -318,7 +318,7 @@ async fn disconnect_removes_preset_and_clears_dangling_default_model() {
         .expect("event present");
     match event {
         SettingsEvent::ModelsChanged(settings) => {
-            assert!(!settings.providers.contains_key("cerebras"));
+            assert!(!settings.providers.contains_key("groq"));
             assert!(settings.default_model.is_none());
         }
         other => panic!("unexpected event: {other:?}"),
@@ -502,7 +502,7 @@ async fn first_api_key_connect_enables_preset_even_when_payload_disables_it() {
     let token = service.token().to_string();
 
     // 网页 Quick Connect 默认不勾选 Enabled；首次提交 Key 必须强制启用。
-    let payload = r#"{"providers":[{"id":"cerebras","apiKey":"sk-test","enabled":false}]}"#;
+    let payload = r#"{"providers":[{"id":"groq","apiKey":"sk-test","enabled":false}]}"#;
     let saved = request(
         port,
         &write(
@@ -521,8 +521,8 @@ async fn first_api_key_connect_enables_preset_even_when_payload_disables_it() {
         .as_array()
         .expect("quickConnect")
         .iter()
-        .find(|preset| preset["id"] == serde_json::json!("cerebras"))
-        .expect("cerebras preset");
+        .find(|preset| preset["id"] == serde_json::json!("groq"))
+        .expect("groq preset");
     assert_eq!(preset["connected"], serde_json::json!(true));
     assert_eq!(preset["enabled"], serde_json::json!(true));
 
@@ -532,9 +532,9 @@ async fn first_api_key_connect_enables_preset_even_when_payload_disables_it() {
         .expect("event present");
     match event {
         SettingsEvent::ModelsChanged(settings) => {
-            assert!(settings.providers.contains_key("cerebras"));
+            assert!(settings.providers.contains_key("groq"));
             assert!(
-                settings.enabled_providers.iter().any(|id| id == "cerebras"),
+                settings.enabled_providers.iter().any(|id| id == "groq"),
                 "first connect must land in enabled_providers"
             );
         }

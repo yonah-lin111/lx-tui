@@ -21,6 +21,35 @@ function normalizePricingField(value) {
   return Number.isFinite(num) && num >= 0 ? text : '';
 }
 
+function normalizePricingTiers(rawTiers) {
+  if (!Array.isArray(rawTiers)) { return []; }
+  const out = [];
+  for (const item of rawTiers) {
+    if (!item || typeof item !== 'object') { continue; }
+    const gt = Number(item.contextGt !== undefined ? item.contextGt : item.context_gt);
+    if (!Number.isFinite(gt) || gt < 0) { continue; }
+    const tier = { contextGt: Math.floor(gt) };
+    const map = [
+      ['input', item.input],
+      ['output', item.output],
+      ['cacheRead', item.cacheRead !== undefined ? item.cacheRead : item.cache_read],
+      ['cacheWrite', item.cacheWrite !== undefined ? item.cacheWrite : item.cache_write]
+    ];
+    let hasAny = false;
+    for (const [k, v] of map) {
+      if (v === null || v === undefined || v === '') { continue; }
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 0) {
+        tier[k] = n;
+        hasAny = true;
+      }
+    }
+    if (hasAny) { out.push(tier); }
+  }
+  out.sort((a, b) => a.contextGt - b.contextGt);
+  return out;
+}
+
 function normalizePricing(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const cacheRead = src.cacheRead !== undefined ? src.cacheRead : src.cache_read;
@@ -29,12 +58,13 @@ function normalizePricing(raw) {
     input: normalizePricingField(src.input),
     output: normalizePricingField(src.output),
     cacheRead: normalizePricingField(cacheRead),
-    cacheWrite: normalizePricingField(cacheWrite)
+    cacheWrite: normalizePricingField(cacheWrite),
+    tiers: normalizePricingTiers(src.tiers)
   };
 }
 
-// 序列化模型单价：4 个字段全空时返回 null（通过三态语义显式清除后端旧单价），
-// 任一字段非空时校验为非负有限数并组装 { input?, output?, cacheRead?, cacheWrite? }。
+// 序列化模型单价：4 个字段全空且无分档时返回 null（通过三态语义显式清除后端旧单价），
+// 任一字段非空时校验为非负有限数并组装 { input?, output?, cacheRead?, cacheWrite?, tiers? }。
 function serializePricing(pricing, modelId) {
   const src = pricing && typeof pricing === 'object' ? pricing : {};
   const fields = [
@@ -58,7 +88,37 @@ function serializePricing(pricing, modelId) {
     out[key] = num;
     hasAny = true;
   }
+  const tiers = normalizePricingTiers(src.tiers);
+  if (tiers.length > 0) {
+    out.tiers = tiers;
+    hasAny = true;
+  }
   return hasAny ? out : null;
+}
+
+function formatTierThreshold(tokens) {
+  if (tokens >= 1000000 && tokens % 1000000 === 0) { return (tokens / 1000000) + 'M'; }
+  if (tokens >= 1000) { return Math.round(tokens / 1000) + 'k'; }
+  return String(tokens);
+}
+
+function formatPricingBadge(pricing) {
+  if (!pricing || typeof pricing !== 'object') { return ''; }
+  const hasIn = pricing.input !== '' && pricing.input !== undefined && pricing.input !== null;
+  const hasOut = pricing.output !== '' && pricing.output !== undefined && pricing.output !== null;
+  if (!hasIn && !hasOut) { return ''; }
+  const inNum = hasIn ? Number(pricing.input) : 0;
+  const outNum = hasOut ? Number(pricing.output) : 0;
+  if (!Number.isFinite(inNum) || !Number.isFinite(outNum)) { return ''; }
+  const tiers = Array.isArray(pricing.tiers) ? pricing.tiers : [];
+  if (inNum === 0 && outNum === 0 && tiers.length === 0) {
+    return t('Free');
+  }
+  let text = '$' + inNum + ' / $' + outNum;
+  if (tiers.length > 0) {
+    text += ' · >' + formatTierThreshold(tiers[0].contextGt);
+  }
+  return text;
 }
 
 function normalizedModalities(value) {
@@ -192,6 +252,11 @@ function modelCard(provider, model) {
   const nameField = labeledInput(t('Display name'), model.name, (value) => { model.name = value; markModelsDirty(); });
   nameField.input.addEventListener('change', () => { renderProviders(); renderDefaultModel(); });
   const tools = domEl('div', 'model-tools');
+  const priceBadgeText = formatPricingBadge(model.pricing);
+  if (priceBadgeText) {
+    const badge = domEl('span', 'pill muted model-pricing-badge', priceBadgeText);
+    tools.appendChild(badge);
+  }
   const expanded = expandedModels.has(key);
   const advanced = domEl('button', 'ghost', t(expanded ? 'Hide' : 'Advanced'));
   advanced.type = 'button';
@@ -252,7 +317,23 @@ function pricingSection(model) {
     model.pricing = normalizePricing(null);
   }
   const section = domEl('div', 'model-sub');
-  section.appendChild(domEl('div', 'sub-title', t('Pricing (USD / 1M tokens)')));
+  const titleRow = domEl('div', 'sub-title');
+  titleRow.textContent = t('Pricing (USD / 1M tokens)');
+  const tiers = Array.isArray(model.pricing.tiers) ? model.pricing.tiers : [];
+  for (const tier of tiers) {
+    const parts = [];
+    if (tier.input !== undefined) { parts.push('$' + tier.input); }
+    if (tier.output !== undefined) { parts.push('$' + tier.output); }
+    const detail = parts.length > 0 ? ': ' + parts.join(' / ') : '';
+    const tierBadge = domEl(
+      'span',
+      'pill muted model-pricing-tier-badge',
+      '>' + formatTierThreshold(tier.contextGt) + ' ' + t('tier') + detail
+    );
+    tierBadge.style.marginLeft = '8px';
+    titleRow.appendChild(tierBadge);
+  }
+  section.appendChild(titleRow);
   const grid = domEl('div', 'field-grid model-pricing-grid');
   grid.style.gridTemplateColumns = 'repeat(auto-fit, minmax(120px, 1fr))';
   grid.style.gap = '8px';

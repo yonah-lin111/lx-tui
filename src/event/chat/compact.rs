@@ -259,7 +259,14 @@ fn execute_compact_with_hooks(
                 return;
             }
         }
-        let outcome = run_compact(persistence_path, request.clone(), input, chat_request).await;
+        let outcome = run_compact(
+            persistence_path,
+            request.clone(),
+            input,
+            chat_request,
+            Some(&sender),
+        )
+        .await;
         if matches!(outcome, CompactOutcome::Committed)
             && let Some((engine, common)) = &hook_bundle
         {
@@ -316,6 +323,7 @@ pub(super) async fn run_one_shot_text_stream(
     chat_request: crate::chat::events::ChatRequest,
     stream_log: &crate::chat::client::StreamLog,
     is_report: bool,
+    cost_sender: Option<&mpsc::UnboundedSender<AppEvent>>,
 ) -> Result<String, String> {
     // 摘要/报告请求必须完整成功：任何增量丢弃、工具调用或非 Complete 都是失败。
     //
@@ -327,6 +335,7 @@ pub(super) async fn run_one_shot_text_stream(
         .max(std::time::Duration::from_secs(300))
         .saturating_mul(2);
     let what = if is_report { "report" } else { "summary" };
+    let session_for_cost = stream_log.session_id.clone();
     let stream_fut = crate::chat::client::run_stream_with_log(
         transport,
         base_url,
@@ -335,7 +344,22 @@ pub(super) async fn run_one_shot_text_stream(
         chat_request,
         stream_log,
         cancel,
-        |_| {},
+        |deltas| {
+            let Some(tx) = cost_sender else {
+                return;
+            };
+            let Some(session_id) = session_for_cost.as_ref() else {
+                return;
+            };
+            for delta in deltas {
+                if let crate::chat::events::ChatDelta::StepCost(cost_usd) = delta {
+                    let _ = tx.send(AppEvent::ChatNet(super::ChatNetEvent::SessionCost {
+                        session_id: session_id.clone(),
+                        cost_usd: *cost_usd,
+                    }));
+                }
+            }
+        },
     );
     tokio::pin!(stream_fut);
     let outcome = tokio::select! {
@@ -401,6 +425,7 @@ async fn run_compact(
     request: CompactRequest,
     input: CompactInput,
     chat_request: crate::chat::events::ChatRequest,
+    cost_sender: Option<&mpsc::UnboundedSender<AppEvent>>,
 ) -> CompactOutcome {
     let stream_log = crate::chat::client::StreamLog {
         kind: if request.kind.is_report() {
@@ -420,6 +445,7 @@ async fn run_compact(
         chat_request,
         &stream_log,
         request.kind.is_report(),
+        cost_sender,
     )
     .await
     {

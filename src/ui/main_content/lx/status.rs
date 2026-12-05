@@ -56,6 +56,8 @@ pub(super) struct StatusLayout {
     pub label: Rect,
     /// 模型名实际绘制宽度（由布局的降级链得出，渲染必须用同一值，不得重算）。
     pub model_width: u16,
+    /// 最右侧会话累计费用矩形（`$n.mm` / `<$0.01`；零宽表示隐藏）。
+    pub cost: Rect,
     /// Automation 模式下左侧可点击 `Host / Agent` 胶囊矩形（非 Automation 模式为空）。
     pub openclaw_agent_pill: Rect,
     /// Automation 模式下右侧 `n notice` 徽标矩形（`notice_count == 0` 或非 Automation 模式为空）。
@@ -73,6 +75,7 @@ fn hidden(left: u16, y: u16) -> StatusLayout {
         context: Rect::new(left, y, 0, 1),
         label: Rect::new(left, y, 0, 1),
         model_width: 0,
+        cost: Rect::default(),
         openclaw_agent_pill: Rect::default(),
         openclaw_notice: Rect::default(),
         openclaw_indicator: Rect::default(),
@@ -119,17 +122,20 @@ pub(super) fn layout(
     // 也不会出现字段被判放不下、模型名却仍被它占位压窄的错位。
     let ctx_w = field_width(context_text(status));
     let variant_w = field_width(variant_text(status));
+    let cost_w = field_width(crate::ui::text::chat::session_cost_label(
+        status.session_cost_micro_usd,
+    ));
     let model_only = model_width(status, content_budget);
-    // 候选组合保持现有优先级：上下文最先丢，其次 variant。
-    // 全量 → 丢上下文（保 variant）→ 丢 variant（保上下文）→ 仅模型。
+    // 候选组合优先级：最先丢最右侧费用（保上下文与思考等级），其次丢上下文，再其次丢思考等级，最后仅模型。
     let candidates = [
-        (variant_w > 0, ctx_w > 0),
-        (variant_w > 0, false),
-        (false, ctx_w > 0),
-        (false, false),
+        (cost_w > 0, variant_w > 0, ctx_w > 0),
+        (false, variant_w > 0, ctx_w > 0),
+        (false, variant_w > 0, false),
+        (false, false, ctx_w > 0),
+        (false, false, false),
     ];
-    let mut chosen = (false, false, model_only);
-    for (keep_variant, keep_ctx) in candidates {
+    let mut chosen = (false, false, false, model_only);
+    for (keep_cost, keep_variant, keep_ctx) in candidates {
         let mut need = model_only;
         if keep_variant {
             need = need.saturating_add(sep_w()).saturating_add(variant_w);
@@ -137,12 +143,26 @@ pub(super) fn layout(
         if keep_ctx {
             need = need.saturating_add(sep_w()).saturating_add(ctx_w);
         }
-        if need <= content_budget {
-            chosen = (keep_variant, keep_ctx, model_only);
+        let budget = if keep_cost {
+            let cost_need = cost_w.saturating_add(GAP);
+            if content_budget < cost_need {
+                continue;
+            }
+            content_budget - cost_need
+        } else {
+            content_budget
+        };
+        if need <= budget {
+            chosen = (keep_cost, keep_variant, keep_ctx, model_only);
             break;
         }
     }
-    let (keep_variant, keep_ctx, drawn_model) = chosen;
+    let (keep_cost, keep_variant, keep_ctx, drawn_model) = chosen;
+    let label_budget = if keep_cost {
+        content_budget.saturating_sub(cost_w.saturating_add(GAP))
+    } else {
+        content_budget
+    };
     // 字段起点按实际绘制宽度递推（与渲染同一口径）。
     let variant_x = if keep_variant {
         left.saturating_add(drawn_model).saturating_add(sep_w())
@@ -193,8 +213,13 @@ pub(super) fn layout(
         } else {
             Rect::new(left, y, 0, 1)
         },
-        label: Rect::new(left, y, content_budget, 1),
+        label: Rect::new(left, y, label_budget, 1),
         model_width: drawn_model,
+        cost: if keep_cost {
+            Rect::new(end.saturating_sub(cost_w), y, cost_w, 1)
+        } else {
+            Rect::default()
+        },
         openclaw_agent_pill: Rect::default(),
         openclaw_notice: Rect::default(),
         openclaw_indicator: Rect::default(),
@@ -364,6 +389,11 @@ pub(crate) fn render_with_openclaw(
         x = x
             .saturating_add(sep_w())
             .saturating_add(u16::try_from(context.width()).unwrap_or(u16::MAX));
+    }
+    if lay.cost.width > 0
+        && let Some(cost) = crate::ui::text::chat::session_cost_label(status.session_cost_micro_usd)
+    {
+        put(buf, lay.cost.x, y, &cost, style::muted(), lay.cost.right());
     }
     let end = bar.right();
     let notice_x = end.saturating_sub(notice_w);

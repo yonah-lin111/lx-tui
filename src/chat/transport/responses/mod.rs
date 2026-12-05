@@ -369,31 +369,34 @@ impl StreamDecoder for Decoder {
             }
             "response.completed" => {
                 // usage 必须先于终态发出：`Finished` 之后不再允许任何增量。
-                if let Some(usage) = value
+                let usage = value
                     .get("response")
-                    .and_then(|response| response.get("usage"))
+                    .and_then(|response| response.get("usage"));
+                let reported_cost_nano_usd = super::extract_reported_cost_nano_usd(&value, usage);
+                let input = usage.and_then(|u| json_i64(u, "input_tokens"));
+                let output = usage.and_then(|u| json_i64(u, "output_tokens"));
+                let cache_read = usage.and_then(|u| {
+                    u.get("input_tokens_details")
+                        .and_then(|details| json_i64(details, "cached_tokens"))
+                });
+                let reasoning = usage.and_then(|u| {
+                    u.get("output_tokens_details")
+                        .and_then(|details| json_i64(details, "reasoning_tokens"))
+                });
+                if input.is_some()
+                    || output.is_some()
+                    || cache_read.is_some()
+                    || reasoning.is_some()
+                    || reported_cost_nano_usd.is_some()
                 {
-                    let input = json_i64(usage, "input_tokens");
-                    let output = json_i64(usage, "output_tokens");
-                    let cache_read = usage
-                        .get("input_tokens_details")
-                        .and_then(|details| json_i64(details, "cached_tokens"));
-                    let reasoning = usage
-                        .get("output_tokens_details")
-                        .and_then(|details| json_i64(details, "reasoning_tokens"));
-                    if input.is_some()
-                        || output.is_some()
-                        || cache_read.is_some()
-                        || reasoning.is_some()
-                    {
-                        out.push(ChatDelta::Usage(crate::db::chat::Usage {
-                            input,
-                            output,
-                            cache_read,
-                            cache_write: None,
-                            reasoning,
-                        }));
-                    }
+                    out.push(ChatDelta::Usage(crate::db::chat::Usage {
+                        input,
+                        output,
+                        cache_read,
+                        cache_write: None,
+                        reasoning,
+                        reported_cost_nano_usd,
+                    }));
                 }
                 out.extend(self.complete()?);
             }

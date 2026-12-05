@@ -271,13 +271,13 @@ pub(crate) fn resolve_task_external_visible(
             .map_or(0, |target| target.lx.chat.loading_frame);
         if let Some(target) = state.pane_mut_anywhere(*pane)
             && let Some(page) = target.lx.task.as_ref()
-            && let Some(index) = page.selected_external_index(&target.lx.external_agents)
+            && let Some(index) = page.detail_external_index(&target.lx.external_agents)
             && let Some(run) = target.lx.external_agents.runs.get_mut(index)
             && run.is_running()
         {
             run.chat.loading_frame = frame;
         }
-        let Some((visible, total)) = state
+        let Some((visible, total, suppressed)) = state
             .pane_anywhere(*pane)
             .filter(|target| target.view == crate::app::state::PaneView::Lx)
             .filter(|target| target.lx.is_external_tab())
@@ -288,15 +288,29 @@ pub(crate) fn resolve_task_external_visible(
                     &target.lx,
                     cache.pane(*pane),
                 );
-                Some((visible, total))
+                let suppressed = crate::ui::main_content::lx::task::external::ready_view(
+                    output,
+                    &target.lx,
+                    cache.pane(*pane),
+                )
+                .and_then(|v| v.suppressed);
+                Some((visible, total, suppressed))
             })
         else {
             continue;
         };
-        let Some(page) = state
-            .pane_mut_anywhere(*pane)
-            .and_then(|target| target.lx.task.as_mut())
-        else {
+        let Some(target) = state.pane_mut_anywhere(*pane) else {
+            continue;
+        };
+        if let Some(page) = target.lx.task.as_ref()
+            && let Some(index) = page.detail_external_index(&target.lx.external_agents)
+            && let Some(run) = target.lx.external_agents.runs.get_mut(index)
+            && run.chat.suppressed_prompt_header != suppressed
+        {
+            run.chat.suppressed_prompt_header = suppressed;
+            changed = true;
+        }
+        let Some(page) = target.lx.task.as_mut() else {
             continue;
         };
         if page.external_visible != visible || page.external_total_rows != total {
@@ -387,12 +401,25 @@ pub(crate) fn resolve_task_btw_visible(
                 )
             })
         });
+        let ready = state.pane_anywhere(*pane).and_then(|target| {
+            crate::ui::main_content::lx::task::btw_ready_view(inner, &target.lx, cache.pane(*pane))
+        });
+        let visible = ready
+            .as_ref()
+            .map_or(visible, |view| usize::from(view.body.height));
+        let suppressed = ready.and_then(|view| view.suppressed);
         let Some(target) = state.pane_mut_anywhere(*pane) else {
             continue;
         };
         let Some(thread) = target.lx.btw.active_thread_mut() else {
             continue;
         };
+        if thread.chat.suppressed_prompt_header != suppressed {
+            thread.chat.suppressed_prompt_header = suppressed;
+            changed = true;
+        }
+        let prev_follow = thread.follow;
+        let prev_scroll = thread.scroll;
         let (measured_total, fresh) = measured.unwrap_or((thread.total_rows, true));
         let total = if fresh {
             measured_total
@@ -426,6 +453,38 @@ pub(crate) fn resolve_task_btw_visible(
             thread.follow = should_follow;
             thread.scroll = next_scroll;
             changed = true;
+        }
+        // 锚点补偿或跟随态变化后可能改变置顶层数：用最新 scroll/follow 重算一次 ready_view，
+        // 避免 visible 与 suppressed_prompt_header 滞留在补偿前的旧值。
+        if prev_follow != should_follow || prev_scroll != next_scroll {
+            let final_ready = state.pane_anywhere(*pane).and_then(|target| {
+                crate::ui::main_content::lx::task::btw_ready_view(
+                    inner,
+                    &target.lx,
+                    cache.pane(*pane),
+                )
+            });
+            if let Some(view) = final_ready
+                && let Some(target) = state.pane_mut_anywhere(*pane)
+                && let Some(thread) = target.lx.btw.active_thread_mut()
+            {
+                let final_visible = usize::from(view.body.height);
+                let final_max = thread.total_rows.saturating_sub(final_visible);
+                let final_scroll = if thread.follow {
+                    final_max
+                } else {
+                    thread.scroll.min(final_max)
+                };
+                if thread.visible != final_visible
+                    || thread.scroll != final_scroll
+                    || thread.chat.suppressed_prompt_header != view.suppressed
+                {
+                    thread.visible = final_visible;
+                    thread.scroll = final_scroll;
+                    thread.chat.suppressed_prompt_header = view.suppressed;
+                    changed = true;
+                }
+            }
         }
     }
     changed
@@ -540,6 +599,17 @@ pub(crate) fn resolve_task_agents_visible(
                 )
             })
         });
+        let ready = state.pane_anywhere(*pane).and_then(|target| {
+            crate::ui::main_content::lx::task::agents_ready_view(
+                inner,
+                &target.lx,
+                cache.pane(*pane),
+            )
+        });
+        let visible = ready
+            .as_ref()
+            .map_or(visible, |view| usize::from(view.body.height));
+        let suppressed = ready.and_then(|view| view.suppressed);
         let Some(target) = state.pane_mut_anywhere(*pane) else {
             continue;
         };
@@ -552,6 +622,12 @@ pub(crate) fn resolve_task_agents_visible(
         let Some(run) = target.lx.agents.runs.get_mut(active) else {
             continue;
         };
+        if run.chat.suppressed_prompt_header != suppressed {
+            run.chat.suppressed_prompt_header = suppressed;
+            changed = true;
+        }
+        let prev_follow = run.follow;
+        let prev_scroll = run.scroll;
         let (measured_total, fresh) = measured.unwrap_or((run.total_rows, true));
         // 旧快照的 total 不能覆盖已经落状态的值；只用它参与本帧的保守钳制。
         let total = if fresh {
@@ -591,6 +667,40 @@ pub(crate) fn resolve_task_agents_visible(
             run.follow = should_follow;
             run.scroll = next_scroll;
             changed = true;
+        }
+        // 锚点补偿或跟随态变化后可能改变置顶层数：用最新 scroll/follow 重算一次 ready_view，
+        // 避免 visible 与 suppressed_prompt_header 滞留在补偿前的旧值。
+        if prev_follow != should_follow || prev_scroll != next_scroll {
+            let final_ready = state.pane_anywhere(*pane).and_then(|target| {
+                crate::ui::main_content::lx::task::agents_ready_view(
+                    inner,
+                    &target.lx,
+                    cache.pane(*pane),
+                )
+            });
+            if let Some(view) = final_ready
+                && let Some(target) = state.pane_mut_anywhere(*pane)
+                && let Some(page) = target.lx.task.as_ref()
+                && let Some(active) = page.detail_agent_index(&target.lx.agents)
+                && let Some(run) = target.lx.agents.runs.get_mut(active)
+            {
+                let final_visible = usize::from(view.body.height);
+                let final_max = run.total_rows.saturating_sub(final_visible);
+                let final_scroll = if run.follow {
+                    final_max
+                } else {
+                    run.scroll.min(final_max)
+                };
+                if run.visible != final_visible
+                    || run.scroll != final_scroll
+                    || run.chat.suppressed_prompt_header != view.suppressed
+                {
+                    run.visible = final_visible;
+                    run.scroll = final_scroll;
+                    run.chat.suppressed_prompt_header = view.suppressed;
+                    changed = true;
+                }
+            }
         }
     }
     changed

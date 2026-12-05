@@ -27,6 +27,7 @@ fn status(
         streaming,
         omitted_turns: None,
         blocked_subagents: 0,
+        session_cost_micro_usd: 0,
     }
 }
 
@@ -608,4 +609,60 @@ fn wide_char_in_model_marks_continuation_cell_diff_skip() {
     assert_eq!(buf[(1, 0)].symbol(), " ");
     assert_eq!(buf[(1, 0)].diff_option, CellDiffOption::Skip);
     assert_eq!(buf[(2, 0)].symbol(), "M");
+}
+
+#[test]
+fn session_cost_hidden_when_zero_and_right_aligned_when_positive() {
+    let st_zero = status(Some("M"), Some("P"), Some(1_000), Some(500), false);
+    let lx_zero = lx_with_status(st_zero);
+    let line_zero = render_bar(&lx_zero, 60);
+    assert!(!line_zero.contains('$'), "零费用应隐藏：{line_zero}");
+
+    let mut st_tiny = status(Some("M"), Some("P"), Some(1_000), Some(500), false);
+    st_tiny.session_cost_micro_usd = 500; // $0.0005 -> <$0.01
+    let lx_tiny = lx_with_status(st_tiny);
+    let line_tiny = render_bar(&lx_tiny, 60);
+    assert!(
+        line_tiny.ends_with("<$0.01"),
+        "极小费用应右对齐显示 <$0.01：{line_tiny:?}"
+    );
+
+    let mut st_paid = status(Some("M"), Some("P"), Some(1_000), Some(500), false);
+    st_paid.session_cost_micro_usd = 1_234_000; // $1.23
+    let lx_paid = lx_with_status(st_paid);
+    let bar = Rect::new(0, 0, 40, 1);
+    let lay = layout(bar, &lx_paid.chat.status, 0, 0);
+    assert_eq!(lay.cost, Rect::new(35, 0, 5, 1));
+    let mut buf = Buffer::empty(bar);
+    render(&mut buf, bar, &lx_paid);
+    let rendered: String = (0..40).map(|x| buf[(x, 0)].symbol()).collect();
+    assert!(
+        rendered.ends_with("$1.23"),
+        "费用应贴最右侧对齐：{rendered:?}"
+    );
+    assert!(
+        buf[(35, 0)]
+            .style()
+            .add_modifier
+            .contains(ratatui::style::Modifier::DIM),
+        "费用应使用 style::muted()"
+    );
+}
+
+#[test]
+fn narrow_drops_cost_before_context_and_variant() {
+    let mut st = status(Some("M"), Some("P"), Some(1_000), Some(500), false);
+    st.variant = Some("high".into());
+    st.session_cost_micro_usd = 1_230_000; // "$1.23" (5 cols)
+    // "M · high · 500(50%)" = 19 cols; + GAP(1) + "$1.23"(5) = 25 cols
+    let lay_wide = layout(Rect::new(0, 0, 25, 1), &st, 0, 0);
+    assert!(lay_wide.cost.width > 0);
+    assert!(lay_wide.context.width > 0);
+    assert!(lay_wide.variant.width > 0);
+
+    // 24 列放不下 cost，但仍放得下 variant + context → 必须先丢 cost！
+    let lay_tight = layout(Rect::new(0, 0, 24, 1), &st, 0, 0);
+    assert_eq!(lay_tight.cost.width, 0, "窄屏优先丢费用");
+    assert!(lay_tight.context.width > 0, "上下文必须保留");
+    assert!(lay_tight.variant.width > 0, "思考等级必须保留");
 }

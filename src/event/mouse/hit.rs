@@ -819,24 +819,37 @@ pub(crate) fn copy_with_toast(state: &mut AppState, text: &str, anchor: Option<P
     );
 }
 
-/// 应用 `lx` 聊天区命中动作（置顶跳转 / 回到底部 / 代码块复制按钮）。
+/// 应用 `lx` 聊天区命中动作（置顶用户消息跳回 / 置顶大折叠收起锚定 / 回到底部 / 代码块复制按钮）。
 pub(crate) fn apply_lx_chat_hit(
     state: &mut AppState,
     pane: PaneId,
-    inner: Rect,
+    _inner: Rect,
     hit: ui::main_content::lx::LxChatHit,
-    cache: &mut ui::RenderCache,
+    _cache: &mut ui::RenderCache,
 ) {
     match hit {
-        ui::main_content::lx::LxChatHit::PromptHeader => {
-            let target = state.pane_anywhere(pane).and_then(|target| {
-                ui::main_content::lx::sticky_prompt_jump(inner, &target.lx, cache.pane(pane))
-            });
-            if let Some(row) = target {
-                update::jump_lx_history_to_prompt(state, pane, row);
-            }
-            update::clear_lx_selection(state);
+        ui::main_content::lx::LxChatHit::PromptHeader {
+            surface,
+            target_row,
+        } => {
+            update::jump_sticky_prompt(state, pane, surface, target_row);
         }
+        ui::main_content::lx::LxChatHit::SummaryHeader {
+            surface,
+            message_id,
+            anchor_call_id,
+            header_start,
+        } => {
+            update::collapse_sticky_summary(
+                state,
+                pane,
+                surface,
+                &message_id,
+                &anchor_call_id,
+                header_start,
+            );
+        }
+        ui::main_content::lx::LxChatHit::StickyBlocked => {}
         ui::main_content::lx::LxChatHit::JumpBottom => {
             update::jump_lx_history_bottom(state, pane);
             update::clear_lx_selection(state);

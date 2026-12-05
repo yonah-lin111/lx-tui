@@ -47,10 +47,18 @@ struct CatalogCache {
     models: BTreeMap<String, BTreeMap<String, ModelConfig>>,
 }
 
-/// 启动时读取磁盘缓存（缺失/损坏返回空表）。
+/// 启动时读取磁盘缓存（缺失/损坏返回空表，仅保留 30 家内置白名单）。
 #[cfg(not(test))]
 pub(crate) fn cached_catalog_models() -> BTreeMap<String, BTreeMap<String, ModelConfig>> {
-    load_cache().map(|cache| cache.models).unwrap_or_default()
+    load_cache()
+        .map(|cache| {
+            cache
+                .models
+                .into_iter()
+                .filter(|(provider_id, _)| super::presets::is_builtin_provider(provider_id))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn load_cache() -> Option<CatalogCache> {
@@ -108,6 +116,9 @@ pub fn parse_models_dev_catalog(
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .unwrap_or(provider_key);
+        if !super::presets::is_builtin_provider(provider_id) {
+            continue;
+        }
         let Some(models_value) = provider.get("models").and_then(Value::as_object) else {
             continue;
         };
@@ -167,8 +178,8 @@ pub fn parse_models_dev_catalog(
 
 fn parse_pricing(value: Option<&Value>) -> Option<Value> {
     value
-        .and_then(super::ModelPricing::from_json_value)
-        .and_then(super::ModelPricing::to_json_value)
+        .and_then(super::ModelPricing::from_catalog_cost)
+        .and_then(|p| p.to_json_value())
 }
 
 fn parse_limit(value: Option<&Value>) -> Option<ModelLimit> {
@@ -276,9 +287,25 @@ pub async fn refresh_models_catalog() -> Result<usize, String> {
                     last_error = Some("catalog returned 304 without a cache".to_string());
                     continue;
                 };
-                let count = count_models(&cache.models);
-                if !cache.models.is_empty() {
-                    update_catalog_models(cache.models.clone());
+                let filtered: BTreeMap<String, BTreeMap<String, ModelConfig>> = cache
+                    .models
+                    .iter()
+                    .filter(|(provider_id, _)| super::presets::is_builtin_provider(provider_id))
+                    .map(|(provider_id, models)| (provider_id.clone(), models.clone()))
+                    .collect();
+                if filtered.len() != cache.models.len() {
+                    let shrunk = CatalogCache {
+                        source: cache.source.clone(),
+                        etag: cache.etag.clone(),
+                        models: filtered.clone(),
+                    };
+                    if let Err(error) = save_cache(&shrunk) {
+                        tracing::warn!(error = %error, "failed to shrink model catalog cache");
+                    }
+                }
+                let count = count_models(&filtered);
+                if !filtered.is_empty() {
+                    update_catalog_models(filtered);
                 }
                 return Ok(count);
             }
@@ -311,8 +338,9 @@ async fn fetch_catalog(
         && cache.source.as_deref() == Some(url)
         && cache
             .models
-            .values()
-            .flat_map(BTreeMap::values)
+            .iter()
+            .filter(|(id, _)| super::presets::is_builtin_provider(id))
+            .flat_map(|(_, models)| models.values())
             .any(|model| model.pricing.is_some())
         && let Some(etag) = cache.etag.as_deref()
     {

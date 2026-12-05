@@ -854,6 +854,7 @@ async fn exec_persists_turn_context_stats_and_billing() {
                 cache_read: Some(40),
                 cache_write: None,
                 reasoning: None,
+                reported_cost_nano_usd: None,
             }),
             ChatDelta::ResponseFinished {
                 stop: ModelStepStop::ToolCalls,
@@ -874,6 +875,7 @@ async fn exec_persists_turn_context_stats_and_billing() {
                 cache_read: Some(90),
                 cache_write: None,
                 reasoning: None,
+                reported_cost_nano_usd: None,
             }),
             ChatDelta::ResponseFinished {
                 stop: ModelStepStop::Final,

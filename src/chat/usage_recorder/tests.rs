@@ -60,6 +60,7 @@ fn extract_step_usage_merges_split_frames_and_overwrites_non_none_fields() {
             cache_read: Some(800),
             cache_write: Some(100),
             reasoning: None,
+            reported_cost_nano_usd: None,
         }),
         ChatDelta::Usage(Usage {
             input: None,
@@ -67,6 +68,7 @@ fn extract_step_usage_merges_split_frames_and_overwrites_non_none_fields() {
             cache_read: None,
             cache_write: None,
             reasoning: None,
+            reported_cost_nano_usd: None,
         }),
         ChatDelta::Usage(Usage {
             input: None,
@@ -74,6 +76,7 @@ fn extract_step_usage_merges_split_frames_and_overwrites_non_none_fields() {
             cache_read: Some(850),
             cache_write: None,
             reasoning: None,
+            reported_cost_nano_usd: None,
         }),
     ];
 
@@ -85,6 +88,7 @@ fn extract_step_usage_merges_split_frames_and_overwrites_non_none_fields() {
             cache_read: Some(850),
             cache_write: Some(100),
             reasoning: None,
+            reported_cost_nano_usd: None,
         }
     );
 }
@@ -247,6 +251,7 @@ fn record_stream_to_db_resolves_workspace_and_computes_pricing_or_null_costs() {
             cache_read: Some(6_000),
             cache_write: Some(1_000),
             reasoning: None,
+            reported_cost_nano_usd: None,
         }),
         ChatDelta::Usage(Usage {
             input: None,
@@ -254,6 +259,7 @@ fn record_stream_to_db_resolves_workspace_and_computes_pricing_or_null_costs() {
             cache_read: None,
             cache_write: None,
             reasoning: None,
+            reported_cost_nano_usd: None,
         }),
     ];
     let pricing = ModelPricing {
@@ -261,6 +267,7 @@ fn record_stream_to_db_resolves_workspace_and_computes_pricing_or_null_costs() {
         output: Some(15.0),
         cache_read: Some(0.3),
         cache_write: Some(3.75),
+        tiers: Vec::new(),
     };
 
     record_stream_to_db(

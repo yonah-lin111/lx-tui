@@ -89,6 +89,7 @@ pub(super) fn start(
             chat_request,
             &stream_log,
             true,
+            Some(&sender),
         )
         .await
         .map(|summary| {

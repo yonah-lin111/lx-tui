@@ -151,23 +151,39 @@ pub fn on_subagent_delta(state: &mut AppState, child_session: &str, deltas: &[Ch
         return false;
     };
     let project_root = state.chat_project_root_for_pane(pane);
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
+    let (changed, main_session_id) = {
+        let Some(target) = state.pane_mut_anywhere(pane) else {
+            return false;
+        };
+        let main_session_id = target.lx.chat.session_id.clone();
+        let Some(run) = target.lx.agents.by_session_mut(child_session) else {
+            return false;
+        };
+        if project_root.is_some() {
+            run.chat.project_root.clone_from(&project_root);
+        }
+        let changed = apply_deltas(&mut run.chat, deltas);
+        if changed {
+            run.rows_dirty = true;
+        }
+        (changed, main_session_id)
     };
-    let Some(run) = target.lx.agents.by_session_mut(child_session) else {
-        return false;
-    };
-    if project_root.is_some() {
-        run.chat.project_root.clone_from(&project_root);
-    }
-    let changed = apply_deltas(&mut run.chat, deltas);
     if changed {
-        run.rows_dirty = true;
         // 子 agent 的实时动作（在途工具 / 思考 / 正文）挂在父消息的 spawn 卡片上：
         // 只置调度位，事件循环每帧对账一次，避免每条 delta 都全量扫描。
         request_subagent_cards_refresh(state, pane);
     }
-    changed
+    let mut cost_changed = false;
+    for delta in deltas {
+        if let ChatDelta::StepCost(cost) = delta {
+            if let Some(session_id) = main_session_id.as_deref() {
+                cost_changed |= super::add_session_cost_usd_for_session(state, session_id, *cost);
+            } else if let Some(target) = state.pane_mut_anywhere(pane) {
+                cost_changed |= target.lx.chat.add_session_cost_usd(*cost);
+            }
+        }
+    }
+    changed || cost_changed
 }
 
 /// 把一批增量应用到子 agent 的消息模型（与主聊天同一套方法）。
@@ -214,6 +230,7 @@ pub fn apply_deltas(chat: &mut crate::app::state::LxChat, deltas: &[ChatDelta]) 
             ChatDelta::Usage(_) => {
                 changed |= chat.clear_retry();
             }
+            ChatDelta::StepCost(_) => {}
         }
     }
     changed

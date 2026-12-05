@@ -18,6 +18,7 @@ fn initial_page_shows_status_above_pane_bottom_border() {
         streaming: false,
         omitted_turns: None,
         blocked_subagents: 0,
+        session_cost_micro_usd: 0,
     };
     let lay = layout(inner, &lx);
     let input = lay.input.expect("input");
@@ -457,7 +458,10 @@ fn sticky_prompt_row_is_clickable_and_jumps_to_the_prompt() {
     assert_eq!(message, 0, "钉第一轮 prompt（顶行在第一轮回复里）");
     assert_eq!(
         chat_hit(area, &lx, area.x + 4, row_y, &mut PaneCache::default()),
-        Some(LxChatHit::PromptHeader),
+        Some(LxChatHit::PromptHeader {
+            surface: crate::app::state::StickyTargetSurface::MainChat,
+            target_row: start,
+        }),
         "置顶行整宽可点"
     );
     assert_eq!(

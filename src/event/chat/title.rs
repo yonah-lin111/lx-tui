@@ -73,7 +73,14 @@ pub fn apply_title_effects(state: &mut AppState, sender: &mpsc::UnboundedSender<
                 let sender = sender.clone();
                 let title_session = Some(session_id.clone());
                 tokio::spawn(async move {
-                    let title = execute_title_stream(&prompt, &model, "title", title_session).await;
+                    let title = execute_title_stream(
+                        &prompt,
+                        &model,
+                        "title",
+                        title_session,
+                        Some(&sender),
+                    )
+                    .await;
                     let _ = sender.send(AppEvent::TitleGenerated(TitleGeneratedEvent::Session {
                         workspace,
                         session_id,
@@ -94,7 +101,8 @@ pub fn apply_title_effects(state: &mut AppState, sender: &mpsc::UnboundedSender<
             } => {
                 let sender = sender.clone();
                 tokio::spawn(async move {
-                    let title = execute_title_stream(&prompt, &model, "title_block", None).await;
+                    let title =
+                        execute_title_stream(&prompt, &model, "title_block", None, None).await;
                     let _ =
                         sender.send(AppEvent::TitleGenerated(TitleGeneratedEvent::PromptBlock {
                             request_id,
@@ -215,6 +223,7 @@ async fn execute_title_stream(
     model: &FrozenModel,
     kind: &'static str,
     session_id: Option<String>,
+    cost_sender: Option<&mpsc::UnboundedSender<AppEvent>>,
 ) -> Option<String> {
     let snapshot = ModelSnapshot {
         provider: model.provider.clone(),
@@ -223,6 +232,7 @@ async fn execute_title_stream(
     };
     let chat_request = title::build_title_request(prompt, &snapshot);
     let (_cancel_sender, cancel) = client::uncancellable();
+    let session_for_cost = session_id.clone();
     let stream_log = client::StreamLog {
         kind,
         session_id,
@@ -238,7 +248,22 @@ async fn execute_title_stream(
         chat_request,
         &stream_log,
         cancel,
-        |_| {},
+        |deltas| {
+            let Some(tx) = cost_sender else {
+                return;
+            };
+            let Some(sid) = session_for_cost.as_ref() else {
+                return;
+            };
+            for delta in deltas {
+                if let crate::chat::events::ChatDelta::StepCost(cost_usd) = delta {
+                    let _ = tx.send(AppEvent::ChatNet(super::ChatNetEvent::SessionCost {
+                        session_id: sid.clone(),
+                        cost_usd: *cost_usd,
+                    }));
+                }
+            }
+        },
     );
     let outcome =
         match tokio::time::timeout(Duration::from_secs(TITLE_TIMEOUT_SECS), stream_fut).await {

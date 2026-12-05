@@ -3,18 +3,21 @@
 //! 从 `history.rs` 拆出（单文件行数上限）：这里的函数都是纯计算或纯 `Buffer` 绘制，
 //! 不读文件、不写状态。**表现层**：置顶行不进网格 → 不参与复制与聊天选区。
 
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use unicode_width::UnicodeWidthChar;
-use unicode_width::UnicodeWidthStr;
 
+use crate::app::state::Lx;
 use crate::ui::style;
 
-use super::{HistoryView, MessageRows, USER_PREFIX, content_rect};
+use super::snapshot::ExpandedSummaryRange;
+use super::{HistorySource, HistoryView, MessageRows, USER_PREFIX, content_rect, tool_summary};
 
 /// 置顶行的最小可用视口（高度 / 宽度，对齐 codex）。
 pub(super) const MIN_HEIGHT: u16 = 4;
+/// 双层置顶（用户消息 + 展开大折叠）的最小可用视口高度（至少留 3 行给正文）。
+pub(super) const MIN_HEIGHT_DOUBLE: u16 = 5;
 pub(super) const MIN_WIDTH: u16 = 16;
 /// 置顶行摘要的最大取样字符数（限住超长粘贴的每帧成本，对齐 codex 的 512）。
 pub(super) const SAMPLE_CHARS: usize = 512;
@@ -24,6 +27,86 @@ pub(super) const SAMPLE_CHARS: usize = 512;
 pub struct StickyRow {
     pub rect: Rect,
     pub message: usize,
+}
+
+/// 置顶大折叠摘要头绘制与命中描述符（固定单行，位于置顶用户消息正下方或第 0 行）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StickySummaryRow {
+    /// 屏幕矩形（高度恒为 1，整区宽度，绘制时扣除右侧滚动条列）。
+    pub rect: Rect,
+    /// 所属消息索引。
+    pub message_index: usize,
+    /// 所属消息 ID（点击收起用）。
+    pub message_id: String,
+    /// 组起始步骤下标。
+    pub first_step: usize,
+    /// 组锚点步骤下标。
+    pub anchor_step: usize,
+    /// 组步骤数。
+    pub count: usize,
+    /// 组稳定锚点键（点击收起用）。
+    pub anchor_call_id: String,
+    /// 流内原摘要头起始行（收起前将视口定位到该行，借 `same_anchor_source` 精准落回折叠行）。
+    pub header_start: usize,
+}
+
+impl StickySummaryRow {
+    pub(super) fn from_range(rect: Rect, range: &ExpandedSummaryRange) -> Self {
+        Self {
+            rect,
+            message_index: range.message_index,
+            message_id: range.message_id.clone(),
+            first_step: range.first_step,
+            anchor_step: range.anchor_step,
+            count: range.count,
+            anchor_call_id: range.anchor_call_id.clone(),
+            header_start: range.header_start,
+        }
+    }
+}
+
+/// 置顶覆盖层集合（表现层：不进 Grid，blit 之后直写 Buffer，不参与选区与复制）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct StickyHeaders {
+    pub(crate) prompt: Option<StickyRow>,
+    pub(crate) summary: Option<StickySummaryRow>,
+}
+
+impl StickyHeaders {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.prompt.is_none() && self.summary.is_none()
+    }
+}
+
+/// 置顶覆盖层来源视图（供 `render_with_context` 从只读 `&Lx` 取出对应 `HistorySource` 绘制）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StickySurface {
+    MainChat,
+    TaskAgents,
+    TaskBtw,
+    TaskExternal,
+}
+
+/// 渲染帧冒泡到 `lx.rs` 的统一置顶覆盖层描述符。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StickyOverlay {
+    pub(crate) surface: StickySurface,
+    pub(crate) headers: StickyHeaders,
+}
+
+/// 查找 `scroll` 是否严格落在某个已展开大折叠的正文体 `[body_start, body_end)` 内。
+///
+/// - `scroll < body_start`（原 `« ...` 摘要头仍在视口内可见）：返回 `None`，避免同时出现两个 `« ...` 标题；
+/// - `scroll >= body_end`（已滚出展开体）：返回 `None`。
+pub(super) fn summary_at(
+    ranges: &[ExpandedSummaryRange],
+    scroll: usize,
+) -> Option<&ExpandedSummaryRange> {
+    let idx = ranges
+        .partition_point(|range| range.body_start <= scroll)
+        .checked_sub(1)?;
+    let range = ranges.get(idx)?;
+    (scroll < range.body_end).then_some(range)
 }
 
 /// 顶行所属消息与消息内行偏移；空历史返回 None。
@@ -135,31 +218,133 @@ pub(crate) fn sticky_rect(view: &HistoryView) -> Option<StickyRow> {
     })
 }
 
+/// 从 `HistoryView` 派生双层置顶覆盖层集合（用户消息 + 展开大折叠）。
+pub(crate) fn sticky_headers(view: &HistoryView) -> StickyHeaders {
+    StickyHeaders {
+        prompt: sticky_rect(view),
+        summary: view.sticky_summary.clone(),
+    }
+}
+
+/// 绘制置顶大折叠头（透明底、强制单行、`« ` 起头、优先保留末尾异常后缀）。
+pub(crate) fn render_sticky_summary(
+    buf: &mut Buffer,
+    row: &StickySummaryRow,
+    source: HistorySource<'_>,
+) {
+    let content = content_rect(row.rect);
+    if content.width == 0 || row.rect.height == 0 {
+        return;
+    }
+    // 透明底：逐格清空底层网格字符，不铺底色（分隔上方用户消息底色与下方展开体底色）。
+    for x in content.x..content.right() {
+        if let Some(cell) = buf.cell_mut((x, row.rect.y)) {
+            cell.reset();
+            cell.set_char(' ');
+            cell.set_style(Style::default());
+        }
+    }
+    let segments = tool_summary::sticky_single_line_segments(
+        source,
+        row.message_index,
+        row.first_step,
+        row.count,
+        content.width,
+        true,
+    );
+    let mut x = content.x;
+    for seg in segments {
+        if x >= content.right() {
+            break;
+        }
+        x = put_buffer_line(buf, x, row.rect.y, &seg.text, seg.style, content.right());
+    }
+}
+
+/// 按来源视图从只读 `&Lx` 取出对应 `HistorySource` 并统一绘制双层置顶覆盖层。
+pub(crate) fn render_sticky_overlay(buf: &mut Buffer, lx: &Lx, overlay: &StickyOverlay) {
+    if overlay.headers.is_empty() {
+        return;
+    }
+    let source = match overlay.surface {
+        StickySurface::MainChat => Some(HistorySource::from(lx)),
+        StickySurface::TaskAgents => lx.task.as_ref().and_then(|page| {
+            page.detail_agent_index(&lx.agents)
+                .and_then(|idx| lx.agents.runs.get(idx))
+                .map(HistorySource::from_run)
+        }),
+        StickySurface::TaskBtw => lx.btw.active_thread().map(|thread| {
+            HistorySource::from_chat(&thread.chat, &thread.compact)
+                .with_surface(super::HistorySurface::Btw)
+        }),
+        StickySurface::TaskExternal => lx.task.as_ref().and_then(|page| {
+            page.detail_external_index(&lx.external_agents)
+                .and_then(|idx| lx.external_agents.runs.get(idx))
+                .map(HistorySource::from_external)
+        }),
+    };
+    let Some(source) = source else {
+        return;
+    };
+    if let Some(prompt) = overlay.headers.prompt
+        && let Some(message) = source.messages.get(prompt.message)
+    {
+        let steered = source.chat.is_steered_user_message(&message.id);
+        let private = source.chat.is_private_user_message(&message.id);
+        render_sticky_prompt_with_style(buf, prompt, message, source.surface, steered, private);
+    }
+    if let Some(summary) = overlay.headers.summary.as_ref() {
+        render_sticky_summary(buf, summary, source);
+    }
+}
+
 /// 绘制置顶行（**表现层**：直接写 `Buffer`、不进网格 → 不参与复制与选区）；
-/// 整宽 `style::chat_user_bg`（steer 插入消息为 `style::chat_user_steer_bg`）底 + `› ` 前缀（accent）+ 摘要（默认色，按列截断加 `…`）。
+/// 整宽 `style::chat_user_bg`（steer / BTW / Subagent 私聊各自对齐真实气泡底色）+ `› ` 前缀（accent）+ 摘要（默认色，按列截断加 `…`）。
 #[cfg(test)]
 pub(crate) fn render_sticky_prompt(
     buf: &mut Buffer,
     row: StickyRow,
     message: &crate::app::state::ChatMessageView,
 ) {
-    render_sticky_prompt_with_steer(buf, row, message, false);
+    render_sticky_prompt_with_style(buf, row, message, super::HistorySurface::Main, false, false);
 }
 
-/// 绘制置顶行（按是否为 steer 插入的用户消息切换底色）。
+/// 绘制置顶行（按是否为 steer 插入的用户消息切换底色；供兼容单测调用）。
+#[cfg(test)]
 pub(crate) fn render_sticky_prompt_with_steer(
     buf: &mut Buffer,
     row: StickyRow,
     message: &crate::app::state::ChatMessageView,
     steered: bool,
 ) {
+    render_sticky_prompt_with_style(
+        buf,
+        row,
+        message,
+        super::HistorySurface::Main,
+        steered,
+        false,
+    );
+}
+
+/// 绘制置顶行（按视图表面与是否为 steer / 私聊用户消息切换底色，对齐 `paint::user_message_bg`）。
+pub(crate) fn render_sticky_prompt_with_style(
+    buf: &mut Buffer,
+    row: StickyRow,
+    message: &crate::app::state::ChatMessageView,
+    surface: super::HistorySurface,
+    steered: bool,
+    private: bool,
+) {
     let Some(text) = sticky_text(message) else {
         return;
     };
-    let bg = if steered {
-        style::chat_user_steer_bg()
-    } else {
-        style::chat_user_bg()
+    let bg = match surface {
+        super::HistorySurface::Btw => style::chat_user_btw_bg(),
+        super::HistorySurface::Subagent if steered => style::chat_user_steer_bg(),
+        super::HistorySurface::Subagent if private => style::chat_user_private_bg(),
+        _ if steered => style::chat_user_steer_bg(),
+        _ => style::chat_user_bg(),
     };
     let content = content_rect(row.rect);
     for x in content.x..content.right() {
@@ -212,8 +397,15 @@ fn put_buffer_line(
         for offset in 0..width.max(1) {
             if let Some(cell) = buf.cell_mut((x.saturating_add(offset), y)) {
                 cell.reset();
-                cell.set_char(if offset == 0 { ch } else { ' ' });
-                cell.set_style(style);
+                if offset == 0 {
+                    cell.set_char(ch);
+                    cell.set_style(style);
+                } else {
+                    // 宽字符右半格标记 skip，防止 ratatui diff 发送空格擦除宽字符右半边。
+                    cell.set_char(' ');
+                    cell.set_style(style);
+                    cell.set_diff_option(CellDiffOption::Skip);
+                }
             }
         }
         x = x.saturating_add(width);
@@ -221,9 +413,10 @@ fn put_buffer_line(
     x
 }
 
-/// 按显示列截断，溢出以 `…` 收尾（宽字符按两列计）。
+/// 按显示列截断，溢出以 `…` 收尾（与 `put_buffer_line` 同口径按逐字符 `ch.width()` 计宽）。
 pub(crate) fn truncate_with_ellipsis(value: &str, max: usize) -> String {
-    if value.width() <= max {
+    let total_width: usize = value.chars().map(|ch| ch.width().unwrap_or(0)).sum();
+    if total_width <= max {
         return value.to_string();
     }
     if max == 0 {

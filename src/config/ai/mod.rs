@@ -29,7 +29,7 @@ pub use connect::{
     collect_preset_env_snapshot, disconnect_preset_on_disk, disconnect_preset_on_disk_with_env,
 };
 pub use oauth::ensure_connect_oauth_fresh;
-pub use pricing::ModelPricing;
+pub use pricing::{ModelPricing, ModelPricingTier};
 
 /// 默认首字节超时（毫秒），对齐 OpenCode `headerTimeout` / Codex 的 5 分钟。
 pub const DEFAULT_FIRST_BYTE_TIMEOUT_MS: u64 = 300_000;
@@ -797,6 +797,19 @@ fn parse_ai_with_connect(
     connect: Option<&connect::ConnectSettings>,
 ) -> Result<AiSettings, AiConfigError> {
     let mut settings = parse_ai_root(text)?;
+    if let Some(sel) = settings.default_model.as_ref()
+        && !settings.providers.contains_key(&sel.provider)
+        && presets::find_preset(&sel.provider).is_none()
+        && connect.is_some_and(|c| c.providers.contains_key(&sel.provider))
+    {
+        tracing::warn!(
+            target: "lx::config",
+            provider = %sel.provider,
+            model = %sel.model,
+            "clearing defaultModel pointing to removed builtin preset"
+        );
+        settings.default_model = None;
+    }
     settings.sanitize_optional_selections_with_connect(connect);
     settings.validate_with_connect(connect)?;
     Ok(settings)

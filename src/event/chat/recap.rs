@@ -69,7 +69,7 @@ pub fn apply_recap_effects(state: &mut AppState, sender: &mpsc::UnboundedSender<
         let sender = sender.clone();
         let recap_session = Some(session_id.clone());
         tokio::spawn(async move {
-            let result = execute_recap_stream(&prompt, &model, recap_session).await;
+            let result = execute_recap_stream(&prompt, &model, recap_session, Some(&sender)).await;
             let _ = sender.send(AppEvent::RecapGenerated(RecapGeneratedEvent {
                 pane,
                 workspace,
@@ -145,6 +145,7 @@ async fn execute_recap_stream(
     prompt: &str,
     model: &FrozenModel,
     session_id: Option<String>,
+    cost_sender: Option<&mpsc::UnboundedSender<AppEvent>>,
 ) -> Result<RecapResult, String> {
     let snapshot = ModelSnapshot {
         provider: model.provider.clone(),
@@ -153,6 +154,7 @@ async fn execute_recap_stream(
     };
     let chat_request = build_recap_request(prompt, &snapshot);
     let (_cancel_sender, cancel) = client::uncancellable();
+    let session_for_cost = session_id.clone();
     let stream_log = client::StreamLog {
         kind: "recap",
         session_id,
@@ -168,7 +170,22 @@ async fn execute_recap_stream(
         chat_request,
         &stream_log,
         cancel,
-        |_| {},
+        |deltas| {
+            let Some(tx) = cost_sender else {
+                return;
+            };
+            let Some(sid) = session_for_cost.as_ref() else {
+                return;
+            };
+            for delta in deltas {
+                if let crate::chat::events::ChatDelta::StepCost(cost_usd) = delta {
+                    let _ = tx.send(AppEvent::ChatNet(super::ChatNetEvent::SessionCost {
+                        session_id: sid.clone(),
+                        cost_usd: *cost_usd,
+                    }));
+                }
+            }
+        },
     );
     let outcome =
         match tokio::time::timeout(Duration::from_secs(RECAP_TIMEOUT_SECS), stream_fut).await {

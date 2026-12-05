@@ -90,7 +90,10 @@ pub(super) fn has_produced_output(deltas: &[ChatDelta]) -> bool {
         | ChatDelta::ToolInputDelta { .. }
         | ChatDelta::ToolInputEnded { .. }
         | ChatDelta::ResponseFinished { .. } => true,
-        ChatDelta::Usage(_) | ChatDelta::Retrying { .. } | ChatDelta::Finished { .. } => false,
+        ChatDelta::Usage(_)
+        | ChatDelta::StepCost(_)
+        | ChatDelta::Retrying { .. }
+        | ChatDelta::Finished { .. } => false,
     })
 }
 

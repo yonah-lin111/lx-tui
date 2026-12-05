@@ -73,9 +73,11 @@ pub use page_layout::{TaskRects, task_rects};
 
 pub(crate) use history::{PaneCache, RenderCache};
 use history_hit::chat_geometry_is_live;
+#[cfg(test)]
+pub(crate) use history_hit::sticky_prompt_jump;
 pub(crate) use history_hit::{
     LxChatHit, card_target_at, chat_hit, fold_target_at, history_anchor_before, history_anchor_row,
-    history_center_target, history_rows, history_scrollbar, history_view, sticky_prompt_jump,
+    history_center_target, history_rows, history_scrollbar, history_view,
     task_agents_card_target_at, task_agents_scrollbar, task_btw_scrollbar,
     task_external_card_target_at,
 };
@@ -283,12 +285,9 @@ pub fn render_with_context(
         selection::paint_selection(buf, &grid, geom, sel);
     }
     render_input_scrollbar(area, buf, lx);
-    // 置顶用户消息行：表现层，blit 之后直写 Buffer（不进网格 → 不参与复制与选区）。
-    if let Some(row) = sticky
-        && let Some(message) = lx.chat.messages.get(row.message)
-    {
-        let steered = lx.chat.is_steered_user_message(&message.id);
-        history::render_sticky_prompt_with_steer(buf, row, message, steered);
+    // 双层置顶覆盖层（用户消息 + 展开大折叠）：表现层，blit 之后直写 Buffer（不进网格 → 不参与复制与选区）。
+    if let Some(overlay) = sticky.as_ref() {
+        history::render_sticky_overlay(buf, lx, overlay);
     }
     // 底部状态/提示栏（位于输入框/任务列表下方、窗格底边框上方；`ask` 或退化态不绘制）。
     // 面板打开时整行归面板的键位提示（不显示模型名 / 用量 / 进程计数）；
@@ -410,7 +409,7 @@ pub(crate) fn ai_web_site_hit(
 struct BuiltPage {
     grid: Grid,
     cursor: Option<(u16, u16)>,
-    sticky: Option<history::StickyRow>,
+    sticky: Option<history::StickyOverlay>,
     bottom_bar: Option<Rect>,
 }
 
@@ -548,44 +547,21 @@ fn build_with_context(
     }
     chat_bar::draw(&mut grid, lay.chat_bar, lx);
     let mut cursor = None;
+    let mut sticky = None;
     // 后台任务面板打开时输入框已被替换：与 `build_chat` 同一条路径，
     // 否则会画出上下两条`─`和一个空占位，而面板本身不画——按键却全被
     // `apply_task_page_input` 吞掉，只剩一个死画面。
     if let Some(page) = lx.task.as_ref()
         && let Some(rect) = lay.task_output
     {
-        match page.tab {
-            crate::app::state::TaskTab::Agents => {
-                task::draw_agents_detail_with_paste_items(
-                    &mut grid,
-                    rect,
-                    lx,
-                    cache,
-                    ctx.custom_paste_items,
-                );
-            }
-            crate::app::state::TaskTab::External => {
-                task::external::draw_detail_with_paste_items(
-                    &mut grid,
-                    rect,
-                    lx,
-                    cache,
-                    ctx.custom_paste_items,
-                );
-            }
-            crate::app::state::TaskTab::Btw => {
-                task::btw::draw_conversation_with_paste_items(
-                    &mut grid,
-                    rect,
-                    lx,
-                    cache,
-                    ctx.custom_paste_items,
-                );
-            }
-            crate::app::state::TaskTab::Processes => {
-                task::draw_output_container(&mut grid, rect, page);
-            }
-        }
+        sticky = task::draw_task_output_with_paste_items(
+            &mut grid,
+            rect,
+            page,
+            lx,
+            cache,
+            ctx.custom_paste_items,
+        );
     }
     if let Some(rect) = lay.ask {
         cursor = ask::draw(
@@ -631,7 +607,7 @@ fn build_with_context(
     BuiltPage {
         grid,
         cursor,
-        sticky: None,
+        sticky,
         bottom_bar,
     }
 }
@@ -644,7 +620,7 @@ fn build_chat(
     lay: &Layout,
     cache: &mut PaneCache,
     ctx: LxRenderContext<'_>,
-) -> (Grid, Option<(u16, u16)>, Option<history::StickyRow>) {
+) -> (Grid, Option<(u16, u16)>, Option<history::StickyOverlay>) {
     let mut grid = Grid::new(area);
     // 输入框、ask 面板与后台任务列表占据同一矩形：历史区上沿与宽度都跟它走。
     let bottom_box = lay.input.or(lay.ask).or(lay.task_list);
@@ -660,7 +636,7 @@ fn build_chat(
     //
     // 后台任务面板打开时**不画历史**（面板占用同一块矩形），但历史几何仍照常
     // 计算：滚动偏移与 `follow_bottom` 全程不动，关闭面板后消息列表原样回来。
-    let sticky = if lx.task.is_some() {
+    let mut sticky = if lx.task.is_some() {
         None
     } else if lx.chat.loading_session {
         if history_rect.width > 0 && history_rect.height > 0 {
@@ -695,7 +671,11 @@ fn build_chat(
         ) {
             render_history_scrollbar(&mut grid, &bar);
         }
-        history::sticky_rect(&history_view)
+        let headers = history::sticky_headers(&history_view);
+        (!headers.is_empty()).then_some(history::StickyOverlay {
+            surface: history::StickySurface::MainChat,
+            headers,
+        })
     };
 
     // pending steer 提示区：在历史之后、聊天栏/输入框之前绘制（不写选区、不进复制）。
@@ -709,38 +689,14 @@ fn build_chat(
     if let Some(page) = lx.task.as_ref()
         && let Some(rect) = lay.task_output
     {
-        match page.tab {
-            crate::app::state::TaskTab::Agents => {
-                task::draw_agents_detail_with_paste_items(
-                    &mut grid,
-                    rect,
-                    lx,
-                    cache,
-                    ctx.custom_paste_items,
-                );
-            }
-            crate::app::state::TaskTab::External => {
-                task::external::draw_detail_with_paste_items(
-                    &mut grid,
-                    rect,
-                    lx,
-                    cache,
-                    ctx.custom_paste_items,
-                );
-            }
-            crate::app::state::TaskTab::Btw => {
-                task::btw::draw_conversation_with_paste_items(
-                    &mut grid,
-                    rect,
-                    lx,
-                    cache,
-                    ctx.custom_paste_items,
-                );
-            }
-            crate::app::state::TaskTab::Processes => {
-                task::draw_output_container(&mut grid, rect, page);
-            }
-        }
+        sticky = task::draw_task_output_with_paste_items(
+            &mut grid,
+            rect,
+            page,
+            lx,
+            cache,
+            ctx.custom_paste_items,
+        );
     }
     if let Some(rect) = lay.ask {
         cursor = ask::draw(

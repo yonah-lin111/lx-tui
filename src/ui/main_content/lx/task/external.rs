@@ -57,13 +57,50 @@ pub(crate) fn detail_rows(rect: Rect, lx: &Lx, cache: &mut crate::ui::PaneCache)
             .max(1);
         return (usize::from(rect.height), total);
     }
+    let page = lx.task.as_ref();
+    let (scroll, follow) = page.map_or((0, true), |page| {
+        (page.external_scroll, page.external_follow)
+    });
     let view = detail::DetailView {
-        source: history::HistorySource::from_external(run),
-        scroll: 0,
-        follow: true,
+        source: history::HistorySource::from_external(run).with_viewport(
+            history::HistoryViewport {
+                scroll,
+                follow_bottom: follow,
+            },
+        ),
+        scroll,
+        follow,
     };
     let (total, _) = detail::measure(rect, view, cache);
-    (usize::from(rect.height), total.max(1))
+    let hv = detail::ready_view(rect, view, cache);
+    (usize::from(hv.body.height), total.max(1))
+}
+
+/// External 详情区就绪视图（供事件循环同步 `suppressed_prompt_header` 与滚动条）。
+pub(crate) fn ready_view(
+    rect: Rect,
+    lx: &Lx,
+    cache: &mut crate::ui::PaneCache,
+) -> Option<history::HistoryView> {
+    let run = selected_run(lx)?;
+    if run.chat.messages.is_empty() {
+        return None;
+    }
+    let page = lx.task.as_ref();
+    let (scroll, follow) = page.map_or((0, true), |page| {
+        (page.external_scroll, page.external_follow)
+    });
+    let view = detail::DetailView {
+        source: history::HistorySource::from_external(run).with_viewport(
+            history::HistoryViewport {
+                scroll,
+                follow_bottom: follow,
+            },
+        ),
+        scroll,
+        follow,
+    };
+    Some(detail::ready_view(rect, view, cache))
 }
 
 /// 详情区滚动条几何（贴右缘，与主历史同款）。
@@ -72,6 +109,14 @@ pub(crate) fn detail_scrollbar(
     lx: &Lx,
     cache: &mut crate::ui::PaneCache,
 ) -> Option<ScrollbarLayout> {
+    if let Some(hv) = ready_view(rect, lx, cache) {
+        return history::scrollbar(
+            hv.body,
+            hv.total_rows,
+            usize::from(hv.body.height),
+            hv.scroll,
+        );
+    }
     let slot = super::output_scrollbar_rect(rect)?;
     let (visible, total) = detail_rows(rect, lx, cache);
     let top = lx
@@ -89,7 +134,7 @@ pub(crate) fn draw_detail(
     lx: &Lx,
     cache: &mut crate::ui::PaneCache,
 ) -> usize {
-    draw_detail_with_paste_items(grid, rect, lx, cache, &[])
+    draw_detail_with_paste_items(grid, rect, lx, cache, &[]).total_rows
 }
 
 /// 携带自定义粘贴项色板渲染 External 详情区。
@@ -99,9 +144,9 @@ pub(crate) fn draw_detail_with_paste_items(
     lx: &Lx,
     cache: &mut crate::ui::PaneCache,
     custom_paste_items: &[crate::config::paste::CustomPasteItem],
-) -> usize {
+) -> detail::DetailDrawResult {
     if rect.width == 0 || rect.height == 0 {
-        return 0;
+        return detail::DetailDrawResult::default();
     }
     let Some(run) = selected_run(lx) else {
         super::draw_placeholder(
@@ -109,7 +154,10 @@ pub(crate) fn draw_detail_with_paste_items(
             history::content_rect(rect),
             text::LX_TASK_EXTERNAL_EMPTY,
         );
-        return 1;
+        return detail::DetailDrawResult {
+            total_rows: 1,
+            sticky: history::StickyHeaders::default(),
+        };
     };
     if run.chat.messages.is_empty() {
         let body = history::content_rect(rect);
@@ -128,14 +176,22 @@ pub(crate) fn draw_detail_with_paste_items(
                 grid.put_char(bar.thumb.x, y, super::THUMB_CHAR, style::text());
             }
         }
-        return total;
+        return detail::DetailDrawResult {
+            total_rows: total,
+            sticky: history::StickyHeaders::default(),
+        };
     }
     let page = lx.task.as_ref();
     let (scroll, follow) = page.map_or((0, true), |page| {
         (page.external_scroll, page.external_follow)
     });
     let view = detail::DetailView {
-        source: history::HistorySource::from_external(run).with_paste_items(custom_paste_items),
+        source: history::HistorySource::from_external(run)
+            .with_viewport(history::HistoryViewport {
+                scroll,
+                follow_bottom: follow,
+            })
+            .with_paste_items(custom_paste_items),
         scroll,
         follow,
     };

@@ -45,6 +45,7 @@ fn seed_completed_turn(
             cache_read: None,
             cache_write: None,
             reasoning: None,
+            reported_cost_nano_usd: None,
         },
     )
     .expect("finish turn");

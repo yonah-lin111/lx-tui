@@ -19,6 +19,49 @@ use super::{ModelConfig, ModelLimit, ModelTransport, ProviderTransport};
 /// 编译期嵌入的精简预设目录（数据源：opencode-dev models.dev 快照）。
 const CATALOG_JSON: &str = include_str!("presets_catalog.json");
 
+/// 保留的 30 家实用主流内置供应商白名单（与 `presets_catalog.json` 严格 1:1 对应）。
+pub const BUILTIN_PROVIDER_IDS: &[&str] = &[
+    // 国际一线 (5)
+    "openai",
+    "anthropic",
+    "google",
+    "xai",
+    "mistral",
+    // 聚合与平台 (8)
+    "openrouter",
+    "github-copilot",
+    "opencode",
+    "opencode-go",
+    "azure",
+    "groq",
+    "fireworks-ai",
+    "togetherai",
+    // 国内原厂与编程套餐 (16)
+    "deepseek",
+    "alibaba",
+    "alibaba-cn",
+    "alibaba-coding-plan",
+    "alibaba-coding-plan-cn",
+    "zhipuai",
+    "zhipuai-coding-plan",
+    "zai",
+    "moonshotai",
+    "moonshotai-cn",
+    "kimi-code-plan-cn",
+    "minimax",
+    "minimax-cn",
+    "volcengine",
+    "volcengine-coding-plan",
+    "siliconflow-cn",
+    // 本地推理 (1)
+    "lmstudio",
+];
+
+/// 判断供应商 ID 是否属于 30 家内置白名单。
+pub fn is_builtin_provider(id: &str) -> bool {
+    BUILTIN_PROVIDER_IDS.contains(&id)
+}
+
 /// 表单可选项 `(label, value, description)`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresetFormOption {
@@ -229,9 +272,42 @@ pub fn default_models_for_preset(id: &str) -> BTreeMap<String, ModelConfig> {
     models.get(id).cloned().unwrap_or_default()
 }
 
+/// 从进程内预设目录（含云端同步缓存）精确按 `provider_id` 查询模型单价（不跨供应商兜底）。
+pub fn catalog_model_pricing_exact(
+    provider_id: &str,
+    model_id: &str,
+) -> Option<super::ModelPricing> {
+    let provider_id = provider_id.trim();
+    let model_id = model_id.trim();
+    if provider_id.is_empty() || model_id.is_empty() {
+        return None;
+    }
+    let models = catalog()
+        .models
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let provider_models = models.get(provider_id).or_else(|| {
+        all_presets()
+            .iter()
+            .find(|spec| {
+                spec.id.eq_ignore_ascii_case(provider_id)
+                    || spec.name.eq_ignore_ascii_case(provider_id)
+            })
+            .and_then(|spec| models.get(spec.id))
+    })?;
+    provider_models
+        .get(model_id)
+        .and_then(ModelConfig::parsed_pricing)
+        .or_else(|| {
+            provider_models
+                .values()
+                .find(|m| m.id == model_id)
+                .and_then(ModelConfig::parsed_pricing)
+        })
+}
+
 /// 从进程内预设目录（含云端同步缓存）查询模型单价：优先匹配 `provider_id`，未命中时跨供应商按 `model_id` 兜底。
 pub fn catalog_model_pricing(provider_id: &str, model_id: &str) -> Option<super::ModelPricing> {
-    /// 预设目录（含云端同步缓存）模型单价查询与供应商可读名称解析定义在 [`pricing`] 子模块。
     const PRIMARY_PRICING_PROVIDERS: &[&str] = &[
         "anthropic",
         "openai",
@@ -249,6 +325,9 @@ pub fn catalog_model_pricing(provider_id: &str, model_id: &str) -> Option<super:
     if model_id.is_empty() {
         return None;
     }
+    if let Some(exact) = catalog_model_pricing_exact(provider_id, model_id) {
+        return Some(exact);
+    }
     let models = catalog()
         .models
         .read()
@@ -264,18 +343,6 @@ pub fn catalog_model_pricing(provider_id: &str, model_id: &str) -> Option<super:
                     .and_then(ModelConfig::parsed_pricing)
             })
     };
-    if let Some(provider_models) = models.get(provider_id).or_else(|| {
-        all_presets()
-            .iter()
-            .find(|spec| {
-                spec.id.eq_ignore_ascii_case(provider_id)
-                    || spec.name.eq_ignore_ascii_case(provider_id)
-            })
-            .and_then(|spec| models.get(spec.id))
-    }) && let Some(pricing) = find_in(provider_models)
-    {
-        return Some(pricing);
-    }
     // 跨供应商兜底：优先匹配主流官方供应商的正数单价，避免被 github-copilot 等 0 单价免费渠道截胡。
     for &primary_id in PRIMARY_PRICING_PROVIDERS {
         if let Some(provider_models) = models.get(primary_id)
@@ -302,6 +369,9 @@ pub fn update_catalog_models(updates: BTreeMap<String, BTreeMap<String, ModelCon
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     for (provider_id, provider_models) in updates {
+        if !is_builtin_provider(&provider_id) {
+            continue;
+        }
         let is_openai = provider_id == "openai";
         let target = models.entry(provider_id).or_default();
         merge_provider_models(target, provider_models, is_openai);
@@ -367,22 +437,11 @@ pub fn resolve_preset_base_url(
         .map(String::as_str)
         .map(str::trim)
         .filter(|url| !url.is_empty())
-        && !spec.default_base_url.contains("${DATABRICKS_HOST}")
     {
         return normalize_base_input(url);
     }
 
     let mut base = spec.default_base_url.to_string();
-
-    if spec.id == "gitlab"
-        && let Some(instance) = form_answers
-            .get("instanceUrl")
-            .map(String::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    {
-        base = base.replacen("https://gitlab.com", &normalize_base_input(instance), 1);
-    }
 
     if spec.id == "github-copilot"
         && form_answers.get("deploymentType").map(String::as_str) == Some("enterprise")
@@ -406,58 +465,18 @@ pub fn resolve_preset_base_url(
         let upper = screaming_snake_case(key);
         let placeholder = format!("${{{upper}}}");
         if base.contains(&placeholder) {
-            let replacement = if upper == "DATABRICKS_HOST" {
-                normalize_host(value)
-            } else {
-                value.to_string()
-            };
-            base = base.replace(&placeholder, &replacement);
+            base = base.replace(&placeholder, value);
         }
     }
 
-    // 已知环境变量占位符与表单 key 不同名，显式展开。
-    let aliases: [(&str, &[&str]); 4] = [
-        ("accountId", &["CLOUDFLARE_ACCOUNT_ID"]),
-        ("gatewayId", &["CLOUDFLARE_GATEWAY_ID"]),
-        ("resourceName", &["AZURE_RESOURCE_NAME"]),
-        ("productId", &["INFOMANIAK_PRODUCT_ID"]),
-    ];
-    for (key, names) in aliases {
-        let Some(value) = form_answers
-            .get(key)
-            .map(String::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        else {
-            continue;
-        };
-        for name in names {
-            base = base.replace(&format!("${{{name}}}"), value);
-        }
-    }
+    // 已知环境变量占位符与表单 key 不同名，显式展开（仅保留 Azure）。
     if let Some(value) = form_answers
         .get("resourceName")
         .map(String::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
     {
-        base = base.replace("${AZURE_COGNITIVE_SERVICES_RESOURCE_NAME}", value);
-    }
-    if let Some(value) = form_answers
-        .get("account")
-        .map(String::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        base = base.replace("${SNOWFLAKE_ACCOUNT}", value);
-    }
-    if let Some(value) = form_answers
-        .get("baseUrl")
-        .map(String::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        base = base.replace("${DATABRICKS_HOST}", &normalize_host(value));
+        base = base.replace("${AZURE_RESOURCE_NAME}", value);
     }
 
     base.trim_end_matches('/').to_string()
@@ -539,7 +558,7 @@ fn build_catalog() -> Catalog {
                     .map(|[input, output]| serde_json::json!({ "input": input, "output": output })),
                 variants: model.variants,
                 variant: model.variant,
-                pricing: None,
+                pricing: model.pricing.and_then(RawPricing::into_json_value),
                 extra: serde_json::Map::new(),
             };
             provider_models.insert(entry.id.clone(), entry);
@@ -577,6 +596,9 @@ fn build_catalog() -> Catalog {
     // 磁盘缓存（上次云端同步结果）叠加在嵌入目录之上；单元测试不得依赖开发机缓存。
     #[cfg(not(test))]
     for (provider_id, cached_models) in super::catalog_refresh::cached_catalog_models() {
+        if !is_builtin_provider(&provider_id) {
+            continue;
+        }
         let is_openai = provider_id == "openai";
         merge_provider_models(
             models.entry(provider_id).or_default(),
@@ -708,7 +730,7 @@ struct RawProvider {
 
 /// 模型条目使用紧凑键压缩嵌入体积：
 /// `i`=id、`n`=name、`t`=transport、`l`=`[context, output]`、
-/// `m`=`[input, output]`、`v`=variants、`d`=default variant。
+/// `m`=`[input, output]`、`v`=variants、`d`=default variant、`p`=pricing。
 #[derive(Deserialize)]
 struct RawModel {
     #[serde(rename = "i")]
@@ -730,6 +752,72 @@ struct RawModel {
     #[serde(rename = "d")]
     #[serde(default)]
     variant: Option<String>,
+    #[serde(rename = "p")]
+    #[serde(default)]
+    pricing: Option<RawPricing>,
+}
+
+/// 嵌入目录紧凑单价编码（USD / 1,000,000 tokens）。
+#[derive(Deserialize)]
+struct RawPricing {
+    #[serde(rename = "i", default)]
+    input: Option<f64>,
+    #[serde(rename = "o", default)]
+    output: Option<f64>,
+    #[serde(rename = "r", default)]
+    cache_read: Option<f64>,
+    #[serde(rename = "w", default)]
+    cache_write: Option<f64>,
+    #[serde(rename = "t", default)]
+    tiers: Vec<RawPricingTier>,
+}
+
+#[derive(Deserialize)]
+struct RawPricingTier {
+    #[serde(rename = "g")]
+    context_gt: u64,
+    #[serde(rename = "i", default)]
+    input: Option<f64>,
+    #[serde(rename = "o", default)]
+    output: Option<f64>,
+    #[serde(rename = "r", default)]
+    cache_read: Option<f64>,
+    #[serde(rename = "w", default)]
+    cache_write: Option<f64>,
+}
+
+impl RawPricing {
+    fn into_json_value(self) -> Option<Value> {
+        let mut obj = serde_json::Map::new();
+        let insert_non_neg =
+            |map: &mut serde_json::Map<String, Value>, key: &str, v: Option<f64>| {
+                if let Some(val) = v.filter(|v| v.is_finite() && *v >= 0.0)
+                    && let Some(num) = serde_json::Number::from_f64(val)
+                {
+                    map.insert(key.to_string(), Value::Number(num));
+                }
+            };
+        insert_non_neg(&mut obj, "input", self.input);
+        insert_non_neg(&mut obj, "output", self.output);
+        insert_non_neg(&mut obj, "cacheRead", self.cache_read);
+        insert_non_neg(&mut obj, "cacheWrite", self.cache_write);
+        let mut tiers = Vec::new();
+        for tier in self.tiers {
+            let mut t_obj = serde_json::Map::new();
+            insert_non_neg(&mut t_obj, "input", tier.input);
+            insert_non_neg(&mut t_obj, "output", tier.output);
+            insert_non_neg(&mut t_obj, "cacheRead", tier.cache_read);
+            insert_non_neg(&mut t_obj, "cacheWrite", tier.cache_write);
+            if !t_obj.is_empty() {
+                t_obj.insert("contextGt".to_string(), Value::from(tier.context_gt));
+                tiers.push(Value::Object(t_obj));
+            }
+        }
+        if !tiers.is_empty() {
+            obj.insert("tiers".to_string(), Value::Array(tiers));
+        }
+        (!obj.is_empty()).then_some(Value::Object(obj))
+    }
 }
 
 #[derive(Deserialize)]

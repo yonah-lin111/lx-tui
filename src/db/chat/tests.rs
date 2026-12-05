@@ -824,6 +824,7 @@ fn turn_stats_and_context_roundtrip() {
         cache_read: Some(64),
         cache_write: Some(0),
         reasoning: Some(3),
+        reported_cost_nano_usd: None,
     };
     let stats = TurnStats {
         output_tokens: Some(42),

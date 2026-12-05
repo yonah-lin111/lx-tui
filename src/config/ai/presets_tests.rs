@@ -8,7 +8,16 @@ use super::{ModelConfig, ModelTransport, ProviderTransport};
 #[test]
 fn presets_are_sorted_by_name_case_insensitively() {
     let presets = all_presets();
-    assert!(presets.len() > 100, "预设目录不应为空");
+    assert_eq!(
+        presets.len(),
+        BUILTIN_PROVIDER_IDS.len(),
+        "预设目录应与 30 家内置白名单严格 1:1 对应"
+    );
+    assert_eq!(presets.len(), 30);
+    let actual_ids: std::collections::BTreeSet<&str> = presets.iter().map(|p| p.id).collect();
+    let expected_ids: std::collections::BTreeSet<&str> =
+        BUILTIN_PROVIDER_IDS.iter().copied().collect();
+    assert_eq!(actual_ids, expected_ids);
     for pair in presets.windows(2) {
         let left = pair[0].name.to_ascii_lowercase();
         let right = pair[1].name.to_ascii_lowercase();
@@ -57,18 +66,27 @@ fn core_presets_exist_with_expected_transports() {
         ("opencode", ProviderTransport::Openai),
         ("opencode-go", ProviderTransport::OpenaiCompatible),
         ("github-copilot", ProviderTransport::Openai),
-        ("cloudflare-ai-gateway", ProviderTransport::Openai),
+        ("openrouter", ProviderTransport::OpenaiCompatible),
         ("azure", ProviderTransport::OpenaiCompatible),
+        ("lmstudio", ProviderTransport::OpenaiCompatible),
     ];
     for (id, transport) in cases {
         let preset = find_preset(id).unwrap_or_else(|| panic!("missing preset {id}"));
         assert_eq!(preset.transport, transport, "preset {id}");
     }
-    assert!(
-        find_preset("amazon-bedrock").is_none(),
-        "不支持的 AWS 认证预设应剔除"
-    );
-    assert!(find_preset("google-vertex").is_none(), "ADC 预设应剔除");
+    for removed in [
+        "amazon-bedrock",
+        "google-vertex",
+        "cloudflare-ai-gateway",
+        "gitlab",
+        "digitalocean",
+        "poe",
+    ] {
+        assert!(
+            find_preset(removed).is_none(),
+            "非主流预设 {removed} 应剔除"
+        );
+    }
 }
 
 #[test]
@@ -130,13 +148,6 @@ fn responses_models_declare_responses_transport() {
             .all(|model| model.transport == Some(ModelTransport::OpenaiResponses)),
         "OpenAI responses 模型必须显式声明 openai-responses"
     );
-    let cloudflare = find_preset("cloudflare-ai-gateway").expect("cloudflare");
-    assert!(
-        default_models_for_preset(cloudflare.id)
-            .values()
-            .all(|model| model.transport == Some(ModelTransport::OpenaiResponses)),
-        "Cloudflare AI Gateway responses 模型必须显式声明 openai-responses"
-    );
 }
 
 #[test]
@@ -197,30 +208,12 @@ fn preset_auth_methods_match_opencode() {
             .any(|option| option.value == "enterprise")
     );
 
-    for id in ["xai", "poe", "gitlab", "digitalocean"] {
+    for id in ["openai", "xai", "github-copilot", "opencode", "opencode-go"] {
         assert!(
             find_preset(id).is_some_and(PresetProviderSpec::supports_oauth),
             "{id}"
         );
     }
-    assert_eq!(
-        find_preset("gitlab")
-            .expect("gitlab")
-            .method("pkce")
-            .expect("pkce")
-            .form()[0]
-            .key,
-        "instanceUrl"
-    );
-    assert_eq!(
-        find_preset("cloudflare-ai-gateway")
-            .expect("cf")
-            .api_key_method()
-            .expect("cf key")
-            .form()
-            .len(),
-        2
-    );
     assert_eq!(
         find_preset("azure")
             .expect("azure")
@@ -246,32 +239,6 @@ fn resolve_base_url_expands_form_templates() {
     assert_eq!(
         resolve_preset_base_url(azure, &answers, None),
         "https://my-models.openai.azure.com/openai/v1"
-    );
-
-    let cloudflare = find_preset("cloudflare-ai-gateway").expect("cf");
-    let answers = BTreeMap::from([
-        ("accountId".to_string(), "abc".to_string()),
-        ("gatewayId".to_string(), "gw".to_string()),
-    ]);
-    assert_eq!(
-        resolve_preset_base_url(cloudflare, &answers, None),
-        "https://gateway.ai.cloudflare.com/v1/abc/gw/openai"
-    );
-
-    let gitlab = find_preset("gitlab").expect("gitlab");
-    let answers = BTreeMap::from([(
-        "instanceUrl".to_string(),
-        "https://git.example.com/".to_string(),
-    )]);
-    assert_eq!(
-        resolve_preset_base_url(gitlab, &answers, None),
-        "https://git.example.com/api/v4"
-    );
-
-    let answers = BTreeMap::from([("instanceUrl".to_string(), "git.example.com".to_string())]);
-    assert_eq!(
-        resolve_preset_base_url(gitlab, &answers, None),
-        "https://git.example.com/api/v4"
     );
 
     let copilot = find_preset("github-copilot").expect("copilot");
@@ -368,5 +335,55 @@ fn resolve_base_url_prefers_explicit_override() {
     assert_eq!(
         resolve_preset_base_url(openai, &answers, None),
         "https://proxy.invalid/v1"
+    );
+}
+
+#[test]
+fn embedded_presets_include_pricing_and_free_local_markers() {
+    let lm_models = default_models_for_preset("lmstudio");
+    assert!(!lm_models.is_empty());
+    for model in lm_models.values() {
+        let pricing = model
+            .parsed_pricing()
+            .expect("lmstudio explicit zero pricing");
+        assert!(
+            pricing.is_explicit_free(),
+            "lmstudio/{} must be explicit free",
+            model.id
+        );
+    }
+
+    let anthropic_models = default_models_for_preset("anthropic");
+    assert!(
+        anthropic_models
+            .values()
+            .any(|m| m.parsed_pricing().is_some_and(|p| p.has_positive())),
+        "anthropic models should embed positive pricing"
+    );
+    let openai_models = default_models_for_preset("openai");
+    assert!(
+        openai_models
+            .values()
+            .any(|m| m.parsed_pricing().is_some_and(|p| !p.tiers.is_empty())),
+        "openai models should embed context tiers"
+    );
+}
+
+#[test]
+fn merge_provider_models_preserves_embedded_pricing_when_incoming_has_none() {
+    let mut base = default_models_for_preset("anthropic");
+    let (sample_id, sample_pricing) = base
+        .iter()
+        .find_map(|(id, m)| m.pricing.clone().map(|p| (id.clone(), p)))
+        .expect("anthropic model with embedded pricing");
+    let mut incoming = BTreeMap::new();
+    let mut stripped = base[&sample_id].clone();
+    stripped.pricing = None;
+    incoming.insert(sample_id.clone(), stripped);
+    merge_provider_models(&mut base, incoming, false);
+    assert_eq!(
+        base[&sample_id].pricing,
+        Some(sample_pricing),
+        "stale cache without pricing must not wipe embedded pricing"
     );
 }

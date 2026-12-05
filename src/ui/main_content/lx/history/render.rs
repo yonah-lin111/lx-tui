@@ -130,19 +130,19 @@ fn tint_expanded_summary_rows(
     content: Rect,
     scroll: usize,
     viewport_end: usize,
-    ranges: &[(usize, usize)],
+    ranges: &[super::snapshot::ExpandedSummaryRange],
 ) {
     if ranges.is_empty() || content.width == 0 {
         return;
     }
     let summary_bg = crate::ui::style::chat_summary_expanded_bg();
-    let first = ranges.partition_point(|&(_, end)| end <= scroll);
-    for &(range_start, range_end) in &ranges[first..] {
-        if range_start >= viewport_end {
+    let first = ranges.partition_point(|range| range.body_end <= scroll);
+    for range in &ranges[first..] {
+        if range.body_start >= viewport_end {
             break;
         }
-        let vis_start = range_start.max(scroll);
-        let vis_end = range_end.min(viewport_end);
+        let vis_start = range.body_start.max(scroll);
+        let vis_end = range.body_end.min(viewport_end);
         for content_row in vis_start..vis_end {
             if let Some(y) = super::visible_row(content, scroll, content_row) {
                 grid.tint_row_bg_if_unset(content.x, y, content.width, summary_bg);

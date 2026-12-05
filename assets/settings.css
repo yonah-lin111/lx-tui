@@ -144,6 +144,9 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .model-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .model-head label { margin: 0 0 4px; }
 .model-tools { display: flex; gap: 6px; align-items: center; }
+.model-pricing-badge,
+.model-pricing-tier-badge { font-size: 11px; border: 1px solid var(--border-strong); padding: 1px 6px; color: var(--muted); white-space: nowrap; }
+.model-pricing-tier-badge { border-style: dashed; }
 .model-more { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
 .model-more.hidden { display: none; }
 .model-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }

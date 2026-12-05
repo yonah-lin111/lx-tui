@@ -77,9 +77,9 @@ fn tool_step_shows_kind_in_title_and_path_below() {
     assert!(body_row.contains(text::agent::TREE_LEAF), "{body_row:?}");
 }
 
-/// Agents 详情没有置顶 prompt：plain 视图不得预留一行，否则首行空白且滚动差一行。
+/// 四视图统一启用置顶：子视图调用 `view_source` 同样为置顶用户消息让位 1 行。
 #[test]
-fn plain_history_view_never_reserves_a_sticky_row() {
+fn history_view_source_reserves_sticky_row_for_sub_views() {
     let body = (0..20)
         .map(|index| format!("body line {index}"))
         .collect::<Vec<_>>()
@@ -92,9 +92,13 @@ fn plain_history_view_never_reserves_a_sticky_row() {
     lx.chat.history_scroll = 2;
     let area = Rect::new(0, 0, 40, 8);
     let source = crate::ui::main_content::lx::history::HistorySource::from(&lx);
-    let plain = view_source_plain(area, source, &mut cache());
-    assert_eq!(plain.body, area, "Agents 详情不能给置顶行让位");
-    assert!(plain.sticky.is_none(), "Agents 详情不画置顶行");
+    let view = view_source(area, source, &mut cache());
+    assert_eq!(
+        view.body,
+        Rect::new(0, 1, 40, 7),
+        "四视图统一为置顶行让位 1 行"
+    );
+    assert_eq!(view.sticky, Some(0), "顶行落入回复正文时置顶首条用户消息");
 }
 
 /// 仅工具步骤的消息也占行（不会因“没有 text part”而整条消失）。

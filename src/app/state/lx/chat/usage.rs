@@ -7,7 +7,39 @@ use super::{ChatStatus, LxChat, ModelsSnapshot};
 use crate::app::state::LxCompact;
 use crate::db::chat::Usage;
 
+/// USD 转为 micro-USD（保留 `ChatStatus` 的 `Eq`；极小正数夹到至少 `1` 避免误隐藏 `<$0.01`）。
+pub fn usd_to_micro_usd(usd: f64) -> u64 {
+    if !usd.is_finite() || usd <= 0.0 {
+        return 0;
+    }
+    ((usd * 1_000_000.0).round() as u64).max(1)
+}
+
 impl LxChat {
+    /// 设置当前会话族累计费用（USD）并立即投影到状态行。
+    pub fn set_session_cost_usd(&mut self, usd: f64) -> bool {
+        let clamped = if usd.is_finite() && usd > 0.0 {
+            usd
+        } else {
+            0.0
+        };
+        self.session_cost_usd = clamped;
+        let micro = usd_to_micro_usd(clamped);
+        if self.status.session_cost_micro_usd == micro {
+            return false;
+        }
+        self.status.session_cost_micro_usd = micro;
+        true
+    }
+
+    /// 累加单步模型请求费用（USD）并立即投影到状态行。
+    pub fn add_session_cost_usd(&mut self, delta: f64) -> bool {
+        if !delta.is_finite() || delta <= 0.0 {
+            return false;
+        }
+        self.set_session_cost_usd(self.session_cost_usd + delta)
+    }
+
     /// 清空上下文占用分子（切模型/新建会话）。
     pub fn input_tokens_reset(&mut self) {
         self.context_tokens = None;
@@ -52,6 +84,7 @@ impl LxChat {
             streaming: self.request.is_busy(),
             omitted_turns: self.omitted_turns_notice.take(),
             blocked_subagents: self.status.blocked_subagents,
+            session_cost_micro_usd: usd_to_micro_usd(self.session_cost_usd),
         };
     }
 

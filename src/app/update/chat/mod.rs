@@ -46,6 +46,7 @@ mod slash;
 mod slash_cd;
 mod slash_model;
 mod steer;
+mod sticky;
 mod stop;
 pub(crate) mod subagent;
 mod subagent_cards;
@@ -171,6 +172,7 @@ pub use slash::{
 };
 pub(crate) use slash::{apply_slash_tab, refresh_slash_panel};
 pub use steer::on_finish_ack;
+pub use sticky::{collapse_sticky_summary, jump_sticky_prompt};
 pub use stop::{STOP_ARM_WINDOW, escape_stop, stop_stream};
 pub use subagent::{
     apply_deltas as apply_subagent_deltas, flush_subagent_cards, on_report_batch_committed,
@@ -638,7 +640,9 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
     ) {
         return false;
     }
+    let main_session_id = target.lx.chat.session_id.clone();
     let mut changed = false;
+    let mut step_cost_usd = 0.0_f64;
     for delta in deltas {
         match delta {
             ChatDelta::Part(part) => {
@@ -654,6 +658,11 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
                 target.lx.chat.clear_retry();
                 target.lx.chat.absorb_usage_delta(usage);
                 changed = true;
+            }
+            ChatDelta::StepCost(cost) => {
+                if cost.is_finite() && *cost > 0.0 {
+                    step_cost_usd += *cost;
+                }
             }
             ChatDelta::ReasoningEnded { item_id } => {
                 changed |= target.lx.chat.reasoning_ended(item_id.as_deref());
@@ -696,9 +705,72 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
             }
         }
     }
+    if step_cost_usd > 0.0 {
+        if let Some(session_id) = main_session_id.as_deref() {
+            changed |= add_session_cost_usd_for_session(state, session_id, step_cost_usd);
+        } else if let Some(target) = state.pane_mut_anywhere(key.pane) {
+            changed |= target.lx.chat.add_session_cost_usd(step_cost_usd);
+        }
+    }
     if changed {
         refresh_lx_status(state, key.pane);
         subagent::request_subagent_cards_refresh(state, key.pane);
+    }
+    changed
+}
+
+/// 按会话 ID（主会话、子 Agent 或 BTW 子会话）向所有打开同一根会话的窗格累加单步费用。
+pub fn add_session_cost_usd_for_session(
+    state: &mut AppState,
+    session_id: &str,
+    delta_usd: f64,
+) -> bool {
+    if !delta_usd.is_finite() || delta_usd <= 0.0 {
+        return false;
+    }
+    // 若传入的是子 Agent / BTW 子会话 ID，先反查其所属根会话 ID，确保多窗格同步。
+    let mut root_session_id = None;
+    for pane in state.all_pane_ids() {
+        let Some(target) = state.pane_anywhere(pane) else {
+            continue;
+        };
+        if target.lx.chat.session_id.as_deref() == Some(session_id)
+            || target.lx.agents.by_session(session_id).is_some()
+            || target.lx.btw.thread_by_child_session(session_id).is_some()
+        {
+            root_session_id = target.lx.chat.session_id.clone();
+            break;
+        }
+    }
+    let target_session = root_session_id.as_deref().unwrap_or(session_id);
+    let mut changed = false;
+    for pane in state.all_pane_ids() {
+        let matches = state.pane_anywhere(pane).is_some_and(|target| {
+            target.lx.chat.session_id.as_deref() == Some(target_session)
+                || target.lx.agents.by_session(session_id).is_some()
+                || target.lx.btw.thread_by_child_session(session_id).is_some()
+        });
+        if matches && let Some(target) = state.pane_mut_anywhere(pane) {
+            changed |= target.lx.chat.add_session_cost_usd(delta_usd);
+        }
+    }
+    changed
+}
+
+/// 按主会话 ID 向所有打开该会话的窗格校准会话族累计总费用。
+pub fn set_session_cost_usd_for_session(
+    state: &mut AppState,
+    session_id: &str,
+    total_usd: f64,
+) -> bool {
+    let mut changed = false;
+    for pane in state.all_pane_ids() {
+        let matches = state
+            .pane_anywhere(pane)
+            .is_some_and(|target| target.lx.chat.session_id.as_deref() == Some(session_id));
+        if matches && let Some(target) = state.pane_mut_anywhere(pane) {
+            changed |= target.lx.chat.set_session_cost_usd(total_usd);
+        }
     }
     changed
 }

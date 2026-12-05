@@ -286,10 +286,13 @@ fn chat_hit_on_sticky_prompt_header_does_not_fall_through_to_history() {
     render(area, &mut buf, &lx, true, None, &mut cache);
 
     // 顶行第 0 行在置顶条覆盖范围内，任何列点击都应命中 PromptHeader 而非穿透到代码块 `[❐]`。
-    assert_eq!(
+    assert!(matches!(
         chat_hit(area, &lx, area.right() - 3, area.y, &mut cache),
-        Some(LxChatHit::PromptHeader)
-    );
+        Some(LxChatHit::PromptHeader {
+            surface: crate::app::state::StickyTargetSurface::MainChat,
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -455,5 +458,68 @@ fn chat_hit_allows_jump_bottom_in_btw_view() {
     assert_eq!(
         chat_hit(area, &lx, button.x + 1, button.y, &mut cache),
         Some(LxChatHit::JumpBottom)
+    );
+}
+
+#[test]
+fn sticky_summary_hit_covers_text_and_blocks_trailing_blank_in_main_and_agents() {
+    let area = Rect::new(0, 0, 60, 18);
+    let mut lx = Lx::new();
+    let mut chat = LxChat::new();
+    let mut user = assistant_msg("u1", "inspect codebase");
+    user.role = "user".into();
+    let mut asst = assistant_msg("a1", "");
+    asst.steps.clear();
+    for idx in 0..10 {
+        let pos = idx as i64;
+        asst.steps.push(crate::app::state::AssistantStepView::Tool {
+            position: pos,
+            call: crate::app::state::ToolCallView {
+                call_id: format!("c{idx}"),
+                name: "read".into(),
+                arguments_json: r#"{"path":"src/main.rs"}"#.into(),
+                status: crate::app::state::ToolStatus::Completed,
+                position: pos,
+                summary: None,
+                result_json: None,
+                error: None,
+                detail: None,
+                model_output: None,
+            },
+        });
+    }
+    chat.messages.push(user);
+    chat.messages.push(asst);
+    assert!(chat.toggle_summary_group("a1", "c0"));
+    chat.follow_bottom = false;
+    chat.history_scroll = 4;
+    lx.chat = chat;
+
+    let mut cache = PaneCache::default();
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &lx, true, None, &mut cache);
+
+    // 第 0 行命中 PromptHeader
+    assert!(matches!(
+        chat_hit(area, &lx, area.x + 2, area.y, &mut cache),
+        Some(LxChatHit::PromptHeader {
+            surface: crate::app::state::StickyTargetSurface::MainChat,
+            target_row: 0,
+        })
+    ));
+    // 第 1 行左侧文字列命中 SummaryHeader
+    assert!(matches!(
+        chat_hit(area, &lx, area.x + 2, area.y + 1, &mut cache),
+        Some(LxChatHit::SummaryHeader {
+            surface: crate::app::state::StickyTargetSurface::MainChat,
+            ref message_id,
+            ref anchor_call_id,
+            ..
+        }) if message_id == "a1" && anchor_call_id == "c0"
+    ));
+    // 第 1 行最右侧空白列阻断穿透（返回 StickyBlocked，不穿透到底层卡片）
+    assert_eq!(
+        chat_hit(area, &lx, area.right() - 2, area.y + 1, &mut cache),
+        Some(LxChatHit::StickyBlocked)
     );
 }

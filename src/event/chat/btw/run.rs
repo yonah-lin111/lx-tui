@@ -296,6 +296,18 @@ pub(super) fn start_recipient(
                                     key: key.clone(),
                                     deltas: deltas.to_vec(),
                                 }));
+                            } else {
+                                let costs: Vec<ChatDelta> = deltas
+                                    .iter()
+                                    .filter(|delta| matches!(delta, ChatDelta::StepCost(_)))
+                                    .cloned()
+                                    .collect();
+                                if !costs.is_empty() {
+                                    let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Delta {
+                                        key: key.clone(),
+                                        deltas: costs,
+                                    }));
+                                }
                             }
                         },
                     )
@@ -440,6 +452,14 @@ pub(crate) fn handle_net_event(
 ) -> bool {
     let key = match &event {
         ChatNetEvent::Delta { key, .. } | ChatNetEvent::Finished { key, .. } => key.clone(),
+        ChatNetEvent::SessionCost {
+            session_id,
+            cost_usd,
+        } => {
+            return crate::app::update::add_session_cost_usd_for_session(
+                state, session_id, *cost_usd,
+            );
+        }
     };
     let Some(run) = streams.btw.runs.get(&key) else {
         // 已结束或已删除的 BTW 事件：丢弃，绝不回落主路径。
@@ -500,6 +520,7 @@ pub(crate) fn handle_net_event(
             billing,
             throughput,
         ),
+        ChatNetEvent::SessionCost { .. } => false,
     }
 }
 

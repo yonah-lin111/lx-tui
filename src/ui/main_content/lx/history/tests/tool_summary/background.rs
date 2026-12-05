@@ -90,7 +90,8 @@ fn expanded_summary_tints_body_only_and_keeps_header_and_outer_spacers_transpare
 
     let snap = cache().snapshot(content_rect(area).width, &lx);
     assert_eq!(snap.summary_expanded_ranges.len(), 1);
-    let (body_start, body_end) = snap.summary_expanded_ranges[0];
+    let range = &snap.summary_expanded_ranges[0];
+    let (body_start, body_end) = (range.body_start, range.body_end);
     assert!(body_end > body_start);
 
     let buf = render_buf(&lx, area);
@@ -155,7 +156,8 @@ fn expanded_summary_continuously_tints_internal_spacers_and_grouped_tool_separat
 
     let snap = cache().snapshot(content_rect(area).width, &lx);
     assert_eq!(snap.summary_expanded_ranges.len(), 1);
-    let (body_start, body_end) = snap.summary_expanded_ranges[0];
+    let range = &snap.summary_expanded_ranges[0];
+    let (body_start, body_end) = (range.body_start, range.body_end);
 
     let buf = render_buf(&lx, area);
     let lines = render_lines(&lx, area);
@@ -204,7 +206,8 @@ fn multiline_expanded_header_stays_transparent_while_body_is_tinted() {
 
     let snap = cache().snapshot(content_rect(area).width, &lx);
     assert_eq!(snap.summary_expanded_ranges.len(), 1);
-    let (body_start, body_end) = snap.summary_expanded_ranges[0];
+    let range = &snap.summary_expanded_ranges[0];
+    let (body_start, body_end) = (range.body_start, range.body_end);
     assert!(
         body_start >= 2,
         "窄宽下摘要头必须占 >= 2 行，实际 body_start={body_start}"
@@ -363,7 +366,8 @@ fn nested_thought_and_command_expansion_keeps_uniform_single_layer_bg() {
 
     let snap = cache().snapshot(content_rect(area).width, &lx);
     assert_eq!(snap.summary_expanded_ranges.len(), 1);
-    let (body_start, body_end) = snap.summary_expanded_ranges[0];
+    let range = &snap.summary_expanded_ranges[0];
+    let (body_start, body_end) = (range.body_start, range.body_end);
 
     let buf = render_buf(&lx, area);
     let lines = render_lines(&lx, area);
@@ -403,7 +407,8 @@ fn scrolled_viewport_tints_visible_body_even_when_header_is_above_viewport() {
     assert!(lx.chat.toggle_summary_group("m1", "r1"));
 
     let snap = cache().snapshot(content_rect(area).width, &lx);
-    let (body_start, body_end) = snap.summary_expanded_ranges[0];
+    let range = &snap.summary_expanded_ranges[0];
+    let (body_start, body_end) = (range.body_start, range.body_end);
     assert!(body_end - body_start >= 5);
 
     // 滚动使 `« ...` 摘要头与展开体前 3 行移出视口上方，仅露出后段 + 组外正文。
@@ -432,7 +437,10 @@ fn streaming_running_expanded_summary_shows_bg_and_grows_with_new_steps() {
     let mut c = cache();
     let snap1 = c.snapshot(content_rect(area).width, &lx);
     assert_eq!(snap1.summary_expanded_ranges.len(), 1);
-    let (start1, end1) = snap1.summary_expanded_ranges[0];
+    let (start1, end1) = (
+        snap1.summary_expanded_ranges[0].body_start,
+        snap1.summary_expanded_ranges[0].body_end,
+    );
     let mut grid1 = Grid::new(area);
     lx_ui::history::render(&mut grid1, area, &lx, 0, &mut c);
     let tinted = summary_bg_color();
@@ -447,7 +455,10 @@ fn streaming_running_expanded_summary_shows_bg_and_grows_with_new_steps() {
     lx.chat.messages[0].steps.push(rd(1, "r2", Done));
     let snap2 = c.snapshot(content_rect(area).width, &lx);
     assert_eq!(snap2.summary_expanded_ranges.len(), 1);
-    let (start2, end2) = snap2.summary_expanded_ranges[0];
+    let (start2, end2) = (
+        snap2.summary_expanded_ranges[0].body_start,
+        snap2.summary_expanded_ranges[0].body_end,
+    );
     assert_eq!(start2, start1);
     assert!(end2 > end1, "新增工具后展开区间必须增长");
 

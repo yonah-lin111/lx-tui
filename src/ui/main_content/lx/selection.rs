@@ -73,37 +73,20 @@ pub(crate) fn content_geom(area: Rect, lx: &Lx, cache: &mut PaneCache) -> Option
                     total_rows: 1,
                 });
             }
-            if !thread.rows_dirty && thread.total_rows > 0 {
-                let total = thread.total_rows;
-                let visible = usize::from(rect.height);
-                let max = total.saturating_sub(visible);
-                let scroll = if thread.follow {
-                    max
-                } else {
-                    thread.scroll.min(max)
-                };
-                return Some(ContentGeom {
-                    rect,
-                    scroll,
-                    total_rows: total,
+            let source = history::HistorySource::from_chat(&thread.chat, &thread.compact)
+                .with_surface(history::HistorySurface::Btw)
+                .with_viewport(history::HistoryViewport {
+                    scroll: thread.scroll,
+                    follow_bottom: thread.follow,
                 });
-            }
-            let source = history::HistorySource::from_chat(&thread.chat, &thread.compact);
-            let view = history::view_source_plain(output_rect, source, cache);
+            let view = history::view_source_ready(output_rect, source, cache);
             let rect = history::content_rect(view.body);
             if rect.width == 0 || rect.height == 0 || view.total_rows == 0 {
                 return None;
             }
-            let visible = usize::from(view.body.height);
-            let max = view.total_rows.saturating_sub(visible);
-            let scroll = if thread.follow {
-                max
-            } else {
-                thread.scroll.min(max)
-            };
             return Some(ContentGeom {
                 rect,
-                scroll,
+                scroll: view.scroll,
                 total_rows: view.total_rows,
             });
         }
@@ -119,40 +102,34 @@ pub(crate) fn content_geom(area: Rect, lx: &Lx, cache: &mut PaneCache) -> Option
                     total_rows: 1,
                 });
             }
-            // 选区几何优先走 `resolve_task_agents_visible` 每帧维护的 run 字段：
-            // 与绘制同一口径，且不在滚轮/拖拽回调里重新量行。
-            // 尚未量过（冷启动/测试直接构造）时回退到完整视图，保证几何正确。
-            if !run.rows_dirty && run.total_rows > 0 {
-                let rect = history::content_rect(output_rect);
-                if rect.width == 0 || rect.height == 0 {
-                    return None;
-                }
-                let total = run.total_rows;
-                let visible = usize::from(rect.height);
-                let max = total.saturating_sub(visible);
-                let scroll = if run.follow { max } else { run.scroll.min(max) };
-                return Some(ContentGeom {
-                    rect,
-                    scroll,
-                    total_rows: total,
+            let source =
+                history::HistorySource::from_run(run).with_viewport(history::HistoryViewport {
+                    scroll: run.scroll,
+                    follow_bottom: run.follow,
                 });
-            }
-            let source = history::HistorySource::from_run(run);
-            let view = history::view_source_plain_ready(output_rect, source, cache);
+            let view = history::view_source_ready(output_rect, source, cache);
             let rect = history::content_rect(view.body);
             if rect.width == 0 || rect.height == 0 || view.total_rows == 0 {
                 return None;
             }
-            let visible = usize::from(view.body.height);
-            let max = view.total_rows.saturating_sub(visible);
-            let scroll = if run.follow { max } else { run.scroll.min(max) };
             return Some(ContentGeom {
                 rect,
-                scroll,
+                scroll: view.scroll,
                 total_rows: view.total_rows,
             });
         }
         if page.tab == TaskTab::External {
+            if let Some(view) = task::external::ready_view(output_rect, lx, cache) {
+                let rect = history::content_rect(view.body);
+                if rect.width == 0 || rect.height == 0 || view.total_rows == 0 {
+                    return None;
+                }
+                return Some(ContentGeom {
+                    rect,
+                    scroll: view.scroll,
+                    total_rows: view.total_rows,
+                });
+            }
             let rect = history::content_rect(output_rect);
             if rect.width == 0 || rect.height == 0 {
                 return None;
@@ -740,14 +717,15 @@ fn render_chunk(
             if thread.chat.messages.is_empty() {
                 return;
             }
-            let source = history::HistorySource::from_chat(&thread.chat, &thread.compact);
+            let source = history::HistorySource::from_chat(&thread.chat, &thread.compact)
+                .with_surface(history::HistorySurface::Btw);
             let body_rect = Rect::new(
                 0,
                 0,
                 chunk_rect.width.saturating_add(history::SCROLLBAR_COLUMNS),
                 chunk_rect.height,
             );
-            history::render_source(grid, body_rect, source, chunk_start, cache);
+            history::render_source_ready(grid, body_rect, source, chunk_start, cache);
         } else if page.tab == TaskTab::External {
             task::external::draw_detail_rows(grid, chunk_rect, lx, chunk_start, cache);
         } else {

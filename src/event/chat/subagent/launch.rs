@@ -472,6 +472,18 @@ pub(super) fn launch_child_turn(
                                 key: key.clone(),
                                 deltas: deltas.to_vec(),
                             }));
+                        } else {
+                            let costs: Vec<ChatDelta> = deltas
+                                .iter()
+                                .filter(|delta| matches!(delta, ChatDelta::StepCost(_)))
+                                .cloned()
+                                .collect();
+                            if !costs.is_empty() {
+                                let _ = sender.send(AppEvent::ChatNet(ChatNetEvent::Delta {
+                                    key: key.clone(),
+                                    deltas: costs,
+                                }));
+                            }
                         }
                     },
                 )

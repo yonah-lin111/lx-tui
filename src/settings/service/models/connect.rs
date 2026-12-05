@@ -182,12 +182,6 @@ fn preset_resolved_base_url(
     let resolved = match oauth_endpoint {
         Some(endpoint) => endpoint,
         None => {
-            let instance = record
-                .oauth
-                .as_ref()
-                .and_then(|oauth| oauth.metadata.get("instanceUrl"))
-                .map(String::as_str)
-                .filter(|instance| spec.id == "gitlab" && !instance.trim().is_empty());
             let method_override = record
                 .oauth
                 .as_ref()
@@ -198,12 +192,7 @@ fn preset_resolved_base_url(
             } else {
                 method_override
             };
-            match instance {
-                Some(instance) => {
-                    resolve_preset_base_url(spec, &record.form_answers, Some(instance))
-                }
-                None => resolve_preset_base_url(spec, &record.form_answers, override_url),
-            }
+            resolve_preset_base_url(spec, &record.form_answers, override_url)
         }
     };
     if resolved.contains("${") {

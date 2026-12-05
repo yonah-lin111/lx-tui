@@ -115,11 +115,13 @@ impl ExternalAgentRunView {
             std::mem::take(&mut self.chat.detail_expanded),
             std::mem::take(&mut self.chat.thinking_toggled),
             std::mem::take(&mut self.chat.expanded_user_messages),
+            self.chat.suppressed_prompt_header.take(),
         );
         self.chat = external_chat(&self.agent_id, transcript, self.status);
         self.chat.detail_expanded = folds.0;
         self.chat.thinking_toggled = folds.1;
         self.chat.expanded_user_messages = folds.2;
+        self.chat.suppressed_prompt_header = folds.3;
     }
 
     /// 是否正在执行轮次。
@@ -485,6 +487,7 @@ impl ExternalAgentsState {
             run.chat.thinking_toggled = std::mem::take(&mut existing.chat.thinking_toggled);
             run.chat.expanded_user_messages =
                 std::mem::take(&mut existing.chat.expanded_user_messages);
+            run.chat.suppressed_prompt_header = existing.chat.suppressed_prompt_header.take();
             run.chat.report_expand_steps = std::mem::take(&mut existing.chat.report_expand_steps);
             *existing = run;
         } else {
