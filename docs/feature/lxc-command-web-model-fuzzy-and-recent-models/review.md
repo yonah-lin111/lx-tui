@@ -2,7 +2,7 @@
 
 > 分支：`feat/lxc-web-model-fuzzy-recent`（评审基线 `922da160..69e4ef1d`）
 > 日期：2026-12-05
-> 状态：**已全部按 P1 → P3 完成修复、补齐回归测试并通过全量校验，待用户确认合并至主分支**
+> 状态：**已全部按 P1 → P3 完成修复、补齐回归测试并已合入 `dev` 主分支（已清理 worktree 与特性分支）**
 > 关联文档：[design.md](design.md) · [task.md](task.md)
 > 结论：共核实 **13 项问题**（**P0: 0 项**、**P1: 5 项**、**P2: 6 项**、**P3: 2 项**），覆盖 PTY `PATH` 泄漏、`build_resume_command` 参数位序、Web Glass 主题重复 `.seg-pill`、IME 组合态关闭卡死、`/model` 分组滚轮视口越过分组头，以及 CLI 帮助、布局升级、配置热更新高亮漂移与文档漂移。
 

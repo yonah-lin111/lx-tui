@@ -1,6 +1,6 @@
 # 实施任务清单：`lxc` 独立启动命令、Web 设置页模型模糊筛选与 `/model` Recent 最近模型
 
-> 状态：**已完成开发、Code Review（P0–P3 全部修复）与自动化验证，待用户确认是否合并至主分支**
+> 状态：**已完成开发、Code Review（P0–P3 全部修复）并已合入 `dev` 主分支（已清理 worktree 与特性分支）**
 > 关联设计：[design.md](design.md) · [review.md](review.md)
 > 执行原则：
 > 1. 严格遵循生产代码单文件 ≤ 1000 行、零 `unwrap()`/`expect()`、TUI 用户文案全英文且集中在 `ui/text`、Web 默认英文支持中英切换、CSS 严禁硬编码色值等项目规范。
