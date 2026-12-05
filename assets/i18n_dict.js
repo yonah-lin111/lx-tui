@@ -1095,5 +1095,7 @@ const I18N_ZH = {
   '{target} failed: {msg}': '{target} 执行失败：{msg}',
   '{target} cancelled': '{target} 已取消',
   'Filter models…': '筛选模型…',
-  'No matching models': '无匹配模型'
+  'No matching models': '无匹配模型',
+  'Filter…': '筛选…',
+  'No matches': '无匹配项'
 };
