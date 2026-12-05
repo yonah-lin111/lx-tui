@@ -59,6 +59,7 @@ pub use btw::{BtwTargetView, BtwThreadState, LxBtw};
 pub use chat::SHELL_SLOT;
 pub use chat::{
     AskAnsweredView, AskDetailView, AssistantStepView, CardSection, CardTarget, ChatMessageView,
+    StickyTargetSurface,
     ChatPartView, CommandView, CwdToolDetailView, DiffHunkView, DiffLineView,
     ExternalToolDetailView, FileChangeView, FileDiffDetailView, FileDiffView, FrozenModel,
     GeneratedImageOriginal, HybridToolDetailView, InputHintLevel, InteractionAction, LxChat,

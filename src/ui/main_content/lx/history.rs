@@ -268,6 +268,7 @@ pub struct HistoryLayout {
     pub total_rows: usize,
 }
 
+#[allow(unused_imports)]
 pub use sticky::{StickyRow, StickySummaryRow};
 mod source;
 pub(crate) use source::{HistorySource, HistorySurface, HistoryViewport};
@@ -342,13 +343,13 @@ pub(super) fn view(area: Rect, lx: &Lx, cache: &mut PaneCache) -> HistoryView {
     view_source(area, HistorySource::from(lx), cache)
 }
 
-/// 数据源版本（子 agent 详情复用）。
+/// 数据源版本（主聊天与子视图统一启用双层置顶）。
 pub(super) fn view_source(
     area: Rect,
     source: HistorySource<'_>,
     cache: &mut PaneCache,
 ) -> HistoryView {
-    view_source_inner(area, source, cache, true, false)
+    view_source_inner(area, source, cache, false)
 }
 
 /// 命中侧的就绪视图：已有同宽度快照时直接复用，不在鼠标回调里同步重排。
@@ -356,41 +357,19 @@ pub(super) fn view_ready(area: Rect, lx: &Lx, cache: &mut PaneCache) -> HistoryV
     view_source_ready(area, HistorySource::from(lx), cache)
 }
 
-/// 数据源版本的就绪视图（子 agent 详情复用）。
+/// 数据源版本的就绪视图（主聊天与子视图统一启用双层置顶）。
 pub(super) fn view_source_ready(
     area: Rect,
     source: HistorySource<'_>,
     cache: &mut PaneCache,
 ) -> HistoryView {
-    view_source_inner(area, source, cache, true, true)
-}
-
-/// 不计算置顶行的数据源视图：Agents 详情只画 transcript，没有置顶 prompt。
-///
-/// 若继续走 [`view_source`]，会为一条根本不会绘制的置顶行预留 1 行，造成首行空白、
-/// 可见行数与滚动上限各差 1 行。
-pub(super) fn view_source_plain(
-    area: Rect,
-    source: HistorySource<'_>,
-    cache: &mut PaneCache,
-) -> HistoryView {
-    view_source_inner(area, source, cache, false, false)
-}
-
-/// Agents 详情命中侧的就绪视图。
-pub(super) fn view_source_plain_ready(
-    area: Rect,
-    source: HistorySource<'_>,
-    cache: &mut PaneCache,
-) -> HistoryView {
-    view_source_inner(area, source, cache, false, true)
+    view_source_inner(area, source, cache, true)
 }
 
 fn view_source_inner(
     area: Rect,
     source: HistorySource<'_>,
     cache: &mut PaneCache,
-    allow_sticky: bool,
     ready: bool,
 ) -> HistoryView {
     // 生产路径只要行数与消息区间：直接读快照，不构造每张卡片的 `CardHit`。
@@ -432,9 +411,6 @@ fn view_source_inner(
         sticky_summary: None,
         suppressed: None,
     };
-    if !allow_sticky {
-        return view;
-    }
     // ready 快照可能停留在旧会话/旧 rewind 版本，行区间长度与当前消息列表不一致；
     // 此时不能把两套下标混用，直接不画置顶行（下一次绘制会重建快照）。
     if view.messages.len() != source.messages.len() {

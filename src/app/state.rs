@@ -40,6 +40,7 @@ pub use lx::{
     AI_WEB_SESSION_PREFIX, AgentFilter, AgentsState, AiWebConfig, AiWebPromptIndicator, AiWebSite,
     ApprovalAction, ApprovalOption, ApprovalState, AskAnsweredView, AskDetailView, AskEditor,
     AskHit, AskState, AskWheelZone, AssistantStepView, CardSection, CardTarget, CdCandidate,
+    StickyTargetSurface,
     CdPanel, ChatMessageView, ChatPartView, CommandView, CompactNoticeView, ConnectManageAction,
     ConnectPanel, ConnectPromptStep, ConnectProviderEntry, ConnectStage, CwdSwitchNoticeView,
     CwdToolDetailView, DeepseekThinkingMode, DetailRewindExecution, DetailRewindKind,

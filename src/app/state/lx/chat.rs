@@ -23,7 +23,7 @@ pub mod subagent_view;
 pub mod tool_view;
 mod usage;
 
-pub use cards::{CardSection, CardTarget, SHELL_SLOT};
+pub use cards::{CardSection, CardTarget, SHELL_SLOT, StickyTargetSurface};
 pub use file_diff::{DiffHunkView, DiffLineView, FileChangeView, FileDiffDetailView, FileDiffView};
 pub use image::{GeneratedImageOriginal, OriginalImageDownloadState};
 pub use loading::{

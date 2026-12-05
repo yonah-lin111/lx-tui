@@ -56,6 +56,7 @@ pub mod title;
 pub mod usage;
 pub mod user_shell;
 mod view;
+mod sticky;
 mod viewport;
 pub mod web;
 pub mod web_report;
@@ -198,6 +199,7 @@ pub use user_shell::{
     on_user_shell_terminal, queue_chat_while_shell_runs, queue_shell, try_submit_user_shell,
 };
 pub(crate) use view::view_message_of;
+pub use sticky::{collapse_sticky_summary, jump_sticky_prompt};
 pub use viewport::{
     hover_lx_chat, hover_lx_jump_bottom, jump_lx_history_bottom, jump_lx_history_to_prompt,
     resolve_ask_list_window, resolve_task_output_visible, scroll_lx_history, set_lx_history_scroll,

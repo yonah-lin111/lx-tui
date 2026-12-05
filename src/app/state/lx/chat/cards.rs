@@ -77,5 +77,14 @@ pub enum CardSection {
     Output,
 }
 
+/// 置顶头点击归属视图（主聊天 / Subagent 详情 / BTW 面板 / External 详情）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StickyTargetSurface {
+    MainChat,
+    TaskAgents,
+    TaskBtw,
+    TaskExternal,
+}
+
 /// 本地命令卡片在 [`super::LxChat::detail_expanded`] 里的槽位（它没有 call_id）。
 pub const SHELL_SLOT: &str = "shell";

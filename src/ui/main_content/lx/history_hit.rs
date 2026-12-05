@@ -16,13 +16,27 @@ use super::history_rect;
 use super::task;
 use crate::ui::PaneCache;
 
+pub use crate::app::state::StickyTargetSurface;
+
 /// lx 页聊天命中结果。
 ///
 /// 代码块复制按钮携带正文（自有 `String`），因此不是 `Copy`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LxChatHit {
     /// 点击置顶用户消息行（跳到该 prompt）。
-    PromptHeader,
+    PromptHeader {
+        surface: StickyTargetSurface,
+        target_row: usize,
+    },
+    /// 点击置顶已展开大折叠头（收起该组并精准锚定回折叠后的 `» ...` 行）。
+    SummaryHeader {
+        surface: StickyTargetSurface,
+        message_id: String,
+        anchor_call_id: String,
+        header_start: usize,
+    },
+    /// 点击落在置顶大折叠行的行尾空白列：不收起，但阻断穿透到下方卡片与选区。
+    StickyBlocked,
     /// 点击「回到底部」按钮。
     JumpBottom,
     /// 点击助手正文代码块右上角 `[❐]` 复制按钮（携带该块未折行原始代码文本）。
@@ -232,6 +246,7 @@ pub fn history_rows(area: Rect, lx: &Lx, cache: &mut PaneCache) -> Option<(usize
 }
 
 /// 置顶用户消息行的"跳转目标"：该消息起始行（钳到 body 的滚动上限）；无置顶行返回 None。
+#[cfg(test)]
 pub fn sticky_prompt_jump(area: Rect, lx: &Lx, cache: &mut PaneCache) -> Option<usize> {
     if !chat_geometry_is_live(lx) {
         return None;
@@ -261,6 +276,94 @@ pub(super) fn chat_geometry_is_live(lx: &Lx) -> bool {
     lx.task.is_none() && !lx.chat.loading_session && super::history::has_history(lx)
 }
 
+/// 提取当前激活后台详情页（Agents / BTW / External）的输出矩形、归属视图与带视口的 `HistorySource`。
+fn task_detail_source(
+    area: Rect,
+    lx: &Lx,
+) -> Option<(Rect, StickyTargetSurface, history::HistorySource<'_>)> {
+    let page = lx.task.as_ref()?;
+    let rect = task::task_output_rect(area, lx)?;
+    match page.tab {
+        crate::app::state::TaskTab::Agents => {
+            let run = page
+                .detail_agent_index(&lx.agents)
+                .and_then(|index| lx.agents.runs.get(index))?;
+            let source = history::HistorySource::from_run(run).with_viewport(
+                history::HistoryViewport {
+                    scroll: run.scroll,
+                    follow_bottom: run.follow,
+                },
+            );
+            Some((rect, StickyTargetSurface::TaskAgents, source))
+        }
+        crate::app::state::TaskTab::Btw => {
+            let thread = lx.btw.active_thread()?;
+            let source = history::HistorySource::from_chat(&thread.chat, &thread.compact)
+                .with_surface(history::HistorySurface::Btw)
+                .with_viewport(history::HistoryViewport {
+                    scroll: thread.scroll,
+                    follow_bottom: thread.follow,
+                });
+            Some((rect, StickyTargetSurface::TaskBtw, source))
+        }
+        crate::app::state::TaskTab::External => {
+            let run = task::external::selected_run(lx)?;
+            let source = history::HistorySource::from_external(run).with_viewport(
+                history::HistoryViewport {
+                    scroll: page.external_scroll,
+                    follow_bottom: page.external_follow,
+                },
+            );
+            Some((rect, StickyTargetSurface::TaskExternal, source))
+        }
+        crate::app::state::TaskTab::Processes => None,
+    }
+}
+
+/// 统一四视图置顶覆盖层命中：用户消息置顶行 > 展开大折叠置顶行（仅文字列触发收起，行尾空白阻断穿透）。
+fn sticky_hit_for_view(
+    view: &history::HistoryView,
+    source: history::HistorySource<'_>,
+    surface: StickyTargetSurface,
+    column: u16,
+    row: u16,
+) -> Option<LxChatHit> {
+    if let Some(sticky) = history::sticky_rect(view)
+        && sticky.rect.contains((column, row).into())
+    {
+        let start = view.messages.get(sticky.message).map_or(0, |r| r.start);
+        let max_top = view
+            .total_rows
+            .saturating_sub(usize::from(view.body.height));
+        return Some(LxChatHit::PromptHeader {
+            surface,
+            target_row: start.min(max_top),
+        });
+    }
+    if let Some(summary) = view.sticky_summary.as_ref()
+        && summary.rect.contains((column, row).into())
+    {
+        let content = history::content_rect(summary.rect);
+        let text_cols = history::tool_summary::sticky_single_line_cols(
+            source,
+            summary.message_index,
+            summary.first_step,
+            summary.count,
+            content.width,
+        );
+        if column >= content.x && column < content.x.saturating_add(text_cols) {
+            return Some(LxChatHit::SummaryHeader {
+                surface,
+                message_id: summary.message_id.clone(),
+                anchor_call_id: summary.anchor_call_id.clone(),
+                header_start: summary.header_start,
+            });
+        }
+        return Some(LxChatHit::StickyBlocked);
+    }
+    None
+}
+
 pub fn chat_hit(
     area: Rect,
     lx: &Lx,
@@ -276,39 +379,35 @@ pub fn chat_hit(
     {
         return Some(LxChatHit::JumpBottom);
     }
-    // 后台详情区（Agents / BTW）的代码块复制按钮：两者各自使用自己的历史源。
-    if let Some(code) = task_detail_code_copy_at(area, lx, column, row, cache) {
-        return Some(LxChatHit::CopyCode(code));
-    }
-    // BTW 页签的对话区不是主历史：不允许再命中主历史的置顶/复制按钮。
-    if lx.is_btw_tab() {
-        return None;
+    // 后台详情区（Agents / BTW / External）：先判双层置顶覆盖层，再判代码块复制按钮。
+    if let Some((rect, surface, source)) = task_detail_source(area, lx) {
+        let view = history::view_source_ready(rect, source, cache);
+        if let Some(hit) = sticky_hit_for_view(&view, source, surface, column, row) {
+            return Some(hit);
+        }
+        if !view.body.contains((column, row).into()) {
+            return None;
+        }
+        return code_copy_at_source(view.body, view.scroll, source, column, row, cache)
+            .map(LxChatHit::CopyCode);
     }
     if !chat_geometry_is_live(lx) {
         return None;
     }
     // 命中只认屏幕上已画出的几何：内容已变但尚未重绘时，不能用新行号解释旧坐标。
     let view = history_view_ready(area, lx, cache)?;
-    // 置顶行（表现层，整区第 0 行整宽）：点击跳回该 prompt。
-    if let Some(sticky) = history::sticky_rect(&view)
-        && sticky.rect.contains((column, row).into())
+    let source = history::HistorySource::from(lx);
+    if let Some(hit) =
+        sticky_hit_for_view(&view, source, StickyTargetSurface::MainChat, column, row)
     {
-        return Some(LxChatHit::PromptHeader);
+        return Some(hit);
     }
     // 所有命中都限定在 body 内：内容行换算出的屏幕行可能落在 body 之下（正文比视口
     // 长时），不设边界就会把聊天栏/输入框上的点击误判成「点了看不见的头部」。
     if !view.body.contains((column, row).into()) {
         return None;
     }
-    code_copy_at_source(
-        view.body,
-        view.scroll,
-        history::HistorySource::from(lx),
-        column,
-        row,
-        cache,
-    )
-    .map(LxChatHit::CopyCode)
+    code_copy_at_source(view.body, view.scroll, source, column, row, cache).map(LxChatHit::CopyCode)
 }
 
 /// 在指定历史数据源与滚动视口下命中代码块 `[❐]` 复制按钮，返回该代码块的原始代码文本。
@@ -388,53 +487,6 @@ pub(crate) fn code_copy_at_source(
         }
     }
     None
-}
-
-/// 后台详情区（Agents / Btw / External）指针下的代码块 `[❐]` 复制按钮。
-fn task_detail_code_copy_at(
-    area: Rect,
-    lx: &Lx,
-    column: u16,
-    row: u16,
-    cache: &mut PaneCache,
-) -> Option<String> {
-    let page = lx.task.as_ref()?;
-    let rect = task::task_output_rect(area, lx)?;
-    let (source, scroll, follow) = match page.tab {
-        crate::app::state::TaskTab::Agents => {
-            let run = page
-                .detail_agent_index(&lx.agents)
-                .and_then(|index| lx.agents.runs.get(index))?;
-            // 保留 from_run 的稳定 owner；直接 from_chat 会让快照缓存与主聊天冲突。
-            (
-                history::HistorySource::from_run(run),
-                run.scroll,
-                run.follow,
-            )
-        }
-        crate::app::state::TaskTab::Btw => {
-            let thread = lx.btw.active_thread()?;
-            (
-                history::HistorySource::from_chat(&thread.chat, &thread.compact),
-                thread.scroll,
-                thread.follow,
-            )
-        }
-        crate::app::state::TaskTab::External => {
-            let run = task::external::selected_run(lx)?;
-            (
-                history::HistorySource::from_external(run),
-                page.external_scroll,
-                page.external_follow,
-            )
-        }
-        _ => return None,
-    };
-    let view = history::view_source_plain_ready(rect, source, cache);
-    let visible = usize::from(view.body.height);
-    let max = view.total_rows.saturating_sub(visible);
-    let top = if follow { max } else { scroll.min(max) };
-    code_copy_at_source(view.body, top, source, column, row, cache)
 }
 
 /// 在任意历史数据源上做块命中（主聊天与子 agent 详情共用）。
@@ -609,22 +661,12 @@ pub(crate) fn task_external_card_target_at(
     row: u16,
     cache: &mut PaneCache,
 ) -> Option<CardTarget> {
-    let page = lx.task.as_ref()?;
-    if page.tab != crate::app::state::TaskTab::External {
+    let (rect, surface, source) = task_detail_source(area, lx)?;
+    if surface != StickyTargetSurface::TaskExternal {
         return None;
     }
-    let rect = task::task_output_rect(area, lx)?;
-    let run = task::external::selected_run(lx)?;
-    let source = history::HistorySource::from_external(run);
-    let view = history::view_source_plain_ready(rect, source, cache);
-    let visible = usize::from(view.body.height);
-    let max = view.total_rows.saturating_sub(visible);
-    let top = if page.external_follow {
-        max
-    } else {
-        page.external_scroll.min(max)
-    };
-    card_target_at_source(view.body, top, source, column, row, cache)
+    let view = history::view_source_ready(rect, source, cache);
+    card_target_at_source(view.body, view.scroll, source, column, row, cache)
 }
 
 /// Agents 详情区指针下的可折叠块（工具 / 思考 / compact / 汇报）。
@@ -637,20 +679,12 @@ pub(crate) fn task_agents_card_target_at(
     row: u16,
     cache: &mut PaneCache,
 ) -> Option<CardTarget> {
-    let page = lx.task.as_ref()?;
-    if page.tab != crate::app::state::TaskTab::Agents {
+    let (rect, surface, source) = task_detail_source(area, lx)?;
+    if surface != StickyTargetSurface::TaskAgents {
         return None;
     }
-    let rect = task::task_output_rect(area, lx)?;
-    let run = page
-        .detail_agent_index(&lx.agents)
-        .and_then(|index| lx.agents.runs.get(index))?;
-    let source = history::HistorySource::from_run(run);
-    let view = history::view_source_plain_ready(rect, source, cache);
-    let visible = usize::from(view.body.height);
-    let max = view.total_rows.saturating_sub(visible);
-    let top = if run.follow { max } else { run.scroll.min(max) };
-    card_target_at_source(view.body, top, source, column, row, cache)
+    let view = history::view_source_ready(rect, source, cache);
+    card_target_at_source(view.body, view.scroll, source, column, row, cache)
 }
 
 /// BTW 对话区指针下的可折叠目标（thinking / 工具卡片 / 用户消息折叠）。
@@ -661,21 +695,12 @@ pub(crate) fn task_btw_card_target_at(
     row: u16,
     cache: &mut PaneCache,
 ) -> Option<CardTarget> {
-    if !lx.is_btw_tab() {
+    let (rect, surface, source) = task_detail_source(area, lx)?;
+    if surface != StickyTargetSurface::TaskBtw {
         return None;
     }
-    let thread = lx.btw.active_thread()?;
-    let rect = task::task_output_rect(area, lx)?;
-    let source = history::HistorySource::from_chat(&thread.chat, &thread.compact);
-    let view = history::view_source_plain_ready(rect, source, cache);
-    let visible = usize::from(view.body.height);
-    let max = view.total_rows.saturating_sub(visible);
-    let top = if thread.follow {
-        max
-    } else {
-        thread.scroll.min(max)
-    };
-    card_target_at_source(view.body, top, source, column, row, cache)
+    let view = history::view_source_ready(rect, source, cache);
+    card_target_at_source(view.body, view.scroll, source, column, row, cache)
 }
 
 /// Agents 详情区的滚动条几何（与主历史同款：贴右缘、拖拽/轨道点击共用）。
@@ -684,20 +709,17 @@ pub(crate) fn task_agents_scrollbar(
     lx: &Lx,
     cache: &mut PaneCache,
 ) -> Option<scrollbar::ScrollbarLayout> {
-    let page = lx.task.as_ref()?;
-    if page.tab != crate::app::state::TaskTab::Agents {
+    let (rect, surface, source) = task_detail_source(area, lx)?;
+    if surface != StickyTargetSurface::TaskAgents {
         return None;
     }
-    let rect = task::task_output_rect(area, lx)?;
-    let run = page
-        .detail_agent_index(&lx.agents)
-        .and_then(|index| lx.agents.runs.get(index))?;
-    let source = history::HistorySource::from_run(run);
-    let view = history::view_source_plain_ready(rect, source, cache);
-    let visible = usize::from(view.body.height);
-    let max = view.total_rows.saturating_sub(visible);
-    let top = if run.follow { max } else { run.scroll.min(max) };
-    history::scrollbar(view.body, view.total_rows, visible, top)
+    let view = history::view_source_ready(rect, source, cache);
+    history::scrollbar(
+        view.body,
+        view.total_rows,
+        usize::from(view.body.height),
+        view.scroll,
+    )
 }
 
 /// BTW 对话区的滚动条几何（与 Agents 详情同款：贴右缘、拖拽/轨道点击共用）。
@@ -706,21 +728,17 @@ pub(crate) fn task_btw_scrollbar(
     lx: &Lx,
     cache: &mut PaneCache,
 ) -> Option<scrollbar::ScrollbarLayout> {
-    if !lx.is_btw_tab() {
+    let (rect, surface, source) = task_detail_source(area, lx)?;
+    if surface != StickyTargetSurface::TaskBtw {
         return None;
     }
-    let rect = task::task_output_rect(area, lx)?;
-    let thread = lx.btw.active_thread()?;
-    let source = history::HistorySource::from_chat(&thread.chat, &thread.compact);
-    let view = history::view_source_plain_ready(rect, source, cache);
-    let visible = usize::from(view.body.height);
-    let max = view.total_rows.saturating_sub(visible);
-    let top = if thread.follow {
-        max
-    } else {
-        thread.scroll.min(max)
-    };
-    history::scrollbar(view.body, view.total_rows, visible, top)
+    let view = history::view_source_ready(rect, source, cache);
+    history::scrollbar(
+        view.body,
+        view.total_rows,
+        usize::from(view.body.height),
+        view.scroll,
+    )
 }
 
 /// 任意数据源上的可折叠目标（子 agent 详情复用）。

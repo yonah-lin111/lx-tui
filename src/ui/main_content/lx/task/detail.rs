@@ -12,7 +12,9 @@ use super::super::Grid;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DetailView<'a> {
     pub source: HistorySource<'a>,
+    #[allow(dead_code)]
     pub scroll: usize,
+    #[allow(dead_code)]
     pub follow: bool,
 }
 

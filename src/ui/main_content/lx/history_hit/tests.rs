@@ -286,10 +286,13 @@ fn chat_hit_on_sticky_prompt_header_does_not_fall_through_to_history() {
     render(area, &mut buf, &lx, true, None, &mut cache);
 
     // 顶行第 0 行在置顶条覆盖范围内，任何列点击都应命中 PromptHeader 而非穿透到代码块 `[❐]`。
-    assert_eq!(
+    assert!(matches!(
         chat_hit(area, &lx, area.right() - 3, area.y, &mut cache),
-        Some(LxChatHit::PromptHeader)
-    );
+        Some(LxChatHit::PromptHeader {
+            surface: crate::app::state::StickyTargetSurface::MainChat,
+            ..
+        })
+    ));
 }
 
 #[test]

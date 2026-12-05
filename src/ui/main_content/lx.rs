@@ -73,9 +73,11 @@ pub use page_layout::{TaskRects, task_rects};
 
 pub(crate) use history::{PaneCache, RenderCache};
 use history_hit::chat_geometry_is_live;
+#[cfg(test)]
+pub(crate) use history_hit::sticky_prompt_jump;
 pub(crate) use history_hit::{
     LxChatHit, card_target_at, chat_hit, fold_target_at, history_anchor_before, history_anchor_row,
-    history_center_target, history_rows, history_scrollbar, history_view, sticky_prompt_jump,
+    history_center_target, history_rows, history_scrollbar, history_view,
     task_agents_card_target_at, task_agents_scrollbar, task_btw_scrollbar,
     task_external_card_target_at,
 };

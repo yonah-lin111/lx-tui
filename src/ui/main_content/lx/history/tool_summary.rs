@@ -918,7 +918,7 @@ pub(super) fn sticky_single_line_segments(
 }
 
 /// 置顶大折叠头单行实际文字显示列宽（供点击命中仅覆盖文字区，避免点行尾空白误收起）。
-pub(super) fn sticky_single_line_cols(
+pub(crate) fn sticky_single_line_cols(
     source: HistorySource<'_>,
     message_index: usize,
     first_step: usize,
