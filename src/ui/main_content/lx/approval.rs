@@ -379,6 +379,7 @@ impl<'a> PreparedApproval<'a> {
             borderless: true,
             hide_active_marker: false,
             disabled: None,
+            disabled_label_style: None,
             context_lines: &self.context_lines,
         }
     }

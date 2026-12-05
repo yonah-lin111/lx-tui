@@ -436,6 +436,14 @@ pub fn chat_variant() -> Style {
         .add_modifier(Modifier::BOLD)
 }
 
+/// 命令面板分组标题（如 `/model` 的 `Recent` / `All models`）：暖黄色加粗高亮，
+/// 与 `accent()` 蓝色当前生效项、`text()` 白色普通项、`muted()` 暗灰次要信息形成清晰层次。
+pub fn panel_section_header() -> Style {
+    Style::default()
+        .fg(Color::Yellow)
+        .add_modifier(Modifier::BOLD)
+}
+
 /// lx 输入框上方 loading 的**扫描高亮色**：按 `Native Agent` 标签的 4 档渐变循环
 /// （`218` 粉 → `182` 淡紫 → `153` 浅蓝 → `117` 天蓝），加粗。
 ///

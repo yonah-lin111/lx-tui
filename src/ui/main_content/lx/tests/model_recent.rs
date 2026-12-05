@@ -1,0 +1,210 @@
+//! `/model` 最近模型分组 UI 渲染、分组头高亮样式、命中映射与键盘跨组导航测试。
+
+use super::*;
+use crate::app::state::{ModelCandidate, ModelPicker, ModelPickerStage, PanelWindow, SlashPanel};
+use ratatui::style::Modifier;
+
+/// 把整页缓冲区拼成文本行。
+fn buffer_lines(buf: &Buffer, area: Rect) -> Vec<String> {
+    (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' '))
+                .collect()
+        })
+        .collect()
+}
+
+/// 构造指定候选与 recent 索引的 `/model` 面板。
+fn grouped_model_lx(models: &[(&str, &str)], recent: Vec<usize>, current: Option<usize>) -> Lx {
+    let candidates: Vec<ModelCandidate> = models
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, provider))| ModelCandidate {
+            selection: crate::config::ai::ModelSelection {
+                provider: provider.to_lowercase(),
+                model: format!("m-{i}"),
+                variant: None,
+            },
+            provider_name: provider.to_string(),
+            model_name: name.to_string(),
+        })
+        .collect();
+    let mut picker = ModelPicker {
+        stage: ModelPickerStage::Models,
+        candidates,
+        recent,
+        current,
+        current_variant: None,
+        window: PanelWindow::default(),
+        filter: String::new(),
+        filtered: Vec::new(),
+    };
+    picker.filtered = picker.unfiltered_order();
+    let active = current
+        .and_then(|real| picker.filtered.iter().position(|idx| *idx == real))
+        .unwrap_or(0);
+    picker.window = PanelWindow::new(active);
+    let mut lx = Lx::new();
+    lx.slash = Some(SlashPanel::Model(Box::new(picker)));
+    lx
+}
+
+#[test]
+fn recent_and_all_models_headers_render_yellow_bold_without_marker() {
+    let area = Rect::new(0, 0, 80, 24);
+    let lx = grouped_model_lx(
+        &[
+            ("GPT-5", "OpenAI"),
+            ("Gemini 4 Neon", "Google"),
+            ("Claude Sonnet 4", "Anthropic"),
+            ("DeepSeek R1", "DeepSeek"),
+        ],
+        vec![1, 2],
+        Some(1),
+    );
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
+    let panel = slash_layout(area, &lx).expect("model panel layout");
+    let lines = buffer_lines(&buf, area);
+
+    let y0 = panel.content.y;
+    let recent_row = &lines[usize::from(y0)];
+    let item0_row = &lines[usize::from(y0 + 1)];
+    let item1_row = &lines[usize::from(y0 + 2)];
+    let all_row = &lines[usize::from(y0 + 3)];
+    let item2_row = &lines[usize::from(y0 + 4)];
+    let item3_row = &lines[usize::from(y0 + 5)];
+
+    assert!(
+        recent_row.contains(text::chat::LX_MODEL_SECTION_RECENT),
+        "{recent_row:?}"
+    );
+    assert!(
+        !recent_row.contains(text::CURRENT_ITEM_MARKER),
+        "{recent_row:?}"
+    );
+    assert!(item0_row.contains("Gemini 4 Neon"), "{item0_row:?}");
+    assert!(
+        item0_row.contains(text::CURRENT_ITEM_MARKER),
+        "{item0_row:?}"
+    );
+    assert!(item1_row.contains("Claude Sonnet 4"), "{item1_row:?}");
+    assert!(
+        all_row.contains(text::chat::LX_MODEL_SECTION_ALL),
+        "{all_row:?}"
+    );
+    assert!(!all_row.contains(text::CURRENT_ITEM_MARKER), "{all_row:?}");
+    assert!(item2_row.contains("GPT-5"), "{item2_row:?}");
+    assert!(item3_row.contains("DeepSeek R1"), "{item3_row:?}");
+
+    // 验证两个分组头主文案均为 Color::Yellow + Modifier::BOLD。
+    for (row_y, first_ch) in [(y0, "R"), (y0 + 3, "A")] {
+        let ch_x = (panel.content.x..panel.content.right())
+            .find(|&x| buf[(x, row_y)].symbol() == first_ch)
+            .expect("header start char");
+        let cell = &buf[(ch_x, row_y)];
+        assert_eq!(cell.fg, Color::Yellow, "分组头前景色应为 Yellow");
+        assert!(cell.modifier.contains(Modifier::BOLD), "分组头应为 BOLD");
+    }
+
+    // 命中测试：点击 Recent 与 All models 行均返回 None；点击模型行准确返回 filtered 下标。
+    let col = panel.content.x + 2;
+    assert_eq!(slash_item_at(area, &lx, col, y0), None, "Recent 标题不可点");
+    assert_eq!(slash_item_at(area, &lx, col, y0 + 1), Some(0));
+    assert_eq!(slash_item_at(area, &lx, col, y0 + 2), Some(1));
+    assert_eq!(
+        slash_item_at(area, &lx, col, y0 + 3),
+        None,
+        "All models 标题不可点"
+    );
+    assert_eq!(slash_item_at(area, &lx, col, y0 + 4), Some(2));
+    assert_eq!(slash_item_at(area, &lx, col, y0 + 5), Some(3));
+}
+
+#[test]
+fn hides_all_models_header_when_every_candidate_is_in_recent() {
+    let area = Rect::new(0, 0, 80, 24);
+    let lx = grouped_model_lx(
+        &[
+            ("Gemini 4 Neon", "Google"),
+            ("Claude Sonnet 4", "Anthropic"),
+        ],
+        vec![0, 1],
+        Some(0),
+    );
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
+    let text_all = buffer_lines(&buf, area).join("\n");
+    assert!(text_all.contains(text::chat::LX_MODEL_SECTION_RECENT));
+    assert!(
+        !text_all.contains(text::chat::LX_MODEL_SECTION_ALL),
+        "全部模型都在 Recent 中时不得渲染空的 All models 分组头:\n{text_all}"
+    );
+}
+
+#[test]
+fn hides_all_section_headers_when_fuzzy_filtering() {
+    let area = Rect::new(0, 0, 80, 24);
+    let mut lx = grouped_model_lx(
+        &[
+            ("Gemini 4 Neon", "Google"),
+            ("Gemini 2.5 Flash", "Google"),
+            ("GPT-5", "OpenAI"),
+        ],
+        vec![0],
+        Some(0),
+    );
+    if let Some(SlashPanel::Model(picker)) = lx.slash.as_mut() {
+        picker.refilter("gem");
+    }
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
+    let panel = slash_layout(area, &lx).expect("filtered model panel");
+    let text_all = buffer_lines(&buf, area).join("\n");
+    assert!(!text_all.contains(text::chat::LX_MODEL_SECTION_RECENT));
+    assert!(!text_all.contains(text::chat::LX_MODEL_SECTION_ALL));
+    // 过滤后第 0 行即首个命中模型，可直接点击命中 Some(0)。
+    assert_eq!(
+        slash_item_at(area, &lx, panel.content.x + 2, panel.content.y),
+        Some(0)
+    );
+}
+
+#[test]
+fn up_down_navigation_crosses_section_headers_and_keeps_top_recent_visible() {
+    let area = Rect::new(0, 0, 80, 24);
+    let mut lx = grouped_model_lx(
+        &[
+            ("Model A", "P"),
+            ("Model B", "P"),
+            ("Model C", "P"),
+            ("Model D", "P"),
+        ],
+        vec![2, 0],
+        Some(2),
+    );
+    // 4 个模型，filtered 顺序为 [2, 0, 1, 3]，从 0 连续向下按 4 次循环跨过 All models 回到 0。
+    let Some(panel) = lx.slash.as_mut() else {
+        panic!("slash panel");
+    };
+    assert_eq!(panel.window().active, 0);
+    assert!(panel.move_active(1));
+    assert_eq!(panel.window().active, 1);
+    assert!(panel.move_active(1));
+    assert_eq!(panel.window().active, 2, "自动跨越 All models 分组头");
+    assert!(panel.move_active(1));
+    assert_eq!(panel.window().active, 3);
+    assert!(panel.move_active(1));
+    assert_eq!(panel.window().active, 0, "回绕至 Recent 首项");
+
+    // 回到首项时，顶部 Recent 分组头仍处于视口第 0 行。
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
+    let lay = slash_layout(area, &lx).expect("layout");
+    let first_line = buffer_lines(&buf, area)[usize::from(lay.content.y)].clone();
+    assert!(
+        first_line.contains(text::chat::LX_MODEL_SECTION_RECENT),
+        "回到首项时顶部 Recent 标题必须保持可见: {first_line:?}"
+    );
+}

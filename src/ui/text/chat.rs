@@ -375,5 +375,9 @@ pub const LX_USAGE_STATUS_FAILED: &str = "failed";
 pub const LX_USAGE_STATUS_INTERRUPTED: &str = "interrupted";
 pub const LX_USAGE_STATUS_CANCELLED: &str = "cancelled";
 
+/// `/model` 面板分组标题：最近使用与全部模型。
+pub const LX_MODEL_SECTION_RECENT: &str = "Recent";
+pub const LX_MODEL_SECTION_ALL: &str = "All models";
+
 #[cfg(test)]
 mod activity_tests;

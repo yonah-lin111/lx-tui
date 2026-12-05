@@ -127,6 +127,11 @@ pub(super) fn render_items(buf: &mut Buffer, layout: &PanelLayout, view: &Comman
         let show_active = !view.hide_active_marker
             && (!is_disabled || view.window_anchor.is_some())
             && index == view.active;
+        let disabled_style = if is_disabled && !view.hide_active_marker {
+            view.disabled_label_style
+        } else {
+            None
+        };
         render_item(
             buf,
             row,
@@ -134,6 +139,7 @@ pub(super) fn render_items(buf: &mut Buffer, layout: &PanelLayout, view: &Comman
             show_active,
             !is_disabled && view.current == Some(index),
             view.hide_active_marker || is_disabled,
+            disabled_style,
             marker,
             label_width,
             view.borderless,
@@ -155,6 +161,7 @@ fn render_item(
     active: bool,
     current: bool,
     placeholder: bool,
+    disabled_style: Option<Style>,
     marker: usize,
     label_width: usize,
     borderless: bool,
@@ -241,6 +248,8 @@ fn render_item(
             }
             let item_label_style = if current {
                 style::accent()
+            } else if let Some(custom) = disabled_style {
+                custom
             } else if placeholder {
                 style::muted()
             } else {

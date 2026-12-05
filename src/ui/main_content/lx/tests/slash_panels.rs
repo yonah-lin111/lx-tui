@@ -31,6 +31,7 @@ fn model_panel_lx(current: Option<usize>) -> Lx {
                 model_name: format!("model-{index}"),
             })
             .collect(),
+        recent: Vec::new(),
         current,
         current_variant: None,
         window: PanelWindow::new(current.unwrap_or(0)),
@@ -257,6 +258,7 @@ fn slash_panel_scrollbar_has_no_track_border() {
                 model_name: format!("model-{index}"),
             })
             .collect(),
+        recent: Vec::new(),
         current: Some(0),
         current_variant: None,
         window: PanelWindow::new(0),
