@@ -268,14 +268,17 @@ pub struct HistoryLayout {
     pub total_rows: usize,
 }
 
-pub use sticky::StickyRow;
+pub use sticky::{StickyRow, StickySummaryRow};
 mod source;
 pub(crate) use source::{HistorySource, HistorySurface, HistoryViewport};
 use sticky::sticky_candidate;
 
 #[cfg(test)]
-pub(crate) use sticky::render_sticky_prompt;
-pub(crate) use sticky::{render_sticky_prompt_with_steer, sticky_rect, truncate_with_ellipsis};
+pub(crate) use sticky::{render_sticky_prompt, render_sticky_summary};
+pub(crate) use sticky::{
+    StickyHeaders, StickyOverlay, StickySurface, render_sticky_overlay,
+    render_sticky_prompt_with_steer, sticky_headers, sticky_rect, truncate_with_ellipsis,
+};
 
 pub(crate) use cards::CardCols;
 pub use cards::{CardHit, CardKind};
@@ -285,7 +288,7 @@ pub use cards::{CardHit, CardKind};
 pub struct HistoryView {
     /// 历史整区（含置顶行与滚动条列）。
     pub area: Rect,
-    /// 内容区：置顶行让位后比 `area` 少 1 行；不显示置顶行时等于 `area`。
+    /// 内容区：置顶行让位后比 `area` 少 0 / 1 / 2 行；不显示置顶行时等于 `area`。
     pub body: Rect,
     /// body 顶部行索引（0 = 最早）。
     pub scroll: usize,
@@ -293,8 +296,10 @@ pub struct HistoryView {
     pub total_rows: usize,
     /// 每条消息的行区间；与快照共享同一份 `Arc`，每次 view 不克隆整表。
     pub messages: std::sync::Arc<Vec<MessageRows>>,
-    /// 要钉的用户消息索引（None = 不画置顶行）。
+    /// 要钉的用户消息索引（None = 不画置顶用户消息行）。
     pub sticky: Option<usize>,
+    /// 要钉的已展开大折叠元数据（None = 不画置顶大折叠行）。
+    pub sticky_summary: Option<StickySummaryRow>,
     /// 本帧要写回状态的新记忆（[`crate::app::state::lx::chat::StickySuppression`]）。
     pub suppressed: Option<crate::app::state::lx::chat::StickySuppression>,
 }
@@ -424,6 +429,7 @@ fn view_source_inner(
         total_rows: total,
         messages: snapshot.messages.clone(),
         sticky: None,
+        sticky_summary: None,
         suppressed: None,
     };
     if !allow_sticky {
@@ -445,8 +451,8 @@ fn view_source_inner(
             row,
         },
     );
-    // 阅读态且位置未变：沿用抑制（本帧跳过重判）。
-    if !source.chat.follow_bottom
+    // 阅读态且位置未变：沿用抑制（本帧跳过重判；使用已解析的 `follow_bottom` 兼容子视图）。
+    if !follow_bottom
         && source
             .chat
             .suppressed_prompt_header
@@ -455,23 +461,66 @@ fn view_source_inner(
         view.suppressed = source.chat.suppressed_prompt_header;
         return view;
     }
-    let Some(candidate) = sticky_candidate(source.messages, &view.messages, view.scroll) else {
-        return view;
-    };
-    // 让位一行后重判（body 下移 1 行，置顶行占历史整区第 0 行）。
-    let body = Rect {
-        y: area.y.saturating_add(1),
-        height: full_height - 1,
-        ..area
-    };
-    let scroll_body = scroll_for(body.height);
-    if sticky_candidate(source.messages, &view.messages, scroll_body).is_none() {
-        view.suppressed = position;
-        return view;
+
+    // 第一层：判定用户消息置顶（需要 full_height >= MIN_HEIGHT）。
+    let mut reserved: u16 = 0;
+    let mut chosen_prompt: Option<usize> = None;
+    if let Some(candidate) = sticky_candidate(source.messages, &view.messages, view.scroll) {
+        let body_after_1 = Rect {
+            y: area.y.saturating_add(1),
+            height: full_height - 1,
+            ..area
+        };
+        let scroll_1 = scroll_for(body_after_1.height);
+        if sticky_candidate(source.messages, &view.messages, scroll_1).is_some() {
+            reserved = 1;
+            chosen_prompt = Some(candidate);
+            view.body = body_after_1;
+            view.scroll = scroll_1;
+            view.sticky = Some(candidate);
+        } else {
+            // 让位 1 行即掉出当前消息：整帧抑制并维持 body == area。
+            view.suppressed = position;
+            return view;
+        }
     }
-    view.body = body;
-    view.scroll = scroll_body;
-    view.sticky = Some(candidate);
+
+    // 第二层：判定展开大折叠置顶（基于当前已确定的 view.scroll 与剩余高度门槛）。
+    let can_add_summary = if reserved == 0 {
+        full_height >= sticky::MIN_HEIGHT
+    } else {
+        full_height >= sticky::MIN_HEIGHT_DOUBLE
+    };
+    if can_add_summary
+        && let Some(first_summary) =
+            sticky::summary_at(&snapshot.summary_expanded_ranges, view.scroll)
+    {
+        let next_reserved = reserved + 1;
+        let body_after_2 = Rect {
+            y: area.y.saturating_add(next_reserved),
+            height: full_height - next_reserved,
+            ..area
+        };
+        let scroll_2 = scroll_for(body_after_2.height);
+        let prompt_still_valid = chosen_prompt.is_none()
+            || sticky_candidate(source.messages, &view.messages, scroll_2).is_some();
+        let summary_still_valid = sticky::summary_at(&snapshot.summary_expanded_ranges, scroll_2)
+            .is_some_and(|second| {
+                second.message_index == first_summary.message_index
+                    && second.anchor_step == first_summary.anchor_step
+            });
+        if prompt_still_valid && summary_still_valid {
+            let summary_y = area.y.saturating_add(reserved);
+            view.body = body_after_2;
+            view.scroll = scroll_2;
+            view.sticky_summary = Some(StickySummaryRow::from_range(
+                Rect::new(area.x, summary_y, area.width, 1),
+                first_summary,
+            ));
+        } else if chosen_prompt.is_none() {
+            view.suppressed = position;
+        }
+    }
     view
 }
 
