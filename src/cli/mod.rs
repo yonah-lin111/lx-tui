@@ -26,6 +26,23 @@ use crate::chat::agent::exec::{self, ExecCli};
 pub use crate::chat::agent::exec::{EXIT_ERR, EXIT_INTERRUPTED, EXIT_OK};
 pub use help::{HelpTopic, help_text};
 
+/// 判断 `argv[0]` 是否以独立内嵌对话命令 `lxc` 启动（忽略路径前缀、大小写与可执行扩展名）。
+pub fn is_lxc_binary(argv0: &std::ffi::OsStr) -> bool {
+    let raw = argv0.to_string_lossy();
+    let basename = raw
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(&raw)
+        .trim()
+        .to_ascii_lowercase();
+    let stem = basename
+        .strip_suffix(".exe")
+        .or_else(|| basename.strip_suffix(".cmd"))
+        .or_else(|| basename.strip_suffix(".bat"))
+        .unwrap_or(&basename);
+    stem == "lxc"
+}
+
 /// `lx chat` 参数：独立单窗口 `lx` Agent TUI 的启动上下文。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChatCli {
@@ -93,12 +110,16 @@ where
 
 /// 解析进程命令行参数；`nested_pane` 为真（运行在 lx-tui 窗格终端内）且无子命令时
 /// 路由至独立 `lx` 单窗口模式，避免嵌套启动第二层工作区 TUI。
+/// 若 `argv[0]` 为 `lxc`，则无论是否在窗格内均直接解析为独立 `lx` 对话入口。
 pub fn parse_cli_with_nested<I, T>(args: I, nested_pane: bool) -> Result<CliAction, String>
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
 {
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    if args.first().is_some_and(|argv0| is_lxc_binary(argv0)) {
+        return parse_lxc_cli(&args[1..]);
+    }
     let Some(first) = args.get(1) else {
         return Ok(if nested_pane {
             CliAction::Chat(ChatCli::default())
@@ -112,7 +133,7 @@ where
         "-h" | "--help" => Ok(CliAction::Help(HelpTopic::Root)),
         "-V" | "--version" | "version" => Ok(CliAction::Version),
         "help" => help::parse_help(tail),
-        "chat" | "agent" => parse_chat(tail),
+        "chat" | "agent" => parse_chat_with_cmd(tail, "lx chat", HelpTopic::Chat),
         "exec" => match exec::parse_cli(args) {
             Ok(exec::CliAction::Exec(cli)) => Ok(CliAction::Exec(cli)),
             Ok(exec::CliAction::Help(topic)) => Ok(CliAction::Help(HelpTopic::from_exec(topic))),
@@ -137,8 +158,27 @@ where
     }
 }
 
+/// 解析独立命令 `lxc`：无参数与所有 chat 选项直接进入 `CliAction::Chat`，
+/// 不受 `LX_TUI_PANE` 限制，同时兼容 `lxc chat ...` / `lxc agent ...` 与 `-h`/`-V`。
+fn parse_lxc_cli(tail: &[OsString]) -> Result<CliAction, String> {
+    let Some(first) = tail.first() else {
+        return Ok(CliAction::Chat(ChatCli::default()));
+    };
+    let head = args::utf8(first)?;
+    match head {
+        "-h" | "--help" | "help" => Ok(CliAction::Help(HelpTopic::Lxc)),
+        "-V" | "--version" | "version" => Ok(CliAction::Version),
+        "chat" | "agent" => parse_chat_with_cmd(&tail[1..], "lxc", HelpTopic::Lxc),
+        _ => parse_chat_with_cmd(tail, "lxc", HelpTopic::Lxc),
+    }
+}
+
 /// 解析 `lx chat [-C, --cd <DIR>] [-s, --session <ID>] [--entry <MODE>] [--report-file <PATH>]`。
-fn parse_chat(tail: &[OsString]) -> Result<CliAction, String> {
+fn parse_chat_with_cmd(
+    tail: &[OsString],
+    cmd_name: &str,
+    help_topic: HelpTopic,
+) -> Result<CliAction, String> {
     let mut strings = Vec::with_capacity(tail.len());
     for raw in tail {
         strings.push(args::utf8(raw)?.to_string());
@@ -151,7 +191,7 @@ fn parse_chat(tail: &[OsString]) -> Result<CliAction, String> {
     while i < strings.len() {
         let arg = &strings[i];
         if arg == "-h" || arg == "--help" {
-            return Ok(CliAction::Help(HelpTopic::Chat));
+            return Ok(CliAction::Help(help_topic));
         }
         if let Some(val) = args::take_opt(&strings, &mut i, "-C", "--cd")? {
             cwd = Some(PathBuf::from(args::required_non_empty(&val, "--cd")?));
@@ -191,9 +231,9 @@ fn parse_chat(tail: &[OsString]) -> Result<CliAction, String> {
             i += 1;
             continue;
         }
-        args::reject_unknown_flag(arg, "lx chat")?;
+        args::reject_unknown_flag(arg, cmd_name)?;
         return Err(format!(
-            "unexpected argument '{arg}'; run 'lx chat --help' for usage"
+            "unexpected argument '{arg}'; run '{cmd_name} --help' for usage"
         ));
     }
     Ok(CliAction::Chat(ChatCli {
