@@ -231,3 +231,57 @@ fn parses_cost_and_pricing_into_normalized_model_pricing() {
     assert_eq!(unpriced.pricing, None);
     assert_eq!(unpriced.parsed_pricing(), None);
 }
+
+#[test]
+fn parses_v2_nested_cost_tiers_and_filters_non_builtin_providers() {
+    let json = r#"{
+      "anthropic": {
+        "id": "anthropic",
+        "name": "Anthropic",
+        "models": {
+          "claude-sonnet-5": {
+            "id": "claude-sonnet-5",
+            "type": "chat",
+            "name": "Claude Sonnet 5",
+            "cost": {
+              "text": {
+                "input": {
+                  "price": 3.0,
+                  "cache": { "read": 0.3, "write": { "5m": 3.75, "1h": 6.0 } },
+                  "overrides": [
+                    {
+                      "when": { "context": { "gt": 200000 } },
+                      "price": 6.0,
+                      "cache": { "read": 0.6, "write": { "5m": 7.5 } }
+                    }
+                  ]
+                },
+                "output": {
+                  "price": 15.0,
+                  "overrides": [
+                    { "when": { "context": { "gt": 200000 } }, "price": 22.5 }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "some-removed-vendor": {
+        "id": "some-removed-vendor",
+        "name": "Removed Vendor",
+        "models": {
+          "foo": { "id": "foo", "type": "chat", "name": "Foo" }
+        }
+      }
+    }"#;
+    let catalog = parse_models_dev_catalog(json).expect("v2 catalog parses");
+    assert!(
+        !catalog.contains_key("some-removed-vendor"),
+        "非白名单供应商应被过滤"
+    );
+    let sonnet = &catalog["anthropic"]["claude-sonnet-5"];
+    let pricing = sonnet.parsed_pricing().expect("v2 nested pricing parsed");
+    assert_eq!(pricing.effective_rates(200_000), (3.0, 15.0, 0.3, 3.75));
+    assert_eq!(pricing.effective_rates(200_001), (6.0, 22.5, 0.6, 7.5));
+}

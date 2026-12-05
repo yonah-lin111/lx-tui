@@ -47,10 +47,18 @@ struct CatalogCache {
     models: BTreeMap<String, BTreeMap<String, ModelConfig>>,
 }
 
-/// 启动时读取磁盘缓存（缺失/损坏返回空表）。
+/// 启动时读取磁盘缓存（缺失/损坏返回空表，仅保留 30 家内置白名单）。
 #[cfg(not(test))]
 pub(crate) fn cached_catalog_models() -> BTreeMap<String, BTreeMap<String, ModelConfig>> {
-    load_cache().map(|cache| cache.models).unwrap_or_default()
+    load_cache()
+        .map(|cache| {
+            cache
+                .models
+                .into_iter()
+                .filter(|(provider_id, _)| super::presets::is_builtin_provider(provider_id))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn load_cache() -> Option<CatalogCache> {
@@ -108,6 +116,9 @@ pub fn parse_models_dev_catalog(
             .map(str::trim)
             .filter(|id| !id.is_empty())
             .unwrap_or(provider_key);
+        if !super::presets::is_builtin_provider(provider_id) {
+            continue;
+        }
         let Some(models_value) = provider.get("models").and_then(Value::as_object) else {
             continue;
         };
@@ -311,8 +322,9 @@ async fn fetch_catalog(
         && cache.source.as_deref() == Some(url)
         && cache
             .models
-            .values()
-            .flat_map(BTreeMap::values)
+            .iter()
+            .filter(|(id, _)| super::presets::is_builtin_provider(id))
+            .flat_map(|(_, models)| models.values())
             .any(|model| model.pricing.is_some())
         && let Some(etag) = cache.etag.as_deref()
     {
