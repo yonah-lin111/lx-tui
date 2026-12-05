@@ -1226,6 +1226,10 @@ async fn model_select_fuzzy_filter_assets_and_i18n_are_wired() {
         "select-empty",
         "setSearchPlaceholder",
         "setEmptyText",
+        "compositionstart",
+        "compositionend",
+        "evt.isComposing",
+        "evt.keyCode === 229",
     ] {
         assert!(web_js.contains(symbol), "web.js missing symbol: {symbol}");
     }

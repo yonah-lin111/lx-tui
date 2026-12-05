@@ -231,6 +231,22 @@ function createSelect(host, config) {
   });
 
   if (searchable && searchInput) {
+    // 追踪 IME 组合输入态：拼音输入法输入英文后按 Enter 上屏时，绝不立即触发选中。
+    // macOS Safari/WebKit 在 compositionend 之后同帧仍可能补发一次 isComposing=false 的 Enter keydown，
+    // 通过短时间戳窗口忽略这一下上屏回车，下一次正常按 Enter 再选中模型。
+    let searchComposing = false;
+    let searchCompositionEndedAt = 0;
+    searchInput.addEventListener('compositionstart', () => {
+      searchComposing = true;
+    });
+    searchInput.addEventListener('compositionend', () => {
+      searchComposing = false;
+      searchCompositionEndedAt = Date.now();
+      query = searchInput.value || '';
+      recomputeVisible();
+      active = 0;
+      renderMenu(false);
+    });
     searchInput.addEventListener('input', () => {
       query = searchInput.value || '';
       recomputeVisible();
@@ -238,6 +254,13 @@ function createSelect(host, config) {
       renderMenu(false);
     });
     searchInput.addEventListener('keydown', (evt) => {
+      if (searchComposing || evt.isComposing || evt.keyCode === 229) {
+        return;
+      }
+      if (evt.key === 'Enter' && searchCompositionEndedAt && (Date.now() - searchCompositionEndedAt) < 80) {
+        searchCompositionEndedAt = 0;
+        return;
+      }
       if (evt.key === 'ArrowDown' || evt.key === 'ArrowUp') {
         evt.preventDefault();
         if (!visibleOptions.length) { return; }
