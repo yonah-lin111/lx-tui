@@ -1,7 +1,7 @@
 # lx 消息列表四视图置顶与主流内置供应商计费体系：实施任务清单
 
-> 状态：**待审核**（2026-12-05，用户审核确认后方可进入实施）。
-> 对应设计：`docs/feature/lx-sticky-summary-and-provider-billing/design.md`。
+> 状态：**Phase 1–7 已完成，正在执行 Phase 8（`review.md` P0–P3 审查修复）**（2026-12-05）。
+> 对应设计：`docs/feature/lx-sticky-summary-and-provider-billing/design.md`；审查报告：`docs/feature/lx-sticky-summary-and-provider-billing/review.md`。
 > 数据库变更：**无**（`SCHEMA_VERSION` 保持不变）。
 
 ---
@@ -44,14 +44,14 @@
      - 定义 `pub const BUILTIN_PROVIDER_IDS: &[&str]`（30 项）与 `pub fn is_builtin_provider(id: &str) -> bool`；
      - `RawModel` 新增 `#[serde(default, rename = "p")] pricing: Option<RawPricing>`（`RawPricing` 含 `i`/`o`/`r`/`w`/`t`），在 `build_catalog()` 中转为 `ModelPricing::to_json_value()` 写入 `ModelConfig.pricing`（取代原 `pricing: None`）；
      - 合并磁盘缓存 `merge_provider_models` 时：仅合并 `is_builtin_provider(&provider_id)`；且若缓存模型无 `pricing` 而内嵌模型有 `pricing`，保留内嵌 `pricing`，避免旧损坏缓存冲掉内嵌单价！
-     - 删除 `resolve_preset_base_url` 中 `"gitlab"` 专用分支。
-  2. `connect.rs`：
-     - 清理被移除厂商的模板变量展开（`CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_GATEWAY_ID` / `INFOMANIAK_PRODUCT_ID` / `SNOWFLAKE_ACCOUNT` / `DATABRICKS_HOST` 与 `gitlab` `instanceUrl`），保留 `AZURE_RESOURCE_NAME` 与 `github-copilot` enterprise 域名；
+     - 删除 `resolve_preset_base_url` 中 `"gitlab"` 及已移除厂商模板变量/别名展开分支（`CLOUDFLARE_*` / `INFOMANIAK_PRODUCT_ID` / `AZURE_COGNITIVE_SERVICES_RESOURCE_NAME` / `SNOWFLAKE_ACCOUNT` / `DATABRICKS_HOST`）。
+  2. `connect.rs` & `mod.rs`：
      - `merge_runtime_ai_settings_with_env` 遇到 `connect.json` 中不在 `all_presets()` 的旧记录时，打 `tracing::warn!` 并跳过（不修改用户原磁盘文件、不报错）；
+     - `load_ai` / `parse_ai_with_connect` 遇到 `ai.json` 中指向已移除内置预设的悬空 `defaultModel` 时，降级为 `None` 并打 `tracing::warn!`，避免阻塞 Web 设置页、模型刷新与 OAuth 回调；
      - 若连接来源为 `PresetConnectionSource::OAuth` 且 `spec.id == "openai"`，在物化后的模型/供应商元数据上标记 OAuth 订阅来源（供计费零护栏识别）。
-  3. `oauth/browser.rs`、`settings/service/models/connect.rs`：
-     - 移除 `"gitlab"`、`"digitalocean"`、`"poe"` 专用分支；
-     - 检查 `oauth_implicit.html` 是否仍有引用，若仅 `digitalocean` 使用且无其他调用点则评估保留/清理并同步 `tests/web_assets.rs` 或对应单测。
+  3. `oauth/browser.rs`、`oauth/mod.rs`、`verify.rs`、`settings/service/models/connect.rs`、`assets/i18n_dict.js`：
+     - 移除 `"gitlab"`、`"digitalocean"`、`"poe"`、`"google-vertex"` 及 `instanceUrl` 死代码与残留词条；
+     - 删除仅由 `digitalocean` 使用的 `assets/oauth_implicit.html`，同步 `docs/standards/html-assets.md` 与 `tests/web_assets/main.rs`。
 
 ---
 
@@ -264,7 +264,7 @@
   - `src/chat/usage_recorder/tests.rs`（端到端单步计费返回与落库一致性）
   - `src/db/chat/usage_card/tests.rs`（`session_family_cost_usd` 主会话 + 递归 Subagent + BTW 口径与 `aggregate_in_conn` 一致）
   - `src/ui/main_content/lx/status/tests.rs`（`0` 隐藏、`< $0.01`、`$1.23` 右对齐、窄屏先丢费用保上下文与模型名、Automation 模式不冲突）
-  - `tests/web_assets.rs` 与 `src/settings/service/tests.rs`（Web 脚本语法、DOM 契约、单价与分档序列化）。
+  - `tests/web_assets/main.rs` 与 `src/settings/service/tests.rs`（Web 脚本语法、DOM 契约、单价与分档序列化）。
 
 ### T6.4 项目规范文档同步
 - **目标文件**：
@@ -286,3 +286,16 @@ cargo test
 ```
 
 > 注：TUI 交互与视觉呈现（四视图双层置顶效果、点击置顶大折叠收起锚定、状态栏最右侧 `$n.mm` 对齐与窄屏降级、Web Settings Quick Connect 单价显示）由用户运行 `cargo run` 最终确认。
+
+---
+
+## Phase 8：审查修订（对应 `review.md` P0–P3）
+
+- [ ] **P0-1**：修复 `src/app/update/chat/btw/events.rs` `on_delta` 在校验 `child_session_id` 归属前向全部窗格累加 `StepCost` 的跨窗格费用污染。
+- [ ] **P1-1**：修复 `src/config/ai/mod.rs` `parse_ai_with_connect` 存量悬空 `defaultModel` 硬报错问题，改为降级为 `None` 并记录 `tracing::warn`。
+- [ ] **P1-2**：为 `compact.rs`、`title.rs`、`recap.rs`、`subagent/launch.rs`、`btw/run.rs` 补齐 `ChatDelta::StepCost` 转发，防止状态栏实时低估。
+- [ ] **P1-3**：在 `SettingsEvent::ModelsChanged` 与 `RewindOutcome::Succeeded` 后重查 `db.session_family_cost_usd` 并同步到存活窗格。
+- [ ] **P1-4**：修复 `resolve_task_agents_visible` 与 `resolve_task_btw_visible` 在 `next_scroll`/`should_follow` 更新后重算 `ready_view`，避免 `visible` 与 `suppressed_prompt_header` 错位。
+- [ ] **P1-5**：修复 `sticky::put_buffer_line` 宽字符延续格设置 `CellDiffOption::Skip`（`cell.set_skip(true)`）。
+- [ ] **P2-1 ~ P2-9**：清理残留厂商死代码与 i18n 词条、补全 Web badge CSS 与 `serializePricing` 逻辑、修复 304 计数与 `merge_discovered_models_for_preset` 单价补全、多窗格同会话费用广播、v2 `from_catalog_cost` 与 `sync_builtin_presets.py` TTL 健壮性、`usage_recorder` 透传 `base_url`、`selection::render_chunk` `TaskBtw` 表面标记、`render_sticky_overlay` Btw/私聊底色与逐字符宽度截断、`ExternalAgentRunView` 保留 `suppressed_prompt_header` 与索引统一。
+- [ ] **P3-1 ~ P3-3**：修复忙态重载覆写 `session_cost_usd`、`TaskExternal` 收起锚定钳制与 `TurnSummary` 混步聚合语义，补齐审查缺口单测并复跑精确验证门禁。

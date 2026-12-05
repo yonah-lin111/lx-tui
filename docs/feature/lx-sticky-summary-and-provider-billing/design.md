@@ -1,7 +1,7 @@
 # lx 消息列表四视图置顶（用户消息 + 展开大折叠）与主流内置供应商计费体系：设计文档
 
-> 状态：**待审核**（2026-12-05，Grill Me Q1–Q8 全部边界已确认，待用户审核后执行）。
-> 目标模块：
+> 状态：**已实现并完成首轮对抗审查（含 `review.md` P0–P3 修订项）**（2026-12-05）。
+> 目标模块（注：实现顺序与 `task.md` Phase 1–7 对齐，此处按主题分为 Part 1–3）：
 > - **Part 1（四视图统一置顶）**：`src/ui/main_content/lx/history/`、`src/ui/main_content/lx/history_hit.rs`、`src/ui/main_content/lx/selection.rs`、`src/ui/main_content/lx/task/`、`src/ui/main_content/lx.rs`、`src/app/state/lx/chat*`、`src/app/update/chat/`、`src/event/mouse/`；
 > - **Part 2（内置供应商精简）**：`src/config/ai/presets_catalog.json`、`src/config/ai/presets.rs`、`src/config/ai/catalog_refresh.rs`、`src/config/ai/connect.rs`、`src/config/ai/oauth/`、`src/settings/service/models/connect.rs`；
 > - **Part 3（对标 `opencode-v2` 计费体系与状态栏 `$n.mm`）**：`src/config/ai/pricing.rs`、`src/config/ai/presets.rs`、`src/config/ai/catalog_refresh.rs`、`src/chat/transport/`、`src/chat/usage_recorder.rs`、`src/db/usage/mod.rs`、`src/db/chat/usage_card.rs`、`src/app/state/lx/chat*`、`src/ui/main_content/lx/status.rs`、`src/ui/text/`、`assets/settings_models_card.js`、`assets/settings_connect.js`。
@@ -484,9 +484,10 @@ pub fn collapse_sticky_summary(
 ### 3.2 死代码清理与存量兼容规则
 
 1. **同步清理已移除厂商的专用分支**：
-   - `src/config/ai/presets.rs`：删除 `resolve_preset_base_url` 中 `"gitlab"` 特殊分支；删除 `connect.rs` 中仅用于被移除厂商的模板变量展开（`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_GATEWAY_ID`、`INFOMANIAK_PRODUCT_ID`、`SNOWFLAKE_ACCOUNT`、`DATABRICKS_HOST`、`gitlab` `instanceUrl`），仅保留 `AZURE_RESOURCE_NAME` 与 `github-copilot` enterprise 域名拼装；
-   - `src/config/ai/oauth/browser.rs`：移除 `"gitlab"`、`"digitalocean"`（含隐式回调分支与仅为其服务的无引用代码，若 `oauth_implicit.html` 仍有测试或确认是否保留——需检查 `oauth_implicit.html` 的所有引用后再决定是否一并清理）、`"poe"` 专用分支，保留 `"openai"`；
+   - `src/config/ai/presets.rs`：删除 `resolve_preset_base_url` 中 `"gitlab"` 特殊分支以及仅用于被移除厂商的模板变量与别名展开（`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_GATEWAY_ID`、`INFOMANIAK_PRODUCT_ID`、`AZURE_COGNITIVE_SERVICES_RESOURCE_NAME`、`SNOWFLAKE_ACCOUNT`、`DATABRICKS_HOST`），仅保留 `AZURE_RESOURCE_NAME` 与 `github-copilot` enterprise 域名拼装；同步清理 `connect.rs`、`oauth/mod.rs`（`instanceUrl`）、`verify.rs`（`google-vertex`）与 `assets/i18n_dict.js` 残留词条；
+   - `src/config/ai/oauth/browser.rs`：移除 `"gitlab"`、`"digitalocean"`（含隐式回调分支与仅为其服务的无引用代码）、`"poe"` 专用分支，保留 `"openai"`；确认 `assets/oauth_implicit.html` 仅由 `digitalocean` 使用后已一并删除并同步 `docs/standards/html-assets.md` 与 `tests/web_assets/main.rs`；
    - `src/settings/service/models/connect.rs`：清理 `"gitlab"` 特殊分支；
+   - `src/config/ai/mod.rs`：`load_ai` / `parse_ai_with_connect` 加载存量 `ai.json` 时，若 `defaultModel` 指向已移除内置预设则降级为 `None` 并记 `tracing::warn`（与 `load_custom_for_runtime` 一致，防止 Web 设置页与模型刷新 500 报错）；
    - 更新 `presets_tests.rs`、`connect_tests.rs`、`oauth/tests.rs` 中对被移除厂商（`cloudflare-ai-gateway`、`gitlab`、`digitalocean`、`poe`）的断言，替换为保留的 30 家代表（如 `azure`、`openai`、`github-copilot`、`opencode`、`xai`）。
 
 2. **存量 `connect.json` 优雅兼容**：
@@ -948,7 +949,7 @@ pub fn session_cost_label(micro_usd: u64) -> Option<String> {
 | `src/app/state/lx/chat.rs` | 943 | ~955 | 仅增 `session_cost_usd` 与 `ChatStatus.session_cost_micro_usd`，辅助方法放 `chat/usage.rs` |
 | `src/app/update/chat/viewport.rs` | 936 | ~955 | 新增 `collapse_sticky_summary` 与 `jump_sticky_prompt` 拆入 `src/app/update/chat/sticky.rs`（~120 行） |
 | `src/config/ai/pricing.rs` | 175 | ~420 | 扩展 `ModelPricingTier`、`from_catalog_cost`（v2/v1）、`effective_rates`、`resolve_billing_pricing` |
-| `src/config/ai/presets.rs` | 808 | ~780 | 清理移除厂商逻辑后行数净减少，增加 `BUILTIN_PROVIDER_IDS` 与内嵌 `"p"` 解析 |
+| `src/config/ai/presets.rs` | 808 | ~890 | 清理移除厂商模板逻辑，增加 `BUILTIN_PROVIDER_IDS` 与内嵌 `"p"` 单价解析 |
 | `src/config/ai/catalog_refresh.rs` | 545 | ~570 | 接入 `ModelPricing::from_catalog_cost` 与白名单过滤 |
 | `src/ui/main_content/lx/status.rs` | 520 | ~590 | 增加 `StatusLayout.cost` 布局降级链与绘制 |
 
