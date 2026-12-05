@@ -142,7 +142,6 @@ pub(super) fn compute_reference_budget_chars(
 }
 
 /// 组装带预算控制与两级结构化降级的 `<btw-context>` 文本。
-#[allow(dead_code)]
 pub(super) fn build_reference(input: ReferenceInput<'_>) -> String {
     let budget = compute_reference_budget_chars(input.context_limit, input.fixed_prompt_chars);
     let empty_labels = HashMap::new();
