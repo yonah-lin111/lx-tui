@@ -17,7 +17,7 @@
 - 用户消息、助手正文、思考块；
 - 本地命令卡片、消息底部通知、统计行、附件引用树、子 agent 汇报块；
 - 系统事件卡片：`Rewind`、`Context compacted`、`Model switched`、`Working directory`、`Recap`，以及两个运行中占位行；
-- 置顶用户消息行（sticky prompt header）。
+- 置顶用户消息行（sticky prompt header）与置顶展开大折叠行（sticky expanded tool summary header，四视图统一启用）。
 
 不覆盖：输入框、状态栏、右侧面板、弹窗、toast、后台任务页。
 

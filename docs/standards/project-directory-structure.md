@@ -75,6 +75,7 @@ lx-tui/
                                 计划提交与重载恢复；
                                 update/chat/user_shell.rs：本地命令提交/回执/FIFO 队列
                                 与停止（不占用模型 RequestState）；
+                                update/chat/sticky.rs：四视图置顶用户消息跳回与置顶大折叠锚定收起
                                 update/chat/viewport.rs：滚动/视口记忆/卡片折叠
                                 （toggle_lx_card；无 hover 态）；
                                 update/prompt/：Prompt 树/编辑/页列表（mod.rs）、保存（save.rs）、
@@ -256,7 +257,6 @@ lx-tui/
     todo_charts.js              Todo 看板原生 SVG 图表（日趋势、状态环图、优先级横条、分桶与 tooltip）
     todo.js                     Todo 看板状态、筛选、汇总卡、图表调用、表格与分页脚本
     oauth_callback.html         OAuth 浏览器回调结果页模板
-    oauth_implicit.html         OAuth 隐式授权流回调页模板
 ```
 
 以上为目标结构。未实现的能力不提前创建目录或空文件，`按需创建` 的目录同理。
