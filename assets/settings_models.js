@@ -550,6 +550,9 @@ function initModelsView() {
     placeholder: t('(none)'),
     value: '',
     options: [{value: '', label: t('(none)')}],
+    searchable: true,
+    searchPlaceholder: t('Filter models…'),
+    emptyText: t('No matching models'),
     onChange: (value) => {
       if (!modelsDraft) { return; }
       if (!value) {
@@ -567,6 +570,9 @@ function initModelsView() {
     placeholder: t('(none)'),
     value: '',
     options: [{value: '', label: t('(none)')}],
+    searchable: true,
+    searchPlaceholder: t('Filter models…'),
+    emptyText: t('No matching models'),
     onChange: (value) => {
       if (!modelsDraft) { return; }
       if (!value) {
@@ -584,6 +590,9 @@ function initModelsView() {
     placeholder: t('(none)'),
     value: '',
     options: [{value: '', label: t('(none)')}],
+    searchable: true,
+    searchPlaceholder: t('Filter models…'),
+    emptyText: t('No matching models'),
     onChange: (value) => {
       if (!modelsDraft) { return; }
       if (!value) {
@@ -618,9 +627,16 @@ function initModelsView() {
 
 function refreshModelI18n() {
   if (modelSelects.provType) { modelSelects.provType.setAriaLabel(t('Provider transport type')); }
-  if (modelSelects.defaultModel) { modelSelects.defaultModel.setAriaLabel(t('Default model')); }
-  if (modelSelects.titleModel) { modelSelects.titleModel.setAriaLabel(t('Title model')); }
-  if (modelSelects.recapModel) { modelSelects.recapModel.setAriaLabel(t('Recap model')); }
+  for (const [sel, labelKey] of [
+    [modelSelects.defaultModel, 'Default model'],
+    [modelSelects.titleModel, 'Title model'],
+    [modelSelects.recapModel, 'Recap model']
+  ]) {
+    if (!sel) { continue; }
+    sel.setAriaLabel(t(labelKey));
+    sel.setSearchPlaceholder(t('Filter models…'));
+    sel.setEmptyText(t('No matching models'));
+  }
   if (modelSelects.titleLanguage) {
     modelSelects.titleLanguage.setAriaLabel(t('Title language'));
     modelSelects.titleLanguage.setOptions(

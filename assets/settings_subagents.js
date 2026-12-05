@@ -234,6 +234,9 @@ function ensureSubagentSelects() {
       ariaLabel: t('Default model'),
       options: [{value: '', label: t('Inherit parent model')}],
       value: '',
+      searchable: true,
+      searchPlaceholder: t('Filter models…'),
+      emptyText: t('No matching models'),
       onChange: (newKey) => {
         rebuildEffortOptions(newKey, '');
         refreshActionBars();
@@ -256,7 +259,12 @@ function rebuildModelOptions(selectedKey, selectedVariant) {
   const models = (subagentsState && Array.isArray(subagentsState.models)) ? subagentsState.models : [];
   for (const m of models) {
     const k = m.provider + '::' + m.model;
-    opts.push({value: k, label: m.label || (m.provider + ' / ' + m.model)});
+    const label = m.label || (m.provider + ' / ' + m.model);
+    opts.push({
+      value: k,
+      label: label,
+      searchTerms: [m.label, m.model, m.provider, m.provider + ' / ' + m.model]
+    });
   }
   if (selectedKey && !opts.some((o) => o.value === selectedKey)) {
     opts.push({value: selectedKey, label: selectedKey.replace('::', ' / ')});
@@ -654,7 +662,11 @@ onWebLangChange(() => {
     subagentBaseRoleSelect.setOptions(subagentBaseRoleOptions(), subagentBaseRoleSelect.value());
     subagentBaseRoleSelect.setAriaLabel(t('Base permission'));
   }
-  if (subagentModelSelect) { subagentModelSelect.setAriaLabel(t('Default model')); }
+  if (subagentModelSelect) {
+    subagentModelSelect.setAriaLabel(t('Default model'));
+    subagentModelSelect.setSearchPlaceholder(t('Filter models…'));
+    subagentModelSelect.setEmptyText(t('No matching models'));
+  }
   if (subagentEffortSelect) { subagentEffortSelect.setAriaLabel(t('Default reasoning effort')); }
   renderSubagentList();
   const editor = document.getElementById('subagent-editor');

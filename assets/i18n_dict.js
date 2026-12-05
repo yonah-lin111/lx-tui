@@ -1093,5 +1093,7 @@ const I18N_ZH = {
   'Failed to cancel task: {msg}': '取消任务失败：{msg}',
   '{target} finished successfully': '{target} 执行成功',
   '{target} failed: {msg}': '{target} 执行失败：{msg}',
-  '{target} cancelled': '{target} 已取消'
+  '{target} cancelled': '{target} 已取消',
+  'Filter models…': '筛选模型…',
+  'No matching models': '无匹配模型'
 };

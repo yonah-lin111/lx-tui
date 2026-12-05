@@ -556,18 +556,22 @@ function defaultModelOptions() {
   for (const provider of (modelsDraft && modelsDraft.providers) || []) {
     if (!provider.enabled) { continue; }
     for (const model of provider.models) {
+      const label = (provider.name || provider.id) + ' / ' + (model.name || model.id);
       options.push({
         value: provider.id + '\u0000' + model.id,
-        label: (provider.name || provider.id) + ' / ' + (model.name || model.id)
+        label: label,
+        searchTerms: [model.name, model.id, provider.name, provider.id, label]
       });
     }
   }
   for (const preset of presetList()) {
     if (!preset.connected || !preset.enabled) { continue; }
     for (const model of preset.models) {
+      const label = (preset.name || preset.id) + ' / ' + (model.name || model.id) + ' ' + t('(Quick Connect)');
       options.push({
         value: preset.id + '\u0000' + model.id,
-        label: (preset.name || preset.id) + ' / ' + (model.name || model.id) + ' ' + t('(Quick Connect)')
+        label: label,
+        searchTerms: [model.name, model.id, preset.name, preset.id, label]
       });
     }
   }
