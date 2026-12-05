@@ -12,7 +12,7 @@
 
 | 编号 | 覆盖改动面 | 验证方式 | 结论 |
 | --- | --- | --- | --- |
-| **V1** | 真实 HTTP/1.1 SSE → `client::run_stream("google", ...)` 连续接收两帧各 > 128 KiB（正文 + `write` `functionCall`）及帧间 `frame_bytes` 归零 | 新增集成测试 `tests/sse_max_frame_verify.rs::verify_v1_http_sse_accepts_multiple_over_64k_google_frames` | ✅ 通过 |
+| **V1** | 真实 HTTP/1.1 SSE → `client::run_stream("google", ...)` 连续接收两帧各 > 128 KiB（正文 + `write` `functionCall`）逐字节无损交付（帧间 `frame_bytes` 归零由 `src/chat/sse/tests.rs::frame_bytes_resets_across_consecutive_frames_and_flush` 精确护航） | 新增集成测试 `tests/sse_max_frame_verify.rs::verify_v1_http_sse_accepts_multiple_over_64k_google_frames` | ✅ 通过 |
 | **V2** | 真实 HTTP/1.1 SSE → `client::run_stream` 跨多行 `data:` 累计超 16 MiB 触发 `frame exceeds size limit` 防 OOM 且不重试（`connections == 1`） | 新增集成测试 `tests/sse_max_frame_verify.rs::verify_v2_http_sse_rejects_over_16m_multi_line_frame_without_retry` | ✅ 通过 |
 | **V3** | **CLI 实测（DeepSeek）**：新工作区 `./target/debug/lx exec` 新建会话流式读取并核验 `MAX_FRAME_BYTES` / `frame_bytes` / 业务上限分层 | `./target/debug/lx exec --json`（会话 `sess-18ee4af0b162df60-1`） | ✅ 通过 |
 | **V4** | **CLI 实测（DeepSeek）**：新工作区 `./target/debug/lx exec` 新建会话执行多段大文档 `write` 工具调用与回读核验 | `./target/debug/lx exec -C <tmp_ws> --json`（会话 `sess-18ee4afa2951d9a0-1`） | ✅ 通过 |
@@ -25,8 +25,8 @@
 
 - **输入内容**：
   - 本地 `127.0.0.1` HTTP/1.1 `text/event-stream` 服务器按 `8192` 字节分块推送同一响应内的两条 SSE 帧：
-    - 帧 1：`~148 KiB` UTF-8 中文正文（`DESIGN_ANALYSIS_中文段落` × 5,500），以空行结束；
-    - 帧 2：`~132 KiB` Google `functionCall`（`name = "write"`, `path = "task.md"`, `content = "TASK_PART_B_中文内容"` × 5,500，`finishReason = "STOP"`），以空行结束。
+    - 帧 1：`~150 KiB` UTF-8 中文正文（`DESIGN_ANALYSIS_中文段落` × 5,500），以空行结束；
+    - 帧 2：`~129 KiB` Google `functionCall`（`name = "write"`, `path = "task.md"`, `content = "TASK_PART_B_中文内容"` × 5,500，`finishReason = "STOP"`），以空行结束。
 - **验证步骤**：
   1. 执行 `rtk cargo test --test sse_max_frame_verify verify_v1_http_sse_accepts_multiple_over_64k_google_frames`；
   2. 通过 `lx_tui::chat::client::run_stream("google", ...)` 消费完整 HTTP SSE 流并收集 `ChatDelta::Part` 与 `ChatDelta::ToolInputEnded`；
@@ -90,5 +90,6 @@
 ## 静态门禁与合规复核
 
 - `cargo fmt --check`：通过
-- `rtk cargo test --test sse_max_frame_verify`：`2 passed, 0 failed`（`0.06s`）
-- `rtk cargo clippy --test sse_max_frame_verify -- -D warnings`：`0 errors`
+- `rtk cargo test --lib chat::sse::`：`19 passed, 0 failed`
+- `rtk cargo test --test sse_max_frame_verify`：`2 passed, 0 failed`
+- `rtk cargo clippy --all-targets -- -D warnings`：`0 errors`

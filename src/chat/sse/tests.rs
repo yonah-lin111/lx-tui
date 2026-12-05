@@ -210,3 +210,70 @@ fn large_gemini_write_function_call_over_64k_parses_and_decodes() {
             if arguments_json.len() > 64 * 1024 && arguments_json.contains("架构设计文档内容")
     )));
 }
+
+#[test]
+fn crlf_multi_line_and_event_frames_do_not_split_prematurely() {
+    let mut parser = SseParser::new();
+    parser
+        .feed(
+            b"event: message_start\r\ndata: line1\r\ndata: line2\r\n\r\n",
+            1024,
+        )
+        .expect("crlf multi-line frame ok");
+    let frames = parser.take_frames();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].event.as_deref(), Some("message_start"));
+    assert_eq!(frames[0].data, "line1\nline2");
+
+    // CRLF 多行 data 累计超限同样必须被 frame_bytes 拦截。
+    let line = format!("data: {}\r\n", "x".repeat(30));
+    parser.feed(line.as_bytes(), 64).expect("first crlf line");
+    assert_eq!(parser.feed(line.as_bytes(), 64), Err(FrameTooLarge));
+}
+
+#[test]
+fn frame_bytes_resets_across_consecutive_frames_and_flush() {
+    let mut parser = SseParser::new();
+    // 每帧 ~70 字节（> 50% of 100），连续两帧合计 > 100，若 frame_bytes 未归零必失败。
+    let single = format!("data: {}\n\n", "a".repeat(64));
+    parser.feed(single.as_bytes(), 100).expect("frame 1 ok");
+    parser.feed(single.as_bytes(), 100).expect("frame 2 ok");
+    assert_eq!(parser.take_frames().len(), 2);
+
+    // flush() 后复用同一个 parser 也必须归零 frame_bytes。
+    let partial = format!("data: {}\n", "b".repeat(64));
+    parser.feed(partial.as_bytes(), 100).expect("partial ok");
+    assert!(parser.flush().is_some());
+    parser
+        .feed(single.as_bytes(), 100)
+        .expect("frame after flush ok");
+    assert_eq!(parser.take_frames().len(), 1);
+}
+
+#[test]
+fn exact_max_frame_bytes_boundary_accepts_exact_and_rejects_plus_one() {
+    // 恰好等于 max_frame_bytes（6 + 58 = 64）的单行应正常以空行成帧。
+    let mut parser = SseParser::new();
+    let exact = format!("data: {}\n\n", "x".repeat(58));
+    parser.feed(exact.as_bytes(), 64).expect("exact 64 ok");
+    assert_eq!(parser.take_frames(), vec![frame(&"x".repeat(58))]);
+
+    // 6 + 59 = 65 > 64 应拒绝。
+    let over = format!("data: {}\n\n", "x".repeat(59));
+    assert_eq!(parser.feed(over.as_bytes(), 64), Err(FrameTooLarge));
+}
+
+#[test]
+fn comment_keepalive_lines_without_blank_line_do_not_exhaust_frame_bytes() {
+    let mut parser = SseParser::new();
+    // 连续 20 行 20 字节注释心跳（合计 400 字节 > 64），不应耗尽 frame_bytes。
+    for _ in 0..20 {
+        parser
+            .feed(b": keepalive-heartbeat\n", 64)
+            .expect("comment line should not consume frame_bytes");
+    }
+    parser
+        .feed(b"data: ok\n\n", 64)
+        .expect("payload after comments");
+    assert_eq!(parser.take_frames(), vec![frame("ok")]);
+}

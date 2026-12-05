@@ -74,8 +74,8 @@ async fn verify_v1_http_sse_accepts_multiple_over_64k_google_frames() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
 
-    let text_a = "DESIGN_ANALYSIS_中文段落".repeat(5_500); // ~148 KiB UTF-8
-    let doc_b = "TASK_PART_B_中文内容".repeat(5_500); // ~132 KiB UTF-8
+    let text_a = "DESIGN_ANALYSIS_中文段落".repeat(5_500); // ~150 KiB UTF-8
+    let doc_b = "TASK_PART_B_中文内容".repeat(5_500); // ~129 KiB UTF-8
     let frame_1 = serde_json::json!({
         "candidates": [{
             "content": {
@@ -144,15 +144,18 @@ async fn verify_v1_http_sse_accepts_multiple_over_64k_google_frames() {
     server.await.expect("server join");
 
     assert_eq!(outcome.stop, StopReason::Complete);
-    assert!(text_out.len() > 128 * 1024);
-    assert!(text_out.contains("DESIGN_ANALYSIS_中文段落"));
+    assert_eq!(text_out, text_a, "text frame must arrive losslessly");
     assert_eq!(tool_args.len(), 1, "must receive >128 KiB write call");
-    assert!(tool_args[0].contains("task.md"));
-    assert!(tool_args[0].contains("TASK_PART_B_中文内容"));
+    let parsed: serde_json::Value = serde_json::from_str(&tool_args[0]).expect("valid tool json");
+    assert_eq!(parsed["path"], "task.md");
+    assert_eq!(
+        parsed["content"], doc_b,
+        "write args must arrive losslessly"
+    );
 }
 
 /// V2：真实 HTTP SSE 流在单一未闭合事件内发送 > 16 MiB 的多行 `data:`，
-/// 验证 `run_stream` 立即以 `frame exceeds size limit` 失败且绝不重试（`attempts == 1`）。
+/// 验证 `run_stream` 立即以 `frame exceeds size limit` 失败且绝不重试（`connections == 1`）。
 #[tokio::test]
 async fn verify_v2_http_sse_rejects_over_16m_multi_line_frame_without_retry() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -161,14 +164,14 @@ async fn verify_v2_http_sse_rejects_over_16m_multi_line_frame_without_retry() {
     let conn_counter = Arc::clone(&connections);
 
     let server = tokio::spawn(async move {
-        if let Ok((mut socket, _)) = listener.accept().await {
+        let one_mb_line = format!("data: {}\n", "A".repeat(1024 * 1024));
+        while let Ok((mut socket, _)) = listener.accept().await {
             conn_counter.fetch_add(1, Ordering::SeqCst);
             read_http_request(&mut socket).await;
             let head =
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
             let _ = socket.write_all(head.as_bytes()).await;
             // 发送 17 行各 1 MiB 的 data 行（无空行分隔），总计 > 16 MiB 触发 FrameTooLarge。
-            let one_mb_line = format!("data: {}\n", "A".repeat(1024 * 1024));
             for _ in 0..17 {
                 if socket.write_all(one_mb_line.as_bytes()).await.is_err() {
                     break;
@@ -179,6 +182,7 @@ async fn verify_v2_http_sse_rejects_over_16m_multi_line_frame_without_retry() {
     });
 
     let (_tx, cancel_rx) = watch::channel(false);
+    let mut saw_retry = false;
     let outcome = run_stream(
         "google",
         &format!("http://{addr}/v1beta"),
@@ -186,10 +190,17 @@ async fn verify_v2_http_sse_rejects_over_16m_multi_line_frame_without_retry() {
         Duration::from_secs(15),
         sample_request(),
         cancel_rx,
-        |_| {},
+        |deltas| {
+            if deltas
+                .iter()
+                .any(|delta| matches!(delta, ChatDelta::Retrying { .. }))
+            {
+                saw_retry = true;
+            }
+        },
     )
     .await;
-    let _ = server.await;
+    server.abort();
 
     assert_eq!(
         outcome.stop,
@@ -197,6 +208,7 @@ async fn verify_v2_http_sse_rejects_over_16m_multi_line_frame_without_retry() {
             code: "frame exceeds size limit".into(),
         }
     );
+    assert!(!saw_retry, "must not emit Retrying for frame size limit");
     assert_eq!(
         connections.load(Ordering::SeqCst),
         1,
