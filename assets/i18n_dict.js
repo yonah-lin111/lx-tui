@@ -377,6 +377,8 @@ const I18N_ZH = {
   'Groups ({count})': '分组 ({count})',
   'Healthy': '健康',
   'Heatmap unavailable.': '热力图不可用。',
+  'Free': '免费',
+  'tier': '分档',
   'Hourly stacked token volume and USD cost': '按小时堆叠 Token 用量与美元成本',
   'In Progress': '进行中',
   'Input': '输入',
