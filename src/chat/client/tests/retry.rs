@@ -26,6 +26,23 @@ fn headers_with(pairs: &[(&str, &str)]) -> HeaderMap {
 
 // ------------------------------------------------------------------ 重试规则单测
 
+/// 首字节超时默认封顶 300s；用户调小 `idle_timeout` 时同步缩小。
+#[test]
+fn first_byte_timeout_caps_at_300s_and_honors_smaller_idle_timeout() {
+    assert_eq!(
+        effective_first_byte_timeout(Duration::from_secs(900)),
+        Duration::from_secs(300)
+    );
+    assert_eq!(
+        effective_first_byte_timeout(Duration::from_secs(1200)),
+        Duration::from_secs(300)
+    );
+    assert_eq!(
+        effective_first_byte_timeout(Duration::from_secs(5)),
+        Duration::from_secs(5)
+    );
+}
+
 /// 零增量 + 临时故障：可重试。
 #[test]
 fn can_retry_requires_no_delta_and_transient_error() {

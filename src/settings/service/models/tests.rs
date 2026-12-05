@@ -1057,6 +1057,72 @@ async fn put_and_get_round_trip_title_summary_model() {
     service.shutdown();
 }
 
+/// 回归：未配置 `streamIdleTimeoutMs` 时 GET 返回 `null`，经 PUT 往返不得把默认值固化落盘。
+#[tokio::test]
+async fn unset_stream_idle_timeout_stays_null_across_get_and_put() {
+    let (service, _events, dir) = start_models("models-timeout-unset").await;
+    let port = service.port();
+    let token = service.token().to_string();
+
+    let initial = request(port, &get(&format!("/api/models/settings?token={token}"))).await;
+    assert_eq!(status(&initial), 200);
+    let initial_json: serde_json::Value = serde_json::from_str(body(&initial)).expect("json");
+    assert!(
+        initial_json["streamIdleTimeoutMs"].is_null(),
+        "未显式配置时 GET 应返回 null，避免前端把默认值写死进 ai.json"
+    );
+
+    let payload = format!(
+        r#"{{
+  "providers": [{{
+    "key": "p", "id": "p", "type": "openai-compatible", "name": "P",
+    "baseUrl": "https://api.example.invalid/v1",
+    "apiKey": "{FAKE_KEY}",
+    "models": [{{"key": "m", "id": "m", "name": "M", "limit": {{"context": 1000, "output": 100}}}}]
+  }}],
+  "enabledProviders": ["p"],
+  "defaultModel": {{"provider": "p", "model": "m"}},
+  "streamIdleTimeoutMs": null,
+  "revision": ""
+}}"#
+    );
+    let saved = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/models/settings?token={token}"),
+            &payload,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&saved), 200, "{}", body(&saved));
+
+    let ai_text = std::fs::read_to_string(dir.join("root/config/ai.json")).expect("read ai.json");
+    assert!(
+        !ai_text.contains("streamIdleTimeoutMs"),
+        "ai.json 不得把未设置的默认超时固化落盘: {ai_text}"
+    );
+
+    // 非法类型（字符串/负数）必须 422 拒绝，不得静默忽略。
+    let invalid = payload.replace(
+        "\"streamIdleTimeoutMs\": null",
+        "\"streamIdleTimeoutMs\": \"bad\"",
+    );
+    let rejected = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/models/settings?token={token}"),
+            &invalid,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&rejected), 422, "{}", body(&rejected));
+    service.shutdown();
+}
+
 #[tokio::test]
 async fn models_save_preserves_unknown_top_level_ai_fields() {
     let (service, _events, _dir) = start_models("models-top-extra-keep").await;

@@ -172,7 +172,7 @@ fn get_settings(state: &ServiceState) -> Response {
         "recapEnabled": settings.recap_enabled,
         "recapSummary": recap_summary,
         "titleLanguage": settings.effective_title_language().as_str(),
-        "streamIdleTimeoutMs": settings.idle_timeout_ms(),
+        "streamIdleTimeoutMs": settings.stream_idle_timeout_ms,
         "revision": revision_of_with_connect(&settings, Some(&connect)),
     });
     Response::json(200, serde_json::to_string(&body).unwrap_or_default())
@@ -374,8 +374,15 @@ fn merge_settings(
         ),
         Some(_) => return Err("titleLanguage must be a string".into()),
     };
-    if let Some(timeout) = body.get("streamIdleTimeoutMs").and_then(Value::as_u64) {
-        settings.stream_idle_timeout_ms = Some(timeout);
+    match body.get("streamIdleTimeoutMs") {
+        Some(Value::Null) => settings.stream_idle_timeout_ms = None,
+        Some(value) => {
+            let timeout = value.as_u64().ok_or_else(|| {
+                "streamIdleTimeoutMs must be a non-negative integer or null".to_string()
+            })?;
+            settings.stream_idle_timeout_ms = (timeout > 0).then_some(timeout);
+        }
+        None => {}
     }
     // 校验必须使用同目录的 `connect.json`：默认模型/标题模型允许指向已连接的
     // 快捷连接供应商（`save_ai` 自身也会按磁盘上的 connect.json 再校验一次）。

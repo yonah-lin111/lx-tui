@@ -338,6 +338,188 @@ async fn stream_failure_fails_turn_immediately() {
     assert!(host.trace().is_empty());
 }
 
+/// 半截流（已吐部分正文、零工具输入）因 timeout 中断：Agent Loop 自动重试 1 次并成功收尾。
+#[tokio::test]
+async fn partial_stream_timeout_without_tool_input_retries_once_and_completes() {
+    let fixture = Fixture::new("partial-retry-ok");
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let attempts_for_stream = Arc::clone(&attempts);
+    let stream_one = move |_request: ChatRequest, _cancel: watch::Receiver<bool>| {
+        let index = attempts_for_stream.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let outcome = if index == 0 {
+            StreamOutcome {
+                deltas: vec![
+                    ChatDelta::Part(PartDelta {
+                        kind: PartKind::Text,
+                        text: "I will now create design.md...".into(),
+                        metadata: None,
+                    }),
+                    ChatDelta::Usage(Usage {
+                        input: Some(100),
+                        output: Some(10),
+                        ..Default::default()
+                    }),
+                    ChatDelta::Finished {
+                        reason: StopReason::Failed {
+                            code: "timeout".into(),
+                        },
+                    },
+                ],
+                stop: StopReason::Failed {
+                    code: "timeout".into(),
+                },
+                metrics: Default::default(),
+            }
+        } else {
+            let mut deltas = final_response("done", Some((100, 20)));
+            deltas.push(ChatDelta::Finished {
+                reason: StopReason::Complete,
+            });
+            StreamOutcome {
+                deltas,
+                stop: StopReason::Complete,
+                metrics: Default::default(),
+            }
+        };
+        std::future::ready(outcome)
+    };
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        RecordingHost::new(),
+        RecordingExecutor::new(),
+        stream_one,
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(summary.usage.output, Some(20));
+    assert_eq!(summary.billing.output, Some(30));
+}
+
+/// 半截流若已出现工具输入，或零输出超时，均不在 Agent Loop 层重复重试。
+#[tokio::test]
+async fn partial_stream_retry_skips_tool_input_and_zero_output_and_caps_budget() {
+    let fixture = Fixture::new("partial-retry-gates");
+    // 1. 已出现工具输入：绝不重试（1 次即失败）。
+    let tool_script = Script::new(
+        vec![vec![
+            ChatDelta::Part(PartDelta {
+                kind: PartKind::Text,
+                text: "calling tool".into(),
+                metadata: None,
+            }),
+            ChatDelta::ToolInputStarted {
+                call_id: "c1".into(),
+                name: "write".into(),
+                ordinal: 0,
+            },
+        ]],
+        StopReason::Failed {
+            code: "timeout".into(),
+        },
+    );
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        RecordingHost::new(),
+        RecordingExecutor::new(),
+        tool_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(
+        summary.outcome,
+        TurnOutcome::Failed {
+            code: "timeout".into()
+        }
+    );
+    assert_eq!(tool_script.request_count(), 1);
+
+    // 2. 零输出超时：传输层已重试过，Agent Loop 不二次重试（1 次即失败）。
+    let empty_script = Script::new(
+        vec![vec![]],
+        StopReason::Failed {
+            code: "timeout".into(),
+        },
+    );
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        RecordingHost::new(),
+        RecordingExecutor::new(),
+        empty_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(
+        summary.outcome,
+        TurnOutcome::Failed {
+            code: "timeout".into()
+        }
+    );
+    assert_eq!(empty_script.request_count(), 1);
+
+    // 3. 连续半截流超时：只重试 1 次（总计 2 次请求）后失败。
+    let repeat_script = Script::new(
+        vec![vec![ChatDelta::Part(PartDelta {
+            kind: PartKind::Text,
+            text: "partial".into(),
+            metadata: None,
+        })]],
+        StopReason::Failed {
+            code: "timeout".into(),
+        },
+    );
+    let summary = run_agent_turn(
+        context(fixture.path()),
+        RecordingHost::new(),
+        RecordingExecutor::new(),
+        repeat_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(
+        summary.outcome,
+        TurnOutcome::Failed {
+            code: "timeout".into()
+        }
+    );
+    assert_eq!(repeat_script.request_count(), 2);
+
+    // 4. 预算已耗尽时不得再触发半截流重试（1 次即失败）。
+    let budget_script = Script::new(
+        vec![vec![
+            ChatDelta::Part(PartDelta {
+                kind: PartKind::Text,
+                text: "partial".into(),
+                metadata: None,
+            }),
+            ChatDelta::Usage(Usage {
+                input: Some(1000),
+                output: Some(10),
+                ..Default::default()
+            }),
+        ]],
+        StopReason::Failed {
+            code: "request failed: unexpected eof".into(),
+        },
+    );
+    let summary = run_agent_turn(
+        context(fixture.path()).with_token_budget(Some(1000)),
+        RecordingHost::new(),
+        RecordingExecutor::new(),
+        budget_script.stream_one(),
+        no_cancel(),
+    )
+    .await;
+    assert_eq!(
+        summary.outcome,
+        TurnOutcome::Failed {
+            code: "request failed: unexpected eof".into()
+        }
+    );
+    assert_eq!(budget_script.request_count(), 1);
+}
+
 /// 同响应两工具不会并发：执行与 ack 严格交替。
 #[tokio::test]
 async fn multiple_calls_in_one_response_never_overlap() {

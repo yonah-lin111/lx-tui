@@ -31,11 +31,11 @@ pub use connect::{
 pub use oauth::ensure_connect_oauth_fresh;
 pub use pricing::ModelPricing;
 
-/// 默认流式空闲超时（毫秒），对齐 codex 的 5 分钟。
-///
-/// 60s 对大上下文预填充和慢供应商太短：最新子 agent session 里就有一次
-/// 685k input tokens 的预填充被 60s 空闲超时直接杀掉（`error_code=timeout`）。
-pub const DEFAULT_STREAM_IDLE_TIMEOUT_MS: u64 = 300_000;
+/// 默认首字节超时（毫秒），对齐 OpenCode `headerTimeout` / Codex 的 5 分钟。
+pub const DEFAULT_FIRST_BYTE_TIMEOUT_MS: u64 = 300_000;
+
+/// 默认流式空闲超时（毫秒），对齐 OpenCode `chunkTimeout` 的 15 分钟（容忍长思考与 Gemini 整块工具参数）。
+pub const DEFAULT_STREAM_IDLE_TIMEOUT_MS: u64 = 900_000;
 
 /// 默认内置的 Exa API Key（复制自 lx-agent `ai.webSearch.exaApiKey`）。
 pub const DEFAULT_EXA_API_KEY: &str = "515df894-bc88-4bee-a2ff-f20451c63516";

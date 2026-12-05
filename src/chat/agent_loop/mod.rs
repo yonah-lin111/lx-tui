@@ -43,7 +43,10 @@ pub use cwd_switch::{ChangeDirectoryHostOutcome, ChangeDirectoryTrigger};
 mod hooks;
 mod summary;
 pub use summary::{TurnSummary, TurnThroughput};
-use summary::{accumulate_step_throughput, add_usage, assistant_text, model_stop, step_usage};
+use summary::{
+    accumulate_step_throughput, add_usage, assistant_text, complete_turn, failed_turn,
+    interrupted_turn, model_stop, step_usage,
+};
 mod executor;
 mod ready_calls;
 mod sandbox_decision;
@@ -491,6 +494,7 @@ where
     // Stop / SubagentStop Hook 状态：记录是否处于续写中及连续拦截次数（硬上限 5）。
     let mut stop_hook_active = false;
     let mut consecutive_stop_blocks: u8 = 0;
+    let mut consecutive_partial_retries: u32 = 0;
     let mut model_attempt_number: u32 = 0;
     // 不设步数/调用数上限：子 agent 靠自动压缩控制上下文，主会话靠用户停止与
     // `/compact`。这里只保留取消、协议错误与连续畸形参数熔断三类终止条件。
@@ -526,6 +530,7 @@ where
                         usage = Usage::default();
                         throughput = TurnThroughput::default();
                         consecutive_malformed_steps = 0;
+                        consecutive_partial_retries = 0;
                     }
                     for input in inputs {
                         context.push_steer_input(input);
@@ -590,9 +595,31 @@ where
                 return interrupted_turn(usage, billing, throughput);
             }
             StopReason::Failed { code } => {
-                return failed_turn(code.clone(), usage, billing, throughput);
+                match summary::maybe_retry_partial_stream(
+                    &outcome.deltas,
+                    code,
+                    budget_exhausted,
+                    &mut consecutive_partial_retries,
+                    cancel.clone(),
+                )
+                .await
+                {
+                    Some(true) => {
+                        if let Some(reminder) = budget_reminder {
+                            context.push_user_context(reminder);
+                        }
+                        continue;
+                    }
+                    Some(false) => {
+                        hooks::fire_interrupt_if_main(&mut host, &context).await;
+                        return interrupted_turn(usage, billing, throughput);
+                    }
+                    None => return failed_turn(code.clone(), usage, billing, throughput),
+                }
             }
-            StopReason::Complete => {}
+            StopReason::Complete => {
+                consecutive_partial_retries = 0;
+            }
         }
         let stop = model_stop(&outcome.deltas);
         let truncated_tool_calls = stop == Some(ModelStepStop::TruncatedToolCalls);
@@ -970,27 +997,4 @@ where
             context.push_user_context(reminder);
         }
     }
-}
-
-fn complete_turn(usage: Usage, billing: Usage, throughput: TurnThroughput) -> TurnSummary {
-    TurnSummary::complete(usage)
-        .with_billing(billing)
-        .with_throughput(throughput)
-}
-
-fn interrupted_turn(usage: Usage, billing: Usage, throughput: TurnThroughput) -> TurnSummary {
-    TurnSummary::interrupted(usage)
-        .with_billing(billing)
-        .with_throughput(throughput)
-}
-
-fn failed_turn(
-    code: impl Into<String>,
-    usage: Usage,
-    billing: Usage,
-    throughput: TurnThroughput,
-) -> TurnSummary {
-    TurnSummary::failed(code, usage)
-        .with_billing(billing)
-        .with_throughput(throughput)
 }

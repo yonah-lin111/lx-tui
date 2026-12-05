@@ -518,6 +518,13 @@ fn is_first_output_delta(delta: &ChatDelta) -> bool {
     }
 }
 
+/// 有效首字节超时：默认封顶 300s（卡死尽快零输出重试），用户调小 `idle_timeout` 时同步缩小。
+pub(super) fn effective_first_byte_timeout(idle_timeout: Duration) -> Duration {
+    idle_timeout.min(Duration::from_millis(
+        crate::config::ai::DEFAULT_FIRST_BYTE_TIMEOUT_MS,
+    ))
+}
+
 // 同上：与 stream_once 保持一一对应，避免额外抽象层。
 #[allow(clippy::too_many_arguments)]
 async fn stream_once_inner(
@@ -555,9 +562,10 @@ async fn stream_once_inner(
     for (name, value) in &built.headers {
         builder = builder.header(name.as_str(), value.as_str());
     }
-    // 首字节也按空闲超时处理（不是整请求总时长）：大上下文预填充可能长时间没有
-    // 任何 SSE 字节，但一旦开始流式输出，持续产出不应被一个固定总时长杀掉。
-    let first_byte_timeout = idle_timeout;
+    // 首字节超时封顶 300s（对齐 OpenCode headerTimeout），卡死时可尽快触发零输出重试；
+    // 用户显式调小 `streamIdleTimeoutMs` 时首字节与流空闲同步缩小。
+    // 一旦收到响应头进入流，chunk 间空闲超时使用完整的 `idle_timeout`（默认 900s）。
+    let first_byte_timeout = effective_first_byte_timeout(idle_timeout);
     let response = tokio::select! {
         response = tokio::time::timeout(
             first_byte_timeout,
