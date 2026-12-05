@@ -1208,3 +1208,88 @@ async fn sandbox_view_assets_support_scroll_capabilities_reason_and_warnings() {
     );
     service.shutdown();
 }
+
+#[tokio::test]
+async fn model_select_fuzzy_filter_assets_and_i18n_are_wired() {
+    let (service, _events, _dir) = start("model-fuzzy-select").await;
+    let port = service.port();
+
+    let web_js = body(&request(port, &get("/web.js")).await).to_string();
+    for symbol in [
+        "function lxFuzzyScore",
+        "function filterSelectOptions",
+        "SELECT_OPTIONS_CONFIG",
+        "select-menu-searchable",
+        "select-search-wrap",
+        "select-search",
+        "select-options",
+        "select-empty",
+        "setSearchPlaceholder",
+        "setEmptyText",
+    ] {
+        assert!(web_js.contains(symbol), "web.js missing symbol: {symbol}");
+    }
+
+    let models_js = body(&request(port, &get("/settings_models.js")).await).to_string();
+    assert_eq!(
+        models_js.matches("searchable: true").count(),
+        3,
+        "settings_models.js must enable searchable on defaultModel, titleModel, and recapModel"
+    );
+    assert!(
+        models_js.contains("setSearchPlaceholder") && models_js.contains("setEmptyText"),
+        "settings_models.js refreshes searchable select i18n"
+    );
+
+    let connect_js = body(&request(port, &get("/settings_connect.js")).await).to_string();
+    assert!(
+        connect_js.contains("searchTerms:"),
+        "settings_connect.js attaches searchTerms for model options"
+    );
+
+    let subagents_js = body(&request(port, &get("/settings_subagents.js")).await).to_string();
+    assert!(
+        subagents_js.contains("searchable: true")
+            && subagents_js.contains("searchTerms:")
+            && subagents_js.contains("setSearchPlaceholder")
+            && subagents_js.contains("setEmptyText"),
+        "settings_subagents.js enables searchable model select with searchTerms and i18n refresh"
+    );
+
+    let settings_css = body(&request(port, &get("/settings.css")).await).to_string();
+    for selector in [
+        ".select-menu-searchable",
+        ".select-search-wrap",
+        ".select-search",
+        ".select-options",
+        ".select-empty",
+    ] {
+        assert!(
+            settings_css.contains(selector),
+            "settings.css missing selector: {selector}"
+        );
+    }
+
+    let theme_css = body(&request(port, &get("/theme.css")).await).to_string();
+    for selector in [
+        "html[data-theme=\"glass\"] .select-menu-searchable",
+        "html[data-theme=\"glass\"] .select-search-wrap",
+        "html[data-theme=\"glass\"] .select-search",
+        "html[data-theme=\"glass\"] .select-options",
+        "html[data-theme=\"glass\"] .select-options .seg-pill",
+    ] {
+        assert!(
+            theme_css.contains(selector),
+            "theme.css missing glass selector: {selector}"
+        );
+    }
+
+    let i18n_dict_js = body(&request(port, &get("/i18n_dict.js")).await).to_string();
+    assert!(
+        i18n_dict_js.contains("'Filter models…': '筛选模型…'")
+            && i18n_dict_js.contains("'No matching models': '无匹配模型'"),
+        "i18n_dict.js contains fuzzy model select translations"
+    );
+
+    service.shutdown();
+}

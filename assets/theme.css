@@ -408,6 +408,28 @@ html[data-theme="glass"] .select-menu .seg-pill {
   transition: transform .34s var(--spring-ease), height .34s var(--spring-ease), opacity .18s ease;
   will-change: transform, height;
 }
+html[data-theme="glass"] .select-menu-searchable { padding: 0; }
+html[data-theme="glass"] .select-search-wrap {
+  padding: 6px 6px 5px;
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+}
+html[data-theme="glass"] .select-search {
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .06);
+}
+html[data-theme="glass"] .select-options { padding: 5px; }
+html[data-theme="glass"] .select-options .seg-pill {
+  top: 0;
+  bottom: auto;
+  left: 5px;
+  right: 5px;
+  width: auto;
+  height: 0;
+  border-radius: 9px;
+  transition: transform .34s var(--spring-ease), height .34s var(--spring-ease), opacity .18s ease;
+  will-change: transform, height;
+}
 html[data-theme="glass"] .input-action { border-radius: 999px; }
 
 /* 时间范围与视图内小 tab：与顶栏共用滑块交互，容器与指示块统一胶囊圆角。 */
