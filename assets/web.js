@@ -98,6 +98,8 @@ function createSelect(host, config) {
   let query = '';
   let active = 0;
   let opened = false;
+  let searchComposing = false;
+  let searchCompositionEndedAt = 0;
 
   const recomputeVisible = () => {
     visibleOptions = searchable ? filterSelectOptions(options, query) : options.slice();
@@ -164,6 +166,8 @@ function createSelect(host, config) {
     opened = false;
     menu.classList.add('hidden');
     button.setAttribute('aria-expanded', 'false');
+    searchComposing = false;
+    searchCompositionEndedAt = 0;
     if (searchable) {
       query = '';
       if (searchInput) { searchInput.value = ''; }
@@ -193,6 +197,8 @@ function createSelect(host, config) {
     opened = true;
     menu.classList.remove('hidden');
     button.setAttribute('aria-expanded', 'true');
+    searchComposing = false;
+    searchCompositionEndedAt = 0;
     if (searchable) {
       query = '';
       if (searchInput) { searchInput.value = ''; }
@@ -234,8 +240,6 @@ function createSelect(host, config) {
     // 追踪 IME 组合输入态：拼音输入法输入英文后按 Enter 上屏时，绝不立即触发选中。
     // macOS Safari/WebKit 在 compositionend 之后同帧仍可能补发一次 isComposing=false 的 Enter keydown，
     // 通过短时间戳窗口忽略这一下上屏回车，下一次正常按 Enter 再选中模型。
-    let searchComposing = false;
-    let searchCompositionEndedAt = 0;
     searchInput.addEventListener('compositionstart', () => {
       searchComposing = true;
     });
@@ -247,7 +251,12 @@ function createSelect(host, config) {
       active = 0;
       renderMenu(false);
     });
-    searchInput.addEventListener('input', () => {
+    searchInput.addEventListener('blur', () => {
+      searchComposing = false;
+      searchCompositionEndedAt = 0;
+    });
+    searchInput.addEventListener('input', (evt) => {
+      if (searchComposing || (evt && evt.isComposing)) { return; }
       query = searchInput.value || '';
       recomputeVisible();
       active = 0;
@@ -581,7 +590,7 @@ function refreshWebShellLabels() {
 
 // ===== 分段指示块：顶栏、视图内小 tab、侧栏、列表与下拉菜单共用选中态滑动逻辑 =====
 // 顶栏的 pill 已在 HTML 中；其余分组在启动时注入 .seg-pill，只锁定当前选中项，不随 hover/focus 漂移。
-const SELECT_MENU_CONFIG = {selector: '.select-menu', item: '.select-option', active: '.select-option.active', vertical: true};
+const SELECT_MENU_CONFIG = {selector: '.select-menu:not(.select-menu-searchable)', item: '.select-option', active: '.select-option.active', vertical: true};
 const SELECT_OPTIONS_CONFIG = {selector: '.select-options', item: '.select-option', active: '.select-option.active', vertical: true, fallback: false};
 const SEGMENT_GROUPS = [
   {selector: '.web-tabs', item: '.web-tab', active: '.web-tab.active'},

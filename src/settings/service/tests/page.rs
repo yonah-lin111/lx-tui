@@ -1218,6 +1218,7 @@ async fn model_select_fuzzy_filter_assets_and_i18n_are_wired() {
     for symbol in [
         "function lxFuzzyScore",
         "function filterSelectOptions",
+        "selector: '.select-menu:not(.select-menu-searchable)'",
         "SELECT_OPTIONS_CONFIG",
         "select-menu-searchable",
         "select-search-wrap",
@@ -1228,11 +1229,19 @@ async fn model_select_fuzzy_filter_assets_and_i18n_are_wired() {
         "setEmptyText",
         "compositionstart",
         "compositionend",
+        "searchComposing = false",
+        "searchCompositionEndedAt = 0",
+        "searchInput.addEventListener('blur'",
+        "if (searchComposing || (evt && evt.isComposing))",
         "evt.isComposing",
         "evt.keyCode === 229",
     ] {
         assert!(web_js.contains(symbol), "web.js missing symbol: {symbol}");
     }
+    assert!(
+        !web_js.contains("selector: '.select-menu',"),
+        "SELECT_MENU_CONFIG must exclude .select-menu-searchable so Glass pills never overlay the search box"
+    );
 
     let models_js = body(&request(port, &get("/settings_models.js")).await).to_string();
     assert_eq!(
