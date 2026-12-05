@@ -123,7 +123,7 @@ pub(super) fn compute_reference_budget_chars(
     context_limit: Option<u64>,
     fixed_prompt_chars: usize,
 ) -> usize {
-    let Some(limit) = context_limit else {
+    let Some(limit) = context_limit.filter(|value| *value > 0) else {
         return DEFAULT_REFERENCE_CHARS;
     };
     let fixed_tokens = fixed_prompt_chars.div_ceil(CHARS_PER_TOKEN) as u64;
@@ -232,10 +232,14 @@ pub(super) fn build_reference(input: ReferenceInput<'_>) -> String {
         }
     }
 
-    // ── Level 2：整条消息边界裁剪（永不切碎 XML，永不丢弃当前 QA 锚点） ──
+    // ── Level 2：整条消息边界裁剪（永不切碎 XML，优先保护整个锚点 QA 轮次） ──
+    // 1) 先裁非锚点主历史（严格早于锚点轮次，顶部截断标记语义准确）；
     let mut omitted_main = 0usize;
     while total_chars > budget {
-        let Some(pos) = main_entries.iter().position(|entry| !entry.is_anchor) else {
+        let Some(pos) = main_entries
+            .iter()
+            .position(|entry| !entry.is_anchor && !entry.is_anchor_turn)
+        else {
             break;
         };
         let removed = main_entries.remove(pos);
@@ -246,6 +250,7 @@ pub(super) fn build_reference(input: ReferenceInput<'_>) -> String {
         }
         omitted_main += 1;
     }
+    // 2) 若仍超预算，再裁旧 BTW 旁路历史，确保锚点 QA 的助手回复先于旧旁路历史被保留；
     let mut omitted_btw = 0usize;
     while total_chars > budget && !btw_entries.is_empty() {
         let removed = btw_entries.remove(0);
@@ -254,6 +259,18 @@ pub(super) fn build_reference(input: ReferenceInput<'_>) -> String {
             total_chars = total_chars.saturating_add(52);
         }
         omitted_btw += 1;
+    }
+    // 3) 极端兜底：仅当非锚点主历史与全部 BTW 历史均已清空仍超预算时，才允许裁剪锚点轮内非锚点条目。
+    while total_chars > budget {
+        let Some(pos) = main_entries.iter().position(|entry| !entry.is_anchor) else {
+            break;
+        };
+        let removed = main_entries.remove(pos);
+        total_chars = total_chars.saturating_sub(removed.char_len());
+        if omitted_main == 0 {
+            total_chars = total_chars.saturating_add(52);
+        }
+        omitted_main += 1;
     }
 
     // ── XML 组装（保证所有开闭标签完整） ──
@@ -296,7 +313,7 @@ fn render_compact_summary(summary: &CompactSummaryRef<'_>) -> String {
     format!(
         "<compact-summary model=\"{}\">\n{}\n</compact-summary>\n",
         escape_xml(summary.model_label),
-        summary.summary_text.trim()
+        neutralize_btw_wrapper_tags(summary.summary_text.trim())
     )
 }
 
@@ -323,16 +340,13 @@ fn build_entries(
             if part.kind != "text" {
                 continue;
             }
-            header_and_text.push_str(&clip(&part.content, MAX_MESSAGE_CHARS));
+            let clipped = clip(&part.content, MAX_MESSAGE_CHARS);
+            header_and_text.push_str(&neutralize_btw_wrapper_tags(&clipped));
             header_and_text.push('\n');
         }
         if message.role == "assistant" && message.status != "complete" {
             if message.status == "failed"
-                && let Some(code) = message
-                    .error_code
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|c| !c.is_empty())
+                && let Some(code) = message.error_code.as_deref().and_then(sanitize_status_code)
             {
                 header_and_text.push_str(&format!("[status: failed ({code})]\n"));
             } else {
@@ -368,11 +382,12 @@ fn build_entries(
                     })
                     .unwrap_or_else(|| "(no result)".to_string());
                 let compact_line = format!("[tool {} {}]\n", tool.name, tool.status);
+                let clipped_body = clip(&body, MAX_TOOL_RESULT_CHARS);
                 let full_block = format!(
                     "[tool {} {}]\n{}\n",
                     tool.name,
                     tool.status,
-                    clip(&body, MAX_TOOL_RESULT_CHARS)
+                    neutralize_btw_wrapper_tags(&clipped_body)
                 );
                 let compact_chars = compact_line.chars().count();
                 let full_chars = full_block.chars().count();
@@ -428,220 +443,44 @@ pub(super) fn escape_xml(text: &str) -> String {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::db::chat::{ChatPart, ToolCallRecord};
-
-    fn msg(
-        id: &str,
-        seq: i64,
-        turn: i64,
-        role: &str,
-        status: &str,
-        text: &str,
-        tools: Vec<ToolCallRecord>,
-    ) -> ChatMessage {
-        ChatMessage {
-            external_id: id.into(),
-            sequence: seq,
-            turn_index: turn,
-            kind: "chat".into(),
-            role: role.into(),
-            status: status.into(),
-            model_provider: None,
-            model_id: None,
-            variant: None,
-            stop_reason: None,
-            error_code: (status == "failed").then(|| "timeout".into()),
-            input_tokens: None,
-            output_tokens: None,
-            cache_read_tokens: None,
-            cache_write_tokens: None,
-            created_at_ms: 0,
-            completed_at_ms: None,
-            user_shell: None,
-            subagent_reports: None,
-            attachments: Vec::new(),
-            parts: vec![ChatPart {
-                position: 0,
-                kind: "text".into(),
-                content: text.into(),
-                provider_metadata_json: None,
-                started_at_ms: None,
-                ended_at_ms: None,
-                completed_at_ms: None,
-            }],
-            tools,
-            turn_stats: Default::default(),
-            turn_context: None,
+/// 中和可能提前闭合 `/btw` 外层 XML 边界的字面量闭合标签，同时保留普通代码/Markdown 内容。
+fn neutralize_btw_wrapper_tags(text: &str) -> String {
+    const CLOSING_TAGS: [(&str, &str); 5] = [
+        ("</btw-context>", "&lt;/btw-context&gt;"),
+        ("</main-reference>", "&lt;/main-reference&gt;"),
+        ("</compact-summary>", "&lt;/compact-summary&gt;"),
+        ("</btw-history>", "&lt;/btw-history&gt;"),
+        ("</agent-reference>", "&lt;/agent-reference&gt;"),
+    ];
+    let mut out = text.to_string();
+    for (needle, replacement) in CLOSING_TAGS {
+        if out.contains(needle) {
+            out = out.replace(needle, replacement);
         }
     }
-
-    fn heavy_tool(idx: usize) -> ToolCallRecord {
-        ToolCallRecord {
-            call_id: format!("call-{idx}"),
-            message_id: "a".into(),
-            name: "read".into(),
-            arguments_json: r#"{"path":"src/lib.rs"}"#.into(),
-            position: idx as i64,
-            status: "completed".into(),
-            result_json: Some("R".repeat(2000)),
-            error_text: None,
-            started_at_ms: 0,
-            completed_at_ms: Some(1),
-            duration_ms: Some(1),
-            model_output: Some(format!("TOOL_OUT_{idx}_") + &"X".repeat(1900)),
-        }
-    }
-
-    #[test]
-    fn compute_reference_budget_scales_with_context_limit() {
-        assert_eq!(
-            compute_reference_budget_chars(None, 2_000),
-            DEFAULT_REFERENCE_CHARS
-        );
-        assert_eq!(
-            compute_reference_budget_chars(Some(1_048_576), 4_000),
-            MAX_REFERENCE_CHARS
-        );
-        let mid = compute_reference_budget_chars(Some(32_768), 4_000);
-        assert!(
-            (MIN_REFERENCE_CHARS..MAX_REFERENCE_CHARS).contains(&mid),
-            "32K budget should be ~55K chars: {mid}"
-        );
-        let small = compute_reference_budget_chars(Some(4_096), 4_000);
-        assert!(
-            (FLOOR_REFERENCE_CHARS..MIN_REFERENCE_CHARS).contains(&small),
-            "4K budget should scale proportionally above floor: {small}"
-        );
-        let tiny = compute_reference_budget_chars(Some(2_048), 4_000);
-        assert_eq!(tiny, FLOOR_REFERENCE_CHARS);
-    }
-
-    #[test]
-    fn build_reference_applies_level1_tool_compaction_before_dropping_dialogue() {
-        let m0 = msg("u0", 0, 0, "user", "complete", "QUESTION_ONE", Vec::new());
-        let m1 = msg(
-            "a0",
-            1,
-            0,
-            "assistant",
-            "complete",
-            "ANSWER_ONE",
-            (0..30).map(heavy_tool).collect(),
-        );
-        let m2 = msg("u1", 2, 1, "user", "complete", "QUESTION_TWO", Vec::new());
-        let m3 = msg(
-            "a1",
-            3,
-            1,
-            "assistant",
-            "failed",
-            "PARTIAL_TWO",
-            (30..80).map(heavy_tool).collect(),
-        );
-        let m4 = msg("u2", 4, 2, "user", "complete", "继续执行", Vec::new());
-        let refs = [&m0, &m1, &m2, &m3, &m4];
-        let empty = HashMap::new();
-
-        // 1M 窗口：预算 512 KiB → 100% 无损保留全部对话与工具输出。
-        let full = build_reference(ReferenceInput {
-            parent_session_id: "sess-1",
-            qa_anchor_id: "u2",
-            anchor_turn_index: 2,
-            answerer_label: "lx",
-            main_messages: &refs,
-            main_compact: None,
-            references: &[],
-            btw_messages: &[],
-            btw_labels: &empty,
-            btw_compact: None,
-            context_limit: Some(1_048_576),
-            fixed_prompt_chars: 4_000,
-        });
-        assert!(full.starts_with("<btw-context "));
-        assert!(full.ends_with("</btw-context>"));
-        assert!(!full.contains("<btw-context-truncated"));
-        assert!(full.contains("QUESTION_ONE"));
-        assert!(full.contains("TOOL_OUT_0_"));
-        assert!(full.contains("[status: failed (timeout)]"));
-        assert!(full.contains("继续执行"));
-
-        // 32K 小窗口：预算 ~55K < 总长 ~160K → Level 1 折叠工具，0 条消息丢失，全部正文 100% 保留。
-        let compacted = build_reference(ReferenceInput {
-            parent_session_id: "sess-1",
-            qa_anchor_id: "u2",
-            anchor_turn_index: 2,
-            answerer_label: "lx",
-            main_messages: &refs,
-            main_compact: None,
-            references: &[],
-            btw_messages: &[],
-            btw_labels: &empty,
-            btw_compact: None,
-            context_limit: Some(32_768),
-            fixed_prompt_chars: 4_000,
-        });
-        assert!(compacted.starts_with("<btw-context "));
-        assert!(compacted.ends_with("</btw-context>"));
-        assert!(
-            !compacted.contains("<btw-context-truncated"),
-            "Level 1 折叠工具后足够装下，不应丢弃任何对话消息"
-        );
-        for needle in [
-            "QUESTION_ONE",
-            "ANSWER_ONE",
-            "QUESTION_TWO",
-            "PARTIAL_TWO",
-            "继续执行",
-            "[tool read completed]",
-        ] {
-            assert!(compacted.contains(needle), "missing {needle}");
-        }
-        assert!(
-            !compacted.contains("TOOL_OUT_0_"),
-            "最老轮次工具输出应被折叠为单行摘要"
-        );
-    }
-
-    #[test]
-    fn build_reference_level2_drops_whole_non_anchor_messages_and_keeps_valid_xml() {
-        let long_a = format!("OLD_MSG_A_{}", "A".repeat(3_500));
-        let long_b = format!("OLD_MSG_B_{}", "B".repeat(3_500));
-        let m0 = msg("u0", 0, 0, "user", "complete", &long_a, Vec::new());
-        let m1 = msg("a0", 1, 0, "assistant", "complete", &long_b, Vec::new());
-        let m2 = msg(
-            "u1",
-            2,
-            1,
-            "user",
-            "complete",
-            "ANCHOR_QUESTION",
-            Vec::new(),
-        );
-        let refs = [&m0, &m1, &m2];
-        let empty = HashMap::new();
-
-        let trimmed = build_reference(ReferenceInput {
-            parent_session_id: "sess-1",
-            qa_anchor_id: "u1",
-            anchor_turn_index: 1,
-            answerer_label: "lx",
-            main_messages: &refs,
-            main_compact: None,
-            references: &[],
-            btw_messages: &[],
-            btw_labels: &empty,
-            btw_compact: None,
-            context_limit: Some(4_096),
-            fixed_prompt_chars: 4_000,
-        });
-        assert!(trimmed.starts_with("<btw-context "));
-        assert!(trimmed.contains("<main-reference>\n<btw-context-truncated omitted-messages=\""));
-        assert!(trimmed.contains("</main-reference>\n"));
-        assert!(trimmed.ends_with("</btw-context>"));
-        assert!(trimmed.contains("ANCHOR_QUESTION"), "锚点 QA 绝不可被裁剪");
-        assert!(!trimmed.contains("OLD_MSG_A_"), "最老消息应被整条丢弃");
-    }
+    out
 }
+
+/// 清洗失败状态行中的错误码：控制字符归一为空格、折叠首尾空白、限长并中和外层闭合标签。
+fn sanitize_status_code(raw: &str) -> Option<String> {
+    const MAX_STATUS_CODE_CHARS: usize = 200;
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let capped = if trimmed.chars().count() > MAX_STATUS_CODE_CHARS {
+        let mut s: String = trimmed.chars().take(MAX_STATUS_CODE_CHARS).collect();
+        s.push_str("...");
+        s
+    } else {
+        trimmed.to_string()
+    };
+    Some(neutralize_btw_wrapper_tags(&capped))
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,6 @@
 # lx 重启后 Agent 上下文丢失与 `/btw` 参考上下文截断修复设计
 
-> 状态：待用户审核确认（确认后按 [task.md](task.md) 分阶段执行）
+> 状态：已完成实现、验证与代码评审修复（详见 [task.md](task.md)、[verification.md](verification.md)、[review.md](review.md)）
 > 关联任务：[task.md](task.md)
 > 问题触发位置：`src/ui/main_content/lx/`（用户侧观测入口与 `/btw` 面板），核心修复落在 `src/chat/context/`、`src/chat/compact.rs`、`src/chat/btw.rs`、`src/event/chat/subagent/context.rs`、`src/chat/agent/exec/subagent/context.rs`
 > 复现会话证据：`~/.lx-t-dev/db/lx.db` 主会话 `sess-18ee390da71899e0-50` 及其 `/btw` 子会话 `sess-18ee3c6018f10818-4e`
@@ -151,34 +151,54 @@
 /// 历史轮次因运行错误/超时失败（`failed`）后注入下一轮的英文引导标记。
 ///
 /// 原因码经 XML 属性转义；无原因码时省略 `reason` 属性。
+/// 失败轮次原因码在 XML 转义前的最大字符数，防止异常长错误反复膨胀后续重放。
+const MAX_TURN_FAILED_REASON_CHARS: usize = 200;
+
 pub fn format_turn_failed_marker(error_code: Option<&str>) -> String {
-    let reason = error_code
-        .map(str::trim)
-        .filter(|code| !code.is_empty())
-        .map(escape_xml_attr);
+    let reason = error_code.and_then(|raw| {
+        let normalized: String = raw
+            .chars()
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
+            .collect();
+        let trimmed = normalized.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let capped = if trimmed.chars().count() > MAX_TURN_FAILED_REASON_CHARS {
+            let mut s: String = trimmed.chars().take(MAX_TURN_FAILED_REASON_CHARS).collect();
+            s.push_str("...");
+            s
+        } else {
+            trimmed.to_string()
+        };
+        Some(escape_xml_attr(&capped))
+    });
     let open = match reason {
         Some(code) => format!("<turn_failed reason=\"{code}\">"),
         None => "<turn_failed>".to_string(),
     };
     format!(
         "{open}\n\
-         The previous turn failed before completion. Any tool calls shown above were already \
-         executed; do not repeat completed edits. Follow the new instructions below.\n\
-         </turn_failed>"
+The previous turn failed before completion. Any tool calls shown above were already \
+executed; do not repeat completed edits. Follow the new instructions below.\n\
+</turn_failed>"
     )
 }
 
 fn escape_xml_attr(text: &str) -> String {
-    text.chars()
-        .map(|ch| match ch {
-            '<' => '\u{2039}',
-            '>' => '\u{203A}',
-            '"' => '\'',
-            '&' => '\u{FF06}',
-            ch if ch.is_control() => ' ',
-            ch => ch,
-        })
-        .collect()
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            ch if ch.is_control() => out.push(' '),
+            ch => out.push(ch),
+        }
+    }
+    out
 }
 ```
 
@@ -548,44 +568,27 @@ let btw_compact = current_btw_seq.and_then(|cur_seq| {
    struct RenderedEntry {
        /// 是否为当前 QA 锚点消息（受保护：第 2 级裁剪永不丢弃）。
        is_anchor: bool,
-       /// 头部与对话正文（`[role]\n...` + 可选失败/中断尾注）。
+       /// 是否属于当前 QA 锚点所在轮次（Level 1 工具折叠靠后；Level 2 优先保护整个锚点轮次，先于旧 BTW 历史保留）。
+       is_anchor_turn: bool,
+       /// 头部与对话正文（`[role]\n...` + 可选失败/中断尾注；已中和字面量外层 XML 闭合标签）。
        header_and_text: String,
+       /// 预计算的 `header_and_text` 字符数。
+       header_and_text_chars: usize,
        /// 该消息内已终态工具（`completed`/`failed`）。
        tools: Vec<RenderedTool>,
        /// 当前是否已降级为单行工具摘要。
        tools_compacted: bool,
    }
-
-   impl RenderedEntry {
-       fn char_len(&self) -> usize {
-           let tools_len: usize = self
-               .tools
-               .iter()
-               .map(|t| {
-                   if self.tools_compacted {
-                       t.compact_chars
-                   } else {
-                       t.full_chars
-                   }
-               })
-               .sum();
-           self.header_and_text.chars().count() + tools_len + 1 // trailing '\n'
-       }
-
-       fn savings_if_compact_tools(&self) -> usize {
-           if self.tools_compacted || self.tools.is_empty() {
-               return 0;
-           }
-           self.tools
-               .iter()
-               .map(|t| t.full_chars.saturating_sub(t.compact_chars))
-               .sum()
-       }
-   }
    ```
-   - 同时对 `assistant.status ∈ {"interrupted", "failed"}` 的主历史消息追加一行状态说明 `[status: failed (timeout)]` / `[status: interrupted]`，让 `/btw` 明确知晓该轮未完成。
+   - 同时对 `assistant.status ∈ {"interrupted", "failed", "cancelled"}` 的主历史消息追加一行状态说明 `[status: failed (timeout)]` / `[status: interrupted]`（`error_code` 经控制字符归一、限长 200 字符与外层闭合标签中和），让 `/btw` 明确知晓该轮未完成。
+   - `compute_reference_budget_chars` 对 `context_limit` 过滤 `filter(|value| *value > 0)`，将 `None` 与 `Some(0)` 统一视作未知上限并回落到 `DEFAULT_REFERENCE_CHARS`（128 KiB）。
 
-3. **两级降级裁剪核心流程（`fit_reference_within_budget`）**：
+3. **两级降级裁剪核心流程（`build_reference` 内联实现）**：
+   - **Level 1（保正文、压旧工具）**：先折叠非锚点主轮工具 → 再折叠锚点主轮工具 → 再折叠 `<btw-history>` 工具，直到 `total_chars <= budget`。
+   - **Level 2（整条消息边界裁剪，三阶段顺序）**：
+     1. 先丢弃 `main_entries` 中非锚点轮次（`!is_anchor && !is_anchor_turn`）的最老消息，首次丢弃时预留约 52 字符给 `<btw-context-truncated omitted-messages="N"/>`；
+     2. 若仍超预算，再丢弃最老的 `btw_entries`（保护当前锚点 QA 的 `user` 与 `assistant` 回答先于旧旁路历史被保留）；
+     3. 极端兜底：仅当非锚点主历史与全部 `btw_entries` 均已清空仍超预算时，才允许裁剪锚点轮内非 `is_anchor` 条目。
    ```rust
    // 计算固定骨架开销（<btw-context> 开闭标签、<main-reference>/<btw-history> 标签、
    // <agent-reference> 区块、以及 <compact-summary> 摘要）。
@@ -676,23 +679,29 @@ let btw_compact = current_btw_seq.and_then(|cur_seq| {
 
 ## 6. 变更文件清单与行数控制
 
-| 文件路径 | 操作 | 改动前行数 | 预计改动后行数 | 职责说明 |
+| 文件路径 | 操作 | 改动前行数 | 实际改动后行数 | 职责说明 |
 |---|---|---:|---:|---|
-| `src/chat/agent/prompts.rs` | 修改 | 199 | ~230 | 新增 `format_turn_failed_marker` 与 XML 属性转义 |
-| `src/chat/context/mod.rs` | 修改（拆分） | 1006 | ~490 | 保留 `assemble`/`shrink_once`/图片裁剪，重导出 `replay` 公共项 |
-| `src/chat/context/replay.rs` | **新增** | 0 | ~530 | 迁入 `PlannedTurn`/`plan_turns`/`plan_turn`/`assistant_items`/`replay_pair` 等，新增 `is_replayable_assistant_status` 与 `turn_status_marker` |
-| `src/event/chat/subagent/context.rs` | 修改 | 972 | ~975 | 复用 `is_replayable_assistant_status` / `turn_status_marker`，补齐 `failed` 子轮回放 |
-| `src/chat/agent/exec/subagent/context.rs` | 修改 | 625 | ~628 | 同上，对齐 Exec 子 agent `failed` 子轮回放 |
-| `src/chat/compact.rs` | 修改（拆测试） | 990 | ~655 | `playable_messages` 与 `render_group`/`render_tool` 对齐 `failed`/`interrupted`；测试迁出 |
-| `src/chat/compact/tests.rs` | **新增** | 0 | ~420 | 迁入原 `compact.rs` 内联测试 + 新增 `failed`/`interrupted` 转写与工具过滤测试 |
-| `src/chat/btw.rs` | 修改（拆分） | 314 | ~210 | 接入父/子会话 `active_checkpoint`（含 QA 隔离校验），调用 `reference::build_reference` |
-| `src/chat/btw/reference.rs` | **新增** | 0 | ~290 | 动态预算计算 + `model_output` 优先 + 两级结构化降级裁剪 + 完整 XML 组装 |
-| `src/chat/context/tests/legacy.rs` | 修改 | 205 | ~280 | 更新旧排除断言为新回放语义，新增 `failed`/`interrupted`/零产出/`streaming` 隔离测试 |
-| `src/chat/context/tests/tools.rs` | 修改 | ~760 | ~790 | 更新 `tools_of_failed_turn_are_not_replayed` 为「已完成工具保留、未终态工具跳过 + `<turn_failed>`」 |
-| `src/chat/context/tests/roundtrip.rs` | 修改 | ~200 | ~220 | 更新 `resume_view_keeps_interrupted_tool_visible_but_not_replayed` 断言 |
-| `src/chat/btw/tests.rs` | 修改 | 393 | ~650 | 新增：动态预算（1M 无损、32K 一级折叠工具保正文、极小预算二级整条裁剪保 XML 与锚点）、父/子 `active_checkpoint` 与未来 QA 隔离测试 |
+| `src/chat/agent/prompts.rs` | 修改 | 199 | 254 | 新增 `format_turn_failed_marker`（控制字符归一、200 字符上限与标准 XML 实体转义） |
+| `src/chat/agent/tests/prompts.rs` | **新增** | 0 | 59 | `format_turn_failed_marker` 有/无原因码、XML 转义、纯控制字符与超长截断单测 |
+| `src/chat/context/mod.rs` | 修改（拆分） | 1006 | 584 | 保留 `assemble`/`shrink_once`/图片裁剪，重导出 `replay` 公共项 |
+| `src/chat/context/replay.rs` | **新增** | 0 | 474 | 迁入 `PlannedTurn`/`plan_turns`/`plan_turn`/`assistant_items`/`replay_pair` 等，新增 `is_replayable_assistant_status` 与 `turn_status_marker`，剥离空/纯空白失败占位 |
+| `src/event/chat/subagent/context.rs` | 修改 | 972 | 975 | 复用 `is_replayable_assistant_status` / `turn_status_marker`，补齐 `failed` 子轮回放与纯空白剥离 |
+| `src/chat/agent/exec/subagent/context.rs` | 修改 | 625 | 628 | 同上，对齐 Exec 子 agent `failed` 子轮回放与纯空白剥离 |
+| `src/chat/compact.rs` | 修改（拆测试） | 990 | 680 | `playable_messages` 与 `render_group`/`render_tool` 对齐 `failed`/`interrupted`；测试迁出 |
+| `src/chat/compact/tests.rs` | **新增** | 0 | 472 | 迁入原 `compact.rs` 内联测试 + 新增 `failed`/`interrupted` 转写与工具过滤测试 |
+| `src/chat/btw.rs` | 修改（拆分） | 314 | 254 | 接入父/子会话 `active_checkpoint`（含 QA 隔离校验），调用 `reference::build_reference` |
+| `src/chat/btw/reference.rs` | **新增** | 0 | 486 | 动态预算（含 `Some(0)` 过滤）+ `model_output` 优先 + 两级结构化降级（三阶段保护锚点轮）+ XML 闭合标签中和 |
+| `src/chat/btw/reference/tests.rs` | **新增** | 0 | 443 | 预算缩放、Level 1 锚点优先级、Level 2 锚点助手保护、`<btw-history>` 降级与 XML 中和单测 |
+| `src/chat/context/tests/legacy.rs` | 修改 | 205 | 328 | 更新旧排除断言，新增 `failed`/`interrupted`/零产出/纯空白/`streaming` 隔离测试 |
+| `src/chat/context/tests/tools.rs` | 修改 | ~760 | 867 | 更新 `tools_of_failed_turn_are_not_replayed` 为「已完成工具保留、未终态工具跳过 + `<turn_failed>`」 |
+| `src/chat/context/tests/roundtrip.rs` | 修改 | ~200 | 236 | 更新 `resume_view_keeps_interrupted_tool_visible_but_not_replayed` 断言 |
+| `src/chat/btw/tests.rs` | 修改 | 393 | 973 | 新增端到端 DB `/btw` 动态预算、Level 1/Level 2 降级与父/子 `active_checkpoint` QA 隔离测试 |
+| `src/event/chat/tests/subagent_failed_replay.rs` | **新增** | 0 | 255 | TUI 子 agent 零产出与含工具/部分正文 `failed` 轮次回放测试 |
+| `src/chat/agent/exec/tests/subagent_tests.rs` | 修改 | ~901 | 1046 | Exec 子 agent 零产出与含工具/部分正文 `failed` 轮次回放测试 |
+| `tests/restart_context_btw_verify.rs` | **新增** | 0 | 1083 | 跨模块 DB/协议/compact/btw 集成验证套件（V1–V4）与实网 DeepSeek `/btw` 验证（V10） |
+| `docs/feature/lx-restart-context-and-btw-truncation/{verification.md,review.md}` | **新增** | 0 | — | 10 项验证报告与 3 路评审整改报告 |
 
-所有生产文件均严格控制在 **≤ 980 行**（核心拆分文件 ~210–655 行），所有测试文件均 **< 800 行**，完全符合 `docs/standards/code-writing-standards.md`。
+所有生产文件均严格控制在 **≤ 975 行**（核心拆分文件 254–680 行），所有测试文件均 **< 1500 行**，生产实现与单元测试完全分离，完全符合 `docs/standards/code-writing-standards.md`。
 
 ---
 

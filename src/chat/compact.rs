@@ -81,8 +81,8 @@ impl CompactInput {
 
 /// 从已加载的会话消息里切出 `after_sequence` 之后的增量区间。
 ///
-/// 只纳入可回放的完整轮次（user 与 assistant 均 complete）与终态本地命令：
-/// 失败/中断/流中的轮次既不能压缩成“成功”，也不能凭空补全。
+/// 纳入可回放的非流式终态轮次（`user` 为 `complete`，`assistant` 为 `complete` / `interrupted` /
+/// `failed` / `cancelled`）与终态本地命令；失败/中断轮次会在转写中显式标注状态，流中轮次严格排除。
 pub fn incremental(messages: &[ChatMessage], after_sequence: Option<i64>) -> CompactInput {
     let start = after_sequence.map_or(i64::MIN, |sequence| sequence.saturating_add(1));
     let selected: Vec<ChatMessage> = playable_messages(messages)

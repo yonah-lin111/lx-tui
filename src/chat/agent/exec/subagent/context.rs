@@ -1,4 +1,4 @@
-//! 无头子轮上下文装配：已完成/被中断轮次回放、`<turn_aborted>` 标记、
+//! 无头子轮上下文装配：已完成/被中断/失败轮次回放、`<turn_aborted>` / `<turn_failed>` 标记、
 //! `RoleCapabilities` 能力裁剪与后续 `send_input` 的结构化信封。
 //!
 //! 由 [`super::ExecSubagentPool`] 的子轮启动路径调用；所有方法直接读写 Database，
@@ -16,7 +16,7 @@ use crate::db::Database;
 use crate::db::chat::PersistedInputItem;
 
 impl ExecSubagentPool {
-    /// 子轮请求：历史按已完成/被中断轮次回放（工具步骤与历史图片保留），末尾接当前输入。
+    /// 子轮请求：历史按已完成/被中断/失败轮次回放（工具步骤与历史图片保留），末尾接当前输入。
     // 子轮上下文需要工作区库、标识、角色、当前输入项与深度/预算护栏参数；保持显式传参比额外包装结构更直观。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn child_context(
@@ -156,9 +156,9 @@ impl ExecSubagentPool {
             }
             let mut assistant_items = crate::chat::context::assistant_items(assistant);
             if let Some(marker) = status_marker {
-                assistant_items.retain(
-                    |item| !matches!(item, ModelItem::AssistantText(text) if text.is_empty()),
-                );
+                assistant_items.retain(|item| {
+                    !matches!(item, ModelItem::AssistantText(text) if text.trim().is_empty())
+                });
                 assistant_items.push(ModelItem::UserText(marker));
             }
             items.extend(assistant_items);

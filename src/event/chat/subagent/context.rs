@@ -878,8 +878,9 @@ fn plan_child_historical_turns<'a>(
             &assistant.status,
             assistant.error_code.as_deref(),
         ) {
-            assistant_items
-                .retain(|item| !matches!(item, ModelItem::AssistantText(text) if text.is_empty()));
+            assistant_items.retain(
+                |item| !matches!(item, ModelItem::AssistantText(text) if text.trim().is_empty()),
+            );
             assistant_items.push(ModelItem::UserText(marker.clone()));
             if !assistant_text.is_empty() {
                 assistant_text.push('\n');

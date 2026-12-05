@@ -1,8 +1,19 @@
 # lx 重启后 Agent 上下文丢失与 `/btw` 参考上下文截断修复任务拆解
 
-> 状态：待用户审核确认（审核通过后按阶段逐项执行）
+> 状态：全部阶段（T0.1–T4.1 + 评审修复 R1）已完成并通过验证（详见 [verification.md](verification.md)、[review.md](review.md)）
 > 设计依据：[design.md](design.md)
 > 执行原则：遵循 TDD（先补复现测试，再改生产代码）；严格遵守单生产文件 ≤ 1000 行规范；每阶段完成后执行精确范围测试，全部完成后执行 `cargo fmt`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。
+
+## 完成进度总览
+
+- [x] **T0.1** 新增失败轮英文标记原语（`format_turn_failed_marker`，含控制字符归一、200 字符上限与标准 XML 实体转义）
+- [x] **T0.2** 拆分 `src/chat/context/replay.rs` 与公共终态原语
+- [x] **T1.1** 主会话历史回放支持 `failed` / `interrupted` 轮次及零产出/纯空白剥离
+- [x] **T1.2** TUI 与 Exec 子 Agent 历史回放对齐 `failed` 轮次（含零产出与含工具/部分正文场景）
+- [x] **T2.1** `/compact` 纳入 `failed` / `interrupted` 轮次并拆分 `src/chat/compact/tests.rs`
+- [x] **T3.1** `/btw` 动态预算（含 `Some(0)` 过滤）、两级结构化降级（三阶段保护锚点轮）与 XML 闭合标签中和（测试拆至 `src/chat/btw/reference/tests.rs`）
+- [x] **T3.2** `src/chat/btw.rs` 接入父/子会话 Compact 检查点（含 QA 隔离）与端到端 DB 测试
+- [x] **T4.1** 行数审查、格式化、Clippy、跨模块验证（V1–V10）与 3 路只读评审整改（[review.md](review.md)）
 
 ---
 
@@ -37,7 +48,7 @@
        )
    }
    ```
-3. `escape_xml_attr` 转义 `<`、`>`、`"`、`&` 及控制字符，防止错误码破坏 XML 标签。
+3. `escape_xml_attr` 转义 `<`、`>`、`"`、`'`、`&`（标准 XML 实体）并将控制字符归一为空格、折叠首尾空白并限长 200 字符，防止错误码破坏 XML 标签或膨胀重放。
 4. 在 `src/chat/agent/mod.rs` 重导出 `format_turn_failed_marker`（与 `SUBAGENT_TURN_ABORTED_MARKER` 同位置）。
 
 **验证**
@@ -248,7 +259,7 @@ cargo test app::update::chat::tests::compact
 cargo test chat::btw
 ```
 
-**完成标准**：`src/chat/btw/reference.rs` 行数 ~290 行，无 `unwrap`/`expect`，所有 XML 属性均转义。
+**完成标准**：`src/chat/btw/reference.rs` 行数 ≤ 500 行（单元测试独立拆分至 `src/chat/btw/reference/tests.rs`），无 `unwrap`/`expect`，所有 XML 属性均转义且中和字面量外层闭合标签。
 
 **依赖**：T0.2。
 

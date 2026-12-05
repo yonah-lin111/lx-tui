@@ -257,27 +257,48 @@ fn verify_v1_db_multi_turn_failure_crash_and_transport_wire_roundtrip() {
         "non-terminal tool must never be replayed"
     );
 
-    // 2. XML 转义失败标记与中断标记均已注入，已完成工具严格成对相邻。
+    // 2. XML 转义失败标记、中断标记、部分正文、已完成工具输出与当前提问均在位，工具严格成对相邻。
     let expected_t1_marker = format_turn_failed_marker(Some("timeout <upstream> \"504\""));
     assert!(expected_t1_marker.contains("&lt;upstream&gt; &quot;504&quot;"));
-    assert!(
-        items
-            .iter()
-            .filter_map(user_text_of)
-            .any(|text| text == expected_t1_marker)
-    );
-    assert!(
-        items
-            .iter()
-            .filter_map(user_text_of)
-            .any(|text| text == format_turn_failed_marker(Some("http 503")))
-    );
-    assert!(
-        items
-            .iter()
-            .filter_map(user_text_of)
-            .any(|text| text == SUBAGENT_TURN_ABORTED_MARKER)
-    );
+    for expected_user in [
+        "V1_T0_BASELINE",
+        "V1_T1_DECISION_TIMEOUT",
+        "V1_T2_ZERO_OUTPUT_503",
+        "V1_T3_CRASHED_TURN",
+        "V1_CURRENT_FOLLOWUP",
+        expected_t1_marker.as_str(),
+        &format_turn_failed_marker(Some("http 503")),
+        SUBAGENT_TURN_ABORTED_MARKER,
+    ] {
+        assert!(
+            items
+                .iter()
+                .filter_map(user_text_of)
+                .any(|text| text == expected_user),
+            "missing user/marker item: {expected_user}"
+        );
+    }
+    for expected_asst in ["V1_T0_ANSWER", "V1_T1_PARTIAL", "V1_T3_PARTIAL"] {
+        assert!(
+            items.iter().any(
+                |item| matches!(item, ModelItem::AssistantText(text) if text == expected_asst)
+            ),
+            "missing assistant text: {expected_asst}"
+        );
+    }
+    for (call, out) in [
+        ("call-t1-done", "READ_REPLAY_OK"),
+        ("call-t3-done", "SEARCH_HIT_PLAN_TURNS"),
+    ] {
+        assert!(
+            items.iter().any(|item| matches!(
+                item,
+                ModelItem::ToolResult { call_id, content, .. }
+                    if call_id == call && content.contains(out)
+            )),
+            "missing tool result {call}/{out}"
+        );
+    }
     for (idx, item) in items.iter().enumerate() {
         if let ModelItem::ToolResult { call_id, .. } = item {
             assert!(
@@ -313,6 +334,12 @@ fn verify_v1_db_multi_turn_failure_crash_and_transport_wire_roundtrip() {
             .iter()
             .filter_map(user_text_of)
             .any(|text| text == "V1_T0_BASELINE")
+    );
+    assert!(
+        !shrunk
+            .items
+            .iter()
+            .any(|item| matches!(item, ModelItem::AssistantText(text) if text == "V1_T0_ANSWER"))
     );
     assert!(
         shrunk
@@ -675,6 +702,10 @@ fn verify_v3_db_btw_80_tools_degradation_and_multi_checkpoint_qa_isolation() {
     assert!(xml_2k.contains("<main-reference>\n<btw-context-truncated omitted-messages=\""));
     assert!(xml_2k.contains("</main-reference>\n"));
     assert!(xml_2k.contains("V3_QA3_ANCHOR_CONTINUE"));
+    assert!(
+        !xml_2k.contains("V3_QA1_USER_PROMPT"),
+        "极小窗口下最老的非锚点 QA1 应被整条裁剪"
+    );
 
     // 4. 提交覆盖到 QA3 结尾的父会话 compact 检查点 →
     //    在 QA3 上生效；回到 QA1 发起 `/btw` 时必须被隔离拒绝，不泄漏 QA2/QA3 摘要！
@@ -968,6 +999,7 @@ async fn verify_v10_live_btw_deepseek_on_worktree_cli_sessions() {
         v5_out.stop
     );
     assert!(matches!(v5_out.stop, StopReason::Complete));
+    assert!(v5_reply.contains('2') || v5_reply.to_ascii_lowercase().contains("two"));
     assert!(v5_reply.contains("TOKEN-V5-FAILED-ALPHA"));
     assert!(v5_reply.to_ascii_lowercase().contains("timeout"));
 

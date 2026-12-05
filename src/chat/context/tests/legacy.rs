@@ -305,3 +305,28 @@ fn turn_without_assistant_is_skipped() {
         ]
     );
 }
+
+/// 失败/中断前仅流式输出空白字符的助手消息须剥离，避免向 Anthropic 发送空白 assistant text block。
+#[test]
+fn whitespace_only_failed_assistant_text_is_stripped() {
+    let mut failed = message("a0", 1, 0, "assistant", "failed", " \n\t  ");
+    failed.error_code = Some("timeout".into());
+    let history = vec![message("u0", 0, 0, "user", "complete", "第一问"), failed];
+    let assembly = assemble_unbounded(&history, "继续");
+    assert!(
+        !assembly
+            .request
+            .items
+            .iter()
+            .any(|item| matches!(item, ModelItem::AssistantText(_))),
+        "纯空白失败回复不得保留 AssistantText: {:?}",
+        assembly.request.items
+    );
+    assert!(
+        assembly.request.items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text) if text.contains("<turn_failed reason=\"timeout\">")
+        )),
+        "必须保留失败标记"
+    );
+}

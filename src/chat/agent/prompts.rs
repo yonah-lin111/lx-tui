@@ -10,14 +10,32 @@ The previous turn was interrupted before completion. Any tool calls shown above 
 executed; do not repeat completed edits. Follow the new instructions below.\n\
 </turn_aborted>";
 
+/// 失败轮次原因码在 XML 转义前的最大字符数，防止异常长错误反复膨胀后续重放。
+const MAX_TURN_FAILED_REASON_CHARS: usize = 200;
+
 /// 历史轮次因运行错误/超时失败（`failed`）后注入下一轮的英文引导标记。
 ///
-/// 原因码经 XML 属性转义；无原因码或仅空白时省略 `reason` 属性。
+/// 原因码先将控制字符归一为空格、折叠首尾空白并限长，再经 XML 属性转义；
+/// 无原因码或清洗后为空时省略 `reason` 属性。
 pub fn format_turn_failed_marker(error_code: Option<&str>) -> String {
-    let reason = error_code
-        .map(str::trim)
-        .filter(|code| !code.is_empty())
-        .map(escape_xml_attr);
+    let reason = error_code.and_then(|raw| {
+        let normalized: String = raw
+            .chars()
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
+            .collect();
+        let trimmed = normalized.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let capped = if trimmed.chars().count() > MAX_TURN_FAILED_REASON_CHARS {
+            let mut s: String = trimmed.chars().take(MAX_TURN_FAILED_REASON_CHARS).collect();
+            s.push_str("...");
+            s
+        } else {
+            trimmed.to_string()
+        };
+        Some(escape_xml_attr(&capped))
+    });
     let open = match reason {
         Some(code) => format!("<turn_failed reason=\"{code}\">"),
         None => "<turn_failed>".to_string(),

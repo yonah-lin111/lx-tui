@@ -41,3 +41,19 @@ fn turn_failed_marker_escapes_xml_special_chars_and_control_chars() {
         "actual: {embedded_ctrl}"
     );
 }
+
+#[test]
+fn turn_failed_marker_omits_control_only_reason_and_caps_long_error_code() {
+    let ctrl_only = format_turn_failed_marker(Some("\x00\x07\x1b\n\r"));
+    assert!(ctrl_only.starts_with("<turn_failed>\n"));
+    assert!(!ctrl_only.contains("reason="));
+
+    let long = "E".repeat(400);
+    let capped = format_turn_failed_marker(Some(&long));
+    let expected_prefix = format!("<turn_failed reason=\"{}...\">\n", "E".repeat(200));
+    assert!(
+        capped.starts_with(&expected_prefix),
+        "expected capped reason, got len={}",
+        capped.len()
+    );
+}

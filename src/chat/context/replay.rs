@@ -115,9 +115,11 @@ fn plan_turn(user: &ChatMessage, assistant: &ChatMessage) -> PlannedTurn {
     let mut assistant_text = message_text_of(assistant);
     let mut items = assistant_items(assistant);
     if let Some(marker) = turn_status_marker(&assistant.status, assistant.error_code.as_deref()) {
-        // 中断/失败且零产出时，剥离 assistant_items 兜底生成的空 AssistantText("")，
-        // 避免向模型发送空 assistant 气泡；随后追加英文状态标记（UserText）。
-        items.retain(|item| !matches!(item, ModelItem::AssistantText(text) if text.is_empty()));
+        // 中断/失败且零产出或仅含空白时，剥离空/纯空白 AssistantText，
+        // 避免向模型发送空或空白 assistant 气泡（Anthropic 会返回 400）；随后追加英文状态标记（UserText）。
+        items.retain(
+            |item| !matches!(item, ModelItem::AssistantText(text) if text.trim().is_empty()),
+        );
         items.push(ModelItem::UserText(marker.clone()));
         // 同步维护旧纯文本视图 `turns`，保持 user/assistant 严格交替且语义一致。
         if !assistant_text.is_empty() {
