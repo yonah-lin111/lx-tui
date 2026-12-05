@@ -191,7 +191,10 @@ pub fn record_stream_to_db(
 
 /// 从运行时配置（`ai.json` + `connect.json`）与内置目录解析供应商可读名称与模型单价。
 #[cfg(not(test))]
-fn resolve_runtime_provider_and_pricing(request: &ChatRequest) -> (String, Option<ModelPricing>) {
+fn resolve_runtime_provider_and_pricing(
+    request: &ChatRequest,
+    base_url: Option<&str>,
+) -> (String, Option<ModelPricing>) {
     let provider_id = request.model.provider.as_str();
     let model_id = request.model.model.as_str();
     let runtime_settings = crate::config::ai::ai_config_path().ok().and_then(|path| {
@@ -212,12 +215,14 @@ fn resolve_runtime_provider_and_pricing(request: &ChatRequest) -> (String, Optio
         });
     let pricing = runtime_settings
         .as_ref()
-        .and_then(|settings| settings.resolve_billing_pricing(provider_id, model_id, None, false))
+        .and_then(|settings| {
+            settings.resolve_billing_pricing(provider_id, model_id, base_url, false)
+        })
         .or_else(|| {
             crate::config::ai::pricing::resolve_billing_pricing_from_catalog(
                 provider_id,
                 model_id,
-                None,
+                base_url,
                 false,
             )
         });
@@ -233,6 +238,7 @@ fn resolve_runtime_provider_and_pricing(request: &ChatRequest) -> (String, Optio
 pub fn record_stream_finish(
     log: &StreamLog,
     request: &ChatRequest,
+    base_url: Option<&str>,
     deltas: &[ChatDelta],
     stop: &StopReason,
     duration_ms: i64,
@@ -251,7 +257,7 @@ pub fn record_stream_finish(
         let pricing = crate::config::ai::pricing::resolve_billing_pricing_from_catalog(
             &request.model.provider,
             &request.model.model,
-            None,
+            base_url,
             false,
         );
         let entry = build_usage_log_insert(log, request, deltas, stop, duration_ms, pricing);
@@ -274,7 +280,7 @@ pub fn record_stream_finish(
         if log.kind == "unknown" {
             return None;
         }
-        let (provider_name, pricing) = resolve_runtime_provider_and_pricing(request);
+        let (provider_name, pricing) = resolve_runtime_provider_and_pricing(request, base_url);
         let mut entry = build_usage_log_insert(log, request, deltas, stop, duration_ms, pricing);
         entry.provider = provider_name;
         let total_cost = entry.rates.total_cost_usd;

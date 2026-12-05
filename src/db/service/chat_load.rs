@@ -176,11 +176,18 @@ impl Persistence {
         if changed {
             state.run_stats.record_touched_session(session_id);
         }
-        let family_cost = self
-            .with_db(|db| db.session_family_cost_usd(session_id))
-            .unwrap_or(0.0);
+        let family_cost = if changed {
+            Some(
+                self.with_db(|db| db.session_family_cost_usd(session_id))
+                    .unwrap_or(0.0),
+            )
+        } else {
+            None
+        };
         if let Some(target) = state.pane_mut_anywhere(pane) {
-            target.lx.chat.set_session_cost_usd(family_cost);
+            if let Some(cost) = family_cost {
+                target.lx.chat.set_session_cost_usd(cost);
+            }
             target.lx.entry = target_entry;
             if !target_entry.is_hybrid() {
                 if target.lx.mention_tab() == crate::app::prompt::MentionTab::External {

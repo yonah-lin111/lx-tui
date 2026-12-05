@@ -354,21 +354,18 @@ pub fn on_delta(
     assistant_message_id: &str,
     deltas: &[ChatDelta],
 ) -> bool {
+    let mut matched_pane = None;
+    let mut main_session_id = None;
+    let mut changed = false;
     for pane in state.all_pane_ids() {
         let Some(target) = state.pane_mut_anywhere(pane) else {
             continue;
         };
-        let mut cost_changed = false;
-        for delta in deltas {
-            if let ChatDelta::StepCost(cost) = delta {
-                cost_changed |= target.lx.chat.add_session_cost_usd(*cost);
-            }
-        }
         let Some(thread) = target.lx.btw.thread_by_child_session_mut(child_session_id) else {
             continue;
         };
         thread.chat.stream_assistant = Some(assistant_message_id.to_string());
-        let changed = super::super::subagent::apply_deltas(&mut thread.chat, deltas);
+        changed = super::super::subagent::apply_deltas(&mut thread.chat, deltas);
         thread.chat.stream_assistant = None;
         if changed {
             thread.rows_dirty = true;
@@ -376,9 +373,26 @@ pub fn on_delta(
                 thread.scroll = thread.total_rows;
             }
         }
-        return changed || cost_changed;
+        main_session_id = target.lx.chat.session_id.clone();
+        matched_pane = Some(pane);
+        break;
     }
-    false
+    let Some(pane) = matched_pane else {
+        return false;
+    };
+    let mut cost_changed = false;
+    for delta in deltas {
+        if let ChatDelta::StepCost(cost) = delta {
+            if let Some(session_id) = main_session_id.as_deref() {
+                cost_changed |= super::super::add_session_cost_usd_for_session(
+                    state, session_id, *cost,
+                );
+            } else if let Some(target) = state.pane_mut_anywhere(pane) {
+                cost_changed |= target.lx.chat.add_session_cost_usd(*cost);
+            }
+        }
+    }
+    changed || cost_changed
 }
 
 /// 事件层回投：旁路工具状态。

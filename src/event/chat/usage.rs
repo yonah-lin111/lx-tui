@@ -36,12 +36,11 @@ pub fn apply_usage_effects(state: &mut AppState, persistence: &Persistence) -> b
         match persistence.commit_usage_card(&req.workspace, &commit) {
             Ok(card) => {
                 changed |= update::apply_usage_card(state, &req.session_id, &card);
-                if let Some(target) = state.pane_mut_anywhere(req.pane) {
-                    changed |= target
-                        .lx
-                        .chat
-                        .set_session_cost_usd(card.snapshot.total.total_cost_usd.unwrap_or(0.0));
-                }
+                changed |= update::set_session_cost_usd_for_session(
+                    state,
+                    &req.session_id,
+                    card.snapshot.total.total_cost_usd.unwrap_or(0.0),
+                );
             }
             Err(error) => {
                 tracing::warn!(%error, session = %req.session_id, "usage snapshot commit failed");

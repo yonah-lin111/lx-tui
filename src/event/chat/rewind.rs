@@ -560,6 +560,14 @@ pub fn handle_rewind_finished(
                             }
                         }
                     }
+                    if let Some(cost) = persistence
+                        .database()
+                        .and_then(|db| db.session_family_cost_usd(session_id).ok())
+                    {
+                        crate::app::update::set_session_cost_usd_for_session(
+                            state, session_id, cost,
+                        );
+                    }
                     if deleted {
                         let persisted_mention_cwd =
                             crate::app::state::LxCwdSwitch::persisted_mention_cwd(

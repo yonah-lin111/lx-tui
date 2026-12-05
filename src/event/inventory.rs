@@ -89,6 +89,24 @@ pub(crate) fn drain_settings_events(
                 if let Some(crate::app::overlay::Overlay::Connect(panel)) = &mut state.overlay {
                     panel.refresh_entries(&state.connect, &state.connect_env);
                 }
+                // 模型单价保存可能已触发历史 backfill：重查所有存活会话窗格的累计费用。
+                let mut refreshed_sessions = std::collections::BTreeSet::new();
+                for pane in state.all_pane_ids() {
+                    if let Some(sid) = state
+                        .pane_anywhere(pane)
+                        .and_then(|target| target.lx.chat.session_id.clone())
+                    {
+                        refreshed_sessions.insert(sid);
+                    }
+                }
+                for sid in refreshed_sessions {
+                    if let Some(cost) = persistence
+                        .database()
+                        .and_then(|db| db.session_family_cost_usd(&sid).ok())
+                    {
+                        update::set_session_cost_usd_for_session(state, &sid, cost);
+                    }
+                }
             }
             SettingsEvent::McpChanged => {
                 let roots = super::chat::mcp::project_roots(state);

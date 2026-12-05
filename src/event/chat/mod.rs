@@ -434,6 +434,8 @@ pub enum ChatNetEvent {
         /// 整轮累计吞吐：消息页脚 tok/s 口径。
         throughput: crate::chat::agent_loop::TurnThroughput,
     },
+    /// 后台一次性请求（compact / report / title / recap）的单步费用增量。
+    SessionCost { session_id: String, cost_usd: f64 },
 }
 
 /// 是否由 `pump_chat_streams` 取走执行（AI Web / OpenClaw / 本地流 / 外部 Agent / 目录切换 / 文件定位）。
@@ -906,6 +908,10 @@ pub fn handle_net_event(
         return handle_subagent_net_event(state, streams, event);
     }
     match event {
+        ChatNetEvent::SessionCost {
+            session_id,
+            cost_usd,
+        } => update::add_session_cost_usd_for_session(state, &session_id, cost_usd),
         ChatNetEvent::Delta { key, deltas } => {
             // AI Web 是纯内存会话：不写 checkpoint，也不触发任何 DB 快照调度。
             if !web::is_ai_web_session(&key.session) {

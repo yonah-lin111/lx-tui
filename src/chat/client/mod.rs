@@ -383,6 +383,7 @@ pub async fn run_stream_with_log(
     let step_cost = crate::chat::usage_recorder::record_stream_finish(
         log,
         &request,
+        Some(base_url),
         &deltas,
         &stop,
         metrics.request_ms,

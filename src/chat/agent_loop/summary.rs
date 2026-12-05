@@ -181,6 +181,12 @@ pub(super) fn accumulate_step_throughput(
 
 /// 累加整轮账单 usage：多次采样求和；未知（None）不写 0 冒充真实值。
 pub(super) fn add_usage(total: &mut Usage, step: Usage) {
+    let total_was_empty = total.input.is_none()
+        && total.output.is_none()
+        && total.cache_read.is_none()
+        && total.cache_write.is_none()
+        && total.reasoning.is_none()
+        && total.reported_cost_nano_usd.is_none();
     total.input = add_optional(total.input, step.input);
     total.output = add_optional(total.output, step.output);
     total.cache_read = add_optional(total.cache_read, step.cache_read);
@@ -189,9 +195,9 @@ pub(super) fn add_usage(total: &mut Usage, step: Usage) {
     total.reported_cost_nano_usd = match (total.reported_cost_nano_usd, step.reported_cost_nano_usd)
     {
         (Some(a), Some(b)) => Some(a.saturating_add(b)),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
+        // 仅当之前尚未累加任何步时采用本步实报；混步部分缺失时置 None 避免与全轮 token 失真。
+        (None, Some(b)) if total_was_empty => Some(b),
+        _ => None,
     };
 }
 
