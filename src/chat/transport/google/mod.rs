@@ -458,8 +458,7 @@ impl StreamDecoder for Decoder {
                     .get("promptTokensDetails")
                     .and_then(|details| json_i64(details, "cachedTokens"))
             });
-            let reported_cost_nano_usd =
-                super::extract_reported_cost_nano_usd(&value, Some(usage));
+            let reported_cost_nano_usd = super::extract_reported_cost_nano_usd(&value, Some(usage));
             if input.is_some()
                 || output.is_some()
                 || cache_read.is_some()

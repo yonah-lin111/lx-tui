@@ -954,11 +954,11 @@ mod list;
 pub(super) use list::list_rows_rect;
 pub(crate) use list::list_scrollbar;
 
-pub(crate) use detail::{agents_ready_view, btw_ready_view};
 pub(super) use detail::{
     agents_anchor_before, agents_anchor_row, agents_rows, btw_anchor_before, btw_anchor_row,
     btw_rows, draw_task_output_with_paste_items,
 };
+pub(crate) use detail::{agents_ready_view, btw_ready_view};
 
 #[cfg(test)]
 mod tests;

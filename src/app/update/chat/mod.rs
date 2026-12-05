@@ -46,6 +46,7 @@ mod slash;
 mod slash_cd;
 mod slash_model;
 mod steer;
+mod sticky;
 mod stop;
 pub(crate) mod subagent;
 mod subagent_cards;
@@ -56,7 +57,6 @@ pub mod title;
 pub mod usage;
 pub mod user_shell;
 mod view;
-mod sticky;
 mod viewport;
 pub mod web;
 pub mod web_report;
@@ -172,6 +172,7 @@ pub use slash::{
 };
 pub(crate) use slash::{apply_slash_tab, refresh_slash_panel};
 pub use steer::on_finish_ack;
+pub use sticky::{collapse_sticky_summary, jump_sticky_prompt};
 pub use stop::{STOP_ARM_WINDOW, escape_stop, stop_stream};
 pub use subagent::{
     apply_deltas as apply_subagent_deltas, flush_subagent_cards, on_report_batch_committed,
@@ -199,7 +200,6 @@ pub use user_shell::{
     on_user_shell_terminal, queue_chat_while_shell_runs, queue_shell, try_submit_user_shell,
 };
 pub(crate) use view::view_message_of;
-pub use sticky::{collapse_sticky_summary, jump_sticky_prompt};
 pub use viewport::{
     hover_lx_chat, hover_lx_jump_bottom, jump_lx_history_bottom, jump_lx_history_to_prompt,
     resolve_ask_list_window, resolve_task_output_visible, scroll_lx_history, set_lx_history_scroll,

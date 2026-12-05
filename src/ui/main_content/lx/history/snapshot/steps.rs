@@ -84,8 +84,9 @@ impl super::Builder<'_> {
                     );
                     let body_end = self.rows;
                     if body_end > body_start {
-                        self.snapshot.summary_expanded_ranges.push(
-                            super::ExpandedSummaryRange {
+                        self.snapshot
+                            .summary_expanded_ranges
+                            .push(super::ExpandedSummaryRange {
                                 message_index,
                                 message_id: message.id.clone(),
                                 first_step: group.start,
@@ -95,8 +96,7 @@ impl super::Builder<'_> {
                                 header_start,
                                 body_start,
                                 body_end,
-                            },
-                        );
+                            });
                     }
                 }
                 while cursor < order.len() && order[cursor] < group.end {

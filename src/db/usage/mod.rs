@@ -508,7 +508,7 @@ impl Database {
                          FROM usage_log
                          WHERE total_cost_usd IS NULL AND provider = ?1 AND model = ?2",
                     )?;
-                    let mapped = row_stmt
+                    row_stmt
                         .query_map(params![provider, model], |row| {
                             Ok((
                                 row.get(0)?,
@@ -518,8 +518,7 @@ impl Database {
                                 row.get(4)?,
                             ))
                         })?
-                        .collect::<std::result::Result<Vec<_>, _>>()?;
-                    mapped
+                        .collect::<std::result::Result<Vec<_>, _>>()?
                 };
                 for (id, inp, out, cr, cw) in rows {
                     let rates = UsageRates::compute(inp, out, cr, cw, Some(&pricing));

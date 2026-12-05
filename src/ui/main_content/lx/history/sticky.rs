@@ -99,10 +99,10 @@ pub(crate) struct StickyOverlay {
 ///
 /// - `scroll < body_start`（原 `« ...` 摘要头仍在视口内可见）：返回 `None`，避免同时出现两个 `« ...` 标题；
 /// - `scroll >= body_end`（已滚出展开体）：返回 `None`。
-pub(super) fn summary_at<'a>(
-    ranges: &'a [ExpandedSummaryRange],
+pub(super) fn summary_at(
+    ranges: &[ExpandedSummaryRange],
     scroll: usize,
-) -> Option<&'a ExpandedSummaryRange> {
+) -> Option<&ExpandedSummaryRange> {
     let idx = ranges
         .partition_point(|range| range.body_start <= scroll)
         .checked_sub(1)?;

@@ -60,7 +60,8 @@ fn percent_codec_round_trips() {
 #[test]
 fn credential_from_token_reads_api_key_and_expiry() {
     let value = json!({ "api_key": "sk-test", "api_key_expires_in": 3600 });
-    let mut credential = credential_from_token_for("opencode", "device", &value).expect("credential");
+    let mut credential =
+        credential_from_token_for("opencode", "device", &value).expect("credential");
     assert_eq!(credential.access_token, "sk-test");
     assert!(credential.expires_at_ms.is_some());
     assert!(

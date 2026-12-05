@@ -273,7 +273,10 @@ pub fn default_models_for_preset(id: &str) -> BTreeMap<String, ModelConfig> {
 }
 
 /// 从进程内预设目录（含云端同步缓存）精确按 `provider_id` 查询模型单价（不跨供应商兜底）。
-pub fn catalog_model_pricing_exact(provider_id: &str, model_id: &str) -> Option<super::ModelPricing> {
+pub fn catalog_model_pricing_exact(
+    provider_id: &str,
+    model_id: &str,
+) -> Option<super::ModelPricing> {
     let provider_id = provider_id.trim();
     let model_id = model_id.trim();
     if provider_id.is_empty() || model_id.is_empty() {
@@ -826,13 +829,14 @@ struct RawPricingTier {
 impl RawPricing {
     fn into_json_value(self) -> Option<Value> {
         let mut obj = serde_json::Map::new();
-        let insert_non_neg = |map: &mut serde_json::Map<String, Value>, key: &str, v: Option<f64>| {
-            if let Some(val) = v.filter(|v| v.is_finite() && *v >= 0.0)
-                && let Some(num) = serde_json::Number::from_f64(val)
-            {
-                map.insert(key.to_string(), Value::Number(num));
-            }
-        };
+        let insert_non_neg =
+            |map: &mut serde_json::Map<String, Value>, key: &str, v: Option<f64>| {
+                if let Some(val) = v.filter(|v| v.is_finite() && *v >= 0.0)
+                    && let Some(num) = serde_json::Number::from_f64(val)
+                {
+                    map.insert(key.to_string(), Value::Number(num));
+                }
+            };
         insert_non_neg(&mut obj, "input", self.input);
         insert_non_neg(&mut obj, "output", self.output);
         insert_non_neg(&mut obj, "cacheRead", self.cache_read);

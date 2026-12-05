@@ -294,7 +294,11 @@ fn free_text_form_fields_then_api_key_submits_answers() {
     apply_connect_overlay_key(&mut state, OverlayKey::Enter);
     type_input(&mut state, pane, "my-resource");
     assert!(apply_connect_overlay_key(&mut state, OverlayKey::Enter));
-    type_input(&mut state, pane, "https://custom.openai.azure.com/openai/v1");
+    type_input(
+        &mut state,
+        pane,
+        "https://custom.openai.azure.com/openai/v1",
+    );
     assert!(apply_connect_overlay_key(&mut state, OverlayKey::Enter));
     assert!(matches!(
         connect_panel(&state).stage,

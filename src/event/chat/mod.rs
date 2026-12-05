@@ -414,6 +414,7 @@ impl ChatStreams {
 
 /// 网络回投事件。
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum ChatNetEvent {
     /// 一批流增量（可合并；避免逐 token 无界堆积）。
     Delta {

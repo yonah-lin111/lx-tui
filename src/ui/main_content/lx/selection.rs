@@ -102,12 +102,11 @@ pub(crate) fn content_geom(area: Rect, lx: &Lx, cache: &mut PaneCache) -> Option
                     total_rows: 1,
                 });
             }
-            let source = history::HistorySource::from_run(run).with_viewport(
-                history::HistoryViewport {
+            let source =
+                history::HistorySource::from_run(run).with_viewport(history::HistoryViewport {
                     scroll: run.scroll,
                     follow_bottom: run.follow,
-                },
-            );
+                });
             let view = history::view_source_ready(output_rect, source, cache);
             let rect = history::content_rect(view.body);
             if rect.width == 0 || rect.height == 0 || view.total_rows == 0 {

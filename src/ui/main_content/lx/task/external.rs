@@ -110,7 +110,12 @@ pub(crate) fn detail_scrollbar(
     cache: &mut crate::ui::PaneCache,
 ) -> Option<ScrollbarLayout> {
     if let Some(hv) = ready_view(rect, lx, cache) {
-        return history::scrollbar(hv.body, hv.total_rows, usize::from(hv.body.height), hv.scroll);
+        return history::scrollbar(
+            hv.body,
+            hv.total_rows,
+            usize::from(hv.body.height),
+            hv.scroll,
+        );
     }
     let slot = super::output_scrollbar_rect(rect)?;
     let (visible, total) = detail_rows(rect, lx, cache);

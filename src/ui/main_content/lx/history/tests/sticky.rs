@@ -395,11 +395,7 @@ fn message_at_guards_against_empty_and_unsorted_rows_without_underflow() {
     assert_eq!(super::super::sticky::message_at(&unsorted, 5), None);
 }
 
-fn read_tool_step(
-    position: usize,
-    id: &str,
-    failed: bool,
-) -> crate::app::state::AssistantStepView {
+fn read_tool_step(position: usize, id: &str, failed: bool) -> crate::app::state::AssistantStepView {
     let pos = position as i64;
     crate::app::state::AssistantStepView::Tool {
         position: pos,
@@ -447,13 +443,20 @@ fn expanded_summary_pins_below_user_prompt_and_respects_height_thresholds() {
     lx.chat.follow_bottom = false;
     let mut c = cache();
     let snap = c.snapshot(38, &lx);
-    let range = snap.summary_expanded_ranges.first().expect("expanded range").clone();
+    let range = snap
+        .summary_expanded_ranges
+        .first()
+        .expect("expanded range")
+        .clone();
     assert!(range.body_end > range.body_start);
 
     // 1. 仍在原组头处（scroll <= header_start）：不重复置顶大折叠头。
     lx.chat.history_scroll = range.header_start;
     let at_header = view(Rect::new(0, 0, 40, 8), &lx, &mut c);
-    assert!(at_header.sticky_summary.is_none(), "原摘要头可见时不重复置顶");
+    assert!(
+        at_header.sticky_summary.is_none(),
+        "原摘要头可见时不重复置顶"
+    );
 
     // 2. 滚入展开体（body_start <= scroll < body_end），高度 >= 5：双层置顶！
     lx.chat.history_scroll = range.body_start + 1;
@@ -488,8 +491,14 @@ fn expanded_summary_pins_below_user_prompt_and_respects_height_thresholds() {
         super::super::HistorySource::from(&lx),
     );
     let rendered: String = (0..25).map(|x| buf[(x, 1)].symbol()).collect();
-    assert!(rendered.starts_with("« "), "必须以展开双尖括号起头: {rendered:?}");
-    assert!(rendered.contains("failed"), "窄宽截断应优先保留 failed 后缀: {rendered:?}");
+    assert!(
+        rendered.starts_with("« "),
+        "必须以展开双尖括号起头: {rendered:?}"
+    );
+    assert!(
+        rendered.contains("failed"),
+        "窄宽截断应优先保留 failed 后缀: {rendered:?}"
+    );
     assert_eq!(
         buf[(0, 1)].bg,
         ratatui::style::Color::Reset,
@@ -503,11 +512,18 @@ fn expanded_summary_pins_at_row_zero_when_no_user_message() {
     lx.chat.follow_bottom = false;
     let mut c = cache();
     let snap = c.snapshot(38, &lx);
-    let range = snap.summary_expanded_ranges.first().expect("expanded range").clone();
+    let range = snap
+        .summary_expanded_ranges
+        .first()
+        .expect("expanded range")
+        .clone();
     lx.chat.history_scroll = range.body_start + 1;
     let v = view(Rect::new(0, 0, 40, 6), &lx, &mut c);
     assert!(v.sticky.is_none(), "无用户消息时不钉用户消息");
-    let summary = v.sticky_summary.as_ref().expect("无用户消息时大折叠占第 0 行");
+    let summary = v
+        .sticky_summary
+        .as_ref()
+        .expect("无用户消息时大折叠占第 0 行");
     assert_eq!(summary.rect, Rect::new(0, 0, 40, 1));
     assert_eq!(v.body, Rect::new(0, 1, 40, 5));
 }

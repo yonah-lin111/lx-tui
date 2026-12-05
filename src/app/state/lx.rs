@@ -59,14 +59,14 @@ pub use btw::{BtwTargetView, BtwThreadState, LxBtw};
 pub use chat::SHELL_SLOT;
 pub use chat::{
     AskAnsweredView, AskDetailView, AssistantStepView, CardSection, CardTarget, ChatMessageView,
-    StickyTargetSurface,
     ChatPartView, CommandView, CwdToolDetailView, DiffHunkView, DiffLineView,
     ExternalToolDetailView, FileChangeView, FileDiffDetailView, FileDiffView, FrozenModel,
     GeneratedImageOriginal, HybridToolDetailView, InputHintLevel, InteractionAction, LxChat,
     McpDetailView, McpImageView, ModelsSnapshot, OriginalImageDownloadState, PendingShell,
     PlanSnapshotView, PlanStepView, ProcessInteractionView, ProcessStateView, QueuedSubmission,
-    RequestKey, RequestState, RetryStatus, SearchDetailView, SearchMatchView, SubagentDetailView,
-    ToolCallView, ToolDetailView, ToolStatus, ToolSummary, UserShellView, WebSearchDetailView,
+    RequestKey, RequestState, RetryStatus, SearchDetailView, SearchMatchView, StickyTargetSurface,
+    SubagentDetailView, ToolCallView, ToolDetailView, ToolStatus, ToolSummary, UserShellView,
+    WebSearchDetailView,
 };
 pub use compact::{CompactNoticeView, LxCompact};
 pub use composer::DetailComposer;

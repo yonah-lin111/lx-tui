@@ -288,12 +288,11 @@ fn task_detail_source(
             let run = page
                 .detail_agent_index(&lx.agents)
                 .and_then(|index| lx.agents.runs.get(index))?;
-            let source = history::HistorySource::from_run(run).with_viewport(
-                history::HistoryViewport {
+            let source =
+                history::HistorySource::from_run(run).with_viewport(history::HistoryViewport {
                     scroll: run.scroll,
                     follow_bottom: run.follow,
-                },
-            );
+                });
             Some((rect, StickyTargetSurface::TaskAgents, source))
         }
         crate::app::state::TaskTab::Btw => {

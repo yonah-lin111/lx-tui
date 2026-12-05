@@ -227,7 +227,7 @@ fn parse_flat_tier(context_gt: u64, obj: &serde_json::Map<String, Value>) -> Mod
         .or_else(|| cache.and_then(|c| non_neg_f64(c.get("read"))));
     let cache_write = non_neg_f64(obj.get("cacheWrite"))
         .or_else(|| non_neg_f64(obj.get("cache_write")))
-        .or_else(|| cache.and_then(|c| extract_v2_cache_write(c)));
+        .or_else(|| cache.and_then(extract_v2_cache_write));
     ModelPricingTier {
         context_gt,
         input: non_neg_f64(obj.get("input")),

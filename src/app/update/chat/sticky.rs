@@ -87,7 +87,11 @@ pub fn collapse_sticky_summary(
     };
     let changed = match surface {
         StickyTargetSurface::MainChat => {
-            if !target.lx.chat.has_summary_anchor(message_id, anchor_call_id) {
+            if !target
+                .lx
+                .chat
+                .has_summary_anchor(message_id, anchor_call_id)
+            {
                 return false;
             }
             target.lx.chat.follow_bottom = false;

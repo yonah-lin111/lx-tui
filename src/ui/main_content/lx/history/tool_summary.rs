@@ -925,7 +925,8 @@ pub(crate) fn sticky_single_line_cols(
     count: usize,
     width: u16,
 ) -> u16 {
-    let segments = sticky_single_line_segments(source, message_index, first_step, count, width, false);
+    let segments =
+        sticky_single_line_segments(source, message_index, first_step, count, width, false);
     u16::try_from(segments_char_cols(&segments))
         .unwrap_or(width)
         .min(width)

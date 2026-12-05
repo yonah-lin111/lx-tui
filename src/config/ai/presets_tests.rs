@@ -82,7 +82,10 @@ fn core_presets_exist_with_expected_transports() {
         "digitalocean",
         "poe",
     ] {
-        assert!(find_preset(removed).is_none(), "非主流预设 {removed} 应剔除");
+        assert!(
+            find_preset(removed).is_none(),
+            "非主流预设 {removed} 应剔除"
+        );
     }
 }
 
@@ -340,8 +343,14 @@ fn embedded_presets_include_pricing_and_free_local_markers() {
     let lm_models = default_models_for_preset("lmstudio");
     assert!(!lm_models.is_empty());
     for model in lm_models.values() {
-        let pricing = model.parsed_pricing().expect("lmstudio explicit zero pricing");
-        assert!(pricing.is_explicit_free(), "lmstudio/{} must be explicit free", model.id);
+        let pricing = model
+            .parsed_pricing()
+            .expect("lmstudio explicit zero pricing");
+        assert!(
+            pricing.is_explicit_free(),
+            "lmstudio/{} must be explicit free",
+            model.id
+        );
     }
 
     let anthropic_models = default_models_for_preset("anthropic");

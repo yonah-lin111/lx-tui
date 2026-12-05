@@ -93,7 +93,11 @@ fn history_view_source_reserves_sticky_row_for_sub_views() {
     let area = Rect::new(0, 0, 40, 8);
     let source = crate::ui::main_content::lx::history::HistorySource::from(&lx);
     let view = view_source(area, source, &mut cache());
-    assert_eq!(view.body, Rect::new(0, 1, 40, 7), "四视图统一为置顶行让位 1 行");
+    assert_eq!(
+        view.body,
+        Rect::new(0, 1, 40, 7),
+        "四视图统一为置顶行让位 1 行"
+    );
     assert_eq!(view.sticky, Some(0), "顶行落入回复正文时置顶首条用户消息");
 }
 
