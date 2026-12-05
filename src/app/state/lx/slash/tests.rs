@@ -169,6 +169,7 @@ fn model_picker_reports_current_index_per_stage() {
     let mut picker = ModelPicker {
         stage: ModelPickerStage::Models,
         candidates,
+        recent: Vec::new(),
         current: Some(0),
         current_variant: None,
         window: PanelWindow::new(0),
@@ -395,6 +396,7 @@ fn model_picker_refilter_matches_model_and_provider() {
     let mut picker = ModelPicker {
         stage: ModelPickerStage::Models,
         candidates,
+        recent: Vec::new(),
         current: None,
         current_variant: None,
         window: PanelWindow::new(0),
@@ -422,6 +424,7 @@ fn model_picker_variant_stage_never_filters() {
             variants: vec!["low".into(), "high".into(), "max".into()],
         },
         candidates: Vec::new(),
+        recent: Vec::new(),
         current: None,
         current_variant: None,
         window: PanelWindow::new(0),
@@ -461,6 +464,7 @@ fn model_picker_active_candidate_maps_view_index_to_real_index() {
                 model_name: "deepseek".into(),
             },
         ],
+        recent: Vec::new(),
         current: None,
         current_variant: None,
         window: PanelWindow::new(0),
@@ -580,6 +584,7 @@ fn model_picker_refilter_resets_selected_item_to_first() {
                 model_name: "gpt-5".into(),
             },
         ],
+        recent: Vec::new(),
         current: None,
         current_variant: None,
         window: PanelWindow::new(1),
@@ -807,4 +812,229 @@ fn right_web_slash_commands_exclude_exit() {
 
     let standalone_web = SlashPanel::command_entries_for(LxEntry::AiWeb, "");
     assert!(standalone_web.contains(&SlashEntry::Command(SlashCommand::Exit)));
+}
+
+/// 构造含多个供应商与模型（可选 variants 与最近使用列表）的测试配置。
+fn settings_with_models_and_recent(
+    models: &[(&str, &str, &str)],
+    recent: &[(&str, &str)],
+) -> crate::config::ai::AiSettings {
+    use crate::config::ai::{
+        AiSettings, ModelConfig, ModelSelection, ProviderConfig, ProviderOptions, ProviderTransport,
+    };
+    let mut settings = AiSettings::default();
+    for &(provider_id, model_id, model_name) in models {
+        if !settings.enabled_providers.iter().any(|p| p == provider_id) {
+            settings.enabled_providers.push(provider_id.to_string());
+        }
+        let provider = settings
+            .providers
+            .entry(provider_id.to_string())
+            .or_insert_with(|| ProviderConfig {
+                id: provider_id.to_string(),
+                kind: ProviderTransport::OpenaiCompatible,
+                name: format!("Provider-{provider_id}"),
+                options: ProviderOptions {
+                    base_url: "https://api.example.com/v1".into(),
+                    api_key: Some("sk-test".into()),
+                },
+                models: Default::default(),
+                extra: Default::default(),
+            });
+        provider.models.insert(
+            model_id.to_string(),
+            ModelConfig {
+                id: model_id.to_string(),
+                name: model_name.to_string(),
+                transport: None,
+                limit: None,
+                modalities: None,
+                variants: Default::default(),
+                variant: None,
+                pricing: None,
+                extra: Default::default(),
+            },
+        );
+    }
+    settings.recent_models = recent
+        .iter()
+        .map(|&(p, m)| ModelSelection {
+            provider: p.to_string(),
+            model: m.to_string(),
+            variant: None,
+        })
+        .collect();
+    settings
+}
+
+#[test]
+fn model_picker_recent_caps_at_5_skips_invalid_and_deduplicates_all_models() {
+    let models = [
+        ("p1", "m0", "Alpha 0"),
+        ("p1", "m1", "Beta 1"),
+        ("p1", "m2", "Gamma 2"),
+        ("p1", "m3", "Delta 3"),
+        ("p1", "m4", "Epsilon 4"),
+        ("p1", "m5", "Zeta 5"),
+        ("p1", "m6", "Eta 6"),
+    ];
+    // 前 10 条包含已删/禁用供应商、重复项与超过 5 条的有效项：
+    // 无效项跳过，后续有效项自动补位，最终只取前 5 条唯一有效项。
+    let recent = [
+        ("removed", "gone"),
+        ("p1", "m6"),
+        ("p1", "m6"), // 重复
+        ("p1", "m4"),
+        ("disabled", "x"),
+        ("p1", "m2"),
+        ("p1", "m5"),
+        ("p1", "m1"),
+        ("p1", "m0"), // 第 6 条有效，被截断
+    ];
+    let settings = settings_with_models_and_recent(&models, &recent);
+    let current = crate::config::ai::ModelSelection {
+        provider: "p1".into(),
+        model: "m4".into(),
+        variant: None,
+    };
+    let picker = ModelPicker::for_local(&settings, Some(&current)).expect("picker");
+    assert!(picker.has_recent_sections());
+    assert_eq!(picker.recent.len(), MODEL_PICKER_RECENT_LIMIT);
+    let recent_ids: Vec<&str> = picker
+        .recent
+        .iter()
+        .map(|&i| picker.candidates[i].selection.model.as_str())
+        .collect();
+    assert_eq!(recent_ids, vec!["m6", "m4", "m2", "m5", "m1"]);
+
+    // filtered 顺序 = Recent (5) + 其余非 Recent (m0, m3)，彻底去重。
+    let filtered_ids: Vec<&str> = picker
+        .filtered
+        .iter()
+        .map(|&i| picker.candidates[i].selection.model.as_str())
+        .collect();
+    assert_eq!(filtered_ids, vec!["m6", "m4", "m2", "m5", "m1", "m0", "m3"]);
+    // 当前模型 m4 位于 filtered 下标 1，打开时窗口高亮应精准落在 1。
+    assert_eq!(picker.window.active, 1);
+    assert_eq!(
+        picker
+            .active_candidate()
+            .map(|c| c.selection.model.as_str()),
+        Some("m4")
+    );
+}
+
+#[test]
+fn model_picker_recent_sections_toggle_on_filter_and_sync_models() {
+    let models = [
+        ("p1", "m0", "Alpha"),
+        ("p1", "m1", "Beta"),
+        ("p1", "m2", "Gamma"),
+    ];
+    let mut settings = settings_with_models_and_recent(&models, &[("p1", "m2")]);
+    let mut picker = ModelPicker::for_local(&settings, None).expect("picker");
+    assert!(picker.has_recent_sections());
+    assert_eq!(picker.filtered, vec![2, 0, 1]);
+
+    // 输入搜索词后退出分组态，扁平模糊匹配全量候选。
+    picker.refilter("alp");
+    assert!(!picker.has_recent_sections());
+    assert_eq!(picker.filtered, vec![0]);
+
+    // 清空搜索词后恢复 Recent 置顶分组态。
+    picker.refilter("");
+    assert!(picker.has_recent_sections());
+    assert_eq!(picker.filtered, vec![2, 0, 1]);
+
+    // 热更新配置：recent_models 变化时 sync_models 同步刷新 recent 与 filtered。
+    settings.recent_models = vec![
+        crate::config::ai::ModelSelection {
+            provider: "p1".into(),
+            model: "m1".into(),
+            variant: None,
+        },
+        crate::config::ai::ModelSelection {
+            provider: "p1".into(),
+            model: "m0".into(),
+            variant: None,
+        },
+        crate::config::ai::ModelSelection {
+            provider: "p1".into(),
+            model: "m2".into(),
+            variant: None,
+        },
+    ];
+    assert!(picker.sync_models(&settings, None));
+    assert_eq!(picker.recent, vec![1, 0, 2]);
+    assert_eq!(picker.filtered, vec![1, 0, 2]);
+    // 再次用相同配置同步应返回 false（幂等）。
+    assert!(!picker.sync_models(&settings, None));
+
+    // for_provider 不启用 Recent 分组。
+    let provider_only = ModelPicker::for_provider(&settings, None, "p1");
+    assert!(provider_only.recent.is_empty());
+    assert!(!provider_only.has_recent_sections());
+}
+
+#[test]
+fn model_picker_sync_models_preserves_active_identity_across_recent_and_provider_reordering() {
+    let initial_models = [
+        ("p1", "m0", "Alpha"),
+        ("p1", "m1", "Beta"),
+        ("p1", "m2", "Gamma"),
+        ("p2", "m3", "Delta"),
+    ];
+    let initial_settings = settings_with_models_and_recent(&initial_models, &[("p1", "m0")]);
+    let mut picker = ModelPicker::for_local(&initial_settings, None).expect("picker");
+    // filtered 顺序为 [p1/m0, p1/m1, p1/m2, p2/m3]；把高亮移到 p1/m2（filtered 下标 2）。
+    picker.window = PanelWindow::new(2);
+    assert_eq!(
+        picker
+            .active_candidate()
+            .map(|c| (c.selection.provider.as_str(), c.selection.model.as_str())),
+        Some(("p1", "m2"))
+    );
+
+    // 场景 1：后台更新重排 recentModels 并把 p2/m3 与 p1/m1 提到前面，p1/m2 的 filtered 下标变化。
+    let reordered_recent = settings_with_models_and_recent(
+        &initial_models,
+        &[("p2", "m3"), ("p1", "m1"), ("p1", "m0")],
+    );
+    assert!(picker.sync_models(&reordered_recent, None));
+    assert_eq!(
+        picker
+            .active_candidate()
+            .map(|c| (c.selection.provider.as_str(), c.selection.model.as_str())),
+        Some(("p1", "m2")),
+        "recent 重排后高亮必须继续停在原模型 p1/m2"
+    );
+    assert_eq!(picker.window.active, 3);
+    assert_eq!(picker.window.anchor, 3);
+    assert_eq!(picker.window.viewport, None);
+
+    // 场景 2：在最前方插入全新供应商 p0（含多个模型），原 p1/m2 位移更大，仍须精准追踪。
+    let expanded_models = [
+        ("p0", "a0", "Aardvark"),
+        ("p0", "a1", "Albatross"),
+        ("p1", "m0", "Alpha"),
+        ("p1", "m1", "Beta"),
+        ("p1", "m2", "Gamma"),
+        ("p2", "m3", "Delta"),
+    ];
+    let expanded_settings =
+        settings_with_models_and_recent(&expanded_models, &[("p2", "m3"), ("p1", "m1")]);
+    picker.window.viewport = Some(1);
+    assert!(picker.sync_models(&expanded_settings, None));
+    assert_eq!(
+        picker
+            .active_candidate()
+            .map(|c| (c.selection.provider.as_str(), c.selection.model.as_str())),
+        Some(("p1", "m2")),
+        "前置插入新供应商后高亮仍必须停在 p1/m2"
+    );
+    assert_eq!(
+        picker.window.viewport,
+        Some(1),
+        "已存在的合法视口起点应保留"
+    );
 }

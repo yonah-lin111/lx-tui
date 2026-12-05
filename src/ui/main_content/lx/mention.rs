@@ -561,6 +561,7 @@ fn view<'a>(
         borderless: true,
         hide_active_marker: !data.interactive,
         disabled: None,
+        disabled_label_style: None,
         context_lines: &data.context_lines,
     }
 }

@@ -131,13 +131,14 @@ fn command_match_target_strips_quotes_args_and_parent_dirs() {
 
 #[test]
 fn tiered_ranking_places_prefix_above_substring_and_exact_above_prefix() {
-    // `c`：codex / claude 为前缀，opencode(pos 4) 与 antigravity-cli(pos 12) 为中间子串。
+    // `c`：codex / claude 为前缀，lxc(pos 2)、opencode(pos 4) 与 antigravity-cli(pos 12) 为子串。
     let kinds = filtered_kinds(&dialog_with(all_agents(), "c"));
     assert_eq!(
         kinds,
         vec![
             AgentKind::Codex,
             AgentKind::Claude,
+            AgentKind::Lx,
             AgentKind::OpenCode,
             AgentKind::Antigravity,
         ]
@@ -190,7 +191,7 @@ fn case_insensitive_and_tie_preserves_original_index() {
 #[test]
 fn selection_normalization_move_and_empty_match_behavior() {
     let mut dialog = dialog_with(all_agents(), "c");
-    // "c" 排序后为 [Codex(2), Claude(3), OpenCode(1), Antigravity(4)]
+    // "c" 排序后为 [Codex(2), Claude(3), Lx(0), OpenCode(1), Antigravity(4)]
     assert_eq!(
         dialog.selected_agent().map(|a| a.kind),
         Some(AgentKind::Codex)
@@ -205,7 +206,7 @@ fn selection_normalization_move_and_empty_match_behavior() {
 
     // 下界/上界钳制
     assert!(dialog.move_selection(10));
-    assert_eq!(dialog.selected, 3);
+    assert_eq!(dialog.selected, 4);
     assert!(!dialog.move_selection(1));
     assert!(dialog.move_selection(-5));
     assert_eq!(dialog.selected, 0);

@@ -22,6 +22,7 @@ mod refer;
 mod selection;
 mod slash_cd;
 mod slash_hooks;
+mod slash_model;
 
 pub(crate) use approval::{
     item_at as approval_item_at, layout as approval_layout, visible as approval_visible,

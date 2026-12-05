@@ -12,6 +12,7 @@ use super::args::utf8;
 pub enum HelpTopic {
     Root,
     Chat,
+    Lxc,
     Exec,
     ExecResume,
     Web,
@@ -47,6 +48,7 @@ pub fn parse_help(topics: &[OsString]) -> Result<CliAction, String> {
     let topic = match (first, second) {
         (None, _) => HelpTopic::Root,
         (Some("chat" | "agent"), None) => HelpTopic::Chat,
+        (Some("lxc"), None) => HelpTopic::Lxc,
         (Some("exec"), None) => HelpTopic::Exec,
         (Some("exec"), Some("resume")) | (Some("resume"), None) => HelpTopic::ExecResume,
         (Some("web"), None) => HelpTopic::Web,
@@ -70,6 +72,7 @@ pub fn help_text(topic: HelpTopic) -> &'static str {
     match topic {
         HelpTopic::Root => ROOT_HELP,
         HelpTopic::Chat => CHAT_HELP,
+        HelpTopic::Lxc => LXC_HELP,
         HelpTopic::Exec => exec::help_text(exec::HelpTopic::Exec),
         HelpTopic::ExecResume => exec::help_text(exec::HelpTopic::ExecResume),
         HelpTopic::Web => WEB_HELP,
@@ -116,6 +119,9 @@ Global Options (supported across domain subcommands):
       --color <auto|always|never>  Control ANSI color in human output [default: auto]
   -h, --help                    Print help
   -V, --version                 Print version
+
+Notes:
+  Run `lxc` in any external or lx-tui terminal to launch the standalone lx agent window directly.
 ";
 
 const CHAT_HELP: &str = "\
@@ -124,6 +130,7 @@ Launch the standalone lx agent window
 Usage:
   lx chat [-C, --cd <DIR>] [-s, --session <ID>] [--entry <MODE>] [--report-file <PATH>]
   lx agent [-C, --cd <DIR>] [-s, --session <ID>] [--entry <MODE>] [--report-file <PATH>]
+  lxc [-C, --cd <DIR>] [-s, --session <ID>] [--entry <MODE>] [--report-file <PATH>]
 
 Options:
   -C, --cd <DIR>                Start in <DIR>
@@ -133,7 +140,28 @@ Options:
   -h, --help                    Print help
 
 Notes:
+  Use `lxc` to open this window directly from any external terminal or lx-tui pane.
   Running `lx` inside a lx-tui pane opens this window automatically.
+  Exit with /exit, Ctrl+D on an empty input, or Ctrl+C twice.
+";
+
+const LXC_HELP: &str = "\
+lxc - Launch the standalone lx agent window
+
+Usage:
+  lxc [-C, --cd <DIR>] [-s, --session <ID>] [--entry <MODE>] [--report-file <PATH>]
+
+Options:
+  -C, --cd <DIR>                Start in <DIR>
+  -s, --session <ID>            Resume a saved chat session
+      --entry <MODE>            Initial entry mode: native, hybrid, automation, or web
+      --report-file <PATH>      One-shot handoff JSON file to insert into input and remove
+  -h, --help                    Print help
+  -V, --version                 Print version
+
+Notes:
+  Works directly in any external terminal (Ghostty, iTerm2, tmux, IDE terminal) or lx-tui pane.
+  `lxc chat ...` and `lxc agent ...` are also accepted for compatibility.
   Exit with /exit, Ctrl+D on an empty input, or Ctrl+C twice.
 ";
 

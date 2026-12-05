@@ -340,6 +340,7 @@ fn slash_model_lx() -> Lx {
                 model_name: "gpt-5.6-luna".into(),
             },
         ],
+        recent: Vec::new(),
         current: None,
         current_variant: None,
         window: PanelWindow::new(0),
@@ -392,6 +393,7 @@ fn slash_model_and_resume_show_empty_placeholder_row() {
     lx.slash = Some(SlashPanel::Model(Box::new(ModelPicker {
         stage: ModelPickerStage::Models,
         candidates: Vec::new(),
+        recent: Vec::new(),
         current: None,
         current_variant: None,
         window: PanelWindow::new(0),

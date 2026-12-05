@@ -81,6 +81,24 @@ fn command_has_lx_chat_subcommand(tokens: &[String]) -> bool {
     })
 }
 
+/// 判断首 token 是否是专职独立对话二进制 `lxc`（无需再拼 `chat` 子命令）。
+fn command_is_lxc_binary(tokens: &[String]) -> bool {
+    tokens.first().is_some_and(|raw| {
+        let base = raw
+            .rsplit(['/', '\\'])
+            .find(|part| !part.is_empty())
+            .unwrap_or(raw)
+            .trim()
+            .to_ascii_lowercase();
+        let stem = base
+            .strip_suffix(".exe")
+            .or_else(|| base.strip_suffix(".cmd"))
+            .or_else(|| base.strip_suffix(".bat"))
+            .unwrap_or(&base);
+        stem == "lxc"
+    })
+}
+
 /// 从已保存的终端命令中剥离旧的带值 session resume 参数，还原干净基础命令。
 ///
 /// 无值交互标记（如 `claude --resume`）在无绑定会话时保留，供用户保留原选择器模式。
@@ -322,10 +340,17 @@ pub fn build_resume_command(
     match kind {
         AgentKind::Lx => {
             let tokens = split_command_tokens(&base);
-            if command_has_lx_chat_subcommand(&tokens) {
+            if command_is_lxc_binary(&tokens) || command_has_lx_chat_subcommand(&tokens) {
                 format!("{base} --session {quoted}")
             } else {
-                format!("{base} chat --session {quoted}")
+                let mut rebuilt = tokens;
+                if rebuilt.is_empty() {
+                    format!("{base} chat --session {quoted}")
+                } else {
+                    rebuilt.insert(1, "chat".to_string());
+                    let prefix = join_command_tokens(&rebuilt);
+                    format!("{prefix} --session {quoted}")
+                }
             }
         }
         AgentKind::OpenCode => format!("{base} -s {quoted}"),

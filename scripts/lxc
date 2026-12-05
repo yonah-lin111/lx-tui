@@ -1,0 +1,66 @@
+#!/bin/sh
+set -eu
+
+# 运行在 lx-tui 窗格终端内时，默认直接复用外层正在运行的同源二进制：
+# 避免窗格切到其他 git worktree（或其正在修改/编译失败）时影响内部 lxc 启动。
+# 若需在窗格内显式按当前 worktree 重编调试，可传 `LX_TUI_REBUILD=1 lxc`。
+if [ "${LX_TUI_PANE:-}" != "" ] && [ "${LX_TUI_PANE:-}" != "0" ] \
+    && [ "${LX_TUI_REBUILD:-0}" != "1" ] \
+    && [ "${LX_TUI_HOST_EXE:-}" != "" ] && [ -x "${LX_TUI_HOST_EXE}" ]; then
+    host_dir=$(dirname "$LX_TUI_HOST_EXE")
+    host_base=$(basename "$LX_TUI_HOST_EXE")
+    if [ "$host_base" = "lxc" ]; then
+        exec "$LX_TUI_HOST_EXE" "$@"
+    elif [ -x "$host_dir/lxc" ] && [ ! "$host_dir/lxc" -ot "$LX_TUI_HOST_EXE" ]; then
+        exec "$host_dir/lxc" "$@"
+    else
+        # 宿主二进制为 lx / lx-tui（尚未编译同目录 lxc）：对无参或 chat 选项显式前置 `chat`，
+        # 避免 `lx-tui --session <id>` 被当成未知顶级参数拒绝；`-h/--help` 也走 `chat --help` 展示独立对话帮助。
+        case "${1:-}" in
+        chat | agent | -V | --version | version)
+            exec "$LX_TUI_HOST_EXE" "$@"
+            ;;
+        -h | --help | help)
+            exec "$LX_TUI_HOST_EXE" chat --help
+            ;;
+        *)
+            exec "$LX_TUI_HOST_EXE" chat "$@"
+            ;;
+        esac
+    fi
+fi
+
+target=$0
+while [ -L "$target" ]; do
+    link=$(readlink "$target")
+    case $link in
+    /*) target=$link ;;
+    *) target=$(dirname "$target")/$link ;;
+    esac
+done
+script_root=$(cd "$(dirname "$target")/.." && pwd)
+
+root=$script_root
+current=$(pwd)
+if current_root=$(git -C "$current" rev-parse --show-toplevel 2>/dev/null); then
+    current_common=$(git -C "$current" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || current_common=
+    script_common=$(git -C "$script_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || script_common=
+    if [ "$current_common" = "$script_common" ]; then
+        root=$current_root
+    fi
+fi
+
+# 在仓库根目录的子 shell 内构建，保留调用方 pwd 与前台进程名 `lxc`：
+# 进程表里的 `comm` 必须是 `lxc`，侧栏 Agent 探测才能识别。
+# 非直通分支（LX_TUI_REBUILD=1 或外部终端重编）剥离宿主环境变量，
+# 避免重编出的其他 worktree 二进制继承并污染宿主数据库。
+unset LX_TUI_HOST_DB LX_TUI_HOST_EXE LX_TUI_HOST_MANIFEST_DIR
+(cd "$root" && cargo build --bin lxc --quiet)
+
+target_dir=${CARGO_TARGET_DIR:-"$root/target"}
+case $target_dir in
+/*) ;;
+*) target_dir="$root/$target_dir" ;;
+esac
+
+exec "$target_dir/debug/lxc" "$@"

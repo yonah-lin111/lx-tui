@@ -53,6 +53,165 @@ pub fn resolve_host_lx_exe(current_exe: Option<PathBuf>) -> Option<PathBuf> {
     exe.is_file().then_some(exe)
 }
 
+/// 推导宿主同目录下的 `lxc`（Windows 为 `lxc.exe`）可执行文件；
+/// 要求文件可执行且修改时间不早于 `current_exe`，避免命中陈旧构建产物。
+pub fn resolve_host_lxc_exe(current_exe: Option<PathBuf>) -> Option<PathBuf> {
+    let exe = current_exe?;
+    let sibling_name = if cfg!(windows) { "lxc.exe" } else { "lxc" };
+    let dir = exe.parent()?;
+    let sibling = dir.join(sibling_name);
+    (is_executable_file(&sibling) && !is_older_than(&sibling, &exe)).then_some(sibling)
+}
+
+/// 为内部终端 PTY 准备兜底 `lxc` 可执行目录：
+/// 始终使用 `<user_data_root>/bin/` 承载唯一入口 `lxc` shim，绝不把 `current_exe.parent()`
+/// （如开发态 `target/debug`）整目录暴露给子 shell `PATH`。
+/// shim 运行期优先使用 `LX_TUI_HOST_EXE`（及其同目录新鲜 `lxc`），当该变量被清空时回退到写入时固化的宿主路径。
+pub(crate) fn ensure_pane_lxc_bin_dir(host: &PtyHostContext) -> Option<PathBuf> {
+    let fallback_host_exe =
+        resolve_host_lxc_exe(host.host_exe.clone()).or_else(|| host.host_exe.clone())?;
+    let bin_dir = crate::config::user_data_root().ok()?.join("bin");
+    write_pane_lxc_shim(&bin_dir, Some(&fallback_host_exe)).ok()?;
+    Some(bin_dir)
+}
+
+#[cfg(not(windows))]
+fn posix_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(windows)]
+fn cmd_escape_set_value(value: &str) -> String {
+    value.replace('"', "").replace('%', "%%")
+}
+
+/// 在指定目录内原子写入内置 `lxc` shim（内容一致时跳过写盘）；供内部 PTY 追加到 `PATH` 末尾。
+/// `fallback_host_exe` 作为子环境未设置或清空 `LX_TUI_HOST_EXE` 时的宿主可执行路径回退。
+pub(crate) fn write_pane_lxc_shim(
+    bin_dir: &Path,
+    fallback_host_exe: Option<&Path>,
+) -> io::Result<PathBuf> {
+    std::fs::create_dir_all(bin_dir)?;
+    let fallback_raw = fallback_host_exe
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    #[cfg(windows)]
+    let (name, content) = {
+        let escaped_fallback = cmd_escape_set_value(&fallback_raw);
+        let script = format!(
+            concat!(
+                "@echo off\r\n",
+                "setlocal\r\n",
+                "set \"LX_SHIM_HOST=%LX_TUI_HOST_EXE%\"\r\n",
+                "if \"%LX_SHIM_HOST%\"==\"\" set \"LX_SHIM_HOST={fallback}\"\r\n",
+                "if \"%LX_SHIM_HOST%\"==\"\" exit /b 127\r\n",
+                "if not exist \"%LX_SHIM_HOST%\" exit /b 127\r\n",
+                "for %%I in (\"%LX_SHIM_HOST%\") do (\r\n",
+                "  set \"LX_HOST_DIR=%%~dpI\"\r\n",
+                "  set \"LX_HOST_BASE=%%~nxI\"\r\n",
+                ")\r\n",
+                "if /I \"%LX_HOST_BASE%\"==\"lxc.exe\" (\r\n",
+                "  \"%LX_SHIM_HOST%\" %*\r\n",
+                "  exit /b %ERRORLEVEL%\r\n",
+                ")\r\n",
+                "if exist \"%LX_HOST_DIR%lxc.exe\" (\r\n",
+                "  \"%LX_HOST_DIR%lxc.exe\" %*\r\n",
+                "  exit /b %ERRORLEVEL%\r\n",
+                ")\r\n",
+                "if /I \"%~1\"==\"chat\" goto :direct\r\n",
+                "if /I \"%~1\"==\"agent\" goto :direct\r\n",
+                "if /I \"%~1\"==\"-V\" goto :direct\r\n",
+                "if /I \"%~1\"==\"--version\" goto :direct\r\n",
+                "if /I \"%~1\"==\"version\" goto :direct\r\n",
+                "if /I \"%~1\"==\"-h\" goto :chat_help\r\n",
+                "if /I \"%~1\"==\"--help\" goto :chat_help\r\n",
+                "if /I \"%~1\"==\"help\" goto :chat_help\r\n",
+                "\"%LX_SHIM_HOST%\" chat %*\r\n",
+                "exit /b %ERRORLEVEL%\r\n",
+                ":chat_help\r\n",
+                "\"%LX_SHIM_HOST%\" chat --help\r\n",
+                "exit /b %ERRORLEVEL%\r\n",
+                ":direct\r\n",
+                "\"%LX_SHIM_HOST%\" %*\r\n",
+                "exit /b %ERRORLEVEL%\r\n",
+            ),
+            fallback = escaped_fallback
+        );
+        ("lxc.cmd", script)
+    };
+    #[cfg(not(windows))]
+    let (name, content) = {
+        let quoted_fallback = posix_single_quote(&fallback_raw);
+        let script = format!(
+            concat!(
+                "#!/bin/sh\n",
+                "set -eu\n",
+                "host_exe=\"${{LX_TUI_HOST_EXE:-}}\"\n",
+                "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
+                "    host_exe={fallback}\n",
+                "fi\n",
+                "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
+                "    echo \"lxc: host executable unavailable\" >&2\n",
+                "    exit 127\n",
+                "fi\n",
+                "host_dir=$(dirname \"$host_exe\")\n",
+                "host_base=$(basename \"$host_exe\")\n",
+                "if [ \"$host_base\" = \"lxc\" ]; then\n",
+                "    exec \"$host_exe\" \"$@\"\n",
+                "elif [ -x \"$host_dir/lxc\" ] && [ ! \"$host_dir/lxc\" -ot \"$host_exe\" ]; then\n",
+                "    exec \"$host_dir/lxc\" \"$@\"\n",
+                "fi\n",
+                "case \"${{1:-}}\" in\n",
+                "chat | agent | -V | --version | version)\n",
+                "    exec \"$host_exe\" \"$@\"\n",
+                "    ;;\n",
+                "-h | --help | help)\n",
+                "    exec \"$host_exe\" chat --help\n",
+                "    ;;\n",
+                "*)\n",
+                "    exec \"$host_exe\" chat \"$@\"\n",
+                "    ;;\n",
+                "esac\n",
+            ),
+            fallback = quoted_fallback
+        );
+        ("lxc", script)
+    };
+    let path = bin_dir.join(name);
+    let same = std::fs::read_to_string(&path)
+        .map(|existing| existing == content)
+        .unwrap_or(false);
+    if !same {
+        crate::platform::write_file_atomic(&path, content.as_bytes())?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path)?.permissions().mode();
+        if mode & 0o111 != 0o111 {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    Ok(path)
+}
+
+/// 将兜底 `bin_dir` 追加到 `PATH` 末尾（已存在时不重复追加，保证用户 PATH 中显式安装的 `lxc` 优先）。
+pub(crate) fn append_dir_to_path_env(
+    existing_path: Option<&std::ffi::OsStr>,
+    bin_dir: &Path,
+) -> Option<std::ffi::OsString> {
+    let mut entries: Vec<PathBuf> = existing_path
+        .map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        .collect();
+    if entries.iter().any(|entry| entry == bin_dir) {
+        return None;
+    }
+    entries.push(bin_dir.to_path_buf());
+    std::env::join_paths(entries).ok()
+}
+
 fn is_executable_file(path: &Path) -> bool {
     if !path.is_file() {
         return false;
@@ -141,6 +300,14 @@ impl PtySession {
         let mut command = CommandBuilder::new(shell);
         command.env("TERM", "xterm-256color");
         command.env(LX_TUI_PANE_ENV, "1");
+        // 兜底把宿主 `lxc`（或轻量 shim）所在目录追加到子 shell `PATH` 末尾，
+        // 避免用户在未手动安装 `lxc` 到系统 PATH 的环境下，新建工作区/终端手敲 `lxc` 报 command not found。
+        if let Some(bin_dir) = ensure_pane_lxc_bin_dir(&host)
+            && let Some(next_path) =
+                append_dir_to_path_env(std::env::var_os("PATH").as_deref(), &bin_dir)
+        {
+            command.env("PATH", next_path);
+        }
         if let Some(host_exe) = host.host_exe {
             command.env(LX_TUI_HOST_EXE_ENV, host_exe);
         } else {

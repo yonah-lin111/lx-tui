@@ -157,6 +157,8 @@ pub struct CommandPanelView<'a> {
     pub hide_active_marker: bool,
     /// 禁用项掩码（下标与 `items` 对齐）：`true` 时该行用 `style::muted()` 置灰且不显示选择高亮与 `❯`。
     pub disabled: Option<&'a [bool]>,
+    /// 禁用行（如分组标题）的自定义主文案样式；`None` 时沿用默认 `style::muted()` 置灰。
+    pub disabled_label_style: Option<Style>,
     /// 顶栏标题下方、可选项上方的只读上下文行（当前仅无边框模式使用）。
     pub context_lines: &'a [PanelContextLine<'a>],
 }

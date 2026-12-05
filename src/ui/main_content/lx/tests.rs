@@ -20,6 +20,7 @@ mod hook_events;
 mod hybrid_mention;
 mod input_cwd;
 mod mention_and_slash;
+mod model_recent;
 mod open_entry;
 mod openclaw;
 mod selection_copy;

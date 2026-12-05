@@ -1141,4 +1141,77 @@ fn inline_item_keeps_label_visible_when_double_tag_does_not_fit() {
     }
 }
 
+#[test]
+fn disabled_label_style_overrides_muted_only_when_specified() {
+    use ratatui::style::{Color, Modifier};
+
+    let area = Rect::new(0, 0, 40, 8);
+    let items = [
+        CommandItem::Inline {
+            label: "Recent",
+            preview: "",
+            tag: "",
+        },
+        CommandItem::Inline {
+            label: "Gemini 4 Neon",
+            preview: "Google",
+            tag: "",
+        },
+    ];
+    let disabled = [true, false];
+
+    // 1. 指定 disabled_label_style：禁用行主文案采用自定义样式（Color::Yellow + BOLD），且无 ❯。
+    let custom = style::panel_section_header();
+    let mut buf_custom = Buffer::empty(area);
+    let v_custom = CommandPanelView {
+        items: &items,
+        active: 1,
+        current: Some(1),
+        window_anchor: Some(0),
+        anchor_row: 7,
+        width: Some(40),
+        borderless: true,
+        disabled: Some(&disabled),
+        disabled_label_style: Some(custom),
+        ..Default::default()
+    };
+    let lay = layout(area, &v_custom).expect("custom layout");
+    render(area, &mut buf_custom, &v_custom).expect("custom render");
+    let header_y = lay.content.y;
+    let header_row = row_text(&buf_custom, area, header_y);
+    assert!(header_row.contains("Recent"), "header text: {header_row:?}");
+    assert!(
+        !header_row.contains(text::CURRENT_ITEM_MARKER),
+        "disabled header must not draw active marker: {header_row:?}"
+    );
+    let r_x = (area.x..area.right())
+        .find(|&x| buf_custom[(x, header_y)].symbol() == "R")
+        .expect("cell 'R'");
+    assert_eq!(buf_custom[(r_x, header_y)].fg, Color::Yellow);
+    assert!(
+        buf_custom[(r_x, header_y)]
+            .modifier
+            .contains(Modifier::BOLD)
+    );
+
+    // 2. disabled_label_style 为 None：禁用行维持默认 style::muted()。
+    let mut buf_default = Buffer::empty(area);
+    let v_default = CommandPanelView {
+        disabled_label_style: None,
+        ..v_custom
+    };
+    render(area, &mut buf_default, &v_default).expect("default render");
+    let muted = style::muted();
+    assert_eq!(
+        buf_default[(r_x, header_y)].fg,
+        muted.fg.unwrap_or(Color::Reset)
+    );
+    assert!(
+        !buf_default[(r_x, header_y)]
+            .modifier
+            .contains(Modifier::BOLD),
+        "default disabled row must stay muted without BOLD"
+    );
+}
+
 mod tree_row;

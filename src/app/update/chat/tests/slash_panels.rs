@@ -1351,3 +1351,113 @@ fn title_alias_submits_rename_and_panel_echo_supports_undo() {
         "别名 `/title` 直接提交也必须触发会话重命名"
     );
 }
+
+#[test]
+fn model_picker_recent_highlights_current_enters_variants_and_esc_returns_to_selected() {
+    use crate::app::actions::LxInput;
+    use crate::config::ai::ModelConfig;
+
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+    let make_model = |id: &str, name: &str, variant: Option<&str>| ModelConfig {
+        id: id.into(),
+        name: name.into(),
+        transport: None,
+        limit: None,
+        modalities: None,
+        variants: Default::default(),
+        variant: variant.map(String::from),
+        pricing: None,
+        extra: Default::default(),
+    };
+    // 准备 3 个模型：m0（无 variants）、m1（有 low/high/max）、m2（无 variants）。
+    // 其中 m1 在 candidates 中排第 1，但在 recent_models 中置顶（filtered 下标 0）。
+    let provider = state
+        .models
+        .settings
+        .providers
+        .get_mut("p")
+        .expect("provider p");
+    provider.models.clear();
+    provider
+        .models
+        .insert("m0".into(), make_model("m0", "Alpha", None));
+    let mut m1 = make_model("m1", "Beta", Some("high"));
+    m1.variants.insert("low".into(), serde_json::json!({}));
+    m1.variants.insert("high".into(), serde_json::json!({}));
+    m1.variants.insert("max".into(), serde_json::json!({}));
+    provider.models.insert("m1".into(), m1);
+    provider
+        .models
+        .insert("m2".into(), make_model("m2", "Gamma", None));
+    state.models.settings.recent_models = vec![ModelSelection {
+        provider: "p".into(),
+        model: "m1".into(),
+        variant: None,
+    }];
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .selection = Some(ModelSelection {
+        provider: "p".into(),
+        model: "m1".into(),
+        variant: Some("high".into()),
+    });
+
+    assert!(open_model_picker(&mut state, pane));
+    let Some(SlashPanel::Model(picker)) =
+        state.pane_anywhere(pane).and_then(|t| t.lx.slash.clone())
+    else {
+        panic!("model panel");
+    };
+    // candidates[1] = m1，因在 Recent 首位，filtered = [1, 0, 2]，window.active = 0。
+    assert_eq!(picker.current, Some(1));
+    assert_eq!(picker.recent, vec![1]);
+    assert_eq!(picker.filtered, vec![1, 0, 2]);
+    assert_eq!(picker.window.active, 0);
+    assert_eq!(
+        SlashPanel::Model(picker).current_index(),
+        Some(0),
+        "当前模型在 filtered 中的视图索引应为 0"
+    );
+
+    // Enter 进入 Variants：尽管 picker.current(1) != picker.window.active(0)，
+    // active_stage_index() == Some(1) == picker.current，因此 current_variant 必须准确命中 "high"！
+    assert!(apply_slash_enter(&mut state, pane));
+    let Some(SlashPanel::Model(variants_picker)) =
+        state.pane_anywhere(pane).and_then(|t| t.lx.slash.clone())
+    else {
+        panic!("variants panel");
+    };
+    let ModelPickerStage::Variants { ref variants, .. } = variants_picker.stage else {
+        panic!("expected Variants stage");
+    };
+    let high_idx = variants.iter().position(|v| v == "high").expect("high");
+    assert_eq!(
+        variants_picker.current_variant,
+        Some(high_idx),
+        "重排后进入第二级必须正确标出当前生效 variant"
+    );
+    assert_eq!(variants_picker.window.active, high_idx);
+
+    // 在第二级移动高亮到另一档（比如 2），再按 Esc 退回第一级：
+    // 必须精准定位回刚才点进来的 m1（filtered 下标 0），而不是盲用第二级下标！
+    crate::app::update::apply_lx_input(&mut state, LxInput::Down);
+    crate::app::update::apply_lx_input(&mut state, LxInput::Escape);
+    let Some(SlashPanel::Model(back_picker)) =
+        state.pane_anywhere(pane).and_then(|t| t.lx.slash.clone())
+    else {
+        panic!("back to models panel");
+    };
+    assert!(matches!(back_picker.stage, ModelPickerStage::Models));
+    assert!(back_picker.has_recent_sections());
+    assert_eq!(back_picker.window.active, 0, "Esc 退回必须聚焦回 m1");
+    assert_eq!(
+        back_picker
+            .active_candidate()
+            .map(|c| c.selection.model.as_str()),
+        Some("m1")
+    );
+}

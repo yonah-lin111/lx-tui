@@ -45,10 +45,11 @@ pub const ALL_AGENT_KINDS: [AgentKind; 5] = [
     AgentKind::Antigravity,
 ];
 
-/// 启动命令候选名（按优先级）：进程识别、安装探测与新建弹窗共用同一张表。
+/// 启动与识别命令候选名（按优先级）：
+/// `AgentKind::Lx` 以 `lxc` 为首选启动名，同时保留 `lx` / `lx-tui` 用于进程识别与旧会话兼容。
 pub const fn launch_names(kind: AgentKind) -> &'static [&'static str] {
     match kind {
-        AgentKind::Lx => &["lx", "lx-tui"],
+        AgentKind::Lx => &["lxc", "lx", "lx-tui"],
         AgentKind::OpenCode => &["opencode", "opencode2", "open-code"],
         AgentKind::Codex => &["codex"],
         AgentKind::Claude => &["claude", "claude-code"],
@@ -69,43 +70,73 @@ pub fn installed_agents() -> Vec<InstalledAgent> {
     installed_agents_with(crate::platform::find_executable)
 }
 
-/// New agent 弹窗使用的安装列表：PATH 未命中 `lx` 时用当前可执行文件兜底，
-/// 保证从 `cargo run` 启动的开发版也能一键新建 `lx` 窗口。
-pub fn installed_agents_with_builtin_lx() -> Vec<InstalledAgent> {
-    with_builtin_lx(
-        installed_agents(),
-        crate::pty::resolve_host_lx_exe(std::env::current_exe().ok()),
+/// 推导内部面板打开内置 `lx` 的统一命令（三级回退，绝不返回裸 `"lx"`）：
+/// 1. PATH 存在 `lxc` -> `"lxc"`；
+/// 2. 宿主可执行文件同目录存在有效 `lxc`（且不旧于宿主 exe）-> 引号包裹的该 `lxc` 路径；
+/// 3. 兜底 -> `'<host_exe>' chat`（保证单运行 `cargo run --bin lx-tui` 不失败）。
+pub fn resolve_builtin_lx_command() -> Option<String> {
+    resolve_builtin_lx_command_with(
+        crate::platform::find_executable,
+        std::env::current_exe().ok(),
     )
 }
 
-fn with_builtin_lx(
+pub(crate) fn resolve_builtin_lx_command_with(
+    mut find: impl FnMut(&[&str]) -> Option<(String, std::path::PathBuf)>,
+    current_exe: Option<std::path::PathBuf>,
+) -> Option<String> {
+    if let Some((cmd, _)) = find(&["lxc"]) {
+        return Some(cmd);
+    }
+    if let Some(lxc_exe) = crate::pty::resolve_host_lxc_exe(current_exe.clone()) {
+        return Some(crate::platform::shell_quote_path(&lxc_exe));
+    }
+    let host_exe = crate::pty::resolve_host_lx_exe(current_exe)?;
+    Some(format!(
+        "{} chat",
+        crate::platform::shell_quote_path(&host_exe)
+    ))
+}
+
+/// New agent 弹窗使用的安装列表：PATH 未命中 `lxc` 时通过三级回退补齐内置 `lx` 命令，
+/// 保证从 `cargo run` 启动的开发版也能一键新建 `lx` 窗口。
+pub fn installed_agents_with_builtin_lx() -> Vec<InstalledAgent> {
+    with_builtin_lx_cmd(installed_agents(), resolve_builtin_lx_command())
+}
+
+fn with_builtin_lx_cmd(
     mut agents: Vec<InstalledAgent>,
-    exe: Option<std::path::PathBuf>,
+    command: Option<String>,
 ) -> Vec<InstalledAgent> {
     if agents.iter().any(|agent| agent.kind == AgentKind::Lx) {
         return agents;
     }
-    let Some(exe) = exe else {
+    let Some(command) = command else {
         return agents;
     };
     agents.insert(
         0,
         InstalledAgent {
             kind: AgentKind::Lx,
-            command: format!("{} chat", crate::platform::shell_quote_path(&exe)),
+            command,
         },
     );
     agents
 }
 
 /// 安装探测的纯函数骨架：`find` 注入查找策略，测试不依赖开发机 PATH。
+/// 对 `AgentKind::Lx` 仅探测 `&["lxc"]`，防止 PATH 仅装了旧 `lx` 时仍产出裸 `"lx"`。
 fn installed_agents_with(
     mut find: impl FnMut(&[&str]) -> Option<(String, std::path::PathBuf)>,
 ) -> Vec<InstalledAgent> {
     ALL_AGENT_KINDS
         .iter()
         .filter_map(|kind| {
-            let (command, _path) = find(launch_names(*kind))?;
+            let candidates: &[&str] = match kind {
+                AgentKind::Lx => &["lxc"],
+                _ => launch_names(*kind),
+            };
+            let (command, _path) = find(candidates)?;
             Some(InstalledAgent {
                 kind: *kind,
                 command,
