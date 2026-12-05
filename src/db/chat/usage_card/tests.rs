@@ -677,4 +677,11 @@ fn chunks_more_than_500_sessions_across_batches() {
     assert_eq!(snap.subagents.total_agents, count as i64);
     assert_eq!(snap.subagents.usage.requests, 2);
     assert_eq!(snap.total_tool_calls, 2);
+    let family_cost = db
+        .session_family_cost_usd(&turn.session_id)
+        .expect("family cost >500 sessions");
+    assert!(
+        (family_cost - 0.02).abs() < 1e-9,
+        "expected 0.02, got {family_cost}"
+    );
 }

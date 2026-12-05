@@ -394,3 +394,120 @@ fn message_at_guards_against_empty_and_unsorted_rows_without_underflow() {
     ];
     assert_eq!(super::super::sticky::message_at(&unsorted, 5), None);
 }
+
+fn read_tool_step(
+    position: usize,
+    id: &str,
+    failed: bool,
+) -> crate::app::state::AssistantStepView {
+    let pos = position as i64;
+    crate::app::state::AssistantStepView::Tool {
+        position: pos,
+        call: crate::app::state::ToolCallView {
+            call_id: id.into(),
+            name: "read".into(),
+            arguments_json: r#"{"path":"src/main.rs"}"#.into(),
+            status: if failed {
+                crate::app::state::ToolStatus::Failed
+            } else {
+                crate::app::state::ToolStatus::Completed
+            },
+            position: pos,
+            summary: None,
+            result_json: None,
+            error: failed.then(|| "permission denied".into()),
+            detail: None,
+            model_output: None,
+        },
+    }
+}
+
+fn lx_with_expanded_summary(with_user: bool, tool_count: usize, fail_last: bool) -> Lx {
+    let mut msgs = Vec::new();
+    if with_user {
+        msgs.push(message("user", "complete", vec![text_part("fix the bug")]));
+    }
+    let mut assistant = message("assistant", "complete", Vec::new());
+    assistant.id = "m_asst".into();
+    for idx in 0..tool_count {
+        let failed = fail_last && idx + 1 == tool_count;
+        assistant
+            .steps
+            .push(read_tool_step(idx, &format!("c{idx}"), failed));
+    }
+    msgs.push(assistant);
+    let mut lx = lx_with(msgs);
+    lx.chat.toggle_summary_group("m_asst", "c0");
+    lx
+}
+
+#[test]
+fn expanded_summary_pins_below_user_prompt_and_respects_height_thresholds() {
+    let mut lx = lx_with_expanded_summary(true, 10, true);
+    lx.chat.follow_bottom = false;
+    let mut c = cache();
+    let snap = c.snapshot(38, &lx);
+    let range = snap.summary_expanded_ranges.first().expect("expanded range").clone();
+    assert!(range.body_end > range.body_start);
+
+    // 1. 仍在原组头处（scroll <= header_start）：不重复置顶大折叠头。
+    lx.chat.history_scroll = range.header_start;
+    let at_header = view(Rect::new(0, 0, 40, 8), &lx, &mut c);
+    assert!(at_header.sticky_summary.is_none(), "原摘要头可见时不重复置顶");
+
+    // 2. 滚入展开体（body_start <= scroll < body_end），高度 >= 5：双层置顶！
+    lx.chat.history_scroll = range.body_start + 1;
+    let dual = view(Rect::new(0, 0, 40, 8), &lx, &mut c);
+    assert_eq!(dual.sticky, Some(0), "第 0 行钉用户消息");
+    let summary = dual.sticky_summary.as_ref().expect("第 1 行钉展开大折叠");
+    assert_eq!(summary.rect, Rect::new(0, 1, 40, 1));
+    assert_eq!(summary.header_start, range.header_start);
+    assert_eq!(dual.body, Rect::new(0, 2, 40, 6), "body 让位 2 行");
+
+    // 3. 高度 == 4：仅允许单层置顶（保留用户消息，不把 body 压到 < 3 行）。
+    let h4 = view(Rect::new(0, 0, 40, 4), &lx, &mut c);
+    assert_eq!(h4.sticky, Some(0));
+    assert!(h4.sticky_summary.is_none());
+    assert_eq!(h4.body.height, 3);
+
+    // 4. 高度 == 3：两层全不钉。
+    let h3 = view(Rect::new(0, 0, 40, 3), &lx, &mut c);
+    assert!(h3.sticky.is_none());
+    assert!(h3.sticky_summary.is_none());
+    assert_eq!(h3.body.height, 3);
+
+    // 5. 渲染置顶大折叠行：透明底 + `« ` 起头 + 超窄截断仍保留 `failed` 后缀。
+    let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 26, 2));
+    let narrow_row = super::super::StickySummaryRow {
+        rect: Rect::new(0, 1, 26, 1),
+        ..summary.clone()
+    };
+    super::super::render_sticky_summary(
+        &mut buf,
+        &narrow_row,
+        super::super::HistorySource::from(&lx),
+    );
+    let rendered: String = (0..25).map(|x| buf[(x, 1)].symbol()).collect();
+    assert!(rendered.starts_with("« "), "必须以展开双尖括号起头: {rendered:?}");
+    assert!(rendered.contains("failed"), "窄宽截断应优先保留 failed 后缀: {rendered:?}");
+    assert_eq!(
+        buf[(0, 1)].bg,
+        ratatui::style::Color::Reset,
+        "置顶大折叠行必须保持透明底色"
+    );
+}
+
+#[test]
+fn expanded_summary_pins_at_row_zero_when_no_user_message() {
+    let mut lx = lx_with_expanded_summary(false, 10, false);
+    lx.chat.follow_bottom = false;
+    let mut c = cache();
+    let snap = c.snapshot(38, &lx);
+    let range = snap.summary_expanded_ranges.first().expect("expanded range").clone();
+    lx.chat.history_scroll = range.body_start + 1;
+    let v = view(Rect::new(0, 0, 40, 6), &lx, &mut c);
+    assert!(v.sticky.is_none(), "无用户消息时不钉用户消息");
+    let summary = v.sticky_summary.as_ref().expect("无用户消息时大折叠占第 0 行");
+    assert_eq!(summary.rect, Rect::new(0, 0, 40, 1));
+    assert_eq!(v.body, Rect::new(0, 1, 40, 5));
+}

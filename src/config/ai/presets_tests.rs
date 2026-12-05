@@ -334,3 +334,28 @@ fn resolve_base_url_prefers_explicit_override() {
         "https://proxy.invalid/v1"
     );
 }
+
+#[test]
+fn embedded_presets_include_pricing_and_free_local_markers() {
+    let lm_models = default_models_for_preset("lmstudio");
+    assert!(!lm_models.is_empty());
+    for model in lm_models.values() {
+        let pricing = model.parsed_pricing().expect("lmstudio explicit zero pricing");
+        assert!(pricing.is_explicit_free(), "lmstudio/{} must be explicit free", model.id);
+    }
+
+    let anthropic_models = default_models_for_preset("anthropic");
+    assert!(
+        anthropic_models
+            .values()
+            .any(|m| m.parsed_pricing().is_some_and(|p| p.has_positive())),
+        "anthropic models should embed positive pricing"
+    );
+    let openai_models = default_models_for_preset("openai");
+    assert!(
+        openai_models
+            .values()
+            .any(|m| m.parsed_pricing().is_some_and(|p| !p.tiers.is_empty())),
+        "openai models should embed context tiers"
+    );
+}
