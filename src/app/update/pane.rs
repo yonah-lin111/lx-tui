@@ -405,16 +405,26 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                         if let Some(panel) = lx.slash.as_mut()
                             && let super::super::state::SlashPanel::Model(picker) = panel
                         {
-                            let active = picker.window.active;
+                            let selected = match &picker.stage {
+                                super::super::state::ModelPickerStage::Variants {
+                                    model, ..
+                                } => Some(model.clone()),
+                                super::super::state::ModelPickerStage::Models => None,
+                            };
                             picker.stage = super::super::state::ModelPickerStage::Models;
                             // 先切回第一级，再按过滤词重算（`refilter` 只对 Models 生效）。
                             picker.refilter(&query);
-                            let len = picker.filtered.len();
-                            picker.window = super::super::state::PanelWindow::new(if len == 0 {
-                                0
-                            } else {
-                                active.min(len - 1)
-                            });
+                            let active = selected
+                                .and_then(|sel| {
+                                    picker.filtered.iter().position(|&idx| {
+                                        picker.candidates.get(idx).is_some_and(|c| {
+                                            c.selection.provider == sel.provider
+                                                && c.selection.model == sel.model
+                                        })
+                                    })
+                                })
+                                .unwrap_or(0);
+                            picker.window = super::super::state::PanelWindow::new(active);
                         }
                     }
                     // 撤销面板 Esc：退回选中态（不清输入框、不取消目标）。

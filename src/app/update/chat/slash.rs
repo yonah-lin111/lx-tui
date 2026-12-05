@@ -42,42 +42,22 @@ pub fn open_model_picker(state: &mut AppState, pane: PaneId) -> bool {
         ))));
         return true;
     }
-    let candidates = ModelPicker::candidates(&state.models.settings);
-    if candidates.is_empty() {
-        show_lx_hint(state, pane, InputHintLevel::Error, text::LX_CHAT_NO_MODEL);
-        return true;
-    }
     // 当前生效的模型（行首 `❯` 标记 + 底色）；也是打开时的定位目标。
     //
     // 必须走 `effective_selection`：窗格级 `chat.selection` 只在本进程选过模型时才有值，
     // 重启后是 None，此时真正生效的是配置里的 `defaultModel`。只读 `chat.selection`
     // 会让"重启后打开面板看不到当前模型"——重启前选的模型明明还在生效。
-    let current = state
+    let effective = state
         .pane_anywhere(pane)
-        .and_then(|target| target.lx.chat.effective_selection(&state.models))
-        .and_then(|selection| {
-            candidates.iter().position(|candidate| {
-                candidate.selection.provider == selection.provider
-                    && candidate.selection.model == selection.model
-            })
-        });
-    let active = current.unwrap_or(0);
-    let candidates_len = candidates.len();
+        .and_then(|target| target.lx.chat.effective_selection(&state.models));
+    let Some(picker) = ModelPicker::for_local(&state.models.settings, effective.as_ref()) else {
+        show_lx_hint(state, pane, InputHintLevel::Error, text::LX_CHAT_NO_MODEL);
+        return true;
+    };
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    target.lx.slash = Some(SlashPanel::Model(Box::new(ModelPicker {
-        stage: ModelPickerStage::Models,
-        candidates,
-        current,
-        current_variant: None,
-        // `PanelWindow::new(active)` 即"最小滚动"：窗口以高亮项为底向前回填，
-        // 选中模型在候选靠后时贴底可见、靠前时贴顶可见，已可见时窗口不动。
-        window: crate::app::state::lx::slash::PanelWindow::new(active),
-        // 打开面板时**不过滤**：显示全量候选，之后随输入框内容变化才过滤。
-        filter: String::new(),
-        filtered: (0..candidates_len).collect(),
-    })));
+    target.lx.slash = Some(SlashPanel::Model(Box::new(picker)));
     true
 }
 
@@ -172,9 +152,10 @@ fn apply_slash_confirm(state: &mut AppState, pane: PaneId, from_tab: bool) -> bo
                     let active = default_variant_index_for_pane(state, pane, &selection, &variants);
                     // 当前生效的 variant（第一级高亮的模型若正是当前模型，其 variant
                     // 就是"现在生效"的那一档）；否则第二级没有"已生效项"。
-                    let current_variant = (picker.current == Some(picker.window.active))
-                        .then(|| current_variant_index_for_pane(state, pane, &selection, &variants))
-                        .flatten();
+                    let current_variant = (picker.current.is_some()
+                        && picker.current == picker.active_stage_index())
+                    .then(|| current_variant_index_for_pane(state, pane, &selection, &variants))
+                    .flatten();
                     let active = current_variant.unwrap_or(active);
                     if let Some(target) = state.pane_mut_anywhere(pane)
                         && let Some(SlashPanel::Model(current)) = target.lx.slash.as_mut()
