@@ -7,6 +7,7 @@
 //! - [`roundtrip`]：`chat_part_views_to_db`（含 tools）→ `assemble` 往返。
 
 use super::*;
+use crate::db::chat::ToolCallRecord;
 
 mod attachments;
 mod budget;

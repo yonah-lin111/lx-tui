@@ -47,11 +47,13 @@ fn plain_text_history_matches_legacy_output_byte_for_byte() {
     assert!(!assembly.draft_exceeds);
 }
 
-/// 只纳入 user/assistant 均 complete 的轮次；失败/中断轮次整体排除。
+/// 失败轮次（`failed`）保留 user、已有 assistant 正文并追加 `<turn_failed>` 标记。
 #[test]
-fn interrupted_and_failed_turns_are_excluded() {
+fn failed_turn_is_replayed_with_turn_failed_marker() {
     let mut history = two_complete_turns();
     history[3].status = "failed".into();
+    history[3].error_code = Some("timeout".into());
+    let expected_marker = crate::chat::agent::format_turn_failed_marker(Some("timeout"));
     let assembly = assemble_unbounded(&history, "重试");
     let texts: Vec<&str> = assembly
         .request
@@ -59,33 +61,133 @@ fn interrupted_and_failed_turns_are_excluded() {
         .iter()
         .map(|turn| turn.text.as_str())
         .collect();
-    assert_eq!(texts, vec!["第一问", "第一答", "重试"]);
+    assert_eq!(
+        texts,
+        vec![
+            "第一问",
+            "第一答",
+            "第二问",
+            &format!("第二答\n{expected_marker}"),
+            "重试",
+        ]
+    );
     assert_eq!(
         item_views(&assembly.request.items),
         vec![
             ItemView::User("第一问".into()),
             ItemView::Assistant("第一答".into()),
+            ItemView::User("第二问".into()),
+            ItemView::Assistant("第二答".into()),
+            ItemView::User(expected_marker),
             ItemView::User("重试".into()),
         ],
-        "失败轮次不进入结构化视图"
+        "失败轮次保留正文并在末尾注入 <turn_failed>"
     );
 }
 
-/// assistant 中断（正文已部分落库）同样整轮排除，不把 partial 当历史。
+/// assistant 中断（正文已部分落库）保留 user 与部分正文，并在末尾追加 `<turn_aborted>`。
 #[test]
-fn interrupted_assistant_turn_is_excluded_from_both_views() {
+fn interrupted_assistant_turn_is_replayed_with_turn_aborted_marker() {
     let mut history = two_complete_turns();
     history[3].status = "interrupted".into();
+    let marker = crate::chat::agent::SUBAGENT_TURN_ABORTED_MARKER.to_string();
     let assembly = assemble_unbounded(&history, "继续");
-    assert_eq!(assembly.request.turns.len(), 3, "user/assistant + 草稿");
-    assert_eq!(assembly.request.items.len(), 3);
-    assert!(
-        !assembly
-            .request
-            .turns
-            .iter()
-            .any(|turn| turn.text == "第二答")
+    assert_eq!(assembly.request.turns.len(), 5, "两轮历史 + 当前草稿");
+    assert_eq!(assembly.request.turns[3].text, format!("第二答\n{marker}"));
+    assert_eq!(
+        item_views(&assembly.request.items),
+        vec![
+            ItemView::User("第一问".into()),
+            ItemView::Assistant("第一答".into()),
+            ItemView::User("第二问".into()),
+            ItemView::Assistant("第二答".into()),
+            ItemView::User(marker),
+            ItemView::User("继续".into()),
+        ]
     );
+}
+
+/// 零产出失败/中断轮次仍保留 user 消息与英文状态标记，不发送空 `AssistantText("")`，
+/// 且能被四类 transport 合法编码。
+#[test]
+fn zero_output_failed_and_interrupted_turns_keep_user_without_empty_assistant_bubble() {
+    let mut failed_assistant = message("a0", 1, 0, "assistant", "failed", "");
+    failed_assistant.parts.clear();
+    failed_assistant.error_code = Some("http 503".into());
+    let mut interrupted_assistant = message("a1", 3, 1, "assistant", "interrupted", "");
+    interrupted_assistant.parts.clear();
+    let history = vec![
+        message("u0", 0, 0, "user", "complete", "决策 A"),
+        failed_assistant,
+        message("u1", 2, 1, "user", "complete", "决策 B"),
+        interrupted_assistant,
+    ];
+    let assembly = assemble_unbounded(&history, "继续执行");
+    let failed_marker = crate::chat::agent::format_turn_failed_marker(Some("http 503"));
+    let aborted_marker = crate::chat::agent::SUBAGENT_TURN_ABORTED_MARKER.to_string();
+    assert_eq!(
+        item_views(&assembly.request.items),
+        vec![
+            ItemView::User("决策 A".into()),
+            ItemView::User(failed_marker.clone()),
+            ItemView::User("决策 B".into()),
+            ItemView::User(aborted_marker.clone()),
+            ItemView::User("继续执行".into()),
+        ],
+        "零产出失败/中断轮次不得产生空 AssistantText(\"\")"
+    );
+    assert_eq!(assembly.request.turns[1].text, failed_marker);
+    assert_eq!(assembly.request.turns[3].text, aborted_marker);
+
+    for transport in ["openai", "openai-responses", "anthropic", "google"] {
+        let built = crate::chat::transport::build_request(
+            transport,
+            "https://example.invalid/v1",
+            Some("test-key"),
+            &assembly.request,
+        );
+        assert!(
+            built.is_ok(),
+            "transport {transport} must encode zero-output failed/interrupted turns: {built:?}"
+        );
+    }
+}
+
+/// 仍在流式生成中的轮次（`streaming`）必须严格排除，绝不重复进入请求。
+#[test]
+fn streaming_turn_is_still_excluded_from_replay() {
+    let mut history = two_complete_turns();
+    history[3].status = "streaming".into();
+    let assembly = assemble_unbounded(&history, "继续");
+    assert_eq!(
+        item_views(&assembly.request.items),
+        vec![
+            ItemView::User("第一问".into()),
+            ItemView::Assistant("第一答".into()),
+            ItemView::User("继续".into()),
+        ]
+    );
+}
+
+/// `shrink_once` 必须将失败轮次及其 `<turn_failed>` 标记作为同一原子组整体移除。
+#[test]
+fn shrink_once_drops_failed_turn_and_its_status_marker_atomically() {
+    let mut history = two_complete_turns();
+    history[1].status = "failed".into();
+    history[1].error_code = Some("timeout".into());
+    let assembly = assemble_unbounded(&history, "第三问");
+    let shrunk = shrink_once(&assembly).expect("can shrink oldest failed turn");
+    assert_eq!(
+        item_views(&shrunk.items),
+        vec![
+            ItemView::User("第二问".into()),
+            ItemView::Assistant("第二答".into()),
+            ItemView::User("第三问".into()),
+        ],
+        "淘汰最老失败轮后不得遗留孤立的 <turn_failed> 标记"
+    );
+    let turns: Vec<&str> = shrunk.turns.iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(turns, vec!["第二问", "第二答", "第三问"]);
 }
 
 /// 无上限时不裁剪（按完整历史发送）。
@@ -201,5 +303,30 @@ fn turn_without_assistant_is_skipped() {
             ItemView::Assistant("第二答".into()),
             ItemView::User("第三问".into()),
         ]
+    );
+}
+
+/// 失败/中断前仅流式输出空白字符的助手消息须剥离，避免向 Anthropic 发送空白 assistant text block。
+#[test]
+fn whitespace_only_failed_assistant_text_is_stripped() {
+    let mut failed = message("a0", 1, 0, "assistant", "failed", " \n\t  ");
+    failed.error_code = Some("timeout".into());
+    let history = vec![message("u0", 0, 0, "user", "complete", "第一问"), failed];
+    let assembly = assemble_unbounded(&history, "继续");
+    assert!(
+        !assembly
+            .request
+            .items
+            .iter()
+            .any(|item| matches!(item, ModelItem::AssistantText(_))),
+        "纯空白失败回复不得保留 AssistantText: {:?}",
+        assembly.request.items
+    );
+    assert!(
+        assembly.request.items.iter().any(|item| matches!(
+            item,
+            ModelItem::UserText(text) if text.contains("<turn_failed reason=\"timeout\">")
+        )),
+        "必须保留失败标记"
     );
 }

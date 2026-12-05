@@ -6,6 +6,7 @@
 //! - BTW 自身历史来自独立 child session，不写回原任务会话；
 //! - 参考内容是带来源的只读资料，不是待执行的工具调用。
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -14,12 +15,8 @@ use crate::chat::events::{ChatRequest, ModelItem, RequestPurpose};
 use crate::db::Database;
 use crate::db::chat::{BtwThreadView, ChatMessage, ModelSnapshot};
 
-/// 参考历史总量上限（字符）；超出后从最早的主历史开始丢弃并显式标记。
-const MAX_REFERENCE_CHARS: usize = 48 * 1024;
-/// 单条消息正文上限。
-const MAX_MESSAGE_CHARS: usize = 8 * 1024;
-/// 单条工具结果回放上限。
-const MAX_TOOL_RESULT_CHARS: usize = 2 * 1024;
+mod reference;
+use reference::{CompactSummaryRef, ReferenceInput};
 
 /// 被显式 `@` 的实例记录（只读资料）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,38 +77,49 @@ pub fn assemble_btw_context(input: BtwContextInput<'_>) -> Result<ModelContext, 
         .map_err(|error| error.code().to_string())?
         .unwrap_or_default();
 
-    let mut reference = String::new();
-    reference.push_str(&format!(
-        "<btw-context parent-session=\"{}\" qa-anchor=\"{}\" answerer=\"{}\">\n",
-        escape_xml(input.parent_session_id),
-        escape_xml(&anchor.message_id),
-        escape_xml(input.answerer_label),
-    ));
-    reference.push_str("<main-reference>\n");
-    reference.push_str(&render_messages(
-        &main_messages,
-        &std::collections::HashMap::new(),
-    ));
-    reference.push_str("</main-reference>\n");
-    for agent in input.references {
-        reference.push_str(&format!(
-            "<agent-reference agent-id=\"{}\" role=\"{}\" status=\"{}\">\n{}\n</agent-reference>\n",
-            escape_xml(&agent.agent_id),
-            escape_xml(&agent.role),
-            escape_xml(&agent.status),
-            escape_xml(&agent.summary),
-        ));
-    }
-    if let Some(thread) = &thread {
-        let prior = render_btw_history(thread, &btw_messages, input.current_user_message_id);
-        if !prior.trim().is_empty() {
-            reference.push_str("<btw-history>\n");
-            reference.push_str(&prior);
-            reference.push_str("</btw-history>\n");
-        }
-    }
-    reference.push_str("</btw-context>");
-    let reference = trim_reference(reference);
+    // 父会话活跃 compact 检查点：仅当检查点完全落在当前 QA 锚点区间内
+    // （`end_sequence <= max_main_seq`）时才能生效，严禁将后续 QA 的摘要泄漏进早期 QA 的 `/btw`。
+    let max_main_seq = main_messages
+        .last()
+        .map(|message| message.sequence)
+        .unwrap_or(i64::MIN);
+    let main_compact = input
+        .database
+        .active_checkpoint(input.workspace, input.parent_session_id)
+        .ok()
+        .flatten()
+        .filter(|cp| cp.end_sequence <= max_main_seq);
+    let main_start_after = main_compact.as_ref().map_or(i64::MIN, |cp| cp.end_sequence);
+    let main_slice: Vec<&ChatMessage> = main_messages
+        .iter()
+        .filter(|message| message.sequence > main_start_after)
+        .collect();
+
+    // BTW 子会话活跃 compact 检查点与本线程历史（仅严格早于当前提问批次）。
+    let current_btw_seq = btw_messages
+        .iter()
+        .find(|message| message.external_id == input.current_user_message_id)
+        .map(|message| message.sequence);
+    let btw_compact = current_btw_seq.and_then(|cur_seq| {
+        input
+            .database
+            .active_checkpoint(input.workspace, input.child_session_id)
+            .ok()
+            .flatten()
+            .filter(|cp| cp.end_sequence < cur_seq)
+    });
+    let btw_start_after = btw_compact.as_ref().map_or(i64::MIN, |cp| cp.end_sequence);
+    let btw_labels = thread
+        .as_ref()
+        .map(btw_recipient_labels)
+        .unwrap_or_default();
+    let btw_slice: Vec<&ChatMessage> = match (thread.is_some(), current_btw_seq) {
+        (true, Some(cur_seq)) => btw_messages
+            .iter()
+            .filter(|message| message.sequence > btw_start_after && message.sequence < cur_seq)
+            .collect(),
+        _ => Vec::new(),
+    };
 
     let environment = crate::chat::prompt::environment_snapshot_with_sandbox(
         &crate::platform::EnvironmentFacts::capture(),
@@ -122,17 +130,44 @@ pub fn assemble_btw_context(input: BtwContextInput<'_>) -> Result<ModelContext, 
     );
     // 系统提示保持纯静态；环境快照挂到首条上下文项，避免每轮改写系统前缀。
     let system_prompt = crate::chat::prompt::btw_system_prompt(None);
+    let refs_block = btw_relocated_references_block(
+        input.question,
+        input.mention_root,
+        input.workspace_root,
+        input.cwd,
+    );
+    let fixed_prompt_chars = system_prompt.chars().count()
+        + environment.chars().count()
+        + input.question.chars().count()
+        + refs_block.as_deref().map_or(0, |text| text.chars().count());
+
+    let reference = reference::build_reference(ReferenceInput {
+        parent_session_id: input.parent_session_id,
+        qa_anchor_id: &anchor.message_id,
+        anchor_turn_index: anchor.turn_index,
+        answerer_label: input.answerer_label,
+        main_messages: &main_slice,
+        main_compact: main_compact.as_ref().map(|cp| CompactSummaryRef {
+            model_label: &cp.model_label,
+            summary_text: &cp.summary_text,
+        }),
+        references: input.references,
+        btw_messages: &btw_slice,
+        btw_labels: &btw_labels,
+        btw_compact: btw_compact.as_ref().map(|cp| CompactSummaryRef {
+            model_label: &cp.model_label,
+            summary_text: &cp.summary_text,
+        }),
+        context_limit: input.context_limit,
+        fixed_prompt_chars,
+    });
+
     let mut items = vec![
         ModelItem::UserText(environment),
         ModelItem::UserText(reference),
         ModelItem::UserText(input.question.to_string()),
     ];
-    if let Some(refs_block) = btw_relocated_references_block(
-        input.question,
-        input.mention_root,
-        input.workspace_root,
-        input.cwd,
-    ) {
+    if let Some(refs_block) = refs_block {
         items.push(ModelItem::UserText(refs_block));
     }
     let request = ChatRequest {
@@ -199,67 +234,9 @@ fn btw_relocated_references_block(
     )
 }
 
-/// 渲染主历史：只保留已完成正文与已封口工具结果；半截内容不进参考。
-fn render_messages(
-    messages: &[ChatMessage],
-    labels: &std::collections::HashMap<String, String>,
-) -> String {
-    let mut out = String::new();
-    for message in messages {
-        if message.status == "streaming" || message.kind != "chat" {
-            continue;
-        }
-        let role = if message.role == "user" {
-            "user".to_string()
-        } else {
-            labels
-                .get(&message.external_id)
-                .cloned()
-                .unwrap_or_else(|| "assistant".to_string())
-        };
-        out.push_str(&format!("[{role}]\n"));
-        for part in &message.parts {
-            if part.kind != "text" {
-                continue;
-            }
-            out.push_str(&clip(&part.content, MAX_MESSAGE_CHARS));
-            out.push('\n');
-        }
-        if message.role == "assistant" {
-            for tool in &message.tools {
-                if tool.status != "completed" && tool.status != "failed" {
-                    continue;
-                }
-                out.push_str(&format!(
-                    "[tool {} {}]\n{}\n",
-                    tool.name,
-                    tool.status,
-                    tool.result_json
-                        .as_deref()
-                        .map(|result| clip(result, MAX_TOOL_RESULT_CHARS))
-                        .unwrap_or_else(|| "(no result)".to_string()),
-                ));
-            }
-        }
-        out.push('\n');
-    }
-    out
-}
-
-/// 渲染本线程已完成的历史（当前批次及其之后不进入参考）。
-fn render_btw_history(
-    view: &BtwThreadView,
-    messages: &[ChatMessage],
-    current_user_message_id: &str,
-) -> String {
-    let Some(current_sequence) = messages
-        .iter()
-        .find(|message| message.external_id == current_user_message_id)
-        .map(|message| message.sequence)
-    else {
-        return String::new();
-    };
-    let mut labels = std::collections::HashMap::new();
+/// 映射 BTW 线程各回答者的展示标签（`assistant_message_id -> "nickname [kind]"`）。
+fn btw_recipient_labels(view: &BtwThreadView) -> HashMap<String, String> {
+    let mut labels = HashMap::new();
     for batch in &view.batches {
         for recipient in &batch.recipients {
             if let Some(id) = recipient.assistant_message_id.as_deref() {
@@ -270,44 +247,7 @@ fn render_btw_history(
             }
         }
     }
-    let prior: Vec<ChatMessage> = messages
-        .iter()
-        .filter(|message| message.sequence < current_sequence)
-        .cloned()
-        .collect();
-    render_messages(&prior, &labels)
-}
-
-/// 参考段总预算：超出时保留尾部（当前问题与最近历史优先）。
-fn trim_reference(text: String) -> String {
-    if text.chars().count() <= MAX_REFERENCE_CHARS {
-        return text;
-    }
-    let tail: String = text
-        .chars()
-        .rev()
-        .take(MAX_REFERENCE_CHARS)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    format!("<btw-context-truncated/>\n{tail}")
-}
-
-fn clip(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    let mut out: String = text.chars().take(max_chars).collect();
-    out.push_str(" …[truncated]");
-    out
-}
-
-fn escape_xml(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    labels
 }
 
 #[cfg(test)]

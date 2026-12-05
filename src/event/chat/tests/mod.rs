@@ -752,6 +752,7 @@ mod resume;
 mod skills;
 mod steer;
 mod subagent;
+mod subagent_failed_replay;
 mod subagent_private;
 mod subagent_report;
 mod subagent_roles;

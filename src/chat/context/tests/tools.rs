@@ -591,28 +591,49 @@ fn timeline_merges_by_position_not_by_input_order() {
     );
 }
 
-/// 失败轮次里的工具不回放（即使它的结果体齐备，也不伪造历史）。
+/// 失败轮次（如 `timeout`）保留已有正文与已终态工具，跳过未终态工具，并在末尾追加 `<turn_failed>`。
 #[test]
-fn tools_of_failed_turn_are_not_replayed() {
+fn tools_of_failed_turn_replay_terminal_calls_and_append_turn_failed_marker() {
     let mut history = vec![
         message("u", 0, 0, "user", "complete", "写"),
         message("a", 1, 0, "assistant", "failed", "写到一半"),
     ];
-    history[1].tools = vec![tool(
-        1,
-        "call_w",
-        "write",
-        "completed",
-        r#"{"path":"a.txt","content":"x"}"#,
-        Some(r#"{"tool":"write","path":"a.txt"}"#),
-        None,
-    )];
-    let assembly = assemble_unbounded(&history, "重试");
+    history[1].error_code = Some("timeout".into());
+    history[1].tools = vec![
+        tool(
+            1,
+            "call_w",
+            "write",
+            "completed",
+            r#"{"path":"a.txt","content":"x"}"#,
+            Some(r#"{"tool":"write","path":"a.txt"}"#),
+            None,
+        ),
+        tool(
+            2,
+            "call_unfinished",
+            "read",
+            "running",
+            r#"{"path":"b.txt"}"#,
+            None,
+            None,
+        ),
+    ];
+    let assembly = assemble_unbounded(&history, "继续执行");
+    let expected_marker = crate::chat::agent::format_turn_failed_marker(Some("timeout"));
     assert_eq!(
         item_views(&assembly.request.items),
-        vec![ItemView::User("重试".into())],
-        "失败轮次（含其工具）整体排除"
+        vec![
+            ItemView::User("写".into()),
+            ItemView::Assistant("写到一半".into()),
+            ItemView::Call("call_w".into(), "write".into()),
+            ItemView::Result("call_w".into(), false),
+            ItemView::User(expected_marker),
+            ItemView::User("继续执行".into()),
+        ],
+        "失败轮次保留已终态工具并追加 <turn_failed>，未终态工具绝不进入请求"
     );
+    assert_no_orphan_results(&assembly.request.items);
 }
 
 /// 写前自动切目录生成的合成 `auto-cd:<cid>` 工具记录不进入模型 `ToolCall/ToolResult` 回放。
