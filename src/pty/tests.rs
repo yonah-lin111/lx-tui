@@ -470,7 +470,7 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_spawn_with_host_exposes_lxc() {
     std::fs::set_permissions(&fake_host, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 
     let shim_dir = dir.join("bin");
-    let shim = write_pane_lxc_shim(&shim_dir).expect("write shim");
+    let shim = write_pane_lxc_shim(&shim_dir, Some(&fake_host)).expect("write shim");
     assert!(shim.is_file());
 
     // 直接测试 shim 分派：无参 / `-s s1` 自动前置 `chat`，`--version` 直传，`--help` 转 `chat --help`。
@@ -487,6 +487,62 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_spawn_with_host_exposes_lxc() {
     assert_eq!(run_shim(&["-s", "ses_1"]), "MOCK_HOST:chat -s ses_1");
     assert_eq!(run_shim(&["--version"]), "MOCK_HOST:--version");
     assert_eq!(run_shim(&["--help"]), "MOCK_HOST:chat --help");
+
+    // 当子环境清空 `LX_TUI_HOST_EXE` 时，shim 必须回退到写入时固化的宿主路径而非直接 exit 127。
+    let fallback_out = std::process::Command::new(&shim)
+        .args(["-s", "ses_fallback"])
+        .env_remove("LX_TUI_HOST_EXE")
+        .output()
+        .expect("run shim without LX_TUI_HOST_EXE");
+    assert!(
+        fallback_out.status.success(),
+        "shim fallback failed: {fallback_out:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&fallback_out.stdout).trim(),
+        "MOCK_HOST:chat -s ses_fallback"
+    );
+
+    // 当 `LX_TUI_HOST_EXE` 与固化回退路径同时存在时，`LX_TUI_HOST_EXE` 优先；且带单引号路径安全转义。
+    let quoted_dir = dir.join("it's a dir");
+    std::fs::create_dir_all(&quoted_dir).expect("quoted dir");
+    let quoted_fallback = quoted_dir.join("lx-tui");
+    std::fs::write(
+        &quoted_fallback,
+        "#!/bin/sh\nprintf 'QUOTED_FALLBACK:%s\\n' \"$*\"\n",
+    )
+    .expect("write quoted fallback");
+    std::fs::set_permissions(&quoted_fallback, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod");
+    let quoted_shim_dir = dir.join("quoted-bin");
+    let quoted_shim =
+        write_pane_lxc_shim(&quoted_shim_dir, Some(&quoted_fallback)).expect("write quoted shim");
+    let quoted_fallback_out = std::process::Command::new(&quoted_shim)
+        .args(["-s", "ses_q"])
+        .env_remove("LX_TUI_HOST_EXE")
+        .output()
+        .expect("run quoted fallback");
+    assert!(
+        quoted_fallback_out.status.success(),
+        "quoted fallback failed: {quoted_fallback_out:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&quoted_fallback_out.stdout).trim(),
+        "QUOTED_FALLBACK:chat -s ses_q"
+    );
+    let env_override_out = std::process::Command::new(&quoted_shim)
+        .args(["-s", "ses_override"])
+        .env("LX_TUI_HOST_EXE", &fake_host)
+        .output()
+        .expect("run env override");
+    assert!(
+        env_override_out.status.success(),
+        "env override failed: {env_override_out:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&env_override_out.stdout).trim(),
+        "MOCK_HOST:chat -s ses_override"
+    );
 
     // 端到端验证：在新建的内部 PTY 窗格里直接执行裸 `lxc` 不报 command not found。
     let (sender, receiver) = mpsc::channel();
@@ -517,4 +573,47 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_spawn_with_host_exposes_lxc() {
         output.contains("MOCK_HOST:chat --session ses_new") && output.contains("LXC_DONE_OK"),
         "expected lxc to work inside newly spawned PTY without manual PATH setup: {output:?}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn ensure_pane_lxc_bin_dir_always_uses_user_data_bin_never_sibling_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = temp_dir("lxc-bin-isolation");
+    let host_exe = dir.join("lx-tui");
+    let sibling_lxc = dir.join("lxc");
+    std::fs::write(&host_exe, "#!/bin/sh\necho host\n").expect("write host");
+    std::fs::write(&sibling_lxc, "#!/bin/sh\necho sibling_lxc\n").expect("write lxc");
+    std::fs::set_permissions(&host_exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    std::fs::set_permissions(&sibling_lxc, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let bin_dir = ensure_pane_lxc_bin_dir(&PtyHostContext {
+        host_exe: Some(host_exe),
+        host_db: None,
+        host_manifest_dir: None,
+    })
+    .expect("bin dir");
+
+    let expected_bin = crate::config::user_data_root()
+        .expect("user_data_root")
+        .join("bin");
+    assert_eq!(
+        bin_dir, expected_bin,
+        "must return <user_data_root>/bin instead of leaking host exe directory"
+    );
+    assert_ne!(bin_dir, dir, "must never return sibling build directory");
+    assert!(bin_dir.join("lxc").is_file(), "shim file should exist");
+
+    // 验证通过 write_pane_lxc_shim 固化同目录新鲜 `lxc` 后，即使未设置 `LX_TUI_HOST_EXE` 也能直调 `lxc`。
+    let isolated_bin = dir.join("isolated-bin");
+    let shim = write_pane_lxc_shim(&isolated_bin, Some(&sibling_lxc)).expect("write isolated shim");
+    let out = std::process::Command::new(&shim)
+        .env_remove("LX_TUI_HOST_EXE")
+        .output()
+        .expect("run isolated shim");
+    assert!(out.status.success(), "isolated shim failed: {out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "sibling_lxc");
+
+    std::fs::remove_dir_all(&dir).expect("cleanup");
 }

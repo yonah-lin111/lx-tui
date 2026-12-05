@@ -139,10 +139,17 @@ impl Persistence {
                             } else {
                                 stripped
                             };
-                            // 旧库遗留的裸 `lx` / `lx-tui` 命令在恢复时统一升级为当前环境的内置 `lxc` 命令，
-                            // 保留带自定义路径或额外参数的命令不覆写。
+                            // 旧库遗留的裸 `lx` / `lx-tui`（及无额外参数的 `chat`/`agent` 形式）
+                            // 在恢复时统一升级为当前环境的内置 `lxc` 命令，保留带自定义路径或额外参数的命令不覆写。
                             if kind == AgentKind::Lx
-                                && matches!(base_command.as_str(), "lx" | "lx-tui")
+                                && matches!(
+                                    base_command.as_str(),
+                                    "lx" | "lx-tui"
+                                        | "lx chat"
+                                        | "lx-tui chat"
+                                        | "lx agent"
+                                        | "lx-tui agent"
+                                )
                             {
                                 base_command = crate::detect::resolve_builtin_lx_command()
                                     .unwrap_or_else(|| "lxc".to_string());

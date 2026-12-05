@@ -821,8 +821,14 @@ fn restore_workspace_layout_upgrades_bare_lx_and_preserves_custom_lx_command() {
     let mut state = AppState::demo();
     state.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
     crate::app::update::create_tab(&mut state);
+    crate::app::update::create_tab(&mut state);
+    crate::app::update::create_tab(&mut state);
+    crate::app::update::create_tab(&mut state);
     let p0 = state.workspaces[0].tabs[0].root_pane().expect("p0");
     let p1 = state.workspaces[0].tabs[1].root_pane().expect("p1");
+    let p2 = state.workspaces[0].tabs[2].root_pane().expect("p2");
+    let p3 = state.workspaces[0].tabs[3].root_pane().expect("p3");
+    let p4 = state.workspaces[0].tabs[4].root_pane().expect("p4");
     {
         let pane0 = state.pane_mut_anywhere(p0).expect("pane0");
         pane0.agent = Some(PaneAgentSnapshot {
@@ -840,6 +846,33 @@ fn restore_workspace_layout_upgrades_bare_lx_and_preserves_custom_lx_command() {
             title: None,
         });
         pane1.terminal_agent_command = Some("/custom/bin/lx chat".to_string());
+    }
+    {
+        let pane2 = state.pane_mut_anywhere(p2).expect("pane2");
+        pane2.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane2.terminal_agent_command = Some("lx chat".to_string());
+    }
+    {
+        let pane3 = state.pane_mut_anywhere(p3).expect("pane3");
+        pane3.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane3.terminal_agent_command = Some("lx-tui agent".to_string());
+    }
+    {
+        let pane4 = state.pane_mut_anywhere(p4).expect("pane4");
+        pane4.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Lx,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane4.terminal_agent_command = Some("lx --entry web".to_string());
     }
     state.workspaces[0].layout_dirty = true;
     persistence.pump(&mut state);
@@ -866,5 +899,32 @@ fn restore_workspace_layout_upgrades_bare_lx_and_preserves_custom_lx_command() {
         rp1.terminal_agent_command.as_deref(),
         Some("/custom/bin/lx chat"),
         "带自定义路径/参数的 lx 命令应保持原样不覆写"
+    );
+
+    let rp2 = restarted.workspaces[0].tabs[2]
+        .pane(restarted.workspaces[0].tabs[2].root_pane().expect("rp2"))
+        .expect("pane2");
+    assert_eq!(
+        rp2.terminal_agent_command.as_deref(),
+        Some(expected_lx_cmd.as_str()),
+        "旧库裸 `lx chat` 应自动升级为当前环境内置 lxc 命令"
+    );
+
+    let rp3 = restarted.workspaces[0].tabs[3]
+        .pane(restarted.workspaces[0].tabs[3].root_pane().expect("rp3"))
+        .expect("pane3");
+    assert_eq!(
+        rp3.terminal_agent_command.as_deref(),
+        Some(expected_lx_cmd.as_str()),
+        "旧库裸 `lx-tui agent` 应自动升级为当前环境内置 lxc 命令"
+    );
+
+    let rp4 = restarted.workspaces[0].tabs[4]
+        .pane(restarted.workspaces[0].tabs[4].root_pane().expect("rp4"))
+        .expect("pane4");
+    assert_eq!(
+        rp4.terminal_agent_command.as_deref(),
+        Some("lx --entry web"),
+        "带额外参数的 `lx --entry web` 应保持原样不覆写"
     );
 }

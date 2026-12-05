@@ -343,7 +343,14 @@ pub fn build_resume_command(
             if command_is_lxc_binary(&tokens) || command_has_lx_chat_subcommand(&tokens) {
                 format!("{base} --session {quoted}")
             } else {
-                format!("{base} chat --session {quoted}")
+                let mut rebuilt = tokens;
+                if rebuilt.is_empty() {
+                    format!("{base} chat --session {quoted}")
+                } else {
+                    rebuilt.insert(1, "chat".to_string());
+                    let prefix = join_command_tokens(&rebuilt);
+                    format!("{prefix} --session {quoted}")
+                }
             }
         }
         AgentKind::OpenCode => format!("{base} -s {quoted}"),

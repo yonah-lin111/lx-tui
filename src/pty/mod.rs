@@ -64,86 +64,119 @@ pub fn resolve_host_lxc_exe(current_exe: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 /// 为内部终端 PTY 准备兜底 `lxc` 可执行目录：
-/// 1. 优先复用宿主同目录下有效且不旧于宿主 exe 的 `lxc` 所在目录（无需写入任何文件）；
-/// 2. 否则在 `<user_data_root>/bin/` 写入一个极简 `lxc` shim（读取 `LX_TUI_HOST_EXE` 并自动补 `chat`），
-///    确保无论系统 `PATH` 是否手动安装了 `lxc`，在任意新建工作区或内部终端窗格输入 `lxc` 均可用。
+/// 始终使用 `<user_data_root>/bin/` 承载唯一入口 `lxc` shim，绝不把 `current_exe.parent()`
+/// （如开发态 `target/debug`）整目录暴露给子 shell `PATH`。
+/// shim 运行期优先使用 `LX_TUI_HOST_EXE`（及其同目录新鲜 `lxc`），当该变量被清空时回退到写入时固化的宿主路径。
 pub(crate) fn ensure_pane_lxc_bin_dir(host: &PtyHostContext) -> Option<PathBuf> {
-    if let Some(lxc_dir) = host
-        .host_exe
-        .as_ref()
-        .and_then(|exe| resolve_host_lxc_exe(Some(exe.clone())))
-        .and_then(|lxc| lxc.parent().map(Path::to_path_buf))
-    {
-        return Some(lxc_dir);
-    }
-    let _host_exe = host.host_exe.as_ref()?;
+    let fallback_host_exe =
+        resolve_host_lxc_exe(host.host_exe.clone()).or_else(|| host.host_exe.clone())?;
     let bin_dir = crate::config::user_data_root().ok()?.join("bin");
-    write_pane_lxc_shim(&bin_dir).ok()?;
+    write_pane_lxc_shim(&bin_dir, Some(&fallback_host_exe)).ok()?;
     Some(bin_dir)
 }
 
+#[cfg(not(windows))]
+fn posix_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(windows)]
+fn cmd_escape_set_value(value: &str) -> String {
+    value.replace('"', "").replace('%', "%%")
+}
+
 /// 在指定目录内原子写入内置 `lxc` shim（内容一致时跳过写盘）；供内部 PTY 追加到 `PATH` 末尾。
-pub(crate) fn write_pane_lxc_shim(bin_dir: &Path) -> io::Result<PathBuf> {
+/// `fallback_host_exe` 作为子环境未设置或清空 `LX_TUI_HOST_EXE` 时的宿主可执行路径回退。
+pub(crate) fn write_pane_lxc_shim(
+    bin_dir: &Path,
+    fallback_host_exe: Option<&Path>,
+) -> io::Result<PathBuf> {
     std::fs::create_dir_all(bin_dir)?;
+    let fallback_raw = fallback_host_exe
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
     #[cfg(windows)]
-    let (name, content) = (
-        "lxc.cmd",
-        concat!(
-            "@echo off\r\n",
-            "if \"%LX_TUI_HOST_EXE%\"==\"\" exit /b 127\r\n",
-            "for %%I in (\"%LX_TUI_HOST_EXE%\") do set \"LX_HOST_BASE=%%~nxI\"\r\n",
-            "if /I \"%LX_HOST_BASE%\"==\"lxc.exe\" (\r\n",
-            "  \"%LX_TUI_HOST_EXE%\" %*\r\n",
-            "  exit /b %ERRORLEVEL%\r\n",
-            ")\r\n",
-            "if /I \"%~1\"==\"chat\" goto :direct\r\n",
-            "if /I \"%~1\"==\"agent\" goto :direct\r\n",
-            "if /I \"%~1\"==\"-V\" goto :direct\r\n",
-            "if /I \"%~1\"==\"--version\" goto :direct\r\n",
-            "if /I \"%~1\"==\"version\" goto :direct\r\n",
-            "if /I \"%~1\"==\"-h\" goto :chat_help\r\n",
-            "if /I \"%~1\"==\"--help\" goto :chat_help\r\n",
-            "if /I \"%~1\"==\"help\" goto :chat_help\r\n",
-            "\"%LX_TUI_HOST_EXE%\" chat %*\r\n",
-            "exit /b %ERRORLEVEL%\r\n",
-            ":chat_help\r\n",
-            "\"%LX_TUI_HOST_EXE%\" chat --help\r\n",
-            "exit /b %ERRORLEVEL%\r\n",
-            ":direct\r\n",
-            "\"%LX_TUI_HOST_EXE%\" %*\r\n",
-            "exit /b %ERRORLEVEL%\r\n",
-        ),
-    );
+    let (name, content) = {
+        let escaped_fallback = cmd_escape_set_value(&fallback_raw);
+        let script = format!(
+            concat!(
+                "@echo off\r\n",
+                "setlocal\r\n",
+                "set \"LX_SHIM_HOST=%LX_TUI_HOST_EXE%\"\r\n",
+                "if \"%LX_SHIM_HOST%\"==\"\" set \"LX_SHIM_HOST={fallback}\"\r\n",
+                "if \"%LX_SHIM_HOST%\"==\"\" exit /b 127\r\n",
+                "if not exist \"%LX_SHIM_HOST%\" exit /b 127\r\n",
+                "for %%I in (\"%LX_SHIM_HOST%\") do (\r\n",
+                "  set \"LX_HOST_DIR=%%~dpI\"\r\n",
+                "  set \"LX_HOST_BASE=%%~nxI\"\r\n",
+                ")\r\n",
+                "if /I \"%LX_HOST_BASE%\"==\"lxc.exe\" (\r\n",
+                "  \"%LX_SHIM_HOST%\" %*\r\n",
+                "  exit /b %ERRORLEVEL%\r\n",
+                ")\r\n",
+                "if exist \"%LX_HOST_DIR%lxc.exe\" (\r\n",
+                "  \"%LX_HOST_DIR%lxc.exe\" %*\r\n",
+                "  exit /b %ERRORLEVEL%\r\n",
+                ")\r\n",
+                "if /I \"%~1\"==\"chat\" goto :direct\r\n",
+                "if /I \"%~1\"==\"agent\" goto :direct\r\n",
+                "if /I \"%~1\"==\"-V\" goto :direct\r\n",
+                "if /I \"%~1\"==\"--version\" goto :direct\r\n",
+                "if /I \"%~1\"==\"version\" goto :direct\r\n",
+                "if /I \"%~1\"==\"-h\" goto :chat_help\r\n",
+                "if /I \"%~1\"==\"--help\" goto :chat_help\r\n",
+                "if /I \"%~1\"==\"help\" goto :chat_help\r\n",
+                "\"%LX_SHIM_HOST%\" chat %*\r\n",
+                "exit /b %ERRORLEVEL%\r\n",
+                ":chat_help\r\n",
+                "\"%LX_SHIM_HOST%\" chat --help\r\n",
+                "exit /b %ERRORLEVEL%\r\n",
+                ":direct\r\n",
+                "\"%LX_SHIM_HOST%\" %*\r\n",
+                "exit /b %ERRORLEVEL%\r\n",
+            ),
+            fallback = escaped_fallback
+        );
+        ("lxc.cmd", script)
+    };
     #[cfg(not(windows))]
-    let (name, content) = (
-        "lxc",
-        concat!(
-            "#!/bin/sh\n",
-            "set -eu\n",
-            "if [ \"${LX_TUI_HOST_EXE:-}\" = \"\" ] || [ ! -x \"${LX_TUI_HOST_EXE}\" ]; then\n",
-            "    echo \"lxc: host executable unavailable\" >&2\n",
-            "    exit 127\n",
-            "fi\n",
-            "host_dir=$(dirname \"$LX_TUI_HOST_EXE\")\n",
-            "host_base=$(basename \"$LX_TUI_HOST_EXE\")\n",
-            "if [ \"$host_base\" = \"lxc\" ]; then\n",
-            "    exec \"$LX_TUI_HOST_EXE\" \"$@\"\n",
-            "elif [ -x \"$host_dir/lxc\" ] && [ ! \"$host_dir/lxc\" -ot \"$LX_TUI_HOST_EXE\" ]; then\n",
-            "    exec \"$host_dir/lxc\" \"$@\"\n",
-            "fi\n",
-            "case \"${1:-}\" in\n",
-            "chat | agent | -V | --version | version)\n",
-            "    exec \"$LX_TUI_HOST_EXE\" \"$@\"\n",
-            "    ;;\n",
-            "-h | --help | help)\n",
-            "    exec \"$LX_TUI_HOST_EXE\" chat --help\n",
-            "    ;;\n",
-            "*)\n",
-            "    exec \"$LX_TUI_HOST_EXE\" chat \"$@\"\n",
-            "    ;;\n",
-            "esac\n",
-        ),
-    );
+    let (name, content) = {
+        let quoted_fallback = posix_single_quote(&fallback_raw);
+        let script = format!(
+            concat!(
+                "#!/bin/sh\n",
+                "set -eu\n",
+                "host_exe=\"${{LX_TUI_HOST_EXE:-}}\"\n",
+                "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
+                "    host_exe={fallback}\n",
+                "fi\n",
+                "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
+                "    echo \"lxc: host executable unavailable\" >&2\n",
+                "    exit 127\n",
+                "fi\n",
+                "host_dir=$(dirname \"$host_exe\")\n",
+                "host_base=$(basename \"$host_exe\")\n",
+                "if [ \"$host_base\" = \"lxc\" ]; then\n",
+                "    exec \"$host_exe\" \"$@\"\n",
+                "elif [ -x \"$host_dir/lxc\" ] && [ ! \"$host_dir/lxc\" -ot \"$host_exe\" ]; then\n",
+                "    exec \"$host_dir/lxc\" \"$@\"\n",
+                "fi\n",
+                "case \"${{1:-}}\" in\n",
+                "chat | agent | -V | --version | version)\n",
+                "    exec \"$host_exe\" \"$@\"\n",
+                "    ;;\n",
+                "-h | --help | help)\n",
+                "    exec \"$host_exe\" chat --help\n",
+                "    ;;\n",
+                "*)\n",
+                "    exec \"$host_exe\" chat \"$@\"\n",
+                "    ;;\n",
+                "esac\n",
+            ),
+            fallback = quoted_fallback
+        );
+        ("lxc", script)
+    };
     let path = bin_dir.join(name);
     let same = std::fs::read_to_string(&path)
         .map(|existing| existing == content)

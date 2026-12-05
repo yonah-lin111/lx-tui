@@ -66,6 +66,10 @@ fn top_level_routes_tui_version_and_all_help_topics() {
         parse_cli(["lx-tui", "help", "exec", "resume"]).expect("exec resume help"),
         CliAction::Help(HelpTopic::ExecResume)
     );
+    assert_eq!(
+        parse_cli(["lx-tui", "help", "lxc"]).expect("lxc help topic"),
+        CliAction::Help(HelpTopic::Lxc)
+    );
 }
 
 #[test]
@@ -221,6 +225,19 @@ fn lxc_binary_routes_to_standalone_chat_regardless_of_nested_pane() {
         parse_cli(["lxc", "version"]).expect("lxc version"),
         CliAction::Version
     );
+    // `lxc help <extra>` 与 `lxc version/-V/--version <extra>` 必须拒绝多余参数而非静默忽略。
+    let help_extra = parse_cli(["lxc", "help", "extra"]).expect_err("lxc help extra");
+    assert!(
+        help_extra.contains("too many arguments for 'help'"),
+        "{help_extra}"
+    );
+    for flag in ["version", "-V", "--version"] {
+        let ver_extra = parse_cli(["lxc", flag, "extra"]).expect_err("lxc version extra");
+        assert!(
+            ver_extra.contains("unexpected argument 'extra'") && ver_extra.contains("lxc --help"),
+            "{ver_extra}"
+        );
+    }
     assert!(help_text(HelpTopic::Lxc).contains("Usage:"));
     assert!(help_text(HelpTopic::Lxc).contains("lxc "));
 

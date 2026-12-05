@@ -166,8 +166,22 @@ fn parse_lxc_cli(tail: &[OsString]) -> Result<CliAction, String> {
     };
     let head = args::utf8(first)?;
     match head {
-        "-h" | "--help" | "help" => Ok(CliAction::Help(HelpTopic::Lxc)),
-        "-V" | "--version" | "version" => Ok(CliAction::Version),
+        "-h" | "--help" => Ok(CliAction::Help(HelpTopic::Lxc)),
+        "help" => {
+            if tail.len() > 1 {
+                return Err("too many arguments for 'help'".to_string());
+            }
+            Ok(CliAction::Help(HelpTopic::Lxc))
+        }
+        "-V" | "--version" | "version" => {
+            if tail.len() > 1 {
+                return Err(format!(
+                    "unexpected argument '{}'; run 'lxc --help' for usage",
+                    args::utf8(&tail[1])?
+                ));
+            }
+            Ok(CliAction::Version)
+        }
         "chat" | "agent" => parse_chat_with_cmd(&tail[1..], "lxc", HelpTopic::Lxc),
         _ => parse_chat_with_cmd(tail, "lxc", HelpTopic::Lxc),
     }

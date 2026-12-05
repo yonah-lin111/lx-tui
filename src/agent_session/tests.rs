@@ -79,6 +79,11 @@ fn strip_and_build_resume_command_handles_all_five_agents_without_stacking() {
     // 5. Lx (不重复追加 `chat`，同时能剥离旧 `--session`)
     let cmd = build_resume_command(AgentKind::Lx, "lx", Some("ses_1"));
     assert_eq!(cmd, "lx chat --session ses_1");
+    // 带前置 flag 的旧 `lx` 命令必须把 `chat` 插在可执行名之后，保证子命令位于 argv[1]。
+    assert_eq!(
+        build_resume_command(AgentKind::Lx, "lx --entry web", Some("ses_1")),
+        "lx chat --entry web --session ses_1"
+    );
     let cmd2 = build_resume_command(
         AgentKind::Lx,
         "/opt/bin/lx-tui chat --session ses_old",
@@ -92,6 +97,10 @@ fn strip_and_build_resume_command_handles_all_five_agents_without_stacking() {
     // 6. 专职独立对话命令 `lxc` 直接追加 `--session`，不再多余插入 `chat`。
     let cmd_lxc = build_resume_command(AgentKind::Lx, "lxc", Some("ses_1"));
     assert_eq!(cmd_lxc, "lxc --session ses_1");
+    assert_eq!(
+        build_resume_command(AgentKind::Lx, "lxc --entry web", Some("ses_1")),
+        "lxc --entry web --session ses_1"
+    );
     assert_eq!(strip_resume_args(AgentKind::Lx, &cmd_lxc), "lxc");
     let cmd_lxc_path = build_resume_command(
         AgentKind::Lx,

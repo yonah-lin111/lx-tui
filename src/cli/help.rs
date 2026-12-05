@@ -48,6 +48,7 @@ pub fn parse_help(topics: &[OsString]) -> Result<CliAction, String> {
     let topic = match (first, second) {
         (None, _) => HelpTopic::Root,
         (Some("chat" | "agent"), None) => HelpTopic::Chat,
+        (Some("lxc"), None) => HelpTopic::Lxc,
         (Some("exec"), None) => HelpTopic::Exec,
         (Some("exec"), Some("resume")) | (Some("resume"), None) => HelpTopic::ExecResume,
         (Some("web"), None) => HelpTopic::Web,
