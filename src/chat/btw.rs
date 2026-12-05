@@ -14,6 +14,8 @@ use crate::chat::events::{ChatRequest, ModelItem, RequestPurpose};
 use crate::db::Database;
 use crate::db::chat::{BtwThreadView, ChatMessage, ModelSnapshot};
 
+mod reference;
+
 /// 参考历史总量上限（字符）；超出后从最早的主历史开始丢弃并显式标记。
 const MAX_REFERENCE_CHARS: usize = 48 * 1024;
 /// 单条消息正文上限。
