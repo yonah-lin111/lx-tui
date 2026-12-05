@@ -1,7 +1,7 @@
 # 实施任务清单：`lxc` 独立启动命令、Web 设置页模型模糊筛选与 `/model` Recent 最近模型
 
-> 状态：**已完成开发与自动化验证，待用户确认是否合并至主分支**
-> 关联设计：[design.md](design.md)
+> 状态：**已完成开发、Code Review（P0–P3 全部修复）与自动化验证，待用户确认是否合并至主分支**
+> 关联设计：[design.md](design.md) · [review.md](review.md)
 > 执行原则：
 > 1. 严格遵循生产代码单文件 ≤ 1000 行、零 `unwrap()`/`expect()`、TUI 用户文案全英文且集中在 `ui/text`、Web 默认英文支持中英切换、CSS 严禁硬编码色值等项目规范。
 > 2. Phase 1 / Phase 2 / Phase 3 相互独立，用户审核通过后可按最多 3 个并行 subagent 同步推进，再统一汇总验收。
@@ -58,7 +58,7 @@
 
 - [x] **T1.4 补齐 Phase 1 单元测试并回归**
   - **修改/新增测试**：
-    - `src/cli/tests.rs`：覆盖 `lxc` 无参（`nested_pane=false` & `true`）、`lxc -C /tmp -s ses_1 --entry hybrid`、`lxc chat -s ses_1`、`lxc --help`、`lxc --version`、`lxc --unknown` 错误提示、`lx` 无参仍按 `nested_pane` 分流。
+    - `src/cli/tests/args_and_help_tests.rs`：覆盖 `lxc` 无参（`nested_pane=false` & `true`）、`lxc -C /tmp -s ses_1 --entry hybrid`、`lxc chat -s ses_1`、`lxc --help`、`lx-tui help lxc`、`lxc help/version` 多余参数拒收、`lxc --unknown` 错误提示、`lx` 无参仍按 `nested_pane` 分流。
     - `src/detect/tests.rs`（或对应测试模块）：覆盖 `identify_agent("lxc")`、`identify_agent("lxc.exe")`、`resolve_builtin_lx_command_with` 三级回退、PATH 仅有 `lx` 无 `lxc` 时绝不产出 `"lx"`。
     - `src/agent_session/tests.rs`：覆盖 `build_resume_command(AgentKind::Lx, "lxc", Some("ses_1")) == "lxc --session ses_1"`、路径形式 `'/path/lxc'`、`lx` 旧命令兼容。
     - `src/pty/tests.rs`：覆盖 `resolve_host_lxc_exe`（存在新 `lxc`、陈旧 `lxc`、缺失 `lxc`）。
@@ -97,7 +97,7 @@
     - `rebuildModelOptions()` 为每个模型选项补充 `searchTerms: [m.label, m.model, m.provider, m.provider + ' / ' + m.model]`。
     - `onWebLangChange` 中同步刷新 `subagentModelSelect` 的 `setSearchPlaceholder` 与 `setEmptyText`。
   - **修改**：`assets/i18n_dict.js`
-    - 增加 `'Filter models…': '筛选模型…'` 与 `'No matching models': '无匹配模型'`。
+    - 增加 `'Filter models…': '筛选模型…'`、`'No matching models': '无匹配模型'`、`'Filter…': '筛选…'` 与 `'No matches': '无匹配项'`。
 
 - [x] **T2.3 补齐 Default 与 Glass 双主题样式**
   - **修改**：`assets/settings.css`
@@ -196,3 +196,16 @@
     cargo test
     ```
   - 确认全部通过后更新 `design.md` 与 `task.md` 状态为已完成并汇总变更报告。
+
+---
+
+## Phase 5：实测 Bug 修复与 Code Review（P1–P3）收口
+
+- [x] **T5.1 修复实测反馈 Bug（Web IME 回车误选 & 新建工作区终端 `lxc` 兜底）**
+  - `assets/web.js`：补充 `compositionstart`/`compositionend`/`blur`/80ms 上屏回车防抖与 `isComposing`/`keyCode === 229` 拦截；
+  - `src/pty/mod.rs`：新增 `ensure_pane_lxc_bin_dir`、`write_pane_lxc_shim`、`append_dir_to_path_env`，子 shell `PATH` 末尾追加 `<user_data_root>/bin`。
+
+- [x] **T5.2 产出 `review.md` 并完成 P1–P3 全部 13 项修复与回归测试**
+  - Phase 1（P1-1, P1-2, P2-3, P2-4, P2-5）：`ensure_pane_lxc_bin_dir` 恒用 `<user_data_root>/bin` + shim 固化宿主回退；`build_resume_command` 将 `chat` 插在 `tokens[0]` 后；`parse_help` 支持 `lxc` 与 `lxc help/version` 多余参数拒收；布局恢复同步升级 `"lx chat"`/`"lx-tui agent"`。
+  - Phase 2（P1-3, P1-4, P2-1, P3-2）：`SELECT_MENU_CONFIG` 排除 `.select-menu-searchable` 消除 Glass 双胶囊；`searchComposing` 作用域提升并在 `close()`/`open()`/`blur` 复位；`input` 跳过 IME 预编辑态；补齐 `page.rs` 与 Node.js 行为回归验证。
+  - Phase 3（P1-5, P2-2, P2-6, P3-2）：`GroupedPanelModel::viewport_to_vis` 对称保留 `Recent` 与 `All models` 分组头无跳行；`ModelPicker::sync_models` 按 `(provider, model)` 保持高亮不漂移；补齐 `slash::rendered_labels` 同源测试辅助与回归测试。

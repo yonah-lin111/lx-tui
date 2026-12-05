@@ -1,7 +1,7 @@
 # `lxc` 独立启动命令、Web 设置页模型模糊筛选与 `/model` Recent 最近模型设计文档
 
-> 状态：**已完成开发与自动化验证，待用户确认是否合并至主分支**
-> 关联文档：[task.md](task.md)
+> 状态：**已完成开发、Code Review（P0–P3 全部修复）与自动化验证，待用户确认是否合并至主分支**
+> 关联文档：[task.md](task.md) · [review.md](review.md)
 > 目标目录：`docs/feature/lxc-command-web-model-fuzzy-and-recent-models/`
 > 参考基线：`/Users/yonah/projects/agent/opencode-v2`（`packages/tui/src/component/dialog-model.tsx`、`packages/tui/src/model-preference.ts`、`packages/cli-rs/crates/tui/src/dialogs/model.rs`）
 
@@ -48,28 +48,28 @@
 | `scripts/lxc` | **新建** | 0 | +52 | ~52 | 开发态 `lxc` 包装脚本（支持 `LX_TUI_PANE=1` 宿主直通与外部自动构建 `lxc`） |
 | `src/cli/mod.rs` | 修改 | 237 | +55 | ~292 | `argv[0]` 识别 `lxc`，新增 `parse_lxc_cli`，`parse_chat_with_cmd` 支持动态错误命令名 |
 | `src/cli/help.rs` | 修改 | 466 | +28 | ~494 | 新增 `HelpTopic::Lxc`（`LXC_HELP`），更新 `ROOT_HELP` 与 `CHAT_HELP` |
-| `src/pty/mod.rs` | 修改 | 542 | +22 | ~564 | 新增 `resolve_host_lxc_exe`，供内部打开与 `scripts/lxc` 复用同源二进制 |
-| `src/detect/mod.rs` | 修改 | 685 | +48 | ~733 | `launch_names(AgentKind::Lx)` 置顶 `"lxc"`；新增 `resolve_builtin_lx_command`（三级解析）；`installed_agents_with_builtin_lx` 统一用 `lxc` |
-| `src/agent_session/mod.rs` | 修改 | 336 | +20 | ~356 | `build_resume_command` 识别 `lxc` 二进制，直接输出 `lxc --session <id>`；`strip_resume_args` 兼容 `lxc` |
+| `src/pty/mod.rs` | 修改 | 542 | +167 | ~709 | 新增 `resolve_host_lxc_exe`、`ensure_pane_lxc_bin_dir`、`write_pane_lxc_shim`（含固化宿主回退）与 `append_dir_to_path_env`，在子 shell `PATH` 末尾注入 `<user_data_root>/bin`（不污染 `target/debug`） |
+| `src/detect/mod.rs` | 修改 | 685 | +31 | ~716 | `launch_names(AgentKind::Lx)` 置顶 `"lxc"`；新增 `resolve_builtin_lx_command`（三级解析）；`installed_agents_with_builtin_lx` 统一用 `lxc` |
+| `src/agent_session/mod.rs` | 修改 | 336 | +25 | ~361 | `build_resume_command` 识别 `lxc` 二进制直接输出 `lxc --session <id>`，旧 `lx` 带前置 flag 时将 `chat` 插在 `tokens[0]` 后；`strip_resume_args` 兼容 `lxc` |
 | `src/app/update/pane/runtime.rs` | 修改 | 435 | -4 | ~431 | `resolve_fallback_agent_command(AgentKind::Lx)` 统一委托 `detect::resolve_builtin_lx_command()` |
 | `src/event/chat/web/report.rs` | 修改 | 243 | +14 | ~257 | Web `/report` handoff 改用 `detect::resolve_builtin_lx_command()` 构造 `persisted_cmd` / `launch_cmd` |
-| `src/db/service/layout.rs` | 修改 | 324 | +10 | ~334 | 恢复旧库中遗留的纯 `"lx"` 启动命令时，按 `resolve_builtin_lx_command()` 升级为 `lxc`（保留带自定义路径/参数的命令） |
-| `assets/web.js` | 修改 | 766 | +135 | ~901 | 新增 `lxFuzzyScore` / `rankSelectOptions`；扩展 `createSelect` 支持 `searchable`、固定搜索头、键盘导航、i18n 更新与独立 `.select-options` 胶囊容器 |
+| `src/db/service/layout.rs` | 修改 | 324 | +15 | ~339 | 恢复旧库中遗留的裸 `"lx"`/`"lx-tui"`/`"lx chat"`/`"lx agent"` 启动命令时，按 `resolve_builtin_lx_command()` 升级为 `lxc`（保留带自定义路径/参数的命令） |
+| `assets/web.js` | 修改 | 766 | +189 | ~955 | 新增 `lxFuzzyScore` / `filterSelectOptions`；扩展 `createSelect` 支持 `searchable`、固定搜索头、IME 组合态与上屏回车防抖、键盘导航、i18n 更新与独立 `.select-options` 胶囊容器（`SELECT_MENU_CONFIG` 排除可搜索菜单） |
 | `assets/settings_connect.js` | 修改 | 658 | +8 | ~666 | `defaultModelOptions()` 附带 `searchTerms`（`model.name`/`model.id`/`provider.name`/`provider.id`/`label`） |
 | `assets/settings_models.js` | 修改 | 670 | +22 | ~692 | 3 个模型下拉开启 `searchable: true`，并在 `refreshModelI18n()` 更新搜索框/空态文案 |
 | `assets/settings_subagents.js` | 修改 | 675 | +18 | ~693 | `subagentModelSelect` 开启 `searchable: true`、填充 `searchTerms` 并在 `onWebLangChange` 刷新文案 |
 | `assets/settings.css` | 修改 | 496 | +22 | ~518 | Default 主题 `.select-menu-searchable`、`.select-search-wrap`、`.select-search`、`.select-options`、`.select-empty` |
 | `assets/theme.css` | 修改 | 818 | +30 | ~848 | Glass 主题可搜索下拉菜单、搜索框与 `.select-options > .seg-pill` 适配 |
-| `assets/i18n_dict.js` | 修改 | 1113 | +3 | ~1116 | 纯翻译字典新增 `Filter models…`、`No matching models`（字典数据文件，非生产逻辑代码） |
-| `src/app/state/lx/slash.rs` | 修改 | 824 | +75 | ~899 | `ModelPicker` 增 `recent: Vec<usize>`、`MODEL_PICKER_RECENT_LIMIT = 5`、`resolve_recent_indices`、`unfiltered_order`、`has_recent_sections`、`with_recent`、`sync_models` 同步 `recent` |
+| `assets/i18n_dict.js` | 修改 | 1097 | +4 | ~1101 | 纯翻译字典新增 `Filter models…`、`No matching models`、`Filter…`、`No matches`（字典数据文件，非生产逻辑代码） |
+| `src/app/state/lx/slash.rs` | 修改 | 824 | +117 | ~941 | `ModelPicker` 增 `recent: Vec<usize>`、`MODEL_PICKER_RECENT_LIMIT = 5`、`resolve_recent_indices`、`for_local`、`unfiltered_order`、`has_recent_sections`，`sync_models` 同步 `recent` 并按 `(provider, model)` 保持高亮不漂移 |
 | `src/app/update/chat/slash.rs` | 修改 | 899 | +16 | ~915 | `open_model_picker` 注入 `recent_models` 并按 `filtered` 定位 `active`；修复 `current_variant` 判定为 `picker.current == picker.active_stage_index()` |
 | `src/app/update/pane.rs` | 修改 | 987 | +8 | ~995 | `Variants` 按 `Esc` 返回 `Models` 时按原选模型在 `filtered` 中的位置恢复高亮 |
 | `src/ui/style.rs` | 修改 | 463 | +8 | ~471 | 新增 `panel_section_header()`（`Color::Yellow + BOLD`） |
 | `src/ui/text/chat.rs` | 修改 | 363 | +6 | ~369 | 新增 `LX_MODEL_SECTION_RECENT = "Recent"` 与 `LX_MODEL_SECTION_ALL = "All models"`（不触碰 995 行的 `text.rs`） |
 | `src/ui/widgets/command_panel.rs` | 修改 | 837 | +6 | ~843 | `CommandPanelView` 增 `pub disabled_label_style: Option<Style>`（默认 `None`） |
 | `src/ui/widgets/command_panel/items.rs` | 修改 | 485 | +10 | ~495 | `is_disabled` 非空态行在 `disabled_label_style` 为 `Some(s)` 时用 `s` 渲染 `Inline.label` |
-| `src/ui/main_content/lx/slash_model.rs` | **新建** | 0 | +145 | ~145 | `/model` 分组渲染模型 `ModelPanelModel`（`Recent` + `All models` 分组头、`vis_to_filtered`/`filtered_to_vis` 双向映射、顶部标题可见锚点计算） |
-| `src/ui/main_content/lx/slash.rs` | 修改 | 994 | -6 | ~988 | 将 `SlashPanel::Model` 渲染与命中逻辑委托给 `slash_model`，与 `OpenClawAgent` 共享通用可见行索引映射 |
+| `src/ui/main_content/lx/slash_model.rs` | **新建** | 0 | +292 | ~292 | `/model` 与 `/agent` 共用分组渲染模型 `GroupedPanelModel`（`Recent` + `All models` 分组头、`vis_to_filtered`/`filtered_to_vis`、`viewport_to_vis` 与 `window_anchor` 标题防裁切） |
+| `src/ui/main_content/lx/slash.rs` | 修改 | 994 | -101 | ~893 | 将 `SlashPanel::Model` 与 `OpenClawAgent` 渲染/命中逻辑委托给 `slash_model`，补齐 `rendered_labels` 同源测试辅助 |
 
 > 数据库 Schema **零变更**（不涉及 `SCHEMA_VERSION` 递增与迁移）。
 
@@ -157,7 +157,7 @@ fi
 
 ```rust
 /// 判断 `argv[0]` 是否以独立内嵌对话命令 `lxc` 启动（忽略路径前缀、大小写与可执行扩展名）。
-pub(crate) fn is_lxc_binary(argv0: &std::ffi::OsStr) -> bool {
+pub fn is_lxc_binary(argv0: &std::ffi::OsStr) -> bool {
     let raw = argv0.to_string_lossy();
     let basename = raw
         .rsplit(['/', '\\'])
@@ -198,8 +198,22 @@ fn parse_lxc_cli(tail: &[OsString]) -> Result<CliAction, String> {
     };
     let head = args::utf8(first)?;
     match head {
-        "-h" | "--help" | "help" => Ok(CliAction::Help(HelpTopic::Lxc)),
-        "-V" | "--version" | "version" => Ok(CliAction::Version),
+        "-h" | "--help" => Ok(CliAction::Help(HelpTopic::Lxc)),
+        "help" => {
+            if tail.len() > 1 {
+                return Err("too many arguments for 'help'".to_string());
+            }
+            Ok(CliAction::Help(HelpTopic::Lxc))
+        }
+        "-V" | "--version" | "version" => {
+            if let Some(extra) = tail.get(1) {
+                return Err(format!(
+                    "unexpected argument '{}'; run 'lxc --help' for usage",
+                    args::utf8(extra)?
+                ));
+            }
+            Ok(CliAction::Version)
+        }
         "chat" | "agent" => parse_chat_with_cmd(&tail[1..], "lxc", HelpTopic::Lxc),
         _ => parse_chat_with_cmd(tail, "lxc", HelpTopic::Lxc),
     }
@@ -334,8 +348,9 @@ AgentKind::Lx => {
    );
    ```
    （无论是 `"lxc"`、`"'/path/to/lxc'"` 还是 `"'/path/to/lx-tui' chat"`，追加 `--entry ... --report-file ...` 全部天然合法！）
-3. **`src/db/service/layout.rs`**：恢复旧数据库记录的 `PersistedAgentSlot::Terminal` 时，若 `kind == AgentKind::Lx` 且 `base_command` 恰好是裸 `"lx"`（或 `"lx-tui"`），自动升级为 `crate::detect::resolve_builtin_lx_command().unwrap_or_else(|| "lxc".to_string())`，使老工作区重启后也自动迁移到 `lxc`。
-4. **`src/app/state/workspace_layout.rs` & `src/event/session.rs`**：因 `launch_names(AgentKind::Lx)[0]` 已是 `"lxc"`，所有缺省回退自动切换为 `"lxc"`。
+3. **`src/db/service/layout.rs`**：恢复旧数据库记录的 `PersistedAgentSlot::Terminal` 时，若 `kind == AgentKind::Lx` 且 `base_command` 属于裸 `"lx" | "lx-tui" | "lx chat" | "lx-tui chat" | "lx agent" | "lx-tui agent"`，自动升级为 `crate::detect::resolve_builtin_lx_command().unwrap_or_else(|| "lxc".to_string())`（保留自定义路径或额外参数命令），使老工作区重启后自动迁移到 `lxc`。
+4. **内部 PTY 自动兜底 `lxc` shim（`src/pty/mod.rs`）**：`PtySession::spawn_with_host` 通过 `ensure_pane_lxc_bin_dir` 始终将 `<user_data_root>/bin`（仅含原子写入的 `lxc` / `lxc.cmd` shim，绝不暴露 `target/debug` 整目录）追加到子 shell `PATH` 末尾；shim 优先复用 `LX_TUI_HOST_EXE`（及其同目录新鲜 `lxc`），缺失时回退到固化宿主路径，确保任意新建工作区或内部终端在未手动安装 `lxc` 到系统 PATH 时输入 `lxc` 立即可用。
+5. **`src/app/state/workspace_layout.rs` & `src/event/session.rs`**：因 `launch_names(AgentKind::Lx)[0]` 已是 `"lxc"`，所有缺省回退自动切换为 `"lxc"`。
 
 ---
 
@@ -421,7 +436,7 @@ function filterSelectOptions(options, rawQuery) {
 - `emptyText: string`（默认 `webTranslate('No matches')`）
 
 **关键结构设计（避免 `.seg-pill` 错位与滚动覆盖搜索框）**：
-1. **非 searchable 下拉**：保持原有扁平结构 `.select-menu` 直接包含 `.seg-pill` + `.select-option`，由 `SELECT_MENU_CONFIG` 管理，零影响。
+1. **非 searchable 下拉**：保持原有扁平结构 `.select-menu` 直接包含 `.seg-pill` + `.select-option`，由 `SELECT_MENU_CONFIG`（`selector: '.select-menu:not(.select-menu-searchable)'`）管理，避免全局刷新时向可搜索下拉重复注入第二枚 `.seg-pill`。
 2. **searchable 下拉**：
    - `.select-menu` 追加 `.select-menu-searchable` 类（`display: flex; flex-direction: column; overflow: hidden;`）。
    - 内部两段：
@@ -437,6 +452,7 @@ function filterSelectOptions(options, rawQuery) {
 4. **焦点与键盘流转**：
    - 点击按钮展开 `open()`：清空 `query` 与 `searchInput.value` → 重算 `visibleOptions` → `reposition()`（将 `maxHeight` 提升至 `Math.min(300, ...)` 给搜索框留出充裕的选项高度）→ `renderMenu(true)` → `searchInput.focus({preventScroll: true})`。
    - 按钮上按 `ArrowDown` / `ArrowUp` / `Enter` / `Space`：若未打开则 `open()` 并聚焦搜索框。
+   - **IME 组合态保护（拼音/中文输入法）**：在 `createSelect` 闭包顶层维护 `searchComposing` 与 `searchCompositionEndedAt`；监听 `compositionstart` / `compositionend` / `blur`，并在 `close()` 与 `open()` 中重置状态避免中途关闭下拉导致卡死；`input` 在组合态期间跳过预编辑文本过滤；`keydown` 跳过 `searchComposing || evt.isComposing || evt.keyCode === 229`，并对 `compositionend` 后 80ms 内 macOS WebKit 补发的上屏 `Enter` 做防抖忽略，防止输入英文按回车上屏时误选模型。
    - `searchInput` 的 `keydown`：
      - `ArrowDown` / `ArrowUp`：`preventDefault()`，在 `visibleOptions` 范围内循环移动 `active`，调用 `renderMenu(false)` 触发平滑胶囊滑动与可视区滚动。
      - `Enter`：`preventDefault()`，若 `visibleOptions[active]` 存在则 `choose(visibleOptions[active].value, true)` 并把焦点还给 `button`。
@@ -475,6 +491,8 @@ function filterSelectOptions(options, rawQuery) {
 - **`assets/i18n_dict.js`**：
   - `'Filter models…': '筛选模型…'`
   - `'No matching models': '无匹配模型'`
+  - `'Filter…': '筛选…'`
+  - `'No matches': '无匹配项'`
 
 ---
 

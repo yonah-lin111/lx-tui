@@ -2,7 +2,7 @@
 
 > 分支：`feat/lxc-web-model-fuzzy-recent`（评审基线 `922da160..69e4ef1d`）
 > 日期：2026-12-05
-> 状态：**评审完成，按 P0 → P3 顺序执行修复与回归验证**
+> 状态：**已全部按 P1 → P3 完成修复、补齐回归测试并通过全量校验，待用户确认合并至主分支**
 > 关联文档：[design.md](design.md) · [task.md](task.md)
 > 结论：共核实 **13 项问题**（**P0: 0 项**、**P1: 5 项**、**P2: 6 项**、**P3: 2 项**），覆盖 PTY `PATH` 泄漏、`build_resume_command` 参数位序、Web Glass 主题重复 `.seg-pill`、IME 组合态关闭卡死、`/model` 分组滚轮视口越过分组头，以及 CLI 帮助、布局升级、配置热更新高亮漂移与文档漂移。
 
@@ -12,19 +12,19 @@
 
 | 优先级 | 编号 | 所属模块 | 关键点 | 主要涉及位置 | 状态 |
 |---|---|---|---|---|---|
-| **P1** | P1-1 | Phase 1 (`lxc` PTY) | `ensure_pane_lxc_bin_dir` 将整块 `target/debug` 构建目录追加到子 shell `PATH`，暴露 `lx-tui`/`lx`/测试二进制 | `src/pty/mod.rs` | 待修复 |
-| **P1** | P1-2 | Phase 1 (`lxc` Resume) | `build_resume_command` 对带前置 flag 的旧 `lx` 命令（如 `lx --entry web`）在尾部追加 `chat`，产出非法 CLI 命令 | `src/agent_session/mod.rs` | 待修复 |
-| **P1** | P1-3 | Phase 2 (Web Glass) | `SELECT_MENU_CONFIG` 选择器 `.select-menu` 误匹配 `.select-menu-searchable`，触发全局同步时注入第二个 `.seg-pill` 盖住搜索框 | `assets/web.js` | 待修复 |
-| **P1** | P1-4 | Phase 2 (Web IME) | `searchComposing` 未在 `close()` / `blur` 时复位，组合态中点外部/切页关闭下拉后重开导致键盘永久失灵 | `assets/web.js` | 待修复 |
-| **P1** | P1-5 | Phase 3 (`/model` UI) | 分组 `/model` 滚轮/显式视口按 `filtered_to_vis[vp]` 映射，滚动经过第二组首项时跳过 `All models` 分组头，且顶部/底部夹紧与可见行数存在偏差 | `src/ui/main_content/lx/slash.rs`、`src/ui/main_content/lx/slash_model.rs` | 待修复 |
-| **P2** | P2-1 | Phase 2 (Web IME) | `searchInput` 的 `input` 监听未跳过 IME 预编辑（`searchComposing || evt.isComposing`），输入拼音字母期间误触发模糊过滤并闪烁 `No matching models` | `assets/web.js` | 待修复 |
-| **P2** | P2-2 | Phase 3 (`/model` State) | `ModelPicker::sync_models` 热更新 `candidates`/`recent` 后只按旧整数索引夹紧 `window`，导致高亮静默跳到另一个模型 | `src/app/state/lx/slash.rs` | 待修复 |
-| **P2** | P2-3 | Phase 1 (`lxc` CLI) | `lx-tui help lxc` 被 `parse_help` 拒为未知主题；`lxc help <extra>` / `lxc version <extra>` 静默忽略多余参数 | `src/cli/help.rs`、`src/cli/mod.rs` | 待修复 |
-| **P2** | P2-4 | Phase 1 (`lxc` Layout) | 旧库布局恢复仅升级裸 `"lx"` / `"lx-tui"`，漏掉历史常见的 `"lx chat"` / `"lx-tui chat"` | `src/db/service/layout.rs` | 待修复 |
-| **P2** | P2-5 | Phase 1 (`lxc` Shim) | `write_pane_lxc_shim` 在子进程清空 `LX_TUI_HOST_EXE` 后直接 exit 127，缺少宿主路径回退 | `src/pty/mod.rs` | 待修复 |
-| **P2** | P2-6 | Phase 3 (`/model` Test Helper) | `slash::items()` 测试辅助函数向 `items_with_extra` 传 `grouped_model = None`，与真实分组渲染结果分叉 | `src/ui/main_content/lx/slash.rs` | 待修复 |
-| **P3** | P3-1 | 全模块文档同步 | `design.md` / `task.md` 与实际实现存在细节漂移（函数名 `rankSelectOptions` vs `filterSelectOptions`、测试路径 `src/cli/tests.rs` vs `args_and_help_tests.rs`、可见性 `pub fn is_lxc_binary`、遗漏补丁记录：IME 拦截与 PTY `PATH` shim 注入） | `docs/feature/lxc-command-web-model-fuzzy-and-recent-models/{design.md,task.md}` | 待修复 |
-| **P3** | P3-2 | 行数红线与测试覆盖 | `src/app/update/pane.rs` 达 997 行、`src/ui/main_content/lx/tests/slash_panels.rs` 达 1496 行、`src/agent_session/tests.rs` 达 1485 行接近红线；Web 侧缺少针对 IME 与去重 `.seg-pill` 的回归断言 | `src/settings/service/tests/page.rs` 及各受影响测试文件 | 待修复 |
+| **P1** | P1-1 | Phase 1 (`lxc` PTY) | `ensure_pane_lxc_bin_dir` 将整块 `target/debug` 构建目录追加到子 shell `PATH`，暴露 `lx-tui`/`lx`/测试二进制 | `src/pty/mod.rs` | 已修复 |
+| **P1** | P1-2 | Phase 1 (`lxc` Resume) | `build_resume_command` 对带前置 flag 的旧 `lx` 命令（如 `lx --entry web`）在尾部追加 `chat`，产出非法 CLI 命令 | `src/agent_session/mod.rs` | 已修复 |
+| **P1** | P1-3 | Phase 2 (Web Glass) | `SELECT_MENU_CONFIG` 选择器 `.select-menu` 误匹配 `.select-menu-searchable`，触发全局同步时注入第二个 `.seg-pill` 盖住搜索框 | `assets/web.js` | 已修复 |
+| **P1** | P1-4 | Phase 2 (Web IME) | `searchComposing` 未在 `close()` / `blur` 时复位，组合态中点外部/切页关闭下拉后重开导致键盘永久失灵 | `assets/web.js` | 已修复 |
+| **P1** | P1-5 | Phase 3 (`/model` UI) | 分组 `/model` 滚轮/显式视口按 `filtered_to_vis[vp]` 映射，滚动经过第二组首项时跳过 `All models` 分组头，且顶部/底部夹紧与可见行数存在偏差 | `src/ui/main_content/lx/slash.rs`、`src/ui/main_content/lx/slash_model.rs` | 已修复 |
+| **P2** | P2-1 | Phase 2 (Web IME) | `searchInput` 的 `input` 监听未跳过 IME 预编辑（`searchComposing || evt.isComposing`），输入拼音字母期间误触发模糊过滤并闪烁 `No matching models` | `assets/web.js` | 已修复 |
+| **P2** | P2-2 | Phase 3 (`/model` State) | `ModelPicker::sync_models` 热更新 `candidates`/`recent` 后只按旧整数索引夹紧 `window`，导致高亮静默跳到另一个模型 | `src/app/state/lx/slash.rs` | 已修复 |
+| **P2** | P2-3 | Phase 1 (`lxc` CLI) | `lx-tui help lxc` 被 `parse_help` 拒为未知主题；`lxc help <extra>` / `lxc version <extra>` 静默忽略多余参数 | `src/cli/help.rs`、`src/cli/mod.rs` | 已修复 |
+| **P2** | P2-4 | Phase 1 (`lxc` Layout) | 旧库布局恢复仅升级裸 `"lx"` / `"lx-tui"`，漏掉历史常见的 `"lx chat"` / `"lx-tui chat"` | `src/db/service/layout.rs` | 已修复 |
+| **P2** | P2-5 | Phase 1 (`lxc` Shim) | `write_pane_lxc_shim` 在子进程清空 `LX_TUI_HOST_EXE` 后直接 exit 127，缺少宿主路径回退 | `src/pty/mod.rs` | 已修复 |
+| **P2** | P2-6 | Phase 3 (`/model` Test Helper) | `slash::items()` 测试辅助函数向 `items_with_extra` 传 `grouped_model = None`，与真实分组渲染结果分叉 | `src/ui/main_content/lx/slash.rs` | 已修复 |
+| **P3** | P3-1 | 全模块文档同步 | `design.md` / `task.md` 与实际实现存在细节漂移（函数名 `rankSelectOptions` vs `filterSelectOptions`、测试路径 `src/cli/tests.rs` vs `args_and_help_tests.rs`、可见性 `pub fn is_lxc_binary`、遗漏补丁记录：IME 拦截与 PTY `PATH` shim 注入） | `docs/feature/lxc-command-web-model-fuzzy-and-recent-models/{design.md,task.md}` | 已修复 |
+| **P3** | P3-2 | 行数红线与测试覆盖 | `src/app/update/pane.rs` 达 997 行、`src/ui/main_content/lx/tests/slash_panels.rs` 达 1496 行、`src/agent_session/tests.rs` 达 1485 行接近红线；Web 侧缺少针对 IME 与去重 `.seg-pill` 的回归断言 | `src/settings/service/tests/page.rs` 及各受影响测试文件 | 已修复 |
 
 ---
 
