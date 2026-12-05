@@ -404,39 +404,38 @@ pub(super) fn draw_agents_detail(
     lx: &crate::app::state::Lx,
     cache: &mut crate::ui::PaneCache,
 ) {
-    draw_agents_detail_with_paste_items(grid, rect, lx, cache, &[]);
+    let _ = draw_agents_detail_with_paste_items(grid, rect, lx, cache, &[]);
 }
 
-/// 携带自定义粘贴项色板绘制 Agents 详情区。
+/// 携带自定义粘贴项色板绘制 Agents 详情区并返回置顶覆盖层。
 pub(super) fn draw_agents_detail_with_paste_items(
     grid: &mut super::grid::Grid,
     rect: Rect,
     lx: &crate::app::state::Lx,
     cache: &mut crate::ui::PaneCache,
     custom_paste_items: &[crate::config::paste::CustomPasteItem],
-) {
+) -> detail::DetailDrawResult {
     let Some(page) = lx.task.as_ref() else {
-        return;
+        return detail::DetailDrawResult::default();
     };
     match page
         .detail_agent_index(&lx.agents)
         .and_then(|index| lx.agents.runs.get(index))
     {
-        Some(run) => {
-            let _ = agents::draw_detail_with_paste_items(
-                grid,
-                rect,
-                run,
-                run.scroll,
-                lx.chat.loading_frame,
-                cache,
-                custom_paste_items,
-            );
-        }
+        Some(run) => agents::draw_detail_with_paste_items(
+            grid,
+            rect,
+            run,
+            run.scroll,
+            lx.chat.loading_frame,
+            cache,
+            custom_paste_items,
+        ),
         None => {
             if rect.width > 0 && rect.height > 0 {
                 draw_placeholder(grid, rect, text::LX_TASK_AGENTS_EMPTY);
             }
+            detail::DetailDrawResult::default()
         }
     }
 }
@@ -955,9 +954,10 @@ mod list;
 pub(super) use list::list_rows_rect;
 pub(crate) use list::list_scrollbar;
 
+pub(crate) use detail::{agents_ready_view, btw_ready_view};
 pub(super) use detail::{
     agents_anchor_before, agents_anchor_row, agents_rows, btw_anchor_before, btw_anchor_row,
-    btw_rows,
+    btw_rows, draw_task_output_with_paste_items,
 };
 
 #[cfg(test)]

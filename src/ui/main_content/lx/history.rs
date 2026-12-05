@@ -274,10 +274,10 @@ pub(crate) use source::{HistorySource, HistorySurface, HistoryViewport};
 use sticky::sticky_candidate;
 
 #[cfg(test)]
-pub(crate) use sticky::{render_sticky_prompt, render_sticky_summary};
+pub(crate) use sticky::{render_sticky_prompt, render_sticky_prompt_with_steer, render_sticky_summary};
 pub(crate) use sticky::{
-    StickyHeaders, StickyOverlay, StickySurface, render_sticky_overlay,
-    render_sticky_prompt_with_steer, sticky_headers, sticky_rect, truncate_with_ellipsis,
+    StickyHeaders, StickyOverlay, StickySurface, render_sticky_overlay, sticky_headers,
+    sticky_rect, truncate_with_ellipsis,
 };
 
 pub(crate) use cards::CardCols;

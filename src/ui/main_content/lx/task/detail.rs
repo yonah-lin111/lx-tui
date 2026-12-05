@@ -23,36 +23,53 @@ pub(crate) enum EmptyState<'a> {
     Loading { label: &'a str, frame: usize },
 }
 
-/// 绘制详情区并返回总行数。
+/// 详情区绘制结果：内容总行数 + 置顶覆盖层（用户消息 + 展开大折叠）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DetailDrawResult {
+    pub(crate) total_rows: usize,
+    pub(crate) sticky: history::StickyHeaders,
+}
+
+/// 绘制详情区并返回总行数与双层置顶覆盖层。
 pub(crate) fn draw(
     grid: &mut Grid,
     rect: Rect,
     view: DetailView<'_>,
     empty: EmptyState<'_>,
     cache: &mut crate::ui::PaneCache,
-) -> usize {
+) -> DetailDrawResult {
     if rect.width == 0 || rect.height == 0 {
-        return 0;
+        return DetailDrawResult::default();
     }
     if !view.source.has_history() {
         draw_empty(grid, rect, empty);
-        return 1;
+        return DetailDrawResult {
+            total_rows: 1,
+            sticky: history::StickyHeaders::default(),
+        };
     }
-    let rendered = history::view_source_plain(rect, view.source, cache);
+    let rendered = history::view_source(rect, view.source, cache);
     let visible = usize::from(rendered.body.height);
-    let max = rendered.total_rows.saturating_sub(visible);
-    let top = if view.follow {
-        max
-    } else {
-        view.scroll.min(max)
-    };
+    let top = rendered.scroll;
     let total = history::render_source(grid, rendered.body, view.source, top, cache);
     if let Some(bar) = history::scrollbar(rendered.body, rendered.total_rows, visible, top) {
         for y in bar.thumb.y..bar.thumb.bottom() {
             grid.set(bar.thumb.x, y, '▐', style::text());
         }
     }
-    total
+    DetailDrawResult {
+        total_rows: total,
+        sticky: history::sticky_headers(&rendered),
+    }
+}
+
+/// 轻量只读视图查询（复用就绪快照，供 `viewport` 同步让位后可见高度与抑制记忆）。
+pub(crate) fn ready_view(
+    rect: Rect,
+    view: DetailView<'_>,
+    cache: &mut crate::ui::PaneCache,
+) -> history::HistoryView {
+    history::view_source_ready(rect, view.source, cache)
 }
 
 /// 量详情区总行数；返回 `(total_rows, fresh)`。
@@ -145,7 +162,25 @@ pub(in crate::ui::main_content::lx) fn agents_rows(
         .detail_agent_index(&lx.agents)
         .and_then(|index| lx.agents.runs.get(index))?;
     let (total, fresh) = super::agents::detail_rows(rect, run, cache);
-    Some((usize::from(rect.height), total, fresh))
+    let view = super::agents::ready_view(rect, run, cache);
+    Some((usize::from(view.body.height), total, fresh))
+}
+
+/// Agents 详情区当前就绪视图（供事件循环同步 `suppressed_prompt_header`）。
+pub(crate) fn agents_ready_view(
+    area: Rect,
+    lx: &crate::app::state::Lx,
+    cache: &mut crate::ui::PaneCache,
+) -> Option<history::HistoryView> {
+    let page = lx.task.as_ref()?;
+    if page.tab != crate::app::state::TaskTab::Agents {
+        return None;
+    }
+    let rect = super::super::layout(area, lx).task_output?;
+    let run = page
+        .detail_agent_index(&lx.agents)
+        .and_then(|index| lx.agents.runs.get(index))?;
+    Some(super::agents::ready_view(rect, run, cache))
 }
 
 /// Agents 详情区变化前的阅读锚点（事件循环在重建快照前调用）。
@@ -200,5 +235,65 @@ pub(in crate::ui::main_content::lx) fn btw_rows(
     let rect = super::super::layout(area, lx).task_output?;
     let thread = lx.btw.active_thread()?;
     let (total, fresh) = super::btw::detail_rows(rect, thread, cache);
-    Some((usize::from(rect.height), total, fresh))
+    let view = super::btw::ready_view(rect, thread, cache);
+    Some((usize::from(view.body.height), total, fresh))
+}
+
+/// 统一绘制后台任务面板上方输出区（Agents / External / BTW / Processes）并返回置顶覆盖层。
+pub(in crate::ui::main_content::lx) fn draw_task_output_with_paste_items(
+    grid: &mut Grid,
+    rect: Rect,
+    page: &crate::app::state::TaskPage,
+    lx: &crate::app::state::Lx,
+    cache: &mut crate::ui::PaneCache,
+    custom_paste_items: &[crate::config::paste::CustomPasteItem],
+) -> Option<history::StickyOverlay> {
+    let (surface, result) = match page.tab {
+        crate::app::state::TaskTab::Agents => (
+            history::StickySurface::TaskAgents,
+            super::draw_agents_detail_with_paste_items(grid, rect, lx, cache, custom_paste_items),
+        ),
+        crate::app::state::TaskTab::External => (
+            history::StickySurface::TaskExternal,
+            super::external::draw_detail_with_paste_items(
+                grid,
+                rect,
+                lx,
+                cache,
+                custom_paste_items,
+            ),
+        ),
+        crate::app::state::TaskTab::Btw => (
+            history::StickySurface::TaskBtw,
+            super::btw::draw_conversation_with_paste_items(
+                grid,
+                rect,
+                lx,
+                cache,
+                custom_paste_items,
+            ),
+        ),
+        crate::app::state::TaskTab::Processes => {
+            super::draw_output_container(grid, rect, page);
+            return None;
+        }
+    };
+    (!result.sticky.is_empty()).then_some(history::StickyOverlay {
+        surface,
+        headers: result.sticky,
+    })
+}
+
+/// BTW 对话区当前就绪视图（供事件循环同步 `suppressed_prompt_header`）。
+pub(crate) fn btw_ready_view(
+    area: Rect,
+    lx: &crate::app::state::Lx,
+    cache: &mut crate::ui::PaneCache,
+) -> Option<history::HistoryView> {
+    if !lx.is_btw_tab() {
+        return None;
+    }
+    let rect = super::super::layout(area, lx).task_output?;
+    let thread = lx.btw.active_thread()?;
+    Some(super::btw::ready_view(rect, thread, cache))
 }

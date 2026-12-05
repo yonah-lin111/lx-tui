@@ -280,6 +280,15 @@ pub(crate) fn detail_rows(
     detail::measure(rect, view, cache)
 }
 
+/// 对话区就绪视图（供可见高度与抑制记忆同步）。
+pub(crate) fn ready_view(
+    rect: Rect,
+    thread: &crate::app::state::lx::BtwThreadState,
+    cache: &mut crate::ui::PaneCache,
+) -> history::HistoryView {
+    detail::ready_view(rect, detail_view(thread), cache)
+}
+
 /// 上方对话区：与 Agents 详情共用同一套历史渲染、空态与滚动条。
 #[cfg(test)]
 pub(crate) fn draw_conversation(
@@ -288,7 +297,7 @@ pub(crate) fn draw_conversation(
     lx: &Lx,
     cache: &mut crate::ui::PaneCache,
 ) -> usize {
-    draw_conversation_with_paste_items(grid, rect, lx, cache, &[])
+    draw_conversation_with_paste_items(grid, rect, lx, cache, &[]).total_rows
 }
 
 /// 携带自定义粘贴项色板绘制 BTW 上方对话区。
@@ -298,13 +307,16 @@ pub(crate) fn draw_conversation_with_paste_items(
     lx: &Lx,
     cache: &mut crate::ui::PaneCache,
     custom_paste_items: &[crate::config::paste::CustomPasteItem],
-) -> usize {
+) -> detail::DetailDrawResult {
     if rect.width == 0 || rect.height == 0 {
-        return 0;
+        return detail::DetailDrawResult::default();
     }
     let Some(thread) = lx.btw.active_thread() else {
         super::draw_placeholder(grid, rect, text::LX_BTW_EMPTY_THREAD);
-        return 1;
+        return detail::DetailDrawResult {
+            total_rows: 1,
+            sticky: history::StickyHeaders::default(),
+        };
     };
     let empty = if thread.loaded {
         EmptyState::Placeholder(text::LX_BTW_EMPTY_THREAD)

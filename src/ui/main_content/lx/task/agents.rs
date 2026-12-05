@@ -32,7 +32,7 @@ pub(crate) fn draw_detail(
     loading_frame: usize,
     cache: &mut crate::ui::PaneCache,
 ) -> usize {
-    draw_detail_with_paste_items(grid, rect, run, scroll, loading_frame, cache, &[])
+    draw_detail_with_paste_items(grid, rect, run, scroll, loading_frame, cache, &[]).total_rows
 }
 
 /// 携带自定义粘贴项色板绘制子 agent 详情消息流。
@@ -44,7 +44,7 @@ pub(crate) fn draw_detail_with_paste_items(
     loading_frame: usize,
     cache: &mut crate::ui::PaneCache,
     custom_paste_items: &[crate::config::paste::CustomPasteItem],
-) -> usize {
+) -> detail::DetailDrawResult {
     let view = DetailView {
         source: HistorySource::from_run(run)
             .with_viewport(HistoryViewport {
@@ -64,6 +64,23 @@ pub(crate) fn draw_detail_with_paste_items(
         }
     };
     detail::draw(grid, rect, view, empty, cache)
+}
+
+/// 详情区就绪视图（供可见高度与抑制记忆同步）。
+pub(crate) fn ready_view(
+    rect: Rect,
+    run: &SubagentRun,
+    cache: &mut crate::ui::PaneCache,
+) -> history::HistoryView {
+    let view = DetailView {
+        source: HistorySource::from_run(run).with_viewport(HistoryViewport {
+            scroll: run.scroll,
+            follow_bottom: run.follow,
+        }),
+        scroll: run.scroll,
+        follow: run.follow,
+    };
+    detail::ready_view(rect, view, cache)
 }
 
 /// 空消息流（已加载为空或尚在懒加载）时的单行提示绘制（绘制与取词共用）。
