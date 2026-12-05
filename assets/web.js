@@ -64,12 +64,44 @@ function createSelect(host, config) {
   const menu = domEl('div', 'select-menu hidden' + (optionsConfig.menuClass ? ' ' + optionsConfig.menuClass : ''));
   menu.setAttribute('role', 'listbox');
   document.body.appendChild(menu);
-  bindSegmentGroup(menu, SELECT_MENU_CONFIG);
+
+  const searchable = !!optionsConfig.searchable;
+  let searchInput = null;
+  let optionsBox = menu;
+  let searchPlaceholder = optionsConfig.searchPlaceholder || webTranslate('Filter…');
+  let emptyText = optionsConfig.emptyText || webTranslate('No matches');
+
+  if (searchable) {
+    menu.classList.add('select-menu-searchable');
+    const searchWrap = domEl('div', 'select-search-wrap');
+    searchInput = document.createElement('input');
+    searchInput.type = 'text';
+    searchInput.className = 'select-search';
+    searchInput.autocomplete = 'off';
+    searchInput.spellcheck = false;
+    searchInput.placeholder = searchPlaceholder;
+    searchInput.setAttribute('aria-label', searchPlaceholder);
+    searchWrap.appendChild(searchInput);
+    menu.appendChild(searchWrap);
+    optionsBox = domEl('div', 'select-options');
+    menu.appendChild(optionsBox);
+    bindSegmentGroup(optionsBox, SELECT_OPTIONS_CONFIG);
+  } else {
+    bindSegmentGroup(menu, SELECT_MENU_CONFIG);
+  }
+  const pillContainer = optionsBox;
+  const pillConfig = searchable ? SELECT_OPTIONS_CONFIG : SELECT_MENU_CONFIG;
 
   let options = [];
+  let visibleOptions = [];
   let current = optionsConfig.value === undefined ? '' : optionsConfig.value;
+  let query = '';
   let active = 0;
   let opened = false;
+
+  const recomputeVisible = () => {
+    visibleOptions = searchable ? filterSelectOptions(options, query) : options.slice();
+  };
 
   const renderLabel = () => {
     const match = options.find((opt) => opt.value === current);
@@ -78,8 +110,13 @@ function createSelect(host, config) {
   };
 
   const renderMenu = (immediate) => {
-    menu.querySelectorAll(':scope > .select-option').forEach((row) => row.remove());
-    options.forEach((opt, index) => {
+    optionsBox.querySelectorAll(':scope > .select-option, :scope > .select-empty').forEach((row) => row.remove());
+    if (searchable && visibleOptions.length === 0) {
+      optionsBox.appendChild(domEl('div', 'select-empty', emptyText));
+      syncSegmentPill(pillContainer, pillConfig, !!immediate);
+      return;
+    }
+    visibleOptions.forEach((opt, index) => {
       const row = domEl(
         'button',
         'select-option' + (opt.value === current ? ' selected' : '') + (index === active ? ' active' : ''),
@@ -88,19 +125,19 @@ function createSelect(host, config) {
       row.type = 'button';
       row.setAttribute('role', 'option');
       row.onclick = () => choose(opt.value, true);
-      menu.appendChild(row);
+      optionsBox.appendChild(row);
     });
     // 键盘移动时让 active 行保持在菜单可视区内，避免 Enter 选中看不见的项。
-    const activeRow = menu.querySelectorAll(':scope > .select-option')[active];
-    if (activeRow && menu.scrollHeight > menu.clientHeight) {
+    const activeRow = optionsBox.querySelectorAll(':scope > .select-option')[active];
+    if (activeRow && optionsBox.scrollHeight > optionsBox.clientHeight) {
       const top = activeRow.offsetTop;
       const bottom = top + activeRow.offsetHeight;
-      if (top < menu.scrollTop) { menu.scrollTop = top; }
-      else if (bottom > menu.scrollTop + menu.clientHeight) {
-        menu.scrollTop = bottom - menu.clientHeight;
+      if (top < optionsBox.scrollTop) { optionsBox.scrollTop = top; }
+      else if (bottom > optionsBox.scrollTop + optionsBox.clientHeight) {
+        optionsBox.scrollTop = bottom - optionsBox.clientHeight;
       }
     }
-    syncSegmentPill(menu, SELECT_MENU_CONFIG, !!immediate);
+    syncSegmentPill(pillContainer, pillConfig, !!immediate);
   };
 
   const reposition = () => {
@@ -112,7 +149,8 @@ function createSelect(host, config) {
     const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
     menu.style.left = clampedLeft + 'px';
     menu.style.width = menuWidth + 'px';
-    menu.style.maxHeight = Math.min(240, Math.max(120, openUp ? spaceAbove : spaceBelow)) + 'px';
+    const maxMenuHeight = searchable ? 300 : 240;
+    menu.style.maxHeight = Math.min(maxMenuHeight, Math.max(120, openUp ? spaceAbove : spaceBelow)) + 'px';
     if (openUp) {
       menu.style.top = 'auto';
       menu.style.bottom = (window.innerHeight - rect.top + 4) + 'px';
@@ -126,8 +164,13 @@ function createSelect(host, config) {
     opened = false;
     menu.classList.add('hidden');
     button.setAttribute('aria-expanded', 'false');
+    if (searchable) {
+      query = '';
+      if (searchInput) { searchInput.value = ''; }
+      recomputeVisible();
+    }
     // 关闭时重置胶囊落位标记，避免下次打开从旧位置滑入。
-    const pill = menu.querySelector(':scope > .seg-pill');
+    const pill = pillContainer.querySelector(':scope > .seg-pill');
     if (pill) { delete pill.dataset.segmentSized; }
     openSelects.delete(instance);
   };
@@ -150,11 +193,19 @@ function createSelect(host, config) {
     opened = true;
     menu.classList.remove('hidden');
     button.setAttribute('aria-expanded', 'true');
-    active = Math.max(0, options.findIndex((opt) => opt.value === current));
+    if (searchable) {
+      query = '';
+      if (searchInput) { searchInput.value = ''; }
+    }
+    recomputeVisible();
+    active = Math.max(0, visibleOptions.findIndex((opt) => opt.value === current));
     // 先按视口确定宽度与 maxHeight，再渲染滚动可视区并一次性瞬时落位胶囊。
     reposition();
     renderMenu(true);
     openSelects.add(instance);
+    if (searchable && searchInput) {
+      searchInput.focus({preventScroll: true});
+    }
   };
 
   button.addEventListener('click', () => {
@@ -165,19 +216,56 @@ function createSelect(host, config) {
       evt.preventDefault();
       if (!opened) { open(); return; }
       const step = evt.key === 'ArrowDown' ? 1 : -1;
-      active = (active + step + options.length) % Math.max(1, options.length);
+      active = visibleOptions.length ? (active + step + visibleOptions.length) % visibleOptions.length : 0;
       renderMenu();
       return;
     }
     if (evt.key === 'Enter' || evt.key === ' ') {
       evt.preventDefault();
       if (!opened) { open(); return; }
-      if (options[active]) { choose(options[active].value, true); }
+      if (visibleOptions[active]) { choose(visibleOptions[active].value, true); }
       return;
     }
     if (evt.key === 'Tab') { close(); return; }
     if (evt.key === 'Escape') { close(); }
   });
+
+  if (searchable && searchInput) {
+    searchInput.addEventListener('input', () => {
+      query = searchInput.value || '';
+      recomputeVisible();
+      active = 0;
+      renderMenu(false);
+    });
+    searchInput.addEventListener('keydown', (evt) => {
+      if (evt.key === 'ArrowDown' || evt.key === 'ArrowUp') {
+        evt.preventDefault();
+        if (!visibleOptions.length) { return; }
+        const step = evt.key === 'ArrowDown' ? 1 : -1;
+        active = (active + step + visibleOptions.length) % visibleOptions.length;
+        renderMenu(false);
+        return;
+      }
+      if (evt.key === 'Enter') {
+        evt.preventDefault();
+        if (visibleOptions[active]) {
+          choose(visibleOptions[active].value, true);
+          button.focus();
+        }
+        return;
+      }
+      if (evt.key === 'Escape') {
+        evt.preventDefault();
+        evt.stopPropagation();
+        close();
+        button.focus();
+        return;
+      }
+      if (evt.key === 'Tab') {
+        close();
+      }
+    });
+  }
 
   const instance = {
     el: host,
@@ -195,14 +283,16 @@ function createSelect(host, config) {
       options = next || [];
       if (value !== undefined) { current = value; }
       if (!options.some((opt) => opt.value === current)) { current = ''; }
-      const matched = options.findIndex((opt) => opt.value === current);
-      active = matched >= 0 ? matched : Math.min(active, Math.max(0, options.length - 1));
+      recomputeVisible();
+      const matched = visibleOptions.findIndex((opt) => opt.value === current);
+      active = matched >= 0 ? matched : Math.min(active, Math.max(0, visibleOptions.length - 1));
       renderLabel();
       renderMenu(!opened);
     },
     setValue: (value) => {
       current = value;
-      const matched = options.findIndex((opt) => opt.value === current);
+      recomputeVisible();
+      const matched = visibleOptions.findIndex((opt) => opt.value === current);
       if (matched >= 0) { active = matched; }
       renderLabel();
       if (opened) { renderMenu(false); }
@@ -214,12 +304,77 @@ function createSelect(host, config) {
     setAriaLabel: (text) => {
       if (text) { button.setAttribute('aria-label', text); }
       else { button.removeAttribute('aria-label'); }
+    },
+    setSearchPlaceholder: (text) => {
+      searchPlaceholder = text || '';
+      if (searchInput) {
+        searchInput.placeholder = searchPlaceholder;
+        searchInput.setAttribute('aria-label', searchPlaceholder);
+      }
+    },
+    setEmptyText: (text) => {
+      emptyText = text || '';
+      if (opened && searchable && visibleOptions.length === 0) {
+        renderMenu(true);
+      }
     }
   };
   host._selectMenu = menu;
   host._selectInstance = instance;
   instance.setOptions(optionsConfig.options || [], current);
   return instance;
+}
+
+// 1:1 复刻 lx `/model` 模糊打分：精确(1000) > 前缀(800) > 子串(600) > 有序子序列(400)。
+function lxFuzzyScore(rawTarget, rawQuery) {
+  const query = String(rawQuery || '').trim().toLowerCase();
+  if (!query) { return 100; }
+  const name = String(rawTarget || '').toLowerCase();
+  if (!name) { return null; }
+  if (name === query) { return 1000; }
+  if (name.startsWith(query)) { return 800; }
+  if (name.includes(query)) { return 600; }
+  // 按 Unicode 码点迭代，避免代理对被拆断。
+  const targetChars = Array.from(name);
+  const queryChars = Array.from(query);
+  let pos = 0;
+  for (let i = 0; i < queryChars.length; i++) {
+    const needle = queryChars[i];
+    let found = false;
+    while (pos < targetChars.length) {
+      if (targetChars[pos++] === needle) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) { return null; }
+  }
+  return 400;
+}
+
+// 对选项的多个可搜字段取最高分，按分数降序、同分保持原序。
+function filterSelectOptions(options, rawQuery) {
+  const query = String(rawQuery || '').trim().toLowerCase();
+  if (!query) { return options.slice(); }
+  const scored = [];
+  for (let i = 0; i < options.length; i++) {
+    const opt = options[i];
+    const terms = Array.isArray(opt.searchTerms) && opt.searchTerms.length
+      ? opt.searchTerms
+      : [opt.label];
+    let best = null;
+    for (let j = 0; j < terms.length; j++) {
+      const score = lxFuzzyScore(terms[j], query);
+      if (score !== null && (best === null || score > best)) {
+        best = score;
+      }
+    }
+    if (best !== null) {
+      scored.push({score: best, index: i, opt: opt});
+    }
+  }
+  scored.sort((a, b) => (b.score - a.score) || (a.index - b.index));
+  return scored.map((entry) => entry.opt);
 }
 
 document.addEventListener('click', (evt) => {
@@ -404,6 +559,7 @@ function refreshWebShellLabels() {
 // ===== 分段指示块：顶栏、视图内小 tab、侧栏、列表与下拉菜单共用选中态滑动逻辑 =====
 // 顶栏的 pill 已在 HTML 中；其余分组在启动时注入 .seg-pill，只锁定当前选中项，不随 hover/focus 漂移。
 const SELECT_MENU_CONFIG = {selector: '.select-menu', item: '.select-option', active: '.select-option.active', vertical: true};
+const SELECT_OPTIONS_CONFIG = {selector: '.select-options', item: '.select-option', active: '.select-option.active', vertical: true, fallback: false};
 const SEGMENT_GROUPS = [
   {selector: '.web-tabs', item: '.web-tab', active: '.web-tab.active'},
   {selector: '.range-group', item: '.range-btn', active: '.range-btn.active'},
@@ -411,7 +567,8 @@ const SEGMENT_GROUPS = [
   {selector: 'nav.side', item: 'button', active: 'button.active', vertical: true},
   {selector: '.command-list', item: '.nav-item', active: '.nav-item.selected', vertical: true, fallback: false},
   {selector: '.provider-list', item: '.nav-item', active: '.nav-item.selected', vertical: true, fallback: false},
-  SELECT_MENU_CONFIG
+  SELECT_MENU_CONFIG,
+  SELECT_OPTIONS_CONFIG
 ];
 const segmentPillTimers = new WeakMap();
 let glassEnterTimer = null;
