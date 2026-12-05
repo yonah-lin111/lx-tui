@@ -59,6 +59,7 @@ impl super::Builder<'_> {
                 }
                 has_previous = true;
                 let count = group.end - group.start;
+                let header_start = self.rows;
                 self.emit_summary_header(
                     source,
                     message_index,
@@ -83,9 +84,19 @@ impl super::Builder<'_> {
                     );
                     let body_end = self.rows;
                     if body_end > body_start {
-                        self.snapshot
-                            .summary_expanded_ranges
-                            .push((body_start, body_end));
+                        self.snapshot.summary_expanded_ranges.push(
+                            super::ExpandedSummaryRange {
+                                message_index,
+                                message_id: message.id.clone(),
+                                first_step: group.start,
+                                anchor_step: group.anchor_step,
+                                count,
+                                anchor_call_id: group.anchor_call_id.clone(),
+                                header_start,
+                                body_start,
+                                body_end,
+                            },
+                        );
                     }
                 }
                 while cursor < order.len() && order[cursor] < group.end {

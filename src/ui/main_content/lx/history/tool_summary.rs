@@ -867,5 +867,69 @@ pub(crate) fn draw_header(
     }
 }
 
+/// 构造置顶大折叠头的强制单行段序列：以 `« ` 起头（运行中带呼吸色），
+/// 超宽时优先保留末尾异常后缀（`· N failed` / `interrupted` / `cancelled`），仅裁切正文并补 `…`。
+pub(super) fn sticky_single_line_segments(
+    source: HistorySource<'_>,
+    message_index: usize,
+    first_step: usize,
+    count: usize,
+    width: u16,
+    animated: bool,
+) -> Vec<Segment> {
+    let limit = usize::from(width);
+    if limit == 0 {
+        return Vec::new();
+    }
+    let Some((prefix, body, tail)) =
+        build_parts(source, message_index, first_step, count, true, animated)
+    else {
+        return Vec::new();
+    };
+    let mut full = Vec::with_capacity(2 + tail.len());
+    full.push(prefix.clone());
+    if !body.is_empty() {
+        full.push(Segment::new(body.clone(), style::muted()));
+    }
+    full.extend(tail.clone());
+    let full = coalesce_segments(full);
+    if segments_char_cols(&full) <= limit {
+        return full;
+    }
+
+    let prefix_w = segments_char_cols(std::slice::from_ref(&prefix));
+    let tail_w = segments_char_cols(&tail);
+    // 优先保留完整异常后缀（如 ` · 2 failed`），只截断正文并在正文尾部补 `…`。
+    if !tail.is_empty() && prefix_w.saturating_add(tail_w).saturating_add(1) <= limit {
+        let body_budget = limit.saturating_sub(prefix_w).saturating_sub(tail_w);
+        let mut out = Vec::with_capacity(2 + tail.len());
+        out.push(prefix);
+        if body_budget > 0 {
+            let truncated = truncate_text_with_ellipsis(&body, body_budget);
+            if !truncated.is_empty() {
+                out.push(Segment::new(truncated, style::muted()));
+            }
+        }
+        out.extend(tail);
+        return coalesce_segments(out);
+    }
+
+    fit_single_line(full, width)
+}
+
+/// 置顶大折叠头单行实际文字显示列宽（供点击命中仅覆盖文字区，避免点行尾空白误收起）。
+pub(super) fn sticky_single_line_cols(
+    source: HistorySource<'_>,
+    message_index: usize,
+    first_step: usize,
+    count: usize,
+    width: u16,
+) -> u16 {
+    let segments = sticky_single_line_segments(source, message_index, first_step, count, width, false);
+    u16::try_from(segments_char_cols(&segments))
+        .unwrap_or(width)
+        .min(width)
+}
+
 #[cfg(test)]
 mod tests;
