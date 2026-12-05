@@ -154,8 +154,14 @@ pub fn on_subagent_delta(state: &mut AppState, child_session: &str, deltas: &[Ch
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
+    let mut cost_changed = false;
+    for delta in deltas {
+        if let ChatDelta::StepCost(cost) = delta {
+            cost_changed |= target.lx.chat.add_session_cost_usd(*cost);
+        }
+    }
     let Some(run) = target.lx.agents.by_session_mut(child_session) else {
-        return false;
+        return cost_changed;
     };
     if project_root.is_some() {
         run.chat.project_root.clone_from(&project_root);
@@ -167,7 +173,7 @@ pub fn on_subagent_delta(state: &mut AppState, child_session: &str, deltas: &[Ch
         // 只置调度位，事件循环每帧对账一次，避免每条 delta 都全量扫描。
         request_subagent_cards_refresh(state, pane);
     }
-    changed
+    changed || cost_changed
 }
 
 /// 把一批增量应用到子 agent 的消息模型（与主聊天同一套方法）。
@@ -214,6 +220,7 @@ pub fn apply_deltas(chat: &mut crate::app::state::LxChat, deltas: &[ChatDelta]) 
             ChatDelta::Usage(_) => {
                 changed |= chat.clear_retry();
             }
+            ChatDelta::StepCost(_) => {}
         }
     }
     changed

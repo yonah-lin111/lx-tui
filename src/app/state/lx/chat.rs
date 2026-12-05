@@ -437,6 +437,8 @@ pub struct ChatStatus {
     pub omitted_turns: Option<usize>,
     /// 阻塞（队首输入校验失败）的子 agent 数（底部状态行异常提醒）。
     pub blocked_subagents: usize,
+    /// 当前会话族（主会话 + 递归 Subagent + BTW）累计费用（micro-USD，0 = 隐藏）。
+    pub session_cost_micro_usd: u64,
 }
 
 /// 当前流式请求正在退避重试的实时状态（收到有效内容或流结束时自动清空）。
@@ -584,6 +586,8 @@ pub struct LxChat {
     pub loading_session: bool,
     /// 启动/打开工作区时仅恢复了 `session_id`、尚未读消息表；查看该 `lx-native` 窗格时后台懒加载。
     pub pending_lazy_load: bool,
+    /// 当前会话族（主会话 + 递归 Subagent + BTW）累计总费用（USD）；底部状态栏右侧投影源。
+    pub session_cost_usd: f64,
 }
 
 pub use crate::ui::style::SESSION_TITLE_PALETTE_COUNT;
@@ -694,6 +698,7 @@ impl LxChat {
             session_title_palette: 0,
             loading_session: false,
             pending_lazy_load: false,
+            session_cost_usd: 0.0,
         }
     }
 
@@ -758,6 +763,7 @@ impl LxChat {
         self.revision = 0;
         self.follow_bottom = true;
         self.input_tokens_reset();
+        self.set_session_cost_usd(0.0);
         self.thinking_toggled.clear();
         self.turn_started_at_ms = None;
         self.turn_elapsed_ms = None;

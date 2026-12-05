@@ -18,6 +18,7 @@ fn initial_page_shows_status_above_pane_bottom_border() {
         streaming: false,
         omitted_turns: None,
         blocked_subagents: 0,
+        session_cost_micro_usd: 0,
     };
     let lay = layout(inner, &lx);
     let input = lay.input.expect("input");

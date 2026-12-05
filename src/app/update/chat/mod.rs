@@ -655,6 +655,9 @@ pub fn on_stream_delta(state: &mut AppState, key: &RequestKey, deltas: &[ChatDel
                 target.lx.chat.absorb_usage_delta(usage);
                 changed = true;
             }
+            ChatDelta::StepCost(cost) => {
+                changed |= target.lx.chat.add_session_cost_usd(*cost);
+            }
             ChatDelta::ReasoningEnded { item_id } => {
                 changed |= target.lx.chat.reasoning_ended(item_id.as_deref());
             }

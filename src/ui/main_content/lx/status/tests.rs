@@ -27,6 +27,7 @@ fn status(
         streaming,
         omitted_turns: None,
         blocked_subagents: 0,
+        session_cost_micro_usd: 0,
     }
 }
 

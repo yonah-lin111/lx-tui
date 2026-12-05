@@ -214,6 +214,39 @@ impl Database {
         )
     }
 
+    /// 查询当前会话（含递归 Subagent 与 BTW 线程）的累计总费用（USD）。
+    ///
+    /// 复用 `/usage` 卡片的会话族收集逻辑，保持状态栏 `$n.mm` 与 `/usage` 卡片 100% 同口径。
+    pub fn session_family_cost_usd(&self, session_id: &str) -> Result<f64> {
+        let (_, sub_ids) = load_subagent_tree(&self.conn, session_id)?;
+        let (_, btw_ids) = load_btw_summary(&self.conn, session_id)?;
+        let mut all_ids: Vec<&str> = Vec::with_capacity(1 + sub_ids.len() + btw_ids.len());
+        let mut seen: HashSet<&str> = HashSet::with_capacity(1 + sub_ids.len() + btw_ids.len());
+        push_unique_session(&mut all_ids, &mut seen, session_id);
+        for id in &sub_ids {
+            push_unique_session(&mut all_ids, &mut seen, id.as_str());
+        }
+        for id in &btw_ids {
+            push_unique_session(&mut all_ids, &mut seen, id.as_str());
+        }
+        let mut total = 0.0_f64;
+        for chunk in all_ids.chunks(IN_CHUNK_SIZE) {
+            let placeholders = sql_placeholders(chunk.len());
+            let sql = format!(
+                "SELECT COALESCE(SUM(total_cost_usd), 0.0) FROM usage_log WHERE session_id IN ({placeholders})"
+            );
+            let sum: f64 =
+                self.conn
+                    .query_row(&sql, params_from_iter(chunk.iter().copied()), |row| {
+                        row.get(0)
+                    })?;
+            if sum.is_finite() && sum > 0.0 {
+                total += sum;
+            }
+        }
+        Ok(total)
+    }
+
     /// 聚合当前用量并写入或原地刷新指定消息上的 `/usage` 卡片（同 `message_id` UPSERT）。
     pub fn commit_usage_card(
         &self,

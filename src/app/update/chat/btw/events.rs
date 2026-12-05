@@ -358,6 +358,12 @@ pub fn on_delta(
         let Some(target) = state.pane_mut_anywhere(pane) else {
             continue;
         };
+        let mut cost_changed = false;
+        for delta in deltas {
+            if let ChatDelta::StepCost(cost) = delta {
+                cost_changed |= target.lx.chat.add_session_cost_usd(*cost);
+            }
+        }
         let Some(thread) = target.lx.btw.thread_by_child_session_mut(child_session_id) else {
             continue;
         };
@@ -370,7 +376,7 @@ pub fn on_delta(
                 thread.scroll = thread.total_rows;
             }
         }
-        return changed;
+        return changed || cost_changed;
     }
     false
 }

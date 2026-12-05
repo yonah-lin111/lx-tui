@@ -380,13 +380,16 @@ pub async fn run_stream_with_log(
         elapsed_ms = elapsed_ms as u64,
         "agent request finished"
     );
-    crate::chat::usage_recorder::record_stream_finish(
+    let step_cost = crate::chat::usage_recorder::record_stream_finish(
         log,
         &request,
         &deltas,
         &stop,
         metrics.request_ms,
     );
+    if let Some(cost) = step_cost.filter(|c| c.is_finite() && *c > 0.0) {
+        on_delta(&[ChatDelta::StepCost(cost)]);
+    }
     StreamOutcome {
         deltas,
         stop,
