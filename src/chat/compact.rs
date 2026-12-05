@@ -107,11 +107,11 @@ pub fn incremental(messages: &[ChatMessage], after_sequence: Option<i64>) -> Com
     }
 }
 
-/// 可回放的完整轮次与终态本地命令。
+/// 可回放的终态轮次与终态本地命令。
 ///
-/// 判据与上下文装配一致（`chat::context`）：只有 user 与 assistant 都 complete 的轮次、
-/// 以及已终态的本地命令才允许成为摘要的事实来源。失败/中断/流中的轮次既不能压缩成
-/// “成功”，也不能凭空补全，因此整体排除。
+/// 判据与上下文装配一致（`chat::context`）：凡 `user.status == "complete"` 且 `assistant.status`
+/// 为非 `streaming` 终态（`complete` / `interrupted` / `failed` / `cancelled`）的轮次、
+/// 以及已终态的本地命令均纳入摘要转写，并在转写中显式标注非 `complete` 状态，避免丢失决策或误把未完成写成已完成。
 pub fn playable_messages(messages: &[ChatMessage]) -> Vec<ChatMessage> {
     use std::collections::HashMap;
 
@@ -134,7 +134,11 @@ pub fn playable_messages(messages: &[ChatMessage]) -> Vec<ChatMessage> {
         let entry = by_turn.entry(message.turn_index).or_insert((false, false));
         match message.role.as_str() {
             "user" if message.status == "complete" => entry.0 = true,
-            "assistant" if message.status == "complete" => entry.1 = true,
+            "assistant"
+                if crate::chat::context::is_replayable_assistant_status(&message.status) =>
+            {
+                entry.1 = true
+            }
             _ => {}
         }
     }
@@ -240,13 +244,41 @@ fn render_group(group: &[ChatMessage]) -> String {
                 }
             }
             "assistant" => {
-                text.push_str("### Assistant\n");
+                match message.status.as_str() {
+                    "complete" => text.push_str("### Assistant\n"),
+                    "failed" => {
+                        if let Some(code) = message
+                            .error_code
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|c| !c.is_empty())
+                        {
+                            text.push_str(&format!("### Assistant (failed: {code})\n"));
+                        } else {
+                            text.push_str("### Assistant (failed)\n");
+                        }
+                    }
+                    other => text.push_str(&format!("### Assistant ({other})\n")),
+                }
                 if !body.trim().is_empty() {
                     text.push_str(&body);
                     text.push('\n');
                 }
                 for tool in &message.tools {
+                    if tool.status != "completed" && tool.status != "failed" {
+                        continue;
+                    }
+                    if crate::chat::tools::cwd::auto_switch_parent_call_id(&tool.call_id).is_some()
+                    {
+                        continue;
+                    }
                     text.push_str(&render_tool(tool));
+                }
+                if message.status != "complete" {
+                    text.push_str(&format!(
+                        "[note: assistant turn ended with status `{}` before completion]\n",
+                        message.status
+                    ));
                 }
             }
             _ => {}
@@ -277,7 +309,7 @@ fn render_user_shell(message: &ChatMessage) -> String {
     )
 }
 
-/// 工具调用渲染：名称、参数与结果（结果按回放上限截断）。
+/// 工具调用渲染：名称、参数与结果（优先 `model_output`，回退剥离 UI diff 后的 `result_json` 并按上限截断）。
 fn render_tool(tool: &crate::db::chat::ToolCallRecord) -> String {
     let mut text = String::new();
     text.push_str(&format!(
@@ -287,8 +319,19 @@ fn render_tool(tool: &crate::db::chat::ToolCallRecord) -> String {
     if let Some(error) = tool.error_text.as_deref().filter(|text| !text.is_empty()) {
         text.push_str(&format!("error: {error}\n"));
     }
-    if let Some(result) = tool.result_json.as_deref().filter(|text| !text.is_empty()) {
-        let bounded = crate::chat::context::truncate_result_for_replay(result);
+    let body = tool
+        .model_output
+        .as_deref()
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            tool.result_json
+                .as_deref()
+                .filter(|text| !text.is_empty())
+                .map(crate::chat::context::strip_ui_diff_json)
+        });
+    if let Some(result) = body {
+        let bounded = crate::chat::context::truncate_result_for_replay(&result);
         text.push_str(&format!("result: {bounded}\n"));
     }
     text
@@ -634,357 +677,4 @@ pub fn web_report_transcript(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::db::chat::ChatPart;
-
-    fn message(id: &str, sequence: i64, turn: i64, role: &str, text: &str) -> ChatMessage {
-        ChatMessage {
-            external_id: id.into(),
-            sequence,
-            turn_index: turn,
-            kind: "chat".into(),
-            role: role.into(),
-            status: "complete".into(),
-            model_provider: None,
-            model_id: None,
-            variant: None,
-            stop_reason: None,
-            error_code: None,
-            input_tokens: None,
-            output_tokens: None,
-            cache_read_tokens: None,
-            cache_write_tokens: None,
-            created_at_ms: 0,
-            completed_at_ms: None,
-            user_shell: None,
-            subagent_reports: None,
-            attachments: Vec::new(),
-            parts: vec![ChatPart {
-                position: 0,
-                kind: "text".into(),
-                content: text.into(),
-                provider_metadata_json: None,
-                started_at_ms: None,
-                ended_at_ms: None,
-                completed_at_ms: None,
-            }],
-            tools: Vec::new(),
-            turn_stats: Default::default(),
-            turn_context: None,
-        }
-    }
-
-    /// 增量范围只取检查点之后的完整消息，并给出精确的起止 sequence。
-    #[test]
-    fn incremental_starts_after_checkpoint() {
-        let messages = vec![
-            message("u1", 0, 0, "user", "old question"),
-            message("a1", 1, 0, "assistant", "old answer"),
-            message("u2", 2, 1, "user", "new question"),
-            message("a2", 3, 1, "assistant", "new answer"),
-        ];
-        let input = incremental(&messages, Some(1));
-        assert_eq!(input.messages.len(), 2);
-        assert_eq!(input.start_sequence, 2);
-        assert_eq!(input.end_sequence, 3);
-        assert!(input.transcript.contains("new question"));
-        assert!(!input.transcript.contains("old question"));
-
-        // 没有检查点时覆盖全部。
-        let all = incremental(&messages, None);
-        assert_eq!(all.messages.len(), 4);
-        assert_eq!(all.start_sequence, 0);
-    }
-
-    /// 摘要请求：不带工具、使用专用系统提示、正文包含转写与范围。
-    #[test]
-    fn summary_request_is_standalone() {
-        let messages = vec![
-            message("u1", 0, 0, "user", "do the thing"),
-            message("a1", 1, 0, "assistant", "working on it"),
-        ];
-        let input = incremental(&messages, None);
-        let request = summary_request(
-            &input,
-            &ModelSnapshot {
-                provider: "p".into(),
-                model: "m".into(),
-                variant: None,
-            },
-            None,
-        );
-        assert_eq!(
-            request.purpose,
-            crate::chat::events::RequestPurpose::CompactSummary
-        );
-        assert!(!request.includes_tools(), "摘要请求不得携带工具定义");
-        assert_eq!(
-            request.system_prompt.as_deref(),
-            Some(COMPACT_SYSTEM_PROMPT)
-        );
-        assert!(
-            request.items[0]
-                == ModelItem::UserText(match &request.items[0] {
-                    ModelItem::UserText(text) => text.clone(),
-                    _ => unreachable!(),
-                })
-        );
-        let ModelItem::UserText(text) = &request.items[0] else {
-            panic!("expected user text");
-        };
-        assert!(text.contains("<transcript>"));
-        assert!(text.contains("do the thing"));
-        assert!(
-            text.contains("sequence 0..1"),
-            "范围必须覆盖完整轮次：{text}"
-        );
-    }
-
-    /// 摘要提示词必须**逐字**是 codex 的压缩提示词（`prompts/templates/compact/prompt.md`）。
-    ///
-    /// 锁死原文：这不是可以随手改文案的地方，改它等于换掉压缩协议。
-    #[test]
-    fn compact_prompt_matches_codex_verbatim() {
-        const CODEX: &str = "\
-You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM \
-that will resume the task.
-
-Include:
-- Current progress and key decisions made
-- Important context, constraints, or user preferences
-- What remains to be done (clear next steps)
-- Any critical data, examples, or references needed to continue
-
-Be concise, structured, and focused on helping the next LLM seamlessly continue the work.";
-        assert_eq!(COMPACT_SYSTEM_PROMPT, CODEX);
-        // lx 侧的保留要求不写进系统段（否则就不再是 codex 原文），只在 user 段。
-        assert!(!COMPACT_SYSTEM_PROMPT.contains("exact file paths"));
-        assert!(!COMPACT_SYSTEM_PROMPT.contains("exit status"));
-    }
-
-    /// lx 的摘要硬要求必须出现在请求正文里（系统段是通用提示词，不能丢信息口径）。
-    #[test]
-    fn summary_request_states_the_lx_requirements() {
-        let messages = vec![
-            message("u1", 0, 0, "user", "改一下布局"),
-            message("a1", 1, 0, "assistant", "done"),
-        ];
-        let input = incremental(&messages, None);
-        let request = summary_request(
-            &input,
-            &ModelSnapshot {
-                provider: "p".into(),
-                model: "m".into(),
-                variant: None,
-            },
-            None,
-        );
-        let ModelItem::UserText(text) = &request.items[0] else {
-            panic!("expected user text");
-        };
-        for needle in [
-            "exact file paths",
-            "exit status",
-            "never invent or hide them",
-            "verification results",
-            "unfinished work",
-            "language the user used",
-            "Do not repeat raw file contents",
-        ] {
-            assert!(text.contains(needle), "缺少要求 `{needle}`：{text}");
-        }
-        // 要求不能反过来混进系统段。
-        assert_eq!(request.turns[0].text, COMPACT_SYSTEM_PROMPT);
-    }
-
-    /// 输出校验：空摘要失败、超限失败、正常值去空白。
-    #[test]
-    fn summary_validation_is_strict() {
-        assert!(validate_summary("   ").is_err());
-        let mut long = "x".repeat(MAX_SUMMARY_CHARS);
-        assert!(validate_summary(&long).is_ok(), "恰好到上限仍合法");
-        long.push('x');
-        assert!(validate_summary(&long).is_err(), "超限必须失败而不是截断");
-        assert_eq!(validate_summary("  ok  ").unwrap(), "ok");
-    }
-
-    /// 输入超限：从最老轮次开始丢并显式标注，最新的内容必须保留。
-    #[test]
-    fn transcript_input_is_bounded_from_the_oldest_turn() {
-        let big = "y".repeat(MAX_TRANSCRIPT_CHARS / 2 + 1);
-        let messages = vec![
-            message("u1", 0, 0, "user", &big),
-            message("a1", 1, 0, "assistant", &big),
-            message("u2", 2, 1, "user", "latest request"),
-            message("a2", 3, 1, "assistant", "latest answer"),
-        ];
-        let input = incremental(&messages, None);
-        assert!(input.omitted_turns >= 1, "必须丢最老的轮次");
-        assert!(input.transcript.contains("latest request"));
-        assert!(input.transcript.contains("older turn(s) were omitted"));
-        assert!(
-            input.transcript.chars().count() <= MAX_TRANSCRIPT_CHARS + 512,
-            "转写必须有界"
-        );
-    }
-
-    /// 只压缩完整轮次：失败/中断轮次不进入转写（不能把失败写成成功）。
-    #[test]
-    fn incomplete_turns_are_not_part_of_the_transcript() {
-        let mut messages = vec![
-            message("u1", 0, 0, "user", "first"),
-            message("a1", 1, 0, "assistant", "done"),
-            message("u2", 2, 1, "user", "second"),
-            message("a2", 3, 1, "assistant", "second answer"),
-        ];
-        messages[1].status = "failed".into();
-        let input = incremental(&messages, None);
-        // 失败轮次整体排除：既不进转写，也不占范围。
-        assert!(!input.transcript.contains("done"));
-        assert!(
-            input.transcript.contains("second"),
-            "失败的轮次不影响其它完整轮次"
-        );
-        assert_eq!(input.messages.len(), 2, "只剩完整轮次");
-    }
-
-    /// 终态本地命令进入转写；运行中的命令不进入。
-    #[test]
-    fn user_shell_commands_enter_the_transcript_only_when_terminal() {
-        use crate::db::chat::UserShellRecord;
-        let mut running = message("s1", 2, 1, "user", "npm run dev");
-        running.kind = "user_shell".into();
-        running.status = "streaming".into();
-        running.user_shell = Some(UserShellRecord {
-            command: "npm run dev".into(),
-            cwd: "/w".into(),
-            shell: "/bin/zsh".into(),
-            state: "running".into(),
-            exit_code: None,
-            duration_ms: None,
-            output: String::new(),
-            output_start: 0,
-            output_end: 0,
-            dropped_bytes: 0,
-            truncated: false,
-            runtime_epoch: None,
-            process_id: None,
-            revision: 0,
-        });
-        let mut done = running.clone();
-        done.external_id = "s2".into();
-        done.sequence = 3;
-        done.status = "complete".into();
-        if let Some(record) = done.user_shell.as_mut() {
-            record.state = "exited".into();
-            record.exit_code = Some(0);
-        }
-        let input = incremental(&[running, done], None);
-        assert_eq!(input.messages.len(), 1, "运行中的命令不参与压缩");
-        assert!(input.transcript.contains("npm run dev"));
-        assert!(input.transcript.contains("exit: 0"));
-    }
-
-    /// 旧版 `/report` 轮不得进入新的总结转写：否则报告内容会被再次总结。
-    #[test]
-    fn playable_messages_skip_report_request_turns() {
-        let messages = vec![
-            message("u1", 0, 0, "user", "real question"),
-            message("a1", 1, 0, "assistant", "real answer"),
-            message(
-                "u2",
-                2,
-                1,
-                "user",
-                &format!("{}\nstatus", crate::chat::agent::PANEL_REPORT_MARKER),
-            ),
-            message("a2", 3, 1, "assistant", "old report body"),
-            message("u3", 4, 2, "user", "next question"),
-            message("a3", 5, 2, "assistant", "next answer"),
-        ];
-        let playable = playable_messages(&messages);
-        assert_eq!(playable.len(), 4);
-        assert!(!playable.iter().any(|m| m.external_id == "u2"));
-        assert!(!playable.iter().any(|m| m.external_id == "a2"));
-    }
-
-    #[test]
-    fn web_report_transcript_filters_incomplete_and_truncates_oldest_turns() {
-        use crate::app::state::{AssistantStepView, ChatMessageView, ChatPartView};
-        use crate::chat::events::PartKind;
-
-        let msg =
-            |id: &str, seq: i64, turn: i64, role: &str, status: &str, text: &str| ChatMessageView {
-                id: id.into(),
-                sequence: seq,
-                kind: "chat".into(),
-                role: role.into(),
-                status: status.into(),
-                turn_index: turn,
-                shell: None,
-                steps: vec![AssistantStepView::Part {
-                    position: 0,
-                    part: ChatPartView {
-                        kind: PartKind::Text,
-                        content: text.into(),
-                        provider_metadata_json: None,
-                        started_at_ms: None,
-                        ended_at_ms: None,
-                        completed_at_ms: None,
-                    },
-                }],
-                model_label: None,
-                error_code: None,
-                input_tokens: None,
-                output_tokens: None,
-                cache_read_tokens: None,
-                turn_output_tokens: None,
-                decode_ms: None,
-                duration_ms: None,
-                reports: Vec::new(),
-                attachments: Vec::new(),
-                turn_context: None,
-            };
-
-        // 仅失败/中断轮次 → 返回 None。
-        let incomplete = vec![
-            msg("u0", 0, 0, "user", "complete", "hi"),
-            msg("a0", 1, 0, "assistant", "interrupted", "partial"),
-        ];
-        assert!(web_report_transcript(&incomplete).is_none());
-
-        // 过滤不完整轮次并保留完整轮次。
-        let mixed = vec![
-            msg("u0", 0, 0, "user", "complete", "first q"),
-            msg("a0", 1, 0, "assistant", "complete", "first a"),
-            msg("u1", 2, 1, "user", "complete", "cancelled q"),
-            msg("a1", 3, 1, "assistant", "failed", "err"),
-            msg("u2", 4, 2, "user", "complete", "second q"),
-            msg("a2", 5, 2, "assistant", "complete", "second a"),
-        ];
-        let out = web_report_transcript(&mixed).expect("transcript");
-        assert_eq!(out.start_sequence, 0);
-        assert_eq!(out.end_sequence, 5);
-        assert_eq!(out.message_count, 4);
-        assert_eq!(out.omitted_turns, 0);
-        assert!(out.transcript.contains("first q"));
-        assert!(out.transcript.contains("second a"));
-        assert!(!out.transcript.contains("cancelled q"));
-
-        // 超出 MAX_TRANSCRIPT_CHARS 时丢最老完整轮并记录 omitted_turns。
-        let huge = "x".repeat(MAX_TRANSCRIPT_CHARS - 50);
-        let over = vec![
-            msg("u0", 0, 0, "user", "complete", "oldest"),
-            msg("a0", 1, 0, "assistant", "complete", &huge),
-            msg("u1", 2, 1, "user", "complete", "newest"),
-            msg("a1", 3, 1, "assistant", "complete", "latest answer"),
-        ];
-        let trimmed = web_report_transcript(&over).expect("trimmed transcript");
-        assert_eq!(trimmed.omitted_turns, 1);
-        assert_eq!(trimmed.start_sequence, 2);
-        assert_eq!(trimmed.end_sequence, 3);
-        assert!(trimmed.transcript.contains("newest"));
-        assert!(!trimmed.transcript.contains("oldest"));
-    }
-}
+mod tests;
