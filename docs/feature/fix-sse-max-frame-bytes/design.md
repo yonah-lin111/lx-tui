@@ -1,6 +1,6 @@
 # SSE 单帧上限对齐 `opencode-v2`（16 MiB）与 `SseParser` 帧边界修复设计
 
-> 状态：已完成实现、验证与评审整改（详见 [task.md](task.md)、[verification.md](verification.md)、[review.md](review.md)）
+> 状态：已合并至 `dev` 分支（详见 [task.md](task.md)、[verification.md](verification.md)、[review.md](review.md)）
 > 复现现场：`~/.lx-t-dev/db/lx.db` 会话 `sess-18ee390da71899e0-50` Turn 3（`msg-18ee499b227e1f40-2`、`req-244b9957`），`google/gemini-4-neon` 写入长文档时报错 `frame exceeds size limit`
 > 参考实现：`opencode-v2`（`packages/ai/src/route/framing.ts`、`packages/cli-rs/crates/api/src/sse.rs`、`packages/ai/src/route/transport/websocket.ts`）
 

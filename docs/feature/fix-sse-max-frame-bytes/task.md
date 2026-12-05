@@ -1,6 +1,6 @@
 # SSE 单帧上限对齐 `opencode-v2` 与 `SseParser` 边界修复任务清单
 
-> 状态：全部任务（T1–T4）已完成并通过验证（详见 [design.md](design.md)、[verification.md](verification.md)、[review.md](review.md)）
+> 状态：全部任务（T1–T4）已完成验证并合并至 `dev` 分支（详见 [design.md](design.md)、[verification.md](verification.md)、[review.md](review.md)）
 
 ## 任务拆解
 
