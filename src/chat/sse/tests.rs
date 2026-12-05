@@ -144,3 +144,69 @@ fn multiple_frames_mixed_endings() {
     assert_eq!(frames[2].event.as_deref(), Some("c"));
     assert_eq!(frames[2].data, "3");
 }
+
+#[test]
+fn multi_line_frame_exceeding_max_frame_bytes_is_rejected() {
+    let mut parser = SseParser::new();
+    // 单行均小于 64 字节，但同一事件内多行 data 累计超过 64 字节必须拒绝（防 OOM）。
+    let line = format!("data: {}\n", "x".repeat(30));
+    parser.feed(line.as_bytes(), 64).expect("first line ok");
+    let err = parser.feed(line.as_bytes(), 64);
+    assert_eq!(err, Err(FrameTooLarge));
+}
+
+#[test]
+fn large_gemini_write_function_call_over_64k_parses_and_decodes() {
+    use crate::chat::events::{ChatDelta, MAX_FRAME_BYTES};
+    use crate::chat::transport::decoder_for;
+
+    // 复现 sess-18ee390da71899e0-50：Gemini 单条 SSE data 帧下发 > 64 KiB 中文 write 调用。
+    let content = "架构设计文档内容".repeat(4_000); // ~96 KiB UTF-8
+    let payload = serde_json::json!({
+        "candidates": [{
+            "content": {
+                "parts": [{
+                    "functionCall": {
+                        "name": "write",
+                        "args": {
+                            "path": "docs/feature/example/design.md",
+                            "content": content,
+                        }
+                    }
+                }],
+                "role": "model"
+            },
+            "finishReason": "STOP"
+        }]
+    })
+    .to_string();
+    assert!(
+        payload.len() > 64 * 1024,
+        "payload must exceed old 64 KiB cap: {}",
+        payload.len()
+    );
+
+    let sse = format!("data: {payload}\n\n");
+    let mut parser = SseParser::new();
+    for chunk in sse.as_bytes().chunks(4096) {
+        parser
+            .feed(chunk, MAX_FRAME_BYTES)
+            .expect("large Gemini functionCall frame must be accepted");
+    }
+    let frames = parser.take_frames();
+    assert_eq!(frames.len(), 1);
+
+    let mut decoder = decoder_for("google", 1);
+    let deltas = decoder
+        .decode_frame(&frames[0].data)
+        .expect("google decoder should decode large write call");
+    assert!(deltas.iter().any(|delta| matches!(
+        delta,
+        ChatDelta::ToolInputStarted { name, .. } if name == "write"
+    )));
+    assert!(deltas.iter().any(|delta| matches!(
+        delta,
+        ChatDelta::ToolInputEnded { arguments_json, .. }
+            if arguments_json.len() > 64 * 1024 && arguments_json.contains("架构设计文档内容")
+    )));
+}

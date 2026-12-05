@@ -363,8 +363,11 @@ impl ChatRequest {
     }
 }
 
-/// 单帧字节上限（64 KiB）：超限按协议错误失败。
-pub const MAX_FRAME_BYTES: usize = 64 * 1024;
+/// 单帧字节上限（16 MiB，对齐 opencode-v2 传输层防 OOM 兜底）：
+/// 必须远大于 [`MAX_TOOL_ARGUMENTS_BYTES`]（1 MiB），以承接 Gemini `streamGenerateContent`
+/// 等协议将整次 `write` 工具调用与 `thoughtSignature` 打包在单条 SSE `data:` 帧内下发的场景；
+/// 业务级体积上限仍由 [`MAX_TOOL_ARGUMENTS_BYTES`] 与 [`MAX_TOTAL_TEXT_BYTES`] 分别约束。
+pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 /// 单轮累计正文字节上限（2 MiB）：超限失败并保留此前 partial。
 pub const MAX_TOTAL_TEXT_BYTES: usize = 2 * 1024 * 1024;

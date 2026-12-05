@@ -24,6 +24,8 @@ pub struct FrameTooLarge;
 pub struct SseParser {
     /// 行缓冲（字节级）。
     line: Vec<u8>,
+    /// 当前帧已累积的字节数（跨多行 `data:` 统计，防 OOM）。
+    frame_bytes: usize,
     /// 当前帧已收的 data 行。
     data: Vec<String>,
     /// 当前帧 event 行。
@@ -60,7 +62,7 @@ impl SseParser {
                 _ => {
                     // CR 后跟非 LF：CR 已作为行结束符消费，不作为内容字节回填。
                     self.pending_cr = false;
-                    if self.line.len() >= max_frame_bytes {
+                    if self.frame_bytes.saturating_add(self.line.len()) >= max_frame_bytes {
                         return Err(FrameTooLarge);
                     }
                     self.line.push(byte);
@@ -78,6 +80,7 @@ impl SseParser {
             self.absorb_line(&line);
         }
         self.pending_cr = false;
+        self.frame_bytes = 0;
         if self.data.is_empty() && self.event.is_none() {
             return None;
         }
@@ -94,13 +97,15 @@ impl SseParser {
 
     /// 完成一行；空行时当前帧入列。
     fn complete_line(&mut self, max_frame_bytes: usize) -> Result<(), FrameTooLarge> {
-        if self.line.len() > max_frame_bytes {
+        if self.frame_bytes.saturating_add(self.line.len()) > max_frame_bytes {
             return Err(FrameTooLarge);
         }
+        let line_len = self.line.len();
         let line = String::from_utf8_lossy(&self.line).into_owned();
         self.line.clear();
         if line.is_empty() {
             // 空行：当前帧结束（心跳的空行直接丢弃）。
+            self.frame_bytes = 0;
             if !self.data.is_empty() || self.event.is_some() {
                 self.out.push(SseFrame {
                     event: self.event.take(),
@@ -109,6 +114,7 @@ impl SseParser {
             }
             return Ok(());
         }
+        self.frame_bytes = self.frame_bytes.saturating_add(line_len).saturating_add(1);
         self.absorb_line(&line);
         Ok(())
     }
