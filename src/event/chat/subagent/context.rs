@@ -850,8 +850,9 @@ fn plan_child_historical_turns<'a>(
         let (Some(user), Some(assistant)) = (user, assistant) else {
             continue;
         };
-        let aborted = matches!(assistant.status.as_str(), "interrupted" | "cancelled");
-        if user.status != "complete" || !(assistant.status == "complete" || aborted) {
+        if user.status != "complete"
+            || !crate::chat::context::is_replayable_assistant_status(&assistant.status)
+        {
             continue;
         }
         let user_text = message_text(user);
@@ -873,16 +874,17 @@ fn plan_child_historical_turns<'a>(
         };
         let mut assistant_text = message_text(assistant);
         let mut assistant_items = crate::chat::context::assistant_items(assistant);
-        if aborted {
+        if let Some(marker) = crate::chat::context::turn_status_marker(
+            &assistant.status,
+            assistant.error_code.as_deref(),
+        ) {
             assistant_items
                 .retain(|item| !matches!(item, ModelItem::AssistantText(text) if text.is_empty()));
-            assistant_items.push(ModelItem::UserText(
-                crate::chat::agent::SUBAGENT_TURN_ABORTED_MARKER.to_string(),
-            ));
+            assistant_items.push(ModelItem::UserText(marker.clone()));
             if !assistant_text.is_empty() {
                 assistant_text.push('\n');
             }
-            assistant_text.push_str(crate::chat::agent::SUBAGENT_TURN_ABORTED_MARKER);
+            assistant_text.push_str(&marker);
         }
         planned.push(PlannedChildTurn {
             user_text,

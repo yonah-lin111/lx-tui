@@ -83,10 +83,15 @@ impl ExecSubagentPool {
             if user.external_id == child_user_message_id {
                 continue;
             }
-            let aborted = matches!(assistant.status.as_str(), "interrupted" | "cancelled");
-            if user.status != "complete" || !(assistant.status == "complete" || aborted) {
+            if user.status != "complete"
+                || !crate::chat::context::is_replayable_assistant_status(&assistant.status)
+            {
                 continue;
             }
+            let status_marker = crate::chat::context::turn_status_marker(
+                &assistant.status,
+                assistant.error_code.as_deref(),
+            );
             if let Some(ctx) = user
                 .turn_context
                 .as_deref()
@@ -102,11 +107,11 @@ impl ExecSubagentPool {
                 reasoning_metadata: None,
             });
             let mut assistant_text = message_text(assistant);
-            if aborted {
+            if let Some(marker) = status_marker.as_deref() {
                 if !assistant_text.is_empty() {
                     assistant_text.push('\n');
                 }
-                assistant_text.push_str(crate::chat::agent::SUBAGENT_TURN_ABORTED_MARKER);
+                assistant_text.push_str(marker);
             }
             turns.push(ChatTurn {
                 role: "assistant".into(),
@@ -150,13 +155,11 @@ impl ExecSubagentPool {
                 _ => items.push(ModelItem::UserText(user_text)),
             }
             let mut assistant_items = crate::chat::context::assistant_items(assistant);
-            if aborted {
+            if let Some(marker) = status_marker {
                 assistant_items.retain(
                     |item| !matches!(item, ModelItem::AssistantText(text) if text.is_empty()),
                 );
-                assistant_items.push(ModelItem::UserText(
-                    crate::chat::agent::SUBAGENT_TURN_ABORTED_MARKER.to_string(),
-                ));
+                assistant_items.push(ModelItem::UserText(marker));
             }
             items.extend(assistant_items);
         }

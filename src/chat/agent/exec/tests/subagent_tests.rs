@@ -899,3 +899,71 @@ async fn subagent_pool_preserves_startup_cwd_for_roles_and_instructions_while_us
         "child relative read must execute in switched session cwd: {child_results:?}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_subagent_turn_is_replayed_with_turn_failed_marker_after_resume() {
+    let dir = TestDir::new("subagent-failed-replay");
+    let db = Database::open_in_memory().expect("in-memory db");
+    let spawn_args =
+        r#"{"role":"explorer","title":"flaky","task":"initial failed task","task_name":"flaky"}"#;
+    let wait_args = r#"{"timeout_ms":10000}"#;
+    let resume_args = r#"{"id":"/root/flaky"}"#;
+    let send_args = r#"{"target":"/root/flaky","message":"continue after timeout"}"#;
+    let config = assemble(&db, &dir, "spawn flaky child then resume", None);
+    let factory = ScriptedFactory::new(
+        vec![
+            tool_step(&[("call-spawn", "spawn_agent", spawn_args)]),
+            tool_step(&[("call-wait", "wait_agent", wait_args)]),
+            tool_step(&[("call-resume", "resume_agent", resume_args)]),
+            tool_step(&[("call-send", "send_input", send_args)]),
+            tool_step(&[("call-wait-2", "wait_agent", wait_args)]),
+            text_step("parent finished"),
+        ],
+        vec![
+            Step::Response {
+                deltas: Vec::new(),
+                stop: crate::chat::events::StopReason::Failed {
+                    code: "timeout".to_string(),
+                },
+            },
+            text_step("recovered after timeout"),
+        ],
+    );
+
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut processor = HumanOutputProcessor::new(&mut stdout, &mut stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let summary = run_exec_turn(&db, config, &mut processor, factory.clone(), cancel_rx).await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    let requests = factory.requests();
+    let child_requests: Vec<&ChatRequest> = requests
+        .iter()
+        .filter(|request| matches!(request.purpose, RequestPurpose::Subagent(_)))
+        .collect();
+    assert_eq!(
+        child_requests.len(),
+        2,
+        "child turns: {}",
+        child_requests.len()
+    );
+    let follow_up = child_requests[1];
+    let expected_marker = crate::chat::agent::format_turn_failed_marker(Some("timeout"));
+    assert!(
+        follow_up
+            .items
+            .iter()
+            .any(|item| matches!(item, ModelItem::UserText(text) if text == "initial failed task")),
+        "failed turn user task must be replayed: {:?}",
+        follow_up.items
+    );
+    assert!(
+        follow_up
+            .items
+            .iter()
+            .any(|item| matches!(item, ModelItem::UserText(text) if text == &expected_marker)),
+        "failed turn must inject <turn_failed reason=\"timeout\">: {:?}",
+        follow_up.items
+    );
+}
