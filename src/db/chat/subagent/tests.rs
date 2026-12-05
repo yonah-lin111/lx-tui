@@ -1052,6 +1052,7 @@ fn fork_turns_copies_only_recent_completed_turns_and_sanitizes_history() {
                 cache_read: Some(3),
                 cache_write: Some(2),
                 reasoning: None,
+                reported_cost_nano_usd: None,
             },
         )
         .expect("finish turn 1");

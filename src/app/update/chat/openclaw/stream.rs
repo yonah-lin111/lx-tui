@@ -617,5 +617,6 @@ fn to_db_usage(u: OpenClawUsage) -> crate::db::chat::Usage {
             .then_some(i64::try_from(u.cache_read_tokens).unwrap_or(i64::MAX)),
         cache_write: None,
         reasoning: None,
+        reported_cost_nano_usd: None,
     }
 }

@@ -127,6 +127,7 @@ fn usage() -> Usage {
         cache_read: Some(1_024),
         cache_write: Some(32),
         reasoning: None,
+        reported_cost_nano_usd: None,
     }
 }
 

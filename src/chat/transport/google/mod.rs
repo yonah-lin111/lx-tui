@@ -458,13 +458,20 @@ impl StreamDecoder for Decoder {
                     .get("promptTokensDetails")
                     .and_then(|details| json_i64(details, "cachedTokens"))
             });
-            if input.is_some() || output.is_some() || cache_read.is_some() {
+            let reported_cost_nano_usd =
+                super::extract_reported_cost_nano_usd(&value, Some(usage));
+            if input.is_some()
+                || output.is_some()
+                || cache_read.is_some()
+                || reported_cost_nano_usd.is_some()
+            {
                 out.push(ChatDelta::Usage(crate::db::chat::Usage {
                     input,
                     output,
                     cache_read,
                     cache_write: None,
                     reasoning: thoughts.filter(|value| *value > 0),
+                    reported_cost_nano_usd,
                 }));
             }
         }

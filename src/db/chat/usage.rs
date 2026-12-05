@@ -9,6 +9,11 @@ pub struct Usage {
     pub cache_write: Option<i64>,
     /// 本步思考/推理 token；仅用于隐藏未流式推理保护，不计入上下文占用。
     pub reasoning: Option<i64>,
+    /// 服务端实报的本次请求费用（单位：nano-USD，1 USD = 1_000_000_000）。
+    ///
+    /// 对齐 `opencode-v2/packages/core/src/session/usage.ts::record`：
+    /// 只要服务端显式回报有限非负数（含 `0`），即具权威性，优先于目录单价。
+    pub reported_cost_nano_usd: Option<u64>,
 }
 
 impl Usage {

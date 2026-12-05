@@ -301,28 +301,61 @@ pub(crate) fn json_i64(value: &Value, key: &str) -> Option<i64> {
     value.get(key).and_then(Value::as_i64)
 }
 
+/// 从响应帧中提取服务端实报费用（单位：nano-USD，1 USD = 1e9）。
+///
+/// 对齐 `opencode-v2/packages/ai/src/protocols/shared.ts::reportedBilling`：
+/// 1. `usage.cost`（OpenRouter / LiteLLM / OpenCode Zen 等网关实报 USD，含 `0.0`）；
+/// 2. `copilot_usage.total_nano_aiu`（GitHub Copilot 实报 nano-AIU；
+///    `1 AIU = $0.01 = 1e7 nano-USD`，故 `1 nano-AIU = 1e-11 USD = 0.01 nano-USD`，
+///    换算：`nano_usd = (total_nano_aiu / 100.0).round()`）。
+pub(crate) fn extract_reported_cost_nano_usd(root: &Value, usage: Option<&Value>) -> Option<u64> {
+    if let Some(cost_usd) = usage
+        .and_then(|u| u.get("cost"))
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+    {
+        return Some((cost_usd * 1_000_000_000.0).round() as u64);
+    }
+    let copilot_nano_aiu = root
+        .get("copilot_usage")
+        .or_else(|| root.get("response").and_then(|r| r.get("copilot_usage")))
+        .and_then(|c| c.get("total_nano_aiu"))
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0);
+    if let Some(nano_aiu) = copilot_nano_aiu {
+        return Some((nano_aiu / 100.0).round() as u64);
+    }
+    None
+}
+
 /// 构造 OpenAI 风格 usage 增量（prompt/completion/total_tokens，兼容 DeepSeek/Z.ai/Moonshot 缓存字段）。
 pub(crate) fn openai_usage(value: &Value) -> Option<ChatDelta> {
-    let usage = value.get("usage")?;
-    let input = json_i64(usage, "prompt_tokens");
-    let output = json_i64(usage, "completion_tokens");
-    let cache_read = usage
-        .get("prompt_tokens_details")
-        .and_then(|details| json_i64(details, "cached_tokens"))
-        .or_else(|| json_i64(usage, "prompt_cache_hit_tokens"))
-        .or_else(|| json_i64(usage, "cached_tokens"))
-        .or_else(|| json_i64(usage, "cache_read_input_tokens"));
-    let cache_write = json_i64(usage, "cache_created_input_tokens")
-        .or_else(|| json_i64(usage, "cache_creation_input_tokens"));
-    let reasoning = usage
-        .get("completion_tokens_details")
-        .and_then(|details| json_i64(details, "reasoning_tokens"))
-        .or_else(|| json_i64(usage, "reasoning_tokens"));
+    let usage = value.get("usage");
+    let input = usage.and_then(|u| json_i64(u, "prompt_tokens"));
+    let output = usage.and_then(|u| json_i64(u, "completion_tokens"));
+    let cache_read = usage.and_then(|u| {
+        u.get("prompt_tokens_details")
+            .and_then(|details| json_i64(details, "cached_tokens"))
+            .or_else(|| json_i64(u, "prompt_cache_hit_tokens"))
+            .or_else(|| json_i64(u, "cached_tokens"))
+            .or_else(|| json_i64(u, "cache_read_input_tokens"))
+    });
+    let cache_write = usage.and_then(|u| {
+        json_i64(u, "cache_created_input_tokens")
+            .or_else(|| json_i64(u, "cache_creation_input_tokens"))
+    });
+    let reasoning = usage.and_then(|u| {
+        u.get("completion_tokens_details")
+            .and_then(|details| json_i64(details, "reasoning_tokens"))
+            .or_else(|| json_i64(u, "reasoning_tokens"))
+    });
+    let reported_cost_nano_usd = extract_reported_cost_nano_usd(value, usage);
     if input.is_none()
         && output.is_none()
         && cache_read.is_none()
         && cache_write.is_none()
         && reasoning.is_none()
+        && reported_cost_nano_usd.is_none()
     {
         return None;
     }
@@ -332,6 +365,7 @@ pub(crate) fn openai_usage(value: &Value) -> Option<ChatDelta> {
         cache_read,
         cache_write,
         reasoning,
+        reported_cost_nano_usd,
     }))
 }
 

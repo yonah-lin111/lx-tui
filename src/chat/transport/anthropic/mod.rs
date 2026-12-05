@@ -568,10 +568,13 @@ impl StreamDecoder for Decoder {
                     let reasoning = usage
                         .get("output_tokens_details")
                         .and_then(|details| json_i64(details, "thinking_tokens"));
+                    let reported_cost_nano_usd =
+                        super::extract_reported_cost_nano_usd(&value, Some(usage));
                     if raw_input.is_some()
                         || cache_read.is_some()
                         || cache_write.is_some()
                         || reasoning.is_some()
+                        || reported_cost_nano_usd.is_some()
                     {
                         // Anthropic 的 input_tokens 只是未命中/未写入缓存的尾部输入；
                         // 完整 Prompt 输入 = 三者之和（对齐 OpenAI/Gemini 的 input 口径）。
@@ -593,6 +596,7 @@ impl StreamDecoder for Decoder {
                             cache_read,
                             cache_write,
                             reasoning,
+                            reported_cost_nano_usd,
                         }));
                     }
                 }
@@ -756,13 +760,16 @@ impl StreamDecoder for Decoder {
                     let reasoning = usage
                         .get("output_tokens_details")
                         .and_then(|details| json_i64(details, "thinking_tokens"));
-                    if output.is_some() || reasoning.is_some() {
+                    let reported_cost_nano_usd =
+                        super::extract_reported_cost_nano_usd(&value, Some(usage));
+                    if output.is_some() || reasoning.is_some() || reported_cost_nano_usd.is_some() {
                         out.push(ChatDelta::Usage(crate::db::chat::Usage {
                             input: None,
                             output,
                             cache_read: None,
                             cache_write: None,
                             reasoning,
+                            reported_cost_nano_usd,
                         }));
                     }
                 }

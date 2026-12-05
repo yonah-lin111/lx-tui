@@ -143,3 +143,41 @@ fn prompt_stays_within_the_proxy_limit_after_adding_environment() {
         "环境快照应落在 tail，保证 head 逐轮稳定"
     );
 }
+
+#[test]
+fn extract_reported_cost_supports_usage_cost_zero_and_copilot_nano_aiu() {
+    // 1. OpenRouter / OpenCode Zen usage.cost（含 0.0）
+    let frame = serde_json::json!({
+        "usage": { "prompt_tokens": 100, "completion_tokens": 20, "cost": 0.012345 }
+    });
+    assert_eq!(
+        super::extract_reported_cost_nano_usd(&frame, frame.get("usage")),
+        Some(12_345_000)
+    );
+    let zero_frame = serde_json::json!({
+        "usage": { "prompt_tokens": 100, "cost": 0.0 }
+    });
+    assert_eq!(
+        super::extract_reported_cost_nano_usd(&zero_frame, zero_frame.get("usage")),
+        Some(0)
+    );
+
+    // 2. GitHub Copilot copilot_usage.total_nano_aiu (/ 100 -> nano-USD)
+    let copilot = serde_json::json!({
+        "usage": { "prompt_tokens": 500, "completion_tokens": 100 },
+        "copilot_usage": { "total_nano_aiu": 250_000_000.0 }
+    });
+    assert_eq!(
+        super::extract_reported_cost_nano_usd(&copilot, copilot.get("usage")),
+        Some(2_500_000)
+    );
+
+    // 3. openai_usage 透传 reported_cost_nano_usd
+    let delta = super::openai_usage(&copilot).expect("usage delta");
+    match delta {
+        crate::chat::events::ChatDelta::Usage(usage) => {
+            assert_eq!(usage.reported_cost_nano_usd, Some(2_500_000));
+        }
+        other => panic!("expected Usage delta, got {other:?}"),
+    }
+}

@@ -144,6 +144,9 @@ pub(super) fn step_usage(deltas: &[ChatDelta]) -> Option<Usage> {
         if part.reasoning.is_some() {
             step.reasoning = part.reasoning;
         }
+        if part.reported_cost_nano_usd.is_some() {
+            step.reported_cost_nano_usd = part.reported_cost_nano_usd;
+        }
     }
     seen.then_some(step)
 }
@@ -183,6 +186,13 @@ pub(super) fn add_usage(total: &mut Usage, step: Usage) {
     total.cache_read = add_optional(total.cache_read, step.cache_read);
     total.cache_write = add_optional(total.cache_write, step.cache_write);
     total.reasoning = add_optional(total.reasoning, step.reasoning);
+    total.reported_cost_nano_usd = match (total.reported_cost_nano_usd, step.reported_cost_nano_usd)
+    {
+        (Some(a), Some(b)) => Some(a.saturating_add(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
 }
 
 /// Agent Loop 层半截流（已产出正文/思考、但零工具输入）因临时中断自动重试上限。
