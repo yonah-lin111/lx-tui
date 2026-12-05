@@ -7,6 +7,7 @@ use super::*;
 mod cwd_switch;
 mod instructions;
 mod model_switch;
+mod prompts;
 
 /// 是否含 CJK 字符（模型可见文本必须全英文）。
 pub(super) fn has_cjk(text: &str) -> bool {

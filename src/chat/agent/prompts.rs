@@ -10,6 +10,43 @@ The previous turn was interrupted before completion. Any tool calls shown above 
 executed; do not repeat completed edits. Follow the new instructions below.\n\
 </turn_aborted>";
 
+/// 历史轮次因运行错误/超时失败（`failed`）后注入下一轮的英文引导标记。
+///
+/// 原因码经 XML 属性转义；无原因码或仅空白时省略 `reason` 属性。
+pub fn format_turn_failed_marker(error_code: Option<&str>) -> String {
+    let reason = error_code
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .map(escape_xml_attr);
+    let open = match reason {
+        Some(code) => format!("<turn_failed reason=\"{code}\">"),
+        None => "<turn_failed>".to_string(),
+    };
+    format!(
+        "{open}\n\
+The previous turn failed before completion. Any tool calls shown above were already \
+executed; do not repeat completed edits. Follow the new instructions below.\n\
+</turn_failed>"
+    )
+}
+
+/// XML 属性值转义，同时把控制字符归一为空格，避免错误码破坏外层标签。
+fn escape_xml_attr(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            ch if ch.is_control() => out.push(' '),
+            ch => out.push(ch),
+        }
+    }
+    out
+}
+
 /// 主会话在 `Proactive` 委派模式下的英文策略引导。
 pub const PROACTIVE_DELEGATION_GUIDANCE: &str = "<multi_agent_mode>\n\
 Mode: proactive. When a task spans multiple independent codebase areas, distinct implementation \
