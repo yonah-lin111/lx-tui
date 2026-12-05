@@ -219,34 +219,30 @@ fn materialize_sets_api_key_and_default_models() {
 
 #[test]
 fn materialize_expands_form_answers_and_env_key() {
-    let preset = find_preset("cloudflare-ai-gateway").expect("cloudflare");
-    let mut record = ConnectedPresetRecord::new("cloudflare-ai-gateway");
+    let preset = find_preset("azure").expect("azure");
+    let mut record = ConnectedPresetRecord::new("azure");
     record
         .form_answers
-        .insert("accountId".into(), "account".into());
-    record
-        .form_answers
-        .insert("gatewayId".into(), "gateway".into());
+        .insert("resourceName".into(), "my-resource".into());
     let (provider, enabled) = materialize_preset_provider_with_env(preset, Some(&record), |name| {
-        (name == "CLOUDFLARE_API_TOKEN").then(|| "env-token".to_string())
+        (name == "AZURE_API_KEY").then(|| "env-token".to_string())
     })
     .expect("materialized");
     assert!(enabled);
     assert_eq!(provider.options.api_key.as_deref(), Some("env-token"));
     assert_eq!(
         provider.options.base_url,
-        "https://gateway.ai.cloudflare.com/v1/account/gateway/openai"
+        "https://my-resource.openai.azure.com/openai/v1"
     );
 }
 
 #[test]
 fn materialize_env_fills_template_fields_without_record() {
-    let preset = find_preset("cloudflare-ai-gateway").expect("cloudflare");
+    let preset = find_preset("azure").expect("azure");
     let (provider, enabled) =
         materialize_preset_provider_with_env(preset, None, |name| match name {
-            "CLOUDFLARE_ACCOUNT_ID" => Some("account".to_string()),
-            "CLOUDFLARE_GATEWAY_ID" => Some("gateway".to_string()),
-            "CLOUDFLARE_API_TOKEN" => Some("env-token".to_string()),
+            "AZURE_RESOURCE_NAME" => Some("my-resource".to_string()),
+            "AZURE_API_KEY" => Some("env-token".to_string()),
             _ => None,
         })
         .expect("env materialized");
@@ -254,8 +250,24 @@ fn materialize_env_fills_template_fields_without_record() {
     assert_eq!(provider.options.api_key.as_deref(), Some("env-token"));
     assert_eq!(
         provider.options.base_url,
-        "https://gateway.ai.cloudflare.com/v1/account/gateway/openai"
+        "https://my-resource.openai.azure.com/openai/v1"
     );
+}
+
+#[test]
+fn merge_skips_removed_builtin_preset_records_without_error() {
+    let mut connect = ConnectSettings::default();
+    let mut removed = ConnectedPresetRecord::new("cloudflare-ai-gateway");
+    removed.api_key = Some("old-key".into());
+    connect
+        .providers
+        .insert("cloudflare-ai-gateway".into(), removed);
+    connect.providers.insert("openai".into(), openai_record());
+    let merged = merge_runtime_ai_settings_with_env(&AiSettings::empty(), &connect, |_| None);
+    assert!(!merged.providers.contains_key("cloudflare-ai-gateway"));
+    assert!(merged.providers.contains_key("openai"));
+    // 原 ConnectSettings 不被篡改
+    assert!(connect.providers.contains_key("cloudflare-ai-gateway"));
 }
 
 #[test]

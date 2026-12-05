@@ -430,14 +430,15 @@ pub(super) async fn wait_or_cancel(
 }
 
 pub(super) fn expand_flow_url(url: &str, answers: &BTreeMap<String, String>) -> String {
-    let instance = answers
+    if let Some(instance) = answers
         .get("instanceUrl")
         .map(String::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or("https://gitlab.com")
-        .trim_end_matches('/');
-    url.replace("${instanceUrl}", instance)
+    {
+        return url.replace("${instanceUrl}", instance.trim_end_matches('/'));
+    }
+    url.to_string()
 }
 
 pub(super) fn pkce_challenge(verifier: &str) -> String {

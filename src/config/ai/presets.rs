@@ -19,6 +19,49 @@ use super::{ModelConfig, ModelLimit, ModelTransport, ProviderTransport};
 /// 编译期嵌入的精简预设目录（数据源：opencode-dev models.dev 快照）。
 const CATALOG_JSON: &str = include_str!("presets_catalog.json");
 
+/// 保留的 30 家实用主流内置供应商白名单（与 `presets_catalog.json` 严格 1:1 对应）。
+pub const BUILTIN_PROVIDER_IDS: &[&str] = &[
+    // 国际一线 (5)
+    "openai",
+    "anthropic",
+    "google",
+    "xai",
+    "mistral",
+    // 聚合与平台 (8)
+    "openrouter",
+    "github-copilot",
+    "opencode",
+    "opencode-go",
+    "azure",
+    "groq",
+    "fireworks-ai",
+    "togetherai",
+    // 国内原厂与编程套餐 (16)
+    "deepseek",
+    "alibaba",
+    "alibaba-cn",
+    "alibaba-coding-plan",
+    "alibaba-coding-plan-cn",
+    "zhipuai",
+    "zhipuai-coding-plan",
+    "zai",
+    "moonshotai",
+    "moonshotai-cn",
+    "kimi-code-plan-cn",
+    "minimax",
+    "minimax-cn",
+    "volcengine",
+    "volcengine-coding-plan",
+    "siliconflow-cn",
+    // 本地推理 (1)
+    "lmstudio",
+];
+
+/// 判断供应商 ID 是否属于 30 家内置白名单。
+pub fn is_builtin_provider(id: &str) -> bool {
+    BUILTIN_PROVIDER_IDS.contains(&id)
+}
+
 /// 表单可选项 `(label, value, description)`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresetFormOption {
@@ -302,6 +345,9 @@ pub fn update_catalog_models(updates: BTreeMap<String, BTreeMap<String, ModelCon
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     for (provider_id, provider_models) in updates {
+        if !is_builtin_provider(&provider_id) {
+            continue;
+        }
         let is_openai = provider_id == "openai";
         let target = models.entry(provider_id).or_default();
         merge_provider_models(target, provider_models, is_openai);
@@ -367,22 +413,11 @@ pub fn resolve_preset_base_url(
         .map(String::as_str)
         .map(str::trim)
         .filter(|url| !url.is_empty())
-        && !spec.default_base_url.contains("${DATABRICKS_HOST}")
     {
         return normalize_base_input(url);
     }
 
     let mut base = spec.default_base_url.to_string();
-
-    if spec.id == "gitlab"
-        && let Some(instance) = form_answers
-            .get("instanceUrl")
-            .map(String::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    {
-        base = base.replacen("https://gitlab.com", &normalize_base_input(instance), 1);
-    }
 
     if spec.id == "github-copilot"
         && form_answers.get("deploymentType").map(String::as_str) == Some("enterprise")
@@ -539,7 +574,7 @@ fn build_catalog() -> Catalog {
                     .map(|[input, output]| serde_json::json!({ "input": input, "output": output })),
                 variants: model.variants,
                 variant: model.variant,
-                pricing: None,
+                pricing: model.pricing.and_then(RawPricing::into_json_value),
                 extra: serde_json::Map::new(),
             };
             provider_models.insert(entry.id.clone(), entry);
@@ -577,6 +612,9 @@ fn build_catalog() -> Catalog {
     // 磁盘缓存（上次云端同步结果）叠加在嵌入目录之上；单元测试不得依赖开发机缓存。
     #[cfg(not(test))]
     for (provider_id, cached_models) in super::catalog_refresh::cached_catalog_models() {
+        if !is_builtin_provider(&provider_id) {
+            continue;
+        }
         let is_openai = provider_id == "openai";
         merge_provider_models(
             models.entry(provider_id).or_default(),
@@ -708,7 +746,7 @@ struct RawProvider {
 
 /// 模型条目使用紧凑键压缩嵌入体积：
 /// `i`=id、`n`=name、`t`=transport、`l`=`[context, output]`、
-/// `m`=`[input, output]`、`v`=variants、`d`=default variant。
+/// `m`=`[input, output]`、`v`=variants、`d`=default variant、`p`=pricing。
 #[derive(Deserialize)]
 struct RawModel {
     #[serde(rename = "i")]
@@ -730,6 +768,71 @@ struct RawModel {
     #[serde(rename = "d")]
     #[serde(default)]
     variant: Option<String>,
+    #[serde(rename = "p")]
+    #[serde(default)]
+    pricing: Option<RawPricing>,
+}
+
+/// 嵌入目录紧凑单价编码（USD / 1,000,000 tokens）。
+#[derive(Deserialize)]
+struct RawPricing {
+    #[serde(rename = "i", default)]
+    input: Option<f64>,
+    #[serde(rename = "o", default)]
+    output: Option<f64>,
+    #[serde(rename = "r", default)]
+    cache_read: Option<f64>,
+    #[serde(rename = "w", default)]
+    cache_write: Option<f64>,
+    #[serde(rename = "t", default)]
+    tiers: Vec<RawPricingTier>,
+}
+
+#[derive(Deserialize)]
+struct RawPricingTier {
+    #[serde(rename = "g")]
+    context_gt: u64,
+    #[serde(rename = "i", default)]
+    input: Option<f64>,
+    #[serde(rename = "o", default)]
+    output: Option<f64>,
+    #[serde(rename = "r", default)]
+    cache_read: Option<f64>,
+    #[serde(rename = "w", default)]
+    cache_write: Option<f64>,
+}
+
+impl RawPricing {
+    fn into_json_value(self) -> Option<Value> {
+        let mut obj = serde_json::Map::new();
+        let insert_non_neg = |map: &mut serde_json::Map<String, Value>, key: &str, v: Option<f64>| {
+            if let Some(val) = v.filter(|v| v.is_finite() && *v >= 0.0)
+                && let Some(num) = serde_json::Number::from_f64(val)
+            {
+                map.insert(key.to_string(), Value::Number(num));
+            }
+        };
+        insert_non_neg(&mut obj, "input", self.input);
+        insert_non_neg(&mut obj, "output", self.output);
+        insert_non_neg(&mut obj, "cacheRead", self.cache_read);
+        insert_non_neg(&mut obj, "cacheWrite", self.cache_write);
+        let mut tiers = Vec::new();
+        for tier in self.tiers {
+            let mut t_obj = serde_json::Map::new();
+            insert_non_neg(&mut t_obj, "input", tier.input);
+            insert_non_neg(&mut t_obj, "output", tier.output);
+            insert_non_neg(&mut t_obj, "cacheRead", tier.cache_read);
+            insert_non_neg(&mut t_obj, "cacheWrite", tier.cache_write);
+            if !t_obj.is_empty() {
+                t_obj.insert("contextGt".to_string(), Value::from(tier.context_gt));
+                tiers.push(Value::Object(t_obj));
+            }
+        }
+        if !tiers.is_empty() {
+            obj.insert("tiers".to_string(), Value::Array(tiers));
+        }
+        (!obj.is_empty()).then_some(Value::Object(obj))
+    }
 }
 
 #[derive(Deserialize)]

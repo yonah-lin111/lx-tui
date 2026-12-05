@@ -290,11 +290,11 @@ fn form_option_selects_enterprise_and_asks_for_url() {
 fn free_text_form_fields_then_api_key_submits_answers() {
     let (mut state, pane) = connect_state();
     open(&mut state, pane);
-    select_provider(&mut state, "cloudflare-ai-gateway");
+    select_provider(&mut state, "azure");
     apply_connect_overlay_key(&mut state, OverlayKey::Enter);
-    type_input(&mut state, pane, "account-123");
+    type_input(&mut state, pane, "my-resource");
     assert!(apply_connect_overlay_key(&mut state, OverlayKey::Enter));
-    type_input(&mut state, pane, "gateway-456");
+    type_input(&mut state, pane, "https://custom.openai.azure.com/openai/v1");
     assert!(apply_connect_overlay_key(&mut state, OverlayKey::Enter));
     assert!(matches!(
         connect_panel(&state).stage,
@@ -303,7 +303,7 @@ fn free_text_form_fields_then_api_key_submits_answers() {
             ..
         }
     ));
-    type_input(&mut state, pane, "cf-token");
+    type_input(&mut state, pane, "az-token");
     assert!(apply_connect_overlay_key(&mut state, OverlayKey::Enter));
     let (api_key, answers) = state
         .effects
@@ -317,14 +317,14 @@ fn free_text_form_fields_then_api_key_submits_answers() {
             _ => None,
         })
         .expect("save effect");
-    assert_eq!(api_key.as_deref(), Some("cf-token"));
+    assert_eq!(api_key.as_deref(), Some("az-token"));
     assert_eq!(
-        answers.get("accountId").map(String::as_str),
-        Some("account-123")
+        answers.get("resourceName").map(String::as_str),
+        Some("my-resource")
     );
     assert_eq!(
-        answers.get("gatewayId").map(String::as_str),
-        Some("gateway-456")
+        answers.get("baseUrl").map(String::as_str),
+        Some("https://custom.openai.azure.com/openai/v1")
     );
 }
 

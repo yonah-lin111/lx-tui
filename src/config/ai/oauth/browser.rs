@@ -11,7 +11,7 @@ use super::super::connect::OAuthCredential;
 use super::super::presets::PresetProviderSpec;
 use super::{
     OAUTH_TIMEOUT, OAuthPromptMode, OAuthStarted, credential_from_token_for, expand_flow_url,
-    http_client, json_i64, json_string, now_ms, pkce_challenge, random_token,
+    http_client, pkce_challenge, random_token,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -34,7 +34,7 @@ pub(super) async fn start_browser_flow(
         .map_err(|error| format!("OAuth callback listener has no address: {error}"))?
         .port();
     let callback_path = callback_path(spec.id);
-    // 固定端口的供应商（OpenAI 1455 / DigitalOcean 19845）要求 localhost 白名单，
+    // 固定端口的供应商（OpenAI 1455）要求 localhost 白名单，
     // 监听本身仍只绑定 127.0.0.1。
     let redirect = if fixed_port.is_some() {
         format!("http://localhost:{port}{callback_path}")
@@ -61,7 +61,6 @@ pub(super) async fn start_browser_flow(
     let provider_id = spec.id.to_string();
     let method_id = method_id.to_string();
     let client_id = client_id.to_string();
-    let answers = form_answers.clone();
     tokio::spawn(async move {
         let result = run_browser_flow(BrowserFlow {
             listener,
@@ -73,7 +72,6 @@ pub(super) async fn start_browser_flow(
             state,
             verifier,
             callback_path,
-            answers,
             cancel_rx,
         })
         .await;
@@ -92,91 +90,26 @@ pub(super) struct BrowserFlow {
     state: String,
     verifier: String,
     callback_path: &'static str,
-    answers: BTreeMap<String, String>,
     cancel_rx: watch::Receiver<bool>,
 }
 
-impl BrowserFlow {
-    #[cfg(test)]
-    pub(super) fn for_test(
-        listener: TcpListener,
-        provider_id: &str,
-        token_url: &str,
-        state: &str,
-        callback_path: &'static str,
-        cancel_rx: watch::Receiver<bool>,
-    ) -> Self {
-        Self {
-            listener,
-            provider_id: provider_id.to_string(),
-            method_id: "browser".to_string(),
-            token_url: token_url.to_string(),
-            client_id: "client".to_string(),
-            redirect: "http://127.0.0.1/auth/callback".to_string(),
-            state: state.to_string(),
-            verifier: "verifier".to_string(),
-            callback_path,
-            answers: BTreeMap::new(),
-            cancel_rx,
-        }
-    }
-}
-
 pub(super) async fn run_browser_flow(mut flow: BrowserFlow) -> Result<OAuthCredential, String> {
-    let callback = wait_for_callback(&mut flow).await?;
+    let code = wait_for_callback(&mut flow).await?;
     let client = http_client()?;
-    match callback {
-        BrowserCallback::Code(code) => {
-            let mut credential = exchange_authorization_code(
-                &client,
-                &flow.provider_id,
-                &flow.method_id,
-                &flow.token_url,
-                &flow.client_id,
-                &flow.redirect,
-                &code,
-                &flow.verifier,
-            )
-            .await?;
-            if flow.provider_id == "gitlab" {
-                let instance = flow
-                    .answers
-                    .get("instanceUrl")
-                    .map(String::as_str)
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or("https://gitlab.com")
-                    .trim_end_matches('/')
-                    .to_string();
-                credential
-                    .metadata
-                    .insert("instanceUrl".to_string(), instance);
-            }
-            Ok(credential)
-        }
-        BrowserCallback::DigitalOcean {
-            access_token,
-            expires_in,
-        } => Ok(OAuthCredential {
-            method_id: flow.method_id.clone(),
-            access_token,
-            refresh_token: None,
-            expires_at_ms: Some(now_ms() + expires_in * 1000),
-            account_label: None,
-            metadata: BTreeMap::new(),
-        }),
-    }
+    exchange_authorization_code(
+        &client,
+        &flow.provider_id,
+        &flow.method_id,
+        &flow.token_url,
+        &flow.client_id,
+        &flow.redirect,
+        &code,
+        &flow.verifier,
+    )
+    .await
 }
 
-enum BrowserCallback {
-    Code(String),
-    DigitalOcean {
-        access_token: String,
-        expires_in: i64,
-    },
-}
-
-async fn wait_for_callback(flow: &mut BrowserFlow) -> Result<BrowserCallback, String> {
+async fn wait_for_callback(flow: &mut BrowserFlow) -> Result<String, String> {
     let deadline = tokio::time::Instant::now() + OAUTH_TIMEOUT;
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -198,33 +131,6 @@ async fn wait_for_callback(flow: &mut BrowserFlow) -> Result<BrowserCallback, St
             }
         };
         let path = request.path.as_str();
-        if request.method == "POST" && path == "/auth/token" {
-            match parse_digitalocean_token(&request.body, &flow.state) {
-                Ok((access_token, expires_in)) => {
-                    write_response(
-                        &mut stream,
-                        "200 OK",
-                        "text/plain",
-                        "Authorization complete. You can close this window.",
-                    )
-                    .await;
-                    return Ok(BrowserCallback::DigitalOcean {
-                        access_token,
-                        expires_in,
-                    });
-                }
-                Err(error) => {
-                    write_response(
-                        &mut stream,
-                        "400 Bad Request",
-                        "text/html",
-                        &error_page(&error),
-                    )
-                    .await;
-                    return Err(error);
-                }
-            }
-        }
         if path != flow.callback_path {
             write_response(&mut stream, "404 Not Found", "text/plain", "Not found").await;
             continue;
@@ -244,12 +150,7 @@ async fn wait_for_callback(flow: &mut BrowserFlow) -> Result<BrowserCallback, St
             .await;
             return Err(detail);
         }
-        // 隐式授权流（DigitalOcean）的 token/state 位于 URL fragment，首次 GET
-        // 的 query 为空；state 由随后的 POST /auth/token 校验。
-        let implicit_callback = flow.token_url.is_empty() || flow.provider_id == "digitalocean";
-        if !implicit_callback
-            && params.get("state").map(String::as_str) != Some(flow.state.as_str())
-        {
+        if params.get("state").map(String::as_str) != Some(flow.state.as_str()) {
             let message = "Invalid OAuth state";
             write_response(
                 &mut stream,
@@ -259,16 +160,6 @@ async fn wait_for_callback(flow: &mut BrowserFlow) -> Result<BrowserCallback, St
             )
             .await;
             return Err(message.to_string());
-        }
-        if implicit_callback {
-            write_response(
-                &mut stream,
-                "200 OK",
-                "text/html",
-                &digitalocean_bootstrap_page(),
-            )
-            .await;
-            continue;
         }
         let Some(code) = params.get("code").filter(|code| !code.is_empty()) else {
             let message = "Missing authorization code";
@@ -292,7 +183,7 @@ async fn wait_for_callback(flow: &mut BrowserFlow) -> Result<BrowserCallback, St
             }),
         )
         .await;
-        return Ok(BrowserCallback::Code(code.clone()));
+        return Ok(code.clone());
     }
 }
 
@@ -405,11 +296,8 @@ async fn bind_listener(fixed_port: Option<u16>) -> Result<TcpListener, String> {
         })
 }
 
-fn callback_path(provider_id: &str) -> &'static str {
-    match provider_id {
-        "gitlab" | "poe" => "/callback",
-        _ => "/auth/callback",
-    }
+fn callback_path(_provider_id: &str) -> &'static str {
+    "/auth/callback"
 }
 
 pub(super) fn browser_authorize_url(
@@ -421,18 +309,6 @@ pub(super) fn browser_authorize_url(
     state: &str,
     challenge: &str,
 ) -> String {
-    if provider_id == "digitalocean" {
-        return append_query(
-            authorize,
-            &[
-                ("response_type", "token"),
-                ("client_id", client_id),
-                ("redirect_uri", redirect),
-                ("scope", scope),
-                ("state", state),
-            ],
-        );
-    }
     let mut params = vec![
         ("response_type", "code"),
         ("client_id", client_id),
@@ -557,29 +433,6 @@ pub(super) fn parse_query(query: &str) -> BTreeMap<String, String> {
     out
 }
 
-fn parse_digitalocean_token(body: &str, expected_state: &str) -> Result<(String, i64), String> {
-    let value: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-    let state = json_string(&value, "state")
-        .or_else(|| parse_query(body).get("state").cloned())
-        .unwrap_or_default();
-    if state != expected_state {
-        return Err("Invalid OAuth state".to_string());
-    }
-    let access_token = json_string(&value, "access_token")
-        .or_else(|| parse_query(body).get("access_token").cloned())
-        .filter(|token| !token.trim().is_empty())
-        .ok_or_else(|| "Missing access token".to_string())?;
-    let expires_in = json_i64(&value, "expires_in")
-        .or_else(|| {
-            parse_query(body)
-                .get("expires_in")
-                .and_then(|value| value.parse::<i64>().ok())
-        })
-        .filter(|seconds| *seconds > 0)
-        .unwrap_or(60 * 60 * 24 * 30);
-    Ok((access_token, expires_in))
-}
-
 pub(super) fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -643,8 +496,6 @@ fn escape_html(value: &str) -> String {
 
 /// 浏览器回调页模板（`{{TITLE}}` / `{{BODY}}` 占位）。
 const CALLBACK_PAGE: &str = include_str!("../../../../assets/oauth_callback.html");
-/// DigitalOcean 隐式授权：浏览器从 URL fragment 取 token 并 POST 回本地。
-const IMPLICIT_PAGE: &str = include_str!("../../../../assets/oauth_implicit.html");
 
 fn success_page(provider: &str) -> String {
     let body = format!(
@@ -666,8 +517,4 @@ fn callback_page(title: &str, body: &str) -> String {
     CALLBACK_PAGE
         .replace("{{TITLE}}", &escape_html(title))
         .replace("{{BODY}}", body)
-}
-
-fn digitalocean_bootstrap_page() -> String {
-    IMPLICIT_PAGE.to_string()
 }

@@ -271,31 +271,12 @@ where
     let mut form_answers = record
         .map(|record| record.form_answers.clone())
         .unwrap_or_default();
-    // 模板端点（Cloudflare / Azure / Infomaniak / Snowflake / Databricks）可从环境变量补齐。
-    let template_env: [(&str, &str, &str); 6] = [
-        (
-            "accountId",
-            "CLOUDFLARE_ACCOUNT_ID",
-            "${CLOUDFLARE_ACCOUNT_ID}",
-        ),
-        (
-            "gatewayId",
-            "CLOUDFLARE_GATEWAY_ID",
-            "${CLOUDFLARE_GATEWAY_ID}",
-        ),
-        (
-            "resourceName",
-            "AZURE_RESOURCE_NAME",
-            "${AZURE_RESOURCE_NAME}",
-        ),
-        (
-            "productId",
-            "INFOMANIAK_PRODUCT_ID",
-            "${INFOMANIAK_PRODUCT_ID}",
-        ),
-        ("account", "SNOWFLAKE_ACCOUNT", "${SNOWFLAKE_ACCOUNT}"),
-        ("baseUrl", "DATABRICKS_HOST", "${DATABRICKS_HOST}"),
-    ];
+    // 模板端点（Azure）可从环境变量补齐。
+    let template_env: [(&str, &str, &str); 1] = [(
+        "resourceName",
+        "AZURE_RESOURCE_NAME",
+        "${AZURE_RESOURCE_NAME}",
+    )];
     for (key, name, placeholder) in template_env {
         if form_answers.contains_key(key) || !spec.default_base_url.contains(placeholder) {
             continue;
@@ -318,17 +299,10 @@ where
         .and_then(PresetAuthMethod::base_url_override)
         .filter(|url| !url.trim().is_empty());
     let base_url = oauth_metadata_base.unwrap_or_else(|| {
-        let metadata_instance = record
-            .and_then(|record| record.oauth.as_ref())
-            .and_then(|oauth| oauth.metadata.get("instanceUrl"))
-            .filter(|instance| spec.id == "gitlab" && !instance.trim().is_empty());
         let override_url = record
             .and_then(|record| record.base_url.as_deref())
             .or(method_override);
-        match metadata_instance {
-            Some(instance) => resolve_preset_base_url(spec, &form_answers, Some(instance)),
-            None => resolve_preset_base_url(spec, &form_answers, override_url),
-        }
+        resolve_preset_base_url(spec, &form_answers, override_url)
     });
     if base_url.contains("${") {
         tracing::warn!(
@@ -344,6 +318,13 @@ where
         .filter(|models| !models.is_empty())
         .unwrap_or_else(|| default_models_for_preset(spec.id));
     let enabled = record.map(|record| record.enabled).unwrap_or(true);
+    let mut extra = serde_json::Map::new();
+    if matches!(source, ConnectionSource::OAuth { .. }) {
+        extra.insert(
+            "lxAuthSource".to_string(),
+            serde_json::Value::String("oauth".to_string()),
+        );
+    }
     Some((
         ProviderConfig {
             id: spec.id.to_string(),
@@ -354,7 +335,7 @@ where
                 base_url,
             },
             models,
-            extra: serde_json::Map::new(),
+            extra,
         },
         enabled,
     ))
@@ -375,6 +356,15 @@ where
     F: Fn(&str) -> Option<String>,
 {
     let mut merged = custom.clone();
+    for provider_id in connect.providers.keys() {
+        if find_preset(provider_id).is_none() {
+            tracing::warn!(
+                target: "lx::config",
+                provider = %provider_id,
+                "ignoring disconnected/removed builtin preset record"
+            );
+        }
+    }
     for spec in all_presets() {
         if merged.providers.contains_key(spec.id) {
             continue;
