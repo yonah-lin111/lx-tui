@@ -1216,3 +1216,147 @@ fn review_p1_p2_deleted_worktree_not_rebound_and_cwd_signal_guards_and_session_s
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn agent_menu_copy_worktree_path_visibility_order_and_execution() {
+    use crate::app::effects::Effect;
+    use crate::app::overlay::{MenuCommand, Overlay};
+    use crate::app::update::menu::{activate_menu, open_agent_menu};
+    use crate::app::update::pane::update_pane_agent;
+
+    let (mut state, pane) = setup_git_state("/repo");
+    if let Some(p) = state.pane_mut_anywhere(pane) {
+        p.agent = Some(PaneAgentSnapshot {
+            kind: AgentKind::Claude,
+            state: AgentState::Idle,
+            title: None,
+        });
+        p.terminal_agent_command = Some("claude".into());
+    }
+
+    // 1. 未绑定 worktree（即使在 git 仓库且 ws.cwd 非空）：不得显示 Copy worktree path。
+    open_agent_menu(&mut state, 0, (1, 1));
+    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
+        panic!("expected agent menu");
+    };
+    assert!(menu.commands.contains(&MenuCommand::BindAgentWorktree));
+    assert!(!menu.commands.contains(&MenuCommand::CopyAgentWorktreePath));
+    assert!(!MenuCommand::CopyAgentWorktreePath.requires_confirm());
+    state.overlay = None;
+
+    // 2. 运行中且已绑定 worktree：紧跟 Unbind worktree 之后，单次点击直接复制（无二次确认），
+    //    发出全局 Toast 锚点 `anchor: None` 的 CopyToClipboard（不要求目录在磁盘存在）。
+    let wt_path = PathBuf::from("/repo/.worktrees/nonexistent-on-disk");
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .set_agent_worktree(
+            AgentKind::Claude,
+            Some(AgentWorktreeBinding {
+                path: wt_path.clone(),
+                branch: Some("feat/copy-wt".into()),
+                manual: true,
+            }),
+        );
+    open_agent_menu(&mut state, 0, (1, 1));
+    let copy_idx = match state.overlay.as_ref() {
+        Some(Overlay::Menu(menu)) => {
+            let unbind_idx = menu
+                .commands
+                .iter()
+                .position(|c| *c == MenuCommand::UnbindAgentWorktree)
+                .expect("unbind idx");
+            let copy_idx = menu
+                .commands
+                .iter()
+                .position(|c| *c == MenuCommand::CopyAgentWorktreePath)
+                .expect("copy idx");
+            assert_eq!(
+                copy_idx,
+                unbind_idx + 1,
+                "Copy worktree path 必须紧跟在 Unbind worktree 之后"
+            );
+            copy_idx
+        }
+        _ => panic!("expected agent menu"),
+    };
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = copy_idx;
+    }
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert!(
+        state.overlay.is_none(),
+        "复制动作无需二次确认，执行后立即关闭菜单"
+    );
+    assert_eq!(
+        state.effects,
+        vec![Effect::CopyToClipboard {
+            text: wt_path.display().to_string(),
+            anchor: None,
+        }]
+    );
+    assert!(state.toast.is_none(), "未产生磁盘不存在错误 toast");
+
+    // 3. 已退出保留态且仍绑定 worktree：同样展示并可复制绑定路径。
+    assert!(update_pane_agent(&mut state, pane, None));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal_agent_exited
+    );
+    open_agent_menu(&mut state, 0, (1, 1));
+    let exited_copy_idx = match state.overlay.as_ref() {
+        Some(Overlay::Menu(menu)) => {
+            let unbind_idx = menu
+                .commands
+                .iter()
+                .position(|c| *c == MenuCommand::UnbindAgentWorktree)
+                .expect("exited unbind idx");
+            let copy_idx = menu
+                .commands
+                .iter()
+                .position(|c| *c == MenuCommand::CopyAgentWorktreePath)
+                .expect("exited copy idx");
+            assert_eq!(copy_idx, unbind_idx + 1);
+            copy_idx
+        }
+        _ => panic!("expected exited agent menu"),
+    };
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = exited_copy_idx;
+    }
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert!(state.overlay.is_none());
+    assert_eq!(
+        state.effects,
+        vec![Effect::CopyToClipboard {
+            text: wt_path.display().to_string(),
+            anchor: None,
+        }]
+    );
+
+    // 4. 菜单打开期间 worktree 被解绑：执行时静默忽略，不发 CopyToClipboard Effect。
+    open_agent_menu(&mut state, 0, (1, 1));
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        let idx = menu
+            .commands
+            .iter()
+            .position(|c| *c == MenuCommand::CopyAgentWorktreePath)
+            .expect("copy idx");
+        menu.selected = idx;
+    }
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .terminal_agent_worktree = None;
+    state.effects.clear();
+    activate_menu(&mut state);
+    assert!(state.overlay.is_none());
+    assert!(
+        state.effects.is_empty(),
+        "绑定已失效时不得发出 CopyToClipboard"
+    );
+}

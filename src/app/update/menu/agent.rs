@@ -12,9 +12,9 @@ use super::super::new_agent::open_new_agent_dialog;
 use super::super::workspace::create_tab;
 use super::{close_pane, close_tab};
 
-/// 打开 Agents 条目右键菜单（5~7 项精简顺序）：
+/// 打开 Agents 条目右键菜单（5~8 项精简顺序）：
 /// 可选 `Sync prompt`（置顶） / `Edit title` / 可选 `Unbind recent` or `Remove title`
-/// / 互斥 Session（`Bind` or `Unbind`） / 互斥 Worktree（`Bind` or `Unbind`）
+/// / 互斥 Session（`Bind` or `Unbind`） / 互斥 Worktree（`Bind` or `Unbind` + `Copy worktree path`）
 /// / 可选 `Restart` / `Close`。
 pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     let Some(entry) = state.agent_entries().get(index).copied() else {
@@ -33,7 +33,7 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     } else {
         state.agent_title_has_binding(entry.pane_id, entry.kind)
     };
-    let mut commands = Vec::with_capacity(7);
+    let mut commands = Vec::with_capacity(8);
     if prompt_target.is_some() {
         commands.push(MenuCommand::SyncBoundPrompt);
     }
@@ -51,6 +51,7 @@ pub fn open_agent_menu(state: &mut AppState, index: usize, anchor: (u16, u16)) {
     }
     if entry.has_worktree {
         commands.push(MenuCommand::UnbindAgentWorktree);
+        commands.push(MenuCommand::CopyAgentWorktreePath);
     } else if state
         .workspaces
         .get(workspace)
@@ -185,6 +186,21 @@ pub(super) fn activate_agent_menu(
             },
         ) => {
             super::super::agent_worktree::unbind_agent_worktree(state, workspace, tab, pane, kind);
+            true
+        }
+        (
+            MenuCommand::CopyAgentWorktreePath,
+            OverlayTarget::Agent {
+                workspace,
+                tab,
+                pane,
+                kind,
+                ..
+            },
+        ) => {
+            super::super::agent_worktree::copy_bound_agent_worktree_path(
+                state, workspace, tab, pane, kind,
+            );
             true
         }
         (

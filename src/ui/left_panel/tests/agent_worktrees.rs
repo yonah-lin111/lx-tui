@@ -310,3 +310,34 @@ fn narrow_sidebar_truncates_worktree_line_safely_with_four_space_indent() {
         "narrow sidebar keeps wt: prefix and truncates branch: {row2:?}"
     );
 }
+
+#[test]
+fn bound_agent_context_menu_renders_copy_worktree_path_after_unbind_worktree() {
+    let (mut state, _pane_a, _pane_b) = setup_mixed_worktree_state();
+    // 条目 0 已绑定 worktree；打开其右键菜单并渲染浮层，核实英文文案与紧跟顺序。
+    update::open_agent_menu(&mut state, 0, (4, 2));
+    let mut terminal =
+        RatatuiTerminal::new(TestBackend::new(80, 24)).expect("test backend is infallible");
+    terminal
+        .draw(|frame| {
+            crate::ui::overlay::render(frame, frame.area(), &state);
+        })
+        .expect("draw succeeds");
+    let buf = terminal.backend().buffer();
+    let lines: Vec<String> = (0..24)
+        .map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect::<String>())
+        .collect();
+    let unbind_row = lines
+        .iter()
+        .position(|line| line.contains(text::MENU_UNBIND_WORKTREE))
+        .expect("menu renders Unbind worktree");
+    let copy_row = lines
+        .iter()
+        .position(|line| line.contains(text::MENU_COPY_AGENT_WORKTREE_PATH))
+        .expect("menu renders Copy worktree path");
+    assert_eq!(
+        copy_row,
+        unbind_row + 1,
+        "rendered menu must place 'Copy worktree path' directly after 'Unbind worktree'"
+    );
+}

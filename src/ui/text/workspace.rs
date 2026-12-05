@@ -353,10 +353,11 @@ pub const MENU_CONFIRM_RESTART: &str = "Confirm restart";
 pub const MENU_BIND_SESSION: &str = "Bind session";
 pub const MENU_UNBIND_SESSION: &str = "Unbind session";
 pub const MENU_CONFIRM_UNBIND_SESSION: &str = "Confirm unbind session";
-/// 侧栏 Agents：选择并绑定 git worktree / 解绑。
+/// 侧栏 Agents：选择并绑定 git worktree / 解绑 / 复制绑定路径。
 pub const MENU_BIND_WORKTREE: &str = "Bind worktree";
 pub const MENU_UNBIND_WORKTREE: &str = "Unbind worktree";
 pub const MENU_CONFIRM_UNBIND_WORKTREE: &str = "Confirm unbind worktree";
+pub const MENU_COPY_AGENT_WORKTREE_PATH: &str = "Copy worktree path";
 /// 侧栏 Agents 条目第 3 行 worktree 前缀。
 pub const AGENT_WORKTREE_PREFIX: &str = "wt: ";
 /// 左侧栏 Agents 第 2 行（存在第 3 行 worktree 时）树形分支前缀：4 格缩进，与首行 Agent 名称左缘对齐。
