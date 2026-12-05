@@ -89,6 +89,39 @@ fn strip_and_build_resume_command_handles_all_five_agents_without_stacking() {
         strip_resume_args(AgentKind::Lx, &cmd2),
         "/opt/bin/lx-tui chat"
     );
+    // 6. 专职独立对话命令 `lxc` 直接追加 `--session`，不再多余插入 `chat`。
+    let cmd_lxc = build_resume_command(AgentKind::Lx, "lxc", Some("ses_1"));
+    assert_eq!(cmd_lxc, "lxc --session ses_1");
+    assert_eq!(strip_resume_args(AgentKind::Lx, &cmd_lxc), "lxc");
+    let cmd_lxc_path = build_resume_command(
+        AgentKind::Lx,
+        "/opt/bin/lxc --session ses_old",
+        Some("ses_3"),
+    );
+    assert_eq!(cmd_lxc_path, "/opt/bin/lxc --session ses_3");
+    assert_eq!(
+        strip_resume_args(AgentKind::Lx, &cmd_lxc_path),
+        "/opt/bin/lxc"
+    );
+    let cmd_lxc_win = build_resume_command(AgentKind::Lx, "'C:\\bin\\lxc.exe'", Some("ses_4"));
+    assert!(
+        cmd_lxc_win.ends_with(" --session ses_4") && !cmd_lxc_win.contains(" chat "),
+        "{cmd_lxc_win}"
+    );
+    let cmd_lxc_quoted_spaces = build_resume_command(
+        AgentKind::Lx,
+        "'/Applications/LX Terminal/lxc'",
+        Some("ses_6"),
+    );
+    assert_eq!(
+        cmd_lxc_quoted_spaces,
+        "'/Applications/LX Terminal/lxc' --session ses_6"
+    );
+    // 空命令回退 `launch_names(AgentKind::Lx)[0]` -> `"lxc"`。
+    assert_eq!(
+        build_resume_command(AgentKind::Lx, "", Some("ses_5")),
+        "lxc --session ses_5"
+    );
 }
 
 #[test]

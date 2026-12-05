@@ -14,7 +14,7 @@ use crate::app::state::{
 };
 use crate::app::update;
 use crate::db::workspace_layout::{PersistedAgentSlot, PersistedWorkspaceLayout};
-use crate::detect::{AgentState, PaneAgentSnapshot, launch_names};
+use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot, launch_names};
 use crate::tiling::{PaneId, TileLayout};
 
 use super::Persistence;
@@ -134,11 +134,19 @@ impl Persistence {
                                 .unwrap_or_else(|| launch_names(kind)[0].to_string());
                             let stripped =
                                 crate::agent_session::strip_resume_args(kind, &raw_command);
-                            let base_command = if stripped.is_empty() {
+                            let mut base_command = if stripped.is_empty() {
                                 launch_names(kind)[0].to_string()
                             } else {
                                 stripped
                             };
+                            // 旧库遗留的裸 `lx` / `lx-tui` 命令在恢复时统一升级为当前环境的内置 `lxc` 命令，
+                            // 保留带自定义路径或额外参数的命令不覆写。
+                            if kind == AgentKind::Lx
+                                && matches!(base_command.as_str(), "lx" | "lx-tui")
+                            {
+                                base_command = crate::detect::resolve_builtin_lx_command()
+                                    .unwrap_or_else(|| "lxc".to_string());
+                            }
                             let session_binding = agent
                                 .terminal_session_id
                                 .as_deref()

@@ -149,13 +149,10 @@ pub(super) fn launch_report_tab(
         }
     };
 
-    let exe_cmd = std::env::current_exe()
-        .ok()
-        .map(|exe| crate::platform::shell_quote_path(&exe))
-        .unwrap_or_else(|| "lx".to_string());
-    let persisted_cmd = format!("{exe_cmd} chat");
+    let persisted_cmd =
+        crate::detect::resolve_builtin_lx_command().unwrap_or_else(|| "lxc".to_string());
     let launch_cmd = format!(
-        "{exe_cmd} chat --entry {} --report-file {}",
+        "{persisted_cmd} --entry {} --report-file {}",
         target_entry.cli_name(),
         crate::platform::shell_quote_path(&handoff_path)
     );

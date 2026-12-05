@@ -53,6 +53,16 @@ pub fn resolve_host_lx_exe(current_exe: Option<PathBuf>) -> Option<PathBuf> {
     exe.is_file().then_some(exe)
 }
 
+/// 推导宿主同目录下的 `lxc`（Windows 为 `lxc.exe`）可执行文件；
+/// 要求文件可执行且修改时间不早于 `current_exe`，避免命中陈旧构建产物。
+pub fn resolve_host_lxc_exe(current_exe: Option<PathBuf>) -> Option<PathBuf> {
+    let exe = current_exe?;
+    let sibling_name = if cfg!(windows) { "lxc.exe" } else { "lxc" };
+    let dir = exe.parent()?;
+    let sibling = dir.join(sibling_name);
+    (is_executable_file(&sibling) && !is_older_than(&sibling, &exe)).then_some(sibling)
+}
+
 fn is_executable_file(path: &Path) -> bool {
     if !path.is_file() {
         return false;

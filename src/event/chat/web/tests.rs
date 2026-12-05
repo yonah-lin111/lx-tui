@@ -327,7 +327,9 @@ fn launch_web_report_tab_creates_focused_tab_and_preserves_right_web_tab() {
         .terminal_agent_command
         .as_deref()
         .expect("persisted cmd");
-    assert!(persisted.ends_with(" chat"), "{persisted}");
+    let expected_cmd =
+        crate::detect::resolve_builtin_lx_command().unwrap_or_else(|| "lxc".to_string());
+    assert_eq!(persisted, expected_cmd);
     assert!(!persisted.contains("--report-file"), "{persisted}");
 
     let launch = new_pane
@@ -336,6 +338,10 @@ fn launch_web_report_tab_creates_focused_tab_and_preserves_right_web_tab() {
         .expect("pending launch")
         .command
         .as_str();
+    assert!(
+        launch.starts_with(&format!("{expected_cmd} --entry native --report-file ")),
+        "{launch}"
+    );
     assert!(launch.contains("--entry native"), "{launch}");
     assert!(launch.contains("--report-file "), "{launch}");
 

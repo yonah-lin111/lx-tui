@@ -124,17 +124,11 @@ pub fn mark_pane_exited(state: &mut AppState, id: PaneId) {
 }
 
 /// 推导终端 Agent 缺失 `terminal_agent_command` 时的可靠启动命令：
-/// - `Lx`：若 PATH 存在 `lx` 用 `"lx"`，否则用宿主可执行路径；
+/// - `Lx`：委托 `detect::resolve_builtin_lx_command()` 三级解析，兜底 `"lxc"`；
 /// - 外部 Agent：优先已扫描到的 `installed_agents`，其次 PATH 命中的候选名，最后回退 `launch_names(kind)[0]`。
 pub(crate) fn resolve_fallback_agent_command(state: &AppState, kind: AgentKind) -> String {
     if kind == AgentKind::Lx {
-        if crate::platform::find_executable(&["lx"]).is_some() {
-            return "lx".to_string();
-        }
-        if let Some(exe) = crate::pty::resolve_host_lx_exe(std::env::current_exe().ok()) {
-            return crate::platform::shell_quote_path(&exe);
-        }
-        return "lx".to_string();
+        return crate::detect::resolve_builtin_lx_command().unwrap_or_else(|| "lxc".to_string());
     }
     if let Some(installed) = state
         .installed_agents

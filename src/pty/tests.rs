@@ -132,6 +132,41 @@ fn resolve_host_lx_exe_prefers_fresh_executable_sibling_and_falls_back_to_curren
 }
 
 #[test]
+fn resolve_host_lxc_exe_requires_fresh_executable_sibling() {
+    let dir = temp_dir("host-lxc-exe");
+    let lx_tui_bin = dir.join("lx-tui");
+    std::fs::write(&lx_tui_bin, b"tui").expect("write lx-tui");
+    // 1. 缺失同目录 `lxc` 返回 None。
+    assert_eq!(resolve_host_lxc_exe(Some(lx_tui_bin.clone())), None);
+
+    let sibling_name = if cfg!(windows) { "lxc.exe" } else { "lxc" };
+    let lxc_bin = dir.join(sibling_name);
+    std::fs::write(&lxc_bin, b"lxc").expect("write lxc");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // 2. 不可执行的同目录 `lxc` 返回 None。
+        std::fs::set_permissions(&lxc_bin, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        assert_eq!(resolve_host_lxc_exe(Some(lx_tui_bin.clone())), None);
+        std::fs::set_permissions(&lxc_bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    // 3. 可执行且不旧于宿主 exe 的同目录 `lxc` 命中。
+    assert_eq!(
+        resolve_host_lxc_exe(Some(lx_tui_bin.clone())),
+        Some(lxc_bin.clone())
+    );
+
+    // 4. 若宿主 exe 比同目录 `lxc` 更新，跳过陈旧 `lxc`。
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&lx_tui_bin, b"tui-newer").expect("rewrite lx-tui");
+    assert_eq!(resolve_host_lxc_exe(Some(lx_tui_bin)), None);
+    assert_eq!(resolve_host_lxc_exe(None), None);
+    let _ = lxc_bin;
+
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
 fn spawn_with_host_injects_pane_host_env_vars() {
     let dir = temp_dir("host-env");
     let fake_exe = dir.join("fake-lx");
