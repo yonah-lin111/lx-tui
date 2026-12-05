@@ -139,25 +139,24 @@ impl UsageRates {
         output_tokens: i64,
         cache_read_tokens: i64,
         cache_write_tokens: i64,
-        pricing: Option<crate::config::ai::ModelPricing>,
+        pricing: Option<&crate::config::ai::ModelPricing>,
     ) -> Self {
         let Some(pricing) = pricing.filter(|p| p.has_any()) else {
             return Self::default();
         };
-        let input = input_tokens.max(0) as f64;
-        let output = output_tokens.max(0) as f64;
-        let cache_read = cache_read_tokens.max(0) as f64;
-        let cache_write = cache_write_tokens.max(0) as f64;
-        let fresh_input = (input - cache_read - cache_write).max(0.0);
+        let input = input_tokens.max(0) as u64;
+        let output = output_tokens.max(0) as u64;
+        let cache_read = cache_read_tokens.max(0) as u64;
+        let cache_write = cache_write_tokens.max(0) as u64;
+        let context_tokens = input.max(cache_read.saturating_add(cache_write));
+        let fresh_input = input.saturating_sub(cache_read.saturating_add(cache_write));
 
-        let per_million = |tokens: f64, rate: Option<f64>| -> f64 {
-            let valid_rate = rate.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
-            tokens * valid_rate / 1_000_000.0
-        };
-        let input_cost = per_million(fresh_input, pricing.input);
-        let output_cost = per_million(output, pricing.output);
-        let cache_read_cost = per_million(cache_read, pricing.cache_read);
-        let cache_write_cost = per_million(cache_write, pricing.cache_write);
+        let (r_in, r_out, r_read, r_write) = pricing.effective_rates(context_tokens);
+        let per_million = |tokens: u64, rate: f64| -> f64 { (tokens as f64) * rate / 1_000_000.0 };
+        let input_cost = per_million(fresh_input, r_in);
+        let output_cost = per_million(output, r_out);
+        let cache_read_cost = per_million(cache_read, r_read);
+        let cache_write_cost = per_million(cache_write, r_write);
         let total_cost = input_cost + output_cost + cache_read_cost + cache_write_cost;
 
         Self {

@@ -652,6 +652,7 @@ fn model_pricing_from_json_value_supports_camel_and_snake_case() {
             output: Some(10.0),
             cache_read: Some(0.25),
             cache_write: Some(3.125),
+            tiers: Vec::new(),
         }
     );
     assert!(parsed.has_any());
@@ -735,4 +736,119 @@ fn resolve_model_pricing_prefers_exact_provider_then_other_provider_then_catalog
         settings.resolve_model_pricing("unknown", "nonexistent-model-xyz"),
         None
     );
+}
+
+#[test]
+fn catalog_cost_parses_v2_nested_overrides_and_v1_tiers() {
+    let v2 = serde_json::json!({
+        "text": {
+            "input": {
+                "price": 3.0,
+                "cache": { "read": 0.3, "write": { "5m": 3.75, "1h": 6.0 } },
+                "overrides": [
+                    {
+                        "when": { "context": { "gt": 200_000 } },
+                        "price": 6.0,
+                        "cache": { "read": 0.6, "write": { "5m": 7.5 } }
+                    },
+                    {
+                        "when": { "context": { "gt": 200_000 }, "service_tier": { "equals": "fast" } },
+                        "price": 99.0
+                    }
+                ]
+            },
+            "output": {
+                "price": 15.0,
+                "overrides": [
+                    { "when": { "context": { "gt": 200_000 } }, "price": 22.5 }
+                ]
+            }
+        }
+    });
+    let parsed = ModelPricing::from_catalog_cost(&v2).expect("v2 parses");
+    assert_eq!(parsed.effective_rates(200_000), (3.0, 15.0, 0.3, 3.75));
+    assert_eq!(parsed.effective_rates(200_001), (6.0, 22.5, 0.6, 7.5));
+
+    // 非 token 计费单位归零
+    let non_token = serde_json::json!({
+        "text": {
+            "input": { "unit": "image", "price": 1.0 },
+            "output": { "unit": "token", "price": 2.0 }
+        }
+    });
+    let zeroed = ModelPricing::from_catalog_cost(&non_token).expect("non-token zero");
+    assert!(zeroed.is_explicit_free());
+
+    // v1 context_over_200k 兼容
+    let v1 = serde_json::json!({
+        "input": 2.0,
+        "output": 8.0,
+        "context_over_200k": { "input": 4.0, "output": 12.0 }
+    });
+    let parsed_v1 = ModelPricing::from_catalog_cost(&v1).expect("v1 parses");
+    assert_eq!(parsed_v1.effective_rates(200_000), (2.0, 8.0, 0.0, 0.0));
+    assert_eq!(parsed_v1.effective_rates(200_001), (4.0, 12.0, 0.0, 0.0));
+
+    // 服务档倍率仅缩放基础档，不缩放分档
+    let mut scaled = parsed.clone();
+    scaled.apply_multiplier(2.0);
+    assert_eq!(scaled.effective_rates(100_000), (6.0, 30.0, 0.6, 7.5));
+    assert_eq!(scaled.effective_rates(250_000), (6.0, 22.5, 0.6, 7.5));
+}
+
+#[test]
+fn resolve_billing_pricing_enforces_zero_cost_guardrails() {
+    let mut settings = sample_settings();
+    if let Some(provider) = settings.providers.get_mut("example")
+        && let Some(model) = provider.models.get_mut("example-chat")
+    {
+        model.pricing = Some(serde_json::json!({ "input": 5.0, "output": 15.0 }));
+    }
+
+    // 1. OpenAI OAuth 订阅强制 $0
+    let oauth_zero = settings
+        .resolve_billing_pricing("openai", "example-chat", None, true)
+        .expect("oauth zero");
+    assert!(oauth_zero.is_explicit_free());
+
+    let codex_url_zero = settings
+        .resolve_billing_pricing(
+            "openai",
+            "example-chat",
+            Some("https://chatgpt.com/backend-api/codex"),
+            false,
+        )
+        .expect("codex url zero");
+    assert!(codex_url_zero.is_explicit_free());
+
+    // 2. lmstudio 与 localhost 强制 $0
+    let lm_zero = settings
+        .resolve_billing_pricing("lmstudio", "example-chat", None, false)
+        .expect("lmstudio zero");
+    assert!(lm_zero.is_explicit_free());
+
+    let local_zero = settings
+        .resolve_billing_pricing(
+            "custom-local",
+            "example-chat",
+            Some("http://127.0.0.1:1234/v1"),
+            false,
+        )
+        .expect("localhost zero");
+    assert!(local_zero.is_explicit_free());
+
+    // 3. 精确供应商显式免费模型不被跨供应商正价覆盖
+    let mut free_provider = settings.providers["example"].clone();
+    free_provider.id = "opencode".to_string();
+    free_provider.name = "OpenCode Zen".to_string();
+    if let Some(m) = free_provider.models.get_mut("example-chat") {
+        m.pricing = Some(serde_json::json!({ "input": 0.0, "output": 0.0 }));
+    }
+    settings
+        .providers
+        .insert("opencode".to_string(), free_provider);
+    let free = settings
+        .resolve_billing_pricing("opencode", "example-chat", None, false)
+        .expect("explicit free");
+    assert!(free.is_explicit_free());
 }

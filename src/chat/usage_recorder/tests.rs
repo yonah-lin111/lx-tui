@@ -261,6 +261,7 @@ fn record_stream_to_db_resolves_workspace_and_computes_pricing_or_null_costs() {
         output: Some(15.0),
         cache_read: Some(0.3),
         cache_write: Some(3.75),
+        tiers: Vec::new(),
     };
 
     record_stream_to_db(

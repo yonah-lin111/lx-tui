@@ -167,8 +167,8 @@ pub fn parse_models_dev_catalog(
 
 fn parse_pricing(value: Option<&Value>) -> Option<Value> {
     value
-        .and_then(super::ModelPricing::from_json_value)
-        .and_then(super::ModelPricing::to_json_value)
+        .and_then(super::ModelPricing::from_catalog_cost)
+        .and_then(|p| p.to_json_value())
 }
 
 fn parse_limit(value: Option<&Value>) -> Option<ModelLimit> {

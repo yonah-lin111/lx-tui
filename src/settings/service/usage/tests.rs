@@ -83,12 +83,14 @@ fn seed_sample_usage(db: &Database) {
         output: Some(15.0),
         cache_read: Some(0.3),
         cache_write: Some(3.75),
+        tiers: Vec::new(),
     });
     let pricing_gpt = Some(ModelPricing {
         input: Some(2.0),
         output: Some(8.0),
         cache_read: Some(0.5),
         cache_write: None,
+        tiers: Vec::new(),
     });
 
     db.record_usage_log(&UsageLogInsert {
@@ -104,7 +106,7 @@ fn seed_sample_usage(db: &Database) {
             cache_read: 6_000,
             cache_write: 1_000,
         },
-        rates: UsageRates::compute(10_000, 2_000, 6_000, 1_000, pricing_claude),
+        rates: UsageRates::compute(10_000, 2_000, 6_000, 1_000, pricing_claude.as_ref()),
         duration_ms: Some(1_200),
         status: UsageStatus::Success,
         error_message: None,
@@ -125,7 +127,7 @@ fn seed_sample_usage(db: &Database) {
             cache_read: 0,
             cache_write: 0,
         },
-        rates: UsageRates::compute(5_000, 500, 0, 0, pricing_claude),
+        rates: UsageRates::compute(5_000, 500, 0, 0, pricing_claude.as_ref()),
         duration_ms: Some(800),
         status: UsageStatus::Aborted,
         error_message: None,
@@ -146,7 +148,7 @@ fn seed_sample_usage(db: &Database) {
             cache_read: 1_000,
             cache_write: 0,
         },
-        rates: UsageRates::compute(4_000, 1_000, 1_000, 0, pricing_gpt),
+        rates: UsageRates::compute(4_000, 1_000, 1_000, 0, pricing_gpt.as_ref()),
         duration_ms: Some(2_500),
         status: UsageStatus::Error,
         error_message: Some("upstream 502".into()),

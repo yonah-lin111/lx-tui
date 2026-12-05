@@ -202,6 +202,7 @@ fn parses_cost_and_pricing_into_normalized_model_pricing() {
             output: Some(15.0),
             cache_read: Some(0.3),
             cache_write: Some(3.75),
+            tiers: Vec::new(),
         })
     );
     assert_eq!(
@@ -222,6 +223,7 @@ fn parses_cost_and_pricing_into_normalized_model_pricing() {
             output: Some(4.0),
             cache_read: Some(0.08),
             cache_write: None,
+            tiers: Vec::new(),
         })
     );
 

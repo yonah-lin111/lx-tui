@@ -272,9 +272,39 @@ pub fn default_models_for_preset(id: &str) -> BTreeMap<String, ModelConfig> {
     models.get(id).cloned().unwrap_or_default()
 }
 
+/// 从进程内预设目录（含云端同步缓存）精确按 `provider_id` 查询模型单价（不跨供应商兜底）。
+pub fn catalog_model_pricing_exact(provider_id: &str, model_id: &str) -> Option<super::ModelPricing> {
+    let provider_id = provider_id.trim();
+    let model_id = model_id.trim();
+    if provider_id.is_empty() || model_id.is_empty() {
+        return None;
+    }
+    let models = catalog()
+        .models
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let provider_models = models.get(provider_id).or_else(|| {
+        all_presets()
+            .iter()
+            .find(|spec| {
+                spec.id.eq_ignore_ascii_case(provider_id)
+                    || spec.name.eq_ignore_ascii_case(provider_id)
+            })
+            .and_then(|spec| models.get(spec.id))
+    })?;
+    provider_models
+        .get(model_id)
+        .and_then(ModelConfig::parsed_pricing)
+        .or_else(|| {
+            provider_models
+                .values()
+                .find(|m| m.id == model_id)
+                .and_then(ModelConfig::parsed_pricing)
+        })
+}
+
 /// 从进程内预设目录（含云端同步缓存）查询模型单价：优先匹配 `provider_id`，未命中时跨供应商按 `model_id` 兜底。
 pub fn catalog_model_pricing(provider_id: &str, model_id: &str) -> Option<super::ModelPricing> {
-    /// 预设目录（含云端同步缓存）模型单价查询与供应商可读名称解析定义在 [`pricing`] 子模块。
     const PRIMARY_PRICING_PROVIDERS: &[&str] = &[
         "anthropic",
         "openai",
@@ -292,6 +322,9 @@ pub fn catalog_model_pricing(provider_id: &str, model_id: &str) -> Option<super:
     if model_id.is_empty() {
         return None;
     }
+    if let Some(exact) = catalog_model_pricing_exact(provider_id, model_id) {
+        return Some(exact);
+    }
     let models = catalog()
         .models
         .read()
@@ -307,18 +340,6 @@ pub fn catalog_model_pricing(provider_id: &str, model_id: &str) -> Option<super:
                     .and_then(ModelConfig::parsed_pricing)
             })
     };
-    if let Some(provider_models) = models.get(provider_id).or_else(|| {
-        all_presets()
-            .iter()
-            .find(|spec| {
-                spec.id.eq_ignore_ascii_case(provider_id)
-                    || spec.name.eq_ignore_ascii_case(provider_id)
-            })
-            .and_then(|spec| models.get(spec.id))
-    }) && let Some(pricing) = find_in(provider_models)
-    {
-        return Some(pricing);
-    }
     // 跨供应商兜底：优先匹配主流官方供应商的正数单价，避免被 github-copilot 等 0 单价免费渠道截胡。
     for &primary_id in PRIMARY_PRICING_PROVIDERS {
         if let Some(provider_models) = models.get(primary_id)

@@ -341,10 +341,8 @@ fn append_query(base: &str, params: &[(&str, &str)]) -> String {
 }
 
 struct HttpRequest {
-    method: String,
     path: String,
     query: String,
-    body: String,
 }
 
 async fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, String> {
@@ -371,15 +369,14 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, String
         .position(|window| window == b"\r\n\r\n")
         .ok_or_else(|| "callback request has no headers".to_string())?;
     let headers = String::from_utf8_lossy(&buffer[..header_end]);
-    let mut lines = headers.lines();
-    let request_line = lines
+    let request_line = headers
+        .lines()
         .next()
         .ok_or_else(|| "callback request has no request line".to_string())?;
     let mut parts = request_line.split_whitespace();
-    let method = parts
+    let _method = parts
         .next()
-        .ok_or_else(|| "callback request has no method".to_string())?
-        .to_string();
+        .ok_or_else(|| "callback request has no method".to_string())?;
     let target = parts
         .next()
         .ok_or_else(|| "callback request has no target".to_string())?;
@@ -387,29 +384,7 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<HttpRequest, String
         Some((path, query)) => (path.to_string(), query.to_string()),
         None => (target.to_string(), String::new()),
     };
-    let content_length = lines
-        .filter_map(|line| line.split_once(':'))
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, value)| value.trim().parse::<usize>().ok())
-        .unwrap_or(0);
-    let mut body = buffer[header_end + 4..].to_vec();
-    while body.len() < content_length {
-        let read = stream
-            .read(&mut chunk)
-            .await
-            .map_err(|error| format!("read callback body: {error}"))?;
-        if read == 0 {
-            break;
-        }
-        body.extend_from_slice(&chunk[..read]);
-    }
-    body.truncate(content_length);
-    Ok(HttpRequest {
-        method,
-        path,
-        query,
-        body: String::from_utf8_lossy(&body).into_owned(),
-    })
+    Ok(HttpRequest { path, query })
 }
 
 async fn write_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) {

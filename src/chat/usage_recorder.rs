@@ -126,7 +126,7 @@ pub fn build_usage_log_insert(
         tokens.output,
         tokens.cache_read,
         tokens.cache_write,
-        pricing,
+        pricing.as_ref(),
     );
     let (status, error_message) = resolve_status(stop);
     let session_id = log
