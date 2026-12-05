@@ -14,6 +14,11 @@ path = "src/main.rs"
 name = "lx"
 path = "src/main.rs"
 
+# 独立内嵌 `lx` 对话专用命令：无论是否在 lx-tui 窗格内，直接启动单窗口 `lx` Agent。
+[[bin]]
+name = "lxc"
+path = "src/main.rs"
+
 [dependencies]
 alacritty_terminal = "0.26.0"
 base64 = "0.22"
