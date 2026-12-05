@@ -350,12 +350,18 @@ pub enum ModelPickerStage {
     },
 }
 
+/// `/model` 面板 `Recent` 分组展示条数上限（`ai.json` 底层仍保留 10 条用于供应商移除/禁用时补位）。
+pub const MODEL_PICKER_RECENT_LIMIT: usize = 5;
+
 /// `/model` 面板。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelPicker {
     pub stage: ModelPickerStage,
     /// 第一级候选：启用的 provider × 其模型（含展示名）。
     pub candidates: Vec<ModelCandidate>,
+    /// 最近使用且仍存在于 `candidates` 中的索引（按最近使用倒序去重，最多 `MODEL_PICKER_RECENT_LIMIT` 条）。
+    /// 非本地面板（`AiWeb` / `OpenClaw` / `for_provider`）保持为空，不渲染 `Recent` 分组。
+    pub recent: Vec<usize>,
     /// 当前生效的模型在 `candidates` 中的索引（行首 `❯` 与底色标记）；
     /// 未绑定或不在候选列表时为 None。
     pub current: Option<usize>,
@@ -365,7 +371,10 @@ pub struct ModelPicker {
     pub window: PanelWindow,
     /// 过滤词（输入框全文快照）；空表示不过滤。
     pub filter: String,
-    /// 过滤后的候选索引视图（按分数排序）；空过滤时为恒等序列。
+    /// 过滤后的候选索引视图：
+    /// - `Models` 无过滤词时：先 `recent`（最多 5 条），后其余未在 `recent` 中的候选（去重保原序）；
+    /// - `Models` 有过滤词时：全量 `candidates` 按模糊分降序排列；
+    /// - `Variants` 阶段：恒为 `0..variants.len()`。
     ///
     /// 只按当前 `stage` 解释：`Models` 指向 `candidates`，`Variants` 指向其本级的
     /// `variants`。原始列表全量保留，因此退格删字符能恢复。
@@ -373,6 +382,59 @@ pub struct ModelPicker {
 }
 
 impl ModelPicker {
+    /// 从 `settings.recent_models` 解析当前可用且去重的最近模型索引（最多 5 条）。
+    pub fn resolve_recent_indices(
+        candidates: &[ModelCandidate],
+        settings: &AiSettings,
+    ) -> Vec<usize> {
+        let mut out = Vec::with_capacity(MODEL_PICKER_RECENT_LIMIT);
+        for item in &settings.recent_models {
+            if out.len() >= MODEL_PICKER_RECENT_LIMIT {
+                break;
+            }
+            if let Some(idx) = candidates.iter().position(|candidate| {
+                candidate.selection.provider == item.provider
+                    && candidate.selection.model == item.model
+            }) && !out.contains(&idx)
+            {
+                out.push(idx);
+            }
+        }
+        out
+    }
+
+    /// 构造本地全量 `/model` 面板：含 `Recent` 分组与去重后的 `All models` 顺序，
+    /// 并把高亮初始定位到当前生效模型在 `filtered` 中的位置。
+    pub fn for_local(settings: &AiSettings, current: Option<&ModelSelection>) -> Option<Self> {
+        let candidates = Self::candidates(settings);
+        if candidates.is_empty() {
+            return None;
+        }
+        let recent = Self::resolve_recent_indices(&candidates, settings);
+        let current_index = current.and_then(|selection| {
+            candidates.iter().position(|candidate| {
+                candidate.selection.provider == selection.provider
+                    && candidate.selection.model == selection.model
+            })
+        });
+        let mut picker = Self {
+            stage: ModelPickerStage::Models,
+            candidates,
+            recent,
+            current: current_index,
+            current_variant: None,
+            window: PanelWindow::default(),
+            filter: String::new(),
+            filtered: Vec::new(),
+        };
+        picker.filtered = picker.unfiltered_order();
+        let active = current_index
+            .and_then(|real| picker.filtered.iter().position(|idx| *idx == real))
+            .unwrap_or(0);
+        picker.window = PanelWindow::new(active);
+        Some(picker)
+    }
+
     /// 构造只展示 `provider_id` 候选的第一级面板（连接成功后自动跳转）。
     ///
     /// 该供应商没有可用模型时回退到全部候选，避免连接成功后看到一个空面板。
@@ -399,6 +461,7 @@ impl ModelPicker {
         ModelPicker {
             stage: ModelPickerStage::Models,
             candidates,
+            recent: Vec::new(),
             current: current_index,
             current_variant: None,
             window: PanelWindow::new(active),
@@ -439,6 +502,33 @@ impl ModelPicker {
 }
 
 impl ModelPicker {
+    /// 当前是否处于「展示 `Recent` 分组头」的无过滤态。
+    pub fn has_recent_sections(&self) -> bool {
+        matches!(self.stage, ModelPickerStage::Models)
+            && self.filter.trim().is_empty()
+            && !self.recent.is_empty()
+    }
+
+    /// 无过滤词时的完整候选视图顺序：`Recent` 置顶，下方 `All models` 自动剔除 `Recent` 项。
+    pub fn unfiltered_order(&self) -> Vec<usize> {
+        match &self.stage {
+            ModelPickerStage::Variants { variants, .. } => (0..variants.len()).collect(),
+            ModelPickerStage::Models => {
+                if self.recent.is_empty() {
+                    return (0..self.candidates.len()).collect();
+                }
+                let mut out = Vec::with_capacity(self.candidates.len());
+                out.extend(self.recent.iter().copied());
+                for idx in 0..self.candidates.len() {
+                    if !self.recent.contains(&idx) {
+                        out.push(idx);
+                    }
+                }
+                out
+            }
+        }
+    }
+
     /// 按 `query` 重算 `filtered`：只在**第一级**（模型列表）生效，匹配
     /// **模型名或 provider 名**。
     ///
@@ -457,7 +547,7 @@ impl ModelPicker {
             self.window = PanelWindow::default();
         }
         if query.trim().is_empty() {
-            self.filtered = (0..self.stage_len()).collect();
+            self.filtered = self.unfiltered_order();
             self.clamp_window();
             return;
         }
@@ -505,16 +595,21 @@ impl ModelPicker {
             return false;
         }
         let next_candidates = Self::candidates(settings);
+        let next_recent = Self::resolve_recent_indices(&next_candidates, settings);
         let next_current = current_selection.and_then(|selection| {
             next_candidates.iter().position(|candidate| {
                 candidate.selection.provider == selection.provider
                     && candidate.selection.model == selection.model
             })
         });
-        if self.candidates == next_candidates && self.current == next_current {
+        if self.candidates == next_candidates
+            && self.recent == next_recent
+            && self.current == next_current
+        {
             return false;
         }
         self.candidates = next_candidates;
+        self.recent = next_recent;
         self.current = next_current;
         let query = self.filter.clone();
         self.refilter(&query);
