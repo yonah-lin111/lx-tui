@@ -369,7 +369,10 @@ fn parse_v2_text_cost(text: &serde_json::Map<String, Value>) -> Option<ModelPric
     let base_write = cache_obj.and_then(extract_v2_cache_write);
 
     let mut tiers_map: BTreeMap<u64, ModelPricingTier> = BTreeMap::new();
-    if let Some(overrides) = inp.and_then(|m| m.get("overrides")).and_then(Value::as_array) {
+    if let Some(overrides) = inp
+        .and_then(|m| m.get("overrides"))
+        .and_then(Value::as_array)
+    {
         for ov in overrides {
             let Some(ov_obj) = ov.as_object() else {
                 continue;
@@ -394,7 +397,10 @@ fn parse_v2_text_cost(text: &serde_json::Map<String, Value>) -> Option<ModelPric
             }
         }
     }
-    if let Some(overrides) = out.and_then(|m| m.get("overrides")).and_then(Value::as_array) {
+    if let Some(overrides) = out
+        .and_then(|m| m.get("overrides"))
+        .and_then(Value::as_array)
+    {
         for ov in overrides {
             let Some(ov_obj) = ov.as_object() else {
                 continue;

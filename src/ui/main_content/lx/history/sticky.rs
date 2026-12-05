@@ -3,11 +3,10 @@
 //! 从 `history.rs` 拆出（单文件行数上限）：这里的函数都是纯计算或纯 `Buffer` 绘制，
 //! 不读文件、不写状态。**表现层**：置顶行不进网格 → 不参与复制与聊天选区。
 
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellDiffOption};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use unicode_width::UnicodeWidthChar;
-use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::Lx;
 use crate::ui::style;
@@ -274,10 +273,10 @@ pub(crate) fn render_sticky_overlay(buf: &mut Buffer, lx: &Lx, overlay: &StickyO
                 .and_then(|idx| lx.agents.runs.get(idx))
                 .map(HistorySource::from_run)
         }),
-        StickySurface::TaskBtw => lx
-            .btw
-            .active_thread()
-            .map(|thread| HistorySource::from_chat(&thread.chat, &thread.compact)),
+        StickySurface::TaskBtw => lx.btw.active_thread().map(|thread| {
+            HistorySource::from_chat(&thread.chat, &thread.compact)
+                .with_surface(super::HistorySurface::Btw)
+        }),
         StickySurface::TaskExternal => lx.task.as_ref().and_then(|page| {
             page.detail_external_index(&lx.external_agents)
                 .and_then(|idx| lx.external_agents.runs.get(idx))
@@ -291,7 +290,8 @@ pub(crate) fn render_sticky_overlay(buf: &mut Buffer, lx: &Lx, overlay: &StickyO
         && let Some(message) = source.messages.get(prompt.message)
     {
         let steered = source.chat.is_steered_user_message(&message.id);
-        render_sticky_prompt_with_steer(buf, prompt, message, steered);
+        let private = source.chat.is_private_user_message(&message.id);
+        render_sticky_prompt_with_style(buf, prompt, message, source.surface, steered, private);
     }
     if let Some(summary) = overlay.headers.summary.as_ref() {
         render_sticky_summary(buf, summary, source);
@@ -299,30 +299,52 @@ pub(crate) fn render_sticky_overlay(buf: &mut Buffer, lx: &Lx, overlay: &StickyO
 }
 
 /// 绘制置顶行（**表现层**：直接写 `Buffer`、不进网格 → 不参与复制与选区）；
-/// 整宽 `style::chat_user_bg`（steer 插入消息为 `style::chat_user_steer_bg`）底 + `› ` 前缀（accent）+ 摘要（默认色，按列截断加 `…`）。
+/// 整宽 `style::chat_user_bg`（steer / BTW / Subagent 私聊各自对齐真实气泡底色）+ `› ` 前缀（accent）+ 摘要（默认色，按列截断加 `…`）。
 #[cfg(test)]
 pub(crate) fn render_sticky_prompt(
     buf: &mut Buffer,
     row: StickyRow,
     message: &crate::app::state::ChatMessageView,
 ) {
-    render_sticky_prompt_with_steer(buf, row, message, false);
+    render_sticky_prompt_with_style(buf, row, message, super::HistorySurface::Main, false, false);
 }
 
-/// 绘制置顶行（按是否为 steer 插入的用户消息切换底色）。
+/// 绘制置顶行（按是否为 steer 插入的用户消息切换底色；供兼容单测调用）。
+#[cfg(test)]
 pub(crate) fn render_sticky_prompt_with_steer(
     buf: &mut Buffer,
     row: StickyRow,
     message: &crate::app::state::ChatMessageView,
     steered: bool,
 ) {
+    render_sticky_prompt_with_style(
+        buf,
+        row,
+        message,
+        super::HistorySurface::Main,
+        steered,
+        false,
+    );
+}
+
+/// 绘制置顶行（按视图表面与是否为 steer / 私聊用户消息切换底色，对齐 `paint::user_message_bg`）。
+pub(crate) fn render_sticky_prompt_with_style(
+    buf: &mut Buffer,
+    row: StickyRow,
+    message: &crate::app::state::ChatMessageView,
+    surface: super::HistorySurface,
+    steered: bool,
+    private: bool,
+) {
     let Some(text) = sticky_text(message) else {
         return;
     };
-    let bg = if steered {
-        style::chat_user_steer_bg()
-    } else {
-        style::chat_user_bg()
+    let bg = match surface {
+        super::HistorySurface::Btw => style::chat_user_btw_bg(),
+        super::HistorySurface::Subagent if steered => style::chat_user_steer_bg(),
+        super::HistorySurface::Subagent if private => style::chat_user_private_bg(),
+        _ if steered => style::chat_user_steer_bg(),
+        _ => style::chat_user_bg(),
     };
     let content = content_rect(row.rect);
     for x in content.x..content.right() {
@@ -375,8 +397,15 @@ fn put_buffer_line(
         for offset in 0..width.max(1) {
             if let Some(cell) = buf.cell_mut((x.saturating_add(offset), y)) {
                 cell.reset();
-                cell.set_char(if offset == 0 { ch } else { ' ' });
-                cell.set_style(style);
+                if offset == 0 {
+                    cell.set_char(ch);
+                    cell.set_style(style);
+                } else {
+                    // 宽字符右半格标记 skip，防止 ratatui diff 发送空格擦除宽字符右半边。
+                    cell.set_char(' ');
+                    cell.set_style(style);
+                    cell.set_diff_option(CellDiffOption::Skip);
+                }
             }
         }
         x = x.saturating_add(width);
@@ -384,9 +413,10 @@ fn put_buffer_line(
     x
 }
 
-/// 按显示列截断，溢出以 `…` 收尾（宽字符按两列计）。
+/// 按显示列截断，溢出以 `…` 收尾（与 `put_buffer_line` 同口径按逐字符 `ch.width()` 计宽）。
 pub(crate) fn truncate_with_ellipsis(value: &str, max: usize) -> String {
-    if value.width() <= max {
+    let total_width: usize = value.chars().map(|ch| ch.width().unwrap_or(0)).sum();
+    if total_width <= max {
         return value.to_string();
     }
     if max == 0 {

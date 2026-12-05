@@ -457,9 +457,7 @@ pub(crate) fn handle_net_event(
             cost_usd,
         } => {
             return crate::app::update::add_session_cost_usd_for_session(
-                state,
-                session_id,
-                *cost_usd,
+                state, session_id, *cost_usd,
             );
         }
     };

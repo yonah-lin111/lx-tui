@@ -157,7 +157,14 @@ pub fn collapse_sticky_summary(
             let toggled = run.chat.toggle_summary_group(message_id, anchor_call_id);
             if toggled && let Some(page) = target.lx.task.as_mut() {
                 page.external_follow = false;
-                page.external_scroll = header_start;
+                let max = page
+                    .external_total_rows
+                    .saturating_sub(page.external_visible);
+                page.external_scroll = if page.external_total_rows > 0 {
+                    header_start.min(max)
+                } else {
+                    header_start
+                };
             }
             toggled
         }

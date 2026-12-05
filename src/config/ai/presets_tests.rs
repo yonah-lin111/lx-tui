@@ -368,3 +368,22 @@ fn embedded_presets_include_pricing_and_free_local_markers() {
         "openai models should embed context tiers"
     );
 }
+
+#[test]
+fn merge_provider_models_preserves_embedded_pricing_when_incoming_has_none() {
+    let mut base = default_models_for_preset("anthropic");
+    let (sample_id, sample_pricing) = base
+        .iter()
+        .find_map(|(id, m)| m.pricing.clone().map(|p| (id.clone(), p)))
+        .expect("anthropic model with embedded pricing");
+    let mut incoming = BTreeMap::new();
+    let mut stripped = base[&sample_id].clone();
+    stripped.pricing = None;
+    incoming.insert(sample_id.clone(), stripped);
+    merge_provider_models(&mut base, incoming, false);
+    assert_eq!(
+        base[&sample_id].pricing,
+        Some(sample_pricing),
+        "stale cache without pricing must not wipe embedded pricing"
+    );
+}

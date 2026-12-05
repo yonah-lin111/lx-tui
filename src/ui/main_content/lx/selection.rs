@@ -717,14 +717,15 @@ fn render_chunk(
             if thread.chat.messages.is_empty() {
                 return;
             }
-            let source = history::HistorySource::from_chat(&thread.chat, &thread.compact);
+            let source = history::HistorySource::from_chat(&thread.chat, &thread.compact)
+                .with_surface(history::HistorySurface::Btw);
             let body_rect = Rect::new(
                 0,
                 0,
                 chunk_rect.width.saturating_add(history::SCROLLBAR_COLUMNS),
                 chunk_rect.height,
             );
-            history::render_source(grid, body_rect, source, chunk_start, cache);
+            history::render_source_ready(grid, body_rect, source, chunk_start, cache);
         } else if page.tab == TaskTab::External {
             task::external::draw_detail_rows(grid, chunk_rect, lx, chunk_start, cache);
         } else {

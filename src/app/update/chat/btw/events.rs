@@ -384,9 +384,8 @@ pub fn on_delta(
     for delta in deltas {
         if let ChatDelta::StepCost(cost) = delta {
             if let Some(session_id) = main_session_id.as_deref() {
-                cost_changed |= super::super::add_session_cost_usd_for_session(
-                    state, session_id, *cost,
-                );
+                cost_changed |=
+                    super::super::add_session_cost_usd_for_session(state, session_id, *cost);
             } else if let Some(target) = state.pane_mut_anywhere(pane) {
                 cost_changed |= target.lx.chat.add_session_cost_usd(*cost);
             }

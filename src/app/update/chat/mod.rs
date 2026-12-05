@@ -736,11 +736,7 @@ pub fn add_session_cost_usd_for_session(
         };
         if target.lx.chat.session_id.as_deref() == Some(session_id)
             || target.lx.agents.by_session(session_id).is_some()
-            || target
-                .lx
-                .btw
-                .thread_by_child_session(session_id)
-                .is_some()
+            || target.lx.btw.thread_by_child_session(session_id).is_some()
         {
             root_session_id = target.lx.chat.session_id.clone();
             break;
@@ -752,11 +748,7 @@ pub fn add_session_cost_usd_for_session(
         let matches = state.pane_anywhere(pane).is_some_and(|target| {
             target.lx.chat.session_id.as_deref() == Some(target_session)
                 || target.lx.agents.by_session(session_id).is_some()
-                || target
-                    .lx
-                    .btw
-                    .thread_by_child_session(session_id)
-                    .is_some()
+                || target.lx.btw.thread_by_child_session(session_id).is_some()
         });
         if matches && let Some(target) = state.pane_mut_anywhere(pane) {
             changed |= target.lx.chat.add_session_cost_usd(delta_usd);

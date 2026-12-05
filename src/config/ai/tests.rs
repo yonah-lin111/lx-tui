@@ -852,3 +852,22 @@ fn resolve_billing_pricing_enforces_zero_cost_guardrails() {
         .expect("explicit free");
     assert!(free.is_explicit_free());
 }
+
+#[test]
+fn parse_ai_with_connect_clears_default_model_pointing_to_removed_builtin_preset() {
+    let ai_json = r#"{
+        "ai": {
+            "providers": {},
+            "defaultModel": { "provider": "poe", "model": "claude-sonnet-4" }
+        }
+    }"#;
+    let connect: connect::ConnectSettings =
+        serde_json::from_str(r#"{"providers":{"poe":{"apiKey":"sk-legacy"}}}"#)
+            .expect("connect json");
+    let parsed = parse_ai_with_connect(ai_json, Some(&connect))
+        .expect("legacy defaultModel to removed builtin preset should degrade cleanly");
+    assert!(
+        parsed.default_model.is_none(),
+        "removed builtin preset defaultModel should be cleared to None"
+    );
+}

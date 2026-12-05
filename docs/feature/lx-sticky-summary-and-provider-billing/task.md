@@ -1,6 +1,6 @@
 # lx 消息列表四视图置顶与主流内置供应商计费体系：实施任务清单
 
-> 状态：**Phase 1–7 已完成，正在执行 Phase 8（`review.md` P0–P3 审查修复）**（2026-12-05）。
+> 状态：**Phase 1–8 全部完成**（2026-12-05）。
 > 对应设计：`docs/feature/lx-sticky-summary-and-provider-billing/design.md`；审查报告：`docs/feature/lx-sticky-summary-and-provider-billing/review.md`。
 > 数据库变更：**无**（`SCHEMA_VERSION` 保持不变）。
 
@@ -291,11 +291,11 @@ cargo test
 
 ## Phase 8：审查修订（对应 `review.md` P0–P3）
 
-- [ ] **P0-1**：修复 `src/app/update/chat/btw/events.rs` `on_delta` 在校验 `child_session_id` 归属前向全部窗格累加 `StepCost` 的跨窗格费用污染。
-- [ ] **P1-1**：修复 `src/config/ai/mod.rs` `parse_ai_with_connect` 存量悬空 `defaultModel` 硬报错问题，改为降级为 `None` 并记录 `tracing::warn`。
-- [ ] **P1-2**：为 `compact.rs`、`title.rs`、`recap.rs`、`subagent/launch.rs`、`btw/run.rs` 补齐 `ChatDelta::StepCost` 转发，防止状态栏实时低估。
-- [ ] **P1-3**：在 `SettingsEvent::ModelsChanged` 与 `RewindOutcome::Succeeded` 后重查 `db.session_family_cost_usd` 并同步到存活窗格。
-- [ ] **P1-4**：修复 `resolve_task_agents_visible` 与 `resolve_task_btw_visible` 在 `next_scroll`/`should_follow` 更新后重算 `ready_view`，避免 `visible` 与 `suppressed_prompt_header` 错位。
-- [ ] **P1-5**：修复 `sticky::put_buffer_line` 宽字符延续格设置 `CellDiffOption::Skip`（`cell.set_skip(true)`）。
-- [ ] **P2-1 ~ P2-9**：清理残留厂商死代码与 i18n 词条、补全 Web badge CSS 与 `serializePricing` 逻辑、修复 304 计数与 `merge_discovered_models_for_preset` 单价补全、多窗格同会话费用广播、v2 `from_catalog_cost` 与 `sync_builtin_presets.py` TTL 健壮性、`usage_recorder` 透传 `base_url`、`selection::render_chunk` `TaskBtw` 表面标记、`render_sticky_overlay` Btw/私聊底色与逐字符宽度截断、`ExternalAgentRunView` 保留 `suppressed_prompt_header` 与索引统一。
-- [ ] **P3-1 ~ P3-3**：修复忙态重载覆写 `session_cost_usd`、`TaskExternal` 收起锚定钳制与 `TurnSummary` 混步聚合语义，补齐审查缺口单测并复跑精确验证门禁。
+- [x] **P0-1**：修复 `src/app/update/chat/btw/events.rs` `on_delta` 在校验 `child_session_id` 归属前向全部窗格累加 `StepCost` 的跨窗格费用污染。
+- [x] **P1-1**：修复 `src/config/ai/mod.rs` `parse_ai_with_connect` 存量悬空 `defaultModel` 硬报错问题，改为降级为 `None` 并记录 `tracing::warn`。
+- [x] **P1-2**：为 `compact.rs`、`title.rs`、`recap.rs`、`subagent/launch.rs`、`btw/run.rs` 补齐 `ChatDelta::StepCost` 转发，防止状态栏实时低估。
+- [x] **P1-3**：在 `SettingsEvent::ModelsChanged` 与 `RewindOutcome::Succeeded` 后重查 `db.session_family_cost_usd` 并同步到存活窗格。
+- [x] **P1-4**：修复 `resolve_task_agents_visible` 与 `resolve_task_btw_visible` 在 `next_scroll`/`should_follow` 更新后重算 `ready_view`，避免 `visible` 与 `suppressed_prompt_header` 错位。
+- [x] **P1-5**：修复 `sticky::put_buffer_line` 宽字符延续格设置 `CellDiffOption::Skip`（`cell.set_skip(true)`）。
+- [x] **P2-1 ~ P2-9**：清理残留厂商死代码与 i18n 词条、补全 Web badge CSS 与 `serializePricing` 逻辑、修复 304 计数与 `merge_discovered_models_for_preset` 单价补全、多窗格同会话费用广播、v2 `from_catalog_cost` 与 `sync_builtin_presets.py` TTL 健壮性、`usage_recorder` 透传 `base_url`、`selection::render_chunk` `TaskBtw` 表面标记、`render_sticky_overlay` Btw/私聊底色与逐字符宽度截断、`ExternalAgentRunView` 保留 `suppressed_prompt_header` 与索引统一。
+- [x] **P3-1 ~ P3-3**：修复忙态重载覆写 `session_cost_usd`、`TaskExternal` 收起锚定钳制与 `TurnSummary` 混步聚合语义，补齐审查缺口单测并复跑精确验证门禁。

@@ -527,3 +527,28 @@ fn expanded_summary_pins_at_row_zero_when_no_user_message() {
     assert_eq!(summary.rect, Rect::new(0, 0, 40, 1));
     assert_eq!(v.body, Rect::new(0, 1, 40, 5));
 }
+
+#[test]
+fn sticky_prompt_cjk_wide_chars_mark_continuation_cell_skip() {
+    let msg = message("user", "complete", vec![text_part("修复中文宽字符")]);
+    let row = StickyRow {
+        rect: Rect::new(0, 0, 30, 1),
+        message: 0,
+    };
+    let mut buf = Buffer::empty(Rect::new(0, 0, 30, 1));
+    render_sticky_prompt(&mut buf, row, &msg);
+    let mut found_cjk = false;
+    for x in 0..29u16 {
+        if buf[(x, 0)].symbol() == "修" {
+            found_cjk = true;
+            assert_eq!(
+                buf[(x + 1, 0)].diff_option,
+                ratatui::buffer::CellDiffOption::Skip,
+                "CJK wide char continuation cell at x={} must set CellDiffOption::Skip",
+                x + 1
+            );
+            break;
+        }
+    }
+    assert!(found_cjk, "expected CJK glyph in sticky prompt buffer");
+}
