@@ -53,7 +53,7 @@ fn providers_stage_renders_title_rows_and_footer() {
     let (lines, _) = draw(panel);
     let body = lines.join("\n");
     assert!(body.contains(text::LX_CONNECT_TITLE_PROVIDERS), "{body}");
-    assert!(body.contains("302.AI"), "{body}");
+    assert!(body.contains("Alibaba"), "{body}");
     assert!(body.contains(text::LX_CONNECT_PROVIDERS_FOOTER), "{body}");
     assert!(body.contains("0 connected"), "{body}");
 }
