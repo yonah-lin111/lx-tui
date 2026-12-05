@@ -2,7 +2,7 @@
 
 > 审查范围：`feat/lx-sticky-summary-and-provider-billing`（`3b8f7ca2..HEAD`）
 > 审查方式：三路并行只读 `explore` 子代理对照 `design.md`、`task.md` 与 `AGENTS.md` 逐文件对抗审查
-> 状态：已定位问题并按 P0–P3 排序，待逐项修复验证
+> 状态：**全部 P0–P3 已修复验证并合并至 `dev` 分支**（2026-12-05）
 
 ---
 

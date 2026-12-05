@@ -1,6 +1,6 @@
 # lx 消息列表四视图置顶与主流内置供应商计费体系：实施任务清单
 
-> 状态：**Phase 1–8 全部完成**（2026-12-05）。
+> 状态：**已合并至 `dev` 分支（Phase 1–8 全部完成）**（2026-12-05）。
 > 对应设计：`docs/feature/lx-sticky-summary-and-provider-billing/design.md`；审查报告：`docs/feature/lx-sticky-summary-and-provider-billing/review.md`。
 > 数据库变更：**无**（`SCHEMA_VERSION` 保持不变）。
 

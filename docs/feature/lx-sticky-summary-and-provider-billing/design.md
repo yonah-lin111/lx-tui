@@ -1,6 +1,6 @@
 # lx 消息列表四视图置顶（用户消息 + 展开大折叠）与主流内置供应商计费体系：设计文档
 
-> 状态：**已实现并完成首轮对抗审查（含 `review.md` P0–P3 修订项）**（2026-12-05）。
+> 状态：**已合并至 `dev` 分支**（2026-12-05，含 Phase 1–7 实施与 `review.md` P0–P3 审查修订）。
 > 目标模块（注：实现顺序与 `task.md` Phase 1–7 对齐，此处按主题分为 Part 1–3）：
 > - **Part 1（四视图统一置顶）**：`src/ui/main_content/lx/history/`、`src/ui/main_content/lx/history_hit.rs`、`src/ui/main_content/lx/selection.rs`、`src/ui/main_content/lx/task/`、`src/ui/main_content/lx.rs`、`src/app/state/lx/chat*`、`src/app/update/chat/`、`src/event/mouse/`；
 > - **Part 2（内置供应商精简）**：`src/config/ai/presets_catalog.json`、`src/config/ai/presets.rs`、`src/config/ai/catalog_refresh.rs`、`src/config/ai/connect.rs`、`src/config/ai/oauth/`、`src/settings/service/models/connect.rs`；
