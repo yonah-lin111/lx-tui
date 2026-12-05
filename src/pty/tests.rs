@@ -442,3 +442,79 @@ fn kill_immediately_followed_by_drop_terminates_grandchild_without_blocking() {
     assert!(!crate::platform::process_group_has_members(sh_pid));
     assert_ne!(crate::platform::process_start_time(sleep_pid), sleep_start);
 }
+
+#[test]
+fn append_dir_to_path_env_appends_once_at_tail_preserving_priority() {
+    let dir_a = PathBuf::from("/usr/local/bin");
+    let dir_b = PathBuf::from("/tmp/lx-shim-bin");
+    let joined = std::env::join_paths([dir_a.clone()]).expect("join");
+    let updated = append_dir_to_path_env(Some(joined.as_os_str()), &dir_b).expect("appended");
+    let parts: Vec<PathBuf> = std::env::split_paths(&updated).collect();
+    assert_eq!(parts, vec![dir_a, dir_b.clone()]);
+    // 重复追加应返回 None，不产生重复 PATH 条目。
+    assert_eq!(
+        append_dir_to_path_env(Some(updated.as_os_str()), &dir_b),
+        None
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn write_pane_lxc_shim_dispatches_host_exe_and_spawn_with_host_exposes_lxc() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = temp_dir("lxc-shim");
+    let fake_host = dir.join("lx-tui");
+    std::fs::write(&fake_host, "#!/bin/sh\nprintf 'MOCK_HOST:%s\\n' \"$*\"\n")
+        .expect("write fake host");
+    std::fs::set_permissions(&fake_host, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let shim_dir = dir.join("bin");
+    let shim = write_pane_lxc_shim(&shim_dir).expect("write shim");
+    assert!(shim.is_file());
+
+    // 直接测试 shim 分派：无参 / `-s s1` 自动前置 `chat`，`--version` 直传，`--help` 转 `chat --help`。
+    let run_shim = |args: &[&str]| -> String {
+        let out = std::process::Command::new(&shim)
+            .args(args)
+            .env("LX_TUI_HOST_EXE", &fake_host)
+            .output()
+            .expect("run shim");
+        assert!(out.status.success(), "shim failed: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    assert_eq!(run_shim(&[]), "MOCK_HOST:chat");
+    assert_eq!(run_shim(&["-s", "ses_1"]), "MOCK_HOST:chat -s ses_1");
+    assert_eq!(run_shim(&["--version"]), "MOCK_HOST:--version");
+    assert_eq!(run_shim(&["--help"]), "MOCK_HOST:chat --help");
+
+    // 端到端验证：在新建的内部 PTY 窗格里直接执行裸 `lxc` 不报 command not found。
+    let (sender, receiver) = mpsc::channel();
+    let mut session = PtySession::spawn_with_host(
+        PaneId::alloc(),
+        80,
+        24,
+        Some(dir.clone()),
+        PtyHostContext {
+            host_exe: Some(fake_host.clone()),
+            host_db: None,
+            host_manifest_dir: None,
+        },
+        move |event| {
+            let _ = sender.send(event);
+        },
+    )
+    .expect("pty spawns");
+    let output = run_command(
+        &mut session,
+        &receiver,
+        "lxc --session ses_new && printf 'LXC_DONE_%s\\n' OK\n",
+        "LXC_DONE_OK",
+    );
+    session.kill();
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+    assert!(
+        output.contains("MOCK_HOST:chat --session ses_new") && output.contains("LXC_DONE_OK"),
+        "expected lxc to work inside newly spawned PTY without manual PATH setup: {output:?}"
+    );
+}
