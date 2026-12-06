@@ -529,7 +529,7 @@ fn drain_queue(state: &mut AppState, pane: PaneId) -> bool {
     true
 }
 
-/// DB 预登记失败：移除待提交项、保留草稿并提示。
+/// DB 预登记失败：移除待提交项、保留草稿并提示，同时继续推进后续待生效队列。
 pub fn on_user_shell_rejected(state: &mut AppState, pane: PaneId, generation: u64) -> bool {
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target
@@ -544,6 +544,7 @@ pub fn on_user_shell_rejected(state: &mut AppState, pane: PaneId, generation: u6
         InputHintLevel::Error,
         text::LX_SHELL_COMMIT_FAILED,
     );
+    on_user_shell_terminal(state, pane);
     true
 }
 

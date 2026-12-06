@@ -435,10 +435,14 @@ pub(crate) fn handle_subagent_auto_compact(
     changed
 }
 
-/// 父窗格是否空闲且没有排队提交（自动投递的唯一前置条件）。
+/// 父窗格是否空闲且没有排队提交/运行中 shell/待生效队列/steer（自动投递的唯一前置条件）。
 fn parent_idle(state: &AppState, pane: PaneId) -> bool {
     state.pane_anywhere(pane).is_some_and(|target| {
-        matches!(target.lx.chat.request, RequestState::Idle) && target.lx.chat.queue.is_empty()
+        matches!(target.lx.chat.request, RequestState::Idle)
+            && target.lx.chat.queue.is_empty()
+            && !target.lx.chat.has_running_shell()
+            && target.lx.pending_actions.is_empty()
+            && target.lx.chat.pending_steers.is_empty()
     })
 }
 

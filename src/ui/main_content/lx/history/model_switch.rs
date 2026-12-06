@@ -43,6 +43,9 @@ fn transition_line(slice: &[ModelSwitchNoticeView]) -> String {
         .first()
         .and_then(|first| first.from_label.as_deref())
         .filter(|label| !label.trim().is_empty());
+    if slice.len() > 1 && first_from.is_none() {
+        return format!("switched -> {}", last.target_display_with_variant());
+    }
     last.transition_line(first_from)
 }
 

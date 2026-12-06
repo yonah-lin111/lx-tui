@@ -415,7 +415,7 @@ pub(crate) fn handle_load_external_agents(
                 view.wait_pending_delivery = streams
                     .hybrid
                     .undelivered_terminal_runs
-                    .contains(&record.agent_id);
+                    .contains_key(&record.agent_id);
                 let is_live_or_pending = streams.hybrid.runs.contains_key(&view.agent_id)
                     || streams.hybrid.pending_spawns.contains_key(&view.agent_id)
                     || streams.hybrid.pending_resumes.contains_key(&view.agent_id);
@@ -623,6 +623,38 @@ pub(crate) fn handle_cancel_external_agents(
         crate::app::update::apply_external_run_update(state, view_pane, &view_session, view);
         crate::app::update::request_external_cards_refresh(state, view_pane);
         changed = true;
+    }
+
+    // 同步清理已脱离 `runs` 的终态未交付记录与用户停止标记，避免会话删除/全窗格关闭后泄漏或重开串味。
+    if let Some(id) = agent_id {
+        if streams
+            .hybrid
+            .undelivered_terminal_runs
+            .remove(id)
+            .is_some()
+        {
+            changed = true;
+        }
+        streams.hybrid.user_stopped.remove(id);
+    } else if pane.is_none() {
+        let mut removed_ids = Vec::new();
+        streams
+            .hybrid
+            .undelivered_terminal_runs
+            .retain(|id, parent| {
+                if parent == session_id {
+                    removed_ids.push(id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        for id in &removed_ids {
+            streams.hybrid.user_stopped.remove(id);
+        }
+        if !removed_ids.is_empty() {
+            changed = true;
+        }
     }
 
     changed
@@ -837,7 +869,7 @@ pub(crate) fn finalize_removed_handle_at(
         streams
             .hybrid
             .undelivered_terminal_runs
-            .insert(handle.agent_id.clone());
+            .insert(handle.agent_id.clone(), handle.parent_session.clone());
     } else {
         handle.wait_result_delivered = true;
         streams

@@ -281,16 +281,17 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         let mut last = hook_idx;
         hook_idx += 1;
         while hook_idx < hook_events.len() {
-            while hook_idx < hook_events.len()
-                && (!hook_events[hook_idx].visible
-                    || streaming_seq.is_some_and(|seq| {
-                        hook_events[hook_idx].message_id.is_none()
-                            && hook_events[hook_idx].sequence > seq
-                    }))
-            {
+            while hook_idx < hook_events.len() && !hook_events[hook_idx].visible {
                 hook_idx += 1;
             }
             if hook_idx >= hook_events.len() {
+                break;
+            }
+            // 流中暂缓的无 `message_id` Hook 不能落入当前 `first..=last` 合并区间，
+            // 否则 `snapshot/switches.rs` 收集区间内 `visible` 事件时会将其漏回渲染。
+            if streaming_seq.is_some_and(|seq| {
+                hook_events[hook_idx].message_id.is_none() && hook_events[hook_idx].sequence > seq
+            }) {
                 break;
             }
             let next = hook_events[hook_idx].sequence;

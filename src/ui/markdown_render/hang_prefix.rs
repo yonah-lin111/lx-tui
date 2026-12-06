@@ -25,10 +25,7 @@ pub(super) struct TreeHangPrefix<'a> {
 
 /// 判断一行（忽略前导空白）是否以树形分支或箭头前缀起头（用于列表内流图续行缩进识别）。
 pub(super) fn starts_with_tree_or_arrow(line: &str) -> bool {
-    let trimmed = line.trim_start_matches(' ');
-    trimmed.starts_with("-> ")
-        || trimmed.starts_with("→ ")
-        || parse_tree_hang_prefix(line).is_some()
+    parse_tree_hang_prefix(line).is_some()
 }
 
 /// 解析行首树形分支（`├─>` / `└─>` / `├─` / `└─` 及多 `─` 变体，可带前导空白与多层 `│ ` 竖干）

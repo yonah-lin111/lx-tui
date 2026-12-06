@@ -553,7 +553,7 @@ async fn wait_all_delivers_failed_and_interrupted_once_then_filters_them() {
         streams
             .hybrid
             .undelivered_terminal_runs
-            .contains(&stopped_id)
+            .contains_key(&stopped_id)
     );
     assert!(
         state
@@ -593,7 +593,7 @@ async fn wait_all_delivers_failed_and_interrupted_once_then_filters_them() {
         !streams
             .hybrid
             .undelivered_terminal_runs
-            .contains(&stopped_id)
+            .contains_key(&stopped_id)
     );
     assert!(
         !state
@@ -691,7 +691,7 @@ async fn wait_all_delivers_failed_and_interrupted_once_then_filters_them() {
         streams
             .hybrid
             .undelivered_terminal_runs
-            .contains(&failed_id)
+            .contains_key(&failed_id)
     );
 
     // 重新加载外部实例列表时，未交付终态视图必须保持 wait_pending_delivery = true。

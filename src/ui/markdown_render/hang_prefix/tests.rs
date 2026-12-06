@@ -337,6 +337,25 @@ fn multi_segment_link_at_continuation_start_stays_aligned() {
     );
 }
 
+#[test]
+fn multi_stem_tree_and_piped_arrow_are_not_hijacked_as_box_frames() {
+    let src = "│  │  ├─> multi stem branch with `code` wrapping cleanly";
+    let lines = render_wrapped(src, 28);
+    assert!(lines.len() >= 2, "{lines:#?}");
+    assert!(
+        lines[1].text().starts_with("│  │  │   "),
+        "多层竖干不应被框图拦截：{lines:#?}"
+    );
+
+    let piped = "│ -> grep foo | bar baz qux wrap\n│ -> grep two | three four five";
+    let piped_lines = render_wrapped(piped, 22);
+    assert!(piped_lines.len() >= 4, "{piped_lines:#?}");
+    assert!(
+        piped_lines[1].text().starts_with("│    "),
+        "含管道符的单层竖干箭头行不应被框图块拦截：{piped_lines:#?}"
+    );
+}
+
 fn slice_display_cols(text: &str, start_col: u16, end_col: u16) -> String {
     let mut out = String::new();
     let mut col = 0u16;

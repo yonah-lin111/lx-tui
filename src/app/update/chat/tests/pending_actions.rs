@@ -529,3 +529,177 @@ fn session_reset_and_load_clear_pending_actions() {
             .is_empty()
     );
 }
+
+#[test]
+fn queued_model_does_not_persist_default_until_commit_and_esc_leaves_default_unchanged() {
+    let mut state = ready_state("hello");
+    add_model(&mut state, "p2", "m2", "Model Two");
+    let pane = focus_pane(&state);
+    let _key = start_stream(&mut state, pane, "sess-model-persist");
+    let original_default = state.models.settings.default_model.clone();
+
+    slash::finish_model_selection(
+        &mut state,
+        pane,
+        ModelSelection {
+            provider: "p2".into(),
+            model: "m2".into(),
+            variant: None,
+        },
+    );
+    assert_eq!(
+        state.models.settings.default_model, original_default,
+        "流中入队模型切换不得提前篡改全局 default_model"
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SaveModelChoice { .. })),
+        "流中入队模型切换不得提前写盘 ai.json"
+    );
+
+    assert!(escape_stop(&mut state, pane));
+    assert_eq!(state.models.settings.default_model, original_default);
+}
+
+#[test]
+fn shell_rejected_continues_flushing_remaining_pending_actions() {
+    let mut state = ready_state("hello");
+    let pane = focus_pane(&state);
+    let key = start_stream(&mut state, pane, "sess-shell-reject");
+
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.import_full_text("!echo will_fail");
+    }
+    assert!(try_send(&mut state, pane));
+    assert!(permission_switch::apply_permission_selection(
+        &mut state,
+        pane,
+        SandboxMode::ReadOnly
+    ));
+
+    on_stream_finished(
+        &mut state,
+        &key,
+        &StopReason::Complete,
+        Usage::default(),
+        Usage::default(),
+        Default::default(),
+    );
+    on_finish_ack(&mut state, &key, true);
+    let generation = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .pending_shells
+        .first()
+        .expect("shell submitted")
+        .generation;
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .pending_actions
+            .len(),
+        1
+    );
+
+    assert!(user_shell::on_user_shell_rejected(
+        &mut state, pane, generation
+    ));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(lx.pending_actions.is_empty(), "拒发后必须继续推进后续队列");
+    assert_eq!(lx.sandbox_mode, Some(SandboxMode::ReadOnly));
+}
+
+#[test]
+fn flush_model_then_usage_preserves_pre_switch_context_snapshot() {
+    let mut state = ready_state("hello");
+    add_model(&mut state, "p2", "m2", "Model Two");
+    let pane = focus_pane(&state);
+    let key = start_stream(&mut state, pane, "sess-model-usage");
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.status.input_tokens = Some(12_345);
+        target.lx.chat.status.context_limit = Some(128_000);
+    }
+
+    slash::finish_model_selection(
+        &mut state,
+        pane,
+        ModelSelection {
+            provider: "p2".into(),
+            model: "m2".into(),
+            variant: None,
+        },
+    );
+    assert!(usage::usage_command(&mut state, pane));
+    state.effects.clear();
+
+    on_stream_finished(
+        &mut state,
+        &key,
+        &StopReason::Complete,
+        Usage {
+            input: Some(12_345),
+            ..Usage::default()
+        },
+        Usage {
+            input: Some(12_345),
+            ..Usage::default()
+        },
+        Default::default(),
+    );
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.status.input_tokens = Some(12_345);
+        target.lx.chat.status.context_limit = Some(128_000);
+    }
+    on_finish_ack(&mut state, &key, true);
+    let snapshot = state
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::RequestUsageSnapshot(req) => Some(req),
+            _ => None,
+        })
+        .expect("usage snapshot effect");
+    assert_eq!(snapshot.context_tokens, Some(12_345));
+    assert_eq!(snapshot.context_limit, Some(128_000));
+}
+
+#[test]
+fn report_drain_blocked_while_shell_running_or_pending_actions_queued() {
+    let mut state = ready_state("hello");
+    let pane = focus_pane(&state);
+    let key = start_stream(&mut state, pane, "sess-drain-guard");
+
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.import_full_text("!echo busy");
+    }
+    assert!(try_send(&mut state, pane));
+    assert!(usage::usage_command(&mut state, pane));
+    state.effects.clear();
+
+    on_stream_finished(
+        &mut state,
+        &key,
+        &StopReason::Complete,
+        Usage::default(),
+        Usage::default(),
+        Default::default(),
+    );
+    on_finish_ack(&mut state, &key, true);
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::DrainSubagentReports { .. })),
+        "队列 Shell 尚在运行时不得抢跑后台报告 drain"
+    );
+}

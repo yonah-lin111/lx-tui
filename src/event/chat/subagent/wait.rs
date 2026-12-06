@@ -354,6 +354,7 @@ fn collect_wait_all_targets(
     for handle in streams.subagents.values() {
         if handle.root_session == tree.root_session
             && handle.status == STATUS_RUNNING
+            && !handle.closed_without_report
             && !streams.user_stopped.contains(&handle.agent_id)
             && handle.child_session_id != key.session
             && crate::chat::agent::is_strict_descendant_path(&tree.caller_path, &handle.agent_path)
@@ -384,10 +385,11 @@ fn is_wait_all_candidate(
     }
     let user_stopped = streams.user_stopped.contains(&record.agent_id);
     let handle_running = !user_stopped
-        && streams
-            .subagents
-            .values()
-            .any(|handle| handle.agent_id == record.agent_id && handle.status == STATUS_RUNNING);
+        && streams.subagents.values().any(|handle| {
+            handle.agent_id == record.agent_id
+                && handle.status == STATUS_RUNNING
+                && !handle.closed_without_report
+        });
     let record_running = !user_stopped && record.status == STATUS_RUNNING;
     let has_queued = queue_states
         .get(&record.agent_id)

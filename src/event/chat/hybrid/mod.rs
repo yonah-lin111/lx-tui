@@ -236,8 +236,8 @@ pub(crate) struct HybridRuntimeStore {
     pub(crate) runs: HashMap<String, ExternalRunHandle>,
     /// 用户主动停止过的外部实例 ID（同原生 `streams.user_stopped`：对模型投影为 `status=stopped` + `stopped_by_user=true`）。
     pub(crate) user_stopped: std::collections::HashSet<String>,
-    /// 本进程内已脱离 `runs`（如 `Failed`/`Interrupted`/未交付即空闲回收的 `Completed`）但结果尚未被 `wait` 交付一次的实例 ID。
-    pub(crate) undelivered_terminal_runs: HashSet<String>,
+    /// 本进程内已脱离 `runs`（如 `Failed`/`Interrupted`/未交付即空闲回收的 `Completed`）但结果尚未被 `wait` 交付一次的实例（`agent_id -> parent_session`）。
+    pub(crate) undelivered_terminal_runs: HashMap<String, String>,
     /// 挂起中的 `wait` 等待任务（以 `wait_id` 为键）。
     pub(crate) pending_waits: HashMap<u64, PendingExternalWait>,
     /// 挂起中的外部权限审批（以 `(PaneId, call_id)` 为键，与 `ChatStreams.approvals` 完全独立）。

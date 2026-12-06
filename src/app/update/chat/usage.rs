@@ -69,6 +69,16 @@ pub fn usage_command(state: &mut AppState, pane: PaneId) -> bool {
 
 /// 立即校验非空会话并派发 `Effect::RequestUsageSnapshot`（供空闲 `/usage` 与轮末 FIFO 执行复用）。
 pub(crate) fn execute_usage_command_now(state: &mut AppState, pane: PaneId) -> bool {
+    execute_usage_command_with_context(state, pane, None)
+}
+
+/// 同 [`execute_usage_command_now`]，允许调用方传入覆盖的 `(context_tokens, context_limit)` 快照
+/// （用于轮末同批先提交 `Model` 切换再落 `Usage` 时保留刚结束轮次的上下文指标）。
+pub(crate) fn execute_usage_command_with_context(
+    state: &mut AppState,
+    pane: PaneId,
+    context_override: Option<(Option<u64>, Option<u64>)>,
+) -> bool {
     let request = {
         let Some(target) = state.pane_anywhere(pane) else {
             return false;
@@ -108,8 +118,10 @@ pub(crate) fn execute_usage_command_now(state: &mut AppState, pane: PaneId) -> b
         let message_id = message.id.clone();
         let end_turn = message.turn_index;
         let end_sequence = message.sequence;
-        let context_tokens = target.lx.chat.status.input_tokens;
-        let context_limit = target.lx.chat.status.context_limit;
+        let (context_tokens, context_limit) = context_override.unwrap_or((
+            target.lx.chat.status.input_tokens,
+            target.lx.chat.status.context_limit,
+        ));
         (
             session_id,
             message_id,

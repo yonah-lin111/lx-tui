@@ -787,8 +787,13 @@ pub fn apply_subagent_effects(
                             run.stopped_by_user = stopped;
                             changed = true;
                         }
-                        if run.parent_session_id == parent_session {
-                            let pending = !stopped && pending_agent_ids.contains(&run.agent_id);
+                        if stopped {
+                            if run.has_undelivered_report {
+                                run.has_undelivered_report = false;
+                                changed = true;
+                            }
+                        } else if run.parent_session_id == parent_session {
+                            let pending = pending_agent_ids.contains(&run.agent_id);
                             if run.has_undelivered_report != pending {
                                 run.has_undelivered_report = pending;
                                 changed = true;

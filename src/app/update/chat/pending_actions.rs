@@ -26,7 +26,10 @@ fn show_pane_toast(state: &mut AppState, pane: PaneId, message: impl Into<String
     );
 }
 
-/// 判断当前窗格是否处于主会话本地流式忙碌期（`Model` / `Permission` / `Usage` 需已有消息）。
+/// 判断当前窗格是否处于主会话本地流式忙碌期（`Model` / `Permission` / `Usage`）。
+///
+/// 首轮 `Committing` 阶段虽尚未回填消息，但 `BeginChatTurn` 已冻结模型与权限，
+/// 仍必须延迟入队以免前后端状态分裂。
 pub(crate) fn should_defer_session_action(state: &AppState, pane: PaneId) -> bool {
     state.pane_anywhere(pane).is_some_and(|target| {
         !target.lx.web_only
@@ -36,7 +39,11 @@ pub(crate) fn should_defer_session_action(state: &AppState, pane: PaneId) -> boo
                 .chat
                 .request
                 .is_busy_for_session(target.lx.chat.session_id.as_deref())
-            && !target.lx.chat.messages.is_empty()
+            && (!target.lx.chat.messages.is_empty()
+                || matches!(
+                    target.lx.chat.request,
+                    crate::app::state::RequestState::Committing { .. }
+                ))
     })
 }
 
@@ -255,6 +262,15 @@ pub(crate) fn recall_last(state: &mut AppState, pane: PaneId) -> bool {
 /// 遇到 `Shell` 时直接启动命令并立即 `break` 暂停推进，保留后续动作待该 Shell
 /// 终态触发 `on_user_shell_terminal` 时自动续推，严格保真排队顺序。
 pub(crate) fn flush_pending_actions(state: &mut AppState, pane: PaneId) -> bool {
+    // 轮末若同批连续执行 `Model -> Usage`，先保留刚结束轮次的上下文快照，
+    // 防止 `Model` 重置 `input_tokens` / 覆写 `context_limit` 导致紧随的 `Usage` 失真。
+    let pre_switch_context = state.pane_anywhere(pane).map(|target| {
+        (
+            target.lx.chat.status.input_tokens,
+            target.lx.chat.status.context_limit,
+        )
+    });
+    let mut model_switched_in_batch = false;
     let mut executed = false;
     loop {
         let ready = state.pane_anywhere(pane).is_some_and(|target| {
@@ -274,13 +290,18 @@ pub(crate) fn flush_pending_actions(state: &mut AppState, pane: PaneId) -> bool 
         executed = true;
         match action {
             PendingTurnAction::Model(pending) => {
-                super::slash_model::commit_pending_model_switch(state, pane, pending);
+                if super::slash_model::commit_pending_model_switch(state, pane, pending) {
+                    model_switched_in_batch = true;
+                }
             }
             PendingTurnAction::Permission { to_mode, .. } => {
                 super::permission_switch::commit_permission_selection_now(state, pane, to_mode);
             }
             PendingTurnAction::Usage => {
-                super::usage::execute_usage_command_now(state, pane);
+                let context_override = model_switched_in_batch
+                    .then_some(pre_switch_context)
+                    .flatten();
+                super::usage::execute_usage_command_with_context(state, pane, context_override);
             }
             PendingTurnAction::Shell { command, cwd, .. } => {
                 if super::user_shell::submit_command_directly(state, pane, command, cwd) {

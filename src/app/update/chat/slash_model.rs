@@ -153,6 +153,8 @@ pub(crate) fn commit_pending_model_switch(
         .from_selection
         .map(|sel| models.normalize_selection(sel));
     commit_model_switch_now(state, pane, &models, &normalized, Some(from_selection));
+    persist_default_model(state, &normalized);
+    super::remember_workspace_model(state, pane, &normalized);
     super::refresh_lx_status(state, pane);
     crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
     true
@@ -275,8 +277,6 @@ pub(crate) fn finish_model_selection(
     let normalized = models.normalize_selection(selection.clone());
     if super::pending_actions::should_defer_session_action(state, pane) {
         super::pending_actions::queue_model(state, pane, &models, &normalized);
-        persist_default_model(state, &normalized);
-        super::remember_workspace_model(state, pane, &normalized);
         super::refresh_lx_status(state, pane);
         crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
         return;

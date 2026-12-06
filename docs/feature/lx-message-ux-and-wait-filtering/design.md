@@ -1,14 +1,14 @@
 # `lx` 消息列表流图悬挂缩进、回到底部窄宽保底、`wait` 过滤与卡片精简设计文档
 
-> 状态：**已完成全部 7 项需求实现与端到端验证（待用户验收并确认是否合并至 `dev`）**
-> 关联文档：[task.md](task.md)
+> 状态：**已完成全部 7 项需求实现、端到端验证及代码评审 P1–P3 修复（待用户验收并确认是否合并至 `dev`）**
+> 关联文档：[task.md](task.md) · [review.md](review.md) · [verification.md](verification.md)
 > 目标目录：`docs/feature/lx-message-ux-and-wait-filtering/`
 
 ---
 
 ## 1. 背景与目标
 
-本次优化聚焦于 `src/ui/main_content/lx/` 及其关联事件/状态层的 5 项体验打磨（经与用户确认，右侧 `Todo` item 缩进本次不做修改）：
+本次优化聚焦于 `src/ui/main_content/lx/` 及其关联事件/状态层的 7 项体验打磨（首期 5 项 + 增补需求六/七合并演进为统一有序待生效队列；经与用户确认，右侧 `Todo` item 缩进本次不做修改）：
 
 1. **消息列表箭头与树形分支前缀悬挂缩进（`src/ui/markdown_render/`）**：
    - **现状**：`markdown_render.rs` 仅给列表项（`• ` / `1. ` / `[ ] `）和引用（`> `）设置了悬挂缩进 `hang`；普通段落行、列表内流图续行以及围栏拆壳后的非框图流图（`diagram::render_unwrapped_diagram`）均构造 `hang = 0`，软折续行直接顶回第 0 列（或退回列表 `cont_indent`，压在 `├─>` / `└─>` / `->` 正下方），破坏逻辑链与树形回复的可读性。
@@ -393,14 +393,15 @@ struct BarLayout {
    /// - `wait` 结算返回该 agent 后置 `true`。
    pub(crate) wait_result_delivered: bool,
    ```
-2. **`HybridRuntimeStore`（`src/event/chat/hybrid/mod.rs`）新增集合**：
+2. **`HybridRuntimeStore`（`src/event/chat/hybrid/mod.rs`）新增映射**：
    ```rust
    /// 本次进程生命周期内已脱离 `runs`（如 `Failed` / `Interrupted` / `user_stopped` / 空闲自动关闭）
-   /// 但终态结果尚未被 `hybrid_agent(action="wait")` 交付一次的 `agent_id` 集合。
-   /// - `finalize_removed_handle`（除 `Cancelled` 外）插入；
+   /// 但终态结果尚未被 `hybrid_agent(action="wait")` 交付一次的外部实例（`agent_id -> parent_session`）。
+   /// - `finalize_removed_handle`（除 `Cancelled` 外）写入 `(agent_id, parent_session)`；
    /// - `wait` 结算交付后移除；
-   /// - `resume` 恢复为 `Idle`（尚未 `send`）时移除；`send` 后走句柄 `wait_result_delivered = false`。
-   pub(crate) undelivered_terminal_runs: HashSet<String>,
+   /// - `handle_cancel_external_agents` 在会话删除/全窗格关闭时按 `parent_session == session_id` 清理，防止跨会话泄漏或重开串味；
+   /// - `resume` 仅在非活跃/DB 重建句柄时初始化 `wait_result_delivered = true`；已存活 `Idle` 句柄的幂等快速路径保持原有交付标志不变，避免误吞未交付结果。
+   pub(crate) undelivered_terminal_runs: HashMap<String, String>,
    ```
 3. **跨进程重启语义**：
    - 应用重启后重新打开历史会话时，`streams.hybrid.runs` 为空且 `undelivered_terminal_runs` 为空，历史 DB 中已结束的外部实例天然不会被空 `targets` 的 `wait` 再次捞出（旧历史记录仍可通过 `list` 查看或显式 `targets` / `resume`+`send` 重新唤醒使用）。
@@ -425,7 +426,7 @@ struct BarLayout {
 
 1. **`src/event/chat/hybrid/wait.rs`**：
    - 重写 `collect_all_session_targets(streams, parent_session, db_records)`：
-     - 收集 `streams.hybrid.runs` 中 `parent_session` 匹配且 `h.status == ExternalAgentStatus::Running || !h.wait_result_delivered` 的句柄（按 `(started_at_ms, agent_id)` 排序）；
+     - 收集 `streams.hybrid.runs` 中 `parent_session` 匹配且 `h.status == ExternalAgentStatus::Running || !h.wait_result_delivered` 的句柄（按 `(started_at_ms, agent_id)` 排序；注：常规串行工具调度下 `spawn` 完成并落入 `runs` 后才会向模型返回 `agent_id`，故不单独扫 `pending_spawns`）；
      - 补充 `streams.hybrid.undelivered_terminal_runs` 中属于当前 `parent_session` 且非 `Cancelled` 的 DB 记录；
      - **不再**把 `runs` 中 `Idle && wait_result_delivered == true` 的句柄或全部历史 `db_records` 盲目捞出。
    - 在 `wait(...)` 立即结算与 `handle_wait_ready(...)` 异步结算处：
@@ -580,7 +581,7 @@ struct BarLayout {
      - External (`hybrid_agent`)：更新/新增 `src/event/chat/hybrid/tests/` 与 `src/app/update/chat/hybrid` 单测，覆盖：`spawn` 运行中纳入、首轮完成未交付纳入、交付一次后再次 `wait` 被过滤、仅 `resume`（idle）被过滤、`resume` + `send` 重新纳入、过滤为空立即返回 `agents: []`、显式 `targets` 仍可查旧实例、运行期 `wait` 卡片不填已交付 `Idle` 实例。
    - **需求四**：更新 `src/ui/main_content/lx/history/tool/plan.rs` 及 `tool/tests/command_cards.rs` 单测，断言 Plan 卡片不再包含 `explanation` 文案，标题进度与步骤列表完整。
    - **需求五**：更新 `model_switch` / `permission_switch` / `cwd_switch` 及 `ui::text` 相关单测，断言多次合并卡标题无 `xN`、跃迁行仅为 `switched a -> b`、回环显示 `switched a -> a`、折叠正文保留末条 `injected_prompt`。
-   - **需求六（增补）**：覆盖流式期间 `/model` 与 `Ctrl+T` 暂存 `PendingModelSwitch`、中途覆盖与回退无痕取消、不向消息列表挂底卡片、`Esc` 不误撤待生效切换、`PermissionSwitch` 流中即时生效但卡片暂缓挂底并由 `steer_strip` 独立排布（`Model` / `Permission` 位于 `Steering` 上方且互不挤占额度）、以及轮末（Complete / Failed / Interrupted / AI Web / `on_turn_failed`）统一提交落卡。
+   - **需求六/七（增补与升级）**：覆盖流式期间 `/model`、`Ctrl+T`、`/permission`、`/usage`、`!cmd` 统一入队 `Lx.pending_actions`（首轮 `Committing` 同样延迟入队）、原位覆盖与回退无痕取消、`Model` 偏好持久化延后至轮末真正提交时（`Esc` 撤回零磁盘污染）、`steer_strip` 独立排布与多条序号对齐、`Esc` 按「`Steering` LIFO → `pending_actions` LIFO → 双击停止」依次撤销、轮末 FIFO 执行（含 `Model -> Usage` 上下文快照保真、`Shell` 拒发/终态续推与后台报告 drain 互斥守卫）。
 
 2. **工程门禁**：
    - `cargo fmt --check`（及 `cargo fmt`）
@@ -590,7 +591,9 @@ struct BarLayout {
 
 ---
 
-## 10. 需求六详细设计（增补）：流式期间模型与权限切换独立待生效提示（参考 `steer_strip` 槽位）
+## 10. 需求六详细设计（Phase 7 历史方案，已由第 11 节 Phase 8 统一队列取代）
+
+> **演进说明**：本节记录 Phase 7 初版设计（独立 `LxModelSwitch.pending`、流中权限即时生效、`Esc` 不撤待生效切换）。在后续 Phase 8（第 11 节）中已全面升级为统一有序队列 `Lx.pending_actions: Vec<PendingTurnAction>`（`Model`/`Permission`/`Usage`/`Shell` 全部延迟生效且支持 `Esc` LIFO 依次撤销），当前代码以**第 11 节**为准。
 
 ### 10.1 背景与痛点
 
@@ -645,7 +648,7 @@ struct BarLayout {
 
 ### 11.1 统一数据模型：`PendingTurnAction`
 
-在 `src/app/state/lx/chat.rs`（或独立轻量模块 `src/app/state/lx/pending_action.rs`，避免撑大 `lx/chat.rs`）中定义：
+在独立轻量模块 `src/app/state/lx/pending_action.rs` 中定义：
 
 ```rust
 /// 流式输出期间入队的待生效会话动作（按触发先后 FIFO 排布，与 `pending_steers` 完全独立）。
@@ -668,16 +671,17 @@ pub enum PendingTurnAction {
 }
 ```
 
-挂载位置：`LxChat`（或 `Lx` 顶层字段 `pub pending_actions: Vec<PendingTurnAction>`），在 `reset_session_view` / 新建会话 / 加载会话 / 删除会话时清空。
+挂载位置：`Lx` 顶层字段 `pub pending_actions: Vec<PendingTurnAction>`，在新建会话 / 加载会话 / 加载失败复位 / 删除会话 / 切离本地聊天模式 / 轮次保存失败时清空。
 
 ### 11.2 入队、原位合并、反悔出队与去重规则
 
-触发条件：当前窗格为本地聊天且主会话忙碌（`lx.chat.request.is_busy_for_session(session_id.as_deref())`，其中 `Model`/`Permission`/`Usage` 要求已有消息，`Shell` 只要 `!web_only && request.is_busy()` 即可入队）：
+触发条件：当前窗格为本地聊天且主会话忙碌（`should_defer_session_action` 覆盖已有消息的活跃流式期以及首轮 `RequestState::Committing`，其中 `Usage` 仍额外要求已有持久化消息；`should_defer_shell_action` 只要 `!web_only && entry.uses_local_chat() && request.is_busy()` 即可入队）：
 
 1. **`Model`（`/model` / `Ctrl+T`）**：
    - 基准模型为当前冻结模型 `active = lx.chat.effective_selection(&models)`；
    - 若目标 == `active`：移除队列中已有的 `PendingTurnAction::Model(_)`（若有）并弹窗格内 Toast `Reverted to current model`；
-   - 否则：若队列中已有 `PendingTurnAction::Model(existing)`，**原位更新** `existing.to_selection` / `existing.to_label`（保持排队位置与最初 `from_*` 不变）；否则 `push(PendingTurnAction::Model(...))` 到队尾；弹窗格内 Toast `Model queued for next turn: <to>`。
+   - 否则：若队列中已有 `PendingTurnAction::Model(existing)`，**原位更新** `existing.to_selection` / `existing.to_label`（保持排队位置与最初 `from_*` 不变）；否则 `push(PendingTurnAction::Model(...))` 到队尾；弹窗格内 Toast `Model queued for next turn: <to>`；
+   - `default_model`、`recent_models` 与工作区默认模型持久化延后至轮末 `commit_pending_model_switch` 真正落地时写入，确保流中 `Esc` 撤销或切回原模型零磁盘/偏好污染；
    - 面板/快捷键读基准：`/model` 打开与 `Ctrl+T` 循环思考等级时，优先读取队列中已有 `PendingTurnAction::Model.to_selection`。
 2. **`Permission`（`/permission` / `/sandbox`）**：
    - 改为**延迟生效**（与 `Model` 完全对称，流中不修改 `lx.sandbox_mode`、不写库、不插 `PermissionSwitchNoticeView`）；
@@ -727,12 +731,13 @@ pub enum PendingTurnAction {
 
 ### 11.5 轮末按 FIFO 顺序依次执行
 
-本轮回到 `RequestState::Idle` 时（`steer::on_finish_ack` 成功、`mod.rs::on_turn_failed`、`mod.rs::on_stream_finished` AI Web 分支），在派发下一轮（`promote_after_finish` / `drain_queue` / `request_report_drain_if_idle`）之前调用 `flush_pending_turn_actions(state, pane)`：
+本轮回到 `RequestState::Idle` 时（`steer::on_finish_ack` 成功、`mod.rs::on_turn_failed`、`mod.rs::on_stream_finished` AI Web 分支），在派发下一轮（`promote_after_finish` / `drain_queue` / `request_report_drain_if_idle`）之前调用 `pending_actions::flush_pending_actions(state, pane)`：
 
-- 按 FIFO 顺序逐项取出队列头部执行：
-  - `Model(pending)` → 一次性提交 `chat.selection`、`ModelSwitchNoticeView`（单跳 `a -> b`）与 `Effect::SetChatSessionModel`；
-  - `Permission { from_mode, to_mode }` → 立即调用 `apply_permission_selection` 落地沙箱模式、`PermissionSwitchNoticeView` 与 `Effect::PersistSandboxMode`；
-  - `Usage` → 调用 `usage_command`（此时本轮终态数据已写入 DB，生成包含完整本轮数据的 `◆ Usage` 卡片）；
-  - `Shell { full_text, cwd, .. }` → 执行首条 `Shell`（直接提交 `submit_queued_shell`）；若队内还有后续项（包括多条 `Shell` 或排在 `Shell` 后的动作），保留在 `pending_actions` 头部，待该 `Shell` 进程结束触发 `on_user_shell_terminal` 时自动继续按 FIFO 推进剩余 `pending_actions`！
+- 按 FIFO 顺序逐项 `remove(0)` 取出队列头部执行（启动前先捕获当前刚结束轮次的 `(input_tokens, context_limit)` 快照）：
+  - `Model(pending)` → 一次性提交 `commit_pending_model_switch`（含 `chat.selection`、`ModelSwitchNoticeView`、`Effect::SetChatSessionModel` 及 `default_model`/工作区偏好持久化）；
+  - `Permission { to_mode, .. }` → 调用 `permission_switch::commit_permission_selection_now` 落地沙箱模式、`PermissionSwitchNoticeView` 与 `Effect::PersistSandboxMode`；
+  - `Usage` → 调用 `usage::execute_usage_command_with_context`（若同批前方刚提交过 `Model`，沿用切换前捕获的本轮上下文快照生成准确的 `◆ Usage` 卡片）；
+  - `Shell { command, cwd, .. }` → 调用 `user_shell::submit_command_directly` 立即启动命令并 `break` 暂停推进，队列中其后的剩余项保留在 `pending_actions` 中，待该 Shell 终态（含 `on_user_shell_rejected` 拒发路径）触发 `on_user_shell_terminal` 时自动继续按 FIFO 推进；
+- **并发互斥保护**：`request_report_drain_if_idle`、`parent_idle` 与 `compact_command` 均检查 `!has_running_shell() && pending_actions.is_empty()`（报告 drain 同时检查 `pending_steers.is_empty()`），防止队列 `Shell` 运行中子 agent 报告或 `/compact` 抢跑。
 
 > **顺序保真**：如果用户流中依次排了 `1. Model -> 2. Shell(!cargo test) -> 3. Usage`，则轮末先完成 Model 切换并启动 `!cargo test`，等 `!cargo test` 结束再继续落 `Usage`；若是 `1. Model -> 2. Permission -> 3. Usage`（全为非阻塞瞬时动作），轮末一次性全部按序落地！

@@ -38,7 +38,7 @@ mod viewport_anchor;
 use super::*;
 use crate::app::state::{
     AppState, CardTarget, LxChat, ModelPickerStage, ModelsSnapshot, RequestKey, RequestState,
-    SlashPanel,
+    SlashPanel, ToolStatus,
 };
 use crate::chat::events::{ChatDelta, PartDelta, PartKind, StopReason};
 use crate::config::ai::{

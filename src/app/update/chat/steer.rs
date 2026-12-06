@@ -380,13 +380,16 @@ pub fn on_finish_ack(
                 // Esc 停止或失败：未生效 steer 退回输入框，不自动发送。
                 restore_pending_to_input(state, key.pane);
             }
-            // 模型轮次结束后按 FIFO 分派排队项（忙时 Tab 排队的 shell 在这里开始）。
-            super::user_shell::on_user_shell_terminal(state, key.pane);
-            // 没有用户提交占位时，才允许后台报告自动起轮。用户输入优先。
-            super::request_report_drain_if_idle(state, key.pane);
+            if !blocked_by_shell {
+                // 模型轮次结束后按 FIFO 分派排队项（忙时 Tab 排队的 shell 与后台报告 drain 都在这里推进）。
+                super::user_shell::on_user_shell_terminal(state, key.pane);
+            }
         }
     } else {
-        // Finishing（保存失败）：保留内存 partial，不能伪装成可恢复历史。
+        // Finishing（保存失败）：保留内存 partial，不能伪装成可恢复历史，同时清理滞留待生效动作。
+        if let Some(target) = state.pane_mut_anywhere(key.pane) {
+            target.lx.pending_actions.clear();
+        }
         restore_pending_to_input(state, key.pane);
         show_lx_hint(
             state,

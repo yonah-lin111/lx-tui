@@ -27,6 +27,9 @@ impl RunCardSnapshot {
     /// 空 `targets` `wait_agent` 新补入卡片的判定：
     /// 仅纳入正在运行、有排队输入或存在尚未投递给当前调用者报告的严格后代。
     fn is_wait_all_candidate(&self, caller_path: &str) -> bool {
+        if self.status == "stopped" {
+            return false;
+        }
         let is_running = self.status == "running";
         let is_direct_child = crate::chat::agent::path_depth(&self.agent_path)
             == crate::chat::agent::path_depth(caller_path).saturating_add(1);

@@ -324,7 +324,10 @@ impl ExecSubagentPool {
                     {
                         return false;
                     }
-                    let is_running = self.running.contains_key(&record.agent_id)
+                    let is_running = self
+                        .running
+                        .get(&record.agent_id)
+                        .is_some_and(|handle| !handle.closed_without_report)
                         || record.status == STATUS_RUNNING;
                     let has_queued = queues
                         .get(&record.agent_id)
@@ -338,7 +341,8 @@ impl ExecSubagentPool {
                 .collect();
             // 防竞态：补充仅在内存运行但尚未出现在 DB 列表里的严格后代。
             for handle in self.running.values() {
-                if handle.child_session_id != self.parent_session_id
+                if !handle.closed_without_report
+                    && handle.child_session_id != self.parent_session_id
                     && crate::chat::agent::is_strict_descendant_path(
                         &caller_path,
                         &handle.agent_path,

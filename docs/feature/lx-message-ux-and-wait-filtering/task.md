@@ -1,7 +1,7 @@
 # 任务执行清单：`lx` 消息列表流图悬挂缩进、回到底部窄宽保底、`wait` 过滤与卡片精简
 
-> 状态：**Phase 1–8 已全部完成并通过端到端验证（待用户验收并确认是否合并至 `dev`）**
-> 关联设计文档：[design.md](design.md)
+> 状态：**Phase 1–9（含代码评审 P1–P3 修复）已全部完成（待用户验收并确认是否合并至 `dev`）**
+> 关联设计文档：[design.md](design.md) · 评审报告：[review.md](review.md) · 验证报告：[verification.md](verification.md)
 > 纪律：生产单文件严格 ≤ 1000 行；生产代码禁止 `unwrap()` / `expect()`；TUI 用户可见文案保持全英文；不改动数据库 `SCHEMA_VERSION`；**本次不修改 `src/ui/right_panel/todo/`**。
 
 ---
@@ -162,7 +162,9 @@
 
 ---
 
-## Phase 7：需求六（增补）—— 流式期间模型与权限切换独立待生效提示（参考 `steer_strip`）
+## Phase 7：需求六（增补，历史迭代 —— 已由 Phase 8 统一队列架构取代）
+
+> 注：Phase 7 的独立 `LxModelSwitch.pending`、流中权限即时生效与 `Esc` 不撤规则已在 Phase 8 中统一升级为 `Lx.pending_actions: Vec<PendingTurnAction>`（四类动作延迟生效 + `Esc` LIFO 撤销）。以下保留历史完成记录。
 
 ### 7.1 待生效模型切换状态与延迟提交
 - [x] 修改 `src/app/state/lx/model_switch.rs`：
@@ -198,11 +200,11 @@
 ## Phase 8：需求七（升级）—— 统一有序待生效队列（Model / Permission / Usage / `!cmd`）与 `Esc` 依次撤销
 
 ### 8.1 `PendingTurnAction` 状态与文案常量
-- [x] 新建 `src/app/state/lx/pending_action.rs`（挂载于 `src/app/state/lx.rs` 与 `Lx.pending_actions: Vec<PendingTurnAction>`，并在 `new_session` / `on_session_loaded_full` / `on_session_deleted` 中清空），移除冗余的独立 `LxModelSwitch.pending` 字段或作为统一载体内嵌 `PendingModelSwitch`；
+- [x] 新建 `src/app/state/lx/pending_action.rs`（挂载于 `src/app/state/lx.rs` 与 `Lx.pending_actions: Vec<PendingTurnAction>`，并在 `new_session` / `on_session_loaded_full` / `on_session_deleted` / 切离本地聊天 / 加载失败复位中清空），移除独立的 `LxModelSwitch.pending` 字段；
 - [x] 在 `src/ui/text/chat.rs`（由 `src/ui/text.rs` re-export）补充全英文常量：`LX_PENDING_USAGE_LABEL = "Usage"`、`LX_PENDING_USAGE_HINT = "Show after turn"`、`LX_PENDING_SHELL_LABEL = "Shell"`、队列折叠文案 `lx_pending_actions_more(n)` 及各入队/撤销 Toast 文案。
 
 ### 8.2 四类动作入队、原位合并、FIFO 轮末执行与 `Esc` LIFO 撤销
-- [x] 新建 `src/app/update/chat/pending_actions.rs`：实现统一入队助手（`queue_model` / `queue_permission` / `queue_usage` / `queue_shell`）、`recall_last_pending_action`（LIFO 撤销，撤 `Shell` 时回显输入框，全部弹对应窗格内 Toast）与 `flush_pending_actions`（FIFO 轮末按序执行，遇 `Shell` 暂停等 `on_user_shell_terminal` 续推）；
+- [x] 新建 `src/app/update/chat/pending_actions.rs`：实现统一入队助手（`queue_model` / `queue_permission` / `queue_usage` / `queue_shell`）、`pending_actions::recall_last`（LIFO 撤销，撤 `Shell` 时回显输入框，全部弹对应窗格内 Toast）与 `flush_pending_actions`（FIFO 轮末按序执行，遇 `Shell` 暂停等 `on_user_shell_terminal` 续推）；
 - [x] 改造 `slash_model.rs`、`thinking.rs`、`slash.rs`、`permission_switch.rs`、`usage.rs`、`user_shell.rs`：流式期间四类动作统一走 `pending_actions` 入队（`Permission` 改为延迟生效；`/permission` 面板高亮优先读待生效权限）；
 - [x] 改造 `stop.rs::escape_stop`：按「`Steering` LIFO → `pending_actions` LIFO → 双击停止待命」依次撤销；
 - [x] 改造 `steer.rs::on_finish_ack`、`mod.rs::on_turn_failed`、`mod.rs::on_stream_finished`（AI Web）与 `user_shell.rs::on_user_shell_terminal`：在回 `Idle` / Shell 终态后推进 `flush_pending_actions`；
@@ -215,3 +217,24 @@
 - [x] 补充全面单元测试覆盖四类动作按序排队、原位覆盖、反悔出队、`Esc` 依次 LIFO 撤销（先 `Steering` 再队列 3→2→1，撤 `Shell` 回显输入框）、轮末 FIFO 执行（含 `Shell` 串行阻塞后续动作）与 `steer_strip` 单条/多条序号排版；
 - [x] 升级 `tests/lx_message_ux_and_wait_filtering_verify.rs`（V12/V13 覆盖流中 `Model + Permission + Usage + !cmd + Steering` 全量排队、序号显示、连续按 `Esc` 依次撤销与释放流后按序落地）；
 - [x] 更新 `docs/feature/lx-message-ux-and-wait-filtering/verification.md` 并执行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、测试与逐任务提交。
+
+---
+
+## Phase 9：代码评审与 P1–P3 问题修复（`review.md`）
+
+- [x] P1-1：`slash_model.rs` 将 `persist_default_model` / `remember_workspace_model` 延后至 `commit_pending_model_switch`，`Esc` 撤回待生效模型切换零磁盘/偏好污染；
+- [x] P1-2：`user_shell.rs::on_user_shell_rejected` 补调 `on_user_shell_terminal`，防止 DB 预登记失败卡死 `pending_actions`；
+- [x] P1-3：`request_report_drain_if_idle` 与 `parent_idle` 补全 `!has_running_shell() && pending_actions.is_empty() && pending_steers.is_empty()` 守卫，并消除 `on_finish_ack` 重复调用；
+- [x] P1-4：`diagram/mod.rs` 的 `is_box_frame_line` / `is_box_frame_line_relaxed` 优先排除 `hang_prefix::parse_tree_hang_prefix` 命中行，修复多层竖干与含 `|` 流图行悬挂缩进；
+- [x] P1-5：`timeline.rs` 遇到 `streaming_seq` 暂缓的无 `message_id` Hook 时截断 `HookGroup`，避免从切片漏回渲染；
+- [x] P1-6：`history/cache/signature.rs` 哈希完整 `streaming_seq`，修复 `Streaming -> Finishing` 缓存不失效；
+- [x] P1-7：`HybridRuntimeStore.undelivered_terminal_runs` 升级为 `HashMap<String, String>`（`agent_id -> parent_session`）并在 `handle_cancel_external_agents` 按会话清理；
+- [x] P2-1：`flush_pending_actions` 同批 `Model -> Usage` 保留切换前本轮上下文快照传入 `execute_usage_command_with_context`；
+- [x] P2-2：`should_defer_session_action` 覆盖首轮 `RequestState::Committing`；
+- [x] P2-3：`compact_command`、`db/service/chat_load.rs` 与 `on_finish_ack(..., false)` 补齐 `pending_actions` 防护与清理；
+- [x] P2-4：`history/model_switch.rs` 多条合并且首条缺失 `from_label` 时输出 `switched -> <target>` 不回退中间模型；
+- [x] P2-5：`history/cache.rs` 将 `HOOK_EVENT_SLOT_BLOCK` 改为独立哨兵值 `usize::MAX - 11`；
+- [x] P2-6：`subagent/mod.rs` 对全部 `stopped` 后代统一抑制 `has_undelivered_report`，`subagent_cards.rs` 排除 `status == "stopped"`；
+- [x] P2-7：`hybrid/spawn_resume.rs` 已存活 `Idle` 句柄幂等快速路径保持 `wait_result_delivered` 不变；
+- [x] P2-8：从 `src/app/update/chat/mod.rs` 拆出 `tool_ack.rs` 使主文件 ≤ 1000 行，并同步修订 `design.md` / `task.md`；
+- [x] P3-1 – P3-4：修复 `steer_strip` 高度裁剪 `+N more`、`hang_prefix::starts_with_tree_or_arrow` 口径、Subagent `!handle.closed_without_report` 守卫、`render_preview_diagram` 悬挂缩进与 `RunningHook` 单行净化。

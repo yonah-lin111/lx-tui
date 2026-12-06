@@ -309,7 +309,7 @@ fn collect_all_session_targets(
         if streams
             .hybrid
             .undelivered_terminal_runs
-            .contains(&record.agent_id)
+            .contains_key(&record.agent_id)
             && ExternalAgentStatus::parse(&record.status) != Some(ExternalAgentStatus::Cancelled)
             && !targets.contains(&record.agent_id)
         {
@@ -347,7 +347,12 @@ fn mark_wait_delivered(
             stream::broadcast_external_run_update(state, pane, parent_session, view);
             changed = true;
         }
-        if streams.hybrid.undelivered_terminal_runs.remove(id) {
+        if streams
+            .hybrid
+            .undelivered_terminal_runs
+            .remove(id)
+            .is_some()
+        {
             cleared_ids.push(id.clone());
         }
     }

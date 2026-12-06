@@ -123,7 +123,7 @@ pub(crate) fn draw(grid: &mut Grid, rect: Rect, lx: &Lx) {
     }
     let avail_rows = usize::from(rect.height);
     let actions_total = avail_rows.min(actions.len()).min(MAX_PENDING_ACTIONS);
-    let actions_more = actions.len() > MAX_PENDING_ACTIONS && actions_total == MAX_PENDING_ACTIONS;
+    let actions_more = actions.len() > actions_total && actions_total > 0;
     let action_rows_count = if actions_more {
         actions_total - 1
     } else {
@@ -140,7 +140,7 @@ pub(crate) fn draw(grid: &mut Grid, rect: Rect, lx: &Lx) {
     let steer_budget = avail_rows.saturating_sub(actions_total);
     let steer_total = steer_budget.min(pending.len()).min(MAX_VISIBLE);
     // 超过可见条数时最后一行改画汇总，保证不无限挤占历史。
-    let more = pending.len() > MAX_VISIBLE && steer_total == MAX_VISIBLE;
+    let more = pending.len() > steer_total && steer_total > 0;
     let steer_rows = if more { steer_total - 1 } else { steer_total };
 
     // 统一所有可见行（动作行 + Steering）的左标签对齐列宽：按最宽标签对齐正文起点。

@@ -492,7 +492,6 @@ pub(crate) fn resume(
             if handle.status == ExternalAgentStatus::Idle {
                 handle.idle_since = Some(std::time::Instant::now());
                 handle.idle_seq = idle_seq;
-                handle.wait_result_delivered = true;
             }
             streams.hybrid.undelivered_terminal_runs.remove(&agent_id);
             let _ = reply.send(Ok(HybridOutcome::Resumed {

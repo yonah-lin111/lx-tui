@@ -419,7 +419,7 @@ impl ActivityLabel<'_> {
         match self {
             Self::Compacting => text::chat::COMPACTING_LABEL.to_string(),
             Self::WebReporting => text::detail::LX_REPORT_GENERATING.to_string(),
-            Self::RunningHook(msg) => msg.clone(),
+            Self::RunningHook(msg) => text::chat::single_line_label(msg).into_owned(),
             Self::Reconnecting(label) => label.clone(),
             Self::Todo(todo) => (*todo).to_string(),
             Self::Thinking => text::chat::THINKING_LABEL.to_string(),
