@@ -1,6 +1,6 @@
 # `lx` 消息列表流图悬挂缩进、回到底部窄宽保底、`wait` 过滤与卡片精简设计文档
 
-> 状态：**增补需求七（流式期间统一有序待生效队列：Model / Permission / Usage / !cmd，带序号与 Esc 依次撤销）实施中**
+> 状态：**已完成全部 7 项需求实现与端到端验证（待用户验收并确认是否合并至 `dev`）**
 > 关联文档：[task.md](task.md)
 > 目标目录：`docs/feature/lx-message-ux-and-wait-filtering/`
 

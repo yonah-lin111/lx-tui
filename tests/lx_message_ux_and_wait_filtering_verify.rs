@@ -1,6 +1,7 @@
-//! Real PTY E2E verification tests (V1–V7) for `lx` message UX, narrow jump-to-bottom,
+//! Real PTY E2E verification tests (V1–V8) for `lx` message UX, narrow jump-to-bottom,
 //! Plan card cleanup, single-hop merged switch cards, `wait_agent` filtering,
-//! and streaming model/permission switch deferral into `steer_strip`.
+//! streaming ordered pending actions (`Model`/`Permission`/`Usage`/`Shell`) in `steer_strip`,
+//! LIFO `Esc` recall, and FIFO post-turn execution.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -1169,7 +1170,7 @@ fn handle_controlled_stream_connection(
     let _ = stream.flush();
 
     if let Some(rx) = rx {
-        let _ = rx.recv_timeout(Duration::from_secs(10));
+        let _ = rx.recv_timeout(Duration::from_secs(30));
     }
 
     let c2 = json!({ "choices": [{ "delta": { "content": final_chunk } }] });
@@ -1183,13 +1184,21 @@ fn handle_controlled_stream_connection(
     let _ = stream.shutdown(Shutdown::Both);
 }
 
+fn has_line_with(screen: &str, left: &str, right: &str) -> bool {
+    screen
+        .lines()
+        .any(|line| line.contains(left) && line.contains(right))
+}
+
 #[test]
 fn v7_pty_streaming_model_and_permission_switch_show_in_strip_then_settle() {
     let env = IsolatedEnv::new("v7-stream-switch");
     let mut server = ControlledStreamServer::start("STREAMING_ALPHA_BODY ", "STREAM_FINISHED_OK");
     env.write_ai_config_with_variants(&server.base_url);
 
-    let app = PtyApp::spawn_chat(&env, 100, 34);
+    // Use a tall viewport (52 rows) so STREAM_FINISHED_OK plus all 4 settled cards
+    // (Usage + Shell + Model switched + Permission switched) remain simultaneously visible.
+    let app = PtyApp::spawn_chat(&env, 100, 52);
     app.must_wait("Model Alpha");
     app.must_wait("Workspace Write");
 
@@ -1197,104 +1206,211 @@ fn v7_pty_streaming_model_and_permission_switch_show_in_strip_then_settle() {
     app.send(b"start streaming\r");
     app.must_wait("STREAMING_ALPHA_BODY");
 
-    // 1. Mid-stream Ctrl+T cycles thinking variant (low -> high) into `steer_strip` without
-    //    hanging a `◆ Model switched` card under the streaming body.
+    // 1. Ctrl+T -> Model queued (single item: unnumbered `Model`, no `1. Model`).
+    let model_detail = "Model Alpha (low) -> Model Alpha (high)";
+    let perm_detail = "Workspace Write -> Read Only";
+    let numbered_model = format!("1. {}", text::LX_PENDING_MODEL_LABEL);
+    let numbered_perm = format!("2. {}", text::LX_PENDING_PERMISSION_LABEL);
+    let numbered_usage = format!("3. {}", text::LX_PENDING_USAGE_LABEL);
+    let numbered_shell = format!("4. {}", text::LX_PENDING_SHELL_LABEL);
+
     app.send(b"\x14");
-    app.must_until("pending Model row in steer_strip", |s| {
-        s.lines().any(|line| {
-            line.contains(text::LX_PENDING_MODEL_LABEL)
-                && line.contains("Model Alpha (low) -> Model Alpha (high)")
-        })
+    app.must_until("single unnumbered Model row in steer_strip", |s| {
+        has_line_with(s, text::LX_PENDING_MODEL_LABEL, model_detail) && !s.contains(&numbered_model)
     });
 
-    // 2. Mid-stream `/permission` opens picker (default Workspace Write) -> Up selects Read Only
-    //    -> Enter commits permission switch, which displays in `steer_strip` instead of history.
+    // 2. `/permission` -> Read Only -> 2 queued items switch to `1. Model` and `2. Permission`.
     app.send(b"/permission");
     app.must_wait(text::LX_PERMISSION_COMMAND_DESC);
     app.send(b"\r");
     app.must_wait(text::LX_PERMISSION_READ_ONLY_DESC);
     app.send(b"\x1b[A");
     app.send(b"\r");
-    app.must_until("pending Permission row in steer_strip", |s| {
-        s.lines().any(|line| {
-            line.contains(text::LX_PENDING_PERMISSION_LABEL)
-                && line.contains("Workspace Write -> Read Only")
-        })
+    app.must_until("numbered 1. Model and 2. Permission in steer_strip", |s| {
+        has_line_with(s, &numbered_model, model_detail)
+            && has_line_with(s, &numbered_perm, perm_detail)
+    });
+
+    // 3. `/usage\r` -> `3. Usage` with `Show after turn`.
+    app.send(b"/usage");
+    app.must_wait(text::LX_USAGE_COMMAND_DESC);
+    app.send(b"\r");
+    app.must_until("3. Usage row in steer_strip", |s| {
+        has_line_with(s, &numbered_usage, text::LX_PENDING_USAGE_HINT)
+    });
+
+    // 4. `!echo QUEUED_SHELL_OK\r` -> `4. Shell` with `!echo QUEUED_SHELL_OK`.
+    app.send(b"!echo QUEUED_SHELL_OK\r");
+    app.must_until("4. Shell row in steer_strip", |s| {
+        has_line_with(s, &numbered_shell, "!echo QUEUED_SHELL_OK")
     });
 
     let mid_stream = app.screen();
     assert!(
-        !mid_stream.contains("◆ Model switched") && !mid_stream.contains("◆ Permission switched"),
-        "switch cards must NOT hang under the streaming body mid-turn:\n{mid_stream}"
+        !mid_stream.contains("◆ Model switched")
+            && !mid_stream.contains("◆ Permission switched")
+            && !mid_stream.contains("◆ Usage")
+            && !mid_stream.contains("$ echo QUEUED_SHELL_OK"),
+        "queued actions must NOT settle into history mid-turn:\n{mid_stream}"
+    );
+    assert!(
+        !mid_stream
+            .lines()
+            .any(|line| line.contains("QUEUED_SHELL_OK") && !line.contains(&numbered_shell)),
+        "QUEUED_SHELL_OK must only appear in the pending Shell row mid-turn:\n{mid_stream}"
     );
 
-    // 3. Mid-stream steer queues alongside Model & Permission rows without crowding them out;
-    //    single Esc recalls the steer to the input box while keeping Model & Permission intact.
+    // 5. Steer message queues alongside all 4 pending actions (5 distinct rows total).
     app.send(b"extra steer note\r");
-    app.must_until("Steering + Model + Permission all visible together", |s| {
-        let has_model = s.lines().any(|line| {
-            line.contains(text::LX_PENDING_MODEL_LABEL)
-                && line.contains("Model Alpha (low) -> Model Alpha (high)")
-        });
-        let has_perm = s.lines().any(|line| {
-            line.contains(text::LX_PENDING_PERMISSION_LABEL)
-                && line.contains("Workspace Write -> Read Only")
-        });
-        let has_steer = s
-            .lines()
-            .any(|line| line.contains(text::LX_STEER_LABEL) && line.contains("extra steer note"));
-        has_model && has_perm && has_steer
-    });
-
-    app.send(b"\x1b");
     app.must_until(
-        "Esc recalls Steering while preserving Model & Permission rows",
+        "4 numbered pending actions + Steering all visible together",
         |s| {
-            let steer_gone = !s.lines().any(|line| {
-                line.contains(text::LX_STEER_LABEL) && line.contains("extra steer note")
-            });
-            let recalled_in_input = s.contains("extra steer note");
-            let keeps_model = s.lines().any(|line| {
-                line.contains(text::LX_PENDING_MODEL_LABEL)
-                    && line.contains("Model Alpha (low) -> Model Alpha (high)")
-            });
-            let keeps_perm = s.lines().any(|line| {
-                line.contains(text::LX_PENDING_PERMISSION_LABEL)
-                    && line.contains("Workspace Write -> Read Only")
-            });
-            steer_gone && recalled_in_input && keeps_model && keeps_perm
+            has_line_with(s, &numbered_model, model_detail)
+                && has_line_with(s, &numbered_perm, perm_detail)
+                && has_line_with(s, &numbered_usage, text::LX_PENDING_USAGE_HINT)
+                && has_line_with(s, &numbered_shell, "!echo QUEUED_SHELL_OK")
+                && has_line_with(s, text::LX_STEER_LABEL, "extra steer note")
         },
     );
 
+    // 6. Single Esc recalls only Steering to the input box; all 4 queued actions stay intact.
+    app.send(b"\x1b");
+    app.must_until(
+        "Esc recalls Steering while preserving 1. Model .. 4. Shell",
+        |s| {
+            let steer_gone = !has_line_with(s, text::LX_STEER_LABEL, "extra steer note");
+            let recalled_in_input = s.contains("extra steer note");
+            steer_gone
+                && recalled_in_input
+                && has_line_with(s, &numbered_model, model_detail)
+                && has_line_with(s, &numbered_perm, perm_detail)
+                && has_line_with(s, &numbered_usage, text::LX_PENDING_USAGE_HINT)
+                && has_line_with(s, &numbered_shell, "!echo QUEUED_SHELL_OK")
+        },
+    );
+    // Clear recalled draft with Ctrl+U so the input box is clean before releasing the stream.
+    app.send(b"\x15");
+    app.must_gone("extra steer note");
+
     let after_esc = app.screen();
     assert!(
-        !after_esc.contains("◆ Model switched") && !after_esc.contains("◆ Permission switched"),
-        "switch cards must still stay hidden before stream completes:\n{after_esc}"
+        !after_esc.contains("◆ Model switched")
+            && !after_esc.contains("◆ Permission switched")
+            && !after_esc.contains("◆ Usage"),
+        "queued cards must still stay hidden before stream completes:\n{after_esc}"
     );
 
-    // 4. Release the SSE stream and verify both cards settle into history while strip rows clear.
+    // 7. Release SSE stream -> all 4 actions settle and steer_strip clears.
     server.release();
     app.must_wait("STREAM_FINISHED_OK");
     app.must_wait("◆ Model switched");
     app.must_wait("◆ Permission switched");
+    app.must_wait("◆ Usage");
     app.must_until(
-        "settled cards present and pending strip rows cleared",
+        "all 4 settled items rendered and pending strip cleared",
         |s| {
             let model_card = s.contains("◆ Model switched")
                 && s.contains("switched Model Alpha (low) -> Model Alpha (high)");
             let perm_card = s.contains("◆ Permission switched")
                 && s.contains("switched Workspace Write -> Read Only");
-            let no_pending_model = !s.lines().any(|line| {
-                line.contains(text::LX_PENDING_MODEL_LABEL)
-                    && line.contains("Model Alpha (low) -> Model Alpha (high)")
-                    && !line.contains("switched")
-            });
-            let no_pending_perm = !s.lines().any(|line| {
-                line.contains(text::LX_PENDING_PERMISSION_LABEL)
-                    && line.contains("Workspace Write -> Read Only")
-                    && !line.contains("switched")
-            });
-            model_card && perm_card && no_pending_model && no_pending_perm
+            let usage_card = s.contains("◆ Usage");
+            let shell_cmd = s.contains("$ echo QUEUED_SHELL_OK");
+            let shell_output = s
+                .lines()
+                .any(|line| line.contains("QUEUED_SHELL_OK") && !line.contains("$ echo"));
+            let strip_cleared = !s.contains(&numbered_model)
+                && !s.contains(&numbered_perm)
+                && !s.contains(&numbered_usage)
+                && !s.contains(&numbered_shell);
+            model_card && perm_card && usage_card && shell_cmd && shell_output && strip_cleared
         },
+    );
+}
+
+#[test]
+fn v8_pty_streaming_ordered_queue_esc_lifo_recall_and_shell_fifo() {
+    let env = IsolatedEnv::new("v8-esc-lifo");
+    let mut server = ControlledStreamServer::start("STREAMING_LIFO_BODY ", "LIFO_FINISHED_OK");
+    env.write_ai_config_with_variants(&server.base_url);
+
+    let app = PtyApp::spawn_chat(&env, 100, 34);
+    app.must_wait("Model Alpha");
+    app.must_wait("Workspace Write");
+
+    app.send(b"start lifo streaming\r");
+    app.must_wait("STREAMING_LIFO_BODY");
+
+    let model_detail = "Model Alpha (low) -> Model Alpha (high)";
+    let numbered_model = format!("1. {}", text::LX_PENDING_MODEL_LABEL);
+    let numbered_usage = format!("2. {}", text::LX_PENDING_USAGE_LABEL);
+    let numbered_shell = format!("3. {}", text::LX_PENDING_SHELL_LABEL);
+
+    // Queue 3 actions in order: Ctrl+T (Model) -> /usage (Usage) -> !echo RECALL_ME (Shell).
+    app.send(b"\x14");
+    app.must_until("1st action queued unnumbered", |s| {
+        has_line_with(s, text::LX_PENDING_MODEL_LABEL, model_detail) && !s.contains(&numbered_model)
+    });
+
+    app.send(b"/usage");
+    app.must_wait(text::LX_USAGE_COMMAND_DESC);
+    app.send(b"\r");
+    app.must_until("2 actions numbered (1. Model, 2. Usage)", |s| {
+        has_line_with(s, &numbered_model, model_detail)
+            && has_line_with(s, &numbered_usage, text::LX_PENDING_USAGE_HINT)
+    });
+
+    app.send(b"!echo RECALL_ME\r");
+    app.must_until("3 actions numbered (1. Model, 2. Usage, 3. Shell)", |s| {
+        has_line_with(s, &numbered_model, model_detail)
+            && has_line_with(s, &numbered_usage, text::LX_PENDING_USAGE_HINT)
+            && has_line_with(s, &numbered_shell, "!echo RECALL_ME")
+    });
+
+    // 1st Esc: LIFO recalls 3. Shell and echoes `!echo RECALL_ME` into the input box;
+    // 1. Model and 2. Usage remain numbered.
+    app.send(b"\x1b");
+    app.must_until(
+        "1st Esc recalls 3. Shell to input box while keeping 1. Model & 2. Usage",
+        |s| {
+            !s.contains(&numbered_shell)
+                && s.contains("! echo RECALL_ME")
+                && s.contains(text::LX_INPUT_SHELL_MODE)
+                && has_line_with(s, &numbered_model, model_detail)
+                && has_line_with(s, &numbered_usage, text::LX_PENDING_USAGE_HINT)
+        },
+    );
+
+    // Clear recalled `!echo RECALL_ME` with Ctrl+C before continuing LIFO cancellation.
+    app.send(b"\x03");
+    app.must_gone("echo RECALL_ME");
+
+    // 2nd Esc: cancels 2. Usage; remaining single Model drops numbering (`Model`, no `1. Model`).
+    app.send(b"\x1b");
+    app.must_until(
+        "2nd Esc cancels 2. Usage and drops numbering on remaining Model",
+        |s| {
+            !s.contains(&numbered_usage)
+                && !s.contains(&numbered_model)
+                && has_line_with(s, text::LX_PENDING_MODEL_LABEL, model_detail)
+        },
+    );
+
+    // 3rd Esc: cancels final Model; queue is completely empty.
+    app.send(b"\x1b");
+    app.must_until("3rd Esc clears remaining Model from steer_strip", |s| {
+        !has_line_with(s, text::LX_PENDING_MODEL_LABEL, model_detail)
+    });
+
+    // Release stream and confirm zero cancelled cards or shell output settle after the turn.
+    server.release();
+    app.must_wait("LIFO_FINISHED_OK");
+    // Give post-turn idle hooks a brief window to settle if any stray action existed.
+    std::thread::sleep(Duration::from_millis(300));
+    let final_screen = app.screen();
+    assert!(
+        !final_screen.contains("◆ Model switched")
+            && !final_screen.contains("◆ Usage")
+            && !final_screen.contains("RECALL_ME"),
+        "cancelled queued actions must NOT settle after turn completes:\n{final_screen}"
     );
 }

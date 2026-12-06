@@ -1,6 +1,6 @@
 # 任务执行清单：`lx` 消息列表流图悬挂缩进、回到底部窄宽保底、`wait` 过滤与卡片精简
 
-> 状态：**Phase 1–7 已完成；增补 Phase 8（统一有序待生效队列：Model/Permission/Usage/Shell + 序号 + Esc 依次撤销）实施中**
+> 状态：**Phase 1–8 已全部完成并通过端到端验证（待用户验收并确认是否合并至 `dev`）**
 > 关联设计文档：[design.md](design.md)
 > 纪律：生产单文件严格 ≤ 1000 行；生产代码禁止 `unwrap()` / `expect()`；TUI 用户可见文案保持全英文；不改动数据库 `SCHEMA_VERSION`；**本次不修改 `src/ui/right_panel/todo/`**。
 
@@ -198,20 +198,20 @@
 ## Phase 8：需求七（升级）—— 统一有序待生效队列（Model / Permission / Usage / `!cmd`）与 `Esc` 依次撤销
 
 ### 8.1 `PendingTurnAction` 状态与文案常量
-- [ ] 新建 `src/app/state/lx/pending_action.rs`（挂载于 `src/app/state/lx.rs` 与 `Lx.pending_actions: Vec<PendingTurnAction>`，并在 `new_session` / `on_session_loaded_full` / `on_session_deleted` 中清空），移除冗余的独立 `LxModelSwitch.pending` 字段或作为统一载体内嵌 `PendingModelSwitch`；
-- [ ] 在 `src/ui/text/chat.rs`（由 `src/ui/text.rs` re-export）补充全英文常量：`LX_PENDING_USAGE_LABEL = "Usage"`、`LX_PENDING_USAGE_HINT = "Show after turn"`、`LX_PENDING_SHELL_LABEL = "Shell"`、队列折叠文案 `lx_pending_actions_more(n)` 及各入队/撤销 Toast 文案。
+- [x] 新建 `src/app/state/lx/pending_action.rs`（挂载于 `src/app/state/lx.rs` 与 `Lx.pending_actions: Vec<PendingTurnAction>`，并在 `new_session` / `on_session_loaded_full` / `on_session_deleted` 中清空），移除冗余的独立 `LxModelSwitch.pending` 字段或作为统一载体内嵌 `PendingModelSwitch`；
+- [x] 在 `src/ui/text/chat.rs`（由 `src/ui/text.rs` re-export）补充全英文常量：`LX_PENDING_USAGE_LABEL = "Usage"`、`LX_PENDING_USAGE_HINT = "Show after turn"`、`LX_PENDING_SHELL_LABEL = "Shell"`、队列折叠文案 `lx_pending_actions_more(n)` 及各入队/撤销 Toast 文案。
 
 ### 8.2 四类动作入队、原位合并、FIFO 轮末执行与 `Esc` LIFO 撤销
-- [ ] 新建 `src/app/update/chat/pending_actions.rs`：实现统一入队助手（`queue_model` / `queue_permission` / `queue_usage` / `queue_shell`）、`recall_last_pending_action`（LIFO 撤销，撤 `Shell` 时回显输入框，全部弹对应窗格内 Toast）与 `flush_pending_actions`（FIFO 轮末按序执行，遇 `Shell` 暂停等 `on_user_shell_terminal` 续推）；
-- [ ] 改造 `slash_model.rs`、`thinking.rs`、`slash.rs`、`permission_switch.rs`、`usage.rs`、`user_shell.rs`：流式期间四类动作统一走 `pending_actions` 入队（`Permission` 改为延迟生效；`/permission` 面板高亮优先读待生效权限）；
-- [ ] 改造 `stop.rs::escape_stop`：按「`Steering` LIFO → `pending_actions` LIFO → 双击停止待命」依次撤销；
-- [ ] 改造 `steer.rs::on_finish_ack`、`mod.rs::on_turn_failed`、`mod.rs::on_stream_finished`（AI Web）与 `user_shell.rs::on_user_shell_terminal`：在回 `Idle` / Shell 终态后推进 `flush_pending_actions`；
-- [ ] 改造 `timeline.rs`：同步跳过流式期间无 `message_id` 的 `HookGroup`（`sequence > streaming_seq`），避免挂底。
+- [x] 新建 `src/app/update/chat/pending_actions.rs`：实现统一入队助手（`queue_model` / `queue_permission` / `queue_usage` / `queue_shell`）、`recall_last_pending_action`（LIFO 撤销，撤 `Shell` 时回显输入框，全部弹对应窗格内 Toast）与 `flush_pending_actions`（FIFO 轮末按序执行，遇 `Shell` 暂停等 `on_user_shell_terminal` 续推）；
+- [x] 改造 `slash_model.rs`、`thinking.rs`、`slash.rs`、`permission_switch.rs`、`usage.rs`、`user_shell.rs`：流式期间四类动作统一走 `pending_actions` 入队（`Permission` 改为延迟生效；`/permission` 面板高亮优先读待生效权限）；
+- [x] 改造 `stop.rs::escape_stop`：按「`Steering` LIFO → `pending_actions` LIFO → 双击停止待命」依次撤销；
+- [x] 改造 `steer.rs::on_finish_ack`、`mod.rs::on_turn_failed`、`mod.rs::on_stream_finished`（AI Web）与 `user_shell.rs::on_user_shell_terminal`：在回 `Idle` / Shell 终态后推进 `flush_pending_actions`；
+- [x] 改造 `timeline.rs`：同步跳过流式期间无 `message_id` 的 `HookGroup`（`sequence > streaming_seq`），避免挂底。
 
 ### 8.3 `steer_strip` 有序编号展示
-- [ ] 改造 `src/ui/main_content/lx/steer_strip.rs`：直接遍历 `lx.pending_actions` 渲染最多 `MAX_PENDING_ACTIONS = 4` 行（≥ 2 项时加 `1. ` / `2. ` 序号，单条省略序号，超 4 项末行 `+N more queued`），独立位于 `Steering` 队列上方且标签列宽统一对齐。
+- [x] 改造 `src/ui/main_content/lx/steer_strip.rs`：直接遍历 `lx.pending_actions` 渲染最多 `MAX_PENDING_ACTIONS = 4` 行（≥ 2 项时加 `1. ` / `2. ` 序号，单条省略序号，超 4 项末行 `+N more queued`），独立位于 `Steering` 队列上方且标签列宽统一对齐。
 
 ### 8.4 Phase 8 单元测试、PTY 端到端验证与文档更新
-- [ ] 补充全面单元测试覆盖四类动作按序排队、原位覆盖、反悔出队、`Esc` 依次 LIFO 撤销（先 `Steering` 再队列 3→2→1，撤 `Shell` 回显输入框）、轮末 FIFO 执行（含 `Shell` 串行阻塞后续动作）与 `steer_strip` 单条/多条序号排版；
-- [ ] 升级 `tests/lx_message_ux_and_wait_filtering_verify.rs`（V12/V13 覆盖流中 `Model + Permission + Usage + !cmd + Steering` 全量排队、序号显示、连续按 `Esc` 依次撤销与释放流后按序落地）；
-- [ ] 更新 `docs/feature/lx-message-ux-and-wait-filtering/verification.md` 并执行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、测试与逐任务提交。
+- [x] 补充全面单元测试覆盖四类动作按序排队、原位覆盖、反悔出队、`Esc` 依次 LIFO 撤销（先 `Steering` 再队列 3→2→1，撤 `Shell` 回显输入框）、轮末 FIFO 执行（含 `Shell` 串行阻塞后续动作）与 `steer_strip` 单条/多条序号排版；
+- [x] 升级 `tests/lx_message_ux_and_wait_filtering_verify.rs`（V12/V13 覆盖流中 `Model + Permission + Usage + !cmd + Steering` 全量排队、序号显示、连续按 `Esc` 依次撤销与释放流后按序落地）；
+- [x] 更新 `docs/feature/lx-message-ux-and-wait-filtering/verification.md` 并执行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、测试与逐任务提交。
