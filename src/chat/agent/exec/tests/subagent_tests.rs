@@ -405,6 +405,7 @@ async fn interrupt_agent_by_path_produces_partial_report_while_close_suppresses_
     let interrupt_args = r#"{"target":"/root/hanger"}"#;
     let close_args = r#"{"target":"/root/closer"}"#;
     let wait_args = r#"{"timeout_ms":10000}"#;
+    let wait_closer_args = r#"{"targets":["/root/closer"],"timeout_ms":10000}"#;
     let config = assemble(&db, &dir, "stop the workers", None);
     let session_id = config.session_id.clone();
     let factory = ScriptedFactory::new(
@@ -414,7 +415,7 @@ async fn interrupt_agent_by_path_produces_partial_report_while_close_suppresses_
             tool_step(&[("call-wait-hanger", "wait_agent", wait_args)]),
             tool_step(&[("call-spawn-closer", "spawn_agent", spawn_closer)]),
             tool_step(&[("call-close", "close_agent", close_args)]),
-            tool_step(&[("call-wait-closer", "wait_agent", wait_args)]),
+            tool_step(&[("call-wait-closer", "wait_agent", wait_closer_args)]),
             text_step("parent finished"),
         ],
         vec![Step::Hang, Step::Hang],
@@ -1042,5 +1043,93 @@ async fn failed_subagent_turn_with_completed_tool_and_partial_text_replays_both(
         )),
         "XML-escaped <turn_failed> marker must be replayed: {:?}",
         follow_up.items
+    );
+}
+
+/// Headless `wait_agent` 空 `targets` 过滤已完成且报告已交付、或仅 `resume_agent` 停在 `idle` 的旧 agent，
+/// 而在 `send_input` 启动新 turn 后立即重新纳入；显式指定 `targets` 仍可点名已完成旧 agent。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn headless_wait_all_filters_delivered_and_idle_resumed_but_reincludes_reused_agent() {
+    let dir = TestDir::new("subagent-wait-filter");
+    let db = Database::open_in_memory().expect("in-memory db");
+    let spawn_args =
+        r#"{"role":"explorer","title":"alpha","task":"first task","task_name":"alpha"}"#;
+    let wait_all_args = r#"{"timeout_ms":10000}"#;
+    let wait_explicit_args = r#"{"targets":["/root/alpha"],"timeout_ms":10000}"#;
+    let resume_args = r#"{"id":"/root/alpha"}"#;
+    let send_args = r#"{"target":"/root/alpha","message":"second task"}"#;
+    let config = assemble(&db, &dir, "test wait filtering", None);
+    let factory = ScriptedFactory::new(
+        vec![
+            // 1. spawn alpha -> wait_all（领取第 1 轮报告）
+            tool_step(&[("c-spawn", "spawn_agent", spawn_args)]),
+            tool_step(&[("c-wait-1", "wait_agent", wait_all_args)]),
+            // 2. 再次 wait_all（应过滤 alpha，返回空）
+            tool_step(&[("c-wait-empty", "wait_agent", wait_all_args)]),
+            // 3. 显式点名 alpha（已完成仍照常返回）
+            tool_step(&[("c-wait-explicit", "wait_agent", wait_explicit_args)]),
+            // 4. 仅 resume 到 idle，再 wait_all（仍被过滤）
+            tool_step(&[("c-resume", "resume_agent", resume_args)]),
+            tool_step(&[("c-wait-idle", "wait_agent", wait_all_args)]),
+            // 5. send_input 启动第 2 轮，再 wait_all（重新纳入并领取第 2 轮报告）
+            tool_step(&[("c-send", "send_input", send_args)]),
+            tool_step(&[("c-wait-2", "wait_agent", wait_all_args)]),
+            text_step("done"),
+        ],
+        vec![
+            text_step("ALPHA_REPORT_TURN_1"),
+            text_step("ALPHA_REPORT_TURN_2"),
+        ],
+    );
+
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut processor = HumanOutputProcessor::new(&mut stdout, &mut stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let summary = run_exec_turn(&db, config, &mut processor, factory.clone(), cancel_rx).await;
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    let main = factory.main_requests();
+    // 取最后一个 main 请求中的所有 tool result（按调用顺序对应上述 8 次工具调用）。
+    let last_main = main.last().expect("last main request");
+    let result_for = |call_id: &str| -> String {
+        last_main
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ModelItem::ToolResult {
+                    call_id: id,
+                    content,
+                    ..
+                } if id == call_id => Some(content.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+
+    assert!(
+        result_for("c-wait-1").contains("ALPHA_REPORT_TURN_1"),
+        "首次 wait_all 应领取第 1 轮报告: {}",
+        result_for("c-wait-1")
+    );
+    assert!(
+        !result_for("c-wait-empty").contains("/root/alpha"),
+        "二次 wait_all 应过滤已完成且已交付的 alpha: {}",
+        result_for("c-wait-empty")
+    );
+    assert!(
+        result_for("c-wait-explicit").contains("/root/alpha"),
+        "显式 targets 仍应返回已完成的 alpha: {}",
+        result_for("c-wait-explicit")
+    );
+    assert!(
+        !result_for("c-wait-idle").contains("/root/alpha"),
+        "仅 resume 到 idle 尚未发输入时 wait_all 仍应过滤 alpha: {}",
+        result_for("c-wait-idle")
+    );
+    assert!(
+        result_for("c-wait-2").contains("ALPHA_REPORT_TURN_2"),
+        "send_input 唤醒后 wait_all 必须重新纳入并交付第 2 轮报告: {}",
+        result_for("c-wait-2")
     );
 }

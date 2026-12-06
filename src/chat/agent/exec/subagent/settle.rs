@@ -304,15 +304,51 @@ impl ExecSubagentPool {
             });
         let mut unique: Vec<String> = if all {
             // 空 targets 等「我的后代」：只看严格后代，绝不等待调用者自己
-            // （嵌套 executor 会因此等自己的 done 信号而永久死锁）。
-            records
+            // （嵌套 executor 会因此等自己的 done 信号而永久死锁）；
+            // 同时过滤已完成且报告已交付、或仅 resume 停在 idle 尚未发新任务的旧 agent。
+            let queues = self.tree_queue_states(db, &records);
+            let pending_agent_ids: HashSet<String> = db
+                .pending_reports(&self.workspace, &self.parent_session_id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|report| report.agent_id)
+                .collect();
+            let mut selected: Vec<String> = records
                 .iter()
                 .filter(|record| {
-                    crate::chat::agent::is_strict_descendant_path(&caller_path, &record.agent_path)
-                        && record.child_session_id != self.parent_session_id
+                    if record.child_session_id == self.parent_session_id
+                        || !crate::chat::agent::is_strict_descendant_path(
+                            &caller_path,
+                            &record.agent_path,
+                        )
+                    {
+                        return false;
+                    }
+                    let is_running = self.running.contains_key(&record.agent_id)
+                        || record.status == STATUS_RUNNING;
+                    let has_queued = queues
+                        .get(&record.agent_id)
+                        .is_some_and(|queue| queue.queued_count > 0);
+                    // 仅计归属当前调用者父会话的未交付报告，不把孙 agent 报告误算到祖辈上。
+                    let has_pending_report = record.parent_session_id == self.parent_session_id
+                        && pending_agent_ids.contains(&record.agent_id);
+                    is_running || has_queued || has_pending_report
                 })
                 .map(|record| record.agent_id.clone())
-                .collect()
+                .collect();
+            // 防竞态：补充仅在内存运行但尚未出现在 DB 列表里的严格后代。
+            for handle in self.running.values() {
+                if handle.child_session_id != self.parent_session_id
+                    && crate::chat::agent::is_strict_descendant_path(
+                        &caller_path,
+                        &handle.agent_path,
+                    )
+                    && !selected.contains(&handle.agent_id)
+                {
+                    selected.push(handle.agent_id.clone());
+                }
+            }
+            selected
         } else {
             let mut resolved = Vec::with_capacity(requested.len());
             for target in requested {

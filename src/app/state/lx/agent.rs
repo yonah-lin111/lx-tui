@@ -76,6 +76,8 @@ pub struct SubagentRun {
     pub loaded: bool,
     /// 最终报告（完成后才有）。
     pub report: Option<SubagentReportView>,
+    /// 是否仍有尚未投递给父会话的报告（运行期 `wait_agent` 卡片过滤用，纯内存投影）。
+    pub has_undelivered_report: bool,
     /// 该轮输入 token。
     pub input_tokens: Option<i64>,
     /// 该轮输出 token。
@@ -141,6 +143,7 @@ impl SubagentRun {
                 .report_json
                 .as_deref()
                 .and_then(SubagentReportView::from_json),
+            has_undelivered_report: record.report_json.is_some() && !record.report_delivered,
             input_tokens: None,
             output_tokens: None,
             scroll: 0,

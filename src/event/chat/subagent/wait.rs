@@ -1,5 +1,6 @@
 //! `wait_agent` 的等待/续等/结算：从生命周期模块拆出，保持单文件职责与行数上限。
 
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use tokio::sync::oneshot;
@@ -16,6 +17,7 @@ use crate::chat::agent::{
 // 等待参数包含目标、模式、超时、续等开关与回执；拆成一个结构只会增加搬运层。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn wait(
+    state: &mut AppState,
     streams: &mut ChatStreams,
     persistence: &Persistence,
     key: RequestKey,
@@ -50,19 +52,7 @@ pub(super) fn wait(
     let root_session = tree.root_session.clone();
     let records = tree.records.clone();
     let unique: Vec<String> = if all && requested.is_empty() {
-        // `wait_for=all` 只等调用者的严格后代：调用者自身的记录也在整树里，
-        // 若不排除，嵌套 Executor 等待时会把自己算成目标而永远等不到结束。
-        records
-            .iter()
-            .filter(|record| {
-                record.child_session_id != key.session
-                    && crate::chat::agent::is_strict_descendant_path(
-                        &tree.caller_path,
-                        &record.agent_path,
-                    )
-            })
-            .map(|record| record.agent_id.clone())
-            .collect()
+        collect_wait_all_targets(streams, persistence, &key, &tree)
     } else {
         let mut unique = Vec::new();
         for target in requested {
@@ -141,7 +131,16 @@ pub(super) fn wait(
             !handle_running && !record_running
         })
     {
-        let outcome = settle_wait(streams, persistence, &key, &unique, false, all, mode);
+        let outcome = settle_wait_with_state(
+            Some(state),
+            streams,
+            persistence,
+            &key,
+            &unique,
+            false,
+            all,
+            mode,
+        );
         let _ = reply.send(outcome);
         return;
     }
@@ -161,7 +160,16 @@ pub(super) fn wait(
         }
     }
     if receivers.is_empty() {
-        let outcome = settle_wait(streams, persistence, &key, &unique, false, all, mode);
+        let outcome = settle_wait_with_state(
+            Some(state),
+            streams,
+            persistence,
+            &key,
+            &unique,
+            false,
+            all,
+            mode,
+        );
         let _ = reply.send(outcome);
         return;
     }
@@ -301,8 +309,123 @@ fn invalid_target(message: &str) -> HostError {
     }
 }
 
+/// 空 `targets` `wait_agent` 的严格后代筛选：
+/// 只纳入正在运行、有排队输入或存在尚未投递给当前父会话报告的后代；
+/// 已完成且报告已交付、或仅 `resume_agent` 停在 `idle` 尚未 `send_input` 的旧 agent 一律过滤。
+fn collect_wait_all_targets(
+    streams: &ChatStreams,
+    persistence: &Persistence,
+    key: &RequestKey,
+    tree: &super::runner::SubagentTree,
+) -> Vec<String> {
+    let (queue_states, pending_agent_ids): (
+        HashMap<String, crate::db::chat::SubagentQueueState>,
+        HashSet<String>,
+    ) = persistence
+        .database()
+        .zip(streams.db_workspaces.get(key))
+        .map(|(database, workspace)| {
+            let queues = super::runner::tree_queue_states(database, workspace, tree);
+            let pending = database
+                .pending_reports(workspace, &key.session)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|report| report.agent_id)
+                .collect();
+            (queues, pending)
+        })
+        .unwrap_or_default();
+    let mut unique: Vec<String> = tree
+        .records
+        .iter()
+        .filter(|record| {
+            is_wait_all_candidate(
+                streams,
+                &key.session,
+                &tree.caller_path,
+                record,
+                &queue_states,
+                &pending_agent_ids,
+            )
+        })
+        .map(|record| record.agent_id.clone())
+        .collect();
+    // 防竞态：补充仅在内存运行但尚未反映到 DB 记录里的严格后代。
+    for handle in streams.subagents.values() {
+        if handle.root_session == tree.root_session
+            && handle.status == STATUS_RUNNING
+            && !streams.user_stopped.contains(&handle.agent_id)
+            && handle.child_session_id != key.session
+            && crate::chat::agent::is_strict_descendant_path(&tree.caller_path, &handle.agent_path)
+            && !unique.contains(&handle.agent_id)
+        {
+            unique.push(handle.agent_id.clone());
+        }
+    }
+    unique
+}
+
+/// 判定一个严格后代是否应被空 `targets` 的 `wait_agent` 纳入：
+/// 1. 正在运行中（内存句柄 `STATUS_RUNNING` 且未被用户停止，或 DB 记录 `STATUS_RUNNING`）；
+/// 2. 存在待执行的排队输入（`queued_count > 0`）；
+/// 3. 存在尚未投递给当前调用者父会话的报告（`record.parent_session_id == caller_session` 且在 `pending_agent_ids` 中）。
+fn is_wait_all_candidate(
+    streams: &ChatStreams,
+    caller_session: &str,
+    caller_path: &str,
+    record: &crate::db::chat::SubagentRecord,
+    queue_states: &HashMap<String, crate::db::chat::SubagentQueueState>,
+    pending_agent_ids: &HashSet<String>,
+) -> bool {
+    if record.child_session_id == caller_session
+        || !crate::chat::agent::is_strict_descendant_path(caller_path, &record.agent_path)
+    {
+        return false;
+    }
+    let user_stopped = streams.user_stopped.contains(&record.agent_id);
+    let handle_running = !user_stopped
+        && streams
+            .subagents
+            .values()
+            .any(|handle| handle.agent_id == record.agent_id && handle.status == STATUS_RUNNING);
+    let record_running = !user_stopped && record.status == STATUS_RUNNING;
+    let has_queued = queue_states
+        .get(&record.agent_id)
+        .is_some_and(|queue| queue.queued_count > 0);
+    // 仅检查归属当前调用者的直接子报告：祖辈绝不把孙 agent 尚未被父级领取的报告当成自己的待交付项。
+    let has_pending_report = !user_stopped
+        && record.parent_session_id == caller_session
+        && pending_agent_ids.contains(&record.agent_id);
+    handle_running || record_running || has_queued || has_pending_report
+}
+
 /// 等待到期后的结算：读 DB 状态与未投递报告，领取正文（恰好一次）。
+#[cfg(test)]
 pub(crate) fn settle_wait(
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    key: &RequestKey,
+    targets: &[String],
+    timed_out: bool,
+    all: bool,
+    mode: WaitMode,
+) -> Result<SubagentOutcome, HostError> {
+    settle_wait_with_state(
+        None,
+        streams,
+        persistence,
+        key,
+        targets,
+        timed_out,
+        all,
+        mode,
+    )
+}
+
+/// 等待到期后的结算：读 DB 状态与未投递报告，领取正文（恰好一次）并同步清除 UI 的未交付报告标记。
+#[allow(clippy::too_many_arguments)]
+fn settle_wait_with_state(
+    mut state: Option<&mut AppState>,
     streams: &mut ChatStreams,
     persistence: &Persistence,
     key: &RequestKey,
@@ -360,6 +483,12 @@ pub(crate) fn settle_wait(
                     &record.parent_session_id,
                     &claimed_report_ids,
                 );
+                if let Some(app_state) = state.as_deref_mut()
+                    && let Some(target_pane) = app_state.pane_mut_anywhere(key.pane)
+                    && let Some(run) = target_pane.lx.agents.by_agent_mut(target)
+                {
+                    run.has_undelivered_report = false;
+                }
             }
         }
         let report = if report_bodies.is_empty() {
@@ -394,6 +523,7 @@ pub(crate) fn settle_wait(
 // 与 wait 共用同一组等待参数；拆结构只会让事件字段与函数参数来回搬运。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_subagent_wait_ready(
+    state: &mut AppState,
     streams: &mut ChatStreams,
     persistence: &Persistence,
     key: RequestKey,
@@ -443,6 +573,7 @@ pub(crate) fn handle_subagent_wait_ready(
             timeout_ms
         };
         wait(
+            state,
             streams,
             persistence,
             key,
@@ -460,7 +591,16 @@ pub(crate) fn handle_subagent_wait_ready(
     }
     // 所有目标恰好在超时后结束：不把 timed_out 交给模型。
     let timed_out = timed_out && still_running;
-    let outcome = settle_wait(streams, persistence, &key, &targets, timed_out, all, mode);
+    let outcome = settle_wait_with_state(
+        Some(state),
+        streams,
+        persistence,
+        &key,
+        &targets,
+        timed_out,
+        all,
+        mode,
+    );
     let _ = reply.send(outcome);
     false
 }

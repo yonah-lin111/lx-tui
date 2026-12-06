@@ -417,6 +417,7 @@ fn wait_timeout_is_not_an_error_and_carries_no_report() {
 
 /// 测试没有常驻事件循环：手动消费 `SubagentWaitReady`，模拟事件层读库结算并回执。
 async fn drive_wait(
+    state: &mut AppState,
     streams: &mut ChatStreams,
     persistence: &Persistence,
     events: &mut mpsc::UnboundedReceiver<AppEvent>,
@@ -441,6 +442,7 @@ async fn drive_wait(
                 } = event
                 {
                     crate::event::chat::subagent::handle_subagent_wait_ready(
+                        state,
                         streams,
                         persistence,
                         key,
@@ -491,7 +493,13 @@ async fn user_stop_settles_the_wait_without_stopping_the_parent() {
     );
     let outcome = tokio::time::timeout(
         Duration::from_secs(5),
-        drive_wait(&mut streams, &persistence, &mut events_rx, &mut receiver),
+        drive_wait(
+            &mut state,
+            &mut streams,
+            &persistence,
+            &mut events_rx,
+            &mut receiver,
+        ),
     )
     .await
     .expect("停止必须立即结算等待，不能永久挂起")
@@ -572,7 +580,13 @@ async fn user_stop_keeps_waiting_for_remaining_targets() {
     );
     let outcome = tokio::time::timeout(
         Duration::from_secs(5),
-        drive_wait(&mut streams, &persistence, &mut events_rx, &mut receiver),
+        drive_wait(
+            &mut state,
+            &mut streams,
+            &persistence,
+            &mut events_rx,
+            &mut receiver,
+        ),
     )
     .await
     .expect("剩余目标结算后等待必须返回")
@@ -631,7 +645,13 @@ async fn user_stop_settles_an_in_flight_any_wait() {
     );
     let outcome = tokio::time::timeout(
         Duration::from_secs(5),
-        drive_wait(&mut streams, &persistence, &mut events_rx, &mut receiver),
+        drive_wait(
+            &mut state,
+            &mut streams,
+            &persistence,
+            &mut events_rx,
+            &mut receiver,
+        ),
     )
     .await
     .expect("Any 等待必须在目标停止后立即返回")

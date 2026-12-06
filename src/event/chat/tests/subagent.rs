@@ -586,6 +586,7 @@ async fn wait_all_auto_continues_instead_of_returning_timeout() {
     .await;
     let (reply, mut receiver) = tokio::sync::oneshot::channel();
     let changed = crate::event::chat::subagent::handle_subagent_wait_ready(
+        &mut state,
         &mut streams,
         &persistence,
         key.clone(),
