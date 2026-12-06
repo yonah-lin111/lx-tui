@@ -1,6 +1,6 @@
 # `lx` 消息列表流图悬挂缩进、回到底部窄宽保底、`wait` 过滤与卡片精简设计文档
 
-> 状态：**已完成全部 7 项需求实现、端到端验证及代码评审 P1–P3 修复（待用户验收并确认是否合并至 `dev`）**
+> 状态：**已完成全部 7 项需求实现、端到端验证及代码评审 P1–P3 修复，已合并至 `dev`**
 > 关联文档：[task.md](task.md) · [review.md](review.md) · [verification.md](verification.md)
 > 目标目录：`docs/feature/lx-message-ux-and-wait-filtering/`
 

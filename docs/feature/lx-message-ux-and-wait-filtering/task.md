@@ -1,6 +1,6 @@
 # 任务执行清单：`lx` 消息列表流图悬挂缩进、回到底部窄宽保底、`wait` 过滤与卡片精简
 
-> 状态：**Phase 1–9（含代码评审 P1–P3 修复）已全部完成（待用户验收并确认是否合并至 `dev`）**
+> 状态：**Phase 1–9（含代码评审 P1–P3 修复）已全部完成，已合并至 `dev`**
 > 关联设计文档：[design.md](design.md) · 评审报告：[review.md](review.md) · 验证报告：[verification.md](verification.md)
 > 纪律：生产单文件严格 ≤ 1000 行；生产代码禁止 `unwrap()` / `expect()`；TUI 用户可见文案保持全英文；不改动数据库 `SCHEMA_VERSION`；**本次不修改 `src/ui/right_panel/todo/`**。
 
