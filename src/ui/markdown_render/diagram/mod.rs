@@ -16,6 +16,7 @@ use ratatui::style::Style;
 use crate::ui::style;
 
 use super::code_block::sanitize_code_line;
+use super::hang_prefix;
 use super::{MdLine, char_width, display_width, fence_ticks};
 
 /// 字符图表围栏成功拆壳后的源码切片边界。
@@ -414,7 +415,7 @@ pub(super) fn render_unwrapped_diagram(body: &[&str], lines: &mut Vec<MdLine>) {
             continue;
         }
         let clean = line.trim_end_matches(' ');
-        lines.push(MdLine::plain(0, clean, style::text()));
+        lines.push(hang_prefix::build_plain_line(clean, style::text()));
         index += 1;
     }
 }

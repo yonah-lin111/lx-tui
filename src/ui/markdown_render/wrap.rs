@@ -2,6 +2,9 @@
 
 use super::{CodeLineKind, MdLine, code_block, inline};
 
+/// 悬挂缩进续行要求保留的最少正文列宽；低于该值时放弃额外悬挂缩进以防 1 列竖排。
+const MIN_HANG_BODY_WIDTH: usize = 4;
+
 /// 字符串的显示宽度（按字符宽度求和）。
 pub fn display_width(value: &str) -> usize {
     value.chars().map(|ch| char_width(ch) as usize).sum()
@@ -13,6 +16,7 @@ pub(crate) fn md_bytes(lines: &[MdLine]) -> usize {
         .iter()
         .map(|line| {
             std::mem::size_of::<MdLine>()
+                + line.cont_prefix.as_ref().map_or(0, |(text, _)| text.len())
                 + line
                     .spans
                     .iter()
@@ -40,6 +44,7 @@ pub(super) fn wrap_md_line(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
             out.push(MdLine {
                 indent: 0,
                 hang: 0,
+                cont_prefix: None,
                 spans: code_block::prepend_body_bar(Vec::new(), width),
                 links: Vec::new(),
                 table: None,
@@ -64,7 +69,17 @@ pub(super) fn wrap_md_line(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
 fn wrap_md_line_inner(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
     let first_indent = usize::from(line.indent);
     let hang = usize::from(line.hang);
-    let cont_indent = first_indent.saturating_add(hang);
+    let can_hang = first_indent
+        .saturating_add(hang)
+        .saturating_add(MIN_HANG_BODY_WIDTH)
+        <= width;
+    let effective_hang = if can_hang { hang } else { 0 };
+    let active_cont_prefix = if effective_hang > 0 {
+        line.cont_prefix.as_ref()
+    } else {
+        None
+    };
+    let cont_indent = first_indent.saturating_add(effective_hang);
     let cells = inline::cell_links_for_line(&line.spans, &line.links);
     if cells.is_empty() {
         // 代码块里的空行也是内容：软换行不能把它吞掉（否则代码上下文断开）。
@@ -74,7 +89,7 @@ fn wrap_md_line_inner(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
     let mut index = 0usize;
     let mut first = true;
     while index < cells.len() {
-        // 首行含标记（`• ` / `1. ` / `> `），续行用悬挂缩进对齐正文起始列。
+        // 首行含标记（`• ` / `1. ` / `> ` / 树形分支），续行用悬挂缩进对齐正文起始列。
         let indent = if first { first_indent } else { cont_indent };
         let avail = width.saturating_sub(indent).max(1);
         // 适应 `avail` 列的最大结束下标。
@@ -103,23 +118,37 @@ fn wrap_md_line_inner(line: &MdLine, width: usize, out: &mut Vec<MdLine>) {
         }
         // 首行不能断在标记内部（否则出现 `•` 独占一行的孤儿标记）：
         // 断点没越过标记宽度时改为按列硬切。
-        if first && break_at <= index.saturating_add(hang) {
+        if first && hang > 0 && break_at <= index.saturating_add(hang) {
             break_at = end;
         }
-        let (spans, links) = inline::slice_spans_and_links(&cells[index..break_at]);
-        let indent_u16 = u16::try_from(indent).unwrap_or(u16::MAX);
+        let (mut spans, mut links) = inline::slice_spans_and_links(&cells[index..break_at]);
+        let out_indent = if !first && let Some((prefix_text, prefix_style)) = active_cont_prefix {
+            let prefix_cols = u16::try_from(effective_hang).unwrap_or(u16::MAX);
+            for link in &mut links {
+                link.start_col = link.start_col.saturating_add(prefix_cols);
+                link.end_col = link.end_col.saturating_add(prefix_cols);
+            }
+            if spans.first().is_some_and(|(_, s)| *s == *prefix_style) {
+                spans[0].0.insert_str(0, prefix_text);
+            } else {
+                spans.insert(0, (prefix_text.clone(), *prefix_style));
+            }
+            u16::try_from(first_indent).unwrap_or(u16::MAX)
+        } else {
+            u16::try_from(indent).unwrap_or(u16::MAX)
+        };
         if first
             && break_at == cells.len()
             && let Some(ref table) = line.table
         {
             out.push(MdLine::with_table_and_links(
-                indent_u16,
+                out_indent,
                 spans,
                 links,
                 table.clone(),
             ));
         } else {
-            out.push(MdLine::spans_with_links(indent_u16, spans, links));
+            out.push(MdLine::spans_with_links(out_indent, spans, links));
         }
         index = break_at;
         first = false;

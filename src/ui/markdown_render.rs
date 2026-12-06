@@ -18,6 +18,7 @@ use crate::ui::style;
 
 mod code_block;
 pub(crate) mod diagram;
+mod hang_prefix;
 mod highlight;
 mod incremental;
 mod inline;
@@ -47,6 +48,9 @@ pub struct MdLine {
     /// 悬挂缩进：软换行时**续行**相对首行额外缩进的列数（列表/引用的标记宽度）。
     /// 首行含 `• ` / `1. ` / `> ` 等标记，续行要跳过标记、对齐正文起始列。
     pub hang: u16,
+    /// 软折续行在 `indent` 之后绘制的树形续干前缀（如 `"│   "` 或 `"  │   "`）；
+    /// 为 `None` 时续行沿用纯空白缩进 `indent + hang`（列表/引用默认行为不变）。
+    pub cont_prefix: Option<(String, Style)>,
     pub spans: Vec<(String, Style)>,
     /// 行内 `http(s)://` 超链接在当前行内的列区间（相对 `indent` 之后的正文起点）。
     pub links: Vec<MdLinkSpan>,
@@ -62,6 +66,7 @@ impl MdLine {
         Self {
             indent,
             hang: 0,
+            cont_prefix: None,
             spans: vec![(value.into(), style)],
             links: Vec::new(),
             table: None,
@@ -83,6 +88,7 @@ impl MdLine {
         Self {
             indent,
             hang: 0,
+            cont_prefix: None,
             spans,
             links,
             table: None,
@@ -100,6 +106,7 @@ impl MdLine {
         Self {
             indent,
             hang: 0,
+            cont_prefix: None,
             spans,
             links,
             table: Some(table),
@@ -114,9 +121,21 @@ impl MdLine {
         spans: Vec<(String, Style)>,
         links: Vec<MdLinkSpan>,
     ) -> Self {
+        Self::hanging_with_prefix(indent, hang, None, spans, links)
+    }
+
+    /// 多段行 + 悬挂缩进 + 可选续行树干前缀 + 超链接列区间。
+    pub(crate) fn hanging_with_prefix(
+        indent: u16,
+        hang: u16,
+        cont_prefix: Option<(String, Style)>,
+        spans: Vec<(String, Style)>,
+        links: Vec<MdLinkSpan>,
+    ) -> Self {
         Self {
             indent,
             hang,
+            cont_prefix,
             spans,
             links,
             table: None,
@@ -591,7 +610,8 @@ fn render_blocks_stateful(
         } else {
             let hang = state.list_hangs.get(depth).copied().unwrap_or(2);
             let cont_indent = indent(depth).saturating_add(hang);
-            if diagram::is_diagram_line(trimmed) {
+            if diagram::is_diagram_line(trimmed) || hang_prefix::starts_with_tree_or_arrow(trimmed)
+            {
                 let raw_indent = line.len() - line.trim_start_matches(' ').len();
                 let base_content = state.list_content_indents.get(depth).copied().unwrap_or(0);
                 let extra =
@@ -618,8 +638,16 @@ fn render_blocks_stateful(
             index += 1;
             continue;
         }
-        let (spans, links) = spans_and_links(body);
-        lines.push(MdLine::spans_with_links(line_indent, spans, links));
+        if let Some(prefix) = hang_prefix::parse_tree_hang_prefix(body) {
+            lines.push(hang_prefix::render_markdown_line(
+                line_indent,
+                &prefix,
+                style::text(),
+            ));
+        } else {
+            let (spans, links) = spans_and_links(body);
+            lines.push(MdLine::spans_with_links(line_indent, spans, links));
+        }
         index += 1;
     }
     lines
