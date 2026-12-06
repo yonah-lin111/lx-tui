@@ -244,3 +244,155 @@ fn blank_or_zero_width_todo_falls_back_to_working() {
     let row = row_text(&grid, bar);
     assert!(row.contains("修复布局"), "零宽字符不占列：{row:?}");
 }
+
+// ===== 回到底部窄宽保底与绘制/命中同源 =====
+
+/// 空闲且未跟随底部：在所有宽度（80 / 48 / 30 / 17 / 16 / 8 / 2 / 1）下永不隐藏，
+/// 完整按钮与紧凑 `↓` 平滑切换，且 `jump_bottom_rect` 与实际渲染坐标 100% 同源。
+#[test]
+fn idle_jump_bottom_never_hides_across_narrow_widths() {
+    let mut lx = streaming_lx("a1", vec![text_step("答")]);
+    lx.chat.request = RequestState::Idle;
+    lx.chat.status.streaming = false;
+    lx.chat.follow_bottom = false;
+
+    for width in [80u16, 48, 30, 17, 16, 8, 2, 1] {
+        let (grid, bar) = draw_bar(&lx, width);
+        let layout = resolve_bar_layout(bar, &lx);
+        let button = layout
+            .jump_rect
+            .unwrap_or_else(|| panic!("width={width}: 空闲未跟随底部绝不能隐藏按钮"));
+        let row = row_text(&grid, bar);
+        assert!(
+            row.contains(text::LX_JUMP_BOTTOM),
+            "width={width}: 渲染必须包含 ↓：{row:?}"
+        );
+        assert_eq!(
+            char_at_col(&grid, bar, button.x),
+            Some('↓'),
+            "width={width}: 按钮起点列必须绘制 ↓：{row:?}"
+        );
+        if width >= 17 {
+            assert!(layout.jump_show_hint, "width={width} 应显示完整按钮");
+            assert_eq!(button.width, 16, "width={width}");
+            assert_eq!(button.right(), bar.right() - 1, "width={width} 右留 1 列");
+            assert!(
+                row.contains(text::LX_JUMP_BOTTOM_HINT),
+                "width={width}: {row:?}"
+            );
+        } else {
+            assert!(!layout.jump_show_hint, "width={width} 应降级为紧凑 ↓");
+            assert_eq!(button.width, 1, "width={width}");
+            assert!(
+                !row.contains(text::LX_JUMP_BOTTOM_HINT),
+                "width={width}: {row:?}"
+            );
+            if width >= 2 {
+                assert_eq!(button.right(), bar.right() - 1, "width={width} 右留 1 列");
+            } else {
+                assert_eq!(button.x, bar.x, "width=1 贴左缘保底");
+            }
+        }
+        // 页面级 `jump_bottom_rect` 与 `resolve_bar_layout` 完全一致。
+        let page_area = Rect::new(0, 0, width, 16);
+        if let Some(page_bar) = bar_rect(page_area, &lx) {
+            assert_eq!(
+                jump_bottom_rect(page_area, &lx),
+                resolve_bar_layout(page_bar, &lx).jump_rect,
+                "width={width}: 命中区与布局求解器必须同源"
+            );
+        }
+    }
+}
+
+/// loading + 未跟随底部：宽屏共存完整按钮，中窄屏降级紧凑 `↓` 并反向约束 loading，
+/// 绝不隐藏按钮、绝不与 loading 粘连或重叠、绝不残留半截 `ottom`。
+#[test]
+fn loading_with_jump_bottom_degrades_cleanly_across_all_widths() {
+    let mut lx = streaming_lx("a1", vec![text_step("答")]);
+    lx.chat.follow_bottom = false;
+    lx.chat.plan = Some(plan(&[(
+        "Refactor loading bar width budget and debounce phase transitions",
+        PlanStepView::InProgress,
+    )]));
+    with_stats(&mut lx);
+
+    for width in [80u16, 48, 30, 17, 16, 8, 2, 1] {
+        let (grid, bar) = draw_bar(&lx, width);
+        let layout = resolve_bar_layout(bar, &lx);
+        let button = layout
+            .jump_rect
+            .unwrap_or_else(|| panic!("width={width}: loading 中也绝不能隐藏回到底部按钮"));
+        let row = row_text(&grid, bar);
+        assert!(
+            row.contains(text::LX_JUMP_BOTTOM),
+            "width={width}: 必须可见 ↓：{row:?}"
+        );
+        assert!(
+            !row.contains("ottom") || layout.jump_show_hint,
+            "width={width}: 降级态不得残留半截 jump to bottom：{row:?}"
+        );
+        assert_eq!(
+            char_at_col(&grid, bar, button.x),
+            Some('↓'),
+            "width={width}: 按钮命中起点必须是 ↓：{row:?}"
+        );
+        // 按钮左侧若有 loading，至少保留 1 列空档，绝不紧贴或覆盖按钮。
+        if layout.loading_budget > 0 {
+            assert!(button.x > bar.x, "width={width}");
+            assert_eq!(
+                char_at_col(&grid, bar, button.x - 1),
+                Some(' '),
+                "width={width}: loading 与按钮间必须至少空 1 列：{row:?}"
+            );
+            assert!(
+                bar.x + LEFT_PAD + layout.loading_budget + JUMP_GAP <= button.x,
+                "width={width}: loading_budget={} 越过按钮起点 {}",
+                layout.loading_budget,
+                button.x
+            );
+        }
+        if width == 80 {
+            assert!(layout.jump_show_hint, "width=80 应显示完整按钮");
+            assert!(row.contains(text::LX_JUMP_BOTTOM_HINT), "{row:?}");
+            assert!(row.contains(STATS), "{row:?}");
+        } else if width <= 48 {
+            assert!(
+                !layout.jump_show_hint,
+                "width={width} 长 loading 应降级紧凑 ↓"
+            );
+            assert_eq!(button.width, 1, "width={width}");
+            if width >= 2 {
+                assert_eq!(button.right(), bar.right() - 1, "width={width} 右留 1 列");
+            } else {
+                assert_eq!(button.x, bar.x, "width=1 贴左缘保底");
+                assert_eq!(layout.loading_budget, 0, "width=1 不画 loading");
+            }
+        }
+        let page_area = Rect::new(0, 0, width, 16);
+        if let Some(page_bar) = bar_rect(page_area, &lx) {
+            assert_eq!(
+                jump_bottom_rect(page_area, &lx),
+                resolve_bar_layout(page_bar, &lx).jump_rect,
+                "width={width}: 页面命中矩形与布局求解器必须一致"
+            );
+        }
+    }
+}
+
+/// 栏宽在中等宽度（如 48 列）但 loading 文案较短（如 `Thinking...` 11 列）时，
+/// 完整 `↓ jump to bottom` 与短 loading 不冲突，应保持完整按钮而非无故降级。
+#[test]
+fn short_loading_coexists_with_full_jump_bottom_at_medium_width() {
+    let mut lx = streaming_lx("a1", vec![reasoning_step(0, true)]);
+    lx.chat.follow_bottom = false;
+    let (grid, bar) = draw_bar(&lx, 48);
+    let layout = resolve_bar_layout(bar, &lx);
+    assert!(
+        layout.jump_show_hint,
+        "短 loading 下 width=48 应保持完整按钮"
+    );
+    let row = row_text(&grid, bar);
+    assert!(row.contains(text::chat::THINKING_LABEL), "{row:?}");
+    assert!(row.contains(text::LX_JUMP_BOTTOM_HINT), "{row:?}");
+}

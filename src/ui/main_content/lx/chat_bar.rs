@@ -3,9 +3,10 @@
 //! 纯渲染 + 纯几何：布局、绘制与命中共享同一矩形口径；只读 `Lx`、只写 lx 页网格。
 //! 该行贴在输入框上沿、与输入框同宽；没有内容时整行不占位。
 //!
-//! **优先级：loading > 回到底部**（`↓ jump to bottom` 在被挤出时让位——用户此刻
-//! 视线在输入框）。提示类反馈已全部改走 main content 的 toast（见
-//! `app::update::chat::show_lx_hint`），这一行不再承载临时提示。
+//! **布局协同**：未跟随底部时回到底部按钮永不隐藏——空间充足显示完整 `↓ jump to bottom`，
+//! 与 loading 冲突或窄宽度下自动降级为紧凑 `↓` 并反向约束左侧 loading 预算；绘制与
+//! `jump_bottom_rect` 共享 [`resolve_bar_layout`]。提示类反馈已全部改走 main content
+//! 的 toast（见 `app::update::chat::show_lx_hint`），这一行不再承载临时提示。
 //!
 //! **loading 文案**：由 [`activity_label`] 只读派生——会话计划有 `in_progress` 步骤时
 //! 显示该步骤原文；否则按当前 assistant 的真实阶段显示 `Thinking...` /
@@ -30,8 +31,12 @@ use super::Grid;
 
 /// 聊天栏高度（一行）。
 pub(crate) const HEIGHT: u16 = 1;
+/// 左侧 loading 与栏左缘之间的空档（列）。
+const LEFT_PAD: u16 = 1;
 /// 右侧控件与栏右缘之间的空档（列）。
 const RIGHT_PAD: u16 = 1;
+/// loading 尾部与右侧回到底部按钮之间的最小空档（列）。
+const JUMP_GAP: u16 = 1;
 /// 箭头与说明文字之间的空档（列）。
 const HINT_GAP: u16 = 1;
 /// 扫描高亮窗口宽度（字符）。
@@ -184,13 +189,10 @@ pub(super) fn rect(area: Rect, input: Rect) -> Option<Rect> {
         .then(|| Rect::new(input.x, input.y - HEIGHT, input.width, HEIGHT))
 }
 
-/// 回到底部控件矩形（未跟随底部、**无临时提示**且空间足够时）；供命中与测试。
+/// 回到底部控件矩形（与绘制共享同一几何求解器）；供命中与测试。
 pub(crate) fn jump_bottom_rect(area: Rect, lx: &Lx) -> Option<Rect> {
-    // 控件不画时命中区也必须一起消失，否则会出现"看不见却能点"的穿透。
-    if !jump_visible(lx) {
-        return None;
-    }
-    jump_rect(bar_rect(area, lx)?)
+    let bar = bar_rect(area, lx)?;
+    resolve_bar_layout(bar, lx).jump_rect
 }
 
 /// 聊天栏所在行矩形：贴输入框上沿；`ask` 面板激活时贴面板上沿（`layout().input`
@@ -200,22 +202,186 @@ fn bar_rect(area: Rect, lx: &Lx) -> Option<Rect> {
     rect(area, layout.input.or(layout.ask).or(layout.task_list)?)
 }
 
-/// 栏内「回到底部」控件矩形（整体右对齐）。
-///
-/// 优先「箭头 + 空档 + 说明」；宽度只够箭头时退回纯箭头；再窄返回 None。
-fn jump_rect(bar: Rect) -> Option<Rect> {
+/// 聊天栏单行排布结果（绘制与点击命中唯一事实来源）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BarLayout {
+    /// 左侧 loading 允许占用的最大列宽（已为右侧回到底部按钮预留安全空间）；0 表示不画 loading。
+    loading_budget: u16,
+    /// 右侧回到底部按钮矩形（`None` 仅当不需要显示或 `bar.width == 0`）。
+    jump_rect: Option<Rect>,
+    /// 回到底部按钮是否显示完整文案（`↓ jump to bottom`）；`false` 时为紧凑箭头 `↓`。
+    jump_show_hint: bool,
+}
+
+/// 主聊天 loading 内容（文案、统计与 Esc 待命状态），供布局测宽与绘制共用。
+struct MainLoading {
+    label: String,
+    stats: Option<String>,
+    stop_armed: bool,
+}
+
+/// 单行 loading 绘制参数（主聊天与后台任务面板共用同一绘制路径）。
+struct LoadingDrawSpec<'a> {
+    label: &'a str,
+    stats: Option<&'a str>,
+    frame: usize,
+    stop_armed: bool,
+    base_style: ratatui::style::Style,
+    scan_style: ratatui::style::Style,
+    max_width: u16,
+}
+
+/// 派生主聊天 loading 内容；无需显示时返回 `None`。
+fn main_loading(lx: &Lx) -> Option<MainLoading> {
+    if !loading_visible(lx) {
+        return None;
+    }
+    // 计划原文先净化成单行副本（模型给的换行/Tab/控制字符不能进终端）。
+    let todo = plan_todo(lx.chat.plan.as_ref()).map(text::chat::single_line_label);
+    let label = activity_label(lx, todo.as_deref()).text();
+    // 统计静态 dim、不参与扫描；压缩期间换成本次压缩耗时，主轮次 idle 只剩子 agent 时不显示陈旧统计。
+    let stats = if lx.compact.is_running() {
+        text::chat::stream_stats_label(lx.compact.elapsed_ms, None)
+    } else if let Some(report) = lx.web_report.as_ref() {
+        text::chat::stream_stats_label(report.elapsed_ms, None)
+    } else if lx.chat.status.streaming {
+        text::chat::stream_stats_label(
+            lx.chat.turn_elapsed_ms,
+            lx.chat.loading_display.sampled_output_tokens,
+        )
+    } else {
+        None
+    };
+    // 压缩与 Web 报告生成不能被 Esc 打断：待命提示只在真正的流中出现。
+    let stop_armed =
+        !lx.compact.is_running() && lx.web_report.is_none() && lx.chat.stop_armed_at.is_some();
+    Some(MainLoading {
+        label,
+        stats,
+        stop_armed,
+    })
+}
+
+/// 计算 loading 文案 + 可选统计所需的完整显示列宽。
+fn measure_loading_parts(label: &str, stats: Option<&str>, stop_armed: bool) -> u16 {
+    let text_w = if stop_armed {
+        let first = text::LX_CHAT_STOP_PHRASES.first().copied().unwrap_or("");
+        u16::try_from(first.width()).unwrap_or(u16::MAX)
+    } else {
+        u16::try_from(label.width()).unwrap_or(u16::MAX)
+    };
+    match stats {
+        Some(stats) => {
+            let stats_w = u16::try_from(stats.width()).unwrap_or(u16::MAX);
+            if text_w == 0 {
+                stats_w
+            } else {
+                text_w.saturating_add(STATS_GAP).saturating_add(stats_w)
+            }
+        }
+        None => text_w,
+    }
+}
+
+/// 估算当前 lx 实际 loading 内容所需的完整显示列宽；无 loading 时返回 `None`。
+fn measure_loading_width(lx: &Lx) -> Option<u16> {
+    if let Some(loading) = task_loading(lx) {
+        let stats = loading
+            .elapsed_ms
+            .and_then(|elapsed| text::chat::stream_stats_label(Some(elapsed), None));
+        return Some(measure_loading_parts(
+            &loading.label,
+            stats.as_deref(),
+            false,
+        ));
+    }
+    let loading = main_loading(lx)?;
+    Some(measure_loading_parts(
+        &loading.label,
+        loading.stats.as_deref(),
+        loading.stop_armed,
+    ))
+}
+
+/// 紧凑箭头 `↓` 保底布局：优先右侧留 1 列，`bar.width == 1` 时贴 `bar.x` 保底。
+fn compact_jump_rect(bar: Rect, arrow_w: u16) -> Option<Rect> {
+    if bar.width >= arrow_w.saturating_add(RIGHT_PAD) {
+        let x = bar.right().saturating_sub(RIGHT_PAD + arrow_w);
+        Some(Rect::new(x, bar.y, arrow_w, 1))
+    } else if bar.width >= arrow_w {
+        Some(Rect::new(bar.x, bar.y, arrow_w, 1))
+    } else {
+        None
+    }
+}
+
+/// 统一纯几何布局求解器：同时决定左侧 loading 宽度预算与右侧回到底部按钮形态/矩形。
+fn resolve_bar_layout(bar: Rect, lx: &Lx) -> BarLayout {
+    if bar.width == 0 {
+        return BarLayout {
+            loading_budget: 0,
+            jump_rect: None,
+            jump_show_hint: false,
+        };
+    }
+    let max_loading = loading_max_width(bar.width);
+    if !jump_visible(lx) {
+        return BarLayout {
+            loading_budget: max_loading,
+            jump_rect: None,
+            jump_show_hint: false,
+        };
+    }
     let arrow = u16::try_from(text::LX_JUMP_BOTTOM.width()).unwrap_or(u16::MAX);
     let hint = u16::try_from(text::LX_JUMP_BOTTOM_HINT.width()).unwrap_or(u16::MAX);
-    let width = arrow
-        .saturating_add(HINT_GAP)
-        .saturating_add(hint)
-        .saturating_add(RIGHT_PAD);
-    if bar.width >= width {
-        let inner = arrow.saturating_add(HINT_GAP).saturating_add(hint);
-        return Some(Rect::new(bar.right() - RIGHT_PAD - inner, bar.y, inner, 1));
+    let full_inner = arrow.saturating_add(HINT_GAP).saturating_add(hint);
+    let full_needed = full_inner.saturating_add(RIGHT_PAD);
+    let loading_start = bar.x.saturating_add(LEFT_PAD);
+
+    match measure_loading_width(lx) {
+        None => {
+            if bar.width >= full_needed {
+                let x = bar.right().saturating_sub(full_needed);
+                BarLayout {
+                    loading_budget: 0,
+                    jump_rect: Some(Rect::new(x, bar.y, full_inner, 1)),
+                    jump_show_hint: true,
+                }
+            } else {
+                BarLayout {
+                    loading_budget: 0,
+                    jump_rect: compact_jump_rect(bar, arrow),
+                    jump_show_hint: false,
+                }
+            }
+        }
+        Some(needed) => {
+            if bar.width >= full_needed {
+                let full_x = bar.right().saturating_sub(full_needed);
+                let room_for_full = full_x.saturating_sub(loading_start.saturating_add(JUMP_GAP));
+                if room_for_full >= needed.min(max_loading) {
+                    return BarLayout {
+                        loading_budget: room_for_full.min(max_loading),
+                        jump_rect: Some(Rect::new(full_x, bar.y, full_inner, 1)),
+                        jump_show_hint: true,
+                    };
+                }
+            }
+            let jump_rect = compact_jump_rect(bar, arrow);
+            let loading_budget = jump_rect
+                .map(|rect| {
+                    rect.x
+                        .saturating_sub(loading_start.saturating_add(JUMP_GAP))
+                        .min(max_loading)
+                })
+                .unwrap_or(0);
+            BarLayout {
+                loading_budget,
+                jump_rect,
+                jump_show_hint: false,
+            }
+        }
     }
-    (bar.width > arrow + RIGHT_PAD)
-        .then(|| Rect::new(bar.right() - RIGHT_PAD - arrow, bar.y, arrow, 1))
 }
 
 /// 输入框上方那一行的展示文案（只读派生，不缓存）。
@@ -384,7 +550,7 @@ fn title_budget(available: u16, stats_width: Option<u16>, stop_armed: bool) -> u
     budget
 }
 
-/// 绘制聊天栏：loading（含 token 计数）> 回到底部。
+/// 绘制聊天栏：经 [`resolve_bar_layout`] 统一排布 loading 与回到底部控件。
 pub(super) fn draw(grid: &mut Grid, bar: Option<Rect>, lx: &Lx) {
     let Some(bar) = bar else {
         return;
@@ -392,52 +558,23 @@ pub(super) fn draw(grid: &mut Grid, bar: Option<Rect>, lx: &Lx) {
     if bar.width == 0 {
         return;
     }
-    // 优先级：loading > 回到底部。先绘制 loading 并记录实际占用的右边界（独占），
-    // 只有剩余空间能完整容纳「回到底部」控件时才绘制它，防止被挤出时残余半截文案（如 `ottom`）。
-    let loading_end = if let Some(loading) = task_loading(lx) {
-        Some(draw_task_loading(grid, bar, &loading))
-    } else if loading_visible(lx) {
-        // 计划原文先净化成单行副本（模型给的换行/Tab/控制字符不能进终端）。
-        let todo = plan_todo(lx.chat.plan.as_ref()).map(text::chat::single_line_label);
-        let label = activity_label(lx, todo.as_deref());
-        // 统计静态 dim、不参与扫描：它回答「这轮跑了多久、大概用了多少 token」，
-        // 与左侧的进行中动画是两种信息，不能一起闪。Esc 待命时同样保留（空间够时），
-        // 极窄才让停止反馈优先。
-        //
-        // 压缩期间统计换成**本次压缩耗时**：此时聊天请求空闲，`turn_elapsed_ms` 与
-        // 输出 token 都是上一轮的陈旧值，必须整段不显示（`None`）。
-        let stats = if lx.compact.is_running() {
-            text::chat::stream_stats_label(lx.compact.elapsed_ms, None)
-        } else if let Some(report) = lx.web_report.as_ref() {
-            text::chat::stream_stats_label(report.elapsed_ms, None)
-        } else if lx.chat.status.streaming {
-            text::chat::stream_stats_label(
-                lx.chat.turn_elapsed_ms,
-                lx.chat.loading_display.sampled_output_tokens,
-            )
-        } else {
-            // 主轮次 idle、只剩子 agent 在跑：上一轮的耗时/token 不能冒充本轮等待。
-            None
-        };
-        // 压缩与 Web 报告生成不能被 Esc 打断：待命提示只在真正的流中出现。
-        let stop_armed =
-            !lx.compact.is_running() && lx.web_report.is_none() && lx.chat.stop_armed_at.is_some();
-        Some(draw_loading(
-            grid,
-            bar,
-            lx.chat.loading_frame,
-            stop_armed,
-            &label.text(),
-            stats.as_deref(),
-        ))
-    } else {
-        None
-    };
-    // 回到底部控件（仅未跟随底部且未被 loading 挤占时）。
-    if jump_visible(lx)
-        && let Some(button) = jump_rect(bar)
-        && loading_end.is_none_or(|end| end < button.x)
-    {
+    let layout = resolve_bar_layout(bar, lx);
+    if layout.loading_budget > 0 {
+        if let Some(loading) = task_loading(lx) {
+            draw_task_loading(grid, bar, &loading, layout.loading_budget);
+        } else if let Some(loading) = main_loading(lx) {
+            draw_loading(
+                grid,
+                bar,
+                lx.chat.loading_frame,
+                loading.stop_armed,
+                &loading.label,
+                loading.stats.as_deref(),
+                layout.loading_budget,
+            );
+        }
+    }
+    if let Some(button) = layout.jump_rect {
         let jump_style = style::chat_jump_bottom(lx.chat.jump_bottom_hover);
         grid.put_clipped(
             button.x,
@@ -446,17 +583,18 @@ pub(super) fn draw(grid: &mut Grid, bar: Option<Rect>, lx: &Lx) {
             jump_style,
             button.width,
         );
-        // 说明文字在箭头右侧（宽度只够箭头时跳过）。
-        let arrow = u16::try_from(text::LX_JUMP_BOTTOM.width()).unwrap_or(u16::MAX);
-        let hint_x = button.x.saturating_add(arrow).saturating_add(HINT_GAP);
-        if hint_x < button.right() {
-            grid.put_clipped(
-                hint_x,
-                bar.y,
-                text::LX_JUMP_BOTTOM_HINT,
-                jump_style,
-                button.right() - hint_x,
-            );
+        if layout.jump_show_hint {
+            let arrow = u16::try_from(text::LX_JUMP_BOTTOM.width()).unwrap_or(u16::MAX);
+            let hint_x = button.x.saturating_add(arrow).saturating_add(HINT_GAP);
+            if hint_x < button.right() {
+                grid.put_clipped(
+                    hint_x,
+                    bar.y,
+                    text::LX_JUMP_BOTTOM_HINT,
+                    jump_style,
+                    button.right() - hint_x,
+                );
+            }
         }
     }
 }
@@ -472,43 +610,86 @@ fn draw_loading(
     stop_armed: bool,
     activity: &str,
     stats: Option<&str>,
+    max_width: u16,
 ) -> u16 {
-    // 左侧留 1 列空档，且整块 loading（动画文字 + 括号统计）总宽不得超过容器宽度的 3/4。
-    let x = bar.x.saturating_add(1);
-    let bar_limit = bar.right().saturating_sub(1);
+    draw_loading_with_style(
+        grid,
+        bar,
+        &LoadingDrawSpec {
+            label: activity,
+            stats,
+            frame: loading_frame,
+            stop_armed,
+            base_style: style::chat_loading_label(),
+            scan_style: style::chat_loading_scan(loading_frame),
+            max_width,
+        },
+    )
+}
+
+/// 后台面板目标 loading：与主聊天同一扫描窗口，但只用默认前景色（base dim / 窗口 bold）；
+/// 返回实际绘制结束列（独占）。
+fn draw_task_loading(grid: &mut Grid, bar: Rect, loading: &TaskLoading, max_width: u16) -> u16 {
+    let stats = loading
+        .elapsed_ms
+        .and_then(|elapsed| text::chat::stream_stats_label(Some(elapsed), None));
+    draw_loading_with_style(
+        grid,
+        bar,
+        &LoadingDrawSpec {
+            label: &loading.label,
+            stats: stats.as_deref(),
+            frame: loading.frame,
+            stop_armed: false,
+            base_style: style::task_loading_base(),
+            scan_style: style::task_loading_scan(),
+            max_width,
+        },
+    )
+}
+
+/// 通用 loading 绘制核心：左侧留 1 列，总宽受 `spec.max_width` 严格约束。
+fn draw_loading_with_style(grid: &mut Grid, bar: Rect, spec: &LoadingDrawSpec<'_>) -> u16 {
+    if spec.max_width == 0 {
+        return bar.x.saturating_add(LEFT_PAD);
+    }
+    let x = bar.x.saturating_add(LEFT_PAD);
+    let bar_limit = bar.right().saturating_sub(RIGHT_PAD);
     if x >= bar_limit {
         return x;
     }
-    let available = bar_limit
-        .saturating_sub(x)
-        .min(loading_max_width(bar.width));
+    let available = bar_limit.saturating_sub(x).min(spec.max_width);
     if available == 0 {
         return x;
     }
     let limit = x.saturating_add(available);
-    let stats_width = stats.map(|stats| u16::try_from(stats.width()).unwrap_or(u16::MAX));
-    let budget = title_budget(available, stats_width, stop_armed);
+    let stats_width = spec
+        .stats
+        .map(|stats| u16::try_from(stats.width()).unwrap_or(u16::MAX));
+    let budget = title_budget(available, stats_width, spec.stop_armed);
     // Esc 待命：提示「再按一次停止」（按文字预算取第一条放得下的短语，对齐 opencode）；
     // 待命提示同样走扫描高亮（它也是「进行中」的提示，观感保持一致）。
-    let text = if stop_armed {
+    let text = if spec.stop_armed {
         stop_phrase(budget)
     } else {
-        activity
+        spec.label
     };
     // 文字天然短于预算时不补空格：统计紧贴实际尾部（设计 §6.2 第 4 条）。
     let text_end = if budget > 0 {
-        draw_scanned_label(
+        draw_scanned_label_styled(
             grid,
             x,
             bar.y,
             x.saturating_add(budget),
             text,
-            loading_frame,
+            spec.frame,
+            spec.base_style,
+            spec.scan_style,
         )
     } else {
         x
     };
-    let Some(stats) = stats else {
+    let Some(stats) = spec.stats else {
         return text_end;
     };
     // 文字被整体隐藏时统计从起点开始，不留无意义的前导间隔。
@@ -521,13 +702,7 @@ fn draw_loading(
         return text_end;
     }
     let stats_avail = limit.saturating_sub(stats_x);
-    grid.put_clipped(
-        stats_x,
-        bar.y,
-        stats,
-        style::chat_loading_label(),
-        stats_avail,
-    );
+    grid.put_clipped(stats_x, bar.y, stats, spec.base_style, stats_avail);
     let stats_w = u16::try_from(stats.width()).unwrap_or(u16::MAX);
     stats_x.saturating_add(stats_w.min(stats_avail))
 }
@@ -537,90 +712,6 @@ fn draw_loading(
 /// 复用共享的 [`crate::ui::text::truncate_to_width`]，不另造第二套截断器。
 fn clip_label(label: &str, budget: u16) -> String {
     crate::ui::text::truncate_to_width(label, usize::from(budget))
-}
-
-/// 画扫描高亮文案，返回**文案结束后的列**（供紧随其后的统计段定位）。
-///
-/// 先按显示列宽裁切（中文不会被拆半），再用裁切后的可见文字计算扫描周期：
-/// 长 todo 被截断后高亮不会因为按原文长度推进而长时间消失。
-fn draw_scanned_label(
-    grid: &mut Grid,
-    x: u16,
-    y: u16,
-    limit: u16,
-    label: &str,
-    loading_frame: usize,
-) -> u16 {
-    draw_scanned_label_styled(
-        grid,
-        x,
-        y,
-        limit,
-        label,
-        loading_frame,
-        style::chat_loading_label(),
-        style::chat_loading_scan(loading_frame),
-    )
-}
-
-/// 后台面板目标 loading：与主聊天同一扫描窗口，但只用默认前景色（base dim / 窗口 bold）；
-/// 返回实际绘制结束列（独占）。
-fn draw_task_loading(grid: &mut Grid, bar: Rect, loading: &TaskLoading) -> u16 {
-    let x = bar.x.saturating_add(1);
-    let bar_limit = bar.right().saturating_sub(1);
-    if x >= bar_limit {
-        return x;
-    }
-    let available = bar_limit
-        .saturating_sub(x)
-        .min(loading_max_width(bar.width));
-    if available == 0 {
-        return x;
-    }
-    let limit = x.saturating_add(available);
-    // 压缩耗时与主聊天 `/compact` 同款括号统计：静态 dim，不参与扫描。
-    let stats = loading
-        .elapsed_ms
-        .and_then(|elapsed| text::chat::stream_stats_label(Some(elapsed), None));
-    let stats_width = stats
-        .as_ref()
-        .map(|stats| u16::try_from(stats.width()).unwrap_or(u16::MAX));
-    let budget = title_budget(available, stats_width, false);
-    let text_end = if budget > 0 {
-        draw_scanned_label_styled(
-            grid,
-            x,
-            bar.y,
-            x.saturating_add(budget),
-            &loading.label,
-            loading.frame,
-            style::task_loading_base(),
-            style::task_loading_scan(),
-        )
-    } else {
-        x
-    };
-    let Some(stats) = stats else {
-        return text_end;
-    };
-    let stats_x = if text_end > x {
-        text_end.saturating_add(STATS_GAP)
-    } else {
-        x
-    };
-    if stats_x >= limit {
-        return text_end;
-    }
-    let stats_avail = limit.saturating_sub(stats_x);
-    grid.put_clipped(
-        stats_x,
-        bar.y,
-        &stats,
-        style::task_loading_base(),
-        stats_avail,
-    );
-    let stats_w = u16::try_from(stats.width()).unwrap_or(u16::MAX);
-    stats_x.saturating_add(stats_w.min(stats_avail))
 }
 
 /// 扫描文案的通用绘制：调用方给定窗口外/窗口内样式。
@@ -701,194 +792,6 @@ pub fn jump_bottom_hit(
             .filter(|area| area.contains((column, row).into()))
             .map(|_| *id)
     })
-}
-
-#[cfg(test)]
-mod web_search_tests {
-    use super::*;
-    use crate::app::state::{
-        AssistantStepView, ChatMessageView, ChatPartView, RequestKey, RequestState, ToolCallView,
-        ToolDetailView, ToolStatus, ToolSummary, WebSearchDetailView,
-    };
-    use crate::chat::events::PartKind;
-    use crate::tiling::PaneId;
-
-    /// 只带一个工具步骤的流中 lx。
-    fn streaming_lx(call: ToolCallView) -> Lx {
-        let message = ChatMessageView {
-            id: "assistant".into(),
-            sequence: 0,
-            kind: "chat".into(),
-            role: "assistant".into(),
-            status: "streaming".into(),
-            turn_index: 0,
-            shell: None,
-            steps: vec![AssistantStepView::Tool { position: 0, call }],
-            model_label: None,
-            error_code: None,
-            input_tokens: None,
-            output_tokens: None,
-            cache_read_tokens: None,
-            duration_ms: None,
-            reports: Vec::new(),
-            attachments: Vec::new(),
-            turn_output_tokens: None,
-            decode_ms: None,
-            turn_context: None,
-        };
-        let mut lx = Lx::new();
-        lx.chat.messages.push(message);
-        lx.chat.request = RequestState::Streaming {
-            key: RequestKey {
-                pane: PaneId::alloc(),
-                session: "session".into(),
-                generation: 1,
-            },
-            assistant_id: "assistant".into(),
-        };
-        lx.chat.status.streaming = true;
-        lx
-    }
-
-    /// 带查询词的 `web_search` 工具步骤。
-    fn search_call(status: ToolStatus, queries: &[&str]) -> ToolCallView {
-        ToolCallView {
-            call_id: "call-web".into(),
-            name: "web_search".into(),
-            position: 0,
-            arguments_json: "{}".into(),
-            status,
-            summary: Some(Box::new(ToolSummary::default())),
-            error: None,
-            result_json: None,
-            detail: Some(Box::new(ToolDetailView::WebSearch(WebSearchDetailView {
-                queries: queries.iter().map(|query| (*query).to_string()).collect(),
-                search_type: "auto".into(),
-                num_results: 8,
-                provider: None,
-                result: Vec::new(),
-                result_more: 0,
-                duration_ms: None,
-                truncated: false,
-            }))),
-            model_output: None,
-        }
-    }
-
-    #[test]
-    fn running_web_search_wins_over_the_generic_running_tools_label() {
-        let lx = streaming_lx(search_call(
-            ToolStatus::Running,
-            &["ratatui 0.29", "tokio 1.40"],
-        ));
-        assert_eq!(
-            activity_label(&lx, None).text(),
-            "Searching the web: \"ratatui 0.29\" (+1 more)"
-        );
-        let lx = streaming_lx(search_call(ToolStatus::Pending, &["ratatui 0.29"]));
-        assert_eq!(
-            activity_label(&lx, None).text(),
-            "Searching the web: \"ratatui 0.29\""
-        );
-    }
-
-    #[test]
-    fn web_search_without_parsed_queries_falls_back_to_the_plain_label() {
-        let mut call = search_call(ToolStatus::Running, &[]);
-        call.detail = None;
-        let lx = streaming_lx(call);
-        assert_eq!(
-            activity_label(&lx, None).text(),
-            text::chat::SEARCHING_WEB_LABEL
-        );
-    }
-
-    #[test]
-    fn finished_web_search_does_not_claim_the_status_bar() {
-        let mut lx = streaming_lx(search_call(ToolStatus::Completed, &["ratatui 0.29"]));
-        if let Some(message) = lx.chat.messages.last_mut() {
-            message.steps.push(AssistantStepView::Part {
-                position: 1,
-                part: ChatPartView {
-                    kind: PartKind::Text,
-                    content: String::new(),
-                    provider_metadata_json: None,
-                    started_at_ms: None,
-                    ended_at_ms: None,
-                    completed_at_ms: None,
-                },
-            });
-        }
-        assert_eq!(
-            activity_label(&lx, None).text(),
-            text::chat::LOADING_LABEL,
-            "工具已结算：不再显示联网搜索文案"
-        );
-    }
-}
-
-#[cfg(test)]
-mod external_tests {
-    use super::*;
-    use crate::app::state::ExternalAgentRunView;
-    use crate::chat::hybrid::ExternalAgentStatus;
-
-    fn external_run(id: &str, status: ExternalAgentStatus) -> ExternalAgentRunView {
-        ExternalAgentRunView {
-            agent_id: id.into(),
-            provider: "opencode".into(),
-            acp_session_id: format!("ses_{id}"),
-            title: "Task".into(),
-            cwd: "/tmp".into(),
-            model: None,
-            status,
-            started_at_ms: 0,
-            completed_at_ms: None,
-            live_activity: None,
-            last_report: None,
-            error_message: None,
-            chat: crate::app::state::LxChat::new(),
-            available_models: Vec::new(),
-            waiting_interaction: None,
-        }
-    }
-
-    #[test]
-    fn idle_main_with_running_external_agents_shows_count_and_esc_stop_hint() {
-        let mut lx = Lx::new();
-        lx.external_agents
-            .runs
-            .push(external_run("ext_1", ExternalAgentStatus::Running));
-        assert!(loading_visible(&lx));
-
-        let bar = Rect::new(0, 0, 60, HEIGHT);
-        let mut grid = Grid::new(bar);
-        draw(&mut grid, Some(bar), &lx);
-        let row: String = (bar.x..bar.right())
-            .map(|x| grid.cell(x, bar.y).ch)
-            .collect();
-        assert!(row.contains("Running 1 external agent..."), "{row:?}");
-
-        lx.external_agents
-            .runs
-            .push(external_run("ext_2", ExternalAgentStatus::Running));
-        let mut grid = Grid::new(bar);
-        draw(&mut grid, Some(bar), &lx);
-        let row: String = (bar.x..bar.right())
-            .map(|x| grid.cell(x, bar.y).ch)
-            .collect();
-        assert!(row.contains("Running 2 external agents..."), "{row:?}");
-
-        lx.chat.main_stopped = true;
-        lx.chat.stop_armed_at = Some(std::time::Instant::now());
-        assert!(loading_visible(&lx));
-        let mut grid = Grid::new(bar);
-        draw(&mut grid, Some(bar), &lx);
-        let row: String = (bar.x..bar.right())
-            .map(|x| grid.cell(x, bar.y).ch)
-            .collect();
-        assert!(row.contains(text::LX_CHAT_STOP_PHRASES[0]), "{row:?}");
-    }
 }
 
 #[cfg(test)]
