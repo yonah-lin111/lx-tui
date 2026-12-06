@@ -475,6 +475,7 @@ fn idle_main_with_running_external_agents_shows_count_and_esc_stop_hint() {
         chat: LxChat::new(),
         available_models: Vec::new(),
         waiting_interaction: None,
+        wait_pending_delivery: true,
     };
 
     let mut lx = Lx::new();

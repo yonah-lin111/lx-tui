@@ -644,6 +644,7 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             chat: crate::app::state::LxChat::new(),
             available_models: Vec::new(),
             waiting_interaction: None,
+            wait_pending_delivery: false,
         },
         ExternalAgentRunView {
             agent_id: "ext-done-2".into(),
@@ -661,6 +662,7 @@ fn snapshot_generates_external_reference_blocks_and_summary() {
             chat: crate::app::state::LxChat::new(),
             available_models: Vec::new(),
             waiting_interaction: None,
+            wait_pending_delivery: false,
         },
     ];
 

@@ -112,9 +112,9 @@ pub fn refresh_external_cards(lx: &mut Lx) -> bool {
                                     .map(item_view_from_run)
                             })
                             .collect()
-                    } else if view.all {
+                    } else if view.all || view.targets.is_empty() {
                         runs.iter()
-                            .filter(|run| run.is_active())
+                            .filter(|run| run.is_running() || run.wait_pending_delivery)
                             .map(item_view_from_run)
                             .collect()
                     } else {

@@ -32,6 +32,7 @@ fn external_run(
         chat: crate::app::state::LxChat::new(),
         available_models: Vec::new(),
         waiting_interaction: None,
+        wait_pending_delivery: status.is_running(),
     }
 }
 

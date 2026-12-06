@@ -959,7 +959,8 @@ async fn p1_4_wait_all_includes_user_stopped_and_snapshot_prioritizes_stopped() 
         Some(&stopped_id),
     ));
 
-    // `targets` 为空且存在存活实例时，`wait` 仍必须返回被用户停止的实例。
+    // `live_id` 已在前面通过显式 `wait` 交付结果，空 `targets` `wait` 应过滤它，
+    // 同时必须返回刚被用户停止、尚未交付的 `stopped_id`。
     let waited = run_op(
         &mut state,
         &mut streams,
@@ -978,14 +979,13 @@ async fn p1_4_wait_all_includes_user_stopped_and_snapshot_prioritizes_stopped() 
         panic!("expected Waited");
     };
     assert!(
-        agents
-            .iter()
-            .any(|a| a.agent_id == live_id && a.status == "idle")
+        !agents.iter().any(|a| a.agent_id == live_id),
+        "already-delivered idle agent must be filtered out of empty-target wait"
     );
     let stopped_item = agents
         .iter()
         .find(|a| a.agent_id == stopped_id)
-        .expect("stopped agent must be included alongside live agent");
+        .expect("undelivered stopped agent must be included in empty-target wait");
     assert_eq!(stopped_item.status, "stopped");
     assert!(stopped_item.stopped_by_user);
 

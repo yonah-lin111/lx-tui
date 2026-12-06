@@ -24,7 +24,7 @@ use crate::db::service::Persistence;
 use crate::event::AppEvent;
 
 use super::super::ChatStreams;
-use super::{HybridAcpEvent, resolve_db_workspace};
+use super::{HybridAcpEvent, resolve_db_workspace, stream};
 
 /// 登记在 [`super::HybridRuntimeStore::pending_waits`] 中的挂起等待条目。
 pub(crate) struct PendingExternalWait {
@@ -39,8 +39,9 @@ pub(crate) struct PendingExternalWait {
 }
 
 /// 启动 `hybrid_agent(action="wait")`：立即结算或登记后台异步等待器。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn wait(
-    state: &AppState,
+    state: &mut AppState,
     streams: &mut ChatStreams,
     persistence: &Persistence,
     key: RequestKey,
@@ -48,12 +49,12 @@ pub(crate) fn wait(
     mode: WaitMode,
     timeout_ms: u64,
     reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
-) {
+) -> bool {
     let Some(sender) = streams.event_sender.clone() else {
         let _ = reply.send(Err(HostError::Failed {
             code: ERR_UNAVAILABLE.to_string(),
         }));
-        return;
+        return false;
     };
     let workspace = resolve_db_workspace(state, streams, &key);
     let db_records = load_session_records(persistence, workspace.as_deref(), &key.session);
@@ -66,7 +67,7 @@ pub(crate) fn wait(
             Ok(resolved) => resolved,
             Err(code) => {
                 let _ = reply.send(Err(HostError::Failed { code }));
-                return;
+                return false;
             }
         }
     };
@@ -75,7 +76,7 @@ pub(crate) fn wait(
         let _ = reply.send(Err(HostError::Failed {
             code: "too many external wait targets".to_string(),
         }));
-        return;
+        return false;
     }
 
     if targets.is_empty() {
@@ -85,7 +86,7 @@ pub(crate) fn wait(
             mode,
             agents: Vec::new(),
         }));
-        return;
+        return false;
     }
 
     // `WaitMode::Any` 下只要已有目标不处于 `running`，立即返回现状。
@@ -97,13 +98,14 @@ pub(crate) fn wait(
             &key.session,
             &targets,
         );
+        let changed = mark_wait_delivered(state, streams, &key.session, &targets);
         let _ = reply.send(Ok(HybridOutcome::Waited {
             timed_out: false,
             all,
             mode,
             agents,
         }));
-        return;
+        return changed;
     }
 
     let mut receivers: Vec<(String, watch::Receiver<bool>)> = Vec::new();
@@ -126,13 +128,14 @@ pub(crate) fn wait(
             &key.session,
             &targets,
         );
+        let changed = mark_wait_delivered(state, streams, &key.session, &targets);
         let _ = reply.send(Ok(HybridOutcome::Waited {
             timed_out: false,
             all,
             mode,
             agents,
         }));
-        return;
+        return changed;
     }
 
     let wait_id = streams.hybrid.alloc_seq();
@@ -206,11 +209,12 @@ pub(crate) fn wait(
         }
         let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
     });
+    false
 }
 
 /// 处理 `HybridAcpEvent::WaitReady`：检查是否被父轮取消，否则汇总目标状态与报告回执。
 pub(crate) fn handle_wait_ready(
-    _state: &mut AppState,
+    state: &mut AppState,
     streams: &mut ChatStreams,
     persistence: &Persistence,
     wait_id: u64,
@@ -245,13 +249,14 @@ pub(crate) fn handle_wait_ready(
         &wait_entry.key.session,
         &wait_entry.targets,
     );
+    let changed = mark_wait_delivered(state, streams, &wait_entry.key.session, &wait_entry.targets);
     let _ = wait_entry.reply.send(Ok(HybridOutcome::Waited {
         timed_out,
         all: wait_entry.all,
         mode: wait_entry.mode,
         agents,
     }));
-    false
+    changed
 }
 
 /// 取消指定主轮 `RequestKey` 上所有挂起的外部 `wait`。
@@ -290,28 +295,85 @@ fn collect_all_session_targets(
         .hybrid
         .runs
         .values()
-        .filter(|h| h.parent_session == parent_session)
+        .filter(|h| {
+            h.parent_session == parent_session
+                && (h.status == ExternalAgentStatus::Running || !h.wait_result_delivered)
+        })
         .map(|h| (h.started_at_ms, h.agent_id.clone()))
         .collect();
-    if !live.is_empty() {
-        live.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        let mut targets: Vec<String> = live.into_iter().map(|(_, id)| id).collect();
-        for record in db_records {
-            if streams.hybrid.user_stopped.contains(&record.agent_id)
-                && ExternalAgentStatus::parse(&record.status)
-                    != Some(ExternalAgentStatus::Cancelled)
-                && !targets.contains(&record.agent_id)
+    live.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut targets: Vec<String> = live.into_iter().map(|(_, id)| id).collect();
+
+    // 补充本进程内已脱离 `runs` 但终态结果尚未被 `wait` 交付一次的外部实例（排除 Cancelled）。
+    for record in db_records {
+        if streams
+            .hybrid
+            .undelivered_terminal_runs
+            .contains(&record.agent_id)
+            && ExternalAgentStatus::parse(&record.status) != Some(ExternalAgentStatus::Cancelled)
+            && !targets.contains(&record.agent_id)
+        {
+            targets.push(record.agent_id.clone());
+        }
+    }
+    targets
+}
+
+/// 将本轮 `wait` 结算返回的非 `Running` 目标标记为已交付，并同步清除 UI 视图的 `wait_pending_delivery`。
+///
+/// 仍在 `Running` 的目标（如超时或 `WaitMode::Any` 提前返回时未完成者）保持未交付。
+fn mark_wait_delivered(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    parent_session: &str,
+    targets: &[String],
+) -> bool {
+    let mut changed = false;
+    let mut cleared_ids: Vec<String> = Vec::new();
+
+    for id in targets {
+        if is_handle_running(streams, id) {
+            continue;
+        }
+        let mut updated_handle = None;
+        if let Some(handle) = streams.hybrid.runs.get_mut(id)
+            && handle.parent_session == parent_session
+            && !handle.wait_result_delivered
+        {
+            handle.wait_result_delivered = true;
+            updated_handle = Some((handle.parent_pane, handle.to_run_view()));
+        }
+        if let Some((pane, view)) = updated_handle {
+            stream::broadcast_external_run_update(state, pane, parent_session, view);
+            changed = true;
+        }
+        if streams.hybrid.undelivered_terminal_runs.remove(id) {
+            cleared_ids.push(id.clone());
+        }
+    }
+
+    if !cleared_ids.is_empty() {
+        for pane_id in state.all_pane_ids() {
+            if let Some(pane) = state.pane_mut_anywhere(pane_id)
+                && pane.lx.chat.session_id.as_deref() == Some(parent_session)
             {
-                targets.push(record.agent_id.clone());
+                let mut pane_dirty = false;
+                for id in &cleared_ids {
+                    if let Some(run) = pane.lx.external_agents.by_agent_mut(id)
+                        && run.wait_pending_delivery
+                    {
+                        run.wait_pending_delivery = false;
+                        pane_dirty = true;
+                    }
+                }
+                if pane_dirty {
+                    pane.lx.external_agents.cards_dirty = true;
+                    changed = true;
+                }
             }
         }
-        return targets;
     }
-    db_records
-        .iter()
-        .filter(|r| ExternalAgentStatus::parse(&r.status) != Some(ExternalAgentStatus::Cancelled))
-        .map(|r| r.agent_id.clone())
-        .collect()
+    changed
 }
 
 fn resolve_explicit_targets(

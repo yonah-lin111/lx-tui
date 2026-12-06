@@ -412,6 +412,10 @@ pub(crate) fn handle_load_external_agents(
         if let Ok(records) = db.list_external_runs(ws, session_id) {
             for record in records {
                 let mut view = ExternalAgentRunView::from_record(&record);
+                view.wait_pending_delivery = streams
+                    .hybrid
+                    .undelivered_terminal_runs
+                    .contains(&record.agent_id);
                 let is_live_or_pending = streams.hybrid.runs.contains_key(&view.agent_id)
                     || streams.hybrid.pending_spawns.contains_key(&view.agent_id)
                     || streams.hybrid.pending_resumes.contains_key(&view.agent_id);
@@ -823,6 +827,24 @@ pub(crate) fn finalize_removed_handle_at(
     handle.completed_at_ms = Some(completed_at);
     handle.error_message = error_message.clone();
     handle.waiting_interaction = None;
+    let keep_undelivered = match final_status {
+        ExternalAgentStatus::Cancelled => false,
+        ExternalAgentStatus::Completed => !handle.wait_result_delivered,
+        _ => true,
+    };
+    if keep_undelivered {
+        handle.wait_result_delivered = false;
+        streams
+            .hybrid
+            .undelivered_terminal_runs
+            .insert(handle.agent_id.clone());
+    } else {
+        handle.wait_result_delivered = true;
+        streams
+            .hybrid
+            .undelivered_terminal_runs
+            .remove(&handle.agent_id);
+    }
     let _ = handle.interaction_paused.send_replace(false);
     let _ = handle.done.send_replace(true);
 
