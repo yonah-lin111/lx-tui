@@ -1,4 +1,4 @@
-//! 手动 `/cd` 系统事件卡片（`◆ Working directory`）：渲染、连续合并 `xN`、
+//! 手动 `/cd` 系统事件卡片（`◆ Working directory`）：渲染、连续合并单跳 `a -> b`、
 //! 跳过 `Tool` 来源、点击展开/收起、序列交错、居中与锚点测试。
 
 use super::*;
@@ -80,11 +80,16 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
     let drawn = render(&mut grid, area, &lx, 0, &mut pane_cache);
     assert_eq!(drawn, layout(area, &lx, &mut pane_cache).total_rows);
     let text = rows_text(&grid, area).join("\n");
-    assert!(text.contains("◆ Working directory x2"), "{text}");
+    assert!(text.contains("◆ Working directory"), "{text}");
+    assert!(!text.contains("Working directory x"), "{text}");
     assert!(text.contains(&format!("cwd: {exp_c} · ")), "{text}");
     assert!(
-        text.contains(&format!("switched {exp_a} -> {exp_b} -> {exp_c}")),
+        text.contains(&format!("switched {exp_a} -> {exp_c}")),
         "{text}"
+    );
+    assert!(
+        !text.contains(&format!("{exp_b}")),
+        "连续合并只显示首尾单跳：{text}"
     );
     assert!(text.contains("more line"), "默认折叠保留预览: {text}");
     assert!(!text.contains("line 5"), "折叠态隐藏超限行: {text}");
@@ -218,7 +223,8 @@ fn merged_cwd_switch_collapses_when_non_first_item_was_pre_expanded() {
     let mut grid = Grid::new(area);
     render(&mut grid, area, &lx, 0, &mut pane_cache);
     let expanded_text = rows_text(&grid, area).join("\n");
-    assert!(expanded_text.contains("Working directory x2"));
+    assert!(expanded_text.contains("Working directory"));
+    assert!(!expanded_text.contains("Working directory x"));
     assert!(expanded_text.contains("line 5"), "{expanded_text}");
 
     let hit_y = (area.y..area.bottom())

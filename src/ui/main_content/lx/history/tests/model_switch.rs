@@ -332,22 +332,20 @@ fn consecutive_switches_merge_into_xn_and_keep_expanded_and_chain() {
 
     let text = rows_text(&grid, area).join("\n");
     assert!(
-        text.contains("Model switched x2"),
-        "连续切换应合并为 x2：{text}"
+        text.contains("Model switched") && !text.contains("Model switched x"),
+        "连续切换合并标题不带 xN：{text}"
     );
     assert!(
         text.contains("instructions: core/model, core/agents_md, core/reasoning_effort"),
         "描述行必须汇总区间内去重保序的全部指令源：{text}"
     );
     assert!(
-        text.contains(
-            "switched Claude Sonnet 4 (high) -> GPT-5 (medium) -> Claude Sonnet 4 (high)"
-        ),
-        "展开首行必须保留完整跃迁链：{text}"
+        text.contains("switched Claude Sonnet 4 (high) -> Claude Sonnet 4 (high)"),
+        "回环切换保留卡片并显示首尾单跳 a -> a：{text}"
     );
     assert!(
-        !text.contains("switched Claude Sonnet 4 (high) -> Claude Sonnet 4 (high)"),
-        "回环切换不得退化为 A -> A：{text}"
+        !text.contains("GPT-5 (medium)"),
+        "不再拼接中间节点 GPT-5：{text}"
     );
 
     // 再点一次（卡片锚定首条 id）收起整个区间
@@ -387,14 +385,16 @@ fn consecutive_model_switches_coalesce_into_x_count() {
 
     let text = rows_text(&grid, area).join("\n");
     assert!(
-        text.contains("Model switched x2"),
-        "连续切换应合并为 x2：{text}"
+        text.contains("Model switched") && !text.contains("Model switched x"),
+        "连续切换合并标题不带 xN：{text}"
     );
     assert!(
-        text.contains(
-            "switched Claude Sonnet 4 (high) -> GPT-5 (medium) -> DeepSeek V4.1 Flash (max)"
-        ),
-        "合并后展开首行应显示完整跃迁链：{text}"
+        text.contains("switched Claude Sonnet 4 (high) -> DeepSeek V4.1 Flash (max)"),
+        "合并后首行应只显示首尾单跳：{text}"
+    );
+    assert!(
+        !text.contains("GPT-5 (medium)"),
+        "连续合并不再显示中间模型 GPT-5：{text}"
     );
 }
 

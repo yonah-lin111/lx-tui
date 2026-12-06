@@ -614,13 +614,9 @@ pub fn compact_notice(model: &str, time: &str) -> String {
 /// 模型切换提示条目标题（独立时间线条目）。
 pub const LX_MODEL_SWITCH_NOTICE_TITLE: &str = "Model switched";
 
-/// 模型切换提示条目标题：连续多条合并时带数量（`Model switched x2`）。
-pub fn model_switch_notice_title(count: usize) -> String {
-    if count > 1 {
-        format!("Model switched x{count}")
-    } else {
-        LX_MODEL_SWITCH_NOTICE_TITLE.to_string()
-    }
+/// 模型切换提示条目标题：统一返回基础标题，不拼接计数。
+pub fn model_switch_notice_title(_count: usize) -> String {
+    LX_MODEL_SWITCH_NOTICE_TITLE.to_string()
 }
 
 /// 模型切换提示条目的目标行：`model: DeepSeek V4.1 Flash (max) · 16:59`。

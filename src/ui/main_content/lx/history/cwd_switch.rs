@@ -3,7 +3,7 @@
 //! 系统事件步骤卡片（与 [`super::compact`] / [`super::model_switch`] /
 //! [`super::permission_switch`] 共用 [`super::system_event::SystemCard`]）：
 //! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Working directory`（accent）；
-//! - 元信息默认可见：目标路径/时间、完整跃迁链（`switched ~/a -> ~/b -> ~/c`）；
+//! - 元信息默认可见：目标路径/时间、单跳跃迁摘要（`switched ~/a -> ~/c`）；
 //! - 正文为注入的 `<system-update>` 文本（折叠 / 展开同工具输出与权限切换卡片）。
 
 use crate::app::state::CwdSwitchNoticeView;
@@ -14,20 +14,16 @@ use crate::ui::{style, text};
 
 use super::system_event::{SystemCard, body_width};
 
-/// 完整跃迁链（元信息，不随正文折叠）：`switched A -> B -> C`。
+/// 单跳跃迁摘要（元信息，不随正文折叠）：`switched A -> B`。
 fn transition_line(slice: &[CwdSwitchNoticeView]) -> String {
-    let Some(first) = slice.first() else {
+    let (Some(first), Some(last)) = (slice.first(), slice.last()) else {
         return String::new();
     };
-    if slice.len() <= 1 {
-        return first.transition_line();
-    }
-    let mut chain = format!("switched {}", first.abbreviated_from());
-    for notice in slice {
-        chain.push_str(" -> ");
-        chain.push_str(&notice.abbreviated_to());
-    }
-    chain
+    format!(
+        "switched {} -> {}",
+        first.abbreviated_from(),
+        last.abbreviated_to()
+    )
 }
 
 /// 最后一次注入的工作目录切换提示词（正文折叠项）。
@@ -53,9 +49,9 @@ pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -
     SystemCard::new(width, header, meta, prompt, expanded)
 }
 
-/// 标题（连续多条合并为 `Working directory xN`）。
-pub(super) fn title(count: usize) -> String {
-    text::cwd_switch_notice_title(count)
+/// 标题（连续多条合并也只显示 `Working directory`）。
+pub(super) fn title(_count: usize) -> String {
+    text::LX_CWD_SWITCH_NOTICE_TITLE.to_string()
 }
 
 /// 目标工作目录与时间。

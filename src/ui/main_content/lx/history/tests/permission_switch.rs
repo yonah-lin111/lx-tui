@@ -78,11 +78,13 @@ fn permission_switch_coalesces_chain_and_toggles_prompt_preview() {
     let mut grid = Grid::new(area);
     render(&mut grid, area, &lx, 0, &mut pane_cache);
     let text = rows_text(&grid, area).join("\n");
-    assert!(text.contains("Permission switched x2"), "{text}");
+    assert!(text.contains("Permission switched"), "{text}");
+    assert!(!text.contains("Permission switched x"), "{text}");
     assert!(text.contains("mode: Full Access"), "{text}");
+    assert!(text.contains("switched Read Only -> Full Access"), "{text}");
     assert!(
-        text.contains("switched Read Only -> Workspace Write -> Full Access"),
-        "{text}"
+        !text.contains("Workspace Write"),
+        "连续合并只显示首尾单跳：{text}"
     );
     assert!(text.contains("more line"), "默认折叠保留预览: {text}");
 
@@ -154,7 +156,7 @@ fn merged_permission_switch_collapses_when_non_first_item_was_pre_expanded() {
             "Step 2\nline 2\nline 3\nline 4\nline 5",
         ),
     ]);
-    // 模拟区间中第 2 条记录曾单独展开，中间消息被删除后两项合并成 `Permission switched x2`。
+    // 模拟区间中第 2 条记录曾单独展开，中间消息被删除后两项合并为单张 `Permission switched`。
     assert!(lx.permission_switch.toggle("psw-3"));
 
     let area = Rect::new(0, 0, 80, 20);
@@ -162,7 +164,8 @@ fn merged_permission_switch_collapses_when_non_first_item_was_pre_expanded() {
     let mut grid = Grid::new(area);
     render(&mut grid, area, &lx, 0, &mut pane_cache);
     let expanded_text = rows_text(&grid, area).join("\n");
-    assert!(expanded_text.contains("Permission switched x2"));
+    assert!(expanded_text.contains("Permission switched"));
+    assert!(!expanded_text.contains("Permission switched x"));
     assert!(expanded_text.contains("line 5"), "{expanded_text}");
 
     let hit_y = (area.y..area.bottom())
