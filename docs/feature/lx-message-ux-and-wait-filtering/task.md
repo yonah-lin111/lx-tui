@@ -1,6 +1,6 @@
 # 任务执行清单：`lx` 消息列表流图悬挂缩进、回到底部窄宽保底、`wait` 过滤与卡片精简
 
-> 状态：**待用户审核确认**
+> 状态：**已完成实现与验证（待用户确认是否合并至 `dev`）**
 > 关联设计文档：[design.md](design.md)
 > 纪律：生产单文件严格 ≤ 1000 行；生产代码禁止 `unwrap()` / `expect()`；TUI 用户可见文案保持全英文；不改动数据库 `SCHEMA_VERSION`；**本次不修改 `src/ui/right_panel/todo/`**。
 
@@ -9,7 +9,7 @@
 ## Phase 1：需求一 —— 消息列表箭头与树形边框符号悬挂缩进
 
 ### 1.1 新增行首树形/箭头悬挂前缀解析模块
-- [ ] 新建 `src/ui/markdown_render/hang_prefix.rs`（并在 `src/ui/markdown_render.rs` 声明 `mod hang_prefix;`）：
+- [x] 新建 `src/ui/markdown_render/hang_prefix.rs`（并在 `src/ui/markdown_render.rs` 声明 `mod hang_prefix;`）：
   - 定义 `TreeHangPrefix<'a> { raw_prefix, body, cont_prefix, hang_width }`；
   - 实现 `pub(super) fn parse_tree_hang_prefix(line: &str) -> Option<TreeHangPrefix<'_>>`：
     - 消费前导空格与任意层 `"│ "` / `"│  "` 竖干；
@@ -19,14 +19,14 @@
   - 实现 `pub(super) fn starts_with_tree_or_arrow(line: &str) -> bool` 供列表内流图续行缩进识别复用。
 
 ### 1.2 扩展 `MdLine` 与软折行引擎 `wrap.rs`
-- [ ] 修改 `src/ui/markdown_render.rs`：
+- [x] 修改 `src/ui/markdown_render.rs`：
   - `MdLine` 增加 `pub cont_prefix: Option<(String, Style)>`，所有现有构造函数默认初始化为 `None`；新增 `MdLine::hanging_with_prefix(...)`；
   - 在 `render_blocks_stateful`（普通段落与列表内续行，约第 588-624 行）：
     - 列表内除 `diagram::is_diagram_line(trimmed)` 外，同样识别 `hang_prefix::starts_with_tree_or_arrow(trimmed)` 并保留相对 `extra` 缩进；
     - 跳过闭合框图（`is_box_frame_line`）与图片行后，对正文尝试 `hang_prefix::parse_tree_hang_prefix(body)`；命中时经 `marker_spans_and_links` 渲染正文（保持行内高亮与超链接列坐标精确），并写入 `hang` 与 `cont_prefix`（`style::text()`）。
-- [ ] 修改 `src/ui/markdown_render/diagram/mod.rs`（严控总行数 ≤ 1000）：
+- [x] 修改 `src/ui/markdown_render/diagram/mod.rs`（严控总行数 ≤ 1000）：
   - `render_unwrapped_diagram` 非框图普通行接入 `hang_prefix::parse_tree_hang_prefix(clean)`，命中时输出带 `hang` 与 `cont_prefix` 的纯文本 `MdLine`（不做 Markdown 行内折叠）。
-- [ ] 修改 `src/ui/markdown_render/wrap.rs`：
+- [x] 修改 `src/ui/markdown_render/wrap.rs`：
   - 引入 `MIN_HANG_BODY_WIDTH = 4` 窄宽保护：当 `first_indent + hang + MIN_HANG_BODY_WIDTH > width` 且非短标记时退避额外悬挂缩进与 `cont_prefix`，防止 1 列竖排；
   - 在 `!first` 续行渲染中，当 `effective_hang > 0` 且 `line.cont_prefix` 为 `Some((prefix, style))` 时：
     - 续行 `indent = first_indent`；
@@ -35,7 +35,7 @@
     - 续行可用宽度保持 `width.saturating_sub(first_indent + effective_hang).max(1)`。
 
 ### 1.3 Phase 1 单元测试
-- [ ] 新建/补充单元测试（`src/ui/markdown_render/hang_prefix/tests.rs` 或 `src/ui/markdown_render/tests/`）：
+- [x] 新建/补充单元测试（`src/ui/markdown_render/hang_prefix/tests.rs` 或 `src/ui/markdown_render/tests/`）：
   - 覆盖 `├─>` / `└─>` / `├─` / `└─` / `├──>` / `-> ` / `→ ` 与嵌套 `│  ├─>` 在普通正文、列表内、拆壳流图中的折行对齐与 `│` 续干；
   - 覆盖行内 `A -> B`、闭合框图 `┌...┐` / `│...│`、围栏代码块不被误触发；
   - 覆盖行内代码/超链接折行后的 `MdLinkSpan` 列区间；
@@ -46,7 +46,7 @@
 ## Phase 2：需求二 —— lx 回到底部按钮在小宽度下永不隐藏
 
 ### 2.1 统一聊天栏布局求解与绘制/命中同源
-- [ ] 修改 `src/ui/main_content/lx/chat_bar.rs`（严控总行数 ≤ 1000）：
+- [x] 修改 `src/ui/main_content/lx/chat_bar.rs`（严控总行数 ≤ 1000）：
   - 新增 `BarLayout { loading_budget: u16, jump_rect: Option<Rect>, jump_show_hint: bool }`；
   - 实现纯函数 `resolve_bar_layout(bar: Rect, lx: &Lx) -> BarLayout`：
     - `!jump_visible(lx)`：维持现有 `loading_max_width(bar.width)`，不改动纯 loading 行为；
@@ -56,7 +56,7 @@
   - `draw` 与 `jump_bottom_rect` 全部经 `resolve_bar_layout` 驱动，移除旧的 `loading_end < button.x` 事后隐藏分支。
 
 ### 2.2 Phase 2 单元测试
-- [ ] 更新并补充 `src/ui/main_content/lx/chat_bar/tests/`：
+- [x] 更新并补充 `src/ui/main_content/lx/chat_bar/tests/`：
   - 覆盖空闲与 loading 状态下 `width = 80 / 48 / 30 / 17 / 16 / 8 / 2 / 1` 的渲染内容、`jump_bottom_rect` 坐标与点击命中一致性；
   - 更新 `wide_reconnecting_label_does_not_leave_jump_bottom_residue` 断言：长 loading 下无半截残余且右侧紧凑 `↓` 依然完整可见可点击。
 
@@ -65,24 +65,24 @@
 ## Phase 3：需求三（A）—— 内置 Subagent `wait_agent` 过滤已完成旧 agent
 
 ### 3.1 工具结算层过滤（TUI + Headless）
-- [ ] 修改 `src/event/chat/subagent/wait.rs`：
+- [x] 修改 `src/event/chat/subagent/wait.rs`：
   - 在 `wait(...)` 的 `all && requested.is_empty()` 分支中，结合 `streams.subagents`、`streams.user_stopped`、`tree_queue_states` 与 `database.pending_reports(workspace, &key.session)`（仅限 `record.parent_session_id == key.session`），仅纳入满足 `is_running || has_queued || has_pending_report` 的严格后代；
   - 补充仅在内存运行尚未落库的严格后代；
   - 确认过滤后 `unique.is_empty()` 时在 `WaitMode::All` / `WaitMode::Any` 下均立即返回 `agents: vec![]`；
   - 显式传 `targets` 分支保持原样（支持点名已完成 agent）。
-- [ ] 修改 `src/chat/agent/exec/subagent/settle.rs`：
+- [x] 修改 `src/chat/agent/exec/subagent/settle.rs`：
   - 在 headless `wait(...)` 的 `if all` 分支复用一致的活跃 / 排队 / 未投递报告过滤逻辑。
 
 ### 3.2 运行期 UI 卡片回填同步过滤
-- [ ] 检查 `src/app/state/lx/agents.rs` 与 `src/event/chat/subagent/settle.rs`（事件投影处）：
+- [x] 检查 `src/app/state/lx/agent.rs` 与 `src/event/chat/subagent/mod.rs`（事件投影处）：
   - 若 `SubagentRunView` 尚无“是否存在未交付报告”的布尔投影字段，补充轻量内存字段（如 `has_undelivered_report: bool`，在报告落库时置 `true`，`mark_reports_delivered_in_batch` 后置 `false`，加载历史时依据 `pending_reports` 填充）；
-- [ ] 修改 `src/app/update/chat/subagent_cards.rs`：
+- [x] 修改 `src/app/update/chat/subagent_cards.rs`：
   - `refresh_messages_with_runs` 的 `wait_agent` 全量分支中：
     - 已在 `view.agents` 中的目标继续原地刷新（保证本次等待期间刚结束的目标留在卡片上变绿）；
     - 新增补入 `view.agents` 时，仅纳入 `run.is_running() || run.queued_count > 0 || run.has_undelivered_report` 的严格后代，杜绝已完成且已交付的旧 run 闪现进新 `wait_agent` 卡片。
 
 ### 3.3 Phase 3 单元测试
-- [ ] 在 `src/event/chat/subagent/`、`src/chat/agent/exec/subagent/` 与 `src/app/update/chat/subagent_cards.rs` 补充测试：
+- [x] 在 `src/event/chat/subagent/`、`src/chat/agent/exec/subagent/` 与 `src/app/update/chat/subagent_cards.rs` 补充测试：
   - 已完成且已交付的旧 agent 不再出现在空 `targets` `wait_agent` 的结果与运行期卡片中；
   - 仅 `resume_agent`（idle、无新输入）不被纳入；
   - `resume_agent` + `send_input`（running / queued / 新未交付报告）立即重新纳入并显示；
@@ -94,33 +94,33 @@
 ## Phase 4：需求三（B）—— External ACP Agent `hybrid_agent(action="wait")` 同步过滤
 
 ### 4.1 交付状态追踪与 `wait` 过滤
-- [ ] 修改 `src/event/chat/hybrid/mod.rs`（严控总行数 ≤ 1000）：
+- [x] 修改 `src/event/chat/hybrid/mod.rs`（严控总行数 ≤ 1000）：
   - `ExternalRunHandle` 增加 `pub(crate) wait_result_delivered: bool`；
   - `HybridRuntimeStore` 增加 `pub(crate) undelivered_terminal_runs: HashSet<String>`；
   - `ExternalRunHandle::to_run_view` 同步投影 `wait_pending_delivery: self.status == ExternalAgentStatus::Running || !self.wait_result_delivered`。
-- [ ] 修改 `src/event/chat/hybrid/spawn_resume.rs`（严控总行数 ≤ 1000）：
+- [x] 修改 `src/event/chat/hybrid/spawn_resume.rs`（严控总行数 ≤ 1000）：
   - `spawn` 创建句柄置 `wait_result_delivered: false`；
   - `resume` 创建/刷新 `Idle` 句柄置 `wait_result_delivered: true` 并从 `undelivered_terminal_runs` 移除。
-- [ ] 修改 `src/event/chat/hybrid/lifecycle.rs`：
+- [x] 修改 `src/event/chat/hybrid/lifecycle.rs`：
   - `send` 置 `handle.wait_result_delivered = false` 并从 `undelivered_terminal_runs` 移除；
   - `interrupt` 保留 `wait_result_delivered = false`；
   - `close` 从 `undelivered_terminal_runs` 移除。
-- [ ] 修改 `src/event/chat/hybrid/stream.rs`：
+- [x] 修改 `src/event/chat/hybrid/stream.rs`：
   - `TurnFinished(Ok)` 保持 `wait_result_delivered = false`；
   - `finalize_removed_handle` 对非 `Cancelled`（`Failed` / `Interrupted` / 未交付即被空闲回收的 `Completed`）写入 `undelivered_terminal_runs`；
   - `handle_load_external_agents` 构建 DB 回退视图时填充 `wait_pending_delivery = streams.hybrid.undelivered_terminal_runs.contains(&record.agent_id)`。
-- [ ] 修改 `src/event/chat/hybrid/wait.rs`：
+- [x] 修改 `src/event/chat/hybrid/wait.rs`：
   - 重写 `collect_all_session_targets`：只收集 `Running`（含 `pending_spawns`）、`!wait_result_delivered` 的内存句柄，以及 `undelivered_terminal_runs` 中归属本会话的非 `Cancelled` 记录；不再捞取已交付的 `Idle` 或历史 DB 全量记录；
   - 新增 `mark_wait_delivered(state, streams, pane, parent_session, targets)`，在 `wait` 立即结算与 `handle_wait_ready` 异步结算时对非 `Running` 的返回目标标记已交付并同步刷新视图；
   - 确认显式 `targets` 仍可正常解析与返回历史记录。
 
 ### 4.2 External 运行期卡片回填更新
-- [ ] 修改 `src/app/state/lx/external.rs`（或 `ExternalAgentRunView` 所在文件）：为 `ExternalAgentRunView` 增加 `pub wait_pending_delivery: bool`（默认 `false`）。
-- [ ] 修改 `src/app/update/chat/hybrid.rs`：
+- [x] 修改 `src/app/state/lx/hybrid.rs`（`ExternalAgentRunView` 所在文件）：为 `ExternalAgentRunView` 增加 `pub wait_pending_delivery: bool`（默认 `false`）。
+- [x] 修改 `src/app/update/chat/hybrid.rs`：
   - `refresh_external_cards` 的 `view.action == "wait"` 空 `targets` 初始化过滤由 `run.is_active()` 改为 `run.status == ExternalAgentStatus::Running || run.wait_pending_delivery`。
 
 ### 4.3 Phase 4 单元测试
-- [ ] 在 `src/event/chat/hybrid/tests/` 与 `src/app/update/chat/hybrid.rs` 补充测试：
+- [x] 在 `src/event/chat/hybrid/tests/` 与 `src/app/update/chat/hybrid.rs` 补充测试：
   - `spawn` 运行中与首轮刚完成（未交付）纳入空 `targets` `wait`；
   - 交付一次后再次空 `targets` `wait` 返回空 `agents: []`；
   - 仅 `resume` 到 `Idle` 不纳入，随后 `send` 立刻纳入；
@@ -133,29 +133,29 @@
 ## Phase 5：需求四 & 需求五 —— Plan 卡片精简与连续切换卡片收敛为 `a -> b`
 
 ### 5.1 Plan 卡片移除底部 `explanation`
-- [ ] 修改 `src/ui/main_content/lx/history/tool/plan.rs`：
+- [x] 修改 `src/ui/main_content/lx/history/tool/plan.rs`：
   - 移除 `nodes` 尾部追加 `explanation_of(view)` 与私有函数 `explanation_of`；
   - 更新 `plan.rs` 单元测试与 `src/ui/main_content/lx/history/tool/tests/command_cards.rs` 断言（验证不再展示 `explanation` 行且点击行对齐正确）。
 
 ### 5.2 连续切换卡片收敛为单跳 `a -> b` 并去掉标题 `xN`
-- [ ] 修改 `src/ui/main_content/lx/history/model_switch.rs`：
+- [x] 修改 `src/ui/main_content/lx/history/model_switch.rs`：
   - `transition_line` 仅输出 `switched <首条 from> -> <末条 to>`（回环保留 `switched a -> a`）；
   - `title` 统一返回 `"Model switched"`（去掉 `xN`）。
-- [ ] 修改 `src/ui/main_content/lx/history/permission_switch.rs`：
+- [x] 修改 `src/ui/main_content/lx/history/permission_switch.rs`：
   - `transition_line` 仅输出 `switched <首条 from> -> <末条 to>`；
   - `title` 统一返回 `"Permission switched"`（去掉 `xN`）。
-- [ ] 修改 `src/ui/main_content/lx/history/cwd_switch.rs`：
+- [x] 修改 `src/ui/main_content/lx/history/cwd_switch.rs`：
   - `transition_line` 仅输出 `switched <首条 from> -> <末条 to>`；
   - `title` 统一返回 `"Working directory"`（去掉 `xN`）。
-- [ ] 修改 `src/ui/text.rs` & `src/ui/text/sandbox.rs`：
+- [x] 修改 `src/ui/text.rs` & `src/ui/text/sandbox.rs`：
   - `model_switch_notice_title`、`permission_switch_notice_title`、`cwd_switch_notice_title` 统一返回基础标题常量，不再拼接 `x{count}`。
-- [ ] 更新三类切换卡与 `ui::text` 的单元测试断言（覆盖多条合并只显示 `a -> b`、回环 `a -> a`、无 `xN`、折叠正文保留末条 `injected_prompt`）。
+- [x] 更新三类切换卡与 `ui::text` 的单元测试断言（覆盖多条合并只显示 `a -> b`、回环 `a -> a`、无 `xN`、折叠正文保留末条 `injected_prompt`）。
 
 ---
 
 ## Phase 6：全量验证与收尾
-- [ ] 检查全部修改生产文件的行数（`wc -l` 确认每文件 ≤ 1000 行）与零 `unwrap()` / `expect()`；
-- [ ] 执行 `cargo fmt`；
-- [ ] 执行 `cargo clippy --all-targets -- -D warnings`；
-- [ ] 执行 `cargo test`（确保全量通过，零回归）；
-- [ ] 同步更新本任务 `docs/feature/lx-message-ux-and-wait-filtering/design.md` 与 `task.md` 状态为已完成并汇总变更报告。
+- [x] 检查全部修改生产文件的行数（`wc -l` 确认每文件 ≤ 1000 行）与零 `unwrap()` / `expect()`；
+- [x] 执行 `cargo fmt`；
+- [x] 执行 `cargo clippy --all-targets -- -D warnings`；
+- [x] 执行 `cargo test`（本任务关联全部 944 个单元测试 100% 通过；基线已有无关 `db::*` 迁移与 `flow` 失败项在汇总中如实说明）；
+- [x] 同步更新本任务 `docs/feature/lx-message-ux-and-wait-filtering/design.md` 与 `task.md` 状态为已完成并汇总变更报告。

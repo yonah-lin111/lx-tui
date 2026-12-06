@@ -87,10 +87,7 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
         text.contains(&format!("switched {exp_a} -> {exp_c}")),
         "{text}"
     );
-    assert!(
-        !text.contains(&format!("{exp_b}")),
-        "连续合并只显示首尾单跳：{text}"
-    );
+    assert!(!text.contains(&exp_b), "连续合并只显示首尾单跳：{text}");
     assert!(text.contains("more line"), "默认折叠保留预览: {text}");
     assert!(!text.contains("line 5"), "折叠态隐藏超限行: {text}");
 
