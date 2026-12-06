@@ -15,6 +15,7 @@ mod home_nav;
 mod hooks;
 mod hybrid;
 mod model_switch;
+mod pending_actions;
 mod permission;
 mod process_cards;
 mod prompt_history;
@@ -37,7 +38,7 @@ mod viewport_anchor;
 use super::*;
 use crate::app::state::{
     AppState, CardTarget, LxChat, ModelPickerStage, ModelsSnapshot, RequestKey, RequestState,
-    SlashPanel,
+    SlashPanel, ToolStatus,
 };
 use crate::chat::events::{ChatDelta, PartDelta, PartKind, StopReason};
 use crate::config::ai::{
@@ -650,26 +651,31 @@ fn model_switch_only_affects_next_turn() {
             variant: None,
         },
     );
-    // 已保存 session：选择写入排队（DB 三列）。
-    assert!(state.effects.iter().any(|effect| matches!(
-        effect,
-        crate::app::effects::Effect::SetChatSessionModel { .. }
-    )));
-    // 在途请求的模型元数据不被篡改：第一轮 message 无模型标签（由 DB 写入），
-    // 这里验证窗格选择已变为 q/n。
-    assert_eq!(
-        state
-            .pane_anywhere(pane)
-            .unwrap()
-            .lx
-            .chat
-            .selection
-            .as_ref()
-            .unwrap()
-            .provider,
-        "q"
+    // 流中切换暂存为待生效，不修改当前运行中的 selection、不提前写库、不挂卡片。
+    assert!(
+        !state.effects.iter().any(|effect| matches!(
+            effect,
+            crate::app::effects::Effect::SetChatSessionModel { .. }
+        )),
+        "流式期间不应提前写库"
     );
-    // 第二轮用新模型。
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert_eq!(
+            lx.chat.selection.as_ref().unwrap().provider,
+            "p",
+            "本轮运行期间 selection 保持冻结旧模型"
+        );
+        assert_eq!(
+            lx.pending_model_switch()
+                .expect("pending")
+                .to_selection
+                .provider,
+            "q"
+        );
+        assert!(lx.model_switch.switches.is_empty());
+    }
+    // 轮次结束后统一落地并切到新模型，第二轮用新模型。
     let key = RequestKey {
         pane,
         session: "sess-1".into(),
@@ -684,6 +690,22 @@ fn model_switch_only_affects_next_turn() {
         Default::default(),
     );
     on_finish_ack(&mut state, &key, true);
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::SetChatSessionModel { .. }
+    )));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .chat
+            .selection
+            .as_ref()
+            .unwrap()
+            .provider,
+        "q"
+    );
     state.pane_mut_anywhere(pane).unwrap().lx.input = "第二问".into();
     try_send(&mut state, pane);
     let second_model = state

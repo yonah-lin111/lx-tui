@@ -519,6 +519,7 @@ fn external_tab_ask_prioritizes_paste_copy_cut_page_and_esc_over_hidden_search()
             chat: crate::app::state::external_chat("ext-1", &lines, ExternalAgentStatus::Running),
             available_models: Vec::new(),
             waiting_interaction: None,
+            wait_pending_delivery: true,
         };
         run.chat.follow_bottom = true;
         target.lx.external_agents.upsert_run(run);
@@ -769,6 +770,7 @@ fn external_tab_ask_prioritizes_paste_copy_cut_page_and_esc_over_hidden_search()
             chat: crate::app::state::external_chat("ext-2", &[], ExternalAgentStatus::Idle),
             available_models: Vec::new(),
             waiting_interaction: None,
+            wait_pending_delivery: false,
         };
         run2.title = "alpha-two".into();
         target.lx.external_agents.upsert_run(run2);

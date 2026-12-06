@@ -379,5 +379,43 @@ pub const LX_USAGE_STATUS_CANCELLED: &str = "cancelled";
 pub const LX_MODEL_SECTION_RECENT: &str = "Recent";
 pub const LX_MODEL_SECTION_ALL: &str = "All models";
 
+/// 流式期间 `steer_strip` 独立待生效队列的行首标签（与 `Steering` 分开排队）。
+pub const LX_PENDING_MODEL_LABEL: &str = "Model";
+pub const LX_PENDING_PERMISSION_LABEL: &str = "Permission";
+pub const LX_PENDING_USAGE_LABEL: &str = "Usage";
+pub const LX_PENDING_USAGE_HINT: &str = "Show after turn";
+pub const LX_PENDING_SHELL_LABEL: &str = "Shell";
+
+/// 待生效队列超出单屏上限时的折叠摘要文案：`+N more queued`。
+pub fn lx_pending_actions_more(hidden: usize) -> String {
+    format!("+{hidden} more queued")
+}
+
+/// 流式期间模型切回本轮原模型时的窗格内 Toast 文案。
+pub const LX_MODEL_SWITCH_REVERTED: &str = "Reverted to current model";
+/// 流式期间权限切回本轮原权限时的窗格内 Toast 文案。
+pub const LX_PERMISSION_SWITCH_REVERTED: &str = "Reverted to current permission";
+/// 流式期间 `/usage` 入队与重复入队时的窗格内 Toast 文案。
+pub const LX_USAGE_QUEUED: &str = "Usage queued for after turn";
+pub const LX_USAGE_ALREADY_QUEUED: &str = "Usage already queued";
+/// 流式期间 `!cmd` 入队时的窗格内 Toast 文案。
+pub const LX_SHELL_QUEUED: &str = "Shell command queued for after turn";
+
+/// 流式期间按 `Esc` 依次撤销待生效动作时的窗格内 Toast 文案。
+pub const LX_CANCELLED_MODEL_SWITCH: &str = "Cancelled model switch";
+pub const LX_CANCELLED_PERMISSION_SWITCH: &str = "Cancelled permission switch";
+pub const LX_CANCELLED_QUEUED_USAGE: &str = "Cancelled queued usage";
+pub const LX_CANCELLED_QUEUED_SHELL: &str = "Cancelled queued shell";
+
+/// 流式期间选择新模型后的窗格内 Toast 文案（下一轮生效）。
+pub fn lx_model_switch_queued(target: &str) -> String {
+    format!("Model queued for next turn: {target}")
+}
+
+/// 流式期间选择新权限后的窗格内 Toast 文案（下一轮生效）。
+pub fn lx_permission_switch_queued(target: &str) -> String {
+    format!("Permission queued for next turn: {target}")
+}
+
 #[cfg(test)]
 mod activity_tests;

@@ -467,6 +467,7 @@ pub fn handle_rewind_finished(
                     }) && let Some(target) = state.pane_mut_anywhere(target_pane)
                     {
                         target.lx.chat.reset_session_view();
+                        target.lx.pending_actions.clear();
                         target.lx.clear_agents();
                         target.lx.compact.reset();
                         target.lx.model_switch.reset();

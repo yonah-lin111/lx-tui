@@ -23,6 +23,8 @@ pub(crate) mod snapshot;
 mod tests;
 #[cfg(test)]
 mod tests_sandbox;
+#[cfg(test)]
+mod tests_wait_filter;
 mod tools;
 mod tree;
 mod wait;
@@ -283,6 +285,7 @@ pub(crate) fn handle_subagent_op_with_call(
             let all = targets.is_empty();
             let auto_continue = mode == WaitMode::All;
             wait::wait(
+                state,
                 streams,
                 persistence,
                 key,
@@ -476,9 +479,11 @@ fn close(
             .remove(&agent.child_session_id);
         if let Some(pane) = state.pane_mut_anywhere(key.pane)
             && let Some(run) = pane.lx.agents.by_agent_mut(&agent.agent_id)
-            && run.status == STATUS_IDLE
         {
-            run.status = STATUS_CANCELLED.to_string();
+            if run.status == STATUS_IDLE {
+                run.status = STATUS_CANCELLED.to_string();
+            }
+            run.has_undelivered_report = false;
         }
     }
     if let Some(pane) = state.pane_mut_anywhere(key.pane) {
@@ -751,6 +756,12 @@ pub fn apply_subagent_effects(
                 };
                 let tree = runner::load_subagent_tree(database, &workspace, &parent_session);
                 let queue_states = runner::tree_queue_states(database, &workspace, &tree);
+                let pending_agent_ids: std::collections::HashSet<String> = database
+                    .pending_reports(&workspace, &parent_session)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|report| report.agent_id)
+                    .collect();
                 let mut records = tree.records;
                 for record in &mut records {
                     record.status =
@@ -775,6 +786,18 @@ pub fn apply_subagent_effects(
                         if run.stopped_by_user != stopped {
                             run.stopped_by_user = stopped;
                             changed = true;
+                        }
+                        if stopped {
+                            if run.has_undelivered_report {
+                                run.has_undelivered_report = false;
+                                changed = true;
+                            }
+                        } else if run.parent_session_id == parent_session {
+                            let pending = pending_agent_ids.contains(&run.agent_id);
+                            if run.has_undelivered_report != pending {
+                                run.has_undelivered_report = pending;
+                                changed = true;
+                            }
                         }
                     }
                 }

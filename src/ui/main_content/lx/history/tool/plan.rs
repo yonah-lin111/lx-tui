@@ -1,11 +1,10 @@
-//! `update_plan` 卡片：完成计数、三态步骤与解释各自成树节点。
+//! `update_plan` 卡片：完成计数与三态步骤成树节点。
 //!
 //! ```text
 //! ■ Plan · 1/3 completed
 //!   └─ [x] Implement command tools
 //!      [>] Verify process cleanup
 //!      [ ] Review terminal display
-//!      Implementation finished; checking behavior.
 //! ```
 //!
 //! - 完成计数在标题右侧；步骤正文是一块多行节点，只在首行画 `└─`；
@@ -53,17 +52,7 @@ fn nodes(view: &PlanSnapshotView) -> Vec<Node> {
             Segment::new(single_line(step, EXPLANATION_SAMPLE_CHARS), step_style),
         ]);
     }
-    if let Some(explanation) = explanation_of(view) {
-        lines.push(vec![Segment::new(explanation, style::agent_step_detail())]);
-    }
     vec![Node::block(lines)]
-}
-
-/// 解释文本（单行化、限长）；空解释返回 None。
-fn explanation_of(view: &PlanSnapshotView) -> Option<String> {
-    let explanation = view.explanation.as_deref()?;
-    let line = single_line(explanation, EXPLANATION_SAMPLE_CHARS);
-    (!line.is_empty()).then_some(line)
 }
 
 /// 计划卡片占用的渲染行数。
@@ -215,7 +204,10 @@ mod tests {
         assert!(text.contains("[x] Implement command tools"), "{text}");
         assert!(text.contains("[>] Verify process cleanup"), "{text}");
         assert!(text.contains("[ ] Review terminal display"), "{text}");
-        assert!(text.contains("checking behavior"), "{text}");
+        assert!(
+            !text.contains("checking behavior"),
+            "Plan 卡片不再显示 explanation：{text}"
+        );
         let title = text.lines().next().unwrap_or("");
         assert!(title.contains("1/3 completed"), "计数在标题：{title}");
         let body: String = text.lines().skip(1).collect::<Vec<_>>().join("\n");

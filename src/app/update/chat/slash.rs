@@ -47,9 +47,13 @@ pub fn open_model_picker(state: &mut AppState, pane: PaneId) -> bool {
     // 必须走 `effective_selection`：窗格级 `chat.selection` 只在本进程选过模型时才有值，
     // 重启后是 None，此时真正生效的是配置里的 `defaultModel`。只读 `chat.selection`
     // 会让"重启后打开面板看不到当前模型"——重启前选的模型明明还在生效。
-    let effective = state
-        .pane_anywhere(pane)
-        .and_then(|target| target.lx.chat.effective_selection(&state.models));
+    let effective = state.pane_anywhere(pane).and_then(|target| {
+        target
+            .lx
+            .pending_model_switch()
+            .map(|pending| pending.to_selection.clone())
+            .or_else(|| target.lx.chat.effective_selection(&state.models))
+    });
     let Some(picker) = ModelPicker::for_local(&state.models.settings, effective.as_ref()) else {
         show_lx_hint(state, pane, InputHintLevel::Error, text::LX_CHAT_NO_MODEL);
         return true;
@@ -68,7 +72,10 @@ pub fn open_permission_picker(state: &mut AppState, pane: PaneId) -> bool {
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    let session = target.lx.sandbox_mode;
+    let session = target
+        .lx
+        .pending_permission_mode()
+        .or(target.lx.sandbox_mode);
     target.lx.slash = Some(SlashPanel::Permission(Box::new(PermissionPicker::new(
         global, session,
     ))));

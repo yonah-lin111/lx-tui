@@ -25,8 +25,13 @@ use crate::app::state::{AiWebSite, LxEntry};
 
 pub use btw::*;
 pub use chat::{
-    LX_REWIND_ACTION_DELETE_USAGE, LX_USAGE_COMMAND_DESC, LX_USAGE_EMPTY, LX_USAGE_REWOUND,
-    LX_USAGE_SCOPE, LX_USAGE_TITLE,
+    LX_CANCELLED_MODEL_SWITCH, LX_CANCELLED_PERMISSION_SWITCH, LX_CANCELLED_QUEUED_SHELL,
+    LX_CANCELLED_QUEUED_USAGE, LX_MODEL_SWITCH_REVERTED, LX_PENDING_MODEL_LABEL,
+    LX_PENDING_PERMISSION_LABEL, LX_PENDING_SHELL_LABEL, LX_PENDING_USAGE_HINT,
+    LX_PENDING_USAGE_LABEL, LX_PERMISSION_SWITCH_REVERTED, LX_REWIND_ACTION_DELETE_USAGE,
+    LX_SHELL_QUEUED, LX_USAGE_ALREADY_QUEUED, LX_USAGE_COMMAND_DESC, LX_USAGE_EMPTY,
+    LX_USAGE_QUEUED, LX_USAGE_REWOUND, LX_USAGE_SCOPE, LX_USAGE_TITLE, lx_model_switch_queued,
+    lx_pending_actions_more, lx_permission_switch_queued,
 };
 pub use compact::*;
 pub use connect::*;
@@ -614,13 +619,9 @@ pub fn compact_notice(model: &str, time: &str) -> String {
 /// 模型切换提示条目标题（独立时间线条目）。
 pub const LX_MODEL_SWITCH_NOTICE_TITLE: &str = "Model switched";
 
-/// 模型切换提示条目标题：连续多条合并时带数量（`Model switched x2`）。
-pub fn model_switch_notice_title(count: usize) -> String {
-    if count > 1 {
-        format!("Model switched x{count}")
-    } else {
-        LX_MODEL_SWITCH_NOTICE_TITLE.to_string()
-    }
+/// 模型切换提示条目标题：统一返回基础标题，不拼接计数。
+pub fn model_switch_notice_title(_count: usize) -> String {
+    LX_MODEL_SWITCH_NOTICE_TITLE.to_string()
 }
 
 /// 模型切换提示条目的目标行：`model: DeepSeek V4.1 Flash (max) · 16:59`。

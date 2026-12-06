@@ -66,6 +66,7 @@ impl Persistence {
             if is_lazy_restore {
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     target.lx.chat.reset_session_view();
+                    target.lx.pending_actions.clear();
                 }
                 update::refresh_lx_status(state, pane);
                 update::mark_pane_layout_dirty(state, pane);
@@ -125,6 +126,7 @@ impl Persistence {
             if is_lazy_restore {
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     target.lx.chat.reset_session_view();
+                    target.lx.pending_actions.clear();
                 }
                 update::refresh_lx_status(state, pane);
                 update::mark_pane_layout_dirty(state, pane);

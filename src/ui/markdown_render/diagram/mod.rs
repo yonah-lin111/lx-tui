@@ -16,6 +16,7 @@ use ratatui::style::Style;
 use crate::ui::style;
 
 use super::code_block::sanitize_code_line;
+use super::hang_prefix;
 use super::{MdLine, char_width, display_width, fence_ticks};
 
 /// 字符图表围栏成功拆壳后的源码切片边界。
@@ -90,6 +91,9 @@ pub(super) fn is_diagram_line(line: &str) -> bool {
 /// 命中后跳过行内 Markdown 解析，避免框内的反引号/星号/下划线/删除线被折叠后导致右边框错位。
 pub(super) fn is_box_frame_line(line: &str) -> bool {
     let trimmed = line.trim();
+    if super::hang_prefix::parse_tree_hang_prefix(trimmed).is_some() {
+        return false;
+    }
     let mut chars = trimmed.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -106,6 +110,9 @@ pub(super) fn is_box_frame_line(line: &str) -> bool {
 /// 宽松框线行判定：除标准框线外，还兼容内容行右侧误写为 ASCII `|` 的情形。
 pub(super) fn is_box_frame_line_relaxed(line: &str) -> bool {
     let trimmed = line.trim();
+    if super::hang_prefix::parse_tree_hang_prefix(trimmed).is_some() {
+        return false;
+    }
     let mut chars = trimmed.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -414,7 +421,7 @@ pub(super) fn render_unwrapped_diagram(body: &[&str], lines: &mut Vec<MdLine>) {
             continue;
         }
         let clean = line.trim_end_matches(' ');
-        lines.push(MdLine::plain(0, clean, style::text()));
+        lines.push(hang_prefix::build_plain_line(clean, style::text()));
         index += 1;
     }
 }
@@ -456,7 +463,7 @@ pub fn render_preview_diagram(source: &str) -> Vec<MdLine> {
             continue;
         }
         let clean = line.trim_end_matches(' ');
-        out.push(MdLine::plain(0, clean, style::text()));
+        out.push(super::hang_prefix::build_plain_line(clean, style::text()));
         index += 1;
     }
     out

@@ -685,6 +685,7 @@ pub fn on_ai_web_session_loaded(
     }
     let site_label = ai_web_assistant_label(target.lx.ai_web_site, target.lx.ai_web_config);
     target.lx.chat.reset_session_view();
+    target.lx.pending_actions.clear();
     target.lx.clear_agents();
     target.lx.compact.reset();
     target.lx.model_switch.reset();

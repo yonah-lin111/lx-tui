@@ -90,6 +90,18 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
     });
     // 统计行是否可见取决于「是否仍有子 agent 在跑」；状态变化不经过消息本身。
     hash.write_u8(u8::from(source.subagents_running));
+    // 流中权限切换与无 `message_id` Hook 暂缓挂底取决于 `streaming_seq`，
+    // `Streaming -> Finishing` 或流结束时必须使缓存失效。
+    let streaming_seq = source
+        .chat
+        .request
+        .is_busy()
+        .then(|| source.chat.streaming_message().map(|m| m.sequence))
+        .flatten();
+    hash.write_u8(u8::from(streaming_seq.is_some()));
+    if let Some(seq) = streaming_seq {
+        hash.write_i64(seq);
+    }
     hash.write_usize(source.messages.len());
     hash.write_usize(source.notices.len());
     hash.write_usize(source.checkpoints.len());

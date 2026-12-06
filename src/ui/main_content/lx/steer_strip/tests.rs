@@ -427,3 +427,149 @@ fn steered_turn_hides_previous_assistant_stats_and_tints_steered_user_bg() {
         style::chat_user_steer_bg().bg.expect("steer sticky bg")
     );
 }
+
+#[test]
+fn pending_model_and_permission_rows_render_above_steers_with_aligned_labels() {
+    use crate::app::state::{PendingModelSwitch, PendingTurnAction};
+    use crate::config::ai::ModelSelection;
+    use crate::config::sandbox::SandboxMode;
+
+    // 3 条 Steering + 2 条待生效动作（Model + Permission）：互不挤占 Steering 的 MAX_VISIBLE=3 额度，且 ≥ 2 项带 1./2. 序号。
+    let mut lx = streaming_lx(3);
+    lx.pending_actions
+        .push(PendingTurnAction::Model(PendingModelSwitch {
+            from_selection: Some(ModelSelection {
+                provider: "p".into(),
+                model: "m".into(),
+                variant: Some("low".into()),
+            }),
+            from_label: Some("Claude Sonnet 4 (low)".into()),
+            to_selection: ModelSelection {
+                provider: "q".into(),
+                model: "n".into(),
+                variant: Some("high".into()),
+            },
+            to_label: "GPT-5 (high)".into(),
+        }));
+    lx.pending_actions.push(PendingTurnAction::Permission {
+        from_mode: SandboxMode::ReadOnly,
+        to_mode: SandboxMode::DangerFullAccess,
+    });
+
+    assert_eq!(
+        height(&lx),
+        5,
+        "2 行待生效动作 + 3 行 Steering 互不挤占额度"
+    );
+    let (grid, rect) = draw_strip(&lx, 80);
+    let r0 = row_text(&grid, rect, 0);
+    let r1 = row_text(&grid, rect, 1);
+    let r2 = row_text(&grid, rect, 2);
+    let r3 = row_text(&grid, rect, 3);
+    let r4 = row_text(&grid, rect, 4);
+
+    // 最宽标签是 `2. Permission`(13) + INDENT(1) + LABEL_GAP(2) = 列 16 起排正文。
+    assert!(
+        r0.starts_with(" 1. Model       Claude Sonnet 4 (low) -> GPT-5 (high)"),
+        "r0={r0:?}"
+    );
+    assert!(
+        r1.starts_with(" 2. Permission  Read Only -> Full Access"),
+        "权限切换按编号对齐展示: r1={r1:?}"
+    );
+    assert!(
+        r2.starts_with(" Steering       steer 0"),
+        "Steering 正文起点与 `2. Permission` 对齐: r2={r2:?}"
+    );
+    assert!(r3.starts_with(" Steering       steer 1"), "r3={r3:?}");
+    assert!(r4.starts_with(" Steering       steer 2"), "r4={r4:?}");
+
+    // 窄宽下配置行安全截断带 `…`。
+    let (narrow_grid, narrow_rect) = draw_strip(&lx, 24);
+    let nr0 = row_text(&narrow_grid, narrow_rect, 0);
+    assert!(nr0.contains('…'), "窄宽应以省略号截断: {nr0:?}");
+
+    // 任务/提问面板打开时整块隐藏（含配置行）。
+    lx.task = Some(TaskPage::default());
+    assert_eq!(height(&lx), 0);
+    lx.task = None;
+    lx.ask = Some(AskState::new(request_key(), "call".into(), Vec::new()));
+    assert_eq!(height(&lx), 0);
+}
+
+#[test]
+fn single_pending_action_omits_number_and_overflow_shows_more_queued() {
+    use crate::app::state::{PendingModelSwitch, PendingTurnAction};
+    use crate::config::ai::ModelSelection;
+    use crate::config::sandbox::SandboxMode;
+    use std::path::PathBuf;
+
+    // 仅 1 项时不加编号。
+    let mut lx = streaming_lx(0);
+    lx.pending_actions.push(PendingTurnAction::Permission {
+        from_mode: SandboxMode::WorkspaceWrite,
+        to_mode: SandboxMode::DangerFullAccess,
+    });
+    assert_eq!(height(&lx), 1);
+    let (grid, rect) = draw_strip(&lx, 60);
+    let r0 = row_text(&grid, rect, 0);
+    assert!(
+        r0.starts_with(" Permission  Workspace Write -> Full Access"),
+        "单条省略序号: r0={r0:?}"
+    );
+
+    // 塞入 5 项动作（含全部 4 类 + 第 2 条 Shell）+ 1 条 Steering：动作区限高 4 行，末行 `+2 more queued`。
+    lx.pending_actions = vec![
+        PendingTurnAction::Model(PendingModelSwitch {
+            from_selection: None,
+            from_label: Some("M1".into()),
+            to_selection: ModelSelection {
+                provider: "p".into(),
+                model: "m2".into(),
+                variant: None,
+            },
+            to_label: "M2".into(),
+        }),
+        PendingTurnAction::Permission {
+            from_mode: SandboxMode::WorkspaceWrite,
+            to_mode: SandboxMode::DangerFullAccess,
+        },
+        PendingTurnAction::Usage,
+        PendingTurnAction::Shell {
+            full_text: "!git status".into(),
+            command: "git status".into(),
+            cwd: PathBuf::from("/tmp"),
+        },
+        PendingTurnAction::Shell {
+            full_text: "!cargo test".into(),
+            command: "cargo test".into(),
+            cwd: PathBuf::from("/tmp"),
+        },
+    ];
+    lx.chat.pending_steers.push(steer("keep going", 0));
+    assert_eq!(height(&lx), 5, "动作区最多 4 行 + 1 行 Steering");
+    let (grid5, rect5) = draw_strip(&lx, 80);
+    let a0 = row_text(&grid5, rect5, 0);
+    let a1 = row_text(&grid5, rect5, 1);
+    let a2 = row_text(&grid5, rect5, 2);
+    let a3 = row_text(&grid5, rect5, 3);
+    let a4 = row_text(&grid5, rect5, 4);
+    assert!(a0.starts_with(" 1. Model       M1 -> M2"), "a0={a0:?}");
+    assert!(
+        a1.starts_with(" 2. Permission  Workspace Write -> Full Access"),
+        "a1={a1:?}"
+    );
+    assert!(
+        a2.starts_with(" 3. Usage       Show after turn"),
+        "a2={a2:?}"
+    );
+    assert!(a3.starts_with(" +2 more queued"), "a3={a3:?}");
+    assert!(a4.starts_with(" Steering       keep going"), "a4={a4:?}");
+
+    // 刚好 4 项（不超限）时展示全部 4 行含 Shell。
+    lx.pending_actions.pop();
+    assert_eq!(height(&lx), 5);
+    let (grid4, rect4) = draw_strip(&lx, 80);
+    let b3 = row_text(&grid4, rect4, 3);
+    assert!(b3.starts_with(" 4. Shell       !git status"), "b3={b3:?}");
+}

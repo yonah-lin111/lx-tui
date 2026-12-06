@@ -235,7 +235,10 @@ fn plan_card_renders_three_markers_and_count() {
         text.contains("1/3 completed"),
         "完成计数只认 completed：{text}"
     );
-    assert!(text.contains("checking behavior"), "解释行：{text}");
+    assert!(
+        !text.contains("checking behavior"),
+        "Plan 卡片不再显示 explanation：{text}"
+    );
 }
 
 #[test]
@@ -480,7 +483,7 @@ fn interaction_card_keeps_the_command_and_saved_output_rows() {
 }
 
 #[test]
-fn plan_steps_use_the_tree_and_leaf_lands_on_the_explanation() {
+fn plan_steps_use_the_tree_and_omit_explanation() {
     let call = plan(vec![
         ("one", PlanStepView::Completed),
         ("two", PlanStepView::Pending),
@@ -496,9 +499,14 @@ fn plan_steps_use_the_tree_and_leaf_lands_on_the_explanation() {
         lines[2].starts_with(text::agent::TREE_PAD) && lines[2].contains("[ ] two"),
         "步骤续行左对齐：{text}"
     );
+    assert_eq!(
+        lines.len(),
+        3,
+        "只显示标题与步骤行，不显示 explanation：{text}"
+    );
     assert!(
-        lines[3].starts_with(text::agent::TREE_PAD) && lines[3].contains("checking behavior"),
-        "解释行左对齐：{text}"
+        !text.contains("checking behavior"),
+        "不显示 explanation：{text}"
     );
     // 没有解释时，最后一条步骤自己收口（树干照样只有一根）。
     let mut without = call.clone();

@@ -1,12 +1,164 @@
 //! `/model` 变体解析、模型切换提交与偏好持久化（从 `slash.rs` 拆分）。
 
 use crate::app::state::lx::slash::SlashPanel;
-use crate::app::state::{AppState, LxEntry};
+use crate::app::state::{AppState, LxEntry, ModelsSnapshot, PendingModelSwitch, PendingTurnAction};
 use crate::config::ai::ModelSelection;
 use crate::db::chat::ModelSnapshot;
 use crate::tiling::PaneId;
 
 use super::refresh_all_lx_status;
+
+/// 格式化模型展示名（含思考等级后缀，如 `Claude Sonnet 4 (high)`）。
+pub(crate) fn format_selection_label(
+    models: &ModelsSnapshot,
+    selection: &ModelSelection,
+) -> String {
+    let name = models.model_display_name(&selection.provider, &selection.model);
+    match selection.variant.as_deref().filter(|v| !v.is_empty()) {
+        Some(variant) => format!("{name} ({variant})"),
+        None => name,
+    }
+}
+
+/// 立即把 `normalized` 提交到窗格状态、时间线卡片与持久化队列。
+fn commit_model_switch_now(
+    state: &mut AppState,
+    pane: PaneId,
+    models: &ModelsSnapshot,
+    normalized: &ModelSelection,
+    from_override: Option<Option<ModelSelection>>,
+) {
+    let workspace = state.chat_session_key_for_pane(pane);
+    let pane_cwd = state.workspace_cwd_for_pane(pane);
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        let previous = from_override.unwrap_or_else(|| {
+            target.lx.chat.effective_selection(models).or_else(|| {
+                target
+                    .lx
+                    .chat
+                    .selection
+                    .as_ref()
+                    .map(|sel| models.normalize_selection(sel.clone()))
+            })
+        });
+        target.lx.slash = None;
+        target
+            .lx
+            .pending_actions
+            .retain(|action| !matches!(action, PendingTurnAction::Model(_)));
+        target.lx.chat.selection = Some(normalized.clone());
+        target.lx.chat.input_tokens_reset();
+
+        if let Some(session_id) = target.lx.chat.session_id.clone() {
+            let model_snapshot = ModelSnapshot {
+                provider: normalized.provider.clone(),
+                model: normalized.model.clone(),
+                variant: normalized.variant.clone(),
+            };
+            let has_messages = !target.lx.chat.messages.is_empty();
+            let changed = previous.as_ref() != Some(normalized);
+            let commit = if has_messages && changed {
+                let from_snapshot = previous.as_ref().map(|prev| ModelSnapshot {
+                    provider: prev.provider.clone(),
+                    model: prev.model.clone(),
+                    variant: prev.variant.clone(),
+                });
+                let from_label = previous
+                    .as_ref()
+                    .map(|prev| format_selection_label(models, prev));
+                let to_label = models.model_display_name(&normalized.provider, &normalized.model);
+                let supports_image_input =
+                    crate::app::state::FrozenModel::resolve(models, normalized)
+                        .is_some_and(|frozen| frozen.supports_image_input);
+                let to_identity = crate::chat::agent::ModelIdentity {
+                    display_name: to_label.clone(),
+                    provider_id: normalized.provider.clone(),
+                    model_id: normalized.model.clone(),
+                    variant: normalized.variant.clone(),
+                    supports_image_input,
+                };
+                let updated_sources = crate::chat::agent::compute_updated_sources(
+                    from_snapshot.as_ref(),
+                    &model_snapshot,
+                    false,
+                );
+                let injected_prompt = crate::chat::agent::render_model_switch_update(
+                    from_label.as_deref(),
+                    &to_identity,
+                    &updated_sources,
+                    &[],
+                );
+                let next_seq = next_pane_sequence(&target.lx);
+                target
+                    .lx
+                    .model_switch
+                    .switches
+                    .push(crate::app::state::ModelSwitchNoticeView {
+                        id: crate::db::new_external_id("msw"),
+                        sequence: next_seq,
+                        from_provider: from_snapshot.as_ref().map(|s| s.provider.clone()),
+                        from_model: from_snapshot.as_ref().map(|s| s.model.clone()),
+                        from_variant: from_snapshot.as_ref().and_then(|s| s.variant.clone()),
+                        to_provider: model_snapshot.provider.clone(),
+                        to_model: model_snapshot.model.clone(),
+                        to_variant: model_snapshot.variant.clone(),
+                        from_label: from_label.clone(),
+                        to_label: to_label.clone(),
+                        updated_sources: updated_sources.clone(),
+                        injected_prompt: injected_prompt.clone(),
+                        created_at_ms: crate::db::now_ms(),
+                    });
+                Some(crate::db::chat::ModelSwitchCommit {
+                    session_id: session_id.clone(),
+                    model: model_snapshot.clone(),
+                    from_label,
+                    to_label,
+                    updated_sources,
+                    injected_prompt,
+                    cwd: pane_cwd,
+                    to_identity,
+                })
+            } else {
+                None
+            };
+            if let Some(workspace) = workspace {
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::SetChatSessionModel {
+                        workspace,
+                        session_id,
+                        model: model_snapshot,
+                        commit,
+                    });
+            }
+        }
+    }
+}
+
+/// 轮次回到 Idle 时一次性提交一条待生效的模型切换（由 `pending_actions::flush_pending_actions` 调用）。
+pub(crate) fn commit_pending_model_switch(
+    state: &mut AppState,
+    pane: PaneId,
+    pending: PendingModelSwitch,
+) -> bool {
+    if state
+        .pane_anywhere(pane)
+        .is_none_or(|target| target.lx.chat.session_id.is_none())
+    {
+        return false;
+    }
+    let models = state.models.clone();
+    let normalized = models.normalize_selection(pending.to_selection);
+    let from_selection = pending
+        .from_selection
+        .map(|sel| models.normalize_selection(sel));
+    commit_model_switch_now(state, pane, &models, &normalized, Some(from_selection));
+    persist_default_model(state, &normalized);
+    super::remember_workspace_model(state, pane, &normalized);
+    super::refresh_lx_status(state, pane);
+    crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
+    true
+}
 
 /// 模型默认 variant 在候选中的索引（缺失或不在列表则 0）。
 pub(super) fn default_variant_index_for_pane(
@@ -42,6 +194,18 @@ pub(super) fn current_variant_index_for_pane(
             crate::app::state::AiWebSite::Grok => return None,
         };
         return variants.iter().position(|item| item == current);
+    }
+    if let Some(pending_variant) = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.pending_model_switch())
+        .filter(|pending| {
+            pending.to_selection.provider == selection.provider
+                && pending.to_selection.model == selection.model
+        })
+        .and_then(|pending| pending.to_selection.variant.as_deref())
+        && let Some(idx) = variants.iter().position(|item| item == pending_variant)
+    {
+        return Some(idx);
     }
     state
         .models
@@ -110,110 +274,14 @@ pub(crate) fn finish_model_selection(
         return;
     }
     let models = state.models.clone();
-    let workspace = state.chat_session_key_for_pane(pane);
-    let pane_cwd = state.workspace_cwd_for_pane(pane);
     let normalized = models.normalize_selection(selection.clone());
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        let previous = target.lx.chat.effective_selection(&models).or_else(|| {
-            target
-                .lx
-                .chat
-                .selection
-                .as_ref()
-                .map(|sel| models.normalize_selection(sel.clone()))
-        });
-        target.lx.slash = None;
-        target.lx.chat.selection = Some(normalized.clone());
-        target.lx.chat.input_tokens_reset();
-
-        if let Some(session_id) = target.lx.chat.session_id.clone() {
-            let model_snapshot = ModelSnapshot {
-                provider: normalized.provider.clone(),
-                model: normalized.model.clone(),
-                variant: normalized.variant.clone(),
-            };
-            let has_messages = !target.lx.chat.messages.is_empty();
-            let changed = previous.as_ref() != Some(&normalized);
-            let commit = if has_messages && changed {
-                let from_snapshot = previous.as_ref().map(|prev| ModelSnapshot {
-                    provider: prev.provider.clone(),
-                    model: prev.model.clone(),
-                    variant: prev.variant.clone(),
-                });
-                let from_label = previous.as_ref().map(|prev| {
-                    let name = models.model_display_name(&prev.provider, &prev.model);
-                    match prev.variant.as_deref().filter(|v| !v.is_empty()) {
-                        Some(variant) => format!("{name} ({variant})"),
-                        None => name,
-                    }
-                });
-                let to_label = models.model_display_name(&normalized.provider, &normalized.model);
-                let supports_image_input =
-                    crate::app::state::FrozenModel::resolve(&models, &normalized)
-                        .is_some_and(|frozen| frozen.supports_image_input);
-                let to_identity = crate::chat::agent::ModelIdentity {
-                    display_name: to_label.clone(),
-                    provider_id: normalized.provider.clone(),
-                    model_id: normalized.model.clone(),
-                    variant: normalized.variant.clone(),
-                    supports_image_input,
-                };
-                let updated_sources = crate::chat::agent::compute_updated_sources(
-                    from_snapshot.as_ref(),
-                    &model_snapshot,
-                    false,
-                );
-                let injected_prompt = crate::chat::agent::render_model_switch_update(
-                    from_label.as_deref(),
-                    &to_identity,
-                    &updated_sources,
-                    &[],
-                );
-                let next_seq = next_pane_sequence(&target.lx);
-                target
-                    .lx
-                    .model_switch
-                    .switches
-                    .push(crate::app::state::ModelSwitchNoticeView {
-                        id: crate::db::new_external_id("msw"),
-                        sequence: next_seq,
-                        from_provider: from_snapshot.as_ref().map(|s| s.provider.clone()),
-                        from_model: from_snapshot.as_ref().map(|s| s.model.clone()),
-                        from_variant: from_snapshot.as_ref().and_then(|s| s.variant.clone()),
-                        to_provider: model_snapshot.provider.clone(),
-                        to_model: model_snapshot.model.clone(),
-                        to_variant: model_snapshot.variant.clone(),
-                        from_label: from_label.clone(),
-                        to_label: to_label.clone(),
-                        updated_sources: updated_sources.clone(),
-                        injected_prompt: injected_prompt.clone(),
-                        created_at_ms: crate::db::now_ms(),
-                    });
-                Some(crate::db::chat::ModelSwitchCommit {
-                    session_id: session_id.clone(),
-                    model: model_snapshot.clone(),
-                    from_label,
-                    to_label,
-                    updated_sources,
-                    injected_prompt,
-                    cwd: pane_cwd,
-                    to_identity,
-                })
-            } else {
-                None
-            };
-            if let Some(workspace) = workspace {
-                state
-                    .effects
-                    .push(crate::app::effects::Effect::SetChatSessionModel {
-                        workspace,
-                        session_id,
-                        model: model_snapshot,
-                        commit,
-                    });
-            }
-        }
+    if super::pending_actions::should_defer_session_action(state, pane) {
+        super::pending_actions::queue_model(state, pane, &models, &normalized);
+        super::refresh_lx_status(state, pane);
+        crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
+        return;
     }
+    commit_model_switch_now(state, pane, &models, &normalized, None);
     persist_default_model(state, &normalized);
     super::remember_workspace_model(state, pane, &normalized);
     super::refresh_lx_status(state, pane);
@@ -320,7 +388,13 @@ pub fn apply_models_changed(
             let current = state
                 .pane_anywhere(pane)
                 .filter(|target| target.lx.entry.uses_local_chat())
-                .and_then(|target| target.lx.chat.effective_selection(&state.models));
+                .and_then(|target| {
+                    target
+                        .lx
+                        .pending_model_switch()
+                        .map(|p| p.to_selection.clone())
+                        .or_else(|| target.lx.chat.effective_selection(&state.models))
+                });
             if let Some(target) = state.pane_mut_anywhere(pane)
                 && target.lx.entry.uses_local_chat()
                 && let Some(SlashPanel::Model(picker)) = target.lx.slash.as_mut()

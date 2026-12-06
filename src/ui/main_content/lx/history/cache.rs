@@ -82,7 +82,7 @@ pub(crate) const PERMISSION_SWITCH_SLOT_BLOCK: usize = usize::MAX - 8;
 /// 时间线里的工作目录切换提示。
 pub(crate) const CWD_SWITCH_SLOT_BLOCK: usize = usize::MAX - 9;
 /// 时间线里的持久化 Hook 事件卡片。
-pub(crate) const HOOK_EVENT_SLOT_BLOCK: usize = usize::MAX - 9;
+pub(crate) const HOOK_EVENT_SLOT_BLOCK: usize = usize::MAX - 11;
 /// 时间线里的内存中运行中同步 Hook 呼吸态条目。
 pub(crate) const LIVE_HOOKS_SLOT_MESSAGE: usize = usize::MAX - 1;
 pub(crate) const LIVE_HOOKS_SLOT_BLOCK: usize = usize::MAX - 10;

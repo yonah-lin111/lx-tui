@@ -62,6 +62,14 @@ pub(super) fn has_history_source(source: HistorySource<'_>) -> bool {
 /// 同序号不可能出现（DB 唯一分配），保险起见消息在前、其次提示、最后检查点。
 pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
     let hook_events = source.hooks.map_or(&[][..], |h| &h.events);
+    // 流式进行中：在当前流式消息之后产生的权限切换由 `steer_strip` 独立配置区提示，
+    // 暂不在流式正文底部挂卡片；流结束回到 Idle 后自然落回消息列表末尾。
+    let streaming_seq = source
+        .chat
+        .request
+        .is_busy()
+        .then(|| source.chat.streaming_message().map(|m| m.sequence))
+        .flatten();
     let mut out = Vec::with_capacity(
         source.messages.len()
             + source.notices.len()
@@ -96,8 +104,19 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         {
             cwd_idx += 1;
         }
-        while hook_idx < hook_events.len() && !hook_events[hook_idx].visible {
+        while hook_idx < hook_events.len()
+            && (!hook_events[hook_idx].visible
+                || streaming_seq.is_some_and(|seq| {
+                    hook_events[hook_idx].message_id.is_none()
+                        && hook_events[hook_idx].sequence > seq
+                }))
+        {
             hook_idx += 1;
+        }
+        while perm_idx < source.perm_switches.len()
+            && streaming_seq.is_some_and(|seq| source.perm_switches[perm_idx].sequence > seq)
+        {
+            perm_idx += 1;
         }
         let next_message = source.messages.get(message).map(|item| item.sequence);
         let next_notice = source.notices.get(notice).map(|item| item.sequence);
@@ -197,6 +216,9 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             let mut count = 1;
             while perm_idx < source.perm_switches.len() {
                 let next = source.perm_switches[perm_idx].sequence;
+                if streaming_seq.is_some_and(|seq| next > seq) {
+                    break;
+                }
                 let blocked = [
                     next_message,
                     next_notice,
@@ -265,6 +287,13 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             if hook_idx >= hook_events.len() {
                 break;
             }
+            // 流中暂缓的无 `message_id` Hook 不能落入当前 `first..=last` 合并区间，
+            // 否则 `snapshot/switches.rs` 收集区间内 `visible` 事件时会将其漏回渲染。
+            if streaming_seq.is_some_and(|seq| {
+                hook_events[hook_idx].message_id.is_none() && hook_events[hook_idx].sequence > seq
+            }) {
+                break;
+            }
             let next = hook_events[hook_idx].sequence;
             let blocked = [
                 next_message,
@@ -272,6 +301,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                 next_checkpoint,
                 next_switch,
                 next_perm,
+                next_cwd,
             ]
             .into_iter()
             .flatten()
@@ -279,12 +309,9 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             if blocked {
                 break;
             }
-            last = cwd_idx;
-            cwd_idx += 1;
+            last = hook_idx;
+            hook_idx += 1;
         }
-        out.push(TimelineEntry::HookGroup { first, last });
-        last = hook_idx;
-        hook_idx += 1;
         out.push(TimelineEntry::HookGroup { first, last });
     }
     if source.compact.is_running() {

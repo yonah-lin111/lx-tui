@@ -146,6 +146,7 @@ pub(crate) fn handle_app_event(
             reply,
         } => {
             chat::handle_subagent_wait_ready(
+                state,
                 chat_streams,
                 persistence,
                 key,

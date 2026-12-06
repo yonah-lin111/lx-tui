@@ -439,6 +439,7 @@ pub(crate) fn handle_spawn_ready(
         idle_seq: 0,
         pool_cwd: PathBuf::from(&payload.cwd),
         last_active_at_ms: payload.created_at_ms,
+        wait_result_delivered: false,
     };
 
     let view = handle.to_run_view();
@@ -450,6 +451,10 @@ pub(crate) fn handle_spawn_ready(
         turn_flush_tx,
     );
 
+    streams
+        .hybrid
+        .undelivered_terminal_runs
+        .remove(&payload.agent_id);
     streams.hybrid.runs.insert(payload.agent_id.clone(), handle);
 
     super::stream::broadcast_external_run_update(
@@ -488,6 +493,7 @@ pub(crate) fn resume(
                 handle.idle_since = Some(std::time::Instant::now());
                 handle.idle_seq = idle_seq;
             }
+            streams.hybrid.undelivered_terminal_runs.remove(&agent_id);
             let _ = reply.send(Ok(HybridOutcome::Resumed {
                 agent_id: handle.agent_id.clone(),
                 provider: handle.provider.clone(),
@@ -843,6 +849,10 @@ pub(crate) fn handle_resume_ready(
     let transcript: Vec<ExternalTranscriptItem> =
         serde_json::from_str(&payload.record.transcript_json).unwrap_or_default();
     streams.hybrid.user_stopped.remove(&payload.record.agent_id);
+    streams
+        .hybrid
+        .undelivered_terminal_runs
+        .remove(&payload.record.agent_id);
     let (done_tx, _) = watch::channel(true);
     let (interaction_paused_tx, _) = watch::channel(false);
     let turn_flush_tx = spawn_stream_forwarder(
@@ -903,6 +913,7 @@ pub(crate) fn handle_resume_ready(
             .record
             .updated_at_ms
             .max(payload.record.created_at_ms),
+        wait_result_delivered: true,
     };
 
     if let Some(database) = persistence.database() {

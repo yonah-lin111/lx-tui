@@ -3,13 +3,9 @@
 /// 权限切换提示条目标题（独立时间线条目）。
 pub const LX_PERMISSION_SWITCH_NOTICE_TITLE: &str = "Permission switched";
 
-/// 权限切换提示条目标题：连续多条合并时带数量（`Permission switched x2`）。
-pub fn permission_switch_notice_title(count: usize) -> String {
-    if count > 1 {
-        format!("Permission switched x{count}")
-    } else {
-        LX_PERMISSION_SWITCH_NOTICE_TITLE.to_string()
-    }
+/// 权限切换提示条目标题：统一返回基础标题，不拼接计数。
+pub fn permission_switch_notice_title(_count: usize) -> String {
+    LX_PERMISSION_SWITCH_NOTICE_TITLE.to_string()
 }
 
 /// 权限切换提示条目的目标行：`mode: Workspace Write · 16:59`。
@@ -105,13 +101,9 @@ pub const LX_APPROVAL_FOOTER_RETRY: &str = "↑↓ select · ↵ confirm · r/a/
 /// 目录切换提示条目标题（独立时间线条目）。
 pub const LX_CWD_SWITCH_NOTICE_TITLE: &str = "Working directory";
 
-/// 目录切换提示条目标题：连续多条合并时带数量（`Working directory x2`）。
-pub fn cwd_switch_notice_title(count: usize) -> String {
-    if count > 1 {
-        format!("{LX_CWD_SWITCH_NOTICE_TITLE} x{count}")
-    } else {
-        LX_CWD_SWITCH_NOTICE_TITLE.to_string()
-    }
+/// 目录切换提示条目标题：统一返回基础标题，不拼接计数。
+pub fn cwd_switch_notice_title(_count: usize) -> String {
+    LX_CWD_SWITCH_NOTICE_TITLE.to_string()
 }
 
 /// 目录切换提示条目的目标行：`cwd: ~/projects/opencode-v2 · 14:25`。

@@ -55,6 +55,7 @@ fn external_run(
         ),
         available_models: Vec::new(),
         waiting_interaction: None,
+        wait_pending_delivery: status.is_running(),
     }
 }
 
@@ -1353,4 +1354,124 @@ fn hovering_external_model_picker_preserves_viewport() {
     assert!(lx.mention_scroll(4, 0) && lx.mention_set_active(6));
     let win = lx.mention().external_model_picker().unwrap().window;
     assert_eq!((win.active, win.anchor, win.viewport), (6, 0, Some(4)));
+}
+
+#[test]
+fn refresh_external_wait_card_excludes_delivered_idle_and_keeps_tracked_or_pending() {
+    let (mut state, pane) = hybrid_state("");
+
+    // 构造一个运行期空 targets 的 `hybrid_agent(action="wait")` 工具调用卡片。
+    let wait_args = r#"{"action":"wait"}"#;
+    let mut wait_call = ToolCallView::new("call-wait-all", HYBRID_TOOL_NAME, 0);
+    wait_call.status = crate::app::state::ToolStatus::Running;
+    assert!(wait_call.accept_arguments(wait_args.to_string()));
+    wait_call.detail = HybridToolDetailView::from_arguments(wait_args)
+        .map(|v| Box::new(ToolDetailView::Hybrid(v)));
+
+    {
+        let target = state.pane_mut_anywhere(pane).unwrap();
+        target.lx.chat.session_id = Some("sess-wait-card".into());
+        target.lx.chat.messages.push(ChatMessageView {
+            id: "m-wait".into(),
+            sequence: 0,
+            kind: "chat".into(),
+            role: "assistant".into(),
+            status: "streaming".into(),
+            turn_index: 0,
+            shell: None,
+            steps: vec![AssistantStepView::Tool {
+                position: 0,
+                call: wait_call,
+            }],
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        });
+    }
+
+    // 1. 已交付的旧 Idle 实例与已交付的旧 Completed 实例不得进入新 wait 卡片；
+    //    Running 与未交付 Idle 实例必须进入。
+    let delivered_idle = external_run(
+        "ext_old_idle",
+        "opencode",
+        "Old idle",
+        ExternalAgentStatus::Idle,
+        10,
+    );
+    let delivered_done = external_run(
+        "ext_old_done",
+        "opencode",
+        "Old done",
+        ExternalAgentStatus::Completed,
+        20,
+    );
+    let running = external_run(
+        "ext_running",
+        "opencode",
+        "Active worker",
+        ExternalAgentStatus::Running,
+        30,
+    );
+    let mut undelivered_idle = external_run(
+        "ext_fresh_idle",
+        "opencode",
+        "Fresh idle",
+        ExternalAgentStatus::Idle,
+        40,
+    );
+    undelivered_idle.wait_pending_delivery = true;
+    undelivered_idle.last_report = Some("Fresh output".into());
+
+    apply_external_runs_loaded(
+        &mut state,
+        pane,
+        "sess-wait-card",
+        vec![delivered_idle, delivered_done, running, undelivered_idle],
+    );
+
+    let lx = &mut state.pane_mut_anywhere(pane).unwrap().lx;
+    assert!(refresh_external_cards(lx));
+    let ids: Vec<String> = match &lx.chat.messages[0].steps[0] {
+        AssistantStepView::Tool { call, .. } => match call.detail.as_deref() {
+            Some(ToolDetailView::Hybrid(v)) => {
+                v.agents.iter().map(|a| a.agent_id.clone()).collect()
+            }
+            other => panic!("unexpected detail {other:?}"),
+        },
+        other => panic!("unexpected step {other:?}"),
+    };
+    assert_eq!(ids, vec!["ext_running", "ext_fresh_idle"]);
+
+    // 2. 本次 wait 期间 `ext_running` 跑完转为 Idle 且即便 wait_pending_delivery 已被置 false，
+    //    由于已在 `view.agents` 中，仍须原地刷新状态保留在卡片上，绝不闪烁消失。
+    let mut finished_running = external_run(
+        "ext_running",
+        "opencode",
+        "Active worker",
+        ExternalAgentStatus::Idle,
+        30,
+    );
+    finished_running.last_report = Some("Done in wait".into());
+    apply_external_run_update(&mut state, pane, "sess-wait-card", finished_running);
+    let lx = &mut state.pane_mut_anywhere(pane).unwrap().lx;
+    assert!(refresh_external_cards(lx));
+    let agents = match &lx.chat.messages[0].steps[0] {
+        AssistantStepView::Tool { call, .. } => match call.detail.as_deref() {
+            Some(ToolDetailView::Hybrid(v)) => v.agents.clone(),
+            other => panic!("unexpected detail {other:?}"),
+        },
+        other => panic!("unexpected step {other:?}"),
+    };
+    assert_eq!(agents.len(), 2);
+    assert_eq!(agents[0].agent_id, "ext_running");
+    assert_eq!(agents[0].status, "idle");
+    assert_eq!(agents[0].report.as_deref(), Some("Done in wait"));
 }

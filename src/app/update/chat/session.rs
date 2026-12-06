@@ -98,6 +98,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.ai_web_edit_cloud_files.clear();
     target.lx.ai_web_session_prompt_injected = None;
     target.lx.chat.reset_session_view();
+    target.lx.pending_actions.clear();
     // 对齐 Codex `/new`：清空旧会话钉住的模型选择，让新会话立即采用磁盘最新的 defaultModel。
     target.lx.chat.selection = None;
     target.lx.reset_session_sandbox_state();
@@ -403,6 +404,7 @@ pub fn on_session_loaded_full(
     target.lx.chat.session_id = Some(session_id.to_string());
     // 切会话：先清空 compact / model_switch / recap 状态（列表随后由加载回执回填）。
     target.lx.compact.reset();
+    target.lx.pending_actions.clear();
     target.lx.model_switch.reset();
     target.lx.permission_switch.reset();
     target.lx.recap.reset();
@@ -589,6 +591,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
     };
     if target.lx.chat.session_id.as_deref() == Some(session_id) {
         target.lx.chat.reset_session_view();
+        target.lx.pending_actions.clear();
         target.lx.reset_session_sandbox_state();
         target.lx.btw.clear();
         target.lx.clear_agents();

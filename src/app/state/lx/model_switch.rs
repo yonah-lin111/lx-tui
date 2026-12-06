@@ -3,7 +3,21 @@
 //! 只保存 UI 需要的只读数据；DB 写入与重载经 `Effect` 交给持久化层。
 //! `ui/` 只读本状态，渲染不修改它。
 
+use crate::config::ai::ModelSelection;
 use crate::db::chat::ModelSwitchRecord;
+
+/// 流式期间待生效的模型切换暂存：本轮继续使用已冻结的旧模型，轮次结束后一次性落地。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingModelSwitch {
+    /// 本轮正在运行的冻结模型选择（供轮末生成单跳 `from -> to` 提示卡）。
+    pub from_selection: Option<ModelSelection>,
+    /// 本轮正在运行的冻结模型展示名（含思考等级后缀，如 `Claude Sonnet 4 (high)`）。
+    pub from_label: Option<String>,
+    /// 用户最新选中的目标模型（连续切换时直接覆盖，保留最初 `from_*`）。
+    pub to_selection: ModelSelection,
+    /// 目标模型展示名（含思考等级后缀，供 `steer_strip` 与 Toast 展示）。
+    pub to_label: String,
+}
 
 /// 一条模型切换提示的展示视图（独立时间线条目，模型上下文中以 `<system-update>` 注入）。
 #[derive(Debug, Clone, PartialEq, Eq)]

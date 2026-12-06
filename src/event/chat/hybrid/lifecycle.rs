@@ -74,19 +74,16 @@ pub(crate) fn handle_op(
             targets,
             mode,
             timeout_ms,
-        } => {
-            wait::wait(
-                state,
-                streams,
-                persistence,
-                key,
-                targets,
-                mode,
-                timeout_ms,
-                reply,
-            );
-            false
-        }
+        } => wait::wait(
+            state,
+            streams,
+            persistence,
+            key,
+            targets,
+            mode,
+            timeout_ms,
+            reply,
+        ),
         HybridOp::Interrupt { target } => {
             interrupt(state, streams, persistence, &key, &target, reply)
         }
@@ -169,6 +166,7 @@ fn send(
     handle.completed_at_ms = None;
     handle.retry_count = 0;
     handle.interrupted_by_user = false;
+    handle.wait_result_delivered = false;
     handle.live_activity = Some("Running...".to_string());
     handle.status = ExternalAgentStatus::Running;
     handle.idle_since = None;
@@ -189,6 +187,7 @@ fn send(
     let transcript_json =
         serde_json::to_string(&handle.transcript).unwrap_or_else(|_| "[]".to_string());
     let view = handle.to_run_view();
+    streams.hybrid.undelivered_terminal_runs.remove(&agent_id);
 
     if let Some(database) = persistence.database()
         && let Err(err) = database.update_external_run_state(
@@ -267,6 +266,9 @@ fn interrupt(
         return false;
     };
     handle.interrupted_by_user = true;
+    if previous_status == ExternalAgentStatus::Running {
+        handle.wait_result_delivered = false;
+    }
     handle.retry_count = 0;
     handle.turn_id = handle.turn_id.saturating_add(1);
     handle.status = ExternalAgentStatus::Idle;
@@ -342,6 +344,7 @@ fn close(
     let Some(handle) = streams.hybrid.runs.remove(&agent_id) else {
         return false;
     };
+    streams.hybrid.undelivered_terminal_runs.remove(&agent_id);
     let previous_status = handle.status.as_str().to_string();
     let provider = handle.provider.clone();
     let (view_pane, view_session, view) = stream::finalize_removed_handle(

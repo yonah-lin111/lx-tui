@@ -419,6 +419,7 @@ fn chat_hit_supports_code_copy_button_in_task_external_detail_view() {
         chat,
         available_models: Vec::new(),
         waiting_interaction: None,
+        wait_pending_delivery: false,
     });
 
     let mut cache = PaneCache::default();

@@ -283,6 +283,16 @@ fn wide_reconnecting_label_does_not_leave_jump_bottom_residue() {
         !narrow_row.contains("ottom"),
         "must not leave partial jump-to-bottom residue at width 44: {narrow_row:?}"
     );
+    assert!(
+        narrow_row.contains(text::LX_JUMP_BOTTOM),
+        "must keep compact ↓ visible at width 44: {narrow_row:?}"
+    );
+    let narrow_btn = resolve_bar_layout(bar, &lx)
+        .jump_rect
+        .expect("compact jump rect");
+    assert_eq!(narrow_btn.width, 1);
+    assert_eq!(char_at_col(&grid, bar, narrow_btn.x), Some('↓'));
+    assert_eq!(char_at_col(&grid, bar, narrow_btn.x - 1), Some(' '));
 
     let (grid, bar) = draw_bar(&lx, 52);
     let mid_row = row_text(&grid, bar);
@@ -294,6 +304,16 @@ fn wide_reconnecting_label_does_not_leave_jump_bottom_residue() {
         !mid_row.contains("ottom"),
         "must not leave partial jump-to-bottom residue at width 52: {mid_row:?}"
     );
+    assert!(
+        mid_row.contains(text::LX_JUMP_BOTTOM),
+        "must keep compact ↓ visible at width 52: {mid_row:?}"
+    );
+    let mid_btn = resolve_bar_layout(bar, &lx)
+        .jump_rect
+        .expect("compact jump rect");
+    assert_eq!(mid_btn.width, 1);
+    assert_eq!(char_at_col(&grid, bar, mid_btn.x), Some('↓'));
+    assert_eq!(char_at_col(&grid, bar, mid_btn.x - 1), Some(' '));
 }
 
 /// 高优状态（Compacting / Reconnecting / Todo / Esc 待命）立即打破普通阶段驻留；清除后回到驻留阶段。
@@ -335,4 +355,143 @@ fn high_priority_states_bypass_held_loading_phase() {
     lx.chat.plan = None;
     let (grid, bar) = draw_bar(&lx, 60);
     assert!(row_text(&grid, bar).contains(text::chat::THINKING_LABEL));
+}
+
+// ===== 联网搜索与外部代理文案 =====
+
+/// 带查询词的 `web_search` 工具步骤。
+fn search_call(status: ToolStatus, queries: &[&str]) -> ToolCallView {
+    use crate::app::state::{ToolDetailView, ToolSummary, WebSearchDetailView};
+    ToolCallView {
+        call_id: "call-web".into(),
+        name: "web_search".into(),
+        position: 0,
+        arguments_json: "{}".into(),
+        status,
+        summary: Some(Box::new(ToolSummary::default())),
+        error: None,
+        result_json: None,
+        detail: Some(Box::new(ToolDetailView::WebSearch(WebSearchDetailView {
+            queries: queries.iter().map(|query| (*query).to_string()).collect(),
+            search_type: "auto".into(),
+            num_results: 8,
+            provider: None,
+            result: Vec::new(),
+            result_more: 0,
+            duration_ms: None,
+            truncated: false,
+        }))),
+        model_output: None,
+    }
+}
+
+#[test]
+fn running_web_search_wins_over_the_generic_running_tools_label() {
+    let lx = streaming_lx(
+        "assistant",
+        vec![AssistantStepView::Tool {
+            position: 0,
+            call: search_call(ToolStatus::Running, &["ratatui 0.29", "tokio 1.40"]),
+        }],
+    );
+    assert_eq!(
+        activity_label(&lx, None).text(),
+        "Searching the web: \"ratatui 0.29\" (+1 more)"
+    );
+    let lx = streaming_lx(
+        "assistant",
+        vec![AssistantStepView::Tool {
+            position: 0,
+            call: search_call(ToolStatus::Pending, &["ratatui 0.29"]),
+        }],
+    );
+    assert_eq!(
+        activity_label(&lx, None).text(),
+        "Searching the web: \"ratatui 0.29\""
+    );
+}
+
+#[test]
+fn web_search_without_parsed_queries_falls_back_to_the_plain_label() {
+    let mut call = search_call(ToolStatus::Running, &[]);
+    call.detail = None;
+    let lx = streaming_lx(
+        "assistant",
+        vec![AssistantStepView::Tool { position: 0, call }],
+    );
+    assert_eq!(
+        activity_label(&lx, None).text(),
+        text::chat::SEARCHING_WEB_LABEL
+    );
+}
+
+#[test]
+fn finished_web_search_does_not_claim_the_status_bar() {
+    let lx = streaming_lx(
+        "assistant",
+        vec![
+            AssistantStepView::Tool {
+                position: 0,
+                call: search_call(ToolStatus::Completed, &["ratatui 0.29"]),
+            },
+            AssistantStepView::Part {
+                position: 1,
+                part: ChatPartView {
+                    kind: PartKind::Text,
+                    content: String::new(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+            },
+        ],
+    );
+    assert_eq!(
+        activity_label(&lx, None).text(),
+        text::chat::LOADING_LABEL,
+        "工具已结算：不再显示联网搜索文案"
+    );
+}
+
+#[test]
+fn idle_main_with_running_external_agents_shows_count_and_esc_stop_hint() {
+    use crate::app::state::ExternalAgentRunView;
+    use crate::chat::hybrid::ExternalAgentStatus;
+
+    let make_run = |id: &str| ExternalAgentRunView {
+        agent_id: id.into(),
+        provider: "opencode".into(),
+        acp_session_id: format!("ses_{id}"),
+        title: "Task".into(),
+        cwd: "/tmp".into(),
+        model: None,
+        status: ExternalAgentStatus::Running,
+        started_at_ms: 0,
+        completed_at_ms: None,
+        live_activity: None,
+        last_report: None,
+        error_message: None,
+        chat: LxChat::new(),
+        available_models: Vec::new(),
+        waiting_interaction: None,
+        wait_pending_delivery: true,
+    };
+
+    let mut lx = Lx::new();
+    lx.external_agents.runs.push(make_run("ext_1"));
+    assert!(loading_visible(&lx));
+
+    let (grid, bar) = draw_bar(&lx, 60);
+    assert!(row_text(&grid, bar).contains("Running 1 external agent..."));
+
+    lx.external_agents.runs.push(make_run("ext_2"));
+    let (grid, bar) = draw_bar(&lx, 60);
+    assert!(row_text(&grid, bar).contains("Running 2 external agents..."));
+
+    lx.chat.main_stopped = true;
+    lx.chat.stop_armed_at = Some(std::time::Instant::now());
+    assert!(loading_visible(&lx));
+    let (grid, bar) = draw_bar(&lx, 60);
+    assert!(row_text(&grid, bar).contains(text::LX_CHAT_STOP_PHRASES[0]));
 }

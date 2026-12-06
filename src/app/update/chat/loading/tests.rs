@@ -21,6 +21,7 @@ fn external_run(agent_id: &str, status: ExternalAgentStatus) -> ExternalAgentRun
         chat: external_chat(agent_id, &[], status),
         available_models: Vec::new(),
         waiting_interaction: None,
+        wait_pending_delivery: status.is_running(),
     }
 }
 

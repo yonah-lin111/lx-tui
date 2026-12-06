@@ -36,9 +36,9 @@ pub(super) fn latest_usage(
         .max_by_key(|(_, card)| (card.end_sequence, card.created_at_ms))
 }
 
-/// 手动执行 `/usage`（别名 `/cost`、`/stats`）：校验入口与非空会话后请求聚合快照。
+/// 手动执行 `/usage`（别名 `/cost`、`/stats`）：流式期间幂等入队，空闲时立即请求聚合快照。
 ///
-/// 流式生成中同样允许随时查看；空会话（无 `session_id` 或尚无已落库消息）弹窗格内 toast。
+/// 空会话（无 `session_id` 或尚无已落库消息）弹窗格内 toast。
 pub fn usage_command(state: &mut AppState, pane: PaneId) -> bool {
     {
         let Some(target) = state.pane_mut_anywhere(pane) else {
@@ -52,6 +52,33 @@ pub fn usage_command(state: &mut AppState, pane: PaneId) -> bool {
     if super::session::block_if_session_loading(state, pane, true) {
         return true;
     }
+    if super::pending_actions::should_defer_session_action(state, pane) {
+        let has_session_and_msg = state.pane_anywhere(pane).is_some_and(|target| {
+            target.lx.chat.session_id.is_some()
+                && target.lx.chat.messages.iter().rev().any(|message| {
+                    !message.id.is_empty()
+                        && !is_legacy_report_row(&target.lx.chat.messages, message)
+                })
+        });
+        if has_session_and_msg {
+            return super::pending_actions::queue_usage(state, pane);
+        }
+    }
+    execute_usage_command_now(state, pane)
+}
+
+/// 立即校验非空会话并派发 `Effect::RequestUsageSnapshot`（供空闲 `/usage` 与轮末 FIFO 执行复用）。
+pub(crate) fn execute_usage_command_now(state: &mut AppState, pane: PaneId) -> bool {
+    execute_usage_command_with_context(state, pane, None)
+}
+
+/// 同 [`execute_usage_command_now`]，允许调用方传入覆盖的 `(context_tokens, context_limit)` 快照
+/// （用于轮末同批先提交 `Model` 切换再落 `Usage` 时保留刚结束轮次的上下文指标）。
+pub(crate) fn execute_usage_command_with_context(
+    state: &mut AppState,
+    pane: PaneId,
+    context_override: Option<(Option<u64>, Option<u64>)>,
+) -> bool {
     let request = {
         let Some(target) = state.pane_anywhere(pane) else {
             return false;
@@ -91,8 +118,10 @@ pub fn usage_command(state: &mut AppState, pane: PaneId) -> bool {
         let message_id = message.id.clone();
         let end_turn = message.turn_index;
         let end_sequence = message.sequence;
-        let context_tokens = target.lx.chat.status.input_tokens;
-        let context_limit = target.lx.chat.status.context_limit;
+        let (context_tokens, context_limit) = context_override.unwrap_or((
+            target.lx.chat.status.input_tokens,
+            target.lx.chat.status.context_limit,
+        ));
         (
             session_id,
             message_id,

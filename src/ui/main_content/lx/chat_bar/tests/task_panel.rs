@@ -400,3 +400,59 @@ fn task_loading_with_compact_elapsed_is_safe_on_narrow_widths_and_cjk() {
         );
     }
 }
+
+/// 后台任务面板打开 + task loading + 详情未跟随底部：与主聊天保持一致的保底策略，
+/// 窄宽下回到底部按钮降级为紧凑 `↓` 并反向约束 task loading，永不隐藏且绘制/命中同源。
+#[test]
+fn task_loading_with_scrolled_up_agent_keeps_jump_bottom_visible_across_widths() {
+    let mut lx = Lx::new();
+    let mut run = agent_run(false);
+    run.status = "running".into();
+    run.chat.status.streaming = true;
+    run.chat.loading_display.phase = Some(crate::app::state::lx::chat::LoadingPhase::SearchingWeb(
+        Some((
+            "long subagent search query to stress task_loading and jump_bottom".into(),
+            2,
+        )),
+    ));
+    lx.agents.runs.push(run);
+    lx.agents.selected_id = Some("a1".into());
+    lx.task = Some(crate::app::state::TaskPage {
+        tab: crate::app::state::TaskTab::Agents,
+        agent_edit: Some("a1".into()),
+        ..Default::default()
+    });
+
+    for width in [80u16, 48, 30, 17, 16, 8, 2, 1] {
+        let (grid, bar) = draw_bar(&lx, width);
+        let layout = resolve_bar_layout(bar, &lx);
+        let button = layout
+            .jump_rect
+            .unwrap_or_else(|| panic!("width={width}: 后台面板 task_loading 下按钮不得隐藏"));
+        let row = row_text(&grid, bar);
+        assert!(
+            row.contains(text::LX_JUMP_BOTTOM),
+            "width={width}: 必须显示 ↓：{row:?}"
+        );
+        assert_eq!(
+            char_at_col(&grid, bar, button.x),
+            Some('↓'),
+            "width={width}: 按钮位置与绘制一致：{row:?}"
+        );
+        if layout.loading_budget > 0 {
+            assert_eq!(
+                char_at_col(&grid, bar, button.x - 1),
+                Some(' '),
+                "width={width}: task_loading 与按钮之间必须保留空档：{row:?}"
+            );
+        }
+        let page_area = Rect::new(0, 0, width, 24);
+        if let Some(page_bar) = bar_rect(page_area, &lx) {
+            assert_eq!(
+                jump_bottom_rect(page_area, &lx),
+                resolve_bar_layout(page_bar, &lx).jump_rect,
+                "width={width}: 后台面板命中区与绘制同源"
+            );
+        }
+    }
+}

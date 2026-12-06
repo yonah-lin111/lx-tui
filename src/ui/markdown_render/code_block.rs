@@ -38,6 +38,7 @@ pub(super) fn top_border_line(width: Option<usize>) -> MdLine {
     MdLine {
         indent: 0,
         hang: 0,
+        cont_prefix: None,
         spans: vec![(
             text::CODE_BLOCK_TOP_BORDER.repeat(cols),
             style::md_read_rule(),
@@ -74,6 +75,7 @@ pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) 
         return MdLine {
             indent: 0,
             hang: 0,
+            cont_prefix: None,
             spans,
             links: Vec::new(),
             table: None,
@@ -115,6 +117,7 @@ pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) 
     MdLine {
         indent: 0,
         hang: 0,
+        cont_prefix: None,
         spans,
         links: Vec::new(),
         table: None,
@@ -139,6 +142,7 @@ pub(super) fn render_code_line(
     lines.push(MdLine {
         indent: 0,
         hang: 0,
+        cont_prefix: None,
         spans,
         links: Vec::new(),
         table: None,

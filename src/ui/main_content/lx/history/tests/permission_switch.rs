@@ -78,11 +78,13 @@ fn permission_switch_coalesces_chain_and_toggles_prompt_preview() {
     let mut grid = Grid::new(area);
     render(&mut grid, area, &lx, 0, &mut pane_cache);
     let text = rows_text(&grid, area).join("\n");
-    assert!(text.contains("Permission switched x2"), "{text}");
+    assert!(text.contains("Permission switched"), "{text}");
+    assert!(!text.contains("Permission switched x"), "{text}");
     assert!(text.contains("mode: Full Access"), "{text}");
+    assert!(text.contains("switched Read Only -> Full Access"), "{text}");
     assert!(
-        text.contains("switched Read Only -> Workspace Write -> Full Access"),
-        "{text}"
+        !text.contains("Workspace Write"),
+        "连续合并只显示首尾单跳：{text}"
     );
     assert!(text.contains("more line"), "默认折叠保留预览: {text}");
 
@@ -154,7 +156,7 @@ fn merged_permission_switch_collapses_when_non_first_item_was_pre_expanded() {
             "Step 2\nline 2\nline 3\nline 4\nline 5",
         ),
     ]);
-    // 模拟区间中第 2 条记录曾单独展开，中间消息被删除后两项合并成 `Permission switched x2`。
+    // 模拟区间中第 2 条记录曾单独展开，中间消息被删除后两项合并为单张 `Permission switched`。
     assert!(lx.permission_switch.toggle("psw-3"));
 
     let area = Rect::new(0, 0, 80, 20);
@@ -162,7 +164,8 @@ fn merged_permission_switch_collapses_when_non_first_item_was_pre_expanded() {
     let mut grid = Grid::new(area);
     render(&mut grid, area, &lx, 0, &mut pane_cache);
     let expanded_text = rows_text(&grid, area).join("\n");
-    assert!(expanded_text.contains("Permission switched x2"));
+    assert!(expanded_text.contains("Permission switched"));
+    assert!(!expanded_text.contains("Permission switched x"));
     assert!(expanded_text.contains("line 5"), "{expanded_text}");
 
     let hit_y = (area.y..area.bottom())
@@ -204,5 +207,230 @@ fn merged_permission_switch_collapses_when_non_first_item_was_pre_expanded() {
     assert!(
         target.lx.permission_switch.expanded.is_empty(),
         "合并区间点击折叠应清空同组所有已展开 ID"
+    );
+}
+
+#[test]
+fn streaming_permission_switch_is_deferred_from_timeline_until_idle() {
+    use crate::app::state::{RequestKey, RequestState};
+    use crate::tiling::PaneId;
+
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![
+        ChatMessageView {
+            id: "u1".into(),
+            sequence: 0,
+            turn_index: 0,
+            role: "user".into(),
+            status: "complete".into(),
+            kind: "chat".into(),
+            shell: None,
+            steps: vec![AssistantStepView::Part {
+                position: 0,
+                part: ChatPartView {
+                    kind: PartKind::Text,
+                    content: "hello".into(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+            }],
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        },
+        ChatMessageView {
+            id: "a1".into(),
+            sequence: 2,
+            turn_index: 0,
+            role: "assistant".into(),
+            status: "streaming".into(),
+            kind: "chat".into(),
+            shell: None,
+            steps: vec![AssistantStepView::Part {
+                position: 0,
+                part: ChatPartView {
+                    kind: PartKind::Text,
+                    content: "streaming answer".into(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+            }],
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        },
+    ];
+    lx.chat.request = RequestState::Streaming {
+        key: RequestKey {
+            pane: PaneId::alloc(),
+            session: "sess-1".into(),
+            generation: 1,
+        },
+        assistant_id: "a1".into(),
+    };
+    // seq=1 发生在流式消息之前（应继续展示）；seq=3 发生在流式消息之后（流中应暂缓不挂底）。
+    lx.permission_switch.replace(vec![
+        perm_switch(1, "read-only", "workspace-write", "Pre-stream switch"),
+        perm_switch(3, "workspace-write", "danger-full-access", "Live switch"),
+    ]);
+
+    let area = Rect::new(0, 0, 90, 24);
+    let mut pane_cache = cache();
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut pane_cache);
+    let during_stream = rows_text(&grid, area).join("\n");
+    assert!(
+        during_stream.contains("switched Read Only -> Workspace Write"),
+        "流前历史权限切换卡片仍应正常展示:\n{during_stream}"
+    );
+    assert!(
+        !during_stream.contains("switched Workspace Write -> Full Access"),
+        "流中权限切换不得挂在流式正文底部:\n{during_stream}"
+    );
+
+    // 仅切换回 Idle（同一 pane_cache）：缓存指纹必须失效，流中权限切换立刻在列表末尾出现。
+    lx.chat.request = RequestState::Idle;
+    lx.chat.messages[1].status = "complete".into();
+    let mut grid_idle = Grid::new(area);
+    render(&mut grid_idle, area, &lx, 0, &mut pane_cache);
+    let after_idle = rows_text(&grid_idle, area).join("\n");
+    assert!(
+        after_idle.contains("switched Workspace Write -> Full Access"),
+        "流结束后权限切换卡片应自动归位到消息列表末尾:\n{after_idle}"
+    );
+}
+
+/// 流式期间无 `message_id` 且 `sequence > streaming_seq` 的 `HookGroup` 暂缓挂底；
+/// 带有 `message_id` 或早于流式消息的 Hook 正常展示；回到 Idle 后无 `message_id` Hook 自动归位。
+#[test]
+fn streaming_unattached_hook_group_is_deferred_from_timeline_until_idle() {
+    use crate::app::state::{
+        AssistantStepView, ChatMessageView, ChatPartView, HookEventView, RequestKey, RequestState,
+    };
+    use crate::chat::events::PartKind;
+    use crate::chat::hooks::{HookHandlerType, HookRunStatus};
+    use crate::config::hooks::{HookEventName, HookSource};
+    use crate::tiling::PaneId;
+
+    fn hook_view(
+        id: &str,
+        sequence: i64,
+        summary: &str,
+        message_id: Option<&str>,
+    ) -> HookEventView {
+        HookEventView {
+            id: id.into(),
+            sequence,
+            event_name: HookEventName::SessionStart,
+            event_label: "SessionStart".into(),
+            handler_type: HookHandlerType::Command,
+            source: HookSource::ProjectLocal,
+            source_label: "project".into(),
+            status: HookRunStatus::Completed,
+            status_message: None,
+            summary_text: summary.into(),
+            executed_content: summary.into(),
+            entries: Vec::new(),
+            has_injected_context: false,
+            visible: true,
+            duration_ms: 10,
+            created_at_ms: sequence * 1000,
+            message_id: message_id.map(str::to_string),
+            step_position: None,
+            target_summary: None,
+            trigger_detail: None,
+            tool_call_id: None,
+        }
+    }
+
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![ChatMessageView {
+        id: "a1".into(),
+        sequence: 2,
+        kind: "chat".into(),
+        role: "assistant".into(),
+        status: "streaming".into(),
+        turn_index: 0,
+        shell: None,
+        steps: vec![AssistantStepView::Part {
+            position: 0,
+            part: ChatPartView {
+                kind: PartKind::Text,
+                content: "Streaming answer".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            },
+        }],
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    }];
+    lx.chat.request = RequestState::Streaming {
+        key: RequestKey {
+            pane: PaneId::alloc(),
+            session: "sess-hook".into(),
+            generation: 1,
+        },
+        assistant_id: "a1".into(),
+    };
+    lx.hooks.events = vec![
+        hook_view("hk-pre", 1, "PRE_HOOK_SUMMARY", None),
+        hook_view("hk-post-unattached", 3, "POST_UNATTACHED_HOOK", None),
+    ];
+    lx.hooks.expanded.insert("hk-pre".into());
+    lx.hooks.expanded.insert("hk-post-unattached".into());
+
+    let area = Rect::new(0, 0, 90, 24);
+    let mut pane_cache = cache();
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut pane_cache);
+    let during_stream = rows_text(&grid, area).join("\n");
+    assert!(
+        during_stream.contains("PRE_HOOK_SUMMARY"),
+        "流前 Hook 正常展示:\n{during_stream}"
+    );
+    assert!(
+        !during_stream.contains("POST_UNATTACHED_HOOK"),
+        "流中无 message_id 且晚于流式消息的 HookGroup 不得挂底:\n{during_stream}"
+    );
+
+    lx.chat.request = RequestState::Idle;
+    lx.chat.messages[0].status = "complete".into();
+    let mut grid_idle = Grid::new(area);
+    render(&mut grid_idle, area, &lx, 0, &mut pane_cache);
+    let after_idle = rows_text(&grid_idle, area).join("\n");
+    assert!(
+        after_idle.contains("POST_UNATTACHED_HOOK"),
+        "流结束后无 message_id Hook 应自动归位:\n{after_idle}"
     );
 }

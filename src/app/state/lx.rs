@@ -28,6 +28,7 @@ pub mod mention;
 pub mod model_switch;
 pub mod openclaw;
 mod panels;
+pub mod pending_action;
 pub mod permission_switch;
 pub mod recap;
 pub mod refer;
@@ -86,7 +87,7 @@ pub use mention::{
     ExternalMentionCandidate, ExternalModelAction, LxMention, LxMentionView, SubagentMentionItem,
     SubagentRunMentionEntry,
 };
-pub use model_switch::{LxModelSwitch, ModelSwitchNoticeView};
+pub use model_switch::{LxModelSwitch, ModelSwitchNoticeView, PendingModelSwitch};
 pub use openclaw::{
     LxOpenClawState, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawAgentPickerEntry,
     OpenClawMsgRef, OpenClawQueuePanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel,
@@ -94,6 +95,7 @@ pub use openclaw::{
     format_openclaw_session_id, is_openclaw_session, is_protected_main_session,
     openclaw_session_key, parse_openclaw_session_id,
 };
+pub use pending_action::PendingTurnAction;
 pub use permission_switch::{LxPermissionSwitch, PermissionSwitchNoticeView};
 pub use recap::{LxRecap, MessageRecapView, RecapPending};
 pub use report::{ReportAction, ReportPanel, WebReportPanel, WebReportTarget};
@@ -250,6 +252,8 @@ pub struct Lx {
     pub slash: Option<super::lx::SlashPanel>,
     /// 聊天会话状态：会话引用、历史视图与请求状态机。
     pub chat: LxChat,
+    /// 流式期间入队的统一有序待生效会话动作（Model / Permission / Usage / `!cmd`），与 `pending_steers` 独立。
+    pub pending_actions: Vec<PendingTurnAction>,
     /// 本窗格派发的子 agent 展示态（面板关闭时依然保留）。
     pub agents: AgentsState,
     /// 本窗格会话管理的外部 ACP Agent 运行视图（仅 Hybrid 会话使用）。
@@ -388,6 +392,20 @@ impl Lx {
             || !self.hooks.is_empty()
     }
 
+    /// 查询待生效队列中已排队的模型切换（供 `/model` 面板、`Ctrl+T` 思考等级循环等读取基准）。
+    pub fn pending_model_switch(&self) -> Option<&PendingModelSwitch> {
+        self.pending_actions
+            .iter()
+            .find_map(PendingTurnAction::as_model)
+    }
+
+    /// 查询待生效队列中已排队的权限目标模式（供 `/permission` 面板高亮读取基准）。
+    pub fn pending_permission_mode(&self) -> Option<crate::config::sandbox::SandboxMode> {
+        self.pending_actions
+            .iter()
+            .find_map(PendingTurnAction::pending_permission_mode)
+    }
+
     /// 纯文本缓冲：`!` 只是普通字符，也不触发任何面板（`ask` 手写答案用）。
     pub fn plain() -> Self {
         Self::build(true)
@@ -444,6 +462,7 @@ impl Lx {
             refer_suppressed: false,
             slash: None,
             chat: LxChat::new(),
+            pending_actions: Vec::new(),
             agents: AgentsState::default(),
             external_agents: ExternalAgentsState::default(),
             pending_external_model: None,

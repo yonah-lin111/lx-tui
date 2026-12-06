@@ -264,6 +264,7 @@ pub(crate) fn stop_subagents_by_user(
             if let Some(run) = target.lx.agents.by_agent_mut(&record.agent_id) {
                 run.stopped_by_user = true;
                 run.queued_count = 0;
+                run.has_undelivered_report = false;
                 run.completed_at_ms.get_or_insert_with(crate::db::now_ms);
                 run.rows_dirty = true;
             }

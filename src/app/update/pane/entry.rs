@@ -71,6 +71,7 @@ pub fn set_lx_entry(state: &mut AppState, id: PaneId, entry: crate::app::state::
             pane.lx.clear_all_asks();
             pane.lx.approvals.clear();
             pane.lx.chat.reset_session_view();
+            pane.lx.pending_actions.clear();
             pane.lx.clear_agents();
             pane.lx.clear_external_agents();
             pane.lx.compact.reset();
@@ -263,6 +264,7 @@ pub fn set_ai_web_site(state: &mut AppState, id: PaneId, site: crate::app::state
     if let Some(pane) = state.pane_mut_anywhere(id) {
         pane.lx.ai_web_site = site;
         pane.lx.chat.reset_session_view();
+        pane.lx.pending_actions.clear();
         pane.lx.clear_agents();
         pane.lx.clear_external_agents();
         pane.lx.compact.reset();

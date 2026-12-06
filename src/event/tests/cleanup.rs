@@ -428,6 +428,7 @@ async fn close_shared_session_pane_preserves_subagents_and_reanchors_hybrid_runs
             idle_seq: 0,
             pool_cwd: dir.clone(),
             last_active_at_ms: 100,
+            wait_result_delivered: false,
         },
     );
     streams.hybrid.pending_spawns.insert(

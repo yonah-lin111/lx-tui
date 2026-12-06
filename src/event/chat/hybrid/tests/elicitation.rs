@@ -71,6 +71,7 @@ fn seed_running_handle(
             idle_seq: 0,
             pool_cwd: fixture.workspace().to_path_buf(),
             last_active_at_ms: 100,
+            wait_result_delivered: false,
         },
     );
 }

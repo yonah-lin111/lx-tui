@@ -379,6 +379,11 @@ pub fn set_subagent_list(
                     run.report = Some(report);
                     changed = true;
                 }
+                let has_undelivered = record.report_json.is_some() && !record.report_delivered;
+                if run.has_undelivered_report != has_undelivered {
+                    run.has_undelivered_report = has_undelivered;
+                    changed = true;
+                }
             }
             None => {
                 target.lx.agents.runs.push(SubagentRun::from_record(record));
@@ -546,6 +551,7 @@ pub fn on_subagent_finished(
     }
     if let Some(report) = report {
         run.report = Some(report);
+        run.has_undelivered_report = true;
     }
     run.touch_access();
     let _ = run;
@@ -578,6 +584,11 @@ pub fn on_report_batch_committed(
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
+    for report in &reports {
+        if let Some(run) = target.lx.agents.by_agent_mut(&report.agent_id) {
+            run.has_undelivered_report = false;
+        }
+    }
     let envelope = format!(
         "[local runtime] subagent reports:\n{}",
         reports

@@ -53,6 +53,9 @@ pub struct ExternalAgentRunView {
     pub available_models: Vec<AcpModelOption>,
     /// 当前挂起的人工交互（有值即等待用户操作，`wait` 超时冻结）。
     pub waiting_interaction: Option<ExternalWaitingKind>,
+    /// 本轮结果是否待 `hybrid_agent(action="wait")` 交付一次（纯内存只读投影，不落库）。
+    /// 运行期空 `targets` `wait` 卡片据此纳入刚结束但尚未交付的实例，过滤已交付的旧 `Idle`/终态实例。
+    pub wait_pending_delivery: bool,
 }
 
 impl PartialEq for ExternalAgentRunView {
@@ -71,6 +74,7 @@ impl PartialEq for ExternalAgentRunView {
             && self.error_message == other.error_message
             && self.available_models == other.available_models
             && self.waiting_interaction == other.waiting_interaction
+            && self.wait_pending_delivery == other.wait_pending_delivery
             && self.chat.messages == other.chat.messages
             && self.chat.detail_expanded == other.chat.detail_expanded
             && self.chat.thinking_toggled == other.chat.thinking_toggled
@@ -106,6 +110,7 @@ impl ExternalAgentRunView {
             chat: external_chat(&record.agent_id, &transcript, status),
             available_models: Vec::new(),
             waiting_interaction: None,
+            wait_pending_delivery: false,
         }
     }
 

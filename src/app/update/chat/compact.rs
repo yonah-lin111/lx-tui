@@ -23,8 +23,12 @@ pub fn compact_command(state: &mut AppState, pane: PaneId) -> bool {
     let Some(target) = state.pane_anywhere(pane) else {
         return false;
     };
-    // 只允许空闲时压缩：流中/等待工具/已在压缩都拒绝，不打断当前任务。
-    if !matches!(target.lx.chat.request, RequestState::Idle) || target.lx.compact.is_running() {
+    // 只允许空闲时压缩：流中/等待工具/运行中 shell/待生效队列/已在压缩都拒绝，不打断当前任务。
+    if !matches!(target.lx.chat.request, RequestState::Idle)
+        || target.lx.compact.is_running()
+        || target.lx.chat.has_running_shell()
+        || !target.lx.pending_actions.is_empty()
+    {
         show_lx_hint(state, pane, InputHintLevel::Warning, text::LX_COMPACT_BUSY);
         return true;
     }
@@ -42,7 +46,10 @@ pub fn compact_command(state: &mut AppState, pane: PaneId) -> bool {
     let session_busy = state.all_pane_ids().into_iter().any(|other| {
         state.pane_anywhere(other).is_some_and(|pane_state| {
             pane_state.lx.chat.session_id.as_deref() == Some(session_id.as_str())
-                && (pane_state.lx.chat.request.is_busy() || pane_state.lx.compact.is_running())
+                && (pane_state.lx.chat.request.is_busy()
+                    || pane_state.lx.compact.is_running()
+                    || pane_state.lx.chat.has_running_shell()
+                    || !pane_state.lx.pending_actions.is_empty())
         })
     });
     if session_busy {
