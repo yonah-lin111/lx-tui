@@ -379,5 +379,16 @@ pub const LX_USAGE_STATUS_CANCELLED: &str = "cancelled";
 pub const LX_MODEL_SECTION_RECENT: &str = "Recent";
 pub const LX_MODEL_SECTION_ALL: &str = "All models";
 
+/// 流式期间 `steer_strip` 独立配置区的行首标签（与 `Steering` 分开排队）。
+pub const LX_PENDING_MODEL_LABEL: &str = "Model";
+pub const LX_PENDING_PERMISSION_LABEL: &str = "Permission";
+/// 流式期间模型切回本轮原模型时的窗格内 Toast 文案。
+pub const LX_MODEL_SWITCH_REVERTED: &str = "Reverted to current model";
+
+/// 流式期间选择新模型后的窗格内 Toast 文案（下一轮生效）。
+pub fn lx_model_switch_queued(target: &str) -> String {
+    format!("Model queued for next turn: {target}")
+}
+
 #[cfg(test)]
 mod activity_tests;

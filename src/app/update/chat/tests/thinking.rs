@@ -137,6 +137,22 @@ fn active_session_cycle_records_mergeable_model_switch_notice() {
         },
     );
 
+    // 结束首轮回到 Idle 后，连续两次 Ctrl+T 立刻写入两条相邻切换事件。
+    let key = RequestKey {
+        pane,
+        session: "sess-cycle".into(),
+        generation: 1,
+    };
+    on_stream_finished(
+        &mut state,
+        &key,
+        &StopReason::Complete,
+        Usage::default(),
+        Usage::default(),
+        Default::default(),
+    );
+    on_finish_ack(&mut state, &key, true);
+
     assert!(cycle_thinking_variant(&mut state, pane));
     assert!(cycle_thinking_variant(&mut state, pane));
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
@@ -352,5 +368,74 @@ fn ordered_variant_keys_sorts_unknown_keys_case_insensitively() {
     assert_eq!(
         ordered,
         vec!["low", "high", "alpha", "Beta", "Foo", "foo", "gamma"]
+    );
+}
+
+#[test]
+fn streaming_ctrl_t_cycles_from_pending_and_reverts_when_wrapping_back() {
+    let mut state = ready_state("first");
+    state.models = models_with_variants(&["low", "medium", "high"], Some("low"));
+    let pane = focus_pane(&state);
+    assert!(try_send(&mut state, pane));
+    on_turn_committed(
+        &mut state,
+        pane,
+        1,
+        &TurnCommitted {
+            session_id: "sess-stream-cycle".into(),
+            user_message_id: "u-1".into(),
+            assistant_message_id: "a-1".into(),
+            turn_index: 0,
+            user_sequence: 0,
+            assistant_sequence: 1,
+            created_at_ms: 1000,
+            revision: 0,
+            attachments: Vec::new(),
+        },
+    );
+
+    // 第一次 Ctrl+T：low -> medium（暂存 pending，不改本轮 selection）。
+    assert!(cycle_thinking_variant(&mut state, pane));
+    {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert_eq!(
+            lx.chat
+                .selection
+                .as_ref()
+                .and_then(|s| s.variant.as_deref()),
+            Some("low")
+        );
+        assert_eq!(
+            lx.model_switch
+                .pending
+                .as_ref()
+                .and_then(|p| p.to_selection.variant.as_deref()),
+            Some("medium")
+        );
+    }
+
+    // 第二次 Ctrl+T：必须基于 pending(medium) 递进到 high，保留 from=low。
+    assert!(cycle_thinking_variant(&mut state, pane));
+    {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        let pending = lx.model_switch.pending.as_ref().expect("pending");
+        assert_eq!(
+            pending
+                .from_selection
+                .as_ref()
+                .and_then(|s| s.variant.as_deref()),
+            Some("low")
+        );
+        assert_eq!(pending.to_selection.variant.as_deref(), Some("high"));
+        assert!(lx.model_switch.switches.is_empty());
+    }
+
+    // 第三次 Ctrl+T：high 回绕到 low（即当前冻结模型），无痕清除 pending。
+    assert!(cycle_thinking_variant(&mut state, pane));
+    let lx = &state.pane_anywhere(pane).expect("pane").lx;
+    assert!(lx.model_switch.pending.is_none());
+    assert_eq!(
+        lx.toast.as_ref().expect("revert toast").message,
+        crate::ui::text::LX_MODEL_SWITCH_REVERTED
     );
 }

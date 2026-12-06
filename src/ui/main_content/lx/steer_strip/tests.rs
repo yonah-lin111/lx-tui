@@ -427,3 +427,120 @@ fn steered_turn_hides_previous_assistant_stats_and_tints_steered_user_bg() {
         style::chat_user_steer_bg().bg.expect("steer sticky bg")
     );
 }
+
+#[test]
+fn pending_model_and_permission_rows_render_above_steers_with_aligned_labels() {
+    use crate::app::state::{PendingModelSwitch, PermissionSwitchNoticeView};
+    use crate::config::ai::ModelSelection;
+
+    // 3 条 Steering + 1 条 Model + 1 条 Permission：配置行不挤占 Steering 的 MAX_VISIBLE=3 额度。
+    let mut lx = streaming_lx(3);
+    lx.model_switch.pending = Some(PendingModelSwitch {
+        from_selection: Some(ModelSelection {
+            provider: "p".into(),
+            model: "m".into(),
+            variant: Some("low".into()),
+        }),
+        from_label: Some("Claude Sonnet 4 (low)".into()),
+        to_selection: ModelSelection {
+            provider: "q".into(),
+            model: "n".into(),
+            variant: Some("high".into()),
+        },
+        to_label: "GPT-5 (high)".into(),
+    });
+    // 流式消息 sequence = 0，插入两条流中权限切换（sequence 1 & 2）验证首尾单跳收敛。
+    lx.permission_switch.switches = vec![
+        PermissionSwitchNoticeView {
+            id: "psw-1".into(),
+            sequence: 1,
+            from_mode: "read-only".into(),
+            to_mode: "workspace-write".into(),
+            injected_prompt: String::new(),
+            created_at_ms: 1_000,
+        },
+        PermissionSwitchNoticeView {
+            id: "psw-2".into(),
+            sequence: 2,
+            from_mode: "workspace-write".into(),
+            to_mode: "danger-full-access".into(),
+            injected_prompt: String::new(),
+            created_at_ms: 2_000,
+        },
+    ];
+
+    assert_eq!(height(&lx), 5, "2 行配置切换 + 3 行 Steering 互不挤占额度");
+    let (grid, rect) = draw_strip(&lx, 80);
+    let r0 = row_text(&grid, rect, 0);
+    let r1 = row_text(&grid, rect, 1);
+    let r2 = row_text(&grid, rect, 2);
+    let r3 = row_text(&grid, rect, 3);
+    let r4 = row_text(&grid, rect, 4);
+
+    // 最宽标签是 Permission(10) + INDENT(1) + LABEL_GAP(2) = 列 13 起排正文。
+    assert!(
+        r0.starts_with(" Model       Claude Sonnet 4 (low) -> GPT-5 (high)"),
+        "r0={r0:?}"
+    );
+    assert!(
+        r1.starts_with(" Permission  Read Only -> Full Access"),
+        "连续权限切换按首尾单跳展示: r1={r1:?}"
+    );
+    assert!(
+        r2.starts_with(" Steering    steer 0"),
+        "Steering 正文起点与 Permission 对齐: r2={r2:?}"
+    );
+    assert!(r3.starts_with(" Steering    steer 1"), "r3={r3:?}");
+    assert!(r4.starts_with(" Steering    steer 2"), "r4={r4:?}");
+
+    // 窄宽下配置行安全截断带 `…`。
+    let (narrow_grid, narrow_rect) = draw_strip(&lx, 24);
+    let nr0 = row_text(&narrow_grid, narrow_rect, 0);
+    assert!(nr0.contains('…'), "窄宽应以省略号截断: {nr0:?}");
+
+    // 任务/提问面板打开时整块隐藏（含配置行）。
+    lx.task = Some(TaskPage::default());
+    assert_eq!(height(&lx), 0);
+    lx.task = None;
+    lx.ask = Some(AskState::new(request_key(), "call".into(), Vec::new()));
+    assert_eq!(height(&lx), 0);
+}
+
+#[test]
+fn permission_row_hides_once_stream_becomes_idle_and_ignores_pre_stream_switches() {
+    use crate::app::state::PermissionSwitchNoticeView;
+
+    let mut lx = streaming_lx(0);
+    lx.chat.messages[0].sequence = 5;
+    lx.permission_switch.switches = vec![
+        // 早于流式消息的历史切换不进 steer_strip。
+        PermissionSwitchNoticeView {
+            id: "psw-old".into(),
+            sequence: 2,
+            from_mode: "read-only".into(),
+            to_mode: "workspace-write".into(),
+            injected_prompt: String::new(),
+            created_at_ms: 1_000,
+        },
+        // 流中产生的切换进入 steer_strip。
+        PermissionSwitchNoticeView {
+            id: "psw-live".into(),
+            sequence: 6,
+            from_mode: "workspace-write".into(),
+            to_mode: "danger-full-access".into(),
+            injected_prompt: String::new(),
+            created_at_ms: 2_000,
+        },
+    ];
+    assert_eq!(height(&lx), 1);
+    let (grid, rect) = draw_strip(&lx, 60);
+    let r0 = row_text(&grid, rect, 0);
+    assert!(
+        r0.starts_with(" Permission  Workspace Write -> Full Access"),
+        "只展示流中切换，不带入历史切换: {r0:?}"
+    );
+
+    // 回到 Idle 后 Permission 行消失（交给历史时间线正式渲染）。
+    lx.chat.request = RequestState::Idle;
+    assert_eq!(height(&lx), 0);
+}

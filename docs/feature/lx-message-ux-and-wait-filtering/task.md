@@ -1,6 +1,6 @@
 # 任务执行清单：`lx` 消息列表流图悬挂缩进、回到底部窄宽保底、`wait` 过滤与卡片精简
 
-> 状态：**已完成实现与验证（待用户确认是否合并至 `dev`）**
+> 状态：**Phase 1–6 已完成；增补 Phase 7（流式期间模型与权限切换独立待生效条）实施中**
 > 关联设计文档：[design.md](design.md)
 > 纪律：生产单文件严格 ≤ 1000 行；生产代码禁止 `unwrap()` / `expect()`；TUI 用户可见文案保持全英文；不改动数据库 `SCHEMA_VERSION`；**本次不修改 `src/ui/right_panel/todo/`**。
 
@@ -159,3 +159,36 @@
 - [x] 执行 `cargo clippy --all-targets -- -D warnings`；
 - [x] 执行 `cargo test`（本任务关联全部 944 个单元测试 100% 通过；基线已有无关 `db::*` 迁移与 `flow` 失败项在汇总中如实说明）；
 - [x] 同步更新本任务 `docs/feature/lx-message-ux-and-wait-filtering/design.md` 与 `task.md` 状态为已完成并汇总变更报告。
+
+---
+
+## Phase 7：需求六（增补）—— 流式期间模型与权限切换独立待生效提示（参考 `steer_strip`）
+
+### 7.1 待生效模型切换状态与延迟提交
+- [ ] 修改 `src/app/state/lx/model_switch.rs`：
+  - 新增 `PendingModelSwitch { from_selection, from_label, to_selection, to_label }`；
+  - `LxModelSwitch` 新增 `pub pending: Option<PendingModelSwitch>`，`EMPTY` 初始化为 `None`，`reset()` 清空 `pending`。
+- [ ] 修改 `src/ui/text/chat.rs`（并在 `src/ui/text.rs` re-export，严控 `text.rs` ≤ 1000 行）：
+  - 新增全英文常量 `LX_PENDING_MODEL_LABEL`（`"Model"`）、`LX_PENDING_PERMISSION_LABEL`（`"Permission"`）与待生效/回退 Toast 格式化函数。
+- [ ] 修改 `src/app/update/chat/slash_model.rs`、`thinking.rs`、`slash.rs`：
+  - `finish_model_selection` 在主会话 `request.is_busy_for_session(session_id.as_deref())` 且已有消息时：
+    - 不修改 `chat.selection`、不推 `ModelSwitchNoticeView`、不发 `Effect::SetChatSessionModel`；
+    - 若目标 == 当前冻结模型，清空 `pending` 并弹窗格内 Toast；否则更新 `pending`（连续切换保留初始 `from`、覆盖 `to`）并弹轻量窗格内 Toast；
+    - 仍正常持久化 `default_model` 与工作区记忆；
+  - `thinking::cycle_thinking_variant` 与 `slash::open_model_picker` 读取当前模型基准时优先读 `pending.to_selection`；
+  - 新增 `flush_pending_model_switch(state, pane)`：轮次结束时一次性将 `pending` 提交至 `chat.selection`、`model_switch.switches` 与 `Effect::SetChatSessionModel` 并刷新状态行。
+- [ ] 修改 `src/app/update/chat/steer.rs` 与 `src/app/update/chat/mod.rs`：
+  - 在 `on_finish_ack`（回 Idle 后、`promote_after_finish` 前）、`on_turn_failed` 与 AI Web 轮次结束点调用 `flush_pending_model_switch(state, pane)`；
+  - 确认 `Esc` 回退逻辑仅操作 `pending_steers` 与停止流，不触碰 `model_switch.pending`。
+
+### 7.2 流中 `PermissionSwitch` 暂缓挂底与 `steer_strip` 独立分区渲染
+- [ ] 修改 `src/ui/main_content/lx/history/timeline.rs`：
+  - 流式进行中（`source.chat.request.is_busy()` 且存在 `streaming_message()`）时，跳过 `sequence > streaming_seq` 的 `perm_switches`，避免挂在流式正文底部；流结束后自动归位为时间线卡片。
+- [ ] 修改 `src/ui/main_content/lx/steer_strip.rs`：
+  - 在 `Steering` 队列上方独立渲染最多 2 行配置切换提示：`Model       <from> -> <to>` 与 `Permission  <from> -> <to>`，不占用 `Steering` 的 `MAX_VISIBLE = 3` 额度；
+  - 同步更新 `height(lx)` 与 `draw(grid, rect, lx)`（统一标签左对齐与窄宽省略保护）。
+
+### 7.3 Phase 7 单元测试与端到端 PTY 验证
+- [ ] 补充单元测试（`slash_model`、`steer_strip/tests.rs`、`timeline` / `permission_switch` 测试）：覆盖流中切换模型/思考等级暂存、多次连切单跳收敛、切回原模型无痕取消、`Esc` 不撤销待生效切换、轮末（Complete / Interrupted / Failed）自动落地、`PermissionSwitch` 流中不挂底改走 `steer_strip`、与 `Steering` 独立排队共存。
+- [ ] 在 `tests/lx_message_ux_and_wait_filtering_verify.rs` 新增全新端到端 PTY 验证用例 `v7_pty_streaming_model_and_permission_switch_show_in_strip_then_settle`（验证流式输出中切模型与权限在 `steer_strip` 显示、不在流式正文底部挂卡片，轮次结束后卡片正式落地）。
+- [ ] 更新 `docs/feature/lx-message-ux-and-wait-filtering/verification.md` 补充 V12 实测结果并执行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与测试提交。

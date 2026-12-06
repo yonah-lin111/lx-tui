@@ -57,7 +57,7 @@ pub use lx::{
     ModelPicker, ModelPickerStage, ModelSwitchNoticeView, ModelsSnapshot, OPENCLAW_SESSION_PREFIX,
     OpenClawAgentPanel, OpenClawMsgRef, OpenClawQueuePanel, OpenClawResumeHostEntry,
     OpenClawResumeHostPanel, OpenClawSendMode, OpenClawTaskScope, OpenClawTaskTab,
-    OriginalImageDownloadState, PanelWindow, PendingShell, PermissionPicker,
+    OriginalImageDownloadState, PanelWindow, PendingModelSwitch, PendingShell, PermissionPicker,
     PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
     ProcessInteractionView, ProcessStateView, QueuedOpenClawMessage, QueuedSubmission,
     ReportAction, ReportPanel, RequestKey, RequestState, RetryStatus, RewindAction,

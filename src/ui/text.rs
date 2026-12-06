@@ -25,8 +25,9 @@ use crate::app::state::{AiWebSite, LxEntry};
 
 pub use btw::*;
 pub use chat::{
+    LX_MODEL_SWITCH_REVERTED, LX_PENDING_MODEL_LABEL, LX_PENDING_PERMISSION_LABEL,
     LX_REWIND_ACTION_DELETE_USAGE, LX_USAGE_COMMAND_DESC, LX_USAGE_EMPTY, LX_USAGE_REWOUND,
-    LX_USAGE_SCOPE, LX_USAGE_TITLE,
+    LX_USAGE_SCOPE, LX_USAGE_TITLE, lx_model_switch_queued,
 };
 pub use compact::*;
 pub use connect::*;

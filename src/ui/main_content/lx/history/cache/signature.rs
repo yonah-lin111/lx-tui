@@ -90,6 +90,8 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
     });
     // 统计行是否可见取决于「是否仍有子 agent 在跑」；状态变化不经过消息本身。
     hash.write_u8(u8::from(source.subagents_running));
+    // 流中权限切换暂缓挂底取决于 `request.is_busy()`，状态切回 Idle 时必须使缓存失效。
+    hash.write_u8(u8::from(source.chat.request.is_busy()));
     hash.write_usize(source.messages.len());
     hash.write_usize(source.notices.len());
     hash.write_usize(source.checkpoints.len());

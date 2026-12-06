@@ -86,7 +86,7 @@ pub use mention::{
     ExternalMentionCandidate, ExternalModelAction, LxMention, LxMentionView, SubagentMentionItem,
     SubagentRunMentionEntry,
 };
-pub use model_switch::{LxModelSwitch, ModelSwitchNoticeView};
+pub use model_switch::{LxModelSwitch, ModelSwitchNoticeView, PendingModelSwitch};
 pub use openclaw::{
     LxOpenClawState, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawAgentPickerEntry,
     OpenClawMsgRef, OpenClawQueuePanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel,

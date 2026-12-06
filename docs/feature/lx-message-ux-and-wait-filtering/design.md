@@ -1,6 +1,6 @@
 # `lx` 消息列表流图悬挂缩进、回到底部窄宽保底、`wait` 过滤与卡片精简设计文档
 
-> 状态：**已完成实现与验证（待用户确认是否合并至 `dev`）**
+> 状态：**增补需求六（流式期间模型/权限切换独立待生效条）实施中**
 > 关联文档：[task.md](task.md)
 > 目标目录：`docs/feature/lx-message-ux-and-wait-filtering/`
 
@@ -580,9 +580,59 @@ struct BarLayout {
      - External (`hybrid_agent`)：更新/新增 `src/event/chat/hybrid/tests/` 与 `src/app/update/chat/hybrid` 单测，覆盖：`spawn` 运行中纳入、首轮完成未交付纳入、交付一次后再次 `wait` 被过滤、仅 `resume`（idle）被过滤、`resume` + `send` 重新纳入、过滤为空立即返回 `agents: []`、显式 `targets` 仍可查旧实例、运行期 `wait` 卡片不填已交付 `Idle` 实例。
    - **需求四**：更新 `src/ui/main_content/lx/history/tool/plan.rs` 及 `tool/tests/command_cards.rs` 单测，断言 Plan 卡片不再包含 `explanation` 文案，标题进度与步骤列表完整。
    - **需求五**：更新 `model_switch` / `permission_switch` / `cwd_switch` 及 `ui::text` 相关单测，断言多次合并卡标题无 `xN`、跃迁行仅为 `switched a -> b`、回环显示 `switched a -> a`、折叠正文保留末条 `injected_prompt`。
+   - **需求六（增补）**：覆盖流式期间 `/model` 与 `Ctrl+T` 暂存 `PendingModelSwitch`、中途覆盖与回退无痕取消、不向消息列表挂底卡片、`Esc` 不误撤待生效切换、`PermissionSwitch` 流中即时生效但卡片暂缓挂底并由 `steer_strip` 独立排布（`Model` / `Permission` 位于 `Steering` 上方且互不挤占额度）、以及轮末（Complete / Failed / Interrupted / AI Web / `on_turn_failed`）统一提交落卡。
 
 2. **工程门禁**：
    - `cargo fmt --check`（及 `cargo fmt`）
    - `cargo clippy --all-targets -- -D warnings`
    - `cargo test`
    - 核查所有改动生产文件行数 ≤ 1000 行，无 `unwrap()` / `expect()`，TUI 文案全英文。
+
+---
+
+## 10. 需求六详细设计（增补）：流式期间模型与权限切换独立待生效提示（参考 `steer_strip` 槽位）
+
+### 10.1 背景与痛点
+
+当前在 Agent 正在流式输出（`lx.chat.request.is_busy()`，覆盖 `Committing` / `Streaming` / `Finishing`）期间：
+- `/model` 或 `Ctrl+T` 调用 `finish_model_selection` 会立刻分配 `next_pane_sequence(&lx) > streaming.sequence` 并推入 `ModelSwitchNoticeView`；由于本轮请求已冻结 `streams.frozen`，新模型实际要到**下一轮才生效**，结果卡片被持续增长的流式正文一路顶在最底部，既遮挡阅读又与真实生效时机错位；
+- `/permission` 调用 `apply_permission_selection` 同样立刻分配 `next_pane_sequence(&lx)` 写入 `PermissionSwitchNoticeView`，虽然沙箱权限对后续工具调用即时生效，但卡片也会一直挂在流式输出最底部。
+
+### 10.2 已确认交互边界（Grill Me 决策）
+
+1. **视觉落点（参考 `steer_strip`，与 `Steering` 分开排队）**：
+   - 复用 `chat_bar` 正上方的 `steer_strip` 槽位，配置切换行独立排布在 `Steering` 队列上方，互不挤占 `Steering` 的 `MAX_VISIBLE = 3` 额度；
+   - 左缩进 `INDENT = 1`、标签区统一对齐（参考 `Steering` 视觉节奏，`muted` 柔和前景色），单行超宽以 `…` 安全截断：
+     - `Model       <from> -> <to>`
+     - `Permission  <from> -> <to>`
+     - `Steering    <正文>`（若有）
+2. **模型切换（Deferred Commit）**：
+   - 流式期间触发 `/model` 或 `Ctrl+T`：
+     - **不**修改 `chat.selection`（底部状态行继续诚实显示当前运行中的冻结模型），**不**向 `model_switch.switches` push，**不**发送 `Effect::SetChatSessionModel` 写库；
+     - 暂存到 `LxModelSwitch.pending: Option<PendingModelSwitch>`，记录 `from_selection` / `from_label` 与当前目标 `to_selection` / `to_label`；
+     - 连续切换（`A -> B -> C`）：覆盖 `to_*`，保留 `from_* = A`；
+     - 切回本轮原模型（`A -> B -> A`）：清除 `pending` 并弹窗格内 Toast `Reverted to current model`，轮末不落库、不生成卡片；
+     - 流中再次打开 `/model` 或按 `Ctrl+T` 时，以 `pending.to_selection` 优先于 `chat.effective_selection` 作为当前选中基准；
+     - `default_model` 与工作区记忆偏好照常即时保存；
+   - 本轮结束（`on_finish_ack` 成功、`on_turn_failed`、AI Web 结束），且仍在同一会话时：
+     - 统一调用 `flush_pending_model_switch(state, pane)`，在派发下一轮（`promote_after_finish` / 排队项 / `request_report_drain_if_idle`）**之前**把最终有效切换一次性提交到 `chat.selection`、`model_switch.switches` 与 `Effect::SetChatSessionModel`，卡片自然落在刚结束的助手回复之后、下一轮之前；
+     - 切离会话 / 新建会话 / 删除会话时由 `model_switch.reset()` 清空 `pending`，绝不污染旧会话。
+3. **权限切换（即时生效 + 流中不挂底）**：
+   - 流式期间切换沙箱权限仍**即时生效并落库**（确保同轮后续工具调用立即按新沙箱权限执行），顶边规则行权限标签同步更新；
+   - 在 `timeline()` 中：当存在流式进行中的主会话（`source.chat.request.is_busy()`）且最后一条消息正在流式（或 `streaming_message()` 存在）时，所有 `sequence > streaming_seq` 的 `perm_switches` **暂不在消息列表底部渲染**；
+   - 同步在 `steer_strip` 独立配置区展示 `Permission  <first.from_short_label()> -> <last.to_short_label()>`（按所有 `sequence > streaming_seq` 的权限切换首尾单跳计算；若用户流中切回原权限 `a -> b -> a`，仍按首尾策略或隐藏：当首条 `from == 末条 to` 仍清晰显示或按实际切换呈现，流结束后自动无缝切换为消息列表末尾的 `◆ Permission switched` 卡片）。
+4. **`Esc` 与 `steer` 完全解耦**：
+   - 流中按 `Esc` 只按原逻辑回退 `pending_steers` 或触发双击停止，**绝不**撤销 `pending` 模型切换或权限切换。
+   - `steer`（中途插话）沿用本轮冻结模型，`pending_model_switch` 继续保持挂起直到整轮彻底结束再落地。
+
+### 10.3 关键代码结构与文件行数控制
+
+| 文件 | 职责与改动 | 行数控制 |
+|---|---|---|
+| `src/app/state/lx/model_switch.rs` | 新增 `PendingModelSwitch { from_selection, from_label, to_selection, to_label }`；`LxModelSwitch` 增加 `pub pending: Option<PendingModelSwitch>`，并在 `EMPTY` / `reset()` 同步初始化与清空 | ~195 行 ≤ 1000 |
+| `src/app/update/chat/slash_model.rs` | 抽出 `commit_model_switch`；`finish_model_selection` 在 `is_busy_for_session` 时走暂存 `pending` + Toast（切回原值则清空）；新增 `pub(crate) fn flush_pending_model_switch(state, pane)` 供轮末提交 | ~470 行 ≤ 1000 |
+| `src/app/update/chat/thinking.rs` & `slash.rs` | 打开 `/model` 与 `Ctrl+T` 取基准模型时优先读取 `lx.model_switch.pending.as_ref().map(|p| p.to_selection.clone())` | ≤ 150 / ≤ 900 行 |
+| `src/app/update/chat/steer.rs` & `mod.rs` | 在 `on_finish_ack`（回 Idle 后、`promote_after_finish` 前）、`on_turn_failed` 与 AI Web 结束点各插入 1 行 `super::slash_model::flush_pending_model_switch(state, pane)`（`mod.rs` 仅增 2 行调用，不膨胀） | ≤ 410 行 |
+| `src/ui/main_content/lx/history/timeline.rs` | 当 `streaming_seq = source.chat.streaming_message().map(|m| m.sequence)` 且 `source.chat.request.is_busy()` 时，暂缓渲染 `sequence > streaming_seq` 的 `perm_switches`（与流中尚未落库的 `pending_model_switch` 保持一致不挂底） | ~315 行 ≤ 1000 |
+| `src/ui/main_content/lx/steer_strip.rs` | 在 `Steering` 队列上方增加独立配置切换区（最多 2 行：`Model` + `Permission`），不占用 `Steering` 的 `MAX_VISIBLE = 3` 额度；`height(lx)` 与 `draw(grid, rect, lx)` 统一包含配置行与 steer 行 | ~360 行 ≤ 1000 |
+| `src/ui/text.rs` | 在现有位置或 `ui/text/chat.rs` 补充英文常量 `LX_PENDING_MODEL_LABEL = "Model"`、`LX_PENDING_PERMISSION_LABEL = "Permission"` 及 Toast 文案（避免 `ui/text.rs` 超 1000 行，统一放在 `src/ui/text/chat.rs` 并由 `ui/text.rs` 重导出） | `text.rs` ≤ 996 行 |

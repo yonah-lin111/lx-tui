@@ -427,3 +427,33 @@ fn prompt_change_invalidates_cached_collapsed_preview() {
     assert!(second.contains("Second prompt"), "{second}");
     assert!(!second.contains("First prompt"), "{second}");
 }
+
+/// 流中暂存 `model_switch.pending` 绝不污染历史时间线（未落地前不画 `◆ Model switched` 卡片）。
+#[test]
+fn pending_model_switch_does_not_render_card_in_history_timeline() {
+    use crate::app::state::PendingModelSwitch;
+    use crate::config::ai::ModelSelection;
+
+    let mut lx = Lx::new();
+    lx.model_switch.pending = Some(PendingModelSwitch {
+        from_selection: Some(ModelSelection {
+            provider: "anthropic".into(),
+            model: "claude-sonnet-4".into(),
+            variant: Some("high".into()),
+        }),
+        from_label: Some("Claude Sonnet 4 (high)".into()),
+        to_selection: ModelSelection {
+            provider: "openai".into(),
+            model: "gpt-5".into(),
+            variant: Some("max".into()),
+        },
+        to_label: "GPT-5 (max)".into(),
+    });
+
+    let area = Rect::new(0, 0, 100, 14);
+    let mut grid = Grid::new(area);
+    let drawn = render(&mut grid, area, &lx, 0, &mut cache());
+    assert_eq!(drawn, 0, "仅存在 pending 时历史区不应绘制任何模型切换卡片");
+    let text = rows_text(&grid, area).join("\n");
+    assert!(!text.contains("Model switched"), "{text}");
+}

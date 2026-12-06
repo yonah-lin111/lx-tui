@@ -209,3 +209,113 @@ fn merged_permission_switch_collapses_when_non_first_item_was_pre_expanded() {
         "合并区间点击折叠应清空同组所有已展开 ID"
     );
 }
+
+#[test]
+fn streaming_permission_switch_is_deferred_from_timeline_until_idle() {
+    use crate::app::state::{RequestKey, RequestState};
+    use crate::tiling::PaneId;
+
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![
+        ChatMessageView {
+            id: "u1".into(),
+            sequence: 0,
+            turn_index: 0,
+            role: "user".into(),
+            status: "complete".into(),
+            kind: "chat".into(),
+            shell: None,
+            steps: vec![AssistantStepView::Part {
+                position: 0,
+                part: ChatPartView {
+                    kind: PartKind::Text,
+                    content: "hello".into(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+            }],
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        },
+        ChatMessageView {
+            id: "a1".into(),
+            sequence: 2,
+            turn_index: 0,
+            role: "assistant".into(),
+            status: "streaming".into(),
+            kind: "chat".into(),
+            shell: None,
+            steps: vec![AssistantStepView::Part {
+                position: 0,
+                part: ChatPartView {
+                    kind: PartKind::Text,
+                    content: "streaming answer".into(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+            }],
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        },
+    ];
+    lx.chat.request = RequestState::Streaming {
+        key: RequestKey {
+            pane: PaneId::alloc(),
+            session: "sess-1".into(),
+            generation: 1,
+        },
+        assistant_id: "a1".into(),
+    };
+    // seq=1 发生在流式消息之前（应继续展示）；seq=3 发生在流式消息之后（流中应暂缓不挂底）。
+    lx.permission_switch.replace(vec![
+        perm_switch(1, "read-only", "workspace-write", "Pre-stream switch"),
+        perm_switch(3, "workspace-write", "danger-full-access", "Live switch"),
+    ]);
+
+    let area = Rect::new(0, 0, 90, 24);
+    let mut pane_cache = cache();
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut pane_cache);
+    let during_stream = rows_text(&grid, area).join("\n");
+    assert!(
+        during_stream.contains("switched Read Only -> Workspace Write"),
+        "流前历史权限切换卡片仍应正常展示:\n{during_stream}"
+    );
+    assert!(
+        !during_stream.contains("switched Workspace Write -> Full Access"),
+        "流中权限切换不得挂在流式正文底部:\n{during_stream}"
+    );
+
+    // 仅切换回 Idle（同一 pane_cache）：缓存指纹必须失效，流中权限切换立刻在列表末尾出现。
+    lx.chat.request = RequestState::Idle;
+    lx.chat.messages[1].status = "complete".into();
+    let mut grid_idle = Grid::new(area);
+    render(&mut grid_idle, area, &lx, 0, &mut pane_cache);
+    let after_idle = rows_text(&grid_idle, area).join("\n");
+    assert!(
+        after_idle.contains("switched Workspace Write -> Full Access"),
+        "流结束后权限切换卡片应自动归位到消息列表末尾:\n{after_idle}"
+    );
+}

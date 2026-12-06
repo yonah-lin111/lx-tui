@@ -617,6 +617,7 @@ pub fn on_turn_failed(state: &mut AppState, pane: PaneId, generation: u64) -> bo
         // 提升失败不自动重试：pending 退回输入框，避免停在 Idle + pending 的悬空状态。
         steer::restore_pending_to_input(state, pane);
     }
+    slash_model::flush_pending_model_switch(state, pane);
     refresh_lx_status(state, pane);
     true
 }
@@ -866,6 +867,7 @@ pub fn on_stream_finished(
     // AI Web 是纯内存会话：消息已在上面结算，直接回 Idle，不入队 DB 终态写入。
     if web::is_ai_web_session(&key.session) {
         target.lx.chat.request = RequestState::Idle;
+        slash_model::flush_pending_model_switch(state, key.pane);
         refresh_lx_status(state, key.pane);
         return true;
     }

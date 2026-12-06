@@ -368,6 +368,7 @@ pub fn on_finish_ack(
             target.lx.chat.request = RequestState::Idle;
             target.lx.chat.clear_turn_loading_state();
         }
+        super::slash_model::flush_pending_model_switch(state, key.pane);
         let promoted = matches!(reason, crate::chat::events::StopReason::Complete)
             && promote_after_finish(state, key.pane);
         if !promoted {

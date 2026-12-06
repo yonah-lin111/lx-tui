@@ -1,5 +1,8 @@
 //! 输入框上方的 pending steer 提示区：每条一行，最多 [`MAX_VISIBLE`] 行。
 //!
+//! 在 `Steering` 队列上方独立排布流式期间的配置切换行（`Model` / `Permission`，最多 2 行），
+//! 与 `Steering` 分开排队、互不挤占 [`MAX_VISIBLE`] 额度。
+//!
 //! 纯几何 + 纯渲染：只读 `Lx`、只写 lx 页网格；pending 属于临时交互态，不进入
 //! 历史、不写选区、不参与整页复制。流中按单次 `Esc` 即可按 LIFO 依次回退并回显到输入框。
 //!
@@ -32,6 +35,49 @@ fn pending(lx: &Lx) -> &[PendingSteer] {
     &lx.chat.pending_steers
 }
 
+/// 格式化配置切换摘要：`<from> -> <to>`，缺失源时退化为 `-> <to>`。
+fn format_transition(from: Option<&str>, to: &str) -> String {
+    match from.map(str::trim).filter(|label| !label.is_empty()) {
+        Some(prev) => format!("{prev} -> {to}"),
+        None => format!("-> {to}"),
+    }
+}
+
+/// 当前要展示的流中待生效配置切换行（最多 2 行：`Model`、`Permission`），与 `Steering` 独立排队。
+fn pending_config_rows(lx: &Lx) -> Vec<(&'static str, String)> {
+    if lx.task.is_some() || lx.ask.is_some() || lx.entry == LxEntry::Automation {
+        return Vec::new();
+    }
+    let mut rows = Vec::new();
+    if let Some(pending_model) = lx.model_switch.pending.as_ref() {
+        rows.push((
+            text::LX_PENDING_MODEL_LABEL,
+            format_transition(pending_model.from_label.as_deref(), &pending_model.to_label),
+        ));
+    }
+    if lx.chat.request.is_busy()
+        && let Some(stream_seq) = lx.chat.streaming_message().map(|msg| msg.sequence)
+    {
+        let mut first_perm = None;
+        let mut last_perm = None;
+        for sw in &lx.permission_switch.switches {
+            if sw.sequence > stream_seq {
+                if first_perm.is_none() {
+                    first_perm = Some(sw);
+                }
+                last_perm = Some(sw);
+            }
+        }
+        if let (Some(first), Some(last)) = (first_perm, last_perm) {
+            rows.push((
+                text::LX_PENDING_PERMISSION_LABEL,
+                format!("{} -> {}", first.from_short_label(), last.to_short_label()),
+            ));
+        }
+    }
+    rows
+}
+
 /// 提示区高度（行）；无 pending 或 task/ask 打开时为 0。
 pub(crate) fn height(lx: &Lx) -> u16 {
     if lx.task.is_some() || lx.ask.is_some() {
@@ -40,7 +86,10 @@ pub(crate) fn height(lx: &Lx) -> u16 {
     if lx.entry == LxEntry::Automation {
         return u16::try_from(lx.openclaw.queued.len().min(MAX_VISIBLE)).unwrap_or(0);
     }
-    u16::try_from(pending(lx).len().min(MAX_VISIBLE)).unwrap_or(0)
+    let total = pending_config_rows(lx)
+        .len()
+        .saturating_add(pending(lx).len().min(MAX_VISIBLE));
+    u16::try_from(total).unwrap_or(0)
 }
 
 /// 绘制提示区；`rect` 由 [`super::layout`] 给出，宽度与输入框一致。
@@ -52,8 +101,9 @@ pub(crate) fn draw(grid: &mut Grid, rect: Rect, lx: &Lx) {
         draw_openclaw_queue(grid, rect, lx);
         return;
     }
+    let config_rows = pending_config_rows(lx);
     let pending = pending(lx);
-    if pending.is_empty() {
+    if config_rows.is_empty() && pending.is_empty() {
         return;
     }
     let start_x = rect.x.saturating_add(INDENT);
@@ -61,29 +111,78 @@ pub(crate) fn draw(grid: &mut Grid, rect: Rect, lx: &Lx) {
     if start_x >= limit {
         return;
     }
-    let rows = usize::from(rect.height).min(pending.len()).min(MAX_VISIBLE);
+    let avail_rows = usize::from(rect.height);
+    let config_visible = config_rows.len().min(avail_rows);
+    let steer_budget = avail_rows.saturating_sub(config_visible);
+    let steer_total = steer_budget.min(pending.len()).min(MAX_VISIBLE);
     // 超过可见条数时最后一行改画汇总，保证不无限挤占历史。
-    let more = pending.len() > MAX_VISIBLE && rows == MAX_VISIBLE;
-    let steer_rows = if more { rows - 1 } else { rows };
-    for (row, steer) in pending.iter().take(steer_rows).enumerate() {
+    let more = pending.len() > MAX_VISIBLE && steer_total == MAX_VISIBLE;
+    let steer_rows = if more { steer_total - 1 } else { steer_total };
+
+    // 统一所有可见行的标签对齐列宽：仅有 `Steering` 时维持其原生宽度；
+    // 与 `Model` / `Permission` 并排时按最宽标签对齐正文起点。
+    let mut max_label_w: u16 = 0;
+    for (label, _) in config_rows.iter().take(config_visible) {
+        max_label_w = max_label_w.max(u16::try_from(label.width()).unwrap_or(u16::MAX));
+    }
+    if steer_rows > 0 {
+        max_label_w =
+            max_label_w.max(u16::try_from(text::LX_STEER_LABEL.width()).unwrap_or(u16::MAX));
+    }
+
+    for (row, (label, detail)) in config_rows.iter().take(config_visible).enumerate() {
         let y = rect
             .y
             .saturating_add(u16::try_from(row).unwrap_or(u16::MAX));
-        draw_steer(grid, start_x, limit, y, steer);
+        draw_config_row(grid, start_x, limit, y, label, detail, max_label_w);
     }
-    if more {
+    for (row, steer) in pending.iter().take(steer_rows).enumerate() {
         let y = rect
             .y
-            .saturating_add(u16::try_from(steer_rows).unwrap_or(u16::MAX));
+            .saturating_add(u16::try_from(config_visible.saturating_add(row)).unwrap_or(u16::MAX));
+        draw_steer(grid, start_x, limit, y, steer, max_label_w);
+    }
+    if more {
+        let y = rect.y.saturating_add(
+            u16::try_from(config_visible.saturating_add(steer_rows)).unwrap_or(u16::MAX),
+        );
         let label = text::lx_steer_more(pending.len() - steer_rows);
         grid.put_clipped(start_x, y, &label, style::muted(), limit - start_x);
     }
 }
 
-/// 画一条 steer：标签、单行截断正文与附件后缀（无关闭按钮，统一由单次 `Esc` 回退）。
-fn draw_steer(grid: &mut Grid, start_x: u16, limit: u16, y: u16, steer: &PendingSteer) {
+/// 画一条独立配置切换行（`Model` / `Permission`）：统一样式与标签右边界对齐，超宽省略。
+fn draw_config_row(
+    grid: &mut Grid,
+    start_x: u16,
+    limit: u16,
+    y: u16,
+    label: &str,
+    detail: &str,
+    label_col_width: u16,
+) {
     let muted = style::muted();
-    let label_width = u16::try_from(text::LX_STEER_LABEL.width()).unwrap_or(u16::MAX);
+    grid.put_clipped(start_x, y, label, muted, limit.saturating_sub(start_x));
+    let text_x = start_x
+        .saturating_add(label_col_width)
+        .saturating_add(LABEL_GAP);
+    if text_x < limit {
+        let budget = limit - text_x;
+        let body = folded_prefix(detail, budget);
+        grid.put_clipped(text_x, y, &body, muted, budget);
+    }
+}
+
+/// 画一条 steer：标签、单行截断正文与附件后缀（无关闭按钮，统一由单次 `Esc` 回退）。
+fn draw_steer(
+    grid: &mut Grid,
+    start_x: u16,
+    limit: u16,
+    y: u16,
+    steer: &PendingSteer,
+    label_col_width: u16,
+) {
+    let muted = style::muted();
     grid.put_clipped(
         start_x,
         y,
@@ -92,7 +191,7 @@ fn draw_steer(grid: &mut Grid, start_x: u16, limit: u16, y: u16, steer: &Pending
         limit.saturating_sub(start_x),
     );
     let text_x = start_x
-        .saturating_add(label_width)
+        .saturating_add(label_col_width)
         .saturating_add(LABEL_GAP);
     let text_right = limit;
     if text_x < text_right {
