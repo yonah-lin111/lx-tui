@@ -162,7 +162,14 @@ fn usage_command_on_empty_session_shows_in_pane_toast_without_effect() {
 
 #[test]
 fn usage_command_works_while_streaming_and_queues_snapshot_request() {
+    use crate::app::state::PendingTurnAction;
+
     let (mut state, pane) = usage_state();
+    let key = RequestKey {
+        pane,
+        session: "sess-1".into(),
+        generation: 1,
+    };
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.entry = LxEntry::Hybrid;
         target.lx.chat.session_id = Some("sess-1".into());
@@ -170,17 +177,59 @@ fn usage_command_works_while_streaming_and_queues_snapshot_request() {
         target.lx.chat.status.input_tokens = Some(1500);
         target.lx.chat.status.context_limit = Some(200_000);
         target.lx.chat.request = RequestState::Streaming {
-            key: RequestKey {
-                pane,
-                session: "sess-1".into(),
-                generation: 1,
-            },
+            key: key.clone(),
             assistant_id: "a1".into(),
         };
     }
     state.effects.clear();
 
+    // 流中触发 `/usage` 进入待生效队列，不在流中算半成品挂底。
     assert!(usage_command(&mut state, pane));
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::RequestUsageSnapshot(_))),
+        "流式期间不得提前发 RequestUsageSnapshot"
+    );
+    {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert_eq!(lx.pending_actions, vec![PendingTurnAction::Usage]);
+        assert_eq!(
+            lx.toast.as_ref().expect("queued toast").message,
+            crate::ui::text::LX_USAGE_QUEUED
+        );
+    }
+    // 再次敲 `/usage` 幂等不重复追加。
+    assert!(usage_command(&mut state, pane));
+    {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert_eq!(lx.pending_actions, vec![PendingTurnAction::Usage]);
+        assert_eq!(
+            lx.toast.as_ref().expect("already queued toast").message,
+            crate::ui::text::LX_USAGE_ALREADY_QUEUED
+        );
+    }
+
+    // 轮次结束回 Idle 后自动执行并派发完整 RequestUsageSnapshot。
+    crate::app::update::chat::on_stream_finished(
+        &mut state,
+        &key,
+        &crate::chat::events::StopReason::Complete,
+        crate::db::chat::Usage {
+            input: Some(1200),
+            output: Some(300),
+            ..Default::default()
+        },
+        crate::db::chat::Usage::default(),
+        Default::default(),
+    );
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.status.input_tokens = Some(1500);
+        target.lx.chat.status.context_limit = Some(200_000);
+    }
+    crate::app::update::chat::on_finish_ack(&mut state, &key, true);
+
     let req = state
         .effects
         .iter()
@@ -194,6 +243,14 @@ fn usage_command_works_while_streaming_and_queues_snapshot_request() {
     assert_eq!(req.end_sequence, 2);
     assert_eq!(req.context_tokens, Some(1500));
     assert_eq!(req.context_limit, Some(200_000));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .pending_actions
+            .is_empty()
+    );
 }
 
 #[test]

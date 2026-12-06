@@ -36,9 +36,9 @@ pub(super) fn latest_usage(
         .max_by_key(|(_, card)| (card.end_sequence, card.created_at_ms))
 }
 
-/// 手动执行 `/usage`（别名 `/cost`、`/stats`）：校验入口与非空会话后请求聚合快照。
+/// 手动执行 `/usage`（别名 `/cost`、`/stats`）：流式期间幂等入队，空闲时立即请求聚合快照。
 ///
-/// 流式生成中同样允许随时查看；空会话（无 `session_id` 或尚无已落库消息）弹窗格内 toast。
+/// 空会话（无 `session_id` 或尚无已落库消息）弹窗格内 toast。
 pub fn usage_command(state: &mut AppState, pane: PaneId) -> bool {
     {
         let Some(target) = state.pane_mut_anywhere(pane) else {
@@ -52,6 +52,23 @@ pub fn usage_command(state: &mut AppState, pane: PaneId) -> bool {
     if super::session::block_if_session_loading(state, pane, true) {
         return true;
     }
+    if super::pending_actions::should_defer_session_action(state, pane) {
+        let has_session_and_msg = state.pane_anywhere(pane).is_some_and(|target| {
+            target.lx.chat.session_id.is_some()
+                && target.lx.chat.messages.iter().rev().any(|message| {
+                    !message.id.is_empty()
+                        && !is_legacy_report_row(&target.lx.chat.messages, message)
+                })
+        });
+        if has_session_and_msg {
+            return super::pending_actions::queue_usage(state, pane);
+        }
+    }
+    execute_usage_command_now(state, pane)
+}
+
+/// 立即校验非空会话并派发 `Effect::RequestUsageSnapshot`（供空闲 `/usage` 与轮末 FIFO 执行复用）。
+pub(crate) fn execute_usage_command_now(state: &mut AppState, pane: PaneId) -> bool {
     let request = {
         let Some(target) = state.pane_anywhere(pane) else {
             return false;

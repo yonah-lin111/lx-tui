@@ -319,3 +319,118 @@ fn streaming_permission_switch_is_deferred_from_timeline_until_idle() {
         "流结束后权限切换卡片应自动归位到消息列表末尾:\n{after_idle}"
     );
 }
+
+/// 流式期间无 `message_id` 且 `sequence > streaming_seq` 的 `HookGroup` 暂缓挂底；
+/// 带有 `message_id` 或早于流式消息的 Hook 正常展示；回到 Idle 后无 `message_id` Hook 自动归位。
+#[test]
+fn streaming_unattached_hook_group_is_deferred_from_timeline_until_idle() {
+    use crate::app::state::{
+        AssistantStepView, ChatMessageView, ChatPartView, HookEventView, RequestKey, RequestState,
+    };
+    use crate::chat::events::PartKind;
+    use crate::chat::hooks::{HookHandlerType, HookRunStatus};
+    use crate::config::hooks::{HookEventName, HookSource};
+    use crate::tiling::PaneId;
+
+    fn hook_view(
+        id: &str,
+        sequence: i64,
+        summary: &str,
+        message_id: Option<&str>,
+    ) -> HookEventView {
+        HookEventView {
+            id: id.into(),
+            sequence,
+            event_name: HookEventName::SessionStart,
+            event_label: "SessionStart".into(),
+            handler_type: HookHandlerType::Command,
+            source: HookSource::ProjectLocal,
+            source_label: "project".into(),
+            status: HookRunStatus::Completed,
+            status_message: None,
+            summary_text: summary.into(),
+            executed_content: summary.into(),
+            entries: Vec::new(),
+            has_injected_context: false,
+            visible: true,
+            duration_ms: 10,
+            created_at_ms: sequence * 1000,
+            message_id: message_id.map(str::to_string),
+            step_position: None,
+            target_summary: None,
+            trigger_detail: None,
+            tool_call_id: None,
+        }
+    }
+
+    let mut lx = Lx::new();
+    lx.chat.messages = vec![ChatMessageView {
+        id: "a1".into(),
+        sequence: 2,
+        kind: "chat".into(),
+        role: "assistant".into(),
+        status: "streaming".into(),
+        turn_index: 0,
+        shell: None,
+        steps: vec![AssistantStepView::Part {
+            position: 0,
+            part: ChatPartView {
+                kind: PartKind::Text,
+                content: "Streaming answer".into(),
+                provider_metadata_json: None,
+                started_at_ms: None,
+                ended_at_ms: None,
+                completed_at_ms: None,
+            },
+        }],
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    }];
+    lx.chat.request = RequestState::Streaming {
+        key: RequestKey {
+            pane: PaneId::alloc(),
+            session: "sess-hook".into(),
+            generation: 1,
+        },
+        assistant_id: "a1".into(),
+    };
+    lx.hooks.events = vec![
+        hook_view("hk-pre", 1, "PRE_HOOK_SUMMARY", None),
+        hook_view("hk-post-unattached", 3, "POST_UNATTACHED_HOOK", None),
+    ];
+    lx.hooks.expanded.insert("hk-pre".into());
+    lx.hooks.expanded.insert("hk-post-unattached".into());
+
+    let area = Rect::new(0, 0, 90, 24);
+    let mut pane_cache = cache();
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut pane_cache);
+    let during_stream = rows_text(&grid, area).join("\n");
+    assert!(
+        during_stream.contains("PRE_HOOK_SUMMARY"),
+        "流前 Hook 正常展示:\n{during_stream}"
+    );
+    assert!(
+        !during_stream.contains("POST_UNATTACHED_HOOK"),
+        "流中无 message_id 且晚于流式消息的 HookGroup 不得挂底:\n{during_stream}"
+    );
+
+    lx.chat.request = RequestState::Idle;
+    lx.chat.messages[0].status = "complete".into();
+    let mut grid_idle = Grid::new(area);
+    render(&mut grid_idle, area, &lx, 0, &mut pane_cache);
+    let after_idle = rows_text(&grid_idle, area).join("\n");
+    assert!(
+        after_idle.contains("POST_UNATTACHED_HOOK"),
+        "流结束后无 message_id Hook 应自动归位:\n{after_idle}"
+    );
+}

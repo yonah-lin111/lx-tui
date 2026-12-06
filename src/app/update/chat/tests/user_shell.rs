@@ -186,6 +186,8 @@ fn spawn_failure_keeps_draft_and_does_not_record_history() {
 
 #[test]
 fn shell_tab_queues_only_while_busy() {
+    use crate::app::state::PendingTurnAction;
+
     let mut state = shell_state("!pwd");
     let pane = focus_pane(&state);
     assert!(
@@ -193,7 +195,7 @@ fn shell_tab_queues_only_while_busy() {
         "空闲 Tab 不执行"
     );
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.input, "pwd");
-    // 让模型处于忙碌态。
+    // 让模型处于忙碌态：Tab 统一进入待生效队列 `pending_actions`。
     state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Committing {
         generation: 1,
         draft: "hi".into(),
@@ -202,7 +204,19 @@ fn shell_tab_queues_only_while_busy() {
     let target = state.pane_anywhere(pane).unwrap();
     assert!(target.lx.input.is_empty());
     assert!(matches!(
-        target.lx.chat.queue.as_slice(),
+        target.lx.pending_actions.as_slice(),
+        [PendingTurnAction::Shell { command, .. }] if command == "pwd"
+    ));
+
+    // 空闲态但已有 shell 运行时，Tab 仍走原 `chat.queue` 排队。
+    let mut idle_state = shell_state("!ls");
+    let idle_pane = focus_pane(&idle_state);
+    begin_shell(&mut idle_state, idle_pane, "msg-running", "sleep 5");
+    assert!(user_shell::queue_shell(&mut idle_state, idle_pane));
+    let idle_target = idle_state.pane_anywhere(idle_pane).unwrap();
+    assert!(idle_target.lx.input.is_empty());
+    assert!(matches!(
+        idle_target.lx.chat.queue.as_slice(),
         [QueuedSubmission::Shell { .. }]
     ));
 }

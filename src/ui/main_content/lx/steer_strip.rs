@@ -1,7 +1,10 @@
 //! 输入框上方的 pending steer 提示区：每条一行，最多 [`MAX_VISIBLE`] 行。
 //!
-//! 在 `Steering` 队列上方独立排布流式期间的配置切换行（`Model` / `Permission`，最多 2 行），
+//! 在 `Steering` 队列上方独立排布流式期间的统一有序待生效队列
+//!（`Model` / `Permission` / `Usage` / `Shell`，最多 [`MAX_PENDING_ACTIONS`] 行），
 //! 与 `Steering` 分开排队、互不挤占 [`MAX_VISIBLE`] 额度。
+//! 待生效队列 ≥ 2 项时带 `1. ` / `2. ` 序号，仅 1 项时不加编号；超出上限末行显示
+//! `+N more queued`。
 //!
 //! 纯几何 + 纯渲染：只读 `Lx`、只写 lx 页网格；pending 属于临时交互态，不进入
 //! 历史、不写选区、不参与整页复制。流中按单次 `Esc` 即可按 LIFO 依次回退并回显到输入框。
@@ -13,13 +16,15 @@ use ratatui::layout::Rect;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::state::lx::chat::steer::PendingSteer;
-use crate::app::state::{Lx, LxEntry, OpenClawSendMode, QueuedOpenClawMessage};
+use crate::app::state::{Lx, LxEntry, OpenClawSendMode, PendingTurnAction, QueuedOpenClawMessage};
 use crate::ui::{style, text};
 
 use super::Grid;
 
-/// 提示区最多占用的行数。
+/// `Steering` 提示区最多占用的行数。
 pub(crate) const MAX_VISIBLE: usize = 3;
+/// 待生效动作队列最多占用的行数（独立于 `Steering`，互不挤占额度）。
+pub(crate) const MAX_PENDING_ACTIONS: usize = 4;
 /// 左右内边距（列）：与下方 `chat_bar` 左上角 loading 保持同一列缩进。
 const INDENT: u16 = 1;
 /// 行首标签与正文之间的空档（列）。
@@ -43,39 +48,43 @@ fn format_transition(from: Option<&str>, to: &str) -> String {
     }
 }
 
-/// 当前要展示的流中待生效配置切换行（最多 2 行：`Model`、`Permission`），与 `Steering` 独立排队。
-fn pending_config_rows(lx: &Lx) -> Vec<(&'static str, String)> {
+/// 当前要展示的待生效动作队列；task/ask/Automation 打开时整块隐藏。
+fn pending_actions(lx: &Lx) -> &[PendingTurnAction] {
     if lx.task.is_some() || lx.ask.is_some() || lx.entry == LxEntry::Automation {
-        return Vec::new();
+        return &[];
     }
-    let mut rows = Vec::new();
-    if let Some(pending_model) = lx.model_switch.pending.as_ref() {
-        rows.push((
+    &lx.pending_actions
+}
+
+/// 将一条待生效动作格式化为 `(左标签, 右正文)`；`numbered` 为 true 时标签前置 `N. `。
+fn format_pending_action_row(
+    action: &PendingTurnAction,
+    index: usize,
+    numbered: bool,
+) -> (String, String) {
+    let (base_label, detail) = match action {
+        PendingTurnAction::Model(pending_model) => (
             text::LX_PENDING_MODEL_LABEL,
             format_transition(pending_model.from_label.as_deref(), &pending_model.to_label),
-        ));
-    }
-    if lx.chat.request.is_busy()
-        && let Some(stream_seq) = lx.chat.streaming_message().map(|msg| msg.sequence)
-    {
-        let mut first_perm = None;
-        let mut last_perm = None;
-        for sw in &lx.permission_switch.switches {
-            if sw.sequence > stream_seq {
-                if first_perm.is_none() {
-                    first_perm = Some(sw);
-                }
-                last_perm = Some(sw);
-            }
+        ),
+        PendingTurnAction::Permission { from_mode, to_mode } => (
+            text::LX_PENDING_PERMISSION_LABEL,
+            format!("{} -> {}", from_mode.short_label(), to_mode.short_label()),
+        ),
+        PendingTurnAction::Usage => (
+            text::LX_PENDING_USAGE_LABEL,
+            text::LX_PENDING_USAGE_HINT.to_string(),
+        ),
+        PendingTurnAction::Shell { command, .. } => {
+            (text::LX_PENDING_SHELL_LABEL, format!("!{command}"))
         }
-        if let (Some(first), Some(last)) = (first_perm, last_perm) {
-            rows.push((
-                text::LX_PENDING_PERMISSION_LABEL,
-                format!("{} -> {}", first.from_short_label(), last.to_short_label()),
-            ));
-        }
-    }
-    rows
+    };
+    let label = if numbered {
+        format!("{}. {base_label}", index + 1)
+    } else {
+        base_label.to_string()
+    };
+    (label, detail)
 }
 
 /// 提示区高度（行）；无 pending 或 task/ask 打开时为 0。
@@ -86,8 +95,9 @@ pub(crate) fn height(lx: &Lx) -> u16 {
     if lx.entry == LxEntry::Automation {
         return u16::try_from(lx.openclaw.queued.len().min(MAX_VISIBLE)).unwrap_or(0);
     }
-    let total = pending_config_rows(lx)
+    let total = pending_actions(lx)
         .len()
+        .min(MAX_PENDING_ACTIONS)
         .saturating_add(pending(lx).len().min(MAX_VISIBLE));
     u16::try_from(total).unwrap_or(0)
 }
@@ -101,9 +111,9 @@ pub(crate) fn draw(grid: &mut Grid, rect: Rect, lx: &Lx) {
         draw_openclaw_queue(grid, rect, lx);
         return;
     }
-    let config_rows = pending_config_rows(lx);
+    let actions = pending_actions(lx);
     let pending = pending(lx);
-    if config_rows.is_empty() && pending.is_empty() {
+    if actions.is_empty() && pending.is_empty() {
         return;
     }
     let start_x = rect.x.saturating_add(INDENT);
@@ -112,17 +122,30 @@ pub(crate) fn draw(grid: &mut Grid, rect: Rect, lx: &Lx) {
         return;
     }
     let avail_rows = usize::from(rect.height);
-    let config_visible = config_rows.len().min(avail_rows);
-    let steer_budget = avail_rows.saturating_sub(config_visible);
+    let actions_total = avail_rows.min(actions.len()).min(MAX_PENDING_ACTIONS);
+    let actions_more = actions.len() > MAX_PENDING_ACTIONS && actions_total == MAX_PENDING_ACTIONS;
+    let action_rows_count = if actions_more {
+        actions_total - 1
+    } else {
+        actions_total
+    };
+    let numbered = actions.len() >= 2;
+    let action_rows: Vec<(String, String)> = actions
+        .iter()
+        .take(action_rows_count)
+        .enumerate()
+        .map(|(idx, action)| format_pending_action_row(action, idx, numbered))
+        .collect();
+
+    let steer_budget = avail_rows.saturating_sub(actions_total);
     let steer_total = steer_budget.min(pending.len()).min(MAX_VISIBLE);
     // 超过可见条数时最后一行改画汇总，保证不无限挤占历史。
     let more = pending.len() > MAX_VISIBLE && steer_total == MAX_VISIBLE;
     let steer_rows = if more { steer_total - 1 } else { steer_total };
 
-    // 统一所有可见行的标签对齐列宽：仅有 `Steering` 时维持其原生宽度；
-    // 与 `Model` / `Permission` 并排时按最宽标签对齐正文起点。
+    // 统一所有可见行（动作行 + Steering）的左标签对齐列宽：按最宽标签对齐正文起点。
     let mut max_label_w: u16 = 0;
-    for (label, _) in config_rows.iter().take(config_visible) {
+    for (label, _) in &action_rows {
         max_label_w = max_label_w.max(u16::try_from(label.width()).unwrap_or(u16::MAX));
     }
     if steer_rows > 0 {
@@ -130,29 +153,36 @@ pub(crate) fn draw(grid: &mut Grid, rect: Rect, lx: &Lx) {
             max_label_w.max(u16::try_from(text::LX_STEER_LABEL.width()).unwrap_or(u16::MAX));
     }
 
-    for (row, (label, detail)) in config_rows.iter().take(config_visible).enumerate() {
+    for (row, (label, detail)) in action_rows.iter().enumerate() {
         let y = rect
             .y
             .saturating_add(u16::try_from(row).unwrap_or(u16::MAX));
-        draw_config_row(grid, start_x, limit, y, label, detail, max_label_w);
+        draw_action_row(grid, start_x, limit, y, label, detail, max_label_w);
+    }
+    if actions_more {
+        let y = rect
+            .y
+            .saturating_add(u16::try_from(action_rows_count).unwrap_or(u16::MAX));
+        let label = text::lx_pending_actions_more(actions.len() - action_rows_count);
+        grid.put_clipped(start_x, y, &label, style::muted(), limit - start_x);
     }
     for (row, steer) in pending.iter().take(steer_rows).enumerate() {
         let y = rect
             .y
-            .saturating_add(u16::try_from(config_visible.saturating_add(row)).unwrap_or(u16::MAX));
+            .saturating_add(u16::try_from(actions_total.saturating_add(row)).unwrap_or(u16::MAX));
         draw_steer(grid, start_x, limit, y, steer, max_label_w);
     }
     if more {
         let y = rect.y.saturating_add(
-            u16::try_from(config_visible.saturating_add(steer_rows)).unwrap_or(u16::MAX),
+            u16::try_from(actions_total.saturating_add(steer_rows)).unwrap_or(u16::MAX),
         );
         let label = text::lx_steer_more(pending.len() - steer_rows);
         grid.put_clipped(start_x, y, &label, style::muted(), limit - start_x);
     }
 }
 
-/// 画一条独立配置切换行（`Model` / `Permission`）：统一样式与标签右边界对齐，超宽省略。
-fn draw_config_row(
+/// 画一条待生效动作行（`Model` / `Permission` / `Usage` / `Shell`）：统一样式与标签右边界对齐，超宽省略。
+fn draw_action_row(
     grid: &mut Grid,
     start_x: u16,
     limit: u16,

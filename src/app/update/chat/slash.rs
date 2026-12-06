@@ -50,9 +50,7 @@ pub fn open_model_picker(state: &mut AppState, pane: PaneId) -> bool {
     let effective = state.pane_anywhere(pane).and_then(|target| {
         target
             .lx
-            .model_switch
-            .pending
-            .as_ref()
+            .pending_model_switch()
             .map(|pending| pending.to_selection.clone())
             .or_else(|| target.lx.chat.effective_selection(&state.models))
     });
@@ -74,7 +72,10 @@ pub fn open_permission_picker(state: &mut AppState, pane: PaneId) -> bool {
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
-    let session = target.lx.sandbox_mode;
+    let session = target
+        .lx
+        .pending_permission_mode()
+        .or(target.lx.sandbox_mode);
     target.lx.slash = Some(SlashPanel::Permission(Box::new(PermissionPicker::new(
         global, session,
     ))));

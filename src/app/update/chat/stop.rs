@@ -14,14 +14,15 @@ use crate::ui::text;
 /// Esc 停止的待命窗口：窗口内再按一次才真正停止（与撤销待命统一为 3 秒）。
 pub const STOP_ARM_WINDOW: Duration = Duration::from_secs(3);
 
-/// 有可停止工作时按 `Esc`：若存在待生效的 pending steer，单次 `Esc` 优先按 LIFO
-/// 弹出最近一条并回显输入框；否则首次只**待命**并显示统一提示，窗口内再按一次
-/// **打开停止面板**（不立即执行停止）。
+/// 有可停止工作时按 `Esc`：按「`Steering` LIFO → `pending_actions` LIFO → 双击停止待命」
+/// 顺序执行；当 `pending_steers` 与 `pending_actions` 均清空后再按 `Esc` 进入停止待命，
+/// 窗口内再按一次**打开停止面板**（不立即执行停止）。
 pub fn escape_stop(state: &mut AppState, pane: PaneId) -> bool {
     if state
         .pane_anywhere(pane)
         .is_some_and(|target| target.lx.ask.is_none())
-        && super::steer::recall_last(state, pane)
+        && (super::steer::recall_last(state, pane)
+            || super::pending_actions::recall_last(state, pane))
     {
         return true;
     }

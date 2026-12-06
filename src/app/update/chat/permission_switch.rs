@@ -181,8 +181,22 @@ fn contiguous_permission_group(lx: &Lx, switch_id: &str) -> Vec<String> {
         .collect()
 }
 
-/// 应用 `/permission` 选中的沙箱模式：写会话覆盖、必要时清旧审批并记录时间线切换通知。
+/// 应用 `/permission` 选中的沙箱模式：流式期间入队延迟生效，空闲时立即提交。
 pub(crate) fn apply_permission_selection(
+    state: &mut AppState,
+    pane: PaneId,
+    mode: SandboxMode,
+) -> bool {
+    if super::pending_actions::should_defer_session_action(state, pane)
+        && super::pending_actions::queue_permission(state, pane, mode)
+    {
+        return true;
+    }
+    commit_permission_selection_now(state, pane, mode)
+}
+
+/// 立即落地 `/permission` 选中的沙箱模式：写会话覆盖、必要时清旧审批并记录时间线切换通知。
+pub(crate) fn commit_permission_selection_now(
     state: &mut AppState,
     pane: PaneId,
     mode: SandboxMode,

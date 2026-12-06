@@ -1,12 +1,10 @@
 //! `/model` 变体解析、模型切换提交与偏好持久化（从 `slash.rs` 拆分）。
 
 use crate::app::state::lx::slash::SlashPanel;
-use crate::app::state::{AppState, LxEntry, ModelsSnapshot, PendingModelSwitch};
-use crate::app::toast::{Toast, ToastKind};
+use crate::app::state::{AppState, LxEntry, ModelsSnapshot, PendingModelSwitch, PendingTurnAction};
 use crate::config::ai::ModelSelection;
 use crate::db::chat::ModelSnapshot;
 use crate::tiling::PaneId;
-use crate::ui::text;
 
 use super::refresh_all_lx_status;
 
@@ -44,7 +42,10 @@ fn commit_model_switch_now(
             })
         });
         target.lx.slash = None;
-        target.lx.model_switch.pending = None;
+        target
+            .lx
+            .pending_actions
+            .retain(|action| !matches!(action, PendingTurnAction::Model(_)));
         target.lx.chat.selection = Some(normalized.clone());
         target.lx.chat.input_tokens_reset();
 
@@ -134,23 +135,18 @@ fn commit_model_switch_now(
     }
 }
 
-/// 轮次回到 Idle 时一次性提交流式期间暂存的模型切换（生成单跳卡片并写库）。
-pub(crate) fn flush_pending_model_switch(state: &mut AppState, pane: PaneId) -> bool {
-    let pending = {
-        let Some(target) = state.pane_mut_anywhere(pane) else {
-            return false;
-        };
-        if target.lx.chat.request.is_busy() {
-            return false;
-        }
-        let Some(pending) = target.lx.model_switch.pending.take() else {
-            return false;
-        };
-        if target.lx.chat.session_id.is_none() {
-            return false;
-        }
-        pending
-    };
+/// 轮次回到 Idle 时一次性提交一条待生效的模型切换（由 `pending_actions::flush_pending_actions` 调用）。
+pub(crate) fn commit_pending_model_switch(
+    state: &mut AppState,
+    pane: PaneId,
+    pending: PendingModelSwitch,
+) -> bool {
+    if state
+        .pane_anywhere(pane)
+        .is_none_or(|target| target.lx.chat.session_id.is_none())
+    {
+        return false;
+    }
     let models = state.models.clone();
     let normalized = models.normalize_selection(pending.to_selection);
     let from_selection = pending
@@ -199,7 +195,7 @@ pub(super) fn current_variant_index_for_pane(
     }
     if let Some(pending_variant) = state
         .pane_anywhere(pane)
-        .and_then(|target| target.lx.model_switch.pending.as_ref())
+        .and_then(|target| target.lx.pending_model_switch())
         .filter(|pending| {
             pending.to_selection.provider == selection.provider
                 && pending.to_selection.model == selection.model
@@ -277,67 +273,8 @@ pub(crate) fn finish_model_selection(
     }
     let models = state.models.clone();
     let normalized = models.normalize_selection(selection.clone());
-    let defer_while_streaming = state.pane_anywhere(pane).is_some_and(|target| {
-        !target.lx.web_only
-            && target.lx.entry.uses_local_chat()
-            && target
-                .lx
-                .chat
-                .request
-                .is_busy_for_session(target.lx.chat.session_id.as_deref())
-            && !target.lx.chat.messages.is_empty()
-    });
-    if defer_while_streaming {
-        let mut toast_message: Option<String> = None;
-        if let Some(target) = state.pane_mut_anywhere(pane) {
-            let active = target.lx.chat.effective_selection(&models).or_else(|| {
-                target
-                    .lx
-                    .chat
-                    .selection
-                    .as_ref()
-                    .map(|sel| models.normalize_selection(sel.clone()))
-            });
-            target.lx.slash = None;
-            if Some(&normalized) == active.as_ref() {
-                if target.lx.model_switch.pending.take().is_some() {
-                    toast_message = Some(text::LX_MODEL_SWITCH_REVERTED.to_string());
-                }
-            } else {
-                // 连续切换保留最初的本轮冻结基准，仅覆盖最新目标。
-                let (from_selection, from_label) = match target.lx.model_switch.pending.as_ref() {
-                    Some(existing) => {
-                        (existing.from_selection.clone(), existing.from_label.clone())
-                    }
-                    None => (
-                        active.clone(),
-                        active
-                            .as_ref()
-                            .map(|sel| format_selection_label(&models, sel)),
-                    ),
-                };
-                let to_label = format_selection_label(&models, &normalized);
-                target.lx.model_switch.pending = Some(PendingModelSwitch {
-                    from_selection,
-                    from_label,
-                    to_selection: normalized.clone(),
-                    to_label: to_label.clone(),
-                });
-                toast_message = Some(text::lx_model_switch_queued(&to_label));
-            }
-        }
-        if let Some(message) = toast_message {
-            super::super::show_lx_toast(
-                state,
-                pane,
-                Toast::new(
-                    ToastKind::Default,
-                    message,
-                    Some(pane),
-                    std::time::Instant::now(),
-                ),
-            );
-        }
+    if super::pending_actions::should_defer_session_action(state, pane) {
+        super::pending_actions::queue_model(state, pane, &models, &normalized);
         persist_default_model(state, &normalized);
         super::remember_workspace_model(state, pane, &normalized);
         super::refresh_lx_status(state, pane);
@@ -454,9 +391,7 @@ pub fn apply_models_changed(
                 .and_then(|target| {
                     target
                         .lx
-                        .model_switch
-                        .pending
-                        .as_ref()
+                        .pending_model_switch()
                         .map(|p| p.to_selection.clone())
                         .or_else(|| target.lx.chat.effective_selection(&state.models))
                 });

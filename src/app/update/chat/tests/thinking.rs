@@ -406,9 +406,7 @@ fn streaming_ctrl_t_cycles_from_pending_and_reverts_when_wrapping_back() {
             Some("low")
         );
         assert_eq!(
-            lx.model_switch
-                .pending
-                .as_ref()
+            lx.pending_model_switch()
                 .and_then(|p| p.to_selection.variant.as_deref()),
             Some("medium")
         );
@@ -418,7 +416,7 @@ fn streaming_ctrl_t_cycles_from_pending_and_reverts_when_wrapping_back() {
     assert!(cycle_thinking_variant(&mut state, pane));
     {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        let pending = lx.model_switch.pending.as_ref().expect("pending");
+        let pending = lx.pending_model_switch().expect("pending");
         assert_eq!(
             pending
                 .from_selection
@@ -433,7 +431,7 @@ fn streaming_ctrl_t_cycles_from_pending_and_reverts_when_wrapping_back() {
     // 第三次 Ctrl+T：high 回绕到 low（即当前冻结模型），无痕清除 pending。
     assert!(cycle_thinking_variant(&mut state, pane));
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
-    assert!(lx.model_switch.pending.is_none());
+    assert!(lx.pending_model_switch().is_none());
     assert_eq!(
         lx.toast.as_ref().expect("revert toast").message,
         crate::ui::text::LX_MODEL_SWITCH_REVERTED

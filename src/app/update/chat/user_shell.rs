@@ -17,9 +17,105 @@ use super::{next_generation, show_lx_hint};
 
 /// 提交当前 shell 草稿；非 shell 模式或空命令返回 false（空命令给提示并返回 true）。
 ///
-/// 返回是否产生状态变化。DB 成功与 spawn 成功分别由事件回执确认；草稿在此之前保留。
+/// 流式期间（主请求忙碌）自动转入统一有序待生效队列 `pending_actions` 并清空输入框，
+/// 绝不在流中并发插卡挂底；空闲态立即执行，DB 成功与 spawn 成功分别由事件回执确认。
 pub fn try_submit_user_shell(state: &mut AppState, pane: PaneId) -> bool {
+    if super::pending_actions::should_defer_shell_action(state, pane) {
+        return queue_shell_to_pending_actions(state, pane);
+    }
     submit(state, pane, None)
+}
+
+/// 流式期间将 `!cmd` 草稿校验非空后直接入队 `pending_actions`（`Enter` 与 `Tab` 共用）。
+fn queue_shell_to_pending_actions(state: &mut AppState, pane: PaneId) -> bool {
+    if super::session::block_if_session_loading(state, pane, true) {
+        return true;
+    }
+    let Some(target) = state.pane_anywhere(pane) else {
+        return false;
+    };
+    if target.view != crate::app::state::PaneView::Lx
+        || !target.lx.shell_mode()
+        || target.lx.entry == crate::app::state::LxEntry::AiWeb
+    {
+        return false;
+    }
+    let command = target.lx.expanded_input().trim().to_string();
+    if command.is_empty() {
+        show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Warning,
+            text::LX_SHELL_EMPTY_COMMAND,
+        );
+        return true;
+    }
+    let full_text = target.lx.serialized_input();
+    let Some(cwd) = state.session_cwd_for_pane(pane) else {
+        show_lx_hint(state, pane, InputHintLevel::Error, text::LX_SHELL_NO_CWD);
+        return true;
+    };
+    super::pending_actions::queue_shell(state, pane, full_text, command, cwd)
+}
+
+/// 直接提交一条已冻结的 shell 命令（供 `pending_actions::flush_pending_actions` 轮末串行执行）。
+///
+/// **绝不读取或覆盖当前输入框草稿**：`draft_revision` 设为 `u64::MAX`，避免 spawn ACK 误清用户输入。
+pub(crate) fn submit_command_directly(
+    state: &mut AppState,
+    pane: PaneId,
+    command: String,
+    cwd: PathBuf,
+) -> bool {
+    let command = command.trim().to_string();
+    if command.is_empty() {
+        return false;
+    }
+    let Some(session_id) = state
+        .pane_anywhere(pane)
+        .map(|target| target.lx.chat.session_id.clone())
+    else {
+        return false;
+    };
+    let Some(workspace) = state.chat_session_key_for_pane(pane).or_else(|| {
+        state
+            .active_workspace()
+            .repo_key()
+            .map(std::path::Path::to_path_buf)
+    }) else {
+        show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Error,
+            text::LX_CHAT_NO_WORKSPACE,
+        );
+        return false;
+    };
+    let generation = next_generation(state, pane);
+    let shell = crate::platform::default_shell();
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    target.lx.chat.generation_counter = generation;
+    target.lx.chat.pending_shells.push(PendingShell {
+        generation,
+        revision: u64::MAX,
+        command: command.clone(),
+        session: session_id.clone(),
+    });
+    state
+        .effects
+        .push(crate::app::effects::Effect::BeginUserShell {
+            pane,
+            generation,
+            workspace,
+            cwd,
+            session_id,
+            command,
+            shell,
+            draft_revision: u64::MAX,
+        });
+    true
 }
 
 /// 提交时使用指定执行目录（排队恢复的冻结 cwd）；普通提交传 None。
@@ -97,6 +193,19 @@ fn submit(state: &mut AppState, pane: PaneId, frozen_cwd: Option<PathBuf>) -> bo
 
 /// 空闲时 Tab 保留输入；忙时（模型或命令在跑）把 shell 草稿加入 FIFO。
 pub fn queue_shell(state: &mut AppState, pane: PaneId) -> bool {
+    if super::pending_actions::should_defer_shell_action(state, pane) {
+        let Some(target) = state.pane_anywhere(pane) else {
+            return false;
+        };
+        if target.view != crate::app::state::PaneView::Lx
+            || !target.lx.shell_mode()
+            || target.lx.entry == crate::app::state::LxEntry::AiWeb
+            || target.lx.input.trim().is_empty()
+        {
+            return false;
+        }
+        return queue_shell_to_pending_actions(state, pane);
+    }
     let Some(target) = state.pane_anywhere(pane) else {
         return false;
     };
@@ -368,9 +477,21 @@ pub fn on_user_shell_terminal(state: &mut AppState, pane: PaneId) -> bool {
     {
         target.lx.chat.stop_armed_at = None;
     }
+    let flushed = super::pending_actions::flush_pending_actions(state, pane);
+    let promoted = state.pane_anywhere(pane).is_some_and(|target| {
+        matches!(
+            target.lx.chat.request,
+            crate::app::state::RequestState::Idle
+        ) && !target.lx.chat.has_running_shell()
+            && target.lx.pending_actions.is_empty()
+            && !target.lx.chat.pending_steers.is_empty()
+    }) && super::steer::promote_after_finish(state, pane);
+    if promoted {
+        return true;
+    }
     let drained = drain_queue(state, pane);
     let requested = super::request_report_drain_if_idle(state, pane);
-    drained || requested
+    flushed || drained || requested
 }
 
 /// 分派队首提交；模型忙或仍有命令在跑时停止。

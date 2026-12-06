@@ -368,8 +368,12 @@ pub fn on_finish_ack(
             target.lx.chat.request = RequestState::Idle;
             target.lx.chat.clear_turn_loading_state();
         }
-        super::slash_model::flush_pending_model_switch(state, key.pane);
-        let promoted = matches!(reason, crate::chat::events::StopReason::Complete)
+        super::pending_actions::flush_pending_actions(state, key.pane);
+        let blocked_by_shell = state
+            .pane_anywhere(key.pane)
+            .is_some_and(|target| target.lx.chat.has_running_shell());
+        let promoted = !blocked_by_shell
+            && matches!(reason, crate::chat::events::StopReason::Complete)
             && promote_after_finish(state, key.pane);
         if !promoted {
             if !matches!(reason, crate::chat::events::StopReason::Complete) {

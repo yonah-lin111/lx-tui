@@ -1,6 +1,6 @@
 # `lx` 消息列表流图悬挂缩进、回到底部窄宽保底、`wait` 过滤与卡片精简设计文档
 
-> 状态：**已完成全部 6 项需求实现与端到端验证（待用户验收并确认是否合并至 `dev`）**
+> 状态：**增补需求七（流式期间统一有序待生效队列：Model / Permission / Usage / !cmd，带序号与 Esc 依次撤销）实施中**
 > 关联文档：[task.md](task.md)
 > 目标目录：`docs/feature/lx-message-ux-and-wait-filtering/`
 
@@ -636,3 +636,103 @@ struct BarLayout {
 | `src/ui/main_content/lx/history/timeline.rs` | 当 `streaming_seq = source.chat.streaming_message().map(|m| m.sequence)` 且 `source.chat.request.is_busy()` 时，暂缓渲染 `sequence > streaming_seq` 的 `perm_switches`（与流中尚未落库的 `pending_model_switch` 保持一致不挂底） | ~315 行 ≤ 1000 |
 | `src/ui/main_content/lx/steer_strip.rs` | 在 `Steering` 队列上方增加独立配置切换区（最多 2 行：`Model` + `Permission`），不占用 `Steering` 的 `MAX_VISIBLE = 3` 额度；`height(lx)` 与 `draw(grid, rect, lx)` 统一包含配置行与 steer 行 | ~360 行 ≤ 1000 |
 | `src/ui/text.rs` | 在现有位置或 `ui/text/chat.rs` 补充英文常量 `LX_PENDING_MODEL_LABEL = "Model"`、`LX_PENDING_PERMISSION_LABEL = "Permission"` 及 Toast 文案（避免 `ui/text.rs` 超 1000 行，统一放在 `src/ui/text/chat.rs` 并由 `ui/text.rs` 重导出） | `text.rs` ≤ 996 行 |
+
+---
+
+## 11. 需求七详细设计（升级）：流式期间统一有序待生效队列（Model / Permission / Usage / `!cmd`）与 `Esc` 依次撤销
+
+在需求六落地后，进一步把 `/usage`（别名 `/cost`、`/stats`）、`!cmd`（`UserShell`）与 `/model`、`/permission` 统一收纳进**独立于 `Steering` 队列的有序待生效队列**，彻底消除流式输出期间任何非主回复卡片挂在正文底部的问题，并提供清晰的排队序号与可预测的 `Esc` 依次撤销体验。
+
+### 11.1 统一数据模型：`PendingTurnAction`
+
+在 `src/app/state/lx/chat.rs`（或独立轻量模块 `src/app/state/lx/pending_action.rs`，避免撑大 `lx/chat.rs`）中定义：
+
+```rust
+/// 流式输出期间入队的待生效会话动作（按触发先后 FIFO 排布，与 `pending_steers` 完全独立）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingTurnAction {
+    Model(PendingModelSwitch),
+    Permission {
+        from_mode: SandboxMode,
+        to_mode: SandboxMode,
+    },
+    Usage,
+    Shell {
+        /// 含 `!` 前缀的原始完整输入（用于 `Esc` 撤回回显输入框或轮末提交）。
+        full_text: String,
+        /// 去除前导 `!` 后的展示命令文本（单行化显示在 `steer_strip`）。
+        command: String,
+        /// 入队时刻冻结的工作目录。
+        cwd: PathBuf,
+    },
+}
+```
+
+挂载位置：`LxChat`（或 `Lx` 顶层字段 `pub pending_actions: Vec<PendingTurnAction>`），在 `reset_session_view` / 新建会话 / 加载会话 / 删除会话时清空。
+
+### 11.2 入队、原位合并、反悔出队与去重规则
+
+触发条件：当前窗格为本地聊天且主会话忙碌（`lx.chat.request.is_busy_for_session(session_id.as_deref())`，其中 `Model`/`Permission`/`Usage` 要求已有消息，`Shell` 只要 `!web_only && request.is_busy()` 即可入队）：
+
+1. **`Model`（`/model` / `Ctrl+T`）**：
+   - 基准模型为当前冻结模型 `active = lx.chat.effective_selection(&models)`；
+   - 若目标 == `active`：移除队列中已有的 `PendingTurnAction::Model(_)`（若有）并弹窗格内 Toast `Reverted to current model`；
+   - 否则：若队列中已有 `PendingTurnAction::Model(existing)`，**原位更新** `existing.to_selection` / `existing.to_label`（保持排队位置与最初 `from_*` 不变）；否则 `push(PendingTurnAction::Model(...))` 到队尾；弹窗格内 Toast `Model queued for next turn: <to>`。
+   - 面板/快捷键读基准：`/model` 打开与 `Ctrl+T` 循环思考等级时，优先读取队列中已有 `PendingTurnAction::Model.to_selection`。
+2. **`Permission`（`/permission` / `/sandbox`）**：
+   - 改为**延迟生效**（与 `Model` 完全对称，流中不修改 `lx.sandbox_mode`、不写库、不插 `PermissionSwitchNoticeView`）；
+   - 基准权限为 `active = lx.sandbox_mode.unwrap_or(sandbox_settings.mode)`；
+   - 若目标 == `active`：移除队列中已有的 `PendingTurnAction::Permission { .. }`（若有）并弹 Toast `Reverted to current permission`（若无 pending 但 `allow_all` 为真则照旧关闭 `allow_all`）；
+   - 否则：若队列中已有 `PendingTurnAction::Permission { to_mode, .. }`，**原位更新** `to_mode`（保持排队位置与最初 `from_mode`）；否则 `push(PendingTurnAction::Permission { from_mode: active, to_mode: mode })`；弹窗格内 Toast `Permission queued for next turn: <label>`；
+   - `/permission` 面板打开时优先高亮队列中已有 `PendingTurnAction::Permission.to_mode`。
+3. **`Usage`（`/usage` / `/cost` / `/stats`）**：
+   - 流中敲 `/usage`：若队列中尚无 `PendingTurnAction::Usage`，`push(PendingTurnAction::Usage)` 并弹 Toast `Usage queued for after turn`；若已存在则幂等不重复追加（可弹 `Usage already queued`）；
+   - 绝不在流中算半成品快照，也不往流式消息尾部挂大卡片。
+4. **`Shell`（`!cmd`，`Enter` 或 `Tab` 提交）**：
+   - 流中处于 `shell_mode()` 且 `request.is_busy()` 时，无论按 `Enter` 还是 `Tab`，均直接 `push(PendingTurnAction::Shell { full_text, command, cwd })` 到队尾并清空输入框（允许连续排多条不同 `!cmd`，不去重），绝不在流中并发插卡挂底；
+   - 空闲态（`!request.is_busy()`）下 `!cmd` 行为保持不变（立即执行；若前一条 shell 仍在跑，按 `Tab` 仍走原 `chat.queue` 排队）。
+5. **无 `message_id` 的 `HookGroup`**：
+   - 在 `timeline()` 中，当 `streaming_seq` 存在时同步跳过 `sequence > streaming_seq` 的无 `message_id` `HookGroup`，避免流中挂底，流结束后自动归位。
+
+### 11.3 `steer_strip` 展示规范（带序号 + 与 `Steering` 独立排队）
+
+- 待生效队列位于 `Steering` 队列**上方**，与 `Steering` 各自独立计数（待生效队列最多显示 `MAX_PENDING_ACTIONS = 4` 行，超出末行显示 `+N more queued`；`Steering` 维持最多 `MAX_VISIBLE = 3` 行，互不挤占）；
+- **序号显示规则**：
+  - 待生效队列仅 1 项时：不加编号，清爽显示：
+    - `Model       deepseek-v4.1-flash (medium) -> deepseek-v4.1-flash (high)`
+    - `Permission  Workspace Write -> Full Access`
+    - `Usage       Show after turn`
+    - `Shell       !git status`
+  - 待生效队列 ≥ 2 项时：统一加 1-based 编号 `1. ` / `2. ` / `3. `，且所有行（含其下的 `Steering`）正文起始列严格对齐：
+    ```text
+    1. Model       deepseek-v4.1-flash (medium) -> deepseek-v4.1-flash (high)
+    2. Permission  Workspace Write -> Full Access
+    3. Usage       Show after turn
+    4. Shell       !git status
+    Steering       顺便把单元测试也补齐
+    ```
+- 窄宽安全截断复用 `folded_prefix` + `…`，样式统一使用 `style::muted()`。
+
+### 11.4 `Esc` 依次撤销协议（LIFO）
+
+在 `src/app/update/chat/stop.rs::escape_stop` 中（`ask.is_none()` 时）：
+1. **优先**：若 `pending_steers` 非空，按原有逻辑 LIFO 弹出最近一条 `Steering` 回显输入框；
+2. **其次**：若 `pending_steers` 已空且 `pending_actions` 非空，LIFO 弹出队尾最近一条 `PendingTurnAction`：
+   - `Shell { full_text, .. }`：将 `full_text` 回显到输入框（支持用户继续编辑或删除），并弹 Toast `Cancelled queued shell`；
+   - `Model(_)`：撤销待生效模型切换（保留本轮原模型），弹 Toast `Cancelled model switch`；
+   - `Permission { .. }`：撤销待生效权限切换（保留本轮原权限），弹 Toast `Cancelled permission switch`；
+   - `Usage`：取消待执行用量快照，弹 Toast `Cancelled queued usage`；
+   - 标记布局脏并刷新状态行；
+3. **最后**：当 `pending_steers` 与 `pending_actions` 全部清空后，再按 `Esc` 才进入原有“双击停止当前流”待命窗口。
+
+### 11.5 轮末按 FIFO 顺序依次执行
+
+本轮回到 `RequestState::Idle` 时（`steer::on_finish_ack` 成功、`mod.rs::on_turn_failed`、`mod.rs::on_stream_finished` AI Web 分支），在派发下一轮（`promote_after_finish` / `drain_queue` / `request_report_drain_if_idle`）之前调用 `flush_pending_turn_actions(state, pane)`：
+
+- 按 FIFO 顺序逐项取出队列头部执行：
+  - `Model(pending)` → 一次性提交 `chat.selection`、`ModelSwitchNoticeView`（单跳 `a -> b`）与 `Effect::SetChatSessionModel`；
+  - `Permission { from_mode, to_mode }` → 立即调用 `apply_permission_selection` 落地沙箱模式、`PermissionSwitchNoticeView` 与 `Effect::PersistSandboxMode`；
+  - `Usage` → 调用 `usage_command`（此时本轮终态数据已写入 DB，生成包含完整本轮数据的 `◆ Usage` 卡片）；
+  - `Shell { full_text, cwd, .. }` → 执行首条 `Shell`（直接提交 `submit_queued_shell`）；若队内还有后续项（包括多条 `Shell` 或排在 `Shell` 后的动作），保留在 `pending_actions` 头部，待该 `Shell` 进程结束触发 `on_user_shell_terminal` 时自动继续按 FIFO 推进剩余 `pending_actions`！
+
+> **顺序保真**：如果用户流中依次排了 `1. Model -> 2. Shell(!cargo test) -> 3. Usage`，则轮末先完成 Model 切换并启动 `!cargo test`，等 `!cargo test` 结束再继续落 `Usage`；若是 `1. Model -> 2. Permission -> 3. Usage`（全为非阻塞瞬时动作），轮末一次性全部按序落地！

@@ -64,9 +64,7 @@ pub fn cycle_thinking_variant(state: &mut AppState, pane: PaneId) -> bool {
         LxEntry::AiWeb => ai_web_current_selection(&target.lx),
         LxEntry::Native | LxEntry::Hybrid => target
             .lx
-            .model_switch
-            .pending
-            .as_ref()
+            .pending_model_switch()
             .map(|pending| pending.to_selection.clone())
             .or_else(|| target.lx.chat.effective_selection(&state.models)),
         LxEntry::Automation => return false,

@@ -15,6 +15,7 @@ mod home_nav;
 mod hooks;
 mod hybrid;
 mod model_switch;
+mod pending_actions;
 mod permission;
 mod process_cards;
 mod prompt_history;
@@ -666,9 +667,7 @@ fn model_switch_only_affects_next_turn() {
             "本轮运行期间 selection 保持冻结旧模型"
         );
         assert_eq!(
-            lx.model_switch
-                .pending
-                .as_ref()
+            lx.pending_model_switch()
                 .expect("pending")
                 .to_selection
                 .provider,

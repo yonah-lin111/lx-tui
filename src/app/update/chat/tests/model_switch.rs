@@ -240,7 +240,7 @@ fn streaming_model_switch_defers_coalesces_and_flushes_at_turn_end() {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
         assert_eq!(lx.chat.selection.as_ref().expect("sel").provider, "p");
         assert!(lx.model_switch.switches.is_empty());
-        let pending = lx.model_switch.pending.as_ref().expect("pending");
+        let pending = lx.pending_model_switch().expect("pending");
         assert_eq!(pending.from_selection.as_ref().expect("from").provider, "p");
         assert_eq!(pending.to_selection.provider, "q");
         assert_eq!(pending.to_label, "Model N");
@@ -280,7 +280,7 @@ fn streaming_model_switch_defers_coalesces_and_flushes_at_turn_end() {
     );
     {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        let pending = lx.model_switch.pending.as_ref().expect("pending");
+        let pending = lx.pending_model_switch().expect("pending");
         assert_eq!(
             pending.from_selection.as_ref().expect("from").provider,
             "p",
@@ -303,7 +303,7 @@ fn streaming_model_switch_defers_coalesces_and_flushes_at_turn_end() {
     on_finish_ack(&mut state, &key, true);
 
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
-    assert!(lx.model_switch.pending.is_none());
+    assert!(lx.pending_model_switch().is_none());
     assert_eq!(lx.chat.selection.as_ref().expect("sel").provider, "r");
     assert_eq!(lx.model_switch.switches.len(), 1, "轮末只生成一条单跳卡片");
     let sw = &lx.model_switch.switches[0];
@@ -343,8 +343,7 @@ fn streaming_model_switch_revert_to_active_clears_pending_silently() {
             .pane_anywhere(pane)
             .expect("pane")
             .lx
-            .model_switch
-            .pending
+            .pending_model_switch()
             .is_some()
     );
 
@@ -360,7 +359,7 @@ fn streaming_model_switch_revert_to_active_clears_pending_silently() {
     );
     {
         let lx = &state.pane_anywhere(pane).expect("pane").lx;
-        assert!(lx.model_switch.pending.is_none());
+        assert!(lx.pending_model_switch().is_none());
         assert_eq!(
             lx.toast.as_ref().expect("revert toast").message,
             crate::ui::text::LX_MODEL_SWITCH_REVERTED
@@ -388,7 +387,8 @@ fn streaming_model_switch_revert_to_active_clears_pending_silently() {
 }
 
 #[test]
-fn streaming_esc_does_not_clear_pending_model_switch_and_interrupted_turn_still_flushes() {
+fn streaming_esc_recalls_steer_first_then_pending_model_switch_and_interrupted_turn_flushes_remaining()
+ {
     let mut state = ready_state("first message");
     add_provider_model(&mut state, "q", "Q", "n", "Model N", &[]);
     let pane = focus_pane(&state);
@@ -403,7 +403,7 @@ fn streaming_esc_does_not_clear_pending_model_switch_and_interrupted_turn_still_
             variant: None,
         },
     );
-    // 流中提交一条 steer，再按一次 Esc 仅回退 steer，不动 pending model switch。
+    // 流中提交一条 steer，第一次 Esc 优先按 LIFO 回退 steer，不动 pending_actions。
     state.pane_mut_anywhere(pane).expect("pane").lx.input = "midway steer".into();
     assert!(try_send(&mut state, pane));
     assert!(escape_stop(&mut state, pane));
@@ -412,20 +412,42 @@ fn streaming_esc_does_not_clear_pending_model_switch_and_interrupted_turn_still_
         assert!(lx.chat.pending_steers.is_empty());
         assert_eq!(lx.input, "midway steer");
         assert!(
-            lx.model_switch.pending.is_some(),
-            "Esc 回退 steer 绝不能撤销待生效模型切换"
+            lx.pending_model_switch().is_some(),
+            "第一次 Esc 优先撤销 steer，暂不撤销待生效模型切换"
         );
     }
-    // 再按一次 Esc 触发停止待命，仍不动 pending model switch。
+    // 第二次 Esc 撤销队尾 pending model switch，并弹 Cancelled Toast，暂不进入停止待命。
+    assert!(escape_stop(&mut state, pane));
+    {
+        let lx = &state.pane_anywhere(pane).expect("pane").lx;
+        assert!(lx.pending_model_switch().is_none());
+        assert!(lx.chat.stop_armed_at.is_none());
+        assert_eq!(
+            lx.toast.as_ref().expect("cancel toast").message,
+            crate::ui::text::LX_CANCELLED_MODEL_SWITCH
+        );
+    }
+    // 第三次 Esc 在双队列清空后进入停止待命。
     assert!(escape_stop(&mut state, pane));
     assert!(
         state
             .pane_anywhere(pane)
             .expect("pane")
             .lx
-            .model_switch
-            .pending
+            .chat
+            .stop_armed_at
             .is_some()
+    );
+
+    // 重新入队一个待生效模型切换，验证轮次 Cancelled（Interrupted）结束时仍落地。
+    super::super::session::finish_model_selection(
+        &mut state,
+        pane,
+        ModelSelection {
+            provider: "q".into(),
+            model: "n".into(),
+            variant: None,
+        },
     );
 
     // 轮次 Cancelled（Interrupted）结束时仍把待生效模型切换正式落地。
@@ -439,7 +461,7 @@ fn streaming_esc_does_not_clear_pending_model_switch_and_interrupted_turn_still_
     );
     on_finish_ack(&mut state, &key, true);
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
-    assert!(lx.model_switch.pending.is_none());
+    assert!(lx.pending_model_switch().is_none());
     assert_eq!(lx.chat.selection.as_ref().expect("sel").provider, "q");
     assert_eq!(lx.model_switch.switches.len(), 1);
 }
@@ -528,15 +550,14 @@ fn pending_model_switch_flushes_on_turn_failed() {
             .pane_anywhere(pane)
             .expect("pane")
             .lx
-            .model_switch
-            .pending
+            .pending_model_switch()
             .is_some()
     );
 
     // begin_turn 失败回 Idle 时应一并提交待生效切换。
     assert!(on_turn_failed(&mut state, pane, gen2));
     let lx = &state.pane_anywhere(pane).expect("pane").lx;
-    assert!(lx.model_switch.pending.is_none());
+    assert!(lx.pending_model_switch().is_none());
     assert_eq!(lx.chat.selection.as_ref().expect("sel").provider, "q");
     assert_eq!(lx.model_switch.switches.len(), 1);
 }

@@ -104,7 +104,13 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         {
             cwd_idx += 1;
         }
-        while hook_idx < hook_events.len() && !hook_events[hook_idx].visible {
+        while hook_idx < hook_events.len()
+            && (!hook_events[hook_idx].visible
+                || streaming_seq.is_some_and(|seq| {
+                    hook_events[hook_idx].message_id.is_none()
+                        && hook_events[hook_idx].sequence > seq
+                }))
+        {
             hook_idx += 1;
         }
         while perm_idx < source.perm_switches.len()
@@ -275,7 +281,13 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         let mut last = hook_idx;
         hook_idx += 1;
         while hook_idx < hook_events.len() {
-            while hook_idx < hook_events.len() && !hook_events[hook_idx].visible {
+            while hook_idx < hook_events.len()
+                && (!hook_events[hook_idx].visible
+                    || streaming_seq.is_some_and(|seq| {
+                        hook_events[hook_idx].message_id.is_none()
+                            && hook_events[hook_idx].sequence > seq
+                    }))
+            {
                 hook_idx += 1;
             }
             if hook_idx >= hook_events.len() {
@@ -288,6 +300,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                 next_checkpoint,
                 next_switch,
                 next_perm,
+                next_cwd,
             ]
             .into_iter()
             .flatten()
@@ -295,12 +308,9 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             if blocked {
                 break;
             }
-            last = cwd_idx;
-            cwd_idx += 1;
+            last = hook_idx;
+            hook_idx += 1;
         }
-        out.push(TimelineEntry::HookGroup { first, last });
-        last = hook_idx;
-        hook_idx += 1;
         out.push(TimelineEntry::HookGroup { first, last });
     }
     if source.compact.is_running() {

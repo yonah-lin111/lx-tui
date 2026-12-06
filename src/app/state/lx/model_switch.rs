@@ -117,8 +117,6 @@ pub struct LxModelSwitch {
     pub switches: Vec<ModelSwitchNoticeView>,
     /// 已展开的切换记录 ID 集合（默认全部折叠）。
     pub expanded: Vec<String>,
-    /// 流式期间暂存的待生效模型切换（下一轮前一次性提交；切回原模型或换会话时清空）。
-    pub pending: Option<PendingModelSwitch>,
 }
 
 impl LxModelSwitch {
@@ -126,7 +124,6 @@ impl LxModelSwitch {
     pub const EMPTY: Self = Self {
         switches: Vec::new(),
         expanded: Vec::new(),
-        pending: None,
     };
 
     /// 是否有任何切换记录。
@@ -171,6 +168,5 @@ impl LxModelSwitch {
     pub fn reset(&mut self) {
         self.switches.clear();
         self.expanded.clear();
-        self.pending = None;
     }
 }
