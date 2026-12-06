@@ -11,6 +11,8 @@
   - `99183cb4` `feat(subagent): filter completed delivered agents from wait_agent unless reused`
   - `bb3bfb55` `feat(hybrid): filter completed delivered external agents from wait unless reused`
   - `03a18879` `chore(lx): fix clippy lint and mark design/task plan completed`
+  - `8e17b0ed` `test(lx): add end-to-end PTY verification suite and verification report`
+  - `14df0783` `feat(lx): defer mid-stream model/permission switch cards to dedicated steer_strip rows until turn end`
 - **二进制**：`./target/debug/lx` 与 `./target/debug/lxc`（`CARGO_INCREMENTAL=0 cargo build --bin lx --bin lxc` 通过）
 - **默认模型**：`provider-alq374/cbcn/deepseek-v4.1-flash#medium`（用户环境默认 DeepSeek 模型）
 - **隔离数据库**：`~/.lx-t-dev/db/worktrees/lx-message-ux-and-wait-filtering-04da8f48/lx.db`
@@ -21,7 +23,7 @@
 - **验证方式**：
   1. **静态校验（V0）**：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build --bin lx --bin lxc`。
   2. **真实 CLI + 默认 DeepSeek 模型端到端会话验证（V1–V5）**：在 `.worktrees/lx-message-ux-and-wait-filtering` 中直接调用 `./target/debug/lx exec` / `lx exec resume` / `lx session show` 驱动真实默认 DeepSeek 模型创建并续跑持久化会话 `sess-18ee96d1d39018f0-0`（注：关闭本次不参与验证的 4 个外部 MCP 避免重复启动 MCP 进程，完全使用原生内置工具与真实默认 DeepSeek 推理接口）。
-  3. **全新 PTY 端到端集成测试（V6–V11）**：新建独立集成测试文件 `tests/lx_message_ux_and_wait_filtering_verify.rs`（**不与已有单元测试重复**），通过 `portable_pty` + `lx_tui::terminal::Terminal` 驱动真实 `lx chat --session` 与 `lx exec` 进程二进制，在终端仿真屏幕上逐格校验全部 5 项功能（流图树形/箭头悬挂缩进、窄屏回到底部按钮与鼠标点击、Plan 卡片隐藏底部灰字、合并模型/权限/目录切换卡片单跳 `a -> b` 无 `xN`、内置 `wait_agent` 与外部 `hybrid_agent(action="wait")` 过滤与重新唤醒）。
+  3. **全新 PTY 端到端集成测试（V6–V12）**：新建独立集成测试文件 `tests/lx_message_ux_and_wait_filtering_verify.rs`（**不与已有单元测试重复**），通过 `portable_pty` + `lx_tui::terminal::Terminal` 驱动真实 `lx chat` / `lx chat --session` 与 `lx exec` 进程二进制，在终端仿真屏幕上逐格校验全部 6 项功能（流图树形/箭头悬挂缩进、窄屏回到底部按钮与鼠标点击、Plan 卡片隐藏底部灰字、合并模型/权限/目录切换卡片单跳 `a -> b` 无 `xN`、内置 `wait_agent` 与外部 `hybrid_agent(action="wait")` 过滤与重新唤醒、流式输出期间模型/权限切换独立待生效条与轮末落位）。
 
 ---
 
@@ -31,7 +33,7 @@
 |---|---|---:|---|
 | 静态校验 | `fmt` / `clippy` / `build` / 文件行数与规范 | V0-1 – V0-4 | **全部通过** |
 | CLI 真实 DeepSeek 会话验证 | 工作区默认模型 + `update_plan` + 树形/箭头回复 + `wait_agent` 过滤/唤醒/显式点名 + 连续模型切换 | V1 – V5 | **全部通过** |
-| 全新 PTY 端到端集成测试 | `tests/lx_message_ux_and_wait_filtering_verify.rs` 覆盖全部 5 项改动（含 External `hybrid_agent`） | V6 – V11 | **6/6 通过（3.20s）** |
+| 全新 PTY 端到端集成测试 | `tests/lx_message_ux_and_wait_filtering_verify.rs` 覆盖全部 6 项改动（含 External `hybrid_agent` 与流中切换待生效条） | V6 – V12 | **7/7 通过（5.73s）** |
 | 已有相关单元测试复核 | `markdown_render` / `chat_bar` / `history` / `text` / `subagent` / `hybrid` | 944 项 | **944 passed, 0 failed** |
 
 > 附注（基线已有无关项）：全量 `cargo test --lib` 中发现主线 `dev` 已存在的无关 `db::*` 历史迁移升级测试（`duplicate column name: message_id`）及 `event::chat::tests::flow::two_calls_in_one_response_run_serially_in_ordinal_order`，本次改动未触碰 `src/db/` 或文件工具并发调度，相关问题已如实记录，不混入本分支修复。
@@ -261,6 +263,24 @@
   - 结合 `event::chat::hybrid::tests::wait::*` 与 `app::update::chat::tests::hybrid::refresh_external_wait_card_excludes_delivered_idle_and_keeps_tracked_or_pending`（均已实测通过），完整覆盖 External Agent 的事件层过滤、交付标记、运行期卡片回填与 PTY 渲染全链路。
 - **实测结果**：通过（`ok`，全部 6 项 PTY 集成测试 3.20s 通过）。
 
+### V12 `v7_pty_streaming_model_and_permission_switch_show_in_strip_then_settle` — 流式输出期间模型/权限切换独立待生效条（不挂底）与轮末落位
+
+- **输入内容**：
+  - 隔离 AI 配置包含 `Model Alpha`（`variants: low / high`，默认 `low`）；
+  - 本地受控流式 Mock OpenAI SSE Server（发送首段 `STREAMING_ALPHA_BODY ` 后暂停保持真实流式态，收到释放信号后再发送 `STREAM_FINISHED_OK` + `[DONE]`）；
+  - 真实 `./target/debug/lx chat` 进程（`100x34` PTY）。
+- **验证步骤**：
+  1. 启动 `lx chat`，发送 `"start streaming\r"`，等待屏幕出现 `STREAMING_ALPHA_BODY` 确认进入真实流式输出；
+  2. 流中按 `Ctrl+T`（`\x14`）切换思考等级（`low -> high`）；
+  3. 流中输入 `/permission` 打开权限面板，按 `↑` + `Enter` 将沙箱权限由 `Workspace Write` 切换为 `Read Only`；
+  4. 检查流中屏幕：确认 `steer_strip` 独立显示 `Model` 与 `Permission` 待生效行，且历史消息列表中**不存在** `◆ Model switched` / `◆ Permission switched` 挂底卡片；
+  5. 流中再发送 `"extra steer note\r"` 触发一条 `Steering`，确认 `Model` / `Permission` / `Steering` 三行分开排队、同时可见互不挤占；按单次 `Esc`（`\x1b`）确认仅撤回 `Steering` 回到输入框，而 `Model` 与 `Permission` 待生效行保持不动；
+  6. 释放 Mock SSE 流让本轮完成（`STREAM_FINISHED_OK`），检查最终屏幕。
+- **期望结果**：
+  - 流式期间：`steer_strip` 显示 `Model`（`Model Alpha (low) -> Model Alpha (high)`）与 `Permission`（`Workspace Write -> Read Only`），与 `Steering` 分开排队，按 `Esc` 不误撤；消息区零挂底卡片；
+  - 轮末结束：历史消息列表底部正式落地 `◆ Model switched`（`switched Model Alpha (low) -> Model Alpha (high)`）与 `◆ Permission switched`（`switched Workspace Write -> Read Only`），同时 `steer_strip` 中的 `Model` / `Permission` 待生效行自动清空无残留。
+- **实测结果**：通过（`ok`，单独运行 3.73s，全套 7 项 PTY 集成测试 5.73s 全部通过）。
+
 ---
 
 ## 4. 用户验收指引
@@ -277,4 +297,4 @@ cd /Users/yonah/projects/agent/lx-tui/.worktrees/lx-message-ux-and-wait-filterin
 2. 调整终端窗口宽度（如拉窄到 35 列或更窄），查看第 1 轮回复中的 `├─>` / `└─>` / `->` 长行：`├─>` 折行续行自动延续 `│` 竖干并对齐正文，`└─>` 与 `->` 续行空白对齐正文；
 3. 在窄终端下向上滚动消息列表：输入框上方右侧回到底部按钮在窄宽度下自动降级为 `↓` 且永不隐藏，点击可回到最底部；
 4. 查看第 2 轮的 4 次 `wait_agent` 卡片与第 5 轮的显式 `wait_agent` 卡片：已完成旧 agent 在无参 `wait_agent` 中不再重复列出，仅 `resume` 未发消息不显示，`send_input` 重新使用后恢复显示，显式点名 `/root/wave_two` 仍可显示；
-5. 在会话内连续切换几次模型/思考等级（`/model`）或运行 `cargo test --test lx_message_ux_and_wait_filtering_verify` 复验合并切换卡单跳 `a -> b` 且无 `xN` 计数。
+5. 在会话内连续切换几次模型/思考等级（`/model` 或 `Ctrl+T`）并测试**在 Agent 流式回复过程中**切换模型与 `/permission` 权限：确认输出期间在输入框上方 `steer_strip` 独立显示 `Model` / `Permission` 待生效行（与 `Steering` 分开排队、按 `Esc` 不误撤），不再挂在流式正文最底部，本轮结束后再正式落位为单跳 `a -> b` 卡片（无 `xN` 计数）。

@@ -1,12 +1,13 @@
-//! Real PTY E2E verification tests (V1–V5) for `lx` message UX, narrow jump-to-bottom,
-//! Plan card cleanup, single-hop merged switch cards, and `wait_agent` filtering.
+//! Real PTY E2E verification tests (V1–V7) for `lx` message UX, narrow jump-to-bottom,
+//! Plan card cleanup, single-hop merged switch cards, `wait_agent` filtering,
+//! and streaming model/permission switch deferral into `steer_strip`.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -90,6 +91,37 @@ impl IsolatedEnv {
                     }
                 },
                 "defaultModel": { "provider": "mock", "model": "mock-1" }
+            }
+        }))
+        .expect("serialize ai.json");
+        lx_tui::config::ai::parse_ai(&cfg).expect("valid ai.json");
+        std::fs::write(dir.join("ai.json"), cfg).expect("write ai.json");
+    }
+
+    fn write_ai_config_with_variants(&self, base_url: &str) {
+        let dir = self.home.join(".lx-t-dev/config");
+        std::fs::create_dir_all(&dir).expect("create ai config dir");
+        let cfg = serde_json::to_string_pretty(&json!({
+            "ai": {
+                "enabled_providers": ["mock"],
+                "providers": {
+                    "mock": {
+                        "id": "mock", "type": "openai-compatible", "name": "Mock",
+                        "options": { "apiKey": "mock-key", "baseURL": format!("{base_url}/v1") },
+                        "models": {
+                            "model-a": {
+                                "id": "model-a",
+                                "name": "Model Alpha",
+                                "variants": {
+                                    "low": { "reasoningEffort": "low" },
+                                    "high": { "reasoningEffort": "high" }
+                                },
+                                "variant": "low"
+                            }
+                        }
+                    }
+                },
+                "defaultModel": { "provider": "mock", "model": "model-a", "variant": "low" }
             }
         }))
         .expect("serialize ai.json");
@@ -191,6 +223,14 @@ struct PtyApp {
 
 impl PtyApp {
     fn spawn_session(env: &IsolatedEnv, session_id: &str, cols: u16, rows: u16) -> Self {
+        Self::spawn_args(env, &["chat", "--session", session_id], cols, rows)
+    }
+
+    fn spawn_chat(env: &IsolatedEnv, cols: u16, rows: u16) -> Self {
+        Self::spawn_args(env, &["chat"], cols, rows)
+    }
+
+    fn spawn_args(env: &IsolatedEnv, args: &[&str], cols: u16, rows: u16) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows,
@@ -200,7 +240,7 @@ impl PtyApp {
             })
             .expect("open pty");
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_lx"));
-        command.args(["chat", "--session", session_id]);
+        command.args(args);
         command.cwd(&env.ws);
         for (k, v) in env.env_pairs() {
             command.env(k, v);
@@ -1007,5 +1047,254 @@ fn v6_pty_hybrid_external_wait_cards_render_filtered_empty_and_reused_states() {
     assert_eq!(
         alpha_rows, 2,
         "ExternalAlpha must appear exactly twice (initial + reused), not in filtered wait:\n{screen}"
+    );
+}
+
+/// Controlled streaming Mock OpenAI SSE server: flushes an initial SSE delta immediately
+/// upon receiving a chat completion request, then blocks on `release` until the test
+/// signals the stream to emit its tail chunk and `[DONE]`.
+struct ControlledStreamServer {
+    base_url: String,
+    release_tx: Option<mpsc::Sender<()>>,
+    stop: Arc<AtomicBool>,
+    accept_thread: Option<JoinHandle<()>>,
+}
+
+impl ControlledStreamServer {
+    fn start(first_chunk: &'static str, final_chunk: &'static str) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind controlled stream server");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let base_url = format!(
+            "http://127.0.0.1:{}",
+            listener.local_addr().expect("addr").port()
+        );
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_ref = Arc::clone(&stop);
+        let accept_thread = std::thread::spawn(move || {
+            while !stop_ref.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let rx_holder = Arc::clone(&release_rx);
+                        std::thread::spawn(move || {
+                            handle_controlled_stream_connection(
+                                stream,
+                                &rx_holder,
+                                first_chunk,
+                                final_chunk,
+                            );
+                        });
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            base_url,
+            release_tx: Some(release_tx),
+            stop,
+            accept_thread: Some(accept_thread),
+        }
+    }
+
+    fn release(&mut self) {
+        if let Some(tx) = self.release_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+impl Drop for ControlledStreamServer {
+    fn drop(&mut self) {
+        self.release();
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.accept_thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn handle_controlled_stream_connection(
+    mut stream: TcpStream,
+    release_rx: &Arc<Mutex<Option<mpsc::Receiver<()>>>>,
+    first_chunk: &str,
+    final_chunk: &str,
+) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let Some((method, target, body)) = read_http_request(&mut stream) else {
+        return;
+    };
+    if method == "GET" && target.ends_with("/models") {
+        let payload = r#"{"object":"list","data":[{"id":"model-a","object":"model","created":0,"owned_by":"mock"}]}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{payload}",
+            payload.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = stream.flush();
+        let _ = stream.shutdown(Shutdown::Both);
+        return;
+    }
+    if method != "POST" || !target.ends_with("/chat/completions") {
+        let resp = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: 9\r\n\r\nnot found";
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = stream.flush();
+        let _ = stream.shutdown(Shutdown::Both);
+        return;
+    }
+    let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    if parsed.get("tools").is_none() {
+        let sse = sse_text_response("cannot generate title");
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{sse}",
+            sse.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = stream.flush();
+        let _ = stream.shutdown(Shutdown::Both);
+        return;
+    }
+    let rx = release_rx.lock().ok().and_then(|mut guard| guard.take());
+    let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+    let c1 = json!({ "choices": [{ "delta": { "content": first_chunk } }] });
+    let first_frame = format!("data: {c1}\n\n");
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(first_frame.as_bytes());
+    let _ = stream.flush();
+
+    if let Some(rx) = rx {
+        let _ = rx.recv_timeout(Duration::from_secs(10));
+    }
+
+    let c2 = json!({ "choices": [{ "delta": { "content": final_chunk } }] });
+    let c3 = json!({
+        "choices": [{ "delta": {}, "finish_reason": "stop" }],
+        "usage": { "prompt_tokens": 12, "completion_tokens": 8 }
+    });
+    let tail = format!("data: {c2}\n\ndata: {c3}\n\ndata: [DONE]\n\n");
+    let _ = stream.write_all(tail.as_bytes());
+    let _ = stream.flush();
+    let _ = stream.shutdown(Shutdown::Both);
+}
+
+#[test]
+fn v7_pty_streaming_model_and_permission_switch_show_in_strip_then_settle() {
+    let env = IsolatedEnv::new("v7-stream-switch");
+    let mut server = ControlledStreamServer::start("STREAMING_ALPHA_BODY ", "STREAM_FINISHED_OK");
+    env.write_ai_config_with_variants(&server.base_url);
+
+    let app = PtyApp::spawn_chat(&env, 100, 34);
+    app.must_wait("Model Alpha");
+    app.must_wait("Workspace Write");
+
+    // Start a real streaming turn and wait until the first SSE delta renders on screen.
+    app.send(b"start streaming\r");
+    app.must_wait("STREAMING_ALPHA_BODY");
+
+    // 1. Mid-stream Ctrl+T cycles thinking variant (low -> high) into `steer_strip` without
+    //    hanging a `◆ Model switched` card under the streaming body.
+    app.send(b"\x14");
+    app.must_until("pending Model row in steer_strip", |s| {
+        s.lines().any(|line| {
+            line.contains(text::LX_PENDING_MODEL_LABEL)
+                && line.contains("Model Alpha (low) -> Model Alpha (high)")
+        })
+    });
+
+    // 2. Mid-stream `/permission` opens picker (default Workspace Write) -> Up selects Read Only
+    //    -> Enter commits permission switch, which displays in `steer_strip` instead of history.
+    app.send(b"/permission");
+    app.must_wait(text::LX_PERMISSION_COMMAND_DESC);
+    app.send(b"\r");
+    app.must_wait(text::LX_PERMISSION_READ_ONLY_DESC);
+    app.send(b"\x1b[A");
+    app.send(b"\r");
+    app.must_until("pending Permission row in steer_strip", |s| {
+        s.lines().any(|line| {
+            line.contains(text::LX_PENDING_PERMISSION_LABEL)
+                && line.contains("Workspace Write -> Read Only")
+        })
+    });
+
+    let mid_stream = app.screen();
+    assert!(
+        !mid_stream.contains("◆ Model switched") && !mid_stream.contains("◆ Permission switched"),
+        "switch cards must NOT hang under the streaming body mid-turn:\n{mid_stream}"
+    );
+
+    // 3. Mid-stream steer queues alongside Model & Permission rows without crowding them out;
+    //    single Esc recalls the steer to the input box while keeping Model & Permission intact.
+    app.send(b"extra steer note\r");
+    app.must_until("Steering + Model + Permission all visible together", |s| {
+        let has_model = s.lines().any(|line| {
+            line.contains(text::LX_PENDING_MODEL_LABEL)
+                && line.contains("Model Alpha (low) -> Model Alpha (high)")
+        });
+        let has_perm = s.lines().any(|line| {
+            line.contains(text::LX_PENDING_PERMISSION_LABEL)
+                && line.contains("Workspace Write -> Read Only")
+        });
+        let has_steer = s
+            .lines()
+            .any(|line| line.contains(text::LX_STEER_LABEL) && line.contains("extra steer note"));
+        has_model && has_perm && has_steer
+    });
+
+    app.send(b"\x1b");
+    app.must_until(
+        "Esc recalls Steering while preserving Model & Permission rows",
+        |s| {
+            let steer_gone = !s.lines().any(|line| {
+                line.contains(text::LX_STEER_LABEL) && line.contains("extra steer note")
+            });
+            let recalled_in_input = s.contains("extra steer note");
+            let keeps_model = s.lines().any(|line| {
+                line.contains(text::LX_PENDING_MODEL_LABEL)
+                    && line.contains("Model Alpha (low) -> Model Alpha (high)")
+            });
+            let keeps_perm = s.lines().any(|line| {
+                line.contains(text::LX_PENDING_PERMISSION_LABEL)
+                    && line.contains("Workspace Write -> Read Only")
+            });
+            steer_gone && recalled_in_input && keeps_model && keeps_perm
+        },
+    );
+
+    let after_esc = app.screen();
+    assert!(
+        !after_esc.contains("◆ Model switched") && !after_esc.contains("◆ Permission switched"),
+        "switch cards must still stay hidden before stream completes:\n{after_esc}"
+    );
+
+    // 4. Release the SSE stream and verify both cards settle into history while strip rows clear.
+    server.release();
+    app.must_wait("STREAM_FINISHED_OK");
+    app.must_wait("◆ Model switched");
+    app.must_wait("◆ Permission switched");
+    app.must_until(
+        "settled cards present and pending strip rows cleared",
+        |s| {
+            let model_card = s.contains("◆ Model switched")
+                && s.contains("switched Model Alpha (low) -> Model Alpha (high)");
+            let perm_card = s.contains("◆ Permission switched")
+                && s.contains("switched Workspace Write -> Read Only");
+            let no_pending_model = !s.lines().any(|line| {
+                line.contains(text::LX_PENDING_MODEL_LABEL)
+                    && line.contains("Model Alpha (low) -> Model Alpha (high)")
+                    && !line.contains("switched")
+            });
+            let no_pending_perm = !s.lines().any(|line| {
+                line.contains(text::LX_PENDING_PERMISSION_LABEL)
+                    && line.contains("Workspace Write -> Read Only")
+                    && !line.contains("switched")
+            });
+            model_card && perm_card && no_pending_model && no_pending_perm
+        },
     );
 }
