@@ -402,11 +402,6 @@ pub(super) fn workspace_persistence_key(
         .and_then(|workspace| workspace.persistence_key().map(Path::to_path_buf))
 }
 
-/// 过渡别名：待同模块全部调用方迁移至 `workspace_persistence_key` 后移除。
-pub(super) fn workspace_cwd(state: &AppState, workspace: usize) -> Option<std::path::PathBuf> {
-    workspace_persistence_key(state, workspace)
-}
-
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]

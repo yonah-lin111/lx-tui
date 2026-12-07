@@ -178,9 +178,9 @@ let workspace_key = workspace_state
 
 **文件：** `src/app/update/prompt/todo_bind.rs`
 
-- [ ] **4.1** 更新导入 `workspace_persistence_key`（L23）。
-- [ ] **4.2** `set_current_page_todo_binding`（L150, L176）：`let workspace_key = workspace_persistence_key(state, workspace);` 并传给 `Effect::SetPromptPageTodoBinding.workspace`。
-- [ ] **4.3** `sync_all_bound_pages_from_todos`（L420, L521 停泊工作区；L582, L651 后台未打开页）：将两处 `ws.cwd.clone()` 替换为 `ws.persistence_key().map(PathBuf::from)`。
+- [x] **4.1** 更新导入 `workspace_persistence_key`（L23）。
+- [x] **4.2** `set_current_page_todo_binding`（L150, L176）：`let workspace_key = workspace_persistence_key(state, workspace);` 并传给 `Effect::SetPromptPageTodoBinding.workspace`。
+- [x] **4.3** `sync_all_bound_pages_from_todos`（L420, L521 停泊工作区；L582, L651 后台未打开页）：将两处 `ws.cwd.clone()` 替换为 `ws.persistence_key().map(PathBuf::from)`。
 
 **关键代码：**
 

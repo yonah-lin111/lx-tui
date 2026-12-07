@@ -20,7 +20,7 @@ use crate::db::todo::TodoStatus;
 use crate::tiling::pane_inner_rect;
 use crate::ui::text;
 
-use super::workspace_cwd;
+use super::workspace_persistence_key;
 
 /// `TodoStatus` → Prompt 模板块 `TemplateStatus`。
 pub(crate) fn todo_status_to_template(status: TodoStatus) -> TemplateStatus {
@@ -147,7 +147,7 @@ pub fn set_current_page_todo_binding(
     binding: Option<PromptTodoBinding>,
 ) -> bool {
     let workspace = state.prompt_workspace();
-    let cwd = workspace_cwd(state, workspace);
+    let workspace_key = workspace_persistence_key(state, workspace);
     let prompt_key = state
         .workspaces
         .get(workspace)
@@ -173,7 +173,7 @@ pub fn set_current_page_todo_binding(
             }
             page.todo_binding = binding.clone();
             if let PromptPageId::Saved(page_id) = page.id
-                && let Some(workspace_path) = cwd
+                && let Some(workspace_path) = workspace_key
             {
                 saved_binding = Some((prompt_id, page_id));
                 state.effects.push(Effect::SetPromptPageTodoBinding {
@@ -402,7 +402,7 @@ pub(crate) fn sync_all_bound_pages_from_todos(state: &mut AppState) -> bool {
     }
 
     for w in order {
-        let (editing, active_page, mode, cwd, repo_key) = {
+        let (editing, active_page, mode, workspace_key, repo_key) = {
             let ws = &state.workspaces[w];
             let active_page = match ws.prompt_panel.editing {
                 Some(PromptEditing::Item(id)) => {
@@ -417,7 +417,7 @@ pub(crate) fn sync_all_bound_pages_from_todos(state: &mut AppState) -> bool {
                 ws.prompt_panel.editing,
                 active_page,
                 ws.prompt_panel.mode,
-                ws.cwd.clone(),
+                ws.persistence_key().map(PathBuf::from),
                 ws.repo_key().map(PathBuf::from),
             )
         };
@@ -518,7 +518,7 @@ pub(crate) fn sync_all_bound_pages_from_todos(state: &mut AppState) -> bool {
                                 page.touch(now);
                                 if let PromptPageId::Saved(page_id) = page.id {
                                     handled_saved.insert((scope.clone(), item_id, page_id));
-                                    if let Some(ref workspace_path) = cwd {
+                                    if let Some(ref workspace_path) = workspace_key {
                                         state.workspaces[w]
                                             .prompt_panel
                                             .mark_page_pending(item_id, page_id);
@@ -575,11 +575,11 @@ pub(crate) fn sync_all_bound_pages_from_todos(state: &mut AppState) -> bool {
 
     // 2. 同步树与临时页集合中其余所有已绑定页（按 `TreeScope + (item_id, page_id)` 去重）。
     for w in 0..ws_count {
-        let (scope, cwd, repo_key) = {
+        let (scope, workspace_key, repo_key) = {
             let ws = &state.workspaces[w];
             (
                 tree_scope(state, w),
-                ws.cwd.clone(),
+                ws.persistence_key().map(PathBuf::from),
                 ws.repo_key().map(PathBuf::from),
             )
         };
@@ -648,7 +648,7 @@ pub(crate) fn sync_all_bound_pages_from_todos(state: &mut AppState) -> bool {
                 page.content.clone_from(&updated);
                 page.touch(now);
                 any_changed = true;
-                if let Some(ref workspace_path) = cwd {
+                if let Some(ref workspace_path) = workspace_key {
                     state.workspaces[w]
                         .prompt_panel
                         .mark_page_pending(item_id, saved_page_id);
