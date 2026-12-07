@@ -14,36 +14,36 @@
 ## Phase 1：需求一 —— `src/ui/main_content/lx/` 工具错误着色与树形前缀不染色
 
 ### 1.1 合并组标题与树形连接符着色改造
-- [ ] 修改 `src/ui/main_content/lx/history/tool/group.rs`（当前 633 行，保持 ≤ 700 行）：
+- [x] 修改 `src/ui/main_content/lx/history/tool/group.rs`（当前 633 行，保持 ≤ 700 行）：
   - 修改 `group_header`：移除按 `worst_status(calls)` 赋予 `tint = Some(agent_fail/agent_warn)` 的逻辑，改为恒传 `tint = None`；`mark` 仅当组内存在 `Running | InputStreaming | Pending` 项时取 `StepMark::Alive(loading_frame)`，否则取 `StepMark::Done`；尾部 `aggregate_status`（如 `· 4 calls · 1 failed`）保持 `agent_step_detail()`（muted）。
   - 修改 `draw_body_animated` 末尾兜底逻辑（约第 385-405 行）：
     - 兜底行前缀（`TREE_BRANCH` / `TREE_LEAF`）恒使用 `style::chat_notice_connector()`；
     - 兜底行文案按 `tree::group_item_error_style(call)` 着色（失败红 / 中断黄 / 其余 muted）；
     - 组间分隔行 `TREE_BAR`（`"  │  "`）恒使用 `style::chat_notice_connector()`，不随前一条工具失败变色。
-- [ ] 修改 `src/ui/main_content/lx/history/tool/tree.rs`（当前 703 行，保持 ≤ 750 行）：
+- [x] 修改 `src/ui/main_content/lx/history/tool/tree.rs`（当前 703 行，保持 ≤ 750 行）：
   - 新增 `pub(crate) fn group_item_error_style(call: &ToolCallView) -> Option<Style>`（`Failed` → `Some(style::agent_fail())`，`Interrupted` → `Some(style::agent_warn())`，其余 `None`）。
   - 修改 `decorate_group_call`：移除对 `row.prefix_style` 的任何覆写（所有 `├─` / `└─` / `│` 恒保持 `None` → 默认 `style::chat_notice_connector()`）；改为当 `group_item_error_style(call)` 为 `Some(item_style)` 时，将该条目的首个节点 `first_node` 的全部物理折行 `row.segments` 样式设为 `item_style`；尾部状态文案继续由 `append_status_styled` 按状态着色。
   - 移除已无调用方的 `connector_style_of`（避免死代码告警）。
 
 ### 1.2 特殊渲染器与单卡例外修复
-- [ ] 修改 `src/ui/main_content/lx/history/tool/mcp.rs`（当前 211 行）：
+- [x] 修改 `src/ui/main_content/lx/history/tool/mcp.rs`（当前 211 行）：
   - 移除单卡 `mcp::draw`（约第 177-183 行）将 `first.prefix_style` 设为红/黄连接符的例外代码，使单卡 `mcp` 严格对齐“仅标题行红/黄、`└─` 恒灰”。
-- [ ] 修改 `src/ui/main_content/lx/history/tool/file_summary.rs`（当前 576 行）：
+- [x] 修改 `src/ui/main_content/lx/history/tool/file_summary.rs`（当前 576 行）：
   - 移除 `draw_body` 中对 `first.prefix_style` 的染红/黄逻辑（约第 566-570 行）；
   - 对 `Kind::Read`（不经过 `decorate_group_call`）在 `group_item_error_style(call)` 为 `Some(item_style)` 时，对其首节点全部物理折行 `row.segments` 施加 `item_style`。
-- [ ] 修改 `src/ui/main_content/lx/history/tool/file_diff.rs`（当前 786 行）：
+- [x] 修改 `src/ui/main_content/lx/history/tool/file_diff.rs`（当前 786 行）：
   - `content_rows_with_group`（约第 287-291 行）将 `connector_style` 固定为 `style::chat_notice_connector()`；
   - 若 `in_group && index == 0` 且 `group_item_error_style(call)` 为 `Some(item_style)`，将文件头行路径文本着色为 `item_style`。
-- [ ] 核查并微调 `src/ui/main_content/lx/history/tool/hybrid.rs`（668 行）与 `subagent.rs`（1005 行，同步精简确保 ≤ 1000 行）：
+- [x] 核查并微调 `src/ui/main_content/lx/history/tool/hybrid.rs`（668 行）与 `subagent.rs`（1005 行，同步精简确保 ≤ 1000 行）：
   - 确认 `list` 快照及组内失败/中断项仅给 item 正文着色、不染连接符。
-- [ ] 同步更新 `docs/standards/tui-design-requirements.md` 中关于单工具/合并工具组错误着色与树形连接符颜色的规范描述。
+- [x] 同步更新 `docs/standards/tui-design-requirements.md` 中关于单工具/合并工具组错误着色与树形连接符颜色的规范描述。
 
 ### 1.3 Phase 1 单元测试与验证
-- [ ] 更新并补充单元测试：
+- [x] 更新并补充单元测试：
   - `src/ui/main_content/lx/history/tests/tool_grouping.rs`：断言合并组含 `Failed`/`Interrupted` 项时，标题行 `■` 与动词均**不是**红/黄；`├─`/`└─`/`│`（含组间分隔线）单元格前景恒为 `chat_notice_connector()`；出错/中断 item 文本单元格为红/黄；成功兄弟 item 保持原色；多行折行失败 item 续行同样标红且前缀保持灰。
   - `src/ui/main_content/lx/history/tool/mcp/tests.rs`：更新单卡 MCP 失败/中断测试，断言标题标红/黄而 `└─` 保持默认灰连接符；补合并 MCP 组部分失败测试。
   - `src/ui/main_content/lx/history/tool/file_diff/tests.rs` & `file_summary` 相关测试：覆盖合并 `read`/`edit` 组部分失败场景。
-- [ ] 运行定向验证：`cargo test --lib -- ui::main_content::lx::history`
+- [x] 运行定向验证：`cargo test --lib -- ui::main_content::lx::history`
 
 ---
 

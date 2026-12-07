@@ -660,6 +660,8 @@ pub(super) fn draw_body(
         if root_nodes == 1 {
             tree::apply_group_connector(&mut layout.rows, last);
         }
+    } else if let Some(item_style) = tree::group_item_error_style(call) {
+        tree::tint_first_node(&mut layout.rows, item_style);
     }
     tree::draw(grid, rect, scroll, row_index, &layout.rows);
 }

@@ -586,3 +586,151 @@ fn markdown_diff_template_lines_do_not_duplicate_text_or_leak_badge_bg() {
         }
     }
 }
+
+#[test]
+fn grouped_file_diff_mixed_status_colors_only_failed_and_interrupted_header_paths() {
+    use super::super::group::{self, GroupMode};
+    use crate::ui::main_content::lx::history::paint::GroupSlot;
+    use crate::ui::main_content::lx::history::tool::Folds;
+
+    let mut ok = tool_call_id(
+        "edit-ok",
+        "edit",
+        detail_of(vec![(replace_diff(), 1, 1)]),
+        ToolStatus::Completed,
+    );
+    if let Some(crate::app::state::ToolDetailView::File(view)) = ok.detail.as_deref_mut() {
+        view.files[0].path = "src/ok.rs".into();
+    }
+    let mut failed = tool_call_id(
+        "edit-fail",
+        "edit",
+        detail_of(vec![(replace_diff(), 1, 1)]),
+        ToolStatus::Failed,
+    );
+    if let Some(crate::app::state::ToolDetailView::File(view)) = failed.detail.as_deref_mut() {
+        view.files[0].path = "src/fail.rs".into();
+    }
+    let mut interrupted = tool_call_id(
+        "edit-int",
+        "edit",
+        detail_of(vec![(replace_diff(), 1, 1)]),
+        ToolStatus::Interrupted,
+    );
+    if let Some(crate::app::state::ToolDetailView::File(view)) = interrupted.detail.as_deref_mut() {
+        view.files[0].path = "src/int.rs".into();
+    }
+
+    let refs = [&ok, &failed, &interrupted];
+    let width = 70u16;
+    let total_rows = 1usize
+        + refs
+            .iter()
+            .enumerate()
+            .map(|(index, call)| {
+                group::body_rows(
+                    call,
+                    width,
+                    Folds::default(),
+                    GroupSlot {
+                        index,
+                        count: refs.len(),
+                    },
+                )
+            })
+            .sum::<usize>();
+    let rect = Rect::new(0, 0, width, u16::try_from(total_rows).unwrap_or(u16::MAX));
+    let mut grid = Grid::new(rect);
+    let mut row_index = 0usize;
+    group::draw_group_header(
+        &mut grid,
+        rect,
+        0,
+        &mut row_index,
+        &refs,
+        refs.len(),
+        GroupMode::List,
+        0,
+        false,
+    );
+    for (index, call) in refs.iter().enumerate() {
+        group::draw_body_animated(
+            &mut grid,
+            rect,
+            0,
+            &mut row_index,
+            call,
+            GroupSlot {
+                index,
+                count: refs.len(),
+            },
+            0,
+            Folds::default(),
+            false,
+        );
+    }
+    assert_eq!(row_index, total_rows);
+
+    // Group header must NOT be red/yellow.
+    assert_eq!(grid.cell(0, 0).style.fg, style::chat_step_mark_done().fg);
+    assert_eq!(grid.cell(2, 0).style.fg, style::chat_tool_verb().fg);
+
+    let mut lines = Vec::new();
+    for y in rect.y..rect.bottom() {
+        let mut out = String::new();
+        for x in rect.x..rect.right() {
+            let glyph = grid.cell(x, y);
+            if glyph.ch != crate::ui::main_content::lx::grid::CONTINUATION {
+                out.push(glyph.ch);
+            }
+        }
+        lines.push(out);
+    }
+
+    // All connector columns (├─, └─, │) must remain chat_notice_connector().
+    for (y, line) in lines.iter().enumerate().skip(1) {
+        for x in [2u16, 5u16] {
+            let ch = grid.cell(x, u16::try_from(y).unwrap_or(u16::MAX)).ch;
+            if matches!(ch, '├' | '└' | '─' | '│') {
+                assert_eq!(
+                    grid.cell(x, u16::try_from(y).unwrap_or(u16::MAX)).style.fg,
+                    style::chat_notice_connector().fg,
+                    "row {y} col {x} ({ch}) must stay chat_notice_connector: {line:?}"
+                );
+            }
+        }
+    }
+
+    let ok_y = lines
+        .iter()
+        .position(|l| l.contains("src/ok.rs"))
+        .expect("ok path row");
+    assert_eq!(
+        grid.cell(5, u16::try_from(ok_y).unwrap_or(u16::MAX))
+            .style
+            .fg,
+        style::chat_tool_param().fg
+    );
+
+    let fail_y = lines
+        .iter()
+        .position(|l| l.contains("src/fail.rs"))
+        .expect("fail path row");
+    assert_eq!(
+        grid.cell(5, u16::try_from(fail_y).unwrap_or(u16::MAX))
+            .style
+            .fg,
+        style::agent_fail().fg
+    );
+
+    let int_y = lines
+        .iter()
+        .position(|l| l.contains("src/int.rs"))
+        .expect("int path row");
+    assert_eq!(
+        grid.cell(5, u16::try_from(int_y).unwrap_or(u16::MAX))
+            .style
+            .fg,
+        style::agent_warn().fg
+    );
+}

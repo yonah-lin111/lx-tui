@@ -451,16 +451,30 @@ pub(crate) fn apply_group_connector_with_roots(rows: &mut [Row], last: bool, roo
     }
 }
 
-/// 调用在合并组内的首节点连接符颜色（失败红、中断黄、其余默认灰）。
-pub(crate) fn connector_style_of(call: &crate::app::state::ToolCallView) -> Style {
+/// 返回合并组内条目在失败/中断时的正文高亮色；正常态返回 `None`。
+pub(crate) fn group_item_error_style(call: &crate::app::state::ToolCallView) -> Option<Style> {
     match super::group::effective_status(call) {
-        crate::app::state::ToolStatus::Failed => style::agent_fail(),
-        crate::app::state::ToolStatus::Interrupted => style::agent_warn(),
-        _ => style::chat_notice_connector(),
+        crate::app::state::ToolStatus::Failed => Some(style::agent_fail()),
+        crate::app::state::ToolStatus::Interrupted => Some(style::agent_warn()),
+        _ => None,
     }
 }
 
-/// 为合并组内调用装饰首节点连接符颜色与尾部状态文字。
+/// 将合并组内调用首个节点的全部物理折行文本段统一染为指定样式（不触碰连接符）。
+pub(crate) fn tint_first_node(rows: &mut [Row], item_style: Style) {
+    let Some(first_node) = rows.iter().find_map(|row| row.node) else {
+        return;
+    };
+    for row in rows.iter_mut() {
+        if row.node == Some(first_node) {
+            for seg in &mut row.segments {
+                seg.style = item_style;
+            }
+        }
+    }
+}
+
+/// 为合并组内调用装饰首节点失败/中断文字色与尾部状态文字（不修改连接符颜色）。
 pub(crate) fn decorate_group_call(
     rows: &mut [Row],
     call: &crate::app::state::ToolCallView,
@@ -468,19 +482,8 @@ pub(crate) fn decorate_group_call(
     width: u16,
 ) {
     let effective = super::group::effective_status(call);
-    let connector_override = match effective {
-        crate::app::state::ToolStatus::Failed => Some(style::agent_fail()),
-        crate::app::state::ToolStatus::Interrupted => Some(style::agent_warn()),
-        _ => None,
-    };
-    if let Some(conn_style) = connector_override
-        && let Some(first_node) = rows.iter().find_map(|row| row.node)
-    {
-        for row in rows.iter_mut() {
-            if row.node == Some(first_node) && row.first {
-                row.prefix_style = Some(conn_style);
-            }
-        }
+    if let Some(item_style) = group_item_error_style(call) {
+        tint_first_node(rows, item_style);
     }
     let status_style = match effective {
         crate::app::state::ToolStatus::Failed => style::agent_fail(),
@@ -492,14 +495,14 @@ pub(crate) fn decorate_group_call(
     };
     let status = status.or_else(|| {
         if matches!(
-            call.status,
+            effective,
             crate::app::state::ToolStatus::Failed | crate::app::state::ToolStatus::Interrupted
         ) && call
             .error
             .as_deref()
             .is_none_or(|err| err.trim().is_empty())
         {
-            Some(text::tool_status_label(call.status).to_string())
+            Some(text::tool_status_label(effective).to_string())
         } else {
             None
         }

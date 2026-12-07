@@ -284,15 +284,15 @@ fn content_rows_with_group(
                 }
             }
         };
-        let connector_style = if in_group && index == 0 {
-            super::tree::connector_style_of(call)
-        } else {
-            style::chat_notice_connector()
-        };
+        let connector_style = style::chat_notice_connector();
+        let header_style = (in_group && index == 0)
+            .then(|| super::tree::group_item_error_style(call))
+            .flatten();
         rows.push(Row::plain(file_header(
             file,
             connector,
             connector_style,
+            header_style,
             width,
         )));
         let nested_last = group_last.map(|group_last| group_last && last);
@@ -370,6 +370,7 @@ fn file_header(
     file: &FileChangeView,
     connector: &str,
     connector_style: Style,
+    item_style: Option<Style>,
     width: u16,
 ) -> Vec<Segment> {
     let limit = usize::from(width);
@@ -415,7 +416,10 @@ fn file_header(
     let path_room = if keep_counts { with_counts } else { room };
     let path = text::ellipsize_middle(&path, path_room);
     if !path.is_empty() {
-        segments.push(Segment::new(path, style::chat_tool_param()));
+        segments.push(Segment::new(
+            path,
+            item_style.unwrap_or_else(style::chat_tool_param),
+        ));
     }
     if keep_counts {
         segments.push(Segment::new(" ", style::text()));

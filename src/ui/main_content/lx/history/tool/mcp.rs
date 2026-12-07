@@ -173,14 +173,7 @@ pub(super) fn draw(
         put_segments(grid, rect.x, y, rect.width, &segments);
     }
     *row_index += 1;
-    let mut layout = layout_with_group(call, view, rect.width, folds, false).layout;
-    if matches!(
-        call.status,
-        ToolStatus::Failed | ToolStatus::Interrupted | ToolStatus::Cancelled
-    ) && let Some(first) = layout.rows.first_mut()
-    {
-        first.prefix_style = Some(tree::connector_style_of(call));
-    }
+    let layout = layout_with_group(call, view, rect.width, folds, false).layout;
     tree::draw(grid, rect, scroll, row_index, &layout.rows);
 }
 

@@ -174,7 +174,7 @@ fn interrupted_reason_equal_to_status_word_is_not_duplicated() {
 }
 
 #[test]
-fn interrupted_single_card_uses_warn_connector_color() {
+fn interrupted_single_card_keeps_default_connector_color() {
     let call = call(ToolStatus::Interrupted, Some("cancelled by user"));
     let view = view();
     let total = rows(&call, &view, 80, Folds::default());
@@ -193,9 +193,24 @@ fn interrupted_single_card_uses_warn_connector_color() {
         false,
     );
     assert_eq!(
-        Some(grid.cell(2, 1).style.fg),
-        Some(style::agent_warn().fg),
-        "中断单体身份行的连接符应染黄"
+        grid.cell(0, 0).style.fg,
+        style::agent_warn().fg,
+        "中断单体标题方块应标黄"
+    );
+    assert_eq!(
+        grid.cell(2, 0).style.fg,
+        style::agent_warn().fg,
+        "中断单体标题动词应标黄"
+    );
+    assert_eq!(
+        grid.cell(2, 1).style.fg,
+        style::chat_notice_connector().fg,
+        "中断单体连接符必须保持默认灰"
+    );
+    assert_eq!(
+        grid.cell(2, 2).style.fg,
+        style::chat_notice_connector().fg,
+        "中断单体原因行连接符必须保持默认灰"
     );
 }
 
@@ -260,7 +275,7 @@ fn failed_card_without_reason_has_no_reason_line() {
 }
 
 #[test]
-fn failed_single_card_uses_semantic_connector_color() {
+fn failed_single_card_keeps_default_connector_color() {
     let call = call(ToolStatus::Failed, Some("server not connected"));
     let view = view();
     let total = rows(&call, &view, 80, Folds::default());
@@ -279,9 +294,24 @@ fn failed_single_card_uses_semantic_connector_color() {
         false,
     );
     assert_eq!(
-        Some(grid.cell(2, 1).style.fg),
-        Some(style::agent_fail().fg),
-        "失败单体身份行的连接符应染红"
+        grid.cell(0, 0).style.fg,
+        style::agent_fail().fg,
+        "失败单体标题方块应标红"
+    );
+    assert_eq!(
+        grid.cell(2, 0).style.fg,
+        style::agent_fail().fg,
+        "失败单体标题动词应标红"
+    );
+    assert_eq!(
+        grid.cell(2, 1).style.fg,
+        style::chat_notice_connector().fg,
+        "失败单体身份行的连接符必须保持默认灰"
+    );
+    assert_eq!(
+        grid.cell(2, 2).style.fg,
+        style::chat_notice_connector().fg,
+        "失败单体原因行的连接符必须保持默认灰"
     );
 }
 
@@ -384,5 +414,137 @@ fn group_body_puts_error_reason_below_tool() {
         lines[2].starts_with(text::agent::TREE_NESTED_LEAF_LEAF)
             && lines[2].contains("failed: server not connected"),
         "错误原因是 tool 的兄弟二级叶子：{lines:?}"
+    );
+}
+
+#[test]
+fn grouped_mcp_mixed_status_colors_only_failed_and_interrupted_items_and_keeps_connectors_grey() {
+    use super::super::group::{self, GroupMode};
+    use crate::ui::main_content::lx::history::paint::GroupSlot;
+
+    let mut ok = call(ToolStatus::Completed, None);
+    ok.call_id = "mcp-ok".into();
+    let mut failed = call(ToolStatus::Failed, Some("connection refused"));
+    failed.call_id = "mcp-fail".into();
+    let mut interrupted = call(ToolStatus::Interrupted, Some("user aborted"));
+    interrupted.call_id = "mcp-int".into();
+
+    let mut v_ok = view();
+    v_ok.server = "alpha".into();
+    ok.detail = Some(Box::new(ToolDetailView::Mcp(v_ok)));
+
+    let mut v_fail = view();
+    v_fail.server = "beta".into();
+    failed.detail = Some(Box::new(ToolDetailView::Mcp(v_fail)));
+
+    let mut v_int = view();
+    v_int.server = "gamma".into();
+    interrupted.detail = Some(Box::new(ToolDetailView::Mcp(v_int)));
+
+    let refs = [&ok, &failed, &interrupted];
+    let width = 80u16;
+    let total_rows = 1usize
+        + refs
+            .iter()
+            .enumerate()
+            .map(|(index, call)| {
+                group::body_rows(
+                    call,
+                    width,
+                    Folds::default(),
+                    GroupSlot {
+                        index,
+                        count: refs.len(),
+                    },
+                )
+            })
+            .sum::<usize>();
+    let rect = Rect::new(0, 0, width, u16::try_from(total_rows).unwrap_or(u16::MAX));
+    let mut grid = Grid::new(rect);
+    let mut row_index = 0usize;
+    group::draw_group_header(
+        &mut grid,
+        rect,
+        0,
+        &mut row_index,
+        &refs,
+        refs.len(),
+        GroupMode::List,
+        0,
+        false,
+    );
+    for (index, call) in refs.iter().enumerate() {
+        group::draw_body_animated(
+            &mut grid,
+            rect,
+            0,
+            &mut row_index,
+            call,
+            GroupSlot {
+                index,
+                count: refs.len(),
+            },
+            0,
+            Folds::default(),
+            false,
+        );
+    }
+    assert_eq!(row_index, total_rows);
+
+    // Group header must NOT turn red/yellow; it stays green Done + muted status.
+    assert_eq!(grid.cell(0, 0).style.fg, style::chat_step_mark_done().fg);
+    assert_eq!(grid.cell(2, 0).style.fg, style::chat_tool_verb().fg);
+
+    let text = text_of(&grid, width, total_rows);
+    let lines: Vec<&str> = text.lines().collect();
+
+    // All tree prefix columns (├─, └─, │) must remain chat_notice_connector().
+    for (y, line) in lines.iter().enumerate().skip(1) {
+        for x in [2u16, 5u16] {
+            let ch = grid.cell(x, u16::try_from(y).unwrap_or(u16::MAX)).ch;
+            if matches!(ch, '├' | '└' | '─' | '│') {
+                assert_eq!(
+                    grid.cell(x, u16::try_from(y).unwrap_or(u16::MAX)).style.fg,
+                    style::chat_notice_connector().fg,
+                    "row {y} col {x} ({ch}) must stay chat_notice_connector: {line:?}"
+                );
+            }
+        }
+    }
+
+    let ok_y = lines
+        .iter()
+        .position(|l| l.contains("alpha"))
+        .expect("alpha row");
+    assert_eq!(
+        grid.cell(5, u16::try_from(ok_y).unwrap_or(u16::MAX))
+            .style
+            .fg,
+        style::chat_tool_param().fg,
+        "succeeded sibling keeps normal param style"
+    );
+
+    let fail_y = lines
+        .iter()
+        .position(|l| l.contains("beta"))
+        .expect("beta row");
+    assert_eq!(
+        grid.cell(5, u16::try_from(fail_y).unwrap_or(u16::MAX))
+            .style
+            .fg,
+        style::agent_fail().fg,
+        "failed item server text must be red"
+    );
+
+    let int_y = lines
+        .iter()
+        .position(|l| l.contains("gamma"))
+        .expect("gamma row");
+    assert_eq!(
+        grid.cell(5, u16::try_from(int_y).unwrap_or(u16::MAX))
+            .style
+            .fg,
+        style::agent_warn().fg,
+        "interrupted item server text must be yellow"
     );
 }

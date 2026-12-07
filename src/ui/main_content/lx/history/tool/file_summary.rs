@@ -564,9 +564,8 @@ pub(super) fn draw_body(
     let mut layout = detail_layout_with_group(call, rect.width, expanded, true, last);
     let is_read = Kind::of(&call.name) == Kind::Read;
     if is_read {
-        let conn = tree::connector_style_of(call);
-        if let Some(first) = layout.rows.first_mut() {
-            first.prefix_style = Some(conn);
+        if let Some(item_style) = tree::group_item_error_style(call) {
+            tree::tint_first_node(&mut layout.rows, item_style);
         }
     } else {
         tree::decorate_group_call(&mut layout.rows, call, title_status(call), rect.width);

@@ -114,15 +114,26 @@ fn consecutive_tool_steps_share_one_group_header() {
         "首个调用后有一行分隔：{rows:?}"
     );
     assert!(rows[4].contains("boom"), "{rows:?}");
+    // Group header must NOT turn red/yellow even when an item failed.
+    assert_ne!(buf[(0, 1)].fg, style::agent_fail().fg.unwrap_or_default());
+    assert_ne!(buf[(2, 1)].fg, style::agent_fail().fg.unwrap_or_default());
+    assert_ne!(buf[(0, 1)].fg, style::agent_warn().fg.unwrap_or_default());
+    assert_ne!(buf[(2, 1)].fg, style::agent_warn().fg.unwrap_or_default());
+    // All connectors (├─, └─, │ including inter-call spacer) must stay chat_notice_connector().
+    for y in [2u16, 3, 4, 5, 6] {
+        assert_connector_cell(&buf, 2, y, &rows);
+    }
     assert_eq!(
-        Some(buf[(2, 4)].fg),
-        style::agent_fail().fg,
-        "失败调用连接符染红"
+        buf[(5, 2)].fg,
+        style::chat_tool_param()
+            .fg
+            .unwrap_or(ratatui::style::Color::Reset),
+        "成功兄弟条目路径保持正常参数色"
     );
     assert_eq!(
-        buf[(5, 4)].fg,
-        ratatui::style::Color::Reset,
-        "错误正文保持正常前景色"
+        Some(buf[(5, 4)].fg),
+        style::agent_fail().fg,
+        "失败条目文本标红"
     );
     assert!(
         rows[6].starts_with(text::agent::TREE_LEAF),
@@ -907,6 +918,194 @@ fn appending_same_tool_updates_previous_leaf_connector_to_branch() {
         third_after.starts_with(text::agent::TREE_LEAF),
         "新末项使用 └─ 收口：{third_after:?}"
     );
+}
+
+#[test]
+fn merged_read_group_with_failed_and_interrupted_keeps_neutral_header_and_grey_connectors() {
+    let mut message = message("assistant", "complete", Vec::new());
+    let ok = read_step(1, ToolStatus::Completed);
+    let mut failed = read_step(2, ToolStatus::Failed);
+    if let AssistantStepView::Tool { call, .. } = &mut failed {
+        call.error = Some("permission denied".into());
+    }
+    let mut interrupted = read_step(3, ToolStatus::Interrupted);
+    if let AssistantStepView::Tool { call, .. } = &mut interrupted {
+        call.error = Some("interrupted by user".into());
+    }
+    message.steps.push(ok);
+    message.steps.push(failed);
+    message.steps.push(interrupted);
+
+    let mut lx = lx_with(vec![message]);
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-1"));
+    let area = Rect::new(0, 0, 70, 12);
+    let mut buf = Buffer::empty(area);
+    crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
+    let rows: Vec<String> = (0..area.height).map(|y| row_text(&buf, area, y)).collect();
+
+    let header_y = u16::try_from(
+        rows.iter()
+            .position(|r| r.starts_with(text::agent::STEP_MARK_FILLED))
+            .expect("group header row"),
+    )
+    .expect("row index");
+    assert!(
+        rows[usize::from(header_y)].contains("Read")
+            && rows[usize::from(header_y)].contains("3 calls"),
+        "{rows:?}"
+    );
+    assert!(
+        rows[usize::from(header_y)].contains("1 failed")
+            && rows[usize::from(header_y)].contains("1 interrupted"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        Some(buf[(0, header_y)].fg),
+        style::chat_step_mark_done().fg,
+        "合并组标题方块保持正常完成绿：{rows:?}"
+    );
+    assert_eq!(
+        Some(buf[(2, header_y)].fg),
+        style::chat_tool_verb().fg,
+        "合并组标题动词保持正常完成绿：{rows:?}"
+    );
+
+    // Every connector (├─, │, └─) must remain chat_notice_connector().
+    for y in (header_y + 1)..=(header_y + 5) {
+        assert_connector_cell(&buf, 2, y, &rows);
+    }
+
+    // Succeeded sibling keeps normal param style; failed is red; interrupted is yellow.
+    assert_eq!(
+        buf[(5, header_y + 1)].fg,
+        style::chat_tool_param()
+            .fg
+            .unwrap_or(ratatui::style::Color::Reset)
+    );
+    assert_eq!(Some(buf[(5, header_y + 3)].fg), style::agent_fail().fg);
+    assert_eq!(Some(buf[(5, header_y + 5)].fg), style::agent_warn().fg);
+}
+
+#[test]
+fn merged_wrapped_failed_command_colors_all_wrapped_lines_and_keeps_connectors_grey() {
+    let mut cmd_ok = command_step(1, 0, 0);
+    if let AssistantStepView::Tool { call, .. } = &mut cmd_ok
+        && let Some(ToolDetailView::Command(view)) = call.detail.as_deref_mut()
+    {
+        view.command = "echo ok".into();
+    }
+    let mut cmd_fail = command_step(2, 1, 1);
+    cmd_fail.set_tool_status_for_test(ToolStatus::Failed);
+    if let AssistantStepView::Tool { call, .. } = &mut cmd_fail
+        && let Some(ToolDetailView::Command(view)) = call.detail.as_deref_mut()
+    {
+        view.command = "cargo build --package very_long_crate_name --all-targets".into();
+        view.state = ProcessStateView::Failed;
+    }
+    let mut cmd_int = command_step(3, 2, 130);
+    cmd_int.set_tool_status_for_test(ToolStatus::Interrupted);
+    if let AssistantStepView::Tool { call, .. } = &mut cmd_int
+        && let Some(ToolDetailView::Command(view)) = call.detail.as_deref_mut()
+    {
+        view.command = "sleep 30".into();
+        view.state = ProcessStateView::Interrupted;
+    }
+
+    let mut message = message("assistant", "complete", Vec::new());
+    message.steps.push(cmd_ok);
+    message.steps.push(cmd_fail);
+    message.steps.push(cmd_int);
+
+    let mut lx = lx_with(vec![message]);
+    assert!(lx.chat.toggle_summary_group("assistant-1", "call-cmd-1"));
+    // Width 40 forces `$ cargo build ...` onto 2 wrapped physical lines!
+    let area = Rect::new(0, 0, 40, 14);
+    let mut buf = Buffer::empty(area);
+    crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
+    let rows: Vec<String> = (0..area.height).map(|y| row_text(&buf, area, y)).collect();
+
+    let header_y = u16::try_from(
+        rows.iter()
+            .position(|r| r.starts_with(text::agent::STEP_MARK_FILLED))
+            .expect("group header row"),
+    )
+    .expect("row index");
+    // Group header must NOT be red/yellow.
+    assert_eq!(Some(buf[(0, header_y)].fg), style::chat_step_mark_done().fg);
+    assert_eq!(Some(buf[(2, header_y)].fg), style::chat_tool_verb().fg);
+
+    // Locate the failed command's first line and wrapped continuation line.
+    let fail_line1 = rows
+        .iter()
+        .position(|r| r.contains("$ cargo build"))
+        .expect("failed command line 1");
+    let fail_line2 = fail_line1 + 1;
+    assert!(
+        rows[fail_line2].starts_with(text::agent::TREE_BAR),
+        "wrapped continuation of non-last item uses │: {rows:?}"
+    );
+
+    // Connectors on every row in the group body must stay chat_notice_connector().
+    let last_item_row = rows
+        .iter()
+        .position(|r| r.contains("$ sleep 30"))
+        .expect("interrupted last item");
+    for y in usize::from(header_y + 1)..=last_item_row {
+        assert_connector_cell(&buf, 2, u16::try_from(y).unwrap_or(u16::MAX), &rows);
+    }
+
+    // Failed item line 1 and wrapped line 2 text must both be red.
+    assert_eq!(
+        Some(buf[(5, u16::try_from(fail_line1).unwrap_or(u16::MAX))].fg),
+        style::agent_fail().fg,
+        "failed item first line must be red: {rows:?}"
+    );
+    assert_eq!(
+        Some(buf[(5, u16::try_from(fail_line2).unwrap_or(u16::MAX))].fg),
+        style::agent_fail().fg,
+        "failed item wrapped continuation line must be red: {rows:?}"
+    );
+
+    // Interrupted item must be yellow; succeeded item keeps param color.
+    let ok_row = rows
+        .iter()
+        .position(|r| r.contains("$ echo ok"))
+        .expect("ok item");
+    assert_eq!(
+        buf[(5, u16::try_from(ok_row).unwrap_or(u16::MAX))].fg,
+        style::chat_tool_param()
+            .fg
+            .unwrap_or(ratatui::style::Color::Reset)
+    );
+    assert_eq!(
+        Some(buf[(5, u16::try_from(last_item_row).unwrap_or(u16::MAX))].fg),
+        style::agent_warn().fg
+    );
+}
+
+fn assert_connector_cell(buf: &Buffer, x: u16, y: u16, ctx: &[String]) {
+    let conn = style::chat_notice_connector();
+    assert_eq!(
+        buf[(x, y)].fg,
+        conn.fg.unwrap_or(ratatui::style::Color::Reset),
+        "row {y} col {x} connector fg must match chat_notice_connector: {ctx:?}"
+    );
+    assert!(
+        buf[(x, y)].modifier.contains(conn.add_modifier),
+        "row {y} col {x} connector modifier must match chat_notice_connector: {ctx:?}"
+    );
+}
+
+trait ToolStepTestExt {
+    fn set_tool_status_for_test(&mut self, status: ToolStatus);
+}
+
+impl ToolStepTestExt for AssistantStepView {
+    fn set_tool_status_for_test(&mut self, status: ToolStatus) {
+        if let AssistantStepView::Tool { call, .. } = self {
+            call.status = status;
+        }
+    }
 }
 
 fn write_stdin_step(position: i64, action: InteractionAction, command: &str) -> AssistantStepView {

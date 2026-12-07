@@ -213,7 +213,12 @@ fn failed_header_is_red_and_detail_shows_only_the_error() {
                 "{name} 失败时第 2 行不该显示计数 {extra:?}：{detail_line:?}"
             );
         }
-        // 错误文案用正常前景（不是红），红只在第 1 行。
+        // 错误文案用正常前景（不是红），红只在第 1 行；└─ 连接符保持默认灰。
+        assert_eq!(
+            grid.cell(2, 1).style.fg,
+            style::chat_notice_connector().fg,
+            "{name} 失败时 └─ 连接符必须保持默认灰"
+        );
         let error_segment = detail_segments(&call, 100)
             .into_iter()
             .find(|(text, _)| text.contains("permission denied"))
@@ -237,6 +242,16 @@ fn interrupted_header_is_yellow_and_detail_shows_only_the_reason() {
         grid.cell(0, 0).style.fg,
         style::agent_warn().fg,
         "中断方块黄色"
+    );
+    assert_eq!(
+        grid.cell(2, 1).style.fg,
+        style::chat_notice_connector().fg,
+        "中断单卡 └─ 连接符必须保持默认灰"
+    );
+    assert_eq!(
+        grid.cell(5, 1).style.fg,
+        style::text().fg,
+        "中断单卡原因文案保持正常前景"
     );
     assert!(
         header_line.contains(text::agent::VERB_TOOL_EDIT),

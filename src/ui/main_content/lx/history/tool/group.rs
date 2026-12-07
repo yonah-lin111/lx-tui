@@ -9,8 +9,8 @@ use crate::app::state::{ProcessStateView, ToolCallView, ToolDetailView, ToolStat
 use crate::ui::{style, text};
 
 use super::super::paint::GroupSlot;
-use super::super::{Grid, visible_row};
-use super::{Folds, Segment, header_with_tint, mark_of, put_segments};
+use super::super::{Grid, StepMark, visible_row};
+use super::{Folds, Segment, header_with_tint, put_segments};
 
 /// 合并形态：普通列表合并，或 `update_plan` / `list_agents` 只显示最新快照。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,12 +103,16 @@ pub(crate) fn group_header(
     let Some(first) = calls.first() else {
         return Vec::new();
     };
-    let worst = worst_status(calls);
-    let mark = mark_of(worst, loading_frame);
-    let tint = match worst {
-        ToolStatus::Failed => Some(style::agent_fail()),
-        ToolStatus::Interrupted => Some(style::agent_warn()),
-        _ => None,
+    let any_running = calls.iter().any(|call| {
+        matches!(
+            effective_status(call),
+            ToolStatus::Running | ToolStatus::InputStreaming | ToolStatus::Pending
+        )
+    });
+    let mark = if any_running {
+        StepMark::Alive
+    } else {
+        StepMark::Done
     };
     let count = match mode {
         GroupMode::List => text::agent::group_calls_label(total_count),
@@ -123,7 +127,7 @@ pub(crate) fn group_header(
     }
     let status = Some(status.join(text::LX_CHAT_TOOL_STATUS_SEP));
     header_with_tint(
-        tint,
+        None,
         width,
         loading_frame,
         animating,
@@ -382,10 +386,27 @@ pub(crate) fn draw_body_animated(
     } else {
         text::agent::TREE_BRANCH
     };
-    let connector_style = super::tree::connector_style_of(call);
+    let connector_style = style::chat_notice_connector();
+    let fallback_error = super::tree::group_item_error_style(call).map(|item_style| {
+        let label = call
+            .error
+            .as_deref()
+            .map(|err| super::single_line(err, super::TEXT_SAMPLE_CHARS))
+            .filter(|err| !err.is_empty())
+            .unwrap_or_else(|| text::tool_status_label(effective_status(call)).to_string());
+        (label, item_style)
+    });
     for _ in drawn..tree_expected {
         if let Some(y) = visible_row(rect, scroll, *row_index) {
-            grid.put_clipped(rect.x, y, connector, connector_style, rect.width);
+            if let Some((label, item_style)) = &fallback_error {
+                let segments = [
+                    Segment::new(connector, connector_style),
+                    Segment::new(label.as_str(), *item_style),
+                ];
+                put_segments(grid, rect.x, y, rect.width, &segments);
+            } else {
+                grid.put_clipped(rect.x, y, connector, connector_style, rect.width);
+            }
         }
         *row_index += 1;
     }
@@ -447,25 +468,6 @@ fn process_effective_status(state: ProcessStateView, fallback: ToolStatus) -> To
         ToolStatus::Interrupted
     } else {
         fallback
-    }
-}
-
-/// 组内最差状态：失败 > 中断 > 运行中 > 取消 > 完成。
-fn worst_status(calls: &[&ToolCallView]) -> ToolStatus {
-    calls
-        .iter()
-        .map(|call| effective_status(call))
-        .max_by_key(|status| status_rank(*status))
-        .unwrap_or(ToolStatus::Completed)
-}
-
-fn status_rank(status: ToolStatus) -> u8 {
-    match status {
-        ToolStatus::Failed => 5,
-        ToolStatus::Interrupted => 4,
-        ToolStatus::Running | ToolStatus::InputStreaming | ToolStatus::Pending => 3,
-        ToolStatus::Cancelled => 2,
-        ToolStatus::Completed => 1,
     }
 }
 
@@ -605,29 +607,26 @@ mod tests {
     }
 
     #[test]
-    fn worst_status_prefers_failure_then_interruption_then_running() {
-        let statuses = [
-            ToolStatus::Completed,
-            ToolStatus::Running,
-            ToolStatus::Interrupted,
-            ToolStatus::Failed,
-        ];
-        let calls: Vec<ToolCallView> = statuses
-            .into_iter()
-            .map(|status| ToolCallView {
-                call_id: "c".into(),
-                name: "read".into(),
-                position: 0,
-                arguments_json: "{}".into(),
-                status,
-                summary: None,
-                error: None,
-                result_json: None,
-                detail: None,
-                model_output: None,
-            })
-            .collect();
-        let refs: Vec<&ToolCallView> = calls.iter().collect();
-        assert_eq!(worst_status(&refs), ToolStatus::Failed);
+    fn group_header_never_tints_red_or_yellow_on_failures() {
+        for status in [ToolStatus::Failed, ToolStatus::Interrupted] {
+            let mut failing = call_named("read");
+            failing.status = status;
+            let ok = call_named("read");
+            let segs = group_header(&[&ok, &failing], 2, GroupMode::List, 80, 0, false);
+            assert_eq!(segs[0].style, style::chat_step_mark_done());
+            assert_eq!(segs[1].style, style::chat_tool_verb());
+            assert_eq!(segs[2].style, style::agent_step_detail());
+        }
+    }
+
+    #[test]
+    fn group_header_uses_alive_mark_only_when_any_call_is_running() {
+        let mut failed = call_named("read");
+        failed.status = ToolStatus::Failed;
+        let mut running = call_named("read");
+        running.status = ToolStatus::Running;
+        let segs = group_header(&[&failed, &running], 2, GroupMode::List, 80, 0, false);
+        assert_eq!(segs[0].style, style::chat_step_mark_alive());
+        assert_eq!(segs[1].style, style::chat_tool_verb_running());
     }
 }
