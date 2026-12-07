@@ -31,30 +31,37 @@ fn merged_sources(slice: &[ModelSwitchNoticeView]) -> Vec<String> {
     sources
 }
 
-/// 单行跃迁摘要（不随正文折叠）：`<from> → <to>`（或无 `from` 时 `→ <to>`），有指令源时追加 ` (<sources>)`。
+/// 单行跃迁摘要节点（不随正文折叠）：`<from> → <to>`（或无 `from` 时 `→ <to>`），有指令源时追加 ` (<sources>)`，箭头单独强调着色。
 ///
 /// 连续多次切换合并时只取首条的切换前模型与末条的目标模型，不再累加中间链条；
 /// 回环切换（`A → B → A`）如实保留为 `A → A`。
-fn transition_line(slice: &[ModelSwitchNoticeView]) -> String {
-    let Some(last) = slice.last() else {
-        return String::new();
-    };
+fn transition_node(slice: &[ModelSwitchNoticeView]) -> Option<Node> {
+    let last = slice.last()?;
     let first_from = slice
         .first()
         .and_then(|first| first.from_label.as_deref())
         .map(str::trim)
         .filter(|label| !label.is_empty());
     let to = last.target_display_with_variant();
-    let base = match first_from {
-        Some(prev) => format!("{prev} → {to}"),
-        None => format!("→ {to}"),
+    let mut spans = match first_from {
+        Some(prev) => vec![
+            Segment::new(prev, style::muted()),
+            Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::accent()),
+            Segment::new(to, style::muted()),
+        ],
+        None => vec![
+            Segment::new("→ ", style::accent()),
+            Segment::new(to, style::muted()),
+        ],
     };
     let sources = merged_sources(slice);
-    if sources.is_empty() {
-        base
-    } else {
-        format!("{base} ({})", sources.join(", "))
+    if !sources.is_empty() {
+        spans.push(Segment::new(
+            format!(" ({})", sources.join(", ")),
+            style::muted(),
+        ));
     }
+    Some(Node::new(spans))
 }
 
 /// 最后一次注入的系统提示词（正文折叠项）。
@@ -76,12 +83,7 @@ pub(super) fn build(slice: &[ModelSwitchNoticeView], width: u16, expanded: bool)
         let time_label = crate::platform::local_time_label(last.created_at_ms);
         header.push(Segment::new(format!(" · {time_label}"), style::muted()));
     }
-    let transition = transition_line(slice);
-    let meta = if transition.is_empty() {
-        Vec::new()
-    } else {
-        vec![Node::text(transition, style::muted())]
-    };
+    let meta: Vec<Node> = transition_node(slice).into_iter().collect();
     let prompt = super::tool::muted_markdown_lines(injected_prompt(slice), body_width(width));
     SystemCard::new(width, header, meta, prompt, expanded)
 }

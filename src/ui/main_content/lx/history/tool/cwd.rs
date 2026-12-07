@@ -114,15 +114,11 @@ fn body_nodes(call: &ToolCallView, width: u16) -> Vec<Node> {
     if let Some(ToolDetailView::Cwd(view)) = call.detail.as_deref() {
         let mut nodes = Vec::with_capacity(2);
         if view.changed {
-            nodes.push(Node::text(
-                format!(
-                    "{}{}{}",
-                    abbreviate_str(&view.from),
-                    text::agent::FILE_DIFF_MOVE_SEP,
-                    abbreviate_str(&view.to)
-                ),
-                style::chat_tool_param(),
-            ));
+            nodes.push(Node::new(vec![
+                Segment::new(abbreviate_str(&view.from), style::chat_tool_param()),
+                Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::accent()),
+                Segment::new(abbreviate_str(&view.to), style::chat_tool_param()),
+            ]));
         } else {
             nodes.push(Node::new(vec![
                 Segment::new(abbreviate_str(&view.to), style::chat_tool_param()),
@@ -148,10 +144,13 @@ fn body_nodes(call: &ToolCallView, width: u16) -> Vec<Node> {
 
     let mut nodes = Vec::with_capacity(2);
     if let Some(target) = target_fallback(call) {
-        nodes.push(Node::text(
-            format!("{} {target}", text::agent::FILE_DIFF_MOVE_SEP.trim()),
-            style::chat_tool_param(),
-        ));
+        nodes.push(Node::new(vec![
+            Segment::new(
+                format!("{} ", text::agent::FILE_DIFF_MOVE_SEP.trim()),
+                style::accent(),
+            ),
+            Segment::new(target, style::chat_tool_param()),
+        ]));
     }
     if let Some(reason) = raw_arg_field(&call.arguments_json, "reason") {
         nodes.push(Node::text(

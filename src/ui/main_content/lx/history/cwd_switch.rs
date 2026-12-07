@@ -14,17 +14,24 @@ use crate::ui::{style, text};
 
 use super::system_event::{SystemCard, body_width};
 
-/// 单行跃迁摘要（元信息，不随正文折叠）：`<from> → <to>`。
-fn transition_line(slice: &[CwdSwitchNoticeView]) -> String {
+/// 单行跃迁摘要节点（元信息，不随正文折叠）：`<from> → <to>`，箭头单独强调着色。
+fn transition_node(slice: &[CwdSwitchNoticeView]) -> Option<Node> {
     let (Some(first), Some(last)) = (slice.first(), slice.last()) else {
-        return String::new();
+        return None;
     };
     let from = first.abbreviated_from();
     let to = last.abbreviated_to();
     if from.trim().is_empty() {
-        format!("→ {to}")
+        Some(Node::new(vec![
+            Segment::new("→ ", style::accent()),
+            Segment::new(to, style::muted()),
+        ]))
     } else {
-        format!("{from} → {to}")
+        Some(Node::new(vec![
+            Segment::new(from, style::muted()),
+            Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::accent()),
+            Segment::new(to, style::muted()),
+        ]))
     }
 }
 
@@ -47,12 +54,7 @@ pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -
         let time_label = crate::platform::local_time_label(last.created_at_ms);
         header.push(Segment::new(format!(" · {time_label}"), style::muted()));
     }
-    let transition = transition_line(slice);
-    let meta = if transition.is_empty() {
-        Vec::new()
-    } else {
-        vec![Node::text(transition, style::muted())]
-    };
+    let meta: Vec<Node> = transition_node(slice).into_iter().collect();
     let prompt = super::tool::muted_markdown_lines(injected_prompt(slice), body_width(width));
     SystemCard::new(width, header, meta, prompt, expanded)
 }

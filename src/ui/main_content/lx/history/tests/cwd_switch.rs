@@ -103,6 +103,22 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
         grid.cell(area.x + 2, area.y + header_y + 1).style,
         style::chat_notice_connector()
     );
+    let trans_row = rows_text(&grid, area)[usize::from(header_y + 1)].clone();
+    let arrow_x = area.x
+        + trans_row
+            .chars()
+            .position(|ch| ch == '→')
+            .expect("arrow col") as u16;
+    assert_eq!(
+        grid.cell(arrow_x, area.y + header_y + 1).style,
+        style::accent(),
+        "◆ Working directory 切换箭头 → 使用独立强调色（青色）"
+    );
+    assert_eq!(
+        grid.cell(area.x + 5, area.y + header_y + 1).style,
+        style::muted(),
+        "路径本身保持 muted"
+    );
 
     let hit_y = (area.y..area.bottom())
         .find(|y| {
