@@ -6,7 +6,7 @@ use crate::app::state::AppState;
 
 use super::save::commit_editing_prompt;
 use super::tree_view::{prompt_tree_visible_rows, select_prompt_item};
-use super::{recent, tree_view, workspace_cwd};
+use super::{recent, tree_view, workspace_persistence_key};
 
 /// 进入指定条目的编辑视图并聚焦面板（服务在新建后调用；工作区须为显示中）。
 ///
@@ -49,13 +49,9 @@ pub fn edit_prompt_item(state: &mut AppState, workspace: usize, item_id: i64) ->
         {
             item.active_page = page.id;
         }
-        if let Some(cwd) = state
-            .workspaces
-            .get(workspace)
-            .and_then(|workspace| workspace.cwd.clone())
-        {
+        if let Some(workspace_key) = workspace_persistence_key(state, workspace) {
             state.effects.push(Effect::SetActivePage {
-                workspace: cwd,
+                workspace: workspace_key,
                 id: item_id,
                 page_id,
             });
@@ -152,13 +148,10 @@ pub fn open_prompt_item_page(
     );
     clear_prompt_open_transients(state);
     if previous != Some(page)
-        && let Some(cwd) = state
-            .workspaces
-            .get(workspace)
-            .and_then(|workspace| workspace.cwd.clone())
+        && let Some(workspace_key) = workspace_persistence_key(state, workspace)
     {
         state.effects.push(Effect::SetActivePage {
-            workspace: cwd,
+            workspace: workspace_key,
             id: item_id,
             page_id,
         });
@@ -387,7 +380,7 @@ pub fn copy_prompt_temp_content(state: &mut AppState, workspace: usize, temp_id:
 
 /// 删除提示词条目：内存移除、必要时退出编辑视图，并登记删除。
 pub fn delete_prompt_item(state: &mut AppState, workspace: usize, item_id: i64) {
-    let Some(cwd) = workspace_cwd(state, workspace) else {
+    let Some(workspace_key) = workspace_persistence_key(state, workspace) else {
         return;
     };
     let visible = prompt_tree_visible_rows(state);
@@ -413,14 +406,14 @@ pub fn delete_prompt_item(state: &mut AppState, workspace: usize, item_id: i64) 
         state.prompt_resize_pending = true;
     }
     state.effects.push(Effect::DeletePrompt {
-        workspace: cwd,
+        workspace: workspace_key,
         id: item_id,
     });
 }
 
 /// 删除文件夹（级联）：内存移除、必要时退出编辑视图，并登记删除。
 pub fn delete_prompt_folder(state: &mut AppState, workspace: usize, folder_id: i64) {
-    let Some(cwd) = workspace_cwd(state, workspace) else {
+    let Some(workspace_key) = workspace_persistence_key(state, workspace) else {
         return;
     };
     let visible = prompt_tree_visible_rows(state);
@@ -494,7 +487,7 @@ pub fn delete_prompt_folder(state: &mut AppState, workspace: usize, folder_id: i
         state.prompt_resize_pending = true;
     }
     state.effects.push(Effect::DeleteFolder {
-        workspace: cwd,
+        workspace: workspace_key,
         id: folder_id,
     });
 }

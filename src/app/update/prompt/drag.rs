@@ -266,17 +266,17 @@ fn queue_move(
     source: PromptDragSource,
     target: Option<i64>,
 ) -> bool {
-    let Some(cwd) = super::workspace_cwd(state, workspace) else {
+    let Some(workspace_key) = super::workspace_persistence_key(state, workspace) else {
         return false;
     };
     let effect = match source {
         PromptDragSource::Item(id) => Effect::MovePrompt {
-            workspace: cwd,
+            workspace: workspace_key,
             id,
             folder_id: target,
         },
         PromptDragSource::Folder(id) => Effect::MoveFolder {
-            workspace: cwd,
+            workspace: workspace_key,
             id,
             parent_id: target,
         },

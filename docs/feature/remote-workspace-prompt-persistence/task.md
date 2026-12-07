@@ -132,18 +132,18 @@ state.effects.push(Effect::SavePromptContent {
 - `src/app/update/prompt/recent.rs`
 - `src/app/update/prompt/drag.rs`
 
-- [ ] **3.1** `src/app/update/prompt/items.rs`：
+- [x] **3.1** `src/app/update/prompt/items.rs`：
   - 导入改用 `workspace_persistence_key`；
   - `edit_prompt_item`（L52-62）改用 `workspace_persistence_key(state, workspace)`；
   - `open_prompt_item_page`（L155-165）改用 `workspace_persistence_key(state, workspace)`；
   - `delete_prompt_item`（L390）与 `delete_prompt_folder`（L423）改用 `workspace_persistence_key(state, workspace)`。
-- [ ] **3.2** `src/app/update/prompt/pages.rs`：
+- [x] **3.2** `src/app/update/prompt/pages.rs`：
   - 导入改用 `workspace_persistence_key`；
   - `select_prompt_page`（L60）、`open_new_page_with_content_and_binding`（L184）、`perform_delete_page`（L681）改用 `workspace_persistence_key(state, workspace)`；
   - `open_saved_draft`（L542-573）将 `workspace.cwd.clone()` 改为 `workspace.persistence_key().map(std::path::Path::to_path_buf)`。
-- [ ] **3.3** `src/app/update/prompt/recent.rs`：
+- [x] **3.3** `src/app/update/prompt/recent.rs`：
   - `open_prompt_page`（L191, L204-210）将 `workspace_state.cwd.clone()` 改为 `workspace_state.persistence_key().map(std::path::Path::to_path_buf)`。
-- [ ] **3.4** `src/app/update/prompt/drag.rs`：
+- [x] **3.4** `src/app/update/prompt/drag.rs`：
   - `queue_move`（L269-284）将 `super::workspace_cwd(state, workspace)` 改为 `super::workspace_persistence_key(state, workspace)`。
 
 **关键代码：**
