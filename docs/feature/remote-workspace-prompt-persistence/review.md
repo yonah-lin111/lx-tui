@@ -1,6 +1,6 @@
 # Code Review：远程工作区右侧 Prompt 持久化修复
 
-> **审查分支**：`remote-workspace-prompt-persistence`（对比 merge-base `d62a9974c82d8257962305d50610d25a6fe03df3..536021cf`）
+> **审查分支**：`remote-workspace-prompt-persistence`（已合并至 `dev`，原对比 merge-base `d62a9974c82d8257962305d50610d25a6fe03df3..536021cf`）
 > **审查范围**：`app::update::prompt` / `app::update::chat::title` / `app::update::agent_title` / `app::state::interaction` / `db` 与 `db::service` / 单元测试、DB 端到端测试与 Windows 实机联调测试 / 特性文档 `design.md` 与 `task.md`
 > **审查方式**：3 路并行只读 `explore` subagent（生产代码与边界排查、DB 集成与测试质量、特性文档一致性审计）+ 源码逐行核验
 > **结论分级**：P0 × 0、P1 × 4（已修复）、P2 × 5（已修复）、P3 × 2（P3-1 已修复、P3-2 既有技术债延后）

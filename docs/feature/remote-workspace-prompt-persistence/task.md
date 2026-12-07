@@ -1,6 +1,6 @@
 # Remote Workspace 右侧 Prompt 持久化与记录修复实施任务
 
-- 状态：**已完成（待合并）**
+- 状态：**已完成（已合并至 `dev`）**
 - 关联设计：`docs/feature/remote-workspace-prompt-persistence/design.md`
 - 日期：2026-12-07
 
