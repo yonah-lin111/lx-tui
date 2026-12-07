@@ -262,7 +262,12 @@ pub(crate) fn capture_child_prompt_inputs_with_sandbox(
         } else {
             &empty
         };
-        super::super::mcp::snapshot_for_turn_with_disabled(persistence, Some(workspace), disabled)
+        super::super::mcp::snapshot_for_cwd_or_workspace_with_disabled(
+            persistence,
+            Some(cwd),
+            Some(workspace),
+            disabled,
+        )
     } else {
         Arc::new(crate::mcp::McpToolSnapshot::default())
     };
@@ -644,6 +649,7 @@ pub(crate) fn assemble_child_context_with_permission(
         capabilities,
         prompt_ctx.mcp,
         subagents,
+        Some((&model.provider, &model.model)),
     );
     let request = ChatRequest {
         turns,
@@ -662,14 +668,21 @@ pub(crate) fn assemble_child_context_with_permission(
         .with_compact_summary(compact_summary))
 }
 
-/// 子 agent 的工具声明：按角色能力收紧 `web_search` 与 MCP 工具。
+/// 子 agent 的工具声明：按模型族路由编辑工具并按角色能力收紧 `web_search` 与 MCP 工具。
 fn child_tool_decls(
     surface: crate::chat::agent::ToolSurface,
     capabilities: crate::config::subagents::RoleCapabilities,
     mcp: &crate::mcp::McpToolSnapshot,
     subagents: &crate::config::subagents::SubagentsSection,
+    model: Option<(&str, &str)>,
 ) -> Vec<crate::chat::tools::ToolDecl> {
-    crate::chat::tools::turn_tools_for_subagent(surface, capabilities, mcp, Some(subagents))
+    crate::chat::tools::turn_tools_for_subagent_model(
+        surface,
+        capabilities,
+        mcp,
+        Some(subagents),
+        model,
+    )
 }
 
 /// 测试专用：与子上下文使用同一入口生成工具名集合。
@@ -680,7 +693,7 @@ pub(crate) fn child_tool_names(
     mcp: &crate::mcp::McpToolSnapshot,
     subagents: &crate::config::subagents::SubagentsSection,
 ) -> Vec<String> {
-    child_tool_decls(surface, capabilities, mcp, subagents)
+    child_tool_decls(surface, capabilities, mcp, subagents, None)
         .into_iter()
         .map(|decl| decl.name)
         .collect()

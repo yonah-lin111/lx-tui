@@ -313,10 +313,11 @@ pub(crate) fn assemble_exec_turn_with_snapshot(
     );
     request.purpose = RequestPurpose::ExecTurn;
     request.system_prompt = Some(assembly.system_prompt);
-    let tool_decls = crate::chat::tools::turn_tools_with_subagents(
+    let tool_decls = crate::chat::tools::turn_tools_with_subagents_for_model(
         crate::chat::agent::ToolSurface::ExecMain,
         &mcp_snapshot,
         Some(&subagents_config),
+        Some((&model.provider, &model.model)),
     );
     request.tools = Arc::new(tool_decls);
     let ai_settings = crate::config::ai::ai_config_path()

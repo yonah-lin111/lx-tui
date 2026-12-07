@@ -12,8 +12,9 @@ use crate::chat::agent::{
 
 /// wait：等目标结束或超时；结果由事件层读库结算。
 ///
-/// `targets` 为空且 `all` 为真时表示“本会话所有子 agent”。`wait_for=all` 由事件层
-/// 在超时后自动续等（见 [`handle_subagent_wait_ready`]）。
+/// `targets` 为空且 `all` 为真时表示“本会话所有子 agent”。`wait_for=all` 下
+/// `timeout_ms` 作为真实截止时间：到期仍未结束返回 `timed_out: true`；若任一目标
+/// 提前进入 `failed` 终态则立刻唤醒调用方，不再傻等仍在运行的兄弟目标。
 // 等待参数包含目标、模式、超时、续等开关与回执；拆成一个结构只会增加搬运层。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn wait(
@@ -144,6 +145,20 @@ pub(super) fn wait(
         let _ = reply.send(outcome);
         return;
     }
+    if mode == WaitMode::All && any_target_failed(streams, persistence, &key, &unique) {
+        let outcome = settle_wait_with_state(
+            Some(state),
+            streams,
+            persistence,
+            &key,
+            &unique,
+            false,
+            all,
+            mode,
+        );
+        let _ = reply.send(outcome);
+        return;
+    }
     // 收集运行中句柄的完成接收端；全部已结束或已被用户停止则立刻结算。
     // 停止是终态：等待绝不能停在已被用户停掉的目标上。
     let mut receivers: Vec<(String, watch::Receiver<bool>)> = Vec::new();
@@ -173,7 +188,8 @@ pub(super) fn wait(
         let _ = reply.send(outcome);
         return;
     }
-    let timeout = Duration::from_millis(timeout_ms.min(crate::chat::agent::MAX_WAIT_TIMEOUT_MS));
+    let effective_timeout_ms = timeout_ms.min(crate::chat::agent::MAX_WAIT_TIMEOUT_MS);
+    let timeout = Duration::from_millis(effective_timeout_ms);
     // 主轮 Esc 只取消等待本身，不取消被等待的子 agent：子 agent 继续跑，
     // 结果留在 Agents 面板；用户可在面板 `^d` 精确停止选中的那个。
     let mut parent_cancel = streams.cancels.get(&key).map(|sender| sender.subscribe());
@@ -183,6 +199,7 @@ pub(super) fn wait(
     let mut user_stops = streams.subscribe_user_stop();
     let watched = unique.clone();
     tokio::spawn(async move {
+        let started = tokio::time::Instant::now();
         // 仍参与等待的目标（有运行句柄、且未被用户停止）。
         let mut active: std::collections::HashSet<String> =
             receivers.iter().map(|(target, _)| target.clone()).collect();
@@ -217,7 +234,7 @@ pub(super) fn wait(
                             timed_out: false,
                             all,
                             mode,
-                            timeout_ms,
+                            timeout_ms: effective_timeout_ms,
                             auto_continue,
                             reply,
                         });
@@ -229,16 +246,14 @@ pub(super) fn wait(
                     return;
                 }
                 _ = &mut sleep => {
-                    // 超时：auto wait 由事件层重派。目标集合保持完整，
-                    // 已停止目标在下一轮 `wait` 中按 `user_stopped` 过滤，
-                    // 最终结算结果仍会带上它们，模型能明确知道谁被停了。
+                    // 超时：返回 timed_out = true（除非测试路径显式传 auto_continue）。
                     let _ = sender.send(AppEvent::SubagentWaitReady {
                         key,
                         targets: watched.clone(),
                         timed_out: true,
                         all,
                         mode,
-                        timeout_ms,
+                        timeout_ms: effective_timeout_ms,
                         auto_continue,
                         reply,
                     });
@@ -250,20 +265,26 @@ pub(super) fn wait(
                     if !active.remove(&target) {
                         continue;
                     }
-                    // Any：第一个真实完成即可结算；All：全部真实目标完成才结算。
-                    if mode == WaitMode::Any || active.is_empty() {
-                        let _ = sender.send(AppEvent::SubagentWaitReady {
-                            key,
-                            targets: watched.clone(),
-                            timed_out: false,
-                            all,
-                            mode,
-                            timeout_ms,
-                            auto_continue,
-                            reply,
-                        });
-                        return;
-                    }
+                    // Any 或全部完成立即结算；All 仍有兄弟在跑时回投事件循环检查是否 failed，
+                    // 若未 failed 则按剩余超时预算继续等待。
+                    let wake_immediately = mode == WaitMode::Any || active.is_empty();
+                    let remaining_ms = effective_timeout_ms
+                        .saturating_sub(started.elapsed().as_millis() as u64);
+                    let _ = sender.send(AppEvent::SubagentWaitReady {
+                        key,
+                        targets: watched.clone(),
+                        timed_out: !wake_immediately && remaining_ms == 0,
+                        all,
+                        mode,
+                        timeout_ms: if wake_immediately {
+                            effective_timeout_ms
+                        } else {
+                            remaining_ms
+                        },
+                        auto_continue,
+                        reply,
+                    });
+                    return;
                 }
             }
         }
@@ -508,7 +529,31 @@ fn settle_wait_with_state(
             status,
             stopped_by_user: streams.user_stopped.contains(target),
             report,
+            progress: None,
         });
+    }
+    let running_progress = collect_running_progress(streams, targets, crate::db::now_ms());
+    if !running_progress.is_empty()
+        && (timed_out || agents.iter().any(|a| a.status == STATUS_FAILED))
+    {
+        for progress in &running_progress {
+            tracing::info!(
+                target: "lx::agent::subagent",
+                agent_id = %progress.agent_id,
+                tool_steps = progress.tool_steps,
+                last_tool = progress.last_tool.as_deref().unwrap_or("-"),
+                elapsed_ms = progress.elapsed_ms,
+                timed_out,
+                "wait_agent settled with running subagent progress"
+            );
+            if let Some(view) = agents.iter_mut().find(|a| a.agent_id == progress.agent_id) {
+                view.progress = Some(crate::chat::agent::RunningAgentProgress {
+                    tool_steps: progress.tool_steps,
+                    last_tool: progress.last_tool.clone(),
+                    elapsed_ms: progress.elapsed_ms,
+                });
+            }
+        }
     }
     Ok(SubagentOutcome::Waited {
         timed_out,
@@ -518,10 +563,103 @@ fn settle_wait_with_state(
     })
 }
 
+/// 运行中子代理的实时进度摘要（已执行工具步数、最近工具名与已运行耗时）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RunningTargetProgress {
+    pub agent_id: String,
+    pub tool_steps: usize,
+    pub last_tool: Option<String>,
+    pub elapsed_ms: i64,
+}
+
+pub(super) fn collect_running_progress(
+    streams: &ChatStreams,
+    targets: &[String],
+    now_ms: i64,
+) -> Vec<RunningTargetProgress> {
+    let mut progress = Vec::new();
+    for target in targets {
+        if streams.user_stopped.contains(target) {
+            continue;
+        }
+        let Some(handle) = streams
+            .subagents
+            .values()
+            .find(|h| h.agent_id == *target && h.status == STATUS_RUNNING)
+        else {
+            continue;
+        };
+        let mut tool_steps = 0usize;
+        let mut last_tool = None;
+        let start = handle
+            .turn_user_message_ids
+            .first()
+            .map(String::as_str)
+            .unwrap_or(handle.child_user_message_id.as_str());
+        let slice = handle
+            .chat
+            .messages
+            .iter()
+            .position(|msg| msg.id == start)
+            .map(|idx| &handle.chat.messages[idx..])
+            .unwrap_or(&[]);
+        for msg in slice {
+            if msg.role != "assistant" {
+                continue;
+            }
+            for step in &msg.steps {
+                if let crate::app::state::AssistantStepView::Tool { call, .. } = step {
+                    tool_steps += 1;
+                    last_tool = Some(call.name.clone());
+                }
+            }
+        }
+        progress.push(RunningTargetProgress {
+            agent_id: handle.agent_id.clone(),
+            tool_steps,
+            last_tool,
+            elapsed_ms: now_ms.saturating_sub(handle.started_at_ms).max(0),
+        });
+    }
+    progress
+}
+
+/// 检查等待目标中是否已有任意一个进入 `failed` 终态（供 `wait_for=all` 早唤醒）。
+fn any_target_failed(
+    streams: &ChatStreams,
+    persistence: &Persistence,
+    key: &RequestKey,
+    targets: &[String],
+) -> bool {
+    let Some((database, workspace)) = persistence.database().zip(streams.db_workspaces.get(key))
+    else {
+        return false;
+    };
+    let tree = super::runner::load_subagent_tree(database, workspace, &key.session);
+    let queue_states = super::runner::tree_queue_states(database, workspace, &tree);
+    targets.iter().any(|target| {
+        if streams.user_stopped.contains(target)
+            || streams
+                .subagents
+                .values()
+                .any(|h| h.agent_id == *target && h.status == STATUS_RUNNING)
+        {
+            return false;
+        }
+        tree.records
+            .iter()
+            .find(|record| &record.agent_id == target)
+            .is_some_and(|record| {
+                super::projected_agent_status(streams, record, queue_states.get(target))
+                    == STATUS_FAILED
+            })
+    })
+}
+
 /// 等待到期事件：在事件循环内读库结算并回执。
 ///
-/// `auto_continue` 只用于 `wait_for=all`：一次 wait 超时后仍有子 agent 在跑时，
-/// **不把 timeout 交回模型**，而是重新派发同一份等待，直到全部结束或用户取消本轮。
+/// 当 `auto_continue` 为 false（默认策略）时，`timeout_ms` 作为真实截止时间返回
+/// `timed_out: true`；`WaitMode::All` 下任一目标 `failed` 时立即提前结算唤醒父轮。
 // 与 wait 共用同一组等待参数；拆结构只会让事件字段与函数参数来回搬运。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_subagent_wait_ready(
@@ -563,12 +701,15 @@ pub(crate) fn handle_subagent_wait_ready(
                         && handle.status == STATUS_RUNNING
                 })
         });
-    if !reply.is_closed()
-        && ((auto_continue && still_running)
-            || (mode == WaitMode::Any && !timed_out && still_running && !any_target_finished))
-    {
-        // all 模式把 timeout 当作内部重检周期；0/1ms 会把事件循环打成忙轮询。
-        // 保留最小 500ms 间隔，any 模式的上限语义不受影响。
+    let any_failed =
+        mode == WaitMode::All && any_target_failed(streams, persistence, &key, &targets);
+    let continue_waiting = (auto_continue && still_running)
+        || (!timed_out
+            && timeout_ms > 0
+            && still_running
+            && ((mode == WaitMode::Any && !any_target_finished)
+                || (mode == WaitMode::All && !any_failed)));
+    if !reply.is_closed() && continue_waiting {
         let next_timeout = if auto_continue {
             timeout_ms.max(500)
         } else {
@@ -591,8 +732,8 @@ pub(crate) fn handle_subagent_wait_ready(
     if reply.is_closed() {
         return false;
     }
-    // 所有目标恰好在超时后结束：不把 timed_out 交给模型。
-    let timed_out = timed_out && still_running;
+    // 所有目标恰好在超时后结束，或因失败提前唤醒：不把 timed_out 交给模型。
+    let timed_out = timed_out && still_running && !any_failed;
     let outcome = settle_wait_with_state(
         Some(state),
         streams,

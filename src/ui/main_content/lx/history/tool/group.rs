@@ -5,12 +5,12 @@
 
 use ratatui::layout::Rect;
 
-use crate::app::state::{ProcessStateView, ToolCallView, ToolDetailView, ToolStatus};
+use crate::app::state::{ToolCallView, ToolDetailView, ToolStatus};
 use crate::ui::{style, text};
 
 use super::super::paint::GroupSlot;
-use super::super::{Grid, visible_row};
-use super::{Folds, Segment, header_with_tint, mark_of, put_segments};
+use super::super::{Grid, StepMark, visible_row};
+use super::{Folds, Segment, header_with_tint, put_segments};
 
 /// 合并形态：普通列表合并，或 `update_plan` / `list_agents` 只显示最新快照。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +34,8 @@ pub(crate) fn group_key(call: &ToolCallView) -> String {
             crate::chat::hybrid::HYBRID_TOOL_NAME,
             display_verb(call)
         )
+    } else if matches!(call.name.as_str(), "edit" | "apply_patch") {
+        "edit".to_string()
     } else {
         call.name.clone()
     }
@@ -103,12 +105,16 @@ pub(crate) fn group_header(
     let Some(first) = calls.first() else {
         return Vec::new();
     };
-    let worst = worst_status(calls);
-    let mark = mark_of(worst, loading_frame);
-    let tint = match worst {
-        ToolStatus::Failed => Some(style::agent_fail()),
-        ToolStatus::Interrupted => Some(style::agent_warn()),
-        _ => None,
+    let any_running = calls.iter().any(|call| {
+        matches!(
+            effective_status(call),
+            ToolStatus::Running | ToolStatus::InputStreaming | ToolStatus::Pending
+        )
+    });
+    let mark = if any_running {
+        StepMark::Alive
+    } else {
+        StepMark::Done
     };
     let count = match mode {
         GroupMode::List => text::agent::group_calls_label(total_count),
@@ -123,7 +129,7 @@ pub(crate) fn group_header(
     }
     let status = Some(status.join(text::LX_CHAT_TOOL_STATUS_SEP));
     header_with_tint(
-        tint,
+        None,
         width,
         loading_frame,
         animating,
@@ -163,18 +169,23 @@ pub(crate) fn draw_group_header(
     *row_index += 1;
 }
 
-/// 调用体行数（总行数减标题行；空详情补 1 行兜底）。
-///
-/// 非末尾调用的尾部额外占 1 行分隔（`  │`），由 [`draw_body_animated`] 绘制。
-pub(crate) fn body_rows(call: &ToolCallView, width: u16, folds: Folds, group: GroupSlot) -> usize {
+/// 合并组内单条调用体的内容行数（不含尾部智能分隔行；空详情补 1 行兜底）。
+pub(crate) fn body_tree_rows(call: &ToolCallView, width: u16, folds: Folds) -> usize {
     let total = super::rows_with_group(call, width, folds, true);
     if total == 0 {
         return 0;
     }
-    total
-        .saturating_sub(1)
-        .max(1)
-        .saturating_add(usize::from(!group.is_last()))
+    total.saturating_sub(1).max(1)
+}
+
+/// 调用体总行数（含智能 `│` 分隔行：仅多行/带子块条目且非末调用时追加 1 行中性 `  │`）。
+pub(crate) fn body_rows(call: &ToolCallView, width: u16, folds: Folds, group: GroupSlot) -> usize {
+    let tree_rows = body_tree_rows(call, width, folds);
+    if tree_rows == 0 {
+        return 0;
+    }
+    let separator = usize::from(!group.is_last() && tree_rows > 1);
+    tree_rows.saturating_add(separator)
 }
 
 /// 调用体内的 agent 链接（按组内排版计算偏移）。
@@ -237,9 +248,8 @@ pub(crate) fn draw_body_animated(
         return;
     }
     let last = group.is_last();
-    let separator = usize::from(!last);
-    let expected = body_rows(call, rect.width, folds, group);
-    let tree_expected = expected.saturating_sub(separator);
+    let tree_expected = body_tree_rows(call, rect.width, folds);
+    let separator = usize::from(!last && tree_expected > 1);
     let before = *row_index;
     match call.detail.as_deref() {
         Some(ToolDetailView::Command(_)) | Some(ToolDetailView::Interaction(_)) => {
@@ -382,10 +392,27 @@ pub(crate) fn draw_body_animated(
     } else {
         text::agent::TREE_BRANCH
     };
-    let connector_style = super::tree::connector_style_of(call);
+    let connector_style = style::chat_notice_connector();
+    let fallback_error = super::tree::group_item_error_style(call).map(|item_style| {
+        let label = call
+            .error
+            .as_deref()
+            .map(|err| super::single_line(err, super::TEXT_SAMPLE_CHARS))
+            .filter(|err| !err.is_empty())
+            .unwrap_or_else(|| text::tool_status_label(effective_status(call)).to_string());
+        (label, item_style)
+    });
     for _ in drawn..tree_expected {
         if let Some(y) = visible_row(rect, scroll, *row_index) {
-            grid.put_clipped(rect.x, y, connector, connector_style, rect.width);
+            if let Some((label, item_style)) = &fallback_error {
+                let segments = [
+                    Segment::new(connector, connector_style),
+                    Segment::new(label.as_str(), *item_style),
+                ];
+                put_segments(grid, rect.x, y, rect.width, &segments);
+            } else {
+                grid.put_clipped(rect.x, y, connector, connector_style, rect.width);
+            }
         }
         *row_index += 1;
     }
@@ -406,67 +433,9 @@ pub(crate) fn draw_body_animated(
     }
 }
 
-/// 综合工具调用状态与后台进程/子 agent 实时状态，得到用于组头聚合的有效状态。
+/// 严格返回工具调用自身的结算状态：已完成的工具禁止随事后子代理或后台进程状态回写变色。
 pub(crate) fn effective_status(call: &ToolCallView) -> ToolStatus {
-    if matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted) {
-        return call.status;
-    }
-    match call.detail.as_deref() {
-        Some(ToolDetailView::Command(view)) => process_effective_status(view.state, call.status),
-        Some(ToolDetailView::Interaction(view)) => {
-            process_effective_status(view.state, call.status)
-        }
-        Some(ToolDetailView::Subagent(view)) if call.name == "spawn_agent" => {
-            match view.agent_status.as_deref() {
-                Some("failed") => ToolStatus::Failed,
-                Some("blocked" | "interrupted") => ToolStatus::Interrupted,
-                Some("cancelled") => ToolStatus::Cancelled,
-                _ => call.status,
-            }
-        }
-        Some(ToolDetailView::Hybrid(view))
-            if matches!(view.action.as_str(), "spawn" | "send" | "resume") =>
-        {
-            match view.status.as_deref() {
-                Some("failed") => ToolStatus::Failed,
-                Some("interrupted") => ToolStatus::Interrupted,
-                Some("cancelled") => ToolStatus::Cancelled,
-                _ => call.status,
-            }
-        }
-        _ => call.status,
-    }
-}
-
-fn process_effective_status(state: ProcessStateView, fallback: ToolStatus) -> ToolStatus {
-    if state.is_running() {
-        ToolStatus::Running
-    } else if matches!(state, ProcessStateView::TimedOut | ProcessStateView::Failed) {
-        ToolStatus::Failed
-    } else if matches!(state, ProcessStateView::Interrupted) {
-        ToolStatus::Interrupted
-    } else {
-        fallback
-    }
-}
-
-/// 组内最差状态：失败 > 中断 > 运行中 > 取消 > 完成。
-fn worst_status(calls: &[&ToolCallView]) -> ToolStatus {
-    calls
-        .iter()
-        .map(|call| effective_status(call))
-        .max_by_key(|status| status_rank(*status))
-        .unwrap_or(ToolStatus::Completed)
-}
-
-fn status_rank(status: ToolStatus) -> u8 {
-    match status {
-        ToolStatus::Failed => 5,
-        ToolStatus::Interrupted => 4,
-        ToolStatus::Running | ToolStatus::InputStreaming | ToolStatus::Pending => 3,
-        ToolStatus::Cancelled => 2,
-        ToolStatus::Completed => 1,
-    }
+    call.status
 }
 
 fn aggregate_status(calls: &[&ToolCallView]) -> Option<String> {
@@ -497,7 +466,7 @@ fn aggregate_status(calls: &[&ToolCallView]) -> Option<String> {
 fn aggregate_metric(calls: &[&ToolCallView]) -> Option<String> {
     if calls
         .iter()
-        .all(|call| matches!(call.name.as_str(), "edit" | "write"))
+        .all(|call| matches!(call.name.as_str(), "edit" | "apply_patch" | "write"))
     {
         return edit_write_metric(calls);
     }
@@ -605,29 +574,171 @@ mod tests {
     }
 
     #[test]
-    fn worst_status_prefers_failure_then_interruption_then_running() {
-        let statuses = [
-            ToolStatus::Completed,
-            ToolStatus::Running,
-            ToolStatus::Interrupted,
-            ToolStatus::Failed,
-        ];
-        let calls: Vec<ToolCallView> = statuses
-            .into_iter()
-            .map(|status| ToolCallView {
-                call_id: "c".into(),
-                name: "read".into(),
-                position: 0,
-                arguments_json: "{}".into(),
-                status,
-                summary: None,
-                error: None,
-                result_json: None,
-                detail: None,
-                model_output: None,
-            })
-            .collect();
-        let refs: Vec<&ToolCallView> = calls.iter().collect();
-        assert_eq!(worst_status(&refs), ToolStatus::Failed);
+    fn group_header_never_tints_red_or_yellow_on_failures() {
+        for status in [ToolStatus::Failed, ToolStatus::Interrupted] {
+            let mut failing = call_named("read");
+            failing.status = status;
+            let ok = call_named("read");
+            let segs = group_header(&[&ok, &failing], 2, GroupMode::List, 80, 0, false);
+            assert_eq!(segs[0].style, style::chat_step_mark_done());
+            assert_eq!(segs[1].style, style::chat_tool_verb());
+            assert_eq!(segs[2].style, style::agent_step_detail());
+        }
+    }
+
+    #[test]
+    fn group_header_uses_alive_mark_only_when_any_call_is_running() {
+        let mut failed = call_named("read");
+        failed.status = ToolStatus::Failed;
+        let mut running = call_named("read");
+        running.status = ToolStatus::Running;
+        let segs = group_header(&[&failed, &running], 2, GroupMode::List, 80, 0, false);
+        assert_eq!(segs[0].style, style::chat_step_mark_alive());
+        assert_eq!(segs[1].style, style::chat_tool_verb_running());
+    }
+
+    #[test]
+    fn apply_patch_matches_edit_group_key_verb_and_metric() {
+        let mut edit = call_named("edit");
+        edit.summary = Some(Box::new(crate::app::state::ToolSummary {
+            added: Some(2),
+            removed: Some(1),
+            ..Default::default()
+        }));
+        let mut patch = call_named("apply_patch");
+        patch.summary = Some(Box::new(crate::app::state::ToolSummary {
+            added: Some(3),
+            removed: Some(2),
+            ..Default::default()
+        }));
+        assert_eq!(group_key(&patch), group_key(&edit));
+        assert_eq!(display_verb(&patch), text::agent::VERB_TOOL_EDIT);
+        assert_eq!(aggregate_metric(&[&edit, &patch]).as_deref(), Some("+5 -3"));
+    }
+
+    #[test]
+    fn header_with_mark_unifies_lead_verb_and_status_styles() {
+        let completed = call_named("read");
+        for (mark, expected, expected_label) in [
+            (StepMark::Failed, style::agent_fail(), "failed"),
+            (StepMark::Interrupted, style::agent_warn(), "interrupted"),
+            (StepMark::Cancelled, style::muted(), "cancelled"),
+        ] {
+            let segs = super::super::header_with_mark(&completed, 80, 0, false, "Read", None, mark);
+            assert_eq!(segs.len(), 3, "{segs:?}");
+            assert_eq!(segs[0].style, expected);
+            assert_eq!(segs[1].style, expected);
+            assert_eq!(segs[2].style, expected);
+            assert!(segs[2].text.contains(expected_label), "{segs:?}");
+        }
+        let running = super::super::header_with_mark(
+            &completed,
+            80,
+            0,
+            false,
+            "Read",
+            Some("running".into()),
+            StepMark::Running,
+        );
+        assert_eq!(running[0].style, style::chat_step_mark_alive());
+        assert_eq!(running[1].style, style::chat_tool_verb_running());
+        assert_eq!(running[2].style, style::chat_step_label_alive());
+
+        let done = super::super::header_with_mark(
+            &completed,
+            80,
+            0,
+            false,
+            "Plan",
+            Some("1/3 completed".into()),
+            StepMark::Done,
+        );
+        assert_eq!(done[0].style, style::chat_step_mark_done());
+        assert_eq!(done[1].style, style::chat_tool_verb());
+        assert_eq!(done[2].style, style::agent_step_detail());
+    }
+
+    #[test]
+    fn effective_status_freezes_completed_tools_despite_post_hoc_child_or_process_state() {
+        let mut spawn = call_named("spawn_agent");
+        spawn.status = ToolStatus::Completed;
+        spawn.detail = Some(Box::new(ToolDetailView::Subagent(
+            crate::app::state::SubagentDetailView {
+                role: Some(crate::chat::agent::AgentRole::Monitor),
+                nickname: Some("Euler".into()),
+                title: Some("sleep".into()),
+                task: None,
+                agent_id: Some("sub-1".into()),
+                agent_path: None,
+                agent_status: Some("cancelled".into()),
+                live_activity: None,
+                model_label: None,
+                fork_context: false,
+                targets: Vec::new(),
+                all: false,
+                mode: crate::chat::agent::WaitMode::All,
+                timeout_ms: None,
+                timed_out: false,
+                agents: Vec::new(),
+                report: None,
+                closed_status: None,
+            },
+        )));
+        assert_eq!(effective_status(&spawn), ToolStatus::Completed);
+
+        let mut cmd = call_named("exec_command");
+        cmd.status = ToolStatus::Completed;
+        cmd.detail = Some(Box::new(ToolDetailView::Command(
+            crate::app::state::CommandView {
+                process_session_id: Some(1),
+                command: "sleep 30".into(),
+                cwd: "/w".into(),
+                tty: false,
+                state: crate::app::state::ProcessStateView::Failed,
+                duration_ms: None,
+                output_preview: Vec::new(),
+                truncated: false,
+                dropped_bytes: 0,
+                output_tail: "err".into(),
+                started_at_ms: None,
+                ended_at_ms: None,
+            },
+        )));
+        assert_eq!(effective_status(&cmd), ToolStatus::Completed);
+    }
+
+    #[test]
+    fn smart_separator_omits_blank_bar_for_single_row_and_keeps_it_for_multi_row() {
+        let non_last = GroupSlot { index: 0, count: 2 };
+        let last = GroupSlot { index: 1, count: 2 };
+        let single = call_named("read");
+        assert_eq!(body_tree_rows(&single, 80, Folds::default()), 1);
+        assert_eq!(body_rows(&single, 80, Folds::default(), non_last), 1);
+        assert_eq!(body_rows(&single, 80, Folds::default(), last), 1);
+
+        let mut multi = call_named("exec_command");
+        multi.detail = Some(Box::new(ToolDetailView::Command(
+            crate::app::state::CommandView {
+                process_session_id: Some(1),
+                command: "cargo test".into(),
+                cwd: "/w".into(),
+                tty: false,
+                state: crate::app::state::ProcessStateView::Exited { code: Some(0) },
+                duration_ms: Some(100),
+                output_preview: Vec::new(),
+                truncated: false,
+                dropped_bytes: 0,
+                output_tail: "ok\n".into(),
+                started_at_ms: None,
+                ended_at_ms: None,
+            },
+        )));
+        let tree_rows = body_tree_rows(&multi, 80, Folds::default());
+        assert!(tree_rows >= 2, "multi-row command tree: {tree_rows}");
+        assert_eq!(
+            body_rows(&multi, 80, Folds::default(), non_last),
+            tree_rows + 1
+        );
+        assert_eq!(body_rows(&multi, 80, Folds::default(), last), tree_rows);
     }
 }

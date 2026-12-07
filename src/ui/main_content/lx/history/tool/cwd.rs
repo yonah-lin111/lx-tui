@@ -1,16 +1,17 @@
-//! `change_directory` 工具卡片：`■ Change directory` + 直角树体直接展示 `reason` / `from` / `to`。
+//! `change_directory` 工具卡片：`■ Change directory` + 直角树体展示 `from → to` 与可选 `reason`。
 //!
 //! ```text
 //! ■ Change directory
-//!   ├─ reason: fix workspace test
-//!   ├─ from: ~/projects/lx-tui
-//!   └─ to: ~/projects/opencode-v2
+//!   ├─ ~/projects/lx-tui → ~/projects/opencode-v2
+//!   └─ reason: fix workspace test
 //! ```
 //!
 //! - 不纳入折叠摘要组、不参与同名合并分组，也不折叠隐藏详情；
-//! - 标题行只保留方块、动词与可选状态（`· already in directory` / `· running` / `· failed`）；
-//! - 工具名称下方首行优先展示 `reason:`（若存在），仅 `reason` 行使用浅黄 `style::chat_tool_param()`，
-//!   `from:` 与 `to:` 使用 `style::muted()`，由 [`tree::layout`] 统一处理宽字符折行与连接符。
+//! - 标题保持纯净 `■ Change directory`（运行中附 `· running`、失败/中断/取消由 `header_with_mark` 附带状态）；
+//! - 正常变更：`├─ ~/from → ~/to`（`chat_tool_param()`）+ 可选 `└─ reason: <reason>`（`muted()`）；
+//! - 未变更：`└─ ~/to (already in directory)`（+ 可选 `reason:`）；
+//! - 失败/中断：`└─ ~/to — <error>`（若目标已知）或 `└─ <error>`；
+//! - 详情就绪前兜底：`└─ → ~/target`（+ 可选 `reason:`）。
 
 use std::path::Path;
 
@@ -22,8 +23,8 @@ use crate::ui::{style, text};
 use super::super::{Grid, visible_row};
 use super::tree::{self, Node, Section};
 use super::{
-    MAX_FALLBACK_PARSE_BYTES, Segment, TEXT_SAMPLE_CHARS, header_with_verb, put_segments,
-    single_line, title_rows,
+    MAX_FALLBACK_PARSE_BYTES, Segment, TEXT_SAMPLE_CHARS, file_summary, header_with_verb,
+    put_segments, single_line, title_rows,
 };
 
 fn abbreviate_str(raw: &str) -> String {
@@ -44,22 +45,31 @@ fn raw_arg_field(arguments_json: &str, key: &str) -> Option<String> {
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
+fn target_fallback(call: &ToolCallView) -> Option<String> {
+    if let Some(ToolDetailView::Cwd(view)) = call.detail.as_deref() {
+        let to = abbreviate_str(&view.to);
+        if !to.is_empty() {
+            return Some(to);
+        }
+    }
+    raw_arg_field(&call.arguments_json, "directory")
+        .or_else(|| {
+            call.summary
+                .as_deref()
+                .and_then(|summary| summary.path.as_deref())
+                .map(|path| single_line(path, TEXT_SAMPLE_CHARS))
+                .filter(|path| !path.is_empty())
+        })
+        .map(|path| abbreviate_str(&path))
+        .filter(|path| !path.is_empty())
+}
+
 fn header_status(call: &ToolCallView) -> Option<String> {
     if matches!(
         call.status,
-        ToolStatus::InputStreaming
-            | ToolStatus::Pending
-            | ToolStatus::Running
-            | ToolStatus::Cancelled
-            | ToolStatus::Failed
-            | ToolStatus::Interrupted
+        ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running
     ) {
         return Some(text::tool_status_label(call.status).to_string());
-    }
-    if let Some(ToolDetailView::Cwd(view)) = call.detail.as_deref()
-        && !view.changed
-    {
-        return Some(text::agent::CWD_TOOL_UNCHANGED.to_string());
     }
     None
 }
@@ -80,19 +90,44 @@ fn header_segments(
     )
 }
 
-fn body_nodes(call: &ToolCallView) -> Vec<Node> {
+fn body_nodes(call: &ToolCallView, width: u16) -> Vec<Node> {
     if matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted) {
-        return call
+        let target = target_fallback(call);
+        let error = call
             .error
             .as_deref()
             .map(|error| single_line(error, TEXT_SAMPLE_CHARS))
-            .filter(|error| !error.is_empty())
-            .map(|error| Node::text(error, style::text()))
-            .into_iter()
-            .collect();
+            .filter(|error| !error.is_empty());
+        let body_width = tree::content_width(width);
+        return match (target, error) {
+            (Some(target), Some(err)) => {
+                vec![file_summary::target_error_node(
+                    &target, &err, body_width, true,
+                )]
+            }
+            (None, Some(err)) => vec![Node::text(err, style::text())],
+            (Some(target), None) => vec![Node::text(target, style::chat_tool_param())],
+            (None, None) => Vec::new(),
+        };
     }
+
     if let Some(ToolDetailView::Cwd(view)) = call.detail.as_deref() {
-        let mut nodes = Vec::with_capacity(3);
+        let mut nodes = Vec::with_capacity(2);
+        if view.changed {
+            nodes.push(Node::new(vec![
+                Segment::new(abbreviate_str(&view.from), style::chat_tool_param()),
+                Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::accent()),
+                Segment::new(abbreviate_str(&view.to), style::chat_tool_param()),
+            ]));
+        } else {
+            nodes.push(Node::new(vec![
+                Segment::new(abbreviate_str(&view.to), style::chat_tool_param()),
+                Segment::new(
+                    format!(" ({})", text::agent::CWD_TOOL_UNCHANGED),
+                    style::agent_step_detail(),
+                ),
+            ]));
+        }
         if let Some(reason) = view
             .reason
             .as_deref()
@@ -101,48 +136,25 @@ fn body_nodes(call: &ToolCallView) -> Vec<Node> {
         {
             nodes.push(Node::text(
                 format!("{} {reason}", text::agent::CWD_TOOL_REASON_LABEL),
-                style::chat_tool_param(),
+                style::muted(),
             ));
         }
-        nodes.push(Node::text(
-            format!(
-                "{} {}",
-                text::agent::CWD_TOOL_FROM_LABEL,
-                abbreviate_str(&view.from)
-            ),
-            style::muted(),
-        ));
-        nodes.push(Node::text(
-            format!(
-                "{} {}",
-                text::agent::CWD_TOOL_TO_LABEL,
-                abbreviate_str(&view.to)
-            ),
-            style::muted(),
-        ));
         return nodes;
     }
 
     let mut nodes = Vec::with_capacity(2);
+    if let Some(target) = target_fallback(call) {
+        nodes.push(Node::new(vec![
+            Segment::new(
+                format!("{} ", text::agent::FILE_DIFF_MOVE_SEP.trim()),
+                style::accent(),
+            ),
+            Segment::new(target, style::chat_tool_param()),
+        ]));
+    }
     if let Some(reason) = raw_arg_field(&call.arguments_json, "reason") {
         nodes.push(Node::text(
             format!("{} {reason}", text::agent::CWD_TOOL_REASON_LABEL),
-            style::chat_tool_param(),
-        ));
-    }
-    if let Some(target) = raw_arg_field(&call.arguments_json, "directory")
-        .or_else(|| {
-            call.summary
-                .as_deref()
-                .and_then(|summary| summary.path.as_deref())
-                .map(|path| single_line(path, TEXT_SAMPLE_CHARS))
-                .filter(|path| !path.is_empty())
-        })
-        .map(|path| abbreviate_str(&path))
-        .filter(|path| !path.is_empty())
-    {
-        nodes.push(Node::text(
-            format!("{} {target}", text::agent::CWD_TOOL_TO_LABEL),
             style::muted(),
         ));
     }
@@ -150,7 +162,7 @@ fn body_nodes(call: &ToolCallView) -> Vec<Node> {
 }
 
 fn tree_layout(call: &ToolCallView, width: u16) -> tree::Layout {
-    let nodes = body_nodes(call);
+    let nodes = body_nodes(call, width);
     if nodes.is_empty() {
         tree::layout(&[], width)
     } else {

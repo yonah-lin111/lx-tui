@@ -363,9 +363,9 @@ fn clean_curdir_components(path: &Path) -> PathBuf {
     clean
 }
 
-/// 抽取 `write` / `edit` 调用涉及的全部目标路径（相对路径按 `cwd` 解析）。
+/// 抽取 `write` / `edit` / `apply_patch` 调用涉及的全部目标路径（相对路径按 `cwd` 解析）。
 ///
-/// 若工具非 `write`/`edit`、参数畸形、或包含 `..` 路径回退，返回 `None`，
+/// 若工具非写/编辑工具、参数畸形、或包含 `..` 路径回退，返回 `None`，
 /// 让后续工具自身或 `sandbox_gate` 按既定错误口径处理。
 pub(crate) fn extract_write_or_edit_targets(
     tool_name: &str,
@@ -380,74 +380,127 @@ pub(crate) fn extract_write_or_edit_targets(
             let _expected = args.optional_str("read_version").ok()?;
             Some(vec![resolve_lexical_target(cwd, raw_path)?])
         }
+        "apply_patch" => extract_patch_targets(arguments_json, cwd),
         "edit" => {
-            let args = Args::parse(arguments_json, &["patch", "read_versions"]).ok()?;
-            let patch_text = args.required_text("patch").ok()?;
-            let _versions = args.optional_string_map("read_versions").ok()?;
-            let hunks = patch::parse(patch_text).ok()?;
-            let mut targets = Vec::with_capacity(hunks.len());
-            for hunk in &hunks {
-                targets.push(resolve_lexical_target(cwd, &hunk.path().to_string_lossy())?);
-                if let Some(move_to) = hunk.move_to() {
-                    targets.push(resolve_lexical_target(cwd, &move_to.to_string_lossy())?);
+            if json_object_has_key(arguments_json, "patch") {
+                extract_patch_targets(arguments_json, cwd)
+            } else {
+                let args = Args::parse(
+                    arguments_json,
+                    &[
+                        "path",
+                        "old_string",
+                        "new_string",
+                        "replace_all",
+                        "read_version",
+                    ],
+                )
+                .ok()?;
+                let raw_path = args.required_str("path").ok()?;
+                let old_string = args.required_text("old_string").ok()?;
+                if old_string.is_empty() {
+                    return None;
                 }
+                let _new_string = args.required_text("new_string").ok()?;
+                let _replace_all = args.optional_bool("replace_all").ok()?;
+                let _expected = args.optional_str("read_version").ok()?;
+                Some(vec![resolve_lexical_target(cwd, raw_path)?])
             }
-            Some(targets)
         }
         _ => None,
     }
 }
 
-/// 在工作目录从 `old_cwd` 自动切换到 `new_cwd` 后，重定位 `write` / `edit` 参数中的相对路径，
-/// 避免切换后路径按 `new_cwd` 二次拼接，并同步改写 `edit.read_versions` 的键以保证 CAS 命中。
+fn json_object_has_key(arguments_json: &str, key: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(arguments_json.trim())
+        .ok()
+        .is_some_and(|val| val.as_object().is_some_and(|obj| obj.contains_key(key)))
+}
+
+fn extract_patch_targets(arguments_json: &str, cwd: &Path) -> Option<Vec<PathBuf>> {
+    let args = Args::parse(arguments_json, &["patch", "read_versions"]).ok()?;
+    let patch_text = args.required_text("patch").ok()?;
+    let _versions = args.optional_string_map("read_versions").ok()?;
+    let hunks = patch::parse(patch_text).ok()?;
+    let mut targets = Vec::with_capacity(hunks.len());
+    for hunk in &hunks {
+        targets.push(resolve_lexical_target(cwd, &hunk.path().to_string_lossy())?);
+        if let Some(move_to) = hunk.move_to() {
+            targets.push(resolve_lexical_target(cwd, &move_to.to_string_lossy())?);
+        }
+    }
+    Some(targets)
+}
+
+/// 在工作目录从 `old_cwd` 自动切换到 `new_cwd` 后，重定位 `write` / `edit` / `apply_patch`
+/// 参数中的相对路径，避免切换后路径按 `new_cwd` 二次拼接，并同步改写 `read_versions` 的键以保证 CAS 命中。
 pub(crate) fn relocate_write_or_edit_arguments(
     tool_name: &str,
     arguments_json: &str,
     old_cwd: &Path,
     new_cwd: &Path,
 ) -> Option<String> {
-    let serde_json::Value::Object(mut obj) =
+    let serde_json::Value::Object(obj) =
         serde_json::from_str::<serde_json::Value>(arguments_json).ok()?
     else {
         return None;
     };
     match tool_name {
-        "write" => {
-            let raw_path = obj.get("path")?.as_str()?;
-            let relocated = relocate_raw_path(raw_path, old_cwd, new_cwd)?;
-            obj.insert("path".to_string(), serde_json::Value::String(relocated));
-            serde_json::to_string(&serde_json::Value::Object(obj)).ok()
-        }
+        "write" => relocate_single_path_arg(obj, old_cwd, new_cwd),
+        "apply_patch" => relocate_patch_arg(obj, old_cwd, new_cwd),
         "edit" => {
-            let patch_text = obj.get("patch")?.as_str()?.to_string();
-            let _ = patch::parse(&patch_text).ok()?;
-            let relocated_patch = relocate_patch_paths(&patch_text, old_cwd, new_cwd)?;
-            obj.insert(
-                "patch".to_string(),
-                serde_json::Value::String(relocated_patch),
-            );
-            if let Some(versions_val) = obj.get("read_versions").cloned() {
-                match versions_val {
-                    serde_json::Value::Null => {}
-                    serde_json::Value::Object(map) => {
-                        let mut relocated_map = serde_json::Map::with_capacity(map.len());
-                        for (raw_key, val) in map {
-                            let token = val.as_str()?.to_string();
-                            let next_key = relocate_raw_path(&raw_key, old_cwd, new_cwd)?;
-                            relocated_map.insert(next_key, serde_json::Value::String(token));
-                        }
-                        obj.insert(
-                            "read_versions".to_string(),
-                            serde_json::Value::Object(relocated_map),
-                        );
-                    }
-                    _ => return None,
-                }
+            if obj.contains_key("patch") {
+                relocate_patch_arg(obj, old_cwd, new_cwd)
+            } else {
+                relocate_single_path_arg(obj, old_cwd, new_cwd)
             }
-            serde_json::to_string(&serde_json::Value::Object(obj)).ok()
         }
         _ => None,
     }
+}
+
+fn relocate_single_path_arg(
+    mut obj: serde_json::Map<String, serde_json::Value>,
+    old_cwd: &Path,
+    new_cwd: &Path,
+) -> Option<String> {
+    let raw_path = obj.get("path")?.as_str()?;
+    let relocated = relocate_raw_path(raw_path, old_cwd, new_cwd)?;
+    obj.insert("path".to_string(), serde_json::Value::String(relocated));
+    serde_json::to_string(&serde_json::Value::Object(obj)).ok()
+}
+
+fn relocate_patch_arg(
+    mut obj: serde_json::Map<String, serde_json::Value>,
+    old_cwd: &Path,
+    new_cwd: &Path,
+) -> Option<String> {
+    let patch_text = obj.get("patch")?.as_str()?.to_string();
+    let _ = patch::parse(&patch_text).ok()?;
+    let relocated_patch = relocate_patch_paths(&patch_text, old_cwd, new_cwd)?;
+    obj.insert(
+        "patch".to_string(),
+        serde_json::Value::String(relocated_patch),
+    );
+    if let Some(versions_val) = obj.get("read_versions").cloned() {
+        match versions_val {
+            serde_json::Value::Null => {}
+            serde_json::Value::Object(map) => {
+                let mut relocated_map = serde_json::Map::with_capacity(map.len());
+                for (raw_key, val) in map {
+                    let token = val.as_str()?.to_string();
+                    let next_key = relocate_raw_path(&raw_key, old_cwd, new_cwd)?;
+                    relocated_map.insert(next_key, serde_json::Value::String(token));
+                }
+                obj.insert(
+                    "read_versions".to_string(),
+                    serde_json::Value::Object(relocated_map),
+                );
+            }
+            _ => return None,
+        }
+    }
+    serde_json::to_string(&serde_json::Value::Object(obj)).ok()
 }
 
 fn relocate_patch_paths(patch_text: &str, old_cwd: &Path, new_cwd: &Path) -> Option<String> {

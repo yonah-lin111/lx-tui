@@ -205,6 +205,13 @@ impl AgentTools {
         self
     }
 
+    /// 异步冷启动短等拿到新快照后原地替换本轮 MCP 快照。
+    pub fn set_mcp_snapshot(&mut self, snapshot: Arc<crate::mcp::McpToolSnapshot>) {
+        if let Some(runtime) = &mut self.mcp {
+            runtime.snapshot = snapshot;
+        }
+    }
+
     /// MCP 工具：按冻结快照反查 server / 原始工具名并调用。
     async fn execute_mcp(
         &self,

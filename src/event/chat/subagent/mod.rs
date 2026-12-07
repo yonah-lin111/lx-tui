@@ -22,6 +22,8 @@ pub(crate) mod snapshot;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_reliability;
+#[cfg(test)]
 mod tests_sandbox;
 #[cfg(test)]
 mod tests_wait_filter;
@@ -40,13 +42,15 @@ pub(crate) use launch::{
     sweep_session_subagent_state,
 };
 #[cfg(test)]
+pub(crate) use lifecycle::cancel_for_session;
+pub(crate) use lifecycle::projected_agent_status;
+#[cfg(test)]
 pub(crate) use lifecycle::stop_subagents_by_user;
-pub(crate) use lifecycle::{cancel_for_session, projected_agent_status};
+#[cfg(test)]
+pub(crate) use settle::drain_reports;
 #[cfg(test)]
 pub(crate) use settle::finish_subagent;
-pub(crate) use settle::{
-    drain_reports, finish_subagent_with_billing, handle_subagent_auto_compact,
-};
+pub(crate) use settle::{finish_subagent_with_billing, handle_subagent_auto_compact};
 #[allow(unused_imports)]
 pub(crate) use snapshot::{
     MAX_SNAPSHOT_SUBAGENT_BYTES, MAX_SNAPSHOT_SUBAGENTS, known_subagent_lines,
@@ -60,7 +64,7 @@ pub(crate) use wait::settle_wait;
 use crate::app::state::RequestKey;
 use crate::chat::agent::{
     AgentListItemView, AgentRole, FINISHED_CODE, INPUT_NOT_FOUND_CODE, NOT_FOUND_CODE,
-    SubagentInputItem, SubagentOp, SubagentOutcome, WaitMode, is_strict_descendant_path,
+    SubagentInputItem, SubagentOp, SubagentOutcome, is_strict_descendant_path,
     path_matches_caller_prefix,
 };
 use crate::db::chat::{SubagentQueueState, SubagentRecord};
@@ -283,7 +287,7 @@ pub(crate) fn handle_subagent_op_with_call(
             timeout_ms,
         } => {
             let all = targets.is_empty();
-            let auto_continue = mode == WaitMode::All;
+            let auto_continue = false;
             wait::wait(
                 state,
                 streams,
@@ -341,7 +345,8 @@ fn interrupt(
         .any(|handle| handle.agent_id == canonical_id && handle.status == STATUS_RUNNING);
     let target_resumed = streams.resumed_subagents.contains(&canonical_id);
     let descendant_running = streams.subagents.values().any(|handle| {
-        handle.status == STATUS_RUNNING
+        handle.root_session == tree.root_session
+            && handle.status == STATUS_RUNNING
             && is_strict_descendant_path(&record.agent_path, &handle.agent_path)
     });
     if !target_running && !target_resumed && !descendant_running {
@@ -353,7 +358,10 @@ fn interrupt(
     let mut previous_status = None;
     let mut cancelled_keys = Vec::new();
     for handle in streams.subagents.values_mut() {
-        if handle.status != STATUS_RUNNING || !subtree.contains(&handle.agent_path) {
+        if handle.root_session != tree.root_session
+            || handle.status != STATUS_RUNNING
+            || !subtree.contains(&handle.agent_path)
+        {
             continue;
         }
         streams.paused_by_interrupt.insert(handle.agent_id.clone());
@@ -432,7 +440,8 @@ fn close(
     let idle = streams.resumed_subagents.contains(&canonical_id);
     // 目标句柄可能已结算，但严格后代仍在跑：仍要级联关闭，不能直接报 FINISHED。
     let running_descendants = streams.subagents.values().any(|handle| {
-        handle.status == STATUS_RUNNING
+        handle.root_session == tree.root_session
+            && handle.status == STATUS_RUNNING
             && is_strict_descendant_path(&record.agent_path, &handle.agent_path)
     });
     if handle_status.is_none() && !idle && !running_descendants {
@@ -445,8 +454,9 @@ fn close(
     // 级联：目标自身及其所有存活后代都标记「关闭不产报告」并取消在途轮次。
     let mut cancelled_keys = Vec::new();
     for handle in streams.subagents.values_mut() {
-        if !subtree.contains(&handle.agent_path)
-            && !is_strict_descendant_path(&record.agent_path, &handle.agent_path)
+        if handle.root_session != tree.root_session
+            || (!subtree.contains(&handle.agent_path)
+                && !is_strict_descendant_path(&record.agent_path, &handle.agent_path))
         {
             continue;
         }
@@ -461,13 +471,24 @@ fn close(
         });
         let _ = handle.cancel.send(true);
     }
-    wake_subagent_approvals(state, streams, cancelled_keys);
     let targets: Vec<SubagentRecord> = tree
         .records
         .iter()
         .filter(|candidate| subtree.contains(&candidate.agent_path))
         .cloned()
         .collect();
+    // 立即终止被关闭子树内所有子代理的在途后台进程，让阻塞中的 `write_stdin` 毫秒级解除阻塞并清理孤儿进程。
+    let mut shutdown_sessions: Vec<String> = cancelled_keys
+        .iter()
+        .map(|child_key| child_key.session.clone())
+        .collect();
+    for agent in &targets {
+        if !shutdown_sessions.contains(&agent.child_session_id) {
+            shutdown_sessions.push(agent.child_session_id.clone());
+        }
+    }
+    wake_subagent_approvals(state, streams, cancelled_keys);
+    lifecycle::shutdown_child_processes(streams, &shutdown_sessions);
     for agent in &targets {
         let _ = database.close_idle_subagent(&workspace, &agent.parent_session_id, &agent.agent_id);
         streams.resumed_subagents.remove(&agent.agent_id);
@@ -480,7 +501,7 @@ fn close(
         if let Some(pane) = state.pane_mut_anywhere(key.pane)
             && let Some(run) = pane.lx.agents.by_agent_mut(&agent.agent_id)
         {
-            if run.status == STATUS_IDLE {
+            if matches!(run.status.as_str(), STATUS_IDLE | STATUS_RUNNING) {
                 run.status = STATUS_CANCELLED.to_string();
             }
             run.has_undelivered_report = false;
@@ -859,43 +880,13 @@ pub fn apply_subagent_effects(
                 session_id,
                 agent_id,
             } => {
-                changed |= match agent_id.as_deref() {
-                    Some(id) => {
-                        let target_path = state
-                            .all_pane_ids()
-                            .into_iter()
-                            .find(|pane| {
-                                state
-                                    .pane_anywhere(*pane)
-                                    .and_then(|target| target.lx.chat.session_id.as_deref())
-                                    == Some(session_id.as_str())
-                            })
-                            .and_then(|pane| workspace_for_pane(state, pane))
-                            .zip(persistence.database())
-                            .and_then(|(workspace, database)| {
-                                let tree =
-                                    runner::load_subagent_tree(database, &workspace, &session_id);
-                                runner::resolve_tree_target(&tree, id)
-                                    .map(|record| record.agent_path.clone())
-                            });
-                        cancel_for_session(streams, &session_id, Some(id), target_path.as_deref())
-                    }
-                    None => {
-                        // 停全部：优先按窗格所属根会话树级联；找不到窗格时退回在册句柄。
-                        let pane = state.all_pane_ids().into_iter().find(|pane| {
-                            state
-                                .pane_anywhere(*pane)
-                                .and_then(|target| target.lx.chat.session_id.as_deref())
-                                == Some(session_id.as_str())
-                        });
-                        match pane {
-                            Some(pane) => {
-                                stop_all_subagents_for_pane(state, streams, persistence, pane) > 0
-                            }
-                            None => cancel_for_session(streams, &session_id, None, None),
-                        }
-                    }
-                };
+                changed |= lifecycle::apply_cancel_subagents(
+                    state,
+                    streams,
+                    persistence,
+                    &session_id,
+                    agent_id.as_deref(),
+                );
             }
             Effect::StopSubagentsByUser {
                 session_id,
@@ -910,7 +901,8 @@ pub fn apply_subagent_effects(
                 );
             }
             Effect::DrainSubagentReports { pane } => {
-                changed |= drain_reports(state, persistence, pane);
+                changed |=
+                    settle::drain_reports_with_streams(state, Some(streams), persistence, pane);
             }
             Effect::SendSubagentUserInput {
                 pane,

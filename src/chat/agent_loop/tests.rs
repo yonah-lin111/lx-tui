@@ -18,6 +18,7 @@ use crate::chat::tools::{self, ToolContext, ToolErrorCode};
 mod ask_turn;
 mod context;
 mod cwd_switch;
+mod doom_loop;
 mod hooks;
 mod hybrid;
 mod limits;

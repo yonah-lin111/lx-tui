@@ -70,6 +70,10 @@ fn tool_matcher_candidates_support_lx_canonical_and_claude_codex_aliases() {
     let apply_patch = HookMatcher::parse(Some("apply_patch")).expect("patch");
     assert!(apply_patch.matches_any(&tool_matcher_candidates("edit")));
     assert!(apply_patch.matches_any(&tool_matcher_candidates("write")));
+    assert!(apply_patch.matches_any(&tool_matcher_candidates("apply_patch")));
+
+    let edit_matcher = HookMatcher::parse(Some("Edit|edit")).expect("edit matcher");
+    assert!(edit_matcher.matches_any(&tool_matcher_candidates("apply_patch")));
 
     let grep = HookMatcher::parse(Some("Grep|Glob")).expect("grep");
     assert!(grep.matches_any(&tool_matcher_candidates("search")));

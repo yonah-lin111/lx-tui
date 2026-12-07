@@ -344,7 +344,11 @@ impl ChatRequest {
             return std::borrow::Cow::Borrowed(self.tools.as_slice());
         }
         match self.tools_surface() {
-            Some(surface) => std::borrow::Cow::Owned(crate::chat::tools::builtin_tools(surface)),
+            Some(surface) => std::borrow::Cow::Owned(crate::chat::tools::builtin_tools_for_model(
+                surface,
+                None,
+                Some((&self.model.provider, &self.model.model)),
+            )),
             None => std::borrow::Cow::Borrowed(&[]),
         }
     }

@@ -62,26 +62,7 @@ static TOOLS: [ToolSpec; 20] = [
          the sentence or clause — never use bare URLs and never collect links at the end of the message.",
         web_search_parameters,
     ),
-    ToolSpec::new(
-        "edit",
-        "Apply a structured patch to one or more files. The patch text must start with \
-         `*** Begin Patch` and end with `*** End Patch` and may contain `*** Add File:`, \
-         `*** Update File:` (optionally followed by `*** Move to:`), `@@` context blocks \
-         with `-`/`+`/space prefixed lines, `*** Delete File:` hunks and a trailing \
-         `*** End of File` marker that pins a block to the end of the file. Context lines \
-         must match the current file uniquely; otherwise the whole tool call fails. \
-         Order `@@` hunks within a file top-to-bottom, and use one `*** Update File:` block per file path. \
-         A block with only `+` lines inserts right after its `@@ <context>` line, or at \
-         the end of the file when there is no context line. `*** Move to:` refuses an \
-         existing destination. Multiple files may be partially applied; the result lists \
-         every file that was actually changed. Existing files in the patch (Update/Delete/Move \
-         source) must have been read or written in this session and remain unchanged on disk \
-         (`read_versions` is optional). \
-         Target files must belong to the active session working directory/checkout (separate \
-         git worktrees such as `.worktrees/<name>` are distinct workspaces); call \
-         `change_directory` first when modifying files in another workspace.",
-        edit_parameters,
-    ),
+    edit_replace_spec(),
     ToolSpec::new(
         "write",
         "Create a file or replace its entire UTF-8 text content. `content` is the \
@@ -178,6 +159,71 @@ pub fn available_tools() -> &'static [ToolSpec] {
     &TOOLS
 }
 
+/// Determine whether the active model prefers the `apply_patch` (`*** Begin Patch`) surface.
+///
+/// Enabled for OpenAI GPT-5 / Codex family models (`gpt-5`, `codex`);
+/// Gemini, Claude, DeepSeek, and all other models default to `edit(path, old_string, new_string)`.
+pub fn uses_patch_edit_surface(provider: Option<&str>, model_id: Option<&str>) -> bool {
+    let Some(model) = model_id.map(str::trim).filter(|m| !m.is_empty()) else {
+        return false;
+    };
+    let lower = model.to_ascii_lowercase();
+    let is_openai_family = provider
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|p| p.contains("openai") || p.contains("codex"))
+        || lower.starts_with("gpt-")
+        || lower.contains("/gpt-")
+        || lower.contains("codex");
+    if !is_openai_family {
+        return false;
+    }
+    lower.contains("codex") || lower.contains("gpt-5")
+}
+
+/// Exact/tolerant string-replacement `edit` tool specification (default for general models).
+pub const fn edit_replace_spec() -> ToolSpec {
+    ToolSpec::new(
+        "edit",
+        "Edit an existing UTF-8 text file by replacing `old_string` with `new_string`. \
+         You must read (or write) the file in this session before editing it (`read_version` \
+         is optional; the session tracks read/written versions automatically). \
+         Copy `old_string` verbatim from the file (preserve indentation and omit line-number \
+         prefixes such as `1: ` from `read` output). When `replace_all` is false (default), \
+         `old_string` must match uniquely; provide enough surrounding lines to disambiguate, \
+         or set `replace_all` to true to replace every occurrence. Target files must belong \
+         to the active session working directory/checkout (separate git worktrees such as \
+         `.worktrees/<name>` are distinct workspaces); call `change_directory` first when \
+         modifying files in another workspace.",
+        edit_replace_parameters,
+    )
+}
+
+/// Structured multi-file patch tool specification (routed to GPT-5 / Codex models).
+pub const fn apply_patch_spec() -> ToolSpec {
+    ToolSpec::new(
+        "apply_patch",
+        "Apply a structured patch to one or more files. The patch must start with \
+         `*** Begin Patch` and end with `*** End Patch`, using `*** Add File:`, \
+         `*** Update File:` (optionally followed by `*** Move to:`), `*** Delete File:`, \
+         and `@@` hunk blocks with `-`/`+`/space prefixed lines (plus optional trailing \
+         `*** End of File`). Standard unified diff `@@ -old,len +new,len @@ [context]` \
+         headers are also accepted. Minimal example:\n\
+         *** Begin Patch\n\
+         *** Update File: src/file.rs\n\
+         @@\n\
+         -old line\n\
+         +new line\n\
+         *** End Patch\n\
+         Context lines must match uniquely unless disambiguated by a unified diff line hint. \
+         Existing files (Update/Delete/Move source) must have been read or written in this \
+         session with no external changes since (`read_versions` is optional). Target files \
+         must belong to the active session working directory/checkout (separate git worktrees \
+         such as `.worktrees/<name>` are distinct workspaces); call `change_directory` first \
+         when modifying files in another workspace.",
+        apply_patch_parameters,
+    )
+}
+
 /// 按工具面过滤：顺序跟随 [`TOOLS`]，集合等于 `surface.names()`。
 ///
 /// 过滤只按名字集合进行，`ToolSurface::ExecutorCoordinator`（未达深度上限的实现者）
@@ -202,7 +248,28 @@ pub fn builtin_tools_with_subagents(
     surface: crate::chat::agent::ToolSurface,
     subagents: Option<&crate::config::subagents::SubagentsSection>,
 ) -> Vec<super::types::ToolDecl> {
-    let mut decls = builtin_tools(surface);
+    builtin_tools_for_model(surface, subagents, None)
+}
+
+/// 内置工具的本轮声明（按 `(provider, model_id)` 为当前模型路由 `edit` 或 `apply_patch`）。
+pub fn builtin_tools_for_model(
+    surface: crate::chat::agent::ToolSurface,
+    subagents: Option<&crate::config::subagents::SubagentsSection>,
+    model: Option<(&str, &str)>,
+) -> Vec<super::types::ToolDecl> {
+    let use_patch = model.is_some_and(|(provider, model_id)| {
+        uses_patch_edit_surface(Some(provider), Some(model_id))
+    });
+    let mut decls: Vec<super::types::ToolDecl> = tools_for(surface)
+        .into_iter()
+        .map(|spec| {
+            if use_patch && spec.name == "edit" {
+                super::types::ToolDecl::from(&apply_patch_spec())
+            } else {
+                super::types::ToolDecl::from(spec)
+            }
+        })
+        .collect();
     if let Some(subagents) = subagents {
         for decl in &mut decls {
             super::subagent::enrich_spawn_tool_decl(decl, subagents);
@@ -268,11 +335,22 @@ pub fn turn_tools_with_subagents(
     mcp: &crate::mcp::McpToolSnapshot,
     subagents: Option<&crate::config::subagents::SubagentsSection>,
 ) -> Vec<super::types::ToolDecl> {
-    turn_tools_for_subagent(
+    turn_tools_with_subagents_for_model(surface, mcp, subagents, None)
+}
+
+/// 一轮的完整工具声明（支持按模型族选择 `edit` / `apply_patch` 并注入 `SubagentsSection`）。
+pub fn turn_tools_with_subagents_for_model(
+    surface: crate::chat::agent::ToolSurface,
+    mcp: &crate::mcp::McpToolSnapshot,
+    subagents: Option<&crate::config::subagents::SubagentsSection>,
+    model: Option<(&str, &str)>,
+) -> Vec<super::types::ToolDecl> {
+    turn_tools_for_subagent_model(
         surface,
         crate::config::subagents::RoleCapabilities::default(),
         mcp,
         subagents,
+        model,
     )
 }
 
@@ -284,7 +362,18 @@ pub fn turn_tools_with_hybrid(
     subagents: Option<&crate::config::subagents::SubagentsSection>,
     external_catalog: &[crate::chat::hybrid::ExternalAgentCatalogEntry],
 ) -> Vec<super::types::ToolDecl> {
-    let mut decls = turn_tools_with_subagents(surface, mcp, subagents);
+    turn_tools_with_hybrid_for_model(surface, mcp, subagents, external_catalog, None)
+}
+
+/// Hybrid 主轮的完整工具声明（支持按模型族选择 `edit` / `apply_patch`）。
+pub fn turn_tools_with_hybrid_for_model(
+    surface: crate::chat::agent::ToolSurface,
+    mcp: &crate::mcp::McpToolSnapshot,
+    subagents: Option<&crate::config::subagents::SubagentsSection>,
+    external_catalog: &[crate::chat::hybrid::ExternalAgentCatalogEntry],
+    model: Option<(&str, &str)>,
+) -> Vec<super::types::ToolDecl> {
+    let mut decls = turn_tools_with_subagents_for_model(surface, mcp, subagents, model);
     for decl in &mut decls {
         crate::chat::hybrid::schema::enrich_hybrid_tool_decl(decl, external_catalog);
     }
@@ -298,7 +387,18 @@ pub fn turn_tools_for_subagent(
     mcp: &crate::mcp::McpToolSnapshot,
     subagents: Option<&crate::config::subagents::SubagentsSection>,
 ) -> Vec<super::types::ToolDecl> {
-    let mut decls = builtin_tools_with_subagents(surface, subagents);
+    turn_tools_for_subagent_model(surface, capabilities, mcp, subagents, None)
+}
+
+/// 子 agent 轮次的完整工具声明（按模型族路由 `edit` / `apply_patch` 与 `RoleCapabilities` 裁剪）。
+pub fn turn_tools_for_subagent_model(
+    surface: crate::chat::agent::ToolSurface,
+    capabilities: crate::config::subagents::RoleCapabilities,
+    mcp: &crate::mcp::McpToolSnapshot,
+    subagents: Option<&crate::config::subagents::SubagentsSection>,
+    model: Option<(&str, &str)>,
+) -> Vec<super::types::ToolDecl> {
+    let mut decls = builtin_tools_for_model(surface, subagents, model);
     if !capabilities.allow_web_search {
         decls.retain(|decl| decl.name != "web_search");
     }
@@ -440,8 +540,39 @@ fn web_search_parameters() -> Value {
     })
 }
 
-/// `edit` 参数 schema：只有一个字符串字段 `patch`。
-fn edit_parameters() -> Value {
+/// `edit` 精确/宽容替换参数 schema。
+fn edit_replace_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "string",
+                "description": "Target file path; relative paths resolve against the current session working directory."
+            },
+            "old_string": {
+                "type": "string",
+                "description": "Exact text to find and replace. Preserve indentation and omit line-number prefixes such as `1: ` from `read` output."
+            },
+            "new_string": {
+                "type": "string",
+                "description": "Replacement text (must differ from `old_string`)."
+            },
+            "replace_all": {
+                "type": "boolean",
+                "description": "Replace every occurrence of `old_string` when true; when false (default), `old_string` must match uniquely."
+            },
+            "read_version": {
+                "type": "string",
+                "description": "Optional `file_version` token from `read`. The session tracks read/written versions automatically."
+            }
+        },
+        "required": ["path", "old_string", "new_string"],
+        "additionalProperties": false
+    })
+}
+
+/// `apply_patch` 参数 schema：`patch` 与可选 `read_versions`。
+fn apply_patch_parameters() -> Value {
     json!({
         "type": "object",
         "properties": {

@@ -39,6 +39,7 @@ use crate::db::chat::{ToolCallTicket, Usage};
 mod auto_compact;
 mod context;
 mod cwd_switch;
+mod doom_loop;
 pub use cwd_switch::{ChangeDirectoryHostOutcome, ChangeDirectoryTrigger};
 mod hooks;
 mod summary;
@@ -206,6 +207,12 @@ pub enum AgentHostRequest {
     },
 }
 
+async fn recv_or_cancel<T>(
+    receiver: oneshot::Receiver<Result<T, HostError>>,
+) -> Result<T, HostError> {
+    receiver.await.unwrap_or(Err(HostError::Cancelled))
+}
+
 /// loop 对事件层的依赖（持久化门槛 + 可见状态门槛）。
 ///
 /// 实现只能把请求转投唯一事件循环并等待 ack；loop 自身从不触碰 DB 或 `AppState`。
@@ -225,11 +232,7 @@ pub trait AgentHost: Send {
         async move {
             let (reply, receiver) = oneshot::channel();
             self.send(AgentHostRequest::BeginTool { call, reply });
-            match receiver.await {
-                Ok(result) => result,
-                // 事件循环已退出 / 回执通道被丢弃（窗格关闭、会话切换）：等价于取消。
-                Err(_) => Err(HostError::Cancelled),
-            }
+            recv_or_cancel(receiver).await
         }
     }
 
@@ -251,10 +254,7 @@ pub trait AgentHost: Send {
                 model_output,
                 reply,
             });
-            match receiver.await {
-                Ok(result) => result,
-                Err(_) => Err(HostError::Cancelled),
-            }
+            recv_or_cancel(receiver).await
         }
     }
 
@@ -276,10 +276,7 @@ pub trait AgentHost: Send {
                 questions,
                 reply,
             });
-            match receiver.await {
-                Ok(result) => result,
-                Err(_) => Err(HostError::Cancelled),
-            }
+            recv_or_cancel(receiver).await
         }
     }
 
@@ -306,10 +303,7 @@ pub trait AgentHost: Send {
         async move {
             let (reply, receiver) = oneshot::channel();
             self.send(AgentHostRequest::Subagent { call_id, op, reply });
-            match receiver.await {
-                Ok(result) => result,
-                Err(_) => Err(HostError::Cancelled),
-            }
+            recv_or_cancel(receiver).await
         }
     }
 
@@ -325,10 +319,7 @@ pub trait AgentHost: Send {
         async move {
             let (reply, receiver) = oneshot::channel();
             self.send(AgentHostRequest::HybridAgent { call_id, op, reply });
-            match receiver.await {
-                Ok(result) => result,
-                Err(_) => Err(HostError::Cancelled),
-            }
+            recv_or_cancel(receiver).await
         }
     }
 
@@ -354,10 +345,7 @@ pub trait AgentHost: Send {
                 trigger,
                 reply,
             });
-            match receiver.await {
-                Ok(result) => result,
-                Err(_) => Err(HostError::Cancelled),
-            }
+            recv_or_cancel(receiver).await
         }
     }
 
@@ -388,10 +376,7 @@ pub trait AgentHost: Send {
         async move {
             let (reply, receiver) = oneshot::channel();
             self.send(AgentHostRequest::SteerInputs { reply });
-            match receiver.await {
-                Ok(result) => result,
-                Err(_) => Err(HostError::Cancelled),
-            }
+            recv_or_cancel(receiver).await
         }
     }
 
@@ -496,6 +481,7 @@ where
     let mut consecutive_stop_blocks: u8 = 0;
     let mut consecutive_partial_retries: u32 = 0;
     let mut model_attempt_number: u32 = 0;
+    let mut doom_loop = doom_loop::DoomLoopDetector::new();
     // 不设步数/调用数上限：子 agent 靠自动压缩控制上下文，主会话靠用户停止与
     // `/compact`。这里只保留取消、协议错误与连续畸形参数熔断三类终止条件。
     loop {
@@ -526,11 +512,12 @@ where
                         return complete_turn(usage, billing, throughput);
                     }
                     if !inputs.is_empty() {
-                        // 已切换到新的 assistant 消息：重置单段上下文用量、吞吐与连续畸形计数，保留跨段 billing。
+                        // 已切换到新的 assistant 消息：重置单段上下文用量、吞吐与连续异常计数，保留跨段 billing。
                         usage = Usage::default();
                         throughput = TurnThroughput::default();
                         consecutive_malformed_steps = 0;
                         consecutive_partial_retries = 0;
+                        doom_loop.reset();
                     }
                     for input in inputs {
                         context.push_steer_input(input);
@@ -637,6 +624,7 @@ where
         can_drain_steer = true;
         if step_calls.is_empty() {
             consecutive_malformed_steps = 0;
+            doom_loop.reset();
             match stop {
                 // 无工具的 Final（以及没有 `ResponseFinished` 的旧式纯文本流）即整轮完成。
                 Some(ModelStepStop::Final) | None => {
@@ -886,7 +874,7 @@ where
                         return interrupted_turn(usage, billing, throughput);
                     }
                 }
-            } else if call.name == "write" || call.name == "edit" {
+            } else if call.name == "write" || crate::chat::tools::is_edit_tool_name(&call.name) {
                 let (res, note) = cwd_switch::execute_write_or_edit(
                     &mut host,
                     &mut context,
@@ -991,6 +979,9 @@ where
             return TurnSummary::budget_exceeded(usage)
                 .with_billing(billing)
                 .with_throughput(throughput);
+        }
+        if let Some(code) = doom_loop.observe_step(&ready_for_context, &mut context) {
+            return failed_turn(code, usage, billing, throughput);
         }
         // 未耗尽时把跨过 25% / 10% 阈值的提醒注入下一轮采样。
         if let Some(reminder) = budget_reminder {

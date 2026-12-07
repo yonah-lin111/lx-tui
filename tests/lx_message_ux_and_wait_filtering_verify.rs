@@ -797,20 +797,14 @@ fn v4_pty_merged_switch_cards_show_single_hop_without_xn_count() {
             && !screen.contains("Working directory x"),
         "{screen}"
     );
-    assert!(screen.contains("switched Model A -> Model D"), "{screen}");
+    assert!(screen.contains("Model A → Model D"), "{screen}");
     assert!(
         !screen.contains("Model B") && !screen.contains("Model C"),
         "{screen}"
     );
-    assert!(
-        screen.contains("switched Read Only -> Full Access"),
-        "{screen}"
-    );
-    assert!(
-        !screen.contains("switched Read Only -> Workspace Write"),
-        "{screen}"
-    );
-    assert!(screen.contains("switched ~/ws -> ~/ws/sub2"), "{screen}");
+    assert!(screen.contains("Read Only → Full Access"), "{screen}");
+    assert!(!screen.contains("Read Only → Workspace Write"), "{screen}");
+    assert!(screen.contains("~/ws → ~/ws/sub2"), "{screen}");
     assert!(!screen.contains("sub1"), "{screen}");
 }
 
@@ -937,7 +931,7 @@ fn v5_pty_real_session_snapshot_with_wait_agent_and_external_wait_cards() {
         .filter(|l| l.contains("RoundOneWorker"))
         .collect();
     assert!(
-        screen.contains("■ All") && worker_lines.len() <= 5,
+        screen.contains("All subagents") && !screen.contains("■ All") && worker_lines.len() <= 5,
         "unexpected worker lines:\n{screen}"
     );
 }
@@ -1038,8 +1032,8 @@ fn v6_pty_hybrid_external_wait_cards_render_filtered_empty_and_reused_states() {
     app.must_wait("HYBRID_WAIT_CARDS_RENDERED");
     let screen = app.screen();
     assert!(
-        screen.contains("■ All"),
-        "filtered empty external wait card must render All placeholder:\n{screen}"
+        screen.contains("All external agents") && !screen.contains("■ All"),
+        "filtered empty external wait card must render All external agents placeholder:\n{screen}"
     );
     let alpha_rows = screen
         .lines()
@@ -1310,9 +1304,9 @@ fn v7_pty_streaming_model_and_permission_switch_show_in_strip_then_settle() {
         "all 4 settled items rendered and pending strip cleared",
         |s| {
             let model_card = s.contains("◆ Model switched")
-                && s.contains("switched Model Alpha (low) -> Model Alpha (high)");
-            let perm_card = s.contains("◆ Permission switched")
-                && s.contains("switched Workspace Write -> Read Only");
+                && s.contains("Model Alpha (low) → Model Alpha (high)");
+            let perm_card =
+                s.contains("◆ Permission switched") && s.contains("Workspace Write → Read Only");
             let usage_card = s.contains("◆ Usage");
             let shell_cmd = s.contains("$ echo QUEUED_SHELL_OK");
             let shell_output = s

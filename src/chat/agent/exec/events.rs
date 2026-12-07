@@ -172,7 +172,7 @@ pub fn item_details_for_start(call: &ReadyToolCall) -> ThreadItemDetails {
             exit_code: None,
             status: ItemStatus::InProgress,
         },
-        "edit" | "write" => ThreadItemDetails::FileChange {
+        "edit" | "apply_patch" | "write" => ThreadItemDetails::FileChange {
             changes: file_changes_from_arguments(&call.name, &arguments),
             status: ItemStatus::InProgress,
         },
@@ -240,7 +240,7 @@ pub fn item_details_for_finish(call: &ReadyToolCall, outcome: &ToolOutcome) -> T
                 status,
             }
         }
-        "edit" | "write" => {
+        "edit" | "apply_patch" | "write" => {
             let changes = result
                 .filter(|result| {
                     matches!(
@@ -342,15 +342,15 @@ pub fn format_tool_header(call: &ReadyToolCall) -> String {
             }
         }
         "write" => format!("write {}", arg_str(&arguments, "path").unwrap_or_default()),
-        "edit" => {
-            let paths: Vec<String> = file_changes_from_arguments("edit", &arguments)
+        "edit" | "apply_patch" => {
+            let paths: Vec<String> = file_changes_from_arguments(&call.name, &arguments)
                 .into_iter()
                 .map(|change| change.path)
                 .collect();
             if paths.is_empty() {
-                "edit".to_string()
+                call.name.clone()
             } else {
-                format!("edit {}", paths.join(", "))
+                format!("{} {}", call.name, paths.join(", "))
             }
         }
         "exec_command" => {
@@ -713,18 +713,9 @@ fn clean_optional(value: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `model` + `reasoning_effort` → 紧凑展示标签（与 TUI 卡片同款）。
+/// `model` + `reasoning_effort` → 紧凑展示标签（`model#effort` 或 `model`，不含供应商）。
 fn collab_model_label(model: Option<&str>, reasoning_effort: Option<&str>) -> Option<String> {
-    let model = model.map(str::trim).filter(|value| !value.is_empty());
-    let effort = reasoning_effort
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    match (model, effort) {
-        (Some(model), Some(effort)) => Some(format!("{model} ({effort})")),
-        (Some(model), None) => Some(model.to_string()),
-        (None, Some(effort)) => Some(format!("effort:{effort}")),
-        (None, None) => None,
-    }
+    crate::app::state::lx::chat::subagent_view::format_spawn_model_label(model, reasoning_effort)
 }
 
 /// `wait_agent` 的 `targets` 数组；空数组代表「全部」，不产生目标标识。
@@ -807,8 +798,16 @@ fn file_changes_from_arguments(name: &str, arguments: &Value) -> Vec<FileChangeE
                 }]
             })
             .unwrap_or_default(),
-        "edit" => arg_str(arguments, "patch")
+        "edit" | "apply_patch" => arg_str(arguments, "patch")
             .map(patch_changes)
+            .or_else(|| {
+                arg_str(arguments, "path").map(|path| {
+                    vec![FileChangeEntry {
+                        path: path.to_string(),
+                        kind: "updated".to_string(),
+                    }]
+                })
+            })
             .unwrap_or_default(),
         _ => Vec::new(),
     }

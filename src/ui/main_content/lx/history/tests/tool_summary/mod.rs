@@ -429,44 +429,19 @@ fn failure_interrupted_cancelled_suffixes_and_nonzero_exit_code() {
 fn background_process_terminal_failure_and_interruption_surface_in_summary() {
     let area = Rect::new(0, 0, 90, 6);
     let ws = |act, st| write_stdin_step(0, "w1", act, st);
-    for (step, suffix, expected_fg) in [
-        (
-            bg_cmd(0, "c1", ProcessStateView::TimedOut),
-            "1 failed",
-            style::agent_fail().fg,
-        ),
-        (
-            bg_cmd(0, "c1", ProcessStateView::Failed),
-            "1 failed",
-            style::agent_fail().fg,
-        ),
-        (
-            bg_cmd(0, "c1", ProcessStateView::Interrupted),
-            "1 interrupted",
-            style::agent_warn().fg,
-        ),
-        (
-            ws(InteractionAction::SendInput, ProcessStateView::TimedOut),
-            "1 failed",
-            style::agent_fail().fg,
-        ),
-        (
-            ws(InteractionAction::ReadOutput, ProcessStateView::Failed),
-            "1 failed",
-            style::agent_fail().fg,
-        ),
-        (
-            ws(InteractionAction::SendInput, ProcessStateView::Interrupted),
-            "1 interrupted",
-            style::agent_warn().fg,
-        ),
+    // 已结算完成的命令/交互工具绝不因后台进程事后状态变化在摘要头回写失败/中断。
+    for step in [
+        bg_cmd(0, "c1", ProcessStateView::TimedOut),
+        bg_cmd(0, "c1", ProcessStateView::Failed),
+        bg_cmd(0, "c1", ProcessStateView::Interrupted),
+        ws(InteractionAction::SendInput, ProcessStateView::TimedOut),
+        ws(InteractionAction::ReadOutput, ProcessStateView::Failed),
+        ws(InteractionAction::SendInput, ProcessStateView::Interrupted),
     ] {
         let lx = lx_with(vec![msg("m1", "complete", vec![step])]);
         let buf = render_buf(&lx, area);
         let line0 = row_text(&buf, area, 0);
-        assert_eq!(line0, format!("» Ran 1 shell command · {suffix}"));
-        let col = line0.find(suffix).expect("status suffix") as u16;
-        assert_eq!(Some(buf[(col, 0)].fg), expected_fg);
+        assert_eq!(line0, "» Ran 1 shell command");
     }
 
     for step in [

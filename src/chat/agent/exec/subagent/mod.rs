@@ -232,8 +232,13 @@ impl ExecSubagentPool {
         }
     }
 
-    /// 主会话切换工作目录后更新默认继承路径（已在运行的子 agent 保持原路径）。
+    /// 主会话切换工作目录后更新默认继承路径（已在运行的子 agent 保持原路径），
+    /// 并同步切换已缓存的项目级 MCP 快照。
     pub(crate) fn set_cwd(&mut self, cwd: PathBuf) {
+        let refreshed = crate::mcp::global_manager().cached_snapshot(&cwd);
+        if !refreshed.servers().is_empty() || !refreshed.tools().is_empty() {
+            self.mcp_snapshot = refreshed;
+        }
         self.cwd = cwd;
     }
 
@@ -627,6 +632,12 @@ impl ExecSubagentPool {
             }
             handle.closed_without_report = true;
             let _ = handle.cancel_tx.send(true);
+            let processes = Arc::clone(&handle.processes);
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                rt.spawn(async move {
+                    processes.shutdown().await;
+                });
+            }
             self.closed.insert(handle.agent_id.clone());
             self.interrupted.remove(&handle.agent_id);
             self.paused_by_interrupt.remove(&handle.agent_id);
@@ -889,7 +900,10 @@ impl ExecSubagentPool {
         record: &SubagentRecord,
         queue: Option<&SubagentQueueState>,
     ) -> String {
-        let running = self.running.contains_key(&record.agent_id);
+        let running = self
+            .running
+            .get(&record.agent_id)
+            .is_some_and(|handle| !handle.closed_without_report);
         let resumed_or_paused = self.resumed.contains(&record.agent_id)
             || self.paused_by_interrupt.contains(&record.agent_id);
         let has_blocked_head = queue

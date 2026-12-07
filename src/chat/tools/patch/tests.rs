@@ -293,8 +293,7 @@ fn codex_patch_fixtures_are_accepted_or_rejected_explicitly() {
     assert!(blocks[0].context.is_none());
     assert_eq!(blocks[0].lines[0].text, "import foo");
 
-    // 4. 我们明确不支持的 codex 语法：`*** Environment ID:` 与 heredoc 包裹。
-    //    两者都必须报 PatchInvalid，绝不静默忽略。
+    // 4. 明确不支持 `*** Environment ID:`，但容错剥离 heredoc / 围栏包裹。
     let with_env = "*** Begin Patch\n\
                     *** Environment ID: abc\n\
                     *** Add File: a.txt\n\
@@ -304,8 +303,8 @@ fn codex_patch_fixtures_are_accepted_or_rejected_explicitly() {
     assert_eq!(failure.code, ToolErrorCode::PatchInvalid);
 
     let heredoc = "<<'EOF'\n*** Begin Patch\n*** Add File: a.txt\n+x\n*** End Patch\nEOF";
-    let failure = parse(heredoc).expect_err("heredoc wrapping is unsupported");
-    assert_eq!(failure.code, ToolErrorCode::PatchInvalid);
+    let hunks = parse(heredoc).expect("heredoc wrapping is stripped");
+    assert_eq!(hunks.len(), 1);
 
     // 5. `*** End of File` 在 codex 的 grammar 中合法：我们接受并解析为块标记。
     let with_eof = "*** Begin Patch\n\
@@ -325,4 +324,78 @@ fn codex_patch_fixtures_are_accepted_or_rejected_explicitly() {
         text: "quux".to_string(),
     }];
     assert_eq!(blocks[0].lines, expected);
+}
+
+#[test]
+fn parses_unified_diff_hunk_headers_and_trailing_context() {
+    let patch = concat!(
+        "*** Begin Patch\n",
+        "*** Update File: a.rs\n",
+        "@@ -1,11 +1,10 @@\n",
+        "-a\n",
+        "+b\n",
+        "@@ -76,6 +76,9 @@ fn foo() {\n",
+        " ctx\n",
+        "-old\n",
+        "+new\n",
+        "@@ -207 +207 @@\n",
+        "-x\n",
+        "+y\n",
+        "@@ fn bar() {\n",
+        "-p\n",
+        "+q\n",
+        "*** End Patch",
+    );
+    let hunks = parse(patch).expect("parse unified headers");
+    let Hunk::Update { blocks, .. } = &hunks[0] else {
+        panic!("expected update");
+    };
+    assert_eq!(blocks.len(), 4);
+    assert_eq!(blocks[0].context, None);
+    assert_eq!(blocks[0].line_hint, Some(0));
+    assert_eq!(blocks[1].context.as_deref(), Some("fn foo() {"));
+    assert_eq!(blocks[1].line_hint, Some(75));
+    assert_eq!(blocks[2].context, None);
+    assert_eq!(blocks[2].line_hint, Some(206));
+    assert_eq!(blocks[3].context.as_deref(), Some("fn bar() {"));
+    assert_eq!(blocks[3].line_hint, None);
+}
+
+#[test]
+fn strips_markdown_fences_heredocs_stray_diff_headers_and_no_newline_marker() {
+    let patch = concat!(
+        "```diff\n",
+        "*** Begin Patch\n",
+        "*** Update File: src/lib.rs\n",
+        "--- a/src/lib.rs\n",
+        "+++ b/src/lib.rs\n",
+        "@@ -12,3 +12,3 @@\n",
+        " keep\n",
+        "-old\n",
+        "+new\n",
+        "\\ No newline at end of file\n",
+        "*** End Patch\n",
+        "```",
+    );
+    let hunks = parse(patch).expect("parse fenced unified diff");
+    let Hunk::Update { blocks, .. } = &hunks[0] else {
+        panic!("expected update");
+    };
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].line_hint, Some(11));
+    assert_eq!(blocks[0].lines.len(), 3);
+
+    // 删除 `-- ` 注释行在无 `@@` 且不带 unified 头特征时不得被误吞。
+    let sql_patch =
+        "*** Begin Patch\n*** Update File: query.sql\n--- old comment\n+new line\n*** End Patch";
+    let sql_hunks = parse(sql_patch).expect("sql comment delete");
+    let Hunk::Update { blocks, .. } = &sql_hunks[0] else {
+        panic!("expected update");
+    };
+    assert_eq!(blocks[0].lines[0].kind, BodyLineKind::Remove);
+    assert_eq!(blocks[0].lines[0].text, "-- old comment");
+
+    // 无闭合围栏或无闭合 heredoc 仍然报错。
+    assert!(parse("```diff\n*** Begin Patch\n*** Add File: a.txt\n+x\n*** End Patch").is_err());
+    assert!(parse("<<EOF\n*** Begin Patch\n*** Add File: a.txt\n+x\n*** End Patch").is_err());
 }

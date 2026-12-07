@@ -16,7 +16,9 @@
 
 use std::path::{Path, PathBuf};
 
+mod diagnostics;
 mod locate;
+mod replace;
 #[cfg(test)]
 use locate::format_candidate_lines;
 
@@ -56,8 +58,23 @@ enum Resolved<'a> {
     },
 }
 
-/// 执行 `edit`，可注入 mutation recorder。
+/// 执行 `edit`：含 `"patch"` 键时按补丁模式向后兼容，否则走精确/宽容替换引擎。
 pub(crate) fn run_with(
+    ctx: &ToolContext,
+    arguments_json: &str,
+    recorder: Option<&dyn MutationRecorder>,
+) -> ToolExecutionResult {
+    let trimmed = arguments_json.trim();
+    if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(trimmed)
+        && map.contains_key("patch")
+    {
+        return run_patch(ctx, arguments_json, recorder);
+    }
+    replace::run_with(ctx, arguments_json, recorder)
+}
+
+/// 执行 `apply_patch`（及历史 `edit(patch)` 补丁模式），可注入 mutation recorder。
+pub(crate) fn run_patch(
     ctx: &ToolContext,
     arguments_json: &str,
     recorder: Option<&dyn MutationRecorder>,
@@ -679,7 +696,7 @@ fn unavailable_reason(failure: &ToolFailure) -> crate::chat::tools::DiffUnavaila
 }
 
 /// 原子写入单个文件（同目录临时文件 + rename）；调用方已持有路径锁。
-fn write_bytes(resolved: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_bytes(resolved: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = resolved.parent()
         && !parent.as_os_str().is_empty()
     {

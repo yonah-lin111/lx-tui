@@ -78,18 +78,34 @@ fn permission_switch_coalesces_chain_and_toggles_prompt_preview() {
     let mut grid = Grid::new(area);
     render(&mut grid, area, &lx, 0, &mut pane_cache);
     let text = rows_text(&grid, area).join("\n");
-    assert!(text.contains("Permission switched"), "{text}");
+    let time_label = crate::platform::local_time_label(1_761_300_002_000);
+    assert!(
+        text.contains(&format!("◆ Permission switched · {time_label}")),
+        "{text}"
+    );
     assert!(!text.contains("Permission switched x"), "{text}");
-    assert!(text.contains("mode: Full Access"), "{text}");
-    assert!(text.contains("switched Read Only -> Full Access"), "{text}");
+    assert!(!text.contains("mode: "), "不再重复显示 mode: 行：{text}");
+    assert!(text.contains("  ├─ Read Only → Full Access"), "{text}");
     assert!(
         !text.contains("Workspace Write"),
         "连续合并只显示首尾单跳：{text}"
     );
     assert!(text.contains("more line"), "默认折叠保留预览: {text}");
 
+    let header_y = rows_text(&grid, area)
+        .iter()
+        .position(|line| line.starts_with("◆ Permission switched"))
+        .expect("header row") as u16;
+    assert_eq!(grid.cell(area.x, area.y + header_y).style, style::accent());
+    let dot_x = area.x + "◆ Permission switched".chars().count() as u16 + 1;
+    assert_eq!(grid.cell(dot_x, area.y + header_y).style, style::muted());
+    assert_eq!(
+        grid.cell(area.x + 2, area.y + header_y + 1).style,
+        style::chat_notice_connector()
+    );
+
     let hit =
-        super::super::super::card_target_at(area, &lx, area.x + 6, area.y + 5, &mut pane_cache);
+        super::super::super::card_target_at(area, &lx, area.x + 6, area.y + 4, &mut pane_cache);
     assert!(
         matches!(
             hit,
@@ -300,11 +316,11 @@ fn streaming_permission_switch_is_deferred_from_timeline_until_idle() {
     render(&mut grid, area, &lx, 0, &mut pane_cache);
     let during_stream = rows_text(&grid, area).join("\n");
     assert!(
-        during_stream.contains("switched Read Only -> Workspace Write"),
+        during_stream.contains("Read Only → Workspace Write"),
         "流前历史权限切换卡片仍应正常展示:\n{during_stream}"
     );
     assert!(
-        !during_stream.contains("switched Workspace Write -> Full Access"),
+        !during_stream.contains("Workspace Write → Full Access"),
         "流中权限切换不得挂在流式正文底部:\n{during_stream}"
     );
 
@@ -315,7 +331,7 @@ fn streaming_permission_switch_is_deferred_from_timeline_until_idle() {
     render(&mut grid_idle, area, &lx, 0, &mut pane_cache);
     let after_idle = rows_text(&grid_idle, area).join("\n");
     assert!(
-        after_idle.contains("switched Workspace Write -> Full Access"),
+        after_idle.contains("Workspace Write → Full Access"),
         "流结束后权限切换卡片应自动归位到消息列表末尾:\n{after_idle}"
     );
 }

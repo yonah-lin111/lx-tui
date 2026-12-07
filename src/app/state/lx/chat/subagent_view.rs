@@ -296,6 +296,7 @@ impl SubagentDetailView {
                                 .get("report")
                                 .and_then(Value::as_str)
                                 .map(str::to_string),
+                            progress: None,
                         });
                     }
                 }
@@ -404,6 +405,7 @@ impl SubagentDetailView {
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false),
                             report: None,
+                            progress: None,
                         });
                     }
                 }
@@ -424,14 +426,99 @@ impl SubagentDetailView {
     }
 }
 
-/// 组装紧凑的覆写模型标签（如 `"gpt-4.1-mini (low)"` 或 `"high"`）。
-fn format_spawn_model_label(model: Option<&str>, reasoning_effort: Option<&str>) -> Option<String> {
-    let clean_model = model.map(str::trim).filter(|s| !s.is_empty());
+/// 剥离供应商前缀，仅保留末段模型名（如 `"google/gemini-4-hydrogen"` → `"gemini-4-hydrogen"`，
+/// `"provider-alq374/cbcn/deepseek-v4.1-flash"` → `"deepseek-v4.1-flash"`）。
+pub(crate) fn short_model_name(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let tail = trimmed.rsplit('/').next().unwrap_or(trimmed).trim();
+    (!tail.is_empty()).then_some(tail)
+}
+
+/// 组装紧凑的模型展示标签：`模型名#思考等级` 或 `模型名`（不显示供应商前缀）。
+pub(crate) fn format_spawn_model_label(
+    model: Option<&str>,
+    reasoning_effort: Option<&str>,
+) -> Option<String> {
     let clean_effort = reasoning_effort.map(str::trim).filter(|s| !s.is_empty());
-    match (clean_model, clean_effort) {
-        (Some(m), Some(e)) => Some(format!("{m} ({e})")),
-        (Some(m), None) => Some(m.to_string()),
-        (None, Some(e)) => Some(format!("effort:{e}")),
+    let normalized_model = model.and_then(normalize_spawn_model_label);
+    match (normalized_model, clean_effort) {
+        (Some(m), Some(e)) => {
+            let base = m.split_once('#').map_or(m.as_str(), |(base, _)| base);
+            Some(format!("{base}#{e}"))
+        }
+        (Some(m), None) => Some(m),
+        (None, Some(e)) => Some(format!("#{e}")),
         (None, None) => None,
+    }
+}
+
+/// 规范化历史或外部传入的模型标签：剥离供应商前缀，并把旧式 `model (low)` 转为 `model#low`。
+pub(crate) fn normalize_spawn_model_label(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(effort) = trimmed.strip_prefix("effort:") {
+        let effort = effort.trim();
+        return (!effort.is_empty()).then(|| format!("#{effort}"));
+    }
+    if let Some(rest) = trimmed.strip_suffix(')')
+        && let Some((model_part, effort_part)) = rest.rsplit_once(" (")
+    {
+        let effort = effort_part.trim();
+        if let Some(short) = short_model_name(model_part)
+            && !effort.is_empty()
+        {
+            let base = short.split_once('#').map_or(short, |(base, _)| base);
+            return Some(format!("{base}#{effort}"));
+        }
+    }
+    if let Some((model_part, effort_part)) = trimmed.rsplit_once('#') {
+        let effort = effort_part.trim();
+        let short = short_model_name(model_part);
+        return match (short, (!effort.is_empty()).then_some(effort)) {
+            (Some(base), Some(effort)) => Some(format!("{base}#{effort}")),
+            (Some(base), None) => Some(base.to_string()),
+            (None, Some(effort)) => Some(format!("#{effort}")),
+            (None, None) => None,
+        };
+    }
+    short_model_name(trimmed).map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_spawn_model_label_strips_provider_and_uses_hash_effort() {
+        assert_eq!(
+            format_spawn_model_label(Some("google/gemini-4-hydrogen"), Some("low")).as_deref(),
+            Some("gemini-4-hydrogen#low")
+        );
+        assert_eq!(
+            format_spawn_model_label(
+                Some("provider-alq374/cbcn/deepseek-v4.1-flash"),
+                Some("low")
+            )
+            .as_deref(),
+            Some("deepseek-v4.1-flash#low")
+        );
+        assert_eq!(
+            format_spawn_model_label(Some("google/gemini-4-hydrogen"), None).as_deref(),
+            Some("gemini-4-hydrogen")
+        );
+        assert_eq!(
+            normalize_spawn_model_label("openai/gpt-4.1-mini (low)").as_deref(),
+            Some("gpt-4.1-mini#low")
+        );
+        assert_eq!(
+            format_spawn_model_label(None, Some("low")).as_deref(),
+            Some("#low")
+        );
+        assert_eq!(format_spawn_model_label(None, None), None);
     }
 }

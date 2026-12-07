@@ -1,4 +1,5 @@
 use ratatui::layout::Rect;
+use unicode_width::UnicodeWidthStr;
 
 use super::*;
 use crate::app::state::{HybridToolDetailView, ToolCallView, ToolDetailView, ToolStatus};
@@ -17,6 +18,7 @@ fn empty_view(action: &str) -> HybridToolDetailView {
         provider: None,
         agent_id: None,
         title: None,
+        message: None,
         cwd: None,
         model: None,
         status: None,
@@ -101,6 +103,50 @@ fn render_card(
     (grid_text(&grid, rect), grid)
 }
 
+fn render_group(calls: &[&ToolCallView], width: u16) -> (String, Grid) {
+    let mut total = 1usize;
+    for (idx, call) in calls.iter().enumerate() {
+        let slot = GroupSlot {
+            index: idx,
+            count: calls.len(),
+        };
+        total += group::body_rows(call, width, Folds::default(), slot);
+    }
+    let rect = Rect::new(0, 0, width, u16::try_from(total.max(1)).unwrap_or(u16::MAX));
+    let mut grid = Grid::new(rect);
+    let mut row_index = 0usize;
+    group::draw_group_header(
+        &mut grid,
+        rect,
+        0,
+        &mut row_index,
+        calls,
+        calls.len(),
+        group::GroupMode::List,
+        0,
+        false,
+    );
+    for (idx, call) in calls.iter().enumerate() {
+        let slot = GroupSlot {
+            index: idx,
+            count: calls.len(),
+        };
+        group::draw_body_animated(
+            &mut grid,
+            rect,
+            0,
+            &mut row_index,
+            call,
+            slot,
+            0,
+            Folds::default(),
+            false,
+        );
+    }
+    assert_eq!(row_index, total);
+    (grid_text(&grid, rect), grid)
+}
+
 fn grid_text(grid: &Grid, rect: Rect) -> String {
     let mut lines = Vec::new();
     for y in rect.y..rect.bottom() {
@@ -117,13 +163,14 @@ fn grid_text(grid: &Grid, rect: Rect) -> String {
 }
 
 #[test]
-fn verb_for_call_maps_all_seven_actions_and_fallback() {
+fn verb_for_call_maps_all_actions_and_fallback() {
     let cases = [
         ("spawn", text::VERB_TOOL_HYBRID_SPAWN),
         ("send", text::VERB_TOOL_HYBRID_SEND),
         ("wait", text::VERB_TOOL_HYBRID_WAIT),
         ("interrupt", text::VERB_TOOL_HYBRID_INTERRUPT),
         ("resume", text::VERB_TOOL_HYBRID_RESUME),
+        ("set_model", text::VERB_TOOL_HYBRID_SET_MODEL),
         ("close", text::VERB_TOOL_HYBRID_CLOSE),
         ("list", text::VERB_TOOL_HYBRID_LIST),
         ("unknown", text::VERB_TOOL_HYBRID_GENERIC),
@@ -162,17 +209,19 @@ fn header_and_body_align_with_subagent_cards() {
         2,
         "collapsed spawn has header + 1 target line:\n{rendered}"
     );
-    assert!(
-        lines[0].contains("■ Spawn external · running"),
-        "spawn header should show status: {:?}",
+    assert_eq!(
+        lines[0].trim_end(),
+        "■ Spawn external",
+        "spawn header must stay clean with no post-hoc status: {:?}",
         lines[0]
     );
-    // Running background spawn keeps solid green mark like spawn_agent (never blinking orange).
+    // Completed spawn stays solid green regardless of background child status.
     assert_eq!(grid.cell(0, 0).ch, text::agent::STEP_MARK_FILLED);
     assert_eq!(grid.cell(0, 0).style, style::chat_step_mark_done());
+    assert_eq!(grid.cell(2, 0).style, style::chat_tool_verb());
     assert!(
-        lines[1].contains("└─ opencode · Fix auth bug · opencode-go/hungerg-free"),
-        "spawn target line must match subagent style without raw ext ID: {:?}",
+        lines[1].contains("└─ [opencode] Fix auth bug (opencode-go/hungerg-free)"),
+        "spawn target line must use external badge + parenthesized model: {:?}",
         lines[1]
     );
     assert!(
@@ -184,7 +233,7 @@ fn header_and_body_align_with_subagent_cards() {
         "must not show live internal activity: {rendered}"
     );
 
-    // Wait header uses wait_condition and never breathes; target uses static square color.
+    // Wait header uses wait_condition and never breathes; target rows have NO inner ■ squares.
     let mut wait_targets = empty_view("wait");
     wait_targets.targets = vec!["ext_01".into(), "ext_02".into()];
     wait_targets.agents = vec![
@@ -192,7 +241,7 @@ fn header_and_body_align_with_subagent_cards() {
         agent_item("ext_02", "opencode", "running", None),
     ];
     let wait_call = hybrid_call(ToolStatus::Running, Some(wait_targets), "{}");
-    let (w0, grid0) = render_card(&wait_call, 80, 0, false, true);
+    let (w0, _) = render_card(&wait_call, 80, 0, false, true);
     let (w1, _) = render_card(&wait_call, 80, text::agent::STEP_BREATH_TICKS, false, true);
     assert!(w0.starts_with(text::agent::STEP_MARK_FILLED), "{w0}");
     assert!(
@@ -206,15 +255,23 @@ fn header_and_body_align_with_subagent_cards() {
             .contains("Wait external · 2 targets · all · until done"),
         "{w0}"
     );
-    assert!(w0.contains("  ├─ ■ opencode · Task for ext_01"), "{w0}");
-    assert!(w0.contains("  └─ ■ opencode · Task for ext_02"), "{w0}");
+    assert!(
+        w0.contains("  ├─ [opencode] Task for ext_01 (idle)"),
+        "{w0}"
+    );
+    assert!(
+        w0.contains("  └─ [opencode] Task for ext_02 (running)"),
+        "{w0}"
+    );
+    assert_eq!(
+        w0.matches(text::agent::STEP_MARK_FILLED).count(),
+        1,
+        "wait body must have NO inner ■:\n{w0}"
+    );
     assert!(
         !w0.contains("Thinking"),
         "wait must not show live activity: {w0}"
     );
-    // Idle/completed target square is green; running target square is yellow.
-    assert_eq!(grid0.cell(5, 1).style, style::chat_step_mark_done());
-    assert_eq!(grid0.cell(5, 2).style, style::agent_warn());
 
     // Wait all + timed out
     let mut wait_all = empty_view("wait");
@@ -235,15 +292,20 @@ fn header_and_body_align_with_subagent_cards() {
             .contains("Wait external · all · until done · timed out"),
         "{rendered}"
     );
-    assert!(rendered.contains(text::agent::WAIT_ALL), "{rendered}");
+    assert!(rendered.contains("└─ All external agents"), "{rendered}");
+    assert_eq!(
+        rendered.matches(text::agent::STEP_MARK_FILLED).count(),
+        1,
+        "{rendered}"
+    );
 
-    // List renders clean header (no status) and static colored target rows.
+    // List renders clean header (no status) and badge target rows with explicit (status).
     let mut list = empty_view("list");
     list.agents = vec![
         agent_item("ext_01", "opencode", "idle", None),
         agent_item("ext_02", "opencode", "failed", None),
     ];
-    let (rendered, list_grid) = render_card(
+    let (rendered, _) = render_card(
         &hybrid_call(ToolStatus::Completed, Some(list), "{}"),
         80,
         0,
@@ -255,15 +317,191 @@ fn header_and_body_align_with_subagent_cards() {
         "■ List external"
     );
     assert!(
-        rendered.contains("  ├─ ■ opencode · Task for ext_01"),
+        rendered.contains("  ├─ [opencode] Task for ext_01 (idle)"),
         "{rendered}"
     );
     assert!(
-        rendered.contains("  └─ ■ opencode · Task for ext_02"),
+        rendered.contains("  └─ [opencode] Task for ext_02 (failed)"),
         "{rendered}"
     );
-    assert_eq!(list_grid.cell(5, 1).style, style::chat_step_mark_done());
-    assert_eq!(list_grid.cell(5, 2).style, style::agent_fail());
+    assert_eq!(
+        rendered.matches(text::agent::STEP_MARK_FILLED).count(),
+        1,
+        "list body must have NO inner ■:\n{rendered}"
+    );
+}
+
+#[test]
+fn spawn_completed_freezes_green_header_despite_external_status() {
+    for external_status in ["interrupted", "cancelled", "stopped", "failed", "running"] {
+        let mut spawn = empty_view("spawn");
+        spawn.agent_id = Some("ext_01".into());
+        spawn.provider = Some("opencode".into());
+        spawn.title = Some("Survey lx-tui".into());
+        spawn.model = Some("opencode-go/hungerg-free".into());
+        spawn.status = Some(external_status.into());
+        spawn.error = Some("post-hoc child failure".into());
+        let call = hybrid_call(ToolStatus::Completed, Some(spawn), "{}");
+        let (rendered, grid) = render_card(&call, 80, 0, false, false);
+        assert_eq!(
+            rendered.lines().next().unwrap_or("").trim_end(),
+            "■ Spawn external",
+            "status={external_status} must not leak into header:\n{rendered}"
+        );
+        assert_eq!(grid.cell(0, 0).style, style::chat_step_mark_done());
+        assert_eq!(grid.cell(2, 0).style, style::chat_tool_verb());
+        assert!(
+            !rendered.contains("post-hoc child failure"),
+            "completed spawn must not render post-hoc error:\n{rendered}"
+        );
+    }
+}
+
+#[test]
+fn wait_timeout_ms_shows_duration_instead_of_until_done() {
+    let mut wait = empty_view("wait");
+    wait.targets = vec!["ext_01".into(), "ext_02".into()];
+    wait.timeout_ms = Some(8_000);
+    wait.agents = vec![
+        agent_item("ext_01", "opencode", "idle", None),
+        agent_item("ext_02", "codex", "running", None),
+    ];
+    wait.agents[0].stopped_by_user = true;
+    let (rendered, _) = render_card(
+        &hybrid_call(ToolStatus::Completed, Some(wait), "{}"),
+        90,
+        0,
+        false,
+        false,
+    );
+    let header = rendered.lines().next().unwrap_or("");
+    assert!(
+        header.contains("2 targets · all · 8s · stopped"),
+        "{rendered}"
+    );
+    assert!(!header.contains("until done"), "{rendered}");
+    assert!(
+        rendered.contains("[opencode] Task for ext_01 (idle, stopped)"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn control_actions_render_single_line_was_status_set_model_and_send_preview() {
+    let mut close = empty_view("close");
+    close.agent_id = Some("ext_01".into());
+    close.provider = Some("opencode".into());
+    close.title = Some("Survey lx-tui".into());
+    close.status = Some("running".into());
+    let (close_text, _) = render_card(
+        &hybrid_call(ToolStatus::Completed, Some(close), "{}"),
+        80,
+        0,
+        false,
+        false,
+    );
+    assert_eq!(close_text.lines().count(), 2, "{close_text}");
+    assert_eq!(
+        close_text.lines().next().unwrap_or("").trim_end(),
+        "■ Close external"
+    );
+    assert!(
+        close_text.contains("└─ [opencode] Survey lx-tui (was running)"),
+        "{close_text}"
+    );
+
+    let mut interrupt = empty_view("interrupt");
+    interrupt.agent_id = Some("ext_01".into());
+    interrupt.provider = Some("opencode".into());
+    interrupt.title = Some("Survey lx-tui".into());
+    interrupt.status = Some("running · 1 paused".into());
+    let (int_text, _) = render_card(
+        &hybrid_call(ToolStatus::Completed, Some(interrupt), "{}"),
+        80,
+        0,
+        false,
+        false,
+    );
+    assert!(
+        int_text.contains("└─ [opencode] Survey lx-tui (was running, 1 paused)"),
+        "{int_text}"
+    );
+
+    let mut resume = empty_view("resume");
+    resume.agent_id = Some("ext_01".into());
+    resume.provider = Some("opencode".into());
+    resume.title = Some("Survey lx-tui".into());
+    resume.status = Some("running".into());
+    let (resume_text, _) = render_card(
+        &hybrid_call(ToolStatus::Completed, Some(resume), "{}"),
+        80,
+        0,
+        false,
+        false,
+    );
+    assert_eq!(
+        resume_text.lines().next().unwrap_or("").trim_end(),
+        "■ Resume external"
+    );
+    assert!(
+        resume_text.contains("└─ [opencode] Survey lx-tui"),
+        "{resume_text}"
+    );
+    assert!(!resume_text.contains("was "), "{resume_text}");
+
+    let mut set_model = empty_view("set_model");
+    set_model.agent_id = Some("ext_01".into());
+    set_model.provider = Some("opencode".into());
+    set_model.title = Some("Survey lx-tui".into());
+    set_model.model = Some("gpt-5-codex".into());
+    let (model_text, _) = render_card(
+        &hybrid_call(ToolStatus::Completed, Some(set_model), "{}"),
+        80,
+        0,
+        false,
+        false,
+    );
+    assert_eq!(
+        model_text.lines().next().unwrap_or("").trim_end(),
+        "■ Set model"
+    );
+    assert!(
+        model_text.contains("└─ [opencode] Survey lx-tui (gpt-5-codex)"),
+        "{model_text}"
+    );
+
+    let mut send = empty_view("send");
+    send.agent_id = Some("ext_01".into());
+    send.provider = Some("opencode".into());
+    send.title = Some("Survey lx-tui".into());
+    send.message = Some("Check auth flow\nAnd cover edge cases".into());
+    let send_call = hybrid_call(ToolStatus::Completed, Some(send.clone()), "{}");
+    assert!(has_expandable_content_with_group(&send_call, 80, false));
+    let (send_collapsed, _) = render_card(&send_call, 80, 0, false, false);
+    assert_eq!(
+        send_collapsed.lines().next().unwrap_or("").trim_end(),
+        "■ Send external"
+    );
+    assert!(
+        send_collapsed.contains("├─ [opencode] Survey lx-tui"),
+        "{send_collapsed}"
+    );
+    assert!(
+        send_collapsed.contains("└─ \"Check auth flow And cover edge cases\""),
+        "{send_collapsed}"
+    );
+    let (send_layout, _, _) = layout_with_group(&send_call, &send, 80, false, false, false);
+    assert_eq!(send_layout.rows[1].segments[0].style, style::muted());
+    assert_eq!(
+        external_agent_links_with_group(&send_call, &send, 80, false),
+        vec![(1, "ext_01".into())]
+    );
+    let (send_expanded, _) = render_card(&send_call, 80, 0, true, false);
+    assert!(
+        send_expanded.contains("And cover edge cases"),
+        "{send_expanded}"
+    );
+    assert_eq!(send_expanded.lines().count(), 4, "{send_expanded}");
 }
 
 #[test]
@@ -332,8 +570,14 @@ fn wait_multi_report_branch_continuations_keep_bar_and_empty_list_placeholder() 
     let call = hybrid_call(ToolStatus::Completed, Some(wait), "{}");
 
     let (wide, _) = render_card(&call, 80, 0, true, false);
-    assert!(wide.contains("  ├─ ■ opencode · Task for ext_01"), "{wide}");
-    assert!(wide.contains("  ├─ ■ opencode · Task for ext_02"), "{wide}");
+    assert!(
+        wide.contains("  ├─ [opencode] Task for ext_01 (completed)"),
+        "{wide}"
+    );
+    assert!(
+        wide.contains("  ├─ [opencode] Task for ext_02 (completed)"),
+        "{wide}"
+    );
     assert!(
         wide.contains("  │  First report line 1"),
         "├─ report continuations keep │:\n{wide}"
@@ -352,20 +596,57 @@ fn wait_multi_report_branch_continuations_keep_bar_and_empty_list_placeholder() 
 }
 
 #[test]
-fn error_state_renders_error_message_in_error_style() {
+fn error_state_renders_single_line_error_standalone_and_in_group() {
     let mut spawn_err = empty_view("spawn");
     spawn_err.provider = Some("opencode".into());
     spawn_err.title = Some("Audit".into());
-    let mut call = hybrid_call(ToolStatus::Failed, Some(spawn_err.clone()), "{}");
+    let mut call = hybrid_call(ToolStatus::Failed, Some(spawn_err), "{}");
+    call.call_id = "call-fail".into();
     call.error = Some("external_agent_not_installed: opencode missing".into());
 
-    let (rendered, _) = render_card(&call, 80, 0, false, false);
+    let (rendered, grid) = render_card(&call, 80, 0, false, false);
+    assert_eq!(rendered.lines().count(), 2, "{rendered}");
+    assert_eq!(
+        rendered.lines().next().unwrap_or("").trim_end(),
+        "■ Spawn external · failed"
+    );
     assert!(
-        rendered.contains("external_agent_not_installed: opencode missing"),
+        rendered.contains("└─ [opencode] — external_agent_not_installed: opencode missing"),
         "{rendered}"
     );
-    let (layout, _, _) = layout_with_group(&call, &spawn_err, 80, false, false, false);
-    assert_eq!(layout.rows[1].segments[0].style, style::agent_fail());
+    assert_eq!(grid.cell(0, 0).style, style::agent_fail());
+    assert_eq!(grid.cell(2, 1).style.fg, style::chat_notice_connector().fg);
+
+    let mut ok_view = empty_view("spawn");
+    ok_view.provider = Some("opencode".into());
+    ok_view.title = Some("Ok".into());
+    ok_view.agent_id = Some("ext_ok".into());
+    let ok_call = hybrid_call(ToolStatus::Completed, Some(ok_view), "{}");
+    let (grouped, g_grid) = render_group(&[&ok_call, &call], 80);
+    assert_eq!(grouped.lines().count(), 3, "{grouped}");
+    assert_eq!(g_grid.cell(0, 0).style, style::chat_step_mark_done());
+    assert_eq!(g_grid.cell(2, 0).style, style::chat_tool_verb());
+    assert_eq!(
+        g_grid.cell(2, 2).style.fg,
+        style::chat_notice_connector().fg
+    );
+    assert_eq!(g_grid.cell(5, 2).style.fg, style::agent_fail().fg);
+}
+
+#[test]
+fn cancelled_hybrid_call_renders_muted_header() {
+    let mut close = empty_view("close");
+    close.agent_id = Some("ext_01".into());
+    close.provider = Some("opencode".into());
+    close.title = Some("Audit".into());
+    let call = hybrid_call(ToolStatus::Cancelled, Some(close), "{}");
+    let (rendered, grid) = render_card(&call, 80, 0, false, false);
+    assert_eq!(
+        rendered.lines().next().unwrap_or("").trim_end(),
+        "■ Close external · cancelled"
+    );
+    assert_eq!(grid.cell(0, 0).style, style::muted());
+    assert_eq!(grid.cell(2, 0).style, style::muted());
 }
 
 #[test]
@@ -402,7 +683,7 @@ fn rows_expandable_and_card_regions_consistency_standalone_and_grouped() {
             let (painted, _) = render_card(&call, width, 0, expanded, false);
             for line in painted.lines() {
                 assert!(
-                    unicode_width::UnicodeWidthStr::width(line) <= usize::from(width),
+                    line.width() <= usize::from(width),
                     "width={width} overflow: {line:?}"
                 );
             }
@@ -434,7 +715,7 @@ fn rows_expandable_and_card_regions_consistency_standalone_and_grouped() {
                 );
                 assert_eq!(row_index, body_expected, "width={width} last={last}");
 
-                let click_rows = body_expected.saturating_sub(usize::from(!last));
+                let click_rows = group::body_tree_rows(&call, width, folds);
                 let regions = group::body_card_regions(
                     &call,
                     width,
@@ -472,9 +753,12 @@ fn spawn_card_shows_clean_provider_title_model_and_registers_agent_link() {
     view.title = Some("inspect auth".into());
     let call = hybrid_call(ToolStatus::Completed, Some(view.clone()), "{}");
     let (text, _) = render_card(&call, 80, 0, false, false);
-    assert!(text.contains("■ Spawn external · running"), "{text}");
+    assert_eq!(
+        text.lines().next().unwrap_or("").trim_end(),
+        "■ Spawn external"
+    );
     assert!(
-        text.contains("opencode · inspect auth · provider/model-a"),
+        text.contains("└─ [opencode] inspect auth (provider/model-a)"),
         "{text}"
     );
     let links = super::external_agent_links_with_group(&call, &view, 80, false);

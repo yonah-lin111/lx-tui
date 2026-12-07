@@ -223,6 +223,7 @@ pub(super) fn tool_signature(
             hash.write_str(view.provider.as_deref().unwrap_or(""));
             hash.write_str(view.agent_id.as_deref().unwrap_or(""));
             hash.write_str(view.title.as_deref().unwrap_or(""));
+            hash.write_str(view.message.as_deref().unwrap_or(""));
             hash.write_str(view.cwd.as_deref().unwrap_or(""));
             hash.write_str(view.model.as_deref().unwrap_or(""));
             hash.write_str(view.status.as_deref().unwrap_or(""));

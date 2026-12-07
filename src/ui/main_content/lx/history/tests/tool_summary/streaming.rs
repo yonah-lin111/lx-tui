@@ -7,11 +7,9 @@ use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
 use super::super::*;
-use super::{bg_cmd, cmd, hit_at, mcp, msg, part, rd, render_lines, srch, summary_blocks};
-use crate::app::state::ToolStatus::{Completed as Done, Running as Run};
-use crate::app::state::{
-    AssistantStepView, CardTarget, ChatMessageView, ProcessStateView, ToolDetailView,
-};
+use super::{cmd, hit_at, mcp, msg, part, rd, render_lines, srch, summary_blocks};
+use crate::app::state::ToolStatus::{Completed as Done, Failed as Fail, Running as Run};
+use crate::app::state::{AssistantStepView, CardTarget, ChatMessageView, ToolDetailView};
 
 fn find_lines_absent(lx: &Lx, area: Rect, needle: &str) -> bool {
     !render_lines(lx, area).iter().any(|l| l.contains(needle))
@@ -527,14 +525,10 @@ fn summary_header_signature_and_offscreen_roundtrip_invalidation() {
         )
     };
 
-    // (a) background command Running -> TimedOut
-    let mut lx_cmd = lx_with(vec![msg(
-        "m1",
-        "complete",
-        vec![bg_cmd(0, "c1", ProcessStateView::Running)],
-    )]);
+    // (a) tool status Running -> Failed invalidates summary header signature
+    let mut lx_cmd = lx_with(vec![msg("m1", "complete", vec![cmd(0, "c1", Run, None)])]);
     let sig_cmd_running = sig(&lx_cmd, 1);
-    lx_cmd.chat.messages[0].steps[0] = bg_cmd(0, "c1", ProcessStateView::TimedOut);
+    lx_cmd.chat.messages[0].steps[0] = cmd(0, "c1", Fail, None);
     assert_ne!(sig_cmd_running, sig(&lx_cmd, 1));
 
     // (b) MCP tool server name updates
@@ -646,8 +640,8 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
         &lines[0..6],
         &[
             "« Thinking, ran 1 shell command…",
-            "■ Run command · Exited 0 · 250ms",
-            "  ├─ $ cargo check --step 0",
+            "■ Run command",
+            "  ├─ $ cargo check --step 0 (exit 0, 250ms)",
             "  └─ ok",
             "",
             "● Thinking",
@@ -707,8 +701,8 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
         &render_lines(&lx, area)[0..6],
         &[
             "« Thought for 450ms, ran 1 shell command",
-            "■ Run command · Exited 0 · 250ms",
-            "  ├─ $ cargo check --step 0",
+            "■ Run command",
+            "  ├─ $ cargo check --step 0 (exit 0, 250ms)",
             "  └─ ok",
             "",
             "● Thought · 450ms",
@@ -724,8 +718,8 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
         &render_lines(&lx, area)[0..8],
         &[
             "« Thought for 450ms, ran 1 shell command",
-            "■ Run command · Exited 0 · 250ms",
-            "  ├─ $ cargo check --step 0",
+            "■ Run command",
+            "  ├─ $ cargo check --step 0 (exit 0, 250ms)",
             "  └─ ok",
             "",
             "● Thought · 450ms",

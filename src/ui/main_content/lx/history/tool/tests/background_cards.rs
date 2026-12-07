@@ -174,21 +174,24 @@ fn command_row_style(grid: &Grid, width: u16) -> Option<ratatui::style::Style> {
     None
 }
 
-// ===== 决策 1：存活期为深黄，停止后恢复绿色 =====
+// ===== 颜色冻结（Q2）：单卡标题颜色严格由 call.status 决定 =====
 
 #[test]
-fn alive_command_card_is_orange_and_stopped_card_is_green() {
+fn settled_command_card_stays_green_even_while_process_is_still_running() {
     let alive = command_call(ProcessStateView::Running, ToolStatus::Completed, "beat\n");
     let mark = render_grid(&alive, 60).cell(0, 0).style;
     assert_eq!(
         mark.fg,
-        style::chat_step_mark_alive().fg,
-        "进程仍存活时方块必须是橙色：{mark:?}"
-    );
-    assert_ne!(
-        mark.fg,
         style::chat_step_mark_done().fg,
-        "存活期不得沿用完成的翡翠绿"
+        "已结算完成的命令即使后台进程仍在跑也必须保持翡翠绿：{mark:?}"
+    );
+
+    let running = command_call(ProcessStateView::Running, ToolStatus::Running, "beat\n");
+    let running_mark = render_grid(&running, 60).cell(0, 0).style;
+    assert_eq!(
+        running_mark.fg,
+        style::chat_step_mark_alive().fg,
+        "call.status == Running 时才用橙黄色：{running_mark:?}"
     );
 
     let stopped = command_call(ProcessStateView::Stopped, ToolStatus::Completed, "beat\n");
@@ -196,21 +199,19 @@ fn alive_command_card_is_orange_and_stopped_card_is_green() {
     assert_eq!(
         mark.fg,
         style::chat_step_mark_done().fg,
-        "进程停止后必须恢复绿色：{mark:?}"
+        "进程停止后同样保持翡翠绿：{mark:?}"
     );
 }
 
 #[test]
 fn command_row_keeps_the_param_colour_in_every_state() {
-    // 用户要求「参数颜色不要改变，颜色变化始终是小卡片和 title」：
-    // 命令行（参数）**恒为终端默认前景**，运行中与停止后完全一致。
-    let running = command_call(ProcessStateView::Running, ToolStatus::Completed, "beat\n");
+    let running = command_call(ProcessStateView::Running, ToolStatus::Running, "beat\n");
     let running_style =
         command_row_style(&render_grid(&running, 70), 70).expect("命令行必须画出来");
     assert_eq!(
         running_style.fg,
         style::chat_tool_param().fg,
-        "运行中命令行用默认字体色：{running_style:?}"
+        "运行中命令行用参数浅黄色：{running_style:?}"
     );
 
     let stopped = command_call(ProcessStateView::Stopped, ToolStatus::Completed, "beat\n");
@@ -221,23 +222,29 @@ fn command_row_keeps_the_param_colour_in_every_state() {
         "运行态变化不得影响参数色"
     );
 
-    // 变的是**标题行**：方块与动词从橙黄（运行）切到翡翠绿（完成）。
     let running_mark = render_grid(&running, 70).cell(0, 0).style;
     let stopped_mark = render_grid(&stopped, 70).cell(0, 0).style;
     assert_eq!(running_mark.fg, style::chat_step_mark_alive().fg);
     assert_eq!(stopped_mark.fg, style::chat_step_mark_done().fg);
-    assert_ne!(running_mark.fg, stopped_mark.fg, "标题档位必须变化");
+    assert_ne!(
+        running_mark.fg, stopped_mark.fg,
+        "标题档位随 call.status 变化"
+    );
 }
 
 #[test]
-fn alive_interaction_card_is_deep_yellow_too() {
-    let alive = interaction_call(ProcessStateView::Running, ToolStatus::Completed);
-    let mark = render_grid(&alive, 60).cell(0, 0).style;
+fn settled_interaction_card_freezes_green_while_running_is_amber() {
+    let settled = interaction_call(ProcessStateView::Running, ToolStatus::Completed);
+    let mark = render_grid(&settled, 60).cell(0, 0).style;
     assert_eq!(
         mark.fg,
-        style::chat_step_mark_alive().fg,
-        "交互卡片同样按进程存活染橙：{mark:?}"
+        style::chat_step_mark_done().fg,
+        "已结算交互卡片颜色冻结为绿：{mark:?}"
     );
+
+    let active = interaction_call(ProcessStateView::Running, ToolStatus::Running);
+    let active_mark = render_grid(&active, 60).cell(0, 0).style;
+    assert_eq!(active_mark.fg, style::chat_step_mark_alive().fg);
 }
 
 #[test]
@@ -346,30 +353,25 @@ fn running_command_card_shows_only_the_panel_guide() {
     let call = command_call(ProcessStateView::Running, ToolStatus::Completed, output);
     let text = render_text(&call, 70);
     let lines: Vec<&str> = text.lines().collect();
-    assert!(lines[0].contains("Run command"), "第 1 行标题：{text}");
-    assert!(lines[0].contains("Running"), "状态在标题右侧：{text}");
+    assert_eq!(lines[0], "■ Run command", "第 1 行标题：{text}");
     assert!(lines[1].contains("while true"), "第 2 行是命令原文：{text}");
     assert!(
-        lines[1].starts_with(text::agent::TREE_LEAF),
-        "命令是唯一节点：{text}"
+        lines[1].contains("(running)"),
+        "运行中在命令行括号内：{text}"
     );
-    // 长任务不在消息列表铺输出：命令 + 一行引导，实时日志去面板看。
+    assert!(
+        lines[1].starts_with(text::agent::TREE_BRANCH),
+        "命令是分支节点：{text}"
+    );
     assert!(
         !text.contains("heartbeat 1"),
         "运行中不渲染任何输出：{text}"
     );
-    assert_eq!(lines.len(), 3, "标题 + 命令 + 引导续行：{text}");
+    assert_eq!(lines.len(), 3, "标题 + 命令 + 引导叶子：{text}");
     assert!(
-        lines
-            .last()
-            .is_some_and(|line| line.contains(text::agent::TASK_OPEN_GUIDE)),
-        "末行是整卡点击引导：{text}"
-    );
-    assert!(
-        lines
-            .last()
-            .is_some_and(|line| line.starts_with(text::agent::TREE_PAD)),
-        "引导是命令节点的续行：{text}"
+        lines[2].starts_with(text::agent::TREE_LEAF)
+            && lines[2].contains(text::agent::TASK_OPEN_GUIDE),
+        "末行是独立叶子节点引导：{text}"
     );
 }
 
@@ -449,7 +451,7 @@ fn stopped_card_keeps_the_green_exit_code_label() {
         "beat\n",
     );
     let text = render_text(&call, 70);
-    assert!(text.contains("Exited 0"), "终态显示退出码：{text}");
+    assert!(text.contains("(exit 0)"), "终态显示退出码：{text}");
     let mark = render_grid(&call, 70).cell(0, 0).style;
     assert_eq!(mark.fg, style::chat_step_mark_done().fg, "终态为绿");
     assert_ne!(mark.fg, Some(Color::Red), "正常退出不得画红");

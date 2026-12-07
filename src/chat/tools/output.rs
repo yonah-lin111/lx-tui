@@ -790,7 +790,8 @@ fn shrink_json_text(mut value: Value) -> Option<String> {
         .get("tool")
         .and_then(Value::as_str)
         .is_some_and(|tool| {
-            matches!(tool, "edit" | "write" | "error") && value.get("changes").is_some()
+            matches!(tool, "edit" | "apply_patch" | "write" | "error")
+                && value.get("changes").is_some()
                 || tool == "write"
         })
     {

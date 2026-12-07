@@ -59,7 +59,7 @@ impl Kind {
         match name {
             "read" => Self::Read,
             "search" => Self::Search,
-            "edit" => Self::Edit,
+            "edit" | "apply_patch" => Self::Edit,
             "write" => Self::Write,
             _ => Self::Other,
         }
@@ -179,12 +179,9 @@ pub(in crate::ui::main_content::lx::history) fn header_with_verb(
     header_with_mark(call, width, loading_frame, animating, verb, status, mark)
 }
 
-/// 同上，但方块状态由调用方指定。
-///
-/// 进程卡片需要它：命令已经交回且工具结算为 `completed`，但**进程本身仍在跑**时，
-/// 方块应继续呼吸（`Running`），不能被工具的终态覆盖。
+/// 同上，但方块状态由调用方指定；颜色与方块强绑定，绝不出现方块与动词分色。
 pub(in crate::ui::main_content::lx::history) fn header_with_mark(
-    call: &ToolCallView,
+    _call: &ToolCallView,
     width: u16,
     loading_frame: usize,
     animating: bool,
@@ -192,17 +189,28 @@ pub(in crate::ui::main_content::lx::history) fn header_with_mark(
     status: Option<String>,
     mark: StepMark,
 ) -> Vec<Segment> {
-    // 终态整行同色（方块 + 动词）：失败红、中断黄。取消不是错误态，保持工具色
-    // （方块与 title 统一；详情行的 `cancelled` 已经说明它没有产出结果）。
-    let tint = match call.status {
-        ToolStatus::Failed => Some(style::agent_fail()),
-        ToolStatus::Interrupted => Some(style::agent_warn()),
-        _ => None,
+    // 标题整段（方块 + 动词 + 异常/取消状态词）严格同源同色：
+    // Failed 红、Interrupted 黄、Cancelled 暗灰 muted，其余由运行/完成态统一取色。
+    let (tint, fallback_status) = match mark {
+        StepMark::Failed => (
+            Some(style::agent_fail()),
+            Some(text::tool_status_label(ToolStatus::Failed).to_string()),
+        ),
+        StepMark::Interrupted => (
+            Some(style::agent_warn()),
+            Some(text::tool_status_label(ToolStatus::Interrupted).to_string()),
+        ),
+        StepMark::Cancelled => (
+            Some(style::muted()),
+            Some(text::tool_status_label(ToolStatus::Cancelled).to_string()),
+        ),
+        StepMark::Running | StepMark::Alive | StepMark::Done => (None, None),
     };
+    let status = status.or(fallback_status);
     header_with_tint(tint, width, loading_frame, animating, verb, status, mark)
 }
 
-/// 同上，但整行语义色由调用方指定（合并组头取组内最差状态）。
+/// 同上，但整行语义色由调用方指定（合并组头恒传 `None`）。
 pub(in crate::ui::main_content::lx::history) fn header_with_tint(
     tint: Option<Style>,
     width: u16,
@@ -248,9 +256,10 @@ pub(in crate::ui::main_content::lx::history) fn header_with_tint(
     if let Some(status) = status
         && segments.len() == 2
     {
-        // 运行中的状态词与方块/动词同档橙黄（设计规范：进程存活时「动词与状态
-        // 文字同色不加粗」）；终态保持 dim——失败/中断已由 `tint` 整行覆盖。
-        let status_style = if running {
+        // 运行中整行橙黄；异常/取消态随 `tint` 全段同色；完成态常规指标保持暗灰。
+        let status_style = if let Some(tint) = tint {
+            tint
+        } else if running {
             style::chat_step_label_alive()
         } else {
             style::agent_step_detail()

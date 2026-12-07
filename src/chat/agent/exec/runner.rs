@@ -95,11 +95,13 @@ impl ExecStreamFactory for RealStreamFactory {
         cancel: tokio::sync::watch::Receiver<bool>,
         mut on_delta: Box<dyn FnMut(&[crate::chat::events::ChatDelta]) + Send>,
     ) -> BoxStreamFuture {
+        let provider = model.provider.clone();
         let transport = model.transport.clone();
         let base_url = model.base_url.clone();
         let api_key = model.api_key.clone();
         let idle_timeout = std::time::Duration::from_millis(model.idle_timeout_ms);
         Box::pin(async move {
+            let api_key = crate::event::chat::connect::chat_api_key(&provider, api_key).await;
             crate::chat::client::run_stream_with_log(
                 &transport,
                 &base_url,

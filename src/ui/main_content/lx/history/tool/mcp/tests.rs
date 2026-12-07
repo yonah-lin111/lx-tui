@@ -1,5 +1,8 @@
 use super::*;
-use crate::app::state::{McpDetailView, McpImageView, ToolCallView, ToolDetailView, ToolStatus};
+use crate::app::state::{
+    CardSection, McpDetailView, McpImageView, ToolCallView, ToolDetailView, ToolStatus,
+};
+use crate::ui::main_content::lx::history::paint::GroupSlot;
 use crate::ui::text;
 
 fn view() -> McpDetailView {
@@ -7,9 +10,13 @@ fn view() -> McpDetailView {
         server: "github".into(),
         tool: "create_issue".into(),
         summary: Some("Fix login crash on iOS".into()),
-        arguments: vec!["{".into(), r#"  "title": "Fix login crash on iOS""#.into()],
+        arguments: vec![
+            "{".into(),
+            r#"  "title": "Fix login crash on iOS""#.into(),
+            "}".into(),
+        ],
         arguments_more: 0,
-        result: vec!["created #42".into()],
+        result: vec!["created `#42`".into()],
         result_more: 0,
         images: vec![McpImageView {
             path: "/tmp/tool.png".into(),
@@ -47,8 +54,14 @@ fn render_with(call: &ToolCallView, view: &McpDetailView, width: u16, folds: Fol
     text_of(&grid, width, total)
 }
 
-fn render_body(call: &ToolCallView, view: &McpDetailView, width: u16, last: bool) -> String {
-    let total = layout_with_group(call, view, width, Folds::default(), true)
+fn render_body(
+    call: &ToolCallView,
+    view: &McpDetailView,
+    width: u16,
+    folds: Folds,
+    last: bool,
+) -> String {
+    let total = layout_with_group(call, view, width, folds, true, last)
         .layout
         .rows
         .len();
@@ -56,16 +69,7 @@ fn render_body(call: &ToolCallView, view: &McpDetailView, width: u16, last: bool
     let mut grid = Grid::new(rect);
     let mut row = 0;
     draw_body(
-        &mut grid,
-        rect,
-        0,
-        &mut row,
-        call,
-        view,
-        0,
-        Folds::default(),
-        false,
-        last,
+        &mut grid, rect, 0, &mut row, call, view, 0, folds, false, last,
     );
     assert_eq!(row, total, "调用体绘制行数必须与排版一致");
     text_of(&grid, width, total)
@@ -83,26 +87,21 @@ fn text_of(grid: &Grid, width: u16, rows: usize) -> String {
 }
 
 #[test]
-fn single_card_shows_only_identity_duration_and_image_count() {
+fn single_card_collapsed_shows_clean_header_and_one_line_identity() {
     let call = call(ToolStatus::Completed, None);
     let view = view();
     let text = render_with(&call, &view, 100, Folds::default());
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(rows(&call, &view, 100, Folds::default()), 2);
-    assert!(
-        lines[0].starts_with(text::agent::STEP_MARK_FILLED)
-            && lines[0].contains(text::agent::VERB_MCP)
-            && lines[0].contains("1.2s")
-            && lines[0].contains("1 image(s)"),
-        "标题只有 MCP + 耗时 + 图片数：{lines:?}"
+    assert_eq!(lines[0].trim_end(), "■ MCP", "标题保持纯净：{lines:?}");
+    assert_eq!(
+        lines[1].trim_end(),
+        "  └─ github / create_issue (1.2s, 1 image)",
+        "折叠态只显示单行身份：{lines:?}"
     );
     assert!(
-        lines[1].starts_with(text::agent::TREE_LEAF) && lines[1].contains("github · create_issue"),
-        "正文只有 server · tool 身份行：{lines:?}"
-    );
-    assert!(
-        !text.contains("Fix login crash on iOS") && !text.contains("created #42"),
-        "MCP 身份卡不得显示参数或结果：{text}"
+        !text.contains("Fix login crash on iOS") && !text.contains("created"),
+        "折叠态不得显示参数或结果：{text}"
     );
     assert!(!text.contains("[image"), "不得渲染图片元数据行：{text}");
 }
@@ -115,6 +114,7 @@ fn identity_line_uses_param_normal_and_muted_styles() {
         100,
         Folds::default(),
         false,
+        false,
     );
     let row = &layout.layout.rows[0];
     let server = row
@@ -123,58 +123,56 @@ fn identity_line_uses_param_normal_and_muted_styles() {
         .find(|segment| segment.text == "github")
         .expect("server 段");
     assert_eq!(server.style, style::chat_tool_param());
+    let slash = row
+        .segments
+        .iter()
+        .find(|segment| segment.text == " / ")
+        .expect("分隔段");
+    assert_eq!(slash.style, style::agent_step_detail());
     let tool = row
         .segments
         .iter()
         .find(|segment| segment.text == "create_issue")
         .expect("tool 段");
     assert_eq!(tool.style, style::text());
-    let sep = row
+    let meta = row
         .segments
         .iter()
-        .find(|segment| segment.text == text::LX_CHAT_TOOL_STATUS_SEP)
-        .expect("分隔段");
-    assert_eq!(sep.style, style::agent_step_detail());
+        .find(|segment| segment.text == " (1.2s, 1 image)")
+        .expect("元信息段");
+    assert_eq!(meta.style, style::agent_step_detail());
 }
 
 #[test]
-fn failed_card_appends_one_reason_line_without_duration() {
+fn failed_card_shows_inline_error_without_duration() {
     let call = call(ToolStatus::Failed, Some("mcp tool timed out after 30s"));
     let text = render_with(&call, &view(), 100, Folds::default());
-    assert!(text.contains("github · create_issue"), "{text}");
-    assert!(
-        text.contains("failed: mcp tool timed out after 30s"),
-        "{text}"
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].trim_end(), "■ MCP · failed");
+    assert_eq!(
+        lines[1].trim_end(),
+        "  └─ github / create_issue — mcp tool timed out after 30s"
     );
     assert!(!text.contains("1.2s"), "失败卡片不显示耗时状态：{text}");
 }
 
 #[test]
-fn interrupted_card_appends_one_reason_line() {
+fn interrupted_card_shows_inline_error_and_yellow_header() {
     let call = call(ToolStatus::Interrupted, Some("cancelled by user"));
     let text = render_with(&call, &view(), 100, Folds::default());
-    assert!(text.contains("interrupted: cancelled by user"), "{text}");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0].trim_end(), "■ MCP · interrupted");
+    assert_eq!(
+        lines[1].trim_end(),
+        "  └─ github / create_issue — cancelled by user"
+    );
     assert!(!text.contains("1.2s"), "中断卡片不显示耗时状态：{text}");
 }
 
 #[test]
-fn interrupted_reason_equal_to_status_word_is_not_duplicated() {
-    let call = call(
-        ToolStatus::Interrupted,
-        Some(crate::db::chat::INTERRUPTED_ERROR_CODE),
-    );
-    let text = render_with(&call, &view(), 100, Folds::default());
-    assert_eq!(
-        text.matches(crate::db::chat::INTERRUPTED_ERROR_CODE)
-            .count(),
-        1,
-        "稳定错误码与状态词重复时只显示一次：{text}"
-    );
-    assert!(!text.contains("interrupted: interrupted"), "{text}");
-}
-
-#[test]
-fn interrupted_single_card_uses_warn_connector_color() {
+fn interrupted_single_card_keeps_default_connector_color() {
     let call = call(ToolStatus::Interrupted, Some("cancelled by user"));
     let view = view();
     let total = rows(&call, &view, 80, Folds::default());
@@ -193,22 +191,37 @@ fn interrupted_single_card_uses_warn_connector_color() {
         false,
     );
     assert_eq!(
-        Some(grid.cell(2, 1).style.fg),
-        Some(style::agent_warn().fg),
-        "中断单体身份行的连接符应染黄"
+        grid.cell(0, 0).style.fg,
+        style::agent_warn().fg,
+        "中断单体标题方块应标黄"
+    );
+    assert_eq!(
+        grid.cell(2, 0).style.fg,
+        style::agent_warn().fg,
+        "中断单体标题动词应标黄"
+    );
+    assert_eq!(
+        grid.cell(2, 1).style.fg,
+        style::chat_notice_connector().fg,
+        "中断单体连接符必须保持默认灰"
     );
 }
 
 #[test]
-fn cancelled_card_shows_status_word_without_duration() {
+fn cancelled_card_shows_cancelled_suffix_without_duration() {
     let call = call(ToolStatus::Cancelled, None);
     let text = render_with(&call, &view(), 100, Folds::default());
-    assert!(text.contains("cancelled"), "{text}");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0].trim_end(), "■ MCP · cancelled");
+    assert_eq!(
+        lines[1].trim_end(),
+        "  └─ github / create_issue (cancelled)"
+    );
     assert!(!text.contains("1.2s"), "取消卡片不显示耗时状态：{text}");
 }
 
 #[test]
-fn image_count_includes_omitted_images() {
+fn image_count_includes_omitted_images_with_pluralization() {
     let mut view = view();
     view.images_omitted = 2;
     let text = render_with(
@@ -217,7 +230,10 @@ fn image_count_includes_omitted_images() {
         100,
         Folds::default(),
     );
-    assert!(text.contains("3 image(s)"), "省略图片也计入总数：{text}");
+    assert!(
+        text.contains("github / create_issue (1.2s, 3 images)"),
+        "省略图片也计入总数并复数化：{text}"
+    );
 }
 
 #[test]
@@ -244,23 +260,24 @@ fn streaming_new_call_renders_identity_card_not_generic_card() {
     super::super::draw(&mut grid, rect, 0, &mut row, &call, 0, Folds::default());
     let text = text_of(&grid, 80, total);
     assert!(text.contains(text::agent::VERB_MCP), "{text}");
-    assert!(text.contains("github · create_issue"), "{text}");
+    assert!(text.contains("github / create_issue"), "{text}");
     assert!(!text.contains("receiving input"), "{text}");
+    assert!(!super::super::has_expandable_content(&call, 80));
 }
 
 #[test]
-fn failed_card_without_reason_has_no_reason_line() {
+fn failed_card_without_reason_has_no_dash_suffix() {
     for error in [None, Some("")] {
         let call = call(ToolStatus::Failed, error);
         let view = view();
         assert_eq!(rows(&call, &view, 100, Folds::default()), 2);
         let text = render_with(&call, &view, 100, Folds::default());
-        assert!(!text.contains("failed:"), "{text}");
+        assert!(!text.contains(" — "), "{text}");
     }
 }
 
 #[test]
-fn failed_single_card_uses_semantic_connector_color() {
+fn failed_single_card_keeps_default_connector_color() {
     let call = call(ToolStatus::Failed, Some("server not connected"));
     let view = view();
     let total = rows(&call, &view, 80, Folds::default());
@@ -279,9 +296,19 @@ fn failed_single_card_uses_semantic_connector_color() {
         false,
     );
     assert_eq!(
-        Some(grid.cell(2, 1).style.fg),
-        Some(style::agent_fail().fg),
-        "失败单体身份行的连接符应染红"
+        grid.cell(0, 0).style.fg,
+        style::agent_fail().fg,
+        "失败单体标题方块应标红"
+    );
+    assert_eq!(
+        grid.cell(2, 0).style.fg,
+        style::agent_fail().fg,
+        "失败单体标题动词应标红"
+    );
+    assert_eq!(
+        grid.cell(2, 1).style.fg,
+        style::chat_notice_connector().fg,
+        "失败单体身份行的连接符必须保持默认灰"
     );
 }
 
@@ -291,25 +318,88 @@ fn multiline_reason_is_collapsed_to_one_truncated_line() {
         ToolStatus::Failed,
         Some("first line\nsecond line that is far too long for the card"),
     );
-    let text = render_with(&call, &view(), 30, Folds::default());
+    let text = render_with(&call, &view(), 40, Folds::default());
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 3, "标题 + 身份行 + 原因行：{lines:?}");
+    assert_eq!(lines.len(), 2, "标题 + 单行身份错误：{lines:?}");
     assert!(
-        lines[2].contains("failed:") && lines[2].contains('…'),
+        lines[1].contains("github / create_issue — first") && lines[1].contains('…'),
         "多行原因折叠为单行并尾部省略：{lines:?}"
     );
 }
 
 #[test]
-fn mcp_card_has_no_expandable_content_or_click_region() {
+fn mcp_card_expands_args_and_muted_result_and_registers_click_region() {
     let mut call = call(ToolStatus::Completed, None);
-    let view = view();
-    call.detail = Some(Box::new(ToolDetailView::Mcp(view.clone())));
-    let folds = Folds::default();
-    assert!(!super::super::has_expandable_content(&call, 100));
-    let total = super::super::rows(&call, 100, folds);
-    let regions = super::super::card_regions(&call, 100, folds, total);
-    assert!(regions.is_empty(), "MCP 身份卡不得登记点击面");
+    let mut v = view();
+    v.arguments_more = 3;
+    v.result_more = 4;
+    call.detail = Some(Box::new(ToolDetailView::Mcp(v.clone())));
+
+    let collapsed = Folds::default();
+    assert!(super::super::has_expandable_content(&call, 100));
+    let collapsed_rows = super::super::rows(&call, 100, collapsed);
+    assert_eq!(collapsed_rows, 2);
+    let regions = super::super::card_regions(&call, 100, collapsed, collapsed_rows);
+    assert_eq!(regions.len(), 1);
+    assert_eq!(regions[0].section, CardSection::Body);
+    assert!(regions[0].clickable);
+
+    let expanded = Folds {
+        body: true,
+        output: false,
+    };
+    let rendered = render_with(&call, &v, 100, expanded);
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(lines[0].trim_end(), "■ MCP");
+    assert_eq!(
+        lines[1].trim_end(),
+        "  ├─ github / create_issue (1.2s, 1 image)"
+    );
+    assert!(
+        lines[2].starts_with(text::agent::TREE_BRANCH)
+            && lines[2].contains("args:")
+            && lines[2].contains("Fix login crash on iOS")
+            && lines[2].contains("… 3 more"),
+        "展开显示 args 与 arguments_more：{lines:?}"
+    );
+    assert!(
+        lines[3].starts_with(text::agent::TREE_LEAF) && lines[3].contains("created #42"),
+        "展开显示压暗 markdown 结果：{lines:?}"
+    );
+    assert!(
+        lines[4].starts_with(text::agent::TREE_PAD) && lines[4].contains("… 4 more lines"),
+        "result_more 显示剩余行数：{lines:?}"
+    );
+
+    // 验证压暗 markdown 样式（inline code 保留语法色并叠加 muted）。
+    let exp_layout = layout_with_group(&call, &v, 100, expanded, false, false).layout;
+    let code_seg = exp_layout.rows[2]
+        .segments
+        .iter()
+        .find(|s| s.text == "#42")
+        .expect("inline code segment");
+    assert_eq!(
+        code_seg.style,
+        style::md_read_inline_code().patch(style::muted())
+    );
+
+    // 无参数无结果时不可展开、不登记点击面。
+    let mut empty_call = call;
+    empty_call.detail = Some(Box::new(ToolDetailView::Mcp(McpDetailView {
+        server: "github".into(),
+        tool: "ping".into(),
+        summary: None,
+        arguments: Vec::new(),
+        arguments_more: 0,
+        result: Vec::new(),
+        result_more: 0,
+        images: Vec::new(),
+        images_omitted: 0,
+        duration_ms: Some(12),
+    })));
+    assert!(!super::super::has_expandable_content(&empty_call, 100));
+    let total = super::super::rows(&empty_call, 100, collapsed);
+    assert!(super::super::card_regions(&empty_call, 100, collapsed, total).is_empty());
 }
 
 #[test]
@@ -333,56 +423,182 @@ fn long_server_and_tool_wrap_without_losing_content() {
 #[test]
 fn narrow_widths_keep_rows_and_draw_in_step() {
     for width in [1u16, 4, 8, 12, 20] {
-        let text = render_with(
-            &call(ToolStatus::Completed, None),
-            &view(),
-            width,
-            Folds::default(),
-        );
-        assert!(!text.is_empty(), "width {width} must render something");
+        for expanded in [false, true] {
+            let text = render_with(
+                &call(ToolStatus::Completed, None),
+                &view(),
+                width,
+                Folds {
+                    body: expanded,
+                    output: false,
+                },
+            );
+            assert!(!text.is_empty(), "width {width} must render something");
+        }
     }
 }
 
 #[test]
-fn group_body_puts_server_at_root_and_tool_below_it() {
-    let call = call(ToolStatus::Completed, None);
-    let text = render_body(&call, &view(), 80, false);
-    let lines: Vec<&str> = text.lines().collect();
-    assert!(
-        lines[0].starts_with(text::agent::TREE_BRANCH)
-            && lines[0].contains("github")
-            && lines[0].contains("1.2s")
-            && lines[0].contains("1 image(s)"),
-        "server 是一级分支并承载耗时与图片数：{lines:?}"
+fn group_body_is_one_line_when_collapsed_and_nests_children_when_expanded() {
+    let mut call = call(ToolStatus::Completed, None);
+    let view = view();
+    call.detail = Some(Box::new(ToolDetailView::Mcp(view.clone())));
+
+    let collapsed = render_body(&call, &view, 80, Folds::default(), false);
+    assert_eq!(collapsed.lines().count(), 1);
+    assert_eq!(
+        collapsed.trim_end(),
+        "  ├─ github / create_issue (1.2s, 1 image)"
+    );
+    assert_eq!(
+        super::super::group::body_rows(
+            &call,
+            80,
+            Folds::default(),
+            GroupSlot { index: 0, count: 2 }
+        ),
+        1,
+        "折叠态 1 行时智能 │ 省略空竖线"
+    );
+
+    let expanded_folds = Folds {
+        body: true,
+        output: false,
+    };
+    let expanded = render_body(&call, &view, 80, expanded_folds, false);
+    let lines: Vec<&str> = expanded.lines().collect();
+    assert_eq!(
+        lines[0].trim_end(),
+        "  ├─ github / create_issue (1.2s, 1 image)"
     );
     assert!(
-        lines[1].starts_with(text::agent::TREE_NESTED_BRANCH_LEAF)
-            && lines[1].contains("create_issue"),
-        "tool 是 server 下的二级叶子：{lines:?}"
+        lines[1].starts_with(text::agent::TREE_NESTED_BRANCH_BRANCH) && lines[1].contains("args:"),
+        "展开参数缩进为二级 ├─：{lines:?}"
+    );
+    assert!(
+        lines[2].starts_with(text::agent::TREE_NESTED_BRANCH_LEAF)
+            && lines[2].contains("created #42"),
+        "展开结果缩进为二级 └─：{lines:?}"
+    );
+    assert_eq!(
+        super::super::group::body_rows(&call, 80, expanded_folds, GroupSlot { index: 0, count: 2 }),
+        lines.len() + 1,
+        "展开后多行条目在合并组内触发智能 │ 分隔"
+    );
+    assert_eq!(
+        body_cols(&call, &view, 80, true, true, false).len(),
+        lines.len()
     );
 }
 
 #[test]
-fn group_body_puts_error_reason_below_tool() {
-    let call = call(ToolStatus::Failed, Some("server not connected"));
-    let text = render_body(&call, &view(), 80, true);
+fn grouped_mcp_mixed_status_colors_only_failed_and_interrupted_items_and_keeps_connectors_grey() {
+    use super::super::group::{self, GroupMode};
+
+    let mut ok = call(ToolStatus::Completed, None);
+    ok.call_id = "mcp-ok".into();
+    let mut failed = call(ToolStatus::Failed, Some("connection refused"));
+    failed.call_id = "mcp-fail".into();
+    let mut interrupted = call(ToolStatus::Interrupted, Some("user aborted"));
+    interrupted.call_id = "mcp-int".into();
+
+    let mut v_ok = view();
+    v_ok.server = "alpha".into();
+    ok.detail = Some(Box::new(ToolDetailView::Mcp(v_ok)));
+
+    let mut v_fail = view();
+    v_fail.server = "beta".into();
+    failed.detail = Some(Box::new(ToolDetailView::Mcp(v_fail)));
+
+    let mut v_int = view();
+    v_int.server = "gamma".into();
+    interrupted.detail = Some(Box::new(ToolDetailView::Mcp(v_int)));
+
+    let refs = [&ok, &failed, &interrupted];
+    let width = 80u16;
+    let total_rows = 1usize
+        + refs
+            .iter()
+            .enumerate()
+            .map(|(index, call)| {
+                group::body_rows(
+                    call,
+                    width,
+                    Folds::default(),
+                    GroupSlot {
+                        index,
+                        count: refs.len(),
+                    },
+                )
+            })
+            .sum::<usize>();
+    // 1 header + 3 single-line collapsed items (no spacers!).
+    assert_eq!(total_rows, 4);
+    let rect = Rect::new(0, 0, width, u16::try_from(total_rows).unwrap_or(u16::MAX));
+    let mut grid = Grid::new(rect);
+    let mut row_index = 0usize;
+    group::draw_group_header(
+        &mut grid,
+        rect,
+        0,
+        &mut row_index,
+        &refs,
+        refs.len(),
+        GroupMode::List,
+        0,
+        false,
+    );
+    for (index, call) in refs.iter().enumerate() {
+        group::draw_body_animated(
+            &mut grid,
+            rect,
+            0,
+            &mut row_index,
+            call,
+            GroupSlot {
+                index,
+                count: refs.len(),
+            },
+            0,
+            Folds::default(),
+            false,
+        );
+    }
+    assert_eq!(row_index, total_rows);
+
+    // Group header must NOT turn red/yellow; it stays green Done + muted status.
+    assert_eq!(grid.cell(0, 0).style.fg, style::chat_step_mark_done().fg);
+    assert_eq!(grid.cell(2, 0).style.fg, style::chat_tool_verb().fg);
+
+    let text = text_of(&grid, width, total_rows);
     let lines: Vec<&str> = text.lines().collect();
-    assert!(
-        lines[0].starts_with(text::agent::TREE_LEAF) && lines[0].contains("github"),
-        "末调用 server 用 └─ 收口：{lines:?}"
+
+    // All tree prefix columns (├─, └─) must remain chat_notice_connector().
+    for (y, line) in lines.iter().enumerate().skip(1) {
+        let ch = grid.cell(2, u16::try_from(y).unwrap_or(u16::MAX)).ch;
+        assert!(matches!(ch, '├' | '└'), "row {y}: {line:?}");
+        assert_eq!(
+            grid.cell(2, u16::try_from(y).unwrap_or(u16::MAX)).style.fg,
+            style::chat_notice_connector().fg,
+            "row {y} connector must stay chat_notice_connector: {line:?}"
+        );
+    }
+
+    assert_eq!(
+        grid.cell(5, 1).style.fg,
+        style::chat_tool_param().fg,
+        "succeeded sibling keeps normal param style"
     );
-    assert!(
-        !lines[0].contains("1.2s"),
-        "失败调用的 server 行不写耗时：{lines:?}"
+    assert_eq!(
+        grid.cell(5, 2).style.fg,
+        style::agent_fail().fg,
+        "failed item text must be red"
     );
-    assert!(
-        lines[1].starts_with(text::agent::TREE_NESTED_LEAF_BRANCH)
-            && lines[1].contains("create_issue"),
-        "tool 是 server 下的二级分支：{lines:?}"
+    assert!(lines[2].contains("beta / create_issue — connection refused"));
+    assert_eq!(
+        grid.cell(5, 3).style.fg,
+        style::agent_warn().fg,
+        "interrupted item text must be yellow"
     );
-    assert!(
-        lines[2].starts_with(text::agent::TREE_NESTED_LEAF_LEAF)
-            && lines[2].contains("failed: server not connected"),
-        "错误原因是 tool 的兄弟二级叶子：{lines:?}"
-    );
+    assert!(lines[3].contains("gamma / create_issue — user aborted"));
 }

@@ -135,10 +135,12 @@ pub fn compose_subagent_prompt_with_capabilities(
     capabilities: crate::config::subagents::RoleCapabilities,
     parts: crate::chat::prompt::PromptParts<'_>,
 ) -> String {
-    let head = custom_prompt
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| role.system_prompt());
+    let base = role.system_prompt();
+    let custom = custom_prompt.map(str::trim).filter(|s| !s.is_empty());
+    let mut sections: Vec<String> = vec![base.to_string()];
+    if let Some(custom) = custom {
+        sections.push(format!("# Role Instructions\n\n{custom}"));
+    }
     let mut restrictions = Vec::new();
     if !capabilities.allow_web_search {
         restrictions.push("- `web_search` is disabled for this role; do not attempt to call it.");
@@ -151,15 +153,14 @@ pub fn compose_subagent_prompt_with_capabilities(
     if !capabilities.allow_skills {
         restrictions.push("- Skills are disabled for this role.");
     }
-    if restrictions.is_empty() {
-        format!("{head}\n\n{}\n", parts.render_tail_with(false))
-    } else {
-        format!(
-            "{head}\n\n# Capability Restrictions\n\n{}\n\n{}\n",
-            restrictions.join("\n"),
-            parts.render_tail_with(false)
-        )
+    if !restrictions.is_empty() {
+        sections.push(format!(
+            "# Capability Restrictions\n\n{}",
+            restrictions.join("\n")
+        ));
     }
+    sections.push(parts.render_tail_for_subagent());
+    format!("{}\n", sections.join("\n\n"))
 }
 
 /// explorer 角色提示。
@@ -175,6 +176,12 @@ inspect and describe it directly from the message without calling `read`.
 
 # How you work
 
+- Prefer connected code-intelligence MCP tools first: when read-only code-intelligence, graph, or
+  structural search `mcp__*` tools (listed under `## MCP servers`) are available in this turn, use
+  them first to locate symbols, call graphs, dependencies, and relevant files instead of blindly
+  guessing paths or repeatedly calling `read` across files. Use `read` for targeted line ranges,
+  non-indexed docs or configs, or exact source verification, and never repeat identical `read`
+  calls.
 - Start from the question, not from the repository. If images are attached in the user message,
   inspect them directly; for codebase questions, work out which paths answer them and read them.
 - Follow the code, not the docs: a comment can be stale, the call graph cannot.
@@ -215,11 +222,15 @@ it and work with the current content.
 
 # How you work
 
-- Read before you change: `edit` and `write` reject a file you have not read in this session or
+- Map cross-module impact first: when connected code-intelligence or structural search MCP tools
+  (`mcp__*`, listed under `## MCP servers`) are available in this turn, use them before editing
+  across modules to trace callers, dependencies, and affected files; fall back to `search` and
+  targeted `read` for non-indexed files or exact line verification.
+- Read before you change: `edit` / `apply_patch` and `write` reject a file you have not read in this session or
   that changed on disk after the read.
 - When an external library or API contract decides the fix, call `web_search` to verify it instead
   of guessing, and cite the source inline as `[title](url)`.
-- Prefer the smallest exact `edit` over rewriting a file. Do not refactor, rename, or reformat
+- Prefer the smallest exact `edit` / `apply_patch` over rewriting a file. Do not refactor, rename, or reformat
   anything the task did not ask for.
 - Fix the root cause instead of the symptom.
 - Verify with the narrowest check that covers what you changed, using the project's own commands.

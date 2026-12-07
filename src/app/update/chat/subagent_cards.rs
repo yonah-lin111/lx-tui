@@ -16,6 +16,7 @@ struct RunCardSnapshot {
     agent_path: String,
     role: AgentRole,
     title: String,
+    model_label: Option<String>,
     status: String,
     queued_count: usize,
     has_undelivered_report: bool,
@@ -57,6 +58,7 @@ impl RunCardSnapshot {
                         .find(|report| report.agent_id == self.agent_id)
                         .map(|report| report.body.clone())
                 }),
+            progress: None,
         }
     }
 }
@@ -84,6 +86,7 @@ pub fn refresh_subagent_cards(state: &mut AppState, pane: PaneId) -> bool {
             agent_path: run.agent_path.clone(),
             role: run.role,
             title: run.title.clone(),
+            model_label: run.model_label.clone(),
             // 用户主动停止立即投影为 `stopped`，不等子轮结算完成。
             status: run.display_status().to_string(),
             queued_count: run.queued_count,
@@ -180,6 +183,12 @@ fn refresh_messages_with_runs(
                     }
                     if view.title.as_deref().unwrap_or("").is_empty() && !run.title.is_empty() {
                         view.title = Some(run.title.clone());
+                        changed = true;
+                    }
+                    if let Some(model_label) = run.model_label.as_deref()
+                        && view.model_label.as_deref() != Some(model_label)
+                    {
+                        view.model_label = Some(model_label.to_string());
                         changed = true;
                     }
                     if view.report != run.report {

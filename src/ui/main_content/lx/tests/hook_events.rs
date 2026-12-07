@@ -60,13 +60,56 @@ fn hook_event_card_renders_folds_and_hits_consistently() {
     let lines = buffer_lines(&buf, area);
     let joined = lines.join("\n");
     assert!(
-        joined.contains("Blocked by hook · PreToolUse · repo · command · 42ms"),
+        joined.contains("◆ Hook blocked · PreToolUse · 42ms"),
         "{joined}"
     );
-    assert!(joined.contains("├─ $ guard.sh"), "{joined}");
+    assert!(joined.contains("├─ $ guard.sh (repo, command)"), "{joined}");
     assert!(!joined.contains("tool: read"), "{joined}");
     assert!(joined.contains("└─ line 1"), "{joined}");
     assert!(joined.contains("more lines"), "折叠提示应存在：{joined}");
+
+    // 标题整行黄加粗；连接符保持中性；target 用 param 浅黄，(repo, command) 用 muted。
+    let header_y = lines
+        .iter()
+        .position(|line| line.contains("Hook blocked"))
+        .expect("header row") as u16;
+    let col_of = |line: &str, needle: &str| -> u16 {
+        let idx = line.find(needle).expect("needle in line");
+        u16::try_from(unicode_width::UnicodeWidthStr::width(&line[..idx])).expect("display col")
+    };
+    let left_x = col_of(&lines[usize::from(header_y)], "◆");
+    for offset in
+        0..u16::try_from("◆ Hook blocked · PreToolUse · 42ms".chars().count()).unwrap_or(0)
+    {
+        let cell = &buf[(area.x + left_x + offset, area.y + header_y)];
+        assert_eq!(cell.fg, ratatui::style::Color::Yellow, "col {offset}");
+        assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
+    }
+    let meta_y = header_y + 1;
+    let leaf_y = header_y + 2;
+    for y in [meta_y, leaf_y] {
+        let conn = &buf[(area.x + left_x + 2, area.y + y)];
+        assert_eq!(conn.fg, ratatui::style::Color::Reset);
+        assert!(
+            conn.modifier
+                .contains(style::chat_notice_connector().add_modifier)
+        );
+    }
+    let target_x = col_of(&lines[usize::from(meta_y)], "$ guard.sh");
+    assert_eq!(
+        buf[(area.x + target_x, area.y + meta_y)].fg,
+        style::chat_tool_param().fg.expect("param fg")
+    );
+    let source_x = col_of(&lines[usize::from(meta_y)], "(repo, command)");
+    assert_eq!(
+        buf[(area.x + source_x, area.y + meta_y)].fg,
+        ratatui::style::Color::Reset
+    );
+    assert!(
+        buf[(area.x + source_x, area.y + meta_y)]
+            .modifier
+            .contains(ratatui::style::Modifier::DIM)
+    );
 
     // 标题行（y=0）与单行 ├─ 元信息行（y=1）不得命中；正文行（y=2）必须命中 CardTarget::HookEvent
     let source = super::history::HistorySource::from(&lx);
@@ -117,9 +160,25 @@ fn live_hook_running_card_and_chat_bar_status_render() {
     let mut cache = PaneCache::default();
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &lx, false, None, &mut cache);
-    let text = buffer_lines(&buf, area).join("\n");
+    let lines = buffer_lines(&buf, area);
+    let text = lines.join("\n");
     assert!(text.contains("Hook running · Stop"), "{text}");
     assert!(text.contains("Running cargo clippy check..."), "{text}");
+    let run_y = lines
+        .iter()
+        .position(|line| line.contains("Hook running · Stop"))
+        .expect("running row") as u16;
+    let run_left = lines[usize::from(run_y)]
+        .find(['◇', '◆'])
+        .expect("diamond start") as u16;
+    let amber = style::chat_step_mark_alive().fg.expect("amber fg");
+    for offset in 0..u16::try_from("◇ Hook running · Stop".chars().count()).unwrap_or(0) {
+        assert_eq!(
+            buf[(area.x + run_left + offset, area.y + run_y)].fg,
+            amber,
+            "running header must be uniform orange-amber at offset {offset}"
+        );
+    }
 
     // 窄宽下 chat_bar 仍可安全截断而不 panic
     let narrow = Rect::new(0, 0, 28, 10);
@@ -417,7 +476,8 @@ fn inline_hook_step_renders_between_tool_and_text_with_context_injected_tag() {
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &lx, false, None, &mut cache);
     let joined = buffer_lines(&buf, area).join("\n");
-    assert!(joined.contains("Hook · PreToolUse"), "{joined}");
+    assert!(joined.contains("◆ Hook · PreToolUse · 42ms"), "{joined}");
+    assert!(joined.contains("└─ (user, command)"), "{joined}");
     assert!(!joined.contains("context injected"), "{joined}");
     let tool_pos = joined.find("Read").expect("tool rendered");
     let hook_pos = joined.find("Hook · PreToolUse").expect("hook rendered");
@@ -531,5 +591,243 @@ fn consecutive_hooks_merge_into_group_and_tool_hooks_anchor_around_calls() {
     assert!(
         p_group < p_pre_a && p_pre_a < p_read && p_read < p_pre_b && p_pre_b < p_cmd,
         "unexpected order:\n{joined}"
+    );
+}
+
+#[test]
+fn single_hook_cards_use_consistent_header_colors_and_meta_without_target() {
+    use ratatui::style::{Color, Modifier};
+
+    for (status, expected_title, expected_fg) in [
+        (
+            HookRunStatus::Completed,
+            "◆ Hook · PreToolUse · 42ms",
+            Color::Cyan,
+        ),
+        (
+            HookRunStatus::Failed,
+            "◆ Hook failed · PreToolUse · 42ms",
+            Color::Red,
+        ),
+        (
+            HookRunStatus::Stopped,
+            "◆ Hook stopped · PreToolUse · 42ms",
+            Color::Red,
+        ),
+    ] {
+        let area = Rect::new(0, 0, 70, 10);
+        let mut lx = Lx::new();
+        let ev = sample_event("hk-single", status, "");
+        lx.hooks.events.push(ev);
+
+        let mut buf = Buffer::empty(area);
+        render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
+        let lines = buffer_lines(&buf, area);
+        assert_eq!(lines[0].trim(), expected_title, "{status:?}: {lines:?}");
+        assert_eq!(
+            lines[1].trim(),
+            "└─ (repo, command)",
+            "{status:?}: {lines:?}"
+        );
+
+        let left_x = lines[0].find('◆').expect("diamond col") as u16;
+        assert_eq!(buf[(area.x + left_x, area.y)].fg, expected_fg);
+        assert!(
+            buf[(area.x + left_x, area.y)]
+                .modifier
+                .contains(Modifier::BOLD)
+        );
+        let dur_idx = lines[0].find("42ms").expect("dur x");
+        let dur_x = u16::try_from(unicode_width::UnicodeWidthStr::width(&lines[0][..dur_idx]))
+            .expect("col");
+        if status == HookRunStatus::Completed {
+            assert_eq!(buf[(area.x + dur_x, area.y)].fg, Color::Reset);
+            assert!(
+                buf[(area.x + dur_x, area.y)]
+                    .modifier
+                    .contains(Modifier::DIM)
+            );
+        } else {
+            assert_eq!(buf[(area.x + dur_x, area.y)].fg, expected_fg);
+            assert!(
+                buf[(area.x + dur_x, area.y)]
+                    .modifier
+                    .contains(Modifier::BOLD)
+            );
+        }
+        // Connector `└─` always stays neutral.
+        assert_eq!(buf[(area.x + left_x + 2, area.y + 1)].fg, Color::Reset);
+        assert!(
+            buf[(area.x + left_x + 2, area.y + 1)]
+                .modifier
+                .contains(style::chat_notice_connector().add_modifier)
+        );
+    }
+}
+
+#[test]
+fn hook_group_keeps_neutral_header_colors_only_abnormal_items_and_uses_smart_separator() {
+    use ratatui::style::{Color, Modifier};
+
+    // Case A: 4 single-row hook items (Completed / Blocked / Failed / Stopped) — NO blank `│` spacers,
+    // neutral `◆ Hooks` header, neutral connectors, only failed/stopped/blocked item text tinted.
+    let area = Rect::new(0, 0, 100, 14);
+    let mut lx = Lx::new();
+    let mut e1 = sample_event("hk-1", HookRunStatus::Completed, "");
+    e1.sequence = 1;
+    e1.target_summary = Some("$ ok.sh".into());
+    let mut e2 = sample_event("hk-2", HookRunStatus::Blocked, "");
+    e2.sequence = 2;
+    e2.target_summary = Some("$ warn.sh".into());
+    let mut e3 = sample_event("hk-3", HookRunStatus::Failed, "");
+    e3.sequence = 3;
+    e3.event_name = HookEventName::PostToolUse;
+    let mut e4 = sample_event("hk-4", HookRunStatus::Stopped, "");
+    e4.sequence = 4;
+    e4.event_name = HookEventName::Stop;
+    e4.target_summary = Some("$ stop.sh".into());
+    lx.hooks.events = vec![e1, e2, e3, e4];
+
+    let mut cache = PaneCache::default();
+    let mut buf = Buffer::empty(area);
+    render(area, &mut buf, &lx, false, None, &mut cache);
+    let lines = buffer_lines(&buf, area);
+    let left_x = lines[0].find('◆').expect("diamond col") as u16;
+    let stripped: Vec<&str> = lines
+        .iter()
+        .map(|s| s.get(usize::from(left_x)..).unwrap_or("").trim_end())
+        .collect();
+    assert_eq!(
+        stripped[0],
+        "◆ Hooks · 4 calls · 168ms · 1 blocked · 1 stopped · 1 failed"
+    );
+    assert_eq!(
+        stripped[1],
+        "  ├─ PreToolUse · $ ok.sh (repo, command, 42ms)"
+    );
+    assert_eq!(
+        stripped[2],
+        "  ├─ PreToolUse · $ warn.sh (repo, command, 42ms, blocked)"
+    );
+    assert_eq!(
+        stripped[3],
+        "  ├─ PostToolUse (repo, command, 42ms, failed)"
+    );
+    assert_eq!(
+        stripped[4],
+        "  └─ Stop · $ stop.sh (repo, command, 42ms, stopped)"
+    );
+    assert!(
+        !stripped[1..=4].iter().any(|l| l.trim() == "│"),
+        "single-row hook items must sit compactly without blank │ separators: {stripped:?}"
+    );
+
+    // Group header stays accent() (Cyan) even with blocked/stopped/failed items.
+    assert_eq!(buf[(area.x + left_x, area.y)].fg, Color::Cyan);
+    assert!(
+        buf[(area.x + left_x, area.y)]
+            .modifier
+            .contains(Modifier::BOLD)
+    );
+    assert_eq!(buf[(area.x + left_x + 2, area.y)].fg, Color::Cyan);
+    let dot_x = left_x + "◆ Hooks".chars().count() as u16 + 1;
+    assert_eq!(buf[(area.x + dot_x, area.y)].fg, Color::Reset);
+    assert!(
+        buf[(area.x + dot_x, area.y)]
+            .modifier
+            .contains(Modifier::DIM)
+    );
+
+    // All connectors remain neutral chat_notice_connector().
+    for y in 1..=4u16 {
+        let cell = &buf[(area.x + left_x + 2, area.y + y)];
+        assert_eq!(cell.fg, Color::Reset, "connector row {y}");
+        assert!(
+            cell.modifier
+                .contains(style::chat_notice_connector().add_modifier)
+        );
+    }
+
+    // Completed item keeps normal colors; Blocked is Yellow; Failed/Stopped are Red.
+    assert_eq!(buf[(area.x + left_x + 5, area.y + 1)].fg, Color::Reset);
+    let ok_idx = lines[1].find("$ ok.sh").expect("ok target");
+    let ok_target_x = u16::try_from(unicode_width::UnicodeWidthStr::width(&lines[1][..ok_idx]))
+        .expect("ok target col");
+    assert_eq!(
+        buf[(area.x + ok_target_x, area.y + 1)].fg,
+        style::chat_tool_param().fg.expect("param fg")
+    );
+    assert_eq!(buf[(area.x + left_x + 5, area.y + 2)].fg, Color::Yellow);
+    assert_eq!(buf[(area.x + left_x + 5, area.y + 3)].fg, Color::Red);
+    assert_eq!(buf[(area.x + left_x + 5, area.y + 4)].fg, Color::Red);
+
+    // Case B: mixed single-row and multi-row items — only multi-row item gets trailing `  │` spacer.
+    let area_b = Rect::new(0, 0, 100, 16);
+    let mut lx_b = Lx::new();
+    let mut s1 = sample_event("s-1", HookRunStatus::Completed, "");
+    s1.sequence = 1;
+    s1.target_summary = Some("$ single.sh".into());
+    let mut s2 = sample_event(
+        "s-2",
+        HookRunStatus::Failed,
+        "err line 1\nerr line 2\nerr line 3",
+    );
+    s2.sequence = 2;
+    s2.target_summary = Some("$ fail.sh".into());
+    let mut s3 = sample_event("s-3", HookRunStatus::Completed, "");
+    s3.sequence = 3;
+    s3.target_summary = Some("$ tail.sh".into());
+    lx_b.hooks.events = vec![s1, s2, s3];
+
+    let mut cache_b = PaneCache::default();
+    let mut buf_b = Buffer::empty(area_b);
+    render(area_b, &mut buf_b, &lx_b, false, None, &mut cache_b);
+    let lines_b = buffer_lines(&buf_b, area_b);
+    let left_b = lines_b[0].find('◆').expect("diamond col") as u16;
+    let stripped_b: Vec<&str> = lines_b
+        .iter()
+        .map(|s| s.get(usize::from(left_b)..).unwrap_or("").trim_end())
+        .collect();
+    assert_eq!(
+        stripped_b[1],
+        "  ├─ PreToolUse · $ single.sh (repo, command, 42ms)"
+    );
+    // No spacer between single-row s1 and s2!
+    assert_eq!(
+        stripped_b[2],
+        "  ├─ PreToolUse · $ fail.sh (repo, command, 42ms, failed)"
+    );
+    assert_eq!(stripped_b[3], "  │  └─ err line 1");
+    assert_eq!(stripped_b[4], "  │     … 2 more lines");
+    // Multi-row s2 gets neutral `  │` spacer before s3!
+    assert_eq!(stripped_b[5], "  │");
+    assert_eq!(
+        stripped_b[6],
+        "  └─ PreToolUse · $ tail.sh (repo, command, 42ms)"
+    );
+    assert_eq!(
+        buf_b[(area_b.x + left_b + 2, area_b.y + 3)].fg,
+        Color::Reset
+    );
+    assert_eq!(
+        buf_b[(area_b.x + left_b + 2, area_b.y + 5)].fg,
+        Color::Reset
+    );
+
+    // Click on s2's nested output hits CardTarget::HookEvent { event_id: "s-2" }.
+    let source_b = super::history::HistorySource::from(&lx_b);
+    let hit = history_hit::card_target_at_source(
+        area_b,
+        0,
+        source_b,
+        area_b.x + 8,
+        area_b.y + 3,
+        &mut cache_b,
+    );
+    assert_eq!(
+        hit,
+        Some(CardTarget::HookEvent {
+            event_id: "s-2".into(),
+        })
     );
 }

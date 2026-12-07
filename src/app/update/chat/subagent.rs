@@ -575,6 +575,7 @@ pub fn on_report_batch_committed(
     state: &mut AppState,
     pane: PaneId,
     committed: &crate::db::chat::TurnCommitted,
+    envelope: String,
     reports: Vec<SubagentReportView>,
 ) -> bool {
     if reports.is_empty() {
@@ -589,14 +590,6 @@ pub fn on_report_batch_committed(
             run.has_undelivered_report = false;
         }
     }
-    let envelope = format!(
-        "[local runtime] subagent reports:\n{}",
-        reports
-            .iter()
-            .map(crate::chat::agent::format_report_envelope)
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    );
     target.lx.chat.turn_started_at_ms = Some(committed.created_at_ms);
     target.lx.chat.turn_elapsed_ms = None;
     target.lx.chat.reset_loading_display();

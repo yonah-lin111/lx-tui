@@ -288,17 +288,19 @@ pub(super) fn start_stream(
         });
         let tool_decls = if is_hybrid {
             assembled.request.purpose = crate::chat::events::RequestPurpose::HybridChat;
-            crate::chat::tools::turn_tools_with_hybrid(
+            crate::chat::tools::turn_tools_with_hybrid_for_model(
                 crate::chat::agent::ToolSurface::HybridMain,
                 &mcp_snapshot,
                 Some(&effective_subagents),
                 &external_catalog,
+                Some((&frozen.provider, &frozen.model)),
             )
         } else {
-            crate::chat::tools::turn_tools_with_subagents(
+            crate::chat::tools::turn_tools_with_subagents_for_model(
                 crate::chat::agent::ToolSurface::Main,
                 &mcp_snapshot,
                 Some(&effective_subagents),
+                Some((&frozen.provider, &frozen.model)),
             )
         };
         assembled.request.tools = std::sync::Arc::new(tool_decls);
@@ -515,6 +517,16 @@ pub(super) fn start_stream(
         &frozen,
     );
     let hook_default_model = Some(hooks::frozen_to_hook_model_target(&frozen));
+    let mcp_wait_spec = if mcp_snapshot.servers().is_empty() && mcp_snapshot.tools().is_empty() {
+        let disabled = state
+            .pane_anywhere(key.pane)
+            .map(|pane| pane.lx.disabled_mcp_servers())
+            .cloned()
+            .unwrap_or_default();
+        mcp::pending_wait_spec(persistence, config_root_for_hook.as_deref(), &disabled)
+    } else {
+        None
+    };
     let hook_mcp = Some(hooks::make_mcp_executor(mcp_snapshot, &key.session));
     let session_start_source = streams.hooks.take_session_start_source(&key.session);
     streams.hooks.register_turn(
@@ -546,7 +558,22 @@ pub(super) fn start_stream(
         generation: Some(key.generation),
         ..crate::chat::client::StreamLog::default()
     };
+    let mut executor = executor;
     tokio::spawn(async move {
+        if let Some(wait_spec) = mcp_wait_spec {
+            let refreshed = mcp::snapshot_for_manager_with_wait(
+                crate::mcp::global_manager(),
+                &wait_spec.root,
+                wait_spec.servers,
+                &wait_spec.disabled,
+                mcp::COLD_START_WAIT_BUDGET,
+            )
+            .await;
+            if !refreshed.tools().is_empty() || !refreshed.servers().is_empty() {
+                prepared.context.append_mcp_snapshot(&refreshed);
+                executor.set_mcp_snapshot(refreshed);
+            }
+        }
         if !hook_engine.is_empty() {
             let dispatch_ctx = hook_engine.dispatch_context(
                 &hook_common,
@@ -644,18 +671,20 @@ pub(super) fn start_stream(
                 }
             }
         }
-        let api_key = connect::chat_api_key(&provider, api_key).await;
         // 每次采样一次模型流；增量即时回投（打字机效果），整轮终态在 loop 结束时上报。
+        // 每次采样前刷新 OAuth 凭证，防止长回合中途 access token 过期触发 401。
         let live_sender = net_sender.clone();
         let live_key = stream_key.clone();
         let stream_one = move |request: ChatRequest, cancel: watch::Receiver<bool>| {
             let sender = live_sender.clone();
             let key = live_key.clone();
+            let provider = provider.clone();
             let transport = transport.clone();
             let base_url = base_url.clone();
             let api_key = api_key.clone();
             let stream_log = stream_log.clone();
             async move {
+                let api_key = connect::chat_api_key(&provider, api_key).await;
                 crate::chat::client::run_stream_with_log(
                     &transport,
                     &base_url,

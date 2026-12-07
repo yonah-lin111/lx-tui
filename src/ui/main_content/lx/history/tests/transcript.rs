@@ -58,7 +58,7 @@ fn tool_step_shows_kind_in_title_and_path_below() {
         squeezed.contains(text::agent::VERB_TOOL_READ),
         "工具行动词可见：{painted}"
     );
-    // 标题行 = 方块 + `Read` + ` · file`（跳过 `« ` 摘要头行）；路径在树体。
+    // 标题行 = 纯净方块 + `Read`（跳过 `« ` 摘要头行）；路径在树体。
     let header_row = rows
         .iter()
         .find(|row| {
@@ -66,10 +66,7 @@ fn tool_step_shows_kind_in_title_and_path_below() {
                 && row.contains(text::agent::VERB_TOOL_READ)
         })
         .expect("工具标题行");
-    assert!(
-        header_row.contains(text::agent::READ_KIND_FILE),
-        "{header_row:?}"
-    );
+    assert_eq!(header_row.trim_end(), "■ Read");
     let body_row = rows
         .iter()
         .find(|row| row.contains("src/a.rs"))
@@ -158,7 +155,7 @@ fn transcript_lays_out_step_marks_with_two_column_gutter() {
             "  正文第二行",
             "",
             "« Reading 1 file…",
-            "□ Read · file",
+            "□ Read",
             "  └─ src/a.rs",
             "",
         ],

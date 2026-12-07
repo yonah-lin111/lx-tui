@@ -907,3 +907,73 @@ fn pipe_and_backtick_in_provider_model_and_tool_names_render_without_breaking_ta
     assert!(joined.contains("a|b"), "{joined}");
     assert!(joined.contains("c|"), "{joined}");
 }
+
+#[test]
+fn usage_header_shows_time_without_duplicate_cost_and_keeps_neutral_connectors() {
+    let area = Rect::new(0, 0, 110, 30);
+    let mut m = message("assistant", "complete", vec![text_part("done")]);
+    m.id = "msg-usage-hdr".into();
+    let mut lx = lx_with(vec![m.clone()]);
+    let created_at_ms = 1_700_000_000_000;
+    let time_label = crate::platform::local_time_label(created_at_ms);
+    lx.usage_cards.entries.insert(
+        m.id.clone(),
+        MessageUsageCardView {
+            id: "usage-hdr".into(),
+            message_id: m.id.clone(),
+            snapshot: build_snapshot(false),
+            end_turn: 2,
+            end_sequence: 1,
+            created_at_ms,
+        },
+    );
+
+    let mut buf = Buffer::empty(area);
+    crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
+    let lines = rows_text(&buf, area);
+    let header_y = lines
+        .iter()
+        .position(|line| line.starts_with("◆ Usage"))
+        .expect("usage header") as u16;
+    let header_line = &lines[usize::from(header_y)];
+    assert_eq!(
+        header_line,
+        &format!("◆ Usage · {time_label}"),
+        "header must only show `◆ Usage · HH:MM` without duplicate cost: {header_line:?}"
+    );
+    assert!(
+        !header_line.contains('$') && !header_line.contains("unpriced"),
+        "header must not repeat cost: {header_line:?}"
+    );
+
+    // `◆ Usage` uses accent(); ` · HH:MM` uses muted().
+    assert_eq!(buf[(0, header_y)].fg, Color::Cyan);
+    assert!(buf[(0, header_y)].modifier.contains(Modifier::BOLD));
+    assert_eq!(buf[(2, header_y)].fg, Color::Cyan);
+    let dot_x = u16::try_from(unicode_width::UnicodeWidthStr::width(
+        &header_line[..header_line.find('·').expect("separator dot")],
+    ))
+    .expect("dot col");
+    assert_eq!(buf[(dot_x, header_y)].fg, Color::Reset);
+    assert!(buf[(dot_x, header_y)].modifier.contains(Modifier::DIM));
+
+    // Connectors `├─`, `│`, `└─` remain neutral `chat_notice_connector()`, and cost lives in `├─`.
+    let branch_y = lines
+        .iter()
+        .position(|line| line.starts_with("  ├─ Session"))
+        .expect("branch row") as u16;
+    let leaf_y = lines
+        .iter()
+        .position(|line| line.starts_with("  └─ By Model"))
+        .expect("leaf row") as u16;
+    for y in [branch_y, leaf_y] {
+        assert_eq!(buf[(2, y)].fg, Color::Reset);
+        assert!(
+            buf[(2, y)]
+                .modifier
+                .contains(style::chat_notice_connector().add_modifier)
+        );
+    }
+    let joined = lines.join("\n");
+    assert!(joined.contains("Cost $0.4218"), "{joined}");
+}

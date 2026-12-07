@@ -21,6 +21,14 @@ pub const TOOL_NAMES: [&str; 11] = [
     "change_directory",
 ];
 
+/// Patch-mode edit tool name routed to GPT-5 / Codex family models.
+pub const APPLY_PATCH_TOOL: &str = "apply_patch";
+
+/// Whether a tool name refers to a file-editing tool (`edit` or `apply_patch`).
+pub fn is_edit_tool_name(name: &str) -> bool {
+    matches!(name, "edit" | APPLY_PATCH_TOOL)
+}
+
 /// 同一响应内允许并行执行的内置只读工具（顺序仅用于可读性）。
 ///
 /// 约束：

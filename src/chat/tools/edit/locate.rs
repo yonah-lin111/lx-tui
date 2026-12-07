@@ -13,6 +13,10 @@ use std::path::Path;
 use super::super::patch::{Block, BodyLineKind};
 use super::super::path;
 use super::super::types::{ToolErrorCode, ToolFailure, ToolResult};
+use super::diagnostics::{format_closest_mismatch, format_multi_match_preview, normalize_unicode};
+
+/// Unified diff `line_hint` 安全消歧窗口（行数）。
+const LINE_HINT_DISAMBIGUATION_WINDOW: usize = 30;
 
 /// 四级递进匹配严格度（严格优先，首个唯一命中的级别胜出）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +63,19 @@ fn try_apply_sequential(
 ) -> ToolResult<Vec<String>> {
     let mut current: Vec<String> = lines.to_vec();
     let mut search_start = 0usize;
+    let mut line_delta: isize = 0;
     for (idx, block) in blocks.iter().enumerate() {
-        let position = locate_block(&current, block, search_start, target, idx + 1)?;
+        let adjusted_hint = block
+            .line_hint
+            .map(|hint| hint.saturating_add_signed(line_delta));
+        let position = locate_block_with_hint(
+            &current,
+            block,
+            search_start,
+            target,
+            idx + 1,
+            adjusted_hint,
+        )?;
         let old_lines = block_old_lines(block);
         let new_lines = block_new_lines(block);
         let inserted = new_lines.len();
@@ -70,6 +85,11 @@ fn try_apply_sequential(
         current.splice(position..position + old_lines.len(), new_lines);
         if !appended_tail {
             search_start = position + inserted;
+            if let (Ok(ins), Ok(rem)) =
+                (isize::try_from(inserted), isize::try_from(old_lines.len()))
+            {
+                line_delta = line_delta.saturating_add(ins - rem);
+            }
         }
     }
     Ok(current)
@@ -98,7 +118,7 @@ fn try_apply_unordered(
     let mut planned: Vec<PlannedReplacement> = Vec::with_capacity(blocks.len());
     for (idx, block) in blocks.iter().enumerate() {
         let hunk_num = idx + 1;
-        let pos = locate_block(lines, block, 0, target, hunk_num)
+        let pos = locate_block_with_hint(lines, block, 0, target, hunk_num, block.line_hint)
             .map_err(|_| UnorderedFailure::Locate)?;
         let old_lines = block_old_lines(block);
         let new_lines = block_new_lines(block);
@@ -144,12 +164,13 @@ fn try_apply_unordered(
 }
 
 /// 定位一个块在文件中的唯一替换位置。
-pub(super) fn locate_block(
+fn locate_block_with_hint(
     lines: &[String],
     block: &Block,
     search_start: usize,
     target: &Path,
     hunk_num: usize,
+    line_hint: Option<usize>,
 ) -> ToolResult<usize> {
     let mut start = search_start;
     if let Some(context) = &block.context {
@@ -157,37 +178,47 @@ pub(super) fn locate_block(
         let hits = find_context_hits(lines, needle, start);
         match hits.len() {
             0 => {
-                let earlier = if start > 0 {
-                    find_context_hits(&lines[..start], needle, 0)
-                } else {
-                    Vec::new()
-                };
-                let order_hint = if !earlier.is_empty() {
-                    format!(
-                        " (found earlier at {}; order @@ hunks top-to-bottom)",
-                        format_candidate_lines(&earlier)
-                    )
-                } else {
-                    String::new()
-                };
-                return Err(ToolFailure::new(
-                    ToolErrorCode::PatchContextMismatch,
-                    format!(
-                        "context '{needle}' for hunk #{hunk_num} not found in {}{order_hint}",
-                        path::display(target)
-                    ),
-                ));
+                // 带 unified diff 行号范围时，trailing 文本通常是 git `xfuncname` 函数摘要
+                // （可能被截断或位于前一个 hunk 之前），不能强当作必选整行锚点；
+                // 回退由 `line_hint` + `old_lines` 做唯一性定位。
+                if line_hint.is_none() {
+                    let earlier = if start > 0 {
+                        find_context_hits(&lines[..start], needle, 0)
+                    } else {
+                        Vec::new()
+                    };
+                    let order_hint = if !earlier.is_empty() {
+                        format!(
+                            " (found earlier at {}; order @@ hunks top-to-bottom)",
+                            format_candidate_lines(&earlier)
+                        )
+                    } else {
+                        String::new()
+                    };
+                    return Err(ToolFailure::new(
+                        ToolErrorCode::PatchContextMismatch,
+                        format!(
+                            "context '{needle}' for hunk #{hunk_num} not found in {}{order_hint}",
+                            path::display(target)
+                        ),
+                    ));
+                }
             }
             1 => start = hits[0] + 1,
             count => {
-                return Err(ToolFailure::new(
-                    ToolErrorCode::PatchContextMismatch,
-                    format!(
-                        "context '{needle}' matches {count} places in {} ({}); add surrounding lines to make it unique",
-                        path::display(target),
-                        format_candidate_lines(&hits),
-                    ),
-                ));
+                if let Some(selected) = disambiguate_with_line_hint(&hits, line_hint) {
+                    start = selected + 1;
+                } else if line_hint.is_none() {
+                    let preview = format_multi_match_preview(lines, &hits);
+                    return Err(ToolFailure::new(
+                        ToolErrorCode::PatchContextMismatch,
+                        format!(
+                            "context '{needle}' matches {count} places in {} ({}); add surrounding lines to make it unique:\n{preview}",
+                            path::display(target),
+                            format_candidate_lines(&hits),
+                        ),
+                    ));
+                }
             }
         }
     }
@@ -208,9 +239,22 @@ pub(super) fn locate_block(
         ));
     }
     if old_lines.is_empty() {
-        // 纯插入块：无 `@@ <context>` 时追加到文件末尾（codex 对空 `old_lines` 一律
-        // `replacements.push((original_lines.len(), 0, …))`）。
+        // 纯插入块：
+        // - 携带 unified diff 行号（`@@ -a,0 +b,c @@`）且无上下文行时，绝不能静默追加到文件末尾；
+        //   拒绝并要求模型至少提供一行上下文锚定插入位置。
+        // - 原生 Codex 裸 `@@`（无 `context` 也无 `line_hint`）保留文件尾追加语义。
         if block.context.is_none() {
+            if let Some(hint) = block.line_hint {
+                return Err(ToolFailure::new(
+                    ToolErrorCode::PatchContextMismatch,
+                    format!(
+                        "pure-insertion hunk #{hunk_num} near line {} in {} has no context lines to anchor insertion; \
+                         include at least one unchanged context line (prefixed with a space)",
+                        hint + 1,
+                        path::display(target)
+                    ),
+                ));
+            }
             return Ok(lines.len());
         }
         return Ok(start.min(lines.len()));
@@ -227,10 +271,14 @@ pub(super) fn locate_block(
             1 => return Ok(hits[0]),
             0 => continue,
             count => {
+                if let Some(selected) = disambiguate_with_line_hint(&hits, line_hint) {
+                    return Ok(selected);
+                }
+                let preview = format_multi_match_preview(lines, &hits);
                 return Err(ToolFailure::new(
                     ToolErrorCode::PatchContextMismatch,
                     format!(
-                        "the changed lines of hunk #{hunk_num} match {count} places in {} ({}); extend the hunk with more context lines",
+                        "the changed lines of hunk #{hunk_num} match {count} places in {} ({}); extend the hunk with more context lines:\n{preview}",
                         path::display(target),
                         format_candidate_lines(&hits),
                     ),
@@ -241,6 +289,18 @@ pub(super) fn locate_block(
     Err(context_mismatch(
         lines, block, &old_lines, start, target, hunk_num,
     ))
+}
+
+/// 当多处命中且补丁头携带 `line_hint` 时进行安全消歧：
+/// 仅当窗口（±30 行）内恰好有 1 个候选时才选中，否则交由调用方报错要求补齐上下文。
+fn disambiguate_with_line_hint(hits: &[usize], line_hint: Option<usize>) -> Option<usize> {
+    let hint = line_hint?;
+    let in_window: Vec<usize> = hits
+        .iter()
+        .copied()
+        .filter(|&pos| pos.abs_diff(hint) <= LINE_HINT_DISAMBIGUATION_WINDOW)
+        .collect();
+    (in_window.len() == 1).then(|| in_window[0])
 }
 
 /// 查找 `@@ <context>` 锚点行：先按 `trim_end`，无命中时放宽至 `trim` 与 Unicode 归一化。
@@ -290,22 +350,6 @@ fn line_matches(actual: &str, expected: &str, tier: MatchTier) -> bool {
             normalize_unicode(actual.trim()) == normalize_unicode(expected.trim())
         }
     }
-}
-
-/// 将常见 Unicode 排版标点/空白归一化为 ASCII（对齐 Codex `seek_sequence` 第四级）。
-fn normalize_unicode(raw: &str) -> String {
-    raw.chars()
-        .map(|ch| match ch {
-            '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2015}'
-            | '\u{2212}' => '-',
-            '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => '\'',
-            '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' => '"',
-            '\u{00A0}' | '\u{2002}' | '\u{2003}' | '\u{2004}' | '\u{2005}' | '\u{2006}'
-            | '\u{2007}' | '\u{2008}' | '\u{2009}' | '\u{200A}' | '\u{202F}' | '\u{205F}'
-            | '\u{3000}' => ' ',
-            other => other,
-        })
-        .collect()
 }
 
 /// `*** End of File` 块的唯一合法位置：块的旧行贴住文件末尾（且不早于上一块的搜索起点）。
@@ -378,10 +422,13 @@ fn context_mismatch(
     } else {
         format!("; expected:\n{preview}")
     };
+    let closest_note = format_closest_mismatch(lines, old_lines, target)
+        .map(|snippet| format!("\n\n{snippet}"))
+        .unwrap_or_default();
     ToolFailure::new(
         ToolErrorCode::PatchContextMismatch,
         format!(
-            "hunk #{hunk_num} lines{hint} do not match the current content of {}{order_note}{preview_note}",
+            "hunk #{hunk_num} lines{hint} do not match the current content of {}{order_note}{preview_note}{closest_note}",
             path::display(target)
         ),
     )
@@ -430,3 +477,6 @@ fn block_new_lines(block: &Block) -> Vec<String> {
         .map(|line| line.text.clone())
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

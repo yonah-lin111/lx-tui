@@ -135,6 +135,11 @@ pub(crate) struct Row {
 }
 
 impl Row {
+    /// 当前行所属逻辑节点下标（提示行/分隔行为 `None`）。
+    pub(super) fn node_index(&self) -> Option<usize> {
+        self.node
+    }
+
     /// 合并组内相邻调用之间的竖线分隔行（`  │  `）。
     pub(crate) fn connector_spacer() -> Self {
         Self {
@@ -451,16 +456,31 @@ pub(crate) fn apply_group_connector_with_roots(rows: &mut [Row], last: bool, roo
     }
 }
 
-/// 调用在合并组内的首节点连接符颜色（失败红、中断黄、其余默认灰）。
-pub(crate) fn connector_style_of(call: &crate::app::state::ToolCallView) -> Style {
+/// 返回合并组内条目在失败/中断/取消时的正文语义色；正常态返回 `None`。
+pub(crate) fn group_item_error_style(call: &crate::app::state::ToolCallView) -> Option<Style> {
     match super::group::effective_status(call) {
-        crate::app::state::ToolStatus::Failed => style::agent_fail(),
-        crate::app::state::ToolStatus::Interrupted => style::agent_warn(),
-        _ => style::chat_notice_connector(),
+        crate::app::state::ToolStatus::Failed => Some(style::agent_fail()),
+        crate::app::state::ToolStatus::Interrupted => Some(style::agent_warn()),
+        crate::app::state::ToolStatus::Cancelled => Some(style::muted()),
+        _ => None,
     }
 }
 
-/// 为合并组内调用装饰首节点连接符颜色与尾部状态文字。
+/// 将合并组内调用首个节点的全部物理折行文本段统一染为指定样式（不触碰连接符）。
+pub(crate) fn tint_first_node(rows: &mut [Row], item_style: Style) {
+    let Some(first_node) = rows.iter().find_map(|row| row.node) else {
+        return;
+    };
+    for row in rows.iter_mut() {
+        if row.node == Some(first_node) {
+            for seg in &mut row.segments {
+                seg.style = item_style;
+            }
+        }
+    }
+}
+
+/// 为合并组内调用装饰首节点失败/中断文字色与尾部状态文字（不修改连接符颜色）。
 pub(crate) fn decorate_group_call(
     rows: &mut [Row],
     call: &crate::app::state::ToolCallView,
@@ -468,19 +488,8 @@ pub(crate) fn decorate_group_call(
     width: u16,
 ) {
     let effective = super::group::effective_status(call);
-    let connector_override = match effective {
-        crate::app::state::ToolStatus::Failed => Some(style::agent_fail()),
-        crate::app::state::ToolStatus::Interrupted => Some(style::agent_warn()),
-        _ => None,
-    };
-    if let Some(conn_style) = connector_override
-        && let Some(first_node) = rows.iter().find_map(|row| row.node)
-    {
-        for row in rows.iter_mut() {
-            if row.node == Some(first_node) && row.first {
-                row.prefix_style = Some(conn_style);
-            }
-        }
+    if let Some(item_style) = group_item_error_style(call) {
+        tint_first_node(rows, item_style);
     }
     let status_style = match effective {
         crate::app::state::ToolStatus::Failed => style::agent_fail(),
@@ -492,14 +501,14 @@ pub(crate) fn decorate_group_call(
     };
     let status = status.or_else(|| {
         if matches!(
-            call.status,
+            effective,
             crate::app::state::ToolStatus::Failed | crate::app::state::ToolStatus::Interrupted
         ) && call
             .error
             .as_deref()
             .is_none_or(|err| err.trim().is_empty())
         {
-            Some(text::tool_status_label(call.status).to_string())
+            Some(text::tool_status_label(effective).to_string())
         } else {
             None
         }
@@ -526,15 +535,24 @@ pub(crate) fn append_status_styled(
     else {
         return;
     };
-    let used = UnicodeWidthStr::width(row.prefix)
-        .saturating_add(row.segments.iter().map(Segment::cols).sum::<usize>());
+    let content_cols: usize = row.segments.iter().map(Segment::cols).sum();
+    let used = UnicodeWidthStr::width(row.prefix).saturating_add(content_cols);
     let available = usize::from(width).saturating_sub(used);
-    let sep_width = UnicodeWidthStr::width(text::LX_CHAT_TOOL_STATUS_SEP);
+    let needs_sep = content_cols > 0;
+    let sep_width = if needs_sep {
+        UnicodeWidthStr::width(text::LX_CHAT_TOOL_STATUS_SEP)
+    } else {
+        0
+    };
     let min_status_cols = UnicodeWidthStr::width(status.as_str()).min(2);
     if available < sep_width.saturating_add(min_status_cols) {
         return;
     }
-    let tail = format!("{}{status}", text::LX_CHAT_TOOL_STATUS_SEP);
+    let tail = if needs_sep {
+        format!("{}{status}", text::LX_CHAT_TOOL_STATUS_SEP)
+    } else {
+        status
+    };
     let tail = truncate_with_ellipsis(&tail, available);
     if !tail.is_empty() {
         row.segments.push(Segment::new(tail, status_style));

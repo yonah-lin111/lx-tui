@@ -22,9 +22,9 @@ fn read_call(kind: Option<ReadKind>, summary: ToolSummary) -> ToolCallView {
     tool_call("read", ToolStatus::Completed, Some(summary), None)
 }
 
-/// 文件 `read`：标题 `Read · file`，路径后追加结果体确认的区间与实际行数。
+/// 文件 `read`：纯净标题 `■ Read`，树体展示 `path:start-end (N lines)`。
 #[test]
-fn read_file_shows_kind_in_title_and_range_in_body() {
+fn read_file_shows_clean_title_and_range_with_lines_in_body() {
     let call = read_call(
         Some(ReadKind::File),
         ToolSummary {
@@ -36,12 +36,10 @@ fn read_file_shows_kind_in_title_and_range_in_body() {
         },
     );
     let header = header_text(&call, 80);
-    assert!(header.contains(text::agent::VERB_TOOL_READ), "{header}");
-    assert!(header.contains(text::agent::READ_KIND_FILE), "{header}");
-    assert!(!header.contains("src/ui/style.rs"), "路径在树体：{header}");
+    assert_eq!(header, "■ Read");
     let detail = detail_text(&call, 80);
     assert!(
-        detail.contains("src/ui/style.rs:12-40 · 29 lines"),
+        detail.contains("src/ui/style.rs:12-40 (29 lines)"),
         "路径后显示区间与行数：{detail}"
     );
     assert!(!detail.contains("1000"), "不显示文件总行数：{detail}");
@@ -66,7 +64,7 @@ fn single_line_read_uses_one_line_number_and_singular_label() {
         },
     );
     let detail = detail_text(&call, 80);
-    assert!(detail.contains("src/a.rs:12 · 1 line"), "{detail}");
+    assert!(detail.contains("src/a.rs:12 (1 line)"), "{detail}");
 }
 
 /// 运行中没有结果体行数：只显示路径，不拿参数区间预估。
@@ -128,7 +126,7 @@ fn long_read_path_keeps_suffix_and_truncates_path() {
     assert!(detail.contains("/Users/"), "必须保留开头目录：{detail}");
     assert!(detail.contains('…'), "长路径必须省略：{detail}");
     assert!(
-        detail.contains(":12-40 · 29 lines"),
+        detail.contains(":12-40 (29 lines)"),
         "后缀必须完整保留：{detail}"
     );
 }
@@ -182,9 +180,9 @@ fn read_suffix_is_kept_when_it_exactly_fits() {
             ..ToolSummary::default()
         },
     );
-    // 内容宽 18 = 路径 1 + 后缀 `:12-40 · 29 lines` 17。
+    // 内容宽 18 = 路径 1 + 后缀 `:12-40 (29 lines)` 17。
     let detail = detail_text(&call, 23);
-    assert!(detail.contains("a:12-40 · 29 lines"), "{detail}");
+    assert!(detail.contains("a:12-40 (29 lines)"), "{detail}");
 }
 
 /// 组合字符按 0 列计宽，`read` 路径仍必须保持单行。
@@ -206,9 +204,9 @@ fn combining_marks_do_not_wrap_read_path() {
     assert!(detail.contains('…'), "超长路径应中间省略：{detail}");
 }
 
-/// 目录 `read`：标题 `Read · folder · 18 files`，树体只有路径。
+/// 目录 `read`：纯净标题 `■ Read`，树体展示 `path (folder, N items)` / `(folder)`。
 #[test]
-fn read_directory_shows_count_in_title_and_path_in_body() {
+fn read_directory_shows_clean_title_and_items_in_body() {
     let call = read_call(
         Some(ReadKind::Directory),
         ToolSummary {
@@ -217,19 +215,26 @@ fn read_directory_shows_count_in_title_and_path_in_body() {
             ..ToolSummary::default()
         },
     );
-    let header = header_text(&call, 80);
-    assert!(header.contains(text::agent::READ_KIND_DIR), "{header}");
-    assert!(header.contains("18 files"), "{header}");
-    assert!(!header.contains("match"), "{header}");
-    let detail = detail_text(&call, 80);
-    assert!(detail.contains("/project/src"), "{detail}");
-    assert!(!detail.contains("18"), "{detail}");
-    assert!(!detail.contains("line"), "目录读取不显示行数：{detail}");
+    assert_eq!(header_text(&call, 80), "■ Read");
+    assert_eq!(
+        detail_text(&call, 80),
+        "  └─ /project/src (folder, 18 items)"
+    );
+
+    let no_count = read_call(
+        Some(ReadKind::Directory),
+        ToolSummary {
+            path: Some("/project/src".into()),
+            total_lines: None,
+            ..ToolSummary::default()
+        },
+    );
+    assert_eq!(detail_text(&no_count, 80), "  └─ /project/src (folder)");
 }
 
-/// 图片 `read`：标题 `Read · image`，树体显示路径。
+/// 图片 `read`：纯净标题 `■ Read`，树体显示 `path (image)`。
 #[test]
-fn read_image_shows_image_kind_in_title_and_path_in_body() {
+fn read_image_shows_clean_title_and_image_suffix_in_body() {
     let call = read_call(
         Some(ReadKind::Image),
         ToolSummary {
@@ -237,12 +242,8 @@ fn read_image_shows_image_kind_in_title_and_path_in_body() {
             ..ToolSummary::default()
         },
     );
-    let header = header_text(&call, 80);
-    assert!(header.contains(text::agent::VERB_TOOL_READ), "{header}");
-    assert!(header.contains(text::agent::READ_KIND_IMAGE), "{header}");
-    let detail = detail_text(&call, 80);
-    assert!(detail.contains("assets/diagram.png"), "{detail}");
-    assert!(!detail.contains("line"), "图片读取不显示行数：{detail}");
+    assert_eq!(header_text(&call, 80), "■ Read");
+    assert_eq!(detail_text(&call, 80), "  └─ assets/diagram.png (image)");
 }
 
 /// 旧历史没有 `kind`：标题保持 `Read`，路径仍在树体。
@@ -301,7 +302,7 @@ fn truncated_read_keeps_only_the_path() {
 }
 
 #[test]
-fn search_shows_matches_in_title_and_omits_truncation_outside_more_lines() {
+fn search_shows_matches_in_body_not_title_and_omits_truncation_outside_more_lines() {
     let call = tool_call(
         "search",
         ToolStatus::Completed,
@@ -315,17 +316,16 @@ fn search_shows_matches_in_title_and_omits_truncation_outside_more_lines() {
         None,
     );
     let header = header_text(&call, 90);
-    assert!(header.contains("3 matches"), "{header}");
+    assert_eq!(header, "■ Search");
     assert!(
         !header.contains(text::agent::SEARCH_TRUNCATED),
         "标题不再显示 results truncated：{header}"
     );
     let detail = expanded_detail(&call, 90);
     assert!(
-        detail.contains(&text::agent::pattern_label("测试")),
+        detail.contains("\"测试\" in tool_test.txt (3 matches)"),
         "{detail}"
     );
-    assert!(detail.contains("in tool_test.txt"), "{detail}");
     assert!(
         !detail.contains(text::agent::INLINE_TRUNCATED),
         "无 more lines 时树体不单独显示 [truncated]：{detail}"
@@ -346,7 +346,8 @@ fn search_singular_match_uses_one_match() {
         }),
         None,
     );
-    assert!(header_text(&call, 80).contains("1 match"));
+    assert_eq!(header_text(&call, 80), "■ Search");
+    assert!(detail_text(&call, 80).contains("\"fn\" in src (1 match)"));
 }
 
 /// 增删计数合成一个节点（`+12 -4`），partial 另起节点。
@@ -514,9 +515,9 @@ fn read_without_summary_keeps_one_empty_leaf() {
     assert_eq!(rows(&call, 60, Folds::default()), 2);
 }
 
-/// 失败：只显示错误，不显示路径/计数；错误仍用正常前景。
+/// 失败：有路径时显示 `path — error`，无路径时仅显示 `error`。
 #[test]
-fn failed_card_shows_only_the_error() {
+fn failed_card_shows_path_and_error() {
     let call = tool_call(
         "read",
         ToolStatus::Failed,
@@ -528,23 +529,33 @@ fn failed_card_shows_only_the_error() {
         Some("permission denied\nsecond line"),
     );
     let detail = detail_text(&call, 100);
-    assert!(detail.contains("permission denied second line"), "{detail}");
-    assert!(!detail.contains("src/ui/style.rs"), "{detail}");
-    assert!(!detail.contains("lines 12-40"), "{detail}");
+    assert_eq!(
+        detail,
+        "  └─ src/ui/style.rs — permission denied second line"
+    );
+    assert!(!detail.contains("12-40"), "{detail}");
+
+    let no_path = tool_call(
+        "read",
+        ToolStatus::Failed,
+        None,
+        Some("permission denied\nsecond line"),
+    );
+    assert_eq!(
+        detail_text(&no_path, 100),
+        "  └─ permission denied second line"
+    );
 }
 
-/// 重载路径的 `kind` 决定标题：目录给 `dir · N files`，路径仍在树体。
+/// 重载路径的 `kind` 决定体格式：目录显示 `path (folder, 1 item)`，标题保持 `■ Read`。
 #[test]
-fn reloaded_directory_kind_has_no_range_in_the_title() {
+fn reloaded_directory_kind_shows_folder_items_in_body() {
     let summary = ToolSummary::from_arguments(r#"{"path":"src"}"#).absorb_result_json(Some(
         r#"{"tool":"read","path":"/w/src","kind":"directory","content":"[file] a\n","start_line":1,"end_line":1,"next_offset":null,"truncated":false,"total_lines":1}"#,
     ));
     let call = tool_call("read", ToolStatus::Completed, Some(summary), None);
-    let header = header_text(&call, 80);
-    assert!(header.contains(text::agent::READ_KIND_DIR), "{header}");
-    assert!(header.contains("1 file"), "{header}");
-    assert!(!header.contains("lines"), "{header}");
-    assert!(detail_text(&call, 80).contains("src"));
+    assert_eq!(header_text(&call, 80), "■ Read");
+    assert_eq!(detail_text(&call, 80), "  └─ src (folder, 1 item)");
 }
 
 /// 点击面几何必须落在卡片行数内，且卡片整体可点（长路径折行后不漂移）。
@@ -573,4 +584,237 @@ fn card_regions_stay_inside_the_card() {
             "宽 {width}：只有确有隐藏内容时才登记点击面"
         );
     }
+}
+
+#[test]
+fn curr_time_extracts_timestamp_from_summary_result_json_or_model_output() {
+    // 1. summary.path
+    let from_summary = tool_call(
+        "curr_time",
+        ToolStatus::Completed,
+        Some(ToolSummary {
+            path: Some("2026-12-07 15:17:40 UTC".into()),
+            ..ToolSummary::default()
+        }),
+        None,
+    );
+    assert_eq!(header_text(&from_summary, 80), "■ Current time");
+    assert_eq!(
+        detail_text(&from_summary, 80),
+        "  └─ 2026-12-07 15:17:40 UTC"
+    );
+
+    // 2. result_json fallback
+    let mut from_result = tool_call("curr_time", ToolStatus::Completed, None, None);
+    from_result.result_json =
+        Some(r#"{"tool":"curr_time","current_time":"2026-12-07 16:00:00 UTC"}"#.into());
+    assert_eq!(
+        detail_text(&from_result, 80),
+        "  └─ 2026-12-07 16:00:00 UTC"
+    );
+
+    // 3. model_output fallback stripping `current_time:`
+    let mut from_output = tool_call("curr_time", ToolStatus::Completed, None, None);
+    from_output.model_output = Some("current_time: 2026-12-07 17:30:00 UTC\n".into());
+    assert_eq!(
+        detail_text(&from_output, 80),
+        "  └─ 2026-12-07 17:30:00 UTC"
+    );
+
+    // 4. Never blank `└─ ` when all sources are empty
+    let empty_done = tool_call("curr_time", ToolStatus::Completed, None, None);
+    let empty_detail = detail_text(&empty_done, 80);
+    assert!(
+        empty_detail.starts_with(text::agent::TREE_LEAF)
+            && !empty_detail.trim_end().ends_with("└─"),
+        "curr_time 完成态不得留空 └─：{empty_detail:?}"
+    );
+}
+
+#[test]
+fn fallback_tools_render_path_compact_args_and_errors_cleanly() {
+    // Path from summary
+    let with_path = tool_call(
+        "web_fetch",
+        ToolStatus::Completed,
+        Some(ToolSummary {
+            path: Some("https://example.com/docs".into()),
+            ..ToolSummary::default()
+        }),
+        None,
+    );
+    assert_eq!(detail_text(&with_path, 80), "  └─ https://example.com/docs");
+
+    // Compact single-line args when no path
+    let mut with_args = tool_call("custom_tool", ToolStatus::Completed, None, None);
+    with_args.arguments_json = "{\n  \"target\": \"foo\",\n  \"limit\": 5\n}".into();
+    let detail = detail_text(&with_args, 80);
+    assert!(
+        detail.contains(r#"{"limit":5,"target":"foo"}"#),
+        "无 path 时回退显示紧凑参数：{detail:?}"
+    );
+
+    // Empty `{}` should not render literal `{}`
+    let mut empty_args = tool_call("custom_tool", ToolStatus::Completed, None, None);
+    empty_args.arguments_json = "{}".into();
+    assert_eq!(detail_text(&empty_args, 80), text::agent::TREE_LEAF);
+
+    // Failed with path vs without path
+    let failed_with_path = tool_call(
+        "web_fetch",
+        ToolStatus::Failed,
+        Some(ToolSummary {
+            path: Some("https://example.com".into()),
+            ..ToolSummary::default()
+        }),
+        Some("connection timed out"),
+    );
+    assert_eq!(
+        detail_text(&failed_with_path, 80),
+        "  └─ https://example.com — connection timed out"
+    );
+
+    let failed_no_path = tool_call("custom_tool", ToolStatus::Failed, None, Some("boom"));
+    assert_eq!(detail_text(&failed_no_path, 80), "  └─ boom");
+}
+
+#[test]
+fn failed_edit_apply_patch_and_write_show_path_and_error() {
+    // `apply_patch` extracts path from arguments_json patch header on failure.
+    let mut patch_fail = tool_call(
+        "apply_patch",
+        ToolStatus::Failed,
+        None,
+        Some("hunk mismatch"),
+    );
+    patch_fail.arguments_json =
+        r#"{"patch":"*** Begin Patch\n*** Update File: src/lib.rs\n@@\n-a\n+b\n*** End Patch"}"#
+            .into();
+    let (rendered, grid) = render_row(&patch_fail, 80);
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(lines[0].trim_end(), "■ Edit · failed");
+    assert_eq!(lines[1].trim_end(), "  └─ src/lib.rs — hunk mismatch");
+    assert_eq!(grid.cell(0, 0).style.fg, style::agent_fail().fg);
+    assert_eq!(grid.cell(2, 1).style.fg, style::chat_notice_connector().fg);
+
+    // `write` uses summary.path if present.
+    let write_fail = tool_call(
+        "write",
+        ToolStatus::Interrupted,
+        Some(ToolSummary {
+            path: Some("docs/out.md".into()),
+            ..ToolSummary::default()
+        }),
+        Some("interrupted by user"),
+    );
+    let (w_text, w_grid) = render_row(&write_fail, 80);
+    let w_lines: Vec<&str> = w_text.lines().collect();
+    assert_eq!(w_lines[0].trim_end(), "■ Write · interrupted");
+    assert_eq!(
+        w_lines[1].trim_end(),
+        "  └─ docs/out.md — interrupted by user"
+    );
+    assert_eq!(w_grid.cell(0, 0).style.fg, style::agent_warn().fg);
+}
+
+#[test]
+fn merged_read_group_formats_all_variants_in_single_line_tight_rows() {
+    use super::super::group::{self, GroupMode};
+    use crate::ui::main_content::lx::history::paint::GroupSlot;
+
+    let r_file = read_call(
+        Some(ReadKind::File),
+        ToolSummary {
+            path: Some("src/main.rs".into()),
+            range: Some((1, 10)),
+            read_lines: Some(10),
+            ..ToolSummary::default()
+        },
+    );
+    let r_dir = read_call(
+        Some(ReadKind::Directory),
+        ToolSummary {
+            path: Some("src/ui".into()),
+            total_lines: Some(4),
+            ..ToolSummary::default()
+        },
+    );
+    let r_img = read_call(
+        Some(ReadKind::Image),
+        ToolSummary {
+            path: Some("assets/logo.png".into()),
+            ..ToolSummary::default()
+        },
+    );
+    let r_fail = tool_call(
+        "read",
+        ToolStatus::Failed,
+        Some(ToolSummary {
+            path: Some("secret.txt".into()),
+            ..ToolSummary::default()
+        }),
+        Some("permission denied"),
+    );
+
+    let refs = [&r_file, &r_dir, &r_img, &r_fail];
+    let width = 80u16;
+    let total_rows = 1usize
+        + refs
+            .iter()
+            .enumerate()
+            .map(|(index, call)| {
+                group::body_rows(
+                    call,
+                    width,
+                    Folds::default(),
+                    GroupSlot {
+                        index,
+                        count: refs.len(),
+                    },
+                )
+            })
+            .sum::<usize>();
+    // 1 header + 4 single-line items (zero spacers).
+    assert_eq!(total_rows, 5);
+    let rect = Rect::new(0, 0, width, u16::try_from(total_rows).unwrap_or(u16::MAX));
+    let mut grid = Grid::new(rect);
+    let mut row_index = 0usize;
+    group::draw_group_header(
+        &mut grid,
+        rect,
+        0,
+        &mut row_index,
+        &refs,
+        refs.len(),
+        GroupMode::List,
+        0,
+        false,
+    );
+    for (index, call) in refs.iter().enumerate() {
+        group::draw_body_animated(
+            &mut grid,
+            rect,
+            0,
+            &mut row_index,
+            call,
+            GroupSlot {
+                index,
+                count: refs.len(),
+            },
+            0,
+            Folds::default(),
+            false,
+        );
+    }
+    assert_eq!(row_index, total_rows);
+    let rendered = grid_text(&grid, rect);
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(lines[1].trim_end(), "  ├─ src/main.rs:1-10 (10 lines)");
+    assert_eq!(lines[2].trim_end(), "  ├─ src/ui (folder, 4 items)");
+    assert_eq!(lines[3].trim_end(), "  ├─ assets/logo.png (image)");
+    assert_eq!(lines[4].trim_end(), "  └─ secret.txt — permission denied");
+    assert_eq!(grid.cell(0, 0).style.fg, style::chat_step_mark_done().fg);
+    assert_eq!(grid.cell(5, 1).style.fg, style::chat_tool_param().fg);
+    assert_eq!(grid.cell(5, 4).style.fg, style::agent_fail().fg);
+    assert_eq!(grid.cell(2, 4).style.fg, style::chat_notice_connector().fg);
 }

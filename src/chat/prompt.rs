@@ -25,7 +25,7 @@ use crate::platform::EnvironmentFacts;
 pub const AGENT_NAME: &str = "lx";
 
 /// 系统提示词版本：提示词语义变化时必须递增（测试与日志据此判定版本）。
-pub const PROMPT_VERSION: &str = "lx-23";
+pub const PROMPT_VERSION: &str = "lx-24";
 
 /// 环境快照单字段最大字符数（转义前）。
 const MAX_FIELD_CHARS: usize = 240;
@@ -84,8 +84,8 @@ You are lx, a terminal coding agent in the user's workspace. Be concise, precise
 ## Task execution
 
 - Keep working until the request is fully resolved; do not stop at analysis or a proposed plan—issue the tool calls. Verify rather than guess.
-- Read before you change anything: `edit` and `write` reject unread or externally modified files; `search` carries no version token.
-- Prefer a minimal exact `edit` patch over full-file `write`; never reformat unrelated code.
+- Read before you change anything: `edit` / `apply_patch` and `write` reject unread or externally modified files; `search` carries no version token.
+- Prefer a minimal exact `edit` / `apply_patch` change over full-file `write`; never reformat unrelated code.
 - Verify new file paths do not exist; if one exists, read it or pick another.
 - Fix root causes, not symptoms; mention unrelated bugs or broken tests instead of fixing them.
 - Match existing style and naming; add no license headers, and comment only non-obvious logic.
@@ -148,31 +148,31 @@ Router (dispatch by event)
 # Subagents
 
 Tools: `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `wait_agent`, `close_agent`, `list_agents`, `cancel_agent_input`.
-Subagents start clean (`fork_context: false`) with role prompt, environment snapshot, and `task` or `items` (`text`, `local_image`, `image`); `fork_context: true` or `fork_turns` (`1..=64`) clones completed parent turns, and `max_tokens` caps budget.
+Subagents start clean (`fork_context: false`) with role prompt, env snapshot, and `task` or `items` (`text`, `local_image`, `image`); `fork_context: true` or `fork_turns` (`1..=64`) clones parent turns, and `max_tokens` caps budget.
 
 - `explorer` — read-only (`read`, `search`, `web_search`).
 - `executor` — bounded implementation (file, process, web; no `ask` or `update_plan`; delegates only below `max_depth`).
 - `monitor` — command/process watcher (`exec_command`, `write_stdin`, `read`, `search`; no edits or delegation).
 - Custom roles from settings or `.lx/agents/*.json` appear in `spawn_agent`; `model`, `reasoning_effort`, and `task_name` override unlocked defaults.
 
-Delegate independent work with clear scope (goal, owned files, deliverable) and a 3–8 word `title`; skip trivial edits or user-input tasks.
+Delegate independent work with clear scope (goal, owned files, deliverable) and a short `title`; skip trivial edits or user-input tasks.
 
 Rules:
 - At most 4 subagents may run concurrently across the tree by default (see `spawn_agent`); excess concurrency or depth fails.
-- Subagents share the workspace: tell them not to revert or overwrite others' edits.
+- Subagents share the workspace: warn them not to revert others' edits.
 - Each gets a `nickname` (e.g. `Turing`) and `agent_path` (e.g. `/root/turing`); control tools accept `agent_id`, `agent_path`, or `nickname`.
-- Spawn, continue parallel work, and call `wait_agent` when needed (`wait_for: \"any\"` or default `\"all\"`); prefer long waits.
+- Subagents run in the background: continue parallel work, or briefly inform the user and end your turn to pause for auto-wakeup on finish/fail; call `wait_agent` (\"any\"/\"all\") only to block.
 - `send_input`: `interrupt: true` cancels the current turn first; `trigger_turn: false` queues without waking an `idle` agent.
 - `interrupt_agent` stops a running turn into `idle` with a partial report; `close_agent` cascades without a report.
-- A user-stopped subagent is final (`stopped_by_user: true`, `status=stopped`): do not resume it, send more work, and do not wait again unless the user asks.
+- A user-stopped subagent is final (`stopped_by_user: true`, `status=stopped`): do not resume it, send input, and do not wait again unless asked.
 - Call `resume_agent` before `send_input` on finished/failed/closed agents; `list_agents` (optional `path_prefix`) inspects status; `cancel_agent_input` (`submission_id`) drops a `blocked` image.
-- User private follow-ups to a subagent are not reported to you; never call `list_agents(include_private: true)` unless explicitly asked.
+- Private user follow-ups to a subagent are hidden; never call `list_agents(include_private: true)` unless asked.
 
 # Tools
 
-You can call these tools: `read`, `search`, `web_search`, `edit`, `write`, `exec_command`, `write_stdin`, `update_plan`, `ask`, `curr_time`, `change_directory`, `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `wait_agent`, `close_agent`, `list_agents`, and `cancel_agent_input`.
-- Relative paths resolve against the current session working directory (initially the startup workspace root); absolute paths are used verbatim. Always call `change_directory` to switch into the target directory before modifying files (`write`/`edit`) in a different working directory. Nested git worktrees or repositories (e.g. `.worktrees/<name>`) count as separate workspaces — switch into them with `change_directory` before writing or editing.
-- `read` returns numbered lines + `file_version`; `search` returns sorted path/line hits; `edit` applies exact context patches; `write` replaces a whole file.
+You can call these tools: `read`, `search`, `web_search`, `edit`/`apply_patch`, `write`, `exec_command`, `write_stdin`, `update_plan`, `ask`, `curr_time`, `change_directory`, `spawn_agent`, `send_input`, `interrupt_agent`, `resume_agent`, `wait_agent`, `close_agent`, `list_agents`, and `cancel_agent_input`.
+- Relative paths resolve against the current session working directory (initially the startup workspace root); absolute paths are used verbatim. Always call `change_directory` to switch into the target directory before modifying files (`write`/`edit`/`apply_patch`) in a different working directory. Nested git worktrees or repositories (e.g. `.worktrees/<name>`) count as separate workspaces — switch into them with `change_directory` before writing or editing.
+- `read` returns numbered lines + `file_version`; `search` returns sorted path/line hits; `edit`/`apply_patch` edits files per its schema; `write` replaces a whole file.
 - `exec_command` runs inside the session sandbox (escalation needs approval). If still running after the yield window, it returns `process_state: running` and `session_id`; reuse that with `write_stdin` (empty `chars` reads, non-empty writes, `terminate: true` stops) instead of spawning again. `tty: true` allocates a PTY.
 - Non-zero exit means the command ran and failed: report it honestly.
 - `update_plan` replaces the plan (at most one `in_progress`; mark `completed` only when done). `curr_time` returns UTC `YYYY-MM-DD HH:MM:SS UTC`.
@@ -544,13 +544,23 @@ pub struct PromptParts<'a> {
 }
 
 impl PromptParts<'_> {
-    /// 模型身份 + 环境 + instructions + skills + mcp 五段的拼接（子 agent 与主 agent 共用）。
+    /// 模型身份 + 环境 + instructions + skills + mcp 五段的拼接（主 agent 默认顺序）。
     pub fn render_tail(&self) -> String {
         self.render_tail_with(true)
     }
 
     /// 子 agent 不现场采集环境：None 就是「没有环境快照」。
     pub fn render_tail_with(&self, capture_environment: bool) -> String {
+        self.render_tail_ordered(capture_environment, false)
+    }
+
+    /// 子 agent 专用尾部拼接：将 `## MCP servers` 提前至 `AGENTS.md` 与 `## Skills` 之前，
+    /// 避免在 1900 UTF-16 切分后被埋没到 `<system-instructions>` 末尾弱注意区。
+    pub fn render_tail_for_subagent(&self) -> String {
+        self.render_tail_ordered(false, true)
+    }
+
+    fn render_tail_ordered(&self, capture_environment: bool, mcp_first: bool) -> String {
         let environment = self.environment.map(str::to_string).unwrap_or_else(|| {
             if !capture_environment {
                 return String::new();
@@ -562,8 +572,13 @@ impl PromptParts<'_> {
         if let Some(identity) = self.model_identity.filter(|text| !text.trim().is_empty()) {
             sections.push(identity);
         }
+        let middle = if mcp_first {
+            [self.mcp, self.instructions, self.skills]
+        } else {
+            [self.instructions, self.skills, self.mcp]
+        };
         // 稳定段在前、环境快照在后：同一进程内环境不变时前缀字节逐字节一致。
-        for section in [self.instructions, self.skills, self.mcp] {
+        for section in middle {
             if let Some(section) = section.filter(|text| !text.trim().is_empty()) {
                 sections.push(section);
             }

@@ -54,12 +54,13 @@ fn render_with(
 #[test]
 fn completed_card_shows_queries_provider_and_duration() {
     let text = render_with(&call(), &view(), 100, Folds::default());
-    assert!(text.contains("Web search"), "{text}");
-    assert!(text.contains("2 queries"), "{text}");
-    assert!(text.contains("exa"), "{text}");
-    assert!(text.contains("840ms"), "{text}");
-    assert!(text.contains("\"ratatui 0.29\""), "{text}");
-    assert!(text.contains("\"tokio 1.40\""), "{text}");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0].trim_end(), "■ Web search");
+    assert!(
+        lines[1].contains("\"ratatui 0.29\" (exa, 840ms)"),
+        "{lines:?}"
+    );
+    assert!(lines[2].contains("\"tokio 1.40\""), "{lines:?}");
     assert!(text.contains("https://ratatui.rs"), "{text}");
 }
 
@@ -68,8 +69,12 @@ fn single_query_completed_card_omits_the_query_count() {
     let mut view = view();
     view.queries.truncate(1);
     let text = render_with(&call(), &view, 100, Folds::default());
-    assert!(!text.contains("1 query"), "{text}");
-    assert!(text.contains("exa · 840ms"), "{text}");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0].trim_end(), "■ Web search");
+    assert!(
+        lines[1].contains("\"ratatui 0.29\" (exa, 840ms)"),
+        "{lines:?}"
+    );
 }
 
 #[test]
@@ -112,21 +117,23 @@ fn truncated_card_places_marker_in_result_body_not_title() {
 }
 
 #[test]
-fn running_card_reports_query_count_and_searching() {
+fn running_card_shows_searching_in_query_parentheses() {
     let mut call = call();
     call.status = ToolStatus::Running;
     let mut view = view();
     view.provider = None;
     view.duration_ms = None;
     let text = render_with(&call, &view, 100, Folds::default());
-    assert!(text.contains("2 queries · Searching…"), "{text}");
-    let mut call = call.clone();
-    call.status = ToolStatus::Running;
-    let mut single = view.clone();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0].trim_end(), "■ Web search");
+    assert!(
+        lines[1].contains("\"ratatui 0.29\" (searching...)"),
+        "{lines:?}"
+    );
+    let mut single = view;
     single.queries.truncate(1);
     let text = render_with(&call, &single, 100, Folds::default());
-    assert!(text.contains("· Searching…"), "{text}");
-    assert!(!text.contains("1 query"), "{text}");
+    assert!(text.contains("\"ratatui 0.29\" (searching...)"), "{text}");
 }
 
 #[test]
@@ -150,7 +157,7 @@ fn first_query_carries_only_non_default_parameters() {
         .iter()
         .map(|segment| segment.text.as_str())
         .collect::<String>();
-    assert!(params_row.contains("deep · 5 results"), "{params_row}");
+    assert_eq!(params_row, "\"ratatui 0.29\" (deep, 5 results, exa, 840ms)");
     view.search_type = "auto".into();
     view.num_results = 8;
     let folded = layout(&call(), &view, 100, Folds::default());
@@ -170,6 +177,12 @@ fn first_query_carries_only_non_default_parameters() {
             .iter()
             .any(|segment| segment.text.contains("results"))
     );
+    let default_row = query_row
+        .segments
+        .iter()
+        .map(|segment| segment.text.as_str())
+        .collect::<String>();
+    assert_eq!(default_row, "\"ratatui 0.29\" (exa, 840ms)");
 }
 
 #[test]
@@ -342,7 +355,7 @@ fn narrow_width_keeps_draw_rows_in_sync_with_rows() {
 }
 
 #[test]
-fn failed_card_surfaces_the_error_in_the_result_block() {
+fn failed_card_surfaces_inline_error_on_query_without_separate_error_block() {
     let mut call = call();
     call.status = ToolStatus::Failed;
     call.error = Some("web search failed across all providers".into());
@@ -352,11 +365,100 @@ fn failed_card_surfaces_the_error_in_the_result_block() {
     view.provider = None;
     view.duration_ms = None;
     let text = render_with(&call, &view, 100, Folds::default());
-    assert!(
-        text.contains("web search failed across all providers"),
-        "{text}"
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "失败且无结果只显示标题 + 单行错误：{lines:?}"
+    );
+    assert_eq!(lines[0].trim_end(), "■ Web search · failed");
+    assert_eq!(
+        lines[1].trim_end(),
+        "  └─ \"ratatui 0.29\" — web search failed across all providers"
     );
     assert!(!text.contains("exa"), "{text}");
+}
+
+#[test]
+fn merged_web_search_does_not_duplicate_provider_or_duration() {
+    let ok = call();
+    let v = view();
+    let mut failed = call();
+    failed.call_id = "ws-fail".into();
+    failed.status = ToolStatus::Failed;
+    failed.error = Some("upstream timeout".into());
+    let mut v_fail = view();
+    v_fail.queries.truncate(1);
+    v_fail.result.clear();
+    v_fail.provider = None;
+    v_fail.duration_ms = None;
+
+    let total_ok = layout_with_group(&ok, &v, 90, Folds::default(), true, false)
+        .layout
+        .rows
+        .len();
+    let rect = Rect::new(0, 0, 90, u16::try_from(total_ok).unwrap_or(u16::MAX));
+    let mut grid = Grid::new(rect);
+    let mut row = 0;
+    draw_body(
+        &mut grid,
+        rect,
+        0,
+        &mut row,
+        &ok,
+        &v,
+        0,
+        Folds::default(),
+        false,
+        false,
+    );
+    assert_eq!(row, total_ok);
+    let mut ok_text = String::new();
+    for y in 0..total_ok {
+        for x in 0..90 {
+            ok_text.push(grid.cell(x, y as u16).ch);
+        }
+        ok_text.push('\n');
+    }
+    let ok_lines: Vec<&str> = ok_text.lines().collect();
+    assert_eq!(ok_lines[0].trim_end(), "  ├─ \"ratatui 0.29\" (exa, 840ms)");
+    assert_eq!(
+        ok_lines[0].matches("exa").count(),
+        1,
+        "不得重复附加 · exa · 840ms：{ok_lines:?}"
+    );
+    assert!(ok_lines[2].starts_with(text::agent::TREE_NESTED_BRANCH_LEAF));
+
+    let total_fail = layout_with_group(&failed, &v_fail, 90, Folds::default(), true, true)
+        .layout
+        .rows
+        .len();
+    assert_eq!(total_fail, 1);
+    let fail_rect = Rect::new(0, 0, 90, 1);
+    let mut fail_grid = Grid::new(fail_rect);
+    let mut row = 0;
+    draw_body(
+        &mut fail_grid,
+        fail_rect,
+        0,
+        &mut row,
+        &failed,
+        &v_fail,
+        0,
+        Folds::default(),
+        false,
+        true,
+    );
+    let fail_line: String = (0..90).map(|x| fail_grid.cell(x, 0).ch).collect();
+    assert_eq!(
+        fail_line.trim_end(),
+        "  └─ \"ratatui 0.29\" — upstream timeout"
+    );
+    assert_eq!(
+        fail_grid.cell(2, 0).style.fg,
+        style::chat_notice_connector().fg
+    );
+    assert_eq!(fail_grid.cell(5, 0).style.fg, style::agent_fail().fg);
 }
 
 #[test]

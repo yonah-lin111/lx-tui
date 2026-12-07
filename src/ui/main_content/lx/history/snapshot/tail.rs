@@ -172,14 +172,13 @@ impl Builder<'_> {
                 ))
                 .unwrap_or(0),
             };
-            let line = recap::running_line(pending);
+            let width = self.width;
             let block = self.block(
                 key,
                 BlockSource::RecapRunning { message_index },
                 start,
-                || BlockPaint::Static {
-                    lines: vec![line],
-                    style: crate::ui::style::accent(),
+                || BlockPaint::SystemEvent {
+                    card: Arc::new(recap::running_card(pending, width)),
                 },
             );
             self.rows += block.rows;

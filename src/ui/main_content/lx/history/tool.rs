@@ -49,13 +49,15 @@ pub(crate) mod tree;
 mod web_search;
 
 pub(crate) use group::{
-    GroupMode, body_agent_links, body_card_regions, body_rows, draw_body_animated,
+    GroupMode, body_agent_links, body_card_regions, body_rows, body_tree_rows, draw_body_animated,
     draw_group_header, effective_status, group_key, group_mode, is_groupable,
 };
 pub(crate) use header::Segment;
+#[cfg(test)]
+pub(super) use header::header_with_mark;
 pub(super) use header::{
-    Kind, header, header_with_mark, header_with_tint, header_with_verb, mark_of, put_segments,
-    segments_cols, single_line, verb_label, wrap_spans,
+    Kind, header, header_with_tint, header_with_verb, put_segments, segments_cols, single_line,
+    verb_label, wrap_spans,
 };
 
 #[cfg(test)]
@@ -565,7 +567,9 @@ pub(super) fn has_expandable_content_with_group(
         Some(crate::app::state::ToolDetailView::Search(view)) => {
             search::has_more_with_group(call, view, width, in_group)
         }
-        Some(crate::app::state::ToolDetailView::Mcp(_)) => false,
+        Some(crate::app::state::ToolDetailView::Mcp(view)) => {
+            mcp::has_more_with_group(call, view, width, in_group)
+        }
         Some(crate::app::state::ToolDetailView::WebSearch(view)) => {
             let layout =
                 web_search::layout_with_group(call, view, width, Folds::default(), in_group, false);
@@ -823,7 +827,25 @@ pub(super) fn card_regions_with_group(
                 clickable: true,
             }]
         }
-        Some(crate::app::state::ToolDetailView::Mcp(_)) => Vec::new(),
+        Some(crate::app::state::ToolDetailView::Mcp(view)) => {
+            if !has_expandable_content_with_group(call, width, in_group) {
+                return Vec::new();
+            }
+            let cols = card_text_cols(
+                mcp::header_cols(call, width),
+                mcp::body_cols(call, view, width, folds.body, in_group, last),
+                step_rows,
+            );
+            vec![CardRegion {
+                section: CardSection::Body,
+                card: RowSpan {
+                    offset: 0,
+                    rows: step_rows,
+                },
+                cols,
+                clickable: true,
+            }]
+        }
         Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
             if !has_expandable_content_with_group(call, width, in_group) {
                 return Vec::new();
@@ -875,7 +897,7 @@ pub(super) fn card_regions_with_group(
             let (header, body) = if file_diff::is_card(call) {
                 (
                     file_diff::header_cols(call, width),
-                    file_diff::body_cols(call, width, folds.body, in_group),
+                    file_diff::body_cols(call, width, folds.body, in_group, last),
                 )
             } else {
                 (

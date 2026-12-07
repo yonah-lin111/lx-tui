@@ -119,20 +119,41 @@ pub(super) fn is_transient_code(code: &str) -> bool {
 }
 
 /// 识别不可重试的终结错误（计费/配额耗尽，及网关可能包装成 429/5xx 的语义错误）。
+#[cfg(test)]
 pub(super) fn is_terminal_error(status: u16, detail: &str) -> bool {
+    is_terminal_http_error(status, detail, false)
+}
+
+/// 识别不可重试的终结错误，并结合 HTTP 429 是否携带 `Retry-After` 区分临时限流与硬配额耗尽。
+pub(super) fn is_terminal_http_error(status: u16, detail: &str, has_retry_after: bool) -> bool {
     let lower = detail.to_ascii_lowercase();
     if matches!(status, 402 | 403 | 429 | 500..=599) {
-        const QUOTA_KEYWORDS: [&str; 8] = [
+        const HARD_BILLING_KEYWORDS: [&str; 4] = [
             "insufficient_quota",
-            "quota_exceeded",
-            "quota exceeded",
             "billing_hard_limit",
             "credit balance is too low",
-            "usage_limit",
-            "exceeded your current quota",
             "out of credits",
         ];
-        if QUOTA_KEYWORDS.iter().any(|keyword| lower.contains(keyword)) {
+        if HARD_BILLING_KEYWORDS
+            .iter()
+            .any(|keyword| lower.contains(keyword))
+        {
+            return true;
+        }
+        const SOFT_QUOTA_KEYWORDS: [&str; 4] = [
+            "quota_exceeded",
+            "quota exceeded",
+            "usage_limit",
+            "exceeded your current quota",
+        ];
+        if SOFT_QUOTA_KEYWORDS
+            .iter()
+            .any(|keyword| lower.contains(keyword))
+        {
+            // HTTP 429 伴随每分钟 RPM/TPM 限流线索或 Retry-After 头时属可退避恢复的速率限制（如 Gemini 429）。
+            if status == 429 && (has_retry_after || is_rate_limit_hint(&lower)) {
+                return false;
+            }
             return true;
         }
     }
@@ -158,6 +179,27 @@ pub(super) fn is_terminal_error(status: u16, detail: &str) -> bool {
         return true;
     }
     (lower.contains("the model ") || lower.contains("model `")) && lower.contains(" does not exist")
+}
+
+/// 响应体是否带有临时速率限流线索（RPM/TPM/retryDelay 等），用于避免 429 误判终态。
+fn is_rate_limit_hint(lower: &str) -> bool {
+    const RATE_LIMIT_HINTS: [&str; 14] = [
+        "per minute",
+        "per_minute",
+        "perminute",
+        "per second",
+        "per_second",
+        "persecond",
+        "rate limit",
+        "rate-limit",
+        "rate_limit",
+        "ratelimit",
+        "retry in",
+        "retrydelay",
+        "retry_after",
+        "generativelanguage.googleapis.com",
+    ];
+    RATE_LIMIT_HINTS.iter().any(|hint| lower.contains(hint))
 }
 
 /// 解析响应头中的 `x-should-retry`（`true` / `false`，忽略大小写与空白）。
@@ -196,6 +238,48 @@ pub(super) fn parse_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<
     let target = parse_http_date(raw)?;
     let delta = target.duration_since(now).unwrap_or(Duration::ZERO);
     Some(delta.min(RETRY_AFTER_MAX))
+}
+
+/// 解析响应体中的重试等待提示（例如 Google Gemini 429 JSON 中的 `"retryDelay": "38s"`
+/// 或错误文案中的 `"Please retry in 38.2s"`），供无 `Retry-After` HTTP 头时回退。
+pub(super) fn parse_retry_after_from_body(body: &str) -> Option<Duration> {
+    let lower = body.to_ascii_lowercase();
+    for needle in ["\"retrydelay\"", "retry in "] {
+        if let Some(pos) = lower.find(needle) {
+            let after = &lower[pos + needle.len()..];
+            // 跳过冒号、空白与引号，抓取紧跟的十进制秒数（可选小数点与 `s` 后缀）。
+            let trimmed = after.trim_start_matches(|c: char| {
+                c.is_ascii_whitespace() || matches!(c, ':' | '"' | '\'')
+            });
+            let num_len = trimmed
+                .bytes()
+                .take_while(|b| b.is_ascii_digit() || *b == b'.')
+                .count();
+            if num_len == 0 {
+                continue;
+            }
+            let unit = &trimmed[num_len..];
+            let is_ms = unit.starts_with("ms");
+            let is_secs = unit.starts_with('s') || unit.starts_with('"') || unit.is_empty();
+            if !is_ms && !is_secs {
+                continue;
+            }
+            if let Ok(val) = trimmed[..num_len].parse::<f64>()
+                && val.is_finite()
+                && val > 0.0
+            {
+                let duration = if is_ms {
+                    let capped_ms = val.ceil().min(RETRY_AFTER_MAX.as_millis() as f64) as u64;
+                    Duration::from_millis(capped_ms)
+                } else {
+                    let capped = val.min(RETRY_AFTER_MAX.as_secs_f64());
+                    Duration::from_secs_f64(capped)
+                };
+                return Some(duration.min(RETRY_AFTER_MAX));
+            }
+        }
+    }
+    None
 }
 
 /// 遵循服务端 `Retry-After` 建议；缺省时按故障类型选指数退避基线 + ±10% 抖动。

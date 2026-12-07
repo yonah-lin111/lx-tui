@@ -195,26 +195,26 @@ async fn interrupting_a_subagent_with_send_input_runs_the_queued_turn_to_complet
     );
 }
 
-// ===== 4. `wait_agent(all)` 跨超时窗口自动续等 =====
+// ===== 4. `wait_agent(all)` 真实超时与单目标失败早唤醒 =====
 
-/// 空 `targets`（等全部）把 timeout 当作内部重检周期：子 agent 跨过第一个
-/// 1000ms 超时窗口仍在运行，等待必须自动续等并拿到完整报告，而不是报超时。
+/// 空 `targets`（等全部）将 `timeout_ms` 作为真实截止时间：子代理跨过超时窗口仍在运行时，
+/// 必须返回 `timed_out: true` 并携带运行中状态，而不是无限续等死卡。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn wait_agent_all_auto_continues_across_short_timeout_until_child_finishes() {
+async fn wait_agent_all_respects_timeout_deadline_and_returns_timed_out() {
     let dir = TestDir::new("subagent-slow-wait");
     let db = Database::open_in_memory().expect("in-memory db");
     let spawn_args = r#"{"role":"explorer","title":"slow scanner","task":"report after a pause"}"#;
-    let wait_args = r#"{"timeout_ms":1000}"#;
+    let wait_args = r#"{"timeout_ms":250}"#;
     let config = assemble(&db, &dir, "wait for the slow explorer", None);
     let session_id = config.session_id.clone();
     let factory = ScriptedFactory::new(
         vec![
             tool_step(&[("call-spawn", "spawn_agent", spawn_args)]),
             tool_step(&[("call-wait", "wait_agent", wait_args)]),
-            text_step("parent finished"),
+            text_step("parent finished after timeout"),
         ],
-        // 子轮 1.5s：跨过 wait_agent 的 1000ms 超时窗口后才结束。
-        vec![delayed(1500, text_step("slow report: the answer is 42"))],
+        // 子轮 1.2s：超过 wait_agent 的 250ms 真实截止时间。
+        vec![delayed(1200, text_step("slow report: the answer is 42"))],
     );
 
     let mut stdout = Vec::new();
@@ -224,29 +224,17 @@ async fn wait_agent_all_auto_continues_across_short_timeout_until_child_finishes
     let summary = run_exec_turn(&db, config, &mut processor, factory.clone(), cancel_rx).await;
 
     assert_eq!(summary.outcome, TurnOutcome::Complete);
-    assert_eq!(stdout, b"parent finished\n");
-    let child_requests = factory
-        .requests()
-        .iter()
-        .filter(|request| matches!(request.purpose, RequestPurpose::Subagent(_)))
-        .count();
-    assert_eq!(child_requests, 1, "child turns: {child_requests}");
+    assert_eq!(stdout, b"parent finished after timeout\n");
 
     let main = factory.main_requests();
     assert_eq!(main.len(), 3, "parent turns: {}", main.len());
     let waited = tool_result_texts(&main[2]);
     assert!(
-        waited.iter().any(|text| text.contains("timed_out: false")),
+        waited.iter().any(|text| text.contains("timed_out: true")),
         "wait_agent results: {waited:?}"
     );
     assert!(
-        waited.iter().any(|text| text.contains("status=completed")),
-        "wait_agent results: {waited:?}"
-    );
-    assert!(
-        waited
-            .iter()
-            .any(|text| text.contains("slow report: the answer is 42")),
+        waited.iter().any(|text| text.contains("status=running")),
         "wait_agent results: {waited:?}"
     );
 
@@ -257,6 +245,88 @@ async fn wait_agent_all_auto_continues_across_short_timeout_until_child_finishes
         .map(|tool| tool.name.as_str())
         .collect();
     assert_eq!(names, ["spawn_agent", "wait_agent"]);
+}
+
+/// `exec` 下 `wait_for="all"` 等多个子代理时，其中 1 个进入 `failed` 必须立刻提前唤醒主轮，
+/// 携带失败报告与仍在运行的兄弟状态，绝不空等其余目标到超时。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wait_agent_all_wakes_early_when_one_target_fails_while_sibling_runs() {
+    use crate::chat::events::{ChatDelta, StopReason};
+
+    let dir = TestDir::new("subagent-early-fail-wait");
+    let db = Database::open_in_memory().expect("in-memory db");
+    let spawn_fail =
+        r#"{"role":"explorer","title":"failing child","task":"fail now","task_name":"failer"}"#;
+    let spawn_slow =
+        r#"{"role":"explorer","title":"slow sibling","task":"keep running","task_name":"runner"}"#;
+    let wait_all =
+        r#"{"targets":["/root/failer","/root/runner"],"wait_for":"all","timeout_ms":30000}"#;
+    let wait_runner = r#"{"targets":["/root/runner"],"wait_for":"all","timeout_ms":5000}"#;
+    let config = assemble(&db, &dir, "spawn two and wait all", None);
+    let fail_step = Step::Response {
+        deltas: vec![ChatDelta::Finished {
+            reason: StopReason::Failed {
+                code: "http 429".into(),
+            },
+        }],
+        stop: StopReason::Failed {
+            code: "http 429".into(),
+        },
+    };
+    let factory = ScriptedFactory::new(
+        vec![
+            tool_step(&[("call-spawn-fail", "spawn_agent", spawn_fail)]),
+            tool_step(&[("call-spawn-slow", "spawn_agent", spawn_slow)]),
+            tool_step(&[("call-wait", "wait_agent", wait_all)]),
+            tool_step(&[("call-wait-runner", "wait_agent", wait_runner)]),
+            text_step("parent observed failure early"),
+        ],
+        vec![
+            delayed(200, fail_step),
+            delayed(1500, text_step("runner finished later")),
+        ],
+    );
+
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut processor = HumanOutputProcessor::new(&mut stdout, &mut stderr, false, false, None);
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let summary = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        run_exec_turn(&db, config, &mut processor, factory.clone(), cancel_rx),
+    )
+    .await
+    .expect("wait_agent all must wake immediately on sibling failure");
+
+    assert_eq!(summary.outcome, TurnOutcome::Complete);
+    assert_eq!(stdout, b"parent observed failure early\n");
+    let main = factory.main_requests();
+    assert_eq!(main.len(), 5, "parent turns: {}", main.len());
+    let early_wait = main[3]
+        .items
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            ModelItem::ToolResult { content, .. } => Some(content.as_str()),
+            _ => None,
+        })
+        .expect("early wait result");
+    assert!(early_wait.contains("timed_out: false"), "{early_wait}");
+    assert!(early_wait.contains("status=failed"), "{early_wait}");
+    assert!(early_wait.contains("status=running"), "{early_wait}");
+    assert!(
+        early_wait.contains(
+            "Wait returned early because 1 target(s) failed while 1 target(s) are still running"
+        ),
+        "{early_wait}"
+    );
+    let runner_wait = tool_result_texts(&main[4]);
+    let runner_text = runner_wait.last().expect("runner wait result");
+    assert!(runner_text.contains("status=completed"), "{runner_text}");
+    assert!(
+        runner_text.contains("runner finished later"),
+        "{runner_text}"
+    );
 }
 
 // ===== 5. `task_name` 路径、`list_agents(path_prefix)` 与变更文件 =====
@@ -441,7 +511,7 @@ async fn interrupt_agent_by_path_produces_partial_report_while_close_suppresses_
     let closed = tool_result_texts(&main[6]);
     let closed = closed.last().expect("close wait_agent result");
     assert!(
-        closed.contains("/root/closer") && closed.contains("status=interrupted"),
+        closed.contains("/root/closer") && closed.contains("status=cancelled"),
         "close wait_agent results: {closed:?}"
     );
     assert!(

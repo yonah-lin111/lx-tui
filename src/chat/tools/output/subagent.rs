@@ -49,8 +49,10 @@ pub(super) fn format_subagent(outcome: &crate::chat::agent::SubagentOutcome) -> 
                 format!(" [{}]", extras.join(", "))
             };
             format!(
-                "Spawned subagent `{agent_id}`{nick_part}{path_part} titled `{title}`{extra_str}. It runs in the background; \
-                 use `wait_agent` when you need its result.\n"
+                "Spawned subagent `{agent_id}`{nick_part}{path_part} titled `{title}`{extra_str}. It runs in the background: \
+                 continue non-overlapping work, or briefly inform the user and end your response to pause and wait \
+                 (you will be woken automatically when subagents finish or fail, with any still-running siblings listed). \
+                 Only call `wait_agent` if you strictly need synchronous blocking within this turn.\n"
             )
         }
         SubagentOutcome::InputAccepted {
@@ -99,6 +101,27 @@ pub(super) fn format_subagent(outcome: &crate::chat::agent::SubagentOutcome) -> 
                      Continue without them; do not wait for them again.\n"
                 ));
             }
+            let failed_count = agents
+                .iter()
+                .filter(|agent| agent.status == "failed")
+                .count();
+            let running_count = agents
+                .iter()
+                .filter(|agent| agent.status == "running")
+                .count();
+            if failed_count > 0 && running_count > 0 {
+                text.push_str(&format!(
+                    "note: Wait returned early because {failed_count} target(s) failed while {running_count} target(s) are still running. \
+                     Inspect the failed report(s) and retry via `resume_agent`/`send_input` or `spawn_agent`, \
+                     then pause or call `wait_agent` for the remaining running targets.\n"
+                ));
+            } else if *timed_out && running_count > 0 {
+                text.push_str(&format!(
+                    "note: Wait timed out with {running_count} target(s) still running. \
+                     Continue independent work, end your response to pause and wait for automatic wakeup, \
+                     or call `wait_agent` again.\n"
+                ));
+            }
             for agent in agents {
                 let nick_part = agent
                     .nickname
@@ -112,8 +135,25 @@ pub(super) fn format_subagent(outcome: &crate::chat::agent::SubagentOutcome) -> 
                     .filter(|s| !s.is_empty())
                     .map(|path| format!(" agent_path={path}"))
                     .unwrap_or_default();
+                let progress_part = agent
+                    .progress
+                    .as_ref()
+                    .map(|p| {
+                        let secs = p.elapsed_ms.max(0) / 1000;
+                        match p.last_tool.as_deref().filter(|s| !s.is_empty()) {
+                            Some(tool) => format!(
+                                " progress=({} tool steps, last: {}, {}s elapsed)",
+                                p.tool_steps, tool, secs
+                            ),
+                            None => format!(
+                                " progress=({} tool steps, {}s elapsed)",
+                                p.tool_steps, secs
+                            ),
+                        }
+                    })
+                    .unwrap_or_default();
                 text.push_str(&format!(
-                    "- agent_id={}{}{} role={} status={}{}\n",
+                    "- agent_id={}{}{} role={} status={}{}{}\n",
                     agent.agent_id,
                     nick_part,
                     path_part,
@@ -123,7 +163,8 @@ pub(super) fn format_subagent(outcome: &crate::chat::agent::SubagentOutcome) -> 
                         " stopped_by_user=true"
                     } else {
                         ""
-                    }
+                    },
+                    progress_part,
                 ));
                 if let Some(report) = &agent.report {
                     text.push_str("report:\n");

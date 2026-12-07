@@ -1168,6 +1168,7 @@ fn subagent_wait_marks_user_stopped_targets_and_skips_retry() {
             status: "stopped".into(),
             stopped_by_user: true,
             report: None,
+            progress: None,
         }],
         all: true,
         mode: WaitMode::All,
@@ -1414,4 +1415,87 @@ fn change_directory_text_summary_and_json() {
         })
     );
     assert!(parsed_unchanged.get("reason").is_none());
+}
+
+#[test]
+fn subagent_wait_formats_early_fail_and_timeout_action_hints() {
+    use crate::chat::agent::{AgentRole, AgentStatusView, SubagentOutcome, WaitMode};
+
+    let early_fail = ToolExecutionResult::Subagent(Box::new(SubagentOutcome::Waited {
+        timed_out: false,
+        agents: vec![
+            AgentStatusView {
+                agent_id: "sub-fail".into(),
+                nickname: Some("Archimedes".into()),
+                agent_path: Some("/root/archimedes".into()),
+                title: "scan A".into(),
+                role: AgentRole::Explorer,
+                status: "failed".into(),
+                stopped_by_user: false,
+                report: Some("[Partial report (failed)] http 429".into()),
+                progress: None,
+            },
+            AgentStatusView {
+                agent_id: "sub-run".into(),
+                nickname: Some("Ramanujan".into()),
+                agent_path: Some("/root/ramanujan".into()),
+                title: "scan B".into(),
+                role: AgentRole::Explorer,
+                status: "running".into(),
+                stopped_by_user: false,
+                report: None,
+                progress: Some(crate::chat::agent::RunningAgentProgress {
+                    tool_steps: 3,
+                    last_tool: Some("read".into()),
+                    elapsed_ms: 14_000,
+                }),
+            },
+        ],
+        all: false,
+        mode: WaitMode::All,
+    }));
+    let early_text = format_for_model(&early_fail);
+    assert!(early_text.contains("timed_out: false"), "{early_text}");
+    assert!(
+        early_text.contains(
+            "Wait returned early because 1 target(s) failed while 1 target(s) are still running"
+        ),
+        "{early_text}"
+    );
+    assert!(
+        early_text.contains("progress=(3 tool steps, last: read, 14s elapsed)"),
+        "{early_text}"
+    );
+    assert!(early_text.contains("resume_agent"), "{early_text}");
+
+    let timed_out = ToolExecutionResult::Subagent(Box::new(SubagentOutcome::Waited {
+        timed_out: true,
+        agents: vec![AgentStatusView {
+            agent_id: "sub-run".into(),
+            nickname: Some("Ramanujan".into()),
+            agent_path: Some("/root/ramanujan".into()),
+            title: "scan B".into(),
+            role: AgentRole::Explorer,
+            status: "running".into(),
+            stopped_by_user: false,
+            report: None,
+            progress: Some(crate::chat::agent::RunningAgentProgress {
+                tool_steps: 5,
+                last_tool: None,
+                elapsed_ms: 30_000,
+            }),
+        }],
+        all: true,
+        mode: WaitMode::All,
+    }));
+    let timeout_text = format_for_model(&timed_out);
+    assert!(timeout_text.contains("timed_out: true"), "{timeout_text}");
+    assert!(
+        timeout_text.contains("progress=(5 tool steps, 30s elapsed)"),
+        "{timeout_text}"
+    );
+    assert!(
+        timeout_text.contains("Wait timed out with 1 target(s) still running"),
+        "{timeout_text}"
+    );
 }

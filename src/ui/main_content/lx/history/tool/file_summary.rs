@@ -1,21 +1,17 @@
 //! 文件工具摘要树体：参数、计数与截断事实各自成节点。
 //!
 //! ```text
-//! ■ Read · folder · 12 files
-//!   └─ /project/src
+//! ■ Read
+//!   └─ src/ui/main_content (folder, 12 items)
 //!
-//! ■ Search · 3 matches
-//!   └─ "package.json|Cargo.toml" in /project
+//! ■ Search
+//!   └─ "package.json|Cargo.toml" in /project (3 matches)
 //! ```
 //!
-//! `read` 的种类与目录条目数在标题右侧（`Read · file` / `Read · image` / `Read · folder · 12 files`），
-//! 树体只放单行路径（或失败/中断原因）；`search` 的命中数也在标题右侧。
-//!
-//! - 独立字段之间不再用 ` · ` 拼接：每个字段是一个 [`tree::Node`]；
-//! - `read` 的 file/folder 只来自**结果体**（[`ToolSummary::read_kind`]），不靠路径猜；
-//! - `read` 标题下方只显示一条路径（超宽单行中间省略）；结果体确认后追加
-//!   `:12-40 · 29 lines`，不显示 `output limited` 或 `more lines`；
-//! - 渲染热路径不做常规 JSON 解析：只有摘要缺字段时才懒回退解析 `arguments_json`。
+//! `read` 单体与合并组统一为同一行格式（路径 + 范围/行数、目录条目数或图片标记），
+//! 标题保持纯净 `■ Read`（失败/中断/取消由 `header_with_mark` 附带状态）；
+//! `search` 的命中数同样内联到主节点括号内；
+//! 渲染热路径不做常规 JSON 解析：只有摘要缺字段时才懒回退解析 `arguments_json`。
 
 use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
@@ -36,7 +32,7 @@ pub(crate) const DETAIL_MAX_ROWS: usize = 24;
 /// 第二行的内容类型：决定是否有参数可展示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Detail {
-    /// 失败 / 中断：**只放错误文案**，不显示任何参数。
+    /// 失败 / 中断：展示「目标 — 错误文案」（若无目标则仅错误文案）。
     Error,
     /// 正常：参数 + 次要计数（可能为空 → 状态词兜底）。
     Params,
@@ -71,51 +67,161 @@ fn field(
         })
 }
 
-/// 主参数：摘要里的路径 / 搜索模式；不铺文件内容或命中正文。
-fn path_node(call: &ToolCallView, cache: &mut Option<ToolSummary>) -> Option<Node> {
-    let may_parse = needs_argument_fallback(call, Kind::of(&call.name));
-    let path = field(call, may_parse, cache, |summary| summary.path.clone())
-        .map(|path| single_line(&path, TEXT_SAMPLE_CHARS))
-        .filter(|path| !path.is_empty())?;
-    Some(Node::text(path, style::chat_tool_param()))
+/// 从 `arguments_json` 兜底抽取补丁目标路径或命令参数（仅在体积限制内解析）。
+fn fallback_patch_or_file_path(arguments_json: &str) -> Option<String> {
+    if arguments_json.len() > MAX_FALLBACK_PARSE_BYTES {
+        return None;
+    }
+    let value = serde_json::from_str::<serde_json::Value>(arguments_json).ok()?;
+    for key in ["path", "file_path"] {
+        if let Some(raw) = value.get(key).and_then(serde_json::Value::as_str) {
+            let cleaned = single_line(raw, TEXT_SAMPLE_CHARS);
+            if !cleaned.is_empty() {
+                return Some(cleaned);
+            }
+        }
+    }
+    let patch = value.get("patch").and_then(serde_json::Value::as_str)?;
+    const MARKERS: [&str; 4] = [
+        "*** Update File: ",
+        "*** Add File: ",
+        "*** Delete File: ",
+        "*** Move to: ",
+    ];
+    patch.lines().find_map(|line| {
+        MARKERS
+            .iter()
+            .find_map(|marker| line.strip_prefix(marker))
+            .map(|p| single_line(p, TEXT_SAMPLE_CHARS))
+            .filter(|p| !p.is_empty())
+    })
 }
 
-/// `read` 的详情只有一条路径：按内容列**中间省略**（保留开头目录与末尾文件名），不产生第二物理行。
-///
-/// 结果体确认过区间与实际行数时追加 `:12-40 · 29 lines`；运行中/旧记录只显示路径，
-/// 参数侧的 `offset` / `limit` 不参与展示。
-fn read_path_node(call: &ToolCallView, width: u16) -> Option<Node> {
-    let mut cache: Option<ToolSummary> = None;
-    let path = field(
-        call,
-        needs_argument_fallback(call, Kind::Read),
-        &mut cache,
-        |summary| summary.path.clone(),
-    )
-    .map(|path| single_line(&path, TEXT_SAMPLE_CHARS))
-    .filter(|path| !path.is_empty())?;
+/// 提取 `exec_command` / `write_stdin` 无 `detail` 时的 `$ cmd` 兜底文本。
+pub(super) fn command_fallback_text(arguments_json: &str) -> Option<String> {
+    if arguments_json.len() > MAX_FALLBACK_PARSE_BYTES {
+        return None;
+    }
+    let value = serde_json::from_str::<serde_json::Value>(arguments_json).ok()?;
+    let raw = value
+        .get("cmd")
+        .or_else(|| value.get("command"))
+        .and_then(serde_json::Value::as_str)?;
+    let cleaned = single_line(raw, TEXT_SAMPLE_CHARS);
+    if cleaned.is_empty() {
+        return None;
+    }
+    if cleaned.starts_with(text::agent::COMMAND_PROMPT_PREFIX) {
+        Some(cleaned)
+    } else {
+        Some(format!("{}{cleaned}", text::agent::COMMAND_PROMPT_PREFIX))
+    }
+}
 
-    let available = tree::content_width(width);
-    let suffix = read_line_suffix(call.summary.as_deref());
+/// 提取路径参数（摘要优先，缺省且小体积时回退解析 `arguments_json`）。
+fn extract_path(
+    call: &ToolCallView,
+    kind: Kind,
+    cache: &mut Option<ToolSummary>,
+) -> Option<String> {
+    let may_parse = call
+        .summary
+        .as_ref()
+        .is_none_or(|summary| summary.path.is_none())
+        && call.arguments_json.len() <= MAX_FALLBACK_PARSE_BYTES;
+    let mut path = field(call, may_parse, cache, |summary| summary.path.clone())
+        .map(|path| single_line(&path, TEXT_SAMPLE_CHARS))
+        .filter(|path| !path.is_empty());
+    if path.is_none() && matches!(kind, Kind::Edit | Kind::Write) {
+        path = fallback_patch_or_file_path(&call.arguments_json);
+    }
+    path
+}
+
+/// 生成单行 `<target> — <error>` 节点：超出列宽时智能分配路径/命令与错误的预算。
+pub(super) fn target_error_node(
+    target: &str,
+    error: &str,
+    body_width: usize,
+    middle_ellipsize_target: bool,
+) -> Node {
+    let body_width = body_width.max(1);
+    let sep = " — ";
+    let sep_w = 3usize;
+    let target_w = UnicodeWidthStr::width(target);
+    let err_w = UnicodeWidthStr::width(error);
+    if target_w + sep_w + err_w <= body_width {
+        return Node::new(vec![
+            Segment::new(target.to_string(), style::chat_tool_param()),
+            Segment::new(sep, style::agent_step_detail()),
+            Segment::new(error.to_string(), style::text()),
+        ]);
+    }
+    if body_width <= 6 {
+        return Node::text(
+            super::super::truncate_with_ellipsis(&format!("{target}{sep}{error}"), body_width),
+            style::text(),
+        );
+    }
+    let avail = body_width.saturating_sub(sep_w);
+    let half = avail / 2;
+    let (target_budget, err_budget) = if err_w <= half {
+        (avail.saturating_sub(err_w), err_w)
+    } else if target_w <= half {
+        (target_w, avail.saturating_sub(target_w))
+    } else {
+        (half, avail.saturating_sub(half))
+    };
+    let clipped_target = if middle_ellipsize_target {
+        text::ellipsize_middle(target, target_budget)
+    } else {
+        super::super::truncate_with_ellipsis(target, target_budget)
+    };
+    let clipped_err = super::super::truncate_with_ellipsis(error, err_budget);
+    Node::new(vec![
+        Segment::new(clipped_target, style::chat_tool_param()),
+        Segment::new(sep, style::agent_step_detail()),
+        Segment::new(clipped_err, style::text()),
+    ])
+}
+
+/// 窄宽下保留 `suffix` 并对 `path` 做单行中间省略。
+fn suffixed_path_node(path: &str, suffix: Option<String>, available: usize) -> Option<Node> {
     let suffix_width = suffix.as_deref().map_or(0, UnicodeWidthStr::width);
-    let path_width = UnicodeWidthStr::width(path.as_str());
+    let path_width = UnicodeWidthStr::width(path);
     let remaining = available.saturating_sub(suffix_width);
-    // 后缀放得下才保留；路径放不下时至少给它 1 列内容 + 1 列省略符。
     let keep_suffix =
         suffix_width > 0 && remaining > 0 && (path_width <= remaining || remaining >= 2);
     let path_budget = if keep_suffix { remaining } else { available };
-    let path = crate::ui::text::ellipsize_middle(&path, path_budget);
-    if path.is_empty() {
+    let clipped = text::ellipsize_middle(path, path_budget);
+    if clipped.is_empty() {
         return None;
     }
-    let mut spans = vec![Segment::new(path, style::chat_tool_param())];
+    let mut spans = vec![Segment::new(clipped, style::chat_tool_param())];
     if keep_suffix && let Some(suffix) = suffix {
         spans.push(Segment::new(suffix, style::agent_step_detail()));
     }
     Some(Node::new(spans))
 }
 
-/// 结果体确认过的行区间与行数：`:12-40 · 29 lines`。
+/// `read` 结果体行区间/种类后缀：`:1-10 (10 lines)` / `(folder, 12 items)` / `(image)`。
+fn read_body_suffix(summary: Option<&ToolSummary>) -> Option<String> {
+    let summary = summary?;
+    match summary.read_kind {
+        Some(ReadKind::Directory) => Some(match summary.total_lines {
+            Some(count) => format!(
+                " ({}, {count} item{})",
+                text::agent::READ_KIND_DIR,
+                if count == 1 { "" } else { "s" }
+            ),
+            None => format!(" ({})", text::agent::READ_KIND_DIR),
+        }),
+        Some(ReadKind::Image) => Some(format!(" ({})", text::agent::READ_KIND_IMAGE)),
+        Some(ReadKind::File) | None => read_line_suffix(Some(summary)),
+    }
+}
+
+/// 结果体确认过的行区间与行数：`:1-10 (10 lines)` / `:12 (1 line)`。
 ///
 /// `read_lines` 只在结果体写入（参数侧不会产生），因此它缺失时连区间一起隐藏。
 fn read_line_suffix(summary: Option<&ToolSummary>) -> Option<String> {
@@ -131,25 +237,92 @@ fn read_line_suffix(summary: Option<&ToolSummary>) -> Option<String> {
         format!(":{start}-{end}")
     };
     Some(format!(
-        "{range}{}{lines} line{}",
-        text::LX_CHAT_TOOL_STATUS_SEP,
+        "{range} ({lines} line{})",
         if lines == 1 { "" } else { "s" }
     ))
 }
 
-/// `search` 的模式 + 范围：一个节点（`"pattern" in path`）。
+/// 组装 `read` 单体与合并组共用的单行节点。
+fn read_single_line_node(call: &ToolCallView, width: u16) -> Node {
+    let body_width = tree::content_width(width);
+    let mut cache: Option<ToolSummary> = None;
+    let path = extract_path(call, Kind::Read, &mut cache);
+
+    if Detail::of(call) == Detail::Error {
+        let error = call
+            .error
+            .as_deref()
+            .map(|reason| single_line(reason, TEXT_SAMPLE_CHARS))
+            .filter(|reason| !reason.is_empty());
+        return match (path, error) {
+            (Some(path), Some(err)) => target_error_node(&path, &err, body_width, true),
+            (None, Some(err)) => Node::text(
+                super::super::truncate_with_ellipsis(&err, body_width),
+                style::text(),
+            ),
+            (Some(path), None) => Node::text(
+                text::ellipsize_middle(&path, body_width),
+                style::chat_tool_param(),
+            ),
+            (None, None) => Node::text(
+                super::super::truncate_with_ellipsis(
+                    text::tool_status_label(call.status),
+                    body_width,
+                ),
+                style::text(),
+            ),
+        };
+    }
+
+    if call.status == ToolStatus::Cancelled {
+        let label = text::tool_status_label(ToolStatus::Cancelled);
+        return match path {
+            Some(path) => suffixed_path_node(&path, Some(format!(" ({label})")), body_width)
+                .unwrap_or_else(|| Node::new(Vec::new())),
+            None => Node::text(
+                super::super::truncate_with_ellipsis(label, body_width),
+                style::agent_step_detail(),
+            ),
+        };
+    }
+
+    if let Some(path) = path {
+        let suffix = read_body_suffix(call.summary.as_deref());
+        return suffixed_path_node(&path, suffix, body_width)
+            .unwrap_or_else(|| Node::new(Vec::new()));
+    }
+
+    if matches!(
+        call.status,
+        ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running
+    ) {
+        let label = text::tool_status_label(call.status);
+        Node::text(
+            super::super::truncate_with_ellipsis(label, body_width),
+            style::agent_step_detail(),
+        )
+    } else {
+        Node::new(Vec::new())
+    }
+}
+
+/// `search` 主节点：`"pattern" in path (N matches)` 或 `"pattern" in path — <error>`。
 ///
-/// `in` 仍是独立着色段，但同属一个逻辑字段；窄宽度折行时按列切分，不丢样式。
-fn search_scope_node(call: &ToolCallView, cache: &mut Option<ToolSummary>) -> Option<Node> {
+/// `search.rs`（带 `SearchDetailView`）与 `file_summary.rs`（流式/无 `detail` 兜底）共用。
+pub(super) fn search_primary_node(call: &ToolCallView, view_matches: Option<usize>) -> Node {
+    let mut cache: Option<ToolSummary> = None;
     let may_parse = needs_argument_fallback(call, Kind::Search);
-    let pattern = field(call, may_parse, cache, |summary| summary.pattern.clone())
-        .map(|pattern| single_line(&pattern, TEXT_SAMPLE_CHARS))
-        .filter(|pattern| !pattern.is_empty());
-    let path = field(call, may_parse, cache, |summary| summary.path.clone())
+    let pattern = field(call, may_parse, &mut cache, |summary| {
+        summary.pattern.clone()
+    })
+    .map(|pattern| single_line(&pattern, TEXT_SAMPLE_CHARS))
+    .filter(|pattern| !pattern.is_empty());
+    let path = field(call, may_parse, &mut cache, |summary| summary.path.clone())
         .map(|path| single_line(&path, TEXT_SAMPLE_CHARS))
         .filter(|path| !path.is_empty());
-    match (pattern, path) {
-        (Some(pattern), Some(path)) => Some(Node::new(vec![
+
+    let mut spans = match (pattern, path) {
+        (Some(pattern), Some(path)) => vec![
             Segment::new(
                 text::agent::pattern_label(&pattern),
                 style::chat_tool_param(),
@@ -159,15 +332,133 @@ fn search_scope_node(call: &ToolCallView, cache: &mut Option<ToolSummary>) -> Op
                 style::agent_step_detail(),
             ),
             Segment::new(path, style::chat_tool_param()),
-        ])),
-        (Some(pattern), None) => Some(Node::text(
+        ],
+        (Some(pattern), None) => vec![Segment::new(
             text::agent::pattern_label(&pattern),
             style::chat_tool_param(),
-        )),
-        // 没有 pattern（老数据）：退回单段路径。
-        (None, Some(path)) => Some(Node::text(path, style::chat_tool_param())),
-        (None, None) => None,
+        )],
+        (None, Some(path)) => vec![Segment::new(path, style::chat_tool_param())],
+        (None, None) => Vec::new(),
+    };
+
+    if matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted) {
+        let error = call
+            .error
+            .as_deref()
+            .map(|err| single_line(err, TEXT_SAMPLE_CHARS))
+            .filter(|err| !err.is_empty());
+        if spans.is_empty() {
+            return match error {
+                Some(err) => Node::text(err, style::text()),
+                None => Node::text(text::tool_status_label(call.status), style::text()),
+            };
+        }
+        if let Some(err) = error {
+            spans.push(Segment::new(" — ", style::agent_step_detail()));
+            spans.push(Segment::new(err, style::text()));
+        }
+        return Node::new(spans);
     }
+
+    if call.status == ToolStatus::Cancelled {
+        let label = text::tool_status_label(ToolStatus::Cancelled);
+        if spans.is_empty() {
+            return Node::text(label, style::agent_step_detail());
+        }
+        spans.push(Segment::new(
+            format!(" ({label})"),
+            style::agent_step_detail(),
+        ));
+        return Node::new(spans);
+    }
+
+    let matches_count = call
+        .summary
+        .as_deref()
+        .and_then(|summary| summary.matches)
+        .or(view_matches);
+    if !spans.is_empty() {
+        if let Some(count) = matches_count {
+            spans.push(Segment::new(
+                format!(" ({})", text::agent::matches_label(count)),
+                style::agent_step_detail(),
+            ));
+        }
+        return Node::new(spans);
+    }
+
+    if matches!(
+        call.status,
+        ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running
+    ) {
+        Node::text(
+            text::tool_status_label(call.status),
+            style::agent_step_detail(),
+        )
+    } else if let Some(count) = matches_count {
+        Node::text(
+            text::agent::matches_label(count),
+            style::agent_step_detail(),
+        )
+    } else {
+        Node::new(Vec::new())
+    }
+}
+
+/// 提取 `curr_time` 时间戳：`summary.path` → `result_json.current_time` → `model_output` 剥离前缀。
+fn curr_time_value(call: &ToolCallView) -> Option<String> {
+    if let Some(ts) = call
+        .summary
+        .as_deref()
+        .and_then(|summary| summary.path.as_deref())
+        .map(|s| single_line(s, TEXT_SAMPLE_CHARS))
+        .filter(|s| !s.is_empty())
+    {
+        return Some(ts);
+    }
+    if let Some(result_json) = call.result_json.as_deref()
+        && result_json.len() <= MAX_FALLBACK_PARSE_BYTES
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(result_json)
+        && let Some(ts) = value
+            .get("current_time")
+            .and_then(serde_json::Value::as_str)
+            .map(|s| single_line(s, TEXT_SAMPLE_CHARS))
+            .filter(|s| !s.is_empty())
+    {
+        return Some(ts);
+    }
+    if let Some(output) = call.model_output.as_deref() {
+        for raw in output.lines() {
+            let trimmed = raw.trim();
+            let stripped = trimmed.strip_prefix("current_time:").unwrap_or(trimmed);
+            let cleaned = single_line(stripped, TEXT_SAMPLE_CHARS);
+            if !cleaned.is_empty() {
+                return Some(cleaned);
+            }
+        }
+    }
+    None
+}
+
+/// 通用兜底工具紧凑单行参数（忽略空字符串和空对象 `{}`）。
+fn compact_arguments_fallback(arguments_json: &str, body_width: usize) -> Option<String> {
+    let trimmed = arguments_json.trim();
+    if trimmed.is_empty() || trimmed == "{}" || arguments_json.len() > MAX_FALLBACK_PARSE_BYTES {
+        return None;
+    }
+    let compact = if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if value.as_object().is_some_and(serde_json::Map::is_empty) {
+            return None;
+        }
+        serde_json::to_string(&value).unwrap_or_else(|_| trimmed.to_string())
+    } else {
+        trimmed.to_string()
+    };
+    let line = single_line(&compact, TEXT_SAMPLE_CHARS);
+    if line.is_empty() || line == "{}" {
+        return None;
+    }
+    Some(super::super::truncate_with_ellipsis(&line, body_width))
 }
 
 /// 摘要是否答不出需要的主参数（只有这时才回退解析 `arguments_json`）。
@@ -176,9 +467,15 @@ fn needs_argument_fallback(call: &ToolCallView, kind: Kind) -> bool {
         return call.arguments_json.len() <= MAX_FALLBACK_PARSE_BYTES;
     };
     match kind {
-        Kind::Search => summary.pattern.is_none(),
-        Kind::Edit => summary.is_empty(),
-        Kind::Read | Kind::Write | Kind::Other => summary.path.is_none() && summary.is_empty(),
+        Kind::Search => {
+            summary.pattern.is_none() && call.arguments_json.len() <= MAX_FALLBACK_PARSE_BYTES
+        }
+        Kind::Edit => summary.is_empty() && call.arguments_json.len() <= MAX_FALLBACK_PARSE_BYTES,
+        Kind::Read | Kind::Write | Kind::Other => {
+            summary.path.is_none()
+                && summary.is_empty()
+                && call.arguments_json.len() <= MAX_FALLBACK_PARSE_BYTES
+        }
     }
 }
 
@@ -219,14 +516,13 @@ fn cancelled_node(call: &ToolCallView) -> Option<Node> {
     })
 }
 
-/// 兜底状态词（`receiving input` / `pending` / `running` / `cancelled`）。
+/// 兜底状态词（`receiving input` / `pending` / `running`）。
 fn fallback_node(call: &ToolCallView) -> Option<Node> {
     match call.status {
         ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running => Some(Node::text(
             text::tool_status_label(call.status),
             style::agent_step_detail(),
         )),
-        // 取消/完成/失败/中断由事实节点或错误节点表达，不再重复状态词。
         ToolStatus::Cancelled
         | ToolStatus::Completed
         | ToolStatus::Failed
@@ -234,51 +530,62 @@ fn fallback_node(call: &ToolCallView) -> Option<Node> {
     }
 }
 
-/// 错误文案节点：仅失败/中断使用；失败时不显示参数与计数。
-fn error_node(call: &ToolCallView) -> Option<Node> {
-    if !matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted) {
-        return None;
+/// 错误文案节点（无目标时纯错误文本，含目标时 `target — error`）。
+fn detail_error_node(call: &ToolCallView, width: u16) -> Node {
+    let body_width = tree::content_width(width);
+    let kind = Kind::of(&call.name);
+    let error = call
+        .error
+        .as_deref()
+        .map(|reason| single_line(reason, TEXT_SAMPLE_CHARS))
+        .filter(|reason| !reason.is_empty());
+
+    if matches!(call.name.as_str(), "exec_command" | "write_stdin") {
+        let cmd = command_fallback_text(&call.arguments_json);
+        return match (cmd, error) {
+            (Some(cmd), Some(err)) => target_error_node(&cmd, &err, body_width, false),
+            (None, Some(err)) => Node::text(
+                super::super::truncate_with_ellipsis(&err, body_width),
+                style::text(),
+            ),
+            (Some(cmd), None) => Node::text(
+                super::super::truncate_with_ellipsis(&cmd, body_width),
+                style::chat_tool_param(),
+            ),
+            (None, None) => Node::new(Vec::new()),
+        };
     }
-    let reason = single_line(call.error.as_deref()?, TEXT_SAMPLE_CHARS);
-    (!reason.is_empty()).then(|| Node::text(reason, style::text()))
+
+    if kind == Kind::Search {
+        return search_primary_node(call, None);
+    }
+
+    let mut cache: Option<ToolSummary> = None;
+    let path = if call.name == "curr_time" {
+        None
+    } else {
+        extract_path(call, kind, &mut cache)
+    };
+    match (path, error) {
+        (Some(path), Some(err)) => target_error_node(&path, &err, body_width, true),
+        (None, Some(err)) => Node::text(
+            super::super::truncate_with_ellipsis(&err, body_width),
+            style::text(),
+        ),
+        (Some(path), None) => Node::text(
+            text::ellipsize_middle(&path, body_width),
+            style::chat_tool_param(),
+        ),
+        (None, None) => Node::text(
+            super::super::truncate_with_ellipsis(text::tool_status_label(call.status), body_width),
+            style::text(),
+        ),
+    }
 }
 
-/// 文件工具标题右侧状态：`read` 给种类/目录条目数，`search` 给命中数。
-///
-/// 失败/中断只保留错误详情，标题不再重复参数。
-pub(super) fn title_status(call: &ToolCallView) -> Option<String> {
-    if matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted) {
-        return None;
-    }
-    match Kind::of(&call.name) {
-        Kind::Read => read_kind_status(call.summary.as_deref()?),
-        Kind::Search => {
-            let summary = call.summary.as_deref()?;
-            summary.matches.map(text::agent::matches_label)
-        }
-        Kind::Edit | Kind::Write | Kind::Other => None,
-    }
-}
-
-/// `read` 结果种类：`file` / `image` / `folder · 12 files`。
-fn read_kind_status(summary: &ToolSummary) -> Option<String> {
-    match summary.read_kind? {
-        ReadKind::File => Some(text::agent::READ_KIND_FILE.to_string()),
-        ReadKind::Image => Some(text::agent::READ_KIND_IMAGE.to_string()),
-        ReadKind::Directory => {
-            let mut status = text::agent::READ_KIND_DIR.to_string();
-            if let Some(count) = summary.total_lines {
-                status.push_str(text::LX_CHAT_TOOL_STATUS_SEP);
-                status.push_str(&text::agent::read_dir_count(count));
-            }
-            Some(status)
-        }
-    }
-}
-
-/// `search` 的参数节点（命中行由 `search.rs` 追加）。
-fn search_param_nodes(call: &ToolCallView, cache: &mut Option<ToolSummary>) -> Vec<Node> {
-    search_scope_node(call, cache).into_iter().collect()
+/// 标题右侧状态：Phase 7.2 起文件/搜索/时间卡片标题保持纯净，不附加次要后缀。
+pub(super) fn title_status(_call: &ToolCallView) -> Option<String> {
+    None
 }
 
 /// `edit` / `write` 的主参数：`path (+12 -4)` 一个节点，计数紧跟路径。
@@ -330,14 +637,92 @@ fn change_param_nodes(call: &ToolCallView, cache: &mut Option<ToolSummary>) -> V
     }
 }
 
+/// 通用 `Kind::Other` 参数节点（`curr_time` / 进程兜底 / 其他工具）。
+fn other_param_nodes(
+    call: &ToolCallView,
+    width: u16,
+    cache: &mut Option<ToolSummary>,
+) -> Vec<Node> {
+    let body_width = tree::content_width(width);
+    if call.name == "curr_time" {
+        if let Some(ts) = curr_time_value(call) {
+            let suffix = (call.status == ToolStatus::Cancelled).then(|| {
+                Segment::new(
+                    format!(" ({})", text::tool_status_label(ToolStatus::Cancelled)),
+                    style::agent_step_detail(),
+                )
+            });
+            let mut spans = vec![Segment::new(ts, style::chat_tool_param())];
+            spans.extend(suffix);
+            return vec![Node::new(spans)];
+        }
+        if matches!(
+            call.status,
+            ToolStatus::InputStreaming
+                | ToolStatus::Pending
+                | ToolStatus::Running
+                | ToolStatus::Cancelled
+        ) {
+            return vec![Node::text(
+                text::tool_status_label(call.status),
+                style::agent_step_detail(),
+            )];
+        }
+        return vec![Node::text(
+            text::tool_status_label(ToolStatus::Completed),
+            style::agent_step_detail(),
+        )];
+    }
+
+    if matches!(call.name.as_str(), "exec_command" | "write_stdin") {
+        if let Some(cmd) = command_fallback_text(&call.arguments_json) {
+            let mut spans = vec![Segment::new(cmd, style::chat_tool_param())];
+            if call.status == ToolStatus::Cancelled {
+                spans.push(Segment::new(
+                    format!(" ({})", text::tool_status_label(ToolStatus::Cancelled)),
+                    style::agent_step_detail(),
+                ));
+            }
+            return vec![Node::new(spans)];
+        }
+        return fallback_node(call)
+            .or_else(|| cancelled_node(call))
+            .into_iter()
+            .collect();
+    }
+
+    let path = field(
+        call,
+        needs_argument_fallback(call, Kind::Other),
+        cache,
+        |summary| summary.path.clone(),
+    )
+    .map(|path| single_line(&path, TEXT_SAMPLE_CHARS))
+    .filter(|path| !path.is_empty());
+
+    let mut nodes = if let Some(path) = path {
+        vec![Node::text(path, style::chat_tool_param())]
+    } else if let Some(args) = compact_arguments_fallback(&call.arguments_json, body_width) {
+        vec![Node::text(args, style::chat_tool_param())]
+    } else {
+        Vec::new()
+    };
+    if nodes.is_empty()
+        && let Some(node) = fallback_node(call)
+    {
+        nodes.push(node);
+    }
+    nodes
+}
+
 /// 参数节点（会被折叠的长字段）。
-fn param_nodes(call: &ToolCallView, cache: &mut Option<ToolSummary>) -> Vec<Node> {
+fn param_nodes(call: &ToolCallView, width: u16, cache: &mut Option<ToolSummary>) -> Vec<Node> {
     let kind = Kind::of(&call.name);
     let mut nodes = match kind {
-        Kind::Read => path_node(call, cache).into_iter().collect(),
-        Kind::Search => search_param_nodes(call, cache),
+        Kind::Read => vec![read_single_line_node(call, width)],
+        Kind::Search => vec![search_primary_node(call, None)],
         Kind::Edit | Kind::Write => change_param_nodes(call, cache),
-        Kind::Other => path_node(call, cache).into_iter().collect(),
+        Kind::Other => other_param_nodes(call, width, cache),
     };
     if nodes.is_empty()
         && let Some(node) = fallback_node(call)
@@ -353,8 +738,7 @@ fn fact_nodes(call: &ToolCallView) -> Vec<Node> {
     let kind = Kind::of(&call.name);
     let summary = call.summary.as_deref();
     match kind {
-        Kind::Read => {}
-        Kind::Search => {}
+        Kind::Read | Kind::Search => {}
         Kind::Edit | Kind::Write => {
             if let Some(summary) = summary {
                 if summary.partial {
@@ -382,31 +766,24 @@ fn fact_nodes(call: &ToolCallView) -> Vec<Node> {
                     ));
                 }
             }
+            if let Some(node) = cancelled_node(call) {
+                nodes.push(node);
+            }
         }
-        Kind::Other => {}
+        Kind::Other => {
+            if !matches!(
+                call.name.as_str(),
+                "curr_time" | "exec_command" | "write_stdin"
+            ) && let Some(node) = cancelled_node(call)
+            {
+                nodes.push(node);
+            }
+        }
     }
-    if let Some(node) = cancelled_node(call) {
-        nodes.push(node);
-    }
-    nodes
-}
-
-/// 摘要节点（不含错误态与折叠）：各卡片共用同一份字段顺序。
-pub(super) fn nodes(call: &ToolCallView) -> Vec<Node> {
-    let mut cache: Option<ToolSummary> = None;
-    if Detail::of(call) == Detail::Error {
-        return error_node(call).into_iter().collect();
-    }
-    let mut nodes = param_nodes(call, &mut cache);
-    nodes.extend(fact_nodes(call));
     nodes
 }
 
 /// 详情排版：长参数折叠 2 行，事实节点始终可见（展开显示全部已保存摘要）。
-///
-/// `read` 单体卡片遵循 `lx-message-block-display.md` §5.1：标题下方只显示一条路径（或一条错误/状态词），
-/// 结果体确认后追加区间与行数；超宽时单行中间省略，不软换行成第二行，不显示 `output limited`，
-/// 也不登记可展开点击面。
 fn detail_layout(call: &ToolCallView, width: u16, expanded: bool) -> tree::Layout {
     detail_layout_with_group(call, width, expanded, false, false)
 }
@@ -430,50 +807,13 @@ fn detail_layout_with_group(
     };
     let mut cache: Option<ToolSummary> = None;
     if Kind::of(&call.name) == Kind::Read {
-        let body_width = tree::content_width(width);
-        let node = if Detail::of(call) == Detail::Error {
-            call.error
-                .as_deref()
-                .map(|reason| single_line(reason, TEXT_SAMPLE_CHARS))
-                .filter(|reason| !reason.is_empty())
-                .map(|reason| {
-                    Node::text(
-                        super::super::truncate_with_ellipsis(&reason, body_width),
-                        style::text(),
-                    )
-                })
-                .unwrap_or_else(|| Node::new(Vec::new()))
-        } else if call.status == ToolStatus::Cancelled {
-            let label = text::tool_status_label(ToolStatus::Cancelled);
-            Node::text(
-                super::super::truncate_with_ellipsis(label, body_width),
-                style::agent_step_detail(),
-            )
-        } else if let Some(node) = read_path_node(call, width) {
-            node
-        } else if matches!(
-            call.status,
-            ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running
-        ) {
-            let label = text::tool_status_label(call.status);
-            Node::text(
-                super::super::truncate_with_ellipsis(label, body_width),
-                style::agent_step_detail(),
-            )
-        } else {
-            Node::new(Vec::new())
-        };
-        return build(&[Section::fixed(vec![node])]);
+        return build(&[Section::fixed(vec![read_single_line_node(call, width)])]);
     }
     let mut sections = Vec::new();
     if Detail::of(call) == Detail::Error {
-        let mut nodes: Vec<Node> = error_node(call).into_iter().collect();
-        if nodes.is_empty() {
-            nodes.push(Node::new(Vec::new()));
-        }
-        sections.push(Section::fixed(nodes));
+        sections.push(Section::fixed(vec![detail_error_node(call, width)]));
     } else {
-        let params = param_nodes(call, &mut cache);
+        let params = param_nodes(call, width, &mut cache);
         if !params.is_empty() {
             let preview = (!expanded).then(|| Preview::head(DETAIL_PREVIEW_ROWS));
             sections.push(Section::new(params, preview));
@@ -512,7 +852,7 @@ pub(super) fn body_cols(
     let mut layout = detail_layout_with_group(call, width, expanded, in_group, last);
     if in_group && Kind::of(&call.name) != Kind::Read {
         // 状态尾巴与 draw_body 同源：先追加再取列。
-        super::tree::decorate_group_call(&mut layout.rows, call, title_status(call), width);
+        super::tree::decorate_group_call(&mut layout.rows, call, None, width);
     }
     layout
         .rows
@@ -564,12 +904,11 @@ pub(super) fn draw_body(
     let mut layout = detail_layout_with_group(call, rect.width, expanded, true, last);
     let is_read = Kind::of(&call.name) == Kind::Read;
     if is_read {
-        let conn = tree::connector_style_of(call);
-        if let Some(first) = layout.rows.first_mut() {
-            first.prefix_style = Some(conn);
+        if let Some(item_style) = tree::group_item_error_style(call) {
+            tree::tint_first_node(&mut layout.rows, item_style);
         }
     } else {
-        tree::decorate_group_call(&mut layout.rows, call, title_status(call), rect.width);
+        tree::decorate_group_call(&mut layout.rows, call, None, rect.width);
     }
     tree::apply_group_connector(&mut layout.rows, last);
     tree::draw(grid, rect, scroll, row_index, &layout.rows);

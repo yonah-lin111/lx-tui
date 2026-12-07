@@ -82,24 +82,34 @@ fn completed_change_directory_is_one_line_when_collapsed_and_expands_tree() {
         None,
     );
 
-    assert_eq!(rows(&call, 80, folds(false)), 4);
+    assert_eq!(rows(&call, 80, folds(false)), 3);
     assert!(!has_expandable_content(&call, 80));
-    assert!(card_regions(&call, 80, folds(false), 4).is_empty());
+    assert!(card_regions(&call, 80, folds(false), 3).is_empty());
     let (rendered, grid) = render_cwd(&call, 80, false, 0);
     let lines: Vec<&str> = rendered.lines().collect();
-    assert_eq!(lines.len(), 4, "{rendered}");
+    assert_eq!(lines.len(), 3, "{rendered}");
     assert_eq!(lines[0].trim_end(), "■ Change directory");
-    assert_eq!(lines[1].trim_end(), "  ├─ reason: fix backend");
-    assert_eq!(lines[2].trim_end(), format!("  ├─ from: {expected_from}"));
-    assert_eq!(lines[3].trim_end(), format!("  └─ to: {expected_to}"));
+    assert_eq!(
+        lines[1].trim_end(),
+        format!("  ├─ {expected_from} → {expected_to}")
+    );
+    assert_eq!(lines[2].trim_end(), "  └─ reason: fix backend");
     assert_eq!(grid.cell(0, 0).style.fg, style::chat_tool_verb().fg);
     assert_eq!(
         grid.cell(5, 1).style,
         style::chat_tool_param(),
-        "仅 reason 行使用浅黄参数色"
+        "路径跃迁行路径使用浅黄参数色"
     );
-    assert_eq!(grid.cell(5, 2).style, style::muted(), "from 行保持 muted");
-    assert_eq!(grid.cell(5, 3).style, style::muted(), "to 行保持 muted");
+    let arrow_x = lines[1]
+        .chars()
+        .position(|ch| ch == '→')
+        .expect("arrow cell") as u16;
+    assert_eq!(
+        grid.cell(arrow_x, 1).style,
+        style::accent(),
+        "路径切换箭头 → 使用独立强调色（青色）区别于路径本身"
+    );
+    assert_eq!(grid.cell(5, 2).style, style::muted(), "reason 行保持 muted");
     assert_eq!(
         grid.cell(2, 1).style,
         style::chat_notice_connector(),
@@ -120,15 +130,33 @@ fn unchanged_and_no_reason_change_directory_cards_format_cleanly() {
         }),
         None,
     );
-    let (rendered, _) = render_cwd(&unchanged, 80, false, 0);
+    let (rendered, grid) = render_cwd(&unchanged, 80, false, 0);
     let lines: Vec<&str> = rendered.lines().collect();
-    assert_eq!(lines.len(), 3, "{rendered}");
-    assert_eq!(
-        lines[0].trim_end(),
-        "■ Change directory · already in directory"
+    assert_eq!(lines.len(), 2, "{rendered}");
+    assert_eq!(lines[0].trim_end(), "■ Change directory");
+    assert_eq!(lines[1].trim_end(), "  └─ /tmp/work (already in directory)");
+    assert_eq!(grid.cell(5, 1).style, style::chat_tool_param());
+
+    let unchanged_with_reason = cwd_call(
+        ToolStatus::Completed,
+        r#"{"directory":"/tmp/work","reason":"stay here"}"#,
+        Some(CwdToolDetailView {
+            from: "/tmp/work".into(),
+            to: "/tmp/work".into(),
+            changed: false,
+            reason: Some("stay here".into()),
+        }),
+        None,
     );
-    assert_eq!(lines[1].trim_end(), "  ├─ from: /tmp/work");
-    assert_eq!(lines[2].trim_end(), "  └─ to: /tmp/work");
+    let (r2, _) = render_cwd(&unchanged_with_reason, 80, false, 0);
+    let r2_lines: Vec<&str> = r2.lines().collect();
+    assert_eq!(r2_lines.len(), 3, "{r2}");
+    assert_eq!(r2_lines[0].trim_end(), "■ Change directory");
+    assert_eq!(
+        r2_lines[1].trim_end(),
+        "  ├─ /tmp/work (already in directory)"
+    );
+    assert_eq!(r2_lines[2].trim_end(), "  └─ reason: stay here");
 
     let moved_no_reason = cwd_call(
         ToolStatus::Completed,
@@ -143,10 +171,9 @@ fn unchanged_and_no_reason_change_directory_cards_format_cleanly() {
     );
     let (rendered_no_reason, _) = render_cwd(&moved_no_reason, 80, false, 0);
     let lines2: Vec<&str> = rendered_no_reason.lines().collect();
-    assert_eq!(lines2.len(), 3, "{rendered_no_reason}");
+    assert_eq!(lines2.len(), 2, "{rendered_no_reason}");
     assert_eq!(lines2[0].trim_end(), "■ Change directory");
-    assert_eq!(lines2[1].trim_end(), "  ├─ from: /tmp/prev");
-    assert_eq!(lines2[2].trim_end(), "  └─ to: /tmp/next");
+    assert_eq!(lines2[1].trim_end(), "  └─ /tmp/prev → /tmp/next");
 }
 
 #[test]
@@ -165,13 +192,14 @@ fn running_failed_and_cancelled_change_directory_states() {
     let hollow_lines: Vec<&str> = hollow.lines().collect();
     assert_eq!(filled_lines.len(), 3, "{filled}");
     assert_eq!(filled_lines[0].trim_end(), "■ Change directory · running");
-    assert_eq!(filled_lines[1].trim_end(), "  ├─ reason: switch target");
-    assert_eq!(filled_lines[2].trim_end(), "  └─ to: ../opencode-v2");
-    assert_eq!(filled_grid.cell(5, 1).style, style::chat_tool_param());
+    assert_eq!(filled_lines[1].trim_end(), "  ├─ → ../opencode-v2");
+    assert_eq!(filled_lines[2].trim_end(), "  └─ reason: switch target");
+    assert_eq!(filled_grid.cell(5, 1).style, style::accent());
+    assert_eq!(filled_grid.cell(7, 1).style, style::chat_tool_param());
     assert_eq!(filled_grid.cell(5, 2).style, style::muted());
     assert_eq!(hollow_lines[0].trim_end(), "□ Change directory · running");
-    assert_eq!(hollow_lines[1].trim_end(), "  ├─ reason: switch target");
-    assert_eq!(hollow_lines[2].trim_end(), "  └─ to: ../opencode-v2");
+    assert_eq!(hollow_lines[1].trim_end(), "  ├─ → ../opencode-v2");
+    assert_eq!(hollow_lines[2].trim_end(), "  └─ reason: switch target");
 
     let streaming = cwd_call(ToolStatus::InputStreaming, "{partial", None, None);
     let (stream_text, _) = render_cwd(&streaming, 80, false, text::agent::STEP_BREATH_TICKS);
@@ -194,9 +222,16 @@ fn running_failed_and_cancelled_change_directory_states() {
     assert_eq!(failed_lines[0].trim_end(), "■ Change directory · failed");
     assert_eq!(
         failed_lines[1].trim_end(),
-        "  └─ directory does not exist: /missing"
+        "  └─ /missing — directory does not exist: /missing"
     );
     assert_eq!(failed_grid.cell(0, 0).style.fg, style::agent_fail().fg);
+
+    let failed_no_target = cwd_call(ToolStatus::Interrupted, "{}", None, Some("aborted"));
+    let (fnt_text, fnt_grid) = render_cwd(&failed_no_target, 80, false, 0);
+    let fnt_lines: Vec<&str> = fnt_text.lines().collect();
+    assert_eq!(fnt_lines[0].trim_end(), "■ Change directory · interrupted");
+    assert_eq!(fnt_lines[1].trim_end(), "  └─ aborted");
+    assert_eq!(fnt_grid.cell(0, 0).style.fg, style::agent_warn().fg);
 
     let cancelled = cwd_call(
         ToolStatus::Cancelled,
@@ -212,7 +247,7 @@ fn running_failed_and_cancelled_change_directory_states() {
         cancelled_lines[0].trim_end(),
         "■ Change directory · cancelled"
     );
-    assert_eq!(cancelled_lines[1].trim_end(), "  └─ to: ../opencode-v2");
+    assert_eq!(cancelled_lines[1].trim_end(), "  └─ → ../opencode-v2");
 }
 
 #[test]
@@ -343,10 +378,8 @@ fn change_directory_never_collapses_into_summary_or_groups() {
     render(&mut grid, area, &lx, 0, &mut cache);
     let text = grid_text(&grid, area);
     assert!(text.contains("■ Change directory"), "{text}");
-    assert!(text.contains("├─ from: /ws/a"), "{text}");
-    assert!(text.contains("└─ to: /ws/b"), "{text}");
-    assert!(text.contains("├─ from: /ws/b"), "{text}");
-    assert!(text.contains("└─ to: /ws/c"), "{text}");
+    assert!(text.contains("└─ /ws/a → /ws/b"), "{text}");
+    assert!(text.contains("└─ /ws/b → /ws/c"), "{text}");
     assert!(
         !text.contains("2 calls"),
         "不得把连续 change_directory 合并"

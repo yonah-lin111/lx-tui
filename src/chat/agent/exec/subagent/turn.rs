@@ -240,7 +240,28 @@ impl ExecSubagentPool {
                     title.to_string(),
                 ))
             });
+        /// RAII 兜底守卫：若子代理 `tokio::spawn` 任务异常 panic 或提前 drop，
+        /// 保证向池子补发 `Finished(Failed)`，防止 `self.running` / `wait_agent` 永久挂起。
+        struct ExecFinishGuard<F: FnOnce(crate::chat::agent_loop::TurnSummary)>(Option<F>);
+        impl<F: FnOnce(crate::chat::agent_loop::TurnSummary)> ExecFinishGuard<F> {
+            fn finish(mut self, summary: crate::chat::agent_loop::TurnSummary) {
+                if let Some(cb) = self.0.take() {
+                    cb(summary);
+                }
+            }
+        }
+        impl<F: FnOnce(crate::chat::agent_loop::TurnSummary)> Drop for ExecFinishGuard<F> {
+            fn drop(&mut self) {
+                if let Some(cb) = self.0.take() {
+                    cb(crate::chat::agent_loop::TurnSummary::failed(
+                        "subagent task panicked".to_string(),
+                        crate::db::chat::Usage::default(),
+                    ));
+                }
+            }
+        }
         let join_handle = tokio::spawn(async move {
+            let finish_guard = ExecFinishGuard(Some(finished));
             let mut context = context;
             if let Some((
                 engine,
@@ -286,7 +307,7 @@ impl ExecSubagentPool {
                 }
             }
             let summary = run_agent_turn(context, host, executor, stream, cancel_rx).await;
-            finished(summary);
+            finish_guard.finish(summary);
         });
         self.running.insert(
             agent_id.to_string(),
@@ -688,20 +709,11 @@ impl ExecSubagentPool {
             self.resumed.remove(&committed.agent_id);
             return Err(error);
         }
-        let model_label = if effective_model_override.is_some()
-            || child_target.provider != self.model.provider
-            || child_target.model != self.model.model
-        {
-            Some(format!("{}/{}", child_target.provider, child_target.model))
-        } else {
-            None
-        };
-        let effort_label =
-            if effective_effort_override.is_some() || child_target.variant != self.model.variant {
-                child_target.variant.clone()
-            } else {
-                None
-            };
+        let _ = (&effective_model_override, &effective_effort_override);
+        let model_label =
+            crate::app::state::lx::chat::subagent_view::short_model_name(&child_target.model)
+                .map(str::to_string);
+        let effort_label = child_target.variant.clone();
         Ok(SubagentOutcome::Spawned {
             agent_id: committed.agent_id,
             nickname: Some(nickname),

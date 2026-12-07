@@ -600,6 +600,7 @@ fn is_mutating_tool(name: Option<&str>, outcome: &ToolOutcome) -> bool {
                 name,
                 "write"
                     | "edit"
+                    | "apply_patch"
                     | "exec_command"
                     | "write_stdin"
                     | "spawn_agent"

@@ -7,9 +7,9 @@ use crate::chat::events::RequestPurpose;
 #[tokio::test]
 async fn steps_are_not_capped_at_the_old_limit() {
     let fixture = Fixture::new("many-steps");
-    let read_args = r#"{"path":"."}"#.to_string();
     let mut steps: Vec<Vec<ChatDelta>> = (0..30)
         .map(|index| {
+            let read_args = format!(r#"{{"path":".","offset":{},"limit":1}}"#, index + 1);
             tool_calls(
                 &[(format!("c{index}").as_str(), "read", &read_args, 0)],
                 None,

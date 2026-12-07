@@ -57,6 +57,8 @@ pub struct SubagentRun {
     pub title: String,
     /// 任务原文（只用于 live 种子消息；历史从 DB 消息流加载）。
     pub task: String,
+    /// 子轮冻结的模型短标签（`model#effort` 或 `model`，不含供应商；旧记录可能为 None）。
+    pub model_label: Option<String>,
     /// `running` / `idle` / `blocked` / `completed` / `failed` / `cancelled` / `interrupted`。
     pub status: String,
     /// 是否由用户主动停止（仅内存；DB 仍为 `cancelled`）。
@@ -131,6 +133,10 @@ impl SubagentRun {
             title: record.title.clone(),
             // 旧记录没有单独 title；这里不拿 task 首行冒充标题，保持为空。
             task: record.title.clone(),
+            model_label: crate::app::state::lx::chat::subagent_view::format_spawn_model_label(
+                (!record.model_id.trim().is_empty()).then_some(record.model_id.as_str()),
+                record.model_variant.as_deref(),
+            ),
             status: record.status.clone(),
             stopped_by_user: false,
             queued_count: 0,
@@ -306,7 +312,7 @@ fn tool_activity(call: &crate::app::state::ToolCallView) -> String {
                 None => call.name.clone(),
             }
         }
-        "read" | "edit" | "write" => call
+        "read" | "edit" | "apply_patch" | "write" => call
             .summary
             .as_ref()
             .and_then(|summary| summary.path.as_deref())

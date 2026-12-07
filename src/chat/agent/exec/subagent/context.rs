@@ -288,11 +288,12 @@ impl ExecSubagentPool {
                 compact: None,
             },
         );
-        let tools = crate::chat::tools::turn_tools_for_subagent(
+        let tools = crate::chat::tools::turn_tools_for_subagent_model(
             ToolSurface::from_role_at_depth(role, depth, max_depth),
             capabilities,
             mcp,
             Some(&self.subagents_config),
+            Some((&child_model.provider, &child_model.model)),
         );
         let request = ChatRequest {
             turns,
