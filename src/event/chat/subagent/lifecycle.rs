@@ -13,10 +13,11 @@ pub(crate) fn projected_agent_status(
     if streams.user_stopped.contains(&record.agent_id) {
         return "stopped".to_string();
     }
-    let running = streams
-        .subagents
-        .values()
-        .any(|handle| handle.agent_id == record.agent_id && handle.status == STATUS_RUNNING);
+    let running = streams.subagents.values().any(|handle| {
+        handle.agent_id == record.agent_id
+            && handle.status == STATUS_RUNNING
+            && !handle.closed_without_report
+    });
     let resumed_or_paused = streams.resumed_subagents.contains(&record.agent_id)
         || streams.paused_by_interrupt.contains(&record.agent_id)
         || (record.status != STATUS_FAILED
@@ -174,9 +175,14 @@ fn cancel_for_session_inner(
             dead.push(child_key);
         }
     }
+    let child_sessions: Vec<String> = cancelled_keys
+        .iter()
+        .map(|child_key| child_key.session.clone())
+        .collect();
     for child_key in cancelled_keys {
         streams.wake_approval(&child_key);
     }
+    shutdown_child_processes(streams, &child_sessions);
     for id in cleared_agents {
         streams.resumed_subagents.remove(&id);
         streams.interrupted_subagents.remove(&id);
@@ -217,6 +223,29 @@ fn cancel_for_session_inner(
         }
     }
     cancelled
+}
+
+/// 立即在后台关闭被终止子代理的全部在途子进程（避免 `write_stdin`/`exec_command` 延迟收敛与孤儿进程残留）。
+pub(super) fn shutdown_child_processes<I, S>(streams: &ChatStreams, child_sessions: I)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let managers: Vec<_> = child_sessions
+        .into_iter()
+        .filter_map(|session| streams.runtimes.get(session.as_ref()))
+        .map(|runtime| runtime.manager().clone())
+        .collect();
+    if managers.is_empty() {
+        return;
+    }
+    if let Ok(rt) = tokio::runtime::Handle::try_current() {
+        for manager in managers {
+            rt.spawn(async move {
+                manager.shutdown().await;
+            });
+        }
+    }
 }
 
 /// 唤醒成功后同步 UI 投影：列表/卡片立即不再显示 `stopped`。

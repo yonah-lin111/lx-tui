@@ -465,13 +465,24 @@ fn close(
         });
         let _ = handle.cancel.send(true);
     }
-    wake_subagent_approvals(state, streams, cancelled_keys);
     let targets: Vec<SubagentRecord> = tree
         .records
         .iter()
         .filter(|candidate| subtree.contains(&candidate.agent_path))
         .cloned()
         .collect();
+    // 立即终止被关闭子树内所有子代理的在途后台进程，让阻塞中的 `write_stdin` 毫秒级解除阻塞并清理孤儿进程。
+    let mut shutdown_sessions: Vec<String> = cancelled_keys
+        .iter()
+        .map(|child_key| child_key.session.clone())
+        .collect();
+    for agent in &targets {
+        if !shutdown_sessions.contains(&agent.child_session_id) {
+            shutdown_sessions.push(agent.child_session_id.clone());
+        }
+    }
+    wake_subagent_approvals(state, streams, cancelled_keys);
+    lifecycle::shutdown_child_processes(streams, &shutdown_sessions);
     for agent in &targets {
         let _ = database.close_idle_subagent(&workspace, &agent.parent_session_id, &agent.agent_id);
         streams.resumed_subagents.remove(&agent.agent_id);
@@ -484,7 +495,7 @@ fn close(
         if let Some(pane) = state.pane_mut_anywhere(key.pane)
             && let Some(run) = pane.lx.agents.by_agent_mut(&agent.agent_id)
         {
-            if run.status == STATUS_IDLE {
+            if matches!(run.status.as_str(), STATUS_IDLE | STATUS_RUNNING) {
                 run.status = STATUS_CANCELLED.to_string();
             }
             run.has_undelivered_report = false;

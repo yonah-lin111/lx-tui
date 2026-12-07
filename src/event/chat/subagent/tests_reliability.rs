@@ -258,7 +258,8 @@ async fn drain_reports_includes_still_running_siblings_only_when_active() {
         "missing sibling details:\n{first_envelope}"
     );
     assert!(
-        first_envelope.contains("you will be woken automatically when they finish"),
+        first_envelope.contains("do NOT call `wait_agent`")
+            && first_envelope.contains("you will be woken automatically when they finish"),
         "missing pause-and-wait note:\n{first_envelope}"
     );
 
@@ -500,4 +501,101 @@ async fn wait_all_wakes_early_when_one_target_fails_while_sibling_keeps_running(
         .expect("running");
     assert_eq!(running_view.status, STATUS_RUNNING);
     assert_eq!(running_view.report, None);
+}
+
+#[tokio::test]
+async fn close_agent_immediately_marks_cancelled_in_list_and_shuts_down_child_processes() {
+    let (fixture, mut state, key, persistence, mut streams, _parent) = setup_parent();
+
+    let SubagentOutcome::Spawned { agent_id, .. } = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        Some("c-close-spawn"),
+        spawn_op(AgentRole::Monitor, "Sleep worker", "sleep 30"),
+    )
+    .await
+    .expect("spawn") else {
+        panic!("expected spawned");
+    };
+    let child_session = child_of(&streams, &agent_id);
+
+    // 在子会话的 ProcessManager 里挂一个真实长耗时子进程（模拟 write_stdin 正在等待 sleep 30）。
+    let (ui_tx, _ui_rx) = mpsc::unbounded_channel();
+    let manager = streams
+        .runtimes
+        .get_or_create(fixture.workspace().to_path_buf(), &child_session, ui_tx)
+        .manager()
+        .clone();
+    let exec_result = manager
+        .exec(
+            crate::chat::process::ExecArgs {
+                cmd: "sleep 30".into(),
+                workdir: None,
+                shell: None,
+                yield_time_ms: 50,
+                max_output_tokens: 500,
+                tty: false,
+                login: false,
+                timeout_ms: None,
+            },
+            fixture.workspace(),
+            "c-child-sleep",
+        )
+        .await
+        .expect("spawn sleep process");
+    assert_eq!(manager.running_count(), 1);
+    let proc_id = exec_result.session_id;
+
+    // 调用 close_agent：即使子句柄尚未完成 finish_subagent_with_billing，list_agents 也必须立刻不再显示 running。
+    let closed = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        Some("c-close-now"),
+        SubagentOp::Close {
+            target: agent_id.clone(),
+        },
+    )
+    .await
+    .expect("close");
+    assert!(matches!(closed, SubagentOutcome::Closed { .. }));
+
+    let listed = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        Some("c-list-after-close"),
+        SubagentOp::List {
+            path_prefix: None,
+            include_private: false,
+        },
+    )
+    .await
+    .expect("list");
+    let SubagentOutcome::Listed { agents } = listed else {
+        panic!("expected listed");
+    };
+    let target = agents
+        .iter()
+        .find(|item| item.agent_id == agent_id)
+        .expect("closed agent in list");
+    assert_eq!(
+        target.status, STATUS_CANCELLED,
+        "list_agents must immediately project cancelled after close_agent"
+    );
+
+    // 子代理的后台 sleep 30 进程必须在短时间内被立即终止（不再等到 30 秒自然结束）。
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while manager.running_count() > 0 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        manager.running_count(),
+        0,
+        "child ProcessManager process {proc_id} must be terminated immediately on close_agent"
+    );
 }

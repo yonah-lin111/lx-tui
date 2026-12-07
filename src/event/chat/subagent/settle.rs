@@ -532,7 +532,8 @@ pub(super) fn drain_reports_with_streams(
         envelope.push_str(&still_running.join("\n"));
         envelope.push_str(
             "\n\nNote: If any subagent above failed and needs retry, use `resume_agent`/`send_input` or `spawn_agent`. \
-             If you are waiting for the remaining running subagents above, briefly note your action and end your response — \
+             If you are waiting for the remaining running subagents above, do NOT call `wait_agent` — \
+             briefly note your status and end your response to stay paused; \
              you will be woken automatically when they finish.",
         );
     }
