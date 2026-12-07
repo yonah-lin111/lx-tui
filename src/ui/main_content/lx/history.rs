@@ -167,8 +167,11 @@ impl StepMark {
         match self {
             Self::Failed => style::agent_fail(),
             Self::Interrupted => style::agent_warn(),
-            // 取消不是错误态：方块与动词统一用角色色（工具行 = 工具绿）。
-            Self::Cancelled => kind.style_done(expanded),
+            // 取消态在工具行使用暗灰 muted，区别于成功绿与中断黄；其余角色维持各自完成色。
+            Self::Cancelled => match kind {
+                StepKind::Tool => style::muted(),
+                _ => kind.style_done(expanded),
+            },
             Self::Running => kind.style_running(expanded),
             Self::Alive => style::chat_step_mark_alive(),
             Self::Done => kind.style_done(expanded),

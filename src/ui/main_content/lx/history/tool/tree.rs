@@ -451,11 +451,12 @@ pub(crate) fn apply_group_connector_with_roots(rows: &mut [Row], last: bool, roo
     }
 }
 
-/// 返回合并组内条目在失败/中断时的正文高亮色；正常态返回 `None`。
+/// 返回合并组内条目在失败/中断/取消时的正文语义色；正常态返回 `None`。
 pub(crate) fn group_item_error_style(call: &crate::app::state::ToolCallView) -> Option<Style> {
     match super::group::effective_status(call) {
         crate::app::state::ToolStatus::Failed => Some(style::agent_fail()),
         crate::app::state::ToolStatus::Interrupted => Some(style::agent_warn()),
+        crate::app::state::ToolStatus::Cancelled => Some(style::muted()),
         _ => None,
     }
 }

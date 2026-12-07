@@ -86,14 +86,14 @@ fn consecutive_tool_steps_share_one_group_header() {
     let area = Rect::new(0, 0, 60, 14);
     let computed = layout(area, &lx, &mut cache());
     assert_eq!(
-        computed.total_rows, 8,
-        "摘要头 + 合并组只用一个组头，非末调用各带一行分隔"
+        computed.total_rows, 6,
+        "摘要头 + 合并组只用一个组头，单行条目之间不插冗余分隔行"
     );
-    assert_eq!(render_rows(area, &lx, 0), 8);
+    assert_eq!(render_rows(area, &lx, 0), 6);
 
     let mut buf = Buffer::empty(area);
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
-    let rows: Vec<String> = (0..8).map(|row| row_text(&buf, area, row)).collect();
+    let rows: Vec<String> = (0..6).map(|row| row_text(&buf, area, row)).collect();
     assert!(
         rows[0].starts_with(text::agent::SUMMARY_EXPANDED_PREFIX),
         "第 0 行为展开态摘要头：{rows:?}"
@@ -109,18 +109,14 @@ fn consecutive_tool_steps_share_one_group_header() {
         rows[2].contains("src/ui/style.rs:12-40 · 29 lines"),
         "组内 read 仍带结果体行数：{rows:?}"
     );
-    assert!(
-        rows[3].trim_end() == text::agent::TREE_BAR.trim_end(),
-        "首个调用后有一行分隔：{rows:?}"
-    );
-    assert!(rows[4].contains("boom"), "{rows:?}");
+    assert!(rows[3].contains("boom"), "{rows:?}");
     // Group header must NOT turn red/yellow even when an item failed.
     assert_ne!(buf[(0, 1)].fg, style::agent_fail().fg.unwrap_or_default());
     assert_ne!(buf[(2, 1)].fg, style::agent_fail().fg.unwrap_or_default());
     assert_ne!(buf[(0, 1)].fg, style::agent_warn().fg.unwrap_or_default());
     assert_ne!(buf[(2, 1)].fg, style::agent_warn().fg.unwrap_or_default());
-    // All connectors (├─, └─, │ including inter-call spacer) must stay chat_notice_connector().
-    for y in [2u16, 3, 4, 5, 6] {
+    // All connectors (├─, └─) must stay chat_notice_connector().
+    for y in [2u16, 3, 4] {
         assert_connector_cell(&buf, 2, y, &rows);
     }
     assert_eq!(
@@ -131,15 +127,15 @@ fn consecutive_tool_steps_share_one_group_header() {
         "成功兄弟条目路径保持正常参数色"
     );
     assert_eq!(
-        Some(buf[(5, 4)].fg),
+        Some(buf[(5, 3)].fg),
         style::agent_fail().fg,
         "失败条目文本标红"
     );
     assert!(
-        rows[6].starts_with(text::agent::TREE_LEAF),
+        rows[4].starts_with(text::agent::TREE_LEAF),
         "末调用用 └─：{rows:?}"
     );
-    assert!(rows[7].trim().is_empty(), "末尾呼吸行：{rows:?}");
+    assert!(rows[5].trim().is_empty(), "末尾呼吸行：{rows:?}");
 }
 
 /// 合并后的命令组保留每个调用的退出状态，组头只出现一次动词。
@@ -331,8 +327,8 @@ fn narrow_single_root_group_keeps_tree_but_blank_separator() {
     assert_eq!(body_starts.len(), 2, "两个 read 调用体：{body_starts:?}");
     assert_eq!(
         body_starts[1] - body_starts[0],
-        2,
-        "调用体之间必须有一行分隔：{body_starts:?}"
+        1,
+        "单行调用体在窄宽紧排、不插空分隔行：{body_starts:?}"
     );
     let text = rendered_text(&lx, area);
     let lines: Vec<&str> = text.lines().collect();
@@ -341,18 +337,21 @@ fn narrow_single_root_group_keeps_tree_but_blank_separator() {
         "单根节点在 7 列仍保留树前缀：{text}"
     );
     assert!(
-        lines[body_starts[0] + 1].trim().is_empty(),
-        "分隔行在窄宽只占位不画竖线：{text}"
+        lines[body_starts[1]].starts_with(text::agent::TREE_LEAF),
+        "紧随其后的末项直接用 └─ 收口：{text}"
     );
-    assert!(!text.contains('│'), "窄宽不得出现孤立竖线：{text}");
+    assert!(
+        !text.contains('│'),
+        "单行紧排与窄宽不得出现孤立竖线：{text}"
+    );
     assert_eq!(
         render_rows(area, &lx, 0),
         layout(area, &lx, &mut cache()).total_rows,
-        "分隔行仍计入几何"
+        "绘制行数与布局几何严格一致"
     );
 }
 
-/// `write_stdin` 按显示动词分组：读输出与写入不混组，且后台运行中进程使组头聚合 `running`。
+/// `write_stdin` 按显示动词分组：读输出与写入不混组，且已结算工具组头不随后台进程状态回写变色/改标。
 #[test]
 fn write_stdin_groups_by_display_verb() {
     let mut message = message("assistant", "complete", Vec::new());
@@ -382,8 +381,8 @@ fn write_stdin_groups_by_display_verb() {
     );
     assert!(text.contains("2 calls"), "{text}");
     assert!(
-        text.contains("2 running"),
-        "后台运行中进程必须反映到组头：{text}"
+        !text.contains("2 running"),
+        "已结算的 write_stdin 组头颜色与状态锁定，不被后台进程回写：{text}"
     );
     assert_eq!(
         text.matches(text::agent::VERB_SEND_INPUT).count(),
@@ -895,8 +894,8 @@ fn appending_same_tool_updates_previous_leaf_connector_to_branch() {
 
     let mut grid = Grid::new(area);
     let rows_two = render(&mut grid, area, &lx, 0, &mut cache);
-    assert_eq!(rows_two, 6);
-    let second_before: String = (0..area.width).map(|x| grid.cell(x, 4).ch).collect();
+    assert_eq!(rows_two, 5);
+    let second_before: String = (0..area.width).map(|x| grid.cell(x, 3).ch).collect();
     assert!(
         second_before.starts_with(text::agent::TREE_LEAF),
         "追加前第 2 个调用是 └─：{second_before:?}"
@@ -907,9 +906,9 @@ fn appending_same_tool_updates_previous_leaf_connector_to_branch() {
         .push(read_step(3, ToolStatus::Running));
     let mut grid = Grid::new(area);
     let rows_three = render(&mut grid, area, &lx, 0, &mut cache);
-    assert_eq!(rows_three, 8);
-    let second_after: String = (0..area.width).map(|x| grid.cell(x, 4).ch).collect();
-    let third_after: String = (0..area.width).map(|x| grid.cell(x, 6).ch).collect();
+    assert_eq!(rows_three, 6);
+    let second_after: String = (0..area.width).map(|x| grid.cell(x, 3).ch).collect();
+    let third_after: String = (0..area.width).map(|x| grid.cell(x, 4).ch).collect();
     assert!(
         second_after.starts_with(text::agent::TREE_BRANCH),
         "追加后原末项必须从 └─ 更新为 ├─：{second_after:?}"
@@ -970,8 +969,8 @@ fn merged_read_group_with_failed_and_interrupted_keeps_neutral_header_and_grey_c
         "合并组标题动词保持正常完成绿：{rows:?}"
     );
 
-    // Every connector (├─, │, └─) must remain chat_notice_connector().
-    for y in (header_y + 1)..=(header_y + 5) {
+    // Every connector (├─, └─) must remain chat_notice_connector() with compact single-line rows.
+    for y in (header_y + 1)..=(header_y + 3) {
         assert_connector_cell(&buf, 2, y, &rows);
     }
 
@@ -982,8 +981,8 @@ fn merged_read_group_with_failed_and_interrupted_keeps_neutral_header_and_grey_c
             .fg
             .unwrap_or(ratatui::style::Color::Reset)
     );
-    assert_eq!(Some(buf[(5, header_y + 3)].fg), style::agent_fail().fg);
-    assert_eq!(Some(buf[(5, header_y + 5)].fg), style::agent_warn().fg);
+    assert_eq!(Some(buf[(5, header_y + 2)].fg), style::agent_fail().fg);
+    assert_eq!(Some(buf[(5, header_y + 3)].fg), style::agent_warn().fg);
 }
 
 #[test]

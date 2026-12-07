@@ -209,11 +209,11 @@
 - [x] 将 `grill-me` Q1–Q15 全部已确认决策补充写入 `design.md`（§10）与本任务清单（Phase 7）。
 
 ### 7.1 全局配色统一、颜色冻结与合并组智能 `│` 分隔
-- [ ] 修改 `src/ui/main_content/lx/history.rs`：`StepMark::Cancelled` 对 `StepKind::Tool` 使用 `style::muted()`。
-- [ ] 修改 `src/ui/main_content/lx/history/tool/header.rs`：`header_with_mark` / `header_with_tint` 由 `mark` 统一推导标题语义色（`Failed` 红、`Interrupted` 黄、`Cancelled` 暗灰、`Running/Alive` 橙黄、`Done` 绿+暗灰指标），异常与运行态 `· 状态` 同步着色，杜绝 `■` 与动词分色。
-- [ ] 修改 `src/ui/main_content/lx/history/tool/group.rs`：`effective_status(call)` 严格返回 `call.status`（彻底冻结已完成工具颜色）；`body_rows` 与 `draw_body_animated` 采用智能 `│` 分隔（单行条目后不插空 `│`，多行/带子块条目后保留 1 行中性 `│`）。
-- [ ] 修改 `src/ui/main_content/lx/history/tool/tree.rs`：`group_item_error_style` 覆盖 `Failed` 红 / `Interrupted` 黄 / `Cancelled` 暗灰，保持所有连接符恒中性。
-- [ ] 同步更新受影响单测并运行定向验证。
+- [x] 修改 `src/ui/main_content/lx/history.rs`：`StepMark::Cancelled` 对 `StepKind::Tool` 使用 `style::muted()`。
+- [x] 修改 `src/ui/main_content/lx/history/tool/header.rs`：`header_with_mark` / `header_with_tint` 由 `mark` 统一推导标题语义色（`Failed` 红、`Interrupted` 黄、`Cancelled` 暗灰、`Running/Alive` 橙黄、`Done` 绿+暗灰指标），异常与运行态 `· 状态` 同步着色，杜绝 `■` 与动词分色。
+- [x] 修改 `src/ui/main_content/lx/history/tool/group.rs`：`effective_status(call)` 严格返回 `call.status`（彻底冻结已完成工具颜色）；`body_rows` 与 `draw_body_animated` 采用智能 `│` 分隔（单行条目后不插空 `│`，多行/带子块条目后保留 1 行中性 `│`）。
+- [x] 修改 `src/ui/main_content/lx/history/tool/tree.rs`：`group_item_error_style` 覆盖 `Failed` 红 / `Interrupted` 黄 / `Cancelled` 暗灰，保持所有连接符恒中性。
+- [x] 同步更新受影响单测并运行定向验证。
 
 ### 7.2 文件 / 搜索 / 差异 / 命令 / MCP / 联网搜索 / 目录 / 时间卡片重构
 - [ ] `src/ui/main_content/lx/history/tool/file_summary.rs`：`read` 单/合并统一一行 `path:start-end (N lines)` / `(folder, N items)` / `(image)` / `path — error`（去掉单卡 `· file`）；`curr_time` 显示 UTC 时间戳；兜底工具展示路径/单行参数或 `— error`。

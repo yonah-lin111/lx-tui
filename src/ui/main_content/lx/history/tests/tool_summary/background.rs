@@ -148,8 +148,8 @@ fn expanded_summary_continuously_tints_internal_spacers_and_grouped_tool_separat
         vec![
             part(0, timed_reasoning_part("internal thought", 1_000, 1_500)),
             rd(1, "r1", Done),
-            rd(2, "r2", Done),
-            cmd(3, "c1", Done, Some(0)),
+            cmd(2, "c1", Done, Some(0)),
+            cmd(3, "c2", Done, Some(0)),
         ],
     )]);
     assert!(lx.chat.toggle_summary_group("m1", "r1"));
@@ -164,7 +164,7 @@ fn expanded_summary_continuously_tints_internal_spacers_and_grouped_tool_separat
     assert!(lines[0].starts_with("« "));
     assert_row_bg_and_scrollbar(&buf, area, 0, Color::Reset);
 
-    // 验证内部确实存在块间空行与同名合并组 `  │` 分隔行，且全部连续铺底。
+    // 验证内部确实存在块间空行与多行合并组 `  │` 分隔行，且全部连续铺底。
     let body_lines = &lines[body_start..body_end];
     assert!(
         body_lines.iter().any(|line| line.is_empty()),
@@ -172,7 +172,7 @@ fn expanded_summary_continuously_tints_internal_spacers_and_grouped_tool_separat
     );
     assert!(
         body_lines.iter().any(|line| line.trim_end() == "  │"),
-        "组内 Read x2 合并组应存在 `  │` 分隔行: {body_lines:?}"
+        "组内多行 Run command x2 合并组应存在 `  │` 分隔行: {body_lines:?}"
     );
 
     let tinted = summary_bg_color();

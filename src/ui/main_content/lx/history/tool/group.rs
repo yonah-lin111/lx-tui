@@ -5,7 +5,7 @@
 
 use ratatui::layout::Rect;
 
-use crate::app::state::{ProcessStateView, ToolCallView, ToolDetailView, ToolStatus};
+use crate::app::state::{ToolCallView, ToolDetailView, ToolStatus};
 use crate::ui::{style, text};
 
 use super::super::paint::GroupSlot;
@@ -169,18 +169,23 @@ pub(crate) fn draw_group_header(
     *row_index += 1;
 }
 
-/// 调用体行数（总行数减标题行；空详情补 1 行兜底）。
-///
-/// 非末尾调用的尾部额外占 1 行分隔（`  │`），由 [`draw_body_animated`] 绘制。
-pub(crate) fn body_rows(call: &ToolCallView, width: u16, folds: Folds, group: GroupSlot) -> usize {
+/// 合并组内单条调用体的内容行数（不含尾部智能分隔行；空详情补 1 行兜底）。
+pub(crate) fn body_tree_rows(call: &ToolCallView, width: u16, folds: Folds) -> usize {
     let total = super::rows_with_group(call, width, folds, true);
     if total == 0 {
         return 0;
     }
-    total
-        .saturating_sub(1)
-        .max(1)
-        .saturating_add(usize::from(!group.is_last()))
+    total.saturating_sub(1).max(1)
+}
+
+/// 调用体总行数（含智能 `│` 分隔行：仅多行/带子块条目且非末调用时追加 1 行中性 `  │`）。
+pub(crate) fn body_rows(call: &ToolCallView, width: u16, folds: Folds, group: GroupSlot) -> usize {
+    let tree_rows = body_tree_rows(call, width, folds);
+    if tree_rows == 0 {
+        return 0;
+    }
+    let separator = usize::from(!group.is_last() && tree_rows > 1);
+    tree_rows.saturating_add(separator)
 }
 
 /// 调用体内的 agent 链接（按组内排版计算偏移）。
@@ -243,9 +248,8 @@ pub(crate) fn draw_body_animated(
         return;
     }
     let last = group.is_last();
-    let separator = usize::from(!last);
-    let expected = body_rows(call, rect.width, folds, group);
-    let tree_expected = expected.saturating_sub(separator);
+    let tree_expected = body_tree_rows(call, rect.width, folds);
+    let separator = usize::from(!last && tree_expected > 1);
     let before = *row_index;
     match call.detail.as_deref() {
         Some(ToolDetailView::Command(_)) | Some(ToolDetailView::Interaction(_)) => {
@@ -429,48 +433,9 @@ pub(crate) fn draw_body_animated(
     }
 }
 
-/// 综合工具调用状态与后台进程/子 agent 实时状态，得到用于组头聚合的有效状态。
+/// 严格返回工具调用自身的结算状态：已完成的工具禁止随事后子代理或后台进程状态回写变色。
 pub(crate) fn effective_status(call: &ToolCallView) -> ToolStatus {
-    if matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted) {
-        return call.status;
-    }
-    match call.detail.as_deref() {
-        Some(ToolDetailView::Command(view)) => process_effective_status(view.state, call.status),
-        Some(ToolDetailView::Interaction(view)) => {
-            process_effective_status(view.state, call.status)
-        }
-        Some(ToolDetailView::Subagent(view)) if call.name == "spawn_agent" => {
-            match view.agent_status.as_deref() {
-                Some("failed") => ToolStatus::Failed,
-                Some("blocked" | "interrupted") => ToolStatus::Interrupted,
-                Some("cancelled") => ToolStatus::Cancelled,
-                _ => call.status,
-            }
-        }
-        Some(ToolDetailView::Hybrid(view))
-            if matches!(view.action.as_str(), "spawn" | "send" | "resume") =>
-        {
-            match view.status.as_deref() {
-                Some("failed") => ToolStatus::Failed,
-                Some("interrupted") => ToolStatus::Interrupted,
-                Some("cancelled") => ToolStatus::Cancelled,
-                _ => call.status,
-            }
-        }
-        _ => call.status,
-    }
-}
-
-fn process_effective_status(state: ProcessStateView, fallback: ToolStatus) -> ToolStatus {
-    if state.is_running() {
-        ToolStatus::Running
-    } else if matches!(state, ProcessStateView::TimedOut | ProcessStateView::Failed) {
-        ToolStatus::Failed
-    } else if matches!(state, ProcessStateView::Interrupted) {
-        ToolStatus::Interrupted
-    } else {
-        fallback
-    }
+    call.status
 }
 
 fn aggregate_status(calls: &[&ToolCallView]) -> Option<String> {
@@ -649,5 +614,131 @@ mod tests {
         assert_eq!(group_key(&patch), group_key(&edit));
         assert_eq!(display_verb(&patch), text::agent::VERB_TOOL_EDIT);
         assert_eq!(aggregate_metric(&[&edit, &patch]).as_deref(), Some("+5 -3"));
+    }
+
+    #[test]
+    fn header_with_mark_unifies_lead_verb_and_status_styles() {
+        let completed = call_named("read");
+        for (mark, expected, expected_label) in [
+            (StepMark::Failed, style::agent_fail(), "failed"),
+            (StepMark::Interrupted, style::agent_warn(), "interrupted"),
+            (StepMark::Cancelled, style::muted(), "cancelled"),
+        ] {
+            let segs = super::super::header_with_mark(&completed, 80, 0, false, "Read", None, mark);
+            assert_eq!(segs.len(), 3, "{segs:?}");
+            assert_eq!(segs[0].style, expected);
+            assert_eq!(segs[1].style, expected);
+            assert_eq!(segs[2].style, expected);
+            assert!(segs[2].text.contains(expected_label), "{segs:?}");
+        }
+        let running = super::super::header_with_mark(
+            &completed,
+            80,
+            0,
+            false,
+            "Read",
+            Some("running".into()),
+            StepMark::Running,
+        );
+        assert_eq!(running[0].style, style::chat_step_mark_alive());
+        assert_eq!(running[1].style, style::chat_tool_verb_running());
+        assert_eq!(running[2].style, style::chat_step_label_alive());
+
+        let done = super::super::header_with_mark(
+            &completed,
+            80,
+            0,
+            false,
+            "Plan",
+            Some("1/3 completed".into()),
+            StepMark::Done,
+        );
+        assert_eq!(done[0].style, style::chat_step_mark_done());
+        assert_eq!(done[1].style, style::chat_tool_verb());
+        assert_eq!(done[2].style, style::agent_step_detail());
+    }
+
+    #[test]
+    fn effective_status_freezes_completed_tools_despite_post_hoc_child_or_process_state() {
+        let mut spawn = call_named("spawn_agent");
+        spawn.status = ToolStatus::Completed;
+        spawn.detail = Some(Box::new(ToolDetailView::Subagent(
+            crate::app::state::SubagentDetailView {
+                role: Some(crate::chat::agent::AgentRole::Monitor),
+                nickname: Some("Euler".into()),
+                title: Some("sleep".into()),
+                task: None,
+                agent_id: Some("sub-1".into()),
+                agent_path: None,
+                agent_status: Some("cancelled".into()),
+                live_activity: None,
+                model_label: None,
+                fork_context: false,
+                targets: Vec::new(),
+                all: false,
+                mode: crate::chat::agent::WaitMode::All,
+                timeout_ms: None,
+                timed_out: false,
+                agents: Vec::new(),
+                report: None,
+                closed_status: None,
+            },
+        )));
+        assert_eq!(effective_status(&spawn), ToolStatus::Completed);
+
+        let mut cmd = call_named("exec_command");
+        cmd.status = ToolStatus::Completed;
+        cmd.detail = Some(Box::new(ToolDetailView::Command(
+            crate::app::state::CommandView {
+                process_session_id: Some(1),
+                command: "sleep 30".into(),
+                cwd: "/w".into(),
+                tty: false,
+                state: crate::app::state::ProcessStateView::Failed,
+                duration_ms: None,
+                output_preview: Vec::new(),
+                truncated: false,
+                dropped_bytes: 0,
+                output_tail: "err".into(),
+                started_at_ms: None,
+                ended_at_ms: None,
+            },
+        )));
+        assert_eq!(effective_status(&cmd), ToolStatus::Completed);
+    }
+
+    #[test]
+    fn smart_separator_omits_blank_bar_for_single_row_and_keeps_it_for_multi_row() {
+        let non_last = GroupSlot { index: 0, count: 2 };
+        let last = GroupSlot { index: 1, count: 2 };
+        let single = call_named("read");
+        assert_eq!(body_tree_rows(&single, 80, Folds::default()), 1);
+        assert_eq!(body_rows(&single, 80, Folds::default(), non_last), 1);
+        assert_eq!(body_rows(&single, 80, Folds::default(), last), 1);
+
+        let mut multi = call_named("exec_command");
+        multi.detail = Some(Box::new(ToolDetailView::Command(
+            crate::app::state::CommandView {
+                process_session_id: Some(1),
+                command: "cargo test".into(),
+                cwd: "/w".into(),
+                tty: false,
+                state: crate::app::state::ProcessStateView::Exited { code: Some(0) },
+                duration_ms: Some(100),
+                output_preview: Vec::new(),
+                truncated: false,
+                dropped_bytes: 0,
+                output_tail: "ok\n".into(),
+                started_at_ms: None,
+                ended_at_ms: None,
+            },
+        )));
+        let tree_rows = body_tree_rows(&multi, 80, Folds::default());
+        assert!(tree_rows >= 2, "multi-row command tree: {tree_rows}");
+        assert_eq!(
+            body_rows(&multi, 80, Folds::default(), non_last),
+            tree_rows + 1
+        );
+        assert_eq!(body_rows(&multi, 80, Folds::default(), last), tree_rows);
     }
 }

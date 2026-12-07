@@ -377,8 +377,8 @@ impl super::Builder<'_> {
                         block_start,
                         || {
                             let rows = tool::body_rows(call, width, folds, group);
-                            // 分隔行是排版留白：点击面不能覆盖它，否则点空行会展开上一个调用。
-                            let click_rows = rows.saturating_sub(usize::from(!group.is_last()));
+                            // 分隔行是排版留白：点击面只覆盖实际树体行，绝不误减无分隔行的单行条目。
+                            let click_rows = tool::body_tree_rows(call, width, folds);
                             let total_rows = click_rows.saturating_add(1);
                             let regions = tool::body_card_regions(
                                 call,
