@@ -212,6 +212,8 @@ fn recap_card_renders_title_next_and_folds_summary() {
     let mut message = message("assistant", "complete", vec![text_part("done")]);
     message.id = "assistant-recap".into();
     let mut lx = lx_with(vec![message.clone()]);
+    let created_at_ms = 1_700_000_000_000;
+    let time_label = crate::platform::local_time_label(created_at_ms);
     lx.recap.entries.insert(
         message.id.clone(),
         MessageRecapView {
@@ -221,16 +223,51 @@ fn recap_card_renders_title_next_and_folds_summary() {
             model_label: "Model".into(),
             end_turn: 0,
             end_sequence: 0,
-            created_at_ms: 0,
+            created_at_ms,
         },
     );
     let mut buf = Buffer::empty(area);
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
-    let text = rows_text(&buf, area).join("\n");
-    assert!(text.contains(text::LX_RECAP_TITLE), "{text}");
-    assert!(text.contains("Next: run tests"), "{text}");
+    let lines = rows_text(&buf, area);
+    let text = lines.join("\n");
+    assert!(
+        text.contains(&format!("◆ {} · {time_label}", text::LX_RECAP_TITLE)),
+        "{text}"
+    );
+    assert!(text.contains("  ├─ next: run tests (Model)"), "{text}");
+    assert!(!text.contains("model: "), "{text}");
     assert!(text.contains("line one"), "{text}");
     assert!(!text.contains("line four"), "默认只保留前 2 行：{text}");
+
+    let header_y = lines
+        .iter()
+        .position(|line| line.starts_with("◆ Recap"))
+        .expect("recap header row") as u16;
+    assert_eq!(buf[(0, header_y)].fg, Color::Cyan);
+    assert!(buf[(0, header_y)].modifier.contains(Modifier::BOLD));
+    let dot_x = "◆ Recap".chars().count() as u16 + 1;
+    assert_eq!(buf[(dot_x, header_y)].fg, Color::Reset);
+    assert!(buf[(dot_x, header_y)].modifier.contains(Modifier::DIM));
+
+    let meta_y = header_y + 1;
+    let col_of = |line: &str, needle: &str| -> u16 {
+        let idx = line.find(needle).expect("needle in line");
+        u16::try_from(unicode_width::UnicodeWidthStr::width(&line[..idx])).expect("display col")
+    };
+    assert_eq!(buf[(2, meta_y)].fg, Color::Reset);
+    assert!(buf[(2, meta_y)].modifier.contains(Modifier::DIM));
+    assert!(buf[(2, meta_y)].modifier.contains(Modifier::BOLD));
+    let next_x = col_of(&lines[usize::from(meta_y)], "next:");
+    assert_eq!(buf[(next_x, meta_y)].fg, Color::Reset);
+    assert!(buf[(next_x, meta_y)].modifier.contains(Modifier::DIM));
+    let param_x = col_of(&lines[usize::from(meta_y)], "run tests");
+    assert_eq!(
+        buf[(param_x, meta_y)].fg,
+        style::chat_tool_param().fg.expect("param fg")
+    );
+    let model_x = col_of(&lines[usize::from(meta_y)], "(Model)");
+    assert_eq!(buf[(model_x, meta_y)].fg, Color::Reset);
+    assert!(buf[(model_x, meta_y)].modifier.contains(Modifier::DIM));
 
     let mut expanded = lx;
     assert!(
@@ -242,6 +279,36 @@ fn recap_card_renders_title_next_and_folds_summary() {
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &expanded, 0);
     let text = rows_text(&buf, area).join("\n");
     assert!(text.contains("line four"), "展开后显示全部：{text}");
+}
+
+#[test]
+fn recap_card_without_next_action_renders_model_only_meta_line() {
+    let area = Rect::new(0, 0, 80, 20);
+    let mut msg = message("assistant", "complete", vec![text_part("done")]);
+    msg.id = "assistant-recap-empty-next".into();
+    let mut lx = lx_with(vec![msg.clone()]);
+    let created_at_ms = 1_700_000_000_000;
+    let time_label = crate::platform::local_time_label(created_at_ms);
+    lx.recap.entries.insert(
+        msg.id.clone(),
+        MessageRecapView {
+            id: "recap-2".into(),
+            summary: "compact summary".into(),
+            next_action: "   ".into(),
+            model_label: "GPT-5".into(),
+            end_turn: 0,
+            end_sequence: 0,
+            created_at_ms,
+        },
+    );
+    let mut buf = Buffer::empty(area);
+    crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
+    let lines = rows_text(&buf, area);
+    let text = lines.join("\n");
+    assert!(text.contains(&format!("◆ Recap · {time_label}")), "{text}");
+    assert!(text.contains("  ├─ GPT-5"), "{text}");
+    assert!(!text.contains("next:"), "{text}");
+    assert!(text.contains("  └─ compact summary"), "{text}");
 }
 
 #[test]

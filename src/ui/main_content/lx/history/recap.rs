@@ -1,6 +1,6 @@
 //! 消息尾部 recap 系统事件卡（`◆ Recap`）与生成中占位行。
 //!
-//! 复用 [`SystemCard`]：标题 + 常显元信息（模型/时间、Next）+ 可折叠摘要。
+//! 复用 [`SystemCard`]：标题（`◆ Recap · HH:MM`）+ 单行常显元信息 + 可折叠摘要。
 //! 摘要走思考块同款压暗 Markdown；生成中只画一行 `◇ Generating recap... · Ns`。
 
 use crate::app::state::lx::{MessageRecapView, RecapPending};
@@ -14,25 +14,27 @@ use super::system_event::{SystemCard, body_width};
 /// 已完成 recap 卡。
 pub(super) fn build(recap: &MessageRecapView, width: u16, expanded: bool) -> SystemCard {
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
-    let header = vec![Segment::new(
-        format!("{mark}{}", text::LX_RECAP_TITLE),
-        style::accent(),
-    )];
-    let mut fixed = vec![Node::text(
-        format!(
-            "{}{} · {}",
-            text::LX_RECAP_MODEL_PREFIX,
-            recap.model_label,
-            crate::platform::local_time_label(recap.created_at_ms)
-        ),
-        style::muted(),
-    )];
-    if !recap.next_action.trim().is_empty() {
-        fixed.push(Node::new(vec![
-            Segment::new(text::LX_RECAP_NEXT_PREFIX, style::muted()),
-            Segment::new(recap.next_action.clone(), style::chat_tool_param()),
-        ]));
-    }
+    let time_label = crate::platform::local_time_label(recap.created_at_ms);
+    let header = vec![
+        Segment::new(format!("{mark}{}", text::LX_RECAP_TITLE), style::accent()),
+        Segment::new(format!(" · {time_label}"), style::muted()),
+    ];
+    let next = recap.next_action.trim();
+    let model = recap.model_label.trim();
+    let fixed = if !next.is_empty() {
+        let mut segs = vec![
+            Segment::new("next: ", style::muted()),
+            Segment::new(next.to_string(), style::chat_tool_param()),
+        ];
+        if !model.is_empty() {
+            segs.push(Segment::new(format!(" ({model})"), style::muted()));
+        }
+        vec![Node::new(segs)]
+    } else if !model.is_empty() {
+        vec![Node::text(model.to_string(), style::muted())]
+    } else {
+        Vec::new()
+    };
     let summary = super::tool::muted_markdown_lines(&recap.summary, body_width(width));
     SystemCard::new(width, header, fixed, summary, expanded)
 }

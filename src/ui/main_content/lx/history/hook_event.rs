@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use ratatui::layout::Rect;
 use ratatui::style::Style;
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::{HookEventView, LxHooksState};
 use crate::chat::hooks::HookRunStatus;
@@ -26,28 +27,19 @@ const HOOK_PREVIEW_ROWS: usize = 1;
 
 fn hook_title_meta(status: HookRunStatus) -> (StepMark, &'static str, Style) {
     match status {
-        HookRunStatus::Blocked => (
-            StepMark::Interrupted,
-            text::LX_HOOK_BLOCKED_TITLE,
-            style::agent_warn(),
-        ),
+        HookRunStatus::Blocked => (StepMark::Interrupted, "Hook blocked", style::agent_warn()),
         HookRunStatus::Failed => (
             StepMark::Failed,
             text::LX_HOOK_FAILED_TITLE,
             style::agent_fail(),
         ),
-        HookRunStatus::Stopped => (
-            StepMark::Failed,
-            text::LX_HOOK_STOPPED_TITLE,
-            style::agent_fail(),
-        ),
+        HookRunStatus::Stopped => (StepMark::Failed, "Hook stopped", style::agent_fail()),
         HookRunStatus::Completed => (StepMark::Done, text::LX_HOOK_NOTICE_TITLE, style::accent()),
     }
 }
 
-/// 组装至多一行 `├─` 目标摘要节点（参考 `Run command`：单行展示执行的命令/MCP/Prompt，超宽截断为单行，不堆叠冗余状态行）。
-fn hook_meta_nodes_for_width(event: &HookEventView, max_cols: usize) -> Vec<Node> {
-    let candidate = event
+fn hook_target_text(event: &HookEventView) -> Option<String> {
+    let raw = event
         .target_summary
         .as_deref()
         .map(str::trim)
@@ -65,35 +57,45 @@ fn hook_meta_nodes_for_width(event: &HookEventView, max_cols: usize) -> Vec<Node
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-        });
-    let Some(raw) = candidate else {
-        return Vec::new();
-    };
+        })?;
     let single: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    let limit = max_cols.max(8);
-    vec![Node::text(
-        truncate_with_ellipsis(&single, limit),
-        style::chat_tool_param(),
-    )]
+    (!single.is_empty()).then_some(single)
 }
 
-/// 构建一条已持久化 Hook 事件的 [`SystemCard`]（来源/类型/耗时置于标题后缀，树体至多一行 `├─` 与一行折叠 `└─` 执行内容）。
+/// 组装单卡 `├─` 元信息节点：`<target> (<source>, <type>)`，无 target 时为 `(<source>, <type>)`。
+fn hook_meta_nodes_for_width(event: &HookEventView, max_cols: usize) -> Vec<Node> {
+    let source_meta = format!("({}, {})", event.source_label, event.handler_type.as_str());
+    let Some(target) = hook_target_text(event) else {
+        return vec![Node::text(source_meta, style::muted())];
+    };
+    let suffix = format!(" {source_meta}");
+    let target_limit = max_cols.max(8).saturating_sub(suffix.width()).max(8);
+    vec![Node::new(vec![
+        Segment::new(
+            truncate_with_ellipsis(&target, target_limit),
+            style::chat_tool_param(),
+        ),
+        Segment::new(suffix, style::muted()),
+    ])]
+}
+
+/// 构建一条已持久化 Hook 事件的 [`SystemCard`]（`◆ Hook [blocked|failed|stopped] · <Event> · <dur>` + `├─ <target> (<source>, <type>)` + `└─` 执行内容）。
 pub(super) fn build(event: &HookEventView, width: u16, expanded: bool) -> SystemCard {
     let (mark, title_prefix, title_style) = hook_title_meta(event.status);
     let glyph = mark.segment(StepKind::System, 0, false);
     let event_name = event.event_name.pascal_name();
     let duration = format_hook_duration(event.duration_ms);
-    let header = vec![
-        Segment::new(format!("{glyph}{title_prefix} · {event_name}"), title_style),
-        Segment::new(
-            format!(
-                " · {} · {} · {duration}",
-                event.source_label,
-                event.handler_type.as_str()
-            ),
-            style::muted(),
-        ),
-    ];
+    let header = if event.status == HookRunStatus::Completed {
+        vec![
+            Segment::new(format!("{glyph}{title_prefix} · {event_name}"), title_style),
+            Segment::new(format!(" · {duration}"), style::muted()),
+        ]
+    } else {
+        vec![Segment::new(
+            format!("{glyph}{title_prefix} · {event_name} · {duration}"),
+            title_style,
+        )]
+    };
 
     let single_line_limit = tree::content_width(width).min(META_SAMPLE_CHARS);
     let meta = hook_meta_nodes_for_width(event, single_line_limit);
@@ -107,8 +109,10 @@ pub(super) fn build(event: &HookEventView, width: u16, expanded: bool) -> System
     SystemCard::new_with_preview(width, header, meta, content, expanded, HOOK_PREVIEW_ROWS)
 }
 
-/// 将连续多条 Hook 事件合并为一张分组卡片（`◆ Hooks · N calls · total_ms`），
-/// 组内每条保留各自 `├─ <Event> · <source> · <type> · <duration>`、至多两行嵌套 `├─` 元信息与独立折叠 `└─` 执行内容。
+/// 将连续多条 Hook 事件合并为一张分组卡片（`◆ Hooks · N calls · total_dur`）。
+///
+/// 组标题恒为中性 `style::accent()`；组内条目单行紧排 `<Event> · <target> (<source>, <type>, <dur>[, blocked|failed|stopped])`，
+/// 仅异常条目文字标红/黄、所有连接符保持中性，且仅占 >1 行的条目后插入智能 `│` 分隔行。
 pub(super) fn build_group(
     events: &[&HookEventView],
     width: u16,
@@ -118,18 +122,7 @@ pub(super) fn build_group(
         let event = events[0];
         return build(event, width, expanded_ids.contains(&event.id));
     }
-    let worst = events
-        .iter()
-        .map(|e| e.status)
-        .max_by_key(|status| match status {
-            HookRunStatus::Completed => 0,
-            HookRunStatus::Blocked => 1,
-            HookRunStatus::Stopped => 2,
-            HookRunStatus::Failed => 3,
-        })
-        .unwrap_or(HookRunStatus::Completed);
-    let (mark, _, title_style) = hook_title_meta(worst);
-    let glyph = mark.segment(StepKind::System, 0, false);
+    let glyph = StepMark::Done.segment(StepKind::System, 0, false);
     let total_ms: u64 = events.iter().map(|e| e.duration_ms).sum();
     let blocked_count = events
         .iter()
@@ -159,11 +152,12 @@ pub(super) fn build_group(
         suffix.push_str(&format!(" · {failed_count} failed"));
     }
     let header = vec![
-        Segment::new(format!("{glyph}Hooks"), title_style),
+        Segment::new(format!("{glyph}Hooks"), style::accent()),
         Segment::new(suffix, style::muted()),
     ];
     let header_rows = wrap_spans(&header, usize::from(width)).len();
 
+    let row_budget = tree::content_width(width).min(META_SAMPLE_CHARS);
     let nested_width = u16::try_from(tree::nested_content_width(width)).unwrap_or(u16::MAX);
     let mut all_rows: Vec<tree::Row> = Vec::new();
     let mut extra_clicks: Vec<(String, bool, ClickSpan)> = Vec::new();
@@ -171,38 +165,61 @@ pub(super) fn build_group(
     for (idx, event) in events.iter().enumerate() {
         let is_last = idx + 1 == events.len();
         let expanded = expanded_ids.contains(&event.id);
-        let (_, _, item_style) = hook_title_meta(event.status);
-        let title_style = if event.status == HookRunStatus::Completed {
-            style::text()
-        } else {
-            item_style
-        };
-        let status_tag = match event.status {
+        let event_name = event.event_name.pascal_name();
+        let status_part = match event.status {
             HookRunStatus::Completed => "",
-            HookRunStatus::Blocked => " · blocked",
-            HookRunStatus::Stopped => " · stopped",
-            HookRunStatus::Failed => " · failed",
+            HookRunStatus::Blocked => ", blocked",
+            HookRunStatus::Stopped => ", stopped",
+            HookRunStatus::Failed => ", failed",
         };
-        let item_title = vec![
-            Segment::new(event.event_name.pascal_name().to_string(), title_style),
-            Segment::new(
-                format!(
-                    " · {} · {} · {}{}",
-                    event.source_label,
-                    event.handler_type.as_str(),
-                    format_hook_duration(event.duration_ms),
-                    status_tag
-                ),
-                style::muted(),
-            ),
-        ];
+        let parens = format!(
+            " ({}, {}, {}{status_part})",
+            event.source_label,
+            event.handler_type.as_str(),
+            format_hook_duration(event.duration_ms),
+        );
+        let item_title = if let Some(target) = hook_target_text(event) {
+            let used_cols = event_name
+                .width()
+                .saturating_add(3)
+                .saturating_add(parens.width());
+            let target_limit = row_budget.saturating_sub(used_cols).max(8);
+            let target = truncate_with_ellipsis(&target, target_limit);
+            match event.status {
+                HookRunStatus::Completed => vec![
+                    Segment::new(event_name.to_string(), style::text()),
+                    Segment::new(" · ", style::muted()),
+                    Segment::new(target, style::chat_tool_param()),
+                    Segment::new(parens, style::muted()),
+                ],
+                HookRunStatus::Blocked => vec![Segment::new(
+                    format!("{event_name} · {target}{parens}"),
+                    style::agent_warn(),
+                )],
+                HookRunStatus::Failed | HookRunStatus::Stopped => vec![Segment::new(
+                    format!("{event_name} · {target}{parens}"),
+                    style::agent_fail(),
+                )],
+            }
+        } else {
+            match event.status {
+                HookRunStatus::Completed => vec![
+                    Segment::new(event_name.to_string(), style::text()),
+                    Segment::new(parens, style::muted()),
+                ],
+                HookRunStatus::Blocked => vec![Segment::new(
+                    format!("{event_name}{parens}"),
+                    style::agent_warn(),
+                )],
+                HookRunStatus::Failed | HookRunStatus::Stopped => vec![Segment::new(
+                    format!("{event_name}{parens}"),
+                    style::agent_fail(),
+                )],
+            }
+        };
 
-        let meta =
-            hook_meta_nodes_for_width(event, usize::from(nested_width).min(META_SAMPLE_CHARS));
-        let mut fixed_nodes = vec![Node::new(item_title)];
-        let fixed_count = 1 + meta.len();
-        fixed_nodes.extend(meta);
-
+        let fixed_nodes = vec![Node::new(item_title)];
+        let fixed_count = fixed_nodes.len();
         let mut sections = vec![Section::fixed(fixed_nodes)];
         let body_text = event.executed_content.trim();
         let content_lines = if body_text.is_empty() {
@@ -234,8 +251,9 @@ pub(super) fn build_group(
                 extra_clicks.push((event.id.clone(), expanded, span));
             }
         }
+        let tree_rows = layout.rows.len();
         all_rows.extend(layout.rows);
-        if !is_last {
+        if !is_last && tree_rows > 1 {
             all_rows.push(tree::Row::connector_spacer());
         }
     }
@@ -257,10 +275,10 @@ pub(super) fn live_runs_rows(hooks: &LxHooksState, width: u16) -> usize {
         }
         let header = live_header_text(run.event_name.pascal_name());
         let header_lines = wrap_spans(
-            &[Segment::new(
-                format!("◇ {header}"),
-                style::chat_step_mark_alive(),
-            )],
+            &[
+                Segment::new("◇ ", style::chat_step_mark_alive()),
+                Segment::new(header, style::chat_step_label_alive()),
+            ],
             usize::from(width),
         );
         rows += header_lines.len();
@@ -295,10 +313,13 @@ pub(super) fn draw_live_runs(
             *row_index += 1;
         }
         let mark = StepMark::Running.segment(StepKind::System, loading_frame, animating);
-        let title_style: Style = StepMark::Running.style(StepKind::System, false);
-        let header = format!("{mark}{}", live_header_text(run.event_name.pascal_name()));
+        let mark_style: Style = StepMark::Running.style(StepKind::System, false);
+        let header = live_header_text(run.event_name.pascal_name());
         let lines = wrap_spans(
-            &[Segment::new(header, title_style)],
+            &[
+                Segment::new(mark, mark_style),
+                Segment::new(header, style::chat_step_label_alive()),
+            ],
             usize::from(content.width),
         );
         for line in &lines {

@@ -38,8 +38,11 @@ fn compact_entry_folds_to_header_and_meta_rows() {
     let mut grid = Grid::new(area);
     let drawn = render(&mut grid, area, &lx, 0, &mut cache());
     assert_eq!(drawn, layout.total_rows, "布局与渲染行数必须一致");
-    // 标题 + 模型 + 覆盖范围 + 摘要（1 行未超预算）+ 末尾呼吸行。
-    assert_eq!(layout.total_rows, 5, "折叠态只占标题+元信息+摘要+呼吸行");
+    // 标题 + 单行元信息 + 摘要（1 行未超预算）+ 末尾呼吸行。
+    assert_eq!(
+        layout.total_rows, 4,
+        "折叠态只占标题+单行元信息+摘要+呼吸行"
+    );
     assert!(layout.cards.is_empty(), "正文未超出折叠预算时不登记点击面");
     let text: String = (area.y..area.bottom())
         .map(|y| {
@@ -49,19 +52,33 @@ fn compact_entry_folds_to_header_and_meta_rows() {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(text.contains("Context compacted"), "{text}");
-    assert!(text.contains('◆'), "系统事件包含菱形标记：{text}");
+    let time_label = crate::platform::local_time_label(1_700_000_640_000);
     assert!(
-        text.contains("  ├─ model: gpt-5"),
-        "模型行挂在 `├─` 下：{text}"
+        text.contains(&format!("◆ Context compacted · {time_label}")),
+        "{text}"
     );
     assert!(
-        text.contains("  ├─ covered sequence 0"),
-        "覆盖范围默认可见：{text}"
+        text.contains("  ├─ gpt-5 · covered sequence 0"),
+        "模型与覆盖范围合并为单行 `├─`：{text}"
+    );
+    assert!(
+        !text.contains("model: "),
+        "不再重复渲染 model: 前缀或重复时间：{text}"
     );
     assert!(
         text.contains("  └─ Condensed context"),
         "摘要节点由 `└─` 收口：{text}"
+    );
+    assert_eq!(grid.cell(0, area.y).style, style::accent());
+    let dot_x = "◆ Context compacted".chars().count() as u16 + 1;
+    assert_eq!(grid.cell(dot_x, area.y).style, style::muted());
+    assert_eq!(
+        grid.cell(2, area.y + 1).style,
+        style::chat_notice_connector()
+    );
+    assert_eq!(
+        grid.cell(2, area.y + 2).style,
+        style::chat_notice_connector()
     );
 }
 
@@ -85,8 +102,8 @@ fn compact_content_folds_to_preview_and_expands() {
     assert!(hit.clickable);
     assert_eq!(
         hit.card.y,
-        area.y + 3,
-        "点击面必须从正文首行开始（标题+两行元信息之后），不是整卡"
+        area.y + 2,
+        "点击面必须从正文首行开始（标题+单行元信息之后），不是整卡"
     );
     assert_eq!(hit.card.height, 3, "点击面覆盖预览 2 行 + 折叠提示行");
     let folded_text: String = (area.y..area.bottom())
@@ -291,6 +308,19 @@ fn running_compact_displays_breathing_glyph_and_elapsed() {
     assert!(text.contains("Compacting context..."), "{text}");
     assert!(text.contains('◆'), "相位 0 必须为实心菱形：{text}");
     assert!(text.contains("3s"), "耗时最小单位为秒：{text}");
+    // 整行运行态（含 ` · 3s`）统一橙黄，不得退回暗灰。
+    assert_eq!(grid.cell(0, area.y).style, style::chat_step_mark_alive());
+    let label_x = "◆ Compacting context...".chars().count() as u16 - 1;
+    assert_eq!(
+        grid.cell(label_x, area.y).style,
+        style::chat_step_label_alive()
+    );
+    let sec_x = "◆ Compacting context... · 3s".chars().count() as u16 - 1;
+    assert_eq!(
+        grid.cell(sec_x, area.y).style,
+        style::chat_step_label_alive(),
+        "耗时后缀必须同为橙黄，消除橙+灰split"
+    );
 
     // 相位 4（呼吸到空心菱形）
     lx.chat.loading_frame = crate::ui::text::agent::STEP_BREATH_TICKS;
@@ -307,6 +337,10 @@ fn running_compact_displays_breathing_glyph_and_elapsed() {
     assert!(
         text_hollow.contains('◇'),
         "呼吸相位必须为空心菱形：{text_hollow}"
+    );
+    assert_eq!(
+        grid_hollow.cell(sec_x, area.y).style,
+        style::chat_step_label_alive()
     );
 }
 
@@ -378,4 +412,38 @@ fn report_entry_is_interleaved_by_sequence() {
         report_at < message_at,
         "sequence 更小的报告检查点必须排在消息之前：{text}"
     );
+    let time_label = crate::platform::local_time_label(1_700_000_640_000);
+    assert!(text.contains(&format!("◆ Report · {time_label}")), "{text}");
+    assert!(text.contains("  ├─ gpt-5"), "{text}");
+    assert!(
+        !text.contains("covered"),
+        "report 不应显示 covered 行：{text}"
+    );
+}
+
+#[test]
+fn reverted_compact_and_report_append_reverted_to_single_meta_line() {
+    let mut lx = Lx::new();
+    let mut c = checkpoint(2, false);
+    c.start_sequence = 0;
+    c.end_sequence = 7;
+    let mut r = checkpoint(3, false);
+    r.report = true;
+    lx.compact.replace(vec![c, r]);
+    let area = Rect::new(0, 0, 70, 14);
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut cache());
+    let text: String = (area.y..area.bottom())
+        .map(|y| {
+            (area.x..area.right())
+                .map(|x| grid.cell(x, y).ch)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("  ├─ gpt-5 · covered sequence 0–7 · reverted"),
+        "{text}"
+    );
+    assert!(text.contains("  ├─ gpt-5 · reverted"), "{text}");
 }

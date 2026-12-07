@@ -80,16 +80,29 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
     let drawn = render(&mut grid, area, &lx, 0, &mut pane_cache);
     assert_eq!(drawn, layout(area, &lx, &mut pane_cache).total_rows);
     let text = rows_text(&grid, area).join("\n");
-    assert!(text.contains("◆ Working directory"), "{text}");
-    assert!(!text.contains("Working directory x"), "{text}");
-    assert!(text.contains(&format!("cwd: {exp_c} · ")), "{text}");
+    let time_label = crate::platform::local_time_label(1_761_300_002_000);
     assert!(
-        text.contains(&format!("switched {exp_a} -> {exp_c}")),
+        text.contains(&format!("◆ Working directory · {time_label}")),
         "{text}"
     );
+    assert!(!text.contains("Working directory x"), "{text}");
+    assert!(!text.contains("cwd: "), "不再重复显示 cwd: 行：{text}");
+    assert!(text.contains(&format!("  ├─ {exp_a} → {exp_c}")), "{text}");
     assert!(!text.contains(&exp_b), "连续合并只显示首尾单跳：{text}");
     assert!(text.contains("more line"), "默认折叠保留预览: {text}");
     assert!(!text.contains("line 5"), "折叠态隐藏超限行: {text}");
+
+    let header_y = rows_text(&grid, area)
+        .iter()
+        .position(|line| line.starts_with("◆ Working directory"))
+        .expect("header row") as u16;
+    assert_eq!(grid.cell(area.x, area.y + header_y).style, style::accent());
+    let dot_x = area.x + "◆ Working directory".chars().count() as u16 + 1;
+    assert_eq!(grid.cell(dot_x, area.y + header_y).style, style::muted());
+    assert_eq!(
+        grid.cell(area.x + 2, area.y + header_y + 1).style,
+        style::chat_notice_connector()
+    );
 
     let hit_y = (area.y..area.bottom())
         .find(|y| {
@@ -185,8 +198,8 @@ fn tool_source_cwd_switches_are_skipped_and_split_user_coalescing() {
         !text.contains("Working directory x"),
         "不得跨 Tool 合并: {text}"
     );
-    assert!(text.contains("switched /ws/a -> /ws/b"), "{text}");
-    assert!(text.contains("switched /ws/c -> /ws/d"), "{text}");
+    assert!(text.contains("  ├─ /ws/a → /ws/b"), "{text}");
+    assert!(text.contains("  ├─ /ws/c → /ws/d"), "{text}");
     assert!(
         !text.contains("Tool secret"),
         "Tool 记录正文不得泄露到系统卡: {text}"

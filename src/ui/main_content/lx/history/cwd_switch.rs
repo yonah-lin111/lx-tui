@@ -2,8 +2,8 @@
 //!
 //! 系统事件步骤卡片（与 [`super::compact`] / [`super::model_switch`] /
 //! [`super::permission_switch`] 共用 [`super::system_event::SystemCard`]）：
-//! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Working directory`（accent）；
-//! - 元信息默认可见：目标路径/时间、单跳跃迁摘要（`switched ~/a -> ~/c`）；
+//! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Working directory · HH:MM`（标题 `accent`，时间 `muted`）；
+//! - 元信息默认可见：去重合并为单行 `<from> → <to>`（如 `~/projects/lx-tui → ~/projects/opencode-v2`）；
 //! - 正文为注入的 `<system-update>` 文本（折叠 / 展开同工具输出与权限切换卡片）。
 
 use crate::app::state::CwdSwitchNoticeView;
@@ -14,16 +14,18 @@ use crate::ui::{style, text};
 
 use super::system_event::{SystemCard, body_width};
 
-/// 单跳跃迁摘要（元信息，不随正文折叠）：`switched A -> B`。
+/// 单行跃迁摘要（元信息，不随正文折叠）：`<from> → <to>`。
 fn transition_line(slice: &[CwdSwitchNoticeView]) -> String {
     let (Some(first), Some(last)) = (slice.first(), slice.last()) else {
         return String::new();
     };
-    format!(
-        "switched {} -> {}",
-        first.abbreviated_from(),
-        last.abbreviated_to()
-    )
+    let from = first.abbreviated_from();
+    let to = last.abbreviated_to();
+    if from.trim().is_empty() {
+        format!("→ {to}")
+    } else {
+        format!("{from} → {to}")
+    }
 }
 
 /// 最后一次注入的工作目录切换提示词（正文折叠项）。
@@ -37,14 +39,20 @@ fn injected_prompt(slice: &[CwdSwitchNoticeView]) -> &str {
 /// 卡片（折叠 / 展开同一构造器）。
 pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -> SystemCard {
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
-    let header = vec![Segment::new(
+    let mut header = vec![Segment::new(
         format!("{mark}{}", title(slice.len())),
         style::accent(),
     )];
-    let meta = vec![
-        Node::text(head_line(slice), style::muted()),
-        Node::text(transition_line(slice), style::muted()),
-    ];
+    if let Some(last) = slice.last() {
+        let time_label = crate::platform::local_time_label(last.created_at_ms);
+        header.push(Segment::new(format!(" · {time_label}"), style::muted()));
+    }
+    let transition = transition_line(slice);
+    let meta = if transition.is_empty() {
+        Vec::new()
+    } else {
+        vec![Node::text(transition, style::muted())]
+    };
     let prompt = super::tool::muted_markdown_lines(injected_prompt(slice), body_width(width));
     SystemCard::new(width, header, meta, prompt, expanded)
 }
@@ -52,15 +60,4 @@ pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -
 /// 标题（连续多条合并也只显示 `Working directory`）。
 pub(super) fn title(_count: usize) -> String {
     text::LX_CWD_SWITCH_NOTICE_TITLE.to_string()
-}
-
-/// 目标工作目录与时间。
-pub(super) fn head_line(slice: &[CwdSwitchNoticeView]) -> String {
-    let Some(last) = slice.last() else {
-        return String::new();
-    };
-    text::cwd_switch_notice_head(
-        &last.abbreviated_to(),
-        &crate::platform::local_time_label(last.created_at_ms),
-    )
 }

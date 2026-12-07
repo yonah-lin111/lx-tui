@@ -26,16 +26,9 @@ pub(super) fn build(card: &MessageUsageCardView, width: u16, expanded: bool) -> 
     let snap = &card.snapshot;
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let time_label = crate::platform::local_time_label(card.created_at_ms);
-    let total_cost = fmt_cost(&snap.total);
-    let cost_style = if snap.total.priced_requests > 0 {
-        style::text()
-    } else {
-        style::muted()
-    };
     let header = vec![
         Segment::new(format!("{mark}{}", text::LX_USAGE_TITLE), style::accent()),
-        Segment::new(format!(" · {time_label} · "), style::muted()),
-        Segment::new(total_cost, cost_style),
+        Segment::new(format!(" · {time_label}"), style::muted()),
     ];
 
     let inner_width = body_width(width);

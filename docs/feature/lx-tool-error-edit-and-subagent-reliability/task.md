@@ -233,11 +233,11 @@
 - [x] 更新并新增单元测试与回归验证。
 
 ### 7.4 `◆` 系统事件全家族重构
-- [ ] `src/ui/main_content/lx/history/usage.rs`：`◆ Usage · HH:MM` 去掉标题白字费用，保留 `├─` 精简核心指标与 `└─` 5 行可折叠表格。
-- [ ] `src/ui/main_content/lx/history/model_switch.rs`、`permission_switch.rs`、`cwd_switch.rs`：标题带 `· HH:MM`，`├─` 去重合并为单行 `A → B`（Model 括号附 `(sources)`）+ `└─` 可折叠 `<system-update>`。
-- [ ] `src/ui/main_content/lx/history/compact.rs` & `recap.rs`：时间挪至标题，运行中 `◇ Compacting context... · 3s` 整行橙黄。
-- [ ] `src/ui/main_content/lx/history/hook_event.rs`：单卡 `◆ Hook <status> · <Event> · <dur>` + `├─ <target> (<source>, <type>)`；合并组头恒青色、仅异常条目正文标红/黄、智能 `│` 分隔。
-- [ ] 更新并新增系统事件卡单元测试与回归验证。
+- [x] `src/ui/main_content/lx/history/usage.rs`：`◆ Usage · HH:MM` 去掉标题白字费用，保留 `├─` 精简核心指标与 `└─` 5 行可折叠表格。
+- [x] `src/ui/main_content/lx/history/model_switch.rs`、`permission_switch.rs`、`cwd_switch.rs`：标题带 `· HH:MM`，`├─` 去重合并为单行 `A → B`（Model 括号附 `(sources)`）+ `└─` 可折叠 `<system-update>`。
+- [x] `src/ui/main_content/lx/history/compact.rs` & `recap.rs`：时间挪至标题，运行中 `◇ Compacting context... · 3s` 整行橙黄。
+- [x] `src/ui/main_content/lx/history/hook_event.rs`：单卡 `◆ Hook <status> · <Event> · <dur>` + `├─ <target> (<source>, <type>)`；合并组头恒青色、仅异常条目正文标红/黄、智能 `│` 分隔。
+- [x] 更新并新增系统事件卡单元测试与回归验证。
 
 ### 7.5 端到端 PTY 集成测试更新与全量校验
 - [ ] 扩充 `tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`，新增/更新 PTY 单元格配色与树体文案断言（覆盖 `spawn_agent` 冻结绿、`cancelled` 暗灰、单行紧排 vs 多行 `│`、`read`/`search`/`edit`/`command`/`mcp`/`wait_agent`/`list_agents`/`◆ Usage`/`◆ Hooks`）。

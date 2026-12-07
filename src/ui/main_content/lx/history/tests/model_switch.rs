@@ -59,8 +59,8 @@ fn model_switch_keeps_meta_and_folds_prompt() {
     let mut grid = Grid::new(area);
     let drawn = render(&mut grid, area, &lx, 0, &mut cache());
     assert_eq!(drawn, folded_layout.total_rows);
-    // 标题 + 模型 + 指令源 + 跃迁链 + 提示词预览 2 行 + 剩余行数 + 呼吸行。
-    assert_eq!(folded_layout.total_rows, 8);
+    // 标题 + 单行跃迁元信息 + 提示词预览 2 行 + 剩余行数 + 呼吸行。
+    assert_eq!(folded_layout.total_rows, 6);
     let hit = folded_layout
         .cards
         .first()
@@ -69,25 +69,26 @@ fn model_switch_keeps_meta_and_folds_prompt() {
     assert!(hit.clickable);
     assert_eq!(
         hit.card.y,
-        area.y + 4,
-        "点击面必须从提示词首行开始（标题+三行元信息之后），不是整卡"
+        area.y + 2,
+        "点击面必须从提示词首行开始（标题+单行元信息之后），不是整卡"
     );
     assert_eq!(hit.card.height, 3, "点击面覆盖预览 2 行 + 折叠提示行");
 
+    let time_label = crate::platform::local_time_label(1_700_000_640_000);
     let folded_text: String = rows_text(&grid, area).join("\n");
-    assert!(folded_text.contains("Model switched"), "{folded_text}");
-    assert!(folded_text.contains('◆'), "包含菱形标记：{folded_text}");
     assert!(
-        folded_text.contains("  ├─ model: DeepSeek V4.1 Flash (max)"),
-        "目标模型行挂在 `├─` 下：{folded_text}"
+        folded_text.contains(&format!("◆ Model switched · {time_label}")),
+        "{folded_text}"
     );
     assert!(
-        folded_text.contains("  ├─ instructions: core/model, core/agents_md"),
-        "指令源行默认可见：{folded_text}"
+        !folded_text.contains("model: ") && !folded_text.contains("instructions: "),
+        "不再重复渲染 model:/instructions: 行：{folded_text}"
     );
     assert!(
-        folded_text.contains("  ├─ switched Claude Sonnet 4 (high) -> DeepSeek V4.1 Flash (max)"),
-        "跃迁链默认可见：{folded_text}"
+        folded_text.contains(
+            "  ├─ Claude Sonnet 4 (high) → DeepSeek V4.1 Flash (max) (core/model, core/agents_md)"
+        ),
+        "合并后的单行跃迁元信息默认可见：{folded_text}"
     );
     assert!(
         folded_text.contains("  └─ Your Model"),
@@ -101,6 +102,9 @@ fn model_switch_keeps_meta_and_folds_prompt() {
         !folded_text.contains("Line six"),
         "折叠态不绘制预算之外的正文：{folded_text}"
     );
+    assert_eq!(grid.cell(0, area.y).style, style::accent());
+    let dot_x = "◆ Model switched".chars().count() as u16 + 1;
+    assert_eq!(grid.cell(dot_x, area.y).style, style::muted());
 
     // 点击/切换展开后铺开全部提示词
     assert!(lx.model_switch.toggle("msw-2"));
@@ -113,7 +117,9 @@ fn model_switch_keeps_meta_and_folds_prompt() {
     let expanded = rows_text(&grid2, area);
     let expanded_text = expanded.join("\n");
     assert!(
-        expanded_text.contains("switched Claude Sonnet 4 (high) -> DeepSeek V4.1 Flash (max)"),
+        expanded_text.contains(
+            "Claude Sonnet 4 (high) → DeepSeek V4.1 Flash (max) (core/model, core/agents_md)"
+        ),
         "{expanded_text}"
     );
     assert!(expanded_text.contains("Line six"), "{expanded_text}");
@@ -125,7 +131,7 @@ fn model_switch_keeps_meta_and_folds_prompt() {
     // 跃迁链是元信息（`├─`），提示词正文才是可折叠内容（`└─`）
     let transition_row = expanded
         .iter()
-        .position(|line| line.contains("switched Claude Sonnet 4 (high)"))
+        .position(|line| line.contains("Claude Sonnet 4 (high) → DeepSeek V4.1 Flash (max)"))
         .expect("transition row");
     assert!(
         expanded[transition_row].starts_with(text::agent::TREE_BRANCH),
@@ -190,7 +196,7 @@ fn expanded_renders_prompt_tree_and_indented_muted_markdown() {
     let lines = rows_text(&grid, area);
     let transition_row = lines
         .iter()
-        .position(|line| line.contains("switched Claude Sonnet 4 (high)"))
+        .position(|line| line.contains("Claude Sonnet 4 (high) →"))
         .expect("transition row");
     assert!(
         lines[transition_row].starts_with(text::agent::TREE_BRANCH),
@@ -336,12 +342,10 @@ fn consecutive_switches_merge_into_xn_and_keep_expanded_and_chain() {
         "连续切换合并标题不带 xN：{text}"
     );
     assert!(
-        text.contains("instructions: core/model, core/agents_md, core/reasoning_effort"),
-        "描述行必须汇总区间内去重保序的全部指令源：{text}"
-    );
-    assert!(
-        text.contains("switched Claude Sonnet 4 (high) -> Claude Sonnet 4 (high)"),
-        "回环切换保留卡片并显示首尾单跳 a -> a：{text}"
+        text.contains(
+            "Claude Sonnet 4 (high) → Claude Sonnet 4 (high) (core/model, core/agents_md, core/reasoning_effort)"
+        ),
+        "回环切换保留卡片并显示首尾单跳 a → a 及合并指令源：{text}"
     );
     assert!(
         !text.contains("GPT-5 (medium)"),
@@ -389,7 +393,9 @@ fn consecutive_model_switches_coalesce_into_x_count() {
         "连续切换合并标题不带 xN：{text}"
     );
     assert!(
-        text.contains("switched Claude Sonnet 4 (high) -> DeepSeek V4.1 Flash (max)"),
+        text.contains(
+            "Claude Sonnet 4 (high) → DeepSeek V4.1 Flash (max) (core/model, core/agents_md)"
+        ),
         "合并后首行应只显示首尾单跳：{text}"
     );
     assert!(
@@ -457,4 +463,62 @@ fn pending_model_switch_does_not_render_card_in_history_timeline() {
     assert_eq!(drawn, 0, "仅存在 pending 时历史区不应绘制任何模型切换卡片");
     let text = rows_text(&grid, area).join("\n");
     assert!(!text.contains("Model switched"), "{text}");
+}
+
+#[test]
+fn model_switch_variant_only_and_missing_from_render_cleanly() {
+    let mut lx = Lx::new();
+    let mut variant_only = switch_view(
+        1,
+        "GPT-5 (medium)",
+        "openai",
+        "gpt-5",
+        Some("high"),
+        "GPT-5",
+    );
+    variant_only.from_provider = Some("openai".into());
+    variant_only.from_model = Some("gpt-5".into());
+    variant_only.from_variant = Some("medium".into());
+    variant_only.updated_sources.clear();
+    variant_only.injected_prompt.clear();
+
+    let mut missing_from = switch_view(2, "", "openai", "gpt-5", Some("high"), "GPT-5");
+    missing_from.from_label = None;
+    missing_from.from_provider = None;
+    missing_from.from_model = None;
+    missing_from.updated_sources.clear();
+    missing_from.injected_prompt.clear();
+
+    // Separate by placing a message between them so they render as two cards.
+    let mut msg = message("assistant", "complete", vec![text_part("mid")]);
+    msg.sequence = 1;
+    variant_only.sequence = 0;
+    missing_from.sequence = 2;
+    lx.chat.messages.push(msg);
+    lx.model_switch.replace(vec![variant_only, missing_from]);
+
+    let area = Rect::new(0, 0, 100, 14);
+    let mut grid = Grid::new(area);
+    render(&mut grid, area, &lx, 0, &mut cache());
+    let text = rows_text(&grid, area).join("\n");
+    assert!(
+        text.contains("  └─ GPT-5 (medium) → GPT-5 (high)"),
+        "{text}"
+    );
+    assert!(text.contains("  └─ → GPT-5 (high)"), "{text}");
+    assert!(
+        !text.contains("()"),
+        "empty sources must not add (): {text}"
+    );
+    assert!(
+        !text.contains("variant: ") && !text.contains("model: "),
+        "{text}"
+    );
+    assert_eq!(grid.cell(0, area.y).style, style::accent());
+    let dot_x = "◆ Model switched".chars().count() as u16 + 1;
+    assert_eq!(grid.cell(dot_x, area.y).style, style::muted());
+    assert_eq!(
+        grid.cell(2, area.y + 1).style,
+        style::chat_notice_connector()
+    );
 }
