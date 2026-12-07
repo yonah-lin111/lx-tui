@@ -51,8 +51,8 @@
 
 **文件：** `src/app/update/prompt/mod.rs`
 
-- [ ] **1.1** 将 `displayed_workspace_cwd` / `workspace_cwd`（L394-404）重命名并改写为 `displayed_workspace_key` / `workspace_persistence_key`，底层调用 `workspace.persistence_key().map(Path::to_path_buf)`。
-- [ ] **1.2** 修改 `apply_prompt_tree`（L206-218），将直接读取 `workspace.cwd.clone()` 改为 `workspace_persistence_key(state, workspace)`。
+- [x] **1.1** 将 `displayed_workspace_cwd` / `workspace_cwd`（L394-404）重命名并改写为 `displayed_workspace_key` / `workspace_persistence_key`，底层调用 `workspace.persistence_key().map(Path::to_path_buf)`。
+- [x] **1.2** 修改 `apply_prompt_tree`（L206-218），将直接读取 `workspace.cwd.clone()` 改为 `workspace_persistence_key(state, workspace)`。
 
 **关键代码：**
 
