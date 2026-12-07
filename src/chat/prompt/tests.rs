@@ -594,3 +594,44 @@ fn prompt_parts_follow_the_frozen_order() {
             && background < compact
     );
 }
+
+#[test]
+fn render_tail_for_subagent_prioritizes_mcp_before_instructions_and_skills() {
+    let parts = PromptParts {
+        model_identity: Some("# Your Model\n- Name: Gemini"),
+        environment: Some("<env/>"),
+        instructions: Some(
+            "# AGENTS.md instructions for /work\n\n<INSTRUCTIONS>\nRule\n</INSTRUCTIONS>",
+        ),
+        skills: Some("## Skills\n- lx-guide: help"),
+        mcp: Some("## MCP servers\n### codegraph"),
+        compact: None,
+    };
+    let rendered = parts.render_tail_for_subagent();
+    let identity = rendered.find("# Your Model").expect("identity");
+    let mcp = rendered.find("## MCP servers").expect("mcp");
+    let instructions = rendered
+        .find("# AGENTS.md instructions")
+        .expect("instructions");
+    let skills = rendered.find("## Skills").expect("skills");
+    let env = rendered.find("<env/>").expect("env");
+    assert!(
+        identity < mcp && mcp < instructions && instructions < skills && skills < env,
+        "unexpected subagent tail order:\n{rendered}"
+    );
+
+    // 空白段与未提供段应被干净省略，且不会现场采集环境快照。
+    let minimal = PromptParts {
+        model_identity: Some("   "),
+        environment: None,
+        instructions: Some(""),
+        skills: Some("## Skills\n- pdf"),
+        mcp: Some("## MCP servers\n### codegraph"),
+        compact: None,
+    }
+    .render_tail_for_subagent();
+    assert_eq!(minimal, "## MCP servers\n### codegraph\n\n## Skills\n- pdf");
+    assert!(!minimal.contains("<environment_context"));
+
+    assert_eq!(PromptParts::default().render_tail_for_subagent(), "");
+}

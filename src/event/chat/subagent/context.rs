@@ -262,7 +262,12 @@ pub(crate) fn capture_child_prompt_inputs_with_sandbox(
         } else {
             &empty
         };
-        super::super::mcp::snapshot_for_turn_with_disabled(persistence, Some(workspace), disabled)
+        super::super::mcp::snapshot_for_cwd_or_workspace_with_disabled(
+            persistence,
+            Some(cwd),
+            Some(workspace),
+            disabled,
+        )
     } else {
         Arc::new(crate::mcp::McpToolSnapshot::default())
     };

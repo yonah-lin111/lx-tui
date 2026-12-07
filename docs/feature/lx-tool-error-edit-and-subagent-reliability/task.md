@@ -167,26 +167,26 @@
 ## Phase 5：需求四 —— Subagent 提示词分层叠加与 MCP 优先调用优化
 
 ### 5.1 提示词分层叠加、MCP 优先引导与段落权重前置
-- [ ] 修改 `src/chat/agent/prompts.rs`（当前 254 行）：
+- [x] 修改 `src/chat/agent/prompts.rs`（当前 254 行）：
   - `compose_subagent_prompt_with_capabilities` 改为**基座 + 自定义角色分层叠加**（始终保留 `role.system_prompt()`，非空 `custom_prompt` 作为 `# Role Instructions` 追加在其后）；
   - 更新 `EXPLORER_PROMPT`（英文）：在 `# How you work` 首位加入明确的工具选择指引——当本轮已连接代码检索/知识图谱类 MCP 工具（见 `## MCP servers` 与 `mcp__*` 工具声明）时，优先用它们查找符号、调用链与受影响文件，避免无目标地逐文件循环 `read`；仅在需要查看具体实现行范围或非索引文件时再 `read`，且禁止重复读取相同范围；
   - 更新 `EXECUTOR_PROMPT`（英文）：补充跨模块改动前优先用已连接代码检索 MCP 确认调用面与影响半径。
-- [ ] 修改 `src/chat/prompt.rs`（当前 637 行）：
+- [x] 修改 `src/chat/prompt.rs`（当前 637 行）：
   - 新增 `PromptParts::render_tail_for_subagent(&self) -> String`，将 `## MCP servers` 排在 `AGENTS.md` 与 `## Skills` 之前（`# Your Model` → `## MCP servers` → `instructions` → `## Skills`），降低被 1900 UTF-16 切分埋没到弱注意区的影响。
 
 ### 5.2 MCP 冷启动短等 / 父快照复用与 Worktree `child_cwd` 对齐
-- [ ] 修改 `src/event/chat/mcp.rs`（当前 169 行）：
+- [x] 修改 `src/event/chat/mcp.rs`（当前 169 行）：
   - 新增 `snapshot_for_turn_with_wait`：若 `cached_snapshot` 为空且存在已配置的启用 server 正在预热，有界短等（如上限 1500ms，支持 cancel 中断）再读快照，大幅减少首轮冷启动 0 MCP 工具现象。
-- [ ] 修改 `src/event/chat/subagent/context.rs`（当前 975 行，严控 ≤ 995 行）与 `src/chat/agent/exec/subagent/context.rs`（628 行）：
+- [x] 修改 `src/event/chat/subagent/context.rs`（当前 975 行，严控 ≤ 995 行）与 `src/chat/agent/exec/subagent/context.rs`（628 行）：
   - 子代理获取 MCP 快照时优先按有效 `child_cwd`（worktree 存在项目 `.mcp.json` 或已预热根时）解析，无则回退父 `workspace`；若父会话当前已有非空就绪快照且 server 集合匹配，直接零等待复用；
   - 确认子代理 `<environment_context>` 携带准确有效 `cwd`，并在 `spawn_agent` 描述中提示主 Agent 委派时说明目标目录/worktree 即可、无需重复粘贴系统提示。
 
 ### 5.3 Phase 5 单元测试与验证
-- [ ] 补充单元测试（`src/chat/agent/prompts.rs`、`src/chat/prompt.rs`、`src/event/chat/mcp.rs`）：
+- [x] 补充单元测试（`src/chat/agent/prompts.rs`、`src/chat/prompt.rs`、`src/event/chat/mcp.rs`）：
   - 验证自定义 `systemPrompt` 与基座 `EXECUTOR_PROMPT`/`EXPLORER_PROMPT` 分层共存而非覆盖；
   - 验证 `render_tail_for_subagent` 中 `## MCP servers` 位于 `## Skills` 之前；
   - 验证 `EXPLORER_PROMPT` 与 `EXECUTOR_PROMPT` 均为全英文且包含 MCP 优先检索引导。
-- [ ] 运行定向验证：`cargo test --lib -- chat::agent::prompts chat::prompt event::chat::mcp`
+- [x] 运行定向验证：`cargo test --lib -- chat::agent::prompts chat::prompt event::chat::mcp`
 
 ---
 

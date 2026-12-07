@@ -544,13 +544,23 @@ pub struct PromptParts<'a> {
 }
 
 impl PromptParts<'_> {
-    /// 模型身份 + 环境 + instructions + skills + mcp 五段的拼接（子 agent 与主 agent 共用）。
+    /// 模型身份 + 环境 + instructions + skills + mcp 五段的拼接（主 agent 默认顺序）。
     pub fn render_tail(&self) -> String {
         self.render_tail_with(true)
     }
 
     /// 子 agent 不现场采集环境：None 就是「没有环境快照」。
     pub fn render_tail_with(&self, capture_environment: bool) -> String {
+        self.render_tail_ordered(capture_environment, false)
+    }
+
+    /// 子 agent 专用尾部拼接：将 `## MCP servers` 提前至 `AGENTS.md` 与 `## Skills` 之前，
+    /// 避免在 1900 UTF-16 切分后被埋没到 `<system-instructions>` 末尾弱注意区。
+    pub fn render_tail_for_subagent(&self) -> String {
+        self.render_tail_ordered(false, true)
+    }
+
+    fn render_tail_ordered(&self, capture_environment: bool, mcp_first: bool) -> String {
         let environment = self.environment.map(str::to_string).unwrap_or_else(|| {
             if !capture_environment {
                 return String::new();
@@ -562,8 +572,13 @@ impl PromptParts<'_> {
         if let Some(identity) = self.model_identity.filter(|text| !text.trim().is_empty()) {
             sections.push(identity);
         }
+        let middle = if mcp_first {
+            [self.mcp, self.instructions, self.skills]
+        } else {
+            [self.instructions, self.skills, self.mcp]
+        };
         // 稳定段在前、环境快照在后：同一进程内环境不变时前缀字节逐字节一致。
-        for section in [self.instructions, self.skills, self.mcp] {
+        for section in middle {
             if let Some(section) = section.filter(|text| !text.trim().is_empty()) {
                 sections.push(section);
             }
