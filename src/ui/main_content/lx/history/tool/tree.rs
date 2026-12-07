@@ -135,6 +135,11 @@ pub(crate) struct Row {
 }
 
 impl Row {
+    /// 当前行所属逻辑节点下标（提示行/分隔行为 `None`）。
+    pub(super) fn node_index(&self) -> Option<usize> {
+        self.node
+    }
+
     /// 合并组内相邻调用之间的竖线分隔行（`  │  `）。
     pub(crate) fn connector_spacer() -> Self {
         Self {
@@ -530,15 +535,24 @@ pub(crate) fn append_status_styled(
     else {
         return;
     };
-    let used = UnicodeWidthStr::width(row.prefix)
-        .saturating_add(row.segments.iter().map(Segment::cols).sum::<usize>());
+    let content_cols: usize = row.segments.iter().map(Segment::cols).sum();
+    let used = UnicodeWidthStr::width(row.prefix).saturating_add(content_cols);
     let available = usize::from(width).saturating_sub(used);
-    let sep_width = UnicodeWidthStr::width(text::LX_CHAT_TOOL_STATUS_SEP);
+    let needs_sep = content_cols > 0;
+    let sep_width = if needs_sep {
+        UnicodeWidthStr::width(text::LX_CHAT_TOOL_STATUS_SEP)
+    } else {
+        0
+    };
     let min_status_cols = UnicodeWidthStr::width(status.as_str()).min(2);
     if available < sep_width.saturating_add(min_status_cols) {
         return;
     }
-    let tail = format!("{}{status}", text::LX_CHAT_TOOL_STATUS_SEP);
+    let tail = if needs_sep {
+        format!("{}{status}", text::LX_CHAT_TOOL_STATUS_SEP)
+    } else {
+        status
+    };
     let tail = truncate_with_ellipsis(&tail, available);
     if !tail.is_empty() {
         row.segments.push(Segment::new(tail, status_style));

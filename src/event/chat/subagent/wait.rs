@@ -529,6 +529,7 @@ fn settle_wait_with_state(
             status,
             stopped_by_user: streams.user_stopped.contains(target),
             report,
+            progress: None,
         });
     }
     let running_progress = collect_running_progress(streams, targets, crate::db::now_ms());
@@ -545,6 +546,13 @@ fn settle_wait_with_state(
                 timed_out,
                 "wait_agent settled with running subagent progress"
             );
+            if let Some(view) = agents.iter_mut().find(|a| a.agent_id == progress.agent_id) {
+                view.progress = Some(crate::chat::agent::RunningAgentProgress {
+                    tool_steps: progress.tool_steps,
+                    last_tool: progress.last_tool.clone(),
+                    elapsed_ms: progress.elapsed_ms,
+                });
+            }
         }
     }
     Ok(SubagentOutcome::Waited {

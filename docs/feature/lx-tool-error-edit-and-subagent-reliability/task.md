@@ -239,6 +239,25 @@
 - [x] `src/ui/main_content/lx/history/hook_event.rs`：单卡 `◆ Hook <status> · <Event> · <dur>` + `├─ <target> (<source>, <type>)`；合并组头恒青色、仅异常条目正文标红/黄、智能 `│` 分隔。
 - [x] 更新并新增系统事件卡单元测试与回归验证。
 
-### 7.5 端到端 PTY 集成测试更新与全量校验
+### 7.5 端到端 PTY 集成测试更新与增补打磨
 - [x] 扩充 `tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`，新增/更新 PTY 单元格配色与树体文案断言（覆盖 `spawn_agent` 冻结绿、`cancelled` 暗灰、单行紧排 vs 多行 `│`、`read`/`search`/`edit`/`command`/`mcp`/`wait_agent`/`list_agents`/`◆ Usage`/`◆ Hooks`），并同步更新 `tests/lx_message_ux_and_wait_filtering_verify.rs` 的 `A → B` 与 `All subagents`/`All external agents` 断言。
+- [x] 统一 `spawn_agent` 模型展示为 `(model#effort)` / `(model)`（去供应商前缀与 `effort:` 前缀，新增 `short_model_name` / `normalize_spawn_model_label`，并在 `SubagentRun` 刷新路径自动回填历史会话模型）。
+- [x] 为 `■ Change directory` 与 `◆ Working directory` / `◆ Model switched` / `◆ Permission switched` 的切换箭头 `→` 统一应用 `style::accent()`（青色独立强调）。
 - [x] 执行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build --bin lx --bin lxc`、`ui::main_content::lx` + `hybrid_view` 1062/1062 单测、以及两套 PTY E2E 测试（8/8 + 8/8），更新 `verification.md`。
+
+---
+
+## Phase 8：Code Review 修复（按 `review.md` `P0 → P3` 顺序执行）
+
+- [x] **P0-1**：子代理 `cancel_for_session_inner` / `interrupt` / `close` 补齐 `root_session` 隔离守卫，杜绝跨会话同名 `agent_path` 误杀，并补单测。
+- [x] **P0-2**：`apply_patch` 对带 `line_hint` 的 unified diff 纯插入块（`@@ -a,0 +b,c @@`）拒绝静默追加文件尾，返回 `PatchContextMismatch` 要求上下文锚点，并补单测。
+- [x] **P1-1**：`wait_agent` 超时/提前唤醒将仍在运行子代理的实时进度（`tool_steps`、`last_tool`、`elapsed_ms`）透传至 `AgentStatusView`、JSON 与工具输出文本（TUI + `exec` 双路径），并补单测。
+- [x] **P1-2**：接入 MCP 冷启动有界短等 `snapshot_for_manager_with_wait`（`COLD_START_WAIT_BUDGET = 1500ms`，主回合与子代理异步启动不阻塞 UI 事件循环），补齐 `TurnContext::append_mcp_snapshot` 与 `LocalToolExecutor::set_mcp_snapshot`。
+- [x] **P1-3**：收窄启动恢复核销待投递报告条件（仅限本次确认为孤儿流/孤儿子代理的父会话），避免误清存活空闲 TUI 实例的实时待投递报告，并补回归测试。
+- [x] **P1-4**：递增 `PROMPT_VERSION` 至 `"lx-24"`，同步修正 `LX_SYSTEM_PROMPT` / `EXECUTOR_PROMPT` 与模型族双编辑表面（`edit` / `apply_patch`）的措辞及单测。
+- [x] **P1-5**：统一 `RecapRunning` 运行态为整行橙黄 + 窄屏折行（对齐 `Compacting context...` / `Hook running`），并补单测。
+- [x] **P1-6**：为 `file_diff::body_cols` 补齐 `last: bool` 参数修复合并组末项左侧空白列命中区偏移。
+- [x] **P1-7**：在 `tool_signature.rs` 补充哈希 `HybridToolDetailView::message`，避免 `hybrid_agent` `send` 缓存不失效。
+- [x] **P1-8**：拆分 `src/db/chat/subagent.rs`（884 行 ≤ 1000）与 `src/db/chat/subagent/tests.rs`（1417 行 ≤ 1500）回归 `AGENTS.md` 行数红线。
+- [x] **P2-1 ~ P2-6**：修复 `@@ -a,b +c,d @@ <xfuncname>` 软锚点回退、`appended_tail` 不污染 `line_delta`、`ChatRequest::declared_tools` 模型族路由、`exec` 子代理 panic RAII 守卫 + OAuth 刷新 + `set_cwd` MCP 刷新、Gemini 429 响应体 `retryDelay` 解析、以及 UI 极窄宽度与空错误兜底（`web_search` / `hook_event` / `file_summary`）。
+- [x] **P3-1 ~ P3-2**：清理 `locate.rs` 不可达分支、`replay.rs` `strip_ui_diff_json` 补 `"apply_patch"`，并刷新 `review.md`、`verification.md` 与 `docs/standards/tui-design-requirements.md`。

@@ -244,48 +244,33 @@ pub(super) fn layout_with_group(
             style::agent_step_detail(),
         )]));
     }
-    let mut queries_layout = queries.as_ref().map(|section| {
-        if nested_result && result.is_some() {
-            tree::layout_in_group_final(std::slice::from_ref(section), width, 1, last)
-        } else {
-            tree::layout(std::slice::from_ref(section), width)
-        }
-    });
-    let mut result_layout = result.as_ref().map(|section| {
-        if nested_result {
-            tree::layout_in_group_final(std::slice::from_ref(section), width, 0, last)
-        } else {
-            tree::layout(std::slice::from_ref(section), width)
-        }
-    });
+    let has_queries = queries.is_some();
+    let sections: Vec<Section> = queries.into_iter().chain(result).collect();
+    let mut layout = if in_group {
+        tree::layout_in_group_final(&sections, width, 1, last)
+    } else {
+        tree::layout(&sections, width)
+    };
     if in_group {
         // 状态与耗时已内联在查询行内，传 `None` 避免重复追加。
-        if let Some(layout) = queries_layout
-            .as_mut()
-            .filter(|layout| !layout.rows.is_empty())
-        {
-            tree::decorate_group_call(&mut layout.rows, call, None, width);
-        } else if let Some(layout) = result_layout.as_mut() {
-            tree::decorate_group_call(&mut layout.rows, call, None, width);
+        tree::decorate_group_call(&mut layout.rows, call, None, width);
+    }
+    let all_cols = layout.row_cols();
+    let mut queries_rows = 0usize;
+    let mut queries_cols = Vec::new();
+    let mut result_rows = 0usize;
+    let mut result_cols = Vec::new();
+    for (row, cols) in layout.rows.iter().zip(all_cols) {
+        if has_queries && row.node_index() == Some(0) {
+            queries_rows += 1;
+            queries_cols.push(cols);
+        } else {
+            result_rows += 1;
+            result_cols.push(cols);
         }
     }
-    let queries_rows = queries_layout
-        .as_ref()
-        .map_or(0, |layout| layout.rows.len());
-    let result_rows = result_layout.as_ref().map_or(0, |layout| layout.rows.len());
-    let queries_cols = queries_layout
-        .map(|layout| layout.row_cols())
-        .unwrap_or_default();
-    let result_cols = result_layout
-        .map(|layout| layout.row_cols())
-        .unwrap_or_default();
-    let sections: Vec<Section> = queries.into_iter().chain(result).collect();
     WebSearchLayout {
-        layout: if in_group {
-            tree::layout_in_group_final(&sections, width, 1, last)
-        } else {
-            tree::layout(&sections, width)
-        },
+        layout,
         queries_rows,
         result_rows,
         queries_cols,
@@ -405,8 +390,7 @@ pub(super) fn draw_body(
     if rect.width == 0 {
         return;
     }
-    let mut layout = layout_with_group(call, view, rect.width, folds, true, last).layout;
-    tree::decorate_group_call(&mut layout.rows, call, None, rect.width);
+    let layout = layout_with_group(call, view, rect.width, folds, true, last).layout;
     tree::draw(grid, rect, scroll, row_index, &layout.rows);
 }
 

@@ -254,11 +254,11 @@ fn interrupted_header_is_yellow_and_detail_shows_target_and_reason() {
     let bare_with_path = tool_call("edit", ToolStatus::Interrupted, Some(edit_summary()), None);
     assert_eq!(detail_text(&bare_with_path, 80), "  └─ src/app/state.rs");
 
-    // 无 error 且无 path：保留空收口前缀。
+    // 无 error 且无 path：回退展示状态标签，不再留下空收口前缀。
     let bare = tool_call("edit", ToolStatus::Interrupted, None, None);
     assert_eq!(
         detail_text(&bare, 80),
-        format!("  {} ", text::agent::MARKER_TREE_LEAF)
+        format!("  {} interrupted", text::agent::MARKER_TREE_LEAF)
     );
 }
 

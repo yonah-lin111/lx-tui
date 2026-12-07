@@ -135,8 +135,9 @@ pub(super) fn body_cols(
     width: u16,
     expanded: bool,
     in_group: bool,
+    last: bool,
 ) -> Vec<Option<(u16, u16)>> {
-    layout_with_group(call, width, expanded, in_group.then_some(false))
+    layout_with_group(call, width, expanded, in_group.then_some(last))
         .iter()
         .map(|row| super::super::text_cols::segment_cols(&row.segments))
         .collect()

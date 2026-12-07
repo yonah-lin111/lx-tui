@@ -506,6 +506,17 @@ pub enum SubagentOutcome {
     },
 }
 
+/// 运行中子代理的实时进度摘要（供 `wait_agent` 超时/早醒返回给主模型）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunningAgentProgress {
+    /// 已执行的工具步数。
+    pub tool_steps: usize,
+    /// 最近一次调用的工具名（无工具调用时为 None）。
+    pub last_tool: Option<String>,
+    /// 本轮已运行时长（毫秒）。
+    pub elapsed_ms: i64,
+}
+
 /// 一个子 agent 的结算视图。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentStatusView {
@@ -525,6 +536,8 @@ pub struct AgentStatusView {
     pub stopped_by_user: bool,
     /// 本次等待结算到的报告正文；未结束或已投递过为 None。
     pub report: Option<String>,
+    /// 目标仍在运行时附带的实时进度摘要（`wait_agent` 超时或单目标失败早醒时填充）。
+    pub progress: Option<RunningAgentProgress>,
 }
 
 impl SubagentOutcome {
@@ -663,6 +676,22 @@ impl SubagentOutcome {
                             }
                             if agent.stopped_by_user {
                                 map.insert("stopped_by_user".into(), Value::Bool(true));
+                            }
+                            if let Some(progress) = &agent.progress {
+                                let mut prog = json!({
+                                    "tool_steps": progress.tool_steps,
+                                    "elapsed_ms": progress.elapsed_ms,
+                                });
+                                if let Some(last_tool) =
+                                    progress.last_tool.as_deref().filter(|s| !s.is_empty())
+                                    && let Some(prog_map) = prog.as_object_mut()
+                                {
+                                    prog_map.insert(
+                                        "last_tool".into(),
+                                        Value::String(last_tool.to_string()),
+                                    );
+                                }
+                                map.insert("progress".into(), prog);
                             }
                         }
                         item
@@ -846,6 +875,18 @@ impl SubagentOutcome {
                             .get("report")
                             .and_then(Value::as_str)
                             .map(str::to_string),
+                        progress: agent.get("progress").and_then(|prog| {
+                            Some(RunningAgentProgress {
+                                tool_steps: usize::try_from(prog.get("tool_steps")?.as_u64()?)
+                                    .ok()?,
+                                last_tool: prog
+                                    .get("last_tool")
+                                    .and_then(Value::as_str)
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_string),
+                                elapsed_ms: prog.get("elapsed_ms")?.as_i64()?,
+                            })
+                        }),
                     });
                 }
                 Some(Self::Waited {

@@ -232,8 +232,13 @@ impl ExecSubagentPool {
         }
     }
 
-    /// 主会话切换工作目录后更新默认继承路径（已在运行的子 agent 保持原路径）。
+    /// 主会话切换工作目录后更新默认继承路径（已在运行的子 agent 保持原路径），
+    /// 并同步切换已缓存的项目级 MCP 快照。
     pub(crate) fn set_cwd(&mut self, cwd: PathBuf) {
+        let refreshed = crate::mcp::global_manager().cached_snapshot(&cwd);
+        if !refreshed.servers().is_empty() || !refreshed.tools().is_empty() {
+            self.mcp_snapshot = refreshed;
+        }
         self.cwd = cwd;
     }
 

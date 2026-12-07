@@ -11,8 +11,8 @@ use crate::chat::client::retry::{
     AttemptMeta, CONNECTION_RETRY_BASE_DELAY, CONNECTION_RETRY_MAX_DELAY, MAX_RETRIES,
     MAX_TIMEOUT_RETRIES, RETRY_AFTER_MAX, RETRY_BASE_DELAY, RETRY_MAX_DELAY, compute_retry_delay,
     effective_max_attempts, has_produced_output, is_terminal_error, is_terminal_http_error,
-    is_transient_code, needs_fresh_client, parse_retry_after, parse_should_retry,
-    should_retry_attempt,
+    is_transient_code, needs_fresh_client, parse_retry_after, parse_retry_after_from_body,
+    parse_should_retry, should_retry_attempt,
 };
 
 fn headers_with(pairs: &[(&str, &str)]) -> HeaderMap {
@@ -474,6 +474,31 @@ fn parse_retry_after_caps_values_at_fifteen_minutes() {
 
     let far_future = headers_with(&[("retry-after", "Wed, 01 Jan 2098 00:00:00 GMT")]);
     assert_eq!(parse_retry_after(&far_future, now), Some(RETRY_AFTER_MAX));
+}
+
+#[test]
+fn parse_retry_after_from_body_extracts_gemini_delay_and_caps() {
+    let gemini_json = r#"{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"38s"}]}}"#;
+    assert_eq!(
+        parse_retry_after_from_body(gemini_json),
+        Some(Duration::from_secs(38))
+    );
+
+    let prose = r#"{"error":{"message":"Quota exceeded. Please retry in 12.5s."}}"#;
+    assert_eq!(
+        parse_retry_after_from_body(prose),
+        Some(Duration::from_secs_f64(12.5))
+    );
+
+    let ms_body = r#"{"retryDelay":"750ms"}"#;
+    assert_eq!(
+        parse_retry_after_from_body(ms_body),
+        Some(Duration::from_millis(750))
+    );
+
+    let huge = r#"{"retryDelay":"999999s"}"#;
+    assert_eq!(parse_retry_after_from_body(huge), Some(RETRY_AFTER_MAX));
+    assert_eq!(parse_retry_after_from_body("no hint here"), None);
 }
 
 #[test]

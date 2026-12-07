@@ -77,8 +77,42 @@ pub(crate) fn snapshot_for_cwd_or_workspace_with_disabled(
 }
 
 /// 异步获取本轮冻结 MCP 快照：若当前缓存为空且存在启用的 server，
+/// 冷启动异步短等预算（仅在同步缓存为空且目标根配置了启用 MCP server 时触发）。
+pub(crate) const COLD_START_WAIT_BUDGET: Duration = Duration::from_millis(1500);
+
+/// 供 `tokio::spawn` 异步启动阶段使用的 MCP 短等上下文（提前在主线程采集非 `Send` 配置）。
+pub(crate) struct PendingMcpWait {
+    pub root: PathBuf,
+    pub servers: Vec<EffectiveServer>,
+    pub disabled: BTreeSet<String>,
+}
+
+/// 若目标根配置了启用 MCP server 且当前缓存快照为空，则返回异步短等上下文。
+pub(crate) fn pending_wait_spec(
+    persistence: &Persistence,
+    root: Option<&Path>,
+    disabled_servers: &BTreeSet<String>,
+) -> Option<PendingMcpWait> {
+    let root = root?;
+    let cached = global_manager()
+        .cached_snapshot(root)
+        .without_servers(disabled_servers);
+    if !cached.servers().is_empty() || !cached.tools().is_empty() {
+        return None;
+    }
+    let servers = effective_for_root(persistence, root);
+    let has_enabled = servers
+        .iter()
+        .any(|server| server.config.enabled && !disabled_servers.contains(&server.name));
+    has_enabled.then(|| PendingMcpWait {
+        root: root.to_path_buf(),
+        servers,
+        disabled: disabled_servers.clone(),
+    })
+}
+
 /// 在 `wait_budget` 上限内有界等待冷启动或进行中预热完成，超时则回退当前缓存。
-#[allow(dead_code)] // 供异步唤醒路径与测试复用，事件循环同步路径禁止阻塞等待。
+#[cfg(test)]
 pub(crate) async fn snapshot_for_turn_with_wait(
     persistence: &Persistence,
     root: Option<&Path>,

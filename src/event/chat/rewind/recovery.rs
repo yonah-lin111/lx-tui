@@ -16,25 +16,28 @@ use super::restore::{apply_image, raw_from_record, verify_identity};
 
 /// 启动入口：扫描并恢复所有可取得 guard 的会话。
 pub fn recover_startup(database: &Database) {
-    // 子 agent 先于普通会话恢复：逐个按 child session guard 隔离，绝不误杀其他存活进程，
-    // 并静默完结孤儿父会话上遗留的未投递旧报告（防止重启后或下一轮结束时幽灵触发）。
-    recover_subagents_and_stale_reports(database);
+    // 子 agent 先于普通会话恢复：逐个按 child session guard 隔离，绝不误杀其他存活进程。
+    let (parents_with_live_children, mut orphaned_parents) =
+        recover_running_subagents_guarded(database);
     let sessions = match database.sessions_needing_recovery() {
         Ok(sessions) => sessions,
         Err(error) => {
             tracing::warn!(%error, "scanning sessions for recovery failed");
+            dismiss_stale_reports_for_orphans(
+                database,
+                &parents_with_live_children,
+                &orphaned_parents,
+            );
             return;
         }
     };
-    if sessions.is_empty() {
-        return;
-    }
     let mut guards = Vec::new();
     let mut guarded = Vec::new();
     for session in sessions {
         match crate::platform::try_lock_session(&session) {
             Ok(Some(guard)) => {
                 guards.push(guard);
+                orphaned_parents.insert(session.clone());
                 guarded.push(session);
             }
             Ok(None) => {
@@ -80,25 +83,35 @@ pub fn recover_startup(database: &Database) {
         Err(error) => tracing::warn!(%error, "recovering interrupted user shells failed"),
     }
     drop(guards);
+    // 仅对本次确实恢复了孤儿流或孤儿子代理、且无存活子代理的父会话核销遗留未投递报告，
+    // 避免误清另一存活空闲 TUI 实例的实时待投递报告（打开历史会话本身已严格静默）。
+    dismiss_stale_reports_for_orphans(database, &parents_with_live_children, &orphaned_parents);
 }
 
-/// 按跨进程 session 锁恢复孤儿 subagent，并静默完结孤儿父会话的历史未投递报告。
-fn recover_subagents_and_stale_reports(database: &Database) {
+/// 按跨进程 child session 锁恢复孤儿 subagent，返回 `(有存活子代理的父会话, 已恢复孤儿子代理的父会话)`。
+fn recover_running_subagents_guarded(
+    database: &Database,
+) -> (
+    std::collections::HashSet<String>,
+    std::collections::HashSet<String>,
+) {
+    let mut parents_with_live_children = std::collections::HashSet::new();
+    let mut recovered_parents = std::collections::HashSet::new();
     let pairs = match database.subagent_sessions_needing_recovery() {
         Ok(pairs) => pairs,
         Err(error) => {
             tracing::warn!(%error, "scanning subagent sessions for recovery failed");
-            return;
+            return (parents_with_live_children, recovered_parents);
         }
     };
     let mut child_guards = Vec::new();
     let mut guarded_children = Vec::new();
-    let mut parents_with_live_children = std::collections::HashSet::new();
     for (parent_session_id, child_session_id) in pairs {
         match crate::platform::try_lock_session(&child_session_id) {
             Ok(Some(guard)) => {
                 child_guards.push(guard);
                 guarded_children.push(child_session_id);
+                recovered_parents.insert(parent_session_id);
             }
             Ok(None) => {
                 tracing::info!(
@@ -126,7 +139,19 @@ fn recover_subagents_and_stale_reports(database: &Database) {
         Ok(_) => {}
         Err(error) => tracing::warn!(%error, "recovering subagents failed"),
     }
+    drop(child_guards);
+    (parents_with_live_children, recovered_parents)
+}
 
+/// 仅对本次确认为孤儿会话（有孤儿流/孤儿工具/孤儿子代理被恢复）的父会话核销遗留未投递报告。
+fn dismiss_stale_reports_for_orphans(
+    database: &Database,
+    parents_with_live_children: &std::collections::HashSet<String>,
+    orphaned_parents: &std::collections::HashSet<String>,
+) {
+    if orphaned_parents.is_empty() {
+        return;
+    }
     let mut parent_guards = Vec::new();
     let mut guarded_parents = Vec::new();
     match database.parent_sessions_with_pending_reports() {
@@ -136,6 +161,13 @@ fn recover_subagents_and_stale_reports(database: &Database) {
                     tracing::info!(
                         %parent,
                         "skipping stale subagent report dismissal: parent has active child in another instance"
+                    );
+                    continue;
+                }
+                if !orphaned_parents.contains(&parent) {
+                    tracing::debug!(
+                        %parent,
+                        "skipping stale subagent report dismissal: parent had no orphaned stream or subagent"
                     );
                     continue;
                 }
@@ -172,7 +204,6 @@ fn recover_subagents_and_stale_reports(database: &Database) {
         Err(error) => tracing::warn!(%error, "dismissing stale pending subagent reports failed"),
     }
     drop(parent_guards);
-    drop(child_guards);
 }
 
 /// 单会话 journal：prepared mutation → 未完成操作 → scope 封口。

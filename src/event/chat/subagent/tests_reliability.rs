@@ -599,3 +599,75 @@ async fn close_agent_immediately_marks_cancelled_in_list_and_shuts_down_child_pr
         "child ProcessManager process {proc_id} must be terminated immediately on close_agent"
     );
 }
+
+#[tokio::test]
+async fn cancel_for_session_does_not_cancel_same_agent_path_in_other_root_session() {
+    let (_fixture, mut state, key, persistence, mut streams, parent) = setup_parent();
+    let SubagentOutcome::Spawned {
+        agent_id: agent_a, ..
+    } = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        Some("c-iso-a"),
+        spawn_op(AgentRole::Explorer, "Session A", "task"),
+    )
+    .await
+    .expect("spawn a")
+    else {
+        panic!("expected spawned");
+    };
+    let SubagentOutcome::Spawned {
+        agent_id: agent_b, ..
+    } = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        Some("c-iso-b"),
+        spawn_op(AgentRole::Explorer, "Session B", "task"),
+    )
+    .await
+    .expect("spawn b")
+    else {
+        panic!("expected spawned");
+    };
+    let child_a = child_of(&streams, &agent_a);
+    let child_b = child_of(&streams, &agent_b);
+    let (cancel_a, rx_a) = tokio::sync::watch::channel(false);
+    let (cancel_b, rx_b) = tokio::sync::watch::channel(false);
+    {
+        let handle_a = streams.subagents.get_mut(&child_a).expect("a");
+        handle_a.cancel = cancel_a;
+        handle_a.agent_path = "/root/turing".into();
+    }
+    {
+        // 将 B 移到另一棵独立 root_session 下且复用同名 `/root/turing`。
+        let handle_b = streams.subagents.get_mut(&child_b).expect("b");
+        handle_b.root_session = "root-other".into();
+        handle_b.parent.session = "root-other".into();
+        handle_b.agent_path = "/root/turing".into();
+        handle_b.cancel = cancel_b;
+        handle_b.closed_without_report = false;
+    }
+
+    assert!(lifecycle::cancel_for_session(
+        &mut streams,
+        &parent,
+        Some(&agent_a),
+        Some("/root/turing"),
+    ));
+    assert!(
+        *rx_a.borrow(),
+        "target session's /root/turing must be cancelled"
+    );
+    assert!(
+        !*rx_b.borrow(),
+        "other root session's /root/turing must NOT be cancelled"
+    );
+    assert!(
+        !streams.subagents[&child_b].closed_without_report,
+        "other root session's handle must not be marked closed_without_report"
+    );
+}

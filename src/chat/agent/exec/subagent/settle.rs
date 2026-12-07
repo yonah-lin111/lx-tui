@@ -657,6 +657,7 @@ impl ExecSubagentPool {
                 status: self.projected_status(record, queues.get(target)),
                 stopped_by_user: false,
                 report: (!bodies.is_empty()).then(|| bodies.join("\n\n")),
+                progress: None,
             });
         }
         let has_failed = agents
@@ -673,6 +674,13 @@ impl ExecSubagentPool {
                     timed_out,
                     "exec wait_agent settled with running subagent progress"
                 );
+                if let Some(view) = agents.iter_mut().find(|a| a.agent_id == progress.agent_id) {
+                    view.progress = Some(crate::chat::agent::RunningAgentProgress {
+                        tool_steps: progress.tool_steps,
+                        last_tool: progress.last_tool,
+                        elapsed_ms: progress.elapsed_ms,
+                    });
+                }
             }
         }
         Ok(SubagentOutcome::Waited {

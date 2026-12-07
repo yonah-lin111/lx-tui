@@ -240,6 +240,48 @@ pub(super) fn parse_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<
     Some(delta.min(RETRY_AFTER_MAX))
 }
 
+/// 解析响应体中的重试等待提示（例如 Google Gemini 429 JSON 中的 `"retryDelay": "38s"`
+/// 或错误文案中的 `"Please retry in 38.2s"`），供无 `Retry-After` HTTP 头时回退。
+pub(super) fn parse_retry_after_from_body(body: &str) -> Option<Duration> {
+    let lower = body.to_ascii_lowercase();
+    for needle in ["\"retrydelay\"", "retry in "] {
+        if let Some(pos) = lower.find(needle) {
+            let after = &lower[pos + needle.len()..];
+            // 跳过冒号、空白与引号，抓取紧跟的十进制秒数（可选小数点与 `s` 后缀）。
+            let trimmed = after.trim_start_matches(|c: char| {
+                c.is_ascii_whitespace() || matches!(c, ':' | '"' | '\'')
+            });
+            let num_len = trimmed
+                .bytes()
+                .take_while(|b| b.is_ascii_digit() || *b == b'.')
+                .count();
+            if num_len == 0 {
+                continue;
+            }
+            let unit = &trimmed[num_len..];
+            let is_ms = unit.starts_with("ms");
+            let is_secs = unit.starts_with('s') || unit.starts_with('"') || unit.is_empty();
+            if !is_ms && !is_secs {
+                continue;
+            }
+            if let Ok(val) = trimmed[..num_len].parse::<f64>()
+                && val.is_finite()
+                && val > 0.0
+            {
+                let duration = if is_ms {
+                    let capped_ms = val.ceil().min(RETRY_AFTER_MAX.as_millis() as f64) as u64;
+                    Duration::from_millis(capped_ms)
+                } else {
+                    let capped = val.min(RETRY_AFTER_MAX.as_secs_f64());
+                    Duration::from_secs_f64(capped)
+                };
+                return Some(duration.min(RETRY_AFTER_MAX));
+            }
+        }
+    }
+    None
+}
+
 /// 遵循服务端 `Retry-After` 建议；缺省时按故障类型选指数退避基线 + ±10% 抖动。
 pub(super) fn compute_retry_delay(
     attempt: u32,

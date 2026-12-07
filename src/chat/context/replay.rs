@@ -314,7 +314,7 @@ pub(crate) fn strip_ui_diff_json(result: &str) -> String {
     };
     let file_tool = matches!(
         value.get("tool").and_then(serde_json::Value::as_str),
-        Some("edit" | "write" | "error")
+        Some("edit" | "apply_patch" | "write" | "error")
     );
     if !file_tool {
         return result.to_string();

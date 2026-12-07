@@ -897,7 +897,7 @@ pub(super) fn card_regions_with_group(
             let (header, body) = if file_diff::is_card(call) {
                 (
                     file_diff::header_cols(call, width),
-                    file_diff::body_cols(call, width, folds.body, in_group),
+                    file_diff::body_cols(call, width, folds.body, in_group, last),
                 )
             } else {
                 (

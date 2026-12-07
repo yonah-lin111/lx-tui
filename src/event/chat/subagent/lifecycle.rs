@@ -135,21 +135,32 @@ fn cancel_for_session_inner(
 ) -> bool {
     // 种子：显式 agent 自身，或该会话直接相关的句柄；再沿 `agent_path` 级联后代。
     // `agent_path` 来自 DB 记录：目标句柄已结算时仍能按路径找到在跑的后代。
-    let seeds: Vec<String> = streams
+    let seeds: Vec<(String, String)> = streams
         .subagents
         .values()
         .filter(|handle| match agent_id {
             Some(id) => handle.agent_id == id,
-            None => handle.parent.session == session_id || handle.child_session_id == session_id,
+            None => {
+                handle.root_session == session_id
+                    || handle.parent.session == session_id
+                    || handle.child_session_id == session_id
+            }
         })
-        .map(|handle| handle.agent_path.clone())
+        .map(|handle| (handle.root_session.clone(), handle.agent_path.clone()))
         .collect();
-    let selected = |path: &str| {
+    let target_root = seeds
+        .first()
+        .map(|(root, _)| root.as_str())
+        .unwrap_or(session_id);
+    let selected = |root: &str, path: &str| {
         agent_path.is_some_and(|target| {
-            path.eq_ignore_ascii_case(target) || is_strict_descendant_path(target, path)
-        }) || seeds
-            .iter()
-            .any(|seed| path.eq_ignore_ascii_case(seed) || is_strict_descendant_path(seed, path))
+            root == target_root
+                && (path.eq_ignore_ascii_case(target) || is_strict_descendant_path(target, path))
+        }) || seeds.iter().any(|(seed_root, seed_path)| {
+            root == seed_root
+                && (path.eq_ignore_ascii_case(seed_path)
+                    || is_strict_descendant_path(seed_path, path))
+        })
     };
 
     let mut cancelled = false;
@@ -157,7 +168,7 @@ fn cancel_for_session_inner(
     let mut dead = Vec::new();
     let mut cancelled_keys = Vec::new();
     for (child, handle) in &mut streams.subagents {
-        if !selected(&handle.agent_path) {
+        if !selected(&handle.root_session, &handle.agent_path) {
             continue;
         }
         cleared_agents.push(handle.agent_id.clone());

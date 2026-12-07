@@ -24,7 +24,7 @@
 - **验证分层（与既有单元测试零重复）**：
   1. **静态与规范校验（V0）**：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build --bin lx --bin lxc`、文件行数与安全性核查。
   2. **真实 CLI + 默认 DeepSeek 模型实机验证（V1–V5）**：在新建工作区内直接调用 `./target/debug/lx exec` / `lx exec resume` / `lx session show`，驱动真实默认 DeepSeek 模型（及 `explorer` 默认 `gemini-4-hydrogen`）完成全链路持久化会话验证。
-  3. **全新 PTY / 子进程端到端集成测试套件（V6–V12）**：新建独立集成测试 `tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`（1334 行，≤ 1500 行上限），通过 `portable_pty` + `lx_tui::terminal::Terminal`（`alacritty_terminal` 单元格颜色直读）+ 本地受控 Mock OpenAI SSE Server 驱动真实 `./target/debug/lx` 二进制，端到端覆盖全部 5 大改造点与 2 项后续优化。
+  3. **全新 PTY / 子进程端到端集成测试套件（V6–V13）**：新建独立集成测试 `tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`（1495 行，≤ 1500 行上限），通过 `portable_pty` + `lx_tui::terminal::Terminal`（`alacritty_terminal` 单元格颜色直读）+ 本地受控 Mock OpenAI SSE Server 驱动真实 `./target/debug/lx` 二进制，端到端覆盖全部 5 大改造点、Phase 7 卡片重构及后续打磨。
 
 ---
 
@@ -34,7 +34,7 @@
 |---|---|---:|---|
 | 静态校验 | `fmt` / `clippy --all-targets -D warnings` / `build` / 行数与 `unwrap` 审查 | V0-1 – V0-4 | **全部通过** |
 | CLI 真实 DeepSeek 会话验证 | 工作区隔离库 + 合并/单工具错误落库 + 新 `edit` 错配诊断与 `replace_all` + `explorer` 主动调用 CodeGraph MCP + `wait_agent` 超时与 `close_agent` 即刻 `cancelled` | V1 – V5 | **全部通过** |
-| 全新 PTY / 子进程端到端测试 | `tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`（单元格配色、双模型编辑路由、`doom_loop`、暂停唤醒、`wait_agent`/`close_agent`、多实例跨进程锁、重开静默） | V6 – V12 | **7/7 通过（6.66s）** |
+| 全新 PTY / 子进程端到端测试 | `tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`（单元格配色、双模型编辑路由、`doom_loop`、暂停唤醒、`wait_agent`/`close_agent`、多实例跨进程锁、重开静默、Phase 7 冻结着色与新卡片） | V6 – V13 | **8/8 通过** |
 | 本轮 E2E 新捕获并修复的缺陷 | 无头 `exec` `close_agent` 延迟、`on_report_batch_committed` 重拼短信封丢 `still_running`、`close_idle_subagent` 漏清 `running` 输入 | 3 处 | **全部修复并复测通过** |
 
 > 附注：全量 `cargo test --lib` 共 **8182 passed**；其中 36 项失败（35 项历史库升级单测在既有 `src/db/migration.rs` v45 迁移报 `duplicate column name: message_id`，以及 1 项既有 `event::chat::tests::flow::two_calls_in_one_response_run_serially_in_ordinal_order`）均为 `dev` 基线既有问题，本次未越权改动。
@@ -267,7 +267,7 @@
   1. 通过 `portable_pty` 启动真实 `./target/debug/lx chat --session <id>`（`110x36`）；
   2. 直读 `alacritty_terminal` 单元格前景色与文本。
 - **期望结果**：
-  - `■ Spawn agent` 整行无红/黄、`■` 与 `Spawn agent` 颜色逐格完全一致（锁定完成绿）、不含 `· interrupted`，树体为 `└─ Euler [monitor] — sleep 30 (effort:low)`；
+  - `■ Spawn agent` 整行无红/黄、`■` 与 `Spawn agent` 颜色逐格完全一致（锁定完成绿）、不含 `· interrupted`，树体为 `└─ Euler [monitor] — sleep 30 (deepseek-v4.1-flash#low)`（去供应商前缀、无 `effort:` 前缀）；
   - `■ Wait agents · 1 target · all · 8s · timed out` 如实展示 `8s`（非 `until done`），树体为 `└─ Euler [monitor] — sleep 30 (running)`，无内嵌彩色 `■`；
   - `■ Close agent` 收敛为单行 `└─ Euler (was running)`；
   - `■ List agents` 树体为 `└─ Euler [monitor] — sleep 30 (cancelled)`，无内嵌彩色 `■`。
@@ -286,4 +286,4 @@
   - `lx_tool_error_edit_and_subagent_reliability_verify`：**8 passed; 0 failed**（6.65s）；
   - `lx_message_ux_and_wait_filtering_verify`：**8 passed; 0 failed**（8.71s）；
   - `cargo fmt --check`：0 diff；`cargo clippy --all-targets -- -D warnings`：0 warnings / 0 errors；
-  - 23 个生产文件全部 ≤ 964 行（`subagent.rs` 精简至 663 行），E2E 测试文件 1490 行 ≤ 1500 行。
+  - 全部受影响生产文件均 ≤ 964 行（`subagent.rs` 669 行、`db/chat/subagent.rs` 拆出 `tree.rs` 后压至 884 行），E2E 测试文件 1495 行 ≤ 1500 行，`db/chat/subagent/tests.rs` 拆出 `tests/tree.rs` 后压至 1417 行 ≤ 1500 行。

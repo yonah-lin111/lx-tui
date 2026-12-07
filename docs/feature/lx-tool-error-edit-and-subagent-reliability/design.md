@@ -1,7 +1,7 @@
 # `lx` 工具错误着色、模型适配编辑工具与 Subagent 可靠性及 MCP 唤醒设计文档
 
-> 状态：**已完成全部 Phase 1–6 实现与验证（位于独立工作区 `.worktrees/lx-tool-error-edit-and-subagent-reliability`，待用户确认是否合并至 `dev`）**
-> 关联文档：[task.md](task.md)
+> 状态：**已完成 Phase 1–8 全部实现、Code Review 修复（P0–P3 全部清零）与验证（位于独立工作区 `.worktrees/lx-tool-error-edit-and-subagent-reliability`，待用户确认是否合并至 `dev`）**
+> 关联文档：[task.md](task.md) · [review.md](review.md) · [verification.md](verification.md)
 > 目标目录：`docs/feature/lx-tool-error-edit-and-subagent-reliability/`
 > 取证基线：会话 `sess-18ee890138a1efe0-4a6`（`~/.lx-t-dev/db/lx.db` 及 `~/.lx-t-dev/logs/lx-tui.log.2026-12-06` / `2026-12-07`）
 
@@ -244,7 +244,7 @@ pub(crate) fn decorate_group_call(
 | 工具规范名 | 暴露对象（`uses_patch_edit_surface`） | 参数结构 | 适用优势 |
 |---|---|---|---|
 | **`edit`** | **非 GPT/Codex 模型**（Gemini、Claude、DeepSeek、Qwen、Llama 等所有通用模型） | `{ path, old_string, new_string, replace_all?, read_version? }` | 零 diff 语法负担，直接粘贴 `read` 原文即可替换，首遍成功率最高 |
-| **`apply_patch`** | **GPT / Codex 系列模型**（模型 ID 匹配 `gpt-5` / `codex` / `o3` / `o4` 等 OpenAI patch 训练分布） | `{ patch, read_versions? }` | 发挥 Codex 原生 RL 训练的多文件补丁与重命名/删除能力 |
+| **`apply_patch`** | **GPT-5 / Codex 系列模型**（模型 ID 匹配 `gpt-5` / `codex` 的 OpenAI patch 训练分布） | `{ patch, read_versions? }` | 发挥 Codex 原生 RL 训练的多文件补丁与重命名/删除能力 |
 
 > **关键兼容不变量**：
 > 1. **执行器双兼容**：`src/chat/tools/mod.rs` 对 `"apply_patch"` 路由到 `edit::run_patch`；对 `"edit"` 优先检测 `old_string` / `new_string` 路由到 `edit::replace::run_replace`，若入参包含 `"patch"` 键（历史会话、旧测试、模型偶发幻觉调用）则无缝回退到 `edit::run_patch`，确保零破坏性回归。
@@ -671,16 +671,16 @@ update::reconcile_process_records(state, pane, &processes)
 | `exec_command` & `write_stdin` | `■ Run command` + `├─ $ cmd (exit N, dur)` / `(running)` + `└─` 首 3 尾 2 预览（后台运行中 `└─ open task panel · live output`）；`Send input` 增加 `├─ stdin: ...`；失败 `└─ $ cmd — error` | `■ Run command · N calls`，同文法二级输出 + 智能 `│` |
 | `mcp` | `■ MCP` + `└─ server / tool (dur, N images)`；失败 `└─ server / tool — error`；点击展开显示 `args:` 与压暗结果 | `■ MCP · N calls`，默认全单行紧排，支持单条独立点击展开 |
 | `web_search` | `■ Web search` + `├─ "query" (provider, dur)` + `└─` 3 行压暗结果预览（独立折叠）；失败 `└─ "query" — error` | `■ Web search · N calls`，同文法二级结果 + 智能 `│` |
-| `spawn_agent` | `■ Spawn agent` + `└─ Nickname [role] — title (model[, forked])`（零事后状态词、颜色锁定绿；点击跳 Agents 面板，有报告可展开） | `■ Spawn agent · N calls`，单行紧排 |
+| `spawn_agent` | `■ Spawn agent` + `└─ Nickname [role] — title (model#effort[, forked])`（去供应商前缀、无 `effort:` 前缀、兼容旧 `model (effort)` 并从 `SubagentRun` 回填真实模型；零事后状态词、颜色锁定绿；点击跳 Agents 面板，有报告可展开） | `■ Spawn agent · N calls`，单行紧排 |
 | `wait_agent` / `list_agents` | 移除行内彩色 `■`，统一 `Nickname [role] — title (status)`；`wait_agent` 有 `timeout_ms` 如实展示时长（如 `8s`） | `wait_agent` 不合并；`list_agents` 快照合并 `■ List agents · N updates` |
-| 子代理控制 5 工具 | `close`/`interrupt`/`resume`/`cancel` 单行 + `(was running[, N paused])`；`send_input` 增加一行压暗 `"instruction"` 预览 | 同单卡文法，单行紧排 / `send_input` 多行留 `│` |
-| `hybrid_agent` & `external` | 镜像内置 subagent，外部实例前置 `[provider] title (model)`；`external` 同色标题 + 3 行压暗预览 | 同上（`wait`/`external` 不合并，`list` 快照合并） |
-| `update_plan` / `ask` / `change_directory` / `curr_time` / 兜底 | `Plan`/`Ask` 保留结构；`Change directory` 改为 `from → to` + 可选 `reason:` / `(already in directory)`；`Current time` 展示 UTC 时间戳；兜底展示路径/单行参数或 `— error` | `Plan` 快照合并；`Current time` / 兜底单行紧排 |
+| 子代理控制 5 工具 | `close`/`interrupt`/`resume`/`cancel` 单行 + `(was running[, N paused])`；`send_input` 增加一行压暗 `"instruction"` 预览，点击可展开完整压暗 Markdown 正文 | 同单卡文法，单行紧排 / `send_input` 多行留 `│` |
+| `hybrid_agent` & `external` | 镜像内置 subagent，外部实例前置 `[provider] title (model)`（`send` 支持点击展开完整指令正文）；`external` 同色标题 + 3 行压暗预览 | 同上（`wait`/`external` 不合并，`list` 快照合并） |
+| `update_plan` / `ask` / `change_directory` / `curr_time` / 兜底 | `Plan`/`Ask` 保留结构；`Change directory` 改为 `from → to`（路径浅黄、`→` 使用 `style::accent()` 青色独立强调）+ 可选 `reason:` / `(already in directory)`；`Current time` 展示 UTC 时间戳；兜底展示路径/单行参数或 `— error` | `Plan` 快照合并；`Current time` / 兜底单行紧排 |
 
 ### 10.4 `◆` 系统事件全家族统一（Q15）
 - 标题统一 `◆ 事件名 · HH:MM`（完成青色 `accent` / 运行整行橙黄 / 单卡失败红 / 单卡阻塞中断黄 / 合并组头恒青色）。
 - `◆ Usage · HH:MM`：去掉标题内重复白字费用；`├─` 核心摘要 + `└─` 5 行可折叠明细表。
-- `◆ Model switched · HH:MM` / `◆ Permission switched · HH:MM` / `◆ Working directory · HH:MM`：去重合并为单行 `A → B`（Model 括号附 `(sources)`）+ `└─` 可折叠 `<system-update>`。
-- `◆ Context compacted · HH:MM` / `◆ Report · HH:MM` / `◆ Recap · HH:MM`：时间挪至标题，运行中 `◇ Compacting context... · 3s` 整行橙黄。
+- `◆ Model switched · HH:MM` / `◆ Permission switched · HH:MM` / `◆ Working directory · HH:MM`：去重合并为单行 `A → B`（两端 `muted()`、`→` 统一用 `style::accent()` 青色独立强调；Model 括号附 `(sources)`）+ `└─` 可折叠 `<system-update>`。
+- `◆ Context compacted · HH:MM` / `◆ Report · HH:MM` / `◆ Recap · HH:MM`：时间挪至标题，运行中 `◇ Compacting context... · 3s` / `◇ Generating recap... · 3s` 均整行橙黄并支持窄屏折行。
 - `◆ Hooks`（单个 & 合并）：单卡 `◆ Hook <status> · <Event> · <dur>` + `├─ <target> (<source>, <type>)` + `└─ <output>`；合并组头恒青色 `◆ Hooks · N calls · total_dur [· M blocked/failed]`，仅异常条目正文标红/黄、连接符中性，应用智能 `│` 分隔。
 - `◆ Rewind` / `◆ Failed` / `◆ Interrupted`：保持极简一致。

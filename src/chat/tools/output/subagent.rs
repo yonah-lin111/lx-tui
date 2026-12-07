@@ -135,8 +135,25 @@ pub(super) fn format_subagent(outcome: &crate::chat::agent::SubagentOutcome) -> 
                     .filter(|s| !s.is_empty())
                     .map(|path| format!(" agent_path={path}"))
                     .unwrap_or_default();
+                let progress_part = agent
+                    .progress
+                    .as_ref()
+                    .map(|p| {
+                        let secs = p.elapsed_ms.max(0) / 1000;
+                        match p.last_tool.as_deref().filter(|s| !s.is_empty()) {
+                            Some(tool) => format!(
+                                " progress=({} tool steps, last: {}, {}s elapsed)",
+                                p.tool_steps, tool, secs
+                            ),
+                            None => format!(
+                                " progress=({} tool steps, {}s elapsed)",
+                                p.tool_steps, secs
+                            ),
+                        }
+                    })
+                    .unwrap_or_default();
                 text.push_str(&format!(
-                    "- agent_id={}{}{} role={} status={}{}\n",
+                    "- agent_id={}{}{} role={} status={}{}{}\n",
                     agent.agent_id,
                     nick_part,
                     path_part,
@@ -146,7 +163,8 @@ pub(super) fn format_subagent(outcome: &crate::chat::agent::SubagentOutcome) -> 
                         " stopped_by_user=true"
                     } else {
                         ""
-                    }
+                    },
+                    progress_part,
                 ));
                 if let Some(report) = &agent.report {
                     text.push_str("report:\n");

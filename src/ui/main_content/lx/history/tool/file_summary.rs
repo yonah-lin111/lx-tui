@@ -264,7 +264,13 @@ fn read_single_line_node(call: &ToolCallView, width: u16) -> Node {
                 text::ellipsize_middle(&path, body_width),
                 style::chat_tool_param(),
             ),
-            (None, None) => Node::new(Vec::new()),
+            (None, None) => Node::text(
+                super::super::truncate_with_ellipsis(
+                    text::tool_status_label(call.status),
+                    body_width,
+                ),
+                style::text(),
+            ),
         };
     }
 
@@ -344,7 +350,7 @@ pub(super) fn search_primary_node(call: &ToolCallView, view_matches: Option<usiz
         if spans.is_empty() {
             return match error {
                 Some(err) => Node::text(err, style::text()),
-                None => Node::new(Vec::new()),
+                None => Node::text(text::tool_status_label(call.status), style::text()),
             };
         }
         if let Some(err) = error {
@@ -570,7 +576,10 @@ fn detail_error_node(call: &ToolCallView, width: u16) -> Node {
             text::ellipsize_middle(&path, body_width),
             style::chat_tool_param(),
         ),
-        (None, None) => Node::new(Vec::new()),
+        (None, None) => Node::text(
+            super::super::truncate_with_ellipsis(text::tool_status_label(call.status), body_width),
+            style::text(),
+        ),
     }
 }
 

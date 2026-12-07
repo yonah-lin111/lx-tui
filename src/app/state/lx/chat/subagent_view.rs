@@ -296,6 +296,7 @@ impl SubagentDetailView {
                                 .get("report")
                                 .and_then(Value::as_str)
                                 .map(str::to_string),
+                            progress: None,
                         });
                     }
                 }
@@ -404,6 +405,7 @@ impl SubagentDetailView {
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false),
                             report: None,
+                            progress: None,
                         });
                     }
                 }

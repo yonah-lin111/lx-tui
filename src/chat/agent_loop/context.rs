@@ -256,6 +256,53 @@ impl ModelContext {
         });
     }
 
+    /// 冷启动 MCP 预热在异步启动阶段就绪后，向本轮冻结上下文补齐 MCP 工具声明与说明段。
+    pub fn append_mcp_snapshot(&mut self, snapshot: &crate::mcp::McpToolSnapshot) {
+        if snapshot.tools().is_empty() && snapshot.servers().is_empty() {
+            return;
+        }
+        let existing: std::collections::HashSet<String> = self
+            .request
+            .tools
+            .iter()
+            .map(|decl| decl.name.clone())
+            .collect();
+        let tools = std::sync::Arc::make_mut(&mut self.request.tools);
+        for tool in snapshot.tools() {
+            if !existing.contains(&tool.qualified) {
+                tools.push(crate::chat::tools::ToolDecl {
+                    name: tool.qualified.clone(),
+                    description: tool.description.clone(),
+                    parameters: tool.parameters.clone(),
+                });
+            }
+        }
+        if snapshot.has_resources() {
+            for decl in crate::chat::tools::resource_tools() {
+                if !existing.contains(&decl.name) {
+                    tools.push(decl);
+                }
+            }
+        }
+        if let Some(mcp_prompt) = snapshot.instructions_prompt()
+            && !mcp_prompt.trim().is_empty()
+        {
+            match self.request.system_prompt.as_mut() {
+                Some(prompt) if !prompt.contains("## MCP servers") => {
+                    prompt.push_str("\n\n");
+                    prompt.push_str(&mcp_prompt);
+                }
+                None => {
+                    let mut prompt = crate::chat::prompt::system_prompt();
+                    prompt.push_str("\n\n");
+                    prompt.push_str(&mcp_prompt);
+                    self.request.system_prompt = Some(prompt);
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// 在本轮最后一条用户输入之前插入 Hook 上下文（保持与 `/resume` 回放一致的先后顺序）。
     pub fn insert_hook_context_before_last_user(&mut self, wrapped_text: String) {
         if wrapped_text.trim().is_empty() {

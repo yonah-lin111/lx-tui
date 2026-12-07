@@ -59,6 +59,7 @@ fn wait_view() -> SubagentDetailView {
                 status: "completed".into(),
                 stopped_by_user: false,
                 report: None,
+                progress: None,
             },
             AgentStatusView {
                 agent_id: "a2".into(),
@@ -69,6 +70,7 @@ fn wait_view() -> SubagentDetailView {
                 status: "running".into(),
                 stopped_by_user: false,
                 report: None,
+                progress: None,
             },
         ],
         ..empty_detail()
@@ -641,6 +643,7 @@ fn wait_all_and_list_agents_render_no_inner_squares_and_fallbacks() {
             status: "completed".into(),
             stopped_by_user: false,
             report: None,
+            progress: None,
         },
         AgentStatusView {
             agent_id: "a2".into(),
@@ -651,6 +654,7 @@ fn wait_all_and_list_agents_render_no_inner_squares_and_fallbacks() {
             status: "interrupted".into(),
             stopped_by_user: false,
             report: None,
+            progress: None,
         },
     ];
     let list_text = flat(&call("list_agents", populated_list), 80, false);

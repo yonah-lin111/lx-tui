@@ -402,6 +402,22 @@ pub(super) fn launch_child_turn(
     child_common.agent_id = Some(record.agent_id.clone());
     child_common.agent_type = Some(record.role.as_str().to_string());
     let child_hook_default_model = Some(super::super::hooks::frozen_to_hook_model_target(frozen));
+    let child_mcp_wait = if effective_subagents
+        .resolve_role(record.role.as_str())
+        .is_some_and(|spec| spec.capabilities.allow_mcp)
+        && mcp_snapshot.servers().is_empty()
+        && mcp_snapshot.tools().is_empty()
+    {
+        let disabled = state
+            .pane_anywhere(parent_key.pane)
+            .map(|pane| pane.lx.disabled_mcp_servers().clone())
+            .unwrap_or_default();
+        super::super::mcp::pending_wait_spec(persistence, Some(cwd), &disabled).or_else(|| {
+            super::super::mcp::pending_wait_spec(persistence, Some(workspace), &disabled)
+        })
+    } else {
+        None
+    };
     let child_hook_mcp = Some(super::super::hooks::make_mcp_executor(
         mcp_snapshot,
         &record.child_session_id,
@@ -430,8 +446,23 @@ pub(super) fn launch_child_turn(
     let idle_timeout = Duration::from_millis(frozen.idle_timeout_ms);
     let guard_session = record.child_session_id.clone();
 
+    let mut executor = executor;
     tokio::spawn(async move {
         let mut finish_guard = SubagentFinishGuard::new(stream_key.clone(), net_sender.clone());
+        if let Some(wait_spec) = child_mcp_wait {
+            let refreshed = super::super::mcp::snapshot_for_manager_with_wait(
+                crate::mcp::global_manager(),
+                &wait_spec.root,
+                wait_spec.servers,
+                &wait_spec.disabled,
+                super::super::mcp::COLD_START_WAIT_BUDGET,
+            )
+            .await;
+            if !refreshed.tools().is_empty() || !refreshed.servers().is_empty() {
+                context.append_mcp_snapshot(&refreshed);
+                executor.set_mcp_snapshot(refreshed);
+            }
+        }
         if !child_hook_engine.is_empty() {
             let dispatch_ctx = child_hook_engine.dispatch_context(
                 &child_common,

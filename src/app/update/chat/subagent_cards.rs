@@ -58,6 +58,7 @@ impl RunCardSnapshot {
                         .find(|report| report.agent_id == self.agent_id)
                         .map(|report| report.body.clone())
                 }),
+            progress: None,
         }
     }
 }

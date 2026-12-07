@@ -99,6 +99,7 @@ pub(super) fn agent_status(
         status: status.to_string(),
         stopped_by_user: false,
         report: None,
+        progress: None,
     }
 }
 

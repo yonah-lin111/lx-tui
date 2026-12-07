@@ -39,13 +39,17 @@ pub(super) fn build(recap: &MessageRecapView, width: u16, expanded: bool) -> Sys
     SystemCard::new(width, header, fixed, summary, expanded)
 }
 
-/// 生成中占位行（单行；`elapsed_ms` 由 tick 每秒更新）。
-pub(super) fn running_line(pending: &RecapPending) -> String {
+/// 生成中占位卡（整行橙黄，支持窄屏折行；`elapsed_ms` 由 tick 每秒更新）。
+pub(super) fn running_card(pending: &RecapPending, width: u16) -> SystemCard {
     // 强制空心相：占位行不是「已完成」，不能画实心菱形。
     let mark = StepMark::Running.segment(StepKind::System, text::agent::STEP_BREATH_TICKS, true);
-    format!(
-        "{mark}{} · {}",
-        text::LX_RECAP_RUNNING,
-        text::format_duration_seconds(i64::try_from(pending.elapsed_ms).unwrap_or(i64::MAX))
-    )
+    let dur = text::format_duration_seconds(i64::try_from(pending.elapsed_ms).unwrap_or(i64::MAX));
+    let header = vec![
+        Segment::new(mark, style::chat_step_mark_alive()),
+        Segment::new(
+            format!("{} · {dur}", text::LX_RECAP_RUNNING),
+            style::chat_step_label_alive(),
+        ),
+    ];
+    SystemCard::new(width, header, Vec::new(), Vec::new(), false)
 }

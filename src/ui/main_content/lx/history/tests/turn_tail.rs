@@ -326,12 +326,27 @@ fn running_recap_shows_placeholder_under_pending_message() {
     });
     let mut buf = Buffer::empty(area);
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
-    let text = rows_text(&buf, area).join("\n");
+    let lines = rows_text(&buf, area);
+    let text = lines.join("\n");
     assert!(text.contains(text::LX_RECAP_RUNNING), "{text}");
     assert!(text.contains("3s"), "{text}");
     assert!(
         text.contains(text::agent::STEP_MARK_DIAMOND_HOLLOW),
         "生成中必须是空心菱形：{text}"
+    );
+    let row_y = lines
+        .iter()
+        .position(|line| line.contains(text::LX_RECAP_RUNNING))
+        .expect("recap running row") as u16;
+    assert_eq!(
+        buf[(0, row_y)].style().fg,
+        crate::ui::style::chat_step_mark_alive().fg,
+        "运行中 Recap 菱形必须为橙黄"
+    );
+    assert_eq!(
+        buf[(2, row_y)].style().fg,
+        crate::ui::style::chat_step_label_alive().fg,
+        "运行中 Recap 标题必须为橙黄"
     );
 }
 

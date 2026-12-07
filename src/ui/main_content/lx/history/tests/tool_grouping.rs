@@ -793,6 +793,7 @@ fn consecutive_wait_agent_calls_stay_as_separate_cards() {
                 status: "completed".into(),
                 stopped_by_user: false,
                 report: None,
+                progress: None,
             })
             .collect();
         AssistantStepView::Tool {

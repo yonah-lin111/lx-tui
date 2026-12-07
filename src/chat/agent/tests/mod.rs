@@ -354,6 +354,7 @@ fn outcome_json_roundtrips() {
                     status: "completed".into(),
                     stopped_by_user: false,
                     report: Some("found it".into()),
+                    progress: None,
                 },
                 AgentStatusView {
                     agent_id: "sub-2".into(),
@@ -364,6 +365,11 @@ fn outcome_json_roundtrips() {
                     status: "running".into(),
                     stopped_by_user: false,
                     report: None,
+                    progress: Some(crate::chat::agent::RunningAgentProgress {
+                        tool_steps: 4,
+                        last_tool: Some("read".into()),
+                        elapsed_ms: 12_500,
+                    }),
                 },
             ],
             all: false,

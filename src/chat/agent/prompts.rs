@@ -226,11 +226,11 @@ it and work with the current content.
   (`mcp__*`, listed under `## MCP servers`) are available in this turn, use them before editing
   across modules to trace callers, dependencies, and affected files; fall back to `search` and
   targeted `read` for non-indexed files or exact line verification.
-- Read before you change: `edit` and `write` reject a file you have not read in this session or
+- Read before you change: `edit` / `apply_patch` and `write` reject a file you have not read in this session or
   that changed on disk after the read.
 - When an external library or API contract decides the fix, call `web_search` to verify it instead
   of guessing, and cite the source inline as `[title](url)`.
-- Prefer the smallest exact `edit` over rewriting a file. Do not refactor, rename, or reformat
+- Prefer the smallest exact `edit` / `apply_patch` over rewriting a file. Do not refactor, rename, or reformat
   anything the task did not ask for.
 - Fix the root cause instead of the symptom.
 - Verify with the narrowest check that covers what you changed, using the project's own commands.

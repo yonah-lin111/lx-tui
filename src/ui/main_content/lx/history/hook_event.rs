@@ -253,7 +253,7 @@ pub(super) fn build_group(
         }
         let tree_rows = layout.rows.len();
         all_rows.extend(layout.rows);
-        if !is_last && tree_rows > 1 {
+        if !is_last && tree_rows > 1 && usize::from(width) > super::tool::TREE_NESTED_COLS {
             all_rows.push(tree::Row::connector_spacer());
         }
     }

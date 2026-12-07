@@ -591,3 +591,50 @@ fn recover_startup_dismisses_stale_reports_only_for_unlocked_parents_without_liv
         1
     );
 }
+
+#[test]
+fn recover_startup_preserves_pending_report_of_idle_completed_parent() {
+    let (database, root) = fixture("idle-completed-parent-report");
+    let _env = TestEnvGuard::new(root.clone());
+    let workspace = root.join("ws");
+    std::fs::create_dir_all(&workspace).expect("ws");
+    database.trust_workspace(&workspace, "ws").expect("trust");
+
+    let idle_turn = database
+        .begin_turn(&workspace, None, "idle completed parent", &model())
+        .expect("idle parent");
+    // 父会话已自然完成（模拟存活空闲 TUI 窗口，不持有流式 session 锁）。
+    database
+        .finish(
+            &workspace,
+            &idle_turn.assistant_message_id,
+            &[],
+            &TurnOutcome::Complete { stop_reason: None },
+            Usage::default(),
+        )
+        .expect("finish parent");
+
+    let child = database
+        .begin_subagent_turn(
+            &workspace,
+            &idle_turn.session_id,
+            crate::chat::agent::AgentRole::Explorer,
+            "fresh child",
+            "task",
+            &model(),
+            None,
+        )
+        .expect("child");
+    finish_subagent_with_report(&database, &workspace, &child, "live idle report");
+
+    recover_startup(&database);
+
+    // 无孤儿流也无孤儿子代理的空闲父会话：另一新启动实例绝不能核销其待投递报告。
+    assert_eq!(
+        database
+            .pending_reports(&workspace, &idle_turn.session_id)
+            .expect("idle pending")
+            .len(),
+        1
+    );
+}

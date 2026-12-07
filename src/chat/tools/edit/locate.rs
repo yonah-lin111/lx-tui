@@ -17,8 +17,6 @@ use super::diagnostics::{format_closest_mismatch, format_multi_match_preview, no
 
 /// Unified diff `line_hint` 安全消歧窗口（行数）。
 const LINE_HINT_DISAMBIGUATION_WINDOW: usize = 30;
-/// 最近候选紧邻 `line_hint` 的紧窗口阈值（行数）。
-const LINE_HINT_CLOSE_THRESHOLD: usize = 5;
 
 /// 四级递进匹配严格度（严格优先，首个唯一命中的级别胜出）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,9 +85,11 @@ fn try_apply_sequential(
         current.splice(position..position + old_lines.len(), new_lines);
         if !appended_tail {
             search_start = position + inserted;
-        }
-        if let (Ok(ins), Ok(rem)) = (isize::try_from(inserted), isize::try_from(old_lines.len())) {
-            line_delta = line_delta.saturating_add(ins - rem);
+            if let (Ok(ins), Ok(rem)) =
+                (isize::try_from(inserted), isize::try_from(old_lines.len()))
+            {
+                line_delta = line_delta.saturating_add(ins - rem);
+            }
         }
     }
     Ok(current)
@@ -178,32 +178,37 @@ fn locate_block_with_hint(
         let hits = find_context_hits(lines, needle, start);
         match hits.len() {
             0 => {
-                let earlier = if start > 0 {
-                    find_context_hits(&lines[..start], needle, 0)
-                } else {
-                    Vec::new()
-                };
-                let order_hint = if !earlier.is_empty() {
-                    format!(
-                        " (found earlier at {}; order @@ hunks top-to-bottom)",
-                        format_candidate_lines(&earlier)
-                    )
-                } else {
-                    String::new()
-                };
-                return Err(ToolFailure::new(
-                    ToolErrorCode::PatchContextMismatch,
-                    format!(
-                        "context '{needle}' for hunk #{hunk_num} not found in {}{order_hint}",
-                        path::display(target)
-                    ),
-                ));
+                // 带 unified diff 行号范围时，trailing 文本通常是 git `xfuncname` 函数摘要
+                // （可能被截断或位于前一个 hunk 之前），不能强当作必选整行锚点；
+                // 回退由 `line_hint` + `old_lines` 做唯一性定位。
+                if line_hint.is_none() {
+                    let earlier = if start > 0 {
+                        find_context_hits(&lines[..start], needle, 0)
+                    } else {
+                        Vec::new()
+                    };
+                    let order_hint = if !earlier.is_empty() {
+                        format!(
+                            " (found earlier at {}; order @@ hunks top-to-bottom)",
+                            format_candidate_lines(&earlier)
+                        )
+                    } else {
+                        String::new()
+                    };
+                    return Err(ToolFailure::new(
+                        ToolErrorCode::PatchContextMismatch,
+                        format!(
+                            "context '{needle}' for hunk #{hunk_num} not found in {}{order_hint}",
+                            path::display(target)
+                        ),
+                    ));
+                }
             }
             1 => start = hits[0] + 1,
             count => {
                 if let Some(selected) = disambiguate_with_line_hint(&hits, line_hint) {
                     start = selected + 1;
-                } else {
+                } else if line_hint.is_none() {
                     let preview = format_multi_match_preview(lines, &hits);
                     return Err(ToolFailure::new(
                         ToolErrorCode::PatchContextMismatch,
@@ -234,9 +239,22 @@ fn locate_block_with_hint(
         ));
     }
     if old_lines.is_empty() {
-        // 纯插入块：无 `@@ <context>` 时追加到文件末尾（codex 对空 `old_lines` 一律
-        // `replacements.push((original_lines.len(), 0, …))`）。
+        // 纯插入块：
+        // - 携带 unified diff 行号（`@@ -a,0 +b,c @@`）且无上下文行时，绝不能静默追加到文件末尾；
+        //   拒绝并要求模型至少提供一行上下文锚定插入位置。
+        // - 原生 Codex 裸 `@@`（无 `context` 也无 `line_hint`）保留文件尾追加语义。
         if block.context.is_none() {
+            if let Some(hint) = block.line_hint {
+                return Err(ToolFailure::new(
+                    ToolErrorCode::PatchContextMismatch,
+                    format!(
+                        "pure-insertion hunk #{hunk_num} near line {} in {} has no context lines to anchor insertion; \
+                         include at least one unchanged context line (prefixed with a space)",
+                        hint + 1,
+                        path::display(target)
+                    ),
+                ));
+            }
             return Ok(lines.len());
         }
         return Ok(start.min(lines.len()));
@@ -274,7 +292,7 @@ fn locate_block_with_hint(
 }
 
 /// 当多处命中且补丁头携带 `line_hint` 时进行安全消歧：
-/// 仅当窗口内恰好有 1 个候选，或最近候选 <= 5 行且次近候选 > 30 行时才选中。
+/// 仅当窗口（±30 行）内恰好有 1 个候选时才选中，否则交由调用方报错要求补齐上下文。
 fn disambiguate_with_line_hint(hits: &[usize], line_hint: Option<usize>) -> Option<usize> {
     let hint = line_hint?;
     let in_window: Vec<usize> = hits
@@ -282,22 +300,7 @@ fn disambiguate_with_line_hint(hits: &[usize], line_hint: Option<usize>) -> Opti
         .copied()
         .filter(|&pos| pos.abs_diff(hint) <= LINE_HINT_DISAMBIGUATION_WINDOW)
         .collect();
-    if in_window.len() == 1 {
-        return Some(in_window[0]);
-    }
-    let mut distances: Vec<(usize, usize)> = hits
-        .iter()
-        .copied()
-        .map(|pos| (pos.abs_diff(hint), pos))
-        .collect();
-    distances.sort_unstable();
-    if let [best, second, ..] = distances.as_slice()
-        && best.0 <= LINE_HINT_CLOSE_THRESHOLD
-        && second.0 > LINE_HINT_DISAMBIGUATION_WINDOW
-    {
-        return Some(best.1);
-    }
-    None
+    (in_window.len() == 1).then(|| in_window[0])
 }
 
 /// 查找 `@@ <context>` 锚点行：先按 `trim_end`，无命中时放宽至 `trim` 与 Unicode 归一化。

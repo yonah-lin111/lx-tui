@@ -345,7 +345,8 @@ fn interrupt(
         .any(|handle| handle.agent_id == canonical_id && handle.status == STATUS_RUNNING);
     let target_resumed = streams.resumed_subagents.contains(&canonical_id);
     let descendant_running = streams.subagents.values().any(|handle| {
-        handle.status == STATUS_RUNNING
+        handle.root_session == tree.root_session
+            && handle.status == STATUS_RUNNING
             && is_strict_descendant_path(&record.agent_path, &handle.agent_path)
     });
     if !target_running && !target_resumed && !descendant_running {
@@ -357,7 +358,10 @@ fn interrupt(
     let mut previous_status = None;
     let mut cancelled_keys = Vec::new();
     for handle in streams.subagents.values_mut() {
-        if handle.status != STATUS_RUNNING || !subtree.contains(&handle.agent_path) {
+        if handle.root_session != tree.root_session
+            || handle.status != STATUS_RUNNING
+            || !subtree.contains(&handle.agent_path)
+        {
             continue;
         }
         streams.paused_by_interrupt.insert(handle.agent_id.clone());
@@ -436,7 +440,8 @@ fn close(
     let idle = streams.resumed_subagents.contains(&canonical_id);
     // 目标句柄可能已结算，但严格后代仍在跑：仍要级联关闭，不能直接报 FINISHED。
     let running_descendants = streams.subagents.values().any(|handle| {
-        handle.status == STATUS_RUNNING
+        handle.root_session == tree.root_session
+            && handle.status == STATUS_RUNNING
             && is_strict_descendant_path(&record.agent_path, &handle.agent_path)
     });
     if handle_status.is_none() && !idle && !running_descendants {
@@ -449,8 +454,9 @@ fn close(
     // 级联：目标自身及其所有存活后代都标记「关闭不产报告」并取消在途轮次。
     let mut cancelled_keys = Vec::new();
     for handle in streams.subagents.values_mut() {
-        if !subtree.contains(&handle.agent_path)
-            && !is_strict_descendant_path(&record.agent_path, &handle.agent_path)
+        if handle.root_session != tree.root_session
+            || (!subtree.contains(&handle.agent_path)
+                && !is_strict_descendant_path(&record.agent_path, &handle.agent_path))
         {
             continue;
         }

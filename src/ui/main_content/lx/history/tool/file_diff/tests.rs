@@ -781,7 +781,7 @@ fn multi_file_single_card_nests_level2_diffs_and_adds_neutral_spacer() {
     );
     assert!(has_more_content(&call, width));
     assert_eq!(
-        body_cols(&call, width, false, false).len(),
+        body_cols(&call, width, false, false, false).len(),
         folded_total.saturating_sub(1)
     );
 
@@ -873,7 +873,7 @@ fn multi_file_without_preceding_body_omits_spacer_and_keeps_geometry_across_widt
                     assert_eq!(expected, 0);
                     continue;
                 }
-                let cols = body_cols(&multi, width, expanded, in_group);
+                let cols = body_cols(&multi, width, expanded, in_group, false);
                 assert_eq!(
                     cols.len(),
                     expected.saturating_sub(1),

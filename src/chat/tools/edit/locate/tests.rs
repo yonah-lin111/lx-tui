@@ -123,3 +123,57 @@ fn sequential_hunks_adjust_line_hint_by_prior_delta() {
     assert_eq!(updated[69], "dup_target();");
     assert_eq!(updated[149], "UPDATED();");
 }
+
+#[test]
+fn pure_insert_with_line_hint_rejects_silent_eof_append() {
+    let lines: Vec<String> = (1..=20).map(|i| format!("row_{i}")).collect();
+    let block = make_block(None, Some(9), &[], &["inserted_line();"]);
+    let err = apply_blocks(&lines, &[block], Path::new("src/insert.rs"))
+        .expect_err("must not silently append to EOF");
+    assert_eq!(err.code, ToolErrorCode::PatchContextMismatch);
+    assert!(
+        err.message.contains("pure-insertion hunk #1 near line 10"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn unified_diff_xfuncname_trailing_context_falls_back_to_line_hint() {
+    let mut lines: Vec<String> = (1..=40).map(|i| format!("row_{i}")).collect();
+    lines[4] = "fn my_handler(arg: usize) {".into();
+    lines[15] = "    let old_val = 1;".into();
+    lines[28] = "    let second_old = 2;".into();
+    // 截断的函数签名后缀 + 同函数第二个 hunk 均不应因整行锚点失配而报错。
+    let b1 = make_block(
+        Some("fn my_handler(arg:"),
+        Some(15),
+        &["    let old_val = 1;"],
+        &["    let old_val = 10;"],
+    );
+    let b2 = make_block(
+        Some("fn my_handler(arg: usize) {"),
+        Some(28),
+        &["    let second_old = 2;"],
+        &["    let second_old = 20;"],
+    );
+    let updated =
+        apply_blocks(&lines, &[b1, b2], Path::new("src/xfunc.rs")).expect("xfunc fallback");
+    assert_eq!(updated[15], "    let old_val = 10;");
+    assert_eq!(updated[28], "    let second_old = 20;");
+}
+
+#[test]
+fn tail_append_does_not_shift_line_delta_for_following_hunks() {
+    let mut lines: Vec<String> = (1..=100).map(|i| format!("row_{i}")).collect();
+    lines[9] = "dup_line();".into();
+    lines[89] = "dup_line();".into();
+    let tail_added: Vec<&str> = std::iter::repeat_n("tail();", 45).collect();
+    let b_tail = make_block(None, None, &[], &tail_added);
+    let b_front = make_block(None, Some(9), &["dup_line();"], &["FRONT_UPDATED();"]);
+    let updated = apply_blocks(&lines, &[b_tail, b_front], Path::new("src/tail.rs"))
+        .expect("tail append should not pollute line_delta");
+    assert_eq!(updated[9], "FRONT_UPDATED();");
+    assert_eq!(updated[89], "dup_line();");
+    assert_eq!(updated.len(), 145);
+}
