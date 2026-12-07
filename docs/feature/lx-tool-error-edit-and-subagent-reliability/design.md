@@ -642,3 +642,45 @@ update::reconcile_process_records(state, pane, &processes)
 3. **手动交互确认项**（由用户运行 `cargo run` 确认）：
    - 观察连续多个 `read`/`edit` 合并组中某一项报错时，标题不红、`├─`/`└─` 不变色、仅出错项红字；单工具出错时标题红字、`└─` 灰。
    - 观察主 Agent 派发多个子代理后可暂停等待、单子代理失败自动唤醒重试、重启应用不自动开跑。
+
+---
+
+## 10. Phase 7 增补设计：工具颜色冻结与全量 `├─`/`└─` 及 `◆` 系统事件卡展示重构
+
+本节记录在初版验收后经 15 轮 `grill-me` 逐项确认的 UI 重构规范（Q1–Q15）：
+
+### 10.1 全局配色不变量与「已完成工具禁止事后变色」（Q1 / Q2）
+- **单卡标题行（`■ 动词 · 状态`）强制全段同源同色**：
+  - `InputStreaming / Pending / Running` → 橙黄（`■` + `动词` + `· 状态` 全橙黄）；
+  - `Completed` → 翡翠绿（`■` + `动词` 绿，常规指标如 `· 2 questions` / `· 1/3 completed` 保持暗灰 muted）；
+  - `Failed` → 红色（`■` + `动词` + `· 状态` 全红）；
+  - `Interrupted` → 黄色（`■` + `动词` + `· 状态` 全黄）；
+  - `Cancelled` → 暗灰 muted（`■` + `动词` + `· cancelled` 全暗灰，区别于成功绿与中断黄）。
+- **全局零例外冻结规则**：所有工具卡片（单卡标题与合并组条目）的颜色**严格且仅由本次 `call.status` 决定**；工具调用一旦结算完成，禁止随事后子代理状态（`spawn_agent`、`hybrid_agent`）或后台进程生命周期（`exec_command`、`write_stdin`）回写变色。`group::effective_status(call)` 收敛为直接返回 `call.status`。
+
+### 10.2 合并组树体骨架：智能 `│` 分隔（Q3）
+- 合并组头恒不染红/黄（仅存在运行中调用时呼吸橙黄，否则恒绿）；全部 `├─` / `└─` / `│` 连接符恒为 `style::chat_notice_connector()`。
+- **智能分隔**：组内非末尾调用若树体只占 1 个物理行（如单行 `read`、`mcp`、`spawn_agent`、`close_agent`），其后**不插入**空 `  │` 分隔行；若占 ≥ 2 个物理行（带输出预览、命中行、diff、或展开正文），其后保留 1 行中性 `  │` 呼吸分隔。
+
+### 10.3 全量 11 组工具 `├─` / `└─` 统一文法（Q4–Q14）
+| 工具 | 单个状态 | 合并状态 |
+|---|---|---|
+| `read` | `■ Read` + `└─ path:start-end (N lines)` / `(folder, N items)` / `(image)`；失败 `■ Read · failed` + `└─ path — error` | `■ Read · N calls [· M failed]`，每条同单卡一行紧排，失败项正文标红 |
+| `search` | `■ Search` + `├─ "pat" in path (N matches)` + `└─` 2 行压暗命中预览；0 命中/失败单行 | `■ Search · N calls · K matches`，带预览项用二级 `│  └─` 且后留 `│` |
+| `edit` / `apply_patch` / `write` | 单文件 `■ Edit` + `├─ path (+a -r)` + `└─` 3 行 diff；多文件每文件一级节点 + 二级 `└─` diff（文件间留 `│`）；失败 `└─ path — error` | `■ Edit · N calls · +A -R`，每文件一级节点 + 二级 diff，失败项单行标红 |
+| `exec_command` & `write_stdin` | `■ Run command` + `├─ $ cmd (exit N, dur)` / `(running)` + `└─` 首 3 尾 2 预览（后台运行中 `└─ open task panel · live output`）；`Send input` 增加 `├─ stdin: ...`；失败 `└─ $ cmd — error` | `■ Run command · N calls`，同文法二级输出 + 智能 `│` |
+| `mcp` | `■ MCP` + `└─ server / tool (dur, N images)`；失败 `└─ server / tool — error`；点击展开显示 `args:` 与压暗结果 | `■ MCP · N calls`，默认全单行紧排，支持单条独立点击展开 |
+| `web_search` | `■ Web search` + `├─ "query" (provider, dur)` + `└─` 3 行压暗结果预览（独立折叠）；失败 `└─ "query" — error` | `■ Web search · N calls`，同文法二级结果 + 智能 `│` |
+| `spawn_agent` | `■ Spawn agent` + `└─ Nickname [role] — title (model[, forked])`（零事后状态词、颜色锁定绿；点击跳 Agents 面板，有报告可展开） | `■ Spawn agent · N calls`，单行紧排 |
+| `wait_agent` / `list_agents` | 移除行内彩色 `■`，统一 `Nickname [role] — title (status)`；`wait_agent` 有 `timeout_ms` 如实展示时长（如 `8s`） | `wait_agent` 不合并；`list_agents` 快照合并 `■ List agents · N updates` |
+| 子代理控制 5 工具 | `close`/`interrupt`/`resume`/`cancel` 单行 + `(was running[, N paused])`；`send_input` 增加一行压暗 `"instruction"` 预览 | 同单卡文法，单行紧排 / `send_input` 多行留 `│` |
+| `hybrid_agent` & `external` | 镜像内置 subagent，外部实例前置 `[provider] title (model)`；`external` 同色标题 + 3 行压暗预览 | 同上（`wait`/`external` 不合并，`list` 快照合并） |
+| `update_plan` / `ask` / `change_directory` / `curr_time` / 兜底 | `Plan`/`Ask` 保留结构；`Change directory` 改为 `from → to` + 可选 `reason:` / `(already in directory)`；`Current time` 展示 UTC 时间戳；兜底展示路径/单行参数或 `— error` | `Plan` 快照合并；`Current time` / 兜底单行紧排 |
+
+### 10.4 `◆` 系统事件全家族统一（Q15）
+- 标题统一 `◆ 事件名 · HH:MM`（完成青色 `accent` / 运行整行橙黄 / 单卡失败红 / 单卡阻塞中断黄 / 合并组头恒青色）。
+- `◆ Usage · HH:MM`：去掉标题内重复白字费用；`├─` 核心摘要 + `└─` 5 行可折叠明细表。
+- `◆ Model switched · HH:MM` / `◆ Permission switched · HH:MM` / `◆ Working directory · HH:MM`：去重合并为单行 `A → B`（Model 括号附 `(sources)`）+ `└─` 可折叠 `<system-update>`。
+- `◆ Context compacted · HH:MM` / `◆ Report · HH:MM` / `◆ Recap · HH:MM`：时间挪至标题，运行中 `◇ Compacting context... · 3s` 整行橙黄。
+- `◆ Hooks`（单个 & 合并）：单卡 `◆ Hook <status> · <Event> · <dur>` + `├─ <target> (<source>, <type>)` + `└─ <output>`；合并组头恒青色 `◆ Hooks · N calls · total_dur [· M blocked/failed]`，仅异常条目正文标红/黄、连接符中性，应用智能 `│` 分隔。
+- `◆ Rewind` / `◆ Failed` / `◆ Interrupted`：保持极简一致。

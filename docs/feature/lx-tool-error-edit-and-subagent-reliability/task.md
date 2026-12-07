@@ -200,3 +200,45 @@
   - `cargo clippy --all-targets -- -D warnings`（通过，0 warnings / 0 errors）
   - `cargo test --lib`（8182 passed；36 failed 均为 `dev` 基线既有问题：35 条旧 schema 迁移测试 `duplicate column name: message_id` + 1 条既有 `flow::two_calls_in_one_response_run_serially_in_ordinal_order`，与本次改动无关）
 - [x] 回填本目录 `design.md` 与 `task.md` 状态标记，并给出面向用户的 `cargo run` 手动界面确认清单。
+
+---
+
+## Phase 7：增补需求 —— 工具颜色冻结、全量 `├─`/`└─` 展示重构与 `◆` 系统事件卡统一
+
+### 7.0 文档同步
+- [x] 将 `grill-me` Q1–Q15 全部已确认决策补充写入 `design.md`（§10）与本任务清单（Phase 7）。
+
+### 7.1 全局配色统一、颜色冻结与合并组智能 `│` 分隔
+- [ ] 修改 `src/ui/main_content/lx/history.rs`：`StepMark::Cancelled` 对 `StepKind::Tool` 使用 `style::muted()`。
+- [ ] 修改 `src/ui/main_content/lx/history/tool/header.rs`：`header_with_mark` / `header_with_tint` 由 `mark` 统一推导标题语义色（`Failed` 红、`Interrupted` 黄、`Cancelled` 暗灰、`Running/Alive` 橙黄、`Done` 绿+暗灰指标），异常与运行态 `· 状态` 同步着色，杜绝 `■` 与动词分色。
+- [ ] 修改 `src/ui/main_content/lx/history/tool/group.rs`：`effective_status(call)` 严格返回 `call.status`（彻底冻结已完成工具颜色）；`body_rows` 与 `draw_body_animated` 采用智能 `│` 分隔（单行条目后不插空 `│`，多行/带子块条目后保留 1 行中性 `│`）。
+- [ ] 修改 `src/ui/main_content/lx/history/tool/tree.rs`：`group_item_error_style` 覆盖 `Failed` 红 / `Interrupted` 黄 / `Cancelled` 暗灰，保持所有连接符恒中性。
+- [ ] 同步更新受影响单测并运行定向验证。
+
+### 7.2 文件 / 搜索 / 差异 / 命令 / MCP / 联网搜索 / 目录 / 时间卡片重构
+- [ ] `src/ui/main_content/lx/history/tool/file_summary.rs`：`read` 单/合并统一一行 `path:start-end (N lines)` / `(folder, N items)` / `(image)` / `path — error`（去掉单卡 `· file`）；`curr_time` 显示 UTC 时间戳；兜底工具展示路径/单行参数或 `— error`。
+- [ ] `src/ui/main_content/lx/history/tool/search.rs`：单/合并统一 `"pattern" in path (N matches)` + 默认 2 行命中预览，0 命中与失败压单行。
+- [ ] `src/ui/main_content/lx/history/tool/file_diff.rs`：单文件 `├─ path (+a -r)` + `└─` 3 行 diff；多文件补丁与合并组统一每个文件一级节点 + 二级 `└─` diff（多文件间留 `│`）。
+- [ ] `src/ui/main_content/lx/history/tool/command.rs`：颜色锁定 `call.status`；单/合并统一 `$ cmd (exit N, dur)` / `(running)` + 首 3 尾 2 预览；`Send input` 补 `stdin:`；失败 `$ cmd — error`。
+- [ ] `src/ui/main_content/lx/history/tool/mcp.rs` & `tool.rs`：默认单/合并统一一行 `server / tool (dur, N images)` / `server / tool — error`，新增点击展开（`args:` + 压暗结果正文）。
+- [ ] `src/ui/main_content/lx/history/tool/web_search.rs`：单/合并统一 `"query" (provider, dur)` + 3 行压暗结果预览，失败 `"query" — error`。
+- [ ] `src/ui/main_content/lx/history/tool/cwd.rs`：改为 `from → to` + 可选 `reason:`，未变更标 `path (already in directory)`。
+- [ ] 更新并新增上述卡片的单元测试与回归验证。
+
+### 7.3 Subagent / Hybrid / External 卡片重构
+- [ ] `src/app/state/lx/chat/hybrid_view.rs`：新增 `message: Option<String>` 保存 `HybridOp::Send` 指令文本。
+- [ ] `src/ui/main_content/lx/history/tool/subagent.rs`：`spawn_agent` 冻结绿标题 + 单行 `Nickname [role] — title (model[, forked])`；`wait_agent`/`list_agents` 移除行内彩色 `■` 并改明文 `(status)`，修正 `wait_agent` 超时时长显示；5 个控制工具统一单行 + `(was ...)` 与 `send_input` 指令预览。
+- [ ] `src/ui/main_content/lx/history/tool/hybrid.rs`：100% 镜像内置 subagent 并使用 `[provider] title (model)` 徽标，严格冻结颜色。
+- [ ] `src/ui/main_content/lx/history/tool/external.rs`：颜色锁定 `call.status`，消除 `■` 与标题分色。
+- [ ] 更新并新增单元测试与回归验证。
+
+### 7.4 `◆` 系统事件全家族重构
+- [ ] `src/ui/main_content/lx/history/usage.rs`：`◆ Usage · HH:MM` 去掉标题白字费用，保留 `├─` 精简核心指标与 `└─` 5 行可折叠表格。
+- [ ] `src/ui/main_content/lx/history/model_switch.rs`、`permission_switch.rs`、`cwd_switch.rs`：标题带 `· HH:MM`，`├─` 去重合并为单行 `A → B`（Model 括号附 `(sources)`）+ `└─` 可折叠 `<system-update>`。
+- [ ] `src/ui/main_content/lx/history/compact.rs` & `recap.rs`：时间挪至标题，运行中 `◇ Compacting context... · 3s` 整行橙黄。
+- [ ] `src/ui/main_content/lx/history/hook_event.rs`：单卡 `◆ Hook <status> · <Event> · <dur>` + `├─ <target> (<source>, <type>)`；合并组头恒青色、仅异常条目正文标红/黄、智能 `│` 分隔。
+- [ ] 更新并新增系统事件卡单元测试与回归验证。
+
+### 7.5 端到端 PTY 集成测试更新与全量校验
+- [ ] 扩充 `tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`，新增/更新 PTY 单元格配色与树体文案断言（覆盖 `spawn_agent` 冻结绿、`cancelled` 暗灰、单行紧排 vs 多行 `│`、`read`/`search`/`edit`/`command`/`mcp`/`wait_agent`/`list_agents`/`◆ Usage`/`◆ Hooks`）。
+- [ ] 执行 `cargo fmt --check`、`CARGO_INCREMENTAL=0 cargo clippy --all-targets -- -D warnings`、`cargo build --bin lx --bin lxc`、相关单测与 PTY E2E 测试，更新 `verification.md`。
