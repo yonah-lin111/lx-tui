@@ -60,22 +60,34 @@ pub(crate) fn finish_subagent_with_billing(
     // `close_agent` / 用户主动停止 / 会话或应用关闭：即使本轮被取消也不生成报告。
     let was_closed = handle.closed_without_report;
     let was_stopped_by_user = handle.stopped_by_user;
-    handle.status = match reason {
-        StopReason::Complete => STATUS_COMPLETED,
-        StopReason::Cancelled => STATUS_CANCELLED,
-        StopReason::Failed { .. } => STATUS_FAILED,
+    handle.status = if was_closed {
+        STATUS_CANCELLED
+    } else {
+        match reason {
+            StopReason::Complete => STATUS_COMPLETED,
+            StopReason::Cancelled => STATUS_CANCELLED,
+            StopReason::Failed { .. } => STATUS_FAILED,
+        }
     };
-    let reason_for_chat = reason.clone();
+    let reason_for_chat = if was_closed {
+        StopReason::Cancelled
+    } else {
+        reason.clone()
+    };
     handle.chat.close_stream(&reason_for_chat);
     let parts = assistant_parts(&handle.chat, &handle.child_assistant_id).unwrap_or_default();
-    let outcome = match &reason {
-        StopReason::Complete => crate::db::chat::TurnOutcome::Complete {
-            stop_reason: Some("complete".into()),
-        },
-        StopReason::Cancelled => crate::db::chat::TurnOutcome::Interrupted,
-        StopReason::Failed { code } => crate::db::chat::TurnOutcome::Failed {
-            error_code: code.clone(),
-        },
+    let outcome = if was_closed {
+        crate::db::chat::TurnOutcome::Interrupted
+    } else {
+        match &reason {
+            StopReason::Complete => crate::db::chat::TurnOutcome::Complete {
+                stop_reason: Some("complete".into()),
+            },
+            StopReason::Cancelled => crate::db::chat::TurnOutcome::Interrupted,
+            StopReason::Failed { code } => crate::db::chat::TurnOutcome::Failed {
+                error_code: code.clone(),
+            },
+        }
     };
     let duration_ms = Some((crate::db::now_ms() - handle.started_at_ms).max(0));
     let budget_hit = budget_exceeded || max_tokens_hit(&reason, handle.max_tokens, usage);
@@ -558,7 +570,7 @@ pub(super) fn drain_reports_with_streams(
             return false;
         }
     };
-    update::on_report_batch_committed(state, pane, &committed, reports)
+    update::on_report_batch_committed(state, pane, &committed, envelope, reports)
 }
 
 /// 收集同一父会话下仍在运行或排队待跑的兄弟子代理清单（排除已关闭或用户主动停止的目标）。

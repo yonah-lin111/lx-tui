@@ -98,7 +98,11 @@ impl ExecSubagentPool {
                 "subagent turn finished"
             );
         }
-        let outcome = db_outcome(&summary.outcome);
+        let outcome = if was_closed {
+            TurnOutcome::Interrupted
+        } else {
+            db_outcome(&summary.outcome)
+        };
         // 沿用 claim 时冻结的策略：TUI 私聊轮即使被 exec resume 也不自动汇报。
         let report = if was_closed || !handle.notify_parent {
             None

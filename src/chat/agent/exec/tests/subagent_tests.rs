@@ -511,7 +511,7 @@ async fn interrupt_agent_by_path_produces_partial_report_while_close_suppresses_
     let closed = tool_result_texts(&main[6]);
     let closed = closed.last().expect("close wait_agent result");
     assert!(
-        closed.contains("/root/closer") && closed.contains("status=interrupted"),
+        closed.contains("/root/closer") && closed.contains("status=cancelled"),
         "close wait_agent results: {closed:?}"
     );
     assert!(
