@@ -229,10 +229,10 @@ if let PromptPageId::Saved(page_id) = page.id
 - `src/db/service/tests/prompt_todo.rs`
 - `tests/remote_windows_prompt_live.rs`（新建 `#[ignore]` 集成测试）
 
-- [ ] **6.1** 在 `src/db/service/tests/prompt_todo.rs` 新增 2 个端到端集成测试：
+- [x] **6.1** 在 `src/db/service/tests/prompt_todo.rs` 新增 2 个端到端集成测试：
   - `remote_workspace_full_prompt_lifecycle_via_update_layer_persists_and_reloads`：全程通过 `update::create_remote_workspace`、`save_prompt_now`、`commit_save_draft`、`commit_editing_prompt`、`open_new_page`、`select_prompt_page`、`commit_new_node`、`commit_prompt_rename`、`queue_move`、`set_current_page_todo_binding`、`perform_delete_page` 与 `Persistence::pump` 完成真实落库，并在重建 `AppState` + `open_remote_workspace_from_history` 后校验全部数据（含 `recent_page_rows`、多页正文、active page、Todo 绑定与本地隔离）完整恢复。
   - `unavailable_remote_workspace_from_history_can_edit_and_persist_prompts`：验证 `host_available == false` 远程工作区可读写并持久化。
-- [ ] **6.2** 新建 `tests/remote_windows_prompt_live.rs`（标记 `#[ignore]`）：
+- [x] **6.2** 新建 `tests/remote_windows_prompt_live.rs`（标记 `#[ignore]`）：
   - 运行时从 `~/.lx-t-dev/config/remote.json` 读取 `windows-box` 配置（不硬编码凭据）；
   - 真实调用 `lx_tui::remote::connect_ssh` 建立到 Windows 主机的 SSH 连接、校验 `exec_handle` 与 `scan_remote_dir` 连通性并优雅关闭；
   - 使用独立临时 SQLite 文件（RAII `TempFileGuard` 测完清理，绝不碰 `~/.lx-t-dev/db/lx.db`）运行真实 `create_remote_workspace("windows-box")` + 右侧 Prompt 草稿保存、正文编辑落库、分页、Recent、重启重载全链路断言。

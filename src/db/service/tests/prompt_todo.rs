@@ -545,3 +545,313 @@ fn delete_last_open_remote_workspace_history_hides_until_reopened() {
             .any(|entry| entry.path == remote_key)
     );
 }
+
+#[test]
+fn remote_workspace_full_prompt_lifecycle_via_update_layer_persists_and_reloads() {
+    use crate::app::overlay::{Overlay, RenameTarget, TextInput};
+    use crate::app::prompt::{PromptDropHit, recent_page_rows};
+    use crate::app::state::remote_workspace_key;
+    use crate::app::update;
+    use crate::config::remote::{RemoteHostConfig, RemoteOs, RemoteSettings};
+
+    let (mut service, mut state, local_cwd, db_path) =
+        trusted_service("remote-prompt-update-e2e");
+    let host_id = "win-e2e";
+    let remote_key = remote_workspace_key(host_id);
+    state.remote_config = RemoteSettings {
+        hosts: vec![RemoteHostConfig {
+            id: host_id.into(),
+            name: "win-e2e-box".into(),
+            os: Some(RemoteOs::Windows),
+            ip: "192.0.2.61".into(),
+            username: "tester".into(),
+            password: "secret".into(),
+            host_key_fingerprint: None,
+        }],
+    };
+
+    // 1. 通过真实 update 路径创建远程工作区并泵送持久化。
+    assert!(update::create_remote_workspace(&mut state, host_id));
+    let remote_idx = state.active_workspace;
+    assert!(state.workspaces[remote_idx].is_remote());
+    assert!(state.workspaces[remote_idx].cwd.is_none());
+    assert!(service.pump(&mut state));
+
+    // 2. 在默认 Temp 草稿输入正文并经 SaveDraft 保存为正式条目。
+    state
+        .prompt
+        .insert_str("&&& add --start\n{title: Win Task}\ninitial body\n&&& add --end");
+    update::save_prompt_now(&mut state);
+    assert!(matches!(state.overlay, Some(Overlay::SaveDraft(_))));
+    if let Some(Overlay::SaveDraft(dialog)) = state.overlay.as_mut() {
+        dialog.name = TextInput::new("WinDeploy");
+    }
+    update::commit_save_draft(&mut state);
+    assert!(state.overlay.is_none());
+    assert!(service.pump(&mut state));
+
+    let item_id = match state.workspaces[remote_idx].prompt_panel.editing {
+        Some(PromptEditing::Item(id)) => id,
+        other => panic!("SaveDraft 泵送后应绑定新正式条目，实际: {other:?}"),
+    };
+    let page1_id = state.workspaces[remote_idx]
+        .prompt_panel
+        .tree
+        .item(item_id)
+        .and_then(|item| item.active_page.saved())
+        .expect("saved page 1 id");
+
+    // 3. 修改正文并手动保存 -> 落库并出现在 Recent 列表中。
+    state.prompt.insert_str("\nupdated line");
+    update::save_prompt_now(&mut state);
+    assert!(service.pump(&mut state));
+    assert!(state.prompt.is_saved());
+    assert!(
+        recent_page_rows(
+            &state.workspaces[remote_idx].prompt_panel,
+            None,
+            crate::platform::current_unix_secs(),
+        )
+        .iter()
+        .any(|row| row.item_id == item_id && row.page_id == PromptPageId::Saved(page1_id)),
+        "保存后的远程 Prompt 页必须出现在 Recent 记录中"
+    );
+
+    // 4. 新建第二页、写入内容、保存并切回第二页记忆。
+    assert!(update::open_new_page(&mut state));
+    assert!(service.pump(&mut state));
+    let page2_id = state.workspaces[remote_idx]
+        .prompt_panel
+        .tree
+        .item(item_id)
+        .and_then(|item| item.active_page.saved())
+        .expect("saved page 2 id");
+    assert_ne!(page2_id, page1_id);
+    state.prompt.insert_str("second page content");
+    update::commit_editing_prompt(&mut state);
+    assert!(service.pump(&mut state));
+
+    // 5. 新建文件夹、拖拽移动条目入文件夹、重命名、绑定 Todo。
+    update::open_new_folder(&mut state, None);
+    if let Some(Overlay::NewNode(dialog)) = state.overlay.as_mut() {
+        dialog.name = TextInput::new("WinFolder");
+    }
+    update::commit_new_node(&mut state);
+    assert!(service.pump(&mut state));
+    let folder_id = state.workspaces[remote_idx].prompt_panel.tree.folders()[0].id;
+
+    update::show_prompt_tree(&mut state);
+    let rows = state.workspaces[remote_idx].prompt_panel.rows().to_vec();
+    let item_row = rows
+        .iter()
+        .position(|r| {
+            state.workspaces[remote_idx]
+                .prompt_panel
+                .tree
+                .item_of_row(*r)
+                .is_some_and(|item| item.id == item_id)
+        })
+        .expect("item row");
+    let folder_row = rows
+        .iter()
+        .position(|r| {
+            state.workspaces[remote_idx]
+                .prompt_panel
+                .tree
+                .folder_of_row(*r)
+                .is_some_and(|folder| folder.id == folder_id)
+        })
+        .expect("folder row");
+    update::begin_prompt_drag(&mut state, item_row);
+    update::drag_prompt_to(&mut state, PromptDropHit::Row(folder_row));
+    update::finish_prompt_drag(&mut state, PromptDropHit::Row(folder_row));
+    assert!(service.pump(&mut state));
+    assert_eq!(
+        state.workspaces[remote_idx]
+            .prompt_panel
+            .tree
+            .item(item_id)
+            .and_then(|item| item.folder_id),
+        Some(folder_id)
+    );
+
+    update::commit_prompt_rename(
+        &mut state,
+        RenameTarget::PromptItem {
+            workspace: remote_idx,
+            item_id,
+        },
+        "WinDeployRenamed".into(),
+    );
+    assert!(service.pump(&mut state));
+
+    assert!(update::edit_prompt_item(&mut state, remote_idx, item_id));
+    assert!(update::select_prompt_page(
+        &mut state,
+        PromptPageId::Saved(page1_id)
+    ));
+    assert!(service.pump(&mut state));
+    let mut todo = TodoRecord::new_on(
+        "2026-12-07",
+        "Remote win todo",
+        TodoStatus::Todo,
+        TodoPriority::P1,
+        0,
+    );
+    todo.id = "todo-win-e2e".into();
+    todo.workspace_key = remote_key.to_string_lossy().into_owned();
+    state.todo.set_today_date("2026-12-07");
+    let _ = state.todo.select_date("2026-12-07");
+    state.todo.replace(vec![todo]);
+    assert!(update::set_current_page_todo_binding(
+        &mut state,
+        Some(PromptTodoBinding::Item("todo-win-e2e".into())),
+    ));
+    let _ = service.pump(&mut state);
+
+    // 6. 模拟进程重启：重新打开同一 SQLite 文件，恢复工作区与 Prompt 树。
+    drop(service);
+    let reopened_db = Database::open(&db_path).expect("reopen temp db");
+    let mut restarted_service = Persistence::with_database_at(reopened_db, db_path.clone());
+    let mut restarted_state = AppState::demo();
+    restarted_state.workspaces[0].cwd = Some(local_cwd);
+    restarted_state.remote_config = state.remote_config.clone();
+    assert!(restarted_service.restore_active_workspaces(&mut restarted_state));
+    let restored_idx = restarted_state
+        .find_remote_workspace_index(host_id)
+        .expect("remote workspace restored");
+    update::switch_workspace(&mut restarted_state, restored_idx);
+    restarted_service.pump(&mut restarted_state);
+
+    let restored_tree = &restarted_state.workspaces[restored_idx].prompt_panel.tree;
+    assert_eq!(restored_tree.folders().len(), 1);
+    assert_eq!(restored_tree.folders()[0].name, "WinFolder");
+    assert_eq!(restored_tree.items().len(), 1);
+    let restored_item = &restored_tree.items()[0];
+    assert_eq!(restored_item.name, "WinDeployRenamed");
+    assert_eq!(restored_item.folder_id, Some(folder_id));
+    assert_eq!(restored_item.active_page, PromptPageId::Saved(page1_id));
+    assert_eq!(restored_item.pages.len(), 2);
+    assert!(
+        restored_item
+            .page(PromptPageId::Saved(page1_id))
+            .expect("page 1")
+            .content
+            .ends_with("\nupdated line")
+    );
+    assert_eq!(
+        restored_item
+            .page(PromptPageId::Saved(page1_id))
+            .expect("page 1")
+            .todo_binding,
+        Some(PromptTodoBinding::Item("todo-win-e2e".into()))
+    );
+    assert_eq!(
+        restored_item
+            .page(PromptPageId::Saved(page2_id))
+            .expect("page 2")
+            .content,
+        "second page content"
+    );
+
+    let restored_item_id = restored_item.id;
+
+    // 7. 删页也必须真正落库（重启后不会复活）。
+    assert!(update::edit_prompt_item(
+        &mut restarted_state,
+        restored_idx,
+        restored_item_id
+    ));
+    assert!(update::perform_delete_page(
+        &mut restarted_state,
+        restored_idx,
+        PromptEditing::Item(restored_item_id),
+        PromptPageId::Saved(page2_id),
+    ));
+    assert!(restarted_service.pump(&mut restarted_state));
+    assert_eq!(
+        restarted_state.workspaces[restored_idx]
+            .prompt_panel
+            .tree
+            .item(restored_item_id)
+            .expect("item")
+            .pages
+            .len(),
+        1
+    );
+
+    // 8. 本地工作区完全隔离（不含远程 Prompt）。
+    let local_idx = restarted_state
+        .workspaces
+        .iter()
+        .position(|ws| !ws.is_remote())
+        .expect("local workspace");
+    assert!(
+        restarted_state.workspaces[local_idx]
+            .prompt_panel
+            .tree
+            .items()
+            .is_empty()
+    );
+
+    drop(restarted_service);
+    let _ = std::fs::remove_file(&db_path);
+}
+
+#[test]
+fn unavailable_remote_workspace_from_history_can_edit_and_persist_prompts() {
+    use crate::app::overlay::{Overlay, TextInput};
+    use crate::app::state::{WorkspaceHistoryEntry, remote_workspace_key};
+    use crate::app::update;
+
+    let (mut service, mut state, _local_cwd, db_path) =
+        trusted_service("remote-unavailable-rw");
+    let host_id = "removed-host";
+    let remote_key = remote_workspace_key(host_id);
+    // remote_config 为空，模拟主机已从 config/remote.json 删除。
+    state.remote_config.hosts.clear();
+    let entry = WorkspaceHistoryEntry {
+        name: "old-win".into(),
+        path: remote_key.clone(),
+        exists: false,
+        name_is_manual: false,
+        position: 0,
+        trusted: true,
+        git: None,
+        remote_host_id: Some(host_id.into()),
+    };
+    state.workspace_history.entries.push(entry);
+    assert!(update::open_workspace_history_entry(&mut state, 0));
+    let idx = state.active_workspace;
+    assert!(state.workspaces[idx].is_remote());
+    assert!(!state.workspaces[idx].is_remote_available());
+    assert!(service.pump(&mut state));
+
+    // 失效远程工作区仍可保存草稿与编辑正文入库。
+    state.prompt.insert_str("offline cleanup note");
+    update::save_prompt_now(&mut state);
+    if let Some(Overlay::SaveDraft(dialog)) = state.overlay.as_mut() {
+        dialog.name = TextInput::new("ArchiveNote");
+    }
+    update::commit_save_draft(&mut state);
+    assert!(service.pump(&mut state));
+    assert_eq!(state.workspaces[idx].prompt_panel.tree.items().len(), 1);
+    assert_eq!(
+        state.workspaces[idx].prompt_panel.tree.items()[0].active_content(),
+        "offline cleanup note"
+    );
+
+    state.prompt.insert_str(" + edited");
+    update::commit_editing_prompt(&mut state);
+    assert!(service.pump(&mut state));
+
+    let reopened = Database::open(&db_path).expect("reopen db");
+    let prompts = reopened.list_prompts(&remote_key).expect("list prompts");
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0].name, "ArchiveNote");
+    assert_eq!(prompts[0].pages[0].content, "offline cleanup note + edited");
+
+    drop(reopened);
+    drop(service);
+    let _ = std::fs::remove_file(&db_path);
+}
