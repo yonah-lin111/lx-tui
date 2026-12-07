@@ -24,8 +24,8 @@
 - `src/app/update/prompt/tests.rs`（新增 `mod remote_persistence;` 声明）
 - `src/app/update/prompt/tests/remote_persistence.rs`（新建，控制在 ~350 行以内）
 
-- [ ] **0.1** 新建辅助函数 `remote_demo_state(host_id: &str, host_available: bool) -> AppState`，基于 `Workspace::single_remote` 构造远程工作区（确保 `cwd == None`、`persistence_key() == Some("remote://<host_id>")`）并挂载到 `AppState`。
-- [ ] **0.2** 编写以下复现用例并运行 `cargo test remote_persistence` 验证在修复前**确定失败**：
+- [x] **0.1** 新建辅助函数 `remote_demo_state(host_id: &str, host_available: bool) -> AppState`，基于 `Workspace::single_remote` 构造远程工作区（确保 `cwd == None`、`persistence_key() == Some("remote://<host_id>")`）并挂载到 `AppState`。
+- [x] **0.2** 编写以下复现用例并运行 `cargo test remote_persistence` 验证在修复前**确定失败**：
   1. `remote_workspace_save_draft_and_create_nodes_emit_remote_key_effects`
      - 验证 `save_prompt_now` → `commit_save_draft` 关闭 `Overlay::SaveDraft` 并发出 `Effect::SaveDraft { workspace: "remote://windows-box", .. }`；
      - 验证 `commit_new_node` 对 `NewNodeKind::Folder` 与 `NewNodeKind::Prompt` 发出对应 `Effect::CreateFolder` / `Effect::CreatePrompt`。
