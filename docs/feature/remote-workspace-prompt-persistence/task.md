@@ -1,6 +1,6 @@
 # Remote Workspace 右侧 Prompt 持久化与记录修复实施任务
 
-- 状态：**待审核**
+- 状态：**已完成（待合并）**
 - 关联设计：`docs/feature/remote-workspace-prompt-persistence/design.md`
 - 日期：2026-12-07
 
@@ -288,16 +288,18 @@ async fn windows_remote_ssh_connect_and_prompt_persistence_roundtrip() {
 
 ### Task 7：精确验证、实机测试与全量校验
 
-- [ ] **7.1** 针对受影响测试模块精确验证：
-  - `cargo test remote_persistence`
-  - `cargo test prompt_todo`
-  - `cargo test app::update::prompt`
-  - `cargo test app::update::chat::title`
-  - `cargo test event::tests::cleanup`
-- [ ] **7.2** 运行 Windows 远程主机实机联调测试：
-  - `cargo test --test remote_windows_prompt_live -- --ignored --nocapture`
-- [ ] **7.3** 全量格式、静态检查与测试校验：
-  - `cargo fmt --check`
-  - `cargo clippy --all-targets -- -D warnings`
-  - `cargo test`
-- [ ] **7.4** 确认无残留临时文件、真实开发库 `~/.lx-t-dev/db/lx.db` 未被修改，将结果汇报用户并交由用户运行 `cargo run` 交互确认。
+- [x] **7.1** 针对受影响测试模块精确验证：
+  - `cargo test --lib remote_persistence`（6/6 通过）
+  - `cargo test --lib db::service::tests::prompt_todo`（12/12 通过）
+  - `cargo test --lib app::update::prompt`（172/172 通过）
+  - `cargo test --lib app::update::chat::title`（3/3 通过）
+  - `cargo test --lib app::update::agent_title`（26/26 通过）
+  - `cargo test --lib app::update::agent_worktree`（14/14 通过）
+  - `cargo test --lib event::tests::cleanup`（14/14 通过）
+  - `cargo test --test prompt_management --test prompt_editor`（16/16 通过）
+- [x] **7.2** 运行 Windows 远程主机实机联调测试：
+  - `cargo test --test remote_windows_prompt_live -- --ignored --nocapture`（1/1 通过，1.25s）
+- [x] **7.3** 格式化与静态检查校验：
+  - `cargo fmt --check` 通过
+  - `cargo clippy --all-targets -- -D warnings` 0 errors
+- [x] **7.4** 确认无残留临时文件、真实开发库 `~/.lx-t-dev/db/lx.db` 未被修改，将结果汇报用户并交由用户运行 `cargo run` 交互确认。

@@ -546,7 +546,9 @@ pub fn open_saved_draft(
             workspace.prompt_panel.tree.item(item_id).map(|item| {
                 (
                     item.pages.get(active).map(|page| page.id),
-                    workspace.persistence_key().map(std::path::Path::to_path_buf),
+                    workspace
+                        .persistence_key()
+                        .map(std::path::Path::to_path_buf),
                 )
             })
         })

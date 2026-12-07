@@ -6,7 +6,7 @@
 //! 失效远程主机可读写与无路径本地工作区静默不落库边界。
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -109,7 +109,7 @@ fn sample_title_models() -> ModelsSnapshot {
     }
 }
 
-fn seed_remote_tree(state: &mut AppState, key: &PathBuf) {
+fn seed_remote_tree(state: &mut AppState, key: &Path) {
     let folders = vec![
         FolderRecord {
             id: 1,
@@ -508,9 +508,7 @@ fn remote_workspace_todo_binding_and_background_sync_emit_effects() {
     let mut updated = todo;
     updated.status = TodoStatus::InProgress;
     state.todo.replace(vec![updated]);
-    assert!(
-        crate::app::update::prompt::todo_bind::sync_all_bound_pages_from_todos(&mut state)
-    );
+    assert!(crate::app::update::prompt::todo_bind::sync_all_bound_pages_from_todos(&mut state));
     assert!(
         state.effects.iter().any(|effect| matches!(
             effect,

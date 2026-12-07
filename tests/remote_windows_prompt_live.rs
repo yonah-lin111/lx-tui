@@ -123,9 +123,9 @@ async fn windows_remote_ssh_connect_and_prompt_persistence_roundtrip() {
     assert!(service.pump(&mut state));
 
     // 3.1 Temp 草稿写入并经 SaveDraft 保存为正式条目。
-    state
-        .prompt
-        .insert_str("&&& add --start\n{title: Windows Check}\nverify prompt persistence\n&&& add --end");
+    state.prompt.insert_str(
+        "&&& add --start\n{title: Windows Check}\nverify prompt persistence\n&&& add --end",
+    );
     update::save_prompt_now(&mut state);
     assert!(matches!(state.overlay, Some(Overlay::SaveDraft(_))));
     if let Some(Overlay::SaveDraft(dialog)) = state.overlay.as_mut() {
@@ -187,7 +187,8 @@ async fn windows_remote_ssh_connect_and_prompt_persistence_roundtrip() {
     // 4. 模拟重启：关闭服务、重新打开同一临时 SQLite，恢复远程工作区并校验全部记录内容完好。
     drop(service);
     let reopened = Database::open(temp_db.path()).expect("reopen isolated temp db");
-    let mut restarted_service = Persistence::with_database_at(reopened, temp_db.path().to_path_buf());
+    let mut restarted_service =
+        Persistence::with_database_at(reopened, temp_db.path().to_path_buf());
     let mut restarted_state = AppState::demo();
     restarted_state.workspaces[0].cwd = None;
     restarted_state.remote_config = settings;

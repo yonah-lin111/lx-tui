@@ -1,6 +1,6 @@
 # Remote Workspace 右侧 Prompt 持久化与记录修复设计
 
-- 状态：**待审核**
+- 状态：**已完成（待合并）**
 - 关联任务：`docs/feature/remote-workspace-prompt-persistence/task.md`
 - 日期：2026-12-07
 - 影响范围：

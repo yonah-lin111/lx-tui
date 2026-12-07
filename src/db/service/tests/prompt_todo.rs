@@ -554,8 +554,7 @@ fn remote_workspace_full_prompt_lifecycle_via_update_layer_persists_and_reloads(
     use crate::app::update;
     use crate::config::remote::{RemoteHostConfig, RemoteOs, RemoteSettings};
 
-    let (mut service, mut state, local_cwd, db_path) =
-        trusted_service("remote-prompt-update-e2e");
+    let (mut service, mut state, local_cwd, db_path) = trusted_service("remote-prompt-update-e2e");
     let host_id = "win-e2e";
     let remote_key = remote_workspace_key(host_id);
     state.remote_config = RemoteSettings {
@@ -804,8 +803,7 @@ fn unavailable_remote_workspace_from_history_can_edit_and_persist_prompts() {
     use crate::app::state::{WorkspaceHistoryEntry, remote_workspace_key};
     use crate::app::update;
 
-    let (mut service, mut state, _local_cwd, db_path) =
-        trusted_service("remote-unavailable-rw");
+    let (mut service, mut state, _local_cwd, db_path) = trusted_service("remote-unavailable-rw");
     let host_id = "removed-host";
     let remote_key = remote_workspace_key(host_id);
     // remote_config 为空，模拟主机已从 config/remote.json 删除。
