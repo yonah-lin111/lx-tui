@@ -1415,3 +1415,67 @@ fn change_directory_text_summary_and_json() {
     );
     assert!(parsed_unchanged.get("reason").is_none());
 }
+
+#[test]
+fn subagent_wait_formats_early_fail_and_timeout_action_hints() {
+    use crate::chat::agent::{AgentRole, AgentStatusView, SubagentOutcome, WaitMode};
+
+    let early_fail = ToolExecutionResult::Subagent(Box::new(SubagentOutcome::Waited {
+        timed_out: false,
+        agents: vec![
+            AgentStatusView {
+                agent_id: "sub-fail".into(),
+                nickname: Some("Archimedes".into()),
+                agent_path: Some("/root/archimedes".into()),
+                title: "scan A".into(),
+                role: AgentRole::Explorer,
+                status: "failed".into(),
+                stopped_by_user: false,
+                report: Some("[Partial report (failed)] http 429".into()),
+            },
+            AgentStatusView {
+                agent_id: "sub-run".into(),
+                nickname: Some("Ramanujan".into()),
+                agent_path: Some("/root/ramanujan".into()),
+                title: "scan B".into(),
+                role: AgentRole::Explorer,
+                status: "running".into(),
+                stopped_by_user: false,
+                report: None,
+            },
+        ],
+        all: false,
+        mode: WaitMode::All,
+    }));
+    let early_text = format_for_model(&early_fail);
+    assert!(early_text.contains("timed_out: false"), "{early_text}");
+    assert!(
+        early_text.contains(
+            "Wait returned early because 1 target(s) failed while 1 target(s) are still running"
+        ),
+        "{early_text}"
+    );
+    assert!(early_text.contains("resume_agent"), "{early_text}");
+
+    let timed_out = ToolExecutionResult::Subagent(Box::new(SubagentOutcome::Waited {
+        timed_out: true,
+        agents: vec![AgentStatusView {
+            agent_id: "sub-run".into(),
+            nickname: Some("Ramanujan".into()),
+            agent_path: Some("/root/ramanujan".into()),
+            title: "scan B".into(),
+            role: AgentRole::Explorer,
+            status: "running".into(),
+            stopped_by_user: false,
+            report: None,
+        }],
+        all: true,
+        mode: WaitMode::All,
+    }));
+    let timeout_text = format_for_model(&timed_out);
+    assert!(timeout_text.contains("timed_out: true"), "{timeout_text}");
+    assert!(
+        timeout_text.contains("Wait timed out with 1 target(s) still running"),
+        "{timeout_text}"
+    );
+}

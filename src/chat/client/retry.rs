@@ -119,20 +119,41 @@ pub(super) fn is_transient_code(code: &str) -> bool {
 }
 
 /// 识别不可重试的终结错误（计费/配额耗尽，及网关可能包装成 429/5xx 的语义错误）。
+#[cfg(test)]
 pub(super) fn is_terminal_error(status: u16, detail: &str) -> bool {
+    is_terminal_http_error(status, detail, false)
+}
+
+/// 识别不可重试的终结错误，并结合 HTTP 429 是否携带 `Retry-After` 区分临时限流与硬配额耗尽。
+pub(super) fn is_terminal_http_error(status: u16, detail: &str, has_retry_after: bool) -> bool {
     let lower = detail.to_ascii_lowercase();
     if matches!(status, 402 | 403 | 429 | 500..=599) {
-        const QUOTA_KEYWORDS: [&str; 8] = [
+        const HARD_BILLING_KEYWORDS: [&str; 4] = [
             "insufficient_quota",
-            "quota_exceeded",
-            "quota exceeded",
             "billing_hard_limit",
             "credit balance is too low",
-            "usage_limit",
-            "exceeded your current quota",
             "out of credits",
         ];
-        if QUOTA_KEYWORDS.iter().any(|keyword| lower.contains(keyword)) {
+        if HARD_BILLING_KEYWORDS
+            .iter()
+            .any(|keyword| lower.contains(keyword))
+        {
+            return true;
+        }
+        const SOFT_QUOTA_KEYWORDS: [&str; 4] = [
+            "quota_exceeded",
+            "quota exceeded",
+            "usage_limit",
+            "exceeded your current quota",
+        ];
+        if SOFT_QUOTA_KEYWORDS
+            .iter()
+            .any(|keyword| lower.contains(keyword))
+        {
+            // HTTP 429 伴随每分钟 RPM/TPM 限流线索或 Retry-After 头时属可退避恢复的速率限制（如 Gemini 429）。
+            if status == 429 && (has_retry_after || is_rate_limit_hint(&lower)) {
+                return false;
+            }
             return true;
         }
     }
@@ -158,6 +179,27 @@ pub(super) fn is_terminal_error(status: u16, detail: &str) -> bool {
         return true;
     }
     (lower.contains("the model ") || lower.contains("model `")) && lower.contains(" does not exist")
+}
+
+/// 响应体是否带有临时速率限流线索（RPM/TPM/retryDelay 等），用于避免 429 误判终态。
+fn is_rate_limit_hint(lower: &str) -> bool {
+    const RATE_LIMIT_HINTS: [&str; 14] = [
+        "per minute",
+        "per_minute",
+        "perminute",
+        "per second",
+        "per_second",
+        "persecond",
+        "rate limit",
+        "rate-limit",
+        "rate_limit",
+        "ratelimit",
+        "retry in",
+        "retrydelay",
+        "retry_after",
+        "generativelanguage.googleapis.com",
+    ];
+    RATE_LIMIT_HINTS.iter().any(|hint| lower.contains(hint))
 }
 
 /// 解析响应头中的 `x-should-retry`（`true` / `false`，忽略大小写与空白）。

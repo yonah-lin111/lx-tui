@@ -124,43 +124,43 @@
 ## Phase 4：需求三 —— Subagent 暂停等待唤醒、`wait_agent` 加固、`doom_loop` 与底层可靠性
 
 ### 4.1 底层可靠性修复（OAuth 刷新 / Panic 兜底 / 死句柄 / 429 分类）
-- [ ] 修改 `src/event/chat/subagent/launch.rs`（当前 748 行）：
+- [x] 修改 `src/event/chat/subagent/launch.rs`（当前 748 行）：
   - 在 `stream_one` 调用 `run_stream_with_log` 前通过 `crate::connect::chat_api_key(&provider_id, api_key.clone()).await` 实时刷新 OAuth token（对齐主会话 `stream_start.rs:647`）；
   - 在 `tokio::spawn` 内部引入 RAII `SubagentFinishGuard`，未正常发送 `ChatNetEvent::Finished` 时在 `Drop` 中自动投递 `StopReason::Failed { code: "subagent task panicked" }`。
-- [ ] 修改 `src/event/chat/subagent/lifecycle.rs`（当前 312 行）：
+- [x] 修改 `src/event/chat/subagent/lifecycle.rs`（当前 312 行）：
   - `cancel_for_session` 当 `handle.cancel.send(true).is_err()` 时调用 `finish_subagent_with_billing` 将 DB 状态置为终态 `cancelled`。
-- [ ] 修改 `src/chat/client/retry.rs`（当前 340 行）：
+- [x] 修改 `src/chat/client/retry.rs`（当前 340 行）：
   - 精细化 `is_terminal_error(status, detail)` 对 HTTP 429 的判断：当响应包含每分钟速率限流线索（如 `per minute`、`rate limit`、`retry in`、`retryDelay`、`RESOURCE_EXHAUSTED` 伴随临时限流描述或存在 `Retry-After` 头）时返回 `false` 允许指数退避重试；硬余额/账单耗尽（`billing_hard_limit`、`insufficient_quota`、`credit balance is too low`、`out of credits`）仍判 `true`。
 
 ### 4.2 `agent_loop` `doom_loop` 重复工具调用熔断器
-- [ ] 新建 `src/chat/agent_loop/doom_loop.rs`（约 160 行）：
+- [x] 新建 `src/chat/agent_loop/doom_loop.rs`（约 160 行）：
   - 实现 `DoomLoopDetector`：
     - 规范化 `(tool_name, canonical_json(args))` 指纹；
     - 豁免空输入 `write_stdin` 轮询与 `wait_agent`；
     - 检测连续相同调用（3 次 `Warn` 注入英文纠偏提示，5 次 `Break` 强行终止）及小周期循环（周期 `2..=4` 连续重复 ≥ 3 轮触发 `Warn` → 再重复 1 轮触发 `Break`）。
-- [ ] 修改 `src/chat/agent_loop/mod.rs`（当前 1000 行 → 同步整理小辅助到 `doom_loop.rs` 保证 ≤ 995 行）：
+- [x] 修改 `src/chat/agent_loop/mod.rs`（当前 1000 行 → 同步整理小辅助到 `doom_loop.rs` 保证 ≤ 995 行）：
   - 在 `run_agent_turn` 每轮工具执行后喂入 `DoomLoopDetector`：
     - `LoopAction::Warn(msg)` → 注入 `<system-update>` / 工具纠偏提示让模型换策略；
     - `LoopAction::Break(reason)` → 以 `StopReason::Failed { code: "tool call loop detected" }` 终止本轮并返回部分摘要。
 
 ### 4.3 `opencode-v2` 风格暂停等待唤醒 + `wait_agent` 加固
-- [ ] 修改 `src/event/chat/subagent/settle.rs`（当前 685 行）：
+- [x] 修改 `src/event/chat/subagent/settle.rs`（当前 685 行）：
   - `drain_reports` 组装信封时查询同父会话仍在运行或有排队任务的兄弟子代理（`still_running`），对齐 `opencode-v2` `formatBody` 在报告末尾追加 `Background subagents still running:` 清单与简洁英文操作指引（若有失败项可立即 `resume_agent`/`send_input` 重试；若仅需等其余运行项完成，可直接结束回复继续暂停等待）。
-- [ ] 修改 `src/event/chat/subagent/mod.rs`（981 行，仅改 ≤ 4 行）与 `src/event/chat/subagent/wait.rs`（608 行）：
+- [x] 修改 `src/event/chat/subagent/mod.rs`（981 行，仅改 ≤ 4 行）与 `src/event/chat/subagent/wait.rs`（608 行）：
   - 取消 `WaitMode::All` 的 `auto_continue = true`（`timeout_ms` 成为真实截止时间，到期返回 `timed_out: true`）；
   - `WaitMode::All` 等待期间任一目标进入 `failed` 终态时**立即提前唤醒**（不再傻等其余仍在跑的目标），并在结算结构中附带仍在运行目标的实时进度摘要（已执行工具步数、最近工具名、已运行时长）；
   - 同步更新 `src/chat/tools/output/subagent.rs` 格式化输出，清晰展示早唤醒原因（某目标失败）与运行中目标进度。
-- [ ] 同步更新无头 `exec` 模式 `src/chat/agent/exec/subagent/settle.rs`（当前 717 行）：取消无限 `auto_continue`，支持 `timeout_ms` 真实超时与单目标 `failed` 早唤醒。
-- [ ] 更新 `src/chat/tools/subagent.rs`（`spawn_agent` / `wait_agent` 工具描述与 `spawn_agent` 返回文案）及 `src/chat/prompt.rs`（多代理协同段），引导主 Agent 在 TUI 下派发后台子代理后优先继续不重叠工作或直接结束本轮暂停等待（自动接收后台唤醒），仅在显式强同步或 `exec` 模式下使用 `wait_agent`。
+- [x] 同步更新无头 `exec` 模式 `src/chat/agent/exec/subagent/settle.rs`（当前 717 行）：取消无限 `auto_continue`，支持 `timeout_ms` 真实超时与单目标 `failed` 早唤醒。
+- [x] 更新 `src/chat/tools/subagent.rs`（`spawn_agent` / `wait_agent` 工具描述与 `spawn_agent` 返回文案）及 `src/chat/prompt.rs`（多代理协同段），引导主 Agent 在 TUI 下派发后台子代理后优先继续不重叠工作或直接结束本轮暂停等待（自动接收后台唤醒），仅在显式强同步或 `exec` 模式下使用 `wait_agent`。
 
 ### 4.4 Phase 4 单元测试与验证
-- [ ] 补充单元测试：
+- [x] 补充单元测试：
   - `doom_loop.rs`：连续相同 3 次 Warn / 5 次 Break、周期 2/3/4 循环检测、参数键序不同同指纹、`write_stdin`/`wait_agent` 豁免；
   - `wait.rs` & `exec/subagent/settle.rs`：`wait_for="all"` 在 `timeout_ms` 到期真实返回 `timed_out: true`；3 个目标中 1 个 `failed` 时立即提前唤醒并返回其余 2 个 `running` 状态；
   - `settle.rs`：`drain_reports` 在存在运行中兄弟子代理时信封包含 `Background subagents still running:` 清单，全部完成时不包含；
   - `retry.rs`：Gemini 429 速率限流返回 `terminal_error = false` 并重试，硬账单耗尽仍返回 `terminal_error = true`；
   - `launch.rs`：`SubagentFinishGuard` 在 panic/drop 时必然发送 `Finished(Failed)`。
-- [ ] 运行定向验证：`cargo test --lib -- agent_loop::doom_loop client::retry subagent`
+- [x] 运行定向验证：`cargo test --lib -- agent_loop::doom_loop client::retry subagent`
 
 ---
 

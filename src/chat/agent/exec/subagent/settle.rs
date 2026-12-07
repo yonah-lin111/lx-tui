@@ -236,6 +236,43 @@ impl ExecSubagentPool {
         });
         if !continued {
             let _ = handle.done_tx.send(true);
+            if matches!(summary.outcome, LoopOutcome::Failed { .. }) {
+                self.wake_all_waits_on_failure(db, agent_id);
+            }
+        }
+    }
+
+    /// `wait_for=all` 等待期间若有任一目标进入 `failed`，立刻提前唤醒等待者，不再等到全部结束或超时。
+    fn wake_all_waits_on_failure(&mut self, db: &Database, failed_agent_id: &str) {
+        let wake_ids: Vec<u64> = self
+            .waits
+            .iter()
+            .filter(|(_, pending)| {
+                pending.mode == WaitMode::All
+                    && pending
+                        .targets
+                        .iter()
+                        .any(|target| target == failed_agent_id)
+            })
+            .map(|(&wait_id, _)| wait_id)
+            .collect();
+        for wait_id in wake_ids {
+            let Some(pending) = self.waits.remove(&wait_id) else {
+                continue;
+            };
+            if pending.cancelled.load(Ordering::Relaxed) || *pending.parent_cancel.borrow() {
+                let _ = pending.reply.send(Err(HostError::Cancelled));
+                continue;
+            }
+            let outcome = self.settle_wait(
+                db,
+                &pending.targets,
+                false,
+                pending.all,
+                pending.mode,
+                &pending.caller_session,
+            );
+            let _ = pending.reply.send(outcome);
         }
     }
 
@@ -400,7 +437,16 @@ impl ExecSubagentPool {
         let none_running = unique
             .iter()
             .all(|target| !self.running.contains_key(target));
-        if (mode == WaitMode::Any && any_done) || none_running {
+        let any_failed = mode == WaitMode::All
+            && unique.iter().any(|target| {
+                !self.running.contains_key(target)
+                    && !self.resumed.contains(target)
+                    && records.iter().any(|record| {
+                        &record.agent_id == target
+                            && record.status == crate::chat::agent::AgentStatus::Failed.as_str()
+                    })
+            });
+        if (mode == WaitMode::Any && any_done) || none_running || any_failed {
             let outcome = self.settle_wait(db, &unique, false, all, mode, &self.parent_session_id);
             let _ = reply.send(outcome);
             return;
@@ -423,8 +469,8 @@ impl ExecSubagentPool {
             return;
         }
         let timeout_ms = timeout_ms.min(crate::chat::agent::MAX_WAIT_TIMEOUT_MS);
-        // 显式 targets + `wait_for=all` 同样把 timeout 当作内部重检周期。
-        let auto_continue = mode == WaitMode::All;
+        // `timeout_ms` 为真实截止时间，不再对 `wait_for=all` 无限自动续等。
+        let auto_continue = false;
         self.enqueue_wait(
             unique,
             all,
@@ -609,6 +655,22 @@ impl ExecSubagentPool {
                 report: (!bodies.is_empty()).then(|| bodies.join("\n\n")),
             });
         }
+        let has_failed = agents
+            .iter()
+            .any(|a| a.status == crate::chat::agent::AgentStatus::Failed.as_str());
+        if timed_out || (mode == WaitMode::All && has_failed) {
+            for progress in self.collect_running_progress(db, targets, now_ms()) {
+                tracing::info!(
+                    target: "lx::exec::subagent",
+                    agent_id = %progress.agent_id,
+                    tool_steps = progress.tool_steps,
+                    last_tool = progress.last_tool.as_deref().unwrap_or("-"),
+                    elapsed_ms = progress.elapsed_ms,
+                    timed_out,
+                    "exec wait_agent settled with running subagent progress"
+                );
+            }
+        }
         Ok(SubagentOutcome::Waited {
             timed_out,
             agents,
@@ -616,6 +678,65 @@ impl ExecSubagentPool {
             mode,
         })
     }
+
+    /// 采集运行中子代理的实时进度摘要（已执行工具步数、最近工具名、已运行时长）。
+    pub(super) fn collect_running_progress(
+        &self,
+        db: &Database,
+        targets: &[String],
+        now_ms_val: i64,
+    ) -> Vec<ExecRunningProgress> {
+        let mut progress = Vec::new();
+        for target in targets {
+            let Some(handle) = self.running.get(target) else {
+                continue;
+            };
+            let (tool_steps, last_tool) = running_tool_stats(
+                db,
+                &self.workspace,
+                &handle.child_session_id,
+                &handle.child_assistant_id,
+            );
+            progress.push(ExecRunningProgress {
+                agent_id: handle.agent_id.clone(),
+                tool_steps,
+                last_tool,
+                elapsed_ms: now_ms_val.saturating_sub(handle.started_at_ms).max(0),
+            });
+        }
+        progress
+    }
+}
+
+/// 无头 exec 模式运行中子代理的进度快照。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ExecRunningProgress {
+    pub agent_id: String,
+    pub tool_steps: usize,
+    pub last_tool: Option<String>,
+    pub elapsed_ms: i64,
+}
+
+fn running_tool_stats(
+    db: &Database,
+    workspace: &std::path::Path,
+    child_session: &str,
+    child_assistant_id: &str,
+) -> (usize, Option<String>) {
+    let tools = db
+        .load_chat_session(workspace, child_session)
+        .ok()
+        .flatten()
+        .and_then(|messages| {
+            messages
+                .into_iter()
+                .find(|message| message.external_id == child_assistant_id)
+        })
+        .map(|message| message.tools)
+        .unwrap_or_default();
+    let count = tools.len();
+    let last = tools.last().map(|tool| tool.name.clone());
+    (count, last)
 }
 
 /// 等任一 / 全部完成；超时返回 true。
@@ -624,44 +745,33 @@ async fn wait_until(
     receivers: Vec<watch::Receiver<bool>>,
     timeout: Duration,
 ) -> bool {
-    match mode {
-        WaitMode::Any => {
-            let mut set = tokio::task::JoinSet::new();
-            for mut receiver in receivers {
-                set.spawn(async move {
-                    loop {
-                        if *receiver.borrow() {
-                            return;
-                        }
-                        if receiver.changed().await.is_err() {
-                            return;
-                        }
-                    }
-                });
-            }
-            let timed_out = tokio::time::timeout(timeout, async {
-                let _ = set.join_next().await;
-            })
-            .await
-            .is_err();
-            set.abort_all();
-            timed_out
-        }
-        WaitMode::All => tokio::time::timeout(timeout, async {
-            for mut receiver in receivers {
+    let mut set = tokio::task::JoinSet::new();
+    for mut receiver in receivers {
+        set.spawn(async move {
+            loop {
                 if *receiver.borrow() {
-                    continue;
+                    return;
                 }
-                while receiver.changed().await.is_ok() {
-                    if *receiver.borrow() {
-                        break;
-                    }
+                if receiver.changed().await.is_err() {
+                    return;
                 }
             }
+        });
+    }
+    let timed_out = match mode {
+        WaitMode::Any => tokio::time::timeout(timeout, async {
+            let _ = set.join_next().await;
         })
         .await
         .is_err(),
-    }
+        WaitMode::All => {
+            tokio::time::timeout(timeout, async { while set.join_next().await.is_some() {} })
+                .await
+                .is_err()
+        }
+    };
+    set.abort_all();
+    timed_out
 }
 
 fn db_outcome(outcome: &LoopOutcome) -> TurnOutcome {

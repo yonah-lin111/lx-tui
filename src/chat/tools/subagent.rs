@@ -29,9 +29,15 @@ pub(crate) const fn spawn_agent_spec() -> ToolSpec {
          ('provider/model' or 'model'), `reasoning_effort`, and `max_tokens` to override the role \
          or parent model and cap the subagent's token budget. Always give it a short \
          human-readable `title` plus either `task` (plain text) or `items` (ordered text and \
-         image items, mutually exclusive with `task`). Use `task_name` to control the stable \
-         path segment when the subagent may itself delegate. Returns `agent_id`, `nickname`, and \
-         `agent_path` immediately; the subagent runs in the background.",
+         image items, mutually exclusive with `task`), specifying the target directory/worktree, \
+         owned files, and deliverable in `task` (no need to paste system instructions). Use \
+         `task_name` to control the stable path segment when the subagent may itself delegate. \
+         Returns `agent_id`, `nickname`, and `agent_path` immediately; the subagent runs in the \
+         background. Keep working on non-overlapping tasks, or briefly inform the user and end \
+         your response to pause and wait — you will be woken automatically when subagents finish \
+         or fail (with a list of any still-running siblings so you can retry failures or pause \
+         again). Only call `wait_agent` when you strictly need synchronous blocking within the \
+         current turn (such as headless `exec` mode).",
         spawn_parameters,
     )
 }
@@ -84,13 +90,15 @@ pub(crate) const fn resume_agent_spec() -> ToolSpec {
 pub(crate) const fn wait_agent_spec() -> ToolSpec {
     ToolSpec::new(
         "wait_agent",
-        "Wait for subagents. Omit `targets` or pass an empty array to wait for every \
-         subagent in this conversation; pass `agent_id`, `nickname`, or `agent_path` values for \
-         one or more specific agents. `wait_for=all` (default) keeps waiting until all targets finish; the \
-         timeout is only an internal recheck interval, so the call does not end the turn early. \
-         `wait_for=any` returns as soon as one target finishes or the timeout expires. \
-         Returns each agent's status and, the first time a completed or failed turn is settled, \
-         its report. A timeout is not an error.",
+        "Wait synchronously for subagents within the current turn. Omit `targets` or pass an \
+         empty array to wait for every active subagent in this conversation; pass `agent_id`, \
+         `nickname`, or `agent_path` values for one or more specific agents. `timeout_ms` is a \
+         real deadline: if targets are still running when it expires, `wait_agent` returns \
+         `timed_out: true` with current status. `wait_for=all` (default) waits until all targets \
+         finish, and also wakes early if any watched target fails so you can retry or inspect it \
+         immediately while siblings keep running. `wait_for=any` returns as soon as one target \
+         finishes or the timeout expires. Returns each agent's status and, the first time a \
+         completed or failed turn is settled, its report. A timeout is not an error.",
         wait_parameters,
     )
 }

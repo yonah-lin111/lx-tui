@@ -637,7 +637,8 @@ async fn stream_once_inner(
             .and_then(Result::ok);
         if let Some(body) = raw_body.as_deref() {
             capture.response_body(body);
-            meta.terminal_error = retry::is_terminal_error(status.as_u16(), body);
+            meta.terminal_error =
+                retry::is_terminal_http_error(status.as_u16(), body, meta.retry_after.is_some());
         }
         let detail = raw_body
             .as_deref()

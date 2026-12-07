@@ -22,6 +22,8 @@ pub(crate) mod snapshot;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_reliability;
+#[cfg(test)]
 mod tests_sandbox;
 #[cfg(test)]
 mod tests_wait_filter;
@@ -40,13 +42,15 @@ pub(crate) use launch::{
     sweep_session_subagent_state,
 };
 #[cfg(test)]
+pub(crate) use lifecycle::cancel_for_session;
+pub(crate) use lifecycle::projected_agent_status;
+#[cfg(test)]
 pub(crate) use lifecycle::stop_subagents_by_user;
-pub(crate) use lifecycle::{cancel_for_session, projected_agent_status};
+#[cfg(test)]
+pub(crate) use settle::drain_reports;
 #[cfg(test)]
 pub(crate) use settle::finish_subagent;
-pub(crate) use settle::{
-    drain_reports, finish_subagent_with_billing, handle_subagent_auto_compact,
-};
+pub(crate) use settle::{finish_subagent_with_billing, handle_subagent_auto_compact};
 #[allow(unused_imports)]
 pub(crate) use snapshot::{
     MAX_SNAPSHOT_SUBAGENT_BYTES, MAX_SNAPSHOT_SUBAGENTS, known_subagent_lines,
@@ -60,7 +64,7 @@ pub(crate) use wait::settle_wait;
 use crate::app::state::RequestKey;
 use crate::chat::agent::{
     AgentListItemView, AgentRole, FINISHED_CODE, INPUT_NOT_FOUND_CODE, NOT_FOUND_CODE,
-    SubagentInputItem, SubagentOp, SubagentOutcome, WaitMode, is_strict_descendant_path,
+    SubagentInputItem, SubagentOp, SubagentOutcome, is_strict_descendant_path,
     path_matches_caller_prefix,
 };
 use crate::db::chat::{SubagentQueueState, SubagentRecord};
@@ -283,7 +287,7 @@ pub(crate) fn handle_subagent_op_with_call(
             timeout_ms,
         } => {
             let all = targets.is_empty();
-            let auto_continue = mode == WaitMode::All;
+            let auto_continue = false;
             wait::wait(
                 state,
                 streams,
@@ -859,43 +863,13 @@ pub fn apply_subagent_effects(
                 session_id,
                 agent_id,
             } => {
-                changed |= match agent_id.as_deref() {
-                    Some(id) => {
-                        let target_path = state
-                            .all_pane_ids()
-                            .into_iter()
-                            .find(|pane| {
-                                state
-                                    .pane_anywhere(*pane)
-                                    .and_then(|target| target.lx.chat.session_id.as_deref())
-                                    == Some(session_id.as_str())
-                            })
-                            .and_then(|pane| workspace_for_pane(state, pane))
-                            .zip(persistence.database())
-                            .and_then(|(workspace, database)| {
-                                let tree =
-                                    runner::load_subagent_tree(database, &workspace, &session_id);
-                                runner::resolve_tree_target(&tree, id)
-                                    .map(|record| record.agent_path.clone())
-                            });
-                        cancel_for_session(streams, &session_id, Some(id), target_path.as_deref())
-                    }
-                    None => {
-                        // 停全部：优先按窗格所属根会话树级联；找不到窗格时退回在册句柄。
-                        let pane = state.all_pane_ids().into_iter().find(|pane| {
-                            state
-                                .pane_anywhere(*pane)
-                                .and_then(|target| target.lx.chat.session_id.as_deref())
-                                == Some(session_id.as_str())
-                        });
-                        match pane {
-                            Some(pane) => {
-                                stop_all_subagents_for_pane(state, streams, persistence, pane) > 0
-                            }
-                            None => cancel_for_session(streams, &session_id, None, None),
-                        }
-                    }
-                };
+                changed |= lifecycle::apply_cancel_subagents(
+                    state,
+                    streams,
+                    persistence,
+                    &session_id,
+                    agent_id.as_deref(),
+                );
             }
             Effect::StopSubagentsByUser {
                 session_id,
@@ -910,7 +884,8 @@ pub fn apply_subagent_effects(
                 );
             }
             Effect::DrainSubagentReports { pane } => {
-                changed |= drain_reports(state, persistence, pane);
+                changed |=
+                    settle::drain_reports_with_streams(state, Some(streams), persistence, pane);
             }
             Effect::SendSubagentUserInput {
                 pane,

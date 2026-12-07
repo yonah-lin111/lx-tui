@@ -377,7 +377,7 @@ pub(crate) fn finish_subagent_with_billing(
     update::request_subagent_cards_refresh(state, handle.parent.pane);
     if !continued {
         let _ = handle.done.send(true);
-        let _ = drain_reports(state, persistence, handle.parent.pane);
+        let _ = drain_reports_with_streams(state, Some(streams), persistence, handle.parent.pane);
     }
     true
 }
@@ -447,7 +447,18 @@ fn parent_idle(state: &AppState, pane: PaneId) -> bool {
 }
 
 /// 把当前所有未投递的逐轮报告合并成一条报告消息 + 一个自动 assistant 回合（单事务标记 delivered）。
+#[cfg(test)]
 pub(crate) fn drain_reports(state: &mut AppState, persistence: &Persistence, pane: PaneId) -> bool {
+    drain_reports_with_streams(state, None, persistence, pane)
+}
+
+/// 同 [`drain_reports`]，若事件循环提供 `streams` 则结合内存句柄排除刚关闭/停止的兄弟子代理。
+pub(super) fn drain_reports_with_streams(
+    state: &mut AppState,
+    streams: Option<&ChatStreams>,
+    persistence: &Persistence,
+    pane: PaneId,
+) -> bool {
     if state
         .pane_anywhere(pane)
         .is_some_and(|target| target.lx.chat.main_stopped)
@@ -506,7 +517,7 @@ pub(crate) fn drain_reports(state: &mut AppState, persistence: &Persistence, pan
     if reports.is_empty() {
         return false;
     }
-    let envelope = format!(
+    let mut envelope = format!(
         "[local runtime] subagent reports:\n{}",
         reports
             .iter()
@@ -514,6 +525,17 @@ pub(crate) fn drain_reports(state: &mut AppState, persistence: &Persistence, pan
             .collect::<Vec<_>>()
             .join("\n\n")
     );
+    let still_running =
+        collect_still_running_siblings(state, streams, database, pane, &workspace, &session_id);
+    if !still_running.is_empty() {
+        envelope.push_str("\n\nBackground subagents still running:\n");
+        envelope.push_str(&still_running.join("\n"));
+        envelope.push_str(
+            "\n\nNote: If any subagent above failed and needs retry, use `resume_agent`/`send_input` or `spawn_agent`. \
+             If you are waiting for the remaining running subagents above, briefly note your action and end your response — \
+             you will be woken automatically when they finish.",
+        );
+    }
     let reports_json = reports_to_json(&reports);
     let model = ModelSnapshot {
         provider: selection.provider,
@@ -536,6 +558,121 @@ pub(crate) fn drain_reports(state: &mut AppState, persistence: &Persistence, pan
         }
     };
     update::on_report_batch_committed(state, pane, &committed, reports)
+}
+
+/// 收集同一父会话下仍在运行或排队待跑的兄弟子代理清单（排除已关闭或用户主动停止的目标）。
+fn collect_still_running_siblings(
+    state: &AppState,
+    streams: Option<&ChatStreams>,
+    database: &crate::db::Database,
+    pane: PaneId,
+    workspace: &std::path::Path,
+    session_id: &str,
+) -> Vec<String> {
+    let records = database
+        .list_subagents(workspace, session_id)
+        .unwrap_or_default();
+    let queue_states = database
+        .subagent_queue_states(workspace, session_id)
+        .unwrap_or_default();
+    let ui_runs = state
+        .pane_anywhere(pane)
+        .map(|target| target.lx.agents.runs.as_slice())
+        .unwrap_or(&[]);
+
+    let mut seen = std::collections::HashSet::new();
+    let mut lines = Vec::new();
+    for record in &records {
+        let ui_closed_or_stopped = ui_runs.iter().any(|run| {
+            run.agent_id == record.agent_id
+                && (run.stopped_by_user || run.status == STATUS_CANCELLED)
+        });
+        let stream_closed_or_stopped = streams.is_some_and(|s| {
+            s.user_stopped.contains(&record.agent_id)
+                || s.subagents.values().any(|h| {
+                    h.agent_id == record.agent_id && (h.closed_without_report || h.stopped_by_user)
+                })
+        });
+        if ui_closed_or_stopped || stream_closed_or_stopped {
+            continue;
+        }
+        let running_in_streams = streams.is_some_and(|s| {
+            s.subagents.values().any(|h| {
+                h.agent_id == record.agent_id
+                    && h.status == STATUS_RUNNING
+                    && !h.closed_without_report
+                    && !h.stopped_by_user
+            })
+        });
+        let is_running =
+            running_in_streams || matches!(record.status.as_str(), STATUS_RUNNING | "pending");
+        let has_active_queue = record.status != STATUS_FAILED
+            && record.status != STATUS_CANCELLED
+            && queue_states
+                .get(&record.agent_id)
+                .is_some_and(|q| q.queued_count > 0 && q.head_error_code.is_none());
+        if !is_running && !has_active_queue {
+            continue;
+        }
+        seen.insert(record.agent_id.clone());
+        let status_label = if is_running { STATUS_RUNNING } else { "queued" };
+        lines.push(format_still_running_line(
+            record.nickname.as_deref(),
+            &record.agent_id,
+            record.role,
+            status_label,
+            &record.title,
+        ));
+    }
+    if let Some(s) = streams {
+        for handle in s.subagents.values() {
+            if handle.parent.session != session_id
+                || handle.status != STATUS_RUNNING
+                || handle.closed_without_report
+                || handle.stopped_by_user
+                || s.user_stopped.contains(&handle.agent_id)
+                || seen.contains(&handle.agent_id)
+            {
+                continue;
+            }
+            seen.insert(handle.agent_id.clone());
+            lines.push(format_still_running_line(
+                handle.nickname.as_deref(),
+                &handle.agent_id,
+                handle.role,
+                STATUS_RUNNING,
+                &handle.title,
+            ));
+        }
+    }
+    lines
+}
+
+fn format_still_running_line(
+    nickname: Option<&str>,
+    agent_id: &str,
+    role: crate::chat::agent::AgentRole,
+    status: &str,
+    title: &str,
+) -> String {
+    let display_name = nickname
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(agent_id);
+    let clean_name = single_line_plain(display_name);
+    let clean_title = single_line_plain(title);
+    format!(
+        "- {clean_name} (agent_id=\"{agent_id}\", role=\"{}\", status=\"{status}\"): {clean_title}",
+        role.as_str()
+    )
+}
+
+fn single_line_plain(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// 轮次异常结束时把未投递的 steer 退回 composer，避免自动重跑或丢文本。

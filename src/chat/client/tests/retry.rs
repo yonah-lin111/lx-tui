@@ -10,8 +10,9 @@ use super::*;
 use crate::chat::client::retry::{
     AttemptMeta, CONNECTION_RETRY_BASE_DELAY, CONNECTION_RETRY_MAX_DELAY, MAX_RETRIES,
     MAX_TIMEOUT_RETRIES, RETRY_AFTER_MAX, RETRY_BASE_DELAY, RETRY_MAX_DELAY, compute_retry_delay,
-    effective_max_attempts, has_produced_output, is_terminal_error, is_transient_code,
-    needs_fresh_client, parse_retry_after, parse_should_retry, should_retry_attempt,
+    effective_max_attempts, has_produced_output, is_terminal_error, is_terminal_http_error,
+    is_transient_code, needs_fresh_client, parse_retry_after, parse_should_retry,
+    should_retry_attempt,
 };
 
 fn headers_with(pairs: &[(&str, &str)]) -> HeaderMap {
@@ -1082,4 +1083,104 @@ async fn http_409_with_tools_retries_and_501_without_tools_does_not_retry() {
         1,
         "501 为永久不支持，不得重试"
     );
+}
+
+#[test]
+fn gemini_429_rate_limit_and_retry_after_are_retryable_while_hard_billing_is_terminal() {
+    let gemini_rpm = r#"{
+        "error": {
+            "code": 429,
+            "message": "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15\nPlease retry in 12.5s.",
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [
+                {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]},
+                {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "12s"}
+            ]
+        }
+    }"#;
+    assert!(!is_terminal_error(429, gemini_rpm));
+
+    for transient in [
+        "You exceeded your current quota; tokens per minute limit reached",
+        "Quota exceeded: rate limit exceeded, please retry",
+        "You exceeded your current quota. Please retry in 5s.",
+        r#"{"error":{"message":"Quota exceeded","retryDelay":"4s"}}"#,
+        "Quota exceeded on generativelanguage.googleapis.com",
+    ] {
+        assert!(
+            !is_terminal_error(429, transient),
+            "429 transient rate limit must be retryable: {transient}"
+        );
+    }
+
+    // Without rate-limit hints, Retry-After header on 429 still makes soft quota retryable.
+    assert!(is_terminal_http_error(
+        429,
+        "You exceeded your current quota, please check your plan.",
+        false
+    ));
+    assert!(!is_terminal_http_error(
+        429,
+        "You exceeded your current quota, please check your plan.",
+        true
+    ));
+
+    // Genuine hard billing / credit exhaustion & 402/403 quota remain terminal even with Retry-After or hints.
+    for hard in [
+        (429, "insufficient_quota: billing limit", true),
+        (429, "billing_hard_limit reached per minute", true),
+        (429, "credit balance is too low", true),
+        (429, "out of credits; retry in 10s", true),
+        (402, "You exceeded your current quota per minute", true),
+        (403, "quota_exceeded rate limit", true),
+    ] {
+        assert!(
+            is_terminal_http_error(hard.0, hard.1, hard.2),
+            "hard exhaustion must remain terminal: {hard:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn http_429_gemini_rate_limit_and_retry_after_quota_retry_end_to_end() {
+    let gemini_body = r#"{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. * Quota exceeded for metric: generativelanguage.googleapis.com/tokens_per_minute. Please retry in 0.2s.","status":"RESOURCE_EXHAUSTED","details":[{"retryDelay":"1s"}]}}"#;
+    let first = format!(
+        "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        gemini_body.len(),
+        gemini_body
+    );
+    let soft_body = r#"{"error":{"message":"You exceeded your current quota"}}"#;
+    let second = format!(
+        "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0.05\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        soft_body.len(),
+        soft_body
+    );
+    let ok_body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let third = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        ok_body.len(),
+        ok_body
+    );
+    let (base, served) = spawn_scripted_http(vec![first, second, third]).await;
+    let (_tx, rx) = no_cancel();
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        run_stream(
+            "openai-compatible",
+            &base,
+            Some("k"),
+            Duration::from_secs(5),
+            request(),
+            rx,
+            |_| {},
+        ),
+    )
+    .await
+    .expect("completes within timeout");
+    assert_eq!(outcome.stop, StopReason::Complete);
+    assert_eq!(served.load(Ordering::SeqCst), 3);
 }

@@ -13,6 +13,48 @@ use crate::app::state::{RequestKey, RequestState};
 use crate::chat::events::{ChatRequest, RequestPurpose, StopReason};
 use crate::db::chat::{ModelSnapshot, PersistedInputItem, SubagentRecord};
 
+/// 子轮任务意外 unwind/panic 时的 RAII 兜底守卫：未正常发送终态前 `Drop` 自动补投失败事件，
+/// 确保 `streams.subagents` 与 `handle.done` 永不永久挂死。
+pub(super) struct SubagentFinishGuard {
+    sent: bool,
+    key: RequestKey,
+    sender: tokio::sync::mpsc::UnboundedSender<AppEvent>,
+}
+
+impl SubagentFinishGuard {
+    pub(super) fn new(
+        key: RequestKey,
+        sender: tokio::sync::mpsc::UnboundedSender<AppEvent>,
+    ) -> Self {
+        Self {
+            sent: false,
+            key,
+            sender,
+        }
+    }
+
+    pub(super) fn mark_sent(&mut self) {
+        self.sent = true;
+    }
+}
+
+impl Drop for SubagentFinishGuard {
+    fn drop(&mut self) {
+        if !self.sent {
+            let _ = self.sender.send(AppEvent::ChatNet(ChatNetEvent::Finished {
+                key: self.key.clone(),
+                reason: StopReason::Failed {
+                    code: "subagent task panicked".into(),
+                },
+                budget_exceeded: false,
+                usage: Usage::default(),
+                billing: Usage::default(),
+                throughput: Default::default(),
+            }));
+        }
+    }
+}
+
 /// 启动一个已在 DB 登记 user/assistant 消息的子轮（`spawn` 与队列消费/恢复共用）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn launch_child_turn(
@@ -381,6 +423,7 @@ pub(super) fn launch_child_turn(
     let child_agent_type = record.role.as_str().to_string();
     let child_task_for_hook = task_text.to_string();
     let child_workspace_for_hook = workspace.to_path_buf();
+    let provider_id = frozen.provider.clone();
     let transport = frozen.transport.clone();
     let base_url = frozen.base_url.clone();
     let api_key = frozen.api_key.clone();
@@ -388,6 +431,7 @@ pub(super) fn launch_child_turn(
     let guard_session = record.child_session_id.clone();
 
     tokio::spawn(async move {
+        let mut finish_guard = SubagentFinishGuard::new(stream_key.clone(), net_sender.clone());
         if !child_hook_engine.is_empty() {
             let dispatch_ctx = child_hook_engine.dispatch_context(
                 &child_common,
@@ -434,6 +478,7 @@ pub(super) fn launch_child_turn(
         let _guard = match crate::platform::try_lock_session(&guard_session) {
             Ok(Some(guard)) => guard,
             Ok(None) | Err(_) => {
+                finish_guard.mark_sent();
                 let _ = net_sender.send(AppEvent::ChatNet(ChatNetEvent::Finished {
                     key: stream_key,
                     reason: StopReason::Failed {
@@ -452,12 +497,14 @@ pub(super) fn launch_child_turn(
         let stream_one = move |request: ChatRequest, cancel: watch::Receiver<bool>| {
             let sender = live_sender.clone();
             let key = live_key.clone();
+            let provider_id = provider_id.clone();
             let transport = transport.clone();
             let base_url = base_url.clone();
             let api_key = api_key.clone();
             let stream_log = stream_log.clone();
             let emit = request.purpose != RequestPurpose::CompactSummary;
             async move {
+                let api_key = super::super::connect::chat_api_key(&provider_id, api_key).await;
                 crate::chat::client::run_stream_with_log(
                     &transport,
                     &base_url,
@@ -499,6 +546,7 @@ pub(super) fn launch_child_turn(
             cancel,
         )
         .await;
+        finish_guard.mark_sent();
         let _ = net_sender.send(AppEvent::ChatNet(ChatNetEvent::Finished {
             key: stream_key,
             reason: summary.stop_reason(),
