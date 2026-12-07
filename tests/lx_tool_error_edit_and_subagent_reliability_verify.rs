@@ -730,38 +730,60 @@ fn v6_pty_tool_error_colors_single_vs_merged_and_neutral_connectors() {
     app.must_wait("2 calls");
     app.must_wait("group_interrupted.rs");
 
-    // 1. Single failed `read`: `■ Read` is Red, `└─` connector is neutral.
+    // 1. Single failed `read`: `■ Read · failed` is ALL Red, `└─` connector is neutral,
+    //    and body preserves `path — error`.
     let (single_title_row, single_title_line) =
-        app.row_idx_matching(|l| l.contains("■ Read") && !l.contains("calls"));
+        app.row_idx_matching(|l| l.contains("■ Read · failed") && !l.contains("calls"));
     assert!(
-        span_fgs(&app, single_title_row, &single_title_line, "■ Read")
-            .into_iter()
-            .all(is_red),
+        span_fgs(
+            &app,
+            single_title_row,
+            &single_title_line,
+            "■ Read · failed"
+        )
+        .into_iter()
+        .all(is_red),
         "{single_title_line:?}"
     );
     let (single_body_row, single_body_line) =
-        app.row_idx_matching(|l| l.contains("single_missing.rs"));
+        app.row_idx_matching(|l| l.contains("single_missing.rs —"));
     assert!(single_body_line.contains("└─"), "{single_body_line:?}");
     assert_connectors_neutral(&app, single_body_row, &single_body_line);
 
     // 2. Merged 3-call `read` group: header has 0 Red/Yellow, connectors neutral,
+    //    single-row items sit compactly without blank `│` spacers,
     //    `group_missing.rs` is Red, `ok_a.rs` and `ok_b.rs` are NOT Red.
     let (g3_hdr_row, g3_hdr_line) = app.row_idx_matching(|l| {
         l.contains("■ Read") && l.contains("3 calls") && l.contains("1 failed")
     });
     assert_row_no_red_yellow(&app, g3_hdr_row, &g3_hdr_line);
-    assert_group_connectors_neutral(&app, g3_hdr_row, 5);
+    assert_group_connectors_neutral(&app, g3_hdr_row, 3);
+    let screen_v6 = app.screen();
+    let v6_lines: Vec<&str> = screen_v6.lines().collect();
+    let g3_idx = usize::from(g3_hdr_row);
+    assert!(
+        v6_lines
+            .get(g3_idx + 1)
+            .is_some_and(|l| l.contains("ok_a.rs"))
+            && v6_lines
+                .get(g3_idx + 2)
+                .is_some_and(|l| l.contains("group_missing.rs"))
+            && v6_lines
+                .get(g3_idx + 3)
+                .is_some_and(|l| l.contains("ok_b.rs")),
+        "single-row read items must sit tightly without blank │ rows:\n{screen_v6}"
+    );
     assert_span_fg(&app, "group_missing.rs", is_red, "failed item must be Red");
     assert_span_fg(&app, "ok_a.rs", |fg| !is_red(fg), "ok_a.rs must not be Red");
     assert_span_fg(&app, "ok_b.rs", |fg| !is_red(fg), "ok_b.rs must not be Red");
 
     // 3. Merged 2-call `read` group: header has 0 Red/Yellow, connectors neutral,
-    //    `group_interrupted.rs` is Yellow.
+    //    compact single-row layout, `group_interrupted.rs` is Yellow.
     let (g2_hdr_row, g2_hdr_line) = app.row_idx_matching(|l| {
         l.contains("■ Read") && l.contains("2 calls") && l.contains("1 interrupted")
     });
     assert_row_no_red_yellow(&app, g2_hdr_row, &g2_hdr_line);
-    assert_group_connectors_neutral(&app, g2_hdr_row, 3);
+    assert_group_connectors_neutral(&app, g2_hdr_row, 2);
     assert_span_fg(
         &app,
         "group_interrupted.rs",
@@ -1330,5 +1352,139 @@ fn v12_pty_reopen_session_with_undelivered_report_stays_strictly_silent() {
         mock.chat_count(),
         0,
         "reopening session must send ZERO LLM requests"
+    );
+}
+
+#[test]
+fn v13_pty_frozen_spawn_color_and_refactored_cards() {
+    let env = IsolatedEnv::new("v13-cards");
+    let db = env.open_db();
+    let turn = db
+        .begin_turn(&env.ws, None, "verify phase 7 cards", &default_model())
+        .expect("begin turn");
+    let (sid, mid) = (&turn.session_id, &turn.assistant_message_id);
+
+    let add_tool =
+        |pos: i64, cid: &str, name: &str, args: serde_json::Value, res: serde_json::Value| {
+            let ticket = db
+                .begin_tool_call_at(&env.ws, sid, mid, cid, name, &args.to_string(), Some(pos))
+                .expect("begin tool");
+            db.mark_tool_running(&env.ws, &ticket).expect("running");
+            db.finish_tool_call(
+                &env.ws,
+                &ticket,
+                &ToolCallResult::completed(Some(res.to_string())),
+            )
+            .expect("finish tool");
+        };
+
+    // 1. Completed `spawn_agent` whose child later became `interrupted`:
+    //    title color MUST stay frozen green (not yellow `■` + green verb!) and omit `· interrupted`.
+    add_tool(
+        0,
+        "c_spawn",
+        "spawn_agent",
+        json!({ "role": "monitor", "title": "sleep 30", "task": "sleep 30", "reasoning_effort": "low" }),
+        json!({
+            "tool": "spawn_agent", "agent_id": "sub-euler", "nickname": "Euler",
+            "role": "monitor", "title": "sleep 30", "status": "interrupted", "model": "effort:low"
+        }),
+    );
+    // 2. `wait_agent` with `timeout_ms: 8000` -> shows `8s` (not `until done`), no inner `■`, explicit `(running)`.
+    add_tool(
+        1,
+        "c_wait",
+        "wait_agent",
+        json!({ "targets": ["sub-euler"], "wait_for": "all", "timeout_ms": 8000 }),
+        json!({
+            "tool": "wait_agent", "all": false, "mode": "all", "timeout_ms": 8000, "timed_out": true,
+            "agents": [{
+                "agent_id": "sub-euler", "nickname": "Euler", "role": "monitor",
+                "title": "sleep 30", "status": "running", "stopped_by_user": false
+            }]
+        }),
+    );
+    // 3. `close_agent` -> single line `(was running)`.
+    add_tool(
+        2,
+        "c_close",
+        "close_agent",
+        json!({ "target": "Euler" }),
+        json!({
+            "tool": "close_agent", "agent_id": "sub-euler", "nickname": "Euler",
+            "role": "monitor", "title": "sleep 30", "previous_status": "running"
+        }),
+    );
+    // 4. `list_agents` -> no inner `■`, explicit `(cancelled)`.
+    add_tool(
+        3,
+        "c_list",
+        "list_agents",
+        json!({}),
+        json!({
+            "tool": "list_agents",
+            "agents": [{
+                "agent_id": "sub-euler", "nickname": "Euler", "role": "monitor",
+                "title": "sleep 30", "status": "cancelled", "stopped_by_user": false
+            }]
+        }),
+    );
+    db.finish(
+        &env.ws,
+        mid,
+        &[text_part(4, "V13_CARDS_DONE")],
+        &TurnOutcome::Complete {
+            stop_reason: Some("stop".into()),
+        },
+        Usage::default(),
+    )
+    .expect("finish turn");
+    drop(db);
+
+    let app = PtyApp::spawn_session(&env, sid, 110, 36);
+    app.must_wait("V13_CARDS_DONE");
+    let screen = app.screen();
+
+    // Verify `■ Spawn agent`: uniform green mark & verb, NO yellow/red, NO `· interrupted`.
+    let (spawn_row, spawn_line) = app.row_idx_matching(|l| l.contains("■ Spawn agent"));
+    assert!(!spawn_line.contains("interrupted"), "{spawn_line:?}");
+    assert_row_no_red_yellow(&app, spawn_row, &spawn_line);
+    let spawn_fgs = span_fgs(&app, spawn_row, &spawn_line, "■ Spawn agent");
+    assert!(!spawn_fgs.is_empty(), "{spawn_line:?}");
+    let mark_fg = spawn_fgs[0];
+    assert!(
+        spawn_fgs.iter().all(|&fg| fg == mark_fg),
+        "■ and Spawn agent must share identical color: {spawn_fgs:?} in {spawn_line:?}"
+    );
+    assert!(
+        screen.contains("Euler [monitor] — sleep 30 (effort:low)"),
+        "spawn body format:\n{screen}"
+    );
+
+    // Verify `wait_agent`: shows `8s · timed out`, NOT `until done`, NO inner `■`, explicit `(running)`.
+    let (_, wait_line) = app.row_idx_matching(|l| l.contains("■ Wait agents"));
+    assert!(
+        wait_line.contains("8s")
+            && wait_line.contains("timed out")
+            && !wait_line.contains("until done"),
+        "{wait_line:?}"
+    );
+    assert!(
+        screen.contains("└─ Euler [monitor] — sleep 30 (running)"),
+        "wait target row must omit inner ■ and show (running):\n{screen}"
+    );
+    assert!(
+        !screen.contains("└─ ■ Euler") && !screen.contains("├─ ■ Euler"),
+        "inner colored ■ must be removed:\n{screen}"
+    );
+
+    // Verify `close_agent` single-line `(was running)` and `list_agents` explicit `(cancelled)`.
+    assert!(
+        screen.contains("└─ Euler (was running)"),
+        "close_agent must be single line:\n{screen}"
+    );
+    assert!(
+        screen.contains("└─ Euler [monitor] — sleep 30 (cancelled)"),
+        "list_agents must show explicit (cancelled):\n{screen}"
     );
 }

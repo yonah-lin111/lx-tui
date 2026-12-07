@@ -101,15 +101,11 @@ fn args_section(view: &McpDetailView) -> Option<Section> {
         .join(" ");
     let args_text = if !joined.is_empty() {
         joined
-    } else if let Some(summary) = view
-        .summary
-        .as_deref()
-        .map(|s| single_line(s, TEXT_SAMPLE_CHARS))
-        .filter(|s| !s.is_empty())
-    {
-        summary
     } else {
-        return None;
+        view.summary
+            .as_deref()
+            .map(|s| single_line(s, TEXT_SAMPLE_CHARS))
+            .filter(|s| !s.is_empty())?
     };
     let mut spans = vec![
         Segment::new("args: ", style::agent_step_detail()),

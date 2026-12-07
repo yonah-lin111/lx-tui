@@ -248,3 +248,42 @@
 1. **`src/chat/agent/exec/subagent/mod.rs`（`2bce85e2`）**：无头 `exec` 模式下 `close_agent` 未立即关闭子代理 `ProcessManager` 且 `projected_status` 未排除 `closed_without_report`，导致 `list_agents` 在关闭后持续显示 `running`。
 2. **`src/app/update/chat/subagent.rs` & `src/event/chat/subagent/settle.rs`（`894e3d93`）**：`on_report_batch_committed` 未复用 `settle.rs` 写入 DB 的完整 `envelope`，而是重复拼接短版信封，导致实时 PTY 唤醒请求缺失 `Background subagents still running:` 与 ``do NOT call `wait_agent` `` 提示。
 3. **`src/db/chat/subagent.rs` & `settle.rs`（`894e3d93`）**：`close_idle_subagent` 仅把 `queued`/`interrupted` 输入置为 `cancelled`、漏掉 `running` 输入，致使被关闭子代理退出落库后在 `list_agents` 中被误投影为 `interrupted` 而非 `cancelled`。
+
+---
+
+## 5. Phase 7 增补重构验证（工具颜色冻结、全量 `├─`/`└─` 与 `◆` 系统事件卡）
+
+- **Phase 7 提交链**：
+  - `f5b01fad` `docs(feature): add Phase 7 tool and system card display refactor design and task plan`
+  - `5b0bad9b` `feat(lx-ui): unify tool header colors, freeze settled tool status, and use smart group separators`
+  - `0c21d50e` `feat(lx-ui): refactor core tool cards (read/search/diff/command/mcp/web_search/cwd/curr_time)`
+  - `aa346631` `feat(lx-ui): refactor subagent, hybrid, and external tool cards with frozen colors and explicit status labels`
+  - `0c2570a2` `feat(lx-ui): unify ◆ system event cards (usage, switches, compact, recap, and hooks)`
+  - Task 7.5：PTY E2E 扩充（V13）与全目标静态/集成回归。
+
+### V13 `v13_pty_frozen_spawn_color_and_refactored_cards`（PTY 冻结着色与全套新卡片实测）
+- **输入内容**：在 `IsolatedEnv` 隔离库预置同一会话的 4 条工具记录：① 已完成 `spawn_agent`（子代理事后状态 `interrupted`）；② `wait_agent(targets=["sub-euler"], wait_for="all", timeout_ms=8000, timed_out=true)`；③ `close_agent(previous_status="running")`；④ `list_agents`（子代理终态 `cancelled`）。
+- **验证步骤**：
+  1. 通过 `portable_pty` 启动真实 `./target/debug/lx chat --session <id>`（`110x36`）；
+  2. 直读 `alacritty_terminal` 单元格前景色与文本。
+- **期望结果**：
+  - `■ Spawn agent` 整行无红/黄、`■` 与 `Spawn agent` 颜色逐格完全一致（锁定完成绿）、不含 `· interrupted`，树体为 `└─ Euler [monitor] — sleep 30 (effort:low)`；
+  - `■ Wait agents · 1 target · all · 8s · timed out` 如实展示 `8s`（非 `until done`），树体为 `└─ Euler [monitor] — sleep 30 (running)`，无内嵌彩色 `■`；
+  - `■ Close agent` 收敛为单行 `└─ Euler (was running)`；
+  - `■ List agents` 树体为 `└─ Euler [monitor] — sleep 30 (cancelled)`，无内嵌彩色 `■`。
+- **实测结果**：**通过**（`ok`；同套 `lx_tool_error_edit_and_subagent_reliability_verify` **8/8 通过，耗时 6.65s**，其中 V6 同步验证 `■ Read · failed` 全红、单行 `read` 合并组紧排零空 `│` 行、`path — error` 保留路径）。
+
+### V14 全量 `ui::main_content::lx` 单元测试 + `lx_message_ux_and_wait_filtering_verify` 回归 + 静态检查
+- **输入内容**：全量 `ui::main_content::lx` 与 `app::state::lx::chat::hybrid_view` 单元测试、PTY 回归套件 `tests/lx_message_ux_and_wait_filtering_verify.rs`（含 `◆ Usage · HH:MM`、`◆ Model switched · HH:MM`、`◆ Permission switched · HH:MM`、`◆ Working directory · HH:MM` 及 `wait_agent`/`hybrid wait`）、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build --bin lx --bin lxc`。
+- **验证步骤**：
+  1. `cargo test --lib -- ui::main_content::lx app::state::lx::chat::hybrid_view`
+  2. `cargo test --test lx_message_ux_and_wait_filtering_verify -- --nocapture --test-threads=1`
+  3. `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo build --bin lx --bin lxc`
+  4. 核查全部 23 个修改/新增生产文件行数。
+- **期望结果**：全部单元测试与 PTY 回归 0 失败，`fmt` 0 差异，`clippy --all-targets -D warnings` 0 warnings，全部生产文件 ≤ 1000 行。
+- **实测结果**：**全部通过**：
+  - `ui::main_content::lx` + `hybrid_view`：**1062 passed; 0 failed**；
+  - `lx_tool_error_edit_and_subagent_reliability_verify`：**8 passed; 0 failed**（6.65s）；
+  - `lx_message_ux_and_wait_filtering_verify`：**8 passed; 0 failed**（8.71s）；
+  - `cargo fmt --check`：0 diff；`cargo clippy --all-targets -- -D warnings`：0 warnings / 0 errors；
+  - 23 个生产文件全部 ≤ 964 行（`subagent.rs` 精简至 663 行），E2E 测试文件 1490 行 ≤ 1500 行。

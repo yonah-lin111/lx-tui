@@ -1,6 +1,6 @@
 # 任务执行清单：`lx` 工具错误着色、模型适配编辑工具与 Subagent 可靠性及 MCP 唤醒
 
-> 状态：**Phase 1–6 已全部完成并通过验证（待用户确认是否合并至 `dev`）**
+> 状态：**Phase 1–7 已全部完成并通过验证（待用户确认是否合并至 `dev`）**
 > 关联设计文档：[design.md](design.md)
 > 纪律：
 > - 生产代码单文件严格 ≤ 1000 行；测试跟随被测模块目录拆分，单测试文件建议 ≤ 1000 行、上限 ≤ 1500 行；
@@ -240,5 +240,5 @@
 - [x] 更新并新增系统事件卡单元测试与回归验证。
 
 ### 7.5 端到端 PTY 集成测试更新与全量校验
-- [ ] 扩充 `tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`，新增/更新 PTY 单元格配色与树体文案断言（覆盖 `spawn_agent` 冻结绿、`cancelled` 暗灰、单行紧排 vs 多行 `│`、`read`/`search`/`edit`/`command`/`mcp`/`wait_agent`/`list_agents`/`◆ Usage`/`◆ Hooks`）。
-- [ ] 执行 `cargo fmt --check`、`CARGO_INCREMENTAL=0 cargo clippy --all-targets -- -D warnings`、`cargo build --bin lx --bin lxc`、相关单测与 PTY E2E 测试，更新 `verification.md`。
+- [x] 扩充 `tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`，新增/更新 PTY 单元格配色与树体文案断言（覆盖 `spawn_agent` 冻结绿、`cancelled` 暗灰、单行紧排 vs 多行 `│`、`read`/`search`/`edit`/`command`/`mcp`/`wait_agent`/`list_agents`/`◆ Usage`/`◆ Hooks`），并同步更新 `tests/lx_message_ux_and_wait_filtering_verify.rs` 的 `A → B` 与 `All subagents`/`All external agents` 断言。
+- [x] 执行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo build --bin lx --bin lxc`、`ui::main_content::lx` + `hybrid_view` 1062/1062 单测、以及两套 PTY E2E 测试（8/8 + 8/8），更新 `verification.md`。
