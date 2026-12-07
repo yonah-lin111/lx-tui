@@ -14,6 +14,7 @@ pub struct HybridToolDetailView {
     pub provider: Option<String>,
     pub agent_id: Option<String>,
     pub title: Option<String>,
+    pub message: Option<String>,
     pub cwd: Option<String>,
     pub model: Option<String>,
     pub status: Option<String>,
@@ -35,6 +36,7 @@ impl HybridToolDetailView {
             provider: None,
             agent_id: None,
             title: None,
+            message: None,
             cwd: None,
             model: None,
             status: None,
@@ -69,9 +71,10 @@ impl HybridToolDetailView {
                 view.model = model;
                 view.cwd = cwd;
             }
-            HybridOp::Send { target, .. } => {
+            HybridOp::Send { target, message } => {
                 view.action = "send".to_string();
                 view.agent_id = Some(target);
+                view.message = Some(message);
             }
             HybridOp::Wait {
                 targets,
@@ -219,6 +222,7 @@ impl HybridToolDetailView {
         view.provider = opt_str(val, "provider").or_else(|| opt_str(val, "agent"));
         view.agent_id = opt_str(val, "agent_id").or_else(|| opt_str(val, "target"));
         view.title = opt_str(val, "title");
+        view.message = opt_str(val, "message");
         view.cwd = opt_str(val, "cwd");
         view.model = opt_str(val, "model");
         view.status = opt_str(val, "status");
@@ -289,6 +293,7 @@ impl HybridToolDetailView {
         self.provider = self.provider.take().or(args.provider);
         self.agent_id = self.agent_id.take().or(args.agent_id);
         self.title = self.title.take().or(args.title);
+        self.message = self.message.take().or(args.message);
         self.cwd = self.cwd.take().or(args.cwd);
         self.model = self.model.take().or(args.model);
         if self.targets.is_empty() {
@@ -307,4 +312,48 @@ fn opt_str(val: &Value, key: &str) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn send_arguments_populate_and_preserve_message() {
+        let args = r#"{"action":"send","target":"ext_1","message":"Investigate auth timeout"}"#;
+        let from_args = HybridToolDetailView::from_arguments(args).expect("send args");
+        assert_eq!(from_args.action, "send");
+        assert_eq!(from_args.agent_id.as_deref(), Some("ext_1"));
+        assert_eq!(
+            from_args.message.as_deref(),
+            Some("Investigate auth timeout")
+        );
+
+        let outcome = HybridOutcome::InputSent {
+            agent_id: "ext_1".into(),
+            provider: "opencode".into(),
+            status: "running".into(),
+        };
+        let combined = HybridToolDetailView::from_outcome_with_arguments(&outcome, args);
+        assert_eq!(combined.provider.as_deref(), Some("opencode"));
+        assert_eq!(combined.status.as_deref(), Some("running"));
+        assert_eq!(
+            combined.message.as_deref(),
+            Some("Investigate auth timeout")
+        );
+
+        let outcome_json = outcome.to_json().to_string();
+        let from_tool = HybridToolDetailView::from_tool(Some(&outcome_json), args).expect("tool");
+        assert_eq!(
+            from_tool.message.as_deref(),
+            Some("Investigate auth timeout")
+        );
+    }
+
+    #[test]
+    fn wait_arguments_preserve_timeout_ms() {
+        let args = r#"{"action":"wait","targets":["ext_1"],"wait_for":"all","timeout_ms":8000}"#;
+        let from_args = HybridToolDetailView::from_arguments(args).expect("wait args");
+        assert_eq!(from_args.timeout_ms, Some(8_000));
+    }
 }

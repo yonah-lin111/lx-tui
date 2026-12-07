@@ -1,22 +1,24 @@
 //! `hybrid_agent` 外部 ACP Agent 工具卡片（对齐 `subagent.rs` 视觉与交互）。
 //!
 //! ```text
-//! ■ Spawn external · running
-//!   └─ opencode · Survey lx-tui with OpenCode · opencode-go/hungerg-free
+//! ■ Spawn external
+//!   └─ [opencode] Survey lx-tui (opencode-go/hungerg-free)
 //!
-//! ■ Wait external · 1 target · all · until done
-//!   └─ ■ opencode · Survey lx-tui with OpenCode
+//! ■ Wait external · 1 target · all · 8s
+//!   └─ [opencode] Survey lx-tui (completed)
 //! ```
 //!
 //! - 动词由 `HybridToolDetailView.action`（或 `arguments_json` 回退）决定；
-//! - `spawn` 标题方块跟外部实例状态走（运行/空闲/完成均绿实心），状态词在标题右侧；
-//! - `wait` 标题不呼吸，目标行使用静态绿/黄/红方块，不展示实时内部活动；
+//! - 颜色严格冻结到本次 `call.status`：一旦 `spawn` 等调用结算完成，标题与方块
+//!   永久保持完成态绿色，不随外部实例事后状态回写变色；
+//! - `wait` / `list` 移除行内彩色 `■`，统一使用 `[provider] title (status)`；
 //! - 目标行是链接，点击打开 `TaskTab::External` 并定位；
-//! - 展开态追加报告（`Report:` + 压暗 markdown 正文）或 close/interrupt 详情。
+//! - `send` 折叠态附一行引号压暗预览，展开态渲染完整压暗 Markdown 指令；
+//! - 展开态按需追加报告（`Report:` + 压暗 markdown 正文）。
 
 use ratatui::layout::Rect;
-use ratatui::style::Style;
 use serde_json::Value;
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::lx::hybrid::short_agent_id;
 use crate::app::state::{HybridToolDetailView, ToolCallView, ToolDetailView, ToolStatus};
@@ -24,12 +26,15 @@ use crate::chat::agent::WaitMode;
 use crate::chat::hybrid::ExternalAgentItemView;
 use crate::ui::{style, text};
 
-use super::super::{Grid, StepMark, visible_row};
+use super::super::{Grid, visible_row};
 use super::tree::{self, Node, Section};
 use super::{
-    MAX_FALLBACK_PARSE_BYTES, Segment, TEXT_SAMPLE_CHARS, header_with_mark, header_with_verb,
-    mark_of, muted_markdown_lines, put_segments, sample_markdown_source, single_line,
+    MAX_FALLBACK_PARSE_BYTES, Segment, TEXT_SAMPLE_CHARS, header_with_verb, muted_markdown_lines,
+    put_segments, sample_markdown_source, single_line,
 };
+
+const TITLE_SEP: &str = " — ";
+const WAIT_ALL_EXTERNAL: &str = "All external agents";
 
 /// `hybrid_agent` 动作名 → 标题动词。
 pub(super) fn verb_for_action(action: &str) -> &'static str {
@@ -72,90 +77,113 @@ fn clean_opt(raw: Option<&str>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// `provider · title [· model]`；无 provider/title 时回退 `agent_id`，不铺长 ID 或实时活动。
-fn agent_line(view: &HybridToolDetailView) -> String {
-    let provider = clean_opt(view.provider.as_deref()).unwrap_or_default();
-    let title = clean_opt(view.title.as_deref()).unwrap_or_default();
-    let agent_id = clean_opt(view.agent_id.as_deref()).unwrap_or_default();
-    let name = if !provider.is_empty() {
-        provider
-    } else if !agent_id.is_empty() {
-        agent_id
-    } else {
-        text::agent::AGENTS_LABEL.to_string()
+fn external_identity(provider: Option<&str>, agent_id: Option<&str>) -> String {
+    if let Some(provider) = clean_opt(provider) {
+        return format!("[{provider}]");
+    }
+    if let Some(agent_id) = clean_opt(agent_id) {
+        return agent_id;
+    }
+    text::agent::AGENTS_LABEL.to_string()
+}
+
+fn format_external_head(
+    provider: Option<&str>,
+    title: Option<&str>,
+    agent_id: Option<&str>,
+) -> String {
+    let clean_provider = clean_opt(provider);
+    let clean_title = clean_opt(title);
+    let clean_id = clean_opt(agent_id);
+    match (clean_provider, clean_title, clean_id) {
+        (Some(provider), Some(title), _) => format!("[{provider}] {title}"),
+        (Some(provider), None, _) => format!("[{provider}]"),
+        (None, Some(title), Some(id)) => format!("{id}{TITLE_SEP}{title}"),
+        (None, Some(title), None) => title,
+        (None, None, Some(id)) => id,
+        (None, None, None) => text::agent::AGENTS_LABEL.to_string(),
+    }
+}
+
+fn non_empty_error(call: &ToolCallView, view: &HybridToolDetailView) -> Option<String> {
+    if !matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted) {
+        return None;
+    }
+    call.error
+        .as_deref()
+        .or(view.error.as_deref())
+        .map(|err| single_line(err, TEXT_SAMPLE_CHARS))
+        .filter(|err| !err.is_empty())
+}
+
+fn agent_status_suffix(status: &str, stopped_by_user: bool) -> Option<String> {
+    let clean = single_line(status, TEXT_SAMPLE_CHARS);
+    let normalized = clean.trim().replace(text::agent::SPAWN_ROLE_SEP, ", ");
+    let label = match (normalized.is_empty(), stopped_by_user) {
+        (true, false) => return None,
+        (true, true) => text::agent::WAIT_STOPPED.to_string(),
+        (false, false) => normalized,
+        (false, true) => {
+            if normalized == text::agent::WAIT_STOPPED || normalized.starts_with("stopped,") {
+                normalized
+            } else {
+                format!("{normalized}, {}", text::agent::WAIT_STOPPED)
+            }
+        }
     };
-    let mut parts = vec![name];
-    if !title.is_empty() {
-        parts.push(title);
+    Some(format!(" ({label})"))
+}
+
+fn was_status_suffix(raw: &str) -> Option<String> {
+    let clean = single_line(raw, TEXT_SAMPLE_CHARS);
+    let clean = clean.trim();
+    if clean.is_empty() {
+        return None;
     }
-    if let Some(model) = clean_opt(view.model.as_deref()) {
-        parts.push(model);
-    }
-    parts.join(text::agent::SPAWN_ROLE_SEP)
+    let normalized = clean.replace(text::agent::SPAWN_ROLE_SEP, ", ");
+    Some(format!(" (was {normalized})"))
 }
 
-/// wait 目标状态色：只保留绿 / 黄 / 红三档，不使用呼吸动画（与 `subagent.rs` 一致）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WaitColor {
-    Green,
-    Yellow,
-    Red,
+fn collapse_single_line(raw: &str, limit: usize) -> String {
+    raw.chars()
+        .take(limit)
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-impl WaitColor {
-    fn style(self) -> Style {
-        match self {
-            Self::Green => style::chat_step_mark_done(),
-            Self::Yellow => style::agent_warn(),
-            Self::Red => style::agent_fail(),
-        }
-    }
-}
-
-/// 目标状态 → 静态颜色（绿=完成/空闲，黄=运行/等待/中断/取消，红=失败）。
-fn status_color(status: &str) -> WaitColor {
-    match status.trim() {
-        "completed" | "idle" => WaitColor::Green,
-        "failed" => WaitColor::Red,
-        _ => WaitColor::Yellow,
-    }
-}
-
-fn is_done_status(status: &str) -> bool {
-    matches!(status.trim(), "completed" | "idle")
-}
-
-/// 全部等待时的一行：全部完成/空闲才绿；有失败红；其余黄。
-fn all_color(view: &HybridToolDetailView, call_status: ToolStatus) -> WaitColor {
-    if view.agents.is_empty() {
-        match call_status {
-            ToolStatus::Completed => WaitColor::Green,
-            ToolStatus::Failed => WaitColor::Red,
-            ToolStatus::InputStreaming
-            | ToolStatus::Pending
-            | ToolStatus::Running
-            | ToolStatus::Interrupted
-            | ToolStatus::Cancelled => WaitColor::Yellow,
-        }
-    } else if view.agents.iter().any(|agent| agent.status == "failed") {
-        WaitColor::Red
-    } else if view
-        .agents
-        .iter()
-        .all(|agent| is_done_status(&agent.status))
-        || (view.mode == WaitMode::Any
-            && view
-                .agents
-                .iter()
-                .any(|agent| is_done_status(&agent.status)))
-    {
-        WaitColor::Green
+fn instruction_preview_node(instruction: &str, width: u16, expanded: bool, in_group: bool) -> Node {
+    let cols = if in_group {
+        tree::nested_content_width(width)
     } else {
-        WaitColor::Yellow
+        tree::content_width(width)
+    };
+    let body_width = u16::try_from(cols).unwrap_or(u16::MAX).max(1);
+    let cols_usize = usize::from(body_width);
+    if expanded {
+        let lines = muted_markdown_lines(&sample_markdown_source(instruction), body_width);
+        if !lines.is_empty() {
+            return Node::block(lines);
+        }
     }
+    let flat = collapse_single_line(
+        instruction,
+        cols_usize.max(TEXT_SAMPLE_CHARS).saturating_add(1),
+    );
+    let inner_budget = cols_usize.saturating_sub(2);
+    let quoted = if inner_budget < 2 {
+        text::truncate_to_width(&format!("\"{flat}\""), cols_usize)
+    } else if flat.width() <= inner_budget {
+        format!("\"{flat}\"")
+    } else {
+        format!("\"{}\"", text::truncate_to_width(&flat, inner_budget))
+    };
+    Node::text(quoted, style::muted())
 }
 
-/// wait 头部展示的停止参数：范围 + 模式 + 等待时间（与 `subagent.rs` 一致）。
+/// wait 头部展示的停止参数：范围 + 模式 + 超时时间（与 `subagent.rs` 一致）。
 fn wait_condition(view: &HybridToolDetailView) -> String {
     let explicit = !view.all && !view.targets.is_empty();
     let mut parts = Vec::new();
@@ -173,13 +201,16 @@ fn wait_condition(view: &HybridToolDetailView) -> String {
             WaitMode::Any => text::agent::WAIT_SCOPE_ANY.to_string(),
         });
     }
-    if view.mode == WaitMode::All {
-        parts.push(text::agent::WAIT_UNTIL_DONE.to_string());
-    } else if let Some(timeout) = view.timeout_ms {
+    if let Some(timeout) = view.timeout_ms {
         parts.push(timeout_label(timeout));
+    } else if view.mode == WaitMode::All {
+        parts.push(text::agent::WAIT_UNTIL_DONE.to_string());
     }
     if view.timed_out {
         parts.push(text::agent::WAIT_TIMED_OUT.to_string());
+    }
+    if view.agents.iter().any(|agent| agent.stopped_by_user) {
+        parts.push(text::agent::WAIT_STOPPED.to_string());
     }
     parts.join(text::agent::SPAWN_ROLE_SEP)
 }
@@ -217,35 +248,27 @@ fn find_agent<'a>(
         .find(|agent| agent.agent_id == target || short_agent_id(&agent.agent_id) == target)
 }
 
-/// 目标行节点：`■ opencode · title`（静态状态色，无实时内部活动）。
+/// 目标行节点：`[opencode] Survey lx-tui (completed)`，不含行内彩色 `■`。
 fn target_node(view: &HybridToolDetailView, target: &str) -> (Node, String) {
     let matched = find_agent(view, target);
-    let color = matched.map_or(WaitColor::Yellow, |agent| status_color(&agent.status));
-    let (body, link_id) = match matched {
+    match matched {
         Some(agent) => {
-            let provider = single_line(&agent.provider, TEXT_SAMPLE_CHARS);
-            let title = single_line(&agent.title, TEXT_SAMPLE_CHARS);
-            let mut parts = Vec::new();
-            if !provider.is_empty() {
-                parts.push(provider);
+            let head = format_external_head(
+                Some(&agent.provider),
+                Some(&agent.title),
+                Some(&agent.agent_id),
+            );
+            let mut spans = vec![Segment::new(head, style::text())];
+            if let Some(suffix) = agent_status_suffix(&agent.status, agent.stopped_by_user) {
+                spans.push(Segment::new(suffix, style::agent_step_detail()));
             }
-            if !title.is_empty() {
-                parts.push(title);
-            }
-            let text = if parts.is_empty() {
-                single_line(&agent.agent_id, TEXT_SAMPLE_CHARS)
-            } else {
-                parts.join(text::agent::SPAWN_ROLE_SEP)
-            };
-            (text, agent.agent_id.clone())
+            (Node::new(spans), agent.agent_id.clone())
         }
-        None => (single_line(target, TEXT_SAMPLE_CHARS), target.to_string()),
-    };
-    let node = Node::new(vec![
-        Segment::new(format!("{} ", text::agent::STEP_MARK_FILLED), color.style()),
-        Segment::new(body, style::text()),
-    ]);
-    (node, link_id)
+        None => (
+            Node::text(single_line(target, TEXT_SAMPLE_CHARS), style::text()),
+            target.to_string(),
+        ),
+    }
 }
 
 /// 展开态报告：`Report:` + 压暗 markdown 正文，整块一个多行节点（与 `subagent.rs` 一致）。
@@ -265,33 +288,6 @@ fn report_node(body: &str, width: u16, nested: bool) -> Node {
         body_width,
     ));
     Node::block(lines)
-}
-
-/// 失败/中断原因节点：工具结算异常或外部实例失败时补一行原因。
-fn error_node(call: &ToolCallView, view: &HybridToolDetailView) -> Option<Node> {
-    let is_error_call = matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted);
-    let is_failed_agent = view.status.as_deref() == Some("failed");
-    let raw_error = call
-        .error
-        .as_deref()
-        .or(view.error.as_deref())
-        .map(str::trim)
-        .filter(|error| !error.is_empty());
-    if !is_error_call && !is_failed_agent && raw_error.is_none() {
-        return None;
-    }
-    let interrupted =
-        call.status == ToolStatus::Interrupted || view.status.as_deref() == Some("interrupted");
-    let err_style = if interrupted {
-        style::agent_warn()
-    } else {
-        style::agent_fail()
-    };
-    let text = raw_error
-        .map(|s| single_line(s, TEXT_SAMPLE_CHARS))
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| text::tool_status_label(call.status).to_string());
-    Some(Node::text(text, err_style))
 }
 
 fn collect_reports(view: &HybridToolDetailView) -> Vec<&str> {
@@ -340,9 +336,27 @@ fn built(
     let mut built = Built::new();
     match view.action.as_str() {
         "spawn" => {
-            built
-                .nodes
-                .push(Node::text(agent_line(view), style::text()));
+            if let Some(err) = non_empty_error(call, view) {
+                let prefix = external_identity(view.provider.as_deref(), view.agent_id.as_deref());
+                built.nodes.push(Node::text(
+                    format!("{prefix}{TITLE_SEP}{err}"),
+                    style::text(),
+                ));
+            } else {
+                let head = format_external_head(
+                    view.provider.as_deref(),
+                    view.title.as_deref(),
+                    view.agent_id.as_deref(),
+                );
+                let mut spans = vec![Segment::new(head, style::text())];
+                if let Some(model) = clean_opt(view.model.as_deref()) {
+                    spans.push(Segment::new(
+                        format!(" ({model})"),
+                        style::agent_step_detail(),
+                    ));
+                }
+                built.nodes.push(Node::new(spans));
+            }
             if let Some(agent_id) = clean_opt(view.agent_id.as_deref()) {
                 built.links.push((0, agent_id));
             }
@@ -362,17 +376,22 @@ fn built(
                     .collect()
             };
             if display_ids.is_empty() {
-                let color = all_color(view, call.status);
-                built.nodes.push(Node::new(vec![
-                    Segment::new(format!("{} ", text::agent::STEP_MARK_FILLED), color.style()),
-                    Segment::new(text::agent::WAIT_ALL.to_string(), style::text()),
-                ]));
+                if let Some(err) = non_empty_error(call, view) {
+                    built.nodes.push(Node::text(err, style::text()));
+                } else {
+                    built
+                        .nodes
+                        .push(Node::text(WAIT_ALL_EXTERNAL, style::text()));
+                }
             } else {
                 for target in &display_ids {
                     let index = built.nodes.len();
                     let (node, link_id) = target_node(view, target);
                     built.nodes.push(node);
                     built.links.push((index, link_id));
+                }
+                if let Some(err) = non_empty_error(call, view) {
+                    built.nodes.push(Node::text(err, style::text()));
                 }
             }
             built.root_nodes = built.nodes.len().max(1);
@@ -384,10 +403,14 @@ fn built(
         }
         "list" => {
             if view.agents.is_empty() {
-                built.nodes.push(Node::text(
-                    text::LX_TASK_EXTERNAL_EMPTY,
-                    style::agent_step_detail(),
-                ));
+                if let Some(err) = non_empty_error(call, view) {
+                    built.nodes.push(Node::text(err, style::text()));
+                } else {
+                    built.nodes.push(Node::text(
+                        text::LX_TASK_EXTERNAL_EMPTY,
+                        style::agent_step_detail(),
+                    ));
+                }
             } else {
                 for agent in &view.agents {
                     let index = built.nodes.len();
@@ -395,47 +418,82 @@ fn built(
                     built.nodes.push(node);
                     built.links.push((index, link_id));
                 }
+                if let Some(err) = non_empty_error(call, view) {
+                    built.nodes.push(Node::text(err, style::text()));
+                }
             }
             built.root_nodes = built.nodes.len().max(1);
         }
         _ => {
-            // send / resume / interrupt / close / set_model：目标行 + 可选状态 + 展开详情。
-            let target = if view.provider.is_some() || view.title.is_some() || view.model.is_some()
-            {
-                agent_line(view)
+            // send / resume / interrupt / close / set_model：目标单行 + 可选 (was ...)/(model) 或指令预览。
+            let raw_id = clean_opt(view.agent_id.as_deref());
+            let target_head = format_external_head(
+                view.provider.as_deref(),
+                view.title.as_deref(),
+                view.agent_id.as_deref(),
+            );
+            if let Some(err) = non_empty_error(call, view) {
+                let prefix = if view.provider.is_some() {
+                    external_identity(view.provider.as_deref(), view.agent_id.as_deref())
+                } else {
+                    target_head
+                };
+                let text = if prefix.is_empty() {
+                    err
+                } else {
+                    format!("{prefix}{TITLE_SEP}{err}")
+                };
+                built.nodes.push(Node::text(text, style::text()));
+                if let Some(agent_id) = raw_id {
+                    built.links.push((0, agent_id));
+                }
             } else {
-                clean_opt(view.agent_id.as_deref()).unwrap_or_default()
-            };
-            built
-                .nodes
-                .push(Node::text(target, style::chat_tool_param()));
-            if let Some(agent_id) = clean_opt(view.agent_id.as_deref()) {
-                built.links.push((0, agent_id));
-            }
-            if view.action == "close"
-                && let Some(prev) = clean_opt(view.status.as_deref())
-            {
-                built.nodes.push(Node::text(
-                    format!("{} {prev}", text::agent::PREVIOUS_STATUS_LABEL),
-                    style::agent_step_detail(),
-                ));
-            }
-            if expanded {
-                if matches!(view.action.as_str(), "send" | "resume")
-                    && let Some(report) = view.report.as_deref().filter(|r| !r.trim().is_empty())
+                let mut spans = vec![Segment::new(target_head.clone(), style::text())];
+                if matches!(view.action.as_str(), "close" | "interrupt") {
+                    if let Some(suffix) = view.status.as_deref().and_then(was_status_suffix) {
+                        spans.push(Segment::new(suffix, style::agent_step_detail()));
+                    }
+                } else if view.action == "set_model"
+                    && let Some(model) = clean_opt(view.model.as_deref())
                 {
-                    built.nodes.push(report_node(report, width, in_group));
-                } else if let Some(agent_id) = clean_opt(view.agent_id.as_deref()) {
-                    built.nodes.push(Node::text(
-                        format!("{} {agent_id}", text::agent::AGENT_ID_LABEL),
+                    spans.push(Segment::new(
+                        format!(" ({model})"),
                         style::agent_step_detail(),
                     ));
                 }
+                built.nodes.push(Node::new(spans));
+                if let Some(agent_id) = raw_id.as_ref() {
+                    built.links.push((0, agent_id.clone()));
+                }
+                if view.action == "send"
+                    && let Some(msg) = view
+                        .message
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|msg| !msg.is_empty())
+                {
+                    built
+                        .nodes
+                        .push(instruction_preview_node(msg, width, expanded, in_group));
+                }
+                if expanded {
+                    if matches!(view.action.as_str(), "send" | "resume")
+                        && let Some(report) =
+                            view.report.as_deref().filter(|r| !r.trim().is_empty())
+                    {
+                        built.nodes.push(report_node(report, width, in_group));
+                    } else if view.action != "send"
+                        && let Some(agent_id) = raw_id
+                        && agent_id != target_head
+                    {
+                        built.nodes.push(Node::text(
+                            format!("{} {agent_id}", text::agent::AGENT_ID_LABEL),
+                            style::agent_step_detail(),
+                        ));
+                    }
+                }
             }
         }
-    }
-    if let Some(node) = error_node(call, view) {
-        built.nodes.push(node);
     }
     built
 }
@@ -469,26 +527,17 @@ fn layout_with_group(
     (layout, links, root_nodes)
 }
 
-/// `spawn` 标题方块跟外部实例状态走（对齐 `subagent.rs::agent_mark`）。
-fn agent_mark(view: &HybridToolDetailView, call: &ToolCallView, loading_frame: usize) -> StepMark {
-    match view.status.as_deref() {
-        Some("completed" | "idle" | "running" | "pending") => StepMark::Done,
-        Some("interrupted") => StepMark::Interrupted,
-        Some("failed") => StepMark::Failed,
-        Some("cancelled" | "stopped") => StepMark::Cancelled,
-        _ => mark_of(call.status, loading_frame),
-    }
-}
-
-/// 标题状态：spawn/send/resume 显示状态；wait 显示调用条件；其余无（对齐 `subagent.rs`）。
+/// 标题状态：仅 `wait` 在非失败/中断/取消态显示调用条件；其余全部交由 `header_with_verb` 按 `call.status` 统一着色。
 pub(super) fn header_status(call: &ToolCallView, view: &HybridToolDetailView) -> Option<String> {
     match view.action.as_str() {
-        "spawn" | "send" | "resume" => Some(
-            view.status
-                .clone()
-                .unwrap_or_else(|| text::tool_status_label(call.status).to_string()),
-        ),
-        "wait" => Some(wait_condition(view)),
+        "wait"
+            if !matches!(
+                call.status,
+                ToolStatus::Failed | ToolStatus::Interrupted | ToolStatus::Cancelled
+            ) =>
+        {
+            Some(wait_condition(view))
+        }
         _ => None,
     }
 }
@@ -518,19 +567,7 @@ pub(super) fn header_cols(
     width: u16,
 ) -> Option<(u16, u16)> {
     let status = header_status(call, view);
-    let segments = if view.action == "spawn" {
-        header_with_mark(
-            call,
-            width,
-            0,
-            true,
-            verb_for_action(&view.action),
-            status,
-            agent_mark(view, call, 0),
-        )
-    } else {
-        header_with_verb(call, width, 0, true, verb_for_action(&view.action), status)
-    };
+    let segments = header_with_verb(call, width, 0, true, verb_for_action(&view.action), status);
     super::super::text_cols::segment_cols(&segments)
 }
 
@@ -545,13 +582,16 @@ pub(super) fn body_cols(
 ) -> Vec<Option<(u16, u16)>> {
     let (mut layout, _, _) = layout_with_group(call, view, width, expanded, in_group, last);
     if in_group {
-        let status = header_status(call, view);
-        tree::decorate_group_call(&mut layout.rows, call, status, width);
+        if view.action != "list" {
+            tree::decorate_group_call(&mut layout.rows, call, None, width);
+        } else if let Some(item_style) = tree::group_item_error_style(call) {
+            tree::tint_first_node(&mut layout.rows, item_style);
+        }
     }
     layout.row_cols()
 }
 
-/// 展开后行数增加即可展开（报告正文 / close 详情）。
+/// 展开后行数增加即可展开（报告正文 / send 长指令 / agent_id 详情）。
 pub(super) fn has_more_with_group(
     call: &ToolCallView,
     view: &HybridToolDetailView,
@@ -594,28 +634,16 @@ pub(super) fn draw(
     }
     let status = header_status(call, view);
     if let Some(y) = visible_row(rect, scroll, *row_index) {
-        // wait 卡片不走呼吸动画：内部目标只用静态绿/黄/红状态色（与 `subagent.rs` 一致）。
+        // wait 卡片不走呼吸动画：保留静态方块（与 `subagent.rs` 一致）。
         let header_animating = animating && view.action != "wait";
-        let segments = if view.action == "spawn" {
-            header_with_mark(
-                call,
-                rect.width,
-                loading_frame,
-                header_animating,
-                verb_for_action(&view.action),
-                status,
-                agent_mark(view, call, loading_frame),
-            )
-        } else {
-            header_with_verb(
-                call,
-                rect.width,
-                loading_frame,
-                header_animating,
-                verb_for_action(&view.action),
-                status,
-            )
-        };
+        let segments = header_with_verb(
+            call,
+            rect.width,
+            loading_frame,
+            header_animating,
+            verb_for_action(&view.action),
+            status,
+        );
         put_segments(grid, rect.x, y, rect.width, &segments);
     }
     *row_index += 1;
@@ -630,7 +658,7 @@ pub(super) fn draw(
     );
 }
 
-/// 合并组内调用体：跳过标题，状态追加到首个树节点尾部。
+/// 合并组内调用体：跳过标题，失败/中断/取消态只染首节点文字，连接符保持中性。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_body(
     grid: &mut Grid,
@@ -648,18 +676,9 @@ pub(super) fn draw_body(
         return;
     }
     let in_nested = view.action != "list";
-    let (mut layout, _, root_nodes) =
-        layout_with_group(call, view, rect.width, expanded, true, last);
+    let (mut layout, _, _) = layout_with_group(call, view, rect.width, expanded, true, last);
     if in_nested {
-        tree::decorate_group_call(
-            &mut layout.rows,
-            call,
-            header_status(call, view),
-            rect.width,
-        );
-        if root_nodes == 1 {
-            tree::apply_group_connector(&mut layout.rows, last);
-        }
+        tree::decorate_group_call(&mut layout.rows, call, None, rect.width);
     } else if let Some(item_style) = tree::group_item_error_style(call) {
         tree::tint_first_node(&mut layout.rows, item_style);
     }

@@ -226,11 +226,11 @@
 - [x] 更新并新增上述卡片的单元测试与回归验证。
 
 ### 7.3 Subagent / Hybrid / External 卡片重构
-- [ ] `src/app/state/lx/chat/hybrid_view.rs`：新增 `message: Option<String>` 保存 `HybridOp::Send` 指令文本。
-- [ ] `src/ui/main_content/lx/history/tool/subagent.rs`：`spawn_agent` 冻结绿标题 + 单行 `Nickname [role] — title (model[, forked])`；`wait_agent`/`list_agents` 移除行内彩色 `■` 并改明文 `(status)`，修正 `wait_agent` 超时时长显示；5 个控制工具统一单行 + `(was ...)` 与 `send_input` 指令预览。
-- [ ] `src/ui/main_content/lx/history/tool/hybrid.rs`：100% 镜像内置 subagent 并使用 `[provider] title (model)` 徽标，严格冻结颜色。
-- [ ] `src/ui/main_content/lx/history/tool/external.rs`：颜色锁定 `call.status`，消除 `■` 与标题分色。
-- [ ] 更新并新增单元测试与回归验证。
+- [x] `src/app/state/lx/chat/hybrid_view.rs`：新增 `message: Option<String>` 保存 `HybridOp::Send` 指令文本。
+- [x] `src/ui/main_content/lx/history/tool/subagent.rs`：`spawn_agent` 冻结绿标题 + 单行 `Nickname [role] — title (model[, forked])`；`wait_agent`/`list_agents` 移除行内彩色 `■` 并改明文 `(status)`，修正 `wait_agent` 超时时长显示；5 个控制工具统一单行 + `(was ...)` 与 `send_input` 指令预览。
+- [x] `src/ui/main_content/lx/history/tool/hybrid.rs`：100% 镜像内置 subagent 并使用 `[provider] title (model)` 徽标，严格冻结颜色。
+- [x] `src/ui/main_content/lx/history/tool/external.rs`：颜色锁定 `call.status`，消除 `■` 与标题分色。
+- [x] 更新并新增单元测试与回归验证。
 
 ### 7.4 `◆` 系统事件全家族重构
 - [ ] `src/ui/main_content/lx/history/usage.rs`：`◆ Usage · HH:MM` 去掉标题白字费用，保留 `├─` 精简核心指标与 `└─` 5 行可折叠表格。
