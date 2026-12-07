@@ -91,10 +91,13 @@ pub(crate) fn resolve_subagent_model(
             explicit_effort,
         ) {
             return Ok(ResolvedSubagentModel {
+                model_override_label: crate::app::state::lx::chat::subagent_view::short_model_name(
+                    &parent_frozen.model,
+                )
+                .map(str::to_string),
+                effort_override_label: parent_frozen.variant.clone(),
                 frozen: parent_frozen.clone(),
                 pinned: false,
-                model_override_label: None,
-                effort_override_label: None,
             });
         }
         let frozen = FrozenModel::resolve(models, &selection).ok_or_else(|| {
@@ -103,13 +106,14 @@ pub(crate) fn resolve_subagent_model(
                 selection.provider, selection.model
             )
         })?;
-        let effort_override_label = (frozen.variant != parent_frozen.variant)
-            .then(|| frozen.variant.clone())
-            .flatten();
+        let model_override_label =
+            crate::app::state::lx::chat::subagent_view::short_model_name(&frozen.model)
+                .map(str::to_string);
+        let effort_override_label = frozen.variant.clone();
         return Ok(ResolvedSubagentModel {
             frozen,
             pinned: true,
-            model_override_label: None,
+            model_override_label,
             effort_override_label,
         });
     }
@@ -177,21 +181,11 @@ pub(crate) fn resolve_subagent_model(
         )
     })?;
 
-    let model_differs =
-        frozen.provider != parent_frozen.provider || frozen.model != parent_frozen.model;
-    let effort_differs = frozen.variant != parent_frozen.variant;
-    let model_override_label = if explicit_model.is_some() || model_differs {
-        Some(format!("{}/{}", frozen.provider, frozen.model))
-    } else {
-        None
-    };
-    let effort_override_label = if explicit_effort.is_some()
-        || (effort_differs && (role_default.is_some() || monitor_default_low))
-    {
-        frozen.variant.clone()
-    } else {
-        None
-    };
+    let _ = (monitor_default_low, parent_frozen);
+    let model_override_label =
+        crate::app::state::lx::chat::subagent_view::short_model_name(&frozen.model)
+            .map(str::to_string);
+    let effort_override_label = frozen.variant.clone();
 
     Ok(ResolvedSubagentModel {
         frozen,

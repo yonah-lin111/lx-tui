@@ -1442,22 +1442,22 @@ async fn subagent_model_resolution_prefers_explicit_then_role_then_parent() {
     let err = run_op(&mut ctx.state, &mut ctx.streams, &ctx.persistence, &ctx.key, Some("b2"), spawn_op_with(AgentRole::Explorer, "bad", "task", Some("nope"), None)).await.expect_err("unavailable model");
     assert!(matches!(err, HostError::Failed { code } if code.contains("not found")));
 
-    // 三级优先级：无覆写继承父会话冻结模型。
+    // 三级优先级：无覆写继承父会话冻结模型（始终输出短模型名，不含供应商）。
     let parent = ctx.run("m1", spawn_op(AgentRole::Explorer, "parent", "task")).await;
     let parent_id = spawned(&parent).0;
-    assert!(matches!(&parent, SubagentOutcome::Spawned { model: None, reasoning_effort: None, .. }));
+    assert!(matches!(&parent, SubagentOutcome::Spawned { model: Some(model), reasoning_effort: None, .. } if model == "m"));
     assert_eq!(ctx.streams.frozen.get(&ctx.child(parent_id)).map(|f| f.model.as_str()), Some("m"));
 
     // 角色默认模型覆盖父会话。
     ctx.state.subagents_config.builtins.explorer.model = Some(crate::config::ai::ModelSelection { provider: "p".into(), model: "m2".into(), variant: Some("low".into()) });
     let role = ctx.run("m2", spawn_op(AgentRole::Explorer, "role", "task")).await;
-    assert!(matches!(&role, SubagentOutcome::Spawned { model: Some(model), reasoning_effort: Some(effort), .. } if model == "p/m2" && effort == "low"));
+    assert!(matches!(&role, SubagentOutcome::Spawned { model: Some(model), reasoning_effort: Some(effort), .. } if model == "m2" && effort == "low"));
 
     // 显式参数覆盖角色默认，且重启（清空内存缓存）后 resume 仍从 DB 恢复固定模型 m3。
     let explicit = ctx.run("m3", spawn_op_with(AgentRole::Explorer, "explicit", "task", Some("m3"), Some("high"))).await;
     let explicit_id = spawned(&explicit).0.to_string();
     let explicit_child = ctx.child(&explicit_id);
-    assert!(matches!(&explicit, SubagentOutcome::Spawned { model: Some(model), reasoning_effort: Some(effort), .. } if model == "p/m3" && effort == "high"));
+    assert!(matches!(&explicit, SubagentOutcome::Spawned { model: Some(model), reasoning_effort: Some(effort), .. } if model == "m3" && effort == "high"));
     ctx.finish(&explicit_child, StopReason::Complete);
     ctx.streams.frozen.remove(&explicit_child);
     ctx.streams.pinned_subagent_models.remove(&explicit_child);

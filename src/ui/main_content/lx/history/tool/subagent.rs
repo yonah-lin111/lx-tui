@@ -87,7 +87,13 @@ fn identity_and_title(identity: String, title: Option<&str>) -> String {
 
 fn spawn_meta_suffix(view: &SubagentDetailView) -> Option<String> {
     let mut meta = Vec::new();
-    if let Some(model) = clean_opt(view.model_label.as_deref()) {
+    if let Some(model) = view
+        .model_label
+        .as_deref()
+        .and_then(crate::app::state::lx::chat::subagent_view::normalize_spawn_model_label)
+        .map(|s| single_line(&s, TEXT_SAMPLE_CHARS))
+        .filter(|s| !s.is_empty())
+    {
         meta.push(model);
     }
     if view.fork_context {

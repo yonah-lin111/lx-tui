@@ -333,7 +333,7 @@ fn collab_calls_carry_the_agent_identity() {
             ..
         } => {
             assert_eq!(nickname.as_deref(), Some("Dijkstra"));
-            assert_eq!(model.as_deref(), Some("openai/gpt-5 (high)"));
+            assert_eq!(model.as_deref(), Some("gpt-5#high"));
             assert_eq!(fork_context, Some(true));
         }
         other => panic!("expected collab tool call, got {other:?}"),

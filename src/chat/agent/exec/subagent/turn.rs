@@ -688,20 +688,11 @@ impl ExecSubagentPool {
             self.resumed.remove(&committed.agent_id);
             return Err(error);
         }
-        let model_label = if effective_model_override.is_some()
-            || child_target.provider != self.model.provider
-            || child_target.model != self.model.model
-        {
-            Some(format!("{}/{}", child_target.provider, child_target.model))
-        } else {
-            None
-        };
-        let effort_label =
-            if effective_effort_override.is_some() || child_target.variant != self.model.variant {
-                child_target.variant.clone()
-            } else {
-                None
-            };
+        let _ = (&effective_model_override, &effective_effort_override);
+        let model_label =
+            crate::app::state::lx::chat::subagent_view::short_model_name(&child_target.model)
+                .map(str::to_string);
+        let effort_label = child_target.variant.clone();
         Ok(SubagentOutcome::Spawned {
             agent_id: committed.agent_id,
             nickname: Some(nickname),

@@ -1387,7 +1387,8 @@ fn v13_pty_frozen_spawn_color_and_refactored_cards() {
         json!({ "role": "monitor", "title": "sleep 30", "task": "sleep 30", "reasoning_effort": "low" }),
         json!({
             "tool": "spawn_agent", "agent_id": "sub-euler", "nickname": "Euler",
-            "role": "monitor", "title": "sleep 30", "status": "interrupted", "model": "effort:low"
+            "role": "monitor", "title": "sleep 30", "status": "interrupted",
+            "model": "provider-alq374/cbcn/deepseek-v4.1-flash", "reasoning_effort": "low"
         }),
     );
     // 2. `wait_agent` with `timeout_ms: 8000` -> shows `8s` (not `until done`), no inner `■`, explicit `(running)`.
@@ -1457,8 +1458,12 @@ fn v13_pty_frozen_spawn_color_and_refactored_cards() {
         "■ and Spawn agent must share identical color: {spawn_fgs:?} in {spawn_line:?}"
     );
     assert!(
-        screen.contains("Euler [monitor] — sleep 30 (effort:low)"),
-        "spawn body format:\n{screen}"
+        screen.contains("Euler [monitor] — sleep 30 (deepseek-v4.1-flash#low)"),
+        "spawn body must format model#effort without provider:\n{screen}"
+    );
+    assert!(
+        !screen.contains("provider-alq374") && !screen.contains("effort:"),
+        "must not leak provider or effort: prefix:\n{screen}"
     );
 
     // Verify `wait_agent`: shows `8s · timed out`, NOT `until done`, NO inner `■`, explicit `(running)`.

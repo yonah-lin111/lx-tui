@@ -291,7 +291,7 @@ fn spawn_card_shows_nickname_model_and_fork_tag_in_parentheses() {
         title: Some("investigate event flow".into()),
         agent_id: Some("a1".into()),
         agent_status: Some("running".into()),
-        model_label: Some("gemini-4-hydrogen".into()),
+        model_label: Some("google/gemini-4-hydrogen (low)".into()),
         fork_context: true,
         ..empty_detail()
     };
@@ -302,8 +302,14 @@ fn spawn_card_shows_nickname_model_and_fork_tag_in_parentheses() {
         "■ Spawn agent"
     );
     assert!(
-        text.contains("└─ Turing [explorer] — investigate event flow (gemini-4-hydrogen, forked)"),
+        text.contains(
+            "└─ Turing [explorer] — investigate event flow (gemini-4-hydrogen#low, forked)"
+        ),
         "{text}"
+    );
+    assert!(
+        !text.contains("google/"),
+        "must strip provider prefix: {text}"
     );
     let (tree, _) = layout(&spawn_call, 100, false);
     assert_eq!(tree.rows[0].segments[0].style, style::text());

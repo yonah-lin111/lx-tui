@@ -713,18 +713,9 @@ fn clean_optional(value: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `model` + `reasoning_effort` → 紧凑展示标签（与 TUI 卡片同款）。
+/// `model` + `reasoning_effort` → 紧凑展示标签（`model#effort` 或 `model`，不含供应商）。
 fn collab_model_label(model: Option<&str>, reasoning_effort: Option<&str>) -> Option<String> {
-    let model = model.map(str::trim).filter(|value| !value.is_empty());
-    let effort = reasoning_effort
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    match (model, effort) {
-        (Some(model), Some(effort)) => Some(format!("{model} ({effort})")),
-        (Some(model), None) => Some(model.to_string()),
-        (None, Some(effort)) => Some(format!("effort:{effort}")),
-        (None, None) => None,
-    }
+    crate::app::state::lx::chat::subagent_view::format_spawn_model_label(model, reasoning_effort)
 }
 
 /// `wait_agent` 的 `targets` 数组；空数组代表「全部」，不产生目标标识。
