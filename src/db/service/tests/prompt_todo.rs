@@ -546,6 +546,16 @@ fn delete_last_open_remote_workspace_history_hides_until_reopened() {
     );
 }
 
+struct TempDbDirGuard(PathBuf);
+
+impl Drop for TempDbDirGuard {
+    fn drop(&mut self) {
+        if let Some(parent) = self.0.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+}
+
 #[test]
 fn remote_workspace_full_prompt_lifecycle_via_update_layer_persists_and_reloads() {
     use crate::app::overlay::{Overlay, RenameTarget, TextInput};
@@ -555,6 +565,7 @@ fn remote_workspace_full_prompt_lifecycle_via_update_layer_persists_and_reloads(
     use crate::config::remote::{RemoteHostConfig, RemoteOs, RemoteSettings};
 
     let (mut service, mut state, local_cwd, db_path) = trusted_service("remote-prompt-update-e2e");
+    let _guard = TempDbDirGuard(db_path.clone());
     let host_id = "win-e2e";
     let remote_key = remote_workspace_key(host_id);
     state.remote_config = RemoteSettings {
@@ -706,21 +717,35 @@ fn remote_workspace_full_prompt_lifecycle_via_update_layer_persists_and_reloads(
         &mut state,
         Some(PromptTodoBinding::Item("todo-win-e2e".into())),
     ));
-    let _ = service.pump(&mut state);
+    assert!(!service.pump(&mut state));
+    assert!(state.effects.is_empty());
 
-    // 6. 模拟进程重启：重新打开同一 SQLite 文件，恢复工作区与 Prompt 树。
+    // 6. 模拟进程重启：重新打开同一 SQLite 文件，恢复工作区、Todo 绑定与 Prompt 树。
     drop(service);
     let reopened_db = Database::open(&db_path).expect("reopen temp db");
+    let saved_bindings = reopened_db
+        .list_all_prompt_todo_bindings()
+        .expect("list prompt todo bindings");
+    assert!(
+        saved_bindings.iter().any(|b| b.workspace_path == remote_key
+            && b.prompt_id == item_id
+            && b.page_id == page1_id
+            && b.binding == PromptTodoBinding::Item("todo-win-e2e".into())),
+        "SetPromptPageTodoBinding 必须已落盘且保留 remote://<host_id> 逻辑键"
+    );
     let mut restarted_service = Persistence::with_database_at(reopened_db, db_path.clone());
     let mut restarted_state = AppState::demo();
     restarted_state.workspaces[0].cwd = Some(local_cwd);
     restarted_state.remote_config = state.remote_config.clone();
     assert!(restarted_service.restore_active_workspaces(&mut restarted_state));
+    restarted_service.load_todos(&mut restarted_state);
     let restored_idx = restarted_state
         .find_remote_workspace_index(host_id)
         .expect("remote workspace restored");
+    // 重启后本地启动工作区处于激活态，远程工作区停泊在后台；切过去后 pump 必须懒加载远程 Prompt 树。
+    assert_ne!(restarted_state.active_workspace, restored_idx);
     update::switch_workspace(&mut restarted_state, restored_idx);
-    restarted_service.pump(&mut restarted_state);
+    assert!(restarted_service.pump(&mut restarted_state));
 
     let restored_tree = &restarted_state.workspaces[restored_idx].prompt_panel.tree;
     assert_eq!(restored_tree.folders().len(), 1);
@@ -794,7 +819,6 @@ fn remote_workspace_full_prompt_lifecycle_via_update_layer_persists_and_reloads(
     );
 
     drop(restarted_service);
-    let _ = std::fs::remove_file(&db_path);
 }
 
 #[test]
@@ -804,6 +828,7 @@ fn unavailable_remote_workspace_from_history_can_edit_and_persist_prompts() {
     use crate::app::update;
 
     let (mut service, mut state, _local_cwd, db_path) = trusted_service("remote-unavailable-rw");
+    let _guard = TempDbDirGuard(db_path.clone());
     let host_id = "removed-host";
     let remote_key = remote_workspace_key(host_id);
     // remote_config 为空，模拟主机已从 config/remote.json 删除。
@@ -851,5 +876,4 @@ fn unavailable_remote_workspace_from_history_can_edit_and_persist_prompts() {
 
     drop(reopened);
     drop(service);
-    let _ = std::fs::remove_file(&db_path);
 }

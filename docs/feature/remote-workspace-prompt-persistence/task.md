@@ -22,9 +22,9 @@
 
 **文件：**
 - `src/app/update/prompt/tests.rs`（新增 `mod remote_persistence;` 声明）
-- `src/app/update/prompt/tests/remote_persistence.rs`（新建，控制在 ~350 行以内）
+- `src/app/update/prompt/tests/remote_persistence.rs`（新建独立测试子模块，控制在 1000 行规范上限内）
 
-- [x] **0.1** 新建辅助函数 `remote_demo_state(host_id: &str, host_available: bool) -> AppState`，基于 `Workspace::single_remote` 构造远程工作区（确保 `cwd == None`、`persistence_key() == Some("remote://<host_id>")`）并挂载到 `AppState`。
+- [x] **0.1** 新建辅助函数 `remote_demo_state(host_id: &str, host_available: bool) -> (AppState, PathBuf)`，基于 `Workspace::single_remote` 构造远程工作区（确保 `cwd == None`、`persistence_key() == Some("remote://<host_id>")`）并挂载到 `AppState`。
 - [x] **0.2** 编写以下复现用例并运行 `cargo test remote_persistence` 验证在修复前**确定失败**：
   1. `remote_workspace_save_draft_and_create_nodes_emit_remote_key_effects`
      - 验证 `save_prompt_now` → `commit_save_draft` 关闭 `Overlay::SaveDraft` 并发出 `Effect::SaveDraft { workspace: "remote://windows-box", .. }`；
@@ -40,8 +40,10 @@
      - 验证 `set_current_page_todo_binding` 发出 `Effect::SetPromptPageTodoBinding { workspace: "remote://windows-box", .. }`；
      - 验证 Todo 状态变更调用 `sync_all_bound_pages_from_todos` 时，处于停泊与后台态的远程工作区均发出 `Effect::SavePromptContent { workspace: "remote://windows-box", .. }`。
   5. `remote_workspace_background_title_generation_tracks_reorder_and_persists`
-     - 在远程工作区触发 `/title` 生成占位符后将远程工作区拖拽/移动至另一索引，再回调 `on_prompt_block_title_generated`，断言能准确命中并推送 `Effect::SavePromptContent { workspace: "remote://windows-box", .. }`。
-  6. `unavailable_remote_workspace_remains_writable_and_pathless_local_remains_noop`
+     - 在远程工作区触发 `/title` 生成占位符后将本地工作区插入 index 0 模拟工作区索引重排，再回调 `on_prompt_block_title_generated`，断言能准确命中并推送 `Effect::SavePromptContent { workspace: "remote://windows-box", .. }`。
+  6. `remote_workspace_parked_background_title_uses_parked_editor_and_handles_failure`（Review P1-1/P2-3 补强）
+     - 验证远程工作区切入停泊态后 `/title` 失败回退恢复原标题、携带停泊编辑器 `id`/`revision` 发出 `SavePromptContent`，并在 `mark_prompt_page_persisted` 后正确确认保存。
+  7. `unavailable_remote_workspace_remains_writable_and_pathless_local_remains_noop`
      - 断言 `host_available == false` 的远程工作区仍能正常发出 `SaveDraft` / `SavePromptContent`；
      - 断言本地无路径工作区（`cwd: None, remote: None`）仍静默不发任何持久化 `Effect`。
 
@@ -229,13 +231,13 @@ if let PromptPageId::Saved(page_id) = page.id
 - `src/db/service/tests/prompt_todo.rs`
 - `tests/remote_windows_prompt_live.rs`（新建 `#[ignore]` 集成测试）
 
-- [x] **6.1** 在 `src/db/service/tests/prompt_todo.rs` 新增 2 个端到端集成测试：
-  - `remote_workspace_full_prompt_lifecycle_via_update_layer_persists_and_reloads`：全程通过 `update::create_remote_workspace`、`save_prompt_now`、`commit_save_draft`、`commit_editing_prompt`、`open_new_page`、`select_prompt_page`、`commit_new_node`、`commit_prompt_rename`、`queue_move`、`set_current_page_todo_binding`、`perform_delete_page` 与 `Persistence::pump` 完成真实落库，并在重建 `AppState` + `open_remote_workspace_from_history` 后校验全部数据（含 `recent_page_rows`、多页正文、active page、Todo 绑定与本地隔离）完整恢复。
+- [x] **6.1** 在 `src/db/service/tests/prompt_todo.rs` 新增 2 个端到端集成测试（带 RAII `TempDbDirGuard` 清理临时目录及 WAL/SHM）：
+  - `remote_workspace_full_prompt_lifecycle_via_update_layer_persists_and_reloads`：全程通过 `update::create_remote_workspace`、`save_prompt_now`、`commit_save_draft`、`commit_editing_prompt`、`open_new_page`、`select_prompt_page`、`commit_new_node`、`commit_prompt_rename`、`queue_move`、`set_current_page_todo_binding`、`perform_delete_page` 与 `Persistence::pump` 完成真实落库，并在重建 `AppState` + `restore_active_workspaces` + `load_todos` + `switch_workspace` + `pump` 后校验全部数据（含 `recent_page_rows`、多页正文、active page、Todo 绑定与本地隔离）完整恢复。
   - `unavailable_remote_workspace_from_history_can_edit_and_persist_prompts`：验证 `host_available == false` 远程工作区可读写并持久化。
 - [x] **6.2** 新建 `tests/remote_windows_prompt_live.rs`（标记 `#[ignore]`）：
   - 运行时从 `~/.lx-t-dev/config/remote.json` 读取 `windows-box` 配置（不硬编码凭据）；
-  - 真实调用 `lx_tui::remote::connect_ssh` 建立到 Windows 主机的 SSH 连接、校验 `exec_handle` 与 `scan_remote_dir` 连通性并优雅关闭；
-  - 使用独立临时 SQLite 文件（RAII `TempFileGuard` 测完清理，绝不碰 `~/.lx-t-dev/db/lx.db`）运行真实 `create_remote_workspace("windows-box")` + 右侧 Prompt 草稿保存、正文编辑落库、分页、Recent、重启重载全链路断言。
+  - 真实调用 `lx_tui::remote::connect_ssh` 建立到 Windows 主机的 SSH 连接、校验 `exec_handle` 与 `scan_remote_dir` 连通性并调用 `kill()` 关闭；
+  - 使用独立临时 SQLite 文件（RAII `TempDbGuard` 测完清理，绝不碰 `~/.lx-t-dev/db/lx.db`）运行真实 `create_remote_workspace("windows-box")` + 右侧 Prompt 草稿保存、正文编辑落库、分页、重命名、Recent、重启重载全链路断言。
 
 **关键代码骨架（`tests/remote_windows_prompt_live.rs`）：**
 
@@ -244,14 +246,14 @@ if let PromptPageId::Saved(page_id) = page.id
 #[ignore = "requires local ~/.lx-t-dev/config/remote.json windows-box host"]
 async fn windows_remote_ssh_connect_and_prompt_persistence_roundtrip() {
     // 1. 读取本机 ~/.lx-t-dev/config/remote.json（不硬编码任何凭据）
-    let config_path = lx_tui::config::remote::remote_config_path().expect("remote config path");
-    let settings = lx_tui::config::remote::load_remote(&config_path)
+    let config_path = resolve_live_remote_config_path();
+    let settings = lx_tui::config::remote::load_remote_from(&config_path)
         .expect("load remote.json")
-        .expect("remote.json exists");
-    let host = settings.host("windows-box").expect("windows-box host configured").clone();
-    let addr = lx_tui::config::remote::parse_remote_ip(&host.ip).expect("valid remote ip");
+        .expect("remote.json must exist");
+    let host = settings.host("windows-box").expect("windows-box host must be configured").clone();
+    let addr = lx_tui::config::remote::parse_remote_ip(&host.ip).expect("valid windows-box ip");
 
-    // 2. 真实 SSH 连接验证（含 Windows exec/目录扫描通路）与优雅断开
+    // 2. 真实 SSH 连接验证（含 Windows exec/目录扫描通路）与关闭
     let target = lx_tui::remote::RemoteConnectTarget {
         addr,
         username: host.username.clone(),
@@ -261,21 +263,22 @@ async fn windows_remote_ssh_connect_and_prompt_persistence_roundtrip() {
         cols: 120,
         rows: 36,
     };
-    let (tx, _rx) = tokio::sync::mpsc::channel(64);
-    let outcome = lx_tui::remote::connect_ssh(lx_tui::tiling::PaneId(1), target, tx)
+    let mut outcome = lx_tui::remote::connect_ssh(target, 1, |_event| {})
         .await
-        .expect("connect to configured windows-box");
+        .expect("real SSH connection to windows-box must succeed");
     let exec_handle = outcome.session.exec_handle().expect("ssh exec handle");
     let scan = lx_tui::remote::scan_remote_dir(
         &exec_handle,
         host.os,
         outcome.session.windows_shell(),
         None,
+        "",
+        1,
     )
     .await
-    .expect("windows remote dir scan succeeds");
-    assert!(!scan.entries.is_empty() || scan.root.is_some());
-    outcome.session.close();
+    .expect("remote directory scan on windows-box must succeed");
+    assert!(!scan.entries.is_empty());
+    outcome.session.kill();
 
     // 3. 独立临时 SQLite（RAII 自动清理，绝不触碰 ~/.lx-t-dev/db/lx.db）驱动完整 Prompt 持久化与重启恢复
     let temp_db = TempDbGuard::new("windows_remote_prompt_live");
@@ -289,17 +292,26 @@ async fn windows_remote_ssh_connect_and_prompt_persistence_roundtrip() {
 ### Task 7：精确验证、实机测试与全量校验
 
 - [x] **7.1** 针对受影响测试模块精确验证：
-  - `cargo test --lib remote_persistence`（6/6 通过）
+  - `cargo test --lib remote_persistence`（7/7 通过）
   - `cargo test --lib db::service::tests::prompt_todo`（12/12 通过）
-  - `cargo test --lib app::update::prompt`（172/172 通过）
+  - `cargo test --lib db::service::active_workspaces::tests`（7/7 通过）
+  - `cargo test --lib app::update::prompt`（173/173 通过）
   - `cargo test --lib app::update::chat::title`（3/3 通过）
   - `cargo test --lib app::update::agent_title`（26/26 通过）
   - `cargo test --lib app::update::agent_worktree`（14/14 通过）
   - `cargo test --lib event::tests::cleanup`（14/14 通过）
   - `cargo test --test prompt_management --test prompt_editor`（16/16 通过）
 - [x] **7.2** 运行 Windows 远程主机实机联调测试：
-  - `cargo test --test remote_windows_prompt_live -- --ignored --nocapture`（1/1 通过，1.25s）
+  - `cargo test --test remote_windows_prompt_live -- --ignored --nocapture`（1/1 通过，1.22s）
 - [x] **7.3** 格式化与静态检查校验：
   - `cargo fmt --check` 通过
   - `cargo clippy --all-targets -- -D warnings` 0 errors
 - [x] **7.4** 确认无残留临时文件、真实开发库 `~/.lx-t-dev/db/lx.db` 未被修改，将结果汇报用户并交由用户运行 `cargo run` 交互确认。
+
+---
+
+### Task 8：3 路并行 Review 与 P1–P3 缺陷修复闭环
+
+- [x] **8.1** 启动 3 路只读 `explore` subagent 完成生产代码/边界、DB 集成/测试质量、特性文档一致性审查，形成按 `P0–P3` 分级的 `docs/feature/remote-workspace-prompt-persistence/review.md`。
+- [x] **8.2** 修复 P1-1~P1-4：`title.rs` 后台停泊编辑器 `id`/`revision` 与重映射 `pending.workspace_index`、`active_workspaces.rs` 单工作区恢复返回值、强化端到端/实机测试断言、同步修正文档实机测试 API 与覆盖范围。
+- [x] **8.3** 修复 P2-1~P2-5 & P3-1：`list_all_prompt_todo_bindings` 与 `normalize_fs_path` 增加 `is_remote_workspace_key` 保护、补齐 `MoveFolder` 与停泊态 `/title` 回归测试、引入 `TempDbDirGuard` RAII 清理、校准 `design.md` 与 `task.md` 全部漂移项并复验全绿。

@@ -7,7 +7,8 @@
   - `src/app/update/prompt/{mod.rs,save.rs,draft.rs,menu.rs,items.rs,pages.rs,drag.rs,recent.rs,todo_bind.rs}`
   - `src/app/state/interaction.rs`
   - `src/app/update/chat/title.rs`、`src/app/update/agent_title.rs`
-  - `src/app/update/prompt/tests/remote_persistence.rs`（新增单元测试子模块）
+  - `src/db/{prompt_todo.rs,external_agents.rs}`、`src/db/service/active_workspaces.rs`（Review 补强：远程键保护与单工作区恢复返回值）
+  - `src/app/update/prompt/tests.rs`、`src/app/update/prompt/tests/remote_persistence.rs`（新增单元测试子模块）
   - `src/db/service/tests/prompt_todo.rs`（补充真实更新路径端到端测试）
   - `tests/remote_windows_prompt_live.rs`（新增 `#[ignore]` Windows 远程主机实机联调测试）
   - 测试构造适配：`src/event/tests/cleanup.rs`、`src/app/update/agent_worktree/tests.rs`
@@ -333,17 +334,17 @@ let (scope, workspace_key, repo_key) = {
 
 ### 4.7 `/title` 后台标题生成追踪与回写
 
-1. `src/app/state/interaction.rs:198-206`：将 `PendingPromptTitle.workspace_cwd` 更名为 `workspace_key: Option<PathBuf>`，注释明确其为持久化键（本地 `cwd` 或远程 `remote://<host_id>`）。
+1. `src/app/state/interaction.rs:198-207`：将 `PendingPromptTitle.workspace_cwd` 更名为 `workspace_key: Option<PathBuf>`，注释明确其为持久化键（本地 `cwd` 或远程 `remote://<host_id>`）。
 2. `src/app/update/chat/title.rs`：
    - `flush_prompt_title_action`（`:167-170`）：读取 `ws.persistence_key().map(Path::to_path_buf)` 存入 `PendingPromptTitle.workspace_key`；
-   - `resolve_target_workspace`（`:344-360`）：以 `ws.persistence_key() == Some(expected_key.as_path())` 匹配目标工作区；
-   - `update_background_page_title`（`:444-461`）：读取 `ws.persistence_key().map(Path::to_path_buf)` 发出 `Effect::SavePromptContent`。
+   - `resolve_target_workspace`（`:339-361`）：优先使用重映射后的 `pending.workspace_index`，并以 `ws.persistence_key() == Some(expected_key.as_path())` 匹配目标工作区；
+   - `update_background_page_title`（`:385-470`）：当目标工作区处于停泊态时优先取停泊编辑器的 `(parked.editor.id(), parked.editor.revision())`，并读取 `ws.persistence_key().map(Path::to_path_buf)` 发出 `Effect::SavePromptContent`。
 3. `src/app/update/agent_title.rs:653-667`（`is_pending_generated_placeholder`）：以 `pending.workspace_key.as_ref()` 对比 `ws.persistence_key() == Some(expected_key.as_path())`。
 4. 同步更新两处既有测试的结构体字面量字段名：
-   - `src/event/tests/cleanup.rs:221, 233, 450, 492`
+   - `src/event/tests/cleanup.rs:221, 233`
    - `src/app/update/agent_worktree/tests.rs:798`
 
-**关键代码（`src/app/update/chat/title.rs:339-360, 444-462`）：**
+**关键代码（`src/app/update/chat/title.rs:339-361, 444-470`）：**
 
 ```rust
 fn resolve_target_workspace(
@@ -351,22 +352,23 @@ fn resolve_target_workspace(
     workspace_index: usize,
     pending: Option<&PendingPromptTitle>,
 ) -> Option<usize> {
+    let target_index = pending.map_or(workspace_index, |p| p.workspace_index);
     if let Some(pending) = pending
         && let Some(expected_key) = pending.workspace_key.as_ref()
     {
         if state
             .workspaces
-            .get(workspace_index)
+            .get(target_index)
             .is_some_and(|ws| ws.persistence_key() == Some(expected_key.as_path()))
         {
-            return Some(workspace_index);
+            return Some(target_index);
         }
         return state
             .workspaces
             .iter()
             .position(|ws| ws.persistence_key() == Some(expected_key.as_path()));
     }
-    (workspace_index < state.workspaces.len()).then_some(workspace_index)
+    (target_index < state.workspaces.len()).then_some(target_index)
 }
 
 // update_background_page_title
@@ -416,11 +418,12 @@ state.effects.push(Effect::SavePromptContent {
 新建 **`src/app/update/prompt/tests/remote_persistence.rs`**（在 `src/app/update/prompt/tests.rs` 中添加 `mod remote_persistence;`），覆盖：
 
 1. `remote_workspace_save_draft_and_create_nodes_emit_remote_key_effects`：验证 `save_draft`（关闭浮层 + 发出 `Effect::SaveDraft { workspace: "remote://windows-box", .. }`）、`commit_new_node`（Folder & Prompt）。
-2. `remote_workspace_commit_prompt_buffer_and_save_now_emit_save_content_and_touch_recent`：验证 `commit_prompt_buffer` / `save_prompt_now` / 800ms autosave 更新内存正文、`page.updated_at`（驱动 `Recent`）、`pending_saves` 与 `Effect::SavePromptContent`。
-3. `remote_workspace_rename_delete_move_and_page_mutations_emit_effects`：验证 `commit_prompt_rename`、`delete_prompt_item`、`delete_prompt_folder`、`open_new_page_with_content_and_binding`（含 Fork）、`select_prompt_page`、`perform_delete_page`、`open_prompt_page`（Recent）、`queue_move`（拖拽移动）、`apply_prompt_tree` 失效页修复。
+2. `remote_workspace_commit_prompt_buffer_and_autosave_emit_save_content_and_touch_recent`：验证 `commit_prompt_buffer` / `save_prompt_now` / 800ms autosave 更新内存正文、`page.updated_at`（驱动 `Recent`）、`pending_saves` 与 `Effect::SavePromptContent`。
+3. `remote_workspace_rename_delete_move_and_page_mutations_emit_effects`：验证 `commit_prompt_rename`、`delete_prompt_item`、`delete_prompt_folder`、`open_new_page_with_content_and_binding`（含 Fork）、`select_prompt_page`、`perform_delete_page`、`open_prompt_page`（Recent）、`queue_move`（条目 `MovePrompt` 与文件夹 `MoveFolder` 拖拽移动）、`apply_prompt_tree` 失效页修复。
 4. `remote_workspace_todo_binding_and_background_sync_emit_effects`：验证 `set_current_page_todo_binding` 发出 `Effect::SetPromptPageTodoBinding`，且 `sync_all_bound_pages_from_todos` 在停泊/后台远程工作区发出 `Effect::SavePromptContent`。
 5. `remote_workspace_background_title_generation_tracks_reorder_and_persists`：验证远程工作区 `/title` 后台生成后即使工作区发生位置移动，仍能经 `workspace_key` 定位目标并发出 `Effect::SavePromptContent`。
-6. `unavailable_remote_workspace_remains_writable_and_pathless_local_remains_noop`：验证 `host_available == false` 的远程工作区仍正常发出持久化 `Effect`（Q2），而 `cwd: None && remote: None` 的本地占位工作区仍静默不发 `Effect`。
+6. `remote_workspace_parked_background_title_uses_parked_editor_and_handles_failure`：验证后台停泊态 `/title` 失败回退恢复原标题、携带停泊编辑器 `id`/`revision` 发出 `SavePromptContent`，并在 `mark_prompt_page_persisted` 后正确确认保存。
+7. `unavailable_remote_workspace_remains_writable_and_pathless_local_remains_noop`：验证 `host_available == false` 的远程工作区仍正常发出持久化 `Effect`（Q2），而 `cwd: None && remote: None` 的本地占位工作区仍静默不发 `Effect`。
 
 ### 6.2 DB 持久化端到端集成测试（无网络、内存/临时 SQLite）
 
@@ -447,12 +450,12 @@ cargo test --test remote_windows_prompt_live -- --ignored --nocapture
 - 运行时从 `~/.lx-t-dev/config/remote.json`（或 `LX_TUI_LIVE_REMOTE_CONFIG` 覆盖）读取 `id == "windows-box"` 的主机配置；仓库代码中**零硬编码 IP、用户名、密码或主机指纹**。
 - 使用 `std::env::temp_dir()` 下唯一命名的临时 SQLite 文件（测试结束通过 RAII guard 自动删除，绝不接触 `~/.lx-t-dev/db/lx.db`）。
 - 步骤：
-  1. 解析 `windows-box` 地址并调用真实 `lx_tui::remote::connect_ssh(...)` 建立 SSH 2.0 连接，验证认证、TOFU 指纹匹配与 Windows shell/exec 通道连通（校验 `session.exec_handle().is_some()` 并调用 `scan_remote_dir` 验证 Windows 远端连通性，随后优雅 `close()`）；
-  2. 将该 `RemoteSettings` 注入 `AppState`，经 `update::create_remote_workspace(&mut state, "windows-box")` 与 `Persistence::with_database_at(Database::open(&temp_db), temp_db)` 完整执行：
+  1. 解析 `windows-box` 地址并调用真实 `lx_tui::remote::connect_ssh(target, 1, |_event| {})` 建立 SSH 2.0 连接，验证认证、TOFU 指纹匹配与 Windows shell/exec 通道连通（校验 `session.exec_handle().is_some()` 并调用 6 参 `scan_remote_dir(&exec_handle, host.os, outcome.session.windows_shell(), None, "", 1)` 验证 `!scan.entries.is_empty()`，随后调用 `outcome.session.kill()` 关闭会话）；
+  2. 将该 `RemoteSettings` 注入 `AppState`，经 `update::create_remote_workspace(&mut state, "windows-box")` 与 `Persistence::with_database_at(Database::open(temp_db.path())?, temp_db.path().to_path_buf())` 完整执行：
      - Temp 编写内容 → `SaveDraft` 保存为正式 Prompt；
-     - 修改正文 → 手动保存 + 800ms 自动保存 → 验证 `recent_page_rows`；
-     - 新建页 / Fork / 切页 / 重命名 / 建文件夹 / 删页；
-     - 模拟进程重启（重新打开同一临时 SQLite 文件 + `restore_active_workspaces` + `pump`），逐字段断言全部 Prompt 与记录内容完好恢复。
+     - 修改正文 → 手动保存（`save_prompt_now`）→ 验证 `recent_page_rows`；
+     - 新建页（`open_new_page`）→ 编辑提交（`commit_editing_prompt`）→ 重命名（`commit_prompt_rename`）；
+     - 模拟进程重启（重新打开同一临时 SQLite 文件 + `restore_active_workspaces` + `switch_workspace` + `pump`），逐字段断言全部 Prompt 与记录内容完好恢复。
 
 ---
 
@@ -467,7 +470,7 @@ cargo test --test remote_windows_prompt_live -- --ignored --nocapture
 2. **Windows 远程主机实机联调通过**：
    - `cargo test --test remote_windows_prompt_live -- --ignored --nocapture` 真实连接 `windows-box` 并通过全部断言，临时 SQLite 自动清理，`~/.lx-t-dev/db/lx.db` 未被改动。
 3. **人工 TUI 验收（由用户执行 `cargo run`）**：
-   - 左侧打开 `win-box` 远程工作区后，右侧 `Prompt` 新建草稿保存、编辑自动保存、查看 `[rec]` 最近记录、建文件夹/分页/拖拽/重启恢复均正常工作。
+   - 左侧打开配置好的 Windows 远程工作区（`id == "windows-box"`，如显示名 `win-box`）后，右侧 `Prompt` 新建草稿保存、编辑自动保存、查看 `[rec]` 最近记录、建文件夹/分页/拖拽/重启恢复均正常工作。
 
 ### 7.2 回滚方案
 

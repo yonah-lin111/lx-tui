@@ -449,6 +449,28 @@ fn remote_workspace_rename_delete_move_and_page_mutations_emit_effects() {
             if workspace == &key
     )));
 
+    // 4b. 拖拽文件夹到根目录必须发出 MoveFolder。
+    let rows_after = state.workspaces[0].prompt_panel.rows().to_vec();
+    let sub_folder_row = rows_after
+        .iter()
+        .position(|r| {
+            state.workspaces[0]
+                .prompt_panel
+                .tree
+                .folder_of_row(*r)
+                .is_some_and(|folder| folder.id == 2)
+        })
+        .expect("folder 2 row");
+    state.effects.clear();
+    begin_prompt_drag(&mut state, sub_folder_row);
+    drag_prompt_to(&mut state, PromptDropHit::Root);
+    finish_prompt_drag(&mut state, PromptDropHit::Root);
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        Effect::MoveFolder { workspace, id: 2, parent_id: None }
+            if workspace == &key
+    )));
+
     // 5. 删除条目与文件夹。
     state.effects.clear();
     delete_prompt_item(&mut state, 0, 12);
@@ -585,6 +607,138 @@ fn remote_workspace_background_title_generation_tracks_reorder_and_persists() {
                 if workspace == &key && content.contains("{title: Deploy Windows Box}")
         )),
         "后台回写标题必须携带 remote://<host_id> 发出 SavePromptContent"
+    );
+}
+
+#[test]
+fn remote_workspace_parked_background_title_uses_parked_editor_and_handles_failure() {
+    let (mut state, key) = remote_demo_state("windows-box", true);
+    seed_remote_tree(&mut state, &key);
+    state.models = sample_title_models();
+
+    // 1. 在远程工作区触发 /title 后切换到本地工作区，使远程工作区停泊在 ws.prompt 中。
+    assert!(edit_prompt_item(&mut state, 0, 10));
+    let base = "&&& addTemplate --start\n{title: First}\n\n- Description: Deploy service\n\n&&& addTemplate --end";
+    state.prompt.set_text(base);
+    let insert_at = base.find("\n&&& addTemplate --end").expect("end");
+    state.prompt.set_cursor_offset(insert_at);
+    state.prompt.insert_str("/title");
+    assert!(!state.prompt.is_saved());
+    assert!(state.prompt.slash_confirm());
+    assert!(crate::app::update::flush_prompt_title_action(&mut state));
+
+    let req = state
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::GeneratePromptBlockTitle {
+                request_id,
+                workspace_index,
+                editing,
+                page_id,
+                block_start_line,
+                original_title,
+                ..
+            } => Some((
+                *request_id,
+                *workspace_index,
+                *editing,
+                *page_id,
+                *block_start_line,
+                original_title.clone(),
+            )),
+            _ => None,
+        })
+        .expect("GeneratePromptBlockTitle emitted");
+
+    state.workspaces.push(Workspace::single_terminal(
+        "local".into(),
+        Some(PathBuf::from("/local-ws")),
+    ));
+    switch_workspace(&mut state, 1);
+    let parked_id = state.workspaces[0]
+        .prompt
+        .as_ref()
+        .expect("remote workspace parked")
+        .editor
+        .id();
+    assert_ne!(parked_id, state.prompt.id());
+    state.effects.clear();
+
+    // 2. 后台标题生成失败（None）时：必须恢复原标题、使用停泊编辑器的 id/revision 发出 SavePromptContent，
+    //    并在 mark_prompt_page_persisted 后将停泊编辑器标记为已保存。
+    let applied = crate::app::update::on_prompt_block_title_generated(
+        &mut state,
+        req.0,
+        req.1,
+        req.2,
+        req.3,
+        req.4,
+        req.5.as_deref(),
+        None,
+    );
+    assert!(applied);
+    let (saved_prompt_id, saved_revision, saved_content) = state
+        .effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::SavePromptContent {
+                workspace,
+                id: 10,
+                page_id: 100,
+                content,
+                prompt,
+                revision,
+            } if workspace == &key => Some((*prompt, *revision, content.clone())),
+            _ => None,
+        })
+        .expect("SavePromptContent with remote key emitted");
+    assert_eq!(
+        saved_prompt_id, parked_id,
+        "必须携带停泊编辑器而非展示区编辑器 id"
+    );
+    assert!(
+        saved_content.contains("{title: First}"),
+        "失败回退应恢复原标题"
+    );
+    let parked_rev = state.workspaces[0]
+        .prompt
+        .as_ref()
+        .expect("parked")
+        .editor
+        .revision();
+    assert_eq!(saved_revision, parked_rev);
+    assert!(
+        state.workspaces[0]
+            .prompt
+            .as_ref()
+            .expect("parked")
+            .editor
+            .text()
+            .contains("{title: First}"),
+        "停泊编辑器正文必须同步恢复原标题"
+    );
+    assert!(state.workspaces[0].prompt_panel.page_pending(10, 100));
+
+    crate::app::update::mark_prompt_page_persisted(
+        &mut state,
+        10,
+        100,
+        &saved_content,
+        saved_prompt_id,
+        saved_revision,
+    );
+    assert!(
+        !state.workspaces[0].prompt_panel.page_pending(10, 100),
+        "写库确认后目标远程工作区的待保存标记必须清除"
+    );
+    assert!(
+        state.workspaces[0]
+            .prompt
+            .as_ref()
+            .expect("parked")
+            .editor
+            .is_saved()
     );
 }
 

@@ -341,22 +341,23 @@ fn resolve_target_workspace(
     workspace_index: usize,
     pending: Option<&PendingPromptTitle>,
 ) -> Option<usize> {
+    let target_index = pending.map_or(workspace_index, |p| p.workspace_index);
     if let Some(pending) = pending
         && let Some(expected_key) = pending.workspace_key.as_ref()
     {
         if state
             .workspaces
-            .get(workspace_index)
+            .get(target_index)
             .is_some_and(|ws| ws.persistence_key() == Some(expected_key.as_path()))
         {
-            return Some(workspace_index);
+            return Some(target_index);
         }
         return state
             .workspaces
             .iter()
             .position(|ws| ws.persistence_key() == Some(expected_key.as_path()));
     }
-    (workspace_index < state.workspaces.len()).then_some(workspace_index)
+    (target_index < state.workspaces.len()).then_some(target_index)
 }
 
 fn workspace_targets_page(
@@ -389,8 +390,14 @@ fn update_background_page_title(
     block_start_line: usize,
     target_title: Option<&str>,
 ) -> bool {
-    let prompt_pane = state.prompt.id();
-    let revision = state.prompt.revision();
+    let (prompt_pane, revision) = state
+        .workspaces
+        .get(workspace_index)
+        .and_then(|ws| ws.prompt.as_ref())
+        .map_or_else(
+            || (state.prompt.id(), state.prompt.revision()),
+            |parked| (parked.editor.id(), parked.editor.revision()),
+        );
     match editing {
         PromptEditing::Temp(id) => {
             let Some(page) = state

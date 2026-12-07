@@ -192,12 +192,12 @@ async fn windows_remote_ssh_connect_and_prompt_persistence_roundtrip() {
     let mut restarted_state = AppState::demo();
     restarted_state.workspaces[0].cwd = None;
     restarted_state.remote_config = settings;
-    let _ = restarted_service.restore_active_workspaces(&mut restarted_state);
+    assert!(restarted_service.restore_active_workspaces(&mut restarted_state));
     let restored_idx = restarted_state
         .find_remote_workspace_index("windows-box")
         .expect("windows-box workspace restored");
     update::switch_workspace(&mut restarted_state, restored_idx);
-    restarted_service.pump(&mut restarted_state);
+    assert!(restarted_service.pump(&mut restarted_state));
     let restored_item = restarted_state.workspaces[restored_idx]
         .prompt_panel
         .tree
