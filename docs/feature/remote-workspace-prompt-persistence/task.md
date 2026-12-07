@@ -94,13 +94,13 @@ pub(super) fn workspace_persistence_key(
 - `src/app/update/prompt/draft.rs`
 - `src/app/update/prompt/menu.rs`
 
-- [ ] **2.1** `src/app/update/prompt/save.rs:78-84, 121-128`：
+- [x] **2.1** `src/app/update/prompt/save.rs:78-84, 121-128`：
   - 将 `commit_prompt_buffer` 中的 `state.workspaces.get(workspace).and_then(|workspace| workspace.cwd.clone())` 改为 `super::workspace_persistence_key(state, workspace)`，传给 `Effect::SavePromptContent.workspace`。
-- [ ] **2.2** `src/app/update/prompt/draft.rs:10, 135-156, 256-292`：
+- [x] **2.2** `src/app/update/prompt/draft.rs:10, 135-156, 256-292`：
   - 更新导入 `displayed_workspace_key, workspace_persistence_key`；
   - `commit_new_node` 改用 `displayed_workspace_key(state)`；
   - `save_draft` 改用 `workspace_persistence_key(state, workspace)`。
-- [ ] **2.3** `src/app/update/prompt/menu.rs:9, 145-178`：
+- [x] **2.3** `src/app/update/prompt/menu.rs:9, 145-178`：
   - 更新导入 `displayed_workspace_key`；
   - `commit_prompt_rename` 改用 `displayed_workspace_key(state)`。
 
