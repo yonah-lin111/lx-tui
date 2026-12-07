@@ -1,8 +1,10 @@
-//! `web_search` 工具卡片：`■ Web search · 2 queries · exa · 840ms` + 查询/结果树体。
+//! `web_search` 工具卡片：`■ Web search` + `"query" (exa, 840ms)` + 压暗结果树体。
 //!
-//! `├─` 块是本次检索的查询词（首条附非默认参数），`└─` 块是压暗 Markdown 结果正文。
-//! 两块各自折叠、各自登记点击面：点查询块只切换查询，点结果块只切换结果。
-//! 结果正文与思考块同款（`muted_markdown_lines`），折叠态只显示前 3 行。
+//! - 标题保持纯净 `■ Web search`（失败/中断/取消由 `header_with_mark` 自动附带状态）；
+//! - `├─` 块是本次检索的查询词（首条括号内含非默认参数、引擎、耗时或 `searching...`），
+//!   `└─` 块是压暗 Markdown 结果正文；两块各自折叠、各自登记点击面；
+//! - 失败/中断且无结果时，直接渲染单行 `"query" — <error>`，不另起错误块；
+//! - 合并组与单体共用同一查询行格式，不在末尾重复追加状态尾巴。
 
 use ratatui::layout::Rect;
 
@@ -13,11 +15,12 @@ use crate::ui::{style, text};
 
 use super::super::{Grid, visible_row};
 use super::tree::{self, Node, Preview, Section};
-use super::{Folds, Segment, header_with_verb, muted_markdown_lines, put_segments, single_line};
+use super::{
+    Folds, Segment, TEXT_SAMPLE_CHARS, file_summary, header_with_verb, muted_markdown_lines,
+    put_segments, single_line,
+};
 
 const BLOCK_PREVIEW_ROWS: usize = 3;
-/// 失败/中断原因最多保留的行数。
-const MAX_ERROR_LINES: usize = 20;
 
 pub(super) struct WebSearchLayout {
     layout: tree::Layout,
@@ -33,8 +36,8 @@ pub(super) struct WebSearchLayout {
     pub(super) result_expandable: bool,
 }
 
-/// 首条查询行上的非默认参数（`deep` / `5 results`）；都是默认值时返回 None。
-fn non_default_params(view: &WebSearchDetailView) -> Option<String> {
+/// 首条查询行括号内的元信息（非默认参数 / 搜索引擎 / 耗时 / `searching...`）。
+fn inline_query_meta(call: &ToolCallView, view: &WebSearchDetailView) -> Option<String> {
     let mut parts = Vec::new();
     if !view.search_type_is_default() {
         parts.push(view.search_type.clone());
@@ -42,14 +45,64 @@ fn non_default_params(view: &WebSearchDetailView) -> Option<String> {
     if !view.num_results_is_default() {
         parts.push(text::agent::results_count_label(view.num_results));
     }
-    (!parts.is_empty()).then(|| parts.join(text::LX_CHAT_TOOL_STATUS_SEP))
+    match call.status {
+        ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running => {
+            parts.push("searching...".to_string());
+        }
+        ToolStatus::Cancelled => {
+            parts.push(text::tool_status_label(ToolStatus::Cancelled).to_string());
+        }
+        ToolStatus::Completed => {
+            if let Some(provider) = view
+                .provider
+                .as_deref()
+                .filter(|provider| !provider.is_empty())
+            {
+                parts.push(provider.to_string());
+            }
+            if let Some(duration_ms) = view.duration_ms {
+                parts.push(text::agent::duration_label(duration_ms));
+            }
+        }
+        ToolStatus::Failed | ToolStatus::Interrupted => {}
+    }
+    (!parts.is_empty()).then(|| format!(" ({})", parts.join(", ")))
 }
 
-fn queries_section(view: &WebSearchDetailView, expanded: bool) -> Option<Section> {
+fn queries_section(
+    call: &ToolCallView,
+    view: &WebSearchDetailView,
+    width: u16,
+    expanded: bool,
+) -> Option<Section> {
+    let error_on_query = if view.result.is_empty()
+        && matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted)
+    {
+        call.error
+            .as_deref()
+            .map(|err| single_line(err, TEXT_SAMPLE_CHARS))
+            .filter(|err| !err.is_empty())
+    } else {
+        None
+    };
+
     if view.queries.is_empty() {
-        return None;
+        let err = error_on_query?;
+        let body_width = tree::content_width(width);
+        return Some(Section::fixed(vec![Node::text(
+            super::super::truncate_with_ellipsis(&err, body_width),
+            style::text(),
+        )]));
     }
-    let params = non_default_params(view);
+
+    if let Some(err) = error_on_query {
+        let body_width = tree::content_width(width);
+        let query_text = format!("\"{}\"", single_line(&view.queries[0], MAX_QUERY_CHARS));
+        let node = file_summary::target_error_node(&query_text, &err, body_width, false);
+        return Some(Section::fixed(vec![node]));
+    }
+
+    let meta = inline_query_meta(call, view);
     let lines: Vec<Vec<Segment>> = view
         .queries
         .iter()
@@ -60,12 +113,9 @@ fn queries_section(view: &WebSearchDetailView, expanded: bool) -> Option<Section
                 style::chat_tool_param(),
             )];
             if index == 0
-                && let Some(params) = params.as_deref()
+                && let Some(meta) = meta.as_deref()
             {
-                segments.push(Segment::new(
-                    format!("{}{params}", text::LX_CHAT_TOOL_STATUS_SEP),
-                    style::agent_step_detail(),
-                ));
+                segments.push(Segment::new(meta.to_string(), style::agent_step_detail()));
             }
             segments
         })
@@ -109,20 +159,12 @@ fn sanitize_result_line(line: &str) -> String {
 }
 
 fn result_section(
-    call: &ToolCallView,
     view: &WebSearchDetailView,
     width: u16,
     expanded: bool,
     nested: bool,
 ) -> Option<Section> {
-    let error_fallback = if view.result.is_empty()
-        && matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted)
-    {
-        call.error.as_deref().filter(|error| !error.is_empty())
-    } else {
-        None
-    };
-    if view.result.is_empty() && error_fallback.is_none() {
+    if view.result.is_empty() {
         return None;
     }
     let cols = if nested {
@@ -131,37 +173,19 @@ fn result_section(
         tree::content_width(width)
     };
     let body_width = u16::try_from(cols).unwrap_or(u16::MAX);
-    let (lines, more) = if let Some(error) = error_fallback {
-        let error_lines: Vec<Vec<Segment>> = error
-            .lines()
-            .take(MAX_ERROR_LINES)
-            .map(sanitize_result_line)
-            .filter(|line| !line.is_empty())
-            .map(|line| vec![Segment::new(line, style::text())])
-            .collect();
-        (
-            error_lines,
-            error.lines().count().saturating_sub(MAX_ERROR_LINES),
-        )
-    } else {
-        let raw_source = view
-            .result
-            .iter()
-            .filter(|line| {
-                !matches!(
-                    line.trim(),
-                    "…[truncated]" | "[...truncated]" | "[truncated]"
-                )
-            })
-            .map(|line| sanitize_result_line(line))
-            .collect::<Vec<_>>()
-            .join("\n");
-        (
-            muted_markdown_lines(&raw_source, body_width),
-            view.result_more,
-        )
-    };
-    let truncated = error_fallback.is_none() && view.truncated;
+    let raw_source = view
+        .result
+        .iter()
+        .filter(|line| {
+            !matches!(
+                line.trim(),
+                "…[truncated]" | "[...truncated]" | "[truncated]"
+            )
+        })
+        .map(|line| sanitize_result_line(line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let lines = muted_markdown_lines(&raw_source, body_width);
     if lines.is_empty() {
         return None;
     }
@@ -170,11 +194,12 @@ fn result_section(
             vec![Node::block(lines)],
             (!expanded).then(|| Preview::head(BLOCK_PREVIEW_ROWS)),
         )
-        .with_omitted(more)
-        .with_truncated(truncated),
+        .with_omitted(view.result_more)
+        .with_truncated(view.truncated),
     )
 }
 
+#[cfg(test)]
 pub(super) fn layout(
     call: &ToolCallView,
     view: &WebSearchDetailView,
@@ -192,9 +217,9 @@ pub(super) fn layout_with_group(
     in_group: bool,
     last: bool,
 ) -> WebSearchLayout {
-    let folded_queries = queries_section(view, false);
+    let folded_queries = queries_section(call, view, width, false);
     let nested_result = in_group && folded_queries.is_some();
-    let folded_result = result_section(call, view, width, false, nested_result);
+    let folded_result = result_section(view, width, false, nested_result);
     let queries_expandable = folded_queries.as_ref().is_some_and(|section| {
         let l = if nested_result && folded_result.is_some() {
             tree::layout_in_group(std::slice::from_ref(section), width, 1)
@@ -211,8 +236,8 @@ pub(super) fn layout_with_group(
         };
         l.hidden > 0
     });
-    let mut queries = queries_section(view, folds.body);
-    let result = result_section(call, view, width, folds.output, nested_result);
+    let mut queries = queries_section(call, view, width, folds.body);
+    let result = result_section(view, width, folds.output, nested_result);
     if in_group && queries.is_none() && result.is_none() {
         queries = Some(Section::fixed(vec![Node::text(
             text::tool_status_label(call.status),
@@ -234,15 +259,14 @@ pub(super) fn layout_with_group(
         }
     });
     if in_group {
-        // 状态尾巴与 draw_body 同源：追加到合并布局的首个节点，再取列。
-        let status = title_status(call, view);
+        // 状态与耗时已内联在查询行内，传 `None` 避免重复追加。
         if let Some(layout) = queries_layout
             .as_mut()
             .filter(|layout| !layout.rows.is_empty())
         {
-            tree::decorate_group_call(&mut layout.rows, call, status.clone(), width);
+            tree::decorate_group_call(&mut layout.rows, call, None, width);
         } else if let Some(layout) = result_layout.as_mut() {
-            tree::decorate_group_call(&mut layout.rows, call, status, width);
+            tree::decorate_group_call(&mut layout.rows, call, None, width);
         }
     }
     let queries_rows = queries_layout
@@ -274,7 +298,7 @@ pub(super) fn layout_with_group(
 /// 标题行的文字列区间（与 [`draw`] 同文案；帧不影响宽度，固定传 0/true）。
 pub(super) fn header_cols(
     call: &ToolCallView,
-    view: &WebSearchDetailView,
+    _view: &WebSearchDetailView,
     width: u16,
 ) -> Option<(u16, u16)> {
     let segments = header_with_verb(
@@ -283,7 +307,7 @@ pub(super) fn header_cols(
         0,
         true,
         text::agent::VERB_TOOL_WEB_SEARCH,
-        title_status(call, view),
+        None,
     );
     super::super::text_cols::segment_cols(&segments)
 }
@@ -325,39 +349,6 @@ pub(super) fn has_more(call: &ToolCallView, view: &WebSearchDetailView, width: u
     layout.queries_expandable || layout.result_expandable
 }
 
-/// 标题行状态：运行中说在搜什么，完成态报引擎/耗时/截断，失败与中断交给标题染色。
-fn title_status(call: &ToolCallView, view: &WebSearchDetailView) -> Option<String> {
-    match call.status {
-        ToolStatus::Failed | ToolStatus::Interrupted => None,
-        ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running => {
-            Some(if view.queries.len() > 1 {
-                format!(
-                    "{}{}{}",
-                    text::agent::queries_label(view.queries.len()),
-                    text::LX_CHAT_TOOL_STATUS_SEP,
-                    text::agent::WEB_SEARCHING
-                )
-            } else {
-                text::agent::WEB_SEARCHING.to_string()
-            })
-        }
-        ToolStatus::Cancelled => Some(text::tool_status_label(call.status).to_string()),
-        ToolStatus::Completed => {
-            let mut parts = Vec::new();
-            if view.queries.len() > 1 {
-                parts.push(text::agent::queries_label(view.queries.len()));
-            }
-            if let Some(provider) = view.provider.as_deref() {
-                parts.push(provider.to_string());
-            }
-            if let Some(duration_ms) = view.duration_ms {
-                parts.push(text::agent::duration_label(duration_ms));
-            }
-            (!parts.is_empty()).then(|| parts.join(text::LX_CHAT_TOOL_STATUS_SEP))
-        }
-    }
-}
-
 /// 绘制联网搜索卡片；推进行数必须与 [`rows`] 严格相等。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
@@ -381,7 +372,7 @@ pub(super) fn draw(
             loading_frame,
             animating,
             text::agent::VERB_TOOL_WEB_SEARCH,
-            title_status(call, view),
+            None,
         );
         put_segments(grid, rect.x, y, rect.width, &segments);
     }
@@ -391,11 +382,13 @@ pub(super) fn draw(
         rect,
         scroll,
         row_index,
-        &layout(call, view, rect.width, folds).layout.rows,
+        &layout_with_group(call, view, rect.width, folds, false, false)
+            .layout
+            .rows,
     );
 }
 
-/// 合并组内调用体：跳过标题，状态追加到首个查询行尾部。
+/// 合并组内调用体：跳过标题，查询行已包含引擎与耗时，不再重复附加状态尾巴。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_body(
     grid: &mut Grid,
@@ -413,8 +406,7 @@ pub(super) fn draw_body(
         return;
     }
     let mut layout = layout_with_group(call, view, rect.width, folds, true, last).layout;
-    tree::decorate_group_call(&mut layout.rows, call, title_status(call, view), rect.width);
-    tree::apply_group_connector(&mut layout.rows, last);
+    tree::decorate_group_call(&mut layout.rows, call, None, rect.width);
     tree::draw(grid, rect, scroll, row_index, &layout.rows);
 }
 

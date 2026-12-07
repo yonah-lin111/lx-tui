@@ -1,14 +1,15 @@
 //! `search` 工具卡片：标题 + 摘要节点 + 可复制、可展开的命中行。
 //!
 //! ```text
-//! ■ Search · 3 matches
-//!   ├─ "pattern" in src
+//! ■ Search
+//!   ├─ "pattern" in src (3 matches)
 //!   └─ src/foo.rs:12: matching line
 //!      src/bar.rs:7: another line
 //!      … 8 more lines
 //! ```
 //!
-//! - 摘要字段（pattern/scope、命中数）与命中行都走同一套树体；
+//! - 标题保持纯净 `■ Search`（失败/中断/取消由 `header_with_mark` 自动附带状态）；
+//! - 首节点统一为 `"pattern" in path (N matches)`（失败/中断时为 `"pattern" in path — <error>` 且不铺命中行）；
 //! - 命中行就是普通网格文本，历史区的拖拽选区/Ctrl+C 与命令输出同源；
 //! - 合成的行尾 `…[truncated]` 不进入可见行：超长行只由 `line_truncated`
 //!   元数据追加一个 `…`，不伪造成正文；
@@ -18,7 +19,7 @@ use ratatui::layout::Rect;
 #[cfg(test)]
 use ratatui::style::Style;
 
-use crate::app::state::{SearchDetailView, ToolCallView};
+use crate::app::state::{SearchDetailView, ToolCallView, ToolStatus};
 use crate::ui::{style, text};
 
 use super::super::{Grid, visible_row};
@@ -73,29 +74,36 @@ fn layout_with_group(
     in_group: bool,
     last: bool,
 ) -> SearchLayout {
-    let summary = file_summary::nodes(call);
-    let mut sections = Vec::new();
-    if !summary.is_empty() {
-        sections.push(Section::fixed(summary));
-    }
-    let truncated = view.truncated
-        || call
-            .summary
-            .as_deref()
-            .is_some_and(|summary| summary.truncated);
-    let hits: Vec<Vec<Segment>> = view
-        .matches
-        .iter()
-        .map(|hit| hit_line(hit, expanded))
-        .collect();
-    if !hits.is_empty() {
-        sections.push(
-            Section::new(
-                vec![Node::block(hits)],
-                (!expanded).then(|| Preview::head(MATCH_PREVIEW_ROWS)),
-            )
-            .with_truncated(truncated),
-        );
+    let is_error = matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted);
+    let view_matches = if !view.matches.is_empty() {
+        Some(view.matches.len())
+    } else if call.status == ToolStatus::Completed {
+        Some(0)
+    } else {
+        None
+    };
+    let primary = file_summary::search_primary_node(call, view_matches);
+    let mut sections = vec![Section::fixed(vec![primary])];
+    if !is_error {
+        let truncated = view.truncated
+            || call
+                .summary
+                .as_deref()
+                .is_some_and(|summary| summary.truncated);
+        let hits: Vec<Vec<Segment>> = view
+            .matches
+            .iter()
+            .map(|hit| hit_line(hit, expanded))
+            .collect();
+        if !hits.is_empty() {
+            sections.push(
+                Section::new(
+                    vec![Node::block(hits)],
+                    (!expanded).then(|| Preview::head(MATCH_PREVIEW_ROWS)),
+                )
+                .with_truncated(truncated),
+            );
+        }
     }
     SearchLayout {
         layout: if in_group {
@@ -136,17 +144,10 @@ pub(super) fn rows_with_group(
 /// 标题行的文字列区间（与 [`draw`] 同文案；帧不影响宽度，固定传 0/true）。
 pub(super) fn header_cols(
     call: &ToolCallView,
-    view: &SearchDetailView,
+    _view: &SearchDetailView,
     width: u16,
 ) -> Option<(u16, u16)> {
-    let segments = header_with_verb(
-        call,
-        width,
-        0,
-        true,
-        text::agent::VERB_TOOL_SEARCH,
-        status_of(call, view),
-    );
+    let segments = header_with_verb(call, width, 0, true, text::agent::VERB_TOOL_SEARCH, None);
     super::super::text_cols::segment_cols(&segments)
 }
 
@@ -161,8 +162,8 @@ pub(super) fn body_cols(
 ) -> Vec<Option<(u16, u16)>> {
     let mut layout = layout_with_group(call, view, width, expanded, in_group, last).layout;
     if in_group {
-        // 状态尾巴与 draw_body 同源：先追加再取列。
-        super::tree::decorate_group_call(&mut layout.rows, call, status_of(call, view), width);
+        // 状态尾巴与 draw_body 同源：不重复附加 `(N matches)`，只对异常项文本着语义色。
+        super::tree::decorate_group_call(&mut layout.rows, call, None, width);
     }
     layout.row_cols()
 }
@@ -188,21 +189,6 @@ pub(super) fn has_more_with_group(
         > 0
 }
 
-/// 标题状态：命中数；失败/中断交给标题染色。
-fn status_of(call: &ToolCallView, view: &SearchDetailView) -> Option<String> {
-    if matches!(
-        call.status,
-        crate::app::state::ToolStatus::Failed | crate::app::state::ToolStatus::Interrupted
-    ) {
-        return None;
-    }
-    let summary = call.summary.as_deref();
-    let matches = summary
-        .and_then(|summary| summary.matches)
-        .or_else(|| (!view.matches.is_empty()).then_some(view.matches.len()));
-    matches.map(text::agent::matches_label)
-}
-
 /// 绘制搜索卡片；推进行数必须与 [`rows`] 严格相等。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
@@ -226,7 +212,7 @@ pub(super) fn draw(
             loading_frame,
             animating,
             text::agent::VERB_TOOL_SEARCH,
-            status_of(call, view),
+            None,
         );
         put_segments(grid, rect.x, y, rect.width, &segments);
     }
@@ -240,7 +226,7 @@ pub(super) fn draw(
     );
 }
 
-/// 合并组内调用体：跳过标题，状态追加到首个树节点尾部。
+/// 合并组内调用体：跳过标题，命中数已在主节点内联展示，不再重复追加尾部状态。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_body(
     grid: &mut Grid,
@@ -258,8 +244,7 @@ pub(super) fn draw_body(
         return;
     }
     let mut layout = layout_with_group(call, view, rect.width, expanded, true, last).layout;
-    tree::decorate_group_call(&mut layout.rows, call, status_of(call, view), rect.width);
-    tree::apply_group_connector(&mut layout.rows, last);
+    tree::decorate_group_call(&mut layout.rows, call, None, rect.width);
     tree::draw(grid, rect, scroll, row_index, &layout.rows);
 }
 
@@ -344,13 +329,47 @@ mod tests {
         text
     }
 
+    fn group_body_text(
+        call: &ToolCallView,
+        view: &SearchDetailView,
+        width: u16,
+        expanded: bool,
+        last: bool,
+    ) -> (String, Grid) {
+        let total = layout_with_group(call, view, width, expanded, true, last)
+            .layout
+            .rows
+            .len();
+        let rect = Rect::new(0, 0, width, u16::try_from(total.max(1)).unwrap_or(u16::MAX));
+        let mut grid = Grid::new(rect);
+        let mut row = 0;
+        draw_body(
+            &mut grid, rect, 0, &mut row, call, view, 0, expanded, false, last,
+        );
+        assert_eq!(row, total);
+        let mut text = String::new();
+        for y in 0..total {
+            for x in 0..width {
+                text.push(grid.cell(x, y as u16).ch);
+            }
+            text.push('\n');
+        }
+        (text, grid)
+    }
+
     #[test]
     fn folded_search_shows_match_lines_and_more_hint() {
         let call = call();
         let view = view();
         let folded = text_of(&call, &view, 80, false);
-        let header = folded.lines().next().unwrap_or("");
+        let lines: Vec<&str> = folded.lines().collect();
+        let header = lines.first().copied().unwrap_or("");
+        assert_eq!(header.trim_end(), "■ Search");
         assert!(!header.contains(text::agent::SEARCH_TRUNCATED), "{header}");
+        assert!(
+            lines[1].contains("\"fn render\" in src (3 matches)"),
+            "{lines:?}"
+        );
         assert!(
             folded.contains("src/foo.rs:12: pub fn render() {"),
             "{folded}"
@@ -382,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn zero_matches_is_a_valid_result() {
+    fn zero_matches_and_no_path_format_cleanly() {
         let mut call = call();
         call.summary = Some(Box::new(ToolSummary {
             path: Some("src".into()),
@@ -396,8 +415,21 @@ mod tests {
             files_scanned: 3,
         };
         let text = text_of(&call, &view, 60, false);
-        assert!(text.contains("0 matches"), "{text}");
+        assert!(text.contains("\"nothing\" in src (0 matches)"), "{text}");
         assert!(!has_more(&call, &view, 60));
+
+        call.summary = Some(Box::new(ToolSummary {
+            path: None,
+            pattern: Some("needle".into()),
+            matches: Some(1),
+            ..ToolSummary::default()
+        }));
+        call.arguments_json = r#"{"pattern":"needle"}"#.into();
+        let single_match = text_of(&call, &view, 60, false);
+        assert!(
+            single_match.contains("\"needle\" (1 match)"),
+            "{single_match}"
+        );
     }
 
     #[test]
@@ -476,10 +508,7 @@ mod tests {
             .iter()
             .map(|row| row.iter().map(|s| s.text.as_str()).collect())
             .collect();
-        assert!(
-            text[0].contains("Search") || text[0].contains('"'),
-            "{text:?}"
-        );
+        assert!(text[0].contains("\"x\" in src (1 match)"), "{text:?}");
         assert!(
             text.iter()
                 .any(|line| line.contains("src/a.rs:1") && line.starts_with(text::agent::TREE_LEAF)),
@@ -495,11 +524,53 @@ mod tests {
         assert!(has_more(&call, &view, 40), "长命中行必须可以展开");
         let expanded = layout(&call, &view, 40, true);
         assert_eq!(expanded.layout.hidden, 0, "展开后没有隐藏行");
-        // 失败/中断态标题不拼命中计数与截断状态。
+
+        // 失败态标题含 · failed，首行显示 `"x" in src — search failed` 且隐藏命中行。
         call.status = ToolStatus::Failed;
         call.error = Some("search failed".into());
         let failed = text_of(&call, &view, 80, false);
-        let title = failed.lines().next().unwrap_or("");
-        assert!(!title.contains("match"), "失败标题不带命中数：{title}");
+        let lines: Vec<&str> = failed.lines().collect();
+        assert_eq!(lines.len(), 2, "失败态只有标题 + 错误主行：{lines:?}");
+        assert_eq!(lines[0].trim_end(), "■ Search · failed");
+        assert_eq!(lines[1].trim_end(), "  └─ \"x\" in src — search failed");
+        assert!(!failed.contains("src/a.rs:1"), "失败态不渲染命中行");
+        assert!(!has_more(&call, &view, 80));
+    }
+
+    #[test]
+    fn merged_search_omits_duplicate_status_tail_and_tints_errors() {
+        let ok = call();
+        let view = view();
+        let (ok_text, _) = group_body_text(&ok, &view, 80, false, false);
+        let ok_lines: Vec<&str> = ok_text.lines().collect();
+        assert_eq!(
+            ok_lines[0].trim_end(),
+            "  ├─ \"fn render\" in src (3 matches)"
+        );
+        assert_eq!(
+            ok_lines[0].matches("3 matches").count(),
+            1,
+            "合并组内不得重复附加 · 3 matches：{ok_lines:?}"
+        );
+        assert!(ok_lines[1].starts_with(text::agent::TREE_NESTED_BRANCH_LEAF));
+
+        let mut failed = call();
+        failed.status = ToolStatus::Failed;
+        failed.error = Some("invalid regex".into());
+        let (fail_text, fail_grid) = group_body_text(&failed, &view, 80, false, true);
+        assert_eq!(fail_text.lines().count(), 1);
+        assert_eq!(
+            fail_text.trim_end(),
+            "  └─ \"fn render\" in src — invalid regex"
+        );
+        assert_eq!(
+            fail_grid.cell(2, 0).style.fg,
+            style::chat_notice_connector().fg
+        );
+        assert_eq!(fail_grid.cell(5, 0).style.fg, style::agent_fail().fg);
+        assert_eq!(
+            body_cols(&ok, &view, 80, false, false, false).len(),
+            ok_lines.len()
+        );
     }
 }

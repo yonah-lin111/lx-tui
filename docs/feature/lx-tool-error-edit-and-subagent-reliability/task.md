@@ -216,14 +216,14 @@
 - [x] 同步更新受影响单测并运行定向验证。
 
 ### 7.2 文件 / 搜索 / 差异 / 命令 / MCP / 联网搜索 / 目录 / 时间卡片重构
-- [ ] `src/ui/main_content/lx/history/tool/file_summary.rs`：`read` 单/合并统一一行 `path:start-end (N lines)` / `(folder, N items)` / `(image)` / `path — error`（去掉单卡 `· file`）；`curr_time` 显示 UTC 时间戳；兜底工具展示路径/单行参数或 `— error`。
-- [ ] `src/ui/main_content/lx/history/tool/search.rs`：单/合并统一 `"pattern" in path (N matches)` + 默认 2 行命中预览，0 命中与失败压单行。
-- [ ] `src/ui/main_content/lx/history/tool/file_diff.rs`：单文件 `├─ path (+a -r)` + `└─` 3 行 diff；多文件补丁与合并组统一每个文件一级节点 + 二级 `└─` diff（多文件间留 `│`）。
-- [ ] `src/ui/main_content/lx/history/tool/command.rs`：颜色锁定 `call.status`；单/合并统一 `$ cmd (exit N, dur)` / `(running)` + 首 3 尾 2 预览；`Send input` 补 `stdin:`；失败 `$ cmd — error`。
-- [ ] `src/ui/main_content/lx/history/tool/mcp.rs` & `tool.rs`：默认单/合并统一一行 `server / tool (dur, N images)` / `server / tool — error`，新增点击展开（`args:` + 压暗结果正文）。
-- [ ] `src/ui/main_content/lx/history/tool/web_search.rs`：单/合并统一 `"query" (provider, dur)` + 3 行压暗结果预览，失败 `"query" — error`。
-- [ ] `src/ui/main_content/lx/history/tool/cwd.rs`：改为 `from → to` + 可选 `reason:`，未变更标 `path (already in directory)`。
-- [ ] 更新并新增上述卡片的单元测试与回归验证。
+- [x] `src/ui/main_content/lx/history/tool/file_summary.rs`：`read` 单/合并统一一行 `path:start-end (N lines)` / `(folder, N items)` / `(image)` / `path — error`（去掉单卡 `· file`）；`curr_time` 显示 UTC 时间戳；兜底工具展示路径/单行参数或 `— error`。
+- [x] `src/ui/main_content/lx/history/tool/search.rs`：单/合并统一 `"pattern" in path (N matches)` + 默认 2 行命中预览，0 命中与失败压单行。
+- [x] `src/ui/main_content/lx/history/tool/file_diff.rs`：单文件 `├─ path (+a -r)` + `└─` 3 行 diff；多文件补丁与合并组统一每个文件一级节点 + 二级 `└─` diff（多文件间留 `│`）。
+- [x] `src/ui/main_content/lx/history/tool/command.rs`：颜色锁定 `call.status`；单/合并统一 `$ cmd (exit N, dur)` / `(running)` + 首 3 尾 2 预览；`Send input` 补 `stdin:`；失败 `$ cmd — error`。
+- [x] `src/ui/main_content/lx/history/tool/mcp.rs` & `tool.rs`：默认单/合并统一一行 `server / tool (dur, N images)` / `server / tool — error`，新增点击展开（`args:` + 压暗结果正文）。
+- [x] `src/ui/main_content/lx/history/tool/web_search.rs`：单/合并统一 `"query" (provider, dur)` + 3 行压暗结果预览，失败 `"query" — error`。
+- [x] `src/ui/main_content/lx/history/tool/cwd.rs`：改为 `from → to` + 可选 `reason:`，未变更标 `path (already in directory)`。
+- [x] 更新并新增上述卡片的单元测试与回归验证。
 
 ### 7.3 Subagent / Hybrid / External 卡片重构
 - [ ] `src/app/state/lx/chat/hybrid_view.rs`：新增 `message: Option<String>` 保存 `HybridOp::Send` 指令文本。

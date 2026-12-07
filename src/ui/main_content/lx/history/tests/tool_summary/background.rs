@@ -270,7 +270,7 @@ fn expanded_summary_preserves_foreground_styles_and_wide_char_continuation_bg() 
         .collect::<Vec<_>>();
     let ok_header = lines
         .iter()
-        .position(|line| line.starts_with("■ Run command · Exited 0"))
+        .position(|line| line.trim_end() == "■ Run command")
         .expect("ok command header");
     let cmd_line = lines
         .iter()
@@ -279,7 +279,7 @@ fn expanded_summary_preserves_foreground_styles_and_wide_char_continuation_bg() 
     let output_line = cmd_line + 1;
     let fail_header = lines
         .iter()
-        .position(|line| line.starts_with("■ Run command") && line.contains("exit 1"))
+        .position(|line| line.starts_with("■ Run command · failed"))
         .expect("failed command header");
 
     // 成功方块保留绿色前景 + Indexed 235 底色。

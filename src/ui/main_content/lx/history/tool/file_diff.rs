@@ -7,10 +7,10 @@
 //!      2 + 下一行
 //! ```
 //!
-//! - 标题只写裸动词（`Edit` / `Write`），不再有旧的 `2 files` 合并标题；连续同名
-//!   调用由上层合并为组头，本模块只负责单个调用体的文件树；
-//! - 每个文件：路径+计数是首节点，差异正文是一个多行节点（首行 `└─`，其余行
-//!   左对齐）；多个文件依次用 `├─` 连接，最后一个文件收口；
+//! - 标题只写裸动词（`Edit` / `Write`），连续同名调用由上层合并为组头；
+//! - 单文件单卡：`├─ path (+a -r)` + `└─ diff`；
+//! - 多文件单卡（如 `apply_patch`）：每个文件头作为一级节点（`├─ path` / `└─ path`），
+//!   diff 正文缩进为二级子节点（`│  └─` / `   └─`），前一个文件有 diff 正文时中间留一行中性 `  │`；
 //! - **没有动作按钮**：整块卡片本身就是点击面——点折叠内容展开、点展开内容收起；
 //!   折叠态在正文下一行写剩余行数（`… N more lines`），提示行是续行、不再单独收口；
 //! - 预览只取 Added/Removed 行、按真实列宽换行，**最多 3 个物理行**；上下文不占额度；
@@ -186,6 +186,7 @@ struct Row {
     segments: Vec<Segment>,
     prefix_cols: u16,
     fill: Option<Style>,
+    is_spacer: bool,
 }
 
 impl Row {
@@ -195,6 +196,7 @@ impl Row {
             segments,
             prefix_cols: 0,
             fill: None,
+            is_spacer: false,
         }
     }
 
@@ -204,6 +206,25 @@ impl Row {
             segments: prefixed(prefix, content, content_style),
             prefix_cols: u16::try_from(prefix.width()).unwrap_or(0),
             fill: None,
+            is_spacer: false,
+        }
+    }
+
+    /// 多文件之间中性 `  │` 分隔行（不铺底色、不计点击区）。
+    fn spacer(width: u16, nested: bool) -> Self {
+        let segments = if draws_body_tree(width, nested) {
+            vec![Segment::new(
+                text::agent::TREE_BAR,
+                style::chat_notice_connector(),
+            )]
+        } else {
+            Vec::new()
+        };
+        Self {
+            segments,
+            prefix_cols: 0,
+            fill: None,
+            is_spacer: true,
         }
     }
 }
@@ -220,11 +241,13 @@ fn layout_with_group(
     group_last: Option<bool>,
 ) -> Vec<Row> {
     let mut rows = content_rows_with_group(call, width, expanded, group_last);
+    let files = files_of(call);
+    let nested = group_last.is_some() || files.len() > 1;
     if !expanded {
         let remaining = remaining_lines(call, width, group_last);
         if remaining > 0 {
             rows.push(Row::prefixed(
-                &continuation_prefix(group_last, width),
+                &continuation_prefix(group_last, width, nested),
                 text::agent::file_diff_more_lines(remaining),
                 style::fold_hint(),
             ));
@@ -233,7 +256,7 @@ fn layout_with_group(
     if expanded {
         let header_rows: Vec<usize> = file_header_row_indexes(call, width, group_last.is_some());
         for (index, row) in rows.iter_mut().enumerate() {
-            if header_rows.contains(&index) || row.fill.is_some() {
+            if header_rows.contains(&index) || row.is_spacer || row.fill.is_some() {
                 continue;
             }
             row.fill = Some(style::chat_expanded_bg());
@@ -244,11 +267,16 @@ fn layout_with_group(
 
 /// 展开态里「文件头」所在的行号（每文件一行，不铺展开底色）。
 fn file_header_row_indexes(call: &ToolCallView, width: u16, in_group: bool) -> Vec<usize> {
-    let mut indexes = Vec::new();
+    let files = files_of(call);
+    let nested = in_group || files.len() > 1;
+    let last_index = files.len().saturating_sub(1);
+    let mut indexes = Vec::with_capacity(files.len());
     let mut row = 0usize;
-    for file in files_of(call) {
+    for (index, file) in files.iter().enumerate() {
         indexes.push(row);
-        row += 1 + file_body(file, width, true, in_group).len();
+        let body_len = file_body(file, width, true, nested).len();
+        let has_spacer = index < last_index && body_len > 0;
+        row += 1 + body_len + usize::from(has_spacer);
     }
     indexes
 }
@@ -262,27 +290,23 @@ fn content_rows_with_group(
     let files = files_of(call);
     let last_index = files.len().saturating_sub(1);
     let in_group = group_last.is_some();
-    let tree_body = draws_body_tree(width, in_group);
+    let nested = in_group || files.len() > 1;
+    let tree_body = draws_body_tree(width, nested);
     let mut rows = Vec::new();
     for (index, file) in files.iter().enumerate() {
         let last = index == last_index;
-        let mut body = file_body(file, width, expanded, in_group);
+        let mut body = file_body(file, width, expanded, nested);
         let has_body = !body.is_empty();
-        let connector = match group_last {
-            Some(group_last) => {
-                if group_last && last {
-                    text::agent::TREE_LEAF
-                } else {
-                    text::agent::TREE_BRANCH
-                }
+        let connector = if nested {
+            if group_last.unwrap_or(true) && last {
+                text::agent::TREE_LEAF
+            } else {
+                text::agent::TREE_BRANCH
             }
-            None => {
-                if !last || (has_body && tree_body) {
-                    text::agent::TREE_BRANCH
-                } else {
-                    text::agent::TREE_LEAF
-                }
-            }
+        } else if !last || (has_body && tree_body) {
+            text::agent::TREE_BRANCH
+        } else {
+            text::agent::TREE_LEAF
         };
         let connector_style = style::chat_notice_connector();
         let header_style = (in_group && index == 0)
@@ -295,11 +319,14 @@ fn content_rows_with_group(
             header_style,
             width,
         )));
-        let nested_last = group_last.map(|group_last| group_last && last);
+        let nested_last = nested.then(|| group_last.unwrap_or(true) && last);
         apply_body_prefixes(&mut body, last, nested_last, width);
         rows.extend(body);
+        if !last && has_body {
+            rows.push(Row::spacer(width, nested));
+        }
     }
-    let tail_prefix = continuation_prefix(group_last, width);
+    let tail_prefix = continuation_prefix(group_last, width, nested);
     let omitted: usize = call
         .file_view()
         .map(|view| view.omitted_files)
@@ -428,9 +455,9 @@ fn file_header(
     segments
 }
 
-/// 正文树前缀列数：单卡 5 列，合并组二级子树 8 列。
-fn body_tree_cols(in_group: bool) -> usize {
-    if in_group {
+/// 正文树前缀列数：单文件单卡 5 列，多文件或合并组二级子树 8 列。
+fn body_tree_cols(nested: bool) -> usize {
+    if nested {
         super::TREE_NESTED_COLS
     } else {
         TREE_COLS
@@ -438,11 +465,11 @@ fn body_tree_cols(in_group: bool) -> usize {
 }
 
 /// 正文是否仍画树体连接符（极窄时让位，保证变更符号还看得见）。
-fn draws_body_tree(width: u16, in_group: bool) -> bool {
-    usize::from(width) > body_tree_cols(in_group) + 3
+fn draws_body_tree(width: u16, nested: bool) -> bool {
+    usize::from(width) > body_tree_cols(nested) + 3
 }
 
-/// 把正文行包上树体前缀：单卡走顶层 `├─`/`└─`，合并组内缩进为二级子树。
+/// 把正文行包上树体前缀：单文件单卡走顶层 `├─`/`└─`，多文件或合并组内缩进为二级子树。
 fn apply_body_prefixes(rows: &mut [Row], last: bool, nested_last: Option<bool>, width: u16) {
     if !draws_body_tree(width, nested_last.is_some()) {
         return;
@@ -476,9 +503,9 @@ fn apply_body_prefixes(rows: &mut [Row], last: bool, nested_last: Option<bool>, 
 }
 
 /// 文件正文行（预览或完整展开），不含树体前缀。
-fn file_body(file: &FileChangeView, width: u16, expanded: bool, in_group: bool) -> Vec<Row> {
-    let tree_cols = body_tree_cols(in_group);
-    let available = usize::from(width).saturating_sub(if draws_body_tree(width, in_group) {
+fn file_body(file: &FileChangeView, width: u16, expanded: bool, nested: bool) -> Vec<Row> {
+    let tree_cols = body_tree_cols(nested);
+    let available = usize::from(width).saturating_sub(if draws_body_tree(width, nested) {
         tree_cols
     } else {
         0
@@ -578,17 +605,18 @@ fn expanded_body(
     rows
 }
 
-/// 正文续行前缀（单卡末节点无竖线，合并组内按是否末调用保留外层竖线或留白）。
-fn continuation_prefix(group_last: Option<bool>, width: u16) -> String {
-    match group_last {
-        Some(group_last) if draws_body_tree(width, true) => {
-            if group_last {
-                text::agent::TREE_NESTED_LEAF_PAD.to_string()
-            } else {
-                text::agent::TREE_NESTED_BRANCH_PAD.to_string()
-            }
+/// 正文续行前缀（单卡单文件无竖线，多文件/合并组内保留对应二级留白）。
+fn continuation_prefix(group_last: Option<bool>, width: u16, nested: bool) -> String {
+    if !draws_body_tree(width, nested) {
+        return String::new();
+    }
+    if nested {
+        match group_last {
+            Some(false) => text::agent::TREE_NESTED_BRANCH_PAD.to_string(),
+            Some(true) | None => text::agent::TREE_NESTED_LEAF_PAD.to_string(),
         }
-        _ => " ".repeat(TREE_COLS),
+    } else {
+        " ".repeat(TREE_COLS)
     }
 }
 
@@ -661,6 +689,7 @@ fn render_line(
                 segments,
                 prefix_cols: 0,
                 fill,
+                is_spacer: false,
             }
         })
         .collect()

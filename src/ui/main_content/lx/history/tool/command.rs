@@ -1,20 +1,20 @@
-//! `exec_command` / `write_stdin` 卡片：标题状态 + 命令 + 已保存输出。
+//! `exec_command` / `write_stdin` 卡片：纯净标题 + 命令（含括号状态/耗时）+ 输出树体。
 //!
 //! ```text
-//! ■ Run command · Exited 0 · 241ms
-//!   ├─ $ cargo test
+//! ■ Run command
+//!   ├─ $ cargo test (exit 0, 241ms)
 //!   └─ test one ... ok
 //!      … 18 more lines
 //! ```
 //!
-//! - **标题右侧**放进程状态与耗时（`Exited 0 · 241ms` / `Running`），不再占树体行；
-//! - 命令参数与输出各是一块：命令是首节点，输出正文是最后一个多行节点（首行 `└─`，
-//!   其余行左对齐）；两个折叠块共用同一套连接符，不重复 `├─`/`└─`；
-//! - **长任务（进程仍存活）只给一行引导**：命令 + `open task panel · live output`，
-//!   消息列表不铺实时输出；整卡点击打开面板并定位该进程；
-//! - 执行阶段已截断（`truncated`）在折叠提示行末尾追加 `[truncated]`（`… N more lines [truncated]`），
-//!   `dropped_bytes` 另列事实行；
-//! - 卡片只读快照：不解析 JSON、不读进程、不读数据库。
+//! - 颜色冻结（Q2）：单卡标题与合并组条目的颜色严格由 `call.status` 决定，
+//!   工具一旦结算完成，不再随后台 `ProcessStateView` 回写变色；
+//! - 进程状态与耗时放在命令行末尾括号内（`$ cargo test (exit 0, 241ms)` /
+//!   `$ cargo watch (running)` / `$ cargo test (interrupted, 1.5s)`），单体与合并组同形；
+//! - 后台运行中的 `exec_command` 将 `open task panel · live output` 作为独立末梢子节点；
+//! - `Send input` 的输入预览节点带 `stdin: ` 前缀；
+//! - `Failed` / `Interrupted` 且存在错误文本时显示 `$ cmd — <error>`；
+//! - 卡片只读快照：不读进程、不读数据库。
 
 use std::borrow::Cow;
 
@@ -25,12 +25,12 @@ use crate::app::state::{
 };
 use crate::ui::{style, text};
 
-use super::super::{Grid, StepMark, visible_row};
-use super::file_summary::{DETAIL_MAX_ROWS, DETAIL_PREVIEW_ROWS};
+use super::super::{Grid, visible_row};
+use super::file_summary::{self, DETAIL_MAX_ROWS, DETAIL_PREVIEW_ROWS};
 use super::tree::{self, Node, Preview, Section};
 use super::{
-    Folds, Segment, header_with_verb, mark_of, muted_markdown_lines, output_style,
-    sample_markdown_source, single_line, title_rows,
+    Folds, Segment, header_with_verb, muted_markdown_lines, output_style, sample_markdown_source,
+    single_line, title_rows, verb_label,
 };
 
 /// 单行取样上限（限住每帧成本）。
@@ -67,7 +67,7 @@ pub(super) fn rows_with_group(
     title_rows() + blocks.params + blocks.output
 }
 
-/// 树体两块各自的高度（与 [`draw`] 共用同一份构造）。
+/// 树体两块各自的高度（与 [`draw`] / [`draw_body`] 共用同一份构造）。
 ///
 /// `last` 只在合并组内使用：命中列区间必须和绘制后的连接符同源。
 pub(super) fn blocks_with_group(
@@ -81,24 +81,30 @@ pub(super) fn blocks_with_group(
         return Blocks::default();
     }
     let (params, output) = sections_with_group(call, width, folds, in_group);
-    let params_layout = if in_group {
-        let mut layout = tree::layout_in_group_final(&params, width, 1, last);
-        // 与 draw_body 同一顺序：状态文字追加在首节点末行，列区间必须包含它。
-        tree::decorate_group_call(&mut layout.rows, call, status_of(call), width);
-        layout
+    let mut all = params;
+    all.extend(output.iter().cloned());
+    let (mut all_layout, output_layout) = if in_group {
+        (
+            tree::layout_in_group_final(&all, width, 1, last),
+            tree::layout_in_group_final(&output, width, 0, last),
+        )
     } else {
-        tree::layout(&params, width)
+        (tree::layout(&all, width), tree::layout(&output, width))
     };
-    let output_layout = if in_group {
-        tree::layout_in_group_final(&output, width, 0, last)
-    } else {
-        tree::layout(&output, width)
-    };
+    if in_group {
+        // 状态与耗时已放在 `$ cmd (...)` 内，传 `None` 避免重复追加尾部状态。
+        tree::decorate_group_call(&mut all_layout.rows, call, None, width);
+    }
+    let output_len = output_layout.rows.len().min(all_layout.rows.len());
+    let params_len = all_layout.rows.len().saturating_sub(output_len);
+    let all_cols = all_layout.row_cols();
+    let params_cols = all_cols[..params_len].to_vec();
+    let output_cols = all_cols[params_len..].to_vec();
     Blocks {
-        params: params_layout.rows.len(),
-        output: output_layout.rows.len(),
-        params_cols: params_layout.row_cols(),
-        output_cols: output_layout.row_cols(),
+        params: params_len,
+        output: output_len,
+        params_cols,
+        output_cols,
     }
 }
 
@@ -152,53 +158,107 @@ fn command_of(call: &ToolCallView) -> Option<&str> {
     }
 }
 
-/// 标题右侧状态：`Exited 0 · 241ms` / `Running` / `Interrupted · 302ms`。
-fn title_status(state: ProcessStateView, duration_ms: Option<u64>) -> String {
-    let mut parts = Vec::new();
-    if state.is_running() {
-        parts.push(text::agent::proc_state_label(state).to_string());
+/// 取出命令文本并补 `$ ` 前缀（`detail == None` 时回退解析 `arguments_json`）。
+fn command_text(call: &ToolCallView) -> Option<String> {
+    let raw = command_of(call)
+        .map(str::to_string)
+        .or_else(|| file_summary::command_fallback_text(&call.arguments_json))?;
+    let prefixed = if raw.starts_with(text::agent::COMMAND_PROMPT_PREFIX) {
+        raw
     } else {
-        parts.push(text::agent::proc_exit_label(state));
-        if let Some(duration) = duration_ms {
-            parts.push(text::agent::duration_label(duration));
-        }
-    }
-    parts.join(text::LX_CHAT_TOOL_STATUS_SEP)
+        format!("{}{raw}", text::agent::COMMAND_PROMPT_PREFIX)
+    };
+    let cleaned = single_line(&prefixed, SAMPLE_CHARS * DETAIL_MAX_ROWS);
+    (!cleaned.is_empty()).then_some(cleaned)
 }
 
-/// 组内调用体要保留的原标题状态。
-fn status_of(call: &ToolCallView) -> Option<String> {
-    match call.detail.as_deref() {
-        Some(ToolDetailView::Command(view)) => Some(title_status(view.state, view.duration_ms)),
-        Some(ToolDetailView::Interaction(view)) => Some(title_status(view.state, view.duration_ms)),
-        _ => plain_status_label(call.status),
+/// 取出进程状态与已停住耗时。
+fn process_meta(call: &ToolCallView) -> Option<(ProcessStateView, Option<u64>)> {
+    match call.detail.as_deref()? {
+        ToolDetailView::Command(view) => Some((view.state, view.duration_ms)),
+        ToolDetailView::Interaction(view) => Some((view.state, view.duration_ms)),
+        _ => None,
     }
 }
 
-/// 命令参数块：`$ 命令`；运行中把引导语作为同一节点的续行。
-fn param_section(call: &ToolCallView, folded: bool) -> Section {
-    let Some(command) = command_of(call) else {
-        return Section::new(Vec::new(), None);
-    };
-    let text = if command.starts_with(text::agent::COMMAND_PROMPT_PREFIX) {
-        command.to_string()
-    } else {
-        format!("{}{command}", text::agent::COMMAND_PROMPT_PREFIX)
-    };
-    // 命令是用户/模型给出的单个字段：折行与省略都由 tree 统一算，保证
-    // `… N more lines` 与展开后的真实行数一致。
-    let text = single_line(&text, SAMPLE_CHARS * DETAIL_MAX_ROWS);
-    let mut lines = vec![vec![Segment::new(text, style::chat_tool_param())]];
-    if let Some(ToolDetailView::Command(view)) = call.detail.as_deref()
-        && view.state.is_running()
+/// 括号内的进程状态文本（全部小写：`exit 0` / `running` / `interrupted`）。
+fn command_state_label(state: ProcessStateView) -> String {
+    match state {
+        ProcessStateView::Starting => "starting".to_string(),
+        ProcessStateView::Running => "running".to_string(),
+        ProcessStateView::Exited { code: Some(code) } => format!("exit {code}"),
+        ProcessStateView::Exited { code: None } => "exited".to_string(),
+        ProcessStateView::Stopped => "stopped".to_string(),
+        ProcessStateView::TimedOut => "timed out".to_string(),
+        ProcessStateView::Interrupted => "interrupted".to_string(),
+        ProcessStateView::Failed => "failed".to_string(),
+    }
+}
+
+/// 命令行末尾括号元信息：` (exit 0, 241ms)` / ` (running)` / ` (interrupted, 1.5s)`。
+fn command_inline_meta(state: ProcessStateView, duration_ms: Option<u64>) -> String {
+    let label = command_state_label(state);
+    if !state.is_running()
+        && let Some(duration) = duration_ms
     {
-        lines.push(vec![Segment::new(
-            text::agent::TASK_OPEN_GUIDE,
-            output_style(false),
-        )]);
+        format!(" ({label}, {})", text::agent::duration_label(duration))
+    } else {
+        format!(" ({label})")
     }
+}
+
+/// 命令参数块：`$ cmd (exit 0, 241ms)` / `$ cmd (running)` / `$ cmd — <error>`。
+fn param_section(call: &ToolCallView, folded: bool) -> Section {
+    let error = matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted)
+        .then(|| {
+            call.error
+                .as_deref()
+                .map(|err| single_line(err, SAMPLE_CHARS))
+                .filter(|err| !err.is_empty())
+        })
+        .flatten();
+    let cmd = command_text(call);
+    let spans = match (cmd, error) {
+        (Some(cmd), Some(err)) => vec![
+            Segment::new(cmd, style::chat_tool_param()),
+            Segment::new(" — ", style::agent_step_detail()),
+            Segment::new(err, style::text()),
+        ],
+        (None, Some(err)) => vec![Segment::new(err, style::text())],
+        (Some(cmd), None) => {
+            let mut spans = vec![Segment::new(cmd, style::chat_tool_param())];
+            if let Some((state, duration_ms)) = process_meta(call) {
+                spans.push(Segment::new(
+                    command_inline_meta(state, duration_ms),
+                    style::agent_step_detail(),
+                ));
+            } else if call.status == ToolStatus::Cancelled {
+                spans.push(Segment::new(
+                    format!(" ({})", text::tool_status_label(ToolStatus::Cancelled)),
+                    style::agent_step_detail(),
+                ));
+            }
+            spans
+        }
+        (None, None) => {
+            if matches!(
+                call.status,
+                ToolStatus::InputStreaming
+                    | ToolStatus::Pending
+                    | ToolStatus::Running
+                    | ToolStatus::Cancelled
+            ) {
+                vec![Segment::new(
+                    text::tool_status_label(call.status),
+                    style::agent_step_detail(),
+                )]
+            } else {
+                return Section::new(Vec::new(), None);
+            }
+        }
+    };
     Section::new(
-        vec![Node::block(lines)],
+        vec![Node::block(vec![spans])],
         folded.then(|| Preview::head(DETAIL_PREVIEW_ROWS)),
     )
 }
@@ -332,16 +392,19 @@ fn sections_with_group(
     let mut output = Vec::new();
     match call.detail.as_deref() {
         Some(ToolDetailView::Command(view)) => {
-            if !view.state.is_running()
-                && let Some(section) = output_section(
-                    &view.output_tail,
-                    width,
-                    !folds.output,
-                    view.truncated,
-                    view.dropped_bytes,
-                    in_group,
-                )
-            {
+            if view.state.is_running() {
+                output.push(Section::fixed(vec![Node::text(
+                    text::agent::TASK_OPEN_GUIDE,
+                    output_style(false),
+                )]));
+            } else if let Some(section) = output_section(
+                &view.output_tail,
+                width,
+                !folds.output,
+                view.truncated,
+                view.dropped_bytes,
+                in_group,
+            ) {
                 output.push(section);
             }
         }
@@ -355,10 +418,16 @@ fn sections_with_group(
             };
             if let Some(input) = input {
                 output.push(Section::new(
-                    vec![Node::text(
-                        single_line(input, SAMPLE_CHARS * DETAIL_MAX_ROWS),
-                        output_style(folds.output),
-                    )],
+                    vec![Node::new(vec![
+                        Segment::new(
+                            format!("{} ", text::agent::INPUT_PREFIX),
+                            style::agent_step_detail(),
+                        ),
+                        Segment::new(
+                            single_line(input, SAMPLE_CHARS * DETAIL_MAX_ROWS),
+                            output_style(folds.output),
+                        ),
+                    ])],
                     (!folds.output)
                         .then(|| Preview::head_tail(OUTPUT_PREVIEW_HEAD, OUTPUT_PREVIEW_TAIL)),
                 ));
@@ -398,48 +467,15 @@ pub(super) fn draw(
     if rect.width == 0 {
         return;
     }
-    let (verb, state, duration) = match call.detail.as_deref() {
-        Some(ToolDetailView::Command(view)) => {
-            (text::agent::VERB_EXEC_COMMAND, view.state, view.duration_ms)
+    let verb: Cow<'static, str> = match call.detail.as_deref() {
+        Some(ToolDetailView::Command(_)) => Cow::Borrowed(text::agent::VERB_EXEC_COMMAND),
+        Some(ToolDetailView::Interaction(view)) => {
+            Cow::Borrowed(text::agent::interaction_verb(view.action))
         }
-        Some(ToolDetailView::Interaction(view)) => (
-            text::agent::interaction_verb(view.action),
-            view.state,
-            view.duration_ms,
-        ),
-        _ => {
-            if let Some(y) = visible_row(rect, scroll, *row_index) {
-                let status = plain_status_label(call.status);
-                let segments = header_with_verb(
-                    call,
-                    rect.width,
-                    loading_frame,
-                    animating,
-                    text::agent::VERB_EXEC_COMMAND,
-                    status,
-                );
-                super::put_segments(grid, rect.x, y, rect.width, &segments);
-            }
-            *row_index += 1;
-            return;
-        }
-    };
-    let mark = match call.detail.as_deref() {
-        Some(ToolDetailView::Command(_)) | Some(ToolDetailView::Interaction(_)) => {
-            process_mark(call, state, loading_frame)
-        }
-        _ => mark_of(call.status, loading_frame),
+        _ => Cow::Owned(verb_label(call)),
     };
     if let Some(y) = visible_row(rect, scroll, *row_index) {
-        let segments = super::header_with_mark(
-            call,
-            rect.width,
-            loading_frame,
-            animating,
-            verb,
-            Some(title_status(state, duration)),
-            mark,
-        );
+        let segments = header_with_verb(call, rect.width, loading_frame, animating, &verb, None);
         super::put_segments(grid, rect.x, y, rect.width, &segments);
     }
     *row_index += 1;
@@ -455,7 +491,7 @@ pub(super) fn draw(
     );
 }
 
-/// 合并组内调用体：跳过标题，状态追加到命令行尾部。
+/// 合并组内调用体：跳过标题，状态与耗时已内联在命令行上。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_body(
     grid: &mut Grid,
@@ -474,27 +510,9 @@ pub(super) fn draw_body(
     let (params, output) = sections_with_group(call, rect.width, folds, true);
     let mut all = params;
     all.extend(output);
-    let mut layout = tree::layout_in_group(&all, rect.width, 1);
-    tree::decorate_group_call(&mut layout.rows, call, status_of(call), rect.width);
-    tree::apply_group_connector(&mut layout.rows, last);
+    let mut layout = tree::layout_in_group_final(&all, rect.width, 1, last);
+    tree::decorate_group_call(&mut layout.rows, call, None, rect.width);
     tree::draw(grid, rect, scroll, row_index, &layout.rows);
-}
-
-/// 进程存活时标题的橙色档位（橙 = 还在跑，绿 = 停了）。
-fn process_mark(call: &ToolCallView, state: ProcessStateView, loading_frame: usize) -> StepMark {
-    if state.is_running() && call.status != ToolStatus::Failed {
-        StepMark::Alive
-    } else {
-        mark_of(call.status, loading_frame)
-    }
-}
-
-/// 没有类型化详情时的状态词（例如只有失败错误的卡片）。
-fn plain_status_label(status: ToolStatus) -> Option<String> {
-    match status {
-        ToolStatus::Completed | ToolStatus::Failed => None,
-        other => Some(text::tool_status_label(other).to_string()),
-    }
 }
 
 #[cfg(test)]
@@ -544,11 +562,13 @@ mod tests {
             Some(1_200),
         );
         let text = flat(&call, 60, Folds::default());
-        let title = text.lines().next().unwrap_or("");
-        assert!(title.contains("Run command"), "{text}");
-        assert!(title.contains("exit 2"), "状态在标题右侧：{text}");
-        assert!(title.contains("1.2s"), "耗时在标题右侧：{text}");
-        assert!(text.contains("$ cargo test"), "{text}");
+        let lines: Vec<&str> = text.lines().collect();
+        let title = lines[0].trim_end();
+        assert_eq!(title, "■ Run command");
+        assert!(
+            lines[1].contains("$ cargo test (exit 2, 1.2s)"),
+            "状态与耗时在命令行括号内：{text}"
+        );
         assert!(text.contains("boom"), "{text}");
     }
 
@@ -558,8 +578,13 @@ mod tests {
         let mut call = command_call(ProcessStateView::Running, &output, None);
         call.status = ToolStatus::Running;
         let text = flat(&call, 60, Folds::default());
-        assert!(text.contains("Running"), "{text}");
-        assert!(text.contains(text::agent::TASK_OPEN_GUIDE), "{text}");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0].trim_end(), "■ Run command");
+        assert_eq!(lines[1].trim_end(), "  ├─ $ cargo test (running)");
+        assert_eq!(
+            lines[2].trim_end(),
+            format!("  └─ {}", text::agent::TASK_OPEN_GUIDE)
+        );
         assert!(!text.contains("line 0"), "{text}");
         assert!(!text.contains("more lines"), "{text}");
     }
@@ -593,9 +618,8 @@ mod tests {
         };
         let text = flat(&call, 60, Folds::default());
         assert!(text.contains(text::agent::VERB_READ_OUTPUT), "{text}");
-        assert!(text.contains("Running"), "{text}");
+        assert!(text.contains("$ cargo test (running)"), "{text}");
         assert!(text.contains("late output"), "{text}");
-        assert!(text.contains("$ cargo test"), "{text}");
     }
 
     #[test]
@@ -665,7 +689,7 @@ mod tests {
         }
     }
 
-    /// `Send input`：标题给状态，正文是命令 + 输入（输入是最后一个节点）。
+    /// `Send input`：命令节点 + 带 `stdin: ` 前缀的输入节点。
     #[test]
     fn send_input_shows_the_input_after_the_command() {
         let call = ToolCallView {
@@ -695,13 +719,10 @@ mod tests {
         };
         let text = flat(&call, 60, Folds::default());
         let rows: Vec<&str> = text.lines().collect();
-        assert!(rows[0].contains("Send input"), "{text}");
-        assert!(rows[0].contains("Running"), "{text}");
-        assert!(rows[1].contains("$ bc"), "{text}");
-        assert!(rows[1].starts_with(text::agent::TREE_BRANCH), "{text}");
-        assert!(rows[2].contains("2+3*4"), "{text}");
-        assert!(rows[2].starts_with(text::agent::TREE_LEAF), "{text}");
-        let input_style = |expanded: bool| {
+        assert_eq!(rows[0].trim_end(), "■ Send input");
+        assert_eq!(rows[1].trim_end(), "  ├─ $ bc (running)");
+        assert_eq!(rows[2].trim_end(), "  └─ stdin: 2+3*4\\n");
+        let input_styles = |expanded: bool| {
             let (_, output) = sections(
                 &call,
                 60,
@@ -710,10 +731,19 @@ mod tests {
                     output: expanded,
                 },
             );
-            tree::layout(&output, 60).rows[0].segments[0].style
+            let segs = &tree::layout(&output, 60).rows[0].segments;
+            (segs[0].style, segs[1].style)
         };
-        assert_eq!(input_style(false), style::muted(), "默认折叠态是灰色");
-        assert_eq!(input_style(true), style::muted(), "展开后仍保持压暗灰色");
+        assert_eq!(
+            input_styles(false),
+            (style::agent_step_detail(), style::muted()),
+            "默认折叠态 stdin: 与正文均为压暗色"
+        );
+        assert_eq!(
+            input_styles(true),
+            (style::agent_step_detail(), style::muted()),
+            "展开后仍保持压暗灰色"
+        );
     }
 
     /// TTY 回显与输入相同：只显示输入，不重复输出。
@@ -745,18 +775,15 @@ mod tests {
             model_output: None,
         };
         let text = flat(&call, 60, Folds::default());
-        let title = text.lines().next().unwrap_or("");
-        assert!(title.contains("Send input"), "{text}");
-        assert!(
-            title.contains("Interrupted") && title.contains("1.5s"),
-            "{text}"
-        );
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0].trim_end(), "■ Send input");
+        assert!(lines[1].contains("$ cat (interrupted, 1.5s)"), "{text}");
         assert_eq!(
             text.matches("hello").count(),
             1,
             "回显与输入只保留一份：{text}"
         );
-        assert!(text.contains("hello\\n"), "保留输入预览：{text}");
+        assert!(text.contains("stdin: hello\\n"), "保留输入预览：{text}");
     }
 
     /// 回显之后还有真实响应：删掉回显行，保留响应。

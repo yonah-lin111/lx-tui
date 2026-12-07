@@ -4,11 +4,11 @@ use super::*;
 
 // ===== 1. 两行结构与状态编码 =====
 
-/// 第 1 行只有「方块 + 动词」：**没有任何状态文字**（`done` 已删除）。
+/// 第 1 行：正常/运行态只有「方块 + 动词」（无 `done`/`running` 后缀），异常/取消态由 `header_with_mark` 附带 `· failed`/`· interrupted`/`· cancelled`。
 #[test]
-fn header_is_only_square_and_verb_without_status_text() {
-    // `read` 的路径/范围在标题右侧（与 wait agent 同读法），这里只守无状态的三种工具。
-    let cases: [(&str, ToolSummary, &str); 2] = [
+fn header_is_square_and_verb_with_status_only_for_error_or_cancelled() {
+    let cases: [(&str, ToolSummary, &str); 3] = [
+        ("read", read_summary(), text::agent::VERB_TOOL_READ),
         ("edit", edit_summary(), text::agent::VERB_TOOL_EDIT),
         ("write", write_summary(), text::agent::VERB_TOOL_WRITE),
     ];
@@ -18,9 +18,6 @@ fn header_is_only_square_and_verb_without_status_text() {
             ToolStatus::Pending,
             ToolStatus::Running,
             ToolStatus::Completed,
-            ToolStatus::Failed,
-            ToolStatus::Cancelled,
-            ToolStatus::Interrupted,
         ] {
             let call = tool_call(name, status, Some(summary.clone()), Some("boom"));
             let painted = header_text(&call, 80);
@@ -33,7 +30,6 @@ fn header_is_only_square_and_verb_without_status_text() {
                 painted.contains(verb),
                 "{name}/{status:?} 第 1 行应含动词 {verb}：{painted:?}"
             );
-            // 关键：第 1 行不再出现任何状态文字（尤其 `done`）。
             for status_text in [
                 text::LX_CHAT_TOOL_INPUT_STREAMING,
                 text::LX_CHAT_TOOL_PENDING,
@@ -48,56 +44,55 @@ fn header_is_only_square_and_verb_without_status_text() {
                     "{name}/{status:?} 第 1 行不该有状态文字 {status_text:?}：{painted:?}"
                 );
             }
-            // 第 1 行也不带参数：路径只在第 2 行。
-            if let Some(summary) = call.summary.as_ref().and_then(|s| s.path.as_deref()) {
+            if let Some(path) = call.summary.as_ref().and_then(|s| s.path.as_deref()) {
                 assert!(
-                    !painted.contains(summary),
+                    !painted.contains(path),
                     "{name}/{status:?} 第 1 行不该有路径：{painted:?}"
                 );
             }
-            // 也没有 `·` 分隔符（状态/参数都在第 2 行）。
             assert!(
                 !painted.contains(text::LX_CHAT_TOOL_STATUS_SEP.trim()),
                 "{name}/{status:?} 第 1 行不该有分隔符：{painted:?}"
             );
         }
+
+        for (status, suffix) in [
+            (ToolStatus::Failed, text::LX_CHAT_TOOL_FAILED),
+            (ToolStatus::Interrupted, text::LX_CHAT_TOOL_INTERRUPTED),
+            (ToolStatus::Cancelled, text::LX_CHAT_TOOL_CANCELLED),
+        ] {
+            let call = tool_call(name, status, Some(summary.clone()), Some("boom"));
+            let painted = header_text(&call, 80);
+            assert_eq!(
+                painted,
+                format!("{} {verb} · {suffix}", text::agent::STEP_MARK_FILLED),
+                "{name}/{status:?} 标题应统一带状态后缀：{painted:?}"
+            );
+        }
     }
 }
 
-/// 完成态、失败态都不显示 `done` / `failed` 这类状态词；只有第 2 行承载细节。
+/// 完成态不显示 `done`；失败态标题带 `· failed`，详情行展示 `target — error`。
 #[test]
-fn completed_and_failed_never_show_status_words_on_any_line() {
+fn completed_has_no_done_label_and_failed_includes_target_before_error() {
     let completed = tool_call("read", ToolStatus::Completed, Some(read_summary()), None);
     let painted = full_text(&completed, 80);
     assert!(
         !painted.contains(text::LX_CHAT_TOOL_COMPLETED),
         "完成态不再显示 done：{painted:?}"
     );
-    // 完成态第 2 行是参数。
     assert!(painted.contains("src/ui/style.rs"), "{painted:?}");
 
     let failed = tool_call(
         "read",
         ToolStatus::Failed,
         Some(read_summary()),
-        Some("read /etc/shadow failed: permission denied"),
+        Some("permission denied"),
     );
-    // 第 1 行不该有状态词；第 2 行是错误文案本身（可能天然含 "failed" 字样，
-    // 那是错误文本的一部分，不是状态字段）。
     let header_line = header_text(&failed, 100);
-    assert!(
-        !header_line.contains(text::LX_CHAT_TOOL_FAILED),
-        "失败态第 1 行不再显示 failed：{header_line:?}"
-    );
-    assert!(
-        header_line.trim_end()
-            == format!(
-                "{} {}",
-                text::agent::STEP_MARK_FILLED,
-                text::agent::VERB_TOOL_READ
-            ),
-        "失败态第 1 行只有方块 + 动词：{header_line:?}"
-    );
+    assert_eq!(header_line, "■ Read · failed");
+    let detail_line = detail_text(&failed, 100);
+    assert_eq!(detail_line, "  └─ src/ui/style.rs — permission denied");
 }
 
 /// `read` 详情只有一条路径，使用收口连接符；连接符同通知组件同色。
@@ -135,7 +130,7 @@ fn detail_nodes_use_branch_and_leaf_prefixes() {
     assert!(rows[1].starts_with(text::agent::TREE_LEAF), "{painted:?}");
 }
 
-/// 第 2 行的参数：路径金黄下划线、行范围 dim、增删绿/红。
+/// 第 2 行的参数：路径浅黄、增删绿/红。
 #[test]
 fn detail_line_carries_params_with_their_own_colors() {
     let write = tool_call("write", ToolStatus::Completed, Some(write_summary()), None);
@@ -145,7 +140,7 @@ fn detail_line_carries_params_with_their_own_colors() {
         .find(|(text, _)| text.contains("docs/notes.md"))
         .cloned()
         .expect("路径段");
-    assert_eq!(path.1, style::chat_tool_param(), "路径用默认字体色");
+    assert_eq!(path.1, style::chat_tool_param(), "路径用参数浅黄色");
 
     // edit 的增删计数。
     let edit = tool_call("edit", ToolStatus::Completed, Some(edit_summary()), None);
@@ -164,9 +159,9 @@ fn detail_line_carries_params_with_their_own_colors() {
     assert_eq!(removed.1, style::agent_removed(), "删除红");
 }
 
-/// 失败：**整行第 1 行红**（方块 + 动词），第 2 行**只有错误**，不显示任何参数。
+/// 失败：**整行第 1 行红**（`■ Verb · failed`），第 2 行显示 `target — <single-line error>`（无计数）。
 #[test]
-fn failed_header_is_red_and_detail_shows_only_the_error() {
+fn failed_header_is_red_and_detail_shows_target_and_error() {
     for (name, summary) in [
         ("read", read_summary()),
         ("search", search_summary()),
@@ -180,7 +175,7 @@ fn failed_header_is_red_and_detail_shows_only_the_error() {
             Some(summary),
             Some("read /etc/shadow failed: permission denied\nsecond line"),
         );
-        let (painted, grid) = render_row(&call, 100);
+        let (painted, grid) = render_row(&call, 120);
         let (header_line, detail_line) = painted.split_once('\n').expect("两行");
         // 第 1 行整行红 + 粗。
         let fail = style::agent_fail();
@@ -194,18 +189,11 @@ fn failed_header_is_red_and_detail_shows_only_the_error() {
                 "{name} 第 1 行应整行红：{header_line:?}"
             );
         }
-        // 第 2 行只放错误：不含路径、不含计数。
         assert!(
-            detail_line.contains("permission denied"),
-            "{name} 第 2 行显示错误：{detail_line:?}"
-        );
-        assert!(
-            detail_line.contains("permission denied second line"),
-            "{name} 错误合并成单行（换行转空格）：{detail_line:?}"
-        );
-        assert!(
-            !detail_line.contains(&summary_path),
-            "{name} 失败时第 2 行不该再显示路径参数：{detail_line:?}"
+            detail_line.contains(&summary_path)
+                && detail_line.contains(" — ")
+                && detail_line.contains("permission denied second line"),
+            "{name} 第 2 行显示 `target — error`：{detail_line:?}"
         );
         for extra in ["12-40", "+12", "-4", "3 matches", "+18"] {
             assert!(
@@ -219,7 +207,7 @@ fn failed_header_is_red_and_detail_shows_only_the_error() {
             style::chat_notice_connector().fg,
             "{name} 失败时 └─ 连接符必须保持默认灰"
         );
-        let error_segment = detail_segments(&call, 100)
+        let error_segment = detail_segments(&call, 120)
             .into_iter()
             .find(|(text, _)| text.contains("permission denied"))
             .expect("错误段");
@@ -227,9 +215,9 @@ fn failed_header_is_red_and_detail_shows_only_the_error() {
     }
 }
 
-/// 中断：第 1 行黄，第 2 行只放原因；无 error 时第 2 行为空（行数仍算 2）。
+/// 中断：第 1 行黄（`■ Edit · interrupted`），第 2 行显示 `path — reason`（无 error 时显示 path；无 path 且无 error 时空收口）。
 #[test]
-fn interrupted_header_is_yellow_and_detail_shows_only_the_reason() {
+fn interrupted_header_is_yellow_and_detail_shows_target_and_reason() {
     let call = tool_call(
         "edit",
         ToolStatus::Interrupted,
@@ -250,62 +238,45 @@ fn interrupted_header_is_yellow_and_detail_shows_only_the_reason() {
     );
     assert_eq!(
         grid.cell(5, 1).style.fg,
-        style::text().fg,
-        "中断单卡原因文案保持正常前景"
+        style::chat_tool_param().fg,
+        "中断单卡路径保持参数浅黄"
     );
     assert!(
-        header_line.contains(text::agent::VERB_TOOL_EDIT),
-        "第 1 行动词：{header_line:?}"
+        header_line.contains("Edit · interrupted"),
+        "第 1 行动词与状态：{header_line:?}"
     );
     assert!(
-        detail_line.contains("interrupted before completion"),
-        "第 2 行原因：{detail_line:?}"
-    );
-    assert!(
-        !detail_line.contains("src/app/state.rs"),
-        "中断时不显示路径参数：{detail_line:?}"
+        detail_line.contains("src/app/state.rs — interrupted before completion"),
+        "第 2 行路径 + 原因：{detail_line:?}"
     );
 
-    // 无 error：第 2 行只有前缀（不留状态词）。
-    let bare = tool_call("edit", ToolStatus::Interrupted, Some(edit_summary()), None);
-    let detail = detail_text(&bare, 80);
+    // 无 error 且有 path：只保留路径。
+    let bare_with_path = tool_call("edit", ToolStatus::Interrupted, Some(edit_summary()), None);
+    assert_eq!(detail_text(&bare_with_path, 80), "  └─ src/app/state.rs");
+
+    // 无 error 且无 path：保留空收口前缀。
+    let bare = tool_call("edit", ToolStatus::Interrupted, None, None);
     assert_eq!(
-        detail,
-        format!("  {} ", text::agent::MARKER_TREE_LEAF),
-        "无原因时第 2 行只剩前缀：{detail:?}"
+        detail_text(&bare, 80),
+        format!("  {} ", text::agent::MARKER_TREE_LEAF)
     );
 }
 
-/// 取消：实心方块 + 第 2 行 `cancelled` 兜底（状态词从第 1 行搬到第 2 行）。
+/// 取消：实心 muted 方块 + `■ Read · cancelled` + 第 2 行 `path (cancelled)`。
 #[test]
-fn cancelled_uses_filled_square_and_puts_the_word_in_the_detail_line() {
+fn cancelled_uses_filled_muted_square_and_inline_cancelled_suffix() {
     let call = tool_call("read", ToolStatus::Cancelled, Some(read_summary()), None);
     let (painted, grid) = render_row(&call, 80);
     let (header_line, detail_line) = painted.split_once('\n').expect("两行");
-    assert!(
-        header_line.starts_with(text::agent::STEP_MARK_FILLED),
-        "取消态行首必须实心（空空心会被读成还在跑）：{header_line:?}"
-    );
-    assert_eq!(
-        grid.cell(0, 0).style.fg,
-        style::chat_tool_verb().fg,
-        "取消不是错误态：方块必须是工具色（白色方块会被当成另一种状态）"
-    );
-    assert_eq!(
-        grid.cell(2, 0).style.fg,
-        style::chat_tool_verb().fg,
-        "取消时动词与方块同色"
-    );
-    assert!(
-        detail_content_flat(&call, 80).contains(text::LX_CHAT_TOOL_CANCELLED),
-        "树体显示 cancelled：{detail_line:?}"
-    );
-    let segment = file_summary::detail(&call, 80, true)
-        .into_iter()
-        .flatten()
-        .find(|segment| segment.text.contains(text::LX_CHAT_TOOL_CANCELLED))
-        .expect("兜底段");
-    assert_eq!(segment.style, style::agent_step_detail(), "兜底词 dim");
+    assert_eq!(header_line.trim_end(), "■ Read · cancelled");
+    assert_eq!(grid.cell(0, 0).style, style::muted());
+    assert_eq!(grid.cell(2, 0).style, style::muted());
+    assert_eq!(detail_line.trim_end(), "  └─ src/ui/style.rs (cancelled)");
+
+    let no_path = tool_call("read", ToolStatus::Cancelled, None, None);
+    let (np_rendered, _) = render_row(&no_path, 80);
+    let (_, np_detail) = np_rendered.split_once('\n').expect("两行");
+    assert_eq!(np_detail.trim_end(), "  └─ cancelled");
 }
 
 /// 没有参数可展示的进行中状态：第 2 行用 dim 状态词兜底，永不为空。
@@ -404,9 +375,10 @@ fn completed_tool_has_square_and_verb() {
             "{name} 标题行以 `{expected}` 起头：{header_line:?}"
         );
         if name == "search" {
+            assert_eq!(header_line.trim_end(), "■ Search");
             assert!(
-                header_line.contains(text::agent::matches_label(3).as_str()),
-                "search 把命中数放标题右侧：{header_line:?}"
+                detail_text(&call, 80).contains(text::agent::matches_label(3).as_str()),
+                "search 把命中数放树体首行"
             );
         }
         // 不再有步骤图标：方块后直接是动词（类型图标只在 `[UI]` 查看器样例里）。

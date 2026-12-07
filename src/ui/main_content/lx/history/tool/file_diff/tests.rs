@@ -734,3 +734,171 @@ fn grouped_file_diff_mixed_status_colors_only_failed_and_interrupted_header_path
         style::agent_warn().fg
     );
 }
+
+#[test]
+fn multi_file_single_card_nests_level2_diffs_and_adds_neutral_spacer() {
+    let mut call = tool_call(
+        "apply_patch",
+        detail_of(vec![(long_diff(), 5, 5), (replace_diff(), 1, 1)]),
+    );
+    if let Some(crate::app::state::ToolDetailView::File(view)) = call.detail.as_deref_mut() {
+        view.files[0].path = "src/a.rs".into();
+        view.files[1].path = "src/b.rs".into();
+        view.files_total = 2;
+    }
+
+    let width = 80u16;
+    let (folded, folded_total) = render(&call, width, false);
+    assert_eq!(folded[0].trim_end(), "■ Edit");
+    assert_eq!(folded[1].trim_end(), "  ├─ src/a.rs (+5 -5)");
+    assert!(
+        folded[2].starts_with(text::agent::TREE_NESTED_BRANCH_LEAF),
+        "首文件 diff 首行缩进为二级 └─：{folded:?}"
+    );
+    assert!(
+        folded[3].starts_with(text::agent::TREE_NESTED_BRANCH_PAD),
+        "首文件 diff 续行保留外层竖线：{folded:?}"
+    );
+    let spacer_row = folded
+        .iter()
+        .position(|line| line.trim_end() == "  │")
+        .expect("文件间中性竖线分隔行");
+    assert_eq!(
+        folded[spacer_row + 1].trim_end(),
+        "  └─ src/b.rs (+1 -1)",
+        "末文件头使用 └─：{folded:?}"
+    );
+    assert!(
+        folded[spacer_row + 2].starts_with(text::agent::TREE_NESTED_LEAF_LEAF),
+        "末文件 diff 首行缩进为二级 └─：{folded:?}"
+    );
+    assert!(
+        folded
+            .last()
+            .is_some_and(|line| line.starts_with(text::agent::TREE_NESTED_LEAF_PAD)
+                && line.contains("more line")),
+        "折叠提示对齐 8 列二级缩进：{folded:?}"
+    );
+    assert!(has_more_content(&call, width));
+    assert_eq!(
+        body_cols(&call, width, false, false).len(),
+        folded_total.saturating_sub(1)
+    );
+
+    // 展开态：文件头与文件间 `  │` 分隔行均不铺灰底，仅 diff 正文行铺底。
+    let (expanded, expanded_total) = render(&call, width, true);
+    let rect = Rect::new(
+        0,
+        0,
+        width,
+        u16::try_from(expanded_total).unwrap_or(u16::MAX),
+    );
+    let mut grid = Grid::new(rect);
+    let mut row_index = 0usize;
+    draw(&mut grid, rect, 0, &mut row_index, &call, 0, true, false);
+    assert_eq!(row_index, expanded_total);
+    let exp_spacer = expanded
+        .iter()
+        .position(|line| line.trim_end() == "  │")
+        .expect("展开态分隔行");
+    let exp_b_header = expanded
+        .iter()
+        .position(|line| line.contains("src/b.rs"))
+        .expect("b.rs header");
+    assert_eq!(exp_b_header, exp_spacer + 1);
+    for row in [1usize, exp_spacer, exp_b_header] {
+        for x in 0..width {
+            assert_eq!(
+                grid.cell(x, u16::try_from(row).unwrap_or(u16::MAX))
+                    .style
+                    .bg,
+                None,
+                "行 {row} ({}) 不应铺展开背景",
+                expanded[row]
+            );
+        }
+    }
+    assert_eq!(
+        grid.cell(2, u16::try_from(exp_spacer).unwrap_or(u16::MAX))
+            .style
+            .fg,
+        style::chat_notice_connector().fg
+    );
+    // 上下文行 (`keep` in src/b.rs) 应铺 chat_expanded_bg。
+    let keep_row = expanded
+        .iter()
+        .position(|line| line.contains("keep"))
+        .expect("context line");
+    assert_eq!(
+        grid.cell(10, u16::try_from(keep_row).unwrap_or(u16::MAX))
+            .style
+            .bg,
+        style::chat_expanded_bg().bg
+    );
+    // 核对 file_header_row_indexes 与实际头行一致。
+    let headers = file_header_row_indexes(&call, width, false);
+    assert_eq!(headers, vec![0, exp_b_header - 1]);
+}
+
+#[test]
+fn multi_file_without_preceding_body_omits_spacer_and_keeps_geometry_across_widths() {
+    let mut call = tool_call(
+        "apply_patch",
+        detail_of(vec![(replace_diff(), 0, 0), (replace_diff(), 1, 1)]),
+    );
+    if let Some(crate::app::state::ToolDetailView::File(view)) = call.detail.as_deref_mut() {
+        view.files[0].path = "src/empty_meta.rs".into();
+        view.files[0].diff = None;
+        view.files[1].path = "src/real.rs".into();
+        view.files_total = 2;
+    }
+    let (lines, _) = render(&call, 80, false);
+    assert_eq!(lines[1].trim_end(), "  ├─ src/empty_meta.rs (+0 -0)");
+    assert_eq!(lines[2].trim_end(), "  └─ src/real.rs (+1 -1)");
+    assert!(
+        !lines.iter().any(|l| l.trim_end() == "  │"),
+        "前一个文件无 diff 正文时不得插入空分隔行：{lines:?}"
+    );
+
+    // 多文件单卡 + 合并组多文件调用在所有宽度下的行数一致性。
+    let multi = tool_call(
+        "apply_patch",
+        detail_of(vec![(long_diff(), 5, 5), (replace_diff(), 1, 1)]),
+    );
+    for width in [0u16, 1, 8, 12, 30, 80] {
+        for expanded in [false, true] {
+            for in_group in [false, true] {
+                let expected = rows_with_group(&multi, width, expanded, in_group);
+                if width == 0 {
+                    assert_eq!(expected, 0);
+                    continue;
+                }
+                let cols = body_cols(&multi, width, expanded, in_group);
+                assert_eq!(
+                    cols.len(),
+                    expected.saturating_sub(1),
+                    "width={width} expanded={expanded} in_group={in_group}"
+                );
+                let rect = Rect::new(0, 0, width, u16::try_from(expected).unwrap_or(u16::MAX));
+                let mut grid = Grid::new(rect);
+                let mut row_index = 0usize;
+                if in_group {
+                    draw_body(&mut grid, rect, 0, &mut row_index, &multi, expanded, false);
+                    assert_eq!(row_index, expected - 1);
+                } else {
+                    draw(
+                        &mut grid,
+                        rect,
+                        0,
+                        &mut row_index,
+                        &multi,
+                        0,
+                        expanded,
+                        false,
+                    );
+                    assert_eq!(row_index, expected);
+                }
+            }
+        }
+    }
+}

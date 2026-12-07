@@ -640,8 +640,8 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
         &lines[0..6],
         &[
             "« Thinking, ran 1 shell command…",
-            "■ Run command · Exited 0 · 250ms",
-            "  ├─ $ cargo check --step 0",
+            "■ Run command",
+            "  ├─ $ cargo check --step 0 (exit 0, 250ms)",
             "  └─ ok",
             "",
             "● Thinking",
@@ -701,8 +701,8 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
         &render_lines(&lx, area)[0..6],
         &[
             "« Thought for 450ms, ran 1 shell command",
-            "■ Run command · Exited 0 · 250ms",
-            "  ├─ $ cargo check --step 0",
+            "■ Run command",
+            "  ├─ $ cargo check --step 0 (exit 0, 250ms)",
             "  └─ ok",
             "",
             "● Thought · 450ms",
@@ -718,8 +718,8 @@ fn expanded_tool_with_blank_text_and_streaming_thought_renders_without_extra_bla
         &render_lines(&lx, area)[0..8],
         &[
             "« Thought for 450ms, ran 1 shell command",
-            "■ Run command · Exited 0 · 250ms",
-            "  ├─ $ cargo check --step 0",
+            "■ Run command",
+            "  ├─ $ cargo check --step 0 (exit 0, 250ms)",
             "  └─ ok",
             "",
             "● Thought · 450ms",

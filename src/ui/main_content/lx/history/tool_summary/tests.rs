@@ -570,7 +570,7 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
         vec![
             Segment::new("« ", style::muted()),
             Segment::new(
-                "Thinking, reading 1 file, running 1 shell command…",
+                "Thinking, reading 1 file, ran 1 shell command…",
                 style::muted()
             ),
         ]
@@ -588,7 +588,7 @@ fn build_segments_matches_claude_code_examples_and_statuses() {
         vec![
             Segment::new("« ", style::chat_step_mark_running_body()),
             Segment::new(
-                "Thinking, reading 1 file, running 1 shell command…",
+                "Thinking, reading 1 file, ran 1 shell command…",
                 style::muted()
             ),
         ]

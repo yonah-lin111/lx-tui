@@ -106,7 +106,7 @@ fn consecutive_tool_steps_share_one_group_header() {
         "非末调用用 ├─：{rows:?}"
     );
     assert!(
-        rows[2].contains("src/ui/style.rs:12-40 · 29 lines"),
+        rows[2].contains("src/ui/style.rs:12-40 (29 lines)"),
         "组内 read 仍带结果体行数：{rows:?}"
     );
     assert!(rows[3].contains("boom"), "{rows:?}");
@@ -155,10 +155,8 @@ fn command_group_keeps_each_exit_status_on_its_body() {
         "组头只出现一次 Run command：{text}"
     );
     assert!(text.contains("2 calls"), "{text}");
-    assert!(text.contains("$ cargo check"), "{text}");
-    assert!(text.contains("$ cargo test"), "{text}");
-    assert!(text.contains("Exited 0"), "{text}");
-    assert!(text.contains("exit 1"), "{text}");
+    assert!(text.contains("$ cargo check (exit 0, 1.2s)"), "{text}");
+    assert!(text.contains("$ cargo test (exit 1, 1.2s)"), "{text}");
     assert_eq!(
         render_rows(area, &lx, 0),
         layout(area, &lx, &mut cache()).total_rows,
@@ -762,29 +760,17 @@ fn adjacent_mcp_calls_merge_into_one_identity_group() {
     );
     assert!(
         lines[2].starts_with(text::agent::TREE_BRANCH)
-            && lines[2].contains("codebase-memory-mcp")
-            && lines[2].contains("4ms"),
-        "server 是一级分支并承载耗时：{lines:?}"
+            && lines[2].contains("codebase-memory-mcp / list_projects (4ms)"),
+        "合并 MCP 折叠态统一单行 server / tool (dur)：{lines:?}"
     );
     assert!(
-        lines[3].starts_with(text::agent::TREE_NESTED_BRANCH_LEAF)
-            && lines[3].contains("list_projects"),
-        "tool 缩进为二级叶子：{lines:?}"
+        lines[3].starts_with(text::agent::TREE_LEAF)
+            && lines[3].contains("codegraph / codegraph_explore (5ms)"),
+        "单行 MCP 紧排无多余竖线分隔：{lines:?}"
     );
     assert!(
-        lines[4].trim_end() == text::agent::TREE_BAR.trim_end(),
-        "调用体之间有一行 │ 分隔：{lines:?}"
-    );
-    assert!(
-        lines[5].starts_with(text::agent::TREE_LEAF)
-            && lines[5].contains("codegraph")
-            && lines[5].contains("5ms"),
-        "末调用 server 用一级 └─ 收口：{lines:?}"
-    );
-    assert!(
-        lines[6].starts_with(text::agent::TREE_NESTED_LEAF_LEAF)
-            && lines[6].contains("codegraph_explore"),
-        "末调用 tool 缩进为二级叶子：{lines:?}"
+        !lines[1..=3].iter().any(|l| l.trim() == "│"),
+        "单行紧排不应插入 │ 空行：{lines:?}"
     );
     assert!(
         !text.contains("{\"count\""),

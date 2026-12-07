@@ -155,22 +155,19 @@ fn rows_and_draw_agree_for_every_width_and_state() {
 
 #[test]
 fn running_command_card_shows_only_the_command_and_guide() {
-    // 长任务：命令 + 一行引导；输出一律不进消息列表（完整日志在面板里）。
+    // 长任务：命令 + 独立叶子引导；输出一律不进消息列表（完整日志在面板里）。
     let output = "running 24 tests\ntest read::empty_file ... ok\ntest result: ok\n";
     let (text, _) = render(&running_command(output), 60, false);
-    assert!(text.contains("Run command"), "标题动词：{text}");
-    assert!(
-        text.contains("cargo test chat::tools"),
-        "命令在树体首行：{text}"
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "■ Run command");
+    assert_eq!(lines[1], "  ├─ $ cargo test chat::tools (running)");
+    assert_eq!(
+        lines[2],
+        format!("  └─ {}", crate::ui::text::agent::TASK_OPEN_GUIDE)
     );
-    assert!(text.contains("Running"), "状态文字必须可见：{text}");
     assert!(!text.contains("test result: ok"), "不渲染任何输出：{text}");
     assert!(!text.contains("cwd:"), "不再渲染 cwd：{text}");
-    assert!(
-        text.contains(crate::ui::text::agent::TASK_OPEN_GUIDE),
-        "末行给出打开面板的引导：{text}"
-    );
-    assert_eq!(text.lines().count(), 3, "标题 + 命令 + 引导续行：{text}");
+    assert_eq!(lines.len(), 3, "标题 + 命令 + 引导叶子：{text}");
 }
 
 #[test]
@@ -210,8 +207,10 @@ fn interaction_card_distinguishes_verbs_and_shows_the_saved_output() {
 
     let (send, _) = render(&interaction("", Some("yes\\n")), 60, false);
     assert!(send.contains("Send input"), "非空写是 Send input：{send}");
-    assert!(send.contains("yes\\n"), "输入预览显示在卡片上：{send}");
-    assert!(!send.contains("stdin:"), "不额外加 stdin 前缀：{send}");
+    assert!(
+        send.contains("stdin: yes\\n"),
+        "输入预览带 stdin: 前缀：{send}"
+    );
     for text in [read, send] {
         assert!(
             !text.contains(crate::ui::text::agent::TASK_OPEN_GUIDE),
@@ -302,48 +301,44 @@ fn failed_exit_is_visible_on_the_card() {
 }
 
 #[test]
-fn header_shows_status_inline_and_has_no_corner_details_marker() {
+fn header_is_clean_and_has_no_corner_details_marker() {
     let call = running_command("out\n");
     let (folded, _) = render(&call, 60, false);
-    // 状态紧贴动词、以 ` · ` 分隔（右上角已没有 [details]）。
     let title = folded.lines().next().unwrap_or("");
-    assert!(title.contains("Run command"), "{folded}");
-    assert!(title.contains("Running"), "状态在标题右侧：{folded}");
+    assert_eq!(title, "■ Run command");
+    assert!(
+        folded.contains("$ cargo test chat::tools (running)"),
+        "状态放在命令行括号内：{folded}"
+    );
     assert!(
         !folded.contains(text::agent::FILE_DIFF_COLLAPSE),
         "进程卡片没有展开态，不该出现 collapse：{folded}"
     );
-    // 极窄：状态整段丢弃，但方块与动词仍在（不挤掉动词）。
+    // 极窄：保留方块与动词。
     let (narrow, _) = render(&call, 14, false);
     assert!(narrow.contains('■'), "极窄保留方块：{narrow:?}");
     assert!(narrow.contains("Run"), "极窄保留动词：{narrow:?}");
-    assert!(
-        !narrow.lines().next().unwrap_or("").contains("Running"),
-        "极窄整段丢弃状态：{narrow:?}"
-    );
 }
 
 #[test]
-fn running_card_guide_is_not_wrapped_by_the_tree() {
-    // 运行中的树体：`└─` 只收口参数（命令），引导行用等宽空白对齐、不再被树干包围。
+fn running_card_guide_is_a_separate_leaf_node() {
     let call = running_command("line\n");
     let (text, _) = render(&call, 60, false);
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[0].starts_with('■'), "首行是标题：{text}");
     assert!(
-        lines[1].starts_with(text::agent::TREE_LEAF),
-        "命令是唯一节点：{text}"
+        lines[1].starts_with(text::agent::TREE_BRANCH),
+        "命令是分支节点：{text}"
     );
     assert!(
-        lines.last().is_some_and(|line| {
-            line.starts_with(text::agent::TREE_PAD) && line.contains(text::agent::TASK_OPEN_GUIDE)
-        }),
-        "引导是命令节点的续行：{text}"
+        lines[2].starts_with(text::agent::TREE_LEAF)
+            && lines[2].contains(text::agent::TASK_OPEN_GUIDE),
+        "引导是独立的末梢叶子节点：{text}"
     );
     assert_eq!(
         text.matches(text::agent::TREE_LEAF).count(),
         1,
-        "整张卡片只有一个收口：{text}"
+        "引导叶子收口：{text}"
     );
 }
 
@@ -357,17 +352,19 @@ fn command_prompt_marker_is_ascii_and_short() {
 // ===== 树形版式（`│` 中间行 + `└─` 收口）=====
 
 #[test]
-fn leaf_closes_the_params_block_and_output_is_not_wrapped() {
+fn leaf_closes_the_running_guide_node() {
     let output = "aaa\nbbb\nccc\nddd\n";
     let (text, _) = render(&running_command(output), 60, false);
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[0].starts_with('■'), "第 1 行是标题：{text}");
-    // 运行中命令是唯一节点，引导是它的续行。
     assert!(
-        lines[1].starts_with(text::agent::TREE_LEAF),
-        "命令是唯一节点：{text}"
+        lines[1].starts_with(text::agent::TREE_BRANCH),
+        "运行中命令是分支节点：{text}"
     );
-    // 输出也走同一棵树：每行都有等宽前缀，最后一行收口。
+    assert!(
+        lines[2].starts_with(text::agent::TREE_LEAF),
+        "引导是收口节点：{text}"
+    );
     for line in &lines[1..] {
         assert!(
             [
@@ -470,7 +467,7 @@ fn interaction_card_keeps_the_command_and_saved_output_rows() {
         lines[command_line].starts_with(text::agent::TREE_BRANCH),
         "命令是中间节点：{text}"
     );
-    assert!(!text.contains("stdin:"), "stdin 预览不上卡片：{text}");
+    assert!(text.contains("stdin: yes\\n"), "stdin 预览带前缀：{text}");
     assert!(text.contains("new line"), "本次输出是调用结果：{text}");
     assert!(
         !text.contains(crate::ui::text::agent::TASK_OPEN_GUIDE),
@@ -533,21 +530,11 @@ fn empty_plan_also_closes_with_a_leaf() {
 }
 
 #[test]
-fn running_process_keeps_breathing_even_after_the_tool_settled() {
-    // 命令已经交回（工具 `completed`），但进程仍在后台跑：方块必须继续呼吸。
-    let mut call = running_command("out\n");
-    call.status = ToolStatus::Completed;
+fn running_process_keeps_breathing_only_while_call_status_is_running() {
+    // 颜色冻结（Q2）：`call.status == Completed` 后即便后台进程仍在跑，方块也恒静止绿色。
+    let mut settled = running_command("out\n");
+    settled.status = ToolStatus::Completed;
     let rect = Rect::new(0, 0, 60, 30);
-    let mut grid = Grid::new(rect);
-    let mut row_index = 0usize;
-    draw(&mut grid, rect, 0, &mut row_index, &call, 0, folds(false));
-    let filled = grid.cell(rect.x, rect.y);
-    assert_eq!(
-        filled.ch,
-        text::agent::STEP_MARK_FILLED,
-        "运行中的进程在第一相位是实心方块"
-    );
-    // 第二相位翻空心：仍在跑 → 继续呼吸。
     let mut grid = Grid::new(rect);
     let mut row_index = 0usize;
     draw(
@@ -555,14 +542,33 @@ fn running_process_keeps_breathing_even_after_the_tool_settled() {
         rect,
         0,
         &mut row_index,
-        &call,
+        &settled,
+        text::agent::STEP_BREATH_TICKS,
+        folds(false),
+    );
+    assert_eq!(
+        grid.cell(rect.x, rect.y).ch,
+        text::agent::STEP_MARK_FILLED,
+        "已结算的进程卡片即使后台仍在跑也必须静止实心"
+    );
+
+    // 只有工具本身处于 Running 时才随相位呼吸。
+    let running = running_command("out\n");
+    let mut grid = Grid::new(rect);
+    let mut row_index = 0usize;
+    draw(
+        &mut grid,
+        rect,
+        0,
+        &mut row_index,
+        &running,
         text::agent::STEP_BREATH_TICKS,
         folds(false),
     );
     assert_eq!(
         grid.cell(rect.x, rect.y).ch,
         text::agent::STEP_MARK_HOLLOW,
-        "运行中的进程跟随呼吸相位，不因工具已结算而静止"
+        "工具本身仍在运行中时跟随呼吸相位"
     );
 }
 
@@ -652,31 +658,40 @@ fn timeout_still_renders_the_red_failure_mark() {
 // ===== 消息列表不再显示运行时长（时长只在后台任务面板）=====
 
 #[test]
-fn running_card_shows_status_without_elapsed_time() {
-    // 用户要求：移除消息列表里的时长，只留状态词；时长改由后台任务面板定时刷新。
+fn running_card_shows_running_without_elapsed_time() {
     let call = running_command("out\n");
     let (text, _) = render(&call, 80, false);
     assert!(
-        text.lines().next().unwrap_or("").contains("Running"),
-        "状态在标题右侧：{text}"
+        text.contains("$ cargo test chat::tools (running)"),
+        "运行中在命令行括号内显示 (running)：{text}"
     );
-    assert!(!text.contains("Running ·"), "状态后不得再跟时长：{text}");
     assert!(!text.contains("12s"), "运行中不出现时长：{text}");
 }
 
 #[test]
-fn finished_card_shows_exit_code_without_elapsed_time() {
+fn finished_card_shows_exit_code_and_duration_in_command_parentheses() {
     let mut call = running_command("out\n");
+    call.status = ToolStatus::Completed;
     let Some(ToolDetailView::Command(view)) = call.detail.as_deref_mut() else {
         panic!("expected command view");
     };
     view.state = ProcessStateView::Exited { code: Some(0) };
-    view.started_at_ms = Some(1);
-    view.ended_at_ms = Some(200_000);
+    view.duration_ms = Some(241);
     let (text, _) = render(&call, 80, false);
-    assert!(text.contains("Exited 0"), "终态显示退出码：{text}");
-    assert!(!text.contains("Exited 0 ·"), "退出码后不得跟时长：{text}");
-    assert!(!text.contains("3m 19s"), "不应出现时长：{text}");
+    assert!(
+        text.contains("$ cargo test chat::tools (exit 0, 241ms)"),
+        "终态括号显示退出码与耗时：{text}"
+    );
+
+    let Some(ToolDetailView::Command(view)) = call.detail.as_deref_mut() else {
+        panic!("expected command view");
+    };
+    view.duration_ms = None;
+    let (no_dur, _) = render(&call, 80, false);
+    assert!(
+        no_dur.contains("$ cargo test chat::tools (exit 0)"),
+        "{no_dur}"
+    );
 }
 
 // ===== 末尾展开/收起行的宽度让位（整项丢弃，不截半段）=====
@@ -697,12 +712,149 @@ fn finished_process_card_has_no_guide_and_no_ellipsis() {
         !text.lines().any(|line| line.trim_end().ends_with(" open")),
         "{text}"
     );
+    assert!(text.contains("(exit 0)"), "{text}");
     assert!(text.contains("out"), "终态保留输出预览：{text}");
     assert!(
         text.lines().last().is_some_and(|line| {
             line.starts_with(text::agent::TREE_LEAF) || line.starts_with(text::agent::TREE_PAD)
         }),
         "输出走同一棵树并收口：{text}"
+    );
+}
+
+#[test]
+fn failed_and_interrupted_commands_with_or_without_detail_show_inline_error() {
+    // detail == Some(Command) with Failed + error
+    let failed_with_detail = exited_command(1, ToolStatus::Failed, Some("permission denied"));
+    let (rendered, grid_rect) = {
+        let h = rows(&failed_with_detail, 80, folds(false)).max(1) as u16;
+        let rect = Rect::new(0, 0, 80, h);
+        let mut grid = Grid::new(rect);
+        let mut row = 0;
+        draw(
+            &mut grid,
+            rect,
+            0,
+            &mut row,
+            &failed_with_detail,
+            0,
+            folds(false),
+        );
+        assert_eq!(row, usize::from(h));
+        (grid, rect)
+    };
+    assert_eq!(rendered.cell(0, 0).style.fg, style::agent_fail().fg);
+    let text = grid_text(&rendered, grid_rect);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0].trim_end(), "■ Run command · failed");
+    assert_eq!(
+        lines[1].trim_end(),
+        "  ├─ $ cargo test chat::tools — permission denied"
+    );
+
+    // detail == None with Failed + error (routed through file_summary fallback)
+    let no_detail = ToolCallView {
+        call_id: "call-no-detail".into(),
+        name: "exec_command".into(),
+        position: 0,
+        arguments_json: r#"{"cmd":"cargo test --all"}"#.into(),
+        status: ToolStatus::Interrupted,
+        summary: None,
+        error: Some("user cancelled".into()),
+        result_json: None,
+        detail: None,
+        model_output: None,
+    };
+    let (nd_text, nd_rows) = render(&no_detail, 80, false);
+    assert_eq!(nd_rows, 2);
+    let nd_lines: Vec<&str> = nd_text.lines().collect();
+    assert_eq!(nd_lines[0], "■ Run command · interrupted");
+    assert_eq!(nd_lines[1], "  └─ $ cargo test --all — user cancelled");
+}
+
+#[test]
+fn merged_command_group_nests_live_guide_and_avoids_duplicate_status() {
+    use super::super::group::{self, GroupMode};
+    use crate::ui::main_content::lx::history::paint::GroupSlot;
+
+    let mut live = running_command("");
+    live.call_id = "cmd-live".into();
+    live.status = ToolStatus::Completed;
+    if let Some(ToolDetailView::Command(v)) = live.detail.as_deref_mut() {
+        v.command = "cargo watch".into();
+    }
+    let mut finished = running_command("ok\n");
+    finished.call_id = "cmd-done".into();
+    finished.status = ToolStatus::Completed;
+    if let Some(ToolDetailView::Command(v)) = finished.detail.as_deref_mut() {
+        v.command = "cargo test".into();
+        v.state = ProcessStateView::Exited { code: Some(0) };
+        v.duration_ms = Some(241);
+    }
+
+    let refs = [&live, &finished];
+    let width = 80u16;
+    let total_rows = 1usize
+        + refs
+            .iter()
+            .enumerate()
+            .map(|(index, call)| {
+                group::body_rows(
+                    call,
+                    width,
+                    folds(false),
+                    GroupSlot {
+                        index,
+                        count: refs.len(),
+                    },
+                )
+            })
+            .sum::<usize>();
+    let rect = Rect::new(0, 0, width, u16::try_from(total_rows).unwrap_or(u16::MAX));
+    let mut grid = Grid::new(rect);
+    let mut row_index = 0;
+    group::draw_group_header(
+        &mut grid,
+        rect,
+        0,
+        &mut row_index,
+        &refs,
+        refs.len(),
+        GroupMode::List,
+        0,
+        false,
+    );
+    for (index, call) in refs.iter().enumerate() {
+        group::draw_body_animated(
+            &mut grid,
+            rect,
+            0,
+            &mut row_index,
+            call,
+            GroupSlot {
+                index,
+                count: refs.len(),
+            },
+            0,
+            folds(false),
+            false,
+        );
+    }
+    assert_eq!(row_index, total_rows);
+    let rendered = grid_text(&grid, rect);
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(lines[0].trim_end(), "■ Run command · 2 calls");
+    assert_eq!(lines[1].trim_end(), "  ├─ $ cargo watch (running)");
+    assert_eq!(
+        lines[2].trim_end(),
+        format!("  │  └─ {}", text::agent::TASK_OPEN_GUIDE)
+    );
+    assert_eq!(lines[3].trim_end(), "  │");
+    assert_eq!(lines[4].trim_end(), "  └─ $ cargo test (exit 0, 241ms)");
+    assert_eq!(lines[5].trim_end(), "     └─ ok");
+    assert!(
+        !rendered.contains("Exited 0"),
+        "不再出现重复 Exited 0：{rendered}"
     );
 }
 

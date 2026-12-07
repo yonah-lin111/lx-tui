@@ -140,6 +140,26 @@ fn failed_reason_truncates_to_one_line() {
         "至少保留错误开头：{expanded:?}"
     );
     assert_eq!(expanded.lines().count(), 1, "展开也不折行：{expanded:?}");
+
+    // 含路径的长错误同样保持单行不折行。
+    let with_path = tool_call(
+        "read",
+        ToolStatus::Failed,
+        Some(ToolSummary {
+            path: Some("src/ui/style.rs".into()),
+            ..ToolSummary::default()
+        }),
+        Some(&long),
+    );
+    for width in [20u16, 40, 80] {
+        let (painted, _) = render_row(&with_path, width);
+        let detail = painted.split_once('\n').map(|(_, rest)| rest).unwrap_or("");
+        assert_eq!(detail.lines().count(), 1, "宽 {width}: {detail:?}");
+        assert!(
+            detail.width() <= usize::from(width),
+            "宽 {width}: {detail:?}"
+        );
+    }
 }
 
 // ===== 4. 行数与几何不变量 =====
@@ -209,9 +229,10 @@ fn settled_search_falls_back_to_arguments_for_its_scope() {
     );
     call.arguments_json = r#"{"pattern":"fn render","path":"src/ui"}"#.into();
     let header = header_text(&call, 80);
-    assert!(header.contains("5 matches"), "{header}");
+    assert_eq!(header, "■ Search");
     let painted = detail_expanded_flat(&call, 80);
     assert!(painted.contains("src/ui"), "搜索范围回退显示：{painted}");
+    assert!(painted.contains("5 matches"), "命中数放树体首行：{painted}");
     assert!(
         painted.contains(&text::agent::pattern_label("fn render")),
         "搜索模式必须显示：{painted}"
@@ -416,13 +437,21 @@ fn lead_marker_identifies_the_state_at_any_width() {
     );
     assert_eq!(
         grid.cell(0, 0).style,
-        style::chat_tool_verb(),
-        "取消方块必须与工具动词同色"
+        style::muted(),
+        "取消方块必须使用 muted 语义色"
+    );
+    assert!(
+        header_line_of(&painted).contains(text::LX_CHAT_TOOL_CANCELLED),
+        "取消态标题带 · cancelled：{painted}"
     );
     assert!(
         detail_expanded_flat(&cancelled, 80).contains(text::LX_CHAT_TOOL_CANCELLED),
-        "取消由详情行区分"
+        "取消也在详情行可见"
     );
+}
+
+fn header_line_of(painted: &str) -> &str {
+    painted.lines().next().unwrap_or("")
 }
 
 /// 详情行内容不随 loading 帧变化（只有标题行的方块在呼吸）。
