@@ -213,13 +213,13 @@ if let PromptPageId::Saved(page_id) = page.id
 - `src/event/tests/cleanup.rs`（字段名适配）
 - `src/app/update/agent_worktree/tests.rs`（字段名适配）
 
-- [ ] **5.1** `src/app/state/interaction.rs:198-206`：将 `PendingPromptTitle.workspace_cwd` 改为 `pub workspace_key: Option<PathBuf>`，更新注释说明其为持久化键（本地 `cwd` 或远程 `remote://<host_id>`）。
-- [ ] **5.2** `src/app/update/chat/title.rs`：
+- [x] **5.1** `src/app/state/interaction.rs:198-206`：将 `PendingPromptTitle.workspace_cwd` 改为 `pub workspace_key: Option<PathBuf>`，更新注释说明其为持久化键（本地 `cwd` 或远程 `remote://<host_id>`）。
+- [x] **5.2** `src/app/update/chat/title.rs`：
   - `flush_prompt_title_action`（L167-170, L196, L217）：读取 `ws.persistence_key().map(std::path::Path::to_path_buf)`；
   - `resolve_target_workspace`（L345-358）：按 `ws.persistence_key() == Some(expected_key.as_path())` 匹配；
   - `update_background_page_title`（L444-461）：读取 `ws.persistence_key().map(std::path::Path::to_path_buf)` 推送 `Effect::SavePromptContent`。
-- [ ] **5.3** `src/app/update/agent_title.rs:653-667`：`is_pending_generated_placeholder` 改用 `pending.workspace_key.as_ref()` 对比 `ws.persistence_key() == Some(expected_key.as_path())`。
-- [ ] **5.4** 适配两处测试文件结构体字面量：`src/event/tests/cleanup.rs:221, 233, 450, 492` 与 `src/app/update/agent_worktree/tests.rs:798`。
+- [x] **5.3** `src/app/update/agent_title.rs:653-667`：`is_pending_generated_placeholder` 改用 `pending.workspace_key.as_ref()` 对比 `ws.persistence_key() == Some(expected_key.as_path())`。
+- [x] **5.4** 适配两处测试文件结构体字面量：`src/event/tests/cleanup.rs:221, 233` 与 `src/app/update/agent_worktree/tests.rs:798`。
 
 ---
 

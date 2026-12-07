@@ -795,7 +795,7 @@ fn p2_4_remaps_pending_indices_across_insert_drag_reorder_and_clears_pane_state(
         1,
         PendingPromptTitle {
             request_id: 1,
-            workspace_cwd: Some(PathBuf::from("/repo/.wt/a")),
+            workspace_key: Some(PathBuf::from("/repo/.wt/a")),
             workspace_index: 1,
             editing: PromptEditing::Item(11),
             page_id: PromptPageId::Saved(22),

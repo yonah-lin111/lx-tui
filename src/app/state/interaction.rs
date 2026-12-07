@@ -197,7 +197,8 @@ pub enum FocusedContainer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingPromptTitle {
     pub request_id: u64,
-    pub workspace_cwd: Option<PathBuf>,
+    /// 目标工作区的持久化键（本地为 `cwd`，远程为 `remote://<host_id>`）。
+    pub workspace_key: Option<PathBuf>,
     pub workspace_index: usize,
     pub editing: crate::app::prompt::PromptEditing,
     pub page_id: crate::app::prompt::PromptPageId,
