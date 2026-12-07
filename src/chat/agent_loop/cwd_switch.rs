@@ -129,7 +129,10 @@ where
     H: AgentHost,
     E: ToolExecutor,
 {
-    if call.name != "write" && call.name != "edit" {
+    if call.name != "write"
+        && call.name != "edit"
+        && call.name != crate::chat::tools::APPLY_PATCH_TOOL
+    {
         return PreWriteSwitchOutcome::Proceed;
     }
     // Guard 1：只读模式直接交给工具报 read-only，不触发工作目录切换审批。

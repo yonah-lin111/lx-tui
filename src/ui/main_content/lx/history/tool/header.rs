@@ -59,7 +59,7 @@ impl Kind {
         match name {
             "read" => Self::Read,
             "search" => Self::Search,
-            "edit" => Self::Edit,
+            "edit" | "apply_patch" => Self::Edit,
             "write" => Self::Write,
             _ => Self::Other,
         }

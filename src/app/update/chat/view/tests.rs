@@ -844,3 +844,34 @@ fn failed_subagent_and_web_search_error_records_do_not_synthesize_argument_detai
         Some(ToolDetailView::File(_))
     ));
 }
+
+#[test]
+fn reload_keeps_apply_patch_and_replace_edit_summaries_and_diffs() {
+    let replace_call = reloaded(
+        "edit",
+        r#"{"path":"src/main.rs","old_string":"old","new_string":"new"}"#,
+        r#"{"tool":"edit","changes":[{"path":"src/main.rs","added":1,"removed":1,"kind":"updated","diff":{"version":1,"status":"complete","simplified":false,"hunks":[{"lines":[{"kind":"removed","old_line":1,"new_line":null,"text":"old"},{"kind":"added","old_line":null,"new_line":1,"text":"new"}]}]}}],"partial":false}"#,
+    );
+    let replace_summary = replace_call.summary.expect("replace summary");
+    assert_eq!(replace_summary.path.as_deref(), Some("src/main.rs"));
+    assert_eq!(
+        (replace_summary.added, replace_summary.removed),
+        (Some(1), Some(1))
+    );
+    assert!(matches!(
+        replace_call.detail.as_deref(),
+        Some(ToolDetailView::File(_))
+    ));
+
+    let patch_call = reloaded(
+        "apply_patch",
+        r#"{"patch":"*** Begin Patch\n*** Update File: a.rs\n@@\n-x\n+y\n*** End Patch"}"#,
+        r#"{"tool":"edit","changes":[{"path":"a.rs","added":2,"removed":1,"kind":"updated"}],"partial":false}"#,
+    );
+    let patch_summary = patch_call.summary.expect("apply_patch summary");
+    assert_eq!(patch_summary.path.as_deref(), Some("a.rs"));
+    assert_eq!(
+        (patch_summary.added, patch_summary.removed),
+        (Some(2), Some(1))
+    );
+}

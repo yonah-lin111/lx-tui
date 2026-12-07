@@ -554,4 +554,36 @@ fn extract_and_relocate_write_or_edit_arguments_keep_physical_targets_aligned() 
     assert!(extract_write_or_edit_targets("write", &parent_escape, &old_cwd).is_none());
     assert!(extract_write_or_edit_targets("write", r#"{"path":"a"}"#, &old_cwd).is_none());
     assert!(extract_write_or_edit_targets("read", &write_args, &old_cwd).is_none());
+
+    // 4. edit 精确替换模式（path + old_string + new_string）与 apply_patch（patch）重定位
+    let replace_args = serde_json::json!({
+        "path": ".worktrees/fix/src/app.rs",
+        "old_string": "fn main() {}",
+        "new_string": "fn main() { println!(\"hi\"); }",
+        "replace_all": false,
+        "read_version": "rv-1"
+    })
+    .to_string();
+    let replace_targets =
+        extract_write_or_edit_targets("edit", &replace_args, &old_cwd).expect("replace targets");
+    assert_eq!(
+        replace_targets,
+        vec![old_cwd.join(".worktrees/fix/src/app.rs")]
+    );
+    let relocated_replace =
+        relocate_write_or_edit_arguments("edit", &replace_args, &old_cwd, &new_cwd)
+            .expect("relocated replace");
+    let replace_val: serde_json::Value = serde_json::from_str(&relocated_replace).expect("json");
+    assert_eq!(replace_val["path"], "src/app.rs");
+    assert_eq!(replace_val["old_string"], "fn main() {}");
+    assert_eq!(replace_val["read_version"], "rv-1");
+
+    let patch_targets = extract_write_or_edit_targets("apply_patch", &edit_args, &old_cwd)
+        .expect("apply_patch targets");
+    assert_eq!(patch_targets, edit_targets);
+    let relocated_apply_patch =
+        relocate_write_or_edit_arguments("apply_patch", &edit_args, &old_cwd, &new_cwd)
+            .expect("relocated apply_patch");
+    let apply_val: serde_json::Value = serde_json::from_str(&relocated_apply_patch).expect("json");
+    assert_eq!(apply_val["read_versions"]["src/old.rs"], "ver-old");
 }

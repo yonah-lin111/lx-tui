@@ -288,17 +288,19 @@ pub(super) fn start_stream(
         });
         let tool_decls = if is_hybrid {
             assembled.request.purpose = crate::chat::events::RequestPurpose::HybridChat;
-            crate::chat::tools::turn_tools_with_hybrid(
+            crate::chat::tools::turn_tools_with_hybrid_for_model(
                 crate::chat::agent::ToolSurface::HybridMain,
                 &mcp_snapshot,
                 Some(&effective_subagents),
                 &external_catalog,
+                Some((&frozen.provider, &frozen.model)),
             )
         } else {
-            crate::chat::tools::turn_tools_with_subagents(
+            crate::chat::tools::turn_tools_with_subagents_for_model(
                 crate::chat::agent::ToolSurface::Main,
                 &mcp_snapshot,
                 Some(&effective_subagents),
+                Some((&frozen.provider, &frozen.model)),
             )
         };
         assembled.request.tools = std::sync::Arc::new(tool_decls);

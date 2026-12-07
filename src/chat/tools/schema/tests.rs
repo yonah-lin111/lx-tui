@@ -230,22 +230,46 @@ fn read_schema_documents_one_based_offset() {
 }
 
 #[test]
-fn edit_schema_has_patch_and_read_versions() {
+fn edit_schema_has_replace_fields_and_apply_patch_has_patch_fields() {
     let edit = available_tools()
         .iter()
         .find(|spec| spec.name == "edit")
         .expect("edit");
     let parameters = edit.parameters();
     let properties = parameters["properties"].as_object().expect("properties");
-    // `read_versions` 是读后版本保护的唯一入口：字符串映射，不能是数组/数字。
-    assert_eq!(properties.len(), 2);
-    assert!(properties.contains_key("patch"));
-    assert!(properties.contains_key("read_versions"));
+    assert_eq!(properties.len(), 5);
+    for key in [
+        "path",
+        "old_string",
+        "new_string",
+        "replace_all",
+        "read_version",
+    ] {
+        assert!(properties.contains_key(key), "missing {key}");
+    }
     assert_eq!(
-        parameters["properties"]["read_versions"]["additionalProperties"],
+        parameters["required"],
+        serde_json::json!(["path", "old_string", "new_string"])
+    );
+    assert_eq!(parameters["additionalProperties"], false);
+
+    let patch = apply_patch_spec();
+    assert_eq!(patch.name, "apply_patch");
+    assert!(patch.description.contains("*** Begin Patch"));
+    assert!(patch.description.contains("unified diff"));
+    let patch_params = patch.parameters();
+    let patch_props = patch_params["properties"]
+        .as_object()
+        .expect("apply_patch properties");
+    assert_eq!(patch_props.len(), 2);
+    assert!(patch_props.contains_key("patch"));
+    assert!(patch_props.contains_key("read_versions"));
+    assert_eq!(
+        patch_params["properties"]["read_versions"]["additionalProperties"],
         serde_json::json!({"type": "string"})
     );
-    assert_eq!(parameters["required"], serde_json::json!(["patch"]));
+    assert_eq!(patch_params["required"], serde_json::json!(["patch"]));
+    assert_eq!(patch_params["additionalProperties"], false);
 }
 
 #[test]
@@ -581,7 +605,7 @@ fn change_directory_schema_is_strict_and_requires_non_empty_directory() {
 
 #[test]
 fn file_and_exec_schemas_refer_to_session_working_directory() {
-    for name in ["read", "search", "write", "exec_command"] {
+    for name in ["read", "search", "edit", "write", "exec_command"] {
         let spec = available_tools()
             .iter()
             .find(|spec| spec.name == name)
@@ -608,4 +632,76 @@ fn file_and_exec_schemas_refer_to_session_working_directory() {
         assert!(!path_desc.contains("frozen workspace"));
         assert!(path_desc.contains("session working directory"));
     }
+}
+
+#[test]
+fn uses_patch_edit_surface_routes_gpt5_and_codex_only() {
+    for (provider, model, expected) in [
+        (Some("google"), Some("gemini-4-neon"), false),
+        (Some("google"), Some("gemini-4-hydrogen"), false),
+        (Some("anthropic"), Some("claude-sonnet-4-5"), false),
+        (Some("deepseek"), Some("deepseek-chat"), false),
+        (Some("openai"), Some("gpt-4o"), false),
+        (Some("openai"), Some("gpt-5.4"), true),
+        (Some("openai"), Some("gpt-5-codex"), true),
+        (Some("openai-codex"), Some("gpt-5.1-codex-mini"), true),
+        (Some("openrouter"), Some("openai/gpt-5"), true),
+        (Some("openrouter"), Some("anthropic/claude-opus-4"), false),
+        (None, Some("gpt-5"), true),
+        (None, Some("codex-mini"), true),
+        (None, None, false),
+    ] {
+        assert_eq!(
+            uses_patch_edit_surface(provider, model),
+            expected,
+            "provider={provider:?}, model={model:?}"
+        );
+    }
+}
+
+#[test]
+fn model_aware_turn_tools_swap_edit_for_apply_patch_on_gpt5_and_codex() {
+    use crate::chat::agent::ToolSurface;
+    use crate::config::subagents::RoleCapabilities;
+
+    let snapshot = crate::mcp::McpToolSnapshot::default();
+
+    let gemini_main = turn_tools_with_subagents_for_model(
+        ToolSurface::Main,
+        &snapshot,
+        None,
+        Some(("google", "gemini-4-neon")),
+    );
+    assert!(gemini_main.iter().any(|d| d.name == "edit"));
+    assert!(!gemini_main.iter().any(|d| d.name == "apply_patch"));
+
+    let gpt5_main = turn_tools_with_subagents_for_model(
+        ToolSurface::Main,
+        &snapshot,
+        None,
+        Some(("openai", "gpt-5.4")),
+    );
+    assert!(!gpt5_main.iter().any(|d| d.name == "edit"));
+    assert!(gpt5_main.iter().any(|d| d.name == "apply_patch"));
+
+    let codex_exec = turn_tools_for_subagent_model(
+        ToolSurface::Executor,
+        RoleCapabilities::default(),
+        &snapshot,
+        None,
+        Some(("openai", "gpt-5-codex")),
+    );
+    assert!(!codex_exec.iter().any(|d| d.name == "edit"));
+    assert!(codex_exec.iter().any(|d| d.name == "apply_patch"));
+
+    // Explorer does not expose any edit tool regardless of model.
+    let codex_explorer = turn_tools_for_subagent_model(
+        ToolSurface::Explorer,
+        RoleCapabilities::default(),
+        &snapshot,
+        None,
+        Some(("openai", "gpt-5-codex")),
+    );
+    assert!(!codex_explorer.iter().any(|d| d.name == "edit"));
+    assert!(!codex_explorer.iter().any(|d| d.name == "apply_patch"));
 }

@@ -34,6 +34,8 @@ pub(crate) fn group_key(call: &ToolCallView) -> String {
             crate::chat::hybrid::HYBRID_TOOL_NAME,
             display_verb(call)
         )
+    } else if matches!(call.name.as_str(), "edit" | "apply_patch") {
+        "edit".to_string()
     } else {
         call.name.clone()
     }
@@ -499,7 +501,7 @@ fn aggregate_status(calls: &[&ToolCallView]) -> Option<String> {
 fn aggregate_metric(calls: &[&ToolCallView]) -> Option<String> {
     if calls
         .iter()
-        .all(|call| matches!(call.name.as_str(), "edit" | "write"))
+        .all(|call| matches!(call.name.as_str(), "edit" | "apply_patch" | "write"))
     {
         return edit_write_metric(calls);
     }
@@ -628,5 +630,24 @@ mod tests {
         let segs = group_header(&[&failed, &running], 2, GroupMode::List, 80, 0, false);
         assert_eq!(segs[0].style, style::chat_step_mark_alive());
         assert_eq!(segs[1].style, style::chat_tool_verb_running());
+    }
+
+    #[test]
+    fn apply_patch_matches_edit_group_key_verb_and_metric() {
+        let mut edit = call_named("edit");
+        edit.summary = Some(Box::new(crate::app::state::ToolSummary {
+            added: Some(2),
+            removed: Some(1),
+            ..Default::default()
+        }));
+        let mut patch = call_named("apply_patch");
+        patch.summary = Some(Box::new(crate::app::state::ToolSummary {
+            added: Some(3),
+            removed: Some(2),
+            ..Default::default()
+        }));
+        assert_eq!(group_key(&patch), group_key(&edit));
+        assert_eq!(display_verb(&patch), text::agent::VERB_TOOL_EDIT);
+        assert_eq!(aggregate_metric(&[&edit, &patch]).as_deref(), Some("+5 -3"));
     }
 }

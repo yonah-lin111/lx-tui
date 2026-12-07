@@ -1080,3 +1080,49 @@ fn unordered_fallback_preserves_declaration_order_for_multiple_tail_appends() {
         "FIRST\nsecond\nTHIRD\ntail_a\ntail_b1\ntail_b2\n"
     );
 }
+
+#[test]
+fn apply_patch_accepts_unified_diff_headers_and_disambiguates_via_line_hint() {
+    let fixture = Fixture::new("apply-patch-unified");
+    let mut lines: Vec<String> = (1..=100).map(|i| format!("line_{i}")).collect();
+    lines[9] = "    let val = 1;".into();
+    lines[76] = "    let val = 1;".into();
+    fixture.write("src/lib.rs", &format!("{}\n", lines.join("\n")));
+
+    let patch = wrapped(concat!(
+        "*** Update File: src/lib.rs\n",
+        "@@ -76,3 +76,3 @@ line_75\n",
+        " line_76\n",
+        "-    let val = 1;\n",
+        "+    let val = 99;",
+    ));
+    let result = execute(&fixture.ctx(), "apply_patch", &edit_args(&patch));
+    let changes = expect_changes(&result);
+    assert_eq!(changes.len(), 1);
+    let updated = fixture.read("src/lib.rs");
+    let updated_lines: Vec<&str> = updated.lines().collect();
+    assert_eq!(updated_lines[9], "    let val = 1;");
+    assert_eq!(updated_lines[76], "    let val = 99;");
+}
+
+#[test]
+fn apply_patch_end_to_end_uses_line_hint_when_identical_block_repeats_far_away() {
+    let fixture = Fixture::new("apply-patch-hint-disambig");
+    let mut lines: Vec<String> = (1..=100).map(|i| format!("row_{i}")).collect();
+    lines[11] = "return Err(err);".into();
+    lines[81] = "return Err(err);".into();
+    fixture.write("a.rs", &format!("{}\n", lines.join("\n")));
+
+    let patch = wrapped(
+        "*** Update File: a.rs\n\
+         @@ -81,1 +81,1 @@\n\
+         -return Err(err);\n\
+         +return Ok(());",
+    );
+    let result = execute(&fixture.ctx(), "apply_patch", &edit_args(&patch));
+    expect_changes(&result);
+    let content = fixture.read("a.rs");
+    let out: Vec<&str> = content.lines().collect();
+    assert_eq!(out[11], "return Err(err);");
+    assert_eq!(out[81], "return Ok(());");
+}

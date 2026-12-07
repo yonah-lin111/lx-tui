@@ -55,13 +55,34 @@ fn schemas_are_strict_objects() {
         .find(|spec| spec.name == "edit")
         .expect("edit spec");
     let edit_parameters = edit.parameters();
-    let keys: Vec<&str> = edit_parameters["properties"]
+    let mut keys: Vec<&str> = edit_parameters["properties"]
         .as_object()
         .expect("edit properties")
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(keys, vec!["patch", "read_versions"]);
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        vec![
+            "new_string",
+            "old_string",
+            "path",
+            "read_version",
+            "replace_all"
+        ]
+    );
+    let patch_spec = apply_patch_spec();
+    let patch_params = patch_spec.parameters();
+    assert_eq!(patch_params["additionalProperties"], false);
+    let mut patch_keys: Vec<&str> = patch_params["properties"]
+        .as_object()
+        .expect("apply_patch properties")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    patch_keys.sort_unstable();
+    assert_eq!(patch_keys, vec!["patch", "read_versions"]);
     // read 的 offset 必须写明 1-based。
     let read = available_tools()
         .iter()
@@ -473,6 +494,12 @@ fn schema_declarations_match_execution_layer_validation() {
             );
         }
     }
+    let patch_res = execute(&ctx, "apply_patch", r#"{"__undeclared_field__":1}"#);
+    assert_eq!(
+        expect_failure(&patch_res),
+        ToolErrorCode::InvalidArguments,
+        "apply_patch must reject undeclared field"
+    );
 }
 
 /// 并行白名单必须是内置工具名的子集。
@@ -492,6 +519,7 @@ fn parallel_safe_tools_are_exactly_the_read_only_builtins() {
     );
     for name in [
         "edit",
+        "apply_patch",
         "write",
         "exec_command",
         "write_stdin",

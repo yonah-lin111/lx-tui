@@ -75,10 +75,10 @@
 ## Phase 3：需求二 —— 模型族自适应编辑工具（`edit` 精确/宽容替换 + `apply_patch` 加固）
 
 ### 3.1 新增最接近片段诊断与精确/宽容替换引擎
-- [ ] 新建 `src/chat/tools/edit/diagnostics.rs`（约 140 行）：
+- [x] 新建 `src/chat/tools/edit/diagnostics.rs`（约 140 行）：
   - 实现 `format_closest_mismatch(lines: &[String], expected: &[String], target: &Path) -> Option<String>`：基于归一化行匹配率（阈值 `>= 0.4`）在目标文件中定位最接近片段，输出最多 12 行带真实 1-based 行号的源码预览（单行截断 160 字符）。
   - 实现 `format_multi_match_preview(lines: &[String], hits: &[usize]) -> String`：为多处命中返回每处起始行号与 1 行代码预览。
-- [ ] 新建 `src/chat/tools/edit/replace.rs`（约 320 行）：
+- [x] 新建 `src/chat/tools/edit/replace.rs`（约 320 行）：
   - 实现 `pub(super) fn run_replace(ctx: &ToolContext<'_>, args: &Args) -> ToolExecutionResult`：
     - 校验参数：`path`（非空）、`old_string`（非空）、`new_string`（必填，与 `old_string` 相同返回 `NoChanges`）、`replace_all`（可选 bool，默认 `false`）、`read_version`（可选 string）；
     - 路径解析、符号链接 `write_target`、`sandbox_gate::ensure_writable`、`ReadRegistry`（未读/外部已变报 `StaleRead`）、`lock::with_path_locks`、`mutation::lock_external`、`ensure_single_link`；
@@ -88,36 +88,36 @@
     - 保留原文件 `bom`、`newline`（CRLF/LF）与 `trailing_newline`，经 `mutation::capture` + `write_file_atomic` 原子落盘，刷新 `ReadRegistry`，生成 `FileChange` 与 unified diff。
 
 ### 3.2 加固 `patch.rs` 与 `edit/locate.rs`
-- [ ] 修改 `src/chat/tools/patch.rs`（当前 418 行）：
+- [x] 修改 `src/chat/tools/patch.rs`（当前 418 行）：
   - `Block` 增加 `pub line_hint: Option<usize>`；
   - 实现 `parse_hunk_header(rest: &str) -> (Option<String>, Option<usize>)` 与 `parse_unified_old_start`：无缝兼容 `@@ -a,b +c,d @@` 及 `@@ -a,b +c,d @@ fn foo()`，提取 `old_start - 1` 作为 `line_hint`，仅将闭合 `@@` 后的真实代码作为 `context`；
   - `parse()` 入口剥离常见外层 Markdown 代码围栏或 heredoc 包装；
   - `parse_update()` 忽略 `\ No newline at end of file` 及首个 `@@` 前的冗余 `---`/`+++` 行。
-- [ ] 修改 `src/chat/tools/edit/locate.rs`（当前 432 行）：
+- [x] 修改 `src/chat/tools/edit/locate.rs`（当前 432 行）：
   - 多处命中时（`hits.len() > 1`）若存在 `block.line_hint`，使用安全邻近窗口（`LINE_HINT_DISAMBIGUATION_WINDOW = 30`：窗口内唯一候选，或最近 `<= 5` 行且次近 `> 30` 行）消歧，否则拒绝修改并附带 `format_multi_match_preview`；
   - `context_mismatch` 报错调用 `diagnostics::format_closest_mismatch` 附加目标文件真实最接近代码片段。
 
 ### 3.3 工具注册、模型族路由、`cwd_switch` 与 UI 兼容
-- [ ] 修改 `src/chat/tools/edit.rs`（当前 697 行）：
+- [x] 修改 `src/chat/tools/edit.rs`（当前 697 行）：
   - 声明 `mod diagnostics;`、`mod replace;`；
   - `run(ctx, raw_args)` 检测入参：若存在 `old_string`/`new_string`（或无 `patch` 键）走 `replace::run_replace`，若存在 `patch` 键走 `run_patch`（保证历史/测试兼容）；新增 `pub(crate) fn run_patch(ctx, raw_args)` 供 `apply_patch` 直接分派。
-- [ ] 修改 `src/chat/tools/mod.rs`、`src/chat/tools/types.rs`、`src/chat/tools/schema.rs`：
+- [x] 修改 `src/chat/tools/mod.rs`、`src/chat/tools/types.rs`、`src/chat/tools/schema.rs`：
   - 注册 `"apply_patch"` 工具（`ToolKind::Edit` / 非只读 / 非并行安全）；
   - 新增 `uses_patch_edit_surface(provider: Option<&str>, model_id: Option<&str>) -> bool`；
   - 新增 `edit_replace_spec()` 与 `apply_patch_spec()`（全英文清晰说明，含最小示例）；
   - 主会话与子代理装配工具列表时传入当前有效 `(provider, model_id)`：GPT-5/Codex 家族暴露 `apply_patch`，Gemini/Claude/DeepSeek 等其他模型暴露 `edit`（精确/宽容替换）。
-- [ ] 修改 `src/chat/tools/cwd.rs`、`src/chat/agent_loop/cwd_switch.rs`、`src/app/update/chat/view.rs`、`src/ui/main_content/lx/history/tool/file_diff.rs`、`group.rs`：
+- [x] 修改 `src/chat/tools/cwd.rs`、`src/chat/agent_loop/cwd_switch.rs`、`src/app/update/chat/view.rs`、`src/ui/main_content/lx/history/tool/file_diff.rs`、`group.rs`：
   - `extract_write_or_edit_targets` / `relocate_write_or_edit_arguments` 同时支持 `edit(path, ...)`、`edit(patch)`、`apply_patch(patch)`；
   - UI 工具详情解析与 diff 卡片将 `"apply_patch"` 同等识别为 `Edit`（支持 diff 卡片与合并分组）。
-- [ ] 核查 `src/chat/prompt.rs`（`LX_SYSTEM_PROMPT`）和 `src/chat/agent/prompts.rs`（`EXECUTOR_PROMPT`）：关于编辑工具的表述保持对 `edit` / `apply_patch` 均准确适用。
+- [x] 核查 `src/chat/prompt.rs`（`LX_SYSTEM_PROMPT`）和 `src/chat/agent/prompts.rs`（`EXECUTOR_PROMPT`）：关于编辑工具的表述保持对 `edit` / `apply_patch` 均准确适用。
 
 ### 3.4 Phase 3 单元测试与验证
-- [ ] 新增并补充测试（`src/chat/tools/edit/` 与 `src/chat/tools/tests/`）：
+- [x] 新增并补充测试（`src/chat/tools/edit/` 与 `src/chat/tools/tests/`）：
   - `replace.rs`：Exact / Unicode 引号破折号 / 行尾空白 / `replace_all: true` / 多处命中拒绝 + 预览 / 0 命中返回最接近源码片段 / CRLF+BOM 保留 / `StaleRead` 校验；
   - `patch.rs` & `locate.rs`：`@@ -1,11 +1,10 @@`、`@@ -76,6 +76,9 @@ fn foo()`、`\ No newline at end of file`、`---`/`+++`、围栏包裹、`line_hint` 安全消歧与越界拒绝、最接近源码片段诊断；
   - `schema.rs`：`uses_patch_edit_surface` 覆盖 `google/gemini-4-neon`、`anthropic/claude-*`、`deepseek/*`（→ `edit`）与 `openai/gpt-5.4`、`openai/gpt-5-codex`（→ `apply_patch`）；
   - `cwd_switch`：覆盖 `edit(path, old_string, new_string)` 与 `apply_patch(patch)` 自动切目录与路径重定位。
-- [ ] 运行定向验证：`cargo test --lib -- chat::tools::edit chat::tools::patch chat::tools::schema chat::tools::cwd`
+- [x] 运行定向验证：`cargo test --lib -- chat::tools::edit chat::tools::patch chat::tools::schema chat::tools::cwd`
 
 ---
 

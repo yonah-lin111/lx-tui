@@ -69,15 +69,18 @@ pub use read_version::{
     require_read_version as require_version,
 };
 pub use schema::{
-    available_tools, builtin_tools, builtin_tools_with_subagents, resource_tools, tools_for,
-    turn_tools, turn_tools_for_btw, turn_tools_for_subagent, turn_tools_with_hybrid,
-    turn_tools_with_subagents,
+    apply_patch_spec, available_tools, builtin_tools, builtin_tools_for_model,
+    builtin_tools_with_subagents, edit_replace_spec, resource_tools, tools_for, turn_tools,
+    turn_tools_for_btw, turn_tools_for_subagent, turn_tools_for_subagent_model,
+    turn_tools_with_hybrid, turn_tools_with_hybrid_for_model, turn_tools_with_subagents,
+    turn_tools_with_subagents_for_model, uses_patch_edit_surface,
 };
 pub use subagent::{build_spawn_role_guidance, enrich_spawn_tool_decl};
 pub use types::{
-    ArchivedImage, FileChange, FileChangeKind, McpToolResult, PARALLEL_SAFE_TOOL_NAMES, ReadKind,
-    SUBAGENT_TOOL_NAMES, SearchMatch, TOOL_NAMES, ToolContext, ToolDecl, ToolErrorCode,
-    ToolExecutionResult, ToolFailure, ToolResultPublic, ToolSpec, ToolSummary, is_parallel_safe,
+    APPLY_PATCH_TOOL, ArchivedImage, FileChange, FileChangeKind, McpToolResult,
+    PARALLEL_SAFE_TOOL_NAMES, ReadKind, SUBAGENT_TOOL_NAMES, SearchMatch, TOOL_NAMES, ToolContext,
+    ToolDecl, ToolErrorCode, ToolExecutionResult, ToolFailure, ToolResultPublic, ToolSpec,
+    ToolSummary, is_edit_tool_name, is_parallel_safe,
 };
 pub use web_search::{
     SearchDepth, WEB_SEARCH_TOOL, WebSearchArgs, WebSearchProvider, WebSearchToolResult,
@@ -168,8 +171,9 @@ pub fn execute_with(
     match name {
         "read" => wrap(read::run(ctx, arguments_json)),
         "search" => wrap(search::run(ctx, arguments_json)),
-        // `edit` 自带已提交变更累积，失败时需把部分成功一并返回。
+        // `edit` / `apply_patch` 自带已提交变更累积，失败时需把部分成功一并返回。
         "edit" => edit::run_with(ctx, arguments_json, recorder),
+        "apply_patch" => edit::run_patch(ctx, arguments_json, recorder),
         "write" => write::run_with(ctx, arguments_json, recorder),
         "curr_time" => wrap(run_curr_time(ctx, arguments_json)),
         // 需要长期进程句柄/会话状态或经 agent loop host 分派（与控制工具同口径）：

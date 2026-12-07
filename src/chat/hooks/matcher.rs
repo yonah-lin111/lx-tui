@@ -181,6 +181,7 @@ pub fn tool_matcher_candidates(canonical_name: &str) -> Vec<&str> {
     match canonical_name {
         "exec_command" => names.extend(["Bash", "shell"]),
         "edit" => names.extend(["Edit", "apply_patch"]),
+        "apply_patch" => names.extend(["Edit", "edit"]),
         "write" => names.extend(["Write", "apply_patch"]),
         "read" => names.push("Read"),
         "search" => names.extend(["Grep", "Glob"]),
