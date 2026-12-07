@@ -344,8 +344,8 @@ impl Persistence {
         let recaps_changed = update::set_message_recaps(state, pane, &recaps);
         let usage_cards_changed = update::set_message_usage_cards(state, pane, &usage_cards);
         let hook_events_changed = update::set_hook_events(state, pane, &hook_events);
+        // 加载历史会话 / 重启恢复保持严格静默：不自动 drain 历史遗留的未投递子代理报告。
         // 会话视图建好之后再按进程记录校正（需要卡片已存在）。
-        let drains = update::request_report_drain_if_idle(state, pane);
         update::reconcile_process_records(state, pane, &processes)
             | changed
             | sandbox_rules_changed
@@ -361,6 +361,5 @@ impl Persistence {
             | usage_cards_changed
             | hook_events_changed
             | entry_changed
-            | drains
     }
 }

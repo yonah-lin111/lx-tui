@@ -16,14 +16,9 @@ use super::restore::{apply_image, raw_from_record, verify_identity};
 
 /// 启动入口：扫描并恢复所有可取得 guard 的会话。
 pub fn recover_startup(database: &Database) {
-    // 子 agent 先于普通会话恢复：运行中的子 turn 一律取消，绝不重跑。
-    match database.recover_running_subagents() {
-        Ok(recovered) if recovered > 0 => {
-            tracing::info!(recovered, "cancelled unfinished subagents");
-        }
-        Ok(_) => {}
-        Err(error) => tracing::warn!(%error, "recovering subagents failed"),
-    }
+    // 子 agent 先于普通会话恢复：逐个按 child session guard 隔离，绝不误杀其他存活进程，
+    // 并静默完结孤儿父会话上遗留的未投递旧报告（防止重启后或下一轮结束时幽灵触发）。
+    recover_subagents_and_stale_reports(database);
     let sessions = match database.sessions_needing_recovery() {
         Ok(sessions) => sessions,
         Err(error) => {
@@ -85,6 +80,99 @@ pub fn recover_startup(database: &Database) {
         Err(error) => tracing::warn!(%error, "recovering interrupted user shells failed"),
     }
     drop(guards);
+}
+
+/// 按跨进程 session 锁恢复孤儿 subagent，并静默完结孤儿父会话的历史未投递报告。
+fn recover_subagents_and_stale_reports(database: &Database) {
+    let pairs = match database.subagent_sessions_needing_recovery() {
+        Ok(pairs) => pairs,
+        Err(error) => {
+            tracing::warn!(%error, "scanning subagent sessions for recovery failed");
+            return;
+        }
+    };
+    let mut child_guards = Vec::new();
+    let mut guarded_children = Vec::new();
+    let mut parents_with_live_children = std::collections::HashSet::new();
+    for (parent_session_id, child_session_id) in pairs {
+        match crate::platform::try_lock_session(&child_session_id) {
+            Ok(Some(guard)) => {
+                child_guards.push(guard);
+                guarded_children.push(child_session_id);
+            }
+            Ok(None) => {
+                tracing::info!(
+                    %parent_session_id,
+                    %child_session_id,
+                    "skipping subagent recovery: child session is owned by another instance"
+                );
+                parents_with_live_children.insert(parent_session_id);
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    %parent_session_id,
+                    %child_session_id,
+                    "subagent session guard unavailable during recovery"
+                );
+                parents_with_live_children.insert(parent_session_id);
+            }
+        }
+    }
+    match database.recover_running_subagents_for(&guarded_children) {
+        Ok(recovered) if recovered > 0 => {
+            tracing::info!(recovered, "cancelled unfinished subagents");
+        }
+        Ok(_) => {}
+        Err(error) => tracing::warn!(%error, "recovering subagents failed"),
+    }
+
+    let mut parent_guards = Vec::new();
+    let mut guarded_parents = Vec::new();
+    match database.parent_sessions_with_pending_reports() {
+        Ok(parents) => {
+            for parent in parents {
+                if parents_with_live_children.contains(&parent) {
+                    tracing::info!(
+                        %parent,
+                        "skipping stale subagent report dismissal: parent has active child in another instance"
+                    );
+                    continue;
+                }
+                match crate::platform::try_lock_session(&parent) {
+                    Ok(Some(guard)) => {
+                        parent_guards.push(guard);
+                        guarded_parents.push(parent);
+                    }
+                    Ok(None) => {
+                        tracing::info!(
+                            %parent,
+                            "skipping stale subagent report dismissal: parent session is owned by another instance"
+                        );
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            %parent,
+                            "parent session guard unavailable during stale report dismissal"
+                        );
+                    }
+                }
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "scanning parent sessions with pending reports failed");
+        }
+    }
+    match database.dismiss_stale_pending_reports_for_parents(&guarded_parents) {
+        Ok(dismissed) if dismissed > 0 => {
+            tracing::info!(dismissed, "dismissed stale pending subagent reports");
+        }
+        Ok(_) => {}
+        Err(error) => tracing::warn!(%error, "dismissing stale pending subagent reports failed"),
+    }
+    drop(parent_guards);
+    drop(child_guards);
 }
 
 /// 单会话 journal：prepared mutation → 未完成操作 → scope 封口。

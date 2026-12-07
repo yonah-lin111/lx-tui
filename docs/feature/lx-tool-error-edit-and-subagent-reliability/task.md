@@ -50,25 +50,25 @@
 ## Phase 2：需求五 & 三（P0 底层修复）—— 跨进程锁保护启动恢复与重开严格静默
 
 ### 2.1 按跨进程 session 锁隔离 `recover_running_subagents`（根治多实例误杀）
-- [ ] 新建 `src/db/chat/subagent/recovery.rs`（并在 `src/db/chat/subagent.rs` 声明模块、迁出旧实现使 `subagent.rs` 净减行）：
+- [x] 新建 `src/db/chat/subagent/recovery.rs`（并在 `src/db/chat/subagent.rs` 声明模块、迁出旧实现使 `subagent.rs` 净减行）：
   - 实现 `Database::subagent_sessions_needing_recovery(&self) -> Result<Vec<(String, String)>>`：查询存在 `agent_subagent.status IN ('pending', 'running')`、子会话 `agent_message.status = 'streaming'`、或 `agent_subagent_input.status = 'running'` 的去重 `(parent_session_id, child_session_id)` 列表。
   - 实现 `Database::recover_running_subagents_for(&self, child_sessions: &[String]) -> Result<usize>`：单事务内仅更新 `child_session_id IN (...)` 对应的 `agent_subagent`（`→ cancelled`）、子会话 `agent_message`（`streaming → interrupted`）、以及对应 `agent_subagent_input`（`running → interrupted`，保留 `queued`）。
   - 实现 `Database::dismiss_stale_pending_reports_for_parents(&self, parent_sessions: &[String]) -> Result<usize>`：单事务内将已拿到父会话跨进程锁（即非运行中孤儿父会话）的历史未投递 `agent_subagent_report` 标为已静默完结（保留 `report_json` 供 UI 历史面板查阅，不再触发重启后幽灵自动续轮）。
-- [ ] 修改 `src/event/chat/rewind/recovery.rs`（当前 311 行）：
+- [x] 修改 `src/event/chat/rewind/recovery.rs`（当前 311 行）：
   - 重写 `recover_startup` 中 subagent 恢复段：先扫描 `subagent_sessions_needing_recovery()`，对每个 `child_session_id` 调用 `crate::platform::try_lock_session(&child_session_id)`，仅收集拿到锁的 `guarded_children` 执行 `recover_running_subagents_for(&guarded_children)`；拿不到锁（被另一存活进程持有）的记录 info 日志并严格跳过！
   - 对未锁定孤儿父会话同步执行 `dismiss_stale_pending_reports_for_parents`，防止历史残留报告在下次会话任意轮末幽灵触发。
 
 ### 2.2 加载历史会话严格静默（根治重开自动开跑）
-- [ ] 修改 `src/db/service/chat_load.rs`（当前 366 行）：
+- [x] 修改 `src/db/service/chat_load.rs`（当前 366 行）：
   - 移除第 348 行 `let drains = update::request_report_drain_if_idle(state, pane);` 及返回值中的 `| drains`，确保重启恢复或 `/resume` 加载任何历史会话时绝不自动发起模型回合。
-- [ ] 核查 `src/app/update/chat/tests.rs`、`src/app/update/chat/tests/pending_actions.rs` 等引用 `DrainSubagentReports` 的单测，确认仍覆盖“运行期子代理完成实时唤醒”，无误伤。
+- [x] 核查 `src/app/update/chat/tests.rs`、`src/app/update/chat/tests/pending_actions.rs` 等引用 `DrainSubagentReports` 的单测，确认仍覆盖“运行期子代理完成实时唤醒”，无误伤。
 
 ### 2.3 Phase 2 单元测试与验证
-- [ ] 新增测试（`src/event/chat/rewind/tests/` 或 `src/db/chat/subagent/tests/`）：
+- [x] 新增测试（`src/event/chat/rewind/tests/` 或 `src/db/chat/subagent/tests/`）：
   - 模拟存活进程持有 `child_session_id` 锁时，新进程运行 `recover_startup` **绝不**修改该运行中 subagent 及子消息的 DB 状态；
   - 无锁孤儿 subagent 正常被标为 `cancelled`/`interrupted`；
   - 加载含历史未投递报告的会话（`load_chat_session_into_pane`）不产生 `Effect::DrainSubagentReports`。
-- [ ] 运行定向验证：`cargo test --lib -- rewind::recovery db::chat::subagent chat_load`
+- [x] 运行定向验证：`cargo test --lib -- rewind::recovery db::chat::subagent chat_load`
 
 ---
 

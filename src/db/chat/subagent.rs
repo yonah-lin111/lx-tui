@@ -2,10 +2,12 @@
 //!
 //! 一个 subagent = 一个独立子会话（`source='subagent'`）挂到父会话；子会话的
 //! 消息/parts/tools 与普通会话同一套表，回看走 `load_chat_session`。
-//! 输入队列与有序输入项位于 [`queue`] 子模块；记录读取位于 [`record`]；报告批量投递位于 [`report`]。
+//! 输入队列与有序输入项位于 [`queue`] 子模块；记录读取位于 [`record`]；
+//! 报告批量投递位于 [`report`]；启动恢复位于 [`recovery`]。
 
 mod queue;
 mod record;
+mod recovery;
 mod report;
 pub use queue::{
     ClaimedSubagentTurn, EnqueuedInput, PersistedInputItem, SubagentInputRecord,
@@ -1015,33 +1017,6 @@ impl Database {
             |row| row.get(0),
         )?;
         Ok(usize::try_from(count).unwrap_or_default())
-    }
-
-    /// 启动恢复：running/pending → cancelled，子会话 streaming → interrupted，
-    /// 运行中的输入 → interrupted（保留 queued 输入不丢、不自动重跑）。
-    pub fn recover_running_subagents(&self) -> Result<usize> {
-        let now = now_ms();
-        let transaction = self.write_transaction()?;
-        let updated = transaction.execute(
-            r#"UPDATE agent_subagent
-               SET status = 'cancelled', completed_at_ms = ?1, updated_at_ms = ?1
-               WHERE status IN ('pending', 'running')"#,
-            params![now],
-        )?;
-        transaction.execute(
-            r#"UPDATE agent_message SET status = 'interrupted', completed_at_ms = ?1
-               WHERE status = 'streaming'
-                 AND session_id IN (SELECT child_session_id FROM agent_subagent)"#,
-            params![now],
-        )?;
-        transaction.execute(
-            r#"UPDATE agent_subagent_input
-               SET status = 'interrupted', completed_at_ms = ?1
-               WHERE status = 'running'"#,
-            params![now],
-        )?;
-        transaction.commit()?;
-        Ok(updated)
     }
 
     /// 关闭 idle/被终止子 agent：`agent_subagent` 置 `cancelled` 且标结汇报，

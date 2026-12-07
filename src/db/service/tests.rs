@@ -1,5 +1,6 @@
 //! 持久化服务单元测试：启动信任、效应执行与提示词树载入。
 
+mod chat_load;
 mod prompt_todo;
 
 use std::path::PathBuf;

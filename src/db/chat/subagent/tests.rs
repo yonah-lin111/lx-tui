@@ -1756,4 +1756,5 @@ fn list_changed_paths_for_turn_unions_steer_segments() {
 
 mod close;
 mod concurrency;
+mod recovery;
 mod rewind;
