@@ -874,7 +874,7 @@ where
                         return interrupted_turn(usage, billing, throughput);
                     }
                 }
-            } else if call.name == "write" || call.name == "edit" {
+            } else if call.name == "write" || crate::chat::tools::is_edit_tool_name(&call.name) {
                 let (res, note) = cwd_switch::execute_write_or_edit(
                     &mut host,
                     &mut context,

@@ -17,6 +17,7 @@ pub fn is_summary_collapsible_tool_name(name: &str) -> bool {
     !matches!(
         name,
         "edit"
+            | "apply_patch"
             | "write"
             | "ask"
             | "update_plan"

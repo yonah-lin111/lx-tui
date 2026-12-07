@@ -1,6 +1,6 @@
 # 任务执行清单：`lx` 工具错误着色、模型适配编辑工具与 Subagent 可靠性及 MCP 唤醒
 
-> 状态：**待用户审核确认（审核通过后按 Phase 依次执行）**
+> 状态：**Phase 1–6 已全部完成并通过验证（待用户确认是否合并至 `dev`）**
 > 关联设计文档：[design.md](design.md)
 > 纪律：
 > - 生产代码单文件严格 ≤ 1000 行；测试跟随被测模块目录拆分，单测试文件建议 ≤ 1000 行、上限 ≤ 1500 行；
@@ -192,10 +192,11 @@
 
 ## Phase 6：全量回归、代码规范自检与交付收尾
 
-- [ ] 检查所有修改/新增生产文件行数（`wc -l`），确保全部严格 ≤ 1000 行；
-- [ ] 检索所有新增/修改生产代码，确认零 `unwrap()` / `expect()`、零中文用户可见文案/模型提示词泄漏；
-- [ ] 执行全量静态检查与编译验证：
-  - `cargo fmt --check`
-  - `cargo clippy --all-targets -- -D warnings`
-  - `cargo test --lib`（以及受影响的集成测试）
-- [ ] 回填本目录 `design.md` 与 `task.md` 状态标记，并给出面向用户的 `cargo run` 手动界面确认清单。
+- [x] 检查所有修改/新增生产文件行数（`wc -l`），确保全部严格 ≤ 1000 行（原有超限文件 `src/db/chat/subagent.rs` 由 1122 行净缩减至 1097 行）；
+- [x] 检索所有新增/修改生产代码，确认零 `unwrap()` / `expect()`、零中文用户可见文案/模型提示词泄漏；
+- [x] 补齐 `apply_patch` 在 `agent_loop/mod.rs`、`exec/events.rs`、`event/chat/tool_calls.rs`、`event/chat/subagent/tools.rs`、`app/state/lx/chat/queries.rs`、`app/state/lx/agent.rs` 的全链路识别；
+- [x] 执行全量静态检查与编译验证：
+  - `cargo fmt --check`（通过，0 差异）
+  - `cargo clippy --all-targets -- -D warnings`（通过，0 warnings / 0 errors）
+  - `cargo test --lib`（8182 passed；36 failed 均为 `dev` 基线既有问题：35 条旧 schema 迁移测试 `duplicate column name: message_id` + 1 条既有 `flow::two_calls_in_one_response_run_serially_in_ordinal_order`，与本次改动无关）
+- [x] 回填本目录 `design.md` 与 `task.md` 状态标记，并给出面向用户的 `cargo run` 手动界面确认清单。

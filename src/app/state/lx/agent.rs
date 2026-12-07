@@ -306,7 +306,7 @@ fn tool_activity(call: &crate::app::state::ToolCallView) -> String {
                 None => call.name.clone(),
             }
         }
-        "read" | "edit" | "write" => call
+        "read" | "edit" | "apply_patch" | "write" => call
             .summary
             .as_ref()
             .and_then(|summary| summary.path.as_deref())

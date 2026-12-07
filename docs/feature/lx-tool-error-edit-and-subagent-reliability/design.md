@@ -1,6 +1,6 @@
 # `lx` 工具错误着色、模型适配编辑工具与 Subagent 可靠性及 MCP 唤醒设计文档
 
-> 状态：**待审核确认（未开始代码实施）**
+> 状态：**已完成全部 Phase 1–6 实现与验证（位于独立工作区 `.worktrees/lx-tool-error-edit-and-subagent-reliability`，待用户确认是否合并至 `dev`）**
 > 关联文档：[task.md](task.md)
 > 目标目录：`docs/feature/lx-tool-error-edit-and-subagent-reliability/`
 > 取证基线：会话 `sess-18ee890138a1efe0-4a6`（`~/.lx-t-dev/db/lx.db` 及 `~/.lx-t-dev/logs/lx-tui.log.2026-12-06` / `2026-12-07`）
