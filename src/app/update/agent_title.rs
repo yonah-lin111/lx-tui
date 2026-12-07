@@ -650,17 +650,17 @@ fn is_pending_generated_placeholder(
         {
             return false;
         }
-        let pending_ws = match pending.workspace_cwd.as_ref() {
-            Some(expected_cwd) => state
+        let pending_ws = match pending.workspace_key.as_ref() {
+            Some(expected_key) => state
                 .workspaces
                 .get(pending.workspace_index)
-                .is_some_and(|ws| ws.cwd.as_ref() == Some(expected_cwd))
+                .is_some_and(|ws| ws.persistence_key() == Some(expected_key.as_path()))
                 .then_some(pending.workspace_index)
                 .or_else(|| {
                     state
                         .workspaces
                         .iter()
-                        .position(|ws| ws.cwd.as_ref() == Some(expected_cwd))
+                        .position(|ws| ws.persistence_key() == Some(expected_key.as_path()))
                 }),
             None => (pending.workspace_index < state.workspaces.len())
                 .then_some(pending.workspace_index),

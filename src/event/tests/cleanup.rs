@@ -218,7 +218,7 @@ fn close_workspace_reindexes_pending_prompt_titles_and_emits_mcp_reconcile() {
         1,
         PendingPromptTitle {
             request_id: 1,
-            workspace_cwd: Some(PathBuf::from("/tmp/repo-a")),
+            workspace_key: Some(PathBuf::from("/tmp/repo-a")),
             workspace_index: 1,
             editing: PromptEditing::Item(10),
             page_id: PromptPageId::Saved(1),
@@ -230,7 +230,7 @@ fn close_workspace_reindexes_pending_prompt_titles_and_emits_mcp_reconcile() {
         2,
         PendingPromptTitle {
             request_id: 2,
-            workspace_cwd: Some(PathBuf::from("/tmp/repo-b")),
+            workspace_key: Some(PathBuf::from("/tmp/repo-b")),
             workspace_index: 2,
             editing: PromptEditing::Item(20),
             page_id: PromptPageId::Saved(2),

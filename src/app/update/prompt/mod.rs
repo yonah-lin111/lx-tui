@@ -203,14 +203,10 @@ pub fn apply_prompt_tree(
         state.selection = None;
         reload_editor_from_active_page(state, workspace);
     }
-    if let Some(cwd) = state
-        .workspaces
-        .get(workspace)
-        .and_then(|workspace| workspace.cwd.clone())
-    {
+    if let Some(workspace_key) = workspace_persistence_key(state, workspace) {
         for (id, page_id) in repairs {
             state.effects.push(Effect::SetActivePage {
-                workspace: cwd.clone(),
+                workspace: workspace_key.clone(),
                 id,
                 page_id,
             });
@@ -390,17 +386,20 @@ pub(super) fn clear_search_for(state: &mut AppState, workspace: usize) {
     }
 }
 
-/// 显示中工作区的 cwd。
-pub(super) fn displayed_workspace_cwd(state: &AppState) -> Option<std::path::PathBuf> {
-    workspace_cwd(state, state.prompt_workspace())
+/// 显示中工作区的持久化键（本地为 cwd，远程为 `remote://<host_id>`）。
+pub(super) fn displayed_workspace_key(state: &AppState) -> Option<std::path::PathBuf> {
+    workspace_persistence_key(state, state.prompt_workspace())
 }
 
-/// 指定工作区的 cwd。
-pub(super) fn workspace_cwd(state: &AppState, workspace: usize) -> Option<std::path::PathBuf> {
+/// 指定工作区的持久化键（本地为 cwd，远程为 `remote://<host_id>`）。
+pub(super) fn workspace_persistence_key(
+    state: &AppState,
+    workspace: usize,
+) -> Option<std::path::PathBuf> {
     state
         .workspaces
         .get(workspace)
-        .and_then(|workspace| workspace.cwd.clone())
+        .and_then(|workspace| workspace.persistence_key().map(Path::to_path_buf))
 }
 
 #[cfg(test)]

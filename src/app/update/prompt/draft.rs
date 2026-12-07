@@ -7,7 +7,7 @@ use crate::app::prompt::{PromptEditing, PromptTree};
 use crate::app::state::AppState;
 use crate::ui::text;
 
-use super::{clear_search_for, displayed_workspace_cwd, workspace_cwd};
+use super::{clear_search_for, displayed_workspace_key, workspace_persistence_key};
 
 /// 打开草稿保存的文件夹选择浮层；文件夹按树层级顺序列出（忽略折叠）；
 /// 名称预填默认名，列表末尾为“新建文件夹”动作行。
@@ -132,13 +132,13 @@ pub fn commit_new_node(state: &mut AppState) {
         crate::app::update::commit_new_doc_node(state, kind, name);
         return;
     }
-    let Some(cwd) = displayed_workspace_cwd(state) else {
+    let Some(workspace_key) = displayed_workspace_key(state) else {
         return;
     };
     match kind {
         NewNodeKind::Folder { parent_id } => {
             state.effects.push(Effect::CreateFolder {
-                workspace: cwd,
+                workspace: workspace_key,
                 parent_id,
                 name,
             });
@@ -147,7 +147,7 @@ pub fn commit_new_node(state: &mut AppState) {
             // 新条目须在未过滤列表中可见：先清搜索，保证服务端选中成功。
             clear_search_for(state, state.prompt_workspace());
             state.effects.push(Effect::CreatePrompt {
-                workspace: cwd,
+                workspace: workspace_key,
                 folder_id,
                 name,
             });
@@ -254,7 +254,7 @@ pub fn commit_save_draft(state: &mut AppState) {
 
 /// 把临时提示词登记为正式条目（连页写入指定文件夹）；成功后由服务移除该 temp。
 fn save_draft(state: &mut AppState, workspace: usize, folder_id: Option<i64>, name: String) {
-    let Some(cwd) = workspace_cwd(state, workspace) else {
+    let Some(workspace_key) = workspace_persistence_key(state, workspace) else {
         return;
     };
     let Some((pages, active)) = state
@@ -281,7 +281,7 @@ fn save_draft(state: &mut AppState, workspace: usize, folder_id: Option<i64>, na
         return;
     };
     state.effects.push(Effect::SaveDraft {
-        workspace: cwd,
+        workspace: workspace_key,
         folder_id,
         name,
         pages,

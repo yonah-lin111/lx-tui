@@ -164,10 +164,10 @@ pub fn flush_prompt_title_action(state: &mut AppState) -> bool {
                 return true;
             };
             let workspace_index = state.prompt_workspace();
-            let workspace_cwd = state
+            let workspace_key = state
                 .workspaces
                 .get(workspace_index)
-                .and_then(|ws| ws.cwd.clone());
+                .and_then(|ws| ws.persistence_key().map(std::path::Path::to_path_buf));
             let editing = state
                 .workspaces
                 .get(workspace_index)
@@ -193,7 +193,7 @@ pub fn flush_prompt_title_action(state: &mut AppState) -> bool {
                 .iter()
                 .filter(|(_, p)| {
                     p.workspace_index == workspace_index
-                        && p.workspace_cwd == workspace_cwd
+                        && p.workspace_key == workspace_key
                         && p.editing == editing
                         && p.page_id == page_id
                         && p.block_start_line == block_start_line
@@ -214,7 +214,7 @@ pub fn flush_prompt_title_action(state: &mut AppState) -> bool {
                 request_id,
                 PendingPromptTitle {
                     request_id,
-                    workspace_cwd,
+                    workspace_key,
                     workspace_index,
                     editing,
                     page_id,
@@ -341,22 +341,23 @@ fn resolve_target_workspace(
     workspace_index: usize,
     pending: Option<&PendingPromptTitle>,
 ) -> Option<usize> {
+    let target_index = pending.map_or(workspace_index, |p| p.workspace_index);
     if let Some(pending) = pending
-        && let Some(expected_cwd) = pending.workspace_cwd.as_ref()
+        && let Some(expected_key) = pending.workspace_key.as_ref()
     {
         if state
             .workspaces
-            .get(workspace_index)
-            .is_some_and(|ws| ws.cwd.as_ref() == Some(expected_cwd))
+            .get(target_index)
+            .is_some_and(|ws| ws.persistence_key() == Some(expected_key.as_path()))
         {
-            return Some(workspace_index);
+            return Some(target_index);
         }
         return state
             .workspaces
             .iter()
-            .position(|ws| ws.cwd.as_ref() == Some(expected_cwd));
+            .position(|ws| ws.persistence_key() == Some(expected_key.as_path()));
     }
-    (workspace_index < state.workspaces.len()).then_some(workspace_index)
+    (target_index < state.workspaces.len()).then_some(target_index)
 }
 
 fn workspace_targets_page(
@@ -389,8 +390,14 @@ fn update_background_page_title(
     block_start_line: usize,
     target_title: Option<&str>,
 ) -> bool {
-    let prompt_pane = state.prompt.id();
-    let revision = state.prompt.revision();
+    let (prompt_pane, revision) = state
+        .workspaces
+        .get(workspace_index)
+        .and_then(|ws| ws.prompt.as_ref())
+        .map_or_else(
+            || (state.prompt.id(), state.prompt.revision()),
+            |parked| (parked.editor.id(), parked.editor.revision()),
+        );
     match editing {
         PromptEditing::Temp(id) => {
             let Some(page) = state
@@ -441,10 +448,10 @@ fn update_background_page_title(
                 // 未保存的新页（`PromptPageId::Temp`）仅更新内存页树，不推送 DB 保存效应。
                 return true;
             };
-            let Some(cwd) = state
+            let Some(workspace_key) = state
                 .workspaces
                 .get(workspace_index)
-                .and_then(|ws| ws.cwd.clone())
+                .and_then(|ws| ws.persistence_key().map(std::path::Path::to_path_buf))
             else {
                 return true;
             };
@@ -452,7 +459,7 @@ fn update_background_page_title(
                 ws.prompt_panel.mark_page_pending(id, saved_page_id);
             }
             state.effects.push(Effect::SavePromptContent {
-                workspace: cwd,
+                workspace: workspace_key,
                 id,
                 page_id: saved_page_id,
                 content: updated_content,

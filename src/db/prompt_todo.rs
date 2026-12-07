@@ -243,7 +243,11 @@ impl Database {
             let (workspace_path, prompt_id, page_id, kind, id, updated_at) = row?;
             if let Some(binding) = decode_prompt_todo_binding(kind, id) {
                 let raw = PathBuf::from(workspace_path);
-                let workspace_path = std::fs::canonicalize(&raw).unwrap_or(raw);
+                let workspace_path = if crate::app::state::is_remote_workspace_key(&raw) {
+                    raw
+                } else {
+                    std::fs::canonicalize(&raw).unwrap_or(raw)
+                };
                 bindings.push(PromptTodoPageBinding {
                     workspace_path,
                     prompt_id,

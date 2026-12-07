@@ -1,6 +1,7 @@
 //! 提示词树行为单元测试：视图切换、导航、菜单命令分发与编辑提交。
 
 mod mention_timing;
+mod remote_persistence;
 
 use super::*;
 use crate::app::actions::{Action, EditorCommand};

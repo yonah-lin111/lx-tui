@@ -31,6 +31,9 @@ fn open_read_only(path: &Path) -> Option<Connection> {
 
 /// 规范化本地路径用于工作区归属比较（尽最大努力 canonicalize，已删尾段回退规范化最长存在祖先）。
 pub fn normalize_fs_path(path: &Path) -> String {
+    if crate::app::state::is_remote_workspace_key(path) {
+        return path.to_string_lossy().into_owned();
+    }
     let resolved = canonicalize_or_ancestor(path);
     let mut text = resolved.to_string_lossy().into_owned();
     #[cfg(windows)]

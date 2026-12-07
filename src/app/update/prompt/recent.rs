@@ -188,7 +188,9 @@ pub fn open_prompt_page(state: &mut AppState, item_id: i64, page_id: PromptPageI
     let Some(workspace_state) = state.workspaces.get_mut(workspace) else {
         return false;
     };
-    let cwd = workspace_state.cwd.clone();
+    let workspace_key = workspace_state
+        .persistence_key()
+        .map(std::path::Path::to_path_buf);
     {
         let panel = &mut workspace_state.prompt_panel;
         let Some(item) = panel.tree.item_mut(item_id) else {
@@ -201,9 +203,9 @@ pub fn open_prompt_page(state: &mut AppState, item_id: i64, page_id: PromptPageI
     }
     state.prompt_todo_scroll_drag = None;
     state.prompt_resize_pending = true;
-    if let (Some(page_id), Some(cwd)) = (page.saved(), cwd) {
+    if let (Some(page_id), Some(workspace_key)) = (page.saved(), workspace_key) {
         state.effects.push(Effect::SetActivePage {
-            workspace: cwd,
+            workspace: workspace_key,
             id: item_id,
             page_id,
         });

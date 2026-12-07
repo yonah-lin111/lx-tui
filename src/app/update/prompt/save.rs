@@ -75,11 +75,7 @@ pub fn commit_prompt_buffer(state: &mut AppState, workspace: usize) {
                 bound_prompt,
                 Some(&content),
             );
-            let Some(cwd) = state
-                .workspaces
-                .get(workspace)
-                .and_then(|workspace| workspace.cwd.clone())
-            else {
+            let Some(workspace_key) = super::workspace_persistence_key(state, workspace) else {
                 return;
             };
             let pending = state
@@ -119,7 +115,7 @@ pub fn commit_prompt_buffer(state: &mut AppState, workspace: usize) {
                 workspace_state.prompt_panel.mark_page_pending(id, page_id);
             }
             state.effects.push(Effect::SavePromptContent {
-                workspace: cwd,
+                workspace: workspace_key,
                 id,
                 page_id,
                 content,

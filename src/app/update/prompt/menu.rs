@@ -6,7 +6,7 @@ use crate::app::overlay::{
 };
 use crate::app::state::AppState;
 
-use super::displayed_workspace_cwd;
+use super::displayed_workspace_key;
 
 /// 打开提示词条目右键菜单：编辑、重命名、复制与删除。
 ///
@@ -142,7 +142,7 @@ pub fn open_prompt_rename(state: &mut AppState, target: RenameTarget) {
 /// 提交提示词树重命名；空名拒绝（浮层保持打开）。
 pub fn commit_prompt_rename(state: &mut AppState, target: RenameTarget, name: String) {
     let workspace = state.prompt_workspace();
-    let Some(cwd) = displayed_workspace_cwd(state) else {
+    let Some(workspace_key) = displayed_workspace_key(state) else {
         return;
     };
     match target {
@@ -155,7 +155,7 @@ pub fn commit_prompt_rename(state: &mut AppState, target: RenameTarget, name: St
                 .is_some();
             if renamed {
                 state.effects.push(Effect::RenameFolder {
-                    workspace: cwd,
+                    workspace: workspace_key,
                     id: folder_id,
                     name,
                 });
@@ -170,7 +170,7 @@ pub fn commit_prompt_rename(state: &mut AppState, target: RenameTarget, name: St
                 .is_some();
             if renamed {
                 state.effects.push(Effect::RenamePrompt {
-                    workspace: cwd,
+                    workspace: workspace_key,
                     id: item_id,
                     name,
                 });

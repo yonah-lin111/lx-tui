@@ -13,7 +13,7 @@ use crate::ui::text;
 use super::pages_view::{
     clamp_page_view, hide_prompt_pages, prompt_pages_mode, reveal_page_selection,
 };
-use super::{commit_editing_prompt, prompt_tree_visible_rows, workspace_cwd};
+use super::{commit_editing_prompt, prompt_tree_visible_rows, workspace_persistence_key};
 
 /// 相对切页（标题行箭头与 `Ctrl/Cmd+←/→`）；越界或无法切页返回 false。
 pub fn switch_prompt_page(state: &mut AppState, delta: isize) -> bool {
@@ -54,13 +54,13 @@ pub fn select_prompt_page(state: &mut AppState, page: PromptPageId) -> bool {
     if !switched {
         return false;
     }
-    if let (Some(id), Some(page_id), Some(cwd)) = (
+    if let (Some(id), Some(page_id), Some(workspace_key)) = (
         item_id(target),
         page.saved(),
-        workspace_cwd(state, workspace),
+        workspace_persistence_key(state, workspace),
     ) {
         state.effects.push(Effect::SetActivePage {
-            workspace: cwd,
+            workspace: workspace_key,
             id,
             page_id,
         });
@@ -181,11 +181,11 @@ fn open_new_page_with_content_and_binding(
             else {
                 return false;
             };
-            let Some(cwd) = workspace_cwd(state, workspace) else {
+            let Some(workspace_key) = workspace_persistence_key(state, workspace) else {
                 return false;
             };
             state.effects.push(Effect::CreatePage {
-                workspace: cwd,
+                workspace: workspace_key,
                 id,
                 name,
                 content,
@@ -539,18 +539,20 @@ pub fn open_saved_draft(
     item_id: i64,
     active: usize,
 ) -> bool {
-    let Some((page, cwd)) = state
+    let Some((page, workspace_key)) = state
         .workspaces
         .get(workspace)
         .and_then(|workspace| {
             workspace.prompt_panel.tree.item(item_id).map(|item| {
                 (
                     item.pages.get(active).map(|page| page.id),
-                    workspace.cwd.clone(),
+                    workspace
+                        .persistence_key()
+                        .map(std::path::Path::to_path_buf),
                 )
             })
         })
-        .and_then(|(page, cwd)| page.map(|page| (page, cwd)))
+        .and_then(|(page, workspace_key)| page.map(|page| (page, workspace_key)))
     else {
         return false;
     };
@@ -564,9 +566,9 @@ pub fn open_saved_draft(
     if !assigned {
         return false;
     }
-    if let (Some(page_id), Some(cwd)) = (page.saved(), cwd) {
+    if let (Some(page_id), Some(workspace_key)) = (page.saved(), workspace_key) {
         state.effects.push(Effect::SetActivePage {
-            workspace: cwd,
+            workspace: workspace_key,
             id: item_id,
             page_id,
         });
@@ -675,13 +677,13 @@ pub fn perform_delete_page(
             state, workspace, item_id, page,
         );
     }
-    if let (Some(item_id), Some(page_id), Some(cwd)) = (
+    if let (Some(item_id), Some(page_id), Some(workspace_key)) = (
         item_id(owner),
         page.saved(),
-        workspace_cwd(state, workspace),
+        workspace_persistence_key(state, workspace),
     ) {
         state.effects.push(Effect::DeletePage {
-            workspace: cwd,
+            workspace: workspace_key,
             id: item_id,
             page_id,
         });

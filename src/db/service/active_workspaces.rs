@@ -277,6 +277,12 @@ impl Persistence {
             }
         }
 
+        let workspaces_changed = state.workspaces.len() != restored.len()
+            || state
+                .workspaces
+                .iter()
+                .zip(restored.iter())
+                .any(|(old, new)| old.persistence_key() != new.persistence_key());
         state.workspaces = restored;
         state.active_workspace = target_active;
         state.prompt_root = state.workspaces[target_active].cwd.clone();
@@ -289,7 +295,7 @@ impl Persistence {
         update::sync_mention_root(state);
         update::sync_todo_scope_with_workspace(state, false);
         self.cached_active_workspaces = None;
-        layout_changed || state.workspaces.len() > 1
+        layout_changed || workspaces_changed || state.workspaces.len() > 1
     }
 
     /// 增量同步侧栏 WS 活跃工作区列表与 Git 分组状态；仅当快照较上次缓存变化时写库。
