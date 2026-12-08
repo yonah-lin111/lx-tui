@@ -115,7 +115,9 @@ pub(crate) fn run(ctx: &ToolContext, arguments_json: &str) -> ToolResult<ToolExe
         // 单文件搜索：直接扫该文件（不受 include 与忽略规则约束）。
         let single = [root.clone()];
         let deadline = deadline(&caps);
-        return scan_files(&matcher, &single, &caps, deadline);
+        let result = scan_files(&matcher, &single, &caps, deadline)?;
+        mark_search_hits_known(ctx, &result);
+        return Ok(result);
     }
     if !metadata.is_dir() {
         return Err(ToolFailure::new(
@@ -135,7 +137,26 @@ pub(crate) fn run(ctx: &ToolContext, arguments_json: &str) -> ToolResult<ToolExe
     {
         *inner |= truncated;
     }
+    mark_search_hits_known(ctx, &result);
     Ok(result)
+}
+
+/// 将 `search` 命中的文件登记到会话 `ReadRegistry::known_paths`，供后续 `write` 智能识别放行。
+fn mark_search_hits_known(ctx: &ToolContext, result: &ToolExecutionResult) {
+    let Some(reads) = ctx.reads.as_ref() else {
+        return;
+    };
+    let ToolExecutionResult::Search { matches, .. } = result else {
+        return;
+    };
+    let mut last: Option<&Path> = None;
+    for item in matches {
+        if last == Some(item.path.as_path()) {
+            continue;
+        }
+        last = Some(item.path.as_path());
+        reads.mark_known(&super::read_version::canonical_key(&item.path));
+    }
 }
 
 /// 本次调用的唯一 deadline（遍历与扫描共用，避免两段各算一次而变成 2× 预算）。

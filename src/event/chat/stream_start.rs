@@ -471,8 +471,12 @@ pub(super) fn start_stream(
         key.session.clone(),
         mutation_user,
     );
-    // 读后版本保护：登记表按会话隔离，跨轮保留（读过的文件在后续轮次仍可用同一 token）。
+    // 读后版本保护：登记表按会话隔离，跨轮保留；同时种子注入历史 `@file` 附件与已完成的
+    // read/edit/write/search 路径，避免 `/resume` 或 `@` 引用后仍被 `write` 误拦。
     let reads = crate::chat::tools::read_registry(&key.session);
+    if let Some(pane) = state.pane_anywhere(key.pane) {
+        seed_known_paths_from_history(&reads, &prepared.cwd, &pane.lx.chat.messages);
+    }
     // turn 起点：规则文件变化时重载（不阻塞启动；坏文件只告警）。
     crate::chat::exec_policy::reload_if_changed();
     let executor = AgentTools::new(runtime.manager.clone(), turn)
@@ -844,4 +848,57 @@ pub(super) fn validate_pane_active_cwd(
         ),
     );
     true
+}
+
+/// 将历史消息中的 `@file` 附件、已完成文件工具路径与 `search` 命中文件种子注入 `ReadRegistry`。
+///
+/// 不读取磁盘文件内容，仅做路径规范化登记，让 `/resume` 历史与 `@` 引用文件免于被 `write` 误拦。
+fn seed_known_paths_from_history(
+    reads: &crate::chat::tools::ReadRegistry,
+    cwd: &std::path::Path,
+    messages: &[crate::app::state::ChatMessageView],
+) {
+    use crate::app::state::{AssistantStepView, ToolDetailView, ToolStatus};
+
+    for msg in messages {
+        for att in &msg.attachments {
+            if let Some(src) = att.source_path.as_deref() {
+                reads.seed_known_path(cwd, src);
+            }
+        }
+        for step in &msg.steps {
+            let AssistantStepView::Tool { call, .. } = step else {
+                continue;
+            };
+            if call.status != ToolStatus::Completed {
+                continue;
+            }
+            if matches!(
+                call.name.as_str(),
+                "read" | "edit" | "apply_patch" | "write"
+            ) {
+                if let Some(summary) = call.summary.as_deref()
+                    && let Some(p) = summary.path.as_deref()
+                {
+                    reads.seed_known_path(cwd, p);
+                }
+                if let Some(ToolDetailView::File(file_view)) = call.detail.as_deref() {
+                    for file in &file_view.files {
+                        reads.seed_known_path(cwd, &file.path);
+                    }
+                }
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+                    && let Some(p) = val.get("path").and_then(serde_json::Value::as_str)
+                {
+                    reads.seed_known_path(cwd, p);
+                }
+            } else if call.name == "search"
+                && let Some(ToolDetailView::Search(search_view)) = call.detail.as_deref()
+            {
+                for m in &search_view.matches {
+                    reads.seed_known_path(cwd, &m.path);
+                }
+            }
+        }
+    }
 }

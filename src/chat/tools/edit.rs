@@ -306,9 +306,12 @@ fn precheck_versions(
             Ok(image) => image,
             Err(error) => return Some(path::map_io_error(&error, "read", target)),
         };
-        if let Err(failure) =
-            read_version::require_read_version(registry, &key, &path::display(target), &current)
-        {
+        if let Err(failure) = read_version::require_read_version_if_tracked(
+            registry,
+            &key,
+            &path::display(target),
+            &current,
+        ) {
             return Some(failure);
         }
         // 模型显式提供了 read_versions[path] 时同步核对（拒绝伪造/过期 token）；省略则直接放行。
@@ -450,13 +453,13 @@ fn commit_one(
                                 declared,
                             )?;
                         }
-                        // 返回的是与当前目录项一致的视图 token（持久层据此重算核对）。
-                        Some(read_version::require_read_version(
+                        // 若本会话已读过，返回与当前目录项一致的视图 token（持久层据此重算核对）。
+                        read_version::require_read_version_if_tracked(
                             registry,
                             &key,
                             &path::display(target),
                             &before,
-                        )?)
+                        )?
                     }
                     None => None,
                 };
@@ -520,13 +523,13 @@ fn commit_one(
                                 declared,
                             )?;
                         }
-                        // 返回的是与当前内容一致的视图 token（持久层据此重算核对）。
-                        Some(read_version::require_read_version(
+                        // 若本会话已读过，返回与当前内容一致的视图 token（持久层据此重算核对）。
+                        read_version::require_read_version_if_tracked(
                             registry,
                             &key,
                             &path::display(target),
                             &before_image,
-                        )?)
+                        )?
                     }
                     None => None,
                 };
