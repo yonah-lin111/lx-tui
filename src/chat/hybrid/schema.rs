@@ -22,9 +22,10 @@ pub const fn hybrid_agent_spec() -> ToolSpec {
          `spawn` (launch a new isolated external agent instance with `agent`, `title`, `task`, \
          and optional `model`/`cwd`; returns `agent_id` immediately while running in background), \
          `send` (send a follow-up `message` to an `idle` or resumed instance via `target`), \
-         `wait` (wait for one or more external agents via `targets` or all active external agents \
-         when omitted, with `wait_for` = `all`|`any` and optional `timeout_ms`; returns status and \
-         final report), \
+         `wait` (optional synchronous wait for one or more external agents via `targets` or all active \
+         external agents when omitted, with `wait_for` = `all`|`any` and optional `timeout_ms`; external \
+         agents automatically wake you with `<external_agent_report>` when they finish or fail, so only \
+         use `wait` when you strictly need blocking synchronization within this turn), \
          `interrupt` (cancel an active turn via `target`, preserving partial output and leaving it `idle`), \
          `resume` (reattach a completed, failed, cancelled, or persisted instance via `target` \
          using ACP `session/load` so follow-up `send` continues its conversation), \

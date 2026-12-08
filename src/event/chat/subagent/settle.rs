@@ -657,6 +657,9 @@ fn collect_still_running_siblings(
                 &handle.title,
             ));
         }
+        lines.extend(
+            crate::event::chat::hybrid::settle::collect_running_external_siblings(s, session_id),
+        );
     }
     lines
 }

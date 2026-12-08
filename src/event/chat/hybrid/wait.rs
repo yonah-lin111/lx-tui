@@ -108,6 +108,29 @@ pub(crate) fn wait(
         return changed;
     }
 
+    // `WaitMode::All` 下只要已有目标进入 `failed` 终态，立即提前唤醒，不阻塞等待其余兄弟。
+    if mode == WaitMode::All
+        && targets
+            .iter()
+            .any(|id| is_target_failed(streams, &db_records, id))
+    {
+        let agents = collect_agent_items(
+            streams,
+            persistence,
+            workspace.as_deref(),
+            &key.session,
+            &targets,
+        );
+        let changed = mark_wait_delivered(state, streams, &key.session, &targets);
+        let _ = reply.send(Ok(HybridOutcome::Waited {
+            timed_out: false,
+            all,
+            mode,
+            agents,
+        }));
+        return changed;
+    }
+
     let mut receivers: Vec<(String, watch::Receiver<bool>)> = Vec::new();
     let mut paused_rxs: Vec<watch::Receiver<bool>> = Vec::new();
     for id in &targets {
@@ -144,6 +167,9 @@ pub(crate) fn wait(
     let timed_out_bg = Arc::clone(&timed_out_flag);
     let cancelled_bg = Arc::clone(&parent_cancelled_flag);
     let mut parent_cancel = streams.cancels.get(&key).map(|tx| tx.subscribe());
+    let mut failed_rx = streams.hybrid.subscribe_failed();
+    let mut user_stops = streams.subscribe_user_stop();
+    let watched_targets: HashSet<String> = targets.iter().cloned().collect();
 
     streams.hybrid.pending_waits.insert(
         wait_id,
@@ -191,6 +217,18 @@ pub(crate) fn wait(
                     let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
                     return;
                 }
+                Ok(failed_id) = failed_rx.recv(), if mode == WaitMode::All => {
+                    if watched_targets.contains(&failed_id) {
+                        let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
+                        return;
+                    }
+                }
+                Ok(stopped_id) = user_stops.recv() => {
+                    if active.remove(&stopped_id) && (mode == WaitMode::Any || active.is_empty()) {
+                        let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
+                        return;
+                    }
+                }
                 joined = watchers.join_next() => {
                     match joined {
                         None | Some(Err(_)) => break,
@@ -210,6 +248,26 @@ pub(crate) fn wait(
         let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
     });
     false
+}
+
+/// 判断目标当前是否已经处于 `Failed` 终态（且未被用户主动停止）。
+fn is_target_failed(
+    streams: &ChatStreams,
+    db_records: &[crate::db::chat::ExternalRunRecord],
+    agent_id: &str,
+) -> bool {
+    if streams.hybrid.user_stopped.contains(agent_id) {
+        return false;
+    }
+    if let Some(handle) = streams.hybrid.runs.get(agent_id) {
+        return handle.status == ExternalAgentStatus::Failed;
+    }
+    db_records
+        .iter()
+        .find(|rec| rec.agent_id == agent_id)
+        .is_some_and(|rec| {
+            ExternalAgentStatus::parse(&rec.status) == Some(ExternalAgentStatus::Failed)
+        })
 }
 
 /// 处理 `HybridAcpEvent::WaitReady`：检查是否被父轮取消，否则汇总目标状态与报告回执。

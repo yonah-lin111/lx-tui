@@ -829,3 +829,279 @@ async fn wait_all_delivers_failed_and_interrupted_once_then_filters_them() {
 
     shutdown_all_for_exit(&mut streams, None).await;
 }
+
+#[tokio::test]
+async fn drain_external_reports_auto_wakes_idle_parent_and_lists_running_siblings() {
+    let fixture = HybridFixture::new("drain-external-auto-wake");
+    let (mut state, key, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    // 1. 启动两个外部代理：一个长跑（hold），一个很快完成（normal）。
+    let slow_spawn = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Hold sibling".into(),
+            task: "hold".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn hold");
+    let HybridOutcome::Spawned {
+        agent_id: hold_id, ..
+    } = slow_spawn
+    else {
+        panic!("expected Spawned");
+    };
+
+    let fast_spawn = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Fast worker".into(),
+            task: "normal".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn fast");
+    let HybridOutcome::Spawned {
+        agent_id: fast_id, ..
+    } = fast_spawn
+    else {
+        panic!("expected Spawned");
+    };
+
+    // 2. 将父窗格置为 Idle（模拟主 Agent 派发后结束本轮暂停等待）并确保有默认模型可供续轮。
+    if let Some(target) = state.pane_mut_anywhere(key.pane) {
+        target.lx.chat.request = crate::app::state::RequestState::Idle;
+    }
+    state.models.settings.default_model = Some(crate::config::ai::ModelSelection {
+        provider: "openai".into(),
+        model: "gpt-4o".into(),
+        variant: None,
+    });
+    state
+        .models
+        .settings
+        .enabled_providers
+        .push("openai".into());
+    state.models.settings.providers.insert(
+        "openai".into(),
+        crate::config::ai::ProviderConfig {
+            id: "openai".into(),
+            kind: crate::config::ai::ProviderTransport::OpenaiCompatible,
+            name: "OpenAI".into(),
+            options: crate::config::ai::ProviderOptions {
+                api_key: Some("test-key".into()),
+                base_url: "https://api.openai.com/v1".into(),
+            },
+            models: std::iter::once((
+                "gpt-4o".into(),
+                crate::config::ai::ModelConfig {
+                    id: "gpt-4o".into(),
+                    name: "GPT-4o".into(),
+                    transport: None,
+                    limit: None,
+                    modalities: None,
+                    variants: Default::default(),
+                    variant: None,
+                    pricing: None,
+                    extra: serde_json::Map::new(),
+                },
+            ))
+            .collect(),
+            extra: serde_json::Map::new(),
+        },
+    );
+
+    // 3. 等待 fast_id 完成：handle_turn_finished 应自动触发 drain_external_reports 唤醒父回合。
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while streams.hybrid.runs.get(&fast_id).map(|h| h.status) != Some(ExternalAgentStatus::Idle)
+        && tokio::time::Instant::now() < deadline
+    {
+        if let Some(ev) = rx.recv().await {
+            dispatch_test_event(&mut state, &mut streams, &persistence, ev);
+        }
+    }
+
+    assert!(
+        streams
+            .hybrid
+            .runs
+            .get(&fast_id)
+            .expect("fast handle")
+            .wait_result_delivered,
+        "自动唤醒投递后必须标记 wait_result_delivered = true"
+    );
+    let target = state.pane_anywhere(key.pane).expect("pane");
+    assert!(
+        matches!(
+            target.lx.chat.request,
+            crate::app::state::RequestState::Streaming { .. }
+        ),
+        "父窗格应被自动唤醒进入 Streaming"
+    );
+    let report_msg = target
+        .lx
+        .chat
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == "user")
+        .expect("auto report user message");
+    let envelope: String = report_msg
+        .text_parts()
+        .map(|p| p.content.as_str())
+        .collect();
+    assert!(
+        envelope.contains(&format!("<external_agent_report agent_id=\"{fast_id}\"")),
+        "信封应包含已完成外部代理报告: {envelope}"
+    );
+    assert!(
+        envelope.contains("Background agents still running:") && envelope.contains(&hold_id),
+        "信封应附带仍在运行的兄弟外部代理清单: {envelope}"
+    );
+
+    // 4. 二次 drain 必须幂等返回 false（绝不重复唤醒）。
+    if let Some(target) = state.pane_mut_anywhere(key.pane) {
+        target.lx.chat.request = crate::app::state::RequestState::Idle;
+    }
+    assert!(
+        !crate::event::chat::hybrid::settle::drain_external_reports(
+            &mut state,
+            &mut streams,
+            &persistence,
+            key.pane,
+        ),
+        "已交付的报告不得重复触发自动唤醒"
+    );
+
+    shutdown_all_for_exit(&mut streams, None).await;
+}
+
+#[tokio::test]
+async fn wait_all_wakes_early_when_one_target_fails() {
+    let fixture = HybridFixture::new("wait-all-early-fail");
+    let (mut state, key, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    // 启动两个长跑外部代理：hold_a 与 hold_b。
+    let spawn_a = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Worker A".into(),
+            task: "hold".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn A");
+    let HybridOutcome::Spawned { agent_id: id_a, .. } = spawn_a else {
+        panic!("expected Spawned");
+    };
+
+    let spawn_b = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Worker B".into(),
+            task: "hold".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn B");
+    let HybridOutcome::Spawned { agent_id: id_b, .. } = spawn_b else {
+        panic!("expected Spawned");
+    };
+
+    // 发起 WaitMode::All（长超时 10s），随后立即模拟 A 失败：必须提前唤醒而非等满 10s。
+    let (reply_tx, mut reply_rx) = tokio::sync::oneshot::channel();
+    crate::event::chat::hybrid::wait::wait(
+        &mut state,
+        &mut streams,
+        &persistence,
+        key.clone(),
+        vec![id_a.clone(), id_b.clone()],
+        WaitMode::All,
+        10_000,
+        reply_tx,
+    );
+
+    let turn_a = streams.hybrid.runs.get(&id_a).expect("handle A").turn_id;
+    assert!(handle_acp_event(
+        &mut state,
+        &mut streams,
+        &persistence,
+        HybridAcpEvent::TurnFinished {
+            pane: key.pane,
+            parent_session: key.session.clone(),
+            agent_id: id_a.clone(),
+            turn_id: turn_a,
+            result: Err("worker A crashed".into()),
+        },
+    ));
+
+    let started = tokio::time::Instant::now();
+    let deadline = started + Duration::from_secs(2);
+    let outcome = loop {
+        if let Ok(res) = reply_rx.try_recv() {
+            break res.expect("wait outcome");
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "WaitMode::All 遇到单目标失败必须在 2s 内提前唤醒"
+        );
+        if let Some(ev) = tokio::time::timeout(Duration::from_millis(200), rx.recv())
+            .await
+            .ok()
+            .flatten()
+        {
+            dispatch_test_event(&mut state, &mut streams, &persistence, ev);
+        }
+    };
+
+    match outcome {
+        HybridOutcome::Waited {
+            timed_out, agents, ..
+        } => {
+            assert!(!timed_out, "单目标失败提前唤醒不应标记为 timed_out");
+            assert!(
+                agents
+                    .iter()
+                    .any(|a| a.agent_id == id_a && a.status == "failed"),
+                "应回报 A 已失败: {agents:?}"
+            );
+            assert!(
+                agents
+                    .iter()
+                    .any(|a| a.agent_id == id_b && a.status == "running"),
+                "B 仍在运行中: {agents:?}"
+            );
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
+    shutdown_all_for_exit(&mut streams, None).await;
+}

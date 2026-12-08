@@ -346,6 +346,7 @@ pub(crate) fn handle_turn_finished(
 
             broadcast_external_run_update(state, view_pane, &view_session, view);
             enforce_idle_cap(state, streams, persistence, Some(agent_id));
+            super::settle::drain_external_reports(state, streams, persistence, view_pane);
             true
         }
         Err(err) => {
@@ -364,6 +365,7 @@ pub(crate) fn handle_turn_finished(
                 Some(err),
             );
             broadcast_external_run_update(state, view_pane, &view_session, view);
+            super::settle::drain_external_reports(state, streams, persistence, view_pane);
             true
         }
     }
@@ -516,7 +518,8 @@ pub(crate) fn handle_stop_external_agents(
         .collect();
     for id in pending_resume_ids {
         streams.hybrid.pending_resumes.remove(&id);
-        streams.hybrid.user_stopped.insert(id);
+        streams.hybrid.user_stopped.insert(id.clone());
+        streams.notify_user_stop(&id);
         stopped += 1;
     }
 
@@ -879,6 +882,9 @@ pub(crate) fn finalize_removed_handle_at(
     }
     let _ = handle.interaction_paused.send_replace(false);
     let _ = handle.done.send_replace(true);
+    if final_status == ExternalAgentStatus::Failed {
+        streams.hybrid.notify_failed(&handle.agent_id);
+    }
 
     let transcript_json =
         serde_json::to_string(&handle.transcript).unwrap_or_else(|_| "[]".to_string());

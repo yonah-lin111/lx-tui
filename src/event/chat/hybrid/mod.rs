@@ -11,6 +11,7 @@ pub(crate) mod lifecycle;
 pub(crate) mod model;
 pub(crate) mod permission;
 pub(crate) mod pool;
+pub(crate) mod settle;
 pub(crate) mod snapshot;
 pub(crate) mod spawn_resume;
 pub(crate) mod stream;
@@ -266,9 +267,25 @@ pub(crate) struct HybridRuntimeStore {
     pub(crate) catalog_probe_started: bool,
     /// 同 `(provider, canonical_cwd)` 共享 ACP 子进程池。
     pub(crate) client_pool: pool::AcpClientPool,
+    /// 外部代理进入 `Failed` 终态时的广播通道（供 `WaitMode::All` 提前唤醒）。
+    pub(crate) failed_tx: Option<tokio::sync::broadcast::Sender<String>>,
 }
 
 impl HybridRuntimeStore {
+    /// 订阅外部代理失败广播（惰性创建通道）。
+    pub(crate) fn subscribe_failed(&mut self) -> tokio::sync::broadcast::Receiver<String> {
+        self.failed_tx
+            .get_or_insert_with(|| tokio::sync::broadcast::channel(32).0)
+            .subscribe()
+    }
+
+    /// 广播某个外部代理已进入 `Failed` 终态。
+    pub(crate) fn notify_failed(&self, agent_id: &str) {
+        if let Some(tx) = &self.failed_tx {
+            let _ = tx.send(agent_id.to_string());
+        }
+    }
+
     /// 分配下一个单调递增的内部序列号（至少从 1 开始）。
     pub(crate) fn alloc_seq(&mut self) -> u64 {
         self.next_seq = self.next_seq.saturating_add(1).max(1);
