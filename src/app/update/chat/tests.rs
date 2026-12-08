@@ -20,6 +20,7 @@ mod permission;
 mod process_cards;
 mod prompt_history;
 mod report_fill;
+mod resume_non_stopping;
 mod retry;
 mod rewind;
 mod session;
