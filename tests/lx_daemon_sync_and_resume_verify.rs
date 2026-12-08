@@ -122,6 +122,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
                     started_at_ms: 950,
                     phase_label: "Working...".into(),
                     output_tokens: 12,
+                    context_tokens: None,
                     parts: vec![
                         LivePartSnapshot {
                             position: 0,
