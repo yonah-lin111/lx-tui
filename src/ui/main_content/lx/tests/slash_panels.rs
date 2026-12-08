@@ -217,16 +217,16 @@ fn history_panel_shows_relative_time_instead_of_session_id() {
     let lines = buffer_lines(&buf, area);
     let all = lines.join("\n");
     assert!(
-        all.contains("Native") && all.contains("5m ago"),
-        "Native 模式与相对时间定宽对齐展示: {all}"
+        all.contains("Hybrid · 5m ago"),
+        "方案 1 仅对非默认 Hybrid 标注 `Hybrid · <time>`: {all}"
     );
+    let alpha_line = lines
+        .iter()
+        .find(|line| line.contains("Alpha"))
+        .expect("Alpha row");
     assert!(
-        all.contains("Hybrid") && all.contains("5m ago"),
-        "Hybrid 模式与相对时间定宽对齐展示: {all}"
-    );
-    assert!(
-        !all.contains("[Native]") && !all.contains("[Hybrid]"),
-        "重构后不再渲染双层方括号: {all}"
+        !alpha_line.contains("Native") && !all.contains("[Native]") && !all.contains("[Hybrid]"),
+        "方案 1 默认隐藏 Native 且无方括号: {all}"
     );
     assert!(!all.contains("sess-a"), "不再显示会话 id: {all}");
     assert!(

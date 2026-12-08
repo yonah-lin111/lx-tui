@@ -468,21 +468,18 @@ fn render_item(
             status_glyph,
             status_style,
             show_favorite_slot,
+            show_mode_slot,
             is_favorite,
             label,
             mode,
             time,
         } => {
-            const MODE_COL_WIDTH: usize = 6;
-            const TIME_COL_WIDTH: usize = 10;
-            const MIN_TITLE_WIDTH: usize = 8;
-
             let available = usize::from(inner.width);
             let mut spans = Vec::new();
             if lead > 0 {
                 spans.push(Span::raw(" ".repeat(lead)));
             }
-            // 焦点列（2 宽）：仅键盘高亮行显示 `❯ `；当前已绑定会话由状态槽 `●` + 蓝色标题区分。
+            // 焦点列（2 宽）：仅键盘高亮行显示 `❯ `。
             if marker > 0 {
                 if active && !placeholder {
                     spans.push(Span::styled(
@@ -493,7 +490,7 @@ fn render_item(
                     spans.push(Span::raw(" ".repeat(marker)));
                 }
             }
-            // 状态槽（2 宽）：`! ` / `? ` / Braille 旋转帧 / `● ` / `  `。
+            // 左侧唯一状态槽（2 宽）：`! ` / `? ` / Braille 旋转帧 / `● ` / `  `。
             let glyph = if status_glyph.is_empty() {
                 " "
             } else {
@@ -502,52 +499,16 @@ fn render_item(
             spans.push(Span::styled(glyph.to_string(), *status_style));
             spans.push(Span::raw(" "));
 
-            // 星标槽（2 宽，仅本地会话列表启用）：`★ ` 或 `  `，纵向严格对齐。
-            let fav_width = if *show_favorite_slot { 2 } else { 0 };
-            if *show_favorite_slot {
-                if *is_favorite {
-                    spans.push(Span::styled(
-                        format!("{} ", text::chat::SESSION_FAVORITE_STAR),
-                        style::session_favorite(),
-                    ));
-                } else {
-                    spans.push(Span::raw("  "));
-                }
-            }
-
-            let left_used = lead + marker + 2 + fav_width;
-            let has_mode = !mode.is_empty();
-            let has_time = !time.is_empty();
-
-            // 右侧定宽无括号元信息列与三级窄屏降级：完整(Mode+Time) → 仅Time → 仅标题。
-            let full_right = if has_mode && has_time {
-                COLUMN_GAP + MODE_COL_WIDTH + COLUMN_GAP + TIME_COL_WIDTH
-            } else if has_mode {
-                COLUMN_GAP + MODE_COL_WIDTH
-            } else if has_time {
-                COLUMN_GAP + TIME_COL_WIDTH
-            } else {
-                0
-            };
-            let time_only_right = if has_time {
-                COLUMN_GAP + TIME_COL_WIDTH
-            } else {
-                0
-            };
-
-            let (show_mode, show_time, right_reserved) =
-                if full_right > 0 && available >= left_used + MIN_TITLE_WIDTH + full_right {
-                    (has_mode, has_time, full_right)
-                } else if time_only_right > 0
-                    && available >= left_used + MIN_TITLE_WIDTH + time_only_right
-                {
-                    (false, has_time, time_only_right)
-                } else {
-                    (false, false, 0)
-                };
-
-            let title_budget = available.saturating_sub(left_used + right_reserved);
+            let left_used = lead + marker + 2;
+            let cols = resolve_session_row_columns(
+                available,
+                left_used,
+                *show_favorite_slot,
+                *show_mode_slot,
+            );
+            let title_budget = available.saturating_sub(left_used + cols.right_total);
             let truncated = text::truncate_to_width(label, title_budget);
+            let title_used = truncated.width();
             let title_style = if current {
                 style::accent()
             } else if let Some(custom) = disabled_style {
@@ -557,33 +518,45 @@ fn render_item(
             } else {
                 style::text()
             };
-            let title_used = truncated.width();
             spans.push(Span::styled(truncated, title_style));
 
-            if show_mode || show_time {
-                let mut right_str = String::new();
-                if show_mode {
-                    let mode_w = mode.width();
-                    right_str.push_str(mode);
-                    if mode_w < MODE_COL_WIDTH {
-                        right_str.push_str(&" ".repeat(MODE_COL_WIDTH - mode_w));
-                    }
-                    if show_time {
-                        right_str.push_str(&" ".repeat(COLUMN_GAP));
-                    }
-                }
-                if show_time {
-                    let time_w = time.width();
-                    if time_w < TIME_COL_WIDTH {
-                        right_str.push_str(&" ".repeat(TIME_COL_WIDTH - time_w));
-                    }
-                    right_str.push_str(time);
-                }
-                let pad = available.saturating_sub(left_used + title_used + right_str.width());
+            if cols.right_total > 0 {
+                let pad = available.saturating_sub(left_used + title_used + cols.right_total);
                 if pad > 0 {
                     spans.push(Span::raw(" ".repeat(pad)));
                 }
-                spans.push(Span::styled(right_str, style::muted()));
+                // 标题与右侧元信息之间的固定间距。
+                spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
+
+                if cols.show_star {
+                    if *is_favorite {
+                        spans.push(Span::styled(
+                            text::chat::SESSION_FAVORITE_STAR.to_string(),
+                            style::session_favorite(),
+                        ));
+                    } else {
+                        spans.push(Span::raw(" "));
+                    }
+                    if cols.meta_width > 0 {
+                        spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
+                    }
+                }
+
+                if cols.meta_width > 0 {
+                    let meta_text = if cols.show_mode && !mode.is_empty() && !time.is_empty() {
+                        format!("{mode} · {time}")
+                    } else if cols.show_mode && !mode.is_empty() {
+                        mode.to_string()
+                    } else {
+                        time.to_string()
+                    };
+                    let meta_trunc = text::truncate_to_width(&meta_text, cols.meta_width);
+                    let meta_pad = cols.meta_width.saturating_sub(meta_trunc.width());
+                    if meta_pad > 0 {
+                        spans.push(Span::raw(" ".repeat(meta_pad)));
+                    }
+                    spans.push(Span::styled(meta_trunc, style::muted()));
+                }
             }
 
             Paragraph::new(Line::from(spans))
@@ -591,6 +564,110 @@ fn render_item(
                 .render(Rect { height: 1, ..inner }, buf);
         }
     }
+}
+
+/// 方案 1 右侧固定列宽计算结果（供渲染与鼠标点击星标命中唯一同源复用）。
+#[derive(Debug, Clone, Copy)]
+struct SessionRowColumns {
+    show_star: bool,
+    show_mode: bool,
+    meta_width: usize,
+    /// 右侧总占用宽度（含前导 `COLUMN_GAP` + 星标列 + 间隔 + 元信息列）。
+    right_total: usize,
+}
+
+fn resolve_session_row_columns(
+    available: usize,
+    left_used: usize,
+    show_favorite_slot: bool,
+    show_mode_slot: bool,
+) -> SessionRowColumns {
+    const MIN_TITLE_WIDTH: usize = 8;
+    const TIME_COL_WIDTH: usize = 10;
+    // `"Hybrid · "`(9) + `"2026-11-28"`(10) = 19 列。
+    const MODE_AND_TIME_WIDTH: usize = 19;
+
+    let star_w = usize::from(show_favorite_slot);
+    let full_meta = if show_mode_slot {
+        MODE_AND_TIME_WIDTH
+    } else {
+        TIME_COL_WIDTH
+    };
+    let calc_total = |star: bool, meta_w: usize| -> usize {
+        let s = usize::from(star);
+        match (s > 0, meta_w > 0) {
+            (true, true) => COLUMN_GAP + s + COLUMN_GAP + meta_w,
+            (true, false) => COLUMN_GAP + s,
+            (false, true) => COLUMN_GAP + meta_w,
+            (false, false) => 0,
+        }
+    };
+
+    // 1) 完整版：星标列 + Hybrid/时间列。
+    let full_total = calc_total(star_w > 0, full_meta);
+    if full_total > 0 && available >= left_used + MIN_TITLE_WIDTH + full_total {
+        return SessionRowColumns {
+            show_star: star_w > 0,
+            show_mode: show_mode_slot,
+            meta_width: full_meta,
+            right_total: full_total,
+        };
+    }
+    // 2) 中等宽度：隐藏 Hybrid 模式前缀，保留星标列 + 纯时间列。
+    let time_only_total = calc_total(star_w > 0, TIME_COL_WIDTH);
+    if time_only_total > 0 && available >= left_used + MIN_TITLE_WIDTH + time_only_total {
+        return SessionRowColumns {
+            show_star: star_w > 0,
+            show_mode: false,
+            meta_width: TIME_COL_WIDTH,
+            right_total: time_only_total,
+        };
+    }
+    // 3) 较窄宽度：仅保留星标列 + 标题。
+    let star_only_total = calc_total(star_w > 0, 0);
+    if star_only_total > 0 && available >= left_used + MIN_TITLE_WIDTH + star_only_total {
+        return SessionRowColumns {
+            show_star: true,
+            show_mode: false,
+            meta_width: 0,
+            right_total: star_only_total,
+        };
+    }
+    // 4) 极窄宽度：只保标题。
+    SessionRowColumns {
+        show_star: false,
+        show_mode: false,
+        meta_width: 0,
+        right_total: 0,
+    }
+}
+
+/// 计算无边框 `SessionRow` 星标列的可点击 `[start_x, end_x)` 范围（与渲染 100% 同源）。
+///
+/// 为方便鼠标点击，把星标左右相邻各 0..1 格（星标本格 + 其右侧 1 格空白，共 2 格宽）纳入命中区。
+pub(crate) fn session_row_star_hit_range(
+    content_x: u16,
+    content_width: u16,
+    show_favorite_slot: bool,
+    show_mode_slot: bool,
+) -> Option<(u16, u16)> {
+    if !show_favorite_slot {
+        return None;
+    }
+    let available = usize::from(content_width);
+    // 无边框行左侧固定：焦点列(2) + 状态槽(2) = 4。
+    let left_used = 4usize;
+    let cols = resolve_session_row_columns(available, left_used, true, show_mode_slot);
+    if !cols.show_star {
+        return None;
+    }
+    // 星标绘制在 `available - cols.right_total + COLUMN_GAP` 处。
+    let star_offset = available.saturating_sub(cols.right_total) + COLUMN_GAP;
+    let start = content_x.saturating_add(u16::try_from(star_offset).unwrap_or(0));
+    let end = start
+        .saturating_add(2)
+        .min(content_x.saturating_add(content_width));
+    Some((start, end))
 }
 
 /// 将带可选 `<type>:` 前缀着色的文本拆成 1–2 个 Span 追加到行尾（按字符边界切分，安全兼容截断与宽字符）。

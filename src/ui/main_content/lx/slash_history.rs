@@ -28,6 +28,7 @@ enum OwnedHistoryRow {
         status_glyph: &'static str,
         status_style: Style,
         show_favorite_slot: bool,
+        show_mode_slot: bool,
         is_favorite: bool,
         label: String,
         mode: &'static str,
@@ -44,6 +45,8 @@ pub(super) struct HistoryPanelModel {
     /// `filtered` 下标 -> 可见行下标。
     pub filtered_to_vis: Vec<usize>,
     pub pin_first_header: bool,
+    pub show_favorite_slot: bool,
+    pub show_mode_slot: bool,
 }
 
 impl HistoryPanelModel {
@@ -60,6 +63,7 @@ impl HistoryPanelModel {
                     status_glyph,
                     status_style,
                     show_favorite_slot,
+                    show_mode_slot,
                     is_favorite,
                     label,
                     mode,
@@ -68,6 +72,7 @@ impl HistoryPanelModel {
                     status_glyph,
                     status_style: *status_style,
                     show_favorite_slot: *show_favorite_slot,
+                    show_mode_slot: *show_mode_slot,
                     is_favorite: *is_favorite,
                     label: label.as_str(),
                     mode,
@@ -142,6 +147,11 @@ pub(super) fn build_history_panel_model(
     }
     let show_sections = history.has_favorite_sections();
     let show_favorite_slot = history.entries.iter().any(|e| e.supports_favorite());
+    // 方案 1：默认隐藏 Native，仅当列表存在 Hybrid 会话时为右侧元信息列预留 Hybrid 前缀宽度。
+    let show_mode_slot = history
+        .entries
+        .iter()
+        .any(|e| e.entry_mode.as_deref() == Some("hybrid"));
 
     let mut rows = Vec::with_capacity(history.filtered.len() + 2);
     let mut disabled = Vec::with_capacity(history.filtered.len() + 2);
@@ -164,13 +174,19 @@ pub(super) fn build_history_panel_model(
         filtered_to_vis[f_idx] = vis_idx;
         vis_to_filtered.push(Some(f_idx));
         disabled.push(false);
+        let mode = if entry.entry_mode.as_deref() == Some("hybrid") {
+            text::LX_ENTRY_HYBRID
+        } else {
+            ""
+        };
         rows.push(OwnedHistoryRow::Session {
             status_glyph,
             status_style,
             show_favorite_slot,
+            show_mode_slot,
             is_favorite: entry.is_favorite,
             label: entry.title.clone(),
-            mode: entry.mode_label().unwrap_or(""),
+            mode,
             time: entry.time_label(history.now_ms),
         });
     };
@@ -254,6 +270,8 @@ pub(super) fn build_history_panel_model(
         vis_to_filtered,
         filtered_to_vis,
         pin_first_header: show_sections,
+        show_favorite_slot,
+        show_mode_slot,
     })
 }
 
@@ -344,10 +362,18 @@ pub(crate) fn history_hit_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Opti
         .get(filtered_idx)
         .and_then(|&i| history.entries.get(i))
         .is_some_and(|e| e.supports_favorite());
-    // 无边框行结构：焦点列(2) + 状态槽(2) + 星标槽(2)，星标槽位于 `[content.x + 4, content.x + 6)`。
-    let star_start = layout.content.x.saturating_add(4);
-    let star_end = layout.content.x.saturating_add(6);
-    if supports_fav && column >= star_start && column < star_end {
+    // 方案 1：右侧星标列坐标与渲染 100% 同源，点击命中即原地切换收藏。
+    if supports_fav
+        && let Some((star_start, star_end)) =
+            crate::ui::widgets::command_panel::session_row_star_hit_range(
+                layout.content.x,
+                layout.content.width,
+                model.show_favorite_slot,
+                model.show_mode_slot,
+            )
+        && column >= star_start
+        && column < star_end
+    {
         Some(HistoryHit::ToggleFavorite(filtered_idx))
     } else {
         Some(HistoryHit::SelectSession(filtered_idx))
@@ -456,6 +482,14 @@ mod tests {
                     Some(SessionRunStatus::Running),
                 ),
                 mk_entry(
+                    "s-fav2",
+                    "Refactor DB migration",
+                    "native",
+                    9_500,
+                    true,
+                    None,
+                ),
+                mk_entry(
                     "s-apr",
                     "Run deploy checks",
                     "native",
@@ -465,7 +499,7 @@ mod tests {
                 ),
                 mk_entry("s-cur", "Current session", "native", 9_000, false, None),
             ],
-            Some(2),
+            Some(3),
             0,
         );
         let mut buf = Buffer::empty(area);
@@ -475,30 +509,29 @@ mod tests {
 
         assert!(all.contains("Favorites"), "应展示 Favorites 分组头: {all}");
         assert!(all.contains("Recent"), "应展示 Recent 分组头: {all}");
-        assert!(all.contains("★"), "收藏项应带星标: {all}");
+        assert!(all.contains("★"), "收藏项应带右侧星标: {all}");
         assert!(all.contains("⠋"), "运行中项应带 Braille 动画帧: {all}");
         assert!(all.contains("!"), "待审批项应带 ! 标记: {all}");
         assert!(
-            !all.contains("[Native]"),
-            "不再渲染杂乱的 [Native] 方括号: {all}"
+            all.contains("Hybrid · 5m ago"),
+            "方案 1 仅标注非默认 Hybrid 与时间中点连接: {all}"
         );
         assert!(
-            !all.contains("[Hybrid]"),
-            "不再渲染杂乱的 [Hybrid] 方括号: {all}"
+            !all.contains("Native") && !all.contains("[Hybrid]"),
+            "方案 1 默认隐藏 Native 且无方括号: {all}"
         );
         assert!(all.contains("^f fav"), "底栏提示包含 ^f fav: {all}");
 
-        // 校验右侧 Mode 列在各行起始单元格列严格纵向对齐（按细胞列而非 UTF-8 字节偏移）。
-        let col_of = |needle: &str| -> u16 {
-            (area.y..area.bottom())
-                .find_map(|y| cell_col_of(&buf, area, y, needle))
-                .expect("mode col")
-        };
-        assert_eq!(
-            col_of("Hybrid"),
-            col_of("Native"),
-            "Hybrid 与 Native 模式列左缘必须严格对齐"
-        );
+        // 校验方案 1 两条收藏行的右侧星标 `★` 严格在同一单元格列纵向对齐，且位于标题右侧。
+        let star_cols: Vec<u16> = (area.y..area.bottom())
+            .filter_map(|y| cell_col_of(&buf, area, y, "★"))
+            .collect();
+        assert_eq!(star_cols.len(), 2, "两条收藏行各含一个 ★: {all}");
+        assert_eq!(star_cols[0], star_cols[1], "右侧星标列必须严格纵向对齐");
+        let title_col = (area.y..area.bottom())
+            .find_map(|y| cell_col_of(&buf, area, y, "Fix auth"))
+            .expect("title col");
+        assert!(star_cols[0] > title_col, "星标位于标题右侧");
     }
 
     #[test]
@@ -515,7 +548,7 @@ mod tests {
             None,
             0,
         );
-        // 30 列：隐藏 Hybrid 模式列，保留时间列与标题。
+        // 30 列：隐藏 Hybrid 前缀，保留星标列与纯时间列。
         let mid = Rect::new(0, 0, 30, 18);
         let mut mid_buf = Buffer::empty(mid);
         let _ = render(
@@ -529,11 +562,12 @@ mod tests {
         let mid_all = buffer_lines(&mid_buf, mid).join("\n");
         assert!(
             !mid_all.contains("Hybrid"),
-            "30 列应先隐藏模式列: {mid_all}"
+            "30 列应先隐藏 Hybrid 前缀: {mid_all}"
         );
         assert!(mid_all.contains("5m ago"), "30 列应保留时间列: {mid_all}");
+        assert!(mid_all.contains("★"), "30 列应保留右侧星标: {mid_all}");
 
-        // 22 列：隐藏模式列与时间列，只保留标题。
+        // 22 列：隐藏模式列与时间列，只保留标题（及可选星标）。
         let narrow = Rect::new(0, 0, 22, 18);
         let mut narrow_buf = Buffer::empty(narrow);
         let _ = render(
@@ -554,7 +588,7 @@ mod tests {
     fn star_column_hit_test_separates_favorite_toggle_from_row_select() {
         let area = Rect::new(0, 0, 76, 24);
         let lx = sample_lx(
-            vec![mk_entry("s1", "Alpha", "native", 10_000, false, None)],
+            vec![mk_entry("s1", "Alpha", "native", 10_000, true, None)],
             None,
             0,
         );
@@ -566,8 +600,9 @@ mod tests {
             .position(|l| l.contains("Alpha"))
             .expect("Alpha row") as u16;
         let alpha_x = cell_col_of(&buf, area, alpha_y, "Alpha").expect("Alpha col");
-        // 星标列位于标题左方 2 列（即 `content.x + 4`），点击此处触发 ToggleFavorite。
-        let star_x = alpha_x.saturating_sub(2);
+        let star_x = cell_col_of(&buf, area, alpha_y, "★").expect("Star col");
+        assert!(star_x > alpha_x, "方案 1 星标列位于标题右侧");
+        // 点击右侧星标列触发 ToggleFavorite。
         assert_eq!(
             history_hit_at(area, &lx, star_x, alpha_y),
             Some(HistoryHit::ToggleFavorite(0))

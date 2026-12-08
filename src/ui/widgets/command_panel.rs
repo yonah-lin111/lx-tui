@@ -14,6 +14,7 @@ use crate::ui::widgets::scrollbar::{self, ScrollbarLayout};
 mod context;
 mod items;
 pub use context::PanelContextLine;
+pub(crate) use items::session_row_star_hit_range;
 
 /// 面板最小可用宽度（含边框）。
 const MIN_WIDTH: u16 = 3;
@@ -88,11 +89,12 @@ pub enum CommandItem<'a> {
         text_style: Style,
         suffix_style: Style,
     },
-    /// `/resume` 固定列会话条目：焦点列 + 状态槽（`!`/`?`/`⠋`/`●`）+ 可选星标槽（`★`）+ 弹性标题 + 右侧无括号定宽模式/时间列。
+    /// `/resume` 固定列会话条目（方案 1）：焦点列 + 状态槽（`!`/`?`/`⠋`/`●`）+ 弹性标题 + 右侧星标列（`★`）+ 弱化元信息列（仅标 `Hybrid · ` + 相对时间）。
     SessionRow {
         status_glyph: &'a str,
         status_style: Style,
         show_favorite_slot: bool,
+        show_mode_slot: bool,
         is_favorite: bool,
         label: &'a str,
         mode: &'a str,
