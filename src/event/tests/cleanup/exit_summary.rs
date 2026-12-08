@@ -172,6 +172,29 @@ fn exit_cleanup_report_formats_empty_and_standalone_summaries() {
     assert!(rendered.contains("Resume    lx chat --session sess-1"));
     assert!(rendered.contains("Released  2 streams · 1 MCP · db flushed"));
     assert!(rendered.contains("Daemon    running · pid 1234 · port 54321 · 1 active turn"));
+
+    // 超宽 Daemon 状态应按 `·` 项对齐换行，不得出现省略号截断。
+    let wrapped = crate::ui::exit_summary::format_exit_summary(
+        &crate::app::state::ExitSummaryData {
+            standalone: true,
+            version: "0.1.0",
+            duration: Duration::from_secs(3),
+            activity: Default::default(),
+            usage: Default::default(),
+            resume_session_id: None,
+            released_items: vec!["db flushed".to_string()],
+            daemon_status: Some(
+                "running · pid 47018 · port 62592 · idle (auto-exits in 120s) · 3 clients"
+                    .to_string(),
+            ),
+        },
+        80,
+        false,
+    );
+    assert!(wrapped.contains("idle (auto-exits in 120s)"), "{wrapped}");
+    assert!(wrapped.contains("            3 clients"), "{wrapped}");
+    assert!(!wrapped.contains("..."), "Daemon 行不得截断省略: {wrapped}");
+    assert!(!wrapped.contains('…'), "Daemon 行不得截断省略: {wrapped}");
 }
 
 #[tokio::test]

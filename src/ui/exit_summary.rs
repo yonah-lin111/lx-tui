@@ -474,10 +474,15 @@ fn build_footer_lines(
     if let Some(raw_daemon) = data.daemon_status.as_deref() {
         let clean = sanitize_inline(raw_daemon).trim().to_string();
         if !clean.is_empty() {
-            let value = truncate_line(&[StyledSpan::new(clean, SpanStyle::Muted)], value_w);
+            let parts: Vec<(String, SpanStyle)> = clean
+                .split(SEP)
+                .map(|part| (part.trim().to_string(), SpanStyle::Muted))
+                .filter(|(part, _)| !part.is_empty())
+                .collect();
+            let wrapped = wrap_joined_items(parts, SEP, value_w);
             lines.extend(format_labeled_section(
                 LABEL_DAEMON,
-                vec![value],
+                wrapped,
                 tabular,
                 indent_narrow,
             ));
