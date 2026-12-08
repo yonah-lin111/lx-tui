@@ -914,3 +914,44 @@ fn plan_row_indices_advance_even_when_rows_scroll_out_of_view() {
         );
     }
 }
+
+#[test]
+fn plan_long_step_uses_hanging_indent_and_preserves_word_boundaries() {
+    let call = plan(vec![
+        (
+            "更新 design.md 与 task.md 补充 Phase 8 统一有序待生效队列与 Esc 依次撤销设计",
+            PlanStepView::Completed,
+        ),
+        (
+            "实施 PendingTurnAction 有序队列（Model/Permission/Usage/Shell）、轮末 FIFO 执行、Esc LIFO 依次撤销、steer_strip 序号展示与流中 HookGroup 暂缓，并补齐单元测试提交",
+            PlanStepView::InProgress,
+        ),
+        (
+            "https://example.com/very/long/unbroken/path/segment/for/plan/wrapping",
+            PlanStepView::Pending,
+        ),
+    ]);
+    let (rendered, advanced) = render(&call, 91, false);
+    assert_eq!(advanced, rows(&call, 91, folds(false)));
+    assert!(rendered.contains("Esc LIFO"), "{rendered}");
+    let hang_prefix = format!("{}{}", text::agent::TREE_PAD, "    ");
+    let lines: Vec<&str> = rendered.lines().collect();
+    let in_progress_start = lines
+        .iter()
+        .position(|line| line.starts_with(&format!("{}[>] ", text::agent::TREE_PAD)))
+        .expect("in-progress start");
+    let pending_start = lines
+        .iter()
+        .position(|line| line.starts_with(&format!("{}[ ] ", text::agent::TREE_PAD)))
+        .expect("pending start");
+    assert!(pending_start > in_progress_start + 1, "{rendered}");
+    for cont in &lines[in_progress_start + 1..pending_start] {
+        assert!(cont.starts_with(&hang_prefix), "9 列悬挂缩进：{cont:?}");
+    }
+
+    for width in [0u16, 1, 2, 4, 5, 7, 8, 9, 10, 12, 20, 30, 80] {
+        let (text, adv) = render(&call, width, false);
+        assert_eq!(adv, rows(&call, width, folds(false)), "width={width}");
+        assert!(!text.contains('\u{fffd}'), "width={width}: {text}");
+    }
+}

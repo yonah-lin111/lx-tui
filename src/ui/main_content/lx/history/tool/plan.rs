@@ -15,6 +15,7 @@
 //! - 不提供用户点击改状态：这里是模型列出的待办。
 
 use ratatui::layout::Rect;
+use unicode_width::UnicodeWidthChar;
 
 use crate::app::state::{PlanSnapshotView, PlanStepView, ToolCallView};
 use crate::ui::{style, text};
@@ -25,15 +26,120 @@ use super::{Segment, header_with_verb, put_segments, single_line, title_rows};
 
 /// 计划解释文字的单行取样上限。
 const EXPLANATION_SAMPLE_CHARS: usize = 512;
+/// 步骤状态标记宽度：`"[x] "` / `"[>] "` / `"[ ] "` 均为 4 列。
+const MARKER_COLS: usize = 4;
+/// 启用悬挂缩进时正文至少保留的列数（与 `markdown_render::wrap` 对齐）。
+const MIN_HANG_BODY_WIDTH: usize = 4;
 
-/// 计划卡片的全部节点（标题之外）。
-fn nodes(view: &PlanSnapshotView) -> Vec<Node> {
+fn is_cjk_opening_bracket(ch: char) -> bool {
+    matches!(
+        ch,
+        '（' | '【' | '《' | '〈' | '「' | '『' | '“' | '‘' | '〔' | '［' | '｛'
+    )
+}
+
+fn is_cjk_break_after(ch: char, width: usize) -> bool {
+    if is_cjk_opening_bracket(ch) {
+        return false;
+    }
+    width == 2
+        || matches!(
+            ch,
+            '、' | '，'
+                | '。'
+                | '；'
+                | '：'
+                | '？'
+                | '！'
+                | '）'
+                | '】'
+                | '》'
+                | '〉'
+                | '」'
+                | '』'
+                | '”'
+                | '’'
+                | '〕'
+                | '］'
+                | '｝'
+                | '…'
+                | '—'
+        )
+}
+
+/// 按词边界软折行（中英文混排）：
+/// - 优先在 ASCII 空白或 CJK/全角标点边界折行，跳过续行前导 ASCII 空格；
+/// - 保留完整英文单词（如 `Esc` / `PendingTurnAction`）整体移至下一行；
+/// - 单个超宽 token 按显示列安全硬切，不切断宽字符，不产生 `U+FFFD`；
+/// - 空输入返回单行空串。
+fn wrap_step_text(text: &str, max_width: usize) -> Vec<String> {
+    if text.is_empty() {
+        return vec![String::new()];
+    }
+    let max_width = max_width.max(1);
+    let mut lines = Vec::new();
+    let mut rem = text;
+    while !rem.is_empty() {
+        let mut col = 0usize;
+        let mut last_break: Option<usize> = None;
+        let mut hard_cut: Option<usize> = None;
+        let mut seen_non_ws = false;
+
+        for (byte_idx, ch) in rem.char_indices() {
+            let w = ch.width().unwrap_or(0);
+            if col > 0 && col + w > max_width {
+                let cut = if ch.is_ascii_whitespace() {
+                    byte_idx
+                } else {
+                    last_break.unwrap_or(byte_idx)
+                };
+                hard_cut = Some(cut);
+                break;
+            }
+            if is_cjk_opening_bracket(ch) && col > 0 {
+                last_break = Some(byte_idx);
+            }
+            col += w;
+            let next_byte = byte_idx + ch.len_utf8();
+            if ch.is_ascii_whitespace() {
+                if seen_non_ws {
+                    last_break = Some(next_byte);
+                }
+            } else {
+                seen_non_ws = true;
+                if is_cjk_break_after(ch, w) {
+                    last_break = Some(next_byte);
+                }
+            }
+        }
+
+        let Some(cut) = hard_cut else {
+            lines.push(rem.to_string());
+            break;
+        };
+        let head = rem[..cut].trim_end_matches(|c: char| c.is_ascii_whitespace());
+        lines.push(head.to_string());
+        rem = rem[cut..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+/// 计划卡片的全部节点（标题之外），按目标宽度预折行并应用 4 列悬挂缩进。
+fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
     if view.is_empty() {
         return vec![Node::text(
             text::agent::PLAN_EMPTY,
             style::agent_step_detail(),
         )];
     }
+    let body_width = tree::content_width(width);
+    let can_hang = body_width >= MARKER_COLS + MIN_HANG_BODY_WIDTH;
+    let text_width = body_width.saturating_sub(MARKER_COLS).max(1);
+    let hang_pad = " ".repeat(MARKER_COLS);
+
     let mut lines: Vec<Vec<Segment>> = Vec::new();
     for (step, status) in &view.steps {
         let marker = text::agent::plan_marker(*status);
@@ -47,10 +153,28 @@ fn nodes(view: &PlanSnapshotView) -> Vec<Node> {
             PlanStepView::InProgress => style::chat_step_label_alive(),
             _ => style::agent_step_detail(),
         };
-        lines.push(vec![
-            Segment::new(format!("{marker} "), marker_style),
-            Segment::new(single_line(step, EXPLANATION_SAMPLE_CHARS), step_style),
-        ]);
+        let cleaned = single_line(step, EXPLANATION_SAMPLE_CHARS);
+        if !can_hang {
+            lines.push(vec![
+                Segment::new(format!("{marker} "), marker_style),
+                Segment::new(cleaned, step_style),
+            ]);
+            continue;
+        }
+        let wrapped = wrap_step_text(&cleaned, text_width);
+        for (idx, chunk) in wrapped.into_iter().enumerate() {
+            if idx == 0 {
+                lines.push(vec![
+                    Segment::new(format!("{marker} "), marker_style),
+                    Segment::new(chunk, step_style),
+                ]);
+            } else {
+                lines.push(vec![
+                    Segment::new(hang_pad.clone(), step_style),
+                    Segment::new(chunk, step_style),
+                ]);
+            }
+        }
     }
     vec![Node::block(lines)]
 }
@@ -64,7 +188,7 @@ pub(super) fn rows(call: &ToolCallView, width: u16, _expanded: bool) -> usize {
         return title_rows();
     };
     title_rows()
-        + tree::layout(&[Section::fixed(nodes(view))], width)
+        + tree::layout(&[Section::fixed(nodes(view, width))], width)
             .rows
             .len()
 }
@@ -116,7 +240,7 @@ pub(super) fn draw(
         rect,
         scroll,
         row_index,
-        &tree::layout(&[Section::fixed(nodes(view))], width).rows,
+        &tree::layout(&[Section::fixed(nodes(view, width))], width).rows,
     );
 }
 
@@ -137,7 +261,7 @@ pub(super) fn draw_body(
     let Some(crate::app::state::ToolDetailView::Plan(view)) = call.detail.as_deref() else {
         return;
     };
-    let mut layout = tree::layout(&[Section::fixed(nodes(view))], rect.width);
+    let mut layout = tree::layout(&[Section::fixed(nodes(view, rect.width))], rect.width);
     tree::decorate_group_call(&mut layout.rows, call, None, rect.width);
     tree::draw(grid, rect, scroll, row_index, &layout.rows);
 }
@@ -247,6 +371,128 @@ mod tests {
                     .any(|line| line.starts_with(text::agent::TREE_PAD)),
                 "步骤续行左对齐：{text}"
             );
+        }
+    }
+
+    #[test]
+    fn wrap_step_text_handles_empty_whitespace_cjk_and_overwide_tokens() {
+        assert_eq!(wrap_step_text("", 20), vec![String::new()]);
+        assert_eq!(wrap_step_text("hello   world", 5), vec!["hello", "world"]);
+        assert_eq!(
+            wrap_step_text("实施 PendingTurnAction 队列", 18),
+            vec!["实施", "PendingTurnAction", "队列"]
+        );
+        assert_eq!(
+            wrap_step_text("轮末 FIFO 执行、Esc LIFO", 17),
+            vec!["轮末 FIFO 执行、", "Esc LIFO"]
+        );
+        let wide_broken = wrap_step_text("中文abcdefg", 3);
+        assert!(wide_broken.iter().all(|chunk| !chunk.contains('\u{fffd}')));
+        assert_eq!(wide_broken, vec!["中", "文", "abc", "def", "g"]);
+        assert_eq!(wrap_step_text("中文测试", 3), vec!["中", "文", "测", "试"]);
+        assert_eq!(wrap_step_text("abcdefg", 3), vec!["abc", "def", "g"]);
+    }
+
+    #[test]
+    fn wrapped_step_indents_continuations_to_text_column_and_avoids_word_split() {
+        let call = plan(
+            vec![
+                (
+                    "更新 design.md 与 task.md 补充 Phase 8 统一有序待生效队列与 Esc 依次撤销设计",
+                    PlanStepView::Completed,
+                ),
+                (
+                    "实施 PendingTurnAction 有序队列（Model/Permission/Usage/Shell）、轮末 FIFO 执行、Esc LIFO 依次撤销、steer_strip 序号展示与流中 HookGroup 暂缓，并补齐单元测试提交",
+                    PlanStepView::InProgress,
+                ),
+                (
+                    "升级端到端 PTY 集成测试覆盖 Model+Permission+Usage+Shell 排队、序号、Esc 依次撤销与轮末 FIFO 落位，更新 verification.md 并全量校验提交",
+                    PlanStepView::Pending,
+                ),
+            ],
+            None,
+        );
+        let hang_prefix = format!("{}{}", text::agent::TREE_PAD, " ".repeat(MARKER_COLS));
+        for width in [80u16, 91] {
+            let rendered = flat(&call, width);
+            let lines: Vec<&str> = rendered.lines().collect();
+            assert_eq!(rows(&call, width, false), lines.len());
+            assert!(
+                lines[1].starts_with(&format!("{}[x] ", text::agent::TREE_LEAF)),
+                "{rendered}"
+            );
+            let in_progress_start = lines
+                .iter()
+                .position(|line| line.starts_with(&format!("{}[>] ", text::agent::TREE_PAD)))
+                .expect("in-progress step start");
+            let pending_start = lines
+                .iter()
+                .position(|line| line.starts_with(&format!("{}[ ] ", text::agent::TREE_PAD)))
+                .expect("pending step start");
+            assert!(
+                pending_start > in_progress_start + 1,
+                "in-progress step should wrap at width {width}:\n{rendered}"
+            );
+            for cont in &lines[in_progress_start + 1..pending_start] {
+                assert!(
+                    cont.starts_with(&hang_prefix),
+                    "continuation must start with 9 spaces at width {width}, got {cont:?}\n{rendered}"
+                );
+                assert!(
+                    !cont[hang_prefix.len()..].starts_with(' '),
+                    "continuation must skip leading ASCII spaces: {cont:?}"
+                );
+            }
+            assert!(
+                rendered.contains("Esc LIFO"),
+                "Esc must stay intact at width {width}:\n{rendered}"
+            );
+            assert!(
+                !rendered.contains("、E\n") && !rendered.contains("E\n         sc"),
+                "Esc must not split into E/sc at width {width}:\n{rendered}"
+            );
+        }
+    }
+
+    #[test]
+    fn narrow_width_falls_back_cleanly_and_rows_equal_draw() {
+        let call = plan(
+            vec![
+                (
+                    "实施 PendingTurnAction 有序队列与 Esc LIFO 撤销",
+                    PlanStepView::InProgress,
+                ),
+                ("", PlanStepView::Pending),
+                (
+                    "https://example.com/very/long/unbroken/path/segment/for/testing",
+                    PlanStepView::Completed,
+                ),
+            ],
+            None,
+        );
+        for width in [0u16, 1, 2, 4, 5, 7, 8, 9, 10, 12, 20, 30, 80] {
+            let expected = rows(&call, width, false);
+            if width == 0 {
+                assert_eq!(expected, 0);
+                continue;
+            }
+            let rendered = flat(&call, width);
+            assert_eq!(expected, rendered.lines().count(), "width={width}");
+            assert!(!rendered.contains('\u{fffd}'), "width={width}\n{rendered}");
+            if tree::content_width(width) >= MARKER_COLS + MIN_HANG_BODY_WIDTH {
+                let url_start = rendered
+                    .lines()
+                    .position(|l| l.contains("[x] https://"))
+                    .expect("url start");
+                let url_cont = rendered.lines().nth(url_start + 1);
+                if width < 80 {
+                    let cont = url_cont.expect("url continuation");
+                    assert!(
+                        cont.starts_with(&format!("{}    ", text::agent::TREE_PAD)),
+                        "over-wide token continuation keeps 4-col hang indent at width={width}: {cont:?}"
+                    );
+                }
+            }
         }
     }
 }

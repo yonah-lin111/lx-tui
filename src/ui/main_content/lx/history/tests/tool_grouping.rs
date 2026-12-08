@@ -441,6 +441,82 @@ fn plan_snapshot_group_shows_only_the_latest_update_and_header_progress() {
     );
 }
 
+/// 快照合并（`GroupMode::Snapshot`）在最新计划折行时同样应用 4 列悬挂缩进、词边界不断词且几何一致。
+#[test]
+fn plan_snapshot_group_also_applies_hanging_indent_and_matches_rows() {
+    let mut message = message("assistant", "complete", Vec::new());
+    message.steps.push(plan_step(1, "old snapshot step"));
+    message.steps.push(AssistantStepView::Tool {
+        position: 2,
+        call: ToolCallView {
+            call_id: "call-plan-2".into(),
+            name: "update_plan".into(),
+            position: 2,
+            arguments_json: String::new(),
+            status: ToolStatus::Completed,
+            summary: None,
+            error: None,
+            result_json: None,
+            detail: Some(Box::new(ToolDetailView::Plan(PlanSnapshotView {
+                revision: 2,
+                explanation: None,
+                steps: vec![
+                    (
+                        "更新 design.md 与 task.md 补充 Phase 8 统一有序待生效队列与 Esc 依次撤销设计"
+                            .into(),
+                        PlanStepView::Completed,
+                    ),
+                    (
+                        "实施 PendingTurnAction 有序队列（Model/Permission/Usage/Shell）、轮末 FIFO 执行、Esc LIFO 依次撤销、steer_strip 序号展示与流中 HookGroup 暂缓，并补齐单元测试提交"
+                            .into(),
+                        PlanStepView::InProgress,
+                    ),
+                    (
+                        "https://example.com/very/long/unbroken/path/segment/for/snapshot".into(),
+                        PlanStepView::Pending,
+                    ),
+                ],
+            }))),
+            model_output: None,
+        },
+    });
+    let lx = lx_with(vec![message]);
+
+    let area = Rect::new(0, 0, 91, 20);
+    let text = rendered_text(&lx, area);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(lines[0].contains("2 updates"), "{text}");
+    assert!(lines[0].contains("1/3 completed"), "{text}");
+    assert!(!text.contains("old snapshot step"), "{text}");
+    assert!(text.contains("Esc LIFO"), "{text}");
+    let hang_prefix = format!("{}    ", text::agent::TREE_PAD);
+    let in_progress_start = lines
+        .iter()
+        .position(|line| line.starts_with(&format!("{}[>] ", text::agent::TREE_PAD)))
+        .expect("in-progress start");
+    let pending_start = lines
+        .iter()
+        .position(|line| line.starts_with(&format!("{}[ ] ", text::agent::TREE_PAD)))
+        .expect("pending start");
+    assert!(pending_start > in_progress_start + 1, "{text}");
+    for cont in &lines[in_progress_start + 1..pending_start] {
+        assert!(
+            cont.starts_with(&hang_prefix),
+            "GroupMode::Snapshot 续行保持 9 列悬挂缩进：{cont:?}\n{text}"
+        );
+    }
+
+    for width in [8u16, 10, 12, 24, 40, 80, 91] {
+        let test_area = Rect::new(0, 0, width, 40);
+        let computed = layout(test_area, &lx, &mut cache());
+        assert_eq!(
+            render_rows(test_area, &lx, 0),
+            computed.total_rows,
+            "width={width}"
+        );
+    }
+}
+
 /// 连续文件工具合并为一个组头；每个调用仍有独立点击面，调用间只有一行分隔。
 #[test]
 fn consecutive_file_tools_share_a_group_header() {
