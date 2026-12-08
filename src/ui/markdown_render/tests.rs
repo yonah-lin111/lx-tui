@@ -730,7 +730,7 @@ fn blockquote_renders_inline_markdown_spans_with_quote_tint() {
 }
 
 #[test]
-fn blockquote_keeps_quote_fg_over_crisp_slate_body() {
+fn blockquote_keeps_quote_fg_over_warm_ivory_body() {
     let lines = render("> plain **bold** *italic* ~~strike~~ `code` [link](https://example.com)");
     assert_eq!(lines.len(), 1);
     let spans = &lines[0].spans;
@@ -738,16 +738,16 @@ fn blockquote_keeps_quote_fg_over_crisp_slate_body() {
     assert_eq!(
         spans[0],
         ("> plain ".to_string(), style::md_read_quote()),
-        "引用前缀与普通正文保持同款引用石板灰 #9aa6ba 并合并成单段"
+        "引用前缀与普通正文保持同款引用暖灰 #aca89c 并合并成单段"
     );
     let bold = spans.iter().find(|(t, _)| t == "bold").expect("bold span");
-    assert_eq!(bold.1.fg, quote_fg, "引用内粗体不被 #f5f8fc 覆盖");
+    assert_eq!(bold.1.fg, quote_fg, "引用内粗体不被 #faf8f0 覆盖");
     assert!(bold.1.add_modifier.contains(ratatui::style::Modifier::BOLD));
     let italic = spans
         .iter()
         .find(|(t, _)| t == "italic")
         .expect("italic span");
-    assert_eq!(italic.1.fg, quote_fg, "引用内斜体不被 #dce2ec 覆盖");
+    assert_eq!(italic.1.fg, quote_fg, "引用内斜体不被 #e6e2d5 覆盖");
     assert!(
         italic
             .1
@@ -758,7 +758,7 @@ fn blockquote_keeps_quote_fg_over_crisp_slate_body() {
         .iter()
         .find(|(t, _)| t == "strike")
         .expect("strike span");
-    assert_eq!(strike.1.fg, quote_fg, "引用内删除线不被 #dce2ec 覆盖");
+    assert_eq!(strike.1.fg, quote_fg, "引用内删除线不被 #e6e2d5 覆盖");
     assert!(
         strike
             .1
@@ -794,7 +794,7 @@ fn nested_emphasis_preserves_strong_fg_inside_italic() {
     assert_eq!(
         bold.1,
         style::md_read_strong_emphasis(),
-        "外层斜体不得将内层粗体 #f5f8fc 降回 #dce2ec"
+        "外层斜体不得将内层粗体 #faf8f0 降回 #e6e2d5"
     );
     assert_eq!(bold.1.fg, style::md_read_strong().fg);
     assert!(
@@ -821,7 +821,7 @@ fn nested_emphasis_preserves_strong_fg_inside_italic() {
     assert_eq!(
         strike_bold.1,
         style::md_read_strong().add_modifier(Modifier::CROSSED_OUT),
-        "外层删除线保留内层粗体前景色 #f5f8fc"
+        "外层删除线保留内层粗体前景色 #faf8f0"
     );
 }
 

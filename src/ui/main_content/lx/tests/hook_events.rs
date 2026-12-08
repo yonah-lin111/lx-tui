@@ -84,7 +84,7 @@ fn hook_event_card_renders_folds_and_hits_consistently() {
         let cell = &buf[(area.x + left_x + offset, area.y + header_y)];
         assert_eq!(
             cell.fg,
-            ratatui::style::Color::Rgb(0xfb, 0xbf, 0x24),
+            ratatui::style::Color::Rgb(0xf0, 0xbf, 0x4c),
             "col {offset}"
         );
         assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
@@ -606,19 +606,19 @@ fn single_hook_cards_use_consistent_header_colors_and_meta_without_target() {
         (
             HookRunStatus::Completed,
             "◆ Hook · PreToolUse · 42ms",
-            Color::Rgb(0x38, 0xbd, 0xf8),
+            Color::Rgb(0x4d, 0xb8, 0xc4),
             true,
         ),
         (
             HookRunStatus::Failed,
             "◆ Hook failed · PreToolUse · 42ms",
-            Color::Rgb(0xf8, 0x71, 0x71),
+            Color::Rgb(0xf0, 0x6e, 0x65),
             true,
         ),
         (
             HookRunStatus::Stopped,
             "◆ Hook stopped · PreToolUse · 42ms",
-            Color::Rgb(0xf8, 0x71, 0x71),
+            Color::Rgb(0xf0, 0x6e, 0x65),
             true,
         ),
     ] {
@@ -730,10 +730,10 @@ fn hook_group_keeps_neutral_header_colors_only_abnormal_items_and_uses_smart_sep
         "single-row hook items must sit compactly without blank │ separators: {stripped:?}"
     );
 
-    // Group header stays chat_system_event() (#38bdf8, BOLD) even with blocked/stopped/failed items.
+    // Group header stays chat_system_event() (#4db8c4, BOLD) even with blocked/stopped/failed items.
     assert_eq!(
         buf[(area.x + left_x, area.y)].fg,
-        Color::Rgb(0x38, 0xbd, 0xf8)
+        Color::Rgb(0x4d, 0xb8, 0xc4)
     );
     assert!(
         buf[(area.x + left_x, area.y)]
@@ -742,7 +742,7 @@ fn hook_group_keeps_neutral_header_colors_only_abnormal_items_and_uses_smart_sep
     );
     assert_eq!(
         buf[(area.x + left_x + 2, area.y)].fg,
-        Color::Rgb(0x38, 0xbd, 0xf8)
+        Color::Rgb(0x4d, 0xb8, 0xc4)
     );
     let dot_x = left_x + "◆ Hooks".chars().count() as u16 + 1;
     assert_eq!(buf[(area.x + dot_x, area.y)].fg, Color::Reset);
@@ -762,7 +762,7 @@ fn hook_group_keeps_neutral_header_colors_only_abnormal_items_and_uses_smart_sep
         );
     }
 
-    // Completed item keeps normal colors; Blocked is H1 warn (#fbbf24); Failed/Stopped are H1 fail (#f87171).
+    // Completed item keeps normal colors; Blocked is H5 warn (#f0bf4c); Failed/Stopped are H5 fail (#f06e65).
     assert_eq!(buf[(area.x + left_x + 5, area.y + 1)].fg, Color::Reset);
     let ok_idx = lines[1].find("$ ok.sh").expect("ok target");
     let ok_target_x = u16::try_from(unicode_width::UnicodeWidthStr::width(&lines[1][..ok_idx]))
@@ -773,15 +773,15 @@ fn hook_group_keeps_neutral_header_colors_only_abnormal_items_and_uses_smart_sep
     );
     assert_eq!(
         buf[(area.x + left_x + 5, area.y + 2)].fg,
-        Color::Rgb(0xfb, 0xbf, 0x24)
+        Color::Rgb(0xf0, 0xbf, 0x4c)
     );
     assert_eq!(
         buf[(area.x + left_x + 5, area.y + 3)].fg,
-        Color::Rgb(0xf8, 0x71, 0x71)
+        Color::Rgb(0xf0, 0x6e, 0x65)
     );
     assert_eq!(
         buf[(area.x + left_x + 5, area.y + 4)].fg,
-        Color::Rgb(0xf8, 0x71, 0x71)
+        Color::Rgb(0xf0, 0x6e, 0x65)
     );
 
     // Case B: mixed single-row and multi-row items — only multi-row item gets trailing `  │` spacer.

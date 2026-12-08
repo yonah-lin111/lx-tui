@@ -108,12 +108,12 @@ pub(super) const SCROLLBAR_COLUMNS: u16 = crate::tiling::LX_HISTORY_SCROLLBAR;
 /// 是另一种状态）。
 ///
 /// **颜色由「角色」决定，不只看状态**（用户要求区分四类步骤）：
-/// - [`StepKind::Body`]（正文块）：**Crisp Slate 正文冷灰** `#dce2ec`——圆点跟正文同色，不额外抢眼；
-/// - [`StepKind::Thinking`]（思考块）：折叠柔紫粉 `#b57492`、展开亮玫瑰粉 `#f094bc`
+/// - [`StepKind::Body`]（正文块）：**Warm Ivory 正文象牙暖灰** `#e6e2d5`——圆点跟正文同色，不额外抢眼；
+/// - [`StepKind::Thinking`]（思考块）：折叠柔紫粉 `#ad728d`、展开亮玫瑰粉 `#eb96bc`
 ///   （鼠标悬停不改变颜色）；
-/// - [`StepKind::Tool`]（工具调用）：翡翠绿 `#34d399`；
+/// - [`StepKind::Tool`]（工具调用）：翡翠绿 `#4ec98c`；
 /// - [`StepKind::Report`]（子 agent 汇报）：沿用工具档颜色，仅字形改为上三角；
-/// - [`StepKind::System`]（系统事件）：完成态天青 `#38bdf8` + 加粗、运行中亮琥珀橙，字形为菱形。
+/// - [`StepKind::System`]（系统事件）：完成态青绿 `#4db8c4` + 加粗、运行中琥珀橙，字形为菱形。
 ///
 /// 失败 / 中断是**跨角色的语义状态**，一律覆盖角色色（红 / 黄），保证「出问题了」
 /// 比「是哪类步骤」更先被看到；取消不是错误，沿用角色色，只由详情行的 `cancelled` 说明。

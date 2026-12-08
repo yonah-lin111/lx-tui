@@ -107,7 +107,7 @@ fn completed_change_directory_is_one_line_when_collapsed_and_expands_tree() {
     assert_eq!(
         grid.cell(arrow_x, 1).style,
         style::chat_system_event(),
-        "路径切换箭头 → 使用 H1 系统天青区别于路径本身"
+        "路径切换箭头 → 使用 H5 系统青绿区别于路径本身"
     );
     assert_eq!(grid.cell(5, 2).style, style::muted(), "reason 行保持 muted");
     assert_eq!(

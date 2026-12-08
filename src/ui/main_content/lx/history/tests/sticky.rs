@@ -566,7 +566,7 @@ fn sticky_prompt_plain_text_uses_flexoki_body_fg() {
     assert_eq!(
         Some(buf[(0, 0)].fg),
         style::chat_system_event().fg,
-        "置顶用户行 `> ` 前缀使用 H1 系统天青"
+        "置顶用户行 `> ` 前缀使用 H5 系统青绿"
     );
     assert!(
         buf[(0, 0)]
@@ -578,7 +578,7 @@ fn sticky_prompt_plain_text_uses_flexoki_body_fg() {
     assert_eq!(
         Some(buf[(2, 0)].fg),
         style::md_read_body().fg,
-        "置顶用户行摘要使用 Crisp Slate 阅读正文冷灰"
+        "置顶用户行摘要使用 Warm Ivory 阅读正文象牙暖灰"
     );
     assert_eq!(Some(buf[(2, 0)].bg), style::chat_user_bg().bg);
 }

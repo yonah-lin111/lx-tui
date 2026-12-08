@@ -1,4 +1,4 @@
-//! Markdown 阅读渲染（Crisp Slate & Emerald）、编辑器语法高亮与模板块语义样式。
+//! Markdown 阅读渲染（Warm Ivory & Jade）、编辑器语法高亮与模板块语义样式。
 
 use ratatui::style::{Color, Modifier, Style};
 
@@ -7,162 +7,162 @@ use crate::ui::markdown::TemplateFieldKind;
 
 use super::{LX_PINK, muted, text};
 
-// ===== 阅读渲染高亮（`ui::markdown_render` 专用）：H1 · Crisp Slate & Emerald 色板 =====
+// ===== 阅读渲染高亮（`ui::markdown_render` 专用）：H5 · Warm Ivory & Jade 色板 =====
 //
 // 只服务 lx 历史正文的 markdown **阅读渲染**。输入框的
 // markdown **编辑高亮**是另一套独立色板（见下方 `markdown_*`），两者不得复用：
-// 阅读侧要的是清晰低眩光的 Crisp Slate 石板冷灰阅读观感，编辑侧要的是打字时的语义分色。
-mod crisp_slate {
+// 阅读侧要的是温润低眩光的 Warm Ivory 象牙暖灰阅读观感，编辑侧要的是打字时的语义分色。
+mod warm_ivory {
     use ratatui::style::Color;
 
-    /// 阅读正文冷灰（`#dce2ec`）。
-    pub(super) const BODY: Color = Color::Rgb(0xdc, 0xe2, 0xec);
-    /// 粗体高亮冷白（`#f5f8fc`）。
-    pub(super) const STRONG: Color = Color::Rgb(0xf5, 0xf8, 0xfc);
-    /// 引用次要石板灰（`#9aa6ba`）。
-    pub(super) const QUOTE: Color = Color::Rgb(0x9a, 0xa6, 0xba);
-    /// 注释灰（`#78849a`）。
-    pub(super) const COMMENT: Color = Color::Rgb(0x78, 0x84, 0x9a);
-    /// 边框/表格线/水平线/语法标记暗石板灰（`#5c667a`）。
-    pub(super) const RULE: Color = Color::Rgb(0x5c, 0x66, 0x7a);
-    /// 链接与列表结构蓝（`#60a5fa`）。
-    pub(super) const LINK: Color = Color::Rgb(0x60, 0xa5, 0xfa);
-    /// 行内代码与数字（`#7cc4fa`）。
-    pub(super) const CONSTANT: Color = Color::Rgb(0x7c, 0xc4, 0xfa);
-    /// 标题与类型名柔紫（`#c4b5fd`）。
-    pub(super) const ENTITY: Color = Color::Rgb(0xc4, 0xb5, 0xfd);
-    /// 代码关键字珊瑚红（`#f4727c`）。
-    pub(super) const KEYWORD: Color = Color::Rgb(0xf4, 0x72, 0x7c);
-    /// 代码字符串薄荷青（`#7dd3c0`）。
-    pub(super) const STRING: Color = Color::Rgb(0x7d, 0xd3, 0xc0);
-    /// 任务复选框完成绿（`#4ade80`）。
-    pub(super) const TASK_DONE: Color = Color::Rgb(0x4a, 0xde, 0x80);
-    /// 任务复选框未完成金（`#f5c542`）。
-    pub(super) const TASK_OPEN: Color = Color::Rgb(0xf5, 0xc5, 0x42);
+    /// 阅读正文象牙暖灰（`#e6e2d5`）。
+    pub(super) const BODY: Color = Color::Rgb(0xe6, 0xe2, 0xd5);
+    /// 粗体高亮暖白（`#faf8f0`）。
+    pub(super) const STRONG: Color = Color::Rgb(0xfa, 0xf8, 0xf0);
+    /// 引用次要暖灰（`#aca89c`）。
+    pub(super) const QUOTE: Color = Color::Rgb(0xac, 0xa8, 0x9c);
+    /// 注释灰（`#88857d`）。
+    pub(super) const COMMENT: Color = Color::Rgb(0x88, 0x85, 0x7d);
+    /// 边框/表格线/水平线/语法标记暗暖灰（`#69665e`）。
+    pub(super) const RULE: Color = Color::Rgb(0x69, 0x66, 0x5e);
+    /// 链接与列表结构蓝（`#66a8e8`）。
+    pub(super) const LINK: Color = Color::Rgb(0x66, 0xa8, 0xe8);
+    /// 行内代码与数字（`#74bce6`）。
+    pub(super) const CONSTANT: Color = Color::Rgb(0x74, 0xbc, 0xe6);
+    /// 标题与类型名柔紫（`#c2a8f0`）。
+    pub(super) const ENTITY: Color = Color::Rgb(0xc2, 0xa8, 0xf0);
+    /// 代码关键字珊瑚红（`#eb746a`）。
+    pub(super) const KEYWORD: Color = Color::Rgb(0xeb, 0x74, 0x6a);
+    /// 代码字符串翡翠浅青（`#88ccb8`）。
+    pub(super) const STRING: Color = Color::Rgb(0x88, 0xcc, 0xb8);
+    /// 任务复选框完成绿（`#7cc96b`）。
+    pub(super) const TASK_DONE: Color = Color::Rgb(0x7c, 0xc9, 0x6b);
+    /// 任务复选框未完成金（`#ebb946`）。
+    pub(super) const TASK_OPEN: Color = Color::Rgb(0xeb, 0xb9, 0x46);
 }
 
-/// markdown 阅读渲染正文默认前景色：Crisp Slate 冷灰 `#dce2ec`（消除暗底纯白眩光）。
+/// markdown 阅读渲染正文默认前景色：Warm Ivory 象牙暖灰 `#e6e2d5`（消除暗底纯白眩光）。
 pub fn md_read_body() -> Style {
-    Style::default().fg(crisp_slate::BODY)
+    Style::default().fg(warm_ivory::BODY)
 }
 
-/// markdown 语法标记（`#`、`**`、`` ` `` 等）：暗石板灰 `#5c667a`。
+/// markdown 语法标记（`#`、`**`、`` ` `` 等）：暗暖灰 `#69665e`。
 pub fn md_read_marker() -> Style {
-    Style::default().fg(crisp_slate::RULE)
+    Style::default().fg(warm_ivory::RULE)
 }
 
 /// markdown 六级标题的统一样式：所有级别（h1–h6）统一为同一种格式，
-/// 使用 Crisp Slate 柔紫 `#c4b5fd` + 加粗 + 下划线（无斜体）。
+/// 使用 Warm Ivory 柔紫 `#c2a8f0` + 加粗 + 下划线（无斜体）。
 pub fn md_read_heading_level(_level: u8) -> Style {
     Style::default()
-        .fg(crisp_slate::ENTITY)
+        .fg(warm_ivory::ENTITY)
         .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
 }
 
-/// markdown 粗斜体（`***…***`）：高亮冷白 `#f5f8fc` + 加粗 + 斜体。
+/// markdown 粗斜体（`***…***`）：高亮暖白 `#faf8f0` + 加粗 + 斜体。
 pub fn md_read_strong_emphasis() -> Style {
     Style::default()
-        .fg(crisp_slate::STRONG)
+        .fg(warm_ivory::STRONG)
         .add_modifier(Modifier::BOLD | Modifier::ITALIC)
 }
 
-/// markdown 粗体文字：高亮冷白 `#f5f8fc` + 加粗。
+/// markdown 粗体文字：高亮暖白 `#faf8f0` + 加粗。
 pub fn md_read_strong() -> Style {
     Style::default()
-        .fg(crisp_slate::STRONG)
+        .fg(warm_ivory::STRONG)
         .add_modifier(Modifier::BOLD)
 }
 
-/// markdown 斜体文字：正文冷灰 `#dce2ec` + 斜体。
+/// markdown 斜体文字：正文象牙暖灰 `#e6e2d5` + 斜体。
 pub fn md_read_emphasis() -> Style {
     md_read_body().add_modifier(Modifier::ITALIC)
 }
 
-/// markdown 删除线文字：正文冷灰 `#dce2ec` + 删除线。
+/// markdown 删除线文字：正文象牙暖灰 `#e6e2d5` + 删除线。
 pub fn md_read_strikethrough() -> Style {
     md_read_body().add_modifier(Modifier::CROSSED_OUT)
 }
 
-/// markdown 行内代码内容：常量蓝 `#7cc4fa`（不铺背景）。
+/// markdown 行内代码内容：常量蓝 `#74bce6`（不铺背景）。
 pub fn md_read_inline_code() -> Style {
-    Style::default().fg(crisp_slate::CONSTANT)
+    Style::default().fg(warm_ivory::CONSTANT)
 }
 
-/// markdown 围栏代码块内容：不引入语法着色，保持阅读正文冷灰 `#dce2ec`。
+/// markdown 围栏代码块内容：不引入语法着色，保持阅读正文象牙暖灰 `#e6e2d5`。
 pub fn md_read_code_block() -> Style {
     md_read_body()
 }
 
-/// 代码高亮：关键字（`fn`/`const`/`class`/`return`…）——珊瑚红 `#f4727c`。
+/// 代码高亮：关键字（`fn`/`const`/`class`/`return`…）——珊瑚红 `#eb746a`。
 pub fn code_keyword() -> Style {
-    Style::default().fg(crisp_slate::KEYWORD)
+    Style::default().fg(warm_ivory::KEYWORD)
 }
 
-/// 代码高亮：字符串与字符字面量——薄荷青 `#7dd3c0`。
+/// 代码高亮：字符串与字符字面量——翡翠浅青 `#88ccb8`。
 pub fn code_string() -> Style {
-    Style::default().fg(crisp_slate::STRING)
+    Style::default().fg(warm_ivory::STRING)
 }
 
-/// 代码高亮：数字字面量——常量蓝 `#7cc4fa`。
+/// 代码高亮：数字字面量——常量蓝 `#74bce6`。
 pub fn code_number() -> Style {
-    Style::default().fg(crisp_slate::CONSTANT)
+    Style::default().fg(warm_ivory::CONSTANT)
 }
 
-/// 代码高亮：类型名（首字母大写的标识符）——柔紫 `#c4b5fd`。
+/// 代码高亮：类型名（首字母大写的标识符）——柔紫 `#c2a8f0`。
 pub fn code_type() -> Style {
-    Style::default().fg(crisp_slate::ENTITY)
+    Style::default().fg(warm_ivory::ENTITY)
 }
 
-/// 代码高亮：注释——注释灰 `#78849a`。
+/// 代码高亮：注释——注释灰 `#88857d`。
 pub fn code_comment() -> Style {
-    Style::default().fg(crisp_slate::COMMENT)
+    Style::default().fg(warm_ivory::COMMENT)
 }
 
-/// markdown 引用内容：次要石板灰 `#9aa6ba`（无斜体）。
+/// markdown 引用内容：次要暖灰 `#aca89c`（无斜体）。
 pub fn md_read_quote() -> Style {
-    Style::default().fg(crisp_slate::QUOTE)
+    Style::default().fg(warm_ivory::QUOTE)
 }
 
-/// markdown 链接文字：链接蓝 `#60a5fa` + 下划线。
+/// markdown 链接文字：链接蓝 `#66a8e8` + 下划线。
 pub fn md_read_link_text() -> Style {
     Style::default()
-        .fg(crisp_slate::LINK)
+        .fg(warm_ivory::LINK)
         .add_modifier(Modifier::UNDERLINED)
 }
 
-/// markdown URL：链接蓝 `#60a5fa`。
+/// markdown URL：链接蓝 `#66a8e8`。
 pub fn md_read_url() -> Style {
-    Style::default().fg(crisp_slate::LINK)
+    Style::default().fg(warm_ivory::LINK)
 }
 
-/// markdown 无序列表项目符号：链接蓝 `#60a5fa` 作为结构强调（只染符号，不动正文）。
+/// markdown 无序列表项目符号：链接蓝 `#66a8e8` 作为结构强调（只染符号，不动正文）。
 pub fn md_read_bullet() -> Style {
-    Style::default().fg(crisp_slate::LINK)
+    Style::default().fg(warm_ivory::LINK)
 }
 
-/// markdown 有序列表序号：与无序项目符号同色 `#60a5fa`，保持列表结构的一致观感。
+/// markdown 有序列表序号：与无序项目符号同色 `#66a8e8`，保持列表结构的一致观感。
 pub fn md_read_ordered() -> Style {
-    Style::default().fg(crisp_slate::LINK)
+    Style::default().fg(warm_ivory::LINK)
 }
 
-/// markdown 任务列表已完成项复选框 `[x]`：完成绿 `#4ade80`（只染复选框，不加删除线）。
+/// markdown 任务列表已完成项复选框 `[x]`：完成绿 `#7cc96b`（只染复选框，不加删除线）。
 pub fn md_read_task_done() -> Style {
-    Style::default().fg(crisp_slate::TASK_DONE)
+    Style::default().fg(warm_ivory::TASK_DONE)
 }
 
-/// markdown 任务列表未完成项复选框 `[ ]`：待办金 `#f5c542`（只染复选框）。
+/// markdown 任务列表未完成项复选框 `[ ]`：待办金 `#ebb946`（只染复选框）。
 pub fn md_read_task_open() -> Style {
-    Style::default().fg(crisp_slate::TASK_OPEN)
+    Style::default().fg(warm_ivory::TASK_OPEN)
 }
 
-/// markdown 水平线 / 表格边框 / 代码块装饰：暗石板灰 `#5c667a`。
+/// markdown 水平线 / 表格边框 / 代码块装饰：暗暖灰 `#69665e`。
 pub fn md_read_rule() -> Style {
-    Style::default().fg(crisp_slate::RULE)
+    Style::default().fg(warm_ivory::RULE)
 }
 
-/// markdown 图片说明（alt / url）：暗石板灰 `#5c667a`。
+/// markdown 图片说明（alt / url）：暗暖灰 `#69665e`。
 pub fn md_read_image() -> Style {
-    Style::default().fg(crisp_slate::RULE)
+    Style::default().fg(warm_ivory::RULE)
 }
 
 // ===== 编辑器 markdown 高亮（prompt 编辑器与 lx 输入框共用）：ANSI 语义色 =====

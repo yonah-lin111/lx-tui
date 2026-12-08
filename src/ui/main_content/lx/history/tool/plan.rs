@@ -143,7 +143,7 @@ fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
     let mut lines: Vec<Vec<Segment>> = Vec::new();
     for (step, status) in &view.steps {
         let marker = text::agent::plan_marker(*status);
-        // 「进行中」与其它运行中工具同档（橙黄）；完成用 dim，待办同步 Crisp Slate 阅读正文色 `#dce2ec`。
+        // 「进行中」与其它运行中工具同档（橙黄）；完成用 dim，待办同步 Warm Ivory 阅读正文色 `#e6e2d5`。
         let step_style = match status {
             PlanStepView::Completed => style::agent_step_detail(),
             PlanStepView::InProgress => style::chat_tool_verb_running(),
@@ -497,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_step_uses_crisp_slate_body_color() {
+    fn pending_step_uses_warm_ivory_body_color() {
         let call = plan(
             vec![
                 ("Done step", PlanStepView::Completed),
@@ -524,7 +524,7 @@ mod tests {
         assert_eq!(grid.cell(text_col, 3).style, style::md_read_body());
         assert_eq!(
             grid.cell(text_col, 3).style.fg,
-            Some(ratatui::style::Color::Rgb(0xdc, 0xe2, 0xec))
+            Some(ratatui::style::Color::Rgb(0xe6, 0xe2, 0xd5))
         );
     }
 }

@@ -50,26 +50,26 @@ const fn rgb(r: u8, g: u8, b: u8) -> Rgb {
     Rgb { r, g, b }
 }
 
-const H1_BODY: Rgb = rgb(0xdc, 0xe2, 0xec);
-const H1_STRONG: Rgb = rgb(0xf5, 0xf8, 0xfc);
-const H1_QUOTE: Rgb = rgb(0x9a, 0xa6, 0xba);
-const H1_COMMENT: Rgb = rgb(0x78, 0x84, 0x9a);
-const H1_RULE: Rgb = rgb(0x5c, 0x66, 0x7a);
-const H1_LINK: Rgb = rgb(0x60, 0xa5, 0xfa);
-const H1_CONSTANT: Rgb = rgb(0x7c, 0xc4, 0xfa);
-const H1_ENTITY: Rgb = rgb(0xc4, 0xb5, 0xfd);
-const H1_KEYWORD: Rgb = rgb(0xf4, 0x72, 0x7c);
-const H1_STRING: Rgb = rgb(0x7d, 0xd3, 0xc0);
-const H1_TASK_DONE: Rgb = rgb(0x4a, 0xde, 0x80);
-const H1_TASK_OPEN: Rgb = rgb(0xf5, 0xc5, 0x42);
+const H5_BODY: Rgb = rgb(0xe6, 0xe2, 0xd5);
+const H5_STRONG: Rgb = rgb(0xfa, 0xf8, 0xf0);
+const H5_QUOTE: Rgb = rgb(0xac, 0xa8, 0x9c);
+const H5_COMMENT: Rgb = rgb(0x88, 0x85, 0x7d);
+const H5_RULE: Rgb = rgb(0x69, 0x66, 0x5e);
+const H5_LINK: Rgb = rgb(0x66, 0xa8, 0xe8);
+const H5_CONSTANT: Rgb = rgb(0x74, 0xbc, 0xe6);
+const H5_ENTITY: Rgb = rgb(0xc2, 0xa8, 0xf0);
+const H5_KEYWORD: Rgb = rgb(0xeb, 0x74, 0x6a);
+const H5_STRING: Rgb = rgb(0x88, 0xcc, 0xb8);
+const H5_TASK_DONE: Rgb = rgb(0x7c, 0xc9, 0x6b);
+const H5_TASK_OPEN: Rgb = rgb(0xeb, 0xb9, 0x46);
 
-// H1 · Crisp Slate & Emerald step & status tokens
-const H1_GREEN: Rgb = rgb(0x34, 0xd3, 0x99);
-const H1_AMBER: Rgb = rgb(0xfb, 0x92, 0x3c);
-const H1_PARAM_YELLOW: Rgb = rgb(0xf3, 0xd0, 0x78);
-const H1_THINKING_EXPANDED: Rgb = rgb(0xf0, 0x94, 0xbc);
-const H1_THINKING_FOLDED: Rgb = rgb(0xb5, 0x74, 0x92);
-const H1_SYSTEM: Rgb = rgb(0x38, 0xbd, 0xf8);
+// H5 · Warm Ivory & Jade step & status tokens
+const H5_GREEN: Rgb = rgb(0x4e, 0xc9, 0x8c);
+const H5_AMBER: Rgb = rgb(0xf2, 0x94, 0x49);
+const H5_PARAM_YELLOW: Rgb = rgb(0xeb, 0xd0, 0x80);
+const H5_THINKING_EXPANDED: Rgb = rgb(0xeb, 0x96, 0xbc);
+const H5_THINKING_FOLDED: Rgb = rgb(0xad, 0x72, 0x8d);
+const H5_SYSTEM: Rgb = rgb(0x4d, 0xb8, 0xc4);
 
 struct IsolatedEnv {
     root: PathBuf,
@@ -851,13 +851,13 @@ fn v4_pty_plan_hanging_indent_word_wrap_snapshot_and_narrow_fallback() {
         assert_eq!(first_non_ws, body_start_col, "{line:?}");
     }
 
-    let amber = VteColor::Spec(H1_AMBER);
-    let body = VteColor::Spec(H1_BODY);
+    let amber = VteColor::Spec(H5_AMBER);
+    let body = VteColor::Spec(H5_BODY);
     let check_col = |row: u16, needle: &str, fg: VteColor| {
         assert_all_fg(&app.span_cells_on_row(row, needle), fg, needle);
     };
     let (plan_hdr_row, _, _) = app.span_cells("■ Plan");
-    check_col(plan_hdr_row, "■ Plan", VteColor::Spec(H1_GREEN));
+    check_col(plan_hdr_row, "■ Plan", VteColor::Spec(H5_GREEN));
     assert!(screen.contains("Esc LIFO"), "{screen}");
     let (esc_row, _, esc_cells) = app.span_cells("Esc");
     assert_all_fg(&esc_cells, amber, "Esc in [>] step");
@@ -1125,53 +1125,53 @@ fn v7_pty_flexoki_dark_v2_truecolor_cells_and_isolation() {
         app.must_wait(needle);
     }
 
-    // Expand summary group to verify H1 Read (#34d399), param (#f3d078), and folded Thinking (#b57492).
+    // Expand summary group to verify H5 Read (#4ec98c), param (#ebd080), and folded Thinking (#ad728d).
     app.click("read 1 file");
     app.must_wait("■ Read");
     app.must_wait("● Thought");
     assert_all_fg(
         &app.span_cells("■ Read").2,
-        VteColor::Spec(H1_GREEN),
-        "Read H1 green #34d399",
+        VteColor::Spec(H5_GREEN),
+        "Read H5 green #4ec98c",
     );
     assert_all_fg(
         &app.span_cells("demo.txt").2,
-        VteColor::Spec(H1_PARAM_YELLOW),
-        "Read path H1 yellow #f3d078",
+        VteColor::Spec(H5_PARAM_YELLOW),
+        "Read path H5 yellow #ebd080",
     );
     let (thought_row, _, thought_folded_cells) = app.span_cells("● Thought");
     assert_fg_flags(
         &thought_folded_cells[..1],
-        VteColor::Spec(H1_THINKING_FOLDED),
+        VteColor::Spec(H5_THINKING_FOLDED),
         Flags::empty(),
         Flags::BOLD,
-        "folded ● H1 #b57492",
+        "folded ● H5 #ad728d",
     );
     assert_fg_flags(
         &thought_folded_cells[2..],
-        VteColor::Spec(H1_THINKING_FOLDED),
+        VteColor::Spec(H5_THINKING_FOLDED),
         Flags::empty(),
         Flags::BOLD,
-        "folded Thought H1 #b57492",
+        "folded Thought H5 #ad728d",
     );
 
-    // Click `● Thought` to expand and verify H1 expanded thinking color (#f094bc).
+    // Click `● Thought` to expand and verify H5 expanded thinking color (#eb96bc).
     app.click("● Thought");
     app.must_wait("thinkStepBody");
     let thought_expanded_cells = app.span_cells_on_row(thought_row, "● Thought");
     assert_fg_flags(
         &thought_expanded_cells[..1],
-        VteColor::Spec(H1_THINKING_EXPANDED),
+        VteColor::Spec(H5_THINKING_EXPANDED),
         Flags::empty(),
         Flags::BOLD,
-        "expanded ● H1 #f094bc",
+        "expanded ● H5 #eb96bc",
     );
     assert_fg_flags(
         &thought_expanded_cells[2..],
-        VteColor::Spec(H1_THINKING_EXPANDED),
+        VteColor::Spec(H5_THINKING_EXPANDED),
         Flags::empty(),
         Flags::BOLD,
-        "expanded Thought H1 #f094bc",
+        "expanded Thought H5 #eb96bc",
     );
 
     let check_fg = |row: u16, needle: &str, col: Rgb| {
@@ -1191,18 +1191,18 @@ fn v7_pty_flexoki_dark_v2_truecolor_cells_and_isolation() {
         );
     };
 
-    // User message `> ` prefix (#38bdf8 + BOLD) + plain text (#dce2ec) on Indexed(236).
+    // User message `> ` prefix (#4db8c4 + BOLD) + plain text (#e6e2d5) on Indexed(236).
     let (user_row, _, user_cells) = app.span_cells("USER_PROMPT_TOKEN");
     let user_prefix_cells = app.span_cells_on_row(user_row, "> ");
     assert_fg_flags(
         &user_prefix_cells[..1],
-        VteColor::Spec(H1_SYSTEM),
+        VteColor::Spec(H5_SYSTEM),
         Flags::BOLD,
         Flags::empty(),
-        "user > prefix H1 #38bdf8 + BOLD",
+        "user > prefix H5 #4db8c4 + BOLD",
     );
     assert_eq!(user_prefix_cells[0].bg, VteColor::Indexed(236));
-    assert_all_fg(&user_cells, VteColor::Spec(H1_BODY), "user prompt fg");
+    assert_all_fg(&user_cells, VteColor::Spec(H5_BODY), "user prompt fg");
     for cell in &user_cells {
         assert_eq!(cell.bg, VteColor::Indexed(236), "col {}", cell.col);
     }
@@ -1212,90 +1212,90 @@ fn v7_pty_flexoki_dark_v2_truecolor_cells_and_isolation() {
     check_flags(
         heading_row,
         "FlexokiTitle",
-        H1_ENTITY,
+        H5_ENTITY,
         Flags::BOLD | Flags::UNDERLINE,
         Flags::ITALIC,
     );
-    check_fg(heading_row, "●", H1_BODY);
+    check_fg(heading_row, "●", H5_BODY);
 
     // Paragraph inline spans.
     let (para_row, _, _) = app.span_cells("plainBody");
-    check_fg(para_row, "plainBody", H1_BODY);
+    check_fg(para_row, "plainBody", H5_BODY);
     check_flags(
         para_row,
         "strongWord",
-        H1_STRONG,
+        H5_STRONG,
         Flags::BOLD,
         Flags::ITALIC,
     );
-    check_flags(para_row, "italWord", H1_BODY, Flags::ITALIC, Flags::BOLD);
-    check_flags(para_row, "outItal", H1_BODY, Flags::ITALIC, Flags::BOLD);
+    check_flags(para_row, "italWord", H5_BODY, Flags::ITALIC, Flags::BOLD);
+    check_flags(para_row, "outItal", H5_BODY, Flags::ITALIC, Flags::BOLD);
     check_flags(
         para_row,
         "innerBold",
-        H1_STRONG,
+        H5_STRONG,
         Flags::BOLD | Flags::ITALIC,
         Flags::empty(),
     );
     let code_tok = app.span_cells_on_row(para_row, "codeTok");
-    assert_all_fg(&code_tok, VteColor::Spec(H1_CONSTANT), "codeTok");
+    assert_all_fg(&code_tok, VteColor::Spec(H5_CONSTANT), "codeTok");
     for cell in &code_tok {
         assert_eq!(cell.bg, VteColor::Named(NamedColor::Background));
     }
     check_flags(
         para_row,
         "docLink",
-        H1_LINK,
+        H5_LINK,
         Flags::UNDERLINE,
         Flags::empty(),
     );
 
     // Bullet + Task list items.
     let (bullet_row, _, _) = app.span_cells("bulletItem");
-    check_fg(bullet_row, "bulletItem", H1_BODY);
-    check_fg(bullet_row, "•", H1_LINK);
+    check_fg(bullet_row, "bulletItem", H5_BODY);
+    check_fg(bullet_row, "•", H5_LINK);
     let (done_row, _, _) = app.span_cells("doneTask");
     check_flags(
         done_row,
         "doneTask",
-        H1_BODY,
+        H5_BODY,
         Flags::empty(),
         Flags::STRIKEOUT,
     );
-    check_fg(done_row, "[x]", H1_TASK_DONE);
+    check_fg(done_row, "[x]", H5_TASK_DONE);
     let (open_row, _, _) = app.span_cells("openTask");
-    check_fg(open_row, "openTask", H1_BODY);
-    check_fg(open_row, "[ ]", H1_TASK_OPEN);
+    check_fg(open_row, "openTask", H5_BODY);
+    check_fg(open_row, "[ ]", H5_TASK_OPEN);
 
-    // Blockquote: quoteBody & quoteBold MUST be #9aa6ba; quoteCode MUST be #7cc4fa.
+    // Blockquote: quoteBody & quoteBold MUST be #aca89c; quoteCode MUST be #74bce6.
     let (quote_row, _, _) = app.span_cells("quoteBody");
     check_flags(
         quote_row,
         "quoteBody",
-        H1_QUOTE,
+        H5_QUOTE,
         Flags::empty(),
         Flags::ITALIC | Flags::BOLD,
     );
-    check_flags(quote_row, "quoteBold", H1_QUOTE, Flags::BOLD, Flags::ITALIC);
-    check_fg(quote_row, "quoteCode", H1_CONSTANT);
+    check_flags(quote_row, "quoteBold", H5_QUOTE, Flags::BOLD, Flags::ITALIC);
+    check_fg(quote_row, "quoteCode", H5_CONSTANT);
 
     // Table borders & cellVal.
     let (table_row, _, _) = app.span_cells("cellVal");
-    check_fg(table_row, "cellVal", H1_BODY);
+    check_fg(table_row, "cellVal", H5_BODY);
     let (top_row, _, _) = app.span_cells("┌");
-    check_fg(top_row, "┌", H1_RULE);
-    check_fg(table_row, "│", H1_RULE);
+    check_fg(top_row, "┌", H5_RULE);
+    check_fg(table_row, "│", H5_RULE);
 
     // Rust code block tokens + ▎ left bar.
     let (code_row, _, fn_cells) = app.span_cells("fn demo()");
-    assert_all_fg(&fn_cells[..2], VteColor::Spec(H1_KEYWORD), "rust fn");
-    check_fg(code_row, "▎", H1_RULE);
-    check_fg(code_row, "String", H1_ENTITY);
-    check_fg(code_row, "\"hi\"", H1_STRING);
-    check_fg(code_row, "42", H1_CONSTANT);
-    check_fg(code_row, "// note", H1_COMMENT);
+    assert_all_fg(&fn_cells[..2], VteColor::Spec(H5_KEYWORD), "rust fn");
+    check_fg(code_row, "▎", H5_RULE);
+    check_fg(code_row, "String", H5_ENTITY);
+    check_fg(code_row, "\"hi\"", H5_STRING);
+    check_fg(code_row, "42", H5_CONSTANT);
+    check_fg(code_row, "// note", H5_COMMENT);
 
-    // System event `◆ Working directory` (#38bdf8, BOLD) + `→` arrow (#38bdf8, BOLD).
+    // System event `◆ Working directory` (#4db8c4, BOLD) + `→` arrow (#4db8c4, BOLD).
     app.send(b"/cd subdir\r");
     let cd_toast = lx_tui::ui::text::cwd_switched_toast("~/ws/subdir");
     app.must_wait(&cd_toast);
@@ -1304,19 +1304,19 @@ fn v7_pty_flexoki_dark_v2_truecolor_cells_and_isolation() {
     let (sys_row, _, sys_cells) = app.span_cells("◆ Working directory");
     assert_fg_flags(
         &sys_cells,
-        VteColor::Spec(H1_SYSTEM),
+        VteColor::Spec(H5_SYSTEM),
         Flags::BOLD,
         Flags::DIM,
-        "◆ Working directory H1 #38bdf8 + BOLD",
+        "◆ Working directory H5 #4db8c4 + BOLD",
     );
     let (arrow_row, _, arrow_cells) = app.span_cells(" → ");
     assert!(arrow_row > sys_row);
     assert_fg_flags(
         &arrow_cells,
-        VteColor::Spec(H1_SYSTEM),
+        VteColor::Spec(H5_SYSTEM),
         Flags::BOLD,
         Flags::DIM,
-        "◆ Working directory arrow H1 #38bdf8 + BOLD",
+        "◆ Working directory arrow H5 #4db8c4 + BOLD",
     );
 
     // Editor markdown highlight isolation: `# EditorHead` uses ANSI Yellow, NOT Flexoki RGB.
