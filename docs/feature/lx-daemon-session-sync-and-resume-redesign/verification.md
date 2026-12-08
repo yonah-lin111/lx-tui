@@ -195,15 +195,15 @@
 
 ---
 
-### V12. `/resume` 方案 1 渲染布局、Braille 动画、收藏分组、右侧星标与窄屏降级
+### V12. `/resume` 布局、Braille 动画、收藏分组、右侧仅显示收藏与时间及窄屏降级
 - **输入内容**：
-  - 两条历史条目：收藏且运行中的 Native 会话 `"Favorite Running Task"`（已注册到 `daemon.active_sessions`）与未收藏空闲 Hybrid 会话 `"Recent Hybrid Task"`；
+  - 两条历史条目：收藏且运行中的 Native 会话 `"Favorite Running Task"`（已注册到 `daemon.active_sessions`）与未收藏空闲 Hybrid 会话 `"Recent Second Task"`；
   - 分别在 `100×24`（`loading_frame = 0` 与 `1`）与 `42×20` 窄屏下通过 `ratatui::backend::TestBackend` 整帧渲染，并发送 `LxInput::ToggleFavorite`（`^f`）。
 - **验证步骤**：
-  1. 宽屏 `frame=0` 渲染：检查 `Favorites` / `Recent` 分组标题、`⠋` spinner、Native 行不显示 `Native`、Hybrid 行显示无方括号 `Hybrid`、`★` 位于标题右侧对齐列；
+  1. 宽屏 `frame=0` 渲染：检查 `Favorites` / `Recent` 分组标题、`⠋` spinner、Native 与 Hybrid 行均不显示 `Native` / `Hybrid` 标签、右侧仅显示对齐的 `★` 与时间；
   2. 推进 `loading_frame = 1` 重新渲染：检查 spinner 推进为 `⠙`；
   3. 发送 `ToggleFavorite`：检查 `/resume` 面板保持打开；
   4. 窄屏 `42×20` 渲染：检查无 panic 且保留标题。
 - **期望结果**：
-  - 方案 1 视觉元素、动画帧推进、原地收藏与窄屏降级全部符合设计规范。
+  - 视觉元素、动画帧推进、右侧仅收藏+时间、原地收藏与窄屏降级全部符合设计规范。
 - **实测结果**：**PASS**（`v12_resume_option1_layout_spinner_favorites_and_narrow_degradation` 通过，实测渲染行示例：`❯ ⠋ Favorite Running Task ... ★ 1970-01-01`）。

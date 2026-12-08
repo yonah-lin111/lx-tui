@@ -315,7 +315,7 @@ fn v12_resume_option1_layout_spinner_favorites_and_narrow_degradation() {
             },
             HistoryEntry {
                 session_id: "sess-hyb-idle".into(),
-                title: "Recent Hybrid Task".into(),
+                title: "Recent Second Task".into(),
                 status: "active".into(),
                 entry_mode: Some("hybrid".into()),
                 updated_at_ms: 4_000,
@@ -326,7 +326,7 @@ fn v12_resume_option1_layout_spinner_favorites_and_narrow_degradation() {
         ],
     ));
 
-    // Wide render: Favorites + Recent headers, Braille spinner, default Native hidden, Hybrid shown, right star.
+    // Wide render: Favorites + Recent headers, Braille spinner, NO Native/Hybrid tags, right star + time only.
     state
         .pane_mut_anywhere(pane)
         .expect("pane")
@@ -342,8 +342,8 @@ fn v12_resume_option1_layout_spinner_favorites_and_narrow_degradation() {
         .find(|l| l.contains("Favorite Running Task"))
         .expect("fav row");
     assert!(
-        !fav_line.contains("Native"),
-        "default Native must be hidden"
+        !fav_line.contains("Native") && !fav_line.contains("Hybrid"),
+        "Native and Hybrid tags must not appear: {fav_line}"
     );
     assert!(
         fav_line.find('★') > fav_line.find("Favorite Running Task"),
@@ -351,11 +351,11 @@ fn v12_resume_option1_layout_spinner_favorites_and_narrow_degradation() {
     );
     let hyb_line = wide_f0
         .lines()
-        .find(|l| l.contains("Recent Hybrid Task"))
-        .expect("hyb row");
+        .find(|l| l.contains("Recent Second Task"))
+        .expect("second row");
     assert!(
-        hyb_line.contains("Hybrid") && !hyb_line.contains("[Hybrid]"),
-        "Hybrid shown without brackets"
+        !hyb_line.contains("Hybrid") && !hyb_line.contains("Native"),
+        "Hybrid and Native tags must not appear on /resume rows: {hyb_line}"
     );
 
     // Advance loading_frame -> Braille spinner advances to ⠙.

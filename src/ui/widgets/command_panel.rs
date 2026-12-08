@@ -89,15 +89,13 @@ pub enum CommandItem<'a> {
         text_style: Style,
         suffix_style: Style,
     },
-    /// `/resume` 固定列会话条目（方案 1）：焦点列 + 状态槽（`!`/`?`/`⠋`/`●`）+ 弹性标题 + 右侧星标列（`★`）+ 弱化元信息列（仅标 `Hybrid · ` + 相对时间）。
+    /// `/resume` 固定列会话条目：焦点列 + 状态槽（`!`/`?`/`⠋`/`●`）+ 弹性标题 + 右侧星标列（`★`）+ 相对时间列。
     SessionRow {
         status_glyph: &'a str,
         status_style: Style,
         show_favorite_slot: bool,
-        show_mode_slot: bool,
         is_favorite: bool,
         label: &'a str,
-        mode: &'a str,
         time: &'a str,
     },
 }

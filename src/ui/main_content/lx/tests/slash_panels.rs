@@ -216,17 +216,24 @@ fn history_panel_shows_relative_time_instead_of_session_id() {
     let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
     let lines = buffer_lines(&buf, area);
     let all = lines.join("\n");
-    assert!(
-        all.contains("Hybrid · 5m ago"),
-        "方案 1 仅对非默认 Hybrid 标注 `Hybrid · <time>`: {all}"
-    );
     let alpha_line = lines
         .iter()
         .find(|line| line.contains("Alpha"))
         .expect("Alpha row");
+    let beta_line = lines
+        .iter()
+        .find(|line| line.contains("Beta"))
+        .expect("Beta row");
     assert!(
-        !alpha_line.contains("Native") && !all.contains("[Native]") && !all.contains("[Hybrid]"),
-        "方案 1 默认隐藏 Native 且无方括号: {all}"
+        beta_line.contains("5m ago"),
+        "右侧应展示相对时间: {beta_line}"
+    );
+    assert!(
+        !alpha_line.contains("Native")
+            && !alpha_line.contains("Hybrid")
+            && !beta_line.contains("Native")
+            && !beta_line.contains("Hybrid"),
+        "/resume 不再显示 Native / Hybrid 标签，右侧仅显示收藏与时间: {all}"
     );
     assert!(!all.contains("sess-a"), "不再显示会话 id: {all}");
     assert!(

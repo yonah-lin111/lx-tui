@@ -468,10 +468,8 @@ fn render_item(
             status_glyph,
             status_style,
             show_favorite_slot,
-            show_mode_slot,
             is_favorite,
             label,
-            mode,
             time,
         } => {
             let available = usize::from(inner.width);
@@ -500,12 +498,7 @@ fn render_item(
             spans.push(Span::raw(" "));
 
             let left_used = lead + marker + 2;
-            let cols = resolve_session_row_columns(
-                available,
-                left_used,
-                *show_favorite_slot,
-                *show_mode_slot,
-            );
+            let cols = resolve_session_row_columns(available, left_used, *show_favorite_slot);
             let title_budget = available.saturating_sub(left_used + cols.right_total);
             let truncated = text::truncate_to_width(label, title_budget);
             let title_used = truncated.width();
@@ -537,25 +530,18 @@ fn render_item(
                     } else {
                         spans.push(Span::raw(" "));
                     }
-                    if cols.meta_width > 0 {
+                    if cols.time_width > 0 {
                         spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
                     }
                 }
 
-                if cols.meta_width > 0 {
-                    let meta_text = if cols.show_mode && !mode.is_empty() && !time.is_empty() {
-                        format!("{mode} · {time}")
-                    } else if cols.show_mode && !mode.is_empty() {
-                        mode.to_string()
-                    } else {
-                        time.to_string()
-                    };
-                    let meta_trunc = text::truncate_to_width(&meta_text, cols.meta_width);
-                    let meta_pad = cols.meta_width.saturating_sub(meta_trunc.width());
-                    if meta_pad > 0 {
-                        spans.push(Span::raw(" ".repeat(meta_pad)));
+                if cols.time_width > 0 {
+                    let time_trunc = text::truncate_to_width(time, cols.time_width);
+                    let time_pad = cols.time_width.saturating_sub(time_trunc.width());
+                    if time_pad > 0 {
+                        spans.push(Span::raw(" ".repeat(time_pad)));
                     }
-                    spans.push(Span::styled(meta_trunc, style::muted()));
+                    spans.push(Span::styled(time_trunc, style::muted()));
                 }
             }
 
@@ -566,13 +552,12 @@ fn render_item(
     }
 }
 
-/// 方案 1 右侧固定列宽计算结果（供渲染与鼠标点击星标命中唯一同源复用）。
+/// `/resume` 右侧固定列宽计算结果（仅星标列 + 时间列，供渲染与鼠标点击星标命中唯一同源复用）。
 #[derive(Debug, Clone, Copy)]
 struct SessionRowColumns {
     show_star: bool,
-    show_mode: bool,
-    meta_width: usize,
-    /// 右侧总占用宽度（含前导 `COLUMN_GAP` + 星标列 + 间隔 + 元信息列）。
+    time_width: usize,
+    /// 右侧总占用宽度（含前导 `COLUMN_GAP` + 星标列 + 间隔 + 时间列）。
     right_total: usize,
 }
 
@@ -580,64 +565,43 @@ fn resolve_session_row_columns(
     available: usize,
     left_used: usize,
     show_favorite_slot: bool,
-    show_mode_slot: bool,
 ) -> SessionRowColumns {
     const MIN_TITLE_WIDTH: usize = 8;
     const TIME_COL_WIDTH: usize = 10;
-    // `"Hybrid · "`(9) + `"2026-11-28"`(10) = 19 列。
-    const MODE_AND_TIME_WIDTH: usize = 19;
 
     let star_w = usize::from(show_favorite_slot);
-    let full_meta = if show_mode_slot {
-        MODE_AND_TIME_WIDTH
-    } else {
-        TIME_COL_WIDTH
-    };
-    let calc_total = |star: bool, meta_w: usize| -> usize {
+    let calc_total = |star: bool, time_w: usize| -> usize {
         let s = usize::from(star);
-        match (s > 0, meta_w > 0) {
-            (true, true) => COLUMN_GAP + s + COLUMN_GAP + meta_w,
+        match (s > 0, time_w > 0) {
+            (true, true) => COLUMN_GAP + s + COLUMN_GAP + time_w,
             (true, false) => COLUMN_GAP + s,
-            (false, true) => COLUMN_GAP + meta_w,
+            (false, true) => COLUMN_GAP + time_w,
             (false, false) => 0,
         }
     };
 
-    // 1) 完整版：星标列 + Hybrid/时间列。
-    let full_total = calc_total(star_w > 0, full_meta);
+    // 1) 完整版：星标列 + 时间列。
+    let full_total = calc_total(star_w > 0, TIME_COL_WIDTH);
     if full_total > 0 && available >= left_used + MIN_TITLE_WIDTH + full_total {
         return SessionRowColumns {
             show_star: star_w > 0,
-            show_mode: show_mode_slot,
-            meta_width: full_meta,
+            time_width: TIME_COL_WIDTH,
             right_total: full_total,
         };
     }
-    // 2) 中等宽度：隐藏 Hybrid 模式前缀，保留星标列 + 纯时间列。
-    let time_only_total = calc_total(star_w > 0, TIME_COL_WIDTH);
-    if time_only_total > 0 && available >= left_used + MIN_TITLE_WIDTH + time_only_total {
-        return SessionRowColumns {
-            show_star: star_w > 0,
-            show_mode: false,
-            meta_width: TIME_COL_WIDTH,
-            right_total: time_only_total,
-        };
-    }
-    // 3) 较窄宽度：仅保留星标列 + 标题。
+    // 2) 较窄宽度：隐藏时间列，仅保留星标列 + 标题。
     let star_only_total = calc_total(star_w > 0, 0);
     if star_only_total > 0 && available >= left_used + MIN_TITLE_WIDTH + star_only_total {
         return SessionRowColumns {
             show_star: true,
-            show_mode: false,
-            meta_width: 0,
+            time_width: 0,
             right_total: star_only_total,
         };
     }
-    // 4) 极窄宽度：只保标题。
+    // 3) 极窄宽度：只保标题。
     SessionRowColumns {
         show_star: false,
-        show_mode: false,
-        meta_width: 0,
+        time_width: 0,
         right_total: 0,
     }
 }
@@ -649,7 +613,6 @@ pub(crate) fn session_row_star_hit_range(
     content_x: u16,
     content_width: u16,
     show_favorite_slot: bool,
-    show_mode_slot: bool,
 ) -> Option<(u16, u16)> {
     if !show_favorite_slot {
         return None;
@@ -657,7 +620,7 @@ pub(crate) fn session_row_star_hit_range(
     let available = usize::from(content_width);
     // 无边框行左侧固定：焦点列(2) + 状态槽(2) = 4。
     let left_used = 4usize;
-    let cols = resolve_session_row_columns(available, left_used, true, show_mode_slot);
+    let cols = resolve_session_row_columns(available, left_used, true);
     if !cols.show_star {
         return None;
     }

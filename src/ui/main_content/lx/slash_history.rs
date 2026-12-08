@@ -28,10 +28,8 @@ enum OwnedHistoryRow {
         status_glyph: &'static str,
         status_style: Style,
         show_favorite_slot: bool,
-        show_mode_slot: bool,
         is_favorite: bool,
         label: String,
-        mode: &'static str,
         time: String,
     },
 }
@@ -46,7 +44,6 @@ pub(super) struct HistoryPanelModel {
     pub filtered_to_vis: Vec<usize>,
     pub pin_first_header: bool,
     pub show_favorite_slot: bool,
-    pub show_mode_slot: bool,
 }
 
 impl HistoryPanelModel {
@@ -63,19 +60,15 @@ impl HistoryPanelModel {
                     status_glyph,
                     status_style,
                     show_favorite_slot,
-                    show_mode_slot,
                     is_favorite,
                     label,
-                    mode,
                     time,
                 } => CommandItem::SessionRow {
                     status_glyph,
                     status_style: *status_style,
                     show_favorite_slot: *show_favorite_slot,
-                    show_mode_slot: *show_mode_slot,
                     is_favorite: *is_favorite,
                     label: label.as_str(),
-                    mode,
                     time: time.as_str(),
                 },
             })
@@ -147,11 +140,6 @@ pub(super) fn build_history_panel_model(
     }
     let show_sections = history.has_favorite_sections();
     let show_favorite_slot = history.entries.iter().any(|e| e.supports_favorite());
-    // 方案 1：默认隐藏 Native，仅当列表存在 Hybrid 会话时为右侧元信息列预留 Hybrid 前缀宽度。
-    let show_mode_slot = history
-        .entries
-        .iter()
-        .any(|e| e.entry_mode.as_deref() == Some("hybrid"));
 
     let mut rows = Vec::with_capacity(history.filtered.len() + 2);
     let mut disabled = Vec::with_capacity(history.filtered.len() + 2);
@@ -174,19 +162,12 @@ pub(super) fn build_history_panel_model(
         filtered_to_vis[f_idx] = vis_idx;
         vis_to_filtered.push(Some(f_idx));
         disabled.push(false);
-        let mode = if entry.entry_mode.as_deref() == Some("hybrid") {
-            text::LX_ENTRY_HYBRID
-        } else {
-            ""
-        };
         rows.push(OwnedHistoryRow::Session {
             status_glyph,
             status_style,
             show_favorite_slot,
-            show_mode_slot,
             is_favorite: entry.is_favorite,
             label: entry.title.clone(),
-            mode,
             time: entry.time_label(history.now_ms),
         });
     };
@@ -271,7 +252,6 @@ pub(super) fn build_history_panel_model(
         filtered_to_vis,
         pin_first_header: show_sections,
         show_favorite_slot,
-        show_mode_slot,
     })
 }
 
@@ -369,7 +349,6 @@ pub(crate) fn history_hit_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Opti
                 layout.content.x,
                 layout.content.width,
                 model.show_favorite_slot,
-                model.show_mode_slot,
             )
         && column >= star_start
         && column < star_end
@@ -512,13 +491,10 @@ mod tests {
         assert!(all.contains("★"), "收藏项应带右侧星标: {all}");
         assert!(all.contains("⠋"), "运行中项应带 Braille 动画帧: {all}");
         assert!(all.contains("!"), "待审批项应带 ! 标记: {all}");
+        assert!(all.contains("5m ago"), "右侧应保留相对时间: {all}");
         assert!(
-            all.contains("Hybrid · 5m ago"),
-            "方案 1 仅标注非默认 Hybrid 与时间中点连接: {all}"
-        );
-        assert!(
-            !all.contains("Native") && !all.contains("[Hybrid]"),
-            "方案 1 默认隐藏 Native 且无方括号: {all}"
+            !all.contains("Native") && !all.contains("Hybrid"),
+            "/resume 不再显示 Native / Hybrid 标签，右侧仅显示收藏与时间: {all}"
         );
         assert!(all.contains("^f fav"), "底栏提示包含 ^f fav: {all}");
 
@@ -548,7 +524,7 @@ mod tests {
             None,
             0,
         );
-        // 30 列：隐藏 Hybrid 前缀，保留星标列与纯时间列。
+        // 30 列：保留右侧星标列与时间列，不显示模式标签。
         let mid = Rect::new(0, 0, 30, 18);
         let mut mid_buf = Buffer::empty(mid);
         let _ = render(
@@ -559,15 +535,19 @@ mod tests {
             None,
             &mut PaneCache::default(),
         );
-        let mid_all = buffer_lines(&mid_buf, mid).join("\n");
+        let mid_lines = buffer_lines(&mid_buf, mid);
+        let mid_row = mid_lines
+            .iter()
+            .find(|l| l.contains("Very"))
+            .expect("mid row");
         assert!(
-            !mid_all.contains("Hybrid"),
-            "30 列应先隐藏 Hybrid 前缀: {mid_all}"
+            !mid_row.contains("Hybrid") && !mid_row.contains("Native"),
+            "30 列条目行不得出现模式标签: {mid_row}"
         );
-        assert!(mid_all.contains("5m ago"), "30 列应保留时间列: {mid_all}");
-        assert!(mid_all.contains("★"), "30 列应保留右侧星标: {mid_all}");
+        assert!(mid_row.contains("5m ago"), "30 列应保留时间列: {mid_row}");
+        assert!(mid_row.contains("★"), "30 列应保留右侧星标: {mid_row}");
 
-        // 22 列：隐藏模式列与时间列，只保留标题（及可选星标）。
+        // 22 列：隐藏时间列，保留标题（及可选星标）。
         let narrow = Rect::new(0, 0, 22, 18);
         let mut narrow_buf = Buffer::empty(narrow);
         let _ = render(
@@ -578,10 +558,14 @@ mod tests {
             None,
             &mut PaneCache::default(),
         );
-        let narrow_all = buffer_lines(&narrow_buf, narrow).join("\n");
-        assert!(!narrow_all.contains("Hybrid"), "22 列隐藏模式列");
-        assert!(!narrow_all.contains("5m ago"), "22 列隐藏时间列");
-        assert!(narrow_all.contains("Very"), "22 列必须保留标题前缀");
+        let narrow_lines = buffer_lines(&narrow_buf, narrow);
+        let narrow_row = narrow_lines
+            .iter()
+            .find(|l| l.contains("Very"))
+            .expect("narrow row");
+        assert!(!narrow_row.contains("Hybrid") && !narrow_row.contains("Native"));
+        assert!(!narrow_row.contains("5m ago"), "22 列隐藏时间列");
+        assert!(narrow_row.contains("Very"), "22 列必须保留标题前缀");
     }
 
     #[test]
