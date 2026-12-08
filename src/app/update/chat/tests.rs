@@ -766,11 +766,22 @@ fn slash_new_unbinds_session_and_keeps_stream_writing() {
         _ => panic!("committing"),
     };
     on_turn_committed(&mut state, pane, generation, &committed("sess-1"));
-    // `/new`：解绑但请求继续（Cancel 效应入队，写入继续按原 ID 完成）。
+    // `/new`（`/clear`）：仅解绑窗格视图并归位 Idle，不发取消信号，后台对话继续运行。
+    state.effects.clear();
     assert!(new_session(&mut state, pane));
+    assert!(
+        !state.effects.iter().any(|e| matches!(
+            e,
+            crate::app::effects::Effect::CancelChatStream { .. }
+                | crate::app::effects::Effect::CancelChatCommit { .. }
+        )),
+        "/new / /clear 不得取消后台进行中的对话"
+    );
     let target = state.pane_anywhere(pane).unwrap();
     assert_eq!(target.lx.chat.session_id, None);
     assert!(target.lx.chat.messages.is_empty());
+    assert!(matches!(target.lx.chat.request, RequestState::Idle));
+    assert!(!target.lx.chat.status.streaming);
     // 晚到的 finish 事件按原 key 完成（pane 上无匹配状态时被忽略，不崩）。
     let key = RequestKey {
         pane,

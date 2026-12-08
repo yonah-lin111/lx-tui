@@ -144,3 +144,31 @@ fn ctrl_f_toggles_favorite_in_place_without_closing_resume_panel() {
             if *p == pane && session_id == "sess-old"
     )));
 }
+
+/// 回归：执行 `/clear`（别名 `/new`）时不得中断正在运行的 Agent 输出，仅解绑本窗格并归位 `Idle`，
+/// 保证只有 `Esc` 中断才能停止在途对话。
+#[test]
+fn clear_or_new_while_streaming_detaches_without_cancelling() {
+    let mut state = ready_state("running");
+    let pane = focus_pane(&state);
+    put_pane_streaming(&mut state, pane, "sess-running", 3);
+    state.effects.clear();
+
+    assert!(apply_slash_command(
+        &mut state,
+        pane,
+        crate::app::state::SlashCommand::New
+    ));
+    assert!(
+        !state.effects.iter().any(|e| matches!(
+            e,
+            Effect::CancelChatStream { .. } | Effect::CancelChatCommit { .. }
+        )),
+        "/clear / /new 不得发出任何取消请求，只有 Esc 中断才能停止 Agent 输出"
+    );
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.chat.session_id, None);
+    assert!(target.lx.chat.messages.is_empty());
+    assert!(matches!(target.lx.chat.request, RequestState::Idle));
+    assert!(!target.lx.chat.status.streaming);
+}

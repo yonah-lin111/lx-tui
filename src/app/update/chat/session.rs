@@ -62,7 +62,8 @@ pub(crate) fn block_if_session_loading(state: &mut AppState, pane: PaneId, warn:
     true
 }
 
-/// `/new`：解绑当前窗格会话；在途请求继续按原 session 完成写入。
+/// `/new`（别名 `/clear`）：解绑当前窗格会话并回到空白草稿；
+/// Native / Hybrid 会话由 Daemon 后台继续运行，绝不发送取消信号（仅 `Esc` 中断可停止）。
 pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     if state
         .pane_anywhere(pane)
@@ -72,25 +73,27 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     }
     // 未生效 steer 不搬进新会话：先提示并清空。
     super::steer::discard_for_session_change(state, pane);
-    let Some(target) = state.pane_mut_anywhere(pane) else {
+    let Some((reset_ai_web, is_busy)) = state.pane_anywhere(pane).map(|target| {
+        let reset_ai_web = target.lx.entry == crate::app::state::LxEntry::AiWeb
+            || target
+                .lx
+                .chat
+                .session_id
+                .as_deref()
+                .is_some_and(super::web::is_ai_web_session);
+        (reset_ai_web, target.lx.chat.request.is_busy())
+    }) else {
         return false;
     };
-    // 旧请求仍在途时只解绑并取消其请求（写入继续按原 ID 完成）。
-    if target.lx.chat.request.is_busy() {
+    // 仅 AI Web（纯前端内存会话）在 `/new` 时取消在途请求；
+    // Native / Hybrid 仅解绑视图，保持后台 Daemon 轮次继续运行直到完成或用户显式按 `Esc` 中断。
+    if reset_ai_web && is_busy {
         stop_stream(state, pane);
     }
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
     let old_session_id = target.lx.chat.session_id.clone();
-    // AI Web 会话只存在内存：`/new` 同时要求网页端开启新对话。
-    let reset_ai_web = target.lx.entry == crate::app::state::LxEntry::AiWeb
-        || target
-            .lx
-            .chat
-            .session_id
-            .as_deref()
-            .is_some_and(super::web::is_ai_web_session);
     let ai_web_site = target.lx.ai_web_site;
     target.lx.web_report = None;
     target.lx.ai_web_site_focus = false;
@@ -98,6 +101,9 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.ai_web_edit_cloud_files.clear();
     target.lx.ai_web_session_prompt_injected = None;
     target.lx.chat.reset_session_view();
+    // 解绑后立即把本窗格请求态归位 `Idle`，以便新会话可直接发起对话且不再把旧流视为本窗格忙碌态。
+    target.lx.chat.request = crate::app::state::RequestState::Idle;
+    target.lx.chat.status.streaming = false;
     target.lx.pending_actions.clear();
     // 对齐 Codex `/new`：清空旧会话钉住的模型选择，让新会话立即采用磁盘最新的 defaultModel。
     target.lx.chat.selection = None;
