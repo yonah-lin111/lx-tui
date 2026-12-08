@@ -1,6 +1,6 @@
 # 多终端共享会话实时进度（本地共享 Daemon）与 `/resume` 全面升级设计文档
 
-> 状态：**已在工作区实现并通过自动化验证，待用户确认是否合并至 `dev`**  
+> 状态：**已合并至 `dev`（已完成实机 CLI + Daemon 端到端验证与 3 路代码审查修复）**  
 > 关联任务清单：`docs/feature/lx-daemon-session-sync-and-resume-redesign/task.md`  
 > 日期：2026-12-08  
 > 数据库 Schema：`SCHEMA_VERSION` `48` → `49`（新增 `agent_session` 收藏列与复合索引，无整表重建）  
@@ -690,9 +690,12 @@ pub(crate) enum HistoryHit {
 - `LX_DAEMON_VERSION_DRIFT_TOAST = "Connected to previous daemon version; will upgrade when active tasks finish"`
 - `daemon_attention_approval_toast(title)` / `daemon_attention_input_toast(title)`（窗格内英文提醒构造器）
 
-### 8.5 `/clear`（`/new`）非中断策略与验收索引
+### 8.5 `/clear`（`/new`）非中断策略、控制台启动/退出汇报与验收索引
 
 - `/clear`（别名 `/new`）在 Native / Hybrid 会话流式输出期间执行时，与 `/resume` 一致仅解绑当前窗格视图并复位 `RequestState::Idle`，绝不发送 `CancelChatStream` / `CancelChatCommit`；只有显式 `Esc` 中断才会停止 Daemon 中运行中的轮次。
+- **控制台启动与退出汇报**：
+  - 启动进入 TUI 前（`src/main.rs::announce_daemon_startup`）同步探测/按需拉起同库 Daemon 并在控制台打印一行英文状态（区分首次拉起 `started`、复用运行中 Daemon `connected to running daemon`、版本漂移与本地降级），交互终端下短暂停留 `400ms` 再进入备用屏；
+  - 退出 TUI 恢复终端后，在画报摘要 `Released` 行下方统一 10 列对齐渲染 `Daemon` 状态行（`src/ui/exit_summary.rs`），超宽时按 ` · ` 项自动对齐换行，不出现省略号截断。
 - 端到端实机验证报告见 `docs/feature/lx-daemon-session-sync-and-resume-redesign/verification.md`（12/12 PASS）及集成测试 `tests/lx_daemon_sync_and_resume_verify.rs`，代码审查与修复清单见 `docs/feature/lx-daemon-session-sync-and-resume-redesign/review.md`。
 - `LX_HISTORY_PANEL_FOOTER_REMOTE = "↑↓ select · ↵ open · ^c copy · ⇧↵ edit · esc close"`（远端 `AiWeb`/`OpenClaw` 不展示 `^f fav`）
 - `LX_DAEMON_ATTENTION_APPROVAL_TOAST = "Session \"{title}\" needs approval"`

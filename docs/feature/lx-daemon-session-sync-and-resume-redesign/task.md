@@ -1,6 +1,6 @@
 # 多终端共享会话实时进度（本地共享 Daemon）与 `/resume` 全面升级任务清单
 
-> 状态：**自动化任务已全部完成，待用户人工验收与确认合并**  
+> 状态：**已合并至 `dev`（已完成实机验证、3 路代码审查修复与人工验收）**  
 > 关联设计文档：`docs/feature/lx-daemon-session-sync-and-resume-redesign/design.md`  
 > 硬性纪律：
 > - 生产代码单文件严格 **≤ 1000 行**（新增模块单文件目标 300–550 行）；测试镜像被测模块目录拆分，单文件 **≤ 1500 行**；
@@ -203,6 +203,7 @@
 - [x] 精确模块测试（`daemon`、`db::migration::v49`、`db::chat::favorite`、`app::update::chat`、`ui::main_content::lx::slash_history`、`ui::text`、`cli::daemon` 等全绿）
 - [x] 实机 CLI + Daemon + 默认模型端到端验证报告：`docs/feature/lx-daemon-session-sync-and-resume-redesign/verification.md`（12/12 PASS）及集成测试 `tests/lx_daemon_sync_and_resume_verify.rs`（3/3 PASS）
 - [x] 3 路并行代码审查与 `P0–P2` 修复：`docs/feature/lx-daemon-session-sync-and-resume-redesign/review.md`
+- [x] 控制台启动前 Daemon 状态提示（含交互终端 `400ms` 展示）与退出画报摘要 `Daemon` 行自动换行对齐（`ec80956e`、`cb5af324`）
 
 ### Task 6.3：人工交互验收清单（用户执行 `cargo run` 验证）
 - [ ] 双终端打开同工作区：终端 1 发起长任务，终端 2 `/resume` 见旋转 loading 并进入同会话同步观看实时输出与工具进度
