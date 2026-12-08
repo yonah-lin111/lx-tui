@@ -17,4 +17,9 @@ impl Persistence {
         self.with_db(|db| db.set_session_favorite(workspace, session_id, target))
             .flatten()
     }
+
+    /// 确保工作区在库中已登记（供 Daemon 无头执行引擎发起首轮前调用）。
+    pub fn ensure_workspace_for_daemon(&self, workspace: &Path) -> bool {
+        self.with_db(|db| db.ensure_workspace(workspace)).is_some()
+    }
 }

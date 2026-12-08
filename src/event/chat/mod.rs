@@ -375,7 +375,7 @@ impl ChatStreams {
     /// 轮次结束：清除该 key 的取消句柄、checkpoint、冻结工作区与未回执的 pending。
     ///
     /// **不清理进程**：正常结束一轮模型回答时，所属服务继续运行（下一轮复用同一实例）。
-    fn finish(&mut self, key: &RequestKey) {
+    pub(crate) fn finish(&mut self, key: &RequestKey) {
         // 轮次结束不应还有提问/审批在等；有就是没人再来回执了，一律按取消唤醒。
         self.wake_ask(key);
         self.wake_approval(key);
