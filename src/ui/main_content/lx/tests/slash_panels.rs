@@ -517,8 +517,8 @@ fn mention_subagents_items_use_distinct_colors_by_kind_and_status() {
     let s_builtin = subagent_item_style(&SubagentMentionItem::Role(&builtin));
     let s_custom = subagent_item_style(&SubagentMentionItem::Role(&custom));
 
-    assert_eq!(s_running.fg, Some(Color::Rgb(0xf2, 0x94, 0x49)));
-    assert_eq!(s_idle.fg, Some(Color::Rgb(0x4e, 0xc9, 0x8c)));
+    assert_eq!(s_running.fg, Some(Color::Rgb(0xde, 0x8f, 0x54)));
+    assert_eq!(s_idle.fg, Some(Color::Rgb(0x56, 0xb8, 0x8e)));
     assert_eq!(s_blocked.fg, Some(Color::Yellow));
     assert_eq!(s_builtin.fg, Some(Color::Indexed(117)));
     assert_eq!(s_custom.fg, Some(Color::Indexed(218)));

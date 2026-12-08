@@ -322,24 +322,24 @@ pub fn agent_status(state: AgentState) -> Style {
     }
 }
 
-/// Agent 步骤状态标记：成功翡翠绿 `#4ec98c` 加粗、失败珊瑚红 `#f06e65` 加粗、警告琥珀金 `#f0bf4c` 加粗。
+/// Agent 步骤状态标记：成功柔翠绿 `#56b88e` 加粗、失败珊瑚红 `#d96b6b` 加粗、警告琥珀金 `#deb052` 加粗。
 pub fn agent_ok() -> Style {
     Style::default()
-        .fg(Color::Rgb(0x4e, 0xc9, 0x8c))
+        .fg(Color::Rgb(0x56, 0xb8, 0x8e))
         .add_modifier(Modifier::BOLD)
 }
 
-/// Agent 步骤失败/中断标记（H5 珊瑚红 `#f06e65` 加粗）。
+/// Agent 步骤失败/中断标记（柔化珊瑚红 `#d96b6b` 加粗）。
 pub fn agent_fail() -> Style {
     Style::default()
-        .fg(Color::Rgb(0xf0, 0x6e, 0x65))
+        .fg(Color::Rgb(0xd9, 0x6b, 0x6b))
         .add_modifier(Modifier::BOLD)
 }
 
-/// Agent 通知的警告标记（H5 琥珀金 `#f0bf4c` 加粗）：本轮未完成等需要留意、但非失败的情况。
+/// Agent 通知的警告标记（柔化琥珀金 `#deb052` 加粗）：本轮未完成等需要留意、但非失败的情况。
 pub fn agent_warn() -> Style {
     Style::default()
-        .fg(Color::Rgb(0xf0, 0xbf, 0x4c))
+        .fg(Color::Rgb(0xde, 0xb0, 0x52))
         .add_modifier(Modifier::BOLD)
 }
 

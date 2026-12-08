@@ -218,8 +218,8 @@
   - 上述全套检查与测试 0 失败。
 - **实测结果**：**通过**（`fmt` 0 diff、`clippy` 0 errors、`ui::` 2109 passed、`lx_tool_summary` 11 passed、`lx_plan_indent_agent_state_osc_and_flexoki_palette_verify` 5/5 passed、`lx_tool_error_edit_and_subagent_reliability_verify` 8/8 passed）。
 
-### V10 最终定版复测：H5 · Warm Ivory & Jade（`sysBold = true`）暖象牙白三层层级色板
-- **输入内容**：用户经一体化对比页最终定版 **H5 · Warm Ivory & Jade（`sysBold = true`）**——12 枚阅读色（`#e6e2d5`/`#faf8f0`/`#c2a8f0`/`#74bce6`/`#66a8e8`/`#eb746a`/`#88ccb8`/`#88857d`/`#aca89c`/`#69665e`/`#7cc96b`/`#ebb946`）+ 8 枚步骤/系统/状态色（`#4ec98c`/`#f29449`/`#ebd080`/`#eb96bc`/`#ad728d`/`#4db8c4 + BOLD`/`#f06e65 + BOLD`/`#f0bf4c + BOLD`）；复用于全工具 + Hook + 子代理 + Compact 全景演示会话 `sess-18ef30ff2d520d18-0`（含项目本地测试 Hook `/Users/yonah/.lx-t-dev/config/hooks/projects/lx-tui-6aa811a3.json`）。
+### V10 最终定版复测：H1-Soft（Crisp Slate 阅读 + 柔化步骤/系统/错误色，`sysBold = true`）
+- **输入内容**：恢复 H1 Crisp Slate 12 枚阅读色（`#dce2ec`/`#f5f8fc`/`#c4b5fd`/`#7cc4fa`/`#60a5fa`/`#f4727c`/`#7dd3c0`/`#78849a`/`#9aa6ba`/`#5c667a`/`#4ade80`/`#f5c542`）+ 8 枚柔化去刺眼步骤/系统/状态色（工具完成 `#56b88e`、运行 `#de8f54`、参数 `#dfc17a`、思考 `#d48aa8`/`#a6748a`、`◆` 系统事件与用户 `> ` `#5ca8cc + BOLD`、失败 `#d96b6b + BOLD`、中断 `#deb052 + BOLD`）；复用于全工具 + Hook + 子代理 + Compact 全景演示会话 `sess-18ef30ff2d520d18-0`（含项目本地测试 Hook `/Users/yonah/.lx-t-dev/config/hooks/projects/lx-tui-6aa811a3.json`）。
 - **验证步骤**：
   1. `rtk cargo fmt --check`
   2. `rtk cargo clippy --all-targets -- -D warnings`

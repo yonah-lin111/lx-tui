@@ -601,14 +601,14 @@ pub fn chat_user_text_with(bg: Style) -> Style {
 
 > 全局 `style::accent()`（侧栏/标签栏/边框焦点/按钮）与品牌渐变（`LX_PINK` / `LX_SKY_BLUE`）完全不受影响；12 枚 Flexoki 阅读色板与 8 枚 S1 步骤/状态色在 `ui::style::tests::markdown_palette_is_disjoint_from_chat_steps` 中做全量两两不相交锁定。
 
-### 4.3.5 最终色板升级：H5 · Warm Ivory & Jade（`sysBold = true`，暖象牙白 + 三层视觉主次）
+### 4.3.5 最终色板定版：H1-Soft（Crisp Slate 阅读 + 柔化步骤/系统/错误色，`sysBold = true`）
 
-实机验收全工具与 Hook 演示会话（`sess-18ef30ff2d520d18-0`）后，用户指出 Flexoki V2 + S1 整体偏暗发闷、缺少视觉主次（「感觉全部内容都不重要」），并最终在一体化层级预览 `/Users/yonah/Desktop/lx-holistic-palette-preview.html` 中定版为 **H5 · Warm Ivory & Jade（`sysBold = true`）**：
+实机对比 H1 与 H5 后，用户决定保留 **H1 · Crisp Slate** 的清透冷银白正文阅读体系，并将 H1 中偏刺眼的四类结构色（工具、思考、`◆` 系统事件与错误/警告红黄）收至不刺眼、不发闷的甜点区间：
 
-- **12 枚阅读色板（`src/ui/style/markdown.rs` `mod warm_ivory`）**：
-  - `BODY #e6e2d5`、`STRONG #faf8f0`、`ENTITY(标题/类型) #c2a8f0`、`CONSTANT(行内码/数字) #74bce6`、`LINK(链接/列表) #66a8e8`、`KEYWORD #eb746a`、`STRING #88ccb8`、`COMMENT #88857d`、`QUOTE #aca89c`、`RULE #69665e`、`TASK_DONE #7cc96b`、`TASK_OPEN #ebb946`。
-- **8 枚步骤与系统事件色（`src/ui/style/lx.rs` & `src/ui/style.rs`）**：
-  - `CHAT_STEP_GREEN #4ec98c`、`CHAT_STEP_AMBER #f29449`、`CHAT_TOOL_PARAM_YELLOW #ebd080`、`CHAT_STEP_MAGENTA #eb96bc`、`CHAT_STEP_PINK_SOFT #ad728d`、`CHAT_STEP_SYSTEM #4db8c4`（`chat_system_event()` 启用 `Modifier::BOLD` 作为清晰时间线锚点；`chat_user_prefix_with(bg)` 为 `#4db8c4 + BOLD + bg`）、`agent_ok #4ec98c + BOLD`、`agent_fail #f06e65 + BOLD`、`agent_warn #f0bf4c + BOLD`。
+- **12 枚阅读色板（`src/ui/style/markdown.rs` `mod crisp_slate`，完整恢复 H1）**：
+  - `BODY #dce2ec`、`STRONG #f5f8fc`、`ENTITY(标题/类型) #c4b5fd`、`CONSTANT(行内码/数字) #7cc4fa`、`LINK(链接/列表) #60a5fa`、`KEYWORD #f4727c`、`STRING #7dd3c0`、`COMMENT #78849a`、`QUOTE #9aa6ba`、`RULE #5c667a`、`TASK_DONE #4ade80`、`TASK_OPEN #f5c542`。
+- **8 枚柔化步骤与系统事件色（`src/ui/style/lx.rs` & `src/ui/style.rs`）**：
+  - `CHAT_STEP_GREEN #56b88e`（柔玉绿，较 `#34d399` 降噪）、`CHAT_STEP_AMBER #de8f54`（柔暖橙，较 `#fb923c` 降噪）、`CHAT_TOOL_PARAM_YELLOW #dfc17a`（柔沙金）、`CHAT_STEP_MAGENTA #d48aa8` / `CHAT_STEP_PINK_SOFT #a6748a`（柔烟玫瑰粉，较 `#f094bc` 降噪）、`CHAT_STEP_SYSTEM #5ca8cc`（柔青蓝 + `BOLD`，较 `#38bdf8` 降噪，同时用于 `chat_user_prefix_with(bg)`）、`agent_ok #56b88e + BOLD`、`agent_fail #d96b6b + BOLD`（柔珊瑚红，较 `#f87171` 降噪）、`agent_warn #deb052 + BOLD`（柔琥珀金，较 `#fbbf24` 降噪）。
 - **隔离不变性**：`style::text()`、`style::accent()`、`chat_notice_connector()` 及编辑器 `markdown_*` ANSI 色板保持不变；12 枚阅读 RGB 与 8 枚步骤/状态 RGB 100% 不相交。
 
 ---

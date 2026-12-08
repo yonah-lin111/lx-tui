@@ -123,7 +123,7 @@ fn build_spans_and_links(
                 let body_fg = style::md_read_body().fg;
                 let strong_fg = style::md_read_strong().fg;
                 if span.style.fg == body_fg || span.style.fg == strong_fg {
-                    // 普通正文/强调保留引用基色 `#aca89c`，仅叠加粗体/斜体/删除线修饰符。
+                    // 普通正文/强调保留引用基色 `#9aa6ba`，仅叠加粗体/斜体/删除线修饰符。
                     base.add_modifier(span.style.add_modifier)
                 } else {
                     // 行内代码、超链接等语义色保留自身前景，再叠加引用基修饰符。

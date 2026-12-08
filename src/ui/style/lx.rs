@@ -6,70 +6,70 @@ use crate::app::state::{AiWebSite, LxEntry};
 
 use super::muted;
 
-// ===== 聊天步骤 / 工具行的配色（H5 · Warm Ivory & Jade TrueColor 色板）=====
+// ===== 聊天步骤 / 工具行的配色（H1 · Crisp Slate 柔化低眩光 TrueColor 色板）=====
 //
-// lx 聊天历史里同时存在两类着色信息，与 Warm Ivory 正文色板协调且互不撞色：
-//   A. **步骤结构**（方块 / 圆点 / 上三角 / 菱形 / 参数 / 状态）——本组 `chat_*` token（H5 RGB）：
-//      ① 已完成工具（`■` / 动词 / `▲ Subagent report` / 空闲子 agent）：翡翠绿 `#4ec98c`；
-//      ② 运行中步骤（`□` / `Plan [>]` / 运行中 `◇` / 运行中子 agent）：琥珀橙 `#f29449`；
-//      ③ 工具可变参数（路径 / 搜索模式 / 命令 / 搜索范围）：柔麦黄 `#ebd080`；
-//      ④ 思考头（`●` / `Thinking` / `Thought`）：折叠态柔紫粉 `#ad728d`、展开态亮玫瑰粉 `#eb96bc`；
-//      ⑤ 系统事件（已完成 `◆` 卡 / 跃迁箭头 `→`）与用户 `> ` 前缀：青绿 `#4db8c4` + 加粗（`sysBold = true`）；
+// lx 聊天历史里同时存在两类着色信息，与 Crisp Slate 正文色板协调且互不撞色：
+//   A. **步骤结构**（方块 / 圆点 / 上三角 / 菱形 / 参数 / 状态）——本组 `chat_*` token（柔化 H1 RGB）：
+//      ① 已完成工具（`■` / 动词 / `▲ Subagent report` / 空闲子 agent）：柔翠绿 `#56b88e`；
+//      ② 运行中步骤（`□` / `Plan [>]` / 运行中 `◇` / 运行中子 agent）：柔琥珀橙 `#de8f54`；
+//      ③ 工具可变参数（路径 / 搜索模式 / 命令 / 搜索范围）：柔麦黄 `#dfc17a`；
+//      ④ 思考头（`●` / `Thinking` / `Thought`）：折叠态柔紫粉 `#a6748a`、展开态柔玫瑰粉 `#d48aa8`；
+//      ⑤ 系统事件（已完成 `◆` 卡 / 跃迁箭头 `→`）与用户 `> ` 前缀：柔青蓝 `#5ca8cc` + 加粗（`sysBold = true`）；
 //      ⑥ 其余元信息与行内动作：`muted()`（终端 dim，无色相），动作文字悬停升为默认前景。
-//   B. **正文高亮**（markdown / 代码）——Warm Ivory 阅读色板（12 枚 token），
-//      与上述 8 枚 H5 步骤及状态色（含 `agent_fail` `#f06e65`、`agent_warn` `#f0bf4c`）完全不相交。
+//   B. **正文高亮**（markdown / 代码）——Crisp Slate 阅读色板（12 枚 token），
+//      与上述柔化步骤及状态色（含 `agent_fail` `#d96b6b`、`agent_warn` `#deb052`）完全不相交。
 
-/// 工具结构色（已完成）：翡翠绿（`#4ec98c`）。
-const CHAT_STEP_GREEN: Color = Color::Rgb(0x4e, 0xc9, 0x8c);
-/// 思考结构色（展开态）：亮玫瑰粉（`#eb96bc`）。
-const CHAT_STEP_MAGENTA: Color = Color::Rgb(0xeb, 0x96, 0xbc);
-/// 思考结构色（折叠态）：柔紫粉（`#ad728d`）。
-const CHAT_STEP_PINK_SOFT: Color = Color::Rgb(0xad, 0x72, 0x8d);
-/// 工具运行中色：琥珀橙（`#f29449`）。
-const CHAT_STEP_AMBER: Color = Color::Rgb(0xf2, 0x94, 0x49);
-/// 工具参数浅黄：柔麦黄（`#ebd080`），常驻、不压暗。
-const CHAT_TOOL_PARAM_YELLOW: Color = Color::Rgb(0xeb, 0xd0, 0x80);
-/// 系统事件结构色：青绿（`#4db8c4`）。
-const CHAT_STEP_SYSTEM: Color = Color::Rgb(0x4d, 0xb8, 0xc4);
+/// 工具结构色（已完成）：柔翠绿（`#56b88e`）。
+const CHAT_STEP_GREEN: Color = Color::Rgb(0x56, 0xb8, 0x8e);
+/// 思考结构色（展开态）：柔玫瑰粉（`#d48aa8`）。
+const CHAT_STEP_MAGENTA: Color = Color::Rgb(0xd4, 0x8a, 0xa8);
+/// 思考结构色（折叠态）：柔紫粉（`#a6748a`）。
+const CHAT_STEP_PINK_SOFT: Color = Color::Rgb(0xa6, 0x74, 0x8a);
+/// 工具运行中色：柔琥珀橙（`#de8f54`）。
+const CHAT_STEP_AMBER: Color = Color::Rgb(0xde, 0x8f, 0x54);
+/// 工具参数浅黄：柔麦黄（`#dfc17a`），常驻、不压暗。
+const CHAT_TOOL_PARAM_YELLOW: Color = Color::Rgb(0xdf, 0xc1, 0x7a);
+/// 系统事件结构色：柔青蓝（`#5ca8cc`）。
+const CHAT_STEP_SYSTEM: Color = Color::Rgb(0x5c, 0xa8, 0xcc);
 
-/// 正文块的方块：运行中（呼吸）——Warm Ivory 正文象牙暖灰 + 加粗。
+/// 正文块的方块：运行中（呼吸）——Crisp Slate 正文冷岩板灰 + 加粗。
 pub fn chat_step_mark_running_body() -> Style {
     super::md_read_body().add_modifier(Modifier::BOLD)
 }
 
-/// 正文块的方块：已完成——Warm Ivory 正文象牙暖灰、不加粗。
+/// 正文块的方块：已完成——Crisp Slate 正文冷岩板灰、不加粗。
 pub fn chat_step_mark_done_body() -> Style {
     super::md_read_body()
 }
 
-/// 正文块的头部文案：运行中——Warm Ivory 正文象牙暖灰、不加粗。
+/// 正文块的头部文案：运行中——Crisp Slate 正文冷岩板灰、不加粗。
 pub fn chat_step_label_running_body() -> Style {
     super::md_read_body()
 }
 
-/// 正文块的头部文案：已完成——Warm Ivory 正文象牙暖灰、不加粗。
+/// 正文块的头部文案：已完成——Crisp Slate 正文冷岩板灰、不加粗。
 pub fn chat_step_label_done_body() -> Style {
     super::md_read_body()
 }
 
-/// 用户消息（含普通、steer、私聊、BTW、置顶行）纯文本样式：Warm Ivory 正文象牙暖灰叠加消息底色。
+/// 用户消息（含普通、steer、私聊、BTW、置顶行）纯文本样式：Crisp Slate 正文冷岩板灰叠加消息底色。
 pub fn chat_user_text_with(bg: Style) -> Style {
     super::md_read_body().patch(bg)
 }
 
-/// 已完成系统事件（`◆` 标题与跃迁箭头 `→`）：青绿 `#4db8c4` + 加粗（`sysBold = true`）。
+/// 已完成系统事件（`◆` 标题与跃迁箭头 `→`）：柔青蓝 `#5ca8cc` + 加粗（`sysBold = true`）。
 pub fn chat_system_event() -> Style {
     Style::default()
         .fg(CHAT_STEP_SYSTEM)
         .add_modifier(Modifier::BOLD)
 }
 
-/// 用户消息与置顶行 `> ` 前缀：系统青绿 `#4db8c4` + 加粗，叠加消息底色。
+/// 用户消息与置顶行 `> ` 前缀：系统柔青蓝 `#5ca8cc` + 加粗，叠加消息底色。
 pub fn chat_user_prefix_with(bg: Style) -> Style {
     chat_system_event().patch(bg)
 }
 
-/// 思考块的方块：运行中（呼吸）——折叠态柔紫粉、展开亮玫瑰粉加粗。
+/// 思考块的方块：运行中（呼吸）——折叠态柔紫粉、展开柔玫瑰粉加粗。
 pub fn chat_step_mark_running_thinking(expanded: bool) -> Style {
     if expanded {
         Style::default()
@@ -82,7 +82,7 @@ pub fn chat_step_mark_running_thinking(expanded: bool) -> Style {
     }
 }
 
-/// 思考块的方块：已完成——折叠态柔紫粉、展开亮玫瑰粉（不加粗）。
+/// 思考块的方块：已完成——折叠态柔紫粉、展开柔玫瑰粉（不加粗）。
 pub fn chat_step_mark_done_thinking(expanded: bool) -> Style {
     if expanded {
         Style::default().fg(CHAT_STEP_MAGENTA)
@@ -91,7 +91,7 @@ pub fn chat_step_mark_done_thinking(expanded: bool) -> Style {
     }
 }
 
-/// 思考块的头部文案：运行中——折叠态柔紫粉、展开亮玫瑰粉（不加粗）。
+/// 思考块的头部文案：运行中——折叠态柔紫粉、展开柔玫瑰粉（不加粗）。
 pub fn chat_step_label_running_thinking(expanded: bool) -> Style {
     if expanded {
         Style::default().fg(CHAT_STEP_MAGENTA)
@@ -100,7 +100,7 @@ pub fn chat_step_label_running_thinking(expanded: bool) -> Style {
     }
 }
 
-/// 思考块的头部文案：已完成——折叠态柔紫粉、展开亮玫瑰粉（不加粗）。
+/// 思考块的头部文案：已完成——折叠态柔紫粉、展开柔玫瑰粉（不加粗）。
 pub fn chat_step_label_done_thinking(expanded: bool) -> Style {
     if expanded {
         Style::default().fg(CHAT_STEP_MAGENTA)
@@ -109,46 +109,46 @@ pub fn chat_step_label_done_thinking(expanded: bool) -> Style {
     }
 }
 
-/// 工具行的方块：运行中（呼吸）——翡翠绿加粗。
+/// 工具行的方块：运行中（呼吸）——柔翠绿加粗。
 pub fn chat_step_mark_running() -> Style {
     Style::default()
         .fg(CHAT_STEP_GREEN)
         .add_modifier(Modifier::BOLD)
 }
 
-/// 工具行的方块：已完成——同款翡翠绿、不加粗。
+/// 工具行的方块：已完成——同款柔翠绿、不加粗。
 pub fn chat_step_mark_done() -> Style {
     Style::default().fg(CHAT_STEP_GREEN)
 }
 
-/// 工具运行中的方块：亮琥珀橙加粗。
+/// 工具运行中的方块：柔琥珀橙加粗。
 pub fn chat_step_mark_alive() -> Style {
     Style::default()
         .fg(CHAT_STEP_AMBER)
         .add_modifier(Modifier::BOLD)
 }
 
-/// 工具运行中的动词与状态文字：同档亮琥珀橙、不加粗。
+/// 工具运行中的动词与状态文字：同档柔琥珀橙、不加粗。
 pub fn chat_step_label_alive() -> Style {
     Style::default().fg(CHAT_STEP_AMBER)
 }
 
-/// 工具行的头部文案：运行中——亮琥珀橙（不加粗）。
+/// 工具行的头部文案：运行中——柔琥珀橙（不加粗）。
 pub fn chat_step_label_running() -> Style {
     Style::default().fg(CHAT_STEP_AMBER)
 }
 
-/// 工具行的头部文案：已完成——翡翠绿（不加粗）。
+/// 工具行的头部文案：已完成——柔翠绿（不加粗）。
 pub fn chat_step_label_done() -> Style {
     Style::default().fg(CHAT_STEP_GREEN)
 }
 
-/// 首页 `AGENTS.md` 资源计数：品牌冰蓝（与 `mcp` 翡翠绿、`skills` 柔麦黄区分）。
+/// 首页 `AGENTS.md` 资源计数：品牌冰蓝（与 `mcp` 柔翠绿、`skills` 柔麦黄区分）。
 pub fn chat_agents_md() -> Style {
     Style::default().fg(LX_SKY_BLUE)
 }
 
-/// `@` 面板 `Subagents` 存活实例（`Active`）样式：按运行状态分色（`running` 亮琥珀橙、`blocked` 警告黄、`idle` 翡翠绿）。
+/// `@` 面板 `Subagents` 存活实例（`Active`）样式：按运行状态分色（`running` 柔琥珀橙、`blocked` 警告黄、`idle` 柔翠绿）。
 pub fn mention_subagent_active(status: &str) -> Style {
     match status {
         "running" => Style::default().fg(CHAT_STEP_AMBER),
@@ -167,17 +167,17 @@ pub fn mention_subagent_custom() -> Style {
     Style::default().fg(LX_PINK)
 }
 
-/// 工具行的固定动词（`Read` / `Search` / `Edit` / `Write`）：已完成——翡翠绿、不加粗。
+/// 工具行的固定动词（`Read` / `Search` / `Edit` / `Write`）：已完成——柔翠绿、不加粗。
 pub fn chat_tool_verb() -> Style {
     Style::default().fg(CHAT_STEP_GREEN)
 }
 
-/// 工具行的固定动词：运行中——与方块同档亮琥珀橙。
+/// 工具行的固定动词：运行中——与方块同档柔琥珀橙。
 pub fn chat_tool_verb_running() -> Style {
     Style::default().fg(CHAT_STEP_AMBER)
 }
 
-/// 工具行的可变参数（路径 / 搜索模式 / 命令 / 搜索范围）：柔麦黄 `#ebd080`、常驻。
+/// 工具行的可变参数（路径 / 搜索模式 / 命令 / 搜索范围）：柔麦黄 `#dfc17a`、常驻。
 pub fn chat_tool_param() -> Style {
     Style::default().fg(CHAT_TOOL_PARAM_YELLOW)
 }

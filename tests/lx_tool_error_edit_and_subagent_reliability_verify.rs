@@ -582,9 +582,9 @@ fn is_red(fg: VteColor) -> bool {
     matches!(
         fg,
         VteColor::Spec(Rgb {
-            r: 0xf0,
-            g: 0x6e,
-            b: 0x65
+            r: 0xd9,
+            g: 0x6b,
+            b: 0x6b
         }) | VteColor::Named(NamedColor::Red | NamedColor::BrightRed)
             | VteColor::Indexed(1 | 9)
     )
@@ -594,9 +594,9 @@ fn is_yellow(fg: VteColor) -> bool {
     matches!(
         fg,
         VteColor::Spec(Rgb {
-            r: 0xf0,
-            g: 0xbf,
-            b: 0x4c
+            r: 0xde,
+            g: 0xb0,
+            b: 0x52
         }) | VteColor::Named(NamedColor::Yellow | NamedColor::BrightYellow)
             | VteColor::Indexed(3 | 11)
     )

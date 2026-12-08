@@ -187,9 +187,9 @@
 
 ---
 
-## Phase 6（最终定版）：H5 · Warm Ivory & Jade（`sysBold = true`）暖象牙白三层视觉主次升级
+## Phase 6（最终定版）：H1-Soft（Crisp Slate 阅读 + 柔化步骤/系统/错误色，`sysBold = true`）
 
-### Task 6.1：全量切换至 H5 色板并复测全部单测与 E2E
+### Task 6.1：恢复 H1 阅读色板并将工具/思考/`◆`/红黄错警柔化至低眩光区间，复测全部单测与 E2E
 - **目标文件**：`src/ui/style/{markdown,lx,tests}.rs`、`src/ui/style.rs`、`src/ui/main_content/lx/**` 受影响单测、`tests/lx_plan_indent_agent_state_osc_and_flexoki_palette_verify.rs`、`tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`、`docs/standards/{tui-design-requirements.md,lx-message-block-display.md}`、`docs/feature/.../{design.md,verification.md}`
 - **完成状态**：**已完成并通过校验**（`fmt` 0 diff、`clippy --all-targets -- -D warnings` 0 errors、`ui::` 2109 passed、`lx_tool_summary` 11 passed、新 PTY E2E 5/5 passed、旧工具错误 PTY E2E 8/8 passed，重新构建 `./target/debug/lx` 与 `./target/debug/lxc`）。
 

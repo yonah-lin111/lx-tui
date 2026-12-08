@@ -115,7 +115,7 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
     assert_eq!(
         grid.cell(arrow_x, area.y + header_y + 1).style,
         style::chat_system_event(),
-        "◆ Working directory 切换箭头 → 使用 H5 系统青绿"
+        "◆ Working directory 切换箭头 → 使用柔化系统青蓝"
     );
     assert_eq!(
         grid.cell(area.x + 5, area.y + header_y + 1).style,
