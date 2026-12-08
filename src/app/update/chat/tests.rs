@@ -793,13 +793,14 @@ fn slash_new_unbinds_session_and_keeps_stream_writing() {
 }
 
 #[test]
-fn resume_blocked_when_session_busy_in_other_pane() {
+fn resume_allowed_when_session_busy_in_other_pane_and_requests_snapshot() {
     let mut state = ready_state("A");
     let pane_a = focus_pane(&state);
     let pane_b = state
         .active_tab_mut()
         .split_pane(pane_a, ratatui::layout::Direction::Vertical)
         .expect("split");
+    state.pane_mut_anywhere(pane_b).expect("b").view = crate::app::state::PaneView::Lx;
     // A 正在生成 sess-1。
     state.pane_mut_anywhere(pane_a).unwrap().lx.input = "A".into();
     try_send(&mut state, pane_a);
@@ -808,22 +809,25 @@ fn resume_blocked_when_session_busy_in_other_pane() {
         _ => panic!("committing"),
     };
     on_turn_committed(&mut state, pane_a, generation, &committed("sess-1"));
-    // B 尝试恢复同一 session：占用提示。
+    state.effects.clear();
+    // B 恢复同一正在运行的 session：允许挂载并请求实时快照，不报 Session busy。
     assert!(resume_session(&mut state, pane_b, "sess-1"));
     assert!(
         state
             .pane_anywhere(pane_b)
-            .is_some_and(|target| target.lx.toast.is_some()),
-        "占用提示落在发起恢复的窗格内"
+            .is_some_and(|target| target.lx.toast.is_none()),
+        "共享运行中会话不得弹占用错误 toast"
     );
-    assert!(state.toast.is_none(), "lx 反馈不得占用全局 toast");
-    // 未入队 Load 效应。
-    assert!(
-        !state
-            .effects
-            .iter()
-            .any(|effect| matches!(effect, crate::app::effects::Effect::LoadChatSession { .. }))
-    );
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::LoadChatSession { pane, session_id }
+            if *pane == pane_b && session_id == "sess-1"
+    )));
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::RequestDaemonSessionSnapshot { pane: Some(pane), session_id }
+            if *pane == pane_b && session_id == "sess-1"
+    )));
 }
 
 #[test]

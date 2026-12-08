@@ -219,31 +219,43 @@ pub fn on_history_listed(
 }
 
 /// 恢复会话：绑定当前窗格并重建展示历史（DB 行转视图）。
+///
+/// 本地 Native / Hybrid 会话由共享 Daemon / 后台会话协调托管：
+/// - `/resume` 切换会话永不停止当前进行中的对话；
+/// - 允许多个窗格与多个终端同时打开同一运行中会话并协同挂载实时进度。
 pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> bool {
-    // 同一 session 已被另一窗格占用（正在生成）时拒绝。
-    let occupied = state
-        .all_lx_pane_ids()
-        .into_iter()
-        .filter(|other| *other != pane)
-        .any(|other| {
-            state.pane_anywhere(other).is_some_and(|p| {
-                p.lx.chat.session_id.as_deref() == Some(session_id) && p.lx.chat.request.is_busy()
-            })
-        });
-    if occupied {
-        show_lx_hint(
-            state,
-            pane,
-            InputHintLevel::Error,
-            text::LX_CHAT_SESSION_BUSY,
-        );
-        return true;
-    }
-    if crate::app::state::is_openclaw_session(session_id)
+    let is_openclaw = crate::app::state::is_openclaw_session(session_id)
         || state
             .pane_anywhere(pane)
-            .is_some_and(|p| p.lx.entry == crate::app::state::LxEntry::Automation)
-    {
+            .is_some_and(|p| p.lx.entry == crate::app::state::LxEntry::Automation);
+    let is_ai_web = super::web::is_ai_web_session(session_id)
+        || state
+            .pane_anywhere(pane)
+            .is_some_and(|p| p.lx.entry == crate::app::state::LxEntry::AiWeb);
+
+    // 非 Daemon 托管入口（AiWeb / OpenClaw）保留原跨窗格互斥语义。
+    if is_openclaw || is_ai_web {
+        let occupied = state
+            .all_lx_pane_ids()
+            .into_iter()
+            .filter(|other| *other != pane)
+            .any(|other| {
+                state.pane_anywhere(other).is_some_and(|p| {
+                    p.lx.chat.session_id.as_deref() == Some(session_id)
+                        && p.lx.chat.request.is_busy()
+                })
+            });
+        if occupied {
+            show_lx_hint(
+                state,
+                pane,
+                InputHintLevel::Error,
+                text::LX_CHAT_SESSION_BUSY,
+            );
+            return true;
+        }
+    }
+    if is_openclaw {
         if state
             .pane_anywhere(pane)
             .is_some_and(|p| p.lx.chat.request.is_busy())
@@ -309,13 +321,87 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
             });
         return true;
     }
+    // Native / Hybrid：若当前窗格正在运行另一条会话，切走前保留其后台活跃态（绝不发送 Cancel）。
+    if !is_ai_web
+        && let Some((prev_sid, prev_title, started_at, generation)) = state
+            .pane_anywhere(pane)
+            .filter(|p| p.lx.chat.request.is_busy())
+            .and_then(|p| {
+                let sid = p.lx.chat.session_id.clone()?;
+                if sid == session_id {
+                    return None;
+                }
+                let generation = match &p.lx.chat.request {
+                    crate::app::state::RequestState::Streaming { key, .. }
+                    | crate::app::state::RequestState::Finishing { key, .. } => key.generation,
+                    crate::app::state::RequestState::Committing { generation, .. } => *generation,
+                    crate::app::state::RequestState::Idle => 0,
+                };
+                Some((
+                    sid,
+                    p.lx.chat.session_title.clone().unwrap_or_default(),
+                    p.lx.chat
+                        .turn_started_at_ms
+                        .unwrap_or_else(crate::db::now_ms),
+                    generation,
+                ))
+            })
+    {
+        let ws = state
+            .chat_session_key_for_pane(pane)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        state
+            .daemon
+            .active_sessions
+            .entry(prev_sid.clone())
+            .or_insert_with(|| crate::daemon::SessionActivitySummary {
+                session_id: prev_sid,
+                workspace: ws,
+                title: prev_title,
+                status: crate::daemon::SessionRunStatus::Running,
+                generation,
+                started_at_ms: started_at,
+                phase_label: text::chat::LOADING_LABEL.to_string(),
+            });
+    }
+
+    let target_is_active = state.daemon.active_sessions.contains_key(session_id)
+        || state.all_lx_pane_ids().into_iter().any(|other| {
+            other != pane
+                && state.pane_anywhere(other).is_some_and(|p| {
+                    p.lx.chat.session_id.as_deref() == Some(session_id)
+                        && p.lx.chat.request.is_busy()
+                })
+        });
+
     state
         .effects
         .push(crate::app::effects::Effect::LoadChatSession {
             pane,
             session_id: session_id.to_string(),
         });
-    // 面板先行关闭并进入历史加载态；列表数据到达后填充。
+    if !is_ai_web && target_is_active {
+        state
+            .effects
+            .push(crate::app::effects::Effect::RequestDaemonSessionSnapshot {
+                pane: Some(pane),
+                session_id: session_id.to_string(),
+            });
+    }
+    // 面板先行关闭并解绑当前窗格的本地挂载视图（不停止 Daemon 后台轮次）。
+    detach_pane_view_for_switch(state, pane, session_id);
+    true
+}
+
+/// 切换会话前仅清理本窗格的本地展示与挂载态，绝不发送 `CancelChatStream`。
+fn detach_pane_view_for_switch(state: &mut AppState, pane: PaneId, next_session_id: &str) {
+    let session_changed = state
+        .pane_anywhere(pane)
+        .is_some_and(|target| target.lx.chat.session_id.as_deref() != Some(next_session_id));
+    if session_changed {
+        super::steer::discard_for_session_change(state, pane);
+    }
     if let Some(target) = state.pane_mut_anywhere(pane) {
         target.lx.slash = None;
         target.lx.web_report = None;
@@ -323,8 +409,13 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
         target.lx.ai_web_edit_user_index = None;
         target.lx.ai_web_edit_cloud_files.clear();
         target.lx.chat.loading_session = true;
+        if session_changed {
+            target.lx.approvals.clear();
+            target.lx.clear_all_asks();
+            target.lx.chat.request = crate::app::state::RequestState::Idle;
+            target.lx.chat.status.streaming = false;
+        }
     }
-    true
 }
 
 /// 会话加载回投：重建消息视图与模型选择。
@@ -360,9 +451,10 @@ pub fn on_session_loaded_full(
         // 未生效 steer 不搬进新会话：先提示并清空。
         super::steer::discard_for_session_change(state, pane);
     }
-    if state
-        .pane_anywhere(pane)
-        .is_some_and(|target| target.lx.chat.request.is_busy())
+    if !session_changed
+        && state
+            .pane_anywhere(pane)
+            .is_some_and(|target| target.lx.chat.request.is_busy())
     {
         return false;
     }

@@ -787,6 +787,7 @@ fn reap_stale_streams(
         // 不能被「窗格里没有这个在途 assistant」这条规则误杀。
         .filter(|key| !streams.subagents.contains_key(&key.session))
         .filter(|key| !streams.btw.runs.contains_key(*key))
+        .filter(|key| !state.daemon.active_sessions.contains_key(&key.session))
         .filter(|key| active_assistant_id(state, key).is_none())
         .cloned()
         .collect();

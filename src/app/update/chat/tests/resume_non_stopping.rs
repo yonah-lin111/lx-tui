@@ -25,7 +25,6 @@ fn put_pane_streaming(state: &mut AppState, pane: PaneId, session: &str, generat
 /// 复现缺陷 1：当前窗格正在流式生成时执行 `/resume` 切换另一条会话，
 /// 不得发送取消请求，且回投 `on_session_loaded_full` 必须成功切到目标会话。
 #[test]
-#[ignore = "TDD red: unlocked in Task 4.3"]
 fn resume_while_current_pane_streaming_switches_without_cancelling() {
     let mut state = ready_state("running");
     let pane = focus_pane(&state);
@@ -60,7 +59,6 @@ fn resume_while_current_pane_streaming_switches_without_cancelling() {
 
 /// 复现缺陷 2：会话 S 正在另一窗格流式运行时，本窗格执行 `/resume` 打开会话 S 不得被 `Session busy` 拒绝。
 #[test]
-#[ignore = "TDD red: unlocked in Task 4.3"]
 fn resume_session_already_streaming_in_other_pane_is_allowed() {
     let mut state = ready_state("multi");
     let pane_a = focus_pane(&state);
