@@ -1197,6 +1197,109 @@ fn flat_item_icon_is_muted_until_workspace_is_active() {
     assert_eq!(cell.bg, ratatui::style::Color::Indexed(240));
 }
 
+#[test]
+fn lx_working_with_task_panel_open_keeps_sidebar_green_dot_via_osc() {
+    use crate::app::state::{AssistantStepView, ChatMessageView, ChatPartView, TaskPage};
+    use crate::chat::events::PartKind;
+
+    // 1. 构造运行中的嵌套 lx：主会话流式输出且打开后台任务面板。
+    let mut inner = AppState::standalone_lx();
+    let inner_pane = inner.standalone_pane_id().expect("standalone pane");
+    {
+        let lx = &mut inner.pane_mut_anywhere(inner_pane).expect("pane").lx;
+        lx.chat.messages.push(ChatMessageView {
+            sequence: 0,
+            id: "a1".into(),
+            role: "assistant".into(),
+            status: "streaming".into(),
+            turn_index: 0,
+            kind: "chat".into(),
+            shell: None,
+            steps: vec![AssistantStepView::Part {
+                position: 0,
+                part: ChatPartView {
+                    kind: PartKind::Text,
+                    content: "Running...".into(),
+                    provider_metadata_json: None,
+                    started_at_ms: None,
+                    ended_at_ms: None,
+                    completed_at_ms: None,
+                },
+            }],
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        });
+        lx.chat.status.streaming = true;
+        lx.task = Some(TaskPage::default());
+        assert_eq!(lx.agent_state(), AgentState::Working);
+    }
+
+    // 确认打开后台管理面板时，实际渲染的屏幕不含 `Working...` / `Thinking...`，只含任务面板底栏，
+    // 仅靠尾行探测会被误判为 `Idle`。
+    let inner_lines = render_lines(&inner);
+    let inner_screen = inner_lines.join("\n");
+    assert!(
+        inner_screen.contains("[↑↓ select]") && inner_screen.contains("[←→ tabs]"),
+        "task footer expected on inner screen: {inner_screen:?}"
+    );
+    assert!(
+        !inner_screen.contains("Working...") && !inner_screen.contains("Thinking..."),
+        "task panel hides main loading row: {inner_screen:?}"
+    );
+    assert_eq!(
+        crate::detect::arbitrate_state(AgentKind::Lx, &inner_lines),
+        AgentState::Idle,
+        "without OSC 777;lx-state, tail-scraping misclassifies open task panel as Idle"
+    );
+
+    // 2. 外层 lx-tui 窗格收到该屏幕内容与 OSC 777;lx-state;working。
+    let mut state = AppState::demo();
+    let pane = add_agent(&mut state, AgentKind::Lx, AgentState::Idle);
+    let payload = format!(
+        "\x1b[?1049h{}\x1b]777;lx-state;working\x07",
+        inner_screen.replace('\n', "\r\n")
+    );
+    update::feed_pane(&mut state, pane, payload.as_bytes());
+    // 即使随后 300ms 轮询抓屏落入 update_pane_agent(..., Idle)，OSC 状态仍保持 Working。
+    update::update_pane_agent(
+        &mut state,
+        pane,
+        crate::detect::pane_agent_snapshot("lxc", &inner_lines, None),
+    );
+
+    let items = agent_items(&state);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].state, AgentState::Working);
+
+    let view = view_for(&state);
+    let sections =
+        layout::sidebar_sections(view.left_panel, state.agents_collapsed).expect("agents section");
+    let dot_pos = (sections.agents.x + 2, sections.agents.y);
+    let buf = render_buffer(&state);
+    let dot = &buf[dot_pos];
+    assert_eq!(dot.symbol(), text::AGENT_STATUS_DOT);
+    assert_eq!(dot.fg, Color::Green);
+    assert!(dot.modifier.contains(Modifier::BOLD));
+
+    // 3. 任务完成后收到 OSC 777;lx-state;idle，左侧圆点恢复空心灰环。
+    update::feed_pane(&mut state, pane, b"\x1b]777;lx-state;idle\x07");
+    assert_eq!(agent_items(&state)[0].state, AgentState::Idle);
+    let idle_buf = render_buffer(&state);
+    let idle_dot = &idle_buf[dot_pos];
+    assert_eq!(idle_dot.symbol(), text::AGENT_STATUS_RING);
+    assert_eq!(idle_dot.fg, Color::Reset);
+    assert!(idle_dot.modifier.contains(Modifier::DIM));
+}
+
 mod agent_worktrees;
 mod agents_lifecycle;
 mod git_worktrees;

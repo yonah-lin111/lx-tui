@@ -16,6 +16,8 @@ use alacritty_terminal::vte::ansi::{CursorShape, Processor};
 use alacritty_terminal::vte::{Params, Parser, Perform};
 use ratatui::layout::Rect;
 
+use crate::detect::AgentState;
+
 /// 回滚缓冲行数。
 const SCROLLBACK_LINES: usize = 10_000;
 
@@ -66,13 +68,14 @@ pub enum WheelRouting {
     HostScroll,
 }
 
-/// 旁观解析器：记录清屏（ED2）与嵌套 `lx` 右键透传区 / 会话绑定 / 工作目录 OSC，供 `feed` 消费。
+/// 旁观解析器：记录清屏（ED2）与嵌套 `lx` 右键透传区 / 会话绑定 / 工作目录 / 运行状态 OSC，供 `feed` 消费。
 #[derive(Debug, Default)]
 struct ClearWatcher {
     erase_display: bool,
     lx_rc_update: Option<Option<Rect>>,
     lx_session_update: Option<Option<String>>,
     lx_cwd_update: Option<Option<PathBuf>>,
+    lx_agent_state_update: Option<Option<AgentState>>,
     osc_cwd_update: Option<String>,
 }
 
@@ -115,6 +118,13 @@ impl Perform for ClearWatcher {
                     if let Some(path) = parse_lx_cwd(&joined) {
                         self.lx_cwd_update = Some(Some(path));
                     }
+                }
+            }
+            [b"777", b"lx-state", payload] => {
+                if *payload == b"none" {
+                    self.lx_agent_state_update = Some(None);
+                } else if let Some(state) = parse_lx_agent_state(payload) {
+                    self.lx_agent_state_update = Some(Some(state));
                 }
             }
             // `OSC 9;9;<path>`：Windows Terminal / PowerShell CWD 上报序列。
@@ -285,6 +295,16 @@ fn parse_lx_session_id(payload: &[u8]) -> Option<String> {
     Some(text.to_string())
 }
 
+/// 解析 `OSC 777;lx-state;<state>` 载荷；仅接受 `working` / `blocked` / `idle`。
+fn parse_lx_agent_state(payload: &[u8]) -> Option<AgentState> {
+    match payload {
+        b"working" => Some(AgentState::Working),
+        b"blocked" => Some(AgentState::Blocked),
+        b"idle" => Some(AgentState::Idle),
+        _ => None,
+    }
+}
+
 /// 解析 `OSC 777;lx-rc;x,y,w,h` 矩形载荷；仅接受非空矩形。
 fn parse_lx_rc_rect(payload: &[u8]) -> Option<Rect> {
     let text = std::str::from_utf8(payload).ok()?;
@@ -315,6 +335,10 @@ pub struct Terminal {
     lx_session_update: Option<Option<String>>,
     /// 嵌套 `lx` 经 `OSC 777;lx-cwd` 上报的当前会话工作目录；仅备用屏有效。
     lx_cwd: Option<PathBuf>,
+    /// 嵌套 `lx` 经 `OSC 777;lx-state` 上报的权威运行状态；仅备用屏有效。
+    lx_agent_state: Option<AgentState>,
+    /// 最近一次 `feed` 捕获到的 `lx-state` 变更，供应用层即时更新侧栏运行状态。
+    lx_agent_state_update: Option<Option<AgentState>>,
     /// 远端或本地 shell 经 `OSC 7` / `OSC 9;9` 上报的最新工作目录（统一 `/` 分隔，不随备用屏退出清空）。
     osc_cwd: Option<String>,
     /// 最近一次 `feed` 捕获到的 `osc_cwd` 变更，供应用层同步 `PaneRemoteState.remote_cwd`。
@@ -353,6 +377,8 @@ impl Terminal {
             lx_session_id: None,
             lx_session_update: None,
             lx_cwd: None,
+            lx_agent_state: None,
+            lx_agent_state_update: None,
             osc_cwd: None,
             osc_cwd_update: None,
         }
@@ -364,12 +390,14 @@ impl Terminal {
         self.clear_watcher.lx_rc_update = None;
         self.clear_watcher.lx_session_update = None;
         self.clear_watcher.lx_cwd_update = None;
+        self.clear_watcher.lx_agent_state_update = None;
         self.clear_watcher.osc_cwd_update = None;
         self.clear_parser.advance(&mut self.clear_watcher, bytes);
         let erase_display = self.clear_watcher.erase_display;
         let lx_rc_update = self.clear_watcher.lx_rc_update.take();
         let lx_session_update = self.clear_watcher.lx_session_update.take();
         let lx_cwd_update = self.clear_watcher.lx_cwd_update.take();
+        let lx_agent_state_update = self.clear_watcher.lx_agent_state_update.take();
         let osc_cwd_update = self.clear_watcher.osc_cwd_update.take();
 
         self.parser.advance(&mut self.term, bytes);
@@ -384,6 +412,10 @@ impl Terminal {
         if let Some(cwd_update) = lx_cwd_update {
             self.lx_cwd = cwd_update;
         }
+        if let Some(state_update) = lx_agent_state_update {
+            self.lx_agent_state = state_update;
+            self.lx_agent_state_update = Some(state_update);
+        }
         if let Some(next_cwd) = osc_cwd_update
             && self.osc_cwd.as_deref() != Some(next_cwd.as_str())
         {
@@ -393,6 +425,8 @@ impl Terminal {
         if !self.term.mode().contains(TermMode::ALT_SCREEN) {
             self.lx_right_click_zone = None;
             self.lx_cwd = None;
+            self.lx_agent_state = None;
+            self.lx_agent_state_update = None;
         }
 
         // alacritty 的 ED2 会把屏上内容推进回滚缓冲（xterm 是原位擦除），使 clear 后
@@ -477,6 +511,22 @@ impl Terminal {
     /// 清空嵌套 `lx` 上报的当前工作目录（例如进程退出或窗格切换为其他 Agent 时）。
     pub fn clear_lx_cwd(&mut self) {
         self.lx_cwd = None;
+    }
+
+    /// 嵌套 `lx` 上报的权威运行状态；仅备用屏有效。
+    pub fn lx_agent_state(&self) -> Option<AgentState> {
+        self.lx_agent_state
+    }
+
+    /// 取出最近一次 `feed` 收到的 `lx-state` 变更（`Some(Some(state))` 更新，`Some(None)` 清空）。
+    pub fn take_lx_agent_state_update(&mut self) -> Option<Option<AgentState>> {
+        self.lx_agent_state_update.take()
+    }
+
+    /// 清空嵌套 `lx` 上报的运行状态（例如进程退出或窗格切换为其他 Agent 时）。
+    pub fn clear_lx_agent_state(&mut self) {
+        self.lx_agent_state = None;
+        self.lx_agent_state_update = None;
     }
 
     /// 终端经 `OSC 7` / `OSC 9;9` 上报的最新工作目录（统一 `/` 分隔）。

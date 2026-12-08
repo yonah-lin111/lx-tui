@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
@@ -28,7 +28,10 @@ use crate::tiling::PaneId;
 use crate::tui::Tui;
 use crate::ui;
 
-use super::{AppEvent, chat, commands, git, handle_app_event, input, inventory, mouse, session};
+use super::{
+    AppEvent, chat, commands, git, handle_app_event, input, inventory, mouse, session,
+    standalone_osc,
+};
 
 /// 空输入双击 `Ctrl+C` 的确认窗口。
 const QUIT_ARM_WINDOW: Duration = Duration::from_secs(2);
@@ -79,7 +82,7 @@ async fn run_loop(
     persistence: &mut Persistence,
     initial_session: Option<&str>,
 ) -> io::Result<()> {
-    state.nested_in_tui = is_nested_lx_pane();
+    state.nested_in_tui = standalone_osc::is_nested_lx_pane();
     if let Some(database) = persistence.database() {
         chat::rewind::recover_startup(database);
         chat::btw::recover_startup(database);
@@ -165,6 +168,7 @@ async fn run_loop(
     let mut last_rc_zone: Option<Option<Rect>> = None;
     let mut last_session_osc: Option<Option<String>> = None;
     let mut last_cwd_osc: Option<Option<String>> = None;
+    let mut last_state_osc: Option<crate::detect::AgentState> = None;
 
     let mut loop_result: io::Result<()> = Ok(());
     while !state.should_quit {
@@ -358,8 +362,9 @@ async fn run_loop(
             spinner_at = None;
         }
         sync_title(&mut last_title, state);
-        sync_session_osc(&mut last_session_osc, state);
-        sync_cwd_osc(&mut last_cwd_osc, state);
+        standalone_osc::sync_session_osc(&mut last_session_osc, state);
+        standalone_osc::sync_cwd_osc(&mut last_cwd_osc, state);
+        standalone_osc::sync_state_osc(&mut last_state_osc, state);
         chat_streams.set_visible_panes(&geometry.rects);
 
         if dirty && last_draw.elapsed() >= FRAME_INTERVAL {
@@ -373,7 +378,7 @@ async fn run_loop(
             update::resolve_task_external_visible(state, &geometry.rects, &mut ui_cache);
             update::resolve_task_btw_visible(state, &geometry.rects, &mut ui_cache);
             update::resolve_ask_list_window(state, &geometry.rects);
-            sync_right_click_zone(&mut last_rc_zone, state, screen);
+            standalone_osc::sync_right_click_zone(&mut last_rc_zone, state, screen);
             ui_cache.begin_frame();
             let drawn = tui.draw(|frame| {
                 ui::render_cached(frame, state, &config, &mut ui_cache);
@@ -520,8 +525,9 @@ async fn run_loop(
     }
 
     reset_title();
-    reset_right_click_zone();
-    reset_cwd_osc(state.nested_in_tui);
+    standalone_osc::reset_right_click_zone();
+    standalone_osc::reset_cwd_osc(state.nested_in_tui);
+    standalone_osc::reset_state_osc(state.nested_in_tui);
     super::cleanup::shutdown_for_exit(
         state,
         None,
@@ -734,71 +740,6 @@ fn reset_title() {
     let _ = crossterm::execute!(stdout, SetTitle(String::new()));
 }
 
-/// 计算嵌套 `lx` 需要外层转发右键的窗格相对区域：浮层打开时覆盖整屏，
-/// 否则仅在存在折叠芯片或可折叠文本选区时覆盖输入框内容区。
-pub(crate) fn desired_right_click_zone(state: &AppState, screen: Rect) -> Option<Rect> {
-    if state.overlay.is_some() {
-        return (!screen.is_empty()).then_some(screen);
-    }
-    let pane = state
-        .standalone_pane_id()
-        .and_then(|id| state.pane_anywhere(id))?;
-    let geom = ui::main_content::lx::input_geom(screen, &pane.lx)?;
-    let editor = pane.lx.active_editor();
-    let wants_right_click = editor.projection().has_tokens()
-        || (editor.preview_selection().is_none()
-            && editor
-                .text_selection_range()
-                .is_some_and(|(start, end)| editor.can_wrap_range(start..end)));
-    if wants_right_click {
-        let rect = geom.rect();
-        (!rect.is_empty()).then_some(rect)
-    } else {
-        None
-    }
-}
-
-/// 当前进程是否运行在 `lx-tui` 终端窗格嵌套内（`LX_TUI_PANE` 非空且不为 `"0"`）。
-fn is_nested_lx_pane() -> bool {
-    std::env::var(crate::pty::LX_TUI_PANE_ENV)
-        .ok()
-        .is_some_and(|v| !v.is_empty() && v != "0")
-}
-
-/// 同步 `OSC 777;lx-rc;...` 给外层 `lx-tui` 终端窗格（仅在 `LX_TUI_PANE` 嵌套下发送）。
-fn sync_right_click_zone(last: &mut Option<Option<Rect>>, state: &AppState, screen: Rect) {
-    if !is_nested_lx_pane() {
-        return;
-    }
-    let desired = desired_right_click_zone(state, screen);
-    if *last == Some(desired) {
-        return;
-    }
-    let seq = match desired {
-        Some(rect) => format!(
-            "\x1b]777;lx-rc;{},{},{},{}\x07",
-            rect.x, rect.y, rect.width, rect.height
-        ),
-        None => "\x1b]777;lx-rc;none\x07".to_string(),
-    };
-    use std::io::Write;
-    let mut stdout = std::io::stdout();
-    let _ = stdout.write_all(seq.as_bytes());
-    let _ = stdout.flush();
-    *last = Some(desired);
-}
-
-/// 退出嵌套 `lx` 时清除外层终端窗格的右键透传区。
-fn reset_right_click_zone() {
-    if !is_nested_lx_pane() {
-        return;
-    }
-    use std::io::Write;
-    let mut stdout = std::io::stdout();
-    let _ = stdout.write_all(b"\x1b]777;lx-rc;none\x07");
-    let _ = stdout.flush();
-}
-
 /// 启动时按 `--session <ID>` 恢复指定 `lx` 对话；找不到或库不可用时保留欢迎页并在窗格内提示。
 ///
 /// 先同步填充 git 仓库元数据，确保随后第 1 帧消费的 `ListSubagents` / `LoadExternalAgents`
@@ -834,130 +775,6 @@ fn restore_standalone_session(persistence: &Persistence, state: &mut AppState, s
             ),
         );
     }
-}
-
-/// 计算需要发送的 `OSC 777;lx-session` 序列（纯函数便于单测）。
-///
-/// 规则：仅在会话真正变成 `Some(id)` 或从 `Some(_)` 切回 `None`（`/new`）时发射；
-/// 初始无会话时不发射 `none`，避免覆盖外层窗格尚未切换的绑定。
-fn next_session_osc_sequence(
-    last: &mut Option<Option<String>>,
-    current: Option<&str>,
-) -> Option<String> {
-    let normalized = current
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
-        .map(str::to_string);
-    if let Some(prev) = last.as_ref()
-        && *prev == normalized
-    {
-        return None;
-    }
-    let seq = match normalized.as_deref() {
-        Some(id) => Some(format!("\x1b]777;lx-session;{id}\x07")),
-        None if last.as_ref().is_some_and(Option::is_some) => {
-            Some("\x1b]777;lx-session;none\x07".to_string())
-        }
-        None => None,
-    };
-    *last = Some(normalized);
-    seq
-}
-
-/// 同步当前 `lx` 会话 ID 给外层 `lx-tui` 窗格；仅同步本地聊天模式（Native / Hybrid），
-/// 切入 AiWeb / Automation 时视为无本地会话（若此前上报过则发送 `none` 解绑）；退出时不清除。
-fn sync_session_osc(last: &mut Option<Option<String>>, state: &AppState) {
-    if !is_nested_lx_pane() {
-        return;
-    }
-    let current = standalone_local_session_id(state);
-    let Some(seq) = next_session_osc_sequence(last, current) else {
-        return;
-    };
-    use std::io::Write;
-    let mut stdout = std::io::stdout();
-    let _ = stdout.write_all(seq.as_bytes());
-    let _ = stdout.flush();
-}
-
-/// 仅提取本地聊天模式（Native / Hybrid）下的当前会话 ID，屏蔽 `ai-web-*` / `openclaw:*`。
-fn standalone_local_session_id(state: &AppState) -> Option<&str> {
-    state
-        .standalone_pane_id()
-        .and_then(|pane| state.pane_anywhere(pane))
-        .filter(|pane| pane.lx.entry.uses_local_chat())
-        .and_then(|pane| pane.lx.chat.session_id.as_deref())
-}
-
-/// 计算需要发送的 `OSC 777;lx-cwd` 序列（纯函数便于单测）。
-///
-/// 规则：仅在有效工作路径变化或从 `Some(_)` 切回 `None`（切入 AiWeb/Automation）时发射；
-/// 初始无路径时不发射冗余 `none`。
-fn next_cwd_osc_sequence(
-    last: &mut Option<Option<String>>,
-    current: Option<&Path>,
-) -> Option<String> {
-    let normalized = current
-        .map(|p| p.to_string_lossy().trim().to_string())
-        .filter(|s| {
-            !s.is_empty() && s != "none" && s.len() <= 4096 && !s.chars().any(char::is_control)
-        });
-    if let Some(prev) = last.as_ref()
-        && *prev == normalized
-    {
-        return None;
-    }
-    let seq = match normalized.as_deref() {
-        Some(path) => Some(format!("\x1b]777;lx-cwd;{path}\x07")),
-        None if last.as_ref().is_some_and(Option::is_some) => {
-            Some("\x1b]777;lx-cwd;none\x07".to_string())
-        }
-        None => None,
-    };
-    *last = Some(normalized);
-    seq
-}
-
-/// 同步当前 `lx` 生效工作目录给外层 `lx-tui` 窗格（仅在 `nested_in_tui` 下发送）。
-fn sync_cwd_osc(last: &mut Option<Option<String>>, state: &AppState) {
-    if !state.nested_in_tui {
-        return;
-    }
-    let current = standalone_local_cwd(state);
-    let Some(seq) = next_cwd_osc_sequence(last, current.as_deref()) else {
-        return;
-    };
-    use std::io::Write;
-    let mut stdout = std::io::stdout();
-    let _ = stdout.write_all(seq.as_bytes());
-    let _ = stdout.flush();
-}
-
-/// 退出嵌套 `lx` 时清除外层终端窗格上报的 `lx_cwd`。
-fn reset_cwd_osc(nested_in_tui: bool) {
-    if !nested_in_tui {
-        return;
-    }
-    use std::io::Write;
-    let mut stdout = std::io::stdout();
-    let _ = stdout.write_all(b"\x1b]777;lx-cwd;none\x07");
-    let _ = stdout.flush();
-}
-
-/// 仅提取本地聊天模式（Native / Hybrid）下的当前生效目录；
-/// 优先 `active_cwd` 覆盖，其次所属工作区路径与窗格路径，AiWeb / Automation 返回 None。
-fn standalone_local_cwd(state: &AppState) -> Option<PathBuf> {
-    let pane_id = state.standalone_pane_id()?;
-    let pane = state.pane_anywhere(pane_id)?;
-    if !pane.lx.entry.uses_local_chat() {
-        return None;
-    }
-    pane.lx
-        .cwd_switch
-        .active_cwd
-        .clone()
-        .or_else(|| state.workspace_cwd_for_pane(pane_id))
-        .or_else(|| pane.cwd.clone())
 }
 
 /// 剔除 ASCII 控制字符，防止会话标题注入终端控制序列。

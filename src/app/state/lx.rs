@@ -582,27 +582,26 @@ impl Lx {
     /// 映射当前 lx 会话的运行状态（阻塞优先于运行，其余为空闲）。
     pub fn agent_state(&self) -> crate::detect::AgentState {
         use crate::detect::AgentState;
-        let request_busy = self
-            .chat
-            .request
-            .is_busy_for_session(self.chat.session_id.as_deref());
-        let streaming = match &self.chat.request {
-            crate::app::state::lx::chat::RequestState::Streaming { key, .. }
-            | crate::app::state::lx::chat::RequestState::Finishing { key, .. } => {
-                self.chat.session_id.as_deref() == Some(key.session.as_str())
-            }
-            _ => self.chat.status.streaming,
-        };
-        if self.has_pending_ask() || !self.approvals.is_empty() || self.agents.blocked_count() > 0 {
+        let chat = &self.chat;
+        let request_busy = chat.request.is_busy_for_session(chat.session_id.as_deref());
+        let idle_streaming = matches!(chat.request, RequestState::Idle) && chat.status.streaming;
+        if self.has_pending_ask()
+            || !self.approvals.is_empty()
+            || self.agents.blocked_count() > 0
+            || chat.status.blocked_subagents > 0
+        {
             AgentState::Blocked
-        } else if streaming
-            || request_busy
-            || self.chat.loading_session
-            || self.chat.has_running_shell()
+        } else if request_busy
+            || idle_streaming
+            || chat.loading_session
+            || chat.has_running_shell()
             || self.compact.is_running()
             || self.recap.pending.is_some()
             || self.rewind.is_executing()
-            || (!self.chat.main_stopped && self.agents.running_count() > 0)
+            || self.detail_rewind.is_executing()
+            || self.background_tasks > 0
+            || self.btw.has_active_work()
+            || (!chat.main_stopped && self.agents.running_count() > 0)
             || self.external_agents.running_count() > 0
         {
             AgentState::Working

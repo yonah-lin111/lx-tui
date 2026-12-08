@@ -513,3 +513,160 @@ fn manual_worktree_survives_exited_relaunch_and_kind_switch_while_auto_clears_an
         "无任何保留元数据时不得残留 terminal_agent_exited = true"
     );
 }
+
+#[test]
+fn feed_pane_updates_lx_agent_state_immediately_and_records_working_timestamp() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Lx, AgentState::Idle))
+    ));
+    state.agent_last_working_at.remove(&pane);
+
+    // 屏幕只含后台任务面板底栏（无 Working...），但收到 OSC 777;lx-state;working：
+    // feed_pane 必须零延迟将 pane.agent.state 切到 Working 并刷新 agent_last_working_at。
+    feed_pane(
+        &mut state,
+        pane,
+        b"\x1b[?1049h[\xe2\x86\x91\xe2\x86\x93 select]  [^d stop]  [\xe2\x86\x90\xe2\x86\x92 tabs]  [esc back]\x1b]777;lx-state;working\x07",
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .agent
+            .as_ref()
+            .map(|a| a.state),
+        Some(AgentState::Working)
+    );
+    assert!(state.agent_last_working_at.contains_key(&pane));
+
+    feed_pane(&mut state, pane, b"\x1b]777;lx-state;blocked\x07");
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .agent
+            .as_ref()
+            .map(|a| a.state),
+        Some(AgentState::Blocked)
+    );
+
+    feed_pane(&mut state, pane, b"\x1b]777;lx-state;idle\x07");
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .agent
+            .as_ref()
+            .map(|a| a.state),
+        Some(AgentState::Idle)
+    );
+
+    // 非 Lx Agent 不得被 lx-state OSC 覆盖状态。
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Claude, AgentState::Idle))
+    ));
+    feed_pane(&mut state, pane, b"\x1b]777;lx-state;working\x07");
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .agent
+            .as_ref()
+            .map(|a| a.state),
+        Some(AgentState::Idle)
+    );
+}
+
+#[test]
+fn lx_agent_state_survives_early_osc_before_detection_and_clears_on_switch_or_exit() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+
+    // 1. 轮询识别 Lx 前先到 OSC 777;lx-state;working：保留在 terminal.lx_agent_state 中，
+    // 随后 update_pane_agent 切入 AgentKind::Lx 时自动采信 Working。
+    feed_pane(
+        &mut state,
+        pane,
+        b"\x1b[?1049h\x1b]777;lx-state;working\x07",
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal
+            .lx_agent_state(),
+        Some(AgentState::Working)
+    );
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Lx, AgentState::Idle))
+    ));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .agent
+            .as_ref()
+            .map(|a| a.state),
+        Some(AgentState::Working)
+    );
+
+    // 2. 切换为非 Lx Agent 清空 lx_agent_state。
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Claude, AgentState::Working))
+    ));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal
+            .lx_agent_state(),
+        None
+    );
+
+    // 3. update_pane_agent(..., None) 退回 shell 清空 lx_agent_state。
+    feed_pane(
+        &mut state,
+        pane,
+        b"\x1b[?1049h\x1b]777;lx-state;working\x07",
+    );
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Lx, AgentState::Idle))
+    ));
+    assert!(update_pane_agent(&mut state, pane, None));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal
+            .lx_agent_state(),
+        None
+    );
+
+    // 4. mark_pane_exited 清空 lx_agent_state。
+    feed_pane(
+        &mut state,
+        pane,
+        b"\x1b[?1049h\x1b]777;lx-state;working\x07",
+    );
+    mark_pane_exited(&mut state, pane);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal
+            .lx_agent_state(),
+        None
+    );
+}

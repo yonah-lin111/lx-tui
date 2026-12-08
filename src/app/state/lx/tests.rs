@@ -644,3 +644,110 @@ fn three_row_word_wrapped_list_navigation_and_selection_do_not_skip_middle_row()
     assert_eq!(lx.cursor_visual().0, 1);
     assert_eq!(lx.text_selection_range(), Some((22, lx.input.len())));
 }
+
+#[test]
+fn agent_state_covers_all_working_blocked_and_main_stopped_branches() {
+    use crate::app::state::TaskPage;
+    use crate::chat::agent::AgentRole;
+    use crate::db::chat::SubagentRecord;
+    use crate::detect::AgentState;
+    use crate::tiling::PaneId;
+
+    let mut lx = Lx::new();
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+
+    // 1. 主会话流式运行 + 打开后台管理面板仍为 Working。
+    lx.chat.status.streaming = true;
+    lx.task = Some(TaskPage::default());
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.chat.status.streaming = false;
+    lx.task = None;
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+
+    // 2. RequestState 按会话匹配判定 busy；不同会话的后台流不污染当前会话。
+    let pane = PaneId::alloc();
+    lx.chat.session_id = Some("ses-active".into());
+    lx.chat.request = RequestState::Streaming {
+        key: RequestKey {
+            pane,
+            session: "ses-other".into(),
+            generation: 1,
+        },
+        assistant_id: "a-other".into(),
+    };
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+    lx.chat.request = RequestState::Streaming {
+        key: RequestKey {
+            pane,
+            session: "ses-active".into(),
+            generation: 2,
+        },
+        assistant_id: "a-active".into(),
+    };
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.chat.request = RequestState::Idle;
+
+    // 3. background_tasks > 0 -> Working。
+    lx.background_tasks = 2;
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.background_tasks = 0;
+
+    // 4. btw 正在生成 / 压缩 -> Working。
+    lx.btw.ensure_thread("qa-1").pending_recipients = 1;
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.btw
+        .thread_mut("qa-1")
+        .expect("thread")
+        .pending_recipients = 0;
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+    lx.btw
+        .thread_mut("qa-1")
+        .expect("thread")
+        .compact
+        .start("cmp-btw".into(), 10);
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.btw.thread_mut("qa-1").expect("thread").compact.finish();
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+
+    // 5. detail_rewind.is_executing() -> Working。
+    lx.detail_rewind.executing = Some(DetailRewindExecution {
+        operation_id: "op-1".into(),
+        target: DetailTarget::Btw("th-1".into()),
+    });
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.detail_rewind.clear();
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+
+    // 6. 运行中 subagent：main_stopped == false -> Working，main_stopped == true -> Idle。
+    lx.agents
+        .runs
+        .push(SubagentRun::from_record(&SubagentRecord {
+            agent_id: "sub-1".into(),
+            nickname: None,
+            agent_path: "/root/sub".into(),
+            child_session_id: "child-1".into(),
+            parent_session_id: "ses-active".into(),
+            spawn_message_id: None,
+            role: AgentRole::Explorer,
+            model_provider: "p".into(),
+            model_id: "m".into(),
+            model_variant: None,
+            status: "running".into(),
+            title: "scan".into(),
+            created_at_ms: 1,
+            completed_at_ms: None,
+            report_json: None,
+            report_delivered: false,
+        }));
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.chat.main_stopped = true;
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+    lx.chat.main_stopped = false;
+    lx.agents.runs[0].status = "completed".into();
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+
+    // 7. chat.status.blocked_subagents > 0 -> Blocked，且优先级高于 Working。
+    lx.background_tasks = 1;
+    lx.chat.status.blocked_subagents = 1;
+    assert_eq!(lx.agent_state(), AgentState::Blocked);
+}

@@ -204,6 +204,33 @@ pub(crate) fn poll_active_agents_at(
     poll_active_agents_with_tracker(state, sessions, now, None)
 }
 
+/// 非激活标签页的后台 PTY 窗格是否仍需参与 Agent 轮询（恢复宽限期、工作态或 OSC 上报工作中）。
+fn should_poll_inactive_pane(pane: &crate::app::state::Pane) -> bool {
+    pane.restoring_agent.is_some()
+        || pane
+            .agent
+            .as_ref()
+            .is_some_and(|snap| snap.state == crate::detect::AgentState::Working)
+        || pane.terminal.lx_agent_state() == Some(crate::detect::AgentState::Working)
+}
+
+/// 为终端窗格构造 Agent 探测快照：`AgentKind::Lx` 存在 `OSC 777;lx-state` 上报时优先采信，
+/// 缺失时回退 `pane_agent_snapshot`（尾行探测）结果以兼容旧版 `lx`。
+fn polled_pane_snapshot(
+    pane: &crate::app::state::Pane,
+    process_name: &str,
+) -> Option<crate::detect::PaneAgentSnapshot> {
+    let lines = pane.terminal.tail_lines(STATE_TAIL_LINES);
+    let title = pane.terminal.title().map(str::to_string);
+    let mut snap = pane_agent_snapshot(process_name, &lines, title.as_deref())?;
+    if snap.kind == crate::detect::AgentKind::Lx
+        && let Some(osc_state) = pane.terminal.lx_agent_state()
+    {
+        snap.state = osc_state;
+    }
+    Some(snap)
+}
+
 /// 终端 Agent 轮询并同步前台进程 PID / argv 到 `AgentSessionTracker`。
 pub(crate) fn poll_active_agents_with_tracker(
     state: &mut AppState,
@@ -215,13 +242,9 @@ pub(crate) fn poll_active_agents_with_tracker(
     let mut ids = state.active_pane_ids();
     for id in state.all_active_pty_pane_ids() {
         if !ids.contains(&id)
-            && state.pane_anywhere(id).is_some_and(|pane| {
-                pane.restoring_agent.is_some()
-                    || pane
-                        .agent
-                        .as_ref()
-                        .is_some_and(|snap| snap.state == crate::detect::AgentState::Working)
-            })
+            && state
+                .pane_anywhere(id)
+                .is_some_and(should_poll_inactive_pane)
         {
             ids.push(id);
         }
@@ -242,11 +265,9 @@ pub(crate) fn poll_active_agents_with_tracker(
             .get(&id)
             .and_then(PaneSession::process_id)
             .and_then(crate::platform::foreground_process_info);
-        let snapshot = proc_info.as_ref().and_then(|info| {
-            let lines = pane.terminal.tail_lines(STATE_TAIL_LINES);
-            let title = pane.terminal.title().map(str::to_string);
-            pane_agent_snapshot(&info.name, &lines, title.as_deref())
-        });
+        let snapshot = proc_info
+            .as_ref()
+            .and_then(|info| polled_pane_snapshot(pane, &info.name));
         if let Some((expected_kind, deadline)) = pane.restoring_agent {
             if snapshot
                 .as_ref()
@@ -748,3 +769,6 @@ pub(crate) fn reveal_ws_tab_if_changed(
     *last = current;
     *dirty = true;
 }
+
+#[cfg(test)]
+mod tests;

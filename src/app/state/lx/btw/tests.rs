@@ -195,3 +195,33 @@ fn enter_and_leave_edit_preserve_the_draft() {
         Some("draft")
     );
 }
+
+#[test]
+fn has_active_work_detects_loading_and_compacting_threads() {
+    let mut btw = LxBtw::default();
+    assert!(!btw.has_active_work());
+
+    btw.ensure_thread("qa-1");
+    assert!(!btw.has_active_work());
+
+    btw.thread_mut("qa-1").expect("thread").pending_submit = Some(("prompt".into(), 1));
+    assert!(btw.has_active_work());
+
+    let thread = btw.thread_mut("qa-1").expect("thread");
+    thread.pending_submit = None;
+    thread.pending_recipients = 1;
+    assert!(btw.has_active_work());
+
+    let thread = btw.thread_mut("qa-1").expect("thread");
+    thread.pending_recipients = 0;
+    thread.chat.status.streaming = true;
+    assert!(btw.has_active_work());
+
+    let thread = btw.thread_mut("qa-1").expect("thread");
+    thread.chat.status.streaming = false;
+    assert!(thread.compact.start("cmp-1".into(), 1_000));
+    assert!(btw.has_active_work());
+
+    btw.thread_mut("qa-1").expect("thread").compact.finish();
+    assert!(!btw.has_active_work());
+}
