@@ -855,6 +855,7 @@ pub fn on_stream_finished(
         message.duration_ms = duration_ms;
     }
     // 终态 usage 是最后一次响应的权威单步值：同步上下文占用（未知时保留流中已知值）。
+    let usage_updated = usage.context_tokens().is_some();
     if let Some(context) = usage.context_tokens() {
         target.lx.chat.context_tokens = Some(context);
     }
@@ -905,6 +906,9 @@ pub fn on_stream_finished(
                 duration_ms,
             },
         });
+    if usage_updated {
+        refresh_lx_status(state, key.pane);
+    }
     true
 }
 

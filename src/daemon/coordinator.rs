@@ -154,6 +154,15 @@ impl SessionCoordinator {
             .unwrap_or(0)
     }
 
+    /// 检查指定会话当前是否已有登记在册的活跃轮次。
+    pub fn has_active_run(&self, session_id: &str) -> bool {
+        self.inner
+            .state
+            .lock()
+            .map(|st| st.active.contains_key(session_id))
+            .unwrap_or(false)
+    }
+
     /// 是否零活跃任务/后台进程/子 Agent（不含 SSE 连接数）。
     pub fn is_work_idle(&self) -> bool {
         self.inner
@@ -393,6 +402,22 @@ impl SessionCoordinator {
             generation: run.live.generation,
             phase_label,
             output_tokens,
+        });
+    }
+
+    /// 更新并广播当前轮次最新一步的上下文 token 占用（值未变化时跳过广播）。
+    pub fn emit_context_usage(&self, session_id: &str, context_tokens: u64) {
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(run) = st.active.get_mut(session_id) else {
+            return;
+        };
+        if !run.live.set_context_tokens(context_tokens) {
+            return;
+        }
+        self.inner.bus.publish(DaemonEvent::ContextUsageUpdated {
+            session_id: session_id.to_string(),
+            generation: run.live.generation,
+            context_tokens,
         });
     }
 

@@ -30,6 +30,7 @@ pub struct LiveTurnBuffer {
     pub started_at_ms: i64,
     pub phase_label: String,
     pub output_tokens: u64,
+    pub context_tokens: Option<u64>,
     pub parts: Vec<LivePartSnapshot>,
     pub tools: Vec<LiveToolSnapshot>,
     pub pending_attentions: BTreeMap<String, AttentionPrompt>,
@@ -63,6 +64,7 @@ impl LiveTurnBuffer {
             started_at_ms,
             phase_label: crate::ui::text::chat::LOADING_LABEL.to_string(),
             output_tokens: 0,
+            context_tokens: None,
             parts: Vec::new(),
             tools: Vec::new(),
             pending_attentions: BTreeMap::new(),
@@ -115,6 +117,15 @@ impl LiveTurnBuffer {
     pub fn set_phase(&mut self, phase_label: String, output_tokens: u64) {
         self.phase_label = phase_label;
         self.output_tokens = output_tokens;
+    }
+
+    /// 更新当前轮次最新一步的上下文占用（仅在值变化时返回 `true`）。
+    pub fn set_context_tokens(&mut self, context_tokens: u64) -> bool {
+        if self.context_tokens == Some(context_tokens) {
+            return false;
+        }
+        self.context_tokens = Some(context_tokens);
+        true
     }
 
     /// 登记一条待处理人工交互请求。
@@ -170,6 +181,7 @@ impl LiveTurnBuffer {
             started_at_ms: self.started_at_ms,
             phase_label: self.phase_label.clone(),
             output_tokens: self.output_tokens,
+            context_tokens: self.context_tokens,
             parts: self.parts.clone(),
             tools: self.tools.clone(),
             pending_attentions: self.pending_attentions.clone(),

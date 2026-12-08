@@ -191,6 +191,8 @@ pub struct LiveTurnSnapshot {
     pub started_at_ms: i64,
     pub phase_label: String,
     pub output_tokens: u64,
+    #[serde(default)]
+    pub context_tokens: Option<u64>,
     pub parts: Vec<LivePartSnapshot>,
     pub tools: Vec<LiveToolSnapshot>,
     pub pending_attentions: BTreeMap<String, AttentionPrompt>,
@@ -316,6 +318,11 @@ pub enum DaemonEvent {
         generation: u64,
         phase_label: String,
         output_tokens: u64,
+    },
+    ContextUsageUpdated {
+        session_id: String,
+        generation: u64,
+        context_tokens: u64,
     },
     AttentionRaised {
         session_id: String,

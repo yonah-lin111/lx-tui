@@ -121,16 +121,25 @@ fn tiny_usage_shows_exact_count_with_zero_percent() {
 
 #[test]
 fn context_without_usage_is_hidden_entirely() {
-    // 未知上限 / 未知用量 / 零消耗 / 零上限 都整段隐藏。
+    // 未知用量与零消耗整段隐藏；有消耗但缺失或零上限时降级展示精确 token 数。
     for value in [
         status(Some("M"), Some("P"), None, None, false),
-        status(Some("M"), Some("P"), None, Some(10), false),
         status(Some("M"), Some("P"), Some(1_000), None, false),
         status(Some("M"), Some("P"), Some(1_000), Some(0), false),
-        status(Some("M"), Some("P"), Some(0), Some(10), false),
     ] {
         assert_eq!(context_text_for_test(&value), None, "无消耗整段隐藏");
     }
+    assert_eq!(
+        context_text_for_test(&status(Some("M"), Some("P"), None, Some(10), false)).as_deref(),
+        Some("10"),
+        "缺少 context_limit 时降级显示精确 token 数"
+    );
+    assert_eq!(
+        context_text_for_test(&status(Some("M"), Some("P"), Some(0), Some(12_340), false))
+            .as_deref(),
+        Some("12.3k"),
+        "context_limit 为 0 时降级显示精确 token 数"
+    );
     let lx = lx_with_status(status(Some("M"), Some("P"), Some(1_000), Some(0), false));
     let line = render_bar(&lx, 60);
     assert!(!line.contains("(0%)"), "整段隐藏：{line}");

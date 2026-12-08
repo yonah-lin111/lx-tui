@@ -449,19 +449,23 @@ fn activity_text_with_blocked(
 }
 
 /// 上下文占用文字（`当前用量(百分比)`，用量用一位小数的 token 短格式）；
-/// 未知（无上限或无用量）与**零消耗**返回 None（整段隐藏）。
+/// 无用量或零消耗返回 None（整段隐藏）；有消耗但缺少上下文上限时降级展示精确 token 数。
 ///
-/// 不再带 `context:` 前缀：紧跟模型名之后（`模型名 · 258.7k(26%)`），语义已明确。
+/// 不再带 `context:` 前缀：紧跟模型名之后（`模型名 · 258.7k(26%)` 或 `模型名 · 12.3k`），语义已明确。
 fn context_text(status: &ChatStatus) -> Option<String> {
     let used = status.input_tokens.filter(|tokens| *tokens > 0)?;
-    let limit = status.context_limit.filter(|limit| *limit > 0)?;
-    // 四舍五入（`258.7k / 1M` → 26%，与展示口径一致）。
-    let percent = used.saturating_mul(100).saturating_add(limit / 2) / limit;
-    Some(format!(
-        "{}({}%)",
-        text::token_count_precise(used),
-        percent.min(100)
-    ))
+    match status.context_limit.filter(|limit| *limit > 0) {
+        Some(limit) => {
+            // 四舍五入（`258.7k / 1M` → 26%，与展示口径一致）。
+            let percent = used.saturating_mul(100).saturating_add(limit / 2) / limit;
+            Some(format!(
+                "{}({}%)",
+                text::token_count_precise(used),
+                percent.min(100)
+            ))
+        }
+        None => Some(text::token_count_precise(used)),
+    }
 }
 
 /// 逐字符覆盖写入模型名：粉→蓝渐变与入口标签同款（按**可见**标签长度取样，

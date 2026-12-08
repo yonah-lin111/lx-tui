@@ -572,6 +572,7 @@ fn handle_engine_event(
             );
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
+            mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
             if let Some((parent_key, root_sid)) = meta {
                 mirror_all_tools_of_active_message(state, &parent_key, coordinator);
                 coordinator.emit_subagent_updated(&root_sid, &key.session);
@@ -610,11 +611,13 @@ fn handle_engine_event(
             );
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
+            mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
         }
         AppEvent::HybridAcp(event) => {
             chat::hybrid::handle_acp_event(state, streams, persistence, event);
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
+            mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
         }
         AppEvent::TitleGenerated(event) => {
             chat::handle_title_generated(state, persistence, event);
@@ -691,6 +694,9 @@ fn mirror_deltas_after_state_update(
                 mirror_all_tools_of_active_message(state, key, coordinator);
             }
             crate::chat::events::ChatDelta::Usage(usage) => {
+                if let Some(ctx_tokens) = pane.lx.chat.context_tokens {
+                    coordinator.emit_context_usage(&key.session, ctx_tokens);
+                }
                 if let Some(out) = usage.output.and_then(|v| u64::try_from(v).ok()) {
                     coordinator.apply_phase(
                         &key.session,
@@ -777,5 +783,78 @@ fn tool_view_to_live(call: &ToolCallView) -> LiveToolSnapshot {
         summary_json: None,
         error: call.error.clone(),
         result_json: call.result_json.clone(),
+    }
+}
+
+/// 当子代理或外部代理汇报自动唤醒了某个无头会话时，将其登记进 `SessionCoordinator` 以便广播 SSE。
+fn mirror_background_started_runs(
+    state: &AppState,
+    coordinator: &SessionCoordinator,
+    session_panes: &HashMap<String, PaneId>,
+    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<String>>,
+) {
+    for (sid, &pane) in session_panes {
+        if coordinator.has_active_run(sid) {
+            continue;
+        }
+        let Some(p) = state.pane_anywhere(pane) else {
+            continue;
+        };
+        let crate::app::state::RequestState::Streaming { assistant_id, .. } = &p.lx.chat.request
+        else {
+            continue;
+        };
+        let user_msg = p.lx.chat.messages.iter().rev().find(|m| m.role == "user");
+        let user_id = user_msg.map(|m| m.id.clone()).unwrap_or_default();
+        let user_text = user_msg
+            .map(|m| {
+                m.text_parts()
+                    .map(|part| part.content.as_str())
+                    .collect::<String>()
+            })
+            .unwrap_or_default();
+        let asst_seq =
+            p.lx.chat
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.id == *assistant_id)
+                .map(|m| m.sequence)
+                .unwrap_or(0);
+        let title =
+            p.lx.chat
+                .session_title
+                .clone()
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| "Session".to_string());
+        let workspace =
+            p.lx.chat
+                .project_root
+                .clone()
+                .or_else(|| state.active_workspace().cwd.clone())
+                .unwrap_or_default();
+        let env = crate::daemon::protocol::ClientTurnEnv {
+            workspace: workspace.clone(),
+            cwd: workspace.clone(),
+            ..Default::default()
+        };
+        let model = state.models.settings.default_model.clone();
+        if let Ok((_, _cancel_rx, steer_rx)) = coordinator.begin_run(
+            sid.clone(),
+            workspace.to_string_lossy().into_owned(),
+            title,
+            user_id,
+            user_text,
+            assistant_id.clone(),
+            asst_seq,
+            model,
+            p.lx.chat
+                .turn_started_at_ms
+                .unwrap_or_else(crate::db::now_ms),
+            env,
+            false,
+        ) {
+            steer_rxs.insert(sid.clone(), steer_rx);
+        }
     }
 }

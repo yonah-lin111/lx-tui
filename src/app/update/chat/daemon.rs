@@ -213,6 +213,9 @@ pub fn attach_live_turn_snapshot(
     };
     target.lx.chat.status.streaming = true;
     target.lx.chat.turn_started_at_ms = Some(live.started_at_ms);
+    if let Some(context_tokens) = live.context_tokens {
+        target.lx.chat.context_tokens = Some(context_tokens);
+    }
     if target.lx.chat.session_title.is_none() && !live.title.trim().is_empty() {
         target.lx.chat.session_title = Some(live.title.clone());
     }
@@ -477,6 +480,24 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 false
             }
         }
+        DaemonEvent::ContextUsageUpdated {
+            session_id,
+            context_tokens,
+            ..
+        } => {
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &session_id) {
+                if let Some(target) = state.pane_mut_anywhere(pane)
+                    && target.lx.chat.context_tokens != Some(context_tokens)
+                {
+                    target.lx.chat.context_tokens = Some(context_tokens);
+                    changed = true;
+                }
+                crate::app::update::mark_pane_layout_dirty(state, pane);
+                super::refresh_lx_status(state, pane);
+            }
+            changed
+        }
         DaemonEvent::AttentionRaised {
             session_id,
             workspace,
@@ -612,6 +633,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     if revision > 0 {
                         target.lx.chat.revision = u64::try_from(revision).unwrap_or(0);
                     }
+                    target.lx.chat.recompute_context_tokens(&target.lx.compact);
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);
                 super::refresh_lx_status(state, pane);
