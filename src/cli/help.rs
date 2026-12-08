@@ -26,6 +26,7 @@ pub enum HelpTopic {
     Command,
     Subagent,
     Settings,
+    Daemon,
 }
 
 impl HelpTopic {
@@ -62,6 +63,7 @@ pub fn parse_help(topics: &[OsString]) -> Result<CliAction, String> {
         (Some("command"), None) => HelpTopic::Command,
         (Some("subagent"), None) => HelpTopic::Subagent,
         (Some("settings"), None) => HelpTopic::Settings,
+        (Some("daemon"), None) => HelpTopic::Daemon,
         (Some(other), _) => return Err(format!("unknown help topic '{other}'")),
     };
     Ok(CliAction::Help(topic))
@@ -86,6 +88,7 @@ pub fn help_text(topic: HelpTopic) -> &'static str {
         HelpTopic::Command => COMMAND_HELP,
         HelpTopic::Subagent => SUBAGENT_HELP,
         HelpTopic::Settings => SETTINGS_HELP,
+        HelpTopic::Daemon => DAEMON_HELP,
     }
 }
 
@@ -110,6 +113,7 @@ Commands:
   command     Manage custom slash commands (agentMD and agentBlock)
   subagent    Configure subagent concurrency, depth, builtins, and custom roles
   settings    Inspect/update layout settings or open the browser settings UI
+  daemon      Manage the local shared session daemon (status, stop, restart)
   help        Print help for lx-tui or a subcommand
   version     Print version information
 
@@ -453,6 +457,22 @@ Global Options:
   -C, --cd <DIR>                Working directory for project settings context
       --json                    Output as JSON
       --color <auto|always|never>
+  -h, --help                    Print help
+";
+
+const DAEMON_HELP: &str = "\
+Manage the local shared session daemon
+
+Usage:
+  lx-tui daemon <SUBCOMMAND> [OPTIONS]
+
+Subcommands:
+  status [--json]               Show daemon PID, port, connected clients, and active turns
+  stop [--if-idle] [--json]     Stop the daemon for the current database
+  restart [--json]              Stop and restart the daemon with the current binary
+  run [--db <PATH>]             Run the daemon in the foreground (used internally by lx-tui)
+
+Options:
   -h, --help                    Print help
 ";
 

@@ -1,0 +1,365 @@
+//! Daemon HTTP + SSE 协议 DTO 与事件定义（纯数据结构，零 IO）。
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::ai::ModelSelection;
+
+/// 当前 Daemon 协议版本；不兼容变更时递增，用于版本漂移检查。
+pub const DAEMON_PROTOCOL_VERSION: u32 = 1;
+/// 零客户端连接且零活跃任务/后台进程时的空闲自动退出时长（秒）。
+pub const DAEMON_IDLE_TIMEOUT_SECS: u64 = 120;
+/// SSE 心跳注释帧间隔（秒），与 `opencode-v2` 保持一致。
+pub const SSE_HEARTBEAT_INTERVAL_SECS: u64 = 15;
+/// 客户端 SSE 空闲看门狗超时（秒，3 倍心跳窗口）。
+pub const SSE_CLIENT_IDLE_TIMEOUT_SECS: u64 = 45;
+/// 单个 SSE 订阅者队列上限；慢客户端溢出后断开并触发重连水合。
+pub const SSE_SUBSCRIBER_CAPACITY: usize = 4_096;
+
+/// `service.json` 服务发现记录（按 `db_path` 哈希隔离）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServiceInfo {
+    pub pid: u32,
+    pub port: u16,
+    /// 随机 32 字节 CSPRNG 十六进制令牌，所有 HTTP/SSE 请求必须携带 `Authorization: Bearer <token>`。
+    pub token: String,
+    pub db_path: String,
+    /// 可执行文件指纹：`<pkg_version>-<len>-<mtime_ns>`。
+    pub binary_fingerprint: String,
+    pub protocol_version: u32,
+    pub started_at_ms: i64,
+}
+
+/// `GET /health` 响应体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthResponse {
+    pub ok: bool,
+    pub pid: u32,
+    pub protocol_version: u32,
+    pub binary_fingerprint: String,
+    pub db_path: String,
+    pub active_turns: usize,
+    pub active_processes: usize,
+    pub active_subagents: usize,
+    pub connected_clients: usize,
+    pub draining: bool,
+    pub current_seq: u64,
+}
+
+/// 客户端在发起轮次/命令时显式传递的环境上下文（防止 Codex `#64518` 式 Daemon env 污染）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientTurnEnv {
+    pub workspace: PathBuf,
+    pub cwd: PathBuf,
+    pub entry_mode: String,
+    pub sandbox_mode: String,
+    pub sandbox_allow_all: bool,
+    /// 过滤掉终端私有变量（如 `TMUX_PANE`、`TERM_SESSION_ID`、`LX_TUI_PANE`）后的有效环境快照。
+    pub env_vars: BTreeMap<String, String>,
+}
+
+/// 剥离终端绑定私有环境变量后采集当前进程环境，避免跨终端污染。
+pub fn capture_sanitized_client_env() -> BTreeMap<String, String> {
+    const STRIPPED_KEYS: &[&str] = &[
+        "TMUX",
+        "TMUX_PANE",
+        "TERM_SESSION_ID",
+        "WEZTERM_PANE",
+        "WEZTERM_UNIX_SOCKET",
+        "KITTY_WINDOW_ID",
+        "KITTY_LISTEN_ON",
+        "ITERM_SESSION_ID",
+        "WINDOWID",
+        "LX_TUI_PANE",
+        "LX_TUI_HOST_DB",
+    ];
+    std::env::vars()
+        .filter(|(k, _)| !STRIPPED_KEYS.iter().any(|s| s.eq_ignore_ascii_case(k)))
+        .collect()
+}
+
+/// 会话实时运行态（决定 `/resume` 左侧状态槽优先级：`NeedsApproval > NeedsInput > Running`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionRunStatus {
+    Running,
+    NeedsApproval,
+    NeedsInput,
+}
+
+impl SessionRunStatus {
+    /// 优先级排序值（越大越优先展示）。
+    pub const fn priority(self) -> u8 {
+        match self {
+            Self::Running => 1,
+            Self::NeedsInput => 2,
+            Self::NeedsApproval => 3,
+        }
+    }
+}
+
+/// 单条运行中/等待中会话的全局摘要（供 `GET /api/sessions/active` 与 `/resume` 列表使用）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionActivitySummary {
+    pub session_id: String,
+    pub workspace: String,
+    pub title: String,
+    pub status: SessionRunStatus,
+    pub generation: u64,
+    pub started_at_ms: i64,
+    pub phase_label: String,
+}
+
+/// `GET /api/sessions/active` 响应体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveSessionsResponse {
+    pub seq: u64,
+    pub sessions: Vec<SessionActivitySummary>,
+}
+
+/// 阻塞等待人工介入的交互请求（沙箱审批或 `ask` 提问）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AttentionPrompt {
+    SandboxApproval {
+        command_preview: String,
+        reason: String,
+        cwd: String,
+    },
+    AskUser {
+        question: String,
+        options: Vec<String>,
+        allow_custom: bool,
+    },
+}
+
+/// 客户端提交的对等审批/提问回执。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AttentionReply {
+    SandboxApproval {
+        /// `allow_once` | `allow_session` | `deny`
+        decision: String,
+    },
+    AskUser {
+        answer: Option<String>,
+        cancelled: bool,
+    },
+}
+
+/// 内存中尚未 `finish()` 落库的内容块快照（正文 / 思考）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LivePartSnapshot {
+    pub position: i64,
+    /// `text` | `reasoning`
+    pub kind: String,
+    pub content: String,
+    pub started_at_ms: Option<i64>,
+    pub ended_at_ms: Option<i64>,
+    pub completed_at_ms: Option<i64>,
+}
+
+/// 内存中正在流式/执行的工具调用快照。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveToolSnapshot {
+    pub call_id: String,
+    pub name: String,
+    pub position: i64,
+    pub arguments_json: String,
+    /// `input_streaming` | `pending` | `running` | `completed` | `failed` | `interrupted`
+    pub status: String,
+    pub summary_json: Option<String>,
+    pub error: Option<String>,
+    pub result_json: Option<String>,
+}
+
+/// 正在运行的轮次实时内存投影（供中途挂载终端无丢失还原进度）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveTurnSnapshot {
+    pub session_id: String,
+    pub workspace: String,
+    pub generation: u64,
+    pub assistant_message_id: String,
+    pub assistant_sequence: i64,
+    pub user_message_id: String,
+    pub user_text: String,
+    #[serde(default)]
+    pub title: String,
+    pub model: Option<ModelSelection>,
+    pub started_at_ms: i64,
+    pub phase_label: String,
+    pub output_tokens: u64,
+    pub parts: Vec<LivePartSnapshot>,
+    pub tools: Vec<LiveToolSnapshot>,
+    pub pending_attentions: BTreeMap<String, AttentionPrompt>,
+}
+
+/// `GET /api/sessions/:id/snapshot` 响应体：带 `snapshot_seq` 防止 SSE 竞态丢/重帧。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSnapshotResponse {
+    pub snapshot_seq: u64,
+    pub session_id: String,
+    pub live: Option<LiveTurnSnapshot>,
+}
+
+/// `POST /api/sessions/:id/turns` 请求体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartTurnRequest {
+    pub prompt: String,
+    pub model: Option<ModelSelection>,
+    pub env: ClientTurnEnv,
+}
+
+/// `POST /api/sessions/:id/turns` 响应体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartTurnResponse {
+    pub session_id: String,
+    pub generation: u64,
+    pub assistant_message_id: String,
+    #[serde(default)]
+    pub assistant_sequence: i64,
+    #[serde(default)]
+    pub user_message_id: String,
+    #[serde(default)]
+    pub user_text: String,
+    #[serde(default)]
+    pub title: String,
+    pub seq: u64,
+}
+
+/// `POST /api/sessions/:id/steer` 请求体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SteerRequest {
+    pub text: String,
+}
+
+/// `POST /api/sessions/:id/favorite` 请求体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FavoriteRequest {
+    pub workspace: String,
+    /// `None` 表示原地取反；`Some(bool)` 表示显式设定。
+    pub is_favorite: Option<bool>,
+}
+
+/// `POST /api/sessions/:id/favorite` 响应体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FavoriteResponse {
+    pub session_id: String,
+    pub is_favorite: bool,
+    pub favorited_at_ms: Option<i64>,
+    pub seq: u64,
+}
+
+/// `POST /api/sessions/:id/rename` 请求体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenameRequest {
+    pub workspace: String,
+    pub title: String,
+}
+
+/// `POST /api/daemon/shutdown` 请求体。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShutdownRequest {
+    /// 为真时仅当零活跃任务与零存活后台进程才关闭；否则返回 `409 Conflict`。
+    pub only_if_idle: bool,
+}
+
+/// SSE 推送的事件封包，携带 Daemon 进程内严格单调递增序号。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventEnvelope {
+    pub seq: u64,
+    pub timestamp_ms: i64,
+    pub event: DaemonEvent,
+}
+
+/// 全局 SSE 广播事件（全客户端共享，按 `session_id` 扇出到已挂载窗格与 `/resume` 列表）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DaemonEvent {
+    ServerConnected {
+        daemon_pid: u32,
+        binary_fingerprint: String,
+        current_seq: u64,
+    },
+    SessionExecutionStarted {
+        session_id: String,
+        workspace: String,
+        title: String,
+        generation: u64,
+        user_message_id: String,
+        user_text: String,
+        assistant_message_id: String,
+        assistant_sequence: i64,
+        model: Option<ModelSelection>,
+        started_at_ms: i64,
+    },
+    PartDelta {
+        session_id: String,
+        generation: u64,
+        assistant_message_id: String,
+        position: i64,
+        /// `text` | `reasoning`
+        kind: String,
+        delta: String,
+        completed_at_ms: Option<i64>,
+    },
+    ToolUpdated {
+        session_id: String,
+        generation: u64,
+        assistant_message_id: String,
+        tool: LiveToolSnapshot,
+    },
+    LoadingPhaseUpdated {
+        session_id: String,
+        generation: u64,
+        phase_label: String,
+        output_tokens: u64,
+    },
+    AttentionRaised {
+        session_id: String,
+        workspace: String,
+        title: String,
+        request_id: String,
+        prompt: AttentionPrompt,
+    },
+    AttentionResolved {
+        session_id: String,
+        request_id: String,
+    },
+    SteerAccepted {
+        session_id: String,
+        generation: u64,
+        text: String,
+    },
+    SessionExecutionSettled {
+        session_id: String,
+        generation: u64,
+        assistant_message_id: String,
+        /// `complete` | `interrupted` | `failed`
+        status: String,
+        stop_reason: Option<String>,
+        error_code: Option<String>,
+        input_tokens: Option<i64>,
+        output_tokens: Option<i64>,
+        cost_usd: Option<f64>,
+        revision: i64,
+    },
+    SessionMetadataChanged {
+        session_id: String,
+        workspace: String,
+        title: Option<String>,
+        is_favorite: Option<bool>,
+        favorited_at_ms: Option<Option<i64>>,
+        updated_at_ms: Option<i64>,
+    },
+    SessionDeleted {
+        session_id: String,
+        workspace: String,
+    },
+    SubagentUpdated {
+        parent_session_id: String,
+        child_session_id: String,
+    },
+}

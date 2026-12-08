@@ -52,6 +52,9 @@ fn history_panel_lx() -> Lx {
                 status: "active".into(),
                 entry_mode: Some("native".into()),
                 updated_at_ms: 1_000,
+                is_favorite: false,
+                favorited_at_ms: None,
+                live_status: None,
             },
             HistoryEntry {
                 session_id: "sess-b".into(),
@@ -59,6 +62,9 @@ fn history_panel_lx() -> Lx {
                 status: "active".into(),
                 entry_mode: Some("hybrid".into()),
                 updated_at_ms: 2_000,
+                is_favorite: false,
+                favorited_at_ms: None,
+                live_status: None,
             },
         ],
         loading: false,
@@ -210,18 +216,33 @@ fn history_panel_shows_relative_time_instead_of_session_id() {
     let _ = render(area, &mut buf, &lx, false, None, &mut PaneCache::default());
     let lines = buffer_lines(&buf, area);
     let all = lines.join("\n");
+    let alpha_line = lines
+        .iter()
+        .find(|line| line.contains("Alpha"))
+        .expect("Alpha row");
+    let beta_line = lines
+        .iter()
+        .find(|line| line.contains("Beta"))
+        .expect("Beta row");
     assert!(
-        all.contains("[Native] [5m ago]"),
-        "Native 标签与相对时间: {all}"
+        beta_line.contains("5m ago"),
+        "右侧应展示相对时间: {beta_line}"
     );
     assert!(
-        all.contains("[Hybrid] [5m ago]"),
-        "Hybrid 标签与相对时间: {all}"
+        !alpha_line.contains("Native")
+            && !alpha_line.contains("Hybrid")
+            && !beta_line.contains("Native")
+            && !beta_line.contains("Hybrid"),
+        "/resume 不再显示 Native / Hybrid 标签，右侧仅显示收藏与时间: {all}"
     );
     assert!(!all.contains("sess-a"), "不再显示会话 id: {all}");
     assert!(
         all.contains(text::CURRENT_ITEM_MARKER),
-        "当前会话带标记: {all}"
+        "高亮行带焦点标记: {all}"
+    );
+    assert!(
+        all.contains(text::AGENT_STATUS_DOT),
+        "当前已绑定会话状态槽带 ● 标记: {all}"
     );
 }
 

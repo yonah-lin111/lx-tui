@@ -17,6 +17,7 @@ use super::tooltip::Tooltip;
 use super::trust::TrustResolution;
 
 pub mod compact;
+pub mod daemon;
 mod docs;
 mod interaction;
 pub mod lx;
@@ -32,6 +33,7 @@ pub mod workspace_history;
 pub mod workspace_layout;
 
 pub use compact::{CompactPanel, CompactRestore};
+pub use daemon::DaemonUiState;
 pub use interaction::*;
 
 pub use lx::LxInputMode;
@@ -361,6 +363,8 @@ pub struct AppState {
     pub ai_web_prompts: crate::config::web::AiWebPromptsConfig,
     /// OpenClaw 全局运行态快照（连接状态、Agents/Models/Commands/Tasks/Cron）。
     pub openclaw: OpenClawRuntimeState,
+    /// 本地共享 Daemon 实时会话状态与多终端同步视图。
+    pub daemon: DaemonUiState,
     /// OpenClaw 后台通知队列（本机与局域网所有主机，最新在前，上限 `MAX_OPENCLAW_NOTICES`）。
     pub openclaw_notices: Vec<OpenClawNotice>,
     /// OpenClaw 通知唯一 ID 分配器。
@@ -599,6 +603,7 @@ impl AppState {
             remote_config: crate::config::remote::RemoteSettings::default(),
             ai_web_prompts: crate::config::web::AiWebPromptsConfig::default(),
             openclaw: OpenClawRuntimeState::default(),
+            daemon: DaemonUiState::default(),
             openclaw_notices: Vec::new(),
             next_openclaw_notice_id: 1,
             app_focused: true,

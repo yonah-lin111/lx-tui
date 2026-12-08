@@ -464,7 +464,173 @@ fn render_item(
             }
             Paragraph::new(lines).style(row_style).render(inner, buf);
         }
+        CommandItem::SessionRow {
+            status_glyph,
+            status_style,
+            show_favorite_slot,
+            is_favorite,
+            label,
+            time,
+        } => {
+            let available = usize::from(inner.width);
+            let mut spans = Vec::new();
+            if lead > 0 {
+                spans.push(Span::raw(" ".repeat(lead)));
+            }
+            // 焦点列（2 宽）：仅键盘高亮行显示 `❯ `。
+            if marker > 0 {
+                if active && !placeholder {
+                    spans.push(Span::styled(
+                        format!("{} ", text::CURRENT_ITEM_MARKER),
+                        style::text(),
+                    ));
+                } else {
+                    spans.push(Span::raw(" ".repeat(marker)));
+                }
+            }
+            // 左侧唯一状态槽（2 宽）：`! ` / `? ` / Braille 旋转帧 / `● ` / `  `。
+            let glyph = if status_glyph.is_empty() {
+                " "
+            } else {
+                status_glyph
+            };
+            spans.push(Span::styled(glyph.to_string(), *status_style));
+            spans.push(Span::raw(" "));
+
+            let left_used = lead + marker + 2;
+            let cols = resolve_session_row_columns(available, left_used, *show_favorite_slot);
+            let title_budget = available.saturating_sub(left_used + cols.right_total);
+            let truncated = text::truncate_to_width(label, title_budget);
+            let title_used = truncated.width();
+            let title_style = if current {
+                style::accent()
+            } else if let Some(custom) = disabled_style {
+                custom
+            } else if placeholder {
+                style::muted()
+            } else {
+                style::text()
+            };
+            spans.push(Span::styled(truncated, title_style));
+
+            if cols.right_total > 0 {
+                let pad = available.saturating_sub(left_used + title_used + cols.right_total);
+                if pad > 0 {
+                    spans.push(Span::raw(" ".repeat(pad)));
+                }
+                // 标题与右侧元信息之间的固定间距。
+                spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
+
+                if cols.show_star {
+                    if *is_favorite {
+                        spans.push(Span::styled(
+                            text::chat::SESSION_FAVORITE_STAR.to_string(),
+                            style::session_favorite(),
+                        ));
+                    } else {
+                        spans.push(Span::raw(" "));
+                    }
+                    if cols.time_width > 0 {
+                        spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
+                    }
+                }
+
+                if cols.time_width > 0 {
+                    let time_trunc = text::truncate_to_width(time, cols.time_width);
+                    let time_pad = cols.time_width.saturating_sub(time_trunc.width());
+                    if time_pad > 0 {
+                        spans.push(Span::raw(" ".repeat(time_pad)));
+                    }
+                    spans.push(Span::styled(time_trunc, style::muted()));
+                }
+            }
+
+            Paragraph::new(Line::from(spans))
+                .style(row_style)
+                .render(Rect { height: 1, ..inner }, buf);
+        }
     }
+}
+
+/// `/resume` 右侧固定列宽计算结果（仅星标列 + 时间列，供渲染与鼠标点击星标命中唯一同源复用）。
+#[derive(Debug, Clone, Copy)]
+struct SessionRowColumns {
+    show_star: bool,
+    time_width: usize,
+    /// 右侧总占用宽度（含前导 `COLUMN_GAP` + 星标列 + 间隔 + 时间列）。
+    right_total: usize,
+}
+
+fn resolve_session_row_columns(
+    available: usize,
+    left_used: usize,
+    show_favorite_slot: bool,
+) -> SessionRowColumns {
+    const MIN_TITLE_WIDTH: usize = 8;
+    const TIME_COL_WIDTH: usize = 10;
+
+    let star_w = usize::from(show_favorite_slot);
+    let calc_total = |star: bool, time_w: usize| -> usize {
+        let s = usize::from(star);
+        match (s > 0, time_w > 0) {
+            (true, true) => COLUMN_GAP + s + COLUMN_GAP + time_w,
+            (true, false) => COLUMN_GAP + s,
+            (false, true) => COLUMN_GAP + time_w,
+            (false, false) => 0,
+        }
+    };
+
+    // 1) 完整版：星标列 + 时间列。
+    let full_total = calc_total(star_w > 0, TIME_COL_WIDTH);
+    if full_total > 0 && available >= left_used + MIN_TITLE_WIDTH + full_total {
+        return SessionRowColumns {
+            show_star: star_w > 0,
+            time_width: TIME_COL_WIDTH,
+            right_total: full_total,
+        };
+    }
+    // 2) 较窄宽度：隐藏时间列，仅保留星标列 + 标题。
+    let star_only_total = calc_total(star_w > 0, 0);
+    if star_only_total > 0 && available >= left_used + MIN_TITLE_WIDTH + star_only_total {
+        return SessionRowColumns {
+            show_star: true,
+            time_width: 0,
+            right_total: star_only_total,
+        };
+    }
+    // 3) 极窄宽度：只保标题。
+    SessionRowColumns {
+        show_star: false,
+        time_width: 0,
+        right_total: 0,
+    }
+}
+
+/// 计算无边框 `SessionRow` 星标列的可点击 `[start_x, end_x)` 范围（与渲染 100% 同源）。
+///
+/// 为方便鼠标点击，把星标左右相邻各 0..1 格（星标本格 + 其右侧 1 格空白，共 2 格宽）纳入命中区。
+pub(crate) fn session_row_star_hit_range(
+    content_x: u16,
+    content_width: u16,
+    show_favorite_slot: bool,
+) -> Option<(u16, u16)> {
+    if !show_favorite_slot {
+        return None;
+    }
+    let available = usize::from(content_width);
+    // 无边框行左侧固定：焦点列(2) + 状态槽(2) = 4。
+    let left_used = 4usize;
+    let cols = resolve_session_row_columns(available, left_used, true);
+    if !cols.show_star {
+        return None;
+    }
+    // 星标绘制在 `available - cols.right_total + COLUMN_GAP` 处。
+    let star_offset = available.saturating_sub(cols.right_total) + COLUMN_GAP;
+    let start = content_x.saturating_add(u16::try_from(star_offset).unwrap_or(0));
+    let end = start
+        .saturating_add(2)
+        .min(content_x.saturating_add(content_width));
+    Some((start, end))
 }
 
 /// 将带可选 `<type>:` 前缀着色的文本拆成 1–2 个 Span 追加到行尾（按字符边界切分，安全兼容截断与宽字符）。

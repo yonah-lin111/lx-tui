@@ -96,6 +96,7 @@ fn rich_tui_data() -> ExitSummaryData {
             "web".to_string(),
             "db flushed".to_string(),
         ],
+        daemon_status: None,
     }
 }
 
@@ -108,6 +109,7 @@ fn empty_tui_data() -> ExitSummaryData {
         usage: RunUsageSnapshot::default(),
         resume_session_id: None,
         released_items: Vec::new(),
+        daemon_status: None,
     }
 }
 
@@ -138,6 +140,7 @@ fn standalone_rich_data() -> ExitSummaryData {
         },
         resume_session_id: Some("sess-abc-123".to_string()),
         released_items: vec!["db flushed".to_string()],
+        daemon_status: None,
     }
 }
 
@@ -150,6 +153,7 @@ fn standalone_empty_data() -> ExitSummaryData {
         usage: RunUsageSnapshot::default(),
         resume_session_id: None,
         released_items: Vec::new(),
+        daemon_status: None,
     }
 }
 
@@ -354,6 +358,7 @@ fn activity_continuation_lines_align_at_column_10_and_requests_fallback_works() 
         },
         resume_session_id: None,
         released_items: Vec::new(),
+        daemon_status: None,
     };
 
     let plain = strip_ansi(&format_exit_summary(&data, 74, false));
@@ -418,6 +423,7 @@ fn cost_wraps_to_next_line_when_same_line_overflows() {
         },
         resume_session_id: None,
         released_items: Vec::new(),
+        daemon_status: None,
     };
 
     // Editorial cols=58 -> content_w=56 -> value_w=46:
@@ -493,6 +499,9 @@ fn ultra_long_and_wide_inputs_truncate_cleanly_without_breaking_box_width() {
         },
         resume_session_id: Some(long_session.to_string()),
         released_items: long_released,
+        daemon_status: Some(
+            "running · pid 9999 · port 55555 · idle (auto-exits in 120s)".to_string(),
+        ),
     };
 
     for cols in ALL_WIDTHS {

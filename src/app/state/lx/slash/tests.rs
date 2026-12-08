@@ -11,6 +11,9 @@ fn entry(session_id: &str, title: &str, updated_at_ms: i64) -> HistoryEntry {
         status: "active".into(),
         entry_mode: Some("native".into()),
         updated_at_ms,
+        is_favorite: false,
+        favorited_at_ms: None,
+        live_status: None,
     }
 }
 

@@ -22,6 +22,7 @@ pub mod compact;
 pub(crate) mod composer;
 mod connect;
 pub mod cwd_switch;
+pub mod daemon;
 mod detail_compact;
 mod detail_report;
 mod detail_rewind;
@@ -94,6 +95,7 @@ pub use connect::{
 pub use cwd_switch::{
     apply_session_cwd_switched, set_cwd_switches, sync_session_cwd_after_rewind, toggle_cwd_switch,
 };
+pub use daemon::{attach_live_turn_snapshot, on_daemon_client_event};
 pub use detail_compact::{
     DetailCompactResult, handle_finished as on_detail_compact_finished,
     on_report_started as on_detail_report_started, on_started as on_detail_compact_started,

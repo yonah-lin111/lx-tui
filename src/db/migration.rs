@@ -7,6 +7,7 @@
 mod schema;
 mod v47_worktree_and_usage;
 mod v48_docs;
+mod v49_session_favorites;
 
 use rusqlite::{Connection, params};
 use schema::*;
@@ -341,6 +342,9 @@ impl Database {
         }
         if version < 48 {
             self.migrate_v48_docs()?;
+        }
+        if version < 49 {
+            self.migrate_v49_session_favorites()?;
         }
         Ok(())
     }

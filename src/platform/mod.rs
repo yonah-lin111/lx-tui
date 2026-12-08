@@ -41,7 +41,9 @@ pub use process_group::{
 };
 
 mod lock;
-pub use lock::{FileGuard, PathGuards, lock_paths, try_lock_named, try_lock_session};
+pub use lock::{
+    FileGuard, PathGuards, lock_paths, try_lock_at_path, try_lock_named, try_lock_session,
+};
 
 mod process;
 #[cfg(all(test, target_os = "linux"))]
@@ -51,8 +53,9 @@ pub(crate) use process::macos;
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 pub(crate) use process::resolve_process_name;
 pub use process::{
-    ForegroundProcess, foreground_process_info, foreground_process_name, process_cwd,
-    process_group_has_members, process_start_time, terminate_process_group,
+    ForegroundProcess, foreground_process_info, foreground_process_name, is_process_alive,
+    process_cwd, process_group_has_members, process_start_time, set_owner_only_permissions,
+    spawn_detached_daemon, terminate_process_group,
 };
 
 mod clipboard_image;

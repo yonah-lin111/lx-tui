@@ -6,6 +6,7 @@
 pub mod attachment;
 pub mod btw;
 mod compact;
+mod favorite;
 mod finish;
 mod fork;
 mod hooks;
@@ -34,6 +35,7 @@ pub use compact::{
     COMPACT_ACTIVE, COMPACT_REVERTED, CompactCheckpoint, CompactCommit, CompactCommitted,
     CompactKind, CompactRevert,
 };
+pub use favorite::SessionFavoriteState;
 pub use fork::{ForkedChatSession, copy_session_images};
 pub use hooks::{HookContextRecord, HookEventDetail, HookEventInsert, HookEventRecord};
 pub use hybrid::ExternalRunRecord;
@@ -86,6 +88,10 @@ pub struct SessionSummary {
     pub last_message_at_ms: i64,
     pub total_input_tokens: i64,
     pub total_output_tokens: i64,
+    /// 是否收藏（DB v49；列表置顶排序）。
+    pub is_favorite: bool,
+    /// 收藏时刻（UTC 毫秒）；未收藏为 None。
+    pub favorited_at_ms: Option<i64>,
 }
 
 /// 一轮消息的吞吐与墙钟快照（DB v34；旧库升级后为全 None）。
@@ -212,45 +218,6 @@ pub(crate) const MAX_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
 const PREVIEW_CHARS: usize = 120;
 
 impl Database {
-    /// 工作区下的会话列表（最近活动在前、同毫秒按 id 倒序）；分页读取。
-    pub fn list_chat_sessions(
-        &self,
-        workspace: &Path,
-        offset: usize,
-        limit: usize,
-    ) -> Result<Vec<SessionSummary>> {
-        let Some(external) = self.workspace_external_id(workspace)? else {
-            return Ok(Vec::new());
-        };
-        let limit = limit.clamp(1, SESSION_PAGE_SIZE * 4) as i64;
-        let mut statement = self.conn.prepare(
-            r#"SELECT external_id, title, first_user_message, model_provider, model_id, variant,
-                      status, entry_mode, updated_at_ms, last_message_at_ms, total_input_tokens, total_output_tokens
-               FROM agent_session
-               WHERE workspace_id = ?1 AND source = 'native'
-               ORDER BY updated_at_ms DESC, id DESC
-               LIMIT ?2 OFFSET ?3"#,
-        )?;
-        let rows = statement.query_map(params![external, limit, offset as i64], |row| {
-            Ok(SessionSummary {
-                external_id: row.get(0)?,
-                title: row.get(1)?,
-                first_user_message: row.get(2)?,
-                model_provider: row.get(3)?,
-                model_id: row.get(4)?,
-                variant: row.get(5)?,
-                status: row.get(6)?,
-                entry_mode: row.get(7)?,
-                updated_at_ms: row.get(8)?,
-                last_message_at_ms: row.get(9)?,
-                total_input_tokens: row.get(10)?,
-                total_output_tokens: row.get(11)?,
-            })
-        })?;
-        rows.collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(DbError::from)
-    }
-
     /// 该会话是否为普通 native 会话（BTW/子会话不能当主会话打开）。
     pub fn is_native_session(&self, workspace: &Path, session_id: &str) -> Result<bool> {
         let Some(workspace_external) = self.workspace_external_id(workspace)? else {

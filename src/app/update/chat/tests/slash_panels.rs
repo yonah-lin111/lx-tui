@@ -24,6 +24,9 @@ fn seed_history(state: &mut AppState, pane: PaneId, current: &str) {
             status: "active".into(),
             entry_mode: Some("native".into()),
             updated_at_ms: 1_000,
+            is_favorite: false,
+            favorited_at_ms: None,
+            live_status: None,
         },
         HistoryEntry {
             session_id: "sess-b".into(),
@@ -31,6 +34,9 @@ fn seed_history(state: &mut AppState, pane: PaneId, current: &str) {
             status: "active".into(),
             entry_mode: Some("hybrid".into()),
             updated_at_ms: 2_000,
+            is_favorite: false,
+            favorited_at_ms: None,
+            live_status: None,
         },
     ];
     assert!(on_history_listed(state, pane, entries));

@@ -1,0 +1,320 @@
+//! 事件循环与本地共享 Daemon 的桥接层：管理后台 SSE 订阅与 Native/Hybrid 轮次 RPC 路由。
+
+use std::path::PathBuf;
+
+use tokio::sync::{mpsc, watch};
+
+use crate::app::effects::Effect;
+use crate::app::state::{AppState, LxEntry};
+use crate::daemon::{
+    AttentionReply, ClientTurnEnv, DaemonClient, DaemonClientEvent, StartTurnRequest,
+    capture_sanitized_client_env, spawn_sse_subscriber,
+};
+use crate::db::service::Persistence;
+
+use super::AppEvent;
+
+/// TUI 进程持有的 Daemon 连接桥；Drop 时仅停止本客户端 SSE 订阅，绝不停止后台 Daemon。
+pub(crate) struct DaemonBridge {
+    client: Option<DaemonClient>,
+    stop_tx: Option<watch::Sender<bool>>,
+}
+
+impl DaemonBridge {
+    /// 按持久化服务实际打开的 `db_path` 启动后台 SSE 订阅（无盘测试模式降级为停用）。
+    pub fn start(db_path: Option<PathBuf>, sender: mpsc::UnboundedSender<AppEvent>) -> Self {
+        let Some(path) = db_path else {
+            return Self {
+                client: None,
+                stop_tx: None,
+            };
+        };
+        let Ok(client) = DaemonClient::new(path) else {
+            return Self {
+                client: None,
+                stop_tx: None,
+            };
+        };
+        let (sub_tx, mut sub_rx) = mpsc::unbounded_channel::<DaemonClientEvent>();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let _sse_handle = spawn_sse_subscriber(client.clone(), sub_tx, stop_rx);
+        tokio::spawn(async move {
+            while let Some(ev) = sub_rx.recv().await {
+                if sender.send(AppEvent::Daemon(ev)).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            client: Some(client),
+            stop_tx: Some(stop_tx),
+        }
+    }
+
+    /// 泵送归属 Daemon 的效应（必须在 `chat::guard_begin_turns` 与 `persistence.pump` 之前调用）：
+    /// - 本地 Native/Hybrid 的 `BeginChatTurn`（无附件）交由共享 Daemon 统一执行并经 SSE 广播到所有终端；
+    /// - 对 Daemon 托管中的会话，`CancelChatStream` / `AnswerApproval` / `AnswerAsk` 经 REST 转发；
+    /// - `ToggleChatSessionFavorite` 与 `RequestDaemonSessionSnapshot` 经 REST 执行。
+    pub fn pump_effects(
+        &self,
+        state: &mut AppState,
+        persistence: &Persistence,
+        sender: &mpsc::UnboundedSender<AppEvent>,
+    ) -> bool {
+        let has_client = self.client.is_some();
+        let mut daemon_effects = Vec::new();
+        let mut remaining = Vec::with_capacity(state.effects.len());
+        for eff in std::mem::take(&mut state.effects) {
+            let take = match &eff {
+                Effect::ToggleChatSessionFavorite { .. }
+                | Effect::RequestDaemonSessionSnapshot { .. } => true,
+                Effect::BeginChatTurn {
+                    pane, attachments, ..
+                } => {
+                    has_client
+                        && attachments.is_empty()
+                        && state.pane_anywhere(*pane).is_some_and(|p| {
+                            matches!(p.lx.entry, LxEntry::Native | LxEntry::Hybrid)
+                        })
+                }
+                Effect::CancelChatStream { key }
+                | Effect::AnswerApproval { key, .. }
+                | Effect::AnswerAsk { key, .. } => {
+                    has_client && state.daemon.active_sessions.contains_key(&key.session)
+                }
+                Effect::RenameChatSession { session_id, .. }
+                | Effect::DeleteChatSession { session_id, .. } => {
+                    has_client
+                        && state.daemon.connected
+                        && !crate::app::state::is_openclaw_session(session_id)
+                        && !crate::event::chat::web::is_ai_web_session(session_id)
+                }
+                _ => false,
+            };
+            if take {
+                daemon_effects.push(eff);
+            } else {
+                remaining.push(eff);
+            }
+        }
+        state.effects = remaining;
+        if daemon_effects.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for eff in daemon_effects {
+            match eff {
+                Effect::BeginChatTurn {
+                    pane,
+                    generation,
+                    workspace,
+                    session_id,
+                    draft,
+                    model,
+                    ..
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let (entry_mode, sandbox_allow_all, cwd) = state
+                        .pane_anywhere(pane)
+                        .map(|p| {
+                            let mode = if p.lx.entry.is_hybrid() {
+                                "hybrid".to_string()
+                            } else {
+                                "native".to_string()
+                            };
+                            let cwd = state
+                                .session_cwd_for_pane(pane)
+                                .unwrap_or_else(|| workspace.clone());
+                            (mode, p.lx.sandbox_allow_all, cwd)
+                        })
+                        .unwrap_or_else(|| ("native".into(), false, workspace.clone()));
+                    let req = StartTurnRequest {
+                        prompt: draft,
+                        model: Some(crate::config::ai::ModelSelection {
+                            provider: model.provider,
+                            model: model.model,
+                            variant: model.variant,
+                        }),
+                        env: ClientTurnEnv {
+                            workspace,
+                            cwd,
+                            entry_mode,
+                            sandbox_mode: "default".into(),
+                            sandbox_allow_all,
+                            env_vars: capture_sanitized_client_env(),
+                        },
+                    };
+                    let tx = sender.clone();
+                    tokio::spawn(async move {
+                        match client.start_turn(session_id.as_deref(), &req).await {
+                            Ok(resp) => {
+                                let _ =
+                                    tx.send(AppEvent::Daemon(DaemonClientEvent::TurnSubmitted {
+                                        pane,
+                                        local_generation: generation,
+                                        session_id: resp.session_id,
+                                        daemon_generation: resp.generation,
+                                        user_message_id: resp.user_message_id,
+                                        user_text: resp.user_text,
+                                        assistant_message_id: resp.assistant_message_id,
+                                        assistant_sequence: resp.assistant_sequence,
+                                        title: resp.title,
+                                    }));
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "daemon start_turn failed");
+                                let _ = tx.send(AppEvent::Daemon(
+                                    DaemonClientEvent::TurnSubmitFailed {
+                                        pane,
+                                        local_generation: generation,
+                                        error,
+                                    },
+                                ));
+                            }
+                        }
+                    });
+                }
+                Effect::CancelChatStream { key } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let sid = key.session;
+                    tokio::spawn(async move {
+                        if let Err(err) = client.cancel_session(&sid).await {
+                            tracing::warn!(%err, session = %sid, "daemon cancel_session failed");
+                        }
+                    });
+                }
+                Effect::AnswerApproval {
+                    key,
+                    call_id,
+                    decision,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let sid = key.session;
+                    let dec_str = match decision {
+                        crate::chat::sandbox::SandboxApprovalDecision::Once => "allow_once",
+                        crate::chat::sandbox::SandboxApprovalDecision::ForSession => {
+                            "allow_session"
+                        }
+                        crate::chat::sandbox::SandboxApprovalDecision::Denied => "deny",
+                    };
+                    let reply = AttentionReply::SandboxApproval {
+                        decision: dec_str.to_string(),
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = client.reply_attention(&sid, &call_id, &reply).await {
+                            tracing::warn!(%err, session = %sid, "daemon reply_attention failed");
+                        }
+                    });
+                }
+                Effect::AnswerAsk {
+                    key,
+                    call_id,
+                    answers,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let sid = key.session;
+                    let joined = answers
+                        .values()
+                        .flat_map(|v| v.iter().cloned())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let reply = AttentionReply::AskUser {
+                        answer: (!joined.is_empty()).then_some(joined),
+                        cancelled: false,
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = client.reply_attention(&sid, &call_id, &reply).await {
+                            tracing::warn!(%err, session = %sid, "daemon reply_attention failed");
+                        }
+                    });
+                }
+                Effect::ToggleChatSessionFavorite {
+                    pane,
+                    session_id,
+                    target,
+                } => {
+                    let Some(workspace) = state.chat_session_key_for_pane(pane) else {
+                        continue;
+                    };
+                    if let Some(client) = self.client.clone()
+                        && state.daemon.connected
+                    {
+                        let ws = workspace.clone();
+                        let sid = session_id.clone();
+                        tokio::spawn(async move {
+                            if let Err(err) = client.set_favorite(&ws, &sid, target).await {
+                                tracing::warn!(%err, session = %sid, "daemon set_favorite failed");
+                            }
+                        });
+                    } else if let Some(fav) =
+                        persistence.set_chat_session_favorite(&workspace, &session_id, target)
+                    {
+                        let _ = fav;
+                        changed = true;
+                    }
+                }
+                Effect::RenameChatSession {
+                    workspace,
+                    session_id,
+                    title,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) =
+                            client.rename_session(&workspace, &session_id, title).await
+                        {
+                            tracing::warn!(%err, session = %session_id, "daemon rename_session failed");
+                        }
+                    });
+                }
+                Effect::DeleteChatSession {
+                    workspace,
+                    session_id,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = client.delete_session(&workspace, &session_id).await {
+                            tracing::warn!(%err, session = %session_id, "daemon delete_session failed");
+                        }
+                    });
+                }
+                Effect::RequestDaemonSessionSnapshot { pane, session_id } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let tx = sender.clone();
+                    tokio::spawn(async move {
+                        if let Ok(snapshot) = client.session_snapshot(&session_id).await {
+                            let _ = tx.send(AppEvent::Daemon(DaemonClientEvent::SessionSnapshot {
+                                pane,
+                                snapshot: Box::new(snapshot),
+                            }));
+                        }
+                    });
+                }
+                _ => {}
+            }
+        }
+        changed
+    }
+}
+
+impl Drop for DaemonBridge {
+    fn drop(&mut self) {
+        if let Some(tx) = self.stop_tx.take() {
+            let _ = tx.send(true);
+        }
+    }
+}

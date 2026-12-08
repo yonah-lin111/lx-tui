@@ -240,6 +240,22 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         *dirty = true;
         return;
     }
+    // `/resume` 历史面板点击区分：点击星标列原地切换收藏（不关面板），点击其余区域恢复会话。
+    let history_hit = state.pane_anywhere(pane).and_then(|target| {
+        ui::main_content::lx::history_hit_at(inner, &target.lx, mouse.column, mouse.row)
+    });
+    if let Some(hit) = history_hit {
+        match hit {
+            ui::main_content::lx::HistoryHit::ToggleFavorite(index) => {
+                update::toggle_resume_session_favorite_at(state, pane, index);
+            }
+            ui::main_content::lx::HistoryHit::SelectSession(index) => {
+                update::select_lx_slash(state, pane, index);
+            }
+        }
+        *dirty = true;
+        return;
+    }
     // `/` 命令面板候选：优先于聊天控件、点选输入框与整页选区（与 `@` 面板一致）。
     let slash_hit = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::slash_item_at(inner, &target.lx, mouse.column, mouse.row)

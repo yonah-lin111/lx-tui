@@ -165,6 +165,11 @@ pub(super) fn on_rpc_result(
                         },
                         entry_mode: None,
                         updated_at_ms: row.updated_at_ms.unwrap_or(0),
+                        is_favorite: false,
+                        favorited_at_ms: None,
+                        live_status: row
+                            .has_active_run
+                            .then_some(crate::daemon::SessionRunStatus::Running),
                     }
                 })
                 .collect();

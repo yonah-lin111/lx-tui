@@ -421,6 +421,9 @@ fn list_sessions(sender: mpsc::UnboundedSender<AppEvent>, pane: PaneId, site: Ai
                                     status: "completed".into(),
                                     entry_mode: None,
                                     updated_at_ms: item.updated_at_ms,
+                                    is_favorite: false,
+                                    favorited_at_ms: None,
+                                    live_status: None,
                                 })
                                 .collect();
                             let _ = sender.send(AppEvent::AiWeb(AiWebEvent::SessionsListed {

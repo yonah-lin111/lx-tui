@@ -7,6 +7,7 @@ mod cd_panel;
 mod compact;
 mod connect;
 mod cwd_switch;
+mod daemon_sync;
 mod detail_commands;
 mod detail_history;
 mod fork;
@@ -20,6 +21,7 @@ mod permission;
 mod process_cards;
 mod prompt_history;
 mod report_fill;
+mod resume_non_stopping;
 mod retry;
 mod rewind;
 mod session;
@@ -764,11 +766,22 @@ fn slash_new_unbinds_session_and_keeps_stream_writing() {
         _ => panic!("committing"),
     };
     on_turn_committed(&mut state, pane, generation, &committed("sess-1"));
-    // `/new`：解绑但请求继续（Cancel 效应入队，写入继续按原 ID 完成）。
+    // `/new`（`/clear`）：仅解绑窗格视图并归位 Idle，不发取消信号，后台对话继续运行。
+    state.effects.clear();
     assert!(new_session(&mut state, pane));
+    assert!(
+        !state.effects.iter().any(|e| matches!(
+            e,
+            crate::app::effects::Effect::CancelChatStream { .. }
+                | crate::app::effects::Effect::CancelChatCommit { .. }
+        )),
+        "/new / /clear 不得取消后台进行中的对话"
+    );
     let target = state.pane_anywhere(pane).unwrap();
     assert_eq!(target.lx.chat.session_id, None);
     assert!(target.lx.chat.messages.is_empty());
+    assert!(matches!(target.lx.chat.request, RequestState::Idle));
+    assert!(!target.lx.chat.status.streaming);
     // 晚到的 finish 事件按原 key 完成（pane 上无匹配状态时被忽略，不崩）。
     let key = RequestKey {
         pane,
@@ -791,13 +804,14 @@ fn slash_new_unbinds_session_and_keeps_stream_writing() {
 }
 
 #[test]
-fn resume_blocked_when_session_busy_in_other_pane() {
+fn resume_allowed_when_session_busy_in_other_pane_and_requests_snapshot() {
     let mut state = ready_state("A");
     let pane_a = focus_pane(&state);
     let pane_b = state
         .active_tab_mut()
         .split_pane(pane_a, ratatui::layout::Direction::Vertical)
         .expect("split");
+    state.pane_mut_anywhere(pane_b).expect("b").view = crate::app::state::PaneView::Lx;
     // A 正在生成 sess-1。
     state.pane_mut_anywhere(pane_a).unwrap().lx.input = "A".into();
     try_send(&mut state, pane_a);
@@ -806,22 +820,25 @@ fn resume_blocked_when_session_busy_in_other_pane() {
         _ => panic!("committing"),
     };
     on_turn_committed(&mut state, pane_a, generation, &committed("sess-1"));
-    // B 尝试恢复同一 session：占用提示。
+    state.effects.clear();
+    // B 恢复同一正在运行的 session：允许挂载并请求实时快照，不报 Session busy。
     assert!(resume_session(&mut state, pane_b, "sess-1"));
     assert!(
         state
             .pane_anywhere(pane_b)
-            .is_some_and(|target| target.lx.toast.is_some()),
-        "占用提示落在发起恢复的窗格内"
+            .is_some_and(|target| target.lx.toast.is_none()),
+        "共享运行中会话不得弹占用错误 toast"
     );
-    assert!(state.toast.is_none(), "lx 反馈不得占用全局 toast");
-    // 未入队 Load 效应。
-    assert!(
-        !state
-            .effects
-            .iter()
-            .any(|effect| matches!(effect, crate::app::effects::Effect::LoadChatSession { .. }))
-    );
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::LoadChatSession { pane, session_id }
+            if *pane == pane_b && session_id == "sess-1"
+    )));
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::RequestDaemonSessionSnapshot { pane: Some(pane), session_id }
+            if *pane == pane_b && session_id == "sess-1"
+    )));
 }
 
 #[test]

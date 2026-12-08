@@ -86,6 +86,7 @@ fn role_of(action: &CliAction) -> &'static str {
     match action {
         CliAction::Tui => "tui",
         CliAction::Chat(_) => "lx-chat",
+        CliAction::Daemon(_) => "daemon",
         _ => "cli",
     }
 }
@@ -113,6 +114,7 @@ fn run_tui(config: Config, db_worktree: Option<&Path>) -> Result<(), Box<dyn std
     persistence.load_workspace_history(&mut state);
     // 恢复上次在开工作区列表、分组状态与各工作区布局；仅激活工作区立即起 PTY，后台工作区切入时懒启动。
     persistence.restore_active_workspaces(&mut state);
+    announce_daemon_startup(persistence.database_path().as_deref());
     let mut tui = Tui::init()?;
     let result = event::run(&mut tui, &mut state, &config, persistence);
     tui.restore()?;
@@ -145,6 +147,7 @@ fn run_standalone_lx(
         return Ok(());
     }
     apply_standalone_chat_cli(&mut state, cli);
+    announce_daemon_startup(persistence.database_path().as_deref());
     let mut tui = Tui::init()?;
     let result = event::run_standalone_with_session(
         &mut tui,
@@ -223,6 +226,22 @@ fn apply_standalone_chat_cli(state: &mut AppState, cli: &lx_tui::cli::ChatCli) {
                 ),
             );
         }
+    }
+}
+
+/// 在进入备用屏之前探测/拉起同库 Daemon 并在控制台输出一行状态提示；
+/// 交互终端下短暂停留约 400ms，让用户在新控制台打开时也能看清已连接/已启动提示后再进入 TUI。
+fn announce_daemon_startup(db_path: Option<&Path>) {
+    use std::io::{IsTerminal, Write};
+    let Some(path) = db_path else {
+        return;
+    };
+    let outcome = lx_tui::daemon::ensure_daemon_for_console_startup(path);
+    let line = lx_tui::daemon::format_daemon_startup_notice(&outcome);
+    let _ = writeln!(std::io::stdout(), "{line}");
+    let _ = std::io::stdout().flush();
+    if std::io::stdout().is_terminal() {
+        std::thread::sleep(std::time::Duration::from_millis(400));
     }
 }
 

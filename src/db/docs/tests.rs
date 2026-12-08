@@ -32,7 +32,7 @@ fn fresh_open_creates_docs_tables_and_v47_upgrade_is_idempotent() {
     {
         let db = Database::open(&db_path).expect("open fresh");
         assert_eq!(schema_version(&db), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 48);
+        assert!(schema_version(&db) >= 48);
         assert_eq!(
             db.query_count(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('docs_folder', 'docs_item')"

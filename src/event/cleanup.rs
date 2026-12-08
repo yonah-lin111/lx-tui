@@ -400,6 +400,25 @@ pub(crate) async fn shutdown_for_exit(
             db.run_exit_usage_snapshot(state.run_stats.started_at_ms, session_filter.as_deref())
         })
         .unwrap_or_default();
+    let daemon_status = if let Some(db_path) = persistence.database_path() {
+        let found = match reqwest::Client::builder().no_proxy().build() {
+            Ok(http) => crate::daemon::discover_daemon(&http, &db_path)
+                .await
+                .ok()
+                .flatten(),
+            Err(_) => None,
+        };
+        let remaining_clients = found
+            .as_ref()
+            .map(|(_, h)| h.connected_clients.saturating_sub(1))
+            .unwrap_or(0);
+        Some(crate::daemon::format_daemon_exit_status(
+            found.as_ref(),
+            remaining_clients,
+        ))
+    } else {
+        None
+    };
     let summary_data = ExitSummaryData {
         standalone: state.standalone_lx,
         version: env!("CARGO_PKG_VERSION"),
@@ -412,6 +431,7 @@ pub(crate) async fn shutdown_for_exit(
             None
         },
         released_items: report.format_compact_footer_items(),
+        daemon_status,
     };
     let cols = crossterm::terminal::size()
         .ok()

@@ -359,5 +359,8 @@ pub(crate) fn handle_app_event(
         AppEvent::AgentWorktreeCwdsSynced { .. } => {}
         AppEvent::RemoteConnected { mut session, .. } => session.kill(),
         AppEvent::RemoteConnectFailed { .. } => {}
+        AppEvent::Daemon(event) => {
+            update::on_daemon_client_event(state, event);
+        }
     }
 }

@@ -50,6 +50,7 @@ pub(super) fn rendered_labels(panel: &crate::app::state::SlashPanel) -> Vec<Stri
     .map(|item| match item {
         CommandItem::Inline { label, .. } | CommandItem::Stacked { label, .. } => label.to_string(),
         CommandItem::TreeRow { line1, .. } => line1.to_string(),
+        CommandItem::SessionRow { label, .. } => label.to_string(),
     })
     .collect()
 }
@@ -559,12 +560,13 @@ fn disabled_mask(
 }
 
 /// `/` 命令面板视图：与 `@` 面板同款宽度/放置/高度口径，窗口取自面板状态。
+#[allow(clippy::too_many_arguments)]
 fn view<'a>(
     items: &'a [CommandItem<'a>],
     panel: &'a crate::app::state::SlashPanel,
     disabled: Option<&'a [bool]>,
     grouped_model: Option<&GroupedPanelModel>,
-    is_automation: bool,
+    entry: crate::app::state::LxEntry,
     input: Rect,
     area: Rect,
 ) -> CommandPanelView<'a> {
@@ -597,8 +599,10 @@ fn view<'a>(
         SlashPanel::History(history) => (
             text::LX_HISTORY_PANEL_TITLE,
             history.window,
-            if is_automation {
+            if entry == crate::app::state::LxEntry::Automation {
                 text::OPENCLAW_HISTORY_PANEL_FOOTER
+            } else if entry == crate::app::state::LxEntry::AiWeb {
+                text::chat::LX_HISTORY_PANEL_FOOTER_REMOTE
             } else {
                 text::LX_HISTORY_PANEL_FOOTER
             },
@@ -769,6 +773,28 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
     let editor = lx.active_editor();
     let panel = editor.slash.as_ref()?;
     let input = super::input_rect(area, lx)?;
+    if let crate::app::state::SlashPanel::History(history) = panel
+        && let Some(model) =
+            super::slash_history::build_history_panel_model(history, lx.chat.loading_frame)
+    {
+        let items = model.items();
+        let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
+        let is_ai_web = lx.entry == crate::app::state::LxEntry::AiWeb;
+        let mut panel_layout = command_panel::layout(
+            area_of(input, area),
+            &super::slash_history::build_history_view(
+                &items,
+                history,
+                &model,
+                is_automation,
+                is_ai_web,
+                input,
+                area,
+            ),
+        )?;
+        panel_layout.start = model.first_filtered_from(panel_layout.start);
+        return Some(panel_layout);
+    }
     let time_labels = history_time_labels(panel);
     let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel, input, area);
     let items = items_with_extra(
@@ -780,7 +806,6 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
-    let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
     let mut panel_layout = command_panel::layout(
         area_of(input, area),
         &view(
@@ -788,7 +813,7 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
-            is_automation,
+            lx.entry,
             input,
             area,
         ),
@@ -811,6 +836,28 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
         return None;
     }
     let input = super::input_rect(area, lx)?;
+    if let crate::app::state::SlashPanel::History(history) = panel
+        && let Some(model) =
+            super::slash_history::build_history_panel_model(history, lx.chat.loading_frame)
+    {
+        let items = model.items();
+        let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
+        let is_ai_web = lx.entry == crate::app::state::LxEntry::AiWeb;
+        let layout = command_panel::layout(
+            area_of(input, area),
+            &super::slash_history::build_history_view(
+                &items,
+                history,
+                &model,
+                is_automation,
+                is_ai_web,
+                input,
+                area,
+            ),
+        )?;
+        let hit = command_panel::item_at(&layout, &items, column, row)?;
+        return model.vis_to_filtered.get(hit).copied().flatten();
+    }
     let time_labels = history_time_labels(panel);
     let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel, input, area);
     let items = items_with_extra(
@@ -822,7 +869,6 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
-    let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
     let layout = command_panel::layout(
         area_of(input, area),
         &view(
@@ -830,7 +876,7 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
-            is_automation,
+            lx.entry,
             input,
             area,
         ),
@@ -865,6 +911,28 @@ pub(super) fn render_with_openclaw(
     let Some(input) = super::input_rect(area, lx) else {
         return;
     };
+    if let crate::app::state::SlashPanel::History(history) = panel
+        && let Some(model) =
+            super::slash_history::build_history_panel_model(history, lx.chat.loading_frame)
+    {
+        let items = model.items();
+        let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
+        let is_ai_web = lx.entry == crate::app::state::LxEntry::AiWeb;
+        command_panel::render(
+            area_of(input, area),
+            buf,
+            &super::slash_history::build_history_view(
+                &items,
+                history,
+                &model,
+                is_automation,
+                is_ai_web,
+                input,
+                area,
+            ),
+        );
+        return;
+    }
     let time_labels = history_time_labels(panel);
     let (extra_labels, extra_previews, extra_tags, agent_model) = panel_extras(panel, input, area);
     let items = items_with_extra(
@@ -876,7 +944,6 @@ pub(super) fn render_with_openclaw(
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
-    let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
     command_panel::render(
         area_of(input, area),
         buf,
@@ -885,7 +952,7 @@ pub(super) fn render_with_openclaw(
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
-            is_automation,
+            lx.entry,
             input,
             area,
         ),
