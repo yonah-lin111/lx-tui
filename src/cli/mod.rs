@@ -3,6 +3,7 @@
 pub mod args;
 pub mod command;
 pub mod context;
+pub mod daemon;
 pub mod help;
 pub mod mcp;
 pub mod model;
@@ -95,6 +96,8 @@ pub enum CliAction {
     Subagent(subagent::SubagentCli),
     /// `lx-tui settings ...`：通用设置与浏览器设置服务。
     Settings(settings::SettingsCli),
+    /// `lx-tui daemon ...`：本地共享会话守护进程管理。
+    Daemon(daemon::DaemonCli),
 }
 
 /// 解析进程命令行参数（首项为二进制名 `argv[0]`）。
@@ -152,6 +155,7 @@ where
         "command" => command::parse(tail),
         "subagent" => subagent::parse(tail),
         "settings" => settings::parse(tail),
+        "daemon" => daemon::parse(tail),
         other => Err(format!(
             "unexpected argument '{other}'; run 'lx-tui --help' for usage"
         )),
@@ -287,5 +291,6 @@ pub fn run_cli(
         CliAction::Command(cli) => command::run(cli, linked_worktree),
         CliAction::Subagent(cli) => subagent::run(cli, linked_worktree),
         CliAction::Settings(cli) => settings::run(cli, linked_worktree),
+        CliAction::Daemon(cli) => daemon::run(cli, linked_worktree),
     }
 }

@@ -86,6 +86,7 @@ fn role_of(action: &CliAction) -> &'static str {
     match action {
         CliAction::Tui => "tui",
         CliAction::Chat(_) => "lx-chat",
+        CliAction::Daemon(_) => "daemon",
         _ => "cli",
     }
 }

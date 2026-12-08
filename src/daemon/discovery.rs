@@ -1,0 +1,370 @@
+//! Daemon 发现、按 `db_path` 隔离目录、CSPRNG 令牌、版本漂移检测与按需拉起。
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use ring::rand::{SecureRandom, SystemRandom};
+
+use super::protocol::{
+    DAEMON_PROTOCOL_VERSION, HealthResponse, ServiceInfo, ShutdownRequest,
+};
+
+/// `service.json` 文件名。
+pub const SERVICE_FILE_NAME: &str = "service.json";
+/// 进程级独占锁文件名。
+pub const DAEMON_LOCK_FILE_NAME: &str = "daemon.lock";
+/// 健康探测超时（短超时避免阻塞 TUI 启动）。
+const HEALTH_TIMEOUT: Duration = Duration::from_millis(500);
+/// 拉起新 Daemon 后等待就绪的总上限。
+const SPAWN_READY_TIMEOUT: Duration = Duration::from_secs(3);
+/// 等待旧 Daemon 释放锁并退出的上限。
+const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
+/// 轮询间隔。
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// `ensure_daemon` 的连接结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnsureOutcome {
+    pub info: ServiceInfo,
+    pub health: HealthResponse,
+    /// 为真表示连接到了旧版本指纹的活跃 Daemon（不强杀、已下发 drain）。
+    pub version_drift: bool,
+}
+
+/// 按数据库路径计算隔离的 Daemon 运行时目录：
+/// `~/.lx-t[-dev]/daemon/db-<fnv1a64(canonical_db_path)>/`。
+pub fn daemon_dir_for_db(db_path: &Path) -> io::Result<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory unavailable"))?;
+    Ok(daemon_dir_for_db_in(&home, crate::platform::dev_environment(), db_path))
+}
+
+/// 可注入 `home` 与 `is_dev` 的路径映射（供单测与显式隔离）。
+pub fn daemon_dir_for_db_in(home: &Path, is_dev: bool, db_path: &Path) -> PathBuf {
+    let root = if is_dev { ".lx-t-dev" } else { ".lx-t" };
+    let key = canonical_db_key(db_path);
+    home.join(root)
+        .join("daemon")
+        .join(format!("db-{:016x}", fnv1a64(key.as_bytes())))
+}
+
+/// 稳定数据库路径键：优先规范化文件本身，文件尚未创建时规范化父目录。
+pub fn canonical_db_key(db_path: &Path) -> String {
+    if let Ok(canon) = std::fs::canonicalize(db_path) {
+        return canon.to_string_lossy().into_owned();
+    }
+    if let (Some(parent), Some(name)) = (db_path.parent(), db_path.file_name())
+        && let Ok(canon_parent) = std::fs::canonicalize(parent)
+    {
+        return canon_parent.join(name).to_string_lossy().into_owned();
+    }
+    db_path.to_string_lossy().into_owned()
+}
+
+/// 计算当前可执行文件指纹：`<pkg_version>-<len>-<mtime_ns>`。
+///
+/// 开发期 `cargo run` 重新编译后可执行文件尺寸或修改时间必然变化，据此识别版本漂移。
+pub fn binary_fingerprint() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let Ok(exe) = std::env::current_exe() else {
+        return format!("{version}-unknown");
+    };
+    let Ok(meta) = std::fs::metadata(&exe) else {
+        return format!("{version}-unknown");
+    };
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{version}-{}-{mtime_ns}", meta.len())
+}
+
+/// 生成 32 字节（64 位十六进制）CSPRNG Bearer Token。
+pub fn generate_bearer_token() -> Result<String, String> {
+    let rng = SystemRandom::new();
+    let mut bytes = [0u8; 32];
+    rng.fill(&mut bytes)
+        .map_err(|_| "failed to generate random daemon token".to_string())?;
+    let mut hex = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
+}
+
+/// 原子写入 `service.json` 并设置仅当前用户可读写（Unix `0600`）。
+pub fn write_service_info_atomic(dir: &Path, info: &ServiceInfo) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(SERVICE_FILE_NAME);
+    let data = serde_json::to_vec_pretty(info)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    crate::platform::write_file_atomic(&path, &data)?;
+    crate::platform::set_owner_only_permissions(&path)?;
+    Ok(())
+}
+
+/// 读取 `service.json`；缺失、损坏或 PID 已死时返回 `None`。
+pub fn read_service_info(dir: &Path) -> Option<ServiceInfo> {
+    let path = dir.join(SERVICE_FILE_NAME);
+    let raw = std::fs::read(&path).ok()?;
+    let info: ServiceInfo = serde_json::from_slice(&raw).ok()?;
+    if info.port == 0 || info.token.is_empty() || !crate::platform::is_process_alive(info.pid) {
+        return None;
+    }
+    Some(info)
+}
+
+/// 清理 `service.json`（Daemon 正常退出时调用）。
+pub fn remove_service_info(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(SERVICE_FILE_NAME));
+}
+
+/// 构造 Daemon 基础 URL。
+pub fn base_url(info: &ServiceInfo) -> String {
+    format!("http://127.0.0.1:{}", info.port)
+}
+
+/// 探测指定 `ServiceInfo` 的 `/health` 接口。
+pub async fn health_check(
+    http: &reqwest::Client,
+    info: &ServiceInfo,
+) -> Result<HealthResponse, String> {
+    let url = format!("{}/health", base_url(info));
+    let resp = http
+        .get(&url)
+        .bearer_auth(&info.token)
+        .timeout(HEALTH_TIMEOUT)
+        .send()
+        .await
+        .map_err(|err| format!("daemon health request failed: {err}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("daemon health returned HTTP {}", resp.status()));
+    }
+    resp.json::<HealthResponse>()
+        .await
+        .map_err(|err| format!("daemon health decode failed: {err}"))
+}
+
+/// 向正在运行的 Daemon 发送 `drain`（标记待活跃任务归零后立即退出）。
+pub async fn request_drain(http: &reqwest::Client, info: &ServiceInfo) -> Result<(), String> {
+    let url = format!("{}/api/daemon/drain", base_url(info));
+    let resp = http
+        .post(&url)
+        .bearer_auth(&info.token)
+        .timeout(HEALTH_TIMEOUT)
+        .send()
+        .await
+        .map_err(|err| format!("daemon drain request failed: {err}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("daemon drain returned HTTP {}", resp.status()));
+    }
+    Ok(())
+}
+
+/// 向 Daemon 发送关停请求；`only_if_idle == true` 且存在活跃任务时返回 `Ok(false)`。
+pub async fn request_shutdown(
+    http: &reqwest::Client,
+    info: &ServiceInfo,
+    only_if_idle: bool,
+) -> Result<bool, String> {
+    let url = format!("{}/api/daemon/shutdown", base_url(info));
+    let resp = http
+        .post(&url)
+        .bearer_auth(&info.token)
+        .json(&ShutdownRequest { only_if_idle })
+        .timeout(HEALTH_TIMEOUT)
+        .send()
+        .await
+        .map_err(|err| format!("daemon shutdown request failed: {err}"))?;
+    if resp.status() == reqwest::StatusCode::CONFLICT {
+        return Ok(false);
+    }
+    if !resp.status().is_success() {
+        return Err(format!("daemon shutdown returned HTTP {}", resp.status()));
+    }
+    Ok(true)
+}
+
+/// 发现正在运行的同库 Daemon（不做拉起）。
+pub async fn discover_daemon(
+    http: &reqwest::Client,
+    db_path: &Path,
+) -> Result<Option<(ServiceInfo, HealthResponse)>, String> {
+    let dir = daemon_dir_for_db(db_path).map_err(|e| e.to_string())?;
+    let Some(info) = read_service_info(&dir) else {
+        return Ok(None);
+    };
+    match health_check(http, &info).await {
+        Ok(health) if health.ok => Ok(Some((info, health))),
+        _ => Ok(None),
+    }
+}
+
+/// 发现或按需拉起同库 Daemon，并处理版本漂移（空闲热替、活跃不强杀 + drain）。
+pub async fn ensure_daemon(
+    http: &reqwest::Client,
+    db_path: &Path,
+) -> Result<EnsureOutcome, String> {
+    let dir = daemon_dir_for_db(db_path).map_err(|e| e.to_string())?;
+    let local_fp = binary_fingerprint();
+
+    if let Some(info) = read_service_info(&dir)
+        && let Ok(health) = health_check(http, &info).await
+        && health.ok
+    {
+        if health.binary_fingerprint == local_fp
+            && health.protocol_version == DAEMON_PROTOCOL_VERSION
+        {
+            return Ok(EnsureOutcome {
+                info,
+                health,
+                version_drift: false,
+            });
+        }
+        let is_busy = health.active_turns > 0
+            || health.active_processes > 0
+            || health.active_subagents > 0;
+        if !is_busy {
+            // 空闲旧 Daemon：优雅关停后热替为新版。
+            if request_shutdown(http, &info, true).await.unwrap_or(false) {
+                wait_for_exit(info.pid, SHUTDOWN_WAIT_TIMEOUT).await;
+            }
+        } else if health.protocol_version == DAEMON_PROTOCOL_VERSION {
+            // 有活跃任务且协议兼容：不强杀，发 drain 标记并带 version_drift 连接。
+            let _ = request_drain(http, &info).await;
+            return Ok(EnsureOutcome {
+                info,
+                health,
+                version_drift: true,
+            });
+        } else {
+            return Err(format!(
+                "incompatible daemon protocol v{} is busy with {} active turn(s); wait for completion or run 'lx daemon restart'",
+                health.protocol_version, health.active_turns
+            ));
+        }
+    }
+
+    spawn_and_wait_ready(http, db_path, &dir).await
+}
+
+/// 停止同库 Daemon；返回是否实际停止了一个运行中实例。
+pub async fn stop_daemon(
+    http: &reqwest::Client,
+    db_path: &Path,
+    only_if_idle: bool,
+) -> Result<bool, String> {
+    let Some((info, _)) = discover_daemon(http, db_path).await? else {
+        return Ok(false);
+    };
+    let stopped = request_shutdown(http, &info, only_if_idle).await?;
+    if stopped {
+        wait_for_exit(info.pid, SHUTDOWN_WAIT_TIMEOUT).await;
+    }
+    Ok(stopped)
+}
+
+async fn spawn_and_wait_ready(
+    http: &reqwest::Client,
+    db_path: &Path,
+    dir: &Path,
+) -> Result<EnsureOutcome, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot locate current binary: {e}"))?;
+    let args = vec![
+        OsString::from("daemon"),
+        OsString::from("run"),
+        OsString::from("--db"),
+        db_path.as_os_str().to_os_string(),
+    ];
+    crate::platform::spawn_detached_daemon(&exe, &args)
+        .map_err(|e| format!("failed to spawn daemon process: {e}"))?;
+
+    let deadline = Instant::now() + SPAWN_READY_TIMEOUT;
+    while Instant::now() < deadline {
+        if let Some(info) = read_service_info(dir)
+            && let Ok(health) = health_check(http, &info).await
+            && health.ok
+        {
+            let version_drift = health.binary_fingerprint != binary_fingerprint();
+            return Ok(EnsureOutcome {
+                info,
+                health,
+                version_drift,
+            });
+        }
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+    Err("timed out waiting for lx daemon to become ready".to_string())
+}
+
+async fn wait_for_exit(pid: u32, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if !crate::platform::is_process_alive(pid) {
+            return;
+        }
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
+/// FNV-1a 64 位稳定哈希（与 `platform::lock` 口径一致）。
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut value: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        value ^= u64::from(*byte);
+        value = value.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daemon_dir_isolates_distinct_db_paths_and_env() {
+        let home = Path::new("/tmp/lx-home");
+        let a_dev = daemon_dir_for_db_in(home, true, Path::new("/tmp/ws1/lx.db"));
+        let b_dev = daemon_dir_for_db_in(home, true, Path::new("/tmp/ws2/lx.db"));
+        let a_prod = daemon_dir_for_db_in(home, false, Path::new("/tmp/ws1/lx.db"));
+        assert_ne!(a_dev, b_dev);
+        assert_ne!(a_dev, a_prod);
+        assert!(a_dev.to_string_lossy().contains(".lx-t-dev"));
+        assert!(a_prod.to_string_lossy().contains(".lx-t/daemon"));
+    }
+
+    #[test]
+    fn service_info_round_trips_atomically_and_filters_dead_pid() {
+        let dir = std::env::temp_dir().join(format!("lx-daemon-disc-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let token = generate_bearer_token().expect("token");
+        assert_eq!(token.len(), 64);
+
+        let alive = ServiceInfo {
+            pid: std::process::id(),
+            port: 43210,
+            token: token.clone(),
+            db_path: "/tmp/test.db".into(),
+            binary_fingerprint: binary_fingerprint(),
+            protocol_version: DAEMON_PROTOCOL_VERSION,
+            started_at_ms: 1_700_000_000_000,
+        };
+        write_service_info_atomic(&dir, &alive).expect("write");
+        assert_eq!(read_service_info(&dir), Some(alive.clone()));
+
+        // PID 为 0（非存活）应被 read_service_info 过滤。
+        let dead = ServiceInfo { pid: 0, ..alive };
+        write_service_info_atomic(&dir, &dead).expect("write dead");
+        assert_eq!(read_service_info(&dir), None);
+
+        remove_service_info(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
