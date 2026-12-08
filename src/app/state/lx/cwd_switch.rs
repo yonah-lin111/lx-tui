@@ -121,20 +121,20 @@ impl LxCwdSwitch {
         draft_history: Vec::new(),
     };
 
-    /// 从持久化切换记录中提取最近一次用户手动 `/cd`（`CwdSwitchSource::User`）的目标目录。
+    /// 从持久化切换记录中提取最近一次用户手动 `/cd` 或 `/move` 设定的目标目录。
     pub fn latest_user_switch_cwd(records: &[CwdSwitchRecord]) -> Option<PathBuf> {
         records
             .iter()
             .rev()
-            .find(|record| record.source == CwdSwitchSource::User)
+            .find(|record| matches!(record.source, CwdSwitchSource::User | CwdSwitchSource::Move))
             .map(|record| PathBuf::from(&record.to_cwd))
     }
 
-    /// 从持久化切换记录与会话生效目录推算用户通过 `/cd` 设定的 `@` 根目录（纯函数，无磁盘 IO）：
-    /// 1. 优先取最近一次 `CwdSwitchSource::User` 记录的 `to_cwd`；
+    /// 从持久化切换记录与会话生效目录推算用户通过 `/cd` 或 `/move` 设定的 `@` 根目录（纯函数，无磁盘 IO）：
+    /// 1. 优先取最近一次 `CwdSwitchSource::User` 或 `CwdSwitchSource::Move` 记录的 `to_cwd`；
     /// 2. 否则若切换记录为空（草稿态 / 零消息 `/cd` 不插 `agent_cwd_switch` 行，仅写 `agent_session.cwd`），
     ///    回退 `effective_cwd`；
-    /// 3. 否则若首条记录不是 `User`（草稿态 `/cd` 后首次由 Agent `change_directory` 产生记录），
+    /// 3. 否则若首条记录不是 `User` / `Move`（草稿态 `/cd` 后首次由 Agent `change_directory` 产生记录），
     ///    回退首条记录的 `from_cwd`（即草稿态 `/cd` 设定的起始目录）。
     ///
     /// 调用方（IO/事件层）需对返回值执行 `.is_dir()` 校验并相对 `startup_cwd` 归一化。
@@ -150,8 +150,11 @@ impl LxCwdSwitch {
                 .filter(|dir| !dir.as_os_str().is_empty())
                 .map(Path::to_path_buf);
         }
-        (records[0].source != CwdSwitchSource::User && !records[0].from_cwd.trim().is_empty())
-            .then(|| PathBuf::from(&records[0].from_cwd))
+        (!matches!(
+            records[0].source,
+            CwdSwitchSource::User | CwdSwitchSource::Move
+        ) && !records[0].from_cwd.trim().is_empty())
+        .then(|| PathBuf::from(&records[0].from_cwd))
     }
 
     /// 是否有任何目录切换记录。

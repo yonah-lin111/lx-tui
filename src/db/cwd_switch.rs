@@ -14,13 +14,15 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{Database, DbError, Result, new_external_id, now_ms, path_string};
 
-/// 目录切换来源：`user` 为用户手动 `/cd`，`tool` 为 Agent 调用 `change_directory` 工具。
+/// 目录切换来源：`user` 为用户手动 `/cd`，`tool` 为 Agent 调用 `change_directory` 工具，`move` 为 `/move` 会话迁移。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CwdSwitchSource {
     /// 用户手动执行 `/cd`。
     User,
     /// 模型调用 `change_directory` 工具。
     Tool,
+    /// 用户执行 `/move` 跨工作区或跨 worktree 迁移会话。
+    Move,
 }
 
 impl CwdSwitchSource {
@@ -29,6 +31,7 @@ impl CwdSwitchSource {
         match self {
             Self::User => "user",
             Self::Tool => "tool",
+            Self::Move => "move",
         }
     }
 
@@ -37,6 +40,7 @@ impl CwdSwitchSource {
         match raw {
             "user" => Some(Self::User),
             "tool" => Some(Self::Tool),
+            "move" => Some(Self::Move),
             _ => None,
         }
     }

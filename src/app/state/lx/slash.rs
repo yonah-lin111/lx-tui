@@ -7,6 +7,7 @@ use crate::config::ai::{AiSettings, ModelSelection};
 mod cd;
 pub mod composer;
 mod history;
+mod move_ws;
 pub mod openclaw;
 mod parse;
 mod permission;
@@ -16,6 +17,10 @@ pub use composer::{DetailCommand, DetailContext};
 #[cfg(test)]
 use history::format_date;
 pub use history::{ForkEntry, ForkPanel, HistoryEntry, HistoryPanel};
+pub use move_ws::{
+    MoveCandidate, MovePanel, MoveSection, MoveTab, PendingSessionMove, RawMoveSwitched,
+    RawMoveWorkspace, build_switched_candidates, build_workspace_candidates,
+};
 pub use openclaw::{AUTOMATION_COMMANDS, openclaw_command_entries};
 pub use parse::{
     active_argument_hint, active_argument_hint_for, parse_btw_command, parse_cd_command,
@@ -129,6 +134,8 @@ pub enum SlashCommand {
     Permission,
     /// `/cd [path]`（别名 `/dir`、`/cwd`）：切换当前会话工作目录。
     Cd,
+    /// `/move`（别名 `/mv`）：将当前会话迁移到另一工作区。
+    Move,
     /// `/agent`（别名 `/agents`）：打开 OpenClaw Agent 选择面板。
     Agent,
     /// `/reset`：原地重置当前 OpenClaw 会话。
@@ -145,7 +152,7 @@ pub enum SlashCommand {
 
 impl SlashCommand {
     /// 全部命令（固定顺序）。
-    pub const ALL: [SlashCommand; 17] = [
+    pub const ALL: [SlashCommand; 18] = [
         SlashCommand::Model,
         SlashCommand::Resume,
         SlashCommand::Fork,
@@ -162,6 +169,7 @@ impl SlashCommand {
         SlashCommand::Btw,
         SlashCommand::Permission,
         SlashCommand::Cd,
+        SlashCommand::Move,
         SlashCommand::Exit,
     ];
 
@@ -205,6 +213,7 @@ impl SlashCommand {
             Self::Btw => "btw",
             Self::Permission => "permission",
             Self::Cd => "cd",
+            Self::Move => "move",
             Self::Agent => "agent",
             Self::Reset => "reset",
             Self::Tasks => "tasks",
@@ -233,6 +242,7 @@ impl SlashCommand {
             Self::Btw => &[],
             Self::Permission => &["permissions", "sandbox"],
             Self::Cd => &["dir", "cwd"],
+            Self::Move => &["mv"],
             Self::Agent => &["agents"],
             Self::Reset => &[],
             Self::Tasks => &["cron"],
@@ -261,6 +271,7 @@ impl SlashCommand {
             Self::Btw => "/btw",
             Self::Permission => "/permission",
             Self::Cd => "/cd",
+            Self::Move => "/move",
             Self::Agent => "/agent",
             Self::Reset => "/reset",
             Self::Tasks => "/tasks",
@@ -289,6 +300,7 @@ impl SlashCommand {
             Self::Btw => crate::ui::text::LX_BTW_COMMAND_DESC,
             Self::Permission => crate::ui::text::LX_PERMISSION_COMMAND_DESC,
             Self::Cd => crate::ui::text::LX_CD_COMMAND_DESC,
+            Self::Move => crate::ui::text::move_ws::LX_MOVE_COMMAND_DESC,
             Self::Agent => crate::ui::text::LX_AGENT_COMMAND_DESC,
             Self::Reset => crate::ui::text::LX_RESET_COMMAND_DESC,
             Self::Tasks => crate::ui::text::LX_TASKS_COMMAND_DESC,
@@ -688,6 +700,8 @@ pub enum SlashPanel {
     Permission(Box<PermissionPicker>),
     /// `/cd` 二级目录选择面板（原项目置顶 + 会话历史切换倒序）。
     Cd(Box<CdPanel>),
+    /// `/move` 双 Tab 会话工作区迁移面板。
+    Move(Box<MovePanel>),
     /// `/agent` OpenClaw Agent 选择面板。
     OpenClawAgent(Box<super::openclaw::OpenClawAgentPanel>),
     /// Automation `/resume` 第一级 OpenClaw 主机选择面板。
@@ -793,6 +807,7 @@ impl SlashPanel {
             Self::Hooks(panel) => panel.item_count(),
             Self::Permission(picker) => picker.candidate_count(),
             Self::Cd(panel) => panel.filtered.len(),
+            Self::Move(panel) => panel.active_filtered().len(),
             Self::OpenClawAgent(panel) => panel.filtered.len(),
             Self::OpenClawResumeHost(panel) => panel.filtered.len(),
             Self::OpenClawQueue(panel) => panel.items.len(),
@@ -814,6 +829,7 @@ impl SlashPanel {
             Self::Hooks(panel) => panel.window,
             Self::Permission(picker) => picker.window,
             Self::Cd(panel) => panel.window,
+            Self::Move(panel) => panel.window,
             Self::OpenClawAgent(panel) => panel.window,
             Self::OpenClawResumeHost(panel) => panel.window,
             Self::OpenClawQueue(panel) => panel.window,
@@ -847,6 +863,7 @@ impl SlashPanel {
             Self::Hooks(_) => None,
             Self::Permission(picker) => picker.current_index(),
             Self::Cd(panel) => panel.current_index(),
+            Self::Move(panel) => panel.current_index(),
             Self::OpenClawAgent(panel) => panel.current_filtered_index(),
             Self::OpenClawResumeHost(panel) => panel.current_filtered_index(),
             Self::OpenClawQueue(_) => None,
@@ -870,6 +887,7 @@ impl SlashPanel {
             Self::Hooks(panel) => panel.window = window,
             Self::Permission(picker) => picker.window = window,
             Self::Cd(panel) => panel.window = window,
+            Self::Move(panel) => panel.window = window,
             Self::OpenClawAgent(panel) => panel.sync_window(window),
             Self::OpenClawResumeHost(panel) => panel.window = window,
             Self::OpenClawQueue(panel) => panel.sync_window(window),

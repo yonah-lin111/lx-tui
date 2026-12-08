@@ -241,5 +241,35 @@ pub(super) fn reset_state_osc(nested_in_tui: bool) {
     write_osc(b"\x1b]777;lx-state;none\x07");
 }
 
+/// 计算需要发送的 `OSC 777;lx-open-workspace` 序列（纯函数便于单测）。
+///
+/// 仅接受非空、无控制字符、绝对路径且长度不超过 4096 字节的 UTF-8 路径。
+pub(super) fn next_open_workspace_osc_sequence(path: Option<&Path>) -> Option<String> {
+    let path = path.filter(|p| p.is_absolute())?;
+    let text = path.to_string_lossy();
+    let trimmed = text.trim();
+    if trimmed.is_empty()
+        || trimmed == "none"
+        || trimmed.len() > 4096
+        || trimmed.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(format!("\x1b]777;lx-open-workspace;{trimmed}\x07"))
+}
+
+/// 将 `/move` 产生的待同步工作区路径经 `OSC 777;lx-open-workspace` 发往外层 `lx-tui`（仅在 `nested_in_tui` 下发射）。
+pub(super) fn sync_open_workspace_osc(state: &mut AppState) {
+    let Some(path) = state.pending_open_workspace_osc.take() else {
+        return;
+    };
+    if !state.nested_in_tui {
+        return;
+    }
+    if let Some(seq) = next_open_workspace_osc_sequence(Some(&path)) {
+        write_osc(seq.as_bytes());
+    }
+}
+
 #[cfg(test)]
 mod tests;

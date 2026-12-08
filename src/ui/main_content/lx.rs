@@ -24,8 +24,10 @@ mod slash_cd;
 mod slash_history;
 mod slash_hooks;
 mod slash_model;
+mod slash_move;
 
 pub(crate) use slash_history::{HistoryHit, history_hit_at};
+pub(crate) use slash_move::tab_at as slash_tab_at;
 
 pub(crate) use approval::{
     item_at as approval_item_at, layout as approval_layout, visible as approval_visible,

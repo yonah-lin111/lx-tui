@@ -362,5 +362,54 @@ pub(crate) fn handle_app_event(
         AppEvent::Daemon(event) => {
             update::on_daemon_client_event(state, event);
         }
+        AppEvent::MoveCandidatesLoaded {
+            pane,
+            switched,
+            workspaces,
+        } => {
+            update::apply_move_candidates(state, pane, switched, workspaces);
+        }
+        AppEvent::MoveSessionPrepared {
+            pane,
+            session_id,
+            target_path,
+            repo_key,
+            outcome,
+        } => {
+            chat::session_move::on_prepared(
+                state,
+                persistence,
+                pane,
+                session_id,
+                target_path,
+                repo_key,
+                outcome,
+            );
+        }
+        AppEvent::MoveSessionCommitReady {
+            pane,
+            session_id,
+            target_path,
+            repo_key,
+            resolved_git,
+            open_workspace_osc,
+            outcome,
+        } => {
+            chat::session_move::on_commit_ready(
+                state,
+                chat_streams,
+                persistence,
+                pane,
+                session_id,
+                target_path,
+                repo_key,
+                resolved_git,
+                open_workspace_osc,
+                outcome,
+            );
+        }
+        AppEvent::BackgroundWorkspaceReady { path, git } => {
+            chat::session_move::on_background_workspace_ready(state, persistence, path, git);
+        }
     }
 }

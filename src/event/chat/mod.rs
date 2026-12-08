@@ -23,6 +23,7 @@ mod process_page;
 pub mod recap;
 pub mod rewind;
 mod runtime;
+pub(crate) mod session_move;
 pub(crate) mod skills;
 pub(crate) mod steer;
 mod stream_start;
@@ -218,6 +219,11 @@ impl ChatStreams {
     /// 注入应用事件通道（子 agent 的异步等待与终态回投用）。
     pub fn set_event_sender(&mut self, sender: mpsc::UnboundedSender<AppEvent>) {
         self.event_sender = Some(sender);
+    }
+
+    /// 获取已注入的应用事件发送端。
+    pub(crate) fn event_sender(&self) -> Option<&mpsc::UnboundedSender<AppEvent>> {
+        self.event_sender.as_ref()
     }
 
     /// 注入 OpenClaw Gateway 后台桥接句柄（由事件循环在启动时调用一次）。
@@ -460,6 +466,10 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::SetExternalAgentModel { .. }
                 | Effect::SetExternalDefaultModel { .. }
                 | Effect::ChangeSessionCwd { .. }
+                | Effect::LoadMoveCandidates { .. }
+                | Effect::PrepareMoveSessionWorkspace { .. }
+                | Effect::CommitMoveSessionWorkspace { .. }
+                | Effect::OpenWorkspaceInBackground { .. }
         )
 }
 
@@ -632,6 +642,12 @@ pub fn pump_chat_streams(
             }
             effect @ Effect::ChangeSessionCwd { .. } => {
                 changed |= cwd_switch::handle_manual_cd_effect(sender, effect);
+            }
+            effect @ (Effect::LoadMoveCandidates { .. }
+            | Effect::PrepareMoveSessionWorkspace { .. }
+            | Effect::CommitMoveSessionWorkspace { .. }
+            | Effect::OpenWorkspaceInBackground { .. }) => {
+                changed |= session_move::handle_effect(state, sender, persistence, effect);
             }
             Effect::RevealInFileManager { path } => {
                 tokio::task::spawn_blocking(move || {

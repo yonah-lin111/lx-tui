@@ -542,3 +542,17 @@ fn canonical_path(path: &Path) -> PathBuf {
     }
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
+
+impl Persistence {
+    /// 原子将指定会话迁移到目标工作区与工作目录。
+    pub(crate) fn move_session_workspace(
+        &self,
+        session_id: &str,
+        target_workspace_path: &Path,
+        target_cwd: &Path,
+    ) -> Result<crate::db::SessionMoveResult> {
+        self.db_result(|db| {
+            db.move_session_workspace(session_id, target_workspace_path, target_cwd)
+        })
+    }
+}

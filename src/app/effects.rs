@@ -844,6 +844,25 @@ pub enum Effect {
     OpenOpenClawSettings,
     /// 应用失焦时发送 OS 原生桌面通知。
     SendDesktopNotification { title: String, body: String },
+    // ===== `/move` 会话迁移与外层工作区联动 =====
+    /// 后台加载 `/move` 双 Tab 候选（`Switched` + `Workspaces`）。
+    LoadMoveCandidates { pane: crate::tiling::PaneId },
+    /// 校验目标目录存在性与工作区信任状态；未信任挂起 `Overlay::TrustWorkspace`，已信任直接提交。
+    PrepareMoveSessionWorkspace {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        target_path: PathBuf,
+        repo_key: PathBuf,
+    },
+    /// 提交会话迁移（DB 原子更新、Daemon `LiveState` 同步、内存态/清单刷新与 OSC 发送）。
+    CommitMoveSessionWorkspace {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        target_path: PathBuf,
+        repo_key: PathBuf,
+    },
+    /// 外层 `lx-tui` 收到 `OSC 777;lx-open-workspace` 后在左侧后台打开目标工作区（不切激活工作区与焦点）。
+    OpenWorkspaceInBackground { path: PathBuf },
 }
 
 // AI Web 效应唯一分类方法 `Effect::is_ai_web(&self, state)` 紧邻会话定义，位于 `src/app/state/lx/web.rs`。

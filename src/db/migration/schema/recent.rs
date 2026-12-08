@@ -560,7 +560,7 @@ CREATE TABLE IF NOT EXISTS agent_cwd_switch (
     sequence INTEGER NOT NULL,
     from_cwd TEXT NOT NULL,
     to_cwd TEXT NOT NULL,
-    source TEXT NOT NULL CHECK (source IN ('user', 'tool')),
+    source TEXT NOT NULL CHECK (source IN ('user', 'tool', 'move')),
     injected_prompt TEXT NOT NULL DEFAULT '',
     created_at_ms INTEGER NOT NULL,
     UNIQUE(session_id, sequence)

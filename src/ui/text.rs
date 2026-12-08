@@ -10,6 +10,7 @@ pub mod hooks;
 pub mod hybrid;
 pub mod inventory;
 pub mod mcp;
+pub mod move_ws;
 pub mod openclaw;
 pub mod remote;
 mod sandbox;
@@ -866,11 +867,6 @@ pub fn tool_status_label(status: crate::app::state::ToolStatus) -> &'static str 
         ToolStatus::Interrupted => LX_CHAT_TOOL_INTERRUPTED,
     }
 }
-
-/// 信任检查拒绝时的取消提示。
-pub const TOAST_CREATE_CANCELLED: &str = "Workspace creation cancelled";
-pub const TOAST_OPEN_CANCELLED: &str = "Workspace open cancelled";
-pub const TOAST_SYNC_CANCELLED: &str = "Workspace sync cancelled";
 
 /// 长文本粘贴行数说明。
 pub fn text_paste_lines(count: usize) -> String {

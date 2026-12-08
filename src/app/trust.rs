@@ -40,6 +40,13 @@ pub enum TrustTrigger {
     },
     /// 从历史列表打开工作区：信任后创建/切换，拒绝则留在历史列表并提示。
     OpenWorkspaceHistory { path: PathBuf, name: String },
+    /// `/move` 会话迁移到未信任工作区：信任后立即提交迁移，拒绝则清空挂起状态并回源窗格提示。
+    MoveSessionWorkspace {
+        pane: PaneId,
+        session_id: String,
+        target_path: PathBuf,
+        repo_key: PathBuf,
+    },
 }
 
 /// 信任浮层载荷：目标路径与触发场景。

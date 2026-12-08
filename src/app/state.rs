@@ -56,11 +56,12 @@ pub use lx::{
     LxHooksState, LxModelSwitch, LxOpenClawState, LxPermissionSwitch, LxUsageCards,
     MAX_RESIDENT_SUBAGENT_CHATS, McpCatalogEntry, McpDetailView, McpImageView, McpPanel,
     McpPanelEntry, McpRuntimeState, McpServerState, MessageUsageCardView, ModelCandidate,
-    ModelPicker, ModelPickerStage, ModelSwitchNoticeView, ModelsSnapshot, OPENCLAW_SESSION_PREFIX,
-    OpenClawAgentPanel, OpenClawMsgRef, OpenClawQueuePanel, OpenClawResumeHostEntry,
-    OpenClawResumeHostPanel, OpenClawSendMode, OpenClawTaskScope, OpenClawTaskTab,
-    OriginalImageDownloadState, PanelWindow, PendingModelSwitch, PendingShell, PendingTurnAction,
-    PermissionPicker, PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
+    ModelPicker, ModelPickerStage, ModelSwitchNoticeView, ModelsSnapshot, MoveCandidate, MovePanel,
+    MoveSection, MoveTab, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawMsgRef,
+    OpenClawQueuePanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel, OpenClawSendMode,
+    OpenClawTaskScope, OpenClawTaskTab, OriginalImageDownloadState, PanelWindow,
+    PendingModelSwitch, PendingSessionMove, PendingShell, PendingTurnAction, PermissionPicker,
+    PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
     ProcessInteractionView, ProcessStateView, QueuedOpenClawMessage, QueuedSubmission,
     ReportAction, ReportPanel, RequestKey, RequestState, RetryStatus, RewindAction,
     RewindExecution, RewindNoticeView, RewindPanel, RewindScope, RewindTarget, RewindTargetKind,
@@ -429,6 +430,10 @@ pub struct AppState {
     pub nested_in_tui: bool,
     /// 独立 `lx` 模式下空输入框连续按两次 `Ctrl+C` 退出的待命截止时刻。
     pub lx_quit_armed_at: Option<Instant>,
+    /// 未信任工作区确认挂起中的 `/move` 会话迁移请求。
+    pub pending_session_move: Option<PendingSessionMove>,
+    /// 独立/嵌套 `lx` 迁移成功后待发往外层 `lx-tui` 的 `OSC 777;lx-open-workspace` 目标路径。
+    pub pending_open_workspace_osc: Option<PathBuf>,
     pub run_stats: RunStats,
 }
 
@@ -640,6 +645,8 @@ impl AppState {
             standalone_lx: false,
             nested_in_tui: false,
             lx_quit_armed_at: None,
+            pending_session_move: None,
+            pending_open_workspace_osc: None,
             run_stats: RunStats::default(),
         }
     }
@@ -887,6 +894,12 @@ impl AppState {
     /// **只用于 DB 键**：agent 执行 cwd 仍是 [`Self::workspace_cwd_for_pane`]，
     /// 否则在 worktree 里发的消息会把文件改到主 checkout。
     pub fn chat_session_key_for_pane(&self, id: PaneId) -> Option<PathBuf> {
+        if let Some(pane) = self.pane_anywhere(id)
+            && pane.view == PaneView::Lx
+            && let Some(override_ws) = pane.lx.session_workspace_override.clone()
+        {
+            return Some(override_ws);
+        }
         self.workspace_for_pane(id)
             .and_then(|workspace| workspace.repo_key())
             .map(Path::to_path_buf)

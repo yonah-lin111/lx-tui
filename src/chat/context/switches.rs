@@ -105,7 +105,7 @@ pub(super) fn collect_retained_updates<'a>(
             });
         }
         if let Some(prior) = cwd_switches.iter().rfind(|sw| {
-            sw.source == CwdSwitchSource::User
+            matches!(sw.source, CwdSwitchSource::User | CwdSwitchSource::Move)
                 && sw.sequence > start_after
                 && sw.sequence < min_sequence
         }) {
@@ -139,12 +139,12 @@ pub(super) fn collect_retained_updates<'a>(
             order: 1,
         });
     }
-    // 仅用户手动 `/cd`（`User`）在轮间注入 `<system-update>`；轮内 `Tool` 切换已由工具结果/尾注与下轮
+    // 用户手动 `/cd`（`User`）与 `/move`（`Move`）在轮间注入 `<system-update>`；轮内 `Tool` 切换已由工具结果/尾注与下轮
     // `<environment_context>` 表达，不作轮尾重放（同步兼容治愈历史库中遗留的非空 `Tool` 记录）。
-    for sw in cwd_switches
-        .iter()
-        .filter(|sw| sw.source == CwdSwitchSource::User && sw.sequence > min_sequence)
-    {
+    for sw in cwd_switches.iter().filter(|sw| {
+        matches!(sw.source, CwdSwitchSource::User | CwdSwitchSource::Move)
+            && sw.sequence > min_sequence
+    }) {
         updates.push(SystemUpdateRef {
             sequence: sw.sequence,
             injected_prompt: &sw.injected_prompt,

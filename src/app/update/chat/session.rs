@@ -115,6 +115,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.compact.reset();
     target.lx.model_switch.reset();
     target.lx.cwd_switch.reset();
+    target.lx.session_workspace_override = None;
     target.lx.recap.reset();
     target.lx.usage_cards.reset();
     target.lx.hooks.reset_session();

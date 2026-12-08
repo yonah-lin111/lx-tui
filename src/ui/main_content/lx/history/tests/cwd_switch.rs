@@ -340,3 +340,28 @@ fn cwd_switch_interleaves_with_messages_and_supports_center_and_anchor() {
     let shifted = anchor_row(&snap2, HistorySource::from(&lx), &anchor, 60).expect("shifted row");
     assert_eq!(shifted, cwd_row + 2);
 }
+
+#[test]
+fn session_move_renders_distinct_title_and_does_not_coalesce_with_user_cd() {
+    let mut lx = Lx::new();
+    lx.cwd_switch.set_switches(vec![
+        cwd_notice(1, "/ws/a", "/ws/a/sub", CwdSwitchSource::User, "User cd"),
+        cwd_notice(2, "/ws/a/sub", "/ws/b", CwdSwitchSource::Move, "Moved ws"),
+    ]);
+
+    let mut pane_cache = cache();
+    let snap = super::snapshot::build(68, HistorySource::from(&lx), &mut pane_cache);
+    assert_eq!(
+        snap.entries.len(),
+        2,
+        "User /cd and Move /move must stay separate cards"
+    );
+
+    let area = Rect::new(0, 0, 68, 12);
+    let mut grid = Grid::new(area);
+    let drawn = render(&mut grid, area, &lx, 0, &mut pane_cache);
+    assert!(drawn > 0);
+    let text = rows_text(&grid, area).join("\n");
+    assert!(text.contains("Working directory"));
+    assert!(text.contains("Session moved"));
+}

@@ -76,6 +76,7 @@ struct ClearWatcher {
     lx_session_update: Option<Option<String>>,
     lx_cwd_update: Option<Option<PathBuf>>,
     lx_agent_state_update: Option<Option<AgentState>>,
+    lx_open_workspace_update: Option<PathBuf>,
     osc_cwd_update: Option<String>,
 }
 
@@ -125,6 +126,16 @@ impl Perform for ClearWatcher {
                     self.lx_agent_state_update = Some(None);
                 } else if let Some(state) = parse_lx_agent_state(payload) {
                     self.lx_agent_state_update = Some(Some(state));
+                }
+            }
+            params
+                if params.len() >= 3
+                    && params[0] == b"777"
+                    && params[1] == b"lx-open-workspace" =>
+            {
+                let joined = join_osc_params(&params[2..]);
+                if let Some(path) = parse_lx_cwd(&joined) {
+                    self.lx_open_workspace_update = Some(path);
                 }
             }
             // `OSC 9;9;<path>`：Windows Terminal / PowerShell CWD 上报序列。
@@ -339,6 +350,8 @@ pub struct Terminal {
     lx_agent_state: Option<AgentState>,
     /// 最近一次 `feed` 捕获到的 `lx-state` 变更，供应用层即时更新侧栏运行状态。
     lx_agent_state_update: Option<Option<AgentState>>,
+    /// 最近一次 `feed` 捕获到的 `lx-open-workspace` 路径，供外层 `lx-tui` 静默补开工作区。
+    lx_open_workspace_update: Option<PathBuf>,
     /// 远端或本地 shell 经 `OSC 7` / `OSC 9;9` 上报的最新工作目录（统一 `/` 分隔，不随备用屏退出清空）。
     osc_cwd: Option<String>,
     /// 最近一次 `feed` 捕获到的 `osc_cwd` 变更，供应用层同步 `PaneRemoteState.remote_cwd`。
@@ -379,6 +392,7 @@ impl Terminal {
             lx_cwd: None,
             lx_agent_state: None,
             lx_agent_state_update: None,
+            lx_open_workspace_update: None,
             osc_cwd: None,
             osc_cwd_update: None,
         }
@@ -391,6 +405,7 @@ impl Terminal {
         self.clear_watcher.lx_session_update = None;
         self.clear_watcher.lx_cwd_update = None;
         self.clear_watcher.lx_agent_state_update = None;
+        self.clear_watcher.lx_open_workspace_update = None;
         self.clear_watcher.osc_cwd_update = None;
         self.clear_parser.advance(&mut self.clear_watcher, bytes);
         let erase_display = self.clear_watcher.erase_display;
@@ -398,6 +413,7 @@ impl Terminal {
         let lx_session_update = self.clear_watcher.lx_session_update.take();
         let lx_cwd_update = self.clear_watcher.lx_cwd_update.take();
         let lx_agent_state_update = self.clear_watcher.lx_agent_state_update.take();
+        let lx_open_workspace_update = self.clear_watcher.lx_open_workspace_update.take();
         let osc_cwd_update = self.clear_watcher.osc_cwd_update.take();
 
         self.parser.advance(&mut self.term, bytes);
@@ -411,6 +427,9 @@ impl Terminal {
         }
         if let Some(cwd_update) = lx_cwd_update {
             self.lx_cwd = cwd_update;
+        }
+        if let Some(open_ws) = lx_open_workspace_update {
+            self.lx_open_workspace_update = Some(open_ws);
         }
         let had_lx_agent_state = self.lx_agent_state.is_some();
         let had_lx_agent_state_update = lx_agent_state_update.is_some();
@@ -535,6 +554,16 @@ impl Terminal {
     pub fn clear_lx_agent_state(&mut self) {
         self.lx_agent_state = None;
         self.lx_agent_state_update = None;
+    }
+
+    /// 取出最近一次 `feed` 捕获到的 `OSC 777;lx-open-workspace` 路径。
+    pub fn take_lx_open_workspace_update(&mut self) -> Option<PathBuf> {
+        self.lx_open_workspace_update.take()
+    }
+
+    /// 清空尚未消费的 `lx-open-workspace` 挂起路径。
+    pub fn clear_lx_open_workspace(&mut self) {
+        self.lx_open_workspace_update = None;
     }
 
     /// 终端经 `OSC 7` / `OSC 9;9` 上报的最新工作目录（统一 `/` 分隔）。

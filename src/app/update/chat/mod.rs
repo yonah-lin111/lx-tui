@@ -47,6 +47,7 @@ mod session;
 mod slash;
 mod slash_cd;
 mod slash_model;
+pub(crate) mod slash_move;
 mod steer;
 mod sticky;
 mod stop;
@@ -175,6 +176,10 @@ pub use slash::{
     open_history, open_model_picker, persist_default_model, remember_model_used,
 };
 pub(crate) use slash::{apply_slash_tab, refresh_slash_panel};
+pub use slash_move::{
+    apply_move_candidates, apply_session_moved, begin_move_session_trust_prompt, open_move_panel,
+    open_workspace_in_background, select_move_tab, switch_move_tab,
+};
 pub use steer::on_finish_ack;
 pub use sticky::{collapse_sticky_summary, jump_sticky_prompt};
 pub use stop::{STOP_ARM_WINDOW, escape_stop, stop_stream};
@@ -237,6 +242,10 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
     }
     // `/cd` 是会话目录切换命令：允许在空闲草稿态执行，但响应运行期间拦截。
     if slash::try_submit_cd_command(state, pane) {
+        return true;
+    }
+    // `/move`（别名 `/mv`）是跨工作区会话迁移命令：拦截直接回车并走前置守卫与面板。
+    if slash_move::try_submit_move_command(state, pane) {
         return true;
     }
     let has_non_empty_lx_draft = state

@@ -269,6 +269,8 @@ fn apply_slash_confirm(state: &mut AppState, pane: PaneId, from_tab: bool) -> bo
         SlashPanel::Hooks(_) => super::hooks::apply_hooks_panel_enter(state, pane),
         // `/cd` 二级目录选择面板：有匹配切高亮项，无匹配时仅 Enter 按手敲路径提交。
         SlashPanel::Cd(_) => super::slash_cd::apply_cd_panel_enter(state, pane, from_tab),
+        // `/move` 双 Tab 会话迁移面板：选中候选并校验信任与迁移。
+        SlashPanel::Move(_) => super::slash_move::apply_move_panel_enter(state, pane, from_tab),
         SlashPanel::OpenClawAgent(panel) => {
             let Some(entry) = panel.active_entry().cloned() else {
                 return true;
@@ -423,6 +425,7 @@ pub fn apply_slash_command(state: &mut AppState, pane: PaneId, command: SlashCom
             false
         }
         SlashCommand::Cd => super::slash_cd::open_cd_panel(state, pane),
+        SlashCommand::Move => super::slash_move::open_move_panel(state, pane),
         // `/btw` 与 AI Web `/report` 采纳后回显为带参命令，参数由用户继续输入。
         SlashCommand::Btw | SlashCommand::Report => {
             if let Some(target) = state.pane_mut_anywhere(pane)
@@ -654,6 +657,7 @@ pub(crate) fn refresh_slash_panel(state: &mut AppState, pane: PaneId) {
                 Some(
                     crate::app::state::SlashPanel::Commands { .. }
                         | crate::app::state::SlashPanel::Cd(_)
+                        | crate::app::state::SlashPanel::Move(_)
                 )
             )
         {
@@ -665,6 +669,9 @@ pub(crate) fn refresh_slash_panel(state: &mut AppState, pane: PaneId) {
     // 且二级面板打开期间禁止 `/` 命令候选触发逻辑将其覆盖为 `SlashPanel::Commands`。
     refresh_slash_filter(state, pane);
     if super::slash_cd::sync_cd_panel_after_edit(state, pane) {
+        return;
+    }
+    if super::slash_move::sync_move_panel_after_edit(state, pane) {
         return;
     }
     if state.pane_anywhere(pane).is_some_and(|target| {

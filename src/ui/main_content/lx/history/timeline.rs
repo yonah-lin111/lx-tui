@@ -30,7 +30,7 @@ pub(super) enum TimelineEntry {
         last: usize,
         count: usize,
     },
-    /// 连续手动 `/cd` 工作目录切换合并为一条；仅渲染 `CwdSwitchSource::User`，跳过 `Tool`。
+    /// 连续手动 `/cd` 或 `/move` 工作目录切换合并为一条；仅渲染 `User` 与 `Move`，跳过 `Tool`。
     CwdSwitch {
         first: usize,
         last: usize,
@@ -98,9 +98,12 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         while message < source.messages.len() && is_legacy_report_row(source.messages, message) {
             message += 1;
         }
-        // Tool 来源目录切换由工具调用卡片自己渲染，系统卡片仅消费 User 来源（手动 `/cd`）。
+        // Tool 来源目录切换由工具调用卡片自己渲染，系统卡片仅消费 User（`/cd`）与 Move（`/move`）。
         while cwd_idx < source.cwd_switches.len()
-            && source.cwd_switches[cwd_idx].source != crate::db::chat::CwdSwitchSource::User
+            && !matches!(
+                source.cwd_switches[cwd_idx].source,
+                crate::db::chat::CwdSwitchSource::User | crate::db::chat::CwdSwitchSource::Move
+            )
         {
             cwd_idx += 1;
         }
@@ -243,16 +246,17 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             });
             continue;
         }
-        // 连续手动工作目录切换合并为一条 `xN`：仅合并索引紧邻的 `User` 条目，
-        // 遇到 `Tool` 切换或其它时间线条目立即停止，避免区间切片混入非 `User` 项。
+        // 连续同来源手动工作目录切换合并为一条 `xN`：仅合并索引紧邻且同来源的 `User` 或 `Move` 条目，
+        // 遇到跨来源（`/cd` vs `/move`）、`Tool` 切换或其它时间线条目立即停止，避免标题或区间混杂。
         if next_cwd == Some(smallest) {
             let first = cwd_idx;
+            let first_source = source.cwd_switches[first].source;
             let mut last = cwd_idx;
             cwd_idx += 1;
             let mut count = 1;
             while cwd_idx < source.cwd_switches.len() {
                 let item = &source.cwd_switches[cwd_idx];
-                if item.source != crate::db::chat::CwdSwitchSource::User || last + 1 != cwd_idx {
+                if item.source != first_source || last + 1 != cwd_idx {
                     break;
                 }
                 let next = item.sequence;

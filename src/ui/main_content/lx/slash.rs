@@ -34,6 +34,9 @@ pub(super) fn items<'a>(
 /// 测试辅助：按与 `render` 完全同源的分组模型产出当前面板所有可见行标签（含分组头）。
 #[cfg(test)]
 pub(super) fn rendered_labels(panel: &crate::app::state::SlashPanel) -> Vec<String> {
+    if let SlashPanel::Move(move_panel) = panel {
+        return super::slash_move::rendered_labels(move_panel);
+    }
     let time_labels = history_time_labels(panel);
     let dummy = Rect::new(0, 0, 80, 24);
     let (extra_labels, extra_previews, extra_tags, grouped_model) =
@@ -245,6 +248,7 @@ fn items_with_extra<'a>(
             super::slash_hooks::items(panel, extra_labels, extra_previews, extra_tags)
         }
         SlashPanel::Cd(panel) => super::slash_cd::items(panel, extra_labels),
+        SlashPanel::Move(_) => Vec::new(),
         SlashPanel::OpenClawAgent(panel) => {
             if panel.all_entries.is_empty() {
                 return vec![CommandItem::Inline {
@@ -516,6 +520,9 @@ fn is_placeholder(panel: &crate::app::state::SlashPanel) -> bool {
         crate::app::state::SlashPanel::Hooks(p) => p.item_count() == 0,
         crate::app::state::SlashPanel::Permission(p) => p.is_filter_empty(),
         crate::app::state::SlashPanel::Cd(p) => super::slash_cd::is_placeholder(p),
+        crate::app::state::SlashPanel::Move(p) => {
+            p.loading || p.active_candidates().is_empty() || !p.has_matches()
+        }
         crate::app::state::SlashPanel::OpenClawAgent(p) => {
             p.all_entries.is_empty() || p.is_filter_empty()
         }
@@ -595,6 +602,11 @@ fn view<'a>(
             super::slash_cd::title(),
             panel.window,
             super::slash_cd::footer(),
+        ),
+        SlashPanel::Move(panel) => (
+            text::move_ws::LX_MOVE_PANEL_TITLE,
+            panel.window,
+            text::move_ws::LX_MOVE_PANEL_FOOTER,
         ),
         SlashPanel::History(history) => (
             text::LX_HISTORY_PANEL_TITLE,
@@ -773,6 +785,9 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
     let editor = lx.active_editor();
     let panel = editor.slash.as_ref()?;
     let input = super::input_rect(area, lx)?;
+    if let crate::app::state::SlashPanel::Move(move_panel) = panel {
+        return super::slash_move::layout(area, input, move_panel);
+    }
     if let crate::app::state::SlashPanel::History(history) = panel
         && let Some(model) =
             super::slash_history::build_history_panel_model(history, lx.chat.loading_frame)
@@ -836,6 +851,9 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
         return None;
     }
     let input = super::input_rect(area, lx)?;
+    if let crate::app::state::SlashPanel::Move(move_panel) = panel {
+        return super::slash_move::item_at(area, input, move_panel, column, row);
+    }
     if let crate::app::state::SlashPanel::History(history) = panel
         && let Some(model) =
             super::slash_history::build_history_panel_model(history, lx.chat.loading_frame)
@@ -911,6 +929,10 @@ pub(super) fn render_with_openclaw(
     let Some(input) = super::input_rect(area, lx) else {
         return;
     };
+    if let crate::app::state::SlashPanel::Move(move_panel) = panel {
+        super::slash_move::render(area, input, buf, move_panel);
+        return;
+    }
     if let crate::app::state::SlashPanel::History(history) = panel
         && let Some(model) =
             super::slash_history::build_history_panel_model(history, lx.chat.loading_frame)

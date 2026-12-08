@@ -47,7 +47,7 @@ fn injected_prompt(slice: &[CwdSwitchNoticeView]) -> &str {
 pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -> SystemCard {
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let mut header = vec![Segment::new(
-        format!("{mark}{}", title(slice.len())),
+        format!("{mark}{}", title_for(slice)),
         style::chat_system_event(),
     )];
     if let Some(last) = slice.last() {
@@ -59,7 +59,14 @@ pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -
     SystemCard::new(width, header, meta, prompt, expanded)
 }
 
-/// 标题（连续多条合并也只显示 `Working directory`）。
-pub(super) fn title(_count: usize) -> String {
-    text::LX_CWD_SWITCH_NOTICE_TITLE.to_string()
+/// 按来源生成系统卡片标题：`/move` 显示 `Session moved`，手动 `/cd` 显示 `Working directory`。
+pub(super) fn title_for(slice: &[CwdSwitchNoticeView]) -> String {
+    if slice
+        .last()
+        .is_some_and(|item| item.source == crate::db::chat::CwdSwitchSource::Move)
+    {
+        text::move_ws::LX_MOVE_NOTICE_TITLE.to_string()
+    } else {
+        text::LX_CWD_SWITCH_NOTICE_TITLE.to_string()
+    }
 }

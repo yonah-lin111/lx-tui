@@ -245,4 +245,33 @@ pub enum AppEvent {
     },
     /// 本地共享 Daemon SSE 实时同步与水合快照事件。
     Daemon(crate::daemon::DaemonClientEvent),
+    /// `/move` 双 Tab 候选后台加载完成回投。
+    MoveCandidatesLoaded {
+        pane: PaneId,
+        switched: Vec<crate::app::state::MoveCandidate>,
+        workspaces: Vec<crate::app::state::MoveCandidate>,
+    },
+    /// `/move` 目标目录存在性与 git 归属准备完成（进入信任判定或直接提交）。
+    MoveSessionPrepared {
+        pane: PaneId,
+        session_id: String,
+        target_path: PathBuf,
+        repo_key: PathBuf,
+        outcome: Result<(), String>,
+    },
+    /// `/move` 提交前的 git 元数据与联动路径就绪（进入 DB 原子事务）。
+    MoveSessionCommitReady {
+        pane: PaneId,
+        session_id: String,
+        target_path: PathBuf,
+        repo_key: PathBuf,
+        resolved_git: Option<crate::app::state::WorkspaceGit>,
+        open_workspace_osc: Option<PathBuf>,
+        outcome: Result<(), String>,
+    },
+    /// 外层 `lx-tui` 收到 `OSC 777;lx-open-workspace` 后的后台 git 元数据解析完成回投。
+    BackgroundWorkspaceReady {
+        path: PathBuf,
+        git: Option<crate::app::state::WorkspaceGit>,
+    },
 }

@@ -550,6 +550,10 @@ pub fn confirm_delete_missing_workspaces_question(count: usize) -> String {
 /// 工作区反馈 toast 的边框标题。
 pub const TOAST_WORKSPACE_TITLE: &str = "Workspace";
 pub const TOAST_WORKSPACE_WRITE_FAILED: &str = "Workspace update failed";
+/// 信任检查拒绝时的取消提示。
+pub const TOAST_CREATE_CANCELLED: &str = "Workspace creation cancelled";
+pub const TOAST_OPEN_CANCELLED: &str = "Workspace open cancelled";
+pub const TOAST_SYNC_CANCELLED: &str = "Workspace sync cancelled";
 /// 工作区路径不存在。
 pub const TOAST_DIRECTORY_NOT_FOUND: &str = "Directory does not exist";
 pub const TOAST_HOME_DIR_NOT_FOUND: &str = "Cannot resolve home directory";

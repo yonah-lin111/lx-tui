@@ -16,6 +16,7 @@ mod home_nav;
 mod hooks;
 mod hybrid;
 mod model_switch;
+mod move_session;
 mod pending_actions;
 mod permission;
 mod process_cards;

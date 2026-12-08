@@ -540,3 +540,39 @@ fn tracks_osc_777_lx_state_validates_payload_and_clears_on_alt_screen_exit() {
     assert_eq!(term.lx_agent_state(), None);
     assert_eq!(term.take_lx_agent_state_update(), None);
 }
+
+#[test]
+fn tracks_osc_777_lx_open_workspace_validates_payload_and_takes_once() {
+    let mut term = Terminal::new(80, 24);
+    assert_eq!(term.take_lx_open_workspace_update(), None);
+
+    // 1. 合法绝对路径捕获一次后消费清空，含分号路径完整保留。
+    term.feed(b"\x1b[?1049h\x1b]777;lx-open-workspace;/Users/alice/projects/ws-b\x07");
+    assert_eq!(
+        term.take_lx_open_workspace_update(),
+        Some(PathBuf::from("/Users/alice/projects/ws-b"))
+    );
+    assert_eq!(term.take_lx_open_workspace_update(), None);
+
+    term.feed(b"\x1b]777;lx-open-workspace;/Users/alice/proj;v2\x1b\\");
+    assert_eq!(
+        term.take_lx_open_workspace_update(),
+        Some(PathBuf::from("/Users/alice/proj;v2"))
+    );
+
+    // 2. 非法载荷（空、空白、控制字符、超长、相对路径、none）均被拒绝。
+    term.feed(b"\x1b]777;lx-open-workspace;\x07");
+    term.feed(b"\x1b]777;lx-open-workspace;   \x07");
+    term.feed(b"\x1b]777;lx-open-workspace;none\x07");
+    term.feed(b"\x1b]777;lx-open-workspace;relative/dir\x07");
+    term.feed(b"\x1b]777;lx-open-workspace;../../etc\x07");
+    term.feed(b"\x1b]777;lx-open-workspace;/bad\x7fpath\x07");
+    let too_long = format!("\x1b]777;lx-open-workspace;/{}\x07", "a".repeat(4096));
+    term.feed(too_long.as_bytes());
+    assert_eq!(term.take_lx_open_workspace_update(), None);
+
+    // 3. clear_lx_open_workspace 清空尚未取走的挂起路径。
+    term.feed(b"\x1b]777;lx-open-workspace;/Users/alice/projects/ws-c\x07");
+    term.clear_lx_open_workspace();
+    assert_eq!(term.take_lx_open_workspace_update(), None);
+}

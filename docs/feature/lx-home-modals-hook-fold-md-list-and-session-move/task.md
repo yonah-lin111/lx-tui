@@ -132,41 +132,41 @@
 ## Phase 4：需求四 —— `lx` `/move`（别名 `/mv`）会话迁移命令
 
 ### 4.1 命令注册、双 Tab 二级面板状态与 UI 渲染
-- [ ] 新增 `src/app/state/lx/slash/move_ws.rs` 并接入 `src/app/state/lx/slash.rs`：
+- [x] 新增 `src/app/state/lx/slash/move_ws.rs` 并接入 `src/app/state/lx/slash.rs`：
   - 注册 `SlashCommand::Move`（`name = "move"`，`aliases = &["mv"]`）；
   - 定义 `MoveTab`（`Switched` \| `Workspaces`）、`MoveSection`、`MoveCandidate`、`MovePanel`（含 Tab 切换、模糊过滤、`↑`/`↓` 跳过分组头、滚轮与视口管理）。
-- [ ] 新增 `src/ui/main_content/lx/slash_move.rs` 并接入 `src/ui/main_content/lx/slash.rs`、`src/ui/main_content/lx.rs`：
+- [x] 新增 `src/ui/main_content/lx/slash_move.rs` 并接入 `src/ui/main_content/lx/slash.rs`、`src/ui/main_content/lx.rs`：
   - 复用 `command_panel` 的顶部双 Tab 栏（`Switched` \| `Workspaces`）与鼠标 Tab 点击命中；
   - 渲染 `Active` / `History` 弱化分组头与双行候选（名称 + `(current)` / `git: <branch>` + 中间省略路径）。
-- [ ] 在 `src/app/update/pane.rs`（薄转发）与 `src/app/update/chat/slash_move.rs` 中接入 `←`/`→` 切 Tab、`↑`/`↓` 移动、`Enter`/`Tab` 确认、`Esc` 关闭、鼠标点击 Tab 与候选行。
+- [x] 在 `src/app/update/pane.rs`（薄转发）与 `src/app/update/chat/slash_move.rs` 中接入 `←`/`→` 切 Tab、`↑`/`↓` 移动、`Enter`/`Tab` 确认、`Esc` 关闭、鼠标点击 Tab 与候选行。
 
 ### 4.2 候选加载、信任挂起与 DB 原子迁移
-- [ ] 新增 `src/db/session_move.rs` 并接入 `src/db/mod.rs`：
+- [x] 新增 `src/db/session_move.rs` 并接入 `src/db/mod.rs`：
   - 实现 `Database::move_session_workspace`（确保目标 `workspace` 记录、更新 `agent_session.workspace_id` 与 `agent_session.cwd`、写入 `agent_cwd_switch` `source = 'move'` 与英文 `<system-update>` 注入文案）。
-- [ ] 新增 `src/app/effects.rs` 效应：
+- [x] 新增 `src/app/effects.rs` 效应：
   - `Effect::LoadMoveCandidates { pane }`（后台读取 `workspace_open` + `workspace` history，过滤 `remote`，git worktree 统一归一为主工作区并去重，同时丰富 `Switched` Tab 的 git 信息）；
   - `Effect::PrepareMoveSessionWorkspace { pane, session_id, target_path, repo_key }`（校验目录与信任状态）；
   - `Effect::CommitMoveSessionWorkspace { pane, session_id, target_path, repo_key }`（执行 DB 迁移 + Daemon `LiveState` 同步）。
-- [ ] 新增 `src/app/update/chat/slash_move.rs` 与接入 `src/event/chat/`、`src/event/overlay/mod.rs`：
+- [x] 新增 `src/app/update/chat/slash_move.rs` 与接入 `src/event/chat/`、`src/event/overlay/mod.rs`：
   - `AppState` 新增 `pending_session_move: Option<PendingSessionMove>`；
   - 未信任工作区弹出 `Overlay::TrustWorkspace`，用户确认信任后落库并自动续发 `Effect::CommitMoveSessionWorkspace`，拒绝则清空挂起状态并回源窗格提示；
   - 迁移成功后更新窗格 `lx.cwd_switch`（追加 `switch_record`）、刷新 `@` 面板根与资源计数、刷新外层 `OSC 777;lx-cwd`；
   - `src/ui/main_content/lx/history/cwd_switch.rs` 兼容 `source == "move"`，渲染底部 `◆ Session moved · HH:MM` 卡片展示 `<from> → <to>` 与折叠的 `<system-update>`。
 
 ### 4.3 独立 `lx` ↔ 外层 `lx-tui` 工作区自动打开联动
-- [ ] 修改 `src/event/standalone_osc.rs`：
+- [x] 修改 `src/event/standalone_osc.rs`：
   - 新增 `OSC 777;lx-open-workspace;<path>` 发送函数并在迁移成功后触发；
-- [ ] 修改 `src/terminal/mod.rs` 与 `src/app/update/pane/runtime.rs`：
+- [x] 修改 `src/terminal/mod.rs` 与 `src/app/update/pane/runtime.rs`：
   - 解析 `OSC 777;lx-open-workspace;<path>`（严格校验绝对路径、无控制字符、≤ 4096 字节）；
   - 外层 `lx-tui` 收到后触发 `Effect::OpenWorkspaceInBackground { path }`：若左侧未打开则后台追加该工作区 item（git worktree 按现有规则补开主仓库），**不切换当前激活工作区与焦点**。
 
 ### 4.4 Phase 4 测试与验证
-- [ ] 新增单元测试：
+- [x] 新增单元测试：
   - `src/app/state/lx/slash/move_ws/tests.rs`：验证双 Tab 切换、Active/History 分层展示、git 主工作区归一去重、Remote 过滤与模糊搜索；
   - `src/db/session_move/tests.rs`：验证跨工作区迁移、同 git 仓库主工作区 ↔ worktree 迁移、`agent_cwd_switch` 与 `<system-update>` 落库；
   - `src/terminal/tests.rs` & `src/event/standalone_osc/tests.rs`：验证 `OSC 777;lx-open-workspace` 编码、解析与非法路径拦截；
   - `src/app/update/chat/tests/`：验证未信任挂起 → 信任后自动续迁、忙碌/草稿态拦截、`◆ Session moved` 卡片渲染。
-- [ ] 定向校验：`cargo test --lib -- move_ws session_move standalone_osc terminal`
+- [x] 定向校验：`cargo test --lib -- move_ws session_move standalone_osc terminal`
 
 ---
 

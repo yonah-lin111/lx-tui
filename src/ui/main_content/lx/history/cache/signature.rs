@@ -280,6 +280,7 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
         hash.write_u8(match sw.source {
             crate::db::chat::CwdSwitchSource::User => 0,
             crate::db::chat::CwdSwitchSource::Tool => 1,
+            crate::db::chat::CwdSwitchSource::Move => 2,
         });
         hash.write_i64(sw.created_at_ms);
         hash.write_str(&sw.injected_prompt);

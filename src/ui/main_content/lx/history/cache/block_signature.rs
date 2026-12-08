@@ -206,6 +206,7 @@ pub(crate) fn cwd_switch_block_signature(
         hash.write_u8(match notice.source {
             crate::db::chat::CwdSwitchSource::User => 0,
             crate::db::chat::CwdSwitchSource::Tool => 1,
+            crate::db::chat::CwdSwitchSource::Move => 2,
         });
         hash.write_i64(notice.created_at_ms);
         hash.write_str(&notice.injected_prompt);
