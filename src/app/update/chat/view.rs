@@ -114,67 +114,12 @@ fn part_view_of(part: &ChatPart) -> ChatPartView {
 /// `interrupted` 必须可见，因此 `error` 保留 DB 中的错误码。
 fn tool_view_of(tool: &ToolCallRecord) -> ToolCallView {
     let mut status = ToolStatus::from_stored(&tool.status).unwrap_or(ToolStatus::Interrupted);
-    // 进程工具的历史状态按**结果体**重判，而不是照抄 DB 里的 `status`。
-    //
-    // 早期版本把"命令以非零码退出"判成工具失败，于是 `grep -c` 无匹配（退出码 1）
-    // 这类正常结果在库里留下了 `failed`。结果体本身是自洽的（`process_state` +
-    // `exit_code`），据此重判可以让**旧会话**也正确显示，不需要写库迁移。
-    // 详见 design §14.6。
-    // 文件工具的差异详情与进程/计划同源：都从落库 JSON 解码；文件分支缺失时
-    // `from_result_json` 返回 None，卡片沿用原两行摘要。
-    let is_error_result = status == ToolStatus::Failed
-        && tool
-            .result_json
-            .as_deref()
-            .is_some_and(is_error_result_json);
-    let detail = if crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&tool.name.as_str()) {
-        (!is_error_result)
-            .then(|| {
-                crate::app::state::SubagentDetailView::from_tool(
-                    &tool.name,
-                    &tool.arguments_json,
-                    tool.result_json.as_deref(),
-                )
-                .map(ToolDetailView::Subagent)
-            })
-            .flatten()
-    } else if tool.name == crate::chat::hybrid::HYBRID_TOOL_NAME {
-        (!is_error_result)
-            .then(|| {
-                crate::app::state::HybridToolDetailView::from_tool(
-                    tool.result_json.as_deref(),
-                    &tool.arguments_json,
-                )
-                .map(ToolDetailView::Hybrid)
-            })
-            .flatten()
-    } else if crate::mcp::is_mcp_or_resource_tool(&tool.name) {
-        crate::app::state::McpDetailView::from_tool(
-            &tool.name,
-            tool.result_json.as_deref(),
-            &tool.arguments_json,
-        )
-        .map(ToolDetailView::Mcp)
-    } else if tool.name == crate::chat::tools::WEB_SEARCH_TOOL {
-        (!is_error_result)
-            .then(|| {
-                crate::app::state::WebSearchDetailView::from_tool(
-                    tool.result_json.as_deref(),
-                    &tool.arguments_json,
-                )
-                .map(ToolDetailView::WebSearch)
-            })
-            .flatten()
-    } else {
-        ToolDetailView::from_tool(tool.result_json.as_deref(), &tool.arguments_json)
-            .or_else(|| ToolDetailView::file_detail(tool.result_json.as_deref()))
-    };
-    if let Some(ToolDetailView::Command(view)) = detail.as_ref()
-        && view.state.is_nonzero_exit()
-    {
-        // 非零退出是结果的一部分，不是工具失败。
-        status = ToolStatus::Completed;
-    }
+    let detail = derive_tool_detail(
+        &tool.name,
+        &tool.arguments_json,
+        tool.result_json.as_deref(),
+        &mut status,
+    );
     // 摘要 = 参数派生（path / pattern / range）**+ 结果体补全**（增删计数、命中数、
     // 实际行数、截断标记）。只靠参数重建会让重进会话的工具行丢掉这些细节
     // （写文件类操作重进 session 后只剩方块与空 `└─`）。
@@ -202,6 +147,53 @@ fn tool_view_of(tool: &ToolCallRecord) -> ToolCallView {
         detail: detail.map(Box::new),
         model_output: tool.model_output.clone(),
     }
+}
+
+/// 从工具名、参数 JSON 与结果 JSON 派生富展示详情（供 DB 重载与 Daemon 实时投影共用）。
+pub(crate) fn derive_tool_detail(
+    name: &str,
+    arguments_json: &str,
+    result_json: Option<&str>,
+    status: &mut ToolStatus,
+) -> Option<ToolDetailView> {
+    // 进程工具的历史状态按**结果体**重判，而不是照抄 DB/快照里的 `status`。
+    let is_error_result =
+        *status == ToolStatus::Failed && result_json.is_some_and(is_error_result_json);
+    let detail = if crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&name) {
+        (!is_error_result)
+            .then(|| {
+                crate::app::state::SubagentDetailView::from_tool(name, arguments_json, result_json)
+                    .map(ToolDetailView::Subagent)
+            })
+            .flatten()
+    } else if name == crate::chat::hybrid::HYBRID_TOOL_NAME {
+        (!is_error_result)
+            .then(|| {
+                crate::app::state::HybridToolDetailView::from_tool(result_json, arguments_json)
+                    .map(ToolDetailView::Hybrid)
+            })
+            .flatten()
+    } else if crate::mcp::is_mcp_or_resource_tool(name) {
+        crate::app::state::McpDetailView::from_tool(name, result_json, arguments_json)
+            .map(ToolDetailView::Mcp)
+    } else if name == crate::chat::tools::WEB_SEARCH_TOOL {
+        (!is_error_result)
+            .then(|| {
+                crate::app::state::WebSearchDetailView::from_tool(result_json, arguments_json)
+                    .map(ToolDetailView::WebSearch)
+            })
+            .flatten()
+    } else {
+        ToolDetailView::from_tool(result_json, arguments_json)
+            .or_else(|| ToolDetailView::file_detail(result_json))
+    };
+    if let Some(ToolDetailView::Command(view)) = detail.as_ref()
+        && view.state.is_nonzero_exit()
+    {
+        // 非零退出是结果的一部分，不是工具失败。
+        *status = ToolStatus::Completed;
+    }
+    detail
 }
 
 /// 结果体是否为通用工具错误体（`{"tool": "error", ...}`）：用于失败卡片避免参数兜底造假。

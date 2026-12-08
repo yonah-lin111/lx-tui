@@ -346,6 +346,38 @@ fn handle_engine_event(
 ) {
     match event {
         AppEvent::ChatNet(net) => {
+            if let ChatNetEvent::Delta { key, .. } | ChatNetEvent::Finished { key, .. } = &net
+                && (streams.btw.runs.contains_key(key)
+                    || streams.btw.sessions.contains(&key.session))
+            {
+                chat::btw::handle_net_event(state, streams, persistence, net);
+                persistence.pump(state);
+                chat::pump_chat_streams(state, streams, ev_tx, persistence);
+                return;
+            }
+            if let ChatNetEvent::Delta { key, .. } | ChatNetEvent::Finished { key, .. } = &net
+                && let Some((parent_sid, root_sid)) = streams
+                    .subagents
+                    .get(&key.session)
+                    .map(|h| (h.parent.session.clone(), h.root_session.clone()))
+            {
+                let child_sid = key.session.clone();
+                let is_finished = matches!(&net, ChatNetEvent::Finished { .. });
+                chat::handle_subagent_net_event(state, streams, net);
+                let has_checkpoint = state
+                    .effects
+                    .iter()
+                    .any(|e| matches!(e, crate::app::effects::Effect::CheckpointChatTurn { .. }));
+                persistence.pump(state);
+                chat::pump_chat_streams(state, streams, ev_tx, persistence);
+                if has_checkpoint || is_finished {
+                    coordinator.emit_subagent_updated(&root_sid, &child_sid);
+                    if parent_sid != root_sid {
+                        coordinator.emit_subagent_updated(&parent_sid, &child_sid);
+                    }
+                }
+                return;
+            }
             match net {
                 ChatNetEvent::Delta { key, deltas } => {
                     update::on_stream_delta(state, &key, &deltas);
@@ -409,12 +441,17 @@ fn handle_engine_event(
                 request,
                 reply,
             } => {
+                let target_sid = streams
+                    .subagents
+                    .get(&key.session)
+                    .map(|h| h.root_session.as_str())
+                    .unwrap_or(&key.session);
                 let prompt = AttentionPrompt::SandboxApproval {
                     command_preview: request.command.clone(),
                     reason: request.justification.clone(),
                     cwd: request.cwd.clone(),
                 };
-                if let Some(rx) = coordinator.raise_attention(&key.session, call_id, prompt) {
+                if let Some(rx) = coordinator.raise_attention(target_sid, call_id, prompt) {
                     tokio::spawn(async move {
                         let decision = match rx.await {
                             Ok(AttentionReply::SandboxApproval { decision }) => {
@@ -442,6 +479,11 @@ fn handle_engine_event(
                 questions,
                 reply,
             } => {
+                let target_sid = streams
+                    .subagents
+                    .get(&key.session)
+                    .map(|h| h.root_session.as_str())
+                    .unwrap_or(&key.session);
                 let first = questions.first();
                 let prompt = AttentionPrompt::AskUser {
                     question: first.map(|q| q.question.clone()).unwrap_or_default(),
@@ -451,7 +493,7 @@ fn handle_engine_event(
                     allow_custom: true,
                 };
                 let first_id = first.map(|q| q.id.clone()).unwrap_or_else(|| "q1".into());
-                if let Some(rx) = coordinator.raise_attention(&key.session, call_id, prompt) {
+                if let Some(rx) = coordinator.raise_attention(target_sid, call_id, prompt) {
                     tokio::spawn(async move {
                         match rx.await {
                             Ok(AttentionReply::AskUser {
@@ -473,21 +515,118 @@ fn handle_engine_event(
                 }
             }
             other => {
-                let tool_key = match &other {
-                    AgentHostEvent::BeginTool { key, .. }
-                    | AgentHostEvent::FinishTool { key, .. } => Some(key.clone()),
+                let tool_meta = match &other {
+                    AgentHostEvent::BeginTool { key, call, .. } => {
+                        Some((key.clone(), Some(call.name.clone())))
+                    }
+                    AgentHostEvent::FinishTool { key, .. } => Some((key.clone(), None)),
                     _ => None,
                 };
+                let prev_subagent_count = streams.subagents.len();
                 chat::handle_agent_host_event(state, streams, persistence, other);
                 persistence.pump(state);
                 // 无头引擎没有绘制帧，立即放行 pending begin 让工具进入执行态。
                 let _ = chat::flush_pending_tool_begins(state, streams, persistence);
-                if let Some(key) = tool_key {
-                    mirror_all_tools_of_active_message(state, &key, coordinator);
+                if let Some((key, tool_name)) = tool_meta {
+                    if let Some(handle) = streams.subagents.get(&key.session) {
+                        coordinator.emit_subagent_updated(&handle.root_session, &key.session);
+                        if handle.parent.session != handle.root_session {
+                            coordinator.emit_subagent_updated(&handle.parent.session, &key.session);
+                        }
+                    } else {
+                        mirror_all_tools_of_active_message(state, &key, coordinator);
+                        if streams.subagents.len() != prev_subagent_count
+                            || tool_name.as_deref().is_some_and(|n| {
+                                crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&n)
+                            })
+                        {
+                            coordinator.emit_subagent_updated(&key.session, "");
+                        }
+                    }
                 }
                 chat::pump_chat_streams(state, streams, ev_tx, persistence);
             }
         },
+        AppEvent::SubagentFinished {
+            key,
+            reason,
+            budget_exceeded,
+            usage,
+            billing,
+            throughput,
+        } => {
+            let meta = streams
+                .subagents
+                .get(&key.session)
+                .map(|h| (h.parent.clone(), h.root_session.clone()));
+            chat::finish_subagent_with_billing(
+                state,
+                streams,
+                persistence,
+                key.clone(),
+                reason,
+                budget_exceeded,
+                usage,
+                billing,
+                throughput,
+            );
+            persistence.pump(state);
+            chat::pump_chat_streams(state, streams, ev_tx, persistence);
+            if let Some((parent_key, root_sid)) = meta {
+                mirror_all_tools_of_active_message(state, &parent_key, coordinator);
+                coordinator.emit_subagent_updated(&root_sid, &key.session);
+                if parent_key.session != root_sid {
+                    coordinator.emit_subagent_updated(&parent_key.session, &key.session);
+                }
+            }
+        }
+        AppEvent::SubagentAutoCompact { key, notice, reply } => {
+            chat::handle_subagent_auto_compact(state, streams, persistence, &key, &notice, reply);
+            persistence.pump(state);
+            chat::pump_chat_streams(state, streams, ev_tx, persistence);
+        }
+        AppEvent::SubagentWaitReady {
+            key,
+            targets,
+            timed_out,
+            all,
+            mode,
+            timeout_ms,
+            auto_continue,
+            reply,
+        } => {
+            chat::handle_subagent_wait_ready(
+                state,
+                streams,
+                persistence,
+                key,
+                targets,
+                timed_out,
+                all,
+                mode,
+                timeout_ms,
+                auto_continue,
+                reply,
+            );
+            persistence.pump(state);
+            chat::pump_chat_streams(state, streams, ev_tx, persistence);
+        }
+        AppEvent::HybridAcp(event) => {
+            chat::hybrid::handle_acp_event(state, streams, persistence, event);
+            persistence.pump(state);
+            chat::pump_chat_streams(state, streams, ev_tx, persistence);
+        }
+        AppEvent::TitleGenerated(event) => {
+            chat::handle_title_generated(state, persistence, event);
+            persistence.pump(state);
+        }
+        AppEvent::ProcessesReaped {
+            workspace,
+            epoch,
+            snapshots,
+        } => {
+            chat::persist_terminal_snapshots(persistence, &workspace, &epoch, &snapshots);
+        }
         _ => {}
     }
 }

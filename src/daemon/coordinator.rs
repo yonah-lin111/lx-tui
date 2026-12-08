@@ -396,6 +396,14 @@ impl SessionCoordinator {
         });
     }
 
+    /// 广播子 Agent 状态或消息增量更新（供客户端刷新 `Agents` 面板与子会话视图）。
+    pub fn emit_subagent_updated(&self, parent_session_id: &str, child_session_id: &str) {
+        self.inner.bus.publish(DaemonEvent::SubagentUpdated {
+            parent_session_id: parent_session_id.to_string(),
+            child_session_id: child_session_id.to_string(),
+        });
+    }
+
     /// 挂起一条人工介入请求（沙箱审批 / `ask` 提问），返回等待回执的 `oneshot::Receiver`。
     pub fn raise_attention(
         &self,

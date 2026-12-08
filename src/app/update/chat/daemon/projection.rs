@@ -256,26 +256,37 @@ fn user_message_view(id: String, sequence: i64, text: String) -> ChatMessageView
 }
 
 pub(super) fn live_tool_to_view(tool: &LiveToolSnapshot) -> ToolCallView {
-    let status = match tool.status.as_str() {
+    let mut status = match tool.status.as_str() {
         "input_streaming" => ToolStatus::InputStreaming,
         other => ToolStatus::from_stored(other).unwrap_or(ToolStatus::Running),
     };
-    let summary = (!tool.arguments_json.is_empty() || tool.result_json.is_some()).then(|| {
-        Box::new(
-            crate::app::state::ToolSummary::from_arguments(&tool.arguments_json)
-                .absorb_result_json(tool.result_json.as_deref()),
-        )
-    });
+    let detail = (status != ToolStatus::InputStreaming)
+        .then(|| {
+            super::super::view::derive_tool_detail(
+                &tool.name,
+                &tool.arguments_json,
+                tool.result_json.as_deref(),
+                &mut status,
+            )
+        })
+        .flatten();
+    let summary = crate::app::state::ToolSummary::from_arguments(&tool.arguments_json)
+        .absorb_result_json(tool.result_json.as_deref());
+    let error = if status == ToolStatus::Completed {
+        None
+    } else {
+        tool.error.clone()
+    };
     ToolCallView {
         call_id: tool.call_id.clone(),
         name: tool.name.clone(),
         position: tool.position,
         arguments_json: tool.arguments_json.clone(),
         status,
-        summary,
-        error: tool.error.clone(),
+        summary: (!summary.is_empty()).then_some(Box::new(summary)),
+        error,
         result_json: tool.result_json.clone(),
-        detail: None,
+        detail: detail.map(Box::new),
         model_output: None,
     }
 }

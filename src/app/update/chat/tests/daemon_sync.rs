@@ -413,3 +413,149 @@ fn late_user_message_in_snapshot_always_orders_before_assistant_and_closes_think
         Some("这个agent项目有什么功能")
     );
 }
+
+#[test]
+fn live_tool_projection_derives_rich_detail_for_ask_and_plan() {
+    let mut state = ready_state("tool-detail");
+    let pane = focus_pane(&state);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-tools".into());
+
+    on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![
+            EventEnvelope {
+                seq: 1,
+                timestamp_ms: 1_000,
+                event: DaemonEvent::ToolUpdated {
+                    session_id: "sess-tools".into(),
+                    generation: 1,
+                    assistant_message_id: "a-1".into(),
+                    tool: crate::daemon::protocol::LiveToolSnapshot {
+                        call_id: "c-ask".into(),
+                        name: "ask".into(),
+                        position: 0,
+                        arguments_json:
+                            r#"{"questions":[{"id":"q1","header":"Demo","question":"Pick one?","options":[{"label":"A","description":"opt A"}]}]}"#
+                                .into(),
+                        status: "completed".into(),
+                        summary_json: None,
+                        error: None,
+                        result_json: Some(
+                            r#"{"tool":"ask","questions":[{"id":"q1","header":"Demo","question":"Pick one?","answers":["A"]}]}"#
+                                .into(),
+                        ),
+                    },
+                },
+            },
+            EventEnvelope {
+                seq: 2,
+                timestamp_ms: 1_100,
+                event: DaemonEvent::ToolUpdated {
+                    session_id: "sess-tools".into(),
+                    generation: 1,
+                    assistant_message_id: "a-1".into(),
+                    tool: crate::daemon::protocol::LiveToolSnapshot {
+                        call_id: "c-plan".into(),
+                        name: "update_plan".into(),
+                        position: 1,
+                        arguments_json:
+                            r#"{"plan":[{"step":"Create demo","status":"in_progress"}]}"#.into(),
+                        status: "completed".into(),
+                        summary_json: None,
+                        error: None,
+                        result_json: Some(
+                            r#"{"tool":"update_plan","plan":[{"step":"Create demo","status":"in_progress"}]}"#
+                                .into(),
+                        ),
+                    },
+                },
+            },
+        ]),
+    );
+
+    let asst = &state.pane_anywhere(pane).expect("pane").lx.chat.messages[0];
+    let ask_call = asst.steps[0].tool().expect("ask tool");
+    assert!(
+        matches!(
+            ask_call.detail.as_deref(),
+            Some(crate::app::state::ToolDetailView::Ask(_))
+        ),
+        "live Ask 工具必须派生 AskDetailView，不能回退成裸 JSON"
+    );
+    let plan_call = asst.steps[1].tool().expect("plan tool");
+    assert!(
+        matches!(
+            plan_call.detail.as_deref(),
+            Some(crate::app::state::ToolDetailView::Plan(_))
+        ),
+        "live Plan 工具必须派生 PlanSnapshotView，不能回退成裸 JSON"
+    );
+}
+
+#[test]
+fn subagent_updated_event_refreshes_agents_list_and_reloads_loaded_child() {
+    let mut state = ready_state("subagent-sync");
+    let pane = focus_pane(&state);
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some("sess-parent".into());
+        let mut run =
+            crate::app::state::SubagentRun::from_record(&crate::db::chat::SubagentRecord {
+                agent_id: "agent-turing".into(),
+                parent_session_id: "sess-parent".into(),
+                spawn_message_id: None,
+                child_session_id: "sess-child-1".into(),
+                nickname: Some("Turing".into()),
+                agent_path: "/root/turing".into(),
+                role: crate::chat::agent::AgentRole::Explorer,
+                title: "Audit demo".into(),
+                model_provider: "p".into(),
+                model_id: "m".into(),
+                model_variant: None,
+                status: "running".into(),
+                created_at_ms: 1_000,
+                completed_at_ms: None,
+                report_json: None,
+                report_delivered: false,
+            });
+        run.loaded = true;
+        target.lx.agents.runs.push(run);
+    }
+    state.effects.clear();
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 2_000,
+            event: DaemonEvent::SubagentUpdated {
+                parent_session_id: "sess-parent".into(),
+                child_session_id: "sess-child-1".into(),
+            },
+        }]),
+    ));
+
+    let run = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .agents
+        .by_agent("agent-turing")
+        .expect("run");
+    assert!(!run.loaded, "收到 SubagentUpdated 后应允许重载子会话内容");
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        crate::app::effects::Effect::ListSubagents { pane: p, parent_session }
+            if *p == pane && parent_session == "sess-parent"
+    )));
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        crate::app::effects::Effect::LoadSubagentSession { pane: p, agent_id, child_session }
+            if *p == pane && agent_id == "agent-turing" && child_session == "sess-child-1"
+    )));
+}

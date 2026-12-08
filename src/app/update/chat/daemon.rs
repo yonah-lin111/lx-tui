@@ -704,7 +704,49 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             }
             true
         }
-        DaemonEvent::SubagentUpdated { .. } => true,
+        DaemonEvent::SubagentUpdated {
+            parent_session_id,
+            child_session_id,
+        } => {
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &parent_session_id) {
+                let mut should_list = false;
+                let mut reload_agent: Option<String> = None;
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    if target.lx.is_agents_tab() || !target.lx.agents.runs.is_empty() {
+                        should_list = true;
+                    }
+                    if !child_session_id.is_empty()
+                        && let Some(run) = target
+                            .lx
+                            .agents
+                            .runs
+                            .iter_mut()
+                            .find(|r| r.child_session_id == child_session_id)
+                        && run.loaded
+                    {
+                        run.loaded = false;
+                        reload_agent = Some(run.agent_id.clone());
+                    }
+                }
+                if should_list {
+                    state.effects.push(Effect::ListSubagents {
+                        pane,
+                        parent_session: parent_session_id.clone(),
+                    });
+                    changed = true;
+                }
+                if let Some(agent_id) = reload_agent {
+                    state.effects.push(Effect::LoadSubagentSession {
+                        pane,
+                        agent_id,
+                        child_session: child_session_id.clone(),
+                    });
+                    changed = true;
+                }
+            }
+            changed
+        }
     }
 }
 
