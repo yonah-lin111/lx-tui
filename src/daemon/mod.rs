@@ -21,6 +21,7 @@ pub use coordinator::{CoordinatorError, ResolveAttentionResult, SessionCoordinat
 pub use discovery::{
     DAEMON_LOCK_FILE_NAME, EnsureOutcome, SERVICE_FILE_NAME, base_url, binary_fingerprint,
     canonical_db_key, daemon_dir_for_db, daemon_dir_for_db_in, discover_daemon, ensure_daemon,
+    ensure_daemon_for_console_startup, format_daemon_exit_status, format_daemon_startup_notice,
     generate_bearer_token, health_check, read_service_info, remove_service_info, request_drain,
     request_shutdown, stop_daemon, write_service_info_atomic,
 };

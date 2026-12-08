@@ -32,6 +32,7 @@ const LABEL_ACTIVITY: &str = "Activity";
 const LABEL_USAGE: &str = "lx usage";
 const LABEL_RESUME: &str = "Resume";
 const LABEL_RELEASED: &str = "Released";
+const LABEL_DAEMON: &str = "Daemon";
 const EMPTY_ACTIVITY: &str = "No workspace changes";
 const EMPTY_USAGE: &str = "No lx activity this session";
 const RESUME_CMD_PREFIX: &str = "lx chat --session ";
@@ -469,6 +470,18 @@ fn build_footer_lines(
             tabular,
             indent_narrow,
         ));
+    }
+    if let Some(raw_daemon) = data.daemon_status.as_deref() {
+        let clean = sanitize_inline(raw_daemon).trim().to_string();
+        if !clean.is_empty() {
+            let value = truncate_line(&[StyledSpan::new(clean, SpanStyle::Muted)], value_w);
+            lines.extend(format_labeled_section(
+                LABEL_DAEMON,
+                vec![value],
+                tabular,
+                indent_narrow,
+            ));
+        }
     }
     lines
 }

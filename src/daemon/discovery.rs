@@ -29,6 +29,8 @@ pub struct EnsureOutcome {
     pub health: HealthResponse,
     /// 为真表示连接到了旧版本指纹的活跃 Daemon（不强杀、已下发 drain）。
     pub version_drift: bool,
+    /// 为真表示本次调用实际拉起了新 Daemon；为假表示复用了已在运行的 Daemon。
+    pub spawned: bool,
 }
 
 /// 按数据库路径计算隔离的 Daemon 运行时目录：
@@ -228,6 +230,7 @@ pub async fn ensure_daemon(
                 info,
                 health,
                 version_drift: false,
+                spawned: false,
             });
         }
         let is_busy =
@@ -244,6 +247,7 @@ pub async fn ensure_daemon(
                 info,
                 health,
                 version_drift: true,
+                spawned: false,
             });
         } else {
             return Err(format!(
@@ -298,11 +302,101 @@ async fn spawn_and_wait_ready(
                 info,
                 health,
                 version_drift,
+                spawned: true,
             });
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }
     Err("timed out waiting for lx daemon to become ready".to_string())
+}
+
+/// TUI 启动前同步探活/按需拉起同库 Daemon（供控制台提示复用）。
+pub fn ensure_daemon_for_console_startup(db_path: &Path) -> Result<EnsureOutcome, String> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("failed to build daemon probe runtime: {e}"))?;
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .map_err(|e| format!("failed to build daemon http client: {e}"))?;
+    rt.block_on(ensure_daemon(&http, db_path))
+}
+
+/// 格式化进入 TUI 前打印在控制台的一行 Daemon 启动/连接提示（全英文）。
+pub fn format_daemon_startup_notice(outcome: &Result<EnsureOutcome, String>) -> String {
+    match outcome {
+        Ok(out) if out.spawned => format!(
+            "lx daemon: started (pid {}, port {})",
+            out.info.pid, out.info.port
+        ),
+        Ok(out) if out.version_drift => format!(
+            "lx daemon: connected to previous version (pid {}, port {}, active turns: {} — will upgrade when idle)",
+            out.info.pid, out.info.port, out.health.active_turns
+        ),
+        Ok(out) => format!(
+            "lx daemon: connected to running daemon (pid {}, port {}, active turns: {}, clients: {})",
+            out.info.pid, out.info.port, out.health.active_turns, out.health.connected_clients
+        ),
+        Err(err) => format!("lx daemon: unavailable ({err}); continuing in local mode"),
+    }
+}
+
+/// 格式化退出摘要中 `Daemon` 一行的状态文案（与 `Activity` / `lx usage` / `Released` 同款 `·` 分隔）。
+pub fn format_daemon_exit_status(
+    found: Option<&(ServiceInfo, HealthResponse)>,
+    remaining_clients: usize,
+) -> String {
+    let Some((info, health)) = found else {
+        return "stopped".to_string();
+    };
+    let mut parts = vec![
+        "running".to_string(),
+        format!("pid {}", info.pid),
+        format!("port {}", info.port),
+    ];
+    let has_work =
+        health.active_turns > 0 || health.active_processes > 0 || health.active_subagents > 0;
+    if has_work {
+        if health.active_turns > 0 {
+            let unit = if health.active_turns == 1 {
+                "active turn"
+            } else {
+                "active turns"
+            };
+            parts.push(format!("{} {unit}", health.active_turns));
+        }
+        if health.active_processes > 0 {
+            let unit = if health.active_processes == 1 {
+                "process"
+            } else {
+                "processes"
+            };
+            parts.push(format!("{} {unit}", health.active_processes));
+        }
+        if health.active_subagents > 0 {
+            let unit = if health.active_subagents == 1 {
+                "subagent"
+            } else {
+                "subagents"
+            };
+            parts.push(format!("{} {unit}", health.active_subagents));
+        }
+    } else {
+        parts.push(format!(
+            "idle (auto-exits in {}s)",
+            super::protocol::DAEMON_IDLE_TIMEOUT_SECS
+        ));
+    }
+    if remaining_clients > 0 {
+        let unit = if remaining_clients == 1 {
+            "client"
+        } else {
+            "clients"
+        };
+        parts.push(format!("{remaining_clients} {unit}"));
+    }
+    parts.join(" · ")
 }
 
 async fn wait_for_exit(pid: u32, timeout: Duration) {

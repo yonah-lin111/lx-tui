@@ -163,6 +163,7 @@ fn exit_cleanup_report_formats_empty_and_standalone_summaries() {
             usage: Default::default(),
             resume_session_id: Some("sess-1".to_string()),
             released_items: standalone_footer,
+            daemon_status: Some("running · pid 1234 · port 54321 · 1 active turn".to_string()),
         },
         80,
         false,
@@ -170,6 +171,7 @@ fn exit_cleanup_report_formats_empty_and_standalone_summaries() {
     assert!(rendered.contains("lx v0.1.0"));
     assert!(rendered.contains("Resume    lx chat --session sess-1"));
     assert!(rendered.contains("Released  2 streams · 1 MCP · db flushed"));
+    assert!(rendered.contains("Daemon    running · pid 1234 · port 54321 · 1 active turn"));
 }
 
 #[tokio::test]

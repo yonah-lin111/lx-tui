@@ -182,6 +182,8 @@ pub struct ExitSummaryData {
     pub resume_session_id: Option<String>,
     /// 折叠自 `ExitCleanupReport` 的紧凑释放项（如 `["2 PTY", "web", "db flushed"]`）。
     pub released_items: Vec<String>,
+    /// 本地共享 Daemon 退出时状态摘要（如 `"running · pid 123 · port 456 · idle (auto-exits in 120s)"`）。
+    pub daemon_status: Option<String>,
 }
 
 #[cfg(test)]
