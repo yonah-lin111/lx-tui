@@ -7,13 +7,16 @@
 //! - 零连接且零活跃任务/进程持续空闲 [`DAEMON_IDLE_TIMEOUT_SECS`] 秒后自动退出。
 
 pub mod bus;
+pub mod client;
 pub mod coordinator;
 pub mod discovery;
 pub mod live_state;
 pub mod protocol;
 pub mod server;
+pub mod sse;
 
 pub use bus::{EventFeed, EventSubscription};
+pub use client::DaemonClient;
 pub use coordinator::{CoordinatorError, ResolveAttentionResult, SessionCoordinator};
 pub use discovery::{
     DAEMON_LOCK_FILE_NAME, EnsureOutcome, SERVICE_FILE_NAME, base_url, binary_fingerprint,
@@ -31,3 +34,4 @@ pub use protocol::{
     SessionSnapshotResponse, ShutdownRequest, StartTurnRequest, StartTurnResponse, SteerRequest,
 };
 pub use server::{DaemonServerConfig, RunningServer, run_daemon_server, start_server};
+pub use sse::{DaemonClientEvent, fold_event_batch, replay_after_snapshot, spawn_sse_subscriber};
