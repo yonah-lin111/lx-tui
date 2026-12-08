@@ -584,6 +584,23 @@ pub fn chat_user_text_with(bg: Style) -> Style {
 }
 ```
 
+### 4.3.4 补充迭代：S1 · Flexoki Ink Unified 步骤与系统事件色板（用户目视验收后追加）
+
+用户在实机确认 Flexoki Dark V2 正文后反馈：原 256 色霓虹步骤色（翡翠绿 `#00d787`、霓虹橙 `#ff8700`、亮粉 `#ffafd7`、亮黄参数 `#ffd787`）与 ANSI 亮青 `◆` 系统事件 / 亮红失败 / 亮黄中断过于刺眼。经桌面交互预览 `/Users/yonah/Desktop/lx-step-palette-preview.html` 6 版对照，选定 **S1 · Flexoki Ink Unified**（`◆` 不加粗）：
+
+| 语义角色 | 语义函数 | 旧值 | 新值（S1） | 修饰符 |
+|---|---|---|---|---|
+| 思考展开 `●`/`○` | `chat_step_*_thinking(true)` | `Indexed(218)` `#ffafd7` | `#cf7fa4` | 运行标记 `BOLD` |
+| 思考折叠 `●`/`○` | `chat_step_*_thinking(false)` | `Indexed(182)` `#d7afd7` | `#a36b86` | 运行标记 `BOLD` |
+| 工具完成 `■` / 动词 / `▲` 汇报 | `chat_step_mark_done` / `chat_tool_verb` | `Indexed(42)` `#00d787` | `#6ea680` | 无 |
+| 运行中 `□` / `Plan [>]` / `◇` | `chat_step_mark_alive` / `chat_tool_verb_running` | `Indexed(208)` `#ff8700` | `#d48248` | 标记 `BOLD` |
+| 工具可变参数 | `chat_tool_param()` | `Indexed(222)` `#ffd787` | `#d1b36b` | 无 |
+| `◆` 系统事件完成与 `→` | `chat_system_event()` *(新增)* | `style::accent()` (`Cyan + BOLD`) | `#52a199` | 无（不加粗） |
+| 用户消息 / 置顶行 `> ` 前缀 | `chat_user_prefix_with(bg)` *(新增)* | `style::accent().patch(bg)` | `#52a199` | `BOLD` + `bg` |
+| 成功 / 失败 / 中断 | `agent_ok` / `agent_fail` / `agent_warn` | ANSI `Green`/`Red`/`Yellow + BOLD` | `#6ea680` / `#c95b50` / `#cca13d` | `BOLD` |
+
+> 全局 `style::accent()`（侧栏/标签栏/边框焦点/按钮）与品牌渐变（`LX_PINK` / `LX_SKY_BLUE`）完全不受影响；12 枚 Flexoki 阅读色板与 8 枚 S1 步骤/状态色在 `ui::style::tests::markdown_palette_is_disjoint_from_chat_steps` 中做全量两两不相交锁定。
+
 ---
 
 ## 5. 测试策略与验收标准

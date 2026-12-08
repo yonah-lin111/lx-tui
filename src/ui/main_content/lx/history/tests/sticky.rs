@@ -562,6 +562,18 @@ fn sticky_prompt_plain_text_uses_flexoki_body_fg() {
     };
     let mut buf = Buffer::empty(Rect::new(0, 0, 30, 1));
     render_sticky_prompt(&mut buf, row, &msg);
+    assert_eq!(buf[(0, 0)].symbol(), ">");
+    assert_eq!(
+        Some(buf[(0, 0)].fg),
+        style::chat_system_event().fg,
+        "置顶用户行 `> ` 前缀使用 S1 系统青"
+    );
+    assert!(
+        buf[(0, 0)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
+    assert_eq!(Some(buf[(0, 0)].bg), style::chat_user_bg().bg);
     assert_eq!(buf[(2, 0)].symbol(), "h");
     assert_eq!(
         Some(buf[(2, 0)].fg),

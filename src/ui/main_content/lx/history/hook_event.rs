@@ -34,7 +34,11 @@ fn hook_title_meta(status: HookRunStatus) -> (StepMark, &'static str, Style) {
             style::agent_fail(),
         ),
         HookRunStatus::Stopped => (StepMark::Failed, "Hook stopped", style::agent_fail()),
-        HookRunStatus::Completed => (StepMark::Done, text::LX_HOOK_NOTICE_TITLE, style::accent()),
+        HookRunStatus::Completed => (
+            StepMark::Done,
+            text::LX_HOOK_NOTICE_TITLE,
+            style::chat_system_event(),
+        ),
     }
 }
 
@@ -111,7 +115,7 @@ pub(super) fn build(event: &HookEventView, width: u16, expanded: bool) -> System
 
 /// 将连续多条 Hook 事件合并为一张分组卡片（`◆ Hooks · N calls · total_dur`）。
 ///
-/// 组标题恒为中性 `style::accent()`；组内条目单行紧排 `<Event> · <target> (<source>, <type>, <dur>[, blocked|failed|stopped])`，
+/// 组标题恒为中性 `style::chat_system_event()`；组内条目单行紧排 `<Event> · <target> (<source>, <type>, <dur>[, blocked|failed|stopped])`，
 /// 仅异常条目文字标红/黄、所有连接符保持中性，且仅占 >1 行的条目后插入智能 `│` 分隔行。
 pub(super) fn build_group(
     events: &[&HookEventView],
@@ -152,7 +156,7 @@ pub(super) fn build_group(
         suffix.push_str(&format!(" · {failed_count} failed"));
     }
     let header = vec![
-        Segment::new(format!("{glyph}Hooks"), style::accent()),
+        Segment::new(format!("{glyph}Hooks"), style::chat_system_event()),
         Segment::new(suffix, style::muted()),
     ];
     let header_rows = wrap_spans(&header, usize::from(width)).len();

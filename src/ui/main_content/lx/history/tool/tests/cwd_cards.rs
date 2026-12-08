@@ -106,8 +106,8 @@ fn completed_change_directory_is_one_line_when_collapsed_and_expands_tree() {
         .expect("arrow cell") as u16;
     assert_eq!(
         grid.cell(arrow_x, 1).style,
-        style::accent(),
-        "路径切换箭头 → 使用独立强调色（青色）区别于路径本身"
+        style::chat_system_event(),
+        "路径切换箭头 → 使用 S1 系统青区别于路径本身"
     );
     assert_eq!(grid.cell(5, 2).style, style::muted(), "reason 行保持 muted");
     assert_eq!(
@@ -194,7 +194,7 @@ fn running_failed_and_cancelled_change_directory_states() {
     assert_eq!(filled_lines[0].trim_end(), "■ Change directory · running");
     assert_eq!(filled_lines[1].trim_end(), "  ├─ → ../opencode-v2");
     assert_eq!(filled_lines[2].trim_end(), "  └─ reason: switch target");
-    assert_eq!(filled_grid.cell(5, 1).style, style::accent());
+    assert_eq!(filled_grid.cell(5, 1).style, style::chat_system_event());
     assert_eq!(filled_grid.cell(7, 1).style, style::chat_tool_param());
     assert_eq!(filled_grid.cell(5, 2).style, style::muted());
     assert_eq!(hollow_lines[0].trim_end(), "□ Change directory · running");

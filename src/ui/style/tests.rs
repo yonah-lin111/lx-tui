@@ -203,21 +203,18 @@ fn model_label_style_runs_the_entry_gradient_and_is_bold() {
 
 /// 后台进程"存活"橙色必须与既有色域全部拉得开，且**不复用**其他语义色。
 ///
-/// 橙色是"任务还在后台跑"的专属信号：进程停止即回翡翠绿，所以它必须和绿（结构色）、
-/// 金黄（可变参数）、品红（思考）、天蓝（连接符）都明显不同，否则用户分不出
-/// "还在跑"与"已经停了"。同时不得压暗（dim 只留给只读元信息）。
+/// S1 Flexoki Ink Unified 低眩光调色板：柔琥珀橙 `#d48248` 是"任务还在后台跑"的专属信号，
+/// 进程停止即回鼠尾草绿 `#6ea680`，不得压暗（dim 只留给只读元信息）。
 #[test]
 fn alive_process_yellow_is_distinct_from_every_other_step_color() {
     let orange = chat_step_mark_alive().fg.expect("存活色必须有前景");
-    let Color::Indexed(index) = orange else {
-        panic!("存活色必须取 256 色槽位，实际 {orange:?}");
-    };
     assert_eq!(
-        index, 208,
-        "运行中橙黄固定为 Indexed 208（选色依据见 style.rs）"
+        orange,
+        Color::Rgb(0xd4, 0x82, 0x48),
+        "运行中柔琥珀橙固定为 S1 #d48248，实际 {orange:?}"
     );
 
-    // 动词/状态文字与方块同色系（同一档深黄），只靠字重区分。
+    // 动词/状态文字与方块同色系，只靠字重区分。
     assert_eq!(
         chat_step_label_alive().fg,
         Some(orange),
@@ -225,7 +222,7 @@ fn alive_process_yellow_is_distinct_from_every_other_step_color() {
     );
     assert!(
         chat_step_mark_alive().add_modifier.contains(Modifier::BOLD),
-        "存活方块加粗（与深绿完成态靠字重区分）"
+        "存活方块加粗（与完成态靠字重区分）"
     );
     assert!(
         !chat_step_label_alive()
@@ -243,37 +240,36 @@ fn alive_process_yellow_is_distinct_from_every_other_step_color() {
         );
     }
 
-    // 不能与既有语义色撞车（撞了就分不出"活着"与"做完了/参数/思考"）。
+    // 不能与既有语义色撞车。
     for (label, other) in [
         ("工具绿", chat_step_mark_done().fg),
         ("工具动词绿", chat_tool_verb().fg),
-        ("思考品红", Some(Color::Indexed(218))),
+        ("思考展开粉", chat_step_mark_done_thinking(true).fg),
+        ("思考折叠粉", chat_step_mark_done_thinking(false).fg),
+        ("系统青", chat_system_event().fg),
         ("失败红", agent_fail().fg),
+        ("警告金", agent_warn().fg),
         ("正文暖灰", md_read_body().fg),
     ] {
-        assert_ne!(Some(orange), other, "存活深黄不得与{label}同色");
+        assert_ne!(Some(orange), other, "存活柔琥珀橙不得与{label}同色");
     }
 
-    // 工具参数用浅黄：与存活橙黄同色系但更淡，两者不得撞色。
+    // 工具参数用柔沙黄：与存活柔琥珀橙区分，两者不得撞色。
     assert_eq!(
         chat_tool_param().fg,
-        Some(Color::Indexed(222)),
-        "参数是浅黄（与存活橙黄 {index} 区分）"
+        Some(Color::Rgb(0xd1, 0xb3, 0x6b)),
+        "参数是 S1 柔沙黄 #d1b36b"
     );
 }
 
-/// 工具步骤的配色规则：**运行中橙黄 `Indexed 208`、完成才翡翠绿 `Indexed 42`**，
-/// 不再附带任何行内参数色（参数用终端默认前景），三者都不压暗、不与正文默认前景/边框青撞色。
-///
-/// 用户要求「所有正在运行中的 tool 的方块和 title 统一为黄色，完成才显示绿色」：
-/// 因此不再按工具种类分色（进程卡片 / 文件工具 / 计划卡片共用同一档），
-/// 运行态由 `chat_step_mark_alive` / `chat_step_label_alive` / `chat_tool_verb_running`
-/// 三个 token 表达，完成态仍走原来的绿。
+/// 工具步骤与系统事件/状态色采用 S1 · Flexoki Ink Unified TrueColor 调色板：
+/// 运行中柔琥珀橙 `#d48248`、完成态鼠尾草绿 `#6ea680`、系统事件柔松石青 `#52a199`（无 BOLD）、
+/// 失败 `#c95b50`、警告 `#cca13d`，而 UI 控件强调色 `accent()` 保持 `Color::Cyan + BOLD` 不变。
 #[test]
 fn chat_step_palette_uses_amber_for_running_and_green_when_done() {
-    let running_amber = Color::Indexed(208);
-    let step_green = Color::Indexed(42);
-    let palette = [208u8, 42];
+    let running_amber = Color::Rgb(0xd4, 0x82, 0x48);
+    let step_green = Color::Rgb(0x6e, 0xa6, 0x80);
+    let palette = [running_amber, step_green];
     let chrome = [None, Some(Color::Cyan)];
 
     for (label, style) in [
@@ -284,13 +280,10 @@ fn chat_step_palette_uses_amber_for_running_and_green_when_done() {
         ("动词-运行中", chat_tool_verb_running()),
         ("动词-已完成", chat_tool_verb()),
     ] {
-        let Some(Color::Indexed(index)) = style.fg else {
-            panic!("{label} 必须取品牌槽位，实际 {:?}", style.fg);
+        let Some(fg @ Color::Rgb(..)) = style.fg else {
+            panic!("{label} 必须取 S1 TrueColor RGB，实际 {:?}", style.fg);
         };
-        assert!(
-            palette.contains(&index),
-            "{label} 用了体系之外的槽位 Indexed({index})"
-        );
+        assert!(palette.contains(&fg), "{label} 用了体系之外的颜色 {fg:?}");
         assert!(
             !style.add_modifier.contains(Modifier::DIM),
             "{label} 不得压暗（会与正文/边框标题混同）"
@@ -298,20 +291,20 @@ fn chat_step_palette_uses_amber_for_running_and_green_when_done() {
         assert!(!chrome.contains(&style.fg), "{label} 与正文/边框青撞色");
     }
 
-    // 运行态统一橙黄；完成态统一翡翠绿。
+    // 运行态统一柔琥珀橙；完成态统一鼠尾草绿。
     for style in [
         chat_step_mark_alive(),
         chat_step_label_running(),
         chat_tool_verb_running(),
     ] {
-        assert_eq!(style.fg, Some(running_amber), "运行态统一橙黄");
+        assert_eq!(style.fg, Some(running_amber), "运行态统一柔琥珀橙");
     }
     for style in [
         chat_step_mark_done(),
         chat_step_label_done(),
         chat_tool_verb(),
     ] {
-        assert_eq!(style.fg, Some(step_green), "完成态统一翡翠绿");
+        assert_eq!(style.fg, Some(step_green), "完成态统一鼠尾草绿");
     }
     assert_ne!(
         chat_step_mark_alive().fg,
@@ -327,11 +320,11 @@ fn chat_step_palette_uses_amber_for_running_and_green_when_done() {
         "完成方块不加粗，与运行中区分"
     );
 
-    // 可变参数用浅黄：比运行态琥珀淡一档，常驻、不压暗。
+    // 可变参数用柔沙黄：常驻、不压暗、无下划线。
     assert_eq!(
         chat_tool_param().fg,
-        Some(Color::Indexed(222)),
-        "工具参数是浅黄"
+        Some(Color::Rgb(0xd1, 0xb3, 0x6b)),
+        "工具参数是 S1 柔沙黄 #d1b36b"
     );
     assert!(
         !chat_tool_param()
@@ -339,31 +332,52 @@ fn chat_step_palette_uses_amber_for_running_and_green_when_done() {
             .contains(Modifier::UNDERLINED),
         "工具参数不加下划线"
     );
-    // 只读元信息退回 dim：不占用第三个色相档。
+    // 只读元信息退回 dim。
     assert_eq!(chat_tool_range(), muted(), "行范围退回 dim");
     assert!(
         !chat_tool_range()
             .add_modifier
             .contains(Modifier::UNDERLINED)
     );
+
+    // 系统事件与用户前缀：#52a199（系统事件不加粗；用户前缀加粗并保留消息底色）。
+    let sys = chat_system_event();
+    assert_eq!(sys.fg, Some(Color::Rgb(0x52, 0xa1, 0x99)));
+    assert_eq!(sys.bg, None);
+    assert!(!sys.add_modifier.contains(Modifier::BOLD));
+    assert!(!sys.add_modifier.contains(Modifier::DIM));
+
+    let prefix = chat_user_prefix_with(chat_user_bg());
+    assert_eq!(prefix.fg, Some(Color::Rgb(0x52, 0xa1, 0x99)));
+    assert_eq!(prefix.bg, chat_user_bg().bg);
+    assert!(prefix.add_modifier.contains(Modifier::BOLD));
+
+    // agent_ok / agent_fail / agent_warn：S1 RGB + BOLD。
+    assert_eq!(agent_ok().fg, Some(Color::Rgb(0x6e, 0xa6, 0x80)));
+    assert!(agent_ok().add_modifier.contains(Modifier::BOLD));
+    assert_eq!(agent_fail().fg, Some(Color::Rgb(0xc9, 0x5b, 0x50)));
+    assert!(agent_fail().add_modifier.contains(Modifier::BOLD));
+    assert_eq!(agent_warn().fg, Some(Color::Rgb(0xcc, 0xa1, 0x3d)));
+    assert!(agent_warn().add_modifier.contains(Modifier::BOLD));
+
+    // UI 强调色保持 Cyan + BOLD 完全不动。
+    assert_eq!(accent().fg, Some(Color::Cyan));
+    assert!(accent().add_modifier.contains(Modifier::BOLD));
 }
 
-/// 工具行可变参数：**常驻浅黄**，不随 hover / 展开变色，不铺底色。
-///
-/// 用户要求「工具参数与文件操作工具的 path 用浅一点的黄色，不要 hover 高亮和
-/// 展开高亮」：这一层只有一个常驻档位。
+/// 工具行可变参数：**常驻柔沙黄 `#d1b36b`**，不随 hover / 展开变色，不铺底色。
 #[test]
 fn tool_param_is_a_steady_light_yellow() {
     let style = chat_tool_param();
-    assert_eq!(style.fg, Some(Color::Indexed(222)), "浅黄");
+    assert_eq!(style.fg, Some(Color::Rgb(0xd1, 0xb3, 0x6b)), "S1 柔沙黄");
     assert_eq!(style.bg, None, "参数行不铺底色");
     assert!(
         !style.add_modifier.contains(Modifier::DIM),
-        "参数不压暗（浅黄本身就是常驻标识）"
+        "参数不压暗（柔沙黄本身就是常驻标识）"
     );
     assert!(
         !style.add_modifier.contains(Modifier::UNDERLINED),
-        "只有颜色，不加下划线（连续多行下划线会盖过翡翠绿结构色）"
+        "只有颜色，不加下划线"
     );
 }
 
@@ -674,38 +688,48 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
     }
 }
 
-/// 步骤侧结构色与 markdown 的 Flexoki Dark token **色域不相交**：方块/动词的翡翠绿
-/// （`Indexed 42`）不得出现在任何 markdown token 上，反之亦然。
-///
-/// 这是「工具/思考/步骤方块要区别于 markdown 高亮」的机器可验形式：Flexoki Dark
-/// 阅读 token 全部是 `Color::Rgb`，步骤结构色是单一 `Indexed 42`（+ 运行橙 208），两者永不相交。
+/// 步骤侧 S1 结构色与 markdown 的 Flexoki Dark V2 阅读色板 **100% 不相交**：
+/// 8 枚 S1 步骤/状态色不得出现在任何 markdown 阅读或编辑器 token 上，反之亦然。
 #[test]
 fn markdown_palette_is_disjoint_from_chat_steps() {
     let step_colors = [
         chat_step_mark_running().fg,
         chat_step_mark_done().fg,
+        chat_step_mark_alive().fg,
         chat_step_label_running().fg,
         chat_step_label_done().fg,
         chat_tool_verb().fg,
+        chat_tool_verb_running().fg,
+        chat_tool_param().fg,
+        chat_step_mark_done_thinking(true).fg,
+        chat_step_mark_done_thinking(false).fg,
+        chat_system_event().fg,
+        agent_ok().fg,
+        agent_fail().fg,
+        agent_warn().fg,
     ];
     assert!(
         step_colors
             .iter()
-            .all(|color| matches!(color, Some(Color::Indexed(_)))),
-        "步骤结构色必须是 256 色槽位：{step_colors:?}"
+            .all(|color| matches!(color, Some(Color::Rgb(..)))),
+        "S1 步骤结构色必须全部是 TrueColor RGB：{step_colors:?}"
     );
 
     let markdown_tokens = [
         ("正文", md_read_body()),
-        ("行内代码", md_read_inline_code()),
-        ("关键字", code_keyword()),
-        ("字符串", code_string()),
-        ("数字", code_number()),
-        ("类型名", code_type()),
+        ("粗体", md_read_strong()),
+        ("引用", md_read_quote()),
         ("注释", code_comment()),
+        ("标记/边框", md_read_rule()),
         ("链接文字", md_read_link_text()),
         ("URL", md_read_url()),
-        ("引用", md_read_quote()),
+        ("列表符号", md_read_bullet()),
+        ("行内代码", md_read_inline_code()),
+        ("数字", code_number()),
+        ("标题", md_read_heading_level(1)),
+        ("类型名", code_type()),
+        ("关键字", code_keyword()),
+        ("字符串", code_string()),
         ("任务完成", md_read_task_done()),
         ("任务待办", md_read_task_open()),
         ("提及", markdown_file_mention()),
@@ -713,17 +737,18 @@ fn markdown_palette_is_disjoint_from_chat_steps() {
     for (label, style) in markdown_tokens {
         assert!(
             !step_colors.contains(&style.fg),
-            "markdown 的 {label} 不得复用步骤结构色：{:?}",
+            "markdown 的 {label} 不得复用 S1 步骤结构色：{:?}",
             style.fg
         );
     }
 }
 
-/// 三类步骤（正文 / 思考 / 工具）的配色必须**两两可辨**。
+/// 四类步骤（正文 / 思考 / 工具 / 系统事件）的配色必须**两两可辨**。
 ///
 /// - 正文 = Flexoki 阅读正文暖灰 `#cecdc3`（`md_read_body()`），与正文文字同色；
-/// - 思考 = 品红 218 / 浅粉 182；
-/// - 工具 = 翡翠绿 42。
+/// - 思考 = 折叠柔藕粉 `#a36b86` / 展开玫瑰粉 `#cf7fa4`；
+/// - 工具 = 鼠尾草绿 `#6ea680`；
+/// - 系统事件 = 柔松石青 `#52a199`。
 #[test]
 fn step_roles_use_distinct_colors() {
     let body_fg = md_read_body().fg;
@@ -759,8 +784,7 @@ fn step_roles_use_distinct_colors() {
         "正文方块完成去加粗"
     );
 
-    // 思考：**折叠态浅粉 182**（用户要求「没展开时不要灰色，用浅一点的粉色」）、
-    // 展开亮粉 218；鼠标悬停不再改变颜色。工具：翡翠绿 42。
+    // 思考：折叠态柔藕粉 #a36b86、展开玫瑰粉 #cf7fa4；鼠标悬停不再改变颜色。
     for (label, folded, expanded) in [
         (
             "思考方块",
@@ -783,27 +807,36 @@ fn step_roles_use_distinct_colors() {
             chat_step_label_done_thinking(true),
         ),
     ] {
-        assert_eq!(folded.fg, Some(Color::Indexed(182)), "{label}折叠态用浅粉");
+        assert_eq!(
+            folded.fg,
+            Some(Color::Rgb(0xa3, 0x6b, 0x86)),
+            "{label}折叠态用 S1 柔藕粉 #a36b86"
+        );
         assert_ne!(folded.fg, muted().fg, "{label}折叠态不得退回无色相的灰");
         assert_eq!(
             expanded.fg,
-            Some(Color::Indexed(218)),
-            "{label}展开态升为亮粉"
+            Some(Color::Rgb(0xcf, 0x7f, 0xa4)),
+            "{label}展开态升为 S1 玫瑰粉 #cf7fa4"
         );
     }
     assert_eq!(
         chat_step_mark_running().fg,
-        Some(Color::Indexed(42)),
-        "工具方块用翡翠绿"
+        Some(Color::Rgb(0x6e, 0xa6, 0x80)),
+        "工具方块用 S1 鼠尾草绿 #6ea680"
     );
 
-    // 两个有色角色互不同色，且都不与正文的默认前景重合。
-    let thinking = chat_step_mark_done_thinking(true).fg;
+    // 全部步骤角色互不同色。
+    let thinking_expanded = chat_step_mark_done_thinking(true).fg;
+    let thinking_folded = chat_step_mark_done_thinking(false).fg;
     let tool = chat_step_mark_done().fg;
     let body = chat_step_mark_done_body().fg;
-    assert_ne!(thinking, tool, "思考与工具的方块必须不同色");
-    assert_ne!(body, thinking, "正文与思考的方块必须不同色");
-    assert_ne!(body, tool, "正文与工具的方块必须不同色");
+    let system = chat_system_event().fg;
+    let roles = [body, thinking_folded, thinking_expanded, tool, system];
+    for left in 0..roles.len() {
+        for right in left + 1..roles.len() {
+            assert_ne!(roles[left], roles[right], "步骤角色色不得重叠: {roles:?}");
+        }
+    }
 }
 
 /// loading 的扫描高亮色必须按 `Native Agent` 标签的 4 档渐变循环、且加粗。

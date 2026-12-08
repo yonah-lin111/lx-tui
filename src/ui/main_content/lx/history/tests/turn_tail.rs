@@ -243,8 +243,8 @@ fn recap_card_renders_title_next_and_folds_summary() {
         .iter()
         .position(|line| line.starts_with("◆ Recap"))
         .expect("recap header row") as u16;
-    assert_eq!(buf[(0, header_y)].fg, Color::Cyan);
-    assert!(buf[(0, header_y)].modifier.contains(Modifier::BOLD));
+    assert_eq!(buf[(0, header_y)].fg, Color::Rgb(0x52, 0xa1, 0x99));
+    assert!(!buf[(0, header_y)].modifier.contains(Modifier::BOLD));
     let dot_x = "◆ Recap".chars().count() as u16 + 1;
     assert_eq!(buf[(dot_x, header_y)].fg, Color::Reset);
     assert!(buf[(dot_x, header_y)].modifier.contains(Modifier::DIM));

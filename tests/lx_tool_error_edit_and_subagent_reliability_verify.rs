@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::vte::ansi::{Color as VteColor, NamedColor};
+use alacritty_terminal::vte::ansi::{Color as VteColor, NamedColor, Rgb};
 use lx_tui::chat::agent::AgentRole;
 use lx_tui::db::Database;
 use lx_tui::db::chat::{
@@ -581,14 +581,24 @@ fn tool_names(body: &Value) -> Vec<String> {
 fn is_red(fg: VteColor) -> bool {
     matches!(
         fg,
-        VteColor::Named(NamedColor::Red | NamedColor::BrightRed) | VteColor::Indexed(1 | 9)
+        VteColor::Spec(Rgb {
+            r: 0xc9,
+            g: 0x5b,
+            b: 0x50
+        }) | VteColor::Named(NamedColor::Red | NamedColor::BrightRed)
+            | VteColor::Indexed(1 | 9)
     )
 }
 
 fn is_yellow(fg: VteColor) -> bool {
     matches!(
         fg,
-        VteColor::Named(NamedColor::Yellow | NamedColor::BrightYellow) | VteColor::Indexed(3 | 11)
+        VteColor::Spec(Rgb {
+            r: 0xcc,
+            g: 0xa1,
+            b: 0x3d
+        }) | VteColor::Named(NamedColor::Yellow | NamedColor::BrightYellow)
+            | VteColor::Indexed(3 | 11)
     )
 }
 

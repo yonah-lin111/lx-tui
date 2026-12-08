@@ -2,7 +2,7 @@
 //!
 //! 系统事件步骤卡片（与 [`super::model_switch`] / [`super::rewind`] 共用
 //! [`super::system_event::SystemCard`]）：
-//! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Context compacted · HH:MM`（标题 `accent`，时间 `muted`）；
+//! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Context compacted · HH:MM`（标题 `chat_system_event`，时间 `muted`）；
 //! - 元信息默认可见：`  ├─ gpt-5 · covered sequence 0–7`（report 为 `  ├─ gpt-5`）；
 //! - 正文只有压缩摘要是折叠项：折叠态保留前
 //!   [`super::system_event::CONTENT_PREVIEW_ROWS`] 行 + `… N more lines`，
@@ -35,7 +35,7 @@ pub(super) fn build(
     let header = vec![
         Segment::new(
             format!("{mark}{}", notice_title(notice, count)),
-            style::accent(),
+            style::chat_system_event(),
         ),
         Segment::new(format!(" · {time_label}"), style::muted()),
     ];

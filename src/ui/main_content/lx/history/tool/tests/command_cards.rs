@@ -630,8 +630,8 @@ fn non_zero_exit_keeps_the_tool_color_instead_of_red() {
     let style = mark_style(&call);
     assert_ne!(
         style.fg,
-        Some(ratatui::style::Color::Red),
-        "非零退出不得画成红色失败方块"
+        style::agent_fail().fg,
+        "非零退出不得画成失败红方块"
     );
     // 退出码仍然显示在标题行上（信息不丢）。
     let text = render_row(&call, 100).0;
@@ -641,7 +641,7 @@ fn non_zero_exit_keeps_the_tool_color_instead_of_red() {
 
 #[test]
 fn timeout_still_renders_the_red_failure_mark() {
-    // 真正的失败（超时）必须仍然是红的，不能被上一条放宽掉。
+    // 真正的失败（超时）必须仍然是失败红，不能被上一条放宽掉。
     let mut call = exited_command(1, ToolStatus::Failed, Some("Timed out"));
     let Some(ToolDetailView::Command(view)) = call.detail.as_deref_mut() else {
         panic!("expected command view");
@@ -650,8 +650,8 @@ fn timeout_still_renders_the_red_failure_mark() {
     let style = mark_style(&call);
     assert_eq!(
         style.fg,
-        Some(ratatui::style::Color::Red),
-        "超时仍必须是红色"
+        Some(ratatui::style::Color::Rgb(0xc9, 0x5b, 0x50)),
+        "超时仍必须是 S1 柔珊瑚红 #c95b50"
     );
 }
 

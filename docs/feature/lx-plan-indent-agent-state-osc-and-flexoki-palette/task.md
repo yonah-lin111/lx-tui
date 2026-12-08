@@ -176,3 +176,12 @@
      cargo test
      ```
   4. 同步回写本 `design.md` 与 `task.md` 的完成状态（并告知用户通过 `cargo run` 交互确认 TUI 外观与后台面板状态效果）。
+
+---
+
+## Phase 5（补充迭代）：S1 · Flexoki Ink Unified 思考 / 工具 / `◆` 系统事件低眩光色板
+
+### Task 5.1：落地 S1 步骤与系统事件色板并更新全量测试与规范
+- **目标文件**：`src/ui/style/lx.rs`、`src/ui/style.rs`、`src/ui/style/tests.rs`、`src/ui/main_content/lx/history/{mod,compact,model_switch,permission_switch,cwd_switch,rewind,recap,hook_event,usage,paint,sticky,tool/cwd}.rs` 及对应单测、`tests/lx_plan_indent_agent_state_osc_and_flexoki_palette_verify.rs`、`tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`、`docs/standards/{tui-design-requirements.md,lx-message-block-display.md}`、`docs/feature/.../{design.md,verification.md}`
+- **完成状态**：**已完成并通过校验**（`fmt` / `clippy` / `ui::` 2109 passed / `lx_tool_summary` 11 passed / 新 PTY E2E 5/5 passed / 旧工具错误 PTY E2E 8/8 passed，所有生产文件 ≤ 1000 行，并重新构建 `./target/debug/lx` 与 `./target/debug/lxc`）。
+

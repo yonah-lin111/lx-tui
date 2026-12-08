@@ -359,7 +359,7 @@ pub(crate) fn render_sticky_prompt_with_style(
         content.x,
         row.rect.y,
         USER_PREFIX,
-        style::accent().patch(bg),
+        style::chat_user_prefix_with(bg),
         content.right(),
     );
     let remaining = usize::from(content.right().saturating_sub(x));

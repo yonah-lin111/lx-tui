@@ -2,7 +2,7 @@
 //!
 //! 系统事件步骤卡片（与 [`super::compact`] / [`super::model_switch`] / [`super::rewind`] 共用
 //! [`super::system_event::SystemCard`]）：
-//! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Permission switched · HH:MM`（标题 `accent`，时间 `muted`）；
+//! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Permission switched · HH:MM`（标题 `chat_system_event`，时间 `muted`）；
 //! - 元信息默认可见：去重合并为单行 `<from> → <to>`（如 `Read Only → Full Access`）；
 //! - 正文为注入的 `<system-update>` 文本（折叠 / 展开同工具输出与模型切换卡片）。
 
@@ -23,13 +23,13 @@ fn transition_node(slice: &[PermissionSwitchNoticeView]) -> Option<Node> {
     let to = last.to_short_label().trim();
     if from.is_empty() {
         Some(Node::new(vec![
-            Segment::new("→ ", style::accent()),
+            Segment::new("→ ", style::chat_system_event()),
             Segment::new(to, style::muted()),
         ]))
     } else {
         Some(Node::new(vec![
             Segment::new(from, style::muted()),
-            Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::accent()),
+            Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::chat_system_event()),
             Segment::new(to, style::muted()),
         ]))
     }
@@ -52,7 +52,7 @@ pub(super) fn build(
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let mut header = vec![Segment::new(
         format!("{mark}{}", title(slice.len())),
-        style::accent(),
+        style::chat_system_event(),
     )];
     if let Some(last) = slice.last() {
         let time_label = crate::platform::local_time_label(last.created_at_ms);

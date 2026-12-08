@@ -96,7 +96,10 @@ fn permission_switch_coalesces_chain_and_toggles_prompt_preview() {
         .iter()
         .position(|line| line.starts_with("◆ Permission switched"))
         .expect("header row") as u16;
-    assert_eq!(grid.cell(area.x, area.y + header_y).style, style::accent());
+    assert_eq!(
+        grid.cell(area.x, area.y + header_y).style,
+        style::chat_system_event()
+    );
     let dot_x = area.x + "◆ Permission switched".chars().count() as u16 + 1;
     assert_eq!(grid.cell(dot_x, area.y + header_y).style, style::muted());
     assert_eq!(

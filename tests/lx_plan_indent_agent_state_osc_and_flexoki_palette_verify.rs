@@ -63,6 +63,14 @@ const FLEXOKI_STRING: Rgb = rgb(0x7d, 0xb8, 0xae);
 const FLEXOKI_TASK_DONE: Rgb = rgb(0x87, 0x9a, 0x39);
 const FLEXOKI_TASK_OPEN: Rgb = rgb(0xd0, 0xa2, 0x15);
 
+// S1 · Flexoki Ink Unified step & status tokens
+const S1_GREEN: Rgb = rgb(0x6e, 0xa6, 0x80);
+const S1_AMBER: Rgb = rgb(0xd4, 0x82, 0x48);
+const S1_PARAM_YELLOW: Rgb = rgb(0xd1, 0xb3, 0x6b);
+const S1_THINKING_EXPANDED: Rgb = rgb(0xcf, 0x7f, 0xa4);
+const S1_THINKING_FOLDED: Rgb = rgb(0xa3, 0x6b, 0x86);
+const S1_SYSTEM: Rgb = rgb(0x52, 0xa1, 0x99);
+
 struct IsolatedEnv {
     root: PathBuf,
     home: PathBuf,
@@ -843,11 +851,13 @@ fn v4_pty_plan_hanging_indent_word_wrap_snapshot_and_narrow_fallback() {
         assert_eq!(first_non_ws, body_start_col, "{line:?}");
     }
 
-    let amber = VteColor::Indexed(208);
+    let amber = VteColor::Spec(S1_AMBER);
     let body = VteColor::Spec(FLEXOKI_BODY);
     let check_col = |row: u16, needle: &str, fg: VteColor| {
         assert_all_fg(&app.span_cells_on_row(row, needle), fg, needle);
     };
+    let (plan_hdr_row, _, _) = app.span_cells("■ Plan");
+    check_col(plan_hdr_row, "■ Plan", VteColor::Spec(S1_GREEN));
     assert!(screen.contains("Esc LIFO"), "{screen}");
     let (esc_row, _, esc_cells) = app.span_cells("Esc");
     assert_all_fg(&esc_cells, amber, "Esc in [>] step");
@@ -1073,8 +1083,10 @@ fn v6_pty_osc_lx_state_blocked_on_ask_tool_and_legacy_fallback() {
 fn v7_pty_flexoki_dark_v2_truecolor_cells_and_isolation() {
     let env = IsolatedEnv::new("v7-flexoki");
     std::fs::write(env.ws.join("demo.txt"), "hello flexoki\n").expect("seed demo.txt");
+    std::fs::create_dir_all(env.ws.join("subdir")).expect("create subdir");
 
     let md_reply = concat!(
+        "<think>thinkStepBody</think>",
         "# FlexokiTitle\n\n",
         "plainBody **strongWord** *italWord* *outItal **innerBold*** `codeTok` [docLink](https://example.com)\n\n",
         "- bulletItem\n",
@@ -1102,10 +1114,10 @@ fn v7_pty_flexoki_dark_v2_truecolor_cells_and_isolation() {
     env.write_ai_config("mock", "mock-1", &mock.base_url);
 
     let sid = env.seed_exec_session("USER_PROMPT_TOKEN");
-    let app = PtyApp::spawn_session(&env, &sid, 110, 46);
+    let app = PtyApp::spawn_session(&env, &sid, 110, 52);
     for needle in [
         "USER_PROMPT_TOKEN",
-        "Read 1 file",
+        "read 1 file",
         "FlexokiTitle",
         "cellVal",
         "// note",
@@ -1113,13 +1125,53 @@ fn v7_pty_flexoki_dark_v2_truecolor_cells_and_isolation() {
         app.must_wait(needle);
     }
 
-    // Expand Read summary group to verify emerald Indexed(42) isolation.
-    app.click("Read 1 file");
+    // Expand summary group to verify S1 Read (#6ea680), param (#d1b36b), and folded Thinking (#a36b86).
+    app.click("read 1 file");
     app.must_wait("■ Read");
+    app.must_wait("● Thought");
     assert_all_fg(
         &app.span_cells("■ Read").2,
-        VteColor::Indexed(42),
-        "Read 42",
+        VteColor::Spec(S1_GREEN),
+        "Read S1 green #6ea680",
+    );
+    assert_all_fg(
+        &app.span_cells("demo.txt").2,
+        VteColor::Spec(S1_PARAM_YELLOW),
+        "Read path S1 yellow #d1b36b",
+    );
+    let (thought_row, _, thought_folded_cells) = app.span_cells("● Thought");
+    assert_fg_flags(
+        &thought_folded_cells[..1],
+        VteColor::Spec(S1_THINKING_FOLDED),
+        Flags::empty(),
+        Flags::BOLD,
+        "folded ● S1 #a36b86",
+    );
+    assert_fg_flags(
+        &thought_folded_cells[2..],
+        VteColor::Spec(S1_THINKING_FOLDED),
+        Flags::empty(),
+        Flags::BOLD,
+        "folded Thought S1 #a36b86",
+    );
+
+    // Click `● Thought` to expand and verify S1 expanded thinking color (#cf7fa4).
+    app.click("● Thought");
+    app.must_wait("thinkStepBody");
+    let thought_expanded_cells = app.span_cells_on_row(thought_row, "● Thought");
+    assert_fg_flags(
+        &thought_expanded_cells[..1],
+        VteColor::Spec(S1_THINKING_EXPANDED),
+        Flags::empty(),
+        Flags::BOLD,
+        "expanded ● S1 #cf7fa4",
+    );
+    assert_fg_flags(
+        &thought_expanded_cells[2..],
+        VteColor::Spec(S1_THINKING_EXPANDED),
+        Flags::empty(),
+        Flags::BOLD,
+        "expanded Thought S1 #cf7fa4",
     );
 
     let check_fg = |row: u16, needle: &str, col: Rgb| {
@@ -1139,8 +1191,17 @@ fn v7_pty_flexoki_dark_v2_truecolor_cells_and_isolation() {
         );
     };
 
-    // User message plain text: #cecdc3 on Indexed(236).
-    let (_, _, user_cells) = app.span_cells("USER_PROMPT_TOKEN");
+    // User message `> ` prefix (#52a199 + BOLD) + plain text (#cecdc3) on Indexed(236).
+    let (user_row, _, user_cells) = app.span_cells("USER_PROMPT_TOKEN");
+    let user_prefix_cells = app.span_cells_on_row(user_row, "> ");
+    assert_fg_flags(
+        &user_prefix_cells[..1],
+        VteColor::Spec(S1_SYSTEM),
+        Flags::BOLD,
+        Flags::empty(),
+        "user > prefix S1 #52a199 + BOLD",
+    );
+    assert_eq!(user_prefix_cells[0].bg, VteColor::Indexed(236));
     assert_all_fg(&user_cells, VteColor::Spec(FLEXOKI_BODY), "user prompt fg");
     for cell in &user_cells {
         assert_eq!(cell.bg, VteColor::Indexed(236), "col {}", cell.col);
@@ -1251,6 +1312,30 @@ fn v7_pty_flexoki_dark_v2_truecolor_cells_and_isolation() {
     check_fg(code_row, "\"hi\"", FLEXOKI_STRING);
     check_fg(code_row, "42", FLEXOKI_CONSTANT);
     check_fg(code_row, "// note", FLEXOKI_COMMENT);
+
+    // System event `◆ Working directory` (#52a199, NO BOLD) + `→` arrow (#52a199).
+    app.send(b"/cd subdir\r");
+    let cd_toast = lx_tui::ui::text::cwd_switched_toast("~/ws/subdir");
+    app.must_wait(&cd_toast);
+    app.must_wait("◆ Working directory");
+    app.must_until("cd toast cleared", |s| !s.contains(&cd_toast));
+    let (sys_row, _, sys_cells) = app.span_cells("◆ Working directory");
+    assert_fg_flags(
+        &sys_cells,
+        VteColor::Spec(S1_SYSTEM),
+        Flags::empty(),
+        Flags::BOLD | Flags::DIM,
+        "◆ Working directory S1 #52a199 (NO BOLD)",
+    );
+    let (arrow_row, _, arrow_cells) = app.span_cells(" → ");
+    assert!(arrow_row > sys_row);
+    assert_fg_flags(
+        &arrow_cells,
+        VteColor::Spec(S1_SYSTEM),
+        Flags::empty(),
+        Flags::BOLD,
+        "◆ Working directory arrow S1 #52a199",
+    );
 
     // Editor markdown highlight isolation: `# EditorHead` uses ANSI Yellow, NOT Flexoki RGB.
     app.send(b"# EditorHead");

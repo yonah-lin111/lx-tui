@@ -649,7 +649,7 @@ fn draw_user_text(
         };
         grid.background_row(rect.x, y, rect.width, bg);
         if offset == 0 {
-            grid.put(rect.x, y, USER_PREFIX, style::accent().patch(bg));
+            grid.put(rect.x, y, USER_PREFIX, style::chat_user_prefix_with(bg));
         }
         let mut cx = rect.x.saturating_add(USER_INDENT);
         for span in &line.spans {

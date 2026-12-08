@@ -202,3 +202,20 @@
   - `blocked_subagents = 1` → `Blocked` → 左侧渲染黄实心 `●`（`Color::Yellow + BOLD`）；
   - `main_stopped = true && running_subagents = 1` → `Idle` → 左侧渲染弱化空心 `○`（`Color::Reset + DIM`）。
 - **实测结果**：**通过**（`test v8_full_agent_state_matrix_and_left_panel_buffer_render ... ok`；5 项 E2E 测试总计 `5 passed, 0 failed`，耗时 `2.31s`）。
+
+### V9 补充迭代复测：S1 · Flexoki Ink Unified 步骤与系统事件色板
+- **输入内容**：选定方案 S1（思考 `#cf7fa4`/`#a36b86`、工具完成/汇报 `#6ea680`、运行中/Plan `[>]` `#d48248`、工具参数 `#d1b36b`、`◆` 系统事件 `#52a199` 不加粗、用户 `> ` `#52a199 + BOLD`、成功/失败/中断 `#6ea680`/`#c95b50`/`#cca13d`）；在 `v7` 中额外触发 `/cd subdir` 生成 `◆ Working directory` 系统事件与思考块折叠/展开交互。
+- **验证步骤**：
+  1. `rtk cargo fmt --check`
+  2. `rtk cargo clippy --all-targets -- -D warnings`
+  3. `rtk cargo test --lib ui::` & `rtk cargo test --lib event::tests::lx_tool_summary`
+  4. `rtk cargo test --test lx_plan_indent_agent_state_osc_and_flexoki_palette_verify`
+  5. `rtk cargo test --test lx_tool_error_edit_and_subagent_reliability_verify`
+- **期望结果**：
+  - 全部 12 枚 Flexoki 阅读色板与 8 枚 S1 步骤/状态色在 `markdown_palette_is_disjoint_from_chat_steps` 中两两不相交；
+  - 全局 `style::accent()` 与编辑器 ANSI 色板完全不变；
+  - `v4` 校验 `■ Plan` `#6ea680` 与 `[>]` `#d48248`；`v7` 校验用户 `> ` `#52a199 + BOLD`、`■ Read` `#6ea680`、`demo.txt` `#d1b36b`、折叠/展开 `● Thought` `#a36b86`/`#cf7fa4` 及 `/cd subdir` 触发的 `◆ Working directory` 与 `→` `#52a199`（无 `BOLD`）；
+  - 上述全套检查与测试 0 失败。
+- **实测结果**：**通过**（`fmt` 0 diff、`clippy` 0 errors、`ui::` 2109 passed、`lx_tool_summary` 11 passed、`lx_plan_indent_agent_state_osc_and_flexoki_palette_verify` 5/5 passed、`lx_tool_error_edit_and_subagent_reliability_verify` 8/8 passed）。
+
+

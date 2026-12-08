@@ -14,8 +14,8 @@ pub mod lx;
 pub mod markdown;
 pub mod todo;
 
-pub use lx::chat_user_text_with;
 pub use lx::*;
+pub use lx::{chat_system_event, chat_user_prefix_with, chat_user_text_with};
 pub use markdown::md_read_body;
 pub use markdown::*;
 pub use todo::*;
@@ -322,22 +322,24 @@ pub fn agent_status(state: AgentState) -> Style {
     }
 }
 
-/// Agent 步骤状态标记：成功绿实心、失败/中断红实心、进行中次要信息（与 `agent_status` 同色系）。
+/// Agent 步骤状态标记：成功鼠尾草绿 `#6ea680` 加粗、失败柔珊瑚红 `#c95b50` 加粗、警告柔琥珀金 `#cca13d` 加粗。
 pub fn agent_ok() -> Style {
     Style::default()
-        .fg(Color::Green)
+        .fg(Color::Rgb(0x6e, 0xa6, 0x80))
         .add_modifier(Modifier::BOLD)
 }
 
-/// Agent 步骤失败/中断标记（Red 加粗）。
+/// Agent 步骤失败/中断标记（Flexoki 柔珊瑚红 `#c95b50` 加粗）。
 pub fn agent_fail() -> Style {
-    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+    Style::default()
+        .fg(Color::Rgb(0xc9, 0x5b, 0x50))
+        .add_modifier(Modifier::BOLD)
 }
 
-/// Agent 通知的警告标记（Yellow 加粗）：本轮未完成等需要留意、但非失败的情况。
+/// Agent 通知的警告标记（Flexoki 柔琥珀金 `#cca13d` 加粗）：本轮未完成等需要留意、但非失败的情况。
 pub fn agent_warn() -> Style {
     Style::default()
-        .fg(Color::Yellow)
+        .fg(Color::Rgb(0xcc, 0xa1, 0x3d))
         .add_modifier(Modifier::BOLD)
 }
 

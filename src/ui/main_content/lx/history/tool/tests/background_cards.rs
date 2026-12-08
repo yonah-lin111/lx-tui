@@ -6,7 +6,6 @@
 //!    现在输出只保留受控预览：运行中给实时尾部 + 打开面板的引导，终态给首尾预览。
 
 use ratatui::layout::Rect;
-use ratatui::style::Color;
 
 use super::folds;
 use crate::app::state::{
@@ -454,7 +453,7 @@ fn stopped_card_keeps_the_green_exit_code_label() {
     assert!(text.contains("(exit 0)"), "终态显示退出码：{text}");
     let mark = render_grid(&call, 70).cell(0, 0).style;
     assert_eq!(mark.fg, style::chat_step_mark_done().fg, "终态为绿");
-    assert_ne!(mark.fg, Some(Color::Red), "正常退出不得画红");
+    assert_ne!(mark.fg, style::agent_fail().fg, "正常退出不得画红");
 }
 
 // ===== review 回归：计划卡片配色与行数口径 =====

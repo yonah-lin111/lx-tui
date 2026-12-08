@@ -116,7 +116,7 @@ fn body_nodes(call: &ToolCallView, width: u16) -> Vec<Node> {
         if view.changed {
             nodes.push(Node::new(vec![
                 Segment::new(abbreviate_str(&view.from), style::chat_tool_param()),
-                Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::accent()),
+                Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::chat_system_event()),
                 Segment::new(abbreviate_str(&view.to), style::chat_tool_param()),
             ]));
         } else {
@@ -147,7 +147,7 @@ fn body_nodes(call: &ToolCallView, width: u16) -> Vec<Node> {
         nodes.push(Node::new(vec![
             Segment::new(
                 format!("{} ", text::agent::FILE_DIFF_MOVE_SEP.trim()),
-                style::accent(),
+                style::chat_system_event(),
             ),
             Segment::new(target, style::chat_tool_param()),
         ]));

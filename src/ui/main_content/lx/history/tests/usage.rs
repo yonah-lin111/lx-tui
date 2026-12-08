@@ -946,10 +946,10 @@ fn usage_header_shows_time_without_duplicate_cost_and_keeps_neutral_connectors()
         "header must not repeat cost: {header_line:?}"
     );
 
-    // `◆ Usage` uses accent(); ` · HH:MM` uses muted().
-    assert_eq!(buf[(0, header_y)].fg, Color::Cyan);
-    assert!(buf[(0, header_y)].modifier.contains(Modifier::BOLD));
-    assert_eq!(buf[(2, header_y)].fg, Color::Cyan);
+    // `◆ Usage` uses chat_system_event() (S1 teal, no BOLD); ` · HH:MM` uses muted().
+    assert_eq!(buf[(0, header_y)].fg, Color::Rgb(0x52, 0xa1, 0x99));
+    assert!(!buf[(0, header_y)].modifier.contains(Modifier::BOLD));
+    assert_eq!(buf[(2, header_y)].fg, Color::Rgb(0x52, 0xa1, 0x99));
     let dot_x = u16::try_from(unicode_width::UnicodeWidthStr::width(
         &header_line[..header_line.find('·').expect("separator dot")],
     ))

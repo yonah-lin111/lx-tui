@@ -3,7 +3,7 @@
 //! 纯渲染：只读 `Lx`，只写 lx 页网格；命中几何（thinking 头部矩形）由
 //! 同一布局函数提供，渲染与命中不漂移。
 //!
-//! - 用户消息：`> ` 前缀（占用整块底色，图标用输入框同款强调色）+ 整块浅底色
+//! - 用户消息：`> ` 前缀（占用整块底色，使用系统事件强调色加粗）+ 整块浅底色
 //!   （`style::chat_user_bg`），正文按显示列软换行。
 //! - assistant 消息：每个步骤（思考 / 工具调用 / 正文块）首行以左侧状态标记起头
 //!   （见 [`StepMark`]：文字数据用圆点 `●`/`○`、工具调用用方块 `■`/`□`、系统事件用
@@ -108,12 +108,12 @@ pub(super) const SCROLLBAR_COLUMNS: u16 = crate::tiling::LX_HISTORY_SCROLLBAR;
 /// 是另一种状态）。
 ///
 /// **颜色由「角色」决定，不只看状态**（用户要求区分四类步骤）：
-/// - [`StepKind::Body`]（正文块）：**终端默认前景**——圆点跟正文同色，不额外抢眼；
-/// - [`StepKind::Thinking`]（思考块）：折叠浅粉 `Indexed 182`、展开亮粉 `Indexed 218`
+/// - [`StepKind::Body`]（正文块）：**Flexoki 正文暖灰** `#cecdc3`——圆点跟正文同色，不额外抢眼；
+/// - [`StepKind::Thinking`]（思考块）：折叠柔藕粉 `#a36b86`、展开玫瑰粉 `#cf7fa4`
 ///   （鼠标悬停不改变颜色）；
-/// - [`StepKind::Tool`]（工具调用）：翡翠绿 `Indexed 42`；
+/// - [`StepKind::Tool`]（工具调用）：鼠尾草绿 `#6ea680`；
 /// - [`StepKind::Report`]（子 agent 汇报）：沿用工具档颜色，仅字形改为上三角；
-/// - [`StepKind::System`]（系统事件）：完成态 accent、运行中橙黄，字形为菱形。
+/// - [`StepKind::System`]（系统事件）：完成态柔松石青 `#52a199`、运行中柔琥珀橙，字形为菱形。
 ///
 /// 失败 / 中断是**跨角色的语义状态**，一律覆盖角色色（红 / 黄），保证「出问题了」
 /// 比「是哪类步骤」更先被看到；取消不是错误，沿用角色色，只由详情行的 `cancelled` 说明。
@@ -225,7 +225,7 @@ impl StepKind {
             Self::Body => style::chat_step_mark_done_body(),
             Self::Thinking => style::chat_step_mark_done_thinking(expanded),
             Self::Tool | Self::Report => style::chat_step_mark_done(),
-            Self::System => style::accent(),
+            Self::System => style::chat_system_event(),
         }
     }
 
@@ -239,7 +239,7 @@ impl StepKind {
             (Self::Tool | Self::Report, true) => style::chat_step_label_running(),
             (Self::Tool | Self::Report, false) => style::chat_step_label_done(),
             (Self::System, true) => style::chat_tool_verb_running(),
-            (Self::System, false) => style::accent(),
+            (Self::System, false) => style::chat_system_event(),
         }
     }
 }

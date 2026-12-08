@@ -27,7 +27,10 @@ pub(super) fn build(card: &MessageUsageCardView, width: u16, expanded: bool) -> 
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let time_label = crate::platform::local_time_label(card.created_at_ms);
     let header = vec![
-        Segment::new(format!("{mark}{}", text::LX_USAGE_TITLE), style::accent()),
+        Segment::new(
+            format!("{mark}{}", text::LX_USAGE_TITLE),
+            style::chat_system_event(),
+        ),
         Segment::new(format!(" · {time_label}"), style::muted()),
     ];
 
