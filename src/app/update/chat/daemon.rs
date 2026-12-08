@@ -88,12 +88,19 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             local_generation: _,
             session_id,
             daemon_generation,
+            user_message_id,
+            user_text,
             assistant_message_id,
+            assistant_sequence,
+            title,
         } => {
             let Some(target) = state.pane_mut_anywhere(pane) else {
                 return false;
             };
             target.lx.chat.session_id = Some(session_id.clone());
+            if target.lx.chat.session_title.is_none() && !title.trim().is_empty() {
+                target.lx.chat.session_title = Some(title);
+            }
             target.lx.chat.request = RequestState::Streaming {
                 key: RequestKey {
                     pane,
@@ -108,13 +115,15 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             }
             // 清空草稿（与本地 `on_turn_committed` 保持一致）。
             target.lx.clear();
-            ensure_streaming_assistant_message(
+            let _ = ensure_turn_messages_ordered(
                 &mut target.lx.chat.messages,
+                &user_message_id,
+                &user_text,
                 &assistant_message_id,
-                0,
+                assistant_sequence,
                 None,
             );
-            // 拉一次权威快照补齐在 `session_id` 绑定前到达的早期用户消息与增量。
+            // 拉一次权威快照补齐在 `session_id` 绑定前到达的早期增量。
             state.effects.push(Effect::RequestDaemonSessionSnapshot {
                 pane: Some(pane),
                 session_id,
@@ -162,24 +171,14 @@ pub fn attach_live_turn_snapshot(
     };
     target.lx.chat.status.streaming = true;
     target.lx.chat.turn_started_at_ms = Some(live.started_at_ms);
-
-    if !live.user_message_id.is_empty()
-        && !target
-            .lx
-            .chat
-            .messages
-            .iter()
-            .any(|m| m.id == live.user_message_id)
-    {
-        target.lx.chat.messages.push(user_message_view(
-            live.user_message_id.clone(),
-            live.assistant_sequence.saturating_sub(1),
-            live.user_text.clone(),
-        ));
+    if target.lx.chat.session_title.is_none() && !live.title.trim().is_empty() {
+        target.lx.chat.session_title = Some(live.title.clone());
     }
 
-    let msg = ensure_streaming_assistant_message(
+    let msg = ensure_turn_messages_ordered(
         &mut target.lx.chat.messages,
+        &live.user_message_id,
+        &live.user_text,
         &live.assistant_message_id,
         live.assistant_sequence,
         live.model.as_ref().map(|m| m.model.clone()),
@@ -239,7 +238,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 SessionActivitySummary {
                     session_id: session_id.clone(),
                     workspace,
-                    title,
+                    title: title.clone(),
                     status: SessionRunStatus::Running,
                     generation,
                     started_at_ms,
@@ -248,22 +247,13 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             );
             for pane in panes_bound_to_session(state, &session_id) {
                 if let Some(target) = state.pane_mut_anywhere(pane) {
-                    if !user_message_id.is_empty()
-                        && !target
-                            .lx
-                            .chat
-                            .messages
-                            .iter()
-                            .any(|m| m.id == user_message_id)
-                    {
-                        target.lx.chat.messages.push(user_message_view(
-                            user_message_id.clone(),
-                            assistant_sequence.saturating_sub(1),
-                            user_text.clone(),
-                        ));
+                    if target.lx.chat.session_title.is_none() && !title.trim().is_empty() {
+                        target.lx.chat.session_title = Some(title.clone());
                     }
-                    ensure_streaming_assistant_message(
+                    let _ = ensure_turn_messages_ordered(
                         &mut target.lx.chat.messages,
+                        &user_message_id,
+                        &user_text,
                         &assistant_message_id,
                         assistant_sequence,
                         model.as_ref().map(|m| m.model.clone()),
@@ -308,6 +298,9 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         0,
                         None,
                     );
+                    if part_kind == PartKind::Text {
+                        close_prior_open_reasoning(&mut msg.steps, position, env.timestamp_ms);
+                    }
                     if let Some(existing) = msg.steps.iter_mut().find_map(|step| match step {
                         AssistantStepView::Part { position: p, part }
                             if *p == position && part.kind == part_kind =>
@@ -367,6 +360,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         0,
                         None,
                     );
+                    close_prior_open_reasoning(&mut msg.steps, tool.position, env.timestamp_ms);
                     let view = live_tool_to_view(&tool);
                     if let Some(existing) = msg.steps.iter_mut().find_map(|step| match step {
                         AssistantStepView::Tool { call, .. } if call.call_id == view.call_id => {
@@ -636,6 +630,95 @@ fn show_active_lx_notice(state: &mut AppState, kind: ToastKind, message: String)
     }
 }
 
+/// 确保本轮 `user` 与 `assistant` 消息严格按时间线顺序排列（`user` 恒在 `assistant` 之前），
+/// 防止 `TurnSubmitted` / `PartDelta` 先于快照到达时把用户消息追加到助手消息下方。
+fn ensure_turn_messages_ordered<'a>(
+    messages: &'a mut Vec<ChatMessageView>,
+    user_message_id: &str,
+    user_text: &str,
+    assistant_id: &str,
+    assistant_sequence: i64,
+    model_label: Option<String>,
+) -> &'a mut ChatMessageView {
+    let asst_seq = if assistant_sequence > 0 {
+        assistant_sequence
+    } else {
+        messages
+            .iter()
+            .filter(|m| m.id != assistant_id && m.id != user_message_id)
+            .map(|m| m.sequence)
+            .max()
+            .map(|s| s + 2)
+            .unwrap_or(1)
+    };
+    let user_seq = asst_seq.saturating_sub(1);
+
+    if !user_message_id.is_empty() {
+        if let Some(existing_user) = messages.iter_mut().find(|m| m.id == user_message_id) {
+            existing_user.sequence = user_seq;
+        } else {
+            let user_msg =
+                user_message_view(user_message_id.to_string(), user_seq, user_text.to_string());
+            // 若 assistant 消息已先占位，直接插在其前面，绝不 push 到末尾。
+            if let Some(asst_idx) = messages.iter().position(|m| m.id == assistant_id) {
+                messages.insert(asst_idx, user_msg);
+            } else {
+                messages.push(user_msg);
+            }
+        }
+    }
+
+    if let Some(existing_asst) = messages.iter_mut().find(|m| m.id == assistant_id) {
+        existing_asst.sequence = asst_seq;
+        if existing_asst.model_label.is_none() && model_label.is_some() {
+            existing_asst.model_label = model_label;
+        }
+    } else {
+        let turn_index = messages.last().map(|m| m.turn_index).unwrap_or(0);
+        messages.push(ChatMessageView {
+            id: assistant_id.to_string(),
+            sequence: asst_seq,
+            kind: "chat".into(),
+            role: "assistant".into(),
+            status: "streaming".into(),
+            turn_index,
+            shell: None,
+            steps: Vec::new(),
+            model_label,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_context: None,
+        });
+    }
+
+    messages.sort_by_key(|m| (m.sequence, if m.role == "user" { 0u8 } else { 1u8 }));
+    let idx = messages
+        .iter()
+        .position(|m| m.id == assistant_id)
+        .unwrap_or_else(|| messages.len().saturating_sub(1));
+    &mut messages[idx]
+}
+
+/// 当后续正文或工具步骤开始时，自动封闭其前面尚未标记完成时刻的思考块（避免 `○ Thinking` 永久空心）。
+fn close_prior_open_reasoning(steps: &mut [AssistantStepView], before_position: i64, now_ms: i64) {
+    for step in steps.iter_mut() {
+        if let AssistantStepView::Part { position, part } = step
+            && *position < before_position
+            && part.kind == PartKind::Reasoning
+            && part.completed_at_ms.is_none()
+        {
+            part.completed_at_ms = Some(part.ended_at_ms.unwrap_or(now_ms));
+        }
+    }
+}
+
 fn ensure_streaming_assistant_message<'a>(
     messages: &'a mut Vec<ChatMessageView>,
     assistant_id: &str,
@@ -714,13 +797,19 @@ fn live_tool_to_view(tool: &crate::daemon::LiveToolSnapshot) -> ToolCallView {
         "input_streaming" => ToolStatus::InputStreaming,
         other => ToolStatus::from_stored(other).unwrap_or(ToolStatus::Running),
     };
+    let summary = (!tool.arguments_json.is_empty() || tool.result_json.is_some()).then(|| {
+        Box::new(
+            crate::app::state::ToolSummary::from_arguments(&tool.arguments_json)
+                .absorb_result_json(tool.result_json.as_deref()),
+        )
+    });
     ToolCallView {
         call_id: tool.call_id.clone(),
         name: tool.name.clone(),
         position: tool.position,
         arguments_json: tool.arguments_json.clone(),
         status,
-        summary: None,
+        summary,
         error: tool.error.clone(),
         result_json: tool.result_json.clone(),
         detail: None,

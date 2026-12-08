@@ -165,6 +165,7 @@ impl LiveTurnBuffer {
             assistant_sequence: self.assistant_sequence,
             user_message_id: self.user_message_id.clone(),
             user_text: self.user_text.clone(),
+            title: self.title.clone(),
             model: self.model.clone(),
             started_at_ms: self.started_at_ms,
             phase_label: self.phase_label.clone(),

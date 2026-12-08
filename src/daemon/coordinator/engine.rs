@@ -471,6 +471,13 @@ fn mirror_deltas_after_state_update(
     for delta in deltas {
         match delta {
             crate::chat::events::ChatDelta::Part(part) => {
+                // 正文开始时 `on_stream_delta` 会隐式关闭前面的开放思考块：同步补发完成时刻，
+                // 避免另一终端的 `○ Thinking` 一直停在空心运行态。
+                if part.kind == crate::chat::events::PartKind::Text
+                    && let Some(m) = asst
+                {
+                    mirror_closed_reasoning_parts(&key.session, m, coordinator);
+                }
                 let pos = asst
                     .and_then(|m| {
                         m.steps.iter().rev().find_map(|s| match s {
@@ -492,27 +499,15 @@ fn mirror_deltas_after_state_update(
                 );
             }
             crate::chat::events::ChatDelta::ReasoningEnded { .. } => {
-                if let Some((pos, completed_at)) = asst.and_then(|m| {
-                    m.steps.iter().rev().find_map(|s| match s {
-                        AssistantStepView::Part { position, part: p }
-                            if p.kind == crate::chat::events::PartKind::Reasoning =>
-                        {
-                            Some((*position, p.completed_at_ms))
-                        }
-                        _ => None,
-                    })
-                }) {
-                    coordinator.apply_part_delta(
-                        &key.session,
-                        pos,
-                        "reasoning",
-                        String::new(),
-                        completed_at.or_else(|| Some(crate::db::now_ms())),
-                    );
+                if let Some(m) = asst {
+                    mirror_closed_reasoning_parts(&key.session, m, coordinator);
                 }
             }
             crate::chat::events::ChatDelta::ToolInputStarted { .. }
             | crate::chat::events::ChatDelta::ToolInputEnded { .. } => {
+                if let Some(m) = asst {
+                    mirror_closed_reasoning_parts(&key.session, m, coordinator);
+                }
                 mirror_all_tools_of_active_message(state, key, coordinator);
             }
             crate::chat::events::ChatDelta::Usage(usage) => {
@@ -525,6 +520,35 @@ fn mirror_deltas_after_state_update(
                 }
             }
             _ => {}
+        }
+    }
+}
+
+fn mirror_closed_reasoning_parts(
+    session_id: &str,
+    asst: &crate::app::state::ChatMessageView,
+    coordinator: &SessionCoordinator,
+) {
+    let existing = coordinator.session_snapshot(session_id).live;
+    for step in &asst.steps {
+        if let AssistantStepView::Part { position, part } = step
+            && part.kind == crate::chat::events::PartKind::Reasoning
+            && let Some(completed_at) = part.completed_at_ms
+        {
+            let already_closed = existing.as_ref().is_some_and(|live| {
+                live.parts.iter().any(|p| {
+                    p.position == *position && p.kind == "reasoning" && p.completed_at_ms.is_some()
+                })
+            });
+            if !already_closed {
+                coordinator.apply_part_delta(
+                    session_id,
+                    *position,
+                    "reasoning",
+                    String::new(),
+                    Some(completed_at),
+                );
+            }
         }
     }
 }

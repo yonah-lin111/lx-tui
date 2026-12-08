@@ -232,6 +232,7 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
                     assistant_sequence: 1,
                     user_message_id: "u-live".into(),
                     user_text: "go".into(),
+                    title: "Live".into(),
                     model: None,
                     started_at_ms: 1_000,
                     phase_label: "Working...".into(),
@@ -277,16 +278,138 @@ fn turn_submitted_binds_session_clears_draft_and_requests_snapshot() {
             local_generation: 1,
             session_id: "sess-new".into(),
             daemon_generation: 7,
+            user_message_id: "u-7".into(),
+            user_text: "hello world".into(),
             assistant_message_id: "asst-7".into(),
+            assistant_sequence: 1,
+            title: "hello world".into(),
         }
     ));
     let target = state.pane_anywhere(pane).expect("pane");
     assert_eq!(target.lx.chat.session_id.as_deref(), Some("sess-new"));
+    assert_eq!(target.lx.chat.session_title.as_deref(), Some("hello world"));
     assert!(target.lx.input.is_empty(), "提交成功后应清空草稿");
     assert!(target.lx.chat.request.is_busy());
+    assert_eq!(target.lx.chat.messages.len(), 2);
+    assert_eq!(
+        target.lx.chat.messages[0].role, "user",
+        "用户消息必须在助手消息上方"
+    );
+    assert_eq!(target.lx.chat.messages[1].role, "assistant");
     assert!(state.effects.iter().any(|e| matches!(
         e,
         crate::app::effects::Effect::RequestDaemonSessionSnapshot { pane: Some(p), session_id }
             if *p == pane && session_id == "sess-new"
     )));
+}
+
+/// 回归：即使旧版顺序或先到 `PartDelta` 后到 `SessionSnapshot`（先有 assistant 后补 user），
+/// 用户消息也必须严格排在助手消息上方，且正文开始时自动关闭前面的开放思考块。
+#[test]
+fn late_user_message_in_snapshot_always_orders_before_assistant_and_closes_thinking() {
+    let mut state = ready_state("order");
+    let pane = focus_pane(&state);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-ord".into());
+
+    // 1. 先收到 assistant 的思考与正文增量（此时尚无 user 消息）。
+    on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![
+            EventEnvelope {
+                seq: 1,
+                timestamp_ms: 1_000,
+                event: DaemonEvent::PartDelta {
+                    session_id: "sess-ord".into(),
+                    generation: 1,
+                    assistant_message_id: "a-1".into(),
+                    position: 0,
+                    kind: "reasoning".into(),
+                    delta: "plan".into(),
+                    completed_at_ms: None,
+                },
+            },
+            EventEnvelope {
+                seq: 2,
+                timestamp_ms: 1_100,
+                event: DaemonEvent::PartDelta {
+                    session_id: "sess-ord".into(),
+                    generation: 1,
+                    assistant_message_id: "a-1".into(),
+                    position: 1,
+                    kind: "text".into(),
+                    delta: "answer".into(),
+                    completed_at_ms: None,
+                },
+            },
+        ]),
+    );
+    {
+        let asst = &state.pane_anywhere(pane).expect("pane").lx.chat.messages[0];
+        let reasoning = asst.reasoning_parts().next().expect("reasoning");
+        assert!(
+            reasoning.completed_at_ms.is_some(),
+            "正文开始后前面的开放思考块必须自动封闭"
+        );
+    }
+
+    // 2. 随后快照到达补回 user_message_id：user 必须插到 index 0，assistant 仍在 index 1。
+    on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::SessionSnapshot {
+            pane: Some(pane),
+            snapshot: Box::new(SessionSnapshotResponse {
+                snapshot_seq: 2,
+                session_id: "sess-ord".into(),
+                live: Some(LiveTurnSnapshot {
+                    session_id: "sess-ord".into(),
+                    workspace: "/ws".into(),
+                    generation: 1,
+                    assistant_message_id: "a-1".into(),
+                    assistant_sequence: 1,
+                    user_message_id: "u-1".into(),
+                    user_text: "这个agent项目有什么功能".into(),
+                    title: "这个agent项目有什么功能".into(),
+                    model: None,
+                    started_at_ms: 900,
+                    phase_label: "Working...".into(),
+                    output_tokens: 10,
+                    parts: vec![
+                        LivePartSnapshot {
+                            position: 0,
+                            kind: "reasoning".into(),
+                            content: "plan".into(),
+                            started_at_ms: Some(1_000),
+                            ended_at_ms: Some(1_050),
+                            completed_at_ms: Some(1_050),
+                        },
+                        LivePartSnapshot {
+                            position: 1,
+                            kind: "text".into(),
+                            content: "answer".into(),
+                            started_at_ms: Some(1_100),
+                            ended_at_ms: Some(1_100),
+                            completed_at_ms: None,
+                        },
+                    ],
+                    tools: vec![],
+                    pending_attentions: Default::default(),
+                }),
+            }),
+        },
+    );
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.chat.messages.len(), 2);
+    assert_eq!(target.lx.chat.messages[0].role, "user");
+    assert_eq!(target.lx.chat.messages[0].id, "u-1");
+    assert_eq!(target.lx.chat.messages[1].role, "assistant");
+    assert_eq!(target.lx.chat.messages[1].id, "a-1");
+    assert_eq!(
+        target.lx.chat.session_title.as_deref(),
+        Some("这个agent项目有什么功能")
+    );
 }

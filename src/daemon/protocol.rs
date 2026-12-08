@@ -185,6 +185,8 @@ pub struct LiveTurnSnapshot {
     pub assistant_sequence: i64,
     pub user_message_id: String,
     pub user_text: String,
+    #[serde(default)]
+    pub title: String,
     pub model: Option<ModelSelection>,
     pub started_at_ms: i64,
     pub phase_label: String,
@@ -216,6 +218,14 @@ pub struct StartTurnResponse {
     pub session_id: String,
     pub generation: u64,
     pub assistant_message_id: String,
+    #[serde(default)]
+    pub assistant_sequence: i64,
+    #[serde(default)]
+    pub user_message_id: String,
+    #[serde(default)]
+    pub user_text: String,
+    #[serde(default)]
+    pub title: String,
     pub seq: u64,
 }
 
