@@ -1,7 +1,7 @@
 # `lx` Plan 工具悬挂缩进、后台面板左侧 Agent 状态同步（`OSC 777;lx-state`）与 H1-Soft（Crisp Slate + 柔化步骤色）色板 — 验证报告 (`verification.md`)
 
 - **执行日期**：2026-12-08
-- **工作区**：`.worktrees/lx-plan-indent-agent-state-osc-and-flexoki-palette`（分支 `feat/lx-plan-indent-agent-state-osc-and-flexoki-palette`）
+- **工作区**：已合并至主工作区 `dev`（合并提交 `66994de1`），原工作区 `.worktrees/lx-plan-indent-agent-state-osc-and-flexoki-palette`、分支 `feat/lx-plan-indent-agent-state-osc-and-flexoki-palette` 及隔离开发库已清理
 - **关联文档**：[design.md](design.md) · [task.md](task.md) · [review.md](review.md)
 - **核心提交链（`dev..HEAD`）**：
   - `7f573817` `docs(feature): add design and task plan for plan indent, lx-state OSC, and Flexoki palette`
@@ -14,7 +14,8 @@
   - `7743513c` `feat(lx): upgrade lx reading and step palette to H1 Crisp Slate & Emerald`
   - `5e205907` `feat(lx): switch lx reading and step palette to H5 Warm Ivory & Jade`
   - `994d97a0` `feat(lx): restore H1 Crisp Slate reading palette with softened step and error colors`
-  - *(本轮提交)* `fix(review): resolve all P1-P3 review findings across plan, OSC lx-state, palette, and docs`
+  - `d745d1f7` `fix(review): resolve all P1-P3 review findings across plan, OSC lx-state, palette, and docs`
+  - `66994de1` `Merge branch 'feat/lx-plan-indent-agent-state-osc-and-flexoki-palette' into dev`
 - **构建二进制**：`./target/debug/lx` 与 `./target/debug/lxc`（`CARGO_INCREMENTAL=0 cargo build --bin lx --bin lxc`）
 - **默认模型**：`provider-alq374/cbcn/deepseek-v4.1-flash#medium`（工作区默认 DeepSeek 模型）
 - **隔离数据库**：`~/.lx-t-dev/db/worktrees/lx-plan-indent-agent-state-osc-and-flexoki-palette-70b9c5bd/lx.db`

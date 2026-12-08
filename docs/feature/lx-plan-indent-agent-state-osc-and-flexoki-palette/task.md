@@ -1,6 +1,6 @@
 # 执行任务清单：`lx` Plan 悬挂缩进、左侧 Agent 状态 OSC 同步与 H1-Soft（Crisp Slate）色板
 
-> 状态：**已完成 Phase 1–7 全部任务、Code Review 修复与全套校验（待用户确认是否合并至 `dev`）**
+> 状态：**已完成 Phase 1–7 全部任务、Code Review 修复与全套校验，并已合并至 `dev`（合并提交 `66994de1`，工作区与分支已清理）**
 > 关联设计：[design.md](design.md) · [review.md](review.md) · [verification.md](verification.md)
 > 目标目录：`docs/feature/lx-plan-indent-agent-state-osc-and-flexoki-palette/`
 

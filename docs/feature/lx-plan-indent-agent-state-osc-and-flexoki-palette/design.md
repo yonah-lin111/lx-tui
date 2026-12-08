@@ -1,6 +1,6 @@
 # `lx` Plan 工具悬挂缩进、后台面板左侧 Agent 状态同步（`OSC 777;lx-state`）与 H1-Soft（Crisp Slate + 柔化步骤色）色板设计文档
 
-> 状态：**已完成 Phase 1–6 实现、全量 Code Review 修复（P0–P3 全部清零）与验证（待用户确认是否合并至 `dev`）**
+> 状态：**已完成 Phase 1–7 全部实现、Code Review 修复（P0–P3 全部清零）与验证，并已合并至 `dev`（合并提交 `66994de1`，已移除工作区、分支及隔离开发库）**
 > 关联文档：[task.md](task.md) · [review.md](review.md) · [verification.md](verification.md)
 > 桌面交互配色预览：`/Users/yonah/Desktop/lx-body-palette-preview.html` · `/Users/yonah/Desktop/lx-step-palette-preview.html` · `/Users/yonah/Desktop/lx-holistic-palette-preview.html`
 > 目标目录：`docs/feature/lx-plan-indent-agent-state-osc-and-flexoki-palette/`

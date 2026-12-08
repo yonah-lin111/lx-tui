@@ -2,7 +2,7 @@
 
 > 审查范围：`dev...HEAD`（共 10 个提交），由 3 路并行只读 `explore` 审查（Domain 1 `Plan` 缩进与文档规范、Domain 2 `OSC 777;lx-state` 与状态机、Domain 3 `H1-Soft` 色板与 Markdown 渲染）逐行核验后按严重度汇总。
 > 排序规则：严格按 `P0 → P1 → P2 → P3` 排序，先修状态卡死/渲染缺陷与规范矛盾，再修边界遗漏、行数红线与测试覆盖，最后清理命名与注释一致度。
-> **修复状态：P0–P3 全部 13 项（0 P0、6 P1、4 P2、3 P3）已全部修复并验证清零**（`cargo fmt --check` 0 diff、`cargo clippy --all-targets -- -D warnings` 0 errors、受影响单元测试 2,542 passed / 0 failed、两套 PTY E2E 5/5 + 8/8 passed、44 个改动生产文件均 ≤ 1000 行、两套 E2E 文件均 ≤ 1500 行）。
+> **修复状态：P0–P3 全部 13 项（0 P0、6 P1、4 P2、3 P3）已全部修复并验证清零，且已随合并提交 `66994de1` 合入 `dev`**（`cargo fmt --check` 0 diff、`cargo clippy --all-targets -- -D warnings` 0 errors、受影响单元测试 2,542 passed / 0 failed、两套 PTY E2E 5/5 + 8/8 passed、44 个改动生产文件均 ≤ 1000 行、两套 E2E 文件均 ≤ 1500 行）。
 
 ---
 
