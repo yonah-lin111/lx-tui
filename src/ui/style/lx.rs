@@ -577,3 +577,27 @@ pub fn openclaw_pairing_badge() -> Style {
         .add_modifier(Modifier::BOLD)
         .remove_modifier(Modifier::DIM)
 }
+
+// ===== `/resume` 列表状态与收藏语义样式 Token =====
+
+/// `/resume` 收藏星标样式（暖黄色，兼容明暗终端且不覆盖选中行背景）。
+pub fn session_favorite() -> Style {
+    Style::default()
+        .fg(Color::Yellow)
+        .remove_modifier(Modifier::DIM)
+}
+
+/// `/resume` 运行中会话 Braille 旋转动画样式（橙黄 `Indexed 208`，与工具运行态同色系）。
+pub fn session_running_spinner() -> Style {
+    Style::default()
+        .fg(Color::Indexed(208))
+        .remove_modifier(Modifier::DIM)
+}
+
+/// `/resume` 后台阻塞交互标记样式（`!` 待审批 / `?` 待回答：醒目黄加粗）。
+pub fn session_attention() -> Style {
+    Style::default()
+        .fg(Color::Yellow)
+        .add_modifier(Modifier::BOLD)
+        .remove_modifier(Modifier::DIM)
+}

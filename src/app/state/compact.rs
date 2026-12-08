@@ -123,7 +123,15 @@ impl AppState {
                                 .lx
                                 .btw
                                 .active_thread()
-                                .is_some_and(|thread| thread.is_loading() || !thread.loaded)))
+                                .is_some_and(|thread| thread.is_loading() || !thread.loaded))
+                        || matches!(
+                            target.lx.slash.as_ref(),
+                            Some(super::SlashPanel::History(panel))
+                                if panel.entries.iter().any(|entry| {
+                                    entry.live_status
+                                        == Some(crate::daemon::SessionRunStatus::Running)
+                                })
+                        ))
             })
         })
     }

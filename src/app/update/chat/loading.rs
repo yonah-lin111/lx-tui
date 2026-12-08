@@ -198,6 +198,14 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
                 .btw
                 .active_thread()
                 .is_some_and(|thread| thread.is_loading() || !thread.loaded);
+        // `/resume` 面板打开且存在运行中会话时推进 Braille 旋转帧（关闭或空闲时不空转）。
+        let history_running = matches!(
+            target.lx.slash.as_ref(),
+            Some(crate::app::state::SlashPanel::History(panel))
+                if panel.entries.iter().any(|entry| {
+                    entry.live_status == Some(crate::daemon::SessionRunStatus::Running)
+                })
+        );
         if !streaming
             && !compacting
             && !web_reporting
@@ -207,6 +215,7 @@ pub fn advance_lx_loading(state: &mut AppState) -> bool {
             && !btw_running
             && !detail_animating
             && !hooks_animating
+            && !history_running
         {
             if target.lx.chat.loading_display.is_active() {
                 target.lx.chat.reset_loading_display();

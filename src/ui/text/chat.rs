@@ -345,6 +345,27 @@ mod web_search_label_tests {
             "Searching the web: \"ratatui 0.29\" (+2 more)"
         );
     }
+
+    #[test]
+    fn resume_status_and_favorite_glyphs_are_single_width_non_pua() {
+        let is_pua = |ch: char| {
+            matches!(ch as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
+        };
+        for glyph in SESSION_RUNNING_FRAMES
+            .into_iter()
+            .chain([
+                SESSION_ATTENTION_APPROVAL,
+                SESSION_ATTENTION_INPUT,
+                SESSION_FAVORITE_STAR,
+            ])
+        {
+            assert_eq!(glyph.width(), 1, "glyph {glyph:?} must be single-width");
+            assert!(
+                glyph.chars().all(|c| !is_pua(c)),
+                "glyph {glyph:?} must not use Private Use Area"
+            );
+        }
+    }
 }
 
 /// `/usage` 命令与卡片文案（在 `ui::text` 顶层 re-export）。
