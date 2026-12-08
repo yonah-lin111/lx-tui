@@ -11,6 +11,7 @@ use super::selection::{WHEEL_LINES, clear_selection};
 mod entry;
 mod external_model;
 mod history;
+pub(crate) mod list_edit;
 mod popups;
 mod runtime;
 mod task_page;
@@ -695,12 +696,15 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         {
             super::chat::toggle_ai_web_prompt_injection(state, pane_id);
         }
+        LxInput::PrevStep if list_edit::can_edit_list(lx) => {
+            list_edit::apply_main_list_edit(state, pane_id, false);
+        }
         LxInput::Tab => {
             if home_nav_ready(lx, panel_open) {
                 if !lx.web_only && lx.entry == super::super::state::LxEntry::AiWeb {
                     lx.ai_web_site_focus = !lx.ai_web_site_focus;
                 }
-            } else {
+            } else if !list_edit::apply_main_list_edit(state, pane_id, true) {
                 super::chat::queue_shell(state, pane_id);
             }
         }

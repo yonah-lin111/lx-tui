@@ -210,10 +210,14 @@ impl Prompt {
         }
     }
 
-    /// 当前逻辑行整体右移一个缩进单位；围栏代码块内改为光标处插入空格。
+    /// 当前逻辑行整体右移一个缩进单位；围栏代码块内改为光标处插入空格，列表项按类飞书规则缩进并重排有序列表。
     pub fn indent(&mut self) {
         if self.in_fence() {
             self.insert_at(TAB_STOP);
+            return;
+        }
+        if let Some(edit) = super::list::feishu_list_indent(&self.text, self.cursor) {
+            let _ = self.apply_list_edit(edit, EditKind::Other);
             return;
         }
         let start = clamp_line_start(&self.text, self.cursor);
@@ -226,8 +230,14 @@ impl Prompt {
         self.settle();
     }
 
-    /// 当前逻辑行整体左移一个缩进单位；行首无空格时 no-op。
+    /// 当前逻辑行整体左移一个缩进单位；行首无空格时 no-op，列表项按类飞书规则反缩进并重排有序列表。
     pub fn outdent(&mut self) {
+        if !self.in_fence()
+            && let Some(edit) = super::list::feishu_list_outdent(&self.text, self.cursor)
+        {
+            let _ = self.apply_list_edit(edit, EditKind::Other);
+            return;
+        }
         let start = clamp_line_start(&self.text, self.cursor);
         let spaces = self.text[start..]
             .bytes()

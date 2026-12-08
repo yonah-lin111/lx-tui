@@ -58,11 +58,12 @@ pub fn slash_trigger(input: &str, cursor: usize) -> Option<String> {
     // 命令面板只在行首命令位置：当前光标所在行的前缀（含换行前内容）。
     let line_start = before.rfind('\n').map_or(0, |offset| offset + 1);
     let line_prefix = &input[line_start..cursor];
-    // 行首必须是 `/`（无前导文本），且命令词内部不含空白（输入空格即进入命令参数区，关闭候选面板）。
-    if !line_prefix.starts_with('/') || line_prefix.contains(char::is_whitespace) {
+    // 行首前导空白（空格或 Tab）后必须是 `/`，且命令词内部不含空白（输入空格即进入命令参数区，关闭候选面板）。
+    let trimmed_prefix = line_prefix.trim_start_matches([' ', '\t']);
+    if !trimmed_prefix.starts_with('/') || trimmed_prefix.contains(char::is_whitespace) {
         return None;
     }
-    Some(line_prefix.to_string())
+    Some(trimmed_prefix.to_string())
 }
 
 /// 当输入框全文处于某带参命令的「已回显命令 + 尾随空格、尚无有效参数」状态时，
@@ -164,3 +165,6 @@ pub fn parse_report_command(input: &str) -> Option<&str> {
     }
     Some(rest.trim())
 }
+
+#[cfg(test)]
+mod tests;

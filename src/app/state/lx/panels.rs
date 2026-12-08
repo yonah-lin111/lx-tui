@@ -107,7 +107,7 @@ impl Lx {
         }
     }
 
-    /// 采纳面板高亮项：替换触发区间并落下光标；无面板返回 false。
+    /// 采纳面板高亮项：替换触发区间并落下光标（收起面板不再重弹）；无面板返回 false。
     pub fn panel_accept(&mut self) -> bool {
         let Some(panel) = self.panel.take() else {
             return false;
@@ -117,9 +117,12 @@ impl Lx {
         };
         let trigger = panel.trigger();
         let insertion = block_insertion(id);
+        self.snapshot();
         self.splice_input(trigger.from..trigger.to, &insertion.text);
         self.cursor = trigger.from + insertion.cursor;
-        self.refresh_panel();
+        self.refer = None;
+        self.mention.suppress();
+        self.scroll_cursor_into_view();
         true
     }
 

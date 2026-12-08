@@ -211,6 +211,13 @@ impl Lx {
             self.refresh_panel();
             return;
         }
+        if !self.plain
+            && !self.shell_mode()
+            && let Some(edit) = list::feishu_list_backspace(&self.input, self.cursor)
+        {
+            self.apply_list_edit(edit);
+            return;
+        }
         if let Some(prev) = self.input[..self.cursor].chars().next_back() {
             self.snapshot();
             let end = self.cursor;
@@ -218,6 +225,41 @@ impl Lx {
             self.splice_input(self.cursor..end, "");
             self.refresh_panel();
         }
+    }
+
+    /// 当前行处于列表项且非纯文本/Shell/围栏代码块时，执行类飞书列表缩进（+2 空格并重排连续有序列表）。
+    pub fn indent_list(&mut self) -> bool {
+        if self.plain || self.shell_mode() {
+            return false;
+        }
+        self.cursor = clamp_cursor(&self.input, self.cursor);
+        let Some(edit) = list::feishu_list_indent(&self.input, self.cursor) else {
+            return false;
+        };
+        self.apply_list_edit(edit);
+        true
+    }
+
+    /// 当前行处于缩进列表项且非纯文本/Shell/围栏代码块时，执行类飞书列表反缩进（-2 空格并重排连续有序列表）。
+    pub fn outdent_list(&mut self) -> bool {
+        if self.plain || self.shell_mode() {
+            return false;
+        }
+        self.cursor = clamp_cursor(&self.input, self.cursor);
+        let Some(edit) = list::feishu_list_outdent(&self.input, self.cursor) else {
+            return false;
+        };
+        self.apply_list_edit(edit);
+        true
+    }
+
+    /// 原子应用单个列表编辑并同步 `TrackedSpans`、光标与面板状态。
+    fn apply_list_edit(&mut self, edit: list::ListEdit) {
+        self.snapshot();
+        list::apply_edit_with_spans(&mut self.input, &mut self.spans, &edit);
+        self.cursor = edit.cursor.min(self.input.len());
+        self.refresh_panel();
+        self.panel = None;
     }
 
     /// 删除光标处字符（遇到折叠 token 时整块原子删除）。
@@ -561,3 +603,6 @@ impl Lx {
         self.refresh_panel();
     }
 }
+
+#[cfg(test)]
+mod tests;

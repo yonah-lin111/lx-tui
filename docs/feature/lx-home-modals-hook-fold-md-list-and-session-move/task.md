@@ -93,7 +93,7 @@
 ## Phase 3：需求三 —— 类飞书 Markdown 列表缩进/删除与 `/` `@` 触发修复
 
 ### 3.1 统一类飞书列表核心纯函数（含连续块自动重编号）
-- [ ] 修改 `src/app/prompt/list.rs`：
+- [x] 修改 `src/app/prompt/list.rs`：
   - 实现纯函数 `feishu_list_backspace(text, cursor) -> Option<ListEdit>`：
     - 标记后多余空格先删至 `sep_end`；
     - `indent > 0` 退一级缩进（减 2 空格）；
@@ -104,28 +104,28 @@
   - 实现 `renumber_ordered_list_block`，单次编辑封装为单个 `ListEdit` 保证单步可撤销。
 
 ### 3.2 接入右侧 `Prompt`/`Docs` 与 `lx` 输入框
-- [ ] 修改 `src/app/prompt/list.rs`、`src/app/prompt/navigation.rs`：
+- [x] 修改 `src/app/prompt/list.rs`、`src/app/prompt/navigation.rs`：
   - `Prompt::delete_list_markup` 改用 `feishu_list_backspace`；
   - `Prompt::indent` / `outdent` 在非围栏代码块且当前行为列表项时优先走 `feishu_list_indent` / `feishu_list_outdent`（其余非列表行维持原 2 空格缩进）。
-- [ ] 修改 `src/app/state/lx/edit.rs`、新增 `src/app/update/pane/list_edit.rs` 并接入 `src/app/update/pane.rs`：
+- [x] 修改 `src/app/state/lx/edit.rs`、新增 `src/app/update/pane/list_edit.rs` 并接入 `src/app/update/pane.rs`：
   - `Lx::backspace` 在 paste token / tracked span / `@mention` 整块删除之后、单字符删除之前接入 `feishu_list_backspace`（排除 `plain`、`Shell` 模式与围栏代码块）；
   - `Lx` 新增 `indent_list(&mut self) -> bool` 与 `outdent_list(&mut self) -> bool`；
   - `pane/list_edit.rs` 在无面板拦截时将 `LxInput::Tab` / `LxInput::PrevStep`（非 AI Web 首页）路由至列表缩进/反缩进。
 
 ### 3.3 修复移除列表后 `/` 与 `@` 触发 Bug
-- [ ] 修改 `src/app/markdown/slash.rs`：
+- [x] 修改 `src/app/markdown/slash.rs`：
   - `slash_trigger` 前导空白兼容 `[' ', '\t']`；
-- [ ] 修改 `src/app/state/lx/slash/parse.rs` 与 `src/app/update/chat/slash.rs`：
+- [x] 修改 `src/app/state/lx/slash/parse.rs` 与 `src/app/update/chat/slash.rs`：
   - `lx::slash::parse::slash_trigger` 允许前导 `[' ', '\t']` 后紧跟 `/`；
   - 确认命令采纳时的替换起点从 `line_start`（或去前导空白处）一致处理；
-- [ ] 核查 `Prompt::backspace` 与 `Lx::backspace` 删除列表标记后 `settle()` / `refresh_slash_panel` / `refresh_mention_panel` 的完整刷新链路，确保移除列表标记后立即输入 `/` 或 `@`（以及行内已有 `/cmd` 或 `@path` 时移除前缀）均正常触发面板。
+- [x] 核查 `Prompt::backspace` 与 `Lx::backspace` 删除列表标记后 `settle()` / `refresh_slash_panel` / `refresh_mention_panel` 的完整刷新链路，确保移除列表标记后立即输入 `/` 或 `@`（以及行内已有 `/cmd` 或 `@path` 时移除前缀）均正常触发面板。
 
 ### 3.4 Phase 3 测试与验证
-- [ ] 新增/更新单元测试（`src/app/prompt/tests/` 与 `src/app/state/lx/`）：
+- [x] 新增/更新单元测试（`src/app/prompt/tests/` 与 `src/app/state/lx/`）：
   - 无序列表（`- `, `* `, `+ `）、任务列表（`- [ ] `）、有序列表（`1. `, `2. `）的 `Backspace` 逐级退缩进与顶层直接删标记（无残留空格）；
   - `Tab` / `Shift+Tab` 缩进反缩进及有序列表连续块自动重编号（含 `1, 2, 3` 缩进 `2` → `1 /   1 / 2`，退级恢复连续，单步 `Ctrl+Z` 还原）；
   - **回归测试**：Prompt 与 `lx` 输入框移除列表后在同一行输入 `/` 与 `@` 正常弹出命令/提及面板。
-- [ ] 定向校验：`cargo test --lib -- prompt::list prompt::tests state::lx::edit slash::parse`
+- [x] 定向校验：`cargo test --lib -- prompt::list prompt::tests state::lx::edit slash::parse`
 
 ---
 

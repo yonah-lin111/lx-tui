@@ -40,9 +40,12 @@ pub fn apply_input(
             || editor.refer_active()
             || editor.panel.is_some()
     });
-    if panel_open {
-        return apply_composer_panel_input(state, pane, command);
+    if panel_open && apply_composer_panel_input(state, pane, command) {
+        return true;
     }
+    let Some(target) = state.pane_anywhere(pane) else {
+        return false;
+    };
     let history_route = target.lx.btw.active_composer().map_or(
         crate::app::update::pane::LxHistoryRoute::None,
         |editor| {
@@ -92,8 +95,9 @@ pub fn apply_input(
             let delta = if command == LxInput::PageUp { -10 } else { 10 };
             scroll_btw_detail(state, pane, delta)
         }
-        // 编辑态没有 tab 切换与焦点轮转。
-        LxInput::Tab | LxInput::PrevStep => true,
+        LxInput::Tab | LxInput::PrevStep => {
+            crate::app::update::pane::list_edit::apply_composer_list_tab(state, pane, command)
+        }
         _ => edit_composer(state, pane, command),
     }
 }
@@ -372,8 +376,10 @@ fn apply_composer_panel_input(
     if composer.mention_visible() {
         let before = composer.revision();
         let handled = super::super::super::pane::apply_editor_edit(composer, command);
-        if composer.revision() != before {
+        let edited = composer.revision() != before;
+        if edited {
             composer.end_history_browse();
+            super::super::refresh_slash_panel(state, pane);
         }
         return handled;
     }
@@ -404,19 +410,24 @@ fn apply_composer_panel_input(
         match command {
             LxInput::Up => {
                 composer.panel_move(-1);
+                return true;
             }
             LxInput::Down => {
                 composer.panel_move(1);
+                return true;
             }
-            LxInput::Tab | LxInput::Enter if composer.panel_accept() => {
-                composer.end_history_browse();
+            LxInput::Tab | LxInput::Enter => {
+                if composer.panel_accept() {
+                    composer.end_history_browse();
+                }
+                return true;
             }
             LxInput::Escape => {
                 composer.panel_close();
+                return true;
             }
-            _ => {}
+            _ => return false,
         }
-        return true;
     }
     false
 }

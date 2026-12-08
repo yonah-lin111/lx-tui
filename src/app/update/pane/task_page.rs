@@ -296,8 +296,9 @@ fn apply_agent_edit_input(state: &mut AppState, pane: PaneId, command: LxInput) 
             chat::scroll_agents_detail(state, pane, delta);
             true
         }
-        LxInput::PrevStep => true,
-        LxInput::Tab => true,
+        LxInput::Tab | LxInput::PrevStep => {
+            list_edit::apply_composer_list_tab(state, pane, command)
+        }
         _ => edit_agent_composer(state, pane, command),
     }
 }
@@ -365,7 +366,7 @@ fn apply_agent_mention_input(state: &mut AppState, pane: PaneId, command: LxInpu
         // 面板只有状态行（扫描中 / 无匹配）：Enter/Tab 不发送半截文本；
         // 其余未消费的全局键（Ctrl+D、PgUp/PgDn、Shift+Tab）继续交给外层。
         match command {
-            LxInput::Enter | LxInput::Tab => return true,
+            LxInput::Enter | LxInput::Tab | LxInput::PrevStep => return true,
             _ => {
                 let before = editor.revision();
                 if super::apply_editor_edit(editor, command) {
