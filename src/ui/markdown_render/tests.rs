@@ -575,7 +575,7 @@ fn list_markers_are_colored_while_body_stays_plain() {
         assert_eq!(
             body.1.fg,
             style::md_read_body().fg,
-            "{source:?} 的正文使用阅读正文暖灰"
+            "{source:?} 的正文使用 Crisp Slate 正文冷岩板灰"
         );
     }
     // 无序与有序用同一结构强调色，列表结构观感一致。
@@ -1083,4 +1083,57 @@ fn review_regressions_table_shrink_with_hidden_cjk_url_heading_links_and_bare_ur
     assert_eq!(nested_lines[0].links.len(), 2);
     assert_eq!(nested_lines[0].links[0].url, "https://example.com/bracket");
     assert_eq!(nested_lines[0].links[1].url, "https://example.com/docs");
+}
+
+#[test]
+fn nested_links_inside_bold_strong_emphasis_and_blockquote_preserve_link_color() {
+    use ratatui::style::Modifier;
+
+    let bold_link = render("**[link](https://example.com)**");
+    assert_eq!(bold_link[0].text(), "link");
+    assert_eq!(bold_link[0].links.len(), 1);
+    assert_eq!(bold_link[0].links[0].url, "https://example.com");
+    assert_eq!(
+        bold_link[0].spans[0].1,
+        style::md_read_link_text().add_modifier(Modifier::BOLD),
+        "粗体内嵌套链接保留链接蓝与下划线并叠加 BOLD：{:?}",
+        bold_link[0].spans
+    );
+
+    let bi_link = render("***[link](https://example.com)***");
+    assert_eq!(bi_link[0].text(), "link");
+    assert_eq!(bi_link[0].links.len(), 1);
+    assert_eq!(bi_link[0].links[0].url, "https://example.com");
+    assert_eq!(
+        bi_link[0].spans[0].1,
+        style::md_read_link_text().add_modifier(Modifier::BOLD | Modifier::ITALIC),
+        "粗斜体内嵌套链接保留链接蓝与下划线并叠加 BOLD|ITALIC：{:?}",
+        bi_link[0].spans
+    );
+
+    let quoted = render("> **bold [link](https://example.com)**");
+    assert_eq!(quoted[0].text(), "> bold link");
+    assert_eq!(quoted[0].links.len(), 1);
+    assert_eq!(quoted[0].links[0].url, "https://example.com");
+    let bold_span = quoted[0]
+        .spans
+        .iter()
+        .find(|(text, _)| text == "bold ")
+        .expect("quote bold span");
+    assert_eq!(
+        bold_span.1,
+        style::md_read_quote().add_modifier(Modifier::BOLD),
+        "引用块内粗体文本仍保持引用岩灰 + BOLD"
+    );
+    let link_span = quoted[0]
+        .spans
+        .iter()
+        .find(|(text, _)| text == "link")
+        .expect("quote bold link span");
+    assert_eq!(
+        link_span.1,
+        style::md_read_link_text().add_modifier(Modifier::BOLD),
+        "引用块内粗体包裹链接必须保留链接蓝 #60a5fa + BOLD | UNDERLINED：{:?}",
+        quoted[0].spans
+    );
 }

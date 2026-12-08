@@ -134,7 +134,7 @@ fn identity_line_uses_param_normal_and_muted_styles() {
         .iter()
         .find(|segment| segment.text == "create_issue")
         .expect("tool 段");
-    assert_eq!(tool.style, style::text());
+    assert_eq!(tool.style, style::md_read_body());
     let meta = row
         .segments
         .iter()

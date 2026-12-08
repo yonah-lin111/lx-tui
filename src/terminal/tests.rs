@@ -509,14 +509,31 @@ fn tracks_osc_777_lx_state_validates_payload_and_clears_on_alt_screen_exit() {
     assert_eq!(term.lx_agent_state(), None);
     assert_eq!(term.take_lx_agent_state_update(), Some(None));
 
-    // 4. 退出备用屏（`CSI ?1049l`）自动清空状态与待消费更新，防止崩溃残留。
+    // 4. 退出备用屏（`CSI ?1049l`）自动清空状态，并向消费方保留 `Some(None)` 清除通知；
+    // 消费后主屏普通输出不再重复发出 `Some(None)`。
     term.feed(b"\x1b]777;lx-state;working\x07");
     assert_eq!(term.lx_agent_state(), Some(AgentState::Working));
+    assert_eq!(
+        term.take_lx_agent_state_update(),
+        Some(Some(AgentState::Working))
+    );
     term.feed(b"\x1b[?1049l");
     assert_eq!(term.lx_agent_state(), None);
+    assert_eq!(term.take_lx_agent_state_update(), Some(None));
+    term.feed(b"shell$ ");
     assert_eq!(term.take_lx_agent_state_update(), None);
 
-    // 5. clear_lx_agent_state 手动清空。
+    // 5. 同 chunk 收到 `lx-state;none` 与 `CSI ?1049l` 不得抹掉 `Some(None)` 清除通知。
+    term.feed(b"\x1b[?1049h\x1b]777;lx-state;blocked\x07");
+    assert_eq!(
+        term.take_lx_agent_state_update(),
+        Some(Some(AgentState::Blocked))
+    );
+    term.feed(b"\x1b]777;lx-state;none\x07\x1b[?1049l");
+    assert_eq!(term.lx_agent_state(), None);
+    assert_eq!(term.take_lx_agent_state_update(), Some(None));
+
+    // 6. clear_lx_agent_state 手动清空。
     term.feed(b"\x1b[?1049h\x1b]777;lx-state;working\x07");
     assert_eq!(term.lx_agent_state(), Some(AgentState::Working));
     term.clear_lx_agent_state();

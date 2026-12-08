@@ -349,3 +349,34 @@ fn standalone_agent_state_keeps_working_when_task_panel_is_open() {
         Some("\x1b]777;lx-state;blocked\x07")
     );
 }
+
+#[test]
+fn osc_sync_functions_all_respect_state_nested_in_tui_flag() {
+    let mut state = AppState::standalone_lx();
+    state.nested_in_tui = false;
+    let pane = state.standalone_pane_id().expect("pane");
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.lx.chat.session_id = Some("ses_1".into());
+        p.lx.cwd_switch.active_cwd = Some(PathBuf::from("/repo/wt"));
+        p.lx.chat.status.streaming = true;
+    }
+    let mut last_rc = None;
+    let mut last_session = None;
+    let mut last_cwd = None;
+    let mut last_state = None;
+    let screen = Rect::new(0, 0, 80, 24);
+
+    sync_right_click_zone(&mut last_rc, &state, screen);
+    sync_session_osc(&mut last_session, &state);
+    sync_cwd_osc(&mut last_cwd, &state);
+    sync_state_osc(&mut last_state, &state);
+    reset_right_click_zone(false);
+    reset_cwd_osc(false);
+    reset_state_osc(false);
+
+    assert_eq!(last_rc, None);
+    assert_eq!(last_session, None);
+    assert_eq!(last_cwd, None);
+    assert_eq!(last_state, None);
+}

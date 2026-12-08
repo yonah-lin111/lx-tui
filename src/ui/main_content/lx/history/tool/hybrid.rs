@@ -258,14 +258,17 @@ fn target_node(view: &HybridToolDetailView, target: &str) -> (Node, String) {
                 Some(&agent.title),
                 Some(&agent.agent_id),
             );
-            let mut spans = vec![Segment::new(head, style::text())];
+            let mut spans = vec![Segment::new(head, style::md_read_body())];
             if let Some(suffix) = agent_status_suffix(&agent.status, agent.stopped_by_user) {
                 spans.push(Segment::new(suffix, style::agent_step_detail()));
             }
             (Node::new(spans), agent.agent_id.clone())
         }
         None => (
-            Node::text(single_line(target, TEXT_SAMPLE_CHARS), style::text()),
+            Node::text(
+                single_line(target, TEXT_SAMPLE_CHARS),
+                style::md_read_body(),
+            ),
             target.to_string(),
         ),
     }
@@ -340,7 +343,7 @@ fn built(
                 let prefix = external_identity(view.provider.as_deref(), view.agent_id.as_deref());
                 built.nodes.push(Node::text(
                     format!("{prefix}{TITLE_SEP}{err}"),
-                    style::text(),
+                    style::md_read_body(),
                 ));
             } else {
                 let head = format_external_head(
@@ -348,7 +351,7 @@ fn built(
                     view.title.as_deref(),
                     view.agent_id.as_deref(),
                 );
-                let mut spans = vec![Segment::new(head, style::text())];
+                let mut spans = vec![Segment::new(head, style::md_read_body())];
                 if let Some(model) = clean_opt(view.model.as_deref()) {
                     spans.push(Segment::new(
                         format!(" ({model})"),
@@ -377,11 +380,11 @@ fn built(
             };
             if display_ids.is_empty() {
                 if let Some(err) = non_empty_error(call, view) {
-                    built.nodes.push(Node::text(err, style::text()));
+                    built.nodes.push(Node::text(err, style::md_read_body()));
                 } else {
                     built
                         .nodes
-                        .push(Node::text(WAIT_ALL_EXTERNAL, style::text()));
+                        .push(Node::text(WAIT_ALL_EXTERNAL, style::md_read_body()));
                 }
             } else {
                 for target in &display_ids {
@@ -391,7 +394,7 @@ fn built(
                     built.links.push((index, link_id));
                 }
                 if let Some(err) = non_empty_error(call, view) {
-                    built.nodes.push(Node::text(err, style::text()));
+                    built.nodes.push(Node::text(err, style::md_read_body()));
                 }
             }
             built.root_nodes = built.nodes.len().max(1);
@@ -404,7 +407,7 @@ fn built(
         "list" => {
             if view.agents.is_empty() {
                 if let Some(err) = non_empty_error(call, view) {
-                    built.nodes.push(Node::text(err, style::text()));
+                    built.nodes.push(Node::text(err, style::md_read_body()));
                 } else {
                     built.nodes.push(Node::text(
                         text::LX_TASK_EXTERNAL_EMPTY,
@@ -419,7 +422,7 @@ fn built(
                     built.links.push((index, link_id));
                 }
                 if let Some(err) = non_empty_error(call, view) {
-                    built.nodes.push(Node::text(err, style::text()));
+                    built.nodes.push(Node::text(err, style::md_read_body()));
                 }
             }
             built.root_nodes = built.nodes.len().max(1);
@@ -443,12 +446,12 @@ fn built(
                 } else {
                     format!("{prefix}{TITLE_SEP}{err}")
                 };
-                built.nodes.push(Node::text(text, style::text()));
+                built.nodes.push(Node::text(text, style::md_read_body()));
                 if let Some(agent_id) = raw_id {
                     built.links.push((0, agent_id));
                 }
             } else {
-                let mut spans = vec![Segment::new(target_head.clone(), style::text())];
+                let mut spans = vec![Segment::new(target_head.clone(), style::md_read_body())];
                 if matches!(view.action.as_str(), "close" | "interrupt") {
                     if let Some(suffix) = view.status.as_deref().and_then(was_status_suffix) {
                         spans.push(Segment::new(suffix, style::agent_step_detail()));

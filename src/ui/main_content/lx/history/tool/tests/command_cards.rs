@@ -138,9 +138,11 @@ fn rows_and_draw_agree_for_every_width_and_state() {
         ]),
     ];
     for call in &cases {
-        for width in [0u16, 1, 2, 4, 10, 20, 40, 120] {
+        for width in [
+            0u16, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 40, 80, 120,
+        ] {
             for expanded in [false, true] {
-                let (_, advanced) = render(call, width, expanded);
+                let (rendered, advanced) = render(call, width, expanded);
                 let expected = rows(call, width, folds(expanded));
                 // 宽度 0 不占行、也不推进（外层布局已跳过该块）。
                 assert_eq!(
@@ -148,6 +150,13 @@ fn rows_and_draw_agree_for_every_width_and_state() {
                     "{} 宽 {width} 展开 {expanded}：绘制行数必须等于 rows",
                     call.name
                 );
+                if width > 0 {
+                    assert!(
+                        !rendered.contains('\u{fffd}'),
+                        "{} 宽 {width} 展开 {expanded}：不得产生替换字符：\n{rendered}",
+                        call.name
+                    );
+                }
             }
         }
     }
@@ -949,7 +958,7 @@ fn plan_long_step_uses_hanging_indent_and_preserves_word_boundaries() {
         assert!(cont.starts_with(&hang_prefix), "9 列悬挂缩进：{cont:?}");
     }
 
-    for width in [0u16, 1, 2, 4, 5, 7, 8, 9, 10, 12, 20, 30, 80] {
+    for width in [0u16, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 30, 40, 80] {
         let (text, adv) = render(&call, width, false);
         assert_eq!(adv, rows(&call, width, folds(false)), "width={width}");
         assert!(!text.contains('\u{fffd}'), "width={width}: {text}");

@@ -762,8 +762,11 @@ fn hook_group_keeps_neutral_header_colors_only_abnormal_items_and_uses_smart_sep
         );
     }
 
-    // Completed item keeps normal colors; Blocked is softened warn (#deb052); Failed/Stopped are softened fail (#d96b6b).
-    assert_eq!(buf[(area.x + left_x + 5, area.y + 1)].fg, Color::Reset);
+    // Completed item uses Crisp Slate body color; Blocked is softened warn (#deb052); Failed/Stopped are softened fail (#d96b6b).
+    assert_eq!(
+        buf[(area.x + left_x + 5, area.y + 1)].fg,
+        style::md_read_body().fg.expect("md_read_body fg")
+    );
     let ok_idx = lines[1].find("$ ok.sh").expect("ok target");
     let ok_target_x = u16::try_from(unicode_width::UnicodeWidthStr::width(&lines[1][..ok_idx]))
         .expect("ok target col");

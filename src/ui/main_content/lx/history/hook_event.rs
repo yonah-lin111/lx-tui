@@ -191,7 +191,7 @@ pub(super) fn build_group(
             let target = truncate_with_ellipsis(&target, target_limit);
             match event.status {
                 HookRunStatus::Completed => vec![
-                    Segment::new(event_name.to_string(), style::text()),
+                    Segment::new(event_name.to_string(), style::md_read_body()),
                     Segment::new(" · ", style::muted()),
                     Segment::new(target, style::chat_tool_param()),
                     Segment::new(parens, style::muted()),
@@ -208,7 +208,7 @@ pub(super) fn build_group(
         } else {
             match event.status {
                 HookRunStatus::Completed => vec![
-                    Segment::new(event_name.to_string(), style::text()),
+                    Segment::new(event_name.to_string(), style::md_read_body()),
                     Segment::new(parens, style::muted()),
                 ],
                 HookRunStatus::Blocked => vec![Segment::new(

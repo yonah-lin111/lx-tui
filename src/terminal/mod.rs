@@ -412,6 +412,8 @@ impl Terminal {
         if let Some(cwd_update) = lx_cwd_update {
             self.lx_cwd = cwd_update;
         }
+        let had_lx_agent_state = self.lx_agent_state.is_some();
+        let had_lx_agent_state_update = lx_agent_state_update.is_some();
         if let Some(state_update) = lx_agent_state_update {
             self.lx_agent_state = state_update;
             self.lx_agent_state_update = Some(state_update);
@@ -425,8 +427,14 @@ impl Terminal {
         if !self.term.mode().contains(TermMode::ALT_SCREEN) {
             self.lx_right_click_zone = None;
             self.lx_cwd = None;
+            let had_pending_update = self.lx_agent_state_update.is_some();
             self.lx_agent_state = None;
-            self.lx_agent_state_update = None;
+            self.lx_agent_state_update =
+                if had_lx_agent_state || had_lx_agent_state_update || had_pending_update {
+                    Some(None)
+                } else {
+                    None
+                };
         }
 
         // alacritty 的 ED2 会把屏上内容推进回滚缓冲（xterm 是原位擦除），使 clear 后

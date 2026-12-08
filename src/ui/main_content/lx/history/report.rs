@@ -216,13 +216,13 @@ fn agent_segments(report: &SubagentReportView, width: u16, has_body: bool) -> Ve
     };
     let mut detail = vec![
         Segment::new(connector, style::chat_notice_connector()),
-        Segment::new(line.clone(), style::text()),
+        Segment::new(line.clone(), style::md_read_body()),
     ];
     let room = usize::from(width).saturating_sub(connector.width());
     if line.width() > room {
         detail[1] = Segment::new(
             crate::ui::text::truncate_to_width(&line, room),
-            style::text(),
+            style::md_read_body(),
         );
     }
     detail
@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(
             grid.cell(5, 3).style,
             style::md_read_body().patch(style::muted()),
-            "普通文本段为阅读暖灰叠加 dim"
+            "普通文本段为 Crisp Slate 冷岩板灰叠加 dim"
         );
         assert_eq!(
             grid.cell(5 + 6, 3).style,

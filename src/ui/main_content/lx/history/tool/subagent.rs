@@ -105,10 +105,10 @@ fn spawn_meta_suffix(view: &SubagentDetailView) -> Option<String> {
 fn spawn_node(call: &ToolCallView, view: &SubagentDetailView) -> Node {
     let identity = resolve_identity(view);
     if let Some(err) = non_empty_error(call) {
-        return Node::text(format!("{identity}{TITLE_SEP}{err}"), style::text());
+        return Node::text(format!("{identity}{TITLE_SEP}{err}"), style::md_read_body());
     }
     let head = identity_and_title(identity, view.title.as_deref());
-    let mut spans = vec![Segment::new(head, style::text())];
+    let mut spans = vec![Segment::new(head, style::md_read_body())];
     if let Some(meta) = spawn_meta_suffix(view) {
         spans.push(Segment::new(meta, style::agent_step_detail()));
     }
@@ -261,14 +261,17 @@ fn target_node(view: &SubagentDetailView, agent_id: &str) -> (Node, String) {
                 raw_identity
             };
             let head = identity_and_title(identity, Some(&agent.title));
-            let mut spans = vec![Segment::new(head, style::text())];
+            let mut spans = vec![Segment::new(head, style::md_read_body())];
             if let Some(suffix) = agent_status_suffix(&agent.status, agent.stopped_by_user) {
                 spans.push(Segment::new(suffix, style::agent_step_detail()));
             }
             (Node::new(spans), agent.agent_id.clone())
         }
         None => (
-            Node::text(single_line(agent_id, TEXT_SAMPLE_CHARS), style::text()),
+            Node::text(
+                single_line(agent_id, TEXT_SAMPLE_CHARS),
+                style::md_read_body(),
+            ),
             agent_id.to_string(),
         ),
     }
@@ -322,7 +325,7 @@ fn built(call: &ToolCallView, width: u16, expanded: bool, in_group: bool) -> Bui
     let Some(view) = view(call) else {
         let mut built = Built::new();
         if let Some(err) = non_empty_error(call) {
-            built.nodes.push(Node::text(err, style::text()));
+            built.nodes.push(Node::text(err, style::md_read_body()));
         }
         return built;
     };
@@ -353,11 +356,11 @@ fn built(call: &ToolCallView, width: u16, expanded: bool, in_group: bool) -> Bui
             };
             if display_ids.is_empty() {
                 if let Some(err) = non_empty_error(call) {
-                    built.nodes.push(Node::text(err, style::text()));
+                    built.nodes.push(Node::text(err, style::md_read_body()));
                 } else {
                     built
                         .nodes
-                        .push(Node::text(WAIT_ALL_SUBAGENTS, style::text()));
+                        .push(Node::text(WAIT_ALL_SUBAGENTS, style::md_read_body()));
                 }
             } else {
                 for target in &display_ids {
@@ -367,7 +370,7 @@ fn built(call: &ToolCallView, width: u16, expanded: bool, in_group: bool) -> Bui
                     built.links.push((index, link_id));
                 }
                 if let Some(err) = non_empty_error(call) {
-                    built.nodes.push(Node::text(err, style::text()));
+                    built.nodes.push(Node::text(err, style::md_read_body()));
                 }
             }
             built.root_nodes = built.nodes.len().max(1);
@@ -387,7 +390,7 @@ fn built(call: &ToolCallView, width: u16, expanded: bool, in_group: bool) -> Bui
         "list_agents" => {
             if view.agents.is_empty() {
                 if let Some(err) = non_empty_error(call) {
-                    built.nodes.push(Node::text(err, style::text()));
+                    built.nodes.push(Node::text(err, style::md_read_body()));
                 } else {
                     built.nodes.push(Node::text(
                         text::LX_TASK_AGENTS_EMPTY,
@@ -402,7 +405,7 @@ fn built(call: &ToolCallView, width: u16, expanded: bool, in_group: bool) -> Bui
                     built.links.push((index, link_id));
                 }
                 if let Some(err) = non_empty_error(call) {
-                    built.nodes.push(Node::text(err, style::text()));
+                    built.nodes.push(Node::text(err, style::md_read_body()));
                 }
             }
             built.root_nodes = built.nodes.len().max(1);
@@ -414,7 +417,7 @@ fn built(call: &ToolCallView, width: u16, expanded: bool, in_group: bool) -> Bui
                 Some(err) => format!("{submission_id}{TITLE_SEP}{err}"),
                 None => submission_id,
             };
-            built.nodes.push(Node::text(line, style::text()));
+            built.nodes.push(Node::text(line, style::md_read_body()));
         }
         _ => {
             // close_agent / interrupt_agent / resume_agent / send_input：目标单行 + 可选 (was ...) / 指令预览。
@@ -437,12 +440,12 @@ fn built(call: &ToolCallView, width: u16, expanded: bool, in_group: bool) -> Bui
                 } else {
                     format!("{prefix}{TITLE_SEP}{err}")
                 };
-                built.nodes.push(Node::text(text, style::text()));
+                built.nodes.push(Node::text(text, style::md_read_body()));
                 if let Some(agent_id) = raw_id {
                     built.links.push((0, agent_id));
                 }
             } else {
-                let mut spans = vec![Segment::new(target_head.clone(), style::text())];
+                let mut spans = vec![Segment::new(target_head.clone(), style::md_read_body())];
                 if matches!(call.name.as_str(), "close_agent" | "interrupt_agent")
                     && let Some(suffix) = view.closed_status.as_deref().and_then(was_status_suffix)
                 {

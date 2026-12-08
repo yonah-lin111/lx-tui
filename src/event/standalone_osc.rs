@@ -49,13 +49,13 @@ pub(crate) fn desired_right_click_zone(state: &AppState, screen: Rect) -> Option
     }
 }
 
-/// 同步 `OSC 777;lx-rc;...` 给外层 `lx-tui` 终端窗格（仅在 `LX_TUI_PANE` 嵌套下发送）。
+/// 同步 `OSC 777;lx-rc;...` 给外层 `lx-tui` 终端窗格（仅在 `nested_in_tui` 下发送）。
 pub(super) fn sync_right_click_zone(
     last: &mut Option<Option<Rect>>,
     state: &AppState,
     screen: Rect,
 ) {
-    if !is_nested_lx_pane() {
+    if !state.nested_in_tui {
         return;
     }
     let desired = desired_right_click_zone(state, screen);
@@ -74,8 +74,8 @@ pub(super) fn sync_right_click_zone(
 }
 
 /// 退出嵌套 `lx` 时清除外层终端窗格的右键透传区。
-pub(super) fn reset_right_click_zone() {
-    if !is_nested_lx_pane() {
+pub(super) fn reset_right_click_zone(nested_in_tui: bool) {
+    if !nested_in_tui {
         return;
     }
     write_osc(b"\x1b]777;lx-rc;none\x07");
@@ -112,7 +112,7 @@ pub(super) fn next_session_osc_sequence(
 /// 同步当前 `lx` 会话 ID 给外层 `lx-tui` 窗格；仅同步本地聊天模式（Native / Hybrid），
 /// 切入 AiWeb / Automation 时视为无本地会话（若此前上报过则发送 `none` 解绑）；退出时不清除。
 pub(super) fn sync_session_osc(last: &mut Option<Option<String>>, state: &AppState) {
-    if !is_nested_lx_pane() {
+    if !state.nested_in_tui {
         return;
     }
     let current = standalone_local_session_id(state);

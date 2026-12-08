@@ -314,7 +314,7 @@ fn spawn_card_shows_nickname_model_and_fork_tag_in_parentheses() {
         "must strip provider prefix: {text}"
     );
     let (tree, _) = layout(&spawn_call, 100, false);
-    assert_eq!(tree.rows[0].segments[0].style, style::text());
+    assert_eq!(tree.rows[0].segments[0].style, style::md_read_body());
     assert_eq!(tree.rows[0].segments[1].style, style::agent_step_detail());
 
     // Without title, renders identity + parenthesized model.

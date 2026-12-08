@@ -37,14 +37,50 @@ fn polled_pane_snapshot_falls_back_to_tail_scraping_without_osc_state() {
 }
 
 #[test]
-fn should_poll_inactive_pane_keeps_lx_working_via_osc() {
+fn should_poll_inactive_pane_keeps_blocked_and_live_recognized_panes_but_skips_plain_shell() {
     let mut pane = Pane::new();
+    assert!(
+        !should_poll_inactive_pane(&pane),
+        "plain shell pane without agent or restore window must not be polled"
+    );
+
+    // 1. 恢复宽限期内的窗格保持轮询。
+    pane.restoring_agent = Some((AgentKind::Lx, Instant::now() + Duration::from_secs(5)));
+    assert!(should_poll_inactive_pane(&pane));
+    pane.restoring_agent = None;
     assert!(!should_poll_inactive_pane(&pane));
 
+    // 2. 已识别的 pane.agent（含 Working / Blocked / Idle）均需继续轮询，退出清空后停止轮询。
+    for state in [AgentState::Working, AgentState::Blocked, AgentState::Idle] {
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::Claude,
+            state,
+            title: None,
+        });
+        assert!(
+            should_poll_inactive_pane(&pane),
+            "inactive pane with agent state {state:?} must keep polling"
+        );
+    }
+    pane.agent = None;
+    assert!(!should_poll_inactive_pane(&pane));
+
+    // 3. 经 OSC 777;lx-state 上报的 Working / Blocked / Idle 均保留轮询，直到收到 none 或退出备用屏。
     pane.terminal
         .feed(b"\x1b[?1049h\x1b]777;lx-state;working\x07");
     assert!(should_poll_inactive_pane(&pane));
 
+    pane.terminal.feed(b"\x1b]777;lx-state;blocked\x07");
+    assert!(should_poll_inactive_pane(&pane));
+
     pane.terminal.feed(b"\x1b]777;lx-state;idle\x07");
+    assert!(should_poll_inactive_pane(&pane));
+
+    pane.terminal.feed(b"\x1b]777;lx-state;none\x07");
+    assert!(!should_poll_inactive_pane(&pane));
+
+    pane.terminal.feed(b"\x1b]777;lx-state;blocked\x07");
+    assert!(should_poll_inactive_pane(&pane));
+    pane.terminal.feed(b"\x1b[?1049l");
     assert!(!should_poll_inactive_pane(&pane));
 }

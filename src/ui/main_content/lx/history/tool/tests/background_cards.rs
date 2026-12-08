@@ -595,9 +595,9 @@ fn params_stay_light_yellow_and_output_lifts_independently() {
     assert_eq!(
         folded.cell(content_col, first_output).style,
         muted_body,
-        "折叠态输出是暖灰 + dim"
+        "折叠态输出是冷岩板灰 + dim"
     );
-    // 只展开输出：命令仍是浅黄，输出首行保持压暗 markdown（普通段暖灰 + dim，行内代码带压暗语法色），且不铺底色。
+    // 只展开输出：命令仍是浅黄，输出首行保持压暗 markdown（普通段冷岩板灰 + dim，行内代码带压暗语法色），且不铺底色。
     let only_output = tool::Folds {
         body: false,
         output: true,
@@ -615,7 +615,7 @@ fn params_stay_light_yellow_and_output_lifts_independently() {
     assert_eq!(
         grid.cell(content_col, first_output).style,
         muted_body,
-        "展开的输出普通文本保持暖灰 + dim"
+        "展开的输出普通文本保持冷岩板灰 + dim"
     );
     assert_eq!(
         grid.cell(content_col + 12, first_output).style,
@@ -627,7 +627,7 @@ fn params_stay_light_yellow_and_output_lifts_independently() {
         None,
         "展开的输出不铺任何底色"
     );
-    // 只展开参数：输出仍暖灰 + dim。
+    // 只展开参数：输出仍冷岩板灰 + dim。
     let only_params = tool::Folds {
         body: true,
         output: false,

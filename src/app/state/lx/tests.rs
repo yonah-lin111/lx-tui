@@ -751,3 +751,149 @@ fn agent_state_covers_all_working_blocked_and_main_stopped_branches() {
     lx.chat.status.blocked_subagents = 1;
     assert_eq!(lx.agent_state(), AgentState::Blocked);
 }
+
+#[test]
+fn agent_state_tracks_web_report_detail_compact_hooks_external_and_remote_streams() {
+    use crate::chat::agent::AgentRole;
+    use crate::chat::hooks::{
+        HookExecutionMode, HookHandlerType, HookRunStatus, HookRunSummary, HookScope,
+    };
+    use crate::chat::hybrid::ExternalAgentStatus;
+    use crate::config::hooks::{HookEventName, HookSource};
+    use crate::db::chat::SubagentRecord;
+    use crate::detect::AgentState;
+    use crate::tiling::PaneId;
+
+    let mut lx = Lx::new();
+    let pane = PaneId::alloc();
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+
+    // 1. AI Web `/report` 生成中 -> Working。
+    lx.web_report = Some(WebReportRunning {
+        operation_id: "wr-1".into(),
+        source_session_id: Some("ai-web-ds-1".into()),
+        source_workspace: 0,
+        site: AiWebSite::Deepseek,
+        target_entry: LxEntry::Native,
+        started_at_ms: 100,
+        elapsed_ms: Some(0),
+    });
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.web_report = None;
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+
+    // 2. 空闲子 Agent 详情页手动 `/compact` -> Working（`any_detail_compacting()`）。
+    let mut sub = SubagentRun::from_record(&SubagentRecord {
+        agent_id: "sub-cmp".into(),
+        nickname: None,
+        agent_path: "/root/sub-cmp".into(),
+        child_session_id: "child-cmp".into(),
+        parent_session_id: "ses-parent".into(),
+        spawn_message_id: None,
+        role: AgentRole::Explorer,
+        model_provider: "p".into(),
+        model_id: "m".into(),
+        model_variant: None,
+        status: "completed".into(),
+        title: "done".into(),
+        created_at_ms: 1,
+        completed_at_ms: Some(2),
+        report_json: None,
+        report_delivered: true,
+    });
+    sub.compact.start("cmp-sub".into(), 50);
+    lx.agents.runs.push(sub);
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.agents.runs[0].compact.finish();
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+
+    // 3. 同步 Hook：`PendingReveal` (< 300ms) 仍为 Idle；跨过 300ms 显露后变为 Working，完成后回 Idle。
+    let hook_summary = HookRunSummary {
+        run_id: "hk-1".into(),
+        event_name: HookEventName::PreToolUse,
+        handler_type: HookHandlerType::Command,
+        execution_mode: HookExecutionMode::Sync,
+        scope: HookScope::Turn,
+        source: HookSource::Repo,
+        source_label: "repo".into(),
+        display_order: 1,
+        status: HookRunStatus::Completed,
+        status_message: None,
+        duration_ms: 0,
+        entries: Vec::new(),
+        target_summary: None,
+        trigger_detail: None,
+        tool_call_id: None,
+    };
+    assert!(lx.hooks.start_run(&hook_summary, 0));
+    assert!(!lx.hooks.has_visible_live_runs());
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+    assert!(lx.hooks.tick(HOOK_REVEAL_DELAY_MS));
+    assert!(lx.hooks.has_visible_live_runs());
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    assert!(lx.hooks.complete_run(&hook_summary, 400));
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+
+    // 4. 外部 ACP Agent 运行中 -> Working，回到 Idle 后 -> Idle。
+    lx.external_agents.runs.push(ExternalAgentRunView {
+        agent_id: "ext-1".into(),
+        provider: "claude".into(),
+        acp_session_id: "acp-1".into(),
+        title: "ext".into(),
+        cwd: "/tmp/ws".into(),
+        model: None,
+        status: ExternalAgentStatus::Running,
+        started_at_ms: 10,
+        completed_at_ms: None,
+        live_activity: None,
+        last_report: None,
+        error_message: None,
+        chat: external_chat("ext-1", &[], ExternalAgentStatus::Running),
+        available_models: Vec::new(),
+        waiting_interaction: None,
+        wait_pending_delivery: true,
+    });
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.external_agents.runs[0].status = ExternalAgentStatus::Idle;
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+
+    // 5. AiWeb 流式对话 -> Working，结束后回 Idle。
+    lx.entry = LxEntry::AiWeb;
+    lx.chat.session_id = Some("ai-web-ds-42".into());
+    lx.chat.request = RequestState::Streaming {
+        key: RequestKey {
+            pane,
+            session: "ai-web-ds-42".into(),
+            generation: 1,
+        },
+        assistant_id: "ai-web-ds-42-a-1".into(),
+    };
+    lx.sync_ai_web_status();
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.chat.request = RequestState::Idle;
+    lx.sync_ai_web_status();
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+
+    // 6. Automation (OpenClaw) 提交/流式/状态流期间 -> Working，终态回 Idle。
+    lx.entry = LxEntry::Automation;
+    lx.chat.session_id = Some("openclaw:local:agent:main:main".into());
+    lx.chat.request = RequestState::Committing {
+        generation: 2,
+        draft: "run check".into(),
+    };
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.chat.request = RequestState::Streaming {
+        key: RequestKey {
+            pane,
+            session: "openclaw:local:agent:main:main".into(),
+            generation: 2,
+        },
+        assistant_id: "oc-a-2".into(),
+    };
+    lx.chat.status.streaming = true;
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.chat.request = RequestState::Idle;
+    assert_eq!(lx.agent_state(), AgentState::Working);
+    lx.chat.status.streaming = false;
+    assert_eq!(lx.agent_state(), AgentState::Idle);
+}

@@ -154,13 +154,13 @@ pub(super) fn target_error_node(
         return Node::new(vec![
             Segment::new(target.to_string(), style::chat_tool_param()),
             Segment::new(sep, style::agent_step_detail()),
-            Segment::new(error.to_string(), style::text()),
+            Segment::new(error.to_string(), style::md_read_body()),
         ]);
     }
     if body_width <= 6 {
         return Node::text(
             super::super::truncate_with_ellipsis(&format!("{target}{sep}{error}"), body_width),
-            style::text(),
+            style::md_read_body(),
         );
     }
     let avail = body_width.saturating_sub(sep_w);
@@ -181,7 +181,7 @@ pub(super) fn target_error_node(
     Node::new(vec![
         Segment::new(clipped_target, style::chat_tool_param()),
         Segment::new(sep, style::agent_step_detail()),
-        Segment::new(clipped_err, style::text()),
+        Segment::new(clipped_err, style::md_read_body()),
     ])
 }
 
@@ -258,7 +258,7 @@ fn read_single_line_node(call: &ToolCallView, width: u16) -> Node {
             (Some(path), Some(err)) => target_error_node(&path, &err, body_width, true),
             (None, Some(err)) => Node::text(
                 super::super::truncate_with_ellipsis(&err, body_width),
-                style::text(),
+                style::md_read_body(),
             ),
             (Some(path), None) => Node::text(
                 text::ellipsize_middle(&path, body_width),
@@ -269,7 +269,7 @@ fn read_single_line_node(call: &ToolCallView, width: u16) -> Node {
                     text::tool_status_label(call.status),
                     body_width,
                 ),
-                style::text(),
+                style::md_read_body(),
             ),
         };
     }
@@ -349,13 +349,13 @@ pub(super) fn search_primary_node(call: &ToolCallView, view_matches: Option<usiz
             .filter(|err| !err.is_empty());
         if spans.is_empty() {
             return match error {
-                Some(err) => Node::text(err, style::text()),
-                None => Node::text(text::tool_status_label(call.status), style::text()),
+                Some(err) => Node::text(err, style::md_read_body()),
+                None => Node::text(text::tool_status_label(call.status), style::md_read_body()),
             };
         }
         if let Some(err) = error {
             spans.push(Segment::new(" — ", style::agent_step_detail()));
-            spans.push(Segment::new(err, style::text()));
+            spans.push(Segment::new(err, style::md_read_body()));
         }
         return Node::new(spans);
     }
@@ -546,7 +546,7 @@ fn detail_error_node(call: &ToolCallView, width: u16) -> Node {
             (Some(cmd), Some(err)) => target_error_node(&cmd, &err, body_width, false),
             (None, Some(err)) => Node::text(
                 super::super::truncate_with_ellipsis(&err, body_width),
-                style::text(),
+                style::md_read_body(),
             ),
             (Some(cmd), None) => Node::text(
                 super::super::truncate_with_ellipsis(&cmd, body_width),
@@ -570,7 +570,7 @@ fn detail_error_node(call: &ToolCallView, width: u16) -> Node {
         (Some(path), Some(err)) => target_error_node(&path, &err, body_width, true),
         (None, Some(err)) => Node::text(
             super::super::truncate_with_ellipsis(&err, body_width),
-            style::text(),
+            style::md_read_body(),
         ),
         (Some(path), None) => Node::text(
             text::ellipsize_middle(&path, body_width),
@@ -578,7 +578,7 @@ fn detail_error_node(call: &ToolCallView, width: u16) -> Node {
         ),
         (None, None) => Node::text(
             super::super::truncate_with_ellipsis(text::tool_status_label(call.status), body_width),
-            style::text(),
+            style::md_read_body(),
         ),
     }
 }
@@ -606,7 +606,7 @@ fn change_param_nodes(call: &ToolCallView, cache: &mut Option<ToolSummary>) -> V
     if let Some(summary) = summary {
         if !summary.counts_known {
             if !spans.is_empty() {
-                spans.push(Segment::new(" ", style::text()));
+                spans.push(Segment::new(" ", style::md_read_body()));
             }
             spans.push(Segment::new(
                 format!("({})", text::agent::FILE_DIFF_COUNTS_UNKNOWN),
@@ -614,20 +614,20 @@ fn change_param_nodes(call: &ToolCallView, cache: &mut Option<ToolSummary>) -> V
             ));
         } else if let (Some(added), Some(removed)) = (summary.added, summary.removed) {
             if !spans.is_empty() {
-                spans.push(Segment::new(" (", style::text()));
+                spans.push(Segment::new(" (", style::md_read_body()));
             } else {
-                spans.push(Segment::new("(", style::text()));
+                spans.push(Segment::new("(", style::md_read_body()));
             }
             spans.push(Segment::new(
                 text::agent::added_label(added),
                 style::agent_added(),
             ));
-            spans.push(Segment::new(" ", style::text()));
+            spans.push(Segment::new(" ", style::md_read_body()));
             spans.push(Segment::new(
                 text::agent::removed_label(removed),
                 style::agent_removed(),
             ));
-            spans.push(Segment::new(")", style::text()));
+            spans.push(Segment::new(")", style::md_read_body()));
         }
     }
     if spans.is_empty() {

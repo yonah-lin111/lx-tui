@@ -38,37 +38,39 @@ fn is_cjk_opening_bracket(ch: char) -> bool {
     )
 }
 
+fn is_cjk_closing_punct(ch: char) -> bool {
+    matches!(
+        ch,
+        '、' | '，'
+            | '。'
+            | '；'
+            | '：'
+            | '？'
+            | '！'
+            | '）'
+            | '】'
+            | '》'
+            | '」'
+            | '』'
+            | '〉'
+            | '〕'
+            | '｝'
+            | '．'
+            | '％'
+    )
+}
+
 fn is_cjk_break_after(ch: char, width: usize) -> bool {
     if is_cjk_opening_bracket(ch) {
         return false;
     }
-    width == 2
-        || matches!(
-            ch,
-            '、' | '，'
-                | '。'
-                | '；'
-                | '：'
-                | '？'
-                | '！'
-                | '）'
-                | '】'
-                | '》'
-                | '〉'
-                | '」'
-                | '』'
-                | '”'
-                | '’'
-                | '〕'
-                | '］'
-                | '｝'
-                | '…'
-                | '—'
-        )
+    width == 2 || is_cjk_closing_punct(ch) || matches!(ch, '”' | '’' | '］' | '…' | '—')
 }
 
 /// 按词边界软折行（中英文混排）：
 /// - 优先在 ASCII 空白或 CJK/全角标点边界折行，跳过续行前导 ASCII 空格；
+/// - 避头尾禁则：不在行首禁则标点前折行，防止 `、` / `，` / `）` 等孤立到续行行首；
+/// - 零宽组合字符（`\u{0301}` / `\u{FE0F}`）与 ZWJ 序列（`👨\u{200D}💻`）不从中间切断；
 /// - 保留完整英文单词（如 `Esc` / `PendingTurnAction`）整体移至下一行；
 /// - 单个超宽 token 按显示列安全硬切，不切断宽字符，不产生 `U+FFFD`；
 /// - 空输入返回单行空串。
@@ -84,8 +86,13 @@ fn wrap_step_text(text: &str, max_width: usize) -> Vec<String> {
         let mut last_break: Option<usize> = None;
         let mut hard_cut: Option<usize> = None;
         let mut seen_non_ws = false;
+        let mut cluster_breakable = false;
+        let mut after_zwj = false;
+        let mut prev_opening_bracket = false;
 
-        for (byte_idx, ch) in rem.char_indices() {
+        let mut chars = rem.char_indices().peekable();
+        while let Some((byte_idx, ch)) = chars.next() {
+            let next_ch = chars.peek().map(|&(_, c)| c);
             let w = ch.width().unwrap_or(0);
             if col > 0 && col + w > max_width {
                 let cut = if ch.is_ascii_whitespace() {
@@ -99,17 +106,62 @@ fn wrap_step_text(text: &str, max_width: usize) -> Vec<String> {
             if is_cjk_opening_bracket(ch) && col > 0 {
                 last_break = Some(byte_idx);
             }
+            if w > 0
+                && !after_zwj
+                && !prev_opening_bracket
+                && next_ch == Some('\u{200D}')
+                && col > 0
+            {
+                last_break = Some(byte_idx);
+            }
             col += w;
             let next_byte = byte_idx + ch.len_utf8();
-            if ch.is_ascii_whitespace() {
-                if seen_non_ws {
+            let next_is_closing = next_ch.is_some_and(is_cjk_closing_punct);
+            let next_is_zw =
+                next_ch.is_some_and(|nc| nc.width().unwrap_or(0) == 0 && !nc.is_ascii_whitespace());
+
+            if ch == '\u{200D}' {
+                after_zwj = true;
+                cluster_breakable = false;
+            } else if w == 0 && !ch.is_ascii_whitespace() && !is_cjk_opening_bracket(ch) {
+                if last_break == Some(byte_idx) && !after_zwj && !next_is_closing && !next_is_zw {
                     last_break = Some(next_byte);
+                }
+                if after_zwj {
+                    cluster_breakable = false;
+                } else if cluster_breakable && !next_is_closing && !next_is_zw {
+                    last_break = Some(next_byte);
+                    cluster_breakable = false;
+                }
+            } else if ch.is_ascii_whitespace() {
+                after_zwj = false;
+                if seen_non_ws {
+                    if next_is_closing || next_is_zw {
+                        cluster_breakable = true;
+                    } else {
+                        last_break = Some(next_byte);
+                        cluster_breakable = false;
+                    }
+                } else {
+                    cluster_breakable = false;
                 }
             } else {
                 seen_non_ws = true;
+                after_zwj = false;
                 if is_cjk_break_after(ch, w) {
-                    last_break = Some(next_byte);
+                    if next_is_closing || next_is_zw {
+                        cluster_breakable = true;
+                    } else {
+                        last_break = Some(next_byte);
+                        cluster_breakable = false;
+                    }
+                } else {
+                    cluster_breakable = false;
                 }
+            }
+
+            if w > 0 {
+                prev_opening_bracket = is_cjk_opening_bracket(ch);
             }
         }
 
@@ -470,7 +522,7 @@ mod tests {
             ],
             None,
         );
-        for width in [0u16, 1, 2, 4, 5, 7, 8, 9, 10, 12, 20, 30, 80] {
+        for width in [0u16, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 30, 40, 80] {
             let expected = rows(&call, width, false);
             if width == 0 {
                 assert_eq!(expected, 0);
@@ -482,7 +534,7 @@ mod tests {
             if tree::content_width(width) >= MARKER_COLS + MIN_HANG_BODY_WIDTH {
                 let url_start = rendered
                     .lines()
-                    .position(|l| l.contains("[x] https://"))
+                    .position(|l| l.contains("[x] http"))
                     .expect("url start");
                 let url_cont = rendered.lines().nth(url_start + 1);
                 if width < 80 {
@@ -493,6 +545,102 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn wrap_step_text_respects_cjk_kinsoku_closing_punctuation() {
+        let lines = wrap_step_text("更新文档、代码与测试", 8);
+        assert_eq!(lines, vec!["更新文", "档、代码", "与测试"]);
+        assert!(
+            lines.iter().skip(1).all(|line| !line.starts_with('、')),
+            "line 2+ must not start with CJK closing punct: {lines:?}"
+        );
+
+        // Chained closing punctuation stays attached together.
+        let chained = wrap_step_text("更新文档）」测试", 8);
+        assert!(
+            chained
+                .iter()
+                .skip(1)
+                .all(|line| !line.starts_with('）') && !line.starts_with('」')),
+            "chained closing punct must not orphan at line start: {chained:?}"
+        );
+        assert_eq!(chained, vec!["更新文", "档）」测", "试"]);
+
+        // All kinsoku closing punct chars stay attached when earlier break exists.
+        for punct in [
+            '、', '，', '。', '；', '：', '？', '！', '）', '】', '》', '」', '』', '〉', '〕',
+            '｝', '．', '％',
+        ] {
+            let input = format!("测试文档{punct}结束");
+            let wrapped = wrap_step_text(&input, 8);
+            assert!(
+                wrapped.iter().skip(1).all(|line| !line.starts_with(punct)),
+                "punct {punct:?} orphaned at line start in {wrapped:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn wrap_step_text_preserves_zero_width_combining_and_zwj_clusters() {
+        use unicode_width::UnicodeWidthStr;
+
+        let sample = "测试a\u{0301}和👨\u{200D}💻结束";
+        for max_width in [4usize, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20] {
+            let wrapped = wrap_step_text(sample, max_width);
+            let rejoined = wrapped.concat();
+            assert_eq!(rejoined, sample, "no lost chars at max_width={max_width}");
+            for chunk in &wrapped {
+                assert!(
+                    chunk.width() <= max_width,
+                    "chunk {chunk:?} width {} exceeds max_width={max_width}",
+                    chunk.width()
+                );
+                assert!(!chunk.contains('\u{fffd}'), "{chunk:?}");
+            }
+            assert!(
+                wrapped.iter().any(|c| c.contains("a\u{0301}")),
+                "a+combining acute must stay together at max_width={max_width}: {wrapped:?}"
+            );
+            assert!(
+                wrapped.iter().any(|c| c.contains("👨\u{200D}💻")),
+                "ZWJ emoji must stay intact at max_width={max_width}: {wrapped:?}"
+            );
+        }
+
+        assert_eq!(wrap_step_text("中\u{0301}文", 2), vec!["中\u{0301}", "文"]);
+        assert_eq!(
+            wrap_step_text("测中\u{0301}、文", 4),
+            vec!["测", "中\u{0301}、", "文"]
+        );
+        assert_eq!(
+            wrap_step_text("foo👨\u{200D}💻", 6),
+            vec!["foo", "👨\u{200D}💻"]
+        );
+
+        // Verify 1:1 tree::layout pass-through (zero double-wrapping) when hanging indent is active.
+        let call = plan(
+            vec![
+                ("更新文档、代码与测试", PlanStepView::Completed),
+                (sample, PlanStepView::InProgress),
+            ],
+            None,
+        );
+        for width in [13u16, 14, 16, 20, 40, 80] {
+            let body_width = tree::content_width(width);
+            assert!(body_width >= MARKER_COLS + MIN_HANG_BODY_WIDTH);
+            let text_width = body_width.saturating_sub(MARKER_COLS).max(1);
+            let expected_body_rows = wrap_step_text("更新文档、代码与测试", text_width).len()
+                + wrap_step_text(sample, text_width).len();
+            assert_eq!(
+                rows(&call, width, false),
+                title_rows() + expected_body_rows,
+                "tree::layout must pass wrapped chunks 1:1 without double-wrapping at width={width}"
+            );
+            let rendered = flat(&call, width);
+            assert_eq!(rows(&call, width, false), rendered.lines().count());
+            assert!(!rendered.contains('\u{fffd}'), "width={width}\n{rendered}");
         }
     }
 

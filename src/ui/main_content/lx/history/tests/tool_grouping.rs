@@ -506,7 +506,9 @@ fn plan_snapshot_group_also_applies_hanging_indent_and_matches_rows() {
         );
     }
 
-    for width in [8u16, 10, 12, 24, 40, 80, 91] {
+    for width in [
+        0u16, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 24, 40, 80, 91,
+    ] {
         let test_area = Rect::new(0, 0, width, 40);
         let computed = layout(test_area, &lx, &mut cache());
         assert_eq!(
@@ -514,6 +516,16 @@ fn plan_snapshot_group_also_applies_hanging_indent_and_matches_rows() {
             computed.total_rows,
             "width={width}"
         );
+        if width > 0 {
+            let full_area = Rect::new(
+                0,
+                0,
+                width,
+                u16::try_from(computed.total_rows.max(1)).unwrap_or(u16::MAX),
+            );
+            let text = rendered_text(&lx, full_area);
+            assert!(!text.contains('\u{fffd}'), "width={width}\n{text}");
+        }
     }
 }
 

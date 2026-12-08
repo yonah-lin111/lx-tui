@@ -104,6 +104,14 @@ fn assistant_image_attachments_render_preview_underline_and_download_original_bu
         "filename must be underlined: {:?}",
         cell.modifier
     );
+    let conn_cell = buf.cell((2, row_y)).expect("connector cell");
+    assert_eq!(conn_cell.fg, ratatui::style::Color::Reset);
+    assert_eq!(
+        conn_cell.modifier,
+        crate::ui::style::chat_notice_connector().add_modifier
+    );
+    let prefix_cell = buf.cell((5, row_y)).expect("prefix cell");
+    assert_eq!(Some(prefix_cell.fg), crate::ui::style::md_read_body().fg);
 
     let view = layout(area, &lx, &mut cache());
     let paths: Vec<&str> = view

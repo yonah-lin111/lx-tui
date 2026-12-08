@@ -411,11 +411,11 @@ fn push_nested_spans(inner: &str, outer_style: Style, out: &mut Vec<InlineSpan>)
             outer_style
         } else if child.style == style::md_read_inline_code() {
             child.style
-        } else if outer_style.fg == body.fg {
-            // 外层为斜体/删除线（正文同色）时仅叠加修饰符，不覆写内层粗体/链接等前景色。
-            child.style.add_modifier(outer_style.add_modifier)
-        } else {
+        } else if child.style.fg == body.fg {
             child.style.patch(outer_style)
+        } else {
+            // 链接等已携带语义前景色的子段仅叠加粗体/斜体/删除线修饰符，不覆写前景色。
+            child.style.add_modifier(outer_style.add_modifier)
         };
         if let Some(last) = out.last_mut()
             && last.style == merged

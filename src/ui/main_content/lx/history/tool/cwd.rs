@@ -105,7 +105,7 @@ fn body_nodes(call: &ToolCallView, width: u16) -> Vec<Node> {
                     &target, &err, body_width, true,
                 )]
             }
-            (None, Some(err)) => vec![Node::text(err, style::text())],
+            (None, Some(err)) => vec![Node::text(err, style::md_read_body())],
             (Some(target), None) => vec![Node::text(target, style::chat_tool_param())],
             (None, None) => Vec::new(),
         };

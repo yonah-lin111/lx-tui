@@ -763,7 +763,13 @@ fn draw_ref_lines(
         let conn_cols = USER_INDENT + 3;
         let tag_cols = conn_cols + tag_text.len() as u16;
         let label_cols = tag_cols + sep_text.len() as u16;
-        grid.put_clipped(rect.x, y, connector, Style::default(), rect.width);
+        grid.put_clipped(
+            rect.x,
+            y,
+            connector,
+            style::chat_notice_connector(),
+            rect.width,
+        );
         grid.put_clipped(
             rect.x.saturating_add(conn_cols),
             y,
@@ -776,7 +782,7 @@ fn draw_ref_lines(
                 rect.x.saturating_add(tag_cols),
                 y,
                 sep_text,
-                Style::default(),
+                style::md_read_body(),
                 rect.width.saturating_sub(tag_cols),
             );
         }
@@ -784,7 +790,7 @@ fn draw_ref_lines(
             rect.x.saturating_add(label_cols),
             y,
             &ref_line.label,
-            Style::default(),
+            style::md_read_body(),
             rect.width.saturating_sub(label_cols),
         );
     }
@@ -824,12 +830,18 @@ fn draw_assistant_ref_lines(
             ref_line.label.as_str(),
         ))
         .unwrap_or(u16::MAX);
-        grid.put_clipped(rect.x, y, connector, Style::default(), rect.width);
+        grid.put_clipped(
+            rect.x,
+            y,
+            connector,
+            style::chat_notice_connector(),
+            rect.width,
+        );
         grid.put_clipped(
             rect.x.saturating_add(conn_cols),
             y,
             kind_prefix,
-            Style::default(),
+            style::md_read_body(),
             rect.width.saturating_sub(conn_cols),
         );
         grid.put_clipped(

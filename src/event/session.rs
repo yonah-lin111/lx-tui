@@ -204,14 +204,11 @@ pub(crate) fn poll_active_agents_at(
     poll_active_agents_with_tracker(state, sessions, now, None)
 }
 
-/// 非激活标签页的后台 PTY 窗格是否仍需参与 Agent 轮询（恢复宽限期、工作态或 OSC 上报工作中）。
+/// 非激活标签页的后台 PTY 窗格是否仍需参与 Agent 轮询（恢复宽限期、已识别存活 Agent 或仍持有 `OSC 777;lx-state`）。
 fn should_poll_inactive_pane(pane: &crate::app::state::Pane) -> bool {
     pane.restoring_agent.is_some()
-        || pane
-            .agent
-            .as_ref()
-            .is_some_and(|snap| snap.state == crate::detect::AgentState::Working)
-        || pane.terminal.lx_agent_state() == Some(crate::detect::AgentState::Working)
+        || pane.agent.is_some()
+        || pane.terminal.lx_agent_state().is_some()
 }
 
 /// 为终端窗格构造 Agent 探测快照：`AgentKind::Lx` 存在 `OSC 777;lx-state` 上报时优先采信，

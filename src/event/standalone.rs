@@ -525,7 +525,7 @@ async fn run_loop(
     }
 
     reset_title();
-    standalone_osc::reset_right_click_zone();
+    standalone_osc::reset_right_click_zone(state.nested_in_tui);
     standalone_osc::reset_cwd_osc(state.nested_in_tui);
     standalone_osc::reset_state_osc(state.nested_in_tui);
     super::cleanup::shutdown_for_exit(

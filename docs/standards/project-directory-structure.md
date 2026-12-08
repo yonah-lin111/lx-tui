@@ -44,7 +44,7 @@ lx-tui/
       overlay/                  浮层模型（mod.rs：右键菜单、重命名输入与关闭确认；new_agent.rs：NewAgentDialog 模糊匹配单选模态；new_workspace.rs：双 Tab `Local | Remote` 新建工作区模态；bind_session.rs：BindSessionDialog；move_todo.rs：MoveTodoDialog；text_input.rs；openclaw_notice/tasks）
       selection.rs              选区模型（终端窗格内文本选择）
       actions.rs                行为枚举
-      state/lx/                 lx 页状态：编辑器、聊天会话（chat.rs 会话/请求状态机）、
+      state/lx/                 lx 页状态：编辑器、只读状态与 `agent_state()`（status.rs）、聊天会话（chat.rs 会话/请求状态机）、
                                 聊天步骤时间线（chat/steps.rs：part/工具/status/摘要/类型化详情）、
                                 进程/计划卡片视图（chat/tool_view.rs：CommandView /
                                 ProcessInteractionView / PlanSnapshotView）、

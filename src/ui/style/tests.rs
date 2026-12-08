@@ -526,7 +526,7 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
         .into_iter()
         .map(template_field)
         .collect();
-    // 与既有语义色必须互不撞色（见 `style.rs` 中 `template_field` 注释）。
+    // 与既有语义色必须互不撞色（见 `style/markdown.rs` 中 `template_field` 注释）。
     let reserved = [
         Color::Yellow,
         Color::Cyan,
@@ -628,10 +628,16 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
     let command_styles = command_cases.into_iter().map(|(_, style, _)| style);
     let editor = [
         markdown_heading(),
+        markdown_heading_marker(),
         markdown_strong(),
         markdown_emphasis(),
         markdown_inline_code(),
         markdown_strikethrough(),
+        markdown_bullet(),
+        markdown_ordered(),
+        markdown_task_open(),
+        markdown_task_done(),
+        markdown_code_block(),
         markdown_quote(),
         markdown_link_text(),
         markdown_url(),
@@ -678,6 +684,11 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
         md_read_rule(),
         md_read_image(),
         md_read_heading_level(1),
+        code_keyword(),
+        code_string(),
+        code_number(),
+        code_type(),
+        code_comment(),
     ];
     for style in reading {
         assert!(

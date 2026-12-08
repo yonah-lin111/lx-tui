@@ -554,7 +554,7 @@ fn sticky_prompt_cjk_wide_chars_mark_continuation_cell_skip() {
 }
 
 #[test]
-fn sticky_prompt_plain_text_uses_flexoki_body_fg() {
+fn sticky_prompt_plain_text_uses_crisp_slate_body_fg() {
     let msg = message("user", "complete", vec![text_part("hello sticky")]);
     let row = StickyRow {
         rect: Rect::new(0, 0, 30, 1),

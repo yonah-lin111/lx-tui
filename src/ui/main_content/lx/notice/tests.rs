@@ -51,7 +51,7 @@ fn notice_is_title_plus_exactly_one_reason_line() {
     for x in 0..8 {
         assert_eq!(grid.cell(x, 0).style, style::agent_fail(), "x={x}");
     }
-    // 原因行：连接符供应商灰 + 粗、正文正常色。
+    // 原因行：连接符供应商灰 + 粗、正文 Crisp Slate 冷岩板灰。
     assert_eq!(grid.cell(2, 1).style, style::chat_notice_connector());
     assert!(
         style::chat_notice_connector()
@@ -64,7 +64,7 @@ fn notice_is_title_plus_exactly_one_reason_line() {
         style::chat_provider().fg,
         "连接符用供应商同款前景（默认灰）"
     );
-    assert_eq!(grid.cell(5, 1).style, style::text());
+    assert_eq!(grid.cell(5, 1).style, style::md_read_body());
 }
 
 #[test]

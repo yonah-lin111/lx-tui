@@ -56,8 +56,8 @@ fn nodes(view: &AskDetailView) -> Vec<Node> {
                     ),
                 ],
                 vec![
-                    Segment::new(a::ask_answer_prefix(index), style::text()),
-                    Segment::new(answers, style::text()),
+                    Segment::new(a::ask_answer_prefix(index), style::md_read_body()),
+                    Segment::new(answers, style::md_read_body()),
                 ],
             ])
         })
@@ -246,8 +246,8 @@ mod tests {
         let rendered = tree::layout(&[Section::fixed(nodes(view))], 60).rows;
         assert_eq!(rendered[0].segments[0].style, style::agent_step_detail());
         assert_eq!(rendered[0].segments[1].style, style::agent_step_detail());
-        assert_eq!(rendered[1].segments[0].style, style::text());
-        assert_eq!(rendered[1].segments[1].style, style::text());
+        assert_eq!(rendered[1].segments[0].style, style::md_read_body());
+        assert_eq!(rendered[1].segments[1].style, style::md_read_body());
     }
 
     #[test]
