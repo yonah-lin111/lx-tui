@@ -254,6 +254,20 @@ pub(crate) fn hook_group_block_signature(
     hash.finish()
 }
 
+/// 挂载在工具卡片上的形态 3 Hook 子树指纹（覆盖每条 Hook 状态/正文与工具 Hook 展开态）。
+pub(crate) fn tool_hooks_block_signature(
+    events: &[&crate::app::state::HookEventView],
+    expanded: bool,
+) -> u64 {
+    let mut hash = Fnv::new();
+    hash.write_u8(u8::from(expanded));
+    hash.write_usize(events.len());
+    for event in events {
+        hash.write_u64(hook_event_block_signature(event, expanded));
+    }
+    hash.finish()
+}
+
 /// 内存中运行中 Hook 条目指纹。
 pub(crate) fn live_hooks_block_signature(hooks: &crate::app::state::LxHooksState) -> u64 {
     let mut hash = Fnv::new();

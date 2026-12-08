@@ -378,3 +378,123 @@ fn display_step_indices_places_auto_cd_before_parent_tool_call() {
         vec!["准备写入", "auto-cd:call_w", "call_w", "写完了"]
     );
 }
+
+#[test]
+fn visible_tool_hooks_sort_by_phase_and_position_and_detect_anomalies() {
+    use crate::app::state::HookEventView;
+    use crate::chat::hooks::{HookHandlerType, HookRunStatus};
+    use crate::config::hooks::{HookEventName, HookSource};
+
+    let make_hook = |id: &str,
+                     event_name: HookEventName,
+                     status: HookRunStatus,
+                     visible: bool,
+                     tool_call_id: Option<&str>| HookEventView {
+        id: id.into(),
+        sequence: 0,
+        event_name,
+        event_label: event_name.pascal_name().into(),
+        handler_type: HookHandlerType::Command,
+        source: HookSource::Repo,
+        source_label: "repo".into(),
+        status,
+        status_message: None,
+        summary_text: id.into(),
+        executed_content: id.into(),
+        entries: Vec::new(),
+        has_injected_context: false,
+        visible,
+        duration_ms: 10,
+        created_at_ms: 1_000,
+        message_id: Some("a".into()),
+        step_position: None,
+        target_summary: None,
+        trigger_detail: None,
+        tool_call_id: tool_call_id.map(str::to_string),
+    };
+
+    let mut message = assistant();
+    message.push_tool(ToolCallView::new("call-1", "read", 0));
+    message.upsert_hook(
+        1,
+        make_hook(
+            "post-1",
+            HookEventName::PostToolUse,
+            HookRunStatus::Completed,
+            true,
+            Some("call-1"),
+        ),
+    );
+    message.upsert_hook(
+        2,
+        make_hook(
+            "perm-1",
+            HookEventName::PermissionRequest,
+            HookRunStatus::Completed,
+            true,
+            Some("call-1"),
+        ),
+    );
+    message.upsert_hook(
+        3,
+        make_hook(
+            "pre-hidden",
+            HookEventName::PreToolUse,
+            HookRunStatus::Blocked,
+            false,
+            Some("call-1"),
+        ),
+    );
+    message.upsert_hook(
+        4,
+        make_hook(
+            "pre-1",
+            HookEventName::PreToolUse,
+            HookRunStatus::Completed,
+            true,
+            Some("call-1"),
+        ),
+    );
+    message.upsert_hook(
+        5,
+        make_hook(
+            "orphan",
+            HookEventName::PreToolUse,
+            HookRunStatus::Blocked,
+            true,
+            Some("missing-call"),
+        ),
+    );
+
+    let ordered_ids: Vec<&str> = message
+        .visible_tool_hooks("call-1")
+        .into_iter()
+        .map(|h| h.id.as_str())
+        .collect();
+    assert_eq!(ordered_ids, vec!["pre-1", "perm-1", "post-1"]);
+    assert!(!message.has_anomalous_tool_hooks("call-1"));
+    assert!(message.visible_tool_hooks("").is_empty());
+
+    let pre_hook = message.visible_tool_hooks("call-1")[0].clone();
+    let orphan_hook = make_hook(
+        "orphan-2",
+        HookEventName::PreToolUse,
+        HookRunStatus::Completed,
+        true,
+        Some("missing-call"),
+    );
+    assert!(message.is_attached_tool_hook(&pre_hook));
+    assert!(!message.is_attached_tool_hook(&orphan_hook));
+
+    message.upsert_hook(
+        6,
+        make_hook(
+            "post-fail",
+            HookEventName::PostToolUse,
+            HookRunStatus::Failed,
+            true,
+            Some("call-1"),
+        ),
+    );
+    assert!(message.has_anomalous_tool_hooks("call-1"));
+}

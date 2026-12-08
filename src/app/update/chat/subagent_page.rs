@@ -256,7 +256,8 @@ pub fn toggle_agent_card(state: &mut AppState, pane: PaneId, target: CardTarget)
         CardTarget::ModelSwitch { .. }
         | CardTarget::PermissionSwitch { .. }
         | CardTarget::CwdSwitch { .. }
-        | CardTarget::HookEvent { .. } => false,
+        | CardTarget::HookEvent { .. }
+        | CardTarget::ToolHooks { .. } => false,
         CardTarget::Attachment { .. } | CardTarget::DownloadOriginalImage { .. } => false,
         CardTarget::Recap { message_id } => {
             run.chat

@@ -50,6 +50,12 @@ pub(super) fn is_card(call: &ToolCallView) -> bool {
         .is_some_and(|view| !view.is_empty() && view.files.iter().any(|file| file.diff.is_some()))
 }
 
+/// 差异正文在当前宽度下是否绘制 5 列/8 列树体前缀（供尾部 hook 分支拼接判定）。
+pub(super) fn uses_body_tree(call: &ToolCallView, width: u16) -> bool {
+    let nested = files_of(call).len() > 1;
+    draws_body_tree(width, nested)
+}
+
 /// 卡片占用的渲染行数（标题行 + 文件块）。
 #[cfg(test)]
 pub(super) fn rows(call: &ToolCallView, width: u16, expanded: bool) -> usize {

@@ -424,3 +424,106 @@ fn hook_review_overlay_dedups_per_fingerprint_confirms_trust_and_routes_toast_to
             .is_some_and(|t| t.message == crate::ui::text::LX_HOOK_TRUSTED_ALL_TOAST)
     );
 }
+
+#[test]
+fn toggle_tool_hooks_and_set_hook_events_retain_or_prune_tool_hooks_keys() {
+    use crate::app::state::{AssistantStepView, ChatMessageView, ToolCallView};
+
+    let mut state = AppState::standalone_lx();
+    let pane = state.standalone_pane_id().expect("pane");
+
+    let record = HookEventRecord {
+        id: "hk-tool-1".into(),
+        session_id: "s1".into(),
+        sequence: 1,
+        event_name: "PreToolUse".into(),
+        handler_type: "command".into(),
+        source: "repo".into(),
+        source_label: "repo".into(),
+        status: "completed".into(),
+        status_message: None,
+        summary_text: "checked".into(),
+        entries_json: "[]".into(),
+        injected_context: None,
+        visible: true,
+        duration_ms: 5,
+        created_at_ms: 1_000,
+        message_id: Some("m1".into()),
+        step_position: Some(1),
+        detail_json: Some(
+            serde_json::to_string(&crate::db::chat::HookEventDetail {
+                tool_call_id: Some("call-1".into()),
+                ..Default::default()
+            })
+            .expect("detail json"),
+        ),
+    };
+
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).expect("pane").lx;
+        lx.chat.messages.push(ChatMessageView {
+            sequence: 0,
+            id: "m1".into(),
+            kind: "chat".into(),
+            role: "assistant".into(),
+            status: "complete".into(),
+            turn_index: 1,
+            shell: None,
+            steps: vec![AssistantStepView::Tool {
+                position: 0,
+                call: ToolCallView::new("call-1", "read", 0),
+            }],
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_context: None,
+        });
+    }
+
+    assert!(set_hook_events(
+        &mut state,
+        pane,
+        std::slice::from_ref(&record)
+    ));
+    assert!(crate::app::update::toggle_lx_card(
+        &mut state,
+        pane,
+        CardTarget::ToolHooks {
+            call_id: "call-1".into(),
+        }
+    ));
+    assert!(!crate::app::update::toggle_lx_card(
+        &mut state,
+        pane,
+        CardTarget::ToolHooks {
+            call_id: "missing-call".into(),
+        }
+    ));
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .hooks
+            .tool_hooks_expanded("call-1")
+    );
+
+    // 注入一条失效的 tool_hooks:<other> 键并重新投影：有效键保留，无效键被清理
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .hooks
+        .toggle_tool_hooks("stale-call");
+    set_hook_events(&mut state, pane, &[record]);
+    let hooks_state = &state.pane_anywhere(pane).expect("pane").lx.hooks;
+    assert!(hooks_state.tool_hooks_expanded("call-1"));
+    assert!(!hooks_state.tool_hooks_expanded("stale-call"));
+}

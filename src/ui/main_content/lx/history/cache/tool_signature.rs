@@ -34,6 +34,15 @@ pub(super) fn tool_signature(
         &call.call_id,
         CardSection::Output,
     )));
+    // 形态 3 工具挂载 Hook 与其展开状态必须进入指纹，确保 Hook 到达或点击徽标时立即刷新工具块。
+    let attached_hooks = message.visible_tool_hooks(&call.call_id);
+    let hooks_expanded = source
+        .hooks
+        .is_some_and(|hooks| hooks.tool_hooks_expanded(&call.call_id));
+    hash.write_u64(super::block_signature::tool_hooks_block_signature(
+        &attached_hooks,
+        hooks_expanded,
+    ));
     // 摘要：文件工具的详情行正文由它决定（路径/计数/截断/省略文件数）。
     if let Some(summary) = call.summary.as_deref() {
         hash.write_u8(1);

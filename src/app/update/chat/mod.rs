@@ -60,6 +60,7 @@ pub mod usage;
 pub mod user_shell;
 mod view;
 mod viewport;
+mod viewport_task;
 pub mod web;
 pub mod web_report;
 
@@ -113,7 +114,7 @@ pub use hooks::{
     on_hook_started, on_hook_started_at, open_hooks_panel, refresh_pane_hooks_panel,
     reload_hooks_panel, scroll_hook_review, set_hook_events, sync_hooks_catalog_for_root,
     sync_hooks_review_count, tick_hooks, toggle_hook_event, toggle_hooks_panel_enabled,
-    toggle_hooks_panel_trust,
+    toggle_hooks_panel_trust, toggle_tool_hooks,
 };
 pub use hybrid::*;
 pub use mcp::{
@@ -205,13 +206,14 @@ pub use user_shell::{
 pub(crate) use view::view_message_of;
 pub use viewport::{
     hover_lx_chat, hover_lx_jump_bottom, jump_lx_history_bottom, jump_lx_history_to_prompt,
-    resolve_ask_list_window, resolve_task_output_visible, scroll_lx_history, set_lx_history_scroll,
-    toggle_lx_card, toggle_thinking_at,
+    scroll_lx_history, set_lx_history_scroll, toggle_lx_card, toggle_thinking_at,
 };
-pub(crate) use viewport::{
-    invalidate_task_agent_rows, resolve_lx_history, resolve_lx_rewind_center,
-    resolve_task_agents_visible, resolve_task_btw_visible, resolve_task_external_visible,
+pub(crate) use viewport::{resolve_lx_history, resolve_lx_rewind_center};
+pub(crate) use viewport_task::{
+    invalidate_task_agent_rows, resolve_task_agents_visible, resolve_task_btw_visible,
+    resolve_task_external_visible,
 };
+pub use viewport_task::{resolve_ask_list_window, resolve_task_output_visible};
 pub use web::{
     AI_WEB_DEEPSEEK_SESSION_PREFIX, AI_WEB_GEMINI_SESSION_PREFIX, AI_WEB_GROK_SESSION_PREFIX,
     ai_web_remote_session, ai_web_remote_session_id, is_ai_web_session, on_ai_web_image_generated,

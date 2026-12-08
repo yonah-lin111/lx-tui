@@ -95,11 +95,18 @@ pub(super) fn draw_legacy(
             );
         }
         BlockSource::Step { message_index, .. } => {
+            let Some(message) = history.messages.get(message_index) else {
+                return;
+            };
             let calls = calls_of(history, source);
             let Some(call) = calls.first() else {
                 return;
             };
-            tool::draw_animated(
+            let tool_hooks = message.visible_tool_hooks(&call.call_id);
+            let hooks_expanded = history
+                .hooks
+                .is_some_and(|hooks| hooks.tool_hooks_expanded(&call.call_id));
+            tool::draw_animated_with_hooks(
                 grid,
                 rect,
                 scroll,
@@ -108,6 +115,8 @@ pub(super) fn draw_legacy(
                 history.chat.loading_frame,
                 folds_at(history, message_index, call),
                 history.animating,
+                &tool_hooks,
+                hooks_expanded,
             );
         }
         BlockSource::Shell { message_index } => {

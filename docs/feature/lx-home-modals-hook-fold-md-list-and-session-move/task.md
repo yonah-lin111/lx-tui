@@ -55,25 +55,25 @@
 ## Phase 2：需求二 —— 消息内 Hook 进入大折叠与工具 Hook 标题行徽标（形态 3）
 
 ### 2.1 状态层：工具 Hook 关联查询与异常态判定
-- [ ] 修改 `src/app/state/lx/hooks.rs`：
+- [x] 修改 `src/app/state/lx/hooks.rs`：
   - 新增 `HookEventView::is_anomalous(&self) -> bool`（`!matches!(self.status, HookRunStatus::Completed)`）；
   - 新增 `LxHooksState::tool_hooks_expanded(&self, call_id: &str) -> bool` 与 `toggle_tool_hooks(&mut self, call_id: &str) -> bool`（复用 `expanded: BTreeSet<String>`，键格式 `"tool_hooks:<call_id>"`）。
-- [ ] 修改 `src/app/state/lx/chat/steps.rs`：
+- [x] 修改 `src/app/state/lx/chat/steps.rs`：
   - 新增 `ChatMessageView::visible_tool_hooks(&self, call_id: &str) -> Vec<&HookEventView>`（按 `PreToolUse -> PermissionRequest -> PostToolUse` 与 `position` 排序）；
   - 新增 `ChatMessageView::has_anomalous_tool_hooks(&self, call_id: &str) -> bool`。
 
 ### 2.2 大折叠准入规则与摘要计数
-- [ ] 修改 `src/app/state/lx/chat/queries.rs`：
+- [x] 修改 `src/app/state/lx/chat/queries.rs`：
   - `scan_summary_group_in` 将工具准入条件从 `!message.has_visible_tool_hooks(&call.call_id)` 放宽为 `!message.has_anomalous_tool_hooks(&call.call_id)`；
   - 正常 `Completed` 的消息内联 Hook（含工具 Hook 与非工具 Hook）在相邻存在可折叠工具时纳入大折叠（不打断组），异常态 Hook 立即阻断并外露；
   - 同步更新 `toggle_summary_group` 清理范围边界与 `scan_summary_group_in` 保持完全一致。
-- [ ] 修改 `src/ui/main_content/lx/history/tool_summary.rs`：
+- [x] 修改 `src/ui/main_content/lx/history/tool_summary.rs`：
   - `SummaryStats` 新增 `hook_count: usize`；
   - `collect_stats` 累加组内所有正常非工具 Hook 与组内工具挂载的正常工具 Hook；
   - 摘要文案拼接追加 `· 1 hook` / `· N hooks`（常量定义在 `src/ui/text.rs`）。
 
 ### 2.3 工具卡片形态 3 渲染、点击展开与缓存签名
-- [ ] 新增 `src/ui/main_content/lx/history/tool/hooks.rs` 并接入 `src/ui/main_content/lx/history/tool.rs`、`src/ui/main_content/lx/history/snapshot/steps.rs`：
+- [x] 新增 `src/ui/main_content/lx/history/tool/hooks.rs` 并接入 `src/ui/main_content/lx/history/tool.rs`、`src/ui/main_content/lx/history/snapshot/steps.rs`：
   - 在 `snapshot/steps.rs` 中，凡 `tool_call_id` 对应工具存在于当前消息的可见 Hook，不再作为独立 `◆` 卡片发射（改由对应工具卡片承接）；
   - 工具标题行尾部追加 `· 1 hook` / `· N hooks`（全正常用 `muted`；含异常用 `agent_warn` / `agent_fail` 标注 `blocked`/`failed`）；
   - 默认折叠态正常 hook **0 额外行**；含异常 hook 且未手动收起时在工具主体底部默认露出 1 行紧凑异常提示；
@@ -82,11 +82,11 @@
   - 更新 `src/ui/main_content/lx/history/cache/block_signature.rs`，将 `visible_tool_hooks` 与展开态纳入工具块签名。
 
 ### 2.4 Phase 2 测试与验证
-- [ ] 新增/更新单元测试：
+- [x] 新增/更新单元测试：
   - `src/app/state/lx/chat/tests/`：验证带正常 Hook 的可折叠工具进大折叠、带异常 Hook 的工具外露、正常非工具 Hook 被吸收、异常非工具 Hook 阻断大折叠；
   - `src/ui/main_content/lx/history/tool/tests/`：验证形态 3 正常态 0 额外行高、标题行徽标、异常态默认外露 1 行、点击徽标独立展开不展开工具输出、`├─`/`└─` 续行对齐；
   - `src/ui/main_content/lx/history/tool_summary` 测试：验证摘要行正确显示 `· N hooks`。
-- [ ] 定向校验：`cargo test --lib -- history::tool history::tool_summary history::snapshot chat::queries`
+- [x] 定向校验：`cargo test --lib -- history::tool history::tool_summary history::snapshot chat::queries`
 
 ---
 

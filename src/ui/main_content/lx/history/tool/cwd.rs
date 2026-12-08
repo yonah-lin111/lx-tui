@@ -74,6 +74,11 @@ fn header_status(call: &ToolCallView) -> Option<String> {
     None
 }
 
+pub(super) fn header_cols(call: &ToolCallView, width: u16) -> Option<(u16, u16)> {
+    let segments = header_segments(call, width, 0, true);
+    super::super::text_cols::segment_cols(&segments)
+}
+
 fn header_segments(
     call: &ToolCallView,
     width: u16,

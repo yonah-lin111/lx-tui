@@ -520,3 +520,217 @@ fn change_directory_is_excluded_from_summary_collapsible_tools() {
     assert!(is_summary_collapsible_tool_name("read"));
     assert!(is_summary_collapsible_tool_name("exec_command"));
 }
+
+fn hook_step(
+    position: i64,
+    id: &str,
+    event_name: crate::config::hooks::HookEventName,
+    status: crate::chat::hooks::HookRunStatus,
+    visible: bool,
+    tool_call_id: Option<&str>,
+) -> AssistantStepView {
+    use crate::app::state::HookEventView;
+    use crate::chat::hooks::HookHandlerType;
+    use crate::config::hooks::HookSource;
+
+    AssistantStepView::Hook {
+        position,
+        event: HookEventView {
+            id: id.into(),
+            sequence: position,
+            event_name,
+            event_label: event_name.pascal_name().into(),
+            handler_type: HookHandlerType::Command,
+            source: HookSource::Repo,
+            source_label: "repo".into(),
+            status,
+            status_message: None,
+            summary_text: format!("{id} summary"),
+            executed_content: format!("{id} summary"),
+            entries: Vec::new(),
+            has_injected_context: false,
+            visible,
+            duration_ms: 12,
+            created_at_ms: 1_000,
+            message_id: Some("m1".into()),
+            step_position: Some(position),
+            target_summary: None,
+            trigger_detail: None,
+            tool_call_id: tool_call_id.map(str::to_string),
+        },
+    }
+}
+
+#[test]
+fn scan_summary_group_admits_normal_tool_and_inline_hooks_and_blocks_anomalous_hooks() {
+    use crate::chat::hooks::HookRunStatus::{Blocked, Completed, Failed, Stopped};
+    use crate::config::hooks::HookEventName::{PreToolUse, SessionStart, Stop, UserPromptSubmit};
+
+    let mut chat = LxChat::new();
+
+    // 1. 正常非工具前导 Hook + 带正常工具 Hook 的可折叠工具 + 正常非工具中间/尾部 Hook -> 全组进大折叠
+    chat.messages.push(assistant_message(
+        "m_normal",
+        0,
+        vec![
+            hook_step(0, "h_lead", SessionStart, Completed, true, None),
+            tool_step(1, "c1", "read"),
+            hook_step(2, "h_mid", UserPromptSubmit, Completed, true, None),
+            tool_step(3, "c2", "search"),
+            hook_step(4, "h_tail", Stop, Completed, true, None),
+            hook_step(5, "h_t1", PreToolUse, Completed, true, Some("c1")),
+            hook_step(6, "h_t2", PreToolUse, Completed, true, Some("c2")),
+        ],
+    ));
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 5,
+            anchor_step: 1,
+            anchor_call_id: "c1".into(),
+            expanded: false,
+        })
+    );
+    assert!(chat.tool_hidden_by_collapsed_summary("m_normal", "c1"));
+    assert!(chat.tool_hidden_by_collapsed_summary("m_normal", "c2"));
+
+    // 2. 孤立正常非工具 Hook（无相邻可折叠工具）不被吸收，保留独立卡片
+    chat.messages.push(assistant_message(
+        "m_isolated",
+        1,
+        vec![
+            hook_step(0, "h_solo", SessionStart, Completed, true, None),
+            text_step(1, "hello"),
+            hook_step(2, "h_before_edit", UserPromptSubmit, Completed, true, None),
+            tool_step(3, "e1", "edit"),
+            hook_step(4, "h_after_edit", Stop, Completed, true, None),
+        ],
+    ));
+    for idx in 0..chat.messages[1].steps.len() {
+        assert_eq!(chat.scan_summary_group_in(1, &chat.messages[1], idx), None);
+    }
+
+    // 3. 异常态（Blocked / Failed / Stopped）工具 Hook：对应工具直接外露，不被吸收且打断大折叠
+    for anomalous in [Blocked, Failed, Stopped] {
+        let mut msg = assistant_message(
+            "m_anom_tool",
+            2,
+            vec![
+                tool_step(0, "c_ok1", "read"),
+                tool_step(1, "c_bad", "search"),
+                hook_step(2, "h_bad", PreToolUse, anomalous, true, Some("c_bad")),
+                tool_step(3, "c_ok2", "exec_command"),
+            ],
+        );
+        msg.id = format!("m_anom_tool_{anomalous:?}");
+        chat.messages.push(msg);
+        let msg_idx = chat.messages.len() - 1;
+        assert_eq!(
+            chat.scan_summary_group_in(msg_idx, &chat.messages[msg_idx], 0),
+            Some(SummaryGroupSpan {
+                start: 0,
+                end: 1,
+                anchor_step: 0,
+                anchor_call_id: "c_ok1".into(),
+                expanded: false,
+            })
+        );
+        assert_eq!(
+            chat.scan_summary_group_in(msg_idx, &chat.messages[msg_idx], 1),
+            None
+        );
+        assert_eq!(
+            chat.scan_summary_group_in(msg_idx, &chat.messages[msg_idx], 3),
+            Some(SummaryGroupSpan {
+                start: 3,
+                end: 4,
+                anchor_step: 3,
+                anchor_call_id: "c_ok2".into(),
+                expanded: false,
+            })
+        );
+        let msg_id = chat.messages[msg_idx].id.clone();
+        assert!(!chat.tool_hidden_by_collapsed_summary(&msg_id, "c_bad"));
+        assert!(!chat.has_summary_anchor(&msg_id, "c_bad"));
+        assert!(!chat.toggle_summary_group(&msg_id, "c_bad"));
+    }
+
+    // 4. 异常态非工具 Hook 打断大折叠并独立外露（不会吸收后面的可折叠工具）
+    chat.messages.push(assistant_message(
+        "m_anom_inline",
+        10,
+        vec![
+            hook_step(0, "h_ok", SessionStart, Completed, true, None),
+            hook_step(1, "h_blk", PreToolUse, Blocked, true, None),
+            tool_step(2, "c1", "read"),
+        ],
+    ));
+    let idx_inline = chat.messages.len() - 1;
+    assert_eq!(
+        chat.scan_summary_group_in(idx_inline, &chat.messages[idx_inline], 0),
+        None
+    );
+    assert_eq!(
+        chat.scan_summary_group_in(idx_inline, &chat.messages[idx_inline], 1),
+        None
+    );
+    assert_eq!(
+        chat.scan_summary_group_in(idx_inline, &chat.messages[idx_inline], 2),
+        Some(SummaryGroupSpan {
+            start: 2,
+            end: 3,
+            anchor_step: 2,
+            anchor_call_id: "c1".into(),
+            expanded: false,
+        })
+    );
+}
+
+#[test]
+fn toggle_summary_group_cleanup_bounds_match_scan_across_hooks_and_anomalies() {
+    use crate::app::state::CardSection;
+    use crate::chat::hooks::HookRunStatus::{Blocked, Completed};
+    use crate::config::hooks::HookEventName::{PreToolUse, SessionStart};
+
+    let mut chat = LxChat::new();
+    chat.messages.push(assistant_message(
+        "m1",
+        0,
+        vec![
+            thought_step(0),
+            hook_step(1, "h_lead", SessionStart, Completed, true, None),
+            tool_step(2, "c_anchor", "read"),
+            thought_step(3),
+            tool_step(4, "c_inner", "search"),
+            // 异常工具阻断向右吸收
+            tool_step(5, "c_blocked", "exec_command"),
+            hook_step(6, "h_blk", PreToolUse, Blocked, true, Some("c_blocked")),
+            thought_step(7),
+            tool_step(8, "c_after", "read"),
+        ],
+    ));
+
+    // 预先标记组内外思维展开态与残留 summary 槽位
+    assert!(chat.toggle_summary_group("m1", "c_inner"));
+    assert!(chat.toggle_summary_group("m1", "c_after"));
+    chat.toggle_reasoning(0, 0);
+    chat.toggle_reasoning(0, 3);
+    chat.toggle_reasoning(0, 7);
+    assert!(chat.toggle_section("m1", "c_inner", CardSection::Output));
+
+    // 展开 c_anchor：吸收 [0..5)，清理组内 stale `summary:c_inner`，绝不触碰阻断后的 `summary:c_after`
+    assert!(chat.toggle_summary_group("m1", "c_anchor"));
+    assert!(chat.summary_is_expanded("m1", "c_anchor"));
+    assert!(!chat.summary_is_expanded("m1", "c_inner"));
+    assert!(chat.summary_is_expanded("m1", "c_after"));
+    assert!(chat.section_is_expanded("m1", "c_inner", CardSection::Output));
+
+    // 收起 c_anchor：清理 [0..5) 内 thinking 0 与 3，保留阻断边界之外的 thinking 7 与 summary:c_after
+    assert!(chat.toggle_summary_group("m1", "c_anchor"));
+    assert!(!chat.summary_is_expanded("m1", "c_anchor"));
+    assert!(!chat.reasoning_expanded(0, 0));
+    assert!(!chat.reasoning_expanded(0, 3));
+    assert!(chat.reasoning_expanded(0, 7));
+    assert!(chat.summary_is_expanded("m1", "c_after"));
+}

@@ -102,6 +102,13 @@ pub(crate) enum BlockSource {
     RecapRunning { message_index: usize },
 }
 
+/// 块内可点击区域的归属类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CardSpanKind {
+    Tool(CardSection),
+    ToolHooks,
+}
+
 /// 块内一个可点击区域（行偏移相对块首行）。
 ///
 /// 它是 `(块内容, 宽度, 折叠态)` 的纯函数结果，因此和绘制数据存在一起、随同一个
@@ -111,7 +118,7 @@ pub(crate) enum BlockSource {
 pub(crate) struct CardSpan {
     /// 该区域属于块内第几个调用：单工具块恒 0，合并组是组内下标。
     pub call: usize,
-    pub section: CardSection,
+    pub kind: CardSpanKind,
     /// 该区域当前的展开状态（折叠态也进块指纹，因此能随同样的条件失效）。
     pub expanded: bool,
     pub offset: usize,

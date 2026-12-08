@@ -32,6 +32,8 @@ pub enum CardTarget {
     CwdSwitch { switch_id: String },
     /// 运行时 Hook 事件卡片（按持久化 ID 定位；默认折叠前 1 行）。
     HookEvent { event_id: String },
+    /// 工具卡片标题行挂载 Hook 徽标（独立切换工具底部 Hook 子树展开/折叠）。
+    ToolHooks { call_id: String },
     /// 消息末尾的预览图片附件文件名（点击在系统文件管理器中定位该文件）。
     Attachment { path: String },
     /// 助手生成图片右侧的原图下载按钮（点击下载原图到配置目录，已下载则定位原图）。

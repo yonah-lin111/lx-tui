@@ -40,6 +40,7 @@ mod file_diff;
 mod file_summary;
 mod group;
 mod header;
+mod hooks;
 mod hybrid;
 mod mcp;
 mod plan;
@@ -59,6 +60,7 @@ pub(super) use header::{
     Kind, header, header_with_tint, header_with_verb, put_segments, segments_cols, single_line,
     verb_label, wrap_spans,
 };
+pub(crate) use hooks::hooks_rows_and_regions;
 
 #[cfg(test)]
 use file_summary::{fallback_parse_count, reset_fallback_parse_count};
@@ -515,6 +517,52 @@ pub(super) fn draw_animated(
         }
         *row_index += 1;
     }
+}
+
+/// 绘制带形态 3 挂载 Hook（标题徽标、异常外露行与展开子树）的工具步骤；推进行数与 [`hooks_rows_and_regions`] 累加口径严格一致。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_animated_with_hooks(
+    grid: &mut Grid,
+    rect: Rect,
+    scroll: usize,
+    row_index: &mut usize,
+    call: &ToolCallView,
+    loading_frame: usize,
+    folds: Folds,
+    animating: bool,
+    tool_hooks: &[&crate::app::state::HookEventView],
+    hooks_expanded: bool,
+) {
+    if rect.width == 0 {
+        return;
+    }
+    let base_start = *row_index;
+    draw_animated(
+        grid,
+        rect,
+        scroll,
+        row_index,
+        call,
+        loading_frame,
+        folds,
+        animating,
+    );
+    if tool_hooks.is_empty() {
+        return;
+    }
+    let base_end = *row_index;
+    hooks::draw_header_badge(grid, rect, scroll, base_start, call, tool_hooks);
+    hooks::draw_body_hooks(
+        grid,
+        rect,
+        scroll,
+        row_index,
+        base_start,
+        base_end,
+        call,
+        tool_hooks,
+        hooks_expanded,
+    );
 }
 
 /// 标题行行数（子模块共用）。

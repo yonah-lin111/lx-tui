@@ -1148,3 +1148,138 @@ fn scan_group_and_build_segments_bridge_whitespace_and_absorb_trailing_thought()
         ]
     );
 }
+
+#[test]
+fn summary_line_counts_tool_and_inline_hooks_without_double_counting() {
+    use crate::app::state::HookEventView;
+    use crate::chat::hooks::{HookHandlerType, HookRunStatus};
+    use crate::config::hooks::{HookEventName, HookSource};
+
+    let make_hook = |id: &str,
+                     pos: i64,
+                     event_name: HookEventName,
+                     status: HookRunStatus,
+                     visible: bool,
+                     tool_call_id: Option<&str>| AssistantStepView::Hook {
+        position: pos,
+        event: HookEventView {
+            id: id.into(),
+            sequence: pos,
+            event_name,
+            event_label: event_name.pascal_name().into(),
+            handler_type: HookHandlerType::Command,
+            source: HookSource::Repo,
+            source_label: "repo".into(),
+            status,
+            status_message: None,
+            summary_text: "ok".into(),
+            executed_content: "ok".into(),
+            entries: Vec::new(),
+            has_injected_context: false,
+            visible,
+            duration_ms: 5,
+            created_at_ms: 1_000,
+            message_id: Some("m1".into()),
+            step_position: Some(pos),
+            target_summary: None,
+            trigger_detail: None,
+            tool_call_id: tool_call_id.map(str::to_string),
+        },
+    };
+
+    let mut chat = LxChat::new();
+    let compact = LxCompact::default();
+
+    // 1. 单数 `· 1 hook`（1 个工具挂载 Hook）
+    chat.messages = vec![make_message(
+        "m1",
+        "assistant",
+        "complete",
+        vec![
+            tool_step("c1", "read", ToolStatus::Completed),
+            make_hook(
+                "h1",
+                1,
+                HookEventName::PreToolUse,
+                HookRunStatus::Completed,
+                true,
+                Some("c1"),
+            ),
+        ],
+    )];
+    let segs1 = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        2,
+        false,
+        true,
+    );
+    assert_eq!(
+        segs1,
+        vec![
+            Segment::new("» ", style::muted()),
+            Segment::new("Read 1 file · 1 hook", style::muted()),
+        ]
+    );
+
+    // 2. 复数 `· 3 hooks`：1 个内联非工具 Hook + 2 个工具挂载 Hook（不重复计数）+ 1 个不可见 Hook
+    chat.messages = vec![make_message(
+        "m1",
+        "assistant",
+        "complete",
+        vec![
+            make_hook(
+                "h_inline",
+                0,
+                HookEventName::SessionStart,
+                HookRunStatus::Completed,
+                true,
+                None,
+            ),
+            tool_step("c1", "read", ToolStatus::Completed),
+            make_hook(
+                "h_pre",
+                2,
+                HookEventName::PreToolUse,
+                HookRunStatus::Completed,
+                true,
+                Some("c1"),
+            ),
+            make_hook(
+                "h_hidden",
+                3,
+                HookEventName::PostToolUse,
+                HookRunStatus::Completed,
+                false,
+                Some("c1"),
+            ),
+            tool_step("c2", "exec_command", ToolStatus::Failed),
+            make_hook(
+                "h_post",
+                5,
+                HookEventName::PostToolUse,
+                HookRunStatus::Completed,
+                true,
+                Some("c2"),
+            ),
+        ],
+    )];
+    let segs3 = build_segments(
+        HistorySource::from_chat(&chat, &compact),
+        0,
+        0,
+        6,
+        false,
+        true,
+    );
+    assert_eq!(
+        segs3,
+        vec![
+            Segment::new("» ", style::muted()),
+            Segment::new("Read 1 file, ran 1 shell command · 3 hooks", style::muted()),
+            Segment::new(text::LX_CHAT_TOOL_STATUS_SEP, style::muted()),
+            Segment::new("1 failed", style::agent_fail()),
+        ]
+    );
+}
