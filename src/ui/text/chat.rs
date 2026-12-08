@@ -24,6 +24,47 @@ pub const SEARCHING_WEB_LABEL: &str = "Searching the web...";
 /// 联网搜索阶段文案的前缀（后面接带引号的查询词）。
 const SEARCHING_WEB_PREFIX: &str = "Searching the web: ";
 
+/// `/resume` 分组头文案（复用 `/model` 分组头样式）。
+pub const LX_HISTORY_SECTION_FAVORITES: &str = "Favorites";
+pub const LX_HISTORY_SECTION_RECENT: &str = "Recent";
+/// `/resume` 本地会话底边快捷键提示（含 `^f fav`；严格使用按键符号）。
+pub const LX_HISTORY_PANEL_FOOTER_LOCAL: &str =
+    "↑↓ select · ↵ open · ^f fav · ^c copy · ⇧↵ edit · esc close";
+/// `/resume` 远端会话（AiWeb）底边快捷键提示（无收藏快捷键）。
+pub const LX_HISTORY_PANEL_FOOTER_REMOTE: &str =
+    "↑↓ select · ↵ open · ^c copy · ⇧↵ edit · esc close";
+/// `/resume` 运行中会话 Braille 旋转帧（10 帧，每 100ms 步进，全单宽非 PUA）。
+pub const SESSION_RUNNING_FRAMES: [&str; 10] =
+    ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// `/resume` 状态槽阻塞标记：待沙箱审批 / 待回答提问（单宽非 PUA）。
+pub const SESSION_ATTENTION_APPROVAL: &str = "!";
+pub const SESSION_ATTENTION_INPUT: &str = "?";
+/// `/resume` 收藏星标字形（单宽非 PUA）。
+pub const SESSION_FAVORITE_STAR: &str = "★";
+/// Daemon 版本漂移非侵入式提示。
+pub const LX_DAEMON_VERSION_DRIFT_TOAST: &str =
+    "Connected to previous daemon version; will upgrade when active tasks finish";
+
+/// 后台会话等待沙箱审批时的窗格内提示文案。
+pub fn daemon_attention_approval_toast(title: &str) -> String {
+    let short = crate::ui::text::truncate_to_width(title.trim(), 32);
+    if short.is_empty() {
+        "Background session needs approval".to_string()
+    } else {
+        format!("Session \"{short}\" needs approval")
+    }
+}
+
+/// 后台会话等待用户输入（`ask`）时的窗格内提示文案。
+pub fn daemon_attention_input_toast(title: &str) -> String {
+    let short = crate::ui::text::truncate_to_width(title.trim(), 32);
+    if short.is_empty() {
+        "Background session needs input".to_string()
+    } else {
+        format!("Session \"{short}\" needs input")
+    }
+}
+
 /// 联网搜索阶段文案：`Searching the web: "query"`。
 ///
 /// `extra` 是同一次调用里第一条之外的查询条数（批量检索时让用户知道还有几路在跑）。

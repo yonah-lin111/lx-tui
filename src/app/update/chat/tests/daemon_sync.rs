@@ -1,0 +1,245 @@
+//! 本地共享 Daemon SSE 事件扇出、多窗格同步与后台阻塞提醒单元测试。
+
+use super::*;
+use crate::daemon::{
+    ActiveSessionsResponse, AttentionPrompt, DaemonClientEvent, DaemonEvent, EventEnvelope,
+    LivePartSnapshot, LiveTurnSnapshot, SessionActivitySummary, SessionRunStatus,
+    SessionSnapshotResponse,
+};
+use ratatui::layout::Direction;
+
+#[test]
+fn two_panes_on_same_session_receive_identical_deltas_and_settle_together() {
+    let mut state = ready_state("shared");
+    let pane_a = focus_pane(&state);
+    let pane_b = state
+        .active_tab_mut()
+        .split_pane(pane_a, Direction::Vertical)
+        .expect("split");
+    state.pane_mut_anywhere(pane_b).expect("b").view = crate::app::state::PaneView::Lx;
+    state.pane_mut_anywhere(pane_a).expect("a").lx.chat.session_id = Some("sess-sync".into());
+    state.pane_mut_anywhere(pane_b).expect("b").lx.chat.session_id = Some("sess-sync".into());
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![
+            EventEnvelope {
+                seq: 1,
+                timestamp_ms: 1_000,
+                event: DaemonEvent::SessionExecutionStarted {
+                    session_id: "sess-sync".into(),
+                    workspace: "/ws".into(),
+                    title: "Shared".into(),
+                    generation: 1,
+                    user_message_id: "u1".into(),
+                    user_text: "hello".into(),
+                    assistant_message_id: "a1".into(),
+                    assistant_sequence: 1,
+                    model: None,
+                    started_at_ms: 1_000,
+                },
+            },
+            EventEnvelope {
+                seq: 2,
+                timestamp_ms: 1_020,
+                event: DaemonEvent::PartDelta {
+                    session_id: "sess-sync".into(),
+                    generation: 1,
+                    assistant_message_id: "a1".into(),
+                    position: 0,
+                    kind: "text".into(),
+                    delta: "live token stream".into(),
+                    completed_at_ms: None,
+                },
+            },
+        ]),
+    ));
+
+    for pane in [pane_a, pane_b] {
+        let p = state.pane_anywhere(pane).expect("pane");
+        assert!(p.lx.chat.request.is_busy());
+        assert!(p.lx.chat.status.streaming);
+        let asst = p
+            .lx
+            .chat
+            .messages
+            .iter()
+            .find(|m| m.id == "a1")
+            .expect("asst");
+        let text: String = asst.text_parts().map(|pt| pt.content.as_str()).collect();
+        assert_eq!(text, "live token stream");
+    }
+
+    // 结算事件同时把两个窗格收口回 Idle。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 3,
+            timestamp_ms: 2_000,
+            event: DaemonEvent::SessionExecutionSettled {
+                session_id: "sess-sync".into(),
+                generation: 1,
+                assistant_message_id: "a1".into(),
+                status: "complete".into(),
+                stop_reason: Some("complete".into()),
+                error_code: None,
+                input_tokens: Some(100),
+                output_tokens: Some(40),
+                cost_usd: None,
+                revision: 2,
+            },
+        }]),
+    ));
+    assert!(state.daemon.active_sessions.is_empty());
+    for pane in [pane_a, pane_b] {
+        let p = state.pane_anywhere(pane).expect("pane");
+        assert!(!p.lx.chat.request.is_busy());
+        assert_eq!(p.lx.chat.revision, 2);
+    }
+}
+
+#[test]
+fn background_attention_raises_pane_toast_once_and_updates_status() {
+    let mut state = ready_state("bg");
+    let pane = focus_pane(&state);
+    state.pane_mut_anywhere(pane).expect("pane").lx.chat.session_id = Some("sess-fg".into());
+
+    let ev = EventEnvelope {
+        seq: 10,
+        timestamp_ms: 5_000,
+        event: DaemonEvent::AttentionRaised {
+            session_id: "sess-bg".into(),
+            workspace: "/ws".into(),
+            title: "Deploy checks".into(),
+            request_id: "req-99".into(),
+            prompt: AttentionPrompt::SandboxApproval {
+                command_preview: "cargo publish".into(),
+                reason: "network".into(),
+                cwd: "/ws".into(),
+            },
+        },
+    };
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![ev.clone()])
+    ));
+    assert_eq!(
+        state.daemon.status_for("sess-bg"),
+        Some(SessionRunStatus::NeedsApproval)
+    );
+    let toast = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .toast
+        .as_ref()
+        .expect("background attention must show pane toast");
+    assert!(toast.message.contains("Deploy checks"));
+    assert!(toast.message.contains("needs approval"));
+
+    // 清掉 toast 后，相同 request_id 不得重复提醒。
+    state.pane_mut_anywhere(pane).expect("pane").lx.toast = None;
+    let ev_dup = EventEnvelope { seq: 11, ..ev };
+    on_daemon_client_event(&mut state, DaemonClientEvent::Events(vec![ev_dup]));
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.toast.is_none(),
+        "同一 request_id 不得重复弹 toast"
+    );
+
+    // 批复消解后恢复为 Running。
+    on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 12,
+            timestamp_ms: 5_500,
+            event: DaemonEvent::AttentionResolved {
+                session_id: "sess-bg".into(),
+                request_id: "req-99".into(),
+            },
+        }]),
+    );
+    assert_eq!(
+        state.daemon.status_for("sess-bg"),
+        Some(SessionRunStatus::Running)
+    );
+}
+
+#[test]
+fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
+    let mut state = ready_state("hydrate");
+    let pane = focus_pane(&state);
+    state.pane_mut_anywhere(pane).expect("pane").lx.chat.session_id = Some("sess-live".into());
+    state.effects.clear();
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Connected {
+            version_drift: true,
+            active: ActiveSessionsResponse {
+                seq: 5,
+                sessions: vec![SessionActivitySummary {
+                    session_id: "sess-live".into(),
+                    workspace: "/ws".into(),
+                    title: "Live".into(),
+                    status: SessionRunStatus::Running,
+                    generation: 2,
+                    started_at_ms: 1_000,
+                    phase_label: "Working...".into(),
+                }],
+            },
+        }
+    ));
+    assert!(state.daemon.connected);
+    assert!(state.daemon.version_drift);
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        crate::app::effects::Effect::RequestDaemonSessionSnapshot { pane: Some(p), session_id }
+            if *p == pane && session_id == "sess-live"
+    )));
+
+    // 回投快照直接把窗格还原到 Streaming + 已产出内容。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::SessionSnapshot {
+            pane: Some(pane),
+            snapshot: SessionSnapshotResponse {
+                snapshot_seq: 6,
+                session_id: "sess-live".into(),
+                live: Some(LiveTurnSnapshot {
+                    session_id: "sess-live".into(),
+                    workspace: "/ws".into(),
+                    generation: 2,
+                    assistant_message_id: "a-live".into(),
+                    assistant_sequence: 1,
+                    user_message_id: "u-live".into(),
+                    user_text: "go".into(),
+                    model: None,
+                    started_at_ms: 1_000,
+                    phase_label: "Working...".into(),
+                    output_tokens: 42,
+                    parts: vec![LivePartSnapshot {
+                        position: 0,
+                        kind: "text".into(),
+                        content: "partial output".into(),
+                        started_at_ms: Some(1_010),
+                        ended_at_ms: Some(1_020),
+                        completed_at_ms: None,
+                    }],
+                    tools: vec![],
+                    pending_attentions: Default::default(),
+                }),
+            },
+        }
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.chat.request.is_busy());
+    assert_eq!(target.lx.chat.messages.len(), 1);
+    assert_eq!(
+        target.lx.chat.messages[0]
+            .text_parts()
+            .next()
+            .expect("part")
+            .content,
+        "partial output"
+    );
+}

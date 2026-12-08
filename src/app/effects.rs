@@ -567,6 +567,17 @@ pub enum Effect {
         prompt: String,
         model: crate::app::state::FrozenModel,
     },
+    /// 切换或设置本地会话的收藏状态（经 Daemon 写库并 SSE 广播，Daemon 未就绪时回落本地 DB）。
+    ToggleChatSessionFavorite {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        target: Option<bool>,
+    },
+    /// 向 Daemon 请求指定会话的实时在途快照（用于 `/resume` 切入运行中会话或 SSE 重连水合）。
+    RequestDaemonSessionSnapshot {
+        pane: Option<crate::tiling::PaneId>,
+        session_id: String,
+    },
     /// 提交一条本地命令：事件层先落库预登记，成功后才 spawn。
     ///
     /// 不占用模型 `RequestState`；`workspace` 是会话 DB 键，`cwd` 是冻结的执行目录。

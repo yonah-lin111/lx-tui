@@ -7,6 +7,7 @@ mod cd_panel;
 mod compact;
 mod connect;
 mod cwd_switch;
+mod daemon_sync;
 mod detail_commands;
 mod detail_history;
 mod fork;

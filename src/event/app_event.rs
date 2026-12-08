@@ -243,4 +243,6 @@ pub enum AppEvent {
         display_target: String,
         error: crate::remote::RemoteConnectError,
     },
+    /// 本地共享 Daemon SSE 实时同步与水合快照事件。
+    Daemon(crate::daemon::DaemonClientEvent),
 }
