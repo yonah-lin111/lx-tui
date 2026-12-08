@@ -11,6 +11,7 @@ pub mod coordinator;
 pub mod discovery;
 pub mod live_state;
 pub mod protocol;
+pub mod server;
 
 pub use bus::{EventFeed, EventSubscription};
 pub use coordinator::{CoordinatorError, ResolveAttentionResult, SessionCoordinator};
@@ -29,10 +30,4 @@ pub use protocol::{
     SSE_SUBSCRIBER_CAPACITY, ServiceInfo, SessionActivitySummary, SessionRunStatus,
     SessionSnapshotResponse, ShutdownRequest, StartTurnRequest, StartTurnResponse, SteerRequest,
 };
-
-/// 启动同库共享 Daemon 服务器主循环（Phase 3 Task 3.3 填入完整实现）。
-pub async fn run_daemon_server(
-    _db_path: &std::path::Path,
-) -> Result<(), Box<dyn std::error::Error>> {
-    Err("daemon server runtime not initialized yet".into())
-}
+pub use server::{DaemonServerConfig, RunningServer, run_daemon_server, start_server};
