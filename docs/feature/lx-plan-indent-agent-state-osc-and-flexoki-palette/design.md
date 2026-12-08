@@ -1,6 +1,6 @@
 # `lx` Plan 工具悬挂缩进、后台面板左侧 Agent 状态同步（`OSC 777;lx-state`）与 Flexoki Dark 阅读色板设计文档
 
-> 状态：**待用户审核确认**（审核通过后方可开始编码实施）
+> 状态：**已完成 Phase 1–4 全部实现、回归测试、规范同步与校验（待用户确认是否合并至 `dev`）**
 > 关联文档：[task.md](task.md) · 桌面配色预览：`/Users/yonah/Desktop/lx-body-palette-preview.html`
 > 目标目录：`docs/feature/lx-plan-indent-agent-state-osc-and-flexoki-palette/`
 > 涉及模块：`src/ui/main_content/lx/` · `src/ui/markdown_render/` · `src/ui/style/` · `src/event/` · `src/terminal/` · `src/app/` · `src/ui/left_panel/`

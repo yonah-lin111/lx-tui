@@ -1,6 +1,6 @@
 # 执行任务清单：`lx` Plan 悬挂缩进、左侧 Agent 状态 OSC 同步与 Flexoki Dark 阅读色板
 
-> 状态：**待用户审核确认**（审核通过后按 Phase 1 → Phase 4 顺序执行）
+> 状态：**已完成 Phase 1–4 全部任务与校验（待用户确认是否合并至 `dev`）**
 > 关联设计：[design.md](design.md)
 > 目标目录：`docs/feature/lx-plan-indent-agent-state-osc-and-flexoki-palette/`
 
