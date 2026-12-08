@@ -601,6 +601,16 @@ pub fn chat_user_text_with(bg: Style) -> Style {
 
 > 全局 `style::accent()`（侧栏/标签栏/边框焦点/按钮）与品牌渐变（`LX_PINK` / `LX_SKY_BLUE`）完全不受影响；12 枚 Flexoki 阅读色板与 8 枚 S1 步骤/状态色在 `ui::style::tests::markdown_palette_is_disjoint_from_chat_steps` 中做全量两两不相交锁定。
 
+### 4.3.5 最终色板升级：H1 · Crisp Slate & Emerald（`sysBold = true`，三层视觉主次）
+
+实机验收全工具与 Hook 演示会话（`sess-18ef30ff2d520d18-0`）后，用户指出 Flexoki V2 + S1 整体偏暗发闷、缺少视觉主次（「感觉全部内容都不重要」）。经一体化层级预览 `/Users/yonah/Desktop/lx-holistic-palette-preview.html` 6 版对照，最终定版为 **H1 · Crisp Slate & Emerald（`sysBold = true`）**：
+
+- **12 枚阅读色板（`src/ui/style/markdown.rs` `mod crisp_slate`）**：
+  - `BODY #dce2ec`、`STRONG #f5f8fc`、`ENTITY(标题/类型) #c4b5fd`、`CONSTANT(行内码/数字) #7cc4fa`、`LINK(链接/列表) #60a5fa`、`KEYWORD #f4727c`、`STRING #7dd3c0`、`COMMENT #78849a`、`QUOTE #9aa6ba`、`RULE #5c667a`、`TASK_DONE #4ade80`、`TASK_OPEN #f5c542`。
+- **8 枚步骤与系统事件色（`src/ui/style/lx.rs` & `src/ui/style.rs`）**：
+  - `CHAT_STEP_GREEN #34d399`、`CHAT_STEP_AMBER #fb923c`、`CHAT_TOOL_PARAM_YELLOW #f3d078`、`CHAT_STEP_MAGENTA #f094bc`、`CHAT_STEP_PINK_SOFT #b57492`、`CHAT_STEP_SYSTEM #38bdf8`（`chat_system_event()` 启用 `Modifier::BOLD` 作为清晰时间线锚点；`chat_user_prefix_with(bg)` 为 `#38bdf8 + BOLD + bg`）、`agent_ok #34d399 + BOLD`、`agent_fail #f87171 + BOLD`、`agent_warn #fbbf24 + BOLD`。
+- **隔离不变性**：`style::text()`、`style::accent()`、`chat_notice_connector()` 及编辑器 `markdown_*` ANSI 色板保持不变；12 枚阅读 RGB 与 8 枚步骤/状态 RGB 100% 不相交。
+
 ---
 
 ## 5. 测试策略与验收标准

@@ -1,4 +1,4 @@
-//! Markdown 阅读渲染（Flexoki Dark V2）、编辑器语法高亮与模板块语义样式。
+//! Markdown 阅读渲染（Crisp Slate & Emerald）、编辑器语法高亮与模板块语义样式。
 
 use ratatui::style::{Color, Modifier, Style};
 
@@ -7,162 +7,162 @@ use crate::ui::markdown::TemplateFieldKind;
 
 use super::{LX_PINK, muted, text};
 
-// ===== 阅读渲染高亮（`ui::markdown_render` 专用）：Flexoki Dark V2 纸墨暖灰色板 =====
+// ===== 阅读渲染高亮（`ui::markdown_render` 专用）：H1 · Crisp Slate & Emerald 色板 =====
 //
 // 只服务 lx 历史正文的 markdown **阅读渲染**。输入框的
 // markdown **编辑高亮**是另一套独立色板（见下方 `markdown_*`），两者不得复用：
-// 阅读侧要的是低眩光 Flexoki Dark 纸墨暖灰观感，编辑侧要的是打字时的语义分色。
-mod flexoki_dark {
+// 阅读侧要的是清晰低眩光的 Crisp Slate 石板冷灰阅读观感，编辑侧要的是打字时的语义分色。
+mod crisp_slate {
     use ratatui::style::Color;
 
-    /// 阅读正文暖灰（Flexoki `base-200`）。
-    pub(super) const BODY: Color = Color::Rgb(0xce, 0xcd, 0xc3);
-    /// 粗体微亮象牙白（Flexoki `base-100`）。
-    pub(super) const STRONG: Color = Color::Rgb(0xe6, 0xe4, 0xd9);
-    /// 引用次要暖灰（Flexoki `base-400`）。
-    pub(super) const QUOTE: Color = Color::Rgb(0x9f, 0x9d, 0x96);
-    /// 注释灰（Flexoki `base-500`）。
-    pub(super) const COMMENT: Color = Color::Rgb(0x87, 0x85, 0x80);
-    /// 边框/表格线/水平线/语法标记暗灰（Flexoki `base-600`）。
-    pub(super) const RULE: Color = Color::Rgb(0x6f, 0x6e, 0x69);
-    /// 链接与列表结构蓝（柔化 Flexoki blue）。
-    pub(super) const LINK: Color = Color::Rgb(0x5e, 0x9a, 0xc9);
-    /// 行内代码与数字（Flexoki `blue-300`）。
-    pub(super) const CONSTANT: Color = Color::Rgb(0x66, 0xa0, 0xc8);
-    /// 标题与类型名柔紫（Flexoki `purple-300`）。
-    pub(super) const ENTITY: Color = Color::Rgb(0xa6, 0x99, 0xd0);
-    /// 代码关键字柔红（Flexoki red）。
-    pub(super) const KEYWORD: Color = Color::Rgb(0xd8, 0x71, 0x66);
-    /// 代码字符串柔青（Flexoki cyan）。
-    pub(super) const STRING: Color = Color::Rgb(0x7d, 0xb8, 0xae);
-    /// 任务复选框完成绿（Flexoki `green-400`）。
-    pub(super) const TASK_DONE: Color = Color::Rgb(0x87, 0x9a, 0x39);
-    /// 任务复选框未完成金（Flexoki `yellow-400`）。
-    pub(super) const TASK_OPEN: Color = Color::Rgb(0xd0, 0xa2, 0x15);
+    /// 阅读正文冷灰（`#dce2ec`）。
+    pub(super) const BODY: Color = Color::Rgb(0xdc, 0xe2, 0xec);
+    /// 粗体高亮冷白（`#f5f8fc`）。
+    pub(super) const STRONG: Color = Color::Rgb(0xf5, 0xf8, 0xfc);
+    /// 引用次要石板灰（`#9aa6ba`）。
+    pub(super) const QUOTE: Color = Color::Rgb(0x9a, 0xa6, 0xba);
+    /// 注释灰（`#78849a`）。
+    pub(super) const COMMENT: Color = Color::Rgb(0x78, 0x84, 0x9a);
+    /// 边框/表格线/水平线/语法标记暗石板灰（`#5c667a`）。
+    pub(super) const RULE: Color = Color::Rgb(0x5c, 0x66, 0x7a);
+    /// 链接与列表结构蓝（`#60a5fa`）。
+    pub(super) const LINK: Color = Color::Rgb(0x60, 0xa5, 0xfa);
+    /// 行内代码与数字（`#7cc4fa`）。
+    pub(super) const CONSTANT: Color = Color::Rgb(0x7c, 0xc4, 0xfa);
+    /// 标题与类型名柔紫（`#c4b5fd`）。
+    pub(super) const ENTITY: Color = Color::Rgb(0xc4, 0xb5, 0xfd);
+    /// 代码关键字珊瑚红（`#f4727c`）。
+    pub(super) const KEYWORD: Color = Color::Rgb(0xf4, 0x72, 0x7c);
+    /// 代码字符串薄荷青（`#7dd3c0`）。
+    pub(super) const STRING: Color = Color::Rgb(0x7d, 0xd3, 0xc0);
+    /// 任务复选框完成绿（`#4ade80`）。
+    pub(super) const TASK_DONE: Color = Color::Rgb(0x4a, 0xde, 0x80);
+    /// 任务复选框未完成金（`#f5c542`）。
+    pub(super) const TASK_OPEN: Color = Color::Rgb(0xf5, 0xc5, 0x42);
 }
 
-/// markdown 阅读渲染正文默认前景色：Flexoki Dark 纸墨暖灰 `#cecdc3`（消除暗底纯白眩光）。
+/// markdown 阅读渲染正文默认前景色：Crisp Slate 冷灰 `#dce2ec`（消除暗底纯白眩光）。
 pub fn md_read_body() -> Style {
-    Style::default().fg(flexoki_dark::BODY)
+    Style::default().fg(crisp_slate::BODY)
 }
 
-/// markdown 语法标记（`#`、`**`、`` ` `` 等）：Flexoki 暗灰 `#6f6e69`。
+/// markdown 语法标记（`#`、`**`、`` ` `` 等）：暗石板灰 `#5c667a`。
 pub fn md_read_marker() -> Style {
-    Style::default().fg(flexoki_dark::RULE)
+    Style::default().fg(crisp_slate::RULE)
 }
 
 /// markdown 六级标题的统一样式：所有级别（h1–h6）统一为同一种格式，
-/// 使用 Flexoki Dark 柔紫 `#a699d0` + 加粗 + 下划线（无斜体）。
+/// 使用 Crisp Slate 柔紫 `#c4b5fd` + 加粗 + 下划线（无斜体）。
 pub fn md_read_heading_level(_level: u8) -> Style {
     Style::default()
-        .fg(flexoki_dark::ENTITY)
+        .fg(crisp_slate::ENTITY)
         .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
 }
 
-/// markdown 粗斜体（`***…***`）：微亮象牙白 `#e6e4d9` + 加粗 + 斜体。
+/// markdown 粗斜体（`***…***`）：高亮冷白 `#f5f8fc` + 加粗 + 斜体。
 pub fn md_read_strong_emphasis() -> Style {
     Style::default()
-        .fg(flexoki_dark::STRONG)
+        .fg(crisp_slate::STRONG)
         .add_modifier(Modifier::BOLD | Modifier::ITALIC)
 }
 
-/// markdown 粗体文字：微亮象牙白 `#e6e4d9` + 加粗。
+/// markdown 粗体文字：高亮冷白 `#f5f8fc` + 加粗。
 pub fn md_read_strong() -> Style {
     Style::default()
-        .fg(flexoki_dark::STRONG)
+        .fg(crisp_slate::STRONG)
         .add_modifier(Modifier::BOLD)
 }
 
-/// markdown 斜体文字：正文暖灰 `#cecdc3` + 斜体。
+/// markdown 斜体文字：正文冷灰 `#dce2ec` + 斜体。
 pub fn md_read_emphasis() -> Style {
     md_read_body().add_modifier(Modifier::ITALIC)
 }
 
-/// markdown 删除线文字：正文暖灰 `#cecdc3` + 删除线。
+/// markdown 删除线文字：正文冷灰 `#dce2ec` + 删除线。
 pub fn md_read_strikethrough() -> Style {
     md_read_body().add_modifier(Modifier::CROSSED_OUT)
 }
 
-/// markdown 行内代码内容：Flexoki 常量蓝 `#66a0c8`（不铺背景）。
+/// markdown 行内代码内容：常量蓝 `#7cc4fa`（不铺背景）。
 pub fn md_read_inline_code() -> Style {
-    Style::default().fg(flexoki_dark::CONSTANT)
+    Style::default().fg(crisp_slate::CONSTANT)
 }
 
-/// markdown 围栏代码块内容：不引入语法着色，保持阅读正文暖灰 `#cecdc3`。
+/// markdown 围栏代码块内容：不引入语法着色，保持阅读正文冷灰 `#dce2ec`。
 pub fn md_read_code_block() -> Style {
     md_read_body()
 }
 
-/// 代码高亮：关键字（`fn`/`const`/`class`/`return`…）——Flexoki 柔红 `#d87166`。
+/// 代码高亮：关键字（`fn`/`const`/`class`/`return`…）——珊瑚红 `#f4727c`。
 pub fn code_keyword() -> Style {
-    Style::default().fg(flexoki_dark::KEYWORD)
+    Style::default().fg(crisp_slate::KEYWORD)
 }
 
-/// 代码高亮：字符串与字符字面量——Flexoki 柔青 `#7db8ae`。
+/// 代码高亮：字符串与字符字面量——薄荷青 `#7dd3c0`。
 pub fn code_string() -> Style {
-    Style::default().fg(flexoki_dark::STRING)
+    Style::default().fg(crisp_slate::STRING)
 }
 
-/// 代码高亮：数字字面量——Flexoki 常量蓝 `#66a0c8`。
+/// 代码高亮：数字字面量——常量蓝 `#7cc4fa`。
 pub fn code_number() -> Style {
-    Style::default().fg(flexoki_dark::CONSTANT)
+    Style::default().fg(crisp_slate::CONSTANT)
 }
 
-/// 代码高亮：类型名（首字母大写的标识符）——Flexoki 柔紫 `#a699d0`。
+/// 代码高亮：类型名（首字母大写的标识符）——柔紫 `#c4b5fd`。
 pub fn code_type() -> Style {
-    Style::default().fg(flexoki_dark::ENTITY)
+    Style::default().fg(crisp_slate::ENTITY)
 }
 
-/// 代码高亮：注释——Flexoki 注释灰 `#878580`。
+/// 代码高亮：注释——注释灰 `#78849a`。
 pub fn code_comment() -> Style {
-    Style::default().fg(flexoki_dark::COMMENT)
+    Style::default().fg(crisp_slate::COMMENT)
 }
 
-/// markdown 引用内容：Flexoki 引用暖灰 `#9f9d96`（无斜体）。
+/// markdown 引用内容：次要石板灰 `#9aa6ba`（无斜体）。
 pub fn md_read_quote() -> Style {
-    Style::default().fg(flexoki_dark::QUOTE)
+    Style::default().fg(crisp_slate::QUOTE)
 }
 
-/// markdown 链接文字：Flexoki 链接蓝 `#5e9ac9` + 下划线。
+/// markdown 链接文字：链接蓝 `#60a5fa` + 下划线。
 pub fn md_read_link_text() -> Style {
     Style::default()
-        .fg(flexoki_dark::LINK)
+        .fg(crisp_slate::LINK)
         .add_modifier(Modifier::UNDERLINED)
 }
 
-/// markdown URL：Flexoki 链接蓝 `#5e9ac9`。
+/// markdown URL：链接蓝 `#60a5fa`。
 pub fn md_read_url() -> Style {
-    Style::default().fg(flexoki_dark::LINK)
+    Style::default().fg(crisp_slate::LINK)
 }
 
-/// markdown 无序列表项目符号：Flexoki 链接蓝 `#5e9ac9` 作为结构强调（只染符号，不动正文）。
+/// markdown 无序列表项目符号：链接蓝 `#60a5fa` 作为结构强调（只染符号，不动正文）。
 pub fn md_read_bullet() -> Style {
-    Style::default().fg(flexoki_dark::LINK)
+    Style::default().fg(crisp_slate::LINK)
 }
 
-/// markdown 有序列表序号：与无序项目符号同色 `#5e9ac9`，保持列表结构的一致观感。
+/// markdown 有序列表序号：与无序项目符号同色 `#60a5fa`，保持列表结构的一致观感。
 pub fn md_read_ordered() -> Style {
-    Style::default().fg(flexoki_dark::LINK)
+    Style::default().fg(crisp_slate::LINK)
 }
 
-/// markdown 任务列表已完成项复选框 `[x]`：Flexoki 完成绿 `#879a39`（只染复选框，不加删除线）。
+/// markdown 任务列表已完成项复选框 `[x]`：完成绿 `#4ade80`（只染复选框，不加删除线）。
 pub fn md_read_task_done() -> Style {
-    Style::default().fg(flexoki_dark::TASK_DONE)
+    Style::default().fg(crisp_slate::TASK_DONE)
 }
 
-/// markdown 任务列表未完成项复选框 `[ ]`：Flexoki 待办金 `#d0a215`（只染复选框）。
+/// markdown 任务列表未完成项复选框 `[ ]`：待办金 `#f5c542`（只染复选框）。
 pub fn md_read_task_open() -> Style {
-    Style::default().fg(flexoki_dark::TASK_OPEN)
+    Style::default().fg(crisp_slate::TASK_OPEN)
 }
 
-/// markdown 水平线 / 表格边框 / 代码块装饰：Flexoki 暗灰 `#6f6e69`。
+/// markdown 水平线 / 表格边框 / 代码块装饰：暗石板灰 `#5c667a`。
 pub fn md_read_rule() -> Style {
-    Style::default().fg(flexoki_dark::RULE)
+    Style::default().fg(crisp_slate::RULE)
 }
 
-/// markdown 图片说明（alt / url）：Flexoki 暗灰 `#6f6e69`。
+/// markdown 图片说明（alt / url）：暗石板灰 `#5c667a`。
 pub fn md_read_image() -> Style {
-    Style::default().fg(flexoki_dark::RULE)
+    Style::default().fg(crisp_slate::RULE)
 }
 
 // ===== 编辑器 markdown 高亮（prompt 编辑器与 lx 输入框共用）：ANSI 语义色 =====

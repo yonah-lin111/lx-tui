@@ -199,7 +199,7 @@ fn usage_card_uses_single_branch_summary_and_multiple_markdown_tables() {
     assert!(collapsed.contains("┌"), "└─ 使用表格边框: {collapsed}");
     assert!(!collapsed.contains("Top Tools"), "{collapsed}");
 
-    // 验证采用思考块同款的压暗 Markdown 字段配色（保留 Flexoki 常量蓝 #66a0c8 且叠加 DIM）。
+    // 验证采用思考块同款的压暗 Markdown 字段配色（保留 Crisp Slate 常量蓝 #7cc4fa 且叠加 DIM）。
     let tok_row = rows_text(&buf, area)
         .iter()
         .position(|line| line.contains("3 turns"))
@@ -946,10 +946,10 @@ fn usage_header_shows_time_without_duplicate_cost_and_keeps_neutral_connectors()
         "header must not repeat cost: {header_line:?}"
     );
 
-    // `◆ Usage` uses chat_system_event() (S1 teal, no BOLD); ` · HH:MM` uses muted().
-    assert_eq!(buf[(0, header_y)].fg, Color::Rgb(0x52, 0xa1, 0x99));
-    assert!(!buf[(0, header_y)].modifier.contains(Modifier::BOLD));
-    assert_eq!(buf[(2, header_y)].fg, Color::Rgb(0x52, 0xa1, 0x99));
+    // `◆ Usage` uses chat_system_event() (H1 sky blue #38bdf8, BOLD); ` · HH:MM` uses muted().
+    assert_eq!(buf[(0, header_y)].fg, Color::Rgb(0x38, 0xbd, 0xf8));
+    assert!(buf[(0, header_y)].modifier.contains(Modifier::BOLD));
+    assert_eq!(buf[(2, header_y)].fg, Color::Rgb(0x38, 0xbd, 0xf8));
     let dot_x = u16::try_from(unicode_width::UnicodeWidthStr::width(
         &header_line[..header_line.find('·').expect("separator dot")],
     ))

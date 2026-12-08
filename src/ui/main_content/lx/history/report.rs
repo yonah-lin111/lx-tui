@@ -418,7 +418,7 @@ mod tests {
         );
         let detail: String = (0..60).map(|x| grid.cell(x, 1).ch).collect();
         assert!(detail.contains("explorer · test title"), "{detail}");
-        // `Report:` 标签保持 `style::muted()`，Markdown 正文采用 Flexoki 暖灰叠加 `DIM`（均不升为亮白默认前景）。
+        // `Report:` 标签保持 `style::muted()`，Markdown 正文采用 Crisp Slate 冷灰叠加 `DIM`（均不升为亮白默认前景）。
         let muted_body = style::md_read_body().patch(style::muted());
         assert_eq!(grid.cell(5, 2).style, style::muted());
         assert_eq!(grid.cell(5, 3).style, muted_body);

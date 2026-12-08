@@ -203,15 +203,15 @@ fn model_label_style_runs_the_entry_gradient_and_is_bold() {
 
 /// 后台进程"存活"橙色必须与既有色域全部拉得开，且**不复用**其他语义色。
 ///
-/// S1 Flexoki Ink Unified 低眩光调色板：柔琥珀橙 `#d48248` 是"任务还在后台跑"的专属信号，
-/// 进程停止即回鼠尾草绿 `#6ea680`，不得压暗（dim 只留给只读元信息）。
+/// H1 Crisp Slate & Emerald 调色板：亮琥珀橙 `#fb923c` 是"任务还在后台跑"的专属信号，
+/// 进程停止即回翡翠绿 `#34d399`，不得压暗（dim 只留给只读元信息）。
 #[test]
 fn alive_process_yellow_is_distinct_from_every_other_step_color() {
     let orange = chat_step_mark_alive().fg.expect("存活色必须有前景");
     assert_eq!(
         orange,
-        Color::Rgb(0xd4, 0x82, 0x48),
-        "运行中柔琥珀橙固定为 S1 #d48248，实际 {orange:?}"
+        Color::Rgb(0xfb, 0x92, 0x3c),
+        "运行中亮琥珀橙固定为 H1 #fb923c，实际 {orange:?}"
     );
 
     // 动词/状态文字与方块同色系，只靠字重区分。
@@ -246,29 +246,29 @@ fn alive_process_yellow_is_distinct_from_every_other_step_color() {
         ("工具动词绿", chat_tool_verb().fg),
         ("思考展开粉", chat_step_mark_done_thinking(true).fg),
         ("思考折叠粉", chat_step_mark_done_thinking(false).fg),
-        ("系统青", chat_system_event().fg),
+        ("系统天青", chat_system_event().fg),
         ("失败红", agent_fail().fg),
         ("警告金", agent_warn().fg),
-        ("正文暖灰", md_read_body().fg),
+        ("正文冷灰", md_read_body().fg),
     ] {
-        assert_ne!(Some(orange), other, "存活柔琥珀橙不得与{label}同色");
+        assert_ne!(Some(orange), other, "存活亮琥珀橙不得与{label}同色");
     }
 
-    // 工具参数用柔沙黄：与存活柔琥珀橙区分，两者不得撞色。
+    // 工具参数用柔麦黄：与存活亮琥珀橙区分，两者不得撞色。
     assert_eq!(
         chat_tool_param().fg,
-        Some(Color::Rgb(0xd1, 0xb3, 0x6b)),
-        "参数是 S1 柔沙黄 #d1b36b"
+        Some(Color::Rgb(0xf3, 0xd0, 0x78)),
+        "参数是 H1 柔麦黄 #f3d078"
     );
 }
 
-/// 工具步骤与系统事件/状态色采用 S1 · Flexoki Ink Unified TrueColor 调色板：
-/// 运行中柔琥珀橙 `#d48248`、完成态鼠尾草绿 `#6ea680`、系统事件柔松石青 `#52a199`（无 BOLD）、
-/// 失败 `#c95b50`、警告 `#cca13d`，而 UI 控件强调色 `accent()` 保持 `Color::Cyan + BOLD` 不变。
+/// 工具步骤与系统事件/状态色采用 H1 · Crisp Slate & Emerald TrueColor 调色板：
+/// 运行中亮琥珀橙 `#fb923c`、完成态翡翠绿 `#34d399`、系统事件天青 `#38bdf8`（加粗 `sysBold = true`）、
+/// 失败 `#f87171`、警告 `#fbbf24`，而 UI 控件强调色 `accent()` 保持 `Color::Cyan + BOLD` 不变。
 #[test]
 fn chat_step_palette_uses_amber_for_running_and_green_when_done() {
-    let running_amber = Color::Rgb(0xd4, 0x82, 0x48);
-    let step_green = Color::Rgb(0x6e, 0xa6, 0x80);
+    let running_amber = Color::Rgb(0xfb, 0x92, 0x3c);
+    let step_green = Color::Rgb(0x34, 0xd3, 0x99);
     let palette = [running_amber, step_green];
     let chrome = [None, Some(Color::Cyan)];
 
@@ -281,7 +281,7 @@ fn chat_step_palette_uses_amber_for_running_and_green_when_done() {
         ("动词-已完成", chat_tool_verb()),
     ] {
         let Some(fg @ Color::Rgb(..)) = style.fg else {
-            panic!("{label} 必须取 S1 TrueColor RGB，实际 {:?}", style.fg);
+            panic!("{label} 必须取 H1 TrueColor RGB，实际 {:?}", style.fg);
         };
         assert!(palette.contains(&fg), "{label} 用了体系之外的颜色 {fg:?}");
         assert!(
@@ -291,20 +291,20 @@ fn chat_step_palette_uses_amber_for_running_and_green_when_done() {
         assert!(!chrome.contains(&style.fg), "{label} 与正文/边框青撞色");
     }
 
-    // 运行态统一柔琥珀橙；完成态统一鼠尾草绿。
+    // 运行态统一亮琥珀橙；完成态统一翡翠绿。
     for style in [
         chat_step_mark_alive(),
         chat_step_label_running(),
         chat_tool_verb_running(),
     ] {
-        assert_eq!(style.fg, Some(running_amber), "运行态统一柔琥珀橙");
+        assert_eq!(style.fg, Some(running_amber), "运行态统一亮琥珀橙");
     }
     for style in [
         chat_step_mark_done(),
         chat_step_label_done(),
         chat_tool_verb(),
     ] {
-        assert_eq!(style.fg, Some(step_green), "完成态统一鼠尾草绿");
+        assert_eq!(style.fg, Some(step_green), "完成态统一翡翠绿");
     }
     assert_ne!(
         chat_step_mark_alive().fg,
@@ -320,11 +320,11 @@ fn chat_step_palette_uses_amber_for_running_and_green_when_done() {
         "完成方块不加粗，与运行中区分"
     );
 
-    // 可变参数用柔沙黄：常驻、不压暗、无下划线。
+    // 可变参数用柔麦黄：常驻、不压暗、无下划线。
     assert_eq!(
         chat_tool_param().fg,
-        Some(Color::Rgb(0xd1, 0xb3, 0x6b)),
-        "工具参数是 S1 柔沙黄 #d1b36b"
+        Some(Color::Rgb(0xf3, 0xd0, 0x78)),
+        "工具参数是 H1 柔麦黄 #f3d078"
     );
     assert!(
         !chat_tool_param()
@@ -340,24 +340,24 @@ fn chat_step_palette_uses_amber_for_running_and_green_when_done() {
             .contains(Modifier::UNDERLINED)
     );
 
-    // 系统事件与用户前缀：#52a199（系统事件不加粗；用户前缀加粗并保留消息底色）。
+    // 系统事件与用户前缀：#38bdf8 + BOLD（sysBold = true；用户前缀保留消息底色）。
     let sys = chat_system_event();
-    assert_eq!(sys.fg, Some(Color::Rgb(0x52, 0xa1, 0x99)));
+    assert_eq!(sys.fg, Some(Color::Rgb(0x38, 0xbd, 0xf8)));
     assert_eq!(sys.bg, None);
-    assert!(!sys.add_modifier.contains(Modifier::BOLD));
+    assert!(sys.add_modifier.contains(Modifier::BOLD));
     assert!(!sys.add_modifier.contains(Modifier::DIM));
 
     let prefix = chat_user_prefix_with(chat_user_bg());
-    assert_eq!(prefix.fg, Some(Color::Rgb(0x52, 0xa1, 0x99)));
+    assert_eq!(prefix.fg, Some(Color::Rgb(0x38, 0xbd, 0xf8)));
     assert_eq!(prefix.bg, chat_user_bg().bg);
     assert!(prefix.add_modifier.contains(Modifier::BOLD));
 
-    // agent_ok / agent_fail / agent_warn：S1 RGB + BOLD。
-    assert_eq!(agent_ok().fg, Some(Color::Rgb(0x6e, 0xa6, 0x80)));
+    // agent_ok / agent_fail / agent_warn：H1 RGB + BOLD。
+    assert_eq!(agent_ok().fg, Some(Color::Rgb(0x34, 0xd3, 0x99)));
     assert!(agent_ok().add_modifier.contains(Modifier::BOLD));
-    assert_eq!(agent_fail().fg, Some(Color::Rgb(0xc9, 0x5b, 0x50)));
+    assert_eq!(agent_fail().fg, Some(Color::Rgb(0xf8, 0x71, 0x71)));
     assert!(agent_fail().add_modifier.contains(Modifier::BOLD));
-    assert_eq!(agent_warn().fg, Some(Color::Rgb(0xcc, 0xa1, 0x3d)));
+    assert_eq!(agent_warn().fg, Some(Color::Rgb(0xfb, 0xbf, 0x24)));
     assert!(agent_warn().add_modifier.contains(Modifier::BOLD));
 
     // UI 强调色保持 Cyan + BOLD 完全不动。
@@ -365,15 +365,15 @@ fn chat_step_palette_uses_amber_for_running_and_green_when_done() {
     assert!(accent().add_modifier.contains(Modifier::BOLD));
 }
 
-/// 工具行可变参数：**常驻柔沙黄 `#d1b36b`**，不随 hover / 展开变色，不铺底色。
+/// 工具行可变参数：**常驻柔麦黄 `#f3d078`**，不随 hover / 展开变色，不铺底色。
 #[test]
 fn tool_param_is_a_steady_light_yellow() {
     let style = chat_tool_param();
-    assert_eq!(style.fg, Some(Color::Rgb(0xd1, 0xb3, 0x6b)), "S1 柔沙黄");
+    assert_eq!(style.fg, Some(Color::Rgb(0xf3, 0xd0, 0x78)), "H1 柔麦黄");
     assert_eq!(style.bg, None, "参数行不铺底色");
     assert!(
         !style.add_modifier.contains(Modifier::DIM),
-        "参数不压暗（柔沙黄本身就是常驻标识）"
+        "参数不压暗（柔麦黄本身就是常驻标识）"
     );
     assert!(
         !style.add_modifier.contains(Modifier::UNDERLINED),
@@ -381,62 +381,66 @@ fn tool_param_is_a_steady_light_yellow() {
     );
 }
 
-/// markdown 高亮必须是 **Flexoki Dark V2 纸墨暖灰**阅读色板。
+/// markdown 高亮必须是 **H1 · Crisp Slate & Emerald** 阅读色板。
 ///
 /// 断言钉死每个语义 token 的 RGB：谁把它改回 ANSI 槽位、或换成别的主题色，都立刻失败。
 #[test]
-fn markdown_palette_is_flexoki_dark_truecolor() {
-    // Flexoki Dark V2：12 枚纸墨暖灰阅读 token。
-    let body = Some(Color::Rgb(0xce, 0xcd, 0xc3)); // #cecdc3
-    let strong = Some(Color::Rgb(0xe6, 0xe4, 0xd9)); // #e6e4d9
-    let quote = Some(Color::Rgb(0x9f, 0x9d, 0x96)); // #9f9d96
-    let comment = Some(Color::Rgb(0x87, 0x85, 0x80)); // #878580
-    let rule = Some(Color::Rgb(0x6f, 0x6e, 0x69)); // #6f6e69
-    let link = Some(Color::Rgb(0x5e, 0x9a, 0xc9)); // #5e9ac9
-    let constant = Some(Color::Rgb(0x66, 0xa0, 0xc8)); // #66a0c8
-    let entity = Some(Color::Rgb(0xa6, 0x99, 0xd0)); // #a699d0
-    let keyword = Some(Color::Rgb(0xd8, 0x71, 0x66)); // #d87166
-    let string = Some(Color::Rgb(0x7d, 0xb8, 0xae)); // #7db8ae
-    let task_done = Some(Color::Rgb(0x87, 0x9a, 0x39)); // #879a39
-    let task_open = Some(Color::Rgb(0xd0, 0xa2, 0x15)); // #d0a215
+fn markdown_palette_is_crisp_slate_truecolor() {
+    // H1 Crisp Slate & Emerald：12 枚阅读 token。
+    let body = Some(Color::Rgb(0xdc, 0xe2, 0xec)); // #dce2ec
+    let strong = Some(Color::Rgb(0xf5, 0xf8, 0xfc)); // #f5f8fc
+    let quote = Some(Color::Rgb(0x9a, 0xa6, 0xba)); // #9aa6ba
+    let comment = Some(Color::Rgb(0x78, 0x84, 0x9a)); // #78849a
+    let rule = Some(Color::Rgb(0x5c, 0x66, 0x7a)); // #5c667a
+    let link = Some(Color::Rgb(0x60, 0xa5, 0xfa)); // #60a5fa
+    let constant = Some(Color::Rgb(0x7c, 0xc4, 0xfa)); // #7cc4fa
+    let entity = Some(Color::Rgb(0xc4, 0xb5, 0xfd)); // #c4b5fd
+    let keyword = Some(Color::Rgb(0xf4, 0x72, 0x7c)); // #f4727c
+    let string = Some(Color::Rgb(0x7d, 0xd3, 0xc0)); // #7dd3c0
+    let task_done = Some(Color::Rgb(0x4a, 0xde, 0x80)); // #4ade80
+    let task_open = Some(Color::Rgb(0xf5, 0xc5, 0x42)); // #f5c542
 
-    // 阅读正文与语法高亮：一一对应 Flexoki Dark V2 token。
-    assert_eq!(md_read_body().fg, body, "正文 = #cecdc3");
+    // 阅读正文与语法高亮：一一对应 Crisp Slate token。
+    assert_eq!(md_read_body().fg, body, "正文 = #dce2ec");
     assert_eq!(md_read_body().bg, None, "正文不铺背景");
     assert!(md_read_body().add_modifier.is_empty(), "正文无额外修饰符");
-    assert_eq!(code_keyword().fg, keyword, "关键字 = #d87166");
-    assert_eq!(code_string().fg, string, "字符串 = #7db8ae");
-    assert_eq!(code_number().fg, constant, "数字 = #66a0c8");
-    assert_eq!(code_type().fg, entity, "类型名 = #a699d0");
-    assert_eq!(code_comment().fg, comment, "注释 = #878580");
-    assert_eq!(md_read_inline_code().fg, constant, "行内代码 = #66a0c8");
+    assert_eq!(code_keyword().fg, keyword, "关键字 = #f4727c");
+    assert_eq!(code_string().fg, string, "字符串 = #7dd3c0");
+    assert_eq!(code_number().fg, constant, "数字 = #7cc4fa");
+    assert_eq!(code_type().fg, entity, "类型名 = #c4b5fd");
+    assert_eq!(code_comment().fg, comment, "注释 = #78849a");
+    assert_eq!(md_read_inline_code().fg, constant, "行内代码 = #7cc4fa");
     assert_eq!(
         md_read_code_block(),
         md_read_body(),
-        "代码块默认字 = #cecdc3"
+        "代码块默认字 = #dce2ec"
     );
 
-    // 文档结构：链接与列表用柔蓝；引用用 #9f9d96（无斜体）；标记/表格/图片用 #6f6e69。
-    assert_eq!(md_read_link_text().fg, link, "链接 = #5e9ac9");
+    // 文档结构：链接与列表用链接蓝；引用用 #9aa6ba（无斜体）；标记/表格/图片用 #5c667a。
+    assert_eq!(md_read_link_text().fg, link, "链接 = #60a5fa");
     assert!(
         md_read_link_text()
             .add_modifier
             .contains(Modifier::UNDERLINED)
     );
     assert_eq!(md_read_url().fg, link, "裸 URL 同链接色");
-    assert_eq!(md_read_quote().fg, quote, "引用 = #9f9d96");
+    assert_eq!(md_read_quote().fg, quote, "引用 = #9aa6ba");
     assert!(
         !md_read_quote().add_modifier.contains(Modifier::ITALIC),
         "引用不加斜体"
     );
-    assert_ne!(md_read_quote().fg, rule, "引用不得使用 #6f6e69 边框暗灰色");
-    assert_eq!(md_read_marker().fg, rule, "语法标记 = #6f6e69");
-    assert_eq!(md_read_rule().fg, rule, "水平线/表格边框 = #6f6e69");
-    assert_eq!(md_read_image().fg, rule, "图片说明 = #6f6e69");
+    assert_ne!(
+        md_read_quote().fg,
+        rule,
+        "引用不得使用 #5c667a 边框暗石板灰"
+    );
+    assert_eq!(md_read_marker().fg, rule, "语法标记 = #5c667a");
+    assert_eq!(md_read_rule().fg, rule, "水平线/表格边框 = #5c667a");
+    assert_eq!(md_read_image().fg, rule, "图片说明 = #5c667a");
 
-    // 任务复选框按状态分色（只染复选框，正文保持阅读暖灰）。
-    assert_eq!(md_read_task_done().fg, task_done, "已完成 = #879a39");
-    assert_eq!(md_read_task_open().fg, task_open, "未完成 = #d0a215");
+    // 任务复选框按状态分色（只染复选框，正文保持阅读冷灰）。
+    assert_eq!(md_read_task_done().fg, task_done, "已完成 = #4ade80");
+    assert_eq!(md_read_task_open().fg, task_open, "未完成 = #f5c542");
     assert!(
         !md_read_task_done()
             .add_modifier
@@ -447,32 +451,32 @@ fn markdown_palette_is_flexoki_dark_truecolor() {
     // 行内代码 `xxx` 保持纯前景色（不铺背景）。
     assert_eq!(md_read_inline_code().bg, None, "行内代码不铺背景");
 
-    // 列表符号是**结构强调**：用链接蓝只染符号，正文保持阅读暖灰。
+    // 列表符号是**结构强调**：用链接蓝只染符号，正文保持阅读冷灰。
     assert_eq!(md_read_bullet().fg, link, "无序列表符号 = 链接蓝");
     assert_eq!(md_read_ordered().fg, link, "有序列表序号 = 链接蓝");
 
-    // 粗体微亮象牙白 `#e6e4d9`，斜体/删除线保持正文暖灰 `#cecdc3`。
-    assert_eq!(md_read_strong().fg, strong, "粗体 = #e6e4d9");
+    // 粗体高亮冷白 `#f5f8fc`，斜体/删除线保持正文冷灰 `#dce2ec`。
+    assert_eq!(md_read_strong().fg, strong, "粗体 = #f5f8fc");
     assert!(md_read_strong().add_modifier.contains(Modifier::BOLD));
-    assert_eq!(md_read_strong_emphasis().fg, strong, "粗斜体 = #e6e4d9");
+    assert_eq!(md_read_strong_emphasis().fg, strong, "粗斜体 = #f5f8fc");
     assert!(
         md_read_strong_emphasis()
             .add_modifier
             .contains(Modifier::BOLD | Modifier::ITALIC)
     );
-    assert_eq!(md_read_emphasis().fg, body, "斜体 = #cecdc3");
+    assert_eq!(md_read_emphasis().fg, body, "斜体 = #dce2ec");
     assert!(md_read_emphasis().add_modifier.contains(Modifier::ITALIC));
-    assert_eq!(md_read_strikethrough().fg, body, "删除线 = #cecdc3");
+    assert_eq!(md_read_strikethrough().fg, body, "删除线 = #dce2ec");
     assert!(
         md_read_strikethrough()
             .add_modifier
             .contains(Modifier::CROSSED_OUT)
     );
 
-    // 六级标题统一为同一种格式：Flexoki 柔紫 `#a699d0` + 加粗 + 下划线（无斜体）。
+    // 六级标题统一为同一种格式：Crisp Slate 柔紫 `#c4b5fd` + 加粗 + 下划线（无斜体）。
     for level in 1..=6 {
         let heading = md_read_heading_level(level);
-        assert_eq!(heading.fg, entity, "h{level} 标题高亮色 = #a699d0");
+        assert_eq!(heading.fg, entity, "h{level} 标题高亮色 = #c4b5fd");
         assert!(
             heading
                 .add_modifier
@@ -493,7 +497,7 @@ fn markdown_palette_is_flexoki_dark_truecolor() {
 
 /// 编辑器高亮（prompt 编辑器 / lx 输入框）是**独立于阅读渲染**的 ANSI 语义色板。
 ///
-/// 用户要求两者不得混用：阅读侧（`md_read_*` / `code_*`）是 Flexoki Dark V2 固定 RGB，
+/// 用户要求两者不得混用：阅读侧（`md_read_*` / `code_*`）是 Crisp Slate 固定 RGB，
 /// 编辑侧（`markdown_*`）是打字时的语义分色。这里的断言把编辑侧钉死在 ANSI 槽位，
 /// 并显式检查它与阅读侧不同——谁把两边再合并一次都会立刻失败。
 #[test]
@@ -621,7 +625,7 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
     assert_ne!(refactor.fg, supple.fg);
     assert_ne!(custom.fg, supple.fg);
 
-    // 两边独立：编辑侧不得出现 Flexoki Dark 的任意 truecolor（含 fg 与 bg）；阅读侧不得回到 ANSI 槽位。
+    // 两边独立：编辑侧不得出现 Crisp Slate 的任意 truecolor（含 fg 与 bg）；阅读侧不得回到 ANSI 槽位。
     let field_marker_styles = TemplateFieldKind::ALL
         .into_iter()
         .map(template_field_marker);
@@ -688,8 +692,8 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
     }
 }
 
-/// 步骤侧 S1 结构色与 markdown 的 Flexoki Dark V2 阅读色板 **100% 不相交**：
-/// 8 枚 S1 步骤/状态色不得出现在任何 markdown 阅读或编辑器 token 上，反之亦然。
+/// 步骤侧 H1 结构色与 markdown 的 Crisp Slate 阅读色板 **100% 不相交**：
+/// 8 枚 H1 步骤/状态色不得出现在任何 markdown 阅读或编辑器 token 上，反之亦然。
 #[test]
 fn markdown_palette_is_disjoint_from_chat_steps() {
     let step_colors = [
@@ -712,7 +716,7 @@ fn markdown_palette_is_disjoint_from_chat_steps() {
         step_colors
             .iter()
             .all(|color| matches!(color, Some(Color::Rgb(..)))),
-        "S1 步骤结构色必须全部是 TrueColor RGB：{step_colors:?}"
+        "H1 步骤结构色必须全部是 TrueColor RGB：{step_colors:?}"
     );
 
     let markdown_tokens = [
@@ -737,7 +741,7 @@ fn markdown_palette_is_disjoint_from_chat_steps() {
     for (label, style) in markdown_tokens {
         assert!(
             !step_colors.contains(&style.fg),
-            "markdown 的 {label} 不得复用 S1 步骤结构色：{:?}",
+            "markdown 的 {label} 不得复用 H1 步骤结构色：{:?}",
             style.fg
         );
     }
@@ -745,19 +749,19 @@ fn markdown_palette_is_disjoint_from_chat_steps() {
 
 /// 四类步骤（正文 / 思考 / 工具 / 系统事件）的配色必须**两两可辨**。
 ///
-/// - 正文 = Flexoki 阅读正文暖灰 `#cecdc3`（`md_read_body()`），与正文文字同色；
-/// - 思考 = 折叠柔藕粉 `#a36b86` / 展开玫瑰粉 `#cf7fa4`；
-/// - 工具 = 鼠尾草绿 `#6ea680`；
-/// - 系统事件 = 柔松石青 `#52a199`。
+/// - 正文 = Crisp Slate 阅读正文冷灰 `#dce2ec`（`md_read_body()`），与正文文字同色；
+/// - 思考 = 折叠柔紫粉 `#b57492` / 展开亮玫瑰粉 `#f094bc`；
+/// - 工具 = 翡翠绿 `#34d399`；
+/// - 系统事件 = 天青 `#38bdf8`。
 #[test]
 fn step_roles_use_distinct_colors() {
     let body_fg = md_read_body().fg;
-    assert_eq!(body_fg, Some(Color::Rgb(0xce, 0xcd, 0xc3)));
-    // 正文：使用 Flexoki 正文暖灰，运行/完成只差字重。
+    assert_eq!(body_fg, Some(Color::Rgb(0xdc, 0xe2, 0xec)));
+    // 正文：使用 Crisp Slate 正文冷灰，运行/完成只差字重。
     assert_eq!(
         chat_step_mark_running_body().fg,
         body_fg,
-        "正文方块的运行态使用 Flexoki 正文暖灰"
+        "正文方块的运行态使用 Crisp Slate 正文冷灰"
     );
     assert_eq!(
         chat_step_mark_done_body().fg,
@@ -769,7 +773,7 @@ fn step_roles_use_distinct_colors() {
     assert_eq!(
         chat_user_text_with(chat_user_bg()),
         md_read_body().patch(chat_user_bg()),
-        "用户消息纯文本复用 Flexoki 正文暖灰并保留底色"
+        "用户消息纯文本复用 Crisp Slate 正文冷灰并保留底色"
     );
     assert!(
         chat_step_mark_running_body()
@@ -784,7 +788,7 @@ fn step_roles_use_distinct_colors() {
         "正文方块完成去加粗"
     );
 
-    // 思考：折叠态柔藕粉 #a36b86、展开玫瑰粉 #cf7fa4；鼠标悬停不再改变颜色。
+    // 思考：折叠态柔紫粉 #b57492、展开亮玫瑰粉 #f094bc；鼠标悬停不再改变颜色。
     for (label, folded, expanded) in [
         (
             "思考方块",
@@ -809,20 +813,20 @@ fn step_roles_use_distinct_colors() {
     ] {
         assert_eq!(
             folded.fg,
-            Some(Color::Rgb(0xa3, 0x6b, 0x86)),
-            "{label}折叠态用 S1 柔藕粉 #a36b86"
+            Some(Color::Rgb(0xb5, 0x74, 0x92)),
+            "{label}折叠态用 H1 柔紫粉 #b57492"
         );
         assert_ne!(folded.fg, muted().fg, "{label}折叠态不得退回无色相的灰");
         assert_eq!(
             expanded.fg,
-            Some(Color::Rgb(0xcf, 0x7f, 0xa4)),
-            "{label}展开态升为 S1 玫瑰粉 #cf7fa4"
+            Some(Color::Rgb(0xf0, 0x94, 0xbc)),
+            "{label}展开态升为 H1 亮玫瑰粉 #f094bc"
         );
     }
     assert_eq!(
         chat_step_mark_running().fg,
-        Some(Color::Rgb(0x6e, 0xa6, 0x80)),
-        "工具方块用 S1 鼠尾草绿 #6ea680"
+        Some(Color::Rgb(0x34, 0xd3, 0x99)),
+        "工具方块用 H1 翡翠绿 #34d399"
     );
 
     // 全部步骤角色互不同色。

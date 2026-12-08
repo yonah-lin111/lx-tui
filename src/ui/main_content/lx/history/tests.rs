@@ -320,19 +320,19 @@ fn user_message_has_prefix_and_background() {
     let line0 = row_text(&buf, area, 0);
     assert!(line0.starts_with("> "), "用户消息前缀：{line0}");
     assert!(line0.contains("你好"));
-    // 用户消息 `> ` 前缀使用 S1 系统青 + 加粗 + 消息底色。
+    // 用户消息 `> ` 前缀使用 H1 系统天青 + 加粗 + 消息底色。
     let prefix_cell = buf.cell((0, 0)).expect("user prefix cell");
     assert_eq!(prefix_cell.symbol(), ">");
-    assert_eq!(prefix_cell.fg, Color::Rgb(0x52, 0xa1, 0x99));
+    assert_eq!(prefix_cell.fg, Color::Rgb(0x38, 0xbd, 0xf8));
     assert!(prefix_cell.modifier.contains(Modifier::BOLD));
     assert_eq!(prefix_cell.style().bg, style::chat_user_bg().bg);
-    // 纯文本正文使用 Flexoki 阅读正文暖灰 + 用户消息底色。
+    // 纯文本正文使用 Crisp Slate 阅读正文冷灰 + 用户消息底色。
     let text_cell = buf.cell((2, 0)).expect("user plain cell");
     assert_eq!(text_cell.symbol(), "你");
     assert_eq!(
         Some(text_cell.fg),
         style::md_read_body().fg,
-        "用户消息普通文本使用 Flexoki 正文暖灰"
+        "用户消息普通文本使用 Crisp Slate 正文冷灰"
     );
     assert_eq!(text_cell.style().bg, style::chat_user_bg().bg);
     // 整行铺用户底色（内容列末列带背景；最后一列为滚动条预留列）。
@@ -822,12 +822,12 @@ fn thinking_header_uses_step_dot_and_becomes_thought() {
     let area = Rect::new(0, 0, 40, 8);
     let mut buf = Buffer::empty(area);
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &streaming, 0);
-    // 折叠态用 S1 柔藕粉 #a36b86，展开升为玫瑰粉 #cf7fa4；悬停不改变颜色。
+    // 折叠态用 H1 柔紫粉 #b57492，展开升为亮玫瑰粉 #f094bc；悬停不改变颜色。
     let header = &buf[(0, 0)];
     assert_eq!(
         header.fg,
-        Color::Rgb(0xa3, 0x6b, 0x86),
-        "折叠态方块 S1 柔藕粉"
+        Color::Rgb(0xb5, 0x74, 0x92),
+        "折叠态方块 H1 柔紫粉"
     );
     assert!(
         header.modifier.contains(Modifier::BOLD),
@@ -836,11 +836,11 @@ fn thinking_header_uses_step_dot_and_becomes_thought() {
     let label = &buf[(2, 0)];
     assert_eq!(
         label.fg,
-        Color::Rgb(0xa3, 0x6b, 0x86),
-        "折叠态文案 S1 柔藕粉"
+        Color::Rgb(0xb5, 0x74, 0x92),
+        "折叠态文案 H1 柔紫粉"
     );
     assert!(!label.modifier.contains(Modifier::BOLD), "文案不加粗");
-    // 悬停整块：颜色不变化（只有展开才升玫瑰粉）。
+    // 悬停整块：颜色不变化（只有展开才升亮玫瑰粉）。
     streaming.chat.hover = Some(crate::app::state::CardTarget::Thinking {
         message_index: 0,
         step_index: 0,
@@ -849,8 +849,8 @@ fn thinking_header_uses_step_dot_and_becomes_thought() {
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &streaming, 0);
     assert_eq!(
         buf[(0, 0)].fg,
-        Color::Rgb(0xa3, 0x6b, 0x86),
-        "悬停方块仍为折叠柔藕粉"
+        Color::Rgb(0xb5, 0x74, 0x92),
+        "悬停方块仍为折叠柔紫粉"
     );
     assert!(
         buf[(0, 0)].modifier.contains(Modifier::BOLD),
@@ -858,8 +858,8 @@ fn thinking_header_uses_step_dot_and_becomes_thought() {
     );
     assert_eq!(
         buf[(2, 0)].fg,
-        Color::Rgb(0xa3, 0x6b, 0x86),
-        "悬停文案仍为折叠柔藕粉"
+        Color::Rgb(0xb5, 0x74, 0x92),
+        "悬停文案仍为折叠柔紫粉"
     );
     streaming.chat.hover = None;
     let mut buf = Buffer::empty(area);
@@ -903,8 +903,8 @@ fn thinking_header_uses_step_dot_and_becomes_thought() {
     let header = &buf[(0, 0)];
     assert_eq!(
         header.fg,
-        Color::Rgb(0xa3, 0x6b, 0x86),
-        "完成方块折叠态 S1 柔藕粉"
+        Color::Rgb(0xb5, 0x74, 0x92),
+        "完成方块折叠态 H1 柔紫粉"
     );
     assert!(
         !header.modifier.contains(Modifier::BOLD),
@@ -913,8 +913,8 @@ fn thinking_header_uses_step_dot_and_becomes_thought() {
     let label = &buf[(2, 0)];
     assert_eq!(
         label.fg,
-        Color::Rgb(0xa3, 0x6b, 0x86),
-        "完成文案折叠态 S1 柔藕粉"
+        Color::Rgb(0xb5, 0x74, 0x92),
+        "完成文案折叠态 H1 柔紫粉"
     );
     assert!(!label.modifier.contains(Modifier::BOLD), "完成文案不加粗");
     let line0 = row_text(&buf, area, 0);
@@ -938,8 +938,8 @@ fn thinking_header_uses_step_dot_and_becomes_thought() {
     let header = &buf[(0, 0)];
     assert_eq!(
         header.fg,
-        Color::Rgb(0xcf, 0x7f, 0xa4),
-        "展开后升为 S1 玫瑰粉"
+        Color::Rgb(0xf0, 0x94, 0xbc),
+        "展开后升为 H1 亮玫瑰粉"
     );
     assert!(
         !header.modifier.contains(Modifier::BOLD),
@@ -948,8 +948,8 @@ fn thinking_header_uses_step_dot_and_becomes_thought() {
     let label = &buf[(2, 0)];
     assert_eq!(
         label.fg,
-        Color::Rgb(0xcf, 0x7f, 0xa4),
-        "展开后文案升为 S1 玫瑰粉"
+        Color::Rgb(0xf0, 0x94, 0xbc),
+        "展开后文案升为 H1 亮玫瑰粉"
     );
     let line0 = row_text(&buf, area, 0);
     assert!(
@@ -981,12 +981,12 @@ fn markdown_body_block_has_step_dot_and_indented_continuation() {
         line1.starts_with("  第二行"),
         "续行缩进 2 列与方块对齐：{line1}"
     );
-    // 正文块的圆点同步使用 Flexoki 阅读正文暖灰（#cecdc3），不加粗、不压暗。
+    // 正文块的圆点同步使用 Crisp Slate 阅读正文冷灰（#dce2ec），不加粗、不压暗。
     let marker = &buf[(0, 0)];
     assert_eq!(
         Some(marker.fg),
         style::md_read_body().fg,
-        "正文圆点 = Flexoki 阅读正文暖灰"
+        "正文圆点 = Crisp Slate 阅读正文冷灰"
     );
     assert!(!marker.modifier.contains(ratatui::style::Modifier::BOLD));
     assert!(!marker.modifier.contains(ratatui::style::Modifier::DIM));

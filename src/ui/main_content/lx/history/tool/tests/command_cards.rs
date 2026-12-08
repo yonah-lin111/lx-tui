@@ -650,8 +650,8 @@ fn timeout_still_renders_the_red_failure_mark() {
     let style = mark_style(&call);
     assert_eq!(
         style.fg,
-        Some(ratatui::style::Color::Rgb(0xc9, 0x5b, 0x50)),
-        "超时仍必须是 S1 柔珊瑚红 #c95b50"
+        Some(ratatui::style::Color::Rgb(0xf8, 0x71, 0x71)),
+        "超时仍必须是 H1 珊瑚红 #f87171"
     );
 }
 

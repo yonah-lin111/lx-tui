@@ -218,4 +218,19 @@
   - 上述全套检查与测试 0 失败。
 - **实测结果**：**通过**（`fmt` 0 diff、`clippy` 0 errors、`ui::` 2109 passed、`lx_tool_summary` 11 passed、`lx_plan_indent_agent_state_osc_and_flexoki_palette_verify` 5/5 passed、`lx_tool_error_edit_and_subagent_reliability_verify` 8/8 passed）。
 
+### V10 最终定版复测：H1 · Crisp Slate & Emerald（`sysBold = true`）整体三层层级色板
+- **输入内容**：用户经一体化对比页选定 **H1 · Crisp Slate & Emerald（`sysBold = true`）**——12 枚阅读色（`#dce2ec`/`#f5f8fc`/`#c4b5fd`/`#7cc4fa`/`#60a5fa`/`#f4727c`/`#7dd3c0`/`#78849a`/`#9aa6ba`/`#5c667a`/`#4ade80`/`#f5c542`）+ 8 枚步骤/系统/状态色（`#34d399`/`#fb923c`/`#f3d078`/`#f094bc`/`#b57492`/`#38bdf8 + BOLD`/`#f87171 + BOLD`/`#fbbf24 + BOLD`）；同时已创建全工具 + Hook + 子代理 + Compact 全景演示会话 `sess-18ef30ff2d520d18-0`（含项目本地测试 Hook `/Users/yonah/.lx-t-dev/config/hooks/projects/lx-tui-6aa811a3.json`）。
+- **验证步骤**：
+  1. `rtk cargo fmt --check`
+  2. `rtk cargo clippy --all-targets -- -D warnings`
+  3. `rtk cargo test --lib ui::` & `rtk cargo test --lib event::tests::lx_tool_summary`
+  4. `rtk cargo test --test lx_plan_indent_agent_state_osc_and_flexoki_palette_verify`
+  5. `rtk cargo test --test lx_tool_error_edit_and_subagent_reliability_verify`
+  6. `CARGO_INCREMENTAL=0 cargo build --bin lx --bin lxc`
+- **期望结果**：
+  - 12 枚阅读 RGB 与 8 枚步骤/状态 RGB 100% 不相交，`chat_system_event()` 含 `Modifier::BOLD`，全局 `style::text()` / `style::accent()` 与编辑器 ANSI 色板完全隔离；
+  - 上述全套校验与测试 0 失败，二进制更新完毕可供实机复用 `sess-18ef30ff2d520d18-0` 目视验收。
+- **实测结果**：**通过**（`fmt` 0 diff、`clippy` 0 errors、`ui::` 2109 passed、`lx_tool_summary` 11 passed、新 PTY E2E 5/5 passed、旧工具错误 PTY E2E 8/8 passed）。
+
+
 

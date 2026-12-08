@@ -185,3 +185,12 @@
 - **目标文件**：`src/ui/style/lx.rs`、`src/ui/style.rs`、`src/ui/style/tests.rs`、`src/ui/main_content/lx/history/{mod,compact,model_switch,permission_switch,cwd_switch,rewind,recap,hook_event,usage,paint,sticky,tool/cwd}.rs` 及对应单测、`tests/lx_plan_indent_agent_state_osc_and_flexoki_palette_verify.rs`、`tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`、`docs/standards/{tui-design-requirements.md,lx-message-block-display.md}`、`docs/feature/.../{design.md,verification.md}`
 - **完成状态**：**已完成并通过校验**（`fmt` / `clippy` / `ui::` 2109 passed / `lx_tool_summary` 11 passed / 新 PTY E2E 5/5 passed / 旧工具错误 PTY E2E 8/8 passed，所有生产文件 ≤ 1000 行，并重新构建 `./target/debug/lx` 与 `./target/debug/lxc`）。
 
+---
+
+## Phase 6（最终定版）：H1 · Crisp Slate & Emerald（`sysBold = true`）三层视觉主次升级
+
+### Task 6.1：全量切换至 H1 色板并复测全部单测与 E2E
+- **目标文件**：`src/ui/style/{markdown,lx,tests}.rs`、`src/ui/style.rs`、`src/ui/main_content/lx/**` 受影响单测、`tests/lx_plan_indent_agent_state_osc_and_flexoki_palette_verify.rs`、`tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`、`docs/standards/{tui-design-requirements.md,lx-message-block-display.md}`、`docs/feature/.../{design.md,verification.md}`
+- **完成状态**：**已完成并通过校验**（`fmt` 0 diff、`clippy --all-targets -- -D warnings` 0 errors、`ui::` 2109 passed、`lx_tool_summary` 11 passed、新 PTY E2E 5/5 passed、旧工具错误 PTY E2E 8/8 passed，重新构建 `./target/debug/lx` 与 `./target/debug/lxc`）。
+
+
