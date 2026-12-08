@@ -158,6 +158,10 @@ pub(super) fn rows_with_group(
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::rows_with_group(call, width, folds.body, in_group)
         }
+        None if call.name == "update_plan" => plan::rows(call, width, folds.body),
+        None if call.name == crate::chat::tools::ask::ASK_TOOL => {
+            ask::rows(call, width, folds.body)
+        }
         None if call.name == "change_directory" => cwd::rows(call, width, folds.body),
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             HEADER_ROWS + file_summary::detail_rows_with_group(call, width, folds.body, in_group)
@@ -481,6 +485,31 @@ pub(super) fn draw_animated(
                 loading_frame,
                 folds.body,
                 animating,
+            );
+            return;
+        }
+        None if call.name == "update_plan" => {
+            plan::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                animating,
+            );
+            return;
+        }
+        None if call.name == crate::chat::tools::ask::ASK_TOOL => {
+            ask::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                animating,
+                folds.body,
             );
             return;
         }
