@@ -35,6 +35,7 @@ pub use compact::{
     COMPACT_ACTIVE, COMPACT_REVERTED, CompactCheckpoint, CompactCommit, CompactCommitted,
     CompactKind, CompactRevert,
 };
+pub use favorite::SessionFavoriteState;
 pub use fork::{ForkedChatSession, copy_session_images};
 pub use hooks::{HookContextRecord, HookEventDetail, HookEventInsert, HookEventRecord};
 pub use hybrid::ExternalRunRecord;
@@ -87,6 +88,10 @@ pub struct SessionSummary {
     pub last_message_at_ms: i64,
     pub total_input_tokens: i64,
     pub total_output_tokens: i64,
+    /// 是否收藏（DB v49；列表置顶排序）。
+    pub is_favorite: bool,
+    /// 收藏时刻（UTC 毫秒）；未收藏为 None。
+    pub favorited_at_ms: Option<i64>,
 }
 
 /// 一轮消息的吞吐与墙钟快照（DB v34；旧库升级后为全 None）。
