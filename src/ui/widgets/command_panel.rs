@@ -88,6 +88,16 @@ pub enum CommandItem<'a> {
         text_style: Style,
         suffix_style: Style,
     },
+    /// `/resume` 固定列会话条目：焦点列 + 状态槽（`!`/`?`/`⠋`/`●`）+ 可选星标槽（`★`）+ 弹性标题 + 右侧无括号定宽模式/时间列。
+    SessionRow {
+        status_glyph: &'a str,
+        status_style: Style,
+        show_favorite_slot: bool,
+        is_favorite: bool,
+        label: &'a str,
+        mode: &'a str,
+        time: &'a str,
+    },
 }
 
 /// 顶边边框 Tab 标签页。
@@ -647,6 +657,7 @@ fn item_height(item: &CommandItem<'_>) -> u16 {
         CommandItem::TreeRow { sub1, sub2, .. } => {
             1 + u16::from(sub1.is_some()) + u16::from(sub2.is_some())
         }
+        CommandItem::SessionRow { .. } => 1,
     }
 }
 
@@ -659,7 +670,9 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
         .iter()
         .filter_map(|item| match item {
             CommandItem::Inline { preview, .. } => Some(preview.width()),
-            CommandItem::Stacked { .. } | CommandItem::TreeRow { .. } => None,
+            CommandItem::Stacked { .. }
+            | CommandItem::TreeRow { .. }
+            | CommandItem::SessionRow { .. } => None,
         })
         .max()
         .unwrap_or(0);
@@ -677,7 +690,9 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
         .iter()
         .filter_map(|item| match item {
             CommandItem::Inline { tag, .. } => Some(items::tag_display_width(tag)),
-            CommandItem::Stacked { .. } | CommandItem::TreeRow { .. } => None,
+            CommandItem::Stacked { .. }
+            | CommandItem::TreeRow { .. }
+            | CommandItem::SessionRow { .. } => None,
         })
         .max()
         .unwrap_or(0);
@@ -685,7 +700,9 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
         .iter()
         .filter_map(|item| match item {
             CommandItem::Stacked { tag, .. } => Some(items::tag_display_width(tag)),
-            CommandItem::Inline { .. } | CommandItem::TreeRow { .. } => None,
+            CommandItem::Inline { .. }
+            | CommandItem::TreeRow { .. }
+            | CommandItem::SessionRow { .. } => None,
         })
         .max()
         .unwrap_or(0);
@@ -767,6 +784,7 @@ fn item_label_width(item: &CommandItem<'_>) -> usize {
             icon.map_or(0, |icon| icon.width() + 1) + label.width()
         }
         CommandItem::TreeRow { .. } => 0,
+        CommandItem::SessionRow { label, .. } => label.width(),
     }
 }
 

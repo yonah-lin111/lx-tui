@@ -464,6 +464,132 @@ fn render_item(
             }
             Paragraph::new(lines).style(row_style).render(inner, buf);
         }
+        CommandItem::SessionRow {
+            status_glyph,
+            status_style,
+            show_favorite_slot,
+            is_favorite,
+            label,
+            mode,
+            time,
+        } => {
+            const MODE_COL_WIDTH: usize = 6;
+            const TIME_COL_WIDTH: usize = 10;
+            const MIN_TITLE_WIDTH: usize = 8;
+
+            let available = usize::from(inner.width);
+            let mut spans = Vec::new();
+            if lead > 0 {
+                spans.push(Span::raw(" ".repeat(lead)));
+            }
+            // 焦点列（2 宽）：仅键盘高亮行显示 `❯ `；当前已绑定会话由状态槽 `●` + 蓝色标题区分。
+            if marker > 0 {
+                if active && !placeholder {
+                    spans.push(Span::styled(
+                        format!("{} ", text::CURRENT_ITEM_MARKER),
+                        style::text(),
+                    ));
+                } else {
+                    spans.push(Span::raw(" ".repeat(marker)));
+                }
+            }
+            // 状态槽（2 宽）：`! ` / `? ` / Braille 旋转帧 / `● ` / `  `。
+            let glyph = if status_glyph.is_empty() {
+                " "
+            } else {
+                status_glyph
+            };
+            spans.push(Span::styled(glyph.to_string(), *status_style));
+            spans.push(Span::raw(" "));
+
+            // 星标槽（2 宽，仅本地会话列表启用）：`★ ` 或 `  `，纵向严格对齐。
+            let fav_width = if *show_favorite_slot { 2 } else { 0 };
+            if *show_favorite_slot {
+                if *is_favorite {
+                    spans.push(Span::styled(
+                        format!("{} ", text::chat::SESSION_FAVORITE_STAR),
+                        style::session_favorite(),
+                    ));
+                } else {
+                    spans.push(Span::raw("  "));
+                }
+            }
+
+            let left_used = lead + marker + 2 + fav_width;
+            let has_mode = !mode.is_empty();
+            let has_time = !time.is_empty();
+
+            // 右侧定宽无括号元信息列与三级窄屏降级：完整(Mode+Time) → 仅Time → 仅标题。
+            let full_right = if has_mode && has_time {
+                COLUMN_GAP + MODE_COL_WIDTH + COLUMN_GAP + TIME_COL_WIDTH
+            } else if has_mode {
+                COLUMN_GAP + MODE_COL_WIDTH
+            } else if has_time {
+                COLUMN_GAP + TIME_COL_WIDTH
+            } else {
+                0
+            };
+            let time_only_right = if has_time {
+                COLUMN_GAP + TIME_COL_WIDTH
+            } else {
+                0
+            };
+
+            let (show_mode, show_time, right_reserved) =
+                if full_right > 0 && available >= left_used + MIN_TITLE_WIDTH + full_right {
+                    (has_mode, has_time, full_right)
+                } else if time_only_right > 0
+                    && available >= left_used + MIN_TITLE_WIDTH + time_only_right
+                {
+                    (false, has_time, time_only_right)
+                } else {
+                    (false, false, 0)
+                };
+
+            let title_budget = available.saturating_sub(left_used + right_reserved);
+            let truncated = text::truncate_to_width(label, title_budget);
+            let title_style = if current {
+                style::accent()
+            } else if let Some(custom) = disabled_style {
+                custom
+            } else if placeholder {
+                style::muted()
+            } else {
+                style::text()
+            };
+            let title_used = truncated.width();
+            spans.push(Span::styled(truncated, title_style));
+
+            if show_mode || show_time {
+                let mut right_str = String::new();
+                if show_mode {
+                    let mode_w = mode.width();
+                    right_str.push_str(mode);
+                    if mode_w < MODE_COL_WIDTH {
+                        right_str.push_str(&" ".repeat(MODE_COL_WIDTH - mode_w));
+                    }
+                    if show_time {
+                        right_str.push_str(&" ".repeat(COLUMN_GAP));
+                    }
+                }
+                if show_time {
+                    let time_w = time.width();
+                    if time_w < TIME_COL_WIDTH {
+                        right_str.push_str(&" ".repeat(TIME_COL_WIDTH - time_w));
+                    }
+                    right_str.push_str(time);
+                }
+                let pad = available.saturating_sub(left_used + title_used + right_str.width());
+                if pad > 0 {
+                    spans.push(Span::raw(" ".repeat(pad)));
+                }
+                spans.push(Span::styled(right_str, style::muted()));
+            }
+
+            Paragraph::new(Line::from(spans))
+                .style(row_style)
+                .render(Rect { height: 1, ..inner }, buf);
+        }
     }
 }
 

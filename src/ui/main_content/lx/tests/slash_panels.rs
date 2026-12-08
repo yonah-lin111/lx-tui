@@ -217,17 +217,25 @@ fn history_panel_shows_relative_time_instead_of_session_id() {
     let lines = buffer_lines(&buf, area);
     let all = lines.join("\n");
     assert!(
-        all.contains("[Native] [5m ago]"),
-        "Native 标签与相对时间: {all}"
+        all.contains("Native") && all.contains("5m ago"),
+        "Native 模式与相对时间定宽对齐展示: {all}"
     );
     assert!(
-        all.contains("[Hybrid] [5m ago]"),
-        "Hybrid 标签与相对时间: {all}"
+        all.contains("Hybrid") && all.contains("5m ago"),
+        "Hybrid 模式与相对时间定宽对齐展示: {all}"
+    );
+    assert!(
+        !all.contains("[Native]") && !all.contains("[Hybrid]"),
+        "重构后不再渲染双层方括号: {all}"
     );
     assert!(!all.contains("sess-a"), "不再显示会话 id: {all}");
     assert!(
         all.contains(text::CURRENT_ITEM_MARKER),
-        "当前会话带标记: {all}"
+        "高亮行带焦点标记: {all}"
+    );
+    assert!(
+        all.contains(text::AGENT_STATUS_DOT),
+        "当前已绑定会话状态槽带 ● 标记: {all}"
     );
 }
 
