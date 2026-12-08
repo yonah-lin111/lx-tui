@@ -381,6 +381,9 @@ fn lx_toast_hover_takes_priority_over_slash_panel_and_clears_on_overlay() {
             status: "active".into(),
             entry_mode: Some("native".into()),
             updated_at_ms: 1_000,
+            is_favorite: false,
+            favorited_at_ms: None,
+            live_status: None,
         })
         .collect();
     assert!(update::on_history_listed(&mut state, pane, entries));

@@ -80,3 +80,67 @@ fn resume_session_already_streaming_in_other_pane_is_allowed() {
         "另一窗格打开运行中会话必须允许挂载，不得被 Session busy 拒绝"
     );
 }
+
+/// `Ctrl+F` 在 `/resume` 列表原地切换收藏：置顶重排、焦点锚定在同一会话、不关闭面板、派发收藏效应。
+#[test]
+fn ctrl_f_toggles_favorite_in_place_without_closing_resume_panel() {
+    let mut state = ready_state("fav");
+    let pane = focus_pane(&state);
+    assert!(open_history(&mut state, pane));
+    assert!(on_history_listed(
+        &mut state,
+        pane,
+        vec![
+            crate::app::state::HistoryEntry {
+                session_id: "sess-old".into(),
+                title: "Older task".into(),
+                status: "active".into(),
+                entry_mode: Some("native".into()),
+                updated_at_ms: 1_000,
+                is_favorite: false,
+                favorited_at_ms: None,
+                live_status: None,
+            },
+            crate::app::state::HistoryEntry {
+                session_id: "sess-new".into(),
+                title: "Newer task".into(),
+                status: "active".into(),
+                entry_mode: Some("hybrid".into()),
+                updated_at_ms: 2_000,
+                is_favorite: false,
+                favorited_at_ms: None,
+                live_status: None,
+            },
+        ],
+    ));
+    // 初始按 updated_at_ms 倒序：index 0 是 sess-new，index 1 是 sess-old。
+    // 将高亮移到 sess-old 后按 Ctrl+F。
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        let Some(SlashPanel::History(panel)) = target.lx.slash.as_mut() else {
+            panic!("history panel");
+        };
+        assert_eq!(panel.entries[0].session_id, "sess-new");
+        panel.window.active = 1;
+    }
+    state.effects.clear();
+
+    crate::app::update::apply_lx_input(&mut state, crate::app::actions::LxInput::ToggleFavorite);
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    let Some(SlashPanel::History(panel)) = target.lx.slash.as_ref() else {
+        panic!("收藏后 /resume 面板必须保持打开");
+    };
+    assert_eq!(panel.entries[0].session_id, "sess-old", "收藏项应置顶");
+    assert!(panel.entries[0].is_favorite);
+    assert_eq!(
+        panel.active_entry().map(|e| e.session_id.as_str()),
+        Some("sess-old"),
+        "高亮应跟随同一会话便于撤销"
+    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::ToggleChatSessionFavorite { pane: p, session_id, target: Some(true) }
+            if *p == pane && session_id == "sess-old"
+    )));
+}

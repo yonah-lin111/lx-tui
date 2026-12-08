@@ -613,6 +613,9 @@ fn p2_7_resume_filtered_removal_and_openclaw_rename_prefix_handling() {
                 status: "idle".into(),
                 entry_mode: None,
                 updated_at_ms: 100,
+                is_favorite: false,
+                favorited_at_ms: None,
+                live_status: None,
             },
             HistoryEntry {
                 session_id: "openclaw:agent:amy:chat-2".into(),
@@ -620,6 +623,9 @@ fn p2_7_resume_filtered_removal_and_openclaw_rename_prefix_handling() {
                 status: "idle".into(),
                 entry_mode: None,
                 updated_at_ms: 90,
+                is_favorite: false,
+                favorited_at_ms: None,
+                live_status: None,
             },
         ],
         ..Default::default()

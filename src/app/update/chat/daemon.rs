@@ -32,6 +32,7 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             state.daemon.connected = true;
             state.daemon.version_drift = version_drift;
             state.daemon.replace_active(active.seq, active.sessions);
+            sync_open_history_live_statuses(state);
             if version_drift && !state.daemon.drift_notified {
                 state.daemon.drift_notified = true;
                 show_active_lx_notice(
@@ -213,6 +214,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 crate::app::update::mark_pane_layout_dirty(state, pane);
                 super::refresh_lx_status(state, pane);
             }
+            sync_open_history_live_statuses(state);
             true
         }
         DaemonEvent::PartDelta {
@@ -376,6 +378,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 };
                 show_active_lx_notice(state, ToastKind::Warning, msg);
             }
+            sync_open_history_live_statuses(state);
             true
         }
         DaemonEvent::AttentionResolved {
@@ -392,6 +395,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     target.lx.clear_all_asks();
                 }
             }
+            sync_open_history_live_statuses(state);
             true
         }
         DaemonEvent::SteerAccepted { .. } => true,
@@ -434,6 +438,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 crate::app::update::mark_pane_layout_dirty(state, pane);
                 super::refresh_lx_status(state, pane);
             }
+            sync_open_history_live_statuses(state);
             true
         }
         DaemonEvent::SessionMetadataChanged {
@@ -456,19 +461,26 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     {
                         target.lx.chat.session_title = Some(new_title.to_string());
                     }
-                    if let Some(SlashPanel::History(panel)) = target.lx.slash.as_mut()
-                        && let Some(entry) = panel
+                    if let Some(SlashPanel::History(panel)) = target.lx.slash.as_mut() {
+                        if let Some(entry) = panel
                             .entries
                             .iter_mut()
                             .find(|e| e.session_id == session_id)
-                    {
-                        if let Some(new_title) = title.as_deref() {
-                            entry.title = new_title.to_string();
+                        {
+                            if let Some(new_title) = title.as_deref() {
+                                entry.title = new_title.to_string();
+                            }
+                            if let Some(ts) = updated_at_ms {
+                                entry.updated_at_ms = ts;
+                            }
                         }
-                        if let Some(ts) = updated_at_ms {
-                            entry.updated_at_ms = ts;
+                        if let Some(fav) = is_favorite {
+                            panel.apply_favorite_update(
+                                &session_id,
+                                fav,
+                                favorited_at_ms.flatten(),
+                            );
                         }
-                        let _ = (is_favorite, favorited_at_ms);
                     }
                 }
             }
@@ -492,6 +504,21 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
         }
         DaemonEvent::SubagentUpdated { .. } => true,
     }
+}
+
+/// 同步全局 Daemon 活跃态与本进程流中窗格到所有已打开的 `/resume` 历史面板。
+pub(crate) fn sync_open_history_live_statuses(state: &mut AppState) -> bool {
+    let local_busy = super::session::collect_local_busy_sessions(state);
+    let daemon_active = state.daemon.active_sessions.clone();
+    let mut changed = false;
+    for pane in state.all_lx_pane_ids() {
+        if let Some(target) = state.pane_mut_anywhere(pane)
+            && let Some(SlashPanel::History(panel)) = target.lx.slash.as_mut()
+        {
+            changed |= panel.sync_live_statuses(&daemon_active, &local_busy);
+        }
+    }
+    changed
 }
 
 fn panes_bound_to_session(state: &AppState, session_id: &str) -> Vec<PaneId> {

@@ -148,6 +148,8 @@ pub enum LxInput {
     CycleThinking,
     /// Ctrl+O：切换当前（或最近）工具卡片详情展开。
     ToggleToolDetail,
+    /// Ctrl+F：`/resume` 历史面板打开时原地切换高亮会话的收藏状态。
+    ToggleFavorite,
     /// Ctrl+D：停止后台任务面板里高亮的进程。
     ///
     /// **不能复用 `Delete`**：裸 `Delete` 键也映射到 `Delete`（行内向后删字符），

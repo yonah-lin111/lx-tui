@@ -649,6 +649,9 @@ impl Persistence {
                         status: summary.status,
                         entry_mode: Some(summary.entry_mode),
                         updated_at_ms: summary.updated_at_ms,
+                        is_favorite: summary.is_favorite,
+                        favorited_at_ms: summary.favorited_at_ms,
+                        live_status: None,
                     })
                     .collect();
                 update::on_history_listed(state, pane, views)

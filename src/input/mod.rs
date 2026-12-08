@@ -338,6 +338,7 @@ fn lx_input_key(key: KeyEvent) -> Option<LxInput> {
         (true, false, KeyCode::End) => Some(LxInput::DocEnd),
         (true, false, KeyCode::Char(ch)) => match ch {
             'o' | 'O' => Some(LxInput::ToggleToolDetail),
+            'f' | 'F' => Some(LxInput::ToggleFavorite),
             'u' | 'U' => Some(LxInput::DeleteToLineStart),
             'k' | 'K' => Some(LxInput::DeleteToLineEnd),
             'w' | 'W' => Some(LxInput::DeleteWordBackward),

@@ -191,6 +191,8 @@ pub fn on_history_listed(
     pane: PaneId,
     entries: Vec<crate::app::state::lx::slash::HistoryEntry>,
 ) -> bool {
+    let local_busy = collect_local_busy_sessions(state);
+    let daemon_active = state.daemon.active_sessions.clone();
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -200,6 +202,8 @@ pub fn on_history_listed(
     };
     panel.loading = false;
     panel.entries = entries;
+    panel.sync_live_statuses(&daemon_active, &local_busy);
+    panel.sort_entries_for_sections();
     panel.current = bound.as_deref().and_then(|session_id| {
         panel
             .entries
@@ -216,6 +220,23 @@ pub fn on_history_listed(
         .unwrap_or(0);
     panel.window = crate::app::state::lx::slash::PanelWindow::new(active);
     true
+}
+
+/// 收集当前进程内正在流式生成的全部 `session_id`（与 Daemon 活跃态合并驱动 `/resume` 状态槽）。
+pub(crate) fn collect_local_busy_sessions(state: &AppState) -> std::collections::HashSet<String> {
+    state
+        .all_lx_pane_ids()
+        .into_iter()
+        .filter_map(|id| {
+            let pane = state.pane_anywhere(id)?;
+            pane.lx
+                .chat
+                .request
+                .is_busy()
+                .then(|| pane.lx.chat.session_id.clone())
+                .flatten()
+        })
+        .collect()
 }
 
 /// 恢复会话：绑定当前窗格并重建展示历史（DB 行转视图）。

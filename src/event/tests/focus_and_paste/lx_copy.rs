@@ -294,6 +294,9 @@ fn lx_view_cmd_c_copies_highlighted_resume_session_id_without_clearing_filter() 
                     status: "active".into(),
                     entry_mode: Some("native".into()),
                     updated_at_ms: ts,
+                    is_favorite: false,
+                    favorited_at_ms: None,
+                    live_status: None,
                 })
                 .collect(),
             loading: false,

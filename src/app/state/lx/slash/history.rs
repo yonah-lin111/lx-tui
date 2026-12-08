@@ -1,5 +1,9 @@
 //! `/resume` 历史会话与 `/fork` 分叉节点列表状态及相对时间格式化（从 `slash.rs` 拆分）。
 
+use std::collections::{HashMap, HashSet};
+
+use crate::daemon::{SessionActivitySummary, SessionRunStatus};
+
 use super::{PanelWindow, best_score, command_score};
 
 /// `/resume` 历史列表条目。
@@ -12,6 +16,12 @@ pub struct HistoryEntry {
     /// 本地会话入口模式（`native` / `hybrid`）；AI Web / Automation 远端会话为 None。
     pub entry_mode: Option<String>,
     pub updated_at_ms: i64,
+    /// 是否收藏（DB v49，仅本地 Native / Hybrid 会话支持）。
+    pub is_favorite: bool,
+    /// 收藏时刻（UTC 毫秒）；未收藏为 None。
+    pub favorited_at_ms: Option<i64>,
+    /// 来自本地共享 Daemon 或进程内活跃流的实时运行/等待态（驱动 `/resume` 左侧状态槽）。
+    pub live_status: Option<SessionRunStatus>,
 }
 
 /// 超过该时长改用绝对日期（对齐 opencode 的"近期相对、久远绝对"）。
@@ -33,6 +43,11 @@ impl HistoryEntry {
             Some("native") => Some(crate::ui::text::LX_ENTRY_NATIVE),
             _ => None,
         }
+    }
+
+    /// 是否支持收藏功能（仅本地 Native / Hybrid 会话开放收藏）。
+    pub fn supports_favorite(&self) -> bool {
+        self.entry_mode.is_some()
     }
 
     /// `/resume` 右端标签：本地会话展示 `[Hybrid] [5m ago]` / `[Native] [5m ago]`，远端维持 `5m ago`（外层包 `[5m ago]`）。
@@ -159,6 +174,92 @@ impl HistoryPanel {
     /// 过滤为空（有过滤词但无命中）——与「真的没有会话」不同，渲染要区分提示。
     pub fn is_filter_empty(&self) -> bool {
         !self.filter.trim().is_empty() && self.filtered.is_empty()
+    }
+
+    /// 无过滤词且存在至少一条收藏条目时，启用 `Favorites` / `Recent` 分组视图。
+    pub fn has_favorite_sections(&self) -> bool {
+        self.filter.trim().is_empty()
+            && self
+                .filtered
+                .iter()
+                .filter_map(|i| self.entries.get(*i))
+                .any(|e| e.is_favorite)
+    }
+
+    /// 按「收藏置顶，组内按 `updated_at_ms` 倒序」重排 `entries`，同时保住 `current` 指向同一会话。
+    pub fn sort_entries_for_sections(&mut self) {
+        let current_sid = self
+            .current
+            .and_then(|i| self.entries.get(i))
+            .map(|e| e.session_id.clone());
+        self.entries.sort_by(|a, b| {
+            b.is_favorite
+                .cmp(&a.is_favorite)
+                .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
+                .then_with(|| a.session_id.cmp(&b.session_id))
+        });
+        self.current = current_sid.as_deref().and_then(|sid| {
+            self.entries.iter().position(|entry| entry.session_id == sid)
+        });
+    }
+
+    /// 原地更新指定会话的收藏态，重排并重算过滤，同时把键盘高亮锚定在同一 `session_id` 上。
+    pub fn apply_favorite_update(
+        &mut self,
+        session_id: &str,
+        is_favorite: bool,
+        favorited_at_ms: Option<i64>,
+    ) -> bool {
+        let active_sid = self.active_entry().map(|e| e.session_id.clone());
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.session_id == session_id)
+        else {
+            return false;
+        };
+        if entry.is_favorite == is_favorite && entry.favorited_at_ms == favorited_at_ms {
+            return false;
+        }
+        entry.is_favorite = is_favorite;
+        entry.favorited_at_ms = favorited_at_ms;
+        self.sort_entries_for_sections();
+        let query = self.filter.clone();
+        self.refilter(&query);
+        if let Some(sid) = active_sid
+            && let Some(vis_pos) = self.filtered.iter().position(|&idx| {
+                self.entries
+                    .get(idx)
+                    .is_some_and(|e| e.session_id == sid)
+            })
+        {
+            self.window = PanelWindow::new(vis_pos);
+        }
+        true
+    }
+
+    /// 同步全局 Daemon 活跃状态与本进程流中窗格到列表每条目的 `live_status`。
+    pub fn sync_live_statuses(
+        &mut self,
+        active: &HashMap<String, SessionActivitySummary>,
+        local_busy: &HashSet<String>,
+    ) -> bool {
+        let mut changed = false;
+        for entry in &mut self.entries {
+            let next = active
+                .get(&entry.session_id)
+                .map(|s| s.status)
+                .or_else(|| {
+                    local_busy
+                        .contains(&entry.session_id)
+                        .then_some(SessionRunStatus::Running)
+                });
+            if entry.live_status != next {
+                entry.live_status = next;
+                changed = true;
+            }
+        }
+        changed
     }
 }
 

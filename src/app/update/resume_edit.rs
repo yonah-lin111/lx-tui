@@ -15,11 +15,13 @@ use super::menu::close_overlay;
 pub fn is_history_panel_shortcut(command: crate::app::actions::LxInput) -> bool {
     matches!(
         command,
-        crate::app::actions::LxInput::EnterFolder | crate::app::actions::LxInput::Clear
+        crate::app::actions::LxInput::EnterFolder
+            | crate::app::actions::LxInput::Clear
+            | crate::app::actions::LxInput::ToggleFavorite
     )
 }
 
-/// `/resume` 历史面板专属快捷键分发（`⇧↵` 编辑、`^C` 复制 id）；已接管返回 true。
+/// `/resume` 历史面板专属快捷键分发（`⇧↵` 编辑、`^C` 复制 id、`^F` 切换收藏）；已接管返回 true。
 pub fn handle_history_panel_shortcut(
     state: &mut AppState,
     pane: PaneId,
@@ -34,8 +36,59 @@ pub fn handle_history_panel_shortcut(
             copy_resume_session_id(state, pane);
             true
         }
+        crate::app::actions::LxInput::ToggleFavorite => {
+            toggle_resume_session_favorite(state, pane);
+            true
+        }
         _ => false,
     }
+}
+
+/// 原地切换 `/resume` 历史面板当前高亮会话的收藏状态（仅本地 Native / Hybrid 会话，不关闭面板）。
+pub fn toggle_resume_session_favorite(state: &mut AppState, pane: PaneId) -> bool {
+    let active_idx = match state
+        .pane_anywhere(pane)
+        .and_then(|t| t.lx.slash.as_ref())
+    {
+        Some(SlashPanel::History(panel)) => panel.window.active,
+        _ => return false,
+    };
+    toggle_resume_session_favorite_at(state, pane, active_idx)
+}
+
+/// 按过滤视图下标原地切换某条会话的收藏状态（供 `^f` 快捷键与鼠标点击星标列共用）。
+pub fn toggle_resume_session_favorite_at(
+    state: &mut AppState,
+    pane: PaneId,
+    filtered_index: usize,
+) -> bool {
+    let info = match state
+        .pane_anywhere(pane)
+        .and_then(|t| t.lx.slash.as_ref())
+    {
+        Some(SlashPanel::History(panel)) => panel
+            .filtered
+            .get(filtered_index)
+            .and_then(|&idx| panel.entries.get(idx))
+            .filter(|e| e.supports_favorite())
+            .map(|e| (e.session_id.clone(), !e.is_favorite)),
+        _ => None,
+    };
+    let Some((session_id, next_favorite)) = info else {
+        return false;
+    };
+    let fav_at = next_favorite.then(crate::db::now_ms);
+    if let Some(target) = state.pane_mut_anywhere(pane)
+        && let Some(SlashPanel::History(panel)) = target.lx.slash.as_mut()
+    {
+        panel.apply_favorite_update(&session_id, next_favorite, fav_at);
+    }
+    state.effects.push(Effect::ToggleChatSessionFavorite {
+        pane,
+        session_id,
+        target: Some(next_favorite),
+    });
+    true
 }
 
 /// 从 `/resume` 历史面板打开编辑模态；高亮行即目标会话。
