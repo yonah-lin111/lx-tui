@@ -488,18 +488,12 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             // 命令候选面板：编辑键放行（继续输入过滤 / 删除 `/` 关闭）；二级面板同样放行，
             // 但过滤词改为输入框全文（见下方 `refresh_slash_filter`）。
             _ if editable => {}
-            // `/resume` 历史面板：`Shift+Enter` 打开该会话的编辑模态（改名/删除）。
-            // 必须排在「编辑键放行」之前：`EnterFolder` 也出现在 `edits_text` 里，
-            // 放行会让它落进下方编辑分支而永远打不开模态。
-            LxInput::EnterFolder
-                if matches!(slash, super::super::state::SlashPanel::History(_)) =>
+            // `/resume` 历史面板专属快捷键（`⇧↵` 编辑、`^C` 复制 id），排在编辑键放行之前。
+            command
+                if matches!(slash, super::super::state::SlashPanel::History(_))
+                    && super::resume_edit::is_history_panel_shortcut(command) =>
             {
-                super::resume_edit::open_resume_session_edit(state, pane_id);
-                return;
-            }
-            // `/resume` 历史面板：`Ctrl/Cmd+C` 复制高亮行的会话 id（不清空输入框）。
-            LxInput::Clear if matches!(slash, super::super::state::SlashPanel::History(_)) => {
-                super::resume_edit::copy_resume_session_id(state, pane_id);
+                super::resume_edit::handle_history_panel_shortcut(state, pane_id, command);
                 return;
             }
             // `/mcp` 面板：`Space` 原地切换当前高亮 MCP 启用/禁用（保持面板打开，不写入输入框）。

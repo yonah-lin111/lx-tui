@@ -11,6 +11,33 @@ use crate::ui::text;
 
 use super::menu::close_overlay;
 
+/// 判断按键是否属于 `/resume` 历史面板专属快捷键。
+pub fn is_history_panel_shortcut(command: crate::app::actions::LxInput) -> bool {
+    matches!(
+        command,
+        crate::app::actions::LxInput::EnterFolder | crate::app::actions::LxInput::Clear
+    )
+}
+
+/// `/resume` 历史面板专属快捷键分发（`⇧↵` 编辑、`^C` 复制 id）；已接管返回 true。
+pub fn handle_history_panel_shortcut(
+    state: &mut AppState,
+    pane: PaneId,
+    command: crate::app::actions::LxInput,
+) -> bool {
+    match command {
+        crate::app::actions::LxInput::EnterFolder => {
+            open_resume_session_edit(state, pane);
+            true
+        }
+        crate::app::actions::LxInput::Clear => {
+            copy_resume_session_id(state, pane);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// 从 `/resume` 历史面板打开编辑模态；高亮行即目标会话。
 ///
 /// 面板没有条目（空态占位）时不打开。返回是否打开。
