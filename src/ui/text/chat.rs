@@ -34,8 +34,7 @@ pub const LX_HISTORY_PANEL_FOOTER_LOCAL: &str =
 pub const LX_HISTORY_PANEL_FOOTER_REMOTE: &str =
     "↑↓ select · ↵ open · ^c copy · ⇧↵ edit · esc close";
 /// `/resume` 运行中会话 Braille 旋转帧（10 帧，每 100ms 步进，全单宽非 PUA）。
-pub const SESSION_RUNNING_FRAMES: [&str; 10] =
-    ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+pub const SESSION_RUNNING_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 /// `/resume` 状态槽阻塞标记：待沙箱审批 / 待回答提问（单宽非 PUA）。
 pub const SESSION_ATTENTION_APPROVAL: &str = "!";
 pub const SESSION_ATTENTION_INPUT: &str = "?";
@@ -348,17 +347,12 @@ mod web_search_label_tests {
 
     #[test]
     fn resume_status_and_favorite_glyphs_are_single_width_non_pua() {
-        let is_pua = |ch: char| {
-            matches!(ch as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD)
-        };
-        for glyph in SESSION_RUNNING_FRAMES
-            .into_iter()
-            .chain([
-                SESSION_ATTENTION_APPROVAL,
-                SESSION_ATTENTION_INPUT,
-                SESSION_FAVORITE_STAR,
-            ])
-        {
+        let is_pua = |ch: char| matches!(ch as u32, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD);
+        for glyph in SESSION_RUNNING_FRAMES.into_iter().chain([
+            SESSION_ATTENTION_APPROVAL,
+            SESSION_ATTENTION_INPUT,
+            SESSION_FAVORITE_STAR,
+        ]) {
             assert_eq!(glyph.width(), 1, "glyph {glyph:?} must be single-width");
             assert!(
                 glyph.chars().all(|c| !is_pua(c)),

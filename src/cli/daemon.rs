@@ -72,7 +72,9 @@ pub fn parse(tail: &[OsString]) -> Result<CliAction, String> {
                     continue;
                 }
                 args::reject_unknown_flag(arg, "lx daemon status")?;
-                return Err(format!("unexpected argument '{arg}' for 'lx daemon status'"));
+                return Err(format!(
+                    "unexpected argument '{arg}' for 'lx daemon status'"
+                ));
             }
             Ok(CliAction::Daemon(DaemonCli {
                 subcommand: DaemonSubcommand::Status,
@@ -187,11 +189,8 @@ pub fn run(
             Ok(EXIT_OK)
         }
         DaemonSubcommand::Stop { only_if_idle } => {
-            let stopped = rt.block_on(crate::daemon::stop_daemon(
-                &http,
-                &default_db,
-                only_if_idle,
-            ))?;
+            let stopped =
+                rt.block_on(crate::daemon::stop_daemon(&http, &default_db, only_if_idle))?;
             if cli.json {
                 println!(
                     "{}",

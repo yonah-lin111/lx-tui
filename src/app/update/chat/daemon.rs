@@ -541,16 +541,11 @@ fn show_active_lx_notice(state: &mut AppState, kind: ToastKind, message: String)
         .filter(|p| p.view == crate::app::state::PaneView::Lx)
         .map(|_| focused_id)
         .or_else(|| {
-            state
-                .active_tab()
-                .layout
-                .pane_ids()
-                .into_iter()
-                .find(|id| {
-                    state
-                        .pane_anywhere(*id)
-                        .is_some_and(|p| p.view == crate::app::state::PaneView::Lx)
-                })
+            state.active_tab().layout.pane_ids().into_iter().find(|id| {
+                state
+                    .pane_anywhere(*id)
+                    .is_some_and(|p| p.view == crate::app::state::PaneView::Lx)
+            })
         });
     if let Some(pane) = target_lx {
         crate::app::update::show_lx_toast(

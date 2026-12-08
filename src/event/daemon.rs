@@ -106,7 +106,7 @@ impl DaemonBridge {
                         if let Ok(snapshot) = client.session_snapshot(&session_id).await {
                             let _ = tx.send(AppEvent::Daemon(DaemonClientEvent::SessionSnapshot {
                                 pane,
-                                snapshot,
+                                snapshot: Box::new(snapshot),
                             }));
                         }
                     });

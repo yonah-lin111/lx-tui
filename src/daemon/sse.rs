@@ -31,7 +31,7 @@ pub enum DaemonClientEvent {
     /// 针对单个会话拉取完成的实时水合快照（含 `snapshot_seq` 去重重放）。
     SessionSnapshot {
         pane: Option<crate::tiling::PaneId>,
-        snapshot: SessionSnapshotResponse,
+        snapshot: Box<SessionSnapshotResponse>,
     },
 }
 
@@ -278,7 +278,11 @@ mod tests {
         // seq 1, 2 被丢弃；seq 3+4 合并为 "hello"；seq 4 已 completed 所以 seq 5 独立成帧。
         assert_eq!(replayed.len(), 2);
         match &replayed[0].event {
-            DaemonEvent::PartDelta { delta, completed_at_ms, .. } => {
+            DaemonEvent::PartDelta {
+                delta,
+                completed_at_ms,
+                ..
+            } => {
                 assert_eq!(delta, "hello");
                 assert_eq!(*completed_at_ms, Some(1004));
             }
@@ -301,7 +305,10 @@ mod tests {
             supervisor_tick: Duration::from_millis(50),
             attach_engine: false,
         };
-        let running = start_server(cfg.clone()).await.expect("start").expect("lock");
+        let running = start_server(cfg.clone())
+            .await
+            .expect("start")
+            .expect("lock");
         let (_s, _c, _st) = running
             .coordinator
             .begin_run(
@@ -319,8 +326,8 @@ mod tests {
             )
             .expect("begin");
 
-        let client = DaemonClient::with_service(cfg.db_path.clone(), running.info.clone())
-            .expect("client");
+        let client =
+            DaemonClient::with_service(cfg.db_path.clone(), running.info.clone()).expect("client");
         let (tx, mut rx) = mpsc::unbounded_channel();
         let (stop_tx, stop_rx) = watch::channel(false);
         let handle = spawn_sse_subscriber(client, tx, stop_rx);

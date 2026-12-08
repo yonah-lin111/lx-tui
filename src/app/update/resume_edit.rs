@@ -46,10 +46,7 @@ pub fn handle_history_panel_shortcut(
 
 /// 原地切换 `/resume` 历史面板当前高亮会话的收藏状态（仅本地 Native / Hybrid 会话，不关闭面板）。
 pub fn toggle_resume_session_favorite(state: &mut AppState, pane: PaneId) -> bool {
-    let active_idx = match state
-        .pane_anywhere(pane)
-        .and_then(|t| t.lx.slash.as_ref())
-    {
+    let active_idx = match state.pane_anywhere(pane).and_then(|t| t.lx.slash.as_ref()) {
         Some(SlashPanel::History(panel)) => panel.window.active,
         _ => return false,
     };
@@ -62,10 +59,7 @@ pub fn toggle_resume_session_favorite_at(
     pane: PaneId,
     filtered_index: usize,
 ) -> bool {
-    let info = match state
-        .pane_anywhere(pane)
-        .and_then(|t| t.lx.slash.as_ref())
-    {
+    let info = match state.pane_anywhere(pane).and_then(|t| t.lx.slash.as_ref()) {
         Some(SlashPanel::History(panel)) => panel
             .filtered
             .get(filtered_index)

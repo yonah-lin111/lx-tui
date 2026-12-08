@@ -8,7 +8,9 @@ use ratatui::style::Style;
 
 use crate::app::state::{HistoryPanel, Lx, SlashPanel};
 use crate::daemon::SessionRunStatus;
-use crate::ui::widgets::command_panel::{CommandItem, CommandPanelView, PanelLayout, PanelPlacement};
+use crate::ui::widgets::command_panel::{
+    CommandItem, CommandPanelView, PanelLayout, PanelPlacement,
+};
 use crate::ui::{style, text};
 
 /// `/resume` 列表点击命中结果。
@@ -275,10 +277,7 @@ pub(super) fn build_history_view<'a>(
         .and_then(|idx| history.filtered.iter().position(|item| *item == idx))
         .and_then(|f_idx| model.filtered_to_vis.get(f_idx).copied());
     let window_anchor = model.window_anchor(history.window);
-    let window_start = history
-        .window
-        .viewport
-        .map(|vp| model.viewport_to_vis(vp));
+    let window_start = history.window.viewport.map(|vp| model.viewport_to_vis(vp));
     let above = input.y.saturating_sub(area.y);
     let cap = super::mention::MAX_POPUP_ROWS + 5;
     let footer = if is_automation {
@@ -328,7 +327,15 @@ pub(crate) fn history_hit_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Opti
     let panel_area = Rect::new(input.x, area.y, input.width, input.y.saturating_sub(area.y));
     let layout: PanelLayout = crate::ui::widgets::command_panel::layout(
         panel_area,
-        &build_history_view(&items, history, &model, is_automation, is_ai_web, input, area),
+        &build_history_view(
+            &items,
+            history,
+            &model,
+            is_automation,
+            is_ai_web,
+            input,
+            area,
+        ),
     )?;
     let vis_hit = crate::ui::widgets::command_panel::item_at(&layout, &items, column, row)?;
     let filtered_idx = model.vis_to_filtered.get(vis_hit).copied().flatten()?;
@@ -471,8 +478,14 @@ mod tests {
         assert!(all.contains("★"), "收藏项应带星标: {all}");
         assert!(all.contains("⠋"), "运行中项应带 Braille 动画帧: {all}");
         assert!(all.contains("!"), "待审批项应带 ! 标记: {all}");
-        assert!(!all.contains("[Native]"), "不再渲染杂乱的 [Native] 方括号: {all}");
-        assert!(!all.contains("[Hybrid]"), "不再渲染杂乱的 [Hybrid] 方括号: {all}");
+        assert!(
+            !all.contains("[Native]"),
+            "不再渲染杂乱的 [Native] 方括号: {all}"
+        );
+        assert!(
+            !all.contains("[Hybrid]"),
+            "不再渲染杂乱的 [Hybrid] 方括号: {all}"
+        );
         assert!(all.contains("^f fav"), "底栏提示包含 ^f fav: {all}");
 
         // 校验右侧 Mode 列在各行起始单元格列严格纵向对齐（按细胞列而非 UTF-8 字节偏移）。
@@ -505,9 +518,19 @@ mod tests {
         // 30 列：隐藏 Hybrid 模式列，保留时间列与标题。
         let mid = Rect::new(0, 0, 30, 18);
         let mut mid_buf = Buffer::empty(mid);
-        let _ = render(mid, &mut mid_buf, &lx, false, None, &mut PaneCache::default());
+        let _ = render(
+            mid,
+            &mut mid_buf,
+            &lx,
+            false,
+            None,
+            &mut PaneCache::default(),
+        );
         let mid_all = buffer_lines(&mid_buf, mid).join("\n");
-        assert!(!mid_all.contains("Hybrid"), "30 列应先隐藏模式列: {mid_all}");
+        assert!(
+            !mid_all.contains("Hybrid"),
+            "30 列应先隐藏模式列: {mid_all}"
+        );
         assert!(mid_all.contains("5m ago"), "30 列应保留时间列: {mid_all}");
 
         // 22 列：隐藏模式列与时间列，只保留标题。

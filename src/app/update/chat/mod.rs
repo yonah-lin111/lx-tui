@@ -92,10 +92,10 @@ pub use connect::{
     on_preset_oauth_prompt, open_connect_panel, scroll_connect, set_connect_selection,
     set_connect_viewport,
 };
-pub use daemon::{attach_live_turn_snapshot, on_daemon_client_event};
 pub use cwd_switch::{
     apply_session_cwd_switched, set_cwd_switches, sync_session_cwd_after_rewind, toggle_cwd_switch,
 };
+pub use daemon::{attach_live_turn_snapshot, on_daemon_client_event};
 pub use detail_compact::{
     DetailCompactResult, handle_finished as on_detail_compact_finished,
     on_report_started as on_detail_report_started, on_started as on_detail_compact_started,

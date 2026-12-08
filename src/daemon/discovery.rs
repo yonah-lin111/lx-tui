@@ -7,9 +7,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use ring::rand::{SecureRandom, SystemRandom};
 
-use super::protocol::{
-    DAEMON_PROTOCOL_VERSION, HealthResponse, ServiceInfo, ShutdownRequest,
-};
+use super::protocol::{DAEMON_PROTOCOL_VERSION, HealthResponse, ServiceInfo, ShutdownRequest};
 
 /// `service.json` 文件名。
 pub const SERVICE_FILE_NAME: &str = "service.json";
@@ -40,7 +38,11 @@ pub fn daemon_dir_for_db(db_path: &Path) -> io::Result<PathBuf> {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory unavailable"))?;
-    Ok(daemon_dir_for_db_in(&home, crate::platform::dev_environment(), db_path))
+    Ok(daemon_dir_for_db_in(
+        &home,
+        crate::platform::dev_environment(),
+        db_path,
+    ))
 }
 
 /// 可注入 `home` 与 `is_dev` 的路径映射（供单测与显式隔离）。
@@ -228,9 +230,8 @@ pub async fn ensure_daemon(
                 version_drift: false,
             });
         }
-        let is_busy = health.active_turns > 0
-            || health.active_processes > 0
-            || health.active_subagents > 0;
+        let is_busy =
+            health.active_turns > 0 || health.active_processes > 0 || health.active_subagents > 0;
         if !is_busy {
             // 空闲旧 Daemon：优雅关停后热替为新版。
             if request_shutdown(http, &info, true).await.unwrap_or(false) {

@@ -26,7 +26,7 @@ use crate::daemon::protocol::{LiveToolSnapshot, StartTurnRequest, StartTurnRespo
 pub enum EngineCommand {
     StartTurn {
         session_id: Option<String>,
-        req: StartTurnRequest,
+        req: Box<StartTurnRequest>,
         reply: oneshot::Sender<Result<StartTurnResponse, CoordinatorError>>,
     },
     Cancel {
@@ -106,7 +106,7 @@ async fn run_engine_loop(
                             &coordinator,
                             &mut session_panes,
                             session_id,
-                            req,
+                            *req,
                         );
                         let _ = reply.send(res);
                     }
@@ -188,7 +188,9 @@ fn handle_start_turn(
             Some((
                 sid,
                 asst,
-                p.lx.chat.turn_started_at_ms.unwrap_or_else(crate::db::now_ms),
+                p.lx.chat
+                    .turn_started_at_ms
+                    .unwrap_or_else(crate::db::now_ms),
             ))
         })
         .ok_or_else(|| CoordinatorError::Internal("turn did not enter streaming state".into()))?;
@@ -257,7 +259,7 @@ fn handle_engine_event(
                     throughput,
                     ..
                 } => {
-                    update::on_stream_finished(state, &key, &reason, usage.clone(), billing, throughput);
+                    update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
                     persistence.pump(state);
                     let rev = state
                         .pane_anywhere(key.pane)

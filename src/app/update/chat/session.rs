@@ -203,7 +203,7 @@ pub fn on_history_listed(
     panel.loading = false;
     panel.entries = entries;
     panel.sync_live_statuses(&daemon_active, &local_busy);
-    panel.sort_entries_for_sections();
+    panel.partition_favorites_stably();
     panel.current = bound.as_deref().and_then(|session_id| {
         panel
             .entries

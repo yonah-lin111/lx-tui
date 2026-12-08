@@ -186,6 +186,20 @@ impl HistoryPanel {
                 .any(|e| e.is_favorite)
     }
 
+    /// 稳定分区：仅将收藏项排在普通项之前，不打乱调用方/DB 已排好的组内顺序。
+    pub fn partition_favorites_stably(&mut self) {
+        let current_sid = self
+            .current
+            .and_then(|i| self.entries.get(i))
+            .map(|e| e.session_id.clone());
+        self.entries.sort_by_key(|entry| !entry.is_favorite);
+        self.current = current_sid.as_deref().and_then(|sid| {
+            self.entries
+                .iter()
+                .position(|entry| entry.session_id == sid)
+        });
+    }
+
     /// 按「收藏置顶，组内按 `updated_at_ms` 倒序」重排 `entries`，同时保住 `current` 指向同一会话。
     pub fn sort_entries_for_sections(&mut self) {
         let current_sid = self
@@ -199,7 +213,9 @@ impl HistoryPanel {
                 .then_with(|| a.session_id.cmp(&b.session_id))
         });
         self.current = current_sid.as_deref().and_then(|sid| {
-            self.entries.iter().position(|entry| entry.session_id == sid)
+            self.entries
+                .iter()
+                .position(|entry| entry.session_id == sid)
         });
     }
 
@@ -211,11 +227,7 @@ impl HistoryPanel {
         favorited_at_ms: Option<i64>,
     ) -> bool {
         let active_sid = self.active_entry().map(|e| e.session_id.clone());
-        let Some(entry) = self
-            .entries
-            .iter_mut()
-            .find(|e| e.session_id == session_id)
-        else {
+        let Some(entry) = self.entries.iter_mut().find(|e| e.session_id == session_id) else {
             return false;
         };
         if entry.is_favorite == is_favorite && entry.favorited_at_ms == favorited_at_ms {
@@ -227,11 +239,10 @@ impl HistoryPanel {
         let query = self.filter.clone();
         self.refilter(&query);
         if let Some(sid) = active_sid
-            && let Some(vis_pos) = self.filtered.iter().position(|&idx| {
-                self.entries
-                    .get(idx)
-                    .is_some_and(|e| e.session_id == sid)
-            })
+            && let Some(vis_pos) = self
+                .filtered
+                .iter()
+                .position(|&idx| self.entries.get(idx).is_some_and(|e| e.session_id == sid))
         {
             self.window = PanelWindow::new(vis_pos);
         }
@@ -246,14 +257,11 @@ impl HistoryPanel {
     ) -> bool {
         let mut changed = false;
         for entry in &mut self.entries {
-            let next = active
-                .get(&entry.session_id)
-                .map(|s| s.status)
-                .or_else(|| {
-                    local_busy
-                        .contains(&entry.session_id)
-                        .then_some(SessionRunStatus::Running)
-                });
+            let next = active.get(&entry.session_id).map(|s| s.status).or_else(|| {
+                local_busy
+                    .contains(&entry.session_id)
+                    .then_some(SessionRunStatus::Running)
+            });
             if entry.live_status != next {
                 entry.live_status = next;
                 changed = true;

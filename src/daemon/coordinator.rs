@@ -196,11 +196,7 @@ impl SessionCoordinator {
 
     /// 生成 `GET /api/sessions/active` 原子快照（含单调 `seq`）。
     pub fn active_sessions(&self) -> ActiveSessionsResponse {
-        let st = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let seq = self.inner.bus.current_seq();
         let sessions: Vec<SessionActivitySummary> = st
             .active
@@ -212,11 +208,7 @@ impl SessionCoordinator {
 
     /// 生成 `GET /api/sessions/:id/snapshot` 原子水合包（含 `snapshot_seq`）。
     pub fn session_snapshot(&self, session_id: &str) -> SessionSnapshotResponse {
-        let st = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let snapshot_seq = self.inner.bus.current_seq();
         let live = st.active.get(session_id).map(|run| run.live.to_snapshot());
         SessionSnapshotResponse {
@@ -242,7 +234,7 @@ impl SessionCoordinator {
         let (reply_tx, reply_rx) = oneshot::channel();
         tx.send(engine::EngineCommand::StartTurn {
             session_id,
-            req,
+            req: Box::new(req),
             reply: reply_tx,
         })
         .map_err(|_| CoordinatorError::Internal("daemon engine stopped".into()))?;
@@ -274,11 +266,7 @@ impl SessionCoordinator {
         ),
         CoordinatorError,
     > {
-        let mut st = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         if st.active.contains_key(&session_id) {
             return Err(CoordinatorError::Busy("Session busy".into()));
         }
@@ -320,18 +308,21 @@ impl SessionCoordinator {
                 _session_guard: guard,
             },
         );
-        let seq = self.inner.bus.publish(DaemonEvent::SessionExecutionStarted {
-            session_id: session_id.clone(),
-            workspace,
-            title,
-            generation,
-            user_message_id,
-            user_text,
-            assistant_message_id: assistant_message_id.clone(),
-            assistant_sequence,
-            model,
-            started_at_ms,
-        });
+        let seq = self
+            .inner
+            .bus
+            .publish(DaemonEvent::SessionExecutionStarted {
+                session_id: session_id.clone(),
+                workspace,
+                title,
+                generation,
+                user_message_id,
+                user_text,
+                assistant_message_id: assistant_message_id.clone(),
+                assistant_sequence,
+                model,
+                started_at_ms,
+            });
         Ok((
             StartTurnResponse {
                 session_id,
@@ -353,11 +344,7 @@ impl SessionCoordinator {
         delta: String,
         completed_at_ms: Option<i64>,
     ) {
-        let mut st = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.get_mut(session_id) else {
             return;
         };
@@ -377,11 +364,7 @@ impl SessionCoordinator {
 
     /// 推送工具状态变更并同步写入内存投影与 SSE 总线。
     pub fn apply_tool_update(&self, session_id: &str, tool: LiveToolSnapshot) {
-        let mut st = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.get_mut(session_id) else {
             return;
         };
@@ -396,11 +379,7 @@ impl SessionCoordinator {
 
     /// 更新阶段文案与输出 token 统计。
     pub fn apply_phase(&self, session_id: &str, phase_label: String, output_tokens: u64) {
-        let mut st = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.get_mut(session_id) else {
             return;
         };
@@ -420,11 +399,7 @@ impl SessionCoordinator {
         request_id: String,
         prompt: AttentionPrompt,
     ) -> Option<oneshot::Receiver<AttentionReply>> {
-        let mut st = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let run = st.active.get_mut(session_id)?;
         let (tx, rx) = oneshot::channel();
         run.live.raise_attention(request_id.clone(), prompt.clone());
@@ -446,11 +421,7 @@ impl SessionCoordinator {
         request_id: &str,
         reply: AttentionReply,
     ) -> ResolveAttentionResult {
-        let mut st = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.get_mut(session_id) else {
             return ResolveAttentionResult::SessionNotRunning;
         };
@@ -471,11 +442,7 @@ impl SessionCoordinator {
         if text.trim().is_empty() {
             return Err(CoordinatorError::BadRequest("steer text is empty".into()));
         }
-        let st = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.get(session_id) else {
             return Err(CoordinatorError::NotFound("session is not running".into()));
         };
@@ -490,11 +457,7 @@ impl SessionCoordinator {
 
     /// 显式取消指定会话的活跃轮次（幂等；同时唤醒所有挂起审批/提问防止死锁）。
     pub fn cancel_session(&self, session_id: &str) -> bool {
-        let mut st = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.get_mut(session_id) else {
             return false;
         };
@@ -541,26 +504,24 @@ impl SessionCoordinator {
         cost_usd: Option<f64>,
         revision: i64,
     ) {
-        let mut st = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.remove(session_id) else {
             return;
         };
-        self.inner.bus.publish(DaemonEvent::SessionExecutionSettled {
-            session_id: session_id.to_string(),
-            generation: run.live.generation,
-            assistant_message_id: run.live.assistant_message_id,
-            status,
-            stop_reason,
-            error_code,
-            input_tokens,
-            output_tokens,
-            cost_usd,
-            revision,
-        });
+        self.inner
+            .bus
+            .publish(DaemonEvent::SessionExecutionSettled {
+                session_id: session_id.to_string(),
+                generation: run.live.generation,
+                assistant_message_id: run.live.assistant_message_id,
+                status,
+                stop_reason,
+                error_code,
+                input_tokens,
+                output_tokens,
+                cost_usd,
+                revision,
+            });
     }
 
     /// 切换或设置会话收藏（写 SQLite v49，不改 `updated_at_ms`，广播 `SessionMetadataChanged`）。
@@ -635,11 +596,7 @@ impl SessionCoordinator {
         session_id: &str,
     ) -> Result<u64, CoordinatorError> {
         {
-            let st = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
+            let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
             if st.active.contains_key(session_id) {
                 return Err(CoordinatorError::Busy("Session busy".into()));
             }
@@ -668,10 +625,8 @@ mod tests {
     use crate::db::chat::ModelSnapshot;
 
     fn temp_db_path(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "lx-daemon-coord-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("lx-daemon-coord-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("mkdir");
         dir.join("lx.db")

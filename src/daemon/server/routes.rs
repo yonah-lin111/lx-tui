@@ -194,10 +194,11 @@ async fn dispatch_rest(req: &ParsedRequest, ctx: &ServerContext) -> JsonResponse
                 Ok(p) => p,
                 Err(e) => return JsonResponse::err(400, &format!("invalid body: {e}")),
             };
-            match ctx
-                .coordinator
-                .set_favorite(Path::new(&payload.workspace), sid, payload.is_favorite)
-            {
+            match ctx.coordinator.set_favorite(
+                Path::new(&payload.workspace),
+                sid,
+                payload.is_favorite,
+            ) {
                 Ok(resp) => JsonResponse::ok(&resp),
                 Err(e) => JsonResponse::err(e.status_code(), e.message()),
             }

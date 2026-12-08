@@ -17,8 +17,18 @@ fn two_panes_on_same_session_receive_identical_deltas_and_settle_together() {
         .split_pane(pane_a, Direction::Vertical)
         .expect("split");
     state.pane_mut_anywhere(pane_b).expect("b").view = crate::app::state::PaneView::Lx;
-    state.pane_mut_anywhere(pane_a).expect("a").lx.chat.session_id = Some("sess-sync".into());
-    state.pane_mut_anywhere(pane_b).expect("b").lx.chat.session_id = Some("sess-sync".into());
+    state
+        .pane_mut_anywhere(pane_a)
+        .expect("a")
+        .lx
+        .chat
+        .session_id = Some("sess-sync".into());
+    state
+        .pane_mut_anywhere(pane_b)
+        .expect("b")
+        .lx
+        .chat
+        .session_id = Some("sess-sync".into());
 
     assert!(on_daemon_client_event(
         &mut state,
@@ -59,13 +69,12 @@ fn two_panes_on_same_session_receive_identical_deltas_and_settle_together() {
         let p = state.pane_anywhere(pane).expect("pane");
         assert!(p.lx.chat.request.is_busy());
         assert!(p.lx.chat.status.streaming);
-        let asst = p
-            .lx
-            .chat
-            .messages
-            .iter()
-            .find(|m| m.id == "a1")
-            .expect("asst");
+        let asst =
+            p.lx.chat
+                .messages
+                .iter()
+                .find(|m| m.id == "a1")
+                .expect("asst");
         let text: String = asst.text_parts().map(|pt| pt.content.as_str()).collect();
         assert_eq!(text, "live token stream");
     }
@@ -102,7 +111,12 @@ fn two_panes_on_same_session_receive_identical_deltas_and_settle_together() {
 fn background_attention_raises_pane_toast_once_and_updates_status() {
     let mut state = ready_state("bg");
     let pane = focus_pane(&state);
-    state.pane_mut_anywhere(pane).expect("pane").lx.chat.session_id = Some("sess-fg".into());
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-fg".into());
 
     let ev = EventEnvelope {
         seq: 10,
@@ -168,7 +182,12 @@ fn background_attention_raises_pane_toast_once_and_updates_status() {
 fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
     let mut state = ready_state("hydrate");
     let pane = focus_pane(&state);
-    state.pane_mut_anywhere(pane).expect("pane").lx.chat.session_id = Some("sess-live".into());
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-live".into());
     state.effects.clear();
 
     assert!(on_daemon_client_event(
@@ -202,7 +221,7 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
         &mut state,
         DaemonClientEvent::SessionSnapshot {
             pane: Some(pane),
-            snapshot: SessionSnapshotResponse {
+            snapshot: Box::new(SessionSnapshotResponse {
                 snapshot_seq: 6,
                 session_id: "sess-live".into(),
                 live: Some(LiveTurnSnapshot {
@@ -228,7 +247,7 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
                     tools: vec![],
                     pending_attentions: Default::default(),
                 }),
-            },
+            }),
         }
     ));
     let target = state.pane_anywhere(pane).expect("pane");

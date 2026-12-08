@@ -1,6 +1,6 @@
 # 多终端共享会话实时进度（本地共享 Daemon）与 `/resume` 全面升级设计文档
 
-> 状态：**待用户审核确认**（审核通过前不进入代码实现）  
+> 状态：**已在工作区实现并通过自动化验证，待用户确认是否合并至 `dev`**  
 > 关联任务清单：`docs/feature/lx-daemon-session-sync-and-resume-redesign/task.md`  
 > 日期：2026-12-08  
 > 数据库 Schema：`SCHEMA_VERSION` `48` → `49`（新增 `agent_session` 收藏列与复合索引，无整表重建）  

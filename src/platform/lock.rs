@@ -214,10 +214,7 @@ mod tests {
 
     #[test]
     fn try_lock_at_path_enforces_exclusivity_and_process_liveness() {
-        let dir = std::env::temp_dir().join(format!(
-            "lx-daemon-lock-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("lx-daemon-lock-test-{}", std::process::id()));
         let lock_path = dir.join("daemon.lock");
         let first = try_lock_at_path(&lock_path)
             .expect("lock")

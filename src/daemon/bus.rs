@@ -83,7 +83,11 @@ impl EventFeed {
     }
 
     /// 注册一个新订阅者，并同步返回一个用于首帧的 `ServerConnected` 编码帧。
-    pub fn subscribe(&self, daemon_pid: u32, binary_fingerprint: &str) -> (EventSubscription, Arc<str>) {
+    pub fn subscribe(
+        &self,
+        daemon_pid: u32,
+        binary_fingerprint: &str,
+    ) -> (EventSubscription, Arc<str>) {
         let id = self.inner.next_sub_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(self.inner.capacity);
         let current_seq = {

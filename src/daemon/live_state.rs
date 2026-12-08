@@ -250,7 +250,10 @@ mod tests {
         assert_eq!(buf.effective_status(), SessionRunStatus::NeedsApproval);
 
         assert!(buf.resolve_attention("req-apr"));
-        assert!(!buf.resolve_attention("req-apr"), "重复 resolve 应幂等返回 false");
+        assert!(
+            !buf.resolve_attention("req-apr"),
+            "重复 resolve 应幂等返回 false"
+        );
         assert_eq!(buf.effective_status(), SessionRunStatus::NeedsInput);
 
         assert!(buf.resolve_attention("req-ask"));

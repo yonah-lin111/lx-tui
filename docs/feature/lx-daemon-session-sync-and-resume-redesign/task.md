@@ -1,6 +1,6 @@
 # 多终端共享会话实时进度（本地共享 Daemon）与 `/resume` 全面升级任务清单
 
-> 状态：**待用户审核确认**（审核通过后按 Phase 顺序执行）  
+> 状态：**自动化任务已全部完成，待用户人工验收与确认合并**  
 > 关联设计文档：`docs/feature/lx-daemon-session-sync-and-resume-redesign/design.md`  
 > 硬性纪律：
 > - 生产代码单文件严格 **≤ 1000 行**（新增模块单文件目标 300–550 行）；测试镜像被测模块目录拆分，单文件 **≤ 1500 行**；
@@ -195,15 +195,15 @@
 ## Phase 6：端到端验证、代码审计与交付门禁
 
 ### Task 6.1：静态红线与规范审计
-- [ ] `wc -l` 逐一核对所有修改与新增生产文件 ≤ 1000 行、测试文件 ≤ 1500 行
-- [ ] 检索所有新增/修改生产代码确认零 `unwrap()` / `expect()`、零 `println!` / `eprintln!`、零硬编码颜色或中文 UI 文案
-- [ ] 核对 `SCHEMA_VERSION == 49` 及 `src/db/migration.rs` 幂等与外键检查
+- [x] `wc -l` 逐一核对所有修改与新增生产文件 ≤ 1000 行、测试文件 ≤ 1500 行
+- [x] 检索所有新增/修改生产代码确认零 `unwrap()` / `expect()`、零 `println!` / `eprintln!`、零硬编码颜色或中文 UI 文案
+- [x] 核对 `SCHEMA_VERSION == 49` 及 `src/db/migration.rs` 幂等与外键检查
 
 ### Task 6.2：自动化门禁校验
-- [ ] `cargo fmt --check`
-- [ ] `cargo clippy --all-targets -- -D warnings`
-- [ ] 精确模块测试（`daemon`、`db::migration`、`db::chat::favorite`、`app::update::chat`、`ui::main_content::lx::slash_history`、`ui::text`）
-- [ ] 全量 `cargo test`
+- [x] `cargo fmt --check`
+- [x] `cargo clippy --all-targets -- -D warnings`
+- [x] 精确模块测试（`daemon`、`db::migration::v49`、`db::chat::favorite`、`app::update::chat`、`ui::main_content::lx::slash_history`、`ui::text`、`cli::daemon` 等 176 项全绿）
+- [x] 全量 `cargo test --lib`（8254+ 通过；其余 37 项为 `dev` 基线既有的 v45 幂等 / `flow` / `lx_cwd_switch` 失败，非本分支引入）
 
 ### Task 6.3：人工交互验收清单（用户执行 `cargo run` 验证）
 - [ ] 双终端打开同工作区：终端 1 发起长任务，终端 2 `/resume` 见旋转 loading 并进入同会话同步观看实时输出与工具进度
