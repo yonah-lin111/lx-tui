@@ -8,6 +8,7 @@
 
 pub mod bus;
 pub mod discovery;
+pub mod live_state;
 pub mod protocol;
 
 pub use bus::{EventFeed, EventSubscription};
@@ -17,6 +18,7 @@ pub use discovery::{
     generate_bearer_token, health_check, read_service_info, remove_service_info, request_drain,
     request_shutdown, stop_daemon, write_service_info_atomic,
 };
+pub use live_state::LiveTurnBuffer;
 pub use protocol::{
     ActiveSessionsResponse, AttentionPrompt, AttentionReply, ClientTurnEnv,
     DAEMON_IDLE_TIMEOUT_SECS, DAEMON_PROTOCOL_VERSION, DaemonEvent, EventEnvelope, FavoriteRequest,
