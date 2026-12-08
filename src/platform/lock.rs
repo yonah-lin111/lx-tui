@@ -56,6 +56,24 @@ pub fn try_lock_session(session_id: &str) -> io::Result<Option<FileGuard>> {
     try_lock_named("sessions", session_id)
 }
 
+/// 尝试在指定路径上非阻塞取得文件锁；已由其他进程持有时返回 `Ok(None)`。
+pub fn try_lock_at_path(path: &Path) -> io::Result<Option<FileGuard>> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(FileGuard { file })),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
 /// 尝试取得普通命名锁（测试与内部复用）。
 pub fn try_lock_named(group: &str, name: &str) -> io::Result<Option<FileGuard>> {
     let root = lock_root()?.join(group);
@@ -192,6 +210,30 @@ mod tests {
         let right = db_scoped_lock_root(home, Path::new("/tmp/b/lx.db"));
         assert_ne!(left, right);
         assert_eq!(left, db_scoped_lock_root(home, Path::new("/tmp/a/lx.db")));
+    }
+
+    #[test]
+    fn try_lock_at_path_enforces_exclusivity_and_process_liveness() {
+        let dir = std::env::temp_dir().join(format!(
+            "lx-daemon-lock-test-{}",
+            std::process::id()
+        ));
+        let lock_path = dir.join("daemon.lock");
+        let first = try_lock_at_path(&lock_path)
+            .expect("lock")
+            .expect("acquired");
+        assert!(
+            try_lock_at_path(&lock_path).expect("second").is_none(),
+            "持锁期间第二次非阻塞加锁必须返回 None"
+        );
+        drop(first);
+        assert!(
+            try_lock_at_path(&lock_path).expect("third").is_some(),
+            "释放后应能重新加锁"
+        );
+        assert!(crate::platform::is_process_alive(std::process::id()));
+        assert!(!crate::platform::is_process_alive(0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

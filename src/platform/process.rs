@@ -94,6 +94,89 @@ pub fn process_group_has_members(pgid: u32) -> bool {
     }
 }
 
+/// 判断指定 PID 的进程当前是否存活（用于 Daemon 失活快速清理）。
+pub fn is_process_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: `kill(pid, 0)` 仅做存在性与权限检测，不发送信号。
+        let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        if rc == 0 {
+            return true;
+        }
+        // EPERM 说明进程存在但属其他用户；ESRCH 表示已退出。
+        std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // SAFETY: 仅查询进程退出码并立即关闭句柄。
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut exit_code: u32 = 0;
+            let ok = GetExitCodeProcess(handle, &mut exit_code) != 0;
+            CloseHandle(handle);
+            ok && exit_code == STILL_ACTIVE as u32
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// 脱离当前终端与标准流拉起后台 Daemon 子进程，返回子进程 PID。
+///
+/// Unix 下独立进程组并重定向标准流到空设备，防止宿主终端退出（SIGHUP）误杀守护进程；
+/// Windows 下启用 `CREATE_NO_WINDOW | DETACHED_PROCESS`。
+pub fn spawn_detached_daemon(
+    exe: &std::path::Path,
+    args: &[std::ffi::OsString],
+) -> std::io::Result<u32> {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
+    }
+    let child = cmd.spawn()?;
+    Ok(child.id())
+}
+
+/// 将本地凭证/服务描述文件限制为仅当前用户可读写（Unix `0600`；非 Unix 静默成功）。
+pub fn set_owner_only_permissions(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
 /// 按进程组终止命令启动的进程树：`force=false` 先温和（SIGTERM），
 /// `force=true` 强制（SIGKILL）。Windows 走 `taskkill /T`。
 ///
