@@ -552,3 +552,21 @@ fn sticky_prompt_cjk_wide_chars_mark_continuation_cell_skip() {
     }
     assert!(found_cjk, "expected CJK glyph in sticky prompt buffer");
 }
+
+#[test]
+fn sticky_prompt_plain_text_uses_flexoki_body_fg() {
+    let msg = message("user", "complete", vec![text_part("hello sticky")]);
+    let row = StickyRow {
+        rect: Rect::new(0, 0, 30, 1),
+        message: 0,
+    };
+    let mut buf = Buffer::empty(Rect::new(0, 0, 30, 1));
+    render_sticky_prompt(&mut buf, row, &msg);
+    assert_eq!(buf[(2, 0)].symbol(), "h");
+    assert_eq!(
+        Some(buf[(2, 0)].fg),
+        style::md_read_body().fg,
+        "置顶用户行摘要使用 Flexoki 阅读正文暖灰"
+    );
+    assert_eq!(Some(buf[(2, 0)].bg), style::chat_user_bg().bg);
+}

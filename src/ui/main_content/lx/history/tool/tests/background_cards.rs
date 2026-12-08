@@ -592,12 +592,13 @@ fn params_stay_light_yellow_and_output_lifts_independently() {
     let height = tool::rows(&call, 60, folds(false)).max(1) as u16;
     let first_output = row_of_text(&folded, 60, height, "heartbeat 0").expect("输出首行");
     let content_col = 5; // 树体前缀占前 5 列，正文从第 5 列起。
+    let muted_body = style::md_read_body().patch(style::muted());
     assert_eq!(
         folded.cell(content_col, first_output).style,
-        style::muted(),
-        "折叠态输出是 dim"
+        muted_body,
+        "折叠态输出是暖灰 + dim"
     );
-    // 只展开输出：命令仍是浅黄，输出首行保持压暗 markdown（普通段 dim，行内代码带压暗语法色），且不铺底色。
+    // 只展开输出：命令仍是浅黄，输出首行保持压暗 markdown（普通段暖灰 + dim，行内代码带压暗语法色），且不铺底色。
     let only_output = tool::Folds {
         body: false,
         output: true,
@@ -614,8 +615,8 @@ fn params_stay_light_yellow_and_output_lifts_independently() {
     );
     assert_eq!(
         grid.cell(content_col, first_output).style,
-        style::muted(),
-        "展开的输出普通文本保持 dim"
+        muted_body,
+        "展开的输出普通文本保持暖灰 + dim"
     );
     assert_eq!(
         grid.cell(content_col + 12, first_output).style,
@@ -627,7 +628,7 @@ fn params_stay_light_yellow_and_output_lifts_independently() {
         None,
         "展开的输出不铺任何底色"
     );
-    // 只展开参数：输出仍 dim。
+    // 只展开参数：输出仍暖灰 + dim。
     let only_params = tool::Folds {
         body: true,
         output: false,
@@ -644,7 +645,7 @@ fn params_stay_light_yellow_and_output_lifts_independently() {
     );
     assert_eq!(
         grid.cell(content_col, first_output).style,
-        style::muted(),
+        muted_body,
         "展开参数不得连带展开输出"
     );
 }

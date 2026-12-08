@@ -418,9 +418,10 @@ mod tests {
         );
         let detail: String = (0..60).map(|x| grid.cell(x, 1).ch).collect();
         assert!(detail.contains("explorer · test title"), "{detail}");
-        // `Report:` 标签与普通正文在折叠与展开态下均保持压暗 `style::muted()`，不随展开变亮白前景。
-        assert_eq!(grid.cell(5, 2).style, grid.cell(5, 3).style);
+        // `Report:` 标签保持 `style::muted()`，Markdown 正文采用 Flexoki 暖灰叠加 `DIM`（均不升为亮白默认前景）。
+        let muted_body = style::md_read_body().patch(style::muted());
         assert_eq!(grid.cell(5, 2).style, style::muted());
+        assert_eq!(grid.cell(5, 3).style, muted_body);
         let mut expanded_grid = Grid::new(area);
         let mut expanded_row = 0;
         draw(
@@ -434,11 +435,8 @@ mod tests {
             true,
             0,
         );
-        assert_eq!(
-            expanded_grid.cell(5, 2).style,
-            expanded_grid.cell(5, 3).style
-        );
         assert_eq!(expanded_grid.cell(5, 2).style, style::muted());
+        assert_eq!(expanded_grid.cell(5, 3).style, muted_body);
         // 极窄宽度（<= 5 列）让出缩进，正文仍写进网格且行数与 measure 一致。
         let narrow_area = Rect::new(0, 0, 4, 20);
         let mut narrow_grid = Grid::new(narrow_area);
@@ -476,7 +474,11 @@ mod tests {
             line_text.starts_with("plain inline_code tail"),
             "{line_text}"
         );
-        assert_eq!(grid.cell(5, 3).style, style::muted(), "普通文本段为 dim");
+        assert_eq!(
+            grid.cell(5, 3).style,
+            style::md_read_body().patch(style::muted()),
+            "普通文本段为阅读暖灰叠加 dim"
+        );
         assert_eq!(
             grid.cell(5 + 6, 3).style,
             style::md_read_inline_code().patch(style::muted()),

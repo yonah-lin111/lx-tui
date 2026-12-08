@@ -102,11 +102,11 @@ pub(super) fn header_line(lang: &str, block_index: usize, width: Option<usize>) 
     let mut spans = Vec::with_capacity(5);
     spans.push((text::CODE_BLOCK_BAR.to_string(), rule));
     if fill > 0 {
-        spans.push((" ".repeat(fill), style::text()));
+        spans.push((" ".repeat(fill), style::md_read_body()));
     }
     if !lang_display.is_empty() {
         spans.push((lang_display, style::muted()));
-        spans.push((" ".to_string(), style::text()));
+        spans.push((" ".to_string(), style::md_read_body()));
     }
     spans.push((btn.to_string(), style::template_button()));
 

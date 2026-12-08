@@ -119,7 +119,17 @@ fn build_spans_and_links(
         }
         cursor_col = next_col;
         let final_style = match patch_base {
-            Some(base) => base.patch(span.style),
+            Some(base) => {
+                let body_fg = style::md_read_body().fg;
+                let strong_fg = style::md_read_strong().fg;
+                if span.style.fg == body_fg || span.style.fg == strong_fg {
+                    // 普通正文/强调保留引用基色 `#9f9d96`，仅叠加粗体/斜体/删除线修饰符。
+                    base.add_modifier(span.style.add_modifier)
+                } else {
+                    // 行内代码、超链接等语义色保留自身前景，再叠加引用基修饰符。
+                    base.patch(span.style)
+                }
+            }
             None => span.style,
         };
         if let Some(last) = spans.last_mut()
@@ -395,11 +405,15 @@ fn trim_bare_url_end(raw: &str) -> usize {
 
 /// 递归解析强调块内部的行内分段并合成外层样式。
 fn push_nested_spans(inner: &str, outer_style: Style, out: &mut Vec<InlineSpan>) {
+    let body = style::md_read_body();
     for child in inline_spans_with_links(inner) {
-        let merged = if child.style == style::text() {
+        let merged = if child.style == body {
             outer_style
         } else if child.style == style::md_read_inline_code() {
             child.style
+        } else if outer_style.fg == body.fg {
+            // 外层为斜体/删除线（正文同色）时仅叠加修饰符，不覆写内层粗体/链接等前景色。
+            child.style.add_modifier(outer_style.add_modifier)
         } else {
             child.style.patch(outer_style)
         };
@@ -423,7 +437,7 @@ fn flush(plain: &mut String, spans: &mut Vec<InlineSpan>) {
     if !plain.is_empty() {
         spans.push(InlineSpan {
             text: std::mem::take(plain),
-            style: style::text(),
+            style: style::md_read_body(),
             link: None,
         });
     }

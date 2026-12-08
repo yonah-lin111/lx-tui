@@ -850,7 +850,7 @@ fn preview_box_diagram_aligns_misaligned_borders_and_mutes_border_cells() {
             style::md_read_rule()
         );
     }
-    // 框内正文保持 style::text()。
+    // 框内正文保持 style::md_read_body()。
     assert_eq!(
         grid.cell(preview_rows[1].rect.x + 2, preview_rows[1].rect.y)
             .ch,
@@ -859,7 +859,7 @@ fn preview_box_diagram_aligns_misaligned_borders_and_mutes_border_cells() {
     assert_eq!(
         grid.cell(preview_rows[1].rect.x + 2, preview_rows[1].rect.y)
             .style,
-        style::text()
+        style::md_read_body()
     );
 }
 
@@ -903,7 +903,7 @@ fn preview_fenced_diagram_strips_fence_lines_in_rows_model_and_grid() {
     assert_eq!(
         grid.cell(preview_rows[1].rect.x + 1, preview_rows[1].rect.y)
             .style,
-        style::text()
+        style::md_read_body()
     );
     assert_eq!(
         grid.cell(preview_rows[1].rect.x + 3, preview_rows[1].rect.y)

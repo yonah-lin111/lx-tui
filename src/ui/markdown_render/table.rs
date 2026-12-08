@@ -136,7 +136,7 @@ pub(super) fn table(
                 std::iter::once(&header)
                     .chain(body.iter())
                     .filter_map(|row| row.get(column))
-                    .flat_map(|cell| render_cell_spans(cell, style::text()))
+                    .flat_map(|cell| render_cell_spans(cell, style::md_read_body()))
                     .flat_map(|span| span.text.chars().collect::<Vec<_>>())
                     .map(|ch| char_width(ch) as usize)
                     .max()
@@ -441,7 +441,7 @@ fn grid_table(
     line_kinds.push(TableLineKind::Border { nearest_row: 0 });
 
     let header_first = raw_lines.len();
-    for (raw, kind) in row_lines(0, header, style::text()) {
+    for (raw, kind) in row_lines(0, header, style::md_read_body()) {
         raw_lines.push(raw);
         line_kinds.push(kind);
     }
@@ -460,7 +460,7 @@ fn grid_table(
     for index in 0..body.len() {
         let row_idx = index + 1;
         let first_line = raw_lines.len();
-        for (raw, kind) in row_lines(row_idx, &body[index], style::text()) {
+        for (raw, kind) in row_lines(row_idx, &body[index], style::md_read_body()) {
             raw_lines.push(raw);
             line_kinds.push(kind);
         }
@@ -510,7 +510,7 @@ fn is_continuation_row(row: &[String]) -> bool {
 
 /// 单元格自然宽度：折叠行内标记后取最宽行（`<br>` 分行）。
 fn cell_measure(cell: &str) -> usize {
-    let rendered = render_cell_spans(cell, style::text());
+    let rendered = render_cell_spans(cell, style::md_read_body());
     split_br(&rendered)
         .iter()
         .map(|line| display_width(&spans_text(line)))
@@ -527,7 +527,7 @@ fn render_cell_spans(cell: &str, fallback: Style) -> Vec<InlineSpan> {
     inline_spans_with_links(cell)
         .into_iter()
         .map(|mut span| {
-            if span.style == style::text() {
+            if span.style == style::md_read_body() {
                 span.style = fallback;
             }
             span
@@ -619,7 +619,7 @@ fn wrap_cell_spans(line: &[InlineSpan], width: usize, align: Align) -> Vec<Wrapp
         .collect();
     if cells.is_empty() {
         return vec![WrappedCellLine {
-            spans: vec![(" ".repeat(width), style::text())],
+            spans: vec![(" ".repeat(width), style::md_read_body())],
             links: Vec::new(),
             pad_before: 0,
             text_width: 0,
@@ -658,7 +658,7 @@ fn wrap_cell_spans(line: &[InlineSpan], width: usize, align: Align) -> Vec<Wrapp
     }
     if out.is_empty() {
         out.push(WrappedCellLine {
-            spans: vec![(" ".repeat(width), style::text())],
+            spans: vec![(" ".repeat(width), style::md_read_body())],
             links: Vec::new(),
             pad_before: 0,
             text_width: 0,
@@ -679,7 +679,7 @@ fn pad_line(line: &[InlineSpan], width: usize, align: Align) -> WrappedCellLine 
     };
     let mut out = Vec::new();
     let mut links: Vec<MdLinkSpan> = Vec::new();
-    let pad_style = style::text();
+    let pad_style = style::md_read_body();
     let mut prev_link: Option<&str> = None;
     if before > 0 {
         out.push((" ".repeat(before), pad_style));

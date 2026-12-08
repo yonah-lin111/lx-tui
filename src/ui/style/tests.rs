@@ -249,7 +249,7 @@ fn alive_process_yellow_is_distinct_from_every_other_step_color() {
         ("工具动词绿", chat_tool_verb().fg),
         ("思考品红", Some(Color::Indexed(218))),
         ("失败红", agent_fail().fg),
-        ("正文默认", None),
+        ("正文暖灰", md_read_body().fg),
     ] {
         assert_ne!(Some(orange), other, "存活深黄不得与{label}同色");
     }
@@ -367,52 +367,62 @@ fn tool_param_is_a_steady_light_yellow() {
     );
 }
 
-/// markdown 高亮必须是 **GitHub Dark 的官方 token 色**（用户要求“用 github 的黑暗模式”）。
+/// markdown 高亮必须是 **Flexoki Dark V2 纸墨暖灰**阅读色板。
 ///
 /// 断言钉死每个语义 token 的 RGB：谁把它改回 ANSI 槽位、或换成别的主题色，都立刻失败。
 #[test]
-fn markdown_palette_is_github_dark_truecolor() {
-    // GitHub Dark：--color-prettylights-syntax-* 与 --color-accent-fg。
-    let keyword = Some(Color::Rgb(0xff, 0x7b, 0x72)); // #ff7b72
-    let string = Some(Color::Rgb(0xa5, 0xd6, 0xff)); // #a5d6ff
-    let constant = Some(Color::Rgb(0x79, 0xc0, 0xff)); // #79c0ff
-    let entity = Some(Color::Rgb(0xd2, 0xa8, 0xff)); // #d2a8ff
-    let comment = Some(Color::Rgb(0x8b, 0x94, 0x9e)); // #8b949e
-    let muted = Some(Color::Rgb(0x7d, 0x85, 0x90)); // #7d8590
-    let link = Some(Color::Rgb(0x44, 0x93, 0xf8)); // #4493f8
+fn markdown_palette_is_flexoki_dark_truecolor() {
+    // Flexoki Dark V2：12 枚纸墨暖灰阅读 token。
+    let body = Some(Color::Rgb(0xce, 0xcd, 0xc3)); // #cecdc3
+    let strong = Some(Color::Rgb(0xe6, 0xe4, 0xd9)); // #e6e4d9
+    let quote = Some(Color::Rgb(0x9f, 0x9d, 0x96)); // #9f9d96
+    let comment = Some(Color::Rgb(0x87, 0x85, 0x80)); // #878580
+    let rule = Some(Color::Rgb(0x6f, 0x6e, 0x69)); // #6f6e69
+    let link = Some(Color::Rgb(0x5e, 0x9a, 0xc9)); // #5e9ac9
+    let constant = Some(Color::Rgb(0x66, 0xa0, 0xc8)); // #66a0c8
+    let entity = Some(Color::Rgb(0xa6, 0x99, 0xd0)); // #a699d0
+    let keyword = Some(Color::Rgb(0xd8, 0x71, 0x66)); // #d87166
+    let string = Some(Color::Rgb(0x7d, 0xb8, 0xae)); // #7db8ae
+    let task_done = Some(Color::Rgb(0x87, 0x9a, 0x39)); // #879a39
+    let task_open = Some(Color::Rgb(0xd0, 0xa2, 0x15)); // #d0a215
 
-    // 语法高亮：一一对应 prettylights token。
-    assert_eq!(code_keyword().fg, keyword, "关键字 = #ff7b72");
-    assert_eq!(code_string().fg, string, "字符串 = #a5d6ff");
-    assert_eq!(code_number().fg, constant, "数字 = #79c0ff");
-    assert_eq!(code_type().fg, entity, "类型名 = #d2a8ff");
-    assert_eq!(code_comment().fg, comment, "注释 = #8b949e");
+    // 阅读正文与语法高亮：一一对应 Flexoki Dark V2 token。
+    assert_eq!(md_read_body().fg, body, "正文 = #cecdc3");
+    assert_eq!(md_read_body().bg, None, "正文不铺背景");
+    assert!(md_read_body().add_modifier.is_empty(), "正文无额外修饰符");
+    assert_eq!(code_keyword().fg, keyword, "关键字 = #d87166");
+    assert_eq!(code_string().fg, string, "字符串 = #7db8ae");
+    assert_eq!(code_number().fg, constant, "数字 = #66a0c8");
+    assert_eq!(code_type().fg, entity, "类型名 = #a699d0");
+    assert_eq!(code_comment().fg, comment, "注释 = #878580");
+    assert_eq!(md_read_inline_code().fg, constant, "行内代码 = #66a0c8");
     assert_eq!(
-        md_read_inline_code().fg,
-        constant,
-        "行内代码 = markup.inline.raw = #79c0ff"
+        md_read_code_block(),
+        md_read_body(),
+        "代码块默认字 = #cecdc3"
     );
 
-    // 文档结构：链接用 accent 蓝；引用与模型上下文字体同款灰（chat_provider）；标记/表格用 fg-muted。
-    assert_eq!(md_read_link_text().fg, link, "链接 = #4493f8");
+    // 文档结构：链接与列表用柔蓝；引用用 #9f9d96（无斜体）；标记/表格/图片用 #6f6e69。
+    assert_eq!(md_read_link_text().fg, link, "链接 = #5e9ac9");
     assert!(
         md_read_link_text()
             .add_modifier
             .contains(Modifier::UNDERLINED)
     );
     assert_eq!(md_read_url().fg, link, "裸 URL 同链接色");
-    assert_eq!(
-        md_read_quote(),
-        chat_provider(),
-        "引用 = 模型上下文字体同款灰色（chat_provider）"
+    assert_eq!(md_read_quote().fg, quote, "引用 = #9f9d96");
+    assert!(
+        !md_read_quote().add_modifier.contains(Modifier::ITALIC),
+        "引用不加斜体"
     );
-    assert_ne!(md_read_quote().fg, muted, "引用不得使用 #7d8590 暗灰色");
-    assert_eq!(md_read_marker().fg, muted, "语法标记 = fg-muted");
-    assert_eq!(md_read_rule().fg, muted, "水平线/表格边框 = fg-muted");
-    assert_eq!(md_read_image().fg, muted, "图片说明 = fg-muted");
-    // 任务复选框按状态分色（只染复选框，正文保持原样）。
-    assert_eq!(md_read_task_done().fg, Some(Color::Green), "已完成 = 绿");
-    assert_eq!(md_read_task_open().fg, Some(Color::Yellow), "未完成 = 黄");
+    assert_ne!(md_read_quote().fg, rule, "引用不得使用 #6f6e69 边框暗灰色");
+    assert_eq!(md_read_marker().fg, rule, "语法标记 = #6f6e69");
+    assert_eq!(md_read_rule().fg, rule, "水平线/表格边框 = #6f6e69");
+    assert_eq!(md_read_image().fg, rule, "图片说明 = #6f6e69");
+
+    // 任务复选框按状态分色（只染复选框，正文保持阅读暖灰）。
+    assert_eq!(md_read_task_done().fg, task_done, "已完成 = #879a39");
+    assert_eq!(md_read_task_open().fg, task_open, "未完成 = #d0a215");
     assert!(
         !md_read_task_done()
             .add_modifier
@@ -420,38 +430,35 @@ fn markdown_palette_is_github_dark_truecolor() {
         "已完成项不再整行加删除线"
     );
 
-    // 行内代码 `xxx` 恢复为纯前景色（不铺背景）。
-    assert_eq!(
-        md_read_inline_code().bg,
-        None,
-        "行内代码不铺背景（按用户要求恢复原格式）"
-    );
+    // 行内代码 `xxx` 保持纯前景色（不铺背景）。
+    assert_eq!(md_read_inline_code().bg, None, "行内代码不铺背景");
 
-    // 列表符号是**结构强调**：用链接蓝只染符号，正文保持原色。
+    // 列表符号是**结构强调**：用链接蓝只染符号，正文保持阅读暖灰。
     assert_eq!(md_read_bullet().fg, link, "无序列表符号 = 链接蓝");
     assert_eq!(md_read_ordered().fg, link, "有序列表序号 = 链接蓝");
 
-    // 其余结构性强调仍**不上色**，只用修饰符。
-    for style in [
-        md_read_strong(),
-        md_read_strong_emphasis(),
-        md_read_emphasis(),
-        md_read_code_block(),
-    ] {
-        assert_eq!(style.fg, None, "GitHub 的结构强调不换色");
-    }
+    // 粗体微亮象牙白 `#e6e4d9`，斜体/删除线保持正文暖灰 `#cecdc3`。
+    assert_eq!(md_read_strong().fg, strong, "粗体 = #e6e4d9");
     assert!(md_read_strong().add_modifier.contains(Modifier::BOLD));
+    assert_eq!(md_read_strong_emphasis().fg, strong, "粗斜体 = #e6e4d9");
+    assert!(
+        md_read_strong_emphasis()
+            .add_modifier
+            .contains(Modifier::BOLD | Modifier::ITALIC)
+    );
+    assert_eq!(md_read_emphasis().fg, body, "斜体 = #cecdc3");
     assert!(md_read_emphasis().add_modifier.contains(Modifier::ITALIC));
+    assert_eq!(md_read_strikethrough().fg, body, "删除线 = #cecdc3");
     assert!(
         md_read_strikethrough()
             .add_modifier
             .contains(Modifier::CROSSED_OUT)
     );
 
-    // 六级标题统一为同一种格式：GitHub Dark 实体紫 `#d2a8ff` + 加粗 + 下划线（无斜体）。
+    // 六级标题统一为同一种格式：Flexoki 柔紫 `#a699d0` + 加粗 + 下划线（无斜体）。
     for level in 1..=6 {
         let heading = md_read_heading_level(level);
-        assert_eq!(heading.fg, entity, "h{level} 标题高亮色 = #d2a8ff");
+        assert_eq!(heading.fg, entity, "h{level} 标题高亮色 = #a699d0");
         assert!(
             heading
                 .add_modifier
@@ -472,7 +479,7 @@ fn markdown_palette_is_github_dark_truecolor() {
 
 /// 编辑器高亮（prompt 编辑器 / lx 输入框）是**独立于阅读渲染**的 ANSI 语义色板。
 ///
-/// 用户要求两者不得混用：阅读侧（`md_read_*` / `code_*`）是 GitHub Dark 固定 RGB，
+/// 用户要求两者不得混用：阅读侧（`md_read_*` / `code_*`）是 Flexoki Dark V2 固定 RGB，
 /// 编辑侧（`markdown_*`）是打字时的语义分色。这里的断言把编辑侧钉死在 ANSI 槽位，
 /// 并显式检查它与阅读侧不同——谁把两边再合并一次都会立刻失败。
 #[test]
@@ -600,7 +607,7 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
     assert_ne!(refactor.fg, supple.fg);
     assert_ne!(custom.fg, supple.fg);
 
-    // 两边独立：编辑侧不得出现 GitHub Dark 的任意 truecolor（含 fg 与 bg）；阅读侧不得回到 ANSI 槽位。
+    // 两边独立：编辑侧不得出现 Flexoki Dark 的任意 truecolor（含 fg 与 bg）；阅读侧不得回到 ANSI 槽位。
     let field_marker_styles = TemplateFieldKind::ALL
         .into_iter()
         .map(template_field_marker);
@@ -639,29 +646,39 @@ fn editor_palette_stays_ansi_and_independent_from_reading() {
         );
     }
     let reading = [
+        md_read_body(),
         md_read_marker(),
         md_read_strong(),
+        md_read_strong_emphasis(),
         md_read_emphasis(),
+        md_read_strikethrough(),
         md_read_inline_code(),
+        md_read_code_block(),
         md_read_quote(),
         md_read_link_text(),
         md_read_url(),
+        md_read_bullet(),
+        md_read_ordered(),
+        md_read_task_done(),
+        md_read_task_open(),
+        md_read_rule(),
+        md_read_image(),
+        md_read_heading_level(1),
     ];
     for style in reading {
         assert!(
-            matches!(style.fg, None | Some(Color::Rgb(..))),
+            matches!(style.fg, Some(Color::Rgb(..))),
             "阅读渲染不得回到 ANSI 槽位：{:?}",
             style.fg
         );
     }
 }
 
-/// 步骤侧结构色与 markdown 的 GitHub token **色域不相交**：方块/动词的翡翠绿
+/// 步骤侧结构色与 markdown 的 Flexoki Dark token **色域不相交**：方块/动词的翡翠绿
 /// （`Indexed 42`）不得出现在任何 markdown token 上，反之亦然。
 ///
-/// 这是「工具/思考/步骤方块要区别于 markdown 高亮」的机器可验形式：GitHub Dark
-/// 的代码 token 是珊瑚红 / 浅蓝 / 蓝 / 紫 / 灰（全部 `Color::Rgb`），步骤结构色是
-/// 单一 `Indexed 42`（+ 运行橙 208），两者永不相交。
+/// 这是「工具/思考/步骤方块要区别于 markdown 高亮」的机器可验形式：Flexoki Dark
+/// 阅读 token 全部是 `Color::Rgb`，步骤结构色是单一 `Indexed 42`（+ 运行橙 208），两者永不相交。
 #[test]
 fn markdown_palette_is_disjoint_from_chat_steps() {
     let step_colors = [
@@ -679,6 +696,7 @@ fn markdown_palette_is_disjoint_from_chat_steps() {
     );
 
     let markdown_tokens = [
+        ("正文", md_read_body()),
         ("行内代码", md_read_inline_code()),
         ("关键字", code_keyword()),
         ("字符串", code_string()),
@@ -688,6 +706,8 @@ fn markdown_palette_is_disjoint_from_chat_steps() {
         ("链接文字", md_read_link_text()),
         ("URL", md_read_url()),
         ("引用", md_read_quote()),
+        ("任务完成", md_read_task_done()),
+        ("任务待办", md_read_task_open()),
         ("提及", markdown_file_mention()),
     ];
     for (label, style) in markdown_tokens {
@@ -701,22 +721,31 @@ fn markdown_palette_is_disjoint_from_chat_steps() {
 
 /// 三类步骤（正文 / 思考 / 工具）的配色必须**两两可辨**。
 ///
-/// 用户要求：「设置正文内容的小方块为默认字体的颜色即可；thinking 的小方块和思考的
-/// 字体颜色使用其他的颜色」。因此：
-/// - 正文 = 终端默认前景（`fg == None`），方块与正文本就同色；
-/// - 思考 = 品红 218；
+/// - 正文 = Flexoki 阅读正文暖灰 `#cecdc3`（`md_read_body()`），与正文文字同色；
+/// - 思考 = 品红 218 / 浅粉 182；
 /// - 工具 = 翡翠绿 42。
 #[test]
 fn step_roles_use_distinct_colors() {
-    // 正文：不设前景（= 默认字体颜色），运行/完成只差字重。
+    let body_fg = md_read_body().fg;
+    assert_eq!(body_fg, Some(Color::Rgb(0xce, 0xcd, 0xc3)));
+    // 正文：使用 Flexoki 正文暖灰，运行/完成只差字重。
     assert_eq!(
         chat_step_mark_running_body().fg,
-        None,
-        "正文方块的运行态不设前景（默认字体色）"
+        body_fg,
+        "正文方块的运行态使用 Flexoki 正文暖灰"
     );
-    assert_eq!(chat_step_mark_done_body().fg, None, "正文方块的完成态同上");
-    assert_eq!(chat_step_label_running_body().fg, None);
-    assert_eq!(chat_step_label_done_body().fg, None);
+    assert_eq!(
+        chat_step_mark_done_body().fg,
+        body_fg,
+        "正文方块的完成态同上"
+    );
+    assert_eq!(chat_step_label_running_body().fg, body_fg);
+    assert_eq!(chat_step_label_done_body().fg, body_fg);
+    assert_eq!(
+        chat_user_text_with(chat_user_bg()),
+        md_read_body().patch(chat_user_bg()),
+        "用户消息纯文本复用 Flexoki 正文暖灰并保留底色"
+    );
     assert!(
         chat_step_mark_running_body()
             .add_modifier

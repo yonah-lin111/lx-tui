@@ -657,7 +657,7 @@ fn draw_user_text(
                 break;
             }
             let span_style = match &span.kind {
-                UserSpanKind::Plain => bg,
+                UserSpanKind::Plain => style::chat_user_text_with(bg),
                 UserSpanKind::CollapsedChip(kind) => {
                     style::pasted_chip_with(kind, history.custom_paste_items)
                 }

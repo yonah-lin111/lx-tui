@@ -1331,7 +1331,12 @@ fn v11_trailing_streaming_thought_blinks_chevron_freezes_on_ask_and_toggles_e2e(
     let buf0 = h.render();
     let (sum_col, sum_row) = find_text_pos(&buf0, inner, &collapsed).expect("summary visible");
     assert_eq!(buf0[(sum_col, sum_row)].symbol(), "»");
-    assert_eq!(buf0[(sum_col, sum_row)].fg, Color::Reset);
+    assert_eq!(
+        buf0[(sum_col, sum_row)].fg,
+        ui::style::chat_step_mark_running_body()
+            .fg
+            .unwrap_or(Color::Reset)
+    );
     assert_eq!(
         buf0[(sum_col, sum_row)].modifier,
         ui::style::chat_step_mark_running_body().add_modifier

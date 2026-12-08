@@ -14,8 +14,8 @@ use super::muted;
 //      ② 可变参数（路径 / 搜索范围）：**终端默认前景**（不额外占色相）；
 //      ③ 其余元信息与行内动作（行范围、计数、状态文字、`open` / `collapse`）：
 //         `muted()`（终端 dim，无色相），动作文字悬停升为默认前景。
-//   B. **正文高亮**（markdown / 代码）——GitHub Dark 官方色板，颜色只出现在链接（蓝）
-//      与代码 token（珊瑚红 / 浅蓝 / 蓝 / 紫 / 灰）上，标题 / 粗体 / 斜体 / 引用全部是正文色 + 修饰符。
+//   B. **正文高亮**（markdown / 代码）——Flexoki Dark V2 纸墨暖灰阅读色板，颜色只出现在链接（柔蓝）、
+//      标题（柔紫）与代码 token（柔红 / 柔青 / 常量蓝 / 柔紫 / 灰）上，正文与斜体/删除线用暖灰 `#cecdc3`。
 
 /// 工具结构色：翡翠绿 `Indexed 42`（`#00d787`）。
 const CHAT_STEP_GREEN: u8 = 42;
@@ -26,24 +26,29 @@ const CHAT_STEP_PINK_SOFT: u8 = 182;
 /// 工具运行中色：橙黄 `Indexed 208`（`#ff8700`）。
 const CHAT_STEP_AMBER: u8 = 208;
 
-/// 正文块的方块：运行中（呼吸）——终端默认前景 + 加粗。
+/// 正文块的方块：运行中（呼吸）——Flexoki 正文暖灰 + 加粗。
 pub fn chat_step_mark_running_body() -> Style {
-    Style::default().add_modifier(Modifier::BOLD)
+    super::md_read_body().add_modifier(Modifier::BOLD)
 }
 
-/// 正文块的方块：已完成——终端默认前景、不加粗。
+/// 正文块的方块：已完成——Flexoki 正文暖灰、不加粗。
 pub fn chat_step_mark_done_body() -> Style {
-    Style::default()
+    super::md_read_body()
 }
 
-/// 正文块的头部文案：运行中——默认前景、不加粗。
+/// 正文块的头部文案：运行中——Flexoki 正文暖灰、不加粗。
 pub fn chat_step_label_running_body() -> Style {
-    Style::default()
+    super::md_read_body()
 }
 
-/// 正文块的头部文案：已完成——默认前景、不加粗。
+/// 正文块的头部文案：已完成——Flexoki 正文暖灰、不加粗。
 pub fn chat_step_label_done_body() -> Style {
-    Style::default()
+    super::md_read_body()
+}
+
+/// 用户消息（含普通、steer、私聊、BTW、置顶行）纯文本样式：Flexoki 正文暖灰叠加消息底色。
+pub fn chat_user_text_with(bg: Style) -> Style {
+    super::md_read_body().patch(bg)
 }
 
 /// 思考块的方块：运行中（呼吸）——折叠态浅粉、展开亮粉加粗。

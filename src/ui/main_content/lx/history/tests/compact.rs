@@ -272,7 +272,10 @@ fn expanded_compact_summary_uses_muted_markdown_styles() {
             line.contains("Summary with inline_code")
         })
         .expect("summary row");
-    assert_eq!(grid.cell(5, summary_y).style, style::muted());
+    assert_eq!(
+        grid.cell(5, summary_y).style,
+        style::md_read_body().patch(style::muted())
+    );
     assert_eq!(
         grid.cell(18, summary_y).style,
         style::md_read_inline_code().patch(style::muted())

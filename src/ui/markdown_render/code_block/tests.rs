@@ -29,9 +29,9 @@ fn fenced_code_block_renders_top_border_header_and_left_bar() {
     assert_eq!(lines[1].width(), 30);
     assert_eq!(lines[1].text(), "▎                     rust [❐]");
     assert_eq!(lines[1].spans[0], ("▎".to_string(), style::md_read_rule()));
-    assert_eq!(lines[1].spans[1], (" ".repeat(21), style::text()));
+    assert_eq!(lines[1].spans[1], (" ".repeat(21), style::md_read_body()));
     assert_eq!(lines[1].spans[2], ("rust".to_string(), style::muted()));
-    assert_eq!(lines[1].spans[3], (" ".to_string(), style::text()));
+    assert_eq!(lines[1].spans[3], (" ".to_string(), style::md_read_body()));
     assert_eq!(
         lines[1].spans[4],
         (
@@ -926,7 +926,10 @@ fn box_drawing_frame_preserves_inline_markdown_delimiters_verbatim() {
         lines[1].spans,
         vec![
             ("│".to_string(), style::md_read_rule()),
-            (" `saved` *req* _opt_ ~~old~~ ".to_string(), style::text()),
+            (
+                " `saved` *req* _opt_ ~~old~~ ".to_string(),
+                style::md_read_body()
+            ),
             ("│".to_string(), style::md_read_rule()),
         ],
         "闭合框内行不得被拆分为行内 Markdown 样式片段，且左右框线为弱化灰"

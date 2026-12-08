@@ -525,11 +525,12 @@ mod tests {
                 .map(|segment| segment.style)
                 .expect("行内代码段")
         };
-        assert_eq!(out_style(&dim), style::muted(), "折叠输出恒为 dim");
+        let muted_body = style::md_read_body().patch(style::muted());
+        assert_eq!(out_style(&dim), muted_body, "折叠输出恒为暖灰 + dim");
         assert_eq!(
             out_style(&output_expanded),
-            style::muted(),
-            "展开的输出普通文本仍保持 dim"
+            muted_body,
+            "展开的输出普通文本仍保持暖灰 + dim"
         );
         assert_eq!(
             code_style(&output_expanded),

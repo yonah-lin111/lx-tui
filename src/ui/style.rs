@@ -14,7 +14,9 @@ pub mod lx;
 pub mod markdown;
 pub mod todo;
 
+pub use lx::chat_user_text_with;
 pub use lx::*;
+pub use markdown::md_read_body;
 pub use markdown::*;
 pub use todo::*;
 

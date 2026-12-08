@@ -506,7 +506,7 @@ fn expanded_subagent_report_uses_muted_markdown_instead_of_bright_text() {
         .flat_map(|row| row.segments.iter())
         .find(|seg| seg.text.contains("found "))
         .expect("plain segment");
-    assert_eq!(plain_seg.style, style::muted());
+    assert_eq!(plain_seg.style, style::md_read_body().patch(style::muted()));
     let code_seg = tree
         .rows
         .iter()

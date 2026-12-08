@@ -7,7 +7,7 @@
 //!   1. 规范化行尾、剥离公共左缩进、末尾 ASCII `|` 归一、补齐缺失的右侧竖线；
 //!   2. Pass 1 优先闭合对齐外层 `│ ... │` 内的嵌套子框；
 //!   3. Pass 2 按 `display_width` 将整块外框所有行向右补齐到统一最大列宽；
-//!   4. 边框字符使用 `style::md_read_rule()`，框内正文保留 `style::text()` 且不做行内折叠。
+//!   4. 边框字符使用 `style::md_read_rule()`，框内正文使用 `style::md_read_body()` 且不做行内折叠。
 
 use std::borrow::Cow;
 
@@ -421,14 +421,14 @@ pub(super) fn render_unwrapped_diagram(body: &[&str], lines: &mut Vec<MdLine>) {
             continue;
         }
         let clean = line.trim_end_matches(' ');
-        lines.push(hang_prefix::build_plain_line(clean, style::text()));
+        lines.push(hang_prefix::build_plain_line(clean, style::md_read_body()));
         index += 1;
     }
 }
 
 /// 面向 `ask` 等纯文本字符草图预览的共享入口：
 /// 先复用 `sanitize_code_line` 将 `\t` 按 4 列制表位展开并净化控制字符，再对被候选语言
-/// 围栏误包的图表自动拆壳，并复用两阶段边框闭合对齐与 `md_read_rule()` / `text()` 分色；
+/// 围栏误包的图表自动拆壳，并复用两阶段边框闭合对齐与 `md_read_rule()` / `md_read_body()` 分色；
 /// 非框图普通文本行保留前导缩进与空行结构。
 pub fn render_preview_diagram(source: &str) -> Vec<MdLine> {
     let expanded: Vec<Cow<'_, str>> = source
@@ -463,7 +463,10 @@ pub fn render_preview_diagram(source: &str) -> Vec<MdLine> {
             continue;
         }
         let clean = line.trim_end_matches(' ');
-        out.push(super::hang_prefix::build_plain_line(clean, style::text()));
+        out.push(super::hang_prefix::build_plain_line(
+            clean,
+            style::md_read_body(),
+        ));
         index += 1;
     }
     out
@@ -629,7 +632,7 @@ fn align_outer_box(lines: &mut [String]) {
     }
 }
 
-/// Step 4：将框图单行按边框字符（`md_read_rule()`）与框内正文（`text()`）拆分成连续 span，
+/// Step 4：将框图单行按边框字符（`md_read_rule()`）与框内正文（`md_read_body()`）拆分成连续 span，
 /// 框内反引号/星号/下划线/删除线全部原样保留。
 pub(super) fn styled_box_line(indent: u16, line: &str) -> MdLine {
     let clean = sanitize_code_line(line.strip_suffix('\r').unwrap_or(line));
@@ -637,7 +640,7 @@ pub(super) fn styled_box_line(indent: u16, line: &str) -> MdLine {
         return MdLine::spans(indent, Vec::new());
     }
     let rule = style::md_read_rule();
-    let text_style = style::text();
+    let text_style = style::md_read_body();
     let mut spans: Vec<(String, Style)> = Vec::new();
     let mut current = String::new();
     let mut current_is_border: Option<bool> = None;

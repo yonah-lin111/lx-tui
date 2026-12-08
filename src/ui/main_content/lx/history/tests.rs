@@ -320,6 +320,15 @@ fn user_message_has_prefix_and_background() {
     let line0 = row_text(&buf, area, 0);
     assert!(line0.starts_with("> "), "用户消息前缀：{line0}");
     assert!(line0.contains("你好"));
+    // 纯文本正文使用 Flexoki 阅读正文暖灰 + 用户消息底色。
+    let text_cell = buf.cell((2, 0)).expect("user plain cell");
+    assert_eq!(text_cell.symbol(), "你");
+    assert_eq!(
+        Some(text_cell.fg),
+        style::md_read_body().fg,
+        "用户消息普通文本使用 Flexoki 正文暖灰"
+    );
+    assert_eq!(text_cell.style().bg, style::chat_user_bg().bg);
     // 整行铺用户底色（内容列末列带背景；最后一列为滚动条预留列）。
     let cell = buf.cell((18, 0)).expect("cell");
     assert_eq!(cell.style().bg, style::chat_user_bg().bg, "整块底色");
@@ -935,12 +944,12 @@ fn markdown_body_block_has_step_dot_and_indented_continuation() {
         line1.starts_with("  第二行"),
         "续行缩进 2 列与方块对齐：{line1}"
     );
-    // 正文块的圆点用**默认字体颜色**（不设前景），不加粗、不压暗。
+    // 正文块的圆点同步使用 Flexoki 阅读正文暖灰（#cecdc3），不加粗、不压暗。
     let marker = &buf[(0, 0)];
     assert_eq!(
-        marker.fg,
-        ratatui::style::Color::Reset,
-        "正文方块 = 默认前景"
+        Some(marker.fg),
+        style::md_read_body().fg,
+        "正文圆点 = Flexoki 阅读正文暖灰"
     );
     assert!(!marker.modifier.contains(ratatui::style::Modifier::BOLD));
     assert!(!marker.modifier.contains(ratatui::style::Modifier::DIM));

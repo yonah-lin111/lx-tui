@@ -143,11 +143,11 @@ fn nodes(view: &PlanSnapshotView, width: u16) -> Vec<Node> {
     let mut lines: Vec<Vec<Segment>> = Vec::new();
     for (step, status) in &view.steps {
         let marker = text::agent::plan_marker(*status);
-        // 「进行中」与其它运行中工具同档（橙黄）；完成用 dim，待办用默认前景。
+        // 「进行中」与其它运行中工具同档（橙黄）；完成用 dim，待办同步 Flexoki 阅读正文色 `#cecdc3`。
         let step_style = match status {
             PlanStepView::Completed => style::agent_step_detail(),
             PlanStepView::InProgress => style::chat_tool_verb_running(),
-            PlanStepView::Pending => style::text(),
+            PlanStepView::Pending => style::md_read_body(),
         };
         let marker_style = match status {
             PlanStepView::InProgress => style::chat_step_label_alive(),
@@ -494,5 +494,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn pending_step_uses_flexoki_body_color() {
+        let call = plan(
+            vec![
+                ("Done step", PlanStepView::Completed),
+                ("Active step", PlanStepView::InProgress),
+                ("Todo step", PlanStepView::Pending),
+            ],
+            None,
+        );
+        let width = 40u16;
+        let height = rows(&call, width, false).max(1) as u16;
+        let rect = Rect::new(0, 0, width, height);
+        let mut grid = Grid::new(rect);
+        let mut row = 0;
+        draw(&mut grid, rect, 0, &mut row, &call, 0, false);
+
+        // 第 1 行 Completed、第 2 行 InProgress、第 3 行 Pending；前 9 列为树前缀 + 状态标记。
+        let text_col = 9u16;
+        assert_eq!(grid.cell(text_col, 1).style, style::agent_step_detail());
+        assert_eq!(
+            grid.cell(text_col, 2).style,
+            style::chat_tool_verb_running()
+        );
+        assert_eq!(grid.cell(text_col, 3).ch, 'T');
+        assert_eq!(grid.cell(text_col, 3).style, style::md_read_body());
+        assert_eq!(
+            grid.cell(text_col, 3).style.fg,
+            Some(ratatui::style::Color::Rgb(0xce, 0xcd, 0xc3))
+        );
     }
 }

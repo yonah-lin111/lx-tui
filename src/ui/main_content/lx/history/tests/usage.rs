@@ -199,7 +199,7 @@ fn usage_card_uses_single_branch_summary_and_multiple_markdown_tables() {
     assert!(collapsed.contains("┌"), "└─ 使用表格边框: {collapsed}");
     assert!(!collapsed.contains("Top Tools"), "{collapsed}");
 
-    // 验证采用思考块同款的压暗 Markdown 字段配色（保留 GitHub Dark #79c0ff 且叠加 DIM）。
+    // 验证采用思考块同款的压暗 Markdown 字段配色（保留 Flexoki 常量蓝 #66a0c8 且叠加 DIM）。
     let tok_row = rows_text(&buf, area)
         .iter()
         .position(|line| line.contains("3 turns"))

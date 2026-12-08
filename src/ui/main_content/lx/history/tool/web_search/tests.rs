@@ -202,7 +202,8 @@ fn long_result_is_expandable_and_uses_muted_markdown() {
         .iter()
         .find(|row| row.segments.iter().any(|seg| seg.text.contains("line 0")))
         .expect("folded result");
-    assert_eq!(result_row.segments[0].style, style::muted());
+    let muted_body = style::md_read_body().patch(style::muted());
+    assert_eq!(result_row.segments[0].style, muted_body);
     let expanded = layout(
         &call,
         &view,
@@ -218,7 +219,7 @@ fn long_result_is_expandable_and_uses_muted_markdown() {
         .iter()
         .find(|row| row.segments.iter().any(|seg| seg.text.contains("line 8")))
         .expect("expanded result");
-    assert_eq!(result_row.segments[0].style, style::muted());
+    assert_eq!(result_row.segments[0].style, muted_body);
     assert_eq!(
         result_row
             .segments
