@@ -132,6 +132,8 @@ async fn run_loop(
     let mut ui_cache = ui::RenderCache::default();
     let mut task_page_refresh_at: Option<Instant> = None;
     let mut chat_streams = chat::ChatStreams::default();
+    let daemon_bridge =
+        super::daemon::DaemonBridge::start(persistence.database_path(), sender.clone());
     let connect_tasks = chat::connect::ConnectTasks::default();
     let (process_sender, mut process_receiver) = mpsc::unbounded_channel::<ProcessUiEvent>();
     chat_streams.set_process_sender(process_sender);
@@ -265,6 +267,7 @@ async fn run_loop(
             &mut mcp_statuses,
             &sender,
         );
+        dirty |= daemon_bridge.pump_effects(state, persistence, &sender);
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);

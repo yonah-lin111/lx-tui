@@ -187,6 +187,7 @@ fn parse_lxc_cli(tail: &[OsString]) -> Result<CliAction, String> {
             Ok(CliAction::Version)
         }
         "chat" | "agent" => parse_chat_with_cmd(&tail[1..], "lxc", HelpTopic::Lxc),
+        "daemon" => daemon::parse(&tail[1..]),
         _ => parse_chat_with_cmd(tail, "lxc", HelpTopic::Lxc),
     }
 }

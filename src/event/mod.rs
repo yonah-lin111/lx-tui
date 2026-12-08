@@ -380,6 +380,7 @@ async fn run_loop(
             &mut mcp_statuses,
             &sender,
         );
+        dirty |= daemon_bridge.pump_effects(state, persistence, &sender);
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);
@@ -499,9 +500,6 @@ async fn run_loop(
             dirty = true;
         }
         // 资源计数按项目集中维护：每帧同步到所有窗格，新窗格不会显示成 0。
-        if daemon_bridge.pump_effects(state, persistence, &sender) {
-            dirty = true;
-        }
         if state.sync_lx_inventory() {
             dirty = true;
         }

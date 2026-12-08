@@ -252,13 +252,41 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
     ));
     let target = state.pane_anywhere(pane).expect("pane");
     assert!(target.lx.chat.request.is_busy());
-    assert_eq!(target.lx.chat.messages.len(), 1);
+    assert_eq!(target.lx.chat.messages.len(), 2);
     assert_eq!(
-        target.lx.chat.messages[0]
+        target.lx.chat.messages[1]
             .text_parts()
             .next()
             .expect("part")
             .content,
         "partial output"
     );
+}
+
+#[test]
+fn turn_submitted_binds_session_clears_draft_and_requests_snapshot() {
+    let mut state = ready_state("submit");
+    let pane = focus_pane(&state);
+    state.pane_mut_anywhere(pane).expect("pane").lx.input = "hello world".into();
+    state.effects.clear();
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::TurnSubmitted {
+            pane,
+            local_generation: 1,
+            session_id: "sess-new".into(),
+            daemon_generation: 7,
+            assistant_message_id: "asst-7".into(),
+        }
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.chat.session_id.as_deref(), Some("sess-new"));
+    assert!(target.lx.input.is_empty(), "提交成功后应清空草稿");
+    assert!(target.lx.chat.request.is_busy());
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        crate::app::effects::Effect::RequestDaemonSessionSnapshot { pane: Some(p), session_id }
+            if *p == pane && session_id == "sess-new"
+    )));
 }

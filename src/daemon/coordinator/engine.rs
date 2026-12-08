@@ -2,8 +2,10 @@
 //!
 //! 设计原则：
 //! - 零复制既有 LLM 流/工具/Subagent/BTW/Hooks/MCP/Hybrid 执行逻辑；
+//! - 启动与每轮开始前加载最新模型/沙箱/子 Agent 配置，续轮前从 SQLite 加载完整历史；
 //! - 每个活跃 `session_id` 在无头 `AppState` 中分配独立虚拟 `PaneId`，互不阻塞；
-//! - 捕获全部 `AppEvent::ChatNet` / `AgentHost` 状态变化并镜像发布到 [`SessionCoordinator`] 与 `EventFeed`。
+//! - 捕获全部 `ChatNet` / `AgentHost` 变化并镜像发布到 [`SessionCoordinator`] 与 `EventFeed`，
+//!   包括真实 `position` 的正文/思考增量、工具状态卡片以及 `ApproveSandbox`/`AskUser` 对等仲裁。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,16 +13,18 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 
-use crate::app::state::AppState;
+use crate::app::state::{AppState, AssistantStepView, LxEntry, ToolCallView, ToolStatus};
 use crate::app::update;
 use crate::db::Database;
 use crate::db::service::Persistence;
 use crate::event::AppEvent;
-use crate::event::chat::{self, ChatNetEvent, ChatStreams};
+use crate::event::chat::{self, AgentHostEvent, ChatNetEvent, ChatStreams};
 use crate::tiling::PaneId;
 
 use super::{CoordinatorError, SessionCoordinator};
-use crate::daemon::protocol::{LiveToolSnapshot, StartTurnRequest, StartTurnResponse};
+use crate::daemon::protocol::{
+    AttentionPrompt, AttentionReply, LiveToolSnapshot, StartTurnRequest, StartTurnResponse,
+};
 
 /// 发往无头执行引擎线程的控制指令。
 pub enum EngineCommand {
@@ -71,6 +75,8 @@ async fn run_engine_loop(
     };
     let mut persistence = Persistence::with_database_at(db, db_path);
     let mut state = AppState::standalone_lx();
+    reload_engine_configs(&mut state).await;
+
     // 启动恢复上次异常退出残留的 streaming 消息与旁路状态（按文件锁过滤，不触碰活跃会话）。
     if let Some(database) = persistence.database() {
         chat::rewind::recover_startup(database);
@@ -82,6 +88,7 @@ async fn run_engine_loop(
     let mut streams = ChatStreams::default();
     streams.set_process_sender(proc_tx);
     streams.set_event_sender(ev_tx.clone());
+    streams.hooks.update_models(&state.models);
 
     let mut session_panes: HashMap<String, PaneId> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(50));
@@ -107,7 +114,8 @@ async fn run_engine_loop(
                             &mut session_panes,
                             session_id,
                             *req,
-                        );
+                        )
+                        .await;
                         let _ = reply.send(res);
                     }
                 }
@@ -137,8 +145,15 @@ async fn run_engine_loop(
     }
 }
 
+async fn reload_engine_configs(state: &mut AppState) {
+    chat::connect::load_models_snapshot(state).await;
+    state.connect_env = crate::config::ai::collect_preset_env_snapshot();
+    state.subagents_config = crate::config::subagents::load_subagents_or_default();
+    state.sandbox = crate::config::sandbox::load_sandbox_or_default();
+}
+
 #[allow(clippy::too_many_arguments)]
-fn handle_start_turn(
+async fn handle_start_turn(
     state: &mut AppState,
     streams: &mut ChatStreams,
     persistence: &mut Persistence,
@@ -156,10 +171,34 @@ fn handle_start_turn(
     {
         return Err(CoordinatorError::Busy("Session busy".into()));
     }
+    // 每次发起轮次前刷新磁盘配置，确保新配置的 API Key / OAuth 凭证立即生效。
+    reload_engine_configs(state).await;
+    streams.hooks.update_models(&state.models);
+
     let pane = allocate_virtual_pane(state, session_panes, session_id.as_deref(), &req);
     let _ = persistence.ensure_workspace_for_daemon(&req.env.workspace);
+    state.active_workspace_mut().cwd = Some(req.env.workspace.clone());
+
+    // 续轮时先从 SQLite 加载完整历史与检查点，确保 `start_stream` 上下文完整。
+    if let Some(sid) = session_id.as_deref()
+        && state
+            .pane_anywhere(pane)
+            .is_none_or(|p| p.lx.chat.session_id.as_deref() != Some(sid))
+    {
+        persistence.load_chat_session_into_pane(state, pane, &req.env.workspace, sid);
+    }
+
     if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.lx.chat.session_id = session_id.clone();
+        target.lx.entry = if req.env.entry_mode.eq_ignore_ascii_case("hybrid") {
+            LxEntry::Hybrid
+        } else {
+            LxEntry::Native
+        };
+        target.lx.set_project_root(Some(req.env.workspace.clone()));
+        target.lx.sandbox_allow_all = req.env.sandbox_allow_all;
+        if let Some(sid) = session_id.clone() {
+            target.lx.chat.session_id = Some(sid);
+        }
         if let Some(sel) = req.model.clone() {
             target.lx.chat.selection = Some(sel);
         }
@@ -175,22 +214,47 @@ fn handle_start_turn(
     persistence.pump(state);
     chat::pump_chat_streams(state, streams, ev_tx, persistence);
 
-    let (bound_sid, assistant_id, started_at) = state
+    let (bound_sid, user_msg_id, assistant_id, assistant_seq, started_at, title) = state
         .pane_anywhere(pane)
         .and_then(|p| {
             let sid = p.lx.chat.session_id.clone()?;
-            let asst = match &p.lx.chat.request {
+            let asst_id = match &p.lx.chat.request {
                 crate::app::state::RequestState::Streaming { assistant_id, .. } => {
                     assistant_id.clone()
                 }
                 _ => return None,
             };
+            let user_id =
+                p.lx.chat
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.role == "user")
+                    .map(|m| m.id.clone())
+                    .unwrap_or_default();
+            let asst_seq =
+                p.lx.chat
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.id == asst_id)
+                    .map(|m| m.sequence)
+                    .unwrap_or(0);
+            let title =
+                p.lx.chat
+                    .session_title
+                    .clone()
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| req.prompt.lines().next().unwrap_or("Session").to_string());
             Some((
                 sid,
-                asst,
+                user_id,
+                asst_id,
+                asst_seq,
                 p.lx.chat
                     .turn_started_at_ms
                     .unwrap_or_else(crate::db::now_ms),
+                title,
             ))
         })
         .ok_or_else(|| CoordinatorError::Internal("turn did not enter streaming state".into()))?;
@@ -199,11 +263,11 @@ fn handle_start_turn(
     let (resp, _cancel_rx, _steer_rx) = coordinator.begin_run(
         bound_sid,
         req.env.workspace.to_string_lossy().into_owned(),
-        req.prompt.lines().next().unwrap_or("Session").to_string(),
-        String::new(),
+        title,
+        user_msg_id,
         req.prompt,
         assistant_id,
-        0,
+        assistant_seq,
         req.model,
         started_at,
         req.env,
@@ -246,10 +310,10 @@ fn handle_engine_event(
 ) {
     match event {
         AppEvent::ChatNet(net) => {
-            mirror_chat_net_to_coordinator(&net, coordinator);
             match net {
                 ChatNetEvent::Delta { key, deltas } => {
                     update::on_stream_delta(state, &key, &deltas);
+                    mirror_deltas_after_state_update(state, &key, &deltas, coordinator);
                 }
                 ChatNetEvent::Finished {
                     key,
@@ -297,49 +361,217 @@ fn handle_engine_event(
             }
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
         }
-        AppEvent::AgentHost(host_ev) => {
-            chat::handle_agent_host_event(state, streams, persistence, host_ev);
-            persistence.pump(state);
-            chat::pump_chat_streams(state, streams, ev_tx, persistence);
-        }
+        AppEvent::AgentHost(host_ev) => match host_ev {
+            AgentHostEvent::ApproveSandbox {
+                key,
+                call_id,
+                request,
+                reply,
+            } => {
+                let prompt = AttentionPrompt::SandboxApproval {
+                    command_preview: request.command.clone(),
+                    reason: request.justification.clone(),
+                    cwd: request.cwd.clone(),
+                };
+                if let Some(rx) = coordinator.raise_attention(&key.session, call_id, prompt) {
+                    tokio::spawn(async move {
+                        let decision = match rx.await {
+                            Ok(AttentionReply::SandboxApproval { decision }) => {
+                                match decision.as_str() {
+                                    "allow_once" => {
+                                        crate::chat::sandbox::SandboxApprovalDecision::Once
+                                    }
+                                    "allow_session" => {
+                                        crate::chat::sandbox::SandboxApprovalDecision::ForSession
+                                    }
+                                    _ => crate::chat::sandbox::SandboxApprovalDecision::Denied,
+                                }
+                            }
+                            _ => crate::chat::sandbox::SandboxApprovalDecision::Denied,
+                        };
+                        let _ = reply.send(Ok(decision));
+                    });
+                } else {
+                    let _ = reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
+                }
+            }
+            AgentHostEvent::AskUser {
+                key,
+                call_id,
+                questions,
+                reply,
+            } => {
+                let first = questions.first();
+                let prompt = AttentionPrompt::AskUser {
+                    question: first.map(|q| q.question.clone()).unwrap_or_default(),
+                    options: first
+                        .map(|q| q.options.iter().map(|o| o.label.clone()).collect())
+                        .unwrap_or_default(),
+                    allow_custom: true,
+                };
+                let first_id = first.map(|q| q.id.clone()).unwrap_or_else(|| "q1".into());
+                if let Some(rx) = coordinator.raise_attention(&key.session, call_id, prompt) {
+                    tokio::spawn(async move {
+                        match rx.await {
+                            Ok(AttentionReply::AskUser {
+                                answer: Some(ans),
+                                cancelled: false,
+                            }) => {
+                                let mut map = std::collections::BTreeMap::new();
+                                map.insert(first_id, vec![ans]);
+                                let _ = reply.send(Ok(map));
+                            }
+                            _ => {
+                                let _ =
+                                    reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
+                            }
+                        }
+                    });
+                } else {
+                    let _ = reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
+                }
+            }
+            other => {
+                let tool_key = match &other {
+                    AgentHostEvent::BeginTool { key, .. }
+                    | AgentHostEvent::FinishTool { key, .. } => Some(key.clone()),
+                    _ => None,
+                };
+                chat::handle_agent_host_event(state, streams, persistence, other);
+                persistence.pump(state);
+                // 无头引擎没有绘制帧，立即放行 pending begin 让工具进入执行态。
+                let _ = chat::flush_pending_tool_begins(state, streams, persistence);
+                if let Some(key) = tool_key {
+                    mirror_all_tools_of_active_message(state, &key, coordinator);
+                }
+                chat::pump_chat_streams(state, streams, ev_tx, persistence);
+            }
+        },
         _ => {}
     }
 }
 
-fn mirror_chat_net_to_coordinator(net: &ChatNetEvent, coordinator: &SessionCoordinator) {
-    if let ChatNetEvent::Delta { key, deltas } = net {
-        for delta in deltas {
-            match delta {
-                crate::chat::events::ChatDelta::Part(part) => {
+/// 在 `update::on_stream_delta` 更新无头 `AppState` 后，按真实 `position` 镜像增量与工具到 Daemon SSE。
+fn mirror_deltas_after_state_update(
+    state: &AppState,
+    key: &crate::app::state::RequestKey,
+    deltas: &[crate::chat::events::ChatDelta],
+    coordinator: &SessionCoordinator,
+) {
+    let Some(pane) = state.pane_anywhere(key.pane) else {
+        return;
+    };
+    let asst = pane
+        .lx
+        .chat
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == "assistant");
+    for delta in deltas {
+        match delta {
+            crate::chat::events::ChatDelta::Part(part) => {
+                let pos = asst
+                    .and_then(|m| {
+                        m.steps.iter().rev().find_map(|s| match s {
+                            AssistantStepView::Part { position, part: p }
+                                if p.kind == part.kind =>
+                            {
+                                Some(*position)
+                            }
+                            _ => None,
+                        })
+                    })
+                    .unwrap_or(0);
+                coordinator.apply_part_delta(
+                    &key.session,
+                    pos,
+                    part.kind.as_str(),
+                    part.text.clone(),
+                    None,
+                );
+            }
+            crate::chat::events::ChatDelta::ReasoningEnded { .. } => {
+                if let Some((pos, completed_at)) = asst.and_then(|m| {
+                    m.steps.iter().rev().find_map(|s| match s {
+                        AssistantStepView::Part { position, part: p }
+                            if p.kind == crate::chat::events::PartKind::Reasoning =>
+                        {
+                            Some((*position, p.completed_at_ms))
+                        }
+                        _ => None,
+                    })
+                }) {
                     coordinator.apply_part_delta(
                         &key.session,
-                        0,
-                        part.kind.as_str(),
-                        part.text.clone(),
-                        None,
+                        pos,
+                        "reasoning",
+                        String::new(),
+                        completed_at.or_else(|| Some(crate::db::now_ms())),
                     );
                 }
-                crate::chat::events::ChatDelta::ToolInputStarted {
-                    call_id,
-                    name,
-                    ordinal,
-                } => {
-                    coordinator.apply_tool_update(
-                        &key.session,
-                        LiveToolSnapshot {
-                            call_id: call_id.clone(),
-                            name: name.clone(),
-                            position: i64::try_from(*ordinal).unwrap_or(0),
-                            arguments_json: String::new(),
-                            status: "input_streaming".into(),
-                            summary_json: None,
-                            error: None,
-                            result_json: None,
-                        },
-                    );
-                }
-                _ => {}
             }
+            crate::chat::events::ChatDelta::ToolInputStarted { .. }
+            | crate::chat::events::ChatDelta::ToolInputEnded { .. } => {
+                mirror_all_tools_of_active_message(state, key, coordinator);
+            }
+            crate::chat::events::ChatDelta::Usage(usage) => {
+                if let Some(out) = usage.output.and_then(|v| u64::try_from(v).ok()) {
+                    coordinator.apply_phase(
+                        &key.session,
+                        crate::ui::text::chat::LOADING_LABEL.to_string(),
+                        out,
+                    );
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+fn mirror_all_tools_of_active_message(
+    state: &AppState,
+    key: &crate::app::state::RequestKey,
+    coordinator: &SessionCoordinator,
+) {
+    let Some(pane) = state.pane_anywhere(key.pane) else {
+        return;
+    };
+    let Some(asst) = pane
+        .lx
+        .chat
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == "assistant")
+    else {
+        return;
+    };
+    for step in &asst.steps {
+        if let AssistantStepView::Tool { call, .. } = step {
+            coordinator.apply_tool_update(&key.session, tool_view_to_live(call));
+        }
+    }
+}
+
+fn tool_view_to_live(call: &ToolCallView) -> LiveToolSnapshot {
+    let status = match call.status {
+        ToolStatus::InputStreaming => "input_streaming",
+        ToolStatus::Pending => "pending",
+        ToolStatus::Running => "running",
+        ToolStatus::Completed => "completed",
+        ToolStatus::Failed => "failed",
+        ToolStatus::Cancelled => "cancelled",
+        ToolStatus::Interrupted => "interrupted",
+    };
+    LiveToolSnapshot {
+        call_id: call.call_id.clone(),
+        name: call.name.clone(),
+        position: call.position,
+        arguments_json: call.arguments_json.clone(),
+        status: status.to_string(),
+        summary_json: None,
+        error: call.error.clone(),
+        result_json: call.result_json.clone(),
     }
 }

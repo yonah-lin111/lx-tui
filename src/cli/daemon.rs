@@ -270,5 +270,14 @@ mod tests {
                 json: false,
             })
         );
+        assert_eq!(
+            parse_cli(["lxc", "daemon", "run", "--db", "/tmp/lx.db"]).expect("lxc daemon run"),
+            CliAction::Daemon(DaemonCli {
+                subcommand: DaemonSubcommand::Run {
+                    db: Some(PathBuf::from("/tmp/lx.db"))
+                },
+                json: false,
+            })
+        );
     }
 }

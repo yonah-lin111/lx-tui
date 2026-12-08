@@ -32,6 +32,7 @@ pub use protocol::{
     RenameRequest, SSE_CLIENT_IDLE_TIMEOUT_SECS, SSE_HEARTBEAT_INTERVAL_SECS,
     SSE_SUBSCRIBER_CAPACITY, ServiceInfo, SessionActivitySummary, SessionRunStatus,
     SessionSnapshotResponse, ShutdownRequest, StartTurnRequest, StartTurnResponse, SteerRequest,
+    capture_sanitized_client_env,
 };
 pub use server::{DaemonServerConfig, RunningServer, run_daemon_server, start_server};
 pub use sse::{DaemonClientEvent, fold_event_batch, replay_after_snapshot, spawn_sse_subscriber};

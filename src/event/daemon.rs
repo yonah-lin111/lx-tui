@@ -1,12 +1,15 @@
-//! 事件循环与本地共享 Daemon 的桥接层：管理后台 SSE 订阅与 Daemon RPC 效应泵送。
+//! 事件循环与本地共享 Daemon 的桥接层：管理后台 SSE 订阅与 Native/Hybrid 轮次 RPC 路由。
 
 use std::path::PathBuf;
 
 use tokio::sync::{mpsc, watch};
 
 use crate::app::effects::Effect;
-use crate::app::state::AppState;
-use crate::daemon::{DaemonClient, DaemonClientEvent, spawn_sse_subscriber};
+use crate::app::state::{AppState, LxEntry};
+use crate::daemon::{
+    AttentionReply, ClientTurnEnv, DaemonClient, DaemonClientEvent, StartTurnRequest,
+    capture_sanitized_client_env, spawn_sse_subscriber,
+};
 use crate::db::service::Persistence;
 
 use super::AppEvent;
@@ -48,20 +51,43 @@ impl DaemonBridge {
         }
     }
 
-    /// 泵送所有归属 Daemon 的效应（收藏切换、实时快照拉取）；返回是否同步修改了状态。
+    /// 泵送归属 Daemon 的效应（必须在 `chat::guard_begin_turns` 与 `persistence.pump` 之前调用）：
+    /// - 本地 Native/Hybrid 的 `BeginChatTurn`（无附件）交由共享 Daemon 统一执行并经 SSE 广播到所有终端；
+    /// - 对 Daemon 托管中的会话，`CancelChatStream` / `AnswerApproval` / `AnswerAsk` 经 REST 转发；
+    /// - `ToggleChatSessionFavorite` 与 `RequestDaemonSessionSnapshot` 经 REST 执行。
     pub fn pump_effects(
         &self,
         state: &mut AppState,
         persistence: &Persistence,
         sender: &mpsc::UnboundedSender<AppEvent>,
     ) -> bool {
+        let has_client = self.client.is_some();
         let mut daemon_effects = Vec::new();
         let mut remaining = Vec::with_capacity(state.effects.len());
         for eff in std::mem::take(&mut state.effects) {
-            match eff {
+            let take = match &eff {
                 Effect::ToggleChatSessionFavorite { .. }
-                | Effect::RequestDaemonSessionSnapshot { .. } => daemon_effects.push(eff),
-                other => remaining.push(other),
+                | Effect::RequestDaemonSessionSnapshot { .. } => true,
+                Effect::BeginChatTurn {
+                    pane, attachments, ..
+                } => {
+                    has_client
+                        && attachments.is_empty()
+                        && state.pane_anywhere(*pane).is_some_and(|p| {
+                            matches!(p.lx.entry, LxEntry::Native | LxEntry::Hybrid)
+                        })
+                }
+                Effect::CancelChatStream { key }
+                | Effect::AnswerApproval { key, .. }
+                | Effect::AnswerAsk { key, .. } => {
+                    has_client && state.daemon.active_sessions.contains_key(&key.session)
+                }
+                _ => false,
+            };
+            if take {
+                daemon_effects.push(eff);
+            } else {
+                remaining.push(eff);
             }
         }
         state.effects = remaining;
@@ -71,6 +97,134 @@ impl DaemonBridge {
         let mut changed = false;
         for eff in daemon_effects {
             match eff {
+                Effect::BeginChatTurn {
+                    pane,
+                    generation,
+                    workspace,
+                    session_id,
+                    draft,
+                    model,
+                    ..
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let (entry_mode, sandbox_allow_all, cwd) = state
+                        .pane_anywhere(pane)
+                        .map(|p| {
+                            let mode = if p.lx.entry.is_hybrid() {
+                                "hybrid".to_string()
+                            } else {
+                                "native".to_string()
+                            };
+                            let cwd = state
+                                .session_cwd_for_pane(pane)
+                                .unwrap_or_else(|| workspace.clone());
+                            (mode, p.lx.sandbox_allow_all, cwd)
+                        })
+                        .unwrap_or_else(|| ("native".into(), false, workspace.clone()));
+                    let req = StartTurnRequest {
+                        prompt: draft,
+                        model: Some(crate::config::ai::ModelSelection {
+                            provider: model.provider,
+                            model: model.model,
+                            variant: model.variant,
+                        }),
+                        env: ClientTurnEnv {
+                            workspace,
+                            cwd,
+                            entry_mode,
+                            sandbox_mode: "default".into(),
+                            sandbox_allow_all,
+                            env_vars: capture_sanitized_client_env(),
+                        },
+                    };
+                    let tx = sender.clone();
+                    tokio::spawn(async move {
+                        match client.start_turn(session_id.as_deref(), &req).await {
+                            Ok(resp) => {
+                                let _ =
+                                    tx.send(AppEvent::Daemon(DaemonClientEvent::TurnSubmitted {
+                                        pane,
+                                        local_generation: generation,
+                                        session_id: resp.session_id,
+                                        daemon_generation: resp.generation,
+                                        assistant_message_id: resp.assistant_message_id,
+                                    }));
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "daemon start_turn failed");
+                                let _ = tx.send(AppEvent::Daemon(
+                                    DaemonClientEvent::TurnSubmitFailed {
+                                        pane,
+                                        local_generation: generation,
+                                        error,
+                                    },
+                                ));
+                            }
+                        }
+                    });
+                }
+                Effect::CancelChatStream { key } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let sid = key.session;
+                    tokio::spawn(async move {
+                        if let Err(err) = client.cancel_session(&sid).await {
+                            tracing::warn!(%err, session = %sid, "daemon cancel_session failed");
+                        }
+                    });
+                }
+                Effect::AnswerApproval {
+                    key,
+                    call_id,
+                    decision,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let sid = key.session;
+                    let dec_str = match decision {
+                        crate::chat::sandbox::SandboxApprovalDecision::Once => "allow_once",
+                        crate::chat::sandbox::SandboxApprovalDecision::ForSession => {
+                            "allow_session"
+                        }
+                        crate::chat::sandbox::SandboxApprovalDecision::Denied => "deny",
+                    };
+                    let reply = AttentionReply::SandboxApproval {
+                        decision: dec_str.to_string(),
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = client.reply_attention(&sid, &call_id, &reply).await {
+                            tracing::warn!(%err, session = %sid, "daemon reply_attention failed");
+                        }
+                    });
+                }
+                Effect::AnswerAsk {
+                    key,
+                    call_id,
+                    answers,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let sid = key.session;
+                    let joined = answers
+                        .values()
+                        .flat_map(|v| v.iter().cloned())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let reply = AttentionReply::AskUser {
+                        answer: (!joined.is_empty()).then_some(joined),
+                        cancelled: false,
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = client.reply_attention(&sid, &call_id, &reply).await {
+                            tracing::warn!(%err, session = %sid, "daemon reply_attention failed");
+                        }
+                    });
+                }
                 Effect::ToggleChatSessionFavorite {
                     pane,
                     session_id,
@@ -92,7 +246,6 @@ impl DaemonBridge {
                     } else if let Some(fav) =
                         persistence.set_chat_session_favorite(&workspace, &session_id, target)
                     {
-                        // Daemon 尚未就绪或离线测试模式：直接落本地 DB 保持交互即时生效。
                         let _ = fav;
                         changed = true;
                     }

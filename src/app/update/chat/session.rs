@@ -609,6 +609,17 @@ pub fn on_session_loaded_full(
                 parent_session: session_id.to_string(),
             });
     }
+    if state.daemon.connected
+        && !super::web::is_ai_web_session(session_id)
+        && !crate::app::state::is_openclaw_session(session_id)
+    {
+        state
+            .effects
+            .push(crate::app::effects::Effect::RequestDaemonSessionSnapshot {
+                pane: Some(pane),
+                session_id: session_id.to_string(),
+            });
+    }
     crate::app::update::clear_lx_selection_for(state, pane);
     crate::app::update::mark_pane_layout_dirty(state, pane);
     true

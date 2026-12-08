@@ -33,6 +33,20 @@ pub enum DaemonClientEvent {
         pane: Option<crate::tiling::PaneId>,
         snapshot: Box<SessionSnapshotResponse>,
     },
+    /// 客户端向 Daemon 提交新轮次成功（用于在新建会话时立即绑定 `session_id` 并挂载流态）。
+    TurnSubmitted {
+        pane: crate::tiling::PaneId,
+        local_generation: u64,
+        session_id: String,
+        daemon_generation: u64,
+        assistant_message_id: String,
+    },
+    /// 客户端向 Daemon 提交新轮次失败（回退 `Committing` 保留草稿并弹窗格内错误提示）。
+    TurnSubmitFailed {
+        pane: crate::tiling::PaneId,
+        local_generation: u64,
+        error: String,
+    },
 }
 
 /// 合并同一批次中相邻且属于同一 `(session_id, generation, assistant_message_id, position, kind)`

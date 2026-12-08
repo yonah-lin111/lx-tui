@@ -83,6 +83,59 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             }
             changed
         }
+        DaemonClientEvent::TurnSubmitted {
+            pane,
+            local_generation: _,
+            session_id,
+            daemon_generation,
+            assistant_message_id,
+        } => {
+            let Some(target) = state.pane_mut_anywhere(pane) else {
+                return false;
+            };
+            target.lx.chat.session_id = Some(session_id.clone());
+            target.lx.chat.request = RequestState::Streaming {
+                key: RequestKey {
+                    pane,
+                    session: session_id.clone(),
+                    generation: daemon_generation,
+                },
+                assistant_id: assistant_message_id.clone(),
+            };
+            target.lx.chat.status.streaming = true;
+            if target.lx.chat.turn_started_at_ms.is_none() {
+                target.lx.chat.turn_started_at_ms = Some(crate::db::now_ms());
+            }
+            // 清空草稿（与本地 `on_turn_committed` 保持一致）。
+            target.lx.clear();
+            ensure_streaming_assistant_message(
+                &mut target.lx.chat.messages,
+                &assistant_message_id,
+                0,
+                None,
+            );
+            // 拉一次权威快照补齐在 `session_id` 绑定前到达的早期用户消息与增量。
+            state.effects.push(Effect::RequestDaemonSessionSnapshot {
+                pane: Some(pane),
+                session_id,
+            });
+            crate::app::update::mark_pane_layout_dirty(state, pane);
+            super::refresh_lx_status(state, pane);
+            true
+        }
+        DaemonClientEvent::TurnSubmitFailed {
+            pane,
+            local_generation,
+            error,
+        } => {
+            super::on_turn_failed(state, pane, local_generation);
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(ToastKind::Danger, error, Some(pane), Instant::now()),
+            );
+            true
+        }
     }
 }
 
@@ -109,6 +162,21 @@ pub fn attach_live_turn_snapshot(
     };
     target.lx.chat.status.streaming = true;
     target.lx.chat.turn_started_at_ms = Some(live.started_at_ms);
+
+    if !live.user_message_id.is_empty()
+        && !target
+            .lx
+            .chat
+            .messages
+            .iter()
+            .any(|m| m.id == live.user_message_id)
+    {
+        target.lx.chat.messages.push(user_message_view(
+            live.user_message_id.clone(),
+            live.assistant_sequence.saturating_sub(1),
+            live.user_text.clone(),
+        ));
+    }
 
     let msg = ensure_streaming_assistant_message(
         &mut target.lx.chat.messages,
@@ -437,6 +505,11 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);
                 super::refresh_lx_status(state, pane);
+                // 轮次落库完成后静默重载一次完整 DB 历史，确保多终端富工具卡片/文件 diff/用量完全一致。
+                state.effects.push(Effect::LoadChatSession {
+                    pane,
+                    session_id: session_id.clone(),
+                });
             }
             sync_open_history_live_statuses(state);
             true
