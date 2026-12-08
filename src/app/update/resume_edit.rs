@@ -278,8 +278,11 @@ fn delete_target(state: &mut AppState) -> bool {
     true
 }
 
-/// 该会话是否正被**其它**窗格占用（生成中）；本窗格自己的会话按既有语义先停流再删。
+/// 该会话是否正被**其它**窗格或后台 Daemon 占用（生成中）；本窗格自己的本地非 Daemon 会话按既有语义先停流再删。
 fn session_busy_elsewhere(state: &AppState, pane: PaneId, session_id: &str) -> bool {
+    if state.daemon.active_sessions.contains_key(session_id) {
+        return true;
+    }
     state
         .all_lx_pane_ids()
         .into_iter()

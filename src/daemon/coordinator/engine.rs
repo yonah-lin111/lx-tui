@@ -90,7 +90,9 @@ async fn run_engine_loop(
     streams.set_event_sender(ev_tx.clone());
     streams.hooks.update_models(&state.models);
 
+    let root_pane = state.active_tab().layout.focus();
     let mut session_panes: HashMap<String, PaneId> = HashMap::new();
+    let mut steer_rxs: HashMap<String, mpsc::UnboundedReceiver<String>> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(50));
 
     loop {
@@ -112,6 +114,7 @@ async fn run_engine_loop(
                             &ev_tx,
                             &coordinator,
                             &mut session_panes,
+                            &mut steer_rxs,
                             session_id,
                             *req,
                         )
@@ -128,6 +131,9 @@ async fn run_engine_loop(
                     &mut persistence,
                     &ev_tx,
                     &coordinator,
+                    &mut session_panes,
+                    &mut steer_rxs,
+                    root_pane,
                     event,
                 );
             }
@@ -137,9 +143,33 @@ async fn run_engine_loop(
                 }
             }
             _ = tick.tick() => {
+                // 消费外部终端经 `/api/sessions/:sid/steer` 注入的引导消息。
+                let mut pumped_steer = false;
+                for (sid, rx) in steer_rxs.iter_mut() {
+                    while let Ok(text) = rx.try_recv() {
+                        if let Some(&pane) = session_panes.get(sid)
+                            && let Some(target) = state.pane_mut_anywhere(pane)
+                        {
+                            target.lx.clear();
+                            target.lx.insert_str(&text);
+                            update::try_send(&mut state, pane);
+                            pumped_steer = true;
+                        }
+                    }
+                }
+                if pumped_steer {
+                    persistence.pump(&mut state);
+                }
                 chat::pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
+                let alive_procs: usize = streams
+                    .runtimes
+                    .sessions()
+                    .iter()
+                    .filter_map(|sid| streams.runtimes.get(sid))
+                    .map(|rt| rt.manager().running_count())
+                    .sum();
                 let alive_subs = streams.subagents.len();
-                coordinator.update_background_counts(0, alive_subs);
+                coordinator.update_background_counts(alive_procs, alive_subs);
             }
         }
     }
@@ -160,6 +190,7 @@ async fn handle_start_turn(
     ev_tx: &mpsc::UnboundedSender<AppEvent>,
     coordinator: &SessionCoordinator,
     session_panes: &mut HashMap<String, PaneId>,
+    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<String>>,
     session_id: Option<String>,
     req: StartTurnRequest,
 ) -> Result<StartTurnResponse, CoordinatorError> {
@@ -260,8 +291,8 @@ async fn handle_start_turn(
         .ok_or_else(|| CoordinatorError::Internal("turn did not enter streaming state".into()))?;
 
     session_panes.insert(bound_sid.clone(), pane);
-    let (resp, _cancel_rx, _steer_rx) = coordinator.begin_run(
-        bound_sid,
+    let (resp, _cancel_rx, steer_rx) = coordinator.begin_run(
+        bound_sid.clone(),
         req.env.workspace.to_string_lossy().into_owned(),
         title,
         user_msg_id,
@@ -273,6 +304,7 @@ async fn handle_start_turn(
         req.env,
         false,
     )?;
+    steer_rxs.insert(bound_sid, steer_rx);
     Ok(resp)
 }
 
@@ -300,12 +332,16 @@ fn allocate_virtual_pane(
     pane
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_engine_event(
     state: &mut AppState,
     streams: &mut ChatStreams,
     persistence: &mut Persistence,
     ev_tx: &mpsc::UnboundedSender<AppEvent>,
     coordinator: &SessionCoordinator,
+    session_panes: &mut HashMap<String, PaneId>,
+    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<String>>,
+    root_pane: PaneId,
     event: AppEvent,
 ) {
     match event {
@@ -351,6 +387,11 @@ fn handle_engine_event(
                         rev,
                     );
                     streams.finish(&key);
+                    steer_rxs.remove(&key.session);
+                    if key.pane != root_pane {
+                        state.active_tab_mut().remove_pane(key.pane);
+                        session_panes.remove(&key.session);
+                    }
                 }
                 ChatNetEvent::SessionCost {
                     session_id,

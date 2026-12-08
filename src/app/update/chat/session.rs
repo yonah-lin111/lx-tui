@@ -348,59 +348,26 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
             });
         return true;
     }
-    // Native / Hybrid：若当前窗格正在运行另一条会话，切走前保留其后台活跃态（绝不发送 Cancel）。
+    // 若目标正是本窗格当前正在运行中的同一会话，仅关闭 `/resume` 面板并按需拉取一次快照，
+    // 绝不把 `loading_session` 置 `true` 后又被 `on_session_loaded_full` 提前返回卡死。
     if !is_ai_web
-        && let Some((prev_sid, prev_title, started_at, generation)) = state
-            .pane_anywhere(pane)
-            .filter(|p| p.lx.chat.request.is_busy())
-            .and_then(|p| {
-                let sid = p.lx.chat.session_id.clone()?;
-                if sid == session_id {
-                    return None;
-                }
-                let generation = match &p.lx.chat.request {
-                    crate::app::state::RequestState::Streaming { key, .. }
-                    | crate::app::state::RequestState::Finishing { key, .. } => key.generation,
-                    crate::app::state::RequestState::Committing { generation, .. } => *generation,
-                    crate::app::state::RequestState::Idle => 0,
-                };
-                Some((
-                    sid,
-                    p.lx.chat.session_title.clone().unwrap_or_default(),
-                    p.lx.chat
-                        .turn_started_at_ms
-                        .unwrap_or_else(crate::db::now_ms),
-                    generation,
-                ))
-            })
+        && state.pane_anywhere(pane).is_some_and(|p| {
+            p.lx.chat.session_id.as_deref() == Some(session_id) && p.lx.chat.request.is_busy()
+        })
     {
-        let ws = state
-            .chat_session_key_for_pane(pane)
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        state
-            .daemon
-            .active_sessions
-            .entry(prev_sid.clone())
-            .or_insert_with(|| crate::daemon::SessionActivitySummary {
-                session_id: prev_sid,
-                workspace: ws,
-                title: prev_title,
-                status: crate::daemon::SessionRunStatus::Running,
-                generation,
-                started_at_ms: started_at,
-                phase_label: text::chat::LOADING_LABEL.to_string(),
-            });
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.slash = None;
+        }
+        if state.daemon.active_sessions.contains_key(session_id) {
+            state
+                .effects
+                .push(crate::app::effects::Effect::RequestDaemonSessionSnapshot {
+                    pane: Some(pane),
+                    session_id: session_id.to_string(),
+                });
+        }
+        return true;
     }
-
-    let target_is_active = state.daemon.active_sessions.contains_key(session_id)
-        || state.all_lx_pane_ids().into_iter().any(|other| {
-            other != pane
-                && state.pane_anywhere(other).is_some_and(|p| {
-                    p.lx.chat.session_id.as_deref() == Some(session_id)
-                        && p.lx.chat.request.is_busy()
-                })
-        });
 
     state
         .effects
@@ -408,14 +375,6 @@ pub fn resume_session(state: &mut AppState, pane: PaneId, session_id: &str) -> b
             pane,
             session_id: session_id.to_string(),
         });
-    if !is_ai_web && target_is_active {
-        state
-            .effects
-            .push(crate::app::effects::Effect::RequestDaemonSessionSnapshot {
-                pane: Some(pane),
-                session_id: session_id.to_string(),
-            });
-    }
     // 面板先行关闭并解绑当前窗格的本地挂载视图（不停止 Daemon 后台轮次）。
     detach_pane_view_for_switch(state, pane, session_id);
     true
@@ -483,6 +442,10 @@ pub fn on_session_loaded_full(
             .pane_anywhere(pane)
             .is_some_and(|target| target.lx.chat.request.is_busy())
     {
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.chat.loading_session = false;
+            target.lx.chat.pending_lazy_load = false;
+        }
         return false;
     }
     // 同会话内存全放行（`sandbox_allow_all`）按 `session_id` 在进程内跨窗格共享：
@@ -616,6 +579,7 @@ pub fn on_session_loaded_full(
             });
     }
     if state.daemon.connected
+        && state.daemon.active_sessions.contains_key(session_id)
         && !super::web::is_ai_web_session(session_id)
         && !crate::app::state::is_openclaw_session(session_id)
     {

@@ -560,12 +560,13 @@ fn disabled_mask(
 }
 
 /// `/` 命令面板视图：与 `@` 面板同款宽度/放置/高度口径，窗口取自面板状态。
+#[allow(clippy::too_many_arguments)]
 fn view<'a>(
     items: &'a [CommandItem<'a>],
     panel: &'a crate::app::state::SlashPanel,
     disabled: Option<&'a [bool]>,
     grouped_model: Option<&GroupedPanelModel>,
-    is_automation: bool,
+    entry: crate::app::state::LxEntry,
     input: Rect,
     area: Rect,
 ) -> CommandPanelView<'a> {
@@ -598,8 +599,10 @@ fn view<'a>(
         SlashPanel::History(history) => (
             text::LX_HISTORY_PANEL_TITLE,
             history.window,
-            if is_automation {
+            if entry == crate::app::state::LxEntry::Automation {
                 text::OPENCLAW_HISTORY_PANEL_FOOTER
+            } else if entry == crate::app::state::LxEntry::AiWeb {
+                text::chat::LX_HISTORY_PANEL_FOOTER_REMOTE
             } else {
                 text::LX_HISTORY_PANEL_FOOTER
             },
@@ -803,7 +806,6 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
-    let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
     let mut panel_layout = command_panel::layout(
         area_of(input, area),
         &view(
@@ -811,7 +813,7 @@ pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout> {
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
-            is_automation,
+            lx.entry,
             input,
             area,
         ),
@@ -867,7 +869,6 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
-    let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
     let layout = command_panel::layout(
         area_of(input, area),
         &view(
@@ -875,7 +876,7 @@ pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usiz
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
-            is_automation,
+            lx.entry,
             input,
             area,
         ),
@@ -943,7 +944,6 @@ pub(super) fn render_with_openclaw(
         agent_model.as_ref(),
     );
     let disabled = disabled_mask(panel, agent_model.as_ref());
-    let is_automation = lx.entry == crate::app::state::LxEntry::Automation;
     command_panel::render(
         area_of(input, area),
         buf,
@@ -952,7 +952,7 @@ pub(super) fn render_with_openclaw(
             panel,
             disabled.as_deref(),
             agent_model.as_ref(),
-            is_automation,
+            lx.entry,
             input,
             area,
         ),

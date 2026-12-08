@@ -82,6 +82,13 @@ impl DaemonBridge {
                 | Effect::AnswerAsk { key, .. } => {
                     has_client && state.daemon.active_sessions.contains_key(&key.session)
                 }
+                Effect::RenameChatSession { session_id, .. }
+                | Effect::DeleteChatSession { session_id, .. } => {
+                    has_client
+                        && state.daemon.connected
+                        && !crate::app::state::is_openclaw_session(session_id)
+                        && !crate::event::chat::web::is_ai_web_session(session_id)
+                }
                 _ => false,
             };
             if take {
@@ -253,6 +260,35 @@ impl DaemonBridge {
                         let _ = fav;
                         changed = true;
                     }
+                }
+                Effect::RenameChatSession {
+                    workspace,
+                    session_id,
+                    title,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) =
+                            client.rename_session(&workspace, &session_id, title).await
+                        {
+                            tracing::warn!(%err, session = %session_id, "daemon rename_session failed");
+                        }
+                    });
+                }
+                Effect::DeleteChatSession {
+                    workspace,
+                    session_id,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = client.delete_session(&workspace, &session_id).await {
+                            tracing::warn!(%err, session = %session_id, "daemon delete_session failed");
+                        }
+                    });
                 }
                 Effect::RequestDaemonSessionSnapshot { pane, session_id } => {
                     let Some(client) = self.client.clone() else {

@@ -102,7 +102,7 @@
    - `src/daemon/discovery.rs`（~320 行）：按 `db_path` 哈希定位 `service.json` 与 `daemon.lock`、进程存活探测、`binary_fingerprint()` 计算、`discover()` / `ensure_daemon()`（双启互斥 + 版本漂移判断）。
    - `src/daemon/bus.rs`（~260 行）：单调 `event_seq: AtomicU64`、`EventFeed`（对齐 `opencode-v2/packages/server/src/event-feed.ts`，per-client `mpsc::Sender` 容量 4096，溢出立即断连触发客户端重连水合）。
    - `src/daemon/live_state.rs`（~420 行）：`LiveTurnBuffer`（在途 assistant 消息的实时 `parts`/`tools`/`loading`/`usage`/`subagents` 内存投影），供新挂载终端拉取 `GET /api/sessions/:id/snapshot` 零丢失还原中途中继流。
-   - `src/daemon/coordinator.rs`（~550 行）+ `src/daemon/coordinator/turn.rs`（~450 行）+ `src/daemon/coordinator/attention.rs`（~320 行）：按 `session_id` 编排 Native/Hybrid 轮次驱动、工具回调、原子仲裁 `ask`/沙箱审批、`steer` 注入、compact、改名/删除/收藏写库与事件广播。
+   - `src/daemon/coordinator.rs`（~836 行）+ `src/daemon/coordinator/engine.rs`（~635 行）：按 `session_id` 编排 Native/Hybrid 轮次驱动、工具回调、原子仲裁 `ask`/沙箱审批、`steer` 注入、改名/删除/收藏写库与事件广播。
    - `src/daemon/server.rs`（~480 行）+ `src/daemon/server/routes.rs`（~420 行）：基于 `tokio::net::TcpListener`（`127.0.0.1:0`）的轻量 HTTP/1.1 + SSE 服务器、Bearer Token 校验、15s `: heartbeat\n\n` 心跳、活跃连接计数与 120s 空闲退出的监管循环。
    - `src/daemon/client.rs`（~420 行）：TUI 侧 `DaemonClient`（基于 `reqwest`，支持自动 follow 重连、鉴权 header、RPC 封装）。
    - `src/daemon/sse.rs`（~320 行）：TUI 侧后台 SSE 订阅任务（45s 空闲看门狗、1s 退避重连、10ms 批次合并相邻 `PartDelta`、`server.connected` 触发无竞态水合）。
@@ -605,27 +605,27 @@ impl Database {
 ↑↓ select · ↵ open · ^c copy · ⇧↵ edit · esc close
 ```
 
-**改造后（宽屏完整版：分组头 + 固定槽位 + 无括号定宽对齐）**：
+**改造后（宽屏完整版：分组头 + 左侧单状态槽 + 右侧仅显示收藏星标与相对时间，移除 `Native` / `Hybrid` 标签）**：
 ```text
 ── Resume ──────────────────────────────────────────────────────────────
   Favorites
-❯ ⠋ ★ Fix auth token refresh                        Hybrid     2m ago
-    ★ Refactor database migration                   Native     1d ago
+❯ ⠋ Fix auth token refresh                                    ★   2m ago
+    Refactor database migration                               ★   1d ago
   Recent
-    ! Run deployment checks                         Native   just now
-    ? Plan schema migration                         Native     4m ago
-    ● Current active session                        Native    15m ago
-      Old session title                             Native 2026-11-28
+    ! Run deployment checks                                     just now
+    ? Plan schema migration                                       4m ago
+    ● Current active session                                     15m ago
+      Old session title                                       2026-11-28
 
 ↑↓ select · ↵ open · ^f fav · ^c copy · ⇧↵ edit · esc close
 ```
 
 **窄屏降级规则（保证标题永不被挤成空串）**：
-- 记行宽 `W = inner.width`，固定左侧列宽 `LEFT = 焦点(2) + 状态槽(2) + 星标槽(2) = 6`（无收藏能力如远端会话时 `星标槽 = 0`，`LEFT = 4`）。
-- 固定右侧列宽：`MODE_W = 6`（`Native` / `Hybrid`），`TIME_W = 10`（右对齐，最宽 `2026-11-28` = 10 字符），列间间隔 `GAP = 2`，最小标题宽 `MIN_TITLE_W = 8`：
-  1. 若 `W >= LEFT + MIN_TITLE_W + GAP + MODE_W + GAP + TIME_W`（即 `W >= 34`）：**完整展示**（标题 + `MODE` + `TIME`）。
-  2. 否则若 `W >= LEFT + MIN_TITLE_W + GAP + TIME_W`（即 `W >= 26`）：**隐藏模式列**，保留标题 + 右对齐 `TIME`。
-  3. 否则：**隐藏模式列与时间列**，全部剩余宽度给标题（与原版窄窗格保标题原则一致）。
+- 记行宽 `W = inner.width`，固定左侧列宽 `LEFT = 焦点(2) + 状态槽(2) = 4`。
+- 固定右侧列宽：星标列（`1` 列，仅本地支持收藏会话显示）、时间列 `TIME_W = 10`（右对齐，最宽 `2026-11-28` = 10 字符），列间间隔 `GAP = 2`，最小标题宽 `MIN_TITLE_W = 8`：
+  1. 若 `W >= LEFT + MIN_TITLE_W + GAP + 1 + GAP + TIME_W`（即 `W >= 27`）：**完整展示**（标题 + 右侧对齐 `★` + `TIME`）。
+  2. 否则若 `W >= LEFT + MIN_TITLE_W + GAP + 1`（即 `W >= 15`）：**隐藏时间列**，保留标题 + 右侧 `★`。
+  3. 否则：**隐藏星标列与时间列**，全部剩余宽度给标题（与原版窄窗格保标题原则一致）。
 
 ### 8.2 固定列字形、样式 Token 与单宽安全校验
 
@@ -639,15 +639,14 @@ impl Database {
 | 状态槽（2 列） | `SESSION_RUNNING_FRAMES`: `["⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"]` | 1 + 1 | `style::session_running_spinner()`（`Indexed(208)` 橙黄，与工具运行态同色系） | 优先级 3：Daemon 报告 `Running`（按 `loading_frame % 10` 每 100ms 旋转） |
 | 状态槽（2 列） | `AGENT_STATUS_DOT` (`"●"`) | 1 + 1 | `style::accent()`（Cyan + BOLD） | 优先级 4：当前窗格已绑定且空闲 |
 | 状态槽（2 列） | `"  "` | 2 | — | 默认空闲且非当前会话 |
-| 星标槽（2 列） | `SESSION_FAVORITE_STAR` (`"★"`)（注：`unicode-width 0.2` 下 `width() == 1`；单元测试加 `assert_eq!("★".width(), 1)` 硬守卫） | 1 + 1 | `style::session_favorite()`（Yellow / Gold，兼容明暗终端） | 已收藏显示 `★ `，未收藏留 2 空格（保持纵向严格对齐，鼠标点击该 2 列范围即可切换收藏） |
 | 标题列 | `entry.title` | 弹性 | 当前已绑定 `style::accent()`；其余 `style::text()` | 超宽用 `text::truncate_to_width` 截断 |
-| 模式列（6 列） | `Native` / `Hybrid`（左对齐补至 6 宽） | 6 | `style::muted()` | 仅本地会话；窄于 34 列自动隐藏 |
-| 时间列（10 列） | `just now` / `5m ago` / `2026-11-28`（右对齐补至 10 宽） | 10 | `style::muted()` | 窄于 26 列自动隐藏 |
+| 右侧星标列（1 列） | `SESSION_FAVORITE_STAR` (`"★"`)（注：`unicode-width 0.2` 下 `width() == 1`；单元测试加 `assert_eq!("★".width(), 1)` 硬守卫） | 1 | `style::session_favorite()`（Yellow / Gold，兼容明暗终端） | 已收藏显示 `★`，未收藏留 1 空格（纵向严格对齐，与 `session_row_star_hit_range` 同源命中） |
+| 右侧时间列（10 列） | `just now` / `5m ago` / `2026-11-28`（右对齐补至 10 宽） | 10 | `style::muted()` | 窄于 27 列自动隐藏；不再展示 `Native` / `Hybrid` 模式标签 |
 
 ### 8.3 分组模型与 `CommandItem::SessionRow` 关键代码骨架
 
 ```rust
-// src/ui/widgets/command_panel/items.rs — 新增专用结构化行变体（不破坏已有 Inline / Stacked）
+// src/ui/widgets/command_panel.rs — 专用结构化行变体（不破坏已有 Inline / Stacked）
 pub enum CommandItem<'a> {
     Inline {
         label: &'a str,
@@ -661,32 +660,40 @@ pub enum CommandItem<'a> {
         show_favorite_slot: bool,
         is_favorite: bool,
         label: &'a str,
-        mode: &'a str,
         time: &'a str,
     },
 }
 
 // src/ui/main_content/lx/slash_history.rs — 双向映射与星标命中检测
-pub struct HistoryPanelModel {
-    pub items: Vec<OwnedSessionRow>, // 含分组头（disabled = true）与会话行
+pub(super) struct HistoryPanelModel {
+    rows: Vec<OwnedHistoryRow>, // 含分组头（disabled = true）与会话行
     pub disabled: Vec<bool>,
     pub vis_to_filtered: Vec<Option<usize>>,
     pub filtered_to_vis: Vec<usize>,
     pub pin_first_header: bool,
+    pub show_favorite_slot: bool,
 }
 
-/// 判断鼠标点击坐标是否落在 `/resume` 某条会话的星标槽（`x` 落在 `[inner.x + 4, inner.x + 6)`）
-pub enum HistoryHit {
+/// 判断鼠标点击坐标是否落在 `/resume` 某条会话的右侧星标列（与 `session_row_star_hit_range` 同源）
+pub(crate) enum HistoryHit {
     ToggleFavorite(usize), // filtered 下标
     SelectSession(usize),  // filtered 下标
 }
 ```
 
-### 8.4 文案常量清单（全部英文，收口于 `src/ui/text/chat.rs`）
+### 8.4 文案常量清单（全部英文，收口于 `src/ui/text/chat.rs` 与 `src/ui/text.rs`）
 
 - `LX_HISTORY_SECTION_FAVORITES = "Favorites"`
 - `LX_HISTORY_SECTION_RECENT = "Recent"`
 - `LX_HISTORY_PANEL_FOOTER = "↑↓ select · ↵ open · ^f fav · ^c copy · ⇧↵ edit · esc close"`（严格符合 `ui::text::tests` 禁止 `ctrl`/`shift`/`enter` 全拼的正则断言）
+- `LX_HISTORY_PANEL_FOOTER_REMOTE = "↑↓ select · ↵ open · ^c copy · ⇧↵ edit · esc close"`（AiWeb 远端会话隐藏 `^f fav`）
+- `LX_DAEMON_VERSION_DRIFT_TOAST = "Connected to previous daemon version; will upgrade when active tasks finish"`
+- `daemon_attention_approval_toast(title)` / `daemon_attention_input_toast(title)`（窗格内英文提醒构造器）
+
+### 8.5 `/clear`（`/new`）非中断策略与验收索引
+
+- `/clear`（别名 `/new`）在 Native / Hybrid 会话流式输出期间执行时，与 `/resume` 一致仅解绑当前窗格视图并复位 `RequestState::Idle`，绝不发送 `CancelChatStream` / `CancelChatCommit`；只有显式 `Esc` 中断才会停止 Daemon 中运行中的轮次。
+- 端到端实机验证报告见 `docs/feature/lx-daemon-session-sync-and-resume-redesign/verification.md`（12/12 PASS）及集成测试 `tests/lx_daemon_sync_and_resume_verify.rs`，代码审查与修复清单见 `docs/feature/lx-daemon-session-sync-and-resume-redesign/review.md`。
 - `LX_HISTORY_PANEL_FOOTER_REMOTE = "↑↓ select · ↵ open · ^c copy · ⇧↵ edit · esc close"`（远端 `AiWeb`/`OpenClaw` 不展示 `^f fav`）
 - `LX_DAEMON_ATTENTION_APPROVAL_TOAST = "Session \"{title}\" needs approval"`
 - `LX_DAEMON_ATTENTION_INPUT_TOAST = "Session \"{title}\" needs input"`

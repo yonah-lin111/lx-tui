@@ -27,9 +27,6 @@ const SEARCHING_WEB_PREFIX: &str = "Searching the web: ";
 /// `/resume` 分组头文案（复用 `/model` 分组头样式）。
 pub const LX_HISTORY_SECTION_FAVORITES: &str = "Favorites";
 pub const LX_HISTORY_SECTION_RECENT: &str = "Recent";
-/// `/resume` 本地会话底边快捷键提示（含 `^f fav`；严格使用按键符号）。
-pub const LX_HISTORY_PANEL_FOOTER_LOCAL: &str =
-    "↑↓ select · ↵ open · ^f fav · ^c copy · ⇧↵ edit · esc close";
 /// `/resume` 远端会话（AiWeb）底边快捷键提示（无收藏快捷键）。
 pub const LX_HISTORY_PANEL_FOOTER_REMOTE: &str =
     "↑↓ select · ↵ open · ^c copy · ⇧↵ edit · esc close";

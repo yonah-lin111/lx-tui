@@ -101,6 +101,12 @@ pub fn is_process_alive(pid: u32) -> bool {
     }
     #[cfg(unix)]
     {
+        let Ok(pid) = i32::try_from(pid) else {
+            return false;
+        };
+        if pid <= 0 {
+            return false;
+        }
         // SAFETY: `kill(pid, 0)` 仅做存在性与权限检测，不发送信号。
         let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
         if rc == 0 {

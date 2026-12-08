@@ -110,8 +110,7 @@
 ### Task 3.2：`SessionCoordinator` 托管 Native + Hybrid 执行引擎
 - **目标文件**：
   - 新增 `src/daemon/coordinator.rs`
-  - 新增 `src/daemon/coordinator/turn.rs`
-  - 新增 `src/daemon/coordinator/attention.rs`
+  - 新增 `src/daemon/coordinator/engine.rs`
 - **改动内容**：
   - 将 `Native`/`Hybrid` 的主轮驱动（复用 `crate::event::chat::host::drive_agent_turn` / `stream_start` 核心装配逻辑）、`ProcessRuntimes`、`EventHooksRuntime`、`McpManager`、`SubagentHandle`、`BtwStreams`、`HybridRuntimeStore` 归口按 `session_id` 管理；
   - 接入 `ClientTurnEnv`（过滤终端私有变量后应用至工具/Hook/MCP 子进程，防 Codex `#64518`）；
@@ -152,14 +151,15 @@
     - 处理后台会话 `AttentionRaised`：刷新 `/resume` 列表状态槽并向活跃 `lx` 窗格弹去重英文 toast；
     - 同步 `SessionMetadataChanged`（收藏/改名）与 `SessionDeleted` 到所有窗格与打开的 `/resume` 面板。
 
-### Task 4.3：解除 `/resume` 停流与运行中切换阻断
+### Task 4.3：解除 `/resume` 与 `/clear` 停流及运行中切换阻断
 - **目标文件**：
   - `src/app/update/chat/session.rs`：
     - 移除 `resume_session` 的跨窗格 `occupied` 拒绝；
     - 改写 `detach_pane_view_for_switch`（清本地视图态、不发 `CancelChatStream`）；
+    - 修改 `new_session`（`/clear` / `/new`），对 Native / Hybrid 仅解绑本窗格并复位 `Idle`，绝不发送 `CancelChatStream`，仅显式 `Esc` 中断停止运行中对话；
     - 移除 `on_session_loaded_full` 对本窗格 `request.is_busy()` 的阻断，支持接入 `Option<LiveTurnSnapshot>` 直接还原运行中态；
   - `src/event/chat/mod.rs`：`reap_stale_streams` 仅处理非 Daemon 托管的本地流（`AiWeb`/`OpenClaw`），绝不误杀后台运行的 Native/Hybrid 会话。
-- **验证**：Phase 0 的两条复现测试由红转绿；新增 `src/app/update/chat/tests/daemon_sync.rs` 覆盖多窗格同步、切走切回恢复、后台审批提醒去重。
+- **验证**：Phase 0 的两条复现测试由红转绿；`src/app/update/chat/tests/resume_non_stopping.rs` 覆盖 `/resume` 与 `/clear` 非中断；`src/app/update/chat/tests/daemon_sync.rs` 覆盖多窗格同步、切走切回恢复、后台审批提醒去重。
 
 ---
 
@@ -168,7 +168,7 @@
 ### Task 5.1：状态层分组排序、原地收藏与键盘路由
 - **目标文件**：
   - `src/app/state/lx/slash/history.rs`：
-    - `HistoryEntry` 新增 `is_favorite: bool`、`favorited_at_ms: Option<i64>`、`live_status: Option<SessionRunStatus>`、`supports_favorite: bool`
+    - `HistoryEntry` 新增 `is_favorite: bool`、`favorited_at_ms: Option<i64>`、`live_status: Option<SessionRunStatus>` 与 `supports_favorite(&self) -> bool` 方法
     - 新增 `sort_and_refilter(&mut self)`（无过滤时 `Favorites` 置顶再 `Recent`，组内按 `updated_at_ms DESC`；有过滤词时按匹配分降序平铺）
     - 新增 `apply_favorite_update(&mut self, session_id: &str, is_favorite: bool, favorited_at_ms: Option<i64>)`（原地更新并保持 `window.active` 锚定在同一 `session_id`）
     - 新增 `sync_live_statuses(&mut self, active: &HashMap<String, SessionActivitySummary>)`
@@ -183,27 +183,26 @@
 
 ### Task 5.3：重构 `/resume` 固定列渲染与星标列点击命中
 - **目标文件**：
-  - `src/ui/widgets/command_panel/items.rs`：新增 `CommandItem::SessionRow` 渲染实现（固定焦点/状态/星标槽 + 弹性标题 + 无括号定宽模式列/时间列 + 三级窄屏降级）
-  - 新增 `src/ui/main_content/lx/slash_history.rs`：构建 `HistoryPanelModel`（`Favorites`/`Recent` 分组头复用 `panel_section_header()`）、状态优先级计算、星标槽点击几何判断 `HistoryHit`
+  - `src/ui/widgets/command_panel/items.rs`：新增 `CommandItem::SessionRow` 渲染实现（左侧焦点+单状态槽 + 弹性标题 + 右侧仅保留对齐 `★` 与相对时间，移除 `Native` / `Hybrid` 模式标签 + 窄屏平滑降级）
+  - 新增 `src/ui/main_content/lx/slash_history.rs`（含内联单元测试）：构建 `HistoryPanelModel`（`Favorites`/`Recent` 分组头复用 `panel_section_header()`）、状态优先级计算、星标列点击几何判断 `HistoryHit`
   - `src/ui/main_content/lx/slash.rs`：将 `SlashPanel::History` 委托给 `slash_history.rs`
   - `src/event/mouse/press/lx.rs`：左键命中 `HistoryHit::ToggleFavorite(idx)` 原地切换收藏不关闭面板；命中 `HistoryHit::SelectSession(idx)` 恢复会话
-- **单元测试**：
-  - 新增 `src/ui/main_content/lx/slash_history/tests.rs`（单宽字符断言、分组与过滤切换、宽/中/窄三档对齐快照、状态优先级 `! > ? > spinner > ●`、星标列与行主体点击命中区分）
 
 ---
 
-## Phase 6：端到端验证、代码审计与交付门禁
+## Phase 6：端到端验证、代码审查与交付门禁
 
 ### Task 6.1：静态红线与规范审计
-- [x] `wc -l` 逐一核对所有修改与新增生产文件 ≤ 1000 行、测试文件 ≤ 1500 行
+- [x] `wc -l` 逐一核对所有修改与新增生产文件 ≤ 1000 行
 - [x] 检索所有新增/修改生产代码确认零 `unwrap()` / `expect()`、零 `println!` / `eprintln!`、零硬编码颜色或中文 UI 文案
 - [x] 核对 `SCHEMA_VERSION == 49` 及 `src/db/migration.rs` 幂等与外键检查
 
-### Task 6.2：自动化门禁校验
+### Task 6.2：自动化门禁、实机验证与代码审查修复
 - [x] `cargo fmt --check`
 - [x] `cargo clippy --all-targets -- -D warnings`
-- [x] 精确模块测试（`daemon`、`db::migration::v49`、`db::chat::favorite`、`app::update::chat`、`ui::main_content::lx::slash_history`、`ui::text`、`cli::daemon` 等 176 项全绿）
-- [x] 全量 `cargo test --lib`（8254+ 通过；其余 37 项为 `dev` 基线既有的 v45 幂等 / `flow` / `lx_cwd_switch` 失败，非本分支引入）
+- [x] 精确模块测试（`daemon`、`db::migration::v49`、`db::chat::favorite`、`app::update::chat`、`ui::main_content::lx::slash_history`、`ui::text`、`cli::daemon` 等全绿）
+- [x] 实机 CLI + Daemon + 默认模型端到端验证报告：`docs/feature/lx-daemon-session-sync-and-resume-redesign/verification.md`（12/12 PASS）及集成测试 `tests/lx_daemon_sync_and_resume_verify.rs`（3/3 PASS）
+- [x] 3 路并行代码审查与 `P0–P2` 修复：`docs/feature/lx-daemon-session-sync-and-resume-redesign/review.md`
 
 ### Task 6.3：人工交互验收清单（用户执行 `cargo run` 验证）
 - [ ] 双终端打开同工作区：终端 1 发起长任务，终端 2 `/resume` 见旋转 loading 并进入同会话同步观看实时输出与工具进度

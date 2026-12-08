@@ -30,6 +30,7 @@ struct ParsedRequest {
 struct JsonResponse {
     status: u16,
     body: String,
+    trigger_shutdown: bool,
 }
 
 impl JsonResponse {
@@ -37,6 +38,7 @@ impl JsonResponse {
         Self {
             status: 200,
             body: serde_json::to_string(val).unwrap_or_else(|_| "{}".into()),
+            trigger_shutdown: false,
         }
     }
 
@@ -44,6 +46,7 @@ impl JsonResponse {
         Self {
             status,
             body: serde_json::json!({ "error": msg }).to_string(),
+            trigger_shutdown: false,
         }
     }
 }
@@ -75,7 +78,12 @@ pub(super) async fn handle_connection(
     }
 
     let resp = dispatch_rest(&req, &ctx).await;
-    write_json(&mut stream, resp).await
+    let trigger_shutdown = resp.trigger_shutdown;
+    let res = write_json(&mut stream, resp).await;
+    if trigger_shutdown {
+        let _ = ctx.shutdown_tx.send(true);
+    }
+    res
 }
 
 async fn serve_sse(
@@ -233,13 +241,17 @@ async fn dispatch_rest(req: &ParsedRequest, ctx: &ServerContext) -> JsonResponse
             let payload: ShutdownRequest = if req.body.is_empty() {
                 ShutdownRequest::default()
             } else {
-                serde_json::from_slice(&req.body).unwrap_or_default()
+                match serde_json::from_slice(&req.body) {
+                    Ok(v) => v,
+                    Err(e) => return JsonResponse::err(400, &format!("invalid json: {e}")),
+                }
             };
             if payload.only_if_idle && !ctx.coordinator.is_work_idle() {
                 return JsonResponse::err(409, "daemon has active tasks");
             }
-            let _ = ctx.shutdown_tx.send(true);
-            JsonResponse::ok(&serde_json::json!({ "shutting_down": true }))
+            let mut resp = JsonResponse::ok(&serde_json::json!({ "shutting_down": true }));
+            resp.trigger_shutdown = true;
+            resp
         }
         _ => JsonResponse::err(404, "not found"),
     }
@@ -280,7 +292,10 @@ async fn read_http_request(stream: &mut TcpStream) -> std::io::Result<Option<Par
         for line in lines {
             if let Some((k, v)) = line.split_once(':') {
                 if k.eq_ignore_ascii_case("content-length") {
-                    content_length = v.trim().parse().unwrap_or(0);
+                    let Ok(parsed) = v.trim().parse::<usize>() else {
+                        return Ok(None);
+                    };
+                    content_length = parsed;
                 } else if k.eq_ignore_ascii_case("authorization") {
                     auth_header = Some(v.trim().to_string());
                 }

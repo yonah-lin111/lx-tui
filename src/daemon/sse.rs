@@ -149,6 +149,7 @@ pub fn spawn_sse_subscriber(
                 Ok(r) if r.status().is_success() => r,
                 Ok(r) => {
                     let reason = format!("SSE HTTP {}", r.status());
+                    client.invalidate_service();
                     let _ = tx.send(DaemonClientEvent::Disconnected { reason });
                     if sleep_or_stop(RECONNECT_DELAY, &mut stop_rx).await {
                         break;
@@ -156,6 +157,7 @@ pub fn spawn_sse_subscriber(
                     continue;
                 }
                 Err(err) => {
+                    client.invalidate_service();
                     let _ = tx.send(DaemonClientEvent::Disconnected {
                         reason: err.to_string(),
                     });
@@ -167,9 +169,11 @@ pub fn spawn_sse_subscriber(
             };
 
             let mut stream = resp.bytes_stream();
-            let mut line_buf = String::new();
+            // 按原始字节缓冲直到完整 `\n`，避免跨 TCP chunk 的多字节 UTF-8（中文/Emoji）被拆坏。
+            let mut line_buf: Vec<u8> = Vec::new();
             let mut batch: Vec<EventEnvelope> = Vec::new();
             let mut hydrated = false;
+            let mut hydrated_seq: u64 = 0;
             let mut pending_until_hydrated: Vec<EventEnvelope> = Vec::new();
             let mut flush_tick = tokio::time::interval(BATCH_FLUSH_INTERVAL);
             flush_tick.tick().await;
@@ -193,22 +197,29 @@ pub fn spawn_sse_subscriber(
                         let bytes = match chunk {
                             Ok(Some(Ok(b))) => b,
                             Ok(Some(Err(err))) => {
+                                client.invalidate_service();
                                 let _ = tx.send(DaemonClientEvent::Disconnected { reason: err.to_string() });
                                 break;
                             }
                             Ok(None) => {
+                                client.invalidate_service();
                                 let _ = tx.send(DaemonClientEvent::Disconnected { reason: "SSE stream closed".into() });
                                 break;
                             }
                             Err(_) => {
+                                client.invalidate_service();
                                 let _ = tx.send(DaemonClientEvent::Disconnected { reason: "SSE idle watchdog timeout".into() });
                                 break;
                             }
                         };
-                        line_buf.push_str(&String::from_utf8_lossy(&bytes));
-                        while let Some(pos) = line_buf.find('\n') {
-                            let line = line_buf[..pos].trim_end_matches('\r').to_string();
-                            line_buf.drain(..=pos);
+                        line_buf.extend_from_slice(&bytes);
+                        while let Some(pos) = line_buf.iter().position(|&b| b == b'\n') {
+                            let raw_line: Vec<u8> = line_buf.drain(..=pos).collect();
+                            let trimmed = raw_line
+                                .strip_suffix(b"\n")
+                                .unwrap_or(&raw_line);
+                            let trimmed = trimmed.strip_suffix(b"\r").unwrap_or(trimmed);
+                            let line = String::from_utf8_lossy(trimmed);
                             if line.is_empty() || line.starts_with(':') {
                                 continue;
                             }
@@ -220,6 +231,7 @@ pub fn spawn_sse_subscriber(
                                 match client.active_sessions().await {
                                     Ok(active) => {
                                         let snap_seq = active.seq;
+                                        hydrated_seq = snap_seq;
                                         let _ = tx.send(DaemonClientEvent::Connected {
                                             version_drift,
                                             active,
@@ -234,13 +246,14 @@ pub fn spawn_sse_subscriber(
                                         hydrated = true;
                                     }
                                     Err(err) => {
+                                        client.invalidate_service();
                                         let _ = tx.send(DaemonClientEvent::Disconnected { reason: err });
                                         break;
                                     }
                                 }
                             } else if !hydrated {
                                 pending_until_hydrated.push(env);
-                            } else {
+                            } else if env.seq > hydrated_seq {
                                 batch.push(env);
                             }
                         }

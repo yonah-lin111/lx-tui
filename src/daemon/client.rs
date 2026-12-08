@@ -59,6 +59,13 @@ impl DaemonClient {
         self.current.read().ok().and_then(|g| g.clone())
     }
 
+    /// 清空已缓存的 `ServiceInfo`，迫使下一次 RPC 或 SSE 重连重新发现/拉起 Daemon。
+    pub fn invalidate_service(&self) {
+        if let Ok(mut guard) = self.current.write() {
+            *guard = None;
+        }
+    }
+
     /// 确保连接到健康 Daemon，必要时自动拉起并缓存最新 `ServiceInfo`。
     pub async fn ensure_connected(&self) -> Result<EnsureOutcome, String> {
         let outcome = ensure_daemon(&self.http, &self.db_path).await?;
@@ -77,14 +84,23 @@ impl DaemonClient {
     pub async fn active_sessions(&self) -> Result<ActiveSessionsResponse, String> {
         let info = self.resolve_service().await?;
         let url = format!("{}/api/sessions/active", base_url(&info));
-        let resp = self
+        let resp = match self
             .http
             .get(&url)
             .bearer_auth(&info.token)
             .timeout(RPC_TIMEOUT)
             .send()
             .await
-            .map_err(|e| format!("active_sessions failed: {e}"))?;
+        {
+            Ok(r) => r,
+            Err(e) => {
+                self.invalidate_service();
+                return Err(format!("active_sessions failed: {e}"));
+            }
+        };
+        if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+            self.invalidate_service();
+        }
         parse_json_response(resp).await
     }
 
