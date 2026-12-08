@@ -218,6 +218,12 @@ pub(crate) fn handle_key_event(
                 *dirty = true;
                 return;
             }
+            if matches!(state.overlay, Some(Overlay::LxInventory(_))) {
+                if super::overlay::handle_inventory_key(state, geometry.screen, key) {
+                    *dirty = true;
+                }
+                return;
+            }
             let was_menu = matches!(state.overlay, Some(Overlay::Menu(_)));
             let was_new_agent = matches!(state.overlay, Some(Overlay::NewAgent(_)));
             let was_bind_session = matches!(

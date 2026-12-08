@@ -29,6 +29,13 @@ pub struct OpenClawGuideHit {
     pub action: OpenClawGuideAction,
 }
 
+/// 首页资源计数段命中矩形（`AGENTS.md` / `mcp` / `skills`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InventoryHit {
+    pub kind: crate::app::overlay::LxInventoryKind,
+    pub rect: Rect,
+}
+
 /// 图标像素画尺寸（列 × 像素行 = 单元格行 × 2）。
 pub(crate) const LOGO_WIDTH: u16 = 20;
 pub(crate) const LOGO_ROWS: u16 = 7;
@@ -185,35 +192,64 @@ fn pixel_glyph(top: char, bottom: char) -> Option<(char, Style)> {
 
 /// 首页资源计数：`1 AGENTS.md · 4 mcp · 3 skills`；失败追加 `1 error`。
 /// 窄窗格容不下全段时优先省略左侧 `AGENTS.md`，保留核心 `mcp · skills`。
+///
+/// 与 [`layout_inventory`] 共用唯一布局口径，保证绘制与鼠标命中完全一致。
 pub(super) fn draw_inventory(grid: &mut Grid, rect: Rect, counts: StartupCounts) {
-    if rect.width == 0 {
-        return;
+    let (placed, _) = layout_inventory(rect, counts);
+    for (x, value, value_style) in placed {
+        grid.put(x, rect.y, &value, value_style);
     }
-    let sep = (format!(" {} ", text::LX_ENTRY_SEPARATOR), style::muted());
+}
+
+/// 同源计算 `AGENTS.md · mcp · skills` 渲染段与命中矩形，确保绘制与点击完全一致。
+pub(super) fn layout_inventory(
+    rect: Rect,
+    counts: StartupCounts,
+) -> (Vec<(u16, String, Style)>, Vec<InventoryHit>) {
+    use crate::app::overlay::LxInventoryKind;
+
+    if rect.width == 0 || rect.height == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let sep = (
+        format!(" {} ", text::LX_ENTRY_SEPARATOR),
+        style::muted(),
+        None,
+    );
     let agents_md = (
         format!("{} {}", counts.agents_md, text::LX_HOME_AGENTS_MD),
         style::chat_agents_md(),
+        Some(LxInventoryKind::AgentsMd),
     );
-    let mcp = inventory_parts(counts.mcp, text::LX_HOME_MCP, style::chat_tool_verb());
+    let mcp = inventory_parts(
+        counts.mcp,
+        text::LX_HOME_MCP,
+        style::chat_tool_verb(),
+        LxInventoryKind::Mcp,
+    );
     let skills = inventory_parts(
         counts.skills,
         text::LX_HOME_SKILLS,
         style::chat_tool_param(),
+        LxInventoryKind::Skills,
     );
-    let mut core_segments: Vec<(String, Style)> = mcp;
+    let mut core_segments: Vec<(String, Style, Option<LxInventoryKind>)> = mcp;
     core_segments.push(sep.clone());
     core_segments.extend(skills);
 
-    let mut full_segments: Vec<(String, Style)> = vec![agents_md, sep];
+    let mut full_segments: Vec<(String, Style, Option<LxInventoryKind>)> = vec![agents_md, sep];
     full_segments.extend(core_segments.iter().cloned());
 
-    let full_width: usize = full_segments.iter().map(|(value, _)| value.width()).sum();
+    let full_width: usize = full_segments
+        .iter()
+        .map(|(value, _, _)| value.width())
+        .sum();
     let segments = if full_width <= usize::from(rect.width) {
         full_segments
     } else {
         core_segments
     };
-    let width: usize = segments.iter().map(|(value, _)| value.width()).sum();
+    let width: usize = segments.iter().map(|(value, _, _)| value.width()).sum();
     let width = u16::try_from(width).unwrap_or(u16::MAX);
     // 放得下时居中绘制；极窄超宽时从左起按剩余列宽截断。
     let mut x = if width > rect.width {
@@ -222,7 +258,11 @@ pub(super) fn draw_inventory(grid: &mut Grid, rect: Rect, counts: StartupCounts)
         rect.x + rect.width.saturating_sub(width) / 2
     };
     let mut remaining = usize::from(rect.width);
-    for (value, value_style) in segments {
+    let mut placed = Vec::with_capacity(segments.len());
+    let mut hits = Vec::with_capacity(3);
+    let mut active_hit: Option<(LxInventoryKind, u16, u16)> = None;
+
+    for (value, value_style, kind) in segments {
         if remaining == 0 {
             break;
         }
@@ -230,23 +270,71 @@ pub(super) fn draw_inventory(grid: &mut Grid, rect: Rect, counts: StartupCounts)
         if value.is_empty() {
             break;
         }
-        grid.put(x, rect.y, &value, value_style);
         let used = value.width().min(remaining);
-        x = x.saturating_add(u16::try_from(used).unwrap_or(u16::MAX));
+        let used_u16 = u16::try_from(used).unwrap_or(u16::MAX);
+        match (active_hit, kind) {
+            (Some((cur_kind, start_x, cur_w)), Some(next_kind))
+                if cur_kind == next_kind && start_x.saturating_add(cur_w) == x =>
+            {
+                active_hit = Some((cur_kind, start_x, cur_w.saturating_add(used_u16)));
+            }
+            (prev, Some(next_kind)) => {
+                if let Some((prev_kind, start_x, cur_w)) = prev
+                    && cur_w > 0
+                {
+                    hits.push(InventoryHit {
+                        kind: prev_kind,
+                        rect: Rect::new(start_x, rect.y, cur_w, 1),
+                    });
+                }
+                active_hit = Some((next_kind, x, used_u16));
+            }
+            (prev, None) => {
+                if let Some((prev_kind, start_x, cur_w)) = prev
+                    && cur_w > 0
+                {
+                    hits.push(InventoryHit {
+                        kind: prev_kind,
+                        rect: Rect::new(start_x, rect.y, cur_w, 1),
+                    });
+                }
+                active_hit = None;
+            }
+        }
+        placed.push((x, value, value_style));
+        x = x.saturating_add(used_u16);
         remaining = remaining.saturating_sub(used);
     }
+    if let Some((prev_kind, start_x, cur_w)) = active_hit
+        && cur_w > 0
+    {
+        hits.push(InventoryHit {
+            kind: prev_kind,
+            rect: Rect::new(start_x, rect.y, cur_w, 1),
+        });
+    }
+    (placed, hits)
 }
 
-fn inventory_parts(count: StartupCount, label: &str, color: Style) -> Vec<(String, Style)> {
-    let mut parts = vec![(format!("{} {label}", count.ready), color)];
+fn inventory_parts(
+    count: StartupCount,
+    label: &str,
+    color: Style,
+    kind: crate::app::overlay::LxInventoryKind,
+) -> Vec<(String, Style, Option<crate::app::overlay::LxInventoryKind>)> {
+    let mut parts = vec![(format!("{} {label}", count.ready), color, Some(kind))];
     if count.errors > 0 {
         let label = if count.errors == 1 {
             text::LX_HOME_ERROR
         } else {
             text::LX_HOME_ERRORS
         };
-        parts.push((" ".to_string(), style::muted()));
-        parts.push((format!("{} {label}", count.errors), style::agent_fail()));
+        parts.push((" ".to_string(), style::muted(), Some(kind)));
+        parts.push((
+            format!("{} {label}", count.errors),
+            style::agent_fail(),
+            Some(kind),
+        ));
     }
     parts
 }
@@ -749,3 +837,6 @@ pub(super) fn draw_openclaw_guide(
 
     hits
 }
+
+#[cfg(test)]
+mod tests;

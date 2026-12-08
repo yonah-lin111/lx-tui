@@ -16,39 +16,39 @@
 ## Phase 1：需求一 —— `lx` 首页资源模态弹窗与公共资源管理器定位
 
 ### 1.1 补全 `AGENTS.md` 与 `MCP` 文件路径数据源
-- [ ] 修改 `src/app/state.rs` 与 `src/event/inventory.rs`：
+- [x] 修改 `src/app/state.rs` 与 `src/event/inventory.rs`：
   - 新增 `AgentsMdSourceEntry { path: PathBuf, is_global: bool }`，在 `AppState` 新增 `agents_md_sources: BTreeMap<Option<PathBuf>, Vec<AgentsMdSourceEntry>>`，`refresh_agents_md` 保留 `LoadedInstructions` 中的 `global_source` 与 `project_sources` 路径而不再丢弃；
-- [ ] 修改 `src/app/state/lx/mcp.rs` 与 `src/event/inventory.rs`：
+- [x] 修改 `src/app/state/lx/mcp.rs` 与 `src/event/inventory.rs`：
   - `McpCatalogEntry` 新增 `pub scope: McpScope` 与 `pub config_path: PathBuf`；
   - `sync_mcp_catalog_for_root` 根据 `EffectiveServer::scope` 填入 `user_mcp_path()` 或 `project_mcp_path(project_root)`。
 
 ### 1.2 首页命中矩形与公共 `Ctrl + 左键` 判定抽取
-- [ ] 修改 `src/ui/main_content/lx/brand.rs` 与 `src/ui/main_content/lx.rs`：
+- [x] 修改 `src/ui/main_content/lx/brand.rs` 与 `src/ui/main_content/lx.rs`：
   - 新增 `InventoryHit { kind: LxInventoryKind, rect: Rect }` 与 `layout_inventory(...)`，让 `draw_inventory` 与新增的 `inventory_hit(...)` 严格同源；
-- [ ] 修改 `src/event/mouse/press/mod.rs`（或 `src/event/mouse/mod.rs`）与 `src/event/mouse/press/lx.rs`：
+- [x] 修改 `src/event/mouse/press/mod.rs`（或 `src/event/mouse/mod.rs`）与 `src/event/mouse/press/lx.rs`：
   - 抽取公共 `pub(crate) fn is_ctrl_primary_click(mouse: &MouseEvent) -> bool`（统一兼容 `MouseButton::Left + CONTROL` 与 macOS `MouseButton::Right + CONTROL`）；
   - 历史卡片 `CardTarget` 立即打开逻辑复用 `is_ctrl_primary_click`；
   - `lx` 首页左键点击命中 `inventory_hit` 时构造并打开对应的 `Overlay::LxInventory`。
 
 ### 1.3 独立居中模态弹窗（状态、渲染与交互）
-- [ ] 新增 `src/app/overlay/lx_inventory.rs` 并接入 `src/app/overlay/mod.rs`：
+- [x] 新增 `src/app/overlay/lx_inventory.rs` 并接入 `src/app/overlay/mod.rs`：
   - 定义 `LxInventoryKind`（`AgentsMd` / `Mcp` / `Skills`）、`LxInventoryItem`、`LxInventoryOverlay`；
   - 实现 `pane_badge_for(state, pane) -> Option<String>`（多窗格时计算 `[Tn Pm]`，复用左侧 `Agents` 列表的 1-based Tab 与 BSP 窗格序；单窗格/独立 `lx` 省略）；
   - 实现从 `AppState` + `pane` 构造三类列表项的纯函数 `build_lx_inventory_items`。
-- [ ] 新增 `src/ui/overlay/lx_inventory.rs` 并接入 `src/ui/overlay.rs`：
+- [x] 新增 `src/ui/overlay/lx_inventory.rs` 并接入 `src/ui/overlay.rs`：
   - 居中模态弹窗清底统一走 `ui/widgets/clear.rs`、透明底；
   - 标题行显示资源名 + 可选 `[Tn Pm]`，内容区双行展示条目（名称 + 作用域/状态 + 路径/详情）配独立滚动条，底部展示英文快捷键栏 `[↑↓ select] [ctrl+click / o reveal] [esc close]`；
   - 提供 `row_at(screen, overlay, col, row) -> Option<usize>` 纯函数命中计算。
-- [ ] 新增 `src/event/overlay/inventory.rs` 并接入 `src/event/overlay/mod.rs`、`src/event/mouse/press.rs`：
+- [x] 新增 `src/event/overlay/inventory.rs` 并接入 `src/event/overlay/mod.rs`、`src/event/mouse/press.rs`：
   - 支持 `↑`/`↓`/`j`/`k`、`PageUp`/`PageDown`、`Esc`、`o`/`Enter`（定位当前选中项）、滚轮滚动、普通左键选中、`Ctrl + 左键`（含 macOS `Ctrl + 右键`）派发 `Effect::RevealInFileManager { path }`；
   - 路径缺失时经 `show_toast_at` 弹出全局 Warning Toast（弹窗不关闭）。
 
 ### 1.4 Phase 1 测试与验证
-- [ ] 新增单元测试：
+- [x] 新增单元测试：
   - `src/ui/main_content/lx/brand.rs`（子测试）：验证宽/窄宽度下 `layout_inventory` 三段命中坐标与截断一致；
   - `src/app/overlay/lx_inventory/tests.rs`：验证 `AgentsMd` / `Mcp` / `Skills` 列表构造、路径提取与单/多窗格 `[Tn Pm]` 徽标；
   - `src/event/overlay/inventory/tests.rs`：验证普通点击选中、`Ctrl+左键` 与 macOS `Ctrl+右键` 派发 `Effect::RevealInFileManager`、`Esc` 关闭。
-- [ ] 定向校验：`cargo test --lib -- lx_inventory brand overlay`
+- [x] 定向校验：`cargo test --lib -- lx_inventory brand overlay`
 
 ---
 

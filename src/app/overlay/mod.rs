@@ -3,6 +3,7 @@
 pub mod bind_session;
 pub mod bind_worktree;
 pub mod hook_review;
+pub mod lx_inventory;
 pub mod move_todo;
 mod new_agent;
 pub mod new_workspace;
@@ -18,6 +19,10 @@ use crate::tiling::PaneId;
 pub use bind_session::BindSessionDialog;
 pub use bind_worktree::{BindWorktreeDialog, BindWorktreeEntry};
 pub use hook_review::{HookReviewButton, HookReviewDialog, HookReviewItem};
+pub use lx_inventory::{
+    LX_INVENTORY_MAX_ITEMS, LxInventoryItem, LxInventoryKind, LxInventoryOverlay,
+    build_lx_inventory_items, pane_badge_for,
+};
 pub use move_todo::{MoveTodoDialog, MoveTodoMode, MoveTodoTarget};
 pub use new_agent::NewAgentDialog;
 pub use new_workspace::{NewWorkspace, NewWorkspaceRemoteRow, NewWorkspaceTab};
@@ -77,6 +82,8 @@ pub enum OverlayKind {
     HookReview,
     /// 主区域窗格：选择并连接已配置的远程 SSH 终端。
     RemoteConnect,
+    /// `lx` 首页资源弹窗（`AGENTS.md` / `MCP Servers` / `Skills`）。
+    LxInventory,
 }
 
 /// 浮层：同一时刻最多一个，由 `Option` 保证。
@@ -115,6 +122,8 @@ pub enum Overlay {
     HookReview(HookReviewDialog),
     /// 主区域窗格：选择并连接已配置的远程 SSH 终端。
     RemoteConnect(RemoteConnectDialog),
+    /// `lx` 首页资源弹窗（`AGENTS.md` / `MCP Servers` / `Skills`）。
+    LxInventory(LxInventoryOverlay),
 }
 
 impl Overlay {
@@ -143,6 +152,7 @@ impl Overlay {
             Self::OpenClawTasks(_) => OverlayKind::OpenClawTasks,
             Self::HookReview(_) => OverlayKind::HookReview,
             Self::RemoteConnect(_) => OverlayKind::RemoteConnect,
+            Self::LxInventory(_) => OverlayKind::LxInventory,
         }
     }
 

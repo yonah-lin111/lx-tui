@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use crossterm::event::{KeyModifiers, MouseEvent};
+use crossterm::event::MouseEvent;
 use ratatui::layout::Rect;
 
 use crate::app::overlay::Overlay;
@@ -319,6 +319,9 @@ pub(super) fn handle_lx_pane_mouse_down_left(
             mouse.row,
         )
     });
+    let inventory = state.pane_anywhere(pane).and_then(|target| {
+        ui::main_content::lx::inventory_hit(inner, &target.lx, mouse.column, mouse.row)
+    });
     let openclaw_guide = state.pane_anywhere(pane).and_then(|target| {
         ui::main_content::lx::openclaw_guide_hit(
             inner,
@@ -368,6 +371,9 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         update::clear_lx_selection(state);
     } else if let Some(entry) = entry {
         update::set_lx_entry(state, pane, entry);
+        update::clear_lx_selection(state);
+    } else if let Some(kind) = inventory {
+        update::open_lx_inventory_modal(state, pane, kind);
         update::clear_lx_selection(state);
     } else if let Some(action) = openclaw_guide {
         match action {
@@ -488,7 +494,7 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         // `lx_card_press`），必须先开始选区再写 `lx_card_press`。
         if let Some(card) = target {
             state.selection_click = None;
-            if mouse.modifiers.contains(KeyModifiers::CONTROL) && is_immediate_open_card(&card) {
+            if super::super::is_ctrl_primary_click(mouse) && is_immediate_open_card(&card) {
                 apply_immediate_lx_open_card(state, pane, card);
             } else {
                 update::begin_lx_selection(state, pane, content_row, content_col);
@@ -539,7 +545,7 @@ pub(super) fn handle_lx_ctrl_right_click(
         rects,
         view,
     } = geometry;
-    if state.overlay.is_some() || !mouse.modifiers.contains(KeyModifiers::CONTROL) {
+    if state.overlay.is_some() || !super::super::is_ctrl_primary_click(mouse) {
         return false;
     }
     // 排除全局 Toast 与窗格内 lx Toast 覆盖区域，防止浮层穿透。

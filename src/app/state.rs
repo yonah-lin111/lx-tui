@@ -97,6 +97,13 @@ pub use workspace_history::{
     WorkspaceHistoryEntry, WorkspaceHistoryPanel, WorkspaceHistoryRow, WorkspaceMode,
 };
 
+/// 生效 AGENTS.md 文件来源条目（缓存路径与作用域，供首页资源弹窗展示与定位）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentsMdSourceEntry {
+    pub path: PathBuf,
+    pub is_global: bool,
+}
+
 /// 跨工作区打开 Todo 绑定 Prompt 页的待执行目标：工作区切换后树尚未载入时先登记，
 /// 由持久化 pump 在树载入后打开（避免菜单动作与惰性载入竞态）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -379,6 +386,8 @@ pub struct AppState {
     pub prompt_title_request_counter: u64,
     /// 按工作区实际目录（`workspace.cwd`）汇总的生效 AGENTS.md 文件计数；None 表示无可用工作区目录。
     pub agents_md_inventory: BTreeMap<Option<PathBuf>, usize>,
+    /// 按工作区实际目录（`workspace.cwd`）缓存的生效 AGENTS.md 文件路径与作用域列表。
+    pub agents_md_sources: BTreeMap<Option<PathBuf>, Vec<AgentsMdSourceEntry>>,
     /// 按项目根汇总的 MCP 装载计数；首页按窗格所属工作区取用。
     pub mcp_inventory: BTreeMap<PathBuf, StartupCount>,
     /// 按项目根汇总的生效 MCP server 目录与实时运行状态（供 `/mcp` 面板与窗格独立计数使用）。
@@ -611,6 +620,7 @@ impl AppState {
             pending_prompt_titles: std::collections::HashMap::new(),
             prompt_title_request_counter: 0,
             agents_md_inventory: BTreeMap::new(),
+            agents_md_sources: BTreeMap::new(),
             mcp_inventory: BTreeMap::new(),
             mcp_catalog: BTreeMap::new(),
             hooks_catalog: BTreeMap::new(),

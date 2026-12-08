@@ -5,8 +5,10 @@
 //! 并结合每个窗格的 `Lx::disabled_mcp_servers` 投影为面板条目。
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use super::slash::{PanelWindow, best_score};
+use crate::config::mcp::McpScope;
 use crate::ui::text;
 
 /// 工作区单个 MCP server 的底层运行状态（跨同项目窗格共享）。
@@ -34,6 +36,10 @@ pub struct McpCatalogEntry {
     pub config_enabled: bool,
     /// 底层运行状态（仅 `config_enabled == true` 时有意义）。
     pub runtime: McpRuntimeState,
+    /// 配置作用域（User 或 Project）。
+    pub scope: McpScope,
+    /// 配置文件路径（用户 `config/mcp.json` 或项目 `config/mcp/projects/<scope>.json`）。
+    pub config_path: PathBuf,
 }
 
 /// 单个 MCP server 在特定窗格 `/mcp` 面板中的展示状态。

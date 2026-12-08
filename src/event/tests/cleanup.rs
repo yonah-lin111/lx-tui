@@ -784,6 +784,20 @@ async fn user_shell_terminal_clears_process_snapshot_and_retain_workspaces_prune
     // 1. `inventory::retain_workspaces` 裁剪已关闭工作区的 AGENTS.md / skill / hooks 缓存。
     state.agents_md_inventory.insert(Some(open_ws.clone()), 1);
     state.agents_md_inventory.insert(Some(closed_ws.clone()), 3);
+    state.agents_md_sources.insert(
+        Some(open_ws.clone()),
+        vec![crate::app::state::AgentsMdSourceEntry {
+            path: open_ws.join("AGENTS.md"),
+            is_global: false,
+        }],
+    );
+    state.agents_md_sources.insert(
+        Some(closed_ws.clone()),
+        vec![crate::app::state::AgentsMdSourceEntry {
+            path: closed_ws.join("AGENTS.md"),
+            is_global: false,
+        }],
+    );
     state
         .skill_inventory
         .insert(Some(open_ws.clone()), StartupCount::default());
@@ -805,6 +819,12 @@ async fn user_shell_terminal_clears_process_snapshot_and_retain_workspaces_prune
     assert!(
         !state
             .agents_md_inventory
+            .contains_key(&Some(closed_ws.clone()))
+    );
+    assert!(state.agents_md_sources.contains_key(&Some(open_ws.clone())));
+    assert!(
+        !state
+            .agents_md_sources
             .contains_key(&Some(closed_ws.clone()))
     );
     assert!(state.skill_inventory.contains_key(&Some(open_ws.clone())));

@@ -2,11 +2,17 @@
 
 mod bind_session;
 mod bind_worktree;
+mod inventory;
 mod new_workspace;
 mod remote_connect;
 
+pub(crate) use inventory::{
+    handle_inventory_ctrl_right_click, handle_inventory_key, handle_inventory_wheel,
+};
+
 use std::time::Instant;
 
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
 use crate::app::actions::OverlayKey;
@@ -19,15 +25,33 @@ use crate::ui;
 
 use super::mouse::hit::pane_at;
 
-/// 浮层左键点击：菜单项与按钮执行命令，其余位置取消。
-///
-/// 确认切换工作区路径时返回写入目标窗格的 shell 命令。
+/// 浮层左键点击（纯坐标兼容入口，供既有单测复用）。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn handle_overlay_click(
     state: &mut AppState,
     screen: Rect,
     column: u16,
     row: u16,
 ) -> Option<(PaneId, Vec<u8>)> {
+    let mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: crossterm::event::KeyModifiers::NONE,
+    };
+    handle_overlay_mouse_down(state, screen, &mouse)
+}
+
+/// 浮层左键按下（携带完整 `MouseEvent`，支持 `Ctrl + 点击` 等修饰键交互）：
+/// 菜单项与按钮执行命令，其余位置取消。
+///
+/// 确认切换工作区路径时返回写入目标窗格的 shell 命令。
+pub(crate) fn handle_overlay_mouse_down(
+    state: &mut AppState,
+    screen: Rect,
+    mouse: &MouseEvent,
+) -> Option<(PaneId, Vec<u8>)> {
+    let (column, row) = (mouse.column, mouse.row);
     let input_area = overlay_input_rect(state, screen);
     if let Some(area) = input_area
         && row == area.y
@@ -536,6 +560,7 @@ pub(crate) fn handle_overlay_click(
             let count = dialog.rows.len();
             remote_connect::handle_remote_connect_click(state, count, screen, column, row)
         }
+        Some(Overlay::LxInventory(_)) => inventory::handle_inventory_click(state, screen, mouse),
         None => None,
     }
 }

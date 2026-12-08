@@ -83,6 +83,11 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
         super::chat::apply_hook_review_key(state, key);
         return None;
     }
+    // `lx` 首页资源模态：上下/翻页导航、o/Enter 在系统文件管理器定位、Esc 关闭。
+    if matches!(state.overlay, Some(Overlay::LxInventory(_))) {
+        super::lx_inventory::apply_lx_inventory_key(state, key);
+        return None;
+    }
     // `/resume` 会话编辑模态：Enter 保存、^D 删除（二次确认）、Esc 关闭/退回。
     if matches!(state.overlay, Some(Overlay::ResumeSessionEdit(_))) {
         super::resume_edit::apply_resume_session_edit_key(state, key);
@@ -249,7 +254,8 @@ pub fn apply_overlay_key(state: &mut AppState, key: OverlayKey) -> Option<(PaneI
                 | OverlayKind::OpenClawNotice
                 | OverlayKind::OpenClawTasks
                 | OverlayKind::HookReview
-                | OverlayKind::RemoteConnect,
+                | OverlayKind::RemoteConnect
+                | OverlayKind::LxInventory,
             )
             | None => None,
         },

@@ -10,18 +10,24 @@ fn sample_catalog() -> Vec<McpCatalogEntry> {
             summary: "stdio: npx alpha".to_string(),
             config_enabled: true,
             runtime: McpRuntimeState::Ready { tools: 1 },
+            scope: McpScope::User,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp.json"),
         },
         McpCatalogEntry {
             name: "beta".to_string(),
             summary: "https://example.com/mcp".to_string(),
             config_enabled: true,
             runtime: McpRuntimeState::Ready { tools: 4 },
+            scope: McpScope::Project,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp/projects/repo.json"),
         },
         McpCatalogEntry {
             name: "gamma".to_string(),
             summary: "stdio: gamma-bin".to_string(),
             config_enabled: true,
             runtime: McpRuntimeState::Connecting,
+            scope: McpScope::User,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp.json"),
         },
         McpCatalogEntry {
             name: "delta".to_string(),
@@ -30,18 +36,24 @@ fn sample_catalog() -> Vec<McpCatalogEntry> {
             runtime: McpRuntimeState::Failed {
                 error: "\n  \x1b[31mconnection refused\x1b[0m\nextra trace line".to_string(),
             },
+            scope: McpScope::User,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp.json"),
         },
         McpCatalogEntry {
             name: "epsilon".to_string(),
             summary: "https://auth.example.com/mcp".to_string(),
             config_enabled: true,
             runtime: McpRuntimeState::NeedsLogin,
+            scope: McpScope::Project,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp/projects/repo.json"),
         },
         McpCatalogEntry {
             name: "zeta".to_string(),
             summary: "stdio: zeta-bin".to_string(),
             config_enabled: false,
             runtime: McpRuntimeState::Connecting,
+            scope: McpScope::User,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp.json"),
         },
     ]
 }

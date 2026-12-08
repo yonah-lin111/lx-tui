@@ -446,6 +446,8 @@ pub(crate) fn sync_mcp_catalog_for_root(
 ) {
     let snapshot = crate::mcp::global_manager().cached_snapshot(root);
     let previous = state.mcp_catalog.get(root);
+    let user_path = crate::config::mcp::user_mcp_path().ok();
+    let project_path = crate::config::mcp::project_mcp_path(root).ok();
     let entries: Vec<crate::app::state::McpCatalogEntry> = effective
         .iter()
         .map(|server| {
@@ -486,11 +488,17 @@ pub(crate) fn sync_mcp_catalog_for_root(
             } else {
                 crate::app::state::McpRuntimeState::Connecting
             };
+            let config_path = match server.scope {
+                crate::config::mcp::McpScope::User => user_path.clone().unwrap_or_default(),
+                crate::config::mcp::McpScope::Project => project_path.clone().unwrap_or_default(),
+            };
             crate::app::state::McpCatalogEntry {
                 name: server.name.clone(),
                 summary: server.config.summary(),
                 config_enabled: server.config.enabled,
                 runtime,
+                scope: server.scope,
+                config_path,
             }
         })
         .collect();
@@ -795,18 +803,34 @@ pub(crate) fn agents_md_scopes(
     scopes
 }
 
-/// 刷新所有已打开工作区的生效 `AGENTS.md` 文件数量（全局 `~/.lx-t[-dev]` + 已信任项目目录链）。
+/// 刷新所有已打开工作区的生效 `AGENTS.md` 文件数量与路径来源（全局 `~/.lx-t[-dev]` + 已信任项目目录链）。
 pub(crate) fn refresh_agents_md(state: &mut AppState, persistence: &Persistence) {
     let user_root = crate::config::user_data_root().ok();
     for (config_root, workspace_root, trusted) in agents_md_scopes(state, persistence) {
-        let count = crate::chat::agent::load_instructions(
+        let loaded = crate::chat::agent::load_instructions(
             user_root.as_deref(),
             config_root.as_deref(),
             workspace_root.as_deref(),
             trusted,
-        )
-        .active_count();
-        state.agents_md_inventory.insert(workspace_root, count);
+        );
+        let count = loaded.active_count();
+        let mut sources = Vec::with_capacity(count);
+        if let Some(path) = loaded.global_source {
+            sources.push(crate::app::state::AgentsMdSourceEntry {
+                path,
+                is_global: true,
+            });
+        }
+        for path in loaded.project_sources {
+            sources.push(crate::app::state::AgentsMdSourceEntry {
+                path,
+                is_global: false,
+            });
+        }
+        state
+            .agents_md_inventory
+            .insert(workspace_root.clone(), count);
+        state.agents_md_sources.insert(workspace_root, sources);
     }
 }
 
@@ -862,6 +886,9 @@ pub(crate) fn retain_workspaces(state: &mut AppState, live_roots: &[PathBuf]) {
     }
     state
         .agents_md_inventory
+        .retain(|key, _| live_option_keys.contains(key));
+    state
+        .agents_md_sources
         .retain(|key, _| live_option_keys.contains(key));
     state
         .skill_inventory
