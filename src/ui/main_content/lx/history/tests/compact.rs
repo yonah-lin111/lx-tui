@@ -69,7 +69,7 @@ fn compact_entry_folds_to_header_and_meta_rows() {
         text.contains("  └─ Condensed context"),
         "摘要节点由 `└─` 收口：{text}"
     );
-    assert_eq!(grid.cell(0, area.y).style, style::accent());
+    assert_eq!(grid.cell(0, area.y).style, style::chat_system_event());
     let dot_x = "◆ Context compacted".chars().count() as u16 + 1;
     assert_eq!(grid.cell(dot_x, area.y).style, style::muted());
     assert_eq!(
@@ -272,7 +272,10 @@ fn expanded_compact_summary_uses_muted_markdown_styles() {
             line.contains("Summary with inline_code")
         })
         .expect("summary row");
-    assert_eq!(grid.cell(5, summary_y).style, style::muted());
+    assert_eq!(
+        grid.cell(5, summary_y).style,
+        style::md_read_body().patch(style::muted())
+    );
     assert_eq!(
         grid.cell(18, summary_y).style,
         style::md_read_inline_code().patch(style::muted())

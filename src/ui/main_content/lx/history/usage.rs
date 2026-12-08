@@ -3,7 +3,7 @@
 //! 严格使用**一个 `├─` 与一个 `└─`**：
 //! - `├─` 仅展示常用核心指标（无表格），采用 Markdown 语法高亮；
 //! - `└─` 使用多个独立 Markdown 表格（`Agents` / `By Model` / `By Scope` / `Top Tools`）
-//!   展示细分明细，字段保留 GitHub Dark Markdown 高亮并支持点击展开/折叠。
+//!   展示细分明细，字段保留 Crisp Slate Markdown 高亮并支持点击展开/折叠。
 
 use crate::app::state::lx::MessageUsageCardView;
 use crate::db::chat::{
@@ -27,7 +27,10 @@ pub(super) fn build(card: &MessageUsageCardView, width: u16, expanded: bool) -> 
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let time_label = crate::platform::local_time_label(card.created_at_ms);
     let header = vec![
-        Segment::new(format!("{mark}{}", text::LX_USAGE_TITLE), style::accent()),
+        Segment::new(
+            format!("{mark}{}", text::LX_USAGE_TITLE),
+            style::chat_system_event(),
+        ),
         Segment::new(format!(" · {time_label}"), style::muted()),
     ];
 

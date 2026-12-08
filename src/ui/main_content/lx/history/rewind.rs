@@ -2,7 +2,7 @@
 //!
 //! 系统事件步骤卡片（与 [`super::compact`] / [`super::model_switch`] 共用
 //! [`super::system_event::SystemCard`]）：
-//! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Rewind`（accent）；
+//! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Rewind`（`chat_system_event`）；
 //! - 详情行：`  └─ <一句话描述>`（muted），窄屏按列折行、路径不拼进未净化文本。
 
 use crate::app::state::RewindNoticeView;
@@ -18,7 +18,7 @@ pub(super) fn build(notice: &RewindNoticeView, count: usize, width: u16) -> Syst
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let header = vec![Segment::new(
         format!("{mark}{}", title(count)),
-        style::accent(),
+        style::chat_system_event(),
     )];
     let fixed = vec![Node::text(description(notice), style::muted())];
     SystemCard::new(width, header, fixed, Vec::new(), false)

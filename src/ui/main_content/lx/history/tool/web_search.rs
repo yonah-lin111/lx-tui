@@ -91,7 +91,7 @@ fn queries_section(
         let body_width = tree::content_width(width);
         return Some(Section::fixed(vec![Node::text(
             super::super::truncate_with_ellipsis(&err, body_width),
-            style::text(),
+            style::md_read_body(),
         )]));
     }
 

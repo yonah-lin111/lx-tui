@@ -25,22 +25,7 @@ use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(12);
-const STRIPPED_ENV: [&str; 14] = [
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-    "LX_TUI_PANE",
-    "LX_ENV",
-    "OPENAI_API_KEY",
-    "DEEPSEEK_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "GEMINI_API_KEY",
-    "GOOGLE_API_KEY",
-    "OPENROUTER_API_KEY",
-];
+const STRIPPED_ENV: &str = "HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,http_proxy,https_proxy,all_proxy,LX_TUI_PANE,LX_ENV,OPENAI_API_KEY,DEEPSEEK_API_KEY,ANTHROPIC_API_KEY,GEMINI_API_KEY,GOOGLE_API_KEY,OPENROUTER_API_KEY";
 
 struct IsolatedEnv {
     root: PathBuf,
@@ -129,7 +114,7 @@ impl IsolatedEnv {
         for (k, v) in self.env_pairs() {
             cmd.env(k, v);
         }
-        for var in STRIPPED_ENV {
+        for var in STRIPPED_ENV.split(',') {
             cmd.env_remove(var);
         }
         cmd.output().expect("spawn lx cli")
@@ -177,7 +162,7 @@ impl PtyApp {
         for (k, v) in env.env_pairs() {
             command.env(k, v);
         }
-        for var in STRIPPED_ENV {
+        for var in STRIPPED_ENV.split(',') {
             command.env_remove(var);
         }
         let child = pair.slave.spawn_command(command).expect("spawn lx chat");
@@ -579,17 +564,20 @@ fn tool_names(body: &Value) -> Vec<String> {
 }
 
 fn is_red(fg: VteColor) -> bool {
-    matches!(
-        fg,
-        VteColor::Named(NamedColor::Red | NamedColor::BrightRed) | VteColor::Indexed(1 | 9)
-    )
+    matches!(fg, VteColor::Spec(c) if (c.r, c.g, c.b) == (0xd9, 0x6b, 0x6b))
+        || matches!(
+            fg,
+            VteColor::Named(NamedColor::Red | NamedColor::BrightRed) | VteColor::Indexed(1 | 9)
+        )
 }
 
 fn is_yellow(fg: VteColor) -> bool {
-    matches!(
-        fg,
-        VteColor::Named(NamedColor::Yellow | NamedColor::BrightYellow) | VteColor::Indexed(3 | 11)
-    )
+    matches!(fg, VteColor::Spec(c) if (c.r, c.g, c.b) == (0xde, 0xb0, 0x52))
+        || matches!(
+            fg,
+            VteColor::Named(NamedColor::Yellow | NamedColor::BrightYellow)
+                | VteColor::Indexed(3 | 11)
+        )
 }
 
 fn span_fgs(app: &PtyApp, row: u16, line: &str, needle: &str) -> Vec<VteColor> {

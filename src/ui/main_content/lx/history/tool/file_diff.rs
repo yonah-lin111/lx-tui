@@ -419,7 +419,7 @@ fn file_header(
                     format!("({}", text::agent::added_label(added)),
                     style::agent_added(),
                 ),
-                Segment::new(" ", style::text()),
+                Segment::new(" ", style::md_read_body()),
                 Segment::new(
                     format!("{})", text::agent::removed_label(removed)),
                     style::agent_removed(),
@@ -450,7 +450,7 @@ fn file_header(
         ));
     }
     if keep_counts {
-        segments.push(Segment::new(" ", style::text()));
+        segments.push(Segment::new(" ", style::md_read_body()));
         segments.extend(counts);
     }
     segments
@@ -652,7 +652,7 @@ fn render_line(
             style::agent_removed(),
             Some(style::agent_removed_bg()),
         ),
-        DiffLineKind::Context => (" ", line.new_line, style::text(), None),
+        DiffLineKind::Context => (" ", line.new_line, style::md_read_body(), None),
     };
     let number = number.unwrap_or(0);
     let number_text = format!("{number:>gutter$} ");
@@ -680,7 +680,7 @@ fn render_line(
                 segments.push(Segment::new(number_text.clone(), head_style));
                 segments.push(Segment::new(sign, tint(content_style, fill)));
                 if separate {
-                    segments.push(Segment::new(" ", tint(style::text(), fill)));
+                    segments.push(Segment::new(" ", tint(style::md_read_body(), fill)));
                 }
             } else {
                 segments.push(Segment::new(" ".repeat(head_cols), head_style));

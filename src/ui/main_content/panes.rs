@@ -758,7 +758,7 @@ mod tests {
         let top = render_top_row(&state, 60);
         assert!(top.contains("SSH root@10.0.0.1 (connecting…)"), "{top:?}");
         let buf = render_pane_buffer(&state, 60);
-        assert_eq!(buf[(2, 0)].fg, Color::Yellow);
+        assert_eq!(buf[(2, 0)].fg, Color::Rgb(0xde, 0xb0, 0x52));
 
         // Disconnected: 红色 SSH + (disconnected)
         state.pane_mut_anywhere(id).expect("pane").remote =
@@ -771,7 +771,7 @@ mod tests {
         let top = render_top_row(&state, 60);
         assert!(top.contains("SSH root@10.0.0.1 (disconnected)"), "{top:?}");
         let buf = render_pane_buffer(&state, 60);
-        assert_eq!(buf[(2, 0)].fg, Color::Red);
+        assert_eq!(buf[(2, 0)].fg, Color::Rgb(0xd9, 0x6b, 0x6b));
     }
 
     #[test]

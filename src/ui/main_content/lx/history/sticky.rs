@@ -299,7 +299,7 @@ pub(crate) fn render_sticky_overlay(buf: &mut Buffer, lx: &Lx, overlay: &StickyO
 }
 
 /// 绘制置顶行（**表现层**：直接写 `Buffer`、不进网格 → 不参与复制与选区）；
-/// 整宽 `style::chat_user_bg`（steer / BTW / Subagent 私聊各自对齐真实气泡底色）+ `› ` 前缀（accent）+ 摘要（默认色，按列截断加 `…`）。
+/// 整宽 `style::chat_user_bg`（steer / BTW / Subagent 私聊各自对齐真实气泡底色）+ `> ` 前缀（柔青蓝 `#5ca8cc` + 加粗）+ 摘要（Crisp Slate 阅读正文冷岩板灰，按列截断加 `…`）。
 #[cfg(test)]
 pub(crate) fn render_sticky_prompt(
     buf: &mut Buffer,
@@ -359,13 +359,20 @@ pub(crate) fn render_sticky_prompt_with_style(
         content.x,
         row.rect.y,
         USER_PREFIX,
-        style::accent().patch(bg),
+        style::chat_user_prefix_with(bg),
         content.right(),
     );
     let remaining = usize::from(content.right().saturating_sub(x));
     if remaining > 0 {
         let text = truncate_with_ellipsis(&text, remaining);
-        x = put_buffer_line(buf, x, row.rect.y, &text, bg, content.right());
+        x = put_buffer_line(
+            buf,
+            x,
+            row.rect.y,
+            &text,
+            style::chat_user_text_with(bg),
+            content.right(),
+        );
     }
     // 尾部留白仍铺底（整宽一致）。
     for tail in x..content.right() {

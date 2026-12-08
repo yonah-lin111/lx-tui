@@ -42,8 +42,8 @@ fn assert_border_and_text_styles(line: &MdLine) {
         } else {
             assert_eq!(
                 *span_style,
-                style::text(),
-                "框内正文样式应为 text：{text:?}"
+                style::md_read_body(),
+                "框内正文样式应为 md_read_body：{text:?}"
             );
         }
     }
@@ -412,7 +412,7 @@ fn render_preview_diagram_expands_tabs_and_preserves_plain_lines_and_empty_input
     );
     for line in &plain_lines {
         for (_, span_style) in &line.spans {
-            assert_eq!(*span_style, style::text());
+            assert_eq!(*span_style, style::md_read_body());
         }
     }
 

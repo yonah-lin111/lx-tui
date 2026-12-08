@@ -314,7 +314,7 @@ fn spawn_card_shows_nickname_model_and_fork_tag_in_parentheses() {
         "must strip provider prefix: {text}"
     );
     let (tree, _) = layout(&spawn_call, 100, false);
-    assert_eq!(tree.rows[0].segments[0].style, style::text());
+    assert_eq!(tree.rows[0].segments[0].style, style::md_read_body());
     assert_eq!(tree.rows[0].segments[1].style, style::agent_step_detail());
 
     // Without title, renders identity + parenthesized model.
@@ -506,7 +506,7 @@ fn expanded_subagent_report_uses_muted_markdown_instead_of_bright_text() {
         .flat_map(|row| row.segments.iter())
         .find(|seg| seg.text.contains("found "))
         .expect("plain segment");
-    assert_eq!(plain_seg.style, style::muted());
+    assert_eq!(plain_seg.style, style::md_read_body().patch(style::muted()));
     let code_seg = tree
         .rows
         .iter()

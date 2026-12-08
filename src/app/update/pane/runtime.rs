@@ -23,6 +23,7 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
     let responses = pane.terminal.feed(bytes);
     let mut layout_dirty = false;
     let mut remote_cwd_changed = false;
+    let mut refresh_working_timestamp = false;
     if let Some(next_cwd) = pane.terminal.take_osc_cwd_update()
         && let Some(remote) = pane.remote.as_mut()
         && remote.status == crate::app::state::PaneRemoteStatus::Connected
@@ -36,6 +37,26 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
         .title()
         .and_then(|title| normalize_osc_title(AgentKind::Lx, title));
     let is_running_lx = pane.agent.as_ref().is_some_and(|s| s.kind == AgentKind::Lx);
+    if let Some(state_update) = pane.terminal.take_lx_agent_state_update()
+        && is_running_lx
+    {
+        let next_state = match state_update {
+            Some(next_state) => next_state,
+            None => crate::detect::arbitrate_state(
+                AgentKind::Lx,
+                &pane.terminal.tail_lines(crate::detect::STATE_TAIL_LINES),
+            ),
+        };
+        if let Some(agent) = pane.agent.as_mut() {
+            let prev_state = agent.state;
+            if prev_state == AgentState::Working || next_state == AgentState::Working {
+                refresh_working_timestamp = true;
+            }
+            if prev_state != next_state {
+                agent.state = next_state;
+            }
+        }
+    }
     if let Some(session_update) = pane.terminal.take_lx_session_update() {
         // 仅在轮询已识别当前运行 `Lx` 时直接写入绑定；探测前的早期 OSC 由 `terminal.lx_session_id` 缓冲，
         // 防止退出保留态在 300ms 窗口内提前写入会话并在 `update_pane_agent` 中被 `was_exited` 误删。
@@ -98,6 +119,9 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
     if layout_dirty {
         workspace::mark_pane_layout_dirty(state, id);
     }
+    if refresh_working_timestamp {
+        state.agent_last_working_at.insert(id, Instant::now());
+    }
     if remote_cwd_changed
         && state
             .prompt_owner()
@@ -119,6 +143,7 @@ pub fn mark_pane_exited(state: &mut AppState, id: PaneId) {
         pane.terminal_in_shell = false;
         pane.terminal.clear_lx_right_click_zone();
         pane.terminal.clear_lx_cwd();
+        pane.terminal.clear_lx_agent_state();
     }
     update_pane_agent(state, id, None);
 }
@@ -165,10 +190,19 @@ pub fn update_pane_agent(
     let Some(pane) = state.pane_mut_anywhere(id) else {
         return false;
     };
+    let snapshot = snapshot.map(|mut next| {
+        if next.kind == AgentKind::Lx
+            && let Some(osc_state) = pane.terminal.lx_agent_state()
+        {
+            next.state = osc_state;
+        }
+        next
+    });
     if pane.agent == snapshot {
         return false;
     }
     let previous_kind = pane.agent.as_ref().map(|snapshot| snapshot.kind);
+    let previous_state = pane.agent.as_ref().map(|snapshot| snapshot.state);
     let next_kind = snapshot.as_ref().map(|snapshot| snapshot.kind);
     let was_exited = pane.terminal_agent_exited;
     let kind_changed = previous_kind != next_kind;
@@ -213,12 +247,14 @@ pub fn update_pane_agent(
             pane.terminal_agent_pid = None;
             pane.agent = None;
             pane.terminal.clear_lx_cwd();
+            pane.terminal.clear_lx_agent_state();
             previous_kind.is_some()
         }
         Some(next) => {
             if next.kind != AgentKind::Lx {
                 pane.terminal.clear_lx_cwd();
                 pane.terminal.clear_lx_session_id();
+                pane.terminal.clear_lx_agent_state();
             }
             if let Some((_, existing_title)) = pane.terminal_agent_title.take() {
                 pane.terminal_agent_title = Some((next.kind, existing_title));
@@ -296,13 +332,11 @@ pub fn update_pane_agent(
         workspace::mark_pane_layout_dirty(state, id);
     }
     if let Some(pane) = state.pane_anywhere(id) {
-        if pane
-            .agent
-            .as_ref()
-            .is_some_and(|snap| snap.state == crate::detect::AgentState::Working)
-        {
-            state.agent_last_working_at.insert(id, Instant::now());
-        } else if pane.agent.is_none() {
+        if let Some(snap) = pane.agent.as_ref() {
+            if snap.state == AgentState::Working || previous_state == Some(AgentState::Working) {
+                state.agent_last_working_at.insert(id, Instant::now());
+            }
+        } else {
             state.agent_last_working_at.remove(&id);
         }
     }

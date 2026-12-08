@@ -96,7 +96,10 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
         .iter()
         .position(|line| line.starts_with("◆ Working directory"))
         .expect("header row") as u16;
-    assert_eq!(grid.cell(area.x, area.y + header_y).style, style::accent());
+    assert_eq!(
+        grid.cell(area.x, area.y + header_y).style,
+        style::chat_system_event()
+    );
     let dot_x = area.x + "◆ Working directory".chars().count() as u16 + 1;
     assert_eq!(grid.cell(dot_x, area.y + header_y).style, style::muted());
     assert_eq!(
@@ -111,8 +114,8 @@ fn cwd_switch_coalesces_user_chain_and_toggles_prompt_preview() {
             .expect("arrow col") as u16;
     assert_eq!(
         grid.cell(arrow_x, area.y + header_y + 1).style,
-        style::accent(),
-        "◆ Working directory 切换箭头 → 使用独立强调色（青色）"
+        style::chat_system_event(),
+        "◆ Working directory 切换箭头 → 使用柔化系统青蓝"
     );
     assert_eq!(
         grid.cell(area.x + 5, area.y + header_y + 1).style,

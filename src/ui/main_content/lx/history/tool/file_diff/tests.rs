@@ -824,16 +824,19 @@ fn multi_file_single_card_nests_level2_diffs_and_adds_neutral_spacer() {
             .fg,
         style::chat_notice_connector().fg
     );
-    // 上下文行 (`keep` in src/b.rs) 应铺 chat_expanded_bg。
+    // 上下文行 (`keep` in src/b.rs) 应铺 chat_expanded_bg 且正文保持 Crisp Slate #dce2ec。
     let keep_row = expanded
         .iter()
         .position(|line| line.contains("keep"))
         .expect("context line");
+    let keep_col = u16::try_from(unicode_width::UnicodeWidthStr::width(
+        &expanded[keep_row][..expanded[keep_row].find("keep").expect("keep col")],
+    ))
+    .expect("keep col");
     assert_eq!(
-        grid.cell(10, u16::try_from(keep_row).unwrap_or(u16::MAX))
-            .style
-            .bg,
-        style::chat_expanded_bg().bg
+        grid.cell(keep_col, u16::try_from(keep_row).unwrap_or(u16::MAX))
+            .style,
+        style::md_read_body().patch(style::chat_expanded_bg())
     );
     // 核对 file_header_row_indexes 与实际头行一致。
     let headers = file_header_row_indexes(&call, width, false);

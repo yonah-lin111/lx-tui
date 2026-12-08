@@ -104,6 +104,14 @@ fn assistant_image_attachments_render_preview_underline_and_download_original_bu
         "filename must be underlined: {:?}",
         cell.modifier
     );
+    let conn_cell = buf.cell((2, row_y)).expect("connector cell");
+    assert_eq!(conn_cell.fg, ratatui::style::Color::Reset);
+    assert_eq!(
+        conn_cell.modifier,
+        crate::ui::style::chat_notice_connector().add_modifier
+    );
+    let prefix_cell = buf.cell((5, row_y)).expect("prefix cell");
+    assert_eq!(Some(prefix_cell.fg), crate::ui::style::md_read_body().fg);
 
     let view = layout(area, &lx, &mut cache());
     let paths: Vec<&str> = view
@@ -243,7 +251,7 @@ fn recap_card_renders_title_next_and_folds_summary() {
         .iter()
         .position(|line| line.starts_with("◆ Recap"))
         .expect("recap header row") as u16;
-    assert_eq!(buf[(0, header_y)].fg, Color::Cyan);
+    assert_eq!(buf[(0, header_y)].fg, Color::Rgb(0x5c, 0xa8, 0xcc));
     assert!(buf[(0, header_y)].modifier.contains(Modifier::BOLD));
     let dot_x = "◆ Recap".chars().count() as u16 + 1;
     assert_eq!(buf[(dot_x, header_y)].fg, Color::Reset);

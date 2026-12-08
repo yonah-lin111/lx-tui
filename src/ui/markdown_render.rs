@@ -554,7 +554,7 @@ fn render_blocks_stateful(
                     style::md_read_rule(),
                 ));
             } else {
-                lines.push(MdLine::plain(0, trimmed, Style::default()));
+                lines.push(MdLine::plain(0, trimmed, style::md_read_body()));
             }
             index += 1;
             continue;
@@ -630,8 +630,8 @@ fn render_blocks_stateful(
             lines.push(MdLine::spans(
                 line_indent,
                 vec![
-                    (alt.to_string(), style::text()),
-                    (" ".to_string(), style::text()),
+                    (alt.to_string(), style::md_read_body()),
+                    (" ".to_string(), style::md_read_body()),
                     (format!("({url})"), style::md_read_image()),
                 ],
             ));
@@ -642,7 +642,7 @@ fn render_blocks_stateful(
             lines.push(hang_prefix::render_markdown_line(
                 line_indent,
                 &prefix,
-                style::text(),
+                style::md_read_body(),
             ));
         } else {
             let (spans, links) = spans_and_links(body);

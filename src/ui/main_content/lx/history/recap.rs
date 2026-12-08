@@ -16,7 +16,10 @@ pub(super) fn build(recap: &MessageRecapView, width: u16, expanded: bool) -> Sys
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let time_label = crate::platform::local_time_label(recap.created_at_ms);
     let header = vec![
-        Segment::new(format!("{mark}{}", text::LX_RECAP_TITLE), style::accent()),
+        Segment::new(
+            format!("{mark}{}", text::LX_RECAP_TITLE),
+            style::chat_system_event(),
+        ),
         Segment::new(format!(" · {time_label}"), style::muted()),
     ];
     let next = recap.next_action.trim();

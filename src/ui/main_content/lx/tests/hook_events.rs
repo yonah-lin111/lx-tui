@@ -82,7 +82,11 @@ fn hook_event_card_renders_folds_and_hits_consistently() {
         0..u16::try_from("◆ Hook blocked · PreToolUse · 42ms".chars().count()).unwrap_or(0)
     {
         let cell = &buf[(area.x + left_x + offset, area.y + header_y)];
-        assert_eq!(cell.fg, ratatui::style::Color::Yellow, "col {offset}");
+        assert_eq!(
+            cell.fg,
+            ratatui::style::Color::Rgb(0xde, 0xb0, 0x52),
+            "col {offset}"
+        );
         assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
     }
     let meta_y = header_y + 1;
@@ -598,21 +602,24 @@ fn consecutive_hooks_merge_into_group_and_tool_hooks_anchor_around_calls() {
 fn single_hook_cards_use_consistent_header_colors_and_meta_without_target() {
     use ratatui::style::{Color, Modifier};
 
-    for (status, expected_title, expected_fg) in [
+    for (status, expected_title, expected_fg, expect_bold) in [
         (
             HookRunStatus::Completed,
             "◆ Hook · PreToolUse · 42ms",
-            Color::Cyan,
+            Color::Rgb(0x5c, 0xa8, 0xcc),
+            true,
         ),
         (
             HookRunStatus::Failed,
             "◆ Hook failed · PreToolUse · 42ms",
-            Color::Red,
+            Color::Rgb(0xd9, 0x6b, 0x6b),
+            true,
         ),
         (
             HookRunStatus::Stopped,
             "◆ Hook stopped · PreToolUse · 42ms",
-            Color::Red,
+            Color::Rgb(0xd9, 0x6b, 0x6b),
+            true,
         ),
     ] {
         let area = Rect::new(0, 0, 70, 10);
@@ -632,10 +639,11 @@ fn single_hook_cards_use_consistent_header_colors_and_meta_without_target() {
 
         let left_x = lines[0].find('◆').expect("diamond col") as u16;
         assert_eq!(buf[(area.x + left_x, area.y)].fg, expected_fg);
-        assert!(
+        assert_eq!(
             buf[(area.x + left_x, area.y)]
                 .modifier
-                .contains(Modifier::BOLD)
+                .contains(Modifier::BOLD),
+            expect_bold
         );
         let dur_idx = lines[0].find("42ms").expect("dur x");
         let dur_x = u16::try_from(unicode_width::UnicodeWidthStr::width(&lines[0][..dur_idx]))
@@ -722,14 +730,20 @@ fn hook_group_keeps_neutral_header_colors_only_abnormal_items_and_uses_smart_sep
         "single-row hook items must sit compactly without blank │ separators: {stripped:?}"
     );
 
-    // Group header stays accent() (Cyan) even with blocked/stopped/failed items.
-    assert_eq!(buf[(area.x + left_x, area.y)].fg, Color::Cyan);
+    // Group header stays chat_system_event() (#5ca8cc, BOLD) even with blocked/stopped/failed items.
+    assert_eq!(
+        buf[(area.x + left_x, area.y)].fg,
+        Color::Rgb(0x5c, 0xa8, 0xcc)
+    );
     assert!(
         buf[(area.x + left_x, area.y)]
             .modifier
             .contains(Modifier::BOLD)
     );
-    assert_eq!(buf[(area.x + left_x + 2, area.y)].fg, Color::Cyan);
+    assert_eq!(
+        buf[(area.x + left_x + 2, area.y)].fg,
+        Color::Rgb(0x5c, 0xa8, 0xcc)
+    );
     let dot_x = left_x + "◆ Hooks".chars().count() as u16 + 1;
     assert_eq!(buf[(area.x + dot_x, area.y)].fg, Color::Reset);
     assert!(
@@ -748,8 +762,11 @@ fn hook_group_keeps_neutral_header_colors_only_abnormal_items_and_uses_smart_sep
         );
     }
 
-    // Completed item keeps normal colors; Blocked is Yellow; Failed/Stopped are Red.
-    assert_eq!(buf[(area.x + left_x + 5, area.y + 1)].fg, Color::Reset);
+    // Completed item uses Crisp Slate body color; Blocked is softened warn (#deb052); Failed/Stopped are softened fail (#d96b6b).
+    assert_eq!(
+        buf[(area.x + left_x + 5, area.y + 1)].fg,
+        style::md_read_body().fg.expect("md_read_body fg")
+    );
     let ok_idx = lines[1].find("$ ok.sh").expect("ok target");
     let ok_target_x = u16::try_from(unicode_width::UnicodeWidthStr::width(&lines[1][..ok_idx]))
         .expect("ok target col");
@@ -757,9 +774,18 @@ fn hook_group_keeps_neutral_header_colors_only_abnormal_items_and_uses_smart_sep
         buf[(area.x + ok_target_x, area.y + 1)].fg,
         style::chat_tool_param().fg.expect("param fg")
     );
-    assert_eq!(buf[(area.x + left_x + 5, area.y + 2)].fg, Color::Yellow);
-    assert_eq!(buf[(area.x + left_x + 5, area.y + 3)].fg, Color::Red);
-    assert_eq!(buf[(area.x + left_x + 5, area.y + 4)].fg, Color::Red);
+    assert_eq!(
+        buf[(area.x + left_x + 5, area.y + 2)].fg,
+        Color::Rgb(0xde, 0xb0, 0x52)
+    );
+    assert_eq!(
+        buf[(area.x + left_x + 5, area.y + 3)].fg,
+        Color::Rgb(0xd9, 0x6b, 0x6b)
+    );
+    assert_eq!(
+        buf[(area.x + left_x + 5, area.y + 4)].fg,
+        Color::Rgb(0xd9, 0x6b, 0x6b)
+    );
 
     // Case B: mixed single-row and multi-row items — only multi-row item gets trailing `  │` spacer.
     let area_b = Rect::new(0, 0, 100, 16);

@@ -552,3 +552,33 @@ fn sticky_prompt_cjk_wide_chars_mark_continuation_cell_skip() {
     }
     assert!(found_cjk, "expected CJK glyph in sticky prompt buffer");
 }
+
+#[test]
+fn sticky_prompt_plain_text_uses_crisp_slate_body_fg() {
+    let msg = message("user", "complete", vec![text_part("hello sticky")]);
+    let row = StickyRow {
+        rect: Rect::new(0, 0, 30, 1),
+        message: 0,
+    };
+    let mut buf = Buffer::empty(Rect::new(0, 0, 30, 1));
+    render_sticky_prompt(&mut buf, row, &msg);
+    assert_eq!(buf[(0, 0)].symbol(), ">");
+    assert_eq!(
+        Some(buf[(0, 0)].fg),
+        style::chat_system_event().fg,
+        "置顶用户行 `> ` 前缀使用柔化系统青蓝"
+    );
+    assert!(
+        buf[(0, 0)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
+    assert_eq!(Some(buf[(0, 0)].bg), style::chat_user_bg().bg);
+    assert_eq!(buf[(2, 0)].symbol(), "h");
+    assert_eq!(
+        Some(buf[(2, 0)].fg),
+        style::md_read_body().fg,
+        "置顶用户行摘要使用 Crisp Slate 阅读正文冷岩板灰"
+    );
+    assert_eq!(Some(buf[(2, 0)].bg), style::chat_user_bg().bg);
+}

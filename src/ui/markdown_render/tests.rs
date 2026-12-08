@@ -572,7 +572,11 @@ fn list_markers_are_colored_while_body_stays_plain() {
             .iter()
             .find(|(value, _)| value.contains("first"))
             .expect("正文 span");
-        assert_eq!(body.1.fg, None, "{source:?} 的正文保持原色");
+        assert_eq!(
+            body.1.fg,
+            style::md_read_body().fg,
+            "{source:?} 的正文使用 Crisp Slate 正文冷岩板灰"
+        );
     }
     // 无序与有序用同一结构强调色，列表结构观感一致。
     let bullet = render("- x")[0].spans[0].1.fg;
@@ -721,7 +725,103 @@ fn blockquote_renders_inline_markdown_spans_with_quote_tint() {
         .expect("bold in quote");
     assert_eq!(
         bold_span.1,
-        style::md_read_quote().patch(style::md_read_strong())
+        style::md_read_quote().add_modifier(ratatui::style::Modifier::BOLD)
+    );
+}
+
+#[test]
+fn blockquote_keeps_quote_fg_over_crisp_slate_body() {
+    let lines = render("> plain **bold** *italic* ~~strike~~ `code` [link](https://example.com)");
+    assert_eq!(lines.len(), 1);
+    let spans = &lines[0].spans;
+    let quote_fg = style::md_read_quote().fg;
+    assert_eq!(
+        spans[0],
+        ("> plain ".to_string(), style::md_read_quote()),
+        "引用前缀与普通正文保持同款引用岩灰 #9aa6ba 并合并成单段"
+    );
+    let bold = spans.iter().find(|(t, _)| t == "bold").expect("bold span");
+    assert_eq!(bold.1.fg, quote_fg, "引用内粗体不被 #f5f8fc 覆盖");
+    assert!(bold.1.add_modifier.contains(ratatui::style::Modifier::BOLD));
+    let italic = spans
+        .iter()
+        .find(|(t, _)| t == "italic")
+        .expect("italic span");
+    assert_eq!(italic.1.fg, quote_fg, "引用内斜体不被 #dce2ec 覆盖");
+    assert!(
+        italic
+            .1
+            .add_modifier
+            .contains(ratatui::style::Modifier::ITALIC)
+    );
+    let strike = spans
+        .iter()
+        .find(|(t, _)| t == "strike")
+        .expect("strike span");
+    assert_eq!(strike.1.fg, quote_fg, "引用内删除线不被 #dce2ec 覆盖");
+    assert!(
+        strike
+            .1
+            .add_modifier
+            .contains(ratatui::style::Modifier::CROSSED_OUT)
+    );
+    let code = spans.iter().find(|(t, _)| t == "code").expect("code span");
+    assert_eq!(
+        code.1,
+        style::md_read_inline_code(),
+        "引用内行内代码保留常量蓝"
+    );
+    let link = spans.iter().find(|(t, _)| t == "link").expect("link span");
+    assert_eq!(
+        link.1,
+        style::md_read_link_text(),
+        "引用内超链接保留链接蓝与下划线"
+    );
+}
+
+#[test]
+fn nested_emphasis_preserves_strong_fg_inside_italic() {
+    use ratatui::style::Modifier;
+
+    let spans = inline_spans("*italic **bold** [link](https://example.com) `code`*");
+    let italic = spans
+        .iter()
+        .find(|(t, _)| t == "italic ")
+        .expect("outer italic");
+    assert_eq!(*italic, ("italic ".to_string(), style::md_read_emphasis()));
+
+    let bold = spans.iter().find(|(t, _)| t == "bold").expect("inner bold");
+    assert_eq!(
+        bold.1,
+        style::md_read_strong_emphasis(),
+        "外层斜体不得将内层粗体 #f5f8fc 降回 #dce2ec"
+    );
+    assert_eq!(bold.1.fg, style::md_read_strong().fg);
+    assert!(
+        bold.1
+            .add_modifier
+            .contains(Modifier::BOLD | Modifier::ITALIC)
+    );
+
+    let link = spans.iter().find(|(t, _)| t == "link").expect("inner link");
+    assert_eq!(
+        link.1,
+        style::md_read_link_text().add_modifier(Modifier::ITALIC),
+        "外层斜体不得覆写内层链接色"
+    );
+
+    let code = spans.iter().find(|(t, _)| t == "code").expect("inner code");
+    assert_eq!(code.1, style::md_read_inline_code());
+
+    let strike_spans = inline_spans("~~strike **bold**~~");
+    let strike_bold = strike_spans
+        .iter()
+        .find(|(t, _)| t == "bold")
+        .expect("bold inside strike");
+    assert_eq!(
+        strike_bold.1,
+        style::md_read_strong().add_modifier(Modifier::CROSSED_OUT),
+        "外层删除线保留内层粗体前景色 #f5f8fc"
     );
 }
 
@@ -983,4 +1083,57 @@ fn review_regressions_table_shrink_with_hidden_cjk_url_heading_links_and_bare_ur
     assert_eq!(nested_lines[0].links.len(), 2);
     assert_eq!(nested_lines[0].links[0].url, "https://example.com/bracket");
     assert_eq!(nested_lines[0].links[1].url, "https://example.com/docs");
+}
+
+#[test]
+fn nested_links_inside_bold_strong_emphasis_and_blockquote_preserve_link_color() {
+    use ratatui::style::Modifier;
+
+    let bold_link = render("**[link](https://example.com)**");
+    assert_eq!(bold_link[0].text(), "link");
+    assert_eq!(bold_link[0].links.len(), 1);
+    assert_eq!(bold_link[0].links[0].url, "https://example.com");
+    assert_eq!(
+        bold_link[0].spans[0].1,
+        style::md_read_link_text().add_modifier(Modifier::BOLD),
+        "粗体内嵌套链接保留链接蓝与下划线并叠加 BOLD：{:?}",
+        bold_link[0].spans
+    );
+
+    let bi_link = render("***[link](https://example.com)***");
+    assert_eq!(bi_link[0].text(), "link");
+    assert_eq!(bi_link[0].links.len(), 1);
+    assert_eq!(bi_link[0].links[0].url, "https://example.com");
+    assert_eq!(
+        bi_link[0].spans[0].1,
+        style::md_read_link_text().add_modifier(Modifier::BOLD | Modifier::ITALIC),
+        "粗斜体内嵌套链接保留链接蓝与下划线并叠加 BOLD|ITALIC：{:?}",
+        bi_link[0].spans
+    );
+
+    let quoted = render("> **bold [link](https://example.com)**");
+    assert_eq!(quoted[0].text(), "> bold link");
+    assert_eq!(quoted[0].links.len(), 1);
+    assert_eq!(quoted[0].links[0].url, "https://example.com");
+    let bold_span = quoted[0]
+        .spans
+        .iter()
+        .find(|(text, _)| text == "bold ")
+        .expect("quote bold span");
+    assert_eq!(
+        bold_span.1,
+        style::md_read_quote().add_modifier(Modifier::BOLD),
+        "引用块内粗体文本仍保持引用岩灰 + BOLD"
+    );
+    let link_span = quoted[0]
+        .spans
+        .iter()
+        .find(|(text, _)| text == "link")
+        .expect("quote bold link span");
+    assert_eq!(
+        link_span.1,
+        style::md_read_link_text().add_modifier(Modifier::BOLD),
+        "引用块内粗体包裹链接必须保留链接蓝 #60a5fa + BOLD | UNDERLINED：{:?}",
+        quoted[0].spans
+    );
 }

@@ -19,6 +19,7 @@ pub(crate) mod remote;
 pub(crate) mod remote_mention;
 pub(crate) mod session;
 mod standalone;
+mod standalone_osc;
 mod trust;
 
 pub use app_event::AppEvent;

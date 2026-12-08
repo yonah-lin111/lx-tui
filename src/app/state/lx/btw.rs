@@ -158,6 +158,13 @@ impl LxBtw {
             .any(|thread| thread.compact.is_running())
     }
 
+    /// 是否存在任意正在生成、等待 ACK 或正在压缩的 BTW 线程。
+    pub fn has_active_work(&self) -> bool {
+        self.threads
+            .values()
+            .any(|thread| thread.is_loading() || thread.compact.is_running())
+    }
+
     /// 刷新所有 BTW 线程的压缩耗时；同时推进压缩线程的呼吸帧（运行中的检查点行）。
     pub fn tick_compacting(&mut self, now_ms: i64) {
         for thread in self.threads.values_mut() {

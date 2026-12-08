@@ -44,7 +44,7 @@ lx-tui/
       overlay/                  浮层模型（mod.rs：右键菜单、重命名输入与关闭确认；new_agent.rs：NewAgentDialog 模糊匹配单选模态；new_workspace.rs：双 Tab `Local | Remote` 新建工作区模态；bind_session.rs：BindSessionDialog；move_todo.rs：MoveTodoDialog；text_input.rs；openclaw_notice/tasks）
       selection.rs              选区模型（终端窗格内文本选择）
       actions.rs                行为枚举
-      state/lx/                 lx 页状态：编辑器、聊天会话（chat.rs 会话/请求状态机）、
+      state/lx/                 lx 页状态：编辑器、只读状态与 `agent_state()`（status.rs）、聊天会话（chat.rs 会话/请求状态机）、
                                 聊天步骤时间线（chat/steps.rs：part/工具/status/摘要/类型化详情）、
                                 进程/计划卡片视图（chat/tool_view.rs：CommandView /
                                 ProcessInteractionView / PlanSnapshotView）、
@@ -117,7 +117,8 @@ lx-tui/
     event/                      唯一事件循环：tokio select、PTY 消息与渲染调度
       agent_session.rs          侧栏 Agents 历史会话异步列表与运行中切会话后台同步
       overlay/                  浮层点击路由与鼠标命中（mod.rs / new_workspace.rs / bind_session.rs / bind_worktree.rs / remote_connect.rs）
-      standalone.rs             独立 lx 单窗口事件循环：聊天泵复用、OSC 0 标题、OSC 777;lx-session 上报、/exit 与空闲退出
+      standalone.rs             独立 lx 单窗口事件循环：聊天泵复用、OSC 0 标题、/exit 与空闲退出
+      standalone_osc.rs         嵌套 lx 与外层终端的 OSC 777 带外通道（`lx-rc` / `lx-session` / `lx-cwd` / `lx-state` 序列生成、去重同步与退出清理）
       config_reload/            跨进程磁盘配置重读（mod.rs + tests.rs）：`/new` 全量重读与聚焦/面板键/轮次边界纯本地 `mtime+len` 增量同步
       chat/mod.rs               聊天轮次编排：取走网络效应、装配上下文、启动 agent turn、
                                 工具调用 BeginTool/FinishTool 的 DB→状态→回执握手与按 key 过滤
@@ -133,7 +134,7 @@ lx-tui/
                                 内置输出过滤（builtin.rs）；agent 与本地命令共用
       mouse/                    鼠标事件路由：按下分派（press.rs、press/lx.rs、press/docs.rs、press/todo.rs、press/right_click.rs、press/overlay_scrollbar.rs）、
                                 Docs 拖拽/滚轮/悬停/右键（docs.rs）、拖拽与释放（drag.rs）、悬停与指针样式（hover.rs）、滚轮（wheel.rs）、几何命中辅助（hit.rs）
-    terminal/                   终端仿真：alacritty_terminal 封装，纯内存、无 IO（含 OSC 777;lx-rc 与 OSC 777;lx-session 旁观解析）
+    terminal/                   终端仿真：alacritty_terminal 封装，纯内存、无 IO（含 OSC 777 `lx-rc` / `lx-session` / `lx-cwd` / `lx-state` 与 OSC 7 / 9;9 旁观解析）
     pty/                        PTY 会话：spawn / 读写 / 尺寸 / 终止（注入 `LX_TUI_PANE` / `LX_TUI_HOST_EXE` / `LX_TUI_HOST_DB`）
     agent_session/              Agent 会话命令拼装、本地只读会话发现（lx/opencode/codex/claude/agy）与动态切会话匹配器（不依赖 app/ui/event）
     git/                        git 查询：worktree 列表的执行与解析（唯一执行 git 命令的模块；含编译期 `CARGO_MANIFEST_DIR` 优先的开发库隔离根解析）

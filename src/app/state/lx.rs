@@ -37,6 +37,7 @@ pub mod rewind;
 mod selection;
 pub mod shell;
 pub mod slash;
+mod status;
 pub mod stop;
 pub mod task;
 pub mod usage;
@@ -374,24 +375,6 @@ impl Lx {
         Self::build(false)
     }
 
-    /// 当前会话是否存在可滚动的历史内容（对齐渲染层的 `HistorySource::has_history`）。
-    pub fn has_history_content(&self) -> bool {
-        !self.chat.messages.is_empty()
-            || !self.chat.notices.is_empty()
-            || !self.compact.is_empty()
-            || self.compact.is_running()
-            || !self.model_switch.is_empty()
-            || !self.permission_switch.is_empty()
-            || self
-                .cwd_switch
-                .switches
-                .iter()
-                .any(|sw| sw.source == crate::db::chat::CwdSwitchSource::User)
-            || !self.recap.is_empty()
-            || !self.usage_cards.is_empty()
-            || !self.hooks.is_empty()
-    }
-
     /// 查询待生效队列中已排队的模型切换（供 `/model` 面板、`Ctrl+T` 思考等级循环等读取基准）。
     pub fn pending_model_switch(&self) -> Option<&PendingModelSwitch> {
         self.pending_actions
@@ -574,43 +557,6 @@ impl Lx {
         self.width
     }
 
-    /// 是否有挂起的 `ask` 面板（输入分支、标签页标记与 sweep 共用）。
-    pub fn has_pending_ask(&self) -> bool {
-        self.ask.is_some()
-    }
-
-    /// 映射当前 lx 会话的运行状态（阻塞优先于运行，其余为空闲）。
-    pub fn agent_state(&self) -> crate::detect::AgentState {
-        use crate::detect::AgentState;
-        let request_busy = self
-            .chat
-            .request
-            .is_busy_for_session(self.chat.session_id.as_deref());
-        let streaming = match &self.chat.request {
-            crate::app::state::lx::chat::RequestState::Streaming { key, .. }
-            | crate::app::state::lx::chat::RequestState::Finishing { key, .. } => {
-                self.chat.session_id.as_deref() == Some(key.session.as_str())
-            }
-            _ => self.chat.status.streaming,
-        };
-        if self.has_pending_ask() || !self.approvals.is_empty() || self.agents.blocked_count() > 0 {
-            AgentState::Blocked
-        } else if streaming
-            || request_busy
-            || self.chat.loading_session
-            || self.chat.has_running_shell()
-            || self.compact.is_running()
-            || self.recap.pending.is_some()
-            || self.rewind.is_executing()
-            || (!self.chat.main_stopped && self.agents.running_count() > 0)
-            || self.external_agents.running_count() > 0
-        {
-            AgentState::Working
-        } else {
-            AgentState::Idle
-        }
-    }
-
     /// 输入框视口首视觉行索引。
     pub fn scroll(&self) -> usize {
         self.scroll
@@ -653,40 +599,6 @@ impl Lx {
             return composer.editor();
         }
         self
-    }
-
-    /// 后台面板当前是否停在 BTW 标签页。
-    pub fn is_btw_tab(&self) -> bool {
-        self.task
-            .as_ref()
-            .is_some_and(|page| page.tab == task::TaskTab::Btw)
-    }
-
-    /// 是否停留在 lx 首页（未绑定会话、无历史记录、非加载中且无任务/审批/ask 接管）。
-    pub fn is_home(&self) -> bool {
-        self.chat.session_id.is_none()
-            && self.chat.messages.is_empty()
-            && self.chat.notices.is_empty()
-            && self.compact.checkpoints.is_empty()
-            && !self.compact.is_running()
-            && !self.chat.loading_session
-            && self.task.is_none()
-            && self.approvals.is_empty()
-            && self.ask.is_none()
-    }
-
-    /// 后台面板当前是否停在 Agents 标签页。
-    pub fn is_agents_tab(&self) -> bool {
-        self.task
-            .as_ref()
-            .is_some_and(|page| page.tab == task::TaskTab::Agents)
-    }
-
-    /// 后台面板当前是否停在 External 标签页。
-    pub fn is_external_tab(&self) -> bool {
-        self.task
-            .as_ref()
-            .is_some_and(|page| page.tab == task::TaskTab::External)
     }
 
     /// BTW 页签是否处于编辑态。

@@ -222,9 +222,9 @@ fn param_section(call: &ToolCallView, folded: bool) -> Section {
         (Some(cmd), Some(err)) => vec![
             Segment::new(cmd, style::chat_tool_param()),
             Segment::new(" — ", style::agent_step_detail()),
-            Segment::new(err, style::text()),
+            Segment::new(err, style::md_read_body()),
         ],
-        (None, Some(err)) => vec![Segment::new(err, style::text())],
+        (None, Some(err)) => vec![Segment::new(err, style::md_read_body())],
         (Some(cmd), None) => {
             let mut spans = vec![Segment::new(cmd, style::chat_tool_param())];
             if let Some((state, duration_ms)) = process_meta(call) {

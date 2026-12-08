@@ -1,6 +1,6 @@
 //! 底部多行输入框：上下 `─` 分割线 + 首行 `> ` 前缀 + markdown 高亮与折叠粘贴芯片。
 //!
-//! 高亮只做**编辑器色板**（`style::markdown_*`，与阅读渲染的 GitHub Dark 色板
+//! 高亮只做**编辑器色板**（`style::markdown_*`，与阅读渲染的 Crisp Slate 色板
 //! 完全独立，见 `docs/standards/tui-design-requirements.md`）：token 来自
 //! `ui::markdown::scan`，样式统一经 `ui::right_panel::prompt::token_style` 取用，保证输入框与
 //! 全局 prompt 容器两处读法一致。

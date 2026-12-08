@@ -132,10 +132,10 @@ fn paragraph_tree_and_arrow_lines_wrap_with_hanging_indent_and_vertical_stems() 
         ]
     );
 
-    // 续行补齐的 `│` 与前缀保持 `style::text()`。
+    // 续行补齐的 `│` 与前缀保持 `style::md_read_body()`。
     let cont_tee = &lines[1];
     assert_eq!(cont_tee.indent, 0);
-    assert_eq!(cont_tee.spans[0].1, style::text());
+    assert_eq!(cont_tee.spans[0].1, style::md_read_body());
     assert!(lines.iter().all(|l| l.width() <= 36));
 }
 
@@ -327,7 +327,7 @@ fn multi_segment_link_at_continuation_start_stays_aligned() {
     let cont = &lines[1];
     assert!(cont.text().starts_with("│   "), "{cont:?}");
     assert_eq!(cont.spans[0].0, "│   ");
-    assert_eq!(cont.spans[0].1, style::text());
+    assert_eq!(cont.spans[0].1, style::md_read_body());
     assert!(!cont.links.is_empty(), "{cont:?}");
     assert_eq!(cont.links[0].start_col, 4);
     let sliced = slice_display_cols(&cont.text(), cont.links[0].start_col, cont.links[0].end_col);

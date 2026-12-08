@@ -2,7 +2,7 @@
 //!
 //! 系统事件步骤卡片（与 [`super::compact`] / [`super::model_switch`] /
 //! [`super::permission_switch`] 共用 [`super::system_event::SystemCard`]）：
-//! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Working directory · HH:MM`（标题 `accent`，时间 `muted`）；
+//! - 标题行：菱形标记 `◆`（`StepKind::System`）+ `Working directory · HH:MM`（标题 `chat_system_event`，时间 `muted`）；
 //! - 元信息默认可见：去重合并为单行 `<from> → <to>`（如 `~/projects/lx-tui → ~/projects/opencode-v2`）；
 //! - 正文为注入的 `<system-update>` 文本（折叠 / 展开同工具输出与权限切换卡片）。
 
@@ -23,13 +23,13 @@ fn transition_node(slice: &[CwdSwitchNoticeView]) -> Option<Node> {
     let to = last.abbreviated_to();
     if from.trim().is_empty() {
         Some(Node::new(vec![
-            Segment::new("→ ", style::accent()),
+            Segment::new("→ ", style::chat_system_event()),
             Segment::new(to, style::muted()),
         ]))
     } else {
         Some(Node::new(vec![
             Segment::new(from, style::muted()),
-            Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::accent()),
+            Segment::new(text::agent::FILE_DIFF_MOVE_SEP, style::chat_system_event()),
             Segment::new(to, style::muted()),
         ]))
     }
@@ -48,7 +48,7 @@ pub(super) fn build(slice: &[CwdSwitchNoticeView], width: u16, expanded: bool) -
     let mark = StepMark::Done.segment(StepKind::System, 0, false);
     let mut header = vec![Segment::new(
         format!("{mark}{}", title(slice.len())),
-        style::accent(),
+        style::chat_system_event(),
     )];
     if let Some(last) = slice.last() {
         let time_label = crate::platform::local_time_label(last.created_at_ms);

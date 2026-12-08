@@ -761,6 +761,8 @@ fn spawn_card_shows_clean_provider_title_model_and_registers_agent_link() {
         text.contains("└─ [opencode] inspect auth (provider/model-a)"),
         "{text}"
     );
+    let (h_layout, _, _) = layout_with_group(&call, &view, 80, false, false, false);
+    assert_eq!(h_layout.rows[0].segments[0].style, style::md_read_body());
     let links = super::external_agent_links_with_group(&call, &view, 80, false);
     assert_eq!(links, vec![(1, "ext_01".to_string())]);
 }

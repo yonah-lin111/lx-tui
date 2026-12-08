@@ -138,9 +138,11 @@ fn rows_and_draw_agree_for_every_width_and_state() {
         ]),
     ];
     for call in &cases {
-        for width in [0u16, 1, 2, 4, 10, 20, 40, 120] {
+        for width in [
+            0u16, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 40, 80, 120,
+        ] {
             for expanded in [false, true] {
-                let (_, advanced) = render(call, width, expanded);
+                let (rendered, advanced) = render(call, width, expanded);
                 let expected = rows(call, width, folds(expanded));
                 // 宽度 0 不占行、也不推进（外层布局已跳过该块）。
                 assert_eq!(
@@ -148,6 +150,13 @@ fn rows_and_draw_agree_for_every_width_and_state() {
                     "{} 宽 {width} 展开 {expanded}：绘制行数必须等于 rows",
                     call.name
                 );
+                if width > 0 {
+                    assert!(
+                        !rendered.contains('\u{fffd}'),
+                        "{} 宽 {width} 展开 {expanded}：不得产生替换字符：\n{rendered}",
+                        call.name
+                    );
+                }
             }
         }
     }
@@ -630,8 +639,8 @@ fn non_zero_exit_keeps_the_tool_color_instead_of_red() {
     let style = mark_style(&call);
     assert_ne!(
         style.fg,
-        Some(ratatui::style::Color::Red),
-        "非零退出不得画成红色失败方块"
+        style::agent_fail().fg,
+        "非零退出不得画成失败红方块"
     );
     // 退出码仍然显示在标题行上（信息不丢）。
     let text = render_row(&call, 100).0;
@@ -641,7 +650,7 @@ fn non_zero_exit_keeps_the_tool_color_instead_of_red() {
 
 #[test]
 fn timeout_still_renders_the_red_failure_mark() {
-    // 真正的失败（超时）必须仍然是红的，不能被上一条放宽掉。
+    // 真正的失败（超时）必须仍然是失败红，不能被上一条放宽掉。
     let mut call = exited_command(1, ToolStatus::Failed, Some("Timed out"));
     let Some(ToolDetailView::Command(view)) = call.detail.as_deref_mut() else {
         panic!("expected command view");
@@ -650,8 +659,8 @@ fn timeout_still_renders_the_red_failure_mark() {
     let style = mark_style(&call);
     assert_eq!(
         style.fg,
-        Some(ratatui::style::Color::Red),
-        "超时仍必须是红色"
+        Some(ratatui::style::Color::Rgb(0xd9, 0x6b, 0x6b)),
+        "超时仍必须是柔化珊瑚红 #d96b6b"
     );
 }
 
@@ -912,5 +921,46 @@ fn plan_row_indices_advance_even_when_rows_scroll_out_of_view() {
             row, expected,
             "scroll={scroll} 时推进行数必须与 rows 相等（命中靠它）"
         );
+    }
+}
+
+#[test]
+fn plan_long_step_uses_hanging_indent_and_preserves_word_boundaries() {
+    let call = plan(vec![
+        (
+            "更新 design.md 与 task.md 补充 Phase 8 统一有序待生效队列与 Esc 依次撤销设计",
+            PlanStepView::Completed,
+        ),
+        (
+            "实施 PendingTurnAction 有序队列（Model/Permission/Usage/Shell）、轮末 FIFO 执行、Esc LIFO 依次撤销、steer_strip 序号展示与流中 HookGroup 暂缓，并补齐单元测试提交",
+            PlanStepView::InProgress,
+        ),
+        (
+            "https://example.com/very/long/unbroken/path/segment/for/plan/wrapping",
+            PlanStepView::Pending,
+        ),
+    ]);
+    let (rendered, advanced) = render(&call, 91, false);
+    assert_eq!(advanced, rows(&call, 91, folds(false)));
+    assert!(rendered.contains("Esc LIFO"), "{rendered}");
+    let hang_prefix = format!("{}{}", text::agent::TREE_PAD, "    ");
+    let lines: Vec<&str> = rendered.lines().collect();
+    let in_progress_start = lines
+        .iter()
+        .position(|line| line.starts_with(&format!("{}[>] ", text::agent::TREE_PAD)))
+        .expect("in-progress start");
+    let pending_start = lines
+        .iter()
+        .position(|line| line.starts_with(&format!("{}[ ] ", text::agent::TREE_PAD)))
+        .expect("pending start");
+    assert!(pending_start > in_progress_start + 1, "{rendered}");
+    for cont in &lines[in_progress_start + 1..pending_start] {
+        assert!(cont.starts_with(&hang_prefix), "9 列悬挂缩进：{cont:?}");
+    }
+
+    for width in [0u16, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20, 30, 40, 80] {
+        let (text, adv) = render(&call, width, false);
+        assert_eq!(adv, rows(&call, width, folds(false)), "width={width}");
+        assert!(!text.contains('\u{fffd}'), "width={width}: {text}");
     }
 }

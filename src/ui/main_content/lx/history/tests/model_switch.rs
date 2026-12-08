@@ -102,7 +102,7 @@ fn model_switch_keeps_meta_and_folds_prompt() {
         !folded_text.contains("Line six"),
         "折叠态不绘制预算之外的正文：{folded_text}"
     );
-    assert_eq!(grid.cell(0, area.y).style, style::accent());
+    assert_eq!(grid.cell(0, area.y).style, style::chat_system_event());
     let dot_x = "◆ Model switched".chars().count() as u16 + 1;
     assert_eq!(grid.cell(dot_x, area.y).style, style::muted());
 
@@ -514,7 +514,7 @@ fn model_switch_variant_only_and_missing_from_render_cleanly() {
         !text.contains("variant: ") && !text.contains("model: "),
         "{text}"
     );
-    assert_eq!(grid.cell(0, area.y).style, style::accent());
+    assert_eq!(grid.cell(0, area.y).style, style::chat_system_event());
     let dot_x = "◆ Model switched".chars().count() as u16 + 1;
     assert_eq!(grid.cell(dot_x, area.y).style, style::muted());
     assert_eq!(

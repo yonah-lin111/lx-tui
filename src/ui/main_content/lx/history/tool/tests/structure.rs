@@ -201,7 +201,7 @@ fn failed_header_is_red_and_detail_shows_target_and_error() {
                 "{name} 失败时第 2 行不该显示计数 {extra:?}：{detail_line:?}"
             );
         }
-        // 错误文案用正常前景（不是红），红只在第 1 行；└─ 连接符保持默认灰。
+        // 错误文案用 Crisp Slate 正文色（不是红），红只在第 1 行；└─ 连接符保持默认灰。
         assert_eq!(
             grid.cell(2, 1).style.fg,
             style::chat_notice_connector().fg,
@@ -211,7 +211,11 @@ fn failed_header_is_red_and_detail_shows_target_and_error() {
             .into_iter()
             .find(|(text, _)| text.contains("permission denied"))
             .expect("错误段");
-        assert_eq!(error_segment.1, style::text(), "{name} 错误文案用正常前景");
+        assert_eq!(
+            error_segment.1,
+            style::md_read_body(),
+            "{name} 错误文案用 Crisp Slate 阅读正文色"
+        );
     }
 }
 

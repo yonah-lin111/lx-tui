@@ -40,7 +40,7 @@ fn identity_node(call: &ToolCallView, view: &McpDetailView, width: u16) -> Node 
     let mut spans = vec![
         Segment::new(server, style::chat_tool_param()),
         Segment::new(" / ", style::agent_step_detail()),
-        Segment::new(tool, style::text()),
+        Segment::new(tool, style::md_read_body()),
     ];
 
     if matches!(call.status, ToolStatus::Failed | ToolStatus::Interrupted) {
@@ -61,7 +61,7 @@ fn identity_node(call: &ToolCallView, view: &McpDetailView, width: u16) -> Node 
                 err
             };
             spans.push(Segment::new(" — ", style::agent_step_detail()));
-            spans.push(Segment::new(err_text, style::text()));
+            spans.push(Segment::new(err_text, style::md_read_body()));
         }
         return Node::new(spans);
     }

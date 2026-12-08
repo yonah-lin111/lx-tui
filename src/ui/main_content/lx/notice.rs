@@ -181,7 +181,7 @@ pub(super) fn draw(
                 x,
                 y,
                 &line,
-                style::text(),
+                style::md_read_body(),
                 content.right().saturating_sub(x),
             );
         }
