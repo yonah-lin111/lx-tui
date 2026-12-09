@@ -389,7 +389,12 @@ pub(crate) fn finish_subagent_with_billing(
     update::request_subagent_cards_refresh(state, handle.parent.pane);
     if !continued {
         let _ = handle.done.send(true);
-        let _ = drain_reports_with_streams(state, Some(streams), persistence, handle.parent.pane);
+        let _ = crate::event::chat::background_reports::drain_if_idle(
+            state,
+            streams,
+            persistence,
+            handle.parent.pane,
+        );
     }
     true
 }

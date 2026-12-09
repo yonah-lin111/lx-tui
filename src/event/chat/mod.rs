@@ -4,6 +4,7 @@
 
 pub mod approval;
 pub mod ask;
+pub(crate) mod background_reports;
 pub mod btw;
 pub mod compact;
 pub mod connect;
