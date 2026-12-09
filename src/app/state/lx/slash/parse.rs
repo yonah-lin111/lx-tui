@@ -50,6 +50,9 @@ pub(crate) fn alias_prefix_score(alias: &str, query: &str) -> Option<u32> {
 ///
 /// 输入 `/model` 并确认后消费整条命令，不写入草稿或 DB。
 pub fn slash_trigger(input: &str, cursor: usize) -> Option<String> {
+    if cursor > input.len() || !input.is_char_boundary(cursor) {
+        return None;
+    }
     let before = &input[..cursor];
     // 围栏代码块内不触发。
     if crate::app::prompt::list::in_fence(input, cursor) {

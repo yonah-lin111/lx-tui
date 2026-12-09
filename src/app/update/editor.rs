@@ -222,6 +222,7 @@ fn route_panel(state: &mut AppState, command: &EditorCommand) -> PanelRoute {
             EditorCommand::Up => state.prompt.panel_move(-1),
             EditorCommand::Down => state.prompt.panel_move(1),
             EditorCommand::Newline | EditorCommand::Indent => state.prompt.panel_confirm(),
+            EditorCommand::Outdent => state.prompt.panel().is_some(),
             EditorCommand::Escape => state.prompt.panel_escape(),
             _ => false,
         };
@@ -313,6 +314,7 @@ fn route_refer_panel(state: &mut AppState, command: &EditorCommand) -> bool {
         EditorCommand::Up => state.prompt.refer_move(-1),
         EditorCommand::Down => state.prompt.refer_move(1),
         EditorCommand::Newline | EditorCommand::Indent => state.prompt.refer_confirm(),
+        EditorCommand::Outdent => state.prompt.refer_panel().is_some(),
         EditorCommand::Escape => state.prompt.refer_escape(),
         _ => false,
     }
@@ -352,6 +354,11 @@ fn route_slash_panel(state: &mut AppState, command: &EditorCommand) -> bool {
             confirmed || chooser_open
         }
         EditorCommand::Escape => state.prompt.slash_escape(),
+        EditorCommand::Outdent => {
+            state.prompt.slash_panel().is_some()
+                || state.prompt.todo_chooser_open()
+                || state.prompt.worktree_chooser_open()
+        }
         _ => false,
     }
 }
@@ -373,6 +380,7 @@ fn route_mention_panel(state: &mut AppState, command: &EditorCommand) -> bool {
         EditorCommand::Left => state.prompt.mention_switch_tab(-1),
         EditorCommand::Right => state.prompt.mention_switch_tab(1),
         EditorCommand::Newline | EditorCommand::Indent => state.prompt.mention_confirm(),
+        EditorCommand::Outdent => true,
         EditorCommand::Escape => state.prompt.mention_escape(),
         EditorCommand::EnterFolder => {
             state.prompt.mention_enter_folder();

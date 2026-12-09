@@ -751,16 +751,28 @@ impl AppState {
             for tab in &mut workspace.tabs {
                 for id in tab.layout.pane_ids() {
                     if let Some(pane) = tab.pane_mut(id) {
+                        let (pane_root, pane_agents_md, pane_skills) = if let Some(override_root) =
+                            pane.lx.session_workspace_override.as_ref()
+                        {
+                            let key = Some(override_root.clone());
+                            let ov_agents =
+                                self.agents_md_inventory.get(&key).copied().unwrap_or(0);
+                            let ov_skills =
+                                self.skill_inventory.get(&key).copied().unwrap_or_default();
+                            (key, ov_agents, ov_skills)
+                        } else {
+                            (root.clone(), agents_md, skills)
+                        };
                         let mcp = Self::compute_pane_mcp_count(
                             &self.mcp_catalog,
                             &self.mcp_inventory,
-                            root.as_deref(),
+                            pane_root.as_deref(),
                             pane.lx.disabled_mcp_servers(),
                         );
                         let counts = StartupCounts {
-                            agents_md,
+                            agents_md: pane_agents_md,
                             mcp,
-                            skills,
+                            skills: pane_skills,
                         };
                         if pane.lx.startup != counts {
                             pane.lx.startup = counts;

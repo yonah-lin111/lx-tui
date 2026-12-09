@@ -437,6 +437,30 @@ pub(crate) fn refresh_mcp(
     super::chat::mcp::prewarm_projects(persistence, roots);
 }
 
+/// 刷新单个项目根（如 `/move` 后的目标工作区）的 MCP 目录、状态与后台预热。
+pub(crate) fn refresh_mcp_root(state: &mut AppState, persistence: &Persistence, root: &Path) {
+    let empty_statuses = BTreeMap::new();
+    let effective = super::chat::mcp::effective_for_root(persistence, root);
+    sync_mcp_catalog_for_root(state, root, &effective, &empty_statuses);
+    let mentions: Vec<crate::app::prompt::McpMentionEntry> = effective
+        .iter()
+        .filter(|server| server.config.enabled)
+        .map(|server| {
+            crate::app::prompt::McpMentionEntry::new(server.name.clone(), server.config.summary())
+        })
+        .collect();
+    apply_mcp_mentions(state, root, &mentions);
+    let total = mentions.len();
+    state
+        .mcp_inventory
+        .entry(root.to_path_buf())
+        .or_default()
+        .total = total;
+    update_mcp_status(state, root, &empty_statuses);
+    update::refresh_all_open_mcp_panels(state);
+    super::chat::mcp::prewarm_root(persistence, root);
+}
+
 /// 同步指定项目根的 `state.mcp_catalog`（合并配置项、实时状态与缓存快照工具数）。
 pub(crate) fn sync_mcp_catalog_for_root(
     state: &mut AppState,
@@ -798,6 +822,26 @@ pub(crate) fn agents_md_scopes(
         let entry = (config_root, workspace_root, trusted);
         if !scopes.contains(&entry) {
             scopes.push(entry);
+        }
+        if !workspace.is_remote() {
+            for tab in &workspace.tabs {
+                for id in tab.layout.pane_ids() {
+                    if let Some(override_root) = tab
+                        .pane(id)
+                        .and_then(|pane| pane.lx.session_workspace_override.as_ref())
+                    {
+                        let trusted = persistence.is_trusted(override_root);
+                        let ov_entry = (
+                            Some(override_root.clone()),
+                            Some(override_root.clone()),
+                            trusted,
+                        );
+                        if !scopes.contains(&ov_entry) {
+                            scopes.push(ov_entry);
+                        }
+                    }
+                }
+            }
         }
     }
     scopes

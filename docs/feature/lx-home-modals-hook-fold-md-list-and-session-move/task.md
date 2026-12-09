@@ -1,7 +1,7 @@
 # 任务执行清单：`lx` 首页资源弹窗、Hook 大折叠挂载、类飞书列表编辑与 `/move` 会话迁移
 
-> 状态：**待用户审核确认（已通过 `grill-me` 确认全部边界，审核通过后按 Phase 1–5 依次执行）**
-> 关联设计文档：[design.md](design.md)
+> 状态：**已完成 Phase 1–6（含 [review.md](review.md) 全部 P1/P2 修复与验证）**
+> 关联设计文档：[design.md](design.md) · 审查报告：[review.md](review.md)
 > 纪律：
 > - **生产代码单文件严格 ≤ 1000 行**（重点盯紧 `pane.rs` 991、`slash.rs` 941、`event/overlay/mod.rs` 941、`lx.rs` 939、`tool.rs` 936、`tool_summary.rs` 936）；
 > - 测试文件严格跟随被测模块目录层级拆分，单测试文件建议 ≤ 1000 行、上限 ≤ 1500 行；
@@ -37,10 +37,10 @@
   - 实现从 `AppState` + `pane` 构造三类列表项的纯函数 `build_lx_inventory_items`。
 - [x] 新增 `src/ui/overlay/lx_inventory.rs` 并接入 `src/ui/overlay.rs`：
   - 居中模态弹窗清底统一走 `ui/widgets/clear.rs`、透明底；
-  - 标题行显示资源名 + 可选 `[Tn Pm]`，内容区双行展示条目（名称 + 作用域/状态 + 路径/详情）配独立滚动条，底部展示英文快捷键栏 `[↑↓ select] [ctrl+click / o reveal] [esc close]`；
+  - 标题行显示资源名 + 可选 `[Tn Pm]`，内容区展示条目（`AGENTS.md`/`Skills` 用 `  └─ <path>` 双行，`MCP` 与 `/mcp` 共享对齐单行布局）配独立滚动条，底部展示英文快捷键栏；
   - 提供 `row_at(screen, overlay, col, row) -> Option<usize>` 纯函数命中计算。
 - [x] 新增 `src/event/overlay/inventory.rs` 并接入 `src/event/overlay/mod.rs`、`src/event/mouse/press.rs`：
-  - 支持 `↑`/`↓`/`j`/`k`、`PageUp`/`PageDown`、`Esc`、`o`/`Enter`（定位当前选中项）、滚轮滚动、普通左键选中、`Ctrl + 左键`（含 macOS `Ctrl + 右键`）派发 `Effect::RevealInFileManager { path }`；
+  - 支持 `↑`/`↓`/`j`/`k`、`PageUp`/`PageDown`、`Esc`、滚轮滚动、左键选中；`AGENTS.md`/`Skills` 用 `Shift+Enter` 定位、`Ctrl+C` 复制路径；`MCP` 用 `Enter`/`Space` 开关、`Ctrl+C` 复制路径（已在 Phase 5.5 移除弹窗 `Ctrl + 点击` 与 MCP `Shift+Enter`）；
   - 路径缺失时经 `show_toast_at` 弹出全局 Warning Toast（弹窗不关闭）。
 
 ### 1.4 Phase 1 测试与验证
@@ -181,3 +181,27 @@
   cargo test
   ```
 - [x] 汇报变更摘要、风险点与用户侧 `cargo run` 交互验收清单。
+
+---
+
+## Phase 5.5：交互打磨与补充修正（已提交）
+
+- [x] `AGENTS.md`/`Skills` 弹窗路径行统一加 `  └─ ` 树前缀；空全局 `~/.lx-t[-dev]/AGENTS.md` 在弹窗中展示（`empty`），提示词注入仍只读非空文件；
+- [x] `DiskConfigWatcher` 监听 `global_agents_dir` 变更，热刷新 `agents_md_sources` 与已打开的 `AGENTS.md` 弹窗；
+- [x] 首页弹窗移除 `Ctrl + 点击` 交互：`AGENTS.md`/`Skills` 改为 `Shift+Enter` 定位、`Ctrl+C` 复制路径；`MCP` 改为 `Enter`/`Space` 开关、`Ctrl+C` 复制路径（移除 `Shift+Enter`）；
+- [x] 统一 `MCP` 弹窗与 `/mcp` 面板单行对齐布局（隐藏地址/指令，仅显示名称、工具数与绿/红状态标签）。
+
+---
+
+## Phase 6：代码审查修复（按 `review.md` P1 → P2 执行）
+
+- [x] **P1-1**：清理 `close_overlay`、关闭窗格与切换会话时的残留 `pending_session_move`；
+- [x] **P1-2**：非独立模式下 `/move` 成功后同步刷新目标工作区 MCP 目录，且 `AppState::sync_lx_inventory` 优先读取 `pane.lx.session_workspace_override`；
+- [x] **P2-1**：`standalone_lx` 迁移到非 git 子目录时保持 `ws.cwd` 与 `new_workspace` 对齐；
+- [x] **P2-2**：`Overlay::LxInventory` `^c` 复制在 `reveal_path == None` 时不再回退复制 `detail`，改弹 `LX_INVENTORY_PATH_NOT_FOUND`；
+- [x] **P2-3**：`emit_steps` 过滤不可见（`!event.visible`）非挂载 Hook，避免误触发 `emit_hook_group`；
+- [x] **P2-4**：清理移除弹窗 `Ctrl + 点击` 后遗留的冗余 `&MouseEvent` 参数与 `handle_overlay_click` 包装；
+- [x] **P2-5**：`Prompt` / `Docs` 在 `@`/`/` 浮层打开时同步拦截 `Shift+Tab`（`EditorCommand::Outdent`）；
+- [x] **P2-6**：`Lx` 的 `slash_trigger` 入口补齐 `cursor <= input.len() && input.is_char_boundary(cursor)` 防御性校验；
+- [x] **P2-7**：`btw/input.rs` 在 `@` 面板仅可见状态行（`mention_visible() && !mention_open()`）时吞掉 `Enter` / `Tab` / `PrevStep`；
+- [x] 补齐上述修复的单元测试并执行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 与定向 `cargo test`。

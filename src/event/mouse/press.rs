@@ -17,7 +17,7 @@ use crate::ui::right_panel::prompt::geometry::{
     PromptToolbarButton, prompt_toolbar_button_at_with_options,
 };
 
-use super::super::overlay::handle_overlay_mouse_down;
+use super::super::overlay::handle_overlay_click;
 use super::super::paste;
 use super::super::session::{Geometry, ensure_workspace_visible, reveal_active_tab, write_to_pane};
 use super::hit::{
@@ -124,7 +124,7 @@ pub(crate) fn handle_mouse_down_left(
             state.overlay,
             Some(Overlay::NewWorkspace(_) | Overlay::TrustWorkspace(_))
         );
-        if let Some((pane, bytes)) = handle_overlay_mouse_down(state, *screen, mouse) {
+        if let Some((pane, bytes)) = handle_overlay_click(state, *screen, mouse.column, mouse.row) {
             write_to_pane(sessions, pane, &bytes);
             update::reset_pane_scroll(state, pane);
         }

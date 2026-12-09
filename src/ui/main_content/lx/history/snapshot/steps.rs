@@ -27,7 +27,8 @@ impl super::Builder<'_> {
             .filter(|&idx| {
                 !matches!(
                     message.steps.get(idx),
-                    Some(AssistantStepView::Hook { event, .. }) if message.is_attached_tool_hook(event)
+                    Some(AssistantStepView::Hook { event, .. })
+                        if !event.visible || message.is_attached_tool_hook(event)
                 )
             })
             .collect();

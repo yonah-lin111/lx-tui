@@ -187,8 +187,7 @@ pub fn copy_lx_inventory_selected_path(state: &mut AppState) -> bool {
         .reveal_path
         .as_ref()
         .filter(|path| !path.as_os_str().is_empty())
-        .map(|path| path.to_string_lossy().into_owned())
-        .or_else(|| (!item.detail.trim().is_empty()).then(|| item.detail.clone()));
+        .map(|path| path.to_string_lossy().into_owned());
     match path_text {
         Some(text) => {
             state

@@ -611,3 +611,105 @@ async fn load_move_candidates_filters_remote_normalizes_worktrees_and_probes_swi
     assert_eq!(panel.workspaces[1].target_path, canon_plain);
     assert_eq!(panel.workspaces[1].section, MoveSection::HistoryWorkspaces);
 }
+
+#[test]
+fn pending_session_move_clears_on_close_overlay_new_session_and_close_pane() {
+    let mut state = AppState::demo_lx();
+    let pane = state.workspaces[0].tabs[0].layout.focus();
+    let target = PathBuf::from("/tmp/target-ws");
+
+    // 1. close_overlay 清理 pending_session_move。
+    begin_move_session_trust_prompt(
+        &mut state,
+        pane,
+        "s1".into(),
+        target.clone(),
+        target.clone(),
+    );
+    assert!(state.pending_session_move.is_some());
+    crate::app::update::close_overlay(&mut state);
+    assert!(state.pending_session_move.is_none());
+
+    // 2. new_session 清理对应窗格的 pending_session_move。
+    begin_move_session_trust_prompt(
+        &mut state,
+        pane,
+        "s1".into(),
+        target.clone(),
+        target.clone(),
+    );
+    assert!(state.pending_session_move.is_some());
+    assert!(crate::app::update::new_session(&mut state, pane));
+    assert!(state.pending_session_move.is_none());
+
+    // 3. close_pane 清理对应窗格的 pending_session_move。
+    assert!(crate::app::update::split_pane(
+        &mut state,
+        0,
+        0,
+        pane,
+        ratatui::layout::Direction::Horizontal,
+    ));
+    let pane2 = state.workspaces[0].tabs[0].layout.focus();
+    assert_ne!(pane2, pane);
+    begin_move_session_trust_prompt(&mut state, pane2, "s2".into(), target.clone(), target);
+    assert!(state.pending_session_move.is_some());
+    crate::app::update::close_pane(&mut state, 0, 0, pane2);
+    assert!(state.pending_session_move.is_none());
+}
+
+#[test]
+fn sync_lx_inventory_prefers_session_workspace_override_in_multi_workspace_mode() {
+    let mut state = AppState::demo_lx();
+    let old_ws = PathBuf::from("/tmp/old-ws");
+    let new_ws = PathBuf::from("/tmp/new-ws");
+    state.workspaces[0].cwd = Some(old_ws.clone());
+    let pane = state.workspaces[0].tabs[0].layout.focus();
+
+    state.agents_md_inventory.insert(Some(old_ws.clone()), 1);
+    state.agents_md_inventory.insert(Some(new_ws.clone()), 3);
+    state.skill_inventory.insert(
+        Some(old_ws),
+        crate::app::state::StartupCount {
+            total: 2,
+            ..Default::default()
+        },
+    );
+    state.skill_inventory.insert(
+        Some(new_ws.clone()),
+        crate::app::state::StartupCount {
+            total: 5,
+            ..Default::default()
+        },
+    );
+    state.mcp_inventory.insert(
+        new_ws.clone(),
+        crate::app::state::StartupCount {
+            total: 4,
+            ready: 4,
+            ..Default::default()
+        },
+    );
+
+    state.sync_lx_inventory();
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .startup
+            .agents_md,
+        1
+    );
+
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .session_workspace_override = Some(new_ws);
+    state.sync_lx_inventory();
+    let startup = state.pane_anywhere(pane).expect("pane").lx.startup;
+    assert_eq!(startup.agents_md, 3);
+    assert_eq!(startup.skills.total, 5);
+    assert_eq!(startup.mcp.total, 4);
+}

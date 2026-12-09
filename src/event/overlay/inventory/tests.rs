@@ -566,4 +566,39 @@ fn mcp_modal_toggles_connect_disconnect_with_enter_or_space_and_reveals_with_shi
             anchor: None,
         })
     );
+
+    // 4. reveal_path 为 None 时按 Ctrl+C 不得回退复制 detail（如 "3 tools" / "-"），应提示路径不存在。
+    let pane = state.workspaces[0].tabs[0].layout.focus();
+    state.overlay = Some(Overlay::LxInventory(LxInventoryOverlay::new(
+        LxInventoryKind::Mcp,
+        pane,
+        None,
+        vec![LxInventoryItem {
+            name: "no-path-mcp".into(),
+            scope: String::new(),
+            status: Some("Disabled in settings".into()),
+            is_error: true,
+            detail: "-".into(),
+            reveal_path: None,
+        }],
+    )));
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::CopyToClipboard { .. })),
+        "must not copy non-path detail when reveal_path is None"
+    );
+    let toast = state.toast.as_ref().expect("global path-not-found toast");
+    assert_eq!(toast.message, crate::ui::text::LX_INVENTORY_PATH_NOT_FOUND);
+    assert_eq!(toast.anchor, None);
 }

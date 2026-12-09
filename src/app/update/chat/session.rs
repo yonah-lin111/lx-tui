@@ -123,6 +123,13 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.strip_report_chips();
     target.lx.text_paste_cancel();
     target.lx.clear_expanded_pastes();
+    if state
+        .pending_session_move
+        .as_ref()
+        .is_some_and(|pending| pending.pane == pane)
+    {
+        state.pending_session_move = None;
+    }
     if let Some(old_session) = old_session_id {
         state
             .effects

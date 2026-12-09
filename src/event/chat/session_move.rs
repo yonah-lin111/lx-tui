@@ -492,6 +492,7 @@ pub(crate) fn on_commit_ready(
         open_workspace_osc,
     );
     crate::event::inventory::refresh_agents_md(state, persistence);
+    crate::event::inventory::refresh_mcp_root(state, persistence, &result.new_workspace);
     crate::event::inventory::refresh_subagent_mentions(state, persistence);
     if let Some(sender) = chat_streams.event_sender() {
         crate::event::inventory::spawn_skills_preload(state, persistence, sender);

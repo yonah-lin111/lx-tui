@@ -20,3 +20,11 @@ fn slash_trigger_allows_leading_spaces_and_tabs_before_slash() {
         "围栏代码块内不触发"
     );
 }
+
+#[test]
+fn slash_trigger_ignores_out_of_bounds_or_non_boundary_cursor() {
+    let text = "/模型";
+    assert_eq!(slash_trigger(text, 99), None);
+    assert_eq!(slash_trigger(text, 2), None);
+    assert_eq!(slash_trigger(text, text.len()), Some("/模型".to_string()));
+}

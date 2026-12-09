@@ -359,7 +359,11 @@ pub fn apply_session_moved(
 ) -> bool {
     let is_standalone = state.standalone_lx;
     if is_standalone && let Some(ws) = state.workspaces.first_mut() {
-        ws.cwd = Some(new_cwd.to_path_buf());
+        ws.cwd = Some(if resolved_git.is_some() {
+            new_cwd.to_path_buf()
+        } else {
+            new_workspace.to_path_buf()
+        });
         ws.name = workspace_label(new_workspace, home_dir().as_deref());
         ws.git = resolved_git;
     }

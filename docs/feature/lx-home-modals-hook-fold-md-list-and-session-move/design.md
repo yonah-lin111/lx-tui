@@ -1,7 +1,7 @@
 # `lx` 首页资源弹窗、Hook 大折叠挂载、类飞书列表编辑与 `/move` 会话迁移设计文档
 
-> 状态：**待用户审核确认（已通过 `grill-me` 全部分支边界确认，尚未进入编码实施）**
-> 关联任务清单：[task.md](task.md)
+> 状态：**已实施完成（含审查报告 [review.md](review.md) 与补充交互打磨）**
+> 关联任务清单：[task.md](task.md) · 审查报告：[review.md](review.md)
 > 目标目录：`docs/feature/lx-home-modals-hook-fold-md-list-and-session-move/`
 > 取证基线：当前 `dev` 分支源码（`codegraph` + `codebase-memory-mcp` + 3 路 `explore` subagent 并行直读核验）
 
@@ -16,7 +16,7 @@
 | Q3 | 需求 4（`/move`） | **二级面板 Tab 2 候选与 git 规则** | **选 B 修正版**：双 Tab 二级面板（`Switched` \| `Workspaces`，交互对齐 `@` 面板 `←`/`→` 与鼠标切 Tab）；Tab 2 **只显示 git 主工作区**（绝不展开主仓库下所有磁盘 worktree），按 **Active（左侧已打开）** 与 **History（历史工作区列表）** 分层展示，参考 `/resume` 过滤与按 `repo_key` 去重避免重复，**过滤所有 Remote 工作区** | `Switched` Tab 展示当前 Agent 切换过的工作区（`/cd` 与 `change_directory` 历史，同样按规范路径去重）；支持输入关键字实时模糊过滤 |
 | Q4 | 需求 2（Hook 折叠） | **工具 Hook 挂载形态与大折叠异常策略** | **形态 3（标题行徽标式）+ 异常态选 A**：工具 Hook（带 `tool_call_id`）正常态在工具标题行末尾挂弱化徽标 `· N hooks`（**0 额外行高**），点击徽标独立展开工具底部的 hook 子树；异常态（`Blocked`/`Failed`/`Stopped`）不进大折叠并默认露出 1 行告警摘要；正常 `Completed` 的工具 Hook 与非工具内联 Hook 全部纳入大折叠并在摘要行追加 `· N hooks` | 遵守「各可折叠块独立展开」「`├─` 续行留 `│`、`└─` 续行留白」「`■` 仅用于工具、`◆` 用于系统/独立 Hook」规范 |
 | Q5 | 需求 3（列表编辑） | **类飞书列表缩进/删除与 `/` `@` 回归修复** | **选 A**：统一 `lx` 输入框与右侧 `Prompt`/`Docs`：① `Backspace` 在列表正文起点，有缩进退一级（`-2` 空格）、顶层直接删掉列表标记（不再替换为等宽空格）；② `Tab`/`Shift+Tab` 在列表行（无面板拦截时）增/减 2 空格缩进；③ 有序列表在缩进/反缩进/删项时自动重编号当前项及相邻同级后续项（单步可撤销）；④ 修复移除列表后该行无法触发 `/` 命令的 Bug，并同步排查 `lx` 与 `@` 触发 | 仅在连续列表块内重编号；围栏代码块内不触发列表语义；保持 Prompt 的模板块 `Shift+Tab` 状态循环优先级高于反缩进 |
-| Q6 | 需求 1（首页弹窗） | **首页资源弹窗形态、定位与来源标注** | **选 B 修正版**：首页 `AGENTS.md`、`mcp`、`skills` 三项各自打开**独立居中全局模态弹窗**（`mcp` 也使用居中模态弹窗而非底部 `/mcp` 面板），支持 `Ctrl + 鼠标左键` 复用 `src/platform/reveal.rs` 定位文件（`AGENTS.md` → 对应文件、`skills` → `SKILL.md`、`mcp` → 对应用户/项目 `mcp.json`）；底部显示快捷键提示栏；多窗格时在弹窗标题注明来源窗格 `[Tn Pm]`（复用左侧 `Agents` 的 `[Tn Pm]` 编号逻辑） | 遵循模态弹窗清底（`ui/widgets/clear.rs`）、无面板背景色与 `show_toast_at` 规则（弹窗未关闭时 Toast 走全局 `anchor: None`） |
+| Q6 | 需求 1（首页弹窗） | **首页资源弹窗形态、定位与来源标注** | **选 B 修正版**：首页 `AGENTS.md`、`mcp`、`skills` 三项各自打开**独立居中全局模态弹窗**（`mcp` 也使用居中模态弹窗且与 `/mcp` 面板共享对齐单行布局：名称 + 工具数 + 绿/红连接状态、隐藏地址/指令），`AGENTS.md`/`Skills` 使用 `└─ <path>` 双行展示（含空全局 `~/.lx-t[-dev]/AGENTS.md` 展示与热重载监听）；交互移除弹窗 `Ctrl + 点击`，改为 `AGENTS.md`/`Skills` 用 `Shift+Enter` 定位、`Ctrl+C` 复制路径，`MCP` 用 `Enter`/`Space` 开关、`Ctrl+C` 复制路径（无 `Shift+Enter`）；多窗格时标题注明 `[Tn Pm]` | 遵循模态弹窗清底（`ui/widgets/clear.rs`）、无面板背景色与 `show_toast_at` 规则（弹窗未关闭时 Toast 走全局 `anchor: None`） |
 
 ---
 
@@ -49,7 +49,7 @@
 | `src/app/markdown/slash.rs` & `src/app/state/lx/slash/parse.rs` | - | +25 | 修复移除列表后 `/` 命令与 `@` 触发异常（支持前导空格/Tab、列表删除后立即刷新面板、修复 `Lx` 前导空白阻断 `/`） |
 | `src/app/state/lx/slash/move_ws.rs` *(新增)* | 0 | +240 | `MoveTab`（`Switched` \| `Workspaces`）、`MoveCandidate`、`MovePanel` 状态、分组分层与模糊过滤 |
 | `src/app/state/lx/slash.rs` | 941 | +20 | 注册 `SlashCommand::Move`（别名 `mv`）与 `SlashPanel::Move(Box<MovePanel>)`（~961 行） |
-| `src/app/update/chat/slash_move.rs` *(新增)* | 0 | +280 | `/move` 面板打开、候选加载、信任检查挂起（`PendingSessionMove`）、执行 `Effect::MoveSessionWorkspace`、结果回写与 `◆` 提示卡 |
+| `src/app/update/chat/slash_move.rs` *(新增)* | 0 | +505 | `/move` 面板打开、候选加载、信任检查挂起（`PendingSessionMove`）、执行 `PrepareMoveSessionWorkspace` / `CommitMoveSessionWorkspace`、结果回写与 `◆` 提示卡 |
 | `src/ui/main_content/lx/slash_move.rs` *(新增)* | 0 | +180 | `/move` 双 Tab 二级面板渲染（复用 `command_panel` 的 Tab 栏与双行候选样式，展示 `Active` / `History` 分组头） |
 | `src/db/session_move.rs` *(新增)* | 0 | +140 | `Database::move_session_workspace` 原子事务（更新 `agent_session.workspace_id`、`agent_session.cwd`、写入 `agent_cwd_switch` 迁移记录与 `<system-update>`） |
 | `src/event/standalone_osc.rs` & `src/terminal/mod.rs` | 245 / 736 | +45 / +35 | 新增 `OSC 777;lx-open-workspace;<path>` 发送与解析，外层 `lx-tui` 后台打开对应工作区 item |
@@ -147,11 +147,12 @@ pub(crate) fn is_ctrl_primary_click(mouse: &MouseEvent) -> bool {
         )
 }
 ```
-在 `event/mouse/press.rs` 处理 `state.overlay.is_some()` 分支时，将 `MouseEvent`（含 `modifiers` 与 `kind`）传入 `handle_overlay_click`，使 `Overlay::LxInventory` 能同时识别 `Ctrl + 左键` 与 macOS `Ctrl + 右键`：
-- 命中列表行 + `is_ctrl_primary_click`：若 `item.reveal_path` 为 `Some(path)`，派发 `Effect::RevealInFileManager { path }`（若路径不存在则弹全局 Warning Toast `Path not found`）；
+在 `event/mouse/press.rs` 处理 `state.overlay.is_some()` 分支时，传入点击坐标即可（已移除弹窗内 `Ctrl + 点击` 交互）：
 - 普通左键点击列表行：选中高亮该行；
-- 键盘：`↑`/`↓`/`j`/`k` 移动选中、`o` 或 `Enter` 在资源管理器定位当前选中项、`Esc` 关闭弹窗；
-- 弹窗底部快捷键提示栏（纯英文）：`[↑↓ select] [ctrl+click / o reveal] [esc close]`。
+- 键盘：`↑`/`↓`/`j`/`k` 移动选中、`PageUp`/`PageDown` 翻页、`Esc` 关闭弹窗；
+- `AGENTS.md` / `Skills` 弹窗：`Shift+Enter` 在文件管理器定位当前选中项，`Ctrl+C` 复制路径；底部提示 `[↑↓ select] [⇧↵ open] [^c copy] [esc close]`；
+- `MCP` 弹窗（与 `/mcp` 共享对齐单行布局，仅展示名称 / 工具数 / 绿红状态）：`Enter`/`Space` 原地切换当前窗格禁用态，`Ctrl+C` 复制配置路径（无 `Shift+Enter`）；底部提示 `[↑↓ select] [↵/space toggle] [^c copy] [esc close]`；
+- 全局 `~/.lx-t[-dev]/AGENTS.md`：即使为空文件也在 `AGENTS.md` 弹窗展示（标注 `empty`），同时通过 `DiskConfigWatcher` 监听其变更并热刷新弹窗与数据源（模型提示词注入仍仅限非空文件）。
 
 ---
 
@@ -466,8 +467,8 @@ pub fn move_session_workspace(
   - 发出 `OSC 777;lx-cwd;<to_cwd>` 与新协议 **`OSC 777;lx-open-workspace;<target_workspace_path>`**。
 
 **外层 `lx-tui` 接收 `OSC 777;lx-open-workspace;<path>`**：
-- `src/terminal/mod.rs` 解析 `[b"777", b"lx-open-workspace", payload]`（同 `lx-cwd` 的绝对路径安全校验：非空、无控制字符、绝对路径、≤ 4096 字节），存入 `Terminal::pending_open_workspace: Option<PathBuf>`；
-- `src/app/update/pane/runtime.rs` 在 `feed_pane` 取出 `pending_open_workspace` 后，触发 `Effect::OpenWorkspaceInBackground { path }`：
+- `src/terminal/mod.rs` 解析 `[b"777", b"lx-open-workspace", payload]`（同 `lx-cwd` 的绝对路径安全校验：非空、无控制字符、绝对路径、≤ 4096 字节），存入 `Terminal::lx_open_workspace_update: Option<PathBuf>`；
+- `src/app/update/pane/runtime.rs` 在 `feed_pane` 取出 `lx_open_workspace_update` 后，触发 `Effect::OpenWorkspaceInBackground { path }`：
   - 若左侧 `state.workspaces` 中已存在同路径工作区 → 静默 no-op；
   - 否则在后台查询 git 元数据后，调用现有工作区打开逻辑在左侧 Workspaces 列表追加该工作区（若为 linked worktree 且主仓库未开，按现有规则补开主仓库），**保持 `state.active_workspace` 与当前焦点窗格不变**。
 

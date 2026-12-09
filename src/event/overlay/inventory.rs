@@ -18,7 +18,8 @@ use super::modal_dismissed;
 pub(super) fn handle_inventory_click(
     state: &mut AppState,
     screen: Rect,
-    mouse: &MouseEvent,
+    column: u16,
+    row: u16,
 ) -> Option<(PaneId, Vec<u8>)> {
     let Some(Overlay::LxInventory(dialog)) = state.overlay.as_ref() else {
         return None;
@@ -28,13 +29,13 @@ pub(super) fn handle_inventory_click(
         update::close_overlay(state);
         return None;
     };
-    if modal_dismissed(state, &shell, mouse.column, mouse.row) {
+    if modal_dismissed(state, &shell, column, row) {
         return None;
     }
     let Some(Overlay::LxInventory(dialog)) = state.overlay.as_ref() else {
         return None;
     };
-    if let Some(index) = ui::overlay::lx_inventory_row_at(screen, dialog, mouse.column, mouse.row) {
+    if let Some(index) = ui::overlay::lx_inventory_row_at(screen, dialog, column, row) {
         update::select_lx_inventory_row(state, index);
     }
     None

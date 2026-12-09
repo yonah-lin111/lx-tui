@@ -374,6 +374,9 @@ fn apply_composer_panel_input(
         }
     }
     if composer.mention_visible() {
+        if matches!(command, LxInput::Enter | LxInput::Tab | LxInput::PrevStep) {
+            return true;
+        }
         let before = composer.revision();
         let handled = super::super::super::pane::apply_editor_edit(composer, command);
         let edited = composer.revision() != before;
