@@ -18,8 +18,8 @@
 | 静态与规范检查 | 格式、Clippy、双二进制构建、单文件 ≤ 1000 行、零 schema 改动 | `V0-1` ~ `V0-4` | **4 / 4 通过** |
 | 全新端到端集成验证（`tests/lx_delegation_write_guard_plan_and_context_stats_verify.rs`） | Daemon 首轮实时上下文统计与快照挂载、无上限降级与立即重算、整屏 `TestBackend` 渲染屏蔽裸 JSON、写前智能识别（A2）完整工作流、`hybrid_agent` 自动唤醒引导 | `V1` ~ `V5` | **5 / 5 通过** |
 | 工作区真实 CLI + 默认模型实测 | 新建隔离库会话（Turn 1 `update_plan` + `search` + 首轮用量落库）、`exec resume` 续轮（Turn 2 多轮用量累计与持久化核验） | `V6` ~ `V7` | **2 / 2 通过** |
-| `external` 运行时与 Daemon 隔离专项验证 | `Failed` 自动唤醒、显式 `wait` 让路与重启静默、`user_stop` 早唤醒与双池清单、`Running` 排队续跑与 `interrupt=true` 打断改向、Daemon 多工作区虚拟窗格隔离与附件透传 | `V8` ~ `V13` | **6 / 6 通过** |
-| **合计** | 覆盖全部 4 项初始能力 + `external` 运行中注入 + Daemon 跨工作区/附件隔离修复 | **17 项** | **17 / 17 全通过** |
+| `external` 运行时与 Daemon 隔离专项验证 | `Failed` 自动唤醒、显式 `wait` 让路与重启静默、`user_stop` 早唤醒与双池清单、`Running` 排队续跑与 `interrupt=true` 打断改向、Daemon 多工作区虚拟窗格隔离与附件透传、Daemon 客户端刷新不误中断运行中 `external` | `V8` ~ `V14` | **7 / 7 通过** |
+| **合计** | 覆盖全部 4 项初始能力 + `external` 运行中注入 + Daemon 跨工作区/附件/瘦客户端误恢复修复 | **18 项** | **18 / 18 全通过** |
 
 > 说明：本次新建的 `tests/lx_delegation_write_guard_plan_and_context_stats_verify.rs` 为独立端到端验证测试，与 `src/` 内既有的模块单元测试无重复；`V6`–`V7` 为基于本工作区真实 `./target/debug/lx` 与默认模型的线上实测。
 
@@ -236,3 +236,13 @@
   2. 核验 `state.workspace_cwd_for_pane(pane_a)` 与 `state.workspace_cwd_for_pane(pane_b)` 各自独立且互不覆写。
 - **期望结果**：不同工作区在共享同一 Daemon 时各自拥有独立 `Workspace`，并发轮次互不串扰；含 `@external`/`@file`/图片附件的轮次统一走 Daemon，消除 `lx-chat` ↔ `daemon` 进程分裂。
 - **实测结果**：通过（`daemon` 25 / 25 passed，`0.25s`）。
+
+### `V14` 已连接 Daemon 的瘦客户端加载外部代理列表不得误中断运行中 `external`
+- **输入内容**：
+  - Daemon 侧 `spawn` 一个运行中外部代理并落库 `status = "running"`；
+  - 模拟已连接 Daemon 的 TUI 瘦客户端（`client_state.daemon.connected = true`，本地 `client_streams.hybrid.runs` 为空）调用 `handle_load_external_agents`。
+- **验证步骤**：
+  1. 运行 `v14_daemon_connected_client_load_external_agents_does_not_interrupt_live_run`；
+  2. 检查客户端 UI 视图状态与 SQLite `agent_external_run.status`。
+- **期望结果**：客户端 UI 与 DB 记录均保持 `running`，绝不触发 `recover_stale_external_runs` 将其改写为 `interrupted`。
+- **实测结果**：通过（`external_verify` 6 / 6 passed，`3.31s`）。

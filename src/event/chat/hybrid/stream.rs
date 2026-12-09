@@ -463,7 +463,10 @@ pub(crate) fn handle_load_external_agents(
                 .pending_resumes
                 .values()
                 .any(|(_, s)| s == session_id);
-        if !has_live_active {
+        // 客户端已连接后台 Daemon 时，外部 ACP 活进程由 Daemon 独占管理，客户端本地 `runs` 为空属正常，
+        // 严禁把 Daemon 正在运行的 external 记录误判为崩溃残留并改写为 `interrupted`/`completed`。
+        let managed_by_remote_daemon = state.daemon.connected;
+        if !managed_by_remote_daemon && !has_live_active {
             let _ = db.recover_stale_external_runs(ws, session_id);
         }
         if let Ok(records) = db.list_external_runs(ws, session_id) {
@@ -476,10 +479,12 @@ pub(crate) fn handle_load_external_agents(
                 let is_live_or_pending = streams.hybrid.runs.contains_key(&view.agent_id)
                     || streams.hybrid.pending_spawns.contains_key(&view.agent_id)
                     || streams.hybrid.pending_resumes.contains_key(&view.agent_id);
-                if matches!(
-                    view.status,
-                    ExternalAgentStatus::Running | ExternalAgentStatus::Idle
-                ) && !is_live_or_pending
+                if !managed_by_remote_daemon
+                    && matches!(
+                        view.status,
+                        ExternalAgentStatus::Running | ExternalAgentStatus::Idle
+                    )
+                    && !is_live_or_pending
                 {
                     let recovered_status = if view.status == ExternalAgentStatus::Running {
                         ExternalAgentStatus::Interrupted

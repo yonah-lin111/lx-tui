@@ -533,3 +533,76 @@ async fn v12_external_send_with_interrupt_redirects_running_agent_immediately() 
 
     shutdown_all_for_exit(&mut streams, None).await;
 }
+
+/// V14：已连接 Daemon 的 TUI 客户端调用 `handle_load_external_agents` 时，本地 `runs` 为空不得把 Daemon
+/// 正在运行的 `external` 记录误改写为 `interrupted`。
+#[tokio::test]
+async fn v14_daemon_connected_client_load_external_agents_does_not_interrupt_live_run() {
+    let fixture = HybridFixture::new("v14-daemon-client-no-interrupt");
+    let (mut daemon_state, key, persistence, mut daemon_streams, _tx, mut rx) =
+        setup_harness(&fixture);
+
+    // 1. Daemon 侧 spawn 一个运行中外部代理并落库 `running`。
+    let spawned = run_op(
+        &mut daemon_state,
+        &mut daemon_streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Daemon live worker".into(),
+            task: "hold".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn hold");
+    let HybridOutcome::Spawned { agent_id, .. } = spawned else {
+        panic!("expected Spawned");
+    };
+
+    // 2. 模拟已连接 Daemon 的 TUI 瘦客户端（本地 ChatStreams 无该句柄，但 state.daemon.connected == true）。
+    let mut client_state = AppState::demo_lx();
+    client_state.daemon.connected = true;
+    client_state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
+    let client_pane = client_state.active_tab().layout.focus();
+    {
+        let target = client_state.pane_mut_anywhere(client_pane).expect("pane");
+        target.lx.entry = LxEntry::Hybrid;
+        target.lx.chat.session_id = Some(key.session.clone());
+    }
+    let mut client_streams = ChatStreams::default();
+
+    assert!(handle_load_external_agents(
+        &mut client_state,
+        &mut client_streams,
+        &persistence,
+        client_pane,
+        &key.session,
+    ));
+
+    // 客户端视图与 SQLite DB 必须都保持 `running`，绝不能被客户端误标为 `interrupted`！
+    let ui_run = client_state
+        .pane_anywhere(client_pane)
+        .expect("pane")
+        .lx
+        .external_agents
+        .by_agent(&agent_id)
+        .expect("client ui run");
+    assert_eq!(ui_run.status, ExternalAgentStatus::Running);
+
+    let db_rec = persistence
+        .database()
+        .expect("db")
+        .get_external_run(fixture.workspace(), &key.session, &agent_id)
+        .expect("query")
+        .expect("record");
+    assert_eq!(
+        db_rec.status, "running",
+        "已连接 Daemon 的客户端加载列表绝不能把 DB 中的 running 行改写为 interrupted"
+    );
+
+    shutdown_all_for_exit(&mut daemon_streams, None).await;
+}
