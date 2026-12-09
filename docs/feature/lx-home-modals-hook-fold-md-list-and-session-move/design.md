@@ -1,6 +1,6 @@
 # `lx` 首页资源弹窗、Hook 大折叠挂载、类飞书列表编辑与 `/move` 会话迁移设计文档
 
-> 状态：**已实施完成（含审查报告 [review.md](review.md) 与补充交互打磨）**
+> 状态：**已实施完成并合并至 `dev`（含审查报告 [review.md](review.md) 与全部 P1/P2 修复）**
 > 关联任务清单：[task.md](task.md) · 审查报告：[review.md](review.md)
 > 目标目录：`docs/feature/lx-home-modals-hook-fold-md-list-and-session-move/`
 > 取证基线：当前 `dev` 分支源码（`codegraph` + `codebase-memory-mcp` + 3 路 `explore` subagent 并行直读核验）

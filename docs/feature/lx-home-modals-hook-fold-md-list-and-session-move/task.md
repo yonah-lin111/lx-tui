@@ -1,6 +1,6 @@
 # 任务执行清单：`lx` 首页资源弹窗、Hook 大折叠挂载、类飞书列表编辑与 `/move` 会话迁移
 
-> 状态：**已完成 Phase 1–6（含 [review.md](review.md) 全部 P1/P2 修复与验证）**
+> 状态：**已完成 Phase 1–6 并已合并至 `dev`**
 > 关联设计文档：[design.md](design.md) · 审查报告：[review.md](review.md)
 > 纪律：
 > - **生产代码单文件严格 ≤ 1000 行**（重点盯紧 `pane.rs` 991、`slash.rs` 941、`event/overlay/mod.rs` 941、`lx.rs` 939、`tool.rs` 936、`tool_summary.rs` 936）；
