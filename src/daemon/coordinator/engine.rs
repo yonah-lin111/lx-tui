@@ -194,7 +194,7 @@ async fn handle_start_turn(
     session_id: Option<String>,
     req: StartTurnRequest,
 ) -> Result<StartTurnResponse, CoordinatorError> {
-    if req.prompt.trim().is_empty() {
+    if req.prompt.trim().is_empty() && req.attachments.is_empty() {
         return Err(CoordinatorError::BadRequest("prompt is empty".into()));
     }
     if let Some(sid) = session_id.as_deref()
@@ -208,7 +208,6 @@ async fn handle_start_turn(
 
     let pane = allocate_virtual_pane(state, session_panes, session_id.as_deref(), &req);
     let _ = persistence.ensure_workspace_for_daemon(&req.env.workspace);
-    state.active_workspace_mut().cwd = Some(req.env.workspace.clone());
 
     // 续轮时先从 SQLite 加载完整历史与检查点，确保 `start_stream` 上下文完整。
     if let Some(sid) = session_id.as_deref()
@@ -226,6 +225,12 @@ async fn handle_start_turn(
             LxEntry::Native
         };
         target.lx.set_project_root(Some(req.env.workspace.clone()));
+        target.lx.cwd_switch.active_cwd =
+            if !req.env.cwd.as_os_str().is_empty() && req.env.cwd != req.env.workspace {
+                Some(req.env.cwd.clone())
+            } else {
+                None
+            };
         target.lx.sandbox_allow_all = req.env.sandbox_allow_all;
         if let Some(sid) = session_id.clone() {
             target.lx.chat.session_id = Some(sid);
@@ -240,6 +245,19 @@ async fn handle_start_turn(
         return Err(CoordinatorError::BadRequest(
             "failed to submit turn (check model selection or session state)".into(),
         ));
+    }
+    if !req.attachments.is_empty() {
+        for eff in &mut state.effects {
+            if let crate::app::effects::Effect::BeginChatTurn {
+                pane: eff_pane,
+                attachments,
+                ..
+            } = eff
+                && *eff_pane == pane
+            {
+                *attachments = req.attachments.clone();
+            }
+        }
     }
     chat::guard_begin_turns(state, streams, persistence);
     persistence.pump(state);
@@ -317,12 +335,38 @@ fn allocate_virtual_pane(
     if let Some(sid) = session_id
         && let Some(&existing) = session_panes.get(sid)
         && state.pane_anywhere(existing).is_some()
+        && state.workspace_cwd_for_pane(existing).as_deref() == Some(req.env.workspace.as_path())
     {
         return existing;
     }
-    let root = state.active_tab().layout.focus();
-    let pane = state
-        .active_tab_mut()
+    // 按 `req.env.workspace` 分配独立 Workspace，避免不同工作区并发共享同一 Daemon 时
+    // 互相覆写 `Workspace.cwd` 造成会话/工具/数据库键串扰。
+    let ws_idx = if let Some(idx) = state
+        .workspaces
+        .iter()
+        .position(|ws| ws.cwd.as_deref() == Some(req.env.workspace.as_path()))
+    {
+        idx
+    } else {
+        let name = req
+            .env
+            .workspace
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("workspace")
+            .to_string();
+        state
+            .workspaces
+            .push(crate::app::state::Workspace::single_terminal(
+                name,
+                Some(req.env.workspace.clone()),
+            ));
+        state.workspaces.len() - 1
+    };
+    let tab_idx = state.workspaces[ws_idx].active_tab;
+    let tab = &mut state.workspaces[ws_idx].tabs[tab_idx];
+    let root = tab.layout.focus();
+    let pane = tab
         .split_pane(root, ratatui::layout::Direction::Vertical)
         .unwrap_or(root);
     if let Some(target) = state.pane_mut_anywhere(pane) {
@@ -827,12 +871,10 @@ fn mirror_background_started_runs(
                 .clone()
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or_else(|| "Session".to_string());
-        let workspace =
-            p.lx.chat
-                .project_root
-                .clone()
-                .or_else(|| state.active_workspace().cwd.clone())
-                .unwrap_or_default();
+        let workspace = state
+            .workspace_cwd_for_pane(pane)
+            .or_else(|| p.lx.chat.project_root.clone())
+            .unwrap_or_default();
         let env = crate::daemon::protocol::ClientTurnEnv {
             workspace: workspace.clone(),
             cwd: workspace.clone(),
@@ -856,5 +898,65 @@ fn mirror_background_started_runs(
         ) {
             steer_rxs.insert(sid.clone(), steer_rx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn allocate_virtual_pane_isolates_distinct_workspaces_without_clobbering_cwd() {
+        let mut state = AppState::demo_lx();
+        let mut session_panes = HashMap::new();
+        let ws_a = PathBuf::from("/tmp/lx-ws-alpha");
+        let ws_b = PathBuf::from("/tmp/lx-ws-beta");
+
+        let req_a = StartTurnRequest {
+            prompt: "alpha".into(),
+            model: None,
+            env: crate::daemon::protocol::ClientTurnEnv {
+                workspace: ws_a.clone(),
+                cwd: ws_a.clone(),
+                entry_mode: "hybrid".into(),
+                ..Default::default()
+            },
+            attachments: Vec::new(),
+        };
+        let req_b = StartTurnRequest {
+            prompt: "beta".into(),
+            model: None,
+            env: crate::daemon::protocol::ClientTurnEnv {
+                workspace: ws_b.clone(),
+                cwd: ws_b.clone(),
+                entry_mode: "hybrid".into(),
+                ..Default::default()
+            },
+            attachments: Vec::new(),
+        };
+
+        let pane_a = allocate_virtual_pane(&mut state, &mut session_panes, Some("s-a"), &req_a);
+        session_panes.insert("s-a".into(), pane_a);
+        let pane_b = allocate_virtual_pane(&mut state, &mut session_panes, Some("s-b"), &req_b);
+        session_panes.insert("s-b".into(), pane_b);
+
+        assert_ne!(pane_a, pane_b);
+        assert_eq!(
+            state.workspace_cwd_for_pane(pane_a).as_deref(),
+            Some(ws_a.as_path())
+        );
+        assert_eq!(
+            state.workspace_cwd_for_pane(pane_b).as_deref(),
+            Some(ws_b.as_path())
+        );
+
+        // 同会话复用自身窗格且不干扰另一工作区。
+        let pane_a2 = allocate_virtual_pane(&mut state, &mut session_panes, Some("s-a"), &req_a);
+        assert_eq!(pane_a2, pane_a);
+        assert_eq!(
+            state.workspace_cwd_for_pane(pane_b).as_deref(),
+            Some(ws_b.as_path())
+        );
     }
 }

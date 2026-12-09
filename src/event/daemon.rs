@@ -68,11 +68,8 @@ impl DaemonBridge {
             let take = match &eff {
                 Effect::ToggleChatSessionFavorite { .. }
                 | Effect::RequestDaemonSessionSnapshot { .. } => true,
-                Effect::BeginChatTurn {
-                    pane, attachments, ..
-                } => {
+                Effect::BeginChatTurn { pane, .. } => {
                     has_client
-                        && attachments.is_empty()
                         && state.pane_anywhere(*pane).is_some_and(|p| {
                             matches!(p.lx.entry, LxEntry::Native | LxEntry::Hybrid)
                         })
@@ -110,6 +107,7 @@ impl DaemonBridge {
                     workspace,
                     session_id,
                     draft,
+                    attachments,
                     model,
                     ..
                 } => {
@@ -145,6 +143,7 @@ impl DaemonBridge {
                             sandbox_allow_all,
                             env_vars: capture_sanitized_client_env(),
                         },
+                        attachments,
                     };
                     let tx = sender.clone();
                     tokio::spawn(async move {

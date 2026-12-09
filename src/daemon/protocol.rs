@@ -212,6 +212,9 @@ pub struct StartTurnRequest {
     pub prompt: String,
     pub model: Option<ModelSelection>,
     pub env: ClientTurnEnv,
+    /// 客户端已准备好的消息附件（如 `@file`/`@external`/`@subagent`/图片），避免带附件轮次退回本地进程造成进程分裂。
+    #[serde(default)]
+    pub attachments: Vec<crate::db::chat::MessageAttachmentInput>,
 }
 
 /// `POST /api/sessions/:id/turns` 响应体。
