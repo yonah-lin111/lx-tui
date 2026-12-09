@@ -380,3 +380,33 @@ fn osc_sync_functions_all_respect_state_nested_in_tui_flag() {
     assert_eq!(last_cwd, None);
     assert_eq!(last_state, None);
 }
+
+#[test]
+fn next_open_workspace_osc_sequence_validates_paths_and_sync_consumes_pending() {
+    use std::path::Path;
+
+    assert_eq!(next_open_workspace_osc_sequence(None), None);
+    assert_eq!(
+        next_open_workspace_osc_sequence(Some(Path::new("relative/ws"))),
+        None
+    );
+    assert_eq!(
+        next_open_workspace_osc_sequence(Some(Path::new("/bad\npath"))),
+        None
+    );
+    let oversized = format!("/{}", "a".repeat(4096));
+    assert_eq!(
+        next_open_workspace_osc_sequence(Some(Path::new(&oversized))),
+        None
+    );
+    assert_eq!(
+        next_open_workspace_osc_sequence(Some(Path::new("/Users/alice/ws-b"))).as_deref(),
+        Some("\x1b]777;lx-open-workspace;/Users/alice/ws-b\x07")
+    );
+
+    let mut state = AppState::standalone_lx();
+    state.nested_in_tui = false;
+    state.pending_open_workspace_osc = Some(PathBuf::from("/Users/alice/ws-b"));
+    sync_open_workspace_osc(&mut state);
+    assert_eq!(state.pending_open_workspace_osc, None);
+}

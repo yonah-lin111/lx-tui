@@ -165,6 +165,12 @@ pub(super) fn handle_overlay_wheel(
         }
         return true;
     }
+    if let Some(crate::app::overlay::Overlay::LxInventory(_)) = state.overlay.as_ref() {
+        if crate::event::overlay::handle_inventory_wheel(state, geometry.screen, mouse, delta) {
+            *dirty = true;
+        }
+        return true;
+    }
     if let Some(crate::app::overlay::Overlay::Menu(menu)) = state.overlay.as_ref() {
         let layout = ui::overlay::menu_layout(state, geometry.screen, menu);
         if layout.area.contains((mouse.column, mouse.row).into())

@@ -1,6 +1,7 @@
 //! 单元测试；仅测试构建编译。
 
 mod docs_features;
+mod feishu_list;
 mod list_wrap;
 mod mention_timing;
 mod paste_folded;
@@ -683,7 +684,7 @@ fn indent_affects_current_logical_line_only() {
 }
 
 #[test]
-fn backspace_deletes_sole_list_marker_entirely() {
+fn backspace_deletes_top_level_marker_and_outdents_indented_item() {
     let mut bullet = prompt(20, 3);
     bullet.insert_str("- ab");
     bullet.move_left();
@@ -708,6 +709,9 @@ fn backspace_deletes_sole_list_marker_entirely() {
 
     let mut indented = prompt(20, 3);
     indented.insert_str("  - ");
+    indented.backspace();
+    assert_eq!(indented.text(), "- ");
+    assert_eq!(indented.cursor_cell(), Some((0, 2)));
     indented.backspace();
     assert_eq!(indented.text(), "");
     assert_eq!(indented.cursor_cell(), Some((0, 0)));
@@ -742,78 +746,87 @@ fn backspace_removes_extra_spaces_after_marker_first() {
 }
 
 #[test]
-fn backspace_keeps_blank_placeholder_after_previous_item() {
+fn backspace_deletes_sibling_marker_without_blank_placeholder() {
     let mut bullet = prompt(20, 4);
     bullet.insert_str("- a\n- ab");
     bullet.move_left();
     bullet.move_left();
     bullet.backspace();
-    assert_eq!(bullet.text(), "- a\n  ab");
-    assert_eq!(bullet.cursor_cell(), Some((1, 2)));
+    assert_eq!(bullet.text(), "- a\nab");
+    assert_eq!(bullet.cursor_cell(), Some((1, 0)));
 
     let mut task = prompt(20, 4);
     task.insert_str("- a\n- [ ] ");
     task.backspace();
-    assert_eq!(task.text(), "- a\n      ");
-    assert_eq!(task.cursor_cell(), Some((1, 6)));
+    assert_eq!(task.text(), "- a\n");
+    assert_eq!(task.cursor_cell(), Some((1, 0)));
 
     let mut ordered = prompt(20, 4);
     ordered.insert_str("1. a\n2. ab");
     ordered.move_left();
     ordered.move_left();
     ordered.backspace();
-    assert_eq!(ordered.text(), "1. a\n   ab");
-    assert_eq!(ordered.cursor_cell(), Some((1, 3)));
+    assert_eq!(ordered.text(), "1. a\nab");
+    assert_eq!(ordered.cursor_cell(), Some((1, 0)));
 }
 
 #[test]
-fn backspace_on_nested_first_item_keeps_indent() {
+fn backspace_on_nested_item_outdents_then_deletes_marker() {
     let mut bullet = prompt(20, 4);
     bullet.insert_str("- a\n  - ab");
     bullet.move_left();
     bullet.move_left();
     bullet.backspace();
-    assert_eq!(bullet.text(), "- a\n  ab");
+    assert_eq!(bullet.text(), "- a\n- ab");
     assert_eq!(bullet.cursor_cell(), Some((1, 2)));
+    bullet.backspace();
+    assert_eq!(bullet.text(), "- a\nab");
+    assert_eq!(bullet.cursor_cell(), Some((1, 0)));
 
     let mut task = prompt(20, 4);
     task.insert_str("- a\n  - [ ] ");
     task.backspace();
-    assert_eq!(task.text(), "- a\n  ");
-    assert_eq!(task.cursor_cell(), Some((1, 2)));
+    assert_eq!(task.text(), "- a\n- [ ] ");
+    assert_eq!(task.cursor_cell(), Some((1, 6)));
+    task.backspace();
+    assert_eq!(task.text(), "- a\n");
+    assert_eq!(task.cursor_cell(), Some((1, 0)));
 }
 
 #[test]
-fn backspace_on_nested_sibling_keeps_indent_and_blanks() {
+fn backspace_on_nested_sibling_outdents_then_deletes_marker() {
     let mut editor = prompt(20, 5);
     editor.insert_str("- a\n  - b\n  - ab");
     editor.move_left();
     editor.move_left();
     editor.backspace();
-    assert_eq!(editor.text(), "- a\n  - b\n    ab");
-    assert_eq!(editor.cursor_cell(), Some((2, 4)));
+    assert_eq!(editor.text(), "- a\n  - b\n- ab");
+    assert_eq!(editor.cursor_cell(), Some((2, 2)));
+    editor.backspace();
+    assert_eq!(editor.text(), "- a\n  - b\nab");
+    assert_eq!(editor.cursor_cell(), Some((2, 0)));
 }
 
 #[test]
-fn backspace_dedenting_after_nested_list_keeps_blanks() {
+fn backspace_after_nested_list_deletes_top_level_marker() {
     let mut editor = prompt(20, 5);
     editor.insert_str("- a\n  - b\n- ab");
     editor.move_left();
     editor.move_left();
     editor.backspace();
-    assert_eq!(editor.text(), "- a\n  - b\n  ab");
-    assert_eq!(editor.cursor_cell(), Some((2, 2)));
+    assert_eq!(editor.text(), "- a\n  - b\nab");
+    assert_eq!(editor.cursor_cell(), Some((2, 0)));
 }
 
 #[test]
-fn backspace_after_indented_continuation_still_sees_previous_item() {
+fn backspace_after_indented_continuation_deletes_top_level_marker() {
     let mut editor = prompt(20, 5);
     editor.insert_str("- a\n  continued\n- ab");
     editor.move_left();
     editor.move_left();
     editor.backspace();
-    assert_eq!(editor.text(), "- a\n  continued\n  ab");
-    assert_eq!(editor.cursor_cell(), Some((2, 2)));
+    assert_eq!(editor.text(), "- a\n  continued\nab");
+    assert_eq!(editor.cursor_cell(), Some((2, 0)));
 }
 
 #[test]

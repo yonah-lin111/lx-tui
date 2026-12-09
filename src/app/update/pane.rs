@@ -11,6 +11,7 @@ use super::selection::{WHEEL_LINES, clear_selection};
 mod entry;
 mod external_model;
 mod history;
+pub(crate) mod list_edit;
 mod popups;
 mod runtime;
 mod task_page;
@@ -28,8 +29,8 @@ pub use popups::{
     MentionScanOwner, apply_lx_mention_entries, hover_lx_mention, hover_lx_paste, hover_lx_refer,
     hover_lx_slash, lx_mention_root_for_pane, mark_mention_caches_dirty, scroll_lx_mention,
     scroll_lx_refer, scroll_lx_slash, scroll_lx_text_paste, select_lx_mention, select_lx_paste,
-    select_lx_refer, select_lx_slash, switch_lx_mention_tab, sync_all_lx_mention_roots,
-    sync_lx_mention_root, take_lx_mention_scan_requests,
+    select_lx_refer, select_lx_slash, switch_lx_mention_tab, switch_lx_move_tab,
+    sync_all_lx_mention_roots, sync_lx_mention_root, take_lx_mention_scan_requests,
 };
 pub(crate) use runtime::resolve_fallback_agent_command;
 pub use runtime::{
@@ -231,55 +232,8 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
     };
     let lx = &mut pane.lx;
     lx.sync_referenced_folders(&referenced_folders);
-    // 长文本粘贴面板优先：面板打开时仅响应上下移动、回车确认与 Esc 取消，其余按键吞掉。
-    if lx.text_paste_panel().is_some() {
-        match command {
-            LxInput::Up => {
-                lx.text_paste_move(-1);
-            }
-            LxInput::Down => {
-                lx.text_paste_move(1);
-            }
-            LxInput::Enter => match lx
-                .text_paste_panel()
-                .and_then(|panel| panel.active_action())
-            {
-                Some(action) => {
-                    lx.text_paste_confirm(action);
-                }
-                None => {
-                    lx.text_paste_cancel();
-                }
-            },
-            LxInput::Escape => {
-                lx.text_paste_cancel();
-            }
-            _ => {}
-        }
-        return;
-    }
-    // 路径粘贴参照面板优先：与 md 块面板互斥；面板打开时其余按键按面板策略吞掉。
-    if lx.paste_panel().is_some() {
-        match command {
-            LxInput::Up => {
-                lx.paste_move(-1);
-            }
-            LxInput::Down => {
-                lx.paste_move(1);
-            }
-            LxInput::Enter => match lx.paste_panel().and_then(|panel| panel.active_action()) {
-                Some(action) => {
-                    lx.paste_confirm(action);
-                }
-                None => {
-                    lx.paste_cancel();
-                }
-            },
-            LxInput::Escape => {
-                lx.paste_cancel();
-            }
-            _ => {}
-        }
+    // 长文本粘贴面板与路径粘贴参照面板优先：面板打开时独占处理或吞掉按键。
+    if popups::handle_paste_panel_input(lx, command) {
         return;
     }
     // `@External` 二级模型/思考等级面板打开时：整套按键在此闭环处理（含空列表），
@@ -379,6 +333,7 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             slash,
             super::super::state::SlashPanel::Commands { .. }
                 | super::super::state::SlashPanel::Cd(_)
+                | super::super::state::SlashPanel::Move(_)
         );
         match command {
             LxInput::Up => {
@@ -387,6 +342,13 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
             }
             LxInput::Down => {
                 move_panel(lx, 1);
+                return;
+            }
+            LxInput::Left | LxInput::Right
+                if matches!(slash, super::super::state::SlashPanel::Move(_)) =>
+            {
+                let delta = if command == LxInput::Left { -1 } else { 1 };
+                super::chat::switch_move_tab(state, pane_id, delta);
                 return;
             }
             LxInput::Enter | LxInput::Tab => {}
@@ -479,9 +441,13 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 }
                 return;
             }
-            // `/cd` 面板严格单行：拦截 Shift+Enter / Ctrl+Enter，避免向 `/cd ` 插入换行。
+            // `/cd` 与 `/move` 面板严格单行：拦截 Shift+Enter / Ctrl+Enter，避免向过滤框插入换行。
             LxInput::Newline | LxInput::EnterFolder
-                if matches!(slash, super::super::state::SlashPanel::Cd(_)) =>
+                if matches!(
+                    slash,
+                    super::super::state::SlashPanel::Cd(_)
+                        | super::super::state::SlashPanel::Move(_)
+                ) =>
             {
                 return;
             }
@@ -695,12 +661,15 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         {
             super::chat::toggle_ai_web_prompt_injection(state, pane_id);
         }
+        LxInput::PrevStep if list_edit::can_edit_list(lx) => {
+            list_edit::apply_main_list_edit(state, pane_id, false);
+        }
         LxInput::Tab => {
             if home_nav_ready(lx, panel_open) {
                 if !lx.web_only && lx.entry == super::super::state::LxEntry::AiWeb {
                     lx.ai_web_site_focus = !lx.ai_web_site_focus;
                 }
-            } else {
+            } else if !list_edit::apply_main_list_edit(state, pane_id, true) {
                 super::chat::queue_shell(state, pane_id);
             }
         }

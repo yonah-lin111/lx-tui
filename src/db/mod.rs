@@ -20,6 +20,7 @@ pub mod paths;
 pub mod prompt_todo;
 pub mod sandbox;
 pub mod service;
+pub mod session_move;
 pub mod todo;
 pub mod usage;
 pub mod workspace;
@@ -31,6 +32,7 @@ pub use paths::{
     active_or_default_db_path, database_dir, database_path, default_db_path, is_dev_environment,
 };
 pub use prompt_todo::{PromptPageInput, PromptTodoBinding, PromptTodoPageBinding};
+pub use session_move::SessionMoveResult;
 pub use usage::*;
 pub use workspace::WorkspaceRecord;
 

@@ -321,6 +321,7 @@ pub fn close_overlay(state: &mut AppState) {
     state.overlay = None;
     state.bind_worktree_click = None;
     state.bind_worktree_scroll_drag = None;
+    state.pending_session_move = None;
     super::interaction::clear_tooltip(state);
 }
 

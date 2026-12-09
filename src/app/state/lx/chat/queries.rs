@@ -58,14 +58,31 @@ pub struct SummaryGroupSpan {
     pub expanded: bool,
 }
 
-/// 仅含空白字符的助手正文块（`markdown_render` 渲染占 0 行）：
-/// 这类不可见步骤既不展示也不应打断摘要折叠组。
+/// 仅含空白字符的助手正文块（`markdown_render` 渲染占 0 行）或不可见 Hook / 已挂载到工具的 Hook：
+/// 这类步骤不单独占行，在大折叠扫描中直接透传桥接。
 fn is_invisible_text_step(step: &AssistantStepView) -> bool {
     matches!(
         step,
         AssistantStepView::Part { part, .. }
             if part.kind == PartKind::Text && part.content.trim().is_empty()
     ) || matches!(step, AssistantStepView::Hook { event, .. } if !event.visible)
+}
+
+fn is_bridge_step(message: &ChatMessageView, step: &AssistantStepView) -> bool {
+    is_invisible_text_step(step)
+        || matches!(step, AssistantStepView::Hook { event, .. } if message.is_attached_tool_hook(event))
+}
+
+fn is_absorbable_inline_hook(message: &ChatMessageView, step: &AssistantStepView) -> bool {
+    matches!(
+        step,
+        AssistantStepView::Hook { event, .. }
+            if event.visible && !message.is_attached_tool_hook(event) && !event.is_anomalous()
+    )
+}
+
+fn is_summary_collapsible_tool(message: &ChatMessageView, call: &ToolCallView) -> bool {
+    is_summary_collapsible_tool_name(&call.name) && !message.has_anomalous_tool_hooks(&call.call_id)
 }
 
 fn find_summary_anchor_step(message: &ChatMessageView, anchor_key: &str) -> Option<usize> {
@@ -76,7 +93,7 @@ fn find_summary_anchor_step(message: &ChatMessageView, anchor_key: &str) -> Opti
         matches!(
             step,
             AssistantStepView::Tool { call, .. }
-                if is_summary_collapsible_tool_name(&call.name)
+                if is_summary_collapsible_tool(message, call)
                     && summary_anchor_key(call) == anchor_key
         )
     })
@@ -111,13 +128,14 @@ impl LxChat {
         let first_step = steps.get(start)?;
 
         let first_tool_index = match first_step {
-            AssistantStepView::Tool { call, .. }
-                if is_summary_collapsible_tool_name(&call.name)
-                    && !message.has_visible_tool_hooks(&call.call_id) =>
-            {
+            AssistantStepView::Tool { call, .. } if is_summary_collapsible_tool(message, call) => {
                 start
             }
-            AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
+            step if matches!(
+                step,
+                AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning
+            ) || is_absorbable_inline_hook(message, step) =>
+            {
                 let mut probe = start;
                 while let Some(step) = steps.get(probe) {
                     match step {
@@ -126,7 +144,9 @@ impl LxChat {
                         {
                             probe += 1;
                         }
-                        _ if is_invisible_text_step(step) => {
+                        step if is_absorbable_inline_hook(message, step)
+                            || is_bridge_step(message, step) =>
+                        {
                             probe += 1;
                         }
                         _ => break,
@@ -134,8 +154,7 @@ impl LxChat {
                 }
                 match steps.get(probe) {
                     Some(AssistantStepView::Tool { call, .. })
-                        if is_summary_collapsible_tool_name(&call.name)
-                            && !message.has_visible_tool_hooks(&call.call_id) =>
+                        if is_summary_collapsible_tool(message, call) =>
                     {
                         probe
                     }
@@ -165,8 +184,7 @@ impl LxChat {
         while let Some(step) = steps.get(cursor) {
             match step {
                 AssistantStepView::Tool { call, .. }
-                    if is_summary_collapsible_tool_name(&call.name)
-                        && !message.has_visible_tool_hooks(&call.call_id) =>
+                    if is_summary_collapsible_tool(message, call) =>
                 {
                     last_absorbed_end = cursor + 1;
                     cursor += 1;
@@ -180,8 +198,12 @@ impl LxChat {
                     last_absorbed_end = cursor + 1;
                     cursor += 1;
                 }
-                _ if is_invisible_text_step(step) => {
-                    // 仅透传桥接，不把末尾孤立空白文本强行算进组尾。
+                _ if is_absorbable_inline_hook(message, step) => {
+                    last_absorbed_end = cursor + 1;
+                    cursor += 1;
+                }
+                _ if is_bridge_step(message, step) => {
+                    // 仅透传桥接，不把末尾孤立空白文本或外挂工具 Hook 强行算进组尾。
                     cursor += 1;
                 }
                 _ => break,
@@ -200,10 +222,10 @@ impl LxChat {
     /// 切换某个工具摘要组的展开状态；返回是否命中有效消息与可折叠锚点工具。
     ///
     /// 无论展开或收起，均基于当前实时 `message.steps` 计算 `anchor_key` 所属最大连续
-    /// `(Reasoning | CollapsibleTool)` 区间（含中间桥接的不可见空白正文，并吸收尾部思考块），
-    /// 清理区间内其它可折叠工具残留的 `summary:<other_key>` 槽位（防止并组后在
-    /// `detail_expanded` 留下孤儿条目）；收起时额外清理区间内手动切换过的思考块记录，
-    /// 防止组内曾手动展开的思考块被单独遗留在组外。
+    /// `(Reasoning | NormalInlineHook | CollapsibleTool)` 区间（含中间桥接的不可见空白正文
+    /// 与挂载到工具的 Hook，并吸收尾部思考块与正常非工具 Hook），清理区间内其它可折叠工具
+    /// 残留的 `summary:<other_key>` 槽位（防止并组后在 `detail_expanded` 留下孤儿条目）；
+    /// 收起时额外清理区间内手动切换过的思考块记录，防止组内曾手动展开的思考块被单独遗留在组外。
     pub fn toggle_summary_group(&mut self, message_id: &str, anchor_key: &str) -> bool {
         let Some(message_index) = self.messages.iter().position(|m| m.id == message_id) else {
             return false;
@@ -215,16 +237,22 @@ impl LxChat {
         let slot = summary_slot(anchor_key);
         let now_expanded = self.toggle_detail(message_id, &slot);
 
-        let steps = &self.messages[message_index].steps;
+        let message = &self.messages[message_index];
+        let steps = &message.steps;
         let mut start = anchor_step;
         let mut probe = anchor_step;
         while probe > 0 {
-            match &steps[probe - 1] {
+            let prev = &steps[probe - 1];
+            match prev {
                 AssistantStepView::Part { part, .. } if part.kind == PartKind::Reasoning => {
                     probe -= 1;
                     start = probe;
                 }
-                step if is_invisible_text_step(step) => {
+                step if is_absorbable_inline_hook(message, step) => {
+                    probe -= 1;
+                    start = probe;
+                }
+                step if is_bridge_step(message, step) => {
                     probe -= 1;
                 }
                 _ => break,
@@ -235,7 +263,7 @@ impl LxChat {
         while let Some(step) = steps.get(cursor) {
             match step {
                 AssistantStepView::Tool { call, .. }
-                    if is_summary_collapsible_tool_name(&call.name) =>
+                    if is_summary_collapsible_tool(message, call) =>
                 {
                     last_absorbed_end = cursor + 1;
                     cursor += 1;
@@ -244,7 +272,11 @@ impl LxChat {
                     last_absorbed_end = cursor + 1;
                     cursor += 1;
                 }
-                _ if is_invisible_text_step(step) => {
+                _ if is_absorbable_inline_hook(message, step) => {
+                    last_absorbed_end = cursor + 1;
+                    cursor += 1;
+                }
+                _ if is_bridge_step(message, step) => {
                     cursor += 1;
                 }
                 _ => break,
@@ -255,7 +287,7 @@ impl LxChat {
             .iter()
             .filter_map(|step| match step {
                 AssistantStepView::Tool { call, .. }
-                    if is_summary_collapsible_tool_name(&call.name) =>
+                    if is_summary_collapsible_tool(message, call) =>
                 {
                     let other_slot = summary_slot(&summary_anchor_key(call));
                     (other_slot != slot).then_some(other_slot)
@@ -294,7 +326,7 @@ impl LxChat {
         let AssistantStepView::Tool { call, .. } = &message.steps[target_idx] else {
             return false;
         };
-        if !is_summary_collapsible_tool_name(&call.name) {
+        if !is_summary_collapsible_tool(message, call) {
             return false;
         }
         let mut step_index = 0usize;

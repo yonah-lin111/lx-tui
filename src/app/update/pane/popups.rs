@@ -354,3 +354,66 @@ pub fn scroll_lx_slash(state: &mut AppState, id: PaneId, delta: isize, base: usi
         })
     })
 }
+
+/// 鼠标点击 `/move` 面板顶部 Tab：切换当前 Tab；返回是否变化。
+pub fn switch_lx_move_tab(state: &mut AppState, id: PaneId, tab: usize) -> bool {
+    super::super::chat::select_move_tab(state, id, tab)
+}
+
+/// 处理粘贴参照面板与长文本折叠面板的独占按键；已消费返回 `true`。
+pub(super) fn handle_paste_panel_input(
+    lx: &mut crate::app::state::Lx,
+    command: crate::app::actions::LxInput,
+) -> bool {
+    use crate::app::actions::LxInput;
+    if lx.text_paste_panel().is_some() {
+        match command {
+            LxInput::Up => {
+                lx.text_paste_move(-1);
+            }
+            LxInput::Down => {
+                lx.text_paste_move(1);
+            }
+            LxInput::Enter => match lx
+                .text_paste_panel()
+                .and_then(|panel| panel.active_action())
+            {
+                Some(action) => {
+                    lx.text_paste_confirm(action);
+                }
+                None => {
+                    lx.text_paste_cancel();
+                }
+            },
+            LxInput::Escape => {
+                lx.text_paste_cancel();
+            }
+            _ => {}
+        }
+        return true;
+    }
+    if lx.paste_panel().is_some() {
+        match command {
+            LxInput::Up => {
+                lx.paste_move(-1);
+            }
+            LxInput::Down => {
+                lx.paste_move(1);
+            }
+            LxInput::Enter => match lx.paste_panel().and_then(|panel| panel.active_action()) {
+                Some(action) => {
+                    lx.paste_confirm(action);
+                }
+                None => {
+                    lx.paste_cancel();
+                }
+            },
+            LxInput::Escape => {
+                lx.paste_cancel();
+            }
+            _ => {}
+        }
+        return true;
+    }
+    false
+}

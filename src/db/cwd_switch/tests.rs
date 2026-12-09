@@ -99,11 +99,16 @@ impl Drop for Fixture {
 
 #[test]
 fn cwd_switch_source_round_trips() {
-    for source in [CwdSwitchSource::User, CwdSwitchSource::Tool] {
+    for source in [
+        CwdSwitchSource::User,
+        CwdSwitchSource::Tool,
+        CwdSwitchSource::Move,
+    ] {
         assert_eq!(CwdSwitchSource::parse(source.as_str()), Some(source));
     }
     assert_eq!(CwdSwitchSource::User.as_str(), "user");
     assert_eq!(CwdSwitchSource::Tool.as_str(), "tool");
+    assert_eq!(CwdSwitchSource::Move.as_str(), "move");
     assert_eq!(CwdSwitchSource::parse("other"), None);
     assert_eq!(CwdSwitchSource::parse(""), None);
 }

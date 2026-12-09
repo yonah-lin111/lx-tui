@@ -210,11 +210,21 @@ async fn handle_start_turn(
     let _ = persistence.ensure_workspace_for_daemon(&req.env.workspace);
     state.active_workspace_mut().cwd = Some(req.env.workspace.clone());
 
-    // 续轮时先从 SQLite 加载完整历史与检查点，确保 `start_stream` 上下文完整。
+    // 续轮时先从 SQLite 加载完整历史与检查点，确保 `start_stream` 上下文完整；
+    // 若会话通过 `/move` 迁移了工作区或外部更新了目录切换记录，也强制重新装载最新历史。
     if let Some(sid) = session_id.as_deref()
-        && state
-            .pane_anywhere(pane)
-            .is_none_or(|p| p.lx.chat.session_id.as_deref() != Some(sid))
+        && state.pane_anywhere(pane).is_none_or(|p| {
+            let db_switches_len = persistence
+                .with_db(|db| db.cwd_switches(&req.env.workspace, sid))
+                .map_or(0, |v| v.len());
+            p.lx.chat.session_id.as_deref() != Some(sid)
+                || p.lx
+                    .chat
+                    .project_root
+                    .as_deref()
+                    .is_some_and(|root| root != req.env.workspace)
+                || p.lx.cwd_switch.switches.len() != db_switches_len
+        })
     {
         persistence.load_chat_session_into_pane(state, pane, &req.env.workspace, sid);
     }

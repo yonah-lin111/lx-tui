@@ -17,7 +17,7 @@ use super::cache::{
     BlockKey, PaneCache, SHELL_SLOT_BLOCK, compact_block_signature, part_block_signature,
     report_block_signature, rewind_block_signature, shell_block_signature,
 };
-use super::paint::{BlockPaint, BlockSource, CardSpan, UserRefLine};
+use super::paint::{BlockPaint, BlockSource, CardSpan, CardSpanKind, UserRefLine};
 use super::source::HistorySource;
 use super::text_cols;
 use super::timeline::{TimelineEntry, timeline};
@@ -252,7 +252,7 @@ fn legacy(
             .into_iter()
             .map(|region| CardSpan {
                 call: 0,
-                section: region.section,
+                kind: CardSpanKind::Tool(region.section),
                 expanded: folds.of(region.section),
                 offset: region.card.offset,
                 rows: region.card.rows,
@@ -533,7 +533,7 @@ impl Builder<'_> {
                     .into_iter()
                     .map(|region| CardSpan {
                         call: 0,
-                        section: region.section,
+                        kind: CardSpanKind::Tool(region.section),
                         expanded: folds.of(region.section),
                         offset: region.offset,
                         rows: region.rows,
@@ -545,10 +545,13 @@ impl Builder<'_> {
         });
         self.rows += block.rows;
         for span in block.paint.card_spans() {
+            let CardSpanKind::Tool(section) = span.kind else {
+                continue;
+            };
             self.snapshot.cards.push(CardRegion {
                 kind: CardKind::Shell {
                     message_id: message.id.clone(),
-                    section: span.section,
+                    section,
                     expanded: span.expanded,
                 },
                 card_start: entry_start + span.offset,
@@ -693,11 +696,50 @@ impl Builder<'_> {
                 },
                 AssistantStepView::Tool { call, .. } => {
                     let folds = folds_of(history, &message.id, call);
-                    let rows = tool_rows(call, width, folds);
-                    legacy(rows, tool::card_regions(call, width, folds, rows), folds)
+                    let tool_hooks = message.visible_tool_hooks(&call.call_id);
+                    let hooks_expanded = history
+                        .hooks
+                        .is_some_and(|hooks| hooks.tool_hooks_expanded(&call.call_id));
+                    let base_rows = tool_rows(call, width, folds);
+                    let (extra_rows, hook_regions) = tool::hooks_rows_and_regions(
+                        call,
+                        &tool_hooks,
+                        width,
+                        base_rows,
+                        hooks_expanded,
+                    );
+                    let mut spans: Vec<CardSpan> = hook_regions
+                        .into_iter()
+                        .map(|region| CardSpan {
+                            call: 0,
+                            kind: CardSpanKind::ToolHooks,
+                            expanded: hooks_expanded,
+                            offset: region.offset,
+                            rows: region.rows,
+                            cols: region.cols,
+                            clickable: true,
+                        })
+                        .collect();
+                    spans.extend(
+                        tool::card_regions(call, width, folds, base_rows)
+                            .into_iter()
+                            .map(|region| CardSpan {
+                                call: 0,
+                                kind: CardSpanKind::Tool(region.section),
+                                expanded: folds.of(region.section),
+                                offset: region.card.offset,
+                                rows: region.card.rows,
+                                cols: region.cols,
+                                clickable: region.clickable,
+                            }),
+                    );
+                    BlockPaint::Legacy {
+                        rows: base_rows.saturating_add(extra_rows),
+                        spans,
+                    }
                 }
                 AssistantStepView::Hook { event, .. } => {
-                    if !event.visible {
+                    if !event.visible || message.is_attached_tool_hook(event) {
                         BlockPaint::Static {
                             lines: Vec::new(),
                             style: ratatui::style::Style::default(),
@@ -794,13 +836,20 @@ impl Builder<'_> {
             if card_rows == 0 {
                 continue;
             }
-            self.snapshot.cards.push(CardRegion {
-                kind: CardKind::Tool {
+            let kind = match span.kind {
+                CardSpanKind::Tool(section) => CardKind::Tool {
                     message_id: message.id.clone(),
                     call_id: call.call_id.clone(),
-                    section: span.section,
+                    section,
                     expanded: span.expanded,
                 },
+                CardSpanKind::ToolHooks => CardKind::ToolHooks {
+                    call_id: call.call_id.clone(),
+                    expanded: span.expanded,
+                },
+            };
+            self.snapshot.cards.push(CardRegion {
+                kind,
                 card_start: block_start + span.offset,
                 card_rows,
                 card_cols: span.cols.clone(),

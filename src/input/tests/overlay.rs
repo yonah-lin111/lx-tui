@@ -763,3 +763,56 @@ fn new_workspace_overlay_routes_tab_navigation_and_text_keys() {
         Some(OverlayKey::Char('r'))
     );
 }
+
+#[test]
+fn lx_inventory_overlay_routes_navigation_reveal_and_swallows_others() {
+    let route_inv = |code, modifiers| {
+        crate::input::route(
+            KeyEvent::new(code, modifiers),
+            TermMode::empty(),
+            crate::app::state::FocusedContainer::Panes,
+            Some(OverlayKind::LxInventory),
+            false,
+        )
+    };
+    for (code, modifiers, expected) in [
+        (KeyCode::Esc, KeyModifiers::NONE, OverlayKey::Esc),
+        (KeyCode::Enter, KeyModifiers::NONE, OverlayKey::Enter),
+        (KeyCode::Enter, KeyModifiers::SHIFT, OverlayKey::EnterFolder),
+        (
+            KeyCode::Char(' '),
+            KeyModifiers::NONE,
+            OverlayKey::Char(' '),
+        ),
+        (KeyCode::Char('c'), KeyModifiers::CONTROL, OverlayKey::Copy),
+        (KeyCode::Up, KeyModifiers::NONE, OverlayKey::Up),
+        (KeyCode::Down, KeyModifiers::NONE, OverlayKey::Down),
+        (KeyCode::PageUp, KeyModifiers::NONE, OverlayKey::PageUp),
+        (KeyCode::PageDown, KeyModifiers::NONE, OverlayKey::PageDown),
+        (KeyCode::Home, KeyModifiers::NONE, OverlayKey::Home),
+        (KeyCode::End, KeyModifiers::NONE, OverlayKey::End),
+        (KeyCode::Char('k'), KeyModifiers::NONE, OverlayKey::Up),
+        (KeyCode::Char('j'), KeyModifiers::NONE, OverlayKey::Down),
+    ] {
+        assert_eq!(
+            route_inv(code, modifiers),
+            Some(Routed::Overlay(expected)),
+            "{code:?} {modifiers:?}"
+        );
+    }
+    for (code, modifiers) in [
+        (KeyCode::Char('a'), KeyModifiers::NONE),
+        (KeyCode::Char('o'), KeyModifiers::NONE),
+        (KeyCode::Tab, KeyModifiers::NONE),
+    ] {
+        assert_eq!(
+            route_inv(code, modifiers),
+            None,
+            "{code:?} {modifiers:?} should be swallowed"
+        );
+    }
+    assert_eq!(
+        route_inv(KeyCode::Char('q'), KeyModifiers::CONTROL),
+        Some(Routed::Action(Action::RequestQuit))
+    );
+}

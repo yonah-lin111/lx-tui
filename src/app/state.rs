@@ -20,6 +20,7 @@ pub mod compact;
 pub mod daemon;
 mod docs;
 mod interaction;
+mod inventory;
 pub mod lx;
 pub mod openclaw;
 pub mod openclaw_notice;
@@ -56,11 +57,12 @@ pub use lx::{
     LxHooksState, LxModelSwitch, LxOpenClawState, LxPermissionSwitch, LxUsageCards,
     MAX_RESIDENT_SUBAGENT_CHATS, McpCatalogEntry, McpDetailView, McpImageView, McpPanel,
     McpPanelEntry, McpRuntimeState, McpServerState, MessageUsageCardView, ModelCandidate,
-    ModelPicker, ModelPickerStage, ModelSwitchNoticeView, ModelsSnapshot, OPENCLAW_SESSION_PREFIX,
-    OpenClawAgentPanel, OpenClawMsgRef, OpenClawQueuePanel, OpenClawResumeHostEntry,
-    OpenClawResumeHostPanel, OpenClawSendMode, OpenClawTaskScope, OpenClawTaskTab,
-    OriginalImageDownloadState, PanelWindow, PendingModelSwitch, PendingShell, PendingTurnAction,
-    PermissionPicker, PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
+    ModelPicker, ModelPickerStage, ModelSwitchNoticeView, ModelsSnapshot, MoveCandidate, MovePanel,
+    MoveSection, MoveTab, OPENCLAW_SESSION_PREFIX, OpenClawAgentPanel, OpenClawMsgRef,
+    OpenClawQueuePanel, OpenClawResumeHostEntry, OpenClawResumeHostPanel, OpenClawSendMode,
+    OpenClawTaskScope, OpenClawTaskTab, OriginalImageDownloadState, PanelWindow,
+    PendingModelSwitch, PendingSessionMove, PendingShell, PendingTurnAction, PermissionPicker,
+    PermissionSwitchNoticeView, PlanSnapshotView, PlanStepView, ProcessEntry,
     ProcessInteractionView, ProcessStateView, QueuedOpenClawMessage, QueuedSubmission,
     ReportAction, ReportPanel, RequestKey, RequestState, RetryStatus, RewindAction,
     RewindExecution, RewindNoticeView, RewindPanel, RewindScope, RewindTarget, RewindTargetKind,
@@ -96,6 +98,14 @@ pub use workspace::{
 pub use workspace_history::{
     WorkspaceHistoryEntry, WorkspaceHistoryPanel, WorkspaceHistoryRow, WorkspaceMode,
 };
+
+/// AGENTS.md 文件来源条目（缓存路径、作用域与是否为空文件，供首页资源弹窗展示与定位）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentsMdSourceEntry {
+    pub path: PathBuf,
+    pub is_global: bool,
+    pub is_empty: bool,
+}
 
 /// 跨工作区打开 Todo 绑定 Prompt 页的待执行目标：工作区切换后树尚未载入时先登记，
 /// 由持久化 pump 在树载入后打开（避免菜单动作与惰性载入竞态）。
@@ -379,6 +389,8 @@ pub struct AppState {
     pub prompt_title_request_counter: u64,
     /// 按工作区实际目录（`workspace.cwd`）汇总的生效 AGENTS.md 文件计数；None 表示无可用工作区目录。
     pub agents_md_inventory: BTreeMap<Option<PathBuf>, usize>,
+    /// 按工作区实际目录（`workspace.cwd`）缓存的生效 AGENTS.md 文件路径与作用域列表。
+    pub agents_md_sources: BTreeMap<Option<PathBuf>, Vec<AgentsMdSourceEntry>>,
     /// 按项目根汇总的 MCP 装载计数；首页按窗格所属工作区取用。
     pub mcp_inventory: BTreeMap<PathBuf, StartupCount>,
     /// 按项目根汇总的生效 MCP server 目录与实时运行状态（供 `/mcp` 面板与窗格独立计数使用）。
@@ -420,6 +432,10 @@ pub struct AppState {
     pub nested_in_tui: bool,
     /// 独立 `lx` 模式下空输入框连续按两次 `Ctrl+C` 退出的待命截止时刻。
     pub lx_quit_armed_at: Option<Instant>,
+    /// 未信任工作区确认挂起中的 `/move` 会话迁移请求。
+    pub pending_session_move: Option<PendingSessionMove>,
+    /// 独立/嵌套 `lx` 迁移成功后待发往外层 `lx-tui` 的 `OSC 777;lx-open-workspace` 目标路径。
+    pub pending_open_workspace_osc: Option<PathBuf>,
     pub run_stats: RunStats,
 }
 
@@ -611,6 +627,7 @@ impl AppState {
             pending_prompt_titles: std::collections::HashMap::new(),
             prompt_title_request_counter: 0,
             agents_md_inventory: BTreeMap::new(),
+            agents_md_sources: BTreeMap::new(),
             mcp_inventory: BTreeMap::new(),
             mcp_catalog: BTreeMap::new(),
             hooks_catalog: BTreeMap::new(),
@@ -630,6 +647,8 @@ impl AppState {
             standalone_lx: false,
             nested_in_tui: false,
             lx_quit_armed_at: None,
+            pending_session_move: None,
+            pending_open_workspace_osc: None,
             run_stats: RunStats::default(),
         }
     }
@@ -707,88 +726,6 @@ impl AppState {
     /// 当前工作区（可变）。
     pub fn active_workspace_mut(&mut self) -> &mut Workspace {
         &mut self.workspaces[self.active_workspace]
-    }
-
-    /// 把按项目/工作区汇总的 AGENTS.md、MCP、skill 计数同步到所有窗格；新窗格、切换工作区与
-    /// 状态事件都走这一条路径，避免窗格自己维护第二份真相。
-    pub fn sync_lx_inventory(&mut self) -> bool {
-        let workspace_meta: Vec<(Option<PathBuf>, usize, StartupCount)> = self
-            .workspaces
-            .iter()
-            .map(|workspace| {
-                let root = workspace.repo_key().map(Path::to_path_buf);
-                let agents_md = self
-                    .agents_md_inventory
-                    .get(&workspace.cwd)
-                    .or_else(|| self.agents_md_inventory.get(&root))
-                    .copied()
-                    .unwrap_or(0);
-                let skills = self.skill_inventory.get(&root).copied().unwrap_or_default();
-                (root, agents_md, skills)
-            })
-            .collect();
-        let mut changed = false;
-        for (workspace, (root, agents_md, skills)) in self.workspaces.iter_mut().zip(workspace_meta)
-        {
-            for tab in &mut workspace.tabs {
-                for id in tab.layout.pane_ids() {
-                    if let Some(pane) = tab.pane_mut(id) {
-                        let mcp = Self::compute_pane_mcp_count(
-                            &self.mcp_catalog,
-                            &self.mcp_inventory,
-                            root.as_deref(),
-                            pane.lx.disabled_mcp_servers(),
-                        );
-                        let counts = StartupCounts {
-                            agents_md,
-                            mcp,
-                            skills,
-                        };
-                        if pane.lx.startup != counts {
-                            pane.lx.startup = counts;
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
-        changed
-    }
-
-    fn compute_pane_mcp_count(
-        mcp_catalog: &BTreeMap<PathBuf, Vec<McpCatalogEntry>>,
-        mcp_inventory: &BTreeMap<PathBuf, StartupCount>,
-        root: Option<&Path>,
-        disabled: &std::collections::BTreeSet<String>,
-    ) -> StartupCount {
-        let Some(root) = root else {
-            return StartupCount::default();
-        };
-        if let Some(entries) = mcp_catalog.get(root) {
-            let mut total = 0usize;
-            let mut ready = 0usize;
-            let mut errors = 0usize;
-            let mut starting = 0usize;
-            for entry in entries {
-                if !entry.config_enabled || disabled.contains(&entry.name) {
-                    continue;
-                }
-                total += 1;
-                match entry.runtime {
-                    McpRuntimeState::Ready { .. } => ready += 1,
-                    McpRuntimeState::Failed { .. } | McpRuntimeState::NeedsLogin => errors += 1,
-                    McpRuntimeState::Connecting => starting += 1,
-                }
-            }
-            let settled = ready.saturating_add(errors);
-            return StartupCount {
-                total,
-                ready,
-                errors,
-                loading: starting > 0 || (total > 0 && settled < total),
-            };
-        }
-        mcp_inventory.get(root).copied().unwrap_or_default()
     }
 
     /// 显示中 prompt 的工作区索引：钉住时为其目标，否则为激活工作区。
@@ -877,6 +814,12 @@ impl AppState {
     /// **只用于 DB 键**：agent 执行 cwd 仍是 [`Self::workspace_cwd_for_pane`]，
     /// 否则在 worktree 里发的消息会把文件改到主 checkout。
     pub fn chat_session_key_for_pane(&self, id: PaneId) -> Option<PathBuf> {
+        if let Some(pane) = self.pane_anywhere(id)
+            && pane.view == PaneView::Lx
+            && let Some(override_ws) = pane.lx.session_workspace_override.clone()
+        {
+            return Some(override_ws);
+        }
         self.workspace_for_pane(id)
             .and_then(|workspace| workspace.repo_key())
             .map(Path::to_path_buf)

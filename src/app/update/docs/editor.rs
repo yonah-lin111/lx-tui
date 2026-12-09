@@ -147,6 +147,7 @@ fn route_docs_panel(state: &mut AppState, command: &EditorCommand) -> PanelRoute
             EditorCommand::Up => state.docs.panel_move(-1),
             EditorCommand::Down => state.docs.panel_move(1),
             EditorCommand::Newline | EditorCommand::Indent => state.docs.panel_confirm(),
+            EditorCommand::Outdent => state.docs.panel().is_some(),
             EditorCommand::Escape => state.docs.panel_escape(),
             _ => false,
         };
@@ -236,6 +237,7 @@ fn route_docs_mention_panel(state: &mut AppState, command: &EditorCommand) -> bo
         EditorCommand::Left => state.docs.mention_switch_tab(-1),
         EditorCommand::Right => state.docs.mention_switch_tab(1),
         EditorCommand::Newline | EditorCommand::Indent => state.docs.mention_confirm(),
+        EditorCommand::Outdent => true,
         EditorCommand::Escape => state.docs.mention_escape(),
         EditorCommand::EnterFolder => {
             state.docs.mention_enter_folder();
@@ -250,6 +252,7 @@ fn route_docs_refer_panel(state: &mut AppState, command: &EditorCommand) -> bool
         EditorCommand::Up => state.docs.refer_move(-1),
         EditorCommand::Down => state.docs.refer_move(1),
         EditorCommand::Newline | EditorCommand::Indent => state.docs.refer_confirm(),
+        EditorCommand::Outdent => state.docs.refer_panel().is_some(),
         EditorCommand::Escape => state.docs.refer_escape(),
         _ => false,
     }
@@ -260,6 +263,7 @@ fn route_docs_slash_panel(state: &mut AppState, command: &EditorCommand) -> bool
         EditorCommand::Up => state.docs.slash_move(-1),
         EditorCommand::Down => state.docs.slash_move(1),
         EditorCommand::Newline | EditorCommand::Indent => state.docs.slash_confirm(),
+        EditorCommand::Outdent => state.docs.slash_panel().is_some(),
         EditorCommand::Escape => state.docs.slash_escape(),
         _ => false,
     }

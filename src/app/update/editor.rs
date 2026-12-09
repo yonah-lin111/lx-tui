@@ -221,7 +221,8 @@ fn route_panel(state: &mut AppState, command: &EditorCommand) -> PanelRoute {
         || match command {
             EditorCommand::Up => state.prompt.panel_move(-1),
             EditorCommand::Down => state.prompt.panel_move(1),
-            EditorCommand::Newline => state.prompt.panel_confirm(),
+            EditorCommand::Newline | EditorCommand::Indent => state.prompt.panel_confirm(),
+            EditorCommand::Outdent => state.prompt.panel().is_some(),
             EditorCommand::Escape => state.prompt.panel_escape(),
             _ => false,
         };
@@ -307,18 +308,19 @@ fn route_paste_panel(state: &mut AppState, command: &EditorCommand) -> PanelRout
     }
 }
 
-/// 字母快捷面板按键：上下移动、回车确认、Esc 关闭；返回是否消费。
+/// 字母快捷面板按键：上下移动、回车/Tab 确认、Esc 关闭；返回是否消费。
 fn route_refer_panel(state: &mut AppState, command: &EditorCommand) -> bool {
     match command {
         EditorCommand::Up => state.prompt.refer_move(-1),
         EditorCommand::Down => state.prompt.refer_move(1),
-        EditorCommand::Newline => state.prompt.refer_confirm(),
+        EditorCommand::Newline | EditorCommand::Indent => state.prompt.refer_confirm(),
+        EditorCommand::Outdent => state.prompt.refer_panel().is_some(),
         EditorCommand::Escape => state.prompt.refer_escape(),
         _ => false,
     }
 }
 
-/// 斜杠命令面板打开时的按键优先：上下选择、`/addTodo` 左右切 Tab、回车插入、Esc 关闭；返回是否消费。
+/// 斜杠命令面板打开时的按键优先：上下选择、`/addTodo` 左右切 Tab、回车/Tab 插入、Esc 关闭；返回是否消费。
 fn route_slash_panel(state: &mut AppState, command: &EditorCommand) -> bool {
     match command {
         EditorCommand::Up => state.prompt.slash_move(-1),
@@ -341,7 +343,7 @@ fn route_slash_panel(state: &mut AppState, command: &EditorCommand) -> bool {
             }
             true
         }
-        EditorCommand::Newline => {
+        EditorCommand::Newline | EditorCommand::Indent => {
             let chooser_open =
                 state.prompt.todo_chooser_open() || state.prompt.worktree_chooser_open();
             let confirmed = state.prompt.slash_confirm();
@@ -352,11 +354,16 @@ fn route_slash_panel(state: &mut AppState, command: &EditorCommand) -> bool {
             confirmed || chooser_open
         }
         EditorCommand::Escape => state.prompt.slash_escape(),
+        EditorCommand::Outdent => {
+            state.prompt.slash_panel().is_some()
+                || state.prompt.todo_chooser_open()
+                || state.prompt.worktree_chooser_open()
+        }
         _ => false,
     }
 }
 
-/// 文件提及面板打开时的按键优先：上下选择、左右切 Tab、回车确认、Esc 关闭；返回是否消费。
+/// 文件提及面板打开时的按键优先：上下选择、左右切 Tab、回车/Tab 确认、Esc 关闭；返回是否消费。
 ///
 /// `Shift+Enter` 在面板打开时由面板接管（高亮非目录或无子项目录 no-op）；面板未打开时
 /// 回落为 `NewlineBelow`。目录回退不设专用键，走编辑器撤销（进入目录是一次可撤销编辑）。
@@ -372,7 +379,8 @@ fn route_mention_panel(state: &mut AppState, command: &EditorCommand) -> bool {
         EditorCommand::Down => state.prompt.mention_move(1),
         EditorCommand::Left => state.prompt.mention_switch_tab(-1),
         EditorCommand::Right => state.prompt.mention_switch_tab(1),
-        EditorCommand::Newline => state.prompt.mention_confirm(),
+        EditorCommand::Newline | EditorCommand::Indent => state.prompt.mention_confirm(),
+        EditorCommand::Outdent => true,
         EditorCommand::Escape => state.prompt.mention_escape(),
         EditorCommand::EnterFolder => {
             state.prompt.mention_enter_folder();

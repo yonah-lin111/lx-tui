@@ -783,3 +783,53 @@ fn feed_pane_handles_same_chunk_lx_state_none_and_alt_screen_exit_and_refreshes_
     assert!(update_pane_agent(&mut state, pane, None));
     assert!(!state.agent_last_working_at.contains_key(&pane));
 }
+
+#[test]
+fn feed_pane_queues_open_workspace_in_background_and_skips_already_open_or_exited() {
+    use std::path::PathBuf;
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    state.workspaces[0].cwd = Some(PathBuf::from("/repo/already-open"));
+    state.effects.clear();
+
+    // 1. 已打开的工作区不重复触发。
+    feed_pane(
+        &mut state,
+        pane,
+        b"\x1b[?1049h\x1b]777;lx-open-workspace;/repo/already-open\x07",
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::OpenWorkspaceInBackground { .. })),
+        "already open workspace must not emit OpenWorkspaceInBackground"
+    );
+
+    // 2. 新工作区入队 Effect::OpenWorkspaceInBackground。
+    feed_pane(
+        &mut state,
+        pane,
+        b"\x1b]777;lx-open-workspace;/repo/brand-new\x07",
+    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::OpenWorkspaceInBackground { path } if path == Path::new("/repo/brand-new")
+    )));
+
+    // 3. mark_pane_exited 清理挂起的 lx_open_workspace_update。
+    state.effects.clear();
+    let target = state.pane_mut_anywhere(pane).expect("pane");
+    target
+        .terminal
+        .feed(b"\x1b]777;lx-open-workspace;/repo/aborted\x07");
+    mark_pane_exited(&mut state, pane);
+    assert_eq!(
+        state
+            .pane_mut_anywhere(pane)
+            .expect("pane")
+            .terminal
+            .take_lx_open_workspace_update(),
+        None
+    );
+}

@@ -61,12 +61,6 @@ pub(super) fn push_bounded(stack: &mut Vec<Snapshot>, snapshot: Snapshot) {
     stack.push(snapshot);
 }
 
-/// 围栏代码块行：至多 3 个前导空格后以 ``` 开头。
-pub(super) fn is_fence(line: &str) -> bool {
-    let trimmed = line.trim_start_matches(' ');
-    line.len() - trimmed.len() <= 3 && trimmed.starts_with("```")
-}
-
 /// 字符显示宽度；零宽与不可打印字符按 0 处理。
 pub(crate) fn char_width(ch: char) -> usize {
     ch.width().unwrap_or(0)

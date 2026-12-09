@@ -10,18 +10,24 @@ fn sample_catalog() -> Vec<McpCatalogEntry> {
             summary: "stdio: npx alpha".to_string(),
             config_enabled: true,
             runtime: McpRuntimeState::Ready { tools: 1 },
+            scope: McpScope::User,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp.json"),
         },
         McpCatalogEntry {
             name: "beta".to_string(),
             summary: "https://example.com/mcp".to_string(),
             config_enabled: true,
             runtime: McpRuntimeState::Ready { tools: 4 },
+            scope: McpScope::Project,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp/projects/repo.json"),
         },
         McpCatalogEntry {
             name: "gamma".to_string(),
             summary: "stdio: gamma-bin".to_string(),
             config_enabled: true,
             runtime: McpRuntimeState::Connecting,
+            scope: McpScope::User,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp.json"),
         },
         McpCatalogEntry {
             name: "delta".to_string(),
@@ -30,18 +36,24 @@ fn sample_catalog() -> Vec<McpCatalogEntry> {
             runtime: McpRuntimeState::Failed {
                 error: "\n  \x1b[31mconnection refused\x1b[0m\nextra trace line".to_string(),
             },
+            scope: McpScope::User,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp.json"),
         },
         McpCatalogEntry {
             name: "epsilon".to_string(),
             summary: "https://auth.example.com/mcp".to_string(),
             config_enabled: true,
             runtime: McpRuntimeState::NeedsLogin,
+            scope: McpScope::Project,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp/projects/repo.json"),
         },
         McpCatalogEntry {
             name: "zeta".to_string(),
             summary: "stdio: zeta-bin".to_string(),
             config_enabled: false,
             runtime: McpRuntimeState::Connecting,
+            scope: McpScope::User,
+            config_path: PathBuf::from("/home/user/.lx-t/config/mcp.json"),
         },
     ]
 }
@@ -58,22 +70,22 @@ fn catalog_to_panel_entry_maps_all_six_states_and_tool_pluralization() {
         .collect();
 
     assert_eq!(entries[0].state, McpServerState::Connected { tools: 1 });
-    assert_eq!(entries[0].preview, "1 tool · stdio: npx alpha");
+    assert_eq!(entries[0].preview, "1 tool");
     assert_eq!(entries[0].status_tag(), text::LX_MCP_STATUS_CONNECTED);
     assert!(!entries[0].is_settings_disabled());
 
     assert_eq!(entries[1].state, McpServerState::DisabledInPane);
-    assert_eq!(entries[1].preview, "https://example.com/mcp");
+    assert_eq!(entries[1].preview, "-");
     assert_eq!(entries[1].status_tag(), text::LX_MCP_STATUS_DISABLED);
     assert!(!entries[1].is_settings_disabled());
 
     // When beta is not disabled in pane, plural tool count is shown.
     let beta_enabled = McpPanelEntry::from_catalog(&catalog[1], &BTreeSet::new());
     assert_eq!(beta_enabled.state, McpServerState::Connected { tools: 4 });
-    assert_eq!(beta_enabled.preview, "4 tools · https://example.com/mcp");
+    assert_eq!(beta_enabled.preview, "4 tools");
 
     assert_eq!(entries[2].state, McpServerState::Connecting);
-    assert_eq!(entries[2].preview, "stdio: gamma-bin");
+    assert_eq!(entries[2].preview, "-");
     assert_eq!(entries[2].status_tag(), text::LX_MCP_STATUS_CONNECTING);
 
     assert_eq!(
@@ -82,15 +94,15 @@ fn catalog_to_panel_entry_maps_all_six_states_and_tool_pluralization() {
             error: "connection refused".to_string()
         }
     );
-    assert_eq!(entries[3].preview, "connection refused");
+    assert_eq!(entries[3].preview, "-");
     assert_eq!(entries[3].status_tag(), text::LX_MCP_STATUS_FAILED);
 
     assert_eq!(entries[4].state, McpServerState::NeedsLogin);
-    assert_eq!(entries[4].preview, "https://auth.example.com/mcp");
+    assert_eq!(entries[4].preview, "-");
     assert_eq!(entries[4].status_tag(), text::LX_MCP_STATUS_NEEDS_LOGIN);
 
     assert_eq!(entries[5].state, McpServerState::DisabledInSettings);
-    assert_eq!(entries[5].preview, "stdio: zeta-bin");
+    assert_eq!(entries[5].preview, "-");
     assert_eq!(
         entries[5].status_tag(),
         text::LX_MCP_STATUS_DISABLED_SETTINGS

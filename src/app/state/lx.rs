@@ -106,8 +106,9 @@ pub use rewind::{
 };
 pub use slash::{
     CdCandidate, CdPanel, ForkEntry, ForkPanel, HistoryEntry, HistoryPanel, ModelCandidate,
-    ModelPicker, ModelPickerStage, PanelWindow, PermissionPicker, SlashCommand, SlashEntry,
-    SlashPanel, permission_candidates,
+    ModelPicker, ModelPickerStage, MoveCandidate, MovePanel, MoveSection, MoveTab, PanelWindow,
+    PendingSessionMove, PermissionPicker, SlashCommand, SlashEntry, SlashPanel,
+    permission_candidates,
 };
 pub use stop::{StopAction, StopAvailability, StopPanel};
 pub use task::{AgentFilter, ProcessEntry, TaskPage, TaskTab};
@@ -273,6 +274,8 @@ pub struct Lx {
     pub permission_switch: LxPermissionSwitch,
     /// 会话工作目录切换状态（生效目录、已批准外部目录、切换记录与展开状态）。
     pub cwd_switch: LxCwdSwitch,
+    /// 非独立模式下 `/move` 迁移会话后的 DB 工作区归属键覆盖（仅内存，`/new` / 切会话时清空）。
+    pub session_workspace_override: Option<std::path::PathBuf>,
     /// 本会话回顾：已生成条目、在途请求与自动触发进度。
     pub recap: LxRecap,
     /// 本会话 `/usage` 内联快照卡片集合（按消息 ID 挂接）。
@@ -455,6 +458,7 @@ impl Lx {
             model_switch: LxModelSwitch::default(),
             permission_switch: LxPermissionSwitch::default(),
             cwd_switch: LxCwdSwitch::default(),
+            session_workspace_override: None,
             recap: LxRecap::default(),
             usage_cards: LxUsageCards::default(),
             hooks: LxHooksState::default(),

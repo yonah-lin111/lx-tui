@@ -87,6 +87,7 @@ pub(crate) fn handle_mouse_down_left(
         Some(Overlay::OpenClawTasks(dialog)) => dialog.scroll_drag = None,
         Some(Overlay::RemoteConnect(dialog)) => dialog.scroll_drag = None,
         Some(Overlay::NewWorkspace(dialog)) => dialog.remote_scroll_drag = None,
+        Some(Overlay::LxInventory(dialog)) => dialog.scroll_drag = None,
         _ => {}
     }
     state.workspace_history.search_drag = false;

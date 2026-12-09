@@ -94,6 +94,7 @@ struct SummaryStats {
     curr_time_running: bool,
     /// `(tool_name, count, any_running)` 按首次出现保序。
     other_tools: Vec<(String, usize, bool)>,
+    hook_count: usize,
     failed: usize,
     interrupted: usize,
     cancelled: usize,
@@ -148,6 +149,11 @@ fn collect_stats(
                 }
             }
             AssistantStepView::Tool { call, .. } => {
+                stats.hook_count += message
+                    .visible_tool_hooks(&call.call_id)
+                    .into_iter()
+                    .filter(|event| !event.is_anomalous())
+                    .count();
                 let status = effective_status(call);
                 let is_running = matches!(
                     status,
@@ -192,6 +198,13 @@ fn collect_stats(
                         push_named_bucket(&mut stats.other_tools, name, is_running);
                     }
                 }
+            }
+            AssistantStepView::Hook { event, .. }
+                if event.visible
+                    && !event.is_anomalous()
+                    && !message.is_attached_tool_hook(event) =>
+            {
+                stats.hook_count += 1;
             }
             _ => {}
         }
@@ -312,6 +325,10 @@ fn build_parts(
     let running = stats.any_running();
     let mut body =
         text::agent::capitalize_ascii_sentence(&clauses.join(text::agent::SUMMARY_CLAUSE_SEP));
+    if stats.hook_count > 0 {
+        body.push_str(text::LX_CHAT_TOOL_STATUS_SEP);
+        body.push_str(&text::hooks::summary_hooks_label(stats.hook_count));
+    }
     if running {
         body.push_str(text::agent::SUMMARY_ELLIPSIS);
     }

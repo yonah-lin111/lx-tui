@@ -58,6 +58,13 @@ pub enum CommandItem<'a> {
         preview: &'a str,
         tag: &'a str,
     },
+    /// `/mcp` 面板对齐条目：名称 + 工具数量 + 按连接状态着色的右侧标签。
+    McpRow {
+        label: &'a str,
+        tools: &'a str,
+        status: &'a str,
+        status_style: Style,
+    },
     Stacked {
         icon: Option<&'a str>,
         icon_style: Style,
@@ -646,7 +653,7 @@ pub fn item_at(
 /// 条目占用的行数；双行条目明细为空时只占一行。
 fn item_height(item: &CommandItem<'_>) -> u16 {
     match item {
-        CommandItem::Inline { .. } => 1,
+        CommandItem::Inline { .. } | CommandItem::McpRow { .. } => 1,
         CommandItem::Stacked { detail, .. } => {
             if detail.is_empty() {
                 1
@@ -670,6 +677,7 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
         .iter()
         .filter_map(|item| match item {
             CommandItem::Inline { preview, .. } => Some(preview.width()),
+            CommandItem::McpRow { tools, .. } => Some(tools.width()),
             CommandItem::Stacked { .. }
             | CommandItem::TreeRow { .. }
             | CommandItem::SessionRow { .. } => None,
@@ -690,6 +698,7 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
         .iter()
         .filter_map(|item| match item {
             CommandItem::Inline { tag, .. } => Some(items::tag_display_width(tag)),
+            CommandItem::McpRow { status, .. } => Some(items::tag_display_width(status)),
             CommandItem::Stacked { .. }
             | CommandItem::TreeRow { .. }
             | CommandItem::SessionRow { .. } => None,
@@ -701,6 +710,7 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
         .filter_map(|item| match item {
             CommandItem::Stacked { tag, .. } => Some(items::tag_display_width(tag)),
             CommandItem::Inline { .. }
+            | CommandItem::McpRow { .. }
             | CommandItem::TreeRow { .. }
             | CommandItem::SessionRow { .. } => None,
         })
@@ -711,9 +721,12 @@ fn panel_width(available: u16, view: &CommandPanelView<'_>) -> u16 {
         .filter_map(items::tree_row_width)
         .max()
         .unwrap_or(0);
-    let has_inline = items
-        .iter()
-        .any(|item| matches!(item, CommandItem::Inline { .. }));
+    let has_inline = items.iter().any(|item| {
+        matches!(
+            item,
+            CommandItem::Inline { .. } | CommandItem::McpRow { .. }
+        )
+    });
     let has_stacked = items
         .iter()
         .any(|item| matches!(item, CommandItem::Stacked { .. }));
@@ -779,7 +792,7 @@ fn max_window_start(items: &[CommandItem<'_>], budget: usize) -> usize {
 /// 条目标签列宽：双行条目的图标与其后一个空格计入名称列。
 fn item_label_width(item: &CommandItem<'_>) -> usize {
     match item {
-        CommandItem::Inline { label, .. } => label.width(),
+        CommandItem::Inline { label, .. } | CommandItem::McpRow { label, .. } => label.width(),
         CommandItem::Stacked { icon, label, .. } => {
             icon.map_or(0, |icon| icon.width() + 1) + label.width()
         }

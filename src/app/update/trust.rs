@@ -52,6 +52,20 @@ pub fn resume_trust(state: &mut AppState, trigger: TrustTrigger) {
         TrustTrigger::OpenWorkspaceHistory { path, name } => {
             super::workspace_history::open_workspace_history_trusted(state, path, name);
         }
+        TrustTrigger::MoveSessionWorkspace {
+            pane,
+            session_id,
+            target_path,
+            repo_key,
+        } => {
+            state.pending_session_move = None;
+            state.effects.push(Effect::CommitMoveSessionWorkspace {
+                pane,
+                session_id,
+                target_path,
+                repo_key,
+            });
+        }
     }
 }
 
@@ -90,6 +104,17 @@ pub fn apply_trust_decision(state: &mut AppState, granted: bool) {
         }
         TrustTrigger::CreateWorkspace { .. } | TrustTrigger::OpenWorktree { .. } => {
             toast_cancelled(state, None, text::TOAST_CREATE_CANCELLED);
+        }
+        TrustTrigger::MoveSessionWorkspace { pane, .. } => {
+            state.pending_session_move = None;
+            let toast = Toast::new(
+                ToastKind::Warning,
+                text::move_ws::LX_MOVE_CANCELLED,
+                Some(pane),
+                Instant::now(),
+            )
+            .with_title(text::TOAST_WORKSPACE_TITLE);
+            super::show_toast_at(state, Some(pane), toast);
         }
     }
 }

@@ -914,6 +914,7 @@ fn escape_from_variant_stage_shows_full_list_after_input_cleared() {
 
 fn seed_mcp_catalog(state: &mut AppState) {
     use crate::app::state::{McpCatalogEntry, McpRuntimeState};
+    use crate::config::mcp::McpScope;
 
     let root = state
         .active_workspace()
@@ -928,6 +929,8 @@ fn seed_mcp_catalog(state: &mut AppState) {
                 summary: "stdio: alpha-mcp".into(),
                 config_enabled: true,
                 runtime: McpRuntimeState::Ready { tools: 3 },
+                scope: McpScope::User,
+                config_path: std::path::PathBuf::from("/tmp/mcp.json"),
             },
             McpCatalogEntry {
                 name: "beta".into(),
@@ -936,12 +939,16 @@ fn seed_mcp_catalog(state: &mut AppState) {
                 runtime: McpRuntimeState::Failed {
                     error: "spawn error".into(),
                 },
+                scope: McpScope::Project,
+                config_path: std::path::PathBuf::from("/tmp/project-mcp.json"),
             },
             McpCatalogEntry {
                 name: "gamma".into(),
                 summary: "stdio: gamma-mcp".into(),
                 config_enabled: false,
                 runtime: McpRuntimeState::Connecting,
+                scope: McpScope::User,
+                config_path: std::path::PathBuf::from("/tmp/mcp.json"),
             },
         ],
     );

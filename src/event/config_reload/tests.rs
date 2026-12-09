@@ -41,6 +41,7 @@ impl TempConfigDir {
             todo: Some(config_dir.join("todo.json")),
             ai_web: Some(config_dir.join("web.json")),
             remote: Some(config_dir.join("remote.json")),
+            global_agents_dir: Some(root.clone()),
         };
         Self { root, paths }
     }

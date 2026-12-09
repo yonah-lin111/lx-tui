@@ -839,6 +839,13 @@ pub(crate) fn close_pane(state: &mut AppState, workspace: usize, tab: usize, pan
         state.agent_hover = None;
         state.agent_scroll_drag = None;
     }
+    if state
+        .pending_session_move
+        .as_ref()
+        .is_some_and(|pending| pending.pane == pane)
+    {
+        state.pending_session_move = None;
+    }
     clear_pane_interaction_state(state, pane);
     mark_workspace_layout_dirty(state, workspace);
     super::agent_title::clear_pending_agent_title_sync_if_unbound(state, workspace);

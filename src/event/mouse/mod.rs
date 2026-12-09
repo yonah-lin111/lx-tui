@@ -10,7 +10,7 @@ pub(crate) mod wheel;
 
 use std::collections::HashMap;
 
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::remote::PaneSession;
 use crate::app::state::AppState;
@@ -18,6 +18,15 @@ use crate::config::Config;
 use crate::tiling::PaneId;
 
 use super::session::Geometry;
+
+/// 判断鼠标按下事件是否为「Ctrl + 主键点击」（兼容 macOS 终端将 Ctrl+左键映射为 Ctrl+右键）。
+pub(crate) fn is_ctrl_primary_click(mouse: &MouseEvent) -> bool {
+    mouse.modifiers.contains(KeyModifiers::CONTROL)
+        && matches!(
+            mouse.kind,
+            MouseEventKind::Down(MouseButton::Left | MouseButton::Right)
+        )
+}
 
 /// 鼠标事件总入口：按事件种类分派至对应处理器。
 pub(crate) fn handle_mouse_event(

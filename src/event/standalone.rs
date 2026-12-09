@@ -368,6 +368,7 @@ async fn run_loop(
         standalone_osc::sync_session_osc(&mut last_session_osc, state);
         standalone_osc::sync_cwd_osc(&mut last_cwd_osc, state);
         standalone_osc::sync_state_osc(&mut last_state_osc, state);
+        standalone_osc::sync_open_workspace_osc(state);
         chat_streams.set_visible_panes(&geometry.rects);
 
         if dirty && last_draw.elapsed() >= FRAME_INTERVAL {

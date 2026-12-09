@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::app::effects::Effect;
-use crate::app::state::lx::mcp::{McpPanel, McpPanelEntry, McpRuntimeState, McpServerState};
+use crate::app::state::lx::mcp::{McpPanel, McpPanelEntry, McpRuntimeState};
 use crate::app::state::lx::slash::SlashPanel;
 use crate::app::state::{AppState, InputHintLevel};
 use crate::tiling::PaneId;
@@ -60,6 +60,63 @@ pub fn open_mcp_panel(state: &mut AppState, pane: PaneId) -> bool {
     true
 }
 
+/// MCP 服务启停/重连结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpToggleOutcome {
+    Toggled,
+    DisabledInSettings,
+}
+
+/// 对指定窗格的单个 MCP 服务执行启用/禁用/重连切换（供 `/mcp` 面板与首页 MCP 弹窗共用）。
+pub fn toggle_mcp_server_for_pane(
+    state: &mut AppState,
+    pane: PaneId,
+    server: &str,
+) -> McpToggleOutcome {
+    let Some(root) = mcp_root_for_pane(state, pane) else {
+        return McpToggleOutcome::Toggled;
+    };
+    let Some(entry) = state
+        .mcp_catalog
+        .get(&root)
+        .and_then(|entries| entries.iter().find(|entry| entry.name == server))
+        .cloned()
+    else {
+        return McpToggleOutcome::Toggled;
+    };
+    let disabled_in_pane = state
+        .pane_anywhere(pane)
+        .is_some_and(|target| target.lx.disabled_mcp_servers().contains(server));
+
+    if !entry.config_enabled {
+        return McpToggleOutcome::DisabledInSettings;
+    }
+    if disabled_in_pane {
+        if let Some(target) = state.pane_mut_anywhere(pane) {
+            target.lx.set_mcp_server_disabled(server, false);
+        }
+        if matches!(entry.runtime, McpRuntimeState::Failed { .. }) {
+            mark_catalog_connecting(state, pane, server);
+            state.effects.push(Effect::RestartMcpServer {
+                pane,
+                server: server.to_string(),
+            });
+        }
+    } else if matches!(entry.runtime, McpRuntimeState::Failed { .. }) {
+        mark_catalog_connecting(state, pane, server);
+        state.effects.push(Effect::RestartMcpServer {
+            pane,
+            server: server.to_string(),
+        });
+    } else if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.set_mcp_server_disabled(server, true);
+    }
+
+    refresh_pane_mcp_panel(state, pane);
+    state.sync_lx_inventory();
+    McpToggleOutcome::Toggled
+}
+
 /// 在 `/mcp` 面板中对当前高亮项执行切换或重连（Enter / Space / 鼠标点击），面板保持打开。
 pub fn toggle_mcp_entry(state: &mut AppState, pane: PaneId) -> bool {
     let Some(active) = state
@@ -72,63 +129,19 @@ pub fn toggle_mcp_entry(state: &mut AppState, pane: PaneId) -> bool {
         return true;
     };
 
-    match active.state {
-        McpServerState::DisabledInSettings => {
-            show_lx_hint(
-                state,
-                pane,
-                InputHintLevel::Warning,
-                text::LX_MCP_DISABLED_IN_SETTINGS,
-            );
-            return true;
-        }
-        McpServerState::Failed { .. } => {
-            // 当前窗格已启用但底层连接失败：触发后台重连，状态立即切为 Connecting。
-            mark_catalog_connecting(state, pane, &active.name);
-            state.effects.push(Effect::RestartMcpServer {
-                pane,
-                server: active.name,
-            });
-        }
-        McpServerState::DisabledInPane => {
-            // 重新在当前窗格启用；若底层此前处于 Failed，顺带触发后台重连。
-            if let Some(target) = state.pane_mut_anywhere(pane) {
-                target.lx.set_mcp_server_disabled(&active.name, false);
-            }
-            if is_catalog_failed(state, pane, &active.name) {
-                mark_catalog_connecting(state, pane, &active.name);
-                state.effects.push(Effect::RestartMcpServer {
-                    pane,
-                    server: active.name,
-                });
-            }
-        }
-        McpServerState::Connected { .. }
-        | McpServerState::Connecting
-        | McpServerState::NeedsLogin => {
-            // 在当前窗格禁用（不杀后台连接）。
-            if let Some(target) = state.pane_mut_anywhere(pane) {
-                target.lx.set_mcp_server_disabled(&active.name, true);
-            }
-        }
+    if toggle_mcp_server_for_pane(state, pane, &active.name) == McpToggleOutcome::DisabledInSettings
+    {
+        show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Warning,
+            text::LX_MCP_DISABLED_IN_SETTINGS,
+        );
     }
-
-    refresh_pane_mcp_panel(state, pane);
-    state.sync_lx_inventory();
     true
 }
 
-fn is_catalog_failed(state: &AppState, pane: PaneId, server: &str) -> bool {
-    let Some(root) = mcp_root_for_pane(state, pane) else {
-        return false;
-    };
-    state
-        .mcp_catalog
-        .get(&root)
-        .and_then(|entries| entries.iter().find(|entry| entry.name == server))
-        .is_some_and(|entry| matches!(entry.runtime, McpRuntimeState::Failed { .. }))
-}
-
+/// 将指定 MCP 服务目录状态标记为连接中。
 fn mark_catalog_connecting(state: &mut AppState, pane: PaneId, server: &str) {
     let Some(root) = mcp_root_for_pane(state, pane) else {
         return;
@@ -158,12 +171,13 @@ pub fn refresh_pane_mcp_panel(state: &mut AppState, pane: PaneId) -> bool {
     false
 }
 
-/// 刷新所有打开了 `SlashPanel::Mcp` 的窗格。
+/// 刷新所有打开了 `SlashPanel::Mcp` 的窗格与首页 MCP 模态弹窗。
 pub fn refresh_all_open_mcp_panels(state: &mut AppState) -> bool {
     let panes = state.all_pane_ids();
     let mut changed = false;
     for pane in panes {
         changed |= refresh_pane_mcp_panel(state, pane);
     }
+    changed |= crate::app::update::refresh_open_lx_inventory_mcp(state);
     changed
 }

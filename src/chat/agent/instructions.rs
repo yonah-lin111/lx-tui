@@ -30,8 +30,10 @@ const TRUNCATED_MARKER: &str = "\n…[truncated]";
 /// 已加载并合并的 `AGENTS.md` 指令快照（在 turn 起点冻结）。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LoadedInstructions {
-    /// 命中的全局指令文件路径（非空时记录）。
+    /// 命中的非空全局指令文件路径。
     pub global_source: Option<PathBuf>,
+    /// 探测/初始化到的全局指令文件路径（即使为空也保留路径，供首页弹窗展示与定位）。
+    pub global_file_path: Option<PathBuf>,
     /// 命中的项目级指令文件路径列表（按从根到 `cwd` 顺序）。
     pub project_sources: Vec<PathBuf>,
     /// 当前工作目录（用于标题行 `# AGENTS.md instructions for <directory>`）。
@@ -106,12 +108,16 @@ pub fn load_instructions(
     workspace_trusted: bool,
 ) -> LoadedInstructions {
     let mut global_source = None;
+    let mut global_file_path = None;
     let mut global_text = String::new();
 
     if let Some(root) = user_root {
-        let _ = ensure_global_agents_md(root);
+        if let Ok(ensured) = ensure_global_agents_md(root) {
+            global_file_path = Some(ensured);
+        }
         if let Some((path, text, _)) = read_first_non_empty_in_dir(root, MAX_GLOBAL_DOC_BYTES) {
-            global_source = Some(path);
+            global_source = Some(path.clone());
+            global_file_path = Some(path);
             global_text = text;
         }
     }
@@ -150,6 +156,7 @@ pub fn load_instructions(
 
     LoadedInstructions {
         global_source,
+        global_file_path,
         project_sources,
         directory: cwd.or(project_root).map(Path::to_path_buf),
         body,

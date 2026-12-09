@@ -828,6 +828,9 @@ fn target_of(kind: &history::CardKind) -> CardTarget {
         history::CardKind::HookEvent { event_id, .. } => CardTarget::HookEvent {
             event_id: event_id.clone(),
         },
+        history::CardKind::ToolHooks { call_id, .. } => CardTarget::ToolHooks {
+            call_id: call_id.clone(),
+        },
         history::CardKind::Attachment { path } => CardTarget::Attachment { path: path.clone() },
         history::CardKind::DownloadOriginalImage { attachment_id } => {
             CardTarget::DownloadOriginalImage {

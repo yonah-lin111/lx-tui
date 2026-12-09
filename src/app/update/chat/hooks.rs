@@ -60,8 +60,17 @@ pub fn set_hook_events(state: &mut AppState, pane: PaneId, records: &[HookEventR
         changed = true;
     }
     target.lx.hooks.expanded.retain(|id| {
-        target.lx.hooks.events.iter().any(|e| &e.id == id)
-            || target.lx.chat.messages.iter().any(|m| m.has_hook(id))
+        if let Some(call_id) = id.strip_prefix(crate::app::state::LxHooksState::TOOL_HOOKS_PREFIX) {
+            target
+                .lx
+                .chat
+                .messages
+                .iter()
+                .any(|m| m.has_visible_tool_hooks(call_id))
+        } else {
+            target.lx.hooks.events.iter().any(|e| &e.id == id)
+                || target.lx.chat.messages.iter().any(|m| m.has_hook(id))
+        }
     });
     changed
 }
@@ -222,6 +231,27 @@ pub fn toggle_hook_event(state: &mut AppState, pane: PaneId, event_id: &str) -> 
         return false;
     };
     target.lx.hooks.toggle_expanded_unchecked(event_id);
+    true
+}
+
+/// 切换指定工具卡片上挂载 Hook 子树的展开/折叠状态（遵循锚定视口语义，独立于工具正文折叠）。
+pub fn toggle_tool_hooks(state: &mut AppState, pane: PaneId, call_id: &str) -> bool {
+    let exists = state.pane_anywhere(pane).is_some_and(|target| {
+        target
+            .lx
+            .chat
+            .messages
+            .iter()
+            .any(|message| message.has_visible_tool_hooks(call_id))
+    });
+    if !exists {
+        return false;
+    }
+    super::pin_lx_viewport(state, pane);
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    target.lx.hooks.toggle_tool_hooks(call_id);
     true
 }
 

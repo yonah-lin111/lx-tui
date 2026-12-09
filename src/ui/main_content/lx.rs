@@ -24,8 +24,10 @@ mod slash_cd;
 mod slash_history;
 mod slash_hooks;
 mod slash_model;
+mod slash_move;
 
 pub(crate) use slash_history::{HistoryHit, history_hit_at};
+pub(crate) use slash_move::tab_at as slash_tab_at;
 
 pub(crate) use approval::{
     item_at as approval_item_at, layout as approval_layout, visible as approval_visible,
@@ -58,6 +60,8 @@ pub(crate) mod steer_strip;
 pub(crate) mod task;
 pub(crate) mod toast;
 
+#[allow(unused_imports)]
+pub use brand::InventoryHit;
 pub use brand::OpenClawGuideAction;
 #[allow(unused_imports)]
 pub use brand::OpenClawGuideHit;
@@ -389,6 +393,36 @@ pub fn entry_hit_with_openclaw(
         .into_iter()
         .find(|(_, rect)| rect.contains((column, row).into()))
         .map(|(entry, _)| entry)
+}
+
+/// 命中测试：欢迎页 `AGENTS.md · mcp · skills` 资源计数段命中。
+pub(crate) fn inventory_hit(
+    area: Rect,
+    lx: &Lx,
+    column: u16,
+    row: u16,
+) -> Option<crate::app::overlay::LxInventoryKind> {
+    if lx.web_only
+        || !matches!(lx.entry, LxEntry::Native | LxEntry::Hybrid)
+        || history::has_history(lx)
+        || lx.chat.loading_session
+        || lx.task.is_some()
+    {
+        return None;
+    }
+    let lay = layout(area, lx);
+    if lay.fallback {
+        return None;
+    }
+    let rect = lay.inventory?;
+    if !rect.contains((column, row).into()) {
+        return None;
+    }
+    brand::layout_inventory(rect, lx.startup)
+        .1
+        .into_iter()
+        .find(|hit| hit.rect.contains((column, row).into()))
+        .map(|hit| hit.kind)
 }
 
 /// 命中测试：AI Web 入口下，坐标落在某个站点标签内则返回该站点。

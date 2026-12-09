@@ -346,6 +346,7 @@ impl Database {
         if version < 49 {
             self.migrate_v49_session_favorites()?;
         }
+        self.ensure_cwd_switch_allows_move()?;
         Ok(())
     }
 

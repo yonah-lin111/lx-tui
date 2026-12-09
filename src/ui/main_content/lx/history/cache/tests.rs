@@ -1119,3 +1119,68 @@ fn tool_group_header_slot_and_append_invalidation_keep_blocks_consistent() {
         } if group.is_last()
     ));
 }
+
+#[test]
+fn attached_tool_hooks_and_tool_hooks_expanded_invalidate_tool_and_summary_caches() {
+    use crate::app::state::HookEventView;
+    use crate::chat::hooks::{HookHandlerType, HookRunStatus};
+    use crate::config::hooks::{HookEventName, HookSource};
+
+    let make_hook = |id: &str, status: HookRunStatus| HookEventView {
+        id: id.into(),
+        sequence: 1,
+        event_name: HookEventName::PreToolUse,
+        event_label: "PreToolUse".into(),
+        handler_type: HookHandlerType::Command,
+        source: HookSource::Repo,
+        source_label: "repo".into(),
+        status,
+        status_message: None,
+        summary_text: "checked".into(),
+        executed_content: "checked".into(),
+        entries: Vec::new(),
+        has_injected_context: false,
+        visible: true,
+        duration_ms: 8,
+        created_at_ms: 1_000,
+        message_id: Some("m1".into()),
+        step_position: Some(1),
+        target_summary: None,
+        trigger_detail: None,
+        tool_call_id: Some("call-1".into()),
+    };
+
+    let mut call = ToolCallView::new("call-1", "read", 0);
+    call.status = ToolStatus::Completed;
+    call.summary = Some(Box::new(ToolSummary {
+        path: Some("src/lib.rs".into()),
+        ..ToolSummary::default()
+    }));
+    let mut lx = lx_with(vec![message("m1", "assistant", "complete", Vec::new())]);
+    lx.chat.messages[0]
+        .steps
+        .push(AssistantStepView::Tool { position: 0, call });
+    assert!(lx.chat.toggle_summary_group("m1", "call-1"));
+
+    let mut cache = PaneCache::default();
+    let snap0 = cache.snapshot(60, &lx);
+    let paint0 = Arc::clone(&snap0.entries[0].blocks[1].paint);
+    let summary0 = Arc::clone(&snap0.entries[0].blocks[0].paint);
+
+    // 1. 挂载正常 Hook：大折叠摘要头与工具块均立即失效重建
+    lx.chat.messages[0].upsert_hook(1, make_hook("hk-1", HookRunStatus::Completed));
+    let snap1 = cache.snapshot(60, &lx);
+    assert!(!Arc::ptr_eq(&summary0, &snap1.entries[0].blocks[0].paint));
+    assert!(!Arc::ptr_eq(&paint0, &snap1.entries[0].blocks[1].paint));
+    let builds_after_hook = cache.builds();
+
+    // 2. 切换 tool_hooks_expanded：工具块失效且总行数增加
+    assert!(lx.hooks.toggle_tool_hooks("call-1"));
+    let snap2 = cache.snapshot(60, &lx);
+    assert!(cache.builds() > builds_after_hook);
+    assert!(snap2.total_rows > snap1.total_rows);
+    assert!(!Arc::ptr_eq(
+        &snap1.entries[0].blocks[1].paint,
+        &snap2.entries[0].blocks[1].paint
+    ));
+}

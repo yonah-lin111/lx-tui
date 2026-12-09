@@ -23,6 +23,7 @@ mod background_cards;
 mod command_cards;
 mod cwd_cards;
 mod extras;
+mod hook_cards;
 mod structure;
 mod width;
 

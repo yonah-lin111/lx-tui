@@ -479,7 +479,18 @@ fn inline_hook_step_renders_between_tool_and_text_with_context_injected_tag() {
     let mut cache = PaneCache::default();
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &lx, false, None, &mut cache);
-    let joined = buffer_lines(&buf, area).join("\n");
+    let collapsed = buffer_lines(&buf, area).join("\n");
+    assert!(collapsed.contains("» Read 1 file · 1 hook"), "{collapsed}");
+    assert!(!collapsed.contains("◆ Hook"), "{collapsed}");
+    let sum_pos = collapsed.find("» Read 1 file").expect("summary rendered");
+    let text_pos = collapsed.find("final answer").expect("text rendered");
+    assert!(sum_pos < text_pos, "{collapsed}");
+
+    // 展开大折叠摘要后：内联非工具 Hook 仍在工具与回答正文之间渲染，且隐藏 context injected 标签。
+    assert!(lx.chat.toggle_summary_group("msg-1", "c-1"));
+    let mut buf_exp = Buffer::empty(area);
+    render(area, &mut buf_exp, &lx, false, None, &mut cache);
+    let joined = buffer_lines(&buf_exp, area).join("\n");
     assert!(joined.contains("◆ Hook · PreToolUse · 42ms"), "{joined}");
     assert!(joined.contains("└─ (user, command)"), "{joined}");
     assert!(!joined.contains("context injected"), "{joined}");
@@ -490,13 +501,13 @@ fn inline_hook_step_renders_between_tool_and_text_with_context_injected_tag() {
 }
 
 #[test]
-fn consecutive_hooks_merge_into_group_and_tool_hooks_anchor_around_calls() {
+fn consecutive_hooks_merge_into_group_and_tool_hooks_attach_via_form3() {
     use crate::app::state::{AssistantStepView, ChatMessageView, ToolCallView, ToolStatus};
 
     let area = Rect::new(0, 0, 90, 32);
     let mut lx = Lx::new();
 
-    // 1. 两条连续无 tool_call_id 的 Hook 合并成 ◆ Hooks · 2 calls
+    // 1. 两条连续无 tool_call_id 的正常 Hook 随相邻可折叠工具纳入大折叠；展开大折叠后合并成 ◆ Hooks · 2 calls
     let mut h_start = sample_event("hk-start", HookRunStatus::Completed, "");
     h_start.event_name = HookEventName::SessionStart;
     h_start.executed_content = "TOKEN_A=1".into();
@@ -513,7 +524,7 @@ fn consecutive_hooks_merge_into_group_and_tool_hooks_anchor_around_calls() {
     h_prompt.message_id = Some("msg-1".into());
     h_prompt.step_position = Some(1);
 
-    // 2. 多工具流式提案后才执行的 PreToolUse 精确锚定到各自工具之前
+    // 2. 挂载到工具 calls 的正常工具 Hook 走形态 3 标题徽标，不渲染独立 ◆ 卡片
     let mut tool_a = ToolCallView::new("call-a", "read", 2);
     tool_a.status = ToolStatus::Completed;
     let mut tool_b = ToolCallView::new("call-b", "exec_command", 3);
@@ -580,21 +591,50 @@ fn consecutive_hooks_merge_into_group_and_tool_hooks_anchor_around_calls() {
         turn_context: None,
     });
 
+    // 默认折叠态：整段合并为一条摘要行 `» Read 1 file, ran 1 shell command · 4 hooks`
     let mut cache = PaneCache::default();
     let mut buf = Buffer::empty(area);
     render(area, &mut buf, &lx, false, None, &mut cache);
-    let joined = buffer_lines(&buf, area).join("\n");
-    assert!(joined.contains("Hooks · 3 calls · 342ms"), "{joined}");
-    assert!(joined.contains("more lines"), "{joined}");
-
-    let p_group = joined.find("Hooks · 3 calls").expect("group");
-    let p_pre_a = joined.find("PRE_A").expect("pre_a");
-    let p_read = joined.find("Read").expect("read");
-    let p_pre_b = joined.find("PRE_B").expect("pre_b");
-    let p_cmd = joined.find("Run command").expect("cmd");
+    let collapsed = buffer_lines(&buf, area).join("\n");
     assert!(
-        p_group < p_pre_a && p_pre_a < p_read && p_read < p_pre_b && p_pre_b < p_cmd,
+        collapsed.contains("» Read 1 file, ran 1 shell command · 4 hooks"),
+        "{collapsed}"
+    );
+    assert!(!collapsed.contains("◆"), "{collapsed}");
+
+    // 展开大折叠：非工具 Hook 合并成 ◆ Hooks · 2 calls · 300ms；工具 Hook 以形态 3 徽标挂在工具标题尾部
+    assert!(lx.chat.toggle_summary_group("msg-1", "call-a"));
+    let mut buf_exp = Buffer::empty(area);
+    render(area, &mut buf_exp, &lx, false, None, &mut cache);
+    let joined = buffer_lines(&buf_exp, area).join("\n");
+    assert!(joined.contains("Hooks · 2 calls · 300ms"), "{joined}");
+    assert!(joined.contains("more lines"), "{joined}");
+    assert!(joined.contains("■ Read · 1 hook"), "{joined}");
+    assert!(joined.contains("■ Run command · 1 hook"), "{joined}");
+    assert!(!joined.contains("PRE_A"), "{joined}");
+    assert!(!joined.contains("PRE_B"), "{joined}");
+
+    let p_group = joined.find("Hooks · 2 calls").expect("group");
+    let p_read = joined.find("■ Read · 1 hook").expect("read");
+    let p_cmd = joined.find("■ Run command · 1 hook").expect("cmd");
+    assert!(
+        p_group < p_read && p_read < p_cmd,
         "unexpected order:\n{joined}"
+    );
+
+    // 展开单个工具的挂载 Hook 子树：PRE_A 与 PRE_B 分别出现在各自工具卡片底部
+    assert!(lx.hooks.toggle_tool_hooks("call-a"));
+    assert!(lx.hooks.toggle_tool_hooks("call-b"));
+    let mut buf_hooks = Buffer::empty(area);
+    render(area, &mut buf_hooks, &lx, false, None, &mut cache);
+    let with_hooks = buffer_lines(&buf_hooks, area).join("\n");
+    let p_read2 = with_hooks.find("■ Read · 1 hook").expect("read2");
+    let p_pre_a = with_hooks.find("PRE_A").expect("pre_a");
+    let p_cmd2 = with_hooks.find("■ Run command · 1 hook").expect("cmd2");
+    let p_pre_b = with_hooks.find("PRE_B").expect("pre_b");
+    assert!(
+        p_read2 < p_pre_a && p_pre_a < p_cmd2 && p_cmd2 < p_pre_b,
+        "unexpected hook subtree order:\n{with_hooks}"
     );
 }
 

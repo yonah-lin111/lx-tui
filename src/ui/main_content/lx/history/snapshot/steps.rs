@@ -21,36 +21,20 @@ impl super::Builder<'_> {
         blocks: &mut Vec<SnapBlock>,
     ) {
         let mut has_previous = false;
-        let order = message.display_step_indices();
+        let order: Vec<usize> = message
+            .display_step_indices()
+            .into_iter()
+            .filter(|&idx| {
+                !matches!(
+                    message.steps.get(idx),
+                    Some(AssistantStepView::Hook { event, .. })
+                        if !event.visible || message.is_attached_tool_hook(event)
+                )
+            })
+            .collect();
         let mut cursor = 0usize;
         while cursor < order.len() {
             let step_index = order[cursor];
-            if matches!(
-                message.steps.get(step_index),
-                Some(AssistantStepView::Hook { .. })
-            ) {
-                let mut end = cursor + 1;
-                while end < order.len()
-                    && matches!(
-                        message.steps.get(order[end]),
-                        Some(AssistantStepView::Hook { .. })
-                    )
-                {
-                    end += 1;
-                }
-                if end - cursor >= 2 {
-                    self.emit_hook_group(
-                        source,
-                        message_index,
-                        message,
-                        &order[cursor..end],
-                        &mut has_previous,
-                        blocks,
-                    );
-                    cursor = end;
-                    continue;
-                }
-            }
             if let Some(group) =
                 tool_summary::scan_group(source, message_index, message, step_index)
             {
@@ -103,6 +87,32 @@ impl super::Builder<'_> {
                     cursor += 1;
                 }
                 continue;
+            }
+            if matches!(
+                message.steps.get(step_index),
+                Some(AssistantStepView::Hook { .. })
+            ) {
+                let mut end = cursor + 1;
+                while end < order.len()
+                    && matches!(
+                        message.steps.get(order[end]),
+                        Some(AssistantStepView::Hook { .. })
+                    )
+                {
+                    end += 1;
+                }
+                if end - cursor >= 2 {
+                    self.emit_hook_group(
+                        source,
+                        message_index,
+                        message,
+                        &order[cursor..end],
+                        &mut has_previous,
+                        blocks,
+                    );
+                    cursor = end;
+                    continue;
+                }
             }
             let mut k = cursor + 1;
             while k < order.len()
@@ -273,6 +283,48 @@ impl super::Builder<'_> {
         let mut step_index = start;
         let range_end = end.min(message.steps.len());
         while step_index < range_end {
+            if matches!(
+                message.steps.get(step_index),
+                Some(AssistantStepView::Hook { event, .. })
+                    if !event.visible || message.is_attached_tool_hook(event)
+            ) {
+                step_index += 1;
+                continue;
+            }
+            if matches!(
+                message.steps.get(step_index),
+                Some(AssistantStepView::Hook { event, .. })
+                    if event.visible && !message.is_attached_tool_hook(event)
+            ) {
+                let mut hook_indices = vec![step_index];
+                let mut probe = step_index + 1;
+                while probe < range_end {
+                    match message.steps.get(probe) {
+                        Some(AssistantStepView::Hook { event, .. })
+                            if !event.visible || message.is_attached_tool_hook(event) =>
+                        {
+                            probe += 1;
+                        }
+                        Some(AssistantStepView::Hook { .. }) => {
+                            hook_indices.push(probe);
+                            probe += 1;
+                        }
+                        _ => break,
+                    }
+                }
+                if hook_indices.len() >= 2 {
+                    self.emit_hook_group(
+                        source,
+                        message_index,
+                        message,
+                        &hook_indices,
+                        &mut has_previous,
+                        blocks,
+                    );
+                    step_index = probe;
+                    continue;
+                }
+            }
             step_index = self.emit_one_or_same_tool_group(
                 source,
                 message_index,
@@ -300,9 +352,10 @@ impl super::Builder<'_> {
         let Some(step) = message.steps.get(step_index) else {
             return step_index.saturating_add(1);
         };
-        // 连续同名工具：组头一行 + 每个调用一个仅树体的块。
+        // 连续同名工具：组头一行 + 每个调用一个仅树体的块（挂有可见 Hook 的工具保持独立标题以承接徽标）。
         if let AssistantStepView::Tool { call, .. } = step
             && tool::is_groupable(call)
+            && !message.has_visible_tool_hooks(&call.call_id)
         {
             let (end, mode) = tool_group_range(message, step_index, range_end);
             if end.saturating_sub(step_index) >= 2 {
@@ -524,7 +577,7 @@ fn tool_group_range(
     let Some(AssistantStepView::Tool { call, .. }) = message.steps.get(first) else {
         return (first.saturating_add(1).min(limit), tool::GroupMode::List);
     };
-    if !tool::is_groupable(call) {
+    if !tool::is_groupable(call) || message.has_visible_tool_hooks(&call.call_id) {
         return (first.saturating_add(1).min(limit), tool::GroupMode::List);
     }
     let key = tool::group_key(call);
@@ -534,7 +587,10 @@ fn tool_group_range(
         let Some(AssistantStepView::Tool { call, .. }) = message.steps.get(end) else {
             break;
         };
-        if tool::group_key(call) != key || tool::group_mode(call) != mode {
+        if message.has_visible_tool_hooks(&call.call_id)
+            || tool::group_key(call) != key
+            || tool::group_mode(call) != mode
+        {
             break;
         }
         end += 1;

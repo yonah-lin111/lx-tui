@@ -64,7 +64,7 @@ pub struct SlashTrigger {
     pub query: String,
 }
 
-/// 解析光标处的斜杠命令触发：整行仅有前导空格、`/` 与命令字符，且光标在行尾。
+/// 解析光标处的斜杠命令触发：整行仅有前导空格/制表符、`/` 与命令字符，且光标在行尾。
 ///
 /// 未闭合围栏内不触发；模板块内允许触发（`/gitWorkTree` 需要在块内绑定），
 /// 可见候选按作用域过滤（内置模板与模板块命令仅在块外，模板作用域 Markdown
@@ -79,7 +79,7 @@ pub fn slash_trigger(text: &str, cursor: usize) -> Option<SlashTrigger> {
         return None;
     }
     let line = &text[start..end];
-    let indent = line.len() - line.trim_start_matches(' ').len();
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
     let query = line[indent..].strip_prefix('/')?;
     if !query
         .chars()
@@ -970,3 +970,6 @@ impl SlashPanel {
         changed
     }
 }
+
+#[cfg(test)]
+mod tests;

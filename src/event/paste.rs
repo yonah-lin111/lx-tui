@@ -154,8 +154,11 @@ pub(super) fn handle_lx_paste_for(state: &mut AppState, pane_id: PaneId, text: S
         });
         return true;
     }
-    // `/cd` 二级面板打开期间粘贴路径只插入字面量文本，不弹出 `@[refer-folder]` 参照面板。
-    let skip_path_paste = matches!(active.slash, Some(crate::app::state::SlashPanel::Cd(_)));
+    // `/cd` 与 `/move` 二级面板打开期间粘贴路径只插入字面量文本，不弹出 `@[refer-folder]` 参照面板。
+    let skip_path_paste = matches!(
+        active.slash,
+        Some(crate::app::state::SlashPanel::Cd(_) | crate::app::state::SlashPanel::Move(_))
+    );
     let path_like = (!skip_path_paste)
         .then(|| crate::platform::parse_path_like_text(&text))
         .flatten();

@@ -39,6 +39,8 @@ pub enum CardKind {
     CwdSwitch { switch_id: String, expanded: bool },
     /// 运行时 Hook 事件卡片：正文超出 2 行可点击展开/折叠。
     HookEvent { event_id: String, expanded: bool },
+    /// 工具卡片挂载 Hook 徽标：独立切换工具底部 Hook 子树展开/折叠。
+    ToolHooks { call_id: String, expanded: bool },
     /// 消息末尾的预览图片附件文件名（点击在系统文件管理器中定位该文件）。
     Attachment { path: String },
     /// 助手生成图片右侧的原图下载按钮（点击下载原图或定位已下载原图）。

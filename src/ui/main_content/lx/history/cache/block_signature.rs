@@ -206,6 +206,7 @@ pub(crate) fn cwd_switch_block_signature(
         hash.write_u8(match notice.source {
             crate::db::chat::CwdSwitchSource::User => 0,
             crate::db::chat::CwdSwitchSource::Tool => 1,
+            crate::db::chat::CwdSwitchSource::Move => 2,
         });
         hash.write_i64(notice.created_at_ms);
         hash.write_str(&notice.injected_prompt);
@@ -250,6 +251,20 @@ pub(crate) fn hook_group_block_signature(
             event,
             expanded_ids.contains(&event.id),
         ));
+    }
+    hash.finish()
+}
+
+/// 挂载在工具卡片上的形态 3 Hook 子树指纹（覆盖每条 Hook 状态/正文与工具 Hook 展开态）。
+pub(crate) fn tool_hooks_block_signature(
+    events: &[&crate::app::state::HookEventView],
+    expanded: bool,
+) -> u64 {
+    let mut hash = Fnv::new();
+    hash.write_u8(u8::from(expanded));
+    hash.write_usize(events.len());
+    for event in events {
+        hash.write_u64(hook_event_block_signature(event, expanded));
     }
     hash.finish()
 }

@@ -177,6 +177,20 @@ pub(super) fn handle_overlay_scroll_drag(
         }
         return true;
     }
+    if let Some(Overlay::LxInventory(dialog)) = state.overlay.as_ref()
+        && let Some(grab) = dialog.scroll_drag
+    {
+        if let Some(shell) =
+            ui::overlay::lx_inventory_shell(geometry.screen, dialog.kind, dialog.items.len())
+            && let Some(bar) = ui::overlay::lx_inventory_scrollbar(&shell, dialog)
+        {
+            let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);
+            if update::set_lx_inventory_viewport(state, offset, bar.visible) {
+                *dirty = true;
+            }
+        }
+        return true;
+    }
     false
 }
 
@@ -212,6 +226,12 @@ pub(super) fn finish_overlay_scroll_drag(state: &mut AppState, dirty: &mut bool)
         && dialog.remote_scroll_drag.take().is_some()
     {
         state.overlay_input_drag = false;
+        *dirty = true;
+        return true;
+    }
+    if let Some(Overlay::LxInventory(dialog)) = state.overlay.as_mut()
+        && dialog.scroll_drag.take().is_some()
+    {
         *dirty = true;
         return true;
     }

@@ -73,6 +73,11 @@ pub struct HookEventView {
 }
 
 impl HookEventView {
+    /// 是否处于异常终态（`Blocked` / `Failed` / `Stopped`）。
+    pub fn is_anomalous(&self) -> bool {
+        !matches!(self.status, HookRunStatus::Completed)
+    }
+
     /// 从数据库记录构造展示视图。
     pub fn from_record(record: &HookEventRecord) -> Self {
         let event_name =
@@ -149,6 +154,32 @@ pub struct LxHooksState {
 }
 
 impl LxHooksState {
+    /// 工具卡片挂载 Hook 子树展开键前缀（存于 `expanded` 集合内）。
+    pub const TOOL_HOOKS_PREFIX: &str = "tool_hooks:";
+
+    /// 指定工具调用的挂载 Hook 子树是否处于展开态。
+    pub fn tool_hooks_expanded(&self, call_id: &str) -> bool {
+        if call_id.is_empty() {
+            return false;
+        }
+        self.expanded
+            .contains(&format!("{}{call_id}", Self::TOOL_HOOKS_PREFIX))
+    }
+
+    /// 切换指定工具调用的挂载 Hook 子树展开态，返回切换后的状态。
+    pub fn toggle_tool_hooks(&mut self, call_id: &str) -> bool {
+        if call_id.is_empty() {
+            return false;
+        }
+        let key = format!("{}{call_id}", Self::TOOL_HOOKS_PREFIX);
+        if self.expanded.remove(&key) {
+            false
+        } else {
+            self.expanded.insert(key);
+            true
+        }
+    }
+
     /// 切换/新建会话时清理会话级运行态与卡片，保留工作区级的待审查计数。
     pub fn reset_session(&mut self) {
         self.live_runs.clear();

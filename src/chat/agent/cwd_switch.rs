@@ -48,3 +48,21 @@ pub fn render_cwd_switch_update(
     lines.push(xml);
     lines.join("\n")
 }
+
+/// 构造 `/move` 跨工作区迁移会话时注入模型的英文更新文本（不含外层 `<system-update>` 包裹）。
+pub fn render_session_move_update(
+    old_workspace: &Path,
+    new_workspace: &Path,
+    old_cwd: &Path,
+    new_cwd: &Path,
+) -> String {
+    [
+        "The user moved this session to another workspace.".to_string(),
+        format!("Previous workspace: {}", old_workspace.display()),
+        format!("Current workspace: {}", new_workspace.display()),
+        format!("Previous working directory: {}", old_cwd.display()),
+        format!("Current working directory: {}", new_cwd.display()),
+        "Use the current workspace and working directory for all subsequent file operations, searches, and commands.".to_string(),
+    ]
+    .join("\n")
+}

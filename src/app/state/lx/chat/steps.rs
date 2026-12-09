@@ -609,12 +609,56 @@ impl ChatMessageView {
 
     /// 指定工具调用是否挂有可见的 `PreToolUse` / `PermissionRequest` / `PostToolUse` Hook。
     pub fn has_visible_tool_hooks(&self, call_id: &str) -> bool {
-        self.steps.iter().any(|step| match step {
-            AssistantStepView::Hook { event, .. } => {
-                event.visible && event.tool_call_id.as_deref() == Some(call_id)
-            }
-            _ => false,
-        })
+        !call_id.is_empty()
+            && self.steps.iter().any(|step| match step {
+                AssistantStepView::Hook { event, .. } => {
+                    event.visible && event.tool_call_id.as_deref() == Some(call_id)
+                }
+                _ => false,
+            })
+    }
+
+    /// 返回挂载在指定 `tool_call_id` 上的所有可见工具 Hook（按 `PreToolUse -> PermissionRequest -> PostToolUse` 与 `position` 排序）。
+    pub fn visible_tool_hooks(&self, call_id: &str) -> Vec<&super::super::HookEventView> {
+        if call_id.is_empty() {
+            return Vec::new();
+        }
+        let mut hooks: Vec<(u8, i64, &super::super::HookEventView)> = self
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                AssistantStepView::Hook { position, event }
+                    if event.visible && event.tool_call_id.as_deref() == Some(call_id) =>
+                {
+                    let phase = match event.event_name {
+                        crate::config::hooks::HookEventName::PreToolUse => 0,
+                        crate::config::hooks::HookEventName::PermissionRequest => 1,
+                        crate::config::hooks::HookEventName::PostToolUse => 2,
+                        _ => 3,
+                    };
+                    Some((phase, *position, event))
+                }
+                _ => None,
+            })
+            .collect();
+        hooks.sort_by_key(|(phase, pos, _)| (*phase, *pos));
+        hooks.into_iter().map(|(_, _, event)| event).collect()
+    }
+
+    /// 指定工具调用是否挂载了异常态（`Blocked` / `Failed` / `Stopped`）可见 Hook。
+    pub fn has_anomalous_tool_hooks(&self, call_id: &str) -> bool {
+        self.visible_tool_hooks(call_id)
+            .into_iter()
+            .any(super::super::HookEventView::is_anomalous)
+    }
+
+    /// 该内联 Hook 步骤是否挂载在当前消息的某个工具调用上（由对应工具卡片承接渲染）。
+    pub fn is_attached_tool_hook(&self, event: &super::super::HookEventView) -> bool {
+        event.visible
+            && event
+                .tool_call_id
+                .as_deref()
+                .is_some_and(|cid| !cid.is_empty() && self.tool(cid).is_some())
     }
 
     /// 展示顺序索引：将关联 `tool_call_id` 的 `PreToolUse`/`PermissionRequest` 紧贴在对应工具前，

@@ -288,6 +288,16 @@ pub(crate) fn project_roots(state: &AppState) -> Vec<PathBuf> {
         if let Some(root) = workspace.repo_key() {
             seen.insert(root.to_path_buf());
         }
+        for tab in &workspace.tabs {
+            for id in tab.layout.pane_ids() {
+                if let Some(override_root) = tab
+                    .pane(id)
+                    .and_then(|pane| pane.lx.session_workspace_override.as_ref())
+                {
+                    seen.insert(override_root.clone());
+                }
+            }
+        }
     }
     seen.into_iter().collect()
 }

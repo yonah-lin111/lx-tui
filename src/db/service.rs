@@ -688,7 +688,11 @@ impl Persistence {
             | Effect::RestartMcpServer { .. }
             | Effect::RestartPanePty { .. }
             | Effect::ConnectRemoteHost { .. }
-            | Effect::DisconnectRemoteHost { .. } => {
+            | Effect::DisconnectRemoteHost { .. }
+            | Effect::LoadMoveCandidates { .. }
+            | Effect::PrepareMoveSessionWorkspace { .. }
+            | Effect::CommitMoveSessionWorkspace { .. }
+            | Effect::OpenWorkspaceInBackground { .. } => {
                 tracing::warn!("user shell/mcp/pty effect reached persistence pump");
                 false
             }
@@ -786,6 +790,10 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::ConnectRemoteHost { .. }
             | Effect::DisconnectRemoteHost { .. }
             | Effect::ChangeSessionCwd { .. }
+            | Effect::LoadMoveCandidates { .. }
+            | Effect::PrepareMoveSessionWorkspace { .. }
+            | Effect::CommitMoveSessionWorkspace { .. }
+            | Effect::OpenWorkspaceInBackground { .. }
     )
 }
 

@@ -624,6 +624,29 @@ fn overlay_key(key: KeyEvent, kind: OverlayKind) -> Option<OverlayKey> {
                 _ => None,
             }
         }
+        OverlayKind::LxInventory => {
+            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+            let alt = key.modifiers.contains(KeyModifiers::ALT);
+            let super_key = key.modifiers.contains(KeyModifiers::SUPER);
+            let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+            let plain = !ctrl && !alt && !super_key;
+            match key.code {
+                KeyCode::Esc => Some(OverlayKey::Esc),
+                KeyCode::Enter if shift && plain => Some(OverlayKey::EnterFolder),
+                KeyCode::Enter if plain => Some(OverlayKey::Enter),
+                KeyCode::Char(' ') if plain => Some(OverlayKey::Char(' ')),
+                KeyCode::Char('c' | 'C') if (ctrl || super_key) && !alt => Some(OverlayKey::Copy),
+                KeyCode::Up => Some(OverlayKey::Up),
+                KeyCode::Down => Some(OverlayKey::Down),
+                KeyCode::PageUp => Some(OverlayKey::PageUp),
+                KeyCode::PageDown => Some(OverlayKey::PageDown),
+                KeyCode::Home => Some(OverlayKey::Home),
+                KeyCode::End => Some(OverlayKey::End),
+                KeyCode::Char('k' | 'K') if plain => Some(OverlayKey::Up),
+                KeyCode::Char('j' | 'J') if plain => Some(OverlayKey::Down),
+                _ => None,
+            }
+        }
     }
 }
 

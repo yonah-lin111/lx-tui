@@ -134,6 +134,23 @@ fn refresh_agents_md_updates_count_when_workspace_becomes_trusted() {
         untrusted_count + 1,
         "授予信任后项目级非空 AGENTS.md 应计入"
     );
+    let sources = &state.agents_md_sources[&Some(dir.clone())];
+    assert!(
+        sources.len() >= trusted_count,
+        "agents_md_sources 至少包含生效项及可选空全局文件: {sources:?}"
+    );
+    assert!(
+        sources
+            .iter()
+            .any(|entry| entry.is_global && entry.path.ends_with("AGENTS.md")),
+        "global AGENTS.md path must always be recorded for modal reveal: {sources:?}"
+    );
+    assert!(
+        sources
+            .iter()
+            .any(|entry| !entry.is_global && !entry.is_empty && entry.path.ends_with("AGENTS.md")),
+        "trusted project AGENTS.md path must be recorded: {sources:?}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -246,12 +263,16 @@ fn drain_mcp_events_updates_open_mcp_panel_and_suppresses_toast_on_disabled_pane
                 summary: "stdio: alpha".into(),
                 config_enabled: true,
                 runtime: McpRuntimeState::Connecting,
+                scope: crate::config::mcp::McpScope::User,
+                config_path: PathBuf::from("/tmp/mcp.json"),
             },
             McpCatalogEntry {
                 name: "beta".into(),
                 summary: "stdio: beta".into(),
                 config_enabled: true,
                 runtime: McpRuntimeState::Connecting,
+                scope: crate::config::mcp::McpScope::Project,
+                config_path: PathBuf::from("/tmp/project-mcp.json"),
             },
         ],
     );
@@ -570,4 +591,69 @@ async fn sync_docs_mentions_runs_skills_preload_asynchronously_and_applies_resul
     }
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sync_mcp_catalog_for_root_populates_scope_and_config_path() {
+    use crate::config::mcp::{EffectiveServer, McpScope, McpServerConfig, McpTransportConfig};
+
+    let mut state = AppState::demo();
+    let root = PathBuf::from("/tmp/lx-mcp-catalog-root");
+    let effective = vec![
+        EffectiveServer {
+            name: "user_srv".into(),
+            scope: McpScope::User,
+            config: McpServerConfig {
+                enabled: true,
+                transport: McpTransportConfig::Stdio {
+                    command: "npx".into(),
+                    args: vec!["user-srv".into()],
+                    cwd: None,
+                    env: Default::default(),
+                    env_vars: Vec::new(),
+                },
+                startup_timeout_sec: None,
+                tool_timeout_sec: None,
+                enabled_tools: None,
+                disabled_tools: Vec::new(),
+            },
+            shadowed_user: false,
+        },
+        EffectiveServer {
+            name: "proj_srv".into(),
+            scope: McpScope::Project,
+            config: McpServerConfig {
+                enabled: true,
+                transport: McpTransportConfig::Http {
+                    url: "https://example.com/mcp".into(),
+                    auth: Default::default(),
+                    bearer_token: None,
+                    bearer_token_env_var: None,
+                    http_headers: Default::default(),
+                    env_http_headers: Default::default(),
+                    scopes: Vec::new(),
+                    client_id: None,
+                    client_secret: None,
+                },
+                startup_timeout_sec: None,
+                tool_timeout_sec: None,
+                enabled_tools: None,
+                disabled_tools: Vec::new(),
+            },
+            shadowed_user: false,
+        },
+    ];
+    sync_mcp_catalog_for_root(&mut state, &root, &effective, &BTreeMap::new());
+    let entries = &state.mcp_catalog[&root];
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].scope, McpScope::User);
+    assert_eq!(
+        entries[0].config_path,
+        crate::config::mcp::user_mcp_path().unwrap_or_default()
+    );
+    assert_eq!(entries[1].scope, McpScope::Project);
+    assert_eq!(
+        entries[1].config_path,
+        crate::config::mcp::project_mcp_path(&root).unwrap_or_default()
+    );
 }

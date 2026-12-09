@@ -21,6 +21,7 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
         return Vec::new();
     };
     let responses = pane.terminal.feed(bytes);
+    let open_workspace = pane.terminal.take_lx_open_workspace_update();
     let mut layout_dirty = false;
     let mut remote_cwd_changed = false;
     let mut refresh_working_timestamp = false;
@@ -131,6 +132,23 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
     {
         super::super::editor::sync_mention_root(state);
     }
+    if let Some(path) = open_workspace
+        && !state.standalone_lx
+    {
+        let already_open = state.workspaces.iter().any(|ws| {
+            ws.cwd
+                .as_deref()
+                .is_some_and(|cwd| super::super::worktree::same_checkout_path(cwd, &path))
+                || ws.git.as_ref().is_some_and(|git| {
+                    super::super::worktree::same_checkout_path(&git.checkout_path, &path)
+                })
+        });
+        if !already_open {
+            state
+                .effects
+                .push(Effect::OpenWorkspaceInBackground { path });
+        }
+    }
     responses
 }
 
@@ -144,6 +162,7 @@ pub fn mark_pane_exited(state: &mut AppState, id: PaneId) {
         pane.terminal.clear_lx_right_click_zone();
         pane.terminal.clear_lx_cwd();
         pane.terminal.clear_lx_agent_state();
+        pane.terminal.clear_lx_open_workspace();
     }
     update_pane_agent(state, id, None);
 }

@@ -119,6 +119,23 @@ fn user_visible_labels_are_clean_ascii() {
         MENU_COPY_REMOTE_TARGET,
         PANE_REMOTE_CONNECTING_SUFFIX,
         PANE_REMOTE_DISCONNECTED_SUFFIX,
+        move_ws::LX_MOVE_COMMAND_DESC,
+        move_ws::LX_MOVE_PANEL_TITLE,
+        move_ws::LX_MOVE_TAB_SWITCHED,
+        move_ws::LX_MOVE_TAB_WORKSPACES,
+        move_ws::LX_MOVE_SECTION_ACTIVE,
+        move_ws::LX_MOVE_SECTION_HISTORY,
+        move_ws::LX_MOVE_CURRENT_SUFFIX,
+        move_ws::LX_MOVE_LOADING,
+        move_ws::LX_MOVE_EMPTY_SWITCHED,
+        move_ws::LX_MOVE_EMPTY_WORKSPACES,
+        move_ws::LX_MOVE_NO_MATCHES,
+        move_ws::LX_MOVE_PANEL_FOOTER,
+        move_ws::LX_MOVE_NO_SESSION,
+        move_ws::LX_MOVE_BUSY,
+        move_ws::LX_MOVE_ALREADY_THERE,
+        move_ws::LX_MOVE_CANCELLED,
+        move_ws::LX_MOVE_NOTICE_TITLE,
     ] {
         assert!(!label.is_empty(), "文案不得为空");
         assert!(!label.contains('\u{fffd}'), "文案禁止替换字符: {label}");

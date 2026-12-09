@@ -2,8 +2,11 @@
 
 mod bind_session;
 mod bind_worktree;
+mod inventory;
 mod new_workspace;
 mod remote_connect;
+
+pub(crate) use inventory::{handle_inventory_key, handle_inventory_wheel};
 
 use std::time::Instant;
 
@@ -19,7 +22,7 @@ use crate::ui;
 
 use super::mouse::hit::pane_at;
 
-/// 浮层左键点击：菜单项与按钮执行命令，其余位置取消。
+/// 浮层左键按下：菜单项与按钮执行命令，其余位置取消。
 ///
 /// 确认切换工作区路径时返回写入目标窗格的 shell 命令。
 pub(crate) fn handle_overlay_click(
@@ -535,6 +538,9 @@ pub(crate) fn handle_overlay_click(
         Some(Overlay::RemoteConnect(dialog)) => {
             let count = dialog.rows.len();
             remote_connect::handle_remote_connect_click(state, count, screen, column, row)
+        }
+        Some(Overlay::LxInventory(_)) => {
+            inventory::handle_inventory_click(state, screen, column, row)
         }
         None => None,
     }

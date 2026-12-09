@@ -280,6 +280,7 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
         hash.write_u8(match sw.source {
             crate::db::chat::CwdSwitchSource::User => 0,
             crate::db::chat::CwdSwitchSource::Tool => 1,
+            crate::db::chat::CwdSwitchSource::Move => 2,
         });
         hash.write_i64(sw.created_at_ms);
         hash.write_str(&sw.injected_prompt);
@@ -506,6 +507,19 @@ pub(crate) fn tool_summary_header_signature(
                 if crate::mcp::is_mcp_or_resource_tool(&call.name) {
                     hash.write_str(&super::super::tool_summary::mcp_server_name(call));
                 }
+                let attached = message.visible_tool_hooks(&call.call_id);
+                hash.write_usize(attached.len());
+                for event in attached {
+                    hash.write_str(&event.id);
+                    hash.write_str(event.status.as_str());
+                }
+            }
+            AssistantStepView::Hook { event, .. } => {
+                hash.write_u8(2);
+                hash.write_str(&event.id);
+                hash.write_u8(u8::from(event.visible));
+                hash.write_str(event.status.as_str());
+                hash.write_str(event.tool_call_id.as_deref().unwrap_or(""));
             }
             _ => {}
         }

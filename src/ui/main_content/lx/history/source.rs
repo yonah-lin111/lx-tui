@@ -225,10 +225,12 @@ impl<'a> HistorySource<'a> {
             || self.compact.is_running()
             || !self.model_switch.is_empty()
             || !self.permission_switch.is_empty()
-            || self
-                .cwd_switches
-                .iter()
-                .any(|sw| sw.source == crate::db::chat::CwdSwitchSource::User)
+            || self.cwd_switches.iter().any(|sw| {
+                matches!(
+                    sw.source,
+                    crate::db::chat::CwdSwitchSource::User | crate::db::chat::CwdSwitchSource::Move
+                )
+            })
             || self.recap.is_some_and(|recap| !recap.is_empty())
             || self.usage_cards.is_some_and(|cards| !cards.is_empty())
             || self.hooks.is_some_and(|hooks| !hooks.is_empty())

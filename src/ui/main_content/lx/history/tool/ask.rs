@@ -79,7 +79,7 @@ pub(super) fn rows(call: &ToolCallView, width: u16, _expanded: bool) -> usize {
 }
 
 /// 标题状态：运行中 `waiting for you`，完成态 `2 questions`。
-fn status_of(call: &ToolCallView) -> Option<String> {
+pub(super) fn status_of(call: &ToolCallView) -> Option<String> {
     let running = matches!(
         call.status,
         ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running

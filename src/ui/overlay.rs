@@ -6,6 +6,7 @@ mod bind_worktree;
 mod connect;
 pub mod dialog;
 pub mod hook_review;
+mod lx_inventory;
 pub mod menu;
 mod move_todo;
 mod new_agent;
@@ -36,6 +37,10 @@ pub use dialog::*;
 pub use hook_review::{
     HookReviewLayout, compute_hook_review_layout, hook_review_button_at, hook_review_rect,
     render_hook_review,
+};
+pub use lx_inventory::{
+    lx_inventory_max_items, lx_inventory_max_rows, lx_inventory_rows_rect, lx_inventory_scrollbar,
+    lx_inventory_shell, lx_inventory_visible_start, row_at as lx_inventory_row_at,
 };
 pub use menu::*;
 pub use move_todo::{
@@ -83,6 +88,7 @@ pub(crate) use save_draft::SAVE_DRAFT_BUTTONS;
 use agent_title::render_agent_title;
 use bind_session::render_bind_session;
 use bind_worktree::render_bind_worktree;
+use lx_inventory::render_lx_inventory;
 use move_todo::render_move_todo;
 use new_agent::render_new_agent;
 use referenced::{
@@ -170,6 +176,10 @@ pub fn render(frame: &mut Frame<'_>, screen: Rect, state: &AppState) -> Option<(
             None
         }
         Overlay::RemoteConnect(dialog) => render_remote_connect(frame, screen, dialog),
+        Overlay::LxInventory(dialog) => {
+            render_lx_inventory(frame, screen, dialog);
+            None
+        }
     }
 }
 
