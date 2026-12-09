@@ -20,10 +20,12 @@ pub use client::DaemonClient;
 pub use coordinator::{CoordinatorError, ResolveAttentionResult, SessionCoordinator};
 pub use discovery::{
     DAEMON_LOCK_FILE_NAME, EnsureOutcome, SERVICE_FILE_NAME, base_url, binary_fingerprint,
-    canonical_db_key, daemon_dir_for_db, daemon_dir_for_db_in, discover_daemon, ensure_daemon,
-    ensure_daemon_for_console_startup, format_daemon_exit_status, format_daemon_startup_notice,
-    generate_bearer_token, health_check, read_service_info, remove_service_info, request_drain,
-    request_shutdown, stop_daemon, write_service_info_atomic,
+    canonical_db_key, daemon_dir_for_db, daemon_dir_for_db_in, daemon_root_dir, daemon_root_dir_in,
+    discover_all_daemons, discover_all_daemons_in, discover_daemon, ensure_daemon,
+    ensure_daemon_for_console_startup, fetch_active_sessions, fetch_session_snapshot,
+    format_daemon_exit_status, format_daemon_startup_notice, generate_bearer_token, health_check,
+    read_service_info, remove_service_info, request_drain, request_shutdown, stop_all_daemons,
+    stop_daemon, write_service_info_atomic,
 };
 pub use live_state::LiveTurnBuffer;
 pub use protocol::{

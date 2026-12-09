@@ -292,3 +292,53 @@ async fn drain_and_idle_timeout_exit_cleanly_removing_service_file() {
         .expect("join");
     let _ = std::fs::remove_dir_all(&root2);
 }
+
+#[tokio::test]
+async fn discover_all_daemons_and_fetch_session_content() {
+    let (cfg, root) = test_config("cli-inspect", Duration::from_secs(60));
+    let parent_dir = cfg
+        .daemon_dir
+        .parent()
+        .expect("daemon_dir parent")
+        .to_path_buf();
+    let running = start_server(cfg).await.expect("start").expect("locked");
+    let http = reqwest::Client::builder().no_proxy().build().expect("http");
+
+    let (_start, _c, _s) = running
+        .coordinator
+        .begin_run(
+            "sess-inspect-1".into(),
+            "/tmp/ws-inspect".into(),
+            "Inspect Title".into(),
+            "u-1".into(),
+            "hello".into(),
+            "a-1".into(),
+            1,
+            None,
+            1000,
+            ClientTurnEnv::default(),
+            false,
+        )
+        .expect("begin");
+
+    let all = crate::daemon::discover_all_daemons_in(&http, &parent_dir).await;
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].0.port, running.info.port);
+
+    let active = crate::daemon::fetch_active_sessions(&http, &running.info)
+        .await
+        .expect("active");
+    assert_eq!(active.sessions.len(), 1);
+    assert_eq!(active.sessions[0].session_id, "sess-inspect-1");
+
+    let snap = crate::daemon::fetch_session_snapshot(&http, &running.info, "sess-inspect-1")
+        .await
+        .expect("snapshot");
+    let live = snap.live.expect("live turn");
+    assert_eq!(live.title, "Inspect Title");
+    assert_eq!(live.workspace, "/tmp/ws-inspect");
+
+    let _ = running.shutdown_tx.send(true);
+    let _ = running.task.await;
+    let _ = std::fs::remove_dir_all(&root);
+}

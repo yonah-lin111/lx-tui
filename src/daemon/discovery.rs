@@ -7,7 +7,10 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use ring::rand::{SecureRandom, SystemRandom};
 
-use super::protocol::{DAEMON_PROTOCOL_VERSION, HealthResponse, ServiceInfo, ShutdownRequest};
+use super::protocol::{
+    ActiveSessionsResponse, DAEMON_PROTOCOL_VERSION, HealthResponse, ServiceInfo,
+    SessionSnapshotResponse, ShutdownRequest,
+};
 
 /// `service.json` 文件名。
 pub const SERVICE_FILE_NAME: &str = "service.json";
@@ -33,6 +36,24 @@ pub struct EnsureOutcome {
     pub spawned: bool,
 }
 
+/// Daemon 运行时根目录：`~/.lx-t[-dev]/daemon/`。
+pub fn daemon_root_dir() -> io::Result<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory unavailable"))?;
+    Ok(daemon_root_dir_in(
+        &home,
+        crate::platform::dev_environment(),
+    ))
+}
+
+/// 可注入 `home` 与 `is_dev` 的 Daemon 根目录路径。
+pub fn daemon_root_dir_in(home: &Path, is_dev: bool) -> PathBuf {
+    let root = if is_dev { ".lx-t-dev" } else { ".lx-t" };
+    home.join(root).join("daemon")
+}
+
 /// 按数据库路径计算隔离的 Daemon 运行时目录：
 /// `~/.lx-t[-dev]/daemon/db-<fnv1a64(canonical_db_path)>/`。
 pub fn daemon_dir_for_db(db_path: &Path) -> io::Result<PathBuf> {
@@ -49,11 +70,8 @@ pub fn daemon_dir_for_db(db_path: &Path) -> io::Result<PathBuf> {
 
 /// 可注入 `home` 与 `is_dev` 的路径映射（供单测与显式隔离）。
 pub fn daemon_dir_for_db_in(home: &Path, is_dev: bool, db_path: &Path) -> PathBuf {
-    let root = if is_dev { ".lx-t-dev" } else { ".lx-t" };
     let key = canonical_db_key(db_path);
-    home.join(root)
-        .join("daemon")
-        .join(format!("db-{:016x}", fnv1a64(key.as_bytes())))
+    daemon_root_dir_in(home, is_dev).join(format!("db-{:016x}", fnv1a64(key.as_bytes())))
 }
 
 /// 稳定数据库路径键：优先规范化文件本身，文件尚未创建时规范化父目录。
@@ -209,6 +227,113 @@ pub async fn discover_daemon(
         Ok(health) if health.ok => Ok(Some((info, health))),
         _ => Ok(None),
     }
+}
+
+/// 扫描当前环境（dev/prod）下全部运行中的 Daemon（含主 checkout 与各 linked worktree 隔离库）。
+pub async fn discover_all_daemons(
+    http: &reqwest::Client,
+) -> Result<Vec<(ServiceInfo, HealthResponse)>, String> {
+    let root = daemon_root_dir().map_err(|e| e.to_string())?;
+    Ok(discover_all_daemons_in(http, &root).await)
+}
+
+/// 扫描指定 Daemon 根目录下全部存活且健康检查通过的实例（按 `db_path` 排序）。
+pub async fn discover_all_daemons_in(
+    http: &reqwest::Client,
+    root_dir: &Path,
+) -> Vec<(ServiceInfo, HealthResponse)> {
+    let Ok(entries) = std::fs::read_dir(root_dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(info) = read_service_info(&path) else {
+            continue;
+        };
+        if let Ok(health) = health_check(http, &info).await
+            && health.ok
+        {
+            found.push((info, health));
+        }
+    }
+    found.sort_by(|a, b| {
+        a.1.db_path
+            .cmp(&b.1.db_path)
+            .then_with(|| a.0.pid.cmp(&b.0.pid))
+    });
+    found
+}
+
+/// 停止当前环境下全部运行中的 Daemon，返回每个实例的 `(info, health, stopped)`。
+pub async fn stop_all_daemons(
+    http: &reqwest::Client,
+    only_if_idle: bool,
+) -> Result<Vec<(ServiceInfo, HealthResponse, bool)>, String> {
+    let running = discover_all_daemons(http).await?;
+    let mut results = Vec::with_capacity(running.len());
+    for (info, health) in running {
+        let stopped = request_shutdown(http, &info, only_if_idle)
+            .await
+            .unwrap_or(false);
+        if stopped {
+            wait_for_exit(info.pid, SHUTDOWN_WAIT_TIMEOUT).await;
+        }
+        results.push((info, health, stopped));
+    }
+    Ok(results)
+}
+
+/// 只读拉取指定运行中 Daemon 的活跃会话摘要（绝不触发拉起）。
+pub async fn fetch_active_sessions(
+    http: &reqwest::Client,
+    info: &ServiceInfo,
+) -> Result<ActiveSessionsResponse, String> {
+    let url = format!("{}/api/sessions/active", base_url(info));
+    let resp = http
+        .get(&url)
+        .bearer_auth(&info.token)
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await
+        .map_err(|err| format!("daemon active sessions request failed: {err}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "daemon active sessions returned HTTP {}",
+            resp.status()
+        ));
+    }
+    resp.json::<ActiveSessionsResponse>()
+        .await
+        .map_err(|err| format!("daemon active sessions decode failed: {err}"))
+}
+
+/// 只读拉取指定运行中 Daemon 的单个会话实时投影快照（绝不触发拉起）。
+pub async fn fetch_session_snapshot(
+    http: &reqwest::Client,
+    info: &ServiceInfo,
+    session_id: &str,
+) -> Result<SessionSnapshotResponse, String> {
+    let url = format!("{}/api/sessions/{session_id}/snapshot", base_url(info));
+    let resp = http
+        .get(&url)
+        .bearer_auth(&info.token)
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await
+        .map_err(|err| format!("daemon session snapshot request failed: {err}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "daemon session snapshot returned HTTP {}",
+            resp.status()
+        ));
+    }
+    resp.json::<SessionSnapshotResponse>()
+        .await
+        .map_err(|err| format!("daemon session snapshot decode failed: {err}"))
 }
 
 /// 发现或按需拉起同库 Daemon，并处理版本漂移（空闲热替、活跃不强杀 + drain）。

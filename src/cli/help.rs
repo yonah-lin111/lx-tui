@@ -113,7 +113,7 @@ Commands:
   command     Manage custom slash commands (agentMD and agentBlock)
   subagent    Configure subagent concurrency, depth, builtins, and custom roles
   settings    Inspect/update layout settings or open the browser settings UI
-  daemon      Manage the local shared session daemon (status, stop, restart)
+  daemon      Manage the local shared session daemon (start, stop, restart, status, sessions, list)
   help        Print help for lx-tui or a subcommand
   version     Print version information
 
@@ -467,13 +467,16 @@ Usage:
   lx-tui daemon <SUBCOMMAND> [OPTIONS]
 
 Subcommands:
-  status [--json]               Show daemon PID, port, connected clients, and active turns
-  stop [--if-idle] [--json]     Stop the daemon for the current database
-  restart [--json]              Stop and restart the daemon with the current binary
-  run [--db <PATH>]             Run the daemon in the foreground (used internally by lx-tui)
+  start [--json]                    Start (or reuse) the daemon for the current database
+  status [--json]                   Show daemon PID, port, DB path, clients, and active work
+  sessions [<SESSION_ID>] [--json]  List active sessions or inspect one live session snapshot
+  list [--json]                     List all running daemons in this environment (all worktrees)
+  stop [--if-idle] [--all] [--json] Stop the current daemon (or all daemons with --all)
+  restart [--json]                  Stop and restart the daemon with the current binary
+  run [--db <PATH>]                 Run the daemon in the foreground (used internally by lx-tui)
 
 Options:
-  -h, --help                    Print help
+  -h, --help                        Print help
 ";
 
 const WEB_HELP: &str = "\
