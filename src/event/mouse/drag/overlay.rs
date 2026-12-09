@@ -180,7 +180,8 @@ pub(super) fn handle_overlay_scroll_drag(
     if let Some(Overlay::LxInventory(dialog)) = state.overlay.as_ref()
         && let Some(grab) = dialog.scroll_drag
     {
-        if let Some(shell) = ui::overlay::lx_inventory_shell(geometry.screen, dialog.items.len())
+        if let Some(shell) =
+            ui::overlay::lx_inventory_shell(geometry.screen, dialog.kind, dialog.items.len())
             && let Some(bar) = ui::overlay::lx_inventory_scrollbar(&shell, dialog)
         {
             let offset = ui::widgets::scrollbar::offset_from_drag_row(&bar, mouse.row, grab);

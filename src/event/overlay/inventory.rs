@@ -23,7 +23,8 @@ pub(super) fn handle_inventory_click(
     let Some(Overlay::LxInventory(dialog)) = state.overlay.as_ref() else {
         return None;
     };
-    let Some(shell) = ui::overlay::lx_inventory_shell(screen, dialog.items.len()) else {
+    let Some(shell) = ui::overlay::lx_inventory_shell(screen, dialog.kind, dialog.items.len())
+    else {
         update::close_overlay(state);
         return None;
     };
@@ -43,8 +44,8 @@ pub(super) fn handle_inventory_click(
 pub(crate) fn handle_inventory_key(state: &mut AppState, screen: Rect, key: OverlayKey) -> bool {
     let visible = match state.overlay.as_ref() {
         Some(Overlay::LxInventory(dialog)) => {
-            ui::overlay::lx_inventory_shell(screen, dialog.items.len())
-                .map(|shell| ui::overlay::lx_inventory_max_items(&shell))
+            ui::overlay::lx_inventory_shell(screen, dialog.kind, dialog.items.len())
+                .map(|shell| ui::overlay::lx_inventory_max_items(&shell, dialog.kind))
                 .unwrap_or(crate::app::overlay::LX_INVENTORY_MAX_ITEMS)
                 .max(1)
         }
@@ -63,13 +64,14 @@ pub(crate) fn handle_inventory_wheel(
     let Some(Overlay::LxInventory(dialog)) = state.overlay.as_ref() else {
         return false;
     };
-    let Some(shell) = ui::overlay::lx_inventory_shell(screen, dialog.items.len()) else {
+    let Some(shell) = ui::overlay::lx_inventory_shell(screen, dialog.kind, dialog.items.len())
+    else {
         return false;
     };
     if !shell.area.contains((mouse.column, mouse.row).into()) {
         return false;
     }
-    let visible = ui::overlay::lx_inventory_max_items(&shell);
+    let visible = ui::overlay::lx_inventory_max_items(&shell, dialog.kind);
     let start = ui::overlay::lx_inventory_visible_start(dialog, visible);
     update::scroll_lx_inventory(state, delta, start, visible)
 }

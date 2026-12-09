@@ -85,7 +85,7 @@ impl McpPanelEntry {
                 McpRuntimeState::NeedsLogin => McpServerState::NeedsLogin,
             }
         };
-        let preview = build_preview(&entry.summary, &state);
+        let preview = build_preview(&state);
         Self {
             name: entry.name.clone(),
             summary: entry.summary.clone(),
@@ -148,22 +148,16 @@ fn strip_ansi_and_controls(raw: &str) -> String {
     out
 }
 
-fn build_preview(summary: &str, state: &McpServerState) -> String {
+fn build_preview(state: &McpServerState) -> String {
     match state {
         McpServerState::Connected { tools } => {
-            let tool_label = if *tools == 1 {
+            if *tools == 1 {
                 "1 tool".to_string()
             } else {
                 format!("{tools} tools")
-            };
-            if summary.is_empty() {
-                tool_label
-            } else {
-                format!("{tool_label} · {summary}")
             }
         }
-        McpServerState::Failed { error } if !error.is_empty() => error.clone(),
-        _ => summary.to_string(),
+        _ => "-".to_string(),
     }
 }
 

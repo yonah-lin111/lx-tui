@@ -104,8 +104,12 @@ fn build_items_for_mcp_maps_scopes_config_paths_and_pane_disabled_state() {
     assert_eq!(items.len(), 4);
 
     assert_eq!(items[0].name, "ctx7");
-    assert_eq!(items[0].scope, "user");
-    assert_eq!(items[0].status.as_deref(), Some("ready (2 tools)"));
+    assert_eq!(items[0].scope, "");
+    assert_eq!(items[0].detail, "2 tools");
+    assert_eq!(
+        items[0].status.as_deref(),
+        Some(crate::ui::text::LX_MCP_STATUS_CONNECTED)
+    );
     assert!(!items[0].is_error);
     assert_eq!(
         items[0].reveal_path,
@@ -113,19 +117,31 @@ fn build_items_for_mcp_maps_scopes_config_paths_and_pane_disabled_state() {
     );
 
     assert_eq!(items[1].name, "broken");
-    assert_eq!(items[1].scope, "project");
-    assert_eq!(items[1].status.as_deref(), Some("error: bad handshake"));
+    assert_eq!(items[1].scope, "");
+    assert_eq!(items[1].detail, "-");
+    assert_eq!(
+        items[1].status.as_deref(),
+        Some(crate::ui::text::LX_MCP_STATUS_FAILED)
+    );
     assert!(items[1].is_error);
     assert_eq!(
         items[1].reveal_path,
         Some(PathBuf::from("/tmp/project/repo.json"))
     );
 
-    assert_eq!(items[2].status.as_deref(), Some("disabled"));
-    assert!(!items[2].is_error);
+    assert_eq!(items[2].detail, "-");
+    assert_eq!(
+        items[2].status.as_deref(),
+        Some(crate::ui::text::LX_MCP_STATUS_DISABLED)
+    );
+    assert!(items[2].is_error);
 
-    assert_eq!(items[3].status.as_deref(), Some("disabled in settings"));
-    assert_eq!(items[3].detail, "stdio · off");
+    assert_eq!(items[3].detail, "-");
+    assert_eq!(
+        items[3].status.as_deref(),
+        Some(crate::ui::text::LX_MCP_STATUS_DISABLED_SETTINGS)
+    );
+    assert!(items[3].is_error);
     assert_eq!(items[3].reveal_path, None);
 }
 

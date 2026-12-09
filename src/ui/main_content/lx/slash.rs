@@ -5,13 +5,14 @@
 //! 空态占位。
 
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 
 use crate::app::state::Lx;
 use crate::app::state::SlashPanel;
-use crate::ui::text;
 use crate::ui::widgets::command_panel::{
     self, CommandItem, CommandPanelView, PanelLayout, PanelPlacement,
 };
+use crate::ui::{style, text};
 
 use super::mention;
 use super::slash_model::{self, GroupedPanelModel};
@@ -51,7 +52,9 @@ pub(super) fn rendered_labels(panel: &crate::app::state::SlashPanel) -> Vec<Stri
     )
     .into_iter()
     .map(|item| match item {
-        CommandItem::Inline { label, .. } | CommandItem::Stacked { label, .. } => label.to_string(),
+        CommandItem::Inline { label, .. }
+        | CommandItem::McpRow { label, .. }
+        | CommandItem::Stacked { label, .. } => label.to_string(),
         CommandItem::TreeRow { line1, .. } => line1.to_string(),
         CommandItem::SessionRow { label, .. } => label.to_string(),
     })
@@ -237,10 +240,11 @@ fn items_with_extra<'a>(
             panel
                 .visible()
                 .into_iter()
-                .map(|entry| CommandItem::Inline {
+                .map(|entry| CommandItem::McpRow {
                     label: entry.name.as_str(),
-                    preview: entry.preview.as_str(),
-                    tag: entry.status_tag(),
+                    tools: entry.preview.as_str(),
+                    status: entry.status_tag(),
+                    status_style: mcp_status_style(&entry.state),
                 })
                 .collect()
         }
@@ -335,6 +339,19 @@ fn items_with_extra<'a>(
                 })
                 .collect()
         }
+    }
+}
+
+/// `/mcp` 状态标签配色：已连接绿色，连接中黄色，未连接/禁用/失败红色。
+fn mcp_status_style(state: &crate::app::state::McpServerState) -> Style {
+    use crate::app::state::McpServerState;
+    match state {
+        McpServerState::Connected { .. } => style::chat_tool_verb(),
+        McpServerState::Connecting => style::agent_warn(),
+        McpServerState::Failed { .. }
+        | McpServerState::NeedsLogin
+        | McpServerState::DisabledInPane
+        | McpServerState::DisabledInSettings => style::agent_fail(),
     }
 }
 

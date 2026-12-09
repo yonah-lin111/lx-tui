@@ -231,7 +231,8 @@ pub(super) fn handle_overlay_scrollbar_press(
         return true;
     }
     if let Some(Overlay::LxInventory(dialog)) = state.overlay.as_ref()
-        && let Some(shell) = ui::overlay::lx_inventory_shell(screen, dialog.items.len())
+        && let Some(shell) =
+            ui::overlay::lx_inventory_shell(screen, dialog.kind, dialog.items.len())
         && let Some(bar) = ui::overlay::lx_inventory_scrollbar(&shell, dialog)
         && bar.track.contains((mouse.column, mouse.row).into())
     {

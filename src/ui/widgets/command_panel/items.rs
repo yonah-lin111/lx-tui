@@ -210,70 +210,47 @@ fn render_item(
             preview,
             tag,
         } => {
-            let available = usize::from(inner.width);
-            // 标签只在前导 + 标记 + 最小名称列 + 间距 + 标签全部放得下时才显示：
-            // 窄窗格里宁可丢掉 `[Hybrid] [5m ago]`，也不能把名称截成空串、只剩一个 `❯`。
-            let tag_label = (!tag.is_empty()).then(|| format_tag(tag)).filter(|tag| {
-                available >= lead + marker + INLINE_MIN_LABEL_WIDTH + COLUMN_GAP + tag.width()
-            });
-            let tag_width = tag_label.as_ref().map_or(0, |t| t.width());
-            let max_label_width = if tag_width > 0 {
-                available.saturating_sub(lead + marker + tag_width + 1)
-            } else {
-                available.saturating_sub(lead + marker)
-            };
-            let effective_label_width = label_width.min(max_label_width);
-            let truncated_label = text::truncate_to_width(label, effective_label_width);
-            let padding = effective_label_width.saturating_sub(truncated_label.width());
-            let label = format!("{truncated_label}{}", " ".repeat(padding));
-            // 名称与标签优先；预览按剩余宽度截断，缺空间时整体省略。
-            // 行首占前导空格 + 标记列 + 名称 + 间距 + 标签。
-            let reserved = lead
-                + marker
-                + label.width()
-                + COLUMN_GAP
-                + tag_label.as_ref().map_or(0, |tag| COLUMN_GAP + tag.width());
-            let preview_width = available.saturating_sub(reserved);
-            let preview = if preview_width == 0 {
-                String::new()
-            } else {
-                text::truncate_to_width(preview, preview_width)
-            };
-            let mut spans = Vec::new();
-            if lead > 0 {
-                spans.push(Span::raw(" ".repeat(lead)));
-            }
-            if marker > 0 {
-                spans.push(Span::styled(marker_span, marker_style));
-            }
-            let item_label_style = if current {
-                style::accent()
-            } else if let Some(custom) = disabled_style {
-                custom
-            } else if placeholder {
-                style::muted()
-            } else {
-                style::text()
-            };
-            spans.push(Span::styled(label, item_label_style));
-            if !preview.is_empty() {
-                spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
-                spans.push(Span::styled(preview, style::muted()));
-            }
-            if let Some(tag) = tag_label {
-                let used: usize = spans.iter().map(|span| span.content.width()).sum();
-                if used + tag.width() <= available {
-                    let pad = available - used - tag.width();
-                    if pad > 0 {
-                        spans.push(Span::raw(" ".repeat(pad)));
-                    }
-                    spans.push(Span::styled(tag, style::muted()));
-                }
-            }
-            let line = Line::from(spans);
-            Paragraph::new(line)
-                .style(row_style)
-                .render(Rect { height: 1, ..inner }, buf);
+            render_aligned_inline_row(
+                buf,
+                inner,
+                row_style,
+                lead,
+                marker,
+                &marker_span,
+                marker_style,
+                label_width,
+                label,
+                preview,
+                tag,
+                style::muted(),
+                current,
+                placeholder,
+                disabled_style,
+            );
+        }
+        CommandItem::McpRow {
+            label,
+            tools,
+            status,
+            status_style,
+        } => {
+            render_aligned_inline_row(
+                buf,
+                inner,
+                row_style,
+                lead,
+                marker,
+                &marker_span,
+                marker_style,
+                label_width,
+                label,
+                tools,
+                status,
+                *status_style,
+                current,
+                placeholder,
+                disabled_style,
+            );
         }
         CommandItem::Stacked {
             icon,
@@ -550,6 +527,86 @@ fn render_item(
                 .render(Rect { height: 1, ..inner }, buf);
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_aligned_inline_row(
+    buf: &mut Buffer,
+    inner: Rect,
+    row_style: Style,
+    lead: usize,
+    marker: usize,
+    marker_span: &str,
+    marker_style: Style,
+    label_width: usize,
+    label: &str,
+    preview: &str,
+    tag: &str,
+    tag_style: Style,
+    current: bool,
+    placeholder: bool,
+    disabled_style: Option<Style>,
+) {
+    let available = usize::from(inner.width);
+    let tag_label = (!tag.is_empty()).then(|| format_tag(tag)).filter(|tag| {
+        available >= lead + marker + INLINE_MIN_LABEL_WIDTH + COLUMN_GAP + tag.width()
+    });
+    let tag_width = tag_label.as_ref().map_or(0, |t| t.width());
+    let max_label_width = if tag_width > 0 {
+        available.saturating_sub(lead + marker + tag_width + 1)
+    } else {
+        available.saturating_sub(lead + marker)
+    };
+    let effective_label_width = label_width.min(max_label_width);
+    let truncated_label = text::truncate_to_width(label, effective_label_width);
+    let padding = effective_label_width.saturating_sub(truncated_label.width());
+    let label = format!("{truncated_label}{}", " ".repeat(padding));
+    let reserved = lead
+        + marker
+        + label.width()
+        + COLUMN_GAP
+        + tag_label.as_ref().map_or(0, |tag| COLUMN_GAP + tag.width());
+    let preview_width = available.saturating_sub(reserved);
+    let preview = if preview_width == 0 {
+        String::new()
+    } else {
+        text::truncate_to_width(preview, preview_width)
+    };
+    let mut spans = Vec::new();
+    if lead > 0 {
+        spans.push(Span::raw(" ".repeat(lead)));
+    }
+    if marker > 0 {
+        spans.push(Span::styled(marker_span.to_string(), marker_style));
+    }
+    let item_label_style = if current {
+        style::accent()
+    } else if let Some(custom) = disabled_style {
+        custom
+    } else if placeholder {
+        style::muted()
+    } else {
+        style::text()
+    };
+    spans.push(Span::styled(label, item_label_style));
+    if !preview.is_empty() {
+        spans.push(Span::raw(" ".repeat(COLUMN_GAP)));
+        spans.push(Span::styled(preview, style::muted()));
+    }
+    if let Some(tag) = tag_label {
+        let used: usize = spans.iter().map(|span| span.content.width()).sum();
+        if used + tag.width() <= available {
+            let pad = available - used - tag.width();
+            if pad > 0 {
+                spans.push(Span::raw(" ".repeat(pad)));
+            }
+            spans.push(Span::styled(tag, tag_style));
+        }
+    }
+    let line = Line::from(spans);
+    Paragraph::new(line)
+        .style(row_style)
+        .render(Rect { height: 1, ..inner }, buf);
 }
 
 /// `/resume` 右侧固定列宽计算结果（仅星标列 + 时间列，供渲染与鼠标点击星标命中唯一同源复用）。

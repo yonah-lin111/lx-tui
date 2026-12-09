@@ -8,18 +8,6 @@ use super::*;
 use crate::app::overlay::{LxInventoryItem, LxInventoryKind, LxInventoryOverlay};
 use crate::tiling::PaneId;
 
-fn render_lines(screen: Rect, overlay: &LxInventoryOverlay) -> Vec<String> {
-    let backend = TestBackend::new(screen.width, screen.height);
-    let mut terminal = Terminal::new(backend).expect("terminal");
-    terminal
-        .draw(|frame| render_lx_inventory(frame, screen, overlay))
-        .expect("draw");
-    let buf = terminal.backend().buffer();
-    (0..screen.height)
-        .map(|y| (0..screen.width).map(|x| buf[(x, y)].symbol()).collect())
-        .collect()
-}
-
 #[test]
 fn renders_title_with_pane_badge_items_and_english_footer() {
     let screen = Rect::new(0, 0, 100, 30);
@@ -30,41 +18,72 @@ fn renders_title_with_pane_badge_items_and_english_footer() {
         vec![
             LxInventoryItem {
                 name: "context7".into(),
-                scope: "user".into(),
-                status: Some("ready (3 tools)".into()),
+                scope: String::new(),
+                status: Some(text::LX_MCP_STATUS_CONNECTED.into()),
                 is_error: false,
-                detail: "~/.lx-t-dev/config/mcp.json".into(),
+                detail: "3 tools".into(),
                 reveal_path: Some(PathBuf::from("/tmp/mcp.json")),
             },
             LxInventoryItem {
                 name: "broken".into(),
-                scope: "project".into(),
-                status: Some("error: timeout".into()),
+                scope: String::new(),
+                status: Some(text::LX_MCP_STATUS_FAILED.into()),
                 is_error: true,
-                detail: "~/.lx-t-dev/config/mcp/projects/repo.json".into(),
+                detail: "-".into(),
                 reveal_path: Some(PathBuf::from("/tmp/project.json")),
             },
         ],
     );
-    let lines = render_lines(screen, &overlay);
+    let backend = TestBackend::new(screen.width, screen.height);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| render_lx_inventory(frame, screen, &overlay))
+        .expect("draw");
+    let buf = terminal.backend().buffer();
+    let lines: Vec<String> = (0..screen.height)
+        .map(|y| (0..screen.width).map(|x| buf[(x, y)].symbol()).collect())
+        .collect();
     let joined = lines.join("\n");
     assert!(joined.contains("MCP Servers [T1 P2]"), "{joined}");
-    assert!(joined.contains("context7 [user]"), "{joined}");
-    assert!(joined.contains("ready (3 tools)"), "{joined}");
-    assert!(
-        joined.contains("└─ ~/.lx-t-dev/config/mcp.json"),
-        "{joined}"
-    );
-    assert!(joined.contains("broken [project]"), "{joined}");
-    assert!(joined.contains("error: timeout"), "{joined}");
-    assert!(
-        joined.contains("└─ ~/.lx-t-dev/config/mcp/projects/repo.json"),
-        "{joined}"
-    );
+    assert!(joined.contains("context7  3 tools"), "{joined}");
+    assert!(joined.contains("[Connected]"), "{joined}");
+    assert!(joined.contains("broken    -"), "{joined}");
+    assert!(joined.contains("[Failed]"), "{joined}");
+    assert!(!joined.contains("mcp.json"), "MCP modal must hide path");
     assert!(
         joined.contains(text::lx_inventory_footer(LxInventoryKind::Mcp)),
         "{joined}"
     );
+
+    // 验证绿色 [Connected] 与红色 [Failed]。
+    let conn_y = lines
+        .iter()
+        .position(|line| line.contains("[Connected]"))
+        .expect("connected row") as u16;
+    let conn_x = lines[usize::from(conn_y)]
+        .split("[Connected]")
+        .next()
+        .expect("prefix")
+        .chars()
+        .count() as u16
+        + 1;
+    assert_eq!(
+        buf[(conn_x, conn_y)].fg,
+        style::chat_tool_verb().fg.unwrap()
+    );
+
+    let fail_y = lines
+        .iter()
+        .position(|line| line.contains("[Failed]"))
+        .expect("failed row") as u16;
+    let fail_x = lines[usize::from(fail_y)]
+        .split("[Failed]")
+        .next()
+        .expect("prefix")
+        .chars()
+        .count() as u16
+        + 1;
+    assert_eq!(buf[(fail_x, fail_y)].fg, style::agent_fail().fg.unwrap());
 }
 
 #[test]
@@ -81,7 +100,7 @@ fn row_at_maps_both_lines_of_each_item_and_excludes_scrollbar_track() {
         })
         .collect();
     let overlay = LxInventoryOverlay::new(LxInventoryKind::Skills, PaneId::alloc(), None, items);
-    let shell = lx_inventory_shell(screen, overlay.items.len()).expect("shell");
+    let shell = lx_inventory_shell(screen, overlay.kind, overlay.items.len()).expect("shell");
     let rows_rect = lx_inventory_rows_rect(&shell).expect("rows");
     let bar = lx_inventory_scrollbar(&shell, &overlay).expect("overflow scrollbar");
 

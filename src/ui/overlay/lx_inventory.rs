@@ -10,17 +10,40 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::overlay::{LX_INVENTORY_MAX_ITEMS, LxInventoryItem, LxInventoryOverlay};
+use crate::app::overlay::{
+    LX_INVENTORY_MAX_ITEMS, LxInventoryItem, LxInventoryKind, LxInventoryOverlay,
+};
 use crate::ui::widgets;
 use crate::ui::{style, text};
 
 /// 弹窗固定目标宽度（窄屏时由 `widgets::modal::layout` 自动夹紧）。
 const LX_INVENTORY_WIDTH: u16 = 72;
+/// MCP 单行对齐列间距（与 `command_panel::COLUMN_GAP` 一致）。
+const MCP_COLUMN_GAP: usize = 2;
+/// MCP 单行最多展示条目数（1 行/条）。
+const LX_INVENTORY_MCP_MAX_ITEMS: usize = 12;
 
-/// 弹窗几何：高度随条目数增长（每条 2 行，夹在 1..=7 条 + 6 行上下边框与标题/底栏）。
-pub fn lx_inventory_shell(screen: Rect, item_count: usize) -> Option<widgets::modal::ModalShell> {
-    let entries = item_count.clamp(1, LX_INVENTORY_MAX_ITEMS) as u16;
-    let list_rows = entries.saturating_mul(2);
+/// 按弹窗种类返回单条视觉行高（MCP 对齐 `/mcp` 单行展示，其余双行展示路径）。
+pub const fn lx_inventory_row_height(kind: LxInventoryKind) -> u16 {
+    match kind {
+        LxInventoryKind::Mcp => 1,
+        LxInventoryKind::AgentsMd | LxInventoryKind::Skills => 2,
+    }
+}
+
+/// 弹窗几何：高度随条目数与行高增长，外加 6 行上下边框与标题/底栏。
+pub fn lx_inventory_shell(
+    screen: Rect,
+    kind: LxInventoryKind,
+    item_count: usize,
+) -> Option<widgets::modal::ModalShell> {
+    let cap = if kind == LxInventoryKind::Mcp {
+        LX_INVENTORY_MCP_MAX_ITEMS
+    } else {
+        LX_INVENTORY_MAX_ITEMS
+    };
+    let entries = item_count.clamp(1, cap) as u16;
+    let list_rows = entries.saturating_mul(lx_inventory_row_height(kind));
     widgets::modal::layout(screen, LX_INVENTORY_WIDTH, list_rows.saturating_add(6))
 }
 
@@ -39,9 +62,9 @@ pub fn lx_inventory_max_rows(shell: &widgets::modal::ModalShell) -> usize {
     usize::from(shell.inner.height.saturating_sub(footer_rows(shell)))
 }
 
-/// 列表可视完整条目数（每条占 2 行）。
-pub fn lx_inventory_max_items(shell: &widgets::modal::ModalShell) -> usize {
-    lx_inventory_max_rows(shell) / 2
+/// 列表可视完整条目数（MCP 单行、其余双行）。
+pub fn lx_inventory_max_items(shell: &widgets::modal::ModalShell, kind: LxInventoryKind) -> usize {
+    lx_inventory_max_rows(shell) / usize::from(lx_inventory_row_height(kind))
 }
 
 /// 列表窗口起点（条目下标）：与 `LxInventoryOverlay::effective_start` 共用唯一口径。
@@ -66,12 +89,13 @@ pub fn lx_inventory_scrollbar(
     overlay: &LxInventoryOverlay,
 ) -> Option<widgets::scrollbar::ScrollbarLayout> {
     let area = lx_inventory_rows_rect(shell)?;
-    let visible_items = lx_inventory_max_items(shell);
+    let visible_items = lx_inventory_max_items(shell, overlay.kind);
     if area.width < 2 || visible_items == 0 {
         return None;
     }
+    let row_h = usize::from(lx_inventory_row_height(overlay.kind));
     let track_area = Rect {
-        height: u16::try_from(visible_items.saturating_mul(2))
+        height: u16::try_from(visible_items.saturating_mul(row_h))
             .unwrap_or(u16::MAX)
             .min(area.height),
         ..area
@@ -83,15 +107,16 @@ pub fn lx_inventory_scrollbar(
 
 /// 命中列表条目；返回 `overlay.items` 下标（排除滚动条列与底部未占满整条的空行）。
 pub fn row_at(screen: Rect, overlay: &LxInventoryOverlay, column: u16, row: u16) -> Option<usize> {
-    let shell = lx_inventory_shell(screen, overlay.items.len())?;
+    let shell = lx_inventory_shell(screen, overlay.kind, overlay.items.len())?;
     let area = lx_inventory_rows_rect(&shell)?;
-    let visible_items = lx_inventory_max_items(&shell);
+    let visible_items = lx_inventory_max_items(&shell, overlay.kind);
     if visible_items == 0 {
         return None;
     }
+    let row_h = usize::from(lx_inventory_row_height(overlay.kind));
     let usable_bottom = area
         .y
-        .saturating_add((visible_items.saturating_mul(2)) as u16)
+        .saturating_add(u16::try_from(visible_items.saturating_mul(row_h)).unwrap_or(u16::MAX))
         .min(area.bottom());
     if column < area.x || column >= area.right() || row < area.y || row >= usable_bottom {
         return None;
@@ -101,7 +126,7 @@ pub fn row_at(screen: Rect, overlay: &LxInventoryOverlay, column: u16, row: u16)
     {
         return None;
     }
-    let item_offset = usize::from(row - area.y) / 2;
+    let item_offset = usize::from(row - area.y) / row_h;
     let start = lx_inventory_visible_start(overlay, visible_items);
     let index = start.checked_add(item_offset)?;
     (index < overlay.items.len()).then_some(index)
@@ -113,7 +138,7 @@ pub(super) fn render_lx_inventory(
     screen: Rect,
     overlay: &LxInventoryOverlay,
 ) {
-    let Some(shell) = lx_inventory_shell(screen, overlay.items.len()) else {
+    let Some(shell) = lx_inventory_shell(screen, overlay.kind, overlay.items.len()) else {
         return;
     };
     let title = text::lx_inventory_title(overlay.kind, overlay.pane_badge.as_deref());
@@ -160,7 +185,7 @@ fn render_rows(
             .set_stringn(x, y, &clipped, usize::from(area.width), style::muted());
         return;
     }
-    let max_items = lx_inventory_max_items(shell);
+    let max_items = lx_inventory_max_items(shell, overlay.kind);
     if max_items == 0 {
         return;
     }
@@ -175,6 +200,17 @@ fn render_rows(
     };
     let start = lx_inventory_visible_start(overlay, max_items);
     let selected = overlay.selected.min(overlay.items.len() - 1);
+    let row_h = usize::from(lx_inventory_row_height(overlay.kind));
+    let mcp_label_width = if overlay.kind == LxInventoryKind::Mcp {
+        overlay
+            .items
+            .iter()
+            .map(|item| sanitize_line(&item.name).width())
+            .max()
+            .unwrap_or(0)
+    } else {
+        0
+    };
     for (visible, (index, item)) in overlay
         .items
         .iter()
@@ -183,12 +219,132 @@ fn render_rows(
         .take(max_items)
         .enumerate()
     {
-        let row_y = list_area.y.saturating_add((visible * 2) as u16);
-        render_item(frame, list_area, row_y, item, index == selected);
+        let row_y = list_area.y.saturating_add((visible * row_h) as u16);
+        if overlay.kind == LxInventoryKind::Mcp {
+            render_mcp_item(
+                frame,
+                list_area,
+                row_y,
+                item,
+                index == selected,
+                mcp_label_width,
+            );
+        } else {
+            render_item(frame, list_area, row_y, item, index == selected);
+        }
     }
     if let Some(bar) = scrollbar {
         widgets::scrollbar::render(frame, &bar);
     }
+}
+
+/// 单行对齐渲染 MCP 条目（与 `/mcp` 面板同构：名称列对齐 + 工具数量列 + 右对齐状态标签）。
+fn render_mcp_item(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    y: u16,
+    item: &LxInventoryItem,
+    selected: bool,
+    label_width: usize,
+) {
+    let highlight = if selected {
+        style::overlay_selection()
+    } else {
+        Style::default()
+    };
+    let width = usize::from(area.width);
+    if width == 0 {
+        return;
+    }
+    if selected {
+        frame
+            .buffer_mut()
+            .set_style(Rect::new(area.x, y, area.width, 1), highlight);
+    }
+    let marker = if selected {
+        format!("{} ", text::AGENT_SELECTED_MARKER)
+    } else {
+        "  ".to_string()
+    };
+    let marker_w = marker.width();
+
+    let status_raw = item
+        .status
+        .as_deref()
+        .map(sanitize_line)
+        .unwrap_or_default();
+    let tag_label = (!status_raw.is_empty())
+        .then(|| format!("[{status_raw}]"))
+        .filter(|tag| width >= marker_w + 4 + MCP_COLUMN_GAP + tag.width());
+    let tag_width = tag_label.as_ref().map_or(0, |tag| tag.width());
+    let max_label_width = if tag_width > 0 {
+        width.saturating_sub(marker_w + tag_width + 1)
+    } else {
+        width.saturating_sub(marker_w)
+    };
+    let effective_label_width = label_width.min(max_label_width);
+    let clean_name = sanitize_line(&item.name);
+    let truncated_name = text::truncate_to_width(&clean_name, effective_label_width);
+    let name_pad = effective_label_width.saturating_sub(truncated_name.width());
+    let padded_name = format!("{truncated_name}{}", " ".repeat(name_pad));
+
+    let reserved = marker_w
+        + padded_name.width()
+        + MCP_COLUMN_GAP
+        + tag_label
+            .as_ref()
+            .map_or(0, |tag| MCP_COLUMN_GAP + tag.width());
+    let tools_width = width.saturating_sub(reserved);
+    let clean_tools = sanitize_line(&item.detail);
+    let tools_text = if tools_width == 0 || clean_tools.is_empty() {
+        String::new()
+    } else {
+        text::truncate_to_width(&clean_tools, tools_width)
+    };
+
+    let disabled_in_settings = status_raw == text::LX_MCP_STATUS_DISABLED_SETTINGS;
+    let name_style = if disabled_in_settings {
+        style::muted().patch(highlight)
+    } else if selected {
+        style::strong().patch(highlight)
+    } else {
+        style::text()
+    };
+    let mut spans = vec![
+        Span::styled(marker, style::strong().patch(highlight)),
+        Span::styled(padded_name, name_style),
+    ];
+    if !tools_text.is_empty() {
+        spans.push(Span::styled(" ".repeat(MCP_COLUMN_GAP), highlight));
+        spans.push(Span::styled(tools_text, style::muted().patch(highlight)));
+    }
+    if let Some(tag) = tag_label {
+        let used: usize = spans.iter().map(|span| span.content.width()).sum();
+        if used + tag.width() <= width {
+            let pad = width - used - tag.width();
+            if pad > 0 {
+                spans.push(Span::styled(" ".repeat(pad), highlight));
+            }
+            let tag_style = if status_raw == text::LX_MCP_STATUS_CONNECTED {
+                highlight.patch(style::chat_tool_verb())
+            } else if status_raw == text::LX_MCP_STATUS_CONNECTING {
+                highlight.patch(style::agent_warn())
+            } else {
+                highlight.patch(style::agent_fail())
+            };
+            spans.push(Span::styled(tag, tag_style));
+        }
+    } else {
+        let used: usize = spans.iter().map(|span| span.content.width()).sum();
+        let pad = width.saturating_sub(used);
+        if pad > 0 {
+            spans.push(Span::styled(" ".repeat(pad), highlight));
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(spans)),
+        Rect::new(area.x, y, area.width, 1),
+    );
 }
 
 fn render_item(frame: &mut Frame<'_>, area: Rect, y: u16, item: &LxInventoryItem, selected: bool) {

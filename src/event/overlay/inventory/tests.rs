@@ -205,7 +205,8 @@ fn plain_click_selects_row_ctrl_click_does_not_reveal_and_outside_closes() {
     let mut cache = ui::RenderCache::default();
     let mut dirty = false;
 
-    let shell = ui::overlay::lx_inventory_shell(screen, 3).expect("shell");
+    let shell =
+        ui::overlay::lx_inventory_shell(screen, LxInventoryKind::AgentsMd, 3).expect("shell");
     let rows_rect = ui::overlay::lx_inventory_rows_rect(&shell).expect("rows_rect");
 
     // 1. 普通左键点击第 2 条（位于 rows_rect.y + 2..4）：仅选中不触发 Reveal。
@@ -419,8 +420,9 @@ fn wheel_scroll_and_page_keys_navigate_overflowing_inventory_overlay() {
     let mut cache = ui::RenderCache::default();
     let mut dirty = false;
 
-    let shell = ui::overlay::lx_inventory_shell(screen, 12).expect("shell");
-    let visible = ui::overlay::lx_inventory_max_items(&shell);
+    let shell =
+        ui::overlay::lx_inventory_shell(screen, LxInventoryKind::AgentsMd, 12).expect("shell");
+    let visible = ui::overlay::lx_inventory_max_items(&shell, LxInventoryKind::AgentsMd);
     assert_eq!(visible, 7);
 
     // PageDown 翻页并高亮第 8 项（索引 7）。
@@ -516,7 +518,7 @@ fn mcp_modal_toggles_connect_disconnect_with_enter_or_space_and_reveals_with_shi
         state.overlay.as_ref(),
         Some(Overlay::LxInventory(d))
             if d.kind == LxInventoryKind::Mcp
-                && d.items.first().and_then(|i| i.status.as_deref()) == Some("disabled")
+                && d.items.first().and_then(|i| i.status.as_deref()) == Some(ui::text::LX_MCP_STATUS_DISABLED)
     ));
 
     // 2. Enter 重新启用 ctx7，状态恢复 ready (2 tools)。
@@ -533,7 +535,7 @@ fn mcp_modal_toggles_connect_disconnect_with_enter_or_space_and_reveals_with_shi
         state.overlay.as_ref(),
         Some(Overlay::LxInventory(d))
             if d.kind == LxInventoryKind::Mcp
-                && d.items.first().and_then(|i| i.status.as_deref()) == Some("ready (2 tools)")
+                && d.items.first().and_then(|i| i.status.as_deref()) == Some(ui::text::LX_MCP_STATUS_CONNECTED)
     ));
 
     // 3. Shift+Enter 定位 mcp.json。

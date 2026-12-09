@@ -257,40 +257,47 @@ pub fn build_lx_inventory_items(
             entries
                 .iter()
                 .map(|entry| {
-                    let (status, is_error) = if !entry.config_enabled {
-                        (Some("disabled in settings".to_string()), false)
+                    let (tools_text, status_label, is_error) = if !entry.config_enabled {
+                        (
+                            "-".to_string(),
+                            crate::ui::text::LX_MCP_STATUS_DISABLED_SETTINGS,
+                            true,
+                        )
                     } else if disabled.is_some_and(|set| set.contains(&entry.name)) {
-                        (Some("disabled".to_string()), false)
+                        (
+                            "-".to_string(),
+                            crate::ui::text::LX_MCP_STATUS_DISABLED,
+                            true,
+                        )
                     } else {
                         match &entry.runtime {
-                            McpRuntimeState::Ready { tools } => {
-                                (Some(format_mcp_ready_status(*tools)), false)
-                            }
-                            McpRuntimeState::Connecting => (Some("connecting".to_string()), false),
-                            McpRuntimeState::NeedsLogin => (Some("needs login".to_string()), true),
-                            McpRuntimeState::Failed { error } => {
-                                let clean = sanitize_single_line(error);
-                                let label = if clean.is_empty() {
-                                    "failed".to_string()
-                                } else {
-                                    format!("error: {clean}")
-                                };
-                                (Some(label), true)
+                            McpRuntimeState::Ready { tools } => (
+                                format_mcp_tool_count(*tools),
+                                crate::ui::text::LX_MCP_STATUS_CONNECTED,
+                                false,
+                            ),
+                            McpRuntimeState::Connecting => (
+                                "-".to_string(),
+                                crate::ui::text::LX_MCP_STATUS_CONNECTING,
+                                false,
+                            ),
+                            McpRuntimeState::NeedsLogin => (
+                                "-".to_string(),
+                                crate::ui::text::LX_MCP_STATUS_NEEDS_LOGIN,
+                                true,
+                            ),
+                            McpRuntimeState::Failed { .. } => {
+                                ("-".to_string(), crate::ui::text::LX_MCP_STATUS_FAILED, true)
                             }
                         }
                     };
                     let has_path = !entry.config_path.as_os_str().is_empty();
-                    let detail = if has_path {
-                        format_inventory_path(&entry.config_path, home.as_deref())
-                    } else {
-                        entry.summary.clone()
-                    };
                     LxInventoryItem {
                         name: entry.name.clone(),
-                        scope: entry.scope.as_str().to_string(),
-                        status,
+                        scope: String::new(),
+                        status: Some(status_label.to_string()),
                         is_error,
-                        detail,
+                        detail: tools_text,
                         reveal_path: has_path.then(|| entry.config_path.clone()),
                     }
                 })
@@ -352,42 +359,12 @@ fn format_inventory_path(path: &Path, home: Option<&Path>) -> String {
     path.display().to_string()
 }
 
-fn format_mcp_ready_status(tools: usize) -> String {
-    match tools {
-        0 => "ready".to_string(),
-        1 => "ready (1 tool)".to_string(),
-        n => format!("ready ({n} tools)"),
+fn format_mcp_tool_count(tools: usize) -> String {
+    if tools == 1 {
+        "1 tool".to_string()
+    } else {
+        format!("{tools} tools")
     }
-}
-
-fn sanitize_single_line(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\x1b' {
-            if chars.peek() == Some(&'[') {
-                let _ = chars.next();
-                for next in chars.by_ref() {
-                    if ('@'..='~').contains(&next) {
-                        break;
-                    }
-                }
-            }
-            continue;
-        }
-        if ch == '\n' || ch == '\r' {
-            out.push('\n');
-        } else if ch == '\t' {
-            out.push(' ');
-        } else if !ch.is_control() {
-            out.push(ch);
-        }
-    }
-    out.lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_string()
 }
 
 #[cfg(test)]
