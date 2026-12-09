@@ -17,6 +17,7 @@ use crate::ui::text;
 
 pub mod approval;
 pub mod ask;
+pub mod background;
 pub mod btw;
 pub mod compact;
 pub(crate) mod composer;

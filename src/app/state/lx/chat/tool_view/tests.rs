@@ -24,6 +24,8 @@ fn running_result() -> ProcessResult {
         chunk_id: "abc123".into(),
         sandbox_retry: None,
         wall_time_ms: 5,
+        backgrounded: false,
+        background_reason: None,
     }
 }
 

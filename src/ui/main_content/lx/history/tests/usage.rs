@@ -313,6 +313,7 @@ fn usage_card_renders_on_shell_and_report_messages_and_has_history() {
         runtime_epoch: None,
         process_id: None,
         revision: 1,
+        backgrounded: false,
     });
     let mut lx_shell = lx_with(vec![shell_msg.clone()]);
     lx_shell.usage_cards.entries.insert(

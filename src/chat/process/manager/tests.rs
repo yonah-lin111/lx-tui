@@ -60,8 +60,9 @@ fn exec(cmd: &str, yield_ms: u64) -> ExecArgs {
         },
         login: false,
         tty: false,
+        background: false,
         yield_time_ms: yield_ms,
-        timeout_ms: None,
+        timeout_ms: Some(yield_ms.max(1)),
         max_output_tokens: MAX_OUTPUT_TOKENS,
     }
 }
@@ -343,16 +344,14 @@ async fn explicit_timeout_stops_the_command() {
     let dir = TempDir::new("timeout");
     let manager = manager(&dir);
     let mut args = exec("echo before; sleep 30", 20);
+    args.background = true;
     args.timeout_ms = Some(150);
     let result = manager.exec(args, &dir.path, "call-1").await.expect("exec");
-    assert!(
-        result.output.contains("before"),
-        "等待窗口内已产生的输出先返回"
-    );
-    // 等待窗口（20ms）先到期时工具返回 running；命令寿命（150ms）到期后由后台清理。
+    assert!(result.backgrounded, "显式后台启动立刻返回 running");
+    // 后台命令寿命（150ms）到期后由后台清理。
     tokio::time::sleep(Duration::from_millis(400)).await;
     let snapshot = manager.snapshot(result.session_id).expect("tracked");
-    assert_eq!(snapshot.state, ProcessState::TimedOut, "超时后清理进程");
+    assert_eq!(snapshot.state, ProcessState::TimedOut, "后台超时后清理进程");
     let after = manager
         .interact(read_stdin(result.session_id, 100))
         .await
@@ -599,6 +598,7 @@ async fn detached_background_job_stays_visible_and_stoppable() {
         shell: Some("/bin/sh".to_string()),
         login: false,
         tty: false,
+        background: false,
         yield_time_ms: 1500,
         timeout_ms: None,
         max_output_tokens: 1000,
@@ -649,6 +649,7 @@ async fn plain_foreground_command_reports_no_living_group() {
         shell: Some("/bin/sh".to_string()),
         login: false,
         tty: false,
+        background: false,
         yield_time_ms: 2000,
         timeout_ms: None,
         max_output_tokens: 1000,
@@ -733,6 +734,71 @@ async fn process_ids_are_unique_across_managers() {
         left.session_id, right.session_id,
         "不同管理器的进程 id 必须互不相同"
     );
+}
+
+#[tokio::test]
+async fn background_true_returns_immediately_and_claims_report_once() {
+    let dir = TempDir::new("bg-explicit");
+    let manager = manager(&dir);
+    let mut args = exec("sleep 0.2 && echo bg_done", 5_000);
+    args.background = true;
+    args.timeout_ms = None;
+    let out = manager
+        .exec(args, &dir.path, "call-bg")
+        .await
+        .expect("exec");
+    assert!(out.backgrounded, "background: true 必须立即标记为后台");
+    assert_eq!(out.background_reason, Some(BackgroundReason::Explicit));
+    assert!(manager.is_backgrounded(out.session_id));
+    assert!(manager.try_claim_background_report(out.session_id));
+    assert!(
+        !manager.try_claim_background_report(out.session_id),
+        "每进程至多认领一次后台汇报"
+    );
+    let _ = manager.stop(out.session_id).await;
+}
+
+#[tokio::test]
+async fn foreground_timeout_moves_to_background_without_killing() {
+    let dir = TempDir::new("fg-timeout-bg");
+    let manager = manager(&dir);
+    let mut args = exec("sleep 1 && echo alive", 150);
+    args.background = false;
+    args.timeout_ms = Some(150);
+    let out = manager
+        .exec(args, &dir.path, "call-fg-timeout")
+        .await
+        .expect("exec");
+    assert_eq!(out.state, ProcessState::Running);
+    assert!(out.backgrounded, "前台超时必须转为后台而不杀进程");
+    assert_eq!(out.background_reason, Some(BackgroundReason::Timeout));
+    let snapshot = manager.snapshot(out.session_id).expect("snapshot");
+    assert_eq!(snapshot.state, ProcessState::Running);
+    let _ = manager.stop(out.session_id).await;
+}
+
+#[tokio::test]
+async fn ctrl_b_background_foreground_processes_wakes_waiter_without_killing() {
+    let dir = TempDir::new("ctrl-b-bg");
+    let manager = std::sync::Arc::new(manager(&dir));
+    let mut args = exec("sleep 2 && echo still_running", 5_000);
+    args.background = false;
+    args.timeout_ms = Some(5_000);
+    let bg_manager = std::sync::Arc::clone(&manager);
+    let bg_task = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        bg_manager.background_foreground_processes()
+    });
+    let out = manager
+        .exec(args, &dir.path, "call-ctrl-b")
+        .await
+        .expect("exec");
+    let moved = bg_task.await.expect("join");
+    assert_eq!(moved, vec![out.session_id]);
+    assert_eq!(out.state, ProcessState::Running);
+    assert!(out.backgrounded);
+    assert_eq!(out.background_reason, Some(BackgroundReason::UserShortcut));
+    let _ = manager.stop(out.session_id).await;
 }
 
 #[tokio::test]

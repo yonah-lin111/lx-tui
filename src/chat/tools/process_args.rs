@@ -21,6 +21,7 @@ pub fn parse_exec_args(arguments_json: &str) -> ToolResultPublic<ExecArgs> {
         "shell",
         "login",
         "tty",
+        "background",
         "yield_time_ms",
         "timeout_ms",
         "max_output_tokens",
@@ -38,6 +39,7 @@ pub fn parse_exec_args(arguments_json: &str) -> ToolResultPublic<ExecArgs> {
     // 对齐 codex：默认使用登录 shell（读到用户的 PATH/别名），显式 `login: false` 才关闭。
     let login = optional_bool(&value, "login")?.unwrap_or(true);
     let tty = optional_bool(&value, "tty")?.unwrap_or(false);
+    let background = optional_bool(&value, "background")?.unwrap_or(false);
     let yield_time_ms = optional_int(&value, "yield_time_ms", 0, MAX_YIELD_MS as i64)?
         .unwrap_or(DEFAULT_YIELD_MS as i64) as u64;
     let timeout_ms =
@@ -51,6 +53,7 @@ pub fn parse_exec_args(arguments_json: &str) -> ToolResultPublic<ExecArgs> {
         shell,
         login,
         tty,
+        background,
         yield_time_ms,
         timeout_ms,
         max_output_tokens,

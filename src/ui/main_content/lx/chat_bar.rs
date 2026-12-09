@@ -240,7 +240,7 @@ fn main_loading(lx: &Lx) -> Option<MainLoading> {
     let todo = plan_todo(lx.chat.plan.as_ref()).map(text::chat::single_line_label);
     let label = activity_label(lx, todo.as_deref()).text();
     // 统计静态 dim、不参与扫描；压缩期间换成本次压缩耗时，主轮次 idle 只剩子 agent 时不显示陈旧统计。
-    let stats = if lx.compact.is_running() {
+    let mut stats = if lx.compact.is_running() {
         text::chat::stream_stats_label(lx.compact.elapsed_ms, None)
     } else if let Some(report) = lx.web_report.as_ref() {
         text::chat::stream_stats_label(report.elapsed_ms, None)
@@ -252,6 +252,15 @@ fn main_loading(lx: &Lx) -> Option<MainLoading> {
     } else {
         None
     };
+    if !lx.compact.is_running()
+        && lx.web_report.is_none()
+        && (lx.chat.has_running_exec_command() || lx.chat.has_running_shell())
+    {
+        stats = Some(match stats {
+            Some(existing) => format!("{existing} · {}", text::agent::CTRL_B_BACKGROUND_HINT),
+            None => text::agent::CTRL_B_BACKGROUND_HINT.to_string(),
+        });
+    }
     // 压缩与 Web 报告生成不能被 Esc 打断：待命提示只在真正的流中出现。
     let stop_armed =
         !lx.compact.is_running() && lx.web_report.is_none() && lx.chat.stop_armed_at.is_some();

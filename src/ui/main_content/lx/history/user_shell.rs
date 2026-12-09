@@ -326,6 +326,7 @@ mod tests {
             runtime_epoch: None,
             process_id: None,
             revision: 1,
+            backgrounded: false,
         }
     }
 

@@ -105,6 +105,18 @@ use context_summary::{background_tasks, runtime_context_summary};
 const CHECKPOINT_INTERVAL: Duration = Duration::from_millis(500);
 const CHECKPOINT_BYTES: usize = 4 * 1024;
 
+/// 后台化 Agent `exec_command` 进程退出后的待投汇报条目。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingShellReport {
+    pub process_id: u64,
+    pub command: String,
+    pub state: String,
+    pub exit_code: Option<i32>,
+    pub duration_ms: Option<i64>,
+    pub output: String,
+    pub completed_at_ms: i64,
+}
+
 /// 在途轮次的取消句柄与 pending ack 门槛（按 request key 存放）。
 #[derive(Default)]
 pub struct ChatStreams {
@@ -151,6 +163,8 @@ pub struct ChatStreams {
     pub(crate) btw: btw::BtwStreams,
     /// Hybrid 外部 ACP Agent 运行时句柄、等待器与审批桥接。
     pub(crate) hybrid: hybrid::HybridRuntimeStore,
+    /// 后台化 Agent `exec_command` 进程退出后的待投汇报队列（按父 `session_id` 分组）。
+    pub(crate) pending_shell_reports: HashMap<String, Vec<PendingShellReport>>,
     /// 已显式恢复（或刚 spawn 处于活动生命周期）的子 agent ID 集合（`agent_id`）。
     pub(crate) resumed_subagents: std::collections::HashSet<String>,
     /// 因 `send_input(interrupt=true)` 正在中断当前轮、封口后需立即消费新输入的 `agent_id` 集合。
@@ -452,6 +466,7 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
             effect,
             Effect::StartChatStream { .. }
                 | Effect::CancelChatStream { .. }
+                | Effect::BackgroundRunningShell { .. }
                 | Effect::AnswerAsk { .. }
                 | Effect::AnswerApproval { .. }
                 | Effect::AnswerExternalApproval { .. }
@@ -648,6 +663,24 @@ pub fn pump_chat_streams(
             | Effect::CommitMoveSessionWorkspace { .. }
             | Effect::OpenWorkspaceInBackground { .. }) => {
                 changed |= session_move::handle_effect(state, sender, persistence, effect);
+            }
+            Effect::BackgroundRunningShell { pane } => {
+                if let Some(session_id) = state
+                    .pane_anywhere(pane)
+                    .and_then(|target| target.lx.chat.session_id.clone())
+                    && let Some(runtime) = streams.runtimes.get(&session_id)
+                {
+                    let moved = runtime.manager().background_foreground_processes();
+                    if !moved.is_empty() {
+                        tracing::info!(
+                            target: "lx::process",
+                            session_id = %session_id,
+                            moved = ?moved,
+                            "moved foreground exec_command process(es) to background via Ctrl+B"
+                        );
+                        changed = true;
+                    }
+                }
             }
             Effect::RevealInFileManager { path } => {
                 tokio::task::spawn_blocking(move || {

@@ -320,6 +320,7 @@ pub fn on_user_shell_begun(
             runtime_epoch: None,
             process_id: None,
             revision: 0,
+            backgrounded: false,
         }),
         steps: vec![crate::app::state::AssistantStepView::Part {
             position: 0,
@@ -458,7 +459,9 @@ pub fn apply_user_shell_snapshot(
     if incoming.revision < shell.revision {
         return false;
     }
+    let was_backgrounded = shell.backgrounded;
     *shell = incoming;
+    shell.backgrounded |= was_backgrounded;
     let status = shell.message_status();
     if let Some(current) = target.lx.chat.shell_status_mut(message_id) {
         *current = status.to_string();
@@ -495,7 +498,7 @@ pub fn on_user_shell_terminal(state: &mut AppState, pane: PaneId) -> bool {
 }
 
 /// 分派队首提交；模型忙或仍有命令在跑时停止。
-fn drain_queue(state: &mut AppState, pane: PaneId) -> bool {
+pub(super) fn drain_queue(state: &mut AppState, pane: PaneId) -> bool {
     let Some(target) = state.pane_anywhere(pane) else {
         return false;
     };

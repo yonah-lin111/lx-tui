@@ -31,12 +31,19 @@ pub struct UserShellView {
     pub process_id: Option<u64>,
     /// 单调修订号：迟到的 Running 不能覆盖终态。
     pub revision: u64,
+    /// 用户是否已按 `Ctrl+B` 将该 `!cmd` 移至后台（移至后台后不再阻塞普通聊天与自动汇报）。
+    pub backgrounded: bool,
 }
 
 impl UserShellView {
     /// 命令是否仍在运行（尚无终态）。
     pub fn is_running(&self) -> bool {
         self.state.is_running()
+    }
+
+    /// 命令是否仍在**前台**运行（未切后台；用于判定是否阻塞新聊天输入）。
+    pub fn is_foreground_running(&self) -> bool {
+        self.state.is_running() && !self.backgrounded
     }
 
     /// 是否失败（进程级失败；非零退出是命令结果，不算失败）。
@@ -109,6 +116,7 @@ mod tests {
             runtime_epoch: None,
             process_id: None,
             revision: 0,
+            backgrounded: false,
         }
     }
 

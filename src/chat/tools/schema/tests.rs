@@ -146,7 +146,7 @@ fn exec_command_schema_documents_limits() {
         "shell",
         "login",
         "tty",
-        "yield_time_ms",
+        "background",
         "timeout_ms",
         "max_output_tokens",
     ] {
@@ -155,10 +155,11 @@ fn exec_command_schema_documents_limits() {
             "exec_command schema missing {field}"
         );
     }
-    assert_eq!(
-        parameters["properties"]["yield_time_ms"]["maximum"],
-        crate::chat::process::MAX_YIELD_MS
+    assert!(
+        parameters["properties"].get("yield_time_ms").is_none(),
+        "exec_command schema must not expose yield_time_ms"
     );
+    assert_eq!(parameters["properties"]["background"]["type"], "boolean");
     assert_eq!(
         parameters["properties"]["timeout_ms"]["maximum"],
         crate::chat::process::MAX_TIMEOUT_MS

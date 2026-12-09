@@ -812,14 +812,54 @@ impl LxChat {
                 .any(|message| message.role == "assistant" && message.status == "streaming")
     }
 
-    /// 是否仍有本地命令在途（已提交待 spawn 或消息仍显示运行中）。
+    /// 是否仍有**前台**本地命令在途（已提交待 spawn 或消息仍在前台运行中）。
+    ///
+    /// 被用户按 `Ctrl+B` 移至后台的 `!cmd` 不再阻塞普通聊天输入与自动汇报。
     pub fn has_running_shell(&self) -> bool {
         !self.pending_shells.is_empty()
             || self.messages.iter().any(|message| {
                 message
                     .shell
                     .as_ref()
-                    .is_some_and(UserShellView::is_running)
+                    .is_some_and(UserShellView::is_foreground_running)
+            })
+    }
+
+    /// 将当前所有前台运行中的 `!cmd` 标记为后台，返回被切后台的条数。
+    pub fn background_foreground_user_shells(&mut self) -> usize {
+        let mut count = 0;
+        for message in &mut self.messages {
+            if let Some(shell) = message.shell.as_mut()
+                && shell.is_foreground_running()
+            {
+                shell.backgrounded = true;
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// 当前流式 assistant 消息是否包含正在前台运行的 `exec_command` 工具调用。
+    pub fn has_running_exec_command(&self) -> bool {
+        let RequestState::Streaming { assistant_id, .. } = &self.request else {
+            return false;
+        };
+        self.messages
+            .iter()
+            .rev()
+            .find(|message| message.id == *assistant_id)
+            .is_some_and(|message| {
+                message.steps.iter().any(|step| match step {
+                    crate::app::state::AssistantStepView::Tool { call, .. } => {
+                        call.name == "exec_command"
+                            && matches!(
+                                call.status,
+                                crate::app::state::ToolStatus::Pending
+                                    | crate::app::state::ToolStatus::Running
+                            )
+                    }
+                    _ => false,
+                })
             })
     }
 

@@ -26,6 +26,8 @@ fn exited_result(command: &str, tty: bool) -> ProcessResult {
         chunk_id: "abcdef".to_string(),
         sandbox_retry: None,
         wall_time_ms: 0,
+        backgrounded: false,
+        background_reason: None,
     }
 }
 

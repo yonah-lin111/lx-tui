@@ -550,6 +550,10 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         LxInput::PageUp | LxInput::PageDown => {}
         // 停止进程只在后台任务面板里有对象；聊天页不消费（Ctrl+D 原本也无动作）。
         LxInput::StopProcess => {}
+        // Ctrl+B：将当前前台运行中的 Agent `exec_command` 或用户 `!cmd` 移至后台（不杀进程）。
+        LxInput::BackgroundShell => {
+            let _ = super::chat::background::background_running_shell(state, pane_id);
+        }
         command if is_select_command(command) => {
             if command == LxInput::SelectAll || !lx.has_text_selection() {
                 clear_selection(state);

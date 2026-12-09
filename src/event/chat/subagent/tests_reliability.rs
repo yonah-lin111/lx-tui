@@ -538,6 +538,7 @@ async fn close_agent_immediately_marks_cancelled_in_list_and_shuts_down_child_pr
                 max_output_tokens: 500,
                 tty: false,
                 login: false,
+                background: true,
                 timeout_ms: None,
             },
             fixture.workspace(),

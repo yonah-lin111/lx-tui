@@ -6,7 +6,7 @@ use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 
 use super::super::ProcessState;
 use super::super::output::{MAX_MODEL_OUTPUT_BYTES, OutputBuffer, OutputSource};
-use super::types::{ProcessSnapshot, ProcessUiEvent};
+use super::types::{BackgroundReason, ProcessSnapshot, ProcessUiEvent};
 use super::{GLOBAL_RUNNING, StopReason, lock};
 
 /// 一个受管进程的共享状态。
@@ -59,6 +59,14 @@ pub(in crate::chat::process) struct ProcessHandle {
     pub(super) ui: Option<mpsc::UnboundedSender<ProcessUiEvent>>,
     /// 是否已发出「有输出」通知（合并后续输出）。
     pub(super) ui_pending: std::sync::atomic::AtomicBool,
+    /// 是否已转入后台运行（显式 `background: true`、前台超时转后台、或用户按 `Ctrl+B`）。
+    pub(super) backgrounded: std::sync::atomic::AtomicBool,
+    /// 后台完成汇报是否已被认领（确保每进程至多生成一次 `<background-result kind="shell">`）。
+    pub(super) report_emitted: std::sync::atomic::AtomicBool,
+    /// 转入后台的原因。
+    pub(super) background_reason: std::sync::Mutex<Option<BackgroundReason>>,
+    /// 唤醒正在前台等待的 `wait_foreground`。
+    pub(super) background_notify: Notify,
 }
 
 /// 一次 stdin 写入请求。
@@ -99,7 +107,38 @@ impl ProcessHandle {
             notify: Notify::new(),
             ui,
             ui_pending: std::sync::atomic::AtomicBool::new(false),
+            backgrounded: std::sync::atomic::AtomicBool::new(false),
+            report_emitted: std::sync::atomic::AtomicBool::new(false),
+            background_reason: std::sync::Mutex::new(None),
+            background_notify: Notify::new(),
         }
+    }
+
+    pub(super) fn is_backgrounded(&self) -> bool {
+        self.backgrounded.load(Ordering::Acquire)
+    }
+
+    pub(super) fn background_reason(&self) -> Option<BackgroundReason> {
+        *lock(&self.background_reason)
+    }
+
+    /// 若进程仍非终态且尚未后台化，原子标记为后台并唤醒前台等待者。
+    pub(super) fn try_mark_backgrounded(&self, reason: BackgroundReason) -> bool {
+        if self.state().is_terminal() {
+            return false;
+        }
+        if self.backgrounded.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        *lock(&self.background_reason) = Some(reason);
+        self.background_notify.notify_waiters();
+        true
+    }
+
+    /// 若进程已后台化且尚未发送完成汇报，原子认领一次汇报权。
+    pub(super) fn try_claim_report(&self) -> bool {
+        self.backgrounded.load(Ordering::Acquire)
+            && !self.report_emitted.swap(true, Ordering::AcqRel)
     }
 
     pub(super) fn state(&self) -> ProcessState {

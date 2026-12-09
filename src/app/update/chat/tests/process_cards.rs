@@ -58,6 +58,8 @@ fn command_detail(session_id: u64) -> ToolDetailView {
         chunk_id: "abc123".into(),
         sandbox_retry: None,
         wall_time_ms: 5,
+        backgrounded: false,
+        background_reason: None,
     };
     ToolDetailView::from_process(&result)
 }
@@ -689,6 +691,8 @@ fn interaction_cards_settle_when_the_process_exits() {
         chunk_id: "c1".into(),
         sandbox_retry: None,
         wall_time_ms: 3,
+        backgrounded: false,
+        background_reason: None,
     };
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
@@ -748,6 +752,8 @@ fn interaction_detail(session_id: u64) -> ToolDetailView {
         chunk_id: "c".into(),
         sandbox_retry: None,
         wall_time_ms: 5,
+        backgrounded: false,
+        background_reason: None,
     };
     ToolDetailView::from_process(&result)
 }

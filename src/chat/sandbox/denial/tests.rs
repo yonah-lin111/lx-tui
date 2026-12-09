@@ -26,6 +26,8 @@ fn result(state: ProcessState, output: &str) -> ProcessResult {
         chunk_id: "000001".into(),
         sandbox_retry: None,
         wall_time_ms: 1,
+        backgrounded: false,
+        background_reason: None,
     }
 }
 

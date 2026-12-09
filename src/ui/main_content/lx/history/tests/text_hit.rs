@@ -897,6 +897,7 @@ fn shell_message(command: &str, output: &str) -> ChatMessageView {
         runtime_epoch: None,
         process_id: None,
         revision: 1,
+        backgrounded: false,
     });
     message
 }

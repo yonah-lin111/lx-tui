@@ -119,3 +119,15 @@ fn existing_panels_keep_priority_over_the_new_chords() {
         "浮层优先：{routed_t:?}"
     );
 }
+
+#[test]
+fn ctrl_b_maps_to_background_shell() {
+    let routed = route(
+        key(KeyCode::Char('b'), KeyModifiers::CONTROL),
+        alacritty_terminal::term::TermMode::empty(),
+        FocusedContainer::Panes,
+        None,
+        true,
+    );
+    assert_eq!(routed, Some(Routed::Lx(LxInput::BackgroundShell)));
+}

@@ -981,6 +981,7 @@ async fn shutdown_for_exit_stops_runtimes_ptys_and_all_cached_hook_engines_withi
                 shell: None,
                 login: false,
                 tty: false,
+                background: true,
                 yield_time_ms: 20,
                 timeout_ms: Some(30_000),
                 max_output_tokens: 4_096,

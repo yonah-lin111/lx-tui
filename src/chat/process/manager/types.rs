@@ -4,6 +4,17 @@ use std::time::Duration;
 
 use super::super::ProcessState;
 
+/// 进程转入后台的原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundReason {
+    /// 模型显式传入 `background: true`。
+    Explicit,
+    /// 前台等待超时，自动转入后台（不杀进程）。
+    Timeout,
+    /// 用户按下 `Ctrl+B` 手动切入后台（不杀进程）。
+    UserShortcut,
+}
+
 /// 资源限额。
 #[derive(Debug, Clone, Copy)]
 pub struct ProcessLimits {
@@ -91,6 +102,8 @@ pub struct ProcessSnapshot {
     pub background_alive: bool,
 }
 
+/// `exec_command` 默认前台等待上限（毫秒）：120s，到期转入后台不杀进程（对齐 opencode-v2）。
+pub const DEFAULT_FOREGROUND_TIMEOUT_MS: u64 = 120_000;
 /// 默认等待窗口（毫秒）。
 ///
 /// 对齐 codex：`exec_command` 默认等 10s（`write_stdin` 另有默认，见

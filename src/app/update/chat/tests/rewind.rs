@@ -133,6 +133,7 @@ fn shell_message(
         runtime_epoch: None,
         process_id: None,
         revision: 0,
+        backgrounded: false,
     });
     message
 }
