@@ -1,6 +1,6 @@
 # `lx` 委派等待对齐、写前智能识别、`plan`/工具流式渲染与上下文统计修复设计文档
 
-> 状态：**已完成编码与定向/clippy 验证（工作区分支 `feat/lx-delegation-write-guard-plan-and-context-stats`，待用户确认是否合并）**
+> 状态：**已合并至 `dev`（工作区与特性分支已清理）**
 > 关联任务清单：[task.md](task.md)
 > 目标目录：`docs/feature/lx-delegation-write-guard-plan-and-context-stats/`
 > 取证基线：当前 `dev` 分支源码（`codegraph` + `codebase-memory-mcp` 检索与直读核验）

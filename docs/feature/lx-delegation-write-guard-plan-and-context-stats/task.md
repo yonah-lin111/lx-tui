@@ -1,6 +1,6 @@
 # 任务执行清单：`lx` 委派等待对齐、写前智能识别、`plan`/工具流式渲染与上下文统计修复
 
-> 状态：**已完成 Phase 1–5 全部实现与验证（待用户确认是否合并至 `dev`）**
+> 状态：**已完成 Phase 1–6 全部实现、Review 修复与验证，并已合并至 `dev`**
 > 关联设计文档：[design.md](design.md)
 > 纪律：
 > - 生产代码单文件严格 ≤ 1000 行（特别盯紧 `event/chat/mod.rs` 970 行、`hybrid/stream.rs` 930 行、`hybrid/mod.rs` 930 行、`history/tool.rs` 936 行、`update/chat/mod.rs` 966 行）；
