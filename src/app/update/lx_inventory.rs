@@ -111,6 +111,107 @@ pub fn reveal_lx_inventory_selected(state: &mut AppState) -> bool {
     }
 }
 
+/// 刷新当前打开的指定种类首页资源弹窗条目（保持高亮与滚动偏移）。
+fn refresh_open_lx_inventory(state: &mut AppState, kind: LxInventoryKind) -> bool {
+    let source_pane = match state.overlay.as_ref() {
+        Some(Overlay::LxInventory(dialog)) if dialog.kind == kind => dialog.source_pane,
+        _ => return false,
+    };
+    let next_items = build_lx_inventory_items(state, source_pane, kind);
+    let Some(Overlay::LxInventory(dialog)) = state.overlay.as_mut() else {
+        return false;
+    };
+    if dialog.items == next_items {
+        return false;
+    }
+    dialog.items = next_items;
+    if dialog.items.is_empty() {
+        dialog.selected = 0;
+        dialog.scroll = 0;
+    } else {
+        let last = dialog.items.len() - 1;
+        dialog.selected = dialog.selected.min(last);
+        dialog.scroll = dialog.scroll.min(last);
+    }
+    true
+}
+
+/// 刷新已打开的 MCP 资源弹窗（供 MCP 后台状态变更后原地同步）。
+pub fn refresh_open_lx_inventory_mcp(state: &mut AppState) -> bool {
+    refresh_open_lx_inventory(state, LxInventoryKind::Mcp)
+}
+
+/// 刷新已打开的 AGENTS.md 资源弹窗（供磁盘热重载后原地同步）。
+pub fn refresh_open_lx_inventory_agents_md(state: &mut AppState) -> bool {
+    refresh_open_lx_inventory(state, LxInventoryKind::AgentsMd)
+}
+
+/// 在 MCP 资源弹窗中对当前高亮服务器执行连接/断开/重连（对齐 `/mcp` 的 `Enter` / `Space`）。
+pub fn toggle_lx_inventory_mcp_selected(state: &mut AppState) -> bool {
+    let (source_pane, server_name) = match state.overlay.as_ref() {
+        Some(Overlay::LxInventory(dialog)) if dialog.kind == LxInventoryKind::Mcp => {
+            let Some(item) = dialog.selected_item() else {
+                return false;
+            };
+            (dialog.source_pane, item.name.clone())
+        }
+        _ => return false,
+    };
+    let outcome = super::chat::mcp::toggle_mcp_server_for_pane(state, source_pane, &server_name);
+    if outcome == super::chat::mcp::McpToggleOutcome::DisabledInSettings {
+        show_toast_at(
+            state,
+            Some(source_pane),
+            Toast::new(
+                ToastKind::Warning,
+                text::LX_MCP_DISABLED_IN_SETTINGS,
+                Some(source_pane),
+                Instant::now(),
+            ),
+        );
+    }
+    refresh_open_lx_inventory(state, LxInventoryKind::Mcp);
+    true
+}
+
+/// 复制当前高亮资源项路径到系统剪贴板（`Ctrl+C` / `Cmd+C`）。
+pub fn copy_lx_inventory_selected_path(state: &mut AppState) -> bool {
+    let Some(Overlay::LxInventory(dialog)) = state.overlay.as_ref() else {
+        return false;
+    };
+    let Some(item) = dialog.selected_item() else {
+        return false;
+    };
+    let source_pane = dialog.source_pane;
+    let path_text = item
+        .reveal_path
+        .as_ref()
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(|path| path.to_string_lossy().into_owned())
+        .or_else(|| (!item.detail.trim().is_empty()).then(|| item.detail.clone()));
+    match path_text {
+        Some(text) => {
+            state
+                .effects
+                .push(Effect::CopyToClipboard { text, anchor: None });
+            true
+        }
+        None => {
+            show_toast_at(
+                state,
+                Some(source_pane),
+                Toast::new(
+                    ToastKind::Warning,
+                    text::LX_INVENTORY_PATH_NOT_FOUND,
+                    Some(source_pane),
+                    Instant::now(),
+                ),
+            );
+            true
+        }
+    }
+}
+
 /// 首页资源弹窗键盘处理（使用默认可视容量）。
 pub fn apply_lx_inventory_key(state: &mut AppState, key: OverlayKey) -> bool {
     apply_lx_inventory_key_with_visible(state, key, LX_INVENTORY_MAX_ITEMS)
@@ -123,6 +224,10 @@ pub fn apply_lx_inventory_key_with_visible(
     visible: usize,
 ) -> bool {
     let page = isize::try_from(visible.max(1)).unwrap_or(1);
+    let is_mcp = matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::LxInventory(dialog)) if dialog.kind == LxInventoryKind::Mcp
+    );
     match key {
         OverlayKey::Esc => {
             close_overlay(state);
@@ -134,7 +239,11 @@ pub fn apply_lx_inventory_key_with_visible(
         OverlayKey::PageDown => move_lx_inventory_selection(state, page, visible),
         OverlayKey::Home => select_lx_inventory_edge(state, false, visible),
         OverlayKey::End => select_lx_inventory_edge(state, true, visible),
-        OverlayKey::Enter | OverlayKey::Char('o' | 'O') => reveal_lx_inventory_selected(state),
+        OverlayKey::Enter | OverlayKey::Char(' ') if is_mcp => {
+            toggle_lx_inventory_mcp_selected(state)
+        }
+        OverlayKey::EnterFolder => reveal_lx_inventory_selected(state),
+        OverlayKey::Copy => copy_lx_inventory_selected_path(state),
         _ => false,
     }
 }

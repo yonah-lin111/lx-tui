@@ -123,8 +123,8 @@ pub(super) fn render_lx_inventory(
     }
     render_rows(frame, &shell, overlay);
     if footer_rows(&shell) > 0 {
-        let clipped =
-            text::truncate_to_width(text::LX_INVENTORY_FOOTER, usize::from(shell.inner.width));
+        let footer = text::lx_inventory_footer(overlay.kind);
+        let clipped = text::truncate_to_width(footer, usize::from(shell.inner.width));
         let text_w = u16::try_from(clipped.width()).unwrap_or(0);
         let x = shell
             .inner

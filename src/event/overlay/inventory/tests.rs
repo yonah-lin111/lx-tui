@@ -197,7 +197,7 @@ fn home_inventory_click_opens_respective_modal_for_agents_md_mcp_and_skills() {
 }
 
 #[test]
-fn plain_click_selects_row_ctrl_left_and_ctrl_right_reveal_and_outside_closes() {
+fn plain_click_selects_row_ctrl_click_does_not_reveal_and_outside_closes() {
     let (mut state, screen) = make_overlay_state(sample_items());
     let config = desktop_config();
     let geo = geometry(&state, &config, screen);
@@ -229,7 +229,7 @@ fn plain_click_selects_row_ctrl_left_and_ctrl_right_reveal_and_outside_closes() 
     assert_eq!(dialog.selected, 1);
     assert!(state.effects.is_empty());
 
-    // 2. Ctrl + 左键点击第 1 条（rows_rect.y）：选中并派发 RevealInFileManager。
+    // 2. Ctrl + 左键点击第 1 条（rows_rect.y）：仅选中，不再触发 RevealInFileManager。
     handle_terminal_event(
         TerminalEvent::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
@@ -248,14 +248,9 @@ fn plain_click_selects_row_ctrl_left_and_ctrl_right_reveal_and_outside_closes() 
         state.overlay.as_ref(),
         Some(Overlay::LxInventory(d)) if d.selected == 0
     ));
-    assert_eq!(
-        state.effects.pop(),
-        Some(Effect::RevealInFileManager {
-            path: PathBuf::from("/tmp/global/AGENTS.md"),
-        })
-    );
+    assert!(state.effects.is_empty());
 
-    // 3. macOS Ctrl + 右键点击第 2 条（rows_rect.y + 3，次行也命中）：同样派发 RevealInFileManager 且不弹菜单。
+    // 3. macOS Ctrl + 右键点击第 2 条：不再触发 RevealInFileManager。
     handle_terminal_event(
         TerminalEvent::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Right),
@@ -270,16 +265,7 @@ fn plain_click_selects_row_ctrl_left_and_ctrl_right_reveal_and_outside_closes() 
         &mut cache,
         &mut dirty,
     );
-    assert!(matches!(
-        state.overlay.as_ref(),
-        Some(Overlay::LxInventory(d)) if d.selected == 1
-    ));
-    assert_eq!(
-        state.effects.pop(),
-        Some(Effect::RevealInFileManager {
-            path: PathBuf::from("/repo/AGENTS.override.md"),
-        })
-    );
+    assert!(state.effects.is_empty());
 
     // 4. 点击弹窗内部底栏提示（非列表行）：保持打开。
     handle_terminal_event(
@@ -342,9 +328,9 @@ fn keyboard_navigation_reveal_missing_path_toast_and_esc_close() {
         Some(Overlay::LxInventory(d)) if d.selected == 2
     ));
 
-    // 按 `o` 触发定位缺失路径：弹窗保持打开，并弹出全局 Warning Toast。
+    // 按 Shift+Enter 触发定位缺失路径：弹窗保持打开，并弹出全局 Warning Toast。
     handle_terminal_event(
-        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE)),
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)),
         &mut state,
         &mut sessions,
         &geo,
@@ -359,7 +345,7 @@ fn keyboard_navigation_reveal_missing_path_toast_and_esc_close() {
     assert_eq!(toast.anchor, None);
     assert_eq!(toast.message, ui::text::LX_INVENTORY_PATH_NOT_FOUND);
 
-    // k 回到第 2 项，按 Enter 派发 RevealInFileManager。
+    // k 回到第 2 项，按 Shift+Enter 派发 RevealInFileManager，Ctrl+C 复制路径。
     handle_terminal_event(
         TerminalEvent::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE)),
         &mut state,
@@ -370,7 +356,7 @@ fn keyboard_navigation_reveal_missing_path_toast_and_esc_close() {
         &mut dirty,
     );
     handle_terminal_event(
-        TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)),
         &mut state,
         &mut sessions,
         &geo,
@@ -382,6 +368,22 @@ fn keyboard_navigation_reveal_missing_path_toast_and_esc_close() {
         state.effects.pop(),
         Some(Effect::RevealInFileManager {
             path: PathBuf::from("/repo/AGENTS.override.md"),
+        })
+    );
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(
+        state.effects.pop(),
+        Some(Effect::CopyToClipboard {
+            text: "/repo/AGENTS.override.md".to_string(),
+            anchor: None,
         })
     );
 
@@ -470,4 +472,84 @@ fn wheel_scroll_and_page_keys_navigate_overflowing_inventory_overlay() {
         state.overlay.as_ref(),
         Some(Overlay::LxInventory(d)) if d.selected == 0 && d.manual_scroll && d.scroll == 3
     ));
+}
+
+#[test]
+fn mcp_modal_toggles_connect_disconnect_with_enter_or_space_and_reveals_with_shift_enter() {
+    let mut state = AppState::demo_lx();
+    let root = PathBuf::from("/repo/mcp-modal");
+    state.workspaces[0].cwd = Some(root.clone());
+    state.workspaces[0].git = None;
+    state.mcp_catalog.insert(
+        root.clone(),
+        vec![McpCatalogEntry {
+            name: "ctx7".into(),
+            summary: "stdio · npx ctx7".into(),
+            config_enabled: true,
+            runtime: crate::app::state::McpRuntimeState::Ready { tools: 2 },
+            scope: McpScope::User,
+            config_path: PathBuf::from("/tmp/mcp.json"),
+        }],
+    );
+    state.sync_lx_inventory();
+    let pane = state.active_tab().layout.focus();
+    crate::app::update::open_lx_inventory_modal(&mut state, pane, LxInventoryKind::Mcp);
+
+    let screen = Rect::new(0, 0, 100, 30);
+    let config = desktop_config();
+    let geo = geometry(&state, &config, screen);
+    let mut sessions = HashMap::new();
+    let mut cache = ui::RenderCache::default();
+    let mut dirty = false;
+
+    // 1. Space 断开当前窗格中的 ctx7，弹窗保持打开并立即更新为 disabled。
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::LxInventory(d))
+            if d.kind == LxInventoryKind::Mcp
+                && d.items.first().and_then(|i| i.status.as_deref()) == Some("disabled")
+    ));
+
+    // 2. Enter 重新启用 ctx7，状态恢复 ready (2 tools)。
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(Overlay::LxInventory(d))
+            if d.kind == LxInventoryKind::Mcp
+                && d.items.first().and_then(|i| i.status.as_deref()) == Some("ready (2 tools)")
+    ));
+
+    // 3. Shift+Enter 定位 mcp.json。
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
+    assert_eq!(
+        state.effects.pop(),
+        Some(Effect::RevealInFileManager {
+            path: PathBuf::from("/tmp/mcp.json"),
+        })
+    );
 }

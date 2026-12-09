@@ -92,6 +92,7 @@ pub(crate) struct ConfigPaths {
     pub todo: Option<PathBuf>,
     pub ai_web: Option<PathBuf>,
     pub remote: Option<PathBuf>,
+    pub global_agents_dir: Option<PathBuf>,
 }
 
 impl ConfigPaths {
@@ -115,6 +116,7 @@ impl ConfigPaths {
             todo: crate::config::todo::todo_config_path().ok(),
             ai_web: crate::config::web::ai_web_config_path().ok(),
             remote: crate::config::remote::remote_config_path().ok(),
+            global_agents_dir: crate::config::user_data_root().ok(),
         }
     }
 }
@@ -133,6 +135,7 @@ pub(crate) struct ReloadReport {
     pub todo: bool,
     pub ai_web: bool,
     pub remote: bool,
+    pub agents_md: bool,
 }
 
 impl ReloadReport {
@@ -149,6 +152,7 @@ impl ReloadReport {
             || self.todo
             || self.ai_web
             || self.remote
+            || self.agents_md
     }
 }
 
@@ -169,6 +173,7 @@ pub(crate) struct DiskConfigWatcher {
     todo: Option<FileStamp>,
     ai_web: Option<FileStamp>,
     remote: Option<FileStamp>,
+    global_agents_md: [Option<FileStamp>; 4],
     project_mcps: BTreeMap<PathBuf, Option<FileStamp>>,
     project_hooks: BTreeMap<PathBuf, Option<FileStamp>>,
 }
@@ -196,6 +201,7 @@ impl DiskConfigWatcher {
             todo: None,
             ai_web: None,
             remote: None,
+            global_agents_md: [None; 4],
             project_mcps: BTreeMap::new(),
             project_hooks: BTreeMap::new(),
         };
@@ -249,6 +255,7 @@ impl DiskConfigWatcher {
             todo,
             ai_web,
             remote,
+            agents_md: true,
         }
     }
 
@@ -348,6 +355,15 @@ impl DiskConfigWatcher {
             report.remote = self.reload_remote(state);
         }
 
+        let next_global_agents =
+            collect_global_agents_stamps(self.paths.global_agents_dir.as_deref());
+        if next_global_agents != self.global_agents_md {
+            self.global_agents_md = next_global_agents;
+            inventory::refresh_agents_md(state, persistence);
+            update::refresh_open_lx_inventory_agents_md(state);
+            report.agents_md = true;
+        }
+
         report
     }
 
@@ -365,6 +381,8 @@ impl DiskConfigWatcher {
         self.todo = stamp_opt(self.paths.todo.as_deref());
         self.ai_web = stamp_opt(self.paths.ai_web.as_deref());
         self.remote = stamp_opt(self.paths.remote.as_deref());
+        self.global_agents_md =
+            collect_global_agents_stamps(self.paths.global_agents_dir.as_deref());
         self.project_mcps = collect_project_mcp_stamps(project_roots);
         self.project_hooks = collect_project_hook_stamps(project_roots);
     }
@@ -770,6 +788,19 @@ pub(crate) fn refresh_pinned_subagent_models(streams: &mut ChatStreams, models: 
 
 fn stamp_opt(path: Option<&Path>) -> Option<FileStamp> {
     path.and_then(FileStamp::of)
+}
+
+fn collect_global_agents_stamps(dir: Option<&Path>) -> [Option<FileStamp>; 4] {
+    let Some(dir) = dir else {
+        return [None; 4];
+    };
+    let names = crate::chat::agent::CANDIDATE_AGENT_FILENAMES;
+    [
+        FileStamp::of(&dir.join(names[0])),
+        FileStamp::of(&dir.join(names[1])),
+        FileStamp::of(&dir.join(names[2])),
+        FileStamp::of(&dir.join(names[3])),
+    ]
 }
 
 fn collect_project_mcp_stamps(roots: &[PathBuf]) -> BTreeMap<PathBuf, Option<FileStamp>> {

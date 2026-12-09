@@ -66,19 +66,6 @@ pub(crate) fn handle_mouse_down_right(
     if lx::handle_lx_ctrl_right_click(mouse, state, geometry, config, cache, dirty) {
         return;
     }
-    if super::super::is_ctrl_primary_click(mouse)
-        && matches!(state.overlay, Some(Overlay::LxInventory(_)))
-    {
-        if ui::toast::rect(state, view, rects, geometry.screen, config)
-            .is_some_and(|toast| toast.contains((mouse.column, mouse.row).into()))
-        {
-            return;
-        }
-        if crate::event::overlay::handle_inventory_ctrl_right_click(state, geometry.screen, mouse) {
-            *dirty = true;
-        }
-        return;
-    }
     if lx::forward_nested_lx_right_click(mouse, state, sessions, rects, dirty) {
         return;
     }

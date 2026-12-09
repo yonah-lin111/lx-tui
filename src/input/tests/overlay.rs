@@ -778,6 +778,13 @@ fn lx_inventory_overlay_routes_navigation_reveal_and_swallows_others() {
     for (code, modifiers, expected) in [
         (KeyCode::Esc, KeyModifiers::NONE, OverlayKey::Esc),
         (KeyCode::Enter, KeyModifiers::NONE, OverlayKey::Enter),
+        (KeyCode::Enter, KeyModifiers::SHIFT, OverlayKey::EnterFolder),
+        (
+            KeyCode::Char(' '),
+            KeyModifiers::NONE,
+            OverlayKey::Char(' '),
+        ),
+        (KeyCode::Char('c'), KeyModifiers::CONTROL, OverlayKey::Copy),
         (KeyCode::Up, KeyModifiers::NONE, OverlayKey::Up),
         (KeyCode::Down, KeyModifiers::NONE, OverlayKey::Down),
         (KeyCode::PageUp, KeyModifiers::NONE, OverlayKey::PageUp),
@@ -786,16 +793,6 @@ fn lx_inventory_overlay_routes_navigation_reveal_and_swallows_others() {
         (KeyCode::End, KeyModifiers::NONE, OverlayKey::End),
         (KeyCode::Char('k'), KeyModifiers::NONE, OverlayKey::Up),
         (KeyCode::Char('j'), KeyModifiers::NONE, OverlayKey::Down),
-        (
-            KeyCode::Char('o'),
-            KeyModifiers::NONE,
-            OverlayKey::Char('o'),
-        ),
-        (
-            KeyCode::Char('O'),
-            KeyModifiers::NONE,
-            OverlayKey::Char('o'),
-        ),
     ] {
         assert_eq!(
             route_inv(code, modifiers),
@@ -805,7 +802,7 @@ fn lx_inventory_overlay_routes_navigation_reveal_and_swallows_others() {
     }
     for (code, modifiers) in [
         (KeyCode::Char('a'), KeyModifiers::NONE),
-        (KeyCode::Char('o'), KeyModifiers::CONTROL),
+        (KeyCode::Char('o'), KeyModifiers::NONE),
         (KeyCode::Tab, KeyModifiers::NONE),
     ] {
         assert_eq!(

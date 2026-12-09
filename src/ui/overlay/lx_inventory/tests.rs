@@ -61,7 +61,10 @@ fn renders_title_with_pane_badge_items_and_english_footer() {
         joined.contains("└─ ~/.lx-t-dev/config/mcp/projects/repo.json"),
         "{joined}"
     );
-    assert!(joined.contains(text::LX_INVENTORY_FOOTER), "{joined}");
+    assert!(
+        joined.contains(text::lx_inventory_footer(LxInventoryKind::Mcp)),
+        "{joined}"
+    );
 }
 
 #[test]

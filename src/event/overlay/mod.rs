@@ -6,9 +6,7 @@ mod inventory;
 mod new_workspace;
 mod remote_connect;
 
-pub(crate) use inventory::{
-    handle_inventory_ctrl_right_click, handle_inventory_key, handle_inventory_wheel,
-};
+pub(crate) use inventory::{handle_inventory_key, handle_inventory_wheel};
 
 use std::time::Instant;
 

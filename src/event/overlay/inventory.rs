@@ -14,8 +14,7 @@ use super::modal_dismissed;
 
 /// 处理 `Overlay::LxInventory` 的鼠标左键点击：
 /// - 点击浮层之外关闭弹窗；
-/// - 普通左键点击列表行选中高亮；
-/// - `Ctrl + 左键` 点击列表行选中并在系统文件管理器定位（缺失路径时弹全局 Warning Toast）。
+/// - 点击列表行选中高亮（不再响应 `Ctrl + 点击`）。
 pub(super) fn handle_inventory_click(
     state: &mut AppState,
     screen: Rect,
@@ -36,32 +35,8 @@ pub(super) fn handle_inventory_click(
     };
     if let Some(index) = ui::overlay::lx_inventory_row_at(screen, dialog, mouse.column, mouse.row) {
         update::select_lx_inventory_row(state, index);
-        if crate::event::mouse::is_ctrl_primary_click(mouse) {
-            update::reveal_lx_inventory_selected(state);
-        }
     }
     None
-}
-
-/// 处理 macOS 终端将 `Ctrl + 左键` 映射为 `MouseButton::Right + CONTROL` 时的资源定位点击。
-pub(crate) fn handle_inventory_ctrl_right_click(
-    state: &mut AppState,
-    screen: Rect,
-    mouse: &MouseEvent,
-) -> bool {
-    if !crate::event::mouse::is_ctrl_primary_click(mouse) {
-        return false;
-    }
-    let Some(Overlay::LxInventory(dialog)) = state.overlay.as_ref() else {
-        return false;
-    };
-    let Some(index) = ui::overlay::lx_inventory_row_at(screen, dialog, mouse.column, mouse.row)
-    else {
-        return false;
-    };
-    update::select_lx_inventory_row(state, index);
-    update::reveal_lx_inventory_selected(state);
-    true
 }
 
 /// 处理 `Overlay::LxInventory` 的键盘导航、定位与关闭。
