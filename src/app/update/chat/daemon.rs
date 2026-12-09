@@ -769,6 +769,29 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             }
             changed
         }
+        DaemonEvent::ExternalAgentUpdated {
+            parent_session_id, ..
+        } => {
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &parent_session_id) {
+                let already_queued = state.effects.iter().any(|eff| {
+                    matches!(
+                        eff,
+                        Effect::LoadExternalAgents { pane: p, session_id }
+                            if *p == pane && session_id == &parent_session_id
+                    )
+                });
+                if !already_queued {
+                    state.effects.push(Effect::LoadExternalAgents {
+                        pane,
+                        session_id: parent_session_id.clone(),
+                    });
+                    changed = true;
+                }
+                super::hybrid::request_external_cards_refresh(state, pane);
+            }
+            changed
+        }
     }
 }
 

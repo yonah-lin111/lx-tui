@@ -372,4 +372,8 @@ pub enum DaemonEvent {
         parent_session_id: String,
         child_session_id: String,
     },
+    ExternalAgentUpdated {
+        parent_session_id: String,
+        agent_id: String,
+    },
 }

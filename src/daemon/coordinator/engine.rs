@@ -168,7 +168,13 @@ async fn run_engine_loop(
                     .filter_map(|sid| streams.runtimes.get(sid))
                     .map(|rt| rt.manager().running_count())
                     .sum();
-                let alive_subs = streams.subagents.len();
+                let alive_subs = streams.subagents.len()
+                    + streams
+                        .hybrid
+                        .runs
+                        .values()
+                        .filter(|h| h.status == crate::chat::hybrid::ExternalAgentStatus::Running)
+                        .count();
                 coordinator.update_background_counts(alive_procs, alive_subs);
             }
         }
@@ -658,7 +664,46 @@ fn handle_engine_event(
             mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
         }
         AppEvent::HybridAcp(event) => {
+            let ext_notify = match &event {
+                chat::hybrid::HybridAcpEvent::StreamEvent {
+                    parent_session,
+                    agent_id,
+                    ..
+                } => Some((parent_session.clone(), agent_id.clone(), false)),
+                chat::hybrid::HybridAcpEvent::TurnFinished {
+                    parent_session,
+                    agent_id,
+                    ..
+                }
+                | chat::hybrid::HybridAcpEvent::SetModelReady {
+                    parent_session,
+                    agent_id,
+                    ..
+                } => Some((parent_session.clone(), agent_id.clone(), true)),
+                chat::hybrid::HybridAcpEvent::SpawnReady(payload) => Some((
+                    payload.parent_session.clone(),
+                    payload.agent_id.clone(),
+                    true,
+                )),
+                chat::hybrid::HybridAcpEvent::ResumeReady(payload) => Some((
+                    payload.parent_session.clone(),
+                    payload.record.agent_id.clone(),
+                    true,
+                )),
+                chat::hybrid::HybridAcpEvent::WaitReady { .. }
+                | chat::hybrid::HybridAcpEvent::CatalogProbed(_) => None,
+            };
+            let prev_flush = ext_notify
+                .as_ref()
+                .and_then(|(_, id, _)| streams.hybrid.last_transcript_flush.get(id).copied());
             chat::hybrid::handle_acp_event(state, streams, persistence, event);
+            if let Some((parent_sid, agent_id, always_emit)) = ext_notify {
+                let flushed =
+                    streams.hybrid.last_transcript_flush.get(&agent_id).copied() != prev_flush;
+                if always_emit || flushed {
+                    coordinator.emit_external_agent_updated(&parent_sid, &agent_id);
+                }
+            }
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
             mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
@@ -902,61 +947,4 @@ fn mirror_background_started_runs(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-
-    #[test]
-    fn allocate_virtual_pane_isolates_distinct_workspaces_without_clobbering_cwd() {
-        let mut state = AppState::demo_lx();
-        let mut session_panes = HashMap::new();
-        let ws_a = PathBuf::from("/tmp/lx-ws-alpha");
-        let ws_b = PathBuf::from("/tmp/lx-ws-beta");
-
-        let req_a = StartTurnRequest {
-            prompt: "alpha".into(),
-            model: None,
-            env: crate::daemon::protocol::ClientTurnEnv {
-                workspace: ws_a.clone(),
-                cwd: ws_a.clone(),
-                entry_mode: "hybrid".into(),
-                ..Default::default()
-            },
-            attachments: Vec::new(),
-        };
-        let req_b = StartTurnRequest {
-            prompt: "beta".into(),
-            model: None,
-            env: crate::daemon::protocol::ClientTurnEnv {
-                workspace: ws_b.clone(),
-                cwd: ws_b.clone(),
-                entry_mode: "hybrid".into(),
-                ..Default::default()
-            },
-            attachments: Vec::new(),
-        };
-
-        let pane_a = allocate_virtual_pane(&mut state, &mut session_panes, Some("s-a"), &req_a);
-        session_panes.insert("s-a".into(), pane_a);
-        let pane_b = allocate_virtual_pane(&mut state, &mut session_panes, Some("s-b"), &req_b);
-        session_panes.insert("s-b".into(), pane_b);
-
-        assert_ne!(pane_a, pane_b);
-        assert_eq!(
-            state.workspace_cwd_for_pane(pane_a).as_deref(),
-            Some(ws_a.as_path())
-        );
-        assert_eq!(
-            state.workspace_cwd_for_pane(pane_b).as_deref(),
-            Some(ws_b.as_path())
-        );
-
-        // 同会话复用自身窗格且不干扰另一工作区。
-        let pane_a2 = allocate_virtual_pane(&mut state, &mut session_panes, Some("s-a"), &req_a);
-        assert_eq!(pane_a2, pane_a);
-        assert_eq!(
-            state.workspace_cwd_for_pane(pane_b).as_deref(),
-            Some(ws_b.as_path())
-        );
-    }
-}
+mod tests;

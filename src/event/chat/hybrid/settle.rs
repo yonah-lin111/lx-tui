@@ -340,3 +340,50 @@ fn mark_ui_delivered(state: &mut AppState, session_id: &str, delivered_ids: &[St
         }
     }
 }
+
+/// 节流将运行中外部代理的最新 `transcript_json` 刷新到 SQLite（供 Daemon SSE 推送给 TUI 实时渲染）。
+pub(super) fn maybe_flush_live_transcript(
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    agent_id: &str,
+    force: bool,
+) -> bool {
+    const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
+    let now = std::time::Instant::now();
+    if !force
+        && streams
+            .hybrid
+            .last_transcript_flush
+            .get(agent_id)
+            .is_some_and(|prev| now.saturating_duration_since(*prev) < FLUSH_INTERVAL)
+    {
+        return false;
+    }
+    let Some((ws, status, transcript_json)) = streams.hybrid.runs.get(agent_id).map(|h| {
+        (
+            h.workspace.clone(),
+            h.status.as_str(),
+            serde_json::to_string(&h.transcript).unwrap_or_else(|_| "[]".to_string()),
+        )
+    }) else {
+        return false;
+    };
+    let Some(database) = persistence.database() else {
+        return false;
+    };
+    streams
+        .hybrid
+        .last_transcript_flush
+        .insert(agent_id.to_string(), now);
+    database
+        .update_external_run_state(
+            &ws,
+            agent_id,
+            status,
+            None,
+            None,
+            Some(&transcript_json),
+            None,
+        )
+        .is_ok()
+}

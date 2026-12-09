@@ -271,6 +271,8 @@ pub(crate) struct HybridRuntimeStore {
     pub(crate) client_pool: pool::AcpClientPool,
     /// 外部代理进入 `Failed` 终态时的广播通道（供 `WaitMode::All` 提前唤醒）。
     pub(crate) failed_tx: Option<tokio::sync::broadcast::Sender<String>>,
+    /// 各运行中外部代理最近一次将流式 `transcript_json` 落库的时间戳（400ms 节流，供 Daemon 推送给 TUI 客户端）。
+    pub(crate) last_transcript_flush: HashMap<String, Instant>,
 }
 
 impl HybridRuntimeStore {

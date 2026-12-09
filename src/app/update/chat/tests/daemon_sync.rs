@@ -728,3 +728,54 @@ fn in_process_stream_finished_refreshes_status_immediately() {
         "进程内终态收到 usage 后应立即刷新状态栏，不拖到 on_finish_ack"
     );
 }
+
+#[test]
+fn external_agent_updated_queues_deduped_load_external_agents_effect() {
+    let mut state = ready_state("ext-live");
+    let pane = focus_pane(&state);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-ext".into());
+    state.effects.clear();
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![
+            EventEnvelope {
+                seq: 1,
+                timestamp_ms: 1_000,
+                event: DaemonEvent::ExternalAgentUpdated {
+                    parent_session_id: "sess-ext".into(),
+                    agent_id: "ext-1".into(),
+                },
+            },
+            EventEnvelope {
+                seq: 2,
+                timestamp_ms: 1_100,
+                event: DaemonEvent::ExternalAgentUpdated {
+                    parent_session_id: "sess-ext".into(),
+                    agent_id: "ext-1".into(),
+                },
+            },
+        ]),
+    ));
+
+    let load_count = state
+        .effects
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                crate::app::effects::Effect::LoadExternalAgents { pane: p, session_id }
+                    if *p == pane && session_id == "sess-ext"
+            )
+        })
+        .count();
+    assert_eq!(
+        load_count, 1,
+        "连续 ExternalAgentUpdated 应去重只入队一次 LoadExternalAgents"
+    );
+}

@@ -267,6 +267,7 @@ pub(crate) fn handle_stream_event(
     let view = handle.to_run_view();
     let target_pane = handle.parent_pane;
     let target_session = handle.parent_session.clone();
+    let _ = super::settle::maybe_flush_live_transcript(streams, persistence, agent_id, false);
     crate::app::update::apply_external_run_update(state, target_pane, &target_session, view);
     crate::app::update::request_external_cards_refresh(state, target_pane);
     true

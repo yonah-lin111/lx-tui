@@ -429,6 +429,14 @@ impl SessionCoordinator {
         });
     }
 
+    /// 广播外部 ACP Agent 状态或实时 transcript 更新（供客户端实时刷新 `External` 面板与卡片）。
+    pub fn emit_external_agent_updated(&self, parent_session_id: &str, agent_id: &str) {
+        self.inner.bus.publish(DaemonEvent::ExternalAgentUpdated {
+            parent_session_id: parent_session_id.to_string(),
+            agent_id: agent_id.to_string(),
+        });
+    }
+
     /// 挂起一条人工介入请求（沙箱审批 / `ask` 提问），返回等待回执的 `oneshot::Receiver`。
     pub fn raise_attention(
         &self,
