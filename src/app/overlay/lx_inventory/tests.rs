@@ -17,10 +17,12 @@ fn build_items_for_agents_md_preserves_global_and_project_paths() {
             AgentsMdSourceEntry {
                 path: PathBuf::from("/tmp/global/AGENTS.md"),
                 is_global: true,
+                is_empty: true,
             },
             AgentsMdSourceEntry {
                 path: cwd.join("AGENTS.override.md"),
                 is_global: false,
+                is_empty: false,
             },
         ],
     );
@@ -29,12 +31,14 @@ fn build_items_for_agents_md_preserves_global_and_project_paths() {
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].name, "AGENTS.md");
     assert_eq!(items[0].scope, "global");
+    assert_eq!(items[0].status.as_deref(), Some("empty"));
     assert_eq!(
         items[0].reveal_path,
         Some(PathBuf::from("/tmp/global/AGENTS.md"))
     );
     assert_eq!(items[1].name, "AGENTS.override.md");
     assert_eq!(items[1].scope, "project");
+    assert_eq!(items[1].status, None);
     assert_eq!(items[1].reveal_path, Some(cwd.join("AGENTS.override.md")));
 }
 

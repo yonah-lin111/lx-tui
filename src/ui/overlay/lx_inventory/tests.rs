@@ -51,8 +51,16 @@ fn renders_title_with_pane_badge_items_and_english_footer() {
     assert!(joined.contains("MCP Servers [T1 P2]"), "{joined}");
     assert!(joined.contains("context7 [user]"), "{joined}");
     assert!(joined.contains("ready (3 tools)"), "{joined}");
+    assert!(
+        joined.contains("└─ ~/.lx-t-dev/config/mcp.json"),
+        "{joined}"
+    );
     assert!(joined.contains("broken [project]"), "{joined}");
     assert!(joined.contains("error: timeout"), "{joined}");
+    assert!(
+        joined.contains("└─ ~/.lx-t-dev/config/mcp/projects/repo.json"),
+        "{joined}"
+    );
     assert!(joined.contains(text::LX_INVENTORY_FOOTER), "{joined}");
 }
 

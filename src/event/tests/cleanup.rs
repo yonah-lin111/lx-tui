@@ -789,6 +789,7 @@ async fn user_shell_terminal_clears_process_snapshot_and_retain_workspaces_prune
         vec![crate::app::state::AgentsMdSourceEntry {
             path: open_ws.join("AGENTS.md"),
             is_global: false,
+            is_empty: false,
         }],
     );
     state.agents_md_sources.insert(
@@ -796,6 +797,7 @@ async fn user_shell_terminal_clears_process_snapshot_and_retain_workspaces_prune
         vec![crate::app::state::AgentsMdSourceEntry {
             path: closed_ws.join("AGENTS.md"),
             is_global: false,
+            is_empty: false,
         }],
     );
     state

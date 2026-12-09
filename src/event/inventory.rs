@@ -814,17 +814,25 @@ pub(crate) fn refresh_agents_md(state: &mut AppState, persistence: &Persistence)
             trusted,
         );
         let count = loaded.active_count();
-        let mut sources = Vec::with_capacity(count);
+        let mut sources = Vec::with_capacity(count.saturating_add(1));
         if let Some(path) = loaded.global_source {
             sources.push(crate::app::state::AgentsMdSourceEntry {
                 path,
                 is_global: true,
+                is_empty: false,
+            });
+        } else if let Some(path) = loaded.global_file_path {
+            sources.push(crate::app::state::AgentsMdSourceEntry {
+                path,
+                is_global: true,
+                is_empty: true,
             });
         }
         for path in loaded.project_sources {
             sources.push(crate::app::state::AgentsMdSourceEntry {
                 path,
                 is_global: false,
+                is_empty: false,
             });
         }
         state

@@ -289,7 +289,7 @@ fn render_item(frame: &mut Frame<'_>, area: Rect, y: u16, item: &LxInventoryItem
         Rect::new(area.x, y, area.width, 1),
     );
 
-    let indent = "  ";
+    let indent = if width > 6 { "  └─ " } else { "  " };
     let detail_budget = width.saturating_sub(indent.width()).max(1);
     let clean_detail = sanitize_line(&item.detail);
     let clipped_detail = if item.reveal_path.is_some() {
@@ -299,7 +299,7 @@ fn render_item(frame: &mut Frame<'_>, area: Rect, y: u16, item: &LxInventoryItem
     };
     let pad2 = width.saturating_sub(indent.width() + clipped_detail.width());
     let line2_spans = vec![
-        Span::styled(indent, Style::default().patch(highlight)),
+        Span::styled(indent, style::muted().patch(highlight)),
         Span::styled(clipped_detail, style::muted().patch(highlight)),
         Span::styled(" ".repeat(pad2), Style::default().patch(highlight)),
     ];

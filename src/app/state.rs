@@ -98,11 +98,12 @@ pub use workspace_history::{
     WorkspaceHistoryEntry, WorkspaceHistoryPanel, WorkspaceHistoryRow, WorkspaceMode,
 };
 
-/// 生效 AGENTS.md 文件来源条目（缓存路径与作用域，供首页资源弹窗展示与定位）。
+/// AGENTS.md 文件来源条目（缓存路径、作用域与是否为空文件，供首页资源弹窗展示与定位）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentsMdSourceEntry {
     pub path: PathBuf,
     pub is_global: bool,
+    pub is_empty: bool,
 }
 
 /// 跨工作区打开 Todo 绑定 Prompt 页的待执行目标：工作区切换后树尚未载入时先登记，

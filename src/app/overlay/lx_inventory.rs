@@ -233,7 +233,7 @@ pub fn build_lx_inventory_items(
                     LxInventoryItem {
                         name,
                         scope,
-                        status: None,
+                        status: entry.is_empty.then(|| "empty".to_string()),
                         is_error: false,
                         detail,
                         reveal_path,

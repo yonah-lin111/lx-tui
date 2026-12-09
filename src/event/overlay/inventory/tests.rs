@@ -72,6 +72,7 @@ fn home_inventory_click_opens_respective_modal_for_agents_md_mcp_and_skills() {
         vec![AgentsMdSourceEntry {
             path: root.join("AGENTS.md"),
             is_global: false,
+            is_empty: false,
         }],
     );
     state.mcp_catalog.insert(

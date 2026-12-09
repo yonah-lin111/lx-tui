@@ -135,11 +135,20 @@ fn refresh_agents_md_updates_count_when_workspace_becomes_trusted() {
         "授予信任后项目级非空 AGENTS.md 应计入"
     );
     let sources = &state.agents_md_sources[&Some(dir.clone())];
-    assert_eq!(sources.len(), trusted_count);
+    assert!(
+        sources.len() >= trusted_count,
+        "agents_md_sources 至少包含生效项及可选空全局文件: {sources:?}"
+    );
     assert!(
         sources
             .iter()
-            .any(|entry| !entry.is_global && entry.path.ends_with("AGENTS.md")),
+            .any(|entry| entry.is_global && entry.path.ends_with("AGENTS.md")),
+        "global AGENTS.md path must always be recorded for modal reveal: {sources:?}"
+    );
+    assert!(
+        sources
+            .iter()
+            .any(|entry| !entry.is_global && !entry.is_empty && entry.path.ends_with("AGENTS.md")),
         "trusted project AGENTS.md path must be recorded: {sources:?}"
     );
 
