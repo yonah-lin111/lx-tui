@@ -64,13 +64,36 @@ fn nodes(view: &AskDetailView) -> Vec<Node> {
         .collect()
 }
 
+/// 未结算但已失败/中断时的单行错误节点（绝不暴露裸 JSON）。
+fn fallback_error_nodes(call: &ToolCallView) -> Option<Vec<Node>> {
+    if matches!(
+        call.status,
+        ToolStatus::InputStreaming | ToolStatus::Pending | ToolStatus::Running
+    ) {
+        return None;
+    }
+    let err = call
+        .error
+        .as_deref()
+        .map(|s| single_line(s, 140))
+        .filter(|s| !s.is_empty())?;
+    let item_style = match call.status {
+        ToolStatus::Failed => style::agent_fail(),
+        _ => style::agent_step_detail(),
+    };
+    Some(vec![Node::text(err, item_style)])
+}
+
 /// 卡片占用的渲染行数；与 [`draw`] 严格相等。
 pub(super) fn rows(call: &ToolCallView, width: u16, _expanded: bool) -> usize {
     if width == 0 {
         return 0;
     }
     let Some(ToolDetailView::Ask(view)) = call.detail.as_deref() else {
-        return title_rows();
+        let extra = fallback_error_nodes(call)
+            .map(|items| tree::layout(&[Section::fixed(items)], width).rows.len())
+            .unwrap_or(0);
+        return title_rows() + extra;
     };
     title_rows()
         + tree::layout(&[Section::fixed(nodes(view))], width)
@@ -126,6 +149,15 @@ pub(super) fn draw(
     }
     *row_index += 1;
     let Some(view) = view else {
+        if let Some(items) = fallback_error_nodes(call) {
+            tree::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                &tree::layout(&[Section::fixed(items)], width).rows,
+            );
+        }
         return;
     };
     tree::draw(
@@ -261,6 +293,28 @@ mod tests {
         assert!(
             text.contains("waiting for you"),
             "运行中必须等待作答：{text:?}"
+        );
+    }
+
+    #[test]
+    fn failed_without_detail_renders_error_line_and_is_not_expandable() {
+        let mut call = ask();
+        call.status = ToolStatus::Failed;
+        call.detail = None;
+        call.error = Some("ask requires between 1 and 3 questions".into());
+        assert_eq!(
+            rows(&call, 60, false),
+            2,
+            "失败无 detail 时应渲染标题 + 错误行"
+        );
+        let text = flat(&call, 60, false);
+        assert!(
+            text.contains("ask requires between 1 and 3 questions"),
+            "失败原因必须展示在卡片内：{text:?}"
+        );
+        assert!(!super::super::has_expandable_content(&call, 60));
+        assert!(
+            super::super::card_regions(&call, 60, super::super::Folds::default(), 2).is_empty()
         );
     }
 

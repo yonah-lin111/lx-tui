@@ -71,13 +71,15 @@
 | `src/event/chat/hybrid/wait.rs` | 573 | +70 | `WaitMode::All` 单目标 `failed` 早唤醒、接入 `streams.subscribe_user_stop()`、保留 `sleep_with_pause`（~643 行 ≤ 1000） |
 | `src/event/chat/subagent/mod.rs` | 981 | +8 | 在 `Effect::DrainSubagentReports` 与主会话回 Idle 时联动检查 `hybrid::settle::drain_external_reports`（~989 行 ≤ 1000） |
 | `src/event/chat/subagent/settle.rs` | 835 | +25 | `collect_still_running_siblings` 同步追加同父会话仍在运行的外部代理清单（~860 行 ≤ 1000） |
-| `src/chat/hybrid/outcome.rs` & `schema.rs` | 469 / 169 | +25 / +20 | 更新 `Spawned`/`InputSent` 提示词与 `hybrid_agent` schema 描述（告知可暂停等待自动唤醒，仅强同步用 `wait`） |
-| `src/chat/prompt.rs` | ~660 | +12 | 主系统提示中同步补充外部代理同样支持结束本轮暂停等待异步唤醒的指引（必要时递增 `PROMPT_VERSION` 并同步测试） |
+| `src/chat/hybrid/outcome.rs` & `schema.rs` & `parse.rs` | 469 / 169 | +25 / +25 | 更新 `Spawned`/`InputSent` 提示词与 `hybrid_agent` schema 描述（支持异步唤醒与 `send.interrupt` 参数） |
+| `src/event/chat/hybrid/sync.rs` *(新增拆分)* | 0 | ~446 | 从 `stream.rs` 拆出会话加载同步（`daemon.enabled \|\| daemon.connected` 守卫）、停止/取消与空闲 LRU/TTL 回收 |
+| `src/daemon/coordinator/engine/hybrid_attention.rs` *(新增)* | 0 | ~293 | Daemon 无头模式 `PermissionAsked`/`ElicitationAsked` 桥接，杜绝死锁 |
+| `src/daemon/coordinator/engine/pane_lifecycle.rs` *(新增)* | 0 | ~92 | 后台任务存在时虚拟窗格保活与跨工作区回收 |
 | `src/chat/tools/read_version.rs` | 237 | +95 | `ReadRegistry` 增加 `known_paths`（记录 `@` 附件 / `search` 命中 / `/resume` 历史已接触路径）及 `allow_edit_or_known_write` 分层校验方法（~332 行 ≤ 1000） |
 | `src/chat/tools/write.rs` | 190 | +45 | 对已存在文件改走智能识别（0 字节空文件直接放行，其余走 `check_write_eligibility`）；新增 mis-dispatched `path:1-20` 选择器防护（~235 行 ≤ 1000） |
 | `src/chat/tools/edit.rs` & `edit/replace.rs` | 714 / 412 | +10 / +10 | 将硬性 `require_read_version` 替换为 `check_optional_read_version`（仅当 `ReadRegistry` 已有记录或显式传入 `read_version` 时防外部篡改） |
 | `src/chat/tools/search.rs` & `agent_loop/executor.rs` | 398 / 450 | +18 / +22 | `search` 成功命中文件自动登记为 `known_paths`；`AgentTools` 初始化与回合准备时将用户 `@` 附件与已加载历史读写/`@` 路径注入 `ReadRegistry` |
-| `src/event/chat/stream_start.rs` & `db/service/chat_load.rs` | 847 / 366 | +20 / +25 | 启动流及 `/resume` 加载会话时将历史消息的 `read`/`edit`/`write`/`search` 与 `attachments` 路径种子写入 `read_registry(&session_id)` |
+| `src/event/chat/stream_start.rs` | 847 | +59 | 启动流及 `/resume` 续轮时通过 `seed_known_paths_from_history` 将历史消息的 `read`/`edit`/`write`/`search` 与 `attachments` 路径种子写入 `read_registry(&session_id)` |
 | `src/ui/main_content/lx/history/tool.rs` | 936 | +22 | 补齐 `None if call.name == "update_plan"`、`None if call.name == "ask"` 以及 `InputStreaming` 期间 `web_search`/`subagent`/`hybrid_agent` 的路由分派（~958 行 ≤ 1000） |
 | `src/ui/main_content/lx/history/tool/plan.rs` | 678 | +35 | `status_of` 在 `InputStreaming\|Pending\|Running` 返回 `text::tool_status_label(call.status)`；`rows`/`draw`/`draw_body` 在无 `detail` 等待期只绘标题等待态、不绘裸 JSON（~713 行 ≤ 1000） |
 | `src/ui/main_content/lx/history/tool/group.rs` & `file_summary.rs` | 744 / 915 | +25 / +12 | 快照组与 `file_summary::other_param_nodes` 对 `update_plan`/`ask`/`InputStreaming` 屏蔽 `compact_arguments_fallback` 裸 JSON（~769 / ~927 行 ≤ 1000） |
@@ -178,7 +180,7 @@ pub struct ReadRegistry {
 ```
 新增核心方法：
 1. `ReadRegistry::mark_known(&self, canonical_key: &str)`：供 `search` 命中文件、`@` 附件注入、`/resume` 历史种子调用。
-2. `ReadRegistry::seed_historical_read_or_known(&self, canonical_key: &str, path: &str, current: Option<&RawImage>)`：`/resume` 或新建 turn 加载历史消息时调用——对历史 `read`/`edit`/`write` 工具路径，若磁盘文件当前可读则可直接登记或标为 `known_paths`（避免跨重启后旧版本误卡死或被迫重读）。
+2. `ReadRegistry::seed_known_path(&self, cwd: &Path, raw_or_abs: &str)`：`/resume` 或新建 turn 加载历史消息时调用——对历史 `read`/`edit`/`write`/`search` 工具路径与 `@` 附件路径标为 `known_paths`（避免跨重启后旧版本误卡死或被迫重读）。
 3. `require_read_version_if_tracked(registry, key, display_path, current) -> Result<Option<String>, ToolFailure>`：
    - 供 **`edit` / `apply_patch`** 使用：
    - 若 `registry.views_for(key)` 为 `None` → 返回 `Ok(None)`（**放行，不拦截未读编辑**）；
@@ -253,10 +255,9 @@ pub struct ReadRegistry {
    - `snapshot_header`（或 `group_header` 的 `GroupMode::Snapshot`）：当 `latest`（最后一个 `update_plan`）处于 `InputStreaming | Pending | Running` 时，除了 `· N updates` 之外追加 `· receiving input` / `· pending` / `· running`；`draw_body_animated` 在 `latest.name == "update_plan"` 且无 `detail` 时调用 `plan::draw_body`（不再落回 `file_summary::draw_body` 吐裸 JSON）。
 
 4. **`src/ui/main_content/lx/history/tool/file_summary.rs` 屏蔽流式工具裸 JSON**：
-   - 在 `other_param_nodes`（`L641-716`）中：
-     - 显式拦截 `call.name == "update_plan"`、`call.name == crate::chat::tools::ask::ASK_TOOL`、`call.name == crate::chat::tools::WEB_SEARCH_TOOL`、`call.name == crate::chat::hybrid::HYBRID_TOOL_NAME` 及 `crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&call.name.as_str())`：**绝不调用 `compact_arguments_fallback(&call.arguments_json, ...)`**；
-     - 在 `InputStreaming` 阶段直接返回 `fallback_node(call)`（显示 `└─ receiving input` 或仅标题等待态，具体由 `header` 状态决定，避免把 `{"query":"...` / `{"role":"...` 半截 JSON 露给用户）；
-     - 同步检查 `header.rs::verb` 确保 `web_search` / `spawn_agent` / `hybrid_agent` 在 `detail == None` 的 `InputStreaming` 阶段也能映射出正确人类可读动词（`Web search`、`Spawn agent`、`Hybrid agent` 等）而不是裸工具名。
+   - 在 `other_param_nodes` 中通过 `suppresses_raw_json_fallback` 显式拦截 `update_plan`、`ask`、`web_search`、`hybrid_agent`、`SUBAGENT_TOOL_NAMES` 及 MCP/Resource 工具（`crate::mcp::is_mcp_or_resource_tool`）：**绝不调用 `compact_arguments_fallback(&call.arguments_json, ...)`**；
+   - 在 `InputStreaming` 阶段改为返回 `fallback_node(call).or_else(|| cancelled_node(call))`，避免把半截 JSON 露给用户；
+   - `ask.rs` 对 `detail: None` 且失败/中断的场景同样通过 `fallback_error_nodes` 展示 `call.error`；`tool.rs` 在 `has_expandable_content_with_group` 与 `card_regions_with_group` 中对 `detail: None` 的 `update_plan`/`ask` 直接早退。
 
 ---
 
@@ -373,9 +374,23 @@ LLM Stream (ChatDelta::Usage)
 
 ## 8. 规范与文档同步
 
-1. 更新 `docs/standards/lx-message-block-display.md`：
-   - §5.7 `update_plan` 补充运行/等待态展示规范（`■ Plan · receiving input` / `pending` / `running`，无裸 JSON 树体）；
-   - §5.8 `ask` 确认运行时仅显示 `■ Ask · waiting for you`。
-2. 更新 `docs/standards/tui-design-requirements.md`（若提及状态栏上下文降级格式，同步补充无 `context_limit` 时仅显示绝对 token 数）。
-3. 严禁修改数据库 `SCHEMA_VERSION`（四项改造均无需新增或修改表结构）。
-4. 全部生产代码单文件严格 ≤ 1000 行，测试跟随对应子模块拆分（单测试文件 ≤ 1500 行），零 `unwrap()`/`expect()`，模型提示词与用户可见文案全英文。
+1. 已更新 `docs/standards/lx-message-block-display.md`：补充 `update_plan` / `ask` 等待态与流式裸 JSON 屏蔽约束。
+2. 严禁修改数据库 `SCHEMA_VERSION`（全部改造均无需新增或修改表结构）。
+3. 全部生产代码单文件严格 ≤ 1000 行，测试跟随对应子模块拆分（单测试文件 ≤ 1500 行），零 `unwrap()`/`expect()`，模型提示词与用户可见文案全英文。
+4. 写守卫低风险边界说明（设计权衡内预期行为）：`seed_known_paths_from_history` 使用当前轮 `cwd` 解析历史相对路径；`write` 对外部截断为 0 字节的空文件直接放行；`looks_like_read_line_selector` 对不存在且形如 `name:<digits>` 的新建路径给出防误触拦截。
+
+---
+
+## 9. 后续演进与 Review 架构加固（Daemon 隔离、`external` 运行中注入与实时同步）
+
+1. **Daemon 附件透传与多工作区隔离**：
+   - `StartTurnRequest` 新增 `#[serde(default)] pub attachments: Vec<MessageAttachmentInput>`，`DaemonBridge::pump_effects` 不再因存在附件退回本地进程（消除 `lx-chat` ↔ `daemon` 进程分裂）；
+   - `app::update::chat::try_send_with_prebuilt_attachments` 支持「空文本 + 非空附件」直接提交并复用客户端已准备附件；
+   - `allocate_virtual_pane` 按 `req.env.workspace` 分配独立 `Workspace` 防止多工作区互覆 `cwd`；`engine/pane_lifecycle.rs` 在会话存在运行中 `subagent`/`external` 或待交付汇报时保留虚拟窗格与 `session_panes` 映射（保证后台自动唤醒与 SSE 镜像），彻底空闲后跨工作区精确回收避免泄漏。
+2. **`external` 运行中提示词注入（排队续跑与 `interrupt` 打断改向）**：
+   - `hybrid_agent(action="send")` 新增 `interrupt: bool`（默认 `false`）：`Running` 状态下 `interrupt == false` 写入 `ExternalRunHandle.queued_messages`（上限 16）并在本轮结束后自动续跑；`interrupt == true` 取消当前轮次与审批/提问、清空队列并立即改向；
+   - `lifecycle::interrupt` 显式清空 `queued_messages`；运行中轮次失败时将丢弃队列条数记录进 transcript Notice。
+3. **Daemon 外部交互桥接与实时流式同步**：
+   - `engine/hybrid_attention.rs` 截获 Daemon 无头模式下的 `AcpEvent::PermissionAsked` 与 `ElicitationAsked`，优先按沙箱策略裁决、需人工确认且父会话活跃时经 `coordinator.raise_attention` 广播到客户端，父会话空闲或不可表示时安全回绝并写 Notice，彻底杜绝死锁；
+   - `settle::maybe_flush_live_transcript` 对运行中 `transcript_json` 按 400ms 节流落库，`engine.rs` 在落库、`ProcessExited`、生命周期变更及变更型 `HybridAgent` 工具操作时广播 `DaemonEvent::ExternalAgentUpdated`，TUI 客户端去重入队 `Effect::LoadExternalAgents` 实时刷新面板与卡片，并在句柄结束/退出时清理 `last_transcript_flush`；
+   - `DaemonUiState.enabled` 配合 `connected` 防止 TUI 启动初期或 SSE 断线重连期间误将 Daemon 运行中 `external` 标为 `interrupted`；Daemon 启动阶段调用 `Database::recover_all_stale_external_runs` 统一收口上次异常退出残留。

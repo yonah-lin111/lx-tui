@@ -447,6 +447,7 @@ fn suppresses_raw_json_fallback(name: &str) -> bool {
         || name == crate::chat::tools::WEB_SEARCH_TOOL
         || name == crate::chat::hybrid::HYBRID_TOOL_NAME
         || crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&name)
+        || crate::mcp::is_mcp_or_resource_tool(name)
 }
 
 /// 通用兜底工具紧凑单行参数（忽略空字符串和空对象 `{}`）。

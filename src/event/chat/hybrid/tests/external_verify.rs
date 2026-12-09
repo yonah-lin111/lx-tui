@@ -606,3 +606,132 @@ async fn v14_daemon_connected_client_load_external_agents_does_not_interrupt_liv
 
     shutdown_all_for_exit(&mut daemon_streams, None).await;
 }
+
+/// V15：
+/// 1. `lifecycle::interrupt` 必须清空 `queued_messages`；
+/// 2. 启用 Daemon 桥接但 SSE 暂未连上（`enabled=true, connected=false`）时不得误中断运行中 external；
+/// 3. `Database::recover_all_stale_external_runs` 在 Daemon 启动恢复时可将遗留 `running` 统一收口为 `interrupted`。
+#[tokio::test]
+async fn v15_interrupt_clears_queue_and_daemon_enabled_guard_with_startup_recovery() {
+    let fixture = HybridFixture::new("v15-interrupt-queue-and-recovery");
+    let (mut state, key, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    let spawned = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Queue clear worker".into(),
+            task: "hold".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn hold");
+    let HybridOutcome::Spawned { agent_id, .. } = spawned else {
+        panic!("expected Spawned");
+    };
+
+    // 1. 运行中入队一条 follow-up，然后显式 interrupt：队列必须被清空。
+    let _ = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Send {
+            target: agent_id.clone(),
+            message: "stale queued step".into(),
+            interrupt: false,
+        },
+    )
+    .await
+    .expect("queue follow-up");
+    assert_eq!(
+        streams
+            .hybrid
+            .runs
+            .get(&agent_id)
+            .expect("handle")
+            .queued_messages
+            .len(),
+        1
+    );
+
+    let _ = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Interrupt {
+            target: agent_id.clone(),
+        },
+    )
+    .await
+    .expect("interrupt");
+    assert!(
+        streams
+            .hybrid
+            .runs
+            .get(&agent_id)
+            .expect("handle")
+            .queued_messages
+            .is_empty(),
+        "interrupt 后 queued_messages 必须清空，防止后续 send 完成后意外执行旧队列"
+    );
+
+    // 2. 模拟 TUI 客户端启用了 Daemon 桥接但 SSE 短暂断线（enabled=true, connected=false）。
+    let db = persistence.database().expect("db");
+    db.update_external_run_state(
+        fixture.workspace(),
+        &agent_id,
+        "running",
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("set running");
+    let mut client_state = AppState::demo_lx();
+    client_state.daemon.enabled = true;
+    client_state.daemon.connected = false;
+    client_state.active_workspace_mut().cwd = Some(fixture.workspace().to_path_buf());
+    let client_pane = client_state.active_tab().layout.focus();
+    {
+        let target = client_state.pane_mut_anywhere(client_pane).expect("pane");
+        target.lx.entry = LxEntry::Hybrid;
+        target.lx.chat.session_id = Some(key.session.clone());
+    }
+    let mut client_streams = ChatStreams::default();
+    assert!(handle_load_external_agents(
+        &mut client_state,
+        &mut client_streams,
+        &persistence,
+        client_pane,
+        &key.session,
+    ));
+    let still_running = db
+        .get_external_run(fixture.workspace(), &key.session, &agent_id)
+        .expect("query")
+        .expect("record");
+    assert_eq!(
+        still_running.status, "running",
+        "daemon.enabled == true 时即使 SSE 短暂断线也不得误恢复"
+    );
+
+    // 3. Daemon 重启时全库恢复将遗留 running 统一标为 interrupted。
+    let recovered = db.recover_all_stale_external_runs().expect("recover all");
+    assert!(recovered >= 1);
+    let after = db
+        .get_external_run(fixture.workspace(), &key.session, &agent_id)
+        .expect("query")
+        .expect("record");
+    assert_eq!(after.status, "interrupted");
+
+    shutdown_all_for_exit(&mut streams, None).await;
+}

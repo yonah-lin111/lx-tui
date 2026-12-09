@@ -36,7 +36,7 @@
 
 ### 1.3 Phase 1 单元测试与验证
 - [x] 更新 `src/ui/main_content/lx/status/tests.rs`：`context_without_usage_is_hidden_entirely` 区分「无用量隐藏」与「有 `input_tokens` 但无 `context_limit` 时展示精确 token 数」。
-- [x] 新增回归测试（`src/app/update/chat/tests/usage.rs` 与 `src/daemon/` 相关测试）：
+- [x] 新增回归测试（`src/app/update/chat/tests/daemon_sync.rs` 与 `src/daemon/` 相关测试）：
   - 首轮 QA 在 Daemon 模式下收到 `ContextUsageUpdated` 后状态栏立即显示 `input_tokens` 与百分比，且多步工具循环期间按最新步骤刷新；
   - `SessionExecutionSettled` 即使随后 `LoadChatSession` 因 `is_busy()` 被跳过，仍正确保留并展示上下文统计；
   - 进程内 `on_stream_finished` 立即刷新 `status.input_tokens`。
@@ -94,9 +94,9 @@
 
 ### 3.3 智能来源注入（`search`、`@` 附件、`/resume` 历史）与提示词更新
 - [x] 修改 `src/chat/tools/search.rs`：搜索命中文件时对有效 `ctx.reads` 调用 `mark_known`。
-- [x] 修改 `src/event/chat/stream_start.rs` 与 `src/db/service/chat_load.rs`（可通过公共辅助函数放在 `read_version.rs` 或 `event/chat/` 子模块）：
+- [x] 修改 `src/event/chat/stream_start.rs`（`seed_known_paths_from_history`）：
   - 会话启动/加载时将消息历史中 `@` 文件附件（`attachments`）与已完成 `read` / `edit` / `apply_patch` / `write` / `search` 涉及的路径种子注入 `read_registry(&session_id)`。
-- [x] 修改 `src/chat/tools/schema.rs` 与 `src/chat/prompt.rs`：同步更新英文工具描述与系统提示，消除「所有已有文件必须先 `read`」的过时硬性表述。
+- [x] 修改 `src/chat/tools/schema.rs`：同步更新英文工具描述，消除「所有已有文件必须先 `read`」的过时硬性表述。
 
 ### 3.4 Phase 3 单元测试与验证
 - [x] 扩充 `src/chat/tools/read_version/tests.rs`、`src/chat/tools/edit/replace/tests.rs` 与 `src/chat/tools/tests/`：
@@ -129,8 +129,8 @@
   - `WaitMode::All` 启动前与等待循环中检测到任一目标进入 `Failed` 终态时立即提前唤醒并返回各目标实时状态；
   - 接入 `streams.subscribe_user_stop()`，用户主动停止的目标立即移出 `active` 并按 `WaitMode` 结算；
   - 保留 `sleep_with_pause` 暂停倒计时机制。
-- [x] 修改 `src/chat/hybrid/outcome.rs`、`src/chat/hybrid/schema.rs`、`src/chat/prompt.rs`：
-  - 更新 `Spawned`/`InputSent` 输出提示、tool description 与系统提示（全英文），引导主 Agent 派发外部代理后可暂停等待自动唤醒，仅强同步时才用 `wait`。
+- [x] 修改 `src/chat/hybrid/outcome.rs`、`src/chat/hybrid/schema.rs`、`src/chat/hybrid/parse.rs`：
+  - 更新 `Spawned`/`InputSent` 输出提示、tool description（全英文），引导主 Agent 派发外部代理后可暂停等待自动唤醒，仅强同步时才用 `wait`，并新增 `send.interrupt` 参数。
 
 ### 4.3 Phase 4 单元测试与验证
 - [x] 新增/补充测试（`src/event/chat/hybrid/tests/` 或既有测试模块）：
@@ -151,3 +151,22 @@
   - `cargo clippy --all-targets -- -D warnings`
   - `cargo test`（优先受影响模块定向测试，确认无回退后再跑全量）
 - [x] 回填本目录 `design.md` / `task.md` 完成状态并给出用户 `cargo run` 手动验证要点。
+
+---
+
+## Phase 6：后续特性增强与 Code Review（`review.md` P0–P3）全量修复
+
+### 6.1 Daemon 附件透传、多工作区隔离与虚拟窗格保活回收
+- [x] `StartTurnRequest.attachments` 透传与 `try_send_with_prebuilt_attachments`（支持空文本 + 非空附件直接走 Daemon，消除进程分裂）；
+- [x] `allocate_virtual_pane` 按 `req.env.workspace` 分配独立 `Workspace`；新增 `src/daemon/coordinator/engine/pane_lifecycle.rs`，后台存在活跃 `subagent`/`external` 时保活虚拟窗格与 `session_panes`，彻底空闲后跨工作区回收。
+
+### 6.2 `external` 运行中提示词注入、Daemon 交互桥接与实时流式同步
+- [x] `hybrid_agent(action="send")` 支持 `interrupt: false` FIFO 排队续跑与 `interrupt: true` 打断改向；`lifecycle::interrupt` 清空 `queued_messages`；失败轮次写入队列丢弃提示；
+- [x] 新增 `src/daemon/coordinator/engine/hybrid_attention.rs`，桥接 Daemon 无头模式下 `PermissionAsked`/`ElicitationAsked` 审批与提问，杜绝死锁；
+- [x] `settle::maybe_flush_live_transcript` 400ms 节流落库 + `DaemonEvent::ExternalAgentUpdated` 覆盖全生命周期（含 `ProcessExited` 与变更型 `HybridAgent` 操作）+ `last_transcript_flush` 回收；
+- [x] 拆分 `src/event/chat/hybrid/sync.rs` 将 `stream.rs` 降至 583 行；客户端以 `state.daemon.enabled || state.daemon.connected` 防误恢复，Daemon 启动调 `Database::recover_all_stale_external_runs`；
+- [x] `wait.rs` 处理广播 `Lagged`/`Closed` 防空转；`settle.rs` 仅在 DB 批次提交成功后标记 `wait_result_delivered = true`。
+
+### 6.3 UI 富卡片与文档收口
+- [x] `file_summary.rs::suppresses_raw_json_fallback` 纳入 MCP/Resource 工具；`ask.rs` 补齐 `detail: None` 失败错误行；`tool.rs` 对无 `detail` 的 `update_plan`/`ask` 点击面早退；
+- [x] 编写 `review.md` 并同步更新 `design.md`、`task.md`、`verification.md`。

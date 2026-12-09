@@ -204,6 +204,8 @@ pub(crate) fn wait(
 
         let sleep = sleep_with_pause(timeout, paused_rxs);
         tokio::pin!(sleep);
+        let mut failed_open = mode == WaitMode::All;
+        let mut user_stops_open = true;
         loop {
             tokio::select! {
                 biased;
@@ -217,16 +219,39 @@ pub(crate) fn wait(
                     let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
                     return;
                 }
-                Ok(failed_id) = failed_rx.recv(), if mode == WaitMode::All => {
-                    if watched_targets.contains(&failed_id) {
-                        let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
-                        return;
+                res = failed_rx.recv(), if failed_open => {
+                    match res {
+                        Ok(failed_id) => {
+                            if watched_targets.contains(&failed_id) {
+                                let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
+                                return;
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            // 滞后可能已错过某目标失败事件，唤醒主循环重检当前状态。
+                            let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
+                            return;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            failed_open = false;
+                        }
                     }
                 }
-                Ok(stopped_id) = user_stops.recv() => {
-                    if active.remove(&stopped_id) && (mode == WaitMode::Any || active.is_empty()) {
-                        let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
-                        return;
+                res = user_stops.recv(), if user_stops_open => {
+                    match res {
+                        Ok(stopped_id) => {
+                            if active.remove(&stopped_id) && (mode == WaitMode::Any || active.is_empty()) {
+                                let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
+                                return;
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            let _ = sender.send(AppEvent::HybridAcp(HybridAcpEvent::WaitReady { wait_id }));
+                            return;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            user_stops_open = false;
+                        }
                     }
                 }
                 joined = watchers.join_next() => {

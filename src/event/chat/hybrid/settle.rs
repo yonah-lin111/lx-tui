@@ -80,15 +80,7 @@ pub(crate) fn drain_external_reports(
         return false;
     }
 
-    // 先标记已交付并清理未交付集合，确保即使重复触发或随后再调 `wait` 也不会重复投递。
     let delivered_ids: Vec<String> = pending.iter().map(|item| item.agent_id.clone()).collect();
-    for id in &delivered_ids {
-        if let Some(handle) = streams.hybrid.runs.get_mut(id) {
-            handle.wait_result_delivered = true;
-        }
-        streams.hybrid.undelivered_terminal_runs.remove(id);
-    }
-    mark_ui_delivered(state, &session_id, &delivered_ids);
 
     let now = now_ms();
     let mut envelope = format!(
@@ -151,6 +143,14 @@ pub(crate) fn drain_external_reports(
             return false;
         }
     };
+    // 仅在 DB 汇报批次提交成功后才标记已交付，避免写库失败时汇报永久丢失。
+    for id in &delivered_ids {
+        if let Some(handle) = streams.hybrid.runs.get_mut(id) {
+            handle.wait_result_delivered = true;
+        }
+        streams.hybrid.undelivered_terminal_runs.remove(id);
+    }
+    mark_ui_delivered(state, &session_id, &delivered_ids);
     update::on_report_batch_committed(state, pane, &committed, envelope, reports)
 }
 
@@ -342,7 +342,7 @@ fn mark_ui_delivered(state: &mut AppState, session_id: &str, delivered_ids: &[St
 }
 
 /// 节流将运行中外部代理的最新 `transcript_json` 刷新到 SQLite（供 Daemon SSE 推送给 TUI 实时渲染）。
-pub(super) fn maybe_flush_live_transcript(
+pub(crate) fn maybe_flush_live_transcript(
     streams: &mut ChatStreams,
     persistence: &Persistence,
     agent_id: &str,

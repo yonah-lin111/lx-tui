@@ -225,6 +225,24 @@ pub use web_report::on_web_report_finished;
 ///
 /// 返回是否产生状态变化。DB ack 成功后才清草稿；失败保留草稿可重试。
 pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
+    try_send_internal(state, pane, None)
+}
+
+/// 供共享 Daemon 无头引擎使用：携带客户端已准备好的附件列表提交本轮对话，
+/// 允许「空文本 + 非空附件」直接发送且复用客户端附件。
+pub(crate) fn try_send_with_prebuilt_attachments(
+    state: &mut AppState,
+    pane: PaneId,
+    prebuilt: Vec<crate::db::chat::MessageAttachmentInput>,
+) -> bool {
+    try_send_internal(state, pane, (!prebuilt.is_empty()).then_some(prebuilt))
+}
+
+fn try_send_internal(
+    state: &mut AppState,
+    pane: PaneId,
+    prebuilt_attachments: Option<Vec<crate::db::chat::MessageAttachmentInput>>,
+) -> bool {
     // shell 分派必须早于入口/模型/busy 检查：本地命令不需要模型，模型忙时照常执行。
     if user_shell::try_submit_user_shell(state, pane) {
         return true;
@@ -309,7 +327,8 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
         );
         return true;
     }
-    if draft.is_empty() || busy {
+    let has_prebuilt_attachments = prebuilt_attachments.is_some();
+    if (draft.is_empty() && !has_prebuilt_attachments) || busy {
         // 流中 Enter 不入队、不造消息。
         return false;
     }
@@ -346,40 +365,17 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
         );
         return true;
     };
-    let fallback_root = state.workspace_cwd_for_pane(pane);
-    let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
-        .or_else(|| fallback_root.clone())
-        .unwrap_or_else(|| workspace.clone());
-    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback_and_spans(
-        &reference_root,
-        fallback_root.as_deref().or(Some(workspace.as_path())),
+    let Some(attachments) = daemon::resolve_turn_attachments(
+        state,
+        pane,
+        &workspace,
         &draft,
-        &[],
         &mention_ranges,
-    ) {
-        Ok(prepared) => prepared,
-        Err(err) => {
-            let msg = crate::ui::text::chat::image_error_message(&err);
-            show_lx_hint(state, pane, InputHintLevel::Warning, msg);
-            return true;
-        }
-    };
-    if !prepared.model_images.is_empty() && !frozen.supports_image_input {
-        let msg = crate::ui::text::chat::image_error_message(
-            &crate::platform::ImagePrepareError::ImageUnsupportedByModel,
-        );
-        show_lx_hint(state, pane, InputHintLevel::Warning, msg);
+        &frozen,
+        prebuilt_attachments,
+    ) else {
         return true;
-    }
-    if let Some(notice) = prepared.skill_notices.first() {
-        let message = match notice {
-            crate::chat::prepare::SkillNotice::Truncated { name } => text::skills::truncated(name),
-            crate::chat::prepare::SkillNotice::LoadFailed { name, reason } => {
-                text::skills::read_failed(name, reason)
-            }
-        };
-        show_lx_hint(state, pane, InputHintLevel::Warning, message);
-    }
+    };
     // 发送已通过全部校验：取消同会话在途 recap，避免旧回顾挂到推进后的时间线上。
     let _ = recap::cancel_pending_recap(state, pane);
     let Some(target) = state.pane_mut_anywhere(pane) else {
@@ -406,7 +402,7 @@ pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
             workspace,
             session_id,
             draft,
-            attachments: prepared.attachments,
+            attachments,
             model: ModelSnapshot {
                 provider: frozen.provider.clone(),
                 model: frozen.model.clone(),

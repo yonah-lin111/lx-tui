@@ -2,8 +2,8 @@
 
 - **执行日期**：2026-12-09
 - **工作区 / 分支**：`.worktrees/lx-delegation-write-guard-plan-and-context-stats`（`feat/lx-delegation-write-guard-plan-and-context-stats`）
-- **关联文档**：[design.md](design.md) / [task.md](task.md)
-- **相关提交**：`a4f2db21`、`96b65dd6`、`897d9f2d`、`e28a91eb`、`54649fbd`
+- **关联文档**：[design.md](design.md) / [task.md](task.md) / [review.md](review.md)
+- **相关提交**：`a4f2db21`、`96b65dd6`、`897d9f2d`、`e28a91eb`、`54649fbd`、`70d93f66`、`c1e81b86`、`5de7c840`、`e96e9970`、`6b1079ab`、`530734c2` 及本次 Review P0–P3 全量修复提交
 - **构建产物**：`./target/debug/lx`、`./target/debug/lxc`
 - **默认模型**：`provider-alq374/cbcn/deepseek-v4.1-flash#medium`
 - **工作区隔离库**：`~/.lx-t-dev/db/worktrees/lx-delegation-write-guard-plan-and-context-stats-0dd7ebfc/lx.db`
@@ -18,8 +18,8 @@
 | 静态与规范检查 | 格式、Clippy、双二进制构建、单文件 ≤ 1000 行、零 schema 改动 | `V0-1` ~ `V0-4` | **4 / 4 通过** |
 | 全新端到端集成验证（`tests/lx_delegation_write_guard_plan_and_context_stats_verify.rs`） | Daemon 首轮实时上下文统计与快照挂载、无上限降级与立即重算、整屏 `TestBackend` 渲染屏蔽裸 JSON、写前智能识别（A2）完整工作流、`hybrid_agent` 自动唤醒引导 | `V1` ~ `V5` | **5 / 5 通过** |
 | 工作区真实 CLI + 默认模型实测 | 新建隔离库会话（Turn 1 `update_plan` + `search` + 首轮用量落库）、`exec resume` 续轮（Turn 2 多轮用量累计与持久化核验） | `V6` ~ `V7` | **2 / 2 通过** |
-| `external` 运行时与 Daemon 隔离专项验证 | `Failed` 自动唤醒、显式 `wait` 让路与重启静默、`user_stop` 早唤醒与双池清单、`Running` 排队续跑与 `interrupt=true` 打断改向、Daemon 多工作区虚拟窗格隔离与附件透传、Daemon 客户端刷新不误中断运行中 `external` | `V8` ~ `V14` | **7 / 7 通过** |
-| **合计** | 覆盖全部 4 项初始能力 + `external` 运行中注入 + Daemon 跨工作区/附件/瘦客户端误恢复修复 | **18 项** | **18 / 18 全通过** |
+| `external` 运行时、Daemon 隔离与 Review P0–P3 专项验证 | `Failed` 自动唤醒、显式 `wait` 让路与重启静默、`user_stop` 早唤醒与双池清单、`Running` 排队续跑与 `interrupt=true` 打断改向、Daemon 多工作区隔离/保活回收/纯附件提交、瘦客户端防误恢复与全库启动恢复、`ExternalAgentUpdated` 实时同步、`ask` 错误兜底与 MCP 屏蔽裸 JSON | `V8` ~ `V15` | **8 / 8 通过** |
+| **合计** | 覆盖全部 4 项初始能力 + 后续演进特性 + `review.md` P0–P3 全部 14 项修复 | **19 项** | **19 / 19 全通过** |
 
 > 说明：本次新建的 `tests/lx_delegation_write_guard_plan_and_context_stats_verify.rs` 为独立端到端验证测试，与 `src/` 内既有的模块单元测试无重复；`V6`–`V7` 为基于本工作区真实 `./target/debug/lx` 与默认模型的线上实测。
 
@@ -246,3 +246,15 @@
   2. 检查客户端 UI 视图状态与 SQLite `agent_external_run.status`。
 - **期望结果**：客户端 UI 与 DB 记录均保持 `running`，绝不触发 `recover_stale_external_runs` 将其改写为 `interrupted`。
 - **实测结果**：通过（`external_verify` 6 / 6 passed，`3.31s`）。
+
+### `V15` Code Review（`review.md` P0–P3）全量修复验证
+- **输入内容**：
+  - `daemon::coordinator::engine::tests`（多工作区隔离、后台 `external` 保活与跨工作区回收、空文本+附件 `try_send_with_prebuilt_attachments`）；
+  - `event::chat::hybrid::tests::external_verify::v15_interrupt_clears_queue_and_daemon_enabled_guard_with_startup_recovery`（`interrupt` 清空 `queued_messages`、`daemon.enabled=true && connected=false` 防误恢复、`Database::recover_all_stale_external_runs` 启动全库恢复）；
+  - `ui::main_content::lx::history::tool::ask::tests::failed_without_detail_renders_error_line_and_is_not_expandable`、`plan::tests`、`wait`、`daemon_sync` 及 E2E 套件。
+- **验证步骤**：
+  1. 执行定向单元测试（6 个测试模块共 43 项）与独立 E2E 集成测试（5 项）；
+  2. 执行 `cargo fmt`、`rtk cargo clippy --all-targets -- -D warnings` 与 `rtk cargo build --bin lx --bin lxc`；
+  3. 核验拆分后全部生产文件行数（`mod.rs` 966、`daemon.rs` 922、`engine.rs` 988、`hybrid_attention.rs` 295、`pane_lifecycle.rs` 92、`stream.rs` 586、`sync.rs` 446，全部 ≤ 1000 行）。
+- **期望结果**：全部单测、E2E、Clippy 与二进制构建零报错通过。
+- **实测结果**：通过（定向单测 **43 / 43 passed**，E2E **5 / 5 passed**，Clippy **0 errors**，双二进制构建成功）。

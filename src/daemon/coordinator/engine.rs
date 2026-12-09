@@ -7,6 +7,11 @@
 //! - 捕获全部 `ChatNet` / `AgentHost` 变化并镜像发布到 [`SessionCoordinator`] 与 `EventFeed`，
 //!   包括真实 `position` 的正文/思考增量、工具状态卡片以及 `ApproveSandbox`/`AskUser` 对等仲裁。
 
+mod hybrid_attention;
+mod pane_lifecycle;
+
+use self::pane_lifecycle::cleanup_idle_virtual_panes;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -77,10 +82,11 @@ async fn run_engine_loop(
     let mut state = AppState::standalone_lx();
     reload_engine_configs(&mut state).await;
 
-    // 启动恢复上次异常退出残留的 streaming 消息与旁路状态（按文件锁过滤，不触碰活跃会话）。
+    // 启动恢复上次异常退出残留的 streaming 消息、旁路状态与外部代理记录（按文件锁过滤，不触碰活跃会话）。
     if let Some(database) = persistence.database() {
         chat::rewind::recover_startup(database);
         chat::btw::recover_startup(database);
+        let _ = database.recover_all_stale_external_runs();
     }
 
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<AppEvent>();
@@ -247,23 +253,15 @@ async fn handle_start_turn(
         target.lx.input = req.prompt.clone();
         target.lx.cursor = target.lx.input.len();
     }
-    if !update::try_send(state, pane) {
+    let submitted = if req.attachments.is_empty() {
+        update::try_send(state, pane)
+    } else {
+        update::try_send_with_prebuilt_attachments(state, pane, req.attachments.clone())
+    };
+    if !submitted {
         return Err(CoordinatorError::BadRequest(
             "failed to submit turn (check model selection or session state)".into(),
         ));
-    }
-    if !req.attachments.is_empty() {
-        for eff in &mut state.effects {
-            if let crate::app::effects::Effect::BeginChatTurn {
-                pane: eff_pane,
-                attachments,
-                ..
-            } = eff
-                && *eff_pane == pane
-            {
-                *attachments = req.attachments.clone();
-            }
-        }
     }
     chat::guard_begin_turns(state, streams, persistence);
     persistence.pump(state);
@@ -470,10 +468,13 @@ fn handle_engine_event(
                     );
                     streams.finish(&key);
                     steer_rxs.remove(&key.session);
-                    if key.pane != root_pane {
-                        state.active_tab_mut().remove_pane(key.pane);
-                        session_panes.remove(&key.session);
-                    }
+                    cleanup_idle_virtual_panes(
+                        state,
+                        streams,
+                        coordinator,
+                        session_panes,
+                        root_pane,
+                    );
                 }
                 ChatNetEvent::SessionCost {
                     session_id,
@@ -572,11 +573,31 @@ fn handle_engine_event(
                     AgentHostEvent::FinishTool { key, .. } => Some((key.clone(), None)),
                     _ => None,
                 };
+                let hybrid_op_notify = match &other {
+                    AgentHostEvent::HybridAgent { key, op, .. } => match op {
+                        crate::chat::hybrid::HybridOp::Send { target, .. }
+                        | crate::chat::hybrid::HybridOp::Interrupt { target }
+                        | crate::chat::hybrid::HybridOp::Close { target }
+                        | crate::chat::hybrid::HybridOp::Resume { target, .. }
+                        | crate::chat::hybrid::HybridOp::SetModel { target, .. } => {
+                            Some((key.session.clone(), target.clone()))
+                        }
+                        crate::chat::hybrid::HybridOp::Spawn { .. } => {
+                            Some((key.session.clone(), String::new()))
+                        }
+                        crate::chat::hybrid::HybridOp::List
+                        | crate::chat::hybrid::HybridOp::Wait { .. } => None,
+                    },
+                    _ => None,
+                };
                 let prev_subagent_count = streams.subagents.len();
                 chat::handle_agent_host_event(state, streams, persistence, other);
                 persistence.pump(state);
                 // 无头引擎没有绘制帧，立即放行 pending begin 让工具进入执行态。
                 let _ = chat::flush_pending_tool_begins(state, streams, persistence);
+                if let Some((parent_sid, agent_id)) = hybrid_op_notify {
+                    coordinator.emit_external_agent_updated(&parent_sid, &agent_id);
+                }
                 if let Some((key, tool_name)) = tool_meta {
                     if let Some(handle) = streams.subagents.get(&key.session) {
                         coordinator.emit_subagent_updated(&handle.root_session, &key.session);
@@ -623,6 +644,7 @@ fn handle_engine_event(
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
             mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
+            cleanup_idle_virtual_panes(state, streams, coordinator, session_panes, root_pane);
             if let Some((parent_key, root_sid)) = meta {
                 mirror_all_tools_of_active_message(state, &parent_key, coordinator);
                 coordinator.emit_subagent_updated(&root_sid, &key.session);
@@ -664,12 +686,27 @@ fn handle_engine_event(
             mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
         }
         AppEvent::HybridAcp(event) => {
+            let Some(event) = hybrid_attention::intercept_daemon_interaction(
+                state,
+                streams,
+                persistence,
+                coordinator,
+                event,
+            ) else {
+                persistence.pump(state);
+                return;
+            };
             let ext_notify = match &event {
                 chat::hybrid::HybridAcpEvent::StreamEvent {
                     parent_session,
                     agent_id,
+                    event: acp_ev,
                     ..
-                } => Some((parent_session.clone(), agent_id.clone(), false)),
+                } => Some((
+                    parent_session.clone(),
+                    agent_id.clone(),
+                    matches!(acp_ev, crate::chat::hybrid::AcpEvent::ProcessExited { .. }),
+                )),
                 chat::hybrid::HybridAcpEvent::TurnFinished {
                     parent_session,
                     agent_id,
@@ -707,6 +744,7 @@ fn handle_engine_event(
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
             mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
+            cleanup_idle_virtual_panes(state, streams, coordinator, session_panes, root_pane);
         }
         AppEvent::TitleGenerated(event) => {
             chat::handle_title_generated(state, persistence, event);

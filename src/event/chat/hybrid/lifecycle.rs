@@ -318,6 +318,7 @@ fn interrupt(
         return false;
     };
     handle.interrupted_by_user = true;
+    handle.queued_messages.clear();
     if previous_status == ExternalAgentStatus::Running {
         handle.wait_result_delivered = false;
     }

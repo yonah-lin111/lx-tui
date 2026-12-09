@@ -15,6 +15,7 @@ pub(crate) mod settle;
 pub(crate) mod snapshot;
 pub(crate) mod spawn_resume;
 pub(crate) mod stream;
+pub(crate) mod sync;
 pub(crate) mod wait;
 
 #[cfg(test)]
@@ -577,6 +578,7 @@ pub(crate) async fn shutdown_all_for_exit(
 ) -> usize {
     streams.hybrid.pending_spawns.clear();
     streams.hybrid.pending_resumes.clear();
+    streams.hybrid.last_transcript_flush.clear();
 
     for (_, pending) in streams.hybrid.approvals.drain() {
         let _ = pending
