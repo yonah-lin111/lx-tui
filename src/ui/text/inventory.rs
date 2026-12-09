@@ -13,8 +13,7 @@ pub const LX_INVENTORY_EMPTY_MCP: &str = "No MCP servers configured";
 pub const LX_INVENTORY_EMPTY_SKILLS: &str = "No skills found";
 
 /// 弹窗底栏快捷键提示。
-pub const LX_INVENTORY_FOOTER_MCP: &str =
-    "[↑↓ select] [↵/space toggle] [⇧↵ open] [^c copy] [esc close]";
+pub const LX_INVENTORY_FOOTER_MCP: &str = "[↑↓ select] [↵/space toggle] [^c copy] [esc close]";
 pub const LX_INVENTORY_FOOTER_FILE: &str = "[↑↓ select] [⇧↵ open] [^c copy] [esc close]";
 
 /// 定位文件失败/缺失路径时的 Warning Toast 文案。

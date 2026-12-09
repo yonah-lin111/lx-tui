@@ -538,7 +538,7 @@ fn mcp_modal_toggles_connect_disconnect_with_enter_or_space_and_reveals_with_shi
                 && d.items.first().and_then(|i| i.status.as_deref()) == Some(ui::text::LX_MCP_STATUS_CONNECTED)
     ));
 
-    // 3. Shift+Enter 定位 mcp.json。
+    // 3. MCP 弹窗不再支持 Shift+Enter 打开文件管理器；Ctrl+C 仍可复制配置路径。
     handle_terminal_event(
         TerminalEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)),
         &mut state,
@@ -548,10 +548,22 @@ fn mcp_modal_toggles_connect_disconnect_with_enter_or_space_and_reveals_with_shi
         &mut cache,
         &mut dirty,
     );
+    assert!(state.effects.is_empty());
+
+    handle_terminal_event(
+        TerminalEvent::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+        &mut state,
+        &mut sessions,
+        &geo,
+        &config,
+        &mut cache,
+        &mut dirty,
+    );
     assert_eq!(
         state.effects.pop(),
-        Some(Effect::RevealInFileManager {
-            path: PathBuf::from("/tmp/mcp.json"),
+        Some(Effect::CopyToClipboard {
+            text: "/tmp/mcp.json".to_string(),
+            anchor: None,
         })
     );
 }

@@ -242,7 +242,7 @@ pub fn apply_lx_inventory_key_with_visible(
         OverlayKey::Enter | OverlayKey::Char(' ') if is_mcp => {
             toggle_lx_inventory_mcp_selected(state)
         }
-        OverlayKey::EnterFolder => reveal_lx_inventory_selected(state),
+        OverlayKey::EnterFolder if !is_mcp => reveal_lx_inventory_selected(state),
         OverlayKey::Copy => copy_lx_inventory_selected_path(state),
         _ => false,
     }
