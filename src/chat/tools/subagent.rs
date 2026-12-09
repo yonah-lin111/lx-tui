@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use super::{ToolDecl, ToolSpec};
 use crate::chat::agent::{
-    DEFAULT_WAIT_TIMEOUT_MS, MAX_FORK_TURNS, MAX_INPUT_ITEMS, MAX_PATH_SEGMENT_LEN,
-    MAX_ROLE_NAME_LEN, MAX_TASK_CHARS, MAX_TITLE_CHARS, MAX_WAIT_TARGETS, MAX_WAIT_TIMEOUT_MS,
+    MAX_FORK_TURNS, MAX_INPUT_ITEMS, MAX_PATH_SEGMENT_LEN, MAX_ROLE_NAME_LEN, MAX_TASK_CHARS,
+    MAX_TITLE_CHARS,
 };
 use crate::config::subagents::{MIN_SUBAGENT_MAX_TOKENS, SubagentsSection};
 
@@ -83,24 +83,6 @@ pub(crate) const fn resume_agent_spec() -> ToolSpec {
          next queued input starts immediately; otherwise the agent enters `idle` state ready \
          for `send_input`. Calling `resume_agent` on an already active agent is idempotent.",
         resume_parameters,
-    )
-}
-
-/// `wait_agent` 规格（已从模型工具面移除，仅保留给历史单测校验）。
-#[cfg(test)]
-pub(crate) const fn wait_agent_spec() -> ToolSpec {
-    ToolSpec::new(
-        "wait_agent",
-        "Wait synchronously for subagents within the current turn. Omit `targets` or pass an \
-         empty array to wait for every active subagent in this conversation; pass `agent_id`, \
-         `nickname`, or `agent_path` values for one or more specific agents. `timeout_ms` is a \
-         real deadline: if targets are still running when it expires, `wait_agent` returns \
-         `timed_out: true` with current status. `wait_for=all` (default) waits until all targets \
-         finish, and also wakes early if any watched target fails so you can retry or inspect it \
-         immediately while siblings keep running. `wait_for=any` returns as soon as one target \
-         finishes or the timeout expires. Returns each agent's status and, the first time a \
-         completed or failed turn is settled, its report. A timeout is not an error.",
-        wait_parameters,
     )
 }
 
@@ -393,36 +375,6 @@ fn resume_parameters() -> Value {
                 "type": "string",
                 "minLength": 1,
                 "description": "Agent id (`agent_id`), `nickname`, or `agent_path` to resume in this conversation.",
-            },
-        },
-    })
-}
-
-/// `wait_agent` 参数 schema。
-fn wait_parameters() -> Value {
-    json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": [],
-        "properties": {
-            "targets": {
-                "type": "array",
-                "maxItems": MAX_WAIT_TARGETS,
-                "items": { "type": "string" },
-                "description": "Agent ids (`agent_id`), `nickname` values, or `agent_path` values returned by spawn_agent, or omit/empty to wait for every subagent in this conversation.",
-            },
-            "wait_for": {
-                "type": "string",
-                "enum": ["all", "any"],
-                "default": "all",
-                "description": "Wait for all targets to finish, or return as soon as any one finishes.",
-            },
-            "timeout_ms": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": MAX_WAIT_TIMEOUT_MS,
-                "default": DEFAULT_WAIT_TIMEOUT_MS,
-                "description": "Maximum time to wait in milliseconds. Prefer minutes; subagent work often takes several minutes.",
             },
         },
     })

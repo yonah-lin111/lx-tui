@@ -40,7 +40,6 @@ pub(super) struct Layout {
     pub task_output: Option<Rect>,
     /// 后台任务 **item 列表**矩形：仍在输入框原来的位置（替换输入框）；未打开时为 None。
     pub task_list: Option<Rect>,
-    pub panel: Option<Rect>,
     pub entries: Vec<(LxEntry, Rect)>,
     pub horizontal: bool,
     /// 纯 Web 模式（`Lx::web_only`）下居中放置于主入口槽的站点行（含下划线行）。
@@ -68,7 +67,6 @@ impl Layout {
             pending: None,
             task_output: None,
             task_list: None,
-            panel: None,
             entries: Vec::new(),
             horizontal: true,
             web_row: None,
