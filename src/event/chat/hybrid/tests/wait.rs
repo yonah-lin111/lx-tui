@@ -461,6 +461,7 @@ async fn wait_all_filters_delivered_idle_and_reincludes_on_send_or_undelivered_t
         HybridOp::Send {
             target: agent_id.clone(),
             message: "followup:woken".into(),
+            interrupt: false,
         },
     )
     .await

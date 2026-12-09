@@ -375,6 +375,7 @@ fn parse_hybrid_op_accepts_all_actions() {
         Ok(HybridOp::Send {
             target: "ext_1".into(),
             message: "Continue with tests".into(),
+            interrupt: false,
         })
     );
 

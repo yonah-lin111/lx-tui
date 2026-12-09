@@ -307,6 +307,61 @@ pub(crate) fn handle_turn_finished(
             };
             let finished_at = now_ms();
             close_trailing_thought(&mut handle.transcript, finished_at);
+            // 若运行中收到排队追问，立即弹出队头续跑下一轮，不提前落回 Idle 也不触发过早唤醒。
+            if let Some(next_message) = handle.queued_messages.pop_front() {
+                handle.transcript.push(ExternalTranscriptItem::User {
+                    text: next_message.clone(),
+                });
+                handle.current_turn_text.clear();
+                handle.last_report = None;
+                handle.error_message = None;
+                handle.completed_at_ms = None;
+                handle.retry_count = 0;
+                handle.interrupted_by_user = false;
+                handle.wait_result_delivered = false;
+                handle.live_activity = Some("Running...".to_string());
+                handle.status = ExternalAgentStatus::Running;
+                handle.idle_since = None;
+                handle.last_active_at_ms = finished_at;
+                handle.waiting_interaction = None;
+                let _ = handle.interaction_paused.send_replace(false);
+                handle.turn_id = handle.turn_id.saturating_add(1);
+                let _ = handle.done.send_replace(false);
+
+                let next_turn_id = handle.turn_id;
+                let client = std::sync::Arc::clone(&handle.client);
+                let turn_flush_tx = handle.turn_flush_tx.clone();
+                let acp_session_id = handle.acp_session_id.clone();
+                let db_ws = handle.workspace.clone();
+                let transcript_json =
+                    serde_json::to_string(&handle.transcript).unwrap_or_else(|_| "[]".to_string());
+                let view_pane = handle.parent_pane;
+                let view_session = handle.parent_session.clone();
+                let view = handle.to_run_view();
+
+                if let Some(database) = persistence.database()
+                    && let Err(err) = database.update_external_run_state(
+                        &db_ws,
+                        agent_id,
+                        "running",
+                        None,
+                        None,
+                        Some(&transcript_json),
+                        None,
+                    )
+                {
+                    tracing::warn!(target: "lx::hybrid", agent_id = %agent_id, error = %err, "failed to persist queued external turn");
+                }
+                super::lifecycle::launch_prompt_turn(
+                    next_turn_id,
+                    client,
+                    acp_session_id,
+                    next_message,
+                    turn_flush_tx,
+                );
+                broadcast_external_run_update(state, view_pane, &view_session, view);
+                return true;
+            }
             handle.status = ExternalAgentStatus::Idle;
             handle.idle_since = Some(Instant::now());
             handle.idle_seq = idle_seq;

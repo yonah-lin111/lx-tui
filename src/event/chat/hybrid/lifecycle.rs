@@ -67,9 +67,20 @@ pub(crate) fn handle_op(
             );
             false
         }
-        HybridOp::Send { target, message } => {
-            send(state, streams, persistence, &key, &target, message, reply)
-        }
+        HybridOp::Send {
+            target,
+            message,
+            interrupt,
+        } => send(
+            state,
+            streams,
+            persistence,
+            &key,
+            &target,
+            message,
+            interrupt,
+            reply,
+        ),
         HybridOp::Wait {
             targets,
             mode,
@@ -102,7 +113,14 @@ pub(crate) fn handle_op(
     }
 }
 
-/// 向空闲存活实例发送后续提示，重新进入 `Running` 并启动新轮 `session/prompt`。
+/// 单外部实例运行中待发送追问队列上限。
+const MAX_QUEUED_EXTERNAL_MESSAGES: usize = 16;
+
+/// 向存活外部实例发送后续提示：
+/// - `Idle`：立即进入 `Running` 启动新轮 `session/prompt`；
+/// - `Running` 且 `interrupt == false`：入队等待当前轮结束后自动续跑；
+/// - `Running` 且 `interrupt == true`：先发送 `session/cancel` 打断当前轮、保留半程输出并立即改向新提示。
+#[allow(clippy::too_many_arguments)]
 fn send(
     state: &mut AppState,
     streams: &mut ChatStreams,
@@ -110,6 +128,7 @@ fn send(
     key: &RequestKey,
     target: &str,
     message: String,
+    interrupt: bool,
     reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
 ) -> bool {
     let Some(app_sender) = streams.event_sender.clone() else {
@@ -136,18 +155,51 @@ fn send(
     };
 
     if current_status == ExternalAgentStatus::Running {
-        let _ = reply.send(Err(HostError::Failed {
-            code: ERR_BUSY.to_string(),
-        }));
-        return false;
-    }
-    if !current_status.is_active() {
+        if !interrupt {
+            let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) else {
+                return false;
+            };
+            if handle.queued_messages.len() >= MAX_QUEUED_EXTERNAL_MESSAGES {
+                let _ = reply.send(Err(HostError::Failed {
+                    code: ERR_BUSY.to_string(),
+                }));
+                return false;
+            }
+            handle.queued_messages.push_back(message);
+            let provider = handle.provider.clone();
+            let _ = reply.send(Ok(HybridOutcome::InputSent {
+                agent_id,
+                provider,
+                status: "queued".to_string(),
+            }));
+            return false;
+        }
+        // `interrupt == true`：先取消当前 ACP 轮次与挂起审批/提问，再立即改向新提示。
+        let (client, acp_session_id, parent_pane) = {
+            let Some(handle) = streams.hybrid.runs.get(&agent_id) else {
+                return false;
+            };
+            (
+                Arc::clone(&handle.client),
+                handle.acp_session_id.clone(),
+                handle.parent_pane,
+            )
+        };
+        let _ = client.session_cancel(&acp_session_id);
+        permission::cancel_approvals_for_agent(state, streams, parent_pane, &agent_id);
+        elicitation::cancel_elicitations_for_agent(state, streams, parent_pane, &agent_id);
+        if let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) {
+            handle.queued_messages.clear();
+            handle.transcript.push(ExternalTranscriptItem::Notice {
+                text: "Turn interrupted for new instruction".to_string(),
+            });
+        }
+    } else if !current_status.is_active() {
         let _ = reply.send(Err(HostError::Failed {
             code: ERR_NOT_ACTIVE.to_string(),
         }));
         return false;
-    }
-    if active_running_count(streams, &key.session) >= MAX_CONCURRENT_EXTERNAL_AGENTS {
+    } else if active_running_count(streams, &key.session) >= MAX_CONCURRENT_EXTERNAL_AGENTS {
         let _ = reply.send(Err(HostError::Failed {
             code: ERR_LIMIT_REACHED.to_string(),
         }));

@@ -21,7 +21,9 @@ pub const fn hybrid_agent_spec() -> ToolSpec {
          with a complete lifecycle. Available actions: \
          `spawn` (launch a new isolated external agent instance with `agent`, `title`, `task`, \
          and optional `model`/`cwd`; returns `agent_id` immediately while running in background), \
-         `send` (send a follow-up `message` to an `idle` or resumed instance via `target`), \
+         `send` (send a follow-up `message` to an `idle`, `running`, or resumed instance via `target`; \
+         when `running`, queues the message by default to run automatically once the current turn finishes, \
+         or pass `interrupt: true` to cancel the active turn immediately and redirect it to the new message), \
          `wait` (optional synchronous wait for one or more external agents via `targets` or all active \
          external agents when omitted, with `wait_for` = `all`|`any` and optional `timeout_ms`; external \
          agents automatically wake you with `<external_agent_report>` when they finish or fail, so only \
@@ -138,6 +140,11 @@ fn hybrid_agent_parameters() -> Value {
                 "minLength": 1,
                 "maxLength": MAX_EXTERNAL_TASK_CHARS,
                 "description": "Follow-up prompt for `send`."
+            },
+            "interrupt": {
+                "type": "boolean",
+                "default": false,
+                "description": "For `send` while the external agent is `running`: when true, cancels the active turn immediately and starts the new message; when false (default), queues the message to run automatically as soon as the current turn finishes."
             },
             "model": {
                 "type": "string",

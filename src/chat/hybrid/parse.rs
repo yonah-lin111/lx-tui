@@ -89,11 +89,24 @@ fn parse_send(object: &Map<String, Value>) -> Result<HybridOp, String> {
     if has_non_null(object, "task") && !has_non_null(object, "message") {
         return Err("`send` requires `message` (not `task`)".to_string());
     }
-    reject_disallowed(object, "send", &["action", "target", "message"])?;
+    reject_disallowed(
+        object,
+        "send",
+        &["action", "target", "message", "interrupt"],
+    )?;
 
     let target = required_trimmed_str(object, "target", 128)?;
     let message = required_text(object, "message", MAX_EXTERNAL_TASK_CHARS)?;
-    Ok(HybridOp::Send { target, message })
+    let interrupt = match object.get("interrupt") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(_) => return Err("`interrupt` must be a boolean".to_string()),
+    };
+    Ok(HybridOp::Send {
+        target,
+        message,
+        interrupt,
+    })
 }
 
 fn parse_wait(object: &Map<String, Value>) -> Result<HybridOp, String> {

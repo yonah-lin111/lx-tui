@@ -378,3 +378,158 @@ async fn v10_external_wait_wakes_on_user_stop_and_sibling_list_tracks_running_ex
 
     shutdown_all_for_exit(&mut streams, None).await;
 }
+
+/// V11：外部代理 `Running` 期间调用 `send(interrupt=false)` 入队等待，当前轮结束后自动弹出续跑。
+#[tokio::test]
+async fn v11_external_send_while_running_queues_and_auto_continues() {
+    let fixture = HybridFixture::new("v11-ext-send-queue");
+    let (mut state, key, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    let spawned = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Queue worker".into(),
+            task: "slow:0.2".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn slow");
+    let HybridOutcome::Spawned { agent_id, .. } = spawned else {
+        panic!("expected Spawned");
+    };
+
+    // 运行中发送追问（interrupt=false）：立即返回 queued，不报 external_agent_busy。
+    let queued = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Send {
+            target: agent_id.clone(),
+            message: "followup:after_queue".into(),
+            interrupt: false,
+        },
+    )
+    .await
+    .expect("queued send");
+    assert!(matches!(
+        queued,
+        HybridOutcome::InputSent { ref status, .. } if status == "queued"
+    ));
+
+    // 等待全部轮次完成：首轮结束后必须自动消费队列并产出第二轮报告 `ack=after_queue`。
+    let waited = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Wait {
+            targets: vec![agent_id.clone()],
+            mode: WaitMode::All,
+            timeout_ms: 5_000,
+        },
+    )
+    .await
+    .expect("wait after queued send");
+    match waited {
+        HybridOutcome::Waited {
+            timed_out, agents, ..
+        } => {
+            assert!(!timed_out);
+            assert_eq!(agents.len(), 1);
+            assert_eq!(agents[0].status, "idle");
+            assert_eq!(agents[0].report.as_deref(), Some("ack=after_queue"));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
+    shutdown_all_for_exit(&mut streams, None).await;
+}
+
+/// V12：外部代理 `Running` 期间调用 `send(interrupt=true)` 立即取消当前轮并改向执行新指令。
+#[tokio::test]
+async fn v12_external_send_with_interrupt_redirects_running_agent_immediately() {
+    let fixture = HybridFixture::new("v12-ext-send-interrupt");
+    let (mut state, key, persistence, mut streams, _tx, mut rx) = setup_harness(&fixture);
+
+    let spawned = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Spawn {
+            provider: "opencode".into(),
+            title: "Redirect worker".into(),
+            task: "hold".into(),
+            model: None,
+            cwd: None,
+        },
+    )
+    .await
+    .expect("spawn hold");
+    let HybridOutcome::Spawned { agent_id, .. } = spawned else {
+        panic!("expected Spawned");
+    };
+
+    // 运行中调用 send(interrupt=true)：立即打断 hold 轮次并改向执行 `followup:redirected`。
+    let redirected = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Send {
+            target: agent_id.clone(),
+            message: "followup:redirected".into(),
+            interrupt: true,
+        },
+    )
+    .await
+    .expect("interrupt send");
+    assert!(matches!(
+        redirected,
+        HybridOutcome::InputSent { ref status, .. } if status == "running"
+    ));
+
+    let waited = run_op(
+        &mut state,
+        &mut streams,
+        &persistence,
+        &key,
+        &mut rx,
+        HybridOp::Wait {
+            targets: vec![agent_id.clone()],
+            mode: WaitMode::All,
+            timeout_ms: 5_000,
+        },
+    )
+    .await
+    .expect("wait redirected");
+    match waited {
+        HybridOutcome::Waited {
+            timed_out, agents, ..
+        } => {
+            assert!(!timed_out);
+            assert_eq!(agents.len(), 1);
+            assert_eq!(agents[0].status, "idle");
+            let report = agents[0].report.as_deref().unwrap_or("");
+            assert!(
+                report.contains("ack=redirected"),
+                "打断改向后的新轮输出应包含 ack=redirected: {report:?}"
+            );
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
+    shutdown_all_for_exit(&mut streams, None).await;
+}

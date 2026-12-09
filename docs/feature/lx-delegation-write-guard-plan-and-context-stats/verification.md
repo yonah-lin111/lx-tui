@@ -18,8 +18,8 @@
 | 静态与规范检查 | 格式、Clippy、双二进制构建、单文件 ≤ 1000 行、零 schema 改动 | `V0-1` ~ `V0-4` | **4 / 4 通过** |
 | 全新端到端集成验证（`tests/lx_delegation_write_guard_plan_and_context_stats_verify.rs`） | Daemon 首轮实时上下文统计与快照挂载、无上限降级与立即重算、整屏 `TestBackend` 渲染屏蔽裸 JSON、写前智能识别（A2）完整工作流、`hybrid_agent` 自动唤醒引导 | `V1` ~ `V5` | **5 / 5 通过** |
 | 工作区真实 CLI + 默认模型实测 | 新建隔离库会话（Turn 1 `update_plan` + `search` + 首轮用量落库）、`exec resume` 续轮（Turn 2 多轮用量累计与持久化核验） | `V6` ~ `V7` | **2 / 2 通过** |
-| `external` 运行时专项验证（`src/event/chat/hybrid/tests/external_verify.rs`） | `Failed` 终态经 `undelivered_terminal_runs` 自动唤醒与幂等防重、显式 `wait` 让路与重启静默、`user_stop` 提前唤醒与跨池运行兄弟清单 | `V8` ~ `V10` | **3 / 3 通过** |
-| **合计** | 覆盖全部 4 项新增/改造能力（含 `external` 完整运行时闭环） | **14 项** | **14 / 14 全通过** |
+| `external` 运行时与 Daemon 隔离专项验证 | `Failed` 自动唤醒、显式 `wait` 让路与重启静默、`user_stop` 早唤醒与双池清单、`Running` 排队续跑与 `interrupt=true` 打断改向、Daemon 多工作区虚拟窗格隔离与附件透传 | `V8` ~ `V13` | **6 / 6 通过** |
+| **合计** | 覆盖全部 4 项初始能力 + `external` 运行中注入 + Daemon 跨工作区/附件隔离修复 | **17 项** | **17 / 17 全通过** |
 
 > 说明：本次新建的 `tests/lx_delegation_write_guard_plan_and_context_stats_verify.rs` 为独立端到端验证测试，与 `src/` 内既有的模块单元测试无重复；`V6`–`V7` 为基于本工作区真实 `./target/debug/lx` 与默认模型的线上实测。
 
@@ -204,3 +204,35 @@
   - 停止 A 后 `hybrid::wait` 在 2 秒内提前唤醒（远小于 10 秒超时），`timed_out == false` 且 `stopped_by_user == true`；
   - 停止后兄弟清单仅保留仍在运行的 B，不再包含已停止的 A。
 - **实测结果**：通过（`V8`–`V10` 共 3/3 passed，耗时 `1.67s`）。
+
+### `V11` `external` 运行中 `send(interrupt=false)` 入队自动续跑
+- **输入内容**：
+  - Hybrid 会话 `spawn` 一个耗时 `slow:0.2` 的外部代理；
+  - 在其 `Running` 期间调用 `hybrid_agent(action="send", message="followup:after_queue", interrupt=false)`。
+- **验证步骤**：
+  1. 运行 `v11_external_send_while_running_queues_and_auto_continues`；
+  2. 断言 `send` 立即返回 `InputSent { status: "queued" }`（不再报 `external_agent_busy`）；
+  3. 调用 `hybrid_agent(action="wait")` 等待全部轮次结束。
+- **期望结果**：首轮完成后自动从 `queued_messages` 弹出追问启动第二轮，最终进入 `idle` 并返回 `ack=after_queue`。
+- **实测结果**：通过。
+
+### `V12` `external` 运行中 `send(interrupt=true)` 立即打断并改向新指令
+- **输入内容**：
+  - Hybrid 会话 `spawn` 一个阻塞长跑 `hold` 的外部代理；
+  - 在其 `Running` 期间调用 `hybrid_agent(action="send", message="followup:redirected", interrupt=true)`。
+- **验证步骤**：
+  1. 运行 `v12_external_send_with_interrupt_redirects_running_agent_immediately`；
+  2. 断言 `send` 立即取消原轮并返回 `InputSent { status: "running" }`；
+  3. 在 5 秒内 `wait` 验证新指令完成。
+- **期望结果**：不阻塞在原 `hold` 轮，立即改向执行新提示并返回包含 `ack=redirected` 的结果。
+- **实测结果**：通过。
+
+### `V13` Daemon 附件透传消除进程分裂与多工作区虚拟窗格隔离
+- **输入内容**：
+  - 两个不同工作区 `/tmp/lx-ws-alpha` 与 `/tmp/lx-ws-beta` 共享同一 Daemon 引擎（并发调用 `allocate_virtual_pane`）；
+  - `StartTurnRequest` 携带 `attachments` 经 `DaemonBridge::pump_effects` 路由（移除 `attachments.is_empty()` 限制）。
+- **验证步骤**：
+  1. 运行 `daemon::coordinator::engine::tests::allocate_virtual_pane_isolates_distinct_workspaces_without_clobbering_cwd` 及全量 `daemon` 测试（25 项）；
+  2. 核验 `state.workspace_cwd_for_pane(pane_a)` 与 `state.workspace_cwd_for_pane(pane_b)` 各自独立且互不覆写。
+- **期望结果**：不同工作区在共享同一 Daemon 时各自拥有独立 `Workspace`，并发轮次互不串扰；含 `@external`/`@file`/图片附件的轮次统一走 Daemon，消除 `lx-chat` ↔ `daemon` 进程分裂。
+- **实测结果**：通过（`daemon` 25 / 25 passed，`0.25s`）。

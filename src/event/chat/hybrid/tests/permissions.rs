@@ -90,6 +90,7 @@ async fn permission_bridge_handles_danger_readonly_and_workspace_write_approvals
         HybridOp::Send {
             target: agent_id.clone(),
             message: "perm_write".into(),
+            interrupt: false,
         },
     )
     .await
@@ -137,6 +138,7 @@ async fn permission_bridge_handles_danger_readonly_and_workspace_write_approvals
         HybridOp::Send {
             target: agent_id.clone(),
             message: "perm_read".into(),
+            interrupt: false,
         },
     )
     .await
@@ -178,6 +180,7 @@ async fn permission_bridge_handles_danger_readonly_and_workspace_write_approvals
         HybridOp::Send {
             target: agent_id.clone(),
             message: "perm_two_writes".into(),
+            interrupt: false,
         },
     )
     .await
@@ -275,6 +278,7 @@ async fn permission_bridge_handles_danger_readonly_and_workspace_write_approvals
         HybridOp::Send {
             target: agent_id,
             message: "normal".into(),
+            interrupt: false,
         },
     )
     .await
@@ -345,6 +349,7 @@ async fn permission_allow_all_and_denied_drain_and_relay_to_acp() {
             pool_cwd: fixture.workspace().to_path_buf(),
             last_active_at_ms: 100,
             wait_result_delivered: false,
+            queued_messages: std::collections::VecDeque::new(),
         },
     );
 
@@ -548,6 +553,7 @@ async fn permission_asked_when_not_running_cancels_without_card_or_toast() {
                 pool_cwd: fixture.workspace().to_path_buf(),
                 last_active_at_ms: 100,
                 wait_result_delivered: false,
+                queued_messages: std::collections::VecDeque::new(),
             },
         );
 

@@ -182,6 +182,8 @@ pub(crate) struct ExternalRunHandle {
     /// 本轮输出/结果是否已被 `hybrid_agent(action="wait")` 交付给主代理。
     /// `spawn`/`send` 置 `false`，`resume` 恢复到 `Idle` 置 `true`，`wait` 结算返回后置 `true`。
     pub(crate) wait_result_delivered: bool,
+    /// 运行中收到的排队追问消息（`send` 默认 `interrupt=false` 时入队，当前轮结束后按 FIFO 自动续跑）。
+    pub(crate) queued_messages: std::collections::VecDeque<String>,
 }
 
 impl ExternalRunHandle {
