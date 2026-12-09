@@ -473,7 +473,7 @@ pub(crate) fn is_readonly_permission_kind(tool_kind: Option<&str>) -> bool {
     )
 }
 
-fn normalize_permission_kind(tool_kind: Option<&str>, tool_title: &str) -> String {
+pub(crate) fn normalize_permission_kind(tool_kind: Option<&str>, tool_title: &str) -> String {
     if let Some(kind) = tool_kind
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -489,7 +489,7 @@ fn normalize_permission_kind(tool_kind: Option<&str>, tool_title: &str) -> Strin
     }
 }
 
-fn pick_allow_decision(
+pub(crate) fn pick_allow_decision(
     options: &[AcpPermissionOption],
     prefer_always: bool,
 ) -> AcpPermissionDecision {
@@ -515,7 +515,7 @@ fn pick_allow_decision(
     AcpPermissionDecision::Cancelled
 }
 
-fn pick_reject_decision(options: &[AcpPermissionOption]) -> AcpPermissionDecision {
+pub(crate) fn pick_reject_decision(options: &[AcpPermissionOption]) -> AcpPermissionDecision {
     for wanted in ["reject_once", "reject_always"] {
         if let Some(opt) = options
             .iter()

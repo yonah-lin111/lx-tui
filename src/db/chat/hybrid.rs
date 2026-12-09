@@ -294,6 +294,37 @@ impl Database {
         Ok(running_updated.saturating_add(idle_updated))
     }
 
+    /// 全库启动恢复（供 Daemon 启动时调用）：将全部遗留的 `running` 修正为 `interrupted`、
+    /// `idle` 收口为 `completed`，确保 Daemon 异常退出后不会永久残留活跃记录。
+    pub fn recover_all_stale_external_runs(&self) -> Result<usize> {
+        let now = now_ms();
+        let transaction = self.write_transaction()?;
+        let running_updated = transaction.execute(
+            r#"UPDATE agent_external_run
+               SET status = 'interrupted',
+                   completed_at_ms = CASE
+                       WHEN updated_at_ms >= created_at_ms THEN updated_at_ms
+                       ELSE ?1
+                   END,
+                   updated_at_ms = ?1
+               WHERE status = 'running'"#,
+            params![now],
+        )?;
+        let idle_updated = transaction.execute(
+            r#"UPDATE agent_external_run
+               SET status = 'completed',
+                   completed_at_ms = CASE
+                       WHEN updated_at_ms >= created_at_ms THEN updated_at_ms
+                       ELSE ?1
+                   END,
+                   updated_at_ms = ?1
+               WHERE status = 'idle'"#,
+            params![now],
+        )?;
+        transaction.commit()?;
+        Ok(running_updated.saturating_add(idle_updated))
+    }
+
     /// 读取会话的入口模式（`native` / `hybrid`）；跨工作区或不存在返回 None。
     pub fn chat_session_entry_mode(
         &self,

@@ -378,6 +378,30 @@ pub(crate) fn draw_body_animated(
         Some(ToolDetailView::File(_)) if super::file_diff::is_card(call) => {
             super::file_diff::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
         }
+        None if call.name == "update_plan" => {
+            super::plan::draw_body(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                animating,
+                last,
+            );
+        }
+        None if call.name == crate::chat::tools::ask::ASK_TOOL => {
+            super::ask::draw_body(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                animating,
+                last,
+            );
+        }
         None if call.name == "change_directory" => {
             super::cwd::draw_body(grid, rect, scroll, row_index, call, folds.body, last);
         }

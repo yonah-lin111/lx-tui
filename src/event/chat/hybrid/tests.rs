@@ -1,6 +1,7 @@
 //! Hybrid 外部 ACP Agent 运行时端到端测试：共用夹具、快照注入与退出回收。
 
 mod elicitation;
+mod external_verify;
 mod lifecycle;
 mod model;
 mod permissions;

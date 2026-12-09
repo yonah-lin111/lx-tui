@@ -440,6 +440,7 @@ pub(crate) fn handle_spawn_ready(
         pool_cwd: PathBuf::from(&payload.cwd),
         last_active_at_ms: payload.created_at_ms,
         wait_result_delivered: false,
+        queued_messages: std::collections::VecDeque::new(),
     };
 
     let view = handle.to_run_view();
@@ -914,6 +915,7 @@ pub(crate) fn handle_resume_ready(
             .updated_at_ms
             .max(payload.record.created_at_ms),
         wait_result_delivered: true,
+        queued_messages: std::collections::VecDeque::new(),
     };
 
     if let Some(database) = persistence.database() {

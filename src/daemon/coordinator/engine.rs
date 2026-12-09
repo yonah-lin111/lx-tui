@@ -7,6 +7,11 @@
 //! - 捕获全部 `ChatNet` / `AgentHost` 变化并镜像发布到 [`SessionCoordinator`] 与 `EventFeed`，
 //!   包括真实 `position` 的正文/思考增量、工具状态卡片以及 `ApproveSandbox`/`AskUser` 对等仲裁。
 
+mod hybrid_attention;
+mod pane_lifecycle;
+
+use self::pane_lifecycle::cleanup_idle_virtual_panes;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -77,10 +82,11 @@ async fn run_engine_loop(
     let mut state = AppState::standalone_lx();
     reload_engine_configs(&mut state).await;
 
-    // 启动恢复上次异常退出残留的 streaming 消息与旁路状态（按文件锁过滤，不触碰活跃会话）。
+    // 启动恢复上次异常退出残留的 streaming 消息、旁路状态与外部代理记录（按文件锁过滤，不触碰活跃会话）。
     if let Some(database) = persistence.database() {
         chat::rewind::recover_startup(database);
         chat::btw::recover_startup(database);
+        let _ = database.recover_all_stale_external_runs();
     }
 
     let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<AppEvent>();
@@ -168,7 +174,13 @@ async fn run_engine_loop(
                     .filter_map(|sid| streams.runtimes.get(sid))
                     .map(|rt| rt.manager().running_count())
                     .sum();
-                let alive_subs = streams.subagents.len();
+                let alive_subs = streams.subagents.len()
+                    + streams
+                        .hybrid
+                        .runs
+                        .values()
+                        .filter(|h| h.status == crate::chat::hybrid::ExternalAgentStatus::Running)
+                        .count();
                 coordinator.update_background_counts(alive_procs, alive_subs);
             }
         }
@@ -194,7 +206,7 @@ async fn handle_start_turn(
     session_id: Option<String>,
     req: StartTurnRequest,
 ) -> Result<StartTurnResponse, CoordinatorError> {
-    if req.prompt.trim().is_empty() {
+    if req.prompt.trim().is_empty() && req.attachments.is_empty() {
         return Err(CoordinatorError::BadRequest("prompt is empty".into()));
     }
     if let Some(sid) = session_id.as_deref()
@@ -208,7 +220,6 @@ async fn handle_start_turn(
 
     let pane = allocate_virtual_pane(state, session_panes, session_id.as_deref(), &req);
     let _ = persistence.ensure_workspace_for_daemon(&req.env.workspace);
-    state.active_workspace_mut().cwd = Some(req.env.workspace.clone());
 
     // 续轮时先从 SQLite 加载完整历史与检查点，确保 `start_stream` 上下文完整；
     // 若会话通过 `/move` 迁移了工作区或外部更新了目录切换记录，也强制重新装载最新历史。
@@ -236,6 +247,12 @@ async fn handle_start_turn(
             LxEntry::Native
         };
         target.lx.set_project_root(Some(req.env.workspace.clone()));
+        target.lx.cwd_switch.active_cwd =
+            if !req.env.cwd.as_os_str().is_empty() && req.env.cwd != req.env.workspace {
+                Some(req.env.cwd.clone())
+            } else {
+                None
+            };
         target.lx.sandbox_allow_all = req.env.sandbox_allow_all;
         if let Some(sid) = session_id.clone() {
             target.lx.chat.session_id = Some(sid);
@@ -246,7 +263,12 @@ async fn handle_start_turn(
         target.lx.input = req.prompt.clone();
         target.lx.cursor = target.lx.input.len();
     }
-    if !update::try_send(state, pane) {
+    let submitted = if req.attachments.is_empty() {
+        update::try_send(state, pane)
+    } else {
+        update::try_send_with_prebuilt_attachments(state, pane, req.attachments.clone())
+    };
+    if !submitted {
         return Err(CoordinatorError::BadRequest(
             "failed to submit turn (check model selection or session state)".into(),
         ));
@@ -327,12 +349,38 @@ fn allocate_virtual_pane(
     if let Some(sid) = session_id
         && let Some(&existing) = session_panes.get(sid)
         && state.pane_anywhere(existing).is_some()
+        && state.workspace_cwd_for_pane(existing).as_deref() == Some(req.env.workspace.as_path())
     {
         return existing;
     }
-    let root = state.active_tab().layout.focus();
-    let pane = state
-        .active_tab_mut()
+    // 按 `req.env.workspace` 分配独立 Workspace，避免不同工作区并发共享同一 Daemon 时
+    // 互相覆写 `Workspace.cwd` 造成会话/工具/数据库键串扰。
+    let ws_idx = if let Some(idx) = state
+        .workspaces
+        .iter()
+        .position(|ws| ws.cwd.as_deref() == Some(req.env.workspace.as_path()))
+    {
+        idx
+    } else {
+        let name = req
+            .env
+            .workspace
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("workspace")
+            .to_string();
+        state
+            .workspaces
+            .push(crate::app::state::Workspace::single_terminal(
+                name,
+                Some(req.env.workspace.clone()),
+            ));
+        state.workspaces.len() - 1
+    };
+    let tab_idx = state.workspaces[ws_idx].active_tab;
+    let tab = &mut state.workspaces[ws_idx].tabs[tab_idx];
+    let root = tab.layout.focus();
+    let pane = tab
         .split_pane(root, ratatui::layout::Direction::Vertical)
         .unwrap_or(root);
     if let Some(target) = state.pane_mut_anywhere(pane) {
@@ -430,10 +478,13 @@ fn handle_engine_event(
                     );
                     streams.finish(&key);
                     steer_rxs.remove(&key.session);
-                    if key.pane != root_pane {
-                        state.active_tab_mut().remove_pane(key.pane);
-                        session_panes.remove(&key.session);
-                    }
+                    cleanup_idle_virtual_panes(
+                        state,
+                        streams,
+                        coordinator,
+                        session_panes,
+                        root_pane,
+                    );
                 }
                 ChatNetEvent::SessionCost {
                     session_id,
@@ -532,11 +583,31 @@ fn handle_engine_event(
                     AgentHostEvent::FinishTool { key, .. } => Some((key.clone(), None)),
                     _ => None,
                 };
+                let hybrid_op_notify = match &other {
+                    AgentHostEvent::HybridAgent { key, op, .. } => match op {
+                        crate::chat::hybrid::HybridOp::Send { target, .. }
+                        | crate::chat::hybrid::HybridOp::Interrupt { target }
+                        | crate::chat::hybrid::HybridOp::Close { target }
+                        | crate::chat::hybrid::HybridOp::Resume { target, .. }
+                        | crate::chat::hybrid::HybridOp::SetModel { target, .. } => {
+                            Some((key.session.clone(), target.clone()))
+                        }
+                        crate::chat::hybrid::HybridOp::Spawn { .. } => {
+                            Some((key.session.clone(), String::new()))
+                        }
+                        crate::chat::hybrid::HybridOp::List
+                        | crate::chat::hybrid::HybridOp::Wait { .. } => None,
+                    },
+                    _ => None,
+                };
                 let prev_subagent_count = streams.subagents.len();
                 chat::handle_agent_host_event(state, streams, persistence, other);
                 persistence.pump(state);
                 // 无头引擎没有绘制帧，立即放行 pending begin 让工具进入执行态。
                 let _ = chat::flush_pending_tool_begins(state, streams, persistence);
+                if let Some((parent_sid, agent_id)) = hybrid_op_notify {
+                    coordinator.emit_external_agent_updated(&parent_sid, &agent_id);
+                }
                 if let Some((key, tool_name)) = tool_meta {
                     if let Some(handle) = streams.subagents.get(&key.session) {
                         coordinator.emit_subagent_updated(&handle.root_session, &key.session);
@@ -582,6 +653,8 @@ fn handle_engine_event(
             );
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
+            mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
+            cleanup_idle_virtual_panes(state, streams, coordinator, session_panes, root_pane);
             if let Some((parent_key, root_sid)) = meta {
                 mirror_all_tools_of_active_message(state, &parent_key, coordinator);
                 coordinator.emit_subagent_updated(&root_sid, &key.session);
@@ -620,11 +693,68 @@ fn handle_engine_event(
             );
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
+            mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
         }
         AppEvent::HybridAcp(event) => {
+            let Some(event) = hybrid_attention::intercept_daemon_interaction(
+                state,
+                streams,
+                persistence,
+                coordinator,
+                event,
+            ) else {
+                persistence.pump(state);
+                return;
+            };
+            let ext_notify = match &event {
+                chat::hybrid::HybridAcpEvent::StreamEvent {
+                    parent_session,
+                    agent_id,
+                    event: acp_ev,
+                    ..
+                } => Some((
+                    parent_session.clone(),
+                    agent_id.clone(),
+                    matches!(acp_ev, crate::chat::hybrid::AcpEvent::ProcessExited { .. }),
+                )),
+                chat::hybrid::HybridAcpEvent::TurnFinished {
+                    parent_session,
+                    agent_id,
+                    ..
+                }
+                | chat::hybrid::HybridAcpEvent::SetModelReady {
+                    parent_session,
+                    agent_id,
+                    ..
+                } => Some((parent_session.clone(), agent_id.clone(), true)),
+                chat::hybrid::HybridAcpEvent::SpawnReady(payload) => Some((
+                    payload.parent_session.clone(),
+                    payload.agent_id.clone(),
+                    true,
+                )),
+                chat::hybrid::HybridAcpEvent::ResumeReady(payload) => Some((
+                    payload.parent_session.clone(),
+                    payload.record.agent_id.clone(),
+                    true,
+                )),
+                chat::hybrid::HybridAcpEvent::WaitReady { .. }
+                | chat::hybrid::HybridAcpEvent::CatalogProbed(_) => None,
+            };
+            let prev_flush = ext_notify
+                .as_ref()
+                .and_then(|(_, id, _)| streams.hybrid.last_transcript_flush.get(id).copied());
             chat::hybrid::handle_acp_event(state, streams, persistence, event);
+            if let Some((parent_sid, agent_id, always_emit)) = ext_notify {
+                let flushed =
+                    streams.hybrid.last_transcript_flush.get(&agent_id).copied() != prev_flush;
+                if always_emit || flushed {
+                    coordinator.emit_external_agent_updated(&parent_sid, &agent_id);
+                }
+            }
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
+            mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
+            cleanup_idle_virtual_panes(state, streams, coordinator, session_panes, root_pane);
         }
         AppEvent::TitleGenerated(event) => {
             chat::handle_title_generated(state, persistence, event);
@@ -701,6 +831,9 @@ fn mirror_deltas_after_state_update(
                 mirror_all_tools_of_active_message(state, key, coordinator);
             }
             crate::chat::events::ChatDelta::Usage(usage) => {
+                if let Some(ctx_tokens) = pane.lx.chat.context_tokens {
+                    coordinator.emit_context_usage(&key.session, ctx_tokens);
+                }
                 if let Some(out) = usage.output.and_then(|v| u64::try_from(v).ok()) {
                     coordinator.apply_phase(
                         &key.session,
@@ -789,3 +922,77 @@ fn tool_view_to_live(call: &ToolCallView) -> LiveToolSnapshot {
         result_json: call.result_json.clone(),
     }
 }
+
+/// 当子代理或外部代理汇报自动唤醒了某个无头会话时，将其登记进 `SessionCoordinator` 以便广播 SSE。
+fn mirror_background_started_runs(
+    state: &AppState,
+    coordinator: &SessionCoordinator,
+    session_panes: &HashMap<String, PaneId>,
+    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<String>>,
+) {
+    for (sid, &pane) in session_panes {
+        if coordinator.has_active_run(sid) {
+            continue;
+        }
+        let Some(p) = state.pane_anywhere(pane) else {
+            continue;
+        };
+        let crate::app::state::RequestState::Streaming { assistant_id, .. } = &p.lx.chat.request
+        else {
+            continue;
+        };
+        let user_msg = p.lx.chat.messages.iter().rev().find(|m| m.role == "user");
+        let user_id = user_msg.map(|m| m.id.clone()).unwrap_or_default();
+        let user_text = user_msg
+            .map(|m| {
+                m.text_parts()
+                    .map(|part| part.content.as_str())
+                    .collect::<String>()
+            })
+            .unwrap_or_default();
+        let asst_seq =
+            p.lx.chat
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.id == *assistant_id)
+                .map(|m| m.sequence)
+                .unwrap_or(0);
+        let title =
+            p.lx.chat
+                .session_title
+                .clone()
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| "Session".to_string());
+        let workspace = state
+            .workspace_cwd_for_pane(pane)
+            .or_else(|| p.lx.chat.project_root.clone())
+            .unwrap_or_default();
+        let env = crate::daemon::protocol::ClientTurnEnv {
+            workspace: workspace.clone(),
+            cwd: workspace.clone(),
+            ..Default::default()
+        };
+        let model = state.models.settings.default_model.clone();
+        if let Ok((_, _cancel_rx, steer_rx)) = coordinator.begin_run(
+            sid.clone(),
+            workspace.to_string_lossy().into_owned(),
+            title,
+            user_id,
+            user_text,
+            assistant_id.clone(),
+            asst_seq,
+            model,
+            p.lx.chat
+                .turn_started_at_ms
+                .unwrap_or_else(crate::db::now_ms),
+            env,
+            false,
+        ) {
+            steer_rxs.insert(sid.clone(), steer_rx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

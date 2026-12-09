@@ -901,8 +901,17 @@ pub fn apply_subagent_effects(
                 );
             }
             Effect::DrainSubagentReports { pane } => {
-                changed |=
+                let drained =
                     settle::drain_reports_with_streams(state, Some(streams), persistence, pane);
+                changed |= drained;
+                if !drained {
+                    changed |= crate::event::chat::hybrid::settle::drain_external_reports(
+                        state,
+                        streams,
+                        persistence,
+                        pane,
+                    );
+                }
             }
             Effect::SendSubagentUserInput {
                 pane,

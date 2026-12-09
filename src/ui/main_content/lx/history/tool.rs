@@ -160,6 +160,10 @@ pub(super) fn rows_with_group(
         Some(crate::app::state::ToolDetailView::File(_)) if file_diff::is_card(call) => {
             file_diff::rows_with_group(call, width, folds.body, in_group)
         }
+        None if call.name == "update_plan" => plan::rows(call, width, folds.body),
+        None if call.name == crate::chat::tools::ask::ASK_TOOL => {
+            ask::rows(call, width, folds.body)
+        }
         None if call.name == "change_directory" => cwd::rows(call, width, folds.body),
         Some(crate::app::state::ToolDetailView::File(_)) | None => {
             HEADER_ROWS + file_summary::detail_rows_with_group(call, width, folds.body, in_group)
@@ -486,6 +490,31 @@ pub(super) fn draw_animated(
             );
             return;
         }
+        None if call.name == "update_plan" => {
+            plan::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                animating,
+            );
+            return;
+        }
+        None if call.name == crate::chat::tools::ask::ASK_TOOL => {
+            ask::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                animating,
+                folds.body,
+            );
+            return;
+        }
         None if call.name == "change_directory" => {
             cwd::draw(
                 grid,
@@ -603,6 +632,9 @@ pub(super) fn has_expandable_content_with_group(
         }
         Some(crate::app::state::ToolDetailView::Plan(_))
         | Some(crate::app::state::ToolDetailView::Ask(_)) => false,
+        None if call.name == "update_plan" || call.name == crate::chat::tools::ask::ASK_TOOL => {
+            false
+        }
         Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
             hybrid::has_more_with_group(call, view, width, in_group)
         }
@@ -837,6 +869,9 @@ pub(super) fn card_regions_with_group(
         ),
         Some(crate::app::state::ToolDetailView::Plan(_))
         | Some(crate::app::state::ToolDetailView::Ask(_)) => Vec::new(),
+        None if call.name == "update_plan" || call.name == crate::chat::tools::ask::ASK_TOOL => {
+            Vec::new()
+        }
         Some(crate::app::state::ToolDetailView::Subagent(_)) => {
             if !has_expandable_content_with_group(call, width, in_group) {
                 return Vec::new();

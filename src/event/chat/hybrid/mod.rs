@@ -11,9 +11,11 @@ pub(crate) mod lifecycle;
 pub(crate) mod model;
 pub(crate) mod permission;
 pub(crate) mod pool;
+pub(crate) mod settle;
 pub(crate) mod snapshot;
 pub(crate) mod spawn_resume;
 pub(crate) mod stream;
+pub(crate) mod sync;
 pub(crate) mod wait;
 
 #[cfg(test)]
@@ -181,6 +183,8 @@ pub(crate) struct ExternalRunHandle {
     /// 本轮输出/结果是否已被 `hybrid_agent(action="wait")` 交付给主代理。
     /// `spawn`/`send` 置 `false`，`resume` 恢复到 `Idle` 置 `true`，`wait` 结算返回后置 `true`。
     pub(crate) wait_result_delivered: bool,
+    /// 运行中收到的排队追问消息（`send` 默认 `interrupt=false` 时入队，当前轮结束后按 FIFO 自动续跑）。
+    pub(crate) queued_messages: std::collections::VecDeque<String>,
 }
 
 impl ExternalRunHandle {
@@ -266,9 +270,27 @@ pub(crate) struct HybridRuntimeStore {
     pub(crate) catalog_probe_started: bool,
     /// 同 `(provider, canonical_cwd)` 共享 ACP 子进程池。
     pub(crate) client_pool: pool::AcpClientPool,
+    /// 外部代理进入 `Failed` 终态时的广播通道（供 `WaitMode::All` 提前唤醒）。
+    pub(crate) failed_tx: Option<tokio::sync::broadcast::Sender<String>>,
+    /// 各运行中外部代理最近一次将流式 `transcript_json` 落库的时间戳（400ms 节流，供 Daemon 推送给 TUI 客户端）。
+    pub(crate) last_transcript_flush: HashMap<String, Instant>,
 }
 
 impl HybridRuntimeStore {
+    /// 订阅外部代理失败广播（惰性创建通道）。
+    pub(crate) fn subscribe_failed(&mut self) -> tokio::sync::broadcast::Receiver<String> {
+        self.failed_tx
+            .get_or_insert_with(|| tokio::sync::broadcast::channel(32).0)
+            .subscribe()
+    }
+
+    /// 广播某个外部代理已进入 `Failed` 终态。
+    pub(crate) fn notify_failed(&self, agent_id: &str) {
+        if let Some(tx) = &self.failed_tx {
+            let _ = tx.send(agent_id.to_string());
+        }
+    }
+
     /// 分配下一个单调递增的内部序列号（至少从 1 开始）。
     pub(crate) fn alloc_seq(&mut self) -> u64 {
         self.next_seq = self.next_seq.saturating_add(1).max(1);
@@ -556,6 +578,7 @@ pub(crate) async fn shutdown_all_for_exit(
 ) -> usize {
     streams.hybrid.pending_spawns.clear();
     streams.hybrid.pending_resumes.clear();
+    streams.hybrid.last_transcript_flush.clear();
 
     for (_, pending) in streams.hybrid.approvals.drain() {
         let _ = pending

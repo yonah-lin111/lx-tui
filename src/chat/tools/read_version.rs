@@ -11,7 +11,7 @@
 //!
 //! 没有 token 不等于“放行”：模型没读过、或登记表里没有该路径，一律拒绝并要求重读。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::platform::{RawImage, version_token_of};
@@ -43,6 +43,8 @@ pub struct ReadVersion {
 #[derive(Debug, Default)]
 pub struct ReadRegistry {
     entries: Mutex<HashMap<String, ReadVersion>>,
+    /// 本会话或历史中已通过 `@filepath`、`search` 命中、或历史读写感知的文件规范键。
+    known_paths: Mutex<HashSet<String>>,
 }
 
 impl ReadRegistry {
@@ -67,7 +69,50 @@ impl ReadRegistry {
                 },
             );
         }
+        self.mark_known(canonical_key);
         followed_token
+    }
+
+    /// 标记该规范路径已在本会话/历史中被感知（如 `@` 附件、`search` 命中或历史读写）。
+    pub fn mark_known(&self, canonical_key: &str) {
+        if let Ok(mut known) = self.known_paths.lock() {
+            known.insert(canonical_key.to_string());
+        }
+    }
+
+    /// 该规范路径是否已在本会话/历史中被读取或感知。
+    pub fn is_known(&self, canonical_key: &str) -> bool {
+        if self
+            .entries
+            .lock()
+            .ok()
+            .is_some_and(|entries| entries.contains_key(canonical_key))
+        {
+            return true;
+        }
+        self.known_paths
+            .lock()
+            .ok()
+            .is_some_and(|known| known.contains(canonical_key))
+    }
+
+    /// 将相对或绝对路径解析为规范键并登记为已知路径（不做文件内容读取）。
+    pub fn seed_known_path(&self, cwd: &std::path::Path, raw_or_abs: &str) {
+        let trimmed = raw_or_abs.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            return;
+        }
+        let candidate = std::path::Path::new(trimmed);
+        let target = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            cwd.join(candidate)
+        };
+        let resolved = path::write_target(&target);
+        self.mark_known(&canonical_key(&target));
+        if resolved != target {
+            self.mark_known(&canonical_key(&resolved));
+        }
     }
 
     /// 该路径读取时的两种视图 token：`(followed, entry)`。
@@ -83,6 +128,9 @@ impl ReadRegistry {
     pub fn remove(&self, canonical_key: &str) {
         if let Ok(mut entries) = self.entries.lock() {
             entries.remove(canonical_key);
+        }
+        if let Ok(mut known) = self.known_paths.lock() {
+            known.remove(canonical_key);
         }
     }
 
@@ -164,6 +212,70 @@ pub fn require_read_version(
     Err(ToolFailure::new(
         ToolErrorCode::StaleRead,
         format!("{display_path} changed on disk since it was read; read it again before writing"),
+    ))
+}
+
+/// `edit` / `apply_patch` 专用版本校验：不强制未读文件先调 `read`（`old_string`/patch 上下文
+/// 已自证文件内容）；但若本会话已读过该文件，仍严格校验磁盘未被外部篡改。
+pub fn require_read_version_if_tracked(
+    registry: &ReadRegistry,
+    canonical_key: &str,
+    display_path: &str,
+    current: &RawImage,
+) -> Result<Option<String>, ToolFailure> {
+    let Some((followed, entry)) = registry.views_for(canonical_key) else {
+        return Ok(None);
+    };
+    let actual = version_token_of(current);
+    if actual == followed {
+        return Ok(Some(followed));
+    }
+    if actual == entry {
+        return Ok(Some(entry));
+    }
+    Err(ToolFailure::new(
+        ToolErrorCode::StaleRead,
+        format!("{display_path} changed on disk since it was read; read it again before editing"),
+    ))
+}
+
+/// `write` 覆盖已存在文件时的智能放行校验：
+/// - 0 字节空文件或缺失文件直接放行；
+/// - 若 `ReadRegistry` 已有读/写版本，仍严格执行外部篡改 CAS 校验；
+/// - 若已通过 `@filepath`、`search` 命中或 `/resume` 历史感知（`is_known`），直接放行；
+/// - 仅对完全未接触过的非空已存在文件拦截并提示先 `read` 或改用 `edit`。
+pub fn require_write_eligibility(
+    registry: &ReadRegistry,
+    canonical_key: &str,
+    display_path: &str,
+    current: &RawImage,
+) -> Result<Option<String>, ToolFailure> {
+    if current.kind == crate::platform::RawKind::Missing || current.bytes.is_empty() {
+        return Ok(None);
+    }
+    if let Some((followed, entry)) = registry.views_for(canonical_key) {
+        let actual = version_token_of(current);
+        if actual == followed {
+            return Ok(Some(followed));
+        }
+        if actual == entry {
+            return Ok(Some(entry));
+        }
+        return Err(ToolFailure::new(
+            ToolErrorCode::StaleRead,
+            format!(
+                "{display_path} changed on disk since it was read; read it again before writing"
+            ),
+        ));
+    }
+    if registry.is_known(canonical_key) {
+        return Ok(None);
+    }
+    Err(ToolFailure::new(
+        ToolErrorCode::StaleRead,
+        format!(
+            "{display_path} already exists and has not been read, referenced, or searched in this session; read it first before overwriting, or use edit for partial changes"
+        ),
     ))
 }
 

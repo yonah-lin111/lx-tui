@@ -139,12 +139,12 @@ fn run_locked(
             if let Some(declared) = expected {
                 read_version::require_declared(registry, &key, &path::display(target), declared)?;
             }
-            Some(read_version::require_read_version(
+            read_version::require_read_version_if_tracked(
                 registry,
                 &key,
                 &path::display(target),
                 &before_image,
-            )?)
+            )?
         }
         None => None,
     };

@@ -51,6 +51,11 @@ impl DaemonBridge {
         }
     }
 
+    /// 是否已启用共享 Daemon 客户端桥接。
+    pub fn is_enabled(&self) -> bool {
+        self.client.is_some()
+    }
+
     /// 泵送归属 Daemon 的效应（必须在 `chat::guard_begin_turns` 与 `persistence.pump` 之前调用）：
     /// - 本地 Native/Hybrid 的 `BeginChatTurn`（无附件）交由共享 Daemon 统一执行并经 SSE 广播到所有终端；
     /// - 对 Daemon 托管中的会话，`CancelChatStream` / `AnswerApproval` / `AnswerAsk` 经 REST 转发；
@@ -68,11 +73,8 @@ impl DaemonBridge {
             let take = match &eff {
                 Effect::ToggleChatSessionFavorite { .. }
                 | Effect::RequestDaemonSessionSnapshot { .. } => true,
-                Effect::BeginChatTurn {
-                    pane, attachments, ..
-                } => {
+                Effect::BeginChatTurn { pane, .. } => {
                     has_client
-                        && attachments.is_empty()
                         && state.pane_anywhere(*pane).is_some_and(|p| {
                             matches!(p.lx.entry, LxEntry::Native | LxEntry::Hybrid)
                         })
@@ -110,6 +112,7 @@ impl DaemonBridge {
                     workspace,
                     session_id,
                     draft,
+                    attachments,
                     model,
                     ..
                 } => {
@@ -145,6 +148,7 @@ impl DaemonBridge {
                             sandbox_allow_all,
                             env_vars: capture_sanitized_client_env(),
                         },
+                        attachments,
                     };
                     let tx = sender.clone();
                     tokio::spawn(async move {

@@ -7,7 +7,7 @@ use super::{HybridFixture, drain_events_briefly, run_op, setup_harness};
 use crate::chat::agent::WaitMode;
 use crate::chat::agent_loop::HostError;
 use crate::chat::hybrid::{
-    ERR_BUSY, ERR_LIMIT_REACHED, ERR_NOT_FOUND, ERR_NOT_INSTALLED, ERR_UNKNOWN_PROVIDER,
+    ERR_LIMIT_REACHED, ERR_NOT_FOUND, ERR_NOT_INSTALLED, ERR_UNKNOWN_PROVIDER,
     ExternalAgentCatalogEntry, ExternalAgentStatus, HybridOp, HybridOutcome,
     MAX_CONCURRENT_EXTERNAL_AGENTS,
 };
@@ -95,6 +95,7 @@ async fn spawn_stream_wait_send_interrupt_close_and_resume_full_lifecycle() {
         HybridOp::Send {
             target: agent_id.clone(),
             message: "followup:round2".into(),
+            interrupt: false,
         },
     )
     .await
@@ -135,6 +136,7 @@ async fn spawn_stream_wait_send_interrupt_close_and_resume_full_lifecycle() {
         HybridOp::Send {
             target: agent_id.clone(),
             message: "hold".into(),
+            interrupt: false,
         },
     )
     .await
@@ -236,6 +238,7 @@ async fn spawn_stream_wait_send_interrupt_close_and_resume_full_lifecycle() {
         HybridOp::Send {
             target: agent_id.clone(),
             message: "followup:after_resume".into(),
+            interrupt: false,
         },
     )
     .await
@@ -379,7 +382,7 @@ async fn concurrency_limit_rejects_fifth_spawn_and_validates_providers() {
 
     // 验证运行中发 send 返回 ERR_BUSY，未知 target 返回 ERR_NOT_FOUND。
     let first_id = streams.hybrid.runs.keys().next().expect("has run").clone();
-    let busy_err = run_op(
+    let queued = run_op(
         &mut state,
         &mut streams,
         &persistence,
@@ -388,16 +391,15 @@ async fn concurrency_limit_rejects_fifth_spawn_and_validates_providers() {
         HybridOp::Send {
             target: first_id,
             message: "normal".into(),
+            interrupt: false,
         },
     )
     .await
-    .expect_err("send while running");
-    assert_eq!(
-        busy_err,
-        HostError::Failed {
-            code: ERR_BUSY.to_string()
-        }
-    );
+    .expect("send while running queues follow-up");
+    assert!(matches!(
+        queued,
+        HybridOutcome::InputSent { status, .. } if status == "queued"
+    ));
     let not_found_err = run_op(
         &mut state,
         &mut streams,
@@ -407,6 +409,7 @@ async fn concurrency_limit_rejects_fifth_spawn_and_validates_providers() {
         HybridOp::Send {
             target: "ext-missing".into(),
             message: "normal".into(),
+            interrupt: false,
         },
     )
     .await

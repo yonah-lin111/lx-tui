@@ -195,8 +195,10 @@ fn validates_empty_old_identical_new_and_read_registry() {
     assert_eq!(expect_failure(&same), ToolErrorCode::NoChanges);
 
     let ctx = fixture.ctx().with_reads(Arc::new(ReadRegistry::default()));
-    let unread = execute(&ctx, "edit", &replace_args("a.txt", "hello", "world"));
-    assert_eq!(expect_failure(&unread), ToolErrorCode::StaleRead);
+    // 未读文件只要 old_string 精确匹配即可直接编辑。
+    let unread = execute(&ctx, "edit", &replace_args("a.txt", "hello", "mid"));
+    expect_changes(&unread);
+    assert_eq!(fixture.read("a.txt"), "mid\n");
 
     let read = execute(&ctx, "read", r#"{"path":"a.txt"}"#);
     let version = match read {
@@ -205,11 +207,25 @@ fn validates_empty_old_identical_new_and_read_registry() {
         } => v,
         other => panic!("expected read with version, got {other:?}"),
     };
+    // 读后外部改盘仍必须以 StaleRead 拦截。
+    fixture.write("a.txt", "external\n");
+    let stale = execute(&ctx, "edit", &replace_args("a.txt", "external", "world"));
+    assert_eq!(expect_failure(&stale), ToolErrorCode::StaleRead);
+    assert_eq!(fixture.read("a.txt"), "external\n");
+
+    let reread = execute(&ctx, "read", r#"{"path":"a.txt"}"#);
+    let fresh_version = match reread {
+        ToolExecutionResult::Read {
+            version: Some(v), ..
+        } => v,
+        other => panic!("expected read with version, got {other:?}"),
+    };
+    assert_ne!(fresh_version, version);
     let ok_args = serde_json::json!({
         "path": "a.txt",
-        "old_string": "hello",
+        "old_string": "external",
         "new_string": "world",
-        "read_version": version,
+        "read_version": fresh_version,
     })
     .to_string();
     let ok = execute(&ctx, "edit", &ok_args);

@@ -134,6 +134,7 @@ pub enum HybridOp {
     Send {
         target: String,
         message: String,
+        interrupt: bool,
     },
     Wait {
         targets: Vec<String>,

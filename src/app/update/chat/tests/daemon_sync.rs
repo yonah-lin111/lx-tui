@@ -237,6 +237,7 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
                     started_at_ms: 1_000,
                     phase_label: "Working...".into(),
                     output_tokens: 42,
+                    context_tokens: Some(1_200),
                     parts: vec![LivePartSnapshot {
                         position: 0,
                         kind: "text".into(),
@@ -378,6 +379,7 @@ fn late_user_message_in_snapshot_always_orders_before_assistant_and_closes_think
                     started_at_ms: 900,
                     phase_label: "Working...".into(),
                     output_tokens: 10,
+                    context_tokens: None,
                     parts: vec![
                         LivePartSnapshot {
                             position: 0,
@@ -558,4 +560,222 @@ fn subagent_updated_event_refreshes_agents_list_and_reloads_loaded_child() {
         crate::app::effects::Effect::LoadSubagentSession { pane: p, agent_id, child_session }
             if *p == pane && agent_id == "agent-turing" && child_session == "sess-child-1"
     )));
+}
+
+#[test]
+fn context_usage_updated_refreshes_first_turn_status_and_tracks_latest_step() {
+    let mut state = ready_state("ctx-live");
+    let pane = focus_pane(&state);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-first".into());
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 1_000,
+            event: DaemonEvent::ContextUsageUpdated {
+                session_id: "sess-first".into(),
+                generation: 1,
+                context_tokens: 4_200,
+            },
+        }]),
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.chat.context_tokens, Some(4_200));
+    assert_eq!(target.lx.chat.status.input_tokens, Some(4_200));
+
+    // 多步工具循环期间按最新步骤上下文占用自动刷新，不跨步累加。
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 2,
+            timestamp_ms: 1_500,
+            event: DaemonEvent::ContextUsageUpdated {
+                session_id: "sess-first".into(),
+                generation: 1,
+                context_tokens: 9_800,
+            },
+        }]),
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.chat.context_tokens, Some(9_800));
+    assert_eq!(target.lx.chat.status.input_tokens, Some(9_800));
+}
+
+#[test]
+fn session_execution_settled_recomputes_context_tokens_immediately() {
+    let mut state = ready_state("ctx-settled");
+    let pane = focus_pane(&state);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-settled".into());
+
+    on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![
+            EventEnvelope {
+                seq: 1,
+                timestamp_ms: 1_000,
+                event: DaemonEvent::SessionExecutionStarted {
+                    session_id: "sess-settled".into(),
+                    workspace: "/ws".into(),
+                    title: "First Q".into(),
+                    generation: 1,
+                    user_message_id: "u-1".into(),
+                    user_text: "hello".into(),
+                    assistant_message_id: "a-1".into(),
+                    assistant_sequence: 1,
+                    model: None,
+                    started_at_ms: 1_000,
+                },
+            },
+            EventEnvelope {
+                seq: 2,
+                timestamp_ms: 2_000,
+                event: DaemonEvent::SessionExecutionSettled {
+                    session_id: "sess-settled".into(),
+                    generation: 1,
+                    assistant_message_id: "a-1".into(),
+                    status: "complete".into(),
+                    stop_reason: Some("complete".into()),
+                    error_code: None,
+                    input_tokens: Some(3_000),
+                    output_tokens: Some(500),
+                    cost_usd: None,
+                    revision: 2,
+                },
+            },
+        ]),
+    );
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.chat.context_tokens,
+        Some(3_500),
+        "结算事件应立即重算 context_tokens，不依赖后续 LoadChatSession"
+    );
+    assert_eq!(target.lx.chat.status.input_tokens, Some(3_500));
+}
+
+#[test]
+fn in_process_stream_finished_refreshes_status_immediately() {
+    use crate::app::state::RequestKey;
+    use crate::chat::events::StopReason;
+    use crate::db::chat::Usage;
+
+    let mut state = ready_state("ctx-inproc");
+    let pane = focus_pane(&state);
+    let key = RequestKey {
+        pane,
+        session: "sess-inproc".into(),
+        generation: 1,
+    };
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.session_id = Some("sess-inproc".into());
+        target.lx.chat.request = RequestState::Streaming {
+            key: key.clone(),
+            assistant_id: "a-1".into(),
+        };
+        target.lx.chat.messages.push(ChatMessageView {
+            id: "a-1".into(),
+            sequence: 1,
+            kind: "chat".into(),
+            role: "assistant".into(),
+            status: "streaming".into(),
+            turn_index: 0,
+            shell: None,
+            steps: vec![],
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            duration_ms: None,
+            reports: vec![],
+            attachments: vec![],
+            turn_context: None,
+        });
+    }
+
+    assert!(crate::app::update::chat::on_stream_finished(
+        &mut state,
+        &key,
+        &StopReason::Complete,
+        Usage {
+            input: Some(2_400),
+            output: Some(300),
+            ..Default::default()
+        },
+        Usage::default(),
+        Default::default(),
+    ));
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.chat.context_tokens, Some(2_700));
+    assert_eq!(
+        target.lx.chat.status.input_tokens,
+        Some(2_700),
+        "进程内终态收到 usage 后应立即刷新状态栏，不拖到 on_finish_ack"
+    );
+}
+
+#[test]
+fn external_agent_updated_queues_deduped_load_external_agents_effect() {
+    let mut state = ready_state("ext-live");
+    let pane = focus_pane(&state);
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-ext".into());
+    state.effects.clear();
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![
+            EventEnvelope {
+                seq: 1,
+                timestamp_ms: 1_000,
+                event: DaemonEvent::ExternalAgentUpdated {
+                    parent_session_id: "sess-ext".into(),
+                    agent_id: "ext-1".into(),
+                },
+            },
+            EventEnvelope {
+                seq: 2,
+                timestamp_ms: 1_100,
+                event: DaemonEvent::ExternalAgentUpdated {
+                    parent_session_id: "sess-ext".into(),
+                    agent_id: "ext-1".into(),
+                },
+            },
+        ]),
+    ));
+
+    let load_count = state
+        .effects
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                crate::app::effects::Effect::LoadExternalAgents { pane: p, session_id }
+                    if *p == pane && session_id == "sess-ext"
+            )
+        })
+        .count();
+    assert_eq!(
+        load_count, 1,
+        "连续 ExternalAgentUpdated 应去重只入队一次 LoadExternalAgents"
+    );
 }

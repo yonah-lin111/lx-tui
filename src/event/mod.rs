@@ -198,6 +198,7 @@ async fn run_loop(
     // lx 聊天在途流的取消句柄 + 会话进程运行实例。
     let mut chat_streams = chat::ChatStreams::default();
     let daemon_bridge = daemon::DaemonBridge::start(persistence.database_path(), sender.clone());
+    state.daemon.enabled = daemon_bridge.is_enabled();
     let connect_tasks = chat::connect::ConnectTasks::default();
     // 进程 UI 事件走独立通道：它们不携带请求代次，只按进程会话 ID 过滤归属。
     let (process_sender, mut process_receiver) = mpsc::unbounded_channel::<ProcessUiEvent>();

@@ -137,6 +137,7 @@ async fn run_loop(
     let mut chat_streams = chat::ChatStreams::default();
     let daemon_bridge =
         super::daemon::DaemonBridge::start(persistence.database_path(), sender.clone());
+    state.daemon.enabled = daemon_bridge.is_enabled();
     let connect_tasks = chat::connect::ConnectTasks::default();
     let (process_sender, mut process_receiver) = mpsc::unbounded_channel::<ProcessUiEvent>();
     chat_streams.set_process_sender(process_sender);

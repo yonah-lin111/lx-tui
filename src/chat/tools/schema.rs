@@ -28,8 +28,8 @@ static TOOLS: [ToolSpec; 20] = [
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
          For text files, returns numbered lines as `{line}: {text}` with 1-based line numbers plus a \
          `file_version` token. The session automatically tracks read and written file versions: \
-         modifying an existing file requires having read (or written) it in this session with no \
-         external modification since (you may optionally pass `read_version` / `read_versions`). \
+         if a file has been read in this session, subsequent edits/writes verify that it has not \
+         been modified externally since (you may optionally pass `read_version` / `read_versions`). \
          For image files, attaches the decoded image directly to the conversation so you can inspect it visually. \
          `offset` is a 1-based first line (omitted = start at line 1) and `limit` caps \
          the number of returned lines. Output is capped at 2000 lines or 50 KiB per call, \
@@ -67,10 +67,12 @@ static TOOLS: [ToolSpec; 20] = [
         "write",
         "Create a file or replace its entire UTF-8 text content. `content` is the \
          complete new file body (an empty string clears the file); this never appends. \
-         Missing parent directories are created. Overwriting an existing file requires \
-         having read or written it in this session with no external changes since \
-         (`read_version` is optional). Creating a file is rejected when the path already \
-         exists (read it instead). Returns whether the file was created and how many lines \
+         Missing parent directories are created. Creating a new file or overwriting an \
+         empty file is always allowed; overwriting an existing non-empty file is allowed \
+         once the file has been read, written, searched, or attached (`@file`) in this \
+         session, and verifies no external changes occurred since any prior read \
+         (`read_version` is optional). For partial edits to an existing file, prefer `edit`. \
+         Returns whether the file was created and how many lines \
          were added or removed. Target files must belong to the active session working \
          directory/checkout (separate git worktrees such as `.worktrees/<name>` are \
          distinct workspaces); call `change_directory` first when modifying files in \
@@ -185,8 +187,9 @@ pub const fn edit_replace_spec() -> ToolSpec {
     ToolSpec::new(
         "edit",
         "Edit an existing UTF-8 text file by replacing `old_string` with `new_string`. \
-         You must read (or write) the file in this session before editing it (`read_version` \
-         is optional; the session tracks read/written versions automatically). \
+         If the file was previously read in this session, edits verify it has not been \
+         modified externally since (`read_version` is optional; the session tracks \
+         read/written versions automatically). \
          Copy `old_string` verbatim from the file (preserve indentation and omit line-number \
          prefixes such as `1: ` from `read` output). When `replace_all` is false (default), \
          `old_string` must match uniquely; provide enough surrounding lines to disambiguate, \
@@ -215,8 +218,8 @@ pub const fn apply_patch_spec() -> ToolSpec {
          +new line\n\
          *** End Patch\n\
          Context lines must match uniquely unless disambiguated by a unified diff line hint. \
-         Existing files (Update/Delete/Move source) must have been read or written in this \
-         session with no external changes since (`read_versions` is optional). Target files \
+         If an existing file was previously read in this session, Update/Delete/Move verifies \
+         no external changes occurred since (`read_versions` is optional). Target files \
          must belong to the active session working directory/checkout (separate git worktrees \
          such as `.worktrees/<name>` are distinct workspaces); call `change_directory` first \
          when modifying files in another workspace.",

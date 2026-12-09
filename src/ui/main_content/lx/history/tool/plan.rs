@@ -236,22 +236,55 @@ pub(super) fn rows(call: &ToolCallView, width: u16, _expanded: bool) -> usize {
     if width == 0 {
         return 0;
     }
-    let Some(crate::app::state::ToolDetailView::Plan(view)) = call.detail.as_deref() else {
-        return title_rows();
-    };
+    if let Some(crate::app::state::ToolDetailView::Plan(view)) = call.detail.as_deref() {
+        return title_rows()
+            + tree::layout(&[Section::fixed(nodes(view, width))], width)
+                .rows
+                .len();
+    }
+    if let Some(err_nodes) = fallback_error_nodes(call) {
+        return title_rows() + tree::layout(&[Section::fixed(err_nodes)], width).rows.len();
+    }
     title_rows()
-        + tree::layout(&[Section::fixed(nodes(view, width))], width)
-            .rows
-            .len()
 }
 
-/// 标题状态：`1/3 completed`；空计划不写。
+/// 标题状态：运行/流式期显示等待状态；结算后显示 `1/3 completed`（空计划不写）。
 pub(super) fn status_of(call: &ToolCallView) -> Option<String> {
+    if matches!(
+        call.status,
+        crate::app::state::ToolStatus::InputStreaming
+            | crate::app::state::ToolStatus::Pending
+            | crate::app::state::ToolStatus::Running
+    ) {
+        return Some(text::tool_status_label(call.status).to_string());
+    }
     let view = match call.detail.as_deref() {
         Some(crate::app::state::ToolDetailView::Plan(view)) => view,
         _ => return None,
     };
     (!view.is_empty()).then(|| text::agent::plan_progress(view.completed(), view.steps.len()))
+}
+
+/// 未结算但已失败/中断时的单行错误节点（绝不暴露裸 JSON）。
+fn fallback_error_nodes(call: &ToolCallView) -> Option<Vec<Node>> {
+    if matches!(
+        call.status,
+        crate::app::state::ToolStatus::InputStreaming
+            | crate::app::state::ToolStatus::Pending
+            | crate::app::state::ToolStatus::Running
+    ) {
+        return None;
+    }
+    let err = call
+        .error
+        .as_deref()
+        .map(|s| single_line(s, EXPLANATION_SAMPLE_CHARS))
+        .filter(|s| !s.is_empty())?;
+    let item_style = match call.status {
+        crate::app::state::ToolStatus::Failed => style::agent_fail(),
+        _ => style::agent_step_detail(),
+    };
+    Some(vec![Node::text(err, item_style)])
 }
 
 /// 绘制计划卡片；推进行数必须与 [`rows`] 严格相等。
@@ -284,7 +317,11 @@ pub(super) fn draw(
         put_segments(grid, rect.x, y, width, &segments);
     }
     *row_index += 1;
-    let Some(view) = view else {
+    let body_nodes = if let Some(view) = view {
+        nodes(view, width)
+    } else if let Some(err_nodes) = fallback_error_nodes(call) {
+        err_nodes
+    } else {
         return;
     };
     tree::draw(
@@ -292,11 +329,11 @@ pub(super) fn draw(
         rect,
         scroll,
         row_index,
-        &tree::layout(&[Section::fixed(nodes(view, width))], width).rows,
+        &tree::layout(&[Section::fixed(body_nodes)], width).rows,
     );
 }
 
-/// 快照合并调用体：跳过标题，直接平铺最新计划步骤（完成计数已在组头展示）。
+/// 快照合并调用体：跳过标题，直接平铺最新计划步骤（完成计数或等待状态已在组头展示）。
 pub(super) fn draw_body(
     grid: &mut Grid,
     rect: Rect,
@@ -310,10 +347,16 @@ pub(super) fn draw_body(
     if rect.width == 0 {
         return;
     }
-    let Some(crate::app::state::ToolDetailView::Plan(view)) = call.detail.as_deref() else {
-        return;
+    let body_nodes = match call.detail.as_deref() {
+        Some(crate::app::state::ToolDetailView::Plan(view)) => nodes(view, rect.width),
+        _ => fallback_error_nodes(call).unwrap_or_else(|| {
+            vec![Node::text(
+                text::tool_status_label(call.status),
+                style::agent_step_detail(),
+            )]
+        }),
     };
-    let mut layout = tree::layout(&[Section::fixed(nodes(view, rect.width))], rect.width);
+    let mut layout = tree::layout(&[Section::fixed(body_nodes)], rect.width);
     tree::decorate_group_call(&mut layout.rows, call, None, rect.width);
     tree::draw(grid, rect, scroll, row_index, &layout.rows);
 }
@@ -674,5 +717,141 @@ mod tests {
             grid.cell(text_col, 3).style.fg,
             Some(ratatui::style::Color::Rgb(0xdc, 0xe2, 0xec))
         );
+    }
+
+    #[test]
+    fn streaming_and_running_plan_shows_waiting_status_without_raw_json() {
+        use crate::app::state::ToolStatus;
+
+        for (status, expected_label) in [
+            (ToolStatus::InputStreaming, "receiving input"),
+            (ToolStatus::Pending, "pending"),
+            (ToolStatus::Running, "running"),
+        ] {
+            let call = ToolCallView {
+                call_id: "call-plan-live".into(),
+                name: "update_plan".into(),
+                position: 0,
+                arguments_json: r#"{"plan":[{"step":"Inspect code","status":"in_progress""#.into(),
+                status,
+                summary: None,
+                error: None,
+                result_json: None,
+                detail: None,
+                model_output: None,
+            };
+            let width = 60u16;
+            let expected_rows = super::super::rows(&call, width, super::super::Folds::default());
+            assert_eq!(expected_rows, 1, "等待期仅标题行，不渲染裸 JSON 树体");
+            let rect = Rect::new(0, 0, width, expected_rows as u16);
+            let mut grid = Grid::new(rect);
+            let mut row = 0;
+            super::super::draw_animated(
+                &mut grid,
+                rect,
+                0,
+                &mut row,
+                &call,
+                0,
+                super::super::Folds::default(),
+                true,
+            );
+            assert_eq!(row, expected_rows);
+            let line: String = (0..width)
+                .map(|x| grid.cell(x, 0).ch)
+                .collect::<String>()
+                .trim_end()
+                .to_string();
+            assert!(line.contains("Plan"), "标题需含 Plan: {line}");
+            assert!(
+                line.contains(expected_label),
+                "标题需含等待状态 {expected_label}: {line}"
+            );
+            assert!(!line.contains("{\"plan\""), "绝不暴露裸 JSON: {line}");
+        }
+    }
+
+    #[test]
+    fn ask_and_rich_tools_suppress_raw_json_while_streaming_without_detail() {
+        use crate::app::state::ToolStatus;
+
+        let ask_call = ToolCallView {
+            call_id: "call-ask-live".into(),
+            name: crate::chat::tools::ask::ASK_TOOL.into(),
+            position: 0,
+            arguments_json: r#"{"questions":[{"id":"q1","question":"Pick?"}]}"#.into(),
+            status: ToolStatus::Running,
+            summary: None,
+            error: None,
+            result_json: None,
+            detail: None,
+            model_output: None,
+        };
+        let width = 60u16;
+        let ask_rows = super::super::rows(&ask_call, width, super::super::Folds::default());
+        assert_eq!(ask_rows, 1);
+        let rect = Rect::new(0, 0, width, 1);
+        let mut grid = Grid::new(rect);
+        let mut row = 0;
+        super::super::draw_animated(
+            &mut grid,
+            rect,
+            0,
+            &mut row,
+            &ask_call,
+            0,
+            super::super::Folds::default(),
+            true,
+        );
+        let ask_line: String = (0..width).map(|x| grid.cell(x, 0).ch).collect();
+        assert!(ask_line.contains("waiting for you"), "{ask_line}");
+        assert!(!ask_line.contains("questions"), "{ask_line}");
+
+        for (name, raw_args) in [
+            (
+                crate::chat::tools::WEB_SEARCH_TOOL,
+                r#"{"query":"rust ratatui"#,
+            ),
+            ("spawn_agent", r#"{"role":"explorer","prompt":"scan"#),
+            (
+                crate::chat::hybrid::HYBRID_TOOL_NAME,
+                r#"{"action":"spawn","provider":"claude""#,
+            ),
+        ] {
+            let call = ToolCallView {
+                call_id: format!("call-{name}"),
+                name: name.into(),
+                position: 0,
+                arguments_json: raw_args.into(),
+                status: ToolStatus::InputStreaming,
+                summary: None,
+                error: None,
+                result_json: None,
+                detail: None,
+                model_output: None,
+            };
+            let h = super::super::rows(&call, width, super::super::Folds::default()).max(1) as u16;
+            let rect = Rect::new(0, 0, width, h);
+            let mut grid = Grid::new(rect);
+            let mut row = 0;
+            super::super::draw_animated(
+                &mut grid,
+                rect,
+                0,
+                &mut row,
+                &call,
+                0,
+                super::super::Folds::default(),
+                true,
+            );
+            let rendered: String = (0..h)
+                .map(|y| (0..width).map(|x| grid.cell(x, y).ch).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                !rendered.contains('{'),
+                "{name} 流式阶段绝不泄露裸 JSON:\n{rendered}"
+            );
+        }
     }
 }

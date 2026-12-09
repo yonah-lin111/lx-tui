@@ -7,6 +7,8 @@ use crate::daemon::{SessionActivitySummary, SessionRunStatus};
 /// 跨终端/后台会话运行状态与 Daemon 连接视图。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DaemonUiState {
+    /// 客户端是否启用了本地共享 Daemon 桥接（区别于纯本地/无盘模式；SSE 短暂重连期间保持 `true`）。
+    pub enabled: bool,
     /// SSE 事件流当前是否已连接。
     pub connected: bool,
     /// 当前是否连接到了旧版本指纹的活跃 Daemon（版本漂移告警状态）。

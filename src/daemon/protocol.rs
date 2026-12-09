@@ -191,6 +191,8 @@ pub struct LiveTurnSnapshot {
     pub started_at_ms: i64,
     pub phase_label: String,
     pub output_tokens: u64,
+    #[serde(default)]
+    pub context_tokens: Option<u64>,
     pub parts: Vec<LivePartSnapshot>,
     pub tools: Vec<LiveToolSnapshot>,
     pub pending_attentions: BTreeMap<String, AttentionPrompt>,
@@ -210,6 +212,9 @@ pub struct StartTurnRequest {
     pub prompt: String,
     pub model: Option<ModelSelection>,
     pub env: ClientTurnEnv,
+    /// 客户端已准备好的消息附件（如 `@file`/`@external`/`@subagent`/图片），避免带附件轮次退回本地进程造成进程分裂。
+    #[serde(default)]
+    pub attachments: Vec<crate::db::chat::MessageAttachmentInput>,
 }
 
 /// `POST /api/sessions/:id/turns` 响应体。
@@ -317,6 +322,11 @@ pub enum DaemonEvent {
         phase_label: String,
         output_tokens: u64,
     },
+    ContextUsageUpdated {
+        session_id: String,
+        generation: u64,
+        context_tokens: u64,
+    },
     AttentionRaised {
         session_id: String,
         workspace: String,
@@ -361,5 +371,9 @@ pub enum DaemonEvent {
     SubagentUpdated {
         parent_session_id: String,
         child_session_id: String,
+    },
+    ExternalAgentUpdated {
+        parent_session_id: String,
+        agent_id: String,
     },
 }

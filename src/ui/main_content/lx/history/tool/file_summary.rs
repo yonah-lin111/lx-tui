@@ -440,6 +440,16 @@ fn curr_time_value(call: &ToolCallView) -> Option<String> {
     None
 }
 
+/// 富卡片工具在 `detail` 尚未就绪（如 `InputStreaming`）时屏蔽裸 JSON 参数兜底。
+fn suppresses_raw_json_fallback(name: &str) -> bool {
+    name == "update_plan"
+        || name == crate::chat::tools::ask::ASK_TOOL
+        || name == crate::chat::tools::WEB_SEARCH_TOOL
+        || name == crate::chat::hybrid::HYBRID_TOOL_NAME
+        || crate::chat::tools::SUBAGENT_TOOL_NAMES.contains(&name)
+        || crate::mcp::is_mcp_or_resource_tool(name)
+}
+
 /// 通用兜底工具紧凑单行参数（忽略空字符串和空对象 `{}`）。
 fn compact_arguments_fallback(arguments_json: &str, body_width: usize) -> Option<String> {
     let trimmed = arguments_json.trim();
@@ -685,6 +695,15 @@ fn other_param_nodes(
             }
             return vec![Node::new(spans)];
         }
+        return fallback_node(call)
+            .or_else(|| cancelled_node(call))
+            .into_iter()
+            .collect();
+    }
+
+    // 富卡片工具（plan / ask / web_search / subagent / hybrid）在尚未生成 `detail` 的流式阶段
+    // 绝不把半截或原始参数 JSON 裸露给用户，统一回退到状态占位。
+    if suppresses_raw_json_fallback(&call.name) {
         return fallback_node(call)
             .or_else(|| cancelled_node(call))
             .into_iter()

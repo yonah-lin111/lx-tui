@@ -137,6 +137,7 @@ async fn same_provider_and_cwd_reuses_single_acp_process_and_isolates_events() {
         HybridOp::Send {
             target: id_b.clone(),
             message: "followup:beta2".into(),
+            interrupt: false,
         },
     )
     .await

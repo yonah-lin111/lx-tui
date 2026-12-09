@@ -153,9 +153,10 @@ fn create_requires_target_to_be_missing() {
     assert_eq!(fixture.read("exists.txt"), "old\n");
 }
 
-/// `edit` 同样受读后版本保护：未读过时整批零写入；`read_versions` 为可选参数，显式传入时会同步校验。
+/// `edit` 不再强制未读文件先调 `read`（上下文匹配自证原文），但若已读且磁盘被外部篡改
+/// 或传入伪造 `read_versions`，依然严格以 `StaleRead` 拦截并保持零写入。
 #[test]
-fn edit_requires_read_versions() {
+fn edit_allows_unread_but_guards_tracked_external_changes() {
     let fixture = Fixture::new("rv-edit");
     fixture.write("a.txt", "alpha\nbeta\n");
     let ctx = fixture.ctx().with_reads(Arc::new(ReadRegistry::default()));
@@ -165,20 +166,109 @@ fn edit_requires_read_versions() {
         "edit",
         &serde_json::json!({ "patch": patch }).to_string(),
     );
-    assert_eq!(expect_code(&result), ToolErrorCode::StaleRead);
-    assert_eq!(fixture.read("a.txt"), "alpha\nbeta\n", "拒绝必须零写入");
+    assert!(
+        !result.is_failure(),
+        "未读文件带精确补丁应直接放行：{result:?}"
+    );
+    assert_eq!(fixture.read("a.txt"), "alpha\ngamma\n");
 
-    // 读一次后带 token 即可成功。
+    // 读后外部篡改：即使不传 read_versions 也必须拦截零写入。
     let read = execute(&ctx, "read", r#"{"path":"a.txt"}"#);
     let token = read_token(&read);
+    fixture.write("a.txt", "alpha\nexternal\n");
+    let patch_after =
+        "*** Begin Patch\n*** Update File: a.txt\n@@\n-external\n+delta\n*** End Patch\n";
+    let blocked = execute(
+        &ctx,
+        "edit",
+        &serde_json::json!({ "patch": patch_after }).to_string(),
+    );
+    assert_eq!(expect_code(&blocked), ToolErrorCode::StaleRead);
+    assert_eq!(fixture.read("a.txt"), "alpha\nexternal\n", "拒绝必须零写入");
+
+    // 重新读取并带新 token 后成功。
+    let reread = execute(&ctx, "read", r#"{"path":"a.txt"}"#);
+    let fresh_token = read_token(&reread);
+    assert_ne!(fresh_token, token);
     let arguments = serde_json::json!({
-        "patch": patch,
-        "read_versions": { "a.txt": token },
+        "patch": patch_after,
+        "read_versions": { "a.txt": fresh_token },
     })
     .to_string();
-    let result = execute(&ctx, "edit", &arguments);
-    assert!(!result.is_failure(), "带读版本必须允许补丁：{result:?}");
-    assert_eq!(fixture.read("a.txt"), "alpha\ngamma\n");
+    let ok = execute(&ctx, "edit", &arguments);
+    assert!(!ok.is_failure(), "带最新读版本必须允许补丁：{ok:?}");
+    assert_eq!(fixture.read("a.txt"), "alpha\ndelta\n");
+}
+
+/// `write` 智能识别：0 字节空文件、`search` 命中、以及通过 `seed_known_path`（`@file`/历史）
+/// 登记的文件直接放行；误传 read 行选择器被拦截。
+#[test]
+fn write_smart_eligibility_and_line_selector_guard() {
+    let fixture = Fixture::new("rv-smart-write");
+    fixture.write("empty.txt", "");
+    fixture.write("searched.txt", "needle = 1\n");
+    fixture.write("attached.txt", "from_at = true\n");
+    fixture.write("untouched.txt", "secret = 42\n");
+
+    let reads = Arc::new(ReadRegistry::default());
+    let ctx = fixture.ctx().with_reads(Arc::clone(&reads));
+
+    // 1. 0 字节空文件直接放行。
+    let empty_res = execute(
+        &ctx,
+        "write",
+        r#"{"path":"empty.txt","content":"filled\n"}"#,
+    );
+    assert!(
+        !empty_res.is_failure(),
+        "空文件覆写应直接放行：{empty_res:?}"
+    );
+    assert_eq!(fixture.read("empty.txt"), "filled\n");
+
+    // 2. `search` 命中过的文件直接放行。
+    let search_res = execute(&ctx, "search", r#"{"pattern":"needle","literal":true}"#);
+    assert!(!search_res.is_failure(), "{search_res:?}");
+    let searched_write = execute(
+        &ctx,
+        "write",
+        r#"{"path":"searched.txt","content":"needle = 2\n"}"#,
+    );
+    assert!(
+        !searched_write.is_failure(),
+        "search 命中的文件应直接放行：{searched_write:?}"
+    );
+    assert_eq!(fixture.read("searched.txt"), "needle = 2\n");
+
+    // 3. `@file` 附件或 `/resume` 历史种子登记的文件直接放行。
+    reads.seed_known_path(&ctx.cwd, "attached.txt");
+    let attached_write = execute(
+        &ctx,
+        "write",
+        r#"{"path":"attached.txt","content":"updated\n"}"#,
+    );
+    assert!(
+        !attached_write.is_failure(),
+        "已知路径覆写应直接放行：{attached_write:?}"
+    );
+    assert_eq!(fixture.read("attached.txt"), "updated\n");
+
+    // 4. 完全未接触过的非空已存在文件仍被 StaleRead 拦截。
+    let untouched = execute(
+        &ctx,
+        "write",
+        r#"{"path":"untouched.txt","content":"clobber\n"}"#,
+    );
+    assert_eq!(expect_code(&untouched), ToolErrorCode::StaleRead);
+    assert_eq!(fixture.read("untouched.txt"), "secret = 42\n");
+
+    // 5. 误传 `read` 行范围选择器（目标不存在）时拦截，避免生成带冒号废文件。
+    let selector = execute(
+        &ctx,
+        "write",
+        r#"{"path":"untouched.txt:1-10","content":"oops\n"}"#,
+    );
+    assert_eq!(expect_code(&selector), ToolErrorCode::InvalidArguments);
+    assert!(!ctx.cwd.join("untouched.txt:1-10").exists());
 }
 
 /// 路径别名（`./a.txt` 与 `a.txt`）共享同一份读取版本。

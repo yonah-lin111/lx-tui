@@ -213,6 +213,9 @@ pub fn attach_live_turn_snapshot(
     };
     target.lx.chat.status.streaming = true;
     target.lx.chat.turn_started_at_ms = Some(live.started_at_ms);
+    if let Some(context_tokens) = live.context_tokens {
+        target.lx.chat.context_tokens = Some(context_tokens);
+    }
     if target.lx.chat.session_title.is_none() && !live.title.trim().is_empty() {
         target.lx.chat.session_title = Some(live.title.clone());
     }
@@ -477,6 +480,24 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 false
             }
         }
+        DaemonEvent::ContextUsageUpdated {
+            session_id,
+            context_tokens,
+            ..
+        } => {
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &session_id) {
+                if let Some(target) = state.pane_mut_anywhere(pane)
+                    && target.lx.chat.context_tokens != Some(context_tokens)
+                {
+                    target.lx.chat.context_tokens = Some(context_tokens);
+                    changed = true;
+                }
+                crate::app::update::mark_pane_layout_dirty(state, pane);
+                super::refresh_lx_status(state, pane);
+            }
+            changed
+        }
         DaemonEvent::AttentionRaised {
             session_id,
             workspace,
@@ -612,6 +633,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     if revision > 0 {
                         target.lx.chat.revision = u64::try_from(revision).unwrap_or(0);
                     }
+                    target.lx.chat.recompute_context_tokens(&target.lx.compact);
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);
                 super::refresh_lx_status(state, pane);
@@ -747,6 +769,29 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             }
             changed
         }
+        DaemonEvent::ExternalAgentUpdated {
+            parent_session_id, ..
+        } => {
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &parent_session_id) {
+                let already_queued = state.effects.iter().any(|eff| {
+                    matches!(
+                        eff,
+                        Effect::LoadExternalAgents { pane: p, session_id }
+                            if *p == pane && session_id == &parent_session_id
+                    )
+                });
+                if !already_queued {
+                    state.effects.push(Effect::LoadExternalAgents {
+                        pane,
+                        session_id: parent_session_id.clone(),
+                    });
+                    changed = true;
+                }
+                super::hybrid::request_external_cards_refresh(state, pane);
+            }
+            changed
+        }
     }
 }
 
@@ -805,4 +850,73 @@ fn show_active_lx_notice(state: &mut AppState, kind: ToastKind, message: String)
             Toast::new(kind, message, anchor, Instant::now()),
         );
     }
+}
+
+/// 解析本轮用户消息附件：Daemon 透传已准备附件时跳过草稿重解析（允许空文本+附件直接发送），
+/// 本地发送路径则按草稿与 `@` 区间执行准备与模型图片能力校验。
+pub(super) fn resolve_turn_attachments(
+    state: &mut AppState,
+    pane: PaneId,
+    workspace: &std::path::Path,
+    draft: &str,
+    mention_ranges: &[std::ops::Range<usize>],
+    frozen: &crate::app::state::FrozenModel,
+    prebuilt_attachments: Option<Vec<crate::db::chat::MessageAttachmentInput>>,
+) -> Option<Vec<crate::db::chat::MessageAttachmentInput>> {
+    if let Some(prebuilt) = prebuilt_attachments {
+        let has_image = prebuilt
+            .iter()
+            .any(|att| att.kind == crate::db::chat::MessageAttachmentKind::Image);
+        if has_image && !frozen.supports_image_input {
+            let msg = crate::ui::text::chat::image_error_message(
+                &crate::platform::ImagePrepareError::ImageUnsupportedByModel,
+            );
+            super::show_lx_hint(state, pane, crate::app::state::InputHintLevel::Warning, msg);
+            return None;
+        }
+        return Some(prebuilt);
+    }
+
+    let fallback_root = state.workspace_cwd_for_pane(pane);
+    let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
+        .or_else(|| fallback_root.clone())
+        .unwrap_or_else(|| workspace.to_path_buf());
+    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback_and_spans(
+        &reference_root,
+        fallback_root.as_deref().or(Some(workspace)),
+        draft,
+        &[],
+        mention_ranges,
+    ) {
+        Ok(prepared) => prepared,
+        Err(err) => {
+            let msg = crate::ui::text::chat::image_error_message(&err);
+            super::show_lx_hint(state, pane, crate::app::state::InputHintLevel::Warning, msg);
+            return None;
+        }
+    };
+    if !prepared.model_images.is_empty() && !frozen.supports_image_input {
+        let msg = crate::ui::text::chat::image_error_message(
+            &crate::platform::ImagePrepareError::ImageUnsupportedByModel,
+        );
+        super::show_lx_hint(state, pane, crate::app::state::InputHintLevel::Warning, msg);
+        return None;
+    }
+    if let Some(notice) = prepared.skill_notices.first() {
+        let message = match notice {
+            crate::chat::prepare::SkillNotice::Truncated { name } => {
+                crate::ui::text::skills::truncated(name)
+            }
+            crate::chat::prepare::SkillNotice::LoadFailed { name, reason } => {
+                crate::ui::text::skills::read_failed(name, reason)
+            }
+        };
+        super::show_lx_hint(
+            state,
+            pane,
+            crate::app::state::InputHintLevel::Warning,
+            message,
+        );
+    }
+    Some(prepared.attachments)
 }

@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use crate::db::{DbError, Result, new_external_id};
 
 /// 附件类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MessageAttachmentKind {
     File,
     Folder,
@@ -64,7 +65,7 @@ pub struct MessageAttachmentMeta {
 }
 
 /// 发送/写入时的附件输入（图片本体存储于本地文件系统，数据库仅记录元数据与路径）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MessageAttachmentInput {
     pub kind: MessageAttachmentKind,
     pub label: String,

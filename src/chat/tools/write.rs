@@ -48,6 +48,11 @@ fn run_inner(
     let content = args.required_text("content")?;
     let expected = args.optional_str("read_version")?;
     let target = path::resolve(ctx, raw_path)?;
+    if !target.exists() && looks_like_read_line_selector(raw_path) {
+        return Err(ToolFailure::invalid(format!(
+            "write target '{raw_path}' looks like a read line selector; use read instead, or pass a plain file path"
+        )));
+    }
     let resolved = path::write_target(&target);
     super::sandbox_gate::ensure_writable_resolved(ctx, &target, &resolved)?;
     // 目标路径与物理目标都要锁：链接路径与物理路径是两个入口。
@@ -99,13 +104,11 @@ fn run_locked(
         None
     } else if let Some(registered) = ctx.reads.as_ref() {
         let key = read_version::canonical_key(resolved);
-        // 模型显式携带 token 时仍核对（拒绝伪造或过期 token）；省略时由 ReadRegistry 隐式校验。
+        // 模型显式携带 token 时仍核对（拒绝伪造或过期 token）；省略时走智能放行与 CAS 校验。
         if let Some(declared) = expected {
             read_version::require_declared(registered, &key, &path::display(target), declared)?;
         }
-        let required =
-            read_version::require_read_version(registered, &key, &path::display(target), &before)?;
-        Some(required)
+        read_version::require_write_eligibility(registered, &key, &path::display(target), &before)?
     } else {
         None
     };
@@ -184,6 +187,30 @@ fn write_content(resolved: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     crate::platform::write_file_atomic(resolved, bytes)
+}
+
+/// 检测是否误将 `read` 的行范围选择器（如 `src/foo.rs:10-20` 或 `foo.rs:42`）传给了 `write`。
+fn looks_like_read_line_selector(raw_path: &str) -> bool {
+    let trimmed = raw_path.trim();
+    let Some((prefix, suffix)) = trimmed.rsplit_once(':') else {
+        return false;
+    };
+    if prefix.is_empty()
+        || (prefix.len() == 1 && prefix.bytes().all(|b| b.is_ascii_alphabetic()))
+        || suffix.is_empty()
+        || suffix.contains('/')
+        || suffix.contains('\\')
+    {
+        return false;
+    }
+    if let Some((start, end)) = suffix.split_once('-') {
+        !start.is_empty()
+            && !end.is_empty()
+            && start.bytes().all(|b| b.is_ascii_digit())
+            && end.bytes().all(|b| b.is_ascii_digit())
+    } else {
+        suffix.bytes().all(|b| b.is_ascii_digit())
+    }
 }
 
 #[cfg(test)]
