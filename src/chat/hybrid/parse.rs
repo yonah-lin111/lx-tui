@@ -46,7 +46,13 @@ pub fn parse_hybrid_op(args: &Value) -> Result<HybridOp, String> {
     match action.as_str() {
         "spawn" => parse_spawn(object),
         "send" => parse_send(object),
-        "wait" => parse_wait(object),
+        "wait" => Err(
+            "`hybrid_agent(action=\"wait\")` is no longer available: external agents always run \
+             in the background and deliver `<background-result kind=\"external\">` notifications \
+             automatically when they finish. Continue non-overlapping work or end your response \
+             instead of waiting."
+                .to_string(),
+        ),
         "interrupt" => {
             parse_target_action(object, "interrupt").map(|target| HybridOp::Interrupt { target })
         }

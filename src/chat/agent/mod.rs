@@ -74,7 +74,7 @@ pub enum ToolSurface {
 }
 
 /// 主 agent 工具名（顺序即呈现顺序）。
-const MAIN_TOOLS: [&str; 19] = [
+const MAIN_TOOLS: [&str; 18] = [
     "read",
     "search",
     "web_search",
@@ -90,14 +90,13 @@ const MAIN_TOOLS: [&str; 19] = [
     "send_input",
     "interrupt_agent",
     "resume_agent",
-    "wait_agent",
     "close_agent",
     "list_agents",
     "cancel_agent_input",
 ];
 
-/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 19 项 + `hybrid_agent`（顺序即呈现顺序）。
-const HYBRID_MAIN_TOOLS: [&str; 20] = [
+/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 18 项 + `hybrid_agent`（顺序即呈现顺序）。
+const HYBRID_MAIN_TOOLS: [&str; 19] = [
     "read",
     "search",
     "web_search",
@@ -113,7 +112,6 @@ const HYBRID_MAIN_TOOLS: [&str; 20] = [
     "send_input",
     "interrupt_agent",
     "resume_agent",
-    "wait_agent",
     "close_agent",
     "list_agents",
     "cancel_agent_input",
@@ -121,7 +119,7 @@ const HYBRID_MAIN_TOOLS: [&str; 20] = [
 ];
 
 /// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask`，顺序保持一致。
-const EXEC_MAIN_TOOLS: [&str; 18] = [
+const EXEC_MAIN_TOOLS: [&str; 17] = [
     "read",
     "search",
     "web_search",
@@ -136,7 +134,6 @@ const EXEC_MAIN_TOOLS: [&str; 18] = [
     "send_input",
     "interrupt_agent",
     "resume_agent",
-    "wait_agent",
     "close_agent",
     "list_agents",
     "cancel_agent_input",
@@ -156,8 +153,8 @@ const EXECUTOR_TOOLS: [&str; 7] = [
     "write_stdin",
 ];
 
-/// 协调型 executor 工具名：`EXECUTOR_TOOLS` + 8 个控制工具。
-const EXECUTOR_COORDINATOR_TOOLS: [&str; 15] = [
+/// 协调型 executor 工具名：`EXECUTOR_TOOLS` + 7 个控制工具。
+const EXECUTOR_COORDINATOR_TOOLS: [&str; 14] = [
     "read",
     "search",
     "web_search",
@@ -169,7 +166,6 @@ const EXECUTOR_COORDINATOR_TOOLS: [&str; 15] = [
     "send_input",
     "interrupt_agent",
     "resume_agent",
-    "wait_agent",
     "close_agent",
     "list_agents",
     "cancel_agent_input",

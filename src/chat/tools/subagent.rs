@@ -32,12 +32,12 @@ pub(crate) const fn spawn_agent_spec() -> ToolSpec {
          image items, mutually exclusive with `task`), specifying the target directory/worktree, \
          owned files, and deliverable in `task` (no need to paste system instructions). Use \
          `task_name` to control the stable path segment when the subagent may itself delegate. \
-         Returns `agent_id`, `nickname`, and `agent_path` immediately; the subagent runs in the \
-         background. Keep working on non-overlapping tasks, or briefly inform the user and end \
-         your response to pause and wait — you will be woken automatically when subagents finish \
-         or fail (with a list of any still-running siblings so you can retry failures or pause \
-         again). Only call `wait_agent` when you strictly need synchronous blocking within the \
-         current turn (such as headless `exec` mode).",
+         Returns `agent_id`, `nickname`, and `agent_path` immediately; the subagent always runs \
+         in the background. Keep working on non-overlapping tasks, or briefly inform the user \
+         and end your response — you will receive a `<background-result kind=\"subagent\">` \
+         notification automatically when subagents finish or fail (single or batched, with a \
+         list of any still-running siblings), and the user can keep chatting with you while \
+         they run. Never sleep, poll, or block waiting for subagents.",
         spawn_parameters,
     )
 }
@@ -86,7 +86,8 @@ pub(crate) const fn resume_agent_spec() -> ToolSpec {
     )
 }
 
-/// `wait_agent` 规格。
+/// `wait_agent` 规格（已从模型工具面移除，仅保留给历史单测校验）。
+#[cfg(test)]
 pub(crate) const fn wait_agent_spec() -> ToolSpec {
     ToolSpec::new(
         "wait_agent",

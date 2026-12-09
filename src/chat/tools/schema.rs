@@ -22,7 +22,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 20] = [
+static TOOLS: [ToolSpec; 19] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -149,14 +149,13 @@ static TOOLS: [ToolSpec; 20] = [
     super::subagent::send_input_spec(),
     super::subagent::interrupt_agent_spec(),
     super::subagent::resume_agent_spec(),
-    super::subagent::wait_agent_spec(),
     super::subagent::close_agent_spec(),
     super::subagent::list_agents_spec(),
     super::subagent::cancel_agent_input_spec(),
     crate::chat::hybrid::schema::hybrid_agent_spec(),
 ];
 
-/// 全部可用工具规格（固定二十个：19 项原生工具 + `hybrid_agent`）。
+/// 全部可用工具规格（固定十九个：18 项原生工具 + `hybrid_agent`）。
 pub fn available_tools() -> &'static [ToolSpec] {
     &TOOLS
 }

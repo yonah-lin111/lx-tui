@@ -550,16 +550,16 @@ fn stats_line_is_hidden_before_a_visible_report_batch() {
     report_row.turn_index = assistant.turn_index;
     report_row.reports = vec![report("sub-1", "host flow", "completed")];
     let lx = lx_with(vec![assistant, report_row]);
-    // 正文 1 + 消息间空行 1 + 汇报块 4 + 呼吸位 1 = 7；统计行被隐藏。
+    // 正文 1 + 空行 1 + 统计行 1 + 消息间空行 1 + 汇报块 4 + 呼吸位 1 = 9；每轮已完成消息均显示统计行。
     let area = Rect::new(0, 0, 80, 20);
     let mut cache = cache();
-    assert_eq!(layout(area, &lx, &mut cache).total_rows, 7);
+    assert_eq!(layout(area, &lx, &mut cache).total_rows, 9);
     let mut buf = Buffer::empty(area);
     crate::ui::main_content::lx::render_history_for_test(area, &mut buf, &lx, 0);
-    let rendered: String = (0..7).map(|row| row_text(&buf, area, row)).collect();
+    let rendered: String = (0..9).map(|row| row_text(&buf, area, row)).collect();
     assert!(
-        !rendered.contains("47k in"),
-        "报告链路中间轮不能先出统计行：{rendered:?}"
+        rendered.contains("47k in"),
+        "已完成主轮即使后面有汇报也应显示统计行：{rendered:?}"
     );
 }
 
@@ -726,9 +726,10 @@ fn stats_follow_the_final_assistant_of_a_report_chain() {
     let rendered: String = (0..total)
         .map(|row| row_text(&buf, area, u16::try_from(row).expect("row fits")))
         .collect();
-    assert!(
-        !rendered.contains("100 in"),
-        "子 agent 运行中不能收尾：{rendered:?}"
+    assert_eq!(
+        rendered.matches("100 in").count(),
+        3,
+        "每轮已结束的 assistant 消息均应显示模型名与统计栏（即使子 agent 仍在后台运行）：{rendered:?}"
     );
     lx.agents.runs[0].status = "completed".into();
     let total = layout(area, &lx, &mut cache).total_rows;
@@ -739,14 +740,14 @@ fn stats_follow_the_final_assistant_of_a_report_chain() {
         .collect();
     assert_eq!(
         rendered.matches("100 in").count(),
-        1,
-        "只在报告链最后一个 assistant 显示统计：{rendered:?}"
+        3,
+        "子 agent 结束后每轮 assistant 仍保持统计栏：{rendered:?}"
     );
 }
 
-/// 子 agent 仍在运行时，任何中间 assistant 都不显示统计行：任务还没收尾。
+/// 子 agent 仍在后台运行时，已结束的 assistant 仍显示模型名与统计行（对齐 opencode-v2）。
 #[test]
-fn stats_line_is_hidden_while_a_subagent_is_running() {
+fn stats_line_is_visible_while_a_subagent_is_running() {
     let mut assistant = message("assistant", "complete", vec![text_part("等待返回")]);
     assistant.input_tokens = Some(100);
     assistant.output_tokens = Some(20);
@@ -775,14 +776,14 @@ fn stats_line_is_hidden_while_a_subagent_is_running() {
             },
         ));
     let area = Rect::new(0, 0, 80, 20);
-    // 正文 1 + 末尾呼吸位 1；统计行被隐藏。
-    assert_eq!(layout(area, &lx, &mut cache()).total_rows, 2);
-    lx.agents.runs[0].status = "completed".into();
+    // 正文 1 + 空行 1 + 统计行 1 + 末尾呼吸位 1 = 4。
     assert_eq!(
         layout(area, &lx, &mut cache()).total_rows,
         4,
-        "最后一个子 agent 结束后统计行才出现"
+        "子 agent 后台运行中，当前已完成消息下方必须显示统计行"
     );
+    lx.agents.runs[0].status = "completed".into();
+    assert_eq!(layout(area, &lx, &mut cache()).total_rows, 4);
 }
 
 #[test]

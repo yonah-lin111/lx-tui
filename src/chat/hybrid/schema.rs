@@ -8,9 +8,8 @@ use crate::chat::tools::{ToolDecl, ToolSpec};
 
 use super::adapters::ExternalAgentCatalogEntry;
 use super::{
-    DEFAULT_EXTERNAL_WAIT_TIMEOUT_MS, HYBRID_TOOL_NAME, MAX_CONCURRENT_EXTERNAL_AGENTS,
-    MAX_EXTERNAL_TASK_CHARS, MAX_EXTERNAL_TITLE_CHARS, MAX_EXTERNAL_WAIT_TARGETS,
-    MAX_EXTERNAL_WAIT_TIMEOUT_MS,
+    HYBRID_TOOL_NAME, MAX_CONCURRENT_EXTERNAL_AGENTS, MAX_EXTERNAL_TASK_CHARS,
+    MAX_EXTERNAL_TITLE_CHARS,
 };
 
 /// `hybrid_agent` 工具静态规格（全英文描述、`additionalProperties: false`）。
@@ -18,16 +17,14 @@ pub const fn hybrid_agent_spec() -> ToolSpec {
     ToolSpec::new(
         HYBRID_TOOL_NAME,
         "Manage external coding agents (such as `opencode`) as managed subagents over ACP \
-         with a complete lifecycle. Available actions: \
+         with a complete lifecycle. External agents always run asynchronously in the background \
+         and deliver `<background-result kind=\"external\">` notifications automatically when \
+         they finish or fail — never sleep, poll, or block waiting for them. Available actions: \
          `spawn` (launch a new isolated external agent instance with `agent`, `title`, `task`, \
          and optional `model`/`cwd`; returns `agent_id` immediately while running in background), \
          `send` (send a follow-up `message` to an `idle`, `running`, or resumed instance via `target`; \
          when `running`, queues the message by default to run automatically once the current turn finishes, \
          or pass `interrupt: true` to cancel the active turn immediately and redirect it to the new message), \
-         `wait` (optional synchronous wait for one or more external agents via `targets` or all active \
-         external agents when omitted, with `wait_for` = `all`|`any` and optional `timeout_ms`; external \
-         agents automatically wake you with `<external_agent_report>` when they finish or fail, so only \
-         use `wait` when you strictly need blocking synchronization within this turn), \
          `interrupt` (cancel an active turn via `target`, preserving partial output and leaving it `idle`), \
          `resume` (reattach a completed, failed, cancelled, or persisted instance via `target` \
          using ACP `session/load` so follow-up `send` continues its conversation), \
@@ -35,7 +32,7 @@ pub const fn hybrid_agent_spec() -> ToolSpec {
          `set_model` (switch the model of an active external instance via `target` and `model`), \
          `list` (list all external agent instances in this conversation). \
          A user-stopped external agent is final (`stopped_by_user: true`, `status=stopped`): \
-         do not resume it, respawn a replacement, send more work, or wait again unless the user explicitly asks.",
+         do not resume it, respawn a replacement, or send more work unless the user explicitly asks.",
         hybrid_agent_parameters,
     )
 }
@@ -98,7 +95,6 @@ fn hybrid_agent_parameters() -> Value {
                 "enum": [
                     "spawn",
                     "send",
-                    "wait",
                     "interrupt",
                     "resume",
                     "close",
@@ -116,12 +112,6 @@ fn hybrid_agent_parameters() -> Value {
                 "type": "string",
                 "minLength": 1,
                 "description": "Target external `agent_id` (or short prefix/label) for `send`, `interrupt`, `resume`, `close`, or `set_model`."
-            },
-            "targets": {
-                "type": "array",
-                "items": { "type": "string" },
-                "maxItems": MAX_EXTERNAL_WAIT_TARGETS,
-                "description": "Target external `agent_id` list for `wait`; omit or pass an empty array to wait for all active external agents."
             },
             "title": {
                 "type": "string",
@@ -156,19 +146,6 @@ fn hybrid_agent_parameters() -> Value {
                 "type": "string",
                 "minLength": 1,
                 "description": "Optional working directory relative to the workspace or an absolute path for `spawn` (defaults to current workspace cwd)."
-            },
-            "wait_for": {
-                "type": "string",
-                "enum": ["all", "any"],
-                "default": "all",
-                "description": "Completion condition for `wait` (`all` or `any`, default `all`)."
-            },
-            "timeout_ms": {
-                "type": "integer",
-                "minimum": 1000,
-                "maximum": MAX_EXTERNAL_WAIT_TIMEOUT_MS,
-                "default": DEFAULT_EXTERNAL_WAIT_TIMEOUT_MS,
-                "description": "Wait timeout in milliseconds for `wait` (default 30000, max 300000)."
             }
         },
         "required": ["action"],
