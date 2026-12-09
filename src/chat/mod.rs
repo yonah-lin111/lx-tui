@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod agent_loop;
+pub mod background_result;
 pub mod btw;
 pub mod cache_diag;
 pub mod client;

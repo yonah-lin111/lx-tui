@@ -605,6 +605,7 @@ pub const VERB_TOOL_LIST_AGENTS: &str = "List agents";
 pub const VERB_TOOL_CANCEL_AGENT_INPUT: &str = "Cancel agent input";
 /// 子 agent 主动汇报块的标题（工具卡片格式）。
 pub const VERB_TOOL_SUBAGENT_REPORT: &str = "Subagent report";
+pub const VERB_TOOL_SHELL_REPORT: &str = "Shell report";
 /// 委派卡片：角色与任务首行之间的分隔。
 pub const SPAWN_ROLE_SEP: &str = " · ";
 /// `spawn_agent(fork_context=true)` 卡片尾部的标记。
