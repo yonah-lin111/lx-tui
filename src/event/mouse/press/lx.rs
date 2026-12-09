@@ -274,6 +274,15 @@ pub(super) fn handle_lx_pane_mouse_down_left(
         *dirty = true;
         return;
     }
+    // Markdown 块命令面板候选：点击采纳插入（与 `@` / `/` 面板一致）。
+    let block_panel_hit = state.pane_anywhere(pane).and_then(|target| {
+        ui::main_content::lx::block_panel_item_at(inner, &target.lx, mouse.column, mouse.row)
+    });
+    if let Some(index) = block_panel_hit {
+        update::select_lx_panel(state, pane, index);
+        *dirty = true;
+        return;
+    }
     // 浮层边界拦截：点击落在任一已打开命令面板矩形内（如顶栏蓝色横线、
     // 空态占位行或滚动条列）时直接吞掉，绝不穿透到底层入口、历史或文本选区。
     if state.pane_anywhere(pane).is_some_and(|target| {

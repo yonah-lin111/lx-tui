@@ -88,9 +88,7 @@ fn tools_for_filters_by_surface() {
 /// 新 schema：严格对象、required 与常量同源。
 #[test]
 fn subagent_schemas_are_strict_and_use_constants() {
-    use crate::chat::agent::{
-        DEFAULT_WAIT_TIMEOUT_MS, MAX_TASK_CHARS, MAX_WAIT_TARGETS, MAX_WAIT_TIMEOUT_MS,
-    };
+    use crate::chat::agent::MAX_TASK_CHARS;
     let spec = |name: &str| {
         available_tools()
             .iter()

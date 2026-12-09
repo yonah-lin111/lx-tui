@@ -2,17 +2,13 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
-use unicode_width::UnicodeWidthStr;
 
-use crate::app::markdown::BlockPanel;
 use crate::app::paste::PasteAction;
 use crate::app::state::Lx;
+use crate::ui::text;
 use crate::ui::widgets::command_panel::{self, CommandItem, CommandPanelView};
 use crate::ui::widgets::scrollbar;
-use crate::ui::{style, text};
 
-use super::grid::Grid;
 use super::{
     INPUT_PREFIX, INPUT_SCROLLBAR, MARGIN, layout, mention_layout, refer_layout, slash,
     slash_layout,
@@ -381,7 +377,7 @@ pub(crate) fn command_panel_contains(area: Rect, lx: &Lx, column: u16, row: u16)
         || refer_layout(area, lx).is_some_and(|l| l.rect.contains(pos))
         || slash_layout(area, lx).is_some_and(|l| l.rect.contains(pos))
         || super::approval::layout(area, lx).is_some_and(|l| l.rect.contains(pos))
-        || layout(area, lx).panel.is_some_and(|r| r.contains(pos))
+        || super::block_panel::layout(area, lx).is_some_and(|l| l.rect.contains(pos))
 }
 
 /// 绘制路径粘贴参照面板：锚定输入框上沿、复用命令面板渲染（只读状态）。
@@ -412,97 +408,4 @@ pub(super) fn render_paste_panel(area: Rect, buf: &mut Buffer, lx: &Lx) {
             data.disabled.as_deref(),
         ),
     );
-}
-
-/// md 面板宽度：最宽条目（标签 + 预览）与底栏提示取大 + 边框与内边距，夹取到内容区宽度。
-pub(super) fn panel_width(panel: &BlockPanel, content_w: u16) -> u16 {
-    let inner = panel
-        .items()
-        .iter()
-        .map(|id| {
-            let (label, preview) = text::block_command_text(*id);
-            label.width() + 2 + preview.width()
-        })
-        .max()
-        .unwrap_or(0)
-        .max(text::COMMAND_PANEL_FOOTER.width())
-        .max(text::LX_BLOCK_PANEL_TITLE.width());
-    u16::try_from(inner + 4).unwrap_or(u16::MAX).min(content_w)
-}
-
-/// md 格式面板：强调色直角边框 + 内框粗体标题 + 候选行（选中项整行高亮）+ 底栏快捷键行（对齐 herdr 面板）。
-pub(super) fn draw_panel(grid: &mut Grid, rect: Rect, panel: &BlockPanel) {
-    draw_box(grid, rect, style::accent());
-    let inner_w = rect.width.saturating_sub(4);
-    if inner_w == 0 {
-        return;
-    }
-    let text_x = rect.x + 2;
-    let text_right = text_x.saturating_add(inner_w);
-    grid.put_clipped(
-        text_x,
-        rect.y + 1,
-        text::LX_BLOCK_PANEL_TITLE,
-        style::strong(),
-        inner_w,
-    );
-    for (index, id) in panel.items().iter().enumerate() {
-        let y = rect.y + 3 + index as u16;
-        let (label, preview) = text::block_command_text(*id);
-        let active = index == panel.active();
-        if active {
-            for x in rect.x + 1..rect.right().saturating_sub(1) {
-                grid.set(x, y, ' ', style::overlay_selection());
-            }
-        }
-        let base = if active {
-            style::overlay_selection()
-        } else {
-            style::text()
-        };
-        grid.put_clipped(text_x, y, &label, base, inner_w);
-        let preview_x = text_x + u16::try_from(label.width()).unwrap_or(0) + 2;
-        if preview_x < text_right {
-            grid.put_clipped(
-                preview_x,
-                y,
-                &preview,
-                base.patch(style::muted()),
-                text_right - preview_x,
-            );
-        }
-    }
-    grid.put_clipped(
-        text_x,
-        rect.bottom() - 2,
-        text::COMMAND_PANEL_FOOTER,
-        style::muted(),
-        inner_w,
-    );
-}
-
-/// 直角细线边框与内部清底（md 面板用）。
-fn draw_box(grid: &mut Grid, rect: Rect, border: Style) {
-    if rect.width < 2 || rect.height < 2 {
-        return;
-    }
-    let right = rect.right() - 1;
-    let bottom = rect.bottom() - 1;
-    for y in rect.y + 1..bottom {
-        for x in rect.x + 1..right {
-            grid.set(x, y, ' ', Style::default());
-        }
-    }
-    grid.set(rect.x, rect.y, '┌', border);
-    grid.set(right, rect.y, '┐', border);
-    grid.set(rect.x, bottom, '└', border);
-    grid.set(right, bottom, '┘', border);
-    for x in rect.x + 1..right {
-        grid.set(x, rect.y, '─', border);
-        grid.set(x, bottom, '─', border);
-    }
-    for y in rect.y + 1..bottom {
-        grid.set(rect.x, y, '│', border);
-        grid.set(right, y, '│', border);
-    }
 }
