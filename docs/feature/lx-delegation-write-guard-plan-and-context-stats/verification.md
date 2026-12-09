@@ -18,7 +18,8 @@
 | 静态与规范检查 | 格式、Clippy、双二进制构建、单文件 ≤ 1000 行、零 schema 改动 | `V0-1` ~ `V0-4` | **4 / 4 通过** |
 | 全新端到端集成验证（`tests/lx_delegation_write_guard_plan_and_context_stats_verify.rs`） | Daemon 首轮实时上下文统计与快照挂载、无上限降级与立即重算、整屏 `TestBackend` 渲染屏蔽裸 JSON、写前智能识别（A2）完整工作流、`hybrid_agent` 自动唤醒引导 | `V1` ~ `V5` | **5 / 5 通过** |
 | 工作区真实 CLI + 默认模型实测 | 新建隔离库会话（Turn 1 `update_plan` + `search` + 首轮用量落库）、`exec resume` 续轮（Turn 2 多轮用量累计与持久化核验） | `V6` ~ `V7` | **2 / 2 通过** |
-| **合计** | 覆盖全部 4 项新增/改造能力 | **11 项** | **11 / 11 全通过** |
+| `external` 运行时专项验证（`src/event/chat/hybrid/tests/external_verify.rs`） | `Failed` 终态经 `undelivered_terminal_runs` 自动唤醒与幂等防重、显式 `wait` 让路与重启静默、`user_stop` 提前唤醒与跨池运行兄弟清单 | `V8` ~ `V10` | **3 / 3 通过** |
+| **合计** | 覆盖全部 4 项新增/改造能力（含 `external` 完整运行时闭环） | **14 项** | **14 / 14 全通过** |
 
 > 说明：本次新建的 `tests/lx_delegation_write_guard_plan_and_context_stats_verify.rs` 为独立端到端验证测试，与 `src/` 内既有的模块单元测试无重复；`V6`–`V7` 为基于本工作区真实 `./target/debug/lx` 与默认模型的线上实测。
 
@@ -154,3 +155,52 @@
 - **实测结果**：通过。
   - Turn 2 用量：`input_tokens = 55754`，`cached_input_tokens = 23808`，`output_tokens = 394`
   - `session list` 汇总：`total_input_tokens = 161115`（`105361 + 55754`），`total_output_tokens = 882`（`488 + 394`），`status = "active"`。
+
+---
+
+## 4. `external`（`hybrid_agent`）运行时专项验证（`V8` ~ `V10`）
+
+测试模块：`src/event/chat/hybrid/tests/external_verify.rs`（与 Phase 4 既有 `wait.rs` 单测无重复）
+执行命令：`rtk cargo test --lib -- event::chat::hybrid::tests::external_verify`
+
+### `V8` 外部代理 `Failed` 终态自动唤醒空闲父会话与幂等防重
+- **输入内容**：
+  - Hybrid 会话下 `spawn` 一个长跑外部代理（`task: "hold"`，title: `"Build check"`）；
+  - 将父窗格置为 `RequestState::Idle`（模拟派发后暂停等待），并注入默认模型配置；
+  - 向事件层投递 `HybridAcpEvent::TurnFinished { result: Err("cargo build failed with exit 1") }`。
+- **验证步骤**：
+  1. 运行 `v8_external_failure_auto_wakes_idle_parent_and_delivers_once`；
+  2. 检查 `streams.hybrid.undelivered_terminal_runs`、父窗格 `RequestState` 与自动入队的报告消息信封；
+  3. 将父窗格重新置回 `Idle` 后再次调用 `drain_external_reports`。
+- **期望结果**：
+  - 外部代理失败后立即从 `undelivered_terminal_runs` 消费并自动唤醒父会话进入 `Streaming`；
+  - 信封包含 `<external_agent_report ... status="failed">` 与错误详情 `cargo build failed with exit 1`；
+  - 二次调用 `drain_external_reports` 返回 `false`（幂等不重复唤醒）。
+- **实测结果**：通过。
+
+### `V9` 显式 `PendingExternalWait` 让路与重启加载历史严格静默
+- **输入内容**：
+  - 场景 A：对运行中外部代理显式调用 `hybrid::wait(WaitMode::All)`（登记 `PendingExternalWait`），父窗格处于 `Idle`；
+  - 场景 B：上述代理完成落库后，构造全新 `AppState` 与空 `ChatStreams` 模拟重启进程并调用 `handle_load_external_agents`。
+- **验证步骤**：
+  1. 运行 `v9_external_auto_wake_defers_to_explicit_wait_and_history_reload_is_silent`；
+  2. 场景 A 中调用 `drain_external_reports`，随后结束代理验证显式 `wait` 收到结果；
+  3. 场景 B 中加载历史 `external_runs` 后检查 `undelivered_terminal_runs` 并调用 `drain_external_reports`。
+- **期望结果**：
+  - 场景 A：`drain_external_reports` 返回 `false` 让路给显式 `wait`，显式 `wait` 正常收到 `timed_out: false` 结果；
+  - 场景 B：历史重载后 `undelivered_terminal_runs` 为空，`drain_external_reports` 返回 `false`，父窗格保持 `Idle`（严格静默）。
+- **实测结果**：通过。
+
+### `V10` `hybrid::wait` 响应 `user_stop` 提前唤醒与跨池运行兄弟清单
+- **输入内容**：
+  - 同一 Hybrid 会话下并行启动两个长跑外部代理 `Alpha worker`（A）与 `Beta worker`（B）；
+  - 对 A 发起 10 秒超时的 `hybrid::wait(WaitMode::All)`，随后调用 `handle_stop_external_agents` 停止 A。
+- **验证步骤**：
+  1. 运行 `v10_external_wait_wakes_on_user_stop_and_sibling_list_tracks_running_external`；
+  2. 停止前检查 `collect_running_external_siblings` 输出；
+  3. 停止 A 后在 2 秒内等待 `reply_rx` 回执并再次检查 `collect_running_external_siblings`。
+- **期望结果**：
+  - 停止前兄弟清单包含 A 与 B 两条运行中外部代理；
+  - 停止 A 后 `hybrid::wait` 在 2 秒内提前唤醒（远小于 10 秒超时），`timed_out == false` 且 `stopped_by_user == true`；
+  - 停止后兄弟清单仅保留仍在运行的 B，不再包含已停止的 A。
+- **实测结果**：通过（`V8`–`V10` 共 3/3 passed，耗时 `1.67s`）。
