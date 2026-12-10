@@ -86,10 +86,10 @@ pub async fn start_server(config: DaemonServerConfig) -> Result<Option<RunningSe
 
     let bus = EventFeed::default();
     let coordinator = SessionCoordinator::new(config.db_path.clone(), bus);
-    let engine_tx = if config.attach_engine {
-        let tx = engine::spawn_headless_engine(config.db_path.clone(), coordinator.clone())?;
-        coordinator.attach_engine(tx.clone());
-        Some(tx)
+    let engine_handle = if config.attach_engine {
+        let handle = engine::spawn_headless_engine(config.db_path.clone(), coordinator.clone())?;
+        coordinator.attach_engine(handle.tx.clone());
+        Some(handle)
     } else {
         None
     };
@@ -166,8 +166,8 @@ pub async fn start_server(config: DaemonServerConfig) -> Result<Option<RunningSe
             }
         }
 
-        if let Some(tx) = engine_tx {
-            let _ = tx.send(engine::EngineCommand::Shutdown);
+        if let Some(handle) = engine_handle {
+            let _ = handle.tx.send(engine::EngineCommand::Shutdown);
         }
         remove_service_info(&daemon_dir);
     });

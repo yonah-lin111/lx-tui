@@ -58,13 +58,19 @@ pub enum EngineCommand {
     Shutdown,
 }
 
-/// 在专用线程启动无头执行引擎并返回指令发送端。
+/// 无头执行引擎运行句柄：持有指令发送端与后台 OS 线程 `JoinHandle`，便于优雅停机等待。
+pub struct EngineHandle {
+    pub tx: mpsc::UnboundedSender<EngineCommand>,
+    pub join: std::thread::JoinHandle<()>,
+}
+
+/// 在专用线程启动无头执行引擎并返回控制与线程句柄。
 pub fn spawn_headless_engine(
     db_path: PathBuf,
     coordinator: SessionCoordinator,
-) -> Result<mpsc::UnboundedSender<EngineCommand>, String> {
+) -> Result<EngineHandle, String> {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<EngineCommand>();
-    std::thread::Builder::new()
+    let join = std::thread::Builder::new()
         .name("lx-daemon-engine".into())
         .spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread()
@@ -77,7 +83,7 @@ pub fn spawn_headless_engine(
             rt.block_on(run_engine_loop(db_path, coordinator, cmd_rx));
         })
         .map_err(|e| format!("failed to spawn daemon engine thread: {e}"))?;
-    Ok(cmd_tx)
+    Ok(EngineHandle { tx: cmd_tx, join })
 }
 
 async fn run_engine_loop(
@@ -278,6 +284,9 @@ async fn run_engine_loop(
             }
         }
     }
+
+    crate::event::cleanup::shutdown_headless_engine(&mut state, &mut streams, &mut persistence)
+        .await;
 }
 
 async fn reload_engine_configs(state: &mut AppState) {
@@ -311,7 +320,7 @@ async fn handle_start_turn(
     reload_engine_configs(state).await;
     streams.hooks.update_models(&state.models);
 
-    let pane = allocate_virtual_pane(state, session_panes, session_id.as_deref(), &req);
+    let pane = allocate_virtual_pane(state, session_panes, session_id.as_deref(), &req)?;
     let _ = persistence.ensure_workspace_for_daemon(&req.env.workspace);
 
     // 续轮时先从 SQLite 加载完整历史与检查点，确保 `start_stream` 上下文完整；
@@ -438,13 +447,13 @@ fn allocate_virtual_pane(
     session_panes: &mut HashMap<String, PaneId>,
     session_id: Option<&str>,
     req: &StartTurnRequest,
-) -> PaneId {
+) -> Result<PaneId, CoordinatorError> {
     if let Some(sid) = session_id
         && let Some(&existing) = session_panes.get(sid)
         && state.pane_anywhere(existing).is_some()
         && state.workspace_cwd_for_pane(existing).as_deref() == Some(req.env.workspace.as_path())
     {
-        return existing;
+        return Ok(existing);
     }
     // 按 `req.env.workspace` 分配独立 Workspace，避免不同工作区并发共享同一 Daemon 时
     // 互相覆写 `Workspace.cwd` 造成会话/工具/数据库键串扰。
@@ -471,16 +480,29 @@ fn allocate_virtual_pane(
         state.workspaces.len() - 1
     };
     let tab_idx = state.workspaces[ws_idx].active_tab;
-    let tab = &mut state.workspaces[ws_idx].tabs[tab_idx];
-    let root = tab.layout.focus();
-    let pane = tab
-        .split_pane(root, ratatui::layout::Direction::Vertical)
-        .unwrap_or(root);
-    if let Some(target) = state.pane_mut_anywhere(pane) {
-        target.view = crate::app::state::PaneView::Lx;
-        target.lx.set_project_root(Some(req.env.workspace.clone()));
-    }
-    pane
+    let pane = {
+        let tab = &mut state.workspaces[ws_idx].tabs[tab_idx];
+        let root = tab.layout.focus();
+        tab.split_pane(root, ratatui::layout::Direction::Vertical)
+    };
+    let pane = match pane {
+        Some(pane) => pane,
+        None => {
+            // 禁止回退覆写 `root` 窗格：在当前工作区新建独立 Tab 隔离虚拟窗格。
+            let new_tab = crate::app::state::Tab::single_terminal();
+            let pane = new_tab.layout.focus();
+            state.workspaces[ws_idx].tabs.push(new_tab);
+            pane
+        }
+    };
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return Err(CoordinatorError::Internal(
+            "failed to allocate virtual pane for session".into(),
+        ));
+    };
+    target.view = crate::app::state::PaneView::Lx;
+    target.lx.set_project_root(Some(req.env.workspace.clone()));
+    Ok(pane)
 }
 
 #[allow(clippy::too_many_arguments)]
