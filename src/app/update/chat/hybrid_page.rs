@@ -27,6 +27,7 @@ pub fn open_external_page(state: &mut AppState, pane: PaneId, agent_id: &str) ->
     target.lx.external_agents.selected_id = Some(agent_id.to_string());
     let snapshot = target.lx.external_agents.clone();
     if let Some(page) = target.lx.task.as_mut() {
+        page.external_rows_dirty = true;
         page.sync_external_window(&snapshot);
         page.external_focus = Some(agent_id.to_string());
     }
@@ -139,6 +140,7 @@ pub fn toggle_external_card(
         _ => false,
     };
     if changed {
+        page.external_rows_dirty = true;
         if page.external_follow && page.external_total_rows > 0 && page.external_visible > 0 {
             page.external_scroll = page
                 .external_total_rows

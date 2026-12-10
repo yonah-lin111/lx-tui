@@ -64,24 +64,52 @@ pub(crate) fn resolve_task_external_visible(
         {
             run.chat.loading_frame = frame;
         }
-        let Some((visible, total, suppressed)) = state
+        let Some((output, anchor)) = state
             .pane_anywhere(*pane)
             .filter(|target| target.view == crate::app::state::PaneView::Lx)
             .filter(|target| target.lx.is_external_tab())
             .and_then(|target| {
+                let page = target.lx.task.as_ref()?;
                 let output = crate::ui::main_content::lx::task_output_inner(inner, &target.lx)?;
+                let needs_anchor = !page.external_follow
+                    && (page.external_rows_dirty || page.external_total_rows == 0);
+                let anchor = if needs_anchor {
+                    crate::ui::main_content::lx::task::external::anchor_before(
+                        output,
+                        &target.lx,
+                        cache.pane(*pane),
+                        page.external_scroll,
+                    )
+                } else {
+                    None
+                };
+                Some((output, anchor))
+            })
+        else {
+            continue;
+        };
+        let Some((visible, total, suppressed, anchor_row)) =
+            state.pane_anywhere(*pane).map(|target| {
                 let (visible, total) = crate::ui::main_content::lx::task::external::detail_rows(
                     output,
                     &target.lx,
                     cache.pane(*pane),
                 );
+                let anchor_row = anchor.as_ref().and_then(|anchor| {
+                    crate::ui::main_content::lx::task::external::anchor_row(
+                        output,
+                        &target.lx,
+                        cache.pane(*pane),
+                        anchor,
+                    )
+                });
                 let suppressed = crate::ui::main_content::lx::task::external::ready_view(
                     output,
                     &target.lx,
                     cache.pane(*pane),
                 )
                 .and_then(|v| v.suppressed);
-                Some((visible, total, suppressed))
+                (visible, total, suppressed, anchor_row)
             })
         else {
             continue;
@@ -100,18 +128,31 @@ pub(crate) fn resolve_task_external_visible(
         let Some(page) = target.lx.task.as_mut() else {
             continue;
         };
-        if page.external_visible != visible || page.external_total_rows != total {
+        let max = total.saturating_sub(visible);
+        let mut next_scroll = if page.external_follow {
+            max
+        } else {
+            page.external_scroll
+        };
+        if !page.external_follow {
+            if let Some(anchor) = anchor.as_ref()
+                && let Some(new_row) = anchor_row
+            {
+                let delta = new_row as isize - anchor.row as isize;
+                next_scroll = (next_scroll as isize + delta).clamp(0, max as isize) as usize;
+            } else {
+                next_scroll = next_scroll.min(max);
+            }
+        }
+        if page.external_visible != visible
+            || page.external_total_rows != total
+            || page.external_rows_dirty
+            || page.external_scroll != next_scroll
+        {
             page.external_visible = visible;
             page.external_total_rows = total;
-            changed = true;
-        }
-        let max = total.saturating_sub(visible);
-        if page.external_scroll > max {
-            page.external_scroll = max;
-            changed = true;
-        }
-        if page.external_follow && page.external_scroll != max {
-            page.external_scroll = max;
+            page.external_rows_dirty = false;
+            page.external_scroll = next_scroll;
             changed = true;
         }
     }

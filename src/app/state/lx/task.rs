@@ -227,6 +227,8 @@ pub struct TaskPage {
     pub external_filter: AgentFilter,
     /// External 详情区上一帧总行数（折叠补偿用）。
     pub external_total_rows: usize,
+    /// External 详情区内容/折叠状态已变更，下一轮绘制前需结合块级锚点重算行数。
+    pub external_rows_dirty: bool,
 }
 
 impl Default for TaskPage {
@@ -254,6 +256,7 @@ impl Default for TaskPage {
             external_search: crate::app::overlay::TextInput::default(),
             external_filter: AgentFilter::default(),
             external_total_rows: 0,
+            external_rows_dirty: false,
         }
     }
 }

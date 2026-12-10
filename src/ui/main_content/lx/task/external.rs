@@ -43,6 +43,55 @@ pub(crate) fn detail_top(page: &TaskPage, total: usize, visible: usize) -> usize
     }
 }
 
+fn detail_view<'a>(
+    run: &'a ExternalAgentRunView,
+    page: Option<&TaskPage>,
+) -> detail::DetailView<'a> {
+    let (scroll, follow) = page.map_or((0, true), |page| {
+        (page.external_scroll, page.external_follow)
+    });
+    detail::DetailView {
+        source: history::HistorySource::from_external(run).with_viewport(
+            history::HistoryViewport {
+                scroll,
+                follow_bottom: follow,
+            },
+        ),
+        scroll,
+        follow,
+    }
+}
+
+/// 变化前的 External 详情区阅读锚点（只读上一帧同宽度快照）。
+pub(crate) fn anchor_before(
+    rect: Rect,
+    lx: &Lx,
+    cache: &mut crate::ui::PaneCache,
+    scroll: usize,
+) -> Option<history::HistoryAnchor> {
+    let run = selected_run(lx)?;
+    if run.chat.messages.is_empty() {
+        return None;
+    }
+    let view = detail_view(run, lx.task.as_ref());
+    detail::anchor_before(rect, view, scroll, cache)
+}
+
+/// 变化后的 External 详情区锚点行（快照已由 `detail_rows` 重建）。
+pub(crate) fn anchor_row(
+    rect: Rect,
+    lx: &Lx,
+    cache: &mut crate::ui::PaneCache,
+    anchor: &history::HistoryAnchor,
+) -> Option<usize> {
+    let run = selected_run(lx)?;
+    if run.chat.messages.is_empty() {
+        return None;
+    }
+    let view = detail_view(run, lx.task.as_ref());
+    detail::anchor_row(rect, view, anchor, cache)
+}
+
 /// 详情区总行数与可见行数；与绘制共用同一份 `HistorySource` 和缓存。
 pub(crate) fn detail_rows(rect: Rect, lx: &Lx, cache: &mut crate::ui::PaneCache) -> (usize, usize) {
     if rect.width == 0 || rect.height == 0 {
@@ -57,20 +106,7 @@ pub(crate) fn detail_rows(rect: Rect, lx: &Lx, cache: &mut crate::ui::PaneCache)
             .max(1);
         return (usize::from(rect.height), total);
     }
-    let page = lx.task.as_ref();
-    let (scroll, follow) = page.map_or((0, true), |page| {
-        (page.external_scroll, page.external_follow)
-    });
-    let view = detail::DetailView {
-        source: history::HistorySource::from_external(run).with_viewport(
-            history::HistoryViewport {
-                scroll,
-                follow_bottom: follow,
-            },
-        ),
-        scroll,
-        follow,
-    };
+    let view = detail_view(run, lx.task.as_ref());
     let (total, _) = detail::measure(rect, view, cache);
     let hv = detail::ready_view(rect, view, cache);
     (usize::from(hv.body.height), total.max(1))

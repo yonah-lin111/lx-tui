@@ -181,8 +181,7 @@ pub fn apply_external_runs_loaded(
         if target.lx.chat.session_id.as_deref() != Some(session_id) {
             return false;
         }
-        target.lx.external_agents.runs = runs;
-        target.lx.external_agents.cards_dirty = true;
+        target.lx.external_agents.replace_runs(runs);
         let selected_valid = target
             .lx
             .external_agents
@@ -199,6 +198,7 @@ pub fn apply_external_runs_loaded(
         }
         let external_snapshot = target.lx.external_agents.clone();
         if let Some(page) = target.lx.task.as_mut() {
+            page.external_rows_dirty = true;
             page.sync_external_window(&external_snapshot);
             if let Some(focus_id) = page.external_focus.take()
                 && target.lx.external_agents.by_agent(&focus_id).is_some()
@@ -235,6 +235,7 @@ pub fn apply_external_run_update(
         }
         let external_snapshot = target.lx.external_agents.clone();
         if let Some(page) = target.lx.task.as_mut() {
+            page.external_rows_dirty = true;
             page.sync_external_window(&external_snapshot);
         }
         target.lx.sync_mention_external_runs();

@@ -487,23 +487,46 @@ impl ExternalAgentsState {
         self.runs.iter_mut().find(|run| run.agent_id == agent_id)
     }
 
+    /// 从旧运行视图迁回内存中保留的 UI 折叠/视图状态与已解析模型列表，
+    /// 避免流式增量更新或全量重载把用户已展开的工具大折叠/思考/卡片重置收起。
+    fn preserve_run_view_state(
+        existing: &mut ExternalAgentRunView,
+        next: &mut ExternalAgentRunView,
+    ) {
+        if next.available_models.is_empty() && !existing.available_models.is_empty() {
+            next.available_models = std::mem::take(&mut existing.available_models);
+        }
+        next.chat.detail_expanded = std::mem::take(&mut existing.chat.detail_expanded);
+        next.chat.thinking_toggled = std::mem::take(&mut existing.chat.thinking_toggled);
+        next.chat.expanded_user_messages =
+            std::mem::take(&mut existing.chat.expanded_user_messages);
+        next.chat.suppressed_prompt_header = existing.chat.suppressed_prompt_header.take();
+        next.chat.report_expand_steps = std::mem::take(&mut existing.chat.report_expand_steps);
+    }
+
+    /// 批量替换当前会话的外部实例列表，同时按 `agent_id` 迁移既有折叠/视图状态与模型列表。
+    pub fn replace_runs(&mut self, mut runs: Vec<ExternalAgentRunView>) {
+        let mut existing_by_id: std::collections::HashMap<String, ExternalAgentRunView> =
+            std::mem::take(&mut self.runs)
+                .into_iter()
+                .map(|run| (run.agent_id.clone(), run))
+                .collect();
+        for run in &mut runs {
+            if let Some(mut existing) = existing_by_id.remove(&run.agent_id) {
+                Self::preserve_run_view_state(&mut existing, run);
+            }
+        }
+        self.runs = runs;
+        self.cards_dirty = true;
+    }
+
     /// 插入或原地更新一条外部实例记录，并标记卡片待刷新。
     ///
     /// 流式更新与 DB 重载携带的空模型列表不得覆盖内存中已解析的非空列表
     /// （否则模型选择器会在下一次增量刷新后失去选项）。
     pub fn upsert_run(&mut self, mut run: ExternalAgentRunView) {
         if let Some(existing) = self.by_agent_mut(&run.agent_id) {
-            if run.available_models.is_empty() && !existing.available_models.is_empty() {
-                run.available_models = std::mem::take(&mut existing.available_models);
-            }
-            // transcript 重建会生成全新的 LxChat；折叠状态按稳定 message_id/call_id
-            // 留在旧 chat 里，必须迁回，否则每次流式增量都会把用户展开的卡片收起。
-            run.chat.detail_expanded = std::mem::take(&mut existing.chat.detail_expanded);
-            run.chat.thinking_toggled = std::mem::take(&mut existing.chat.thinking_toggled);
-            run.chat.expanded_user_messages =
-                std::mem::take(&mut existing.chat.expanded_user_messages);
-            run.chat.suppressed_prompt_header = existing.chat.suppressed_prompt_header.take();
-            run.chat.report_expand_steps = std::mem::take(&mut existing.chat.report_expand_steps);
+            Self::preserve_run_view_state(existing, &mut run);
             *existing = run;
         } else {
             self.runs.push(run);

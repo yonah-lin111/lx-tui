@@ -650,3 +650,281 @@ fn cramped_task_composer_still_resizes_when_output_container_is_hidden() {
         "缩矮窗口且无输出区时仍同步 composer 尺寸"
     );
 }
+
+fn make_external_run(
+    agent_id: &str,
+    provider: &str,
+    title: &str,
+    status: crate::chat::hybrid::ExternalAgentStatus,
+    items: &[crate::chat::hybrid::ExternalTranscriptItem],
+) -> crate::app::state::ExternalAgentRunView {
+    let mut run = crate::app::state::ExternalAgentRunView {
+        agent_id: agent_id.into(),
+        provider: provider.into(),
+        acp_session_id: format!("acp-{agent_id}"),
+        title: title.into(),
+        cwd: "/tmp/work".into(),
+        model: None,
+        status,
+        started_at_ms: 100,
+        last_active_at_ms: None,
+        completed_at_ms: (!status.is_active()).then_some(1_100),
+        live_activity: None,
+        last_report: None,
+        error_message: None,
+        chat: crate::app::state::external_chat(agent_id, items, status),
+        available_models: Vec::new(),
+        waiting_interaction: None,
+        wait_pending_delivery: status.is_running(),
+    };
+    run.set_transcript(items);
+    run
+}
+
+#[test]
+fn external_runs_loaded_preserves_summary_fold_cards_and_models() {
+    use crate::app::state::{CardSection, LxEntry, TaskPage, TaskTab};
+    use crate::chat::hybrid::{AcpModelOption, ExternalAgentStatus, ExternalTranscriptItem};
+
+    let transcript = vec![
+        ExternalTranscriptItem::User {
+            text: (0..10)
+                .map(|i| format!("long user prompt line {i}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        },
+        ExternalTranscriptItem::Thought {
+            text: "reasoning line 1\nreasoning line 2\nreasoning line 3".into(),
+            started_at_ms: None,
+            ended_at_ms: None,
+        },
+        ExternalTranscriptItem::ToolCall {
+            tool_call_id: "tc-1".into(),
+            title: "read src/lib.rs".into(),
+            kind: Some("read".into()),
+            status: "completed".into(),
+            output: Some(
+                (0..12)
+                    .map(|i| format!("tool output line {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+        },
+        ExternalTranscriptItem::ToolCall {
+            tool_call_id: "tc-2".into(),
+            title: "search foo".into(),
+            kind: Some("search".into()),
+            status: "completed".into(),
+            output: Some("src/lib.rs:1: foo".into()),
+        },
+        ExternalTranscriptItem::Text {
+            text: "Final summary answer.".into(),
+        },
+    ];
+    let make_run = || {
+        make_external_run(
+            "ext_summary",
+            "opencode",
+            "Audit codebase",
+            ExternalAgentStatus::Running,
+            &transcript,
+        )
+    };
+
+    let mut state = AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    let mut initial = make_run();
+    initial.available_models = vec![AcpModelOption {
+        value: "provider/model-a".into(),
+        name: "Model A".into(),
+        description: None,
+    }];
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.entry = LxEntry::Hybrid;
+        target.lx.chat.session_id = Some("sess-ext-fold".into());
+        target.lx.external_agents.upsert_run(initial);
+        target.lx.external_agents.selected_id = Some("ext_summary".into());
+        target.lx.task = Some(TaskPage {
+            tab: TaskTab::External,
+            external_follow: false,
+            external_total_rows: 40,
+            external_visible: 12,
+            ..TaskPage::default()
+        });
+    }
+
+    let msg_id = "ext:ext_summary:a:0".to_string();
+    assert!(toggle_external_card(
+        &mut state,
+        pane,
+        CardTarget::ToolSummary {
+            message_id: msg_id.clone(),
+            anchor_call_id: "tc-1".into(),
+        },
+    ));
+    assert!(toggle_external_card(
+        &mut state,
+        pane,
+        CardTarget::Tool {
+            message_id: msg_id.clone(),
+            call_id: "tc-1".into(),
+            section: CardSection::Body,
+        },
+    ));
+    assert!(toggle_external_card(
+        &mut state,
+        pane,
+        CardTarget::Thinking {
+            message_index: 1,
+            step_index: 0,
+        },
+    ));
+    assert!(toggle_external_card(
+        &mut state,
+        pane,
+        CardTarget::UserMessage {
+            message_id: "ext:ext_summary:u:0".into(),
+        },
+    ));
+
+    // 模拟 DaemonEvent::ExternalAgentUpdated 触发的全量 LoadExternalAgents 回投（新重建空 LxChat 且无 available_models）。
+    let reloaded = make_run();
+    assert!(reloaded.available_models.is_empty());
+    assert!(apply_external_runs_loaded(
+        &mut state,
+        pane,
+        "sess-ext-fold",
+        vec![reloaded],
+    ));
+
+    let run = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .external_agents
+        .by_agent("ext_summary")
+        .expect("run");
+    assert!(
+        run.chat.summary_is_expanded(&msg_id, "tc-1"),
+        "apply_external_runs_loaded must preserve expanded ToolSummary big fold"
+    );
+    assert!(
+        run.chat.detail_is_expanded(&msg_id, "tc-1"),
+        "apply_external_runs_loaded must preserve expanded tool card detail"
+    );
+    assert!(
+        run.chat.reasoning_expanded(1, 0),
+        "apply_external_runs_loaded must preserve expanded thinking block"
+    );
+    assert!(
+        run.chat.user_message_expanded("ext:ext_summary:u:0"),
+        "apply_external_runs_loaded must preserve expanded user message"
+    );
+    assert_eq!(
+        run.available_models.len(),
+        1,
+        "apply_external_runs_loaded must preserve known available_models"
+    );
+}
+
+#[test]
+fn external_detail_fold_anchors_viewport_when_expanding_above_scroll() {
+    use crate::app::state::{LxEntry, TaskPage, TaskTab};
+    use crate::chat::hybrid::{ExternalAgentStatus, ExternalTranscriptItem};
+
+    let mut items = vec![
+        ExternalTranscriptItem::User {
+            text: "inspect files".into(),
+        },
+        ExternalTranscriptItem::ToolCall {
+            tool_call_id: "tc-top".into(),
+            title: "read src/lib.rs".into(),
+            kind: Some("read".into()),
+            status: "completed".into(),
+            output: Some(
+                (0..15)
+                    .map(|i| format!("output line {i}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+        },
+        ExternalTranscriptItem::Text {
+            text: "First answer paragraph.".into(),
+        },
+    ];
+    for turn in 0..8 {
+        items.push(ExternalTranscriptItem::User {
+            text: format!("follow-up question {turn}"),
+        });
+        items.push(ExternalTranscriptItem::Text {
+            text: format!("follow-up answer {turn}\nsecond line {turn}\nthird line {turn}"),
+        });
+    }
+    let run = make_external_run(
+        "ext_anchor",
+        "opencode",
+        "Anchor test",
+        ExternalAgentStatus::Idle,
+        &items,
+    );
+
+    let mut state = AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.entry = LxEntry::Hybrid;
+        target.lx.chat.session_id = Some("sess-ext-anchor".into());
+        target.lx.external_agents.upsert_run(run);
+        target.lx.external_agents.selected_id = Some("ext_anchor".into());
+        target.lx.task = Some(TaskPage {
+            tab: TaskTab::External,
+            external_follow: false,
+            external_scroll: 10,
+            ..TaskPage::default()
+        });
+    }
+
+    let rect = Rect::new(0, 0, 60, 24);
+    let mut cache = crate::ui::RenderCache::default();
+    resolve_task_external_visible(&mut state, &[(pane, rect)], &mut cache);
+    let before = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .task
+        .as_ref()
+        .expect("task");
+    let before_total = before.external_total_rows;
+    let before_scroll = before.external_scroll;
+    assert!(before_total > before.external_visible + 5);
+    assert_eq!(before_scroll, 10);
+
+    // 展开视口顶部之上的工具大折叠（ToolSummary）：总行数增加，视口滚动位置必须按块级锚点同步下移相同行数。
+    assert!(toggle_external_card(
+        &mut state,
+        pane,
+        CardTarget::ToolSummary {
+            message_id: "ext:ext_anchor:a:0".into(),
+            anchor_call_id: "tc-top".into(),
+        },
+    ));
+    resolve_task_external_visible(&mut state, &[(pane, rect)], &mut cache);
+    let after = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .task
+        .as_ref()
+        .expect("task");
+    let delta = after.external_total_rows.saturating_sub(before_total);
+    assert!(delta > 0, "expanding tool card must increase total rows");
+    assert_eq!(
+        after.external_scroll,
+        before_scroll + delta,
+        "expanding above viewport must shift external_scroll by exact anchor delta"
+    );
+    assert!(!after.external_rows_dirty);
+}

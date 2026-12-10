@@ -50,22 +50,22 @@
 
 ## Task 3：修复后台任务面板 `External` 展开工具大折叠自动隐藏并对齐块级视口锚定（Bug 3）
 
-- [ ] **3.1 补齐复现测试**
+- [x] **3.1 补齐复现测试**
   - 文件：`src/app/update/chat/tests/hybrid.rs`、`src/app/update/chat/viewport_task.rs`（对应测试模块）
   - 用例：
     1. 在 `External` run 中展开工具大折叠（`ToolSummary`）、单个工具卡片（`Tool`）、思考块（`Thinking`）与长用户消息（`UserMessage`），再调用 `apply_external_runs_loaded` 传入全新重建的 `Vec<ExternalAgentRunView>`，断言全部 5 项折叠/视图状态及 `available_models` 均完整保留，大折叠不会自动收起。
     2. 在 `External` 详情区处于非贴底阅读位置时展开/收起大折叠，执行 `resolve_task_external_visible`，断言通过块级 `anchor_before` / `anchor_row` 正确补偿 `external_scroll`，锚定行保持稳定。
-- [ ] **3.2 抽取 `preserve_run_view_state` 与 `replace_runs`**
+- [x] **3.2 抽取 `preserve_run_view_state` 与 `replace_runs`**
   - 文件：`src/app/state/lx/hybrid.rs`
   - 抽取 `preserve_run_view_state(existing, next)` 供 `upsert_run` 与新增的 `replace_runs` 共用。
   - 文件：`src/app/update/chat/hybrid.rs`
   - 将 `apply_external_runs_loaded` 中的 `target.lx.external_agents.runs = runs;` 替换为 `target.lx.external_agents.replace_runs(runs);`。
-- [ ] **3.3 补齐 `External` 块级视口锚定**
+- [x] **3.3 补齐 `External` 块级视口锚定**
   - 文件：`src/app/state/lx/task.rs`：`TaskPage` 新增 `pub external_rows_dirty: bool`。
   - 文件：`src/app/update/chat/hybrid_page.rs`、`src/app/update/chat/hybrid.rs`：折叠切换、列表重载、单条更新、切换选中项时置 `page.external_rows_dirty = true`。
   - 文件：`src/ui/main_content/lx/task/external.rs`：新增 `anchor_before` / `anchor_row`（复用 `detail::anchor_before` / `detail::anchor_row`）。
   - 文件：`src/app/update/chat/viewport_task.rs`：在 `resolve_task_external_visible` 中接入 `anchor_before` → `detail_rows` → `anchor_row` 补偿并复位 `external_rows_dirty`。
-- [ ] **3.4 运行受影响单测**
+- [x] **3.4 运行受影响单测**
   - `cargo test hybrid viewport_task external`
 
 ---
