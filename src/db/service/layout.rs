@@ -193,8 +193,9 @@ impl Persistence {
                             pane.terminal_agent_worktree =
                                 worktree_binding.map(|binding| (kind, binding));
                             if agent.terminal_agent_exited {
-                                // 退出保留态绝不携带旧会话或旧命令（兼容旧库残留 `terminal_session_id` 的脏记录，
-                                // 防止显示为 `exited` 却仍被左键隐式拉起旧 Agent）。
+                                // 退出保留态绝不携带旧标题/recent 绑定、旧会话或旧命令（兼容旧库残留脏记录，
+                                // 防止显示为 `exited` 却残留内容绑定或被左键隐式拉起旧 Agent）。
+                                pane.terminal_agent_title = None;
                                 pane.terminal_agent_session = None;
                                 pane.terminal_agent_command = None;
                                 pane.terminal_agent_exited = pane.has_retained_agent_metadata(None);

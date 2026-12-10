@@ -30,17 +30,28 @@ fn exited_retained_agent_renders_muted_original_agent_name_and_title_priority() 
                 manual: false,
             }),
         );
+        p.set_agent_worktree(
+            AgentKind::Claude,
+            Some(crate::app::state::AgentWorktreeBinding {
+                path: std::path::PathBuf::from("/tmp/wt-exited-render"),
+                branch: Some("feat/render".into()),
+                manual: true,
+            }),
+        );
     }
 
     let line1_running = agent_item_line(&state, 0, 0);
     assert!(line1_running.contains("● claude"), "{line1_running:?}");
     assert!(line1_running.contains("[T1 P1]"), "{line1_running:?}");
 
-    // Agent exits -> first line displays muted `○ exited` (forgetting old agent name), line 2 keeps custom title.
+    // Agent exits -> first line displays muted `○ exited` (forgetting old agent name),
+    // title & session title are cleared (line 2 falls back to `(no title)`), worktree retains entry.
     assert!(update::update_pane_agent(&mut state, pane, None));
     let items = agent_items(&state);
     assert_eq!(items.len(), 1);
     assert!(items[0].exited);
+    assert_eq!(items[0].title, None);
+    assert_eq!(items[0].session_title, None);
     assert_eq!(items[0].label, text::AGENT_EXITED_LABEL);
     assert_eq!(state.agent_entry_count(), 1);
 
@@ -73,17 +84,21 @@ fn exited_retained_agent_renders_muted_original_agent_name_and_title_priority() 
     );
     assert!(line1_exited.contains("[T1 P1]"), "{line1_exited:?}");
     assert!(
-        line2_exited.starts_with(&format!("{}Auth Flow", text::AGENT_TREE_LEAF)),
+        line2_exited.starts_with(&format!(
+            "{}{}",
+            text::AGENT_TREE_BRANCH,
+            text::AGENT_NO_TITLE
+        )),
         "{line2_exited:?}"
     );
     let exited_col = line1_exited[..line1_exited.find(text::AGENT_EXITED_LABEL).expect("exited")]
         .chars()
         .count();
-    let leaf_col = line2_exited[..line2_exited.find("└─").expect("leaf")]
+    let branch_col = line2_exited[..line2_exited.find("├─").expect("branch")]
         .chars()
         .count();
     assert_eq!(exited_col, 4);
-    assert_eq!(leaf_col, exited_col);
+    assert_eq!(branch_col, exited_col);
 
     let buf = render_buffer(&state);
     let label_x = line1_exited[..line1_exited
@@ -98,7 +113,7 @@ fn exited_retained_agent_renders_muted_original_agent_name_and_title_priority() 
         "exited agent label uses muted style"
     );
 
-    // Removing custom title after exit: session was already cleared on exit, so the exited item disappears cleanly.
+    // Unbinding worktree after exit: title & session were already cleared on exit, so the exited item disappears cleanly.
     assert_eq!(
         state
             .pane_anywhere(pane)
@@ -106,7 +121,7 @@ fn exited_retained_agent_renders_muted_original_agent_name_and_title_priority() 
             .bound_session(AgentKind::Claude),
         None
     );
-    update::remove_agent_title(&mut state, 0, 0, pane, AgentKind::Claude);
+    update::unbind_agent_worktree(&mut state, 0, 0, pane, AgentKind::Claude);
     assert!(
         agent_items(&state).is_empty(),
         "exited item without custom title or worktree must not retain old session title"

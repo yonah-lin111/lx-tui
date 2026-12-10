@@ -321,14 +321,21 @@ fn retained_exited_terminal_agent_persists_without_auto_relaunch() {
     let mut state = AppState::demo();
     state.workspaces[0] = Workspace::single_terminal("ws".to_string(), Some(ws_path.clone()));
     let p_id = state.workspaces[0].tabs[0].root_pane().expect("pane");
+    let wt_dir =
+        std::env::temp_dir().join(format!("lx-tui-layout-exited-wt-{}", crate::db::now_ms()));
+    std::fs::create_dir_all(&wt_dir).expect("wt dir");
     {
         let pane = state.pane_mut_anywhere(p_id).expect("pane");
         pane.kind = PaneKind::Terminal;
         pane.view = PaneView::Terminal;
         pane.terminal_agent_command = Some("claude --model opus".to_string());
-        pane.terminal_agent_title = Some((
+        pane.terminal_agent_worktree = Some((
             AgentKind::Claude,
-            AgentTitleOverride::custom("Exited Claude"),
+            crate::app::state::AgentWorktreeBinding {
+                path: wt_dir.clone(),
+                branch: Some("feat/exited-wt".to_string()),
+                manual: true,
+            },
         ));
         pane.terminal_agent_exited = true;
         pane.agent = None;
@@ -354,15 +361,11 @@ fn retained_exited_terminal_agent_persists_without_auto_relaunch() {
     );
     assert!(rp.restoring_agent.is_none());
     assert_eq!(rp.terminal_agent_command.as_deref(), None);
-    assert_eq!(
-        rp.terminal_agent_title,
-        Some((
-            AgentKind::Claude,
-            AgentTitleOverride::custom("Exited Claude")
-        ))
-    );
+    assert_eq!(rp.terminal_agent_title, None);
+    assert!(rp.terminal_agent_worktree.is_some());
     assert_eq!(restarted.agent_entries().len(), 1);
     assert_eq!(restarted.agent_entries()[0].state, AgentState::Idle);
+    let _ = std::fs::remove_dir_all(&wt_dir);
 
     // A workspace containing only an exited retained agent is not treated as an empty blank pane.
     assert!(!persistence.restore_workspace_layout_for_path(&mut restarted, &ws_path));
@@ -592,14 +595,11 @@ fn terminal_agent_session_binding_persists_resumes_running_and_retains_exited() 
         .root_pane()
         .expect("pane");
     let rl = restored_legacy.pane_anywhere(rl_id).expect("pane");
-    assert!(rl.terminal_agent_exited);
+    assert!(!rl.terminal_agent_exited);
     assert!(rl.agent.is_none());
     assert_eq!(rl.terminal_agent_session, None);
     assert_eq!(rl.terminal_agent_command, None);
-    assert_eq!(
-        rl.agent_display_title(AgentKind::Claude),
-        Some("Keep Manual Title")
-    );
+    assert_eq!(rl.agent_display_title(AgentKind::Claude), None);
     // 左键点击仅聚焦，不隐式重启旧 Agent。
     assert!(crate::app::update::activate_agent_item(
         &mut restored_legacy,

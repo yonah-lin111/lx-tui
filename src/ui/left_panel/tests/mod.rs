@@ -858,7 +858,7 @@ fn terminal_agent_title_ignores_osc_and_clears_override_on_kind_change() {
     );
     assert_eq!(agent_items(&state)[0].title, Some("My claude"));
 
-    // 同窗格切换为其他 CLI Agent：无缝继承标题与绑定并同步 AgentKind，仍不回退新种类的 OSC 标题。
+    // 同窗格切换为其他 CLI Agent：清空旧标题与绑定，且仍不回退新种类的 OSC 标题。
     update::update_pane_agent(
         &mut state,
         pane,
@@ -868,12 +868,12 @@ fn terminal_agent_title_ignores_osc_and_clears_override_on_kind_change() {
             title: Some("Codex CLI".to_string()),
         }),
     );
-    assert_eq!(agent_items(&state)[0].title, Some("My claude"));
+    assert_eq!(agent_items(&state)[0].title, None);
     let line = agent_item_line(&state, 0, 1);
-    assert!(line.contains("My claude"), "{line:?}");
+    assert!(line.contains(text::AGENT_NO_TITLE), "{line:?}");
     assert!(
         !line.contains("Codex CLI"),
-        "切换 AgentKind 继承原覆盖且不回退新 OSC: {line:?}"
+        "切换 AgentKind 清空旧覆盖且不回退新 OSC: {line:?}"
     );
 }
 

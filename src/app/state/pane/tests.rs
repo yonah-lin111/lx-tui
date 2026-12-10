@@ -234,7 +234,10 @@ fn update_pane_agent_clears_override_across_kind_change() {
 }
 
 #[test]
-fn update_pane_agent_retains_override_on_exit_and_clears_without_override() {
+fn update_pane_agent_clears_override_and_session_on_exit_retaining_only_worktree() {
+    use crate::app::state::{AgentSessionBinding, AgentWorktreeBinding};
+    use std::path::PathBuf;
+
     let mut state = AppState::demo();
     let pane_id = state.active_tab().layout.focus();
     update_pane_agent(
@@ -246,25 +249,28 @@ fn update_pane_agent_retains_override_on_exit_and_clears_without_override() {
             Some("Claude OSC"),
         )),
     );
-    state
-        .pane_mut_anywhere(pane_id)
-        .expect("pane")
-        .set_agent_title_override(AgentKind::Claude, Some(custom("Manual")));
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.set_agent_title_override(AgentKind::Claude, Some(custom("Manual")));
+        pane.set_agent_session(
+            AgentKind::Claude,
+            Some(AgentSessionBinding {
+                session_id: "ses_1".into(),
+                title: Some("Session Title".into()),
+                manual: false,
+            }),
+        );
+    }
 
     assert!(update_pane_agent(&mut state, pane_id, None));
 
     let pane = state.pane_anywhere(pane_id).expect("pane");
-    assert_eq!(
-        pane.terminal_agent_title,
-        Some((AgentKind::Claude, custom("Manual")))
-    );
-    assert!(pane.terminal_agent_exited);
-    assert_eq!(
-        pane.retained_terminal_agent(),
-        Some((AgentKind::Claude, AgentState::Idle))
-    );
+    assert_eq!(pane.terminal_agent_title, None);
+    assert_eq!(pane.terminal_agent_session, None);
+    assert!(!pane.terminal_agent_exited);
+    assert_eq!(pane.retained_terminal_agent(), None);
 
-    // Without a title/binding, exit clears command and does not retain entry.
+    // 存在 worktree 绑定时仍保留 exited 占位，但 title 与 session 均已清空。
     let mut state2 = AppState::demo();
     let p2 = state2.active_tab().layout.focus();
     update_pane_agent(
@@ -272,12 +278,28 @@ fn update_pane_agent_retains_override_on_exit_and_clears_without_override() {
         p2,
         Some(snapshot(AgentKind::Codex, AgentState::Working, None)),
     );
+    {
+        let pane = state2.pane_mut_anywhere(p2).expect("pane2");
+        pane.set_agent_title_override(AgentKind::Codex, Some(custom("Drop Me")));
+        pane.set_agent_worktree(
+            AgentKind::Codex,
+            Some(AgentWorktreeBinding {
+                path: PathBuf::from("/tmp/wt-keep"),
+                branch: Some("feat/keep".into()),
+                manual: true,
+            }),
+        );
+    }
     assert!(update_pane_agent(&mut state2, p2, None));
     let pane2 = state2.pane_anywhere(p2).expect("pane2");
     assert!(pane2.terminal_agent_title.is_none());
+    assert!(pane2.terminal_agent_session.is_none());
     assert!(pane2.terminal_agent_command.is_none());
-    assert!(!pane2.terminal_agent_exited);
-    assert!(pane2.retained_terminal_agent().is_none());
+    assert!(pane2.terminal_agent_exited);
+    assert_eq!(
+        pane2.retained_terminal_agent(),
+        Some((AgentKind::Codex, AgentState::Idle))
+    );
 }
 
 #[test]

@@ -4,7 +4,6 @@ use crate::app::prompt::PromptPageId;
 use crate::app::state::{AgentPromptRef, AgentTitleOverride, AppState, Tab};
 use crate::app::update::{
     activate_menu, commit_agent_title, create_agent_tab, open_agent_menu, open_agent_title_dialog,
-    remove_agent_title,
 };
 use crate::detect::{AgentKind, AgentState, PaneAgentSnapshot};
 
@@ -109,6 +108,9 @@ fn restart_agent_menu_requires_confirm_and_resets_terminal_preserving_title_and_
 
 #[test]
 fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
+    use crate::app::state::AgentWorktreeBinding;
+    use std::path::PathBuf;
+
     let mut state = AppState::demo();
     // Add a second tab with Claude so closing it won't need fallback creation assertions.
     let pane = create_agent_tab(&mut state, 0, "claude").expect("agent tab");
@@ -117,20 +119,35 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
         pane,
         Some(snap(AgentKind::Claude, AgentState::Working))
     ));
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .set_agent_title_override(
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.set_agent_title_override(
             AgentKind::Claude,
             Some(AgentTitleOverride::custom("Auth Agent")),
         );
+        p.set_agent_worktree(
+            AgentKind::Claude,
+            Some(AgentWorktreeBinding {
+                path: PathBuf::from("/tmp/wt-retained"),
+                branch: Some("feat/retained".into()),
+                manual: true,
+            }),
+        );
+    }
 
-    // Whole shell PTY exits -> retained as Idle with title preserved and old command cleared.
+    // Whole shell PTY exits -> title & old command cleared; worktree keeps retained exited entry.
     mark_pane_exited(&mut state, pane);
     let entries = state.agent_entries();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].kind, AgentKind::Claude);
     assert_eq!(entries[0].state, AgentState::Idle);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .agent_display_title(AgentKind::Claude),
+        None
+    );
     assert_eq!(
         state
             .pane_anywhere(pane)
@@ -155,7 +172,7 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
         Some("Renamed Auth")
     );
 
-    // Launching a different CLI agent (Codex) in the same pane adopts the title and updates command!
+    // Launching a different CLI agent (Codex) in the same pane clears old exited title and updates command.
     assert!(update_pane_agent(
         &mut state,
         pane,
@@ -163,35 +180,33 @@ fn retained_exited_agent_supports_relaunch_takeover_edit_remove_and_close() {
     ));
     let pane_ref = state.pane_anywhere(pane).unwrap();
     assert!(!pane_ref.terminal_agent_exited);
-    assert_eq!(
-        pane_ref.terminal_agent_title,
-        Some((AgentKind::Codex, AgentTitleOverride::custom("Renamed Auth")))
-    );
+    assert_eq!(pane_ref.terminal_agent_title, None);
     assert_eq!(pane_ref.terminal_agent_command.as_deref(), Some("codex"));
 
-    // Exit again, then manually remove title -> entry disappears from sidebar completely.
+    // Exit again and unbind worktree -> entry disappears from sidebar completely.
     assert!(update_pane_agent(&mut state, pane, None));
     assert_eq!(state.agent_entries().len(), 1);
-    remove_agent_title(&mut state, 0, 1, pane, AgentKind::Codex);
+    crate::app::update::unbind_agent_worktree(&mut state, 0, 1, pane, AgentKind::Codex);
     assert!(state.agent_entries().is_empty());
     let pane_ref = state.pane_anywhere(pane).unwrap();
     assert!(!pane_ref.terminal_agent_exited);
     assert!(pane_ref.terminal_agent_command.is_none());
 
-    // Retained exited item can also be manually closed via CloseAgent menu.
+    // Retained exited item (with worktree) can also be manually closed via CloseAgent menu.
     let p2 = create_agent_tab(&mut state, 0, "codex").expect("p2");
     update_pane_agent(
         &mut state,
         p2,
         Some(snap(AgentKind::Codex, AgentState::Idle)),
     );
-    state
-        .pane_mut_anywhere(p2)
-        .unwrap()
-        .set_agent_title_override(
-            AgentKind::Codex,
-            Some(AgentTitleOverride::custom("Keep Until Close")),
-        );
+    state.pane_mut_anywhere(p2).unwrap().set_agent_worktree(
+        AgentKind::Codex,
+        Some(AgentWorktreeBinding {
+            path: PathBuf::from("/tmp/wt-close"),
+            branch: Some("feat/close".into()),
+            manual: true,
+        }),
+    );
     update_pane_agent(&mut state, p2, None);
     assert_eq!(state.agent_entries().len(), 1);
     let tab_count_before = state.workspaces[0].tabs.len();
@@ -349,7 +364,8 @@ fn lx_cwd_clears_on_pane_exit_or_agent_switch_and_survives_lx_activation() {
 
 #[test]
 fn exited_retained_pane_preserves_early_lx_session_osc_until_agent_detected() {
-    use crate::app::state::AgentTitleOverride;
+    use crate::app::state::AgentWorktreeBinding;
+    use std::path::PathBuf;
 
     let mut state = AppState::demo();
     let pane = state.active_tab().layout.focus();
@@ -361,9 +377,13 @@ fn exited_retained_pane_preserves_early_lx_session_osc_until_agent_detected() {
     state
         .pane_mut_anywhere(pane)
         .expect("pane")
-        .set_agent_title_override(
+        .set_agent_worktree(
             AgentKind::Lx,
-            Some(AgentTitleOverride::custom("Saved note")),
+            Some(AgentWorktreeBinding {
+                path: PathBuf::from("/tmp/wt-lx-early"),
+                branch: Some("feat/lx".into()),
+                manual: true,
+            }),
         );
     // 退出后进入保留态：旧会话与 lx_session_id 均被清空。
     update_pane_agent(&mut state, pane, None);
@@ -860,16 +880,23 @@ fn update_pane_agent_clears_recent_binding_and_title_when_reopening_after_exit()
         due_at: Instant::now(),
     });
 
-    // 1. 退出到 shell：保留 `exited` 占位与旧标题，便于侧栏回看。
+    // 1. 退出到 shell：立即清空绑定的 recent 标题与会话标题，挂起的防抖同步一并清除。
     assert!(update_pane_agent(&mut state, pane, None));
     let exited_pane = state.pane_anywhere(pane).expect("pane");
-    assert!(exited_pane.terminal_agent_exited);
+    assert!(!exited_pane.terminal_agent_exited);
+    assert_eq!(exited_pane.terminal_agent_title, None);
+    assert_eq!(exited_pane.terminal_agent_session, None);
     assert_eq!(
-        exited_pane.terminal_agent_title,
-        Some((AgentKind::Claude, bound_title("Old Task", 42, 7)))
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        None,
+        "exiting agent must immediately clear paired recent state"
+    );
+    assert_eq!(
+        state.agent_title_sync, None,
+        "pending prompt title sync for cleared binding must be dropped on exit"
     );
 
-    // 2. 在同一窗格打开另一个有对话的 Agent（同种类或不同种类）：必须清空旧 recent 绑定与自定义标题。
+    // 2. 在同一窗格打开另一个有对话的 Agent（同种类或不同种类）：保持干净无旧绑定。
     assert!(update_pane_agent(
         &mut state,
         pane,
@@ -879,7 +906,7 @@ fn update_pane_agent_clears_recent_binding_and_title_when_reopening_after_exit()
     assert!(!reopened.terminal_agent_exited);
     assert_eq!(
         reopened.terminal_agent_title, None,
-        "reopening an agent after exit must clear previous recent binding and title"
+        "reopening an agent after exit must stay clean without previous recent binding"
     );
     assert_eq!(
         state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),

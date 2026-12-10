@@ -1182,14 +1182,22 @@ fn right_and_left_click_retained_exited_agent_in_sidebar_works_end_to_end() {
             title: None,
         }),
     );
-    state
-        .pane_mut_anywhere(pane)
-        .expect("pane")
-        .set_agent_title_override(
+    {
+        let p = state.pane_mut_anywhere(pane).expect("pane");
+        p.set_agent_title_override(
             AgentKind::Claude,
             Some(AgentTitleOverride::custom("Exited Clickable")),
         );
-    // Agent exits while keeping title -> retained exited item is the ONLY entry in workspace.
+        p.set_agent_worktree(
+            AgentKind::Claude,
+            Some(crate::app::state::AgentWorktreeBinding {
+                path: std::path::PathBuf::from("/tmp/wt-exited-click"),
+                branch: Some("feat/click".into()),
+                manual: true,
+            }),
+        );
+    }
+    // Agent exits -> title cleared, worktree keeps retained exited item as the ONLY entry in workspace.
     assert!(update::update_pane_agent(&mut state, pane, None));
     assert_eq!(state.agent_entry_count(), 1);
 
@@ -1217,7 +1225,8 @@ fn right_and_left_click_retained_exited_agent_in_sidebar_works_end_to_end() {
     );
     assert!(!menu.commands.contains(&MenuCommand::NewAgent));
     assert!(menu.commands.contains(&MenuCommand::EditAgentTitle));
-    assert!(menu.commands.contains(&MenuCommand::RemoveAgentTitle));
+    assert!(!menu.commands.contains(&MenuCommand::RemoveAgentTitle));
+    assert!(menu.commands.contains(&MenuCommand::UnbindAgentWorktree));
     assert!(menu.commands.contains(&MenuCommand::CloseAgent));
     assert!(
         !menu.commands.contains(&MenuCommand::RestartAgent),

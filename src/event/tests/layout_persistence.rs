@@ -46,7 +46,7 @@ fn poll_active_agents_preserves_restored_terminal_agent_during_grace_window() {
         Some("Restored Claude")
     );
 
-    // 超过 5s 保护窗仍未检测到前景进程：带标题的终端 Agent 转入已退出保留态而非删除。
+    // 超过 5s 保护窗仍未检测到前景进程：退出并清空标题覆盖（无 worktree 时不保留 exited 占位）。
     assert!(poll_active_agents_at(
         &mut state,
         &sessions,
@@ -54,8 +54,8 @@ fn poll_active_agents_preserves_restored_terminal_agent_during_grace_window() {
     ));
     let pane = state.pane_anywhere(pane_id).expect("pane");
     assert!(pane.agent.is_none());
-    assert!(pane.terminal_agent_exited);
-    assert!(pane.terminal_agent_title.is_some());
+    assert!(!pane.terminal_agent_exited);
+    assert!(pane.terminal_agent_title.is_none());
     assert!(pane.restoring_agent.is_none());
 }
 
@@ -219,8 +219,8 @@ fn restoring_agent_deadline_wakes_next_deadline_and_polls_background_workspace()
     ));
     let pane = state.pane_anywhere(bg_pane).expect("bg");
     assert!(pane.agent.is_none());
-    assert!(pane.terminal_agent_exited);
-    assert!(pane.terminal_agent_title.is_some());
+    assert!(!pane.terminal_agent_exited);
+    assert!(pane.terminal_agent_title.is_none());
     assert!(pane.restoring_agent.is_none());
 }
 
