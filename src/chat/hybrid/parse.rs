@@ -12,7 +12,6 @@ const ALL_FIELDS: &[&str] = &[
     "action",
     "agent",
     "target",
-    "targets",
     "title",
     "task",
     "message",
@@ -20,8 +19,6 @@ const ALL_FIELDS: &[&str] = &[
     "interrupt",
     "model",
     "cwd",
-    "wait_for",
-    "timeout_ms",
 ];
 
 /// 解析并严格校验 `hybrid_agent` 工具参数 JSON。
@@ -30,23 +27,26 @@ pub fn parse_hybrid_op(args: &Value) -> Result<HybridOp, String> {
         .as_object()
         .ok_or_else(|| "`hybrid_agent` arguments must be a JSON object".to_string())?;
 
+    let action = required_trimmed_str(object, "action", 32)?;
+    if action == "wait" {
+        return Err(
+            "`hybrid_agent(action=\"wait\")` is no longer available: external agents always run \
+             in the background and deliver `<background-result kind=\"external\">` notifications \
+             automatically when they finish. Continue non-overlapping work or end your response \
+             instead of waiting."
+                .to_string(),
+        );
+    }
+
     for key in object.keys() {
         if !ALL_FIELDS.contains(&key.as_str()) {
             return Err(format!("unknown field `{key}` in `hybrid_agent` arguments"));
         }
     }
 
-    let action = required_trimmed_str(object, "action", 32)?;
     match action.as_str() {
         "spawn" => parse_spawn(object),
         "send" => parse_send(object),
-        "wait" => Err(
-            "`hybrid_agent(action=\"wait\")` is no longer available: external agents always run \
-             in the background and deliver `<background-result kind=\"external\">` notifications \
-             automatically when they finish. Continue non-overlapping work or end your response \
-             instead of waiting."
-                .to_string(),
-        ),
         "interrupt" => {
             parse_target_action(object, "interrupt").map(|target| HybridOp::Interrupt { target })
         }
@@ -55,7 +55,7 @@ pub fn parse_hybrid_op(args: &Value) -> Result<HybridOp, String> {
         "set_model" => parse_set_model(object),
         "list" => parse_list(object),
         other => Err(format!(
-            "unknown `action` `{other}`; expected one of: spawn, send, wait, interrupt, resume, close, set_model, list"
+            "unknown `action` `{other}`; expected one of: spawn, send, interrupt, resume, close, set_model, list"
         )),
     }
 }

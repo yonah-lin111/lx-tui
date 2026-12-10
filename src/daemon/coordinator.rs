@@ -419,6 +419,7 @@ impl SessionCoordinator {
         user_message_id: String,
         user_text: String,
         subagent_report_json: Option<String>,
+        is_steered: bool,
         assistant_message_id: String,
         assistant_sequence: i64,
         model: Option<ModelSelection>,
@@ -434,6 +435,7 @@ impl SessionCoordinator {
             user_message_id.clone(),
             user_text.clone(),
             subagent_report_json.clone(),
+            is_steered,
             assistant_message_id.clone(),
             assistant_sequence,
             effective_model.clone(),
@@ -445,6 +447,7 @@ impl SessionCoordinator {
             user_message_id,
             user_text,
             subagent_report_json,
+            is_steered,
             assistant_message_id,
             assistant_sequence,
             model: effective_model,
@@ -639,6 +642,42 @@ impl SessionCoordinator {
     }
 
     /// 显式取消指定会话的活跃轮次（幂等；同时唤醒所有挂起审批/提问防止死锁）。
+    /// 查询某会话在 Daemon 侧运行中的后台 Shell 进程快照与输出尾部。
+    pub async fn list_session_processes(
+        &self,
+        session_id: &str,
+        active_process_id: Option<u64>,
+    ) -> Result<super::protocol::SessionProcessesResponse, CoordinatorError> {
+        let engine_tx = self
+            .inner
+            .engine_tx
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .ok_or_else(|| CoordinatorError::Internal("daemon engine not running".into()))?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        engine_tx
+            .send(engine::EngineCommand::ListProcesses {
+                session_id: session_id.to_string(),
+                active_process_id,
+                reply: reply_tx,
+            })
+            .map_err(|_| CoordinatorError::Internal("daemon engine disconnected".into()))?;
+        reply_rx
+            .await
+            .map_err(|_| CoordinatorError::Internal("daemon engine dropped process reply".into()))
+    }
+
+    /// 广播某会话后台运行中 Shell 进程数变化。
+    pub fn emit_session_processes_updated(&self, session_id: &str, running_count: usize) {
+        self.inner
+            .bus
+            .publish(DaemonEvent::SessionProcessesUpdated {
+                session_id: session_id.to_string(),
+                running_count,
+            });
+    }
+
     /// 转发后台任务控制指令（停止外部代理/子代理/后台进程、`Ctrl+B` 后台化前台命令）到无头执行引擎。
     pub fn control_background(
         &self,

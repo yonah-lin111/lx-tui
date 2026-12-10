@@ -62,6 +62,12 @@ pub enum DaemonClientEvent {
         session_id: String,
         recalled_text: String,
     },
+    /// Daemon 返回某会话的后台进程快照与选中进程输出尾部。
+    SessionProcessesLoaded {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        response: crate::daemon::protocol::SessionProcessesResponse,
+    },
 }
 
 /// 合并同一批次中相邻且属于同一 `(session_id, generation, assistant_message_id, position, kind)`

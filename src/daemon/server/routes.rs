@@ -193,6 +193,13 @@ async fn dispatch_rest(req: &ParsedRequest, ctx: &ServerContext) -> JsonResponse
                 Err(e) => JsonResponse::err(e.status_code(), e.message()),
             }
         }
+        ("GET", ["api", "sessions", sid, "processes"]) => {
+            let active = req.query.get("active").and_then(|v| v.parse::<u64>().ok());
+            match ctx.coordinator.list_session_processes(sid, active).await {
+                Ok(resp) => JsonResponse::ok(&resp),
+                Err(e) => JsonResponse::err(e.status_code(), e.message()),
+            }
+        }
         ("POST", ["api", "sessions", sid, "background", "control"]) => {
             let payload: BackgroundControlRequest = match serde_json::from_slice(&req.body) {
                 Ok(p) => p,

@@ -152,9 +152,6 @@ impl Database {
         if envelope.trim().is_empty() {
             return Err(DbError::InvalidDraft);
         }
-        if envelope.len() > MAX_MESSAGE_BYTES {
-            return Err(DbError::MessageTooLarge);
-        }
         self.ensure_workspace(workspace)?;
         let workspace_external = self
             .workspace_external_id(workspace)?
@@ -244,6 +241,18 @@ impl Database {
                          SELECT external_id FROM agent_subagent WHERE parent_session_id = ?3
                      )"#,
                 params![now, report_id, session_id],
+            )?;
+        }
+        if !report_ids.is_empty() {
+            transaction.execute(
+                r#"UPDATE agent_subagent SET report_delivered = 1
+                   WHERE parent_session_id = ?1
+                     AND NOT EXISTS (
+                         SELECT 1 FROM agent_subagent_report r
+                         WHERE r.agent_id = agent_subagent.external_id
+                           AND r.delivered_at_ms IS NULL
+                     )"#,
+                params![session_id],
             )?;
         }
         rewind::begin_turn_scope(&transaction, session_id, &user_message_id, now)?;

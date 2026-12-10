@@ -7,9 +7,12 @@
 //!   去重后的非侵入式英文窗格内 toast（遵循 lx toast 归属规范）。
 
 mod projection;
+pub use projection::attach_live_turn_snapshot;
+pub(super) use projection::resolve_turn_attachments;
+pub(crate) use projection::sync_open_history_live_statuses;
 use projection::{
     close_prior_open_reasoning, ensure_streaming_assistant_message, ensure_turn_messages_ordered,
-    live_tool_to_view, project_attention_to_pane,
+    live_tool_to_view, panes_bound_to_session, project_attention_to_pane, show_active_lx_notice,
 };
 
 use std::time::Instant;
@@ -21,8 +24,8 @@ use crate::app::state::{
 use crate::app::toast::{Toast, ToastKind};
 use crate::chat::events::PartKind;
 use crate::daemon::{
-    AttentionPrompt, DaemonClientEvent, DaemonEvent, EventEnvelope, LiveTurnSnapshot,
-    SessionActivitySummary, SessionRunStatus,
+    AttentionPrompt, DaemonClientEvent, DaemonEvent, EventEnvelope, SessionActivitySummary,
+    SessionRunStatus,
 };
 use crate::tiling::PaneId;
 use crate::ui::text;
@@ -155,8 +158,27 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             if target.lx.chat.turn_started_at_ms.is_none() {
                 target.lx.chat.turn_started_at_ms = Some(crate::db::now_ms());
             }
-            // 清空草稿（与本地 `on_turn_committed` 保持一致）。
-            target.lx.clear();
+            if target.lx.chat.promoting_steers > 0 {
+                // pending steer 提升为普通下一轮：消费已提交的队首批次，不误清用户在收尾期间新写的草稿。
+                let take = target
+                    .lx
+                    .chat
+                    .promoting_steers
+                    .min(target.lx.chat.pending_steers.len());
+                target.lx.chat.pending_steers.drain(..take);
+                let id_take = take.min(target.lx.chat.daemon_steer_ids.len());
+                target.lx.chat.daemon_steer_ids.drain(..id_take);
+                target.lx.chat.daemon_accepted_steers = target
+                    .lx
+                    .chat
+                    .daemon_accepted_steers
+                    .saturating_sub(take)
+                    .min(target.lx.chat.pending_steers.len());
+                target.lx.chat.promoting_steers = 0;
+            } else {
+                // 清空草稿（与本地 `on_turn_committed` 保持一致）。
+                target.lx.clear();
+            }
             let _ = ensure_turn_messages_ordered(
                 &mut target.lx.chat.messages,
                 &user_message_id,
@@ -224,125 +246,70 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             );
             true
         }
-    }
-}
-
-/// 将 Daemon 返回的 [`LiveTurnSnapshot`] 挂载到指定窗格（用于 `/resume` 切入运行中会话或重连水合）。
-pub fn attach_live_turn_snapshot(
-    state: &mut AppState,
-    pane: PaneId,
-    live: &LiveTurnSnapshot,
-) -> bool {
-    let model_label = live
-        .model
-        .as_ref()
-        .map(|m| state.models.model_display_name(&m.provider, &m.model));
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
-    };
-    if target.lx.chat.session_id.as_deref() != Some(live.session_id.as_str()) {
-        return false;
-    }
-    let key = RequestKey {
-        pane,
-        session: live.session_id.clone(),
-        generation: live.generation,
-    };
-    target.lx.chat.request = RequestState::Streaming {
-        key,
-        assistant_id: live.assistant_message_id.clone(),
-    };
-    target.lx.chat.status.streaming = true;
-    target.lx.chat.turn_started_at_ms = Some(live.started_at_ms);
-    if let Some(context_tokens) = live.context_tokens {
-        target.lx.chat.context_tokens = Some(context_tokens);
-    }
-    if target.lx.chat.session_title.is_none() && !live.title.trim().is_empty() {
-        target.lx.chat.session_title = Some(live.title.clone());
-    }
-
-    let msg = ensure_turn_messages_ordered(
-        &mut target.lx.chat.messages,
-        &live.user_message_id,
-        &live.user_text,
-        live.subagent_report_json.as_deref(),
-        &live.assistant_message_id,
-        live.assistant_sequence,
-        model_label,
-    );
-    // 合并而非清空：保护本地已通过 SSE 收到的更长增量，防止迟到旧快照回滚正文/工具。
-    for part in &live.parts {
-        let kind = if part.kind == "reasoning" {
-            PartKind::Reasoning
-        } else {
-            PartKind::Text
-        };
-        if let Some(existing) = msg.steps.iter_mut().find_map(|step| match step {
-            AssistantStepView::Part { position, part: p }
-                if *position == part.position && p.kind == kind =>
-            {
-                Some(p)
-            }
-            _ => None,
-        }) {
-            if part.content.len() >= existing.content.len() {
-                existing.content = part.content.clone();
-            }
-            if existing.started_at_ms.is_none() {
-                existing.started_at_ms = part.started_at_ms;
-            }
-            if part.ended_at_ms.is_some() {
-                existing.ended_at_ms = part.ended_at_ms;
-            }
-            if part.completed_at_ms.is_some() {
-                existing.completed_at_ms = part.completed_at_ms;
-            }
-        } else {
-            msg.steps.push(AssistantStepView::Part {
-                position: part.position,
-                part: ChatPartView {
-                    kind,
-                    content: part.content.clone(),
-                    provider_metadata_json: None,
-                    started_at_ms: part.started_at_ms,
-                    ended_at_ms: part.ended_at_ms,
-                    completed_at_ms: part.completed_at_ms,
-                },
-            });
-        }
-    }
-    for tool in &live.tools {
-        let view = live_tool_to_view(tool);
-        if let Some(existing) = msg.steps.iter_mut().find_map(|step| match step {
-            AssistantStepView::Tool { call, .. } if call.call_id == tool.call_id => Some(call),
-            _ => None,
-        }) {
-            *existing = view;
-        } else {
-            msg.steps.push(AssistantStepView::Tool {
-                position: tool.position,
-                call: view,
-            });
-        }
-    }
-    msg.steps.sort_by_key(AssistantStepView::position);
-    // 投影在途待决审批/提问到当前窗格，确保中途接入的终端可直接协同放行。
-    for (request_id, prompt) in &live.pending_attentions {
-        project_attention_to_pane(
-            target,
+        DaemonClientEvent::SessionProcessesLoaded {
             pane,
-            &live.session_id,
-            live.generation,
-            request_id,
-            prompt,
-        );
+            session_id,
+            response,
+        } => {
+            let matches_session = state
+                .pane_anywhere(pane)
+                .is_some_and(|p| p.lx.chat.session_id.as_deref() == Some(session_id.as_str()));
+            if !matches_session {
+                return false;
+            }
+            let daemon_count = response.processes.len();
+            if daemon_count > 0 {
+                state
+                    .daemon
+                    .session_process_counts
+                    .insert(session_id.clone(), daemon_count);
+            } else {
+                state.daemon.session_process_counts.remove(&session_id);
+            }
+            if response.processes.is_empty() {
+                return false;
+            }
+            let mut merged: Vec<crate::app::state::ProcessEntry> = state
+                .pane_anywhere(pane)
+                .and_then(|p| p.lx.task.as_ref())
+                .map(|t| t.processes.clone())
+                .unwrap_or_default();
+            for dp in response.processes {
+                if !merged.iter().any(|p| p.session_id == dp.session_id) {
+                    merged.push(crate::app::state::ProcessEntry {
+                        session_id: dp.session_id,
+                        command: dp.command,
+                        cwd: dp.cwd,
+                        tty: dp.tty,
+                        started_at_ms: dp.started_at_ms,
+                    });
+                }
+            }
+            let listed = super::task_page::on_process_listed(state, pane, merged);
+            let shown = super::task_page::on_task_output(state, pane, response.output_lines);
+            listed || shown
+        }
     }
-    crate::app::update::mark_pane_layout_dirty(state, pane);
-    super::refresh_lx_status(state, pane);
-    true
 }
 
 fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
+    if let DaemonEvent::ServerConnected {
+        daemon_pid,
+        current_seq,
+        ..
+    } = &env.event
+    {
+        if state
+            .daemon
+            .daemon_pid
+            .is_some_and(|old| old != *daemon_pid)
+        {
+            // Daemon 重启后内存总线 seq 从 1 重新递增：重置 last_seq，防止丢弃新 Daemon 全部事件。
+            state.daemon.last_seq = *current_seq;
+        }
+        state.daemon.daemon_pid = Some(*daemon_pid);
+        return false;
+    }
     if env.seq > 0 && env.seq <= state.daemon.last_seq {
         return false;
     }
@@ -415,6 +382,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             user_message_id,
             user_text,
             subagent_report_json,
+            is_steered,
             assistant_message_id,
             assistant_sequence,
             model,
@@ -446,7 +414,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         assistant_sequence,
                         model_label.clone(),
                     );
-                    if subagent_report_json.is_none() && !user_message_id.is_empty() {
+                    if is_steered && !user_message_id.is_empty() {
                         target.lx.chat.mark_steered_user_message(&user_message_id);
                     }
                     target.lx.chat.request = RequestState::Streaming {
@@ -766,17 +734,8 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     target.lx.chat.request = RequestState::Idle;
                     target.lx.chat.status.streaming = false;
                     target.lx.chat.clear_turn_loading_state();
-                    // 清理已由 Daemon 确认接收并在本轮/后续轮次消费的 steer；未送达 Daemon 的条目在下方升格或回显。
-                    let accepted = target
-                        .lx
-                        .chat
-                        .daemon_accepted_steers
-                        .min(target.lx.chat.pending_steers.len());
-                    if accepted > 0 {
-                        target.lx.chat.pending_steers.drain(..accepted);
-                        let id_drain = accepted.min(target.lx.chat.daemon_steer_ids.len());
-                        target.lx.chat.daemon_steer_ids.drain(..id_drain);
-                    }
+                    // 仅由 `TurnSegmentStarted` 的 `consumed_steers` 扣减已被 Daemon 消费的 steer；
+                    // 结算时仍残留的 `pending_steers` 说明竞态未被消费，由下方 `promote_after_finish` 升格。
                     target.lx.chat.daemon_accepted_steers = 0;
                     if revision > 0 {
                         target.lx.chat.revision = u64::try_from(revision).unwrap_or(0);
@@ -956,131 +915,37 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             }
             changed
         }
-    }
-}
-
-/// 同步全局 Daemon 活跃态与本进程流中窗格到所有已打开的 `/resume` 历史面板。
-pub(crate) fn sync_open_history_live_statuses(state: &mut AppState) -> bool {
-    let local_busy = super::session::collect_local_busy_sessions(state);
-    let daemon_active = state.daemon.active_sessions.clone();
-    let mut changed = false;
-    for pane in state.all_lx_pane_ids() {
-        if let Some(target) = state.pane_mut_anywhere(pane)
-            && let Some(SlashPanel::History(panel)) = target.lx.slash.as_mut()
-        {
-            changed |= panel.sync_live_statuses(&daemon_active, &local_busy);
-        }
-    }
-    changed
-}
-
-fn panes_bound_to_session(state: &AppState, session_id: &str) -> Vec<PaneId> {
-    state
-        .all_lx_pane_ids()
-        .into_iter()
-        .filter(|pane| {
-            state
-                .pane_anywhere(*pane)
-                .is_some_and(|p| p.lx.chat.session_id.as_deref() == Some(session_id))
-        })
-        .collect()
-}
-
-/// 将非侵入式提醒路由到当前活跃 `lx` 窗格的窗格内 toast（遵循 lx toast 归属规范）。
-fn show_active_lx_notice(state: &mut AppState, kind: ToastKind, message: String) {
-    let focused_id = state.active_tab().layout.focus();
-    let target_lx = state
-        .pane_anywhere(focused_id)
-        .filter(|p| p.view == crate::app::state::PaneView::Lx)
-        .map(|_| focused_id)
-        .or_else(|| {
-            state.active_tab().layout.pane_ids().into_iter().find(|id| {
+        DaemonEvent::SessionProcessesUpdated {
+            session_id,
+            running_count,
+        } => {
+            if running_count > 0 {
                 state
-                    .pane_anywhere(*id)
-                    .is_some_and(|p| p.view == crate::app::state::PaneView::Lx)
-            })
-        });
-    if let Some(pane) = target_lx {
-        crate::app::update::show_lx_toast(
-            state,
-            pane,
-            Toast::new(kind, message, Some(pane), Instant::now()),
-        );
-    } else {
-        let anchor = Some(focused_id);
-        crate::app::update::show_toast_at(
-            state,
-            anchor,
-            Toast::new(kind, message, anchor, Instant::now()),
-        );
-    }
-}
-
-/// 解析本轮用户消息附件：Daemon 透传已准备附件时跳过草稿重解析（允许空文本+附件直接发送），
-/// 本地发送路径则按草稿与 `@` 区间执行准备与模型图片能力校验。
-pub(super) fn resolve_turn_attachments(
-    state: &mut AppState,
-    pane: PaneId,
-    workspace: &std::path::Path,
-    draft: &str,
-    mention_ranges: &[std::ops::Range<usize>],
-    frozen: &crate::app::state::FrozenModel,
-    prebuilt_attachments: Option<Vec<crate::db::chat::MessageAttachmentInput>>,
-) -> Option<Vec<crate::db::chat::MessageAttachmentInput>> {
-    if let Some(prebuilt) = prebuilt_attachments {
-        let has_image = prebuilt
-            .iter()
-            .any(|att| att.kind == crate::db::chat::MessageAttachmentKind::Image);
-        if has_image && !frozen.supports_image_input {
-            let msg = crate::ui::text::chat::image_error_message(
-                &crate::platform::ImagePrepareError::ImageUnsupportedByModel,
-            );
-            super::show_lx_hint(state, pane, crate::app::state::InputHintLevel::Warning, msg);
-            return None;
-        }
-        return Some(prebuilt);
-    }
-
-    let fallback_root = state.workspace_cwd_for_pane(pane);
-    let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
-        .or_else(|| fallback_root.clone())
-        .unwrap_or_else(|| workspace.to_path_buf());
-    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback_and_spans(
-        &reference_root,
-        fallback_root.as_deref().or(Some(workspace)),
-        draft,
-        &[],
-        mention_ranges,
-    ) {
-        Ok(prepared) => prepared,
-        Err(err) => {
-            let msg = crate::ui::text::chat::image_error_message(&err);
-            super::show_lx_hint(state, pane, crate::app::state::InputHintLevel::Warning, msg);
-            return None;
-        }
-    };
-    if !prepared.model_images.is_empty() && !frozen.supports_image_input {
-        let msg = crate::ui::text::chat::image_error_message(
-            &crate::platform::ImagePrepareError::ImageUnsupportedByModel,
-        );
-        super::show_lx_hint(state, pane, crate::app::state::InputHintLevel::Warning, msg);
-        return None;
-    }
-    if let Some(notice) = prepared.skill_notices.first() {
-        let message = match notice {
-            crate::chat::prepare::SkillNotice::Truncated { name } => {
-                crate::ui::text::skills::truncated(name)
+                    .daemon
+                    .session_process_counts
+                    .insert(session_id.clone(), running_count);
+            } else {
+                state.daemon.session_process_counts.remove(&session_id);
             }
-            crate::chat::prepare::SkillNotice::LoadFailed { name, reason } => {
-                crate::ui::text::skills::read_failed(name, reason)
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &session_id) {
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    if target.lx.background_tasks != running_count {
+                        target.lx.background_tasks = running_count;
+                        changed = true;
+                    }
+                    if target
+                        .lx
+                        .task
+                        .as_ref()
+                        .is_some_and(|p| p.tab == crate::app::state::TaskTab::Processes)
+                    {
+                        state.effects.push(Effect::ListSessionProcesses { pane });
+                        changed = true;
+                    }
+                }
             }
-        };
-        super::show_lx_hint(
-            state,
-            pane,
-            crate::app::state::InputHintLevel::Warning,
-            message,
-        );
+            changed
+        }
     }
-    Some(prepared.attachments)
 }

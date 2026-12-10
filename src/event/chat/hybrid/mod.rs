@@ -192,7 +192,7 @@ pub(crate) struct ExternalRunHandle {
     pub(crate) active_tool_calls: HashSet<String>,
     /// 两阶段串行切换挂起槽：已发出 `session/cancel`，等待旧 `session/prompt` 返回到
     /// `handle_turn_finished` 释放 ACP 单 prompt 锁后再发起的新提示词（彻底杜绝 `-32603`）。
-    pub(crate) pending_cancel_replacement: Option<String>,
+    pub(crate) pending_cancel_replacement: Option<(String, bool)>,
 }
 
 impl ExternalRunHandle {

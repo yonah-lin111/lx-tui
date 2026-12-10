@@ -107,16 +107,7 @@ const CHECKPOINT_INTERVAL: Duration = Duration::from_millis(500);
 const CHECKPOINT_BYTES: usize = 4 * 1024;
 
 /// 后台化 Agent `exec_command` 进程退出后的待投汇报条目。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PendingShellReport {
-    pub process_id: u64,
-    pub command: String,
-    pub state: String,
-    pub exit_code: Option<i32>,
-    pub duration_ms: Option<i64>,
-    pub output: String,
-    pub completed_at_ms: i64,
-}
+pub(crate) use process_events::PendingShellReport;
 
 /// 在途轮次的取消句柄与 pending ack 门槛（按 request key 存放）。
 #[derive(Default)]
@@ -666,22 +657,7 @@ pub fn pump_chat_streams(
                 changed |= session_move::handle_effect(state, sender, persistence, effect);
             }
             Effect::BackgroundRunningShell { pane } => {
-                if let Some(session_id) = state
-                    .pane_anywhere(pane)
-                    .and_then(|target| target.lx.chat.session_id.clone())
-                    && let Some(runtime) = streams.runtimes.get(&session_id)
-                {
-                    let moved = runtime.manager().background_foreground_processes();
-                    if !moved.is_empty() {
-                        tracing::info!(
-                            target: "lx::process",
-                            session_id = %session_id,
-                            moved = ?moved,
-                            "moved foreground exec_command process(es) to background via Ctrl+B"
-                        );
-                        changed = true;
-                    }
-                }
+                changed |= process_events::background_running_shell(state, streams, pane);
             }
             Effect::RevealInFileManager { path } => {
                 tokio::task::spawn_blocking(move || {

@@ -221,13 +221,14 @@ pub(crate) fn handle_stream_event(
                 && !handle.pending_steers.is_empty()
             {
                 let steered: Vec<String> = handle.pending_steers.drain(..).collect();
-                let steer_prompt = super::lifecycle::format_steer_prompt(&steered);
+                let steer_raw = steered.join("\n\n");
                 let already_cancelling = handle.pending_cancel_replacement.is_some();
-                if let Some(existing) = handle.pending_cancel_replacement.as_mut() {
+                if let Some((existing, is_steer)) = handle.pending_cancel_replacement.as_mut() {
                     existing.push_str("\n\n");
-                    existing.push_str(&steer_prompt);
+                    existing.push_str(&steer_raw);
+                    *is_steer = true;
                 } else {
-                    handle.pending_cancel_replacement = Some(steer_prompt);
+                    handle.pending_cancel_replacement = Some((steer_raw, true));
                     handle.transcript.push(ExternalTranscriptItem::Notice {
                         text: "Applying mid-turn instruction after tool boundary".to_string(),
                     });
@@ -363,13 +364,14 @@ pub(crate) fn handle_turn_finished(
             close_trailing_thought(&mut handle.transcript, finished_at);
             // 优先消费两阶段软切换挂起的新提示词，其次未触发软切换的 steer，最后 FIFO 排队追问。
             let next_message =
-                if let Some(mut replacement) = handle.pending_cancel_replacement.take() {
-                    if !handle.pending_steers.is_empty() {
-                        let extra: Vec<String> = handle.pending_steers.drain(..).collect();
-                        replacement.push_str("\n\n");
-                        replacement.push_str(&extra.join("\n\n"));
+                if let Some((replacement, is_steer)) = handle.pending_cancel_replacement.take() {
+                    let mut steered = vec![replacement];
+                    steered.extend(handle.pending_steers.drain(..));
+                    if is_steer || steered.len() > 1 {
+                        Some(super::lifecycle::format_steer_prompt(&steered))
+                    } else {
+                        steered.into_iter().next()
                     }
-                    Some(replacement)
                 } else if !handle.pending_steers.is_empty() {
                     let steered: Vec<String> = handle.pending_steers.drain(..).collect();
                     Some(super::lifecycle::format_steer_prompt(&steered))

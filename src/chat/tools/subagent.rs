@@ -109,7 +109,7 @@ pub(crate) const fn list_agents_spec() -> ToolSpec {
          result to one subtree. Human private follow-ups are hidden by default; pass \
          `include_private: true` to attach the latest private transcript for each agent, only \
          when the user explicitly asks you to inspect it. Use this to inspect active or resumable agents \
-         before calling `resume_agent`, `send_input`, `interrupt_agent`, or `wait_agent`.",
+         before calling `resume_agent`, `send_input`, or `interrupt_agent`.",
         list_parameters,
     )
 }

@@ -39,7 +39,9 @@ fn panel_area(area: Rect, input: Rect) -> Option<Rect> {
 }
 
 fn panel_data(area: Rect, lx: &Lx) -> Option<PanelData> {
-    if lx.task.is_some() || super::approval::visible(lx) {
+    if (lx.task.is_some() && !lx.btw_editing() && !lx.agents_editing())
+        || super::approval::visible(lx)
+    {
         return None;
     }
     // 更高优先级面板打开时让位，避免重影。

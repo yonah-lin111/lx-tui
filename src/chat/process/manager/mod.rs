@@ -243,14 +243,19 @@ impl ProcessManager {
                 .min(MAX_TIMEOUT_MS);
             self.wait_foreground(&handle, fg_timeout_ms).await;
         }
-        Ok(self.result_of(
+        let result = self.result_of(
             &handle,
             ProcessResultKind::ExecCommand,
             None,
             false,
             args.max_output_tokens,
             started,
-        ))
+        );
+        // 若 `result_of` 已直接返回终态输出，立即占坑汇报标记，避免微秒级竞态触发重复 `<background-result>`。
+        if result.state.is_terminal() {
+            let _ = handle.try_claim_report();
+        }
+        Ok(result)
     }
 
     /// 将当前会话中所有正在前台等待的受管进程一键切入后台（不杀进程），返回被切后台的 `session_id` 列表。

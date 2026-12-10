@@ -485,6 +485,14 @@ pub fn on_turn_committed(
         //（input 里可能是用户在收尾期间新写的草稿）。
         let take = promoting_steers.min(target.lx.chat.pending_steers.len());
         target.lx.chat.pending_steers.drain(..take);
+        let id_take = take.min(target.lx.chat.daemon_steer_ids.len());
+        target.lx.chat.daemon_steer_ids.drain(..id_take);
+        target.lx.chat.daemon_accepted_steers = target
+            .lx
+            .chat
+            .daemon_accepted_steers
+            .saturating_sub(take)
+            .min(target.lx.chat.pending_steers.len());
         target.lx.chat.promoting_steers = 0;
     } else if target.lx.input.trim() == frozen_draft.trim() {
         // 只清仍与冻结草稿相同的输入（期间用户编辑则保留新草稿）。

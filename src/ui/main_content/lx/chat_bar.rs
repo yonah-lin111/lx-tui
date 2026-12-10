@@ -158,7 +158,7 @@ fn loading_visible(lx: &Lx) -> bool {
     if lx.hooks.active_status_message().is_some() {
         return true;
     }
-    if lx.external_agents.running_count() > 0 {
+    if lx.external_agents.running_count() > 0 || lx.chat.has_running_shell() {
         return true;
     }
     if lx.chat.main_stopped {

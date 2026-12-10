@@ -118,6 +118,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
                     user_message_id: "u-1".into(),
                     user_text: "Explain ownership".into(),
                     subagent_report_json: None,
+                    is_steered: false,
                     title: "Explain ownership".into(),
                     model: None,
                     started_at_ms: 950,

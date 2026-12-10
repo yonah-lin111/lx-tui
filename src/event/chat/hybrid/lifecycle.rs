@@ -203,12 +203,11 @@ fn steer(
             .get(&agent_id)
             .is_some_and(|h| h.pending_cancel_replacement.is_some());
         if let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) {
-            if let Some(existing) = handle.pending_cancel_replacement.as_mut() {
+            if let Some((existing, _)) = handle.pending_cancel_replacement.as_mut() {
                 existing.push_str("\n\n");
                 existing.push_str(&message);
             } else {
-                handle.pending_cancel_replacement =
-                    Some(format_steer_prompt(std::slice::from_ref(&message)));
+                handle.pending_cancel_replacement = Some((message.clone(), true));
                 handle.transcript.push(ExternalTranscriptItem::Notice {
                     text: "Cancelling current turn to apply mid-turn instruction".to_string(),
                 });
@@ -313,7 +312,7 @@ fn send(
         if let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) {
             handle.queued_messages.clear();
             handle.pending_steers.clear();
-            handle.pending_cancel_replacement = Some(message);
+            handle.pending_cancel_replacement = Some((message, false));
             if !already_cancelling {
                 handle.transcript.push(ExternalTranscriptItem::Notice {
                     text: "Turn interrupted for new instruction".to_string(),

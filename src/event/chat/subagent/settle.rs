@@ -222,7 +222,14 @@ pub(crate) fn finish_subagent_with_billing(
         && !was_paused_by_interrupt
         && !budget_hit;
     if safe_to_restart {
+        let mut parent_steers_left = handle.pending_parent_steers;
         for text in undelivered {
+            let notify_parent = if parent_steers_left > 0 {
+                parent_steers_left -= 1;
+                true
+            } else {
+                false
+            };
             state
                 .effects
                 .push(crate::app::effects::Effect::SendSubagentUserInput {
@@ -230,10 +237,7 @@ pub(crate) fn finish_subagent_with_billing(
                     session_id: handle.parent.session.clone(),
                     agent_id: handle.agent_id.clone(),
                     text,
-                    // 未消费的 steer 都是普通私聊追问；`/report` 是一轮性的，
-                    // 不能把 `handle.notify_parent` 继承给重投，否则私聊回答
-                    // 会被当成报告转发给父 agent。
-                    notify_parent: false,
+                    notify_parent,
                 });
         }
     } else if !undelivered.is_empty() {

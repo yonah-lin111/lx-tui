@@ -324,11 +324,10 @@ Background work still running:
 ### 7.1 几何布局与渲染改造
 
 1. **新建独立渲染模块 `src/ui/main_content/lx/block_panel.rs`**（与 `mention.rs` / `slash.rs` 完全同构）：
-   - 暴露统一几何与渲染接口（均读取 `lx.active_editor().panel`，自动兼容主输入框与 BTW composer）：
-     - `pub(crate) fn visible(lx: &Lx) -> bool`：当 `lx.task.is_none() && !approval::visible(lx) && lx.active_editor().panel.is_some()` 且无更高优先级面板（`paste`/`mention`/`refer`/`slash`）时返回 `true`。
-     - `pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout>`
+   - 暴露统一几何与渲染接口（均读取 `lx.active_editor().panel`，自动兼容主输入框与 BTW/Agents composer）：
+     - `pub(crate) fn layout(area: Rect, lx: &Lx) -> Option<PanelLayout>`（返回 `rect` / `start` / `visible_rows`，当 `lx.task.is_some() && !lx.btw_editing() && !lx.agents_editing()` 或 `approval::visible(lx)` 或存在更高优先级面板时返回 `None`）
      - `pub(crate) fn item_at(area: Rect, lx: &Lx, column: u16, row: u16) -> Option<usize>`
-     - `pub(super) fn draw(buf: &mut Buffer, area: Rect, lx: &Lx)`
+     - `pub(super) fn render(buf: &mut Buffer, area: Rect, lx: &Lx)`
    - `CommandPanelView` 配置（完全对齐 `mention.rs:520-567` 与 `slash.rs:744-795`）：
      ```rust
      let input = super::input_rect(area, lx);
@@ -364,8 +363,8 @@ Background work still running:
 2. **清理旧自绘代码**：
    - 删除 `src/ui/main_content/lx/panels.rs` 中的 `panel_width`、`draw_panel`、`draw_box`（约减少 95 行）。
    - 删除 `src/ui/main_content/lx/page_layout.rs` 中的 `out.panel` 字段与计算逻辑，以及 `src/ui/main_content/lx.rs:642-644, 783-785` 的 `Grid` 阶段绘制调用。
-   - 在 `src/ui/main_content/lx.rs:310-316`（`Buffer` 浮层绘制阶段，与 `slash::draw` / `mention::draw` 同级）接入 `block_panel::draw(buf, area, lx)`。
-   - 在 `src/ui/main_content/lx/panels.rs::command_panel_contains` 中将旧的 `layout(area, lx).panel` 替换为 `super::block_panel::layout(area, lx).map(|l| l.outer)`。
+   - 在 `src/ui/main_content/lx.rs`（`Buffer` 浮层绘制阶段，与 `slash::render` / `mention::render` 同级）接入 `block_panel::render(buf, area, lx)`。
+   - 在 `src/ui/main_content/lx/panels.rs::command_panel_contains` 中将旧的 `layout(area, lx).panel` 替换为 `super::block_panel::layout(area, lx).map(|l| l.rect)`。
 
 ### 7.2 状态方法与鼠标交互闭环
 
@@ -411,7 +410,22 @@ Background work still running:
 | `src/app/update/pane.rs` | 960 | +6 | ~966 | 分派 `LxInput::BackgroundShell` 到 `chat::background` |
 | `src/input/mod.rs` | 770 | +2 | ~772 | 映射 `Ctrl+B` → `LxInput::BackgroundShell` |
 
-所有生产文件均严格控制在 **1000 行上限以内**。
+所有本分支触及的生产文件均严格控制在 **1000 行上限以内**（见 `review.md` P2-4 拆分记录）。
+
+---
+
+## 9. 补充演进：统一运行中 Steer、Daemon 实时投影与后台控制
+
+1. **统一运行中 `delivery: "steer" | "queue" | "interrupt"`**：
+   - `send_input` 复用 `deliver_child` 实现子代理步骤边界 steer（`PendingSteer.notify_parent` 保留父会话汇报语义）；
+   - `hybrid_agent(action="send")` 对 External ACP 实现两阶段串行 `session/cancel` -> 等待 `handle_turn_finished` 释放单 prompt 锁 -> 发射新 `session/prompt`，彻底消除 `-32603` 并发错误。
+2. **Daemon 实时分段投影与撤回**：
+   - 新增 `DaemonEvent::TurnSegmentStarted`、`LiveTurnBuffer::rotate_segment` 与 `subagent_report_json`/`is_steered` 字段：流中 steer 消费瞬间立即封口旧助手、入列并标记 steer 底色、扣减 `pending_steers`；后台汇报到达瞬间直接渲染为汇报卡片无闪跳；
+   - 新增 `DELETE /api/sessions/:sid/steer/:steer_id` 支持 `Esc` 精准撤回未消费 steer，返回 `409` 时弹窗格内 toast 并在未编辑时清空输入框；
+   - 新增 `POST /api/sessions/:sid/background/control` 与 `GET /api/sessions/:sid/processes`，实现 Daemon 模式下 External / Subagent / Shell 进程三类后台任务的列表同步、状态栏计数、`Ctrl+D` 停止与 `Ctrl+B` 后台化。
+3. **External 状态行计数与 `Idle` 计时冻结**：
+   - `src/ui/main_content/lx/status.rs` 按 `process · subagents · externals · blocked` 展示运行中外部代理数量；
+   - `ExternalAgentRunView` 增加 `last_active_at_ms` 在 `Idle` 态冻结展示耗时；Daemon 无头引擎 tick 循环补调 `reap_idle_external_agents` 落实 15 分钟空闲自动回收。
 
 ---
 

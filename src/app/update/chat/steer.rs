@@ -250,6 +250,8 @@ pub fn restore_pending_to_input(state: &mut AppState, pane: PaneId) -> usize {
             return 0;
         };
         target.lx.chat.promoting_steers = 0;
+        target.lx.chat.daemon_steer_ids.clear();
+        target.lx.chat.daemon_accepted_steers = 0;
         if target.lx.chat.pending_steers.is_empty() {
             return 0;
         }

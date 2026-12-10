@@ -106,6 +106,32 @@ impl DaemonBridge {
                     && state.daemon.connected
                     && let Some(client) = self.client.clone()
                 {
+                    if let Effect::ListSessionProcesses { pane } = &eff
+                        && let Some(p) = state.pane_anywhere(*pane)
+                        && let Some(session_id) = p.lx.chat.session_id.clone()
+                    {
+                        let active =
+                            p.lx.task
+                                .as_ref()
+                                .and_then(|page| page.selected().map(|proc| proc.session_id));
+                        let pane = *pane;
+                        let tx = sender.clone();
+                        let list_client = client.clone();
+                        tokio::spawn(async move {
+                            if let Ok(response) = list_client
+                                .list_session_processes(&session_id, active)
+                                .await
+                            {
+                                let _ = tx.send(AppEvent::Daemon(
+                                    DaemonClientEvent::SessionProcessesLoaded {
+                                        pane,
+                                        session_id,
+                                        response,
+                                    },
+                                ));
+                            }
+                        });
+                    }
                     let mirrored = match &eff {
                             Effect::StopSessionProcess {
                                 pane,

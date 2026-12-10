@@ -103,6 +103,11 @@ fn deliver_background_report_steer(
     }
     target.lx.chat.session_id = Some(committed.session_id.clone());
     target.lx.chat.revision = u64::try_from(committed.revision).unwrap_or(0);
+    for report in &bg_batch.reports {
+        if let Some(run) = target.lx.agents.by_agent_mut(&report.agent_id) {
+            run.has_undelivered_report = false;
+        }
+    }
     target.lx.chat.messages.push(ChatMessageView {
         sequence: committed.user_sequence,
         id: committed.user_message_id.clone(),
@@ -582,6 +587,9 @@ fn deliver_child(
         run.chat.pending_steers.drain(..take);
         run.follow = true;
         run.rows_dirty = true;
+    }
+    if let Some(handle) = streams.subagents.get_mut(&key.session) {
+        handle.pending_parent_steers = handle.pending_parent_steers.saturating_sub(batch.consumed);
     }
     let _ = reply.send(Ok(vec![SteerInput {
         text: batch.text.clone(),

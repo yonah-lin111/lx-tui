@@ -771,6 +771,7 @@ fn verify_v11_daemon_turn_segment_started_projects_steer_immediately_without_pos
                     user_message_id: "u2".into(),
                     user_text: "改成只看 src/ui".into(),
                     subagent_report_json: None,
+                    is_steered: true,
                     assistant_message_id: "a2".into(),
                     assistant_sequence: 3,
                     model: None,

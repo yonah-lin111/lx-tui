@@ -17,10 +17,14 @@ pub struct DaemonUiState {
     pub drift_notified: bool,
     /// 最新处理的 Daemon 单调事件序号。
     pub last_seq: u64,
+    /// 当前连接的 Daemon 进程 PID（重启导致 PID 变更时重置 `last_seq` 防止丢弃新事件）。
+    pub daemon_pid: Option<u32>,
     /// 全局所有运行中 / 待审批 / 待提问的会话状态表（按 `session_id` 索引）。
     pub active_sessions: HashMap<String, SessionActivitySummary>,
     /// 已弹出过后台阻塞提醒 toast 的 `request_id` 集合（防止重连水合重复提示）。
     pub notified_requests: HashSet<String>,
+    /// Daemon 侧各会话当前运行中的后台 Shell 进程数（与本地 `!cmd` 进程数合并展示）。
+    pub session_process_counts: HashMap<String, usize>,
 }
 
 impl DaemonUiState {

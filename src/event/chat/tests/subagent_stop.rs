@@ -358,6 +358,7 @@ fn deleting_the_parent_session_cancels_live_children() {
             closed_without_report: false,
             stopped_by_user: false,
             notify_parent: true,
+            pending_parent_steers: 0,
             mutation_user_id: std::sync::Arc::new(std::sync::RwLock::new(String::new())),
             chat: crate::app::state::LxChat::new(),
             workspace: fixture.workspace().to_path_buf(),

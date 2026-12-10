@@ -204,6 +204,28 @@ impl DaemonClient {
         Ok(true)
     }
 
+    /// 查询某会话在 Daemon 侧运行中的后台 Shell 进程快照与选中进程输出尾部。
+    pub async fn list_session_processes(
+        &self,
+        session_id: &str,
+        active_process_id: Option<u64>,
+    ) -> Result<super::protocol::SessionProcessesResponse, String> {
+        let info = self.resolve_service().await?;
+        let mut url = format!("{}/api/sessions/{session_id}/processes", base_url(&info));
+        if let Some(id) = active_process_id {
+            url.push_str(&format!("?active={id}"));
+        }
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(&info.token)
+            .timeout(RPC_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("list_session_processes failed: {e}"))?;
+        parse_json_response(resp).await
+    }
+
     /// 转发后台任务控制指令（停止外部代理/子代理/后台进程、`Ctrl+B` 后台化前台命令）。
     pub async fn control_background(
         &self,

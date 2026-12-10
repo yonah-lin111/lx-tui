@@ -188,6 +188,8 @@ pub struct LiveTurnSnapshot {
     #[serde(default)]
     pub subagent_report_json: Option<String>,
     #[serde(default)]
+    pub is_steered: bool,
+    #[serde(default)]
     pub title: String,
     pub model: Option<ModelSelection>,
     pub started_at_ms: i64,
@@ -243,6 +245,25 @@ pub struct SteerRequest {
     /// 可选客户端生成 ID（用于 `DELETE /api/sessions/:id/steer/:steer_id` 精确撤回尚未消费的 steer）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steer_id: Option<String>,
+}
+
+/// `GET /api/sessions/:id/processes` 单条后台进程快照。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonProcessEntry {
+    pub session_id: u64,
+    pub command: String,
+    pub cwd: String,
+    pub tty: bool,
+    pub started_at_ms: i64,
+}
+
+/// `GET /api/sessions/:id/processes` 响应体。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionProcessesResponse {
+    pub session_id: String,
+    pub processes: Vec<DaemonProcessEntry>,
+    #[serde(default)]
+    pub output_lines: Vec<String>,
 }
 
 /// `POST /api/sessions/:id/background/control` 请求体：跨进程转发后台任务控制（停止外部代理/子代理/进程、Ctrl+B 后台化）。
@@ -328,6 +349,8 @@ pub enum DaemonEvent {
         user_text: String,
         #[serde(default)]
         subagent_report_json: Option<String>,
+        #[serde(default)]
+        is_steered: bool,
         assistant_message_id: String,
         assistant_sequence: i64,
         model: Option<ModelSelection>,
@@ -413,5 +436,10 @@ pub enum DaemonEvent {
     ExternalAgentUpdated {
         parent_session_id: String,
         agent_id: String,
+    },
+    /// 会话后台运行中 Shell 进程数变化（同步 TUI 底部 `N processes` 与打开的进程页）。
+    SessionProcessesUpdated {
+        session_id: String,
+        running_count: usize,
     },
 }

@@ -74,6 +74,7 @@ fn test_subagent_handle(
         closed_without_report: false,
         stopped_by_user: false,
         notify_parent: true,
+        pending_parent_steers: 0,
         mutation_user_id: Arc::new(std::sync::RwLock::new("usr-child".to_string())),
         chat: LxChat::new(),
         workspace: workspace.clone(),
