@@ -28,7 +28,7 @@
 - [x] **T3. 同步 `src/config/ai/verify.rs` 的 `User-Agent`**
   - 在 `build_client(timeout: Duration)` 中增加 `.user_agent(concat!("lx-tui/", env!("CARGO_PKG_VERSION")))`。
 
-- [ ] **T4. 更新 `src/logging/redact.rs` 请求头白名单**
+- [x] **T4. 更新 `src/logging/redact.rs` 请求头白名单**
   - 在 `HEADER_WHITELIST` 中加入 `"x-opencode-client"`、`"x-opencode-parent-session-id"`、`"x-opencode-session"`、`"x-opencode-session-id"`，确保 payload 诊断日志保留路由头明文而不影响密钥脱敏。
 
 ---

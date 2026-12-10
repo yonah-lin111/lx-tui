@@ -3,7 +3,7 @@
 //! 原则：结构信息可以保留，密钥、查询参数、prompt/文件内容不能落盘。
 
 /// 请求头白名单：只有这些键保留值，其余只保留键名并标记 `[redacted]`。
-const HEADER_WHITELIST: [&str; 8] = [
+const HEADER_WHITELIST: [&str; 12] = [
     "accept",
     "anthropic-beta",
     "anthropic-version",
@@ -11,6 +11,10 @@ const HEADER_WHITELIST: [&str; 8] = [
     "openai-beta",
     "user-agent",
     "x-goog-api-client",
+    "x-opencode-client",
+    "x-opencode-parent-session-id",
+    "x-opencode-session",
+    "x-opencode-session-id",
     "x-stainless-lang",
 ];
 
