@@ -81,27 +81,34 @@ impl DaemonClient {
         Ok(self.ensure_connected().await?.info)
     }
 
-    /// 拉取全部运行中/待办会话摘要（携带原子 `seq`）。
-    pub async fn active_sessions(&self) -> Result<ActiveSessionsResponse, String> {
-        let info = self.resolve_service().await?;
-        let url = format!("{}/api/sessions/active", base_url(&info));
-        let resp = match self
-            .http
-            .get(&url)
-            .bearer_auth(&info.token)
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-        {
-            Ok(r) => r,
-            Err(e) => {
+    async fn send_authed(
+        &self,
+        op: &'static str,
+        req: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, String> {
+        let resp = match req.timeout(RPC_TIMEOUT).send().await {
+            Ok(resp) => resp,
+            Err(err) => {
                 self.invalidate_service();
-                return Err(format!("active_sessions failed: {e}"));
+                return Err(format!("{op} failed: {err}"));
             }
         };
         if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
             self.invalidate_service();
         }
+        Ok(resp)
+    }
+
+    /// 拉取全部运行中/待办会话摘要（携带原子 `seq`）。
+    pub async fn active_sessions(&self) -> Result<ActiveSessionsResponse, String> {
+        let info = self.resolve_service().await?;
+        let url = format!("{}/api/sessions/active", base_url(&info));
+        let resp = self
+            .send_authed(
+                "active_sessions",
+                self.http.get(&url).bearer_auth(&info.token),
+            )
+            .await?;
         parse_json_response(resp).await
     }
 
@@ -113,13 +120,11 @@ impl DaemonClient {
         let info = self.resolve_service().await?;
         let url = format!("{}/api/sessions/{session_id}/snapshot", base_url(&info));
         let resp = self
-            .http
-            .get(&url)
-            .bearer_auth(&info.token)
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("session_snapshot failed: {e}"))?;
+            .send_authed(
+                "session_snapshot",
+                self.http.get(&url).bearer_auth(&info.token),
+            )
+            .await?;
         parse_json_response(resp).await
     }
 
@@ -133,14 +138,11 @@ impl DaemonClient {
         let sid = session_id.unwrap_or("new");
         let url = format!("{}/api/sessions/{sid}/turns", base_url(&info));
         let resp = self
-            .http
-            .post(&url)
-            .bearer_auth(&info.token)
-            .json(req)
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("start_turn failed: {e}"))?;
+            .send_authed(
+                "start_turn",
+                self.http.post(&url).bearer_auth(&info.token).json(req),
+            )
+            .await?;
         parse_json_response(resp).await
     }
 
@@ -149,13 +151,11 @@ impl DaemonClient {
         let info = self.resolve_service().await?;
         let url = format!("{}/api/sessions/{session_id}/cancel", base_url(&info));
         let resp = self
-            .http
-            .post(&url)
-            .bearer_auth(&info.token)
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("cancel_session failed: {e}"))?;
+            .send_authed(
+                "cancel_session",
+                self.http.post(&url).bearer_auth(&info.token),
+            )
+            .await?;
         let val: serde_json::Value = parse_json_response(resp).await?;
         Ok(val["cancelled"].as_bool().unwrap_or(false))
     }
@@ -170,14 +170,14 @@ impl DaemonClient {
         let info = self.resolve_service().await?;
         let url = format!("{}/api/sessions/{session_id}/steer", base_url(&info));
         let resp = self
-            .http
-            .post(&url)
-            .bearer_auth(&info.token)
-            .json(&SteerRequest { text, steer_id })
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("submit_steer failed: {e}"))?;
+            .send_authed(
+                "submit_steer",
+                self.http
+                    .post(&url)
+                    .bearer_auth(&info.token)
+                    .json(&SteerRequest { text, steer_id }),
+            )
+            .await?;
         let _: serde_json::Value = parse_json_response(resp).await?;
         Ok(())
     }
@@ -190,13 +190,11 @@ impl DaemonClient {
             base_url(&info)
         );
         let resp = self
-            .http
-            .delete(&url)
-            .bearer_auth(&info.token)
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("cancel_steer failed: {e}"))?;
+            .send_authed(
+                "cancel_steer",
+                self.http.delete(&url).bearer_auth(&info.token),
+            )
+            .await?;
         if resp.status() == reqwest::StatusCode::CONFLICT {
             return Ok(false);
         }
@@ -216,13 +214,11 @@ impl DaemonClient {
             url.push_str(&format!("?active={id}"));
         }
         let resp = self
-            .http
-            .get(&url)
-            .bearer_auth(&info.token)
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("list_session_processes failed: {e}"))?;
+            .send_authed(
+                "list_session_processes",
+                self.http.get(&url).bearer_auth(&info.token),
+            )
+            .await?;
         parse_json_response(resp).await
     }
 
@@ -238,14 +234,11 @@ impl DaemonClient {
             base_url(&info)
         );
         let resp = self
-            .http
-            .post(&url)
-            .bearer_auth(&info.token)
-            .json(&req)
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("control_background failed: {e}"))?;
+            .send_authed(
+                "control_background",
+                self.http.post(&url).bearer_auth(&info.token).json(&req),
+            )
+            .await?;
         let _: serde_json::Value = parse_json_response(resp).await?;
         Ok(())
     }
@@ -267,14 +260,11 @@ impl DaemonClient {
             base_url(&info)
         );
         let resp = self
-            .http
-            .post(&url)
-            .bearer_auth(&info.token)
-            .json(reply)
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("reply_attention failed: {e}"))?;
+            .send_authed(
+                "reply_attention",
+                self.http.post(&url).bearer_auth(&info.token).json(reply),
+            )
+            .await?;
         let val: serde_json::Value = parse_json_response(resp).await?;
         Ok(val["applied"].as_bool().unwrap_or(false))
     }
@@ -289,17 +279,17 @@ impl DaemonClient {
         let info = self.resolve_service().await?;
         let url = format!("{}/api/sessions/{session_id}/favorite", base_url(&info));
         let resp = self
-            .http
-            .post(&url)
-            .bearer_auth(&info.token)
-            .json(&FavoriteRequest {
-                workspace: workspace.to_string_lossy().into_owned(),
-                is_favorite,
-            })
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("set_favorite failed: {e}"))?;
+            .send_authed(
+                "set_favorite",
+                self.http
+                    .post(&url)
+                    .bearer_auth(&info.token)
+                    .json(&FavoriteRequest {
+                        workspace: workspace.to_string_lossy().into_owned(),
+                        is_favorite,
+                    }),
+            )
+            .await?;
         parse_json_response(resp).await
     }
 
@@ -313,17 +303,17 @@ impl DaemonClient {
         let info = self.resolve_service().await?;
         let url = format!("{}/api/sessions/{session_id}/rename", base_url(&info));
         let resp = self
-            .http
-            .post(&url)
-            .bearer_auth(&info.token)
-            .json(&RenameRequest {
-                workspace: workspace.to_string_lossy().into_owned(),
-                title,
-            })
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("rename_session failed: {e}"))?;
+            .send_authed(
+                "rename_session",
+                self.http
+                    .post(&url)
+                    .bearer_auth(&info.token)
+                    .json(&RenameRequest {
+                        workspace: workspace.to_string_lossy().into_owned(),
+                        title,
+                    }),
+            )
+            .await?;
         let _: serde_json::Value = parse_json_response(resp).await?;
         Ok(())
     }
@@ -337,13 +327,11 @@ impl DaemonClient {
             base_url(&info)
         );
         let resp = self
-            .http
-            .delete(&url)
-            .bearer_auth(&info.token)
-            .timeout(RPC_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| format!("delete_session failed: {e}"))?;
+            .send_authed(
+                "delete_session",
+                self.http.delete(&url).bearer_auth(&info.token),
+            )
+            .await?;
         let _: serde_json::Value = parse_json_response(resp).await?;
         Ok(())
     }
@@ -373,4 +361,59 @@ async fn parse_json_response<T: serde::de::DeserializeOwned>(
     resp.json::<T>()
         .await
         .map_err(|e| format!("daemon response decode failed: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn rpc_invalidates_cached_service_on_401_and_connection_error() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let srv = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let info = ServiceInfo {
+            pid: std::process::id(),
+            port,
+            token: "stale-token".into(),
+            db_path: "/tmp/test.db".into(),
+            binary_fingerprint: "fp".into(),
+            protocol_version: super::super::protocol::DAEMON_PROTOCOL_VERSION,
+            started_at_ms: 1,
+        };
+        let client = DaemonClient::with_service(PathBuf::from("/tmp/test.db"), info.clone())
+            .expect("client");
+        assert!(client.current_service().is_some());
+
+        let err = client.session_snapshot("s1").await.expect_err("401 err");
+        assert!(err.contains("401"), "unexpected err: {err}");
+        assert!(
+            client.current_service().is_none(),
+            "401 must invalidate cached ServiceInfo"
+        );
+        let _ = srv.await;
+
+        // 端口已关闭：网络错误也必须清空缓存的 ServiceInfo。
+        client.set_service(info);
+        assert!(client.current_service().is_some());
+        let err = client
+            .rename_session(Path::new("/ws"), "s1", "new-title".into())
+            .await
+            .expect_err("connect err");
+        assert!(err.contains("rename_session failed"), "unexpected err: {err}");
+        assert!(
+            client.current_service().is_none(),
+            "connection error must invalidate cached ServiceInfo"
+        );
+    }
 }
