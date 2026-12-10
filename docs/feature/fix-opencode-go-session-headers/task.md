@@ -1,6 +1,6 @@
 # 实施任务清单（Task Breakdown）
 
-> 状态：已实现（T1–T7 已完成并逐项提交，待 T8 手工 TUI 验收与合并）
+> 状态：已完成（T1–T7 已实现、自审补测并合并至 `dev`；待 T8 手工 TUI 验收）
 > 对应设计文档：`docs/feature/fix-opencode-go-session-headers/design.md`
 > 执行原则：先审后写；生产代码禁止 `unwrap()` / `expect()`；先补复现/断言测试或与实现同步验证；改完执行定向与必要回归校验。
 

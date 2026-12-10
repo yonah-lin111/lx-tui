@@ -182,6 +182,94 @@ fn apply_provider_headers_is_noop_for_unrelated_providers() {
     assert_eq!(find_header(&built.headers, "x-opencode-session"), None);
 }
 
+#[test]
+fn apply_provider_headers_overwrites_existing_headers_case_insensitively() {
+    let mut built = dummy_transport_request();
+    built
+        .headers
+        .push(("X-OpenCode-Session".into(), "stale_session".into()));
+    built
+        .headers
+        .push(("X-OpenCode-Client".into(), "old-client".into()));
+    let log = StreamLog {
+        session_id: Some("ses_fresh".into()),
+        ..StreamLog::default()
+    };
+
+    apply_provider_headers(
+        &mut built,
+        "opencode-go",
+        "https://opencode.ai/inference/go/openai/v1",
+        &log,
+        "req_fallback",
+    );
+
+    let session_count = built
+        .headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("x-opencode-session"))
+        .count();
+    let client_count = built
+        .headers
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("x-opencode-client"))
+        .count();
+    assert_eq!(session_count, 1);
+    assert_eq!(client_count, 1);
+    assert_eq!(
+        find_header(&built.headers, "x-opencode-session"),
+        Some("ses_fresh")
+    );
+    assert_eq!(
+        find_header(&built.headers, "x-opencode-client"),
+        Some("lx-tui")
+    );
+}
+
+#[tokio::test]
+async fn opencode_go_stateless_stream_sends_ephemeral_session_header() {
+    let body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let (base, server) = spawn_mock("200 OK", body).await;
+    let (_cancel_sender, cancel) = no_cancel();
+    let mut req = request();
+    req.model.provider = "opencode-go".into();
+    req.model.model = "kimi-k3.1-pro".into();
+
+    let outcome = run_stream_with_log(
+        "openai-compatible",
+        &format!("{base}/inference/go/openai/v1"),
+        Some("test-key"),
+        Duration::from_secs(5),
+        req,
+        &StreamLog::default(),
+        cancel,
+        |_| {},
+    )
+    .await;
+    let recorded = server.await.expect("server");
+
+    assert_eq!(outcome.stop, StopReason::Complete);
+    let session = find_raw_header(&recorded.headers, "x-opencode-session")
+        .expect("stateless opencode-go request must include x-opencode-session");
+    assert!(!session.trim().is_empty());
+    assert_eq!(
+        find_raw_header(&recorded.headers, "x-opencode-session-id"),
+        Some(session)
+    );
+    assert_eq!(
+        find_raw_header(&recorded.headers, "x-opencode-parent-session-id"),
+        None
+    );
+    assert_eq!(
+        find_raw_header(&recorded.headers, "x-opencode-client"),
+        Some("lx-tui")
+    );
+}
+
 #[tokio::test]
 async fn opencode_go_openai_compatible_stream_sends_session_headers_and_user_agent() {
     let body = concat!(
