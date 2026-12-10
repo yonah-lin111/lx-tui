@@ -571,6 +571,8 @@ pub struct LxChat {
     pub pending_steers: Vec<PendingSteer>,
     /// 正常结束后正在提升为下一轮的 pending 条数；`on_turn_committed` 据此消费。
     pub promoting_steers: usize,
+    /// Daemon 模式下已由共享 Daemon 确认接收（`SteerAccepted`）的 `pending_steers` 数量。
+    pub daemon_accepted_steers: usize,
     /// 当前所属项目根目录（用于剥离工具卡片里的当前项目绝对路径前缀）。
     pub project_root: Option<std::path::PathBuf>,
     /// 绑定展示历史里的哪条 assistant 作为流目标（`None` = 当前唯一在途消息）。
@@ -692,6 +694,7 @@ impl LxChat {
             queue: Vec::new(),
             pending_steers: Vec::new(),
             promoting_steers: 0,
+            daemon_accepted_steers: 0,
             project_root: None,
             stream_assistant: None,
             session_title: None,
@@ -782,6 +785,7 @@ impl LxChat {
         self.queue.clear();
         self.pending_steers.clear();
         self.promoting_steers = 0;
+        self.daemon_accepted_steers = 0;
         self.expanded_user_messages.clear();
         self.steered_user_messages.clear();
         self.private_user_messages.clear();

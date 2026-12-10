@@ -161,6 +161,12 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
         );
         return true;
     }
+    let daemon_session = state.pane_anywhere(pane).and_then(|target| {
+        let sid = target.lx.chat.session_id.as_deref()?;
+        (state.daemon.connected && state.daemon.active_sessions.contains_key(sid))
+            .then(|| sid.to_string())
+    });
+    let steer_text = prepared.raw_text.clone();
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -176,6 +182,15 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
     });
     target.lx.chat.stop_armed_at = None;
     target.lx.clear();
+    if let Some(session_id) = daemon_session {
+        state
+            .effects
+            .push(crate::app::effects::Effect::SubmitDaemonSteer {
+                pane,
+                session_id,
+                text: steer_text,
+            });
+    }
     refresh_lx_status(state, pane);
     true
 }

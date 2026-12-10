@@ -488,3 +488,86 @@ fn verify_v8_unified_delivery_mode_parsing_for_subagent_and_external() {
         "external steer 与 interrupt: true 互斥"
     );
 }
+
+/// V9：Daemon 模式下流中 steer 必须发出 `Effect::SubmitDaemonSteer` 转发给 Daemon，
+/// 且轮次结算时已接收条目清空、未送达条目立即升格为新轮次（绝不滞留在 `Steering`）。
+#[test]
+fn verify_v9_daemon_mode_steer_forwards_and_promotes_without_sticking() {
+    use crate::daemon::DaemonClientEvent;
+    use crate::daemon::protocol::{
+        DaemonEvent, EventEnvelope, SessionActivitySummary, SessionRunStatus,
+    };
+
+    let fixture = Fixture::new("v9-daemon-steer");
+    let mut state = AppState::demo_lx();
+    state.models = models_with();
+    state.workspaces[0].cwd = Some(fixture.workspace().to_path_buf());
+    state.daemon.connected = true;
+    state.daemon.active_sessions.insert(
+        "sess-d1".into(),
+        SessionActivitySummary {
+            session_id: "sess-d1".into(),
+            workspace: fixture.workspace().display().to_string(),
+            title: "demo".into(),
+            status: SessionRunStatus::Running,
+            generation: 1,
+            phase_label: String::new(),
+            started_at_ms: 1,
+        },
+    );
+    let pane = state.active_tab().layout.focus();
+    let key = RequestKey {
+        pane,
+        session: "sess-d1".into(),
+        generation: 1,
+    };
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some("sess-d1".into());
+        target.lx.chat.request = RequestState::Streaming {
+            key,
+            assistant_id: "asst-d1".into(),
+        };
+        target.lx.insert_str("告诉opencode简单看一下就好了");
+    }
+
+    assert!(crate::app::update::try_send(&mut state, pane));
+    assert!(
+        state.effects.iter().any(|e| matches!(
+            e,
+            Effect::SubmitDaemonSteer { session_id, text, .. }
+                if session_id == "sess-d1" && text == "告诉opencode简单看一下就好了"
+        )),
+        "Daemon 模式下 steer 必须发出 SubmitDaemonSteer 效应"
+    );
+    state.effects.clear();
+
+    // 场景 A：若未收到 SteerAccepted（例如提交竞态在结算边界），SessionExecutionSettled 必须立即升格为新轮次。
+    let settled = EventEnvelope {
+        seq: 10,
+        timestamp_ms: 200,
+        event: DaemonEvent::SessionExecutionSettled {
+            session_id: "sess-d1".into(),
+            generation: 1,
+            assistant_message_id: "asst-d1".into(),
+            status: "complete".into(),
+            stop_reason: Some("stop".into()),
+            error_code: None,
+            input_tokens: Some(100),
+            output_tokens: Some(20),
+            cost_usd: None,
+            revision: 2,
+        },
+    };
+    assert!(crate::app::update::on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![settled])
+    ));
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::BeginChatTurn { draft, .. } if draft == "告诉opencode简单看一下就好了")),
+        "未送达 Daemon 的 steer 在轮次结算后必须立即升格为 BeginChatTurn，绝不滞留排队"
+    );
+}

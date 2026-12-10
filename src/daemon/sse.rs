@@ -51,6 +51,11 @@ pub enum DaemonClientEvent {
         local_generation: u64,
         error: String,
     },
+    /// 客户端向 Daemon 转发流中 steer 失败（如轮次刚好结束导致 409）：若本地已回 Idle 则立即升格为下一轮。
+    SteerSubmitFailed {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+    },
 }
 
 /// 合并同一批次中相邻且属于同一 `(session_id, generation, assistant_message_id, position, kind)`

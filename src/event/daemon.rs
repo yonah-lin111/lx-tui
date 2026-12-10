@@ -84,6 +84,7 @@ impl DaemonBridge {
                 | Effect::AnswerAsk { key, .. } => {
                     has_client && state.daemon.active_sessions.contains_key(&key.session)
                 }
+                Effect::SubmitDaemonSteer { .. } => has_client,
                 Effect::RenameChatSession { session_id, .. }
                 | Effect::DeleteChatSession { session_id, .. } => {
                     has_client
@@ -188,6 +189,26 @@ impl DaemonBridge {
                     tokio::spawn(async move {
                         if let Err(err) = client.cancel_session(&sid).await {
                             tracing::warn!(%err, session = %sid, "daemon cancel_session failed");
+                        }
+                    });
+                }
+                Effect::SubmitDaemonSteer {
+                    pane,
+                    session_id,
+                    text,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let tx = sender.clone();
+                    tokio::spawn(async move {
+                        if let Err(err) = client.submit_steer(&session_id, text).await {
+                            tracing::warn!(%err, session = %session_id, "daemon submit_steer failed");
+                            let _ =
+                                tx.send(AppEvent::Daemon(DaemonClientEvent::SteerSubmitFailed {
+                                    pane,
+                                    session_id,
+                                }));
                         }
                     });
                 }

@@ -187,6 +187,19 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             );
             true
         }
+        DaemonClientEvent::SteerSubmitFailed { pane, session_id } => {
+            let can_promote = state.pane_anywhere(pane).is_some_and(|target| {
+                target.lx.chat.session_id.as_deref() == Some(session_id.as_str())
+                    && matches!(target.lx.chat.request, RequestState::Idle)
+                    && !target.lx.chat.has_running_shell()
+                    && !target.lx.chat.pending_steers.is_empty()
+            });
+            if can_promote {
+                super::steer::promote_after_finish(state, pane)
+            } else {
+                false
+            }
+        }
     }
 }
 
@@ -594,7 +607,19 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             sync_open_history_live_statuses(state);
             true
         }
-        DaemonEvent::SteerAccepted { .. } => true,
+        DaemonEvent::SteerAccepted { session_id, .. } => {
+            for pane in panes_bound_to_session(state, &session_id) {
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target.lx.chat.daemon_accepted_steers = target
+                        .lx
+                        .chat
+                        .daemon_accepted_steers
+                        .saturating_add(1)
+                        .min(target.lx.chat.pending_steers.len());
+                }
+            }
+            true
+        }
         DaemonEvent::SessionExecutionSettled {
             session_id,
             assistant_message_id,
@@ -630,18 +655,41 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     target.lx.chat.request = RequestState::Idle;
                     target.lx.chat.status.streaming = false;
                     target.lx.chat.clear_turn_loading_state();
+                    // 清理已由 Daemon 确认接收并在本轮/后续轮次消费的 steer；未送达 Daemon 的条目在下方升格或回显。
+                    let accepted = target
+                        .lx
+                        .chat
+                        .daemon_accepted_steers
+                        .min(target.lx.chat.pending_steers.len());
+                    if accepted > 0 {
+                        target.lx.chat.pending_steers.drain(..accepted);
+                    }
+                    target.lx.chat.daemon_accepted_steers = 0;
                     if revision > 0 {
                         target.lx.chat.revision = u64::try_from(revision).unwrap_or(0);
                     }
                     target.lx.chat.recompute_context_tokens(&target.lx.compact);
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);
+                let blocked_by_shell = state
+                    .pane_anywhere(pane)
+                    .is_some_and(|target| target.lx.chat.has_running_shell());
+                let promoted = if status == "complete" && !blocked_by_shell {
+                    super::steer::promote_after_finish(state, pane)
+                } else {
+                    if status != "complete" {
+                        super::steer::restore_pending_to_input(state, pane);
+                    }
+                    false
+                };
                 super::refresh_lx_status(state, pane);
                 // 轮次落库完成后静默重载一次完整 DB 历史，确保多终端富工具卡片/文件 diff/用量完全一致。
-                state.effects.push(Effect::LoadChatSession {
-                    pane,
-                    session_id: session_id.clone(),
-                });
+                if !promoted {
+                    state.effects.push(Effect::LoadChatSession {
+                        pane,
+                        session_id: session_id.clone(),
+                    });
+                }
             }
             sync_open_history_live_statuses(state);
             true
