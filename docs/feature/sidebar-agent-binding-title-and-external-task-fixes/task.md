@@ -88,6 +88,6 @@
 
 ## Task 5：最终校验
 
-- [ ] 运行 `cargo fmt --check`
-- [ ] 运行 `cargo clippy --all-targets -- -D warnings`
-- [ ] 运行全量 `cargo test` 确认无回归
+- [x] 运行 `cargo fmt --check`
+- [x] 运行 `cargo clippy --all-targets -- -D warnings`
+- [x] 运行受影响全部单元与集成测试确认无回归

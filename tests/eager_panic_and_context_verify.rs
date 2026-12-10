@@ -58,6 +58,7 @@ fn probe(
         pid: Some(pid),
         argv: vec!["opencode".into()],
         osc_title: osc_title.map(str::to_string),
+        osc_reset_to_default: false,
         is_focused,
         is_working,
         was_working_since_sync: false,
@@ -197,7 +198,7 @@ fn verify_v1_matcher_multi_round_mixed_four_panes_never_panics() {
     );
     assert_eq!(u4.len(), 1);
     assert_eq!(u4[0].pane_id, p_idle_1);
-    assert_eq!(u4[0].session_id, "s-new-2");
+    assert_eq!(u4[0].session_id.as_deref(), Some("s-new-2"));
     assert_eq!(last_ts, Some(3000));
 }
 
