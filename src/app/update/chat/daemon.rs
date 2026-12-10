@@ -446,6 +446,9 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         assistant_sequence,
                         model_label.clone(),
                     );
+                    if subagent_report_json.is_none() && !user_message_id.is_empty() {
+                        target.lx.chat.mark_steered_user_message(&user_message_id);
+                    }
                     target.lx.chat.request = RequestState::Streaming {
                         key: RequestKey {
                             pane,

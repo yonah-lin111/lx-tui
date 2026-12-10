@@ -41,6 +41,10 @@ pub enum EngineCommand {
     Cancel {
         session_id: String,
     },
+    BackgroundControl {
+        session_id: String,
+        req: crate::daemon::protocol::BackgroundControlRequest,
+    },
     Shutdown,
 }
 
@@ -127,6 +131,85 @@ async fn run_engine_loop(
                         )
                         .await;
                         let _ = reply.send(res);
+                    }
+                    Some(EngineCommand::BackgroundControl { session_id, req }) => {
+                        let pane = session_panes.get(&session_id).copied().unwrap_or(root_pane);
+                        match req {
+                            crate::daemon::protocol::BackgroundControlRequest::StopExternal {
+                                agent_id,
+                            } => {
+                                let notify_id = agent_id.clone().unwrap_or_default();
+                                state.effects.push(
+                                    crate::app::effects::Effect::StopExternalAgents {
+                                        pane,
+                                        session_id: session_id.clone(),
+                                        agent_id,
+                                    },
+                                );
+                                chat::pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
+                                persistence.pump(&mut state);
+                                coordinator.emit_external_agent_updated(&session_id, &notify_id);
+                            }
+                            crate::daemon::protocol::BackgroundControlRequest::CancelExternal {
+                                agent_id,
+                            } => {
+                                let notify_id = agent_id.clone().unwrap_or_default();
+                                state.effects.push(
+                                    crate::app::effects::Effect::CancelExternalAgents {
+                                        pane: Some(pane),
+                                        session_id: session_id.clone(),
+                                        agent_id,
+                                    },
+                                );
+                                chat::pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
+                                persistence.pump(&mut state);
+                                coordinator.emit_external_agent_updated(&session_id, &notify_id);
+                            }
+                            crate::daemon::protocol::BackgroundControlRequest::StopSubagents {
+                                agent_id,
+                            } => {
+                                state.effects.push(
+                                    crate::app::effects::Effect::StopSubagentsByUser {
+                                        session_id: session_id.clone(),
+                                        agent_id,
+                                    },
+                                );
+                                chat::pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
+                                persistence.pump(&mut state);
+                                coordinator.emit_subagent_updated(&session_id, "");
+                            }
+                            crate::daemon::protocol::BackgroundControlRequest::StopProcess {
+                                process_session_id,
+                            } => {
+                                if let Some(rt) = streams.runtimes.get(&session_id) {
+                                    let manager = rt.manager().clone();
+                                    tokio::spawn(async move {
+                                        manager.stop_many(vec![process_session_id]).await;
+                                    });
+                                }
+                            }
+                            crate::daemon::protocol::BackgroundControlRequest::StopAllProcesses => {
+                                if let Some(rt) = streams.runtimes.get(&session_id) {
+                                    let manager = rt.manager().clone();
+                                    let ids: Vec<u64> = manager
+                                        .snapshots()
+                                        .into_iter()
+                                        .filter(|s| !s.state.is_terminal() || s.background_alive)
+                                        .map(|s| s.session_id)
+                                        .collect();
+                                    if !ids.is_empty() {
+                                        tokio::spawn(async move {
+                                            manager.stop_many(ids).await;
+                                        });
+                                    }
+                                }
+                            }
+                            crate::daemon::protocol::BackgroundControlRequest::BackgroundRunningShell => {
+                                if let Some(rt) = streams.runtimes.get(&session_id) {
+                                    let _ = rt.manager().background_foreground_processes();
+                                }
+                            }
+                        }
                     }
                 }
             }

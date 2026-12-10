@@ -245,6 +245,18 @@ pub struct SteerRequest {
     pub steer_id: Option<String>,
 }
 
+/// `POST /api/sessions/:id/background/control` 请求体：跨进程转发后台任务控制（停止外部代理/子代理/进程、Ctrl+B 后台化）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum BackgroundControlRequest {
+    StopExternal { agent_id: Option<String> },
+    CancelExternal { agent_id: Option<String> },
+    StopSubagents { agent_id: Option<String> },
+    StopProcess { process_session_id: u64 },
+    StopAllProcesses,
+    BackgroundRunningShell,
+}
+
 /// `POST /api/sessions/:id/favorite` 请求体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FavoriteRequest {

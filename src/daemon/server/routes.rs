@@ -12,7 +12,8 @@ use tokio::sync::watch;
 use super::ServerContext;
 use crate::daemon::coordinator::ResolveAttentionResult;
 use crate::daemon::protocol::{
-    AttentionReply, FavoriteRequest, RenameRequest, ShutdownRequest, StartTurnRequest, SteerRequest,
+    AttentionReply, BackgroundControlRequest, FavoriteRequest, RenameRequest, ShutdownRequest,
+    StartTurnRequest, SteerRequest,
 };
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -191,6 +192,14 @@ async fn dispatch_rest(req: &ParsedRequest, ctx: &ServerContext) -> JsonResponse
                 Ok(false) => JsonResponse::err(409, "steer already delivered"),
                 Err(e) => JsonResponse::err(e.status_code(), e.message()),
             }
+        }
+        ("POST", ["api", "sessions", sid, "background", "control"]) => {
+            let payload: BackgroundControlRequest = match serde_json::from_slice(&req.body) {
+                Ok(p) => p,
+                Err(e) => return JsonResponse::err(400, &format!("invalid body: {e}")),
+            };
+            let dispatched = ctx.coordinator.control_background(sid, payload);
+            JsonResponse::ok(&serde_json::json!({ "dispatched": dispatched }))
         }
         ("POST", ["api", "sessions", sid, "ask" | "approval", req_id, "reply"]) => {
             let payload: AttentionReply = match serde_json::from_slice(&req.body) {

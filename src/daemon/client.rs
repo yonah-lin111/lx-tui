@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use super::discovery::{EnsureOutcome, base_url, ensure_daemon};
 use super::protocol::{
-    ActiveSessionsResponse, AttentionReply, FavoriteRequest, FavoriteResponse, RenameRequest,
-    ServiceInfo, SessionSnapshotResponse, StartTurnRequest, StartTurnResponse, SteerRequest,
+    ActiveSessionsResponse, AttentionReply, BackgroundControlRequest, FavoriteRequest,
+    FavoriteResponse, RenameRequest, ServiceInfo, SessionSnapshotResponse, StartTurnRequest,
+    StartTurnResponse, SteerRequest,
 };
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(10);
@@ -201,6 +202,30 @@ impl DaemonClient {
         }
         let _: serde_json::Value = parse_json_response(resp).await?;
         Ok(true)
+    }
+
+    /// 转发后台任务控制指令（停止外部代理/子代理/后台进程、`Ctrl+B` 后台化前台命令）。
+    pub async fn control_background(
+        &self,
+        session_id: &str,
+        req: BackgroundControlRequest,
+    ) -> Result<(), String> {
+        let info = self.resolve_service().await?;
+        let url = format!(
+            "{}/api/sessions/{session_id}/background/control",
+            base_url(&info)
+        );
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(&info.token)
+            .json(&req)
+            .timeout(RPC_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("control_background failed: {e}"))?;
+        let _: serde_json::Value = parse_json_response(resp).await?;
+        Ok(())
     }
 
     /// 提交对等审批或 `ask` 回执。

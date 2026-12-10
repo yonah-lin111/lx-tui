@@ -810,6 +810,10 @@ fn verify_v11_daemon_turn_segment_started_projects_steer_immediately_without_pos
         "旧片段 position: 0 不可被新片段覆写拼接"
     );
     assert_eq!(chat.messages[2].id, "u2");
+    assert!(
+        chat.is_steered_user_message("u2"),
+        "TurnSegmentStarted 注入的 steer 必须立刻标记为 steered 以渲染 steer 专属背景色"
+    );
     assert_eq!(
         chat.messages[2]
             .text_parts()

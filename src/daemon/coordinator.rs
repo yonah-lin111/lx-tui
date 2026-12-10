@@ -639,6 +639,25 @@ impl SessionCoordinator {
     }
 
     /// 显式取消指定会话的活跃轮次（幂等；同时唤醒所有挂起审批/提问防止死锁）。
+    /// 转发后台任务控制指令（停止外部代理/子代理/后台进程、`Ctrl+B` 后台化前台命令）到无头执行引擎。
+    pub fn control_background(
+        &self,
+        session_id: &str,
+        req: super::protocol::BackgroundControlRequest,
+    ) -> bool {
+        if let Ok(guard) = self.inner.engine_tx.lock()
+            && let Some(engine_tx) = guard.as_ref()
+        {
+            return engine_tx
+                .send(engine::EngineCommand::BackgroundControl {
+                    session_id: session_id.to_string(),
+                    req,
+                })
+                .is_ok();
+        }
+        false
+    }
+
     pub fn cancel_session(&self, session_id: &str) -> bool {
         let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.get_mut(session_id) else {
