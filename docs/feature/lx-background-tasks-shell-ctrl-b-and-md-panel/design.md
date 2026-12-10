@@ -1,5 +1,7 @@
 # lx 后台任务（Subagent / External / Shell）非阻塞汇报、`Ctrl+B` 切后台与 Markdown 命令面板设计
 
+> 状态：已完成实现、Review（P0–P3 全部修复）并合并至 `dev`
+
 ## 1. 背景与目标
 
 参考 `opencode-v2`（`Job.Service` + `SessionInbox(delivery: "steer")` + `BackgroundResult.render` + `ShellTool` + `ctrl+b`），本次改造解决 `lx-tui` 当前的四个核心体验与架构痛点：

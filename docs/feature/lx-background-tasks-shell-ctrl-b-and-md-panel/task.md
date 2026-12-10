@@ -1,5 +1,6 @@
 # 实施任务清单（Task Breakdown）
 
+> 状态：Phase 1–7 全部完成并已合并至 `dev`
 > 对应设计文档：`docs/feature/lx-background-tasks-shell-ctrl-b-and-md-panel/design.md`
 > 执行原则：用户审核确认 `design.md` 与 `task.md` 后再开始编码；按 Phase 顺序实施，每个 Phase 完成后运行对应定向测试；严禁生产代码出现 `unwrap()` / `expect()`，严禁单文件超过 1000 行。
 
