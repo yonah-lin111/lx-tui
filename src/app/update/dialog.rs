@@ -465,11 +465,8 @@ fn confirm_close(state: &mut AppState) {
     let Some(Overlay::ConfirmClose(confirm)) = state.overlay.take() else {
         return;
     };
-    match confirm.target {
-        crate::app::overlay::OverlayTarget::WorkspaceHistory(entry_index) => {
-            super::workspace_history::delete_workspace_history_entry(state, entry_index);
-        }
-        _ => {}
+    if let crate::app::overlay::OverlayTarget::WorkspaceHistory(entry_index) = confirm.target {
+        super::workspace_history::delete_workspace_history_entry(state, entry_index);
     }
 }
 

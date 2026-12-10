@@ -305,7 +305,8 @@ fn delete_missing_menu_requires_two_clicks_and_opens_confirm_overlay() {
 }
 
 #[test]
-fn delete_single_missing_entry_executes_after_inline_confirm_while_existing_and_toctou_open_modal() {
+fn delete_single_missing_entry_executes_after_inline_confirm_while_existing_and_toctou_open_modal()
+{
     let mut state = AppState::demo();
     let base = std::env::temp_dir().join(format!(
         "lx-single-missing-direct-delete-{}",
@@ -386,8 +387,16 @@ fn delete_missing_main_repo_with_existing_linked_worktree_falls_back_to_confirm_
     apply_workspace_history(
         &mut state,
         vec![
-            git_entry("repo", main_repo.clone(), git_meta(&main_repo, &main_repo, false)),
-            git_entry("wt", linked_wt.clone(), git_meta(&main_repo, &linked_wt, true)),
+            git_entry(
+                "repo",
+                main_repo.clone(),
+                git_meta(&main_repo, &main_repo, false),
+            ),
+            git_entry(
+                "wt",
+                linked_wt.clone(),
+                git_meta(&main_repo, &linked_wt, true),
+            ),
         ],
     );
     show_workspace_history(&mut state);

@@ -143,7 +143,8 @@ pub fn spawn_sse_subscriber(
             }
             let (info, version_drift) = match client.current_service() {
                 Some(existing) => {
-                    let drift = existing.binary_fingerprint != super::discovery::binary_fingerprint();
+                    let drift =
+                        existing.binary_fingerprint != super::discovery::binary_fingerprint();
                     (existing, drift)
                 }
                 None => match client.ensure_connected().await {
@@ -432,10 +433,7 @@ mod tests {
 
     #[tokio::test]
     async fn sse_subscriber_detects_version_drift_with_cached_service() {
-        let root = std::env::temp_dir().join(format!(
-            "lx-daemon-sse-drift-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("lx-daemon-sse-drift-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("mkdir");
         let cfg = DaemonServerConfig {

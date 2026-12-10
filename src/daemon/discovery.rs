@@ -672,10 +672,7 @@ mod tests {
             }
         });
 
-        let http = reqwest::Client::builder()
-            .no_proxy()
-            .build()
-            .expect("http");
+        let http = reqwest::Client::builder().no_proxy().build().expect("http");
         let info = ServiceInfo {
             pid: std::process::id(),
             port,

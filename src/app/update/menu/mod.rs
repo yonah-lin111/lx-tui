@@ -531,32 +531,29 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
         ) => {
             // 仅当条目已标记失效、实时复检仍不存在且无任何磁盘上仍存在的级联子 worktree 时，
             // 在菜单行内二次确认后直接删除，跳过弹窗口令输入；否则维持原口令确认保护。
-            let can_direct_delete =
-                state
-                    .workspace_history
-                    .entries
-                    .get(entry_index)
-                    .is_some_and(|entry| {
-                        let still_exists = if entry.is_remote() {
-                            entry
-                                .host_id()
-                                .is_some_and(|id| state.remote_config.host(id).is_some())
-                        } else {
-                            entry.path.is_dir()
-                        };
-                        if entry.exists || still_exists {
-                            return false;
-                        }
-                        let has_existing_cascade = state
+            let can_direct_delete = state
+                .workspace_history
+                .entries
+                .get(entry_index)
+                .is_some_and(|entry| {
+                    let still_exists = if entry.is_remote() {
+                        entry
+                            .host_id()
+                            .is_some_and(|id| state.remote_config.host(id).is_some())
+                    } else {
+                        entry.path.is_dir()
+                    };
+                    if entry.exists || still_exists {
+                        return false;
+                    }
+                    let has_existing_cascade =
+                        state
                             .workspace_history
                             .cascade_linked_worktree_indices(entry_index)
                             .into_iter()
                             .any(|child_idx| {
-                                state
-                                    .workspace_history
-                                    .entries
-                                    .get(child_idx)
-                                    .is_some_and(|child| {
+                                state.workspace_history.entries.get(child_idx).is_some_and(
+                                    |child| {
                                         if child.is_remote() {
                                             child.host_id().is_some_and(|id| {
                                                 state.remote_config.host(id).is_some()
@@ -564,10 +561,11 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
                                         } else {
                                             child.path.is_dir()
                                         }
-                                    })
+                                    },
+                                )
                             });
-                        !has_existing_cascade
-                    });
+                    !has_existing_cascade
+                });
             if can_direct_delete {
                 if super::workspace_history::delete_workspace_history_entry(state, entry_index) {
                     super::show_toast_at(
@@ -601,8 +599,7 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             state
                 .workspace_history
                 .refresh_remote_availability(&state.remote_config);
-            let removed =
-                super::workspace_history::delete_missing_workspace_history_entries(state);
+            let removed = super::workspace_history::delete_missing_workspace_history_entries(state);
             if removed > 0 {
                 super::show_toast_at(
                     state,

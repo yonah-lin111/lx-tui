@@ -377,7 +377,8 @@ mod tests {
             if let Ok((mut stream, _)) = listener.accept().await {
                 let mut buf = [0u8; 1024];
                 let _ = stream.read(&mut buf).await;
-                let resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let resp =
+                    "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                 let _ = stream.write_all(resp.as_bytes()).await;
             }
         });
@@ -410,7 +411,10 @@ mod tests {
             .rename_session(Path::new("/ws"), "s1", "new-title".into())
             .await
             .expect_err("connect err");
-        assert!(err.contains("rename_session failed"), "unexpected err: {err}");
+        assert!(
+            err.contains("rename_session failed"),
+            "unexpected err: {err}"
+        );
         assert!(
             client.current_service().is_none(),
             "connection error must invalidate cached ServiceInfo"
