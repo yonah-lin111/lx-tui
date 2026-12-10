@@ -190,6 +190,9 @@ pub(crate) struct ExternalRunHandle {
     pub(crate) pending_steers: std::collections::VecDeque<String>,
     /// 当前轮正在执行、尚未进入终态的 ACP `tool_call_id` 集合（用于判定安全软切换边界）。
     pub(crate) active_tool_calls: HashSet<String>,
+    /// 两阶段串行切换挂起槽：已发出 `session/cancel`，等待旧 `session/prompt` 返回到
+    /// `handle_turn_finished` 释放 ACP 单 prompt 锁后再发起的新提示词（彻底杜绝 `-32603`）。
+    pub(crate) pending_cancel_replacement: Option<String>,
 }
 
 impl ExternalRunHandle {

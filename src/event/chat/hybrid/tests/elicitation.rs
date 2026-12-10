@@ -75,6 +75,7 @@ fn seed_running_handle(
             queued_messages: std::collections::VecDeque::new(),
             pending_steers: std::collections::VecDeque::new(),
             active_tool_calls: std::collections::HashSet::new(),
+            pending_cancel_replacement: None,
         },
     );
 }

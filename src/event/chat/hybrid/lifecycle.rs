@@ -184,28 +184,47 @@ fn steer(
             }));
             return false;
         }
-        // 无在途工具：立刻软切换，保留原有 `queued_messages`。
-        let saved_queue = streams
+        // 无在途工具：走两阶段串行软切换——只发 `session/cancel` 并把新提示词挂入
+        // `pending_cancel_replacement`，等旧 `session/prompt` 在 `handle_turn_finished` 返回后再发新 prompt，
+        // 彻底避免 ACP 服务端报 `-32603 Session already has an active ACP prompt`。
+        let (client, acp_session_id, parent_pane) = {
+            let Some(handle) = streams.hybrid.runs.get(&agent_id) else {
+                return false;
+            };
+            (
+                Arc::clone(&handle.client),
+                handle.acp_session_id.clone(),
+                handle.parent_pane,
+            )
+        };
+        let already_cancelling = streams
             .hybrid
             .runs
-            .get_mut(&agent_id)
-            .map(|h| std::mem::take(&mut h.queued_messages))
-            .unwrap_or_default();
-        let prompt = format_steer_prompt(std::slice::from_ref(&message));
-        let changed = send(
-            state,
-            streams,
-            persistence,
-            key,
-            target,
-            prompt,
-            true,
-            reply,
-        );
+            .get(&agent_id)
+            .is_some_and(|h| h.pending_cancel_replacement.is_some());
         if let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) {
-            handle.queued_messages = saved_queue;
+            if let Some(existing) = handle.pending_cancel_replacement.as_mut() {
+                existing.push_str("\n\n");
+                existing.push_str(&message);
+            } else {
+                handle.pending_cancel_replacement =
+                    Some(format_steer_prompt(std::slice::from_ref(&message)));
+                handle.transcript.push(ExternalTranscriptItem::Notice {
+                    text: "Cancelling current turn to apply mid-turn instruction".to_string(),
+                });
+            }
         }
-        return changed;
+        if !already_cancelling {
+            let _ = client.session_cancel(&acp_session_id);
+            permission::cancel_approvals_for_agent(state, streams, parent_pane, &agent_id);
+            elicitation::cancel_elicitations_for_agent(state, streams, parent_pane, &agent_id);
+        }
+        let _ = reply.send(Ok(HybridOutcome::InputSent {
+            agent_id,
+            provider,
+            status: "steered".to_string(),
+        }));
+        return true;
     }
     send(
         state,
@@ -273,8 +292,9 @@ fn send(
             }));
             return false;
         }
-        // `interrupt == true`：先取消当前 ACP 轮次与挂起审批/提问，再立即改向新提示。
-        let (client, acp_session_id, parent_pane) = {
+        // `interrupt == true`：两阶段串行切换——先发 `session/cancel` 取消当前轮次并挂起新提示词，
+        // 等旧 `session/prompt` 返回释放单 prompt 锁后，再由 `handle_turn_finished` 发起新轮次。
+        let (client, acp_session_id, parent_pane, provider) = {
             let Some(handle) = streams.hybrid.runs.get(&agent_id) else {
                 return false;
             };
@@ -282,19 +302,35 @@ fn send(
                 Arc::clone(&handle.client),
                 handle.acp_session_id.clone(),
                 handle.parent_pane,
+                handle.provider.clone(),
             )
         };
-        let _ = client.session_cancel(&acp_session_id);
-        permission::cancel_approvals_for_agent(state, streams, parent_pane, &agent_id);
-        elicitation::cancel_elicitations_for_agent(state, streams, parent_pane, &agent_id);
+        let already_cancelling = streams
+            .hybrid
+            .runs
+            .get(&agent_id)
+            .is_some_and(|h| h.pending_cancel_replacement.is_some());
         if let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) {
             handle.queued_messages.clear();
             handle.pending_steers.clear();
-            handle.active_tool_calls.clear();
-            handle.transcript.push(ExternalTranscriptItem::Notice {
-                text: "Turn interrupted for new instruction".to_string(),
-            });
+            handle.pending_cancel_replacement = Some(message);
+            if !already_cancelling {
+                handle.transcript.push(ExternalTranscriptItem::Notice {
+                    text: "Turn interrupted for new instruction".to_string(),
+                });
+            }
         }
+        if !already_cancelling {
+            let _ = client.session_cancel(&acp_session_id);
+            permission::cancel_approvals_for_agent(state, streams, parent_pane, &agent_id);
+            elicitation::cancel_elicitations_for_agent(state, streams, parent_pane, &agent_id);
+        }
+        let _ = reply.send(Ok(HybridOutcome::InputSent {
+            agent_id,
+            provider,
+            status: ExternalAgentStatus::Running.as_str().to_string(),
+        }));
+        return true;
     } else if !current_status.is_active() {
         let _ = reply.send(Err(HostError::Failed {
             code: ERR_NOT_ACTIVE.to_string(),
@@ -422,6 +458,7 @@ fn interrupt(
     handle.queued_messages.clear();
     handle.pending_steers.clear();
     handle.active_tool_calls.clear();
+    handle.pending_cancel_replacement = None;
     if previous_status == ExternalAgentStatus::Running {
         handle.wait_result_delivered = false;
     }

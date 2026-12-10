@@ -443,6 +443,7 @@ pub(crate) fn handle_spawn_ready(
         queued_messages: std::collections::VecDeque::new(),
         pending_steers: std::collections::VecDeque::new(),
         active_tool_calls: HashSet::new(),
+        pending_cancel_replacement: None,
     };
 
     let view = handle.to_run_view();
@@ -920,6 +921,7 @@ pub(crate) fn handle_resume_ready(
         queued_messages: std::collections::VecDeque::new(),
         pending_steers: std::collections::VecDeque::new(),
         active_tool_calls: HashSet::new(),
+        pending_cancel_replacement: None,
     };
 
     if let Some(database) = persistence.database() {

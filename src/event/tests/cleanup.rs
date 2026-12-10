@@ -432,6 +432,7 @@ async fn close_shared_session_pane_preserves_subagents_and_reanchors_hybrid_runs
             queued_messages: std::collections::VecDeque::new(),
             pending_steers: std::collections::VecDeque::new(),
             active_tool_calls: std::collections::HashSet::new(),
+            pending_cancel_replacement: None,
         },
     );
     streams.hybrid.pending_spawns.insert(
