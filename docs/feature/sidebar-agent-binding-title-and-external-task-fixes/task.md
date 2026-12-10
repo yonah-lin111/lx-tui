@@ -72,16 +72,16 @@
 
 ## Task 4：修复消息列表点击 `external` 卡片误开 `subagent` 后台管理（Bug 4）
 
-- [ ] **4.1 补齐复现测试**
+- [x] **4.1 补齐复现测试**
   - 文件：`src/ui/main_content/lx/history/tests/cards.rs`
   - 用例：
     1. 独立 `hybrid_agent`（`spawn` / `wait` 等）卡片点击外部实例链接行，断言 `card_target_at` 返回 `Some(CardTarget::OpenExternalAgent { agent_id })`，且 `snapshot.cards` 中不存在同行的 `CardKind::AgentLink`。
     2. 合并组内的连续 `hybrid_agent` 卡片点击外部实例链接行，同样断言返回 `Some(CardTarget::OpenExternalAgent { agent_id })`。
     3. 经 `toggle_lx_card` 触发后断言 `task.tab == TaskTab::External` 且 `external_agents.selected_id == Some(agent_id)`（而非 `TaskTab::Agents`）。
-- [ ] **4.2 修复 `agent_links_with_group`**
+- [x] **4.2 修复 `agent_links_with_group`**
   - 文件：`src/ui/main_content/lx/history/tool.rs`（L689-703）
   - 移除 `Some(ToolDetailView::Hybrid(view))` 分支，确保 `agent_links_with_group` 仅返回 `Subagent` 链接，`Hybrid` 链接仅经 `external_agent_links_with_group` 登记为 `CardKind::ExternalAgentLink`。
-- [ ] **4.3 运行受影响单测**
+- [x] **4.3 运行受影响单测**
   - `cargo test ui::main_content::lx::history::tests::cards`
 
 ---

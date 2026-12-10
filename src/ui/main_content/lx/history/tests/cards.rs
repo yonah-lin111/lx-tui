@@ -469,6 +469,167 @@ fn report_more_hint_is_a_separate_click_target() {
 }
 
 #[test]
+fn hybrid_external_agent_card_links_open_external_tab_not_subagent_tab() {
+    use crate::app::state::{
+        AppState, AssistantStepView, CardTarget, ChatMessageView, HybridToolDetailView, Lx,
+        LxEntry, PaneView, TaskTab, ToolCallView, ToolDetailView, ToolStatus,
+    };
+    use crate::chat::hybrid::HYBRID_TOOL_NAME;
+    use crate::ui::main_content::lx::history::CardKind;
+
+    let make_hybrid_spawn = |call_id: &str, agent_id: &str, title: &str, pos: i64| {
+        let mut call = ToolCallView::new(call_id, HYBRID_TOOL_NAME, pos);
+        call.status = ToolStatus::Completed;
+        let args = format!(
+            r#"{{"action":"spawn","agent":"opencode","title":"{title}","task":"inspect"}}"#
+        );
+        let mut detail = HybridToolDetailView::from_arguments(&args).expect("spawn detail");
+        detail.agent_id = Some(agent_id.into());
+        detail.status = Some("idle".into());
+        call.detail = Some(Box::new(ToolDetailView::Hybrid(detail)));
+        call
+    };
+
+    // 1. 独立 hybrid_agent 卡片：链接行必须命中 OpenExternalAgent，且快照中不得出现同行的 AgentLink。
+    let single_lx = lx_with_command(make_hybrid_spawn("c-ext-1", "ext_42", "Audit API", 0));
+    let area = Rect::new(0, 0, 80, 40);
+    let mut cache = PaneCache::default();
+    let view =
+        crate::ui::main_content::lx::history_view(area, &single_lx, &mut cache).expect("view");
+    let width = super::content_rect(view.body).width;
+    let snapshot = cache.snapshot(width, &single_lx);
+    assert!(
+        !snapshot
+            .cards
+            .iter()
+            .any(|card| matches!(card.kind, CardKind::AgentLink { .. })),
+        "hybrid_agent card must never register subagent CardKind::AgentLink"
+    );
+    let (start, agent_id) = snapshot
+        .cards
+        .iter()
+        .find_map(|card| match &card.kind {
+            CardKind::ExternalAgentLink { agent_id } => Some((card.card_start, agent_id.clone())),
+            _ => None,
+        })
+        .expect("hybrid spawn card has an external agent link");
+    assert_eq!(agent_id, "ext_42");
+    let row = view
+        .body
+        .y
+        .saturating_add(super::rows_to_u16(start.saturating_sub(view.scroll)));
+    let target = crate::ui::main_content::lx::card_target_at(
+        area,
+        &single_lx,
+        view.body.x.saturating_add(2),
+        row,
+        &mut cache,
+    );
+    assert_eq!(
+        target,
+        Some(CardTarget::OpenExternalAgent {
+            agent_id: "ext_42".into()
+        })
+    );
+
+    // 2. 合并组内的连续 hybrid_agent 卡片：同样命中 OpenExternalAgent，不得被 AgentLink 遮蔽。
+    let mut grouped_lx = Lx::default();
+    grouped_lx.chat.messages.push(ChatMessageView {
+        id: "assistant-group".into(),
+        sequence: 1,
+        role: "assistant".into(),
+        status: "complete".into(),
+        turn_index: 1,
+        kind: "chat".into(),
+        shell: None,
+        steps: vec![
+            AssistantStepView::Tool {
+                position: 0,
+                call: make_hybrid_spawn("c-g-1", "ext_g1", "First external", 0),
+            },
+            AssistantStepView::Tool {
+                position: 1,
+                call: make_hybrid_spawn("c-g-2", "ext_g2", "Second external", 1),
+            },
+        ],
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    });
+    let mut grouped_cache = PaneCache::default();
+    let grouped_view =
+        crate::ui::main_content::lx::history_view(area, &grouped_lx, &mut grouped_cache)
+            .expect("grouped view");
+    let grouped_width = super::content_rect(grouped_view.body).width;
+    let grouped_snapshot = grouped_cache.snapshot(grouped_width, &grouped_lx);
+    assert!(
+        !grouped_snapshot
+            .cards
+            .iter()
+            .any(|card| matches!(card.kind, CardKind::AgentLink { .. })),
+        "grouped hybrid_agent cards must not register CardKind::AgentLink"
+    );
+    let ext_links: Vec<(usize, String)> = grouped_snapshot
+        .cards
+        .iter()
+        .filter_map(|card| match &card.kind {
+            CardKind::ExternalAgentLink { agent_id } => Some((card.card_start, agent_id.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ext_links.len(), 2);
+    for (link_start, expected_id) in ext_links {
+        let link_row = grouped_view.body.y.saturating_add(super::rows_to_u16(
+            link_start.saturating_sub(grouped_view.scroll),
+        ));
+        assert_eq!(
+            crate::ui::main_content::lx::card_target_at(
+                area,
+                &grouped_lx,
+                grouped_view.body.x.saturating_add(2),
+                link_row,
+                &mut grouped_cache,
+            ),
+            Some(CardTarget::OpenExternalAgent {
+                agent_id: expected_id
+            })
+        );
+    }
+
+    // 3. 经 toggle_lx_card 分派后打开 TaskTab::External 并定位到对应 agent_id。
+    let mut state = AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target_pane = state.pane_mut_anywhere(pane).expect("pane");
+        target_pane.view = PaneView::Lx;
+        target_pane.lx.entry = LxEntry::Hybrid;
+        target_pane.lx.chat.session_id = Some("sess-ext-click".into());
+    }
+    assert!(crate::app::update::toggle_lx_card(
+        &mut state,
+        pane,
+        target.expect("target"),
+    ));
+    let opened = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        opened.lx.task.as_ref().map(|page| page.tab),
+        Some(TaskTab::External)
+    );
+    assert_eq!(
+        opened.lx.external_agents.selected_id.as_deref(),
+        Some("ext_42")
+    );
+}
+
+#[test]
 fn search_result_lines_are_part_of_copyable_history_text() {
     use crate::app::state::{
         SearchDetailView, SearchMatchView, ToolDetailView, ToolStatus, ToolSummary,

@@ -695,9 +695,6 @@ pub(super) fn agent_links_with_group(
         Some(crate::app::state::ToolDetailView::Subagent(_)) => {
             subagent::agent_links_with_group(call, width, in_group)
         }
-        Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
-            hybrid::external_agent_links_with_group(call, view, width, in_group)
-        }
         _ => Vec::new(),
     }
 }
