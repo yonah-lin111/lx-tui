@@ -64,7 +64,11 @@ pub(super) fn apply_provider_headers(
     if let Some(parent) = parent_session {
         upsert_header(&mut built.headers, "x-opencode-parent-session-id", parent);
     }
-    upsert_header(&mut built.headers, "x-opencode-client", OPENCODE_CLIENT_NAME);
+    upsert_header(
+        &mut built.headers,
+        "x-opencode-client",
+        OPENCODE_CLIENT_NAME,
+    );
 }
 
 /// 按 ASCII 忽略大小写覆盖或追加请求头，避免重复键。

@@ -1,6 +1,6 @@
 # 实施任务清单（Task Breakdown）
 
-> 状态：待审核（待用户确认 `design.md` 与本清单后开始实施）
+> 状态：已实现（T1–T7 已完成并逐项提交，待 T8 手工 TUI 验收与合并）
 > 对应设计文档：`docs/feature/fix-opencode-go-session-headers/design.md`
 > 执行原则：先审后写；生产代码禁止 `unwrap()` / `expect()`；先补复现/断言测试或与实现同步验证；改完执行定向与必要回归校验。
 
@@ -50,7 +50,7 @@
 
 ## Phase 3：自动化校验与手工验收
 
-- [ ] **T7. 自动化校验**
+- [x] **T7. 自动化校验**
   - `cargo fmt --check`
   - `cargo clippy --all-targets -- -D warnings`
   - 定向测试：`cargo test chat::client`、`cargo test logging::redact`、`cargo test config::ai::verify`

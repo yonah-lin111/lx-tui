@@ -1,6 +1,6 @@
 # OpenCode Go 会话请求头修复设计（Fix OpenCode Go Session Headers）
 
-> 状态：待审核（设计方案已通过 Grill Me 边界确认，待用户审阅确认后进入实施）
+> 状态：已实现（自动化校验已通过，待手工 TUI 验收与合并）
 > 关联任务清单：`docs/feature/fix-opencode-go-session-headers/task.md`
 > 参考实现：`/Users/yonah/projects/agent/opencode-v2`（`packages/core/src/session/model-request.ts`、`packages/core/src/session/affinity.ts`、`packages/core/src/generate.ts`、`services/site/src/docs/content/console/go.mdx`）
 

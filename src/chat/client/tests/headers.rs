@@ -3,9 +3,7 @@
 use std::time::Duration;
 
 use super::{no_cancel, request, spawn_mock};
-use crate::chat::client::headers::{
-    CLIENT_USER_AGENT, apply_provider_headers, is_opencode_target,
-};
+use crate::chat::client::headers::{CLIENT_USER_AGENT, apply_provider_headers, is_opencode_target};
 use crate::chat::client::{StreamLog, run_stream_with_log};
 use crate::chat::events::StopReason;
 use crate::chat::transport::TransportRequest;
@@ -29,25 +27,23 @@ fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a st
 fn find_raw_header<'a>(headers: &'a [String], name: &str) -> Option<&'a str> {
     headers.iter().find_map(|line| {
         let (key, value) = line.split_once(':')?;
-        key.trim()
-            .eq_ignore_ascii_case(name)
-            .then(|| value.trim())
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
     })
 }
 
 #[test]
 fn opencode_target_matches_builtin_providers_and_opencode_hosts_only() {
-    assert!(is_opencode_target("opencode-go", "http://127.0.0.1:8080/v1"));
+    assert!(is_opencode_target(
+        "opencode-go",
+        "http://127.0.0.1:8080/v1"
+    ));
     assert!(is_opencode_target("opencode", "http://127.0.0.1:8080/v1"));
     assert!(is_opencode_target("  OpenCode-Go ", "http://localhost/v1"));
     assert!(is_opencode_target(
         "custom",
         "https://opencode.ai/inference/go/openai/v1"
     ));
-    assert!(is_opencode_target(
-        "custom",
-        "https://api.opencode.ai/v1"
-    ));
+    assert!(is_opencode_target("custom", "https://api.opencode.ai/v1"));
 
     // 第三方与伪造域名必须拒绝。
     assert!(!is_opencode_target("openai", "https://api.openai.com/v1"));
