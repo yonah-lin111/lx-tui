@@ -88,9 +88,7 @@ pub(crate) fn menu_title(state: &AppState, menu: &Menu) -> String {
         OverlayTarget::PromptPage { .. } | OverlayTarget::PromptPages { .. } => {
             text::MENU_TITLE_PAGES.to_string()
         }
-        OverlayTarget::WorkspaceList | OverlayTarget::MissingWorkspaces => {
-            text::MENU_TITLE_WORKSPACES.to_string()
-        }
+        OverlayTarget::WorkspaceList => text::MENU_TITLE_WORKSPACES.to_string(),
         OverlayTarget::TodoItem { id } => state
             .todo
             .items()

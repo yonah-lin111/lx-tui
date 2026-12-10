@@ -1,6 +1,7 @@
 //! 右键上下文菜单与窗格分割动作。
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use ratatui::layout::Direction;
 
@@ -528,11 +529,69 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             Some(MenuCommand::DeleteWorkspaceHistory),
             OverlayTarget::WorkspaceHistory(entry_index),
         ) => {
-            state.overlay = Some(Overlay::ConfirmClose(
-                crate::app::overlay::ConfirmClose::new(OverlayTarget::WorkspaceHistory(
-                    entry_index,
-                )),
-            ));
+            // 仅当条目已标记失效、实时复检仍不存在且无任何磁盘上仍存在的级联子 worktree 时，
+            // 在菜单行内二次确认后直接删除，跳过弹窗口令输入；否则维持原口令确认保护。
+            let can_direct_delete =
+                state
+                    .workspace_history
+                    .entries
+                    .get(entry_index)
+                    .is_some_and(|entry| {
+                        let still_exists = if entry.is_remote() {
+                            entry
+                                .host_id()
+                                .is_some_and(|id| state.remote_config.host(id).is_some())
+                        } else {
+                            entry.path.is_dir()
+                        };
+                        if entry.exists || still_exists {
+                            return false;
+                        }
+                        let has_existing_cascade = state
+                            .workspace_history
+                            .cascade_linked_worktree_indices(entry_index)
+                            .into_iter()
+                            .any(|child_idx| {
+                                state
+                                    .workspace_history
+                                    .entries
+                                    .get(child_idx)
+                                    .is_some_and(|child| {
+                                        if child.is_remote() {
+                                            child.host_id().is_some_and(|id| {
+                                                state.remote_config.host(id).is_some()
+                                            })
+                                        } else {
+                                            child.path.is_dir()
+                                        }
+                                    })
+                            });
+                        !has_existing_cascade
+                    });
+            if can_direct_delete {
+                if super::workspace_history::delete_workspace_history_entry(state, entry_index) {
+                    super::show_toast_at(
+                        state,
+                        None,
+                        crate::app::toast::Toast::new(
+                            crate::app::toast::ToastKind::Default,
+                            crate::ui::text::TOAST_MISSING_WORKSPACE_REMOVED,
+                            None,
+                            Instant::now(),
+                        ),
+                    );
+                }
+            } else {
+                state.workspace_history.refresh_existence();
+                state
+                    .workspace_history
+                    .refresh_remote_availability(&state.remote_config);
+                state.overlay = Some(Overlay::ConfirmClose(
+                    crate::app::overlay::ConfirmClose::new(OverlayTarget::WorkspaceHistory(
+                        entry_index,
+                    )),
+                ));
+            }
         }
         (
             Some(MenuCommand::DeleteMissingWorkspaces),
@@ -542,10 +601,19 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             state
                 .workspace_history
                 .refresh_remote_availability(&state.remote_config);
-            if state.workspace_history.has_missing_entries() {
-                state.overlay = Some(Overlay::ConfirmClose(
-                    crate::app::overlay::ConfirmClose::new(OverlayTarget::MissingWorkspaces),
-                ));
+            let removed =
+                super::workspace_history::delete_missing_workspace_history_entries(state);
+            if removed > 0 {
+                super::show_toast_at(
+                    state,
+                    None,
+                    crate::app::toast::Toast::new(
+                        crate::app::toast::ToastKind::Default,
+                        crate::ui::text::toast_missing_workspaces_removed(removed),
+                        None,
+                        Instant::now(),
+                    ),
+                );
             }
         }
         (

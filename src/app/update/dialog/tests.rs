@@ -441,20 +441,35 @@ fn commit_new_workspace_normalizes_escaped_input_before_inline_confirm() {
 #[test]
 fn confirm_close_scroll_uses_real_visible_rows() {
     let mut state = AppState::demo();
+    let repo = PathBuf::from("/tmp/lx-cascade-scroll-repo");
     state.workspace_history.entries = (0..4)
-        .map(|index| crate::app::state::WorkspaceHistoryEntry {
-            name: format!("Missing{index}"),
-            path: PathBuf::from(format!("/tmp/lx-missing-scroll-{index}-99999")),
-            exists: false,
-            name_is_manual: true,
-            position: index,
-            trusted: true,
-            git: None,
-            remote_host_id: None,
+        .map(|index| {
+            let is_linked = index > 0;
+            let path = if is_linked {
+                repo.join(format!("wt-{index}"))
+            } else {
+                repo.clone()
+            };
+            crate::app::state::WorkspaceHistoryEntry {
+                name: format!("Repo{index}"),
+                path: path.clone(),
+                exists: true,
+                name_is_manual: true,
+                position: index as i64,
+                trusted: true,
+                git: Some(crate::app::state::WorkspaceGit {
+                    repo_root: repo.clone(),
+                    checkout_path: path,
+                    is_linked,
+                    branch: Some(format!("branch-{index}")),
+                    main_branch: Some("main".into()),
+                }),
+                remote_host_id: None,
+            }
         })
         .collect();
     state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(
-        OverlayTarget::MissingWorkspaces,
+        OverlayTarget::WorkspaceHistory(0),
     )));
     let scroll = |state: &AppState| match state.overlay.as_ref() {
         Some(Overlay::ConfirmClose(confirm)) => confirm.scroll,

@@ -282,8 +282,6 @@ pub const MENU_DELETE_WORKSPACE_HISTORY: &str = "Delete";
 pub const MENU_DELETE_MISSING_WORKSPACES: &str = "Delete missing";
 pub const MENU_CONFIRM_DELETE_MISSING_WORKSPACES: &str = "Confirm delete missing";
 pub const CONFIRM_DELETE_WORKSPACE_TITLE: &str = "Delete Workspace";
-/// 一键清理失效工作区确认弹窗标题。
-pub const CONFIRM_DELETE_MISSING_WORKSPACES_TITLE: &str = "Delete Missing Workspaces";
 /// 删除确认弹窗的单行口令输入占位提示。
 pub const CONFIRM_DELETE_INPUT_PLACEHOLDER: &str = "type \"confirm delete\" to confirm";
 
@@ -540,11 +538,6 @@ pub fn confirm_delete_workspace_group_question(name: &str, worktrees: usize) -> 
     format!("delete workspace \"{name}\", {worktrees} linked worktree(s), and all their data?")
 }
 
-/// 一键清理失效工作区确认弹窗问题文案。
-pub fn confirm_delete_missing_workspaces_question(count: usize) -> String {
-    format!("delete {count} missing workspace(s) and all their data?")
-}
-
 // ===== 工作区反馈 toast =====
 
 /// 工作区反馈 toast 的边框标题。
@@ -556,7 +549,18 @@ pub const TOAST_OPEN_CANCELLED: &str = "Workspace open cancelled";
 pub const TOAST_SYNC_CANCELLED: &str = "Workspace sync cancelled";
 /// 工作区路径不存在。
 pub const TOAST_DIRECTORY_NOT_FOUND: &str = "Directory does not exist";
+/// 删除单条失效工作区历史后的全局提示。
+pub const TOAST_MISSING_WORKSPACE_REMOVED: &str = "Removed missing workspace";
 pub const TOAST_HOME_DIR_NOT_FOUND: &str = "Cannot resolve home directory";
+
+/// 批量清理失效工作区历史后的全局提示。
+pub fn toast_missing_workspaces_removed(count: usize) -> String {
+    if count == 1 {
+        "Removed 1 missing workspace".to_string()
+    } else {
+        format!("Removed {count} missing workspaces")
+    }
+}
 /// 工作区路径非目录。
 pub const TOAST_PATH_NOT_DIR: &str = "Path is not a directory";
 /// 独立 `lx --session` 恢复目标不存在。

@@ -469,9 +469,6 @@ fn confirm_close(state: &mut AppState) {
         crate::app::overlay::OverlayTarget::WorkspaceHistory(entry_index) => {
             super::workspace_history::delete_workspace_history_entry(state, entry_index);
         }
-        crate::app::overlay::OverlayTarget::MissingWorkspaces => {
-            super::workspace_history::delete_missing_workspace_history_entries(state);
-        }
         _ => {}
     }
 }

@@ -317,9 +317,6 @@ fn confirm_text(state: &AppState, target: &OverlayTarget) -> (&'static str, Stri
                 .map(|ws| ws.name.clone())
                 .unwrap_or_default(),
         ),
-        OverlayTarget::MissingWorkspaces => {
-            (text::CONFIRM_DELETE_MISSING_WORKSPACES_TITLE, String::new())
-        }
         _ => (text::CONFIRM_DELETE_PAGE_TITLE, String::new()),
     }
 }
@@ -335,10 +332,6 @@ pub fn confirm_question(state: &AppState, target: &OverlayTarget) -> String {
             } else {
                 text::confirm_delete_workspace_question(&name)
             }
-        }
-        OverlayTarget::MissingWorkspaces => {
-            let count = state.workspace_history.missing_entry_count();
-            text::confirm_delete_missing_workspaces_question(count)
         }
         OverlayTarget::Workspace(_) => text::confirm_delete_workspace_question(&name),
         _ => text::confirm_delete_page_question(&name),

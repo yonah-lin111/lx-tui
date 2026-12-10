@@ -275,7 +275,7 @@ fn double_click_history_row_opens_workspace_and_right_click_missing_cascades_del
             .contains(&MenuCommand::DeleteMissingWorkspaces)
     );
 
-    // 两次 Down 选中 Delete，第 1 次 Enter 进入行内确认态，第 2 次 Enter 打开口令弹窗。
+    // 两次 Down 选中 Delete，第 1 次 Enter 进入行内确认态，第 2 次 Enter 直接级联删除失效项并弹全局 Toast（无口令弹窗）。
     press(&mut state, &geo, &config, KeyCode::Down);
     press(&mut state, &geo, &config, KeyCode::Down);
     press(&mut state, &geo, &config, KeyCode::Enter);
@@ -283,31 +283,6 @@ fn double_click_history_row_opens_workspace_and_right_click_missing_cascades_del
         matches!(state.overlay, Some(Overlay::Menu(ref m)) if m.confirming),
         "first enter arms inline confirm"
     );
-    press(&mut state, &geo, &config, KeyCode::Enter);
-    let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
-        panic!("second enter opens confirmation modal");
-    };
-    assert_eq!(
-        confirm.target,
-        OverlayTarget::WorkspaceHistory(missing_entry_index(&state, &missing))
-    );
-
-    // 未输入口令就点击 [Confirm]：弹窗保持打开且不执行删除。
-    let confirm_point = {
-        let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
-            panic!("confirmation modal expected");
-        };
-        let shell = ui::overlay::confirm_close_layout(&state, geo.screen, confirm)
-            .expect("confirm layout")
-            .shell;
-        confirm_button_point(&shell)
-    };
-    click(&mut state, &geo, &config, confirm_point);
-    assert!(
-        matches!(state.overlay, Some(Overlay::ConfirmClose(_))),
-        "口令未匹配时 Confirm 点击被拦截"
-    );
-    assert_eq!(state.workspace_history.entries.len(), 2);
     assert!(
         !persistence
             .database()
@@ -317,15 +292,14 @@ fn double_click_history_row_opens_workspace_and_right_click_missing_cascades_del
             .is_empty(),
         "未确认前不删除关联数据"
     );
-
-    // 键入口令后点击 [Confirm]：执行级联删除。
-    type_text(&mut state, &geo, &config, "confirm delete");
+    press(&mut state, &geo, &config, KeyCode::Enter);
     assert!(
-        matches!(state.overlay.as_ref(), Some(Overlay::ConfirmClose(c)) if c.is_confirmed()),
-        "输入口令后确认按钮可用"
+        state.overlay.is_none(),
+        "second enter directly deletes missing workspace without modal"
     );
-    click(&mut state, &geo, &config, confirm_point);
-    assert!(state.overlay.is_none());
+    let toast = state.toast.as_ref().expect("global toast");
+    assert!(toast.anchor.is_none());
+    assert_eq!(toast.message, "Removed missing workspace");
     persistence.pump(&mut state);
     assert_eq!(state.workspace_history.entries.len(), 1);
     assert!(
@@ -347,16 +321,6 @@ fn double_click_history_row_opens_workspace_and_right_click_missing_cascades_del
         state.active_workspace().cwd.as_deref(),
         Some(existing.as_path())
     );
-}
-
-/// 失效条目在 `entries` 中的原始下标（确认浮层 target 断言用）。
-fn missing_entry_index(state: &AppState, path: &std::path::Path) -> usize {
-    state
-        .workspace_history
-        .entries
-        .iter()
-        .position(|entry| entry.path == path)
-        .expect("missing entry")
 }
 
 #[test]
@@ -406,7 +370,7 @@ fn right_click_blank_delete_missing_removes_only_missing_entries() {
         ]
     );
 
-    // 第 1 击：行内确认；第 2 击：打开批量清理确认浮层。
+    // 第 1 击：行内确认；第 2 击：直接清理全部失效条目并弹出全局 Toast，不打开口令弹窗。
     let first = menu_item_rect(&state, geo.screen, 1);
     click(&mut state, &geo, &config, (first.x + 1, first.y));
     assert!(
@@ -416,22 +380,12 @@ fn right_click_blank_delete_missing_removes_only_missing_entries() {
     let second = menu_item_rect(&state, geo.screen, 1);
     click(&mut state, &geo, &config, (second.x + 1, second.y));
     assert!(
-        matches!(
-            state.overlay.as_ref(),
-            Some(Overlay::ConfirmClose(c)) if c.target == OverlayTarget::MissingWorkspaces
-        ),
-        "second click opens missing-workspaces confirmation"
+        state.overlay.is_none(),
+        "second click directly deletes missing workspaces without modal"
     );
-
-    // 未输入口令：Enter 被拦截，不删除任何条目。
-    press(&mut state, &geo, &config, KeyCode::Enter);
-    assert!(matches!(state.overlay, Some(Overlay::ConfirmClose(_))));
-    assert_eq!(state.workspace_history.entries.len(), 3);
-
-    // 输入口令后回车：只清理失效条目。
-    type_text(&mut state, &geo, &config, "confirm delete");
-    press(&mut state, &geo, &config, KeyCode::Enter);
-    assert!(state.overlay.is_none());
+    let toast = state.toast.as_ref().expect("global toast after delete");
+    assert!(toast.anchor.is_none());
+    assert_eq!(toast.message, "Removed 2 missing workspaces");
     persistence.pump(&mut state);
     let remaining: Vec<_> = state
         .workspace_history
@@ -452,64 +406,26 @@ fn right_click_blank_delete_missing_removes_only_missing_entries() {
 }
 
 #[test]
-fn confirm_close_list_scrolls_with_wheel_and_deletes_all_missing() {
+fn confirm_close_list_scrolls_with_wheel_and_deletes_cascade_group() {
     let config = desktop_config();
-    let existing = std::env::temp_dir();
-    let mut state = demo_terminal_at(&existing);
-    let db = Database::open_in_memory().expect("in-memory db");
-    db.record_workspace_open(&existing, "ExistingWS")
-        .expect("record existing");
-    let missing: Vec<PathBuf> = (0..8)
-        .map(|index| PathBuf::from(format!("/tmp/lx-event-history-scroll-{index}-99999")))
-        .collect();
-    for (index, path) in missing.iter().enumerate() {
-        db.record_workspace_open(path, &format!("Missing{index}"))
-            .expect("record missing");
-    }
-
-    let mut persistence = Persistence::with_database(db);
-    state.effects.push(Effect::LoadWorkspaceHistory);
-    persistence.pump(&mut state);
-    assert_eq!(state.workspace_history.entries.len(), 9);
-
-    update::show_workspace_history(&mut state);
+    let mut state = demo_terminal();
+    state.workspace_history.entries = cascade_history_entries(8);
+    state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(
+        OverlayTarget::WorkspaceHistory(0),
+    )));
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 40));
-    let sections = ui::layout::sidebar_sections(geo.view.left_panel, state.agents_collapsed)
-        .expect("sections");
-
-    // 右键任一条目（第 0 行）→ 2 次点击 `Delete missing` 打开确认模态。
-    let row_y = sections.workspaces.y + geometry::PROMPT_TREE_HEADER_HEIGHT;
-    right_click(
-        &mut state,
-        &geo,
-        &config,
-        (sections.workspaces.x + 5, row_y),
-    );
-    let delete_missing = {
-        let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
-            panic!("context menu expected");
-        };
-        menu.commands
-            .iter()
-            .position(|command| *command == MenuCommand::DeleteMissingWorkspaces)
-            .expect("delete missing item")
-    };
-    let first = menu_item_rect(&state, geo.screen, delete_missing);
-    click(&mut state, &geo, &config, (first.x + 1, first.y));
-    let second = menu_item_rect(&state, geo.screen, delete_missing);
-    click(&mut state, &geo, &config, (second.x + 1, second.y));
 
     let (list_point, max_scroll) = {
         let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
             panic!("confirmation modal expected");
         };
-        assert_eq!(confirm.target, OverlayTarget::MissingWorkspaces);
+        assert_eq!(confirm.target, OverlayTarget::WorkspaceHistory(0));
         assert_eq!(confirm.scroll, 0);
         let layout =
             ui::overlay::confirm_close_layout(&state, geo.screen, confirm).expect("confirm layout");
         assert_eq!(layout.visible_rows, 5);
         let list = layout.list.expect("workspace list");
-        ((list.x + 1, list.y), missing.len() - layout.visible_rows)
+        ((list.x + 1, list.y), 8 - layout.visible_rows)
     };
     assert_eq!(max_scroll, 3);
 
@@ -537,32 +453,51 @@ fn confirm_close_list_scrolls_with_wheel_and_deletes_all_missing() {
     };
     assert_eq!(confirm.scroll, 0);
 
-    // 输入口令后回车：全部失效条目被清理，磁盘仍存在的条目保留。
+    // 未输入口令点击 [Confirm] 被拦截；输入口令后点击 [Confirm] 才清理整组级联条目。
+    let confirm_point = {
+        let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
+            panic!("confirmation modal expected");
+        };
+        let shell = ui::overlay::confirm_close_layout(&state, geo.screen, confirm)
+            .expect("confirm layout")
+            .shell;
+        confirm_button_point(&shell)
+    };
+    click(&mut state, &geo, &config, confirm_point);
+    assert!(matches!(state.overlay, Some(Overlay::ConfirmClose(_))));
     type_text(&mut state, &geo, &config, "confirm delete");
-    press(&mut state, &geo, &config, KeyCode::Enter);
+    click(&mut state, &geo, &config, confirm_point);
     assert!(state.overlay.is_none());
-    persistence.pump(&mut state);
-    let remaining: Vec<_> = state
-        .workspace_history
-        .entries
-        .iter()
-        .map(|entry| entry.path.clone())
-        .collect();
-    assert_eq!(remaining, vec![existing]);
+    assert!(state.workspace_history.entries.is_empty());
 }
 
-/// 4 条失效历史条目：确认浮层列表测试的固定夹具。
-fn missing_history_entries() -> Vec<WorkspaceHistoryEntry> {
-    (0..4)
-        .map(|index| WorkspaceHistoryEntry {
-            name: format!("Missing{index}"),
-            path: PathBuf::from(format!("/tmp/lx-event-missing-{index}-99999")),
-            exists: false,
-            name_is_manual: true,
-            position: index,
-            trusted: true,
-            git: None,
-            remote_host_id: None,
+/// 1 个主仓库 + `(total - 1)` 个同仓库 linked worktree：确认浮层多行列表测试的固定夹具。
+fn cascade_history_entries(total: usize) -> Vec<WorkspaceHistoryEntry> {
+    let repo = PathBuf::from("/tmp/lx-event-cascade-repo");
+    (0..total)
+        .map(|index| {
+            let is_linked = index > 0;
+            let path = if is_linked {
+                repo.join(format!("wt-{index}"))
+            } else {
+                repo.clone()
+            };
+            WorkspaceHistoryEntry {
+                name: format!("Repo{index}"),
+                path: path.clone(),
+                exists: true,
+                name_is_manual: true,
+                position: index as i64,
+                trusted: true,
+                git: Some(crate::app::state::WorkspaceGit {
+                    repo_root: repo.clone(),
+                    checkout_path: path,
+                    is_linked,
+                    branch: Some(format!("branch-{index}")),
+                    main_branch: Some("main".into()),
+                }),
+                remote_host_id: None,
+            }
         })
         .collect()
 }
@@ -579,9 +514,9 @@ fn confirm_scroll(state: &AppState) -> usize {
 fn confirm_close_wheel_reaches_tail_on_small_screen() {
     let config = desktop_config();
     let mut state = demo_terminal();
-    state.workspace_history.entries = missing_history_entries();
+    state.workspace_history.entries = cascade_history_entries(4);
     state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(
-        OverlayTarget::MissingWorkspaces,
+        OverlayTarget::WorkspaceHistory(0),
     )));
     let geo = geometry(&state, &config, Rect::new(0, 0, 80, 11));
 
@@ -630,8 +565,8 @@ fn confirm_close_wheel_reaches_tail_on_small_screen() {
 fn mouse_down_clears_stale_confirm_scroll_drag_and_selects_input() {
     let config = desktop_config();
     let mut state = demo_terminal();
-    state.workspace_history.entries = missing_history_entries();
-    let mut confirm = ConfirmClose::new(OverlayTarget::MissingWorkspaces);
+    state.workspace_history.entries = cascade_history_entries(4);
+    let mut confirm = ConfirmClose::new(OverlayTarget::WorkspaceHistory(0));
     confirm.input = TextInput::new("confirm delete");
     confirm.scroll_drag = Some(0);
     state.overlay = Some(Overlay::ConfirmClose(confirm));

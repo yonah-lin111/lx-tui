@@ -433,44 +433,6 @@ fn confirm_button_switches_from_muted_to_danger_when_phrase_matches() {
 }
 
 #[test]
-fn missing_workspaces_confirm_shows_bulk_question_and_count() {
-    let mut state = AppState::demo();
-    state.workspace_history.entries = (0..2)
-        .map(|index| WorkspaceHistoryEntry {
-            name: format!("gone-{index}"),
-            path: PathBuf::from(format!("/tmp/gone-{index}")),
-            exists: false,
-            name_is_manual: false,
-            position: index,
-            trusted: false,
-            git: None,
-            remote_host_id: None,
-        })
-        .collect();
-    let target = OverlayTarget::MissingWorkspaces;
-    assert_eq!(
-        confirm_question(&state, &target),
-        "delete 2 missing workspace(s) and all their data?"
-    );
-    state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(target)));
-    let (lines, cursor) = draw_overlay(&state);
-    let joined = lines.join("\n");
-    assert!(
-        joined.contains(text::CONFIRM_DELETE_MISSING_WORKSPACES_TITLE),
-        "{joined}"
-    );
-    assert!(joined.contains("delete 2 missing workspace(s)"), "{joined}");
-    assert!(joined.contains("their data?"), "{joined}");
-    assert!(
-        joined.contains(text::CONFIRM_DELETE_INPUT_PLACEHOLDER),
-        "{joined}"
-    );
-    assert!(joined.contains(text::BUTTON_CONFIRM), "{joined}");
-    assert!(joined.contains(text::BUTTON_CANCEL), "{joined}");
-    assert!(cursor.is_some(), "批量清理确认弹窗同样接管硬件光标");
-}
-
-#[test]
 fn confirm_delete_workspace_lists_target_and_linked_worktrees() {
     let mut state = AppState::demo();
     state.workspace_history.entries = vec![
@@ -520,23 +482,28 @@ fn confirm_delete_workspace_lists_target_and_linked_worktrees() {
 }
 
 #[test]
-fn missing_workspaces_confirm_caps_list_scrolls_and_shows_scrollbar() {
+fn confirm_delete_workspace_caps_list_scrolls_and_shows_scrollbar() {
     let mut state = AppState::demo();
     state.workspace_history.entries = (0..8)
         .map(|index| {
-            let name = format!("gone-{index}");
-            let path = format!("/tmp/gone-{index}");
-            history_entry(&name, &path, false, None)
+            let is_linked = index > 0;
+            let name = format!("repo-{index}");
+            let path = if is_linked {
+                format!("/repo/wt-{index}")
+            } else {
+                "/repo".to_string()
+            };
+            history_entry(&name, &path, true, Some(git_group("/repo", is_linked)))
         })
         .collect();
     state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(
-        OverlayTarget::MissingWorkspaces,
+        OverlayTarget::WorkspaceHistory(0),
     )));
     let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
         panic!("confirm overlay expected");
     };
     let layout = confirm_close_layout(&state, SCREEN, confirm).expect("confirm modal fits");
-    let list = layout.list.expect("missing workspace list rendered");
+    let list = layout.list.expect("cascade workspace list rendered");
     assert_eq!(
         layout.visible_rows,
         crate::app::overlay::CONFIRM_DELETE_LIST_MAX_ROWS,
@@ -549,14 +516,18 @@ fn missing_workspaces_confirm_caps_list_scrolls_and_shows_scrollbar() {
 
     let (lines, _) = draw_overlay(&state);
     let first_view = lines[list.y as usize..list.bottom() as usize].join("\n");
-    for index in 0..5 {
+    assert!(
+        first_view.contains("• repo-0 (/repo)"),
+        "主仓库可见: {first_view:?}"
+    );
+    for index in 1..5 {
         assert!(
-            first_view.contains(&format!("• gone-{index} ")),
-            "第 {index} 个失效工作区可见: {first_view:?}"
+            first_view.contains(&format!("(/repo/wt-{index})")),
+            "第 {index} 个级联工作区可见: {first_view:?}"
         );
     }
     assert!(
-        !first_view.contains("• gone-5 "),
+        !first_view.contains("(/repo/wt-5)"),
         "第 6 行需滚动后才可见: {first_view:?}"
     );
     assert!(
@@ -575,15 +546,15 @@ fn missing_workspaces_confirm_caps_list_scrolls_and_shows_scrollbar() {
     let (lines, _) = draw_overlay(&state);
     let scrolled_view = lines[list.y as usize..list.bottom() as usize].join("\n");
     assert!(
-        scrolled_view.contains("• gone-3 "),
-        "滚动后从第 4 个失效项开始: {scrolled_view:?}"
+        scrolled_view.contains("(/repo/wt-3)"),
+        "滚动后从第 4 个工作区开始: {scrolled_view:?}"
     );
     assert!(
-        scrolled_view.contains("• gone-7 "),
+        scrolled_view.contains("(/repo/wt-7)"),
         "最后一行进入视口: {scrolled_view:?}"
     );
     assert!(
-        !scrolled_view.contains("• gone-2 "),
+        !scrolled_view.contains("(/repo/wt-2)"),
         "前 3 行已滚出视口: {scrolled_view:?}"
     );
 }

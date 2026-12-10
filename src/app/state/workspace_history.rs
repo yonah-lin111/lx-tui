@@ -284,7 +284,6 @@ impl WorkspaceHistoryPanel {
 
     /// 获取确认删除浮层中待删除的工作区条目列表 `(显示名, 路径)`：
     /// - 单条删除（`WorkspaceHistory(index)`）：返回该条目本身；若为主 Git 仓库，紧跟其同仓库全部 linked worktree；
-    /// - 批量清理失效项（`MissingWorkspaces`）：返回全部 `!entry.exists` 的失效条目；
     /// - 其它目标返回空列表。
     pub fn target_delete_entries(
         &self,
@@ -306,17 +305,6 @@ impl WorkspaceHistoryPanel {
                 }
                 out
             }
-            crate::app::overlay::OverlayTarget::MissingWorkspaces => self
-                .entries
-                .iter()
-                .filter(|entry| !entry.exists)
-                .map(|entry| {
-                    (
-                        entry.display_label(self.is_grouped_child(entry)),
-                        entry.path.clone(),
-                    )
-                })
-                .collect(),
             _ => Vec::new(),
         }
     }

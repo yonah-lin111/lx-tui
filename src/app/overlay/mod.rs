@@ -407,8 +407,6 @@ pub enum OverlayTarget {
     UnopenedWorktree(crate::app::state::UnopenedWorktreeTarget),
     /// 工作区历史列表条目（`entries` 中的原始下标）。
     WorkspaceHistory(usize),
-    /// 工作区历史列表中全部路径不存在的失效条目。
-    MissingWorkspaces,
     /// 工作区列表空白区域。
     WorkspaceList,
     Tab {

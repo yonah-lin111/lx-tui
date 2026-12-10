@@ -131,7 +131,7 @@ fn event_input_paste_overlay_and_prompt_routing() {
     dirty = false;
     state.overlay = Some(Overlay::ConfirmClose(
         crate::app::overlay::ConfirmClose::new(
-            crate::app::overlay::OverlayTarget::MissingWorkspaces,
+            crate::app::overlay::OverlayTarget::WorkspaceHistory(0),
         ),
     ));
     handle_terminal_event(

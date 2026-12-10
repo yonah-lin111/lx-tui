@@ -1137,7 +1137,7 @@ fn open_workspace_list_menu_offers_delete_missing_only_in_history_with_missing_e
 }
 
 #[test]
-fn activate_menu_delete_missing_from_list_requires_two_clicks_and_opens_confirm() {
+fn activate_menu_delete_missing_from_list_requires_two_clicks_and_deletes_directly() {
     let mut state = demo_lx();
     let missing = std::env::temp_dir().join(format!(
         "lx-nonexistent-list-activate-{}",
@@ -1157,12 +1157,13 @@ fn activate_menu_delete_missing_from_list_requires_two_clicks_and_opens_confirm(
     };
     assert!(menu.confirming);
 
-    // 第 2 次点击打开 MissingWorkspaces 口令弹窗。
+    // 第 2 次点击直接清理失效项并弹出全局 Toast，不打开口令弹窗。
     activate_menu(&mut state);
-    assert!(matches!(
-        state.overlay,
-        Some(Overlay::ConfirmClose(ref c)) if c.target == OverlayTarget::MissingWorkspaces
-    ));
+    assert!(state.overlay.is_none());
+    assert!(state.workspace_history.entries.is_empty());
+    let toast = state.toast.as_ref().expect("global toast");
+    assert!(toast.anchor.is_none());
+    assert_eq!(toast.message, "Removed 1 missing workspace");
 }
 
 #[test]
