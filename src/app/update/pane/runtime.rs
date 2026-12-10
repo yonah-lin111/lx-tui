@@ -226,6 +226,7 @@ pub fn update_pane_agent(
     let was_exited = pane.terminal_agent_exited;
     let kind_changed = previous_kind != next_kind;
 
+    let mut title_cleared = false;
     let identity_changed = match snapshot {
         None => {
             // 退出 Agent 回到 shell：自动清空会话绑定、残留 `lx-session` 缓存与上次启动命令，
@@ -275,7 +276,17 @@ pub fn update_pane_agent(
                 pane.terminal.clear_lx_session_id();
                 pane.terminal.clear_lx_agent_state();
             }
-            if let Some((_, existing_title)) = pane.terminal_agent_title.take() {
+            // 从已退出态重新启动新 Agent，或跨种类切换时，彻底清空旧的标题覆盖与 `recent` 绑定，
+            // 避免关闭/退出后的旧 `recent` 绑定串到新打开的 Agent 对话；同运行态同种类（含重启恢复）保持原绑定。
+            let should_clear_title = was_exited
+                || previous_kind.is_some_and(|prev| prev != next.kind)
+                || pane
+                    .terminal_agent_title
+                    .as_ref()
+                    .is_some_and(|(title_kind, _)| *title_kind != next.kind);
+            if should_clear_title {
+                title_cleared = pane.terminal_agent_title.take().is_some();
+            } else if let Some((_, existing_title)) = pane.terminal_agent_title.take() {
                 pane.terminal_agent_title = Some((next.kind, existing_title));
             }
             // 跨种类切换，或已退出条目被用户在 shell 内手动重新启动（非经侧栏重开路径）时，清掉陈旧会话绑定；
@@ -345,6 +356,14 @@ pub fn update_pane_agent(
         }
     };
 
+    if title_cleared
+        && let Some(workspace_idx) = state
+            .workspaces
+            .iter()
+            .position(|ws| ws.tabs.iter().any(|tab| tab.pane(id).is_some()))
+    {
+        super::super::clear_pending_agent_title_sync_if_unbound(state, workspace_idx);
+    }
     if identity_changed {
         // Agent 退出或换种类后，指向旧条目的菜单/标题/会话绑定弹窗必须失效。
         super::super::close_agent_overlays_for_pane(state, id);

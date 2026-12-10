@@ -201,7 +201,7 @@ fn terminal_override_only_applies_to_matching_kind() {
 }
 
 #[test]
-fn update_pane_agent_preserves_override_across_kind_change() {
+fn update_pane_agent_clears_override_across_kind_change() {
     let mut state = AppState::demo();
     let pane_id = state.active_tab().layout.focus();
     update_pane_agent(
@@ -229,10 +229,7 @@ fn update_pane_agent_preserves_override_across_kind_change() {
     ));
 
     let pane = state.pane_anywhere(pane_id).expect("pane");
-    assert_eq!(
-        pane.terminal_agent_title,
-        Some((AgentKind::Codex, custom("Manual")))
-    );
+    assert_eq!(pane.terminal_agent_title, None);
     assert!(!pane.terminal_agent_exited);
 }
 

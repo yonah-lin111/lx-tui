@@ -833,3 +833,118 @@ fn feed_pane_queues_open_workspace_in_background_and_skips_already_open_or_exite
         None
     );
 }
+
+#[test]
+fn update_pane_agent_clears_recent_binding_and_title_when_reopening_after_exit() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Claude, AgentState::Idle))
+    ));
+    let prompt_ref = AgentPromptRef {
+        item_id: 42,
+        page_id: PromptPageId::Saved(7),
+    };
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .set_agent_title_override(
+            AgentKind::Claude,
+            Some(bound_title("Old Task", prompt_ref.item_id, 7)),
+        );
+    state.agent_title_sync = Some(crate::app::state::AgentTitleSyncPending {
+        workspace: 0,
+        prompt: prompt_ref,
+        due_at: Instant::now(),
+    });
+
+    // 1. 退出到 shell：保留 `exited` 占位与旧标题，便于侧栏回看。
+    assert!(update_pane_agent(&mut state, pane, None));
+    let exited_pane = state.pane_anywhere(pane).expect("pane");
+    assert!(exited_pane.terminal_agent_exited);
+    assert_eq!(
+        exited_pane.terminal_agent_title,
+        Some((AgentKind::Claude, bound_title("Old Task", 42, 7)))
+    );
+
+    // 2. 在同一窗格打开另一个有对话的 Agent（同种类或不同种类）：必须清空旧 recent 绑定与自定义标题。
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Claude, AgentState::Idle))
+    ));
+    let reopened = state.pane_anywhere(pane).expect("pane");
+    assert!(!reopened.terminal_agent_exited);
+    assert_eq!(
+        reopened.terminal_agent_title, None,
+        "reopening an agent after exit must clear previous recent binding and title"
+    );
+    assert_eq!(
+        state.agent_title_sync, None,
+        "pending prompt title sync for cleared binding must be dropped"
+    );
+
+    // 3. 再次绑定自定义标题并退出，然后启动另一种 Agent，同样必须清空。
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .set_agent_title_override(
+            AgentKind::Claude,
+            Some(AgentTitleOverride::custom("Manual Note")),
+        );
+    assert!(update_pane_agent(&mut state, pane, None));
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::OpenCode, AgentState::Idle))
+    ));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal_agent_title,
+        None,
+        "reopening a different agent kind after exit must clear previous title"
+    );
+}
+
+#[test]
+fn update_pane_agent_keeps_recent_binding_during_running_session_switch() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    assert!(update_pane_agent(
+        &mut state,
+        pane,
+        Some(snap(AgentKind::Claude, AgentState::Idle))
+    ));
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .set_agent_title_override(AgentKind::Claude, Some(bound_title("Active Task", 11, 22)));
+
+    // 运行中同种类切换会话（sync_pane_agent_session）必须保留 recent 绑定。
+    assert!(crate::app::update::sync_pane_agent_session(
+        &mut state,
+        pane,
+        AgentKind::Claude,
+        "ses-a".to_string(),
+        Some("Session A".to_string()),
+    ));
+    assert!(crate::app::update::sync_pane_agent_session(
+        &mut state,
+        pane,
+        AgentKind::Claude,
+        "ses-b".to_string(),
+        Some("Session B".to_string()),
+    ));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .terminal_agent_title,
+        Some((AgentKind::Claude, bound_title("Active Task", 11, 22))),
+        "switching session within the same running agent must keep recent binding"
+    );
+}
