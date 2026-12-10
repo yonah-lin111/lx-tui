@@ -365,3 +365,58 @@ fn feed_pane_refreshes_lx_osc_title_and_unbind_clears_lx_session_id() {
         None
     );
 }
+
+#[test]
+fn clear_pane_agent_session_from_sync_clears_session_and_auto_worktree_but_keeps_title() {
+    use crate::app::state::{AgentTitleOverride, AgentWorktreeBinding};
+    use std::path::PathBuf;
+
+    let mut state = AppState::demo();
+    let p_id = state.active_tab().layout.focus();
+    update_pane_agent(&mut state, p_id, Some(snap(AgentKind::OpenCode)));
+    {
+        let pane = state.pane_mut_anywhere(p_id).expect("pane");
+        pane.set_agent_session(
+            AgentKind::OpenCode,
+            Some(AgentSessionBinding {
+                session_id: "ses_old".into(),
+                title: Some("Old Session Title".into()),
+                manual: true,
+            }),
+        );
+        pane.terminal_session_cwd = Some(PathBuf::from("/tmp/wt-auto"));
+        pane.terminal_agent_worktree = Some((
+            AgentKind::OpenCode,
+            AgentWorktreeBinding {
+                path: PathBuf::from("/tmp/wt-auto"),
+                branch: Some("feat/x".into()),
+                manual: false,
+            },
+        ));
+        pane.set_agent_title_override(
+            AgentKind::OpenCode,
+            Some(AgentTitleOverride::custom("Keep User Title")),
+        );
+    }
+
+    assert!(clear_pane_agent_session_from_sync(
+        &mut state,
+        p_id,
+        AgentKind::OpenCode,
+    ));
+    let pane = state.pane_anywhere(p_id).expect("pane");
+    assert_eq!(pane.bound_session(AgentKind::OpenCode), None);
+    assert_eq!(pane.bound_session_title(AgentKind::OpenCode), None);
+    assert_eq!(pane.terminal_session_cwd, None);
+    assert_eq!(pane.terminal_agent_worktree, None);
+    assert_eq!(
+        pane.agent_display_title(AgentKind::OpenCode),
+        Some("Keep User Title")
+    );
+    // 再次调用为 no-op。
+    assert!(!clear_pane_agent_session_from_sync(
+        &mut state,
+        p_id,
+        AgentKind::OpenCode,
+    ));
+}

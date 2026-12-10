@@ -407,5 +407,34 @@ pub fn sync_pane_agent_session(
     true
 }
 
+/// 后台会话追踪检测到外部 Agent 明确新建空会话（如 OSC 从具体会话标题回落到默认品牌标题）时，
+/// 清除当前窗格的会话绑定（回退显示 `(no title)`，并清掉陈旧会话目录与非手动 worktree 绑定）。
+pub fn clear_pane_agent_session_from_sync(
+    state: &mut AppState,
+    pane_id: PaneId,
+    kind: AgentKind,
+) -> bool {
+    let Some(pane) = state.pane_mut_anywhere(pane_id) else {
+        return false;
+    };
+    if pane.agent.as_ref().is_none_or(|snap| snap.kind != kind) {
+        return false;
+    }
+    if pane.bound_session(kind).is_none() {
+        return false;
+    }
+    pane.set_agent_session(kind, None);
+    pane.terminal_session_cwd = None;
+    if pane
+        .terminal_agent_worktree
+        .as_ref()
+        .is_some_and(|(wt_kind, b)| *wt_kind == kind && !b.manual)
+    {
+        pane.terminal_agent_worktree = None;
+    }
+    workspace::mark_pane_layout_dirty(state, pane_id);
+    true
+}
+
 #[cfg(test)]
 mod tests;

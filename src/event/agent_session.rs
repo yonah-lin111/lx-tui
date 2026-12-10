@@ -11,7 +11,7 @@ use crate::agent_session::discovery::{
     resolve_git_worktree_scope,
 };
 use crate::agent_session::matcher::{
-    PaneProbeInput, SessionBindingUpdate, match_workspace_sessions,
+    PaneProbeInput, SessionBindingUpdate, match_workspace_sessions, normalize_osc_title,
 };
 use crate::agent_session::parse_session_from_argv;
 use crate::app::effects::Effect;
@@ -43,6 +43,8 @@ pub(crate) struct AgentSessionTracker {
     cached_argv: HashMap<PaneId, (u32, Vec<String>)>,
     /// 最近一次观测到的各运行中窗格 OSC 标题（标题变动立即触发一轮同步）。
     last_osc_titles: HashMap<PaneId, Option<String>>,
+    /// 观测到外部 Agent OSC 标题从具体会话标题回落到默认品牌/空标题的待消费边沿标记。
+    pending_osc_reset: HashSet<PaneId>,
     /// 自上次后台同步快照以来曾处于 `Working` 态的窗格集合（用于 Level 3 识别刚完成短轮次的活跃窗格）。
     recently_working: HashSet<PaneId>,
 }
@@ -72,6 +74,7 @@ impl AgentSessionTracker {
     pub(crate) fn clear_pane(&mut self, pane_id: PaneId) {
         self.cached_argv.remove(&pane_id);
         self.last_osc_titles.remove(&pane_id);
+        self.pending_osc_reset.remove(&pane_id);
         self.consumed_argv.remove(&pane_id);
         self.recently_working.remove(&pane_id);
     }
@@ -85,6 +88,8 @@ impl AgentSessionTracker {
         self.cached_argv.retain(|pane, _| live_panes.contains(pane));
         self.last_osc_titles
             .retain(|pane, _| live_panes.contains(pane));
+        self.pending_osc_reset
+            .retain(|pane| live_panes.contains(pane));
         self.consumed_argv
             .retain(|pane, _| live_panes.contains(pane));
         self.recently_working
@@ -97,6 +102,7 @@ impl AgentSessionTracker {
     pub(crate) fn has_pane(&self, pane_id: PaneId) -> bool {
         self.cached_argv.contains_key(&pane_id)
             || self.last_osc_titles.contains_key(&pane_id)
+            || self.pending_osc_reset.contains(&pane_id)
             || self.consumed_argv.contains_key(&pane_id)
             || self.recently_working.contains(&pane_id)
     }
@@ -259,6 +265,7 @@ pub(crate) fn maybe_schedule_sync(
     // 各 Agent 种类当前已作为独立工作区运行/重启/恢复中的目录集合，供主仓库排除避免跨区 Level 3 抢占。
     let mut owned_ws_cwds_by_kind: HashMap<AgentKind, HashSet<String>> = HashMap::new();
     let mut scheduled_idle_panes: Vec<PaneId> = Vec::new();
+    let mut scheduled_osc_reset_panes: Vec<PaneId> = Vec::new();
     let mut title_changed = false;
 
     for pane_id in state.all_active_pty_pane_ids() {
@@ -336,10 +343,27 @@ pub(crate) fn maybe_schedule_sync(
             .is_some_and(|git| git.is_linked);
         let norm_cwd = session_group_norm_cwd(pane_ws, &ws_cwd, snap.kind);
         let osc_title = pane.terminal.title().map(str::to_string);
+        let prev_osc_norm = tracker
+            .last_osc_titles
+            .get(&pane_id)
+            .and_then(|prev| prev.as_deref())
+            .and_then(|t| normalize_osc_title(snap.kind, t));
+        let next_osc_norm = osc_title
+            .as_deref()
+            .and_then(|t| normalize_osc_title(snap.kind, t));
         if tracker.last_osc_titles.get(&pane_id) != Some(&osc_title) {
             tracker.last_osc_titles.insert(pane_id, osc_title.clone());
             title_changed = true;
+            if snap.kind != AgentKind::Lx {
+                if prev_osc_norm.is_some() && next_osc_norm.is_none() {
+                    tracker.pending_osc_reset.insert(pane_id);
+                } else if next_osc_norm.is_some() {
+                    tracker.pending_osc_reset.remove(&pane_id);
+                }
+            }
         }
+        let osc_reset_to_default =
+            snap.kind != AgentKind::Lx && tracker.pending_osc_reset.contains(&pane_id);
         let binding = pane.bound_session(snap.kind);
         let is_working = snap.state == AgentState::Working;
         let was_working_since_sync = tracker.recently_working.contains(&pane_id);
@@ -349,6 +373,7 @@ pub(crate) fn maybe_schedule_sync(
             pid,
             argv,
             osc_title,
+            osc_reset_to_default,
             is_focused: pane_id == focused_pane,
             is_working,
             was_working_since_sync,
@@ -357,6 +382,9 @@ pub(crate) fn maybe_schedule_sync(
             manual: binding.is_some_and(|b| b.manual),
             consumed_argv_session: tracker.consumed_argv.get(&pane_id).cloned(),
         };
+        if osc_reset_to_default {
+            scheduled_osc_reset_panes.push(pane_id);
+        }
         if !is_working {
             scheduled_idle_panes.push(pane_id);
         }
@@ -386,6 +414,9 @@ pub(crate) fn maybe_schedule_sync(
     // 直到后续同步观测到其切入 `Idle`，避免后台读盘在途 `Working -> Idle` 导致时间戳被吞。
     for pane_id in scheduled_idle_panes {
         tracker.recently_working.remove(&pane_id);
+    }
+    for pane_id in scheduled_osc_reset_panes {
+        tracker.pending_osc_reset.remove(&pane_id);
     }
     tracker.inflight_sync = true;
     tracker.last_sync_at = Some(now);
@@ -449,7 +480,9 @@ pub(crate) fn maybe_schedule_sync(
                 last_seen.insert((norm_cwd, kind), ts);
             }
             for update in &updates {
-                group_pre_claimed.insert(update.session_id.clone());
+                if let Some(session_id) = update.session_id.as_ref() {
+                    group_pre_claimed.insert(session_id.clone());
+                }
             }
             all_updates.extend(updates);
         }
@@ -542,13 +575,20 @@ pub(crate) fn apply_sync_updates(state: &mut AppState, updates: Vec<SessionBindi
         if !valid_target {
             continue;
         }
-        update::sync_pane_agent_session(
-            state,
-            update.pane_id,
-            update.kind,
-            update.session_id,
-            update.title,
-        );
+        match update.session_id {
+            Some(session_id) => {
+                update::sync_pane_agent_session(
+                    state,
+                    update.pane_id,
+                    update.kind,
+                    session_id,
+                    update.title,
+                );
+            }
+            None => {
+                update::clear_pane_agent_session_from_sync(state, update.pane_id, update.kind);
+            }
+        }
     }
 }
 

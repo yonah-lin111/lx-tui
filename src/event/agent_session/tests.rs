@@ -336,7 +336,7 @@ async fn maybe_schedule_sync_skips_blank_lx_and_schedules_only_unconsumed_argv_l
     };
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0].pane_id, t2);
-    assert_eq!(updates[0].session_id, "ses_explicit");
+    assert_eq!(updates[0].session_id.as_deref(), Some("ses_explicit"));
     record_sync_tracker(&mut tracker, generation, &updates, last_seen_ts);
 
     // argv 已被消费后，即使仍未绑定也不再重复派发后台同步。
@@ -755,4 +755,85 @@ async fn maybe_schedule_sync_preserves_last_seen_baseline_during_restoring_grace
         Some(&12_345),
         "restoring_agent 宽限期不得清空已有 last_seen_ts 基线"
     );
+}
+
+#[tokio::test]
+async fn maybe_schedule_sync_unbinds_external_session_when_osc_resets_to_default() {
+    let mut state = AppState::demo();
+    let dir = PathBuf::from("/tmp/lx-osc-reset-test-nonexistent");
+    state.workspaces[0].cwd = Some(dir);
+    let pane_id = state.active_tab().layout.focus();
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::OpenCode,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_pid = Some(4321);
+        pane.terminal.feed(b"\x1b]0;OC | Old Session Task\x07");
+        pane.set_agent_session(
+            AgentKind::OpenCode,
+            Some(crate::app::state::AgentSessionBinding {
+                session_id: "ses_old".into(),
+                title: Some("Old Session Task".into()),
+                manual: false,
+            }),
+        );
+    }
+
+    let mut tracker = AgentSessionTracker::default();
+    let persistence = Persistence::without_database();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    // 第 1 轮：记录具体 OSC 标题 `"OC | Old Session Task"`，不触发解绑。
+    maybe_schedule_sync(&mut tracker, &state, &persistence, &tx, Instant::now());
+    let first = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("first sync")
+        .expect("event");
+    let AppEvent::AgentSessionSynced {
+        generation,
+        updates,
+        last_seen_ts,
+    } = first
+    else {
+        panic!("expected AgentSessionSynced");
+    };
+    record_sync_tracker(&mut tracker, generation, &updates, last_seen_ts);
+    apply_sync_updates(&mut state, updates);
+    assert_eq!(
+        state
+            .pane_anywhere(pane_id)
+            .expect("pane")
+            .bound_session_title(AgentKind::OpenCode),
+        Some("Old Session Task")
+    );
+
+    // 第 2 轮：模拟 `/new`，OSC 回落为默认品牌标题 `"OpenCode"` → 立即触发解绑，标题回退 None (`(no title)`)。
+    state
+        .pane_mut_anywhere(pane_id)
+        .expect("pane")
+        .terminal
+        .feed(b"\x1b]0;OpenCode\x07");
+    maybe_schedule_sync(&mut tracker, &state, &persistence, &tx, Instant::now());
+    let second = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("second sync")
+        .expect("event");
+    let AppEvent::AgentSessionSynced {
+        generation,
+        updates,
+        last_seen_ts,
+    } = second
+    else {
+        panic!("expected AgentSessionSynced");
+    };
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].session_id, None);
+    record_sync_tracker(&mut tracker, generation, &updates, last_seen_ts);
+    apply_sync_updates(&mut state, updates);
+    let pane = state.pane_anywhere(pane_id).expect("pane");
+    assert_eq!(pane.bound_session(AgentKind::OpenCode), None);
+    assert_eq!(pane.bound_session_title(AgentKind::OpenCode), None);
 }

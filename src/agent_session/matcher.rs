@@ -15,6 +15,8 @@ pub struct PaneProbeInput {
     pub pid: Option<u32>,
     pub argv: Vec<String>,
     pub osc_title: Option<String>,
+    /// 本轮前终端 OSC 标题从具体会话标题回落到默认品牌/空标题（如 `/new`、`/clear`）。
+    pub osc_reset_to_default: bool,
     pub is_focused: bool,
     pub is_working: bool,
     /// 自上次后台会话同步以来，是否曾观测到该窗格进入过 `Working` 态（捕获 <1.5s 短轮次，同时屏蔽从未工作过的空闲新窗格）。
@@ -28,11 +30,14 @@ pub struct PaneProbeInput {
 }
 
 /// 匹配器产出的单个窗格绑定更新指令。
+///
+/// `session_id = Some(id)` 表示绑定或刷新会话；`session_id = None` 表示显式解绑当前会话
+/// （例如外部 Agent 执行 `/new` 后 OSC 标题从具体会话名回落为默认品牌标题）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionBindingUpdate {
     pub pane_id: PaneId,
     pub kind: AgentKind,
-    pub session_id: String,
+    pub session_id: Option<String>,
     pub title: Option<String>,
     pub expected_pid: Option<u32>,
     pub mark_argv_consumed: Option<(u32, String)>,
@@ -203,14 +208,18 @@ pub fn match_workspace_sessions(
         {
             claimed_sessions.insert(pid_session.clone());
             resolved_panes.insert(pane.pane_id);
-            let title = lookup_title(sessions, pid_session).or_else(|| pane.current_title.clone());
-            if pane.current_session_id.as_deref() != Some(pid_session.as_str())
-                || (title.is_some() && title != pane.current_title)
-            {
+            let session_changed = pane.current_session_id.as_deref() != Some(pid_session.as_str());
+            // 切换到新会话时严禁继承上一会话的旧标题，兼容新会话尚无 title（返回 None）。
+            let title = if session_changed {
+                lookup_title(sessions, pid_session)
+            } else {
+                lookup_title(sessions, pid_session).or_else(|| pane.current_title.clone())
+            };
+            if session_changed || (title.is_some() && title != pane.current_title) {
                 updates.push(SessionBindingUpdate {
                     pane_id: pane.pane_id,
                     kind: pane.kind,
-                    session_id: pid_session.clone(),
+                    session_id: Some(pid_session.clone()),
                     title,
                     expected_pid: pane.pid,
                     mark_argv_consumed: None,
@@ -229,11 +238,16 @@ pub fn match_workspace_sessions(
             if !already_consumed {
                 claimed_sessions.insert(argv_id.clone());
                 resolved_panes.insert(pane.pane_id);
-                let title = lookup_title(sessions, &argv_id).or_else(|| pane.current_title.clone());
+                let session_changed = pane.current_session_id.as_deref() != Some(argv_id.as_str());
+                let title = if session_changed {
+                    lookup_title(sessions, &argv_id)
+                } else {
+                    lookup_title(sessions, &argv_id).or_else(|| pane.current_title.clone())
+                };
                 updates.push(SessionBindingUpdate {
                     pane_id: pane.pane_id,
                     kind: pane.kind,
-                    session_id: argv_id.clone(),
+                    session_id: Some(argv_id.clone()),
                     title,
                     expected_pid: pane.pid,
                     mark_argv_consumed: Some((pid, argv_id)),
@@ -252,6 +266,19 @@ pub fn match_workspace_sessions(
             .as_deref()
             .and_then(|t| normalize_osc_title(pane.kind, t))
         else {
+            // 外部 Agent 终端标题从具体会话标题回落到默认品牌/空标题（如 `/new`、`/clear`）：
+            // 直接解绑旧会话，使侧栏立即回退 `(no title)`，避免残留旧标题或 `Restart` 拉回旧会话。
+            if pane.osc_reset_to_default && pane.current_session_id.is_some() {
+                resolved_panes.insert(pane.pane_id);
+                updates.push(SessionBindingUpdate {
+                    pane_id: pane.pane_id,
+                    kind: pane.kind,
+                    session_id: None,
+                    title: None,
+                    expected_pid: pane.pid,
+                    mark_argv_consumed: None,
+                });
+            }
             continue;
         };
 
@@ -291,7 +318,7 @@ pub fn match_workspace_sessions(
             updates.push(SessionBindingUpdate {
                 pane_id: pane.pane_id,
                 kind: pane.kind,
-                session_id: matched.id.clone(),
+                session_id: Some(matched.id.clone()),
                 title: matched.title.clone(),
                 expected_pid: pane.pid,
                 mark_argv_consumed: None,
@@ -322,7 +349,7 @@ pub fn match_workspace_sessions(
             updates.push(SessionBindingUpdate {
                 pane_id: pane.pane_id,
                 kind: pane.kind,
-                session_id: sid.clone(),
+                session_id: Some(sid.clone()),
                 title: new_title,
                 expected_pid: pane.pid,
                 mark_argv_consumed: None,
@@ -393,13 +420,13 @@ pub fn match_workspace_sessions(
         || (newest.title.is_some() && newest.title != pane.current_title)
     {
         if let Some(existing) = updates.iter_mut().find(|u| u.pane_id == pane.pane_id) {
-            existing.session_id = newest.id.clone();
+            existing.session_id = Some(newest.id.clone());
             existing.title = newest.title.clone();
         } else {
             updates.push(SessionBindingUpdate {
                 pane_id: pane.pane_id,
                 kind: pane.kind,
-                session_id: newest.id.clone(),
+                session_id: Some(newest.id.clone()),
                 title: newest.title.clone(),
                 expected_pid: pane.pid,
                 mark_argv_consumed: None,
@@ -409,3 +436,6 @@ pub fn match_workspace_sessions(
 
     updates
 }
+
+#[cfg(test)]
+mod tests;

@@ -304,6 +304,7 @@ fn end_to_end_opencode_moved_session_long_title_auto_binds_agent_worktree() {
             pid: Some(777),
             argv: vec!["opencode".into()],
             osc_title: Some("OC | UI input highlight, todo time, and ag…".into()),
+            osc_reset_to_default: false,
             is_focused: true,
             is_working: false,
             was_working_since_sync: false,
@@ -318,13 +319,13 @@ fn end_to_end_opencode_moved_session_long_title_auto_binds_agent_worktree() {
         &mut ts,
     );
     assert_eq!(updates.len(), 1);
-    assert_eq!(updates[0].session_id, "ses_moved");
+    assert_eq!(updates[0].session_id.as_deref(), Some("ses_moved"));
 
     update::sync_pane_agent_session(
         &mut state,
         pane,
         AgentKind::OpenCode,
-        updates[0].session_id.clone(),
+        updates[0].session_id.clone().expect("session_id"),
         updates[0].title.clone(),
     );
 

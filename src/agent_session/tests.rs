@@ -442,6 +442,7 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
         pid: Some(101),
         argv: vec!["opencode".into(), "-s".into(), "ses_alpha".into()],
         osc_title: None,
+        osc_reset_to_default: false,
         is_focused: true,
         is_working: false,
         was_working_since_sync: false,
@@ -458,7 +459,7 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
         &mut last_ts,
     );
     assert_eq!(updates.len(), 1);
-    assert_eq!(updates[0].session_id, "ses_alpha");
+    assert_eq!(updates[0].session_id.as_deref(), Some("ses_alpha"));
     assert_eq!(
         updates[0].mark_argv_consumed,
         Some((101, "ses_alpha".to_string()))
@@ -473,6 +474,7 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
             pid: Some(101),
             argv: vec!["opencode".into(), "-s".into(), "ses_alpha".into()],
             osc_title: Some("OC | Beta review".into()),
+            osc_reset_to_default: false,
             is_focused: true,
             is_working: false,
             was_working_since_sync: false,
@@ -488,6 +490,7 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
             pid: Some(202),
             argv: vec!["opencode".into()],
             osc_title: Some("OC | Alpha task".into()),
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: false,
             was_working_since_sync: false,
@@ -508,12 +511,12 @@ fn matcher_follows_session_switches_without_reverting_to_consumed_argv_or_crossi
     assert!(
         updates2
             .iter()
-            .any(|u| u.pane_id == pane_a && u.session_id == "ses_beta")
+            .any(|u| u.pane_id == pane_a && u.session_id.as_deref() == Some("ses_beta"))
     );
     assert!(
         updates2
             .iter()
-            .any(|u| u.pane_id == pane_b && u.session_id == "ses_alpha")
+            .any(|u| u.pane_id == pane_b && u.session_id.as_deref() == Some("ses_alpha"))
     );
 }
 
@@ -535,6 +538,7 @@ fn matcher_does_not_blindly_bind_old_history_on_cold_start_and_tracks_new_activi
         pid: Some(300),
         argv: vec!["codex".into()],
         osc_title: None,
+        osc_reset_to_default: false,
         is_focused: true,
         is_working: false,
         was_working_since_sync: false,
@@ -577,7 +581,7 @@ fn matcher_does_not_blindly_bind_old_history_on_cold_start_and_tracks_new_activi
         &mut last_ts,
     );
     assert_eq!(updates.len(), 1);
-    assert_eq!(updates[0].session_id, "new-2");
+    assert_eq!(updates[0].session_id.as_deref(), Some("new-2"));
     assert_eq!(last_ts, Some(2000));
 
     // 3. 空目录初始化为 Some(0) 后，用户在该窗格发消息（Working）产生第一条会话（ts=500）立即绑定。
@@ -601,7 +605,7 @@ fn matcher_does_not_blindly_bind_old_history_on_cold_start_and_tracks_new_activi
         &mut empty_ts,
     );
     assert_eq!(first_updates.len(), 1);
-    assert_eq!(first_updates[0].session_id, "old-1");
+    assert_eq!(first_updates[0].session_id.as_deref(), Some("old-1"));
 }
 
 #[test]
@@ -623,6 +627,7 @@ fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title
         pid: Some(10),
         argv: vec!["codex".into()],
         osc_title: None,
+        osc_reset_to_default: false,
         is_focused: true,
         is_working: true,
         was_working_since_sync: true,
@@ -650,6 +655,7 @@ fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title
             pid: Some(10),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: true,
             is_working: true,
             was_working_since_sync: true,
@@ -664,6 +670,7 @@ fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title
             pid: Some(20),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: true,
             was_working_since_sync: true,
@@ -707,6 +714,7 @@ fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title
         pid: Some(30),
         argv: vec!["opencode".into()],
         osc_title: Some("OC | Refactor sidebar".into()),
+        osc_reset_to_default: false,
         is_focused: true,
         is_working: false,
         was_working_since_sync: false,
@@ -723,7 +731,7 @@ fn matcher_protects_manual_binding_freezes_multi_working_and_prefers_exact_title
         &mut ts3,
     );
     assert_eq!(matched.len(), 1);
-    assert_eq!(matched[0].session_id, "ses_exact_older");
+    assert_eq!(matched[0].session_id.as_deref(), Some("ses_exact_older"));
 }
 
 #[test]
@@ -756,6 +764,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             pid: Some(101),
             argv: vec!["opencode".into()],
             osc_title: Some("OC | Bound task".into()),
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: false,
             was_working_since_sync: false,
@@ -770,6 +779,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             pid: Some(102),
             argv: vec!["opencode".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: false,
             was_working_since_sync: false,
@@ -784,6 +794,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             pid: Some(103),
             argv: vec!["opencode".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: false,
             was_working_since_sync: false,
@@ -812,6 +823,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             pid: Some(102),
             argv: vec!["opencode".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: true,
             is_working: false,
             was_working_since_sync: false,
@@ -826,6 +838,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             pid: Some(103),
             argv: vec!["opencode".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: false,
             was_working_since_sync: false,
@@ -854,6 +867,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             pid: Some(102),
             argv: vec!["opencode".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: true,
             is_working: false,
             was_working_since_sync: false,
@@ -868,6 +882,7 @@ fn matcher_level3_handles_zero_or_multiple_focused_idle_panes_without_panicking(
             pid: Some(103),
             argv: vec!["opencode".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: true,
             is_working: false,
             was_working_since_sync: false,
@@ -909,6 +924,7 @@ fn matcher_lx_disables_osc_title_and_level3_heuristics_allowing_only_explicit_ar
         pid: Some(501),
         argv: vec!["lx".into(), "chat".into()],
         osc_title: Some("lx · Analyze project agents".into()),
+        osc_reset_to_default: false,
         is_focused: true,
         is_working: true,
         was_working_since_sync: true,
@@ -956,6 +972,7 @@ fn matcher_lx_disables_osc_title_and_level3_heuristics_allowing_only_explicit_ar
             "ses_lx_active".into(),
         ],
         osc_title: None,
+        osc_reset_to_default: false,
         is_focused: true,
         is_working: false,
         was_working_since_sync: false,
@@ -973,7 +990,7 @@ fn matcher_lx_disables_osc_title_and_level3_heuristics_allowing_only_explicit_ar
     );
     assert_eq!(argv_updates.len(), 1);
     assert_eq!(argv_updates[0].pane_id, pane_argv);
-    assert_eq!(argv_updates[0].session_id, "ses_lx_active");
+    assert_eq!(argv_updates[0].session_id.as_deref(), Some("ses_lx_active"));
     assert_eq!(
         argv_updates[0].mark_argv_consumed,
         Some((502, "ses_lx_active".to_string()))
@@ -1009,6 +1026,7 @@ fn matcher_external_idle_new_pane_never_steals_from_working_or_external_activity
             pid: Some(601),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: true,
             was_working_since_sync: true,
@@ -1023,6 +1041,7 @@ fn matcher_external_idle_new_pane_never_steals_from_working_or_external_activity
             pid: Some(602),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: true,
             is_working: false,
             was_working_since_sync: false,
@@ -1037,7 +1056,7 @@ fn matcher_external_idle_new_pane_never_steals_from_working_or_external_activity
         match_workspace_sessions(&panes, &sessions, &HashMap::new(), &pre_claimed, &mut ts);
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0].pane_id, pane_working);
-    assert_eq!(updates[0].session_id, "codex_new");
+    assert_eq!(updates[0].session_id.as_deref(), Some("codex_new"));
     assert_eq!(ts, Some(2500));
 
     // 场景 4：工作区仅有 1 个刚新建的空闲 OpenCode 窗格，外部终端更新了同目录会话：
@@ -1049,6 +1068,7 @@ fn matcher_external_idle_new_pane_never_steals_from_working_or_external_activity
         pid: Some(603),
         argv: vec!["opencode".into()],
         osc_title: None,
+        osc_reset_to_default: false,
         is_focused: true,
         is_working: false,
         was_working_since_sync: false,
@@ -1099,6 +1119,7 @@ fn matcher_external_short_turn_via_was_working_since_sync_and_pre_claimed_protec
             pid: Some(701),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: false,
             was_working_since_sync: true,
@@ -1113,6 +1134,7 @@ fn matcher_external_short_turn_via_was_working_since_sync_and_pre_claimed_protec
             pid: Some(702),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: true,
             is_working: false,
             was_working_since_sync: false,
@@ -1126,7 +1148,7 @@ fn matcher_external_short_turn_via_was_working_since_sync_and_pre_claimed_protec
         match_workspace_sessions(&panes, &sessions, &HashMap::new(), &HashSet::new(), &mut ts);
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0].pane_id, pane_short);
-    assert_eq!(updates[0].session_id, "ses_short_turn");
+    assert_eq!(updates[0].session_id.as_deref(), Some("ses_short_turn"));
     assert_eq!(ts, Some(2000));
 
     // 场景 5b：两个窗格同时在刚过去周期内工作过（短轮次并发歧义），不得盲绑且推进时间戳。
@@ -1138,6 +1160,7 @@ fn matcher_external_short_turn_via_was_working_since_sync_and_pre_claimed_protec
             pid: Some(701),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: true,
             is_working: false,
             was_working_since_sync: true,
@@ -1152,6 +1175,7 @@ fn matcher_external_short_turn_via_was_working_since_sync_and_pre_claimed_protec
             pid: Some(703),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: false,
             was_working_since_sync: true,
@@ -1187,6 +1211,7 @@ fn matcher_external_short_turn_via_was_working_since_sync_and_pre_claimed_protec
         pid: Some(704),
         argv: vec!["opencode".into()],
         osc_title: Some("OC | Retained exited session".into()),
+        osc_reset_to_default: false,
         is_focused: true,
         is_working: true,
         was_working_since_sync: true,
@@ -1226,6 +1251,7 @@ fn matcher_level3_blocks_when_recent_working_competes_with_current_working() {
             pid: Some(801),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: false,
             was_working_since_sync: true,
@@ -1240,6 +1266,7 @@ fn matcher_level3_blocks_when_recent_working_competes_with_current_working() {
             pid: Some(802),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: true,
             is_working: true,
             was_working_since_sync: true,
@@ -1295,6 +1322,7 @@ fn matcher_refreshes_async_title_for_bound_idle_and_manual_external_panes() {
             pid: Some(901),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: false,
             was_working_since_sync: false,
@@ -1309,6 +1337,7 @@ fn matcher_refreshes_async_title_for_bound_idle_and_manual_external_panes() {
             pid: Some(902),
             argv: vec!["codex".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: false,
             was_working_since_sync: false,
@@ -1323,6 +1352,7 @@ fn matcher_refreshes_async_title_for_bound_idle_and_manual_external_panes() {
             pid: Some(903),
             argv: vec!["lx".into()],
             osc_title: None,
+            osc_reset_to_default: false,
             is_focused: false,
             is_working: false,
             was_working_since_sync: false,
@@ -1337,10 +1367,10 @@ fn matcher_refreshes_async_title_for_bound_idle_and_manual_external_panes() {
         match_workspace_sessions(&panes, &sessions, &HashMap::new(), &HashSet::new(), &mut ts);
     assert_eq!(updates.len(), 2);
     assert_eq!(updates[0].pane_id, pane_idle);
-    assert_eq!(updates[0].session_id, "ses_idle_1");
+    assert_eq!(updates[0].session_id.as_deref(), Some("ses_idle_1"));
     assert_eq!(updates[0].title.as_deref(), Some("Async Generated Title"));
     assert_eq!(updates[1].pane_id, pane_manual);
-    assert_eq!(updates[1].session_id, "ses_manual_2");
+    assert_eq!(updates[1].session_id.as_deref(), Some("ses_manual_2"));
     assert_eq!(updates[1].title.as_deref(), Some("Manual Updated Title"));
 }
 
@@ -1367,6 +1397,7 @@ fn matcher_level2_prefers_available_candidate_over_claimed_exact_match() {
         pid: Some(950),
         argv: vec!["opencode".into()],
         osc_title: Some("OC | Refactor auth".into()),
+        osc_reset_to_default: false,
         is_focused: true,
         is_working: false,
         was_working_since_sync: false,
@@ -1381,7 +1412,10 @@ fn matcher_level2_prefers_available_candidate_over_claimed_exact_match() {
         match_workspace_sessions(&panes, &sessions, &HashMap::new(), &pre_claimed, &mut ts);
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0].pane_id, pane);
-    assert_eq!(updates[0].session_id, "ses_available_prefix");
+    assert_eq!(
+        updates[0].session_id.as_deref(),
+        Some("ses_available_prefix")
+    );
 }
 
 #[test]
@@ -1404,6 +1438,7 @@ fn matcher_level2_matches_opencode_ellipsis_truncated_osc_title() {
             pid: Some(960),
             argv: vec!["opencode".into()],
             osc_title: Some(osc.into()),
+            osc_reset_to_default: false,
             is_focused: true,
             is_working: false,
             was_working_since_sync: false,
@@ -1416,7 +1451,7 @@ fn matcher_level2_matches_opencode_ellipsis_truncated_osc_title() {
         let updates =
             match_workspace_sessions(&panes, &sessions, &HashMap::new(), &HashSet::new(), &mut ts);
         assert_eq!(updates.len(), 1, "expected match for osc title: {osc}");
-        assert_eq!(updates[0].session_id, "ses_long");
+        assert_eq!(updates[0].session_id.as_deref(), Some("ses_long"));
     }
 }
 
@@ -1436,6 +1471,7 @@ fn matcher_level2_respects_literal_db_ellipsis_and_handles_cjk_truncated_osc() {
         pid: Some(961),
         argv: vec!["opencode".into()],
         osc_title: Some("OC | Project setup v2".into()),
+        osc_reset_to_default: false,
         is_focused: true,
         is_working: false,
         was_working_since_sync: false,
@@ -1473,6 +1509,7 @@ fn matcher_level2_respects_literal_db_ellipsis_and_handles_cjk_truncated_osc() {
         pid: Some(962),
         argv: vec!["opencode".into()],
         osc_title: Some("OC | 修复输入框高亮显示…".into()),
+        osc_reset_to_default: false,
         is_focused: true,
         is_working: false,
         was_working_since_sync: false,
@@ -1490,5 +1527,8 @@ fn matcher_level2_respects_literal_db_ellipsis_and_handles_cjk_truncated_osc() {
         &mut ts2,
     );
     assert_eq!(updates2.len(), 1);
-    assert_eq!(updates2[0].session_id, "ses_cjk_exact_prefix");
+    assert_eq!(
+        updates2[0].session_id.as_deref(),
+        Some("ses_cjk_exact_prefix")
+    );
 }

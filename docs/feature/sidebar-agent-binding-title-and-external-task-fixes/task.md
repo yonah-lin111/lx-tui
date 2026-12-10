@@ -23,7 +23,7 @@
 
 ## Task 2：修复外部 CLI Agent 新建会话后侧栏 `title` 残留并兼容无 `title`（Bug 2）
 
-- [ ] **2.1 补齐复现测试**
+- [x] **2.1 补齐复现测试**
   - 文件：`src/agent_session/matcher/tests.rs`、`src/event/agent_session/tests.rs`、`src/app/update/bind_session/tests.rs`
   - 用例：
     1. **Claude Level 1 PID 切换无标题新会话**：`pid_session` 变为新 ID 且 `sessions` 中该 ID 无标题（或未出现），断言 `SessionBindingUpdate.title == None`（绝不继承旧 `current_title`），应用后侧栏 `bound_session_title` 为 `None`（渲染 `(no title)`）。
@@ -31,19 +31,19 @@
     3. **OpenCode / Codex / Claude / Antigravity OSC 回落默认标题**：窗格先有具体 OSC 标题与已绑定会话，随后 OSC 回到默认品牌标题（`"OpenCode"` / `"Codex"` / `"Claude Code"` / `"Antigravity"`）或空串，断言产出 `session_id: None` 解绑指令，应用后 `pane.terminal_agent_session == None`（即使原绑定 `manual == true` 也应解绑）。
     4. **边沿防误触发**：从未有过具体 OSC 标题的窗格（始终为 `"Codex"` 或 `None`）即使已绑定会话，也不触发解绑；`inflight_sync == true` 期间发生的 OSC 回落边沿在下一轮同步时仍会被消费。
     5. **同会话标题更新边界**：`sessions` 中明确找到同 `session_id` 且 `title == None` 时允许清空旧标题；若同 `session_id` 未出现在 `sessions` 列表中（超窗口），不误清旧标题。
-- [ ] **2.2 改造匹配器协议与匹配逻辑**
+- [x] **2.2 改造匹配器协议与匹配逻辑**
   - 文件：`src/agent_session/matcher.rs`
   - `PaneProbeInput` 新增 `pub osc_reset_to_default: bool`。
   - `SessionBindingUpdate.session_id` 改为 `Option<String>`（`None` 表示解绑）。
   - 新增 `lookup_session_title` 区分“命中但无标题”与“未命中”；修复 Level 1 / Level 2 / Level 2.5 / Level 3，支持无标题兼容与 OSC 重置解绑。
-- [ ] **2.3 更新事件层追踪与状态应用**
+- [x] **2.3 更新事件层追踪与状态应用**
   - 文件：`src/event/agent_session.rs`
   - `AgentSessionTracker` 新增 `pending_osc_reset: HashSet<PaneId>`（并在 `clear_pane` / `retain_panes` / `has_pane` 中维护）。
   - `maybe_schedule_sync` 检测 `prev_osc_norm.is_some() && next_osc_norm.is_none()` 边沿写入 `pending_osc_reset`，构建 `PaneProbeInput` 时消费写入 `osc_reset_to_default`。
   - `apply_sync_updates` 按 `Option<String>` 分派 `sync_pane_agent_session` 或 `clear_pane_agent_session_from_sync`。
   - 文件：`src/app/update/bind_session.rs`
   - 调整 `sync_pane_agent_session` 同会话分支支持 `None` 覆写；新增 `clear_pane_agent_session_from_sync` 并在 `src/app/update/mod.rs` 重导出。
-- [ ] **2.4 运行受影响单测**
+- [x] **2.4 运行受影响单测**
   - `cargo test agent_session event::agent_session app::update::bind_session`
 
 ---
