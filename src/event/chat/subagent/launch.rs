@@ -331,6 +331,7 @@ pub(super) fn launch_child_turn(
         closed_without_report: false,
         stopped_by_user: false,
         notify_parent,
+        pending_parent_steers: 0,
         mutation_user_id: mutation_user_id.clone(),
         chat: child_chat,
         workspace: workspace.to_path_buf(),

@@ -66,8 +66,6 @@ pub(crate) struct HistorySource<'a> {
     pub hooks: Option<&'a LxHooksState>,
     /// 撤销面板当前选中的目标（类型 + 稳定 ID；渲染高亮用；无则 None）。
     pub selected_rewind: Option<(RewindTargetKind, &'a str)>,
-    /// 本会话仍有子 agent 在跑：统计行是任务收尾信息，必须等它们全部结束。
-    pub subagents_running: bool,
     /// 是否允许「滚离底部时屏幕外流式合并」。
     ///
     /// 主聊天从 `LxChat` 取视口；子 agent 详情通过 [`HistorySource::with_viewport`]
@@ -115,7 +113,6 @@ impl<'a> From<&'a Lx> for HistorySource<'a> {
                 .selected
                 .as_ref()
                 .map(|target| (target.kind, target.user_message_id.as_str())),
-            subagents_running: lx.agents.runs.iter().any(|run| run.is_running()),
             coalesce_offscreen: true,
             viewport: Some(HistoryViewport {
                 scroll: lx.chat.history_scroll,
@@ -184,7 +181,6 @@ impl<'a> HistorySource<'a> {
             usage_cards: None,
             hooks: None,
             selected_rewind: None,
-            subagents_running: false,
             // 详情区默认不参与离屏合并；滚动路径用 `with_viewport` 显式传入。
             coalesce_offscreen: false,
             viewport: None,

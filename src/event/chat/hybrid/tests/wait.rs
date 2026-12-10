@@ -966,11 +966,13 @@ async fn drain_external_reports_auto_wakes_idle_parent_and_lists_running_sibling
         .map(|p| p.content.as_str())
         .collect();
     assert!(
-        envelope.contains(&format!("<external_agent_report agent_id=\"{fast_id}\"")),
+        envelope.contains(&format!(
+            "<background-result kind=\"external\" id=\"{fast_id}\""
+        )),
         "信封应包含已完成外部代理报告: {envelope}"
     );
     assert!(
-        envelope.contains("Background agents still running:") && envelope.contains(&hold_id),
+        envelope.contains("Background work still running:") && envelope.contains(&hold_id),
         "信封应附带仍在运行的兄弟外部代理清单: {envelope}"
     );
 

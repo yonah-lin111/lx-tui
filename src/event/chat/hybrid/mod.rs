@@ -183,8 +183,16 @@ pub(crate) struct ExternalRunHandle {
     /// 本轮输出/结果是否已被 `hybrid_agent(action="wait")` 交付给主代理。
     /// `spawn`/`send` 置 `false`，`resume` 恢复到 `Idle` 置 `true`，`wait` 结算返回后置 `true`。
     pub(crate) wait_result_delivered: bool,
-    /// 运行中收到的排队追问消息（`send` 默认 `interrupt=false` 时入队，当前轮结束后按 FIFO 自动续跑）。
+    /// 运行中收到的排队追问消息（`send` 默认 `delivery="queue"` 时入队，当前轮结束后按 FIFO 自动续跑）。
     pub(crate) queued_messages: std::collections::VecDeque<String>,
+    /// 运行中收到的工具边界 steer 消息（`send` + `delivery="steer"`）：
+    /// 有在途工具时暂存，待所有在途工具进入终态瞬间立即 `session/cancel` + 续发 `session/prompt`。
+    pub(crate) pending_steers: std::collections::VecDeque<String>,
+    /// 当前轮正在执行、尚未进入终态的 ACP `tool_call_id` 集合（用于判定安全软切换边界）。
+    pub(crate) active_tool_calls: HashSet<String>,
+    /// 两阶段串行切换挂起槽：已发出 `session/cancel`，等待旧 `session/prompt` 返回到
+    /// `handle_turn_finished` 释放 ACP 单 prompt 锁后再发起的新提示词（彻底杜绝 `-32603`）。
+    pub(crate) pending_cancel_replacement: Option<(String, bool)>,
 }
 
 impl ExternalRunHandle {
@@ -199,6 +207,7 @@ impl ExternalRunHandle {
             model: self.model.clone(),
             status: self.status,
             started_at_ms: self.started_at_ms,
+            last_active_at_ms: Some(self.last_active_at_ms),
             completed_at_ms: self.completed_at_ms,
             live_activity: self.live_activity.clone(),
             last_report: self.last_report.clone(),

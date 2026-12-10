@@ -145,6 +145,9 @@ pub(crate) fn handle_stream_event(
             ..
         } => {
             handle.retry_count = 0;
+            if !is_terminal_tool_status(&status) {
+                handle.active_tool_calls.insert(tool_call_id.clone());
+            }
             close_trailing_thought(&mut handle.transcript, now_ms());
             handle.live_activity = Some(clip_activity(&format!("{title} · {status}")));
             handle.transcript.push(ExternalTranscriptItem::ToolCall {
@@ -164,6 +167,12 @@ pub(crate) fn handle_stream_event(
             ..
         } => {
             handle.retry_count = 0;
+            let tool_finished = status.as_deref().is_some_and(is_terminal_tool_status);
+            if tool_finished {
+                handle.active_tool_calls.remove(&tool_call_id);
+            } else if status.is_some() {
+                handle.active_tool_calls.insert(tool_call_id.clone());
+            }
             close_trailing_thought(&mut handle.transcript, now_ms());
             if let Some(ExternalTranscriptItem::ToolCall {
                 title: cur_title,
@@ -203,6 +212,30 @@ pub(crate) fn handle_stream_event(
                     status: fallback_status,
                     output,
                 });
+            }
+            // 工具完成边界：若所有在途工具均已结算且存在待注入 steer，进入两阶段串行软切换：
+            // 只发 `session/cancel` 并挂入 `pending_cancel_replacement`，等旧 `session/prompt`
+            // 返回释放 ACP 单 prompt 锁后再由 `handle_turn_finished` 发起新轮（避免 `-32603`）。
+            if tool_finished
+                && handle.active_tool_calls.is_empty()
+                && !handle.pending_steers.is_empty()
+            {
+                let steered: Vec<String> = handle.pending_steers.drain(..).collect();
+                let steer_raw = steered.join("\n\n");
+                let already_cancelling = handle.pending_cancel_replacement.is_some();
+                if let Some((existing, is_steer)) = handle.pending_cancel_replacement.as_mut() {
+                    existing.push_str("\n\n");
+                    existing.push_str(&steer_raw);
+                    *is_steer = true;
+                } else {
+                    handle.pending_cancel_replacement = Some((steer_raw, true));
+                    handle.transcript.push(ExternalTranscriptItem::Notice {
+                        text: "Applying mid-turn instruction after tool boundary".to_string(),
+                    });
+                }
+                if !already_cancelling {
+                    let _ = handle.client.session_cancel(&handle.acp_session_id);
+                }
             }
         }
         AcpEvent::RetryNotice {
@@ -275,6 +308,14 @@ pub(crate) fn handle_stream_event(
     true
 }
 
+/// 判断 ACP 工具状态字符串是否已进入终态（用于判定安全软切换边界）。
+fn is_terminal_tool_status(status: &str) -> bool {
+    matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "completed" | "failed" | "error" | "cancelled" | "canceled" | "done"
+    )
+}
+
 /// 处理 `session/prompt` 轮次结束事件。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_turn_finished(
@@ -297,7 +338,17 @@ pub(crate) fn handle_turn_finished(
         return false;
     }
 
-    match result {
+    // 两阶段串行软切换：无论旧 `session/prompt` 是返回 `Ok("cancelled")` 还是 `Err("cancelled")`，
+    // 只要存在 `pending_cancel_replacement`，说明旧轮已彻底退出并释放 ACP 单 prompt 锁，
+    // 此时安全发起新提示词，绝不误判为 `Failed`。
+    let replacement_pending = handle.pending_cancel_replacement.is_some();
+    let effective_result = if replacement_pending {
+        Ok("replaced".to_string())
+    } else {
+        result
+    };
+
+    match effective_result {
         Ok(_stop_reason) => {
             let pane_id = handle.parent_pane;
             if handle.waiting_interaction.is_some() {
@@ -309,9 +360,25 @@ pub(crate) fn handle_turn_finished(
                 return false;
             };
             let finished_at = now_ms();
+            handle.active_tool_calls.clear();
             close_trailing_thought(&mut handle.transcript, finished_at);
-            // 若运行中收到排队追问，立即弹出队头续跑下一轮，不提前落回 Idle 也不触发过早唤醒。
-            if let Some(next_message) = handle.queued_messages.pop_front() {
+            // 优先消费两阶段软切换挂起的新提示词，其次未触发软切换的 steer，最后 FIFO 排队追问。
+            let next_message =
+                if let Some((replacement, is_steer)) = handle.pending_cancel_replacement.take() {
+                    let mut steered = vec![replacement];
+                    steered.extend(handle.pending_steers.drain(..));
+                    if is_steer || steered.len() > 1 {
+                        Some(super::lifecycle::format_steer_prompt(&steered))
+                    } else {
+                        steered.into_iter().next()
+                    }
+                } else if !handle.pending_steers.is_empty() {
+                    let steered: Vec<String> = handle.pending_steers.drain(..).collect();
+                    Some(super::lifecycle::format_steer_prompt(&steered))
+                } else {
+                    handle.queued_messages.pop_front()
+                };
+            if let Some(next_message) = next_message {
                 handle.transcript.push(ExternalTranscriptItem::User {
                     text: next_message.clone(),
                 });

@@ -16,6 +16,47 @@ use std::path::Path;
 use crate::app::state::AppState;
 use crate::app::update;
 use crate::chat::process::{ProcessState, ProcessUiEvent};
+use crate::tiling::PaneId;
+
+/// 待向主会话投递的后台 Shell 命令完成汇报。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingShellReport {
+    pub process_id: u64,
+    pub command: String,
+    pub state: String,
+    pub exit_code: Option<i32>,
+    pub duration_ms: Option<i64>,
+    pub output: String,
+    pub completed_at_ms: i64,
+}
+
+/// 响应 `Effect::BackgroundRunningShell`：唤醒目标窗格会话中所有前台阻塞等待的 `exec_command`。
+pub(super) fn background_running_shell(
+    state: &AppState,
+    streams: &super::ChatStreams,
+    pane: PaneId,
+) -> bool {
+    let Some(session_id) = state
+        .pane_anywhere(pane)
+        .and_then(|target| target.lx.chat.session_id.as_deref())
+    else {
+        return false;
+    };
+    let Some(runtime) = streams.runtimes.get(session_id) else {
+        return false;
+    };
+    let moved = runtime.manager().background_foreground_processes();
+    if moved.is_empty() {
+        return false;
+    }
+    tracing::info!(
+        target: "lx::process",
+        session_id = %session_id,
+        moved = ?moved,
+        "moved foreground exec_command process(es) to background via Ctrl+B"
+    );
+    true
+}
 use crate::db::chat::{NewProcess, OutputSnapshot};
 use crate::db::service::Persistence;
 
@@ -92,7 +133,9 @@ pub fn handle_process_event(
         return false;
     };
     let workspace = runtime.manager.owner().workspace.clone();
+    let chat_session_id = runtime.manager.owner().chat_session_id.clone();
     let epoch = runtime.epoch.clone();
+    let claimed_bg_report = terminal && runtime.manager.try_claim_background_report(session_id);
     // 终态同时收敛 `write_stdin` 卡片：它们记的是「当次调用时进程在跑」，
     // 进程结束后必须改成终态，否则 `Send input` 会一直显示 `Running`。
     let terminal_state = terminal.then(|| snapshot.state.clone());
@@ -123,6 +166,46 @@ pub fn handle_process_event(
         );
     }
     if terminal {
+        // 若该 Agent `exec_command` 曾转入后台（显式 `background: true`、超时转后台、或 `Ctrl+B`），
+        // 认领一次完成汇报权并入队，随后安排父会话投递。
+        if claimed_bg_report {
+            let duration_ms = snapshot
+                .ended_at_ms
+                .map(|end| end.saturating_sub(snapshot.started_at_ms).max(0));
+            let state_label = match &snapshot.state {
+                ProcessState::Exited { code: Some(0) } => "completed",
+                ProcessState::Exited { .. } => "completed",
+                ProcessState::TimedOut => "timed_out",
+                ProcessState::Stopped => "cancelled",
+                ProcessState::Interrupted => "interrupted",
+                ProcessState::Failed { .. } => "error",
+                _ => "completed",
+            };
+            let report = super::PendingShellReport {
+                process_id: session_id,
+                command: snapshot.command.clone(),
+                state: state_label.to_string(),
+                exit_code: snapshot.exit_code,
+                duration_ms,
+                output: snapshot.tail.clone(),
+                completed_at_ms: snapshot.ended_at_ms.unwrap_or_else(crate::db::now_ms),
+            };
+            streams
+                .pending_shell_reports
+                .entry(chat_session_id.clone())
+                .or_default()
+                .push(report);
+            let pane_id = state.all_pane_ids().into_iter().find(|&id| {
+                state.pane_anywhere(id).is_some_and(|pane| {
+                    pane.lx.chat.session_id.as_deref() == Some(chat_session_id.as_str())
+                })
+            });
+            if let Some(pane_id) = pane_id {
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::DrainSubagentReports { pane: pane_id });
+            }
+        }
         streams.clear_process_snapshot(session_id);
     }
     changed

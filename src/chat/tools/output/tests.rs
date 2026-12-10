@@ -1056,6 +1056,8 @@ fn process_text_reports_chunk_id_and_wall_time() {
         chunk_id: "a1b2c3".into(),
         sandbox_retry: None,
         wall_time_ms: 1_250,
+        backgrounded: false,
+        background_reason: None,
     }));
     let text = format_for_model(&result);
     assert!(text.contains("chunk_id: a1b2c3"), "text: {text}");
@@ -1275,6 +1277,8 @@ fn process_text_includes_sandbox_approval_summaries() {
             chunk_id: "a1b2c3".into(),
             sandbox_retry: Some(retry),
             wall_time_ms: 5,
+            backgrounded: false,
+            background_reason: None,
         }))
     };
 

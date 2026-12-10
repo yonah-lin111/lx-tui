@@ -1,10 +1,14 @@
 //! Daemon 实时状态到窗格消息、审批/提问与工具视图的纯投影辅助函数。
 
+use std::time::Instant;
+
 use crate::app::state::{
-    AssistantStepView, ChatMessageView, ChatPartView, Pane, RequestKey, ToolCallView, ToolStatus,
+    AppState, AssistantStepView, ChatMessageView, ChatPartView, Pane, RequestKey, RequestState,
+    SlashPanel, ToolCallView, ToolStatus,
 };
+use crate::app::toast::{Toast, ToastKind};
 use crate::chat::events::PartKind;
-use crate::daemon::{AttentionPrompt, LiveToolSnapshot};
+use crate::daemon::{AttentionPrompt, LiveToolSnapshot, LiveTurnSnapshot};
 use crate::tiling::PaneId;
 
 /// 将 Daemon 的 `AttentionPrompt` 投影为本地窗格的审批卡或 `ask` 提问面板（按 `request_id` 去重）。
@@ -96,6 +100,7 @@ pub(super) fn ensure_turn_messages_ordered<'a>(
     messages: &'a mut Vec<ChatMessageView>,
     user_message_id: &str,
     user_text: &str,
+    subagent_report_json: Option<&str>,
     assistant_id: &str,
     assistant_sequence: i64,
     model_label: Option<String>,
@@ -112,13 +117,20 @@ pub(super) fn ensure_turn_messages_ordered<'a>(
             .unwrap_or(1)
     };
     let user_seq = asst_seq.saturating_sub(1);
+    let parsed_reports = subagent_report_json
+        .map(crate::chat::agent::reports_from_json)
+        .unwrap_or_default();
 
     if !user_message_id.is_empty() {
         if let Some(existing_user) = messages.iter_mut().find(|m| m.id == user_message_id) {
             existing_user.sequence = user_seq;
+            if existing_user.reports.is_empty() && !parsed_reports.is_empty() {
+                existing_user.reports = parsed_reports;
+            }
         } else {
-            let user_msg =
+            let mut user_msg =
                 user_message_view(user_message_id.to_string(), user_seq, user_text.to_string());
+            user_msg.reports = parsed_reports;
             if let Some(asst_idx) = messages.iter().position(|m| m.id == assistant_id) {
                 messages.insert(asst_idx, user_msg);
             } else {
@@ -289,4 +301,272 @@ pub(super) fn live_tool_to_view(tool: &LiveToolSnapshot) -> ToolCallView {
         detail: detail.map(Box::new),
         model_output: None,
     }
+}
+
+/// 将 Daemon 返回的 [`LiveTurnSnapshot`] 挂载到指定窗格（用于 `/resume` 切入运行中会话或重连水合）。
+pub fn attach_live_turn_snapshot(
+    state: &mut AppState,
+    pane: PaneId,
+    live: &LiveTurnSnapshot,
+) -> bool {
+    let model_label = live
+        .model
+        .as_ref()
+        .map(|m| state.models.model_display_name(&m.provider, &m.model));
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    if target.lx.chat.session_id.as_deref() != Some(live.session_id.as_str()) {
+        return false;
+    }
+    let key = RequestKey {
+        pane,
+        session: live.session_id.clone(),
+        generation: live.generation,
+    };
+    target.lx.chat.request = RequestState::Streaming {
+        key,
+        assistant_id: live.assistant_message_id.clone(),
+    };
+    target.lx.chat.status.streaming = true;
+    target.lx.chat.turn_started_at_ms = Some(live.started_at_ms);
+    if let Some(context_tokens) = live.context_tokens {
+        target.lx.chat.context_tokens = Some(context_tokens);
+    }
+    if target.lx.chat.session_title.is_none() && !live.title.trim().is_empty() {
+        target.lx.chat.session_title = Some(live.title.clone());
+    }
+
+    // 重连水合：若此前分段已切换，封口仍停在 streaming 态的旧助手消息。
+    for prior in target.lx.chat.messages.iter_mut() {
+        if prior.role == "assistant"
+            && prior.status == "streaming"
+            && prior.id != live.assistant_message_id
+        {
+            close_prior_open_reasoning(&mut prior.steps, i64::MAX, live.started_at_ms);
+            prior.status = "complete".into();
+            prior.error_code = None;
+        }
+    }
+    if live.is_steered && !live.user_message_id.is_empty() {
+        target
+            .lx
+            .chat
+            .mark_steered_user_message(&live.user_message_id);
+    }
+    let msg = ensure_turn_messages_ordered(
+        &mut target.lx.chat.messages,
+        &live.user_message_id,
+        &live.user_text,
+        live.subagent_report_json.as_deref(),
+        &live.assistant_message_id,
+        live.assistant_sequence,
+        model_label,
+    );
+    // 合并而非清空：保护本地已通过 SSE 收到的更长增量，防止迟到旧快照回滚正文/工具。
+    for part in &live.parts {
+        let kind = if part.kind == "reasoning" {
+            PartKind::Reasoning
+        } else {
+            PartKind::Text
+        };
+        if let Some(existing) = msg.steps.iter_mut().find_map(|step| match step {
+            AssistantStepView::Part { position, part: p }
+                if *position == part.position && p.kind == kind =>
+            {
+                Some(p)
+            }
+            _ => None,
+        }) {
+            if part.content.len() >= existing.content.len() {
+                existing.content = part.content.clone();
+            }
+            if existing.started_at_ms.is_none() {
+                existing.started_at_ms = part.started_at_ms;
+            }
+            if part.ended_at_ms.is_some() {
+                existing.ended_at_ms = part.ended_at_ms;
+            }
+            if part.completed_at_ms.is_some() {
+                existing.completed_at_ms = part.completed_at_ms;
+            }
+        } else {
+            msg.steps.push(AssistantStepView::Part {
+                position: part.position,
+                part: ChatPartView {
+                    kind,
+                    content: part.content.clone(),
+                    provider_metadata_json: None,
+                    started_at_ms: part.started_at_ms,
+                    ended_at_ms: part.ended_at_ms,
+                    completed_at_ms: part.completed_at_ms,
+                },
+            });
+        }
+    }
+    for tool in &live.tools {
+        let view = live_tool_to_view(tool);
+        if let Some(existing) = msg.steps.iter_mut().find_map(|step| match step {
+            AssistantStepView::Tool { call, .. } if call.call_id == tool.call_id => Some(call),
+            _ => None,
+        }) {
+            *existing = view;
+        } else {
+            msg.steps.push(AssistantStepView::Tool {
+                position: tool.position,
+                call: view,
+            });
+        }
+    }
+    msg.steps.sort_by_key(AssistantStepView::position);
+    // 投影在途待决审批/提问到当前窗格，确保中途接入的终端可直接协同放行。
+    for (request_id, prompt) in &live.pending_attentions {
+        project_attention_to_pane(
+            target,
+            pane,
+            &live.session_id,
+            live.generation,
+            request_id,
+            prompt,
+        );
+    }
+    crate::app::update::mark_pane_layout_dirty(state, pane);
+    super::super::refresh_lx_status(state, pane);
+    true
+}
+
+/// 同步全局 Daemon 活跃态与本进程流中窗格到所有已打开的 `/resume` 历史面板。
+pub(crate) fn sync_open_history_live_statuses(state: &mut AppState) -> bool {
+    let local_busy = super::super::session::collect_local_busy_sessions(state);
+    let daemon_active = state.daemon.active_sessions.clone();
+    let mut changed = false;
+    for pane in state.all_lx_pane_ids() {
+        if let Some(target) = state.pane_mut_anywhere(pane)
+            && let Some(SlashPanel::History(panel)) = target.lx.slash.as_mut()
+        {
+            changed |= panel.sync_live_statuses(&daemon_active, &local_busy);
+        }
+    }
+    changed
+}
+
+pub(super) fn panes_bound_to_session(state: &AppState, session_id: &str) -> Vec<PaneId> {
+    state
+        .all_lx_pane_ids()
+        .into_iter()
+        .filter(|pane| {
+            state
+                .pane_anywhere(*pane)
+                .is_some_and(|p| p.lx.chat.session_id.as_deref() == Some(session_id))
+        })
+        .collect()
+}
+
+/// 将非侵入式提醒路由到当前活跃 `lx` 窗格的窗格内 toast（遵循 lx toast 归属规范）。
+pub(super) fn show_active_lx_notice(state: &mut AppState, kind: ToastKind, message: String) {
+    let focused_id = state.active_tab().layout.focus();
+    let target_lx = state
+        .pane_anywhere(focused_id)
+        .filter(|p| p.view == crate::app::state::PaneView::Lx)
+        .map(|_| focused_id)
+        .or_else(|| {
+            state.active_tab().layout.pane_ids().into_iter().find(|id| {
+                state
+                    .pane_anywhere(*id)
+                    .is_some_and(|p| p.view == crate::app::state::PaneView::Lx)
+            })
+        });
+    if let Some(pane) = target_lx {
+        crate::app::update::show_lx_toast(
+            state,
+            pane,
+            Toast::new(kind, message, Some(pane), Instant::now()),
+        );
+    } else {
+        let anchor = Some(focused_id);
+        crate::app::update::show_toast_at(
+            state,
+            anchor,
+            Toast::new(kind, message, anchor, Instant::now()),
+        );
+    }
+}
+
+/// 解析本轮用户消息附件：Daemon 透传已准备附件时跳过草稿重解析（允许空文本+附件直接发送），
+/// 本地发送路径则按草稿与 `@` 区间执行准备与模型图片能力校验。
+pub(in crate::app::update::chat) fn resolve_turn_attachments(
+    state: &mut AppState,
+    pane: PaneId,
+    workspace: &std::path::Path,
+    draft: &str,
+    mention_ranges: &[std::ops::Range<usize>],
+    frozen: &crate::app::state::FrozenModel,
+    prebuilt_attachments: Option<Vec<crate::db::chat::MessageAttachmentInput>>,
+) -> Option<Vec<crate::db::chat::MessageAttachmentInput>> {
+    if let Some(prebuilt) = prebuilt_attachments {
+        let has_image = prebuilt
+            .iter()
+            .any(|att| att.kind == crate::db::chat::MessageAttachmentKind::Image);
+        if has_image && !frozen.supports_image_input {
+            let msg = crate::ui::text::chat::image_error_message(
+                &crate::platform::ImagePrepareError::ImageUnsupportedByModel,
+            );
+            super::super::show_lx_hint(
+                state,
+                pane,
+                crate::app::state::InputHintLevel::Warning,
+                msg,
+            );
+            return None;
+        }
+        return Some(prebuilt);
+    }
+
+    let fallback_root = state.workspace_cwd_for_pane(pane);
+    let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
+        .or_else(|| fallback_root.clone())
+        .unwrap_or_else(|| workspace.to_path_buf());
+    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback_and_spans(
+        &reference_root,
+        fallback_root.as_deref().or(Some(workspace)),
+        draft,
+        &[],
+        mention_ranges,
+    ) {
+        Ok(prepared) => prepared,
+        Err(err) => {
+            let msg = crate::ui::text::chat::image_error_message(&err);
+            super::super::show_lx_hint(
+                state,
+                pane,
+                crate::app::state::InputHintLevel::Warning,
+                msg,
+            );
+            return None;
+        }
+    };
+    if !prepared.model_images.is_empty() && !frozen.supports_image_input {
+        let msg = crate::ui::text::chat::image_error_message(
+            &crate::platform::ImagePrepareError::ImageUnsupportedByModel,
+        );
+        super::super::show_lx_hint(state, pane, crate::app::state::InputHintLevel::Warning, msg);
+        return None;
+    }
+    if let Some(notice) = prepared.skill_notices.first() {
+        let message = match notice {
+            crate::chat::prepare::SkillNotice::Truncated { name } => {
+                crate::ui::text::skills::truncated(name)
+            }
+            crate::chat::prepare::SkillNotice::LoadFailed { name, reason } => {
+                crate::ui::text::skills::read_failed(name, reason)
+            }
+        };
+        super::super::show_lx_hint(
+            state,
+            pane,
+            crate::app::state::InputHintLevel::Warning,
+            message,
+        );
+    }
+    Some(prepared.attachments)
 }

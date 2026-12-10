@@ -571,6 +571,10 @@ pub struct LxChat {
     pub pending_steers: Vec<PendingSteer>,
     /// 正常结束后正在提升为下一轮的 pending 条数；`on_turn_committed` 据此消费。
     pub promoting_steers: usize,
+    /// Daemon 模式下已由共享 Daemon 确认接收（`SteerAccepted`）的 `pending_steers` 数量。
+    pub daemon_accepted_steers: usize,
+    /// 与 `pending_steers` 一一对应的客户端/Daemon `steer_id`（用于 `Esc` 精准撤销尚未消费的 steer）。
+    pub daemon_steer_ids: Vec<Option<String>>,
     /// 当前所属项目根目录（用于剥离工具卡片里的当前项目绝对路径前缀）。
     pub project_root: Option<std::path::PathBuf>,
     /// 绑定展示历史里的哪条 assistant 作为流目标（`None` = 当前唯一在途消息）。
@@ -692,6 +696,8 @@ impl LxChat {
             queue: Vec::new(),
             pending_steers: Vec::new(),
             promoting_steers: 0,
+            daemon_accepted_steers: 0,
+            daemon_steer_ids: Vec::new(),
             project_root: None,
             stream_assistant: None,
             session_title: None,
@@ -782,6 +788,8 @@ impl LxChat {
         self.queue.clear();
         self.pending_steers.clear();
         self.promoting_steers = 0;
+        self.daemon_accepted_steers = 0;
+        self.daemon_steer_ids.clear();
         self.expanded_user_messages.clear();
         self.steered_user_messages.clear();
         self.private_user_messages.clear();
@@ -812,14 +820,54 @@ impl LxChat {
                 .any(|message| message.role == "assistant" && message.status == "streaming")
     }
 
-    /// 是否仍有本地命令在途（已提交待 spawn 或消息仍显示运行中）。
+    /// 是否仍有**前台**本地命令在途（已提交待 spawn 或消息仍在前台运行中）。
+    ///
+    /// 被用户按 `Ctrl+B` 移至后台的 `!cmd` 不再阻塞普通聊天输入与自动汇报。
     pub fn has_running_shell(&self) -> bool {
         !self.pending_shells.is_empty()
             || self.messages.iter().any(|message| {
                 message
                     .shell
                     .as_ref()
-                    .is_some_and(UserShellView::is_running)
+                    .is_some_and(UserShellView::is_foreground_running)
+            })
+    }
+
+    /// 将当前所有前台运行中的 `!cmd` 标记为后台，返回被切后台的条数。
+    pub fn background_foreground_user_shells(&mut self) -> usize {
+        let mut count = 0;
+        for message in &mut self.messages {
+            if let Some(shell) = message.shell.as_mut()
+                && shell.is_foreground_running()
+            {
+                shell.backgrounded = true;
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// 当前流式 assistant 消息是否包含正在前台运行的 `exec_command` 工具调用。
+    pub fn has_running_exec_command(&self) -> bool {
+        let RequestState::Streaming { assistant_id, .. } = &self.request else {
+            return false;
+        };
+        self.messages
+            .iter()
+            .rev()
+            .find(|message| message.id == *assistant_id)
+            .is_some_and(|message| {
+                message.steps.iter().any(|step| match step {
+                    crate::app::state::AssistantStepView::Tool { call, .. } => {
+                        call.name == "exec_command"
+                            && matches!(
+                                call.status,
+                                crate::app::state::ToolStatus::Pending
+                                    | crate::app::state::ToolStatus::Running
+                            )
+                    }
+                    _ => false,
+                })
             })
     }
 

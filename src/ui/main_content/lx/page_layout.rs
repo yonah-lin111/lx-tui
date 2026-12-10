@@ -10,11 +10,9 @@ use crate::config::openclaw::OpenClawSettings;
 use crate::ui::text;
 
 use super::openclaw_hit::OpenClawUiContext;
-use super::panels::panel_width;
 use super::{
     BOTTOM_BAR_HEIGHT, ENTRY_GAP, ENTRY_HEIGHT, ENTRY_VGAP, INPUT_MAX_PERCENT, INPUT_MIN_BOX,
-    MARGIN, MIN_INPUT_WIDTH, SECTION_GAP, approval, ask, brand, chat_bar, history, steer_strip,
-    task,
+    MARGIN, MIN_INPUT_WIDTH, SECTION_GAP, ask, brand, chat_bar, history, steer_strip, task,
 };
 
 /// 一段文案的落位；水平居中于 `width`。
@@ -42,7 +40,6 @@ pub(super) struct Layout {
     pub task_output: Option<Rect>,
     /// 后台任务 **item 列表**矩形：仍在输入框原来的位置（替换输入框）；未打开时为 None。
     pub task_list: Option<Rect>,
-    pub panel: Option<Rect>,
     pub entries: Vec<(LxEntry, Rect)>,
     pub horizontal: bool,
     /// 纯 Web 模式（`Lx::web_only`）下居中放置于主入口槽的站点行（含下划线行）。
@@ -70,7 +67,6 @@ impl Layout {
             pending: None,
             task_output: None,
             task_list: None,
-            panel: None,
             entries: Vec::new(),
             horizontal: true,
             web_row: None,
@@ -204,19 +200,6 @@ pub(super) fn layout_with_openclaw(
             out.task_output = Some(Rect::new(input.x, area.y, input.width, height));
         }
         out.task_list = Some(input);
-    }
-
-    let panel_base = stack_top(&out, input);
-    if lx.task.is_none()
-        && !approval::visible(lx)
-        && let Some(panel) = lx.panel.as_ref()
-    {
-        let rows = panel.items().len();
-        let panel_h = u16::try_from(rows).unwrap_or(u16::MAX).saturating_add(6);
-        let panel_w = panel_width(panel, content_w);
-        if panel_base >= area.y + panel_h + SECTION_GAP {
-            out.panel = Some(Rect::new(content_x, panel_base - panel_h, panel_w, panel_h));
-        }
     }
 
     let region_top = area.y;

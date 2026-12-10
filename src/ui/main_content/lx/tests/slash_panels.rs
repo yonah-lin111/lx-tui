@@ -660,54 +660,73 @@ fn history_panel_refilter_renders_first_matching_item_selected() {
 }
 
 #[test]
-fn lx_md_block_panel_renders_square_borders_and_selection_highlight() {
+fn lx_md_block_panel_matches_command_panel_style_full_width_and_mouse_hit() {
     let area = Rect::new(0, 0, 80, 24);
     let mut lx = Lx::new();
     lx.resize(80, 24);
     lx.insert_char('#');
     assert!(lx.panel.is_some(), "输入 # 触发 md 格式面板");
-    let lay = layout(area, &lx);
-    let rect = lay.panel.expect("md panel rect");
-    let mut buf = Buffer::empty(area);
-    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
-    assert_eq!(buf[(rect.x, rect.y)].symbol(), "┌", "md 面板左上角为直角");
+    let input = super::super::input_rect(area, &lx).expect("input rect");
+    let panel = super::super::block_panel_layout(area, &lx).expect("md panel layout");
     assert_eq!(
-        buf[(rect.right() - 1, rect.y)].symbol(),
-        "┐",
-        "md 面板右上角为直角"
+        panel.rect.width, input.width,
+        "md 命令面板宽度必须拉满至输入框全宽"
     );
+    assert_eq!(panel.rect.x, input.x, "md 命令面板左缘对齐输入框");
     assert_eq!(
-        buf[(rect.x, rect.bottom() - 1)].symbol(),
-        "└",
-        "md 面板左下角为直角"
-    );
-    assert_eq!(
-        buf[(rect.right() - 1, rect.bottom() - 1)].symbol(),
-        "┘",
-        "md 面板右下角为直角"
-    );
-    assert_eq!(buf[(rect.x, rect.y)].bg, ratatui::style::Color::Reset);
-    assert_eq!(
-        buf[(rect.x + 2, rect.y + 3)].bg,
-        ratatui::style::Color::Indexed(240),
-        "选中项铺高亮底色"
-    );
-    assert_eq!(
-        buf[(rect.x + 2, rect.y + 4)].bg,
-        ratatui::style::Color::Reset,
-        "非选中项保持透明底色"
-    );
-    assert!(
-        super::super::command_panel_contains(area, &lx, rect.x + 2, rect.y + 1),
-        "md 格式面板矩形纳入 command_panel_contains 防穿透保护"
+        panel.rect.bottom(),
+        input.y,
+        "md 命令面板底边紧贴输入框上沿"
     );
 
-    // 窄宽度下绘制 md 面板：长底栏与预览不得写穿右边框 `│`。
+    let mut buf = Buffer::empty(area);
+    let _ = render(area, &mut buf, &lx, true, None, &mut PaneCache::default());
+    // 无边框样式：无直角四框，顶部为蓝色横线，选中项带 `❯` 标记。
+    let top_rule_y = panel.rect.y;
+    assert_eq!(
+        buf[(panel.rect.x, top_rule_y)].symbol(),
+        "─",
+        "顶部蓝色横线应从面板左缘开始"
+    );
+    assert_eq!(
+        buf[(panel.rect.right() - 1, top_rule_y)].symbol(),
+        "─",
+        "顶部蓝色横线应铺满面板全宽"
+    );
+    let first_row: String = (panel.content.x..panel.content.right())
+        .map(|x| buf[(x, panel.content.y)].symbol())
+        .collect();
+    assert!(
+        first_row.contains('❯') && first_row.contains("Heading 1"),
+        "首项应显示 ❯ 选中标记与 Heading 1：{first_row:?}"
+    );
+    assert!(
+        super::super::command_panel_contains(area, &lx, panel.rect.x + 2, panel.rect.y + 1),
+        "md 格式面板矩形纳入 command_panel_contains 防穿透保护"
+    );
+    assert_eq!(
+        super::super::block_panel_item_at(area, &lx, panel.content.x + 2, panel.content.y),
+        Some(0),
+        "点击首行应命中索引 0"
+    );
+    assert_eq!(
+        super::super::block_panel_item_at(area, &lx, panel.content.x + 2, panel.content.y + 1),
+        Some(1),
+        "点击第二行应命中索引 1"
+    );
+    assert!(lx.panel_set_active(2));
+    assert!(lx.panel_accept());
+    assert_eq!(lx.input, "### ");
+
+    // 窄宽度下绘制 md 面板：宽度依然严格对齐输入框，不溢出边界。
     let narrow = Rect::new(0, 0, 26, 20);
     let mut narrow_lx = Lx::new();
     narrow_lx.resize(26, 20);
     narrow_lx.insert_char('#');
-    let narrow_rect = layout(narrow, &narrow_lx).panel.expect("narrow md panel");
+    let narrow_input = super::super::input_rect(narrow, &narrow_lx).expect("narrow input");
+    let narrow_panel =
+        super::super::block_panel_layout(narrow, &narrow_lx).expect("narrow md panel");
+    assert_eq!(narrow_panel.rect.width, narrow_input.width);
     let mut narrow_buf = Buffer::empty(narrow);
     let _ = render(
         narrow,
@@ -717,13 +736,6 @@ fn lx_md_block_panel_renders_square_borders_and_selection_highlight() {
         None,
         &mut PaneCache::default(),
     );
-    for y in narrow_rect.y + 1..narrow_rect.bottom() - 1 {
-        assert_eq!(
-            narrow_buf[(narrow_rect.right() - 1, y)].symbol(),
-            "│",
-            "第 {y} 行右边框不得被内部文字覆盖"
-        );
-    }
 }
 
 #[test]
@@ -1281,13 +1293,16 @@ fn approval_suppresses_mention_refer_paste_and_markdown_panels() {
         "mention 应被抑制: {m_joined}"
     );
 
-    // 2. Markdown 块面板在审批入队前可见，入队后 layout.panel 与绘制均被抑制。
+    // 2. Markdown 块面板在审批入队前可见，入队后 block_panel_layout 与绘制均被抑制。
     let mut md_lx = Lx::new();
     md_lx.resize(80, 24);
     md_lx.insert_char('#');
-    assert!(layout(area, &md_lx).panel.is_some(), "md block panel armed");
+    assert!(
+        super::super::block_panel_layout(area, &md_lx).is_some(),
+        "md block panel armed"
+    );
     md_lx.approvals.push_back(app_state.clone());
-    assert!(layout(area, &md_lx).panel.is_none());
+    assert!(super::super::block_panel_layout(area, &md_lx).is_none());
     let mut md_buf = Buffer::empty(area);
     let _ = render(
         area,

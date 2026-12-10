@@ -13,6 +13,7 @@ use crate::ui::{style, text};
 
 mod approval;
 mod ask;
+mod block_panel;
 mod input;
 mod mention;
 mod openclaw_hit;
@@ -33,15 +34,14 @@ pub(crate) use approval::{
     item_at as approval_item_at, layout as approval_layout, visible as approval_visible,
 };
 pub(crate) use ask::{ask_editor_cell_at, ask_editor_drag_cell_at, rect as ask_rect};
+pub(crate) use block_panel::{item_at as block_panel_item_at, layout as block_panel_layout};
 pub(crate) use mention::{
     item_at as mention_item_at, layout as mention_layout, tab_at as mention_tab_at,
 };
 pub(crate) use panels::{
     command_panel_contains, input_geom, input_rect, input_scrollbar, paste_item_at, paste_layout,
 };
-use panels::{
-    draw_panel, render_input_scrollbar, render_paste_panel, render_slash_panel_with_openclaw,
-};
+use panels::{render_input_scrollbar, render_paste_panel, render_slash_panel_with_openclaw};
 pub(crate) use refer::{item_at as refer_item_at, layout as refer_layout};
 pub use selection::copy_text;
 #[cfg(test)]
@@ -313,6 +313,7 @@ pub fn render_with_context(
     render_paste_panel(area, buf, lx);
     refer::render(area, buf, lx);
     render_slash_panel_with_openclaw(area, buf, lx, ctx.openclaw);
+    block_panel::render(area, buf, lx);
     approval::render(area, buf, lx);
     // 本页 toast 最后画：盖住历史、输入框与上述所有浮层，但**只在窗格内容区内**。
     // 全局 toast 覆盖层不再承载 lx 反馈（见 `app::state::Lx::toast`）。
@@ -639,9 +640,6 @@ fn build_with_context(
             input::draw_ai_web_prompt_label(&mut grid, input, indicator);
         }
     }
-    if let (Some(rect), Some(panel)) = (lay.panel, lx.panel.as_ref()) {
-        draw_panel(&mut grid, rect, panel);
-    }
     BuiltPage {
         grid,
         cursor,
@@ -778,10 +776,6 @@ fn build_chat(
                 crate::app::state::resolve_ai_web_prompt_indicator(lx, ctx.ai_web_prompts);
             input::draw_ai_web_prompt_label(&mut grid, input, indicator);
         }
-    }
-    // 面板：块命令 / 粘贴 / 提及 / `/` 命令。
-    if let (Some(rect), Some(panel)) = (lay.panel, lx.panel.as_ref()) {
-        draw_panel(&mut grid, rect, panel);
     }
     (grid, cursor, sticky)
 }

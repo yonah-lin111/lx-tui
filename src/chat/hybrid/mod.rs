@@ -136,6 +136,12 @@ pub enum HybridOp {
         message: String,
         interrupt: bool,
     },
+    /// 工具边界软切换注入（`action="send", delivery="steer"`）：无在途工具时立即软切换，
+    /// 有在途工具时等待当前工具完成事件一到即 `session/cancel` + 续发 `session/prompt`。
+    Steer {
+        target: String,
+        message: String,
+    },
     Wait {
         targets: Vec<String>,
         mode: WaitMode,

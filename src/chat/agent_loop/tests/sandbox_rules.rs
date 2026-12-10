@@ -378,6 +378,8 @@ async fn maybe_retry_skips_already_unsandboxed_or_session_approved_commands() {
         chunk_id: "000001".into(),
         wall_time_ms: 5,
         sandbox_retry: None,
+        backgrounded: false,
+        background_reason: None,
     }));
 
     // 已按 Unsandboxed 跑过的命令不得再次弹 retry 审批。
@@ -495,6 +497,8 @@ async fn maybe_retry_skips_write_stdin_even_with_permission_denied() {
         chunk_id: "000001".into(),
         wall_time_ms: 5,
         sandbox_retry: None,
+        backgrounded: false,
+        background_reason: None,
     }));
 
     let out = maybe_retry_on_denial(

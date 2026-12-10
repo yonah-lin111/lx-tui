@@ -36,7 +36,6 @@ fn prompt_documents_subagents_without_codex_conflicts() {
     for needle in [
         "# Subagents",
         "`spawn_agent`",
-        "`wait_agent`",
         "`close_agent`",
         "`explorer`",
         "`executor`",
@@ -45,12 +44,17 @@ fn prompt_documents_subagents_without_codex_conflicts() {
         "`fork_turns`",
         "`trigger_turn: false`",
         "Subagents inherit the session sandbox",
+        "<background-result kind=\"subagent\">",
     ] {
         assert!(
             LX_SYSTEM_PROMPT.contains(needle),
             "提示缺少子 agent 规则 `{needle}`"
         );
     }
+    assert!(
+        !LX_SYSTEM_PROMPT.contains("`wait_agent`"),
+        "系统提示不应再向模型暴露 wait_agent"
+    );
     for forbidden in [
         "wait for them before yielding",
         "only role becomes to coordinate",
@@ -123,9 +127,8 @@ fn prompt_documents_the_ask_tool() {
     assert!(
         LX_SYSTEM_PROMPT.contains("stopped_by_user: true")
             && LX_SYSTEM_PROMPT.contains("status=stopped")
-            && LX_SYSTEM_PROMPT.contains("do not wait again")
             && LX_SYSTEM_PROMPT.contains("do not resume it"),
-        "提示必须约束用户主动停止后的自动恢复与等待语义"
+        "提示必须约束用户主动停止后的自动恢复语义"
     );
     assert!(
         LX_SYSTEM_PROMPT.contains("You can call these tools:")
@@ -464,7 +467,8 @@ fn frozen_snapshot_is_reused_verbatim() {
 fn system_prompt_warns_about_background_jobs() {
     let prompt = system_prompt();
     for needle in [
-        "does not kill a process",
+        "<background-result>",
+        "moves a foreground command to the background",
         "SIGHUP",
         "nohup",
         "setsid",

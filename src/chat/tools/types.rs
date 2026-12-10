@@ -42,13 +42,12 @@ pub fn is_parallel_safe(name: &str) -> bool {
     PARALLEL_SAFE_TOOL_NAMES.contains(&name)
 }
 
-/// 八个 subagent 控制工具（顺序即 `TOOLS` 中的顺序）。
-pub const SUBAGENT_TOOL_NAMES: [&str; 8] = [
+/// 七个 subagent 控制工具（顺序即 `TOOLS` 中的顺序）。
+pub const SUBAGENT_TOOL_NAMES: [&str; 7] = [
     "spawn_agent",
     "send_input",
     "interrupt_agent",
     "resume_agent",
-    "wait_agent",
     "close_agent",
     "list_agents",
     "cancel_agent_input",

@@ -7,9 +7,14 @@
 //! - 捕获全部 `ChatNet` / `AgentHost` 变化并镜像发布到 [`SessionCoordinator`] 与 `EventFeed`，
 //!   包括真实 `position` 的正文/思考增量、工具状态卡片以及 `ApproveSandbox`/`AskUser` 对等仲裁。
 
+mod background;
 mod hybrid_attention;
 mod pane_lifecycle;
 
+use self::background::{
+    handle_background_control, list_session_processes, mirror_all_tools_of_active_message,
+    mirror_background_started_runs, mirror_deltas_after_state_update, sync_session_process_counts,
+};
 use self::pane_lifecycle::cleanup_idle_virtual_panes;
 
 use std::collections::HashMap;
@@ -18,7 +23,7 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 
-use crate::app::state::{AppState, AssistantStepView, LxEntry, ToolCallView, ToolStatus};
+use crate::app::state::{AppState, LxEntry};
 use crate::app::update;
 use crate::db::Database;
 use crate::db::service::Persistence;
@@ -28,7 +33,7 @@ use crate::tiling::PaneId;
 
 use super::{CoordinatorError, SessionCoordinator};
 use crate::daemon::protocol::{
-    AttentionPrompt, AttentionReply, LiveToolSnapshot, StartTurnRequest, StartTurnResponse,
+    AttentionPrompt, AttentionReply, StartTurnRequest, StartTurnResponse,
 };
 
 /// 发往无头执行引擎线程的控制指令。
@@ -40,6 +45,15 @@ pub enum EngineCommand {
     },
     Cancel {
         session_id: String,
+    },
+    BackgroundControl {
+        session_id: String,
+        req: crate::daemon::protocol::BackgroundControlRequest,
+    },
+    ListProcesses {
+        session_id: String,
+        active_process_id: Option<u64>,
+        reply: oneshot::Sender<crate::daemon::protocol::SessionProcessesResponse>,
     },
     Shutdown,
 }
@@ -98,7 +112,9 @@ async fn run_engine_loop(
 
     let root_pane = state.active_tab().layout.focus();
     let mut session_panes: HashMap<String, PaneId> = HashMap::new();
-    let mut steer_rxs: HashMap<String, mpsc::UnboundedReceiver<String>> = HashMap::new();
+    let mut steer_rxs: HashMap<String, mpsc::UnboundedReceiver<super::SteerCommand>> =
+        HashMap::new();
+    let mut last_proc_counts: HashMap<String, usize> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(50));
 
     loop {
@@ -127,6 +143,27 @@ async fn run_engine_loop(
                         .await;
                         let _ = reply.send(res);
                     }
+                    Some(EngineCommand::BackgroundControl { session_id, req }) => {
+                        handle_background_control(
+                            &mut state,
+                            &mut streams,
+                            &mut persistence,
+                            &ev_tx,
+                            &coordinator,
+                            &session_panes,
+                            root_pane,
+                            session_id,
+                            req,
+                        );
+                    }
+                    Some(EngineCommand::ListProcesses {
+                        session_id,
+                        active_process_id,
+                        reply,
+                    }) => {
+                        let resp = list_session_processes(&streams, &session_id, active_process_id);
+                        let _ = reply.send(resp);
+                    }
                 }
             }
             ev = ev_rx.recv() => {
@@ -149,17 +186,55 @@ async fn run_engine_loop(
                 }
             }
             _ = tick.tick() => {
-                // 消费外部终端经 `/api/sessions/:sid/steer` 注入的引导消息。
+                // 消费外部终端经 `/api/sessions/:sid/steer` 注入或撤回的引导消息。
                 let mut pumped_steer = false;
                 for (sid, rx) in steer_rxs.iter_mut() {
-                    while let Ok(text) = rx.try_recv() {
-                        if let Some(&pane) = session_panes.get(sid)
-                            && let Some(target) = state.pane_mut_anywhere(pane)
-                        {
-                            target.lx.clear();
-                            target.lx.insert_str(&text);
-                            update::try_send(&mut state, pane);
-                            pumped_steer = true;
+                    while let Ok(cmd) = rx.try_recv() {
+                        match cmd {
+                            super::SteerCommand::Push { steer_id, text } => {
+                                if let Some(&pane) = session_panes.get(sid)
+                                    && let Some(target) = state.pane_mut_anywhere(pane)
+                                {
+                                    let before = target.lx.chat.pending_steers.len();
+                                    target.lx.clear();
+                                    target.lx.insert_str(&text);
+                                    update::try_send(&mut state, pane);
+                                    if let Some(target) = state.pane_mut_anywhere(pane)
+                                        && target.lx.chat.pending_steers.len() > before
+                                    {
+                                        while target.lx.chat.daemon_steer_ids.len() + 1
+                                            < target.lx.chat.pending_steers.len()
+                                        {
+                                            target.lx.chat.daemon_steer_ids.push(None);
+                                        }
+                                        target.lx.chat.daemon_steer_ids.push(steer_id);
+                                    }
+                                    pumped_steer = true;
+                                }
+                            }
+                            super::SteerCommand::Cancel { steer_id, reply } => {
+                                let cancelled = session_panes
+                                    .get(sid)
+                                    .copied()
+                                    .and_then(|pane| state.pane_mut_anywhere(pane))
+                                    .is_some_and(|target| {
+                                        if let Some(idx) = target
+                                            .lx
+                                            .chat
+                                            .daemon_steer_ids
+                                            .iter()
+                                            .rposition(|id| id.as_deref() == Some(steer_id.as_str()))
+                                            && idx < target.lx.chat.pending_steers.len()
+                                        {
+                                            target.lx.chat.pending_steers.remove(idx);
+                                            target.lx.chat.daemon_steer_ids.remove(idx);
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    });
+                                let _ = reply.send(cancelled);
+                            }
                         }
                     }
                 }
@@ -167,13 +242,31 @@ async fn run_engine_loop(
                     persistence.pump(&mut state);
                 }
                 chat::pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
-                let alive_procs: usize = streams
-                    .runtimes
-                    .sessions()
-                    .iter()
-                    .filter_map(|sid| streams.runtimes.get(sid))
-                    .map(|rt| rt.manager().running_count())
-                    .sum();
+                // 回收连续空闲超过 `EXTERNAL_IDLE_TTL` 的外部 ACP 实例，落库 `completed` 并通知所有终端刷新。
+                let idle_before: Vec<(String, String)> = streams
+                    .hybrid
+                    .runs
+                    .values()
+                    .filter(|h| h.status == crate::chat::hybrid::ExternalAgentStatus::Idle)
+                    .map(|h| (h.parent_session.clone(), h.agent_id.clone()))
+                    .collect();
+                if !idle_before.is_empty()
+                    && chat::hybrid::reap_idle_external_agents(
+                        &mut state,
+                        &mut streams,
+                        &persistence,
+                        std::time::Instant::now(),
+                    )
+                {
+                    persistence.pump(&mut state);
+                    for (parent_sid, agent_id) in idle_before {
+                        if !streams.hybrid.runs.contains_key(&agent_id) {
+                            coordinator.emit_external_agent_updated(&parent_sid, &agent_id);
+                        }
+                    }
+                }
+                let alive_procs =
+                    sync_session_process_counts(&streams, &coordinator, &mut last_proc_counts);
                 let alive_subs = streams.subagents.len()
                     + streams
                         .hybrid
@@ -202,7 +295,7 @@ async fn handle_start_turn(
     ev_tx: &mpsc::UnboundedSender<AppEvent>,
     coordinator: &SessionCoordinator,
     session_panes: &mut HashMap<String, PaneId>,
-    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<String>>,
+    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<super::SteerCommand>>,
     session_id: Option<String>,
     req: StartTurnRequest,
 ) -> Result<StartTurnResponse, CoordinatorError> {
@@ -398,7 +491,7 @@ fn handle_engine_event(
     ev_tx: &mpsc::UnboundedSender<AppEvent>,
     coordinator: &SessionCoordinator,
     session_panes: &mut HashMap<String, PaneId>,
-    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<String>>,
+    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<super::SteerCommand>>,
     root_pane: PaneId,
     event: AppEvent,
 ) {
@@ -449,12 +542,32 @@ fn handle_engine_event(
                     throughput,
                     ..
                 } => {
+                    // 清空无头窗格尚未消费的 pending_steers：由客户端在收到 SessionExecutionSettled 后
+                    // 统一决定升格为下一轮，防止 Daemon 与客户端重复执行同一条竞态 steer。
+                    if let Some(target) = state.pane_mut_anywhere(key.pane) {
+                        target.lx.chat.pending_steers.clear();
+                        target.lx.chat.daemon_steer_ids.clear();
+                        target.lx.chat.daemon_accepted_steers = 0;
+                    }
                     update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
                     persistence.pump(state);
-                    let rev = state
+                    let (rev, cache_read_tokens, duration_ms) = state
                         .pane_anywhere(key.pane)
-                        .map(|p| i64::try_from(p.lx.chat.revision).unwrap_or(0))
-                        .unwrap_or(0);
+                        .map(|p| {
+                            let rev = i64::try_from(p.lx.chat.revision).unwrap_or(0);
+                            let asst =
+                                p.lx.chat
+                                    .messages
+                                    .iter()
+                                    .rev()
+                                    .find(|m| m.role == "assistant");
+                            (
+                                rev,
+                                asst.and_then(|m| m.cache_read_tokens).or(usage.cache_read),
+                                asst.and_then(|m| m.duration_ms),
+                            )
+                        })
+                        .unwrap_or((0, usage.cache_read, None));
                     let (status, stop_reason, error_code) = match reason {
                         crate::chat::events::StopReason::Complete => {
                             ("complete".into(), Some("complete".into()), None)
@@ -466,13 +579,15 @@ fn handle_engine_event(
                             ("failed".into(), None, Some(code))
                         }
                     };
-                    coordinator.settle_run(
+                    coordinator.settle_run_with_stats(
                         &key.session,
                         status,
                         stop_reason,
                         error_code,
                         usage.input,
                         usage.output,
+                        cache_read_tokens,
+                        duration_ms,
                         None,
                         rev,
                     );
@@ -586,6 +701,7 @@ fn handle_engine_event(
                 let hybrid_op_notify = match &other {
                     AgentHostEvent::HybridAgent { key, op, .. } => match op {
                         crate::chat::hybrid::HybridOp::Send { target, .. }
+                        | crate::chat::hybrid::HybridOp::Steer { target, .. }
                         | crate::chat::hybrid::HybridOp::Interrupt { target }
                         | crate::chat::hybrid::HybridOp::Close { target }
                         | crate::chat::hybrid::HybridOp::Resume { target, .. }
@@ -600,9 +716,64 @@ fn handle_engine_event(
                     },
                     _ => None,
                 };
+                let steer_probe = match &other {
+                    AgentHostEvent::SteerInputs { key, .. } => {
+                        let prev_asst = coordinator.active_assistant_id(&key.session);
+                        let prev_pending = state
+                            .pane_anywhere(key.pane)
+                            .map(|p| p.lx.chat.pending_steers.len())
+                            .unwrap_or(0);
+                        Some((key.clone(), prev_asst, prev_pending))
+                    }
+                    _ => None,
+                };
                 let prev_subagent_count = streams.subagents.len();
                 chat::handle_agent_host_event(state, streams, persistence, other);
                 persistence.pump(state);
+                if let Some((key, Some(prev_asst_id), prev_pending)) = steer_probe
+                    && let Some(p) = state.pane_anywhere(key.pane)
+                    && let crate::app::state::RequestState::Streaming {
+                        assistant_id: new_asst_id,
+                        ..
+                    } = &p.lx.chat.request
+                    && *new_asst_id != prev_asst_id
+                {
+                    let user_msg = p.lx.chat.messages.iter().rev().find(|m| m.role == "user");
+                    let user_id = user_msg.map(|m| m.id.clone()).unwrap_or_default();
+                    let user_text = user_msg
+                        .map(|m| {
+                            m.text_parts()
+                                .map(|part| part.content.as_str())
+                                .collect::<String>()
+                        })
+                        .unwrap_or_default();
+                    let subagent_report_json = user_msg
+                        .filter(|m| !m.reports.is_empty())
+                        .map(|m| crate::chat::agent::reports_to_json(&m.reports));
+                    let asst_seq =
+                        p.lx.chat
+                            .messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.id == *new_asst_id)
+                            .map(|m| m.sequence)
+                            .unwrap_or(0);
+                    let consumed_steers =
+                        prev_pending.saturating_sub(p.lx.chat.pending_steers.len());
+                    let is_steered = consumed_steers > 0 && subagent_report_json.is_none();
+                    coordinator.begin_turn_segment(
+                        &key.session,
+                        prev_asst_id,
+                        user_id,
+                        user_text,
+                        subagent_report_json,
+                        is_steered,
+                        new_asst_id.clone(),
+                        asst_seq,
+                        None,
+                        consumed_steers,
+                    );
+                }
                 // 无头引擎没有绘制帧，立即放行 pending begin 让工具进入执行态。
                 let _ = chat::flush_pending_tool_begins(state, streams, persistence);
                 if let Some((parent_sid, agent_id)) = hybrid_op_notify {
@@ -768,229 +939,6 @@ fn handle_engine_event(
             chat::persist_terminal_snapshots(persistence, &workspace, &epoch, &snapshots);
         }
         _ => {}
-    }
-}
-
-/// 在 `update::on_stream_delta` 更新无头 `AppState` 后，按真实 `position` 镜像增量与工具到 Daemon SSE。
-fn mirror_deltas_after_state_update(
-    state: &AppState,
-    key: &crate::app::state::RequestKey,
-    deltas: &[crate::chat::events::ChatDelta],
-    coordinator: &SessionCoordinator,
-) {
-    let Some(pane) = state.pane_anywhere(key.pane) else {
-        return;
-    };
-    let asst = pane
-        .lx
-        .chat
-        .messages
-        .iter()
-        .rev()
-        .find(|m| m.role == "assistant");
-    for delta in deltas {
-        match delta {
-            crate::chat::events::ChatDelta::Part(part) => {
-                // 正文开始时 `on_stream_delta` 会隐式关闭前面的开放思考块：同步补发完成时刻，
-                // 避免另一终端的 `○ Thinking` 一直停在空心运行态。
-                if part.kind == crate::chat::events::PartKind::Text
-                    && let Some(m) = asst
-                {
-                    mirror_closed_reasoning_parts(&key.session, m, coordinator);
-                }
-                let pos = asst
-                    .and_then(|m| {
-                        m.steps.iter().rev().find_map(|s| match s {
-                            AssistantStepView::Part { position, part: p }
-                                if p.kind == part.kind =>
-                            {
-                                Some(*position)
-                            }
-                            _ => None,
-                        })
-                    })
-                    .unwrap_or(0);
-                coordinator.apply_part_delta(
-                    &key.session,
-                    pos,
-                    part.kind.as_str(),
-                    part.text.clone(),
-                    None,
-                );
-            }
-            crate::chat::events::ChatDelta::ReasoningEnded { .. } => {
-                if let Some(m) = asst {
-                    mirror_closed_reasoning_parts(&key.session, m, coordinator);
-                }
-            }
-            crate::chat::events::ChatDelta::ToolInputStarted { .. }
-            | crate::chat::events::ChatDelta::ToolInputEnded { .. } => {
-                if let Some(m) = asst {
-                    mirror_closed_reasoning_parts(&key.session, m, coordinator);
-                }
-                mirror_all_tools_of_active_message(state, key, coordinator);
-            }
-            crate::chat::events::ChatDelta::Usage(usage) => {
-                if let Some(ctx_tokens) = pane.lx.chat.context_tokens {
-                    coordinator.emit_context_usage(&key.session, ctx_tokens);
-                }
-                if let Some(out) = usage.output.and_then(|v| u64::try_from(v).ok()) {
-                    coordinator.apply_phase(
-                        &key.session,
-                        crate::ui::text::chat::LOADING_LABEL.to_string(),
-                        out,
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn mirror_closed_reasoning_parts(
-    session_id: &str,
-    asst: &crate::app::state::ChatMessageView,
-    coordinator: &SessionCoordinator,
-) {
-    let existing = coordinator.session_snapshot(session_id).live;
-    for step in &asst.steps {
-        if let AssistantStepView::Part { position, part } = step
-            && part.kind == crate::chat::events::PartKind::Reasoning
-            && let Some(completed_at) = part.completed_at_ms
-        {
-            let already_closed = existing.as_ref().is_some_and(|live| {
-                live.parts.iter().any(|p| {
-                    p.position == *position && p.kind == "reasoning" && p.completed_at_ms.is_some()
-                })
-            });
-            if !already_closed {
-                coordinator.apply_part_delta(
-                    session_id,
-                    *position,
-                    "reasoning",
-                    String::new(),
-                    Some(completed_at),
-                );
-            }
-        }
-    }
-}
-
-fn mirror_all_tools_of_active_message(
-    state: &AppState,
-    key: &crate::app::state::RequestKey,
-    coordinator: &SessionCoordinator,
-) {
-    let Some(pane) = state.pane_anywhere(key.pane) else {
-        return;
-    };
-    let Some(asst) = pane
-        .lx
-        .chat
-        .messages
-        .iter()
-        .rev()
-        .find(|m| m.role == "assistant")
-    else {
-        return;
-    };
-    for step in &asst.steps {
-        if let AssistantStepView::Tool { call, .. } = step {
-            coordinator.apply_tool_update(&key.session, tool_view_to_live(call));
-        }
-    }
-}
-
-fn tool_view_to_live(call: &ToolCallView) -> LiveToolSnapshot {
-    let status = match call.status {
-        ToolStatus::InputStreaming => "input_streaming",
-        ToolStatus::Pending => "pending",
-        ToolStatus::Running => "running",
-        ToolStatus::Completed => "completed",
-        ToolStatus::Failed => "failed",
-        ToolStatus::Cancelled => "cancelled",
-        ToolStatus::Interrupted => "interrupted",
-    };
-    LiveToolSnapshot {
-        call_id: call.call_id.clone(),
-        name: call.name.clone(),
-        position: call.position,
-        arguments_json: call.arguments_json.clone(),
-        status: status.to_string(),
-        summary_json: None,
-        error: call.error.clone(),
-        result_json: call.result_json.clone(),
-    }
-}
-
-/// 当子代理或外部代理汇报自动唤醒了某个无头会话时，将其登记进 `SessionCoordinator` 以便广播 SSE。
-fn mirror_background_started_runs(
-    state: &AppState,
-    coordinator: &SessionCoordinator,
-    session_panes: &HashMap<String, PaneId>,
-    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<String>>,
-) {
-    for (sid, &pane) in session_panes {
-        if coordinator.has_active_run(sid) {
-            continue;
-        }
-        let Some(p) = state.pane_anywhere(pane) else {
-            continue;
-        };
-        let crate::app::state::RequestState::Streaming { assistant_id, .. } = &p.lx.chat.request
-        else {
-            continue;
-        };
-        let user_msg = p.lx.chat.messages.iter().rev().find(|m| m.role == "user");
-        let user_id = user_msg.map(|m| m.id.clone()).unwrap_or_default();
-        let user_text = user_msg
-            .map(|m| {
-                m.text_parts()
-                    .map(|part| part.content.as_str())
-                    .collect::<String>()
-            })
-            .unwrap_or_default();
-        let asst_seq =
-            p.lx.chat
-                .messages
-                .iter()
-                .rev()
-                .find(|m| m.id == *assistant_id)
-                .map(|m| m.sequence)
-                .unwrap_or(0);
-        let title =
-            p.lx.chat
-                .session_title
-                .clone()
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| "Session".to_string());
-        let workspace = state
-            .workspace_cwd_for_pane(pane)
-            .or_else(|| p.lx.chat.project_root.clone())
-            .unwrap_or_default();
-        let env = crate::daemon::protocol::ClientTurnEnv {
-            workspace: workspace.clone(),
-            cwd: workspace.clone(),
-            ..Default::default()
-        };
-        let model = state.models.settings.default_model.clone();
-        if let Ok((_, _cancel_rx, steer_rx)) = coordinator.begin_run(
-            sid.clone(),
-            workspace.to_string_lossy().into_owned(),
-            title,
-            user_id,
-            user_text,
-            assistant_id.clone(),
-            asst_seq,
-            model,
-            p.lx.chat
-                .turn_started_at_ms
-                .unwrap_or_else(crate::db::now_ms),
-            env,
-            false,
-        ) {
-            steer_rxs.insert(sid.clone(), steer_rx);
-        }
     }
 }
 

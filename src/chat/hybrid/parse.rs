@@ -5,29 +5,20 @@
 
 use serde_json::{Map, Value};
 
-use crate::chat::agent::WaitMode;
-
-use super::{
-    DEFAULT_EXTERNAL_WAIT_TIMEOUT_MS, HybridOp, MAX_EXTERNAL_TASK_CHARS, MAX_EXTERNAL_TITLE_CHARS,
-    MAX_EXTERNAL_WAIT_TARGETS, MAX_EXTERNAL_WAIT_TIMEOUT_MS,
-};
-
-/// 最小可接受的等待超时毫秒数（与 schema `minimum: 1000` 一致）。
-const MIN_EXTERNAL_WAIT_TIMEOUT_MS: u64 = 1_000;
+use super::{HybridOp, MAX_EXTERNAL_TASK_CHARS, MAX_EXTERNAL_TITLE_CHARS};
 
 /// Schema 允许的全部顶层字段名。
 const ALL_FIELDS: &[&str] = &[
     "action",
     "agent",
     "target",
-    "targets",
     "title",
     "task",
     "message",
+    "delivery",
+    "interrupt",
     "model",
     "cwd",
-    "wait_for",
-    "timeout_ms",
 ];
 
 /// 解析并严格校验 `hybrid_agent` 工具参数 JSON。
@@ -36,17 +27,26 @@ pub fn parse_hybrid_op(args: &Value) -> Result<HybridOp, String> {
         .as_object()
         .ok_or_else(|| "`hybrid_agent` arguments must be a JSON object".to_string())?;
 
+    let action = required_trimmed_str(object, "action", 32)?;
+    if action == "wait" {
+        return Err(
+            "`hybrid_agent(action=\"wait\")` is no longer available: external agents always run \
+             in the background and deliver `<background-result kind=\"external\">` notifications \
+             automatically when they finish. Continue non-overlapping work or end your response \
+             instead of waiting."
+                .to_string(),
+        );
+    }
+
     for key in object.keys() {
         if !ALL_FIELDS.contains(&key.as_str()) {
             return Err(format!("unknown field `{key}` in `hybrid_agent` arguments"));
         }
     }
 
-    let action = required_trimmed_str(object, "action", 32)?;
     match action.as_str() {
         "spawn" => parse_spawn(object),
         "send" => parse_send(object),
-        "wait" => parse_wait(object),
         "interrupt" => {
             parse_target_action(object, "interrupt").map(|target| HybridOp::Interrupt { target })
         }
@@ -55,7 +55,7 @@ pub fn parse_hybrid_op(args: &Value) -> Result<HybridOp, String> {
         "set_model" => parse_set_model(object),
         "list" => parse_list(object),
         other => Err(format!(
-            "unknown `action` `{other}`; expected one of: spawn, send, wait, interrupt, resume, close, set_model, list"
+            "unknown `action` `{other}`; expected one of: spawn, send, interrupt, resume, close, set_model, list"
         )),
     }
 }
@@ -92,42 +92,55 @@ fn parse_send(object: &Map<String, Value>) -> Result<HybridOp, String> {
     reject_disallowed(
         object,
         "send",
-        &["action", "target", "message", "interrupt"],
+        &["action", "target", "message", "delivery", "interrupt"],
     )?;
 
     let target = required_trimmed_str(object, "target", 128)?;
     let message = required_text(object, "message", MAX_EXTERNAL_TASK_CHARS)?;
-    let interrupt = match object.get("interrupt") {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
+    let delivery = match object.get("delivery") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => match text.as_str() {
+            "steer" | "queue" | "interrupt" => Some(text.as_str()),
+            _ => {
+                return Err("`delivery` must be \"steer\", \"queue\", or \"interrupt\"".to_string());
+            }
+        },
+        Some(_) => {
+            return Err("`delivery` must be \"steer\", \"queue\", or \"interrupt\"".to_string());
+        }
+    };
+    let interrupt_flag = match object.get("interrupt") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(flag)) => Some(*flag),
         Some(_) => return Err("`interrupt` must be a boolean".to_string()),
     };
-    Ok(HybridOp::Send {
-        target,
-        message,
-        interrupt,
-    })
-}
-
-fn parse_wait(object: &Map<String, Value>) -> Result<HybridOp, String> {
-    if has_non_null(object, "target") && !has_non_null(object, "targets") {
-        return Err("`wait` takes `targets` (an array of agent IDs), not `target`".to_string());
+    match (delivery, interrupt_flag) {
+        (Some("steer"), Some(true)) => {
+            Err("cannot combine `delivery: \"steer\"` with `interrupt: true`".to_string())
+        }
+        (Some("queue"), Some(true)) => {
+            Err("cannot combine `delivery: \"queue\"` with `interrupt: true`".to_string())
+        }
+        (Some("interrupt"), Some(false)) => {
+            Err("cannot combine `delivery: \"interrupt\"` with `interrupt: false`".to_string())
+        }
+        (Some("steer"), _) => Ok(HybridOp::Steer { target, message }),
+        (Some("interrupt"), _) => Ok(HybridOp::Send {
+            target,
+            message,
+            interrupt: true,
+        }),
+        (Some(_), _) => Ok(HybridOp::Send {
+            target,
+            message,
+            interrupt: false,
+        }),
+        (None, flag) => Ok(HybridOp::Send {
+            target,
+            message,
+            interrupt: flag.unwrap_or(false),
+        }),
     }
-    reject_disallowed(
-        object,
-        "wait",
-        &["action", "targets", "wait_for", "timeout_ms"],
-    )?;
-
-    let targets = parse_targets(object.get("targets"))?;
-    let mode = parse_wait_mode(object.get("wait_for"))?;
-    let timeout_ms = parse_timeout_ms(object.get("timeout_ms"))?;
-
-    Ok(HybridOp::Wait {
-        targets,
-        mode,
-        timeout_ms,
-    })
 }
 
 fn parse_target_action(object: &Map<String, Value>, action: &str) -> Result<String, String> {
@@ -146,68 +159,6 @@ fn parse_set_model(object: &Map<String, Value>) -> Result<HybridOp, String> {
 fn parse_list(object: &Map<String, Value>) -> Result<HybridOp, String> {
     reject_disallowed(object, "list", &["action"])?;
     Ok(HybridOp::List)
-}
-
-fn parse_targets(value: Option<&Value>) -> Result<Vec<String>, String> {
-    let Some(value) = value.filter(|v| !v.is_null()) else {
-        return Ok(Vec::new());
-    };
-    let arr = value
-        .as_array()
-        .ok_or_else(|| "`targets` must be an array of external agent IDs".to_string())?;
-    if arr.len() > MAX_EXTERNAL_WAIT_TARGETS {
-        return Err(format!(
-            "`targets` must contain at most {MAX_EXTERNAL_WAIT_TARGETS} agent IDs"
-        ));
-    }
-    let mut parsed = Vec::with_capacity(arr.len());
-    for item in arr {
-        let raw = item
-            .as_str()
-            .ok_or_else(|| "`targets` must contain only strings".to_string())?;
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Err("`targets` must not contain empty IDs".to_string());
-        }
-        if trimmed.chars().count() > 128 {
-            return Err("each entry in `targets` must be at most 128 characters".to_string());
-        }
-        if !parsed.iter().any(|existing: &String| existing == trimmed) {
-            parsed.push(trimmed.to_string());
-        }
-    }
-    Ok(parsed)
-}
-
-fn parse_wait_mode(value: Option<&Value>) -> Result<WaitMode, String> {
-    let Some(value) = value.filter(|v| !v.is_null()) else {
-        return Ok(WaitMode::All);
-    };
-    let text = value
-        .as_str()
-        .ok_or_else(|| "`wait_for` must be \"all\" or \"any\"".to_string())?;
-    match text {
-        "all" => Ok(WaitMode::All),
-        "any" => Ok(WaitMode::Any),
-        _ => Err("`wait_for` must be \"all\" or \"any\"".to_string()),
-    }
-}
-
-fn parse_timeout_ms(value: Option<&Value>) -> Result<u64, String> {
-    let Some(value) = value.filter(|v| !v.is_null()) else {
-        return Ok(DEFAULT_EXTERNAL_WAIT_TIMEOUT_MS);
-    };
-    if let Some(u) = value.as_u64() {
-        return Ok(u.clamp(MIN_EXTERNAL_WAIT_TIMEOUT_MS, MAX_EXTERNAL_WAIT_TIMEOUT_MS));
-    }
-    if let Some(i) = value.as_i64() {
-        let clamped = i.clamp(
-            MIN_EXTERNAL_WAIT_TIMEOUT_MS as i64,
-            MAX_EXTERNAL_WAIT_TIMEOUT_MS as i64,
-        );
-        return Ok(clamped as u64);
-    }
-    Err("`timeout_ms` must be an integer".to_string())
 }
 
 fn has_non_null(object: &Map<String, Value>, key: &str) -> bool {

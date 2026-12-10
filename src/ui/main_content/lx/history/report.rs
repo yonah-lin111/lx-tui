@@ -51,8 +51,15 @@ fn verb_style(status: &str) -> ratatui::style::Style {
     }
 }
 
-/// `Turing [explorer] · title`（无昵称时回退 `explorer · title`，不显示 task 提示词）。
+/// `Turing [explorer] · title`（shell 汇报渲染为 `shell · <command>`；无昵称时回退 `explorer · title`）。
 fn agent_line(report: &SubagentReportView) -> String {
+    if report.background_kind() == crate::chat::background_result::BackgroundResultKind::Shell {
+        return if report.title.is_empty() {
+            "shell".to_string()
+        } else {
+            format!("shell{}{}", text::agent::SPAWN_ROLE_SEP, report.title)
+        };
+    }
     let identity =
         crate::chat::agent::format_agent_identity(report.nickname.as_deref(), report.role.as_str());
     if report.title.is_empty() {
@@ -188,15 +195,18 @@ pub(super) fn measure(
 /// 标题行分段：方块 + 动词 + 状态（宽度不够时省略状态）。
 fn header_segments(report: &SubagentReportView, width: u16) -> Vec<Segment> {
     let mark = report_mark(&report.status);
+    let verb = match report.background_kind() {
+        crate::chat::background_result::BackgroundResultKind::Shell => {
+            text::agent::VERB_TOOL_SHELL_REPORT
+        }
+        _ => text::agent::VERB_TOOL_SUBAGENT_REPORT,
+    };
     let mut header = vec![
         Segment::new(
             mark.segment(StepKind::Report, 0, false),
             mark.style(StepKind::Report, false),
         ),
-        Segment::new(
-            format!("{} ", text::agent::VERB_TOOL_SUBAGENT_REPORT),
-            verb_style(&report.status),
-        ),
+        Segment::new(format!("{verb} "), verb_style(&report.status)),
     ];
     let status = format!("{}{}", text::LX_CHAT_TOOL_STATUS_SEP, report.status);
     let status_segment = Segment::new(status, style::agent_step_detail());
@@ -484,5 +494,26 @@ mod tests {
             style::md_read_inline_code().patch(style::muted()),
             "行内代码保留语法色并叠加 dim"
         );
+    }
+
+    #[test]
+    fn shell_report_renders_shell_verb_and_command_line() {
+        let report = SubagentReportView::shell_report(
+            42,
+            "cargo test (exit 0)".into(),
+            "completed".into(),
+            Some(1200),
+            "test result: ok.".into(),
+            1,
+        );
+        let header: String = header_segments(&report, 60)
+            .into_iter()
+            .map(|seg| seg.text)
+            .collect();
+        assert!(
+            header.contains(text::agent::VERB_TOOL_SHELL_REPORT),
+            "{header}"
+        );
+        assert_eq!(agent_line(&report), "shell · cargo test (exit 0)");
     }
 }

@@ -173,7 +173,6 @@ fn hybrid_schema_is_strict_and_all_english() {
         json!([
             "spawn",
             "send",
-            "wait",
             "interrupt",
             "resume",
             "close",
@@ -181,18 +180,12 @@ fn hybrid_schema_is_strict_and_all_english() {
             "list"
         ])
     );
-    assert_eq!(props["targets"]["maxItems"], MAX_EXTERNAL_WAIT_TARGETS);
+    assert!(!props.contains_key("targets"));
     assert_eq!(props["title"]["maxLength"], MAX_EXTERNAL_TITLE_CHARS);
     assert_eq!(props["task"]["maxLength"], MAX_EXTERNAL_TASK_CHARS);
     assert_eq!(props["message"]["maxLength"], MAX_EXTERNAL_TASK_CHARS);
-    assert_eq!(props["wait_for"]["enum"], json!(["all", "any"]));
-    assert_eq!(props["wait_for"]["default"], "all");
-    assert_eq!(props["timeout_ms"]["minimum"], 1000);
-    assert_eq!(props["timeout_ms"]["maximum"], MAX_EXTERNAL_WAIT_TIMEOUT_MS);
-    assert_eq!(
-        props["timeout_ms"]["default"],
-        DEFAULT_EXTERNAL_WAIT_TIMEOUT_MS
-    );
+    assert!(!props.contains_key("wait_for"));
+    assert!(!props.contains_key("timeout_ms"));
 
     for (key, prop) in props {
         let desc = prop["description"]
@@ -379,53 +372,10 @@ fn parse_hybrid_op_accepts_all_actions() {
         })
     );
 
-    assert_eq!(
-        parse_hybrid_op(&json!({ "action": "wait" })),
-        Ok(HybridOp::Wait {
-            targets: vec![],
-            mode: WaitMode::All,
-            timeout_ms: DEFAULT_EXTERNAL_WAIT_TIMEOUT_MS,
-        })
-    );
-
-    assert_eq!(
-        parse_hybrid_op(&json!({
-            "action": "wait",
-            "targets": ["ext_1", " ext_2 ", "ext_1"],
-            "wait_for": "any",
-            "timeout_ms": 500
-        })),
-        Ok(HybridOp::Wait {
-            targets: vec!["ext_1".into(), "ext_2".into()],
-            mode: WaitMode::Any,
-            timeout_ms: 1_000,
-        })
-    );
-
-    assert_eq!(
-        parse_hybrid_op(&json!({
-            "action": "wait",
-            "targets": [],
-            "timeout_ms": MAX_EXTERNAL_WAIT_TIMEOUT_MS + 9_999
-        })),
-        Ok(HybridOp::Wait {
-            targets: vec![],
-            mode: WaitMode::All,
-            timeout_ms: MAX_EXTERNAL_WAIT_TIMEOUT_MS,
-        })
-    );
-
-    assert_eq!(
-        parse_hybrid_op(&json!({
-            "action": "wait",
-            "timeout_ms": -100
-        })),
-        Ok(HybridOp::Wait {
-            targets: vec![],
-            mode: WaitMode::All,
-            timeout_ms: 1_000,
-        })
-    );
+    let wait_err =
+        parse_hybrid_op(&json!({ "action": "wait" })).expect_err("wait action must be rejected");
+    assert!(wait_err.contains("no longer available"));
+    assert!(wait_err.contains("<background-result kind=\"external\">"));
 
     assert_eq!(
         parse_hybrid_op(&json!({ "action": "interrupt", "target": "ext_1" })),
@@ -548,7 +498,7 @@ fn parse_hybrid_op_rejects_invalid_cases_with_english_errors() {
 
     let wait_target_err = parse_hybrid_op(&json!({ "action": "wait", "target": "ext_1" }))
         .expect_err("wait with target must fail");
-    assert!(wait_target_err.contains("targets"));
+    assert!(wait_target_err.contains("no longer available"));
 }
 
 #[test]

@@ -385,6 +385,22 @@ pub enum Effect {
     },
     /// 父轮次结束后尝试把未投递报告合并成自动轮；用户输入优先。
     DrainSubagentReports { pane: crate::tiling::PaneId },
+    /// 用户按下 `Ctrl+B`：将指定 lx 窗格内正在前台等待的 Agent `exec_command` 移至后台（不杀进程）。
+    BackgroundRunningShell { pane: crate::tiling::PaneId },
+    /// Daemon 模式下把流中用户 steer 经 `POST /api/sessions/:id/steer` 转发给共享 Daemon。
+    SubmitDaemonSteer {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        steer_id: String,
+        text: String,
+    },
+    /// Daemon 模式下 `Esc` 撤回已提交的 steer（`DELETE /api/sessions/:id/steer/:steer_id`）。
+    CancelDaemonSteer {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        steer_id: String,
+        recalled_text: String,
+    },
     /// Agents 面板 `/report`：对空闲子 agent 做一次独立总结（不落消息），正文填入主输入框。
     SendSubagentReport {
         pane: crate::tiling::PaneId,

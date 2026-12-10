@@ -26,6 +26,8 @@ pub struct LiveTurnBuffer {
     pub assistant_sequence: i64,
     pub user_message_id: String,
     pub user_text: String,
+    pub subagent_report_json: Option<String>,
+    pub is_steered: bool,
     pub model: Option<ModelSelection>,
     pub started_at_ms: i64,
     pub phase_label: String,
@@ -60,6 +62,8 @@ impl LiveTurnBuffer {
             assistant_sequence,
             user_message_id,
             user_text,
+            subagent_report_json: None,
+            is_steered: false,
             model,
             started_at_ms,
             phase_label: crate::ui::text::chat::LOADING_LABEL.to_string(),
@@ -166,6 +170,31 @@ impl LiveTurnBuffer {
         }
     }
 
+    /// 流中 steer / 后台汇报分段切换：将当前内存投影轮转到新的 user + assistant 片段，清空旧片段的 parts/tools。
+    #[allow(clippy::too_many_arguments)]
+    pub fn rotate_segment(
+        &mut self,
+        user_message_id: String,
+        user_text: String,
+        subagent_report_json: Option<String>,
+        is_steered: bool,
+        assistant_message_id: String,
+        assistant_sequence: i64,
+        model: Option<ModelSelection>,
+    ) {
+        self.user_message_id = user_message_id;
+        self.user_text = user_text;
+        self.subagent_report_json = subagent_report_json;
+        self.is_steered = is_steered;
+        self.assistant_message_id = assistant_message_id;
+        self.assistant_sequence = assistant_sequence;
+        if model.is_some() {
+            self.model = model;
+        }
+        self.parts.clear();
+        self.tools.clear();
+    }
+
     /// 导出供中途挂载终端完整水合的内存快照。
     pub fn to_snapshot(&self) -> LiveTurnSnapshot {
         LiveTurnSnapshot {
@@ -176,6 +205,8 @@ impl LiveTurnBuffer {
             assistant_sequence: self.assistant_sequence,
             user_message_id: self.user_message_id.clone(),
             user_text: self.user_text.clone(),
+            subagent_report_json: self.subagent_report_json.clone(),
+            is_steered: self.is_steered,
             title: self.title.clone(),
             model: self.model.clone(),
             started_at_ms: self.started_at_ms,

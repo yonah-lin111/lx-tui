@@ -8,7 +8,7 @@ use super::super::cache::{
     notice_block_signature, recap_block_signature, stats_block_signature, usage_block_signature,
 };
 use super::super::paint::{AssistantRefLine, BlockPaint, BlockSource};
-use super::super::source::{HistorySource, is_legacy_report_row};
+use super::super::source::HistorySource;
 use super::super::{CardCols, CardKind, notice, recap, stats_line, usage};
 use super::{Builder, CardRegion, SnapBlock};
 
@@ -70,19 +70,9 @@ impl Builder<'_> {
             self.rows += block.rows;
             blocks.push(block);
         }
-        // 统计行是任务收尾信息，不是每条中间 assistant 的用量条：
-        // - 子 agent 仍在跑时，任何中间 assistant（主轮或报告自动轮）都不能先收尾；
-        // - 下一条是**可见**报告时，这轮只是报告链路中间态，统计留给报告回答；
-        // - 旧 wait 残留报告（同轮无 assistant）已隐藏，不能再挡住宿主统计。
-        let followed_by_report = source
-            .messages
-            .get(message_index.saturating_add(1))
-            .is_some_and(|next| {
-                !next.reports.is_empty()
-                    && !is_legacy_report_row(source.messages, message_index.saturating_add(1))
-            });
-        // 下一条聊天消息（跳过流中并行插入的本地 shell 命令）是流中 steer 插入的用户消息时，
-        // 当前 assistant 只是被截断的前半段，不显示底部统计。
+        // 每条已收尾的 assistant 消息均展示模型名与数据统计栏（对齐 opencode-v2）：
+        // 后台任务（subagent / external / shell）运行与否、后续是否跟随汇报，均不抑制本轮统计行；
+        // 仅当紧随其后的是流中 steer 截断（当前 assistant 只是半段消息）时隐藏。
         let followed_by_steer = source
             .messages
             .get(message_index.saturating_add(1)..)
@@ -91,7 +81,7 @@ impl Builder<'_> {
                     .find(|next| next.kind == "chat" && next.shell.is_none())
             })
             .is_some_and(|next| source.chat.is_steered_user_message(&next.id));
-        let stats_ready = !source.subagents_running && !followed_by_report && !followed_by_steer;
+        let stats_ready = !followed_by_steer;
         if stats_ready && let Some(line) = stats_line(message, self.width) {
             if has_previous {
                 self.spacer();

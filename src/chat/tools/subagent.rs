@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use super::{ToolDecl, ToolSpec};
 use crate::chat::agent::{
-    DEFAULT_WAIT_TIMEOUT_MS, MAX_FORK_TURNS, MAX_INPUT_ITEMS, MAX_PATH_SEGMENT_LEN,
-    MAX_ROLE_NAME_LEN, MAX_TASK_CHARS, MAX_TITLE_CHARS, MAX_WAIT_TARGETS, MAX_WAIT_TIMEOUT_MS,
+    MAX_FORK_TURNS, MAX_INPUT_ITEMS, MAX_PATH_SEGMENT_LEN, MAX_ROLE_NAME_LEN, MAX_TASK_CHARS,
+    MAX_TITLE_CHARS,
 };
 use crate::config::subagents::{MIN_SUBAGENT_MAX_TOKENS, SubagentsSection};
 
@@ -32,12 +32,12 @@ pub(crate) const fn spawn_agent_spec() -> ToolSpec {
          image items, mutually exclusive with `task`), specifying the target directory/worktree, \
          owned files, and deliverable in `task` (no need to paste system instructions). Use \
          `task_name` to control the stable path segment when the subagent may itself delegate. \
-         Returns `agent_id`, `nickname`, and `agent_path` immediately; the subagent runs in the \
-         background. Keep working on non-overlapping tasks, or briefly inform the user and end \
-         your response to pause and wait — you will be woken automatically when subagents finish \
-         or fail (with a list of any still-running siblings so you can retry failures or pause \
-         again). Only call `wait_agent` when you strictly need synchronous blocking within the \
-         current turn (such as headless `exec` mode).",
+         Returns `agent_id`, `nickname`, and `agent_path` immediately; the subagent always runs \
+         in the background. Keep working on non-overlapping tasks, or briefly inform the user \
+         and end your response — you will receive a `<background-result kind=\"subagent\">` \
+         notification automatically when subagents finish or fail (single or batched, with a \
+         list of any still-running siblings), and the user can keep chatting with you while \
+         they run. Never sleep, poll, or block waiting for subagents.",
         spawn_parameters,
     )
 }
@@ -48,13 +48,14 @@ pub(crate) const fn send_input_spec() -> ToolSpec {
         "send_input",
         "Send a follow-up message or ordered input items to an active or resumed subagent. \
          Provide `target` (`agent_id`, `nickname`, or `agent_path` in this conversation) and \
-         either `message` or `items` (mutually exclusive). When the subagent is running and \
-         `interrupt` is false (default), the input is durably queued and runs after the current \
-         turn completes. When `interrupt` is true, the current turn is cancelled, its partial \
-         output is preserved, and the new input runs first ahead of older queued items. Set \
+         either `message` or `items` (mutually exclusive). Control delivery while running via \
+         `delivery`: `\"steer\"` injects the message at the subagent's next tool/step boundary \
+         mid-turn without cancelling running tools; `\"queue\"` (default) durably queues it to \
+         run after the current turn finishes; `\"interrupt\"` (or `interrupt: true`) cancels the \
+         current turn, preserves partial output, and runs this input first. Set \
          `trigger_turn=false` to queue input without waking an idle subagent (not allowed with \
-         `interrupt=true`). A subagent that has already finished, failed, or been closed must be \
-         resumed with `resume_agent` before calling `send_input`.",
+         `interrupt=true` or `delivery=\"steer\"`). A subagent that has already finished, failed, \
+         or been closed must be resumed with `resume_agent` before calling `send_input`.",
         send_input_parameters,
     )
 }
@@ -86,23 +87,6 @@ pub(crate) const fn resume_agent_spec() -> ToolSpec {
     )
 }
 
-/// `wait_agent` 规格。
-pub(crate) const fn wait_agent_spec() -> ToolSpec {
-    ToolSpec::new(
-        "wait_agent",
-        "Wait synchronously for subagents within the current turn. Omit `targets` or pass an \
-         empty array to wait for every active subagent in this conversation; pass `agent_id`, \
-         `nickname`, or `agent_path` values for one or more specific agents. `timeout_ms` is a \
-         real deadline: if targets are still running when it expires, `wait_agent` returns \
-         `timed_out: true` with current status. `wait_for=all` (default) waits until all targets \
-         finish, and also wakes early if any watched target fails so you can retry or inspect it \
-         immediately while siblings keep running. `wait_for=any` returns as soon as one target \
-         finishes or the timeout expires. Returns each agent's status and, the first time a \
-         completed or failed turn is settled, its report. A timeout is not an error.",
-        wait_parameters,
-    )
-}
-
 /// `close_agent` 规格。
 pub(crate) const fn close_agent_spec() -> ToolSpec {
     ToolSpec::new(
@@ -125,7 +109,7 @@ pub(crate) const fn list_agents_spec() -> ToolSpec {
          result to one subtree. Human private follow-ups are hidden by default; pass \
          `include_private: true` to attach the latest private transcript for each agent, only \
          when the user explicitly asks you to inspect it. Use this to inspect active or resumable agents \
-         before calling `resume_agent`, `send_input`, `interrupt_agent`, or `wait_agent`.",
+         before calling `resume_agent`, `send_input`, or `interrupt_agent`.",
         list_parameters,
     )
 }
@@ -351,6 +335,12 @@ fn send_input_parameters() -> Value {
                 "description": "Plain-text follow-up message. Mutually exclusive with `items`.",
             },
             "items": input_items_schema(),
+            "delivery": {
+                "type": "string",
+                "enum": ["steer", "queue", "interrupt"],
+                "default": "queue",
+                "description": "How to deliver input when the subagent is running: `steer` injects at the next tool/step boundary mid-turn without cancelling; `queue` (default) waits for the current turn to finish; `interrupt` cancels the current turn and runs immediately.",
+            },
             "interrupt": {
                 "type": "boolean",
                 "default": false,
@@ -392,36 +382,6 @@ fn resume_parameters() -> Value {
                 "type": "string",
                 "minLength": 1,
                 "description": "Agent id (`agent_id`), `nickname`, or `agent_path` to resume in this conversation.",
-            },
-        },
-    })
-}
-
-/// `wait_agent` 参数 schema。
-fn wait_parameters() -> Value {
-    json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": [],
-        "properties": {
-            "targets": {
-                "type": "array",
-                "maxItems": MAX_WAIT_TARGETS,
-                "items": { "type": "string" },
-                "description": "Agent ids (`agent_id`), `nickname` values, or `agent_path` values returned by spawn_agent, or omit/empty to wait for every subagent in this conversation.",
-            },
-            "wait_for": {
-                "type": "string",
-                "enum": ["all", "any"],
-                "default": "all",
-                "description": "Wait for all targets to finish, or return as soon as any one finishes.",
-            },
-            "timeout_ms": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": MAX_WAIT_TIMEOUT_MS,
-                "default": DEFAULT_WAIT_TIMEOUT_MS,
-                "description": "Maximum time to wait in milliseconds. Prefer minutes; subagent work often takes several minutes.",
             },
         },
     })

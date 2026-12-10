@@ -26,11 +26,12 @@ pub(crate) use external_model::drain_pending_external_model;
 use history::lx_history_route;
 pub(crate) use history::{LxHistoryRoute, edits_text, history_route_for};
 pub use popups::{
-    MentionScanOwner, apply_lx_mention_entries, hover_lx_mention, hover_lx_paste, hover_lx_refer,
-    hover_lx_slash, lx_mention_root_for_pane, mark_mention_caches_dirty, scroll_lx_mention,
-    scroll_lx_refer, scroll_lx_slash, scroll_lx_text_paste, select_lx_mention, select_lx_paste,
-    select_lx_refer, select_lx_slash, switch_lx_mention_tab, switch_lx_move_tab,
-    sync_all_lx_mention_roots, sync_lx_mention_root, take_lx_mention_scan_requests,
+    MentionScanOwner, apply_lx_mention_entries, hover_lx_mention, hover_lx_panel, hover_lx_paste,
+    hover_lx_refer, hover_lx_slash, lx_mention_root_for_pane, mark_mention_caches_dirty,
+    scroll_lx_mention, scroll_lx_panel, scroll_lx_refer, scroll_lx_slash, scroll_lx_text_paste,
+    select_lx_mention, select_lx_panel, select_lx_paste, select_lx_refer, select_lx_slash,
+    switch_lx_mention_tab, switch_lx_move_tab, sync_all_lx_mention_roots, sync_lx_mention_root,
+    take_lx_mention_scan_requests,
 };
 pub(crate) use runtime::resolve_fallback_agent_command;
 pub use runtime::{
@@ -550,6 +551,10 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         LxInput::PageUp | LxInput::PageDown => {}
         // 停止进程只在后台任务面板里有对象；聊天页不消费（Ctrl+D 原本也无动作）。
         LxInput::StopProcess => {}
+        // Ctrl+B：将当前前台运行中的 Agent `exec_command` 或用户 `!cmd` 移至后台（不杀进程）。
+        LxInput::BackgroundShell => {
+            let _ = super::chat::background::background_running_shell(state, pane_id);
+        }
         command if is_select_command(command) => {
             if command == LxInput::SelectAll || !lx.has_text_selection() {
                 clear_selection(state);

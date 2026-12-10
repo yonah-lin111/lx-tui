@@ -19,6 +19,7 @@ mod panel;
 mod runner;
 mod settle;
 pub(crate) mod snapshot;
+mod steer_input;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -125,10 +126,9 @@ pub(crate) struct SubagentHandle {
     pub max_tokens: Option<u64>,
     /// `close_agent` / 窗格或应用关闭：结算时不生成半程汇报。
     pub closed_without_report: bool,
-    /// 用户主动停止：不生成报告，等待用户显式恢复。
     pub stopped_by_user: bool,
-    /// 本轮完成后是否向主 agent 投递报告；人类私聊输入为 false。
     pub notify_parent: bool,
+    pub pending_parent_steers: usize,
     /// 当前轮文件 mutation 归属的 user 消息 id；轮内 steer 会切换到新 user 消息。
     pub mutation_user_id: std::sync::Arc<std::sync::RwLock<String>>,
     /// 子会话消息模型（持久化来源；窗格关闭后仍存在）。
@@ -224,6 +224,27 @@ pub(crate) fn handle_subagent_op_with_call(
                 interrupt,
                 trigger_turn,
                 true,
+            );
+            let changed = result.is_ok();
+            match result {
+                Ok(outcome) => {
+                    let _ = reply.send(Ok(outcome));
+                }
+                Err(code) => {
+                    let _ = reply.send(Err(HostError::Failed { code }));
+                }
+            }
+            changed
+        }
+        SubagentOp::SteerInput { target, items } => {
+            let result = steer_input::steer_input(
+                state,
+                streams,
+                persistence,
+                &key,
+                call_id,
+                &target,
+                &items,
             );
             let changed = result.is_ok();
             match result {
@@ -901,17 +922,12 @@ pub fn apply_subagent_effects(
                 );
             }
             Effect::DrainSubagentReports { pane } => {
-                let drained =
-                    settle::drain_reports_with_streams(state, Some(streams), persistence, pane);
-                changed |= drained;
-                if !drained {
-                    changed |= crate::event::chat::hybrid::settle::drain_external_reports(
-                        state,
-                        streams,
-                        persistence,
-                        pane,
-                    );
-                }
+                changed |= crate::event::chat::background_reports::drain_if_idle(
+                    state,
+                    streams,
+                    persistence,
+                    pane,
+                );
             }
             Effect::SendSubagentUserInput {
                 pane,

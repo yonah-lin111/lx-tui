@@ -736,6 +736,7 @@ fn view_summary_maps_every_field() {
 mod ack;
 mod approval;
 mod ask;
+mod background_tasks_verification;
 mod btw;
 mod btw_report;
 mod compact;

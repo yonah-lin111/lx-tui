@@ -417,7 +417,17 @@ pub fn handle_agent_host_event(
             super::steer::deliver(state, streams, persistence, key, reply)
         }
         AgentHostEvent::HasPendingSteers { key, reply } => {
-            let _ = reply.send(super::steer::has_pending(state, &key));
+            let is_subagent = streams.subagents.contains_key(&key.session);
+            let pending = super::steer::has_pending(state, &key)
+                || (!is_subagent
+                    && super::background_reports::has_pending_for_session(
+                        state,
+                        streams,
+                        persistence,
+                        key.pane,
+                        &key.session,
+                    ));
+            let _ = reply.send(pending);
             false
         }
         AgentHostEvent::Subagent {

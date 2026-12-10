@@ -92,6 +92,7 @@ pub(super) fn layout(
     status: &ChatStatus,
     tasks: usize,
     subagents: usize,
+    externals: usize,
 ) -> StatusLayout {
     let y = bar.y;
     let left = bar.x;
@@ -102,9 +103,9 @@ pub(super) fn layout(
     let space = end.saturating_sub(left);
     // 运行指标贴在模型/上下文右侧，因此先从可用宽度里给它和分隔符留位。
     let activity = if status.blocked_subagents == 0 {
-        activity_text(tasks, subagents, space)
+        activity_text(tasks, subagents, externals, space)
     } else {
-        activity_text_with_blocked(tasks, subagents, status.blocked_subagents, space)
+        activity_text_with_blocked(tasks, subagents, externals, status.blocked_subagents, space)
     };
     let activity_w = activity
         .as_ref()
@@ -318,6 +319,7 @@ pub(crate) fn render_with_openclaw(
         status,
         lx.background_tasks,
         lx.agents.running_count(),
+        lx.external_agents.running_count(),
     );
     if lay.area.height == 0 {
         return;
@@ -330,11 +332,12 @@ pub(crate) fn render_with_openclaw(
             cell.set_style(Style::default());
         }
     }
-    // 运行指标：`1 process · 2 subagents`，紧凑贴在模型/上下文右侧。
+    // 运行指标：`1 process · 2 subagents · 1 external`，紧凑贴在模型/上下文右侧。
     if lay.activity.width > 0 {
         if let Some(activity) = activity_text_with_blocked(
             lx.background_tasks,
             lx.agents.running_count(),
+            lx.external_agents.running_count(),
             lx.chat.status.blocked_subagents,
             lay.activity.width,
         ) {
@@ -409,26 +412,33 @@ pub(crate) fn render_with_openclaw(
     }
 }
 
-/// 运行指标文字：`1 process · 2 subagents`；都为零时 None（整段隐藏）。
+/// 运行指标文字：`1 process · 2 subagents · 1 external`；都为零时 None（整段隐藏）。
 ///
-/// 宽度不足时按后台任务、子 agent 的顺序尽量保留能放下的段；
+/// 宽度不足时按后台任务、子 agent、外部 agent 的顺序尽量保留能放下的段；
 /// 单段都放不下才整段隐藏，绝不画出半截宽字符。
-fn activity_text(tasks: usize, subagents: usize, available: u16) -> Option<String> {
-    activity_text_with_blocked(tasks, subagents, 0, available)
+fn activity_text(
+    tasks: usize,
+    subagents: usize,
+    externals: usize,
+    available: u16,
+) -> Option<String> {
+    activity_text_with_blocked(tasks, subagents, externals, 0, available)
 }
 
-/// 运行指标 + 阻塞提醒：`1 process · 2 subagents · 1 blocked`。
+/// 运行指标 + 阻塞提醒：`1 process · 2 subagents · 1 external · 1 blocked`。
 ///
-/// 宽度不足时按后台任务、子 agent、阻塞提醒的顺序尽量保留能放下的段。
+/// 宽度不足时按后台任务、子 agent、外部 agent、阻塞提醒的顺序尽量保留能放下的段。
 fn activity_text_with_blocked(
     tasks: usize,
     subagents: usize,
+    externals: usize,
     blocked: usize,
     available: u16,
 ) -> Option<String> {
     let candidates = [
         (tasks > 0).then(|| text::lx_task_count_label(tasks)),
         (subagents > 0).then(|| text::lx_subagent_count_label(subagents)),
+        (externals > 0).then(|| text::lx_external_count_label(externals)),
         (blocked > 0).then(|| text::lx_subagent_blocked_label(blocked)),
     ];
     let mut out = String::new();

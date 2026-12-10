@@ -97,7 +97,7 @@ pub fn sync_background_task_counts(state: &mut AppState, streams: &ChatStreams) 
         let Some(target) = state.pane_anywhere(pane) else {
             continue;
         };
-        let count = target
+        let local_count = target
             .lx
             .chat
             .session_id
@@ -105,6 +105,14 @@ pub fn sync_background_task_counts(state: &mut AppState, streams: &ChatStreams) 
             .and_then(|session_id| streams.runtimes.get(session_id))
             .map(|runtime| runtime.manager().running_count())
             .unwrap_or(0);
+        let daemon_count = target
+            .lx
+            .chat
+            .session_id
+            .as_deref()
+            .and_then(|session_id| state.daemon.session_process_counts.get(session_id).copied())
+            .unwrap_or(0);
+        let count = local_count.saturating_add(daemon_count);
         let Some(target) = state.pane_mut_anywhere(pane) else {
             continue;
         };

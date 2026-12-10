@@ -13,8 +13,9 @@ pub mod output;
 pub mod rtk;
 
 pub use manager::{
-    DEFAULT_STDIN_YIELD_MS, DEFAULT_YIELD_MS, MAX_OUTPUT_TOKENS, MAX_STDIN_BYTES, MAX_TIMEOUT_MS,
-    MAX_YIELD_MS, ProcessError, ProcessLimits, ProcessManager, ProcessSnapshot, ProcessUiEvent,
+    BackgroundReason, DEFAULT_FOREGROUND_TIMEOUT_MS, DEFAULT_STDIN_YIELD_MS, DEFAULT_YIELD_MS,
+    MAX_OUTPUT_TOKENS, MAX_STDIN_BYTES, MAX_TIMEOUT_MS, MAX_YIELD_MS, ProcessError, ProcessLimits,
+    ProcessManager, ProcessSnapshot, ProcessUiEvent,
 };
 pub use output::{
     MAX_MODEL_OUTPUT_BYTES, MAX_MODEL_OUTPUT_LINE_CHARS, MAX_MODEL_OUTPUT_LINES,
@@ -111,9 +112,11 @@ pub struct ExecArgs {
     pub login: bool,
     /// 是否使用独立 PTY（默认 false）。
     pub tty: bool,
-    /// 本次等待窗口（毫秒）。
+    /// 是否直接后台启动（默认 false）。
+    pub background: bool,
+    /// 本次等待窗口（毫秒；仅兼容旧内部调用）。
     pub yield_time_ms: u64,
-    /// 命令总寿命上限（毫秒）；None 表示不限制。
+    /// 前台模式为等待上限（到期转后台不杀进程）；后台模式为命令总寿命上限（到期强杀）。
     pub timeout_ms: Option<u64>,
     /// 返回模型的文本预算（近似 token）。
     pub max_output_tokens: usize,
@@ -179,6 +182,10 @@ pub struct ProcessResult {
     /// 模型据此判断「命令是不是刚好卡在窗口边界」。JSON 里按 codex 的口径
     /// 输出成秒（`wall_time_seconds`），内部存整数毫秒以保持 `Eq`。
     pub wall_time_ms: u64,
+    /// 是否以“后台运行中”方式返回给模型（显式 `background: true`、前台超时转后台、或 `Ctrl+B`）。
+    pub backgrounded: bool,
+    /// 转入后台的原因（仅 `backgrounded == true` 时有值）。
+    pub background_reason: Option<BackgroundReason>,
 }
 
 /// 进程结果的来源工具。

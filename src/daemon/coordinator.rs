@@ -68,12 +68,24 @@ pub enum ResolveAttentionResult {
     SessionNotRunning,
 }
 
+/// 流中 steer 通道指令：推送新 steer 或按 `steer_id` 撤销尚未被 `agent_loop` 消费的 steer。
+pub enum SteerCommand {
+    Push {
+        steer_id: Option<String>,
+        text: String,
+    },
+    Cancel {
+        steer_id: String,
+        reply: oneshot::Sender<bool>,
+    },
+}
+
 /// 单个正在运行的会话在协调器内的句柄。
 struct ActiveSessionRun {
     live: LiveTurnBuffer,
     cancel_tx: watch::Sender<bool>,
     attention_senders: HashMap<String, oneshot::Sender<AttentionReply>>,
-    steer_tx: mpsc::UnboundedSender<String>,
+    steer_tx: mpsc::UnboundedSender<SteerCommand>,
     _env: ClientTurnEnv,
     _session_guard: Option<crate::platform::FileGuard>,
 }
@@ -271,7 +283,47 @@ impl SessionCoordinator {
         (
             StartTurnResponse,
             watch::Receiver<bool>,
-            mpsc::UnboundedReceiver<String>,
+            mpsc::UnboundedReceiver<SteerCommand>,
+        ),
+        CoordinatorError,
+    > {
+        self.begin_run_with_reports(
+            session_id,
+            workspace,
+            title,
+            user_message_id,
+            user_text,
+            None,
+            assistant_message_id,
+            assistant_sequence,
+            model,
+            started_at_ms,
+            env,
+            acquire_file_lock,
+        )
+    }
+
+    /// 登记一轮新的活跃执行（可选携带 `subagent_report_json` 供 TUI 立即按汇报卡片渲染）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_run_with_reports(
+        &self,
+        session_id: String,
+        workspace: String,
+        title: String,
+        user_message_id: String,
+        user_text: String,
+        subagent_report_json: Option<String>,
+        assistant_message_id: String,
+        assistant_sequence: i64,
+        model: Option<ModelSelection>,
+        started_at_ms: i64,
+        env: ClientTurnEnv,
+        acquire_file_lock: bool,
+    ) -> Result<
+        (
+            StartTurnResponse,
+            watch::Receiver<bool>,
+            mpsc::UnboundedReceiver<SteerCommand>,
         ),
         CoordinatorError,
     > {
@@ -294,7 +346,7 @@ impl SessionCoordinator {
         let generation = self.inner.next_generation.fetch_add(1, Ordering::SeqCst);
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let (steer_tx, steer_rx) = mpsc::unbounded_channel();
-        let live = LiveTurnBuffer::new(
+        let mut live = LiveTurnBuffer::new(
             session_id.clone(),
             workspace.clone(),
             title.clone(),
@@ -306,6 +358,7 @@ impl SessionCoordinator {
             model.clone(),
             started_at_ms,
         );
+        live.subagent_report_json = subagent_report_json.clone();
         st.active.insert(
             session_id.clone(),
             ActiveSessionRun {
@@ -327,6 +380,7 @@ impl SessionCoordinator {
                 generation,
                 user_message_id: user_message_id.clone(),
                 user_text: user_text.clone(),
+                subagent_report_json,
                 assistant_message_id: assistant_message_id.clone(),
                 assistant_sequence,
                 model,
@@ -346,6 +400,59 @@ impl SessionCoordinator {
             cancel_rx,
             steer_rx,
         ))
+    }
+
+    /// 返回活跃会话当前投影中的 `assistant_message_id`（用于检测流中 steer/汇报分段切换）。
+    pub fn active_assistant_id(&self, session_id: &str) -> Option<String> {
+        let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        st.active
+            .get(session_id)
+            .map(|r| r.live.assistant_message_id.clone())
+    }
+
+    /// 流中 steer / 忙碌期后台汇报分段切换：轮转内存投影并广播 `TurnSegmentStarted`。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_turn_segment(
+        &self,
+        session_id: &str,
+        sealed_assistant_id: String,
+        user_message_id: String,
+        user_text: String,
+        subagent_report_json: Option<String>,
+        is_steered: bool,
+        assistant_message_id: String,
+        assistant_sequence: i64,
+        model: Option<ModelSelection>,
+        consumed_steers: usize,
+    ) {
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(run) = st.active.get_mut(session_id) else {
+            return;
+        };
+        let generation = run.live.generation;
+        let effective_model = model.or_else(|| run.live.model.clone());
+        run.live.rotate_segment(
+            user_message_id.clone(),
+            user_text.clone(),
+            subagent_report_json.clone(),
+            is_steered,
+            assistant_message_id.clone(),
+            assistant_sequence,
+            effective_model.clone(),
+        );
+        self.inner.bus.publish(DaemonEvent::TurnSegmentStarted {
+            session_id: session_id.to_string(),
+            generation,
+            sealed_assistant_id,
+            user_message_id,
+            user_text,
+            subagent_report_json,
+            is_steered,
+            assistant_message_id,
+            assistant_sequence,
+            model: effective_model,
+            consumed_steers,
+        });
     }
 
     /// 推送一段流式正文/思考增量并同步写入内存投影与 SSE 总线。
@@ -483,7 +590,12 @@ impl SessionCoordinator {
     }
 
     /// 向运行中会话注入引导/排队消息。
-    pub fn submit_steer(&self, session_id: &str, text: String) -> Result<u64, CoordinatorError> {
+    pub fn submit_steer(
+        &self,
+        session_id: &str,
+        steer_id: Option<String>,
+        text: String,
+    ) -> Result<u64, CoordinatorError> {
         if text.trim().is_empty() {
             return Err(CoordinatorError::BadRequest("steer text is empty".into()));
         }
@@ -491,7 +603,10 @@ impl SessionCoordinator {
         let Some(run) = st.active.get(session_id) else {
             return Err(CoordinatorError::NotFound("session is not running".into()));
         };
-        let _ = run.steer_tx.send(text.clone());
+        let _ = run.steer_tx.send(SteerCommand::Push {
+            steer_id,
+            text: text.clone(),
+        });
         let seq = self.inner.bus.publish(DaemonEvent::SteerAccepted {
             session_id: session_id.to_string(),
             generation: run.live.generation,
@@ -500,7 +615,88 @@ impl SessionCoordinator {
         Ok(seq)
     }
 
+    /// 撤销尚未被 `agent_loop` 消费的 steer：返回 `Ok(true)` 表示已撤销，`Ok(false)` 表示已送达无法撤回。
+    pub async fn cancel_steer(
+        &self,
+        session_id: &str,
+        steer_id: String,
+    ) -> Result<bool, CoordinatorError> {
+        let tx = {
+            let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+            st.active.get(session_id).map(|run| run.steer_tx.clone())
+        };
+        let Some(tx) = tx else {
+            return Ok(false);
+        };
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        if tx
+            .send(SteerCommand::Cancel {
+                steer_id,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return Ok(false);
+        }
+        Ok(reply_rx.await.unwrap_or(false))
+    }
+
     /// 显式取消指定会话的活跃轮次（幂等；同时唤醒所有挂起审批/提问防止死锁）。
+    /// 查询某会话在 Daemon 侧运行中的后台 Shell 进程快照与输出尾部。
+    pub async fn list_session_processes(
+        &self,
+        session_id: &str,
+        active_process_id: Option<u64>,
+    ) -> Result<super::protocol::SessionProcessesResponse, CoordinatorError> {
+        let engine_tx = self
+            .inner
+            .engine_tx
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .ok_or_else(|| CoordinatorError::Internal("daemon engine not running".into()))?;
+        let (reply_tx, reply_rx) = oneshot::channel();
+        engine_tx
+            .send(engine::EngineCommand::ListProcesses {
+                session_id: session_id.to_string(),
+                active_process_id,
+                reply: reply_tx,
+            })
+            .map_err(|_| CoordinatorError::Internal("daemon engine disconnected".into()))?;
+        reply_rx
+            .await
+            .map_err(|_| CoordinatorError::Internal("daemon engine dropped process reply".into()))
+    }
+
+    /// 广播某会话后台运行中 Shell 进程数变化。
+    pub fn emit_session_processes_updated(&self, session_id: &str, running_count: usize) {
+        self.inner
+            .bus
+            .publish(DaemonEvent::SessionProcessesUpdated {
+                session_id: session_id.to_string(),
+                running_count,
+            });
+    }
+
+    /// 转发后台任务控制指令（停止外部代理/子代理/后台进程、`Ctrl+B` 后台化前台命令）到无头执行引擎。
+    pub fn control_background(
+        &self,
+        session_id: &str,
+        req: super::protocol::BackgroundControlRequest,
+    ) -> bool {
+        if let Ok(guard) = self.inner.engine_tx.lock()
+            && let Some(engine_tx) = guard.as_ref()
+        {
+            return engine_tx
+                .send(engine::EngineCommand::BackgroundControl {
+                    session_id: session_id.to_string(),
+                    req,
+                })
+                .is_ok();
+        }
+        false
+    }
+
     pub fn cancel_session(&self, session_id: &str) -> bool {
         let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.get_mut(session_id) else {
@@ -549,6 +745,35 @@ impl SessionCoordinator {
         cost_usd: Option<f64>,
         revision: i64,
     ) {
+        self.settle_run_with_stats(
+            session_id,
+            status,
+            stop_reason,
+            error_code,
+            input_tokens,
+            output_tokens,
+            None,
+            None,
+            cost_usd,
+            revision,
+        );
+    }
+
+    /// 结算并释放活跃轮次（附加 `cache_read_tokens` 与 `duration_ms` 避免统计条闪跳或缺失）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn settle_run_with_stats(
+        &self,
+        session_id: &str,
+        status: String,
+        stop_reason: Option<String>,
+        error_code: Option<String>,
+        input_tokens: Option<i64>,
+        output_tokens: Option<i64>,
+        cache_read_tokens: Option<i64>,
+        duration_ms: Option<i64>,
+        cost_usd: Option<f64>,
+        revision: i64,
+    ) {
         let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.remove(session_id) else {
             return;
@@ -564,6 +789,8 @@ impl SessionCoordinator {
                 error_code,
                 input_tokens,
                 output_tokens,
+                cache_read_tokens,
+                duration_ms,
                 cost_usd,
                 revision,
             });

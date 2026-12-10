@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use super::discovery::{EnsureOutcome, base_url, ensure_daemon};
 use super::protocol::{
-    ActiveSessionsResponse, AttentionReply, FavoriteRequest, FavoriteResponse, RenameRequest,
-    ServiceInfo, SessionSnapshotResponse, StartTurnRequest, StartTurnResponse, SteerRequest,
+    ActiveSessionsResponse, AttentionReply, BackgroundControlRequest, FavoriteRequest,
+    FavoriteResponse, RenameRequest, ServiceInfo, SessionSnapshotResponse, StartTurnRequest,
+    StartTurnResponse, SteerRequest,
 };
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(10);
@@ -160,18 +161,91 @@ impl DaemonClient {
     }
 
     /// 向运行中会话注入引导/排队消息。
-    pub async fn submit_steer(&self, session_id: &str, text: String) -> Result<(), String> {
+    pub async fn submit_steer(
+        &self,
+        session_id: &str,
+        steer_id: Option<String>,
+        text: String,
+    ) -> Result<(), String> {
         let info = self.resolve_service().await?;
         let url = format!("{}/api/sessions/{session_id}/steer", base_url(&info));
         let resp = self
             .http
             .post(&url)
             .bearer_auth(&info.token)
-            .json(&SteerRequest { text })
+            .json(&SteerRequest { text, steer_id })
             .timeout(RPC_TIMEOUT)
             .send()
             .await
             .map_err(|e| format!("submit_steer failed: {e}"))?;
+        let _: serde_json::Value = parse_json_response(resp).await?;
+        Ok(())
+    }
+
+    /// 撤销尚未被 Daemon 消费的 steer：返回 `Ok(true)` 表示已撤销，`Ok(false)` 表示返回 409（已被消费）。
+    pub async fn cancel_steer(&self, session_id: &str, steer_id: &str) -> Result<bool, String> {
+        let info = self.resolve_service().await?;
+        let url = format!(
+            "{}/api/sessions/{session_id}/steer/{steer_id}",
+            base_url(&info)
+        );
+        let resp = self
+            .http
+            .delete(&url)
+            .bearer_auth(&info.token)
+            .timeout(RPC_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("cancel_steer failed: {e}"))?;
+        if resp.status() == reqwest::StatusCode::CONFLICT {
+            return Ok(false);
+        }
+        let _: serde_json::Value = parse_json_response(resp).await?;
+        Ok(true)
+    }
+
+    /// 查询某会话在 Daemon 侧运行中的后台 Shell 进程快照与选中进程输出尾部。
+    pub async fn list_session_processes(
+        &self,
+        session_id: &str,
+        active_process_id: Option<u64>,
+    ) -> Result<super::protocol::SessionProcessesResponse, String> {
+        let info = self.resolve_service().await?;
+        let mut url = format!("{}/api/sessions/{session_id}/processes", base_url(&info));
+        if let Some(id) = active_process_id {
+            url.push_str(&format!("?active={id}"));
+        }
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(&info.token)
+            .timeout(RPC_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("list_session_processes failed: {e}"))?;
+        parse_json_response(resp).await
+    }
+
+    /// 转发后台任务控制指令（停止外部代理/子代理/后台进程、`Ctrl+B` 后台化前台命令）。
+    pub async fn control_background(
+        &self,
+        session_id: &str,
+        req: BackgroundControlRequest,
+    ) -> Result<(), String> {
+        let info = self.resolve_service().await?;
+        let url = format!(
+            "{}/api/sessions/{session_id}/background/control",
+            base_url(&info)
+        );
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(&info.token)
+            .json(&req)
+            .timeout(RPC_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("control_background failed: {e}"))?;
         let _: serde_json::Value = parse_json_response(resp).await?;
         Ok(())
     }

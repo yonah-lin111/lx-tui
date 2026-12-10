@@ -230,14 +230,39 @@ fn parse_send_input(arguments_json: &str) -> Result<SubagentOp, ToolFailure> {
     let object = object_of(arguments_json)?;
     reject_unknown(
         &object,
-        &["target", "message", "items", "interrupt", "trigger_turn"],
+        &[
+            "target",
+            "message",
+            "items",
+            "delivery",
+            "interrupt",
+            "trigger_turn",
+        ],
     )?;
     let target = parse_id_field(object.get("target"), "target")?;
-    let interrupt = match object.get("interrupt") {
-        None | Some(Value::Null) => false,
-        Some(value) => value
-            .as_bool()
-            .ok_or_else(|| ToolFailure::invalid("`interrupt` must be a boolean"))?,
+    let delivery = match object.get("delivery") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let text = value.as_str().ok_or_else(|| {
+                ToolFailure::invalid("`delivery` must be \"steer\", \"queue\", or \"interrupt\"")
+            })?;
+            match text {
+                "steer" | "queue" | "interrupt" => Some(text),
+                _ => {
+                    return Err(ToolFailure::invalid(
+                        "`delivery` must be \"steer\", \"queue\", or \"interrupt\"",
+                    ));
+                }
+            }
+        }
+    };
+    let interrupt_flag = match object.get("interrupt") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_bool()
+                .ok_or_else(|| ToolFailure::invalid("`interrupt` must be a boolean"))?,
+        ),
     };
     let trigger_turn = match object.get("trigger_turn") {
         None | Some(Value::Null) => true,
@@ -245,9 +270,30 @@ fn parse_send_input(arguments_json: &str) -> Result<SubagentOp, ToolFailure> {
             .as_bool()
             .ok_or_else(|| ToolFailure::invalid("`trigger_turn` must be a boolean"))?,
     };
-    if interrupt && !trigger_turn {
+    let steer = delivery == Some("steer");
+    let interrupt = match (delivery, interrupt_flag) {
+        (Some("steer"), Some(true)) => {
+            return Err(ToolFailure::invalid(
+                "cannot combine `delivery: \"steer\"` with `interrupt: true`",
+            ));
+        }
+        (Some("queue"), Some(true)) => {
+            return Err(ToolFailure::invalid(
+                "cannot combine `delivery: \"queue\"` with `interrupt: true`",
+            ));
+        }
+        (Some("interrupt"), Some(false)) => {
+            return Err(ToolFailure::invalid(
+                "cannot combine `delivery: \"interrupt\"` with `interrupt: false`",
+            ));
+        }
+        (Some("interrupt"), _) => true,
+        (Some(_), _) => false,
+        (None, flag) => flag.unwrap_or(false),
+    };
+    if (interrupt || steer) && !trigger_turn {
         return Err(ToolFailure::invalid(
-            "cannot set `interrupt: true` when `trigger_turn` is false",
+            "cannot set `interrupt: true` or `delivery: \"steer\"` when `trigger_turn` is false",
         ));
     }
     let has_message = object.contains_key("message");
@@ -271,6 +317,9 @@ fn parse_send_input(arguments_json: &str) -> Result<SubagentOp, ToolFailure> {
             .ok_or_else(|| ToolFailure::invalid("`items` is required"))?;
         parse_input_items(items_val)?
     };
+    if steer {
+        return Ok(SubagentOp::SteerInput { target, items });
+    }
     Ok(SubagentOp::SendInput {
         target,
         items,

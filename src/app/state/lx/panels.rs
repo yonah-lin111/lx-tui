@@ -107,6 +107,24 @@ impl Lx {
         }
     }
 
+    /// 鼠标悬停设置 Markdown 面板高亮项（不动锚点）；返回是否变化。
+    pub fn panel_set_active(&mut self, index: usize) -> bool {
+        let Some(panel) = self.panel.as_mut() else {
+            return false;
+        };
+        let before = panel.active();
+        panel.set_active(index);
+        panel.active() != before
+    }
+
+    /// 滚轮滚动 Markdown 面板视口（不动高亮与锚点）；返回是否变化。
+    pub fn panel_scroll(&mut self, delta: isize, base: usize) -> bool {
+        let Some(panel) = self.panel.as_mut() else {
+            return false;
+        };
+        panel.scroll_viewport(delta, base)
+    }
+
     /// 采纳面板高亮项：替换触发区间并落下光标（收起面板不再重弹）；无面板返回 false。
     pub fn panel_accept(&mut self) -> bool {
         let Some(panel) = self.panel.take() else {

@@ -5,12 +5,17 @@ use tokio::sync::oneshot;
 use super::runner::schedule_next_queued_input_with_done;
 use super::snapshot::sync_agent_ui_queue;
 use super::*;
-use crate::app::state::{RequestKey, RequestState, SubagentReportView};
+#[cfg(test)]
+use crate::app::state::RequestState;
+use crate::app::state::{RequestKey, SubagentReportView};
+#[cfg(test)]
 use crate::chat::agent::{format_report_envelope, reports_to_json};
 use crate::chat::agent_loop::HostError;
 use crate::chat::compact::AutoCompactNotice;
 use crate::chat::events::StopReason;
-use crate::db::chat::{CompactCommit, ModelSnapshot, ReportPayload};
+#[cfg(test)]
+use crate::db::chat::ModelSnapshot;
+use crate::db::chat::{CompactCommit, ReportPayload};
 use crate::db::new_external_id;
 use crate::tiling::PaneId;
 
@@ -217,7 +222,14 @@ pub(crate) fn finish_subagent_with_billing(
         && !was_paused_by_interrupt
         && !budget_hit;
     if safe_to_restart {
+        let mut parent_steers_left = handle.pending_parent_steers;
         for text in undelivered {
+            let notify_parent = if parent_steers_left > 0 {
+                parent_steers_left -= 1;
+                true
+            } else {
+                false
+            };
             state
                 .effects
                 .push(crate::app::effects::Effect::SendSubagentUserInput {
@@ -225,10 +237,7 @@ pub(crate) fn finish_subagent_with_billing(
                     session_id: handle.parent.session.clone(),
                     agent_id: handle.agent_id.clone(),
                     text,
-                    // 未消费的 steer 都是普通私聊追问；`/report` 是一轮性的，
-                    // 不能把 `handle.notify_parent` 继承给重投，否则私聊回答
-                    // 会被当成报告转发给父 agent。
-                    notify_parent: false,
+                    notify_parent,
                 });
         }
     } else if !undelivered.is_empty() {
@@ -389,7 +398,12 @@ pub(crate) fn finish_subagent_with_billing(
     update::request_subagent_cards_refresh(state, handle.parent.pane);
     if !continued {
         let _ = handle.done.send(true);
-        let _ = drain_reports_with_streams(state, Some(streams), persistence, handle.parent.pane);
+        let _ = crate::event::chat::background_reports::drain_if_idle(
+            state,
+            streams,
+            persistence,
+            handle.parent.pane,
+        );
     }
     true
 }
@@ -448,6 +462,7 @@ pub(crate) fn handle_subagent_auto_compact(
 }
 
 /// 父窗格是否空闲且没有排队提交/运行中 shell/待生效队列/steer（自动投递的唯一前置条件）。
+#[cfg(test)]
 fn parent_idle(state: &AppState, pane: PaneId) -> bool {
     state.pane_anywhere(pane).is_some_and(|target| {
         matches!(target.lx.chat.request, RequestState::Idle)
@@ -465,6 +480,7 @@ pub(crate) fn drain_reports(state: &mut AppState, persistence: &Persistence, pan
 }
 
 /// 同 [`drain_reports`]，若事件循环提供 `streams` 则结合内存句柄排除刚关闭/停止的兄弟子代理。
+#[cfg(test)]
 pub(super) fn drain_reports_with_streams(
     state: &mut AppState,
     streams: Option<&ChatStreams>,
@@ -574,6 +590,7 @@ pub(super) fn drain_reports_with_streams(
 }
 
 /// 收集同一父会话下仍在运行或排队待跑的兄弟子代理清单（排除已关闭或用户主动停止的目标）。
+#[cfg(test)]
 fn collect_still_running_siblings(
     state: &AppState,
     streams: Option<&ChatStreams>,
@@ -664,6 +681,7 @@ fn collect_still_running_siblings(
     lines
 }
 
+#[cfg(test)]
 fn format_still_running_line(
     nickname: Option<&str>,
     agent_id: &str,
@@ -683,6 +701,7 @@ fn format_still_running_line(
     )
 }
 
+#[cfg(test)]
 fn single_line_plain(text: &str) -> String {
     text.split_whitespace()
         .collect::<Vec<_>>()

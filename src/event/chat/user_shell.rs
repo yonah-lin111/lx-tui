@@ -346,6 +346,7 @@ fn begin(
         shell: Some(request.shell),
         login: true,
         tty: false,
+        background: true,
         yield_time_ms: 0,
         timeout_ms: Some(USER_SHELL_TIMEOUT_MS),
         max_output_tokens: MAX_OUTPUT_TOKENS,
@@ -670,6 +671,7 @@ fn view_of(
         runtime_epoch: Some(epoch),
         process_id: Some(snapshot.session_id),
         revision,
+        backgrounded: false,
     }
 }
 

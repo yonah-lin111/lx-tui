@@ -94,6 +94,15 @@ pub const LX_EXTERNAL_URL_FOOTER: &str = "↑↓ select · ↵ confirm · esc ca
 /// External run status column marker while waiting for the user.
 pub const LX_EXTERNAL_WAITING: &str = "waiting";
 
+/// Bottom status bar running external agent counter: `1 external` / `3 externals`.
+pub fn lx_external_count_label(count: usize) -> String {
+    if count == 1 {
+        "1 external".to_string()
+    } else {
+        format!("{count} externals")
+    }
+}
+
 /// Chat bar activity label while external ACP agents keep running in the background.
 pub fn running_external_agents(count: usize) -> String {
     match count {

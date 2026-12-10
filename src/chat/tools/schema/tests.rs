@@ -23,7 +23,6 @@ fn tool_order_and_names_are_fixed() {
             "send_input",
             "interrupt_agent",
             "resume_agent",
-            "wait_agent",
             "close_agent",
             "list_agents",
             "cancel_agent_input",
@@ -48,7 +47,7 @@ fn tools_for_filters_by_surface() {
         .copied()
         .collect();
     assert_eq!(main, expected_main);
-    assert_eq!(main.len(), 19);
+    assert_eq!(main.len(), 18);
     assert!(!main.contains(&HYBRID_TOOL_NAME));
     assert!(main.contains(&"change_directory"));
 
@@ -59,7 +58,7 @@ fn tools_for_filters_by_surface() {
     let mut expected_hybrid = expected_main;
     expected_hybrid.push(HYBRID_TOOL_NAME);
     assert_eq!(hybrid_main, expected_hybrid);
-    assert_eq!(hybrid_main.len(), 20);
+    assert_eq!(hybrid_main.len(), 19);
     let explorer: Vec<&str> = tools_for(ToolSurface::Explorer)
         .iter()
         .map(|s| s.name)
@@ -89,9 +88,7 @@ fn tools_for_filters_by_surface() {
 /// 新 schema：严格对象、required 与常量同源。
 #[test]
 fn subagent_schemas_are_strict_and_use_constants() {
-    use crate::chat::agent::{
-        DEFAULT_WAIT_TIMEOUT_MS, MAX_TASK_CHARS, MAX_WAIT_TARGETS, MAX_WAIT_TIMEOUT_MS,
-    };
+    use crate::chat::agent::MAX_TASK_CHARS;
     let spec = |name: &str| {
         available_tools()
             .iter()
@@ -123,22 +120,9 @@ fn subagent_schemas_are_strict_and_use_constants() {
     assert_eq!(interrupt["additionalProperties"], false);
     assert_eq!(interrupt["required"], serde_json::json!(["target"]));
 
-    let wait = spec("wait_agent");
-    assert_eq!(wait["additionalProperties"], false);
-    assert_eq!(wait["required"], serde_json::json!([]));
-    assert_eq!(wait["properties"]["targets"]["maxItems"], MAX_WAIT_TARGETS);
-    assert_eq!(
-        wait["properties"]["wait_for"]["enum"],
-        serde_json::json!(["all", "any"])
-    );
-    assert_eq!(wait["properties"]["wait_for"]["default"], "all");
-    assert_eq!(
-        wait["properties"]["timeout_ms"]["default"],
-        DEFAULT_WAIT_TIMEOUT_MS
-    );
-    assert_eq!(
-        wait["properties"]["timeout_ms"]["maximum"],
-        MAX_WAIT_TIMEOUT_MS
+    assert!(
+        !available_tools().iter().any(|s| s.name == "wait_agent"),
+        "wait_agent must not be exposed in available_tools"
     );
 
     let close = spec("close_agent");
@@ -160,7 +144,7 @@ fn exec_command_schema_documents_limits() {
         "shell",
         "login",
         "tty",
-        "yield_time_ms",
+        "background",
         "timeout_ms",
         "max_output_tokens",
     ] {
@@ -169,10 +153,11 @@ fn exec_command_schema_documents_limits() {
             "exec_command schema missing {field}"
         );
     }
-    assert_eq!(
-        parameters["properties"]["yield_time_ms"]["maximum"],
-        crate::chat::process::MAX_YIELD_MS
+    assert!(
+        parameters["properties"].get("yield_time_ms").is_none(),
+        "exec_command schema must not expose yield_time_ms"
     );
+    assert_eq!(parameters["properties"]["background"]["type"], "boolean");
     assert_eq!(
         parameters["properties"]["timeout_ms"]["maximum"],
         crate::chat::process::MAX_TIMEOUT_MS
@@ -564,7 +549,7 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
     }];
     let snapshot = crate::mcp::McpToolSnapshot::default();
     let hybrid_decls = turn_tools_with_hybrid(ToolSurface::HybridMain, &snapshot, None, &catalog);
-    assert_eq!(hybrid_decls.len(), 20);
+    assert_eq!(hybrid_decls.len(), 19);
     let hybrid_decl = hybrid_decls
         .iter()
         .find(|decl| decl.name == HYBRID_TOOL_NAME)
@@ -576,7 +561,7 @@ fn hybrid_agent_schema_is_strict_and_turn_tools_with_hybrid_enriches_catalog() {
     );
 
     let native_decls = turn_tools_with_hybrid(ToolSurface::Main, &snapshot, None, &catalog);
-    assert_eq!(native_decls.len(), 19);
+    assert_eq!(native_decls.len(), 18);
     assert!(
         !native_decls
             .iter()

@@ -797,6 +797,7 @@ pub fn lx_subagent_count_label(count: usize) -> String {
 }
 pub const LX_SUBAGENT_COUNT_NOUN_ONE: &str = "subagent";
 pub const LX_SUBAGENT_COUNT_NOUN_MANY: &str = "subagents";
+pub use hybrid::lx_external_count_label;
 
 /// Agents 面板列表行的状态文案（含排队输入数时追加 ` (+Nq)`）。
 pub fn agent_status_with_queue(status: &str, queued_count: usize) -> String {

@@ -155,6 +155,8 @@ pub enum LxInput {
     /// **不能复用 `Delete`**：裸 `Delete` 键也映射到 `Delete`（行内向后删字符），
     /// 面板里把 `Delete` 当停止用会让用户「想删一行」时 SIGTERM 掉一个正在跑的服务。
     StopProcess,
+    /// Ctrl+B：将当前前台运行中的 Shell 命令（Agent `exec_command` 或用户 `!cmd`）移至后台（不杀进程）。
+    BackgroundShell,
     /// Alt+↑：按时间线选择上一张可展开工具卡片。
     SelectPrevTool,
     /// Alt+↓：按时间线选择下一张可展开工具卡片。

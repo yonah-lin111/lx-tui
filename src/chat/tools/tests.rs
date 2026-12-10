@@ -402,11 +402,10 @@ fn subagent_schemas_declare_hierarchy_and_budget_fields() {
             "{tool} target description must mention agent_path: {target}"
         );
     }
-    let wait_spec = spec("wait_agent");
-    let wait_targets = wait_spec["properties"]["targets"]["description"]
-        .as_str()
-        .expect("wait targets description");
-    assert!(wait_targets.contains("agent_path"));
+    assert!(
+        !available_tools().iter().any(|s| s.name == "wait_agent"),
+        "wait_agent must not be exposed"
+    );
 }
 
 /// 未达深度上限的 executor 工具面包含控制工具，达到上限后收紧。
@@ -418,7 +417,7 @@ fn executor_coordinator_surface_contains_control_tools() {
         .iter()
         .map(|spec| spec.name)
         .collect();
-    assert_eq!(names.len(), 15);
+    assert_eq!(names.len(), 14);
     for expected in [
         "read",
         "search",
@@ -431,7 +430,6 @@ fn executor_coordinator_surface_contains_control_tools() {
         "send_input",
         "interrupt_agent",
         "resume_agent",
-        "wait_agent",
         "close_agent",
         "list_agents",
         "cancel_agent_input",
@@ -442,7 +440,7 @@ fn executor_coordinator_surface_contains_control_tools() {
         assert!(!names.contains(&absent), "unexpected {absent}");
     }
     let declarations = builtin_tools(ToolSurface::ExecutorCoordinator);
-    assert_eq!(declarations.len(), 15);
+    assert_eq!(declarations.len(), 14);
 }
 
 /// 跨工具校验：schema 声明的属性与执行层白名单校验严格一致。

@@ -44,6 +44,7 @@ fn external_run(
         model: None,
         status,
         started_at_ms,
+        last_active_at_ms: None,
         completed_at_ms: (!status.is_active()).then_some(started_at_ms + 1_000),
         live_activity: None,
         last_report: None,

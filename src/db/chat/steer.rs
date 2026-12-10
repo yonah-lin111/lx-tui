@@ -134,4 +134,144 @@ impl Database {
             attachments: attachment_metas,
         })
     }
+
+    /// 流中后台汇报 steer 切分：同一事务内封口旧 streaming assistant、插入带
+    /// `subagent_report_json` 的汇报消息、标记子 agent 报告 delivered，并开启新 streaming assistant。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_steer_report_turn(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        previous_assistant_id: &str,
+        previous_parts: &[ChatPart],
+        envelope: &str,
+        reports_json: &str,
+        report_ids: &[String],
+        model: &ModelSnapshot,
+    ) -> Result<TurnCommitted> {
+        if envelope.trim().is_empty() {
+            return Err(DbError::InvalidDraft);
+        }
+        self.ensure_workspace(workspace)?;
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let now = now_ms();
+        let transaction = self.write_transaction()?;
+        let revision: Option<i64> = transaction
+            .query_row(
+                "SELECT revision FROM agent_session WHERE external_id = ?1 AND workspace_id = ?2",
+                params![session_id, workspace_external],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(revision) = revision else {
+            return Err(DbError::SessionMissing);
+        };
+        let previous_status: Option<String> = transaction
+            .query_row(
+                "SELECT status FROM agent_message WHERE external_id = ?1 AND session_id = ?2",
+                params![previous_assistant_id, session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if previous_status.as_deref() != Some("streaming") {
+            return Err(DbError::MessageNotStreaming);
+        }
+        replace_parts(&transaction, previous_assistant_id, previous_parts, now)?;
+        let closed = transaction.execute(
+            r#"UPDATE agent_message
+               SET status = 'complete', stop_reason = 'steer', completed_at_ms = ?1
+               WHERE external_id = ?2 AND session_id = ?3 AND status = 'streaming'"#,
+            params![now, previous_assistant_id, session_id],
+        )?;
+        if closed == 0 {
+            return Err(DbError::MessageNotStreaming);
+        }
+        rewind::seal_turn_scope(&transaction, session_id, previous_assistant_id)?;
+        let next_sequence = next_session_sequence(&transaction, session_id)?;
+        let turn_index: i64 = transaction.query_row(
+            "SELECT COALESCE(MAX(turn_index) + 1, 0) FROM agent_message WHERE session_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )?;
+        let user_message_id = new_external_id("msg");
+        transaction.execute(
+            r#"INSERT INTO agent_message
+                   (external_id, session_id, sequence, turn_index, role, status,
+                    subagent_report_json, created_at_ms)
+               VALUES (?1, ?2, ?3, ?4, 'user', 'complete', ?5, ?6)"#,
+            params![
+                user_message_id,
+                session_id,
+                next_sequence,
+                turn_index,
+                reports_json,
+                now
+            ],
+        )?;
+        transaction.execute(
+            r#"INSERT INTO agent_message_part
+                   (external_id, message_id, position, kind, content, created_at_ms)
+               VALUES (?1, ?2, 0, 'text', ?3, ?4)"#,
+            params![new_external_id("part"), user_message_id, envelope, now],
+        )?;
+        let assistant_message_id = new_external_id("msg");
+        transaction.execute(
+            r#"INSERT INTO agent_message
+                   (external_id, session_id, sequence, turn_index, role, status,
+                    model_provider, model_id, variant, created_at_ms)
+               VALUES (?1, ?2, ?3, ?4, 'assistant', 'streaming', ?5, ?6, ?7, ?8)"#,
+            params![
+                assistant_message_id,
+                session_id,
+                next_sequence + 1,
+                turn_index,
+                model.provider,
+                model.model,
+                model.variant,
+                now,
+            ],
+        )?;
+        for report_id in report_ids {
+            transaction.execute(
+                r#"UPDATE agent_subagent_report SET delivered_at_ms = ?1
+                   WHERE external_id = ?2 AND delivered_at_ms IS NULL
+                     AND agent_id IN (
+                         SELECT external_id FROM agent_subagent WHERE parent_session_id = ?3
+                     )"#,
+                params![now, report_id, session_id],
+            )?;
+        }
+        if !report_ids.is_empty() {
+            transaction.execute(
+                r#"UPDATE agent_subagent SET report_delivered = 1
+                   WHERE parent_session_id = ?1
+                     AND NOT EXISTS (
+                         SELECT 1 FROM agent_subagent_report r
+                         WHERE r.agent_id = agent_subagent.external_id
+                           AND r.delivered_at_ms IS NULL
+                     )"#,
+                params![session_id],
+            )?;
+        }
+        rewind::begin_turn_scope(&transaction, session_id, &user_message_id, now)?;
+        let revision = revision.saturating_add(1);
+        transaction.execute(
+            "UPDATE agent_session SET updated_at_ms = ?1, last_message_at_ms = ?1, revision = ?2 WHERE external_id = ?3",
+            params![now, revision, session_id],
+        )?;
+        transaction.commit()?;
+        Ok(TurnCommitted {
+            session_id: session_id.to_string(),
+            user_message_id,
+            assistant_message_id,
+            turn_index,
+            user_sequence: next_sequence,
+            assistant_sequence: next_sequence + 1,
+            revision,
+            created_at_ms: now,
+            attachments: Vec::new(),
+        })
+    }
 }

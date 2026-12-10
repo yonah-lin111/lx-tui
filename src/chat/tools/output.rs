@@ -181,10 +181,31 @@ fn format_process(result: &crate::chat::process::ProcessResult) -> String {
             ));
         }
         ProcessState::Running | ProcessState::Starting => {
-            text.push_str(&format!(
-                "{} is still running; session_id={} (use write_stdin to read more output or send input)\n",
-                result.command, result.session_id
-            ));
+            if result.backgrounded {
+                let reason = match result.background_reason {
+                    Some(crate::chat::process::BackgroundReason::Explicit) => {
+                        "started in the background"
+                    }
+                    Some(crate::chat::process::BackgroundReason::Timeout) => {
+                        "did not finish within its foreground timeout and was moved to the background"
+                    }
+                    Some(crate::chat::process::BackgroundReason::UserShortcut) => {
+                        "was moved to the background by the user"
+                    }
+                    None => "is running in the background",
+                };
+                text.push_str(&format!(
+                    "{} {reason}; shell_id=sh_{}, session_id={}. You will be notified \
+                     automatically via <background-result kind=\"shell\"> when it completes. \
+                     Do not poll.\n",
+                    result.command, result.session_id, result.session_id
+                ));
+            } else {
+                text.push_str(&format!(
+                    "{} is still running; session_id={} (use write_stdin to send interactive input or terminate)\n",
+                    result.command, result.session_id
+                ));
+            }
         }
         ProcessState::Stopped => {
             text.push_str(&format!("{} was stopped\n", result.command));

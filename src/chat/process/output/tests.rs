@@ -244,6 +244,8 @@ fn bound_model_output_clips_long_lines_and_caps_lines_and_escaped_bytes() {
         chunk_id: "123456".into(),
         sandbox_retry: None,
         wall_time_ms: 10,
+        backgrounded: false,
+        background_reason: None,
     };
     result.enforce_output_bounds();
     assert!(result.truncated);

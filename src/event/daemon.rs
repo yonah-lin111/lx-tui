@@ -84,6 +84,10 @@ impl DaemonBridge {
                 | Effect::AnswerAsk { key, .. } => {
                     has_client && state.daemon.active_sessions.contains_key(&key.session)
                 }
+                Effect::SubmitDaemonSteer { .. } | Effect::CancelDaemonSteer { .. } => has_client,
+                Effect::StopExternalAgents { .. }
+                | Effect::CancelExternalAgents { .. }
+                | Effect::StopSubagentsByUser { .. } => has_client && state.daemon.connected,
                 Effect::RenameChatSession { session_id, .. }
                 | Effect::DeleteChatSession { session_id, .. } => {
                     has_client
@@ -96,6 +100,81 @@ impl DaemonBridge {
             if take {
                 daemon_effects.push(eff);
             } else {
+                // 进程停止与 `Ctrl+B` 后台化在本地 `!cmd` 与 Daemon `exec_command` 两边都可能存在：
+                // 保留本地执行的同时镜像一份到 Daemon，避免只停到空壳进程管理器。
+                if has_client
+                    && state.daemon.connected
+                    && let Some(client) = self.client.clone()
+                {
+                    if let Effect::ListSessionProcesses { pane } = &eff
+                        && let Some(p) = state.pane_anywhere(*pane)
+                        && let Some(session_id) = p.lx.chat.session_id.clone()
+                    {
+                        let active =
+                            p.lx.task
+                                .as_ref()
+                                .and_then(|page| page.selected().map(|proc| proc.session_id));
+                        let pane = *pane;
+                        let tx = sender.clone();
+                        let list_client = client.clone();
+                        tokio::spawn(async move {
+                            if let Ok(response) = list_client
+                                .list_session_processes(&session_id, active)
+                                .await
+                            {
+                                let _ = tx.send(AppEvent::Daemon(
+                                    DaemonClientEvent::SessionProcessesLoaded {
+                                        pane,
+                                        session_id,
+                                        response,
+                                    },
+                                ));
+                            }
+                        });
+                    }
+                    let mirrored = match &eff {
+                            Effect::StopSessionProcess {
+                                pane,
+                                process_session_id,
+                            } => state
+                                .pane_anywhere(*pane)
+                                .and_then(|p| p.lx.chat.session_id.clone())
+                                .map(|sid| {
+                                    (
+                                        sid,
+                                        crate::daemon::protocol::BackgroundControlRequest::StopProcess {
+                                            process_session_id: *process_session_id,
+                                        },
+                                    )
+                                }),
+                            Effect::StopAllSessionProcesses { pane } => state
+                                .pane_anywhere(*pane)
+                                .and_then(|p| p.lx.chat.session_id.clone())
+                                .map(|sid| {
+                                    (
+                                        sid,
+                                        crate::daemon::protocol::BackgroundControlRequest::StopAllProcesses,
+                                    )
+                                }),
+                            Effect::BackgroundRunningShell { pane } => state
+                                .pane_anywhere(*pane)
+                                .and_then(|p| p.lx.chat.session_id.clone())
+                                .map(|sid| {
+                                    (
+                                        sid,
+                                        crate::daemon::protocol::BackgroundControlRequest::BackgroundRunningShell,
+                                    )
+                                }),
+                            _ => None,
+                        };
+                    if let Some((session_id, req)) = mirrored {
+                        tokio::spawn(async move {
+                            if let Err(err) = client.control_background(&session_id, req).await {
+                                tracing::warn!(%err, session = %session_id, "daemon control_background failed");
+                            }
+                        });
+                    }
+                }
                 remaining.push(eff);
             }
         }
@@ -188,6 +267,109 @@ impl DaemonBridge {
                     tokio::spawn(async move {
                         if let Err(err) = client.cancel_session(&sid).await {
                             tracing::warn!(%err, session = %sid, "daemon cancel_session failed");
+                        }
+                    });
+                }
+                Effect::SubmitDaemonSteer {
+                    pane,
+                    session_id,
+                    steer_id,
+                    text,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let tx = sender.clone();
+                    tokio::spawn(async move {
+                        if let Err(err) =
+                            client.submit_steer(&session_id, Some(steer_id), text).await
+                        {
+                            tracing::warn!(%err, session = %session_id, "daemon submit_steer failed");
+                            let _ =
+                                tx.send(AppEvent::Daemon(DaemonClientEvent::SteerSubmitFailed {
+                                    pane,
+                                    session_id,
+                                }));
+                        }
+                    });
+                }
+                Effect::CancelDaemonSteer {
+                    pane,
+                    session_id,
+                    steer_id,
+                    recalled_text,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let tx = sender.clone();
+                    tokio::spawn(async move {
+                        match client.cancel_steer(&session_id, &steer_id).await {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                let _ = tx.send(AppEvent::Daemon(
+                                    DaemonClientEvent::SteerCancelRejected {
+                                        pane,
+                                        session_id,
+                                        recalled_text,
+                                    },
+                                ));
+                            }
+                            Err(err) => {
+                                tracing::warn!(%err, session = %session_id, steer_id = %steer_id, "daemon cancel_steer failed");
+                            }
+                        }
+                    });
+                }
+                Effect::StopExternalAgents {
+                    session_id,
+                    agent_id,
+                    ..
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        let req = crate::daemon::protocol::BackgroundControlRequest::StopExternal {
+                            agent_id,
+                        };
+                        if let Err(err) = client.control_background(&session_id, req).await {
+                            tracing::warn!(%err, session = %session_id, "daemon stop_external failed");
+                        }
+                    });
+                }
+                Effect::CancelExternalAgents {
+                    session_id,
+                    agent_id,
+                    ..
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        let req =
+                            crate::daemon::protocol::BackgroundControlRequest::CancelExternal {
+                                agent_id,
+                            };
+                        if let Err(err) = client.control_background(&session_id, req).await {
+                            tracing::warn!(%err, session = %session_id, "daemon cancel_external failed");
+                        }
+                    });
+                }
+                Effect::StopSubagentsByUser {
+                    session_id,
+                    agent_id,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    tokio::spawn(async move {
+                        let req =
+                            crate::daemon::protocol::BackgroundControlRequest::StopSubagents {
+                                agent_id,
+                            };
+                        if let Err(err) = client.control_background(&session_id, req).await {
+                            tracing::warn!(%err, session = %session_id, "daemon stop_subagents failed");
                         }
                     });
                 }

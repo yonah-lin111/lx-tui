@@ -192,7 +192,7 @@ fn model_name_uses_entry_label_gradient() {
     let bar = bar_rect(inner);
     let mut buf = Buffer::empty(rect);
     render(&mut buf, bar, &lx);
-    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0);
+    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0, 0);
     let row = lay.label.y;
     let first = &buf[(lay.label.x, row)];
     assert_eq!(first.symbol(), "m");
@@ -232,15 +232,15 @@ fn narrow_drops_context_keeps_model() {
     let lx = lx_with_status(status(Some("M"), Some("P"), Some(100), Some(50), true));
     // 宽：上下文占用。
     let bar = Rect::new(0, 0, 38, 1);
-    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0);
+    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0, 0);
     assert!(lay.context.width > 0, "38 列显示上下文占用");
     let bar = Rect::new(0, 0, 21, 1);
-    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0);
+    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0, 0);
     assert!(lay.context.width > 0, "21 列仍保留上下文占用");
     assert!(lay.label.width > 0, "保留模型名区");
     // 更窄：连上下文占用（7 列 `50(50%)`）也放不下时只留模型名（仍硬切保留）。
     let bar = Rect::new(0, 0, 8, 1);
-    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0);
+    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0, 0);
     assert_eq!(lay.context.width, 0, "更窄时丢弃上下文占用");
     assert!(lay.label.width > 0, "仍保留模型名区");
 }
@@ -270,7 +270,7 @@ fn wide_status_renders_above_pane_bottom_border() {
         true,
     ));
     let bar = Rect::new(1, 2, 78, 1);
-    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0);
+    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0, 0);
     assert_eq!(lay.area.height, 1);
     assert_eq!(lay.area.y, bar.y, "绘制在底栏矩形行");
     let line = render_bar(&lx, 80);
@@ -293,12 +293,14 @@ fn tiny_bar_yields_no_status() {
         &lx.chat.status,
         lx.background_tasks,
         0,
+        0,
     );
     assert_eq!(lay.area.height, 0);
     let zero_h = layout(
         Rect::new(0, 0, 40, 0),
         &lx.chat.status,
         lx.background_tasks,
+        0,
         0,
     );
     assert_eq!(zero_h.area.height, 0);
@@ -524,14 +526,14 @@ fn narrow_drops_context_before_variant() {
     let lx = lx_with_status(st);
     // 12 列状态行：`M · high` 放得下，` · 500(50%)` 放不下。
     let bar = Rect::new(0, 0, 12, 1);
-    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0);
+    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0, 0);
     assert!(lay.variant.width > 0, "思考等级保留");
     assert_eq!(lay.context.width, 0, "上下文占用先被丢弃");
     assert!(lay.label.width > 0, "模型名仍在");
 
     // 更窄：连思考等级也放不下（`M · high` 需 8 列，可用只有 7）。
     let bar = Rect::new(0, 0, 7, 1);
-    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0);
+    let lay = layout(bar, &lx.chat.status, lx.background_tasks, 0, 0);
     assert_eq!(lay.variant.width, 0, "更窄时丢弃思考等级");
     assert!(lay.label.width > 0, "模型名仍在");
 }
@@ -640,7 +642,7 @@ fn session_cost_hidden_when_zero_and_right_aligned_when_positive() {
     st_paid.session_cost_micro_usd = 1_234_000; // $1.23
     let lx_paid = lx_with_status(st_paid);
     let bar = Rect::new(0, 0, 40, 1);
-    let lay = layout(bar, &lx_paid.chat.status, 0, 0);
+    let lay = layout(bar, &lx_paid.chat.status, 0, 0, 0);
     assert_eq!(lay.cost, Rect::new(35, 0, 5, 1));
     let mut buf = Buffer::empty(bar);
     render(&mut buf, bar, &lx_paid);
@@ -664,14 +666,63 @@ fn narrow_drops_cost_before_context_and_variant() {
     st.variant = Some("high".into());
     st.session_cost_micro_usd = 1_230_000; // "$1.23" (5 cols)
     // "M · high · 500(50%)" = 19 cols; + GAP(1) + "$1.23"(5) = 25 cols
-    let lay_wide = layout(Rect::new(0, 0, 25, 1), &st, 0, 0);
+    let lay_wide = layout(Rect::new(0, 0, 25, 1), &st, 0, 0, 0);
     assert!(lay_wide.cost.width > 0);
     assert!(lay_wide.context.width > 0);
     assert!(lay_wide.variant.width > 0);
 
     // 24 列放不下 cost，但仍放得下 variant + context → 必须先丢 cost！
-    let lay_tight = layout(Rect::new(0, 0, 24, 1), &st, 0, 0);
+    let lay_tight = layout(Rect::new(0, 0, 24, 1), &st, 0, 0, 0);
     assert_eq!(lay_tight.cost.width, 0, "窄屏优先丢费用");
     assert!(lay_tight.context.width > 0, "上下文必须保留");
     assert!(lay_tight.variant.width > 0, "思考等级必须保留");
+}
+
+#[test]
+fn activity_renders_running_external_agent_counts_in_order() {
+    use crate::app::state::{ExternalAgentRunView, LxChat};
+    use crate::chat::hybrid::ExternalAgentStatus;
+
+    let make_ext = |id: &str, status: ExternalAgentStatus| ExternalAgentRunView {
+        agent_id: id.into(),
+        provider: "opencode".into(),
+        acp_session_id: String::new(),
+        title: id.into(),
+        cwd: String::new(),
+        model: None,
+        status,
+        started_at_ms: 0,
+        last_active_at_ms: None,
+        completed_at_ms: None,
+        live_activity: None,
+        last_report: None,
+        error_message: None,
+        chat: LxChat::default(),
+        available_models: Vec::new(),
+        waiting_interaction: None,
+        wait_pending_delivery: false,
+    };
+    let mut lx = lx_with_status(status(Some("M"), Some("P"), None, None, false));
+    lx.background_tasks = 1;
+    lx.agents.runs.push(running_subagent("sub-1"));
+    lx.external_agents
+        .runs
+        .push(make_ext("ext-1", ExternalAgentStatus::Running));
+    let line_one = render_bar(&lx, 80);
+    assert!(
+        line_one.contains("1 process · 1 subagent · 1 external"),
+        "单数 external 应紧随 subagent 后展示：{line_one:?}"
+    );
+    lx.external_agents
+        .runs
+        .push(make_ext("ext-2", ExternalAgentStatus::Running));
+    // idle 外部代理不计入 running_count()
+    lx.external_agents
+        .runs
+        .push(make_ext("ext-idle", ExternalAgentStatus::Idle));
+    let line_two = render_bar(&lx, 80);
+    assert!(
+        line_two.contains("1 process · 1 subagent · 2 externals"),
+        "复数 externals 应仅计运行中：{line_two:?}"
+    );
 }

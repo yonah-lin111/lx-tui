@@ -161,6 +161,15 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
         );
         return true;
     }
+    let daemon_session = state.pane_anywhere(pane).and_then(|target| {
+        let sid = target.lx.chat.session_id.as_deref()?;
+        (state.daemon.connected && state.daemon.active_sessions.contains_key(sid))
+            .then(|| sid.to_string())
+    });
+    let steer_text = prepared.raw_text.clone();
+    let steer_id = daemon_session
+        .as_ref()
+        .map(|_| crate::db::new_external_id("steer"));
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -174,26 +183,62 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
             variant: frozen.variant.clone(),
         },
     });
+    while target.lx.chat.daemon_steer_ids.len() + 1 < target.lx.chat.pending_steers.len() {
+        target.lx.chat.daemon_steer_ids.push(None);
+    }
+    target.lx.chat.daemon_steer_ids.push(steer_id.clone());
     target.lx.chat.stop_armed_at = None;
     target.lx.clear();
+    if let (Some(session_id), Some(steer_id)) = (daemon_session, steer_id) {
+        state
+            .effects
+            .push(crate::app::effects::Effect::SubmitDaemonSteer {
+                pane,
+                session_id,
+                steer_id,
+                text: steer_text,
+            });
+    }
     refresh_lx_status(state, pane);
     true
 }
 
 /// 流中单次 `Esc`：按 LIFO 弹出最近一条 pending steer 并直接回显到输入框（不与现有内容拼接合并，也不提前污染持久化历史）。
 pub fn recall_last(state: &mut AppState, pane: PaneId) -> bool {
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return false;
+    let recalled = {
+        let Some(target) = state.pane_mut_anywhere(pane) else {
+            return false;
+        };
+        if !matches!(target.lx.chat.request, RequestState::Streaming { .. }) {
+            return false;
+        }
+        let Some(pending) = target.lx.chat.pending_steers.pop() else {
+            return false;
+        };
+        let steer_id = target.lx.chat.daemon_steer_ids.pop().flatten();
+        target.lx.chat.daemon_accepted_steers = target
+            .lx
+            .chat
+            .daemon_accepted_steers
+            .min(target.lx.chat.pending_steers.len());
+        let session_id = target.lx.chat.session_id.clone();
+        target.lx.end_history_browse();
+        target.lx.import_full_text(&pending.text);
+        target.lx.chat.stop_armed_at = None;
+        (pending.text, steer_id, session_id)
     };
-    if !matches!(target.lx.chat.request, RequestState::Streaming { .. }) {
-        return false;
+    if let (recalled_text, Some(steer_id), Some(session_id)) = recalled
+        && state.daemon.connected
+    {
+        state
+            .effects
+            .push(crate::app::effects::Effect::CancelDaemonSteer {
+                pane,
+                session_id,
+                steer_id,
+                recalled_text,
+            });
     }
-    let Some(pending) = target.lx.chat.pending_steers.pop() else {
-        return false;
-    };
-    target.lx.end_history_browse();
-    target.lx.import_full_text(&pending.text);
-    target.lx.chat.stop_armed_at = None;
     refresh_lx_status(state, pane);
     true
 }
@@ -205,6 +250,8 @@ pub fn restore_pending_to_input(state: &mut AppState, pane: PaneId) -> usize {
             return 0;
         };
         target.lx.chat.promoting_steers = 0;
+        target.lx.chat.daemon_steer_ids.clear();
+        target.lx.chat.daemon_accepted_steers = 0;
         if target.lx.chat.pending_steers.is_empty() {
             return 0;
         }

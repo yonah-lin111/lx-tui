@@ -189,6 +189,31 @@ pub fn hover_lx_mention(state: &mut AppState, id: PaneId, index: usize) -> bool 
     })
 }
 
+/// 鼠标悬停 `lx` Markdown 命令面板候选：更新高亮（窗口不滚动）；返回是否变化。
+pub fn hover_lx_panel(state: &mut AppState, id: PaneId, index: usize) -> bool {
+    state
+        .pane_mut_anywhere(id)
+        .is_some_and(|pane| pane.lx.with_active_editor(|lx| lx.panel_set_active(index)))
+}
+
+/// 鼠标点击 `lx` Markdown 命令面板候选：高亮并采纳插入；返回是否消费。
+pub fn select_lx_panel(state: &mut AppState, id: PaneId, index: usize) -> bool {
+    state.pane_mut_anywhere(id).is_some_and(|pane| {
+        pane.lx.with_active_editor(|lx| {
+            lx.panel_set_active(index);
+            lx.panel_accept()
+        })
+    })
+}
+
+/// 滚轮滚动 `lx` Markdown 命令面板视口；返回是否变化。
+pub fn scroll_lx_panel(state: &mut AppState, id: PaneId, delta: isize, base: usize) -> bool {
+    state.pane_mut_anywhere(id).is_some_and(|pane| {
+        pane.lx
+            .with_active_editor(|lx| lx.panel_scroll(delta, base))
+    })
+}
+
 /// 鼠标悬停 `lx` 粘贴面板操作项：仅接受可用项；返回是否变化。
 pub fn hover_lx_paste(state: &mut AppState, id: PaneId, index: usize) -> bool {
     state.pane_mut_anywhere(id).is_some_and(|pane| {

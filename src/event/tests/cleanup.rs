@@ -74,6 +74,7 @@ fn test_subagent_handle(
         closed_without_report: false,
         stopped_by_user: false,
         notify_parent: true,
+        pending_parent_steers: 0,
         mutation_user_id: Arc::new(std::sync::RwLock::new("usr-child".to_string())),
         chat: LxChat::new(),
         workspace: workspace.clone(),
@@ -430,6 +431,9 @@ async fn close_shared_session_pane_preserves_subagents_and_reanchors_hybrid_runs
             last_active_at_ms: 100,
             wait_result_delivered: false,
             queued_messages: std::collections::VecDeque::new(),
+            pending_steers: std::collections::VecDeque::new(),
+            active_tool_calls: std::collections::HashSet::new(),
+            pending_cancel_replacement: None,
         },
     );
     streams.hybrid.pending_spawns.insert(
@@ -981,6 +985,7 @@ async fn shutdown_for_exit_stops_runtimes_ptys_and_all_cached_hook_engines_withi
                 shell: None,
                 login: false,
                 tty: false,
+                background: true,
                 yield_time_ms: 20,
                 timeout_ms: Some(30_000),
                 max_output_tokens: 4_096,

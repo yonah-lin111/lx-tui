@@ -123,8 +123,8 @@ async fn v8_external_failure_auto_wakes_idle_parent_and_delivers_once() {
         .collect();
     assert!(
         envelope.contains(&format!(
-            "<external_agent_report agent_id=\"{agent_id}\" provider=\"opencode\" title=\"Build check\" status=\"failed\">"
-        )),
+            "<background-result kind=\"external\" id=\"{agent_id}\" state=\"failed\" provider=\"opencode\""
+        )) && envelope.contains("description=\"Build check\""),
         "报告信封应包含 failed 状态与元信息: {envelope}"
     );
     assert!(
@@ -480,6 +480,22 @@ async fn v12_external_send_with_interrupt_redirects_running_agent_immediately() 
     let HybridOutcome::Spawned { agent_id, .. } = spawned else {
         panic!("expected Spawned");
     };
+    // 等待 `hold` 轮次真正进入外部 ACP 执行（收到首条 chunk），再发 `session/cancel` 避免通知早于 `session/prompt` 到达。
+    while let Some(ev) = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+        .await
+        .ok()
+        .flatten()
+    {
+        dispatch_test_event(&mut state, &mut streams, &persistence, ev);
+        if streams
+            .hybrid
+            .runs
+            .get(&agent_id)
+            .is_some_and(|h| !h.current_turn_text.is_empty())
+        {
+            break;
+        }
+    }
 
     // 运行中调用 send(interrupt=true)：立即打断 hold 轮次并改向执行 `followup:redirected`。
     let redirected = run_op(

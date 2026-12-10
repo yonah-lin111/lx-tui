@@ -89,6 +89,7 @@ fn shell_view_of(record: &crate::db::chat::UserShellRecord) -> crate::app::state
         runtime_epoch: record.runtime_epoch.clone(),
         process_id: record.process_id,
         revision: record.revision,
+        backgrounded: false,
     }
 }
 

@@ -18,9 +18,9 @@ use crate::ui;
 use super::super::paste;
 use super::super::session::Geometry;
 use super::hit::{
-    lx_mention_item_at, lx_pane_at, lx_paste_item_at, lx_refer_item_at, lx_slash_item_at,
-    lx_toast_at, mention_item_at, pane_at, pane_boundary_draggable, pane_content_inner,
-    panel_item_at, prompt_boundary_hit, slash_item_at,
+    lx_block_panel_item_at, lx_mention_item_at, lx_pane_at, lx_paste_item_at, lx_refer_item_at,
+    lx_slash_item_at, lx_toast_at, mention_item_at, pane_at, pane_boundary_draggable,
+    pane_content_inner, panel_item_at, prompt_boundary_hit, slash_item_at,
 };
 use super::wheel::forward_pane_mouse_event;
 
@@ -307,6 +307,15 @@ pub(crate) fn handle_mouse_moved(
         }
         if let Some((pane, index)) = lx_slash_item_at(state, rects, view, mouse.column, mouse.row) {
             if update::hover_lx_slash(state, pane, index) {
+                *dirty = true;
+            }
+            clear_lx_under_panel_hover(state, dirty);
+            return;
+        }
+        if let Some((pane, index)) =
+            lx_block_panel_item_at(state, rects, view, mouse.column, mouse.row)
+        {
+            if update::hover_lx_panel(state, pane, index) {
                 *dirty = true;
             }
             clear_lx_under_panel_hover(state, dirty);

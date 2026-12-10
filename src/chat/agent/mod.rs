@@ -74,7 +74,7 @@ pub enum ToolSurface {
 }
 
 /// 主 agent 工具名（顺序即呈现顺序）。
-const MAIN_TOOLS: [&str; 19] = [
+const MAIN_TOOLS: [&str; 18] = [
     "read",
     "search",
     "web_search",
@@ -90,14 +90,13 @@ const MAIN_TOOLS: [&str; 19] = [
     "send_input",
     "interrupt_agent",
     "resume_agent",
-    "wait_agent",
     "close_agent",
     "list_agents",
     "cancel_agent_input",
 ];
 
-/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 19 项 + `hybrid_agent`（顺序即呈现顺序）。
-const HYBRID_MAIN_TOOLS: [&str; 20] = [
+/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 18 项 + `hybrid_agent`（顺序即呈现顺序）。
+const HYBRID_MAIN_TOOLS: [&str; 19] = [
     "read",
     "search",
     "web_search",
@@ -113,7 +112,6 @@ const HYBRID_MAIN_TOOLS: [&str; 20] = [
     "send_input",
     "interrupt_agent",
     "resume_agent",
-    "wait_agent",
     "close_agent",
     "list_agents",
     "cancel_agent_input",
@@ -121,7 +119,7 @@ const HYBRID_MAIN_TOOLS: [&str; 20] = [
 ];
 
 /// exec 无头主 agent 工具名：`MAIN_TOOLS` 去掉交互式 `ask`，顺序保持一致。
-const EXEC_MAIN_TOOLS: [&str; 18] = [
+const EXEC_MAIN_TOOLS: [&str; 17] = [
     "read",
     "search",
     "web_search",
@@ -136,7 +134,6 @@ const EXEC_MAIN_TOOLS: [&str; 18] = [
     "send_input",
     "interrupt_agent",
     "resume_agent",
-    "wait_agent",
     "close_agent",
     "list_agents",
     "cancel_agent_input",
@@ -156,8 +153,8 @@ const EXECUTOR_TOOLS: [&str; 7] = [
     "write_stdin",
 ];
 
-/// 协调型 executor 工具名：`EXECUTOR_TOOLS` + 8 个控制工具。
-const EXECUTOR_COORDINATOR_TOOLS: [&str; 15] = [
+/// 协调型 executor 工具名：`EXECUTOR_TOOLS` + 7 个控制工具。
+const EXECUTOR_COORDINATOR_TOOLS: [&str; 14] = [
     "read",
     "search",
     "web_search",
@@ -169,7 +166,6 @@ const EXECUTOR_COORDINATOR_TOOLS: [&str; 15] = [
     "send_input",
     "interrupt_agent",
     "resume_agent",
-    "wait_agent",
     "close_agent",
     "list_agents",
     "cancel_agent_input",
@@ -415,6 +411,12 @@ pub enum SubagentOp {
         interrupt: bool,
         /// 是否在子 agent 空闲时立即唤醒启动新轮次（默认 true；false 仅入队）。
         trigger_turn: bool,
+    },
+    /// 流中 step 边界注入（`delivery="steer"`）：运行中直接走 `pending_steers` + `deliver_child`，
+    /// 在下一个工具批结算 / step 边界注入当前轮；目标空闲时回落为立即开启新轮。
+    SteerInput {
+        target: String,
+        items: Vec<SubagentInputItem>,
     },
     /// 中断正在运行的子 agent 当前轮次，保留其 `idle` 活动态并暂停消费后续排队输入。
     Interrupt { target: String },

@@ -385,6 +385,32 @@ impl Persistence {
         )
     }
 
+    /// 流中后台汇报 steer 切分：封口旧 assistant、写入汇报消息并标记 subagent 报告 delivered。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_steer_report_turn(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        previous_assistant_id: &str,
+        previous_parts: &[crate::db::chat::ChatPart],
+        envelope: &str,
+        reports_json: &str,
+        report_ids: &[String],
+        model: &crate::db::chat::ModelSnapshot,
+    ) -> crate::db::Result<crate::db::chat::TurnCommitted> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.begin_steer_report_turn(
+            workspace,
+            session_id,
+            previous_assistant_id,
+            previous_parts,
+            envelope,
+            reports_json,
+            report_ids,
+            model,
+        )
+    }
+
     /// 工具 pending 前的 parts 快照同步：让 DB 的时间线位置与 app 步骤时间线一致。
     ///
     /// `begin_tool_call` 按该消息内 parts/tools 的 `MAX(position) + 1` 分配工具位置，

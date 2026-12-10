@@ -219,35 +219,79 @@ impl ProcessManager {
         }
         // 条件转移：supervisor 可能已经落过终态（秒退命令），绝不能覆盖回 Running。
         handle.mark_running();
-        // spawn 成功、进程已在管理表里：此刻就登记给调用方（等待窗口期间可被停止）。
+        // spawn 成功、进程已在管理表里：此刻就登记给调用方（等待窗口期间可被停止或切后台）。
         on_spawn(session_id);
-        // 命令总寿命：即使等待窗口先到期（工具已返回 running），后台仍按超时清理。
-        if let Some(timeout_ms) = args.timeout_ms {
-            let lifetime_handle = Arc::clone(&handle);
-            let lifetime = Duration::from_millis(timeout_ms.min(MAX_TIMEOUT_MS));
-            tokio::spawn(async move {
-                tokio::time::sleep(lifetime).await;
-                if !lifetime_handle.state().is_terminal() {
-                    stop_handle(&lifetime_handle, StopReason::TimedOut).await;
-                }
-            });
-        }
         let started = tokio::time::Instant::now();
-        self.wait_window(
-            &handle,
-            args.yield_time_ms,
-            args.max_output_tokens,
-            args.timeout_ms,
-        )
-        .await;
-        Ok(self.result_of(
+        if args.background {
+            // 显式后台启动：立即标记为后台不等待；若传入 `timeout_ms` 则作为后台寿命强杀上限。
+            handle.try_mark_backgrounded(BackgroundReason::Explicit);
+            if let Some(timeout_ms) = args.timeout_ms {
+                let lifetime_handle = Arc::clone(&handle);
+                let lifetime = Duration::from_millis(timeout_ms.min(MAX_TIMEOUT_MS));
+                tokio::spawn(async move {
+                    tokio::time::sleep(lifetime).await;
+                    if !lifetime_handle.state().is_terminal() {
+                        stop_handle(&lifetime_handle, StopReason::TimedOut).await;
+                    }
+                });
+            }
+        } else {
+            // 前台模式：等待至完成，或前台超时（默认 120s）/ 用户按 Ctrl+B 转入后台（绝不杀进程）。
+            let fg_timeout_ms = args
+                .timeout_ms
+                .unwrap_or(DEFAULT_FOREGROUND_TIMEOUT_MS)
+                .min(MAX_TIMEOUT_MS);
+            self.wait_foreground(&handle, fg_timeout_ms).await;
+        }
+        let result = self.result_of(
             &handle,
             ProcessResultKind::ExecCommand,
             None,
             false,
             args.max_output_tokens,
             started,
-        ))
+        );
+        // 若 `result_of` 已直接返回终态输出，立即占坑汇报标记，避免微秒级竞态触发重复 `<background-result>`。
+        if result.state.is_terminal() {
+            let _ = handle.try_claim_report();
+        }
+        Ok(result)
+    }
+
+    /// 将当前会话中所有正在前台等待的受管进程一键切入后台（不杀进程），返回被切后台的 `session_id` 列表。
+    pub fn background_foreground_processes(&self) -> Vec<u64> {
+        let handles: Vec<Arc<ProcessHandle>> = {
+            let processes = lock(&self.processes);
+            processes.values().cloned().collect()
+        };
+        let mut moved = Vec::new();
+        for handle in handles {
+            if handle.try_mark_backgrounded(BackgroundReason::UserShortcut) {
+                moved.push(handle.session_id);
+            }
+        }
+        moved.sort_unstable();
+        moved
+    }
+
+    /// 是否存在尚未切入后台的运行中受管进程（用于底栏 `ctrl+b background` 提示）。
+    pub fn has_foreground_running(&self) -> bool {
+        let processes = lock(&self.processes);
+        processes
+            .values()
+            .any(|handle| !handle.state().is_terminal() && !handle.is_backgrounded())
+    }
+
+    /// 指定进程是否已转入后台运行。
+    pub fn is_backgrounded(&self, session_id: u64) -> bool {
+        self.handle(session_id)
+            .is_some_and(|handle| handle.is_backgrounded())
+    }
+
+    /// 若指定进程曾转入后台且尚未生成完成汇报，原子认领汇报权（每进程至多一次）。
+    pub fn try_claim_background_report(&self, session_id: u64) -> bool {
+        self.handle(session_id)
+            .is_some_and(|handle| handle.try_claim_report())
     }
 
     /// 进程交互：空写只读输出；非空写 stdin；`terminate` 显式停止。
@@ -427,7 +471,37 @@ impl ProcessManager {
         }
     }
 
-    /// 等待窗口：直到有新输出、进程终态或窗口到期（到期**不杀进程**）。
+    /// 前台等待：直到进程终态、用户按 `Ctrl+B` 切后台、或前台超时转后台（超时**不杀进程**）。
+    async fn wait_foreground(&self, handle: &Arc<ProcessHandle>, timeout_ms: u64) {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            if handle.state().is_terminal() || handle.is_backgrounded() {
+                return;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let _ = handle.try_mark_backgrounded(BackgroundReason::Timeout);
+                return;
+            }
+            let sleep = tokio::time::sleep_until(deadline);
+            tokio::pin!(sleep);
+            tokio::select! {
+                _ = &mut sleep => {
+                    if !handle.state().is_terminal() {
+                        let _ = handle.try_mark_backgrounded(BackgroundReason::Timeout);
+                    }
+                    return;
+                }
+                _ = handle.notify.notified() => {}
+                _ = handle.background_notify.notified() => {
+                    if handle.is_backgrounded() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// 等待窗口：直到有新输出、进程终态或窗口到期（到期**不杀进程**；供 `write_stdin` 使用）。
     async fn wait_window(
         &self,
         handle: &Arc<ProcessHandle>,
@@ -548,6 +622,8 @@ impl ProcessManager {
             sandbox_retry: None,
             // 与 codex 的 `wall_time_seconds` 同口径：本次调用在等待窗口内真正花掉的墙钟。
             wall_time_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            backgrounded: handle.is_backgrounded(),
+            background_reason: handle.background_reason(),
         }
     }
 

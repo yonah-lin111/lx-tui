@@ -12,7 +12,8 @@ use tokio::sync::watch;
 use super::ServerContext;
 use crate::daemon::coordinator::ResolveAttentionResult;
 use crate::daemon::protocol::{
-    AttentionReply, FavoriteRequest, RenameRequest, ShutdownRequest, StartTurnRequest, SteerRequest,
+    AttentionReply, BackgroundControlRequest, FavoriteRequest, RenameRequest, ShutdownRequest,
+    StartTurnRequest, SteerRequest,
 };
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -173,10 +174,39 @@ async fn dispatch_rest(req: &ParsedRequest, ctx: &ServerContext) -> JsonResponse
                 Ok(p) => p,
                 Err(e) => return JsonResponse::err(400, &format!("invalid body: {e}")),
             };
-            match ctx.coordinator.submit_steer(sid, payload.text) {
+            match ctx
+                .coordinator
+                .submit_steer(sid, payload.steer_id, payload.text)
+            {
                 Ok(seq) => JsonResponse::ok(&serde_json::json!({ "accepted": true, "seq": seq })),
                 Err(e) => JsonResponse::err(e.status_code(), e.message()),
             }
+        }
+        ("DELETE", ["api", "sessions", sid, "steer", steer_id]) => {
+            match ctx
+                .coordinator
+                .cancel_steer(sid, steer_id.to_string())
+                .await
+            {
+                Ok(true) => JsonResponse::ok(&serde_json::json!({ "cancelled": true })),
+                Ok(false) => JsonResponse::err(409, "steer already delivered"),
+                Err(e) => JsonResponse::err(e.status_code(), e.message()),
+            }
+        }
+        ("GET", ["api", "sessions", sid, "processes"]) => {
+            let active = req.query.get("active").and_then(|v| v.parse::<u64>().ok());
+            match ctx.coordinator.list_session_processes(sid, active).await {
+                Ok(resp) => JsonResponse::ok(&resp),
+                Err(e) => JsonResponse::err(e.status_code(), e.message()),
+            }
+        }
+        ("POST", ["api", "sessions", sid, "background", "control"]) => {
+            let payload: BackgroundControlRequest = match serde_json::from_slice(&req.body) {
+                Ok(p) => p,
+                Err(e) => return JsonResponse::err(400, &format!("invalid body: {e}")),
+            };
+            let dispatched = ctx.coordinator.control_background(sid, payload);
+            JsonResponse::ok(&serde_json::json!({ "dispatched": dispatched }))
         }
         ("POST", ["api", "sessions", sid, "ask" | "approval", req_id, "reply"]) => {
             let payload: AttentionReply = match serde_json::from_slice(&req.body) {

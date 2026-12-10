@@ -772,6 +772,17 @@ fn handle_lx_pane_wheel(
         }
         return;
     }
+    if let Some(delta) = vertical_wheel_delta(mouse.kind)
+        && let Some(bar) = state
+            .pane_anywhere(pane)
+            .and_then(|target| ui::main_content::lx::block_panel_layout(inner, &target.lx))
+        && bar.rect.contains((mouse.column, mouse.row).into())
+    {
+        if update::scroll_lx_panel(state, pane, delta, bar.start) {
+            *dirty = true;
+        }
+        return;
+    }
     if vertical_wheel_direction(mouse.kind).is_some()
         && state.pane_anywhere(pane).is_some_and(|target| {
             ui::main_content::lx::command_panel_contains(inner, &target.lx, mouse.column, mouse.row)

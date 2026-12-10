@@ -113,6 +113,15 @@ impl SubagentDetailView {
                     self.agent_status = Some("interrupt".into());
                 }
             }
+            crate::chat::agent::SubagentOp::SteerInput { target, items } => {
+                if self.agent_id.is_none() {
+                    self.agent_id = Some(target);
+                }
+                self.task = Some(crate::chat::agent::joined_input_text(&items));
+                if self.agent_status.is_none() {
+                    self.agent_status = Some("steer".into());
+                }
+            }
             crate::chat::agent::SubagentOp::Interrupt { target } => {
                 if self.agent_id.is_none() {
                     self.agent_id = Some(target);

@@ -844,6 +844,7 @@ fn agent_state_tracks_web_report_detail_compact_hooks_external_and_remote_stream
         model: None,
         status: ExternalAgentStatus::Running,
         started_at_ms: 10,
+        last_active_at_ms: None,
         completed_at_ms: None,
         live_activity: None,
         last_report: None,

@@ -18,11 +18,12 @@ use super::types::ToolSpec;
 use super::{MAX_READ_LINES, MAX_SEARCH_RESULTS};
 use crate::chat::plan::{MAX_EXPLANATION_CHARS, MAX_PLAN_STEPS, MAX_STEP_CHARS};
 use crate::chat::process::{
-    DEFAULT_STDIN_YIELD_MS, DEFAULT_YIELD_MS, MAX_OUTPUT_TOKENS, MAX_TIMEOUT_MS, MAX_YIELD_MS,
+    DEFAULT_FOREGROUND_TIMEOUT_MS, DEFAULT_STDIN_YIELD_MS, MAX_OUTPUT_TOKENS, MAX_TIMEOUT_MS,
+    MAX_YIELD_MS,
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 20] = [
+static TOOLS: [ToolSpec; 19] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -149,14 +150,13 @@ static TOOLS: [ToolSpec; 20] = [
     super::subagent::send_input_spec(),
     super::subagent::interrupt_agent_spec(),
     super::subagent::resume_agent_spec(),
-    super::subagent::wait_agent_spec(),
     super::subagent::close_agent_spec(),
     super::subagent::list_agents_spec(),
     super::subagent::cancel_agent_input_spec(),
     crate::chat::hybrid::schema::hybrid_agent_spec(),
 ];
 
-/// 全部可用工具规格（固定二十个：19 项原生工具 + `hybrid_agent`）。
+/// 全部可用工具规格（固定十九个：18 项原生工具 + `hybrid_agent`）。
 pub fn available_tools() -> &'static [ToolSpec] {
     &TOOLS
 }
@@ -646,17 +646,15 @@ fn exec_command_parameters() -> Value {
                 "type": "boolean",
                 "description": "Run in a dedicated pseudo terminal so the command can be driven with `write_stdin` (default false)."
             },
-            "yield_time_ms": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": MAX_YIELD_MS,
-                "description": format!("How long to wait for output before returning (default {DEFAULT_YIELD_MS}, max {MAX_YIELD_MS}); this never kills the process.")
+            "background": {
+                "type": "boolean",
+                "description": "Run the command in the background and return immediately (useful for dev servers and long-running builds). You will be notified automatically via `<background-result kind=\"shell\">` when it completes. DO NOT poll for completion."
             },
             "timeout_ms": {
                 "type": "integer",
                 "minimum": 1,
                 "maximum": MAX_TIMEOUT_MS,
-                "description": "Total lifetime limit for the command; when it expires the process is stopped (default: no limit)."
+                "description": format!("Optional timeout in milliseconds (default {DEFAULT_FOREGROUND_TIMEOUT_MS} for foreground commands). When it expires, a foreground command moves to the background without being killed and notifies you on completion; a `background: true` command is stopped on expiry.")
             },
             "max_output_tokens": {
                 "type": "integer",
