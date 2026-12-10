@@ -44,6 +44,23 @@ fn headers_are_allowlisted() {
 }
 
 #[test]
+fn opencode_headers_are_allowlisted_while_auth_stays_redacted() {
+    let headers = vec![
+        ("Authorization".into(), "Bearer secret".into()),
+        ("x-opencode-session".into(), "ses_parent".into()),
+        ("x-opencode-session-id".into(), "ses_child".into()),
+        ("x-opencode-parent-session-id".into(), "ses_parent".into()),
+        ("x-opencode-client".into(), "lx-tui".into()),
+    ];
+    let redacted = redacted_headers(&headers);
+    assert!(redacted.contains(&("authorization".into(), "[redacted]".into())));
+    assert!(redacted.contains(&("x-opencode-session".into(), "ses_parent".into())));
+    assert!(redacted.contains(&("x-opencode-session-id".into(), "ses_child".into())));
+    assert!(redacted.contains(&("x-opencode-parent-session-id".into(), "ses_parent".into())));
+    assert!(redacted.contains(&("x-opencode-client".into(), "lx-tui".into())));
+}
+
+#[test]
 fn sanitize_text_removes_controls_and_truncates() {
     let text = format!("a\u{0}b\n\nc{}", "x".repeat(64));
     let sanitized = sanitize_text(&text, 16);

@@ -43,7 +43,7 @@
     - 子代理请求携带 `x-opencode-session: <parent>`、`x-opencode-session-id: <child>`、`x-opencode-parent-session-id: <parent>`；
     - 非 OpenCode 请求携带 `user-agent: lx-tui/<version>` 且不携带任何 `x-opencode-*` 头。
 
-- [ ] **T6. 补充 `src/logging/redact.rs` 白名单单测**
+- [x] **T6. 补充 `src/logging/redact.rs` 白名单单测**
   - 验证 4 个 `x-opencode-*` 头在 `redacted_headers` 中保留原值，且 `authorization` 仍被替换为 `[redacted]`。
 
 ---
