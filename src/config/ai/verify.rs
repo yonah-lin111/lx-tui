@@ -141,6 +141,7 @@ fn build_client(timeout: Duration) -> Result<reqwest::Client, String> {
         .connect_timeout(Duration::from_secs(10))
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("lx-tui/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|error| format!("http client init failed: {error}"))
 }

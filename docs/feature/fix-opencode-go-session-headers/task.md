@@ -25,7 +25,7 @@
   - 在 `build_http_client(pooled: bool)` 中设置 `.user_agent(headers::CLIENT_USER_AGENT)`。
   - 在 `run_stream_with_log` 中将 `built` 改为 `mut built`，紧随 `transport::build_request(...)` 之后（重试循环与 `PayloadCapture::start` 之前）调用 `headers::apply_provider_headers(&mut built, &request.model.provider, base_url, log, &request_id)`。
 
-- [ ] **T3. 同步 `src/config/ai/verify.rs` 的 `User-Agent`**
+- [x] **T3. 同步 `src/config/ai/verify.rs` 的 `User-Agent`**
   - 在 `build_client(timeout: Duration)` 中增加 `.user_agent(concat!("lx-tui/", env!("CARGO_PKG_VERSION")))`。
 
 - [ ] **T4. 更新 `src/logging/redact.rs` 请求头白名单**
