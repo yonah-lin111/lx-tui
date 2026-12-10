@@ -19,6 +19,7 @@ use super::sse::{SseFrame, SseParser};
 use super::transport::tools::{TOOLS_UNSUPPORTED_CODE, is_tools_unsupported_status};
 use super::transport::{self, TransportRequest};
 
+mod headers;
 mod retry;
 
 /// 一次流式请求的最终结果（恰好一个终态）。
@@ -139,7 +140,8 @@ fn build_http_client(pooled: bool) -> Result<reqwest::Client, String> {
         .connect_timeout(CONNECT_TIMEOUT)
         .tcp_keepalive(Some(TCP_KEEPALIVE))
         .pool_idle_timeout(Some(POOL_IDLE_TIMEOUT))
-        .redirect(reqwest::redirect::Policy::none());
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(headers::CLIENT_USER_AGENT);
     if !pooled {
         builder = builder.pool_max_idle_per_host(0);
     }
@@ -202,7 +204,7 @@ pub async fn run_stream_with_log(
 ) -> StreamOutcome {
     let request_id = crate::logging::new_request_id();
     let started = Instant::now();
-    let built = match transport::build_request(transport_kind, base_url, api_key, &request) {
+    let mut built = match transport::build_request(transport_kind, base_url, api_key, &request) {
         Ok(built) => built,
         Err(code) => {
             tracing::warn!(
@@ -231,6 +233,13 @@ pub async fn run_stream_with_log(
             };
         }
     };
+    headers::apply_provider_headers(
+        &mut built,
+        &request.model.provider,
+        base_url,
+        log,
+        &request_id,
+    );
     crate::chat::cache_diag::observe_request(log, &request);
     tracing::info!(
         target: "lx::agent::request",

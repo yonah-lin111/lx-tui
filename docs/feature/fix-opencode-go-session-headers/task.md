@@ -20,7 +20,7 @@
     - `x-opencode-parent-session-id`：仅当 `parent_session` 存在且非空时注入；
     - `x-opencode-client`：固定 `"lx-tui"`。
 
-- [ ] **T2. 接入 `src/chat/client/mod.rs`**
+- [x] **T2. 接入 `src/chat/client/mod.rs`**
   - 引入 `mod headers;`。
   - 在 `build_http_client(pooled: bool)` 中设置 `.user_agent(headers::CLIENT_USER_AGENT)`。
   - 在 `run_stream_with_log` 中将 `built` 改为 `mut built`，紧随 `transport::build_request(...)` 之后（重试循环与 `PayloadCapture::start` 之前）调用 `headers::apply_provider_headers(&mut built, &request.model.provider, base_url, log, &request_id)`。
