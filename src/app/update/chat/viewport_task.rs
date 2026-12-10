@@ -128,13 +128,16 @@ pub(crate) fn resolve_task_external_visible(
         let Some(page) = target.lx.task.as_mut() else {
             continue;
         };
+        let prev_follow = page.external_follow;
+        let prev_scroll = page.external_scroll;
         let max = total.saturating_sub(visible);
-        let mut next_scroll = if page.external_follow {
+        let should_follow = page.external_follow || total <= visible.saturating_add(1);
+        let mut next_scroll = if should_follow {
             max
         } else {
             page.external_scroll
         };
-        if !page.external_follow {
+        if !should_follow {
             if let Some(anchor) = anchor.as_ref()
                 && let Some(new_row) = anchor_row
             {
@@ -147,13 +150,61 @@ pub(crate) fn resolve_task_external_visible(
         if page.external_visible != visible
             || page.external_total_rows != total
             || page.external_rows_dirty
+            || page.external_follow != should_follow
             || page.external_scroll != next_scroll
         {
             page.external_visible = visible;
             page.external_total_rows = total;
             page.external_rows_dirty = false;
+            page.external_follow = should_follow;
             page.external_scroll = next_scroll;
             changed = true;
+        }
+        // 锚点补偿或跟随态变化后可能改变置顶层数：用最新 scroll/follow 重算一次 ready_view，
+        // 避免 visible 与 suppressed_prompt_header 滞留在补偿前的旧值（对齐 Agents / Btw）。
+        if prev_follow != should_follow || prev_scroll != next_scroll {
+            let final_ready = state.pane_anywhere(*pane).and_then(|target| {
+                crate::ui::main_content::lx::task::external::ready_view(
+                    output,
+                    &target.lx,
+                    cache.pane(*pane),
+                )
+            });
+            if let Some(view) = final_ready
+                && let Some(target) = state.pane_mut_anywhere(*pane)
+            {
+                let final_visible = usize::from(view.body.height);
+                let suppressed_changed = target
+                    .lx
+                    .task
+                    .as_ref()
+                    .and_then(|page| page.detail_external_index(&target.lx.external_agents))
+                    .and_then(|index| target.lx.external_agents.runs.get_mut(index))
+                    .is_some_and(|run| {
+                        if run.chat.suppressed_prompt_header != view.suppressed {
+                            run.chat.suppressed_prompt_header = view.suppressed;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                if let Some(page) = target.lx.task.as_mut() {
+                    let final_max = page.external_total_rows.saturating_sub(final_visible);
+                    let final_scroll = if page.external_follow {
+                        final_max
+                    } else {
+                        page.external_scroll.min(final_max)
+                    };
+                    if page.external_visible != final_visible
+                        || page.external_scroll != final_scroll
+                        || suppressed_changed
+                    {
+                        page.external_visible = final_visible;
+                        page.external_scroll = final_scroll;
+                        changed = true;
+                    }
+                }
+            }
         }
     }
     changed

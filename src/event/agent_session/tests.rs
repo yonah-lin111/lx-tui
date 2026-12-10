@@ -837,3 +837,107 @@ async fn maybe_schedule_sync_unbinds_external_session_when_osc_resets_to_default
     assert_eq!(pane.bound_session(AgentKind::OpenCode), None);
     assert_eq!(pane.bound_session_title(AgentKind::OpenCode), None);
 }
+
+#[test]
+fn apply_polled_pane_agent_fast_restart_clears_stale_recent_binding_and_title() {
+    use crate::app::prompt::PromptPageId;
+    use crate::app::state::{AgentPromptRef, AgentTitleOverride, AgentTitleSyncPending};
+    use crate::event::session::apply_polled_pane_agent;
+    use crate::platform::ForegroundProcess;
+
+    let mut state = AppState::demo();
+    let pane_id = state.active_tab().layout.focus();
+    let prompt_ref = AgentPromptRef {
+        item_id: 7,
+        page_id: PromptPageId::Saved(9),
+    };
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::Codex,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_pid = Some(100);
+        pane.set_agent_title_override(
+            AgentKind::Codex,
+            Some(AgentTitleOverride {
+                text: "Old Bound Task".into(),
+                prompt: Some(prompt_ref),
+            }),
+        );
+    }
+    state.agent_title_sync = Some(AgentTitleSyncPending {
+        workspace: 0,
+        prompt: prompt_ref,
+        due_at: Instant::now(),
+    });
+
+    let mut tracker = AgentSessionTracker::default();
+    let codex_new = ForegroundProcess {
+        pid: 200,
+        name: "codex".into(),
+        argv: vec!["codex".into()],
+    };
+    assert!(apply_polled_pane_agent(
+        &mut state,
+        pane_id,
+        Some(&codex_new),
+        Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::Codex,
+            state: AgentState::Idle,
+            title: None,
+        }),
+        None,
+        Some(&mut tracker),
+    ));
+    let pane = state.pane_anywhere(pane_id).expect("pane");
+    assert_eq!(
+        pane.terminal_agent_title, None,
+        "fast same-kind PID restart without None intermediate must clear stale recent binding"
+    );
+    assert_eq!(state.agent_title_sync, None);
+}
+
+#[test]
+fn apply_sync_updates_allows_unbind_when_pid_was_discovered_inflight() {
+    let mut state = AppState::demo();
+    let pane_id = state.active_tab().layout.focus();
+    {
+        let pane = state.pane_mut_anywhere(pane_id).expect("pane");
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: AgentKind::OpenCode,
+            state: AgentState::Idle,
+            title: None,
+        });
+        pane.terminal_agent_pid = Some(888);
+        pane.set_agent_session(
+            AgentKind::OpenCode,
+            Some(crate::app::state::AgentSessionBinding {
+                session_id: "ses_old".into(),
+                title: Some("Old Task".into()),
+                manual: false,
+            }),
+        );
+    }
+
+    // 模拟发起同步时 pid 尚为 None，但在途期间前台探测已写入 Some(888)：解绑边沿不得被丢弃。
+    apply_sync_updates(
+        &mut state,
+        vec![SessionBindingUpdate {
+            pane_id,
+            kind: AgentKind::OpenCode,
+            session_id: None,
+            title: None,
+            expected_pid: None,
+            mark_argv_consumed: None,
+        }],
+    );
+    assert_eq!(
+        state
+            .pane_anywhere(pane_id)
+            .expect("pane")
+            .bound_session(AgentKind::OpenCode),
+        None
+    );
+}

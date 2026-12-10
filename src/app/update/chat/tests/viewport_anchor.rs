@@ -928,3 +928,140 @@ fn external_detail_fold_anchors_viewport_when_expanding_above_scroll() {
     );
     assert!(!after.external_rows_dirty);
 }
+
+#[test]
+fn collapse_sticky_summary_on_external_marks_rows_dirty() {
+    use crate::app::state::{LxEntry, StickyTargetSurface, TaskPage, TaskTab};
+    use crate::chat::hybrid::{ExternalAgentStatus, ExternalTranscriptItem};
+
+    let items = vec![
+        ExternalTranscriptItem::User {
+            text: "inspect".into(),
+        },
+        ExternalTranscriptItem::ToolCall {
+            tool_call_id: "tc-sticky".into(),
+            title: "read src/lib.rs".into(),
+            kind: Some("read".into()),
+            status: "completed".into(),
+            output: Some("ok".into()),
+        },
+        ExternalTranscriptItem::Text {
+            text: "Done.".into(),
+        },
+    ];
+    let run = make_external_run(
+        "ext_sticky",
+        "opencode",
+        "Sticky test",
+        ExternalAgentStatus::Idle,
+        &items,
+    );
+    let mut state = AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.entry = LxEntry::Hybrid;
+        target.lx.chat.session_id = Some("sess-ext-sticky".into());
+        target.lx.external_agents.upsert_run(run);
+        target.lx.external_agents.selected_id = Some("ext_sticky".into());
+        target.lx.task = Some(TaskPage {
+            tab: TaskTab::External,
+            external_follow: false,
+            external_total_rows: 30,
+            external_visible: 10,
+            external_rows_dirty: false,
+            ..TaskPage::default()
+        });
+    }
+    assert!(toggle_external_card(
+        &mut state,
+        pane,
+        CardTarget::ToolSummary {
+            message_id: "ext:ext_sticky:a:0".into(),
+            anchor_call_id: "tc-sticky".into(),
+        },
+    ));
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .task
+        .as_mut()
+        .expect("task")
+        .external_rows_dirty = false;
+
+    assert!(crate::app::update::collapse_sticky_summary(
+        &mut state,
+        pane,
+        StickyTargetSurface::TaskExternal,
+        "ext:ext_sticky:a:0",
+        "tc-sticky",
+        2,
+    ));
+    let page = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .task
+        .as_ref()
+        .expect("task");
+    assert!(
+        page.external_rows_dirty,
+        "collapsing sticky summary in TaskExternal must mark external_rows_dirty for anchoring"
+    );
+}
+
+#[test]
+fn external_filter_switch_resets_scroll_and_follow_for_new_run() {
+    use crate::app::state::{AgentFilter, LxEntry, TaskPage, TaskTab};
+    use crate::chat::hybrid::{ExternalAgentStatus, ExternalTranscriptItem};
+
+    let run_a = make_external_run(
+        "ext_a",
+        "opencode",
+        "Running A",
+        ExternalAgentStatus::Running,
+        &[ExternalTranscriptItem::User { text: "a".into() }],
+    );
+    let run_b = make_external_run(
+        "ext_b",
+        "opencode",
+        "Completed B",
+        ExternalAgentStatus::Completed,
+        &[ExternalTranscriptItem::User { text: "b".into() }],
+    );
+    let mut state = AppState::demo_lx();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.entry = LxEntry::Hybrid;
+        target.lx.chat.session_id = Some("sess-ext-filter".into());
+        target.lx.external_agents.upsert_run(run_a);
+        target.lx.external_agents.upsert_run(run_b);
+        target.lx.external_agents.selected_id = Some("ext_a".into());
+        target.lx.task = Some(TaskPage {
+            tab: TaskTab::External,
+            external_follow: false,
+            external_scroll: 18,
+            external_rows_dirty: false,
+            ..TaskPage::default()
+        });
+    }
+
+    assert!(select_task_external_filter(
+        &mut state,
+        pane,
+        AgentFilter::Done,
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(
+        target.lx.external_agents.selected_id.as_deref(),
+        Some("ext_b")
+    );
+    let page = target.lx.task.as_ref().expect("task");
+    assert_eq!(page.external_scroll, 0);
+    assert!(page.external_follow);
+    assert!(page.external_rows_dirty);
+}

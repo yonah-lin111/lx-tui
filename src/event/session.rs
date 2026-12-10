@@ -312,6 +312,7 @@ pub(crate) fn apply_polled_pane_agent(
     let mut changed = false;
     let mut detected_agent_cwd: Option<(crate::detect::AgentKind, std::path::PathBuf)> = None;
     let mut fast_restart_cleared_session = false;
+    let mut fast_restart_cleared_title = false;
     if let Some(target) = state.pane_mut_anywhere(id) {
         if let Some(snap) = snapshot.as_ref()
             && let Some(info) = proc_info
@@ -345,6 +346,11 @@ pub(crate) fn apply_polled_pane_agent(
                     if target.terminal_agent_session.take().is_some() {
                         changed = true;
                         fast_restart_cleared_session = true;
+                    }
+                    if target.terminal_agent_title.take().is_some() {
+                        changed = true;
+                        fast_restart_cleared_session = true;
+                        fast_restart_cleared_title = true;
                     }
                     target.terminal_session_cwd = None;
                     if target
@@ -390,6 +396,16 @@ pub(crate) fn apply_polled_pane_agent(
                 t.clear_pane(id);
             }
         }
+    }
+    if fast_restart_cleared_title {
+        if let Some(workspace_idx) = state
+            .workspaces
+            .iter()
+            .position(|ws| ws.tabs.iter().any(|tab| tab.pane(id).is_some()))
+        {
+            update::clear_pending_agent_title_sync_if_unbound(state, workspace_idx);
+        }
+        update::close_agent_overlays_for_pane(state, id);
     }
     if fast_restart_cleared_session {
         update::mark_pane_layout_dirty(state, id);

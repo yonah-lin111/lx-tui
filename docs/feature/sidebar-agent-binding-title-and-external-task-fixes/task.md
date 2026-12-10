@@ -91,3 +91,28 @@
 - [x] 运行 `cargo fmt --check`
 - [x] 运行 `cargo clippy --all-targets -- -D warnings`
 - [x] 运行受影响全部单元与集成测试确认无回归
+
+---
+
+## Task 6：Review 审查问题修复（对应 `review.md` P1–P3）
+
+- [x] **6.1 [P1-1] `apply_polled_pane_agent` 同类 Agent 快重启清空 `terminal_agent_title`**
+  - 文件：`src/event/session.rs`、`src/event/agent_session/tests.rs`
+  - 在 `pid_replaced && prev_same_kind` 且 `!keep_matching_lx_session` 分支清空 `terminal_agent_title` 并清理挂起的 `agent_title_sync` 与旧条目浮层；补齐复现单测。
+- [x] **6.2 [P1-2] `collapse_sticky_summary` 收起 `TaskExternal` 置顶大折叠头置 `external_rows_dirty = true`**
+  - 文件：`src/app/update/chat/sticky.rs`、`src/app/update/chat/tests/viewport_anchor.rs`
+  - 在 `StickyTargetSurface::TaskExternal` 分支补置 `page.external_rows_dirty = true`；补齐复现单测。
+- [x] **6.3 [P2-1] `apply_sync_updates` 对解绑更新放宽 `expected_pid == None`**
+  - 文件：`src/event/agent_session.rs`、`src/event/agent_session/tests.rs`
+  - 允许 `update.session_id.is_none() && update.expected_pid.is_none()` 通过，避免在途首次探测到 PID 丢弃 OSC 重置边沿；补齐复现单测。
+- [x] **6.4 [P2-2] `resolve_task_external_visible` 补齐二次 `ready_view` 校准与短内容自动跟随**
+  - 文件：`src/app/update/chat/viewport_task.rs`、`src/app/update/chat/tests/viewport_anchor.rs`
+  - 对齐 `resolve_task_btw_visible` / `resolve_task_agents_visible` 的 `should_follow` 与 `prev_follow != should_follow || prev_scroll != next_scroll` 二次校准；补齐复现单测。
+- [x] **6.5 [P2-3] `sync_external_window_active` 切实例重置滚动状态 & `select_task_external` 置 `external_rows_dirty`**
+  - 文件：`src/app/update/chat/hybrid.rs`、`src/app/update/chat/tests/viewport_anchor.rs`
+  - `selected_id` 变更时重置 `external_scroll = 0`、`external_follow = true`、`external_rows_dirty = true`；补齐复现单测。
+- [x] **6.6 [P3-1] `normalize_osc_title` 扩展 Claude Braille spinner 字符集至 `'⠁'..='⣿'`**
+  - 文件：`src/agent_session/matcher.rs`、`src/agent_session/matcher/tests.rs`
+  - 补齐 `'⠁ Claude Code'` 归一化单测。
+- [x] **6.7 [P3-2] 文档与测试断言补齐并完成最终校验**
+  - 同步 `design.md` / `task.md` / `review.md`，并在 `src/app/update/pane/runtime_tests.rs` 补齐 `agent_prompt_pair_state` 断言；运行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 及受影响全量单测。

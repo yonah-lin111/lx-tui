@@ -43,7 +43,9 @@
 1. **修改 `src/app/update/pane/runtime.rs` 的 `update_pane_agent`（`Some(next)` 分支）**：
    - 当 `was_exited` 为真，或 `previous_kind` 与 `next.kind` 不同，或已有 `terminal_agent_title` 的 `AgentKind` 与 `next.kind` 不同时，清空 `pane.terminal_agent_title = None`，并记录 `title_cleared = true`。
    - 正常持续运行（同 `kind` 且 `!was_exited`）、应用重启恢复（`restore_workspace_layout` 在 `src/db/service/layout.rs:210-215` 已预设 `terminal_agent_exited = false` 且 `pane.agent = Some(kind)`）以及 `RestartAgent`（保持运行态同 `kind`）均不触发清空，完整保留原有绑定。
-   - 若清空了带有 `prompt` 的 `terminal_agent_title`，调用 `super::super::clear_pending_agent_title_sync_if_unbound(state)`，避免残留无效的 300ms Prompt 标题防抖同步定时器。
+   - 若清空了 `terminal_agent_title`，定位窗格所属 `workspace_idx` 并调用 `super::super::clear_pending_agent_title_sync_if_unbound(state, workspace_idx)`，避免残留无效的 300ms Prompt 标题防抖同步定时器。
+2. **补齐 `src/event/session.rs` 的 `apply_polled_pane_agent` 同类 Agent 快重启路径（Review P1-1）**：
+   - 300ms 轮询间隔内退出并立即启动同类 Agent（`pid_replaced && prev_same_kind` 且 `!keep_matching_lx_session`）不会经过 `snapshot == None` 中间态，需在该分支同步清空 `target.terminal_agent_title.take()`，并在释放借用后调用 `clear_pending_agent_title_sync_if_unbound(state, workspace_idx)` 与 `close_agent_overlays_for_pane(state, id)`。
 
 #### 关键代码（目标实现）
 ```rust
@@ -61,10 +63,15 @@ if should_clear_title {
     pane.terminal_agent_title = Some((next.kind, existing_title));
 }
 ```
-在释放 `pane` 可变借用后（`identity_changed` 处理处）：
+在释放 `pane` 可变借用后（`identity_changed` 处理前）：
 ```rust
-if title_cleared {
-    super::super::clear_pending_agent_title_sync_if_unbound(state);
+if title_cleared
+    && let Some(workspace_idx) = state
+        .workspaces
+        .iter()
+        .position(|ws| ws.tabs.iter().any(|tab| tab.pane(id).is_some()))
+{
+    super::super::clear_pending_agent_title_sync_if_unbound(state, workspace_idx);
 }
 ```
 
@@ -88,12 +95,9 @@ UI 与状态层已完整支持 `AgentSessionBinding.title == None`（`src/ui/lef
    - 当用户在 `opencode` / `codex` / `claude` / `agy` 内执行 `/new` 或 `/clear` 时，终端 OSC 标题从具体会话名（如 `"OC | Fix auth"` / `"✳ Fix auth"` / `"Codex - Fix auth"`）回落为默认品牌标题（`"OpenCode"` / `"Claude Code"` / `"Codex"` / `"Antigravity"`）或空串。
    - `normalize_osc_title`（`src/agent_session/matcher.rs:42-113`）将其规范化为 `None`。
    - `match_workspace_sessions` Level 2（`matcher.rs:250-256`）直接 `continue`，且 `SessionBindingUpdate` 只有绑定/更新语义，**没有解绑（`unbind`）指令**，导致旧 `session_id` 与旧 `title` 永久滞留，直到用户发新消息并触发 Level 2/3。
-3. **缺陷 C（同会话标题刷新与 `sync_pane_agent_session` 拒绝 `Some -> None`）**：
-   - `matcher.rs:208, 289, 321, 393` 均用 `title.is_some() && title != pane.current_title` 作为同会话标题更新条件；
-   - `sync_pane_agent_session`（`src/app/update/bind_session.rs:378`）在同 `session_id` 分支使用 `clean_title.or_else(|| current.title.clone())`。
-   - 注意区分两种情况：
-     - **换会话（`session_id` 变化）**：新会话允许 `title: None`，绝对不能继承旧 `current_title`；
-     - **同会话（`session_id` 不变）**：只有当 `sessions` 列表中**明确找到**该 `session_id` 且其 `s.title` 为 `None`（真正无标题）时，才允许把旧标题清为 `None`；若只是因为会话超出发现列表条数上限而未查到（`lookup` 为 `None`），则不得误清旧标题。
+3. **缺陷 C（同会话与跨会话标题更新语义区分）**：
+   - **换会话（`session_id` 变化）**：新会话允许 `title: None`，绝对不能继承旧 `current_title`（Level 1/2/3 与 `sync_pane_agent_session` 的 `else` 分支均直接写入 `clean_title`）；
+   - **同会话（`session_id` 不变）**：保留既有契约（`activate_restarts_when_not_in_shell_and_sync_preserves_manual_and_title`），即同会话传入 `title: None` 时不覆写原标题，避免会话跌出发现窗口或仅传 ID 时误清标题；外部 Agent `/new` 清空标题通过“跨会话 `title: None`”与“OSC 重置解绑”两条路径覆盖。
 
 #### 关键修改设计
 
@@ -125,41 +129,26 @@ UI 与状态层已完整支持 `AgentSessionBinding.title == None`（`src/ui/lef
 
 2. **扩展 `SessionBindingUpdate` 支持解绑（`src/agent_session/matcher.rs`）**：
    - 将 `session_id: String` 改为 `session_id: Option<String>`（`Some(id)` 表示绑定/更新，`None` 表示解绑当前会话，使侧栏回退 `(no title)`）。
-   - 修改 `lookup_session`：区分“在发现列表中找到该会话（返回 `Some(Option<&str>)`）”与“未在发现列表中出现（返回 `None`）”：
-     ```rust
-     fn lookup_session_title(
-         sessions: &[AgentSessionSummary],
-         session_id: &str,
-     ) -> Option<Option<String>> {
-         sessions
-             .iter()
-             .find(|s| s.id == session_id)
-             .map(|s| s.title.clone())
-     }
-     ```
+   - `normalize_osc_title` 中 Claude 的 Braille spinner 前缀剥离扩展为 `'⠁'..='⣿'`，避免前段 spinner 帧（如 `'⠁'`）逃逸归一化（Review P3-1）。
    - **Level 1（Claude PID / argv）**：
-     - 当 `session_changed`（`pane.current_session_id.as_deref() != Some(pid_session.as_str())`）时，**严禁**回退 `pane.current_title`：`title = lookup_session_title(sessions, pid_session).flatten()`（新会话无标题即为 `None`）。
-     - 当同 `session_id` 时，仅当 `lookup_session_title` 返回 `Some(found_title)` 且 `found_title != pane.current_title` 时才发更新（兼容 `Some -> None` 与 `None -> Some`）。
+     - 当 `session_changed`（`pane.current_session_id.as_deref() != Some(pid_session.as_str())`）时，**严禁**回退 `pane.current_title`：`title = lookup_title(sessions, pid_session)`（新会话无标题即为 `None`）。
+     - 当同 `session_id` 时保留 `.or_else(|| pane.current_title.clone())`，避免未在发现窗口命中时误清旧标题。
      - argv 分支同理：若 `argv_id` 与 `pane.current_session_id` 不同，不继承 `pane.current_title`。
    - **Level 2（OSC 标题匹配与重置解绑）**：
      - 若 `osc_norm` 为 `None` 且 `pane.osc_reset_to_default` 为真且 `pane.current_session_id.is_some()`：
        - 标记 `resolved_panes.insert(pane.pane_id)`（不再进入 Level 2.5，也不把旧会话加入 `claimed_sessions`）；
        - 产出解绑更新：`SessionBindingUpdate { pane_id, kind, session_id: None, title: None, expected_pid: pane.pid, mark_argv_consumed: None }`。
        - 注意：若 Level 1 已解析（如 Claude PID 文件已更新为新 `session_id`），`resolved_panes` 已包含该窗格，不会走 Level 2 误解绑新 PID 会话！
-   - **Level 2.5（同 `session_id` 异步标题刷新）**：
-     - 使用 `if let Some(found_title) = lookup_session_title(sessions, sid)`，当 `found_title != pane.current_title` 时推送更新（允许同会话从 `Some` 清为 `None`）。
-   - **Level 3（活跃时间增量追踪）**：
-     - 当 `newest.id != pane.current_session_id` 时，`title` 直接取 `newest.title.clone()`（允许 `None`）；
-     - 当 `newest.id == pane.current_session_id` 时，允许 `newest.title != pane.current_title`（同样兼容无标题）。
+   - **Level 2.5 / Level 3**：统一产出 `session_id: Some(...)`；Level 3 切换至新 `newest.id` 时直接写入 `newest.title.clone()`（允许 `None`）。
 
-3. **更新 `apply_sync_updates` 与 `sync_pane_agent_session`**：
+3. **更新 `apply_sync_updates` 与 `bind_session.rs`**：
    - `src/event/agent_session.rs`:
-     - L451：`if let Some(sid) = update.session_id.as_ref() { group_pre_claimed.insert(sid.clone()); }`
-     - `apply_sync_updates`（L545）：
-       - `Some(session_id)` → 调用 `update::sync_pane_agent_session(state, pane_id, kind, session_id, title)`；
-       - `None` → 调用 `update::clear_pane_agent_session_from_sync(state, pane_id, kind)`（清空 `pane.terminal_agent_session = None`、`pane.terminal_session_cwd = None`，若存在非手动 `terminal_agent_worktree` 一并清空，并 `mark_pane_layout_dirty`）。
-   - `src/app/update/bind_session.rs` 的 `sync_pane_agent_session`（L375-385）：
-     - 同 `session_id` 分支直接使用 `clean_title`（不再用 `.or_else(|| current.title.clone())` 拒绝 `None`），因为匹配器层面已经保证“仅在发现列表实际命中该会话且标题变化时才发出同会话更新”；
+     - `group_pre_claimed` 仅对 `Some(sid)` 插入；
+     - `apply_sync_updates`：
+       - `Some(session_id)` → 保持 `pane.terminal_agent_pid == update.expected_pid` 校验并调用 `update::sync_pane_agent_session`；
+       - `None`（解绑）→ 当 `update.expected_pid` 为 `None` 或与 `pane.terminal_agent_pid` 一致时均放行（防止在途首次探测到 PID 导致解绑边沿丢失，Review P2-1），调用 `update::clear_pane_agent_session_from_sync(state, pane_id, kind)`（清空 `pane.terminal_agent_session = None`、`pane.terminal_session_cwd = None`，若存在非手动 `terminal_agent_worktree` 一并清空，并 `mark_pane_layout_dirty`）。
+   - `src/app/update/bind_session.rs`：
+     - 保持 `sync_pane_agent_session` 既有契约（换会话允许 `title: None`，同会话 `None` 保留原标题）；
      - 新增 `pub fn clear_pane_agent_session_from_sync(state: &mut AppState, pane_id: PaneId, kind: AgentKind) -> bool`。
 
 ---
@@ -224,12 +213,12 @@ UI 与状态层已完整支持 `AgentSessionBinding.title == None`（`src/ui/lef
      - `pub(crate) fn anchor_before(rect: Rect, lx: &Lx, cache: &mut PaneCache, scroll: usize) -> Option<history::HistoryAnchor>`
      - `pub(crate) fn anchor_row(rect: Rect, lx: &Lx, cache: &mut PaneCache, anchor: &history::HistoryAnchor) -> Option<usize>`
    - 在 `src/app/state/lx/task.rs` 的 `TaskPage` 新增 `pub external_rows_dirty: bool`（默认 `false`）：
-     - 在 `toggle_external_card`（`hybrid_page.rs`）、`apply_external_runs_loaded` / `apply_external_run_update`（`hybrid.rs`）、切换选中 External 项（`select_task_external` / `open_external_page`）导致内容变化时置 `page.external_rows_dirty = true`。
+     - 在 `toggle_external_card`（`hybrid_page.rs`）、`collapse_sticky_summary` 的 `TaskExternal` 分支（`sticky.rs`，Review P1-2）、`apply_external_runs_loaded` / `apply_external_run_update` / `select_task_external` / `sync_external_window_active` 切实例（`hybrid.rs`，Review P2-3）、`open_external_page` 导致内容变化时置 `page.external_rows_dirty = true`；其中 `sync_external_window_active` 在 `selected_id` 变更时同步重置 `external_scroll = 0; external_follow = true;`。
    - 在 `src/app/update/chat/viewport_task.rs` 的 `resolve_task_external_visible` 中对齐 `resolve_task_btw_visible` / `resolve_task_agents_visible`：
      1. 重算前：当 `!page.external_follow && (page.external_rows_dirty || page.external_total_rows == 0)` 时，先调用 `external::anchor_before(output, &target.lx, cache.pane(*pane), page.external_scroll)` 捕获当前阅读锚点；
      2. 调用 `external::detail_rows` 与 `external::ready_view` 重算新总行数 `total` 与可视行数 `visible`；
-     3. 若捕获了 `anchor`，调用 `external::anchor_row(output, &target.lx, cache.pane(*pane), &anchor)` 获取新行号，按 `delta = new_row as isize - anchor.row as isize` 补偿 `external_scroll = (external_scroll as isize + delta).clamp(0, max as isize) as usize`；
-     4. 复位 `page.external_rows_dirty = false`。
+     3. 计算 `should_follow = page.external_follow || total <= visible.saturating_add(1)`；非跟随时若捕获了 `anchor`，调用 `external::anchor_row` 获取新行号并按 `delta = new_row as isize - anchor.row as isize` 补偿 `external_scroll`；
+     4. 复位 `page.external_rows_dirty = false`；若 `prev_follow != should_follow || prev_scroll != next_scroll`，再用最新状态二次调用 `external::ready_view` 校准 `external_visible`、`external_scroll` 与 `suppressed_prompt_header`（Review P2-2）。
 
 ---
 
@@ -283,7 +272,7 @@ pub(super) fn agent_links_with_group(
 ## 4. 风险与回滚点
 
 1. **Bug 1（`update_pane_agent`）**：需核对 `restore_workspace_layout` 与 `restart_terminal_agent` 路径在恢复/重启时 `was_exited == false` 且 `previous_kind == Some(next.kind)`，确保不会误清正常重启或应用重载后的 `recent` 绑定。
-2. **Bug 2（外部 Agent OSC 重置解绑）**：严格使用“具体标题 → 默认/空标题”的边沿触发（`prev_osc_norm.is_some() && next_osc_norm.is_none()`），确保不依赖 OSC 标题的 Agent 或从未设置过标题的窗格不会误解绑；同会话标题刷新严格检查 `sessions` 中是否实际存在该 `session_id`，避免超出发现上限时误清标题。
+2. **Bug 2（外部 Agent OSC 重置解绑）**：严格使用“具体标题 → 默认/空标题”的边沿触发（`prev_osc_norm.is_some() && next_osc_norm.is_none()`），确保不依赖 OSC 标题的 Agent 或从未设置过标题的窗格不会误解绑；已知边界限制：若窗格从 DB 恢复后在 `/new` 前从未设置过具体 OSC 标题（始终为默认标题），或 Claude 执行 `/new` 后 PID 文件尚未刷新，则需等待新会话落盘/PID 切换后通过 Level 1/Level 3 切换。
 3. **Bug 3（`External` 折叠迁移与锚定）**：`replace_runs` 与 `upsert_run` 共用同一份 `preserve_run_view_state`，避免后续新增折叠字段时两处不同步；锚定逻辑复用 `detail::anchor_before` / `detail::anchor_row`，与 `Agents` / `Btw` 保持同一套缓存口径。
 4. **Bug 4（`agent_links_with_group`）**：改动极小且单一，回归测试同时覆盖独立 `hybrid_agent` 卡片与合并组内的 `hybrid_agent` 卡片。
 

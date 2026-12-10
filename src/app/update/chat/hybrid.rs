@@ -374,6 +374,7 @@ pub fn select_task_external(state: &mut AppState, pane: PaneId, index: usize) ->
         page.sync_external_window(&external_snapshot);
         page.external_scroll = 0;
         page.external_follow = true;
+        page.external_rows_dirty = true;
     }
     changed
 }
@@ -536,13 +537,21 @@ fn sync_external_window_active(state: &mut AppState, pane: PaneId) {
             })
         })
         .unwrap_or(0);
+    let prev_selected = target.lx.external_agents.selected_id.clone();
     page.external_window.active = position;
     page.external_window.anchor = position;
     page.external_window.viewport = None;
     if let Some(real) = visible.get(position)
         && let Some(run) = target.lx.external_agents.runs.get(*real)
     {
-        target.lx.external_agents.selected_id = Some(run.agent_id.clone());
+        let next_id = run.agent_id.clone();
+        let switched = prev_selected.as_deref() != Some(next_id.as_str());
+        target.lx.external_agents.selected_id = Some(next_id);
+        if switched {
+            page.external_scroll = 0;
+            page.external_follow = true;
+            page.external_rows_dirty = true;
+        }
     }
 }
 

@@ -76,7 +76,7 @@ pub fn normalize_osc_title(kind: AgentKind, raw: &str) -> Option<String> {
                 }
             }
             let first = text.chars().next();
-            if first.is_some_and(|ch| matches!(ch, '✳' | '⠐' | '⠂' | '⠄' | '⠋'..='⣿')) {
+            if first.is_some_and(|ch| matches!(ch, '✳' | '⠁'..='⣿')) {
                 text = text[first.map(char::len_utf8).unwrap_or(0)..].trim();
             }
             if matches!(text, "Claude" | "Claude Code" | "claude") {

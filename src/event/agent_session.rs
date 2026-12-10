@@ -568,9 +568,9 @@ pub(crate) fn record_sync_tracker(
 pub(crate) fn apply_sync_updates(state: &mut AppState, updates: Vec<SessionBindingUpdate>) {
     for update in updates {
         let valid_target = state.pane_anywhere(update.pane_id).is_some_and(|pane| {
-            pane.restoring_agent.is_none()
-                && pane.pending_launch.is_none()
-                && pane.terminal_agent_pid == update.expected_pid
+            let pid_matches = pane.terminal_agent_pid == update.expected_pid
+                || (update.session_id.is_none() && update.expected_pid.is_none());
+            pane.restoring_agent.is_none() && pane.pending_launch.is_none() && pid_matches
         });
         if !valid_target {
             continue;

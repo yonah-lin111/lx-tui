@@ -147,3 +147,18 @@ fn claude_pid_switch_takes_precedence_over_osc_reset_edge() {
     assert_eq!(updates[0].session_id.as_deref(), Some("ses_fresh"));
     assert_eq!(updates[0].title, None);
 }
+
+#[test]
+fn normalize_osc_title_strips_full_braille_spinner_range_for_claude() {
+    use super::normalize_osc_title;
+
+    assert_eq!(
+        normalize_osc_title(AgentKind::Claude, "⠁ Claude Code"),
+        None
+    );
+    assert_eq!(normalize_osc_title(AgentKind::Claude, "⠈ Claude"), None);
+    assert_eq!(
+        normalize_osc_title(AgentKind::Claude, "⠊ Fix auth bug"),
+        Some("Fix auth bug".to_string())
+    );
+}

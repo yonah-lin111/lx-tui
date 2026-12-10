@@ -882,6 +882,11 @@ fn update_pane_agent_clears_recent_binding_and_title_when_reopening_after_exit()
         "reopening an agent after exit must clear previous recent binding and title"
     );
     assert_eq!(
+        state.agent_prompt_pair_state(0, 0, pane, AgentKind::Claude),
+        None,
+        "cleared recent binding must no longer report paired state"
+    );
+    assert_eq!(
         state.agent_title_sync, None,
         "pending prompt title sync for cleared binding must be dropped"
     );
