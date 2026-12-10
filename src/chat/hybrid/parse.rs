@@ -16,6 +16,8 @@ const ALL_FIELDS: &[&str] = &[
     "title",
     "task",
     "message",
+    "delivery",
+    "interrupt",
     "model",
     "cwd",
     "wait_for",
@@ -90,21 +92,55 @@ fn parse_send(object: &Map<String, Value>) -> Result<HybridOp, String> {
     reject_disallowed(
         object,
         "send",
-        &["action", "target", "message", "interrupt"],
+        &["action", "target", "message", "delivery", "interrupt"],
     )?;
 
     let target = required_trimmed_str(object, "target", 128)?;
     let message = required_text(object, "message", MAX_EXTERNAL_TASK_CHARS)?;
-    let interrupt = match object.get("interrupt") {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
+    let delivery = match object.get("delivery") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => match text.as_str() {
+            "steer" | "queue" | "interrupt" => Some(text.as_str()),
+            _ => {
+                return Err("`delivery` must be \"steer\", \"queue\", or \"interrupt\"".to_string());
+            }
+        },
+        Some(_) => {
+            return Err("`delivery` must be \"steer\", \"queue\", or \"interrupt\"".to_string());
+        }
+    };
+    let interrupt_flag = match object.get("interrupt") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(flag)) => Some(*flag),
         Some(_) => return Err("`interrupt` must be a boolean".to_string()),
     };
-    Ok(HybridOp::Send {
-        target,
-        message,
-        interrupt,
-    })
+    match (delivery, interrupt_flag) {
+        (Some("steer"), Some(true)) => {
+            Err("cannot combine `delivery: \"steer\"` with `interrupt: true`".to_string())
+        }
+        (Some("queue"), Some(true)) => {
+            Err("cannot combine `delivery: \"queue\"` with `interrupt: true`".to_string())
+        }
+        (Some("interrupt"), Some(false)) => {
+            Err("cannot combine `delivery: \"interrupt\"` with `interrupt: false`".to_string())
+        }
+        (Some("steer"), _) => Ok(HybridOp::Steer { target, message }),
+        (Some("interrupt"), _) => Ok(HybridOp::Send {
+            target,
+            message,
+            interrupt: true,
+        }),
+        (Some(_), _) => Ok(HybridOp::Send {
+            target,
+            message,
+            interrupt: false,
+        }),
+        (None, flag) => Ok(HybridOp::Send {
+            target,
+            message,
+            interrupt: flag.unwrap_or(false),
+        }),
+    }
 }
 
 fn parse_target_action(object: &Map<String, Value>, action: &str) -> Result<String, String> {

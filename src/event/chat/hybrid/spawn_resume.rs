@@ -441,6 +441,8 @@ pub(crate) fn handle_spawn_ready(
         last_active_at_ms: payload.created_at_ms,
         wait_result_delivered: false,
         queued_messages: std::collections::VecDeque::new(),
+        pending_steers: std::collections::VecDeque::new(),
+        active_tool_calls: HashSet::new(),
     };
 
     let view = handle.to_run_view();
@@ -916,6 +918,8 @@ pub(crate) fn handle_resume_ready(
             .max(payload.record.created_at_ms),
         wait_result_delivered: true,
         queued_messages: std::collections::VecDeque::new(),
+        pending_steers: std::collections::VecDeque::new(),
+        active_tool_calls: HashSet::new(),
     };
 
     if let Some(database) = persistence.database() {

@@ -145,6 +145,9 @@ pub(crate) fn handle_stream_event(
             ..
         } => {
             handle.retry_count = 0;
+            if !is_terminal_tool_status(&status) {
+                handle.active_tool_calls.insert(tool_call_id.clone());
+            }
             close_trailing_thought(&mut handle.transcript, now_ms());
             handle.live_activity = Some(clip_activity(&format!("{title} · {status}")));
             handle.transcript.push(ExternalTranscriptItem::ToolCall {
@@ -164,6 +167,12 @@ pub(crate) fn handle_stream_event(
             ..
         } => {
             handle.retry_count = 0;
+            let tool_finished = status.as_deref().is_some_and(is_terminal_tool_status);
+            if tool_finished {
+                handle.active_tool_calls.remove(&tool_call_id);
+            } else if status.is_some() {
+                handle.active_tool_calls.insert(tool_call_id.clone());
+            }
             close_trailing_thought(&mut handle.transcript, now_ms());
             if let Some(ExternalTranscriptItem::ToolCall {
                 title: cur_title,
@@ -203,6 +212,41 @@ pub(crate) fn handle_stream_event(
                     status: fallback_status,
                     output,
                 });
+            }
+            // 工具完成边界：若所有在途工具均已结算且存在待注入 steer，立即软切换（session/cancel + 续发）。
+            if tool_finished
+                && handle.active_tool_calls.is_empty()
+                && !handle.pending_steers.is_empty()
+            {
+                let steered: Vec<String> = handle.pending_steers.drain(..).collect();
+                let steer_prompt = super::lifecycle::format_steer_prompt(&steered);
+                let _ = handle.client.session_cancel(&handle.acp_session_id);
+                handle.transcript.push(ExternalTranscriptItem::Notice {
+                    text: "Applying mid-turn instruction after tool boundary".to_string(),
+                });
+                handle.transcript.push(ExternalTranscriptItem::User {
+                    text: steer_prompt.clone(),
+                });
+                handle.current_turn_text.clear();
+                handle.last_report = None;
+                handle.error_message = None;
+                handle.completed_at_ms = None;
+                handle.retry_count = 0;
+                handle.interrupted_by_user = false;
+                handle.wait_result_delivered = false;
+                handle.live_activity = Some("Running...".to_string());
+                handle.last_active_at_ms = now_ms();
+                handle.waiting_interaction = None;
+                let _ = handle.interaction_paused.send_replace(false);
+                handle.turn_id = handle.turn_id.saturating_add(1);
+                let _ = handle.done.send_replace(false);
+                super::lifecycle::launch_prompt_turn(
+                    handle.turn_id,
+                    std::sync::Arc::clone(&handle.client),
+                    handle.acp_session_id.clone(),
+                    steer_prompt,
+                    handle.turn_flush_tx.clone(),
+                );
             }
         }
         AcpEvent::RetryNotice {
@@ -275,6 +319,14 @@ pub(crate) fn handle_stream_event(
     true
 }
 
+/// 判断 ACP 工具状态字符串是否已进入终态（用于判定安全软切换边界）。
+fn is_terminal_tool_status(status: &str) -> bool {
+    matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "completed" | "failed" | "error" | "cancelled" | "canceled" | "done"
+    )
+}
+
 /// 处理 `session/prompt` 轮次结束事件。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_turn_finished(
@@ -309,9 +361,16 @@ pub(crate) fn handle_turn_finished(
                 return false;
             };
             let finished_at = now_ms();
+            handle.active_tool_calls.clear();
             close_trailing_thought(&mut handle.transcript, finished_at);
-            // 若运行中收到排队追问，立即弹出队头续跑下一轮，不提前落回 Idle 也不触发过早唤醒。
-            if let Some(next_message) = handle.queued_messages.pop_front() {
+            // 若运行中收到未触发软切换的 steer 或排队追问，优先消费 steer 再按 FIFO 续跑下一轮。
+            let next_message = if !handle.pending_steers.is_empty() {
+                let steered: Vec<String> = handle.pending_steers.drain(..).collect();
+                Some(super::lifecycle::format_steer_prompt(&steered))
+            } else {
+                handle.queued_messages.pop_front()
+            };
+            if let Some(next_message) = next_message {
                 handle.transcript.push(ExternalTranscriptItem::User {
                     text: next_message.clone(),
                 });

@@ -410,3 +410,81 @@ fn verify_v7_external_opencode_deepseek_spawn_and_wait_rejection() {
     assert!(rejected.contains("no longer available"));
     assert!(rejected.contains("<background-result kind=\"external\">"));
 }
+
+/// V8：Subagent `send_input` 与 External `hybrid_agent(send)` 统一 `delivery: "steer" | "queue" | "interrupt"` 解析与冲突拒绝。
+#[test]
+fn verify_v8_unified_delivery_mode_parsing_for_subagent_and_external() {
+    use crate::chat::agent::{SubagentInputItem, SubagentOp, parse_control};
+
+    assert_eq!(
+        parse_control(
+            "send_input",
+            r#"{"target":"sub-1","message":"focus on tests","delivery":"steer"}"#
+        ),
+        Some(Ok(SubagentOp::SteerInput {
+            target: "sub-1".into(),
+            items: vec![SubagentInputItem::Text {
+                text: "focus on tests".into()
+            }],
+        }))
+    );
+    assert_eq!(
+        parse_control(
+            "send_input",
+            r#"{"target":"sub-1","message":"stop and pivot","delivery":"interrupt"}"#
+        ),
+        Some(Ok(SubagentOp::SendInput {
+            target: "sub-1".into(),
+            items: vec![SubagentInputItem::Text {
+                text: "stop and pivot".into()
+            }],
+            interrupt: true,
+            trigger_turn: true,
+        }))
+    );
+    assert!(
+        parse_control(
+            "send_input",
+            r#"{"target":"sub-1","message":"x","delivery":"steer","interrupt":true}"#
+        )
+        .is_some_and(|r| r.is_err()),
+        "steer 与 interrupt: true 互斥"
+    );
+
+    assert_eq!(
+        parse_hybrid_op(&serde_json::json!({
+            "action": "send",
+            "target": "ext-1",
+            "message": "check edge cases",
+            "delivery": "steer"
+        })),
+        Ok(HybridOp::Steer {
+            target: "ext-1".into(),
+            message: "check edge cases".into(),
+        })
+    );
+    assert_eq!(
+        parse_hybrid_op(&serde_json::json!({
+            "action": "send",
+            "target": "ext-1",
+            "message": "next turn",
+            "delivery": "queue"
+        })),
+        Ok(HybridOp::Send {
+            target: "ext-1".into(),
+            message: "next turn".into(),
+            interrupt: false,
+        })
+    );
+    assert!(
+        parse_hybrid_op(&serde_json::json!({
+            "action": "send",
+            "target": "ext-1",
+            "message": "bad",
+            "delivery": "steer",
+            "interrupt": true
+        }))
+        .is_err(),
+        "external steer 与 interrupt: true 互斥"
+    );
+}

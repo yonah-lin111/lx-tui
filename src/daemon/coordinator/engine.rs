@@ -586,6 +586,7 @@ fn handle_engine_event(
                 let hybrid_op_notify = match &other {
                     AgentHostEvent::HybridAgent { key, op, .. } => match op {
                         crate::chat::hybrid::HybridOp::Send { target, .. }
+                        | crate::chat::hybrid::HybridOp::Steer { target, .. }
                         | crate::chat::hybrid::HybridOp::Interrupt { target }
                         | crate::chat::hybrid::HybridOp::Close { target }
                         | crate::chat::hybrid::HybridOp::Resume { target, .. }

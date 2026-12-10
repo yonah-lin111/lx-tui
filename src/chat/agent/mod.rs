@@ -412,6 +412,12 @@ pub enum SubagentOp {
         /// 是否在子 agent 空闲时立即唤醒启动新轮次（默认 true；false 仅入队）。
         trigger_turn: bool,
     },
+    /// 流中 step 边界注入（`delivery="steer"`）：运行中直接走 `pending_steers` + `deliver_child`，
+    /// 在下一个工具批结算 / step 边界注入当前轮；目标空闲时回落为立即开启新轮。
+    SteerInput {
+        target: String,
+        items: Vec<SubagentInputItem>,
+    },
     /// 中断正在运行的子 agent 当前轮次，保留其 `idle` 活动态并暂停消费后续排队输入。
     Interrupt { target: String },
     /// 显式恢复终态或重启后的子 agent。

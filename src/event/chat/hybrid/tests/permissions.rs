@@ -350,6 +350,8 @@ async fn permission_allow_all_and_denied_drain_and_relay_to_acp() {
             last_active_at_ms: 100,
             wait_result_delivered: false,
             queued_messages: std::collections::VecDeque::new(),
+            pending_steers: std::collections::VecDeque::new(),
+            active_tool_calls: std::collections::HashSet::new(),
         },
     );
 
@@ -554,6 +556,8 @@ async fn permission_asked_when_not_running_cancels_without_card_or_toast() {
                 last_active_at_ms: 100,
                 wait_result_delivered: false,
                 queued_messages: std::collections::VecDeque::new(),
+                pending_steers: std::collections::VecDeque::new(),
+                active_tool_calls: std::collections::HashSet::new(),
             },
         );
 

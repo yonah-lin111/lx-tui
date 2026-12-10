@@ -236,6 +236,20 @@ pub(crate) fn handle_subagent_op_with_call(
             }
             changed
         }
+        SubagentOp::SteerInput { target, items } => {
+            let result =
+                runner::steer_input(state, streams, persistence, &key, call_id, &target, &items);
+            let changed = result.is_ok();
+            match result {
+                Ok(outcome) => {
+                    let _ = reply.send(Ok(outcome));
+                }
+                Err(code) => {
+                    let _ = reply.send(Err(HostError::Failed { code }));
+                }
+            }
+            changed
+        }
         SubagentOp::Interrupt { target } => {
             let result = interrupt(state, streams, persistence, &key, &target);
             let changed = result.is_ok();

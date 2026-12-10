@@ -23,8 +23,10 @@ pub const fn hybrid_agent_spec() -> ToolSpec {
          `spawn` (launch a new isolated external agent instance with `agent`, `title`, `task`, \
          and optional `model`/`cwd`; returns `agent_id` immediately while running in background), \
          `send` (send a follow-up `message` to an `idle`, `running`, or resumed instance via `target`; \
-         when `running`, queues the message by default to run automatically once the current turn finishes, \
-         or pass `interrupt: true` to cancel the active turn immediately and redirect it to the new message), \
+         control delivery while `running` via `delivery`: `\"steer\"` injects at the next safe tool \
+         boundary mid-turn without killing in-flight tools, `\"queue\"` (default) queues the message \
+         to run after the current turn finishes, or `\"interrupt\"` / `interrupt: true` cancels the \
+         active turn immediately and redirects to the new message), \
          `interrupt` (cancel an active turn via `target`, preserving partial output and leaving it `idle`), \
          `resume` (reattach a completed, failed, cancelled, or persisted instance via `target` \
          using ACP `session/load` so follow-up `send` continues its conversation), \
@@ -130,6 +132,12 @@ fn hybrid_agent_parameters() -> Value {
                 "minLength": 1,
                 "maxLength": MAX_EXTERNAL_TASK_CHARS,
                 "description": "Follow-up prompt for `send`."
+            },
+            "delivery": {
+                "type": "string",
+                "enum": ["steer", "queue", "interrupt"],
+                "default": "queue",
+                "description": "Delivery mode for `send` while `running`: `steer` injects at the next safe tool boundary mid-turn; `queue` (default) runs after the current turn finishes; `interrupt` cancels the active turn immediately."
             },
             "interrupt": {
                 "type": "boolean",

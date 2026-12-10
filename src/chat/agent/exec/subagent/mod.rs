@@ -324,6 +324,19 @@ impl ExecSubagentPool {
                 );
                 let _ = reply.send(out);
             }
+            SubagentOp::SteerInput { target, items } => {
+                // Headless exec 模式回落为立即发送/排队，不丢失输入。
+                let out = self.send_input(
+                    db,
+                    parent_assistant_id,
+                    call_id,
+                    &target,
+                    &items,
+                    false,
+                    true,
+                );
+                let _ = reply.send(out);
+            }
             SubagentOp::Interrupt { target } => {
                 let out = self.interrupt(db, &target);
                 let _ = reply.send(out);

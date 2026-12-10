@@ -48,13 +48,14 @@ pub(crate) const fn send_input_spec() -> ToolSpec {
         "send_input",
         "Send a follow-up message or ordered input items to an active or resumed subagent. \
          Provide `target` (`agent_id`, `nickname`, or `agent_path` in this conversation) and \
-         either `message` or `items` (mutually exclusive). When the subagent is running and \
-         `interrupt` is false (default), the input is durably queued and runs after the current \
-         turn completes. When `interrupt` is true, the current turn is cancelled, its partial \
-         output is preserved, and the new input runs first ahead of older queued items. Set \
+         either `message` or `items` (mutually exclusive). Control delivery while running via \
+         `delivery`: `\"steer\"` injects the message at the subagent's next tool/step boundary \
+         mid-turn without cancelling running tools; `\"queue\"` (default) durably queues it to \
+         run after the current turn finishes; `\"interrupt\"` (or `interrupt: true`) cancels the \
+         current turn, preserves partial output, and runs this input first. Set \
          `trigger_turn=false` to queue input without waking an idle subagent (not allowed with \
-         `interrupt=true`). A subagent that has already finished, failed, or been closed must be \
-         resumed with `resume_agent` before calling `send_input`.",
+         `interrupt=true` or `delivery=\"steer\"`). A subagent that has already finished, failed, \
+         or been closed must be resumed with `resume_agent` before calling `send_input`.",
         send_input_parameters,
     )
 }
@@ -334,6 +335,12 @@ fn send_input_parameters() -> Value {
                 "description": "Plain-text follow-up message. Mutually exclusive with `items`.",
             },
             "items": input_items_schema(),
+            "delivery": {
+                "type": "string",
+                "enum": ["steer", "queue", "interrupt"],
+                "default": "queue",
+                "description": "How to deliver input when the subagent is running: `steer` injects at the next tool/step boundary mid-turn without cancelling; `queue` (default) waits for the current turn to finish; `interrupt` cancels the current turn and runs immediately.",
+            },
             "interrupt": {
                 "type": "boolean",
                 "default": false,

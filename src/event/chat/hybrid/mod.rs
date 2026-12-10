@@ -183,8 +183,13 @@ pub(crate) struct ExternalRunHandle {
     /// 本轮输出/结果是否已被 `hybrid_agent(action="wait")` 交付给主代理。
     /// `spawn`/`send` 置 `false`，`resume` 恢复到 `Idle` 置 `true`，`wait` 结算返回后置 `true`。
     pub(crate) wait_result_delivered: bool,
-    /// 运行中收到的排队追问消息（`send` 默认 `interrupt=false` 时入队，当前轮结束后按 FIFO 自动续跑）。
+    /// 运行中收到的排队追问消息（`send` 默认 `delivery="queue"` 时入队，当前轮结束后按 FIFO 自动续跑）。
     pub(crate) queued_messages: std::collections::VecDeque<String>,
+    /// 运行中收到的工具边界 steer 消息（`send` + `delivery="steer"`）：
+    /// 有在途工具时暂存，待所有在途工具进入终态瞬间立即 `session/cancel` + 续发 `session/prompt`。
+    pub(crate) pending_steers: std::collections::VecDeque<String>,
+    /// 当前轮正在执行、尚未进入终态的 ACP `tool_call_id` 集合（用于判定安全软切换边界）。
+    pub(crate) active_tool_calls: HashSet<String>,
 }
 
 impl ExternalRunHandle {

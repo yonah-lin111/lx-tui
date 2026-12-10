@@ -81,6 +81,9 @@ pub(crate) fn handle_op(
             interrupt,
             reply,
         ),
+        HybridOp::Steer { target, message } => {
+            steer(state, streams, persistence, &key, &target, message, reply)
+        }
         HybridOp::Wait {
             targets,
             mode,
@@ -120,6 +123,102 @@ const MAX_QUEUED_EXTERNAL_MESSAGES: usize = 16;
 /// - `Idle`：立即进入 `Running` 启动新轮 `session/prompt`；
 /// - `Running` 且 `interrupt == false`：入队等待当前轮结束后自动续跑；
 /// - `Running` 且 `interrupt == true`：先发送 `session/cancel` 打断当前轮、保留半程输出并立即改向新提示。
+// 格式化外部 ACP 工具边界软切换的附加提示词（全英文，提示外部代理在既有进度上继续）。
+pub(super) fn format_steer_prompt(messages: &[String]) -> String {
+    let body = messages.join("\n\n");
+    format!(
+        "Additional instruction for your current task:\n{body}\n\n\
+         Continue from your progress so far and apply this instruction."
+    )
+}
+
+/// `hybrid_agent(action="send", delivery="steer")`：
+/// - 目标 `Idle` 时直接启动新轮；
+/// - 目标 `Running` 且有在途工具调用时暂存至 `handle.pending_steers`，等工具完成边界触发软切换；
+/// - 目标 `Running` 且无在途工具时立刻 `session/cancel` + 续发（保留 `queued_messages`）。
+fn steer(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    key: &RequestKey,
+    target: &str,
+    message: String,
+    reply: oneshot::Sender<Result<HybridOutcome, HostError>>,
+) -> bool {
+    let workspace = resolve_db_workspace(state, streams, key);
+    let Some(agent_id) = resolve_live_handle_id(streams, &key.session, target) else {
+        let code = missing_target_code(persistence, workspace.as_deref(), &key.session, target);
+        let _ = reply.send(Err(HostError::Failed {
+            code: code.to_string(),
+        }));
+        return false;
+    };
+    let Some((status, has_active_tools, provider)) = streams.hybrid.runs.get(&agent_id).map(|h| {
+        (
+            h.status,
+            !h.active_tool_calls.is_empty(),
+            h.provider.clone(),
+        )
+    }) else {
+        let _ = reply.send(Err(HostError::Failed {
+            code: ERR_NOT_FOUND.to_string(),
+        }));
+        return false;
+    };
+    if status == ExternalAgentStatus::Running {
+        if has_active_tools {
+            let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) else {
+                return false;
+            };
+            if handle.pending_steers.len() >= MAX_QUEUED_EXTERNAL_MESSAGES {
+                let _ = reply.send(Err(HostError::Failed {
+                    code: ERR_BUSY.to_string(),
+                }));
+                return false;
+            }
+            handle.pending_steers.push_back(message);
+            let _ = reply.send(Ok(HybridOutcome::InputSent {
+                agent_id,
+                provider,
+                status: "steer_pending".to_string(),
+            }));
+            return false;
+        }
+        // 无在途工具：立刻软切换，保留原有 `queued_messages`。
+        let saved_queue = streams
+            .hybrid
+            .runs
+            .get_mut(&agent_id)
+            .map(|h| std::mem::take(&mut h.queued_messages))
+            .unwrap_or_default();
+        let prompt = format_steer_prompt(std::slice::from_ref(&message));
+        let changed = send(
+            state,
+            streams,
+            persistence,
+            key,
+            target,
+            prompt,
+            true,
+            reply,
+        );
+        if let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) {
+            handle.queued_messages = saved_queue;
+        }
+        return changed;
+    }
+    send(
+        state,
+        streams,
+        persistence,
+        key,
+        target,
+        message,
+        false,
+        reply,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn send(
     state: &mut AppState,
@@ -190,6 +289,8 @@ fn send(
         elicitation::cancel_elicitations_for_agent(state, streams, parent_pane, &agent_id);
         if let Some(handle) = streams.hybrid.runs.get_mut(&agent_id) {
             handle.queued_messages.clear();
+            handle.pending_steers.clear();
+            handle.active_tool_calls.clear();
             handle.transcript.push(ExternalTranscriptItem::Notice {
                 text: "Turn interrupted for new instruction".to_string(),
             });
@@ -319,6 +420,8 @@ fn interrupt(
     };
     handle.interrupted_by_user = true;
     handle.queued_messages.clear();
+    handle.pending_steers.clear();
+    handle.active_tool_calls.clear();
     if previous_status == ExternalAgentStatus::Running {
         handle.wait_result_delivered = false;
     }

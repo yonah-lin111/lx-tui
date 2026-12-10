@@ -73,7 +73,8 @@ impl HybridToolDetailView {
             }
             HybridOp::Send {
                 target, message, ..
-            } => {
+            }
+            | HybridOp::Steer { target, message } => {
                 view.action = "send".to_string();
                 view.agent_id = Some(target);
                 view.message = Some(message);

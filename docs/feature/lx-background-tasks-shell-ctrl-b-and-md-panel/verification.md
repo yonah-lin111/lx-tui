@@ -127,6 +127,22 @@
 
 ---
 
+### V8：Subagent & External ACP 统一 `delivery: "steer" | "queue" | "interrupt"` 与工具边界软切换（端到端场景测试）
+
+- **输入内容**：
+  - `send_input`：`{"target":"sub-1","message":"focus on tests","delivery":"steer"}`、`{"target":"sub-1","message":"stop and pivot","delivery":"interrupt"}`、冲突组合 `{"delivery":"steer","interrupt":true}`；
+  - `hybrid_agent(action="send")`：`{"action":"send","target":"ext-1","message":"check edge cases","delivery":"steer"}`、`{"action":"send","target":"ext-1","message":"next turn","delivery":"queue"}`、冲突组合 `{"delivery":"steer","interrupt":true}`。
+- **验证步骤**：
+  1. 执行 `verify_v8_unified_delivery_mode_parsing_for_subagent_and_external`。
+  2. 验证 `delivery: "steer"` 分别映射为 `SubagentOp::SteerInput`（运行中压入 `run.chat.pending_steers` 由 `deliver_child` 在下一 step 边界无损注入）与 `HybridOp::Steer`（有在途工具时暂存 `pending_steers`，待 `ToolCallUpdate` 终态边界一到即 `session/cancel` + 续发 `session/prompt`；无在途工具时立即软切换且保留 `queued_messages`）。
+  3. 验证非法冲突组合（如 `delivery: "steer"` 与 `interrupt: true`）在解析层直接拒绝。
+- **期望结果**：
+  - Subagent 与 External ACP 暴露统一的 `delivery: "steer" | "queue" | "interrupt"` 契约，兼容旧 `interrupt: bool`，冲突组合给出清晰英文错误。
+- **实际结果**：`verify_v8_unified_delivery_mode_parsing_for_subagent_and_external` 通过，`cargo clippy --all-targets -- -D warnings` 0 errors。
+- **结论**：**符合期望（PASS）**
+
+---
+
 ## 总结
 
 | 验证项 | 类型 | 覆盖范围 | 结果 |
@@ -137,5 +153,6 @@
 | V4 | 端到端场景测试 | `Ctrl+B` 同时切后台 Agent `exec_command` 与用户 `!cmd`、解除阻塞、lx 窗格内 toast、快照保活 | **PASS** |
 | V5 | 端到端场景测试 | 后台运行期间消息下方显示模型名与统计栏 + 多汇报合并投递 | **PASS** |
 | V6 | 端到端场景测试 | `lx` Markdown 命令面板全宽最大宽度、无边框对齐 `@`/`/`、鼠标悬停/滚轮/点击闭环 | **PASS** |
+| V8 | 端到端场景测试 | Subagent & External ACP 统一 `delivery: "steer" \| "queue" \| "interrupt"` 与工具边界软切换 | **PASS** |
 
-**总体结论**：全部 6 项验证（Live CLI + 独立端到端场景测试）均 **100% 符合期望**；所有测试及 `cargo clippy --all-targets -- -D warnings` 均无错误。
+**总体结论**：全部 7 项验证（Live CLI + 独立端到端场景测试）均 **100% 符合期望**；所有测试及 `cargo clippy --all-targets -- -D warnings` 均无错误。
