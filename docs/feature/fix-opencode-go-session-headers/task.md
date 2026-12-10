@@ -8,7 +8,7 @@
 
 ## Phase 1：OpenCode 请求头与客户端 User-Agent 实现
 
-- [ ] **T1. 新增 `src/chat/client/headers.rs`**
+- [x] **T1. 新增 `src/chat/client/headers.rs`**
   - 定义 `CLIENT_USER_AGENT`（`concat!("lx-tui/", env!("CARGO_PKG_VERSION"))`）与 `OPENCODE_CLIENT_NAME`（`"lx-tui"`）。
   - 实现 `is_opencode_target(provider: &str, base_url: &str) -> bool`：
     - `provider` 忽略大小写与前后空白匹配 `"opencode-go"` / `"opencode"`；
