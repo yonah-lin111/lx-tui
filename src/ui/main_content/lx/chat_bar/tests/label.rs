@@ -468,6 +468,7 @@ fn idle_main_with_running_external_agents_shows_count_and_esc_stop_hint() {
         model: None,
         status: ExternalAgentStatus::Running,
         started_at_ms: 0,
+        last_active_at_ms: None,
         completed_at_ms: None,
         live_activity: None,
         last_report: None,

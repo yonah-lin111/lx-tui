@@ -14,6 +14,7 @@ fn external_run(agent_id: &str, status: ExternalAgentStatus) -> ExternalAgentRun
         model: None,
         status,
         started_at_ms: 1_000,
+        last_active_at_ms: None,
         completed_at_ms: (!status.is_active()).then_some(2_000),
         live_activity: None,
         last_report: None,

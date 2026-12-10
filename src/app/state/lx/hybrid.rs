@@ -43,6 +43,7 @@ pub struct ExternalAgentRunView {
     pub model: Option<String>,
     pub status: ExternalAgentStatus,
     pub started_at_ms: i64,
+    pub last_active_at_ms: Option<i64>,
     pub completed_at_ms: Option<i64>,
     pub live_activity: Option<String>,
     pub last_report: Option<String>,
@@ -68,6 +69,7 @@ impl PartialEq for ExternalAgentRunView {
             && self.model == other.model
             && self.status == other.status
             && self.started_at_ms == other.started_at_ms
+            && self.last_active_at_ms == other.last_active_at_ms
             && self.completed_at_ms == other.completed_at_ms
             && self.live_activity == other.live_activity
             && self.last_report == other.last_report
@@ -103,6 +105,7 @@ impl ExternalAgentRunView {
             model: record.model.clone(),
             status,
             started_at_ms: record.created_at_ms,
+            last_active_at_ms: Some(record.updated_at_ms),
             completed_at_ms: record.completed_at_ms,
             live_activity: None,
             last_report: record.last_report.clone(),
@@ -144,9 +147,16 @@ impl ExternalAgentRunView {
         short_agent_id(&self.agent_id)
     }
 
-    /// 已运行时长（毫秒）；终态按 `completed_at_ms` 冻结。
+    /// 已运行时长（毫秒）；终态按 `completed_at_ms` 冻结，`Idle` 态按 `last_active_at_ms` 冻结，
+    /// 仅 `Running` 态随 `now_ms` 实时推进，避免保活等待期把发呆时间算成运行耗时。
     pub fn elapsed_ms(&self, now_ms: i64) -> i64 {
-        let end = self.completed_at_ms.unwrap_or(now_ms);
+        let end = match self.status {
+            ExternalAgentStatus::Running => self.completed_at_ms.unwrap_or(now_ms),
+            _ => self
+                .completed_at_ms
+                .or(self.last_active_at_ms)
+                .unwrap_or(now_ms),
+        };
         end.saturating_sub(self.started_at_ms).max(0)
     }
 

@@ -412,6 +412,7 @@ fn chat_hit_supports_code_copy_button_in_task_external_detail_view() {
         model: None,
         status: ExternalAgentStatus::Idle,
         started_at_ms: 0,
+        last_active_at_ms: None,
         completed_at_ms: None,
         live_activity: None,
         last_report: None,

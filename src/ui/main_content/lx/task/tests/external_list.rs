@@ -25,6 +25,7 @@ fn external_run(
         model: None,
         status,
         started_at_ms,
+        last_active_at_ms: None,
         completed_at_ms: (!status.is_active()).then_some(started_at_ms + 45_000),
         live_activity: None,
         last_report: None,
@@ -549,6 +550,27 @@ fn external_list_highlights_active_row_and_colors_statuses() {
         text::LX_TASK_EXTERNAL_SEARCH_PLACEHOLDER,
         "search external…"
     );
+}
+
+#[test]
+fn idle_external_agent_freezes_elapsed_at_last_active_at_ms() {
+    let mut idle = external_run(
+        "ext_idle",
+        "opencode",
+        "Idle worker",
+        ExternalAgentStatus::Idle,
+        1_000,
+    );
+    idle.completed_at_ms = None;
+    idle.last_active_at_ms = Some(181_000); // 3m 00s after start
+    // 即使当前时钟已过 2 小时，Idle 态展示耗时也必须冻结在 last_active_at_ms（3m 00s）。
+    let two_hours_later = 1_000 + 2 * 3_600 * 1_000;
+    assert_eq!(idle.elapsed_ms(two_hours_later), 180_000);
+    assert_eq!(idle.age_label(two_hours_later), "3m 00s");
+
+    // 再次进入 Running 后，耗时随 now_ms 实时推进。
+    idle.status = ExternalAgentStatus::Running;
+    assert_eq!(idle.elapsed_ms(201_000), 200_000);
 }
 
 #[test]

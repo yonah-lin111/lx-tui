@@ -289,6 +289,29 @@ async fn run_engine_loop(
                     persistence.pump(&mut state);
                 }
                 chat::pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
+                // 回收连续空闲超过 `EXTERNAL_IDLE_TTL` 的外部 ACP 实例，落库 `completed` 并通知所有终端刷新。
+                let idle_before: Vec<(String, String)> = streams
+                    .hybrid
+                    .runs
+                    .values()
+                    .filter(|h| h.status == crate::chat::hybrid::ExternalAgentStatus::Idle)
+                    .map(|h| (h.parent_session.clone(), h.agent_id.clone()))
+                    .collect();
+                if !idle_before.is_empty()
+                    && chat::hybrid::reap_idle_external_agents(
+                        &mut state,
+                        &mut streams,
+                        &persistence,
+                        std::time::Instant::now(),
+                    )
+                {
+                    persistence.pump(&mut state);
+                    for (parent_sid, agent_id) in idle_before {
+                        if !streams.hybrid.runs.contains_key(&agent_id) {
+                            coordinator.emit_external_agent_updated(&parent_sid, &agent_id);
+                        }
+                    }
+                }
                 let alive_procs: usize = streams
                     .runtimes
                     .sessions()

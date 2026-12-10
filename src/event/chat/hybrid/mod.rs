@@ -207,6 +207,7 @@ impl ExternalRunHandle {
             model: self.model.clone(),
             status: self.status,
             started_at_ms: self.started_at_ms,
+            last_active_at_ms: Some(self.last_active_at_ms),
             completed_at_ms: self.completed_at_ms,
             live_activity: self.live_activity.clone(),
             last_report: self.last_report.clone(),

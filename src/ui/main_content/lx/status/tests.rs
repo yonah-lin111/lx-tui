@@ -692,6 +692,7 @@ fn activity_renders_running_external_agent_counts_in_order() {
         model: None,
         status,
         started_at_ms: 0,
+        last_active_at_ms: None,
         completed_at_ms: None,
         live_activity: None,
         last_report: None,

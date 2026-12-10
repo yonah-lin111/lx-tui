@@ -25,6 +25,7 @@ fn upsert_run_preserves_known_available_models() {
         model: Some(model.value.clone()),
         status: ExternalAgentStatus::Idle,
         started_at_ms: 1,
+        last_active_at_ms: None,
         completed_at_ms: None,
         live_activity: None,
         last_report: None,
