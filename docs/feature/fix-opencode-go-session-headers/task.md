@@ -35,7 +35,7 @@
 
 ## Phase 2：单元测试与 Mock HTTP 验证
 
-- [ ] **T5. 新增 `src/chat/client/tests/headers.rs` 并在 `src/chat/client/tests/mod.rs` 注册**
+- [x] **T5. 新增 `src/chat/client/tests/headers.rs` 并在 `src/chat/client/tests/mod.rs` 注册**
   - 覆盖 `is_opencode_target` 的正反例（`opencode-go`、`opencode`、`https://opencode.ai/...`、`https://api.opencode.ai/...`、普通第三方 provider、防域名伪造 `evilopencode.ai` / `opencode.ai.evil.com`、非法 URL）。
   - 覆盖 `apply_provider_headers` 的主会话、子代理（`parent_session` 亲和）、无会话回退（`request_id`）、空白字符串清洗、重复头去重覆盖。
   - 使用 `spawn_mock` 进行真实本地 HTTP 请求断言：

@@ -852,6 +852,7 @@ async fn incremental_deltas_are_streamed_via_callback() {
     assert_eq!(seen.lock().expect("lock").as_str(), "甲乙丙");
 }
 
+mod headers;
 mod retry;
 mod tools;
 
