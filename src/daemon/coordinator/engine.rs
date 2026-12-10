@@ -490,10 +490,23 @@ fn handle_engine_event(
                 } => {
                     update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
                     persistence.pump(state);
-                    let rev = state
+                    let (rev, cache_read_tokens, duration_ms) = state
                         .pane_anywhere(key.pane)
-                        .map(|p| i64::try_from(p.lx.chat.revision).unwrap_or(0))
-                        .unwrap_or(0);
+                        .map(|p| {
+                            let rev = i64::try_from(p.lx.chat.revision).unwrap_or(0);
+                            let asst =
+                                p.lx.chat
+                                    .messages
+                                    .iter()
+                                    .rev()
+                                    .find(|m| m.role == "assistant");
+                            (
+                                rev,
+                                asst.and_then(|m| m.cache_read_tokens).or(usage.cache_read),
+                                asst.and_then(|m| m.duration_ms),
+                            )
+                        })
+                        .unwrap_or((0, usage.cache_read, None));
                     let (status, stop_reason, error_code) = match reason {
                         crate::chat::events::StopReason::Complete => {
                             ("complete".into(), Some("complete".into()), None)
@@ -505,13 +518,15 @@ fn handle_engine_event(
                             ("failed".into(), None, Some(code))
                         }
                     };
-                    coordinator.settle_run(
+                    coordinator.settle_run_with_stats(
                         &key.session,
                         status,
                         stop_reason,
                         error_code,
                         usage.input,
                         usage.output,
+                        cache_read_tokens,
+                        duration_ms,
                         None,
                         rev,
                     );
@@ -640,9 +655,62 @@ fn handle_engine_event(
                     },
                     _ => None,
                 };
+                let steer_probe = match &other {
+                    AgentHostEvent::SteerInputs { key, .. } => {
+                        let prev_asst = coordinator.active_assistant_id(&key.session);
+                        let prev_pending = state
+                            .pane_anywhere(key.pane)
+                            .map(|p| p.lx.chat.pending_steers.len())
+                            .unwrap_or(0);
+                        Some((key.clone(), prev_asst, prev_pending))
+                    }
+                    _ => None,
+                };
                 let prev_subagent_count = streams.subagents.len();
                 chat::handle_agent_host_event(state, streams, persistence, other);
                 persistence.pump(state);
+                if let Some((key, Some(prev_asst_id), prev_pending)) = steer_probe
+                    && let Some(p) = state.pane_anywhere(key.pane)
+                    && let crate::app::state::RequestState::Streaming {
+                        assistant_id: new_asst_id,
+                        ..
+                    } = &p.lx.chat.request
+                    && *new_asst_id != prev_asst_id
+                {
+                    let user_msg = p.lx.chat.messages.iter().rev().find(|m| m.role == "user");
+                    let user_id = user_msg.map(|m| m.id.clone()).unwrap_or_default();
+                    let user_text = user_msg
+                        .map(|m| {
+                            m.text_parts()
+                                .map(|part| part.content.as_str())
+                                .collect::<String>()
+                        })
+                        .unwrap_or_default();
+                    let subagent_report_json = user_msg
+                        .filter(|m| !m.reports.is_empty())
+                        .map(|m| crate::chat::agent::reports_to_json(&m.reports));
+                    let asst_seq =
+                        p.lx.chat
+                            .messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.id == *new_asst_id)
+                            .map(|m| m.sequence)
+                            .unwrap_or(0);
+                    let consumed_steers =
+                        prev_pending.saturating_sub(p.lx.chat.pending_steers.len());
+                    coordinator.begin_turn_segment(
+                        &key.session,
+                        prev_asst_id,
+                        user_id,
+                        user_text,
+                        subagent_report_json,
+                        new_asst_id.clone(),
+                        asst_seq,
+                        None,
+                        consumed_steers,
+                    );
+                }
                 // 无头引擎没有绘制帧，立即放行 pending begin 让工具进入执行态。
                 let _ = chat::flush_pending_tool_begins(state, streams, persistence);
                 if let Some((parent_sid, agent_id)) = hybrid_op_notify {
@@ -990,6 +1058,9 @@ fn mirror_background_started_runs(
                     .collect::<String>()
             })
             .unwrap_or_default();
+        let subagent_report_json = user_msg
+            .filter(|m| !m.reports.is_empty())
+            .map(|m| crate::chat::agent::reports_to_json(&m.reports));
         let asst_seq =
             p.lx.chat
                 .messages
@@ -1014,12 +1085,13 @@ fn mirror_background_started_runs(
             ..Default::default()
         };
         let model = state.models.settings.default_model.clone();
-        if let Ok((_, _cancel_rx, steer_rx)) = coordinator.begin_run(
+        if let Ok((_, _cancel_rx, steer_rx)) = coordinator.begin_run_with_reports(
             sid.clone(),
             workspace.to_string_lossy().into_owned(),
             title,
             user_id,
             user_text,
+            subagent_report_json,
             assistant_id.clone(),
             asst_seq,
             model,

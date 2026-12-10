@@ -287,6 +287,46 @@ impl SessionCoordinator {
         ),
         CoordinatorError,
     > {
+        self.begin_run_with_reports(
+            session_id,
+            workspace,
+            title,
+            user_message_id,
+            user_text,
+            None,
+            assistant_message_id,
+            assistant_sequence,
+            model,
+            started_at_ms,
+            env,
+            acquire_file_lock,
+        )
+    }
+
+    /// 登记一轮新的活跃执行（可选携带 `subagent_report_json` 供 TUI 立即按汇报卡片渲染）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_run_with_reports(
+        &self,
+        session_id: String,
+        workspace: String,
+        title: String,
+        user_message_id: String,
+        user_text: String,
+        subagent_report_json: Option<String>,
+        assistant_message_id: String,
+        assistant_sequence: i64,
+        model: Option<ModelSelection>,
+        started_at_ms: i64,
+        env: ClientTurnEnv,
+        acquire_file_lock: bool,
+    ) -> Result<
+        (
+            StartTurnResponse,
+            watch::Receiver<bool>,
+            mpsc::UnboundedReceiver<SteerCommand>,
+        ),
+        CoordinatorError,
+    > {
         let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         if st.active.contains_key(&session_id) {
             return Err(CoordinatorError::Busy("Session busy".into()));
@@ -306,7 +346,7 @@ impl SessionCoordinator {
         let generation = self.inner.next_generation.fetch_add(1, Ordering::SeqCst);
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let (steer_tx, steer_rx) = mpsc::unbounded_channel();
-        let live = LiveTurnBuffer::new(
+        let mut live = LiveTurnBuffer::new(
             session_id.clone(),
             workspace.clone(),
             title.clone(),
@@ -318,6 +358,7 @@ impl SessionCoordinator {
             model.clone(),
             started_at_ms,
         );
+        live.subagent_report_json = subagent_report_json.clone();
         st.active.insert(
             session_id.clone(),
             ActiveSessionRun {
@@ -339,6 +380,7 @@ impl SessionCoordinator {
                 generation,
                 user_message_id: user_message_id.clone(),
                 user_text: user_text.clone(),
+                subagent_report_json,
                 assistant_message_id: assistant_message_id.clone(),
                 assistant_sequence,
                 model,
@@ -358,6 +400,56 @@ impl SessionCoordinator {
             cancel_rx,
             steer_rx,
         ))
+    }
+
+    /// 返回活跃会话当前投影中的 `assistant_message_id`（用于检测流中 steer/汇报分段切换）。
+    pub fn active_assistant_id(&self, session_id: &str) -> Option<String> {
+        let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        st.active
+            .get(session_id)
+            .map(|r| r.live.assistant_message_id.clone())
+    }
+
+    /// 流中 steer / 忙碌期后台汇报分段切换：轮转内存投影并广播 `TurnSegmentStarted`。
+    #[allow(clippy::too_many_arguments)]
+    pub fn begin_turn_segment(
+        &self,
+        session_id: &str,
+        sealed_assistant_id: String,
+        user_message_id: String,
+        user_text: String,
+        subagent_report_json: Option<String>,
+        assistant_message_id: String,
+        assistant_sequence: i64,
+        model: Option<ModelSelection>,
+        consumed_steers: usize,
+    ) {
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(run) = st.active.get_mut(session_id) else {
+            return;
+        };
+        let generation = run.live.generation;
+        let effective_model = model.or_else(|| run.live.model.clone());
+        run.live.rotate_segment(
+            user_message_id.clone(),
+            user_text.clone(),
+            subagent_report_json.clone(),
+            assistant_message_id.clone(),
+            assistant_sequence,
+            effective_model.clone(),
+        );
+        self.inner.bus.publish(DaemonEvent::TurnSegmentStarted {
+            session_id: session_id.to_string(),
+            generation,
+            sealed_assistant_id,
+            user_message_id,
+            user_text,
+            subagent_report_json,
+            assistant_message_id,
+            assistant_sequence,
+            model: effective_model,
+            consumed_steers,
+        });
     }
 
     /// 推送一段流式正文/思考增量并同步写入内存投影与 SSE 总线。
@@ -595,6 +687,35 @@ impl SessionCoordinator {
         cost_usd: Option<f64>,
         revision: i64,
     ) {
+        self.settle_run_with_stats(
+            session_id,
+            status,
+            stop_reason,
+            error_code,
+            input_tokens,
+            output_tokens,
+            None,
+            None,
+            cost_usd,
+            revision,
+        );
+    }
+
+    /// 结算并释放活跃轮次（附加 `cache_read_tokens` 与 `duration_ms` 避免统计条闪跳或缺失）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn settle_run_with_stats(
+        &self,
+        session_id: &str,
+        status: String,
+        stop_reason: Option<String>,
+        error_code: Option<String>,
+        input_tokens: Option<i64>,
+        output_tokens: Option<i64>,
+        cache_read_tokens: Option<i64>,
+        duration_ms: Option<i64>,
+        cost_usd: Option<f64>,
+        revision: i64,
+    ) {
         let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
         let Some(run) = st.active.remove(session_id) else {
             return;
@@ -610,6 +731,8 @@ impl SessionCoordinator {
                 error_code,
                 input_tokens,
                 output_tokens,
+                cache_read_tokens,
+                duration_ms,
                 cost_usd,
                 revision,
             });

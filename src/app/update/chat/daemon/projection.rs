@@ -96,6 +96,7 @@ pub(super) fn ensure_turn_messages_ordered<'a>(
     messages: &'a mut Vec<ChatMessageView>,
     user_message_id: &str,
     user_text: &str,
+    subagent_report_json: Option<&str>,
     assistant_id: &str,
     assistant_sequence: i64,
     model_label: Option<String>,
@@ -112,13 +113,20 @@ pub(super) fn ensure_turn_messages_ordered<'a>(
             .unwrap_or(1)
     };
     let user_seq = asst_seq.saturating_sub(1);
+    let parsed_reports = subagent_report_json
+        .map(crate::chat::agent::reports_from_json)
+        .unwrap_or_default();
 
     if !user_message_id.is_empty() {
         if let Some(existing_user) = messages.iter_mut().find(|m| m.id == user_message_id) {
             existing_user.sequence = user_seq;
+            if existing_user.reports.is_empty() && !parsed_reports.is_empty() {
+                existing_user.reports = parsed_reports;
+            }
         } else {
-            let user_msg =
+            let mut user_msg =
                 user_message_view(user_message_id.to_string(), user_seq, user_text.to_string());
+            user_msg.reports = parsed_reports;
             if let Some(asst_idx) = messages.iter().position(|m| m.id == assistant_id) {
                 messages.insert(asst_idx, user_msg);
             } else {

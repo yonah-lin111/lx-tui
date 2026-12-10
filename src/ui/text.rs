@@ -798,6 +798,17 @@ pub fn lx_subagent_count_label(count: usize) -> String {
 pub const LX_SUBAGENT_COUNT_NOUN_ONE: &str = "subagent";
 pub const LX_SUBAGENT_COUNT_NOUN_MANY: &str = "subagents";
 
+/// 底部状态行的运行中外部 agent 计数指标：`1 external` / `3 externals`。
+pub fn lx_external_count_label(count: usize) -> String {
+    if count == 1 {
+        format!("1 {}", LX_EXTERNAL_COUNT_NOUN_ONE)
+    } else {
+        format!("{count} {}", LX_EXTERNAL_COUNT_NOUN_MANY)
+    }
+}
+pub const LX_EXTERNAL_COUNT_NOUN_ONE: &str = "external";
+pub const LX_EXTERNAL_COUNT_NOUN_MANY: &str = "externals";
+
 /// Agents 面板列表行的状态文案（含排队输入数时追加 ` (+Nq)`）。
 pub fn agent_status_with_queue(status: &str, queued_count: usize) -> String {
     if queued_count > 0 {

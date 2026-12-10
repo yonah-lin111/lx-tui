@@ -555,6 +555,8 @@ fn verify_v9_daemon_mode_steer_forwards_and_promotes_without_sticking() {
             error_code: None,
             input_tokens: Some(100),
             output_tokens: Some(20),
+            cache_read_tokens: None,
+            duration_ms: None,
             cost_usd: None,
             revision: 2,
         },
@@ -664,5 +666,254 @@ fn verify_v10_daemon_steer_cancel_and_409_rejected_ux() {
     assert_eq!(
         state.pane_anywhere(pane).expect("pane").lx.input,
         "用户新改的文案"
+    );
+}
+
+/// V11：Daemon 模式下 `TurnSegmentStarted` 立即封口旧助手消息、在下一工具调用前将 steer
+/// 插入消息列表、扣减 `pending_steers` 并把后续 `position: 0` 增量路由到新助手消息（不碰撞覆写）。
+#[test]
+fn verify_v11_daemon_turn_segment_started_projects_steer_immediately_without_position_collision() {
+    use crate::daemon::DaemonClientEvent;
+    use crate::daemon::protocol::{
+        DaemonEvent, EventEnvelope, SessionActivitySummary, SessionRunStatus,
+    };
+
+    let fixture = Fixture::new("v11-turn-segment");
+    let mut state = AppState::demo_lx();
+    state.models = models_with();
+    state.workspaces[0].cwd = Some(fixture.workspace().to_path_buf());
+    state.daemon.connected = true;
+    state.daemon.active_sessions.insert(
+        "sess-v11".into(),
+        SessionActivitySummary {
+            session_id: "sess-v11".into(),
+            workspace: fixture.workspace().display().to_string(),
+            title: "demo".into(),
+            status: SessionRunStatus::Running,
+            generation: 1,
+            phase_label: String::new(),
+            started_at_ms: 10,
+        },
+    );
+    let pane = state.active_tab().layout.focus();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-v11".into());
+
+    // 1. 首段开始 + 首段正文 position: 0。
+    assert!(crate::app::update::on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![
+            EventEnvelope {
+                seq: 1,
+                timestamp_ms: 100,
+                event: DaemonEvent::SessionExecutionStarted {
+                    session_id: "sess-v11".into(),
+                    workspace: fixture.workspace().display().to_string(),
+                    title: "demo".into(),
+                    generation: 1,
+                    user_message_id: "u1".into(),
+                    user_text: "最初问题".into(),
+                    subagent_report_json: None,
+                    assistant_message_id: "a1".into(),
+                    assistant_sequence: 1,
+                    model: None,
+                    started_at_ms: 100,
+                },
+            },
+            EventEnvelope {
+                seq: 2,
+                timestamp_ms: 110,
+                event: DaemonEvent::PartDelta {
+                    session_id: "sess-v11".into(),
+                    generation: 1,
+                    assistant_message_id: "a1".into(),
+                    position: 0,
+                    kind: "text".into(),
+                    delta: "第一段输出".into(),
+                    completed_at_ms: None,
+                },
+            },
+        ])
+    ));
+
+    // 2. 用户在流中提交 steer。
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.insert_str("改成只看 src/ui");
+    }
+    assert!(crate::app::update::try_send(&mut state, pane));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .chat
+            .pending_steers
+            .len(),
+        1
+    );
+
+    // 3. Daemon 消费 steer 后立刻推送 TurnSegmentStarted，随后推送新片段 position: 0 增量。
+    assert!(crate::app::update::on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![
+            EventEnvelope {
+                seq: 3,
+                timestamp_ms: 120,
+                event: DaemonEvent::TurnSegmentStarted {
+                    session_id: "sess-v11".into(),
+                    generation: 1,
+                    sealed_assistant_id: "a1".into(),
+                    user_message_id: "u2".into(),
+                    user_text: "改成只看 src/ui".into(),
+                    subagent_report_json: None,
+                    assistant_message_id: "a2".into(),
+                    assistant_sequence: 3,
+                    model: None,
+                    consumed_steers: 1,
+                },
+            },
+            EventEnvelope {
+                seq: 4,
+                timestamp_ms: 130,
+                event: DaemonEvent::PartDelta {
+                    session_id: "sess-v11".into(),
+                    generation: 1,
+                    assistant_message_id: "a2".into(),
+                    position: 0,
+                    kind: "text".into(),
+                    delta: "第二段输出".into(),
+                    completed_at_ms: None,
+                },
+            },
+        ])
+    ));
+
+    let chat = &state.pane_anywhere(pane).expect("pane").lx.chat;
+    assert!(
+        chat.pending_steers.is_empty(),
+        "steer 已被消费后待发队列必须立即扣减"
+    );
+    assert_eq!(chat.messages.len(), 4, "应依次有 u1, a1, u2(steer), a2");
+    assert_eq!(chat.messages[1].id, "a1");
+    assert_eq!(chat.messages[1].status, "complete");
+    assert_eq!(
+        chat.messages[1]
+            .text_parts()
+            .map(|p| p.content.as_str())
+            .collect::<String>(),
+        "第一段输出",
+        "旧片段 position: 0 不可被新片段覆写拼接"
+    );
+    assert_eq!(chat.messages[2].id, "u2");
+    assert_eq!(
+        chat.messages[2]
+            .text_parts()
+            .map(|p| p.content.as_str())
+            .collect::<String>(),
+        "改成只看 src/ui"
+    );
+    assert_eq!(chat.messages[3].id, "a2");
+    assert_eq!(
+        chat.messages[3]
+            .text_parts()
+            .map(|p| p.content.as_str())
+            .collect::<String>(),
+        "第二段输出"
+    );
+}
+
+/// V12：后台 external report 唤醒时 `SessionExecutionStarted` 携带 `subagent_report_json`，
+/// 必须直接渲染为 report 卡片（`reports` 非空），绝不先闪现原始 `<background-result>` 用户气泡；
+/// 且 `SubagentUpdated` 在 Chat 页首次派发（`runs` 为空）时也必须触发 `ListSubagents`。
+#[test]
+fn verify_v12_daemon_background_report_renders_as_card_immediately_and_subagent_count_syncs() {
+    use crate::chat::agent::{AgentRole, SubagentReportView, reports_to_json};
+    use crate::daemon::DaemonClientEvent;
+    use crate::daemon::protocol::{DaemonEvent, EventEnvelope};
+
+    let mut state = AppState::demo_lx();
+    state.models = models_with();
+    let pane = state.active_tab().layout.focus();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .session_id = Some("sess-v12".into());
+
+    let report = SubagentReportView {
+        agent_id: "ext-1".into(),
+        nickname: Some("opencode".into()),
+        title: "Inspect repo".into(),
+        role: AgentRole::Explorer,
+        status: "completed".into(),
+        files_changed: 0,
+        changed_paths: Vec::new(),
+        duration_ms: Some(1_200),
+        delivered_at_ms: 100,
+        body: "All checks passed".into(),
+    };
+    let report_json = reports_to_json(&[report]);
+    assert!(crate::app::update::on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 100,
+            event: DaemonEvent::SessionExecutionStarted {
+                session_id: "sess-v12".into(),
+                workspace: "/ws".into(),
+                title: "demo".into(),
+                generation: 1,
+                user_message_id: "u-rep".into(),
+                user_text: "<background-result kind=\"external\">raw</background-result>".into(),
+                subagent_report_json: Some(report_json),
+                assistant_message_id: "a-rep".into(),
+                assistant_sequence: 1,
+                model: None,
+                started_at_ms: 100,
+            },
+        }])
+    ));
+    let user_msg = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .messages
+        .iter()
+        .find(|m| m.id == "u-rep")
+        .expect("report message");
+    assert_eq!(
+        user_msg.reports.len(),
+        1,
+        "后台汇报到达瞬间必须带上 SubagentReportView 避免先渲染成普通用户气泡"
+    );
+    assert_eq!(user_msg.reports[0].agent_id, "ext-1");
+
+    // Chat 标签页且 `agents.runs` 为空时收到 SubagentUpdated，仍须发出 ListSubagents 刷新底部计数。
+    state.effects.clear();
+    assert!(crate::app::update::on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 2,
+            timestamp_ms: 110,
+            event: DaemonEvent::SubagentUpdated {
+                parent_session_id: "sess-v12".into(),
+                child_session_id: "child-1".into(),
+            },
+        }])
+    ));
+    assert!(
+        state.effects.iter().any(|e| matches!(
+            e,
+            Effect::ListSubagents { pane: p, parent_session }
+                if *p == pane && parent_session == "sess-v12"
+        )),
+        "Chat 页首次派发 subagent 必须触发 ListSubagents 以更新底部 `1 subagent`"
     );
 }

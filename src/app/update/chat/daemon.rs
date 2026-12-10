@@ -161,6 +161,7 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 &mut target.lx.chat.messages,
                 &user_message_id,
                 &user_text,
+                None,
                 &assistant_message_id,
                 assistant_sequence,
                 None,
@@ -232,6 +233,10 @@ pub fn attach_live_turn_snapshot(
     pane: PaneId,
     live: &LiveTurnSnapshot,
 ) -> bool {
+    let model_label = live
+        .model
+        .as_ref()
+        .map(|m| state.models.model_display_name(&m.provider, &m.model));
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -260,9 +265,10 @@ pub fn attach_live_turn_snapshot(
         &mut target.lx.chat.messages,
         &live.user_message_id,
         &live.user_text,
+        live.subagent_report_json.as_deref(),
         &live.assistant_message_id,
         live.assistant_sequence,
-        live.model.as_ref().map(|m| m.model.clone()),
+        model_label,
     );
     // 合并而非清空：保护本地已通过 SSE 收到的更长增量，防止迟到旧快照回滚正文/工具。
     for part in &live.parts {
@@ -350,6 +356,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             generation,
             user_message_id,
             user_text,
+            subagent_report_json,
             assistant_message_id,
             assistant_sequence,
             model,
@@ -367,6 +374,9 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     phase_label: text::chat::LOADING_LABEL.to_string(),
                 },
             );
+            let model_label = model
+                .as_ref()
+                .map(|m| state.models.model_display_name(&m.provider, &m.model));
             for pane in panes_bound_to_session(state, &session_id) {
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     if target.lx.chat.session_title.is_none() && !title.trim().is_empty() {
@@ -376,9 +386,10 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         &mut target.lx.chat.messages,
                         &user_message_id,
                         &user_text,
+                        subagent_report_json.as_deref(),
                         &assistant_message_id,
                         assistant_sequence,
-                        model.as_ref().map(|m| m.model.clone()),
+                        model_label.clone(),
                     );
                     target.lx.chat.request = RequestState::Streaming {
                         key: RequestKey {
@@ -396,6 +407,72 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             }
             sync_open_history_live_statuses(state);
             true
+        }
+        DaemonEvent::TurnSegmentStarted {
+            session_id,
+            generation,
+            sealed_assistant_id,
+            user_message_id,
+            user_text,
+            subagent_report_json,
+            assistant_message_id,
+            assistant_sequence,
+            model,
+            consumed_steers,
+        } => {
+            let model_label = model
+                .as_ref()
+                .map(|m| state.models.model_display_name(&m.provider, &m.model));
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &session_id) {
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    if let Some(old_asst) = target
+                        .lx
+                        .chat
+                        .messages
+                        .iter_mut()
+                        .find(|m| m.id == sealed_assistant_id)
+                    {
+                        close_prior_open_reasoning(&mut old_asst.steps, i64::MAX, env.timestamp_ms);
+                        old_asst.status = "complete".into();
+                        old_asst.error_code = None;
+                    }
+                    let _ = ensure_turn_messages_ordered(
+                        &mut target.lx.chat.messages,
+                        &user_message_id,
+                        &user_text,
+                        subagent_report_json.as_deref(),
+                        &assistant_message_id,
+                        assistant_sequence,
+                        model_label.clone(),
+                    );
+                    target.lx.chat.request = RequestState::Streaming {
+                        key: RequestKey {
+                            pane,
+                            session: session_id.clone(),
+                            generation,
+                        },
+                        assistant_id: assistant_message_id.clone(),
+                    };
+                    target.lx.chat.status.streaming = true;
+                    if consumed_steers > 0 {
+                        let take = consumed_steers.min(target.lx.chat.pending_steers.len());
+                        target.lx.chat.pending_steers.drain(..take);
+                        let id_take = take.min(target.lx.chat.daemon_steer_ids.len());
+                        target.lx.chat.daemon_steer_ids.drain(..id_take);
+                        target.lx.chat.daemon_accepted_steers = target
+                            .lx
+                            .chat
+                            .daemon_accepted_steers
+                            .saturating_sub(take)
+                            .min(target.lx.chat.pending_steers.len());
+                    }
+                    changed = true;
+                }
+                crate::app::update::mark_pane_layout_dirty(state, pane);
+                super::refresh_lx_status(state, pane);
+            }
+            changed
         }
         DaemonEvent::PartDelta {
             session_id,
@@ -650,6 +727,8 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             error_code,
             input_tokens,
             output_tokens,
+            cache_read_tokens,
+            duration_ms,
             revision,
             ..
         } => {
@@ -671,6 +750,12 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         }
                         if output_tokens.is_some() {
                             msg.output_tokens = output_tokens;
+                        }
+                        if cache_read_tokens.is_some() {
+                            msg.cache_read_tokens = cache_read_tokens;
+                        }
+                        if duration_ms.is_some() {
+                            msg.duration_ms = duration_ms;
                         }
                     }
                     target.lx.approvals.clear();
@@ -805,26 +890,29 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
         } => {
             let mut changed = false;
             for pane in panes_bound_to_session(state, &parent_session_id) {
-                let mut should_list = false;
                 let mut reload_agent: Option<String> = None;
-                if let Some(target) = state.pane_mut_anywhere(pane) {
-                    if target.lx.is_agents_tab() || !target.lx.agents.runs.is_empty() {
-                        should_list = true;
-                    }
-                    if !child_session_id.is_empty()
-                        && let Some(run) = target
-                            .lx
-                            .agents
-                            .runs
-                            .iter_mut()
-                            .find(|r| r.child_session_id == child_session_id)
-                        && run.loaded
-                    {
-                        run.loaded = false;
-                        reload_agent = Some(run.agent_id.clone());
-                    }
+                if let Some(target) = state.pane_mut_anywhere(pane)
+                    && !child_session_id.is_empty()
+                    && let Some(run) = target
+                        .lx
+                        .agents
+                        .runs
+                        .iter_mut()
+                        .find(|r| r.child_session_id == child_session_id)
+                    && run.loaded
+                {
+                    run.loaded = false;
+                    reload_agent = Some(run.agent_id.clone());
                 }
-                if should_list {
+                // 即使停留在 Chat 标签页且首次派发 subagent（`runs` 为空），也要刷新列表以点亮底部 `1 subagent`。
+                let already_queued = state.effects.iter().any(|eff| {
+                    matches!(
+                        eff,
+                        Effect::ListSubagents { pane: p, parent_session }
+                            if *p == pane && parent_session == &parent_session_id
+                    )
+                });
+                if !already_queued {
                     state.effects.push(Effect::ListSubagents {
                         pane,
                         parent_session: parent_session_id.clone(),

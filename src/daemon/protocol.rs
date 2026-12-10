@@ -186,6 +186,8 @@ pub struct LiveTurnSnapshot {
     pub user_message_id: String,
     pub user_text: String,
     #[serde(default)]
+    pub subagent_report_json: Option<String>,
+    #[serde(default)]
     pub title: String,
     pub model: Option<ModelSelection>,
     pub started_at_ms: i64,
@@ -298,10 +300,27 @@ pub enum DaemonEvent {
         generation: u64,
         user_message_id: String,
         user_text: String,
+        #[serde(default)]
+        subagent_report_json: Option<String>,
         assistant_message_id: String,
         assistant_sequence: i64,
         model: Option<ModelSelection>,
         started_at_ms: i64,
+    },
+    /// 流中 steer 或忙碌期后台汇报触发的轮次内分段：封口旧助手片段、插入新用户/汇报消息并切换活跃助手片段。
+    TurnSegmentStarted {
+        session_id: String,
+        generation: u64,
+        sealed_assistant_id: String,
+        user_message_id: String,
+        user_text: String,
+        #[serde(default)]
+        subagent_report_json: Option<String>,
+        assistant_message_id: String,
+        assistant_sequence: i64,
+        model: Option<ModelSelection>,
+        #[serde(default)]
+        consumed_steers: usize,
     },
     PartDelta {
         session_id: String,
@@ -356,6 +375,10 @@ pub enum DaemonEvent {
         error_code: Option<String>,
         input_tokens: Option<i64>,
         output_tokens: Option<i64>,
+        #[serde(default)]
+        cache_read_tokens: Option<i64>,
+        #[serde(default)]
+        duration_ms: Option<i64>,
         cost_usd: Option<f64>,
         revision: i64,
     },
