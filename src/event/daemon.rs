@@ -84,7 +84,7 @@ impl DaemonBridge {
                 | Effect::AnswerAsk { key, .. } => {
                     has_client && state.daemon.active_sessions.contains_key(&key.session)
                 }
-                Effect::SubmitDaemonSteer { .. } => has_client,
+                Effect::SubmitDaemonSteer { .. } | Effect::CancelDaemonSteer { .. } => has_client,
                 Effect::RenameChatSession { session_id, .. }
                 | Effect::DeleteChatSession { session_id, .. } => {
                     has_client
@@ -195,6 +195,7 @@ impl DaemonBridge {
                 Effect::SubmitDaemonSteer {
                     pane,
                     session_id,
+                    steer_id,
                     text,
                 } => {
                     let Some(client) = self.client.clone() else {
@@ -202,13 +203,43 @@ impl DaemonBridge {
                     };
                     let tx = sender.clone();
                     tokio::spawn(async move {
-                        if let Err(err) = client.submit_steer(&session_id, text).await {
+                        if let Err(err) =
+                            client.submit_steer(&session_id, Some(steer_id), text).await
+                        {
                             tracing::warn!(%err, session = %session_id, "daemon submit_steer failed");
                             let _ =
                                 tx.send(AppEvent::Daemon(DaemonClientEvent::SteerSubmitFailed {
                                     pane,
                                     session_id,
                                 }));
+                        }
+                    });
+                }
+                Effect::CancelDaemonSteer {
+                    pane,
+                    session_id,
+                    steer_id,
+                    recalled_text,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let tx = sender.clone();
+                    tokio::spawn(async move {
+                        match client.cancel_steer(&session_id, &steer_id).await {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                let _ = tx.send(AppEvent::Daemon(
+                                    DaemonClientEvent::SteerCancelRejected {
+                                        pane,
+                                        session_id,
+                                        recalled_text,
+                                    },
+                                ));
+                            }
+                            Err(err) => {
+                                tracing::warn!(%err, session = %session_id, steer_id = %steer_id, "daemon cancel_steer failed");
+                            }
                         }
                     });
                 }

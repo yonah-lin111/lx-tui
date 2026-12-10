@@ -309,6 +309,8 @@ pub(crate) fn deliver(
     };
     let take = batch.consumed.min(target.lx.chat.pending_steers.len());
     target.lx.chat.pending_steers.drain(..take);
+    let id_take = take.min(target.lx.chat.daemon_steer_ids.len());
+    target.lx.chat.daemon_steer_ids.drain(..id_take);
     if let Some(message) = target
         .lx
         .chat

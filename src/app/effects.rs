@@ -391,7 +391,15 @@ pub enum Effect {
     SubmitDaemonSteer {
         pane: crate::tiling::PaneId,
         session_id: String,
+        steer_id: String,
         text: String,
+    },
+    /// Daemon 模式下 `Esc` 撤回已提交的 steer（`DELETE /api/sessions/:id/steer/:steer_id`）。
+    CancelDaemonSteer {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        steer_id: String,
+        recalled_text: String,
     },
     /// Agents 面板 `/report`：对空闲子 agent 做一次独立总结（不落消息），正文填入主输入框。
     SendSubagentReport {

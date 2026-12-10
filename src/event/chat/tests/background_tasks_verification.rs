@@ -571,3 +571,98 @@ fn verify_v9_daemon_mode_steer_forwards_and_promotes_without_sticking() {
         "未送达 Daemon 的 steer 在轮次结算后必须立即升格为 BeginChatTurn，绝不滞留排队"
     );
 }
+
+/// V10：Daemon 模式下 `Esc` 撤回已提交 steer 发出 `CancelDaemonSteer`；若返回 409 已送达，
+/// 输入框未改动时自动清空并弹窗格内 toast，已改动时保留用户新输入。
+#[test]
+fn verify_v10_daemon_steer_cancel_and_409_rejected_ux() {
+    use crate::daemon::DaemonClientEvent;
+    use crate::daemon::protocol::{SessionActivitySummary, SessionRunStatus};
+
+    let fixture = Fixture::new("v10-cancel-steer");
+    let mut state = AppState::demo_lx();
+    state.models = models_with();
+    state.workspaces[0].cwd = Some(fixture.workspace().to_path_buf());
+    state.daemon.connected = true;
+    state.daemon.active_sessions.insert(
+        "sess-d2".into(),
+        SessionActivitySummary {
+            session_id: "sess-d2".into(),
+            workspace: fixture.workspace().display().to_string(),
+            title: "demo".into(),
+            status: SessionRunStatus::Running,
+            generation: 1,
+            phase_label: String::new(),
+            started_at_ms: 1,
+        },
+    );
+    let pane = state.active_tab().layout.focus();
+    let key = RequestKey {
+        pane,
+        session: "sess-d2".into(),
+        generation: 1,
+    };
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some("sess-d2".into());
+        target.lx.chat.request = RequestState::Streaming {
+            key,
+            assistant_id: "asst-d2".into(),
+        };
+        target.lx.insert_str("请只看前两行");
+    }
+    assert!(crate::app::update::try_send(&mut state, pane));
+    state.effects.clear();
+
+    // 按 Esc 撤回：本地回显到输入框并发出 CancelDaemonSteer。
+    crate::app::update::apply_lx_input(&mut state, LxInput::Escape);
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.input,
+        "请只看前两行"
+    );
+    assert!(
+        state.effects.iter().any(|e| matches!(
+            e,
+            Effect::CancelDaemonSteer { session_id, recalled_text, .. }
+                if session_id == "sess-d2" && recalled_text == "请只看前两行"
+        )),
+        "Esc 撤回必须发出 CancelDaemonSteer"
+    );
+
+    // 收到 409（已送达）：未改动输入框则自动清空并弹窗格内警告 toast。
+    assert!(crate::app::update::on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::SteerCancelRejected {
+            pane,
+            session_id: "sess-d2".into(),
+            recalled_text: "请只看前两行".into(),
+        }
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(target.lx.input.is_empty(), "未改动时应自动清空防重发");
+    assert!(
+        target
+            .lx
+            .toast
+            .as_ref()
+            .is_some_and(|t| t.message.contains("already delivered"))
+    );
+
+    // 若用户已开始编辑输入框，收到 409 时保留用户新内容。
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.insert_str("用户新改的文案");
+    }
+    assert!(crate::app::update::on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::SteerCancelRejected {
+            pane,
+            session_id: "sess-d2".into(),
+            recalled_text: "请只看前两行".into(),
+        }
+    ));
+    assert_eq!(
+        state.pane_anywhere(pane).expect("pane").lx.input,
+        "用户新改的文案"
+    );
+}

@@ -68,12 +68,24 @@ pub enum ResolveAttentionResult {
     SessionNotRunning,
 }
 
+/// 流中 steer 通道指令：推送新 steer 或按 `steer_id` 撤销尚未被 `agent_loop` 消费的 steer。
+pub enum SteerCommand {
+    Push {
+        steer_id: Option<String>,
+        text: String,
+    },
+    Cancel {
+        steer_id: String,
+        reply: oneshot::Sender<bool>,
+    },
+}
+
 /// 单个正在运行的会话在协调器内的句柄。
 struct ActiveSessionRun {
     live: LiveTurnBuffer,
     cancel_tx: watch::Sender<bool>,
     attention_senders: HashMap<String, oneshot::Sender<AttentionReply>>,
-    steer_tx: mpsc::UnboundedSender<String>,
+    steer_tx: mpsc::UnboundedSender<SteerCommand>,
     _env: ClientTurnEnv,
     _session_guard: Option<crate::platform::FileGuard>,
 }
@@ -271,7 +283,7 @@ impl SessionCoordinator {
         (
             StartTurnResponse,
             watch::Receiver<bool>,
-            mpsc::UnboundedReceiver<String>,
+            mpsc::UnboundedReceiver<SteerCommand>,
         ),
         CoordinatorError,
     > {
@@ -483,7 +495,12 @@ impl SessionCoordinator {
     }
 
     /// 向运行中会话注入引导/排队消息。
-    pub fn submit_steer(&self, session_id: &str, text: String) -> Result<u64, CoordinatorError> {
+    pub fn submit_steer(
+        &self,
+        session_id: &str,
+        steer_id: Option<String>,
+        text: String,
+    ) -> Result<u64, CoordinatorError> {
         if text.trim().is_empty() {
             return Err(CoordinatorError::BadRequest("steer text is empty".into()));
         }
@@ -491,13 +508,42 @@ impl SessionCoordinator {
         let Some(run) = st.active.get(session_id) else {
             return Err(CoordinatorError::NotFound("session is not running".into()));
         };
-        let _ = run.steer_tx.send(text.clone());
+        let _ = run.steer_tx.send(SteerCommand::Push {
+            steer_id,
+            text: text.clone(),
+        });
         let seq = self.inner.bus.publish(DaemonEvent::SteerAccepted {
             session_id: session_id.to_string(),
             generation: run.live.generation,
             text,
         });
         Ok(seq)
+    }
+
+    /// 撤销尚未被 `agent_loop` 消费的 steer：返回 `Ok(true)` 表示已撤销，`Ok(false)` 表示已送达无法撤回。
+    pub async fn cancel_steer(
+        &self,
+        session_id: &str,
+        steer_id: String,
+    ) -> Result<bool, CoordinatorError> {
+        let tx = {
+            let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+            st.active.get(session_id).map(|run| run.steer_tx.clone())
+        };
+        let Some(tx) = tx else {
+            return Ok(false);
+        };
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        if tx
+            .send(SteerCommand::Cancel {
+                steer_id,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return Ok(false);
+        }
+        Ok(reply_rx.await.unwrap_or(false))
     }
 
     /// 显式取消指定会话的活跃轮次（幂等；同时唤醒所有挂起审批/提问防止死锁）。

@@ -238,6 +238,9 @@ pub struct StartTurnResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SteerRequest {
     pub text: String,
+    /// 可选客户端生成 ID（用于 `DELETE /api/sessions/:id/steer/:steer_id` 精确撤回尚未消费的 steer）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer_id: Option<String>,
 }
 
 /// `POST /api/sessions/:id/favorite` 请求体。

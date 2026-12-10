@@ -200,6 +200,29 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 false
             }
         }
+        DaemonClientEvent::SteerCancelRejected {
+            pane,
+            session_id,
+            recalled_text,
+        } => {
+            if let Some(target) = state.pane_mut_anywhere(pane)
+                && target.lx.chat.session_id.as_deref() == Some(session_id.as_str())
+                && target.lx.input == recalled_text
+            {
+                target.lx.clear();
+            }
+            crate::app::update::show_lx_toast(
+                state,
+                pane,
+                Toast::new(
+                    ToastKind::Warning,
+                    "Steer was already delivered",
+                    Some(pane),
+                    Instant::now(),
+                ),
+            );
+            true
+        }
     }
 }
 
@@ -663,6 +686,8 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         .min(target.lx.chat.pending_steers.len());
                     if accepted > 0 {
                         target.lx.chat.pending_steers.drain(..accepted);
+                        let id_drain = accepted.min(target.lx.chat.daemon_steer_ids.len());
+                        target.lx.chat.daemon_steer_ids.drain(..id_drain);
                     }
                     target.lx.chat.daemon_accepted_steers = 0;
                     if revision > 0 {

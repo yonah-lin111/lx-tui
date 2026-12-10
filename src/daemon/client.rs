@@ -160,20 +160,47 @@ impl DaemonClient {
     }
 
     /// 向运行中会话注入引导/排队消息。
-    pub async fn submit_steer(&self, session_id: &str, text: String) -> Result<(), String> {
+    pub async fn submit_steer(
+        &self,
+        session_id: &str,
+        steer_id: Option<String>,
+        text: String,
+    ) -> Result<(), String> {
         let info = self.resolve_service().await?;
         let url = format!("{}/api/sessions/{session_id}/steer", base_url(&info));
         let resp = self
             .http
             .post(&url)
             .bearer_auth(&info.token)
-            .json(&SteerRequest { text })
+            .json(&SteerRequest { text, steer_id })
             .timeout(RPC_TIMEOUT)
             .send()
             .await
             .map_err(|e| format!("submit_steer failed: {e}"))?;
         let _: serde_json::Value = parse_json_response(resp).await?;
         Ok(())
+    }
+
+    /// 撤销尚未被 Daemon 消费的 steer：返回 `Ok(true)` 表示已撤销，`Ok(false)` 表示返回 409（已被消费）。
+    pub async fn cancel_steer(&self, session_id: &str, steer_id: &str) -> Result<bool, String> {
+        let info = self.resolve_service().await?;
+        let url = format!(
+            "{}/api/sessions/{session_id}/steer/{steer_id}",
+            base_url(&info)
+        );
+        let resp = self
+            .http
+            .delete(&url)
+            .bearer_auth(&info.token)
+            .timeout(RPC_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| format!("cancel_steer failed: {e}"))?;
+        if resp.status() == reqwest::StatusCode::CONFLICT {
+            return Ok(false);
+        }
+        let _: serde_json::Value = parse_json_response(resp).await?;
+        Ok(true)
     }
 
     /// 提交对等审批或 `ask` 回执。

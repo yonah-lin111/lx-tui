@@ -56,6 +56,12 @@ pub enum DaemonClientEvent {
         pane: crate::tiling::PaneId,
         session_id: String,
     },
+    /// 客户端向 Daemon 撤回 steer 返回 409（已被 `agent_loop` 消费送达）：弹 toast 并在未改动时自动清空回显文案。
+    SteerCancelRejected {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        recalled_text: String,
+    },
 }
 
 /// 合并同一批次中相邻且属于同一 `(session_id, generation, assistant_message_id, position, kind)`

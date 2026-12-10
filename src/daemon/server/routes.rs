@@ -173,8 +173,22 @@ async fn dispatch_rest(req: &ParsedRequest, ctx: &ServerContext) -> JsonResponse
                 Ok(p) => p,
                 Err(e) => return JsonResponse::err(400, &format!("invalid body: {e}")),
             };
-            match ctx.coordinator.submit_steer(sid, payload.text) {
+            match ctx
+                .coordinator
+                .submit_steer(sid, payload.steer_id, payload.text)
+            {
                 Ok(seq) => JsonResponse::ok(&serde_json::json!({ "accepted": true, "seq": seq })),
+                Err(e) => JsonResponse::err(e.status_code(), e.message()),
+            }
+        }
+        ("DELETE", ["api", "sessions", sid, "steer", steer_id]) => {
+            match ctx
+                .coordinator
+                .cancel_steer(sid, steer_id.to_string())
+                .await
+            {
+                Ok(true) => JsonResponse::ok(&serde_json::json!({ "cancelled": true })),
+                Ok(false) => JsonResponse::err(409, "steer already delivered"),
                 Err(e) => JsonResponse::err(e.status_code(), e.message()),
             }
         }

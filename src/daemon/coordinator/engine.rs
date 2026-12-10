@@ -98,7 +98,8 @@ async fn run_engine_loop(
 
     let root_pane = state.active_tab().layout.focus();
     let mut session_panes: HashMap<String, PaneId> = HashMap::new();
-    let mut steer_rxs: HashMap<String, mpsc::UnboundedReceiver<String>> = HashMap::new();
+    let mut steer_rxs: HashMap<String, mpsc::UnboundedReceiver<super::SteerCommand>> =
+        HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(50));
 
     loop {
@@ -149,17 +150,55 @@ async fn run_engine_loop(
                 }
             }
             _ = tick.tick() => {
-                // 消费外部终端经 `/api/sessions/:sid/steer` 注入的引导消息。
+                // 消费外部终端经 `/api/sessions/:sid/steer` 注入或撤回的引导消息。
                 let mut pumped_steer = false;
                 for (sid, rx) in steer_rxs.iter_mut() {
-                    while let Ok(text) = rx.try_recv() {
-                        if let Some(&pane) = session_panes.get(sid)
-                            && let Some(target) = state.pane_mut_anywhere(pane)
-                        {
-                            target.lx.clear();
-                            target.lx.insert_str(&text);
-                            update::try_send(&mut state, pane);
-                            pumped_steer = true;
+                    while let Ok(cmd) = rx.try_recv() {
+                        match cmd {
+                            super::SteerCommand::Push { steer_id, text } => {
+                                if let Some(&pane) = session_panes.get(sid)
+                                    && let Some(target) = state.pane_mut_anywhere(pane)
+                                {
+                                    let before = target.lx.chat.pending_steers.len();
+                                    target.lx.clear();
+                                    target.lx.insert_str(&text);
+                                    update::try_send(&mut state, pane);
+                                    if let Some(target) = state.pane_mut_anywhere(pane)
+                                        && target.lx.chat.pending_steers.len() > before
+                                    {
+                                        while target.lx.chat.daemon_steer_ids.len() + 1
+                                            < target.lx.chat.pending_steers.len()
+                                        {
+                                            target.lx.chat.daemon_steer_ids.push(None);
+                                        }
+                                        target.lx.chat.daemon_steer_ids.push(steer_id);
+                                    }
+                                    pumped_steer = true;
+                                }
+                            }
+                            super::SteerCommand::Cancel { steer_id, reply } => {
+                                let cancelled = session_panes
+                                    .get(sid)
+                                    .copied()
+                                    .and_then(|pane| state.pane_mut_anywhere(pane))
+                                    .is_some_and(|target| {
+                                        if let Some(idx) = target
+                                            .lx
+                                            .chat
+                                            .daemon_steer_ids
+                                            .iter()
+                                            .rposition(|id| id.as_deref() == Some(steer_id.as_str()))
+                                            && idx < target.lx.chat.pending_steers.len()
+                                        {
+                                            target.lx.chat.pending_steers.remove(idx);
+                                            target.lx.chat.daemon_steer_ids.remove(idx);
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    });
+                                let _ = reply.send(cancelled);
+                            }
                         }
                     }
                 }
@@ -202,7 +241,7 @@ async fn handle_start_turn(
     ev_tx: &mpsc::UnboundedSender<AppEvent>,
     coordinator: &SessionCoordinator,
     session_panes: &mut HashMap<String, PaneId>,
-    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<String>>,
+    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<super::SteerCommand>>,
     session_id: Option<String>,
     req: StartTurnRequest,
 ) -> Result<StartTurnResponse, CoordinatorError> {
@@ -398,7 +437,7 @@ fn handle_engine_event(
     ev_tx: &mpsc::UnboundedSender<AppEvent>,
     coordinator: &SessionCoordinator,
     session_panes: &mut HashMap<String, PaneId>,
-    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<String>>,
+    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<super::SteerCommand>>,
     root_pane: PaneId,
     event: AppEvent,
 ) {
@@ -929,7 +968,7 @@ fn mirror_background_started_runs(
     state: &AppState,
     coordinator: &SessionCoordinator,
     session_panes: &HashMap<String, PaneId>,
-    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<String>>,
+    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<super::SteerCommand>>,
 ) {
     for (sid, &pane) in session_panes {
         if coordinator.has_active_run(sid) {
