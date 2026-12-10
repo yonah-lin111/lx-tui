@@ -1,7 +1,7 @@
 # 任务清单：侧栏 Agents 绑定/标题刷新与后台 External 任务面板修复
 
 > 对应设计文档：`docs/feature/sidebar-agent-binding-title-and-external-task-fixes/design.md`  
-> 状态：**待用户审核确认后开始执行**
+> 状态：**已完成并合并至 `dev`**
 
 ---
 
