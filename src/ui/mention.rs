@@ -12,8 +12,8 @@ use crate::ui::widgets::command_panel::CommandItem;
 /// 父目录/描述明细相对面板宽度的留白（外框/标记 + 左侧内边距 + 图标对齐 2 列 + 滚动条余量）。
 pub const MENTION_DETAIL_MARGIN: usize = 7;
 
-/// 为路径类明细加 `└─ ` 前缀并按中间省略截断。
-fn format_tree_path_detail(path: &str, detail_width: usize) -> String {
+/// 为路径类明细加 `└─ ` 前缀并按中间省略截断（供 `@` 与 `/move` 面板复用）。
+pub(crate) fn format_tree_path_detail(path: &str, detail_width: usize) -> String {
     let prefix = format!("{} ", text::WORKSPACE_TREE_LAST);
     let body_width = detail_width.saturating_sub(prefix.width());
     format!("{prefix}{}", text::ellipsize_middle(path, body_width))
