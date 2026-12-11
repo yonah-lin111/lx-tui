@@ -89,18 +89,29 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             let mut changed = state.daemon.connected;
             state.daemon.connected = false;
             for pane in state.all_pane_ids() {
+                let selected_was_daemon = state
+                    .pane_anywhere(pane)
+                    .and_then(|p| p.lx.task.as_ref())
+                    .is_some_and(|t| {
+                        t.selected_belongs_to(crate::app::state::ProcessListSource::Daemon)
+                    });
                 changed |= super::task_page::on_process_listed_for(
                     state,
                     pane,
                     crate::app::state::ProcessListSource::Daemon,
                     Vec::new(),
                 );
-                changed |= super::task_page::on_task_output_for(
-                    state,
-                    pane,
-                    crate::app::state::ProcessListSource::Daemon,
-                    Vec::new(),
-                );
+                if selected_was_daemon {
+                    changed |= super::task_page::on_task_output(state, pane, Vec::new());
+                    state.effects.push(Effect::ListSessionProcesses { pane });
+                } else {
+                    changed |= super::task_page::on_task_output_for(
+                        state,
+                        pane,
+                        crate::app::state::ProcessListSource::Daemon,
+                        Vec::new(),
+                    );
+                }
             }
             changed
         }

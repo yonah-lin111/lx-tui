@@ -51,6 +51,7 @@ pub fn open_task_page(state: &mut AppState, pane: PaneId) -> bool {
 /// 请求落地时若找不到该会话就回落列表首项，面板照常打开。
 pub fn open_task_page_at(state: &mut AppState, pane: PaneId, session_id: Option<u64>) -> bool {
     let opened = open_task_page(state, pane);
+    let daemon_connected = state.daemon.connected;
     if let Some(session_id) = session_id
         && let Some(target) = state.pane_mut_anywhere(pane)
         && let Some(page) = target.lx.task.as_mut()
@@ -59,7 +60,10 @@ pub fn open_task_page_at(state: &mut AppState, pane: PaneId, session_id: Option<
         // 必须留着，等 `on_process_listed` 回投后再落地——否则一次性请求会被
         // 「此刻列表为空」吃掉，高亮永远落在首项。
         page.focus = Some(session_id);
-        page.resolve_focus();
+        page.resolve_focus_for(
+            crate::app::state::ProcessListSource::Local,
+            daemon_connected,
+        );
     }
     opened
 }
@@ -212,6 +216,7 @@ pub fn on_process_listed_for(
     source: crate::app::state::ProcessListSource,
     processes: Vec<crate::app::state::ProcessEntry>,
 ) -> bool {
+    let daemon_connected = state.daemon.connected;
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -220,7 +225,7 @@ pub fn on_process_listed_for(
     };
     let changed = page.set_processes_for_source(source, processes, crate::db::now_ms());
     // 列表到了才落地后台任务页的一次性定位请求（见 `open_task_page_at`）。
-    page.resolve_focus();
+    page.resolve_focus_for(source, daemon_connected);
     changed
 }
 

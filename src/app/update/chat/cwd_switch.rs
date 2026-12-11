@@ -229,13 +229,26 @@ fn contiguous_cwd_group(lx: &Lx, switch_id: &str) -> Vec<String> {
     for switch in &lx.model_switch.switches {
         blocking.push(switch.sequence);
     }
+    let streaming_seq = lx
+        .chat
+        .request
+        .is_busy()
+        .then(|| lx.chat.streaming_message().map(|m| m.sequence))
+        .flatten();
     for switch in &lx.permission_switch.switches {
+        if streaming_seq.is_some_and(|seq| switch.sequence > seq) {
+            continue;
+        }
         blocking.push(switch.sequence);
     }
     for hook in &lx.hooks.events {
-        if hook.visible {
-            blocking.push(hook.sequence);
+        if !hook.visible {
+            continue;
         }
+        if streaming_seq.is_some_and(|seq| hook.message_id.is_none() && hook.sequence > seq) {
+            continue;
+        }
+        blocking.push(hook.sequence);
     }
     for switch in &lx.cwd_switch.switches {
         if switch.source != target_source {

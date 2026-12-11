@@ -217,6 +217,7 @@ pub fn select_latest(state: &mut AppState, pane: PaneId) -> Option<()> {
         {
             consider_latest(&mut latest, message.sequence, 0, LatestKind::Turn);
         }
+        let mut running_shell_seq: Option<i64> = None;
         if let Some(message) = target
             .lx
             .chat
@@ -230,13 +231,7 @@ pub fn select_latest(state: &mut AppState, pane: PaneId) -> Option<()> {
                 .as_ref()
                 .is_some_and(|shell| shell.is_running())
             {
-                // 最新一条 `You run command` 仍在运行中（含已转后台）：若它就是时间线最新项，禁止撤回。
-                if latest
-                    .as_ref()
-                    .is_none_or(|(seq, _, _)| message.sequence >= *seq)
-                {
-                    return None;
-                }
+                running_shell_seq = Some(message.sequence);
             } else {
                 consider_latest(&mut latest, message.sequence, 0, LatestKind::UserShell);
             }
@@ -269,6 +264,15 @@ pub fn select_latest(state: &mut AppState, pane: PaneId) -> Option<()> {
                 usage_card.created_at_ms,
                 LatestKind::Usage,
             );
+        }
+        // 运行中 `user_shell`（含已转后台）若本身就是时间线最新项则禁止撤回；
+        // 若其后已有更新的系统事件（如 `/model`/`/compact`/`/usage`/recap），仍允许撤回更晚项。
+        if running_shell_seq.is_some_and(|seq| {
+            latest
+                .as_ref()
+                .is_none_or(|(best_seq, _, _)| seq >= *best_seq)
+        }) {
+            return None;
         }
         let kind = latest.map(|(_, _, kind)| kind)?;
         (session_id, kind)

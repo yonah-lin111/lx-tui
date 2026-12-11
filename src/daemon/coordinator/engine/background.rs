@@ -402,3 +402,21 @@ fn tool_view_to_live(call: &ToolCallView) -> LiveToolSnapshot {
         result_json: call.result_json.clone(),
     }
 }
+
+/// 进程输出/退出事件更新无头状态后，立即同步流式会话的活跃工具卡片与各会话运行中进程计数。
+pub(super) fn mirror_streaming_tools_after_process_events(
+    state: &AppState,
+    streams: &ChatStreams,
+    coordinator: &SessionCoordinator,
+    session_panes: &HashMap<String, PaneId>,
+    last_proc_counts: &mut HashMap<String, usize>,
+) {
+    for &pane in session_panes.values() {
+        if let Some(target) = state.pane_anywhere(pane)
+            && let crate::app::state::RequestState::Streaming { key, .. } = &target.lx.chat.request
+        {
+            mirror_all_tools_of_active_message(state, key, coordinator);
+        }
+    }
+    let _ = sync_session_process_counts(streams, coordinator, last_proc_counts);
+}

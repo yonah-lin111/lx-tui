@@ -785,7 +785,38 @@ fn dual_source_process_list_does_not_flicker_or_overwrite_other_source() {
         ProcessListSource::Daemon,
         Vec::new(),
     ));
-    assert_eq!(page(&state, pane).processes, vec![local_proc]);
+    assert_eq!(page(&state, pane).processes, vec![local_proc.clone()]);
+
+    // 5. 连接 Daemon 时 `[open]` 定位 Daemon 进程，本地先到达不得提前消费 focus。
+    state.daemon.connected = true;
+    assert!(open_task_page_at(
+        &mut state,
+        pane,
+        Some(daemon_proc.session_id)
+    ));
+    let _ = on_process_listed_for(
+        &mut state,
+        pane,
+        ProcessListSource::Local,
+        vec![local_proc.clone()],
+    );
+    assert_eq!(
+        page(&state, pane).focus,
+        Some(daemon_proc.session_id),
+        "本地先到达且未命中时必须保留 focus 等待 Daemon 回包"
+    );
+    let _ = on_process_listed_for(
+        &mut state,
+        pane,
+        ProcessListSource::Daemon,
+        vec![daemon_proc.clone()],
+    );
+    assert_eq!(page(&state, pane).focus, None);
+    assert_eq!(
+        page(&state, pane).selected().map(|p| p.session_id),
+        Some(daemon_proc.session_id),
+        "Daemon 回包后必须准确落到目标进程"
+    );
 }
 
 #[test]

@@ -414,6 +414,18 @@ impl super::Database {
             session_id,
             &workspace_external,
         )?;
+        // 同 `operation_id` 幂等返回，避免重复投递报错。
+        let already_committed: Option<String> = transaction
+            .query_row(
+                "SELECT phase FROM agent_rewind_operation \
+                 WHERE operation_id = ?1 AND session_id = ?2 AND action = 'delete_user_shell'",
+                params![operation_id, session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if already_committed.as_deref() == Some("committed") {
+            return Ok(());
+        }
         let revision: i64 = transaction.query_row(
             "SELECT revision FROM agent_session WHERE external_id = ?1",
             params![session_id],
@@ -422,17 +434,34 @@ impl super::Database {
         if revision != expected_revision {
             return Err(DbError::RewindTargetChanged);
         }
-        let row: Option<(String, String)> = transaction
+        let row: Option<(String, String, i64)> = transaction
             .query_row(
-                "SELECT kind, status FROM agent_message WHERE session_id = ?1 AND external_id = ?2",
+                "SELECT kind, status, sequence FROM agent_message \
+                 WHERE session_id = ?1 AND external_id = ?2",
                 params![session_id, message_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let Some((kind, status)) = row else {
+        let Some((kind, status, sequence)) = row else {
             return Err(DbError::RewindTargetChanged);
         };
         if kind != "user_shell" || status == "streaming" {
+            return Err(DbError::RewindTargetChanged);
+        }
+        // 校验目标之后不存在更晚的消息、活跃 compact 检查点或模型切换，防止误删历史中间记录。
+        let has_newer: bool = transaction.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM agent_message WHERE session_id = ?1 AND sequence > ?2
+                UNION ALL
+                SELECT 1 FROM agent_compact_checkpoint
+                    WHERE session_id = ?1 AND state = 'active' AND sequence > ?2
+                UNION ALL
+                SELECT 1 FROM agent_model_switch WHERE session_id = ?1 AND sequence > ?2
+            )",
+            params![session_id, sequence],
+            |row| row.get(0),
+        )?;
+        if has_newer {
             return Err(DbError::RewindTargetChanged);
         }
         let deleted = transaction.execute(
@@ -684,6 +713,50 @@ mod tests {
         assert!(messages.is_empty(), "删除后该命令消息应不再存在");
         let rev_final = read_rev(&database, &committed.session_id);
         assert_eq!(rev_final, rev_after + 1, "删除后必须递增 session revision");
+
+        // 同 operation_id 幂等返回 Ok(())，不再递增 revision。
+        database
+            .delete_user_shell_message(
+                &workspace,
+                &committed.session_id,
+                &committed.message_id,
+                rev_after,
+                "op-2",
+            )
+            .expect("idempotent delete");
+        assert_eq!(read_rev(&database, &committed.session_id), rev_final);
+
+        // 若目标之后存在更晚消息，必须拒绝删除历史中间命令。
+        let first = database
+            .begin_user_shell(
+                &workspace,
+                Some(&committed.session_id),
+                &UserShellRecord::starting("echo first", "/tmp", "/bin/zsh"),
+            )
+            .expect("first");
+        database
+            .update_user_shell(&workspace, &first.message_id, &record("exited", 2))
+            .expect("finish first");
+        let _second = database
+            .begin_user_shell(
+                &workspace,
+                Some(&committed.session_id),
+                &UserShellRecord::starting("echo second", "/tmp", "/bin/zsh"),
+            )
+            .expect("second");
+        let latest_rev = read_rev(&database, &committed.session_id);
+        assert!(
+            database
+                .delete_user_shell_message(
+                    &workspace,
+                    &committed.session_id,
+                    &first.message_id,
+                    latest_rev,
+                    "op-3",
+                )
+                .is_err(),
+            "存在更晚消息时不得删除较早的 user_shell"
+        );
     }
 
     #[test]

@@ -639,22 +639,51 @@ impl TaskPage {
     /// 目标进程已消失（卡片还留在历史里，但进程早退出了）时回落列表首项——
     /// 面板照常打开，而不是给一个空高亮。请求无论成败都清空（一次性）。
     pub fn resolve_focus(&mut self) {
+        self.resolve_focus_for(ProcessListSource::Daemon, false);
+    }
+
+    /// 按来源消费一次性的 `[open]` 定位请求：
+    /// 当已连接 Daemon 且本地快照先到达但未命中目标时，保留 `focus` 等待 Daemon 回包再消费。
+    pub fn resolve_focus_for(&mut self, source: ProcessListSource, daemon_connected: bool) {
         if self.processes.is_empty() {
             return;
         }
-        let Some(session_id) = self.focus.take() else {
+        let Some(session_id) = self.focus else {
             return;
         };
-        let index = self
+        if let Some(index) = self
             .processes
             .iter()
             .position(|process| process.session_id == session_id)
-            .unwrap_or(0);
-        self.window.active = index;
-        self.window.anchor = index;
+        {
+            self.focus = None;
+            self.window.active = index;
+            self.window.anchor = index;
+            self.window.viewport = None;
+            self.window.clamp(self.processes.len());
+            self.pin_output_to_tail();
+            return;
+        }
+        if source == ProcessListSource::Local && daemon_connected {
+            return;
+        }
+        self.focus = None;
+        self.window.active = 0;
+        self.window.anchor = 0;
         self.window.viewport = None;
         self.window.clamp(self.processes.len());
         self.pin_output_to_tail();
+    }
+
+    /// 清空双源进程快照与输出（会话切换或 `/new` 时调用，防止旧会话进程残留）。
+    pub fn clear_processes(&mut self) {
+        self.local_processes.clear();
+        self.daemon_processes.clear();
+        self.processes.clear();
+        self.output.clear();
+        self.output_scroll = 0;
+        self.window = PanelWindow::default();
+        self.focus = None;
     }
 
     /// 输出视口贴到尾部（最新输出）；总行数不足一屏时归零。

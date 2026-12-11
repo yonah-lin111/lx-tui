@@ -84,6 +84,7 @@ fn cleanup_idle_virtual_panes_retains_background_work_and_reclaims_across_worksp
         PathBuf::from("/tmp/lx-test-cleanup.db"),
         crate::daemon::bus::EventFeed::with_capacity(32),
     );
+    let persistence = Persistence::without_database();
     let mut streams = ChatStreams::default();
 
     // 存在在途 external spawn 时，必须保留虚拟窗格与 session_panes 映射，确保自动唤醒可用。
@@ -91,9 +92,10 @@ fn cleanup_idle_virtual_panes_retains_background_work_and_reclaims_across_worksp
         .hybrid
         .pending_spawns
         .insert("ext-1".into(), (pane, "s-bg".into()));
-    cleanup_idle_virtual_panes(
+    pane_lifecycle::cleanup_idle_virtual_panes(
         &mut state,
         &streams,
+        &persistence,
         &coordinator,
         &mut session_panes,
         root_pane,
@@ -117,9 +119,10 @@ fn cleanup_idle_virtual_panes_retains_background_work_and_reclaims_across_worksp
             output: "ok".into(),
             completed_at_ms: 2_000,
         });
-    cleanup_idle_virtual_panes(
+    pane_lifecycle::cleanup_idle_virtual_panes(
         &mut state,
         &streams,
+        &persistence,
         &coordinator,
         &mut session_panes,
         root_pane,
@@ -132,9 +135,10 @@ fn cleanup_idle_virtual_panes_retains_background_work_and_reclaims_across_worksp
 
     // 待投汇报清空后，跨工作区正确回收虚拟窗格与映射，不再泄漏。
     streams.pending_shell_reports.clear();
-    cleanup_idle_virtual_panes(
+    pane_lifecycle::cleanup_idle_virtual_panes(
         &mut state,
         &streams,
+        &persistence,
         &coordinator,
         &mut session_panes,
         root_pane,

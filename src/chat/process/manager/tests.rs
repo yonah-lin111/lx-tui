@@ -294,6 +294,22 @@ async fn tty_false_closes_stdin_so_read_exits_immediately() {
         "tty: false 必须关闭 stdin 令读输入命令立刻 EOF 退出，而非阻塞挂起：{:?}",
         result.state
     );
+
+    // 对运行中的非 TTY 进程调用 write_stdin 必须返回 stdin_unavailable 而非误报 process_exited。
+    let mut bg = exec("sleep 10", 100);
+    bg.background = true;
+    let running = manager
+        .exec(bg, &dir.path, "call-bg-nontty")
+        .await
+        .expect("bg");
+    let mut write_args = read_stdin(running.session_id, 200);
+    write_args.chars = "hello\n".to_string();
+    let err = manager
+        .interact(write_args)
+        .await
+        .expect_err("non-tty write_stdin should fail");
+    assert_eq!(err.code, "stdin_unavailable");
+    let _ = manager.stop(running.session_id).await;
 }
 
 #[tokio::test]

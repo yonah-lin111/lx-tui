@@ -122,6 +122,7 @@ impl LxChat {
     pub fn promote_long_running_commands(&mut self, now_ms: i64) -> bool {
         let threshold = i64::try_from(LONG_COMMAND_UNFOLD_MS).unwrap_or(i64::MAX);
         let mut promoted = false;
+        let mut active_unpromoted = std::collections::BTreeSet::new();
         for message in &self.messages {
             for step in &message.steps {
                 let AssistantStepView::Tool { call, .. } = step else {
@@ -155,9 +156,14 @@ impl LxChat {
                 if now_ms.saturating_sub(started_at) >= threshold {
                     self.promoted_long_commands.insert(call.call_id.clone());
                     promoted = true;
+                } else {
+                    active_unpromoted.insert(call.call_id.clone());
                 }
             }
         }
+        // 清理已结束或已晋升的命令时间戳，避免 `running_command_started_at` 在长会话中只增不减。
+        self.running_command_started_at
+            .retain(|call_id, _| active_unpromoted.contains(call_id));
         promoted
     }
 

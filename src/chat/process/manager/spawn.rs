@@ -392,6 +392,9 @@ impl ProcessManager {
             stop_signal,
         } = ctx;
         let killer = child.clone_killer();
+        let mut killer_for_err = child.clone_killer();
+        let synthetic_targets_for_err = synthetic_targets.clone();
+        let spec_file_for_err = spec_file.clone();
         let (stop_sender, mut stop_receiver) = oneshot::channel::<StopReason>();
         register_stop_channel(handle, stop_sender, None);
         let handle = Arc::clone(handle);
@@ -477,7 +480,12 @@ impl ProcessManager {
                 %error,
                 "failed to spawn pty supervisor thread"
             );
+            let _ = killer_for_err.kill();
             *lock(&handle_for_err.stdin_slot) = None;
+            if let Ok(mut guard) = handle_for_err.stop.try_lock() {
+                *guard = None;
+            }
+            cleanup_spawn_artifacts(&synthetic_targets_for_err, spec_file_for_err.as_deref());
             handle_for_err.settle(ProcessState::Failed {
                 code: "supervisor_spawn_failed".to_string(),
             });

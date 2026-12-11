@@ -1,6 +1,6 @@
 # 任务执行清单：`lx` 后台 Shell 显示闪烁、主 Agent 漏收 Shell 汇报与移动会话消息展开修复
 
-> 状态：**已完成 Phase 1–4 实施与验证（位于 worktree 分支 `fix/lx-bg-shell-flicker-report-and-move-expand`，待用户确认是否合并至 `dev`）**
+> 状态：**已完成 Phase 1–8 全部实施、对抗式审查（[review.md](review.md)）与 P1/P2 修复及验证（位于 worktree 分支 `fix/lx-bg-shell-flicker-report-and-move-expand`，待用户确认是否合并至 `dev`）**
 > 关联设计文档：[design.md](design.md)
 > 纪律：
 > - **生产代码单文件严格 ≤ 1000 行**（重点控制 `src/daemon/coordinator/engine.rs` 968 行、`src/app/update/chat/daemon.rs` 951 行）；
@@ -134,4 +134,36 @@
 - [x] 修改 `src/app/update/chat/loading.rs` 与 `src/ui/main_content/lx/history/cache/signature.rs`：流式 tick 巡检提升并写入历史缓存指纹；
 - [x] 补充单元测试（`src/app/state/lx/chat/queries/tests.rs` 覆盖未满 5s 折叠、满 5s 移出、结束后不折回、`/resume` 耗时 ≥ 5s 与运行中后台独立展示）；
 - [x] 定向校验 + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` 并提交。
+
+---
+
+## Phase 8：Review 修复清单（对应 [review.md](review.md) P1-1..P1-8 & P2-1..P2-5）
+
+### 8.1 P1 修复（`/rewind`、`TaskPage`、`cwd_switch`）
+- [x] **P1-1**：修改 `src/app/update/chat/rewind.rs`（`select_latest`），延迟到全部 5 类候选统计完毕后再判定运行中 `user_shell` 是否屏蔽最新项；
+- [x] **P1-2**：修改 `src/db/chat/user_shell.rs`（`delete_user_shell_message`），增加 `operation_id` 幂等返回与 `NOT EXISTS` 校验确保无更晚消息/活跃检查点/模型切换；
+- [x] **P1-3**：修改 `src/app/state/lx/task.rs` 与 `src/app/update/chat/session.rs`，新增 `TaskPage::clear_processes` 并在 `on_session_loaded_full`（`session_changed`）及 `new_session` 中清空双源进程缓存与输出；
+- [x] **P1-4**：修改 `src/app/update/chat/daemon.rs`（`Disconnected`），断连前高亮归属 Daemon 时立即清空输出并触发本地刷新；
+- [x] **P1-5**：修改 `src/app/update/chat/cwd_switch.rs`（`contiguous_cwd_group`），复用 `timeline.rs` 的 `streaming_seq` 过滤暂缓渲染的权限切换与无 `message_id` Hook；
+
+### 8.2 P1 修复（进程管理与 Daemon 引擎）
+- [x] **P1-6**：修改 `src/chat/process/manager/mod.rs`（`write_stdin`），对运行中的非 TTY 进程返回 `stdin_unavailable` 英文错误而非误报 `process_exited`；
+- [x] **P1-7**：修改 `src/chat/process/manager/spawn.rs`（`spawn_pty_supervisor`），线程创建失败时显式强杀子进程、清理沙箱临时文件并复位 `stdin_slot`/`stop` 槽；
+- [x] **P1-8**：修改 `src/chat/process/manager/mod.rs`、`src/daemon/coordinator/engine/pane_lifecycle.rs`、`background.rs`、`engine.rs`：
+  - 新增 `ProcessManager::has_active_processes()` 覆盖 `!is_terminal() || background_alive`；
+  - `has_active_background_work` 补齐 `has_active_processes()` 与 DB `pending_reports` 判定；
+  - `proc_rx` 补齐活跃工具镜像与进程计数即时同步；
+  - `SubagentFinished` 与 `HybridAcp` 改走 `drain_daemon_background_reports`，且 `engine.rs` 严格 `≤ 1000` 行；
+
+### 8.3 P2 修复（内存卫生、焦点竞态、红线治理）
+- [x] **P2-1**：修改 `src/app/state/lx/chat/queries.rs`，`promote_long_running_commands` 末尾 `retain` 清理已结束/已晋升的 `running_command_started_at`；
+- [x] **P2-2**：修改 `src/ui/main_content/lx/history/cache/signature.rs`，对齐大折叠展开位哈希与 `LxChat::is_summary_collapsible_tool`；
+- [x] **P2-3**：修改 `src/app/state/lx/task.rs` 与 `src/app/update/chat/task_page.rs`，新增 `resolve_focus_for` 避免双源并存时本地快照提前消费 Daemon `[open]` 定位；
+- [x] **P2-4**：将 `src/app/state/lx/chat.rs` 中 `ModelsSnapshot` 拆出至 `src/app/state/lx/chat/models.rs`，使 `chat.rs` 严格 `≤ 1000` 行（750 行）；
+- [x] **P2-5**：将 `AgentTools::execute_process` 中 `on_spawn` 改为纳秒级有界自旋 `try_lock`，彻底消除 `tokio::spawn` 乱序竞态；
+
+### 8.4 Phase 8 回归测试与校验
+- [x] 为上述 P1/P2 修复补充对应单元测试；
+- [x] 核查全部改动生产文件 `wc -l ≤ 1000`；
+- [x] 执行 `cargo fmt`、`cargo clippy --all-targets -- -D warnings`（0 errors）与受影响范围全部单测（234 passed, 0 failed）并提交。
 

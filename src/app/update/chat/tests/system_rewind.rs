@@ -304,6 +304,80 @@ fn rewind_selects_latest_completed_user_shell_and_blocks_running_shell() {
 }
 
 #[test]
+fn rewind_still_selects_newer_system_event_when_earlier_background_shell_is_running() {
+    use crate::app::state::{ChatMessageView, ProcessStateView, UserShellView};
+
+    let (mut state, pane) = system_state();
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.messages.push(ChatMessageView {
+            id: "sh-bg".into(),
+            sequence: 5,
+            turn_index: 2,
+            kind: "user_shell".into(),
+            role: "user".into(),
+            status: "streaming".into(),
+            steps: Vec::new(),
+            shell: Some(UserShellView {
+                command: "sleep 30".into(),
+                cwd: "/repo".into(),
+                shell: "/bin/sh".into(),
+                state: ProcessStateView::Running,
+                exit_code: None,
+                duration_ms: None,
+                output: String::new(),
+                output_start: 0,
+                output_end: 0,
+                dropped_bytes: 0,
+                truncated: false,
+                runtime_epoch: None,
+                process_id: Some(11),
+                revision: 1,
+                backgrounded: true,
+            }),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        });
+        target
+            .lx
+            .compact
+            .replace(vec![crate::app::state::CompactNoticeView {
+                id: "c-newer".into(),
+                sequence: 8,
+                model_label: "M".into(),
+                created_at_ms: 0,
+                start_sequence: 0,
+                end_sequence: 7,
+                summary: "sum".into(),
+                active: true,
+                auto: false,
+                report: false,
+            }]);
+    }
+
+    crate::app::update::chat::rewind::select_latest(&mut state, pane)
+        .expect("更晚的 compact 不得被早先运行中的后台 shell 屏蔽");
+    let selected = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .rewind
+        .selected
+        .clone()
+        .expect("selected");
+    assert_eq!(selected.kind, RewindTargetKind::Compact);
+    assert_eq!(selected.user_message_id, "c-newer");
+}
+
+#[test]
 fn inactive_compact_checkpoint_is_ignored_when_selecting_latest() {
     let (mut state, pane) = system_state();
     {
