@@ -9,6 +9,9 @@ use super::{AssistantStepView, ChatMessageView, LxChat, RequestState, ToolCallVi
 /// 摘要组在 [`LxChat::detail_expanded`] 中的槽位前缀。
 pub const SUMMARY_SLOT_PREFIX: &str = "summary:";
 
+/// 前台 `exec_command` 运行达到此阈值（5 秒）后从大折叠中移出独立展示，且后续不再折回。
+pub const LONG_COMMAND_UNFOLD_MS: u64 = 5_000;
+
 /// 判断工具名称是否纳入单行折叠摘要组。
 ///
 /// 排除直接面向用户审阅或交互的步骤（代码编辑、提问、计划、子 agent 控制）；
@@ -81,25 +84,89 @@ fn is_absorbable_inline_hook(message: &ChatMessageView, step: &AssistantStepView
     )
 }
 
-fn is_summary_collapsible_tool(message: &ChatMessageView, call: &ToolCallView) -> bool {
-    is_summary_collapsible_tool_name(&call.name) && !message.has_anomalous_tool_hooks(&call.call_id)
-}
-
-fn find_summary_anchor_step(message: &ChatMessageView, anchor_key: &str) -> Option<usize> {
-    if message.role == "user" {
-        return None;
-    }
-    message.steps.iter().position(|step| {
-        matches!(
-            step,
-            AssistantStepView::Tool { call, .. }
-                if is_summary_collapsible_tool(message, call)
-                    && summary_anchor_key(call) == anchor_key
-        )
-    })
-}
-
 impl LxChat {
+    /// 判断命令工具是否应从大折叠中移出独立展示：
+    /// 1. 曾因前台运行 ≥ 5s 被提升（粘性标记，后续转后台或结束均不折回）；
+    /// 2. 仍在运行中的后台 `exec_command`（显式 `background: true`、超时或 `Ctrl+B` 转后台）；
+    /// 3. 已结束且耗时 ≥ 5s（保证 `/resume` 重载历史后仍保持独立不折回）。
+    pub fn is_unfolded_long_command(&self, call: &ToolCallView) -> bool {
+        let Some(super::ToolDetailView::Command(view)) = call.detail.as_deref() else {
+            return false;
+        };
+        if !call.call_id.is_empty() && self.promoted_long_commands.contains(&call.call_id) {
+            return true;
+        }
+        if view
+            .duration_ms
+            .is_some_and(|ms| ms >= LONG_COMMAND_UNFOLD_MS)
+        {
+            return true;
+        }
+        if let (Some(start), Some(end)) = (view.started_at_ms, view.ended_at_ms)
+            && end.saturating_sub(start)
+                >= i64::try_from(LONG_COMMAND_UNFOLD_MS).unwrap_or(i64::MAX)
+        {
+            return true;
+        }
+        view.state.is_running()
+            && !matches!(
+                call.status,
+                super::ToolStatus::Pending | super::ToolStatus::Running
+            )
+    }
+
+    /// 巡检当前运行中的前台命令：运行满 `LONG_COMMAND_UNFOLD_MS` 即登记为独立展示。
+    pub fn promote_long_running_commands(&mut self, now_ms: i64) -> bool {
+        let threshold = i64::try_from(LONG_COMMAND_UNFOLD_MS).unwrap_or(i64::MAX);
+        let mut promoted = false;
+        for message in &self.messages {
+            for step in &message.steps {
+                let AssistantStepView::Tool { call, .. } = step else {
+                    continue;
+                };
+                if call.call_id.is_empty() || self.promoted_long_commands.contains(&call.call_id) {
+                    continue;
+                }
+                let Some(super::ToolDetailView::Command(view)) = call.detail.as_deref() else {
+                    continue;
+                };
+                if view.state.is_running()
+                    && view
+                        .started_at_ms
+                        .is_some_and(|start| now_ms.saturating_sub(start) >= threshold)
+                {
+                    self.promoted_long_commands.insert(call.call_id.clone());
+                    promoted = true;
+                }
+            }
+        }
+        promoted
+    }
+
+    fn is_summary_collapsible_tool(&self, message: &ChatMessageView, call: &ToolCallView) -> bool {
+        is_summary_collapsible_tool_name(&call.name)
+            && !message.has_anomalous_tool_hooks(&call.call_id)
+            && !self.is_unfolded_long_command(call)
+    }
+
+    fn find_summary_anchor_step(
+        &self,
+        message: &ChatMessageView,
+        anchor_key: &str,
+    ) -> Option<usize> {
+        if message.role == "user" {
+            return None;
+        }
+        message.steps.iter().position(|step| {
+            matches!(
+                step,
+                AssistantStepView::Tool { call, .. }
+                    if self.is_summary_collapsible_tool(message, call)
+                        && summary_anchor_key(call) == anchor_key
+            )
+        })
+    }
+
     /// 工具折叠摘要组当前是否处于展开态（按消息 ID 与组锚点键定位）。
     pub fn summary_is_expanded(&self, message_id: &str, anchor_call_id: &str) -> bool {
         self.detail_is_expanded(message_id, &summary_slot(anchor_call_id))
@@ -110,7 +177,7 @@ impl LxChat {
         self.messages
             .iter()
             .find(|m| m.id == message_id)
-            .and_then(|m| find_summary_anchor_step(m, anchor_key))
+            .and_then(|m| self.find_summary_anchor_step(m, anchor_key))
             .is_some()
     }
 
@@ -128,7 +195,9 @@ impl LxChat {
         let first_step = steps.get(start)?;
 
         let first_tool_index = match first_step {
-            AssistantStepView::Tool { call, .. } if is_summary_collapsible_tool(message, call) => {
+            AssistantStepView::Tool { call, .. }
+                if self.is_summary_collapsible_tool(message, call) =>
+            {
                 start
             }
             step if matches!(
@@ -154,7 +223,7 @@ impl LxChat {
                 }
                 match steps.get(probe) {
                     Some(AssistantStepView::Tool { call, .. })
-                        if is_summary_collapsible_tool(message, call) =>
+                        if self.is_summary_collapsible_tool(message, call) =>
                     {
                         probe
                     }
@@ -184,7 +253,7 @@ impl LxChat {
         while let Some(step) = steps.get(cursor) {
             match step {
                 AssistantStepView::Tool { call, .. }
-                    if is_summary_collapsible_tool(message, call) =>
+                    if self.is_summary_collapsible_tool(message, call) =>
                 {
                     last_absorbed_end = cursor + 1;
                     cursor += 1;
@@ -230,7 +299,8 @@ impl LxChat {
         let Some(message_index) = self.messages.iter().position(|m| m.id == message_id) else {
             return false;
         };
-        let Some(anchor_step) = find_summary_anchor_step(&self.messages[message_index], anchor_key)
+        let Some(anchor_step) =
+            self.find_summary_anchor_step(&self.messages[message_index], anchor_key)
         else {
             return false;
         };
@@ -263,7 +333,7 @@ impl LxChat {
         while let Some(step) = steps.get(cursor) {
             match step {
                 AssistantStepView::Tool { call, .. }
-                    if is_summary_collapsible_tool(message, call) =>
+                    if self.is_summary_collapsible_tool(message, call) =>
                 {
                     last_absorbed_end = cursor + 1;
                     cursor += 1;
@@ -287,7 +357,7 @@ impl LxChat {
             .iter()
             .filter_map(|step| match step {
                 AssistantStepView::Tool { call, .. }
-                    if is_summary_collapsible_tool(message, call) =>
+                    if self.is_summary_collapsible_tool(message, call) =>
                 {
                     let other_slot = summary_slot(&summary_anchor_key(call));
                     (other_slot != slot).then_some(other_slot)
@@ -326,7 +396,7 @@ impl LxChat {
         let AssistantStepView::Tool { call, .. } = &message.steps[target_idx] else {
             return false;
         };
-        if !is_summary_collapsible_tool(message, call) {
+        if !self.is_summary_collapsible_tool(message, call) {
             return false;
         }
         let mut step_index = 0usize;

@@ -546,3 +546,12 @@ fn contiguous_cwd_group(lx: &Lx, switch_id: &str) -> Vec<String> {
   - `src/db/chat/user_shell.rs` & `src/event/chat/rewind.rs`：新增 `Database::delete_user_shell_message` 校验 `kind = 'user_shell'`、`status <> 'streaming'` 且无更晚消息/检查点，原子删除 `agent_message` 行（级联删 `agent_message_part`）、写入 `agent_rewind_operation` 并递增 `agent_session.revision`。
   - `src/ui/text.rs` & `src/ui/main_content/lx/slash.rs`：新增英文文案 `Delete command` / `Deletes this command record only · files untouched` / `Command removed`。
 
+### 5.4 Phase 7 关键设计（前台长任务命令满 5s 自动移出大折叠且不再折回）
+
+- **已确认规则（Grill Me）**：阈值 `LONG_COMMAND_UNFOLD_MS = 5_000`（5 秒）；前台运行满 5s 自动移出大折叠并粘性保持（后续转后台或结束均不再折回）；仍在运行中的后台 `exec_command`（含显式 `background: true`）同样直接独立展示；`/resume` 重载历史时按 `duration_ms >= 5_000`（或 `ended_at_ms - started_at_ms >= 5_000`）保持一致。
+- **实现位置**：
+  - `src/app/state/lx/chat.rs`：`LxChat` 新增 `promoted_long_commands: BTreeSet<String>`（`clear()` 同步清空）；
+  - `src/app/state/lx/chat/queries.rs`：新增 `LONG_COMMAND_UNFOLD_MS`、`LxChat::is_unfolded_long_command`、`LxChat::promote_long_running_commands`，并在 `LxChat::is_summary_collapsible_tool` 中排除被移出的长任务命令；
+  - `src/app/update/chat/loading.rs`：`tick_loading_frame` 在流式每帧（100ms）调用 `promote_long_running_commands(now_ms)`，达到 5s 立即触发重绘；
+  - `src/ui/main_content/lx/history/cache/signature.rs`：`step_signature` 纳入 `source.chat.is_unfolded_long_command(call)` 确保移出瞬间失效重建。
+

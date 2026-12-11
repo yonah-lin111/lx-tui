@@ -126,3 +126,12 @@
 - [x] 补充单元测试（菱形图标、`/rewind` 选中最新已完成 `You run command`、运行中不可撤回、DB 删除与 revision 递增）；
 - [x] 定向校验 + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` 并提交。
 
+---
+
+## Phase 7：补充需求 4 —— 前台长任务命令满 5s 自动移出大折叠且不再折回
+
+- [x] 修改 `src/app/state/lx/chat.rs` 与 `src/app/state/lx/chat/queries.rs`：新增 `LONG_COMMAND_UNFOLD_MS = 5_000`、`promoted_long_commands`、`is_unfolded_long_command`、`promote_long_running_commands`，并在 `is_summary_collapsible_tool` 中排除已移出/运行中后台/耗时 ≥ 5s 的命令；
+- [x] 修改 `src/app/update/chat/loading.rs` 与 `src/ui/main_content/lx/history/cache/signature.rs`：流式 tick 巡检提升并写入历史缓存指纹；
+- [x] 补充单元测试（`src/app/state/lx/chat/queries/tests.rs` 覆盖未满 5s 折叠、满 5s 移出、结束后不折回、`/resume` 耗时 ≥ 5s 与运行中后台独立展示）；
+- [x] 定向校验 + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` 并提交。
+

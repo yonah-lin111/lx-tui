@@ -30,8 +30,8 @@ pub use loading::{
     LOADING_LABEL_MIN_DWELL_MS, LOADING_TOKEN_SAMPLE_INTERVAL_MS, LoadingDisplayState, LoadingPhase,
 };
 pub use queries::{
-    SUMMARY_SLOT_PREFIX, SummaryGroupSpan, is_summary_collapsible_tool_name, summary_anchor_key,
-    summary_slot,
+    LONG_COMMAND_UNFOLD_MS, SUMMARY_SLOT_PREFIX, SummaryGroupSpan,
+    is_summary_collapsible_tool_name, summary_anchor_key, summary_slot,
 };
 pub use shell::{PendingShell, QueuedSubmission, UserShellView};
 pub use steer::{PendingSteer, SteerBatch, build_batch};
@@ -560,6 +560,8 @@ pub struct LxChat {
     /// 定位，历史增删/重载/切会话都不会把状态误挂到别的卡片上；`slot` 是工具调用的
     /// call_id（本地命令卡片固定为 [`SHELL_SLOT`]），命令参数与输出各占一条记录。
     pub detail_expanded: Vec<(String, String, CardSection, bool)>,
+    /// 已因前台运行满 `LONG_COMMAND_UNFOLD_MS` 而从大折叠中移出的命令 `call_id` 集合（粘性，不折回）。
+    pub promoted_long_commands: std::collections::BTreeSet<String>,
     /// 用户消息正文展开状态（按 message ID 记录，默认折叠）。
     pub expanded_user_messages: std::collections::HashSet<String>,
     /// 流中 steer 插入的用户消息 ID 集合（用于与普通用户消息区分底色；切会话/重载时同步）。
@@ -697,6 +699,7 @@ impl LxChat {
             main_stopped: false,
             suppressed_prompt_header: None,
             detail_expanded: Vec::new(),
+            promoted_long_commands: std::collections::BTreeSet::new(),
             expanded_user_messages: std::collections::HashSet::new(),
             steered_user_messages: std::collections::HashSet::new(),
             private_user_messages: std::collections::HashSet::new(),
@@ -790,6 +793,7 @@ impl LxChat {
         self.history_scroll = 0;
         self.viewport_top = None;
         self.detail_expanded.clear();
+        self.promoted_long_commands.clear();
         self.report_expand_steps.clear();
         self.hover = None;
         self.selected_tool = None;
