@@ -1,0 +1,107 @@
+# 任务执行清单：`lx` 后台 Shell 显示闪烁、主 Agent 漏收 Shell 汇报与移动会话消息展开修复
+
+> 状态：**待用户审核确认（尚未实施）**
+> 关联设计文档：[design.md](design.md)
+> 纪律：
+> - **生产代码单文件严格 ≤ 1000 行**（重点控制 `src/daemon/coordinator/engine.rs` 968 行、`src/app/update/chat/daemon.rs` 951 行）；
+> - 生产代码禁止 `unwrap()` / `expect()`，错误使用 `Result` 与 `?` 传播；
+> - 遵循「修复 bug 先补复现测试，再改代码」；
+> - `ui/` 渲染层严格只读 `app::state`，不做 IO 或状态修改；
+> - TUI 用户可见文案与模型可见英文提示词一律英文，中文仅用于代码注释与日志。
+
+---
+
+## Phase 1：Bug 3 —— 修复 `lx` 移动会话后无法点击展开移动消息内容
+
+### 1.1 先补复现测试
+- [x] 在 `src/app/update/chat/cwd_switch.rs` 对应测试模块中新增复现单测：
+  - 单条 `CwdSwitchSource::Move` 记录调用 `toggle_cwd_switch` 应返回 `true` 并翻转 `expanded`（修复前复现返回 `false`）；
+  - 连续两条无间隔 `CwdSwitchSource::Move` 记录应作为同一组同步展开/折叠；
+  - `User` 与 `Move` 相邻、或两条 `Move` 之间夹杂可见 `HookEventView` 时，不应跨边界合并。
+
+### 1.2 实现修复
+- [x] 修改 `src/app/update/chat/cwd_switch.rs` 的 `contiguous_cwd_group`：
+  - 按被点 `switch_id` 对应条目的 `source` 判定目标来源（仅放行 `CwdSwitchSource::User | CwdSwitchSource::Move`，`Tool` 直接返回空）；
+  - 记录原始索引 `(usize, &CwdSwitchNoticeView)`，仅合并原始下标紧邻（`left_raw + 1 == right_raw`）且同来源的条目；
+  - 将 `lx.hooks.events` 中 `hook.visible == true` 的 `sequence` 以及所有非 `target_source` 的 `cwd_switch.sequence` 加入 `blocking`，与 `src/ui/main_content/lx/history/timeline.rs` 完全对齐。
+
+### 1.3 Phase 1 定向校验
+- [x] 运行 `cargo test --lib -- cwd_switch` 确认新增与既有测试全绿。
+
+---
+
+## Phase 2：Bug 1 —— 根治后台运行 Shell 命令时的显示区域闪烁与高频无效刷新
+
+### 2.1 先补复现测试
+- [ ] 在 `src/app/update/chat/tests/task_page.rs` 新增复现单测：
+  - Daemon 进程已回投后，本地 `Local` 回投空列表不会清空 `page.processes` 与 `page.output` 且返回 `false`；
+  - `Local` 与 `Daemon` 进程并存时，各自更新列表与输出互不覆盖对方；
+  - Daemon 回投空列表时清除已退出的 Daemon 进程但保留 `Local` 进程。
+- [ ] 在 `src/ui/main_content/lx/history/cache/` 对应测试模块新增复现单测：
+  - 运行中 `ToolDetailView::Command` 更新 `output_tail` / `dropped_bytes` / `truncated` 后指纹不变，转为终态后指纹变化；
+  - 运行中 `UserShellView` 更新 `output` / `revision` / `dropped_bytes` 后指纹不变，转为终态后指纹变化。
+
+### 2.2 实现 `TaskPage` 双源隔离合并
+- [ ] 修改 `src/app/state/lx/task.rs`：
+  - 新增 `pub enum ProcessListSource { Local, Daemon }`；
+  - 在 `TaskPage` 新增 `local_processes: Vec<ProcessEntry>` 与 `daemon_processes: Vec<ProcessEntry>`；
+  - 新增 `set_processes_for_source`、`merge_process_sources`、`selected_belongs_to`、`set_output_for_source`。
+- [ ] 修改 `src/app/update/chat/task_page.rs`：
+  - 新增 `on_process_listed_for` 与 `on_task_output_for`；保留现有 `on_process_listed` / `on_task_output` 供单测与本地单源场景复用。
+- [ ] 修改 `src/event/chat/process_page.rs`：
+  - `list_session_processes` 改用 `ProcessListSource::Local` 回投本地列表与输出；无绑定会话时清空双源。
+- [ ] 修改 `src/app/update/chat/daemon.rs`：
+  - `SessionProcessesLoaded` 移除 `if response.processes.is_empty() { return false; }`，改为统一通过 `ProcessListSource::Daemon` 回投合并列表与输出；
+  - `Disconnected` 时清空各窗格 `TaskPage` 的 `ProcessListSource::Daemon` 槽位。
+
+### 2.3 实现历史区指纹精确化与事件循环 `dirty` 判定
+- [ ] 修改 `src/ui/main_content/lx/history/cache/tool_signature.rs`：
+  - `ToolDetailView::Command` 在 `view.state.is_running()` 时跳过 `truncated` / `dropped_bytes` / `output_tail` 哈希。
+- [ ] 修改 `src/ui/main_content/lx/history/cache/signature.rs`：
+  - `shell_signature` 在 `shell.is_running()` 时跳过 `output` / `dropped_bytes` / `truncated` / `revision` 哈希。
+- [ ] 修改 `src/event/mod.rs` 与 `src/event/standalone.rs`：
+  - `process_receiver.recv()` 与 `try_recv()` 累加 `handle_process_event` 返回的 `changed: bool`，仅在 `changed` 为真时置 `dirty = true`。
+
+### 2.4 Phase 2 定向校验
+- [ ] 运行 `cargo test --lib -- task_page history::cache process_tools` 确认全绿。
+
+---
+
+## Phase 3：Bug 2 —— 修复主 Agent 等待 Shell 汇报不返回
+
+### 3.1 先补复现测试
+- [ ] 在 `src/daemon/coordinator/engine/tests.rs` 新增复现单测：
+  - 存在运行中后台 shell 进程或待投 `pending_shell_reports` 时，`has_active_background_work` 返回 `true` 且 `cleanup_idle_virtual_panes` 保留对应虚拟窗格；
+  - 模拟后台 shell 退出生成 `PendingShellReport` 与 `Effect::DrainSubagentReports`，验证 `drain_daemon_background_reports` 消费待投汇报并启动自动回合。
+- [ ] 在 `src/chat/process/manager/tests.rs`：
+  - 新增 `tty_false_closes_stdin_so_read_exits_immediately` 测试（`tty: false` 下执行 `read line` 立即收到 EOF 退出而非超时挂起）；
+  - 将 `stdin_write_is_delivered_verbatim_without_newline` 调整为 `tty: true`（验证交互式 PTY 写入仍按契约送达）。
+
+### 3.2 实现 Daemon 后台汇报唤醒闭环与虚拟窗格保活
+- [ ] 修改 `src/daemon/coordinator/engine/pane_lifecycle.rs`：
+  - `has_active_background_work` 增加 `streams.runtimes` 运行中进程与 `streams.pending_shell_reports` 非空检查；
+  - 新增 `drain_daemon_background_reports` 封装 `chat::apply_subagent_effects` → `persistence.pump` → `chat::pump_chat_streams` → `mirror_background_started_runs` → `cleanup_idle_virtual_panes`。
+- [ ] 修改 `src/daemon/coordinator/engine.rs`：
+  - 将 `mirror_background_started_runs` 可见性调整为 `pub(super)`；
+  - 在 `proc_rx.recv()` 分支（批量排空 `try_recv` 后）、`ChatNetEvent::Finished` 分支及 `tick` 兜底处调用 `drain_daemon_background_reports`；
+  - 核对文件总行数严格 `≤ 1000`。
+
+### 3.3 实现 `tty: false` `Stdio::null()` 与进程监管健壮性修补
+- [ ] 修改 `src/chat/process/manager/spawn.rs`：
+  - `spawn_pipe_target` 增加 `pipe_stdin: bool` 参数（`spawn_pipe` 传 `false` → `Stdio::null()`；`spawn_pty` 的 Windows 沙箱包装器分支传 `true` → `Stdio::piped()`）；
+  - PTY supervisor 线程创建失败不再 `.ok()` 吞掉，改为记录错误日志、清理 `stdin_slot` 并调用 `handle.settle(ProcessState::Failed { ... })`。
+- [ ] 修改 `src/chat/agent_loop/executor.rs`：
+  - `on_spawn` 回调使用 `lock()`（`if let Ok(mut turn) = turn.lock()`）替代 `try_lock()`，消除并发锁竞争漏登记取消目标的隐患。
+
+### 3.4 Phase 3 定向校验
+- [ ] 运行 `cargo test --lib -- coordinator::engine chat::process` 确认全绿。
+
+---
+
+## Phase 4：全量验证与红线核查
+
+- [ ] 执行 `wc -l` 核对本次修改的所有生产文件均严格 `≤ 1000` 行；
+- [ ] 执行 `cargo fmt`；
+- [ ] 执行 `cargo clippy --all-targets -- -D warnings`；
+- [ ] 执行 `cargo test` 全量测试确认无任何回归；
+- [ ] 更新 `design.md` 与 `task.md` 状态为已完成，并提示用户通过 `cargo run` 进行 TUI 交互与视觉确认。

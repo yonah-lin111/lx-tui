@@ -636,6 +636,72 @@ fn toggle_cwd_switch_merges_contiguous_user_switches_only() {
 }
 
 #[test]
+fn toggle_cwd_switch_supports_move_and_isolates_cross_source_and_hooks() {
+    use crate::app::state::HookEventView;
+    use crate::chat::hooks::{HookHandlerType, HookRunStatus};
+    use crate::config::hooks::{HookEventName, HookSource};
+
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+    let switches = vec![
+        cwd_record("csw-m1", 1, "/a", "/b", CwdSwitchSource::Move),
+        cwd_record("csw-m2", 2, "/b", "/c", CwdSwitchSource::Move),
+        // 跨来源 User 紧跟在 Move 后，不得并入同一组。
+        cwd_record("csw-u1", 3, "/c", "/d", CwdSwitchSource::User),
+        // 下一组 Move 之间在 seq 5 夹杂一条可见 hook 事件，不得跨 hook 合并。
+        cwd_record("csw-m3", 4, "/d", "/e", CwdSwitchSource::Move),
+        cwd_record("csw-m4", 6, "/e", "/f", CwdSwitchSource::Move),
+    ];
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.hooks.events.push(HookEventView {
+            id: "hk-1".into(),
+            sequence: 5,
+            event_name: HookEventName::SessionStart,
+            event_label: "SessionStart".into(),
+            handler_type: HookHandlerType::Command,
+            source: HookSource::User,
+            source_label: "user".into(),
+            status: HookRunStatus::Completed,
+            status_message: None,
+            summary_text: "ok".into(),
+            executed_content: String::new(),
+            entries: Vec::new(),
+            has_injected_context: false,
+            visible: true,
+            duration_ms: 10,
+            created_at_ms: 1,
+            message_id: None,
+            step_position: None,
+            target_summary: None,
+            trigger_detail: None,
+            tool_call_id: None,
+        });
+    }
+    assert!(set_cwd_switches(&mut state, pane, &switches));
+
+    // 1. 连续同来源 Move 组 [csw-m1, csw-m2] 可自由点击展开与折叠（组状态以首条 csw-m1 为键），不波及紧邻的 User。
+    assert!(toggle_cwd_switch(&mut state, pane, "csw-m2"));
+    let sw = &state.pane_anywhere(pane).expect("pane").lx.cwd_switch;
+    assert!(sw.is_expanded("csw-m1"));
+    assert!(!sw.is_expanded("csw-u1"));
+    assert!(!sw.is_expanded("csw-m3"));
+
+    assert!(toggle_cwd_switch(&mut state, pane, "csw-m1"));
+    let sw = &state.pane_anywhere(pane).expect("pane").lx.cwd_switch;
+    assert!(!sw.is_expanded("csw-m1"));
+
+    // 2. 单条 Move（中间被可见 hook 隔开）各自独立展开/折叠。
+    assert!(toggle_cwd_switch(&mut state, pane, "csw-m3"));
+    let sw = &state.pane_anywhere(pane).expect("pane").lx.cwd_switch;
+    assert!(sw.is_expanded("csw-m3"));
+    assert!(!sw.is_expanded("csw-m4"));
+
+    assert!(toggle_cwd_switch(&mut state, pane, "csw-m4"));
+    let sw = &state.pane_anywhere(pane).expect("pane").lx.cwd_switch;
+    assert!(sw.is_expanded("csw-m4"));
+}
+
+#[test]
 fn permission_switch_after_cd_emits_writable_root_for_switched_cwd() {
     use crate::chat::tools::cwd::canonical_or_self;
     use crate::config::sandbox::SandboxMode;
