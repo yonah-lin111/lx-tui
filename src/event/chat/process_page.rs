@@ -224,7 +224,25 @@ fn list_session_processes(state: &mut AppState, streams: &ChatStreams, pane: Pan
         .pane_anywhere(pane)
         .and_then(|target| target.lx.chat.session_id.clone())
     else {
-        return update::on_process_listed(state, pane, Vec::new());
+        let local = update::on_process_listed_for(
+            state,
+            pane,
+            crate::app::state::ProcessListSource::Local,
+            Vec::new(),
+        );
+        let daemon = update::on_process_listed_for(
+            state,
+            pane,
+            crate::app::state::ProcessListSource::Daemon,
+            Vec::new(),
+        );
+        let cleared = update::on_task_output_for(
+            state,
+            pane,
+            crate::app::state::ProcessListSource::Local,
+            Vec::new(),
+        );
+        return local || daemon || cleared;
     };
     let snapshots: Vec<crate::chat::process::ProcessSnapshot> = streams
         .runtimes
@@ -258,8 +276,18 @@ fn list_session_processes(state: &mut AppState, streams: &ChatStreams, pane: Pan
             started_at_ms: snapshot.started_at_ms,
         })
         .collect();
-    let listed = update::on_process_listed(state, pane, entries);
-    let shown = update::on_task_output(state, pane, output);
+    let listed = update::on_process_listed_for(
+        state,
+        pane,
+        crate::app::state::ProcessListSource::Local,
+        entries,
+    );
+    let shown = update::on_task_output_for(
+        state,
+        pane,
+        crate::app::state::ProcessListSource::Local,
+        output,
+    );
     listed || shown
 }
 

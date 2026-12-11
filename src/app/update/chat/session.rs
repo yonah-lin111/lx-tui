@@ -111,6 +111,9 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.btw.clear();
     target.lx.clear_agents();
     target.lx.clear_external_agents();
+    if let Some(page) = target.lx.task.as_mut() {
+        page.clear_processes();
+    }
     target.lx.clear_all_asks();
     target.lx.compact.reset();
     target.lx.model_switch.reset();
@@ -487,6 +490,7 @@ pub fn on_session_loaded_full(
         target.lx.chat.session_title = None;
         target.lx.chat.session_title_palette = 0;
         if let Some(page) = target.lx.task.as_mut() {
+            page.clear_processes();
             page.agents_window = Default::default();
             page.agents_focus = None;
         }

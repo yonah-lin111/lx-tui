@@ -30,6 +30,8 @@ pub enum RewindAction {
     DeleteRecap,
     /// 删除一条 `/usage` 卡片（只删卡片，不动消息与文件）。
     DeleteUsage,
+    /// 删除一条 `You run command`（用户 `!cmd`）记录（只删命令记录，不回滚文件）。
+    DeleteUserShell,
 }
 
 impl RewindAction {
@@ -52,6 +54,7 @@ impl RewindAction {
             Self::RestoreModel => "restore_model",
             Self::DeleteRecap => "delete_recap",
             Self::DeleteUsage => "delete_usage",
+            Self::DeleteUserShell => "delete_user_shell",
         }
     }
 
@@ -90,6 +93,8 @@ pub enum RewindTargetKind {
     Recap,
     /// `/usage` 用量快照卡片（只删除卡片）。
     Usage,
+    /// `You run command`（用户 `!cmd` 本地命令，只删除命令记录，不触碰文件）。
+    UserShell,
     /// `/report` 总结检查点（只删除该报告条目）。
     Report,
 }
@@ -168,6 +173,7 @@ pub enum RewindScope {
     ModelSwitch,
     Recap,
     Usage,
+    UserShell,
     /// 详情 composer 的 `/rewind` 确认。
     Detail,
 }
@@ -247,6 +253,17 @@ impl RewindPanel {
         }
     }
 
+    /// `You run command` 卡片的面板：只有「删除命令记录」与「取消」。
+    pub fn for_user_shell() -> Self {
+        Self {
+            window: PanelWindow::new(0),
+            snapshot: SnapshotState::KnownEmpty,
+            actions: vec![RewindAction::DeleteUserShell, RewindAction::Cancel],
+            detail: None,
+            report: false,
+        }
+    }
+
     /// 详情 composer 的轮次撤销：与主 `/rewind` 相同的四项动作（默认第一项）。
     pub fn for_detail(kind: super::detail::DetailRewindKind, snapshot: SnapshotState) -> Self {
         Self {
@@ -292,6 +309,8 @@ impl RewindPanel {
             RewindScope::Recap
         } else if self.actions.contains(&RewindAction::DeleteUsage) {
             RewindScope::Usage
+        } else if self.actions.contains(&RewindAction::DeleteUserShell) {
+            RewindScope::UserShell
         } else {
             RewindScope::Turn
         }

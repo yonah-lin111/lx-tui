@@ -392,6 +392,107 @@ impl super::Database {
         transaction.commit()?;
         Ok(total)
     }
+
+    /// 删除单条已结束的 `You run command`（`kind = 'user_shell'`）消息并推进会话 revision。
+    ///
+    /// 仅删除该条记录（级联清理其 `agent_message_part`），不触碰磁盘文件与其他对话轮次；
+    /// 校验 revision、归属、非运行中状态，防止并发或越序误删。
+    pub fn delete_user_shell_message(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        message_id: &str,
+        expected_revision: i64,
+        operation_id: &str,
+    ) -> Result<()> {
+        let workspace_external = self
+            .workspace_external_id(workspace)?
+            .ok_or(DbError::WorkspaceMissing)?;
+        let transaction = self.write_transaction()?;
+        crate::db::chat::subagent::ensure_session_owned(
+            &transaction,
+            session_id,
+            &workspace_external,
+        )?;
+        // 同 `operation_id` 幂等返回，避免重复投递报错。
+        let already_committed: Option<String> = transaction
+            .query_row(
+                "SELECT phase FROM agent_rewind_operation \
+                 WHERE operation_id = ?1 AND session_id = ?2 AND action = 'delete_user_shell'",
+                params![operation_id, session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if already_committed.as_deref() == Some("committed") {
+            return Ok(());
+        }
+        let revision: i64 = transaction.query_row(
+            "SELECT revision FROM agent_session WHERE external_id = ?1",
+            params![session_id],
+            |row| row.get(0),
+        )?;
+        if revision != expected_revision {
+            return Err(DbError::RewindTargetChanged);
+        }
+        let row: Option<(String, String, i64)> = transaction
+            .query_row(
+                "SELECT kind, status, sequence FROM agent_message \
+                 WHERE session_id = ?1 AND external_id = ?2",
+                params![session_id, message_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((kind, status, sequence)) = row else {
+            return Err(DbError::RewindTargetChanged);
+        };
+        if kind != "user_shell" || status == "streaming" {
+            return Err(DbError::RewindTargetChanged);
+        }
+        // 校验目标之后不存在更晚的消息、活跃 compact 检查点或模型切换，防止误删历史中间记录。
+        let has_newer: bool = transaction.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM agent_message WHERE session_id = ?1 AND sequence > ?2
+                UNION ALL
+                SELECT 1 FROM agent_compact_checkpoint
+                    WHERE session_id = ?1 AND state = 'active' AND sequence > ?2
+                UNION ALL
+                SELECT 1 FROM agent_model_switch WHERE session_id = ?1 AND sequence > ?2
+            )",
+            params![session_id, sequence],
+            |row| row.get(0),
+        )?;
+        if has_newer {
+            return Err(DbError::RewindTargetChanged);
+        }
+        let deleted = transaction.execute(
+            "DELETE FROM agent_message WHERE session_id = ?1 AND external_id = ?2 AND kind = 'user_shell'",
+            params![session_id, message_id],
+        )?;
+        if deleted == 0 {
+            return Err(DbError::RewindTargetChanged);
+        }
+        let now = now_ms();
+        transaction.execute(
+            "UPDATE agent_session SET revision = revision + 1, updated_at_ms = ?1 WHERE external_id = ?2",
+            params![now, session_id],
+        )?;
+        transaction.execute(
+            r#"INSERT INTO agent_rewind_operation
+                   (external_id, operation_id, session_id, action, target_user_message_id,
+                    expected_revision, phase, user_text, created_at_ms, updated_at_ms)
+               VALUES (?1, ?2, ?3, 'delete_user_shell', ?4, ?5, 'committed', '', ?6, ?6)"#,
+            params![
+                new_external_id("op"),
+                operation_id,
+                session_id,
+                message_id,
+                expected_revision,
+                now,
+            ],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
 }
 
 /// 会话模型选择：`agent_session` 的模型列可为 NULL（纯 shell 会话）。
@@ -556,6 +657,106 @@ mod tests {
         assert_eq!(loaded.exit_code, Some(0));
         assert_eq!(loaded.duration_ms, Some(42));
         assert_eq!(loaded.output, "hello\n");
+    }
+
+    #[test]
+    fn delete_user_shell_message_removes_completed_row_and_rejects_streaming() {
+        let (database, workspace) = setup("delete-shell");
+        let committed = database
+            .begin_user_shell(
+                &workspace,
+                None,
+                &UserShellRecord::starting("echo hi", "/tmp", "/bin/zsh"),
+            )
+            .expect("begin");
+        let read_rev = |db: &Database, sid: &str| -> i64 {
+            db.conn
+                .query_row(
+                    "SELECT revision FROM agent_session WHERE external_id = ?1",
+                    params![sid],
+                    |row| row.get(0),
+                )
+                .expect("revision")
+        };
+        let rev = read_rev(&database, &committed.session_id);
+        // 运行中（status = 'streaming'）不允许删除。
+        assert!(
+            database
+                .delete_user_shell_message(
+                    &workspace,
+                    &committed.session_id,
+                    &committed.message_id,
+                    rev,
+                    "op-1",
+                )
+                .is_err()
+        );
+
+        // 结束后可删除，且推进 session revision。
+        database
+            .update_user_shell(&workspace, &committed.message_id, &record("exited", 2))
+            .expect("finish");
+        let rev_after = read_rev(&database, &committed.session_id);
+        database
+            .delete_user_shell_message(
+                &workspace,
+                &committed.session_id,
+                &committed.message_id,
+                rev_after,
+                "op-2",
+            )
+            .expect("delete completed user_shell");
+        let messages = database
+            .load_chat_session(&workspace, &committed.session_id)
+            .expect("load")
+            .expect("session");
+        assert!(messages.is_empty(), "删除后该命令消息应不再存在");
+        let rev_final = read_rev(&database, &committed.session_id);
+        assert_eq!(rev_final, rev_after + 1, "删除后必须递增 session revision");
+
+        // 同 operation_id 幂等返回 Ok(())，不再递增 revision。
+        database
+            .delete_user_shell_message(
+                &workspace,
+                &committed.session_id,
+                &committed.message_id,
+                rev_after,
+                "op-2",
+            )
+            .expect("idempotent delete");
+        assert_eq!(read_rev(&database, &committed.session_id), rev_final);
+
+        // 若目标之后存在更晚消息，必须拒绝删除历史中间命令。
+        let first = database
+            .begin_user_shell(
+                &workspace,
+                Some(&committed.session_id),
+                &UserShellRecord::starting("echo first", "/tmp", "/bin/zsh"),
+            )
+            .expect("first");
+        database
+            .update_user_shell(&workspace, &first.message_id, &record("exited", 2))
+            .expect("finish first");
+        let _second = database
+            .begin_user_shell(
+                &workspace,
+                Some(&committed.session_id),
+                &UserShellRecord::starting("echo second", "/tmp", "/bin/zsh"),
+            )
+            .expect("second");
+        let latest_rev = read_rev(&database, &committed.session_id);
+        assert!(
+            database
+                .delete_user_shell_message(
+                    &workspace,
+                    &committed.session_id,
+                    &first.message_id,
+                    latest_rev,
+                    "op-3",
+                )
+                .is_err(),
+            "存在更晚消息时不得删除较早的 user_shell"
+        );
     }
 
     #[test]

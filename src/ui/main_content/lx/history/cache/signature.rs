@@ -348,13 +348,17 @@ pub(super) fn shell_signature(
     )));
     hash.write_str(&shell.command);
     hash.write_str(shell.state.as_str());
+    hash.write_u8(u8::from(shell.backgrounded));
     hash.write_i64(shell.exit_code.map_or(-1, i64::from));
     hash.write_u64(shell.duration_ms.unwrap_or(u64::MAX));
-    hash.write_usize(shell.output.len());
-    hash.write_edges(&shell.output);
-    hash.write_u64(shell.dropped_bytes);
-    hash.write_u8(u8::from(shell.truncated));
-    hash.write_u64(shell.revision);
+    // 运行中 `!cmd` 卡片隐藏输出区（仅显示 `TASK_OPEN_GUIDE`），跳过高频变化的 output/revision。
+    if !shell.is_running() {
+        hash.write_usize(shell.output.len());
+        hash.write_edges(&shell.output);
+        hash.write_u64(shell.dropped_bytes);
+        hash.write_u8(u8::from(shell.truncated));
+        hash.write_u64(shell.revision);
+    }
 }
 
 /// 单个步骤：Part 覆盖正文/思考可见性；Tool 覆盖调用身份、状态、折叠与详情量。
@@ -422,7 +426,11 @@ fn step_signature(
         AssistantStepView::Tool { call, .. } => {
             hash.write_u8(1);
             tool_signature(hash, source, message, call);
-            if super::super::tool_summary::is_collapsible_tool(call) {
+            hash.write_u8(u8::from(source.chat.is_unfolded_long_command(call)));
+            if super::super::tool_summary::is_collapsible_tool(call)
+                && !source.chat.is_unfolded_long_command(call)
+                && !message.has_anomalous_tool_hooks(&call.call_id)
+            {
                 let anchor_key = crate::app::state::lx::chat::summary_anchor_key(call);
                 hash.write_u8(u8::from(
                     source.chat.summary_is_expanded(&message.id, &anchor_key),

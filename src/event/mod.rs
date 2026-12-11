@@ -705,11 +705,18 @@ async fn run_loop(
             },
             process_event = process_receiver.recv() => {
                 if let Some(event) = process_event {
-                    chat::handle_process_event(state, &mut chat_streams, persistence, event);
-                    // 后台输出/退出一定意味着需要重绘；批量排空同一帧的剩余事件。
-                    dirty = true;
-                    while let Ok(event) = process_receiver.try_recv() {
+                    let mut changed =
                         chat::handle_process_event(state, &mut chat_streams, persistence, event);
+                    while let Ok(event) = process_receiver.try_recv() {
+                        changed |= chat::handle_process_event(
+                            state,
+                            &mut chat_streams,
+                            persistence,
+                            event,
+                        );
+                    }
+                    if changed {
+                        dirty = true;
                     }
                 }
             }

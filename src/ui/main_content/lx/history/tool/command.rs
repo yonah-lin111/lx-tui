@@ -393,8 +393,10 @@ fn sections_with_group(
     match call.detail.as_deref() {
         Some(ToolDetailView::Command(view)) => {
             if view.state.is_running() {
+                let can_background =
+                    matches!(call.status, ToolStatus::Pending | ToolStatus::Running);
                 output.push(Section::fixed(vec![Node::text(
-                    text::agent::TASK_OPEN_GUIDE,
+                    text::agent::running_task_guide(can_background),
                     output_style(false),
                 )]));
             } else if let Some(section) = output_section(
@@ -407,6 +409,14 @@ fn sections_with_group(
             ) {
                 output.push(section);
             }
+        }
+        None if call.name == "exec_command"
+            && matches!(call.status, ToolStatus::Pending | ToolStatus::Running) =>
+        {
+            output.push(Section::fixed(vec![Node::text(
+                text::agent::TASK_OPEN_AND_BACKGROUND_GUIDE,
+                output_style(false),
+            )]));
         }
         Some(ToolDetailView::Interaction(view)) => {
             let input = if view.action == InteractionAction::SendInput {
@@ -583,10 +593,19 @@ mod tests {
         assert_eq!(lines[1].trim_end(), "  ├─ $ cargo test (running)");
         assert_eq!(
             lines[2].trim_end(),
-            format!("  └─ {}", text::agent::TASK_OPEN_GUIDE)
+            format!("  └─ {}", text::agent::TASK_OPEN_AND_BACKGROUND_GUIDE)
         );
         assert!(!text.contains("line 0"), "{text}");
         assert!(!text.contains("more lines"), "{text}");
+
+        // 转入后台后（工具已结算但进程仍在运行），隐去 `ctrl+b background` 提示。
+        call.status = ToolStatus::Completed;
+        let bg_text = flat(&call, 60, Folds::default());
+        let bg_lines: Vec<&str> = bg_text.lines().collect();
+        assert_eq!(
+            bg_lines[2].trim_end(),
+            format!("  └─ {}", text::agent::TASK_OPEN_GUIDE)
+        );
     }
 
     #[test]

@@ -130,3 +130,14 @@ pub struct UsageDeleteRequest {
     pub expected_revision: u64,
     pub operation_id: String,
 }
+
+/// 一次 `You run command`（用户 `!cmd`）记录删除请求。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserShellDeleteRequest {
+    pub pane: crate::tiling::PaneId,
+    pub workspace: PathBuf,
+    pub session_id: String,
+    pub message_id: String,
+    pub expected_revision: u64,
+    pub operation_id: String,
+}

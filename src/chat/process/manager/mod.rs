@@ -106,6 +106,13 @@ impl ProcessManager {
             .count()
     }
 
+    /// 该会话是否仍有活跃进程（未到终态，或 shell 已退出但脱离的进程组仍在存活）。
+    pub fn has_active_processes(&self) -> bool {
+        self.snapshots()
+            .iter()
+            .any(|snapshot| !snapshot.state.is_terminal() || snapshot.background_alive)
+    }
+
     /// UI 取走输出通知后复位合并标志（下一次输出会重新通知）。
     pub fn acknowledge_output(&self, session_id: u64) {
         if let Some(handle) = self.handle(session_id) {
@@ -446,6 +453,12 @@ impl ProcessManager {
         }
         let sender = lock(&handle.stdin_slot).clone();
         let Some(sender) = sender else {
+            if !handle.tty {
+                return Err(ProcessError::new(
+                    "stdin_unavailable",
+                    "stdin is closed for non-tty processes; start with tty=true for interactive input",
+                ));
+            }
             return Err(ProcessError::new(
                 "process_exited",
                 "stdin is no longer writable",

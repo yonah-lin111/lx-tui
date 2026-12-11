@@ -366,6 +366,9 @@ pub const LX_USAGE_EMPTY: &str = "No usage data in current session yet";
 pub const LX_USAGE_COMMIT_FAILED: &str = "Failed to save usage snapshot";
 pub const LX_REWIND_ACTION_DELETE_USAGE: &str = "Delete usage";
 pub const LX_USAGE_SCOPE: &str = "Remove this usage card only";
+pub const LX_REWIND_ACTION_DELETE_USER_SHELL: &str = "Delete command";
+pub const LX_USER_SHELL_SCOPE: &str = "Delete this command record only · files untouched";
+pub const LX_USER_SHELL_REWOUND: &str = "Command removed";
 pub const LX_USAGE_REWOUND: &str = "Usage card removed.";
 
 /// `◆ Usage` 卡片摘要与明细表格文案（放在 `ui::text::chat` 以避免 `ui/text.rs` 超行）。

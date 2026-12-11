@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::state::CompactNoticeView;
+use crate::config::ai::AiSettings;
 
 fn message(sequence: i64, role: &str, input: Option<i64>, output: Option<i64>) -> ChatMessageView {
     ChatMessageView {

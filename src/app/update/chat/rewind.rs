@@ -165,13 +165,14 @@ fn arm(state: &mut AppState, pane: PaneId) -> Option<()> {
         || target.lx.web_report.is_some()
         || !target.lx.input.trim().is_empty()
         || target.lx.chat.session_id.is_none()
-        || (!target
-            .lx
-            .chat
-            .messages
-            .iter()
-            .any(|message| message.role == "user" && !message.is_user_shell())
-            && target.lx.compact.checkpoints.is_empty()
+        || (!target.lx.chat.messages.iter().any(|message| {
+            message.role == "user"
+                && (!message.is_user_shell()
+                    || message
+                        .shell
+                        .as_ref()
+                        .is_some_and(|shell| !shell.is_running()))
+        }) && target.lx.compact.checkpoints.is_empty()
             && target.lx.model_switch.switches.is_empty()
             && target.lx.recap.entries.is_empty()
             && target.lx.usage_cards.entries.is_empty())
@@ -216,6 +217,25 @@ pub fn select_latest(state: &mut AppState, pane: PaneId) -> Option<()> {
         {
             consider_latest(&mut latest, message.sequence, 0, LatestKind::Turn);
         }
+        let mut running_shell_seq: Option<i64> = None;
+        if let Some(message) = target
+            .lx
+            .chat
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.is_user_shell())
+        {
+            if message
+                .shell
+                .as_ref()
+                .is_some_and(|shell| shell.is_running())
+            {
+                running_shell_seq = Some(message.sequence);
+            } else {
+                consider_latest(&mut latest, message.sequence, 0, LatestKind::UserShell);
+            }
+        }
         if let Some(checkpoint) = target
             .lx
             .compact
@@ -245,6 +265,15 @@ pub fn select_latest(state: &mut AppState, pane: PaneId) -> Option<()> {
                 LatestKind::Usage,
             );
         }
+        // 运行中 `user_shell`（含已转后台）若本身就是时间线最新项则禁止撤回；
+        // 若其后已有更新的系统事件（如 `/model`/`/compact`/`/usage`/recap），仍允许撤回更晚项。
+        if running_shell_seq.is_some_and(|seq| {
+            latest
+                .as_ref()
+                .is_none_or(|(best_seq, _, _)| seq >= *best_seq)
+        }) {
+            return None;
+        }
         let kind = latest.map(|(_, _, kind)| kind)?;
         (session_id, kind)
     };
@@ -258,6 +287,7 @@ pub fn select_latest(state: &mut AppState, pane: PaneId) -> Option<()> {
         }
         LatestKind::Recap => super::rewind_system::select_recap(state, pane, &session_id),
         LatestKind::Usage => super::usage::select_usage(state, pane, &session_id),
+        LatestKind::UserShell => super::rewind_system::select_user_shell(state, pane, &session_id),
     }
 }
 
@@ -269,6 +299,7 @@ enum LatestKind {
     ModelSwitch,
     Recap,
     Usage,
+    UserShell,
 }
 
 fn consider_latest(
@@ -373,6 +404,7 @@ fn open_panel(state: &mut AppState, pane: PaneId) -> bool {
         crate::app::state::RewindTargetKind::ModelSwitch => RewindPanel::for_model_switch(),
         crate::app::state::RewindTargetKind::Recap => RewindPanel::for_recap(),
         crate::app::state::RewindTargetKind::Usage => RewindPanel::for_usage(),
+        crate::app::state::RewindTargetKind::UserShell => RewindPanel::for_user_shell(),
         // 报告只走详情 composer，主 `/rewind` 不会选中它。
         crate::app::state::RewindTargetKind::Report => return false,
     };
@@ -488,6 +520,10 @@ pub fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
         // `/usage` 只删除卡片，不动消息与文件。
         crate::app::state::RewindTargetKind::Usage => {
             return super::usage::apply_usage_enter(state, pane, &selected, action);
+        }
+        // `You run command` 只删除命令记录，不回滚磁盘文件。
+        crate::app::state::RewindTargetKind::UserShell => {
+            return super::rewind_system::apply_user_shell_enter(state, pane, &selected, action);
         }
         // 报告只走详情 composer，主 `/rewind` 不会选中它。
         crate::app::state::RewindTargetKind::Report => return false,

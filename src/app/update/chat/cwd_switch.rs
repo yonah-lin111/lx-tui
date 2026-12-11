@@ -183,17 +183,28 @@ pub fn toggle_cwd_switch(state: &mut AppState, pane: PaneId, switch_id: &str) ->
     target.lx.cwd_switch.toggle_range(&group_ids)
 }
 
-/// 找出 `switch_id` 所属的连续合并 `/cd` 切换区间（仅 `User` 来源渲染并参与合并）。
+/// 找出 `switch_id` 所属的连续合并目录切换/会话迁移区间（支持 `User` 与 `Move`，仅同来源合并）。
 fn contiguous_cwd_group(lx: &Lx, switch_id: &str) -> Vec<String> {
-    let user_switches: Vec<&CwdSwitchNoticeView> = lx
+    let Some(target_source) = lx
         .cwd_switch
         .switches
         .iter()
-        .filter(|switch| switch.source == CwdSwitchSource::User)
-        .collect();
-    let Some(idx) = user_switches
+        .find(|switch| switch.id == switch_id)
+        .map(|switch| switch.source)
+        .filter(|source| matches!(source, CwdSwitchSource::User | CwdSwitchSource::Move))
+    else {
+        return Vec::new();
+    };
+    let same_source: Vec<(usize, &CwdSwitchNoticeView)> = lx
+        .cwd_switch
+        .switches
         .iter()
-        .position(|switch| switch.id == switch_id)
+        .enumerate()
+        .filter(|(_, switch)| switch.source == target_source)
+        .collect();
+    let Some(idx) = same_source
+        .iter()
+        .position(|(_, switch)| switch.id == switch_id)
     else {
         return Vec::new();
     };
@@ -218,11 +229,29 @@ fn contiguous_cwd_group(lx: &Lx, switch_id: &str) -> Vec<String> {
     for switch in &lx.model_switch.switches {
         blocking.push(switch.sequence);
     }
+    let streaming_seq = lx
+        .chat
+        .request
+        .is_busy()
+        .then(|| lx.chat.streaming_message().map(|m| m.sequence))
+        .flatten();
     for switch in &lx.permission_switch.switches {
+        if streaming_seq.is_some_and(|seq| switch.sequence > seq) {
+            continue;
+        }
         blocking.push(switch.sequence);
     }
+    for hook in &lx.hooks.events {
+        if !hook.visible {
+            continue;
+        }
+        if streaming_seq.is_some_and(|seq| hook.message_id.is_none() && hook.sequence > seq) {
+            continue;
+        }
+        blocking.push(hook.sequence);
+    }
     for switch in &lx.cwd_switch.switches {
-        if switch.source != CwdSwitchSource::User {
+        if switch.source != target_source {
             blocking.push(switch.sequence);
         }
     }
@@ -231,23 +260,21 @@ fn contiguous_cwd_group(lx: &Lx, switch_id: &str) -> Vec<String> {
             .iter()
             .any(|&seq| seq > prev_seq && seq <= next_seq)
     };
+    let is_adjacent_group = |left: usize, right: usize| -> bool {
+        let (left_raw, left_item) = same_source[left];
+        let (right_raw, right_item) = same_source[right];
+        left_raw + 1 == right_raw && !has_blocker(left_item.sequence, right_item.sequence)
+    };
     let mut start = idx;
-    while start > 0
-        && !has_blocker(
-            user_switches[start - 1].sequence,
-            user_switches[start].sequence,
-        )
-    {
+    while start > 0 && is_adjacent_group(start - 1, start) {
         start -= 1;
     }
     let mut end = idx;
-    while end + 1 < user_switches.len()
-        && !has_blocker(user_switches[end].sequence, user_switches[end + 1].sequence)
-    {
+    while end + 1 < same_source.len() && is_adjacent_group(end, end + 1) {
         end += 1;
     }
-    user_switches[start..=end]
+    same_source[start..=end]
         .iter()
-        .map(|switch| switch.id.clone())
+        .map(|(_, switch)| switch.id.clone())
         .collect()
 }

@@ -136,6 +136,19 @@ pub(super) fn draw_legacy(
                 history.animating || shell.is_running(),
                 super::super::shell_folds(history, &message.id),
             );
+            if history.selected_rewind
+                == Some((
+                    crate::app::state::RewindTargetKind::UserShell,
+                    message.id.as_str(),
+                ))
+            {
+                let bg = crate::ui::style::chat_user_target_bg();
+                for content_row in start..row {
+                    if let Some(y) = super::super::visible_row(rect, scroll, content_row) {
+                        grid.tint_row_bg(rect.x, y, rect.width, bg);
+                    }
+                }
+            }
         }
         BlockSource::Notice { message_index } => {
             let Some(message) = history.messages.get(message_index) else {

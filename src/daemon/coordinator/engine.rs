@@ -13,9 +13,10 @@ mod pane_lifecycle;
 
 use self::background::{
     handle_background_control, list_session_processes, mirror_all_tools_of_active_message,
-    mirror_background_started_runs, mirror_deltas_after_state_update, sync_session_process_counts,
+    mirror_background_started_runs, mirror_deltas_after_state_update,
+    mirror_streaming_tools_after_process_events, sync_session_process_counts,
 };
-use self::pane_lifecycle::cleanup_idle_virtual_panes;
+use self::pane_lifecycle::{allocate_virtual_pane, drain_daemon_background_reports};
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -189,6 +190,27 @@ async fn run_engine_loop(
             proc_ev = proc_rx.recv() => {
                 if let Some(ev) = proc_ev {
                     chat::handle_process_event(&mut state, &mut streams, &persistence, ev);
+                    while let Ok(ev) = proc_rx.try_recv() {
+                        chat::handle_process_event(&mut state, &mut streams, &persistence, ev);
+                    }
+                    persistence.pump(&mut state);
+                    mirror_streaming_tools_after_process_events(
+                        &state,
+                        &streams,
+                        &coordinator,
+                        &session_panes,
+                        &mut last_proc_counts,
+                    );
+                    drain_daemon_background_reports(
+                        &mut state,
+                        &mut streams,
+                        &mut persistence,
+                        &ev_tx,
+                        &coordinator,
+                        &mut session_panes,
+                        &mut steer_rxs,
+                        root_pane,
+                    );
                 }
             }
             _ = tick.tick() => {
@@ -248,6 +270,20 @@ async fn run_engine_loop(
                     persistence.pump(&mut state);
                 }
                 chat::pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
+                if state.effects.iter().any(|e| {
+                    matches!(e, crate::app::effects::Effect::DrainSubagentReports { .. })
+                }) {
+                    drain_daemon_background_reports(
+                        &mut state,
+                        &mut streams,
+                        &mut persistence,
+                        &ev_tx,
+                        &coordinator,
+                        &mut session_panes,
+                        &mut steer_rxs,
+                        root_pane,
+                    );
+                }
                 // 回收连续空闲超过 `EXTERNAL_IDLE_TTL` 的外部 ACP 实例，落库 `completed` 并通知所有终端刷新。
                 let idle_before: Vec<(String, String)> = streams
                     .hybrid
@@ -442,69 +478,6 @@ async fn handle_start_turn(
     Ok(resp)
 }
 
-fn allocate_virtual_pane(
-    state: &mut AppState,
-    session_panes: &mut HashMap<String, PaneId>,
-    session_id: Option<&str>,
-    req: &StartTurnRequest,
-) -> Result<PaneId, CoordinatorError> {
-    if let Some(sid) = session_id
-        && let Some(&existing) = session_panes.get(sid)
-        && state.pane_anywhere(existing).is_some()
-        && state.workspace_cwd_for_pane(existing).as_deref() == Some(req.env.workspace.as_path())
-    {
-        return Ok(existing);
-    }
-    // 按 `req.env.workspace` 分配独立 Workspace，避免不同工作区并发共享同一 Daemon 时
-    // 互相覆写 `Workspace.cwd` 造成会话/工具/数据库键串扰。
-    let ws_idx = if let Some(idx) = state
-        .workspaces
-        .iter()
-        .position(|ws| ws.cwd.as_deref() == Some(req.env.workspace.as_path()))
-    {
-        idx
-    } else {
-        let name = req
-            .env
-            .workspace
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("workspace")
-            .to_string();
-        state
-            .workspaces
-            .push(crate::app::state::Workspace::single_terminal(
-                name,
-                Some(req.env.workspace.clone()),
-            ));
-        state.workspaces.len() - 1
-    };
-    let tab_idx = state.workspaces[ws_idx].active_tab;
-    let pane = {
-        let tab = &mut state.workspaces[ws_idx].tabs[tab_idx];
-        let root = tab.layout.focus();
-        tab.split_pane(root, ratatui::layout::Direction::Vertical)
-    };
-    let pane = match pane {
-        Some(pane) => pane,
-        None => {
-            // 禁止回退覆写 `root` 窗格：在当前工作区新建独立 Tab 隔离虚拟窗格。
-            let new_tab = crate::app::state::Tab::single_terminal();
-            let pane = new_tab.layout.focus();
-            state.workspaces[ws_idx].tabs.push(new_tab);
-            pane
-        }
-    };
-    let Some(target) = state.pane_mut_anywhere(pane) else {
-        return Err(CoordinatorError::Internal(
-            "failed to allocate virtual pane for session".into(),
-        ));
-    };
-    target.view = crate::app::state::PaneView::Lx;
-    target.lx.set_project_root(Some(req.env.workspace.clone()));
-    Ok(pane)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn handle_engine_event(
     state: &mut AppState,
@@ -615,11 +588,14 @@ fn handle_engine_event(
                     );
                     streams.finish(&key);
                     steer_rxs.remove(&key.session);
-                    cleanup_idle_virtual_panes(
+                    drain_daemon_background_reports(
                         state,
                         streams,
+                        persistence,
+                        ev_tx,
                         coordinator,
                         session_panes,
+                        steer_rxs,
                         root_pane,
                     );
                 }
@@ -846,8 +822,16 @@ fn handle_engine_event(
             );
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
-            mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
-            cleanup_idle_virtual_panes(state, streams, coordinator, session_panes, root_pane);
+            drain_daemon_background_reports(
+                state,
+                streams,
+                persistence,
+                ev_tx,
+                coordinator,
+                session_panes,
+                steer_rxs,
+                root_pane,
+            );
             if let Some((parent_key, root_sid)) = meta {
                 mirror_all_tools_of_active_message(state, &parent_key, coordinator);
                 coordinator.emit_subagent_updated(&root_sid, &key.session);
@@ -946,8 +930,16 @@ fn handle_engine_event(
             }
             persistence.pump(state);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
-            mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
-            cleanup_idle_virtual_panes(state, streams, coordinator, session_panes, root_pane);
+            drain_daemon_background_reports(
+                state,
+                streams,
+                persistence,
+                ev_tx,
+                coordinator,
+                session_panes,
+                steer_rxs,
+                root_pane,
+            );
         }
         AppEvent::TitleGenerated(event) => {
             chat::handle_title_generated(state, persistence, event);

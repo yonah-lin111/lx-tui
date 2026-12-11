@@ -461,10 +461,18 @@ async fn run_loop(
                         &mut mcp_statuses,
                         &sender,
                     );
-                    chat::handle_process_event(state, &mut chat_streams, persistence, event);
-                    dirty = true;
-                    while let Ok(event) = process_receiver.try_recv() {
+                    let mut changed =
                         chat::handle_process_event(state, &mut chat_streams, persistence, event);
+                    while let Ok(event) = process_receiver.try_recv() {
+                        changed |= chat::handle_process_event(
+                            state,
+                            &mut chat_streams,
+                            persistence,
+                            event,
+                        );
+                    }
+                    if changed {
+                        dirty = true;
                     }
                 }
             }

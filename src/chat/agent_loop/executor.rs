@@ -419,10 +419,14 @@ impl AgentTools {
             // 用 `exec_observed` 提前登记：等待窗口期间也能被本轮停止杀掉。
             let turn = Arc::clone(&self.turn);
             let on_spawn = move |session_id: u64| {
-                // 这里是同步回调（在 `exec` 内部、非 await 点），用 `try_lock`
-                // 避免阻塞；拿不到锁说明别的路径正持有，退化为「结果返回后登记」。
-                if let Ok(mut turn) = turn.try_lock() {
-                    turn.observe_spawned(session_id);
+                // `TurnExecution` 锁仅包裹纳秒级内存集合操作且绝不跨 `.await`，
+                // 做极短有界自旋即可同步拿到锁，避免 `tokio::spawn` 乱序晚于快退 `observe()`。
+                for _ in 0..8 {
+                    if let Ok(mut guard) = turn.try_lock() {
+                        guard.observe_spawned(session_id);
+                        return;
+                    }
+                    std::hint::spin_loop();
                 }
             };
             return match self

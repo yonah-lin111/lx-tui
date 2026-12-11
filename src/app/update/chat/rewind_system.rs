@@ -217,3 +217,77 @@ pub(super) fn apply_recap_enter(
     ));
     true
 }
+
+/// 选中最新已完成的 `You run command`（用户 `!cmd`）记录：无文件快照，只提供删除记录与取消。
+pub(super) fn select_user_shell(
+    state: &mut AppState,
+    pane: PaneId,
+    session_id: &str,
+) -> Option<()> {
+    let target = state.pane_mut_anywhere(pane)?;
+    let message = target.lx.chat.messages.iter().rev().find(|message| {
+        message.is_user_shell()
+            && message
+                .shell
+                .as_ref()
+                .is_some_and(|shell| !shell.is_running())
+    })?;
+    let message_id = message.id.clone();
+    let expected_revision = target.lx.chat.revision;
+    let input_at_open = target.lx.input.clone();
+    target.lx.rewind.armed_at = None;
+    target.lx.rewind.panel = None;
+    target.lx.rewind.snapshot = SnapshotState::KnownEmpty;
+    target.lx.rewind.selected = Some(RewindTarget {
+        session_id: session_id.to_string(),
+        user_message_id: message_id.clone(),
+        expected_revision,
+        pane,
+        input_at_open,
+        user_text: String::new(),
+        kind: crate::app::state::RewindTargetKind::UserShell,
+    });
+    target.lx.chat.follow_bottom = true;
+    target.lx.rewind.center_target = Some(message_id);
+    Some(())
+}
+
+/// `You run command` 撤销执行：冻结消息 id 与 revision，入队 `DeleteUserShell`。
+pub(super) fn apply_user_shell_enter(
+    state: &mut AppState,
+    pane: PaneId,
+    selected: &RewindTarget,
+    action: RewindAction,
+) -> bool {
+    let Some(workspace) = state.chat_session_key_for_pane(pane) else {
+        show_lx_hint(
+            state,
+            pane,
+            InputHintLevel::Error,
+            text::LX_CHAT_NO_WORKSPACE,
+        );
+        return true;
+    };
+    let operation_id = crate::db::new_external_id("shell-rewind-op");
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    target.lx.rewind.executing = Some(RewindExecution {
+        operation_id: operation_id.clone(),
+        action,
+        target: selected.clone(),
+    });
+    target.lx.rewind.panel = None;
+    target.lx.slash = None;
+    state.effects.push(Effect::DeleteUserShell(
+        crate::app::effects::UserShellDeleteRequest {
+            pane,
+            workspace,
+            session_id: selected.session_id.clone(),
+            message_id: selected.user_message_id.clone(),
+            expected_revision: selected.expected_revision,
+            operation_id,
+        },
+    ));
+    true
+}

@@ -547,6 +547,8 @@ pub enum Effect {
     RequestUsageSnapshot(UsageSnapshotRequest),
     /// 删除一条 `/usage` 卡片（只删卡片，不动消息与文件）。
     DeleteUsageCard(UsageDeleteRequest),
+    /// 删除一条 `You run command` 记录（只删命令记录，不回滚文件）。
+    DeleteUserShell(UserShellDeleteRequest),
     /// 后台生成新对话标题（首轮提交后并行触发，不阻塞主对话流）。
     GenerateSessionTitle {
         workspace: PathBuf,

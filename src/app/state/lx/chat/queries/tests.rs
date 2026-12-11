@@ -688,6 +688,230 @@ fn scan_summary_group_admits_normal_tool_and_inline_hooks_and_blocks_anomalous_h
 }
 
 #[test]
+fn long_running_and_background_commands_unfold_out_of_summary_permanently() {
+    use super::super::super::{CommandView, ProcessStateView, ToolDetailView, ToolStatus};
+
+    let cmd_step =
+        |pos: i64, id: &str, status: ToolStatus, view: CommandView| AssistantStepView::Tool {
+            position: pos,
+            call: ToolCallView {
+                call_id: id.into(),
+                name: "exec_command".into(),
+                position: pos,
+                arguments_json: r#"{"cmd":"cargo test"}"#.into(),
+                status,
+                summary: None,
+                error: None,
+                result_json: None,
+                detail: Some(Box::new(ToolDetailView::Command(view))),
+                model_output: None,
+            },
+        };
+
+    let mut chat = LxChat::default();
+    chat.messages.push(assistant_message(
+        "m_cmd",
+        1,
+        vec![
+            tool_step(0, "c_read", "read"),
+            cmd_step(
+                1,
+                "c_fg",
+                ToolStatus::Running,
+                CommandView {
+                    process_session_id: Some(1),
+                    command: "cargo test".into(),
+                    cwd: "/repo".into(),
+                    tty: false,
+                    state: ProcessStateView::Running,
+                    duration_ms: None,
+                    output_preview: Vec::new(),
+                    truncated: false,
+                    dropped_bytes: 0,
+                    output_tail: String::new(),
+                    started_at_ms: Some(10_000),
+                    ended_at_ms: None,
+                },
+            ),
+            tool_step(2, "c_after", "read"),
+        ],
+    ));
+
+    // 1. 运行未满 5s（14_999ms）：仍收敛在大折叠内。
+    assert!(!chat.promote_long_running_commands(14_999));
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 3,
+            anchor_step: 0,
+            anchor_call_id: "c_read".into(),
+            expanded: false,
+        })
+    );
+
+    // 2. 运行满 5s（15_000ms）：自动移出大折叠并打断摘要组。
+    assert!(chat.promote_long_running_commands(15_000));
+    assert!(
+        !chat.promote_long_running_commands(16_000),
+        "幂等不重复置脏"
+    );
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 0),
+        Some(SummaryGroupSpan {
+            start: 0,
+            end: 1,
+            anchor_step: 0,
+            anchor_call_id: "c_read".into(),
+            expanded: false,
+        })
+    );
+    assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 1), None);
+    assert_eq!(
+        chat.scan_summary_group_in(0, &chat.messages[0], 2),
+        Some(SummaryGroupSpan {
+            start: 2,
+            end: 3,
+            anchor_step: 2,
+            anchor_call_id: "c_after".into(),
+            expanded: false,
+        })
+    );
+
+    // 3. 即使随后结束（且即便 duration_ms 未填），因已粘性提升也不再折回大折叠。
+    if let AssistantStepView::Tool { call, .. } = &mut chat.messages[0].steps[1] {
+        call.status = ToolStatus::Completed;
+        if let Some(ToolDetailView::Command(view)) = call.detail.as_deref_mut() {
+            view.state = ProcessStateView::Exited { code: Some(0) };
+        }
+    }
+    assert_eq!(chat.scan_summary_group_in(0, &chat.messages[0], 1), None);
+
+    // 4. `/resume` 重载（无内存态 promoted_long_commands）：
+    //    a) 耗时 >= 5s 的已完成命令仍不进大折叠；
+    //    b) 显式 background: true 且仍在运行中的命令直接不进大折叠；
+    //    c) < 5s 的短命令正常进大折叠。
+    let mut reloaded = LxChat::default();
+    reloaded.messages.push(assistant_message(
+        "m_reload",
+        2,
+        vec![
+            cmd_step(
+                0,
+                "c_short",
+                ToolStatus::Completed,
+                CommandView {
+                    process_session_id: Some(2),
+                    command: "ls".into(),
+                    cwd: "/repo".into(),
+                    tty: false,
+                    state: ProcessStateView::Exited { code: Some(0) },
+                    duration_ms: Some(1_200),
+                    output_preview: Vec::new(),
+                    truncated: false,
+                    dropped_bytes: 0,
+                    output_tail: String::new(),
+                    started_at_ms: Some(0),
+                    ended_at_ms: Some(1_200),
+                },
+            ),
+            cmd_step(
+                1,
+                "c_long_done",
+                ToolStatus::Completed,
+                CommandView {
+                    process_session_id: Some(3),
+                    command: "cargo build".into(),
+                    cwd: "/repo".into(),
+                    tty: false,
+                    state: ProcessStateView::Exited { code: Some(0) },
+                    duration_ms: Some(LONG_COMMAND_UNFOLD_MS),
+                    output_preview: Vec::new(),
+                    truncated: false,
+                    dropped_bytes: 0,
+                    output_tail: String::new(),
+                    started_at_ms: Some(0),
+                    ended_at_ms: Some(LONG_COMMAND_UNFOLD_MS as i64),
+                },
+            ),
+            cmd_step(
+                2,
+                "c_bg_running",
+                ToolStatus::Completed,
+                CommandView {
+                    process_session_id: Some(4),
+                    command: "npm run dev".into(),
+                    cwd: "/repo".into(),
+                    tty: false,
+                    state: ProcessStateView::Running,
+                    duration_ms: None,
+                    output_preview: Vec::new(),
+                    truncated: false,
+                    dropped_bytes: 0,
+                    output_tail: String::new(),
+                    started_at_ms: Some(0),
+                    ended_at_ms: None,
+                },
+            ),
+        ],
+    ));
+    assert!(
+        reloaded
+            .scan_summary_group_in(0, &reloaded.messages[0], 0)
+            .is_some(),
+        "短命令正常进入大折叠"
+    );
+    assert_eq!(
+        reloaded.scan_summary_group_in(0, &reloaded.messages[0], 1),
+        None,
+        "耗时 >= 5s 的已完成命令 /resume 后仍独立展示"
+    );
+    assert_eq!(
+        reloaded.scan_summary_group_in(0, &reloaded.messages[0], 2),
+        None,
+        "仍在运行中的后台命令直接独立展示"
+    );
+
+    // 5. Daemon 模式 / 静默前台 `exec_command`（`detail` 为 None）：首次观测起满 5s 也能自动移出大折叠。
+    let mut daemon_chat = LxChat::default();
+    daemon_chat.messages.push(assistant_message(
+        "m_daemon",
+        3,
+        vec![
+            tool_step(0, "c_r", "read"),
+            AssistantStepView::Tool {
+                position: 1,
+                call: ToolCallView {
+                    call_id: "c_daemon_fg".into(),
+                    name: "exec_command".into(),
+                    position: 1,
+                    arguments_json: r#"{"cmd":"sleep 8"}"#.into(),
+                    status: ToolStatus::Running,
+                    summary: None,
+                    error: None,
+                    result_json: None,
+                    detail: None,
+                    model_output: None,
+                },
+            },
+        ],
+    ));
+    assert!(!daemon_chat.promote_long_running_commands(20_000));
+    assert!(
+        daemon_chat
+            .scan_summary_group_in(0, &daemon_chat.messages[0], 0)
+            .is_some()
+    );
+    assert!(!daemon_chat.promote_long_running_commands(24_999));
+    assert!(daemon_chat.promote_long_running_commands(25_000));
+    assert_eq!(
+        daemon_chat.scan_summary_group_in(0, &daemon_chat.messages[0], 1),
+        None,
+        "Daemon 模式 detail=None 的前台 exec_command 满 5s 后必须移出大折叠"
+    );
+}
+
+#[test]
 fn toggle_summary_group_cleanup_bounds_match_scan_across_hooks_and_anomalies() {
     use crate::app::state::CardSection;
     use crate::chat::hooks::HookRunStatus::{Blocked, Completed};
