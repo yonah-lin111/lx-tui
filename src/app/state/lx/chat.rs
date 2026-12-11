@@ -72,6 +72,16 @@ impl ModelsSnapshot {
         self.validated_selection(self.settings.recap_summary.as_ref())
     }
 
+    /// 是否存在可发送的有效 compact 模型（provider 启用、模型存在、有 Key）。
+    pub fn compact_selection(&self) -> Option<ModelSelection> {
+        self.validated_selection(self.settings.compact_summary.as_ref())
+    }
+
+    /// 是否存在可发送的有效 report 模型（provider 启用、模型存在、有 Key）。
+    pub fn report_selection(&self) -> Option<ModelSelection> {
+        self.validated_selection(self.settings.report_summary.as_ref())
+    }
+
     /// 无窗格选择时的兜底：`defaultModel` → `recentModels`（最近优先、逐条校验）
     /// → 第一个可用模型。
     pub fn fallback_selection(&self) -> Option<ModelSelection> {
@@ -144,61 +154,63 @@ impl ModelsSnapshot {
         Some(self.normalize_selection(selection.clone()))
     }
 
-    /// 为 Prompt 模板块 `/title` 解析有效模型：优先 `titleSummary`，回退 `defaultModel`。
-    pub fn resolve_prompt_title_model(&self) -> Option<FrozenModel> {
-        if let Some(selection) = self.title_selection() {
+    /// 后台任务模型统一解析链：专用槽位 → `defaultModel` → 会话/窗格兜底选择。
+    fn resolve_task_model(
+        &self,
+        dedicated: Option<ModelSelection>,
+        session_fallback: Option<&ModelSelection>,
+    ) -> Option<FrozenModel> {
+        for selection in [
+            dedicated,
+            self.default_selection(),
+            self.validated_selection(session_fallback),
+        ]
+        .into_iter()
+        .flatten()
+        {
             let normalized = self.normalize_selection(selection);
             if let Some(frozen) = FrozenModel::resolve(self, &normalized) {
                 return Some(frozen);
             }
         }
-        let selection = self.default_selection()?;
-        let normalized = self.normalize_selection(selection);
-        FrozenModel::resolve(self, &normalized)
+        None
     }
 
-    /// 为 `lx` 新会话自动标题解析有效模型：优先 `titleSummary`，回退会话当前生效选择，再回退 `defaultModel`。
+    /// 为 Prompt 模板块 `/title` 解析有效模型：优先 `titleSummary`，回退 `defaultModel`。
+    pub fn resolve_prompt_title_model(&self) -> Option<FrozenModel> {
+        self.resolve_task_model(self.title_selection(), None)
+    }
+
+    /// 为 `lx` 新会话自动标题解析有效模型：优先 `titleSummary`，回退 `defaultModel`，再回退会话当前选择。
     pub fn resolve_session_title_model(
         &self,
         fallback_selection: Option<&ModelSelection>,
     ) -> Option<FrozenModel> {
-        if let Some(selection) = self.title_selection() {
-            let normalized = self.normalize_selection(selection);
-            if let Some(frozen) = FrozenModel::resolve(self, &normalized) {
-                return Some(frozen);
-            }
-        }
-        if let Some(selection) = self.validated_selection(fallback_selection) {
-            let normalized = self.normalize_selection(selection);
-            if let Some(frozen) = FrozenModel::resolve(self, &normalized) {
-                return Some(frozen);
-            }
-        }
-        let selection = self.default_selection()?;
-        let normalized = self.normalize_selection(selection);
-        FrozenModel::resolve(self, &normalized)
+        self.resolve_task_model(self.title_selection(), fallback_selection)
     }
 
-    /// 为 recap 解析有效模型：优先 `recapSummary`，回退会话当前生效选择，再回退 `defaultModel`。
+    /// 为 recap 解析有效模型：优先 `recapSummary`，回退 `defaultModel`，再回退会话当前选择。
     pub fn resolve_recap_model(
         &self,
         fallback_selection: Option<&ModelSelection>,
     ) -> Option<FrozenModel> {
-        if let Some(selection) = self.recap_selection() {
-            let normalized = self.normalize_selection(selection);
-            if let Some(frozen) = FrozenModel::resolve(self, &normalized) {
-                return Some(frozen);
-            }
-        }
-        if let Some(selection) = self.validated_selection(fallback_selection) {
-            let normalized = self.normalize_selection(selection);
-            if let Some(frozen) = FrozenModel::resolve(self, &normalized) {
-                return Some(frozen);
-            }
-        }
-        let selection = self.default_selection()?;
-        let normalized = self.normalize_selection(selection);
-        FrozenModel::resolve(self, &normalized)
+        self.resolve_task_model(self.recap_selection(), fallback_selection)
+    }
+
+    /// 为 `/compact` 解析有效模型：优先 `compactSummary`，回退 `defaultModel`，再回退会话/窗格选择。
+    pub fn resolve_compact_model(
+        &self,
+        fallback_selection: Option<&ModelSelection>,
+    ) -> Option<FrozenModel> {
+        self.resolve_task_model(self.compact_selection(), fallback_selection)
+    }
+
+    /// 为 `/report` 解析有效模型：优先 `reportSummary`，回退 `defaultModel`，再回退会话/窗格选择。
+    pub fn resolve_report_model(
+        &self,
+        fallback_selection: Option<&ModelSelection>,
+    ) -> Option<FrozenModel> {
+        self.resolve_task_model(self.report_selection(), fallback_selection)
     }
 
     /// 该选择对应模型的有效 transport（模型级覆盖优先）。

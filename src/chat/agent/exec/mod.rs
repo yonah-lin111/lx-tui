@@ -29,8 +29,8 @@ mod tests;
 
 pub use cli::{
     CliAction, ColorMode, ExecCli, ExecCommand, ExecModelTarget, HelpTopic, ResumeArgs, help_text,
-    no_color_requested, parse_cli, prompt_with_stdin_context, resolve_model_target,
-    resolve_prompt_input,
+    no_color_requested, parse_cli, prompt_with_stdin_context, resolve_compact_model_target,
+    resolve_model_target, resolve_prompt_input,
 };
 pub use events::{
     ExecUsage, FileChangeEntry, ItemStatus, ThreadError, ThreadEvent, ThreadItem,

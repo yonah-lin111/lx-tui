@@ -65,12 +65,12 @@ pub fn compact_command(state: &mut AppState, pane: PaneId) -> bool {
         );
         return true;
     };
-    // 模型：与下一轮聊天同一解析口径（窗格选择优先，回退配置默认）。
-    let Some(selection) = target.lx.chat.effective_selection(&state.models) else {
-        show_lx_hint(state, pane, InputHintLevel::Error, text::LX_CHAT_NO_MODEL);
-        return true;
-    };
-    let Some(frozen) = crate::app::state::FrozenModel::resolve(&state.models, &selection) else {
+    // 模型：优先 `compactSummary`，回退 `defaultModel`，再回退当前窗格生效模型。
+    let session_fallback = target.lx.chat.effective_selection(&state.models);
+    let Some(frozen) = state
+        .models
+        .resolve_compact_model(session_fallback.as_ref())
+    else {
         show_lx_hint(state, pane, InputHintLevel::Error, text::LX_CHAT_NO_MODEL);
         return true;
     };

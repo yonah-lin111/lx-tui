@@ -563,6 +563,8 @@ fn ai_settings(
         title_summary: None,
         recap_enabled: true,
         recap_summary: None,
+        compact_summary: None,
+        report_summary: None,
         title_language: None,
         stream_idle_timeout_ms: Some(4_321),
         web_search: WebSearchConfig::default(),
@@ -890,4 +892,51 @@ fn empty_model_name_falls_back_to_model_id() {
     );
     let target = resolve_model_target(&settings, None, None).expect("model");
     assert_eq!(target.display_name, "m");
+}
+
+#[test]
+fn resolve_compact_model_target_follows_override_compact_default_session() {
+    let mut settings = sample_settings();
+    settings.compact_summary = Some(ModelSelection {
+        provider: "openai".to_string(),
+        model: "gpt-5".to_string(),
+        variant: None,
+    });
+    // 1. 显式 --model 最高优先级。
+    let explicit = crate::chat::agent::exec::resolve_compact_model_target(
+        &settings,
+        Some("anthropic/claude-sonnet-4"),
+        Some(("openai", "gpt-5", None)),
+    )
+    .expect("explicit");
+    assert_eq!(explicit.model, "claude-sonnet-4");
+
+    // 2. 未传 --model 时优先 compactSummary。
+    let compact = crate::chat::agent::exec::resolve_compact_model_target(
+        &settings,
+        None,
+        Some(("anthropic", "claude-sonnet-4", None)),
+    )
+    .expect("compact");
+    assert_eq!(compact.model, "gpt-5");
+
+    // 3. 未配 compactSummary 时优先 defaultModel（压过会话模型）。
+    settings.compact_summary = None;
+    let default_used = crate::chat::agent::exec::resolve_compact_model_target(
+        &settings,
+        None,
+        Some(("openai", "gpt-5", None)),
+    )
+    .expect("default");
+    assert_eq!(default_used.model, "claude-sonnet-4");
+
+    // 4. compactSummary 与 defaultModel 均未配置时回退会话模型。
+    settings.default_model = None;
+    let session_used = crate::chat::agent::exec::resolve_compact_model_target(
+        &settings,
+        None,
+        Some(("openai", "gpt-5", None)),
+    )
+    .expect("session");
+    assert_eq!(session_used.model, "gpt-5");
 }

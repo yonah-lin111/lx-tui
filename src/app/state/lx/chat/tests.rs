@@ -399,6 +399,152 @@ fn effective_selection_falls_back_when_pane_provider_disabled_or_key_missing() {
 }
 
 #[test]
+fn task_model_resolution_prefers_dedicated_then_default_then_session() {
+    let mut settings = settings_with(&[(
+        "p",
+        &[
+            "default-m",
+            "session-m",
+            "title-m",
+            "recap-m",
+            "compact-m",
+            "report-m",
+        ],
+    )]);
+    settings.default_model = Some(selection("p", "default-m"));
+    settings.title_summary = Some(selection("p", "title-m"));
+    settings.recap_summary = Some(selection("p", "recap-m"));
+    settings.compact_summary = Some(selection("p", "compact-m"));
+    settings.report_summary = Some(selection("p", "report-m"));
+    let session_sel = selection("p", "session-m");
+
+    // 1. 专用槽位优先。
+    let models = ModelsSnapshot {
+        settings: settings.clone(),
+    };
+    assert_eq!(
+        models
+            .resolve_prompt_title_model()
+            .expect("prompt title")
+            .model,
+        "title-m"
+    );
+    assert_eq!(
+        models
+            .resolve_session_title_model(Some(&session_sel))
+            .expect("session title")
+            .model,
+        "title-m"
+    );
+    assert_eq!(
+        models
+            .resolve_recap_model(Some(&session_sel))
+            .expect("recap")
+            .model,
+        "recap-m"
+    );
+    assert_eq!(
+        models
+            .resolve_compact_model(Some(&session_sel))
+            .expect("compact")
+            .model,
+        "compact-m"
+    );
+    assert_eq!(
+        models
+            .resolve_report_model(Some(&session_sel))
+            .expect("report")
+            .model,
+        "report-m"
+    );
+
+    // 2. 清空专用槽位后优先回退 defaultModel（压过当前会话模型）。
+    let mut default_only = settings.clone();
+    default_only.title_summary = None;
+    default_only.recap_summary = None;
+    default_only.compact_summary = None;
+    default_only.report_summary = None;
+    let models = ModelsSnapshot {
+        settings: default_only,
+    };
+    assert_eq!(
+        models
+            .resolve_prompt_title_model()
+            .expect("prompt title")
+            .model,
+        "default-m"
+    );
+    assert_eq!(
+        models
+            .resolve_session_title_model(Some(&session_sel))
+            .expect("session title")
+            .model,
+        "default-m"
+    );
+    assert_eq!(
+        models
+            .resolve_recap_model(Some(&session_sel))
+            .expect("recap")
+            .model,
+        "default-m"
+    );
+    assert_eq!(
+        models
+            .resolve_compact_model(Some(&session_sel))
+            .expect("compact")
+            .model,
+        "default-m"
+    );
+    assert_eq!(
+        models
+            .resolve_report_model(Some(&session_sel))
+            .expect("report")
+            .model,
+        "default-m"
+    );
+
+    // 3. 专用槽位与 defaultModel 均未配置时，回退当前会话模型；Prompt /title 无会话返回 None。
+    let mut session_only = settings;
+    session_only.default_model = None;
+    session_only.title_summary = None;
+    session_only.recap_summary = None;
+    session_only.compact_summary = None;
+    session_only.report_summary = None;
+    let models = ModelsSnapshot {
+        settings: session_only,
+    };
+    assert!(models.resolve_prompt_title_model().is_none());
+    assert_eq!(
+        models
+            .resolve_session_title_model(Some(&session_sel))
+            .expect("session title")
+            .model,
+        "session-m"
+    );
+    assert_eq!(
+        models
+            .resolve_recap_model(Some(&session_sel))
+            .expect("recap")
+            .model,
+        "session-m"
+    );
+    assert_eq!(
+        models
+            .resolve_compact_model(Some(&session_sel))
+            .expect("compact")
+            .model,
+        "session-m"
+    );
+    assert_eq!(
+        models
+            .resolve_report_model(Some(&session_sel))
+            .expect("report")
+            .model,
+        "session-m"
+    );
+}
+
+#[test]
 fn fallback_selection_normalizes_stale_recent_variant() {
     let mut settings = settings_with(&[("p", &["m"])]);
     let model = settings

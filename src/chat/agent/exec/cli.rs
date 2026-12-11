@@ -670,6 +670,45 @@ pub fn resolve_model_target(
     Err(NO_MODEL_AVAILABLE.to_string())
 }
 
+/// 解析 CLI `session compact` 使用的模型：`-m` > `compactSummary` > `defaultModel` > 会话模型 > 首个可用模型。
+pub fn resolve_compact_model_target(
+    settings: &AiSettings,
+    raw_model: Option<&str>,
+    session_model: Option<(&str, &str, Option<&str>)>,
+) -> Result<ExecModelTarget, String> {
+    if let Some(raw) = raw_model {
+        let (reference, explicit_variant) = split_model_reference(raw)?;
+        let (provider, model) = resolve_raw_selection(settings, reference)?;
+        return build_target(settings, &provider, &model, explicit_variant, true);
+    }
+    for selection in [
+        settings.compact_summary.as_ref(),
+        settings.default_model.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if usable_selection(settings, &selection.provider, &selection.model) {
+            return build_target(
+                settings,
+                &selection.provider,
+                &selection.model,
+                selection.variant.as_deref(),
+                false,
+            );
+        }
+    }
+    if let Some((provider, model, variant)) = session_model
+        && usable_selection(settings, provider, model)
+    {
+        return build_target(settings, provider, model, variant, false);
+    }
+    if let Some((provider, model)) = first_available_selection(settings) {
+        return build_target(settings, &provider, &model, None, false);
+    }
+    Err(NO_MODEL_AVAILABLE.to_string())
+}
+
 /// 拆分 `<model>[#<variant>]`；空模型或空 variant 直接报错。
 fn split_model_reference(raw: &str) -> Result<(&str, Option<&str>), String> {
     let raw = raw.trim();

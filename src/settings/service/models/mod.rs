@@ -78,6 +78,8 @@ fn revision_value(
         "titleSummary": &settings.title_summary,
         "recapEnabled": settings.recap_enabled,
         "recapSummary": &settings.recap_summary,
+        "compactSummary": &settings.compact_summary,
+        "reportSummary": &settings.report_summary,
         "titleLanguage": settings.effective_title_language().as_str(),
         "enabledProviders": &settings.enabled_providers,
         "providers": &settings.providers,
@@ -130,52 +132,34 @@ fn get_settings(state: &ServiceState) -> Response {
             })
         })
         .collect();
-    let default_model = settings
-        .default_model
-        .as_ref()
-        .map(|selection| {
-            json!({
-                "provider": selection.provider,
-                "model": selection.model,
-                "variant": selection.variant,
-            })
-        })
-        .unwrap_or(Value::Null);
-    let title_summary = settings
-        .title_summary
-        .as_ref()
-        .map(|selection| {
-            json!({
-                "provider": selection.provider,
-                "model": selection.model,
-                "variant": selection.variant,
-            })
-        })
-        .unwrap_or(Value::Null);
-    let recap_summary = settings
-        .recap_summary
-        .as_ref()
-        .map(|selection| {
-            json!({
-                "provider": selection.provider,
-                "model": selection.model,
-                "variant": selection.variant,
-            })
-        })
-        .unwrap_or(Value::Null);
     let body = json!({
         "providers": providers,
         "quickConnect": connect::quick_connect_json(&connect),
         "enabledProviders": settings.enabled_providers,
-        "defaultModel": default_model,
-        "titleSummary": title_summary,
+        "defaultModel": selection_json(settings.default_model.as_ref()),
+        "titleSummary": selection_json(settings.title_summary.as_ref()),
         "recapEnabled": settings.recap_enabled,
-        "recapSummary": recap_summary,
+        "recapSummary": selection_json(settings.recap_summary.as_ref()),
+        "compactSummary": selection_json(settings.compact_summary.as_ref()),
+        "reportSummary": selection_json(settings.report_summary.as_ref()),
         "titleLanguage": settings.effective_title_language().as_str(),
         "streamIdleTimeoutMs": settings.stream_idle_timeout_ms,
         "revision": revision_of_with_connect(&settings, Some(&connect)),
     });
     Response::json(200, serde_json::to_string(&body).unwrap_or_default())
+}
+
+/// 单个模型选择槽位的 API 形状。
+fn selection_json(selection: Option<&crate::config::ai::ModelSelection>) -> Value {
+    selection
+        .map(|selection| {
+            json!({
+                "provider": selection.provider,
+                "model": selection.model,
+                "variant": selection.variant,
+            })
+        })
+        .unwrap_or(Value::Null)
 }
 
 /// 单个模型的 API 形状（自定义供应商与快捷连接共用）。
@@ -357,7 +341,7 @@ fn merge_settings(
         .into_iter()
         .filter(|id| settings.providers.contains_key(id))
         .collect();
-    // 默认模型、标题模型与标题语言选择。
+    // 默认模型、任务模型与标题语言选择。
     settings.default_model = parse_model_selection_field(body, "defaultModel")?;
     settings.title_summary = parse_model_selection_field(body, "titleSummary")?;
     settings.recap_enabled = body
@@ -365,6 +349,8 @@ fn merge_settings(
         .and_then(Value::as_bool)
         .unwrap_or(settings.recap_enabled);
     settings.recap_summary = parse_model_selection_field(body, "recapSummary")?;
+    settings.compact_summary = parse_model_selection_field(body, "compactSummary")?;
+    settings.report_summary = parse_model_selection_field(body, "reportSummary")?;
     settings.title_language = match body.get("titleLanguage") {
         Some(Value::Null) | None => None,
         Some(Value::String(raw)) if raw.trim().is_empty() => None,

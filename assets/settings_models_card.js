@@ -184,13 +184,12 @@ function removeModel(provider, model) {
     modelsDraft.defaultModel = null;
     showToast(t('Default model cleared'), 'info');
   }
-  if (modelsDraft.titleSummary && modelsDraft.titleSummary.provider === provider.id && modelsDraft.titleSummary.model === model.id) {
-    modelsDraft.titleSummary = null;
-    showToast(t('Title model cleared'), 'info');
-  }
-  if (modelsDraft.recapSummary && modelsDraft.recapSummary.provider === provider.id && modelsDraft.recapSummary.model === model.id) {
-    modelsDraft.recapSummary = null;
-    showToast(t('Recap model cleared'), 'info');
+  for (const slot of TASK_MODEL_SLOTS) {
+    const sel = modelsDraft[slot.draftKey];
+    if (sel && sel.provider === provider.id && sel.model === model.id) {
+      modelsDraft[slot.draftKey] = null;
+      showToast(t(slot.clearedText), 'info');
+    }
   }
   markModelsDirty();
   renderModelList();

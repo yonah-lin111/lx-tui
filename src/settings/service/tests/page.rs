@@ -342,6 +342,9 @@ async fn page_requires_token_and_serves_self_contained_assets() {
         "fetchModels",
         "renderDefaultModel",
         "recapModel",
+        "compactModel",
+        "reportModel",
+        "taskDefaultOptionLabel",
         "recapEnabled",
         "/api/models/settings",
         "/api/models/fetch",
@@ -1246,9 +1249,15 @@ async fn model_select_fuzzy_filter_assets_and_i18n_are_wired() {
     let models_js = body(&request(port, &get("/settings_models.js")).await).to_string();
     assert_eq!(
         models_js.matches("searchable: true").count(),
-        3,
-        "settings_models.js must enable searchable on defaultModel, titleModel, and recapModel"
+        2,
+        "settings_models.js must enable searchable on defaultModel and TASK_MODEL_SLOTS loop"
     );
+    for slot in ["titleModel", "recapModel", "compactModel", "reportModel"] {
+        assert!(
+            models_js.contains(slot),
+            "settings_models.js must register task model slot: {slot}"
+        );
+    }
     assert!(
         models_js.contains("setSearchPlaceholder") && models_js.contains("setEmptyText"),
         "settings_models.js refreshes searchable select i18n"
