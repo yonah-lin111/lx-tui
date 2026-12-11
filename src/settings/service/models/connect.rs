@@ -396,10 +396,14 @@ fn commit_connect_change(
     if custom.default_model != runtime.default_model
         || custom.title_summary != runtime.title_summary
         || custom.recap_summary != runtime.recap_summary
+        || custom.compact_summary != runtime.compact_summary
+        || custom.report_summary != runtime.report_summary
     {
         custom.default_model = runtime.default_model.clone();
         custom.title_summary = runtime.title_summary.clone();
         custom.recap_summary = runtime.recap_summary.clone();
+        custom.compact_summary = runtime.compact_summary.clone();
+        custom.report_summary = runtime.report_summary.clone();
         crate::config::ai::save_ai(&ai_file, &custom)
             .map_err(|error| Response::error(500, &error.to_string()))?;
     }
@@ -560,10 +564,14 @@ fn persist_oauth_credential(
     if custom.default_model != runtime.default_model
         || custom.title_summary != runtime.title_summary
         || custom.recap_summary != runtime.recap_summary
+        || custom.compact_summary != runtime.compact_summary
+        || custom.report_summary != runtime.report_summary
     {
         custom.default_model = runtime.default_model.clone();
         custom.title_summary = runtime.title_summary.clone();
         custom.recap_summary = runtime.recap_summary.clone();
+        custom.compact_summary = runtime.compact_summary.clone();
+        custom.report_summary = runtime.report_summary.clone();
         crate::config::ai::save_ai(ai_file, &custom).map_err(|error| error.to_string())?;
     }
     let _ = sender.send(SettingsEvent::ModelsChanged(Box::new(runtime)));

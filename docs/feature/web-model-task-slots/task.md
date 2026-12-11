@@ -11,11 +11,11 @@
 - [x] 更新直接构造 `AiSettings` 字面量的测试文件（`src/chat/agent/exec/tests/cli_tests.rs`、`src/app/update/prompt/tests/remote_persistence.rs`、`src/app/update/chat/title/tests.rs`）。
 
 ### 2. Web 设置后端 API（`settings::service::models`）
-- [ ] `src/settings/service/models/mod.rs`：
+- [x] `src/settings/service/models/mod.rs`：
   - `revision_value()` 加入 `compactSummary`、`reportSummary`。
   - `get_settings()` 抽取 `selection_json()` 并输出 `compactSummary`、`reportSummary`。
   - `merge_settings()` 解析 `compactSummary`、`reportSummary`。
-- [ ] `src/settings/service/models/connect.rs`：预设变更/断开写回 `ai.json` 时同步 `compact_summary`、`report_summary`。
+- [x] `src/settings/service/models/connect.rs`：预设变更/断开写回 `ai.json` 时同步 `compact_summary`、`report_summary`。
 
 ### 3. 运行时模型解析与调用方接入
 - [ ] `src/app/state/lx/chat.rs`：
