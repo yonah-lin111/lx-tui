@@ -60,6 +60,7 @@ pub fn apply_rewind_effects(
                     | Effect::RevertModelSwitch(_)
                     | Effect::DeleteRecap(_)
                     | Effect::DeleteUsageCard(_)
+                    | Effect::DeleteUserShell(_)
             )
         })
         .cloned()
@@ -77,6 +78,7 @@ pub fn apply_rewind_effects(
                 | Effect::RevertModelSwitch(_)
                 | Effect::DeleteRecap(_)
                 | Effect::DeleteUsageCard(_)
+                | Effect::DeleteUserShell(_)
         )
     });
     for effect in effects {
@@ -100,6 +102,7 @@ pub fn apply_rewind_effects(
             Effect::RevertModelSwitch(request) => revert_model_switch(state, persistence, request),
             Effect::DeleteRecap(request) => delete_recap(state, persistence, request),
             Effect::DeleteUsageCard(request) => delete_usage_card(state, persistence, request),
+            Effect::DeleteUserShell(request) => delete_user_shell(state, persistence, request),
             _ => {}
         }
     }
@@ -305,6 +308,68 @@ fn delete_usage_card(
                 crate::app::toast::Toast::new(
                     crate::app::toast::ToastKind::Default,
                     crate::ui::text::LX_USAGE_REWOUND,
+                    Some(request.pane),
+                    std::time::Instant::now(),
+                ),
+            );
+        }
+        Err(error) => {
+            crate::app::update::on_rewind_failed(state, request.pane, error.code());
+        }
+    }
+}
+
+/// `You run command` 撤销：同步 DB 删除该条 `user_shell` 记录后移除内存消息并推进 revision。
+fn delete_user_shell(
+    state: &mut AppState,
+    persistence: &Persistence,
+    request: crate::app::effects::UserShellDeleteRequest,
+) {
+    let expected_revision = i64::try_from(request.expected_revision).unwrap_or(-1);
+    let result = persistence.delete_user_shell_message(
+        &request.workspace,
+        &request.session_id,
+        &request.message_id,
+        expected_revision,
+        &request.operation_id,
+    );
+    match result {
+        Ok(()) => {
+            let loaded = persistence.load_rewind_view(&request.workspace, &request.session_id);
+            for pane in state.all_pane_ids() {
+                if !state.pane_anywhere(pane).is_some_and(|target| {
+                    target.lx.chat.session_id.as_deref() == Some(request.session_id.as_str())
+                }) {
+                    continue;
+                }
+                if let Some(target) = state.pane_mut_anywhere(pane) {
+                    target
+                        .lx
+                        .chat
+                        .messages
+                        .retain(|message| message.id != request.message_id);
+                    if let Ok(view) = &loaded {
+                        target.lx.chat.revision = u64::try_from(view.revision).unwrap_or(0);
+                    } else {
+                        target.lx.chat.revision = target.lx.chat.revision.saturating_add(1);
+                    }
+                    target.lx.clear_rewind();
+                    if matches!(
+                        target.lx.slash,
+                        Some(crate::app::state::SlashPanel::Rewind(_))
+                    ) {
+                        target.lx.slash = None;
+                    }
+                    target.lx.chat.follow_bottom = true;
+                }
+                crate::app::update::refresh_lx_status(state, pane);
+            }
+            crate::app::update::show_lx_toast(
+                state,
+                request.pane,
+                crate::app::toast::Toast::new(
+                    crate::app::toast::ToastKind::Default,
+                    crate::ui::text::LX_USER_SHELL_REWOUND,
                     Some(request.pane),
                     std::time::Instant::now(),
                 ),

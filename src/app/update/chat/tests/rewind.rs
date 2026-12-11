@@ -675,14 +675,41 @@ fn rewind_never_selects_shell_command() {
         .clone()
         .expect("selected");
     assert_eq!(
-        selected.user_message_id, "u1",
-        "命令卡片不是可撤销的聊天轮次"
+        selected.user_message_id, "s1",
+        "已完成的最新命令卡片应与 compact 同类按 sequence 被优先选中"
+    );
+    assert_eq!(
+        selected.kind,
+        crate::app::state::RewindTargetKind::UserShell
     );
 }
 
 #[test]
-fn shell_only_session_does_not_arm_rewind() {
+fn shell_only_session_arms_rewind_only_when_completed() {
     let (mut state, pane) = rewound_state();
+    state
+        .pane_mut_anywhere(pane)
+        .expect("pane")
+        .lx
+        .chat
+        .messages = vec![shell_message(
+        "s1",
+        "pwd",
+        0,
+        crate::app::state::ProcessStateView::Running,
+    )];
+    apply_lx_input(&mut state, LxInput::Escape);
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .rewind
+            .armed_at
+            .is_none(),
+        "仅存在运行中命令记录时不可进入 rewind 待命"
+    );
+
     state
         .pane_mut_anywhere(pane)
         .expect("pane")
@@ -702,8 +729,8 @@ fn shell_only_session_does_not_arm_rewind() {
             .lx
             .rewind
             .armed_at
-            .is_none(),
-        "只有命令记录时没有可撤销的聊天轮次"
+            .is_some(),
+        "仅存在已完成命令记录时应允许进入 rewind 待命"
     );
 }
 

@@ -3,7 +3,7 @@
 //! 与工具步骤共用同一套树体语法（[`tree`]，`├─` / `│` / `└─`）：
 //!
 //! ```text
-//! ■ You run command · exit 2 · 1.2s
+//! ◆ You run command · exit 2 · 1.2s
 //!   ├─ $ cargo test
 //!   └─ error[E0308]: mismatched…
 //!      … 18 more lines
@@ -277,26 +277,26 @@ pub fn draw(
     );
 }
 
-/// 标题方块与颜色：运行中橙/呼吸，失败红，主动停止警告色，正常结束绿。
+/// 标题菱形与颜色（与系统事件卡统一）：运行中橙/呼吸，失败红，主动停止警告色，正常结束绿。
 fn header_mark(shell: &UserShellView, loading_frame: usize, animating: bool) -> (char, Style) {
     if shell.is_running() {
         let filled =
             !animating || (loading_frame / text::agent::STEP_BREATH_TICKS).is_multiple_of(2);
         let glyph = if filled {
-            text::agent::STEP_MARK_FILLED
+            text::agent::STEP_MARK_DIAMOND_FILLED
         } else {
-            text::agent::STEP_MARK_HOLLOW
+            text::agent::STEP_MARK_DIAMOND_HOLLOW
         };
         return (glyph, style::chat_step_mark_alive());
     }
     if shell.is_failed() {
-        return (text::agent::STEP_MARK_FILLED, style::agent_fail());
+        return (text::agent::STEP_MARK_DIAMOND_FILLED, style::agent_fail());
     }
     // 用户主动停止不是成功：绿色勾会让标题与底部 `stopped` 自相矛盾。
     if matches!(shell.state, crate::app::state::ProcessStateView::Stopped) {
-        return (text::agent::STEP_MARK_FILLED, style::agent_warn());
+        return (text::agent::STEP_MARK_DIAMOND_FILLED, style::agent_warn());
     }
-    (text::agent::STEP_MARK_FILLED, style::agent_ok())
+    (text::agent::STEP_MARK_DIAMOND_FILLED, style::agent_ok())
 }
 
 /// 输出行的显示宽度（测试用）。
@@ -371,6 +371,24 @@ mod tests {
         assert!(
             !bg_text.contains(text::agent::CTRL_B_BACKGROUND_HINT),
             "已转入后台后应隐去 ctrl+b 提示：{bg_text}"
+        );
+    }
+
+    #[test]
+    fn header_mark_uses_diamond_glyphs_like_system_events() {
+        let running = shell("", ProcessStateView::Running);
+        assert_eq!(
+            header_mark(&running, 0, true).0,
+            text::agent::STEP_MARK_DIAMOND_FILLED
+        );
+        assert_eq!(
+            header_mark(&running, text::agent::STEP_BREATH_TICKS, true).0,
+            text::agent::STEP_MARK_DIAMOND_HOLLOW
+        );
+        let done = shell("ok", ProcessStateView::Exited { code: Some(0) });
+        assert_eq!(
+            header_mark(&done, 0, false).0,
+            text::agent::STEP_MARK_DIAMOND_FILLED
         );
     }
 
@@ -465,8 +483,8 @@ mod tests {
         for width in [1u16, 4, 8, 12] {
             let text = text_of(&shell, width, folds(false, false));
             assert!(
-                text[0].starts_with('■'),
-                "宽度 {width} 下标题仍须保留方块: {text:?}"
+                text[0].starts_with('◆'),
+                "宽度 {width} 下标题仍须保留菱形标记: {text:?}"
             );
             for line in &text {
                 assert!(display_width(line) <= usize::from(width), "{line:?}");

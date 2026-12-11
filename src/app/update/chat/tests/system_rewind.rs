@@ -208,6 +208,102 @@ fn compact_at_bottom_is_selected_before_recap_or_user_turn() {
 }
 
 #[test]
+fn rewind_selects_latest_completed_user_shell_and_blocks_running_shell() {
+    use crate::app::state::{
+        ChatMessageView, ProcessStateView, RewindAction, RewindScope, UserShellView,
+    };
+
+    let (mut state, pane) = system_state();
+    let mut running_shell = UserShellView {
+        command: "sleep 10".into(),
+        cwd: "/repo".into(),
+        shell: "/bin/sh".into(),
+        state: ProcessStateView::Running,
+        exit_code: None,
+        duration_ms: None,
+        output: String::new(),
+        output_start: 0,
+        output_end: 0,
+        dropped_bytes: 0,
+        truncated: false,
+        runtime_epoch: None,
+        process_id: Some(9),
+        revision: 1,
+        backgrounded: true,
+    };
+    let shell_msg = |id: &str, seq: i64, shell: UserShellView| ChatMessageView {
+        id: id.into(),
+        sequence: seq,
+        turn_index: 2,
+        kind: "user_shell".into(),
+        role: "user".into(),
+        status: if shell.is_running() {
+            "streaming".into()
+        } else {
+            "complete".into()
+        },
+        steps: Vec::new(),
+        shell: Some(shell),
+        model_label: None,
+        error_code: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        duration_ms: None,
+        reports: Vec::new(),
+        attachments: Vec::new(),
+        turn_output_tokens: None,
+        decode_ms: None,
+        turn_context: None,
+    };
+
+    // 1. 最新 `!cmd` 仍在运行中（即使已转后台）：不得对其 `/rewind`。
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target
+            .lx
+            .chat
+            .messages
+            .push(shell_msg("sh-run", 10, running_shell.clone()));
+    }
+    assert!(crate::app::update::chat::rewind::select_latest(&mut state, pane).is_none());
+
+    // 2. 该 `!cmd` 结束后：按最新 sequence 选中 `RewindTargetKind::UserShell`，面板仅提供 Delete command / Cancel。
+    running_shell.state = ProcessStateView::Exited { code: Some(0) };
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.messages.last_mut().expect("msg").shell = Some(running_shell);
+        target.lx.chat.messages.last_mut().expect("msg").status = "complete".into();
+    }
+    crate::app::update::chat::rewind::select_latest(&mut state, pane).expect("select user_shell");
+    let selected = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .rewind
+        .selected
+        .clone()
+        .expect("selected");
+    assert_eq!(selected.kind, RewindTargetKind::UserShell);
+    assert_eq!(selected.user_message_id, "sh-run");
+
+    apply_lx_input(&mut state, LxInput::Enter);
+    let Some(SlashPanel::Rewind(panel)) = state.pane_anywhere(pane).expect("pane").lx.slash.clone()
+    else {
+        panic!("expected rewind panel");
+    };
+    assert_eq!(panel.scope(), RewindScope::UserShell);
+    assert_eq!(
+        panel.actions,
+        vec![RewindAction::DeleteUserShell, RewindAction::Cancel]
+    );
+
+    apply_lx_input(&mut state, LxInput::Enter);
+    assert!(state.effects.iter().any(|effect| matches!(
+        effect,
+        crate::app::effects::Effect::DeleteUserShell(req) if req.message_id == "sh-run"
+    )));
+}
+
+#[test]
 fn inactive_compact_checkpoint_is_ignored_when_selecting_latest() {
     let (mut state, pane) = system_state();
     {

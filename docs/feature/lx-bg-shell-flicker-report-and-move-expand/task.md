@@ -120,9 +120,9 @@
 
 ## Phase 6：补充需求 3 —— `You run command` 替换菱形 `◆` 图标并支持 `/rewind` 撤回
 
-- [ ] 修改 `src/ui/main_content/lx/history/user_shell.rs` 与 `src/ui/main_content/lx/history/paint/legacy.rs`：图标替换为菱形 `◆`/`◇`，接入 `/rewind` 选中背景高亮；
-- [ ] 修改 `src/app/state/lx/rewind.rs`、`src/app/effects.rs`、`src/db/service.rs`：新增 `RewindTargetKind::UserShell`、`RewindAction::DeleteUserShell`、`RewindScope::UserShell`、`Effect::DeleteUserShell`；
-- [ ] 修改 `src/app/update/chat/rewind.rs`、`src/app/update/chat/rewind_system.rs`、`src/event/chat/rewind.rs`、`src/db/chat/user_shell.rs`、`src/ui/text.rs`、`src/ui/main_content/lx/slash.rs`：打通 `/rewind` 选中、校验（仅终态可撤回）、物理删除与状态回写全链路；
-- [ ] 补充单元测试（菱形图标、`/rewind` 选中最新已完成 `You run command`、运行中不可撤回、DB 删除与 revision 递增）；
-- [ ] 定向校验 + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` 并提交。
+- [x] 修改 `src/ui/main_content/lx/history/user_shell.rs` 与 `src/ui/main_content/lx/history/paint/legacy.rs`：图标替换为菱形 `◆`/`◇`，接入 `/rewind` 选中背景高亮；
+- [x] 修改 `src/app/state/lx/rewind.rs`、`src/app/effects.rs`、`src/db/service.rs`：新增 `RewindTargetKind::UserShell`、`RewindAction::DeleteUserShell`、`RewindScope::UserShell`、`Effect::DeleteUserShell`；
+- [x] 修改 `src/app/update/chat/rewind.rs`、`src/app/update/chat/rewind_system.rs`、`src/event/chat/rewind.rs`、`src/db/chat/user_shell.rs`、`src/ui/text.rs`、`src/ui/main_content/lx/slash.rs`：打通 `/rewind` 选中、校验（仅终态可撤回）、物理删除与状态回写全链路；
+- [x] 补充单元测试（菱形图标、`/rewind` 选中最新已完成 `You run command`、运行中不可撤回、DB 删除与 revision 递增）；
+- [x] 定向校验 + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` 并提交。
 

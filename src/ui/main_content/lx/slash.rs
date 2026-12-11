@@ -367,6 +367,7 @@ fn action_label(action: crate::app::state::RewindAction) -> &'static str {
         RewindAction::RestoreModel => text::LX_REWIND_ACTION_RESTORE_MODEL,
         RewindAction::DeleteRecap => text::LX_REWIND_ACTION_DELETE_RECAP,
         RewindAction::DeleteUsage => text::LX_REWIND_ACTION_DELETE_USAGE,
+        RewindAction::DeleteUserShell => text::LX_REWIND_ACTION_DELETE_USER_SHELL,
     }
 }
 
@@ -709,36 +710,25 @@ fn view<'a>(
             crate::app::state::DetailTarget::Btw(_) => text::detail::LX_REPORT_SCOPE_BTW,
         }),
         SlashPanel::WebReport(_) => Some(text::detail::LX_WEB_REPORT_SCOPE),
-        SlashPanel::Rewind(panel) => Some(match panel.scope() {
-            crate::app::state::RewindScope::Turn => text::LX_REWIND_SCOPE,
-            crate::app::state::RewindScope::Compact => text::LX_COMPACT_SCOPE,
-            crate::app::state::RewindScope::ModelSwitch => text::LX_MODEL_SWITCH_SCOPE,
-            crate::app::state::RewindScope::Recap => text::LX_RECAP_SCOPE,
-            crate::app::state::RewindScope::Usage => text::LX_USAGE_SCOPE,
-            crate::app::state::RewindScope::Detail => {
-                if panel.report {
-                    text::LX_REPORT_REWIND_SCOPE
-                } else if panel
-                    .actions
-                    .contains(&crate::app::state::RewindAction::RestoreCompact)
-                {
+        SlashPanel::Rewind(panel) => {
+            use crate::app::state::{DetailRewindKind, RewindAction, RewindScope};
+            Some(match panel.scope() {
+                RewindScope::Turn => text::LX_REWIND_SCOPE,
+                RewindScope::Compact => text::LX_COMPACT_SCOPE,
+                RewindScope::ModelSwitch => text::LX_MODEL_SWITCH_SCOPE,
+                RewindScope::Recap => text::LX_RECAP_SCOPE,
+                RewindScope::Usage => text::LX_USAGE_SCOPE,
+                RewindScope::UserShell => text::LX_USER_SHELL_SCOPE,
+                RewindScope::Detail if panel.report => text::LX_REPORT_REWIND_SCOPE,
+                RewindScope::Detail if panel.actions.contains(&RewindAction::RestoreCompact) => {
                     text::LX_COMPACT_SCOPE
-                } else {
-                    panel
-                        .detail
-                        .as_ref()
-                        .map(|detail| match detail.kind {
-                            crate::app::state::DetailRewindKind::Agent => {
-                                text::detail::LX_DETAIL_REWIND_SCOPE
-                            }
-                            crate::app::state::DetailRewindKind::Btw => {
-                                text::detail::LX_DETAIL_REWIND_SCOPE_BTW
-                            }
-                        })
-                        .unwrap_or(text::detail::LX_DETAIL_REWIND_SCOPE)
                 }
-            }
-        }),
+                RewindScope::Detail => match panel.detail.as_ref().map(|d| d.kind) {
+                    Some(DetailRewindKind::Btw) => text::detail::LX_DETAIL_REWIND_SCOPE_BTW,
+                    _ => text::detail::LX_DETAIL_REWIND_SCOPE,
+                },
+            })
+        }
         _ => None,
     };
     let above = input.y.saturating_sub(area.y);

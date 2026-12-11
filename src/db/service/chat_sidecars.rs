@@ -82,6 +82,25 @@ impl Persistence {
         )
     }
 
+    /// 删除一条 `You run command`（用户 `!cmd`）记录并推进会话 revision。
+    pub fn delete_user_shell_message(
+        &self,
+        workspace: &Path,
+        session_id: &str,
+        message_id: &str,
+        expected_revision: i64,
+        operation_id: &str,
+    ) -> crate::db::Result<()> {
+        let db = self.db.as_ref().ok_or(crate::db::DbError::Unavailable)?;
+        db.delete_user_shell_message(
+            workspace,
+            session_id,
+            message_id,
+            expected_revision,
+            operation_id,
+        )
+    }
+
     /// 批量加载会话全部 `/usage` 卡片。
     pub fn load_usage_cards(
         &self,

@@ -675,6 +675,7 @@ impl Persistence {
             | Effect::DeleteRecap(_)
             | Effect::RequestUsageSnapshot(_)
             | Effect::DeleteUsageCard(_)
+            | Effect::DeleteUserShell(_)
             | Effect::GenerateSessionTitle { .. }
             | Effect::GenerateRecap { .. }
             | Effect::GeneratePromptBlockTitle { .. }
@@ -779,6 +780,7 @@ fn is_network_effect(state: &AppState, effect: &Effect) -> bool {
             | Effect::DeleteRecap(_)
             | Effect::RequestUsageSnapshot(_)
             | Effect::DeleteUsageCard(_)
+            | Effect::DeleteUserShell(_)
             | Effect::GenerateSessionTitle { .. }
             | Effect::GenerateRecap { .. }
             | Effect::GeneratePromptBlockTitle { .. }
