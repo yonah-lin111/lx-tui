@@ -563,6 +563,8 @@ fn ai_settings(
         title_summary: None,
         recap_enabled: true,
         recap_summary: None,
+        compact_summary: None,
+        report_summary: None,
         title_language: None,
         stream_idle_timeout_ms: Some(4_321),
         web_search: WebSearchConfig::default(),

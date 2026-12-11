@@ -368,9 +368,7 @@ fn run_provider_rm(out: &Output, provider: &str) -> Result<(), String> {
     settings.default_model = settings
         .default_model
         .filter(|sel| sel.provider != provider);
-    settings.title_summary = settings
-        .title_summary
-        .filter(|sel| sel.provider != provider);
+    settings.sanitize_optional_selections();
     save_settings(&settings)?;
     out.emit(&json!({"removed": provider}), |_, w| {
         writeln!(w, "Provider '{provider}' removed.")
@@ -488,9 +486,7 @@ fn run_model_rm(out: &Output, target: &str) -> Result<(), String> {
     settings.default_model = settings
         .default_model
         .filter(|sel| !(sel.provider == provider_id && sel.model == model_id));
-    settings.title_summary = settings
-        .title_summary
-        .filter(|sel| !(sel.provider == provider_id && sel.model == model_id));
+    settings.sanitize_optional_selections();
     save_settings(&settings)?;
     out.emit(
         &json!({"provider": provider_id, "removed": model_id}),

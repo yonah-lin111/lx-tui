@@ -101,6 +101,8 @@ fn sample_title_models() -> ModelsSnapshot {
             }),
             recap_enabled: true,
             recap_summary: None,
+            compact_summary: None,
+            report_summary: None,
             title_language: None,
             stream_idle_timeout_ms: None,
             web_search: Default::default(),

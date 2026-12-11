@@ -360,13 +360,27 @@ pub struct AiSettings {
     /// 是否启用自动 recap（`recapEnabled`，缺省 true）。
     #[serde(default = "default_true", rename = "recapEnabled")]
     pub recap_enabled: bool,
-    /// Recap 生成模型选择（`recapSummary`；None 表示回退当前会话/默认模型）。
+    /// Recap 生成模型选择（`recapSummary`；None 表示回退默认模型/当前会话模型）。
     #[serde(
         default,
         rename = "recapSummary",
         skip_serializing_if = "Option::is_none"
     )]
     pub recap_summary: Option<ModelSelection>,
+    /// 上下文压缩模型选择（`compactSummary`；None 表示回退默认模型/当前会话模型）。
+    #[serde(
+        default,
+        rename = "compactSummary",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub compact_summary: Option<ModelSelection>,
+    /// 详情/AI Web 报告模型选择（`reportSummary`；None 表示回退默认模型/当前会话模型）。
+    #[serde(
+        default,
+        rename = "reportSummary",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub report_summary: Option<ModelSelection>,
     /// 标题生成输出语言（`titleLanguage`，缺省按 `Auto` 自动跟随输入语言处理）。
     #[serde(
         default,
@@ -411,6 +425,8 @@ impl AiSettings {
             title_summary: None,
             recap_enabled: true,
             recap_summary: None,
+            compact_summary: None,
+            report_summary: None,
             title_language: None,
             stream_idle_timeout_ms: None,
             web_search: WebSearchConfig::default(),
@@ -451,6 +467,20 @@ impl AiSettings {
         sanitize_selection_slot_with_connect(
             "recap model",
             &mut self.recap_summary,
+            &self.providers,
+            &enabled,
+            connect,
+        );
+        sanitize_selection_slot_with_connect(
+            "compact model",
+            &mut self.compact_summary,
+            &self.providers,
+            &enabled,
+            connect,
+        );
+        sanitize_selection_slot_with_connect(
+            "report model",
+            &mut self.report_summary,
             &self.providers,
             &enabled,
             connect,
@@ -586,6 +616,24 @@ impl AiSettings {
         if let Some(selection) = &self.recap_summary {
             validate_selection_with_connect(
                 "recap model",
+                selection,
+                &self.providers,
+                &enabled,
+                connect,
+            )?;
+        }
+        if let Some(selection) = &self.compact_summary {
+            validate_selection_with_connect(
+                "compact model",
+                selection,
+                &self.providers,
+                &enabled,
+                connect,
+            )?;
+        }
+        if let Some(selection) = &self.report_summary {
+            validate_selection_with_connect(
+                "report model",
                 selection,
                 &self.providers,
                 &enabled,
