@@ -609,6 +609,49 @@ impl Database {
         Ok(())
     }
 
+    /// 聚合删除确认弹窗的数据统计：计算目标工作区路径集合下的主会话、提示词与待办数量。
+    pub fn workspace_delete_preview(
+        &self,
+        paths: &[PathBuf],
+    ) -> Result<crate::app::overlay::WorkspaceDeletePreview> {
+        let mut ws_ids = Vec::new();
+        for path in paths {
+            if let Some(ext_id) = self.workspace_external_id(path)?
+                && !ws_ids.contains(&ext_id)
+            {
+                ws_ids.push(ext_id);
+            }
+        }
+        let mut preview = crate::app::overlay::WorkspaceDeletePreview::default();
+        for ws_id in &ws_ids {
+            let sessions: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM agent_session WHERE workspace_id = ?1 AND source = 'native'",
+                params![ws_id],
+                |row| row.get(0),
+            )?;
+            let prompt_items: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM workspace_prompt WHERE workspace_id = ?1",
+                params![ws_id],
+                |row| row.get(0),
+            )?;
+            let prompt_folders: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM workspace_folder WHERE workspace_id = ?1",
+                params![ws_id],
+                |row| row.get(0),
+            )?;
+            let todos: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM todo WHERE workspace_id = ?1",
+                params![ws_id],
+                |row| row.get(0),
+            )?;
+            preview.sessions += usize::try_from(sessions).unwrap_or(0);
+            preview.prompt_items += usize::try_from(prompt_items).unwrap_or(0);
+            preview.prompt_folders += usize::try_from(prompt_folders).unwrap_or(0);
+            preview.todos += usize::try_from(todos).unwrap_or(0);
+        }
+        Ok(preview)
+    }
+
     /// 工作区外部标识；未登记时 None。
     pub(crate) fn workspace_external_id(&self, path: &Path) -> Result<Option<String>> {
         let Some(row_path) = self.workspace_row_path(path)? else {

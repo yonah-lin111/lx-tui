@@ -652,20 +652,9 @@ fn confirm_close_moves_hardware_cursor_into_modal_input() {
         owner: crate::app::prompt::PromptEditing::Item(1),
         page: crate::app::prompt::PromptPageId::Saved(1),
     };
-    state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(target.clone())));
-    let screen = Rect::new(0, 0, 100, 24);
-    let question = crate::ui::overlay::confirm_question(&state, &target);
-    let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
-        panic!("confirm overlay expected");
-    };
-    let shell = crate::ui::overlay::confirm_close_layout(&state, screen, confirm)
-        .map(|layout| layout.shell)
-        .expect("dialog fits");
-    let input = crate::ui::overlay::confirm_close_input_rect(&shell, &question);
-    let expected_x = input.x + text::INPUT_PREFIX_ICON.chars().count() as u16 + 1;
-    let (visible, position) = render_cursor(&state);
-    assert!(visible, "ConfirmClose 输入框接管硬件光标");
-    assert_eq!(position, (expected_x, input.y));
+    state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(target)));
+    let (visible, _) = render_cursor(&state);
+    assert!(!visible, "ConfirmClose 无输入框，不显示硬件光标");
 }
 
 #[test]

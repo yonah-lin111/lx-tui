@@ -282,8 +282,11 @@ pub const MENU_DELETE_WORKSPACE_HISTORY: &str = "Delete";
 pub const MENU_DELETE_MISSING_WORKSPACES: &str = "Delete missing";
 pub const MENU_CONFIRM_DELETE_MISSING_WORKSPACES: &str = "Confirm delete missing";
 pub const CONFIRM_DELETE_WORKSPACE_TITLE: &str = "Delete Workspace";
-/// 删除确认弹窗的单行口令输入占位提示。
-pub const CONFIRM_DELETE_INPUT_PLACEHOLDER: &str = "type \"confirm delete\" to confirm";
+/// 删除工作区弹窗区块标题与统计字段标签。
+pub const CONFIRM_DELETE_DATA_SECTION: &str = "Data to be deleted";
+pub const CONFIRM_DELETE_LABEL_SESSIONS: &str = "Sessions";
+pub const CONFIRM_DELETE_LABEL_PROMPTS: &str = "Prompts";
+pub const CONFIRM_DELETE_LABEL_TODOS: &str = "Todos";
 
 /// 标签栏：新建标签按钮、标签分隔线、溢出滚动按钮与条目左侧图标。
 pub const ADD_TAB_LABEL: &str = "[+]";
@@ -514,6 +517,7 @@ pub const BUTTON_BIND: &str = " ↵ bind ";
 pub const BUTTON_CLEAR: &str = " ^c clear ";
 pub const BUTTON_CANCEL: &str = " esc cancel ";
 pub const BUTTON_CONFIRM: &str = " ↵ confirm ";
+pub const BUTTON_DELETE_ENTER: &str = " ↵ delete ";
 /// 退出二次确认：全局 toast 标题与提示。
 pub const EXIT_CONFIRM_TITLE: &str = "Exit lx";
 pub const EXIT_CONFIRM_TOAST: &str = "Press Ctrl+Q or EXIT again to exit";
@@ -526,6 +530,25 @@ pub const MODAL_CLOSE: &str = "[✕]";
 /// 删除提示词页确认问题文案。
 pub fn confirm_delete_page_question(name: &str) -> String {
     format!("delete page \"{name}\"?")
+}
+
+/// 删除工作区弹窗的区块标题：`Workspaces (N)`。
+pub fn confirm_delete_workspaces_section(count: usize) -> String {
+    format!("Workspaces ({count})")
+}
+
+/// 删除工作区弹窗中 Prompts 统计值文案。
+pub fn confirm_delete_prompts_value(items: usize, folders: usize) -> String {
+    if items == 0 && folders == 0 {
+        return "0".to_string();
+    }
+    let item_word = if items == 1 { "item" } else { "items" };
+    if folders == 0 {
+        format!("{items} {item_word}")
+    } else {
+        let folder_word = if folders == 1 { "folder" } else { "folders" };
+        format!("{items} {item_word} · {folders} {folder_word}")
+    }
 }
 
 /// 删除工作区最终确认弹窗问题文案。

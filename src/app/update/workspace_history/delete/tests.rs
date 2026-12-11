@@ -116,50 +116,33 @@ fn context_menu_delete_requires_two_clicks_and_typed_phrase() {
     menu.selected = 2;
     state.effects.clear();
 
-    // 第 1 次点击仅进入行内确认态，菜单与条目保持不变。
-    activate_menu(&mut state);
-    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
-        panic!("menu stays open on first click");
-    };
-    assert!(menu.confirming);
-    assert_eq!(menu.commands[2], MenuCommand::DeleteWorkspaceHistory);
-    assert_eq!(state.workspace_history.entries.len(), 2);
-
-    // 第 2 次点击关闭菜单并打开输入口令的确认弹窗。
+    // 正常存在的工作区：单次点击 Delete 直接打开确认弹窗并发出预览统计请求。
     activate_menu(&mut state);
     assert!(matches!(
         state.overlay,
         Some(Overlay::ConfirmClose(ref c)) if c.target == OverlayTarget::WorkspaceHistory(0)
     ));
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::LoadWorkspaceDeletePreview { .. })),
+        "打开弹窗时应派发 LoadWorkspaceDeletePreview"
+    );
     assert_eq!(
         state.workspace_history.entries.len(),
         2,
-        "口令确认前尚未删除"
+        "点击删除按钮前尚未删除"
     );
-
-    // 未输入口令按 Enter：弹窗保持打开、条目不删除、不产生删除效应。
-    apply_overlay_key(&mut state, OverlayKey::Enter);
-    assert!(matches!(state.overlay, Some(Overlay::ConfirmClose(_))));
-    assert_eq!(state.workspace_history.entries.len(), 2);
     assert!(
         !state
             .effects
             .iter()
             .any(|effect| matches!(effect, Effect::DeleteWorkspaceHistory { .. })),
-        "口令未匹配时不得登记删除效应"
+        "未确认前不得登记删除效应"
     );
 
-    // 输入错误口令同样被拦截。
-    type_text(&mut state, "delete");
-    apply_overlay_key(&mut state, OverlayKey::Enter);
-    assert!(matches!(state.overlay, Some(Overlay::ConfirmClose(_))));
-    assert_eq!(state.workspace_history.entries.len(), 2);
-
-    // 口令忽略首尾空白与 ASCII 大小写："  CONFIRM DELETE " 通过。
-    if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_mut() {
-        confirm.input.clear();
-    }
-    type_text(&mut state, "  CONFIRM DELETE ");
+    // 在弹窗内按 Enter（或点击 Delete 按钮）：直接执行级联删除，无需输入口令。
     apply_overlay_key(&mut state, OverlayKey::Enter);
     assert!(state.overlay.is_none());
     assert_eq!(state.workspace_history.entries.len(), 1);
@@ -342,12 +325,11 @@ fn delete_single_missing_entry_executes_after_inline_confirm_while_existing_and_
     assert!(toast.anchor.is_none());
     assert_eq!(toast.message, "Removed missing workspace");
 
-    // 2) 仍存在的历史项：2 击后仍弹出 ConfirmClose 口令弹窗。
+    // 2) 仍存在的历史项：单次点击 Delete 直接弹出 ConfirmClose 确认弹窗。
     open_workspace_history_menu(&mut state, 0, (0, 0));
     if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
         menu.selected = 2; // Delete
     }
-    activate_menu(&mut state);
     activate_menu(&mut state);
     assert!(matches!(
         state.overlay,
@@ -355,7 +337,7 @@ fn delete_single_missing_entry_executes_after_inline_confirm_while_existing_and_
     ));
     state.overlay = None;
 
-    // 3) TOCTOU：打开菜单时不存在，但第 2 击前目录在磁盘恢复 -> 回退到 ConfirmClose 口令弹窗。
+    // 3) TOCTOU：打开菜单时不存在，但第 2 击前目录在磁盘恢复 -> 回退到 ConfirmClose 弹窗。
     open_workspace_history_menu(&mut state, 1, (0, 0));
     if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
         menu.selected = 2; // Delete
@@ -401,12 +383,11 @@ fn delete_missing_main_repo_with_existing_linked_worktree_falls_back_to_confirm_
     );
     show_workspace_history(&mut state);
 
-    // 主仓库不存在，但旗下有磁盘仍存在的 linked worktree -> 禁止跳过口令确认弹窗。
+    // 主仓库不存在，但旗下有磁盘仍存在的 linked worktree -> 单次点击 Delete 直接打开 ConfirmClose 弹窗。
     open_workspace_history_menu(&mut state, 0, (0, 0));
     if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
         menu.selected = 2; // Delete
     }
-    activate_menu(&mut state);
     activate_menu(&mut state);
     assert!(matches!(
         state.overlay,

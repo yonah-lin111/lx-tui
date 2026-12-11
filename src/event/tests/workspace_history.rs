@@ -453,7 +453,7 @@ fn confirm_close_list_scrolls_with_wheel_and_deletes_cascade_group() {
     };
     assert_eq!(confirm.scroll, 0);
 
-    // 未输入口令点击 [Confirm] 被拦截；输入口令后点击 [Confirm] 才清理整组级联条目。
+    // 直接点击 [Delete] 按钮即可清理整组级联条目（无需输入口令）。
     let confirm_point = {
         let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
             panic!("confirmation modal expected");
@@ -463,9 +463,6 @@ fn confirm_close_list_scrolls_with_wheel_and_deletes_cascade_group() {
             .shell;
         confirm_button_point(&shell)
     };
-    click(&mut state, &geo, &config, confirm_point);
-    assert!(matches!(state.overlay, Some(Overlay::ConfirmClose(_))));
-    type_text(&mut state, &geo, &config, "confirm delete");
     click(&mut state, &geo, &config, confirm_point);
     assert!(state.overlay.is_none());
     assert!(state.workspace_history.entries.is_empty());
@@ -540,7 +537,7 @@ fn confirm_close_wheel_reaches_tail_on_small_screen() {
                 - layout.visible_rows,
         )
     };
-    assert_eq!(max_scroll, 2);
+    assert_eq!(max_scroll, 3);
 
     // 旧实现按固定 5 行夹取，max_scroll = 0：这里会停在顶部。
     wheel(
@@ -562,24 +559,21 @@ fn confirm_close_wheel_reaches_tail_on_small_screen() {
 }
 
 #[test]
-fn mouse_down_clears_stale_confirm_scroll_drag_and_selects_input() {
+fn mouse_down_clears_stale_confirm_scroll_drag() {
     let config = desktop_config();
     let mut state = demo_terminal();
     state.workspace_history.entries = cascade_history_entries(4);
     let mut confirm = ConfirmClose::new(OverlayTarget::WorkspaceHistory(0));
-    confirm.input = TextInput::new("confirm delete");
     confirm.scroll_drag = Some(0);
     state.overlay = Some(Overlay::ConfirmClose(confirm));
-    // 模拟滚动条拖拽中指针移出窗口丢失 MouseUp：两个残留标志都不该劫持下一次按下。
-    state.overlay_input_drag = true;
     let geo = geometry(&state, &config, Rect::new(0, 0, 120, 30));
-    let input = {
+    let shell = {
         let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
             panic!("confirmation modal expected");
         };
         ui::overlay::confirm_close_layout(&state, geo.screen, confirm)
             .expect("confirm layout")
-            .input
+            .shell
     };
 
     press_mouse(
@@ -587,36 +581,12 @@ fn mouse_down_clears_stale_confirm_scroll_drag_and_selects_input() {
         &geo,
         &config,
         MouseButton::Left,
-        (input.x + 2, input.y),
+        (shell.inner.x + 2, shell.inner.y),
     );
     let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
         panic!("confirmation modal expected");
     };
     assert!(confirm.scroll_drag.is_none(), "stale thumb drag must clear");
-    assert!(state.overlay_input_drag, "input drag starts on press");
-
-    let mut sessions = HashMap::new();
-    let mut dirty = false;
-    handle_terminal_event(
-        mouse(
-            MouseEventKind::Drag(MouseButton::Left),
-            input.x + 8,
-            input.y,
-        ),
-        &mut state,
-        &mut sessions,
-        &geo,
-        &config,
-        &mut ui::RenderCache::default(),
-        &mut dirty,
-    );
-    let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
-        panic!("confirmation modal expected");
-    };
-    assert!(
-        confirm.input.selection().is_some(),
-        "text selection must extend after the stale drag flag is cleared"
-    );
 }
 
 /// `git` 可用时才执行 worktree 相关用例。

@@ -664,6 +664,8 @@ pub enum Effect {
     RenameWorkspace { path: PathBuf, name: String },
     /// 删除路径已失效的工作区历史记录（级联清理关联数据）并刷新历史列表。
     DeleteWorkspaceHistory { path: PathBuf },
+    /// 查询待删工作区路径集合下的会话/提示词/待办统计，用于填充删除确认弹窗。
+    LoadWorkspaceDeletePreview { paths: Vec<PathBuf> },
     /// 持久化工作区全局展示顺序（活跃列表与历史列表共用；含尚未入库的 worktree）。
     SaveWorkspaceOrder { entries: Vec<(PathBuf, String)> },
     /// 从数据库重新加载工作区历史列表。
