@@ -562,6 +562,9 @@ pub struct LxChat {
     pub detail_expanded: Vec<(String, String, CardSection, bool)>,
     /// 已因前台运行满 `LONG_COMMAND_UNFOLD_MS` 而从大折叠中移出的命令 `call_id` 集合（粘性，不折回）。
     pub promoted_long_commands: std::collections::BTreeSet<String>,
+    /// 首次观测到运行中 `exec_command` 的本地时间戳（`call_id -> ms`），
+    /// 用于 Daemon 模式或无输出前台命令（`detail` 尚未含 `started_at_ms`）精确计时满 5s。
+    pub running_command_started_at: std::collections::BTreeMap<String, i64>,
     /// 用户消息正文展开状态（按 message ID 记录，默认折叠）。
     pub expanded_user_messages: std::collections::HashSet<String>,
     /// 流中 steer 插入的用户消息 ID 集合（用于与普通用户消息区分底色；切会话/重载时同步）。
@@ -700,6 +703,7 @@ impl LxChat {
             suppressed_prompt_header: None,
             detail_expanded: Vec::new(),
             promoted_long_commands: std::collections::BTreeSet::new(),
+            running_command_started_at: std::collections::BTreeMap::new(),
             expanded_user_messages: std::collections::HashSet::new(),
             steered_user_messages: std::collections::HashSet::new(),
             private_user_messages: std::collections::HashSet::new(),
@@ -794,6 +798,7 @@ impl LxChat {
         self.viewport_top = None;
         self.detail_expanded.clear();
         self.promoted_long_commands.clear();
+        self.running_command_started_at.clear();
         self.report_expand_steps.clear();
         self.hover = None;
         self.selected_tool = None;

@@ -871,6 +871,44 @@ fn long_running_and_background_commands_unfold_out_of_summary_permanently() {
         None,
         "仍在运行中的后台命令直接独立展示"
     );
+
+    // 5. Daemon 模式 / 静默前台 `exec_command`（`detail` 为 None）：首次观测起满 5s 也能自动移出大折叠。
+    let mut daemon_chat = LxChat::default();
+    daemon_chat.messages.push(assistant_message(
+        "m_daemon",
+        3,
+        vec![
+            tool_step(0, "c_r", "read"),
+            AssistantStepView::Tool {
+                position: 1,
+                call: ToolCallView {
+                    call_id: "c_daemon_fg".into(),
+                    name: "exec_command".into(),
+                    position: 1,
+                    arguments_json: r#"{"cmd":"sleep 8"}"#.into(),
+                    status: ToolStatus::Running,
+                    summary: None,
+                    error: None,
+                    result_json: None,
+                    detail: None,
+                    model_output: None,
+                },
+            },
+        ],
+    ));
+    assert!(!daemon_chat.promote_long_running_commands(20_000));
+    assert!(
+        daemon_chat
+            .scan_summary_group_in(0, &daemon_chat.messages[0], 0)
+            .is_some()
+    );
+    assert!(!daemon_chat.promote_long_running_commands(24_999));
+    assert!(daemon_chat.promote_long_running_commands(25_000));
+    assert_eq!(
+        daemon_chat.scan_summary_group_in(0, &daemon_chat.messages[0], 1),
+        None,
+        "Daemon 模式 detail=None 的前台 exec_command 满 5s 后必须移出大折叠"
+    );
 }
 
 #[test]

@@ -410,6 +410,14 @@ fn sections_with_group(
                 output.push(section);
             }
         }
+        None if call.name == "exec_command"
+            && matches!(call.status, ToolStatus::Pending | ToolStatus::Running) =>
+        {
+            output.push(Section::fixed(vec![Node::text(
+                text::agent::TASK_OPEN_AND_BACKGROUND_GUIDE,
+                output_style(false),
+            )]));
+        }
         Some(ToolDetailView::Interaction(view)) => {
             let input = if view.action == InteractionAction::SendInput {
                 view.input_preview

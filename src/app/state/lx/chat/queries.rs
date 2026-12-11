@@ -90,12 +90,12 @@ impl LxChat {
     /// 2. 仍在运行中的后台 `exec_command`（显式 `background: true`、超时或 `Ctrl+B` 转后台）；
     /// 3. 已结束且耗时 ≥ 5s（保证 `/resume` 重载历史后仍保持独立不折回）。
     pub fn is_unfolded_long_command(&self, call: &ToolCallView) -> bool {
-        let Some(super::ToolDetailView::Command(view)) = call.detail.as_deref() else {
-            return false;
-        };
         if !call.call_id.is_empty() && self.promoted_long_commands.contains(&call.call_id) {
             return true;
         }
+        let Some(super::ToolDetailView::Command(view)) = call.detail.as_deref() else {
+            return false;
+        };
         if view
             .duration_ms
             .is_some_and(|ms| ms >= LONG_COMMAND_UNFOLD_MS)
@@ -116,6 +116,9 @@ impl LxChat {
     }
 
     /// 巡检当前运行中的前台命令：运行满 `LONG_COMMAND_UNFOLD_MS` 即登记为独立展示。
+    ///
+    /// 兼容 Daemon 模式与无首帧输出的静默命令（如 `sleep 8`）：此时 `call.detail`
+    /// 可能仍为 `None` 或缺少 `started_at_ms`，通过 `running_command_started_at` 记录首次观测时刻。
     pub fn promote_long_running_commands(&mut self, now_ms: i64) -> bool {
         let threshold = i64::try_from(LONG_COMMAND_UNFOLD_MS).unwrap_or(i64::MAX);
         let mut promoted = false;
@@ -124,17 +127,32 @@ impl LxChat {
                 let AssistantStepView::Tool { call, .. } = step else {
                     continue;
                 };
-                if call.call_id.is_empty() || self.promoted_long_commands.contains(&call.call_id) {
+                if call.name != "exec_command"
+                    || call.call_id.is_empty()
+                    || self.promoted_long_commands.contains(&call.call_id)
+                {
                     continue;
                 }
-                let Some(super::ToolDetailView::Command(view)) = call.detail.as_deref() else {
-                    continue;
+                let detail_cmd = match call.detail.as_deref() {
+                    Some(super::ToolDetailView::Command(view)) => Some(view),
+                    _ => None,
                 };
-                if view.state.is_running()
-                    && view
-                        .started_at_ms
-                        .is_some_and(|start| now_ms.saturating_sub(start) >= threshold)
-                {
+                let is_running = matches!(
+                    call.status,
+                    super::ToolStatus::Pending | super::ToolStatus::Running
+                ) || detail_cmd.is_some_and(|view| view.state.is_running());
+                if !is_running {
+                    continue;
+                }
+                let started_at = detail_cmd
+                    .and_then(|view| view.started_at_ms)
+                    .unwrap_or_else(|| {
+                        *self
+                            .running_command_started_at
+                            .entry(call.call_id.clone())
+                            .or_insert(now_ms)
+                    });
+                if now_ms.saturating_sub(started_at) >= threshold {
                     self.promoted_long_commands.insert(call.call_id.clone());
                     promoted = true;
                 }
