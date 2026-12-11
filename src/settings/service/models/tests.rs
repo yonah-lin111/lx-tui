@@ -612,6 +612,80 @@ async fn fetch_without_key_is_422() {
 }
 
 #[tokio::test]
+async fn compact_and_report_summary_roundtrip_and_validation() {
+    let (service, _events, _dir) = start_models("models-compact-report").await;
+    let port = service.port();
+    let token = service.token().to_string();
+
+    // 初次保存基础 provider/model。
+    let initial = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/models/settings?token={token}"),
+            &put_body(),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&initial), 200, "initial save: {}", body(&initial));
+
+    let fetched = request(port, &get(&format!("/api/models/settings?token={token}"))).await;
+    let rev_before = revision_of(body(&fetched)).expect("rev before");
+    let mut payload: serde_json::Value = serde_json::from_str(body(&fetched)).expect("json");
+    assert!(payload["compactSummary"].is_null());
+    assert!(payload["reportSummary"].is_null());
+
+    // 配置 compactSummary 与 reportSummary。
+    payload.as_object_mut().expect("obj").remove("quickConnect");
+    payload["revision"] = serde_json::json!(rev_before);
+    payload["compactSummary"] = serde_json::json!({"provider": "p", "model": "m", "variant": null});
+    payload["reportSummary"] = serde_json::json!({"provider": "p", "model": "m", "variant": null});
+    let saved = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/models/settings?token={token}"),
+            &serde_json::to_string(&payload).expect("json"),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&saved), 200, "save task slots: {}", body(&saved));
+
+    let after = request(port, &get(&format!("/api/models/settings?token={token}"))).await;
+    let rev_after = revision_of(body(&after)).expect("rev after");
+    assert_ne!(
+        rev_before, rev_after,
+        "修改 compact/report 槽位必须变更 revision"
+    );
+    let after_json: serde_json::Value = serde_json::from_str(body(&after)).expect("json");
+    assert_eq!(after_json["compactSummary"]["provider"], "p");
+    assert_eq!(after_json["compactSummary"]["model"], "m");
+    assert_eq!(after_json["reportSummary"]["provider"], "p");
+    assert_eq!(after_json["reportSummary"]["model"], "m");
+
+    // 指向不存在的模型应返回 422。
+    let mut invalid = after_json;
+    invalid.as_object_mut().expect("obj").remove("quickConnect");
+    invalid["revision"] = serde_json::json!(rev_after);
+    invalid["compactSummary"] =
+        serde_json::json!({"provider": "p", "model": "missing", "variant": null});
+    let rejected = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/models/settings?token={token}"),
+            &serde_json::to_string(&invalid).expect("json"),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&rejected), 422, "非法 compactSummary 应返回 422");
+    service.shutdown();
+}
+
+#[tokio::test]
 async fn fetch_unsupported_transport_is_422() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;

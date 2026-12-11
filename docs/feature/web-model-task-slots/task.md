@@ -39,7 +39,7 @@
 - [x] `assets/i18n_dict.js`：补充 `Compact`、`Report` 及 `Default model (...)` / 清理 toast 的简体中文翻译。
 
 ### 5. 测试与校验
-- [ ] 补充/更新 `src/config/ai/tests.rs`、`src/settings/service/tests.rs`（或 `models` 测试）、`src/app/state/lx/chat` 与调用方单元测试，覆盖新槽位与 `dedicated -> default -> session` 回退顺序。
-- [ ] 运行 `cargo test --test web_assets` 验证 `web.html` 与 JS 全局脚本及 DOM ID。
-- [ ] 运行受影响模块的 `cargo test`。
-- [ ] 运行 `cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings`。
+- [x] 补充/更新 `src/config/ai/tests.rs`、`src/settings/service/models/tests.rs`、`src/settings/service/tests/page.rs`、`src/app/state/lx/chat/tests.rs`、`src/chat/agent/exec/tests/cli_tests.rs`，覆盖新槽位与 `dedicated -> default -> session` 回退顺序。
+- [x] 运行 `cargo test --test web_assets` 验证 `web.html` 与 JS 全局脚本及 DOM ID。
+- [x] 运行受影响模块的 `cargo test`。
+- [x] 运行 `cargo fmt --check` 与 `cargo clippy --all-targets -- -D warnings`。

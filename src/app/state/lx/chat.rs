@@ -160,16 +160,17 @@ impl ModelsSnapshot {
         dedicated: Option<ModelSelection>,
         session_fallback: Option<&ModelSelection>,
     ) -> Option<FrozenModel> {
-        for candidate in [
+        for selection in [
             dedicated,
             self.default_selection(),
             self.validated_selection(session_fallback),
-        ] {
-            if let Some(selection) = candidate {
-                let normalized = self.normalize_selection(selection);
-                if let Some(frozen) = FrozenModel::resolve(self, &normalized) {
-                    return Some(frozen);
-                }
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let normalized = self.normalize_selection(selection);
+            if let Some(frozen) = FrozenModel::resolve(self, &normalized) {
+                return Some(frozen);
             }
         }
         None
