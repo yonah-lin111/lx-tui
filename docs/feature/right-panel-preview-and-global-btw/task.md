@@ -21,13 +21,13 @@
   - 修改 `src/db/external_agents.rs`
   - 修改 `src/db/chat/btw.rs`（或新建外部 BTW 持久化子模块）
 - **关键改动**：
-  - [ ] 在 `src/db/mod.rs` 将 `SCHEMA_VERSION` 从 `50` 推进至 `51`，注册 `pub mod preview;` 并新增 `DbError::PreviewAlreadyLocked`。
-  - [ ] 在 `MIGRATION_V51` 创建 `agent_preview_item` 表及索引 `idx_agent_preview_session_order`。
-  - [ ] 核实 `agent_btw_thread` 外键约束：无外键阻塞则新增 `target_kind` / `target_session_id` / `workspace_key` / `context_origin` 列及索引；若存在 `chat_session` 外键则新建 `external_btw_thread` 表，避免整表重建。
-  - [ ] 实现 `db::preview::{insert_pending, lock_submitted, mark_cancelled, list_by_session, recover_stale_pending}`，其中 `lock_submitted` 必须带 `WHERE call_id = ? AND status = 'pending'` 防重入锁死。
-  - [ ] 在 `src/db/external_agents.rs` 新增 `read_opencode_messages_at` 与 `read_antigravity_summary_at` 只读查询（强制 `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX` + `200ms` 超时）。
+  - [x] 在 `src/db/mod.rs` 将 `SCHEMA_VERSION` 从 `50` 推进至 `51`，注册 `pub mod preview;` 并新增 `DbError::PreviewAlreadyLocked`。
+  - [x] 在 `MIGRATION_V51` 创建 `agent_preview_item` 表及索引 `idx_agent_preview_session_order`。
+  - [x] 核实 `agent_btw_thread` 外键约束：无外键阻塞则新增 `target_kind` / `target_session_id` / `workspace_key` / `context_origin` 列及索引；若存在 `chat_session` 外键则新建 `external_btw_thread` 表，避免整表重建。
+  - [x] 实现 `db::preview::{insert_pending, lock_submitted, mark_cancelled, list_by_session, recover_stale_pending}`，其中 `lock_submitted` 必须带 `WHERE call_id = ? AND status = 'pending'` 防重入锁死。
+  - [x] 在 `src/db/external_agents.rs` 新增 `read_opencode_messages_at` 与 `read_antigravity_summary_at` 只读查询（强制 `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX` + `200ms` 超时）。
 - **单测与验收**：
-  - [ ] 覆盖 v50 → v51 升级、`lock_submitted` 二次调用拒绝、`recover_stale_pending` 批量转 `cancelled`。
+  - [x] 覆盖 v50 → v51 升级、`lock_submitted` 二次调用拒绝、`recover_stale_pending` 批量转 `cancelled`。
   - 验收命令：`rtk cargo test db::preview`、`rtk cargo test db::migration`
 
 ---
