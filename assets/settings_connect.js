@@ -81,7 +81,7 @@ async function refreshQuickConnectState(targetIds) {
   // 指向已断开/已禁用预设的默认与标题选择立即清空，下次保存不再 422。
   const presetIds = new Set(latest.map((preset) => preset.id));
   const usable = new Set(latest.filter((preset) => preset.connected && preset.enabled).map((preset) => preset.id));
-  for (const key of ['defaultModel', 'titleSummary', 'recapSummary']) {
+  for (const key of ['defaultModel', 'titleSummary', 'recapSummary', 'compactSummary', 'reportSummary']) {
     const selection = modelsDraft[key];
     if (selection && presetIds.has(selection.provider) && !usable.has(selection.provider)) {
       modelsDraft[key] = null;
@@ -631,18 +631,19 @@ function initProviderFields() {
     const provider = currentProvider();
     if (!provider) { return; }
     provider.enabled = event.target.checked;
-    // 关掉默认模型或标题模型所属 provider 时清空对应选择，避免后端校验 422。
+    // 关掉默认模型或任务模型所属 provider 时清空对应选择，避免后端校验 422。
     if (!provider.enabled && modelsDraft.defaultModel && modelsDraft.defaultModel.provider === provider.id) {
       modelsDraft.defaultModel = null;
       showToast(t('Default model cleared (its provider was turned off)'), 'info');
     }
-    if (!provider.enabled && modelsDraft.titleSummary && modelsDraft.titleSummary.provider === provider.id) {
-      modelsDraft.titleSummary = null;
-      showToast(t('Title model cleared (its provider was turned off)'), 'info');
-    }
-    if (!provider.enabled && modelsDraft.recapSummary && modelsDraft.recapSummary.provider === provider.id) {
-      modelsDraft.recapSummary = null;
-      showToast(t('Recap model cleared (its provider was turned off)'), 'info');
+    if (!provider.enabled) {
+      for (const slot of TASK_MODEL_SLOTS) {
+        const sel = modelsDraft[slot.draftKey];
+        if (sel && sel.provider === provider.id) {
+          modelsDraft[slot.draftKey] = null;
+          showToast(t(slot.disabledText), 'info');
+        }
+      }
     }
     markModelsDirty();
     renderProviders();

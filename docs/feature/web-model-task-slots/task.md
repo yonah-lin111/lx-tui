@@ -28,15 +28,15 @@
 - [x] `src/cli/session/ops.rs`：CLI `session compact` 在未传 `--model` 时按 `compactSummary -> defaultModel -> session_model -> first_available` 解析。
 
 ### 4. Web 前端（`assets/`）
-- [ ] `assets/web.html`：在 `#view-model` 新增 `Compact`（`#compact-model-host`）与 `Report`（`#report-model-host`）两个 `<fieldset>`。
-- [ ] `assets/settings_models.js`：
+- [x] `assets/web.html`：在 `#view-model` 新增 `Compact`（`#compact-model-host`）与 `Report`（`#report-model-host`）两个 `<fieldset>`。
+- [x] `assets/settings_models.js`：
   - 抽取 `TASK_MODEL_SLOTS` 与 `taskDefaultOptionLabel()`。
   - 更新 `isModelSettingsDirty()`、`snapshotToDraft()`、`deleteProvider()`、`renderDefaultModel()`、`buildPayload()`、`initModelsView()`。
   - `defaultModel` `onChange` 时触发 `renderDefaultModel()` 实时刷新 4 个任务槽位的 `Default model (...)` 文案。
   - 确认语言切换后也会刷新动态默认项文案。
-- [ ] `assets/settings_models_card.js`：`removeModel()` 清理 `compactSummary`、`reportSummary`。
-- [ ] `assets/settings_connect.js`：Quick Connect 刷新与禁用自定义供应商时清理 `compactSummary`、`reportSummary`。
-- [ ] `assets/i18n_dict.js`：补充 `Compact`、`Report` 及 `Default model (...)` / 清理 toast 的简体中文翻译。
+- [x] `assets/settings_models_card.js`：`removeModel()` 清理 `compactSummary`、`reportSummary`。
+- [x] `assets/settings_connect.js`：Quick Connect 刷新与禁用自定义供应商时清理 `compactSummary`、`reportSummary`。
+- [x] `assets/i18n_dict.js`：补充 `Compact`、`Report` 及 `Default model (...)` / 清理 toast 的简体中文翻译。
 
 ### 5. 测试与校验
 - [ ] 补充/更新 `src/config/ai/tests.rs`、`src/settings/service/tests.rs`（或 `models` 测试）、`src/app/state/lx/chat` 与调用方单元测试，覆盖新槽位与 `dedicated -> default -> session` 回退顺序。

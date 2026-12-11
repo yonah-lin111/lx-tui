@@ -48,6 +48,56 @@ function isProviderDirty(provider) {
   return JSON.stringify(provider) !== JSON.stringify(base);
 }
 
+const TASK_MODEL_SLOTS = [
+  {
+    draftKey: 'titleSummary',
+    selectKey: 'titleModel',
+    hostId: 'title-model-host',
+    label: 'Title model',
+    clearedText: 'Title model cleared',
+    renamedText: 'Title model cleared (its model was renamed or removed)',
+    disabledText: 'Title model cleared (its provider was turned off)'
+  },
+  {
+    draftKey: 'recapSummary',
+    selectKey: 'recapModel',
+    hostId: 'recap-model-host',
+    label: 'Recap model',
+    clearedText: 'Recap model cleared',
+    renamedText: 'Recap model cleared (its model was renamed or removed)',
+    disabledText: 'Recap model cleared (its provider was turned off)'
+  },
+  {
+    draftKey: 'compactSummary',
+    selectKey: 'compactModel',
+    hostId: 'compact-model-host',
+    label: 'Compact model',
+    clearedText: 'Compact model cleared',
+    renamedText: 'Compact model cleared (its model was renamed or removed)',
+    disabledText: 'Compact model cleared (its provider was turned off)'
+  },
+  {
+    draftKey: 'reportSummary',
+    selectKey: 'reportModel',
+    hostId: 'report-model-host',
+    label: 'Report model',
+    clearedText: 'Report model cleared',
+    renamedText: 'Report model cleared (its model was renamed or removed)',
+    disabledText: 'Report model cleared (its provider was turned off)'
+  }
+];
+
+function taskDefaultOptionLabel(modelOptions) {
+  const selection = modelsDraft && modelsDraft.defaultModel;
+  if (!selection) {
+    return t('Default model (not set)');
+  }
+  const key = selection.provider + '\u0000' + selection.model;
+  const matched = modelOptions.find((option) => option.value === key);
+  const display = matched ? matched.label : (selection.provider + ' / ' + selection.model);
+  return tf('Default model ({model})', {model: display});
+}
+
 function isModelSettingsDirty() {
   if (!modelsDraft || !modelsBaseline) { return false; }
   return JSON.stringify({
@@ -55,12 +105,16 @@ function isModelSettingsDirty() {
     titleSummary: modelsDraft.titleSummary,
     recapEnabled: modelsDraft.recapEnabled,
     recapSummary: modelsDraft.recapSummary,
+    compactSummary: modelsDraft.compactSummary,
+    reportSummary: modelsDraft.reportSummary,
     titleLanguage: modelsDraft.titleLanguage
   }) !== JSON.stringify({
     defaultModel: modelsBaseline.defaultModel,
     titleSummary: modelsBaseline.titleSummary,
     recapEnabled: modelsBaseline.recapEnabled,
     recapSummary: modelsBaseline.recapSummary,
+    compactSummary: modelsBaseline.compactSummary,
+    reportSummary: modelsBaseline.reportSummary,
     titleLanguage: modelsBaseline.titleLanguage
   });
 }
@@ -195,6 +249,8 @@ function snapshotToDraft(snapshot) {
     titleSummary: snapshot.titleSummary || null,
     recapEnabled: snapshot.recapEnabled !== false,
     recapSummary: snapshot.recapSummary || null,
+    compactSummary: snapshot.compactSummary || null,
+    reportSummary: snapshot.reportSummary || null,
     titleLanguage: snapshot.titleLanguage || 'auto',
     providers: (snapshot.providers || []).map((provider) => ({
       key: provider.key,
@@ -338,13 +394,12 @@ function deleteProvider() {
     modelsDraft.defaultModel = null;
     showToast(t('Default model cleared'), 'info');
   }
-  if (modelsDraft.titleSummary && modelsDraft.titleSummary.provider === provider.id) {
-    modelsDraft.titleSummary = null;
-    showToast(t('Title model cleared'), 'info');
-  }
-  if (modelsDraft.recapSummary && modelsDraft.recapSummary.provider === provider.id) {
-    modelsDraft.recapSummary = null;
-    showToast(t('Recap model cleared'), 'info');
+  for (const slot of TASK_MODEL_SLOTS) {
+    const sel = modelsDraft[slot.draftKey];
+    if (sel && sel.provider === provider.id) {
+      modelsDraft[slot.draftKey] = null;
+      showToast(t(slot.clearedText), 'info');
+    }
   }
   selectedProviderKey = null;
   markModelsDirty();
@@ -354,33 +409,30 @@ function deleteProvider() {
 function renderDefaultModel() {
   if (!modelsDraft) { return; }
   // Custom 与快捷连接共用同一份选项；快捷连接附 `(Quick Connect)` 标识。
-  const options = [{value: '', label: t('(none)')}].concat(defaultModelOptions());
+  const modelOptions = defaultModelOptions();
+  const defaultOptions = [{value: '', label: t('(none)')}].concat(modelOptions);
   let value = modelsDraft.defaultModel ? modelsDraft.defaultModel.provider + '\u0000' + modelsDraft.defaultModel.model : '';
-  if (value && !options.some((option) => option.value === value)) {
+  if (value && !defaultOptions.some((option) => option.value === value)) {
     modelsDraft.defaultModel = null;
     value = '';
     showToast(t('Default model cleared (its model was renamed or removed)'), 'info');
   }
   if (modelSelects.defaultModel) {
-    modelSelects.defaultModel.setOptions(options, value);
+    modelSelects.defaultModel.setOptions(defaultOptions, value);
   }
-  let titleValue = modelsDraft.titleSummary ? modelsDraft.titleSummary.provider + '\u0000' + modelsDraft.titleSummary.model : '';
-  if (titleValue && !options.some((option) => option.value === titleValue)) {
-    modelsDraft.titleSummary = null;
-    titleValue = '';
-    showToast(t('Title model cleared (its model was renamed or removed)'), 'info');
-  }
-  if (modelSelects.titleModel) {
-    modelSelects.titleModel.setOptions(options, titleValue);
-  }
-  let recapValue = modelsDraft.recapSummary ? modelsDraft.recapSummary.provider + '\u0000' + modelsDraft.recapSummary.model : '';
-  if (recapValue && !options.some((option) => option.value === recapValue)) {
-    modelsDraft.recapSummary = null;
-    recapValue = '';
-    showToast(t('Recap model cleared (its model was renamed or removed)'), 'info');
-  }
-  if (modelSelects.recapModel) {
-    modelSelects.recapModel.setOptions(options, recapValue);
+  // 任务槽位未配置时动态显示当前 Default model，持久化仍保持 null。
+  const taskOptions = [{value: '', label: taskDefaultOptionLabel(modelOptions)}].concat(modelOptions);
+  for (const slot of TASK_MODEL_SLOTS) {
+    const selection = modelsDraft[slot.draftKey];
+    let slotValue = selection ? selection.provider + '\u0000' + selection.model : '';
+    if (slotValue && !taskOptions.some((option) => option.value === slotValue)) {
+      modelsDraft[slot.draftKey] = null;
+      slotValue = '';
+      showToast(t(slot.renamedText), 'info');
+    }
+    if (modelSelects[slot.selectKey]) {
+      modelSelects[slot.selectKey].setOptions(taskOptions, slotValue);
+    }
   }
   const recapToggle = document.getElementById('recap-enabled');
   if (recapToggle) {
@@ -453,6 +505,8 @@ function buildPayload() {
   const defaultModel = resolveDraftSelection(modelsDraft.defaultModel);
   const titleSummary = resolveDraftSelection(modelsDraft.titleSummary);
   const recapSummary = resolveDraftSelection(modelsDraft.recapSummary);
+  const compactSummary = resolveDraftSelection(modelsDraft.compactSummary);
+  const reportSummary = resolveDraftSelection(modelsDraft.reportSummary);
   return {
     providers: providers,
     enabledProviders: enabledProviders,
@@ -460,6 +514,8 @@ function buildPayload() {
     titleSummary: titleSummary,
     recapEnabled: modelsDraft.recapEnabled !== false,
     recapSummary: recapSummary,
+    compactSummary: compactSummary,
+    reportSummary: reportSummary,
     titleLanguage: modelsDraft.titleLanguage || 'auto',
     streamIdleTimeoutMs: modelsDraft.streamIdleTimeoutMs,
     revision: modelsDraft.revision
@@ -557,54 +613,37 @@ function initModelsView() {
       if (!modelsDraft) { return; }
       if (!value) {
         modelsDraft.defaultModel = null;
-        markModelsDirty();
-        return;
+      } else {
+        const parts = value.split('\u0000');
+        modelsDraft.defaultModel = {provider: parts[0], model: parts[1], variant: null};
       }
-      const parts = value.split('\u0000');
-      modelsDraft.defaultModel = {provider: parts[0], model: parts[1], variant: null};
+      renderDefaultModel();
       markModelsDirty();
     }
   });
-  modelSelects.titleModel = createSelect(document.getElementById('title-model-host'), {
-    ariaLabel: t('Title model'),
-    placeholder: t('(none)'),
-    value: '',
-    options: [{value: '', label: t('(none)')}],
-    searchable: true,
-    searchPlaceholder: t('Filter models…'),
-    emptyText: t('No matching models'),
-    onChange: (value) => {
-      if (!modelsDraft) { return; }
-      if (!value) {
-        modelsDraft.titleSummary = null;
+  for (const slot of TASK_MODEL_SLOTS) {
+    const defaultLabel = t('Default model (not set)');
+    modelSelects[slot.selectKey] = createSelect(document.getElementById(slot.hostId), {
+      ariaLabel: t(slot.label),
+      placeholder: defaultLabel,
+      value: '',
+      options: [{value: '', label: defaultLabel}],
+      searchable: true,
+      searchPlaceholder: t('Filter models…'),
+      emptyText: t('No matching models'),
+      onChange: (value) => {
+        if (!modelsDraft) { return; }
+        if (!value) {
+          modelsDraft[slot.draftKey] = null;
+          markModelsDirty();
+          return;
+        }
+        const parts = value.split('\u0000');
+        modelsDraft[slot.draftKey] = {provider: parts[0], model: parts[1], variant: null};
         markModelsDirty();
-        return;
       }
-      const parts = value.split('\u0000');
-      modelsDraft.titleSummary = {provider: parts[0], model: parts[1], variant: null};
-      markModelsDirty();
-    }
-  });
-  modelSelects.recapModel = createSelect(document.getElementById('recap-model-host'), {
-    ariaLabel: t('Recap model'),
-    placeholder: t('(none)'),
-    value: '',
-    options: [{value: '', label: t('(none)')}],
-    searchable: true,
-    searchPlaceholder: t('Filter models…'),
-    emptyText: t('No matching models'),
-    onChange: (value) => {
-      if (!modelsDraft) { return; }
-      if (!value) {
-        modelsDraft.recapSummary = null;
-        markModelsDirty();
-        return;
-      }
-      const parts = value.split('\u0000');
-      modelsDraft.recapSummary = {provider: parts[0], model: parts[1], variant: null};
-      markModelsDirty();
-    }
-  });
+    });
+  }
   const recapToggle = document.getElementById('recap-enabled');
   if (recapToggle) {
     recapToggle.onchange = () => {
@@ -627,11 +666,10 @@ function initModelsView() {
 
 function refreshModelI18n() {
   if (modelSelects.provType) { modelSelects.provType.setAriaLabel(t('Provider transport type')); }
-  for (const [sel, labelKey] of [
-    [modelSelects.defaultModel, 'Default model'],
-    [modelSelects.titleModel, 'Title model'],
-    [modelSelects.recapModel, 'Recap model']
-  ]) {
+  const modelSelectMeta = [[modelSelects.defaultModel, 'Default model']].concat(
+    TASK_MODEL_SLOTS.map((slot) => [modelSelects[slot.selectKey], slot.label])
+  );
+  for (const [sel, labelKey] of modelSelectMeta) {
     if (!sel) { continue; }
     sel.setAriaLabel(t(labelKey));
     sel.setSearchPlaceholder(t('Filter models…'));
@@ -646,9 +684,11 @@ function refreshModelI18n() {
   }
   if (!modelsDraft) {
     const emptyOpt = [{value: '', label: t('(none)')}];
+    const taskEmptyOpt = [{value: '', label: t('Default model (not set)')}];
     if (modelSelects.defaultModel) { modelSelects.defaultModel.setOptions(emptyOpt, ''); }
-    if (modelSelects.titleModel) { modelSelects.titleModel.setOptions(emptyOpt, ''); }
-    if (modelSelects.recapModel) { modelSelects.recapModel.setOptions(emptyOpt, ''); }
+    for (const slot of TASK_MODEL_SLOTS) {
+      if (modelSelects[slot.selectKey]) { modelSelects[slot.selectKey].setOptions(taskEmptyOpt, ''); }
+    }
     if (modelsLoadError !== null) {
       updateModelsStatus();
     } else {
