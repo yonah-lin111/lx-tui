@@ -1,6 +1,6 @@
 # Task Plan: Daemon 缺陷修复、lx `/move` 路径树样式与左侧失效工作区删除简化
 
-> **状态**：待用户审核确认后执行（当前仅完成调研与设计文档编写，未修改源码）。
+> **状态**：全部任务已完成并通过定向测试、`cargo fmt` 与 `cargo clippy --all-targets -- -D warnings` 校验。
 
 ---
 
@@ -118,3 +118,27 @@
    - `rtk cargo test workspace_history`
    - `rtk cargo test --test lx_daemon_sync_and_resume_verify`
 4. 检查 `docs/standards/tui-design-requirements.md`（若左侧失效工作区删除或 `/move` 样式在规范中有对应段落，保持文档一致）。
+
+---
+
+## Phase 5：补充需求（Todo v50 外键级联与格式化工作区删除弹窗）
+
+### Task 5.1：SQLite v50 迁移（`todo.workspace_id` 外键级联 + 孤儿 Todo 迁入全局）
+- **目标文件**：`src/db/mod.rs`、`src/db/migration.rs`、`src/db/migration/v50_todo_workspace_fk.rs`、`src/db/migration/v49_session_favorites.rs`、`src/db/todo.rs`、`src/db/workspace_active.rs`、`src/db/service/workspace.rs`
+- **关键改动**：
+  - `SCHEMA_VERSION` 推进至 `50`，整表重建 `todo` 增加 `workspace_id TEXT REFERENCES workspace(external_id) ON DELETE CASCADE` 与 `idx_todo_workspace_id` 索引。
+  - 保留全局 Todo（`workspace_id = NULL`），孤儿工作区 Todo 迁入全局并按日期重排 `position`。
+  - `save_todo` / `restore_todos` 写入工作区 Todo 时经 `ensure_workspace_id_in_tx` 解析并绑定 `workspace_id`；删除工作区后同步 `self.load_todos(state)`。
+- **状态**：已完成并提交（`f86dc2a0`），补充 `workspace_delete_preview` 聚合单测。
+
+### Task 5.2：工作区删除预览统计与单击直开格式化确认弹窗
+- **目标文件**：`src/db/workspace.rs`、`src/db/service/workspace.rs`、`src/app/effects.rs`、`src/app/overlay/mod.rs`、`src/app/update/menu/mod.rs`、`src/app/update/dialog.rs`、`src/event/overlay/mod.rs`、`src/ui/overlay/dialog.rs`、`src/ui/text/workspace.rs` 及对应测试文件
+- **关键改动**：
+  - 移除 `ConfirmClose.input`、`CONFIRM_DELETE_PHRASE` 与 `"confirm delete"` 口令输入；正常存在工作区在 History 右键点击 `Delete` 1 次即打开确认弹窗并派发 `Effect::LoadWorkspaceDeletePreview`。
+  - 弹窗渲染 `Workspaces (N)` 树形列表 + `Data to be deleted`（`Sessions` / `Prompts` / `Todos` 等宽对齐表）+ `[ ↵ delete ]` / `[ esc cancel ]` 按钮，点击或回车直接删除。
+- **状态**：已完成并提交（`a67c49c3`）。
+
+### Task 5.3：模态遮罩层实机验收与回退
+- **目标文件**：`src/ui/widgets/modal.rs`、`src/ui/widgets/modal/tests.rs`
+- **结论**：经实机透明终端验收后恢复原版 `dim_background`（仅 `Modifier::DIM`），已提交（`9091d03d`）。
+

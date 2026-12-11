@@ -337,4 +337,65 @@ mod tests {
         assert!(after_ids.contains(&"t-global2".to_string()));
         assert!(!after_ids.contains(&"t-ws2".to_string()));
     }
+
+    #[test]
+    fn workspace_delete_preview_aggregates_sessions_prompts_and_todos_without_global() {
+        let db = Database::open_in_memory().expect("open");
+        let ws = Path::new("/tmp/lx-preview-main");
+        let wt = Path::new("/tmp/lx-preview-wt");
+        db.record_workspace_open(ws, "main").expect("ws");
+        db.record_workspace_open(wt, "wt").expect("wt");
+
+        // 创建主会话（native）、子代理会话（subagent，不计入）、文件夹、提示词、工作区 Todo 与全局 Todo。
+        let ws_id = db.workspace_external_id(ws).expect("ws_id").expect("some");
+        let wt_id = db.workspace_external_id(wt).expect("wt_id").expect("some");
+        db.conn
+            .execute_batch(&format!(
+                r#"
+                INSERT INTO agent_session
+                    (external_id, workspace_id, source, title, first_user_message, status, archived, created_at_ms, updated_at_ms, last_message_at_ms)
+                VALUES
+                    ('s-1', '{ws_id}', 'native', 'Main', 'hi', 'active', 0, 100, 100, 100),
+                    ('s-sub', '{ws_id}', 'subagent', 'Sub', 'sub', 'active', 0, 100, 100, 100),
+                    ('s-2', '{wt_id}', 'native', 'Wt', 'hi wt', 'active', 0, 100, 100, 100);
+                "#
+            ))
+            .expect("seed sessions");
+        let folder_id = db.create_folder(ws, None, "FolderA").expect("folder");
+        let _ = db
+            .create_prompt(
+                ws,
+                Some(folder_id),
+                "PromptA",
+                &[("Page 1".to_string(), "body".to_string())],
+            )
+            .expect("prompt");
+        let mut ws_todo = TodoRecord::new_on(
+            "2026-12-11",
+            "ws todo",
+            TodoStatus::Todo,
+            TodoPriority::P2,
+            0,
+        )
+        .with_workspace_key("/tmp/lx-preview-main");
+        ws_todo.id = "t-prev-ws".into();
+        db.save_todo(&ws_todo).expect("ws todo");
+        let mut global_todo = TodoRecord::new_on(
+            "2026-12-11",
+            "global todo",
+            TodoStatus::Todo,
+            TodoPriority::P2,
+            0,
+        );
+        global_todo.id = "t-prev-global".into();
+        db.save_todo(&global_todo).expect("global todo");
+
+        let preview = db
+            .workspace_delete_preview(&[ws.to_path_buf(), wt.to_path_buf()])
+            .expect("preview");
+        assert_eq!(preview.sessions, 2);
+        assert_eq!(preview.prompt_items, 1);
+        assert_eq!(preview.prompt_folders, 1);
+        assert_eq!(preview.todos, 1, "不得计入全局 Todo");
+    }
 }

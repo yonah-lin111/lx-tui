@@ -493,3 +493,18 @@ CLI / TUI 启动
   - `cargo test slash_move`
   - `cargo test workspace_history`
   - `cargo test --test lx_daemon_sync_and_resume_verify`
+
+---
+
+## 6. 补充需求设计（Phase 5：Todo 外键级联 v50 与格式化工作区删除确认弹窗）
+
+### 6.1 补充决策记录（Grill-Me）
+
+| 决策项 | 已确认结论 |
+| :--- | :--- |
+| **Todo 外键级联** | 推进 `SCHEMA_VERSION` 至 **v50**：重建 `todo` 表新增 `workspace_id TEXT REFERENCES workspace(external_id) ON DELETE CASCADE`，全局 Todo（`workspace_key = ''`）对应 `workspace_id = NULL`，工作区 Todo 写入时通过 `ensure_workspace_id_in_tx` 对齐 `workspace_prompt` 绑定外键；删除工作区后同步 `load_todos(state)`。 |
+| **孤儿 Todo 迁移** | v49 → v50 重建 `todo` 表时，老库中 `workspace_key` 非空但在 `workspace` 表中已无匹配行的孤儿 Todo 迁入全局作用域（`workspace_key = ''`, `workspace_id = NULL`）并按 `entry_date` 重排全局 `position`，保障外键完整性且不静默丢失历史待办。 |
+| **正常存在工作区删除流** | History 列表右键点击 `Delete` **1 次点击直接打开删除确认弹窗**（去除菜单内重复行内确认与弹窗内 `"confirm delete"` 口令输入），点击 `[ ↵ delete ]` 或按 `Enter` 直接执行删除；已失效路径仍维持菜单行内 2 击直删 + 全局 Toast。 |
+| **弹窗格式化布局与数据预览** | 新增 `Database::workspace_delete_preview` 与 `Effect::LoadWorkspaceDeletePreview`，打开弹窗同帧聚合目标工作区（含级联 linked worktree）下的 `Sessions`（主会话 `source = 'native'`）、`Prompts`（条目 + 文件夹）与 `Todos`（外键绑定数，不含全局）。弹窗采用两段式格式化排版：`Workspaces (N)` 树形可滚动列表 + `Data to be deleted` 等宽对齐统计表 + `[ ↵ delete ]` / `[ esc cancel ]` 按钮。 |
+| **模态遮罩层** | 实机透明终端验收后，恢复 `src/ui/widgets/modal.rs` 原版 `dim_background`（仅叠加 `Modifier::DIM`，保持原生透明背景与壁纸透出）。 |
+
