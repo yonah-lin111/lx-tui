@@ -373,8 +373,7 @@ fn confirm_delete_button_is_always_danger_active() {
         BUTTON_GAP,
         shell.inner.height.saturating_sub(1),
     );
-    let mut terminal =
-        Terminal::new(TestBackend::new(80, 24)).expect("test backend is infallible");
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("test backend is infallible");
     terminal
         .draw(|frame| {
             crate::ui::overlay::render(frame, frame.area(), &state);
@@ -429,7 +428,10 @@ fn confirm_delete_workspace_lists_target_worktrees_and_formatted_data_summary() 
         lines[list.y as usize + 1]
     );
     assert!(joined.contains("Data to be deleted"), "{joined}");
-    assert!(joined.contains("Sessions") && joined.contains("14"), "{joined}");
+    assert!(
+        joined.contains("Sessions") && joined.contains("14"),
+        "{joined}"
+    );
     assert!(
         joined.contains("Prompts") && joined.contains("8 items · 2 folders"),
         "{joined}"

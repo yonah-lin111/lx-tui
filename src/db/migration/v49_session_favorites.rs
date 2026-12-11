@@ -43,7 +43,7 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("user_version");
         assert_eq!(version, SCHEMA_VERSION);
-        assert!(SCHEMA_VERSION >= 49);
+        const { assert!(SCHEMA_VERSION >= 49) };
 
         // 模拟停留在 v48 的旧库重新跑 migrate_v49：幂等且不破坏已有会话数据。
         db.conn

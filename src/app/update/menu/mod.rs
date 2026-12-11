@@ -443,15 +443,16 @@ fn can_direct_delete_missing_workspace(state: &AppState, entry_index: usize) -> 
 /// - 再次触发（或无需确认的命令首次触发）时关闭菜单并立即执行动作。
 pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
     let needs_inline_confirm = match state.overlay.as_ref() {
-        Some(Overlay::Menu(menu)) => match (menu.commands.get(menu.selected).copied(), &menu.target)
-        {
-            (
-                Some(MenuCommand::DeleteWorkspaceHistory),
-                OverlayTarget::WorkspaceHistory(entry_index),
-            ) => !menu.confirming && can_direct_delete_missing_workspace(state, *entry_index),
-            (Some(command), _) => command.requires_confirm() && !menu.confirming,
-            _ => false,
-        },
+        Some(Overlay::Menu(menu)) => {
+            match (menu.commands.get(menu.selected).copied(), &menu.target) {
+                (
+                    Some(MenuCommand::DeleteWorkspaceHistory),
+                    OverlayTarget::WorkspaceHistory(entry_index),
+                ) => !menu.confirming && can_direct_delete_missing_workspace(state, *entry_index),
+                (Some(command), _) => command.requires_confirm() && !menu.confirming,
+                _ => false,
+            }
+        }
         _ => false,
     };
     if needs_inline_confirm {

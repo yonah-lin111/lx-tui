@@ -6,12 +6,16 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use ratatui::widgets::{Block, Paragraph};
 
 use crate::ui::widgets::clear;
 use crate::ui::{style, text};
+
+/// 模态遮罩层前景与深炭灰背景色：压暗底层内容并剥离 `BOLD`/`REVERSED`，突出前景弹窗。
+pub const MODAL_BACKDROP_FG: Color = Color::Indexed(240);
+pub const MODAL_BACKDROP_BG: Color = Color::Indexed(233);
 
 /// 模态几何：整体区域与内容区。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,13 +24,19 @@ pub struct ModalShell {
     pub inner: Rect,
 }
 
-/// 将底层区域所有单元格压暗（对齐 herdr `dim_background`）。
+/// 将底层区域所有单元格压暗（叠加深炭灰遮罩底色、暗灰前景与 `DIM`，并去掉 `BOLD`/`REVERSED`）。
 pub fn dim_background(frame: &mut Frame<'_>, area: Rect) {
     let buf = frame.buffer_mut();
     for y in area.y..area.bottom() {
         for x in area.x..area.right() {
             if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.set_style(cell.style().add_modifier(Modifier::DIM));
+                let dimmed = cell
+                    .style()
+                    .fg(MODAL_BACKDROP_FG)
+                    .bg(MODAL_BACKDROP_BG)
+                    .add_modifier(Modifier::DIM)
+                    .remove_modifier(Modifier::BOLD | Modifier::REVERSED);
+                cell.set_style(dimmed);
             }
         }
     }

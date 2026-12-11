@@ -1,7 +1,7 @@
 use super::test_support::*;
 use super::*;
 use crate::app::effects::Effect;
-use crate::app::overlay::{ConfirmClose, MenuCommand, OverlayTarget, TextInput};
+use crate::app::overlay::{ConfirmClose, MenuCommand, OverlayTarget};
 use crate::app::state::{WorkspaceHistoryEntry, WorkspaceMode};
 use crate::db::{Database, service::Persistence};
 

@@ -80,11 +80,23 @@ fn render_draws_border_and_title() {
         "│"
     );
     assert_eq!(buffer[(shell.area.x, shell.area.y + 2)].symbol(), "│");
-    // 模态外部背景被施加 DIM 修饰符。
+    // 模态外部背景被施加深炭灰遮罩底色、暗灰前景与 DIM，并剥离 BOLD/REVERSED。
+    assert_eq!(buffer[(0, 0)].bg, MODAL_BACKDROP_BG);
+    assert_eq!(buffer[(0, 0)].fg, MODAL_BACKDROP_FG);
     assert!(
         buffer[(0, 0)]
             .modifier
             .contains(ratatui::style::Modifier::DIM)
+    );
+    assert!(
+        !buffer[(0, 0)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD)
+    );
+    assert!(
+        !buffer[(0, 0)]
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED)
     );
 }
 

@@ -52,12 +52,6 @@ fn git_meta(
     }
 }
 
-fn type_text(state: &mut AppState, text: &str) {
-    for ch in text.chars() {
-        apply_overlay_key(state, OverlayKey::Char(ch));
-    }
-}
-
 fn menu_commands(state: &AppState) -> Vec<MenuCommand> {
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("menu overlay expected");
