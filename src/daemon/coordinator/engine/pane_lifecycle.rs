@@ -6,13 +6,17 @@
 
 use std::collections::HashMap;
 
+use tokio::sync::mpsc;
+
 use crate::app::state::{AppState, RequestState};
 use crate::chat::hybrid::ExternalAgentStatus;
 use crate::daemon::coordinator::SessionCoordinator;
-use crate::event::chat::ChatStreams;
+use crate::db::service::Persistence;
+use crate::event::AppEvent;
+use crate::event::chat::{self, ChatStreams};
 use crate::tiling::PaneId;
 
-/// 判断某会话当前是否仍有后台子代理或外部代理活跃/待交付，需要保留虚拟窗格等待自动唤醒。
+/// 判断某会话当前是否仍有后台子代理、外部代理或后台 shell 活跃/待交付，需要保留虚拟窗格等待自动唤醒。
 pub(super) fn has_active_background_work(streams: &ChatStreams, session_id: &str) -> bool {
     streams
         .subagents
@@ -38,6 +42,42 @@ pub(super) fn has_active_background_work(streams: &ChatStreams, session_id: &str
             .undelivered_terminal_runs
             .values()
             .any(|s| s == session_id)
+        || streams
+            .runtimes
+            .get(session_id)
+            .is_some_and(|rt| rt.manager().running_count() > 0)
+        || streams
+            .pending_shell_reports
+            .get(session_id)
+            .is_some_and(|reports| !reports.is_empty())
+}
+
+/// 消费 `state.effects` 中的后台汇报唤醒效应（后台 shell / subagent / external），
+/// 落库、拉起自动续轮并镜像到 `SessionCoordinator`，最后再按需回收真正空闲的虚拟窗格。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drain_daemon_background_reports(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &mut Persistence,
+    ev_tx: &mpsc::UnboundedSender<AppEvent>,
+    coordinator: &SessionCoordinator,
+    session_panes: &mut HashMap<String, PaneId>,
+    steer_rxs: &mut HashMap<String, mpsc::UnboundedReceiver<super::super::SteerCommand>>,
+    root_pane: PaneId,
+) -> bool {
+    let drained = chat::apply_subagent_effects(state, streams, persistence);
+    if drained {
+        persistence.pump(state);
+        chat::pump_chat_streams(state, streams, ev_tx, persistence);
+        super::background::mirror_background_started_runs(
+            state,
+            coordinator,
+            session_panes,
+            steer_rxs,
+        );
+    }
+    cleanup_idle_virtual_panes(state, streams, coordinator, session_panes, root_pane);
+    drained
 }
 
 /// 跨全部 `Workspace` 定位并移除非根虚拟窗格（避免仅搜 `active_tab_mut()` 导致非主工作区泄漏）。

@@ -419,10 +419,15 @@ impl AgentTools {
             // 用 `exec_observed` 提前登记：等待窗口期间也能被本轮停止杀掉。
             let turn = Arc::clone(&self.turn);
             let on_spawn = move |session_id: u64| {
-                // 这里是同步回调（在 `exec` 内部、非 await 点），用 `try_lock`
-                // 避免阻塞；拿不到锁说明别的路径正持有，退化为「结果返回后登记」。
-                if let Ok(mut turn) = turn.try_lock() {
-                    turn.observe_spawned(session_id);
+                // 这里是同步回调（在 `exec` 内部、非 await 点）：优先 `try_lock`，
+                // 竞争失败时补派异步任务登记，避免漏记导致本轮取消漏杀进程。
+                if let Ok(mut guard) = turn.try_lock() {
+                    guard.observe_spawned(session_id);
+                } else {
+                    let turn = Arc::clone(&turn);
+                    tokio::spawn(async move {
+                        turn.lock().await.observe_spawned(session_id);
+                    });
                 }
             };
             return match self

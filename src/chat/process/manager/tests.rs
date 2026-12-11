@@ -278,15 +278,32 @@ async fn stdout_and_stderr_are_both_drained() {
 }
 
 #[tokio::test]
+async fn tty_false_closes_stdin_so_read_exits_immediately() {
+    let dir = TempDir::new("stdin-eof");
+    let manager = manager(&dir);
+    let result = manager
+        .exec(
+            exec("read line; echo \"eof:$?\"", 3_000),
+            &dir.path,
+            "call-eof",
+        )
+        .await
+        .expect("exec");
+    assert!(
+        result.state.is_terminal(),
+        "tty: false 必须关闭 stdin 令读输入命令立刻 EOF 退出，而非阻塞挂起：{:?}",
+        result.state
+    );
+}
+
+#[tokio::test]
 async fn stdin_write_is_delivered_verbatim_without_newline() {
     let dir = TempDir::new("stdin");
     let manager = manager(&dir);
+    let mut interactive = exec("read line; echo \"got:$line\"", 200);
+    interactive.tty = true;
     let started = manager
-        .exec(
-            exec("read line; echo \"got:$line\"", 200),
-            &dir.path,
-            "call-1",
-        )
+        .exec(interactive, &dir.path, "call-1")
         .await
         .expect("exec");
     assert_eq!(started.state, ProcessState::Running, "等待输入");

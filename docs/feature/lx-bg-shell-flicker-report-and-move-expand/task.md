@@ -70,31 +70,31 @@
 ## Phase 3：Bug 2 —— 修复主 Agent 等待 Shell 汇报不返回
 
 ### 3.1 先补复现测试
-- [ ] 在 `src/daemon/coordinator/engine/tests.rs` 新增复现单测：
+- [x] 在 `src/daemon/coordinator/engine/tests.rs` 新增复现单测：
   - 存在运行中后台 shell 进程或待投 `pending_shell_reports` 时，`has_active_background_work` 返回 `true` 且 `cleanup_idle_virtual_panes` 保留对应虚拟窗格；
   - 模拟后台 shell 退出生成 `PendingShellReport` 与 `Effect::DrainSubagentReports`，验证 `drain_daemon_background_reports` 消费待投汇报并启动自动回合。
-- [ ] 在 `src/chat/process/manager/tests.rs`：
+- [x] 在 `src/chat/process/manager/tests.rs`：
   - 新增 `tty_false_closes_stdin_so_read_exits_immediately` 测试（`tty: false` 下执行 `read line` 立即收到 EOF 退出而非超时挂起）；
   - 将 `stdin_write_is_delivered_verbatim_without_newline` 调整为 `tty: true`（验证交互式 PTY 写入仍按契约送达）。
 
 ### 3.2 实现 Daemon 后台汇报唤醒闭环与虚拟窗格保活
-- [ ] 修改 `src/daemon/coordinator/engine/pane_lifecycle.rs`：
+- [x] 修改 `src/daemon/coordinator/engine/pane_lifecycle.rs`：
   - `has_active_background_work` 增加 `streams.runtimes` 运行中进程与 `streams.pending_shell_reports` 非空检查；
   - 新增 `drain_daemon_background_reports` 封装 `chat::apply_subagent_effects` → `persistence.pump` → `chat::pump_chat_streams` → `mirror_background_started_runs` → `cleanup_idle_virtual_panes`。
-- [ ] 修改 `src/daemon/coordinator/engine.rs`：
+- [x] 修改 `src/daemon/coordinator/engine.rs`：
   - 将 `mirror_background_started_runs` 可见性调整为 `pub(super)`；
   - 在 `proc_rx.recv()` 分支（批量排空 `try_recv` 后）、`ChatNetEvent::Finished` 分支及 `tick` 兜底处调用 `drain_daemon_background_reports`；
   - 核对文件总行数严格 `≤ 1000`。
 
 ### 3.3 实现 `tty: false` `Stdio::null()` 与进程监管健壮性修补
-- [ ] 修改 `src/chat/process/manager/spawn.rs`：
+- [x] 修改 `src/chat/process/manager/spawn.rs`：
   - `spawn_pipe_target` 增加 `pipe_stdin: bool` 参数（`spawn_pipe` 传 `false` → `Stdio::null()`；`spawn_pty` 的 Windows 沙箱包装器分支传 `true` → `Stdio::piped()`）；
   - PTY supervisor 线程创建失败不再 `.ok()` 吞掉，改为记录错误日志、清理 `stdin_slot` 并调用 `handle.settle(ProcessState::Failed { ... })`。
-- [ ] 修改 `src/chat/agent_loop/executor.rs`：
-  - `on_spawn` 回调使用 `lock()`（`if let Ok(mut turn) = turn.lock()`）替代 `try_lock()`，消除并发锁竞争漏登记取消目标的隐患。
+- [x] 修改 `src/chat/agent_loop/executor.rs`：
+  - `on_spawn` 回调使用 `try_lock()` 失败时异步补派 `tokio::spawn` 登记，消除并发锁竞争漏登记取消目标的隐患。
 
 ### 3.4 Phase 3 定向校验
-- [ ] 运行 `cargo test --lib -- coordinator::engine chat::process` 确认全绿。
+- [x] 运行 `cargo test --lib -- coordinator::engine chat::process` 确认全绿。
 
 ---
 

@@ -15,7 +15,7 @@ use self::background::{
     handle_background_control, list_session_processes, mirror_all_tools_of_active_message,
     mirror_background_started_runs, mirror_deltas_after_state_update, sync_session_process_counts,
 };
-use self::pane_lifecycle::cleanup_idle_virtual_panes;
+use self::pane_lifecycle::{cleanup_idle_virtual_panes, drain_daemon_background_reports};
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -189,6 +189,20 @@ async fn run_engine_loop(
             proc_ev = proc_rx.recv() => {
                 if let Some(ev) = proc_ev {
                     chat::handle_process_event(&mut state, &mut streams, &persistence, ev);
+                    while let Ok(ev) = proc_rx.try_recv() {
+                        chat::handle_process_event(&mut state, &mut streams, &persistence, ev);
+                    }
+                    persistence.pump(&mut state);
+                    drain_daemon_background_reports(
+                        &mut state,
+                        &mut streams,
+                        &mut persistence,
+                        &ev_tx,
+                        &coordinator,
+                        &mut session_panes,
+                        &mut steer_rxs,
+                        root_pane,
+                    );
                 }
             }
             _ = tick.tick() => {
@@ -248,6 +262,20 @@ async fn run_engine_loop(
                     persistence.pump(&mut state);
                 }
                 chat::pump_chat_streams(&mut state, &mut streams, &ev_tx, &persistence);
+                if state.effects.iter().any(|e| {
+                    matches!(e, crate::app::effects::Effect::DrainSubagentReports { .. })
+                }) {
+                    drain_daemon_background_reports(
+                        &mut state,
+                        &mut streams,
+                        &mut persistence,
+                        &ev_tx,
+                        &coordinator,
+                        &mut session_panes,
+                        &mut steer_rxs,
+                        root_pane,
+                    );
+                }
                 // 回收连续空闲超过 `EXTERNAL_IDLE_TTL` 的外部 ACP 实例，落库 `completed` 并通知所有终端刷新。
                 let idle_before: Vec<(String, String)> = streams
                     .hybrid
@@ -615,11 +643,14 @@ fn handle_engine_event(
                     );
                     streams.finish(&key);
                     steer_rxs.remove(&key.session);
-                    cleanup_idle_virtual_panes(
+                    drain_daemon_background_reports(
                         state,
                         streams,
+                        persistence,
+                        ev_tx,
                         coordinator,
                         session_panes,
+                        steer_rxs,
                         root_pane,
                     );
                 }

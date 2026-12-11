@@ -57,7 +57,7 @@ fn register_stop_channel(
 }
 
 impl ProcessManager {
-    /// 普通管道 spawn：两路 drain + stdin 写入任务 + supervisor。
+    /// 普通管道 spawn：两路 drain + supervisor（非交互模式关闭 stdin，防止读 stdin 永久挂起）。
     pub(super) fn spawn_pipe(
         &self,
         handle: &Arc<ProcessHandle>,
@@ -67,7 +67,7 @@ impl ProcessManager {
         sandbox: Option<&SandboxSpec<'_>>,
     ) -> Result<(), ProcessError> {
         let target = spawn_command(shell, args, cwd, sandbox, None)?;
-        self.spawn_pipe_target(handle, target, cwd, OutputSource::Stdout)
+        self.spawn_pipe_target(handle, target, cwd, OutputSource::Stdout, false)
     }
 
     fn spawn_pipe_target(
@@ -76,6 +76,7 @@ impl ProcessManager {
         target: SpawnTarget,
         cwd: &Path,
         stdout_source: OutputSource,
+        pipe_stdin: bool,
     ) -> Result<(), ProcessError> {
         let mut command = tokio::process::Command::new(target.program);
         // shell 参数由 platform 决定（POSIX `-l -c` / Windows `/C`）：在 chat/ 里
@@ -83,7 +84,11 @@ impl ProcessManager {
         command
             .args(target.args)
             .current_dir(cwd)
-            .stdin(std::process::Stdio::piped())
+            .stdin(if pipe_stdin {
+                std::process::Stdio::piped()
+            } else {
+                std::process::Stdio::null()
+            })
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
@@ -135,7 +140,7 @@ impl ProcessManager {
         // 外层用管道透传 stdio，彻底避免嵌套 ConPTY 与限制令牌写 ConDrv 权限问题。
         if sandbox.is_some() && crate::platform::sandbox::PTY_USES_WRAPPER_PIPES {
             let target = spawn_command(shell, args, cwd, sandbox, Some((PTY_COLS, PTY_ROWS)))?;
-            return self.spawn_pipe_target(handle, target, cwd, OutputSource::Pty);
+            return self.spawn_pipe_target(handle, target, cwd, OutputSource::Pty, true);
         }
 
         use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -390,7 +395,8 @@ impl ProcessManager {
         let (stop_sender, mut stop_receiver) = oneshot::channel::<StopReason>();
         register_stop_channel(handle, stop_sender, None);
         let handle = Arc::clone(handle);
-        std::thread::Builder::new()
+        let handle_for_err = Arc::clone(&handle);
+        if let Err(error) = std::thread::Builder::new()
             .name(format!("lx-pty-wait-{}", handle.session_id))
             .spawn(move || {
                 let mut waiter = StopWaiter::new(&mut stop_receiver);
@@ -465,7 +471,17 @@ impl ProcessManager {
                     std::thread::sleep(Duration::from_millis(20));
                 }
             })
-            .ok();
+        {
+            tracing::error!(
+                session_id = handle_for_err.session_id,
+                %error,
+                "failed to spawn pty supervisor thread"
+            );
+            *lock(&handle_for_err.stdin_slot) = None;
+            handle_for_err.settle(ProcessState::Failed {
+                code: "supervisor_spawn_failed".to_string(),
+            });
+        }
     }
 }
 

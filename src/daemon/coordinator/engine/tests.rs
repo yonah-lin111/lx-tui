@@ -103,6 +103,35 @@ fn cleanup_idle_virtual_panes_retains_background_work_and_reclaims_across_worksp
 
     // 后台任务全部结束后，跨工作区正确回收虚拟窗格与映射，不再泄漏。
     streams.hybrid.pending_spawns.clear();
+    // 存在待投后台 shell 汇报时同样不得提前回收虚拟窗格。
+    streams
+        .pending_shell_reports
+        .entry("s-bg".into())
+        .or_default()
+        .push(crate::event::chat::PendingShellReport {
+            process_id: 7,
+            command: "cargo test".into(),
+            state: "completed".into(),
+            exit_code: Some(0),
+            duration_ms: Some(1500),
+            output: "ok".into(),
+            completed_at_ms: 2_000,
+        });
+    cleanup_idle_virtual_panes(
+        &mut state,
+        &streams,
+        &coordinator,
+        &mut session_panes,
+        root_pane,
+    );
+    assert!(
+        session_panes.contains_key("s-bg"),
+        "存在待投 pending_shell_reports 时不得回收虚拟窗格"
+    );
+    assert!(state.pane_anywhere(pane).is_some());
+
+    // 待投汇报清空后，跨工作区正确回收虚拟窗格与映射，不再泄漏。
+    streams.pending_shell_reports.clear();
     cleanup_idle_virtual_panes(
         &mut state,
         &streams,
@@ -112,6 +141,141 @@ fn cleanup_idle_virtual_panes_retains_background_work_and_reclaims_across_worksp
     );
     assert!(!session_panes.contains_key("s-bg"));
     assert!(state.pane_anywhere(pane).is_none());
+}
+
+#[tokio::test]
+async fn drain_daemon_background_reports_wakes_idle_session_with_pending_shell_report() {
+    let dir = std::env::temp_dir().join(format!(
+        "lx-daemon-shell-wake-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default()
+    ));
+    let _ = std::fs::create_dir_all(&dir);
+    let db_path = dir.join("lx.db");
+    let database = Database::open(&db_path).expect("open db");
+    let ws = dir.join("ws");
+    let _ = std::fs::create_dir_all(&ws);
+    let model = crate::db::chat::ModelSnapshot {
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        variant: None,
+    };
+    let committed = database
+        .begin_turn(&ws, None, "hello", &model)
+        .expect("begin turn");
+    database
+        .finish(
+            &ws,
+            &committed.assistant_message_id,
+            &[],
+            &crate::db::chat::TurnOutcome::Complete {
+                stop_reason: Some("stop".into()),
+            },
+            crate::db::chat::Usage::default(),
+        )
+        .expect("finish");
+    let mut persistence = Persistence::with_database(database);
+
+    let mut settings = crate::config::ai::AiSettings::empty();
+    settings.enabled_providers = vec!["openai".into()];
+    settings.providers.insert(
+        "openai".into(),
+        crate::config::ai::ProviderConfig {
+            id: "openai".into(),
+            kind: crate::config::ai::ProviderTransport::OpenaiCompatible,
+            name: "OpenAI".into(),
+            options: crate::config::ai::ProviderOptions {
+                api_key: Some("sk-test".into()),
+                base_url: "http://127.0.0.1:1/v1".into(),
+            },
+            models: std::iter::once((
+                "gpt-5".into(),
+                crate::config::ai::ModelConfig {
+                    id: "gpt-5".into(),
+                    name: "GPT-5".into(),
+                    transport: None,
+                    limit: Some(crate::config::ai::ModelLimit {
+                        context: 128_000,
+                        output: 16_384,
+                    }),
+                    modalities: None,
+                    variants: std::collections::BTreeMap::new(),
+                    variant: None,
+                    pricing: None,
+                    extra: serde_json::Map::new(),
+                },
+            ))
+            .collect(),
+            extra: serde_json::Map::new(),
+        },
+    );
+    settings.default_model = Some(crate::config::ai::ModelSelection {
+        provider: "openai".into(),
+        model: "gpt-5".into(),
+        variant: None,
+    });
+
+    let mut state = AppState::demo_lx();
+    state.models = crate::app::state::ModelsSnapshot { settings };
+    let root_pane = state.active_tab().layout.focus();
+    state.active_workspace_mut().cwd = Some(ws.clone());
+    if let Some(target) = state.pane_mut_anywhere(root_pane) {
+        target.lx.chat.session_id = Some(committed.session_id.clone());
+        target.lx.chat.request = crate::app::state::RequestState::Idle;
+        target.lx.chat.selection = Some(crate::config::ai::ModelSelection {
+            provider: "openai".into(),
+            model: "gpt-5".into(),
+            variant: None,
+        });
+    }
+
+    let mut streams = ChatStreams::default();
+    streams
+        .pending_shell_reports
+        .entry(committed.session_id.clone())
+        .or_default()
+        .push(crate::event::chat::PendingShellReport {
+            process_id: 42,
+            command: "echo done".into(),
+            state: "completed".into(),
+            exit_code: Some(0),
+            duration_ms: Some(120),
+            output: "done".into(),
+            completed_at_ms: 1_000,
+        });
+    state
+        .effects
+        .push(crate::app::effects::Effect::DrainSubagentReports { pane: root_pane });
+
+    let (ev_tx, _ev_rx) = mpsc::unbounded_channel();
+    let coordinator = SessionCoordinator::new(
+        db_path.clone(),
+        crate::daemon::bus::EventFeed::with_capacity(32),
+    );
+    let mut session_panes = HashMap::new();
+    session_panes.insert(committed.session_id.clone(), root_pane);
+    let mut steer_rxs = HashMap::new();
+
+    let drained = drain_daemon_background_reports(
+        &mut state,
+        &mut streams,
+        &mut persistence,
+        &ev_tx,
+        &coordinator,
+        &mut session_panes,
+        &mut steer_rxs,
+        root_pane,
+    );
+    assert!(drained, "后台 shell 汇报必须被 Daemon 唤醒链路消费");
+    assert!(
+        !streams
+            .pending_shell_reports
+            .contains_key(&committed.session_id),
+        "消费后待投队列应清空"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
