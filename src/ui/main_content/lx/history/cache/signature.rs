@@ -348,6 +348,7 @@ pub(super) fn shell_signature(
     )));
     hash.write_str(&shell.command);
     hash.write_str(shell.state.as_str());
+    hash.write_u8(u8::from(shell.backgrounded));
     hash.write_i64(shell.exit_code.map_or(-1, i64::from));
     hash.write_u64(shell.duration_ms.unwrap_or(u64::MAX));
     // 运行中 `!cmd` 卡片隐藏输出区（仅显示 `TASK_OPEN_GUIDE`），跳过高频变化的 output/revision。

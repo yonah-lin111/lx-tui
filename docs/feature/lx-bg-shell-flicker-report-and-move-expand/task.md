@@ -105,3 +105,24 @@
 - [x] 执行 `cargo clippy --all-targets -- -D warnings`（0 errors）；
 - [x] 执行受影响范围全套单元测试（142 passed，0 failed）；
 - [x] 更新 `design.md` 与 `task.md` 状态为已完成，并提示用户通过 `cargo run` 进行 TUI 交互与视觉确认。
+
+---
+
+## Phase 5：补充需求 1 —— 运行中 Agent/用户 Shell 卡片添加 `Ctrl+B` 后台运行快捷键说明
+
+- [x] 修改 `src/ui/text/agent.rs`：新增 `TASK_OPEN_AND_BACKGROUND_GUIDE` 与 `running_task_guide(can_background: bool)`；
+- [x] 修改 `src/ui/main_content/lx/history/tool/command.rs`：前台运行中 `exec_command` 展示 `open task panel · live output · ctrl+b background`，已转后台隐藏 `ctrl+b background`；
+- [x] 修改 `src/ui/main_content/lx/history/user_shell.rs` 与 `src/ui/main_content/lx/history/cache/signature.rs`：前台运行中 `!cmd` 展示 `ctrl+b background`、转后台后隐藏，且 `shell.backgrounded` 纳入缓存指纹；
+- [x] 补充单元测试（前台显示、后台隐藏、指纹随 `backgrounded` 变化）；
+- [x] 定向校验 `cargo test --lib -- user_shell history::tool::command history::cache` 并提交。
+
+---
+
+## Phase 6：补充需求 3 —— `You run command` 替换菱形 `◆` 图标并支持 `/rewind` 撤回
+
+- [ ] 修改 `src/ui/main_content/lx/history/user_shell.rs` 与 `src/ui/main_content/lx/history/paint/legacy.rs`：图标替换为菱形 `◆`/`◇`，接入 `/rewind` 选中背景高亮；
+- [ ] 修改 `src/app/state/lx/rewind.rs`、`src/app/effects.rs`、`src/db/service.rs`：新增 `RewindTargetKind::UserShell`、`RewindAction::DeleteUserShell`、`RewindScope::UserShell`、`Effect::DeleteUserShell`；
+- [ ] 修改 `src/app/update/chat/rewind.rs`、`src/app/update/chat/rewind_system.rs`、`src/event/chat/rewind.rs`、`src/db/chat/user_shell.rs`、`src/ui/text.rs`、`src/ui/main_content/lx/slash.rs`：打通 `/rewind` 选中、校验（仅终态可撤回）、物理删除与状态回写全链路；
+- [ ] 补充单元测试（菱形图标、`/rewind` 选中最新已完成 `You run command`、运行中不可撤回、DB 删除与 revision 递增）；
+- [ ] 定向校验 + `cargo fmt` + `cargo clippy --all-targets -- -D warnings` 并提交。
+

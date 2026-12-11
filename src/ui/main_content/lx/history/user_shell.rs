@@ -67,7 +67,7 @@ fn param_section(shell: &UserShellView, folded: bool) -> Section {
     )]];
     if shell.is_running() {
         lines.push(vec![Segment::new(
-            text::agent::TASK_OPEN_GUIDE,
+            text::agent::running_task_guide(shell.is_foreground_running()),
             output_style(false),
         )]);
     }
@@ -344,6 +344,33 @@ mod tests {
             blocks.params_cols[1].map(|(start, _)| start),
             Some(2),
             "continuation row must include the `│` prefix"
+        );
+    }
+
+    #[test]
+    fn running_guide_shows_ctrl_b_hint_only_in_foreground() {
+        let fg = shell("", ProcessStateView::Running);
+        let fg_text: String = body_layout(&fg, 80, folds(false, false))
+            .rows
+            .iter()
+            .flat_map(|row| row.segments.iter().map(|seg| seg.text.as_str()))
+            .collect();
+        assert!(
+            fg_text.contains(text::agent::CTRL_B_BACKGROUND_HINT),
+            "前台运行中必须显示 ctrl+b 后台快捷键说明：{fg_text}"
+        );
+
+        let mut bg = fg;
+        bg.backgrounded = true;
+        let bg_text: String = body_layout(&bg, 80, folds(false, false))
+            .rows
+            .iter()
+            .flat_map(|row| row.segments.iter().map(|seg| seg.text.as_str()))
+            .collect();
+        assert!(bg_text.contains(text::agent::TASK_OPEN_GUIDE));
+        assert!(
+            !bg_text.contains(text::agent::CTRL_B_BACKGROUND_HINT),
+            "已转入后台后应隐去 ctrl+b 提示：{bg_text}"
         );
     }
 

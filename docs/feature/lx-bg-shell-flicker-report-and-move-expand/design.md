@@ -514,3 +514,35 @@ fn contiguous_cwd_group(lx: &Lx, switch_id: &str) -> Vec<String> {
    - `cargo clippy --all-targets -- -D warnings`
    - `cargo test`（先定向单测，最终全量确认无回归）
    - TUI 视觉与交互由用户 `cargo run` 最终确认。
+
+---
+
+## 5. 补充需求设计（Phase 5 & Phase 6）
+
+### 5.1 补充 Grill Me 决策记录
+
+| 序号 | 所属需求 | 决策项 | 已确认结论 | 关键约束与不变量 |
+|---|---|---|---|---|
+| S-Q1 | 补充需求 1（后台快捷键说明） | **提示位置与显示时机** | 加在运行中 `exec_command` 与 `!cmd` 卡片引导行末尾（`open task panel · live output · ctrl+b background`），**仅在前台运行态显示**，转入后台后自动隐去 `ctrl+b background`（保留 `chat_bar` 现有提示） | `exec_command` 以 `view.state.is_running() && matches!(call.status, ToolStatus::Pending \| ToolStatus::Running)` 判前台；`!cmd` 以 `shell.is_foreground_running()` 判前台；`shell.backgrounded` 进缓存指纹确保按 `Ctrl+B` 立刻刷新 |
+| S-Q2 | 补充需求 2（前后台切换分析） | **参考 `opencode-v2` 的切换机制** | 确认现状：`lx-tui` 与 `opencode-v2` 均完整支持「前台 → 后台」单向切换（显式 `background` / 超时自动转后台 / `Ctrl+B`），均不支持反向「后台 → 前台」阻塞 | 无需新增反向切回前台能力，查看实时输出与停止统一走后台任务面板 |
+| S-Q3 | 补充需求 3（`You run command` 撤回与菱形图标） | **撤回动作、运行态边界与图标** | ① `You run command` 图标由 `■`/`□` 替换为系统事件菱形 `◆`/`◇`（`STEP_MARK_DIAMOND_FILLED` / `STEP_MARK_DIAMOND_HOLLOW`）；② 纳入 `/rewind` 与 `compact`/`recap`/`usage` 同类（按 `sequence` 逐条选中最新已完成项 + 卡片选中高亮），动作仅 `Delete command` / `Cancel`，只删对话记录不碰文件；③ 运行中 `!cmd` 禁止撤回 | 复用 `RewindTargetKind::UserShell`、`RewindAction::DeleteUserShell`、`Effect::DeleteUserShell`，不改数据库 `SCHEMA_VERSION` |
+
+### 5.2 Phase 5 关键设计（运行中 Shell 卡片 `Ctrl+B` 快捷键说明）
+
+- `src/ui/text/agent.rs`：新增 `TASK_OPEN_AND_BACKGROUND_GUIDE = "open task panel · live output · ctrl+b background"` 与纯函数 `running_task_guide(can_background: bool) -> &'static str`。
+- `src/ui/main_content/lx/history/tool/command.rs`：`view.state.is_running()` 时，依据 `matches!(call.status, ToolStatus::Pending | ToolStatus::Running)` 决定是否附带 `ctrl+b background`。
+- `src/ui/main_content/lx/history/user_shell.rs`：`shell.is_running()` 时，依据 `shell.is_foreground_running()` 决定是否附带 `ctrl+b background`。
+- `src/ui/main_content/lx/history/cache/signature.rs`：`shell_signature` 补写 `hash.write_u8(u8::from(shell.backgrounded))`，保证 `!cmd` 按 `Ctrl+B` 转后台瞬间触发卡片重绘隐藏快捷键提示。
+
+### 5.3 Phase 6 关键设计（`You run command` 菱形 `◆` 图标与 `/rewind` 撤回）
+
+- **菱形图标与选中高亮**：
+  - `src/ui/main_content/lx/history/user_shell.rs`：`header_mark` 全部改用 `STEP_MARK_DIAMOND_FILLED` (`◆`) / `STEP_MARK_DIAMOND_HOLLOW` (`◇`)。
+  - `src/ui/main_content/lx/history/paint/legacy.rs`：`BlockSource::Shell` 接入 `selected_rewind == Some(message.id.as_str())` 背景高亮（`style::chat_user_target_bg()`）。
+- **`/rewind` 状态机、事件与 DB 闭环**（严格对齐 `DeleteUsageCard`）：
+  - `src/app/state/lx/rewind.rs`：新增 `RewindAction::DeleteUserShell`、`RewindTargetKind::UserShell`、`RewindScope::UserShell`、`RewindPanel::for_user_shell()`。
+  - `src/app/effects.rs` & `src/db/service.rs`：新增 `UserShellDeleteRequest` 与 `Effect::DeleteUserShell`。
+  - `src/app/update/chat/rewind.rs` & `rewind_system.rs`：`arm()` 与 `select_latest()` 将最新已完成 `user_shell`（`!s.is_running()`）纳入统一 `sequence` 竞争；若最新 `user_shell` 仍在运行中则阻止对该条撤回；新增 `select_user_shell`、`apply_user_shell_enter`、`on_user_shell_deleted`。
+  - `src/db/chat/user_shell.rs` & `src/event/chat/rewind.rs`：新增 `Database::delete_user_shell_message` 校验 `kind = 'user_shell'`、`status <> 'streaming'` 且无更晚消息/检查点，原子删除 `agent_message` 行（级联删 `agent_message_part`）、写入 `agent_rewind_operation` 并递增 `agent_session.revision`。
+  - `src/ui/text.rs` & `src/ui/main_content/lx/slash.rs`：新增英文文案 `Delete command` / `Deletes this command record only · files untouched` / `Command removed`。
+

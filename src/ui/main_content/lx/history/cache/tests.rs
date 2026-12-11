@@ -463,6 +463,13 @@ fn running_command_and_user_shell_output_updates_do_not_invalidate_snapshot() {
         "运行态命令/本地 shell 后台吐日志时不得使历史快照失效"
     );
 
+    // 运行中 `!cmd` 切换前后台（Ctrl+B）会影响引导行的 `ctrl+b background` 提示，必须刷新快照。
+    if let Some(shell) = lx.chat.messages[1].shell.as_mut() {
+        shell.backgrounded = false;
+    }
+    let _ = cache.snapshot(60, &lx);
+    assert_eq!(cache.builds(), 2, "切换 !cmd 前后台态后必须重建快照");
+
     // 转为终态后必须立即失效重建以展示最终输出。
     if let Some(AssistantStepView::Tool { call, .. }) = lx.chat.messages[0].steps.first_mut()
         && let Some(detail) = call.detail.as_deref_mut()
@@ -472,7 +479,7 @@ fn running_command_and_user_shell_output_updates_do_not_invalidate_snapshot() {
         view.ended_at_ms = Some(500);
     }
     let _ = cache.snapshot(60, &lx);
-    assert_eq!(cache.builds(), 2, "命令进入终态后必须重建快照");
+    assert_eq!(cache.builds(), 3, "命令进入终态后必须重建快照");
 }
 
 /// 快照里按时间线顺序取每块的绘制数据。

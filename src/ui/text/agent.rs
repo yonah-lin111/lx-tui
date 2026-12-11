@@ -445,6 +445,19 @@ pub const FILE_DIFF_COLLAPSE: &str = "collapse";
 /// 这是「点整张卡」的提示，不是一行按钮；终态卡片不画这一行，改画省略行数。
 pub const TASK_OPEN_GUIDE: &str = "open task panel · live output";
 
+/// 前台运行中命令卡片末行引导：除打开任务面板外，附带 `Ctrl+B` 转后台快捷键说明。
+pub const TASK_OPEN_AND_BACKGROUND_GUIDE: &str =
+    "open task panel · live output · ctrl+b background";
+
+/// 按是否支持 `Ctrl+B` 转入后台选取运行中命令卡片的引导文案。
+pub const fn running_task_guide(can_background: bool) -> &'static str {
+    if can_background {
+        TASK_OPEN_AND_BACKGROUND_GUIDE
+    } else {
+        TASK_OPEN_GUIDE
+    }
+}
+
 /// 进程状态词（文字，不只靠颜色）。
 pub const STATE_STARTING: &str = "Starting";
 pub const STATE_RUNNING: &str = "Running";
