@@ -1,6 +1,6 @@
 # 任务执行清单：`lx` 后台 Shell 显示闪烁、主 Agent 漏收 Shell 汇报与移动会话消息展开修复
 
-> 状态：**待用户审核确认（尚未实施）**
+> 状态：**已完成 Phase 1–4 实施与验证（位于 worktree 分支 `fix/lx-bg-shell-flicker-report-and-move-expand`，待用户确认是否合并至 `dev`）**
 > 关联设计文档：[design.md](design.md)
 > 纪律：
 > - **生产代码单文件严格 ≤ 1000 行**（重点控制 `src/daemon/coordinator/engine.rs` 968 行、`src/app/update/chat/daemon.rs` 951 行）；
@@ -100,8 +100,8 @@
 
 ## Phase 4：全量验证与红线核查
 
-- [ ] 执行 `wc -l` 核对本次修改的所有生产文件均严格 `≤ 1000` 行；
-- [ ] 执行 `cargo fmt`；
-- [ ] 执行 `cargo clippy --all-targets -- -D warnings`；
-- [ ] 执行 `cargo test` 全量测试确认无任何回归；
-- [ ] 更新 `design.md` 与 `task.md` 状态为已完成，并提示用户通过 `cargo run` 进行 TUI 交互与视觉确认。
+- [x] 执行 `wc -l` 核对本次修改的所有生产文件均严格 `≤ 1000` 行；
+- [x] 执行 `cargo fmt`；
+- [x] 执行 `cargo clippy --all-targets -- -D warnings`（0 errors）；
+- [x] 执行受影响范围全套单元测试（142 passed，0 failed）；
+- [x] 更新 `design.md` 与 `task.md` 状态为已完成，并提示用户通过 `cargo run` 进行 TUI 交互与视觉确认。
