@@ -1,6 +1,6 @@
 # 任务执行清单：`lx` 后台 Shell 显示闪烁、主 Agent 漏收 Shell 汇报与移动会话消息展开修复
 
-> 状态：**已完成 Phase 1–8 全部实施、对抗式审查（[review.md](review.md)）与 P1/P2 修复及验证（位于 worktree 分支 `fix/lx-bg-shell-flicker-report-and-move-expand`，待用户确认是否合并至 `dev`）**
+> 状态：**已实施完成并合并至 `dev`（含审查报告 [review.md](review.md) 与全部 P1/P2 修复）**
 > 关联设计文档：[design.md](design.md)
 > 纪律：
 > - **生产代码单文件严格 ≤ 1000 行**（重点控制 `src/daemon/coordinator/engine.rs` 968 行、`src/app/update/chat/daemon.rs` 951 行）；

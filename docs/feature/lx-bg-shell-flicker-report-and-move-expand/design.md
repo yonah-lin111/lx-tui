@@ -1,6 +1,6 @@
 # `lx` 后台 Shell 显示闪烁、主 Agent 漏收 Shell 汇报与移动会话消息展开修复设计文档
 
-> 状态：**已完成 Phase 1–8 全部实施、对抗式审查（[review.md](review.md)）与 P1/P2 修复及验证（位于 worktree 分支 `fix/lx-bg-shell-flicker-report-and-move-expand`，待用户确认是否合并至 `dev`）**
+> 状态：**已实施完成并合并至 `dev`（含审查报告 [review.md](review.md) 与全部 P1/P2 修复）**
 > 关联任务清单：[task.md](task.md)
 > 目标目录：`docs/feature/lx-bg-shell-flicker-report-and-move-expand/`
 > 取证基线：当前 `dev` 分支源码（`codegraph` + `codebase-memory-mcp` + 3 路 `explore` subagent 并行只读核验）
