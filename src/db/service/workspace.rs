@@ -265,6 +265,7 @@ impl Persistence {
                     for key in reload_keys {
                         changed |= self.reload_tree(state, &key);
                     }
+                    self.load_todos(state);
                 }
                 changed |= self.reload_workspace_history(state);
                 changed

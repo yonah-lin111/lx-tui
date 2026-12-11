@@ -122,7 +122,7 @@ impl Database {
 }
 
 /// 在写事务内解析或创建 `workspace` 记录，返回其 `external_id`；已存在时不改原名称与信任位。
-fn ensure_workspace_id_in_tx(
+pub(super) fn ensure_workspace_id_in_tx(
     transaction: &rusqlite::Transaction<'_>,
     path: &Path,
     preferred_name: &str,
