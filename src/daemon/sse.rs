@@ -142,7 +142,11 @@ pub fn spawn_sse_subscriber(
                 break;
             }
             let (info, version_drift) = match client.current_service() {
-                Some(existing) => (existing, false),
+                Some(existing) => {
+                    let drift =
+                        existing.binary_fingerprint != super::discovery::binary_fingerprint();
+                    (existing, drift)
+                }
                 None => match client.ensure_connected().await {
                     Ok(outcome) => (outcome.info, outcome.version_drift),
                     Err(err) => {
@@ -418,6 +422,52 @@ mod tests {
                 assert_eq!(text, "foo bar");
             }
             other => panic!("expected Events, got {other:?}"),
+        }
+
+        let _ = stop_tx.send(true);
+        let _ = handle.await;
+        let _ = running.shutdown_tx.send(true);
+        let _ = running.task.await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn sse_subscriber_detects_version_drift_with_cached_service() {
+        let root = std::env::temp_dir().join(format!("lx-daemon-sse-drift-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("mkdir");
+        let cfg = DaemonServerConfig {
+            db_path: root.join("lx.db"),
+            daemon_dir: root.join("daemon"),
+            idle_timeout: Duration::from_secs(60),
+            heartbeat_interval: Duration::from_secs(15),
+            supervisor_tick: Duration::from_millis(50),
+            attach_engine: false,
+        };
+        let running = start_server(cfg.clone())
+            .await
+            .expect("start")
+            .expect("lock");
+        let mut stale_info = running.info.clone();
+        stale_info.binary_fingerprint = "stale-different-fingerprint".into();
+
+        let client = DaemonClient::with_service(cfg.db_path.clone(), stale_info).expect("client");
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let handle = spawn_sse_subscriber(client, tx, stop_rx);
+
+        let first = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("connected")
+            .expect("event");
+        match first {
+            DaemonClientEvent::Connected { version_drift, .. } => {
+                assert!(
+                    version_drift,
+                    "cached ServiceInfo with mismatched binary_fingerprint must report version_drift"
+                );
+            }
+            other => panic!("expected Connected, got {other:?}"),
         }
 
         let _ = stop_tx.send(true);

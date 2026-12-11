@@ -36,12 +36,14 @@ pub struct EnsureOutcome {
     pub spawned: bool,
 }
 
+fn resolve_home_dir() -> io::Result<PathBuf> {
+    crate::platform::home_dir()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory unavailable"))
+}
+
 /// Daemon 运行时根目录：`~/.lx-t[-dev]/daemon/`。
 pub fn daemon_root_dir() -> io::Result<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory unavailable"))?;
+    let home = resolve_home_dir()?;
     Ok(daemon_root_dir_in(
         &home,
         crate::platform::dev_environment(),
@@ -57,10 +59,7 @@ pub fn daemon_root_dir_in(home: &Path, is_dev: bool) -> PathBuf {
 /// 按数据库路径计算隔离的 Daemon 运行时目录：
 /// `~/.lx-t[-dev]/daemon/db-<fnv1a64(canonical_db_path)>/`。
 pub fn daemon_dir_for_db(db_path: &Path) -> io::Result<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory unavailable"))?;
+    let home = resolve_home_dir()?;
     Ok(daemon_dir_for_db_in(
         &home,
         crate::platform::dev_environment(),
@@ -337,6 +336,69 @@ pub async fn fetch_session_snapshot(
 }
 
 /// 发现或按需拉起同库 Daemon，并处理版本漂移（空闲热替、活跃不强杀 + drain）。
+/// 对已存活且健康的 Daemon 执行版本/协议协商：
+/// - `Ok(Some(outcome))`：直接复用或带 `version_drift` 降载复用；
+/// - `Ok(None)`：旧实例已优雅退出，调用方可继续拉起新 Daemon；
+/// - `Err(_)`：协议不兼容且忙碌，无法自动接管。
+async fn negotiate_existing_daemon(
+    http: &reqwest::Client,
+    info: ServiceInfo,
+    health: HealthResponse,
+    local_fp: &str,
+) -> Result<Option<EnsureOutcome>, String> {
+    if health.binary_fingerprint == local_fp && health.protocol_version == DAEMON_PROTOCOL_VERSION {
+        return Ok(Some(EnsureOutcome {
+            info,
+            health,
+            version_drift: false,
+            spawned: false,
+        }));
+    }
+    let is_busy =
+        health.active_turns > 0 || health.active_processes > 0 || health.active_subagents > 0;
+    if !is_busy {
+        // 空闲旧 Daemon：尝试优雅关停后热替为新版。
+        if request_shutdown(http, &info, true).await.unwrap_or(false) {
+            wait_for_exit(info.pid, SHUTDOWN_WAIT_TIMEOUT).await;
+            return Ok(None);
+        }
+        // 竞态窗口：探活到关停之间新轮次已启动导致返回 409/false。
+        // 若旧实例仍在健康服务，按兼容协议回退为 drain 连接，避免重复拉起并误报 spawned。
+        if let Ok(latest_health) = health_check(http, &info).await
+            && latest_health.ok
+        {
+            if latest_health.protocol_version == DAEMON_PROTOCOL_VERSION {
+                let _ = request_drain(http, &info).await;
+                return Ok(Some(EnsureOutcome {
+                    info,
+                    health: latest_health,
+                    version_drift: true,
+                    spawned: false,
+                }));
+            }
+            return Err(format!(
+                "incompatible daemon protocol v{} is busy with {} active turn(s); wait for completion or run 'lx daemon restart'",
+                latest_health.protocol_version, latest_health.active_turns
+            ));
+        }
+        return Ok(None);
+    }
+    if health.protocol_version == DAEMON_PROTOCOL_VERSION {
+        // 有活跃任务且协议兼容：不强杀，发 drain 标记并带 version_drift 连接。
+        let _ = request_drain(http, &info).await;
+        return Ok(Some(EnsureOutcome {
+            info,
+            health,
+            version_drift: true,
+            spawned: false,
+        }));
+    }
+    Err(format!(
+        "incompatible daemon protocol v{} is busy with {} active turn(s); wait for completion or run 'lx daemon restart'",
+        health.protocol_version, health.active_turns
+    ))
+}
+
 pub async fn ensure_daemon(
     http: &reqwest::Client,
     db_path: &Path,
@@ -347,39 +409,9 @@ pub async fn ensure_daemon(
     if let Some(info) = read_service_info(&dir)
         && let Ok(health) = health_check(http, &info).await
         && health.ok
+        && let Some(outcome) = negotiate_existing_daemon(http, info, health, &local_fp).await?
     {
-        if health.binary_fingerprint == local_fp
-            && health.protocol_version == DAEMON_PROTOCOL_VERSION
-        {
-            return Ok(EnsureOutcome {
-                info,
-                health,
-                version_drift: false,
-                spawned: false,
-            });
-        }
-        let is_busy =
-            health.active_turns > 0 || health.active_processes > 0 || health.active_subagents > 0;
-        if !is_busy {
-            // 空闲旧 Daemon：优雅关停后热替为新版。
-            if request_shutdown(http, &info, true).await.unwrap_or(false) {
-                wait_for_exit(info.pid, SHUTDOWN_WAIT_TIMEOUT).await;
-            }
-        } else if health.protocol_version == DAEMON_PROTOCOL_VERSION {
-            // 有活跃任务且协议兼容：不强杀，发 drain 标记并带 version_drift 连接。
-            let _ = request_drain(http, &info).await;
-            return Ok(EnsureOutcome {
-                info,
-                health,
-                version_drift: true,
-                spawned: false,
-            });
-        } else {
-            return Err(format!(
-                "incompatible daemon protocol v{} is busy with {} active turn(s); wait for completion or run 'lx daemon restart'",
-                health.protocol_version, health.active_turns
-            ));
-        }
+        return Ok(outcome);
     }
 
     spawn_and_wait_ready(http, db_path, &dir).await
@@ -586,5 +618,93 @@ mod tests {
 
         remove_service_info(&dir);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn negotiate_falls_back_to_drain_when_idle_shutdown_conflicts() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let drained = Arc::new(AtomicBool::new(false));
+        let drained_srv = Arc::clone(&drained);
+
+        let srv = tokio::spawn(async move {
+            // 预期依次处理：POST /api/daemon/shutdown (409) -> GET /health (200 busy) -> POST /api/daemon/drain (200)
+            for _ in 0..3 {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) = if req.starts_with("POST /api/daemon/shutdown ") {
+                    ("409 Conflict", r#"{"error":"busy"}"#.to_string())
+                } else if req.starts_with("GET /health ") {
+                    let h = HealthResponse {
+                        ok: true,
+                        pid: std::process::id(),
+                        protocol_version: DAEMON_PROTOCOL_VERSION,
+                        binary_fingerprint: "old-fp".into(),
+                        db_path: "/tmp/test.db".into(),
+                        active_turns: 1,
+                        active_processes: 0,
+                        active_subagents: 0,
+                        connected_clients: 0,
+                        draining: false,
+                        current_seq: 1,
+                    };
+                    ("200 OK", serde_json::to_string(&h).expect("json"))
+                } else if req.starts_with("POST /api/daemon/drain ") {
+                    drained_srv.store(true, Ordering::SeqCst);
+                    ("200 OK", r#"{"draining":true}"#.to_string())
+                } else {
+                    ("404 Not Found", "{}".to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let http = reqwest::Client::builder().no_proxy().build().expect("http");
+        let info = ServiceInfo {
+            pid: std::process::id(),
+            port,
+            token: "test-token".into(),
+            db_path: "/tmp/test.db".into(),
+            binary_fingerprint: "old-fp".into(),
+            protocol_version: DAEMON_PROTOCOL_VERSION,
+            started_at_ms: 1_700_000_000_000,
+        };
+        let initial_idle_health = HealthResponse {
+            ok: true,
+            pid: info.pid,
+            protocol_version: DAEMON_PROTOCOL_VERSION,
+            binary_fingerprint: "old-fp".into(),
+            db_path: "/tmp/test.db".into(),
+            active_turns: 0,
+            active_processes: 0,
+            active_subagents: 0,
+            connected_clients: 0,
+            draining: false,
+            current_seq: 0,
+        };
+
+        let outcome = negotiate_existing_daemon(&http, info, initial_idle_health, "new-fp")
+            .await
+            .expect("negotiate")
+            .expect("should reuse busy daemon with drain");
+
+        assert!(outcome.version_drift);
+        assert!(!outcome.spawned);
+        assert_eq!(outcome.health.active_turns, 1);
+        assert!(drained.load(Ordering::SeqCst));
+        let _ = srv.await;
     }
 }

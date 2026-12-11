@@ -240,17 +240,12 @@ fn confirm_modal_renders_question_and_buttons() {
         },
     )));
     let (lines, cursor) = draw_overlay(&state);
-    assert!(lines[9].contains(text::CONFIRM_DELETE_PAGE_TITLE));
-    assert!(lines[11].contains("delete page \"Page 1\"?"));
-    assert!(
-        lines[12].contains(text::CONFIRM_DELETE_INPUT_PLACEHOLDER),
-        "输入行显示口令占位: {:?}",
-        lines[12]
-    );
-    assert_eq!(cursor, Some((15, 12)), "硬件光标落在口令输入行");
-    let buttons = lines[14].clone();
-    assert!(buttons.contains(text::BUTTON_CONFIRM), "{buttons}");
-    assert!(buttons.contains(text::BUTTON_CANCEL), "{buttons}");
+    let joined = lines.join("\n");
+    assert!(joined.contains(text::CONFIRM_DELETE_PAGE_TITLE), "{joined}");
+    assert!(joined.contains("delete page \"Page 1\"?"), "{joined}");
+    assert!(cursor.is_none(), "确认弹窗无输入框，不显示硬件光标");
+    assert!(joined.contains(text::BUTTON_DELETE_ENTER), "{joined}");
+    assert!(joined.contains(text::BUTTON_CANCEL), "{joined}");
 }
 
 #[test]
@@ -270,7 +265,7 @@ fn confirm_buttons_hit_their_cells() {
     let offset = shell.inner.height.saturating_sub(1);
     let rects = crate::ui::widgets::modal::button_row(
         shell.inner,
-        &[text::BUTTON_CONFIRM, text::BUTTON_CANCEL],
+        &[text::BUTTON_DELETE_ENTER, text::BUTTON_CANCEL],
         crate::ui::overlay::BUTTON_GAP,
         offset,
     );
@@ -284,32 +279,6 @@ fn confirm_buttons_hit_their_cells() {
         Some(ConfirmButton::Cancel)
     );
     assert_eq!(confirm_button_at(&shell, rects[0].x, row + 1), None);
-}
-
-#[test]
-fn confirm_close_input_rect_sits_below_wrapped_question() {
-    let mut state = AppState::demo();
-    state.workspaces[0].name = "demo with a very long name that wraps over multiple lines".into();
-    state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(
-        OverlayTarget::Workspace(0),
-    )));
-    let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
-        panic!("confirm overlay expected");
-    };
-    let question = confirm_question(&state, &confirm.target);
-    let layout = confirm_close_layout(&state, SCREEN, confirm).expect("dialog fits");
-    let shell = layout.shell;
-    assert!(layout.list.is_none(), "工作区目标没有待删列表");
-    let lines = text::wrap(&question, usize::from(shell.inner.width));
-    assert!(lines.len() > 1, "问题必须换行以覆盖动态高度");
-    let input = layout.input;
-    assert_eq!(input.y, shell.inner.y + lines.len() as u16);
-    assert_eq!(input.x, shell.inner.x);
-    assert_eq!(input.width, shell.inner.width);
-    assert!(
-        input.y + 2 <= shell.inner.bottom(),
-        "输入行下留空白与按钮行"
-    );
 }
 
 #[test]
@@ -360,11 +329,8 @@ fn confirm_question_wraps_and_dialog_grows() {
         joined.contains("one line\"?"),
         "整段问题可见（自动换行）: {joined}"
     );
-    assert!(
-        joined.contains(text::CONFIRM_DELETE_INPUT_PLACEHOLDER),
-        "问题换行后仍显示口令输入行: {joined}"
-    );
-    assert!(cursor.is_some(), "硬件光标在口令输入行");
+    assert!(joined.contains(text::BUTTON_DELETE_ENTER), "{joined}");
+    assert!(cursor.is_none(), "无输入框确认弹窗不接管硬件光标");
 }
 
 #[test]
@@ -390,7 +356,7 @@ fn confirm_and_new_workspace_dialogs_width_is_56_on_wide_screen() {
 }
 
 #[test]
-fn confirm_button_switches_from_muted_to_danger_when_phrase_matches() {
+fn confirm_delete_button_is_always_danger_active() {
     let mut state = AppState::demo();
     state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(
         OverlayTarget::Workspace(0),
@@ -403,140 +369,101 @@ fn confirm_button_switches_from_muted_to_danger_when_phrase_matches() {
         .expect("dialog fits");
     let rects = widgets::modal::button_row(
         shell.inner,
-        &[text::BUTTON_CONFIRM, text::BUTTON_CANCEL],
+        &[text::BUTTON_DELETE_ENTER, text::BUTTON_CANCEL],
         BUTTON_GAP,
         shell.inner.height.saturating_sub(1),
     );
-    let button_cell = |state: &AppState| {
-        let mut terminal =
-            Terminal::new(TestBackend::new(80, 24)).expect("test backend is infallible");
-        if let Err(error) = terminal.draw(|frame| {
-            crate::ui::overlay::render(frame, frame.area(), state);
-        }) {
-            panic!("draw failed: {error}");
-        }
-        let buffer = terminal.backend().buffer().clone();
-        buffer[(rects[0].x, rects[0].y)].clone()
-    };
-    let idle = button_cell(&state);
-    assert_eq!(idle.fg, Color::Reset, "未匹配时 Confirm 按钮为暗色禁用态");
-    assert_eq!(idle.bg, Color::Reset, "未匹配时 Confirm 按钮无危险底色");
-    assert!(idle.modifier.contains(Modifier::DIM));
-
-    if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_mut() {
-        confirm.input = TextInput::new("  Confirm Delete ");
-    }
-    let confirmed = button_cell(&state);
-    assert_eq!(confirmed.fg, style::button_danger().fg.unwrap());
-    assert_eq!(confirmed.bg, style::button_danger().bg.unwrap());
-    assert!(confirmed.modifier.contains(Modifier::BOLD));
-}
-
-#[test]
-fn missing_workspaces_confirm_shows_bulk_question_and_count() {
-    let mut state = AppState::demo();
-    state.workspace_history.entries = (0..2)
-        .map(|index| WorkspaceHistoryEntry {
-            name: format!("gone-{index}"),
-            path: PathBuf::from(format!("/tmp/gone-{index}")),
-            exists: false,
-            name_is_manual: false,
-            position: index,
-            trusted: false,
-            git: None,
-            remote_host_id: None,
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("test backend is infallible");
+    terminal
+        .draw(|frame| {
+            crate::ui::overlay::render(frame, frame.area(), &state);
         })
-        .collect();
-    let target = OverlayTarget::MissingWorkspaces;
-    assert_eq!(
-        confirm_question(&state, &target),
-        "delete 2 missing workspace(s) and all their data?"
-    );
-    state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(target)));
-    let (lines, cursor) = draw_overlay(&state);
-    let joined = lines.join("\n");
-    assert!(
-        joined.contains(text::CONFIRM_DELETE_MISSING_WORKSPACES_TITLE),
-        "{joined}"
-    );
-    assert!(joined.contains("delete 2 missing workspace(s)"), "{joined}");
-    assert!(joined.contains("their data?"), "{joined}");
-    assert!(
-        joined.contains(text::CONFIRM_DELETE_INPUT_PLACEHOLDER),
-        "{joined}"
-    );
-    assert!(joined.contains(text::BUTTON_CONFIRM), "{joined}");
-    assert!(joined.contains(text::BUTTON_CANCEL), "{joined}");
-    assert!(cursor.is_some(), "批量清理确认弹窗同样接管硬件光标");
+        .expect("draw");
+    let cell = &terminal.backend().buffer()[(rects[0].x, rects[0].y)];
+    assert_eq!(cell.fg, style::button_danger().fg.unwrap());
+    assert_eq!(cell.bg, style::button_danger().bg.unwrap());
+    assert!(cell.modifier.contains(Modifier::BOLD));
 }
 
 #[test]
-fn confirm_delete_workspace_lists_target_and_linked_worktrees() {
+fn confirm_delete_workspace_lists_target_worktrees_and_formatted_data_summary() {
     let mut state = AppState::demo();
     state.workspace_history.entries = vec![
         history_entry("demo", "/repo", true, Some(git_group("/repo", false))),
         history_entry("feature", "/repo/wt", true, Some(git_group("/repo", true))),
     ];
+    let mut confirm = ConfirmClose::new(OverlayTarget::WorkspaceHistory(0));
+    confirm.preview = Some(crate::app::overlay::WorkspaceDeletePreview {
+        sessions: 14,
+        prompt_items: 8,
+        prompt_folders: 2,
+        todos: 5,
+    });
+    state.overlay = Some(Overlay::ConfirmClose(confirm));
+    let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
+        panic!("confirm overlay expected");
+    };
+    let layout = confirm_close_layout(&state, SCREEN, confirm).expect("confirm modal fits");
+    let list = layout.list.expect("cascade workspace list rendered");
+    let summary_y = layout.summary_y.expect("data summary rendered");
+    assert_eq!(layout.visible_rows, 2);
+    assert!(summary_y > list.bottom(), "数据统计区块位于工作区列表下方");
+    assert!(layout.scrollbar.is_none(), "两行列表无需滚动条");
+
+    let (lines, cursor) = draw_overlay(&state);
+    let joined = lines.join("\n");
+    assert!(
+        lines[layout.shell.inner.y as usize].contains("delete workspace"),
+        "问题位于列表上方: {lines:?}"
+    );
+    assert!(joined.contains("Workspaces (2)"), "{joined}");
+    assert!(
+        lines[list.y as usize].contains("• demo (/repo)"),
+        "主工作区行: {:?}",
+        lines[list.y as usize]
+    );
+    assert!(
+        lines[list.y as usize + 1].contains("└─ feature (/repo/wt)"),
+        "级联 worktree 树形行: {:?}",
+        lines[list.y as usize + 1]
+    );
+    assert!(joined.contains("Data to be deleted"), "{joined}");
+    assert!(
+        joined.contains("Sessions") && joined.contains("14"),
+        "{joined}"
+    );
+    assert!(
+        joined.contains("Prompts") && joined.contains("8 items · 2 folders"),
+        "{joined}"
+    );
+    assert!(joined.contains("Todos") && joined.contains("5"), "{joined}");
+    assert!(joined.contains(text::BUTTON_DELETE_ENTER), "{joined}");
+    assert!(cursor.is_none(), "无输入框确认弹窗不显示硬件光标");
+}
+
+#[test]
+fn confirm_delete_workspace_caps_list_scrolls_and_shows_scrollbar() {
+    let mut state = AppState::demo();
+    state.workspace_history.entries = (0..8)
+        .map(|index| {
+            let is_linked = index > 0;
+            let name = format!("repo-{index}");
+            let path = if is_linked {
+                format!("/repo/wt-{index}")
+            } else {
+                "/repo".to_string()
+            };
+            history_entry(&name, &path, true, Some(git_group("/repo", is_linked)))
+        })
+        .collect();
     state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(
         OverlayTarget::WorkspaceHistory(0),
     )));
     let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
         panic!("confirm overlay expected");
     };
-    let question = confirm_question(&state, &confirm.target);
     let layout = confirm_close_layout(&state, SCREEN, confirm).expect("confirm modal fits");
     let list = layout.list.expect("cascade workspace list rendered");
-    assert_eq!(layout.visible_rows, 2);
-    assert_eq!(
-        list.y,
-        layout.shell.inner.y
-            + text::wrap(&question, usize::from(layout.shell.inner.width)).len() as u16,
-        "列表紧接问题文案下方"
-    );
-    assert!(layout.input.y > list.bottom(), "输入框在列表下方");
-    assert!(layout.scrollbar.is_none(), "两行列表无需滚动条");
-
-    let (lines, cursor) = draw_overlay(&state);
-    assert!(
-        lines[layout.shell.inner.y as usize].contains("delete workspace"),
-        "问题位于列表上方: {lines:?}"
-    );
-    assert!(
-        lines[list.y as usize].contains("• demo (/repo)"),
-        "单个工作区行: {:?}",
-        lines[list.y as usize]
-    );
-    assert!(
-        lines[list.y as usize + 1].contains("• feature (/repo/wt)"),
-        "级联 worktree 行: {:?}",
-        lines[list.y as usize + 1]
-    );
-    assert!(
-        lines[layout.input.y as usize].contains(text::CONFIRM_DELETE_INPUT_PLACEHOLDER),
-        "列表与输入框互不覆盖: {:?}",
-        lines[layout.input.y as usize]
-    );
-    assert!(cursor.is_some(), "硬件光标落在口令输入行");
-}
-
-#[test]
-fn missing_workspaces_confirm_caps_list_scrolls_and_shows_scrollbar() {
-    let mut state = AppState::demo();
-    state.workspace_history.entries = (0..8)
-        .map(|index| {
-            let name = format!("gone-{index}");
-            let path = format!("/tmp/gone-{index}");
-            history_entry(&name, &path, false, None)
-        })
-        .collect();
-    state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(
-        OverlayTarget::MissingWorkspaces,
-    )));
-    let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
-        panic!("confirm overlay expected");
-    };
-    let layout = confirm_close_layout(&state, SCREEN, confirm).expect("confirm modal fits");
-    let list = layout.list.expect("missing workspace list rendered");
     assert_eq!(
         layout.visible_rows,
         crate::app::overlay::CONFIRM_DELETE_LIST_MAX_ROWS,
@@ -545,18 +472,25 @@ fn missing_workspaces_confirm_caps_list_scrolls_and_shows_scrollbar() {
     assert_eq!(usize::from(list.height), layout.visible_rows);
     assert_eq!(layout.scroll, 0);
     assert!(layout.scrollbar.is_some(), "超过 5 行时显示滚动条");
-    assert!(list.bottom() < layout.input.y, "输入框在列表下方");
+    assert!(
+        layout.summary_y.is_some_and(|y| list.bottom() < y),
+        "数据统计区在列表下方"
+    );
 
     let (lines, _) = draw_overlay(&state);
     let first_view = lines[list.y as usize..list.bottom() as usize].join("\n");
-    for index in 0..5 {
+    assert!(
+        first_view.contains("• repo-0 (/repo)"),
+        "主仓库可见: {first_view:?}"
+    );
+    for index in 1..5 {
         assert!(
-            first_view.contains(&format!("• gone-{index} ")),
-            "第 {index} 个失效工作区可见: {first_view:?}"
+            first_view.contains(&format!("(/repo/wt-{index})")),
+            "第 {index} 个级联工作区可见: {first_view:?}"
         );
     }
     assert!(
-        !first_view.contains("• gone-5 "),
+        !first_view.contains("(/repo/wt-5)"),
         "第 6 行需滚动后才可见: {first_view:?}"
     );
     assert!(
@@ -575,15 +509,15 @@ fn missing_workspaces_confirm_caps_list_scrolls_and_shows_scrollbar() {
     let (lines, _) = draw_overlay(&state);
     let scrolled_view = lines[list.y as usize..list.bottom() as usize].join("\n");
     assert!(
-        scrolled_view.contains("• gone-3 "),
-        "滚动后从第 4 个失效项开始: {scrolled_view:?}"
+        scrolled_view.contains("(/repo/wt-3)"),
+        "滚动后从第 4 个工作区开始: {scrolled_view:?}"
     );
     assert!(
-        scrolled_view.contains("• gone-7 "),
+        scrolled_view.contains("(/repo/wt-7)"),
         "最后一行进入视口: {scrolled_view:?}"
     );
     assert!(
-        !scrolled_view.contains("• gone-2 "),
+        !scrolled_view.contains("(/repo/wt-2)"),
         "前 3 行已滚出视口: {scrolled_view:?}"
     );
 }

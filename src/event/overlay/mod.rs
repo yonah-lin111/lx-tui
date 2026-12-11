@@ -593,9 +593,6 @@ pub(crate) fn overlay_input_rect(state: &AppState, screen: Rect) -> Option<Rect>
                 1,
             ))
         }
-        Overlay::ConfirmClose(confirm) => {
-            ui::overlay::confirm_close_layout(state, screen, confirm).map(|layout| layout.input)
-        }
         Overlay::NewWorkspace(d) => {
             let shell = ui::overlay::new_workspace_shell(screen, d)?;
             ui::overlay::new_workspace_input_rect(&shell)

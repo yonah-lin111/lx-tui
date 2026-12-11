@@ -342,3 +342,30 @@ async fn discover_all_daemons_and_fetch_session_content() {
     let _ = running.task.await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn start_server_retries_lock_when_predecessor_is_finishing_shutdown() {
+    let (cfg, root) = test_config("lock-retry", Duration::from_secs(60));
+    std::fs::create_dir_all(&cfg.daemon_dir).expect("mkdir");
+    let lock_path = cfg.daemon_dir.join(super::DAEMON_LOCK_FILE_NAME);
+    // 模拟前任 Daemon 已摘除 service.json 但正在收尾释放 daemon.lock。
+    let guard = crate::platform::try_lock_at_path(&lock_path)
+        .expect("lock open")
+        .expect("lock acquired");
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        drop(guard);
+    });
+
+    let running = start_server(cfg.clone())
+        .await
+        .expect("start after retry")
+        .expect("should acquire lock once predecessor exits");
+    assert!(read_service_info(&cfg.daemon_dir).is_some());
+
+    let _ = release.await;
+    let _ = running.shutdown_tx.send(true);
+    let _ = running.task.await;
+    assert!(read_service_info(&cfg.daemon_dir).is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}

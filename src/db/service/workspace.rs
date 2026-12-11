@@ -189,6 +189,16 @@ impl Persistence {
                 }
                 self.reload_workspace_history(state)
             }
+            Effect::LoadWorkspaceDeletePreview { paths } => {
+                if let Some(preview) = self.with_db(|db| db.workspace_delete_preview(&paths))
+                    && let Some(crate::app::overlay::Overlay::ConfirmClose(confirm)) =
+                        state.overlay.as_mut()
+                {
+                    confirm.preview = Some(preview);
+                    return true;
+                }
+                false
+            }
             Effect::DeleteWorkspaceHistory { path } => {
                 // 最后一个打开的工作区无法关闭：删除历史后保留一条已信任行，避免以未信任默认名复活。
                 let open_name = state
@@ -265,6 +275,7 @@ impl Persistence {
                     for key in reload_keys {
                         changed |= self.reload_tree(state, &key);
                     }
+                    self.load_todos(state);
                 }
                 changed |= self.reload_workspace_history(state);
                 changed

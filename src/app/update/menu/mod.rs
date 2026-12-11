@@ -1,6 +1,7 @@
 //! 右键上下文菜单与窗格分割动作。
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use ratatui::layout::Direction;
 
@@ -396,17 +397,69 @@ pub fn clear_menu_hover(state: &mut AppState) -> bool {
     true
 }
 
+/// 判断工作区历史条目是否满足“路径已失效且无任何磁盘上仍存在的级联子 worktree”直删条件。
+fn can_direct_delete_missing_workspace(state: &AppState, entry_index: usize) -> bool {
+    state
+        .workspace_history
+        .entries
+        .get(entry_index)
+        .is_some_and(|entry| {
+            let still_exists = if entry.is_remote() {
+                entry
+                    .host_id()
+                    .is_some_and(|id| state.remote_config.host(id).is_some())
+            } else {
+                entry.path.is_dir()
+            };
+            if entry.exists || still_exists {
+                return false;
+            }
+            let has_existing_cascade = state
+                .workspace_history
+                .cascade_linked_worktree_indices(entry_index)
+                .into_iter()
+                .any(|child_idx| {
+                    state
+                        .workspace_history
+                        .entries
+                        .get(child_idx)
+                        .is_some_and(|child| {
+                            if child.is_remote() {
+                                child
+                                    .host_id()
+                                    .is_some_and(|id| state.remote_config.host(id).is_some())
+                            } else {
+                                child.path.is_dir()
+                            }
+                        })
+                });
+            !has_existing_cascade
+        })
+}
+
 /// 执行菜单当前项：
-/// - 需二次确认的命令在首次触发时仅切换当前项为 `confirming = true` 并保持菜单打开；
+/// - 需行内二次确认的命令在首次触发时仅切换当前项为 `confirming = true` 并保持菜单打开；
+/// - 正常存在的工作区历史 `Delete` 直接打开删除确认弹窗（不重复做菜单内二次确认）；
 /// - 再次触发（或无需确认的命令首次触发）时关闭菜单并立即执行动作。
 pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
-    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut()
-        && let Some(command) = menu.commands.get(menu.selected).copied()
-        && command.requires_confirm()
-        && !menu.confirming
-    {
-        menu.confirming = true;
-        state.menu_hover = true;
+    let needs_inline_confirm = match state.overlay.as_ref() {
+        Some(Overlay::Menu(menu)) => {
+            match (menu.commands.get(menu.selected).copied(), &menu.target) {
+                (
+                    Some(MenuCommand::DeleteWorkspaceHistory),
+                    OverlayTarget::WorkspaceHistory(entry_index),
+                ) => !menu.confirming && can_direct_delete_missing_workspace(state, *entry_index),
+                (Some(command), _) => command.requires_confirm() && !menu.confirming,
+                _ => false,
+            }
+        }
+        _ => false,
+    };
+    if needs_inline_confirm {
+        if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+            menu.confirming = true;
+            state.menu_hover = true;
+        }
         return None;
     }
 
@@ -528,11 +581,40 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             Some(MenuCommand::DeleteWorkspaceHistory),
             OverlayTarget::WorkspaceHistory(entry_index),
         ) => {
-            state.overlay = Some(Overlay::ConfirmClose(
-                crate::app::overlay::ConfirmClose::new(OverlayTarget::WorkspaceHistory(
-                    entry_index,
-                )),
-            ));
+            if can_direct_delete_missing_workspace(state, entry_index) {
+                if super::workspace_history::delete_workspace_history_entry(state, entry_index) {
+                    super::show_toast_at(
+                        state,
+                        None,
+                        crate::app::toast::Toast::new(
+                            crate::app::toast::ToastKind::Default,
+                            crate::ui::text::TOAST_MISSING_WORKSPACE_REMOVED,
+                            None,
+                            Instant::now(),
+                        ),
+                    );
+                }
+            } else {
+                state.workspace_history.refresh_existence();
+                state
+                    .workspace_history
+                    .refresh_remote_availability(&state.remote_config);
+                let target = OverlayTarget::WorkspaceHistory(entry_index);
+                let paths: Vec<PathBuf> = state
+                    .workspace_history
+                    .target_delete_entries(&target)
+                    .into_iter()
+                    .map(|(_, path)| path)
+                    .collect();
+                state.overlay = Some(Overlay::ConfirmClose(
+                    crate::app::overlay::ConfirmClose::new(target),
+                ));
+                if !paths.is_empty() {
+                    state
+                        .effects
+                        .push(Effect::LoadWorkspaceDeletePreview { paths });
+                }
+            }
         }
         (
             Some(MenuCommand::DeleteMissingWorkspaces),
@@ -542,10 +624,18 @@ pub fn activate_menu(state: &mut AppState) -> Option<(PaneId, Vec<u8>)> {
             state
                 .workspace_history
                 .refresh_remote_availability(&state.remote_config);
-            if state.workspace_history.has_missing_entries() {
-                state.overlay = Some(Overlay::ConfirmClose(
-                    crate::app::overlay::ConfirmClose::new(OverlayTarget::MissingWorkspaces),
-                ));
+            let removed = super::workspace_history::delete_missing_workspace_history_entries(state);
+            if removed > 0 {
+                super::show_toast_at(
+                    state,
+                    None,
+                    crate::app::toast::Toast::new(
+                        crate::app::toast::ToastKind::Default,
+                        crate::ui::text::toast_missing_workspaces_removed(removed),
+                        None,
+                        Instant::now(),
+                    ),
+                );
             }
         }
         (

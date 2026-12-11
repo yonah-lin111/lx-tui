@@ -33,9 +33,11 @@ fn allocate_virtual_pane_isolates_distinct_workspaces_without_clobbering_cwd() {
         attachments: Vec::new(),
     };
 
-    let pane_a = allocate_virtual_pane(&mut state, &mut session_panes, Some("s-a"), &req_a);
+    let pane_a =
+        allocate_virtual_pane(&mut state, &mut session_panes, Some("s-a"), &req_a).expect("pane a");
     session_panes.insert("s-a".into(), pane_a);
-    let pane_b = allocate_virtual_pane(&mut state, &mut session_panes, Some("s-b"), &req_b);
+    let pane_b =
+        allocate_virtual_pane(&mut state, &mut session_panes, Some("s-b"), &req_b).expect("pane b");
     session_panes.insert("s-b".into(), pane_b);
 
     assert_ne!(pane_a, pane_b);
@@ -49,7 +51,8 @@ fn allocate_virtual_pane_isolates_distinct_workspaces_without_clobbering_cwd() {
     );
 
     // 同会话复用自身窗格且不干扰另一工作区。
-    let pane_a2 = allocate_virtual_pane(&mut state, &mut session_panes, Some("s-a"), &req_a);
+    let pane_a2 = allocate_virtual_pane(&mut state, &mut session_panes, Some("s-a"), &req_a)
+        .expect("pane a2");
     assert_eq!(pane_a2, pane_a);
     assert_eq!(
         state.workspace_cwd_for_pane(pane_b).as_deref(),
@@ -74,7 +77,8 @@ fn cleanup_idle_virtual_panes_retains_background_work_and_reclaims_across_worksp
         },
         attachments: Vec::new(),
     };
-    let pane = allocate_virtual_pane(&mut state, &mut session_panes, Some("s-bg"), &req);
+    let pane =
+        allocate_virtual_pane(&mut state, &mut session_panes, Some("s-bg"), &req).expect("pane");
     session_panes.insert("s-bg".into(), pane);
     let coordinator = SessionCoordinator::new(
         PathBuf::from("/tmp/lx-test-cleanup.db"),

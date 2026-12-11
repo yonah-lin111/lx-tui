@@ -127,11 +127,11 @@ fn event_input_paste_overlay_and_prompt_routing() {
     );
     assert!(!dirty, "无输入框浮层激活时粘贴被吞掉");
 
-    // 1a. 确认删除浮层带口令输入框：粘贴写入输入框，不穿透。
+    // 1a. 确认删除浮层无输入框：粘贴被吞掉，不穿透到底层。
     dirty = false;
     state.overlay = Some(Overlay::ConfirmClose(
         crate::app::overlay::ConfirmClose::new(
-            crate::app::overlay::OverlayTarget::MissingWorkspaces,
+            crate::app::overlay::OverlayTarget::WorkspaceHistory(0),
         ),
     ));
     handle_terminal_event(
@@ -143,12 +143,7 @@ fn event_input_paste_overlay_and_prompt_routing() {
         &mut ui::RenderCache::default(),
         &mut dirty,
     );
-    assert!(dirty, "确认浮层粘贴使画面变脏");
-    let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_ref() else {
-        panic!("confirm overlay expected");
-    };
-    assert_eq!(confirm.input.text(), "confirm delete");
-    assert!(confirm.is_confirmed(), "粘贴口令即满足确认条件");
+    assert!(!dirty, "无输入框确认浮层吞掉粘贴且不穿透");
 
     // 1b. 带单行输入框的浮层：粘贴写入当前浮层，不穿透。
     state.overlay = Some(Overlay::Rename(crate::app::overlay::Rename {

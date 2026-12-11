@@ -52,12 +52,6 @@ fn git_meta(
     }
 }
 
-fn type_text(state: &mut AppState, text: &str) {
-    for ch in text.chars() {
-        apply_overlay_key(state, OverlayKey::Char(ch));
-    }
-}
-
 fn menu_commands(state: &AppState) -> Vec<MenuCommand> {
     let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
         panic!("menu overlay expected");
@@ -116,50 +110,33 @@ fn context_menu_delete_requires_two_clicks_and_typed_phrase() {
     menu.selected = 2;
     state.effects.clear();
 
-    // 第 1 次点击仅进入行内确认态，菜单与条目保持不变。
-    activate_menu(&mut state);
-    let Some(Overlay::Menu(menu)) = state.overlay.as_ref() else {
-        panic!("menu stays open on first click");
-    };
-    assert!(menu.confirming);
-    assert_eq!(menu.commands[2], MenuCommand::DeleteWorkspaceHistory);
-    assert_eq!(state.workspace_history.entries.len(), 2);
-
-    // 第 2 次点击关闭菜单并打开输入口令的确认弹窗。
+    // 正常存在的工作区：单次点击 Delete 直接打开确认弹窗并发出预览统计请求。
     activate_menu(&mut state);
     assert!(matches!(
         state.overlay,
         Some(Overlay::ConfirmClose(ref c)) if c.target == OverlayTarget::WorkspaceHistory(0)
     ));
+    assert!(
+        state
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::LoadWorkspaceDeletePreview { .. })),
+        "打开弹窗时应派发 LoadWorkspaceDeletePreview"
+    );
     assert_eq!(
         state.workspace_history.entries.len(),
         2,
-        "口令确认前尚未删除"
+        "点击删除按钮前尚未删除"
     );
-
-    // 未输入口令按 Enter：弹窗保持打开、条目不删除、不产生删除效应。
-    apply_overlay_key(&mut state, OverlayKey::Enter);
-    assert!(matches!(state.overlay, Some(Overlay::ConfirmClose(_))));
-    assert_eq!(state.workspace_history.entries.len(), 2);
     assert!(
         !state
             .effects
             .iter()
             .any(|effect| matches!(effect, Effect::DeleteWorkspaceHistory { .. })),
-        "口令未匹配时不得登记删除效应"
+        "未确认前不得登记删除效应"
     );
 
-    // 输入错误口令同样被拦截。
-    type_text(&mut state, "delete");
-    apply_overlay_key(&mut state, OverlayKey::Enter);
-    assert!(matches!(state.overlay, Some(Overlay::ConfirmClose(_))));
-    assert_eq!(state.workspace_history.entries.len(), 2);
-
-    // 口令忽略首尾空白与 ASCII 大小写："  CONFIRM DELETE " 通过。
-    if let Some(Overlay::ConfirmClose(confirm)) = state.overlay.as_mut() {
-        confirm.input.clear();
-    }
-    type_text(&mut state, "  CONFIRM DELETE ");
+    // 在弹窗内按 Enter（或点击 Delete 按钮）：直接执行级联删除，无需输入口令。
     apply_overlay_key(&mut state, OverlayKey::Enter);
     assert!(state.overlay.is_none());
     assert_eq!(state.workspace_history.entries.len(), 1);
@@ -267,7 +244,7 @@ fn delete_missing_menu_requires_two_clicks_and_opens_confirm_overlay() {
     apply_workspace_history(&mut state, vec![plain_entry("Missing", missing)]);
     show_workspace_history(&mut state);
 
-    // 空白右键菜单：第 1 次点击仅进入确认态，第 2 次打开 MissingWorkspaces 口令弹窗。
+    // 空白右键菜单：第 1 次点击仅进入确认态，第 2 次直接清理并弹全局 Toast（无口令弹窗）。
     open_workspace_list_menu(&mut state, (0, 0));
     if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
         menu.selected = 1;
@@ -278,23 +255,141 @@ fn delete_missing_menu_requires_two_clicks_and_opens_confirm_overlay() {
     };
     assert!(menu.confirming);
     activate_menu(&mut state);
-    assert!(matches!(
-        state.overlay,
-        Some(Overlay::ConfirmClose(ref c)) if c.target == OverlayTarget::MissingWorkspaces
-    ));
+    assert!(state.overlay.is_none());
+    assert!(state.workspace_history.entries.is_empty());
+    let toast = state.toast.as_ref().expect("global toast");
+    assert!(toast.anchor.is_none());
+    assert_eq!(toast.message, "Removed 1 missing workspace");
 
-    // 条目右键菜单同样支持。
-    state.overlay = None;
+    // 条目右键菜单同样支持 2 击直删。
+    let missing2 = std::env::temp_dir().join(format!(
+        "lx-nonexistent-delete-missing-menu-2-{}",
+        std::process::id()
+    ));
+    apply_workspace_history(&mut state, vec![plain_entry("Missing2", missing2)]);
+    state.toast = None;
     open_workspace_history_menu(&mut state, 0, (0, 0));
     if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
         menu.selected = 3;
     }
     activate_menu(&mut state);
     activate_menu(&mut state);
+    assert!(state.overlay.is_none());
+    assert!(state.workspace_history.entries.is_empty());
+    let toast = state.toast.as_ref().expect("global toast");
+    assert!(toast.anchor.is_none());
+    assert_eq!(toast.message, "Removed 1 missing workspace");
+}
+
+#[test]
+fn delete_single_missing_entry_executes_after_inline_confirm_while_existing_and_toctou_open_modal()
+{
+    let mut state = AppState::demo();
+    let base = std::env::temp_dir().join(format!(
+        "lx-single-missing-direct-delete-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let existing = base.join("existing");
+    let missing_a = base.join("missing-a");
+    let missing_recreated = base.join("missing-recreated");
+    std::fs::create_dir_all(&existing).expect("create existing");
+
+    apply_workspace_history(
+        &mut state,
+        vec![
+            plain_entry("Existing", existing.clone()),
+            plain_entry("MissingA", missing_a.clone()),
+            plain_entry("Recreated", missing_recreated.clone()),
+        ],
+    );
+    show_workspace_history(&mut state);
+
+    // 1) 单条失效项：菜单行内 2 击直接删除并弹全局 Toast，无口令弹窗。
+    open_workspace_history_menu(&mut state, 1, (0, 0));
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = 2; // Delete
+    }
+    activate_menu(&mut state);
+    assert!(matches!(state.overlay, Some(Overlay::Menu(ref m)) if m.confirming));
+    activate_menu(&mut state);
+    assert!(state.overlay.is_none());
+    assert_eq!(state.workspace_history.entries.len(), 2);
+    let toast = state.toast.as_ref().expect("global toast");
+    assert!(toast.anchor.is_none());
+    assert_eq!(toast.message, "Removed missing workspace");
+
+    // 2) 仍存在的历史项：单次点击 Delete 直接弹出 ConfirmClose 确认弹窗。
+    open_workspace_history_menu(&mut state, 0, (0, 0));
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = 2; // Delete
+    }
+    activate_menu(&mut state);
     assert!(matches!(
         state.overlay,
-        Some(Overlay::ConfirmClose(ref c)) if c.target == OverlayTarget::MissingWorkspaces
+        Some(Overlay::ConfirmClose(ref c)) if c.target == OverlayTarget::WorkspaceHistory(0)
     ));
+    state.overlay = None;
+
+    // 3) TOCTOU：打开菜单时不存在，但第 2 击前目录在磁盘恢复 -> 回退到 ConfirmClose 弹窗。
+    open_workspace_history_menu(&mut state, 1, (0, 0));
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = 2; // Delete
+    }
+    activate_menu(&mut state);
+    std::fs::create_dir_all(&missing_recreated).expect("recreate dir before 2nd click");
+    activate_menu(&mut state);
+    assert!(matches!(
+        state.overlay,
+        Some(Overlay::ConfirmClose(ref c)) if c.target == OverlayTarget::WorkspaceHistory(1)
+    ));
+    assert!(state.workspace_history.entries[1].exists);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn delete_missing_main_repo_with_existing_linked_worktree_falls_back_to_confirm_modal() {
+    let mut state = AppState::demo();
+    let base = std::env::temp_dir().join(format!(
+        "lx-missing-main-existing-wt-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let main_repo = base.join("repo-missing");
+    let linked_wt = base.join("wt-existing");
+    std::fs::create_dir_all(&linked_wt).expect("create existing linked worktree");
+
+    apply_workspace_history(
+        &mut state,
+        vec![
+            git_entry(
+                "repo",
+                main_repo.clone(),
+                git_meta(&main_repo, &main_repo, false),
+            ),
+            git_entry(
+                "wt",
+                linked_wt.clone(),
+                git_meta(&main_repo, &linked_wt, true),
+            ),
+        ],
+    );
+    show_workspace_history(&mut state);
+
+    // 主仓库不存在，但旗下有磁盘仍存在的 linked worktree -> 单次点击 Delete 直接打开 ConfirmClose 弹窗。
+    open_workspace_history_menu(&mut state, 0, (0, 0));
+    if let Some(Overlay::Menu(menu)) = state.overlay.as_mut() {
+        menu.selected = 2; // Delete
+    }
+    activate_menu(&mut state);
+    assert!(matches!(
+        state.overlay,
+        Some(Overlay::ConfirmClose(ref c)) if c.target == OverlayTarget::WorkspaceHistory(0)
+    ));
+    assert_eq!(state.workspace_history.entries.len(), 2);
+
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -514,13 +609,6 @@ fn confirm_scroll(state: &AppState) -> Option<usize> {
     })
 }
 
-fn missing_entries(count: usize, label: &str) -> Vec<WorkspaceHistoryEntry> {
-    let base = std::env::temp_dir().join(format!("lx-{label}-{}", std::process::id()));
-    (0..count)
-        .map(|index| plain_entry(&format!("Gone{index}"), base.join(format!("gone-{index}"))))
-        .collect()
-}
-
 #[test]
 fn target_delete_entries_single_workspace_returns_only_itself() {
     let mut state = AppState::demo();
@@ -583,43 +671,31 @@ fn target_delete_entries_git_parent_includes_linked_worktrees() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-#[test]
-fn target_delete_entries_missing_workspaces_returns_all_missing() {
-    let mut state = AppState::demo();
-    let base =
-        std::env::temp_dir().join(format!("lx-target-delete-missing-{}", std::process::id()));
-    let existing = base.join("existing");
-    std::fs::create_dir_all(&existing).expect("create existing");
-    let missing_a = base.join("missing-a");
-    let missing_b = base.join("missing-b");
-    apply_workspace_history(
-        &mut state,
-        vec![
-            plain_entry("Existing", existing),
-            plain_entry("GoneA", missing_a.clone()),
-            plain_entry("GoneB", missing_b.clone()),
-        ],
-    );
-
-    assert_eq!(
-        state
-            .workspace_history
-            .target_delete_entries(&OverlayTarget::MissingWorkspaces),
-        vec![
-            ("GoneA".to_string(), missing_a),
-            ("GoneB".to_string(), missing_b),
-        ]
-    );
-
-    let _ = std::fs::remove_dir_all(&base);
+fn cascade_entries(count: usize, tag: &str) -> Vec<WorkspaceHistoryEntry> {
+    let repo = std::env::temp_dir().join(format!("lx-{tag}-{}", std::process::id()));
+    (0..count)
+        .map(|index| {
+            let is_linked = index > 0;
+            let path = if is_linked {
+                repo.join(format!("wt-{index}"))
+            } else {
+                repo.clone()
+            };
+            git_entry(
+                &format!("Repo{index}"),
+                path.clone(),
+                git_meta(&repo, &path, is_linked),
+            )
+        })
+        .collect()
 }
 
 #[test]
 fn confirm_close_scroll_clamps_within_list_bounds() {
     let mut state = AppState::demo();
-    apply_workspace_history(&mut state, missing_entries(8, "confirm-scroll"));
+    apply_workspace_history(&mut state, cascade_entries(8, "confirm-scroll"));
     state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(
-        OverlayTarget::MissingWorkspaces,
+        OverlayTarget::WorkspaceHistory(0),
     )));
     assert_eq!(confirm_scroll(&state), Some(0));
 
@@ -651,9 +727,9 @@ fn confirm_close_scroll_clamps_within_list_bounds() {
 #[test]
 fn confirm_close_up_down_keys_scroll_list_when_overflowing() {
     let mut state = AppState::demo();
-    apply_workspace_history(&mut state, missing_entries(7, "confirm-keys"));
+    apply_workspace_history(&mut state, cascade_entries(7, "confirm-keys"));
     state.overlay = Some(Overlay::ConfirmClose(ConfirmClose::new(
-        OverlayTarget::MissingWorkspaces,
+        OverlayTarget::WorkspaceHistory(0),
     )));
 
     apply_overlay_key(&mut state, OverlayKey::Down);
@@ -785,7 +861,7 @@ fn target_delete_entries_missing_workspaces_uses_branch_label_for_grouped_child(
     assert_eq!(
         state
             .workspace_history
-            .target_delete_entries(&OverlayTarget::MissingWorkspaces),
+            .target_delete_entries(&OverlayTarget::WorkspaceHistory(0)),
         vec![
             ("repo".to_string(), repo.clone()),
             ("feature/x".to_string(), child.clone()),

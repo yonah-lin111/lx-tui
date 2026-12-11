@@ -368,15 +368,17 @@ impl Database {
                 cleanup_singleton_groups(&transaction, workspace_key, &entry_date)?;
             }
             Some((old_ws, old_date)) => {
+                let workspace_id = resolve_todo_workspace_id(&transaction, workspace_key)?;
                 let at = record.position.max(0);
                 shift_positions_from(&transaction, workspace_key, &entry_date, at)?;
                 transaction.execute(
                     "UPDATE todo
-                     SET workspace_key = ?1, entry_date = ?2, text = ?3, status = ?4, priority = ?5,
-                         completed_date = ?6, position = ?7, group_id = ?8, updated_at_ms = ?9
-                     WHERE id = ?10",
+                     SET workspace_key = ?1, workspace_id = ?2, entry_date = ?3, text = ?4, status = ?5, priority = ?6,
+                         completed_date = ?7, position = ?8, group_id = ?9, updated_at_ms = ?10
+                     WHERE id = ?11",
                     params![
                         workspace_key,
+                        workspace_id,
                         entry_date.as_str(),
                         text,
                         record.status.as_str(),
@@ -394,15 +396,17 @@ impl Database {
                 cleanup_singleton_groups(&transaction, workspace_key, &entry_date)?;
             }
             None => {
+                let workspace_id = resolve_todo_workspace_id(&transaction, workspace_key)?;
                 let at = record.position.max(0);
                 shift_positions_from(&transaction, workspace_key, &entry_date, at)?;
                 transaction.execute(
                     "INSERT INTO todo
-                         (id, workspace_key, entry_date, text, status, priority, completed_date, position, group_id, created_at_ms, updated_at_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                         (id, workspace_key, workspace_id, entry_date, text, status, priority, completed_date, position, group_id, created_at_ms, updated_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
                     params![
                         record.id.as_str(),
                         workspace_key,
+                        workspace_id,
                         entry_date.as_str(),
                         text,
                         record.status.as_str(),
@@ -544,13 +548,15 @@ impl Database {
                 {
                     old_partitions.insert((old_ws, old_date));
                 }
+                let workspace_id = resolve_todo_workspace_id(&transaction, &workspace_key)?;
                 transaction.execute(
                     "INSERT OR REPLACE INTO todo
-                         (id, workspace_key, entry_date, text, status, priority, completed_date, position, group_id, created_at_ms, updated_at_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
+                         (id, workspace_key, workspace_id, entry_date, text, status, priority, completed_date, position, group_id, created_at_ms, updated_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
                     params![
                         record.id.as_str(),
                         workspace_key.as_str(),
+                        workspace_id,
                         date.as_str(),
                         text,
                         record.status.as_str(),
@@ -754,6 +760,22 @@ fn normalize_text(text: &str) -> Result<String> {
         return Err(DbError::MessageTooLarge);
     }
     Ok(trimmed.to_string())
+}
+
+/// 解析 Todo 所属工作区外键：全局作用域（`""`）返回 `None`，工作区作用域对齐 Prompt 确保 `workspace` 行存在。
+fn resolve_todo_workspace_id(
+    transaction: &rusqlite::Transaction<'_>,
+    workspace_key: &str,
+) -> Result<Option<String>> {
+    if workspace_key.is_empty() {
+        return Ok(None);
+    }
+    let id = super::workspace_active::ensure_workspace_id_in_tx(
+        transaction,
+        std::path::Path::new(workspace_key),
+        "",
+    )?;
+    Ok(Some(id))
 }
 
 /// 把指定 `(workspace_key, entry_date)` 下 `position >= at` 的行整体顺移 +1（**从大到小**逐条更新）。

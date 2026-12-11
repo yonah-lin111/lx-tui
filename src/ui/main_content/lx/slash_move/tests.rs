@@ -65,8 +65,9 @@ fn move_panel_renders_tabs_section_headers_skips_headers_and_hides_empty_section
     assert!(rendered.contains("Active"));
     assert!(rendered.contains("History"));
     assert!(rendered.contains("git: dev"));
+    assert!(rendered.contains("└─ /Users/alice/projects/alpha"));
 
-    // 点击分组头行 (`Active`) 返回 None，点击第一条候选 (`alpha`) 返回 Some(0)。
+    // 点击分组头行 (`Active`) 返回 None，点击第一条候选 (`alpha`) 第 1 行与第 2 行 (`└─`) 均返回 Some(0)。
     let header_row = lay.content.y;
     assert_eq!(
         item_at(area, input, &panel, lay.content.x + 2, header_row),
@@ -76,9 +77,62 @@ fn move_panel_renders_tabs_section_headers_skips_headers_and_hides_empty_section
         item_at(area, input, &panel, lay.content.x + 2, header_row + 1),
         Some(0)
     );
+    assert_eq!(
+        item_at(area, input, &panel, lay.content.x + 2, header_row + 2),
+        Some(0)
+    );
 
     // 过滤仅命中 History 中的 `beta` 时，空的 `Active` 分组头自动隐藏。
     panel.set_query("beta");
     let labels = rendered_labels(&panel);
     assert_eq!(labels, vec!["History".to_string(), "beta".to_string()]);
+}
+
+#[test]
+fn move_panel_detail_uses_tree_prefix_and_ellipsizes_for_narrow_widths() {
+    use unicode_width::UnicodeWidthStr;
+
+    let switched = vec![MoveCandidate {
+        name: "repo".into(),
+        target_path: "/Users/alice/very/deep/nested/workspace/project-repo".into(),
+        repo_key: "/Users/alice/very/deep/nested/workspace/project-repo".into(),
+        git_branch: None,
+        section: MoveSection::Switched,
+        is_current: false,
+    }];
+    let panel = MovePanel::new(switched, Vec::new());
+
+    // 宽面板：保留完整 `└─ <path>`
+    let wide = MovePanelModel::build(&panel, 80);
+    let OwnedMoveRow::Candidate { detail, .. } = &wide.rows[0] else {
+        panic!("expected candidate row");
+    };
+    assert_eq!(
+        detail,
+        "└─ /Users/alice/very/deep/nested/workspace/project-repo"
+    );
+
+    // 窄面板：带 `└─ ` 前缀且中间省略，总显示宽度不超过 detail_width
+    let narrow = MovePanelModel::build(&panel, 25);
+    let OwnedMoveRow::Candidate {
+        detail: narrow_detail,
+        ..
+    } = &narrow.rows[0]
+    else {
+        panic!("expected candidate row");
+    };
+    assert!(narrow_detail.starts_with("└─ "));
+    assert!(narrow_detail.contains('…'));
+    assert!(narrow_detail.width() <= 25 - MOVE_DETAIL_MARGIN);
+
+    // 极窄宽度不 panic
+    let tiny = MovePanelModel::build(&panel, 6);
+    let OwnedMoveRow::Candidate {
+        detail: tiny_detail,
+        ..
+    } = &tiny.rows[0]
+    else {
+        panic!("expected candidate row");
+    };
+    assert!(tiny_detail.starts_with("└─ "));
 }

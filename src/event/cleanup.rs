@@ -310,6 +310,35 @@ pub(super) fn should_use_color(is_tty: bool, no_color: Option<&std::ffi::OsStr>)
     is_tty && no_color.is_none_or(|val| val.is_empty())
 }
 
+/// Daemon 无头引擎优雅退出清理：取消在途流、回收外部 ACP 与后台 Shell 进程组、
+/// 触发 `SessionEnd` Hook、关闭 MCP 子进程并刷盘持久化。
+pub(crate) async fn shutdown_headless_engine(
+    state: &mut AppState,
+    chat_streams: &mut ChatStreams,
+    persistence: &mut Persistence,
+) {
+    let cancel_keys = chat_streams.cancel_keys();
+    for key in &cancel_keys {
+        chat_streams.cancel_stream(key);
+        let _ = chat::ask::cancel(state, chat_streams, key);
+        let _ = chat::approval::cancel(state, chat_streams, key);
+        chat::hybrid::wait::cancel_waits_for_key(chat_streams, key);
+    }
+    let _ = chat::hybrid::shutdown_all_for_exit(chat_streams, Some(persistence)).await;
+    let _ = shutdown_all_runtimes(chat_streams, persistence).await;
+    let _ = tokio::time::timeout(
+        HOOKS_EXIT_BUDGET,
+        chat::hooks::shutdown_for_exit(chat_streams),
+    )
+    .await;
+    let _ = tokio::time::timeout(
+        Duration::from_secs(3),
+        crate::mcp::global_manager().shutdown(),
+    )
+    .await;
+    persistence.shutdown(state);
+}
+
 /// 应用完全退出全链路清理：确保活跃流、子代理、BTW、AI Web、ACP、PTY 进程组、
 /// 后台进程管理器、Hooks、MCP、本地服务与数据库全部有序收尾，并将退出统计卡片写入 `state.exit_cleanup_summary`。
 // 退出清理需集中协调应用状态、PTY 集合、流运行时、持久层与可选外部服务句柄，保持显式参数。

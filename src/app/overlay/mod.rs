@@ -36,9 +36,6 @@ use super::state::AgentPromptRef;
 use super::trust::TrustWorkspace;
 use crate::detect::AgentKind;
 
-/// 删除确认浮层要求输入的固定英文确认口令（忽略首尾空白与 ASCII 大小写）。
-pub const CONFIRM_DELETE_PHRASE: &str = "confirm delete";
-
 /// 删除确认浮层中待删除工作区列表的最大可视行数（超出时显示滚动条并支持滚动）。
 pub const CONFIRM_DELETE_LIST_MAX_ROWS: usize = 5;
 
@@ -160,7 +157,6 @@ impl Overlay {
     pub fn input(&self) -> Option<&TextInput> {
         match self {
             Self::Rename(r) => Some(&r.input),
-            Self::ConfirmClose(c) => Some(&c.input),
             Self::NewWorkspace(ws) => Some(ws.active_input()),
             Self::NewNode(n) => Some(&n.name),
             Self::SaveDraft(d) => Some(&d.name),
@@ -182,7 +178,6 @@ impl Overlay {
     pub fn input_mut(&mut self) -> Option<&mut TextInput> {
         match self {
             Self::Rename(r) => Some(&mut r.input),
-            Self::ConfirmClose(c) => Some(&mut c.input),
             Self::NewWorkspace(ws) => Some(ws.active_input_mut()),
             Self::NewNode(n) => Some(&mut n.name),
             Self::SaveDraft(d) => Some(&mut d.name),
@@ -211,7 +206,6 @@ impl Overlay {
     pub fn clear_selection(&mut self) {
         match self {
             Self::Rename(r) => r.input.clear_selection(),
-            Self::ConfirmClose(c) => c.input.clear_selection(),
             Self::NewWorkspace(ws) => ws.active_input_mut().clear_selection(),
             Self::NewNode(n) => n.name.clear_selection(),
             Self::SaveDraft(d) => d.name.clear_selection(),
@@ -407,8 +401,6 @@ pub enum OverlayTarget {
     UnopenedWorktree(crate::app::state::UnopenedWorktreeTarget),
     /// 工作区历史列表条目（`entries` 中的原始下标）。
     WorkspaceHistory(usize),
-    /// 工作区历史列表中全部路径不存在的失效条目。
-    MissingWorkspaces,
     /// 工作区列表空白区域。
     WorkspaceList,
     Tab {
@@ -775,11 +767,21 @@ impl AgentTitleDialog {
     }
 }
 
-/// 关闭/删除确认浮层：目标、确认短语单行输入与待删工作区列表滚动状态。
+/// 删除确认弹窗中展示的数据影响统计快照。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkspaceDeletePreview {
+    pub sessions: usize,
+    pub prompt_items: usize,
+    pub prompt_folders: usize,
+    pub todos: usize,
+}
+
+/// 关闭/删除确认浮层：目标、待删数据统计预览与待删工作区列表滚动状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfirmClose {
     pub target: OverlayTarget,
-    pub input: TextInput,
+    /// 待删工作区下的会话/提示词/待办数量快照（打开弹窗同帧由 DB 填充）。
+    pub preview: Option<WorkspaceDeletePreview>,
     /// 待删除工作区列表的顶部滚动偏移（行）。
     pub scroll: usize,
     /// 待删除工作区列表滚动条拖拽锚点（按下时的 thumb 抓取偏移）。
@@ -787,22 +789,14 @@ pub struct ConfirmClose {
 }
 
 impl ConfirmClose {
-    /// 构造带空输入框与初始滚动位置的确认浮层。
+    /// 构造带初始滚动位置的确认浮层。
     pub fn new(target: OverlayTarget) -> Self {
         Self {
             target,
-            input: TextInput::new(String::new()),
+            preview: None,
             scroll: 0,
             scroll_drag: None,
         }
-    }
-
-    /// 输入文本是否匹配 `confirm delete`（忽略首尾空格与 ASCII 大小写）。
-    pub fn is_confirmed(&self) -> bool {
-        self.input
-            .text()
-            .trim()
-            .eq_ignore_ascii_case(CONFIRM_DELETE_PHRASE)
     }
 }
 

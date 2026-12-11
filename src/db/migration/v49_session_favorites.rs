@@ -43,19 +43,19 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("user_version");
         assert_eq!(version, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 49);
+        const { assert!(SCHEMA_VERSION >= 49) };
 
         // 模拟停留在 v48 的旧库重新跑 migrate_v49：幂等且不破坏已有会话数据。
         db.conn
             .pragma_update(None, "user_version", 48)
             .expect("set v48");
-        db.migrate().expect("migrate v48 -> v49");
+        db.migrate().expect("migrate v48 -> latest");
 
         let version_after: i64 = db
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("user_version after");
-        assert_eq!(version_after, 49);
+        assert_eq!(version_after, SCHEMA_VERSION);
 
         let has_index: i64 = db
             .conn

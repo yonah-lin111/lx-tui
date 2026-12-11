@@ -26,6 +26,10 @@ enum OwnedMoveRow {
     },
 }
 
+/// 路径明细相对面板宽度的留白：与 `@` 面板 `MENTION_DETAIL_MARGIN (7)` 对齐，
+/// 扣除无图标少占的 2 列后为 5（`lead + marker + scrollbar` 余量）。
+const MOVE_DETAIL_MARGIN: usize = crate::ui::mention::MENTION_DETAIL_MARGIN - 2;
+
 /// `/move` 可见行模型（含占位、分组头与 `filtered` 双向索引映射）。
 struct MovePanelModel {
     rows: Vec<OwnedMoveRow>,
@@ -63,7 +67,9 @@ impl MovePanelModel {
             return Self::placeholder(tabs, text::move_ws::LX_MOVE_NO_MATCHES);
         }
 
-        let detail_width = usize::from(panel_width).saturating_sub(4).max(1);
+        let detail_width = usize::from(panel_width)
+            .saturating_sub(MOVE_DETAIL_MARGIN)
+            .max(1);
         let candidates = panel.active_candidates();
         let filtered = panel.active_filtered();
         let mut rows = Vec::with_capacity(filtered.len() + 2);
@@ -95,7 +101,7 @@ impl MovePanelModel {
                 c.name.clone()
             };
             let abbr = abbreviate_home(&c.target_path);
-            let detail = text::ellipsize_middle(&abbr, detail_width);
+            let detail = crate::ui::mention::format_tree_path_detail(&abbr, detail_width);
             let tag = c
                 .git_branch
                 .as_deref()

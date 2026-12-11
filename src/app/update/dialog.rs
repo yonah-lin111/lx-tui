@@ -453,26 +453,13 @@ fn commit_rename(state: &mut AppState) {
     state.overlay = None;
 }
 
-/// 确认关闭浮层回调（要求确认短语匹配 `confirm delete` 后才执行工作区级联删除）。
+/// 确认关闭浮层回调：直接执行工作区级联删除并关闭弹窗。
 fn confirm_close(state: &mut AppState) {
-    let confirmed = matches!(
-        state.overlay.as_ref(),
-        Some(Overlay::ConfirmClose(confirm)) if confirm.is_confirmed()
-    );
-    if !confirmed {
-        return;
-    }
     let Some(Overlay::ConfirmClose(confirm)) = state.overlay.take() else {
         return;
     };
-    match confirm.target {
-        crate::app::overlay::OverlayTarget::WorkspaceHistory(entry_index) => {
-            super::workspace_history::delete_workspace_history_entry(state, entry_index);
-        }
-        crate::app::overlay::OverlayTarget::MissingWorkspaces => {
-            super::workspace_history::delete_missing_workspace_history_entries(state);
-        }
-        _ => {}
+    if let crate::app::overlay::OverlayTarget::WorkspaceHistory(entry_index) = confirm.target {
+        super::workspace_history::delete_workspace_history_entry(state, entry_index);
     }
 }
 

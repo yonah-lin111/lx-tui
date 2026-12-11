@@ -39,7 +39,7 @@ const RESUME_EDIT_BUTTONS: [&str; 3] =
 const RESUME_EDIT_CONFIRM_BUTTONS: [&str; 2] = [text::BUTTON_CONFIRM_DELETE, text::BUTTON_CANCEL];
 pub(crate) const NEW_NODE_BUTTONS: [&str; 3] =
     [text::BUTTON_CREATE, text::BUTTON_CLEAR, text::BUTTON_CANCEL];
-const CONFIRM_BUTTONS: [&str; 2] = [text::BUTTON_CONFIRM, text::BUTTON_CANCEL];
+const CONFIRM_BUTTONS: [&str; 2] = [text::BUTTON_DELETE_ENTER, text::BUTTON_CANCEL];
 pub(crate) const TRUST_BUTTONS: [&str; 2] = [text::BUTTON_TRUST, text::BUTTON_DONT_TRUST];
 /// 信任浮层按钮行号（相对内容区）。
 pub(crate) const TRUST_BUTTON_ROW: u16 = 3;
@@ -100,31 +100,22 @@ pub fn confirm_shell(screen: Rect, question: &str) -> Option<widgets::modal::Mod
     confirm_shell_for(screen, question, CONFIRM_WIDTH)
 }
 
-/// 计算 `ConfirmClose` 浮层内单行确认输入框的矩形区域（紧接在问题文本下方）。
-pub fn confirm_close_input_rect(shell: &widgets::modal::ModalShell, question: &str) -> Rect {
-    let width = usize::from(shell.inner.width).max(1);
-    let lines = text::wrap(question, width);
-    let max_question_rows = usize::from(shell.inner.height.saturating_sub(3)).max(1);
-    let shown_rows = lines.len().min(max_question_rows) as u16;
-    let y = shell
-        .inner
-        .y
-        .saturating_add(shown_rows.min(shell.inner.height.saturating_sub(2)));
-    Rect::new(shell.inner.x, y, shell.inner.width, 1)
-}
-
-/// `ConfirmClose` 浮层完整几何：外框、待删工作区列表区（含可选滚动条）与单行口令输入框。
+/// `ConfirmClose` 浮层完整几何：外框、待删工作区列表区（含可选滚动条）与数据统计区起始行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConfirmCloseLayout {
     pub shell: widgets::modal::ModalShell,
+    pub workspaces_header_y: Option<u16>,
     pub list: Option<Rect>,
     pub scrollbar: Option<widgets::scrollbar::ScrollbarLayout>,
-    pub input: Rect,
+    pub summary_y: Option<u16>,
     pub visible_rows: usize,
     pub scroll: usize,
 }
 
-/// 计算 `ConfirmClose` 浮层完整几何（含问题换行、最多 5 行可滚动待删工作区列表、输入框与底部按钮）。
+/// 删除工作区弹窗中数据统计区占用的行数（1 行标题 + Sessions/Prompts/Todos 3 行）。
+const CONFIRM_SUMMARY_ROWS: usize = 4;
+
+/// 计算 `ConfirmClose` 浮层完整几何（问题换行 + 可滚动 `Workspaces (N)` 列表 + `Data to be deleted` 统计表 + 底部按钮）。
 pub fn confirm_close_layout(
     state: &AppState,
     screen: Rect,
@@ -137,29 +128,54 @@ pub fn confirm_close_layout(
     let list_rows = items
         .len()
         .min(crate::app::overlay::CONFIRM_DELETE_LIST_MAX_ROWS);
-    let extra_rows = if list_rows > 0 { list_rows + 1 } else { 0 };
+    let has_summary = matches!(confirm.target, OverlayTarget::WorkspaceHistory(_));
+    let ws_block_rows = if list_rows > 0 { list_rows + 2 } else { 0 };
+    let summary_block_rows = if has_summary {
+        CONFIRM_SUMMARY_ROWS + 1
+    } else {
+        0
+    };
     let width = CONFIRM_WIDTH.min(screen.width);
     let inner_width = usize::from(width.saturating_sub(2)).max(1);
     let q_lines = text::wrap(&question, inner_width).len().max(1);
-    let height = u16::try_from(q_lines.saturating_add(extra_rows))
+    let desired_inner = q_lines
+        .saturating_add(ws_block_rows)
+        .saturating_add(summary_block_rows)
+        .saturating_add(2);
+    let height = u16::try_from(desired_inner)
         .unwrap_or(u16::MAX)
-        .saturating_add(7)
+        .saturating_add(4)
         .min(screen.height);
     let shell = widgets::modal::layout(screen, width, height)?;
+    let button_reserve: u16 = 2; // 空行 + 按钮行
+    let summary_reserve: u16 = if has_summary {
+        (CONFIRM_SUMMARY_ROWS + 1) as u16
+    } else {
+        0
+    };
     let max_q_rows = usize::from(
         shell
             .inner
             .height
-            .saturating_sub(3u16.saturating_add(extra_rows as u16)),
+            .saturating_sub(button_reserve.saturating_add(if list_rows > 0 { 3 } else { 0 })),
     )
     .max(1);
     let shown_q_rows = q_lines.min(max_q_rows) as u16;
-    if list_rows > 0 {
-        let list_y = shell.inner.y.saturating_add(shown_q_rows);
-        let avail_list_h = shell
-            .inner
-            .height
-            .saturating_sub(shown_q_rows.saturating_add(4));
+    let mut cursor_y = shell.inner.y.saturating_add(shown_q_rows);
+    let bottom_limit = shell.inner.bottom().saturating_sub(button_reserve);
+
+    let (workspaces_header_y, list, scrollbar, visible_rows, scroll) = if list_rows > 0 {
+        let header_y = cursor_y.saturating_add(1);
+        let list_y = header_y.saturating_add(1);
+        let avail_with_summary = bottom_limit
+            .saturating_sub(summary_reserve)
+            .saturating_sub(list_y);
+        let avail_without_summary = bottom_limit.saturating_sub(list_y);
+        let avail_list_h = if avail_with_summary > 0 {
+            avail_with_summary
+        } else {
+            avail_without_summary
+        };
         let actual_list_rows = (list_rows as u16).min(avail_list_h);
         let visible_rows = usize::from(actual_list_rows);
         let max_scroll = items.len().saturating_sub(visible_rows);
@@ -168,30 +184,36 @@ pub fn confirm_close_layout(
             .then(|| Rect::new(shell.inner.x, list_y, shell.inner.width, actual_list_rows));
         let scrollbar = list_rect
             .and_then(|rect| widgets::scrollbar::layout(rect, items.len(), visible_rows, scroll));
-        let input_y = list_y
-            .saturating_add(actual_list_rows)
-            .saturating_add(1)
-            .min(shell.inner.bottom().saturating_sub(3));
-        let input = Rect::new(shell.inner.x, input_y, shell.inner.width, 1);
-        Some(ConfirmCloseLayout {
-            shell,
-            list: list_rect,
-            scrollbar,
-            input,
-            visible_rows,
-            scroll,
-        })
+        if let Some(rect) = list_rect {
+            cursor_y = rect.bottom();
+            (Some(header_y), list_rect, scrollbar, visible_rows, scroll)
+        } else {
+            (None, None, None, 0, 0)
+        }
     } else {
-        let input = confirm_close_input_rect(&shell, &question);
-        Some(ConfirmCloseLayout {
-            shell,
-            list: None,
-            scrollbar: None,
-            input,
-            visible_rows: 0,
-            scroll: 0,
-        })
-    }
+        (None, None, None, 0, 0)
+    };
+
+    let summary_y = if has_summary {
+        let candidate = cursor_y.saturating_add(1);
+        if candidate.saturating_add(CONFIRM_SUMMARY_ROWS as u16) <= bottom_limit {
+            Some(candidate)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Some(ConfirmCloseLayout {
+        shell,
+        workspaces_header_y,
+        list,
+        scrollbar,
+        summary_y,
+        visible_rows,
+        scroll,
+    })
 }
 
 /// 命中重命名按钮。
@@ -317,9 +339,6 @@ fn confirm_text(state: &AppState, target: &OverlayTarget) -> (&'static str, Stri
                 .map(|ws| ws.name.clone())
                 .unwrap_or_default(),
         ),
-        OverlayTarget::MissingWorkspaces => {
-            (text::CONFIRM_DELETE_MISSING_WORKSPACES_TITLE, String::new())
-        }
         _ => (text::CONFIRM_DELETE_PAGE_TITLE, String::new()),
     }
 }
@@ -335,10 +354,6 @@ pub fn confirm_question(state: &AppState, target: &OverlayTarget) -> String {
             } else {
                 text::confirm_delete_workspace_question(&name)
             }
-        }
-        OverlayTarget::MissingWorkspaces => {
-            let count = state.workspace_history.missing_entry_count();
-            text::confirm_delete_missing_workspaces_question(count)
         }
         OverlayTarget::Workspace(_) => text::confirm_delete_workspace_question(&name),
         _ => text::confirm_delete_page_question(&name),
@@ -417,7 +432,7 @@ pub(crate) fn render_new_node(
     )
 }
 
-/// 关闭/删除确认浮层：问题、口令输入框与底部按钮（口令匹配前 Confirm 按钮呈暗色禁用态）。
+/// 关闭/删除确认浮层：问题描述、`Workspaces (N)` 树形列表、`Data to be deleted` 对齐统计表与底部按钮。
 pub(crate) fn render_confirm(
     frame: &mut Frame<'_>,
     screen: Rect,
@@ -434,13 +449,11 @@ pub(crate) fn render_confirm(
     }
     let width = usize::from(shell.inner.width);
     let lines = text::wrap(&question, width);
-    let max_rows = usize::from(
-        layout
-            .list
-            .map_or(layout.input.y, |rect| rect.y)
-            .saturating_sub(shell.inner.y),
-    )
-    .max(1);
+    let question_stop_y = layout
+        .workspaces_header_y
+        .or(layout.summary_y)
+        .unwrap_or_else(|| shell.inner.bottom().saturating_sub(2));
+    let max_rows = usize::from(question_stop_y.saturating_sub(shell.inner.y)).max(1);
     for (index, line) in lines.iter().take(max_rows).enumerate() {
         let clipped = lines.len() > max_rows && index + 1 == max_rows;
         let visible = if clipped {
@@ -458,42 +471,64 @@ pub(crate) fn render_confirm(
             ),
         );
     }
+
     if let Some(list_rect) = layout.list {
         let items = state
             .workspace_history
             .target_delete_entries(&confirm.target);
+        if let Some(header_y) = layout.workspaces_header_y {
+            let header = text::confirm_delete_workspaces_section(items.len());
+            frame.render_widget(
+                Paragraph::new(Span::styled(
+                    text::ellipsize_width(&header, width),
+                    style::muted(),
+                )),
+                Rect::new(shell.inner.x, header_y, shell.inner.width, 1),
+            );
+        }
         let row_width = usize::from(
             list_rect
                 .width
                 .saturating_sub(u16::from(layout.scrollbar.is_some())),
         );
+        let total_items = items.len();
         for (row_idx, (name, path)) in items
             .iter()
             .skip(layout.scroll)
             .take(layout.visible_rows)
             .enumerate()
         {
-            let prefix = format!("  • {name}");
+            let abs_idx = layout.scroll + row_idx;
+            let (connector, conn_style) = if abs_idx == 0 {
+                ("  • ", style::text())
+            } else if abs_idx + 1 == total_items {
+                ("  └─ ", style::muted_on_border())
+            } else {
+                ("  ├─ ", style::muted_on_border())
+            };
             let path_text = format!(" ({})", path.display());
-            let prefix_width = unicode_width::UnicodeWidthStr::width(prefix.as_str());
-            let total_width =
-                prefix_width + unicode_width::UnicodeWidthStr::width(path_text.as_str());
-            let spans = if total_width > row_width {
-                if prefix_width > row_width {
-                    vec![Span::styled(
-                        text::ellipsize_width(&prefix, row_width),
-                        style::text(),
-                    )]
-                } else {
-                    let rem = row_width.saturating_sub(prefix_width);
+            let conn_w = unicode_width::UnicodeWidthStr::width(connector);
+            let name_w = unicode_width::UnicodeWidthStr::width(name.as_str());
+            let path_w = unicode_width::UnicodeWidthStr::width(path_text.as_str());
+            let spans = if conn_w + name_w + path_w > row_width {
+                if conn_w + name_w >= row_width {
+                    let rem = row_width.saturating_sub(conn_w);
                     vec![
-                        Span::styled(prefix, style::text()),
+                        Span::styled(connector, conn_style),
+                        Span::styled(text::ellipsize_width(name, rem), style::text()),
+                    ]
+                } else {
+                    let rem = row_width.saturating_sub(conn_w + name_w);
+                    vec![
+                        Span::styled(connector, conn_style),
+                        Span::styled(name.as_str(), style::text()),
                         Span::styled(text::ellipsize_width(&path_text, rem), style::muted()),
                     ]
                 }
             } else {
                 vec![
-                    Span::styled(prefix, style::text()),
+                    Span::styled(connector, conn_style),
+                    Span::styled(name.as_str(), style::text()),
                     Span::styled(path_text, style::muted()),
                 ]
             };
@@ -511,11 +546,48 @@ pub(crate) fn render_confirm(
             widgets::scrollbar::render(frame, bar);
         }
     }
-    let confirm_style = if confirm.is_confirmed() {
-        style::button_danger()
-    } else {
-        style::muted()
-    };
+
+    if let Some(summary_y) = layout.summary_y {
+        let preview = confirm.preview.unwrap_or_default();
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                text::ellipsize_width(text::CONFIRM_DELETE_DATA_SECTION, width),
+                style::muted(),
+            )),
+            Rect::new(shell.inner.x, summary_y, shell.inner.width, 1),
+        );
+        let rows = [
+            (
+                text::CONFIRM_DELETE_LABEL_SESSIONS,
+                preview.sessions.to_string(),
+            ),
+            (
+                text::CONFIRM_DELETE_LABEL_PROMPTS,
+                text::confirm_delete_prompts_value(preview.prompt_items, preview.prompt_folders),
+            ),
+            (text::CONFIRM_DELETE_LABEL_TODOS, preview.todos.to_string()),
+        ];
+        const LABEL_COL_WIDTH: usize = 12;
+        for (idx, (label, value)) in rows.into_iter().enumerate() {
+            let prefix = format!("  {label:<LABEL_COL_WIDTH$}");
+            let prefix_w = unicode_width::UnicodeWidthStr::width(prefix.as_str());
+            let value_rem = width.saturating_sub(prefix_w);
+            let value_visible = text::ellipsize_width(&value, value_rem);
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(prefix, style::muted()),
+                    Span::styled(value_visible, style::text()),
+                ])),
+                Rect::new(
+                    shell.inner.x,
+                    summary_y.saturating_add((idx + 1) as u16),
+                    shell.inner.width,
+                    1,
+                ),
+            );
+        }
+    }
+
     render_buttons(
         frame,
         &widgets::modal::button_row(
@@ -525,18 +597,11 @@ pub(crate) fn render_confirm(
             shell.inner.height.saturating_sub(1),
         ),
         &[
-            (text::BUTTON_CONFIRM, confirm_style),
+            (text::BUTTON_DELETE_ENTER, style::button_danger()),
             (text::BUTTON_CANCEL, style::button_secondary()),
         ],
     );
-    render_input(
-        frame,
-        layout.input,
-        confirm.input.text(),
-        confirm.input.cursor(),
-        confirm.input.selection(),
-        Some(text::CONFIRM_DELETE_INPUT_PLACEHOLDER),
-    )
+    None
 }
 
 /// 引用文件夹删除确认浮层：展示待删目录名与底部按钮。
