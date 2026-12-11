@@ -350,11 +350,14 @@ pub(super) fn shell_signature(
     hash.write_str(shell.state.as_str());
     hash.write_i64(shell.exit_code.map_or(-1, i64::from));
     hash.write_u64(shell.duration_ms.unwrap_or(u64::MAX));
-    hash.write_usize(shell.output.len());
-    hash.write_edges(&shell.output);
-    hash.write_u64(shell.dropped_bytes);
-    hash.write_u8(u8::from(shell.truncated));
-    hash.write_u64(shell.revision);
+    // 运行中 `!cmd` 卡片隐藏输出区（仅显示 `TASK_OPEN_GUIDE`），跳过高频变化的 output/revision。
+    if !shell.is_running() {
+        hash.write_usize(shell.output.len());
+        hash.write_edges(&shell.output);
+        hash.write_u64(shell.dropped_bytes);
+        hash.write_u8(u8::from(shell.truncated));
+        hash.write_u64(shell.revision);
+    }
 }
 
 /// 单个步骤：Part 覆盖正文/思考可见性；Tool 覆盖调用身份、状态、折叠与详情量。

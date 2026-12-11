@@ -33,37 +33,37 @@
 ## Phase 2：Bug 1 —— 根治后台运行 Shell 命令时的显示区域闪烁与高频无效刷新
 
 ### 2.1 先补复现测试
-- [ ] 在 `src/app/update/chat/tests/task_page.rs` 新增复现单测：
+- [x] 在 `src/app/update/chat/tests/task_page.rs` 新增复现单测：
   - Daemon 进程已回投后，本地 `Local` 回投空列表不会清空 `page.processes` 与 `page.output` 且返回 `false`；
   - `Local` 与 `Daemon` 进程并存时，各自更新列表与输出互不覆盖对方；
   - Daemon 回投空列表时清除已退出的 Daemon 进程但保留 `Local` 进程。
-- [ ] 在 `src/ui/main_content/lx/history/cache/` 对应测试模块新增复现单测：
+- [x] 在 `src/ui/main_content/lx/history/cache/` 对应测试模块新增复现单测：
   - 运行中 `ToolDetailView::Command` 更新 `output_tail` / `dropped_bytes` / `truncated` 后指纹不变，转为终态后指纹变化；
   - 运行中 `UserShellView` 更新 `output` / `revision` / `dropped_bytes` 后指纹不变，转为终态后指纹变化。
 
 ### 2.2 实现 `TaskPage` 双源隔离合并
-- [ ] 修改 `src/app/state/lx/task.rs`：
+- [x] 修改 `src/app/state/lx/task.rs`：
   - 新增 `pub enum ProcessListSource { Local, Daemon }`；
   - 在 `TaskPage` 新增 `local_processes: Vec<ProcessEntry>` 与 `daemon_processes: Vec<ProcessEntry>`；
   - 新增 `set_processes_for_source`、`merge_process_sources`、`selected_belongs_to`、`set_output_for_source`。
-- [ ] 修改 `src/app/update/chat/task_page.rs`：
+- [x] 修改 `src/app/update/chat/task_page.rs`：
   - 新增 `on_process_listed_for` 与 `on_task_output_for`；保留现有 `on_process_listed` / `on_task_output` 供单测与本地单源场景复用。
-- [ ] 修改 `src/event/chat/process_page.rs`：
+- [x] 修改 `src/event/chat/process_page.rs`：
   - `list_session_processes` 改用 `ProcessListSource::Local` 回投本地列表与输出；无绑定会话时清空双源。
-- [ ] 修改 `src/app/update/chat/daemon.rs`：
+- [x] 修改 `src/app/update/chat/daemon.rs`：
   - `SessionProcessesLoaded` 移除 `if response.processes.is_empty() { return false; }`，改为统一通过 `ProcessListSource::Daemon` 回投合并列表与输出；
   - `Disconnected` 时清空各窗格 `TaskPage` 的 `ProcessListSource::Daemon` 槽位。
 
 ### 2.3 实现历史区指纹精确化与事件循环 `dirty` 判定
-- [ ] 修改 `src/ui/main_content/lx/history/cache/tool_signature.rs`：
+- [x] 修改 `src/ui/main_content/lx/history/cache/tool_signature.rs`：
   - `ToolDetailView::Command` 在 `view.state.is_running()` 时跳过 `truncated` / `dropped_bytes` / `output_tail` 哈希。
-- [ ] 修改 `src/ui/main_content/lx/history/cache/signature.rs`：
+- [x] 修改 `src/ui/main_content/lx/history/cache/signature.rs`：
   - `shell_signature` 在 `shell.is_running()` 时跳过 `output` / `dropped_bytes` / `truncated` / `revision` 哈希。
-- [ ] 修改 `src/event/mod.rs` 与 `src/event/standalone.rs`：
+- [x] 修改 `src/event/mod.rs` 与 `src/event/standalone.rs`：
   - `process_receiver.recv()` 与 `try_recv()` 累加 `handle_process_event` 返回的 `changed: bool`，仅在 `changed` 为真时置 `dirty = true`。
 
 ### 2.4 Phase 2 定向校验
-- [ ] 运行 `cargo test --lib -- task_page history::cache process_tools` 确认全绿。
+- [x] 运行 `cargo test --lib -- task_page history::cache process_tools` 确认全绿。
 
 ---
 

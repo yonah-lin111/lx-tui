@@ -111,7 +111,7 @@ pub use slash::{
     permission_candidates,
 };
 pub use stop::{StopAction, StopAvailability, StopPanel};
-pub use task::{AgentFilter, ProcessEntry, TaskPage, TaskTab};
+pub use task::{AgentFilter, ProcessEntry, ProcessListSource, TaskPage, TaskTab};
 pub use usage::{LxUsageCards, MessageUsageCardView};
 pub use web::{
     AI_WEB_DEEPSEEK_SESSION_PREFIX, AI_WEB_GEMINI_SESSION_PREFIX, AI_WEB_GROK_SESSION_PREFIX,

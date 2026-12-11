@@ -382,6 +382,99 @@ fn one_frame_geometry_and_draw_share_the_snapshot() {
     assert_eq!(cache.builds(), 1, "同宽度同状态不重复建快照");
 }
 
+#[test]
+fn running_command_and_user_shell_output_updates_do_not_invalidate_snapshot() {
+    use crate::app::state::{
+        AssistantStepView, CommandView, ProcessStateView, ToolCallView, ToolDetailView, ToolStatus,
+        UserShellView,
+    };
+
+    let mut cmd_msg = message("a1", "assistant", "streaming", vec![]);
+    cmd_msg.steps.push(AssistantStepView::Tool {
+        position: 0,
+        call: ToolCallView {
+            call_id: "c1".into(),
+            name: "exec_command".into(),
+            position: 0,
+            arguments_json: r#"{"cmd":"sleep 10"}"#.into(),
+            status: ToolStatus::Running,
+            summary: None,
+            error: None,
+            result_json: None,
+            detail: Some(Box::new(ToolDetailView::Command(CommandView {
+                process_session_id: Some(1),
+                command: "sleep 10".into(),
+                cwd: "/repo".into(),
+                tty: false,
+                state: ProcessStateView::Running,
+                duration_ms: None,
+                output_preview: vec!["line 1".into()],
+                truncated: false,
+                dropped_bytes: 0,
+                output_tail: "line 1\n".into(),
+                started_at_ms: Some(100),
+                ended_at_ms: None,
+            }))),
+            model_output: None,
+        },
+    });
+    let mut shell_msg = message("s1", "user", "streaming", vec![]);
+    shell_msg.shell = Some(UserShellView {
+        command: "ping 127.0.0.1".into(),
+        cwd: "/repo".into(),
+        shell: "/bin/sh".into(),
+        state: ProcessStateView::Running,
+        exit_code: None,
+        duration_ms: None,
+        output: "tick 1\n".into(),
+        output_start: 0,
+        output_end: 7,
+        dropped_bytes: 0,
+        truncated: false,
+        runtime_epoch: None,
+        process_id: Some(2),
+        revision: 1,
+        backgrounded: true,
+    });
+
+    let mut lx = lx_with(vec![cmd_msg, shell_msg]);
+    let mut cache = PaneCache::default();
+    let _ = cache.snapshot(60, &lx);
+    assert_eq!(cache.builds(), 1);
+
+    // 运行态只更新后台输出与 revision：历史卡片仅显示静态引导行，不得触发快照重建。
+    if let Some(AssistantStepView::Tool { call, .. }) = lx.chat.messages[0].steps.first_mut()
+        && let Some(detail) = call.detail.as_deref_mut()
+        && let ToolDetailView::Command(view) = detail
+    {
+        view.output_tail.push_str("line 2\nline 3\n");
+        view.dropped_bytes = 128;
+        view.truncated = true;
+    }
+    if let Some(shell) = lx.chat.messages[1].shell.as_mut() {
+        shell.output.push_str("tick 2\n");
+        shell.dropped_bytes = 64;
+        shell.revision += 1;
+    }
+    let _ = cache.snapshot(60, &lx);
+    assert_eq!(
+        cache.builds(),
+        1,
+        "运行态命令/本地 shell 后台吐日志时不得使历史快照失效"
+    );
+
+    // 转为终态后必须立即失效重建以展示最终输出。
+    if let Some(AssistantStepView::Tool { call, .. }) = lx.chat.messages[0].steps.first_mut()
+        && let Some(detail) = call.detail.as_deref_mut()
+        && let ToolDetailView::Command(view) = detail
+    {
+        view.state = ProcessStateView::Exited { code: Some(0) };
+        view.ended_at_ms = Some(500);
+    }
+    let _ = cache.snapshot(60, &lx);
+    assert_eq!(cache.builds(), 2, "命令进入终态后必须重建快照");
+}
+
 /// 快照里按时间线顺序取每块的绘制数据。
 fn paints(snapshot: &HistorySnapshot) -> Vec<Arc<BlockPaint>> {
     snapshot

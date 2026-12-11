@@ -128,6 +128,13 @@ impl AgentFilter {
     }
 }
 
+/// 后台进程快照的来源：客户端本地（`!cmd` 或无 Daemon 模式）与 Daemon 远端（`exec_command`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessListSource {
+    Local,
+    Daemon,
+}
+
 /// 后台进程在页面列表里的一行。
 ///
 /// 只装**展示 + 定位**所需的数据：`session_id` 是模型见过的进程会话 ID（停止操作的
@@ -177,8 +184,12 @@ pub(crate) fn age_label(elapsed_ms: i64) -> String {
 pub struct TaskPage {
     /// 当前 tab。
     pub tab: TaskTab,
-    /// 本会话当前运行中的后台进程。
+    /// 本会话当前运行中的后台进程（由本地与 Daemon 两路来源合并而成）。
     pub processes: Vec<ProcessEntry>,
+    /// 最近一次本地进程快照（用于与 Daemon 快照无闪烁合并）。
+    pub local_processes: Vec<ProcessEntry>,
+    /// 最近一次 Daemon 进程快照（用于与本地快照无闪烁合并）。
+    pub daemon_processes: Vec<ProcessEntry>,
     /// 计算运行时长的"现在"（UTC 毫秒），由事件循环每轮刷新。
     pub now_ms: i64,
     /// 进程列表的窗口状态（高亮/锚点/显式视口）。
@@ -236,6 +247,8 @@ impl Default for TaskPage {
         Self {
             tab: TaskTab::default(),
             processes: Vec::new(),
+            local_processes: Vec::new(),
+            daemon_processes: Vec::new(),
             now_ms: 0,
             window: PanelWindow::default(),
             focus: None,
@@ -766,8 +779,82 @@ impl TaskPage {
         changed
     }
 
+    /// 按来源更新进程列表并合并为最终展示列表；仅在合并结果发生变化时返回 `true`。
+    pub fn set_processes_for_source(
+        &mut self,
+        source: ProcessListSource,
+        entries: Vec<ProcessEntry>,
+        now_ms: i64,
+    ) -> bool {
+        let slot = match source {
+            ProcessListSource::Local => &mut self.local_processes,
+            ProcessListSource::Daemon => &mut self.daemon_processes,
+        };
+        if *slot == entries {
+            self.now_ms = now_ms;
+            return false;
+        }
+        *slot = entries;
+        let merged = self.merge_process_sources();
+        self.set_processes(merged, now_ms)
+    }
+
+    /// 合并 `local_processes` 与 `daemon_processes`（按 `session_id` 去重，保持稳定顺序）。
+    fn merge_process_sources(&self) -> Vec<ProcessEntry> {
+        let mut merged =
+            Vec::with_capacity(self.local_processes.len() + self.daemon_processes.len());
+        merged.extend(self.local_processes.iter().cloned());
+        for entry in &self.daemon_processes {
+            if !merged
+                .iter()
+                .any(|existing| existing.session_id == entry.session_id)
+            {
+                merged.push(entry.clone());
+            }
+        }
+        merged
+    }
+
+    /// 判断当前高亮进程是否归属指定来源（用于在多源并存时防止非归属来源误清输出区）。
+    pub fn selected_belongs_to(&self, source: ProcessListSource) -> bool {
+        let Some(selected) = self.selected() else {
+            return false;
+        };
+        match source {
+            ProcessListSource::Local => self
+                .local_processes
+                .iter()
+                .any(|p| p.session_id == selected.session_id),
+            ProcessListSource::Daemon => self
+                .daemon_processes
+                .iter()
+                .any(|p| p.session_id == selected.session_id),
+        }
+    }
+
+    /// 按来源更新高亮进程的输出尾部：
+    /// - 合并列表为空时清空输出；
+    /// - 仅当当前高亮进程归属该来源时才更新 `self.output`，杜绝另一来源的空输出覆盖。
+    pub fn set_output_for_source(
+        &mut self,
+        source: ProcessListSource,
+        output: Vec<String>,
+    ) -> bool {
+        if self.processes.is_empty() {
+            return self.set_output(Vec::new());
+        }
+        if !self.selected_belongs_to(source) {
+            return false;
+        }
+        self.set_output(output)
+    }
+
     /// 移除已退出的进程（保留高亮所及范围内最近的位置）；返回是否有变化。
     pub fn retain_process(&mut self, process_session_id: u64) -> bool {
+        self.local_processes
+            .retain(|process| process.session_id != process_session_id);
+        self.daemon_processes
+            .retain(|process| process.session_id != process_session_id);
         let before = self.processes.len();
         self.processes
             .retain(|process| process.session_id != process_session_id);

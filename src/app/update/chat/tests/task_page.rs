@@ -699,6 +699,96 @@ fn task_output_is_stored_and_pinned_to_the_tail() {
 }
 
 #[test]
+fn dual_source_process_list_does_not_flicker_or_overwrite_other_source() {
+    use crate::app::state::{ProcessEntry, ProcessListSource};
+
+    let (mut state, pane) = state_with_session("");
+    assert!(open_task_page(&mut state, pane));
+
+    let daemon_proc = ProcessEntry {
+        session_id: 101,
+        command: "cargo test".into(),
+        cwd: "/repo".into(),
+        tty: false,
+        started_at_ms: 1_000,
+    };
+    let local_proc = ProcessEntry {
+        session_id: 202,
+        command: "tail -f app.log".into(),
+        cwd: "/repo".into(),
+        tty: false,
+        started_at_ms: 2_000,
+    };
+
+    // 1. Daemon 进程先到达并写入输出。
+    assert!(on_process_listed_for(
+        &mut state,
+        pane,
+        ProcessListSource::Daemon,
+        vec![daemon_proc.clone()],
+    ));
+    assert!(on_task_output_for(
+        &mut state,
+        pane,
+        ProcessListSource::Daemon,
+        vec!["running tests...".into()],
+    ));
+    assert_eq!(page(&state, pane).processes, vec![daemon_proc.clone()]);
+    assert_eq!(page(&state, pane).output, vec!["running tests..."]);
+
+    // 2. 500ms 轮询时本地快照为空：不得清空 Daemon 列表与输出，也不应置脏。
+    assert!(!on_process_listed_for(
+        &mut state,
+        pane,
+        ProcessListSource::Local,
+        Vec::new(),
+    ));
+    assert!(!on_task_output_for(
+        &mut state,
+        pane,
+        ProcessListSource::Local,
+        Vec::new(),
+    ));
+    assert_eq!(page(&state, pane).processes, vec![daemon_proc.clone()]);
+    assert_eq!(page(&state, pane).output, vec!["running tests..."]);
+
+    // 3. 本地 `!cmd` 启动后并存：合并展示两项；选中本地项时 Daemon 输出不覆盖本地输出。
+    assert!(on_process_listed_for(
+        &mut state,
+        pane,
+        ProcessListSource::Local,
+        vec![local_proc.clone()],
+    ));
+    assert_eq!(
+        page(&state, pane).processes,
+        vec![local_proc.clone(), daemon_proc.clone()]
+    );
+    // 默认高亮第 0 项（local_proc），Daemon 回投输出不得覆盖。
+    assert!(on_task_output_for(
+        &mut state,
+        pane,
+        ProcessListSource::Local,
+        vec!["local line 1".into()],
+    ));
+    assert!(!on_task_output_for(
+        &mut state,
+        pane,
+        ProcessListSource::Daemon,
+        vec!["daemon line 2".into()],
+    ));
+    assert_eq!(page(&state, pane).output, vec!["local line 1"]);
+
+    // 4. Daemon 进程退出回投空列表：仅移除 Daemon 项，本地项保持不变。
+    assert!(on_process_listed_for(
+        &mut state,
+        pane,
+        ProcessListSource::Daemon,
+        Vec::new(),
+    ));
+    assert_eq!(page(&state, pane).processes, vec![local_proc]);
+}
+
+#[test]
 fn page_keys_scroll_the_output_area_not_the_history() {
     let (mut state, pane) = state_with_session("");
     open_with_processes(&mut state, pane);

@@ -149,10 +149,14 @@ pub(super) fn tool_signature(
             hash.write_str(&view.cwd);
             hash.write_u8(u8::from(view.tty));
             process_state_signature(hash, view.state);
-            hash.write_u8(u8::from(view.truncated));
-            hash.write_u64(view.dropped_bytes);
-            hash.write_usize(view.output_tail.len());
-            hash.write_edges(&view.output_tail);
+            // 运行中历史卡片只渲染静态引导行 `TASK_OPEN_GUIDE`，不展示输出正文/截断计数；
+            // 跳过高频变化的输出字段，避免后台持续吐日志时反复失效重建 HistorySnapshot。
+            if !view.state.is_running() {
+                hash.write_u8(u8::from(view.truncated));
+                hash.write_u64(view.dropped_bytes);
+                hash.write_usize(view.output_tail.len());
+                hash.write_edges(&view.output_tail);
+            }
             hash.write_i64(view.started_at_ms.unwrap_or(-1));
             hash.write_i64(view.ended_at_ms.unwrap_or(-1));
             hash.write_u64(view.duration_ms.unwrap_or(u64::MAX));

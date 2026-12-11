@@ -86,8 +86,22 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             true
         }
         DaemonClientEvent::Disconnected { .. } => {
-            let changed = state.daemon.connected;
+            let mut changed = state.daemon.connected;
             state.daemon.connected = false;
+            for pane in state.all_pane_ids() {
+                changed |= super::task_page::on_process_listed_for(
+                    state,
+                    pane,
+                    crate::app::state::ProcessListSource::Daemon,
+                    Vec::new(),
+                );
+                changed |= super::task_page::on_task_output_for(
+                    state,
+                    pane,
+                    crate::app::state::ProcessListSource::Daemon,
+                    Vec::new(),
+                );
+            }
             changed
         }
         DaemonClientEvent::SessionSnapshot { pane, snapshot } => {
@@ -266,27 +280,29 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             } else {
                 state.daemon.session_process_counts.remove(&session_id);
             }
-            if response.processes.is_empty() {
-                return false;
-            }
-            let mut merged: Vec<crate::app::state::ProcessEntry> = state
-                .pane_anywhere(pane)
-                .and_then(|p| p.lx.task.as_ref())
-                .map(|t| t.processes.clone())
-                .unwrap_or_default();
-            for dp in response.processes {
-                if !merged.iter().any(|p| p.session_id == dp.session_id) {
-                    merged.push(crate::app::state::ProcessEntry {
-                        session_id: dp.session_id,
-                        command: dp.command,
-                        cwd: dp.cwd,
-                        tty: dp.tty,
-                        started_at_ms: dp.started_at_ms,
-                    });
-                }
-            }
-            let listed = super::task_page::on_process_listed(state, pane, merged);
-            let shown = super::task_page::on_task_output(state, pane, response.output_lines);
+            let daemon_entries: Vec<crate::app::state::ProcessEntry> = response
+                .processes
+                .into_iter()
+                .map(|dp| crate::app::state::ProcessEntry {
+                    session_id: dp.session_id,
+                    command: dp.command,
+                    cwd: dp.cwd,
+                    tty: dp.tty,
+                    started_at_ms: dp.started_at_ms,
+                })
+                .collect();
+            let listed = super::task_page::on_process_listed_for(
+                state,
+                pane,
+                crate::app::state::ProcessListSource::Daemon,
+                daemon_entries,
+            );
+            let shown = super::task_page::on_task_output_for(
+                state,
+                pane,
+                crate::app::state::ProcessListSource::Daemon,
+                response.output_lines,
+            );
             listed || shown
         }
     }

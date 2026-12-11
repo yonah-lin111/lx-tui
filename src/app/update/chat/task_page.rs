@@ -191,14 +191,25 @@ pub fn select_task_tab(state: &mut AppState, pane: PaneId, position: usize) -> b
     changed
 }
 
-/// 后台进程列表回投：填充后台任务页的进程 tab。
-///
-/// 只收**仍在运行**的进程：已退出的没有可停的东西，列出来只会让用户误以为
-/// 还有服务在跑。空列表照样回投——页面保持打开并显示空态，用户能明确看到
-/// "没有在跑的"。
+/// 后台进程列表回投（兼容单源本地调用）。
 pub fn on_process_listed(
     state: &mut AppState,
     pane: PaneId,
+    processes: Vec<crate::app::state::ProcessEntry>,
+) -> bool {
+    on_process_listed_for(
+        state,
+        pane,
+        crate::app::state::ProcessListSource::Local,
+        processes,
+    )
+}
+
+/// 按来源（本地 / Daemon）回投后台进程列表并合并展示，杜绝两路轮询互相清空闪烁。
+pub fn on_process_listed_for(
+    state: &mut AppState,
+    pane: PaneId,
+    source: crate::app::state::ProcessListSource,
     processes: Vec<crate::app::state::ProcessEntry>,
 ) -> bool {
     let Some(target) = state.pane_mut_anywhere(pane) else {
@@ -207,7 +218,7 @@ pub fn on_process_listed(
     let Some(page) = target.lx.task.as_mut() else {
         return false;
     };
-    let changed = page.set_processes(processes, crate::db::now_ms());
+    let changed = page.set_processes_for_source(source, processes, crate::db::now_ms());
     // 列表到了才落地后台任务页的一次性定位请求（见 `open_task_page_at`）。
     page.resolve_focus();
     changed
@@ -226,6 +237,22 @@ pub fn on_task_output(state: &mut AppState, pane: PaneId, output: Vec<String>) -
         return false;
     };
     page.set_output(output)
+}
+
+/// 按来源（本地 / Daemon）回投高亮任务输出尾部；仅当高亮项归属该来源（或列表为空）时生效。
+pub fn on_task_output_for(
+    state: &mut AppState,
+    pane: PaneId,
+    source: crate::app::state::ProcessListSource,
+    output: Vec<String>,
+) -> bool {
+    let Some(target) = state.pane_mut_anywhere(pane) else {
+        return false;
+    };
+    let Some(page) = target.lx.task.as_mut() else {
+        return false;
+    };
+    page.set_output_for_source(source, output)
 }
 
 /// 滚动后台任务面板的 item 列表视口（鼠标滚轮）；返回视口是否移动。
