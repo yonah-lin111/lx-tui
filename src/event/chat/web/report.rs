@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::app::state::{AiWebSite, AppState, FrozenModel, LxEntry};
+use crate::app::state::{AiWebSite, AppState, LxEntry};
 use crate::app::toast::{Toast, ToastKind};
 use crate::chat::compact::{self, WebReportTranscript};
 use crate::event::AppEvent;
@@ -41,11 +41,10 @@ pub(super) fn start(
     note: String,
     transcript: WebReportTranscript,
 ) -> bool {
-    let selection = state
+    let session_fallback = state
         .pane_anywhere(pane)
-        .and_then(|target| target.lx.chat.effective_selection(&state.models))
-        .or_else(|| state.models.default_selection());
-    let Some(frozen) = selection.and_then(|sel| FrozenModel::resolve(&state.models, &sel)) else {
+        .and_then(|target| target.lx.chat.effective_selection(&state.models));
+    let Some(frozen) = state.models.resolve_report_model(session_fallback.as_ref()) else {
         let _ = sender.send(AppEvent::AiWeb(AiWebEvent::ReportFinished {
             pane,
             operation_id,

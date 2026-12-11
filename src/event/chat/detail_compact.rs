@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use tokio::sync::mpsc;
 
 use crate::app::effects::CompactRequest;
-use crate::app::state::{AppState, DetailTarget, FrozenModel};
+use crate::app::state::{AppState, DetailTarget};
 use crate::db::service::Persistence;
 use crate::event::AppEvent;
 use crate::tiling::PaneId;
@@ -102,33 +102,29 @@ pub(crate) fn prepare(
             thread.child_session_id
         }
     };
-    // 模型：优先 child session 持久化的模型（subagent spawn 模型）；BTW 会话列通常
-    // 为 NULL，回退当前窗格有效模型，再回退配置默认。摘要请求用稳定模型，
-    // 避免中途换模型导致同一会话的压缩结果不可复现。
-    let selection = database
+    // 模型：优先 `compactSummary`，回退 `defaultModel`，再回退 child session / 父窗格模型。
+    let session_fallback = database
         .chat_session_model(&workspace, &child_session)
         .ok()
         .flatten()
-        .map(|model| {
+        .and_then(|model| {
             state
                 .models
-                .normalize_selection(crate::config::ai::ModelSelection {
+                .validated_selection(Some(&crate::config::ai::ModelSelection {
                     provider: model.provider,
                     model: model.model,
                     variant: model.variant,
-                })
+                }))
         })
         .or_else(|| {
             state
                 .pane_anywhere(pane)
                 .and_then(|target| target.lx.chat.effective_selection(&state.models))
-        })
-        .or_else(|| state.models.default_selection());
-    let Some(selection) = selection else {
-        toast(state, pane, text::LX_CHAT_NO_MODEL);
-        return true;
-    };
-    let Some(frozen) = FrozenModel::resolve(&state.models, &selection) else {
+        });
+    let Some(frozen) = state
+        .models
+        .resolve_compact_model(session_fallback.as_ref())
+    else {
         toast(state, pane, text::LX_CHAT_NO_MODEL);
         return true;
     };

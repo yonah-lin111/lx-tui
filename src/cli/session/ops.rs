@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::app::effects::RewindRequest;
 use crate::app::state::RewindAction;
-use crate::chat::agent::exec::resolve_model_target;
+use crate::chat::agent::exec::resolve_compact_model_target;
 use crate::chat::compact::{incremental, playable_messages, summary_request, validate_summary};
 use crate::chat::events::{ChatDelta, PartKind, StopReason};
 use crate::cli::context::{WorkspaceContext, acquire_session_lock};
@@ -405,7 +405,7 @@ pub fn run_compact(
             snapshot.variant.as_deref(),
         )
     });
-    let target = resolve_model_target(&settings, model_override, session_model_ref)?;
+    let target = resolve_compact_model_target(&settings, model_override, session_model_ref)?;
     let snapshot = target.snapshot();
     let request = summary_request(&input, &snapshot, target.variant_params.clone());
 

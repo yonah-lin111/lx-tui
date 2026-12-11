@@ -18,14 +18,14 @@
 - [x] `src/settings/service/models/connect.rs`：预设变更/断开写回 `ai.json` 时同步 `compact_summary`、`report_summary`。
 
 ### 3. 运行时模型解析与调用方接入
-- [ ] `src/app/state/lx/chat.rs`：
+- [x] `src/app/state/lx/chat.rs`：
   - 新增 `compact_selection()`、`report_selection()`、`resolve_task_model()`、`resolve_compact_model()`、`resolve_report_model()`。
   - 将 `resolve_session_title_model()`、`resolve_recap_model()` 回退顺序调整为 `dedicated -> defaultModel -> session fallback`。
-- [ ] `src/app/update/chat/compact.rs`：主会话 `/compact` 改用 `state.models.resolve_compact_model(session_fallback.as_ref())`。
-- [ ] `src/event/chat/detail_compact.rs`：详情会话 `/compact` 改用 `state.models.resolve_compact_model(session_fallback.as_ref())`。
-- [ ] `src/event/chat/detail_report.rs`：详情面板 `/report` 改用 `state.models.resolve_report_model(session_fallback.as_ref())`。
-- [ ] `src/event/chat/web/report.rs`：AI Web `/report` 改用 `state.models.resolve_report_model(session_fallback.as_ref())`。
-- [ ] `src/cli/session/ops.rs`：CLI `session compact` 在未传 `--model` 时按 `compactSummary -> defaultModel -> session_model -> first_available` 解析。
+- [x] `src/app/update/chat/compact.rs`：主会话 `/compact` 改用 `state.models.resolve_compact_model(session_fallback.as_ref())`。
+- [x] `src/event/chat/detail_compact.rs`：详情会话 `/compact` 改用 `state.models.resolve_compact_model(session_fallback.as_ref())`。
+- [x] `src/event/chat/detail_report.rs`：详情面板 `/report` 改用 `state.models.resolve_report_model(session_fallback.as_ref())`。
+- [x] `src/event/chat/web/report.rs`：AI Web `/report` 改用 `state.models.resolve_report_model(session_fallback.as_ref())`。
+- [x] `src/cli/session/ops.rs`：CLI `session compact` 在未传 `--model` 时按 `compactSummary -> defaultModel -> session_model -> first_available` 解析。
 
 ### 4. Web 前端（`assets/`）
 - [ ] `assets/web.html`：在 `#view-model` 新增 `Compact`（`#compact-model-host`）与 `Report`（`#report-model-host`）两个 `<fieldset>`。
