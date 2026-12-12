@@ -107,13 +107,13 @@
   - 修改 `src/event/mod.rs`、`src/event/standalone.rs`、`src/event/cleanup.rs`
   - 修改 `src/daemon/coordinator/engine.rs`
 - **关键改动**：
-  - [ ] `event/chat/preview.rs` 维护 `streams.previews: HashMap<String, PendingPreview>`，处理 `request`（落库 + 推入 `pane.lx.preview`）、`submit`（原子锁库 + 锁定状态 + 唤醒 `oneshot`）、`cancel`（标取消 + 唤醒 `HostError::Cancelled`）。
-  - [ ] 在 `event/cleanup.rs` 及会话切换/关闭窗格路径清理未提交的 `PendingPreview`，防止悬空挂起。
-  - [ ] 在启动恢复路径调用 `db::preview::recover_stale_pending()`。
-  - [ ] `event/chat/right_btw.rs` 在 `spawn_blocking` 中调用 `external_reader` 构造上下文，并复用 `ToolSurface::Btw` 执行流式问答，增量回投 `AppEvent::RightBtw`。
-  - [ ] Daemon `engine.rs` 桥接 `AgentHostRequest::PreviewPrompt` 与回复通道。
+  - [x] `event/chat/preview.rs` 维护 `streams.previews: HashMap<String, PendingPreview>`，处理 `request`（落库 + 推入 `pane.lx.preview`）、`submit`（原子锁库 + 锁定状态 + 唤醒 `oneshot`）、`cancel`（标取消 + 唤醒 `HostError::Cancelled`）。
+  - [x] 在 `event/cleanup.rs` 及会话切换/关闭窗格路径清理未提交的 `PendingPreview`，防止悬空挂起。
+  - [x] 在启动恢复路径调用 `db::preview::recover_stale_pending()`。
+  - [x] `event/chat/right_btw.rs` 在 `spawn_blocking` 中调用 `external_reader` 构造上下文，并复用 `ToolSurface::Btw` 执行流式问答，增量回投 `AppEvent::RightBtw`。
+  - [x] Daemon `engine.rs` 桥接 `AgentHostRequest::PreviewPrompt` 与回复通道。
 - **单测与验收**：
-  - [ ] 覆盖 `Preview` 请求→提交→唤醒闭环、窗格关闭自动取消、全局 `Btw` 对外部 Agent 的异步上下文组装。
+  - [x] 覆盖 `Preview` 请求→提交→唤醒闭环、窗格关闭自动取消、全局 `Btw` 对外部 Agent 的异步上下文组装。
   - 验收命令：`rtk cargo test event::chat`
 
 ---

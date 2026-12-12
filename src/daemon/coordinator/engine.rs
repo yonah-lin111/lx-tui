@@ -671,6 +671,9 @@ fn handle_engine_event(
                     let _ = reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
                 }
             }
+            AgentHostEvent::PreviewPrompt { reply, .. } => {
+                let _ = reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
+            }
             AgentHostEvent::AskUser {
                 key,
                 call_id,

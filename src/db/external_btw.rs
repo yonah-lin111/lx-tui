@@ -37,7 +37,7 @@ fn map_row(row: &Row<'_>) -> rusqlite::Result<ExternalBtwThreadRecord> {
 impl Database {
     /// 创建或更新一条外部 Agent / 工作区级全局 BTW 线程。
     pub fn upsert_external_btw_thread(
-        &mut self,
+        &self,
         target_kind: &str,
         target_session_id: &str,
         workspace_key: &str,
@@ -45,7 +45,7 @@ impl Database {
         context_origin: &str,
         title: &str,
     ) -> Result<ExternalBtwThreadRecord> {
-        let tx = self.write_transaction()?;
+        let tx = self.conn.unchecked_transaction()?;
         let ts = now_ms();
         if let Some(mut existing) = tx
             .query_row(

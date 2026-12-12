@@ -101,6 +101,9 @@ pub(crate) fn handle_app_event(
         AppEvent::Btw(event) => {
             chat::btw::apply_event_to_state(state, event);
         }
+        AppEvent::RightBtw(event) => {
+            chat::right_btw::apply_event_to_state(state, event);
+        }
         AppEvent::AgentHost(event) => {
             // 工具调用握手：DB 落库门槛 → 状态 → 回执 ticket（顺序不可交换）。
             chat::handle_agent_host_event(state, chat_streams, persistence, event);

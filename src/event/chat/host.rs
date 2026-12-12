@@ -71,6 +71,13 @@ pub enum AgentHostEvent {
         questions: Vec<AskQuestion>,
         reply: oneshot::Sender<Result<AskAnswers, HostError>>,
     },
+    /// 把右侧 Preview 交互内容（如 `grill_me`）交给 UI 并等待提交确认。
+    PreviewPrompt {
+        key: RequestKey,
+        call_id: String,
+        payload: crate::chat::tools::preview::PreviewPayload,
+        reply: oneshot::Sender<Result<crate::chat::tools::preview::PreviewSubmission, HostError>>,
+    },
     /// 文件 mutation 的 Prepare/Commit：worker 在路径锁内等待持久化回执。
     Mutation(super::file_snapshots::MutationHostEvent),
     /// 下一次采样前的本地命令结果增量。
@@ -163,6 +170,7 @@ impl AgentHostEvent {
             Self::BeginTool { key, .. }
             | Self::FinishTool { key, .. }
             | Self::AskUser { key, .. }
+            | Self::PreviewPrompt { key, .. }
             | Self::ApproveSandbox { key, .. }
             | Self::UserShellUpdates { key, .. }
             | Self::SteerInputs { key, .. }
@@ -247,10 +255,16 @@ impl AgentHost for EventHost {
                 questions,
                 reply,
             },
-            AgentHostRequest::PreviewPrompt { reply, .. } => {
-                let _ = reply.send(Err(HostError::Cancelled));
-                return;
-            }
+            AgentHostRequest::PreviewPrompt {
+                call_id,
+                payload,
+                reply,
+            } => AgentHostEvent::PreviewPrompt {
+                key: self.key.clone(),
+                call_id,
+                payload,
+                reply,
+            },
             // mutation 请求不经 `EventHost`（由文件 recorder 直接投递）。
             AgentHostRequest::UserShellUpdates { reply } => AgentHostEvent::UserShellUpdates {
                 key: self.key.clone(),
@@ -406,6 +420,12 @@ pub fn handle_agent_host_event(
             questions,
             reply,
         } => super::ask::request(state, streams, key, call_id, questions, reply),
+        AgentHostEvent::PreviewPrompt {
+            key,
+            call_id,
+            payload,
+            reply,
+        } => super::preview::request(state, streams, persistence, key, call_id, payload, reply),
         AgentHostEvent::ApproveSandbox {
             key,
             call_id,

@@ -73,14 +73,14 @@ fn map_row(row: &Row<'_>) -> rusqlite::Result<PreviewItemRecord> {
 impl Database {
     /// 插入新的挂起 Preview 轮次；若同一 `call_id` 已存在则幂等返回原记录。
     pub fn insert_preview_pending(
-        &mut self,
+        &self,
         session_id: &str,
         call_id: &str,
         format: &str,
         title: &str,
         payload_json: &str,
     ) -> Result<PreviewItemRecord> {
-        let tx = self.write_transaction()?;
+        let tx = self.conn.unchecked_transaction()?;
         if let Some(existing) = tx
             .query_row(
                 "SELECT id, session_id, call_id, format, round_index, title, payload_json,
@@ -138,8 +138,8 @@ impl Database {
     }
 
     /// 原子提交并永久锁定只读（仅允许 `pending -> submitted`）；重复提交返回 `PreviewAlreadyLocked`。
-    pub fn lock_preview_submitted(&mut self, call_id: &str, answers_json: &str) -> Result<i64> {
-        let tx = self.write_transaction()?;
+    pub fn lock_preview_submitted(&self, call_id: &str, answers_json: &str) -> Result<i64> {
+        let tx = self.conn.unchecked_transaction()?;
         let submitted_at = now_ms();
         let changed = tx.execute(
             "UPDATE agent_preview_item
@@ -155,8 +155,8 @@ impl Database {
     }
 
     /// 将挂起中的 Preview 轮次标记为 `cancelled`（只读）。
-    pub fn mark_preview_cancelled(&mut self, call_id: &str) -> Result<bool> {
-        let tx = self.write_transaction()?;
+    pub fn mark_preview_cancelled(&self, call_id: &str) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction()?;
         let changed = tx.execute(
             "UPDATE agent_preview_item
              SET status = 'cancelled', submitted_at_ms = COALESCE(submitted_at_ms, ?1)
@@ -185,8 +185,8 @@ impl Database {
     }
 
     /// 启动恢复：把进程异常退出遗留的所有 `pending` Preview 批量转为 `cancelled`。
-    pub fn recover_stale_preview_items(&mut self) -> Result<usize> {
-        let tx = self.write_transaction()?;
+    pub fn recover_stale_preview_items(&self) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
         let changed = tx.execute(
             "UPDATE agent_preview_item
              SET status = 'cancelled', submitted_at_ms = COALESCE(submitted_at_ms, ?1)
