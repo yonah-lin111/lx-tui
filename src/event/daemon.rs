@@ -84,6 +84,16 @@ impl DaemonBridge {
                 | Effect::AnswerAsk { key, .. } => {
                     has_client && state.daemon.active_sessions.contains_key(&key.session)
                 }
+                Effect::SubmitPreview { session_id, .. } => {
+                    has_client && state.daemon.active_sessions.contains_key(session_id)
+                }
+                Effect::CancelPreview { pane, .. } => {
+                    has_client
+                        && state
+                            .pane_anywhere(*pane)
+                            .and_then(|p| p.lx.chat.session_id.as_deref())
+                            .is_some_and(|sid| state.daemon.active_sessions.contains_key(sid))
+                }
                 Effect::SubmitDaemonSteer { .. } | Effect::CancelDaemonSteer { .. } => has_client,
                 Effect::StopExternalAgents { .. }
                 | Effect::CancelExternalAgents { .. }
@@ -419,6 +429,64 @@ impl DaemonBridge {
                     tokio::spawn(async move {
                         if let Err(err) = client.reply_attention(&sid, &call_id, &reply).await {
                             tracing::warn!(%err, session = %sid, "daemon reply_attention failed");
+                        }
+                    });
+                }
+                Effect::SubmitPreview {
+                    pane,
+                    session_id,
+                    call_id,
+                    submission,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis() as i64);
+                    if let Some(target) = state.pane_mut_anywhere(pane)
+                        && let Some(round) = target
+                            .lx
+                            .preview
+                            .rounds
+                            .iter_mut()
+                            .find(|r| r.call_id == call_id)
+                    {
+                        round.lock_submitted(submission.answers.clone(), now_ms);
+                    }
+                    let sub_json =
+                        serde_json::to_string(&submission).unwrap_or_else(|_| "{}".to_string());
+                    let reply = AttentionReply::Preview {
+                        submission_json: Some(sub_json),
+                        cancelled: false,
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) =
+                            client.reply_attention(&session_id, &call_id, &reply).await
+                        {
+                            tracing::warn!(%err, session = %session_id, "daemon preview submit reply failed");
+                        }
+                    });
+                }
+                Effect::CancelPreview { pane, call_id } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let Some(session_id) = state
+                        .pane_anywhere(pane)
+                        .and_then(|p| p.lx.chat.session_id.clone())
+                    else {
+                        continue;
+                    };
+                    let reply = AttentionReply::Preview {
+                        submission_json: None,
+                        cancelled: true,
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) =
+                            client.reply_attention(&session_id, &call_id, &reply).await
+                        {
+                            tracing::warn!(%err, session = %session_id, "daemon preview cancel reply failed");
                         }
                     });
                 }

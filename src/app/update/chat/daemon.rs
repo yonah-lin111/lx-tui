@@ -591,7 +591,9 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
         } => {
             let next_status = match &prompt {
                 AttentionPrompt::SandboxApproval { .. } => SessionRunStatus::NeedsApproval,
-                AttentionPrompt::AskUser { .. } => SessionRunStatus::NeedsInput,
+                AttentionPrompt::AskUser { .. } | AttentionPrompt::Preview { .. } => {
+                    SessionRunStatus::NeedsInput
+                }
             };
             state
                 .daemon
@@ -643,7 +645,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     AttentionPrompt::SandboxApproval { .. } => {
                         text::chat::daemon_attention_approval_toast(&title)
                     }
-                    AttentionPrompt::AskUser { .. } => {
+                    AttentionPrompt::AskUser { .. } | AttentionPrompt::Preview { .. } => {
                         text::chat::daemon_attention_input_toast(&title)
                     }
                 };

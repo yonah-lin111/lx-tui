@@ -133,6 +133,10 @@ pub enum AttentionPrompt {
         options: Vec<String>,
         allow_custom: bool,
     },
+    Preview {
+        round_index: u32,
+        payload_json: String,
+    },
 }
 
 /// 客户端提交的对等审批/提问回执。
@@ -145,6 +149,10 @@ pub enum AttentionReply {
     },
     AskUser {
         answer: Option<String>,
+        cancelled: bool,
+    },
+    Preview {
+        submission_json: Option<String>,
         cancelled: bool,
     },
 }

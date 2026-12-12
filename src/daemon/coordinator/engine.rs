@@ -671,8 +671,84 @@ fn handle_engine_event(
                     let _ = reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
                 }
             }
-            AgentHostEvent::PreviewPrompt { reply, .. } => {
-                let _ = reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
+            AgentHostEvent::PreviewPrompt {
+                key,
+                call_id,
+                payload,
+                reply,
+            } => {
+                let target_sid = streams
+                    .subagents
+                    .get(&key.session)
+                    .map(|h| h.root_session.as_str())
+                    .unwrap_or(&key.session)
+                    .to_string();
+                let payload_json =
+                    serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+                let round_index = persistence
+                    .database()
+                    .and_then(|db| {
+                        db.insert_preview_pending(
+                            &target_sid,
+                            &call_id,
+                            payload.format_name(),
+                            payload.title(),
+                            &payload_json,
+                        )
+                        .ok()
+                    })
+                    .map(|rec| rec.round_index)
+                    .unwrap_or(1);
+                let prompt = AttentionPrompt::Preview {
+                    round_index,
+                    payload_json,
+                };
+                if let Some(rx) = coordinator.raise_attention(&target_sid, call_id.clone(), prompt)
+                {
+                    let db_path = persistence.database_path();
+                    tokio::spawn(async move {
+                        match rx.await {
+                            Ok(AttentionReply::Preview {
+                                submission_json: Some(sub_json),
+                                cancelled: false,
+                            }) => {
+                                if let Ok(submission) = serde_json::from_str::<
+                                    crate::chat::tools::preview::PreviewSubmission,
+                                >(&sub_json)
+                                {
+                                    if let Some(path) = db_path
+                                        && let Ok(db) = crate::db::Database::open(&path)
+                                    {
+                                        let _ = db.lock_preview_submitted(&call_id, &sub_json);
+                                    }
+                                    let _ = reply.send(Ok(submission));
+                                } else {
+                                    if let Some(path) = db_path
+                                        && let Ok(db) = crate::db::Database::open(&path)
+                                    {
+                                        let _ = db.mark_preview_cancelled(&call_id);
+                                    }
+                                    let _ = reply
+                                        .send(Err(crate::chat::agent_loop::HostError::Cancelled));
+                                }
+                            }
+                            _ => {
+                                if let Some(path) = db_path
+                                    && let Ok(db) = crate::db::Database::open(&path)
+                                {
+                                    let _ = db.mark_preview_cancelled(&call_id);
+                                }
+                                let _ =
+                                    reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
+                            }
+                        }
+                    });
+                } else {
+                    if let Some(db) = persistence.database() {
+                        let _ = db.mark_preview_cancelled(&call_id);
+                    }
+                    let _ = reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
+                }
             }
             AgentHostEvent::AskUser {
                 key,

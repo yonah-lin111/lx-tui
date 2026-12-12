@@ -91,6 +91,20 @@ pub(super) fn project_attention_to_pane(
                 vec![q],
             ));
         }
+        AttentionPrompt::Preview {
+            round_index,
+            payload_json,
+        } => {
+            if let Ok(payload) =
+                serde_json::from_str::<crate::chat::tools::preview::PreviewPayload>(payload_json)
+            {
+                target.lx.preview.session_id = Some(session_id.to_string());
+                target
+                    .lx
+                    .preview
+                    .push_pending(request_id.to_string(), *round_index, payload);
+            }
+        }
     }
 }
 

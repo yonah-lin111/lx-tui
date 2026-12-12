@@ -711,6 +711,10 @@ impl SessionCoordinator {
                 Some(AttentionPrompt::SandboxApproval { .. }) => AttentionReply::SandboxApproval {
                     decision: "deny".into(),
                 },
+                Some(AttentionPrompt::Preview { .. }) => AttentionReply::Preview {
+                    submission_json: None,
+                    cancelled: true,
+                },
                 _ => AttentionReply::AskUser {
                     answer: None,
                     cancelled: true,
