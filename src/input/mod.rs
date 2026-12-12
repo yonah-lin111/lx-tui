@@ -35,8 +35,39 @@ pub enum Routed {
     Lx(LxInput),
     /// todo 面板按键（原样翻译，语义由 `update::apply_todo_key` 按是否编辑中判定）。
     Todo(TodoKey),
+    /// 右侧 Preview 面板按键。
+    Preview(PreviewKey),
+    /// 右侧全局 Btw 面板按键。
+    RightBtw(RightBtwKey),
     /// 原样写入焦点窗格的字节。
     Pane(Vec<u8>),
+}
+
+/// 右侧 Preview 面板按键。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewKey {
+    Char(char),
+    Backspace,
+    Tab,
+    BackTab,
+    Up,
+    Down,
+    Enter,
+    AcceptRec,
+    AcceptAll,
+    Submit,
+    Cancel,
+}
+
+/// 右侧全局 Btw 面板按键。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RightBtwKey {
+    Char(char),
+    Backspace,
+    Enter,
+    Esc,
+    Up,
+    Down,
 }
 
 /// todo 面板按键：**按键原样**，不做语义解释。
@@ -261,6 +292,12 @@ pub fn route_for_pane(
         // todo 面板持焦点：未映射键一律吞掉（同 prompt 口径），绝不写进隐藏终端。
         return todo_key(key).map(Routed::Todo);
     }
+    if focus == FocusedContainer::Preview {
+        return preview_key(key).map(Routed::Preview);
+    }
+    if focus == FocusedContainer::Btw {
+        return right_btw_key(key).map(Routed::RightBtw);
+    }
     if focus == FocusedContainer::Web {
         // 右侧 Web 面板持焦点：按 lx 输入键映射（吞掉未映射键），绝不泄漏进主区终端 PTY。
         if key.kind == KeyEventKind::Repeat && matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
@@ -276,6 +313,39 @@ pub fn route_for_pane(
         return lx_input_key(key).map(Routed::Lx);
     }
     encode::encode_key_with_super_c(key, mode, forward_super_c).map(Routed::Pane)
+}
+
+fn preview_key(key: KeyEvent) -> Option<PreviewKey> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    match key.code {
+        KeyCode::Char('y' | 'Y') if ctrl && !alt => Some(PreviewKey::AcceptRec),
+        KeyCode::Char('a' | 'A') if ctrl && !alt => Some(PreviewKey::AcceptAll),
+        KeyCode::Enter if ctrl => Some(PreviewKey::Submit),
+        KeyCode::Enter if key.modifiers.is_empty() => Some(PreviewKey::Enter),
+        KeyCode::Esc => Some(PreviewKey::Cancel),
+        KeyCode::Tab => Some(PreviewKey::Tab),
+        KeyCode::BackTab => Some(PreviewKey::BackTab),
+        KeyCode::Up => Some(PreviewKey::Up),
+        KeyCode::Down => Some(PreviewKey::Down),
+        KeyCode::Backspace => Some(PreviewKey::Backspace),
+        KeyCode::Char(ch) if !ctrl && !alt => Some(PreviewKey::Char(ch)),
+        _ => None,
+    }
+}
+
+fn right_btw_key(key: KeyEvent) -> Option<RightBtwKey> {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    match key.code {
+        KeyCode::Enter if key.modifiers.is_empty() => Some(RightBtwKey::Enter),
+        KeyCode::Esc => Some(RightBtwKey::Esc),
+        KeyCode::Backspace => Some(RightBtwKey::Backspace),
+        KeyCode::Up => Some(RightBtwKey::Up),
+        KeyCode::Down => Some(RightBtwKey::Down),
+        KeyCode::Char(ch) if !ctrl && !alt => Some(RightBtwKey::Char(ch)),
+        _ => None,
+    }
 }
 
 /// lx 页输入键映射：Shift+Enter 换行、单行编辑键、md 面板键；其余（含 Enter）吞掉。

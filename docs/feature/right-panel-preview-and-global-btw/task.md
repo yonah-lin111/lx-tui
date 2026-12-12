@@ -149,13 +149,13 @@
   - 修改 `src/event/input.rs`
   - 修改 `src/event/mouse/press.rs`、`src/event/mouse/wheel.rs`、`src/event/mouse/hit.rs`、`src/event/mouse/motion.rs`
 - **关键改动**：
-  - [ ] `input/mod.rs` 新增 `Routed::Preview(PreviewKey)` 与 `Routed::RightBtw(RightBtwKey)`，未映射键在聚焦时吞掉、严禁泄漏到后台 PTY。
-  - [ ] `Preview` 鼠标点击：折叠/展开历史轮次、点击题卡切聚焦题、点击 `[Y] Accept Rec` / `[Accept All]` / `[Submit Round]` / `[Cancel]`、点选可选方案胶囊。
-  - [ ] `Btw` 鼠标点击：点击 `[Pin]`、`[List]`/`[Back]`、历史列表项选中、输入框定位。
-  - [ ] 滚轮滚动路由支持 `RightTab::Preview` 与 `RightTab::Btw`。
-  - [ ] 主窗格点击 `preview` 工具卡片：若右栏折叠则展开，切换到 `RightTab::Preview` 并聚焦该轮次。
+  - [x] `input/mod.rs` 新增 `Routed::Preview(PreviewKey)` 与 `Routed::RightBtw(RightBtwKey)`，未映射键在聚焦时吞掉、严禁泄漏到后台 PTY。
+  - [x] `Preview` 鼠标点击：折叠/展开历史轮次、点击题卡切聚焦题、点击 `[Y] Accept Rec` / `[Accept All]` / `[Submit Round]` / `[Cancel]`、点选可选方案胶囊。
+  - [x] `Btw` 鼠标点击：点击 `[Pin]`、`[List]`/`[Back]`、历史列表项选中、输入框定位。
+  - [x] 滚轮滚动路由支持 `RightTab::Preview` 与 `RightTab::Btw`。
+  - [x] 主窗格点击 `preview` 工具卡片：若右栏折叠则展开，切换到 `RightTab::Preview` 并聚焦该轮次。
 - **单测与验收**：
-  - [ ] 覆盖键鼠命中与焦点切换回归用例。
+  - [x] 覆盖键鼠命中与焦点切换回归用例。
   - 验收命令：`rtk cargo test input`、`rtk cargo test event::tests`
 
 ---

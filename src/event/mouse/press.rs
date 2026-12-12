@@ -289,10 +289,96 @@ pub(crate) fn handle_mouse_down_left(
         if (state.right_tab == crate::app::state::RightTab::Todo
             && update::focus_todo_from_click(state))
             || (state.right_tab == crate::app::state::RightTab::Docs && update::focus_docs(state))
+            || (state.right_tab == crate::app::state::RightTab::Preview
+                && state.set_focus(crate::app::state::FocusedContainer::Preview))
+            || (state.right_tab == crate::app::state::RightTab::Btw
+                && state.set_focus(crate::app::state::FocusedContainer::Btw))
             || (state.right_tab == crate::app::state::RightTab::Web
                 && update::focus_right_web(state))
         {
             *dirty = true;
+        }
+    } else if state.right_tab == crate::app::state::RightTab::Preview
+        && (!state.prompt_collapsed || view.compact)
+        && view.right_panel.contains((mouse.column, mouse.row).into())
+    {
+        if state.set_focus(crate::app::state::FocusedContainer::Preview) {
+            *dirty = true;
+        }
+        if let Some(hit) =
+            ui::right_panel::preview::hit_at(view.right_panel, state, mouse.column, mouse.row)
+        {
+            use ui::right_panel::preview::PreviewHit;
+            let changed = match hit {
+                PreviewHit::ToggleRound(idx) => update::preview::toggle_round_collapsed(state, idx),
+                PreviewHit::FocusQuestion(idx) => update::preview::focus_question(state, idx),
+                PreviewHit::AcceptRec => update::preview::accept_recommended_current(state),
+                PreviewHit::AcceptAll => update::preview::accept_all_recommended(state),
+                PreviewHit::SubmitRound => match update::preview::submit_current_round(state) {
+                    Ok(Some(eff)) => {
+                        state.effects.push(eff);
+                        true
+                    }
+                    Ok(None) => false,
+                    Err(msg) => {
+                        let anchor = Some(state.prompt.id());
+                        update::show_toast_at(
+                            state,
+                            anchor,
+                            crate::app::toast::Toast::new(
+                                crate::app::toast::ToastKind::Default,
+                                msg,
+                                anchor,
+                                std::time::Instant::now(),
+                            )
+                            .with_title("Preview"),
+                        );
+                        true
+                    }
+                },
+                PreviewHit::CancelRound => {
+                    if let Some(eff) = update::preview::cancel_current_round(state) {
+                        state.effects.push(eff);
+                        true
+                    } else {
+                        false
+                    }
+                }
+            };
+            if changed {
+                *dirty = true;
+            }
+        }
+    } else if state.right_tab == crate::app::state::RightTab::Btw
+        && (!state.prompt_collapsed || view.compact)
+        && view.right_panel.contains((mouse.column, mouse.row).into())
+    {
+        if state.set_focus(crate::app::state::FocusedContainer::Btw) {
+            *dirty = true;
+        }
+        if let Some(hit) =
+            ui::right_panel::btw::hit_at(view.right_panel, state, mouse.column, mouse.row)
+        {
+            use ui::right_panel::btw::RightBtwHit;
+            match hit {
+                RightBtwHit::TogglePin => {
+                    if update::right_btw::toggle_pin(state) {
+                        *dirty = true;
+                    }
+                }
+                RightBtwHit::ToggleList => {
+                    if let Some(eff) = update::right_btw::toggle_mode(state) {
+                        state.effects.push(eff);
+                    }
+                    *dirty = true;
+                }
+                RightBtwHit::HistoryRow(idx) => {
+                    state.right_btw.selected_history = idx;
+                    state.right_btw.mode = crate::app::state::right_btw::RightBtwMode::Chat;
+                    *dirty = true;
+                }
+                RightBtwHit::Composer => {}
+            }
         }
     } else if state.right_tab == crate::app::state::RightTab::Docs
         && (!state.prompt_collapsed || view.compact)

@@ -420,6 +420,79 @@ pub(crate) fn handle_key_event(
                 *dirty = true;
             }
         }
+        Routed::Preview(code) => {
+            use crate::input::PreviewKey;
+            let changed = match code {
+                PreviewKey::Char(ch) => update::preview::insert_char(state, ch),
+                PreviewKey::Backspace => update::preview::backspace(state),
+                PreviewKey::Tab | PreviewKey::Down => update::preview::step_question(state, 1),
+                PreviewKey::BackTab | PreviewKey::Up => update::preview::step_question(state, -1),
+                PreviewKey::Enter => update::preview::step_question(state, 1),
+                PreviewKey::AcceptRec => update::preview::accept_recommended_current(state),
+                PreviewKey::AcceptAll => update::preview::accept_all_recommended(state),
+                PreviewKey::Submit => match update::preview::submit_current_round(state) {
+                    Ok(Some(eff)) => {
+                        state.effects.push(eff);
+                        true
+                    }
+                    Ok(None) => false,
+                    Err(msg) => {
+                        let anchor = Some(state.prompt.id());
+                        update::show_toast_at(
+                            state,
+                            anchor,
+                            crate::app::toast::Toast::new(
+                                crate::app::toast::ToastKind::Default,
+                                msg,
+                                anchor,
+                                std::time::Instant::now(),
+                            )
+                            .with_title("Preview"),
+                        );
+                        true
+                    }
+                },
+                PreviewKey::Cancel => {
+                    if let Some(eff) = update::preview::cancel_current_round(state) {
+                        state.effects.push(eff);
+                        true
+                    } else {
+                        false
+                    }
+                }
+            };
+            if changed {
+                *dirty = true;
+            }
+        }
+        Routed::RightBtw(code) => {
+            use crate::input::RightBtwKey;
+            let changed = match code {
+                RightBtwKey::Char(ch) => {
+                    state.right_btw.composer.insert_char(ch);
+                    true
+                }
+                RightBtwKey::Backspace => {
+                    let before = state.right_btw.composer.text().len();
+                    state.right_btw.composer.backspace();
+                    state.right_btw.composer.text().len() != before
+                }
+                RightBtwKey::Enter => {
+                    if let Some(eff) = update::right_btw::submit_question(state) {
+                        state.effects.push(eff);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                RightBtwKey::Esc => update::right_btw::clear_chat(state),
+                RightBtwKey::Up => update::right_btw::scroll_btw(state, -2),
+                RightBtwKey::Down => update::right_btw::scroll_btw(state, 2),
+            };
+            if changed {
+                *dirty = true;
+            }
+        }
         Routed::Todo(code) => {
             let anchor = Some(state.prompt.id());
             if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
