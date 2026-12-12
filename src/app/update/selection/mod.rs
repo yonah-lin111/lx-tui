@@ -477,6 +477,7 @@ pub fn has_visible_selection(state: &AppState) -> bool {
                     return true;
                 }
             }
+            crate::app::state::RightTab::Preview | crate::app::state::RightTab::Btw => {}
             crate::app::state::RightTab::Web => {
                 if lx_pane_has_visible_selection(state, state.right_web_id, &state.right_web.lx) {
                     return true;

@@ -23,6 +23,7 @@ mod interaction;
 mod inventory;
 pub mod lx;
 pub mod openclaw;
+pub mod right_btw;
 pub mod openclaw_notice;
 pub mod pane;
 pub mod prompt_history;
@@ -217,6 +218,8 @@ pub struct AppState {
     pub right_web_id: PaneId,
     /// 右侧容器全局 `Web` 面板载荷（纯 Web 模式 `Lx` 对话，跨工作区与 Tab 保活）。
     pub right_web: Pane,
+    /// 右侧全局 `Btw` 面板状态（支持 Lx + Claude/Codex/OpenCode/Antigravity + 工作区降级）。
+    pub right_btw: right_btw::RightBtwState,
     /// 右侧容器全局 `Docs` 编辑器（`PromptFeatures::DOCS`，跨工作区保活）。
     pub docs: Prompt,
     /// 右侧容器全局 `Docs` 树与视图状态。
@@ -479,6 +482,16 @@ impl AppState {
         self.focused == FocusedContainer::Web
     }
 
+    /// 右侧 Preview 面板是否持有键盘焦点。
+    pub fn preview_focused(&self) -> bool {
+        self.focused == FocusedContainer::Preview
+    }
+
+    /// 右侧全局 Btw 面板是否持有键盘焦点。
+    pub fn btw_focused(&self) -> bool {
+        self.focused == FocusedContainer::Btw
+    }
+
     /// 构造初始状态：单个工作区（以当前路径末段命名），单个自动命名终端标签，
     /// 加全局 prompt 右栏。
     pub fn demo() -> Self {
@@ -525,6 +538,7 @@ impl AppState {
             right_tab_hover: None,
             right_web_id: PaneId::alloc(),
             right_web: Pane::right_web(),
+            right_btw: right_btw::RightBtwState::default(),
             docs: Prompt::new_docs(PaneId::alloc()),
             docs_panel: DocsPanel::new(),
             docs_hover: None,

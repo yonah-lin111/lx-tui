@@ -85,13 +85,13 @@
   - 新建 `src/app/update/preview.rs`（及 `src/app/update/preview/tests.rs`）
   - 新建 `src/app/update/right_btw.rs`（及 `src/app/update/right_btw/tests.rs`）
 - **关键改动**：
-  - [ ] `RightTab` 新增 `Preview`、`Btw`；`FocusedContainer` 新增 `Preview`、`Btw`；同步补齐全仓 exhaustive `match`。
-  - [ ] 实现 `LxPreviewState`：支持多轮时间线（历史默认折叠、当前 Pending 展开）、聚焦题切换、`Accept Rec`、`Accept All`、输入编辑、`Submit` 校验与 `lock_submitted()` 永久只读锁定。
-  - [ ] 强制不变量：对 `Submitted` / `Cancelled` 轮次的任何修改调用必须直接返回 `false`。
-  - [ ] 实现 `RightBtwState` 与目标解析 `resolve_target(state)`（自动跟随 `active_pane()` 或 `[Pin]` 锁定，`Lx` 窗格与 `pane.lx.btw` 共享线程，`Chat`/`List` 模式切换）。
-  - [ ] 在 `app/effects.rs` 新增 `Effect::SubmitPreview`、`CancelPreview`、`LoadPreview`、`SendGlobalBtw`、`LoadGlobalBtw`。
+  - [x] `RightTab` 新增 `Preview`、`Btw`；`FocusedContainer` 新增 `Preview`、`Btw`；同步补齐全仓 exhaustive `match`。
+  - [x] 实现 `LxPreviewState`：支持多轮时间线（历史默认折叠、当前 Pending 展开）、聚焦题切换、`Accept Rec`、`Accept All`、输入编辑、`Submit` 校验与 `lock_submitted()` 永久只读锁定。
+  - [x] 强制不变量：对 `Submitted` / `Cancelled` 轮次的任何修改调用必须直接返回 `false`。
+  - [x] 实现 `RightBtwState` 与目标解析 `resolve_target(state)`（自动跟随 `active_pane()` 或 `[Pin]` 锁定，`Lx` 窗格与 `pane.lx.btw` 共享线程，`Chat`/`List` 模式切换）。
+  - [x] 在 `app/effects.rs` 新增 `Effect::SubmitPreview`、`CancelPreview`、`LoadPreview`、`SendGlobalBtw`、`LoadGlobalBtw`。
 - **单测与验收**：
-  - [ ] 覆盖 `Preview` 全状态流转与锁定只读不变量、`RightBtw` 切窗格跟随与 `[Pin]` 行为、`select_right_tab` 焦点同步。
+  - [x] 覆盖 `Preview` 全状态流转与锁定只读不变量、`RightBtw` 切窗格跟随与 `[Pin]` 行为、`select_right_tab` 焦点同步。
   - 验收命令：`rtk cargo test app::update::preview`、`rtk cargo test app::update::right_btw`
 
 ---

@@ -30,6 +30,8 @@ impl AppState {
             super::FocusedContainer::Prompt
             | super::FocusedContainer::Docs
             | super::FocusedContainer::Todo
+            | super::FocusedContainer::Preview
+            | super::FocusedContainer::Btw
             | super::FocusedContainer::Web => Some(CompactPanel::Right),
             super::FocusedContainer::Panes => None,
         }

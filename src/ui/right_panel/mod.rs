@@ -28,6 +28,8 @@ fn tab_label(tab: RightTab) -> &'static str {
         RightTab::Prompt => text::RIGHT_TAB_PROMPT_LABEL,
         RightTab::Docs => text::RIGHT_TAB_DOCS_LABEL,
         RightTab::Todo => text::RIGHT_TAB_TODO_LABEL,
+        RightTab::Preview => "Preview",
+        RightTab::Btw => "Btw",
         RightTab::Web => text::RIGHT_TAB_WEB_LABEL,
     }
 }
@@ -100,6 +102,8 @@ pub(crate) fn render(
         RightTab::Prompt => state.prompt_focused(),
         RightTab::Docs => state.docs_focused(),
         RightTab::Todo => state.todo_focused(),
+        RightTab::Preview => state.preview_focused(),
+        RightTab::Btw => state.btw_focused(),
         RightTab::Web => state.web_focused(),
     };
     let border = Block::bordered().border_style(style::border(focused));
@@ -122,6 +126,7 @@ pub(crate) fn render(
         RightTab::Docs => docs::render_body(frame, area, state),
         // Todo：工具栏按钮 + 三态列表 + 行内编辑 + 滚动条
         RightTab::Todo => todo::render(frame, area, state),
+        RightTab::Preview | RightTab::Btw => None,
         // Web：复用 lx 纯 Web 对话页面 + 硬件光标
         RightTab::Web => web::render(frame, area, state, cache),
     }

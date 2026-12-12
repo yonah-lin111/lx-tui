@@ -55,6 +55,15 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
             super::docs::sync_docs_mention_root(state);
         }
         RightTab::Todo => {}
+        RightTab::Preview => {
+            state.prompt_resize_pending = true;
+            state.todo.scope_list.search.clear_selection();
+        }
+        RightTab::Btw => {
+            state.prompt_resize_pending = true;
+            state.todo.scope_list.search.clear_selection();
+            super::right_btw::sync_target(state);
+        }
         RightTab::Web => {
             state.prompt_resize_pending = true;
             state.todo.scope_list.search.clear_selection();
@@ -108,6 +117,8 @@ fn focus_right_tab(state: &mut AppState, tab: RightTab) -> bool {
         RightTab::Prompt => FocusedContainer::Prompt,
         RightTab::Docs => FocusedContainer::Docs,
         RightTab::Todo => FocusedContainer::Todo,
+        RightTab::Preview => FocusedContainer::Preview,
+        RightTab::Btw => FocusedContainer::Btw,
         RightTab::Web => FocusedContainer::Web,
     })
 }
