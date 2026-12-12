@@ -2,6 +2,21 @@
 
 /// `/btw` 在 `/` 命令面板里的一句话描述。
 pub const LX_BTW_COMMAND_DESC: &str = "Ask a read-only side question about the current exchange";
+
+// ===== 右侧全局 BTW 面板文案 =====
+pub const GLOBAL_BTW_TARGET_PREFIX: &str = "Target:";
+pub const GLOBAL_BTW_ORIGIN_NATIVE: &str = "[Native]";
+pub const GLOBAL_BTW_ORIGIN_TERM: &str = "[Term]";
+pub const GLOBAL_BTW_ORIGIN_WORKSPACE: &str = "[Workspace]";
+pub const GLOBAL_BTW_BTN_PIN: &str = "[Pin]";
+pub const GLOBAL_BTW_BTN_UNPIN: &str = "[Unpin]";
+pub const GLOBAL_BTW_BTN_LIST: &str = "[List]";
+pub const GLOBAL_BTW_BTN_BACK: &str = "[Back]";
+pub const GLOBAL_BTW_PLACEHOLDER: &str = "Ask side question about active agent...";
+pub const GLOBAL_BTW_EMPTY: &str = "Ask a read-only side question about the active agent session.";
+pub const GLOBAL_BTW_HISTORY_EMPTY: &str = "No global BTW history in this workspace yet.";
+pub const GLOBAL_BTW_FOOTER_HINT: &str = "Enter: send · Esc: clear · read-only context";
+pub const GLOBAL_BTW_STREAMING: &str = "Thinking...";
 /// 等待参数时的灰色提示。
 pub const LX_BTW_ARG_HINT: &str = "[prompt]";
 /// 后台面板 tab 标签。

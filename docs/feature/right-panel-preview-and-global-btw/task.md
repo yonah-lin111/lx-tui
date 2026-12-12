@@ -130,12 +130,12 @@
   - 新建 `src/ui/right_panel/btw.rs`（及 `tests.rs`）
   - 修改 `src/ui/main_content/lx/history/tool/`（`preview` 工具卡片渲染）
 - **关键改动**：
-  - [ ] `TopBar-1`：更新 `tab_rects` / `paint_tabs` 为 `[Prompt, Docs, Todo, Preview, Btw, Web]`，尾部按序丢弃；待作答时为 `Preview` 绘制琥珀 `?`（`Indexed 166`）并精确计入宽度。
-  - [ ] `Preview-A`：绘制会话头、历史轮次折叠/展开只读视图（`markdown_render` H1 Crisp Slate）、当前轮次 `Q1..Qn` 卡片流、当前题内联暗底输入框 + 硬件光标、底栏 `[Accept All] [Submit Round] [Cancel]` 与无轨道 `▐` 滚动条；非 `lx` 窗格与空会话渲染全英文空态。
-  - [ ] `Btw-1`：绘制顶部目标胶囊（`Target: <agent> · <sid> [Native/Term/Workspace] [Pin] [List]`）、Chat-First 对话流（复用 lx 步骤标记）、底部上下文同步状态行与输入框 + 硬件光标；实现 `[List]` 历史线程列表视图。
-  - [ ] 主窗格 `preview` 工具卡片展示 `Waiting in Preview` / `Submitted (N/N)` / `Cancelled`，暴露点击命中矩形。
+  - [x] `TopBar-1`：更新 `tab_rects` / `paint_tabs` 为 `[Prompt, Docs, Todo, Preview, Btw, Web]`，尾部按序丢弃；待作答时为 `Preview` 绘制琥珀 `?`（`Indexed 166`）并精确计入宽度。
+  - [x] `Preview-A`：绘制会话头、历史轮次折叠/展开只读视图（`markdown_render` H1 Crisp Slate）、当前轮次 `Q1..Qn` 卡片流、当前题内联暗底输入框 + 硬件光标、底栏 `[Accept All] [Submit Round] [Cancel]` 与无轨道 `▐` 滚动条；非 `lx` 窗格与空会话渲染全英文空态。
+  - [x] `Btw-1`：绘制顶部目标胶囊（`Target: <agent> · <sid> [Native/Term/Workspace] [Pin] [List]`）、Chat-First 对话流（复用 lx 步骤标记）、底部上下文同步状态行与输入框 + 硬件光标；实现 `[List]` 历史线程列表视图。
+  - [x] 主窗格 `preview` 工具卡片展示 `Waiting in Preview` / `Submitted (N/N)` / `Cancelled`，暴露点击命中矩形。
 - **单测与验收**：
-  - [ ] 覆盖 6-Tab 排布与窄宽降级、琥珀 `?` 宽度与绘制、`Preview-A` 折叠/展开/只读无光标、`Btw-1` 来源徽标与未聚焦无光标。
+  - [x] 覆盖 6-Tab 排布与窄宽降级、琥珀 `?` 宽度与绘制、`Preview-A` 折叠/展开/只读无光标、`Btw-1` 来源徽标与未聚焦无光标。
   - 验收命令：`rtk cargo test ui::right_panel`
 
 ---

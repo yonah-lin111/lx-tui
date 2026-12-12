@@ -12,6 +12,7 @@ pub mod inventory;
 pub mod mcp;
 pub mod move_ws;
 pub mod openclaw;
+pub mod preview;
 pub mod remote;
 mod sandbox;
 pub mod skills;
@@ -38,6 +39,7 @@ pub use chat::{
 pub use compact::*;
 pub use connect::*;
 pub use hooks::*;
+pub use preview::*;
 pub use hybrid::*;
 pub use inventory::*;
 pub use openclaw::*;

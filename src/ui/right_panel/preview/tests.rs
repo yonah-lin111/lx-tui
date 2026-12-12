@@ -1,0 +1,94 @@
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
+
+use crate::app::state::{AppState, FocusedContainer, PaneView, RightTab};
+use crate::chat::tools::preview::{
+    GrillMeAnswer, GrillMeQuestion, GrillMeRoundPayload, PreviewPayload,
+};
+use crate::ui::text;
+
+use super::*;
+
+fn render_preview(state: &AppState, area: Rect) -> (ratatui::buffer::Buffer, Option<(u16, u16)>) {
+    let backend = TestBackend::new(area.width, area.height);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    let mut cursor = None;
+    terminal
+        .draw(|frame| {
+            cursor = render(frame, area, state);
+        })
+        .expect("draw");
+    (terminal.backend().buffer().clone(), cursor)
+}
+
+#[test]
+fn non_lx_pane_renders_english_empty_state_and_no_cursor() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Preview;
+    state.set_focus(FocusedContainer::Preview);
+    let area = Rect::new(0, 0, 50, 16);
+    let (buf, cursor) = render_preview(&state, area);
+    assert!(cursor.is_none());
+    let rendered: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains(text::PREVIEW_EMPTY_NO_LX));
+}
+
+#[test]
+fn pending_round_yields_cursor_only_when_focused_and_locked_round_yields_none() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Preview;
+    let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
+        title: "Frontier".to_string(),
+        questions: vec![GrillMeQuestion {
+            id: "Q1".to_string(),
+            title: "DB".to_string(),
+            body: "Use SQLite?".to_string(),
+            recommended: "Yes".to_string(),
+            example: None,
+            options: Vec::new(),
+        }],
+    });
+    {
+        let pane = state.active_pane_mut().unwrap();
+        pane.view = PaneView::Lx;
+        pane.lx.chat.session_id = Some("ses_123456".to_string());
+        pane.lx
+            .preview
+            .push_pending("call-1".to_string(), 1, payload);
+    }
+
+    let area = Rect::new(0, 0, 52, 20);
+    // 未聚焦不得交出硬件光标
+    state.set_focus(FocusedContainer::Panes);
+    let (_, cursor_unfocused) = render_preview(&state, area);
+    assert!(cursor_unfocused.is_none());
+
+    // 聚焦后交出硬件光标
+    state.set_focus(FocusedContainer::Preview);
+    let (_, cursor_focused) = render_preview(&state, area);
+    assert!(cursor_focused.is_some());
+
+    // 锁定为 Submitted 只读态后，即便聚焦且展开也不得交出硬件光标
+    {
+        let pane = state.active_pane_mut().unwrap();
+        pane.lx.preview.rounds[0].lock_submitted(
+            vec![GrillMeAnswer {
+                id: "Q1".to_string(),
+                accepted_recommended: true,
+                answer: "Yes".to_string(),
+            }],
+            1_700_000_000_000,
+        );
+        pane.lx.preview.rounds[0].collapsed = false;
+    }
+    let (_, cursor_locked) = render_preview(&state, area);
+    assert!(cursor_locked.is_none());
+}
