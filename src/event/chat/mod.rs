@@ -148,8 +148,6 @@ pub struct ChatStreams {
     pub(crate) user_shell_injected: HashMap<RequestKey, user_shell::ShellInjectionState>,
     /// 每轮最多一个挂起的 `ask` 提问（loop 串行）；回执通道的唯一持有者。
     pub(crate) asks: HashMap<RequestKey, PendingAsk>,
-    /// 挂起中的右侧 `Preview` 轮次回执通道（按 `call_id` 索引）。
-    pub(crate) previews: HashMap<String, preview::PendingPreview>,
     /// 每轮最多一个挂起的沙箱审批；回执通道的唯一持有者。
     pub(crate) approvals: HashMap<RequestKey, PendingApproval>,
     /// 子 agent 句柄：`child_session_id -> handle`。

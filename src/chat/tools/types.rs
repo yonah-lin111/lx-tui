@@ -371,8 +371,8 @@ pub enum ToolExecutionResult {
         /// 按题目顺序的作答记录。
         questions: Vec<super::ask::AnsweredQuestion>,
     },
-    /// 右侧 Preview 工具已提交锁定结果。
-    Preview(super::preview::PreviewSubmission),
+    /// 右侧 Preview 工具非阻塞发布结果。
+    Preview(super::preview::PreviewPublished),
     /// 子 agent 控制工具的结果。
     ///
     /// 装箱：报告正文最大 8 KiB，内联会把每个 `ToolExecutionResult` 都撑大。

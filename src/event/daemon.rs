@@ -240,6 +240,7 @@ impl DaemonBridge {
                             entry_mode,
                             sandbox_mode: "default".into(),
                             sandbox_allow_all,
+                            preview_enabled: !state.standalone_lx || state.nested_in_tui,
                             env_vars: capture_sanitized_client_env(),
                         },
                         attachments,
@@ -461,15 +462,38 @@ impl DaemonBridge {
                     }
                     let sub_json =
                         serde_json::to_string(&submission).unwrap_or_else(|_| "{}".to_string());
+                    if let Some(db) = persistence.database() {
+                        let _ = db.lock_preview_submitted(&call_id, &sub_json);
+                    }
                     let reply = AttentionReply::Preview {
                         submission_json: Some(sub_json),
                         cancelled: false,
                     };
+                    let workspace = state
+                        .active_workspace()
+                        .cwd
+                        .clone()
+                        .unwrap_or_else(|| std::path::PathBuf::from("."));
+                    let wakeup_prompt =
+                        crate::chat::tools::preview::format_wakeup_report(&submission);
+                    let wakeup_req = StartTurnRequest {
+                        prompt: wakeup_prompt,
+                        model: None,
+                        env: ClientTurnEnv {
+                            workspace: workspace.clone(),
+                            cwd: workspace,
+                            entry_mode: "native".into(),
+                            sandbox_mode: "default".into(),
+                            sandbox_allow_all: false,
+                            preview_enabled: true,
+                            env_vars: capture_sanitized_client_env(),
+                        },
+                        attachments: Vec::new(),
+                    };
                     tokio::spawn(async move {
-                        if let Err(err) =
-                            client.reply_attention(&session_id, &call_id, &reply).await
-                        {
-                            tracing::warn!(%err, session = %session_id, "daemon preview submit reply failed");
+                        let _ = client.reply_attention(&session_id, &call_id, &reply).await;
+                        if let Err(err) = client.start_turn(Some(&session_id), &wakeup_req).await {
+                            tracing::warn!(%err, session = %session_id, "daemon preview wakeup turn failed");
                         }
                     });
                 }

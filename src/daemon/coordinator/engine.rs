@@ -356,6 +356,7 @@ async fn handle_start_turn(
                 None
             };
         target.lx.sandbox_allow_all = req.env.sandbox_allow_all;
+        target.lx.preview_enabled_override = Some(req.env.preview_enabled);
         if let Some(sid) = session_id.clone() {
             target.lx.chat.session_id = Some(sid);
         }
@@ -703,52 +704,18 @@ fn handle_engine_event(
                     round_index,
                     payload_json,
                 };
-                if let Some(rx) = coordinator.raise_attention(&target_sid, call_id.clone(), prompt)
-                {
-                    let db_path = persistence.database_path();
-                    tokio::spawn(async move {
-                        match rx.await {
-                            Ok(AttentionReply::Preview {
-                                submission_json: Some(sub_json),
-                                cancelled: false,
-                            }) => {
-                                if let Ok(submission) = serde_json::from_str::<
-                                    crate::chat::tools::preview::PreviewSubmission,
-                                >(&sub_json)
-                                {
-                                    if let Some(path) = db_path
-                                        && let Ok(db) = crate::db::Database::open(&path)
-                                    {
-                                        let _ = db.lock_preview_submitted(&call_id, &sub_json);
-                                    }
-                                    let _ = reply.send(Ok(submission));
-                                } else {
-                                    if let Some(path) = db_path
-                                        && let Ok(db) = crate::db::Database::open(&path)
-                                    {
-                                        let _ = db.mark_preview_cancelled(&call_id);
-                                    }
-                                    let _ = reply
-                                        .send(Err(crate::chat::agent_loop::HostError::Cancelled));
-                                }
-                            }
-                            _ => {
-                                if let Some(path) = db_path
-                                    && let Ok(db) = crate::db::Database::open(&path)
-                                {
-                                    let _ = db.mark_preview_cancelled(&call_id);
-                                }
-                                let _ =
-                                    reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
-                            }
-                        }
-                    });
-                } else {
-                    if let Some(db) = persistence.database() {
-                        let _ = db.mark_preview_cancelled(&call_id);
-                    }
-                    let _ = reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
-                }
+                // 非阻塞发布：广播到客户端（右侧 Preview 亮起 ? 并加载题卡），同时立即返回发布回执，
+                // 让主 Agent 先结束本轮，等待用户提交后通过 `<preview-result>` 汇报自动唤醒。
+                let format_name = payload.format_name().to_string();
+                let question_count = match &payload {
+                    crate::chat::tools::preview::PreviewPayload::GrillMe(r) => r.questions.len(),
+                };
+                let _ = coordinator.raise_attention(&target_sid, call_id, prompt);
+                let _ = reply.send(Ok(crate::chat::tools::preview::PreviewPublished {
+                    format: format_name,
+                    round_index,
+                    question_count,
+                }));
             }
             AgentHostEvent::AskUser {
                 key,

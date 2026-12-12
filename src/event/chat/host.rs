@@ -71,12 +71,12 @@ pub enum AgentHostEvent {
         questions: Vec<AskQuestion>,
         reply: oneshot::Sender<Result<AskAnswers, HostError>>,
     },
-    /// 把右侧 Preview 交互内容（如 `grill_me`）交给 UI 并等待提交确认。
+    /// 把右侧 Preview 交互内容（如 `grill_me`）发布到 UI 并立即返回非阻塞发布回执。
     PreviewPrompt {
         key: RequestKey,
         call_id: String,
         payload: crate::chat::tools::preview::PreviewPayload,
-        reply: oneshot::Sender<Result<crate::chat::tools::preview::PreviewSubmission, HostError>>,
+        reply: oneshot::Sender<Result<crate::chat::tools::preview::PreviewPublished, HostError>>,
     },
     /// 文件 mutation 的 Prepare/Commit：worker 在路径锁内等待持久化回执。
     Mutation(super::file_snapshots::MutationHostEvent),

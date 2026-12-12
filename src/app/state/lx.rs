@@ -301,6 +301,8 @@ pub struct Lx {
     pub sandbox_prefix_rules: Vec<Vec<String>>,
     /// 本会话内存态自动放行全部权限审批（不落库、不写 `default.rules`，切会话/切档/重启失效）。
     pub sandbox_allow_all: bool,
+    /// 是否允许暴露 `preview` 工具（`Some(b)` 由 Daemon 引擎按客户端环境注入；`None` 时按本地 `nested_in_tui` 判定）。
+    pub preview_enabled_override: Option<bool>,
     /// 旁路问答（`/btw`）视图缓存：按主 QA 隔离的线程与独立草稿。
     pub btw: LxBtw,
     /// 右侧 `Preview` Tab 绑定的本会话交互式预览轮次（如 `grill_me`）。
@@ -474,6 +476,7 @@ impl Lx {
             sandbox_exact_rules: Vec::new(),
             sandbox_prefix_rules: Vec::new(),
             sandbox_allow_all: false,
+            preview_enabled_override: None,
             btw: LxBtw::default(),
             preview: preview::LxPreviewState::default(),
             openclaw: LxOpenClawState::default(),

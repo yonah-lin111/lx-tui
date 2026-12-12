@@ -167,11 +167,11 @@ pub enum AgentHostRequest {
         questions: Vec<AskQuestion>,
         reply: oneshot::Sender<Result<AskAnswers, HostError>>,
     },
-    /// 把右侧 Preview 交互载荷（如 `grill_me`）交给 UI 并阻塞等待用户提交确认。
+    /// 把右侧 Preview 交互载荷（如 `grill_me`）发布到 UI 并立即返回非阻塞发布回执。
     PreviewPrompt {
         call_id: String,
         payload: crate::chat::tools::preview::PreviewPayload,
-        reply: oneshot::Sender<Result<crate::chat::tools::preview::PreviewSubmission, HostError>>,
+        reply: oneshot::Sender<Result<crate::chat::tools::preview::PreviewPublished, HostError>>,
     },
     /// 下一次采样前取已落库的本地命令结果（按提交序的连续终态前缀）。
     UserShellUpdates { reply: oneshot::Sender<Vec<String>> },
@@ -286,12 +286,12 @@ pub trait AgentHost: Send {
         }
     }
 
-    /// 把右侧 Preview 交互内容交给 UI 并阻塞等待用户提交或取消。
+    /// 把右侧 Preview 交互内容发布到 UI 并立即返回非阻塞发布回执。
     fn preview_prompt(
         &mut self,
         call_id: String,
         payload: crate::chat::tools::preview::PreviewPayload,
-    ) -> impl Future<Output = Result<crate::chat::tools::preview::PreviewSubmission, HostError>> + Send
+    ) -> impl Future<Output = Result<crate::chat::tools::preview::PreviewPublished, HostError>> + Send
     where
         Self: Sized,
     {
@@ -895,7 +895,7 @@ where
                 match crate::chat::tools::preview::parse_arguments(&call.arguments_json) {
                     Err(failure) => failure.into_result(Vec::new()),
                     Ok(payload) => match host.preview_prompt(call.call_id.clone(), payload).await {
-                        Ok(submission) => crate::chat::tools::preview::submitted_result(submission),
+                        Ok(published) => crate::chat::tools::preview::published_result(published),
                         Err(HostError::Cancelled) => {
                             let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                             cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;

@@ -161,12 +161,13 @@ static TOOLS: [ToolSpec; 20] = [
     crate::chat::hybrid::schema::hybrid_agent_spec(),
     ToolSpec::new(
         PREVIEW_TOOL,
-        "Display structured interactive content in the right-panel Preview tab bound to the current \
-         lx session and wait for the user's confirmation. Currently supports `format: \"grill_me\"` \
-         for multi-question frontier interview rounds (each question with `id`, `title`, `body`, \
-         `recommended`, optional `example`, and optional `options`). The tool suspends until the \
-         user submits the round; once submitted, the round is permanently locked read-only and \
-         all structured answers are returned.",
+        "Publish structured interactive content to the right-panel Preview tab bound to the current \
+         lx session (only available inside nested lx-tui / lxc). Currently supports \
+         `format: \"grill_me\"` for multi-question frontier interview rounds (each question with \
+         `id`, `title`, `body`, `recommended`, optional `example`, and optional `options`). \
+         This tool is NON-BLOCKING: it returns immediately once published. End your turn right away \
+         without repeating the questions in chat; you will be automatically woken up with a \
+         `<preview-result>` report once the user submits their answers.",
         preview_parameters,
     ),
 ];

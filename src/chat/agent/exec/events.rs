@@ -502,11 +502,10 @@ fn summarize_result(result: &ToolExecutionResult) -> String {
                 result_count_label(search.num_results)
             )
         }
-        ToolExecutionResult::Preview(submission) => {
+        ToolExecutionResult::Preview(published) => {
             format!(
-                "Preview round {} submitted ({} answer(s))",
-                submission.round_index,
-                submission.answers.len()
+                "Preview round {} published ({} question(s))",
+                published.round_index, published.question_count
             )
         }
         ToolExecutionResult::Failed { code, message, .. } => {

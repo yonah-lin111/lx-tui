@@ -89,7 +89,15 @@ pub struct GrillMeAnswer {
     pub answer: String,
 }
 
-/// 用户确认提交后的整轮回执（回传给模型并永久锁库只读）。
+/// 非阻塞发布结果：立即返回给模型，提示其先结束本轮并等待 `<preview-result>` 汇报唤醒。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PreviewPublished {
+    pub format: String,
+    pub round_index: u32,
+    pub question_count: usize,
+}
+
+/// 用户确认提交后的整轮回执（锁库只读并作为 `<preview-result>` 汇报唤醒主会话）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PreviewSubmission {
     pub format: String,
@@ -286,9 +294,37 @@ fn req_str<'a>(
         .ok_or_else(|| invalid(format!("question {num}: missing required string `{key}`")))
 }
 
-/// 将用户提交结果包装为统一 `ToolExecutionResult::Preview`。
-pub fn submitted_result(submission: PreviewSubmission) -> ToolExecutionResult {
-    ToolExecutionResult::Preview(submission)
+/// 将非阻塞发布结果包装为统一 `ToolExecutionResult::Preview`。
+pub fn published_result(published: PreviewPublished) -> ToolExecutionResult {
+    ToolExecutionResult::Preview(published)
+}
+
+/// 格式化非阻塞发布回执给模型消费：明确要求模型先停止本轮，等待用户提交后的 `<preview-result>` 自动唤醒。
+pub fn format_published_for_model(published: &PreviewPublished) -> String {
+    format!(
+        "Preview round {} ({}, {} question(s)) has been published to the right-panel Preview tab.\n\
+         Stop your turn now without repeating the questions in chat. You will be automatically \
+         woken up with a <preview-result> report once the user submits their answers.",
+        published.round_index, published.format, published.question_count
+    )
+}
+
+/// 格式化用户提交后的 `<preview-result>` 汇报文本（用于自动唤醒空闲主 Agent）。
+pub fn format_wakeup_report(submission: &PreviewSubmission) -> String {
+    let mut out = format!(
+        "<preview-result round=\"{}\" format=\"{}\" status=\"submitted\">\n",
+        submission.round_index, submission.format
+    );
+    for ans in &submission.answers {
+        let tag = if ans.accepted_recommended {
+            " [accepted recommended]"
+        } else {
+            ""
+        };
+        out.push_str(&format!("- {}{tag}: {}\n", ans.id, ans.answer));
+    }
+    out.push_str("</preview-result>");
+    out
 }
 
 /// 格式化提交结果给模型消费（结构化英文文本）。

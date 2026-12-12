@@ -56,6 +56,9 @@ pub struct ClientTurnEnv {
     pub entry_mode: String,
     pub sandbox_mode: String,
     pub sandbox_allow_all: bool,
+    /// 客户端是否处于支持右侧 Preview 面板的嵌套环境（仅外层 `lx-tui` 或其内嵌 `lxc` 为 true）。
+    #[serde(default)]
+    pub preview_enabled: bool,
     /// 过滤掉终端私有变量（如 `TMUX_PANE`、`TERM_SESSION_ID`、`LX_TUI_PANE`）后的有效环境快照。
     pub env_vars: BTreeMap<String, String>,
 }
