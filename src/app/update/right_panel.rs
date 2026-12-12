@@ -58,6 +58,19 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
         RightTab::Preview => {
             state.prompt_resize_pending = true;
             state.todo.scope_list.search.clear_selection();
+            let pane_id = state.active_tab().layout.focus();
+            if let Some(pane) = state.active_pane()
+                && pane.is_lx_host()
+                && let Some(sid) = pane.effective_lx_session_id()
+                && pane.lx.preview.session_id.as_deref() != Some(sid)
+            {
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::LoadPreview {
+                        pane: pane_id,
+                        session_id: sid.to_string(),
+                    });
+            }
         }
         RightTab::Web => {
             state.prompt_resize_pending = true;

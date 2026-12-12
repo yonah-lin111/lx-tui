@@ -4,18 +4,18 @@
 //! 的轮次只允许折叠/展开查阅，严禁二次编辑或重复提交。
 
 use crate::app::effects::Effect;
-use crate::app::state::{AppState, PaneView, RightTab};
+use crate::app::state::{AppState, RightTab};
 use crate::chat::tools::preview::{
     GrillMeAnswer, MAX_ANSWER_CHARS, PreviewPayload, PreviewSubmission,
 };
 use crate::db::preview::PreviewStatus;
 use crate::tiling::PaneId;
 
-/// 取得当前激活 `lx` 窗格的 `PaneId`；非 `Lx` 窗格返回 `None`。
+/// 取得当前激活 `lx` 窗格的 `PaneId`；非 `lx` 托管窗格返回 `None`。
 pub fn active_lx_pane_id(state: &AppState) -> Option<PaneId> {
     let pane_id = state.active_tab().layout.focus();
     let pane = state.active_pane()?;
-    (pane.view == PaneView::Lx).then_some(pane_id)
+    pane.is_lx_host().then_some(pane_id)
 }
 
 /// 切换指定轮次的折叠/展开状态（只读查阅同样允许）。
@@ -23,7 +23,7 @@ pub fn toggle_round_collapsed(state: &mut AppState, round_idx: usize) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
     };
-    if pane.view != PaneView::Lx {
+    if !pane.is_lx_host() {
         return false;
     }
     let Some(round) = pane.lx.preview.rounds.get_mut(round_idx) else {
@@ -38,7 +38,7 @@ pub fn focus_question(state: &mut AppState, q_idx: usize) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
     };
-    if pane.view != PaneView::Lx {
+    if !pane.is_lx_host() {
         return false;
     }
     let Some(round) = pane.lx.preview.active_pending_mut() else {
@@ -59,7 +59,7 @@ pub fn step_question(state: &mut AppState, delta: isize) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
     };
-    if pane.view != PaneView::Lx {
+    if !pane.is_lx_host() {
         return false;
     }
     let Some(round) = pane.lx.preview.active_pending_mut() else {
@@ -82,7 +82,7 @@ pub fn accept_recommended_current(state: &mut AppState) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
     };
-    if pane.view != PaneView::Lx {
+    if !pane.is_lx_host() {
         return false;
     }
     let Some(round) = pane.lx.preview.active_pending_mut() else {
@@ -108,7 +108,7 @@ pub fn select_option_current(state: &mut AppState, option_text: &str) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
     };
-    if pane.view != PaneView::Lx {
+    if !pane.is_lx_host() {
         return false;
     }
     let Some(round) = pane.lx.preview.active_pending_mut() else {
@@ -131,7 +131,7 @@ pub fn accept_all_recommended(state: &mut AppState) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
     };
-    if pane.view != PaneView::Lx {
+    if !pane.is_lx_host() {
         return false;
     }
     let Some(round) = pane.lx.preview.active_pending_mut() else {
@@ -155,7 +155,7 @@ pub fn insert_char(state: &mut AppState, ch: char) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
     };
-    if pane.view != PaneView::Lx {
+    if !pane.is_lx_host() {
         return false;
     }
     let Some(round) = pane.lx.preview.active_pending_mut() else {
@@ -181,7 +181,7 @@ pub fn backspace(state: &mut AppState) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
     };
-    if pane.view != PaneView::Lx {
+    if !pane.is_lx_host() {
         return false;
     }
     let Some(round) = pane.lx.preview.active_pending_mut() else {
@@ -211,10 +211,13 @@ pub fn submit_current_round(state: &mut AppState) -> Result<Option<Effect>, &'st
     let Some(pane) = state.active_pane_mut() else {
         return Ok(None);
     };
-    if pane.view != PaneView::Lx {
+    if !pane.is_lx_host() {
         return Ok(None);
     }
-    let session_id = pane.lx.chat.session_id.clone().unwrap_or_default();
+    let session_id = pane
+        .effective_lx_session_id()
+        .unwrap_or_default()
+        .to_string();
     let Some(round) = pane.lx.preview.active_pending_mut() else {
         return Ok(None);
     };
@@ -253,7 +256,7 @@ pub fn submit_current_round(state: &mut AppState) -> Result<Option<Effect>, &'st
 pub fn cancel_current_round(state: &mut AppState) -> Option<Effect> {
     let pane_id = state.active_tab().layout.focus();
     let pane = state.active_pane_mut()?;
-    if pane.view != PaneView::Lx {
+    if !pane.is_lx_host() {
         return None;
     }
     let round = pane.lx.preview.active_pending_mut()?;
@@ -284,7 +287,7 @@ pub fn scroll_preview(state: &mut AppState, delta: isize) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
     };
-    if pane.view != PaneView::Lx {
+    if !pane.is_lx_host() {
         return false;
     }
     let prev = pane.lx.preview.scroll;

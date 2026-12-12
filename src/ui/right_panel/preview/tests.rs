@@ -92,3 +92,58 @@ fn pending_round_yields_cursor_only_when_focused_and_locked_round_yields_none() 
     let (_, cursor_locked) = render_preview(&state, area);
     assert!(cursor_locked.is_none());
 }
+
+#[test]
+fn terminal_hosted_lx_native_pane_renders_preview_rounds_instead_of_empty_state() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Preview;
+    state.set_focus(FocusedContainer::Preview);
+    let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
+        title: "Terminal Lx Round".to_string(),
+        questions: vec![GrillMeQuestion {
+            id: "Q1".to_string(),
+            title: "Plugin unit".to_string(),
+            body: "What is a plugin?".to_string(),
+            recommended: "Skill directory".to_string(),
+            example: None,
+            options: Vec::new(),
+        }],
+    });
+    {
+        let pane = state.active_pane_mut().unwrap();
+        pane.view = PaneView::Terminal;
+        pane.agent = Some(crate::detect::PaneAgentSnapshot {
+            kind: crate::detect::AgentKind::Lx,
+            state: crate::detect::AgentState::Working,
+            title: Some("lx-native".to_string()),
+        });
+        pane.set_agent_session(
+            crate::detect::AgentKind::Lx,
+            Some(crate::app::state::pane::AgentSessionBinding {
+                session_id: "sess-18f062979b0d8470-0".to_string(),
+                title: Some("lx-native".to_string()),
+                manual: false,
+            }),
+        );
+        pane.lx
+            .preview
+            .push_pending("call-term-lx".to_string(), 1, payload);
+    }
+
+    let area = Rect::new(0, 0, 52, 20);
+    let (buf, cursor) = render_preview(&state, area);
+    assert!(
+        cursor.is_some(),
+        "终端内 lx-native 待作答轮次聚焦时应交出光标"
+    );
+    let rendered: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!rendered.contains(text::PREVIEW_EMPTY_NO_LX));
+    assert!(rendered.contains("Plugin unit"));
+}

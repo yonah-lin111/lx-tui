@@ -476,6 +476,24 @@ pub(super) fn panes_bound_to_session(state: &AppState, session_id: &str) -> Vec<
         .collect()
 }
 
+/// 返回所有绑定到指定 `lx` `session_id` 的窗格（同时涵盖内置 `PaneView::Lx` 与终端内运行的 `lx-native`）。
+pub(super) fn panes_bound_to_lx_preview(state: &AppState, session_id: &str) -> Vec<PaneId> {
+    let mut out = Vec::new();
+    for ws in &state.workspaces {
+        for tab in &ws.tabs {
+            for id in tab.layout.pane_ids() {
+                if tab
+                    .pane(id)
+                    .is_some_and(|p| p.effective_lx_session_id() == Some(session_id))
+                {
+                    out.push(id);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// 将非侵入式提醒路由到当前活跃 `lx` 窗格的窗格内 toast（遵循 lx toast 归属规范）。
 pub(super) fn show_active_lx_notice(state: &mut AppState, kind: ToastKind, message: String) {
     let focused_id = state.active_tab().layout.focus();

@@ -85,14 +85,19 @@ impl DaemonBridge {
                     has_client && state.daemon.active_sessions.contains_key(&key.session)
                 }
                 Effect::SubmitPreview { session_id, .. } => {
-                    has_client && state.daemon.active_sessions.contains_key(session_id)
+                    has_client
+                        && (state.daemon.connected
+                            || state.daemon.active_sessions.contains_key(session_id))
                 }
                 Effect::CancelPreview { pane, .. } => {
                     has_client
                         && state
                             .pane_anywhere(*pane)
-                            .and_then(|p| p.lx.chat.session_id.as_deref())
-                            .is_some_and(|sid| state.daemon.active_sessions.contains_key(sid))
+                            .and_then(|p| p.effective_lx_session_id())
+                            .is_some_and(|sid| {
+                                state.daemon.connected
+                                    || state.daemon.active_sessions.contains_key(sid)
+                            })
                 }
                 Effect::SubmitDaemonSteer { .. } | Effect::CancelDaemonSteer { .. } => has_client,
                 Effect::StopExternalAgents { .. }
@@ -474,7 +479,7 @@ impl DaemonBridge {
                     };
                     let Some(session_id) = state
                         .pane_anywhere(pane)
-                        .and_then(|p| p.lx.chat.session_id.clone())
+                        .and_then(|p| p.effective_lx_session_id().map(str::to_string))
                     else {
                         continue;
                     };

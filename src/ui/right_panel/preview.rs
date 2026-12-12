@@ -9,8 +9,8 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use unicode_width::UnicodeWidthStr;
 
+use crate::app::state::AppState;
 use crate::app::state::lx::preview::PreviewRoundState;
-use crate::app::state::{AppState, PaneView};
 use crate::chat::tools::preview::PreviewPayload;
 use crate::db::preview::PreviewStatus;
 use crate::tiling;
@@ -50,7 +50,7 @@ pub(super) fn render(frame: &mut Frame<'_>, panel: Rect, state: &AppState) -> Op
     }
     let buf = frame.buffer_mut();
 
-    let Some(pane) = state.active_pane().filter(|p| p.view == PaneView::Lx) else {
+    let Some(pane) = state.active_pane().filter(|p| p.is_lx_host()) else {
         render_centered_empty(
             buf,
             inner,
@@ -73,10 +73,7 @@ pub(super) fn render(frame: &mut Frame<'_>, panel: Rect, state: &AppState) -> Op
 
     // 1. 顶栏（1 行会话身份 + 进度）+ 分割线（1 行）
     let sid_short = pane
-        .lx
-        .chat
-        .session_id
-        .as_deref()
+        .effective_lx_session_id()
         .map(|s| s.chars().take(10).collect::<String>())
         .unwrap_or_else(|| "new".to_string());
     let left_hdr = format!(" lx · {sid_short}");
@@ -188,7 +185,7 @@ pub fn hit_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<Pr
     if !inner.contains((column, row).into()) {
         return None;
     }
-    let pane = state.active_pane().filter(|p| p.view == PaneView::Lx)?;
+    let pane = state.active_pane().filter(|p| p.is_lx_host())?;
     let preview = &pane.lx.preview;
     if preview.rounds.is_empty() || inner.height < 3 {
         return None;

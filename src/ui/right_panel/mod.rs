@@ -38,7 +38,7 @@ fn tab_label(tab: RightTab) -> &'static str {
 pub fn preview_has_pending(state: &AppState) -> bool {
     state
         .active_pane()
-        .is_some_and(|p| p.view == crate::app::state::PaneView::Lx && p.lx.preview.has_pending())
+        .is_some_and(|p| p.is_lx_host() && p.lx.preview.has_pending())
 }
 
 /// 容器顶边框上的 tab 矩形：紧贴左角 `┌` 起排（`row.x + 1`），tab 间留 1 列 `│` 分隔，放不下的尾部 tab 丢弃。
