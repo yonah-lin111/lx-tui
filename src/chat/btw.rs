@@ -15,19 +15,8 @@ use crate::chat::events::{ChatRequest, ModelItem, RequestPurpose};
 use crate::db::Database;
 use crate::db::chat::{BtwThreadView, ChatMessage, ModelSnapshot};
 
-pub mod external_reader;
 mod reference;
 use reference::{CompactSummaryRef, ReferenceInput};
-
-/// 为外部 Agent / 工作区级全局 BTW 组装带预算裁剪的 `<external-agent-context>` XML。
-pub fn build_external_btw_reference(
-    ctx: &external_reader::ExternalAgentContext,
-    btw_messages: &[ChatMessage],
-    context_limit: Option<u64>,
-    fixed_prompt_chars: usize,
-) -> String {
-    reference::build_external_reference(ctx, btw_messages, context_limit, fixed_prompt_chars)
-}
 
 /// 被显式 `@` 的实例记录（只读资料）。
 #[derive(Debug, Clone, PartialEq, Eq)]

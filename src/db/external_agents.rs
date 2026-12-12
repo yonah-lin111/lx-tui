@@ -18,14 +18,6 @@ pub struct ExternalSessionRow {
     pub viewed_at_ms: Option<i64>,
 }
 
-/// 外部 Agent 单条只读消息记录（供右侧全局 BTW 上下文注入）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExternalAgentMessageRow {
-    pub role: String,
-    pub text: String,
-    pub timestamp_ms: Option<i64>,
-}
-
 /// 以非阻塞只读模式打开外部 SQLite 库；不存在或不可读时返回 `None`。
 fn open_read_only(path: &Path) -> Option<Connection> {
     if !path.is_file() {
@@ -370,123 +362,6 @@ pub fn list_agy_sessions_in_scope(
         }
     }
     out
-}
-
-/// 从 OpenCode `opencode.db` 只读读取指定会话的最近若干条消息（兼容 `message`/`part` 与 `data` JSON 结构）。
-pub fn read_opencode_messages_at(
-    db_path: &Path,
-    session_id: &str,
-    limit: usize,
-) -> Vec<ExternalAgentMessageRow> {
-    if limit == 0 || session_id.trim().is_empty() {
-        return Vec::new();
-    }
-    let Some(conn) = open_read_only(db_path) else {
-        return Vec::new();
-    };
-    if !table_exists(&conn, "message") {
-        return Vec::new();
-    }
-    let has_part = table_exists(&conn, "part");
-    let sql = if has_part {
-        "SELECT m.id, m.data, m.time_created,
-                (SELECT GROUP_CONCAT(p.data, '\n') FROM part p WHERE p.message_id = m.id)
-         FROM message m
-         WHERE m.session_id = ?1
-         ORDER BY m.time_created DESC
-         LIMIT ?2"
-    } else {
-        "SELECT m.id, m.data, m.time_created, NULL
-         FROM message m
-         WHERE m.session_id = ?1
-         ORDER BY m.time_created DESC
-         LIMIT ?2"
-    };
-    let Ok(mut stmt) = conn.prepare(sql) else {
-        return Vec::new();
-    };
-    let Ok(rows) = stmt.query_map(params![session_id, limit as i64], |row| {
-        Ok((
-            row.get::<_, String>(1).unwrap_or_default(),
-            row.get::<_, Option<i64>>(2).ok().flatten(),
-            row.get::<_, Option<String>>(3).ok().flatten(),
-        ))
-    }) else {
-        return Vec::new();
-    };
-
-    let mut out = Vec::new();
-    for (msg_data, ts, parts_blob) in rows.flatten() {
-        let parsed = serde_json::from_str::<serde_json::Value>(&msg_data).ok();
-        let role = parsed
-            .as_ref()
-            .and_then(|v| v.get("role").and_then(serde_json::Value::as_str))
-            .unwrap_or("assistant")
-            .to_string();
-        let mut text_parts = Vec::new();
-        if let Some(blob) = parts_blob {
-            for line in blob.lines() {
-                if let Ok(pv) = serde_json::from_str::<serde_json::Value>(line) {
-                    if let Some(t) = pv.get("text").and_then(serde_json::Value::as_str)
-                        && !t.trim().is_empty()
-                    {
-                        text_parts.push(t.trim().to_string());
-                    } else if let Some(tool) = pv.get("tool").and_then(serde_json::Value::as_str) {
-                        text_parts.push(format!("[tool: {tool}]"));
-                    }
-                }
-            }
-        }
-        if text_parts.is_empty()
-            && let Some(content) = parsed
-                .as_ref()
-                .and_then(|v| v.get("content").and_then(serde_json::Value::as_str))
-            && !content.trim().is_empty()
-        {
-            text_parts.push(content.trim().to_string());
-        }
-        if !text_parts.is_empty() {
-            out.push(ExternalAgentMessageRow {
-                role,
-                text: text_parts.join("\n"),
-                timestamp_ms: ts,
-            });
-        }
-    }
-    out.reverse();
-    out
-}
-
-/// 从 Antigravity `conversation_summaries.db` 只读读取指定会话的标题与摘要正文。
-pub fn read_antigravity_summary_at(
-    db_path: &Path,
-    conversation_id: &str,
-) -> Option<(Option<String>, String, Option<i64>)> {
-    if conversation_id.trim().is_empty() {
-        return None;
-    }
-    let conn = open_read_only(db_path)?;
-    if !table_exists(&conn, "conversation_summaries") {
-        return None;
-    }
-    let (title, preview, modified): (String, String, String) = conn
-        .query_row(
-            "SELECT title, preview, last_modified_time
-             FROM conversation_summaries
-             WHERE conversation_id = ?1
-             LIMIT 1",
-            params![conversation_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()
-        .ok()??;
-    let ts = parse_utc_datetime_ms(&modified);
-    let title = non_empty_trimmed(Some(&title));
-    let preview = preview.trim().to_string();
-    if title.is_none() && preview.is_empty() {
-        return None;
-    }
-    Some((title, preview, ts))
 }
 
 fn table_exists(conn: &Connection, table: &str) -> bool {

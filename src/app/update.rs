@@ -23,7 +23,6 @@ mod remote_connect;
 mod remote_mention;
 mod remote_workspace;
 mod resume_edit;
-pub mod right_btw;
 mod right_panel;
 mod selection;
 mod todo;

@@ -37,8 +37,6 @@ pub enum Routed {
     Todo(TodoKey),
     /// 右侧 Preview 面板按键。
     Preview(PreviewKey),
-    /// 右侧全局 Btw 面板按键。
-    RightBtw(RightBtwKey),
     /// 原样写入焦点窗格的字节。
     Pane(Vec<u8>),
 }
@@ -57,17 +55,6 @@ pub enum PreviewKey {
     AcceptAll,
     Submit,
     Cancel,
-}
-
-/// 右侧全局 Btw 面板按键。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RightBtwKey {
-    Char(char),
-    Backspace,
-    Enter,
-    Esc,
-    Up,
-    Down,
 }
 
 /// todo 面板按键：**按键原样**，不做语义解释。
@@ -295,9 +282,6 @@ pub fn route_for_pane(
     if focus == FocusedContainer::Preview {
         return preview_key(key).map(Routed::Preview);
     }
-    if focus == FocusedContainer::Btw {
-        return right_btw_key(key).map(Routed::RightBtw);
-    }
     if focus == FocusedContainer::Web {
         // 右侧 Web 面板持焦点：按 lx 输入键映射（吞掉未映射键），绝不泄漏进主区终端 PTY。
         if key.kind == KeyEventKind::Repeat && matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
@@ -330,20 +314,6 @@ fn preview_key(key: KeyEvent) -> Option<PreviewKey> {
         KeyCode::Down => Some(PreviewKey::Down),
         KeyCode::Backspace => Some(PreviewKey::Backspace),
         KeyCode::Char(ch) if !ctrl && !alt => Some(PreviewKey::Char(ch)),
-        _ => None,
-    }
-}
-
-fn right_btw_key(key: KeyEvent) -> Option<RightBtwKey> {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    match key.code {
-        KeyCode::Enter if key.modifiers.is_empty() => Some(RightBtwKey::Enter),
-        KeyCode::Esc => Some(RightBtwKey::Esc),
-        KeyCode::Backspace => Some(RightBtwKey::Backspace),
-        KeyCode::Up => Some(RightBtwKey::Up),
-        KeyCode::Down => Some(RightBtwKey::Down),
-        KeyCode::Char(ch) if !ctrl && !alt => Some(RightBtwKey::Char(ch)),
         _ => None,
     }
 }

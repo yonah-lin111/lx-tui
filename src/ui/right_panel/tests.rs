@@ -57,31 +57,28 @@ fn tabs_render_on_top_border_with_accent_active() {
     let view = view_for(&state);
     let buffer = render_buffer(&state);
     let rects = tab_rects(view.right_panel);
-    assert_eq!(rects.len(), 6, "宽度充足时六个 tab 都在: {rects:?}");
+    assert_eq!(rects.len(), 5, "宽度充足时五个 tab 都在: {rects:?}");
     let (prompt_tab, prompt_rect) = rects[0];
     let (docs_tab, _docs_rect) = rects[1];
     let (todo_tab, todo_rect) = rects[2];
     let (preview_tab, _preview_rect) = rects[3];
-    let (btw_tab, _btw_rect) = rects[4];
-    let (web_tab, _web_rect) = rects[5];
+    let (web_tab, _web_rect) = rects[4];
     assert_eq!(prompt_tab, RightTab::Prompt, "默认激活 Prompt");
     assert_eq!(docs_tab, RightTab::Docs);
     assert_eq!(todo_tab, RightTab::Todo);
     assert_eq!(preview_tab, RightTab::Preview);
-    assert_eq!(btw_tab, RightTab::Btw);
     assert_eq!(web_tab, RightTab::Web);
 
-    // 顶边框整行含六个 tab 文案与 `│` 分隔符。
+    // 顶边框整行含五个 tab 文案与 `│` 分隔符。
     let border = panel_row(&buffer, &view, view.right_panel.y);
     assert!(
-        border.contains("┌ Prompt │ Docs │ Todo │ Preview │ Btw │ Web ─"),
+        border.contains("┌ Prompt │ Docs │ Todo │ Preview │ Web ─"),
         "{border:?}"
     );
     assert!(border.contains(text::RIGHT_TAB_PROMPT_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_DOCS_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_TODO_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_PREVIEW_LABEL), "{border:?}");
-    assert!(border.contains(text::RIGHT_TAB_BTW_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_WEB_LABEL), "{border:?}");
 
     // 激活 tab：`right_tab_active`（深青蓝实心块 + 亮白字 + 加粗）。
@@ -150,7 +147,7 @@ fn tabs_stay_on_border_and_follow_active_tab_on_todo() {
     let view = view_for(&state);
     let buffer = render_buffer(&state);
     let rects = tab_rects(view.right_panel);
-    assert_eq!(rects.len(), 6, "Todo 下六个 tab 仍应绘制: {rects:?}");
+    assert_eq!(rects.len(), 5, "Todo 下五个 tab 仍应绘制: {rects:?}");
     let border = panel_row(&buffer, &view, view.right_panel.y);
     assert!(border.contains(text::RIGHT_TAB_PROMPT_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_DOCS_LABEL), "{border:?}");
@@ -287,7 +284,7 @@ fn tab_hit_areas() {
     let panel = view.right_panel;
     let row = panel.y;
     let rects = tab_rects(panel);
-    assert_eq!(rects.len(), 6);
+    assert_eq!(rects.len(), 5);
     let rows = render_buffer(&state);
 
     for (tab, rect) in &rects {

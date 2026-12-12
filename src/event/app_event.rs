@@ -76,8 +76,6 @@ pub enum AppEvent {
     ChatNet(chat::ChatNetEvent),
     /// 旁路问答（`/btw`）的加载、提交与回答状态回投。
     Btw(chat::btw::BtwEvent),
-    /// 右侧全局 BTW 的上下文加载、流式增量与历史列表回投。
-    RightBtw(chat::right_btw::RightBtwEvent),
     /// lx agent loop 的工具调用握手（pending/running/结果落库 ack）。
     /// 事件层在 DB 与状态都就绪后才回执，因此 loop 拿到 ticket 才执行文件 IO。
     AgentHost(chat::AgentHostEvent),

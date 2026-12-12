@@ -13,7 +13,6 @@ use self::prompt::frame;
 use super::controls::{PANEL_BUTTON_MARGIN, PANEL_BUTTON_WIDTH, render_collapsed_strip};
 use super::{layout, style, text, widgets};
 
-pub mod btw;
 pub mod docs;
 pub mod geometry;
 pub mod preview;
@@ -31,7 +30,6 @@ fn tab_label(tab: RightTab) -> &'static str {
         RightTab::Docs => text::RIGHT_TAB_DOCS_LABEL,
         RightTab::Todo => text::RIGHT_TAB_TODO_LABEL,
         RightTab::Preview => text::RIGHT_TAB_PREVIEW_LABEL,
-        RightTab::Btw => text::RIGHT_TAB_BTW_LABEL,
         RightTab::Web => text::RIGHT_TAB_WEB_LABEL,
     }
 }
@@ -64,7 +62,6 @@ pub fn tab_rects(panel: Rect) -> Vec<(RightTab, Rect)> {
         RightTab::Docs,
         RightTab::Todo,
         RightTab::Preview,
-        RightTab::Btw,
         RightTab::Web,
     ] {
         let width = u16::try_from(UnicodeWidthStr::width(tab_label(tab)))
@@ -114,7 +111,6 @@ pub(crate) fn render(
         RightTab::Docs => state.docs_focused(),
         RightTab::Todo => state.todo_focused(),
         RightTab::Preview => state.preview_focused(),
-        RightTab::Btw => state.btw_focused(),
         RightTab::Web => state.web_focused(),
     };
     let border = Block::bordered().border_style(style::border(focused));
@@ -140,8 +136,6 @@ pub(crate) fn render(
         RightTab::Todo => todo::render(frame, area, state),
         // Preview：绑定当前 lx 会话的格式化交互预览（首期 grill-me）
         RightTab::Preview => preview::render(frame, area, state),
-        // Btw：右侧全局旁路问答（支持 Lx + Claude/Codex/OpenCode/Antigravity）
-        RightTab::Btw => btw::render(frame, area, state),
         // Web：复用 lx 纯 Web 对话页面 + 硬件光标
         RightTab::Web => web::render(frame, area, state, cache),
     }
@@ -230,7 +224,7 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
             .saturating_sub(1 + widgets::border_text::EDGE_DASHES)
     } else if matches!(
         state.right_tab,
-        RightTab::Docs | RightTab::Preview | RightTab::Btw | RightTab::Web
+        RightTab::Docs | RightTab::Preview | RightTab::Web
     ) {
         area.right()
             .saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN + 1)
@@ -265,10 +259,7 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
         render_todo_bottom(frame.buffer_mut(), start, row, end, avail, state);
         return;
     }
-    let identity = if matches!(
-        state.right_tab,
-        RightTab::Preview | RightTab::Btw | RightTab::Web
-    ) {
+    let identity = if matches!(state.right_tab, RightTab::Preview | RightTab::Web) {
         state
             .workspaces
             .get(state.active_workspace)

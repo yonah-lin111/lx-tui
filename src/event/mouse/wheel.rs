@@ -517,19 +517,6 @@ pub(crate) fn handle_mouse_wheel(
                 }
                 return;
             }
-            if state.right_tab == crate::app::state::RightTab::Btw
-                && (!state.prompt_collapsed || view.compact)
-            {
-                let delta = match mouse.kind {
-                    crossterm::event::MouseEventKind::ScrollUp => -3,
-                    crossterm::event::MouseEventKind::ScrollDown => 3,
-                    _ => 0,
-                };
-                if delta != 0 && update::right_btw::scroll_btw(state, delta) {
-                    *dirty = true;
-                }
-                return;
-            }
             // Web 面板：复用 lx 页滚轮路由（命令面板 / 聊天历史 / 输入框）。
             if let Some(rect) = super::hit::right_web_rect(state, view) {
                 let web_inner = crate::tiling::pane_inner_rect(rect);

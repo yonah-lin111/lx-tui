@@ -13,7 +13,6 @@ pub mod chat;
 pub(crate) mod cwd_switch;
 pub mod docs;
 pub mod external_agents;
-pub mod external_btw;
 pub mod history;
 mod image_migration;
 mod migration;

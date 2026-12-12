@@ -24,7 +24,6 @@ mod process_events;
 mod process_page;
 pub mod recap;
 pub mod rewind;
-pub(crate) mod right_btw;
 mod runtime;
 pub(crate) mod session_move;
 pub(crate) mod skills;
@@ -467,8 +466,6 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::SubmitPreview { .. }
                 | Effect::CancelPreview { .. }
                 | Effect::LoadPreview { .. }
-                | Effect::SendGlobalBtw { .. }
-                | Effect::LoadGlobalBtwHistory { .. }
                 | Effect::AnswerApproval { .. }
                 | Effect::AnswerExternalApproval { .. }
                 | Effect::AnswerExternalUrl { .. }
@@ -568,14 +565,6 @@ pub fn pump_chat_streams(
             }
             Effect::LoadPreview { pane, session_id } => {
                 changed |= preview::load_session(state, persistence, pane, &session_id);
-            }
-            Effect::SendGlobalBtw {
-                target, question, ..
-            } => {
-                changed |= right_btw::send_global_btw(state, persistence, sender, target, question);
-            }
-            Effect::LoadGlobalBtwHistory { workspace_key } => {
-                changed |= right_btw::load_history(persistence, sender, &workspace_key);
             }
             Effect::AnswerApproval {
                 key,
