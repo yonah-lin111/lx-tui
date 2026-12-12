@@ -359,9 +359,7 @@ fn read_antigravity_messages(home: &Path, session_id: &str) -> Vec<ExternalMessa
     let db_path = home.join(".gemini/antigravity-cli/conversation_summaries.db");
     let mut out = Vec::new();
     if let Some((title, preview, ts)) = read_antigravity_summary_at(&db_path, session_id) {
-        let header = title
-            .map(|t| format!("Title: {t}\n"))
-            .unwrap_or_default();
+        let header = title.map(|t| format!("Title: {t}\n")).unwrap_or_default();
         out.push(ExternalMessageEntry {
             role: "assistant".to_string(),
             text: format!("{header}{preview}").trim().to_string(),

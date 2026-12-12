@@ -43,11 +43,7 @@ struct RenderLine {
 }
 
 /// 渲染右侧 `Preview` 面板体；返回硬件光标绝对坐标（仅聚焦且处于 `Pending` 输入态）。
-pub(super) fn render(
-    frame: &mut Frame<'_>,
-    panel: Rect,
-    state: &AppState,
-) -> Option<(u16, u16)> {
+pub(super) fn render(frame: &mut Frame<'_>, panel: Rect, state: &AppState) -> Option<(u16, u16)> {
     let inner = tiling::pane_inner_rect(panel);
     if inner.width == 0 || inner.height == 0 {
         return None;
@@ -373,8 +369,7 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                     } else {
                         d.input.text()
                     };
-                    let cursor_col =
-                        u16::try_from(UnicodeWidthStr::width(typed)).unwrap_or(0);
+                    let cursor_col = u16::try_from(UnicodeWidthStr::width(typed)).unwrap_or(0);
                     out.push(RenderLine {
                         text: format!("   > {typed}"),
                         style: style::modal_input(),
@@ -473,7 +468,9 @@ fn render_pending_footer(
 fn render_centered_empty(buf: &mut Buffer, area: Rect, title: &str, hint: &str) {
     let mid_y = area.y.saturating_add(area.height / 2);
     let title_w = u16::try_from(UnicodeWidthStr::width(title)).unwrap_or(0);
-    let tx = area.x.saturating_add(area.width.saturating_sub(title_w) / 2);
+    let tx = area
+        .x
+        .saturating_add(area.width.saturating_sub(title_w) / 2);
     buf.set_stringn(tx, mid_y, title, usize::from(area.width), style::text());
     if mid_y.saturating_add(1) < area.bottom() {
         let hint_w = u16::try_from(UnicodeWidthStr::width(hint)).unwrap_or(0);

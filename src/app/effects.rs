@@ -267,9 +267,7 @@ pub enum Effect {
         question: String,
     },
     /// 加载当前工作区的全局 BTW 历史线程列表。
-    LoadGlobalBtwHistory {
-        workspace_key: String,
-    },
+    LoadGlobalBtwHistory { workspace_key: String },
     /// 持久化会话沙箱模式覆盖（`None` = 跟随全局默认）；已有消息且模式变化时记录切换时间线。
     PersistSandboxMode {
         workspace: PathBuf,

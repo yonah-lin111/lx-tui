@@ -357,9 +357,15 @@ pub(super) fn build_external_reference(
     });
 
     let mut total_chars = header.chars().count()
-        + rendered_msgs.iter().map(|m| m.chars().count()).sum::<usize>()
+        + rendered_msgs
+            .iter()
+            .map(|m| m.chars().count())
+            .sum::<usize>()
         + term_block.as_deref().map_or(0, |t| t.chars().count())
-        + btw_entries.iter().map(RenderedEntry::char_len).sum::<usize>()
+        + btw_entries
+            .iter()
+            .map(RenderedEntry::char_len)
+            .sum::<usize>()
         + 64;
 
     // 超预算先从最旧外部消息整条裁剪，永不切碎 XML 标签。

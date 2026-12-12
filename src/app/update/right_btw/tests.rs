@@ -72,5 +72,8 @@ fn submit_question_emits_effect_and_toggles_list_mode() {
     // 切到 List 模式产出加载历史 Effect。
     let list_eff = toggle_mode(&mut state);
     assert_eq!(state.right_btw.mode, RightBtwMode::List);
-    assert!(matches!(list_eff, Some(Effect::LoadGlobalBtwHistory { .. })));
+    assert!(matches!(
+        list_eff,
+        Some(Effect::LoadGlobalBtwHistory { .. })
+    ));
 }

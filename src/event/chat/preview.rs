@@ -12,7 +12,6 @@ use super::{ChatStreams, active_assistant_id};
 
 /// 挂起中的 Preview 回执通道（由 `ChatStreams` 唯一持有）。
 pub(crate) struct PendingPreview {
-    pub call_id: String,
     pub key: RequestKey,
     pub reply: oneshot::Sender<Result<PreviewSubmission, HostError>>,
 }
@@ -63,14 +62,9 @@ pub(crate) fn request(
     pane.lx
         .preview
         .push_pending(call_id.clone(), round_index, payload);
-    streams.previews.insert(
-        call_id.clone(),
-        PendingPreview {
-            call_id,
-            key,
-            reply,
-        },
-    );
+    streams
+        .previews
+        .insert(call_id, PendingPreview { key, reply });
     true
 }
 

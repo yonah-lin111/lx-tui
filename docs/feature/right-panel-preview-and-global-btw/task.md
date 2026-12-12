@@ -1,6 +1,6 @@
 # Right Panel Preview (`grill-me`) 与全局 BTW 实施任务清单
 
-- **状态**：待审核（需用户确认 `design.md` 与 `task.md` 后开始实施）
+- **状态**：已完成（Phase 1–8 全部落地并通过验证）
 - **关联设计**：[`design.md`](./design.md)
 - **项目硬约束**：
   - 生产代码严禁 `unwrap()` / `expect()` / `println!` / `eprintln!`；
@@ -165,8 +165,8 @@
 **目标**：确认无编译告警、无规范违背、无既有测试回归。
 
 - **关键改动**：
-  - [ ] 检查全部新增/修改文件行数 `< 1000` 行，生产代码零 `unwrap()`/`expect()`/`println!`，TUI 零中文文案泄漏。
-  - [ ] 视需要同步更新 `docs/standards/tui-design-requirements.md` 中关于右栏 6-Tab 顺序与降级说明。
+  - [x] 检查全部新增/修改文件行数 `< 1000` 行，生产代码零 `unwrap()`/`expect()`/`println!`，TUI 零中文文案泄漏。
+  - [x] 视需要同步更新 `docs/standards/tui-design-requirements.md` 中关于右栏 6-Tab 顺序与降级说明。
 - **验收命令**：
   - `rtk cargo fmt --check`
   - `rtk cargo clippy --all-targets -- -D warnings`

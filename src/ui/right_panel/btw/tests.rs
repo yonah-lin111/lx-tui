@@ -29,9 +29,7 @@ fn renders_target_header_and_yields_cursor_only_when_focused() {
     let (buf, unfocused_cursor) = render_btw(&state, area);
     assert!(unfocused_cursor.is_none());
 
-    let row0: String = (0..area.width)
-        .map(|x| buf[(x, 1)].symbol())
-        .collect();
+    let row0: String = (0..area.width).map(|x| buf[(x, 1)].symbol()).collect();
     assert!(row0.contains(text::GLOBAL_BTW_TARGET_PREFIX));
     assert!(row0.contains(text::GLOBAL_BTW_BTN_PIN));
     assert!(row0.contains(text::GLOBAL_BTW_BTN_LIST));

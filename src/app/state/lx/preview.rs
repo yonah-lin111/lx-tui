@@ -5,9 +5,7 @@
 //! - `lock_submitted` / `mark_cancelled` 后立即清空 `drafts`，后续任何写入操作均为 No-op。
 
 use crate::app::overlay::TextInput;
-use crate::chat::tools::preview::{
-    GrillMeAnswer, PreviewPayload, PreviewSubmission,
-};
+use crate::chat::tools::preview::{GrillMeAnswer, PreviewPayload, PreviewSubmission};
 use crate::db::preview::{PreviewItemRecord, PreviewStatus};
 
 /// 单道 `grill_me` 题目的未提交草稿（仅 `Pending` 轮次存活）。
@@ -228,8 +226,11 @@ impl LxPreviewState {
                 round.collapsed = true;
             }
         }
-        self.rounds
-            .push(PreviewRoundState::new_pending(call_id, round_index, payload));
+        self.rounds.push(PreviewRoundState::new_pending(
+            call_id,
+            round_index,
+            payload,
+        ));
         self.loaded = true;
     }
 

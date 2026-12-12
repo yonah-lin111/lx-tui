@@ -55,14 +55,11 @@ pub(crate) fn send_global_btw(
     let workspace = PathBuf::from(&target.workspace_key);
     let tx = sender.clone();
 
-    let resolved_model = state
-        .models
-        .default_selection()
-        .and_then(|sel| {
-            let norm = state.models.normalize_selection(sel);
-            let label = state.models.model_display_name(&norm.provider, &norm.model);
-            FrozenModel::resolve(&state.models, &norm).map(|frozen| (frozen, label))
-        });
+    let resolved_model = state.models.default_selection().and_then(|sel| {
+        let norm = state.models.normalize_selection(sel);
+        let label = state.models.model_display_name(&norm.provider, &norm.model);
+        FrozenModel::resolve(&state.models, &norm).map(|frozen| (frozen, label))
+    });
     let _ = persistence;
 
     tokio::spawn(async move {
@@ -95,8 +92,7 @@ pub(crate) fn send_global_btw(
             return;
         };
 
-        let reference_xml =
-            build_external_btw_reference(&ctx, &[], frozen.context_limit, 2048);
+        let reference_xml = build_external_btw_reference(&ctx, &[], frozen.context_limit, 2048);
 
         let prompt = format!(
             "You are answering a read-only side question (/btw) about the following agent session context.\n\

@@ -291,9 +291,7 @@ pub trait AgentHost: Send {
         &mut self,
         call_id: String,
         payload: crate::chat::tools::preview::PreviewPayload,
-    ) -> impl Future<
-        Output = Result<crate::chat::tools::preview::PreviewSubmission, HostError>,
-    > + Send
+    ) -> impl Future<Output = Result<crate::chat::tools::preview::PreviewSubmission, HostError>> + Send
     where
         Self: Sized,
     {
@@ -897,9 +895,7 @@ where
                 match crate::chat::tools::preview::parse_arguments(&call.arguments_json) {
                     Err(failure) => failure.into_result(Vec::new()),
                     Ok(payload) => match host.preview_prompt(call.call_id.clone(), payload).await {
-                        Ok(submission) => {
-                            crate::chat::tools::preview::submitted_result(submission)
-                        }
+                        Ok(submission) => crate::chat::tools::preview::submitted_result(submission),
                         Err(HostError::Cancelled) => {
                             let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
                             cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;

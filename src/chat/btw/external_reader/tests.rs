@@ -45,7 +45,10 @@ fn reads_claude_and_codex_native_jsonl_and_builds_budgeted_xml() {
     assert_eq!(claude_ctx.origin, ContextOrigin::Native);
     assert_eq!(claude_ctx.messages.len(), 2);
     assert_eq!(claude_ctx.messages[0].role, "user");
-    assert_eq!(claude_ctx.messages[1].text, "Because handler delegates auth.");
+    assert_eq!(
+        claude_ctx.messages[1].text,
+        "Because handler delegates auth."
+    );
 
     // Codex fixture
     let codex_dir = home.join(".codex/sessions/2026/12/12");
@@ -61,12 +64,8 @@ fn reads_claude_and_codex_native_jsonl_and_builds_budgeted_xml() {
     )
     .expect("write codex jsonl");
 
-    let codex_ctx = load_external_context_with_home(
-        AgentKind::Codex,
-        Some("codex_99"),
-        None,
-        Some(&home),
-    );
+    let codex_ctx =
+        load_external_context_with_home(AgentKind::Codex, Some("codex_99"), None, Some(&home));
     assert_eq!(codex_ctx.origin, ContextOrigin::Native);
     assert_eq!(codex_ctx.messages.len(), 2);
 

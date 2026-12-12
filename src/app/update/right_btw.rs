@@ -56,9 +56,7 @@ pub fn resolve_active_target(state: &AppState) -> GlobalBtwTarget {
         .map(|snap| snap.kind)
         .or_else(|| pane.terminal_agent_session.as_ref().map(|(k, _)| *k));
     if let Some(kind) = detected_kind {
-        let sid = pane
-            .bound_session_id(kind)
-            .map(str::to_string);
+        let sid = pane.bound_session_id(kind).map(str::to_string);
         let label_kind = agent_kind_short(kind);
         let short = sid
             .as_deref()

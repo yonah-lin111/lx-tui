@@ -24,11 +24,7 @@ pub enum RightBtwHit {
 }
 
 /// 渲染右侧全局 `Btw` 面板体；返回硬件光标绝对坐标。
-pub(super) fn render(
-    frame: &mut Frame<'_>,
-    panel: Rect,
-    state: &AppState,
-) -> Option<(u16, u16)> {
+pub(super) fn render(frame: &mut Frame<'_>, panel: Rect, state: &AppState) -> Option<(u16, u16)> {
     let inner = tiling::pane_inner_rect(panel);
     if inner.width == 0 || inner.height == 0 {
         return None;
@@ -61,10 +57,9 @@ pub(super) fn render(
         RightBtwMode::Chat => text::GLOBAL_BTW_BTN_LIST,
         RightBtwMode::List => text::GLOBAL_BTW_BTN_BACK,
     };
-    let right_controls_w = u16::try_from(
-        UnicodeWidthStr::width(pin_label) + UnicodeWidthStr::width(list_label) + 2,
-    )
-    .unwrap_or(0);
+    let right_controls_w =
+        u16::try_from(UnicodeWidthStr::width(pin_label) + UnicodeWidthStr::width(list_label) + 2)
+            .unwrap_or(0);
 
     let left_limit = inner.width.saturating_sub(right_controls_w);
     let prefix = format!(" {} ", text::GLOBAL_BTW_TARGET_PREFIX);
@@ -90,7 +85,13 @@ pub(super) fn render(
     }
     let rem_badge = inner.x.saturating_add(left_limit).saturating_sub(x);
     if rem_badge > 0 {
-        buf.set_stringn(x, inner.y, origin_badge, usize::from(rem_badge), origin_style);
+        buf.set_stringn(
+            x,
+            inner.y,
+            origin_badge,
+            usize::from(rem_badge),
+            origin_style,
+        );
     }
 
     // 右侧 [Pin] [List] 按钮
@@ -161,10 +162,7 @@ fn render_chat_mode(frame: &mut Frame<'_>, inner: Rect, state: &AppState) -> Opt
                 };
                 lines.push((format!(" ● btw · {model}"), mark_style));
                 if msg.text.is_empty() && msg.streaming {
-                    lines.push((
-                        format!("   {}", text::GLOBAL_BTW_STREAMING),
-                        style::muted(),
-                    ));
+                    lines.push((format!("   {}", text::GLOBAL_BTW_STREAMING), style::muted()));
                 } else {
                     for l in wrap_text(&msg.text, wrap_w) {
                         lines.push((format!("   {l}"), style::text()));
@@ -210,7 +208,13 @@ fn render_chat_mode(frame: &mut Frame<'_>, inner: Rect, state: &AppState) -> Opt
     } else {
         (format!(" > {typed}"), style::modal_input())
     };
-    buf.set_stringn(inner.x, input_y, &display_line, usize::from(inner.width), st);
+    buf.set_stringn(
+        inner.x,
+        input_y,
+        &display_line,
+        usize::from(inner.width),
+        st,
+    );
     buf.set_stringn(
         inner.x.saturating_add(1),
         hint_y,
@@ -304,11 +308,7 @@ pub fn hit_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<Ri
     None
 }
 
-fn header_button_rects(
-    inner: Rect,
-    pinned: bool,
-    mode: RightBtwMode,
-) -> Vec<(RightBtwHit, Rect)> {
+fn header_button_rects(inner: Rect, pinned: bool, mode: RightBtwMode) -> Vec<(RightBtwHit, Rect)> {
     let pin_label = if pinned {
         text::GLOBAL_BTW_BTN_UNPIN
     } else {

@@ -39,10 +39,10 @@ pub use chat::{
 pub use compact::*;
 pub use connect::*;
 pub use hooks::*;
-pub use preview::*;
 pub use hybrid::*;
 pub use inventory::*;
 pub use openclaw::*;
+pub use preview::*;
 pub use remote::*;
 pub use sandbox::*;
 pub use steer::*;
