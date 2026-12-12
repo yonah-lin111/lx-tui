@@ -13,6 +13,10 @@ use crate::db::preview::{PreviewItemRecord, PreviewStatus};
 pub struct QuestionDraft {
     pub id: String,
     pub accepted_recommended: bool,
+    /// 当前键盘 `↑`/`↓` 高亮的选项下标（0 = 采纳推荐，1..=N = 预设选项，N+1 = 自定义输入）。
+    pub selected_option: usize,
+    /// 当前已确认选中的选项下标（`Some(0)` = 采纳推荐，`Some(1..=N)` = 预设选项，`None` = 自定义输入）。
+    pub chosen_option: Option<usize>,
     pub input: TextInput,
 }
 
@@ -21,22 +25,60 @@ impl QuestionDraft {
         Self {
             id,
             accepted_recommended: false,
+            selected_option: 0,
+            chosen_option: None,
             input: TextInput::new(""),
         }
     }
 
-    /// 是否已有有效回答（采纳推荐或输入非空自定义文本）。
+    /// 本题总选项槽位数：`0`（采纳推荐）+ `preset_len` 个预设选项 + 1 个自定义输入槽。
+    pub const fn option_slots(preset_len: usize) -> usize {
+        preset_len + 2
+    }
+
+    /// 自定义输入槽的下标。
+    pub const fn custom_slot(preset_len: usize) -> usize {
+        preset_len + 1
+    }
+
+    /// 是否已有有效回答（采纳推荐、选中预设项或输入非空自定义文本）。
     pub fn is_answered(&self) -> bool {
-        self.accepted_recommended || !self.input.text().trim().is_empty()
+        self.accepted_recommended
+            || self.chosen_option.is_some()
+            || !self.input.text().trim().is_empty()
+    }
+
+    /// 展示用当前已选答案摘要。
+    pub fn answer_preview<'a>(&'a self, options: &'a [String]) -> Option<&'a str> {
+        if self.accepted_recommended || self.chosen_option == Some(0) {
+            return Some("Yes (Accepted recommended)");
+        }
+        if let Some(k) = self.chosen_option
+            && k >= 1
+            && let Some(opt) = options.get(k - 1)
+        {
+            return Some(opt.as_str());
+        }
+        let custom = self.input.text().trim();
+        (!custom.is_empty()).then_some(custom)
     }
 
     /// 生成最终提交答案。
-    pub fn to_answer(&self, recommended: &str) -> GrillMeAnswer {
-        if self.accepted_recommended {
+    pub fn to_answer(&self, recommended: &str, options: &[String]) -> GrillMeAnswer {
+        if self.accepted_recommended || self.chosen_option == Some(0) {
             GrillMeAnswer {
                 id: self.id.clone(),
                 accepted_recommended: true,
                 answer: recommended.to_string(),
+            }
+        } else if let Some(k) = self.chosen_option
+            && k >= 1
+            && let Some(opt) = options.get(k - 1)
+        {
+            GrillMeAnswer {
+                id: self.id.clone(),
+                accepted_recommended: false,
+                answer: opt.clone(),
             }
         } else {
             GrillMeAnswer {

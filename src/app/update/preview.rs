@@ -77,6 +77,115 @@ pub fn step_question(state: &mut AppState, delta: isize) -> bool {
     true
 }
 
+/// 在当前聚焦题内上下切换选项（`↑`/`↓`）。
+pub fn step_option(state: &mut AppState, delta: isize) -> bool {
+    let Some(pane) = state.active_pane_mut() else {
+        return false;
+    };
+    if !pane.is_lx_host() {
+        return false;
+    }
+    let Some(round) = pane.lx.preview.active_pending_mut() else {
+        return false;
+    };
+    if !round.is_pending() {
+        return false;
+    }
+    let q_idx = round.focused_question;
+    let preset_len = match &round.payload {
+        PreviewPayload::GrillMe(g) => g.questions.get(q_idx).map_or(0, |q| q.options.len()),
+    };
+    let slots = crate::app::state::lx::preview::QuestionDraft::option_slots(preset_len) as isize;
+    let Some(draft) = round.drafts.get_mut(q_idx) else {
+        return false;
+    };
+    let next = (draft.selected_option as isize + delta).rem_euclid(slots) as usize;
+    if next == draft.selected_option {
+        return false;
+    }
+    draft.selected_option = next;
+    true
+}
+
+/// 确认当前聚焦题中高亮的选项（`Enter`；若高亮为自定义输入槽且已填文本则跳往下一题）。
+pub fn confirm_selected_option(state: &mut AppState) -> bool {
+    let Some(pane) = state.active_pane_mut() else {
+        return false;
+    };
+    if !pane.is_lx_host() {
+        return false;
+    }
+    let Some(round) = pane.lx.preview.active_pending_mut() else {
+        return false;
+    };
+    if !round.is_pending() {
+        return false;
+    }
+    let q_idx = round.focused_question;
+    let preset_len = match &round.payload {
+        PreviewPayload::GrillMe(g) => g.questions.get(q_idx).map_or(0, |q| q.options.len()),
+    };
+    let custom_slot = crate::app::state::lx::preview::QuestionDraft::custom_slot(preset_len);
+    let Some(draft) = round.drafts.get_mut(q_idx) else {
+        return false;
+    };
+    let sel = draft.selected_option.min(custom_slot);
+    if sel == 0 {
+        draft.accepted_recommended = true;
+        draft.chosen_option = Some(0);
+        draft.input.clear();
+    } else if sel < custom_slot {
+        draft.accepted_recommended = false;
+        draft.chosen_option = Some(sel);
+        draft.input.clear();
+    } else if draft.input.text().trim().is_empty() {
+        return false;
+    }
+    if let Some(next_unanswered) = round.first_unanswered() {
+        round.focused_question = next_unanswered;
+    }
+    true
+}
+
+/// 鼠标点击指定题目的指定选项槽位（0 = 采纳推荐，1..=N = 预设项，N+1 = 自定义输入）。
+pub fn select_option_slot(state: &mut AppState, q_idx: usize, opt_idx: usize) -> bool {
+    let Some(pane) = state.active_pane_mut() else {
+        return false;
+    };
+    if !pane.is_lx_host() {
+        return false;
+    }
+    let Some(round) = pane.lx.preview.active_pending_mut() else {
+        return false;
+    };
+    if !round.is_pending() || q_idx >= round.drafts.len() {
+        return false;
+    }
+    round.focused_question = q_idx;
+    let preset_len = match &round.payload {
+        PreviewPayload::GrillMe(g) => g.questions.get(q_idx).map_or(0, |q| q.options.len()),
+    };
+    let custom_slot = crate::app::state::lx::preview::QuestionDraft::custom_slot(preset_len);
+    let clamped = opt_idx.min(custom_slot);
+    let Some(draft) = round.drafts.get_mut(q_idx) else {
+        return false;
+    };
+    draft.selected_option = clamped;
+    if clamped == 0 {
+        draft.accepted_recommended = true;
+        draft.chosen_option = Some(0);
+        draft.input.clear();
+    } else if clamped < custom_slot {
+        draft.accepted_recommended = false;
+        draft.chosen_option = Some(clamped);
+        draft.input.clear();
+    } else {
+        draft.accepted_recommended = false;
+        draft.chosen_option = None;
+    }
+    true
+}
+
 /// 对当前聚焦题一键采纳推荐答案（仅 `Pending` 态有效），并自动跳向下一道未答题。
 pub fn accept_recommended_current(state: &mut AppState) -> bool {
     let Some(pane) = state.active_pane_mut() else {
@@ -96,6 +205,8 @@ pub fn accept_recommended_current(state: &mut AppState) -> bool {
         return false;
     };
     draft.accepted_recommended = true;
+    draft.selected_option = 0;
+    draft.chosen_option = Some(0);
     draft.input.clear();
     if let Some(next_unanswered) = round.first_unanswered() {
         round.focused_question = next_unanswered;
@@ -144,13 +255,15 @@ pub fn accept_all_recommended(state: &mut AppState) -> bool {
     for draft in &mut round.drafts {
         if !draft.is_answered() {
             draft.accepted_recommended = true;
+            draft.selected_option = 0;
+            draft.chosen_option = Some(0);
             changed = true;
         }
     }
     changed
 }
 
-/// 向当前聚焦题的输入框插入字符（仅 `Pending` 态有效；输入自定义内容会自动取消 `accepted_recommended`）。
+/// 向当前聚焦题的输入框插入字符（仅 `Pending` 态有效；输入自定义内容会自动切换到自定义输入槽）。
 pub fn insert_char(state: &mut AppState, ch: char) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
@@ -165,6 +278,19 @@ pub fn insert_char(state: &mut AppState, ch: char) -> bool {
         return false;
     }
     let idx = round.focused_question;
+    let preset_len = match &round.payload {
+        PreviewPayload::GrillMe(g) => g.questions.get(idx).map_or(0, |q| q.options.len()),
+    };
+    let custom_slot = crate::app::state::lx::preview::QuestionDraft::custom_slot(preset_len);
+    // 在单选选项上按空格时直接选中该选项；在自定义输入槽上按空格则输入空格。
+    if ch == ' '
+        && round
+            .drafts
+            .get(idx)
+            .is_some_and(|d| d.selected_option < custom_slot)
+    {
+        return confirm_selected_option(state);
+    }
     let Some(draft) = round.drafts.get_mut(idx) else {
         return false;
     };
@@ -172,6 +298,8 @@ pub fn insert_char(state: &mut AppState, ch: char) -> bool {
         return false;
     }
     draft.accepted_recommended = false;
+    draft.chosen_option = None;
+    draft.selected_option = custom_slot;
     draft.input.insert_char(ch);
     true
 }
@@ -194,8 +322,9 @@ pub fn backspace(state: &mut AppState) -> bool {
     let Some(draft) = round.drafts.get_mut(idx) else {
         return false;
     };
-    if draft.accepted_recommended {
+    if draft.accepted_recommended || draft.chosen_option.is_some() {
         draft.accepted_recommended = false;
+        draft.chosen_option = None;
         return true;
     }
     let before = draft.input.text().len();
@@ -234,7 +363,7 @@ pub fn submit_current_round(state: &mut AppState) -> Result<Option<Effect>, &'st
             .questions
             .iter()
             .zip(round.drafts.iter())
-            .map(|(q, draft)| draft.to_answer(&q.recommended))
+            .map(|(q, draft)| draft.to_answer(&q.recommended, &q.options))
             .collect(),
     };
     let submission = PreviewSubmission {

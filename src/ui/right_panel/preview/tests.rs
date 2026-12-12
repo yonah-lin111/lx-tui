@@ -71,10 +71,19 @@ fn pending_round_yields_cursor_only_when_focused_and_locked_round_yields_none() 
     let (_, cursor_unfocused) = render_preview(&state, area);
     assert!(cursor_unfocused.is_none());
 
-    // 聚焦后交出硬件光标
+    // 聚焦且选中自定义输入槽后交出硬件光标，并且整行输入框带 modal_input 暗底色。
     state.set_focus(FocusedContainer::Preview);
-    let (_, cursor_focused) = render_preview(&state, area);
-    assert!(cursor_focused.is_some());
+    {
+        let pane = state.active_pane_mut().unwrap();
+        pane.lx.preview.rounds[0].drafts[0].selected_option = 1; // custom slot (0 preset options -> slot 1)
+    }
+    let (buf_focused, cursor_focused) = render_preview(&state, area);
+    let (cx, cy) = cursor_focused.expect("custom slot must yield cursor");
+    assert_eq!(
+        buf_focused[(cx, cy)].bg,
+        ratatui::style::Color::Indexed(236),
+        "输入框整行必须带 modal_input 暗底色"
+    );
 
     // 锁定为 Submitted 只读态后，即便聚焦且展开也不得交出硬件光标
     {
@@ -128,6 +137,7 @@ fn terminal_hosted_lx_native_pane_renders_preview_rounds_instead_of_empty_state(
         pane.lx
             .preview
             .push_pending("call-term-lx".to_string(), 1, payload);
+        pane.lx.preview.rounds[0].drafts[0].selected_option = 1;
     }
 
     let area = Rect::new(0, 0, 52, 20);

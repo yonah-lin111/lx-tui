@@ -425,9 +425,11 @@ pub(crate) fn handle_key_event(
             let changed = match code {
                 PreviewKey::Char(ch) => update::preview::insert_char(state, ch),
                 PreviewKey::Backspace => update::preview::backspace(state),
-                PreviewKey::Tab | PreviewKey::Down => update::preview::step_question(state, 1),
-                PreviewKey::BackTab | PreviewKey::Up => update::preview::step_question(state, -1),
-                PreviewKey::Enter => update::preview::step_question(state, 1),
+                PreviewKey::Tab => update::preview::step_question(state, 1),
+                PreviewKey::BackTab => update::preview::step_question(state, -1),
+                PreviewKey::Up => update::preview::step_option(state, -1),
+                PreviewKey::Down => update::preview::step_option(state, 1),
+                PreviewKey::Enter => update::preview::confirm_selected_option(state),
                 PreviewKey::AcceptRec => update::preview::accept_recommended_current(state),
                 PreviewKey::AcceptAll => update::preview::accept_all_recommended(state),
                 PreviewKey::Submit => match update::preview::submit_current_round(state) {

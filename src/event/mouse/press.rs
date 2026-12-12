@@ -310,6 +310,9 @@ pub(crate) fn handle_mouse_down_left(
             let changed = match hit {
                 PreviewHit::ToggleRound(idx) => update::preview::toggle_round_collapsed(state, idx),
                 PreviewHit::FocusQuestion(idx) => update::preview::focus_question(state, idx),
+                PreviewHit::SelectOption(q_idx, opt_idx) => {
+                    update::preview::select_option_slot(state, q_idx, opt_idx)
+                }
                 PreviewHit::AcceptRec => update::preview::accept_recommended_current(state),
                 PreviewHit::AcceptAll => update::preview::accept_all_recommended(state),
                 PreviewHit::SubmitRound => match update::preview::submit_current_round(state) {

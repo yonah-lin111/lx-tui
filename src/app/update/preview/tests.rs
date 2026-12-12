@@ -101,3 +101,30 @@ fn cannot_submit_with_unanswered_questions_and_locks_read_only_after_submit() {
     assert!(toggle_round_collapsed(&mut state, 0));
     assert!(!state.active_pane().unwrap().lx.preview.rounds[0].collapsed);
 }
+
+#[test]
+fn up_down_switches_options_and_tab_switches_questions() {
+    let mut state = state_with_pending_preview();
+    // Q1 有 2 个预设项 -> 共 4 个槽位 (0: Rec, 1: SQLite, 2: Memory, 3: Custom)
+    assert!(step_option(&mut state, 1));
+    assert_eq!(
+        state.active_pane().unwrap().lx.preview.rounds[0].drafts[0].selected_option,
+        1
+    );
+    assert!(confirm_selected_option(&mut state));
+    // 选中预设项 1 ("SQLite") 并自动跳到 Q2
+    assert_eq!(
+        state.active_pane().unwrap().lx.preview.rounds[0].drafts[0].chosen_option,
+        Some(1)
+    );
+    assert_eq!(
+        state.active_pane().unwrap().lx.preview.rounds[0].focused_question,
+        1
+    );
+    // Tab 切回 Q1
+    assert!(step_question(&mut state, 1));
+    assert_eq!(
+        state.active_pane().unwrap().lx.preview.rounds[0].focused_question,
+        0
+    );
+}
