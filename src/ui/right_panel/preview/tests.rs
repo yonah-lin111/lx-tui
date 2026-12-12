@@ -157,3 +157,62 @@ fn terminal_hosted_lx_native_pane_renders_preview_rounds_instead_of_empty_state(
     assert!(!rendered.contains(text::PREVIEW_EMPTY_NO_LX));
     assert!(rendered.contains("Plugin unit"));
 }
+
+#[test]
+fn tab_switch_keeps_constant_layout_height_shows_active_and_scrolls_into_viewport() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Preview;
+    state.set_focus(FocusedContainer::Preview);
+    let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
+        title: "Scroll Test".to_string(),
+        questions: vec![
+            GrillMeQuestion {
+                id: "Q1".to_string(),
+                title: "First question".to_string(),
+                body: "First body line".to_string(),
+                recommended: "First rec".to_string(),
+                example: None,
+                options: vec!["Opt A".to_string()],
+            },
+            GrillMeQuestion {
+                id: "Q2".to_string(),
+                title: "Second question".to_string(),
+                body: "Second body line".to_string(),
+                recommended: "Second rec".to_string(),
+                example: None,
+                options: vec!["Opt B".to_string()],
+            },
+        ],
+    });
+    {
+        let pane = state.active_pane_mut().unwrap();
+        pane.view = PaneView::Lx;
+        pane.lx.chat.session_id = Some("ses_scroll".to_string());
+        pane.lx
+            .preview
+            .push_pending("call-scroll".to_string(), 1, payload);
+    }
+
+    // 高度恒定断言：切焦前后总行数严格相等（绝不因焦点变化变形）。
+    let built_q1 = build_lines(&state.active_pane().unwrap().lx.preview.rounds, 48);
+    assert!(crate::app::update::preview::step_question(&mut state, 1));
+    let built_q2 = build_lines(&state.active_pane().unwrap().lx.preview.rounds, 48);
+    assert_eq!(built_q1.lines.len(), built_q2.lines.len());
+
+    // 窄高度触发滚动条时，聚焦 Q2 必须自动滚入视口并显示 ACTIVE 标识。
+    let short_area = Rect::new(0, 0, 50, 14);
+    let (buf, _) = render_preview(&state, short_area);
+    let rendered: String = (0..short_area.height)
+        .map(|y| {
+            (0..short_area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains("ACTIVE"), "聚焦题必须显示 ACTIVE 标识");
+    assert!(
+        rendered.contains("Second question"),
+        "Tab 跳到 Q2 后视口必须自动滚入 Q2: {rendered}"
+    );
+}

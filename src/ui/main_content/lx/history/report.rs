@@ -53,6 +53,13 @@ fn verb_style(status: &str) -> ratatui::style::Style {
 
 /// `Turing [explorer] · title`（shell 汇报渲染为 `shell · <command>`；无昵称时回退 `explorer · title`）。
 fn agent_line(report: &SubagentReportView) -> String {
+    if report.background_kind() == crate::chat::background_result::BackgroundResultKind::Preview {
+        return if report.title.is_empty() {
+            "preview".to_string()
+        } else {
+            format!("preview{}{}", text::agent::SPAWN_ROLE_SEP, report.title)
+        };
+    }
     if report.background_kind() == crate::chat::background_result::BackgroundResultKind::Shell {
         return if report.title.is_empty() {
             "shell".to_string()
@@ -198,6 +205,9 @@ fn header_segments(report: &SubagentReportView, width: u16) -> Vec<Segment> {
     let verb = match report.background_kind() {
         crate::chat::background_result::BackgroundResultKind::Shell => {
             text::agent::VERB_TOOL_SHELL_REPORT
+        }
+        crate::chat::background_result::BackgroundResultKind::Preview => {
+            text::agent::VERB_TOOL_PREVIEW_REPORT
         }
         _ => text::agent::VERB_TOOL_SUBAGENT_REPORT,
     };

@@ -1,9 +1,9 @@
-//! 右侧统一容器 `Preview` 面板渲染（`Preview-A`：折叠历史时间线 + Markdown 题卡流）。
+//! 右侧统一容器 `Preview` 面板渲染（`Style-1`：极简左竖条文档流 + 零跳动常驻题卡）。
 //!
 //! 纯只读渲染：严禁修改状态或执行 IO；
-//! - 题干、推荐答案、示例均经 `ui::markdown_render::render_wrapped` 渲染；
-//! - 自定义输入框整行铺满 `style::modal_input()` 暗底（与模态/ask 输入框视觉一致）；
-//! - 仅在 `state.preview_focused()` 且当前聚焦题位于自定义输入态（或 Pending）时返回硬件光标。
+//! - 待答轮次中所有题项保持完全恒定的常驻结构（Markdown 正文/推荐/示例 + 单选选项 + 整行暗底输入框），
+//!   按 `Tab` 切题仅移动 `┃ ACTIVE` 标识、高亮与视口滚动，绝不改变题卡内容与高度；
+//! - `follow_focused == true` 时通过纯函数 `effective_scroll` 自动将 `ACTIVE` 聚焦题滚入视口。
 
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -12,7 +12,7 @@ use ratatui::style::{Color, Modifier, Style};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::state::AppState;
-use crate::app::state::lx::preview::{PreviewRoundState, QuestionDraft};
+use crate::app::state::lx::preview::{LxPreviewState, PreviewRoundState, QuestionDraft};
 use crate::chat::tools::preview::PreviewPayload;
 use crate::db::preview::PreviewStatus;
 use crate::tiling;
@@ -21,29 +21,19 @@ use crate::ui::{markdown_render, style, text, widgets};
 /// Preview 面板可点击命中区域。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewHit {
-    /// 点击某历史/当前轮次折叠标题行。
     ToggleRound(usize),
-    /// 点击当前 `Pending` 轮次的某道题（切换聚焦题）。
     FocusQuestion(usize),
-    /// 点击当前 `Pending` 轮次某题的指定选项槽（0 = 采纳推荐，1..=N = 预设项，N+1 = 自定义输入）。
     SelectOption(usize, usize),
-    /// 点击当前聚焦题的 `[Y] Accept Rec` 快捷动作。
     AcceptRec,
-    /// 点击底栏 `Accept All` 按钮。
     AcceptAll,
-    /// 点击底栏 `Submit Round` 按钮。
     SubmitRound,
-    /// 点击底栏 `Cancel` 按钮。
     CancelRound,
 }
 
-/// 渲染内容行模型（支持多段 Markdown span、整行/区段底色填充与点击元数据）。
 struct RenderLine {
     spans: Vec<(String, Style)>,
-    /// 可选整行或子区间背景铺底 `(x_offset, width_or_0_for_full, style)`。
     fill_bg: Option<(u16, u16, Style)>,
     hit: Option<PreviewHit>,
-    /// 若该行是当前聚焦题的自定义输入框行，记录 `(input_x_offset, cursor_col)`。
     input_cursor: Option<(u16, u16)>,
 }
 
@@ -56,18 +46,39 @@ impl RenderLine {
             input_cursor: None,
         }
     }
-
-    fn blank() -> Self {
-        Self {
-            spans: Vec::new(),
-            fill_bg: None,
-            hit: None,
-            input_cursor: None,
-        }
-    }
 }
 
-/// 渲染右侧 `Preview` 面板体；返回硬件光标绝对坐标（仅聚焦且处于 `Pending` 态）。
+struct BuiltLines {
+    lines: Vec<RenderLine>,
+    /// 当前 `ACTIVE` 聚焦题的 `[start, end)` 行区间，用于 `Tab` 切题自动滚动入视口。
+    focused_range: Option<(usize, usize)>,
+}
+
+/// 纯函数计算有效滚动起点：`follow_focused` 开启时自动把 `ACTIVE` 聚焦题滚入可见视口。
+fn effective_scroll(
+    preview: &LxPreviewState,
+    total: usize,
+    visible: usize,
+    focused_range: Option<(usize, usize)>,
+) -> usize {
+    let max_scroll = total.saturating_sub(visible);
+    let mut start = preview.scroll.min(max_scroll);
+    if preview.follow_focused
+        && visible > 0
+        && let Some((q_start, q_end)) = focused_range
+    {
+        if q_start < start {
+            start = q_start;
+        } else if q_end > start.saturating_add(visible) {
+            let needed = q_end.saturating_sub(visible);
+            start = needed.min(q_start);
+        }
+        start = start.min(max_scroll);
+    }
+    start
+}
+
+/// 渲染右侧 `Preview` 面板体；返回硬件光标绝对坐标（仅聚焦且处于自定义输入槽时）。
 pub(super) fn render(frame: &mut Frame<'_>, panel: Rect, state: &AppState) -> Option<(u16, u16)> {
     let inner = tiling::pane_inner_rect(panel);
     if inner.width == 0 || inner.height == 0 {
@@ -96,7 +107,7 @@ pub(super) fn render(frame: &mut Frame<'_>, panel: Rect, state: &AppState) -> Op
         return None;
     }
 
-    // 1. 顶栏（1 行会话身份 + 进度）+ 分割线（1 行）
+    // 1. 顶栏（会话身份 + 轮次进度）+ 分割线
     let sid_short = pane
         .effective_lx_session_id()
         .map(|s| s.chars().take(12).collect::<String>())
@@ -137,7 +148,7 @@ pub(super) fn render(frame: &mut Frame<'_>, panel: Rect, state: &AppState) -> Op
     let div_y = inner.y.saturating_add(1);
     draw_divider(buf, inner.x, div_y, inner.width);
 
-    // 2. 底栏（Pending 态占 3 行：分割线 + 快捷键提示 + 按钮行；只读态占 2 行）
+    // 2. 底栏高度
     let is_pending_round = preview.active_pending().is_some();
     let footer_rows: u16 = if inner.height >= 6 && is_pending_round {
         3
@@ -150,18 +161,16 @@ pub(super) fn render(frame: &mut Frame<'_>, panel: Rect, state: &AppState) -> Op
     let body_h = inner.height.saturating_sub(2 + footer_rows);
     let body_rect = Rect::new(inner.x, body_y, inner.width, body_h);
 
-    // 3. 构建可滚动 Markdown 卡片行
+    // 3. 构建 Style-1 文档流行并计算有效视口起点
     let content_w = body_rect.width.saturating_sub(1).max(1);
-    let lines = build_lines(&preview.rounds, content_w);
-    let total = lines.len();
+    let built = build_lines(&preview.rounds, content_w);
+    let total = built.lines.len();
     let visible = usize::from(body_rect.height);
-    let max_scroll = total.saturating_sub(visible);
-    let start = preview.scroll.min(max_scroll);
+    let start = effective_scroll(preview, total, visible, built.focused_range);
 
     let mut cursor_pos = None;
-    for (row_offset, line) in lines.iter().skip(start).take(visible).enumerate() {
+    for (row_offset, line) in built.lines.iter().skip(start).take(visible).enumerate() {
         let y = body_rect.y.saturating_add(row_offset as u16);
-        // 整行或区段背景铺底（确保输入框与高亮选项整行带统一底色）
         if let Some((x_off, fill_w, bg_style)) = line.fill_bg {
             let fx = body_rect.x.saturating_add(x_off);
             let max_w = body_rect.x.saturating_add(content_w).saturating_sub(fx);
@@ -199,7 +208,7 @@ pub(super) fn render(frame: &mut Frame<'_>, panel: Rect, state: &AppState) -> Op
 
     let sb = widgets::scrollbar::layout(body_rect, total, visible, start);
 
-    // 4. 绘制底栏
+    // 4. 底栏
     if footer_rows > 0 {
         let footer_div_y = inner.bottom().saturating_sub(footer_rows);
         draw_divider(buf, inner.x, footer_div_y, inner.width);
@@ -234,7 +243,7 @@ pub(super) fn render(frame: &mut Frame<'_>, panel: Rect, state: &AppState) -> Op
     cursor_pos
 }
 
-/// 计算鼠标坐标在 Preview 面板中的命中目标（供鼠标点击路由使用）。
+/// 计算鼠标坐标在 Preview 面板中的命中目标（与 `render` 共用 `effective_scroll`）。
 pub fn hit_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<PreviewHit> {
     let inner = tiling::pane_inner_rect(panel);
     if !inner.contains((column, row).into()) {
@@ -277,15 +286,16 @@ pub fn hit_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<Pr
     }
 
     let content_w = body_rect.width.saturating_sub(1).max(1);
-    let lines = build_lines(&preview.rounds, content_w);
+    let built = build_lines(&preview.rounds, content_w);
     let visible = usize::from(body_rect.height);
-    let start = preview.scroll.min(lines.len().saturating_sub(visible));
+    let start = effective_scroll(preview, built.lines.len(), visible, built.focused_range);
     let idx = start.saturating_add(usize::from(row.saturating_sub(body_rect.y)));
-    lines.get(idx).and_then(|l| l.hit.clone())
+    built.lines.get(idx).and_then(|l| l.hit.clone())
 }
 
-fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
+fn build_lines(rounds: &[PreviewRoundState], width: u16) -> BuiltLines {
     let mut out = Vec::new();
+    let mut focused_range = None;
     let max_w = usize::from(width.max(12));
 
     for (r_idx, round) in rounds.iter().enumerate() {
@@ -325,8 +335,16 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
 
         let PreviewPayload::GrillMe(grill) = &round.payload;
         for (q_idx, q) in grill.questions.iter().enumerate() {
-            out.push(RenderLine::blank());
+            if q_idx > 0 {
+                let sep = "─".repeat(max_w.saturating_sub(2));
+                out.push(RenderLine::plain(
+                    format!(" {sep}"),
+                    style::border(false),
+                    None,
+                ));
+            }
 
+            let q_start = out.len();
             let is_pending = round.is_pending();
             let is_focused = is_pending && round.focused_question == q_idx;
             let draft = round.drafts.get(q_idx);
@@ -336,8 +354,10 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                 draft.is_some_and(QuestionDraft::is_answered)
             };
 
-            let gutter_style = if is_focused {
-                style::accent()
+            // Style-1 极简左竖条：聚焦题亮青粗竖条 `┃`，其余题柔和暗灰 `│`
+            let rail = if is_focused { " ┃ " } else { " │ " };
+            let rail_style = if is_focused {
+                style::accent().add_modifier(Modifier::BOLD)
             } else if answered {
                 Style::default().fg(Color::Indexed(72))
             } else {
@@ -345,49 +365,40 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
             };
             let q_hit = is_pending.then_some(PreviewHit::FocusQuestion(q_idx));
 
-            // 卡片顶边：┌─ Q1 · <title>  [✓ / ● / ○]
-            let badge_txt = if answered {
-                " [✓]"
-            } else if is_focused {
-                " [●]"
-            } else {
-                " [○]"
-            };
-            let badge_st = if answered {
+            // 题目标题行：聚焦题带 ` ACTIVE ` 徽章；无论是否聚焦，行数与正文结构完全恒定
+            let status_txt = if answered { " [✓]" } else { " [○]" };
+            let status_st = if answered {
                 Style::default()
                     .fg(Color::Indexed(72))
-                    .add_modifier(Modifier::BOLD)
-            } else if is_focused {
-                Style::default()
-                    .fg(Color::Indexed(173))
                     .add_modifier(Modifier::BOLD)
             } else {
                 style::muted()
             };
-            let title_st = if is_focused {
-                style::text().add_modifier(Modifier::BOLD)
-            } else {
-                style::text()
-            };
+            let mut hdr_spans = vec![(rail.to_string(), rail_style)];
+            if is_focused {
+                hdr_spans.push((" ACTIVE ".to_string(), style::right_tab_active()));
+                hdr_spans.push((" ".to_string(), Style::default()));
+            }
+            hdr_spans.push((
+                format!("{} · {}", q.id, q.title),
+                style::text().add_modifier(Modifier::BOLD),
+            ));
+            hdr_spans.push((status_txt.to_string(), status_st));
             out.push(RenderLine {
-                spans: vec![
-                    (" ┌─ ".to_string(), gutter_style),
-                    (format!("{} · {}", q.id, q.title), title_st),
-                    (badge_txt.to_string(), badge_st),
-                ],
-                fill_bg: is_focused.then_some((1, 0, style::right_tab_hover())),
+                spans: hdr_spans,
+                fill_bg: None,
                 hit: q_hit.clone(),
                 input_cursor: None,
             });
 
-            // 题干 Markdown 渲染（H1 Crisp Slate）
-            let md_w = max_w.saturating_sub(4).max(8);
-            push_markdown_lines(&mut out, &q.body, md_w, " │ ", gutter_style, None, &q_hit);
+            // 题干 Markdown 渲染
+            let md_w = max_w.saturating_sub(3).max(8);
+            push_markdown_lines(&mut out, &q.body, md_w, rail, rail_style, None, &q_hit);
 
             // 推荐答案（Markdown 渲染）
             out.push(RenderLine {
                 spans: vec![
-                    (" │ ".to_string(), gutter_style),
+                    (rail.to_string(), rail_style),
                     (
                         text::PREVIEW_REC_PREFIX.to_string(),
                         style::accent().add_modifier(Modifier::BOLD),
@@ -397,12 +408,13 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                 hit: q_hit.clone(),
                 input_cursor: None,
             });
+            let rec_prefix = format!("{rail}  ");
             push_markdown_lines(
                 &mut out,
                 &q.recommended,
                 md_w.saturating_sub(2).max(8),
-                " │   ",
-                gutter_style,
+                &rec_prefix,
+                rail_style,
                 None,
                 &q_hit,
             );
@@ -411,7 +423,7 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
             if let Some(ex) = q.example.as_deref() {
                 out.push(RenderLine {
                     spans: vec![
-                        (" │ ".to_string(), gutter_style),
+                        (rail.to_string(), rail_style),
                         (
                             text::PREVIEW_EXAMPLE_PREFIX.to_string(),
                             style::muted().add_modifier(Modifier::BOLD),
@@ -425,14 +437,14 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                     &mut out,
                     ex,
                     md_w.saturating_sub(2).max(8),
-                    " │   ",
-                    gutter_style,
+                    &rec_prefix,
+                    rail_style,
                     Some(style::muted()),
                     &q_hit,
                 );
             }
 
-            // 已提交只读态：展示最终答案，绝不渲染选项单选框或输入框
+            // 已提交只读态：仅渲染最终答案
             if round.status == PreviewStatus::Submitted {
                 let ans_text = round
                     .submitted_answers
@@ -448,7 +460,7 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                     .unwrap_or_default();
                 out.push(RenderLine {
                     spans: vec![
-                        (" │ ".to_string(), gutter_style),
+                        (rail.to_string(), rail_style),
                         (
                             text::PREVIEW_YOUR_ANSWER_PREFIX.to_string(),
                             Style::default()
@@ -462,98 +474,95 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                     input_cursor: None,
                 });
             } else if is_pending && let Some(d) = draft {
-                if is_focused {
-                    let custom_slot = QuestionDraft::custom_slot(q.options.len());
-                    out.push(RenderLine::plain(" │", gutter_style, q_hit.clone()));
+                // 零跳动核心：每道待答题均常驻渲染全部选项 + 整行暗底输入框，
+                // 切焦点只改变 `highlighted`（当前题的选中选项高亮）与硬件光标归属！
+                let custom_slot = QuestionDraft::custom_slot(q.options.len());
+                out.push(RenderLine::plain(
+                    rail.trim_end(),
+                    rail_style,
+                    q_hit.clone(),
+                ));
 
-                    // 选项 0：采纳推荐
+                push_option_row(
+                    &mut out,
+                    rail,
+                    rail_style,
+                    d.chosen_option == Some(0) || d.accepted_recommended,
+                    is_focused && d.selected_option == 0,
+                    text::PREVIEW_OPTION_ACCEPT_REC,
+                    PreviewHit::SelectOption(q_idx, 0),
+                );
+
+                for (idx, opt) in q.options.iter().enumerate() {
+                    let slot = idx + 1;
                     push_option_row(
                         &mut out,
-                        gutter_style,
-                        d.chosen_option == Some(0) || d.accepted_recommended,
-                        d.selected_option == 0,
-                        text::PREVIEW_OPTION_ACCEPT_REC,
-                        PreviewHit::SelectOption(q_idx, 0),
+                        rail,
+                        rail_style,
+                        d.chosen_option == Some(slot),
+                        is_focused && d.selected_option == slot,
+                        opt,
+                        PreviewHit::SelectOption(q_idx, slot),
                     );
-
-                    // 选项 1..=N：预设可选项
-                    for (idx, opt) in q.options.iter().enumerate() {
-                        let slot = idx + 1;
-                        push_option_row(
-                            &mut out,
-                            gutter_style,
-                            d.chosen_option == Some(slot),
-                            d.selected_option == slot,
-                            opt,
-                            PreviewHit::SelectOption(q_idx, slot),
-                        );
-                    }
-
-                    // 末尾选项：自定义回答 + 整行暗底输入框（style::modal_input）
-                    let is_custom_selected = d.selected_option == custom_slot;
-                    let is_custom_chosen =
-                        d.chosen_option.is_none() && !d.input.text().trim().is_empty();
-                    push_option_row(
-                        &mut out,
-                        gutter_style,
-                        is_custom_chosen,
-                        is_custom_selected,
-                        text::PREVIEW_OPTION_CUSTOM,
-                        PreviewHit::SelectOption(q_idx, custom_slot),
-                    );
-
-                    let typed = d.input.text();
-                    let input_bg = style::modal_input();
-                    let (display_txt, txt_style) = if typed.is_empty() {
-                        (
-                            text::PREVIEW_INPUT_PLACEHOLDER.to_string(),
-                            input_bg.fg(Color::Indexed(245)),
-                        )
-                    } else {
-                        (typed.to_string(), input_bg)
-                    };
-                    let cursor_col = u16::try_from(UnicodeWidthStr::width(typed)).unwrap_or(0);
-                    out.push(RenderLine {
-                        spans: vec![
-                            (" │ ".to_string(), gutter_style),
-                            (" > ".to_string(), input_bg.fg(Color::Cyan)),
-                            (display_txt, txt_style),
-                        ],
-                        // 从列 3 到右缘整行铺满 modal_input 暗底色！
-                        fill_bg: Some((3, 0, input_bg)),
-                        hit: Some(PreviewHit::SelectOption(q_idx, custom_slot)),
-                        input_cursor: is_custom_selected.then_some((6, cursor_col)),
-                    });
-                } else if let Some(summary) = d.answer_preview(&q.options) {
-                    out.push(RenderLine {
-                        spans: vec![
-                            (" │ ".to_string(), gutter_style),
-                            (
-                                text::PREVIEW_YOUR_ANSWER_PREFIX.to_string(),
-                                Style::default()
-                                    .fg(Color::Indexed(72))
-                                    .add_modifier(Modifier::BOLD),
-                            ),
-                            (summary.to_string(), Style::default().fg(Color::Indexed(72))),
-                        ],
-                        fill_bg: None,
-                        hit: q_hit.clone(),
-                        input_cursor: None,
-                    });
                 }
+
+                let is_custom_highlighted = is_focused && d.selected_option == custom_slot;
+                let is_custom_chosen =
+                    d.chosen_option.is_none() && !d.input.text().trim().is_empty();
+                push_option_row(
+                    &mut out,
+                    rail,
+                    rail_style,
+                    is_custom_chosen,
+                    is_custom_highlighted,
+                    text::PREVIEW_OPTION_CUSTOM,
+                    PreviewHit::SelectOption(q_idx, custom_slot),
+                );
+
+                let typed = d.input.text();
+                let input_bg = style::modal_input();
+                let prompt_fg = if is_focused {
+                    Color::Cyan
+                } else {
+                    Color::Indexed(245)
+                };
+                let (display_txt, txt_style) = if typed.is_empty() {
+                    (
+                        text::PREVIEW_INPUT_PLACEHOLDER.to_string(),
+                        input_bg.fg(Color::Indexed(245)),
+                    )
+                } else {
+                    (typed.to_string(), input_bg)
+                };
+                let cursor_col = u16::try_from(UnicodeWidthStr::width(typed)).unwrap_or(0);
+                out.push(RenderLine {
+                    spans: vec![
+                        (rail.to_string(), rail_style),
+                        (" > ".to_string(), input_bg.fg(prompt_fg)),
+                        (display_txt, txt_style),
+                    ],
+                    fill_bg: Some((3, 0, input_bg)),
+                    hit: Some(PreviewHit::SelectOption(q_idx, custom_slot)),
+                    input_cursor: is_custom_highlighted.then_some((6, cursor_col)),
+                });
             }
 
-            // 卡片底边
-            let tail = "─".repeat(max_w.saturating_sub(3).min(48));
-            out.push(RenderLine::plain(format!(" └{tail}"), gutter_style, q_hit));
+            let q_end = out.len();
+            if is_focused {
+                focused_range = Some((q_start, q_end));
+            }
         }
     }
-    out
+    BuiltLines {
+        lines: out,
+        focused_range,
+    }
 }
 
 fn push_option_row(
     out: &mut Vec<RenderLine>,
-    gutter_style: Style,
+    rail: &str,
+    rail_style: Style,
     chosen: bool,
     highlighted: bool,
     label: &str,
@@ -584,7 +593,7 @@ fn push_option_row(
     };
     out.push(RenderLine {
         spans: vec![
-            (" │ ".to_string(), gutter_style),
+            (rail.to_string(), rail_style),
             (" ".to_string(), label_st),
             (radio.to_string(), radio_st),
             (label.to_string(), label_st),
@@ -600,7 +609,7 @@ fn push_markdown_lines(
     source: &str,
     width: usize,
     prefix: &str,
-    gutter_style: Style,
+    rail_style: Style,
     patch_style: Option<Style>,
     hit: &Option<PreviewHit>,
 ) {
@@ -610,7 +619,7 @@ fn push_markdown_lines(
         return;
     }
     for md_line in rendered {
-        let mut spans = vec![(prefix.to_string(), gutter_style)];
+        let mut spans = vec![(prefix.to_string(), rail_style)];
         for (content, sp_style) in md_line.spans {
             let st = match patch_style {
                 Some(extra) => sp_style.patch(extra),

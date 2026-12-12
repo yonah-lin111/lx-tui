@@ -230,6 +230,9 @@ pub struct StartTurnRequest {
     /// 客户端已准备好的消息附件（如 `@file`/`@external`/`@subagent`/图片），避免带附件轮次退回本地进程造成进程分裂。
     #[serde(default)]
     pub attachments: Vec<crate::db::chat::MessageAttachmentInput>,
+    /// 可选结构化汇报卡片 JSON（如 Preview 提交作答汇报，复用 `subagent_report_json` 渲染与落库）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_report_json: Option<String>,
 }
 
 /// `POST /api/sessions/:id/turns` 响应体。

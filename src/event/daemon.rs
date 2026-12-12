@@ -244,6 +244,7 @@ impl DaemonBridge {
                             env_vars: capture_sanitized_client_env(),
                         },
                         attachments,
+                        subagent_report_json: None,
                     };
                     let tx = sender.clone();
                     tokio::spawn(async move {
@@ -470,18 +471,31 @@ impl DaemonBridge {
                         cancelled: false,
                     };
                     let workspace = state
-                        .active_workspace()
-                        .cwd
-                        .clone()
+                        .project_root_for_pane(pane)
+                        .or_else(|| state.chat_session_key_for_pane(pane))
+                        .or_else(|| state.active_workspace().cwd.clone())
                         .unwrap_or_else(|| std::path::PathBuf::from("."));
+                    let cwd = state
+                        .session_cwd_for_pane(pane)
+                        .or_else(|| state.active_workspace().cwd.clone())
+                        .unwrap_or_else(|| workspace.clone());
                     let wakeup_prompt =
                         crate::chat::tools::preview::format_wakeup_report(&submission);
+                    let report_body = crate::chat::tools::preview::format_for_model(&submission);
+                    let report_view = crate::chat::agent::SubagentReportView::preview_report(
+                        submission.round_index,
+                        &submission.format,
+                        submission.answers.len(),
+                        report_body,
+                        now_ms,
+                    );
+                    let report_json = crate::chat::agent::reports_to_json(&[report_view]);
                     let wakeup_req = StartTurnRequest {
                         prompt: wakeup_prompt,
                         model: None,
                         env: ClientTurnEnv {
-                            workspace: workspace.clone(),
-                            cwd: workspace,
+                            workspace,
+                            cwd,
                             entry_mode: "native".into(),
                             sandbox_mode: "default".into(),
                             sandbox_allow_all: false,
@@ -489,6 +503,7 @@ impl DaemonBridge {
                             env_vars: capture_sanitized_client_env(),
                         },
                         attachments: Vec::new(),
+                        subagent_report_json: Some(report_json),
                     };
                     tokio::spawn(async move {
                         let _ = client.reply_attention(&session_id, &call_id, &reply).await;

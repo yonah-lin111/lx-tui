@@ -196,6 +196,19 @@ impl Database {
         tx.commit()?;
         Ok(changed)
     }
+
+    /// 为已提交的用户消息挂载结构化汇报卡片 JSON（用于 Preview 提交唤醒主会话）。
+    pub fn attach_preview_report_to_message(
+        &self,
+        message_id: &str,
+        report_json: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE agent_message SET subagent_report_json = ?1 WHERE external_id = ?2",
+            params![report_json, message_id],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

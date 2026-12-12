@@ -426,19 +426,53 @@ async fn handle_start_turn(
         .ok_or_else(|| CoordinatorError::Internal("turn did not enter streaming state".into()))?;
 
     session_panes.insert(bound_sid.clone(), pane);
-    let (resp, _cancel_rx, steer_rx) = coordinator.begin_run(
-        bound_sid.clone(),
-        req.env.workspace.to_string_lossy().into_owned(),
-        title,
-        user_msg_id,
-        req.prompt,
-        assistant_id,
-        assistant_seq,
-        req.model,
-        started_at,
-        req.env,
-        false,
-    )?;
+    if let Some(report_json) = req.subagent_report_json.as_deref()
+        && !user_msg_id.is_empty()
+    {
+        if let Some(db) = persistence.database() {
+            let _ = db.attach_preview_report_to_message(&user_msg_id, report_json);
+        }
+        if let Some(p) = state.pane_mut_anywhere(pane)
+            && let Some(msg) =
+                p.lx.chat
+                    .messages
+                    .iter_mut()
+                    .rev()
+                    .find(|m| m.id == user_msg_id)
+        {
+            msg.reports = crate::chat::agent::reports_from_json(report_json);
+        }
+    }
+    let (resp, _cancel_rx, steer_rx) = if let Some(report_json) = req.subagent_report_json {
+        coordinator.begin_run_with_reports(
+            bound_sid.clone(),
+            req.env.workspace.to_string_lossy().into_owned(),
+            title,
+            user_msg_id,
+            req.prompt,
+            Some(report_json),
+            assistant_id,
+            assistant_seq,
+            req.model,
+            started_at,
+            req.env,
+            false,
+        )?
+    } else {
+        coordinator.begin_run(
+            bound_sid.clone(),
+            req.env.workspace.to_string_lossy().into_owned(),
+            title,
+            user_msg_id,
+            req.prompt,
+            assistant_id,
+            assistant_seq,
+            req.model,
+            started_at,
+            req.env,
+            false,
+        )?
+    };
     steer_rxs.insert(bound_sid, steer_rx);
     Ok(resp)
 }

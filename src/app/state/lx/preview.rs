@@ -224,6 +224,8 @@ pub struct LxPreviewState {
     pub session_id: Option<String>,
     pub rounds: Vec<PreviewRoundState>,
     pub scroll: usize,
+    /// 为 true 时视口自动跟随当前 `ACTIVE` 聚焦题（`Tab`/选项操作置 true，鼠标滚轮置 false）。
+    pub follow_focused: bool,
     pub loaded: bool,
 }
 
@@ -232,6 +234,7 @@ impl LxPreviewState {
         self.session_id = None;
         self.rounds.clear();
         self.scroll = 0;
+        self.follow_focused = true;
         self.loaded = false;
     }
 

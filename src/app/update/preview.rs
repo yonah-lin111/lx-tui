@@ -51,6 +51,7 @@ pub fn focus_question(state: &mut AppState, q_idx: usize) -> bool {
         return false;
     }
     round.focused_question = q_idx;
+    pane.lx.preview.follow_focused = true;
     true
 }
 
@@ -74,6 +75,7 @@ pub fn step_question(state: &mut AppState, delta: isize) -> bool {
         return false;
     }
     round.focused_question = next;
+    pane.lx.preview.follow_focused = true;
     true
 }
 
@@ -425,10 +427,11 @@ pub fn scroll_preview(state: &mut AppState, delta: isize) -> bool {
     } else {
         prev.saturating_add(delta as usize)
     };
-    if next == prev {
+    if next == prev && !pane.lx.preview.follow_focused {
         return false;
     }
     pane.lx.preview.scroll = next;
+    pane.lx.preview.follow_focused = false;
     true
 }
 

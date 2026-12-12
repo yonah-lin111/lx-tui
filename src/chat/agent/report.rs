@@ -102,12 +102,36 @@ pub struct SubagentReportView {
 impl SubagentReportView {
     /// 判断该汇报属于 subagent / external / shell 中的哪一类（基于稳定 ID 前缀，向后兼容旧记录）。
     pub fn background_kind(&self) -> crate::chat::background_result::BackgroundResultKind {
-        if self.agent_id.starts_with("sh_") {
+        if self.agent_id.starts_with("preview_") {
+            crate::chat::background_result::BackgroundResultKind::Preview
+        } else if self.agent_id.starts_with("sh_") {
             crate::chat::background_result::BackgroundResultKind::Shell
         } else if self.agent_id.starts_with("ext-") || self.agent_id.starts_with("hybrid_") {
             crate::chat::background_result::BackgroundResultKind::External
         } else {
             crate::chat::background_result::BackgroundResultKind::Subagent
+        }
+    }
+
+    /// 构造一条右侧 Preview 提交作答汇报视图（复用 `subagent_report_json` 持久化与折叠卡片渲染）。
+    pub fn preview_report(
+        round_index: u32,
+        format: &str,
+        answer_count: usize,
+        body: String,
+        delivered_at_ms: i64,
+    ) -> Self {
+        Self {
+            agent_id: format!("preview_r{round_index}"),
+            nickname: Some("preview".to_string()),
+            title: format!("Round {round_index} ({format}) · {answer_count} answered"),
+            role: AgentRole::Executor,
+            status: "submitted".to_string(),
+            files_changed: 0,
+            changed_paths: Vec::new(),
+            duration_ms: None,
+            body,
+            delivered_at_ms,
         }
     }
 
