@@ -58,19 +58,20 @@ fn tool_surfaces_are_exact() {
             "write_stdin",
             "update_plan",
             "ask",
+            "preview",
             "curr_time",
             "change_directory",
             "spawn_agent",
             "send_input",
             "interrupt_agent",
             "resume_agent",
-            "wait_agent",
             "close_agent",
             "list_agents",
             "cancel_agent_input",
         ]
     );
     assert_eq!(ToolSurface::HybridMain.names().len(), 20);
+    assert!(ToolSurface::HybridMain.names().contains(&"preview"));
     assert!(
         ToolSurface::HybridMain
             .names()
@@ -142,18 +143,19 @@ fn monitor_role_is_a_leaf_at_every_depth() {
     }
 }
 
-/// exec 工具面 = 主工具面去掉交互式 `ask`，顺序与其保持一致。
+/// exec 工具面 = 主工具面去掉交互式 `ask` 与 `preview`，顺序与其保持一致。
 #[test]
 fn exec_main_surface_drops_only_ask() {
     let names = ToolSurface::ExecMain.names();
-    assert_eq!(names.len(), 18);
+    assert_eq!(names.len(), 17);
     assert!(!names.contains(&"ask"));
+    assert!(!names.contains(&"preview"));
     assert!(names.contains(&"change_directory"));
     let expected: Vec<&str> = ToolSurface::Main
         .names()
         .iter()
         .copied()
-        .filter(|name| *name != "ask")
+        .filter(|name| *name != "ask" && *name != "preview")
         .collect();
     assert_eq!(names, expected.as_slice());
     assert!(!EXEC_ASK_UNSUPPORTED_CODE.is_empty());

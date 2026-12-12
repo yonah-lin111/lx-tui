@@ -68,6 +68,7 @@ pub fn format_for_model(result: &ToolExecutionResult) -> String {
         ToolExecutionResult::Process(result) => format_process(result),
         ToolExecutionResult::Plan(snapshot) => format_plan(snapshot),
         ToolExecutionResult::Ask { questions } => format_ask(questions),
+        ToolExecutionResult::Preview(submission) => super::preview::format_for_model(submission),
         ToolExecutionResult::Subagent(outcome) => format_subagent(outcome),
         ToolExecutionResult::Hybrid(outcome) => outcome.format_for_model(),
         ToolExecutionResult::Mcp(result) => {
@@ -611,6 +612,7 @@ pub fn to_summary(result: &ToolExecutionResult) -> ToolSummary {
         ToolExecutionResult::Process(_)
         | ToolExecutionResult::Plan(_)
         | ToolExecutionResult::Ask { .. }
+        | ToolExecutionResult::Preview(_)
         | ToolExecutionResult::Subagent(_) => ToolSummary::default(),
         ToolExecutionResult::Hybrid(outcome) => ToolSummary {
             path: Some(outcome.summary()),
@@ -782,6 +784,12 @@ pub fn to_result_json(result: &ToolExecutionResult) -> Option<String> {
                     "answers": question.answers,
                 }))
                 .collect::<Vec<_>>(),
+        }),
+        ToolExecutionResult::Preview(submission) => json!({
+            "tool": "preview",
+            "format": submission.format,
+            "round_index": submission.round_index,
+            "answers": submission.answers,
         }),
         ToolExecutionResult::WebSearch(result) => json!({
             "tool": "web_search",

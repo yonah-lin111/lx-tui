@@ -167,6 +167,12 @@ pub enum AgentHostRequest {
         questions: Vec<AskQuestion>,
         reply: oneshot::Sender<Result<AskAnswers, HostError>>,
     },
+    /// 把右侧 Preview 交互载荷（如 `grill_me`）交给 UI 并阻塞等待用户提交确认。
+    PreviewPrompt {
+        call_id: String,
+        payload: crate::chat::tools::preview::PreviewPayload,
+        reply: oneshot::Sender<Result<crate::chat::tools::preview::PreviewSubmission, HostError>>,
+    },
     /// 下一次采样前取已落库的本地命令结果（按提交序的连续终态前缀）。
     UserShellUpdates { reply: oneshot::Sender<Vec<String>> },
     /// 下一次采样前取当前轮的 steer 批次（事件层负责落库与 UI 推进）。
@@ -274,6 +280,28 @@ pub trait AgentHost: Send {
             self.send(AgentHostRequest::AskUser {
                 call_id,
                 questions,
+                reply,
+            });
+            recv_or_cancel(receiver).await
+        }
+    }
+
+    /// 把右侧 Preview 交互内容交给 UI 并阻塞等待用户提交或取消。
+    fn preview_prompt(
+        &mut self,
+        call_id: String,
+        payload: crate::chat::tools::preview::PreviewPayload,
+    ) -> impl Future<
+        Output = Result<crate::chat::tools::preview::PreviewSubmission, HostError>,
+    > + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            let (reply, receiver) = oneshot::channel();
+            self.send(AgentHostRequest::PreviewPrompt {
+                call_id,
+                payload,
                 reply,
             });
             recv_or_cancel(receiver).await
@@ -864,6 +892,31 @@ where
                             }
                         }
                     }
+                }
+            } else if call.name == crate::chat::tools::preview::PREVIEW_TOOL {
+                match crate::chat::tools::preview::parse_arguments(&call.arguments_json) {
+                    Err(failure) => failure.into_result(Vec::new()),
+                    Ok(payload) => match host.preview_prompt(call.call_id.clone(), payload).await {
+                        Ok(submission) => {
+                            crate::chat::tools::preview::submitted_result(submission)
+                        }
+                        Err(HostError::Cancelled) => {
+                            let _ = host.finish_tool(ticket, ToolOutcome::Cancelled, None).await;
+                            cancel_unstarted(&mut host, remaining.map(|item| item.call)).await;
+                            return interrupted_turn(usage, billing, throughput);
+                        }
+                        Err(HostError::Failed { code }) => {
+                            let failure = crate::chat::tools::ToolFailure::new(
+                                ToolErrorCode::Io,
+                                code.clone(),
+                            )
+                            .into_result(Vec::new());
+                            let _ = host
+                                .finish_tool(ticket, ToolOutcome::Executed(failure), None)
+                                .await;
+                            return failed_turn(code, usage, billing, throughput);
+                        }
+                    },
                 }
             } else if call.name == "change_directory" {
                 match cwd_switch::execute(&mut host, &mut context, &executor, &call).await {

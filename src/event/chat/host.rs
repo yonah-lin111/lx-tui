@@ -247,6 +247,10 @@ impl AgentHost for EventHost {
                 questions,
                 reply,
             },
+            AgentHostRequest::PreviewPrompt { reply, .. } => {
+                let _ = reply.send(Err(HostError::Cancelled));
+                return;
+            }
             // mutation 请求不经 `EventHost`（由文件 recorder 直接投递）。
             AgentHostRequest::UserShellUpdates { reply } => AgentHostEvent::UserShellUpdates {
                 key: self.key.clone(),

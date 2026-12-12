@@ -332,6 +332,12 @@ impl ExecRunner<'_> {
                 }));
                 None
             }
+            AgentHostRequest::PreviewPrompt { reply, .. } => {
+                let _ = reply.send(Err(HostError::Failed {
+                    code: EXEC_ASK_UNSUPPORTED_CODE.to_string(),
+                }));
+                None
+            }
             AgentHostRequest::UserShellUpdates { reply } => {
                 let _ = reply.send(Vec::new());
                 None

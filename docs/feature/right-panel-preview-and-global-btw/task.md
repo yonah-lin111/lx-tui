@@ -42,13 +42,13 @@
   - 修改 `src/chat/agent/mod.rs`
   - 修改 `src/chat/agent_loop/mod.rs`
 - **关键改动**：
-  - [ ] 实现 `PreviewPayload::GrillMe(GrillMeRoundPayload)`、`GrillMeQuestion`、`GrillMeAnswer`、`PreviewSubmission` 及所有上限常量。
-  - [ ] 实现 `parse_preview_input()`（校验 `format`、`questions` 数量 `1..=12`、题号唯一性、各字段长度上限）与 `format_submission_result()`。
-  - [ ] 在 `src/chat/tools/schema.rs` 将 `TOOLS` 扩展为 20 项，注册 `preview` 英文描述与严格 `additionalProperties: false` JSON Schema。
-  - [ ] 在 `src/chat/agent/mod.rs` 将 `"preview"` 加入 `MAIN_TOOLS` 与 `HYBRID_MAIN_TOOLS`（确认 `EXEC_MAIN_TOOLS` / `BTW_TOOLS` / subagent 均不包含）。
-  - [ ] 在 `src/chat/agent_loop/mod.rs` 新增 `AgentHostRequest::PreviewPrompt`、`AgentHost::preview_prompt()`，在 `run_agent_turn` 拦截 `"preview"` 并经 `recv_or_cancel` 挂起等待结果。
+  - [x] 实现 `PreviewPayload::GrillMe(GrillMeRoundPayload)`、`GrillMeQuestion`、`GrillMeAnswer`、`PreviewSubmission` 及所有上限常量。
+  - [x] 实现 `parse_preview_input()`（校验 `format`、`questions` 数量 `1..=12`、题号唯一性、各字段长度上限）与 `format_submission_result()`。
+  - [x] 在 `src/chat/tools/schema.rs` 将 `TOOLS` 扩展为 20 项，注册 `preview` 英文描述与严格 `additionalProperties: false` JSON Schema。
+  - [x] 在 `src/chat/agent/mod.rs` 将 `"preview"` 加入 `MAIN_TOOLS` 与 `HYBRID_MAIN_TOOLS`（确认 `EXEC_MAIN_TOOLS` / `BTW_TOOLS` / subagent 均不包含）。
+  - [x] 在 `src/chat/agent_loop/mod.rs` 新增 `AgentHostRequest::PreviewPrompt`、`AgentHost::preview_prompt()`，在 `run_agent_turn` 拦截 `"preview"` 并经 `recv_or_cancel` 挂起等待结果。
 - **单测与验收**：
-  - [ ] 覆盖 `parse_preview_input` 合法与非法边界、Schema 常量一致性、`ToolSurface::names()` 白名单回归。
+  - [x] 覆盖 `parse_preview_input` 合法与非法边界、Schema 常量一致性、`ToolSurface::names()` 白名单回归。
   - 验收命令：`rtk cargo test chat::tools::preview`、`rtk cargo test chat::agent`
 
 ---

@@ -74,7 +74,7 @@ pub enum ToolSurface {
 }
 
 /// 主 agent 工具名（顺序即呈现顺序）。
-const MAIN_TOOLS: [&str; 18] = [
+const MAIN_TOOLS: [&str; 19] = [
     "read",
     "search",
     "web_search",
@@ -84,6 +84,7 @@ const MAIN_TOOLS: [&str; 18] = [
     "write_stdin",
     "update_plan",
     "ask",
+    "preview",
     "curr_time",
     "change_directory",
     "spawn_agent",
@@ -95,8 +96,8 @@ const MAIN_TOOLS: [&str; 18] = [
     "cancel_agent_input",
 ];
 
-/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 18 项 + `hybrid_agent`（顺序即呈现顺序）。
-const HYBRID_MAIN_TOOLS: [&str; 19] = [
+/// Hybrid 主 agent 工具名：`MAIN_TOOLS` 19 项 + `hybrid_agent`（顺序即呈现顺序）。
+const HYBRID_MAIN_TOOLS: [&str; 20] = [
     "read",
     "search",
     "web_search",
@@ -106,6 +107,7 @@ const HYBRID_MAIN_TOOLS: [&str; 19] = [
     "write_stdin",
     "update_plan",
     "ask",
+    "preview",
     "curr_time",
     "change_directory",
     "spawn_agent",
