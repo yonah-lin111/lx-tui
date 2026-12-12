@@ -61,14 +61,14 @@
   - 新建 `src/chat/btw/external_reader.rs`（及 `src/chat/btw/external_reader/tests.rs`）
   - 修改 `src/chat/btw/mod.rs`、`src/chat/btw/reference.rs`
 - **关键改动**：
-  - [ ] 实现 `ContextOrigin`（`Native | Terminal | Workspace`）、`ExternalMessageEntry`、`ExternalAgentContext`。
-  - [ ] 实现 Claude `~/.claude/projects/<enc>/<sid>.jsonl` 尾部 `2 MiB` 只读解析器（提取 user/assistant 文本与 tool_use 摘要）。
-  - [ ] 实现 Codex `~/.codex/sessions/**/rollout-*.jsonl` 尾部只读解析器。
-  - [ ] 接入 OpenCode（`db::external_agents::read_opencode_messages_at`）与 Antigravity（SQLite + `history.jsonl`）只读解析器。
-  - [ ] 实现降级链：原生为空/不可读 → 截取 `Pane.terminal` 去 ANSI 尾部 200 行（`ContextOrigin::Terminal`）→ 工作区降级（`ContextOrigin::Workspace`）。
-  - [ ] 在 `src/chat/btw/reference.rs` 实现 `build_external_reference()`，复用动态预算与两级降级算法及 `neutralize_btw_wrapper_tags()` 防注入转义。
+  - [x] 实现 `ContextOrigin`（`Native | Terminal | Workspace`）、`ExternalMessageEntry`、`ExternalAgentContext`。
+  - [x] 实现 Claude `~/.claude/projects/<enc>/<sid>.jsonl` 尾部 `2 MiB` 只读解析器（提取 user/assistant 文本与 tool_use 摘要）。
+  - [x] 实现 Codex `~/.codex/sessions/**/rollout-*.jsonl` 尾部只读解析器。
+  - [x] 接入 OpenCode（`db::external_agents::read_opencode_messages_at`）与 Antigravity（SQLite + `history.jsonl`）只读解析器。
+  - [x] 实现降级链：原生为空/不可读 → 截取 `Pane.terminal` 去 ANSI 尾部 200 行（`ContextOrigin::Terminal`）→ 工作区降级（`ContextOrigin::Workspace`）。
+  - [x] 在 `src/chat/btw/reference.rs` 实现 `build_external_reference()`，复用动态预算与两级降级算法及 `neutralize_btw_wrapper_tags()` 防注入转义。
 - **单测与验收**：
-  - [ ] 使用临时目录 fixture 覆盖 4 种外部 Agent 原生读取、超预算两级裁剪、文件缺失降级到 `Terminal`/`Workspace`。
+  - [x] 使用临时目录 fixture 覆盖 4 种外部 Agent 原生读取、超预算两级裁剪、文件缺失降级到 `Terminal`/`Workspace`。
   - 验收命令：`rtk cargo test chat::btw`
 
 ---

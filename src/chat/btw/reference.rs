@@ -309,6 +309,99 @@ pub(super) fn build_reference(input: ReferenceInput<'_>) -> String {
     out
 }
 
+/// 为外部 Agent / 工作区级全局 BTW 组装带动态预算裁剪的 `<external-agent-context>`。
+pub(super) fn build_external_reference(
+    ctx: &super::external_reader::ExternalAgentContext,
+    btw_messages: &[ChatMessage],
+    context_limit: Option<u64>,
+    fixed_prompt_chars: usize,
+) -> String {
+    let budget = compute_reference_budget_chars(context_limit, fixed_prompt_chars);
+    let agent_name = match ctx.kind {
+        crate::detect::AgentKind::Lx => "lx",
+        crate::detect::AgentKind::OpenCode => "opencode",
+        crate::detect::AgentKind::Codex => "codex",
+        crate::detect::AgentKind::Claude => "claude",
+        crate::detect::AgentKind::Antigravity => "antigravity",
+    };
+    let sid = ctx.session_id.as_deref().unwrap_or("");
+    let header = format!(
+        "<external-agent-context agent=\"{}\" session-id=\"{}\" origin=\"{}\">\n",
+        escape_xml(agent_name),
+        escape_xml(sid),
+        escape_xml(ctx.origin.as_db_str()),
+    );
+
+    let mut rendered_msgs: Vec<String> = ctx
+        .messages
+        .iter()
+        .map(|entry| {
+            let clipped = clip(&entry.text, MAX_MESSAGE_CHARS);
+            format!(
+                "<msg role=\"{}\">\n{}\n</msg>\n",
+                escape_xml(&entry.role),
+                neutralize_btw_wrapper_tags(&clipped)
+            )
+        })
+        .collect();
+
+    let empty_labels = HashMap::new();
+    let btw_refs: Vec<&ChatMessage> = btw_messages.iter().collect();
+    let mut btw_entries = build_entries(&btw_refs, &empty_labels, None);
+
+    let term_block = ctx.terminal_tail.as_deref().map(|tail| {
+        format!(
+            "<terminal-tail>\n{}\n</terminal-tail>\n",
+            neutralize_btw_wrapper_tags(&clip(tail, MAX_MESSAGE_CHARS))
+        )
+    });
+
+    let mut total_chars = header.chars().count()
+        + rendered_msgs.iter().map(|m| m.chars().count()).sum::<usize>()
+        + term_block.as_deref().map_or(0, |t| t.chars().count())
+        + btw_entries.iter().map(RenderedEntry::char_len).sum::<usize>()
+        + 64;
+
+    // 超预算先从最旧外部消息整条裁剪，永不切碎 XML 标签。
+    let mut omitted = 0usize;
+    while total_chars > budget && !rendered_msgs.is_empty() {
+        let removed = rendered_msgs.remove(0);
+        total_chars = total_chars.saturating_sub(removed.chars().count());
+        omitted += 1;
+    }
+    while total_chars > budget && !btw_entries.is_empty() {
+        let removed = btw_entries.remove(0);
+        total_chars = total_chars.saturating_sub(removed.char_len());
+    }
+
+    let mut out = String::with_capacity(total_chars.min(MAX_REFERENCE_CHARS) + 128);
+    out.push_str(&header);
+    if !rendered_msgs.is_empty() || omitted > 0 {
+        out.push_str("<agent-messages>\n");
+        if omitted > 0 {
+            out.push_str(&format!(
+                "<btw-context-truncated omitted-messages=\"{omitted}\"/>\n"
+            ));
+        }
+        for msg in &rendered_msgs {
+            out.push_str(msg);
+        }
+        out.push_str("</agent-messages>\n");
+    }
+    if let Some(term) = term_block {
+        out.push_str(&term);
+    }
+    if !btw_entries.is_empty() {
+        out.push_str("<btw-history>\n");
+        for entry in &btw_entries {
+            entry.write_to(&mut out);
+        }
+        out.push_str("</btw-history>\n");
+    }
+    out.push_str("</external-agent-context>");
+    out
+}
+
 fn render_compact_summary(summary: &CompactSummaryRef<'_>) -> String {
     format!(
         "<compact-summary model=\"{}\">\n{}\n</compact-summary>\n",
