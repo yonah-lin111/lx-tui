@@ -1,6 +1,6 @@
 # Right Panel Preview (`grill-me`) 详细设计
 
-- **状态**：已实现并通过评审修复（见 [`review.md`](./review.md)）
+- **状态**：已合并进 `dev`（合并提交 `9bda12c1`），分支与 worktree 已清理
 - **目标目录**：`docs/feature/right-panel-preview-and-global-btw/`
 - **关联文档**：[`task.md`](./task.md) · [`review.md`](./review.md)
 - **参考规范**：

@@ -1,6 +1,6 @@
 # Right Panel Preview (`grill-me`) 实施任务清单
 
-- **状态**：已完成（含 [`review.md`](./review.md) 全部 P0–P3 评审修复与回归验证）
+- **状态**：已合并进 `dev`（合并提交 `9bda12c1`，含 [`review.md`](./review.md) 全部 P0–P3 评审修复与回归验证），分支与 worktree 已清理
 - **关联设计**：[`design.md`](./design.md) · [`review.md`](./review.md)
 - **项目硬约束**：
   - 生产代码严禁 `unwrap()` / `expect()` / `println!` / `eprintln!`；

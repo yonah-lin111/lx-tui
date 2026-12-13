@@ -1,7 +1,8 @@
 # Right Panel Preview (`grill-me`) — 代码评审记录
 
-- **评审对象**：`feat/right-panel-preview-and-global-btw`（含当前工作区全部新增与未提交改动）
-- **修复状态**：**全部 22 项（P0×1、P1×9、P2×9、P3×3）均已修复并验证通过**
+- **评审对象**：`feat/right-panel-preview-and-global-btw`
+- **合并状态**：**已合并进 `dev`**（合并提交 `9bda12c1`），分支、worktree 与隔离库已清理
+- **修复状态**：**全部 22 项（P0×1、P1×9、P2×9、P3×3）均已修复并在主工作区 `dev` 验证通过**
 - **评审方式**：3 路只读 `explore` subagent 并行分域审查（后端 DB/工具/Agent Loop/Daemon、状态/事件/键鼠/OSC 777、UI 渲染/命中/选区/规范）+ 主评审逐项源码复核
 - **验证结果**：`cargo fmt`、`rtk cargo clippy --lib --tests -- -D warnings`（0 errors）、`preview`（60 passed）、`history::report`（11 passed）、`tool_summary`（61 passed）、`terminal::tests`（27 passed）、`db::chat::rewind`（17 passed）；`src/ui/right_panel/preview.rs` 已拆分为 846 行 + `selection.rs` 216 行。
 - **记录口径**：仅收录会导致错误行为、数据丢失、交互错乱、跨进程误触发、状态锁死或违背项目硬约束的已验证问题；纯风格偏好不收。
