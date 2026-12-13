@@ -254,6 +254,7 @@ impl DaemonClient {
         let kind = match reply {
             AttentionReply::SandboxApproval { .. } => "approval",
             AttentionReply::AskUser { .. } => "ask",
+            AttentionReply::Preview { .. } => "preview",
         };
         let url = format!(
             "{}/api/sessions/{session_id}/{kind}/{request_id}/reply",

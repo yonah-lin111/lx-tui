@@ -208,7 +208,17 @@ async fn dispatch_rest(req: &ParsedRequest, ctx: &ServerContext) -> JsonResponse
             let dispatched = ctx.coordinator.control_background(sid, payload);
             JsonResponse::ok(&serde_json::json!({ "dispatched": dispatched }))
         }
-        ("POST", ["api", "sessions", sid, "ask" | "approval", req_id, "reply"]) => {
+        (
+            "POST",
+            [
+                "api",
+                "sessions",
+                sid,
+                "ask" | "approval" | "preview",
+                req_id,
+                "reply",
+            ],
+        ) => {
             let payload: AttentionReply = match serde_json::from_slice(&req.body) {
                 Ok(p) => p,
                 Err(e) => return JsonResponse::err(400, &format!("invalid body: {e}")),

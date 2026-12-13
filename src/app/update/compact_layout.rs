@@ -38,6 +38,7 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
                 FocusedContainer::Prompt
                     | FocusedContainer::Docs
                     | FocusedContainer::Todo
+                    | FocusedContainer::Preview
                     | FocusedContainer::Web
             ) {
                 state.prompt_collapsed = restore.prompt_collapsed;
@@ -72,6 +73,7 @@ pub fn sync_compact_layout(state: &mut AppState, width: u16, config: &Config) {
             FocusedContainer::Prompt => state.right_tab = RightTab::Prompt,
             FocusedContainer::Docs => state.right_tab = RightTab::Docs,
             FocusedContainer::Todo => state.right_tab = RightTab::Todo,
+            FocusedContainer::Preview => state.right_tab = RightTab::Preview,
             FocusedContainer::Web => state.right_tab = RightTab::Web,
             _ => {}
         }

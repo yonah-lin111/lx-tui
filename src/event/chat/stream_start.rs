@@ -286,7 +286,7 @@ pub(super) fn start_stream(
             runtime_summary: summary.as_deref(),
             supports_image_input: frozen.supports_image_input,
         });
-        let tool_decls = if is_hybrid {
+        let mut tool_decls = if is_hybrid {
             assembled.request.purpose = crate::chat::events::RequestPurpose::HybridChat;
             crate::chat::tools::turn_tools_with_hybrid_for_model(
                 crate::chat::agent::ToolSurface::HybridMain,
@@ -303,6 +303,13 @@ pub(super) fn start_stream(
                 Some((&frozen.provider, &frozen.model)),
             )
         };
+        let allow_preview = state
+            .pane_anywhere(key.pane)
+            .and_then(|p| p.lx.preview_enabled_override)
+            .unwrap_or(!state.standalone_lx || state.nested_in_tui);
+        if !allow_preview {
+            tool_decls.retain(|decl| decl.name != crate::chat::tools::preview::PREVIEW_TOOL);
+        }
         assembled.request.tools = std::sync::Arc::new(tool_decls);
         let policy = state.models.settings.prompt_cache_policy(
             &frozen.provider,

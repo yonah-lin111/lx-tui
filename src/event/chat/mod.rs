@@ -19,6 +19,7 @@ mod host;
 pub(crate) mod hybrid;
 pub mod mcp;
 pub(crate) mod openclaw;
+pub(crate) mod preview;
 mod process_events;
 mod process_page;
 pub mod recap;
@@ -460,6 +461,9 @@ fn is_chat_stream_effect(state: &AppState, handle_openclaw: bool, effect: &Effec
                 | Effect::CancelChatStream { .. }
                 | Effect::BackgroundRunningShell { .. }
                 | Effect::AnswerAsk { .. }
+                | Effect::SubmitPreview { .. }
+                | Effect::CancelPreview { .. }
+                | Effect::LoadPreview { .. }
                 | Effect::AnswerApproval { .. }
                 | Effect::AnswerExternalApproval { .. }
                 | Effect::AnswerExternalUrl { .. }
@@ -526,6 +530,7 @@ pub fn pump_chat_streams(
                 // loop 在下一个检查点停止未开始的工具与后续采样。
                 changed |= streams.cancel(&key);
                 changed |= ask::cancel(state, streams, &key);
+                changed |= preview::cancel_for_key(state, streams, persistence, &key);
                 changed |= approval::cancel(state, streams, &key);
                 hybrid::wait::cancel_waits_for_key(streams, &key);
                 // D9：同时停止本轮新建的进程与当前正在等待/交互的进程
@@ -544,6 +549,20 @@ pub fn pump_chat_streams(
                 } else {
                     changed |= ask::answer(state, streams, &key, &call_id, answers);
                 }
+            }
+            Effect::SubmitPreview {
+                pane,
+                call_id,
+                submission,
+                ..
+            } => {
+                changed |= preview::submit(state, streams, persistence, pane, &call_id, submission);
+            }
+            Effect::CancelPreview { pane, call_id } => {
+                changed |= preview::cancel_by_call(state, streams, persistence, pane, &call_id);
+            }
+            Effect::LoadPreview { pane, session_id } => {
+                changed |= preview::load_session(state, persistence, pane, &session_id);
             }
             Effect::AnswerApproval {
                 key,

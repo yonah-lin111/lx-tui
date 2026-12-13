@@ -53,29 +53,32 @@ fn panel_row(
 #[test]
 fn tabs_render_on_top_border_with_accent_active() {
     let mut state = AppState::demo();
-    state.prompt_width = 34;
+    state.prompt_width = 52;
     let view = view_for(&state);
     let buffer = render_buffer(&state);
     let rects = tab_rects(view.right_panel);
-    assert_eq!(rects.len(), 4, "宽度充足时四个 tab 都在: {rects:?}");
+    assert_eq!(rects.len(), 5, "宽度充足时五个 tab 都在: {rects:?}");
     let (prompt_tab, prompt_rect) = rects[0];
     let (docs_tab, _docs_rect) = rects[1];
     let (todo_tab, todo_rect) = rects[2];
-    let (web_tab, _web_rect) = rects[3];
+    let (preview_tab, _preview_rect) = rects[3];
+    let (web_tab, _web_rect) = rects[4];
     assert_eq!(prompt_tab, RightTab::Prompt, "默认激活 Prompt");
     assert_eq!(docs_tab, RightTab::Docs);
     assert_eq!(todo_tab, RightTab::Todo);
+    assert_eq!(preview_tab, RightTab::Preview);
     assert_eq!(web_tab, RightTab::Web);
 
-    // 顶边框整行含四个 tab 文案与 `│` 分隔符。
+    // 顶边框整行含五个 tab 文案与 `│` 分隔符。
     let border = panel_row(&buffer, &view, view.right_panel.y);
     assert!(
-        border.contains("┌ Prompt │ Docs │ Todo │ Web ─"),
+        border.contains("┌ Prompt │ Docs │ Todo │ Preview │ Web ─"),
         "{border:?}"
     );
     assert!(border.contains(text::RIGHT_TAB_PROMPT_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_DOCS_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_TODO_LABEL), "{border:?}");
+    assert!(border.contains(text::RIGHT_TAB_PREVIEW_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_WEB_LABEL), "{border:?}");
 
     // 激活 tab：`right_tab_active`（深青蓝实心块 + 亮白字 + 加粗）。
@@ -113,7 +116,7 @@ fn tabs_render_on_top_border_with_accent_active() {
     // 聚焦态边框是 accent（Cyan 加粗）：`muted()` 不带前景，若不先重置本格，
     // 非激活 tab 会继承开边框的青色加粗，看起来也亮着。见 `paint_tabs`。
     let mut focused = AppState::demo();
-    focused.prompt_width = 34;
+    focused.prompt_width = 52;
     focused.set_focus(crate::app::state::FocusedContainer::Prompt);
     let buffer = render_buffer(&focused);
     let muted = &buffer[(todo_rect.x, todo_rect.y)];
@@ -139,12 +142,12 @@ fn tabs_stay_on_border_and_follow_active_tab_on_todo() {
     // tab 行是容器画的，不属于 Prompt 面板体：切到 Todo 后顶边框必须照画，
     // 且高亮跟着 active 走（paint_tabs 一旦被挪进 Prompt 分支，这行会整行空白）。
     let mut state = AppState::demo();
-    state.prompt_width = 34;
+    state.prompt_width = 52;
     state.right_tab = RightTab::Todo;
     let view = view_for(&state);
     let buffer = render_buffer(&state);
     let rects = tab_rects(view.right_panel);
-    assert_eq!(rects.len(), 4, "Todo 下四个 tab 仍应绘制: {rects:?}");
+    assert_eq!(rects.len(), 5, "Todo 下五个 tab 仍应绘制: {rects:?}");
     let border = panel_row(&buffer, &view, view.right_panel.y);
     assert!(border.contains(text::RIGHT_TAB_PROMPT_LABEL), "{border:?}");
     assert!(border.contains(text::RIGHT_TAB_DOCS_LABEL), "{border:?}");
@@ -276,12 +279,12 @@ fn tabs_never_touch_the_right_corner() {
 #[test]
 fn tab_hit_areas() {
     let mut state = AppState::demo();
-    state.prompt_width = 34;
+    state.prompt_width = 52;
     let view = view_for(&state);
     let panel = view.right_panel;
     let row = panel.y;
     let rects = tab_rects(panel);
-    assert_eq!(rects.len(), 4);
+    assert_eq!(rects.len(), 5);
     let rows = render_buffer(&state);
 
     for (tab, rect) in &rects {

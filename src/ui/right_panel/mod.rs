@@ -15,6 +15,7 @@ use super::{layout, style, text, widgets};
 
 pub mod docs;
 pub mod geometry;
+pub mod preview;
 pub mod prompt;
 pub(crate) mod todo;
 mod web;
@@ -28,8 +29,16 @@ fn tab_label(tab: RightTab) -> &'static str {
         RightTab::Prompt => text::RIGHT_TAB_PROMPT_LABEL,
         RightTab::Docs => text::RIGHT_TAB_DOCS_LABEL,
         RightTab::Todo => text::RIGHT_TAB_TODO_LABEL,
+        RightTab::Preview => text::RIGHT_TAB_PREVIEW_LABEL,
         RightTab::Web => text::RIGHT_TAB_WEB_LABEL,
     }
+}
+
+/// 检查当前激活 `lx` 窗格是否有待作答的 Preview 轮次（用于顶栏琥珀 `?` 徽标）。
+pub fn preview_has_pending(state: &AppState) -> bool {
+    state
+        .active_pane()
+        .is_some_and(|p| p.is_lx_host() && p.lx.preview.has_pending())
 }
 
 /// 容器顶边框上的 tab 矩形：紧贴左角 `┌` 起排（`row.x + 1`），tab 间留 1 列 `│` 分隔，放不下的尾部 tab 丢弃。
@@ -52,6 +61,7 @@ pub fn tab_rects(panel: Rect) -> Vec<(RightTab, Rect)> {
         RightTab::Prompt,
         RightTab::Docs,
         RightTab::Todo,
+        RightTab::Preview,
         RightTab::Web,
     ] {
         let width = u16::try_from(UnicodeWidthStr::width(tab_label(tab)))
@@ -100,6 +110,7 @@ pub(crate) fn render(
         RightTab::Prompt => state.prompt_focused(),
         RightTab::Docs => state.docs_focused(),
         RightTab::Todo => state.todo_focused(),
+        RightTab::Preview => state.preview_focused(),
         RightTab::Web => state.web_focused(),
     };
     let border = Block::bordered().border_style(style::border(focused));
@@ -108,11 +119,12 @@ pub(crate) fn render(
     if inner.width == 0 || inner.height == 0 {
         return None;
     }
-    paint_tabs(
+    paint_tabs_with_badge(
         frame.buffer_mut(),
         area,
         state.right_tab,
         state.right_tab_hover,
+        preview_has_pending(state),
     );
     render_bottom(frame, area, view.compact, state);
     match state.right_tab {
@@ -122,6 +134,8 @@ pub(crate) fn render(
         RightTab::Docs => docs::render_body(frame, area, state),
         // Todo：工具栏按钮 + 三态列表 + 行内编辑 + 滚动条
         RightTab::Todo => todo::render(frame, area, state),
+        // Preview：绑定当前 lx 会话的格式化交互预览（首期 grill-me）
+        RightTab::Preview => preview::render(frame, area, state),
         // Web：复用 lx 纯 Web 对话页面 + 硬件光标
         RightTab::Web => web::render(frame, area, state, cache),
     }
@@ -141,6 +155,17 @@ const TAB_SEPARATOR: &str = "│";
 /// 每格先 `Style::reset()` 再套 token：`muted()` 不带前景，直接叠加会继承聚焦边框的
 /// `accent()`（Cyan 加粗），非激活 tab 看起来也在发亮。
 pub fn paint_tabs(buf: &mut Buffer, panel: Rect, active: RightTab, hover: Option<RightTab>) {
+    paint_tabs_with_badge(buf, panel, active, hover, false);
+}
+
+/// 绘制顶边框 tab，并在 `preview_pending` 时为 `Preview` 标签右侧内嵌深琥珀 `?` 徽标。
+pub fn paint_tabs_with_badge(
+    buf: &mut Buffer,
+    panel: Rect,
+    active: RightTab,
+    hover: Option<RightTab>,
+    preview_pending: bool,
+) {
     let rects = tab_rects(panel);
     for (tab, rect) in &rects {
         let tab_style = if *tab == active {
@@ -154,6 +179,17 @@ pub fn paint_tabs(buf: &mut Buffer, panel: Rect, active: RightTab, hover: Option
         let text = format!(" {label} ");
         buf.set_style(*rect, Style::reset());
         buf.set_stringn(rect.x, rect.y, &text, usize::from(rect.width), tab_style);
+        if *tab == RightTab::Preview && preview_pending && rect.width >= 2 {
+            let qx = rect.right().saturating_sub(1);
+            if let Some(cell) = buf.cell_mut((qx, rect.y)) {
+                cell.set_symbol("?");
+                cell.set_style(
+                    tab_style
+                        .fg(ratatui::style::Color::Indexed(166))
+                        .add_modifier(ratatui::style::Modifier::BOLD),
+                );
+            }
+        }
     }
     for pair in rects.windows(2) {
         let sep_x = pair[0].1.right();
@@ -186,7 +222,10 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
     let end = if compact {
         area.right()
             .saturating_sub(1 + widgets::border_text::EDGE_DASHES)
-    } else if matches!(state.right_tab, RightTab::Docs | RightTab::Web) {
+    } else if matches!(
+        state.right_tab,
+        RightTab::Docs | RightTab::Preview | RightTab::Web
+    ) {
         area.right()
             .saturating_sub(PANEL_BUTTON_WIDTH + PANEL_BUTTON_MARGIN + 1)
     } else {
@@ -220,7 +259,7 @@ fn render_bottom(frame: &mut Frame<'_>, area: Rect, compact: bool, state: &AppSt
         render_todo_bottom(frame.buffer_mut(), start, row, end, avail, state);
         return;
     }
-    let identity = if state.right_tab == RightTab::Web {
+    let identity = if matches!(state.right_tab, RightTab::Preview | RightTab::Web) {
         state
             .workspaces
             .get(state.active_workspace)

@@ -90,6 +90,7 @@ async fn run_loop(
         chat::rewind::recover_startup(database);
         chat::btw::recover_startup(database);
     }
+    chat::preview::recover_startup(persistence);
     // 运行时配置副本：设置页保存后经事件更新，渲染每帧读取。
     let mut config = config.clone();
     // 本地设置服务：仅回环监听；失败只影响设置页，不阻断 TUI。
@@ -383,6 +384,7 @@ async fn run_loop(
             &sender,
         );
         dirty |= daemon_bridge.pump_effects(state, persistence, &sender);
+        dirty |= chat::preview::sync_active_pane(state, persistence);
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);

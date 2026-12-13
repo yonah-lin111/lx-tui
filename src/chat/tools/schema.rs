@@ -14,6 +14,11 @@ use super::ask::{
     MAX_ASK_OPTIONS, MAX_ASK_PREVIEW_BYTES, MAX_ASK_PREVIEW_LINE_CHARS, MAX_ASK_PREVIEW_LINES,
     MAX_ASK_QUESTION_CHARS, MAX_ASK_QUESTIONS,
 };
+use super::preview::{
+    FORMAT_GRILL_ME, MAX_GRILL_BODY_CHARS, MAX_GRILL_EXAMPLE_CHARS, MAX_GRILL_ID_CHARS,
+    MAX_GRILL_OPTION_CHARS, MAX_GRILL_OPTIONS, MAX_GRILL_QUESTIONS, MAX_GRILL_REC_CHARS,
+    MAX_GRILL_TITLE_CHARS, MAX_PREVIEW_TITLE_CHARS, PREVIEW_TOOL,
+};
 use super::types::ToolSpec;
 use super::{MAX_READ_LINES, MAX_SEARCH_RESULTS};
 use crate::chat::plan::{MAX_EXPLANATION_CHARS, MAX_PLAN_STEPS, MAX_STEP_CHARS};
@@ -23,7 +28,7 @@ use crate::chat::process::{
 };
 
 /// 固定工具表：顺序即给模型的呈现顺序。
-static TOOLS: [ToolSpec; 19] = [
+static TOOLS: [ToolSpec; 20] = [
     ToolSpec::new(
         "read",
         "Read a UTF-8 text file, view an image file (PNG, JPEG, GIF, WebP, BMP, TIFF), or list a directory. \
@@ -154,6 +159,17 @@ static TOOLS: [ToolSpec; 19] = [
     super::subagent::list_agents_spec(),
     super::subagent::cancel_agent_input_spec(),
     crate::chat::hybrid::schema::hybrid_agent_spec(),
+    ToolSpec::new(
+        PREVIEW_TOOL,
+        "Publish structured interactive content to the right-panel Preview tab bound to the current \
+         lx session (only available inside nested lx-tui / lxc). Currently supports \
+         `format: \"grill_me\"` for multi-question frontier interview rounds (each question with \
+         `id`, `title`, `body`, `recommended`, optional `example`, and optional `options`). \
+         This tool is NON-BLOCKING: it returns immediately once published. End your turn right away \
+         without repeating the questions in chat; you will be automatically woken up with a \
+         `<preview-result>` report once the user submits their answers.",
+        preview_parameters,
+    ),
 ];
 
 /// 全部可用工具规格（固定十九个：18 项原生工具 + `hybrid_agent`）。
@@ -711,6 +727,74 @@ fn exec_command_parameters() -> Value {
             }
         },
         "required": ["cmd"],
+        "additionalProperties": false
+    })
+}
+
+/// `preview` 参数 schema（支持多格式扩展，当前支持 `grill_me`）。
+fn preview_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "format": {
+                "type": "string",
+                "enum": [FORMAT_GRILL_ME],
+                "description": "Preview renderer format. Currently supports `grill_me` for multi-question frontier rounds."
+            },
+            "title": {
+                "type": "string",
+                "maxLength": MAX_PREVIEW_TITLE_CHARS,
+                "description": "Optional round heading shown in the Preview panel."
+            },
+            "questions": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_GRILL_QUESTIONS,
+                "description": "Questions in the current grill-me frontier round.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "type": "string",
+                            "maxLength": MAX_GRILL_ID_CHARS,
+                            "description": "Unique question identifier within this round (e.g. Q1, Q2)."
+                        },
+                        "title": {
+                            "type": "string",
+                            "maxLength": MAX_GRILL_TITLE_CHARS,
+                            "description": "Short question title."
+                        },
+                        "body": {
+                            "type": "string",
+                            "maxLength": MAX_GRILL_BODY_CHARS,
+                            "description": "Detailed question body (supports multi-paragraph Markdown)."
+                        },
+                        "recommended": {
+                            "type": "string",
+                            "maxLength": MAX_GRILL_REC_CHARS,
+                            "description": "Recommended answer accepted when the user chooses Yes / Accept."
+                        },
+                        "example": {
+                            "type": "string",
+                            "maxLength": MAX_GRILL_EXAMPLE_CHARS,
+                            "description": "Optional concrete example illustrating the recommended answer."
+                        },
+                        "options": {
+                            "type": "array",
+                            "maxItems": MAX_GRILL_OPTIONS,
+                            "items": {
+                                "type": "string",
+                                "maxLength": MAX_GRILL_OPTION_CHARS
+                            },
+                            "description": "Optional quick-pick choices shown alongside custom text input."
+                        }
+                    },
+                    "required": ["id", "title", "body", "recommended"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["format", "questions"],
         "additionalProperties": false
     })
 }

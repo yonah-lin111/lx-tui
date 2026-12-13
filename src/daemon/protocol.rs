@@ -56,6 +56,9 @@ pub struct ClientTurnEnv {
     pub entry_mode: String,
     pub sandbox_mode: String,
     pub sandbox_allow_all: bool,
+    /// 客户端是否处于支持右侧 Preview 面板的嵌套环境（仅外层 `lx-tui` 或其内嵌 `lxc` 为 true）。
+    #[serde(default)]
+    pub preview_enabled: bool,
     /// 过滤掉终端私有变量（如 `TMUX_PANE`、`TERM_SESSION_ID`、`LX_TUI_PANE`）后的有效环境快照。
     pub env_vars: BTreeMap<String, String>,
 }
@@ -133,6 +136,10 @@ pub enum AttentionPrompt {
         options: Vec<String>,
         allow_custom: bool,
     },
+    Preview {
+        round_index: u32,
+        payload_json: String,
+    },
 }
 
 /// 客户端提交的对等审批/提问回执。
@@ -145,6 +152,10 @@ pub enum AttentionReply {
     },
     AskUser {
         answer: Option<String>,
+        cancelled: bool,
+    },
+    Preview {
+        submission_json: Option<String>,
         cancelled: bool,
     },
 }
@@ -219,6 +230,9 @@ pub struct StartTurnRequest {
     /// 客户端已准备好的消息附件（如 `@file`/`@external`/`@subagent`/图片），避免带附件轮次退回本地进程造成进程分裂。
     #[serde(default)]
     pub attachments: Vec<crate::db::chat::MessageAttachmentInput>,
+    /// 可选结构化汇报卡片 JSON（如 Preview 提交作答汇报，复用 `subagent_report_json` 渲染与落库）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_report_json: Option<String>,
 }
 
 /// `POST /api/sessions/:id/turns` 响应体。

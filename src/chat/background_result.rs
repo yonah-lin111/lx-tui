@@ -14,6 +14,7 @@ pub enum BackgroundResultKind {
     Subagent,
     External,
     Shell,
+    Preview,
 }
 
 impl BackgroundResultKind {
@@ -23,6 +24,7 @@ impl BackgroundResultKind {
             Self::Subagent => "subagent",
             Self::External => "external",
             Self::Shell => "shell",
+            Self::Preview => "preview",
         }
     }
 }
@@ -89,7 +91,9 @@ pub fn render_single_background_result(entry: &BackgroundResultEntry) -> String 
     }
     let desc_attr = match entry.kind {
         BackgroundResultKind::Shell => "command",
-        BackgroundResultKind::Subagent | BackgroundResultKind::External => "description",
+        BackgroundResultKind::Subagent
+        | BackgroundResultKind::External
+        | BackgroundResultKind::Preview => "description",
     };
     let desc = entry.description.trim();
     if !desc.is_empty() {
@@ -107,6 +111,7 @@ pub fn render_single_background_result(entry: &BackgroundResultEntry) -> String 
             BackgroundResultKind::Subagent => "Subagent completed without a text response.",
             BackgroundResultKind::External => "External agent completed without a text response.",
             BackgroundResultKind::Shell => "(no output)",
+            BackgroundResultKind::Preview => "Preview submitted without answers.",
         }
     } else {
         body

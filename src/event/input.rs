@@ -420,6 +420,38 @@ pub(crate) fn handle_key_event(
                 *dirty = true;
             }
         }
+        Routed::Preview(code) => {
+            use crate::app::actions::OverlayKey;
+            use crate::input::PreviewKey;
+            if matches!(code, PreviewKey::Edit(OverlayKey::Clear)) {
+                if let Some(range) = state.preview_selection.and_then(|s| s.range()) {
+                    let text = crate::ui::right_panel::preview::selected_text(
+                        view.right_panel,
+                        state,
+                        range,
+                    );
+                    if !text.is_empty() {
+                        copy_with_toast(state, &text, Some(state.prompt.id()));
+                        *dirty = true;
+                    }
+                    return;
+                }
+                if let Some(text) = update::preview::active_input_selected_text(state) {
+                    copy_with_toast(state, &text, Some(state.prompt.id()));
+                    *dirty = true;
+                }
+                // 无选区时按 Cmd/Ctrl+C 不得误清空用户已输入的自定义回答。
+                return;
+            }
+            let changed = match code {
+                PreviewKey::Edit(key) => update::preview::apply_edit_key(state, key),
+                PreviewKey::Newline => update::preview::insert_newline(state),
+            };
+            if changed {
+                state.preview_selection = None;
+                *dirty = true;
+            }
+        }
         Routed::Todo(code) => {
             let anchor = Some(state.prompt.id());
             if state.todo.view_mode() == crate::app::state::todo::TodoViewMode::ScopeList {
@@ -503,6 +535,13 @@ pub(crate) fn handle_paste_event(
     if state.docs_focused() {
         paste::handle_docs_paste(state, text);
         *dirty = true;
+        return;
+    }
+    if state.preview_focused() {
+        if update::preview::paste_text(state, &text) {
+            state.preview_selection = None;
+            *dirty = true;
+        }
         return;
     }
     if state.prompt_focused() {

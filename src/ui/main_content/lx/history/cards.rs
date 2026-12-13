@@ -61,6 +61,11 @@ pub enum CardKind {
     AgentLink { agent_id: String },
     /// 外部 ACP Agent 卡片内的链接（不是折叠块）：点击打开 External 面板。
     ExternalAgentLink { agent_id: String },
+    /// `preview` 工具卡或 `Preview report` 上的右侧 Preview 轮次跳转行。
+    PreviewLink {
+        round_index: Option<u32>,
+        call_id: Option<String>,
+    },
     /// 用户消息正文折叠块（按稳定消息 ID 定位）。
     UserMessage { message_id: String, expanded: bool },
     /// 用户消息内的折叠粘贴芯片（按消息 ID + 粘贴块哈希 + 出现序号定位）。

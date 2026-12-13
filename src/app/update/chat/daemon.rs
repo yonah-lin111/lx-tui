@@ -12,7 +12,8 @@ pub(super) use projection::resolve_turn_attachments;
 pub(crate) use projection::sync_open_history_live_statuses;
 use projection::{
     close_prior_open_reasoning, ensure_streaming_assistant_message, ensure_turn_messages_ordered,
-    live_tool_to_view, panes_bound_to_session, project_attention_to_pane, show_active_lx_notice,
+    live_tool_to_view, panes_bound_to_lx_preview, panes_bound_to_session,
+    project_attention_to_pane, show_active_lx_notice,
 };
 
 use std::time::Instant;
@@ -618,7 +619,9 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
         } => {
             let next_status = match &prompt {
                 AttentionPrompt::SandboxApproval { .. } => SessionRunStatus::NeedsApproval,
-                AttentionPrompt::AskUser { .. } => SessionRunStatus::NeedsInput,
+                AttentionPrompt::AskUser { .. } | AttentionPrompt::Preview { .. } => {
+                    SessionRunStatus::NeedsInput
+                }
             };
             state
                 .daemon
@@ -646,7 +649,12 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 .get(&session_id)
                 .map(|s| s.generation)
                 .unwrap_or(0);
-            for pane in panes_bound_to_session(state, &session_id) {
+            let target_panes = if matches!(prompt, AttentionPrompt::Preview { .. }) {
+                panes_bound_to_lx_preview(state, &session_id)
+            } else {
+                panes_bound_to_session(state, &session_id)
+            };
+            for pane in target_panes {
                 if let Some(target) = state.pane_mut_anywhere(pane) {
                     project_attention_to_pane(
                         target,
@@ -670,7 +678,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     AttentionPrompt::SandboxApproval { .. } => {
                         text::chat::daemon_attention_approval_toast(&title)
                     }
-                    AttentionPrompt::AskUser { .. } => {
+                    AttentionPrompt::AskUser { .. } | AttentionPrompt::Preview { .. } => {
                         text::chat::daemon_attention_input_toast(&title)
                     }
                 };

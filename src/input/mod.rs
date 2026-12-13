@@ -35,8 +35,17 @@ pub enum Routed {
     Lx(LxInput),
     /// todo 面板按键（原样翻译，语义由 `update::apply_todo_key` 按是否编辑中判定）。
     Todo(TodoKey),
+    /// 右侧 Preview 面板按键。
+    Preview(PreviewKey),
     /// 原样写入焦点窗格的字节。
     Pane(Vec<u8>),
+}
+
+/// 右侧 Preview 自定义输入框按键（保留文本编辑快捷键与回车换行，无面板级快捷键）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewKey {
+    Edit(OverlayKey),
+    Newline,
 }
 
 /// todo 面板按键：**按键原样**，不做语义解释。
@@ -261,6 +270,9 @@ pub fn route_for_pane(
         // todo 面板持焦点：未映射键一律吞掉（同 prompt 口径），绝不写进隐藏终端。
         return todo_key(key).map(Routed::Todo);
     }
+    if focus == FocusedContainer::Preview {
+        return preview_key(key).map(Routed::Preview);
+    }
     if focus == FocusedContainer::Web {
         // 右侧 Web 面板持焦点：按 lx 输入键映射（吞掉未映射键），绝不泄漏进主区终端 PTY。
         if key.kind == KeyEventKind::Repeat && matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
@@ -276,6 +288,17 @@ pub fn route_for_pane(
         return lx_input_key(key).map(Routed::Lx);
     }
     encode::encode_key_with_super_c(key, mode, forward_super_c).map(Routed::Pane)
+}
+
+fn preview_key(key: KeyEvent) -> Option<PreviewKey> {
+    if matches!(key.code, KeyCode::Enter)
+        && !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+    {
+        return Some(PreviewKey::Newline);
+    }
+    overlay_text_edit_key(key).map(PreviewKey::Edit)
 }
 
 /// lx 页输入键映射：Shift+Enter 换行、单行编辑键、md 面板键；其余（含 Enter）吞掉。

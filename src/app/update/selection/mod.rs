@@ -332,6 +332,8 @@ pub fn clear_selection(state: &mut AppState) {
     stop_active_selection_drags(state);
     state.selection = None;
     state.lx_selection = None;
+    state.preview_selection = None;
+    state.preview_press_hit = None;
     state.prompt_todo_selection = None;
     state.workspace_history.search.clear_selection();
     if let Some(overlay) = state.overlay.as_mut() {
@@ -473,6 +475,15 @@ pub fn has_visible_selection(state: &AppState) -> bool {
                         .selection
                         .as_ref()
                         .is_some_and(|sel| sel.pane() == state.docs.id() && sel.range().is_some())
+                {
+                    return true;
+                }
+            }
+            crate::app::state::RightTab::Preview => {
+                if state
+                    .preview_selection
+                    .and_then(|sel| sel.range())
+                    .is_some()
                 {
                     return true;
                 }

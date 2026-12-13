@@ -1,0 +1,167 @@
+use std::path::Path;
+
+use crate::db::{Database, DbError, chat::ModelSnapshot, preview::PreviewStatus};
+
+fn seed_session(db: &mut Database) -> String {
+    let ws = Path::new("/tmp/lx-preview-db-test");
+    db.trust_workspace(ws, "preview-ws")
+        .expect("trust workspace");
+    let model = ModelSnapshot {
+        provider: "test".to_string(),
+        model: "test-model".to_string(),
+        variant: None,
+    };
+    let turn = db
+        .begin_turn(ws, None, "preview test", &model)
+        .expect("begin turn");
+    turn.session_id
+}
+
+#[test]
+fn insert_submit_lock_prevents_second_edit_and_lists_in_order() {
+    let mut db = Database::open_in_memory().expect("open in memory");
+    let sid = seed_session(&mut db);
+
+    let r1 = db
+        .insert_preview_pending(&sid, "call-1", "grill_me", "Round 1", r#"{"questions":[]}"#)
+        .expect("insert r1");
+    assert_eq!(r1.round_index, 1);
+    assert_eq!(r1.status, PreviewStatus::Pending);
+
+    // 同一 call_id 幂等返回原记录，不递增轮次。
+    let r1_dup = db
+        .insert_preview_pending(&sid, "call-1", "grill_me", "Round 1", r#"{"questions":[]}"#)
+        .expect("dup r1");
+    assert_eq!(r1_dup.id, r1.id);
+    assert_eq!(r1_dup.round_index, 1);
+
+    // 首次提交成功锁定。
+    let ts = db
+        .lock_preview_submitted("call-1", r#"{"answers":[{"id":"Q1","answer":"yes"}]}"#)
+        .expect("lock submitted");
+    assert!(ts > 0);
+
+    // 二次提交必须被拒（不可二次编辑）。
+    let err = db
+        .lock_preview_submitted("call-1", r#"{"answers":[{"id":"Q1","answer":"no"}]}"#)
+        .expect_err("second submit must fail");
+    assert!(matches!(err, DbError::PreviewAlreadyLocked));
+
+    // 第二轮自动递增为 round 2。
+    let r2 = db
+        .insert_preview_pending(&sid, "call-2", "grill_me", "Round 2", r#"{"questions":[]}"#)
+        .expect("insert r2");
+    assert_eq!(r2.round_index, 2);
+
+    let items = db.list_preview_items(&sid).expect("list items");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].status, PreviewStatus::Submitted);
+    assert!(items[0].answers_json.is_some());
+    assert_eq!(items[1].status, PreviewStatus::Pending);
+}
+
+#[test]
+fn recover_stale_pending_marks_only_pending_rows_cancelled() {
+    let mut db = Database::open_in_memory().expect("open in memory");
+    let sid = seed_session(&mut db);
+
+    db.insert_preview_pending(&sid, "call-done", "grill_me", "R1", "{}")
+        .expect("insert done");
+    db.lock_preview_submitted("call-done", "{}")
+        .expect("lock done");
+    db.insert_preview_pending(&sid, "call-stale", "grill_me", "R2", "{}")
+        .expect("insert stale");
+
+    let recovered = db
+        .recover_stale_preview_items()
+        .expect("recover stale pending");
+    assert_eq!(recovered, 1);
+
+    let items = db.list_preview_items(&sid).expect("list");
+    assert_eq!(items[0].status, PreviewStatus::Submitted);
+    assert_eq!(items[1].status, PreviewStatus::Cancelled);
+}
+
+#[test]
+fn new_pending_round_cancels_previous_unanswered_pending_round() {
+    let mut db = Database::open_in_memory().expect("open in memory");
+    let sid = seed_session(&mut db);
+
+    db.insert_preview_pending(&sid, "call-r1", "grill_me", "R1", "{}")
+        .expect("insert r1");
+    db.insert_preview_pending(&sid, "call-r2", "grill_me", "R2", "{}")
+        .expect("insert r2");
+
+    let items = db.list_preview_items(&sid).expect("list");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].status, PreviewStatus::Cancelled);
+    assert_eq!(items[1].status, PreviewStatus::Pending);
+}
+
+#[test]
+fn rewind_deletes_rewound_publish_round_and_unlocks_submitted_round_preserving_answers() {
+    let db = Database::open_in_memory().expect("open in memory");
+    let ws = Path::new("/tmp/lx-preview-rewind-test");
+    db.trust_workspace(ws, "preview-rewind-ws")
+        .expect("trust workspace");
+    let model = ModelSnapshot {
+        provider: "test".to_string(),
+        model: "test-model".to_string(),
+        variant: None,
+    };
+    // Turn 1: 发布 Round 1（call-r1）
+    let t1 = db
+        .begin_turn(ws, None, "start grill", &model)
+        .expect("turn 1");
+    let sid = t1.session_id.clone();
+    db.conn
+        .execute(
+            "INSERT INTO agent_tool_call
+                (external_id, session_id, message_id, call_id, name, arguments_json, status, started_at_ms, position)
+             VALUES ('tc-1', ?1, ?2, 'call-r1', 'preview', '{}', 'completed', 1000, 0)",
+            rusqlite::params![sid, t1.assistant_message_id],
+        )
+        .expect("insert tc-1");
+    db.insert_preview_pending(&sid, "call-r1", "grill_me", "Round 1", "{}")
+        .expect("insert r1");
+    let ans_json = r#"[{"id":"Q1","accepted_recommended":false,"answer":"SQLite"}]"#;
+    db.lock_preview_submitted("call-r1", ans_json)
+        .expect("submit r1");
+
+    // Turn 2: 用户提交 Round 1 的唤醒轮次，并发布 Round 2（call-r2）
+    let t2 = db
+        .begin_turn(ws, Some(&sid), "<preview-result>", &model)
+        .expect("turn 2");
+    db.bind_preview_submit_message(&sid, &t2.user_message_id)
+        .expect("bind submit msg");
+    db.conn
+        .execute(
+            "INSERT INTO agent_tool_call
+                (external_id, session_id, message_id, call_id, name, arguments_json, status, started_at_ms, position)
+             VALUES ('tc-2', ?1, ?2, 'call-r2', 'preview', '{}', 'completed', 2000, 0)",
+            rusqlite::params![sid, t2.assistant_message_id],
+        )
+        .expect("insert tc-2");
+    db.insert_preview_pending(&sid, "call-r2", "grill_me", "Round 2", "{}")
+        .expect("insert r2");
+
+    // 模拟 `/rewind` 删除 Turn 2（按 t2.user_message_id 所在 turn_index 截断）
+    let tx = db.conn.unchecked_transaction().expect("tx");
+    tx.execute(
+        "DELETE FROM agent_message
+         WHERE session_id = ?1
+           AND turn_index >= (SELECT turn_index FROM agent_message WHERE external_id = ?2)",
+        rusqlite::params![sid, t2.user_message_id],
+    )
+    .expect("delete turn 2");
+    super::reconcile_preview_on_rewind(&tx, &sid).expect("reconcile");
+    tx.commit().expect("commit");
+
+    // 断言：Round 2 被删除；Round 1 从 submitted 解锁回 pending，并保留 answers_json 供草稿预填。
+    let items = db.list_preview_items(&sid).expect("list");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].call_id, "call-r1");
+    assert_eq!(items[0].status, PreviewStatus::Pending);
+    assert_eq!(items[0].submitted_at_ms, None);
+    assert_eq!(items[0].answers_json.as_deref(), Some(ans_json));
+}

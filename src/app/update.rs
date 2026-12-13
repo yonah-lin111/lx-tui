@@ -15,6 +15,7 @@ mod menu;
 mod new_agent;
 mod new_workspace;
 mod pane;
+pub mod preview;
 mod prompt;
 mod quit;
 mod referenced;

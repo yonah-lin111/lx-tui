@@ -84,6 +84,21 @@ impl DaemonBridge {
                 | Effect::AnswerAsk { key, .. } => {
                     has_client && state.daemon.active_sessions.contains_key(&key.session)
                 }
+                Effect::SubmitPreview { session_id, .. } => {
+                    has_client
+                        && (state.daemon.connected
+                            || state.daemon.active_sessions.contains_key(session_id))
+                }
+                Effect::CancelPreview { pane, .. } => {
+                    has_client
+                        && state
+                            .pane_anywhere(*pane)
+                            .and_then(|p| p.effective_lx_session_id())
+                            .is_some_and(|sid| {
+                                state.daemon.connected
+                                    || state.daemon.active_sessions.contains_key(sid)
+                            })
+                }
                 Effect::SubmitDaemonSteer { .. } | Effect::CancelDaemonSteer { .. } => has_client,
                 Effect::StopExternalAgents { .. }
                 | Effect::CancelExternalAgents { .. }
@@ -225,9 +240,11 @@ impl DaemonBridge {
                             entry_mode,
                             sandbox_mode: "default".into(),
                             sandbox_allow_all,
+                            preview_enabled: !state.standalone_lx || state.nested_in_tui,
                             env_vars: capture_sanitized_client_env(),
                         },
                         attachments,
+                        subagent_report_json: None,
                     };
                     let tx = sender.clone();
                     tokio::spawn(async move {
@@ -421,6 +438,158 @@ impl DaemonBridge {
                             tracing::warn!(%err, session = %sid, "daemon reply_attention failed");
                         }
                     });
+                }
+                Effect::SubmitPreview {
+                    pane,
+                    session_id,
+                    call_id,
+                    submission,
+                } => {
+                    let Some(client) = self.client.clone() else {
+                        continue;
+                    };
+                    let session_busy = state.daemon.status_for(&session_id).is_some()
+                        || state
+                            .pane_anywhere(pane)
+                            .is_some_and(|p| p.lx.chat.request.is_busy());
+                    if session_busy {
+                        if let Some(target) = state.pane_mut_anywhere(pane)
+                            && let Some(round) = target
+                                .lx
+                                .preview
+                                .rounds
+                                .iter_mut()
+                                .find(|r| r.call_id == call_id)
+                        {
+                            round.submitting = false;
+                        }
+                        crate::app::update::show_toast_at(
+                            state,
+                            Some(state.prompt.id()),
+                            crate::app::toast::Toast::new(
+                                crate::app::toast::ToastKind::Warning,
+                                "Session is busy; wait for current turn to finish",
+                                Some(state.prompt.id()),
+                                std::time::Instant::now(),
+                            ),
+                        );
+                        continue;
+                    }
+                    let sub_json =
+                        serde_json::to_string(&submission).unwrap_or_else(|_| "{}".to_string());
+                    let now_ms = if let Some(db) = persistence.database() {
+                        match db.lock_preview_submitted(&call_id, &sub_json) {
+                            Ok(ts) => ts,
+                            Err(err) => {
+                                tracing::warn!(%err, call_id, "daemon preview submit rejected by database");
+                                if let Some(target) = state.pane_mut_anywhere(pane)
+                                    && let Some(round) = target
+                                        .lx
+                                        .preview
+                                        .rounds
+                                        .iter_mut()
+                                        .find(|r| r.call_id == call_id)
+                                {
+                                    round.submitting = false;
+                                }
+                                crate::app::update::show_toast_at(
+                                    state,
+                                    Some(state.prompt.id()),
+                                    crate::app::toast::Toast::new(
+                                        crate::app::toast::ToastKind::Danger,
+                                        "Failed to submit preview round",
+                                        Some(state.prompt.id()),
+                                        std::time::Instant::now(),
+                                    ),
+                                );
+                                continue;
+                            }
+                        }
+                    } else {
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_millis() as i64)
+                    };
+                    if let Some(target) = state.pane_mut_anywhere(pane)
+                        && let Some(round) = target
+                            .lx
+                            .preview
+                            .rounds
+                            .iter_mut()
+                            .find(|r| r.call_id == call_id)
+                    {
+                        round.lock_submitted(submission.answers.clone(), now_ms);
+                    }
+                    let workspace = state
+                        .project_root_for_pane(pane)
+                        .or_else(|| state.chat_session_key_for_pane(pane))
+                        .or_else(|| state.active_workspace().cwd.clone())
+                        .unwrap_or_else(|| std::path::PathBuf::from("."));
+                    let cwd = state
+                        .session_cwd_for_pane(pane)
+                        .or_else(|| state.active_workspace().cwd.clone())
+                        .unwrap_or_else(|| workspace.clone());
+                    let wakeup_prompt =
+                        crate::chat::tools::preview::format_wakeup_report(&submission);
+                    let (round_title, round_questions) = state
+                        .pane_anywhere(pane)
+                        .and_then(|p| p.lx.preview.rounds.iter().find(|r| r.call_id == call_id))
+                        .map(|r| {
+                            let qs = match &r.payload {
+                                crate::chat::tools::preview::PreviewPayload::GrillMe(g) => {
+                                    Some(g.questions.as_slice())
+                                }
+                            };
+                            (r.title.as_str(), qs)
+                        })
+                        .unwrap_or(("", None));
+                    let report_body = crate::chat::tools::preview::format_report_for_ui(
+                        &submission,
+                        round_questions,
+                    );
+                    let report_view = crate::chat::agent::SubagentReportView::preview_report(
+                        submission.round_index,
+                        round_title,
+                        submission.answers.len(),
+                        report_body,
+                        now_ms,
+                    );
+                    let report_json = crate::chat::agent::reports_to_json(&[report_view]);
+                    let wakeup_req = StartTurnRequest {
+                        prompt: wakeup_prompt,
+                        model: None,
+                        env: ClientTurnEnv {
+                            workspace,
+                            cwd,
+                            entry_mode: "native".into(),
+                            sandbox_mode: "default".into(),
+                            sandbox_allow_all: false,
+                            preview_enabled: true,
+                            env_vars: capture_sanitized_client_env(),
+                        },
+                        attachments: Vec::new(),
+                        subagent_report_json: Some(report_json),
+                    };
+                    tokio::spawn(async move {
+                        if let Err(err) = client.start_turn(Some(&session_id), &wakeup_req).await {
+                            tracing::warn!(%err, session = %session_id, "daemon preview wakeup turn failed");
+                        }
+                    });
+                }
+                Effect::CancelPreview { pane, call_id } => {
+                    if let Some(db) = persistence.database() {
+                        let _ = db.mark_preview_cancelled(&call_id);
+                    }
+                    if let Some(target) = state.pane_mut_anywhere(pane)
+                        && let Some(round) = target
+                            .lx
+                            .preview
+                            .rounds
+                            .iter_mut()
+                            .find(|r| r.call_id == call_id)
+                    {
+                        round.mark_cancelled();
+                    }
                 }
                 Effect::ToggleChatSessionFavorite {
                     pane,

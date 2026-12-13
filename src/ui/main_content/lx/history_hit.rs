@@ -859,6 +859,13 @@ fn target_of(kind: &history::CardKind) -> CardTarget {
         history::CardKind::ExternalAgentLink { agent_id } => CardTarget::OpenExternalAgent {
             agent_id: agent_id.clone(),
         },
+        history::CardKind::PreviewLink {
+            round_index,
+            call_id,
+        } => CardTarget::OpenPreview {
+            round_index: *round_index,
+            call_id: call_id.clone(),
+        },
         history::CardKind::UserMessage { message_id, .. } => CardTarget::UserMessage {
             message_id: message_id.clone(),
         },

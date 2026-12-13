@@ -109,6 +109,7 @@ pub fn new_session(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.chat.selection = None;
     target.lx.reset_session_sandbox_state();
     target.lx.btw.clear();
+    target.lx.preview.clear();
     target.lx.clear_agents();
     target.lx.clear_external_agents();
     if let Some(page) = target.lx.task.as_mut() {
@@ -482,6 +483,7 @@ pub fn on_session_loaded_full(
         target.lx.cwd_switch.reset();
         target.lx.sandbox_allow_all = inherited_allow_all;
         target.lx.btw.clear();
+        target.lx.preview.clear();
         target.lx.clear_agents();
         target.lx.clear_external_agents();
         target.lx.clear_all_asks();
@@ -700,6 +702,7 @@ pub fn on_session_deleted(state: &mut AppState, pane: PaneId, session_id: &str) 
         target.lx.pending_actions.clear();
         target.lx.reset_session_sandbox_state();
         target.lx.btw.clear();
+        target.lx.preview.clear();
         target.lx.clear_agents();
         target.lx.clear_external_agents();
         target.lx.clear_all_asks();

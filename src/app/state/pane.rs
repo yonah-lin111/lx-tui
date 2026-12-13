@@ -420,6 +420,23 @@ impl Pane {
             .map(|binding| binding.session_id.as_str())
     }
 
+    /// 是否为承载 `lx` 会话的窗格（内置 `PaneView::Lx` 或在终端 PTY 中运行的 `lx-native` / `lx`）。
+    pub fn is_lx_host(&self) -> bool {
+        self.view == PaneView::Lx
+            || self.bound_session_id(AgentKind::Lx).is_some()
+            || self.agent.as_ref().is_some_and(|a| a.kind == AgentKind::Lx)
+    }
+
+    /// 该窗格当前关联的 `lx` `session_id`（内置窗格取 `lx.chat.session_id`，
+    /// 终端托管的 `lx` 取 OSC 777 绑定的 `bound_session_id(AgentKind::Lx)`）。
+    pub fn effective_lx_session_id(&self) -> Option<&str> {
+        if self.view == PaneView::Lx {
+            self.lx.chat.session_id.as_deref()
+        } else {
+            self.bound_session_id(AgentKind::Lx)
+        }
+    }
+
     /// 指定 Agent 当前绑定会话的标题快照（用于侧栏第二行回退展示）。
     pub fn bound_session_title(&self, kind: AgentKind) -> Option<&str> {
         self.bound_session(kind)

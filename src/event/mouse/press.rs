@@ -66,6 +66,7 @@ pub(crate) fn handle_mouse_down_left(
     state.docs_search_drag = false;
     state.todo_drag = None;
     state.todo_input_drag = false;
+    state.preview_press_hit = None;
     state.todo.scope_list.scroll_drag = None;
     state.drag_autoscroll = None;
     state.connect_scroll_drag = None;
@@ -289,10 +290,105 @@ pub(crate) fn handle_mouse_down_left(
         if (state.right_tab == crate::app::state::RightTab::Todo
             && update::focus_todo_from_click(state))
             || (state.right_tab == crate::app::state::RightTab::Docs && update::focus_docs(state))
+            || (state.right_tab == crate::app::state::RightTab::Preview
+                && state.set_focus(crate::app::state::FocusedContainer::Preview))
             || (state.right_tab == crate::app::state::RightTab::Web
                 && update::focus_right_web(state))
         {
             *dirty = true;
+        }
+    } else if state.right_tab == crate::app::state::RightTab::Preview
+        && (!state.prompt_collapsed || view.compact)
+        && view.right_panel.contains((mouse.column, mouse.row).into())
+    {
+        if state.set_focus(crate::app::state::FocusedContainer::Preview) {
+            *dirty = true;
+        }
+        use ui::right_panel::preview::PreviewHit;
+        let hit =
+            ui::right_panel::preview::hit_at(view.right_panel, state, mouse.column, mouse.row);
+        match hit {
+            Some(PreviewHit::ToggleRound(idx)) => {
+                update::clear_selection(state);
+                if update::preview::toggle_round_collapsed(state, idx) {
+                    *dirty = true;
+                }
+            }
+            Some(PreviewHit::AcceptRec) => {
+                update::clear_selection(state);
+                if update::preview::accept_recommended_current(state) {
+                    *dirty = true;
+                }
+            }
+            Some(PreviewHit::AcceptAll) => {
+                update::clear_selection(state);
+                if update::preview::accept_all_recommended(state) {
+                    *dirty = true;
+                }
+            }
+            Some(PreviewHit::SubmitRound) => {
+                update::clear_selection(state);
+                let changed = match update::preview::submit_current_round(state) {
+                    Ok(Some(eff)) => {
+                        state.effects.push(eff);
+                        true
+                    }
+                    Ok(None) => false,
+                    Err(msg) => {
+                        let anchor = Some(state.prompt.id());
+                        update::show_toast_at(
+                            state,
+                            anchor,
+                            crate::app::toast::Toast::new(
+                                crate::app::toast::ToastKind::Default,
+                                msg,
+                                anchor,
+                                std::time::Instant::now(),
+                            )
+                            .with_title("Preview"),
+                        );
+                        true
+                    }
+                };
+                if changed {
+                    *dirty = true;
+                }
+            }
+            other_hit => {
+                // 内容区（问题文本 + 选项）：支持单击拖拽、双击选词、三击选行复制；
+                // 单击未拖动时在松开鼠标后执行 FocusQuestion / SelectOption。
+                let clicks = crate::app::selection::next_click_count(
+                    &mut state.selection_click,
+                    mouse.column,
+                    mouse.row,
+                    Instant::now(),
+                );
+                let unit = crate::app::selection::SelectionUnit::from_clicks(clicks);
+                update::clear_selection(state);
+                if let Some(cell) = ui::right_panel::preview::content_cell(
+                    view.right_panel,
+                    state,
+                    mouse.column,
+                    mouse.row,
+                ) {
+                    let (start, end) = ui::right_panel::preview::unit_cell_range(
+                        view.right_panel,
+                        state,
+                        cell,
+                        unit,
+                    );
+                    state.preview_selection = Some(crate::app::selection::Selection::begin_range(
+                        state.prompt.id(),
+                        start,
+                        end,
+                        unit,
+                    ));
+                    if clicks == 1 {
+                        state.preview_press_hit = other_hit;
+                    }
+                    *dirty = true;
+                }
+            }
         }
     } else if state.right_tab == crate::app::state::RightTab::Docs
         && (!state.prompt_collapsed || view.compact)

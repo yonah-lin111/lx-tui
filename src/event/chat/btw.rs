@@ -816,6 +816,10 @@ pub(crate) fn reject_host_request(event: AgentHostEvent) -> bool {
             let _ = reply.send(Err(HostError::Cancelled));
             true
         }
+        AgentHostEvent::PreviewPrompt { reply, .. } => {
+            let _ = reply.send(Err(HostError::Cancelled));
+            true
+        }
         AgentHostEvent::Subagent { reply, .. } => {
             let _ = reply.send(Err(HostError::Failed {
                 code: crate::chat::agent::UNAVAILABLE_CODE.to_string(),

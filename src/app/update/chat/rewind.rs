@@ -726,6 +726,8 @@ pub fn on_succeeded(
         .map(|execution| execution.target.input_at_open.clone());
     let unchanged = input_at_open.as_deref() == Some(target.lx.input.as_str());
     target.lx.rewind.clear();
+    // `/rewind` 可能删除或解锁了 Preview 轮次：标记未加载以触发立即从 SQLite 同步。
+    target.lx.preview.loaded = false;
     if matches!(target.lx.slash, Some(SlashPanel::Rewind(_))) {
         target.lx.slash = None;
     }

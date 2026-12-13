@@ -392,6 +392,7 @@ async fn handle_start_turn(
                 None
             };
         target.lx.sandbox_allow_all = req.env.sandbox_allow_all;
+        target.lx.preview_enabled_override = Some(req.env.preview_enabled);
         if let Some(sid) = session_id.clone() {
             target.lx.chat.session_id = Some(sid);
         }
@@ -461,19 +462,54 @@ async fn handle_start_turn(
         .ok_or_else(|| CoordinatorError::Internal("turn did not enter streaming state".into()))?;
 
     session_panes.insert(bound_sid.clone(), pane);
-    let (resp, _cancel_rx, steer_rx) = coordinator.begin_run(
-        bound_sid.clone(),
-        req.env.workspace.to_string_lossy().into_owned(),
-        title,
-        user_msg_id,
-        req.prompt,
-        assistant_id,
-        assistant_seq,
-        req.model,
-        started_at,
-        req.env,
-        false,
-    )?;
+    if let Some(report_json) = req.subagent_report_json.as_deref()
+        && !user_msg_id.is_empty()
+    {
+        if let Some(db) = persistence.database() {
+            let _ = db.attach_preview_report_to_message(&user_msg_id, report_json);
+            let _ = db.bind_preview_submit_message(&bound_sid, &user_msg_id);
+        }
+        if let Some(p) = state.pane_mut_anywhere(pane)
+            && let Some(msg) =
+                p.lx.chat
+                    .messages
+                    .iter_mut()
+                    .rev()
+                    .find(|m| m.id == user_msg_id)
+        {
+            msg.reports = crate::chat::agent::reports_from_json(report_json);
+        }
+    }
+    let (resp, _cancel_rx, steer_rx) = if let Some(report_json) = req.subagent_report_json {
+        coordinator.begin_run_with_reports(
+            bound_sid.clone(),
+            req.env.workspace.to_string_lossy().into_owned(),
+            title,
+            user_msg_id,
+            req.prompt,
+            Some(report_json),
+            assistant_id,
+            assistant_seq,
+            req.model,
+            started_at,
+            req.env,
+            false,
+        )?
+    } else {
+        coordinator.begin_run(
+            bound_sid.clone(),
+            req.env.workspace.to_string_lossy().into_owned(),
+            title,
+            user_msg_id,
+            req.prompt,
+            assistant_id,
+            assistant_seq,
+            req.model,
+            started_at,
+            req.env,
+            false,
+        )?
+    };
     steer_rxs.insert(bound_sid, steer_rx);
     Ok(resp)
 }
@@ -646,6 +682,56 @@ fn handle_engine_event(
                 } else {
                     let _ = reply.send(Err(crate::chat::agent_loop::HostError::Cancelled));
                 }
+            }
+            AgentHostEvent::PreviewPrompt {
+                key,
+                call_id,
+                payload,
+                reply,
+            } => {
+                let target_sid = streams
+                    .subagents
+                    .get(&key.session)
+                    .map(|h| h.root_session.as_str())
+                    .unwrap_or(&key.session)
+                    .to_string();
+                let payload_json =
+                    serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+                let round_index = match persistence.database() {
+                    Some(db) => match db.insert_preview_pending(
+                        &target_sid,
+                        &call_id,
+                        payload.format_name(),
+                        payload.title(),
+                        &payload_json,
+                    ) {
+                        Ok(rec) => rec.round_index,
+                        Err(err) => {
+                            tracing::warn!(%err, session = %target_sid, call_id, "daemon insert_preview_pending failed");
+                            let _ = reply.send(Err(crate::chat::agent_loop::HostError::Failed {
+                                code: format!("preview_persist_failed: {err}"),
+                            }));
+                            return;
+                        }
+                    },
+                    None => 1,
+                };
+                let prompt = AttentionPrompt::Preview {
+                    round_index,
+                    payload_json,
+                };
+                // 非阻塞发布：仅经事件总线广播给客户端（不挂 `pending_attentions`，不误报 `NeedsInput`），
+                // 同时立即返回发布回执，让主 Agent 先结束本轮，等待用户提交后通过 `<preview-result>` 汇报自动唤醒。
+                let format_name = payload.format_name().to_string();
+                let question_count = match &payload {
+                    crate::chat::tools::preview::PreviewPayload::GrillMe(r) => r.questions.len(),
+                };
+                coordinator.publish_preview_event(&target_sid, call_id, prompt);
+                let _ = reply.send(Ok(crate::chat::tools::preview::PreviewPublished {
+                    format: format_name,
+                    round_index,
+                    question_count,
+                }));
             }
             AgentHostEvent::AskUser {
                 key,

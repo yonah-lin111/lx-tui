@@ -287,6 +287,7 @@ pub fn toggle_agent_card(state: &mut AppState, pane: PaneId, target: CardTarget)
         // 已在函数入口处理；此处只为穷尽匹配。
         CardTarget::OpenAgent { .. }
         | CardTarget::OpenExternalAgent { .. }
+        | CardTarget::OpenPreview { .. }
         | CardTarget::OpenUrl { .. } => false,
         CardTarget::UserMessage { message_id } => {
             run.chat.toggle_user_message_expanded(&message_id)

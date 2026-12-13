@@ -44,6 +44,7 @@ mod hooks;
 mod hybrid;
 mod mcp;
 mod plan;
+mod preview;
 mod search;
 mod subagent;
 pub(crate) mod tree;
@@ -161,6 +162,7 @@ pub(super) fn rows_with_group(
             file_diff::rows_with_group(call, width, folds.body, in_group)
         }
         None if call.name == "update_plan" => plan::rows(call, width, folds.body),
+        None if call.name == crate::chat::tools::preview::PREVIEW_TOOL => preview::rows(width),
         None if call.name == crate::chat::tools::ask::ASK_TOOL => {
             ask::rows(call, width, folds.body)
         }
@@ -515,6 +517,18 @@ pub(super) fn draw_animated(
             );
             return;
         }
+        None if call.name == crate::chat::tools::preview::PREVIEW_TOOL => {
+            preview::draw(
+                grid,
+                rect,
+                scroll,
+                row_index,
+                call,
+                loading_frame,
+                animating,
+            );
+            return;
+        }
         None if call.name == "change_directory" => {
             cwd::draw(
                 grid,
@@ -632,7 +646,10 @@ pub(super) fn has_expandable_content_with_group(
         }
         Some(crate::app::state::ToolDetailView::Plan(_))
         | Some(crate::app::state::ToolDetailView::Ask(_)) => false,
-        None if call.name == "update_plan" || call.name == crate::chat::tools::ask::ASK_TOOL => {
+        None if call.name == "update_plan"
+            || call.name == crate::chat::tools::ask::ASK_TOOL
+            || call.name == crate::chat::tools::preview::PREVIEW_TOOL =>
+        {
             false
         }
         Some(crate::app::state::ToolDetailView::Hybrid(view)) => {
@@ -670,6 +687,17 @@ pub(super) fn has_expandable_content_with_group(
 /// 子 agent 卡片里的 agent 链接（相对步骤块首的行偏移）。
 pub(super) fn agent_links(call: &ToolCallView, width: u16) -> Vec<(usize, String)> {
     agent_links_with_group(call, width, false)
+}
+
+/// 返回 `preview` 工具调用的右侧 Preview 跳转行 `(行偏移, round_index, call_id)`。
+pub(super) fn preview_links(
+    call: &ToolCallView,
+    width: u16,
+) -> Option<(usize, Option<u32>, String)> {
+    if call.name != crate::chat::tools::preview::PREVIEW_TOOL {
+        return None;
+    }
+    preview::link_row(call, width)
 }
 
 /// 外部 ACP Agent 卡片里的 agent 链接（相对步骤块首的行偏移）。

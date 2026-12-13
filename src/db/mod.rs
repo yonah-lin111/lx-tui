@@ -17,6 +17,7 @@ pub mod history;
 mod image_migration;
 mod migration;
 pub mod paths;
+pub mod preview;
 pub mod prompt_todo;
 pub mod sandbox;
 pub mod service;
@@ -44,7 +45,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// 当前 Schema 版本；版本号保留自管理截图资产的开发期结构，避免旧库被判为过新。
-pub const SCHEMA_VERSION: i64 = 50;
+pub const SCHEMA_VERSION: i64 = 51;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]
@@ -128,6 +129,8 @@ pub enum DbError {
     StaleRead,
     /// 附件或图片数据缺失/损坏。
     AttachmentMissing,
+    /// Preview 轮次已锁定（submitted 或 cancelled），拒绝二次编辑或重复提交。
+    PreviewAlreadyLocked,
 }
 
 impl fmt::Display for DbError {
@@ -176,6 +179,7 @@ impl fmt::Display for DbError {
             Self::RewindConflict => write!(formatter, "rewind conflict"),
             Self::StaleRead => write!(formatter, "stale file version"),
             Self::AttachmentMissing => write!(formatter, "attachment missing"),
+            Self::PreviewAlreadyLocked => write!(formatter, "preview round already locked"),
         }
     }
 }
@@ -222,6 +226,7 @@ impl DbError {
             Self::RewindConflict => "rewind conflict",
             Self::StaleRead => "stale read",
             Self::AttachmentMissing => "attachment missing",
+            Self::PreviewAlreadyLocked => "preview round already locked",
         }
     }
 }

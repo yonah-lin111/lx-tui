@@ -41,6 +41,9 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
         state.docs_row_click = None;
         state.docs_scroll_drag = None;
         state.docs_search_drag = false;
+    } else if prev == RightTab::Preview {
+        state.preview_selection = None;
+        state.preview_press_hit = None;
     } else if prev == RightTab::Web {
         clear_right_web_transient_state(state);
     }
@@ -55,6 +58,23 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
             super::docs::sync_docs_mention_root(state);
         }
         RightTab::Todo => {}
+        RightTab::Preview => {
+            state.prompt_resize_pending = true;
+            state.todo.scope_list.search.clear_selection();
+            let pane_id = state.active_tab().layout.focus();
+            if let Some(pane) = state.active_pane()
+                && pane.is_lx_host()
+                && let Some(sid) = pane.effective_lx_session_id()
+                && (!pane.lx.preview.loaded || pane.lx.preview.session_id.as_deref() != Some(sid))
+            {
+                state
+                    .effects
+                    .push(crate::app::effects::Effect::LoadPreview {
+                        pane: pane_id,
+                        session_id: sid.to_string(),
+                    });
+            }
+        }
         RightTab::Web => {
             state.prompt_resize_pending = true;
             state.todo.scope_list.search.clear_selection();
@@ -108,6 +128,7 @@ fn focus_right_tab(state: &mut AppState, tab: RightTab) -> bool {
         RightTab::Prompt => FocusedContainer::Prompt,
         RightTab::Docs => FocusedContainer::Docs,
         RightTab::Todo => FocusedContainer::Todo,
+        RightTab::Preview => FocusedContainer::Preview,
         RightTab::Web => FocusedContainer::Web,
     })
 }

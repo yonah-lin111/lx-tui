@@ -478,6 +478,9 @@ impl ExecSubagentPool {
             AgentHostRequest::AskUser { reply, .. } => {
                 let _ = reply.send(Err(failed("unsupported in subagent")));
             }
+            AgentHostRequest::PreviewPrompt { reply, .. } => {
+                let _ = reply.send(Err(failed("unsupported in subagent")));
+            }
             AgentHostRequest::Subagent { call_id, op, reply } => {
                 let Some(cancel_rx) = self
                     .running

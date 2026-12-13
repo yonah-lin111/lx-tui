@@ -77,6 +77,7 @@ struct ClearWatcher {
     lx_cwd_update: Option<Option<PathBuf>>,
     lx_agent_state_update: Option<Option<AgentState>>,
     lx_open_workspace_update: Option<PathBuf>,
+    lx_open_preview_update: Option<(Option<u32>, Option<String>)>,
     osc_cwd_update: Option<String>,
 }
 
@@ -136,6 +137,14 @@ impl Perform for ClearWatcher {
                 let joined = join_osc_params(&params[2..]);
                 if let Some(path) = parse_lx_cwd(&joined) {
                     self.lx_open_workspace_update = Some(path);
+                }
+            }
+            params
+                if params.len() >= 3 && params[0] == b"777" && params[1] == b"lx-open-preview" =>
+            {
+                let joined = join_osc_params(&params[2..]);
+                if let Some(target) = parse_lx_open_preview(&joined) {
+                    self.lx_open_preview_update = Some(target);
                 }
             }
             // `OSC 9;9;<path>`：Windows Terminal / PowerShell CWD 上报序列。
@@ -294,6 +303,35 @@ fn parse_lx_cwd(payload: &[u8]) -> Option<PathBuf> {
     Some(path.to_path_buf())
 }
 
+/// 解析 `OSC 777;lx-open-preview;<round>|<call_id>` 载荷：至少包含有效 `round_index` 或 `call_id`。
+fn parse_lx_open_preview(raw: &[u8]) -> Option<(Option<u32>, Option<String>)> {
+    let text = std::str::from_utf8(raw).ok()?.trim();
+    if text.is_empty() || text.len() > 160 || text.chars().any(char::is_control) {
+        return None;
+    }
+    let (round_part, call_part) = text.split_once('|').unwrap_or((text, ""));
+    let round_index = if round_part.is_empty() {
+        None
+    } else {
+        round_part.parse::<u32>().ok().filter(|&r| r >= 1)
+    };
+    let call_id = if call_part.is_empty() {
+        None
+    } else if call_part.len() <= 128
+        && !call_part
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        Some(call_part.to_string())
+    } else {
+        return None;
+    };
+    if round_index.is_none() && call_id.is_none() {
+        return None;
+    }
+    Some((round_index, call_id))
+}
+
 /// 解析 `OSC 777;lx-session;<id>` 载荷：仅接受非空、无控制/空白字符且长度不超过 128 字节的 UTF-8 标识。
 fn parse_lx_session_id(payload: &[u8]) -> Option<String> {
     if payload.is_empty() || payload.len() > 128 {
@@ -352,6 +390,8 @@ pub struct Terminal {
     lx_agent_state_update: Option<Option<AgentState>>,
     /// 最近一次 `feed` 捕获到的 `lx-open-workspace` 路径，供外层 `lx-tui` 静默补开工作区。
     lx_open_workspace_update: Option<PathBuf>,
+    /// 最近一次 `feed` 捕获到的 `lx-open-preview` 目标，供外层 `lx-tui` 展开右侧 Preview 对应轮次。
+    lx_open_preview_update: Option<(Option<u32>, Option<String>)>,
     /// 远端或本地 shell 经 `OSC 7` / `OSC 9;9` 上报的最新工作目录（统一 `/` 分隔，不随备用屏退出清空）。
     osc_cwd: Option<String>,
     /// 最近一次 `feed` 捕获到的 `osc_cwd` 变更，供应用层同步 `PaneRemoteState.remote_cwd`。
@@ -393,6 +433,7 @@ impl Terminal {
             lx_agent_state: None,
             lx_agent_state_update: None,
             lx_open_workspace_update: None,
+            lx_open_preview_update: None,
             osc_cwd: None,
             osc_cwd_update: None,
         }
@@ -406,6 +447,7 @@ impl Terminal {
         self.clear_watcher.lx_cwd_update = None;
         self.clear_watcher.lx_agent_state_update = None;
         self.clear_watcher.lx_open_workspace_update = None;
+        self.clear_watcher.lx_open_preview_update = None;
         self.clear_watcher.osc_cwd_update = None;
         self.clear_parser.advance(&mut self.clear_watcher, bytes);
         let erase_display = self.clear_watcher.erase_display;
@@ -414,6 +456,7 @@ impl Terminal {
         let lx_cwd_update = self.clear_watcher.lx_cwd_update.take();
         let lx_agent_state_update = self.clear_watcher.lx_agent_state_update.take();
         let lx_open_workspace_update = self.clear_watcher.lx_open_workspace_update.take();
+        let lx_open_preview_update = self.clear_watcher.lx_open_preview_update.take();
         let osc_cwd_update = self.clear_watcher.osc_cwd_update.take();
 
         self.parser.advance(&mut self.term, bytes);
@@ -430,6 +473,9 @@ impl Terminal {
         }
         if let Some(open_ws) = lx_open_workspace_update {
             self.lx_open_workspace_update = Some(open_ws);
+        }
+        if let Some(open_preview) = lx_open_preview_update {
+            self.lx_open_preview_update = Some(open_preview);
         }
         let had_lx_agent_state = self.lx_agent_state.is_some();
         let had_lx_agent_state_update = lx_agent_state_update.is_some();
@@ -564,6 +610,16 @@ impl Terminal {
     /// 清空尚未消费的 `lx-open-workspace` 挂起路径。
     pub fn clear_lx_open_workspace(&mut self) {
         self.lx_open_workspace_update = None;
+    }
+
+    /// 取出最近一次 `feed` 捕获到的 `OSC 777;lx-open-preview` 跳转目标。
+    pub fn take_lx_open_preview_update(&mut self) -> Option<(Option<u32>, Option<String>)> {
+        self.lx_open_preview_update.take()
+    }
+
+    /// 清空尚未消费的 `lx-open-preview` 挂起目标。
+    pub fn clear_lx_open_preview(&mut self) {
+        self.lx_open_preview_update = None;
     }
 
     /// 终端经 `OSC 7` / `OSC 9;9` 上报的最新工作目录（统一 `/` 分隔）。

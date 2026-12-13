@@ -53,6 +53,13 @@ fn verb_style(status: &str) -> ratatui::style::Style {
 
 /// `Turing [explorer] · title`（shell 汇报渲染为 `shell · <command>`；无昵称时回退 `explorer · title`）。
 fn agent_line(report: &SubagentReportView) -> String {
+    if report.background_kind() == crate::chat::background_result::BackgroundResultKind::Preview {
+        return if report.title.is_empty() {
+            "preview".to_string()
+        } else {
+            format!("preview{}{}", text::agent::SPAWN_ROLE_SEP, report.title)
+        };
+    }
     if report.background_kind() == crate::chat::background_result::BackgroundResultKind::Shell {
         return if report.title.is_empty() {
             "shell".to_string()
@@ -199,14 +206,15 @@ fn header_segments(report: &SubagentReportView, width: u16) -> Vec<Segment> {
         crate::chat::background_result::BackgroundResultKind::Shell => {
             text::agent::VERB_TOOL_SHELL_REPORT
         }
+        crate::chat::background_result::BackgroundResultKind::Preview => {
+            text::agent::VERB_TOOL_PREVIEW_REPORT
+        }
         _ => text::agent::VERB_TOOL_SUBAGENT_REPORT,
     };
+    let title_style = verb_style(&report.status);
     let mut header = vec![
-        Segment::new(
-            mark.segment(StepKind::Report, 0, false),
-            mark.style(StepKind::Report, false),
-        ),
-        Segment::new(format!("{verb} "), verb_style(&report.status)),
+        Segment::new(mark.segment(StepKind::Report, 0, false), title_style),
+        Segment::new(format!("{verb} "), title_style),
     ];
     let status = format!("{}{}", text::LX_CHAT_TOOL_STATUS_SEP, report.status);
     let status_segment = Segment::new(status, style::agent_step_detail());

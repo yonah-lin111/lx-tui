@@ -243,6 +243,23 @@ pub enum Effect {
         call_id: String,
         answers: crate::chat::tools::AskAnswers,
     },
+    /// 提交右侧 Preview 轮次作答；事件层原子锁库并唤醒挂起的 agent_loop。
+    SubmitPreview {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+        call_id: String,
+        submission: crate::chat::tools::preview::PreviewSubmission,
+    },
+    /// 取消右侧 Preview 挂起轮次；事件层标取消并唤醒 `HostError::Cancelled`。
+    CancelPreview {
+        pane: crate::tiling::PaneId,
+        call_id: String,
+    },
+    /// 按需从数据库加载指定 `lx` 会话的 Preview 历史。
+    LoadPreview {
+        pane: crate::tiling::PaneId,
+        session_id: String,
+    },
     /// 持久化会话沙箱模式覆盖（`None` = 跟随全局默认）；已有消息且模式变化时记录切换时间线。
     PersistSandboxMode {
         workspace: PathBuf,
