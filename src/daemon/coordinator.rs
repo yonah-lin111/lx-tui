@@ -566,6 +566,30 @@ impl SessionCoordinator {
         Some(rx)
     }
 
+    /// 非阻塞广播 Preview 发布事件：只推送到 SSE 总线通知客户端，不挂起 `pending_attentions`，
+    /// 避免运行中会话误报 `NeedsInput` 或在轮次结算后产生 404 回执路径。
+    pub fn publish_preview_event(
+        &self,
+        session_id: &str,
+        request_id: String,
+        prompt: AttentionPrompt,
+    ) {
+        let st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(run) = st.active.get(session_id) else {
+            return;
+        };
+        let workspace = run.live.workspace.clone();
+        let title = run.live.title.clone();
+        drop(st);
+        self.inner.bus.publish(DaemonEvent::AttentionRaised {
+            session_id: session_id.to_string(),
+            workspace,
+            title,
+            request_id,
+            prompt,
+        });
+    }
+
     /// 全对等原子仲裁：仅第一个到达的客户端生效，后续重复提交幂等返回 `AlreadyResolved`。
     pub fn resolve_attention(
         &self,

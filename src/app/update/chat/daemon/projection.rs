@@ -98,7 +98,10 @@ pub(super) fn project_attention_to_pane(
             if let Ok(payload) =
                 serde_json::from_str::<crate::chat::tools::preview::PreviewPayload>(payload_json)
             {
-                target.lx.preview.session_id = Some(session_id.to_string());
+                if target.lx.preview.session_id.as_deref() != Some(session_id) {
+                    target.lx.preview.clear();
+                    target.lx.preview.session_id = Some(session_id.to_string());
+                }
                 target
                     .lx
                     .preview

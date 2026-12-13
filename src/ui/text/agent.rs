@@ -606,6 +606,7 @@ pub const VERB_TOOL_CANCEL_AGENT_INPUT: &str = "Cancel agent input";
 /// 子 agent 主动汇报块的标题（工具卡片格式）。
 pub const VERB_TOOL_SUBAGENT_REPORT: &str = "Subagent report";
 pub const VERB_TOOL_SHELL_REPORT: &str = "Shell report";
+pub const VERB_TOOL_PREVIEW: &str = "Preview";
 pub const VERB_TOOL_PREVIEW_REPORT: &str = "Preview report";
 pub const CTRL_B_BACKGROUND_HINT: &str = "ctrl+b background";
 /// 委派卡片：角色与任务首行之间的分隔。

@@ -46,8 +46,8 @@ fn parses_valid_grill_me_round_and_formats_submission() {
             },
         ],
     };
-    let text = format_for_model(&sub);
-    assert!(text.contains("Preview round 1 (grill_me) submitted and locked read-only:"));
+    let text = format_wakeup_report(&sub);
+    assert!(text.contains("<preview-result round=\"1\" format=\"grill_me\" status=\"submitted\">"));
     assert!(text.contains("- Q1 [accepted recommended]: Persist in SQLite"));
     assert!(text.contains("- Q2: Badge only, plus clickable tool card"));
 }
@@ -74,4 +74,46 @@ fn rejects_unknown_format_duplicate_ids_and_unknown_fields() {
     }"#;
     let err = parse_arguments(extra).expect_err("unknown field");
     assert!(err.message.contains("unknown field"));
+}
+
+#[test]
+fn format_report_for_ui_renders_numbered_titles_and_indented_multiline_answers() {
+    let qs = vec![
+        GrillMeQuestion {
+            id: "Q1".to_string(),
+            title: "Storage Engine".to_string(),
+            body: "Choose DB".to_string(),
+            recommended: "SQLite".to_string(),
+            example: None,
+            options: Vec::new(),
+        },
+        GrillMeQuestion {
+            id: "Q2".to_string(),
+            title: "Rewind Policy".to_string(),
+            body: "How to handle rewind".to_string(),
+            recommended: "Unlock".to_string(),
+            example: None,
+            options: Vec::new(),
+        },
+    ];
+    let sub = PreviewSubmission {
+        format: FORMAT_GRILL_ME.to_string(),
+        round_index: 1,
+        answers: vec![
+            GrillMeAnswer {
+                id: "Q1".to_string(),
+                accepted_recommended: true,
+                answer: "SQLite".to_string(),
+            },
+            GrillMeAnswer {
+                id: "Q2".to_string(),
+                accepted_recommended: false,
+                answer: "Line one\nLine two".to_string(),
+            },
+        ],
+    };
+    let ui = format_report_for_ui(&sub, Some(&qs));
+    assert!(!ui.contains("submitted and locked read-only"));
+    assert!(ui.contains("1. **Storage Engine**\n   ✓ SQLite *(Recommended)*"));
+    assert!(ui.contains("2. **Rewind Policy**\n   ✓ Line one\n     Line two"));
 }

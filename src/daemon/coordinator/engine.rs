@@ -431,6 +431,7 @@ async fn handle_start_turn(
     {
         if let Some(db) = persistence.database() {
             let _ = db.attach_preview_report_to_message(&user_msg_id, report_json);
+            let _ = db.bind_preview_submit_message(&bound_sid, &user_msg_id);
         }
         if let Some(p) = state.pane_mut_anywhere(pane)
             && let Some(msg) =
@@ -720,31 +721,36 @@ fn handle_engine_event(
                     .to_string();
                 let payload_json =
                     serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
-                let round_index = persistence
-                    .database()
-                    .and_then(|db| {
-                        db.insert_preview_pending(
-                            &target_sid,
-                            &call_id,
-                            payload.format_name(),
-                            payload.title(),
-                            &payload_json,
-                        )
-                        .ok()
-                    })
-                    .map(|rec| rec.round_index)
-                    .unwrap_or(1);
+                let round_index = match persistence.database() {
+                    Some(db) => match db.insert_preview_pending(
+                        &target_sid,
+                        &call_id,
+                        payload.format_name(),
+                        payload.title(),
+                        &payload_json,
+                    ) {
+                        Ok(rec) => rec.round_index,
+                        Err(err) => {
+                            tracing::warn!(%err, session = %target_sid, call_id, "daemon insert_preview_pending failed");
+                            let _ = reply.send(Err(crate::chat::agent_loop::HostError::Failed {
+                                code: format!("preview_persist_failed: {err}"),
+                            }));
+                            return;
+                        }
+                    },
+                    None => 1,
+                };
                 let prompt = AttentionPrompt::Preview {
                     round_index,
                     payload_json,
                 };
-                // 非阻塞发布：广播到客户端（右侧 Preview 亮起 ? 并加载题卡），同时立即返回发布回执，
-                // 让主 Agent 先结束本轮，等待用户提交后通过 `<preview-result>` 汇报自动唤醒。
+                // 非阻塞发布：仅经事件总线广播给客户端（不挂 `pending_attentions`，不误报 `NeedsInput`），
+                // 同时立即返回发布回执，让主 Agent 先结束本轮，等待用户提交后通过 `<preview-result>` 汇报自动唤醒。
                 let format_name = payload.format_name().to_string();
                 let question_count = match &payload {
                     crate::chat::tools::preview::PreviewPayload::GrillMe(r) => r.questions.len(),
                 };
-                let _ = coordinator.raise_attention(&target_sid, call_id, prompt);
+                coordinator.publish_preview_event(&target_sid, call_id, prompt);
                 let _ = reply.send(Ok(crate::chat::tools::preview::PreviewPublished {
                     format: format_name,
                     round_index,

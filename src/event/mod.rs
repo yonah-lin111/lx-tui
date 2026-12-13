@@ -384,6 +384,7 @@ async fn run_loop(
             &sender,
         );
         dirty |= daemon_bridge.pump_effects(state, persistence, &sender);
+        dirty |= chat::preview::sync_active_pane(state, persistence);
         dirty |= chat::guard_begin_turns(state, &mut chat_streams, persistence);
         dirty |= chat::connect::apply_effects(state, &connect_tasks, &sender);
         dirty |= inventory::apply_mcp_effects(state, persistence, &mut mcp_statuses);

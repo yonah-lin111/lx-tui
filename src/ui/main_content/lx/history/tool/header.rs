@@ -85,6 +85,7 @@ pub(in crate::ui::main_content::lx::history) fn verb_label(call: &ToolCallView) 
             "write_stdin" => write_stdin_fallback_verb(&call.arguments_json).to_string(),
             "update_plan" => a::VERB_UPDATE_PLAN.to_string(),
             "ask" => a::VERB_TOOL_ASK.to_string(),
+            "preview" => a::VERB_TOOL_PREVIEW.to_string(),
             "web_search" => a::VERB_TOOL_WEB_SEARCH.to_string(),
             "change_directory" => a::VERB_CHANGE_DIR.to_string(),
             "spawn_agent" | "send_input" | "interrupt_agent" | "resume_agent" | "wait_agent"

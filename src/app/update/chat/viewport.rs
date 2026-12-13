@@ -428,6 +428,15 @@ pub fn toggle_lx_card(state: &mut AppState, pane: PaneId, target: CardTarget) ->
         CardTarget::OpenExternalAgent { agent_id } => {
             super::hybrid::open_external_page(state, pane, &agent_id)
         }
+        CardTarget::OpenPreview {
+            round_index,
+            call_id,
+        } => crate::app::update::preview::open_round_in_panel(
+            state,
+            pane,
+            round_index,
+            call_id.as_deref(),
+        ),
         CardTarget::UserMessage { message_id } => {
             let exists = state.pane_anywhere(pane).is_some_and(|target| {
                 target

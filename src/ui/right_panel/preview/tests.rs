@@ -159,12 +159,14 @@ fn terminal_hosted_lx_native_pane_renders_preview_rounds_instead_of_empty_state(
 }
 
 #[test]
-fn tab_switch_keeps_constant_layout_height_shows_active_and_scrolls_into_viewport() {
+fn thin_top_left_border_top_right_badges_wrapped_round_title_and_blank_gap() {
     let mut state = AppState::demo();
     state.right_tab = RightTab::Preview;
     state.set_focus(FocusedContainer::Preview);
+    let long_title =
+        "Long Round Title That Must Wrap Completely Without Being Truncated In Narrow Panel";
     let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
-        title: "Scroll Test".to_string(),
+        title: long_title.to_string(),
         questions: vec![
             GrillMeQuestion {
                 id: "Q1".to_string(),
@@ -187,32 +189,118 @@ fn tab_switch_keeps_constant_layout_height_shows_active_and_scrolls_into_viewpor
     {
         let pane = state.active_pane_mut().unwrap();
         pane.view = PaneView::Lx;
-        pane.lx.chat.session_id = Some("ses_scroll".to_string());
+        pane.lx.chat.session_id = Some("ses_layout".to_string());
         pane.lx
             .preview
-            .push_pending("call-scroll".to_string(), 1, payload);
+            .push_pending("call-layout".to_string(), 1, payload);
     }
+    // 勾选 Q1 后，Q1 应显示右上角 `● ✓`（聚焦且已答），Q2 显示 `○`（未答且未聚焦）。
+    assert!(crate::app::update::preview::select_option_slot(
+        &mut state, 0, 1
+    ));
 
-    // 高度恒定断言：切焦前后总行数严格相等（绝不因焦点变化变形）。
-    let built_q1 = build_lines(&state.active_pane().unwrap().lx.preview.rounds, 48);
-    assert!(crate::app::update::preview::step_question(&mut state, 1));
-    let built_q2 = build_lines(&state.active_pane().unwrap().lx.preview.rounds, 48);
-    assert_eq!(built_q1.lines.len(), built_q2.lines.len());
-
-    // 窄高度触发滚动条时，聚焦 Q2 必须自动滚入视口并显示 ACTIVE 标识。
-    let short_area = Rect::new(0, 0, 50, 14);
-    let (buf, _) = render_preview(&state, short_area);
-    let rendered: String = (0..short_area.height)
+    let area = Rect::new(0, 0, 42, 34);
+    let (buf, _) = render_preview(&state, area);
+    let rows: Vec<String> = (0..area.height)
         .map(|y| {
-            (0..short_area.width)
+            (0..area.width)
                 .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect();
+    let rendered = rows.join("\n");
+
+    // 1. 顶部 Round 标题完整换行，不得被截断
+    assert!(
+        rendered.contains("Narrow Panel"),
+        "Round 标题末尾必须完整换行可见: {rendered}"
+    );
+    // 2. 问题 item 顶部 `▂` 边框：激活题使用非青色暖琥珀橙 (Indexed(173))，非激活题暗灰
+    let top_bar_indices: Vec<usize> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.contains("▂▂"))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(top_bar_indices.len(), 2, "两道题各应有一条顶部 ▂ 边框");
+    assert!(!rendered.contains('┃'), "不得再使用粗竖条边框");
+    let q1_bar_y = top_bar_indices[0] as u16;
+    assert_eq!(
+        buf[(4, q1_bar_y)].fg,
+        ratatui::style::Color::Indexed(173),
+        "激活题顶部 ▂ 边框必须使用暖琥珀橙高亮而非青色"
+    );
+    // 3. Question N 独占首行且右上角仅显示单个 [✓]/[○]（无 [●]/[ ]），title 位于下一行
+    let q1_idx = rows
+        .iter()
+        .position(|r| r.contains("Question 1") && r.contains("[✓]") && !r.contains("[●]"))
+        .expect("Question 1 row with single [✓] badge");
+    assert_eq!(top_bar_indices[0] + 1, q1_idx, "Q1 顶边 ▂ 应紧贴首行上方");
+    assert!(
+        rows[q1_idx + 1].contains("First question"),
+        "title 必须位于 Question 1 的下一行: next={:?}",
+        rows[q1_idx + 1]
+    );
+    let q2_idx = rows
+        .iter()
+        .position(|r| r.contains("Question 2") && r.contains("[○]") && !r.contains("[ ]"))
+        .expect("Question 2 row with single [○] badge");
+    assert_eq!(top_bar_indices[1] + 1, q2_idx, "Q2 顶边 ▂ 应紧贴首行上方");
+    assert!(
+        rows[q2_idx + 1].contains("Second question"),
+        "title 必须位于 Question 2 的下一行: next={:?}",
+        rows[q2_idx + 1]
+    );
+    // 4. 新结构标签：Recommended: / Answer:，无 → 箭头
+    assert!(rendered.contains("Recommended:"));
+    assert!(rendered.contains("Answer:"));
+    assert!(!rendered.contains("→ Recommended"));
+    // 5. Round 第一个 item（Q1 顶边）顶部不隔空行，Q2 顶边之前必须空一行
+    assert!(
+        !rows[top_bar_indices[0] - 1].trim().is_empty(),
+        "Round 第一个 item 顶部不得隔空行: prev={:?}",
+        rows[top_bar_indices[0] - 1]
+    );
+    assert!(
+        rows[top_bar_indices[1] - 1].trim().is_empty(),
+        "相邻问题 item 之间必须空一行: prev={:?}",
+        rows[top_bar_indices[1] - 1]
+    );
+    // 6. 双击选词与三击选行文本提取
+    let title_screen_y = (q1_idx + 1) as u16;
+    let cell = content_cell(area, &state, 5, title_screen_y).expect("title cell");
+    let word_range = unit_cell_range(
+        area,
+        &state,
+        cell,
+        crate::app::selection::SelectionUnit::Word,
+    );
+    assert_eq!(selected_text(area, &state, word_range), "First");
+    let line_range = unit_cell_range(
+        area,
+        &state,
+        cell,
+        crate::app::selection::SelectionUnit::Line,
+    );
+    assert_eq!(selected_text(area, &state, line_range), "First question");
+    // 7. 展开有效 Round 时底部仅显示 Accept All + Submit Round（无 Cancel、无快捷键提示）；折叠后隐藏
+    assert!(rendered.contains(text::PREVIEW_BTN_SUBMIT));
+    assert!(!rendered.contains("Cancel"));
+    assert!(!rendered.contains("Ctrl+Enter"));
+    assert!(crate::app::update::preview::toggle_round_collapsed(
+        &mut state, 0
+    ));
+    let (collapsed_buf, _) = render_preview(&state, area);
+    let collapsed_rendered: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| collapsed_buf[(x, y)].symbol())
                 .collect::<String>()
         })
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(rendered.contains("ACTIVE"), "聚焦题必须显示 ACTIVE 标识");
     assert!(
-        rendered.contains("Second question"),
-        "Tab 跳到 Q2 后视口必须自动滚入 Q2: {rendered}"
+        !collapsed_rendered.contains(text::PREVIEW_BTN_SUBMIT),
+        "有效 Round 折叠后不得显示底部操作按钮: {collapsed_rendered}"
     );
 }

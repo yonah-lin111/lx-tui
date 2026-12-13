@@ -271,5 +271,42 @@ pub(super) fn sync_open_workspace_osc(state: &mut AppState) {
     }
 }
 
+/// 计算需要发送的 `OSC 777;lx-open-preview` 序列（纯函数便于单测）。
+pub(super) fn next_open_preview_osc_sequence(
+    round_index: Option<u32>,
+    call_id: Option<&str>,
+) -> Option<String> {
+    let round_part = round_index.map(|r| r.to_string()).unwrap_or_default();
+    let call_part = call_id
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 128
+                && !s
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace() || c == '|')
+        })
+        .unwrap_or("");
+    if round_part.is_empty() && call_part.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "\x1b]777;lx-open-preview;{round_part}|{call_part}\x07"
+    ))
+}
+
+/// 将嵌套 `lxc` 触发的 Preview 跳转目标经 `OSC 777;lx-open-preview` 发往外层 `lx-tui`。
+pub(super) fn sync_open_preview_osc(state: &mut AppState) {
+    let Some((round_index, call_id)) = state.pending_open_preview_osc.take() else {
+        return;
+    };
+    if !state.nested_in_tui {
+        return;
+    }
+    if let Some(seq) = next_open_preview_osc_sequence(round_index, call_id.as_deref()) {
+        write_osc(seq.as_bytes());
+    }
+}
+
 #[cfg(test)]
 mod tests;

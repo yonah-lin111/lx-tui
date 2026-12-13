@@ -510,6 +510,18 @@ impl super::Builder<'_> {
                     clickable: true,
                 });
             }
+            if let Some((offset, round_index, call_id)) = tool::preview_links(call, self.width) {
+                self.snapshot.cards.push(CardRegion {
+                    kind: CardKind::PreviewLink {
+                        round_index,
+                        call_id: Some(call_id),
+                    },
+                    card_start: block_start.saturating_add(offset),
+                    card_rows: 1,
+                    card_cols: CardCols::Full,
+                    clickable: true,
+                });
+            }
             self.tool_cards(
                 message,
                 call,

@@ -466,6 +466,22 @@ impl Builder<'_> {
             );
             let block_rows = block.rows;
             let mut report_cols = metrics.cols;
+            // Preview 汇报的 `├─ preview · Round N ...` 行整行登记跳转目标（同 subagent/external 交互），
+            // 位于整块折叠命中之前，点击该行直接打开右侧 Preview 并展开对应轮次。
+            if let Some(round_index) = report.preview_round_index()
+                && block_rows >= 2
+            {
+                self.snapshot.cards.push(CardRegion {
+                    kind: CardKind::PreviewLink {
+                        round_index: Some(round_index),
+                        call_id: None,
+                    },
+                    card_start: start.saturating_add(1),
+                    card_rows: 1,
+                    card_cols: CardCols::Full,
+                    clickable: true,
+                });
+            }
             // 提示行单独登记在整块之前：命中查找取第一条，先命中「再展开一批」。
             if let Some(offset) = metrics.hint_row {
                 self.snapshot.cards.push(CardRegion {

@@ -486,6 +486,9 @@ pub(crate) fn handle_mouse_drag(
         && state
             .lx_selection
             .is_none_or(|selection| !selection.is_dragging())
+        && state
+            .preview_selection
+            .is_none_or(|selection| !selection.is_dragging())
         && state.lx_input_drag.is_none()
         && !state.todo_input_drag
         && state.ask_input_drag.is_none()
@@ -562,6 +565,40 @@ pub(crate) fn handle_mouse_drag(
         {
             let (visual_row, col) = geom.cell(mouse.column, mouse.row);
             update::drag_lx_input_selection(state, pane, visual_row, col);
+            *dirty = true;
+        }
+        return;
+    }
+    // Preview 内容区文本选区拖拽：按当前选区粒度扩展选区，一旦拖出非空范围则取消待定单击勾选。
+    if let Some(selection) = state.preview_selection
+        && selection.is_dragging()
+    {
+        if state.overlay.is_some()
+            || (!view.compact && state.prompt_collapsed)
+            || state.right_tab != crate::app::state::RightTab::Preview
+        {
+            state.preview_selection = None;
+            state.preview_press_hit = None;
+            return;
+        }
+        if let Some(cell) = ui::right_panel::preview::content_cell_clamped(
+            view.right_panel,
+            state,
+            mouse.column,
+            mouse.row,
+        ) {
+            let (start, end) = ui::right_panel::preview::unit_cell_range(
+                view.right_panel,
+                state,
+                cell,
+                selection.unit(),
+            );
+            if let Some(sel) = state.preview_selection.as_mut() {
+                sel.drag_range(start, end);
+                if sel.range().is_some() {
+                    state.preview_press_hit = None;
+                }
+            }
             *dirty = true;
         }
         return;
@@ -669,6 +706,7 @@ pub(crate) fn handle_mouse_up_left(
     // 卡片正文的「按下可能是一次点击」标记只服务本次释放：任何提前返回的路径
     // （滚动条拖拽、浮层、其它窗格）都必须丢弃它，绝不能让它在下一次松开时误折叠。
     let card_press = state.lx_card_press.take();
+    let preview_press_hit = state.preview_press_hit.take();
     if state.referenced_search_scroll_drag.take().is_some() {
         *dirty = true;
         return;
@@ -891,6 +929,9 @@ pub(crate) fn handle_mouse_up_left(
         && state
             .lx_selection
             .is_none_or(|selection| !selection.is_dragging())
+        && state
+            .preview_selection
+            .is_none_or(|selection| !selection.is_dragging())
         && let Some((pane, inner)) = pane_at(state, rects, mouse.column, mouse.row)
         && forward_pane_mouse_event(state, sessions, pane, inner, mouse)
     {
@@ -932,6 +973,32 @@ pub(crate) fn handle_mouse_up_left(
             editor.clear_text_selection();
         }
         *dirty = true;
+        return;
+    }
+    // Preview 内容区选区松开：非空选区保留高亮供 Cmd/Ctrl+C 复制；空选区则执行待定单击（聚焦/勾选）。
+    if let Some(mut selection) = state.preview_selection
+        && selection.is_dragging()
+    {
+        if selection.range().is_some() {
+            selection.finish();
+            state.preview_selection = Some(selection);
+            *dirty = true;
+            return;
+        }
+        state.preview_selection = None;
+        if let Some(hit) = preview_press_hit {
+            use ui::right_panel::preview::PreviewHit;
+            let changed = match hit {
+                PreviewHit::FocusQuestion(idx) => update::preview::focus_question(state, idx),
+                PreviewHit::SelectOption(q_idx, opt_idx) => {
+                    update::preview::select_option_slot(state, q_idx, opt_idx)
+                }
+                _ => false,
+            };
+            if changed {
+                *dirty = true;
+            }
+        }
         return;
     }
     // lx 输入框选区松开：对齐 prompt / lx 主内容区，非空选区保留高亮供 Ctrl/Cmd+C 复制。

@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS agent_preview_item (
     status            TEXT    NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'submitted', 'cancelled')),
     created_at_ms     INTEGER NOT NULL,
-    submitted_at_ms   INTEGER
+    submitted_at_ms   INTEGER,
+    submit_message_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_agent_preview_session_order
@@ -30,6 +31,19 @@ impl Database {
         transaction.execute_batch(SCHEMA_V51_PREVIEW)?;
         ensure_no_foreign_key_violation(&transaction)?;
         transaction.pragma_update(None, "user_version", 51)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// 幂等补齐 `agent_preview_item.submit_message_id`（不推进 `SCHEMA_VERSION`，兼容已有 v51 库）。
+    pub(super) fn ensure_preview_submit_message_column(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        if !super::column_exists(&transaction, "agent_preview_item", "submit_message_id")? {
+            transaction.execute_batch(
+                "ALTER TABLE agent_preview_item ADD COLUMN submit_message_id TEXT;",
+            )?;
+            ensure_no_foreign_key_violation(&transaction)?;
+        }
         transaction.commit()?;
         Ok(())
     }

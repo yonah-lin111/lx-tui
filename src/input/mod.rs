@@ -41,20 +41,11 @@ pub enum Routed {
     Pane(Vec<u8>),
 }
 
-/// 右侧 Preview 面板按键。
+/// 右侧 Preview 自定义输入框按键（保留文本编辑快捷键与回车换行，无面板级快捷键）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewKey {
-    Char(char),
-    Backspace,
-    Tab,
-    BackTab,
-    Up,
-    Down,
-    Enter,
-    AcceptRec,
-    AcceptAll,
-    Submit,
-    Cancel,
+    Edit(OverlayKey),
+    Newline,
 }
 
 /// todo 面板按键：**按键原样**，不做语义解释。
@@ -300,22 +291,14 @@ pub fn route_for_pane(
 }
 
 fn preview_key(key: KeyEvent) -> Option<PreviewKey> {
-    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-    let alt = key.modifiers.contains(KeyModifiers::ALT);
-    match key.code {
-        KeyCode::Char('y' | 'Y') if ctrl && !alt => Some(PreviewKey::AcceptRec),
-        KeyCode::Char('a' | 'A') if ctrl && !alt => Some(PreviewKey::AcceptAll),
-        KeyCode::Enter if ctrl => Some(PreviewKey::Submit),
-        KeyCode::Enter if key.modifiers.is_empty() => Some(PreviewKey::Enter),
-        KeyCode::Esc => Some(PreviewKey::Cancel),
-        KeyCode::Tab => Some(PreviewKey::Tab),
-        KeyCode::BackTab => Some(PreviewKey::BackTab),
-        KeyCode::Up => Some(PreviewKey::Up),
-        KeyCode::Down => Some(PreviewKey::Down),
-        KeyCode::Backspace => Some(PreviewKey::Backspace),
-        KeyCode::Char(ch) if !ctrl && !alt => Some(PreviewKey::Char(ch)),
-        _ => None,
+    if matches!(key.code, KeyCode::Enter)
+        && !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+    {
+        return Some(PreviewKey::Newline);
     }
+    overlay_text_edit_key(key).map(PreviewKey::Edit)
 }
 
 /// lx 页输入键映射：Shift+Enter 换行、单行编辑键、md 面板键；其余（含 Enter）吞掉。

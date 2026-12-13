@@ -80,7 +80,7 @@ impl Database {
         title: &str,
         payload_json: &str,
     ) -> Result<PreviewItemRecord> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_transaction()?;
         if let Some(existing) = tx
             .query_row(
                 "SELECT id, session_id, call_id, format, round_index, title, payload_json,
@@ -96,6 +96,14 @@ impl Database {
             return Ok(existing);
         }
 
+        let created_at = now_ms();
+        // 新轮次发布时，将同会话此前所有未作答的 `pending` 轮次原子作废为 `cancelled`。
+        tx.execute(
+            "UPDATE agent_preview_item
+             SET status = 'cancelled', submitted_at_ms = COALESCE(submitted_at_ms, ?1)
+             WHERE session_id = ?2 AND status = 'pending'",
+            params![created_at, session_id],
+        )?;
         let next_round: i64 = tx
             .query_row(
                 "SELECT COALESCE(MAX(round_index), 0) + 1
@@ -105,7 +113,6 @@ impl Database {
                 |row| row.get::<_, i64>(0),
             )?
             .max(1);
-        let created_at = now_ms();
         tx.execute(
             "INSERT INTO agent_preview_item
                 (session_id, call_id, format, round_index, title, payload_json, status, created_at_ms)
@@ -139,7 +146,7 @@ impl Database {
 
     /// 原子提交并永久锁定只读（仅允许 `pending -> submitted`）；重复提交返回 `PreviewAlreadyLocked`。
     pub fn lock_preview_submitted(&self, call_id: &str, answers_json: &str) -> Result<i64> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_transaction()?;
         let submitted_at = now_ms();
         let changed = tx.execute(
             "UPDATE agent_preview_item
@@ -156,7 +163,7 @@ impl Database {
 
     /// 将挂起中的 Preview 轮次标记为 `cancelled`（只读）。
     pub fn mark_preview_cancelled(&self, call_id: &str) -> Result<bool> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_transaction()?;
         let changed = tx.execute(
             "UPDATE agent_preview_item
              SET status = 'cancelled', submitted_at_ms = COALESCE(submitted_at_ms, ?1)
@@ -186,7 +193,7 @@ impl Database {
 
     /// 启动恢复：把进程异常退出遗留的所有 `pending` Preview 批量转为 `cancelled`。
     pub fn recover_stale_preview_items(&self) -> Result<usize> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.write_transaction()?;
         let changed = tx.execute(
             "UPDATE agent_preview_item
              SET status = 'cancelled', submitted_at_ms = COALESCE(submitted_at_ms, ?1)
@@ -209,6 +216,59 @@ impl Database {
         )?;
         Ok(())
     }
+
+    /// 将提交唤醒用户消息的 `external_id` 绑定到该会话最新一条未绑定的 `submitted` Preview，
+    /// 供 `/rewind` 精确判断“仅提交轮次被撤回”并解锁回 `pending`。
+    pub fn bind_preview_submit_message(&self, session_id: &str, message_id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE agent_preview_item
+             SET submit_message_id = ?1
+             WHERE id = (
+                 SELECT id FROM agent_preview_item
+                 WHERE session_id = ?2 AND status = 'submitted' AND submit_message_id IS NULL
+                 ORDER BY id DESC LIMIT 1
+             )",
+            params![message_id, session_id],
+        )?;
+        Ok(())
+    }
+}
+
+/// 在 `/rewind` 事务中同步清理/解锁 `agent_preview_item`：
+/// 1. 发布轮次对应的 `agent_tool_call` 已被级联删除 → 删除该 Preview 轮次；
+/// 2. 发布轮次存活、但提交唤醒消息已被删除 → 从 `submitted` 解锁回 `pending`（保留 `answers_json` 供预填草稿）。
+pub(crate) fn reconcile_preview_on_rewind(
+    tx: &rusqlite::Transaction<'_>,
+    session_id: &str,
+) -> Result<()> {
+    tx.execute(
+        "DELETE FROM agent_preview_item
+         WHERE session_id = ?1
+           AND NOT EXISTS (
+               SELECT 1 FROM agent_tool_call tc
+               WHERE tc.session_id = ?1 AND tc.call_id = agent_preview_item.call_id
+           )",
+        params![session_id],
+    )?;
+    tx.execute(
+        "UPDATE agent_preview_item
+         SET status = 'pending',
+             submitted_at_ms = NULL,
+             submit_message_id = NULL
+         WHERE session_id = ?1
+           AND status = 'submitted'
+           AND (
+               (submit_message_id IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM agent_message m
+                   WHERE m.session_id = ?1 AND m.external_id = agent_preview_item.submit_message_id
+               ))
+               OR (submit_message_id IS NULL AND submitted_at_ms IS NOT NULL AND submitted_at_ms > COALESCE(
+                   (SELECT MAX(created_at_ms) FROM agent_message WHERE session_id = ?1), 0
+               ))
+           )",
+        params![session_id],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

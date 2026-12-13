@@ -211,12 +211,10 @@ fn header_segments(report: &SubagentReportView, width: u16) -> Vec<Segment> {
         }
         _ => text::agent::VERB_TOOL_SUBAGENT_REPORT,
     };
+    let title_style = verb_style(&report.status);
     let mut header = vec![
-        Segment::new(
-            mark.segment(StepKind::Report, 0, false),
-            mark.style(StepKind::Report, false),
-        ),
-        Segment::new(format!("{verb} "), verb_style(&report.status)),
+        Segment::new(mark.segment(StepKind::Report, 0, false), title_style),
+        Segment::new(format!("{verb} "), title_style),
     ];
     let status = format!("{}{}", text::LX_CHAT_TOOL_STATUS_SEP, report.status);
     let status_segment = Segment::new(status, style::agent_step_detail());

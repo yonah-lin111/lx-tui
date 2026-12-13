@@ -355,6 +355,7 @@ impl Database {
             self.migrate_v51_preview_and_global_btw()?;
         }
         self.ensure_cwd_switch_allows_move()?;
+        self.ensure_preview_submit_message_column()?;
         Ok(())
     }
 

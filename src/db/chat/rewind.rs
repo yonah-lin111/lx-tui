@@ -749,6 +749,7 @@ impl Database {
                 &commit.session_id,
                 target_sequence,
             )?;
+            crate::db::preview::reconcile_preview_on_rewind(&transaction, &commit.session_id)?;
         }
         // 删掉最后一轮后会话只剩提示（或什么都没有）：整体移除会话及其提示、快照、
         // mutation、操作日志与进程记录；不保留“只剩 Rewind 提示”的空会话。

@@ -421,49 +421,34 @@ pub(crate) fn handle_key_event(
             }
         }
         Routed::Preview(code) => {
+            use crate::app::actions::OverlayKey;
             use crate::input::PreviewKey;
-            let changed = match code {
-                PreviewKey::Char(ch) => update::preview::insert_char(state, ch),
-                PreviewKey::Backspace => update::preview::backspace(state),
-                PreviewKey::Tab => update::preview::step_question(state, 1),
-                PreviewKey::BackTab => update::preview::step_question(state, -1),
-                PreviewKey::Up => update::preview::step_option(state, -1),
-                PreviewKey::Down => update::preview::step_option(state, 1),
-                PreviewKey::Enter => update::preview::confirm_selected_option(state),
-                PreviewKey::AcceptRec => update::preview::accept_recommended_current(state),
-                PreviewKey::AcceptAll => update::preview::accept_all_recommended(state),
-                PreviewKey::Submit => match update::preview::submit_current_round(state) {
-                    Ok(Some(eff)) => {
-                        state.effects.push(eff);
-                        true
+            if matches!(code, PreviewKey::Edit(OverlayKey::Clear)) {
+                if let Some(range) = state.preview_selection.and_then(|s| s.range()) {
+                    let text = crate::ui::right_panel::preview::selected_text(
+                        view.right_panel,
+                        state,
+                        range,
+                    );
+                    if !text.is_empty() {
+                        copy_with_toast(state, &text, Some(state.prompt.id()));
+                        *dirty = true;
                     }
-                    Ok(None) => false,
-                    Err(msg) => {
-                        let anchor = Some(state.prompt.id());
-                        update::show_toast_at(
-                            state,
-                            anchor,
-                            crate::app::toast::Toast::new(
-                                crate::app::toast::ToastKind::Default,
-                                msg,
-                                anchor,
-                                std::time::Instant::now(),
-                            )
-                            .with_title("Preview"),
-                        );
-                        true
-                    }
-                },
-                PreviewKey::Cancel => {
-                    if let Some(eff) = update::preview::cancel_current_round(state) {
-                        state.effects.push(eff);
-                        true
-                    } else {
-                        false
-                    }
+                    return;
                 }
+                if let Some(text) = update::preview::active_input_selected_text(state) {
+                    copy_with_toast(state, &text, Some(state.prompt.id()));
+                    *dirty = true;
+                }
+                // 无选区时按 Cmd/Ctrl+C 不得误清空用户已输入的自定义回答。
+                return;
+            }
+            let changed = match code {
+                PreviewKey::Edit(key) => update::preview::apply_edit_key(state, key),
+                PreviewKey::Newline => update::preview::insert_newline(state),
             };
             if changed {
+                state.preview_selection = None;
                 *dirty = true;
             }
         }
@@ -550,6 +535,13 @@ pub(crate) fn handle_paste_event(
     if state.docs_focused() {
         paste::handle_docs_paste(state, text);
         *dirty = true;
+        return;
+    }
+    if state.preview_focused() {
+        if update::preview::paste_text(state, &text) {
+            state.preview_selection = None;
+            *dirty = true;
+        }
         return;
     }
     if state.prompt_focused() {

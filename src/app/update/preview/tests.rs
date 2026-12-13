@@ -92,7 +92,11 @@ fn cannot_submit_with_unanswered_questions_and_locks_read_only_after_submit() {
 
     // 硬不变量：锁定后一切编辑/采纳/再次提交均为 No-op。
     assert!(!insert_char(&mut state, 'x'));
-    assert!(!backspace(&mut state));
+    assert!(!apply_edit_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Backspace
+    ));
+    assert!(!paste_text(&mut state, "pasted"));
     assert!(!accept_recommended_current(&mut state));
     assert!(!accept_all_recommended(&mut state));
     assert!(submit_current_round(&mut state).unwrap().is_none());
@@ -103,28 +107,68 @@ fn cannot_submit_with_unanswered_questions_and_locks_read_only_after_submit() {
 }
 
 #[test]
-fn up_down_switches_options_and_tab_switches_questions() {
+fn click_option_slot_and_scroll_update_state_without_tab_jump() {
     let mut state = state_with_pending_preview();
-    // Q1 有 2 个预设项 -> 共 4 个槽位 (0: Rec, 1: SQLite, 2: Memory, 3: Custom)
-    assert!(step_option(&mut state, 1));
-    assert_eq!(
-        state.active_pane().unwrap().lx.preview.rounds[0].drafts[0].selected_option,
-        1
-    );
-    assert!(confirm_selected_option(&mut state));
-    // 选中预设项 1 ("SQLite") 并自动跳到 Q2
+    // 鼠标点击 Q1 预设项 1 ("SQLite")
+    assert!(select_option_slot(&mut state, 0, 1));
     assert_eq!(
         state.active_pane().unwrap().lx.preview.rounds[0].drafts[0].chosen_option,
         Some(1)
     );
     assert_eq!(
         state.active_pane().unwrap().lx.preview.rounds[0].focused_question,
-        1
-    );
-    // Tab 切回 Q1
-    assert!(step_question(&mut state, 1));
-    assert_eq!(
-        state.active_pane().unwrap().lx.preview.rounds[0].focused_question,
         0
     );
+    // 鼠标点击 Q2 聚焦并手动滚动
+    assert!(focus_question(&mut state, 1));
+    assert_eq!(
+        state.active_pane().unwrap().lx.preview.rounds[0].focused_question,
+        1
+    );
+    assert!(scroll_preview(&mut state, 3, 5));
+    assert_eq!(state.active_pane().unwrap().lx.preview.scroll, 3);
+    // 底部过滚被严格钳制在 max_scroll，单次上滚立刻生效
+    assert!(scroll_preview(&mut state, 100, 5));
+    assert_eq!(state.active_pane().unwrap().lx.preview.scroll, 5);
+    assert!(!scroll_preview(&mut state, 3, 5));
+    assert!(scroll_preview(&mut state, -3, 5));
+    assert_eq!(state.active_pane().unwrap().lx.preview.scroll, 2);
+
+    // 多行回车与输入框编辑快捷键
+    assert!(insert_char(&mut state, 'a'));
+    assert!(insert_newline(&mut state));
+    assert!(insert_char(&mut state, 'b'));
+    assert_eq!(
+        state.active_pane().unwrap().lx.preview.rounds[0].drafts[1]
+            .input
+            .text(),
+        "a\nb"
+    );
+    assert!(apply_edit_key(
+        &mut state,
+        crate::app::actions::OverlayKey::Backspace
+    ));
+    assert_eq!(
+        state.active_pane().unwrap().lx.preview.rounds[0].drafts[1]
+            .input
+            .text(),
+        "a\n"
+    );
+}
+
+#[test]
+fn open_round_in_panel_uncollapses_right_panel_switches_tab_and_expands_target_round() {
+    let mut state = state_with_pending_preview();
+    let pane = state.active_tab().layout.focus();
+    state.prompt_collapsed = true;
+    state.right_tab = crate::app::state::RightTab::Prompt;
+    {
+        let p = state.active_pane_mut().unwrap();
+        p.lx.preview.rounds[0].lock_submitted(Vec::new(), 100);
+        assert!(p.lx.preview.rounds[0].collapsed);
+    }
+    assert!(open_round_in_panel(&mut state, pane, Some(1), None));
+    assert!(!state.prompt_collapsed);
+    assert_eq!(state.right_tab, crate::app::state::RightTab::Preview);
+    assert!(!state.active_pane().unwrap().lx.preview.rounds[0].collapsed);
 }

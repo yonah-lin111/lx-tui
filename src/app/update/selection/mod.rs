@@ -332,6 +332,8 @@ pub fn clear_selection(state: &mut AppState) {
     stop_active_selection_drags(state);
     state.selection = None;
     state.lx_selection = None;
+    state.preview_selection = None;
+    state.preview_press_hit = None;
     state.prompt_todo_selection = None;
     state.workspace_history.search.clear_selection();
     if let Some(overlay) = state.overlay.as_mut() {
@@ -477,7 +479,15 @@ pub fn has_visible_selection(state: &AppState) -> bool {
                     return true;
                 }
             }
-            crate::app::state::RightTab::Preview => {}
+            crate::app::state::RightTab::Preview => {
+                if state
+                    .preview_selection
+                    .and_then(|sel| sel.range())
+                    .is_some()
+                {
+                    return true;
+                }
+            }
             crate::app::state::RightTab::Web => {
                 if lx_pane_has_visible_selection(state, state.right_web_id, &state.right_web.lx) {
                     return true;

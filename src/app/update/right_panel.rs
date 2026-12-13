@@ -41,6 +41,9 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
         state.docs_row_click = None;
         state.docs_scroll_drag = None;
         state.docs_search_drag = false;
+    } else if prev == RightTab::Preview {
+        state.preview_selection = None;
+        state.preview_press_hit = None;
     } else if prev == RightTab::Web {
         clear_right_web_transient_state(state);
     }
@@ -62,7 +65,7 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
             if let Some(pane) = state.active_pane()
                 && pane.is_lx_host()
                 && let Some(sid) = pane.effective_lx_session_id()
-                && pane.lx.preview.session_id.as_deref() != Some(sid)
+                && (!pane.lx.preview.loaded || pane.lx.preview.session_id.as_deref() != Some(sid))
             {
                 state
                     .effects

@@ -512,7 +512,9 @@ pub(crate) fn handle_mouse_wheel(
                     crossterm::event::MouseEventKind::ScrollDown => 3,
                     _ => 0,
                 };
-                if delta != 0 && update::preview::scroll_preview(state, delta) {
+                let max_scroll =
+                    crate::ui::right_panel::preview::max_scroll(view.right_panel, state);
+                if delta != 0 && update::preview::scroll_preview(state, delta, max_scroll) {
                     *dirty = true;
                 }
                 return;

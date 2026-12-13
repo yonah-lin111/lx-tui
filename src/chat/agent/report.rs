@@ -113,18 +113,31 @@ impl SubagentReportView {
         }
     }
 
+    /// 若为右侧 Preview 提交汇报，解析其对应的轮次号（`preview_r<N>` → `Some(N)`）。
+    pub fn preview_round_index(&self) -> Option<u32> {
+        self.agent_id
+            .strip_prefix("preview_r")
+            .and_then(|s| s.parse::<u32>().ok())
+    }
+
     /// 构造一条右侧 Preview 提交作答汇报视图（复用 `subagent_report_json` 持久化与折叠卡片渲染）。
     pub fn preview_report(
         round_index: u32,
-        format: &str,
+        round_title: &str,
         answer_count: usize,
         body: String,
         delivered_at_ms: i64,
     ) -> Self {
+        let clean_title = round_title.trim();
+        let title = if clean_title.is_empty() {
+            format!("Round {round_index} · {answer_count} answered")
+        } else {
+            format!("Round {round_index} · {clean_title} · {answer_count} answered")
+        };
         Self {
             agent_id: format!("preview_r{round_index}"),
             nickname: Some("preview".to_string()),
-            title: format!("Round {round_index} ({format}) · {answer_count} answered"),
+            title,
             role: AgentRole::Executor,
             status: "submitted".to_string(),
             files_changed: 0,

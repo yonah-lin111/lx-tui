@@ -4,18 +4,65 @@
 //! 的轮次只允许折叠/展开查阅，严禁二次编辑或重复提交。
 
 use crate::app::effects::Effect;
-use crate::app::state::{AppState, RightTab};
+use crate::app::state::AppState;
 use crate::chat::tools::preview::{
     GrillMeAnswer, MAX_ANSWER_CHARS, PreviewPayload, PreviewSubmission,
 };
-use crate::db::preview::PreviewStatus;
-use crate::tiling::PaneId;
 
-/// 取得当前激活 `lx` 窗格的 `PaneId`；非 `lx` 托管窗格返回 `None`。
-pub fn active_lx_pane_id(state: &AppState) -> Option<PaneId> {
-    let pane_id = state.active_tab().layout.focus();
+/// 返回当前聚焦输入框中已选中的文本（供 `Cmd/Ctrl+C` 优先复制输入框选区）。
+pub fn active_input_selected_text(state: &AppState) -> Option<String> {
     let pane = state.active_pane()?;
-    pane.is_lx_host().then_some(pane_id)
+    if !pane.is_lx_host() {
+        return None;
+    }
+    let round = pane.lx.preview.active_pending()?;
+    if !round.is_pending() || round.collapsed {
+        return None;
+    }
+    let draft = round.drafts.get(round.focused_question)?;
+    draft.input.selected_text().filter(|s| !s.is_empty())
+}
+
+/// 向当前聚焦题的自定义输入框粘贴文本（仅展开态 `Pending` 有效；遵守 `MAX_ANSWER_CHARS` 上限）。
+pub fn paste_text(state: &mut AppState, text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let Some(pane) = state.active_pane_mut() else {
+        return false;
+    };
+    if !pane.is_lx_host() {
+        return false;
+    }
+    let Some(round) = pane.lx.preview.active_pending_mut() else {
+        return false;
+    };
+    if !round.is_pending() || round.collapsed {
+        return false;
+    }
+    let idx = round.focused_question;
+    let preset_len = match &round.payload {
+        PreviewPayload::GrillMe(g) => g.questions.get(idx).map_or(0, |q| q.options.len()),
+    };
+    let custom_slot = crate::app::state::lx::preview::QuestionDraft::custom_slot(preset_len);
+    let Some(draft) = round.drafts.get_mut(idx) else {
+        return false;
+    };
+    let current_chars = draft.input.text().chars().count();
+    let remaining = MAX_ANSWER_CHARS.saturating_sub(current_chars);
+    if remaining == 0 {
+        return false;
+    }
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let pasted: String = normalized.chars().take(remaining).collect();
+    if pasted.is_empty() {
+        return false;
+    }
+    draft.accepted_recommended = false;
+    draft.chosen_option = None;
+    draft.selected_option = custom_slot;
+    draft.input.insert_str(&pasted);
+    true
 }
 
 /// 切换指定轮次的折叠/展开状态（只读查阅同样允许）。
@@ -51,101 +98,6 @@ pub fn focus_question(state: &mut AppState, q_idx: usize) -> bool {
         return false;
     }
     round.focused_question = q_idx;
-    pane.lx.preview.follow_focused = true;
-    true
-}
-
-/// 上下切换聚焦题（`delta`: -1 或 +1）。
-pub fn step_question(state: &mut AppState, delta: isize) -> bool {
-    let Some(pane) = state.active_pane_mut() else {
-        return false;
-    };
-    if !pane.is_lx_host() {
-        return false;
-    }
-    let Some(round) = pane.lx.preview.active_pending_mut() else {
-        return false;
-    };
-    if !round.is_pending() || round.drafts.is_empty() {
-        return false;
-    }
-    let len = round.drafts.len() as isize;
-    let next = (round.focused_question as isize + delta).rem_euclid(len) as usize;
-    if next == round.focused_question {
-        return false;
-    }
-    round.focused_question = next;
-    pane.lx.preview.follow_focused = true;
-    true
-}
-
-/// 在当前聚焦题内上下切换选项（`↑`/`↓`）。
-pub fn step_option(state: &mut AppState, delta: isize) -> bool {
-    let Some(pane) = state.active_pane_mut() else {
-        return false;
-    };
-    if !pane.is_lx_host() {
-        return false;
-    }
-    let Some(round) = pane.lx.preview.active_pending_mut() else {
-        return false;
-    };
-    if !round.is_pending() {
-        return false;
-    }
-    let q_idx = round.focused_question;
-    let preset_len = match &round.payload {
-        PreviewPayload::GrillMe(g) => g.questions.get(q_idx).map_or(0, |q| q.options.len()),
-    };
-    let slots = crate::app::state::lx::preview::QuestionDraft::option_slots(preset_len) as isize;
-    let Some(draft) = round.drafts.get_mut(q_idx) else {
-        return false;
-    };
-    let next = (draft.selected_option as isize + delta).rem_euclid(slots) as usize;
-    if next == draft.selected_option {
-        return false;
-    }
-    draft.selected_option = next;
-    true
-}
-
-/// 确认当前聚焦题中高亮的选项（`Enter`；若高亮为自定义输入槽且已填文本则跳往下一题）。
-pub fn confirm_selected_option(state: &mut AppState) -> bool {
-    let Some(pane) = state.active_pane_mut() else {
-        return false;
-    };
-    if !pane.is_lx_host() {
-        return false;
-    }
-    let Some(round) = pane.lx.preview.active_pending_mut() else {
-        return false;
-    };
-    if !round.is_pending() {
-        return false;
-    }
-    let q_idx = round.focused_question;
-    let preset_len = match &round.payload {
-        PreviewPayload::GrillMe(g) => g.questions.get(q_idx).map_or(0, |q| q.options.len()),
-    };
-    let custom_slot = crate::app::state::lx::preview::QuestionDraft::custom_slot(preset_len);
-    let Some(draft) = round.drafts.get_mut(q_idx) else {
-        return false;
-    };
-    let sel = draft.selected_option.min(custom_slot);
-    if sel == 0 {
-        draft.accepted_recommended = true;
-        draft.chosen_option = Some(0);
-        draft.input.clear();
-    } else if sel < custom_slot {
-        draft.accepted_recommended = false;
-        draft.chosen_option = Some(sel);
-        draft.input.clear();
-    } else if draft.input.text().trim().is_empty() {
-        return false;
-    }
-    if let Some(next_unanswered) = round.first_unanswered() {
-        round.focused_question = next_unanswered;
-    }
     true
 }
 
@@ -216,29 +168,6 @@ pub fn accept_recommended_current(state: &mut AppState) -> bool {
     true
 }
 
-/// 对当前聚焦题点选预设选项（填入自定义答案并取消 `accepted_recommended`）。
-pub fn select_option_current(state: &mut AppState, option_text: &str) -> bool {
-    let Some(pane) = state.active_pane_mut() else {
-        return false;
-    };
-    if !pane.is_lx_host() {
-        return false;
-    }
-    let Some(round) = pane.lx.preview.active_pending_mut() else {
-        return false;
-    };
-    if !round.is_pending() {
-        return false;
-    }
-    let idx = round.focused_question;
-    let Some(draft) = round.drafts.get_mut(idx) else {
-        return false;
-    };
-    draft.accepted_recommended = false;
-    draft.input = crate::app::overlay::TextInput::new(option_text);
-    true
-}
-
 /// 一键将当前 `Pending` 轮次中所有未作答题设为采纳推荐答案。
 pub fn accept_all_recommended(state: &mut AppState) -> bool {
     let Some(pane) = state.active_pane_mut() else {
@@ -265,7 +194,7 @@ pub fn accept_all_recommended(state: &mut AppState) -> bool {
     changed
 }
 
-/// 向当前聚焦题的输入框插入字符（仅 `Pending` 态有效；输入自定义内容会自动切换到自定义输入槽）。
+/// 向当前聚焦题的输入框插入字符（仅展开态 `Pending` 有效；输入自定义内容会自动切换到自定义输入槽）。
 pub fn insert_char(state: &mut AppState, ch: char) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
@@ -276,7 +205,7 @@ pub fn insert_char(state: &mut AppState, ch: char) -> bool {
     let Some(round) = pane.lx.preview.active_pending_mut() else {
         return false;
     };
-    if !round.is_pending() {
+    if !round.is_pending() || round.collapsed {
         return false;
     }
     let idx = round.focused_question;
@@ -284,15 +213,6 @@ pub fn insert_char(state: &mut AppState, ch: char) -> bool {
         PreviewPayload::GrillMe(g) => g.questions.get(idx).map_or(0, |q| q.options.len()),
     };
     let custom_slot = crate::app::state::lx::preview::QuestionDraft::custom_slot(preset_len);
-    // 在单选选项上按空格时直接选中该选项；在自定义输入槽上按空格则输入空格。
-    if ch == ' '
-        && round
-            .drafts
-            .get(idx)
-            .is_some_and(|d| d.selected_option < custom_slot)
-    {
-        return confirm_selected_option(state);
-    }
     let Some(draft) = round.drafts.get_mut(idx) else {
         return false;
     };
@@ -306,49 +226,29 @@ pub fn insert_char(state: &mut AppState, ch: char) -> bool {
     true
 }
 
-/// 删除当前聚焦题输入框光标前一个字符。
-pub fn backspace(state: &mut AppState) -> bool {
-    let Some(pane) = state.active_pane_mut() else {
-        return false;
-    };
-    if !pane.is_lx_host() {
-        return false;
-    }
-    let Some(round) = pane.lx.preview.active_pending_mut() else {
-        return false;
-    };
-    if !round.is_pending() {
-        return false;
-    }
-    let idx = round.focused_question;
-    let Some(draft) = round.drafts.get_mut(idx) else {
-        return false;
-    };
-    if draft.accepted_recommended || draft.chosen_option.is_some() {
-        draft.accepted_recommended = false;
-        draft.chosen_option = None;
-        return true;
-    }
-    let before = draft.input.text().len();
-    draft.input.backspace();
-    draft.input.text().len() != before
-}
-
 /// 校验并提交当前 `Pending` 轮次：
+/// - 若目标会话正在运行（Busy）：拒绝提交，不锁库；
 /// - 若存在未答题：跳转聚焦到首道未答题，返回 `Err("Answer all questions before submitting")`；
 /// - 若全部已作答：置 `submitting = true` 防重入，产出 `Effect::SubmitPreview`。
 pub fn submit_current_round(state: &mut AppState) -> Result<Option<Effect>, &'static str> {
     let pane_id = state.active_tab().layout.focus();
+    let (is_lx_host, session_id, local_busy) = match state.active_pane() {
+        Some(p) => (
+            p.is_lx_host(),
+            p.effective_lx_session_id().unwrap_or_default().to_string(),
+            p.lx.chat.request.is_busy(),
+        ),
+        None => return Ok(None),
+    };
+    if !is_lx_host {
+        return Ok(None);
+    }
+    if local_busy || (!session_id.is_empty() && state.daemon.status_for(&session_id).is_some()) {
+        return Err("Session is busy; wait for current turn to finish");
+    }
     let Some(pane) = state.active_pane_mut() else {
         return Ok(None);
     };
-    if !pane.is_lx_host() {
-        return Ok(None);
-    }
-    let session_id = pane
-        .effective_lx_session_id()
-        .unwrap_or_default()
-        .to_string();
     let Some(round) = pane.lx.preview.active_pending_mut() else {
         return Ok(None);
     };
@@ -383,38 +283,78 @@ pub fn submit_current_round(state: &mut AppState) -> Result<Option<Effect>, &'st
     }))
 }
 
-/// 取消当前 `Pending` 轮次（触发 `Effect::CancelPreview`）。
-pub fn cancel_current_round(state: &mut AppState) -> Option<Effect> {
-    let pane_id = state.active_tab().layout.focus();
-    let pane = state.active_pane_mut()?;
+/// 应用自定义输入框编辑快捷键（光标移动、词删、行删、撤销/重做、选区等）。
+pub fn apply_edit_key(state: &mut AppState, key: crate::app::actions::OverlayKey) -> bool {
+    let Some(pane) = state.active_pane_mut() else {
+        return false;
+    };
     if !pane.is_lx_host() {
-        return None;
+        return false;
     }
-    let round = pane.lx.preview.active_pending_mut()?;
-    if round.status != PreviewStatus::Pending {
-        return None;
+    let Some(round) = pane.lx.preview.active_pending_mut() else {
+        return false;
+    };
+    if !round.is_pending() || round.collapsed {
+        return false;
     }
-    let call_id = round.call_id.clone();
-    round.mark_cancelled();
-    Some(Effect::CancelPreview {
-        pane: pane_id,
-        call_id,
-    })
+    let idx = round.focused_question;
+    let preset_len = match &round.payload {
+        PreviewPayload::GrillMe(g) => g.questions.get(idx).map_or(0, |q| q.options.len()),
+    };
+    let custom_slot = crate::app::state::lx::preview::QuestionDraft::custom_slot(preset_len);
+    let Some(draft) = round.drafts.get_mut(idx) else {
+        return false;
+    };
+    if matches!(key, crate::app::actions::OverlayKey::Char(_))
+        && draft.input.text().chars().count() >= MAX_ANSWER_CHARS
+    {
+        return false;
+    }
+    let before = draft.input.text().to_string();
+    let changed = draft.input.apply_edit_key(key);
+    if !changed {
+        return false;
+    }
+    draft.selected_option = custom_slot;
+    if draft.input.text() != before {
+        draft.accepted_recommended = false;
+        draft.chosen_option = None;
+    }
+    true
 }
 
-/// 从主窗格工具卡片一键展开右栏并切到 `Preview` Tab。
-pub fn open_preview_tab(state: &mut AppState) -> bool {
-    let mut changed = false;
-    if state.prompt_collapsed {
-        state.prompt_collapsed = false;
-        changed = true;
-    }
-    changed |= super::select_right_tab(state, RightTab::Preview);
-    changed
+/// 在当前聚焦题自定义输入框中插入换行符（`Enter`）。
+pub fn insert_newline(state: &mut AppState) -> bool {
+    insert_char(state, '\n')
 }
 
-/// 滚轮滚动 Preview 内容区。
-pub fn scroll_preview(state: &mut AppState, delta: isize) -> bool {
+/// 从 `preview` 工具卡或 `Preview report` 跳转：展开右侧面板、切到 `Preview` Tab，
+/// 并展开定位到对应 `round_index` / `call_id`（未加载时暂存待展开目标，加载回填后自动展开）。
+pub fn open_round_in_panel(
+    state: &mut AppState,
+    pane: crate::tiling::PaneId,
+    round_index: Option<u32>,
+    call_id: Option<&str>,
+) -> bool {
+    // 嵌套 `lxc` 运行在终端 PTY 内没有右侧面板：通过 `OSC 777;lx-open-preview` 通知外层 `lx-tui` 展开并定位对应轮次。
+    if state.standalone_lx && state.nested_in_tui {
+        state.pending_open_preview_osc = Some((round_index, call_id.map(str::to_string)));
+        return true;
+    }
+    state.prompt_collapsed = false;
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.preview.pending_open_round = round_index;
+        target.lx.preview.pending_open_call_id = call_id.map(str::to_string);
+    }
+    crate::app::update::select_right_tab(state, crate::app::state::RightTab::Preview);
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        let _ = target.lx.preview.open_round_target(round_index, call_id);
+    }
+    true
+}
+
+/// 滚轮滚动 Preview 内容区（严格钳制在 `0..=max_scroll`，避免底部过滚后上滚迟滞）。
+pub fn scroll_preview(state: &mut AppState, delta: isize, max_scroll: usize) -> bool {
     let Some(pane) = state.active_pane_mut() else {
         return false;
     };
@@ -422,16 +362,16 @@ pub fn scroll_preview(state: &mut AppState, delta: isize) -> bool {
         return false;
     }
     let prev = pane.lx.preview.scroll;
+    let clamped_prev = prev.min(max_scroll);
     let next = if delta < 0 {
-        prev.saturating_sub(delta.unsigned_abs())
+        clamped_prev.saturating_sub(delta.unsigned_abs())
     } else {
-        prev.saturating_add(delta as usize)
+        clamped_prev.saturating_add(delta as usize).min(max_scroll)
     };
-    if next == prev && !pane.lx.preview.follow_focused {
+    if next == prev {
         return false;
     }
     pane.lx.preview.scroll = next;
-    pane.lx.preview.follow_focused = false;
     true
 }
 

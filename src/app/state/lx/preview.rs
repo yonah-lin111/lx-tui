@@ -153,7 +153,30 @@ impl PreviewRoundState {
                 PreviewPayload::GrillMe(round) => round
                     .questions
                     .iter()
-                    .map(|q| QuestionDraft::new(q.id.clone()))
+                    .map(|q| {
+                        let mut draft = QuestionDraft::new(q.id.clone());
+                        // 若由 `/rewind` 解锁回 `pending`，将上次提交的答案预填为可编辑草稿。
+                        if let Some(prev) = submitted_answers.iter().find(|a| a.id == q.id) {
+                            if prev.accepted_recommended {
+                                draft.accepted_recommended = true;
+                                draft.chosen_option = Some(0);
+                                draft.selected_option = 0;
+                            } else if let Some(opt_idx) =
+                                q.options.iter().position(|opt| opt == &prev.answer)
+                            {
+                                let slot = opt_idx + 1;
+                                draft.chosen_option = Some(slot);
+                                draft.selected_option = slot;
+                            } else if !prev.answer.trim().is_empty() {
+                                let custom_slot = QuestionDraft::custom_slot(q.options.len());
+                                draft.selected_option = custom_slot;
+                                for ch in prev.answer.chars() {
+                                    draft.input.insert_char(ch);
+                                }
+                            }
+                        }
+                        draft
+                    })
                     .collect(),
             }
         } else {
@@ -224,9 +247,11 @@ pub struct LxPreviewState {
     pub session_id: Option<String>,
     pub rounds: Vec<PreviewRoundState>,
     pub scroll: usize,
-    /// 为 true 时视口自动跟随当前 `ACTIVE` 聚焦题（`Tab`/选项操作置 true，鼠标滚轮置 false）。
-    pub follow_focused: bool,
     pub loaded: bool,
+    /// 点击消息流 `preview` / `Preview report` 跳转后尚未加载完成时的待展开轮次号。
+    pub pending_open_round: Option<u32>,
+    /// 同上，按 `call_id` 兜底定位。
+    pub pending_open_call_id: Option<String>,
 }
 
 impl LxPreviewState {
@@ -234,8 +259,29 @@ impl LxPreviewState {
         self.session_id = None;
         self.rounds.clear();
         self.scroll = 0;
-        self.follow_focused = true;
         self.loaded = false;
+        self.pending_open_round = None;
+        self.pending_open_call_id = None;
+    }
+
+    /// 展开目标轮次（优先按 `call_id` 精确匹配，其次按 `round_index` 匹配）并折叠其余轮次，使目标轮次立即可见。
+    pub fn open_round_target(&mut self, round_index: Option<u32>, call_id: Option<&str>) -> bool {
+        let target_idx = call_id
+            .filter(|cid| !cid.is_empty())
+            .and_then(|cid| self.rounds.iter().position(|r| r.call_id == cid))
+            .or_else(|| {
+                round_index.and_then(|ri| self.rounds.iter().position(|r| r.round_index == ri))
+            });
+        let Some(idx) = target_idx else {
+            return false;
+        };
+        for (i, round) in self.rounds.iter_mut().enumerate() {
+            round.collapsed = i != idx;
+        }
+        self.scroll = 0;
+        self.pending_open_round = None;
+        self.pending_open_call_id = None;
+        true
     }
 
     /// 是否存在待用户作答的轮次（驱动顶边框 `Preview ?` 琥珀徽标）。
@@ -261,13 +307,15 @@ impl LxPreviewState {
             .find(|r| r.status == PreviewStatus::Pending)
     }
 
-    /// 追加新的挂起轮次（按 `call_id` 幂等去重；自动折叠历史已锁定轮次）。
+    /// 追加新的挂起轮次（按 `call_id` 幂等去重；作废旧未作答轮次并自动折叠历史轮次）。
     pub fn push_pending(&mut self, call_id: String, round_index: u32, payload: PreviewPayload) {
         if self.rounds.iter().any(|r| r.call_id == call_id) {
             return;
         }
         for round in &mut self.rounds {
-            if round.is_locked() {
+            if round.status == PreviewStatus::Pending {
+                round.mark_cancelled();
+            } else if round.is_locked() {
                 round.collapsed = true;
             }
         }
@@ -276,7 +324,6 @@ impl LxPreviewState {
             round_index,
             payload,
         ));
-        self.loaded = true;
     }
 
     /// 用数据库加载记录同步本地状态（保留内存中仍在编辑的 `Pending` 草稿）。
@@ -300,5 +347,10 @@ impl LxPreviewState {
             }
         }
         self.loaded = true;
+        if self.pending_open_round.is_some() || self.pending_open_call_id.is_some() {
+            let ri = self.pending_open_round;
+            let cid = self.pending_open_call_id.clone();
+            let _ = self.open_round_target(ri, cid.as_deref());
+        }
     }
 }

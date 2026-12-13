@@ -160,6 +160,10 @@ pub struct AppState {
     pub terminal_selection: Option<PaneId>,
     /// lx 主内容区（主消息列表与后台管理主内容区）文本选区（内容行、正文列坐标）；松开保留供 Ctrl/Cmd+C 复制。
     pub lx_selection: Option<Selection>,
+    /// 右侧 Preview 面板的文本选区（与 `lx_selection` 同款：单字拖拽 / 双击选词 / 三击选行，松开保留高亮供复制）。
+    pub preview_selection: Option<Selection>,
+    /// 右侧 Preview 面板按下时的待确认点击目标（拖动成选区时清空，未拖动松开时执行勾选/聚焦）。
+    pub preview_press_hit: Option<crate::ui::right_panel::preview::PreviewHit>,
     /// 正在拖拽选择的 lx 输入框所在窗格；选区锚点存于该窗格的 `Lx` 内。
     pub lx_input_drag: Option<PaneId>,
     /// 正在拖拽选择的浮层单行输入框。
@@ -436,6 +440,8 @@ pub struct AppState {
     pub pending_session_move: Option<PendingSessionMove>,
     /// 独立/嵌套 `lx` 迁移成功后待发往外层 `lx-tui` 的 `OSC 777;lx-open-workspace` 目标路径。
     pub pending_open_workspace_osc: Option<PathBuf>,
+    /// 嵌套 `lxc` 点击 `preview` / `Preview report` 跳转时待经 `OSC 777;lx-open-preview` 发往外层 `lx-tui` 的目标。
+    pub pending_open_preview_osc: Option<(Option<u32>, Option<String>)>,
     pub run_stats: RunStats,
 }
 
@@ -502,6 +508,8 @@ impl AppState {
             selection: None,
             terminal_selection: None,
             lx_selection: None,
+            preview_selection: None,
+            preview_press_hit: None,
             lx_input_drag: None,
             overlay_input_drag: false,
             todo_input_drag: false,
@@ -654,6 +662,7 @@ impl AppState {
             lx_quit_armed_at: None,
             pending_session_move: None,
             pending_open_workspace_osc: None,
+            pending_open_preview_osc: None,
             run_stats: RunStats::default(),
         }
     }

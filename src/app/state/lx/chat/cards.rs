@@ -53,6 +53,11 @@ pub enum CardTarget {
     OpenAgent { agent_id: String },
     /// 外部 ACP Agent 卡片里的链接：打开 External 面板并定位。
     OpenExternalAgent { agent_id: String },
+    /// 点击 `preview` 工具卡或 `Preview report` 跳转行：打开右侧 `Preview` 面板并展开对应轮次。
+    OpenPreview {
+        round_index: Option<u32>,
+        call_id: Option<String>,
+    },
     /// 用户消息正文折叠/展开（按稳定消息 ID 定位）。
     UserMessage { message_id: String },
     /// 用户消息内的折叠粘贴芯片展开/折叠（按消息 ID + 粘贴块哈希 + 出现序号定位）。

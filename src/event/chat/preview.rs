@@ -69,8 +69,8 @@ pub(crate) fn request(
     true
 }
 
-/// 提交并永久锁定一轮 Preview（本地非 Daemon 模式）：先原子写 DB，再锁定 UI，
-/// 并向主会话派发 `<preview-result>` 自动唤醒回合。
+/// 提交并永久锁定一轮 Preview（本地非 Daemon 模式）：先校验窗格与空闲状态，再原子写 DB、
+/// 锁定 UI，并通过 `begin_report_batch_with_ids` 以 `▲ Preview report` 汇报卡片唤醒主会话。
 pub(crate) fn submit(
     state: &mut AppState,
     _streams: &mut ChatStreams,
@@ -79,13 +79,73 @@ pub(crate) fn submit(
     call_id: &str,
     submission: PreviewSubmission,
 ) -> bool {
+    let rollback_submitting = |state: &mut AppState| {
+        if let Some(pane) = state.pane_mut_anywhere(pane_id)
+            && let Some(round) = pane
+                .lx
+                .preview
+                .rounds
+                .iter_mut()
+                .find(|r| r.call_id == call_id)
+        {
+            round.submitting = false;
+        }
+    };
+    let Some((is_native_lx, is_busy)) = state.pane_anywhere(pane_id).map(|p| {
+        (
+            p.view == crate::app::state::PaneView::Lx,
+            p.lx.chat.request.is_busy(),
+        )
+    }) else {
+        return false;
+    };
+    if !is_native_lx {
+        rollback_submitting(state);
+        crate::app::update::show_toast_at(
+            state,
+            Some(state.prompt.id()),
+            crate::app::toast::Toast::new(
+                crate::app::toast::ToastKind::Danger,
+                "Daemon unavailable for terminal lx session",
+                Some(state.prompt.id()),
+                std::time::Instant::now(),
+            ),
+        );
+        return true;
+    }
+    if is_busy {
+        rollback_submitting(state);
+        crate::app::update::show_toast_at(
+            state,
+            Some(state.prompt.id()),
+            crate::app::toast::Toast::new(
+                crate::app::toast::ToastKind::Warning,
+                "Session is busy; wait for current turn to finish",
+                Some(state.prompt.id()),
+                std::time::Instant::now(),
+            ),
+        );
+        return true;
+    }
+
     let answers_json = serde_json::to_string(&submission).unwrap_or_else(|_| "{}".to_string());
     let submitted_at_ms = if let Some(db) = persistence.database() {
         match db.lock_preview_submitted(call_id, &answers_json) {
             Ok(ts) => ts,
             Err(err) => {
                 tracing::warn!(%err, call_id, "preview submit rejected by database");
-                return false;
+                rollback_submitting(state);
+                crate::app::update::show_toast_at(
+                    state,
+                    Some(state.prompt.id()),
+                    crate::app::toast::Toast::new(
+                        crate::app::toast::ToastKind::Danger,
+                        "Failed to submit preview round",
+                        Some(state.prompt.id()),
+                        std::time::Instant::now(),
+                    ),
+                );
+                return true;
             }
         }
     } else {
@@ -105,43 +165,102 @@ pub(crate) fn submit(
         round.lock_submitted(submission.answers.clone(), submitted_at_ms);
     }
 
-    // 本地模式下通过派发 `<preview-result>` 汇报回合自动唤醒空闲主 Agent。
+    // 本地模式下构造 `<preview-result>` 唤醒文本与 `▲ Preview report` 卡片，沿用当前会话所选模型。
     let report = format_wakeup_report(&submission);
-    let session_id = state
+    let (session_id, pane_selection, round_title, round_questions) = state
         .pane_anywhere(pane_id)
-        .and_then(|p| p.effective_lx_session_id().map(str::to_string));
-    if let Some(workspace) = state.chat_session_key_for_pane(pane_id)
-        && let Some(sel) = state.models.default_selection()
-    {
-        let norm = state.models.normalize_selection(sel);
-        let generation = state
-            .pane_mut_anywhere(pane_id)
-            .map(|p| {
-                let next = p.lx.chat.generation_counter.saturating_add(1);
-                p.lx.chat.generation_counter = next;
-                p.lx.chat.request = crate::app::state::RequestState::Committing {
-                    generation: next,
-                    draft: report.clone(),
-                };
-                next
-            })
-            .unwrap_or(1);
-        state
-            .effects
-            .push(crate::app::effects::Effect::BeginChatTurn {
-                pane: pane_id,
-                generation,
-                workspace,
-                session_id,
-                draft: report,
-                attachments: Vec::new(),
-                model: crate::db::chat::ModelSnapshot {
-                    provider: norm.provider,
-                    model: norm.model,
-                    variant: norm.variant,
-                },
-            });
+        .map(|p| {
+            let sid = p.effective_lx_session_id().map(str::to_string);
+            let sel = p.lx.chat.selection.clone();
+            let (title, qs) =
+                p.lx.preview
+                    .rounds
+                    .iter()
+                    .find(|r| r.call_id == call_id)
+                    .map(|r| {
+                        let qs = match &r.payload {
+                            PreviewPayload::GrillMe(g) => Some(g.questions.clone()),
+                        };
+                        (r.title.clone(), qs)
+                    })
+                    .unwrap_or_default();
+            (sid, sel, title, qs)
+        })
+        .unwrap_or_default();
+    let Some(workspace) = state.chat_session_key_for_pane(pane_id) else {
+        return true;
+    };
+    let Some(sel) = pane_selection.or_else(|| state.models.default_selection()) else {
+        return true;
+    };
+    let norm = state.models.normalize_selection(sel);
+    let model = crate::db::chat::ModelSnapshot {
+        provider: norm.provider,
+        model: norm.model,
+        variant: norm.variant,
+    };
+
+    let report_body =
+        crate::chat::tools::preview::format_report_for_ui(&submission, round_questions.as_deref());
+    let report_view = crate::chat::agent::SubagentReportView::preview_report(
+        submission.round_index,
+        &round_title,
+        submission.answers.len(),
+        report_body,
+        submitted_at_ms,
+    );
+    let report_json = crate::chat::agent::reports_to_json(std::slice::from_ref(&report_view));
+
+    if let (Some(db), Some(sid)) = (persistence.database(), session_id.as_deref()) {
+        match db.begin_report_batch_with_ids(
+            &workspace,
+            sid,
+            &report,
+            &report_json,
+            &[],
+            &[],
+            &model,
+        ) {
+            Ok(committed) => {
+                let _ = db.bind_preview_submit_message(sid, &committed.user_message_id);
+                crate::app::update::on_report_batch_committed(
+                    state,
+                    pane_id,
+                    &committed,
+                    report,
+                    vec![report_view],
+                );
+                return true;
+            }
+            Err(err) => {
+                tracing::warn!(%err, session = sid, "local preview report batch failed");
+            }
+        }
     }
+
+    let generation = state
+        .pane_mut_anywhere(pane_id)
+        .map(|p| {
+            let next = p.lx.chat.generation_counter.saturating_add(1);
+            p.lx.chat.generation_counter = next;
+            p.lx.chat.request = crate::app::state::RequestState::Committing {
+                generation: next,
+                draft: report.clone(),
+            };
+            next
+        })
+        .unwrap_or(1);
+    state
+        .effects
+        .push(crate::app::effects::Effect::BeginChatTurn {
+            pane: pane_id,
+            generation,
+            workspace,
+            session_id,
+            draft: report,
+            attachments: Vec::new(),
+            model,
+        });
     true
 }
 
@@ -200,6 +319,38 @@ pub(crate) fn load_session(
         .preview
         .replace_from_records(session_id.to_string(), &records);
     true
+}
+
+/// 同步当前活动 `lx` 窗格的 Preview 历史（启动恢复、`/resume` 切会话、终端 OSC 777 绑定、切窗格后自动按需从 SQLite 回填）。
+pub(crate) fn sync_active_pane(state: &mut AppState, persistence: &Persistence) -> bool {
+    let pane_id = state.active_tab().layout.focus();
+    let Some((is_lx_host, sid, needs_load, needs_clear)) = state.pane_anywhere(pane_id).map(|p| {
+        let is_lx = p.is_lx_host();
+        let sid = p.effective_lx_session_id().map(str::to_string);
+        let needs_load = is_lx
+            && sid.as_deref().is_some_and(|s| {
+                !p.lx.preview.loaded || p.lx.preview.session_id.as_deref() != Some(s)
+            });
+        let needs_clear = is_lx
+            && sid.is_none()
+            && (p.lx.preview.session_id.is_some()
+                || !p.lx.preview.rounds.is_empty()
+                || p.lx.preview.loaded);
+        (is_lx, sid, needs_load, needs_clear)
+    }) else {
+        return false;
+    };
+    if !is_lx_host {
+        return false;
+    }
+    if needs_load && let Some(session_id) = sid {
+        return load_session(state, persistence, pane_id, &session_id);
+    }
+    if needs_clear && let Some(pane) = state.pane_mut_anywhere(pane_id) {
+        pane.lx.preview.clear();
+        return true;
+    }
+    false
 }
 
 /// 启动恢复：非阻塞模式下 `pending` 轮次可在重启后继续作答并唤醒会话，不再强制转取消。
@@ -280,6 +431,22 @@ mod tests {
                 answer: "Yes".to_string(),
             }],
         };
+        // 忙态（Streaming）下提交必须拒绝且不锁库（P1-1）。
+        assert!(submit(
+            &mut state,
+            &mut streams,
+            &persistence,
+            pane_id,
+            "call-p1",
+            sub.clone(),
+        ));
+        assert_eq!(
+            state.active_pane().unwrap().lx.preview.rounds[0].status,
+            PreviewStatus::Pending
+        );
+
+        // 模型按非阻塞协议结束本轮（Idle）后，提交成功并永久锁定只读。
+        state.active_pane_mut().unwrap().lx.chat.request = crate::app::state::RequestState::Idle;
         assert!(submit(
             &mut state,
             &mut streams,
@@ -292,5 +459,56 @@ mod tests {
             state.active_pane().unwrap().lx.preview.rounds[0].status,
             PreviewStatus::Submitted
         );
+    }
+
+    #[test]
+    fn sync_active_pane_rehydrates_preview_rounds_when_reopening_session() {
+        let db = crate::db::Database::open_in_memory().expect("in-memory db");
+        let ws = std::path::Path::new("/tmp/lx-preview-sync-test");
+        db.trust_workspace(ws, "preview-sync-ws")
+            .expect("trust workspace");
+        let model = crate::db::chat::ModelSnapshot {
+            provider: "test".to_string(),
+            model: "test-model".to_string(),
+            variant: None,
+        };
+        let sid = db
+            .begin_turn(ws, None, "reopen test", &model)
+            .expect("begin turn")
+            .session_id;
+        let payload_json = serde_json::to_string(&sample_payload()).expect("json");
+        db.insert_preview_pending(
+            &sid,
+            "call-reopen",
+            FORMAT_GRILL_ME,
+            "Round 1",
+            &payload_json,
+        )
+        .expect("insert preview");
+        let persistence = Persistence::with_database(db);
+
+        // 模拟重启或重新打开该会话：pane 已绑定 session_id，但内存中 preview 尚未加载。
+        let mut state = AppState::demo();
+        {
+            let pane = state.active_pane_mut().unwrap();
+            pane.view = PaneView::Lx;
+            pane.lx.chat.session_id = Some(sid.clone());
+        }
+        assert!(state.active_pane().unwrap().lx.preview.rounds.is_empty());
+
+        // 即使右侧仍在默认 Prompt Tab，sync_active_pane 也必须立即从 SQLite 回填。
+        assert!(sync_active_pane(&mut state, &persistence));
+        let preview = &state.active_pane().unwrap().lx.preview;
+        assert!(preview.loaded);
+        assert_eq!(preview.rounds.len(), 1);
+        assert!(preview.has_pending());
+
+        // 幂等：再次调用不再重复加载。
+        assert!(!sync_active_pane(&mut state, &persistence));
+
+        // 切到未绑定会话的空 lx 窗格时，清空残留 Preview。
+        state.active_pane_mut().unwrap().lx.chat.session_id = None;
+        assert!(sync_active_pane(&mut state, &persistence));
+        assert!(state.active_pane().unwrap().lx.preview.rounds.is_empty());
     }
 }

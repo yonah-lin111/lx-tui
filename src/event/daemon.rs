@@ -448,9 +448,68 @@ impl DaemonBridge {
                     let Some(client) = self.client.clone() else {
                         continue;
                     };
-                    let now_ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| d.as_millis() as i64);
+                    let session_busy = state.daemon.status_for(&session_id).is_some()
+                        || state
+                            .pane_anywhere(pane)
+                            .is_some_and(|p| p.lx.chat.request.is_busy());
+                    if session_busy {
+                        if let Some(target) = state.pane_mut_anywhere(pane)
+                            && let Some(round) = target
+                                .lx
+                                .preview
+                                .rounds
+                                .iter_mut()
+                                .find(|r| r.call_id == call_id)
+                        {
+                            round.submitting = false;
+                        }
+                        crate::app::update::show_toast_at(
+                            state,
+                            Some(state.prompt.id()),
+                            crate::app::toast::Toast::new(
+                                crate::app::toast::ToastKind::Warning,
+                                "Session is busy; wait for current turn to finish",
+                                Some(state.prompt.id()),
+                                std::time::Instant::now(),
+                            ),
+                        );
+                        continue;
+                    }
+                    let sub_json =
+                        serde_json::to_string(&submission).unwrap_or_else(|_| "{}".to_string());
+                    let now_ms = if let Some(db) = persistence.database() {
+                        match db.lock_preview_submitted(&call_id, &sub_json) {
+                            Ok(ts) => ts,
+                            Err(err) => {
+                                tracing::warn!(%err, call_id, "daemon preview submit rejected by database");
+                                if let Some(target) = state.pane_mut_anywhere(pane)
+                                    && let Some(round) = target
+                                        .lx
+                                        .preview
+                                        .rounds
+                                        .iter_mut()
+                                        .find(|r| r.call_id == call_id)
+                                {
+                                    round.submitting = false;
+                                }
+                                crate::app::update::show_toast_at(
+                                    state,
+                                    Some(state.prompt.id()),
+                                    crate::app::toast::Toast::new(
+                                        crate::app::toast::ToastKind::Danger,
+                                        "Failed to submit preview round",
+                                        Some(state.prompt.id()),
+                                        std::time::Instant::now(),
+                                    ),
+                                );
+                                continue;
+                            }
+                        }
+                    } else {
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_millis() as i64)
+                    };
                     if let Some(target) = state.pane_mut_anywhere(pane)
                         && let Some(round) = target
                             .lx
@@ -461,15 +520,6 @@ impl DaemonBridge {
                     {
                         round.lock_submitted(submission.answers.clone(), now_ms);
                     }
-                    let sub_json =
-                        serde_json::to_string(&submission).unwrap_or_else(|_| "{}".to_string());
-                    if let Some(db) = persistence.database() {
-                        let _ = db.lock_preview_submitted(&call_id, &sub_json);
-                    }
-                    let reply = AttentionReply::Preview {
-                        submission_json: Some(sub_json),
-                        cancelled: false,
-                    };
                     let workspace = state
                         .project_root_for_pane(pane)
                         .or_else(|| state.chat_session_key_for_pane(pane))
@@ -481,10 +531,25 @@ impl DaemonBridge {
                         .unwrap_or_else(|| workspace.clone());
                     let wakeup_prompt =
                         crate::chat::tools::preview::format_wakeup_report(&submission);
-                    let report_body = crate::chat::tools::preview::format_for_model(&submission);
+                    let (round_title, round_questions) = state
+                        .pane_anywhere(pane)
+                        .and_then(|p| p.lx.preview.rounds.iter().find(|r| r.call_id == call_id))
+                        .map(|r| {
+                            let qs = match &r.payload {
+                                crate::chat::tools::preview::PreviewPayload::GrillMe(g) => {
+                                    Some(g.questions.as_slice())
+                                }
+                            };
+                            (r.title.as_str(), qs)
+                        })
+                        .unwrap_or(("", None));
+                    let report_body = crate::chat::tools::preview::format_report_for_ui(
+                        &submission,
+                        round_questions,
+                    );
                     let report_view = crate::chat::agent::SubagentReportView::preview_report(
                         submission.round_index,
-                        &submission.format,
+                        round_title,
                         submission.answers.len(),
                         report_body,
                         now_ms,
@@ -506,33 +571,25 @@ impl DaemonBridge {
                         subagent_report_json: Some(report_json),
                     };
                     tokio::spawn(async move {
-                        let _ = client.reply_attention(&session_id, &call_id, &reply).await;
                         if let Err(err) = client.start_turn(Some(&session_id), &wakeup_req).await {
                             tracing::warn!(%err, session = %session_id, "daemon preview wakeup turn failed");
                         }
                     });
                 }
                 Effect::CancelPreview { pane, call_id } => {
-                    let Some(client) = self.client.clone() else {
-                        continue;
-                    };
-                    let Some(session_id) = state
-                        .pane_anywhere(pane)
-                        .and_then(|p| p.effective_lx_session_id().map(str::to_string))
-                    else {
-                        continue;
-                    };
-                    let reply = AttentionReply::Preview {
-                        submission_json: None,
-                        cancelled: true,
-                    };
-                    tokio::spawn(async move {
-                        if let Err(err) =
-                            client.reply_attention(&session_id, &call_id, &reply).await
-                        {
-                            tracing::warn!(%err, session = %session_id, "daemon preview cancel reply failed");
-                        }
-                    });
+                    if let Some(db) = persistence.database() {
+                        let _ = db.mark_preview_cancelled(&call_id);
+                    }
+                    if let Some(target) = state.pane_mut_anywhere(pane)
+                        && let Some(round) = target
+                            .lx
+                            .preview
+                            .rounds
+                            .iter_mut()
+                            .find(|r| r.call_id == call_id)
+                    {
+                        round.mark_cancelled();
+                    }
                 }
                 Effect::ToggleChatSessionFavorite {
                     pane,

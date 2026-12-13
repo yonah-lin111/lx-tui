@@ -327,21 +327,47 @@ pub fn format_wakeup_report(submission: &PreviewSubmission) -> String {
     out
 }
 
-/// 格式化提交结果给模型消费（结构化英文文本）。
-pub fn format_for_model(submission: &PreviewSubmission) -> String {
-    let mut out = format!(
-        "Preview round {} ({}) submitted and locked read-only:\n",
-        submission.round_index, submission.format
-    );
-    for ans in &submission.answers {
-        let tag = if ans.accepted_recommended {
-            " [accepted recommended]"
-        } else {
-            ""
+/// 格式化展示在 lx 主消息流 `Preview report` 卡片中的可读 Markdown 摘要。
+///
+/// 省略冗余轮次头、带出题目标题并按编号分段缩进，保证折叠态前 2 行即直读第 1 题标题与答案。
+pub fn format_report_for_ui(
+    submission: &PreviewSubmission,
+    questions: Option<&[GrillMeQuestion]>,
+) -> String {
+    let mut blocks = Vec::with_capacity(submission.answers.len());
+    for (idx, ans) in submission.answers.iter().enumerate() {
+        let title = questions
+            .and_then(|qs| qs.iter().find(|q| q.id == ans.id))
+            .map(|q| q.title.trim())
+            .filter(|t| !t.is_empty());
+        let heading = match title {
+            Some(t) => format!("{}. **{}**", idx + 1, t),
+            None => format!("{}. **Question {}**", idx + 1, idx + 1),
         };
-        out.push_str(&format!("- {}{tag}: {}\n", ans.id, ans.answer));
+        let raw_ans = ans.answer.trim();
+        let answer_lines: Vec<String> = if raw_ans.is_empty() {
+            vec!["   (empty)".to_string()]
+        } else {
+            let suffix = if ans.accepted_recommended {
+                " *(Recommended)*"
+            } else {
+                ""
+            };
+            raw_ans
+                .lines()
+                .enumerate()
+                .map(|(li, line)| {
+                    if li == 0 {
+                        format!("   ✓ {}{suffix}", line.trim_end())
+                    } else {
+                        format!("     {}", line.trim_end())
+                    }
+                })
+                .collect()
+        };
+        blocks.push(format!("{heading}\n{}", answer_lines.join("\n")));
     }
-    out.trim_end().to_string()
+    blocks.join("\n\n")
 }
 
 #[cfg(test)]
