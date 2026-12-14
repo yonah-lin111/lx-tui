@@ -11,7 +11,7 @@
 - [x] **T1.1 移除 `Cargo.toml` 中的 `[[bin]] name = "lxc"`**
   - 文件：`Cargo.toml`（L17-20）
   - 变更：删除 `[[bin]] name = "lxc"` 配置及上方注释，仅保留 `lx-tui` 与 `lx`。
-- [ ] **T1.2 删除开发态包装脚本 `scripts/lxc`**
+- [x] **T1.2 删除开发态包装脚本 `scripts/lxc`**
   - 文件：`scripts/lxc`
   - 变更：直接删除该文件。
 
