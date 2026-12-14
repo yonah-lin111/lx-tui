@@ -588,6 +588,11 @@ impl Lx {
         &self.spans
     }
 
+    #[cfg(test)]
+    pub(crate) fn tracked_spans_mut(&mut self) -> &mut TrackedSpans {
+        &mut self.spans
+    }
+
     /// 标记主输入框的 `@` 文件缓存过期（工具写盘/重新聚焦）。
     pub fn mark_mention_cache_dirty(&mut self) {
         self.mention.mark_cache_dirty();

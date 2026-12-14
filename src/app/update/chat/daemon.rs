@@ -150,36 +150,21 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             assistant_sequence,
             title,
         } => {
-            // 先只读检查竞态并取出冻结草稿/spans（避免同时借用 `state` 两处）。
-            let precheck = {
-                let Some(target) = state.pane_anywhere(pane) else {
-                    return false;
-                };
-                if let RequestState::Committing { generation, .. } = target.lx.chat.request
-                    && generation != local_generation
-                {
-                    return false;
-                }
-                if target
-                    .lx
-                    .chat
-                    .session_id
-                    .as_deref()
-                    .is_some_and(|existing| existing != session_id.as_str())
-                {
-                    return false;
-                }
-                let frozen_draft = match &target.lx.chat.request {
-                    RequestState::Committing { draft, .. } => draft.clone(),
-                    _ => user_text.clone(),
-                };
-                (
-                    frozen_draft,
-                    target.lx.chat.committing_spans.clone(),
-                    target.lx.chat.promoting_steers,
-                )
+            let Some((frozen_draft, frozen_spans, promoting_steers)) =
+                state.pane_anywhere(pane).and_then(|t| {
+                    let same_gen = !matches!(t.lx.chat.request, RequestState::Committing { generation, .. } if generation != local_generation);
+                    let same_sid = t.lx.chat.session_id.as_deref().is_none_or(|s| s == session_id);
+                    (same_gen && same_sid).then(|| {
+                        let draft = match &t.lx.chat.request {
+                            RequestState::Committing { draft, .. } => draft.clone(),
+                            _ => user_text.clone(),
+                        };
+                        (draft, t.lx.chat.committing_spans.clone(), t.lx.chat.promoting_steers)
+                    })
+                })
+            else {
+                return false;
             };
-            let (frozen_draft, frozen_spans, promoting_steers) = precheck;
             if promoting_steers == 0 {
                 crate::app::update::pane::record_main_history(state, &frozen_draft, &frozen_spans);
             }

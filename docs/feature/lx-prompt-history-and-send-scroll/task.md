@@ -2,7 +2,7 @@
 
 - **关联设计**：`docs/feature/lx-prompt-history-and-send-scroll/design.md`
 - **执行前提**：必须经用户审核确认 `design.md` 与 `task.md` 后方可开始编码
-- **当前状态**：待审核
+- **当前状态**：已完成（T1–T5 均已提交并通过验证，待用户确认是否合并至 `dev`）
 
 ---
 
@@ -14,7 +14,7 @@
 | **T2** | `HistoryBrowse` 编辑锁、`Lx` 结构化条目恢复与 `pane/history.rs` 路由重构 | `src/app/state/lx/history.rs`, `src/app/state/lx.rs`, `src/app/state/lx/edit.rs`, `src/app/update/pane/history.rs`, `src/app/update/pane.rs`, `src/app/update/pane/task_page.rs`, `src/app/update/chat/btw/input.rs`, `src/app/update/chat/btw/events.rs` | 均 `< 1000` | 已完成 |
 | **T3** | SQLite Schema V52 迁移与 `db/history.rs`、`Effect::RecordPromptHistory` 落库改造 | `src/db/mod.rs`, `src/db/migration.rs`, `src/db/migration/v52_prompt_history_spans.rs`, `src/db/history.rs`, `src/db/history/tests.rs`, `src/db/service.rs`, `src/db/service/workspace.rs`, `src/app/effects.rs` | `v52_*.rs` ~95 / `history.rs` ~129 | 已完成 |
 | **T4** | 补齐 Daemon 等发送路径历史记录 + 修复全路径发送后滚动到底部 Bug | `src/app/state/lx/chat.rs`, `src/app/update/chat/mod.rs`, `src/app/update/chat/daemon.rs`, `src/app/update/chat/steer.rs`, `src/app/update/chat/user_shell.rs`, `src/app/update/chat/openclaw.rs`, `src/app/update/chat/web.rs`, `src/event/chat/steer.rs` | 均 `< 1000` | 已完成 |
-| **T5** | 补全回归测试与精准校验（`fmt` / `clippy` / `test`） | `src/app/update/tests.rs`, `src/app/update/chat/tests/prompt_history.rs`, `src/app/update/chat/tests/detail_history.rs`, `src/app/update/chat/tests/daemon.rs`, `src/app/update/chat/tests/steer.rs`, `src/db/service/tests.rs` | 均 `< 1500` | 待开始 |
+| **T5** | 补全回归测试与精准校验（`fmt` / `clippy` / `test`） | `src/app/update/tests.rs`, `src/app/update/chat/tests/prompt_history.rs`, `src/app/update/chat/tests/detail_history.rs`, `src/app/update/chat/tests/daemon.rs`, `src/app/update/chat/tests/steer.rs`, `src/db/service/tests.rs` | 均 `< 1500` | 已完成 |
 
 ---
 
