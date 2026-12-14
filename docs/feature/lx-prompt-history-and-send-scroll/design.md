@@ -4,7 +4,7 @@
 - **关联任务**：`docs/feature/lx-prompt-history-and-send-scroll/task.md`
 - **关联审查**：`docs/feature/lx-prompt-history-and-send-scroll/review.md`
 - **参考实现**：`/Users/yonah/projects/agent/opencode-v2`（`packages/tui/src/prompt/history.tsx`、`packages/tui/src/component/prompt/index.tsx`、`packages/cli-rs/crates/tui/src/prompt/history.rs`、`packages/cli-rs/crates/tui/src/prompt/editor.rs`）
-- **当前状态**：T1–T7 全部完成并通过 Review 与测试验证，待用户确认合并至 `dev`
+- **当前状态**：已合并至 `dev`（T1–T7 全部完成并通过 Review 与实测验证）
 
 ---
 

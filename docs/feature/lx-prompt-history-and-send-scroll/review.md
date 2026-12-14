@@ -2,7 +2,7 @@
 
 - **审查范围**：分支 `lx-prompt-history-and-send-scroll` 相对 `dev` 的全部改动（`T1`–`T5` + Daemon 后台汇报修复）
 - **审查方式**：3 个并行只读 `explore` 子代理分域审查（提示词历史与 V52 迁移 / 发送滚底与 Daemon 历史 / Daemon 后台汇报与 Hybrid·Preview）
-- **当前状态**：审查与修复已完成（P0–P2 核心问题均已修复并通过 `fmt` / `clippy` / 单元测试）
+- **当前状态**：已合并至 `dev`（P0–P2 核心问题均已修复并通过 `fmt` / `clippy` / 单元测试）
 
 ---
 

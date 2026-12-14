@@ -3,7 +3,7 @@
 - **关联设计**：`docs/feature/lx-prompt-history-and-send-scroll/design.md`
 - **关联审查**：`docs/feature/lx-prompt-history-and-send-scroll/review.md`
 - **执行前提**：必须经用户审核确认 `design.md` 与 `task.md` 后方可开始编码
-- **当前状态**：T1–T7 全部完成并提交，待用户确认是否合并至 `dev`
+- **当前状态**：已合并至 `dev`（T1–T7 全部完成并清理 worktree）
 
 ---
 
