@@ -1199,9 +1199,10 @@
                   <h3 id="skill-legend">Edit skill</h3>
                   <div class="actions">
                     <button class="ghost" onclick="hideSkillEditor()" data-i18n>Cancel</button>
-                    <button class="danger" onclick="deleteSkill()" data-i18n>Delete</button>
+                    <button id="skill-delete-btn" class="danger" onclick="deleteSkill()" data-i18n>Delete</button>
                   </div>
                 </div>
+                <p id="skill-readonly-note" class="hooks-readonly-note hidden" data-i18n>Built-in system skill (read-only). You can enable/disable it or override it with a same-named user/project skill.</p>
                 <div class="editor-body">
                   <fieldset>
                     <div class="field-grid">

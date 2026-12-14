@@ -101,16 +101,16 @@
 
 **目标**：在 Web 设置页 `Skills` 中明确突出内置 System Skills（`grill-me`、`lx-guide`），优化只读查看体验并保持中英文 i18n 完整。
 
-- [ ] 修改 `assets/web.html`：
+- [x] 修改 `assets/web.html`：
   - `#skill-editor` 的 Delete 按钮补充 `id="skill-delete-btn"`。
   - `.editor-head` 下方新增 `<p id="skill-readonly-note" class="hooks-readonly-note hidden" data-i18n>...</p>`。
-- [ ] 修改 `assets/settings_skills.js`：
+- [x] 修改 `assets/settings_skills.js`：
   - `entryToSkillRecord` 保留 `source` 字段。
   - `renderSkillList` 将 `entry.source === 'system'` 归入独立的 `Built-in` 分组并置顶渲染。
   - `applySkillRecordToEditor`：只读 skill 显示 `View {name}`、展示 `#skill-readonly-note`（区分 `system` 与 `.agents` 文案）、隐藏 `#skill-delete-btn`；保留 `Enabled` 开关可用。
-- [ ] 修改 `assets/i18n_dict.js`：
+- [x] 修改 `assets/i18n_dict.js`：
   - 补充 `View {name}` 与两条只读说明横幅的简体中文翻译（复用已有 `Built-in` 词条或按需补充）。
-- [ ] **验收命令**：`rtk cargo test --test web_assets`
+- [x] **验收命令**：`rtk cargo test --test web_assets`
 
 ---
 
