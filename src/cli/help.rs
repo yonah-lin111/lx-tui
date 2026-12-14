@@ -97,7 +97,7 @@ Usage:
   lx-tui <COMMAND> [OPTIONS]
 
 Commands:
-  chat        Launch the standalone lx agent window (alias: agent)
+  chat        Launch the standalone lx agent window inside an lx-tui pane (alias: agent)
   exec        Run lx agent non-interactively in the terminal
   web         Drive Web AI sites (DeepSeek / Gemini / Grok) via ego-browser
   session     List, inspect, rename, delete, fork, rewind, or compact chat sessions

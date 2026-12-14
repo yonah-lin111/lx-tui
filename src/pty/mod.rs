@@ -19,6 +19,25 @@ pub const LX_TUI_HOST_DB_ENV: &str = "LX_TUI_HOST_DB";
 /// 外层 lx-tui 编译来源目录（`CARGO_MANIFEST_DIR`）：用于识别跨 worktree 编译出的二进制。
 pub const LX_TUI_HOST_MANIFEST_ENV: &str = "LX_TUI_HOST_MANIFEST_DIR";
 
+/// 判断 `LX_TUI_PANE` 环境变量值是否处于激活态：
+/// 裁剪首尾空白后，排除空串及常见假值（`0` / `false` / `no` / `off`，大小写不敏感）。
+pub fn is_lx_tui_pane_value(value: &std::ffi::OsStr) -> bool {
+    let raw = value.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    !matches!(
+        trimmed.to_ascii_lowercase().as_str(),
+        "0" | "false" | "no" | "off"
+    )
+}
+
+/// 当前进程是否运行在 `lx-tui` 内部终端窗格中（统一读取 `LX_TUI_PANE`）。
+pub fn is_lx_tui_pane_env_active() -> bool {
+    std::env::var_os(LX_TUI_PANE_ENV).is_some_and(|val| is_lx_tui_pane_value(&val))
+}
+
 /// 窗格 PTY 继承的宿主隔离上下文。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PtyHostContext {
@@ -61,18 +80,121 @@ pub fn resolve_host_lx_exe(current_exe: Option<PathBuf>) -> Option<PathBuf> {
 pub(crate) fn ensure_pane_lxc_bin_dir(host: &PtyHostContext) -> Option<PathBuf> {
     let fallback_host_exe = host.host_exe.as_ref()?;
     let bin_dir = crate::config::user_data_root().ok()?.join("bin");
-    write_pane_lxc_shim(&bin_dir, Some(fallback_host_exe)).ok()?;
+    if let Err(error) = write_pane_lxc_shim(&bin_dir, Some(fallback_host_exe)) {
+        tracing::warn!(
+            target: "lx::pty",
+            %error,
+            dir = %bin_dir.display(),
+            "failed to write pane lxc shim"
+        );
+        return None;
+    }
     Some(bin_dir)
 }
 
-#[cfg(not(windows))]
 fn posix_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-#[cfg(windows)]
 fn cmd_escape_set_value(value: &str) -> String {
     value.replace('"', "").replace('%', "%%")
+}
+
+/// 生成 Unix（POSIX `/bin/sh`）内置 `lxc` shim 脚本文本（纯函数，供跨平台单测直接校验）。
+pub(crate) fn render_pane_lxc_shim_unix(fallback_raw: &str) -> String {
+    let quoted_fallback = posix_single_quote(fallback_raw);
+    format!(
+        concat!(
+            "#!/bin/sh\n",
+            "set -eu\n",
+            "host_exe=\"${{LX_TUI_HOST_EXE:-}}\"\n",
+            "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
+            "    host_exe={fallback}\n",
+            "fi\n",
+            "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
+            "    echo \"lxc: host executable unavailable\" >&2\n",
+            "    exit 127\n",
+            "fi\n",
+            "case \"${{1:-}}\" in\n",
+            "-V | --version | version)\n",
+            "    exec \"$host_exe\" \"$@\"\n",
+            "    ;;\n",
+            "help)\n",
+            "    exec \"$host_exe\" chat --help\n",
+            "    ;;\n",
+            "esac\n",
+            "for arg in \"$@\"; do\n",
+            "    case \"$arg\" in\n",
+            "    -h | --help)\n",
+            "        exec \"$host_exe\" chat --help\n",
+            "        ;;\n",
+            "    esac\n",
+            "done\n",
+            "pane_norm=$(printf '%s' \"${{LX_TUI_PANE:-}}\" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')\n",
+            "case \"$pane_norm\" in\n",
+            "\"\" | 0 | false | no | off)\n",
+            "    echo \"lxc: lxc can only be launched inside an lx terminal pane; run 'lx' to start the workspace TUI\" >&2\n",
+            "    exit 1\n",
+            "    ;;\n",
+            "esac\n",
+            "case \"${{1:-}}\" in\n",
+            "chat | agent)\n",
+            "    exec \"$host_exe\" \"$@\"\n",
+            "    ;;\n",
+            "*)\n",
+            "    exec \"$host_exe\" chat \"$@\"\n",
+            "    ;;\n",
+            "esac\n",
+        ),
+        fallback = quoted_fallback
+    )
+}
+
+/// 生成 Windows（`cmd.exe`）内置 `lxc.cmd` shim 脚本文本（纯函数，供跨平台单测直接校验）。
+pub(crate) fn render_pane_lxc_shim_windows(fallback_raw: &str) -> String {
+    let escaped_fallback = cmd_escape_set_value(fallback_raw);
+    format!(
+        concat!(
+            "@echo off\r\n",
+            "setlocal DisableDelayedExpansion\r\n",
+            "set \"LX_SHIM_HOST=%LX_TUI_HOST_EXE%\"\r\n",
+            "if \"%LX_SHIM_HOST%\"==\"\" set \"LX_SHIM_HOST={fallback}\"\r\n",
+            "if not exist \"%LX_SHIM_HOST%\" set \"LX_SHIM_HOST={fallback}\"\r\n",
+            "if \"%LX_SHIM_HOST%\"==\"\" exit /b 127\r\n",
+            "if not exist \"%LX_SHIM_HOST%\" exit /b 127\r\n",
+            "if /I \"%~1\"==\"-V\" goto :direct\r\n",
+            "if /I \"%~1\"==\"--version\" goto :direct\r\n",
+            "if /I \"%~1\"==\"version\" goto :direct\r\n",
+            "if /I \"%~1\"==\"help\" goto :chat_help\r\n",
+            "for %%A in (%*) do (\r\n",
+            "  if /I \"%%~A\"==\"-h\" goto :chat_help\r\n",
+            "  if /I \"%%~A\"==\"--help\" goto :chat_help\r\n",
+            ")\r\n",
+            "if not defined LX_TUI_PANE goto :outside_pane\r\n",
+            "set \"LX_PANE=%LX_TUI_PANE: =%\"\r\n",
+            "set \"LX_PANE=%LX_PANE:\"= %\"\r\n",
+            "set \"LX_PANE=%LX_PANE: =%\"\r\n",
+            "if \"%LX_PANE%\"==\"\" goto :outside_pane\r\n",
+            "if /I \"%LX_PANE%\"==\"0\" goto :outside_pane\r\n",
+            "if /I \"%LX_PANE%\"==\"false\" goto :outside_pane\r\n",
+            "if /I \"%LX_PANE%\"==\"no\" goto :outside_pane\r\n",
+            "if /I \"%LX_PANE%\"==\"off\" goto :outside_pane\r\n",
+            "if /I \"%~1\"==\"chat\" goto :direct\r\n",
+            "if /I \"%~1\"==\"agent\" goto :direct\r\n",
+            "\"%LX_SHIM_HOST%\" chat %*\r\n",
+            "exit /b %ERRORLEVEL%\r\n",
+            ":chat_help\r\n",
+            "\"%LX_SHIM_HOST%\" chat --help\r\n",
+            "exit /b %ERRORLEVEL%\r\n",
+            ":direct\r\n",
+            "\"%LX_SHIM_HOST%\" %*\r\n",
+            "exit /b %ERRORLEVEL%\r\n",
+            ":outside_pane\r\n",
+            "echo lxc: lxc can only be launched inside an lx terminal pane; run 'lx' to start the workspace TUI 1>&2\r\n",
+            "exit /b 1\r\n",
+        ),
+        fallback = escaped_fallback
+    )
 }
 
 /// 在指定目录内原子写入内置 `lxc` shim（内容一致时跳过写盘）；供内部 PTY 前置到 `PATH` 头部。
@@ -86,82 +208,9 @@ pub(crate) fn write_pane_lxc_shim(
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
     #[cfg(windows)]
-    let (name, content) = {
-        let escaped_fallback = cmd_escape_set_value(&fallback_raw);
-        let script = format!(
-            concat!(
-                "@echo off\r\n",
-                "setlocal\r\n",
-                "set \"LX_SHIM_HOST=%LX_TUI_HOST_EXE%\"\r\n",
-                "if \"%LX_SHIM_HOST%\"==\"\" set \"LX_SHIM_HOST={fallback}\"\r\n",
-                "if \"%LX_SHIM_HOST%\"==\"\" exit /b 127\r\n",
-                "if not exist \"%LX_SHIM_HOST%\" exit /b 127\r\n",
-                "if /I \"%~1\"==\"-V\" goto :direct\r\n",
-                "if /I \"%~1\"==\"--version\" goto :direct\r\n",
-                "if /I \"%~1\"==\"version\" goto :direct\r\n",
-                "if /I \"%~1\"==\"-h\" goto :chat_help\r\n",
-                "if /I \"%~1\"==\"--help\" goto :chat_help\r\n",
-                "if /I \"%~1\"==\"help\" goto :chat_help\r\n",
-                "if \"%LX_TUI_PANE%\"==\"\" goto :outside_pane\r\n",
-                "if \"%LX_TUI_PANE%\"==\"0\" goto :outside_pane\r\n",
-                "if /I \"%~1\"==\"chat\" goto :direct\r\n",
-                "if /I \"%~1\"==\"agent\" goto :direct\r\n",
-                "\"%LX_SHIM_HOST%\" chat %*\r\n",
-                "exit /b %ERRORLEVEL%\r\n",
-                ":chat_help\r\n",
-                "\"%LX_SHIM_HOST%\" chat --help\r\n",
-                "exit /b %ERRORLEVEL%\r\n",
-                ":direct\r\n",
-                "\"%LX_SHIM_HOST%\" %*\r\n",
-                "exit /b %ERRORLEVEL%\r\n",
-                ":outside_pane\r\n",
-                "echo lxc: lxc can only be launched inside an lx terminal pane; run 'lx' to start the workspace TUI 1>&2\r\n",
-                "exit /b 1\r\n",
-            ),
-            fallback = escaped_fallback
-        );
-        ("lxc.cmd", script)
-    };
+    let (name, content) = ("lxc.cmd", render_pane_lxc_shim_windows(&fallback_raw));
     #[cfg(not(windows))]
-    let (name, content) = {
-        let quoted_fallback = posix_single_quote(&fallback_raw);
-        let script = format!(
-            concat!(
-                "#!/bin/sh\n",
-                "set -eu\n",
-                "host_exe=\"${{LX_TUI_HOST_EXE:-}}\"\n",
-                "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
-                "    host_exe={fallback}\n",
-                "fi\n",
-                "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
-                "    echo \"lxc: host executable unavailable\" >&2\n",
-                "    exit 127\n",
-                "fi\n",
-                "case \"${{1:-}}\" in\n",
-                "-V | --version | version)\n",
-                "    exec \"$host_exe\" \"$@\"\n",
-                "    ;;\n",
-                "-h | --help | help)\n",
-                "    exec \"$host_exe\" chat --help\n",
-                "    ;;\n",
-                "esac\n",
-                "if [ \"${{LX_TUI_PANE:-}}\" = \"\" ] || [ \"${{LX_TUI_PANE:-}}\" = \"0\" ]; then\n",
-                "    echo \"lxc: lxc can only be launched inside an lx terminal pane; run 'lx' to start the workspace TUI\" >&2\n",
-                "    exit 1\n",
-                "fi\n",
-                "case \"${{1:-}}\" in\n",
-                "chat | agent)\n",
-                "    exec \"$host_exe\" \"$@\"\n",
-                "    ;;\n",
-                "*)\n",
-                "    exec \"$host_exe\" chat \"$@\"\n",
-                "    ;;\n",
-                "esac\n",
-            ),
-            fallback = quoted_fallback
-        );
-        ("lxc", script)
-    };
+    let (name, content) = ("lxc", render_pane_lxc_shim_unix(&fallback_raw));
     let path = bin_dir.join(name);
     let same = std::fs::read_to_string(&path)
         .map(|existing| existing == content)

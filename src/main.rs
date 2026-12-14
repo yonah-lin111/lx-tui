@@ -39,8 +39,7 @@ fn run() -> (
     if let Some(code) = lx_tui::platform::sandbox::maybe_run_internal_sandbox_helper() {
         return (Ok(code), None);
     }
-    let nested_pane = std::env::var_os(lx_tui::pty::LX_TUI_PANE_ENV)
-        .is_some_and(|val| !val.is_empty() && val != "0");
+    let nested_pane = lx_tui::pty::is_lx_tui_pane_env_active();
     let action = match parse_cli_with_nested(std::env::args_os(), nested_pane) {
         Ok(action) => action,
         Err(usage_error) => {
@@ -122,6 +121,10 @@ fn run_standalone_lx(
     cli: &lx_tui::cli::ChatCli,
     db_worktree: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    debug_assert!(
+        lx_tui::pty::is_lx_tui_pane_env_active(),
+        "run_standalone_lx must only be entered inside an lx terminal pane"
+    );
     if let Some(dir) = cli.cwd.as_deref() {
         std::env::set_current_dir(dir)?;
     }
