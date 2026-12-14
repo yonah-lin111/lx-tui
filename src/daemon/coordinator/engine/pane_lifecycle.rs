@@ -85,13 +85,11 @@ pub(super) fn drain_daemon_background_reports(
     if drained {
         persistence.pump(state);
         chat::pump_chat_streams(state, streams, ev_tx, persistence);
-        super::background::mirror_background_started_runs(
-            state,
-            coordinator,
-            session_panes,
-            steer_rxs,
-        );
     }
+    // 无论自动续轮是由 `Effect::DrainSubagentReports`（后台 shell / 主轮结束）还是由
+    // `SubagentFinished` / `HybridAcp` 内部直接调用 `drain_if_idle` 触发，都必须将尚未登记的
+    // `Streaming` 虚拟窗格镜像进 `SessionCoordinator`，否则客户端收不到 SSE 汇报与增量。
+    super::background::mirror_background_started_runs(state, coordinator, session_panes, steer_rxs);
     cleanup_idle_virtual_panes(
         state,
         streams,
@@ -216,3 +214,6 @@ pub(super) fn allocate_virtual_pane(
     target.lx.set_project_root(Some(req.env.workspace.clone()));
     Ok(pane)
 }
+
+#[cfg(test)]
+mod tests;

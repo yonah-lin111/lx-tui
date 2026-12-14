@@ -555,15 +555,26 @@ impl DaemonBridge {
                         now_ms,
                     );
                     let report_json = crate::chat::agent::reports_to_json(&[report_view]);
+                    let (entry_mode, sandbox_allow_all) = state
+                        .pane_anywhere(pane)
+                        .map(|p| {
+                            let mode = if p.lx.entry.is_hybrid() {
+                                "hybrid".to_string()
+                            } else {
+                                "native".to_string()
+                            };
+                            (mode, p.lx.sandbox_allow_all)
+                        })
+                        .unwrap_or_else(|| ("native".into(), false));
                     let wakeup_req = StartTurnRequest {
                         prompt: wakeup_prompt,
                         model: None,
                         env: ClientTurnEnv {
                             workspace,
                             cwd,
-                            entry_mode: "native".into(),
+                            entry_mode,
                             sandbox_mode: "default".into(),
-                            sandbox_allow_all: false,
+                            sandbox_allow_all,
                             preview_enabled: true,
                             env_vars: capture_sanitized_client_env(),
                         },

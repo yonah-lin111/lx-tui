@@ -89,6 +89,8 @@ pub(crate) fn handle_stream_event(
         let (view_pane, view_session, view) =
             finalize_removed_handle(state, streams, persistence, handle, final_status, error_msg);
         broadcast_external_run_update(state, view_pane, &view_session, view);
+        // 外部进程意外退出后立即尝试唤醒空闲父会话，避免汇报滞留在 `undelivered_terminal_runs`。
+        super::settle::drain_external_reports(state, streams, persistence, view_pane);
         return true;
     }
 
