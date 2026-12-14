@@ -838,3 +838,73 @@ fn daemon_turn_submitted_cancels_in_memory_pending_preview_rounds() {
     assert_eq!(preview.rounds[0].status, PreviewStatus::Cancelled);
     assert!(preview.rounds[0].collapsed);
 }
+
+#[test]
+fn daemon_session_execution_started_cancels_pending_preview_on_terminal_hosted_lx_native_pane() {
+    use crate::app::state::PaneView;
+    use crate::chat::tools::preview::{GrillMeQuestion, GrillMeRoundPayload, PreviewPayload};
+    use crate::db::preview::PreviewStatus;
+
+    let mut state = ready_state("preview-terminal-lx-native-cancel");
+    let pane = focus_pane(&state);
+    let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
+        title: "Round 1".into(),
+        questions: vec![GrillMeQuestion {
+            id: "Q1".into(),
+            title: "T".into(),
+            body: "B".into(),
+            recommended: "R".into(),
+            example: None,
+            options: Vec::new(),
+        }],
+    });
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        // 模拟外层 TUI 中终端托管的嵌套 `lx-native` (`lxc`) 窗格：view 是 Terminal，通过 OSC 777 绑定会话。
+        target.view = PaneView::Terminal;
+        target.lx.chat.session_id = None;
+        target.terminal_agent_session = Some((
+            crate::detect::AgentKind::Lx,
+            crate::app::state::AgentSessionBinding {
+                session_id: "sess-native".into(),
+                title: None,
+                manual: false,
+            },
+        ));
+        assert_eq!(target.effective_lx_session_id(), Some("sess-native"));
+        target
+            .lx
+            .preview
+            .push_pending("call-native-1".into(), 1, payload);
+        assert!(target.lx.preview.has_pending());
+    }
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 1_000,
+            event: DaemonEvent::SessionExecutionStarted {
+                session_id: "sess-native".into(),
+                workspace: "/tmp/ws".into(),
+                title: "Native Session".into(),
+                generation: 2,
+                user_message_id: "u-bypass".into(),
+                user_text: "who are you".into(),
+                subagent_report_json: None,
+                assistant_message_id: "a-bypass".into(),
+                assistant_sequence: 2,
+                model: None,
+                started_at_ms: 1_000,
+            },
+        }]),
+    ));
+
+    let preview = &state.pane_anywhere(pane).expect("pane").lx.preview;
+    assert!(
+        !preview.has_pending(),
+        "终端托管的 lx-native 窗格收到普通消息的 SessionExecutionStarted 时必须同步作废挂起 Preview"
+    );
+    assert_eq!(preview.rounds[0].status, PreviewStatus::Cancelled);
+    assert!(preview.rounds[0].collapsed);
+}

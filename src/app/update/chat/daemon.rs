@@ -409,8 +409,14 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     };
                     target.lx.chat.status.streaming = true;
                     target.lx.chat.turn_started_at_ms = Some(started_at_ms);
-                    // 非合成汇报轮（普通用户消息）启动时，同步作废所有观望窗格内存中挂起的 Preview 轮次。
-                    if subagent_report_json.is_none() {
+                }
+                crate::app::update::mark_pane_layout_dirty(state, pane);
+                super::refresh_lx_status(state, pane);
+            }
+            // 非合成汇报轮（普通用户消息）启动时，同步作废所有观望窗格（含终端托管的 `lx-native` 窗格）内存中挂起的 Preview 轮次。
+            if subagent_report_json.is_none() {
+                for pane in panes_bound_to_lx_preview(state, &session_id) {
+                    if let Some(target) = state.pane_mut_anywhere(pane) {
                         for round in &mut target.lx.preview.rounds {
                             if round.status == crate::db::preview::PreviewStatus::Pending {
                                 round.mark_cancelled();
@@ -418,8 +424,6 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         }
                     }
                 }
-                crate::app::update::mark_pane_layout_dirty(state, pane);
-                super::refresh_lx_status(state, pane);
             }
             sync_open_history_live_statuses(state);
             true
