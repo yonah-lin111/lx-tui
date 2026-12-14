@@ -92,15 +92,18 @@ pub(crate) fn ensure_pane_lxc_bin_dir(host: &PtyHostContext) -> Option<PathBuf> 
     Some(bin_dir)
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn posix_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn cmd_escape_set_value(value: &str) -> String {
     value.replace('"', "").replace('%', "%%")
 }
 
 /// 生成 Unix（POSIX `/bin/sh`）内置 `lxc` shim 脚本文本（纯函数，供跨平台单测直接校验）。
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn render_pane_lxc_shim_unix(fallback_raw: &str) -> String {
     let quoted_fallback = posix_single_quote(fallback_raw);
     format!(
@@ -151,6 +154,7 @@ pub(crate) fn render_pane_lxc_shim_unix(fallback_raw: &str) -> String {
 }
 
 /// 生成 Windows（`cmd.exe`）内置 `lxc.cmd` shim 脚本文本（纯函数，供跨平台单测直接校验）。
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn render_pane_lxc_shim_windows(fallback_raw: &str) -> String {
     let escaped_fallback = cmd_escape_set_value(fallback_raw);
     format!(

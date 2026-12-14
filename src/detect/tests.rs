@@ -431,9 +431,17 @@ fn resolve_builtin_lx_command_always_uses_host_exe_chat() {
         names
             .iter()
             .find(|name| **name == "lxc" || **name == "claude")
-            .map(|name| ((*name).to_string(), std::path::PathBuf::from("/bin").join(name)))
+            .map(|name| {
+                (
+                    (*name).to_string(),
+                    std::path::PathBuf::from("/bin").join(name),
+                )
+            })
     });
-    let combined = with_builtin_lx_cmd(external, resolve_builtin_lx_command_with(Some(lx_tui_bin.clone())));
+    let combined = with_builtin_lx_cmd(
+        external,
+        resolve_builtin_lx_command_with(Some(lx_tui_bin.clone())),
+    );
     assert_eq!(combined.len(), 2);
     assert_eq!(combined[0].kind, AgentKind::Lx);
     assert_eq!(

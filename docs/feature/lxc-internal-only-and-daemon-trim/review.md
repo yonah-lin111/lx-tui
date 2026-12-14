@@ -12,13 +12,13 @@
 | 级别 | 编号 | 关键点 | 涉及文件 | 状态 |
 | --- | --- | --- | --- | --- |
 | **P0** | — | 无阻断性安全/数据损坏/编译失败问题 | — | — |
-| **P1** | **P1-1** | Windows 下 `split_command_tokens` 使用 POSIX `shlex::split` 破坏 `'<host_exe>' chat` 反斜杠路径 | `src/agent_session/mod.rs`、`src/agent_session/tests.rs` | 待修复 |
-| **P1** | **P1-2** | PTY `lxc` shim 在外部终端误拦截 `lxc chat --help` / `lxc agent -h` / `lxc -s s1 --help` | `src/pty/mod.rs`、`src/pty/tests.rs` | 待修复 |
-| **P2** | **P2-1** | `LX_TUI_PANE` 判真逻辑分散且对空白及假值字符串（`" "`/`"false"`/`"no"`/`"off"`）失守 | `src/pty/mod.rs`、`src/main.rs`、`src/event/standalone_osc.rs`、`src/db/paths.rs` | 待修复 |
-| **P2** | **P2-2** | Windows `lxc.cmd` shim 在 `LX_TUI_HOST_EXE` 指向失效路径时未回退 `{fallback}`，且缺少 `DisableDelayedExpansion` 与 `if not defined` 防护 | `src/pty/mod.rs`、`src/pty/tests.rs` | 待修复 |
-| **P2** | **P2-3** | `design.md` / `task.md` 与实际改动存在清单偏差与两项未落地承诺（`run_standalone_lx` 防御断言、Windows shim 脚本文本单测） | `docs/feature/lxc-internal-only-and-daemon-trim/design.md`、`task.md`、`src/main.rs` | 待修复 |
-| **P2** | **P2-4** | 测试覆盖缺口：`lxc agent` shim 分派、E2E `lx-tui agent` 被拒与 `lx daemon --help` 存活、`detect` 串联验证、带空格引号路径恢复 | `src/pty/tests.rs`、`src/detect/tests.rs`、`src/agent_session/tests.rs`、`tests/lx_plan_indent_agent_state_osc_and_flexoki_palette_verify.rs` | 待修复 |
-| **P3** | **P3-1** | `ensure_pane_lxc_bin_dir` 失败静默吞错缺少 `tracing::warn!`；`ROOT_HELP` 的 `chat` 行未标注“仅限 `lx-tui` 窗格内” | `src/pty/mod.rs`、`src/cli/help.rs` | 待修复 |
+| **P1** | **P1-1** | Windows 下 `split_command_tokens` 使用 POSIX `shlex::split` 破坏 `'<host_exe>' chat` 反斜杠路径 | `src/agent_session/mod.rs`、`src/agent_session/tests.rs` | **已修复** |
+| **P1** | **P1-2** | PTY `lxc` shim 在外部终端误拦截 `lxc chat --help` / `lxc agent -h` / `lxc -s s1 --help` | `src/pty/mod.rs`、`src/pty/tests.rs` | **已修复** |
+| **P2** | **P2-1** | `LX_TUI_PANE` 判真逻辑分散且对空白及假值字符串（`" "`/`"false"`/`"no"`/`"off"`）失守 | `src/pty/mod.rs`、`src/main.rs`、`src/event/standalone_osc.rs`、`src/db/paths.rs` | **已修复** |
+| **P2** | **P2-2** | Windows `lxc.cmd` shim 在 `LX_TUI_HOST_EXE` 指向失效路径时未回退 `{fallback}`，且缺少 `DisableDelayedExpansion` 与 `if not defined` 防护 | `src/pty/mod.rs`、`src/pty/tests.rs` | **已修复** |
+| **P2** | **P2-3** | `design.md` / `task.md` 与实际改动存在清单偏差与两项未落地承诺（`run_standalone_lx` 防御断言、Windows shim 脚本文本单测） | `docs/feature/lxc-internal-only-and-daemon-trim/design.md`、`task.md`、`src/main.rs` | **已修复** |
+| **P2** | **P2-4** | 测试覆盖缺口：`lxc agent` shim 分派、E2E `lx-tui agent` 被拒与 `lx daemon --help` 存活、`detect` 串联验证、带空格引号路径恢复 | `src/pty/tests.rs`、`src/detect/tests.rs`、`src/agent_session/tests.rs`、`tests/lx_plan_indent_agent_state_osc_and_flexoki_palette_verify.rs` | **已修复** |
+| **P3** | **P3-1** | `ensure_pane_lxc_bin_dir` 失败静默吞错缺少 `tracing::warn!`；`ROOT_HELP` 的 `chat` 行未标注“仅限 `lx-tui` 窗格内” | `src/pty/mod.rs`、`src/cli/help.rs` | **已修复** |
 
 ---
 

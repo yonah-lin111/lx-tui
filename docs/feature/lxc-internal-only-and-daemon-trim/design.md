@@ -95,14 +95,16 @@
 | `src/cli/mod.rs` | 修改 | 删除 `is_lxc_binary`、`parse_lxc_cli`；在 `parse_cli_with_nested` 中对 `"chat" \| "agent"` 传入 `nested_pane`：非 `--help` 且 `!nested_pane` 时返回英文错误。 |
 | `src/cli/help.rs` | 修改 | 删除 `HelpTopic::Lxc` 与 `LXC_HELP`；更新 `ROOT_HELP` 与 `CHAT_HELP` 的 Notes 文案，明确仅限在 `lx` 内部窗格运行。 |
 | `src/main.rs` | 修改 | 删除 `is_lxc_binary` 导入与 `error_prefix()`（统一使用 `"lx-tui"`）；在 `run_standalone_lx` 中移除 `announce_daemon_startup(...)` 调用（同时加防御性 `debug_assert!` 或显式 `nested_pane` 守卫防止未来误调）。 |
-| `src/pty/mod.rs` | 修改 | 1）删除 `resolve_host_lxc_exe`；2）简化 `ensure_pane_lxc_bin_dir` 直接用 `host.host_exe`；3）简化并加固 `write_pane_lxc_shim`（校验 `LX_TUI_PANE`、删同目录 `lxc` 探测、直接转发 `chat`）；4）将 `append_dir_to_path_env` 改为 `prepend_dir_to_path_env`（前置去重）。 |
+| `src/pty/mod.rs` | 修改 | 1）新增统一 `is_lx_tui_pane_value` / `is_lx_tui_pane_env_active`（裁剪空白并排除 `0`/`false`/`no`/`off`）；2）删除 `resolve_host_lxc_exe`，`ensure_pane_lxc_bin_dir` 失败打 `tracing::warn!`；3）拆分纯函数 `render_pane_lxc_shim_unix` / `render_pane_lxc_shim_windows`（全参扫描 `-h`/`--help`、加固 Windows 回退与 `DisableDelayedExpansion`、删同目录 `lxc` 探测）；4）将 `append_dir_to_path_env` 改为 `prepend_dir_to_path_env`。 |
 | `src/detect/mod.rs` | 修改 | 1）`resolve_builtin_lx_command` / `resolve_builtin_lx_command_with` 移除外部 `PATH` 和 `resolve_host_lxc_exe` 探测，直接由 `resolve_host_lx_exe(current_exe)` 生成 `'<host_exe>' chat`；2）`installed_agents_with` 跳过 `AgentKind::Lx`，由 `installed_agents_with_builtin_lx` 始终注入内置命令。 |
-| `src/db/service/layout.rs` | 修改 | 更新注释（仍调用 `resolve_builtin_lx_command()`，兜底回退 `"lxc"` 命中 PTY shim）。 |
+| `src/agent_session/mod.rs` | 修改 | 新增 `split_windows_command_tokens`（`#[cfg(windows)]` 保留双引号内反斜杠字面量），避免 Windows 下 `"C:\...\lx.exe" chat` 经 `shlex::split` 丢失路径分隔符。 |
+| `src/event/standalone_osc.rs`、`src/db/paths.rs` | 修改 | 复用 `crate::pty::is_lx_tui_pane_env_active()`，消除分散的 `LX_TUI_PANE` 判真逻辑。 |
+| `src/app/update/pane/runtime.rs`、`src/db/service/layout.rs` | 修改 | 更新内置 `lx` 命令回退与布局迁移注释。 |
 | `src/cli/tests/args_and_help_tests.rs` | 修改 | 移除旧 `lxc` 外部解析用例与 `HelpTopic::Lxc` 用例；补充外部终端 `lx chat`/`lx agent` 被拒、`--help` 放行、嵌套 `nested_pane=true` 放行的完整单测。 |
-| `src/cli/daemon.rs` | 修改 | 删除单测中 `parse_cli(["lxc", "daemon", ...])` 用例（L672-681），保留 `lx daemon ...` 全部用例。 |
-| `src/pty/tests.rs` | 修改 | 删除 `resolve_host_lxc_exe_*` 测试；更新 shim 脚本内容测试与 `prepend_dir_to_path_env`（前置顺序 + 去重提升到头部）测试。 |
-| `src/detect/tests.rs` | 修改 | 更新 `resolve_builtin_lx_command_with` 与 `installed_agents_with` 测试，验证不再命中外部 `PATH` 中的 `lxc`。 |
-| `tests/lx_plan_indent_agent_state_osc_and_flexoki_palette_verify.rs` | 修改 | 将 `env!("CARGO_BIN_EXE_lxc")` + `&[]` 改为 `env!("CARGO_BIN_EXE_lx-tui")` + `&["chat"]`（仍带 `LX_TUI_PANE=1`），并可补充一条无 `LX_TUI_PANE` 时 `lx-tui chat` 非零退出的端到端校验。 |
+| `src/cli/daemon.rs` | 修改 | 删除单测中 `parse_cli(["lxc", "daemon", ...])` 用例（L672-680），保留 `lx daemon ...` 全部用例。 |
+| `src/pty/tests.rs` | 修改 | 删除 `resolve_host_lxc_exe_*` 测试；更新 shim 跨平台（Unix 实跑 + Windows 脚本文本）测试、`is_lx_tui_pane_value` 与 `prepend_dir_to_path_env` 测试。 |
+| `src/detect/tests.rs`、`src/agent_session/tests.rs` | 修改 | 更新 `detect` 单测并新增串联测试；补充带空格引号路径与 Windows 路径分词恢复测试。 |
+| `tests/lx_plan_indent_agent_state_osc_and_flexoki_palette_verify.rs` 及 5 个 PTY 集成测试 | 修改 | `spawn_nested_with_outer` 改用 `CARGO_BIN_EXE_lx-tui` + `["chat"]`、`spawn_session` 补 `Some("1")` 并新增外部拒绝（`chat`/`agent`/`false`）与 `daemon --help` 存活 E2E 测试；同步为 `cursor_steady.rs`、`lx_cwd_switch_e2e.rs`、`lx_message_ux_and_wait_filtering_verify.rs`、`lx_paste.rs`、`lx_tool_error_edit_and_subagent_reliability_verify.rs` 补齐 `LX_TUI_PANE=1`。 |
 
 > 所有改动文件均为精简或小幅修改，无任何文件接近 1000 行红线，不新增外部依赖。
 

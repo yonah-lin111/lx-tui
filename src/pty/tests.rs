@@ -692,7 +692,9 @@ fn lx_tui_pane_value_parses_truthy_and_falsy_values() {
 fn render_pane_lxc_shim_windows_contains_guard_fallback_and_help_scan() {
     let script = render_pane_lxc_shim_windows(r"C:\Program Files\LX!App\lx-tui.exe");
     assert!(script.contains("setlocal DisableDelayedExpansion"));
-    assert!(script.contains(r#"if not exist "%LX_SHIM_HOST%" set "LX_SHIM_HOST=C:\Program Files\LX!App\lx-tui.exe""#));
+    assert!(script.contains(
+        r#"if not exist "%LX_SHIM_HOST%" set "LX_SHIM_HOST=C:\Program Files\LX!App\lx-tui.exe""#
+    ));
     assert!(script.contains("for %%A in (%*) do ("));
     assert!(script.contains("if not defined LX_TUI_PANE goto :outside_pane"));
     assert!(script.contains("if /I \"%LX_PANE%\"==\"false\" goto :outside_pane"));

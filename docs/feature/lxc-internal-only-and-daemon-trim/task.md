@@ -61,7 +61,7 @@
     - 修改 `installed_agents_with`：跳过 `AgentKind::Lx`，不再扫描外部 `PATH` 中的 `lxc`；`installed_agents_with_builtin_lx` 始终通过 `with_builtin_lx_cmd` 在首位注入内置命令。
     - 保留 `launch_names(AgentKind::Lx) => &["lxc", "lx", "lx-tui"]`（保证内部窗格进程检测与历史布局兼容）。
 - [x] **T3.3 核对并更新调用点注释**
-  - 文件：`src/db/service/layout.rs`、`src/event/chat/web/report.rs`、`src/app/update/pane/runtime.rs`
+  - 文件：`src/db/service/layout.rs`、`src/app/update/pane/runtime.rs`（`src/event/chat/web/report.rs` 经核对无需修改）
   - 变更：核对 `resolve_builtin_lx_command()` 调用签名兼容，更新过时注释中关于“独立 `lxc` 二进制”的描述。
 
 ---
@@ -89,10 +89,20 @@
     - 更新 `resolve_builtin_lx_command_with` 用例（直接返回 `'<host_exe>' chat`，无 `find` 参数）。
     - 更新 `installed_agents_with` 用例，验证即便外部 `PATH` 存在 `lxc` 也不会被扫入外部列表，必须由 `installed_agents_with_builtin_lx` 注入宿主命令。
 - [x] **T4.4 迁移并补充集成测试**
-  - 文件：`tests/lx_plan_indent_agent_state_osc_and_flexoki_palette_verify.rs`
+  - 文件：`tests/lx_plan_indent_agent_state_osc_and_flexoki_palette_verify.rs`、`tests/cursor_steady.rs`、`tests/lx_cwd_switch_e2e.rs`、`tests/lx_message_ux_and_wait_filtering_verify.rs`、`tests/lx_paste.rs`、`tests/lx_tool_error_edit_and_subagent_reliability_verify.rs`
   - 变更：
-    - 将 `env!("CARGO_BIN_EXE_lxc")` + `&[]` 改为 `env!("CARGO_BIN_EXE_lx-tui")` + `&["chat"]`（保持 `LX_TUI_PANE=1`）。
-    - 新增外部拒绝端到端测试：不设 `LX_TUI_PANE` 及 `LX_TUI_PANE=0` 时运行 `lx-tui chat`，验证非零退出且 `stderr` 输出明确错误。
+    - 将 `spawn_nested_with_outer` 的 `env!("CARGO_BIN_EXE_lxc")` + `&[]` 改为 `env!("CARGO_BIN_EXE_lx-tui")` + `&["chat"]`（保持 `LX_TUI_PANE=1`），`spawn_session` 及另外 5 个 `lx chat` PTY 集成测试补齐 `LX_TUI_PANE=1`。
+    - 新增外部拒绝端到端测试：覆盖 `lx-tui chat` / `lx-tui agent` 在无 `LX_TUI_PANE`、空串、空白、`0`、`false` 下均非零退出，以及 `lx-tui chat --help` 与 `lx-tui daemon --help` 正常退出。
+
+---
+
+## Phase 6：Code Review（P1–P3）修复回溯
+
+> 关联审查报告：`docs/feature/lxc-internal-only-and-daemon-trim/review.md`
+
+- [x] **R1（P1-1）**：`src/agent_session/mod.rs` 新增 `split_windows_command_tokens`（`#[cfg(windows)]` 保留反斜杠字面量），并补充 `src/agent_session/tests.rs` 跨平台与带空格引号路径单测。
+- [x] **R2（P1-2 & P2-1 & P2-2 & P3-1）**：`src/pty/mod.rs` 统一 `is_lx_tui_pane_value` / `is_lx_tui_pane_env_active` 并在 `main.rs` / `standalone_osc.rs` / `db/paths.rs` 复用；shim 守卫前全参扫描 `-h`/`--help`、Windows `.cmd` 增加 `DisableDelayedExpansion` + `not exist` 回退 + `if not defined` 防护；`ensure_pane_lxc_bin_dir` 失败补 `tracing::warn!`；`src/cli/help.rs` `ROOT_HELP` 补注 `inside an lx-tui pane`；`src/main.rs` `run_standalone_lx` 补 `debug_assert!`。
+- [x] **R3（P2-3 & P2-4）**：补齐 `src/pty/tests.rs`（含 Windows shim 脚本文本、外部 `chat --help` / `agent -h` / 假值守卫、`agent` 转发）、`src/detect/tests.rs` 串联测试、E2E `agent`/`daemon` 校验，并同步更新 `design.md`、`task.md`、`review.md`。
 
 ---
 
