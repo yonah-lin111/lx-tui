@@ -60,7 +60,7 @@
     - 简化 `resolve_builtin_lx_command_with(current_exe: Option<PathBuf>) -> Option<String>`：移除外部 `PATH` 查找与 `resolve_host_lxc_exe` 分支，直接通过 `crate::pty::resolve_host_lx_exe(current_exe)` 返回 `'<host_exe>' chat`。
     - 修改 `installed_agents_with`：跳过 `AgentKind::Lx`，不再扫描外部 `PATH` 中的 `lxc`；`installed_agents_with_builtin_lx` 始终通过 `with_builtin_lx_cmd` 在首位注入内置命令。
     - 保留 `launch_names(AgentKind::Lx) => &["lxc", "lx", "lx-tui"]`（保证内部窗格进程检测与历史布局兼容）。
-- [ ] **T3.3 核对并更新调用点注释**
+- [x] **T3.3 核对并更新调用点注释**
   - 文件：`src/db/service/layout.rs`、`src/event/chat/web/report.rs`、`src/app/update/pane/runtime.rs`
   - 变更：核对 `resolve_builtin_lx_command()` 调用签名兼容，更新过时注释中关于“独立 `lxc` 二进制”的描述。
 

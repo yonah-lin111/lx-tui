@@ -140,7 +140,7 @@ impl Persistence {
                                 stripped
                             };
                             // 旧库遗留的裸 `lx` / `lx-tui`（及无额外参数的 `chat`/`agent` 形式）
-                            // 在恢复时统一升级为当前环境的内置 `lxc` 命令，保留带自定义路径或额外参数的命令不覆写。
+                            // 在恢复时统一升级为当前宿主的内置启动命令（`'<host_exe>' chat`，兜底 PTY shim `lxc`），保留带自定义路径或额外参数的命令不覆写。
                             if kind == AgentKind::Lx
                                 && matches!(
                                     base_command.as_str(),
