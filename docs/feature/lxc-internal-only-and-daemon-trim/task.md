@@ -1,6 +1,6 @@
 # `lxc` 仅限 `lx` 内部打开与 Daemon 外部冗余精简任务清单
 
-> 状态：**待审核（审核通过后方可开始执行）**  
+> 状态：**已完成 Phase 1–5 自动化验证（待用户实机确认与合并）**  
 > 关联设计文档：`docs/feature/lxc-internal-only-and-daemon-trim/design.md`  
 > 日期：2026-12-14
 
@@ -98,16 +98,17 @@
 
 ## Phase 5：定向校验与收尾
 
-- [ ] **T5.1 运行格式与 Clippy 校验**
+- [x] **T5.1 运行格式与 Clippy 校验**
   - `cargo fmt --check`
   - `cargo clippy --all-targets -- -D warnings`
-- [ ] **T5.2 运行定向单测与集成测试**
+- [x] **T5.2 运行定向单测与集成测试**
   - `cargo test --lib cli::`
   - `cargo test --lib pty::`
   - `cargo test --lib detect::`
   - `cargo test --lib db::service::layout::`
   - `cargo test --lib event::chat::web::`
   - `cargo test --test lx_plan_indent_agent_state_osc_and_flexoki_palette_verify`
+  - `cargo test --test lx_paste`、`cargo test --test cursor_steady`（同步为其余 `lx chat` PTY 集成测试补齐 `LX_TUI_PANE=1`）
 - [ ] **T5.3 交付用户实机确认清单**
   - 外部终端运行 `cargo run -- chat` / `cargo run -- chat --help` / `cargo run`；
   - `lx-tui` 内部窗格运行 `lxc` / `lx` / `lx chat` / `New agent` 并确认无 400ms 停顿且多窗格 Daemon 同步正常。

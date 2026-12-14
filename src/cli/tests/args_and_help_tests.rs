@@ -560,16 +560,19 @@ fn web_cli_parses_subcommands_models_thinking_and_session_prefixes() {
 fn parse_chat_supports_entry_and_report_file_and_rejects_invalid_values() {
     use crate::app::state::LxEntry;
 
-    let act = parse_cli([
-        "lx-tui",
-        "chat",
-        "-C",
-        "/tmp/demo",
-        "--entry",
-        "Hybrid",
-        "--report-file",
-        "/tmp/web-report.json",
-    ])
+    let act = parse_cli_with_nested(
+        [
+            "lx-tui",
+            "chat",
+            "-C",
+            "/tmp/demo",
+            "--entry",
+            "Hybrid",
+            "--report-file",
+            "/tmp/web-report.json",
+        ],
+        true,
+    )
     .expect("chat cli with entry and report-file");
     assert_eq!(
         act,
@@ -581,17 +584,26 @@ fn parse_chat_supports_entry_and_report_file_and_rejects_invalid_values() {
         })
     );
 
-    assert!(parse_cli(["lx-tui", "chat", "--entry", "bogus"]).is_err());
-    assert!(parse_cli(["lx-tui", "chat", "--entry", "native", "--entry", "hybrid"]).is_err());
+    assert!(parse_cli_with_nested(["lx-tui", "chat", "--entry", "bogus"], true).is_err());
     assert!(
-        parse_cli([
-            "lx-tui",
-            "chat",
-            "--report-file",
-            "/tmp/a.json",
-            "--report-file",
-            "/tmp/b.json"
-        ])
+        parse_cli_with_nested(
+            ["lx-tui", "chat", "--entry", "native", "--entry", "hybrid"],
+            true
+        )
+        .is_err()
+    );
+    assert!(
+        parse_cli_with_nested(
+            [
+                "lx-tui",
+                "chat",
+                "--report-file",
+                "/tmp/a.json",
+                "--report-file",
+                "/tmp/b.json"
+            ],
+            true,
+        )
         .is_err()
     );
     let chat_help = help_text(HelpTopic::Chat);

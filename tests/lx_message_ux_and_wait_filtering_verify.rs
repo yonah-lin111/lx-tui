@@ -249,6 +249,7 @@ impl PtyApp {
         for var in STRIPPED_ENV {
             command.env_remove(var);
         }
+        command.env("LX_TUI_PANE", "1");
         let child = pair.slave.spawn_command(command).expect("spawn lx chat");
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().expect("pty reader");

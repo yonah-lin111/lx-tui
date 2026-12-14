@@ -220,7 +220,7 @@ impl PtyApp {
             &["chat", "--session", session_id],
             cols,
             rows,
-            None,
+            Some("1"),
             None,
         )
     }

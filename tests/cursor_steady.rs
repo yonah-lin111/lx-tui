@@ -41,6 +41,7 @@ impl App {
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_lx"));
         command.arg("chat");
         command.env("TERM", "xterm-256color");
+        command.env("LX_TUI_PANE", "1");
         command.cwd(env!("CARGO_MANIFEST_DIR"));
         common::isolate_database(&mut command);
         let child = pair.slave.spawn_command(command).expect("spawn lx-tui");

@@ -510,7 +510,10 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_enforces_lx_pane() {
     };
     assert_eq!(run_shim(&[]), "MOCK_HOST:chat");
     assert_eq!(run_shim(&["-s", "ses_1"]), "MOCK_HOST:chat -s ses_1");
-    assert_eq!(run_shim(&["chat", "-s", "ses_2"]), "MOCK_HOST:chat -s ses_2");
+    assert_eq!(
+        run_shim(&["chat", "-s", "ses_2"]),
+        "MOCK_HOST:chat -s ses_2"
+    );
     assert_eq!(run_shim(&["--version"]), "MOCK_HOST:--version");
     assert_eq!(run_shim(&["--help"]), "MOCK_HOST:chat --help");
 

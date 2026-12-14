@@ -1,6 +1,6 @@
 # `lxc` 仅限 `lx` 内部打开与 Daemon 外部冗余精简设计文档
 
-> 状态：**设计待审核（未执行代码修改）**  
+> 状态：**已完成实现与定向自动化验证（待用户实机确认与合并决策）**  
 > 关联任务清单：`docs/feature/lxc-internal-only-and-daemon-trim/task.md`  
 > 日期：2026-12-14  
 > 数据库 Schema：无变更（不触及 `SCHEMA_VERSION` 与任何迁移脚本）  
