@@ -477,4 +477,15 @@ fn rewind_selects_preview_report_with_two_action_panel_and_empty_draft() {
         panel.actions,
         vec![RewindAction::RestorePreviewReport, RewindAction::Cancel]
     );
+    assert!(
+        panel.enabled(RewindAction::RestorePreviewReport),
+        "Preview report 撤回对齐 /compact 必须立即可用，不依赖文件快照预检"
+    );
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, crate::app::effects::Effect::PrepareRewind { .. })),
+        "Preview report 撤回无需发送 PrepareRewind"
+    );
 }

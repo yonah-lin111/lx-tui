@@ -61,12 +61,19 @@ impl RewindAction {
         }
     }
 
-    /// 是否恢复文件。
+    /// 写入 `agent_session_notice.kind` 的受约束枚举值（遵守 SQLite `CHECK` 约束，零 DB 迁移）。
+    pub fn notice_kind(self) -> &'static str {
+        match self {
+            Self::RevertAndDelete => "revert_and_delete",
+            Self::DeleteOnly | Self::RestorePreviewReport => "delete_only",
+            Self::RevertOnly => "revert_only",
+            other => other.as_str(),
+        }
+    }
+
+    /// 是否恢复文件（`PreviewReport` 对齐 `/compact` 只撤回对话与解锁 Preview，不依赖文件快照）。
     pub fn reverts_files(self) -> bool {
-        matches!(
-            self,
-            Self::RevertAndDelete | Self::RevertOnly | Self::RestorePreviewReport
-        )
+        matches!(self, Self::RevertAndDelete | Self::RevertOnly)
     }
 
     /// 是否删除最新轮次对话。
@@ -277,10 +284,10 @@ impl RewindPanel {
     }
 
     /// `Preview report` 卡片的面板：只有「撤回 Preview 提交并重新作答」与「取消」（对齐 `/compact` 单独撤回）。
-    pub fn for_preview_report(snapshot: SnapshotState) -> Self {
+    pub fn for_preview_report() -> Self {
         Self {
             window: PanelWindow::new(0),
-            snapshot,
+            snapshot: SnapshotState::KnownEmpty,
             actions: vec![RewindAction::RestorePreviewReport, RewindAction::Cancel],
             detail: None,
             report: false,

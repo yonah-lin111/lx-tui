@@ -167,7 +167,7 @@ pub(super) fn run(database: &Database, workspace: &Path, request: &RewindRequest
         session_id: request.session_id.clone(),
         target_user_message_id: request.target_user_message_id.clone(),
         expected_revision: i64::try_from(request.expected_revision).unwrap_or(-1),
-        kind: request.action.as_str().to_string(),
+        kind: request.action.notice_kind().to_string(),
         delete_conversation: request.action.deletes_conversation(),
         revert_files: request.action.reverts_files() && !already_restored,
         restored_file_count: i64::try_from(restored_files).unwrap_or(0),
@@ -184,7 +184,7 @@ pub(super) fn run(database: &Database, workspace: &Path, request: &RewindRequest
             let user_text = if request.action.fills_draft() {
                 rewrite_missing_image_refs(workspace, &committed.user_text, &message_attachments)
             } else {
-                committed.user_text
+                String::new()
             };
             RewindOutcome::Succeeded {
                 action: request.action,

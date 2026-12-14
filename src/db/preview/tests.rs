@@ -221,3 +221,99 @@ fn bypass_message_cancels_pending_preview_and_rewind_restores_it_to_pending() {
     assert_eq!(restored[0].status, PreviewStatus::Pending);
     assert_eq!(restored[0].submitted_at_ms, None);
 }
+
+#[test]
+fn commit_rewind_for_preview_report_satisfies_notice_check_and_unlocks_round() {
+    use crate::app::state::RewindAction;
+    use crate::db::chat::RewindCommit;
+
+    let db = Database::open_in_memory().expect("in-memory db");
+    let ws = Path::new("/tmp/ws-preview-commit-rewind");
+    db.trust_workspace(ws, "ws-preview-commit-rewind")
+        .expect("trust workspace");
+    let model = ModelSnapshot {
+        provider: "test".to_string(),
+        model: "test-model".to_string(),
+        variant: None,
+    };
+
+    // Turn 1: 发布 Round 1
+    let t1 = db
+        .begin_turn(ws, None, "start grill", &model)
+        .expect("turn 1");
+    let sid = t1.session_id.clone();
+    db.conn
+        .execute(
+            "INSERT INTO agent_tool_call
+                (external_id, session_id, message_id, call_id, name, arguments_json, status, started_at_ms, position)
+             VALUES ('tc-c1', ?1, ?2, 'call-c1', 'preview', '{}', 'completed', 1000, 0)",
+            rusqlite::params![sid, t1.assistant_message_id],
+        )
+        .expect("insert tc-c1");
+    db.insert_preview_pending(&sid, "call-c1", "grill_me", "Round 1", "{}")
+        .expect("insert c1");
+    let ans_json = r#"{"format":"grill_me","round_index":1,"answers":[{"id":"Q1","accepted_recommended":true,"answer":"Yes"}]}"#;
+    db.lock_preview_submitted("call-c1", ans_json)
+        .expect("submit c1");
+
+    // Turn 2: Preview report 提交并发布 Round 2
+    let t2 = db
+        .begin_turn(ws, Some(&sid), "<preview-result>", &model)
+        .expect("turn 2");
+    db.bind_preview_submit_message(&sid, &t2.user_message_id)
+        .expect("bind submit");
+    db.conn
+        .execute(
+            "INSERT INTO agent_tool_call
+                (external_id, session_id, message_id, call_id, name, arguments_json, status, started_at_ms, position)
+             VALUES ('tc-c2', ?1, ?2, 'call-c2', 'preview', '{}', 'completed', 2000, 0)",
+            rusqlite::params![sid, t2.assistant_message_id],
+        )
+        .expect("insert tc-c2");
+    db.insert_preview_pending(&sid, "call-c2", "grill_me", "Round 2", "{}")
+        .expect("insert c2");
+
+    let rev: i64 = db
+        .conn
+        .query_row(
+            "SELECT revision FROM agent_session WHERE external_id = ?1",
+            rusqlite::params![sid],
+            |row| row.get(0),
+        )
+        .expect("revision");
+
+    // 使用 RestorePreviewReport.notice_kind() 走真实 `begin_operation` + `commit_rewind`（验证不触发 SQLite CHECK 约束错误）
+    let action = RewindAction::RestorePreviewReport;
+    assert!(!action.reverts_files());
+    assert!(action.deletes_conversation());
+    assert!(!action.fills_draft());
+    db.begin_operation(
+        ws,
+        "op-preview-report-1",
+        &sid,
+        &t2.user_message_id,
+        rev,
+        action.as_str(),
+        "",
+    )
+    .expect("begin_operation");
+    let commit = RewindCommit {
+        operation_id: "op-preview-report-1".to_string(),
+        session_id: sid.clone(),
+        target_user_message_id: t2.user_message_id.clone(),
+        expected_revision: rev,
+        kind: action.notice_kind().to_string(),
+        delete_conversation: action.deletes_conversation(),
+        revert_files: action.reverts_files(),
+        restored_file_count: 0,
+        files_already_restored: false,
+    };
+    db.commit_rewind(ws, &commit)
+        .expect("commit_rewind must succeed without sqlite CHECK violation");
+
+    let items = db.list_preview_items(&sid).expect("list");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].call_id, "call-c1");
+    assert_eq!(items[0].status, PreviewStatus::Pending);
+    assert_eq!(items[0].answers_json.as_deref(), Some(ans_json));
+}

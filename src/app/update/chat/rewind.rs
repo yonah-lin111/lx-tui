@@ -346,7 +346,11 @@ fn select_turn(state: &mut AppState, pane: PaneId, session_id: &str) -> Option<(
     let user_message_id = message.id.clone();
     let target = state.pane_mut_anywhere(pane)?;
     target.lx.rewind.armed_at = None;
-    target.lx.rewind.snapshot = SnapshotState::Loading;
+    target.lx.rewind.snapshot = if is_preview_report {
+        SnapshotState::KnownEmpty
+    } else {
+        SnapshotState::Loading
+    };
     target.lx.rewind.selected = Some(RewindTarget {
         session_id: session_id.to_string(),
         user_message_id: user_message_id.clone(),
@@ -360,11 +364,13 @@ fn select_turn(state: &mut AppState, pane: PaneId, session_id: &str) -> Option<(
     // 最新轮次在列表底部；先跟随底部，取得几何后再把目标滚到视口居中。
     target.lx.chat.follow_bottom = true;
     target.lx.rewind.center_target = Some(user_message_id.clone());
-    state.effects.push(Effect::PrepareRewind {
-        pane,
-        session_id: session_id.to_string(),
-        user_message_id,
-    });
+    if !is_preview_report {
+        state.effects.push(Effect::PrepareRewind {
+            pane,
+            session_id: session_id.to_string(),
+            user_message_id,
+        });
+    }
     Some(())
 }
 
@@ -417,9 +423,7 @@ fn open_panel(state: &mut AppState, pane: PaneId) -> bool {
         crate::app::state::RewindTargetKind::Recap => RewindPanel::for_recap(),
         crate::app::state::RewindTargetKind::Usage => RewindPanel::for_usage(),
         crate::app::state::RewindTargetKind::UserShell => RewindPanel::for_user_shell(),
-        crate::app::state::RewindTargetKind::PreviewReport => {
-            RewindPanel::for_preview_report(target.lx.rewind.snapshot)
-        }
+        crate::app::state::RewindTargetKind::PreviewReport => RewindPanel::for_preview_report(),
         // 报告只走详情 composer，主 `/rewind` 不会选中它。
         crate::app::state::RewindTargetKind::Report => return false,
     };
@@ -622,7 +626,9 @@ pub fn on_prepared(
     if selected.session_id != session_id || selected.user_message_id != user_message_id {
         return false;
     }
-    selected.user_text = user_text.to_string();
+    if selected.kind != crate::app::state::RewindTargetKind::PreviewReport {
+        selected.user_text = user_text.to_string();
+    }
     selected.expected_revision = u64::try_from(revision).unwrap_or(0);
     let snapshot = SnapshotState::from_db(availability);
     target.lx.rewind.snapshot = snapshot;
