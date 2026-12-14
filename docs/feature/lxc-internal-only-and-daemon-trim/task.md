@@ -27,7 +27,7 @@
     - 修改 `parse_cli_with_nested`：
       - 删除 `is_lxc_binary(argv0)` 分支；
       - `"chat" | "agent"` 分支先调用 `parse_chat_with_cmd(tail, "lx chat", HelpTopic::Chat)?`，若结果为 `CliAction::Chat(_)` 且 `!nested_pane`，返回 `Err(CHAT_REQUIRES_LX_PANE_ERROR.to_string())`；`CliAction::Help(_)` 照常放行。
-- [ ] **T2.2 精简并更新 `src/cli/help.rs`**
+- [x] **T2.2 精简并更新 `src/cli/help.rs`**
   - 文件：`src/cli/help.rs`
   - 变更：
     - 删除 `HelpTopic::Lxc` 枚举项、`parse_help` 中的 `"lxc"` 分支、`help_text` 中的 `HelpTopic::Lxc` 分支以及 `const LXC_HELP`。
