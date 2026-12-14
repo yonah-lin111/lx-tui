@@ -1,7 +1,8 @@
-//! lx 输入框与详情编辑器的历史 prompt 路由。
+//! lx 输入框与详情编辑器的历史 prompt 路由及清空保留策略。
 
 use crate::app::actions::LxInput;
-use crate::app::state::{AppState, Lx};
+use crate::app::markdown::TrackedSpans;
+use crate::app::state::{AppState, DRAFT_RETENTION_MIN_CHARS, Lx, PromptHistoryEntry};
 use crate::tiling::PaneId;
 
 /// 历史 prompt 与当前按键的路由结果。
@@ -10,9 +11,7 @@ pub(crate) enum LxHistoryRoute {
     Move(crate::app::state::lx::HistoryMove),
     /// 浏览态 `Esc`：退出浏览并吞掉该键。
     EndBrowse,
-    /// 编辑类命令：先退出浏览，再按原语义继续。
-    ClearBrowse,
-    /// 与历史无关；按原语义继续。
+    /// 与历史无关；按原语义继续（编辑由 `HistoryBrowse` 编辑锁保护，不再清浏览态）。
     None,
 }
 
@@ -22,7 +21,7 @@ pub(crate) enum LxHistoryRoute {
 /// `Up` 仅文首触发、`Down` 仅文末且浏览态触发；`Esc` 仅在浏览态且允许时先退浏览态。
 pub(crate) fn history_route_for(
     lx: &Lx,
-    entries: &[crate::app::state::PromptHistoryEntry],
+    entries: &[PromptHistoryEntry],
     command: LxInput,
     escape_allowed: bool,
 ) -> LxHistoryRoute {
@@ -47,9 +46,6 @@ pub(crate) fn history_route_for(
             None => LxHistoryRoute::None,
         },
         LxInput::Escape if escape_allowed && lx.history_browsing() => LxHistoryRoute::EndBrowse,
-        // 其余编辑类命令离开浏览态；导航类（Left/Right/Home/End/词移动）只移动光标，
-        // 不改变文本，因此保留浏览态（继续 `↑`/`↓` 仍沿同一条历史前后翻）。
-        command if edits_text(command) => LxHistoryRoute::ClearBrowse,
         _ => LxHistoryRoute::None,
     }
 }
@@ -71,10 +67,28 @@ pub(super) fn lx_history_route(state: &AppState, pane: PaneId, command: LxInput)
     history_route_for(lx, state.prompt_history.entries(), command, escape_allowed)
 }
 
-/// 该命令是否会改写输入框文本；改写即视为"离开浏览态"。
+/// 对齐 `opencode-v2` `clearPrompt`：清空前判断是否需要把草稿保留进历史。
 ///
-/// 纯光标导航（`Left`/`Right`/`Home`/`End`/词移动）、`Tab`（无面板时无动作）与
-/// `Enter`（发送）都不改写文本，因此不在此列：浏览游标保留。
+/// 满足以下任一条件即保留：
+/// - `trim()` 后字符数 `>= 20`（[`DRAFT_RETENTION_MIN_CHARS`]）；
+/// - 含非空 `TrackedSpans`（`@mention` / `@[refer-*]` / 粘贴路径）；
+/// - 含折叠粘贴芯片（`<pasted-{text|code|log}>`）。
+pub(crate) fn should_retain_on_clear(lx: &Lx) -> bool {
+    lx.input.trim().chars().count() >= DRAFT_RETENTION_MIN_CHARS
+        || !lx.tracked_spans().is_empty()
+        || !crate::app::paste::folded_tokens(&lx.input).is_empty()
+}
+
+/// 记录主 `Lx` 提示词历史并派发落库 Effect。
+pub(crate) fn record_main_history(state: &mut AppState, text: &str, spans: &TrackedSpans) {
+    if let Some(entry) = state.prompt_history.record_entry(text, spans) {
+        state
+            .effects
+            .push(crate::app::effects::Effect::RecordPromptHistory { text: entry.text });
+    }
+}
+
+/// 该命令是否会改写输入框文本。
 pub(crate) fn edits_text(command: LxInput) -> bool {
     matches!(
         command,
@@ -92,4 +106,63 @@ pub(crate) fn edits_text(command: LxInput) -> bool {
             | LxInput::Clear
             | LxInput::Cut
     )
+}
+
+/// 主 `Lx` 输入框 `Ctrl+C` 清空前：按保留规则写入全局历史并重置浏览游标。
+pub(super) fn retain_main_draft_on_clear(state: &mut AppState, pane: PaneId) {
+    let retained = state.pane_anywhere(pane).and_then(|target| {
+        if !state.is_lx_pane(pane) || !should_retain_on_clear(&target.lx) {
+            return None;
+        }
+        Some(target.lx.serialized_history_entry())
+    });
+    if let Some(entry) = retained {
+        record_main_history(state, &entry.text, &entry.spans);
+    }
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.end_history_browse();
+    }
+}
+
+/// 后台子 agent 详情追问框 `Ctrl+C` 清空前：按保留规则写入内存历史并重置浏览游标（不写 DB）。
+pub(super) fn retain_agent_draft_on_clear(state: &mut AppState, pane: PaneId) {
+    let retained = state.pane_anywhere(pane).and_then(|target| {
+        let id = target.lx.agent_edit_id()?;
+        let editor = target.lx.agents.composer(id)?.editor();
+        should_retain_on_clear(editor).then(|| editor.serialized_history_entry())
+    });
+    if let Some(entry) = retained {
+        let _ = state
+            .agent_detail_history
+            .record_entry(&entry.text, &entry.spans);
+    }
+    if let Some(editor) = state.pane_mut_anywhere(pane).and_then(|target| {
+        let id = target.lx.agent_edit_id()?.to_string();
+        target
+            .lx
+            .agents
+            .composer_mut(&id)
+            .map(|composer| composer.editor_mut())
+    }) {
+        editor.end_history_browse();
+    }
+}
+
+/// BTW 详情追问框 `Ctrl+C` 清空前：按保留规则写入内存历史并重置浏览游标（不写 DB）。
+pub(crate) fn retain_btw_draft_on_clear(state: &mut AppState, pane: PaneId) {
+    let retained = state.pane_anywhere(pane).and_then(|target| {
+        let editor = target.lx.btw.active_composer()?;
+        should_retain_on_clear(editor).then(|| editor.serialized_history_entry())
+    });
+    if let Some(entry) = retained {
+        let _ = state
+            .btw_detail_history
+            .record_entry(&entry.text, &entry.spans);
+    }
+    if let Some(editor) = state
+        .pane_mut_anywhere(pane)
+        .and_then(|target| target.lx.btw.active_composer_mut())
+    {
+        editor.end_history_browse();
+    }
 }

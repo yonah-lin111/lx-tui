@@ -428,7 +428,7 @@ fn history_recall_restores_shell_mode_and_draft() {
     lx.insert_str("my draft");
     let next = HistoryMove::Entry {
         index: 0,
-        text: "!pwd".into(),
+        entry: crate::app::state::PromptHistoryEntry::plain("!pwd"),
         cursor_at_start: true,
     };
     lx.apply_history(next);

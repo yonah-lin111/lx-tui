@@ -76,19 +76,15 @@ pub fn apply_input(
             }
             return true;
         }
-        crate::app::update::pane::LxHistoryRoute::ClearBrowse => {
-            if let Some(editor) = state
-                .pane_mut_anywhere(pane)
-                .and_then(|target| target.lx.btw.active_composer_mut())
-            {
-                editor.end_history_browse();
-            }
-        }
         crate::app::update::pane::LxHistoryRoute::None => {}
     }
     match command {
         LxInput::Escape => leave_btw_edit(state, pane),
         LxInput::Enter => submit_current(state, pane),
+        LxInput::Clear => {
+            crate::app::update::pane::retain_btw_draft_on_clear(state, pane);
+            edit_composer(state, pane, command)
+        }
         LxInput::StopProcess => stop_current(state, pane),
         // PgUp/PgDn 翻上方对话，不进入 composer 视口。
         LxInput::PageUp | LxInput::PageDown => {

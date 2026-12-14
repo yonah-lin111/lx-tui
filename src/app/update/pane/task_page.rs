@@ -277,16 +277,15 @@ fn apply_agent_edit_input(state: &mut AppState, pane: PaneId, command: LxInput) 
             }
             return true;
         }
-        LxHistoryRoute::ClearBrowse => {
-            if let Some(editor) = active_agent_editor_mut(state, pane) {
-                editor.end_history_browse();
-            }
-        }
         LxHistoryRoute::None => {}
     }
     match command {
         LxInput::Escape => leave_agent_edit(state, pane),
         LxInput::Enter => submit_agent_edit(state, pane),
+        LxInput::Clear => {
+            super::history::retain_agent_draft_on_clear(state, pane);
+            edit_agent_composer(state, pane, command)
+        }
         LxInput::StopProcess => {
             chat::stop_selected_subagent(state, pane);
             true

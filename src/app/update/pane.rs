@@ -24,7 +24,9 @@ pub use entry::{
 };
 pub(crate) use external_model::drain_pending_external_model;
 use history::lx_history_route;
-pub(crate) use history::{LxHistoryRoute, edits_text, history_route_for};
+pub(crate) use history::{
+    LxHistoryRoute, edits_text, history_route_for, record_main_history, retain_btw_draft_on_clear,
+};
 pub use popups::{
     MentionScanOwner, apply_lx_mention_entries, hover_lx_mention, hover_lx_panel, hover_lx_paste,
     hover_lx_refer, hover_lx_slash, lx_mention_root_for_pane, mark_mention_caches_dirty,
@@ -215,12 +217,6 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 pane.lx.end_history_browse();
             }
             return;
-        }
-        // 编辑类命令：先退出浏览态，再按原语义继续处理。
-        LxHistoryRoute::ClearBrowse => {
-            if let Some(pane) = state.pane_mut_anywhere(pane_id) {
-                pane.lx.end_history_browse();
-            }
         }
         LxHistoryRoute::None => {}
     }
@@ -584,6 +580,14 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
                 };
                 entry::set_lx_entry(state, pane_id, next);
             }
+        }
+        // Ctrl+C 清空草稿：满足 opencode-v2 保留规则（>= 20 字或含富内容）时先入历史再清并退浏览态。
+        LxInput::Clear => {
+            history::retain_main_draft_on_clear(state, pane_id);
+            if let Some(target) = state.pane_mut_anywhere(pane_id) {
+                target.lx.clear();
+            }
+            after_editor_edit(state, pane_id, command);
         }
         // 纯文本编辑（ask 面板的编辑态复用同一套逻辑）；未改写的命令落到下面专用分支。
         _ if apply_editor_edit(lx, command) => {
