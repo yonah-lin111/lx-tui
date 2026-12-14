@@ -132,41 +132,6 @@ fn resolve_host_lx_exe_prefers_fresh_executable_sibling_and_falls_back_to_curren
 }
 
 #[test]
-fn resolve_host_lxc_exe_requires_fresh_executable_sibling() {
-    let dir = temp_dir("host-lxc-exe");
-    let lx_tui_bin = dir.join("lx-tui");
-    std::fs::write(&lx_tui_bin, b"tui").expect("write lx-tui");
-    // 1. 缺失同目录 `lxc` 返回 None。
-    assert_eq!(resolve_host_lxc_exe(Some(lx_tui_bin.clone())), None);
-
-    let sibling_name = if cfg!(windows) { "lxc.exe" } else { "lxc" };
-    let lxc_bin = dir.join(sibling_name);
-    std::fs::write(&lxc_bin, b"lxc").expect("write lxc");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // 2. 不可执行的同目录 `lxc` 返回 None。
-        std::fs::set_permissions(&lxc_bin, std::fs::Permissions::from_mode(0o644)).expect("chmod");
-        assert_eq!(resolve_host_lxc_exe(Some(lx_tui_bin.clone())), None);
-        std::fs::set_permissions(&lxc_bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
-    // 3. 可执行且不旧于宿主 exe 的同目录 `lxc` 命中。
-    assert_eq!(
-        resolve_host_lxc_exe(Some(lx_tui_bin.clone())),
-        Some(lxc_bin.clone())
-    );
-
-    // 4. 若宿主 exe 比同目录 `lxc` 更新，跳过陈旧 `lxc`。
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    std::fs::write(&lx_tui_bin, b"tui-newer").expect("rewrite lx-tui");
-    assert_eq!(resolve_host_lxc_exe(Some(lx_tui_bin)), None);
-    assert_eq!(resolve_host_lxc_exe(None), None);
-    let _ = lxc_bin;
-
-    std::fs::remove_dir_all(&dir).expect("cleanup");
-}
-
-#[test]
 fn spawn_with_host_injects_pane_host_env_vars() {
     let dir = temp_dir("host-env");
     let fake_exe = dir.join("fake-lx");
@@ -444,23 +409,43 @@ fn kill_immediately_followed_by_drop_terminates_grandchild_without_blocking() {
 }
 
 #[test]
-fn append_dir_to_path_env_appends_once_at_tail_preserving_priority() {
+fn prepend_dir_to_path_env_prepends_and_deduplicates_priority() {
     let dir_a = PathBuf::from("/usr/local/bin");
     let dir_b = PathBuf::from("/tmp/lx-shim-bin");
-    let joined = std::env::join_paths([dir_a.clone()]).expect("join");
-    let updated = append_dir_to_path_env(Some(joined.as_os_str()), &dir_b).expect("appended");
-    let parts: Vec<PathBuf> = std::env::split_paths(&updated).collect();
-    assert_eq!(parts, vec![dir_a, dir_b.clone()]);
-    // 重复追加应返回 None，不产生重复 PATH 条目。
+    let dir_c = PathBuf::from("/opt/bin");
+
+    // 空 PATH 直接写入。
+    let from_empty = prepend_dir_to_path_env(None, &dir_b).expect("prepend empty");
     assert_eq!(
-        append_dir_to_path_env(Some(updated.as_os_str()), &dir_b),
+        std::env::split_paths(&from_empty).collect::<Vec<_>>(),
+        vec![dir_b.clone()]
+    );
+
+    // 未包含时前置到头部，压过已有外部 PATH。
+    let joined = std::env::join_paths([dir_a.clone(), dir_c.clone()]).expect("join");
+    let updated = prepend_dir_to_path_env(Some(joined.as_os_str()), &dir_b).expect("prepended");
+    let parts: Vec<PathBuf> = std::env::split_paths(&updated).collect();
+    assert_eq!(parts, vec![dir_b.clone(), dir_a.clone(), dir_c.clone()]);
+
+    // 已在头部时返回 None，避免冗余重写。
+    assert_eq!(
+        prepend_dir_to_path_env(Some(updated.as_os_str()), &dir_b),
         None
+    );
+
+    // 已存在但位于靠后位置时提升到头部并去重。
+    let trailing =
+        std::env::join_paths([dir_a.clone(), dir_b.clone(), dir_c.clone()]).expect("join trailing");
+    let promoted = prepend_dir_to_path_env(Some(trailing.as_os_str()), &dir_b).expect("promoted");
+    assert_eq!(
+        std::env::split_paths(&promoted).collect::<Vec<_>>(),
+        vec![dir_b, dir_a, dir_c]
     );
 }
 
 #[cfg(unix)]
 #[test]
-fn write_pane_lxc_shim_dispatches_host_exe_and_spawn_with_host_exposes_lxc() {
+fn write_pane_lxc_shim_dispatches_host_exe_and_enforces_lx_pane() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = temp_dir("lxc-shim");
@@ -473,10 +458,69 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_spawn_with_host_exposes_lxc() {
     let shim = write_pane_lxc_shim(&shim_dir, Some(&fake_host)).expect("write shim");
     assert!(shim.is_file());
 
-    // 直接测试 shim 分派：无参 / `-s s1` 自动前置 `chat`，`--version` 直传，`--help` 转 `chat --help`。
+    // 外部终端（未设置 LX_TUI_PANE 或空白/常见假值）启动交互窗口必须报错退出。
+    for pane_val in [
+        None,
+        Some(""),
+        Some("   "),
+        Some("0"),
+        Some("false"),
+        Some("FALSE"),
+        Some("no"),
+        Some("off"),
+    ] {
+        let mut cmd = std::process::Command::new(&shim);
+        cmd.env("LX_TUI_HOST_EXE", &fake_host);
+        match pane_val {
+            Some(v) => {
+                cmd.env(LX_TUI_PANE_ENV, v);
+            }
+            None => {
+                cmd.env_remove(LX_TUI_PANE_ENV);
+            }
+        }
+        let out = cmd.output().expect("run shim outside pane");
+        assert!(
+            !out.status.success(),
+            "shim must fail outside lx pane (LX_TUI_PANE={pane_val:?})"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("can only be launched inside an lx terminal pane"),
+            "unexpected stderr: {stderr:?}"
+        );
+    }
+
+    // 外部终端下 `--help` / `-h` / `help`（含 `chat --help` / `agent -h` / `-s s1 --help`）与 `--version` 照常放行。
+    for (args, expected) in [
+        (&["--version"][..], "MOCK_HOST:--version"),
+        (&["-V"][..], "MOCK_HOST:-V"),
+        (&["version"][..], "MOCK_HOST:version"),
+        (&["--help"][..], "MOCK_HOST:chat --help"),
+        (&["-h"][..], "MOCK_HOST:chat --help"),
+        (&["help"][..], "MOCK_HOST:chat --help"),
+        (&["chat", "--help"][..], "MOCK_HOST:chat --help"),
+        (&["agent", "-h"][..], "MOCK_HOST:chat --help"),
+        (&["-s", "ses_1", "--help"][..], "MOCK_HOST:chat --help"),
+    ] {
+        let out = std::process::Command::new(&shim)
+            .args(args)
+            .env("LX_TUI_HOST_EXE", &fake_host)
+            .env_remove(LX_TUI_PANE_ENV)
+            .output()
+            .expect("run shim help/version");
+        assert!(
+            out.status.success(),
+            "shim help/version failed for {args:?}: {out:?}"
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+    }
+
+    // 内部窗格（LX_TUI_PANE=1）下分派：无参 / `-s s1` 自动前置 `chat`，`chat`/`agent` 直传。
     let run_shim = |args: &[&str]| -> String {
         let out = std::process::Command::new(&shim)
             .args(args)
+            .env(LX_TUI_PANE_ENV, "1")
             .env("LX_TUI_HOST_EXE", &fake_host)
             .output()
             .expect("run shim");
@@ -485,12 +529,21 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_spawn_with_host_exposes_lxc() {
     };
     assert_eq!(run_shim(&[]), "MOCK_HOST:chat");
     assert_eq!(run_shim(&["-s", "ses_1"]), "MOCK_HOST:chat -s ses_1");
+    assert_eq!(
+        run_shim(&["chat", "-s", "ses_2"]),
+        "MOCK_HOST:chat -s ses_2"
+    );
+    assert_eq!(
+        run_shim(&["agent", "-s", "ses_3"]),
+        "MOCK_HOST:agent -s ses_3"
+    );
     assert_eq!(run_shim(&["--version"]), "MOCK_HOST:--version");
     assert_eq!(run_shim(&["--help"]), "MOCK_HOST:chat --help");
 
     // 当子环境清空 `LX_TUI_HOST_EXE` 时，shim 必须回退到写入时固化的宿主路径而非直接 exit 127。
     let fallback_out = std::process::Command::new(&shim)
         .args(["-s", "ses_fallback"])
+        .env(LX_TUI_PANE_ENV, "1")
         .env_remove("LX_TUI_HOST_EXE")
         .output()
         .expect("run shim without LX_TUI_HOST_EXE");
@@ -519,6 +572,7 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_spawn_with_host_exposes_lxc() {
         write_pane_lxc_shim(&quoted_shim_dir, Some(&quoted_fallback)).expect("write quoted shim");
     let quoted_fallback_out = std::process::Command::new(&quoted_shim)
         .args(["-s", "ses_q"])
+        .env(LX_TUI_PANE_ENV, "1")
         .env_remove("LX_TUI_HOST_EXE")
         .output()
         .expect("run quoted fallback");
@@ -532,6 +586,7 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_spawn_with_host_exposes_lxc() {
     );
     let env_override_out = std::process::Command::new(&quoted_shim)
         .args(["-s", "ses_override"])
+        .env(LX_TUI_PANE_ENV, "1")
         .env("LX_TUI_HOST_EXE", &fake_host)
         .output()
         .expect("run env override");
@@ -582,14 +637,11 @@ fn ensure_pane_lxc_bin_dir_always_uses_user_data_bin_never_sibling_dir() {
 
     let dir = temp_dir("lxc-bin-isolation");
     let host_exe = dir.join("lx-tui");
-    let sibling_lxc = dir.join("lxc");
-    std::fs::write(&host_exe, "#!/bin/sh\necho host\n").expect("write host");
-    std::fs::write(&sibling_lxc, "#!/bin/sh\necho sibling_lxc\n").expect("write lxc");
+    std::fs::write(&host_exe, "#!/bin/sh\nprintf 'HOST:%s\\n' \"$*\"\n").expect("write host");
     std::fs::set_permissions(&host_exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    std::fs::set_permissions(&sibling_lxc, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 
     let bin_dir = ensure_pane_lxc_bin_dir(&PtyHostContext {
-        host_exe: Some(host_exe),
+        host_exe: Some(host_exe.clone()),
         host_db: None,
         host_manifest_dir: None,
     })
@@ -605,15 +657,47 @@ fn ensure_pane_lxc_bin_dir_always_uses_user_data_bin_never_sibling_dir() {
     assert_ne!(bin_dir, dir, "must never return sibling build directory");
     assert!(bin_dir.join("lxc").is_file(), "shim file should exist");
 
-    // 验证通过 write_pane_lxc_shim 固化同目录新鲜 `lxc` 后，即使未设置 `LX_TUI_HOST_EXE` 也能直调 `lxc`。
     let isolated_bin = dir.join("isolated-bin");
-    let shim = write_pane_lxc_shim(&isolated_bin, Some(&sibling_lxc)).expect("write isolated shim");
+    let shim = write_pane_lxc_shim(&isolated_bin, Some(&host_exe)).expect("write isolated shim");
     let out = std::process::Command::new(&shim)
+        .env(LX_TUI_PANE_ENV, "1")
         .env_remove("LX_TUI_HOST_EXE")
         .output()
         .expect("run isolated shim");
     assert!(out.status.success(), "isolated shim failed: {out:?}");
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "sibling_lxc");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "HOST:chat");
 
     std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn lx_tui_pane_value_parses_truthy_and_falsy_values() {
+    use std::ffi::OsStr;
+
+    for falsy in ["", " ", "\t\n", "0", " 0 ", "false", "FALSE", "no", "Off"] {
+        assert!(
+            !is_lx_tui_pane_value(OsStr::new(falsy)),
+            "{falsy:?} must be treated as inactive"
+        );
+    }
+    for truthy in ["1", " 1 ", "true", "yes"] {
+        assert!(
+            is_lx_tui_pane_value(OsStr::new(truthy)),
+            "{truthy:?} must be treated as active"
+        );
+    }
+}
+
+#[test]
+fn render_pane_lxc_shim_windows_contains_guard_fallback_and_help_scan() {
+    let script = render_pane_lxc_shim_windows(r"C:\Program Files\LX!App\lx-tui.exe");
+    assert!(script.contains("setlocal DisableDelayedExpansion"));
+    assert!(script.contains(
+        r#"if not exist "%LX_SHIM_HOST%" set "LX_SHIM_HOST=C:\Program Files\LX!App\lx-tui.exe""#
+    ));
+    assert!(script.contains("for %%A in (%*) do ("));
+    assert!(script.contains("if not defined LX_TUI_PANE goto :outside_pane"));
+    assert!(script.contains("if /I \"%LX_PANE%\"==\"false\" goto :outside_pane"));
+    assert!(script.contains("can only be launched inside an lx terminal pane"));
+    assert!(!script.contains("lxc.exe"));
 }

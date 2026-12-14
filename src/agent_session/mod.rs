@@ -58,10 +58,55 @@ pub fn shell_quote_arg(arg: &str) -> String {
     }
 }
 
-/// 分词辅助：优先按 POSIX shlex 解析，失败回退空白切分。
+/// 分词辅助：Windows 保留双引号内反斜杠字面量，Unix 按 POSIX shlex 解析，失败回退空白切分。
 fn split_command_tokens(command: &str) -> Vec<String> {
-    shlex::split(command)
-        .unwrap_or_else(|| command.split_whitespace().map(str::to_string).collect())
+    #[cfg(windows)]
+    {
+        split_windows_command_tokens(command)
+    }
+    #[cfg(not(windows))]
+    {
+        shlex::split(command)
+            .unwrap_or_else(|| command.split_whitespace().map(str::to_string).collect())
+    }
+}
+
+/// Windows 命令行分词：双引号内保留 `\` 路径分隔符字面量（仅 `\"` 视为转义双引号），
+/// 与 `platform::shell_quote_path` / `shell_quote_arg` 的 Windows 引号规则保持对称。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn split_windows_command_tokens(command: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut has_token = false;
+    let mut chars = command.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                has_token = true;
+            }
+            '\\' if in_quotes && chars.peek() == Some(&'"') => {
+                let _ = chars.next();
+                current.push('"');
+                has_token = true;
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if has_token {
+                    tokens.push(std::mem::take(&mut current));
+                    has_token = false;
+                }
+            }
+            c => {
+                current.push(c);
+                has_token = true;
+            }
+        }
+    }
+    if has_token {
+        tokens.push(current);
+    }
+    tokens
 }
 
 /// 将 token 切片重新拼成 shell 命令，保留带空格参数的引号。

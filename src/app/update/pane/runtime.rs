@@ -180,7 +180,7 @@ pub fn mark_pane_exited(state: &mut AppState, id: PaneId) {
 }
 
 /// 推导终端 Agent 缺失 `terminal_agent_command` 时的可靠启动命令：
-/// - `Lx`：委托 `detect::resolve_builtin_lx_command()` 三级解析，兜底 `"lxc"`；
+/// - `Lx`：委托 `detect::resolve_builtin_lx_command()`（`'<host_exe>' chat`），兜底 PTY shim `"lxc"`；
 /// - 外部 Agent：优先已扫描到的 `installed_agents`，其次 PATH 命中的候选名，最后回退 `launch_names(kind)[0]`。
 pub(crate) fn resolve_fallback_agent_command(state: &AppState, kind: AgentKind) -> String {
     if kind == AgentKind::Lx {

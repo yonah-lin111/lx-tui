@@ -7,7 +7,8 @@ use crate::chat::agent::exec::ColorMode;
 use crate::cli::args::{ContentInput, ListScopeArg, ScopeArg, extract_global_opts};
 use crate::cli::output::mask_secret;
 use crate::cli::{
-    ChatCli, CliAction, HelpTopic, help_text, is_lxc_binary, parse_cli, parse_cli_with_nested,
+    CHAT_REQUIRES_LX_PANE_ERROR, ChatCli, CliAction, HelpTopic, help_text, parse_cli,
+    parse_cli_with_nested,
 };
 
 use super::CliTestEnv;
@@ -66,58 +67,109 @@ fn top_level_routes_tui_version_and_all_help_topics() {
         parse_cli(["lx-tui", "help", "exec", "resume"]).expect("exec resume help"),
         CliAction::Help(HelpTopic::ExecResume)
     );
-    assert_eq!(
-        parse_cli(["lx-tui", "help", "lxc"]).expect("lxc help topic"),
-        CliAction::Help(HelpTopic::Lxc)
+    assert!(
+        parse_cli(["lx-tui", "help", "lxc"]).is_err(),
+        "HelpTopic::Lxc must be removed"
     );
 }
 
 #[test]
-fn chat_routes_to_standalone_window_only_when_requested_or_nested() {
+fn chat_routes_to_standalone_window_only_inside_nested_lx_pane() {
+    use crate::app::state::LxEntry;
+
+    // 外部终端（nested_pane = false）禁止直接启动 chat / agent 交互窗口。
+    for args in [
+        &["lx-tui", "chat"][..],
+        &["lx-tui", "chat", "-s", "ses_abc"][..],
+        &["lx-tui", "agent"][..],
+        &["lx", "agent", "--cd", "/tmp/demo"][..],
+    ] {
+        let err = parse_cli(args).expect_err("outer chat/agent must be rejected");
+        assert_eq!(err, CHAT_REQUIRES_LX_PANE_ERROR, "args={args:?}");
+    }
+
+    // 外部终端查询 chat/agent 帮助照常放行。
     assert_eq!(
-        parse_cli(["lx-tui", "chat"]).expect("chat"),
+        parse_cli(["lx-tui", "chat", "--help"]).expect("chat --help"),
+        CliAction::Help(HelpTopic::Chat)
+    );
+    assert_eq!(
+        parse_cli(["lx-tui", "agent", "-h"]).expect("agent -h"),
+        CliAction::Help(HelpTopic::Chat)
+    );
+    assert!(help_text(HelpTopic::Chat).contains("LX_TUI_PANE=1"));
+
+    // 内部 lx-tui 窗格（nested_pane = true）下允许 chat / agent 及全部选项。
+    assert_eq!(
+        parse_cli_with_nested(["lx-tui", "chat"], true).expect("nested chat"),
         CliAction::Chat(ChatCli::default())
     );
     assert_eq!(
-        parse_cli(["lx-tui", "agent", "--cd", "/tmp/demo"]).expect("agent alias"),
+        parse_cli_with_nested(["lx-tui", "agent", "--cd", "/tmp/demo"], true)
+            .expect("nested agent alias"),
         CliAction::Chat(ChatCli {
             cwd: Some(PathBuf::from("/tmp/demo")),
             ..ChatCli::default()
         })
     );
     assert_eq!(
-        parse_cli(["lx-tui", "chat", "--session", "ses_abc"]).expect("chat session"),
+        parse_cli_with_nested(["lx-tui", "chat", "--session", "ses_abc"], true)
+            .expect("nested chat session"),
         CliAction::Chat(ChatCli {
             session: Some("ses_abc".to_string()),
             ..ChatCli::default()
         })
     );
     assert_eq!(
-        parse_cli(["lx-tui", "agent", "-s", "ses_xyz", "-C", "/tmp/demo"]).expect("short session"),
+        parse_cli_with_nested(
+            [
+                "lx-tui",
+                "agent",
+                "-s",
+                "ses_xyz",
+                "-C",
+                "/tmp/demo",
+                "--entry",
+                "hybrid",
+                "--report-file",
+                "/tmp/handoff.json",
+            ],
+            true
+        )
+        .expect("nested agent full options"),
         CliAction::Chat(ChatCli {
             cwd: Some(PathBuf::from("/tmp/demo")),
             session: Some("ses_xyz".to_string()),
-            ..ChatCli::default()
+            entry: Some(LxEntry::Hybrid),
+            report_file: Some(PathBuf::from("/tmp/handoff.json")),
         })
     );
     assert!(
-        parse_cli(["lx-tui", "chat", "--session", ""]).is_err(),
+        parse_cli_with_nested(["lx-tui", "chat", "--session", ""], true).is_err(),
         "empty --session must fail"
     );
     assert!(
-        parse_cli(["lx-tui", "chat", "-s", "a", "--session", "b"]).is_err(),
+        parse_cli_with_nested(["lx-tui", "chat", "-s", "a", "--session", "b"], true).is_err(),
         "duplicate --session must fail"
     );
-    // 纯解析默认进工作区；只有显式嵌套标记才切到独立窗口。
+
+    // 外部终端无参数进工作区 TUI；内部窗格无参数自动进独立单窗口。
     assert_eq!(parse_cli(["lx-tui"]).expect("outer"), CliAction::Tui);
+    assert_eq!(parse_cli(["lx"]).expect("outer lx"), CliAction::Tui);
     assert_eq!(
         parse_cli_with_nested(["lx-tui"], true).expect("nested"),
+        CliAction::Chat(ChatCli::default())
+    );
+    assert_eq!(
+        parse_cli_with_nested(["lx"], true).expect("nested lx"),
         CliAction::Chat(ChatCli::default())
     );
     assert_eq!(
         parse_cli_with_nested(["lx-tui", "version"], true).expect("subcommand wins"),
         CliAction::Version
     );
+
+    // 非法参数仍优先报语法错误。
     let err = parse_cli(["lx-tui", "chat", "--bogus"]).expect_err("unknown chat flag");
     assert!(err.contains("unknown option '--bogus'"), "{err}");
     let json_err = parse_cli(["lx-tui", "chat", "--json"]).expect_err("chat rejects --json");
@@ -127,133 +179,6 @@ fn chat_routes_to_standalone_window_only_when_requested_or_nested() {
     assert!(
         color_err.contains("unknown option '--color'"),
         "{color_err}"
-    );
-}
-
-#[test]
-fn lxc_binary_routes_to_standalone_chat_regardless_of_nested_pane() {
-    use crate::app::state::LxEntry;
-
-    for argv0 in [
-        "lxc",
-        "/usr/local/bin/lxc",
-        "/opt/bin/LXC",
-        "C:\\bin\\lxc.exe",
-        "lxc.cmd",
-        "lxc.bat",
-    ] {
-        assert!(
-            is_lxc_binary(std::ffi::OsStr::new(argv0)),
-            "{argv0} should be detected as lxc"
-        );
-    }
-    for argv0 in ["lx", "lx-tui", "/usr/local/bin/lx", "lxc-helper"] {
-        assert!(
-            !is_lxc_binary(std::ffi::OsStr::new(argv0)),
-            "{argv0} must not be detected as lxc"
-        );
-    }
-
-    // 外部终端与嵌套窗格均直接进入独立单窗口模式。
-    assert_eq!(
-        parse_cli_with_nested(["lxc"], false).expect("outer lxc"),
-        CliAction::Chat(ChatCli::default())
-    );
-    assert_eq!(
-        parse_cli_with_nested(["/usr/local/bin/lxc"], true).expect("nested lxc"),
-        CliAction::Chat(ChatCli::default())
-    );
-
-    // 直接接受全部 chat 选项。
-    assert_eq!(
-        parse_cli([
-            "lxc",
-            "-C",
-            "/tmp/demo",
-            "-s",
-            "ses_1",
-            "--entry",
-            "hybrid",
-            "--report-file",
-            "/tmp/handoff.json",
-        ])
-        .expect("lxc options"),
-        CliAction::Chat(ChatCli {
-            cwd: Some(PathBuf::from("/tmp/demo")),
-            session: Some("ses_1".to_string()),
-            entry: Some(LxEntry::Hybrid),
-            report_file: Some(PathBuf::from("/tmp/handoff.json")),
-        })
-    );
-
-    // 兼容 `lxc chat ...` / `lxc agent ...`、`--help`、`--version`。
-    assert_eq!(
-        parse_cli(["lxc", "chat", "-s", "ses_1"]).expect("lxc chat"),
-        CliAction::Chat(ChatCli {
-            session: Some("ses_1".to_string()),
-            ..ChatCli::default()
-        })
-    );
-    assert_eq!(
-        parse_cli(["lxc", "agent", "-C", "/tmp/a"]).expect("lxc agent"),
-        CliAction::Chat(ChatCli {
-            cwd: Some(PathBuf::from("/tmp/a")),
-            ..ChatCli::default()
-        })
-    );
-    assert_eq!(
-        parse_cli(["lxc", "--help"]).expect("lxc --help"),
-        CliAction::Help(HelpTopic::Lxc)
-    );
-    assert_eq!(
-        parse_cli(["lxc", "help"]).expect("lxc help"),
-        CliAction::Help(HelpTopic::Lxc)
-    );
-    assert_eq!(
-        parse_cli(["lxc", "chat", "--help"]).expect("lxc chat --help"),
-        CliAction::Help(HelpTopic::Lxc)
-    );
-    assert_eq!(
-        parse_cli(["lxc", "--version"]).expect("lxc --version"),
-        CliAction::Version
-    );
-    assert_eq!(
-        parse_cli(["lxc", "-V"]).expect("lxc -V"),
-        CliAction::Version
-    );
-    assert_eq!(
-        parse_cli(["lxc", "version"]).expect("lxc version"),
-        CliAction::Version
-    );
-    // `lxc help <extra>` 与 `lxc version/-V/--version <extra>` 必须拒绝多余参数而非静默忽略。
-    let help_extra = parse_cli(["lxc", "help", "extra"]).expect_err("lxc help extra");
-    assert!(
-        help_extra.contains("too many arguments for 'help'"),
-        "{help_extra}"
-    );
-    for flag in ["version", "-V", "--version"] {
-        let ver_extra = parse_cli(["lxc", flag, "extra"]).expect_err("lxc version extra");
-        assert!(
-            ver_extra.contains("unexpected argument 'extra'") && ver_extra.contains("lxc --help"),
-            "{ver_extra}"
-        );
-    }
-    assert!(help_text(HelpTopic::Lxc).contains("Usage:"));
-    assert!(help_text(HelpTopic::Lxc).contains("lxc "));
-
-    // 错误提示引导使用 `lxc --help` 而非 `lx chat --help`。
-    let err = parse_cli(["lxc", "--unknown"]).expect_err("unknown lxc flag");
-    assert!(err.contains("unknown option '--unknown'"), "{err}");
-    assert!(err.contains("lxc --help"), "{err}");
-
-    // 旧 `lx` 二进制保持原行为：外部进工作区 TUI，嵌套进独立窗口。
-    assert_eq!(
-        parse_cli_with_nested(["lx"], false).expect("outer lx"),
-        CliAction::Tui
-    );
-    assert_eq!(
-        parse_cli_with_nested(["lx"], true).expect("nested lx"),
-        CliAction::Chat(ChatCli::default())
     );
 }
 
@@ -635,16 +560,19 @@ fn web_cli_parses_subcommands_models_thinking_and_session_prefixes() {
 fn parse_chat_supports_entry_and_report_file_and_rejects_invalid_values() {
     use crate::app::state::LxEntry;
 
-    let act = parse_cli([
-        "lx-tui",
-        "chat",
-        "-C",
-        "/tmp/demo",
-        "--entry",
-        "Hybrid",
-        "--report-file",
-        "/tmp/web-report.json",
-    ])
+    let act = parse_cli_with_nested(
+        [
+            "lx-tui",
+            "chat",
+            "-C",
+            "/tmp/demo",
+            "--entry",
+            "Hybrid",
+            "--report-file",
+            "/tmp/web-report.json",
+        ],
+        true,
+    )
     .expect("chat cli with entry and report-file");
     assert_eq!(
         act,
@@ -656,17 +584,26 @@ fn parse_chat_supports_entry_and_report_file_and_rejects_invalid_values() {
         })
     );
 
-    assert!(parse_cli(["lx-tui", "chat", "--entry", "bogus"]).is_err());
-    assert!(parse_cli(["lx-tui", "chat", "--entry", "native", "--entry", "hybrid"]).is_err());
+    assert!(parse_cli_with_nested(["lx-tui", "chat", "--entry", "bogus"], true).is_err());
     assert!(
-        parse_cli([
-            "lx-tui",
-            "chat",
-            "--report-file",
-            "/tmp/a.json",
-            "--report-file",
-            "/tmp/b.json"
-        ])
+        parse_cli_with_nested(
+            ["lx-tui", "chat", "--entry", "native", "--entry", "hybrid"],
+            true
+        )
+        .is_err()
+    );
+    assert!(
+        parse_cli_with_nested(
+            [
+                "lx-tui",
+                "chat",
+                "--report-file",
+                "/tmp/a.json",
+                "--report-file",
+                "/tmp/b.json"
+            ],
+            true,
+        )
         .is_err()
     );
     let chat_help = help_text(HelpTopic::Chat);

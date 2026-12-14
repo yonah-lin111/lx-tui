@@ -19,6 +19,25 @@ pub const LX_TUI_HOST_DB_ENV: &str = "LX_TUI_HOST_DB";
 /// 外层 lx-tui 编译来源目录（`CARGO_MANIFEST_DIR`）：用于识别跨 worktree 编译出的二进制。
 pub const LX_TUI_HOST_MANIFEST_ENV: &str = "LX_TUI_HOST_MANIFEST_DIR";
 
+/// 判断 `LX_TUI_PANE` 环境变量值是否处于激活态：
+/// 裁剪首尾空白后，排除空串及常见假值（`0` / `false` / `no` / `off`，大小写不敏感）。
+pub fn is_lx_tui_pane_value(value: &std::ffi::OsStr) -> bool {
+    let raw = value.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    !matches!(
+        trimmed.to_ascii_lowercase().as_str(),
+        "0" | "false" | "no" | "off"
+    )
+}
+
+/// 当前进程是否运行在 `lx-tui` 内部终端窗格中（统一读取 `LX_TUI_PANE`）。
+pub fn is_lx_tui_pane_env_active() -> bool {
+    std::env::var_os(LX_TUI_PANE_ENV).is_some_and(|val| is_lx_tui_pane_value(&val))
+}
+
 /// 窗格 PTY 继承的宿主隔离上下文。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PtyHostContext {
@@ -53,39 +72,136 @@ pub fn resolve_host_lx_exe(current_exe: Option<PathBuf>) -> Option<PathBuf> {
     exe.is_file().then_some(exe)
 }
 
-/// 推导宿主同目录下的 `lxc`（Windows 为 `lxc.exe`）可执行文件；
-/// 要求文件可执行且修改时间不早于 `current_exe`，避免命中陈旧构建产物。
-pub fn resolve_host_lxc_exe(current_exe: Option<PathBuf>) -> Option<PathBuf> {
-    let exe = current_exe?;
-    let sibling_name = if cfg!(windows) { "lxc.exe" } else { "lxc" };
-    let dir = exe.parent()?;
-    let sibling = dir.join(sibling_name);
-    (is_executable_file(&sibling) && !is_older_than(&sibling, &exe)).then_some(sibling)
-}
-
-/// 为内部终端 PTY 准备兜底 `lxc` 可执行目录：
+/// 为内部终端 PTY 准备内置 `lxc` shim 目录：
 /// 始终使用 `<user_data_root>/bin/` 承载唯一入口 `lxc` shim，绝不把 `current_exe.parent()`
 /// （如开发态 `target/debug`）整目录暴露给子 shell `PATH`。
-/// shim 运行期优先使用 `LX_TUI_HOST_EXE`（及其同目录新鲜 `lxc`），当该变量被清空时回退到写入时固化的宿主路径。
+/// shim 运行期优先使用 `LX_TUI_HOST_EXE`，当该变量被清空时回退到写入时固化的宿主路径，
+/// 且仅允许在 `LX_TUI_PANE=1` 内部窗格中启动交互对话窗口。
 pub(crate) fn ensure_pane_lxc_bin_dir(host: &PtyHostContext) -> Option<PathBuf> {
-    let fallback_host_exe =
-        resolve_host_lxc_exe(host.host_exe.clone()).or_else(|| host.host_exe.clone())?;
+    let fallback_host_exe = host.host_exe.as_ref()?;
     let bin_dir = crate::config::user_data_root().ok()?.join("bin");
-    write_pane_lxc_shim(&bin_dir, Some(&fallback_host_exe)).ok()?;
+    if let Err(error) = write_pane_lxc_shim(&bin_dir, Some(fallback_host_exe)) {
+        tracing::warn!(
+            target: "lx::pty",
+            %error,
+            dir = %bin_dir.display(),
+            "failed to write pane lxc shim"
+        );
+        return None;
+    }
     Some(bin_dir)
 }
 
-#[cfg(not(windows))]
+#[cfg_attr(windows, allow(dead_code))]
 fn posix_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-#[cfg(windows)]
+#[cfg_attr(not(windows), allow(dead_code))]
 fn cmd_escape_set_value(value: &str) -> String {
     value.replace('"', "").replace('%', "%%")
 }
 
-/// 在指定目录内原子写入内置 `lxc` shim（内容一致时跳过写盘）；供内部 PTY 追加到 `PATH` 末尾。
+/// 生成 Unix（POSIX `/bin/sh`）内置 `lxc` shim 脚本文本（纯函数，供跨平台单测直接校验）。
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn render_pane_lxc_shim_unix(fallback_raw: &str) -> String {
+    let quoted_fallback = posix_single_quote(fallback_raw);
+    format!(
+        concat!(
+            "#!/bin/sh\n",
+            "set -eu\n",
+            "host_exe=\"${{LX_TUI_HOST_EXE:-}}\"\n",
+            "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
+            "    host_exe={fallback}\n",
+            "fi\n",
+            "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
+            "    echo \"lxc: host executable unavailable\" >&2\n",
+            "    exit 127\n",
+            "fi\n",
+            "case \"${{1:-}}\" in\n",
+            "-V | --version | version)\n",
+            "    exec \"$host_exe\" \"$@\"\n",
+            "    ;;\n",
+            "help)\n",
+            "    exec \"$host_exe\" chat --help\n",
+            "    ;;\n",
+            "esac\n",
+            "for arg in \"$@\"; do\n",
+            "    case \"$arg\" in\n",
+            "    -h | --help)\n",
+            "        exec \"$host_exe\" chat --help\n",
+            "        ;;\n",
+            "    esac\n",
+            "done\n",
+            "pane_norm=$(printf '%s' \"${{LX_TUI_PANE:-}}\" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')\n",
+            "case \"$pane_norm\" in\n",
+            "\"\" | 0 | false | no | off)\n",
+            "    echo \"lxc: lxc can only be launched inside an lx terminal pane; run 'lx' to start the workspace TUI\" >&2\n",
+            "    exit 1\n",
+            "    ;;\n",
+            "esac\n",
+            "case \"${{1:-}}\" in\n",
+            "chat | agent)\n",
+            "    exec \"$host_exe\" \"$@\"\n",
+            "    ;;\n",
+            "*)\n",
+            "    exec \"$host_exe\" chat \"$@\"\n",
+            "    ;;\n",
+            "esac\n",
+        ),
+        fallback = quoted_fallback
+    )
+}
+
+/// 生成 Windows（`cmd.exe`）内置 `lxc.cmd` shim 脚本文本（纯函数，供跨平台单测直接校验）。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn render_pane_lxc_shim_windows(fallback_raw: &str) -> String {
+    let escaped_fallback = cmd_escape_set_value(fallback_raw);
+    format!(
+        concat!(
+            "@echo off\r\n",
+            "setlocal DisableDelayedExpansion\r\n",
+            "set \"LX_SHIM_HOST=%LX_TUI_HOST_EXE%\"\r\n",
+            "if \"%LX_SHIM_HOST%\"==\"\" set \"LX_SHIM_HOST={fallback}\"\r\n",
+            "if not exist \"%LX_SHIM_HOST%\" set \"LX_SHIM_HOST={fallback}\"\r\n",
+            "if \"%LX_SHIM_HOST%\"==\"\" exit /b 127\r\n",
+            "if not exist \"%LX_SHIM_HOST%\" exit /b 127\r\n",
+            "if /I \"%~1\"==\"-V\" goto :direct\r\n",
+            "if /I \"%~1\"==\"--version\" goto :direct\r\n",
+            "if /I \"%~1\"==\"version\" goto :direct\r\n",
+            "if /I \"%~1\"==\"help\" goto :chat_help\r\n",
+            "for %%A in (%*) do (\r\n",
+            "  if /I \"%%~A\"==\"-h\" goto :chat_help\r\n",
+            "  if /I \"%%~A\"==\"--help\" goto :chat_help\r\n",
+            ")\r\n",
+            "if not defined LX_TUI_PANE goto :outside_pane\r\n",
+            "set \"LX_PANE=%LX_TUI_PANE: =%\"\r\n",
+            "set \"LX_PANE=%LX_PANE:\"= %\"\r\n",
+            "set \"LX_PANE=%LX_PANE: =%\"\r\n",
+            "if \"%LX_PANE%\"==\"\" goto :outside_pane\r\n",
+            "if /I \"%LX_PANE%\"==\"0\" goto :outside_pane\r\n",
+            "if /I \"%LX_PANE%\"==\"false\" goto :outside_pane\r\n",
+            "if /I \"%LX_PANE%\"==\"no\" goto :outside_pane\r\n",
+            "if /I \"%LX_PANE%\"==\"off\" goto :outside_pane\r\n",
+            "if /I \"%~1\"==\"chat\" goto :direct\r\n",
+            "if /I \"%~1\"==\"agent\" goto :direct\r\n",
+            "\"%LX_SHIM_HOST%\" chat %*\r\n",
+            "exit /b %ERRORLEVEL%\r\n",
+            ":chat_help\r\n",
+            "\"%LX_SHIM_HOST%\" chat --help\r\n",
+            "exit /b %ERRORLEVEL%\r\n",
+            ":direct\r\n",
+            "\"%LX_SHIM_HOST%\" %*\r\n",
+            "exit /b %ERRORLEVEL%\r\n",
+            ":outside_pane\r\n",
+            "echo lxc: lxc can only be launched inside an lx terminal pane; run 'lx' to start the workspace TUI 1>&2\r\n",
+            "exit /b 1\r\n",
+        ),
+        fallback = escaped_fallback
+    )
+}
+
+/// 在指定目录内原子写入内置 `lxc` shim（内容一致时跳过写盘）；供内部 PTY 前置到 `PATH` 头部。
 /// `fallback_host_exe` 作为子环境未设置或清空 `LX_TUI_HOST_EXE` 时的宿主可执行路径回退。
 pub(crate) fn write_pane_lxc_shim(
     bin_dir: &Path,
@@ -96,87 +212,9 @@ pub(crate) fn write_pane_lxc_shim(
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
     #[cfg(windows)]
-    let (name, content) = {
-        let escaped_fallback = cmd_escape_set_value(&fallback_raw);
-        let script = format!(
-            concat!(
-                "@echo off\r\n",
-                "setlocal\r\n",
-                "set \"LX_SHIM_HOST=%LX_TUI_HOST_EXE%\"\r\n",
-                "if \"%LX_SHIM_HOST%\"==\"\" set \"LX_SHIM_HOST={fallback}\"\r\n",
-                "if \"%LX_SHIM_HOST%\"==\"\" exit /b 127\r\n",
-                "if not exist \"%LX_SHIM_HOST%\" exit /b 127\r\n",
-                "for %%I in (\"%LX_SHIM_HOST%\") do (\r\n",
-                "  set \"LX_HOST_DIR=%%~dpI\"\r\n",
-                "  set \"LX_HOST_BASE=%%~nxI\"\r\n",
-                ")\r\n",
-                "if /I \"%LX_HOST_BASE%\"==\"lxc.exe\" (\r\n",
-                "  \"%LX_SHIM_HOST%\" %*\r\n",
-                "  exit /b %ERRORLEVEL%\r\n",
-                ")\r\n",
-                "if exist \"%LX_HOST_DIR%lxc.exe\" (\r\n",
-                "  \"%LX_HOST_DIR%lxc.exe\" %*\r\n",
-                "  exit /b %ERRORLEVEL%\r\n",
-                ")\r\n",
-                "if /I \"%~1\"==\"chat\" goto :direct\r\n",
-                "if /I \"%~1\"==\"agent\" goto :direct\r\n",
-                "if /I \"%~1\"==\"-V\" goto :direct\r\n",
-                "if /I \"%~1\"==\"--version\" goto :direct\r\n",
-                "if /I \"%~1\"==\"version\" goto :direct\r\n",
-                "if /I \"%~1\"==\"-h\" goto :chat_help\r\n",
-                "if /I \"%~1\"==\"--help\" goto :chat_help\r\n",
-                "if /I \"%~1\"==\"help\" goto :chat_help\r\n",
-                "\"%LX_SHIM_HOST%\" chat %*\r\n",
-                "exit /b %ERRORLEVEL%\r\n",
-                ":chat_help\r\n",
-                "\"%LX_SHIM_HOST%\" chat --help\r\n",
-                "exit /b %ERRORLEVEL%\r\n",
-                ":direct\r\n",
-                "\"%LX_SHIM_HOST%\" %*\r\n",
-                "exit /b %ERRORLEVEL%\r\n",
-            ),
-            fallback = escaped_fallback
-        );
-        ("lxc.cmd", script)
-    };
+    let (name, content) = ("lxc.cmd", render_pane_lxc_shim_windows(&fallback_raw));
     #[cfg(not(windows))]
-    let (name, content) = {
-        let quoted_fallback = posix_single_quote(&fallback_raw);
-        let script = format!(
-            concat!(
-                "#!/bin/sh\n",
-                "set -eu\n",
-                "host_exe=\"${{LX_TUI_HOST_EXE:-}}\"\n",
-                "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
-                "    host_exe={fallback}\n",
-                "fi\n",
-                "if [ \"$host_exe\" = \"\" ] || [ ! -x \"$host_exe\" ]; then\n",
-                "    echo \"lxc: host executable unavailable\" >&2\n",
-                "    exit 127\n",
-                "fi\n",
-                "host_dir=$(dirname \"$host_exe\")\n",
-                "host_base=$(basename \"$host_exe\")\n",
-                "if [ \"$host_base\" = \"lxc\" ]; then\n",
-                "    exec \"$host_exe\" \"$@\"\n",
-                "elif [ -x \"$host_dir/lxc\" ] && [ ! \"$host_dir/lxc\" -ot \"$host_exe\" ]; then\n",
-                "    exec \"$host_dir/lxc\" \"$@\"\n",
-                "fi\n",
-                "case \"${{1:-}}\" in\n",
-                "chat | agent | -V | --version | version)\n",
-                "    exec \"$host_exe\" \"$@\"\n",
-                "    ;;\n",
-                "-h | --help | help)\n",
-                "    exec \"$host_exe\" chat --help\n",
-                "    ;;\n",
-                "*)\n",
-                "    exec \"$host_exe\" chat \"$@\"\n",
-                "    ;;\n",
-                "esac\n",
-            ),
-            fallback = quoted_fallback
-        );
-        ("lxc", script)
-    };
+    let (name, content) = ("lxc", render_pane_lxc_shim_unix(&fallback_raw));
     let path = bin_dir.join(name);
     let same = std::fs::read_to_string(&path)
         .map(|existing| existing == content)
@@ -195,20 +233,23 @@ pub(crate) fn write_pane_lxc_shim(
     Ok(path)
 }
 
-/// 将兜底 `bin_dir` 追加到 `PATH` 末尾（已存在时不重复追加，保证用户 PATH 中显式安装的 `lxc` 优先）。
-pub(crate) fn append_dir_to_path_env(
+/// 将内置 shim 目录 `bin_dir` 前置到 `PATH` 头部（已在头部时返回 `None`；
+/// 若存在于靠后位置则提升到头部并去重，确保内部终端手敲 `lxc` 始终优先命中当前宿主 shim）。
+pub(crate) fn prepend_dir_to_path_env(
     existing_path: Option<&std::ffi::OsStr>,
     bin_dir: &Path,
 ) -> Option<std::ffi::OsString> {
-    let mut entries: Vec<PathBuf> = existing_path
+    let existing: Vec<PathBuf> = existing_path
         .map(std::env::split_paths)
         .into_iter()
         .flatten()
         .collect();
-    if entries.iter().any(|entry| entry == bin_dir) {
+    if existing.first().is_some_and(|first| first == bin_dir) {
         return None;
     }
+    let mut entries = Vec::with_capacity(existing.len() + 1);
     entries.push(bin_dir.to_path_buf());
+    entries.extend(existing.into_iter().filter(|entry| entry != bin_dir));
     std::env::join_paths(entries).ok()
 }
 
@@ -300,11 +341,11 @@ impl PtySession {
         let mut command = CommandBuilder::new(shell);
         command.env("TERM", "xterm-256color");
         command.env(LX_TUI_PANE_ENV, "1");
-        // 兜底把宿主 `lxc`（或轻量 shim）所在目录追加到子 shell `PATH` 末尾，
-        // 避免用户在未手动安装 `lxc` 到系统 PATH 的环境下，新建工作区/终端手敲 `lxc` 报 command not found。
+        // 将宿主生成的轻量 `lxc` shim 目录前置到子 shell `PATH` 头部，
+        // 确保内部终端手敲 `lxc` 始终优先命中当前宿主版本、不被系统残留的旧 `lxc` 遮蔽。
         if let Some(bin_dir) = ensure_pane_lxc_bin_dir(&host)
             && let Some(next_path) =
-                append_dir_to_path_env(std::env::var_os("PATH").as_deref(), &bin_dir)
+                prepend_dir_to_path_env(std::env::var_os("PATH").as_deref(), &bin_dir)
         {
             command.env("PATH", next_path);
         }

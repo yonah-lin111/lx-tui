@@ -126,6 +126,31 @@ fn strip_and_build_resume_command_handles_all_five_agents_without_stacking() {
         cmd_lxc_quoted_spaces,
         "'/Applications/LX Terminal/lxc' --session ses_6"
     );
+    let cmd_host_chat_spaces = build_resume_command(
+        AgentKind::Lx,
+        "'/Applications/LX Terminal/lx-tui' chat --session ses_old",
+        Some("ses_7"),
+    );
+    assert_eq!(
+        cmd_host_chat_spaces,
+        "'/Applications/LX Terminal/lx-tui' chat --session ses_7"
+    );
+    assert_eq!(
+        strip_resume_args(AgentKind::Lx, &cmd_host_chat_spaces),
+        "'/Applications/LX Terminal/lx-tui' chat"
+    );
+    // Windows 路径分词必须保留双引号内的反斜杠字面量，防止 `C:\...\lx.exe` 被 shlex 吃掉分隔符。
+    assert_eq!(
+        split_windows_command_tokens(
+            "\"C:\\Program Files\\LX Terminal\\lx.exe\" chat --session ses_win"
+        ),
+        vec![
+            "C:\\Program Files\\LX Terminal\\lx.exe",
+            "chat",
+            "--session",
+            "ses_win",
+        ]
+    );
     // 空命令回退 `launch_names(AgentKind::Lx)[0]` -> `"lxc"`。
     assert_eq!(
         build_resume_command(AgentKind::Lx, "", Some("ses_5")),

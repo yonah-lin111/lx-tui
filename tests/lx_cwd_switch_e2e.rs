@@ -339,11 +339,11 @@ impl PtyApp {
             "http_proxy",
             "https_proxy",
             "all_proxy",
-            "LX_TUI_PANE",
             "LX_ENV",
         ] {
             command.env_remove(var);
         }
+        command.env("LX_TUI_PANE", "1");
 
         let child = pair.slave.spawn_command(command).expect("spawn lx chat");
         drop(pair.slave);

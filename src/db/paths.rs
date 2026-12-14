@@ -50,8 +50,7 @@ pub fn database_path(is_dev: bool, linked_worktree: Option<&Path>) -> Result<Pat
 /// 3. 若宿主注入了 `LX_TUI_HOST_MANIFEST_DIR`，必须与当前二进制编译来源 `CARGO_MANIFEST_DIR` 一致，
 ///    防止在窗格内通过 `LX_TUI_REBUILD=1` 或 `cargo run` 启动其他 worktree 二进制时反向污染宿主库。
 pub(crate) fn inherited_host_db_path() -> Option<PathBuf> {
-    let nested = std::env::var_os(crate::pty::LX_TUI_PANE_ENV)
-        .is_some_and(|val| !val.is_empty() && val != "0");
+    let nested = crate::pty::is_lx_tui_pane_env_active();
     let explicit_env = std::env::var_os("LX_TUI_ENV").or_else(|| std::env::var_os("LX_ENV"));
     let host_manifest = std::env::var_os(crate::pty::LX_TUI_HOST_MANIFEST_ENV);
     let host_db = std::env::var_os(crate::pty::LX_TUI_HOST_DB_ENV);
@@ -96,8 +95,7 @@ pub fn default_db_path(linked_worktree: Option<&Path>) -> Result<PathBuf> {
         return Ok(overridden);
     }
     let explicit = std::env::var_os("LX_TUI_DB_PATH");
-    let nested = std::env::var_os(crate::pty::LX_TUI_PANE_ENV)
-        .is_some_and(|val| !val.is_empty() && val != "0");
+    let nested = crate::pty::is_lx_tui_pane_env_active();
     let explicit_env = std::env::var_os("LX_TUI_ENV").or_else(|| std::env::var_os("LX_ENV"));
     let host_manifest = std::env::var_os(crate::pty::LX_TUI_HOST_MANIFEST_ENV);
     let host_db = std::env::var_os(crate::pty::LX_TUI_HOST_DB_ENV);

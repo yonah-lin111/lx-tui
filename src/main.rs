@@ -3,24 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use lx_tui::app::state::AppState;
-use lx_tui::cli::{CliAction, EXIT_ERR, EXIT_OK, is_lxc_binary, parse_cli_with_nested, run_cli};
+use lx_tui::cli::{CliAction, EXIT_ERR, EXIT_OK, parse_cli_with_nested, run_cli};
 use lx_tui::config::Config;
 use lx_tui::db::is_dev_environment;
 use lx_tui::db::service::Persistence;
 use lx_tui::event;
 use lx_tui::git;
 use lx_tui::tui::Tui;
-
-fn error_prefix() -> &'static str {
-    if std::env::args_os()
-        .next()
-        .is_some_and(|argv0| is_lxc_binary(&argv0))
-    {
-        "lxc"
-    } else {
-        "lx-tui"
-    }
-}
 
 fn main() {
     // guard 必须活到顶层错误分支之后，否则最后一条 error 日志会在 worker 关闭后丢失。
@@ -34,7 +23,7 @@ fn main() {
         Err(error) => {
             tracing::error!(error = %error, "lx-tui exited with error");
             // 顶层错误需要让用户看到；终端已恢复，这不是调试输出。
-            eprintln!("{}: {error}", error_prefix());
+            eprintln!("lx-tui: {error}");
             drop(log_guard);
             std::process::exit(EXIT_ERR);
         }
@@ -50,12 +39,11 @@ fn run() -> (
     if let Some(code) = lx_tui::platform::sandbox::maybe_run_internal_sandbox_helper() {
         return (Ok(code), None);
     }
-    let nested_pane = std::env::var_os(lx_tui::pty::LX_TUI_PANE_ENV)
-        .is_some_and(|val| !val.is_empty() && val != "0");
+    let nested_pane = lx_tui::pty::is_lx_tui_pane_env_active();
     let action = match parse_cli_with_nested(std::env::args_os(), nested_pane) {
         Ok(action) => action,
         Err(usage_error) => {
-            eprintln!("{}: {usage_error}", error_prefix());
+            eprintln!("lx-tui: {usage_error}");
             return (Ok(EXIT_ERR), None);
         }
     };
@@ -133,6 +121,10 @@ fn run_standalone_lx(
     cli: &lx_tui::cli::ChatCli,
     db_worktree: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    debug_assert!(
+        lx_tui::pty::is_lx_tui_pane_env_active(),
+        "run_standalone_lx must only be entered inside an lx terminal pane"
+    );
     if let Some(dir) = cli.cwd.as_deref() {
         std::env::set_current_dir(dir)?;
     }
@@ -147,7 +139,9 @@ fn run_standalone_lx(
         return Ok(());
     }
     apply_standalone_chat_cli(&mut state, cli);
-    announce_daemon_startup(persistence.database_path().as_deref());
+    // 宿主 lx-tui 启动时已确保同库 Daemon 就绪，内部 lxc 窗格直接进屏，
+    // 避免每次新建窗格白等 400ms 并在 PTY 中闪过一行控制台提示；
+    // 事件循环中的 DaemonBridge::start 仍会异步建连并按需自愈。
     let mut tui = Tui::init()?;
     let result = event::run_standalone_with_session(
         &mut tui,

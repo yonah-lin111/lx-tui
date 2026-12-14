@@ -18,11 +18,9 @@ fn write_osc(seq: &[u8]) {
     let _ = stdout.flush();
 }
 
-/// 当前进程是否运行在 `lx-tui` 终端窗格嵌套内（`LX_TUI_PANE` 非空且不为 `"0"`）。
+/// 当前进程是否运行在 `lx-tui` 终端窗格嵌套内（统一复用了 `pty::is_lx_tui_pane_env_active`）。
 pub(super) fn is_nested_lx_pane() -> bool {
-    std::env::var(crate::pty::LX_TUI_PANE_ENV)
-        .ok()
-        .is_some_and(|v| !v.is_empty() && v != "0")
+    crate::pty::is_lx_tui_pane_env_active()
 }
 
 /// 计算嵌套 `lx` 需要外层转发右键的窗格相对区域：浮层打开时覆盖整屏，
