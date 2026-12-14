@@ -109,13 +109,18 @@ impl Persistence {
                 changed |= self.reload_referenced(state, &key);
                 changed
             }
-            // 持久化一条已发送 prompt 到全局历史；失败只记日志，不影响聊天。
-            Effect::RecordPromptHistory { text } => {
-                if let Some(db) = self.db.as_ref()
-                    && let Err(error) =
-                        db.record_prompt_history(&text, crate::app::state::PROMPT_HISTORY_LIMIT)
-                {
-                    tracing::warn!(%error, "recording prompt history failed");
+            // 持久化一条已发送/保留的 prompt 到全局历史；失败只记日志，不影响聊天。
+            Effect::RecordPromptHistory { entry } => {
+                if let Some(db) = self.db.as_ref() {
+                    let spans_json =
+                        serde_json::to_string(&entry.spans).unwrap_or_else(|_| "[]".to_string());
+                    if let Err(error) = db.record_prompt_history(
+                        &entry.text,
+                        &spans_json,
+                        crate::app::state::PROMPT_HISTORY_LIMIT,
+                    ) {
+                        tracing::warn!(%error, "recording prompt history failed");
+                    }
                 }
                 false
             }

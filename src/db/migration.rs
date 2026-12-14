@@ -10,6 +10,7 @@ mod v48_docs;
 mod v49_session_favorites;
 mod v50_todo_workspace_fk;
 mod v51_preview_and_global_btw;
+mod v52_prompt_history_spans;
 
 use rusqlite::{Connection, params};
 use schema::*;
@@ -353,6 +354,9 @@ impl Database {
         }
         if version < 51 {
             self.migrate_v51_preview_and_global_btw()?;
+        }
+        if version < 52 {
+            self.migrate_v52_prompt_history_spans()?;
         }
         self.ensure_cwd_switch_allows_move()?;
         self.ensure_preview_submit_message_column()?;

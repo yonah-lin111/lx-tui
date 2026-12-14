@@ -84,7 +84,7 @@ pub(crate) fn record_main_history(state: &mut AppState, text: &str, spans: &Trac
     if let Some(entry) = state.prompt_history.record_entry(text, spans) {
         state
             .effects
-            .push(crate::app::effects::Effect::RecordPromptHistory { text: entry.text });
+            .push(crate::app::effects::Effect::RecordPromptHistory { entry });
     }
 }
 

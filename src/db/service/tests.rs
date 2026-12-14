@@ -1164,14 +1164,19 @@ fn record_prompt_history_effect_persists_and_trims() {
     let mut state = AppState::demo();
     for text in ["alpha", "beta"] {
         state.effects.push(Effect::RecordPromptHistory {
-            text: text.to_string(),
+            entry: crate::app::state::PromptHistoryEntry::plain(text),
         });
         service.pump(&mut state);
     }
     // 直接查库确认落盘。
     let reopened = Database::open(&db_path).expect("reopen");
     assert_eq!(
-        reopened.load_prompt_history(100).expect("load"),
+        reopened
+            .load_prompt_history(50)
+            .expect("load")
+            .into_iter()
+            .map(|r| r.text)
+            .collect::<Vec<_>>(),
         vec!["alpha", "beta"]
     );
 }
@@ -1184,12 +1189,12 @@ fn record_prompt_history_failure_does_not_panic() {
     let mut service = Persistence::with_database(database);
     let mut state = AppState::demo();
     state.effects.push(Effect::RecordPromptHistory {
-        text: "   ".to_string(),
+        entry: crate::app::state::PromptHistoryEntry::plain("   "),
     });
     service.pump(&mut state);
     let reopened = Database::open(&db_path).expect("reopen");
     assert!(
-        reopened.load_prompt_history(100).expect("load").is_empty(),
+        reopened.load_prompt_history(50).expect("load").is_empty(),
         "空白文本不落库"
     );
 }
@@ -1199,10 +1204,10 @@ fn load_prompt_history_fills_state_from_database() {
     let db_path = temp_db_path("history-load");
     let database = Database::open(&db_path).expect("db opens");
     database
-        .record_prompt_history("older", 100)
+        .record_prompt_history("older", "[]", 50)
         .expect("record");
     database
-        .record_prompt_history("newer", 100)
+        .record_prompt_history("newer", "not-json", 50)
         .expect("record");
     let service = Persistence::with_database(database);
     let mut state = AppState::demo();
@@ -1213,7 +1218,7 @@ fn load_prompt_history_fills_state_from_database() {
             crate::app::state::PromptHistoryEntry::plain("older"),
             crate::app::state::PromptHistoryEntry::plain("newer"),
         ],
-        "启动载入保持旧→新顺序"
+        "启动载入保持旧→新顺序，损坏 spans_json 自愈为空"
     );
 }
 

@@ -406,13 +406,13 @@ pub(crate) fn deliver(
         assistant_id: committed.assistant_message_id.clone(),
     };
     if !crate::app::update::has_non_inline_attachment(&committed.attachments)
-        && state.prompt_history.record(&text)
+        && let Some(entry) = state
+            .prompt_history
+            .record_entry(&text, &crate::app::markdown::TrackedSpans::default())
     {
         state
             .effects
-            .push(crate::app::effects::Effect::RecordPromptHistory {
-                text: text.trim().to_string(),
-            });
+            .push(crate::app::effects::Effect::RecordPromptHistory { entry });
     }
     crate::app::update::refresh_lx_status(state, key.pane);
     let mut skill_blocks = super::skills::reference_blocks(&text);

@@ -466,14 +466,12 @@ pub fn on_turn_committed(
     // 记录到全局 prompt 历史：DB ack 已确认这一轮真正入库，才值得留在历史里。
     // 只有包含非内联粘贴图片（无正文标记区间）的轮次跳过记录，避免 ↑ 召回缺图草稿；
     // 文本内 `@file` / `@folder` / `@[refer-*]` 均完整保留在草稿正文中，允许正常记录与上下键召回。
-    if !has_non_inline_attachment(&committed.attachments)
-        && state.prompt_history.record(&frozen_draft)
-    {
-        state
-            .effects
-            .push(crate::app::effects::Effect::RecordPromptHistory {
-                text: frozen_draft.trim().to_string(),
-            });
+    if !has_non_inline_attachment(&committed.attachments) {
+        crate::app::update::pane::record_main_history(
+            state,
+            &frozen_draft,
+            &crate::app::markdown::TrackedSpans::default(),
+        );
     }
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
