@@ -402,6 +402,13 @@ fn try_send_internal(
     target.lx.chat.main_stopped = false;
     target.lx.chat.clear_retry();
     target.lx.chat.clear_turn_loading_state();
+    target.lx.chat.committing_spans = crate::app::state::PromptHistoryEntry::normalized(
+        &target.lx.input,
+        target.lx.tracked_spans(),
+    )
+    .map(|entry| entry.spans)
+    .unwrap_or_default();
+    target.lx.chat.snap_follow_bottom();
     target.lx.chat.request = RequestState::Committing {
         generation,
         draft: draft.clone(),
@@ -448,7 +455,7 @@ pub fn on_turn_committed(
     let models = state.models.clone();
     // 先只读取出冻结草稿与提升条数：历史记录要在拿窗格可变借用之前完成，
     // 避免同时借用 `state` 两处。
-    let (frozen_draft, promoting_steers) = {
+    let (frozen_draft, frozen_spans, promoting_steers) = {
         let Some(target) = state.pane_anywhere(pane) else {
             return false;
         };
@@ -456,7 +463,11 @@ pub fn on_turn_committed(
             RequestState::Committing {
                 generation: g,
                 draft,
-            } if *g == generation => (draft.clone(), target.lx.chat.promoting_steers),
+            } if *g == generation => (
+                draft.clone(),
+                target.lx.chat.committing_spans.clone(),
+                target.lx.chat.promoting_steers,
+            ),
             _ => return false,
         }
     };
@@ -467,15 +478,12 @@ pub fn on_turn_committed(
     // 只有包含非内联粘贴图片（无正文标记区间）的轮次跳过记录，避免 ↑ 召回缺图草稿；
     // 文本内 `@file` / `@folder` / `@[refer-*]` 均完整保留在草稿正文中，允许正常记录与上下键召回。
     if !has_non_inline_attachment(&committed.attachments) {
-        crate::app::update::pane::record_main_history(
-            state,
-            &frozen_draft,
-            &crate::app::markdown::TrackedSpans::default(),
-        );
+        crate::app::update::pane::record_main_history(state, &frozen_draft, &frozen_spans);
     }
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
+    target.lx.chat.committing_spans.clear();
     let is_first_turn = target.lx.chat.session_id.is_none() && committed.turn_index == 0;
     let draft_for_title = frozen_draft.clone();
     if promoting_steers > 0 {
@@ -573,7 +581,7 @@ pub fn on_turn_committed(
         .lx
         .chat
         .set_message_time(&committed.assistant_message_id, committed.created_at_ms);
-    target.lx.chat.follow_bottom = true;
+    target.lx.chat.snap_follow_bottom();
     // 新轮从空聚合槽开始：上一轮终态若被丢弃，不能把旧 usage 带进第一次采样。
     target.lx.chat.reset_step_usage();
     let key = RequestKey {

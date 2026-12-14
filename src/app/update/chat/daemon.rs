@@ -150,24 +150,43 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             assistant_sequence,
             title,
         } => {
+            // 先只读检查竞态并取出冻结草稿/spans（避免同时借用 `state` 两处）。
+            let precheck = {
+                let Some(target) = state.pane_anywhere(pane) else {
+                    return false;
+                };
+                if let RequestState::Committing { generation, .. } = target.lx.chat.request
+                    && generation != local_generation
+                {
+                    return false;
+                }
+                if target
+                    .lx
+                    .chat
+                    .session_id
+                    .as_deref()
+                    .is_some_and(|existing| existing != session_id.as_str())
+                {
+                    return false;
+                }
+                let frozen_draft = match &target.lx.chat.request {
+                    RequestState::Committing { draft, .. } => draft.clone(),
+                    _ => user_text.clone(),
+                };
+                (
+                    frozen_draft,
+                    target.lx.chat.committing_spans.clone(),
+                    target.lx.chat.promoting_steers,
+                )
+            };
+            let (frozen_draft, frozen_spans, promoting_steers) = precheck;
+            if promoting_steers == 0 {
+                crate::app::update::pane::record_main_history(state, &frozen_draft, &frozen_spans);
+            }
             let Some(target) = state.pane_mut_anywhere(pane) else {
                 return false;
             };
-            // 防竞态：若窗格已切到其他会话或已推进到更新的提交代际，忽略迟到的 TurnSubmitted。
-            if let RequestState::Committing { generation, .. } = target.lx.chat.request
-                && generation != local_generation
-            {
-                return false;
-            }
-            if target
-                .lx
-                .chat
-                .session_id
-                .as_deref()
-                .is_some_and(|existing| existing != session_id.as_str())
-            {
-                return false;
-            }
+            target.lx.chat.committing_spans.clear();
             target.lx.chat.session_id = Some(session_id.clone());
             if target.lx.chat.session_title.is_none() && !title.trim().is_empty() {
                 target.lx.chat.session_title = Some(title);
@@ -202,8 +221,10 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                     .min(target.lx.chat.pending_steers.len());
                 target.lx.chat.promoting_steers = 0;
             } else {
-                // 清空草稿（与本地 `on_turn_committed` 保持一致）。
+                // 主动发送：清空草稿、结束历史浏览并强制跟底（与本地 `on_turn_committed` 保持一致）。
                 target.lx.clear();
+                target.lx.end_history_browse();
+                target.lx.chat.snap_follow_bottom();
             }
             let _ = ensure_turn_messages_ordered(
                 &mut target.lx.chat.messages,

@@ -188,7 +188,9 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
     }
     target.lx.chat.daemon_steer_ids.push(steer_id.clone());
     target.lx.chat.stop_armed_at = None;
+    target.lx.chat.snap_follow_bottom();
     target.lx.clear();
+    target.lx.end_history_browse();
     if let (Some(session_id), Some(steer_id)) = (daemon_session, steer_id) {
         state
             .effects
