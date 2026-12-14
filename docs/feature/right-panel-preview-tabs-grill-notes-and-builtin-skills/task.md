@@ -55,9 +55,9 @@
 
 **目标**：将原 `src/ui/right_panel/preview.rs` 拆分为 `preview/{mod,grill,selection,tests}.rs`，在顶栏首行实现可扩展子 Tab 切换，在 Grill 轮次底部渲染可选补充说明卡片并打通鼠标/键盘事件。
 
-- [ ] 修改 `src/ui/text/preview.rs`：
+- [x] 修改 `src/ui/text/preview.rs`：
   - 新增 `PREVIEW_TAB_GRILL` (`"Grill"`)、`PREVIEW_NOTES_TITLE` (`"Additional notes (optional)"`)、`PREVIEW_NOTES_LABEL` (`"Additional notes:"`)、`PREVIEW_NOTES_PLACEHOLDER` (`"Add extra context or constraints for the main agent..."`)。
-- [ ] 拆分 `src/ui/right_panel/preview.rs` → `src/ui/right_panel/preview/mod.rs` + `src/ui/right_panel/preview/grill.rs`（删除原单文件 `preview.rs`）：
+- [x] 拆分 `src/ui/right_panel/preview.rs` → `src/ui/right_panel/preview/mod.rs` + `src/ui/right_panel/preview/grill.rs`（删除原单文件 `preview.rs`）：
   - `mod.rs`：
     - 扩展 `PreviewHit`（新增 `SwitchTab(PreviewTab)`、`FocusNotes`）。
     - 实现 `tab_rects` 与顶栏渲染（左：子 Tab 栏，复用 `style::right_tab_active()` 与非活跃待处理琥珀 `?` 徽标；右：当前 Tab 状态摘要，防重叠；下接分割线）。
@@ -67,16 +67,16 @@
     - 承载 Grill Me 轮次列表、题卡、多行输入框与底部操作栏。
     - 在 `Pending` 轮次问题列表末尾渲染独立卡片 `Additional notes (optional)` + 暗底多行 `TextInput`（聚焦时顶部 `▂` 暖琥珀高亮并输出硬件光标）。
     - 在 `Submitted` 轮次末尾按需渲染只读 `Additional notes:` 正文（为空时隐藏）。
-- [ ] 适配 `src/ui/right_panel/preview/selection.rs` 引用路径。
-- [ ] 修改 `src/event/mouse/press.rs` 与 `src/event/mouse/drag.rs`：
+- [x] 适配 `src/ui/right_panel/preview/selection.rs` 引用路径。
+- [x] 修改 `src/event/mouse/press.rs` 与 `src/event/mouse/drag.rs`：
   - `press.rs`：处理 `PreviewHit::SwitchTab(tab)` 立即切换子 Tab 并清选区。
   - `drag.rs`：松开无拖动时处理 `PreviewHit::FocusNotes` 调用 `update::preview::focus_notes`。
-- [ ] 扩展 `src/ui/right_panel/preview/tests.rs`：
+- [x] 扩展 `src/ui/right_panel/preview/tests.rs`：
   - 顶栏子 Tab 渲染与 `PreviewHit::SwitchTab(PreviewTab::Grill)` 命中测试。
   - 空轮次状态下顶栏子 Tab 依然可见且可命中测试。
   - `Pending` 轮次底部 `Additional notes (optional)` 卡片渲染、点击命中 `FocusNotes` 与硬件光标测试。
   - `Submitted` 轮次有/无 `submitted_notes` 的只读回显与隐藏测试。
-- [ ] **验收命令**：`rtk cargo test ui::right_panel::preview`
+- [x] **验收命令**：`rtk cargo test ui::right_panel::preview`
 
 ---
 

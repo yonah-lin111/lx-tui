@@ -1,10 +1,6 @@
-//! 右侧统一容器 `Preview` 面板渲染（细线左+顶边框题卡 + 右上角状态徽标 + 标题自动折行）。
+//! Preview `Grill` 子 Tab 的渲染、底部补充说明卡片、命中与滚动计算。
 //!
-//! 纯只读渲染：严禁修改状态或执行 IO；
-//! - Round 头部采用两段式（首行元信息 + 标题按面板宽度完整换行）；
-//! - 问题项仅绘制细线连接的顶边 `┌───` 与左侧 `│`（无右/底边），相邻题卡之间空一行；
-//! - `active` 小字符（青色 `●`）与作答状态（绿色 `✓` / 暗灰 `○`）右对齐落在题卡第一行内容行右侧；
-//! - 无 `Tab` 切题、无自动跳滚、无选项整行高亮条，纯鼠标点击作答 + 自由滚动。
+//! 纯只读渲染：严禁修改状态或执行 IO。
 
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -13,67 +9,33 @@ use ratatui::style::{Color, Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::state::AppState;
-use crate::app::state::lx::preview::{LxPreviewState, PreviewRoundState, QuestionDraft};
+use crate::app::state::lx::preview::{
+    LxPreviewState, PreviewRoundState, PreviewTab, QuestionDraft,
+};
 use crate::chat::tools::preview::PreviewPayload;
 use crate::db::preview::PreviewStatus;
-use crate::tiling;
-use crate::ui::{markdown_render, style, text, widgets};
+use crate::ui::{markdown_render, style, text};
 
-mod selection;
-use selection::wrap_plain_text;
-pub use selection::{content_cell, content_cell_clamped, selected_text, unit_cell_range};
+use super::selection::wrap_plain_text;
+use super::{
+    PreviewHit, RenderLine, draw_divider, render_centered_empty, render_lines_viewport,
+};
 
-/// Preview 面板可点击命中区域。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PreviewHit {
-    ToggleRound(usize),
-    FocusQuestion(usize),
-    SelectOption(usize, usize),
-    AcceptRec,
-    AcceptAll,
-    SubmitRound,
-}
-
-struct RenderLine {
-    spans: Vec<(String, Style)>,
-    /// 右对齐徽标（如题卡首行右上角 `● ✓`），渲染时贴齐内容区右缘并防止正文覆盖。
-    right_spans: Vec<(String, Style)>,
-    fill_bg: Option<(u16, u16, Style)>,
-    hit: Option<PreviewHit>,
-    input_cursor: Option<(u16, u16)>,
-}
-
-impl RenderLine {
-    fn plain(text: impl Into<String>, st: Style, hit: Option<PreviewHit>) -> Self {
-        Self {
-            spans: vec![(text.into(), st)],
-            right_spans: Vec::new(),
-            fill_bg: None,
-            hit,
-            input_cursor: None,
-        }
-    }
-
-    fn plain_text(&self) -> String {
-        let mut out = String::new();
-        for (seg, _) in &self.spans {
-            out.push_str(seg);
-        }
-        out
+/// 计算底部操作栏高度：仅在存在已展开的有效 `Pending` 轮次时显示 2 行（分割线 + 按钮行），其余情况整体隐藏。
+fn footer_rows(inner_height: u16, preview: &LxPreviewState) -> u16 {
+    let has_open_pending = preview.active_pending().is_some_and(|r| !r.collapsed);
+    if inner_height >= 5 && has_open_pending {
+        2
+    } else {
+        0
     }
 }
 
-/// 统一计算 Preview 内容区矩形与行集，供 `render`、`hit_at`、选区和复制共用。
-fn preview_body_geometry(
-    panel: Rect,
-    state: &AppState,
+/// 计算 Grill 内容区几何与文档行集。
+pub(super) fn body_geometry(
+    inner: Rect,
+    preview: &LxPreviewState,
 ) -> Option<(Rect, u16, usize, Vec<RenderLine>)> {
-    let inner = tiling::pane_inner_rect(panel);
-    if inner.width == 0 || inner.height < 3 {
-        return None;
-    }
-    let pane = state.active_pane().filter(|p| p.is_lx_host())?;
-    let preview = &pane.lx.preview;
     if preview.rounds.is_empty() {
         return None;
     }
@@ -87,30 +49,13 @@ fn preview_body_geometry(
     let content_w = body_rect.width.saturating_sub(1).max(1);
     let lines = build_lines(&preview.rounds, content_w);
     let visible = usize::from(body_rect.height);
-    let start = preview.scroll.min(lines.len().saturating_sub(visible));
+    let scroll = preview.scroll_for(PreviewTab::Grill);
+    let start = scroll.min(lines.len().saturating_sub(visible));
     Some((body_rect, content_w, start, lines))
 }
 
-/// 计算底部操作栏高度：仅在存在已展开的有效 `Pending` 轮次时显示 2 行（分割线 + 按钮行），其余情况整体隐藏。
-fn footer_rows(inner_height: u16, preview: &LxPreviewState) -> u16 {
-    let has_open_pending = preview.active_pending().is_some_and(|r| !r.collapsed);
-    if inner_height >= 5 && has_open_pending {
-        2
-    } else {
-        0
-    }
-}
-
-/// 计算当前 Preview 内容区的最大合法滚动行号（供滚轮钳制，防止底部过滚后上滚迟滞）。
-pub fn max_scroll(panel: Rect, state: &AppState) -> usize {
-    let inner = tiling::pane_inner_rect(panel);
-    if inner.width == 0 || inner.height < 3 {
-        return 0;
-    }
-    let Some(pane) = state.active_pane().filter(|p| p.is_lx_host()) else {
-        return 0;
-    };
-    let preview = &pane.lx.preview;
+/// 计算 Grill 内容区最大合法滚动行号。
+pub(super) fn max_scroll(inner: Rect, preview: &LxPreviewState) -> usize {
     if preview.rounds.is_empty() {
         return 0;
     }
@@ -121,201 +66,61 @@ pub fn max_scroll(panel: Rect, state: &AppState) -> usize {
     total.saturating_sub(usize::from(body_h))
 }
 
-/// 渲染右侧 `Preview` 面板体；返回硬件光标绝对坐标（仅聚焦且处于自定义输入槽时）。
-pub(super) fn render(frame: &mut Frame<'_>, panel: Rect, state: &AppState) -> Option<(u16, u16)> {
-    let inner = tiling::pane_inner_rect(panel);
-    if inner.width == 0 || inner.height == 0 {
-        return None;
-    }
-    let buf = frame.buffer_mut();
-
-    let Some(pane) = state.active_pane().filter(|p| p.is_lx_host()) else {
-        render_centered_empty(
-            buf,
-            inner,
-            text::PREVIEW_EMPTY_NO_LX,
-            text::PREVIEW_EMPTY_NO_LX_HINT,
-        );
-        return None;
-    };
-
-    let preview = &pane.lx.preview;
+/// 渲染 Grill 子 Tab 主体与底部操作栏；返回硬件光标绝对坐标。
+pub(super) fn render_body(
+    frame: &mut Frame<'_>,
+    inner: Rect,
+    state: &AppState,
+    preview: &LxPreviewState,
+) -> Option<(u16, u16)> {
+    let body_y = inner.y.saturating_add(2);
     if preview.rounds.is_empty() {
+        let empty_rect = Rect::new(inner.x, body_y, inner.width, inner.height.saturating_sub(2));
         render_centered_empty(
-            buf,
-            inner,
+            frame.buffer_mut(),
+            empty_rect,
             text::PREVIEW_EMPTY_NO_ROUNDS,
             text::PREVIEW_EMPTY_NO_ROUNDS_HINT,
         );
         return None;
     }
 
-    // 1. 顶栏（会话身份 + 轮次进度）+ 分割线
-    let sid_short = pane
-        .effective_lx_session_id()
-        .map(|s| s.chars().take(12).collect::<String>())
-        .unwrap_or_else(|| "new".to_string());
-    let left_hdr = format!(" lx · {sid_short}");
-    buf.set_stringn(
-        inner.x,
-        inner.y,
-        &left_hdr,
-        usize::from(inner.width),
-        style::accent(),
-    );
-
-    let status_hdr = if let Some(pending) = preview.active_pending() {
-        format!(
-            "● Round {} ({}/{}) ",
-            pending.round_index,
-            pending.answered_count(),
-            pending.question_count()
-        )
-    } else {
-        format!("{} rounds [Locked] ", preview.rounds.len())
-    };
-    let status_w = u16::try_from(UnicodeWidthStr::width(status_hdr.as_str())).unwrap_or(0);
-    if inner.width > status_w.saturating_add(4) {
-        let sx = inner.right().saturating_sub(status_w);
-        let st = if preview.has_pending() {
-            Style::default().fg(Color::Indexed(173))
-        } else {
-            style::muted()
-        };
-        buf.set_stringn(sx, inner.y, &status_hdr, usize::from(status_w), st);
-    }
-
-    if inner.height < 3 {
-        return None;
-    }
-    let div_y = inner.y.saturating_add(1);
-    draw_divider(buf, inner.x, div_y, inner.width);
-
-    // 2. 底栏高度（仅展开的有效 Pending 轮次显示底部操作按钮）
     let f_rows = footer_rows(inner.height, preview);
-    let body_y = div_y.saturating_add(1);
     let body_h = inner.height.saturating_sub(2 + f_rows);
     let body_rect = Rect::new(inner.x, body_y, inner.width, body_h);
-
-    // 3. 构建文档流行并按用户滚动位置直接切片（无自动跳滚）
     let content_w = body_rect.width.saturating_sub(1).max(1);
     let lines = build_lines(&preview.rounds, content_w);
-    let total = lines.len();
     let visible = usize::from(body_rect.height);
-    let start = preview.scroll.min(total.saturating_sub(visible));
+    let scroll = preview.scroll_for(PreviewTab::Grill);
+    let start = scroll.min(lines.len().saturating_sub(visible));
 
-    let mut cursor_pos = None;
-    let sel_range = state.preview_selection.and_then(|s| s.range());
-    for (row_offset, line) in lines.iter().skip(start).take(visible).enumerate() {
-        let y = body_rect.y.saturating_add(row_offset as u16);
-        let limit = body_rect.x.saturating_add(content_w);
-        let line_idx = (start + row_offset) as i32;
-        if let Some((x_off, fill_w, bg_style)) = line.fill_bg {
-            let fx = body_rect.x.saturating_add(x_off);
-            let max_w = limit.saturating_sub(fx);
-            let fw = if fill_w == 0 {
-                max_w
-            } else {
-                fill_w.min(max_w)
-            };
-            if fw > 0 {
-                buf.set_style(Rect::new(fx, y, fw, 1), bg_style);
-            }
-        }
+    let cursor_pos = render_lines_viewport(frame, body_rect, content_w, &lines, start, state);
 
-        let right_w: u16 = line
-            .right_spans
-            .iter()
-            .map(|(s, _)| u16::try_from(UnicodeWidthStr::width(s.as_str())).unwrap_or(0))
-            .sum();
-        let left_limit = if right_w > 0 {
-            limit.saturating_sub(right_w.saturating_add(1))
-        } else {
-            limit
-        };
-
-        let mut x = body_rect.x;
-        for (seg, st) in &line.spans {
-            if x >= left_limit {
-                break;
-            }
-            let avail = usize::from(left_limit.saturating_sub(x));
-            buf.set_stringn(x, y, seg, avail, *st);
-            let w = u16::try_from(UnicodeWidthStr::width(seg.as_str())).unwrap_or(0);
-            x = x.saturating_add(w).min(left_limit);
-        }
-
-        if right_w > 0 && right_w <= content_w {
-            let mut rx = limit.saturating_sub(right_w);
-            for (seg, st) in &line.right_spans {
-                if rx >= limit {
-                    break;
-                }
-                let avail = usize::from(limit.saturating_sub(rx));
-                buf.set_stringn(rx, y, seg, avail, *st);
-                let w = u16::try_from(UnicodeWidthStr::width(seg.as_str())).unwrap_or(0);
-                rx = rx.saturating_add(w).min(limit);
-            }
-        }
-
-        if state.preview_focused()
-            && let Some((x_off, cur_col)) = line.input_cursor
-        {
-            let cx = body_rect
-                .x
-                .saturating_add(x_off)
-                .saturating_add(cur_col)
-                .min(limit.saturating_sub(1));
-            cursor_pos = Some((cx, y));
-        }
-
-        // 文本选区反色高亮（与 lx 消息列表同款）
-        if let Some(((r0, c0), (r1, c1))) = sel_range
-            && line_idx >= r0
-            && line_idx <= r1
-        {
-            let sc = if line_idx == r0 { c0 } else { 0 };
-            let ec = if line_idx == r1 { c1 } else { content_w }.min(content_w);
-            for col in sc..ec {
-                if let Some(cell) = buf.cell_mut((body_rect.x.saturating_add(col), y)) {
-                    cell.set_style(cell.style().add_modifier(Modifier::REVERSED));
-                }
-            }
-        }
-    }
-
-    let sb = widgets::scrollbar::layout(body_rect, total, visible, start);
-
-    // 4. 底栏（仅展开的有效 Pending 轮次绘制分割线 + 按钮行，无快捷键提示行）
+    // 底栏（仅展开的有效 Pending 轮次绘制分割线 + 按钮行）
     if f_rows > 0
         && let Some(pending) = preview.active_pending().filter(|r| !r.collapsed)
     {
+        let buf = frame.buffer_mut();
         let footer_div_y = inner.bottom().saturating_sub(f_rows);
         draw_divider(buf, inner.x, footer_div_y, inner.width);
         let btn_y = inner.bottom().saturating_sub(1);
         render_pending_footer(buf, inner.x, btn_y, inner.width, pending);
     }
-    if let Some(sb) = sb {
-        widgets::scrollbar::render(frame, &sb);
-    }
 
     cursor_pos
 }
 
-/// 计算鼠标坐标在 Preview 面板中的命中目标。
-pub fn hit_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<PreviewHit> {
-    let inner = tiling::pane_inner_rect(panel);
-    if !inner.contains((column, row).into()) {
+/// 计算鼠标坐标在 Grill 子 Tab 主体与底栏中的命中目标。
+pub(super) fn hit_at(
+    inner: Rect,
+    preview: &LxPreviewState,
+    column: u16,
+    row: u16,
+) -> Option<PreviewHit> {
+    if preview.rounds.is_empty() {
         return None;
     }
-    let pane = state.active_pane().filter(|p| p.is_lx_host())?;
-    let preview = &pane.lx.preview;
-    if preview.rounds.is_empty() || inner.height < 3 {
-        return None;
-    }
-
     let f_rows = footer_rows(inner.height, preview);
-
     if f_rows > 0 {
         let footer_y = inner.bottom().saturating_sub(1);
         if row == footer_y
@@ -340,7 +145,8 @@ pub fn hit_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<Pr
     let content_w = body_rect.width.saturating_sub(1).max(1);
     let lines = build_lines(&preview.rounds, content_w);
     let visible = usize::from(body_rect.height);
-    let start = preview.scroll.min(lines.len().saturating_sub(visible));
+    let scroll = preview.scroll_for(PreviewTab::Grill);
+    let start = scroll.min(lines.len().saturating_sub(visible));
     let idx = start.saturating_add(usize::from(row.saturating_sub(body_rect.y)));
     lines.get(idx).and_then(|l| l.hit.clone())
 }
@@ -398,6 +204,10 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
         }
 
         let PreviewPayload::GrillMe(grill) = &round.payload;
+        let is_pending = round.is_pending();
+        let pad = "   ";
+        let pad_style = Style::default();
+        let section_style = style::muted().add_modifier(Modifier::BOLD);
 
         for (q_idx, q) in grill.questions.iter().enumerate() {
             if q_idx > 0 {
@@ -405,7 +215,6 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                 out.push(RenderLine::plain("", Style::default(), None));
             }
 
-            let is_pending = round.is_pending();
             let is_focused = is_pending && round.focused_question() == Some(q_idx);
             let draft = round.drafts.get(q_idx);
             let answered = if round.status == PreviewStatus::Submitted {
@@ -414,10 +223,6 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                 draft.is_some_and(QuestionDraft::is_answered)
             };
 
-            // 缩进 3 列对齐 Round 正文（不越过左侧小三角 `▾`）；
-            // 激活态通过顶部 `▂` 边框暖琥珀橙高亮标识，非激活维持暗灰。
-            let pad = "   ";
-            let pad_style = Style::default();
             let q_hit = is_pending.then_some(PreviewHit::FocusQuestion(q_idx));
 
             let top_bar_style = if is_focused {
@@ -431,7 +236,6 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
             );
             out.push(RenderLine::plain(top_rule, top_bar_style, q_hit.clone()));
 
-            // 右上角仅保留单个作答状态 `[✓]` / `[○]`（移除 active 槽位）。
             let right_badges = if answered {
                 vec![(
                     "[✓]".to_string(),
@@ -443,7 +247,6 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                 vec![("[○]".to_string(), style::muted())]
             };
 
-            // 首行：`Question N`（不变色）+ 右上角 `[✓]` / `[○]`
             let question_label = format!("Question {}", q_idx + 1);
             out.push(RenderLine {
                 spans: vec![
@@ -456,7 +259,6 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                 input_cursor: None,
             });
 
-            // 下一行：高亮题目标题（暖黄加粗，便于区分不同问题 item，自动折行）
             let title_style = Style::default()
                 .fg(Color::Yellow)
                 .add_modifier(Modifier::BOLD);
@@ -471,12 +273,8 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                 });
             }
 
-            // 题干 Markdown 渲染
             let md_w = max_w.saturating_sub(3).max(8);
             push_markdown_lines(&mut out, &q.body, md_w, pad, pad_style, None, &q_hit);
-
-            // Recommended: / Example: / Answer: 统一采用 Example 同款暗灰加粗样式
-            let section_style = style::muted().add_modifier(Modifier::BOLD);
 
             // Recommended:
             out.push(RenderLine {
@@ -526,7 +324,6 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                 input_cursor: None,
             });
 
-            // 已提交只读态：渲染最终答案
             if round.status == PreviewStatus::Submitted {
                 let ans_text = round
                     .submitted_answers
@@ -551,7 +348,6 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                     input_cursor: None,
                 });
             } else if is_pending && let Some(d) = draft {
-                // 常驻渲染全部选项 + 整行暗底多行输入框
                 let custom_slot = QuestionDraft::custom_slot(q.options.len());
                 push_option_row(
                     &mut out,
@@ -593,10 +389,89 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                     d.input.text(),
                     d.input.cursor(),
                     max_w.saturating_sub(6).max(4),
+                    text::PREVIEW_INPUT_PLACEHOLDER,
                     is_focused,
                     is_custom_active,
                     PreviewHit::SelectOption(q_idx, custom_slot),
                 );
+            }
+        }
+
+        // 轮次底部补充说明独立卡片（Pending 态始终展示供选填；Submitted 态非空时只读展示）
+        if is_pending {
+            let is_notes_focused = round.is_notes_focused();
+            let top_bar_style = if is_notes_focused {
+                Style::default().fg(Color::Indexed(173))
+            } else {
+                style::border(false)
+            };
+            let top_rule = format!(
+                "{pad}{}",
+                text::PROMPT_BLOCK_TOP_BORDER.repeat(max_w.saturating_sub(3))
+            );
+            out.push(RenderLine::plain("", Style::default(), None));
+            out.push(RenderLine::plain(
+                top_rule,
+                top_bar_style,
+                Some(PreviewHit::FocusNotes),
+            ));
+            out.push(RenderLine {
+                spans: vec![
+                    (pad.to_string(), pad_style),
+                    (text::PREVIEW_NOTES_TITLE.to_string(), section_style),
+                ],
+                right_spans: Vec::new(),
+                fill_bg: None,
+                hit: Some(PreviewHit::FocusNotes),
+                input_cursor: None,
+            });
+            push_multiline_input_rows(
+                &mut out,
+                pad,
+                pad_style,
+                round.notes_input.text(),
+                round.notes_input.cursor(),
+                max_w.saturating_sub(6).max(4),
+                text::PREVIEW_NOTES_PLACEHOLDER,
+                is_notes_focused,
+                is_notes_focused,
+                PreviewHit::FocusNotes,
+            );
+        } else if round.status == PreviewStatus::Submitted
+            && let Some(notes) = round
+                .submitted_notes
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            let top_rule = format!(
+                "{pad}{}",
+                text::PROMPT_BLOCK_TOP_BORDER.repeat(max_w.saturating_sub(3))
+            );
+            out.push(RenderLine::plain("", Style::default(), None));
+            out.push(RenderLine::plain(top_rule, style::border(false), None));
+            out.push(RenderLine {
+                spans: vec![
+                    (pad.to_string(), pad_style),
+                    (text::PREVIEW_NOTES_LABEL.to_string(), section_style),
+                ],
+                right_spans: Vec::new(),
+                fill_bg: None,
+                hit: None,
+                input_cursor: None,
+            });
+            let note_w = max_w.saturating_sub(3).max(8);
+            let note_style = Style::default().fg(Color::Indexed(72));
+            for raw_line in notes.lines() {
+                for wrapped in wrap_plain_text(raw_line, note_w) {
+                    out.push(RenderLine {
+                        spans: vec![(pad.to_string(), pad_style), (wrapped, note_style)],
+                        right_spans: Vec::new(),
+                        fill_bg: None,
+                        hit: None,
+                        input_cursor: None,
+                    });
+                }
             }
         }
     }
@@ -611,6 +486,7 @@ fn push_multiline_input_rows(
     typed: &str,
     cursor_char_idx: usize,
     input_w: usize,
+    placeholder: &str,
     is_focused: bool,
     is_custom_active: bool,
     hit: PreviewHit,
@@ -626,10 +502,7 @@ fn push_multiline_input_rows(
             spans: vec![
                 (rail.to_string(), border_style),
                 (" > ".to_string(), input_bg.fg(prompt_fg)),
-                (
-                    text::PREVIEW_INPUT_PLACEHOLDER.to_string(),
-                    input_bg.fg(Color::Indexed(245)),
-                ),
+                (placeholder.to_string(), input_bg.fg(Color::Indexed(245))),
             ],
             right_spans: Vec::new(),
             fill_bg: Some((3, 0, input_bg)),
@@ -816,31 +689,3 @@ fn render_pending_footer(
         buf.set_stringn(rect.x, rect.y, label, usize::from(rect.width), st);
     }
 }
-
-fn render_centered_empty(buf: &mut Buffer, area: Rect, title: &str, hint: &str) {
-    let mid_y = area.y.saturating_add(area.height / 2);
-    let title_w = u16::try_from(UnicodeWidthStr::width(title)).unwrap_or(0);
-    let tx = area
-        .x
-        .saturating_add(area.width.saturating_sub(title_w) / 2);
-    buf.set_stringn(tx, mid_y, title, usize::from(area.width), style::text());
-    if mid_y.saturating_add(1) < area.bottom() {
-        let hint_w = u16::try_from(UnicodeWidthStr::width(hint)).unwrap_or(0);
-        let hx = area.x.saturating_add(area.width.saturating_sub(hint_w) / 2);
-        buf.set_stringn(
-            hx,
-            mid_y.saturating_add(1),
-            hint,
-            usize::from(area.width),
-            style::muted(),
-        );
-    }
-}
-
-fn draw_divider(buf: &mut Buffer, x: u16, y: u16, width: u16) {
-    let line = "─".repeat(usize::from(width));
-    buf.set_stringn(x, y, &line, usize::from(width), style::border(false));
-}
-
-#[cfg(test)]
-mod tests;

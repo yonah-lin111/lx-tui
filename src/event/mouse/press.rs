@@ -308,6 +308,12 @@ pub(crate) fn handle_mouse_down_left(
         let hit =
             ui::right_panel::preview::hit_at(view.right_panel, state, mouse.column, mouse.row);
         match hit {
+            Some(PreviewHit::SwitchTab(tab)) => {
+                update::clear_selection(state);
+                if update::preview::select_preview_tab(state, tab) {
+                    *dirty = true;
+                }
+            }
             Some(PreviewHit::ToggleRound(idx)) => {
                 update::clear_selection(state);
                 if update::preview::toggle_round_collapsed(state, idx) {

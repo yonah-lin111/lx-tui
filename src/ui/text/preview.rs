@@ -20,3 +20,7 @@ pub const PREVIEW_ANSWER_PREFIX: &str = "Answer:";
 pub const PREVIEW_OPTION_ACCEPT_REC: &str = "Accept recommended";
 pub const PREVIEW_OPTION_CUSTOM: &str = "Custom answer";
 pub const PREVIEW_INPUT_PLACEHOLDER: &str = "Type custom answer...";
+pub const PREVIEW_TAB_GRILL: &str = "Grill";
+pub const PREVIEW_NOTES_TITLE: &str = "Additional notes (optional)";
+pub const PREVIEW_NOTES_LABEL: &str = "Additional notes:";
+pub const PREVIEW_NOTES_PLACEHOLDER: &str = "Add extra context or constraints for the main agent...";
