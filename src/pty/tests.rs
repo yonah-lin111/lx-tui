@@ -458,8 +458,17 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_enforces_lx_pane() {
     let shim = write_pane_lxc_shim(&shim_dir, Some(&fake_host)).expect("write shim");
     assert!(shim.is_file());
 
-    // 外部终端（未设置 LX_TUI_PANE 或 LX_TUI_PANE=0）启动交互窗口必须报错退出。
-    for pane_val in [None, Some(""), Some("0")] {
+    // 外部终端（未设置 LX_TUI_PANE 或空白/常见假值）启动交互窗口必须报错退出。
+    for pane_val in [
+        None,
+        Some(""),
+        Some("   "),
+        Some("0"),
+        Some("false"),
+        Some("FALSE"),
+        Some("no"),
+        Some("off"),
+    ] {
         let mut cmd = std::process::Command::new(&shim);
         cmd.env("LX_TUI_HOST_EXE", &fake_host);
         match pane_val {
@@ -482,10 +491,17 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_enforces_lx_pane() {
         );
     }
 
-    // 外部终端下 `--help` / `--version` 照常放行。
+    // 外部终端下 `--help` / `-h` / `help`（含 `chat --help` / `agent -h` / `-s s1 --help`）与 `--version` 照常放行。
     for (args, expected) in [
         (&["--version"][..], "MOCK_HOST:--version"),
+        (&["-V"][..], "MOCK_HOST:-V"),
+        (&["version"][..], "MOCK_HOST:version"),
         (&["--help"][..], "MOCK_HOST:chat --help"),
+        (&["-h"][..], "MOCK_HOST:chat --help"),
+        (&["help"][..], "MOCK_HOST:chat --help"),
+        (&["chat", "--help"][..], "MOCK_HOST:chat --help"),
+        (&["agent", "-h"][..], "MOCK_HOST:chat --help"),
+        (&["-s", "ses_1", "--help"][..], "MOCK_HOST:chat --help"),
     ] {
         let out = std::process::Command::new(&shim)
             .args(args)
@@ -493,7 +509,10 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_enforces_lx_pane() {
             .env_remove(LX_TUI_PANE_ENV)
             .output()
             .expect("run shim help/version");
-        assert!(out.status.success(), "shim help/version failed: {out:?}");
+        assert!(
+            out.status.success(),
+            "shim help/version failed for {args:?}: {out:?}"
+        );
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
     }
 
@@ -513,6 +532,10 @@ fn write_pane_lxc_shim_dispatches_host_exe_and_enforces_lx_pane() {
     assert_eq!(
         run_shim(&["chat", "-s", "ses_2"]),
         "MOCK_HOST:chat -s ses_2"
+    );
+    assert_eq!(
+        run_shim(&["agent", "-s", "ses_3"]),
+        "MOCK_HOST:agent -s ses_3"
     );
     assert_eq!(run_shim(&["--version"]), "MOCK_HOST:--version");
     assert_eq!(run_shim(&["--help"]), "MOCK_HOST:chat --help");
@@ -645,4 +668,34 @@ fn ensure_pane_lxc_bin_dir_always_uses_user_data_bin_never_sibling_dir() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "HOST:chat");
 
     std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn lx_tui_pane_value_parses_truthy_and_falsy_values() {
+    use std::ffi::OsStr;
+
+    for falsy in ["", " ", "\t\n", "0", " 0 ", "false", "FALSE", "no", "Off"] {
+        assert!(
+            !is_lx_tui_pane_value(OsStr::new(falsy)),
+            "{falsy:?} must be treated as inactive"
+        );
+    }
+    for truthy in ["1", " 1 ", "true", "yes"] {
+        assert!(
+            is_lx_tui_pane_value(OsStr::new(truthy)),
+            "{truthy:?} must be treated as active"
+        );
+    }
+}
+
+#[test]
+fn render_pane_lxc_shim_windows_contains_guard_fallback_and_help_scan() {
+    let script = render_pane_lxc_shim_windows(r"C:\Program Files\LX!App\lx-tui.exe");
+    assert!(script.contains("setlocal DisableDelayedExpansion"));
+    assert!(script.contains(r#"if not exist "%LX_SHIM_HOST%" set "LX_SHIM_HOST=C:\Program Files\LX!App\lx-tui.exe""#));
+    assert!(script.contains("for %%A in (%*) do ("));
+    assert!(script.contains("if not defined LX_TUI_PANE goto :outside_pane"));
+    assert!(script.contains("if /I \"%LX_PANE%\"==\"false\" goto :outside_pane"));
+    assert!(script.contains("can only be launched inside an lx terminal pane"));
+    assert!(!script.contains("lxc.exe"));
 }

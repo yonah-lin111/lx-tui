@@ -776,27 +776,29 @@ fn wait_outer_state(
 
 #[test]
 fn external_terminal_rejects_lx_chat_and_allows_help() {
-    for pane_val in [None, Some(""), Some("0")] {
-        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_lx-tui"));
-        cmd.arg("chat");
-        match pane_val {
-            Some(v) => {
-                cmd.env("LX_TUI_PANE", v);
+    for subcmd in ["chat", "agent"] {
+        for pane_val in [None, Some(""), Some(" "), Some("0"), Some("false")] {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_lx-tui"));
+            cmd.arg(subcmd);
+            match pane_val {
+                Some(v) => {
+                    cmd.env("LX_TUI_PANE", v);
+                }
+                None => {
+                    cmd.env_remove("LX_TUI_PANE");
+                }
             }
-            None => {
-                cmd.env_remove("LX_TUI_PANE");
-            }
+            let out = cmd.output().expect("run lx-tui chat/agent outside pane");
+            assert!(
+                !out.status.success(),
+                "lx-tui {subcmd} must fail outside lx pane (LX_TUI_PANE={pane_val:?})"
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains("can only be launched inside an lx terminal pane"),
+                "unexpected stderr for {subcmd}: {stderr:?}"
+            );
         }
-        let out = cmd.output().expect("run lx-tui chat outside pane");
-        assert!(
-            !out.status.success(),
-            "lx-tui chat must fail outside lx pane (LX_TUI_PANE={pane_val:?})"
-        );
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.contains("can only be launched inside an lx terminal pane"),
-            "unexpected stderr: {stderr:?}"
-        );
     }
 
     let help_out = std::process::Command::new(env!("CARGO_BIN_EXE_lx-tui"))
@@ -812,6 +814,16 @@ fn external_terminal_rejects_lx_chat_and_allows_help() {
     assert!(
         stdout.contains("LX_TUI_PANE=1"),
         "help should document LX_TUI_PANE=1: {stdout:?}"
+    );
+
+    let daemon_help_out = std::process::Command::new(env!("CARGO_BIN_EXE_lx-tui"))
+        .args(["daemon", "--help"])
+        .env_remove("LX_TUI_PANE")
+        .output()
+        .expect("run lx-tui daemon --help");
+    assert!(
+        daemon_help_out.status.success(),
+        "lx-tui daemon --help must remain available outside lx pane: {daemon_help_out:?}"
     );
 }
 

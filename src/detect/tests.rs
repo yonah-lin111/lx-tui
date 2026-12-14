@@ -334,18 +334,18 @@ fn builtin_lx_fallback_leads_when_path_has_no_lx() {
     assert_eq!(found[1].kind, AgentKind::Claude);
 }
 
-/// PATH 已命中 lx（含 lx-tui）时不重复追加。
+/// 列表中已存在 `AgentKind::Lx` 时不重复追加。
 #[test]
-fn builtin_lx_fallback_keeps_path_hit() {
+fn builtin_lx_fallback_dedupes_existing_lx_entry() {
     let found = with_builtin_lx_cmd(
         vec![InstalledAgent {
             kind: AgentKind::Lx,
-            command: "lxc".to_string(),
+            command: "/opt/lx-tui chat".to_string(),
         }],
-        Some("/opt/lx-tui chat".to_string()),
+        Some("/other/lx-tui chat".to_string()),
     );
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].command, "lxc");
+    assert_eq!(found[0].command, "/opt/lx-tui chat");
 }
 
 /// 读不到当前可执行文件时保持原列表，不伪造启动命令。
@@ -425,6 +425,22 @@ fn resolve_builtin_lx_command_always_uses_host_exe_chat() {
 
     // 缺失宿主 exe 时返回 None。
     assert_eq!(resolve_builtin_lx_command_with(None), None);
+
+    // 串联验证：即便外部 PATH 存在旧 `lxc`，组合链路仍注入宿主 `'<host_exe>' chat`。
+    let external = installed_agents_with(|names| {
+        names
+            .iter()
+            .find(|name| **name == "lxc" || **name == "claude")
+            .map(|name| ((*name).to_string(), std::path::PathBuf::from("/bin").join(name)))
+    });
+    let combined = with_builtin_lx_cmd(external, resolve_builtin_lx_command_with(Some(lx_tui_bin.clone())));
+    assert_eq!(combined.len(), 2);
+    assert_eq!(combined[0].kind, AgentKind::Lx);
+    assert_eq!(
+        combined[0].command,
+        format!("{} chat", crate::platform::shell_quote_path(&lx_tui_bin))
+    );
+    assert_eq!(combined[1].kind, AgentKind::Claude);
 
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
