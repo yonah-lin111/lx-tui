@@ -262,3 +262,64 @@ fn supplemental_notes_supports_multiline_edit_submit_lock_and_rewind_restore() {
     assert_eq!(restored.notes_input.text(), "A\nline2\nline3");
     assert_eq!(restored.submitted_notes.as_deref(), Some("A\nline2\nline3"));
 }
+
+#[test]
+fn osc_open_preview_forces_reload_and_sync_only_reloads_without_switching_tab() {
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    state.right_tab = crate::app::state::RightTab::Prompt;
+    state.prompt_collapsed = true;
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Terminal;
+        target.terminal_agent_session = Some((
+            crate::detect::AgentKind::Lx,
+            crate::app::state::AgentSessionBinding {
+                session_id: "ses_nested".into(),
+                title: None,
+                manual: false,
+            },
+        ));
+        target.lx.preview.loaded = true;
+    }
+
+    // 1. `__sync__` 仅失效缓存并入队 `Effect::LoadPreview`，不强行切到 Preview Tab。
+    crate::app::update::pane::feed_pane(
+        &mut state,
+        pane,
+        b"\x1b]777;lx-open-preview;|__sync__\x07",
+    );
+    assert!(!state.pane_anywhere(pane).unwrap().lx.preview.loaded);
+    assert_eq!(state.right_tab, crate::app::state::RightTab::Prompt);
+    assert!(state.prompt_collapsed);
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::LoadPreview { pane: p, session_id } if *p == pane && session_id == "ses_nested"
+    )));
+
+    // 2. 携带真实轮次号/call_id 时，既入队重载又展开右侧 Preview 面板定位该轮次。
+    state.effects.clear();
+    state.pane_mut_anywhere(pane).unwrap().lx.preview.loaded = true;
+    crate::app::update::pane::feed_pane(
+        &mut state,
+        pane,
+        b"\x1b]777;lx-open-preview;1|call-r1\x07",
+    );
+    assert!(!state.pane_anywhere(pane).unwrap().lx.preview.loaded);
+    assert_eq!(state.right_tab, crate::app::state::RightTab::Preview);
+    assert!(!state.prompt_collapsed);
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .preview
+            .pending_open_call_id
+            .as_deref(),
+        Some("call-r1")
+    );
+    assert!(state.effects.iter().any(|e| matches!(
+        e,
+        Effect::LoadPreview { pane: p, session_id } if *p == pane && session_id == "ses_nested"
+    )));
+}

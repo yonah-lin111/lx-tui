@@ -628,6 +628,17 @@ pub fn handle_rewind_finished(
                             super::preview::load_session(state, persistence, other, session_id);
                         }
                     }
+                    // 嵌套 `lx-native` (`lxc`) 跑在终端 PTY 内没有右侧面板：
+                    // `/rewind` 改库后通过 `OSC 777;lx-open-preview` 通知外层 `lx-tui` 立即从库重载 Preview 态；
+                    // 若刚解锁出可继续作答的 `Pending` 轮次，自动展开并定位到该轮，否则静默同步。
+                    if state.standalone_lx && state.nested_in_tui {
+                        let signal = state
+                            .pane_anywhere(pane)
+                            .and_then(|p| p.lx.preview.active_pending())
+                            .map(|r| (Some(r.round_index), Some(r.call_id.clone())))
+                            .unwrap_or_else(|| (None, Some("__sync__".to_string())));
+                        state.pending_open_preview_osc = Some(signal);
+                    }
                     if let Some(cost) = persistence
                         .database()
                         .and_then(|db| db.session_family_cost_usd(session_id).ok())
