@@ -354,12 +354,13 @@ fn builtin_lx_fallback_skips_without_exe() {
     assert!(with_builtin_lx_cmd(Vec::new(), None).is_empty());
 }
 
-/// PATH 仅有旧 `lx`、没有 `lxc` 时，`installed_agents_with` 绝不能返回裸 `"lx"`。
+/// 即使外部 PATH 存在旧 `lx` 或 `lxc`，`installed_agents_with` 也跳过 `AgentKind::Lx`，
+/// 避免命中外部残留二进制；内置 `lx` 统一由 `installed_agents_with_builtin_lx` 注入。
 #[test]
-fn installed_agents_never_returns_bare_lx_when_only_lx_is_on_path() {
+fn installed_agents_skips_external_lx_and_lxc_on_path() {
     let found = installed_agents_with(|names| {
         for name in names {
-            if *name == "lx" || *name == "claude" {
+            if matches!(*name, "lx" | "lxc" | "claude") {
                 return Some((
                     (*name).to_string(),
                     std::path::PathBuf::from("/usr/local/bin").join(name),
@@ -376,25 +377,21 @@ fn installed_agents_never_returns_bare_lx_when_only_lx_is_on_path() {
         }]
     );
 
-    // PATH 存在 `lxc` 时直接命中并返回 `"lxc"`。
-    let with_lxc = installed_agents_with(|names| {
+    let only_lxc = installed_agents_with(|names| {
         names
             .iter()
             .find(|name| **name == "lxc")
             .map(|name| ((*name).to_string(), std::path::PathBuf::from("/bin/lxc")))
     });
-    assert_eq!(
-        with_lxc,
-        vec![InstalledAgent {
-            kind: AgentKind::Lx,
-            command: "lxc".to_string(),
-        }]
+    assert!(
+        only_lxc.is_empty(),
+        "external lxc on PATH must never be returned as installed agent"
     );
 }
 
-/// 内置 `lx` 三级解析：PATH `lxc` -> 同目录新 `lxc` -> `'<host_exe>' chat`。
+/// 内置 `lx` 命令始终直接指向当前宿主可执行文件的 `chat` 子命令（不探测外部 PATH 或同目录 `lxc`）。
 #[test]
-fn resolve_builtin_lx_command_follows_three_tier_fallback() {
+fn resolve_builtin_lx_command_always_uses_host_exe_chat() {
     let unique = format!(
         "lx-detect-builtin-lx-{}-{}",
         std::process::id(),
@@ -408,18 +405,7 @@ fn resolve_builtin_lx_command_follows_three_tier_fallback() {
     let lx_tui_bin = dir.join("lx-tui");
     std::fs::write(&lx_tui_bin, b"tui").expect("write lx-tui");
 
-    // 1. PATH 存在 `lxc` -> 直接返回 `"lxc"`（即使宿主目录无 `lxc`）。
-    let tier1 = resolve_builtin_lx_command_with(
-        |names| {
-            names
-                .contains(&"lxc")
-                .then(|| ("lxc".to_string(), std::path::PathBuf::from("/bin/lxc")))
-        },
-        Some(lx_tui_bin.clone()),
-    );
-    assert_eq!(tier1.as_deref(), Some("lxc"));
-
-    // 2. PATH 缺失 `lxc` 但同目录存在最新可执行 `lxc` -> 返回该 `lxc` 路径。
+    // 即使同目录存在 `lxc`，也直接返回 `'<host_exe>' chat`。
     let sibling_name = if cfg!(windows) { "lxc.exe" } else { "lxc" };
     let lxc_bin = dir.join(sibling_name);
     std::fs::write(&lxc_bin, b"lxc").expect("write lxc");
@@ -428,23 +414,17 @@ fn resolve_builtin_lx_command_follows_three_tier_fallback() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&lxc_bin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     }
-    let tier2 = resolve_builtin_lx_command_with(|_| None, Some(lx_tui_bin.clone()));
-    assert_eq!(tier2, Some(crate::platform::shell_quote_path(&lxc_bin)));
 
-    // 3. 同目录 `lxc` 陈旧（或缺失）且 PATH 缺失 `lxc` -> 回退 `'<host_exe>' chat`。
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    std::fs::write(&lx_tui_bin, b"tui-newer").expect("rewrite lx-tui");
-    let tier3 = resolve_builtin_lx_command_with(|_| None, Some(lx_tui_bin.clone()));
     assert_eq!(
-        tier3,
+        resolve_builtin_lx_command_with(Some(lx_tui_bin.clone())),
         Some(format!(
             "{} chat",
             crate::platform::shell_quote_path(&lx_tui_bin)
         ))
     );
 
-    // 既不在 PATH 也没有宿主 exe -> None。
-    assert_eq!(resolve_builtin_lx_command_with(|_| None, None), None);
+    // 缺失宿主 exe 时返回 None。
+    assert_eq!(resolve_builtin_lx_command_with(None), None);
 
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }

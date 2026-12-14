@@ -83,7 +83,7 @@
     - 删除 `resolve_host_lxc_exe_*` 测试。
     - 更新 `write_pane_lxc_shim` 测试：验证脚本不再包含同目录 `lxc` 探测，且包含 `LX_TUI_PANE` 守卫与 `chat` 转发逻辑。
     - 将 `append_dir_to_path_env` 测试更新为 `prepend_dir_to_path_env`：覆盖空 `PATH`、未包含时前置到头部、已在头部返回 `None`、已存在但位于靠后位置时提升到头部并去重。
-- [ ] **T4.3 更新 Detect 单测**
+- [x] **T4.3 更新 Detect 单测**
   - 文件：`src/detect/tests.rs`
   - 变更：
     - 更新 `resolve_builtin_lx_command_with` 用例（直接返回 `'<host_exe>' chat`，无 `find` 参数）。
