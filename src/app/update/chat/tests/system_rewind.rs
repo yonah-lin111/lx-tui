@@ -411,3 +411,73 @@ fn inactive_compact_checkpoint_is_ignored_when_selecting_latest() {
         .expect("selected");
     assert_eq!(selected.kind, RewindTargetKind::Recap);
 }
+
+#[test]
+fn rewind_selects_preview_report_with_two_action_panel_and_empty_draft() {
+    use crate::app::state::ChatMessageView;
+
+    let (mut state, pane) = system_state();
+    let preview_report = crate::chat::agent::SubagentReportView::preview_report(
+        1,
+        "Round 1",
+        1,
+        "1. **Q1**\n   ✓ Yes".to_string(),
+        1000,
+    );
+    if let Some(target) = state.pane_mut_anywhere(pane) {
+        target.lx.chat.messages.push(ChatMessageView {
+            id: "pr-1".into(),
+            sequence: 10,
+            turn_index: 3,
+            kind: "text".into(),
+            role: "user".into(),
+            status: "completed".into(),
+            steps: Vec::new(),
+            shell: None,
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            duration_ms: None,
+            reports: vec![preview_report],
+            attachments: Vec::new(),
+            turn_output_tokens: None,
+            decode_ms: None,
+            turn_context: None,
+        });
+    }
+
+    crate::app::update::chat::rewind::select_latest(&mut state, pane)
+        .expect("select preview report");
+    let selected = state
+        .pane_anywhere(pane)
+        .expect("pane")
+        .lx
+        .rewind
+        .selected
+        .clone()
+        .expect("selected");
+    assert_eq!(selected.kind, RewindTargetKind::PreviewReport);
+    assert_eq!(selected.user_message_id, "pr-1");
+    assert!(
+        selected.user_text.is_empty(),
+        "Preview report 撤回不得把 raw XML 回填进输入框"
+    );
+    assert!(!RewindAction::RestorePreviewReport.fills_draft());
+    assert!(RewindAction::RestorePreviewReport.deletes_conversation());
+
+    apply_lx_input(&mut state, LxInput::Enter);
+    let Some(SlashPanel::Rewind(panel)) = state.pane_anywhere(pane).expect("pane").lx.slash.clone()
+    else {
+        panic!("expected rewind panel");
+    };
+    assert_eq!(
+        panel.scope(),
+        crate::app::state::RewindScope::PreviewReport
+    );
+    assert_eq!(
+        panel.actions,
+        vec![RewindAction::RestorePreviewReport, RewindAction::Cancel]
+    );
+}

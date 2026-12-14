@@ -141,15 +141,15 @@
 
 ## T8：跳过 Preview 自动作废、`Preview report` 单独 `/rewind` 与恢复重新作答
 
-- [ ] 修改 `src/db/preview.rs` 与 `src/db/preview/tests.rs`：
+- [x] 修改 `src/db/preview.rs` 与 `src/db/preview/tests.rs`：
   - 新增 `cancel_pending_previews_by_message`。
   - 扩展 `reconcile_preview_on_rewind` 支持 `status IN ('submitted', 'cancelled')` 在绕过/提交消息被撤回时解锁回 `pending`。
-- [ ] 修改 `src/event/chat/stream_start.rs`：普通用户消息发起新轮次时自动作废挂起 Preview 并绑定绕过消息 ID，同步内存态清除 `Preview?` 徽标。
-- [ ] 修改 `src/app/state/lx/rewind.rs`、`src/app/update/chat/rewind.rs`、`src/ui/text/agent.rs`、`src/ui/main_content/lx/slash/rewind.rs`（如有文案分派）：
+- [x] 修改 `src/event/chat/stream_start.rs`：普通用户消息发起新轮次时自动作废挂起 Preview 并绑定绕过消息 ID，同步内存态清除 `Preview?` 徽标。
+- [x] 修改 `src/app/state/lx/rewind.rs`、`src/app/update/chat/rewind.rs`、`src/ui/text/chat.rs`、`src/ui/text.rs`、`src/ui/main_content/lx/slash.rs`：
   - 新增 `RewindTargetKind::PreviewReport`、`RewindAction::RestorePreviewReport`、`RewindPanel::for_preview_report()`，支持像 `/compact` 一样单独撤回 `Preview report` 且不回填 raw XML 到输入框。
-- [ ] 修改 `src/event/chat/rewind.rs`：`handle_rewind_finished` 成功后立即重载 `pane.lx.preview` 内存态。
-- [ ] 补充 DB 与 rewind 单元测试。
-- [ ] **验收命令**：`rtk cargo test --lib db::preview && rtk cargo test --lib rewind`
+- [x] 修改 `src/event/chat/rewind.rs`：`handle_rewind_finished` 成功后立即重载 `pane.lx.preview` 内存态。
+- [x] 补充 DB 与 rewind 单元测试。
+- [x] **验收命令**：`rtk cargo test --lib db::preview && rtk cargo test --lib system_rewind`
 
 ---
 

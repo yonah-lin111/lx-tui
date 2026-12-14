@@ -165,3 +165,61 @@ fn rewind_deletes_rewound_publish_round_and_unlocks_submitted_round_preserving_a
     assert_eq!(items[0].submitted_at_ms, None);
     assert_eq!(items[0].answers_json.as_deref(), Some(ans_json));
 }
+
+#[test]
+fn bypass_message_cancels_pending_preview_and_rewind_restores_it_to_pending() {
+    let db = Database::open_in_memory().expect("in-memory db");
+    let ws = Path::new("/tmp/ws-preview-bypass");
+    db.trust_workspace(ws, "ws-preview-bypass")
+        .expect("trust workspace");
+    let model = ModelSnapshot {
+        provider: "test".to_string(),
+        model: "test-model".to_string(),
+        variant: None,
+    };
+
+    // Turn 1: assistant 发布 Preview Round 1
+    let t1 = db
+        .begin_turn(ws, None, "grill me", &model)
+        .expect("turn 1");
+    let sid = t1.session_id.clone();
+    db.conn
+        .execute(
+            "INSERT INTO agent_tool_call
+                (external_id, session_id, message_id, call_id, name, arguments_json, status, started_at_ms, position)
+             VALUES ('tc-b1', ?1, ?2, 'call-b1', 'preview', '{}', 'completed', 1000, 0)",
+            rusqlite::params![sid, t1.assistant_message_id],
+        )
+        .expect("insert tc-b1");
+    db.insert_preview_pending(&sid, "call-b1", "grill_me", "Round 1", "{}")
+        .expect("insert b1");
+
+    // Turn 2: 用户跳过 Preview 直接发普通消息 -> 自动作废为 cancelled 并绑定绕过消息 ID
+    let t2 = db
+        .begin_turn(ws, Some(&sid), "skip this round", &model)
+        .expect("turn 2");
+    let cancelled = db
+        .cancel_pending_previews_by_message(&sid, &t2.user_message_id)
+        .expect("cancel by bypass message");
+    assert_eq!(cancelled, 1);
+    let after_cancel = db.list_preview_items(&sid).expect("list after cancel");
+    assert_eq!(after_cancel[0].status, PreviewStatus::Cancelled);
+
+    // 模拟 `/rewind` 撤回 Turn 2（绕过消息被删除，但 Turn 1 的 preview tool call 仍在）
+    let tx = db.conn.unchecked_transaction().expect("tx");
+    tx.execute(
+        "DELETE FROM agent_message
+         WHERE session_id = ?1
+           AND turn_index >= (SELECT turn_index FROM agent_message WHERE external_id = ?2)",
+        rusqlite::params![sid, t2.user_message_id],
+    )
+    .expect("delete turn 2");
+    super::reconcile_preview_on_rewind(&tx, &sid).expect("reconcile");
+    tx.commit().expect("commit");
+
+    // 断言：Round 1 从 cancelled 自动恢复回 pending，允许用户重新作答。
+    let restored = db.list_preview_items(&sid).expect("list after rewind");
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].status, PreviewStatus::Pending);
+    assert_eq!(restored[0].submitted_at_ms, None);
+}

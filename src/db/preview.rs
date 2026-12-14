@@ -174,6 +174,27 @@ impl Database {
         Ok(changed > 0)
     }
 
+    /// 用户跳过挂起 Preview 直接发送普通消息时，将该会话所有 `pending` Preview 原子作废为 `cancelled`，
+    /// 并绑定绕过消息的 `external_id` 到 `submit_message_id`（复用现有列、零 DB 迁移），
+    /// 供 `/rewind` 撤回绕过消息时精确恢复回 `pending` 重新作答。
+    pub fn cancel_pending_previews_by_message(
+        &self,
+        session_id: &str,
+        message_id: &str,
+    ) -> Result<usize> {
+        let tx = self.write_transaction()?;
+        let changed = tx.execute(
+            "UPDATE agent_preview_item
+             SET status = 'cancelled',
+                 submitted_at_ms = COALESCE(submitted_at_ms, ?1),
+                 submit_message_id = ?2
+             WHERE session_id = ?3 AND status = 'pending'",
+            params![now_ms(), message_id, session_id],
+        )?;
+        tx.commit()?;
+        Ok(changed)
+    }
+
     /// 按创建时间顺序列出指定 `lx` 会话的全部 Preview 轮次。
     pub fn list_preview_items(&self, session_id: &str) -> Result<Vec<PreviewItemRecord>> {
         let mut stmt = self.conn.prepare(
@@ -236,7 +257,7 @@ impl Database {
 
 /// 在 `/rewind` 事务中同步清理/解锁 `agent_preview_item`：
 /// 1. 发布轮次对应的 `agent_tool_call` 已被级联删除 → 删除该 Preview 轮次；
-/// 2. 发布轮次存活、但提交唤醒消息已被删除 → 从 `submitted` 解锁回 `pending`（保留 `answers_json` 供预填草稿）。
+/// 2. 发布轮次存活、但提交唤醒消息或跳过绕过消息已被删除 → 从 `submitted`/`cancelled` 解锁回 `pending`（保留 `answers_json` 供预填草稿）。
 pub(crate) fn reconcile_preview_on_rewind(
     tx: &rusqlite::Transaction<'_>,
     session_id: &str,
@@ -256,7 +277,7 @@ pub(crate) fn reconcile_preview_on_rewind(
              submitted_at_ms = NULL,
              submit_message_id = NULL
          WHERE session_id = ?1
-           AND status = 'submitted'
+           AND status IN ('submitted', 'cancelled')
            AND (
                (submit_message_id IS NOT NULL AND NOT EXISTS (
                    SELECT 1 FROM agent_message m

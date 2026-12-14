@@ -32,6 +32,8 @@ pub enum RewindAction {
     DeleteUsage,
     /// 删除一条 `You run command`（用户 `!cmd`）记录（只删命令记录，不回滚文件）。
     DeleteUserShell,
+    /// 撤销一条 `Preview report` 提交：删除该汇报及后续回复、必要时回滚文件，并把对应 Preview 轮次解锁回 `pending` 重新作答。
+    RestorePreviewReport,
 }
 
 impl RewindAction {
@@ -55,22 +57,29 @@ impl RewindAction {
             Self::DeleteRecap => "delete_recap",
             Self::DeleteUsage => "delete_usage",
             Self::DeleteUserShell => "delete_user_shell",
+            Self::RestorePreviewReport => "restore_preview_report",
         }
     }
 
     /// 是否恢复文件。
     pub fn reverts_files(self) -> bool {
-        matches!(self, Self::RevertAndDelete | Self::RevertOnly)
+        matches!(
+            self,
+            Self::RevertAndDelete | Self::RevertOnly | Self::RestorePreviewReport
+        )
     }
 
     /// 是否删除最新轮次对话。
     pub fn deletes_conversation(self) -> bool {
-        matches!(self, Self::RevertAndDelete | Self::DeleteOnly)
+        matches!(
+            self,
+            Self::RevertAndDelete | Self::DeleteOnly | Self::RestorePreviewReport
+        )
     }
 
-    /// 成功后是否回填用户原文（只有删对话才回填）。
+    /// 成功后是否回填用户原文（只有普通用户轮次删对话才回填，`Preview report` 禁止把 raw XML 回填进输入框）。
     pub fn fills_draft(self) -> bool {
-        self.deletes_conversation()
+        matches!(self, Self::RevertAndDelete | Self::DeleteOnly)
     }
 
     /// 是否撤销 compact 检查点。
@@ -95,6 +104,8 @@ pub enum RewindTargetKind {
     Usage,
     /// `You run command`（用户 `!cmd` 本地命令，只删除命令记录，不触碰文件）。
     UserShell,
+    /// `Preview report` 提交唤醒轮次（独立撤回并解锁对应 Preview 轮次重新作答）。
+    PreviewReport,
     /// `/report` 总结检查点（只删除该报告条目）。
     Report,
 }
@@ -174,6 +185,7 @@ pub enum RewindScope {
     Recap,
     Usage,
     UserShell,
+    PreviewReport,
     /// 详情 composer 的 `/rewind` 确认。
     Detail,
 }
@@ -264,6 +276,17 @@ impl RewindPanel {
         }
     }
 
+    /// `Preview report` 卡片的面板：只有「撤回 Preview 提交并重新作答」与「取消」（对齐 `/compact` 单独撤回）。
+    pub fn for_preview_report(snapshot: SnapshotState) -> Self {
+        Self {
+            window: PanelWindow::new(0),
+            snapshot,
+            actions: vec![RewindAction::RestorePreviewReport, RewindAction::Cancel],
+            detail: None,
+            report: false,
+        }
+    }
+
     /// 详情 composer 的轮次撤销：与主 `/rewind` 相同的四项动作（默认第一项）。
     pub fn for_detail(kind: super::detail::DetailRewindKind, snapshot: SnapshotState) -> Self {
         Self {
@@ -311,6 +334,8 @@ impl RewindPanel {
             RewindScope::Usage
         } else if self.actions.contains(&RewindAction::DeleteUserShell) {
             RewindScope::UserShell
+        } else if self.actions.contains(&RewindAction::RestorePreviewReport) {
+            RewindScope::PreviewReport
         } else {
             RewindScope::Turn
         }

@@ -325,10 +325,22 @@ fn select_turn(state: &mut AppState, pane: PaneId, session_id: &str) -> Option<(
         .iter()
         .rev()
         .find(|message| message.role == "user" && !message.is_user_shell())?;
-    let user_text = message
-        .text_parts()
-        .map(|part| part.content.as_str())
-        .collect::<String>();
+    let is_preview_report = message.reports.iter().any(|r| {
+        r.background_kind() == crate::chat::background_result::BackgroundResultKind::Preview
+    });
+    let user_text = if is_preview_report {
+        String::new()
+    } else {
+        message
+            .text_parts()
+            .map(|part| part.content.as_str())
+            .collect::<String>()
+    };
+    let kind = if is_preview_report {
+        crate::app::state::RewindTargetKind::PreviewReport
+    } else {
+        crate::app::state::RewindTargetKind::Turn
+    };
     let revision = target.lx.chat.revision;
     let input_at_open = target.lx.input.clone();
     let user_message_id = message.id.clone();
@@ -342,7 +354,7 @@ fn select_turn(state: &mut AppState, pane: PaneId, session_id: &str) -> Option<(
         pane,
         input_at_open,
         user_text,
-        kind: crate::app::state::RewindTargetKind::Turn,
+        kind,
     });
     target.lx.rewind.panel = None;
     // 最新轮次在列表底部；先跟随底部，取得几何后再把目标滚到视口居中。
@@ -405,6 +417,9 @@ fn open_panel(state: &mut AppState, pane: PaneId) -> bool {
         crate::app::state::RewindTargetKind::Recap => RewindPanel::for_recap(),
         crate::app::state::RewindTargetKind::Usage => RewindPanel::for_usage(),
         crate::app::state::RewindTargetKind::UserShell => RewindPanel::for_user_shell(),
+        crate::app::state::RewindTargetKind::PreviewReport => {
+            RewindPanel::for_preview_report(target.lx.rewind.snapshot)
+        }
         // 报告只走详情 composer，主 `/rewind` 不会选中它。
         crate::app::state::RewindTargetKind::Report => return false,
     };
@@ -527,7 +542,8 @@ pub fn apply_enter(state: &mut AppState, pane: PaneId) -> bool {
         }
         // 报告只走详情 composer，主 `/rewind` 不会选中它。
         crate::app::state::RewindTargetKind::Report => return false,
-        crate::app::state::RewindTargetKind::Turn => {}
+        crate::app::state::RewindTargetKind::Turn
+        | crate::app::state::RewindTargetKind::PreviewReport => {}
     }
     let operation_id = crate::db::new_external_id("rewind-op");
     let Some(workspace) = state.chat_session_key_for_pane(pane) else {

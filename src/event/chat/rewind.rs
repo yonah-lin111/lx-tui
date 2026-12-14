@@ -624,6 +624,8 @@ pub fn handle_rewind_finished(
                             {
                                 target.lx.chat.selection = Some(selection.clone());
                             }
+                            // 同步刷新内存中的 Preview 轮次态，确保 `/rewind` 解锁回 `pending` 后立即生效。
+                            super::preview::load_session(state, persistence, other, session_id);
                         }
                     }
                     if let Some(cost) = persistence
