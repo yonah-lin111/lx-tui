@@ -430,6 +430,7 @@ mod tests {
                 accepted_recommended: true,
                 answer: "Yes".to_string(),
             }],
+            notes: None,
         };
         // 忙态（Streaming）下提交必须拒绝且不锁库（P1-1）。
         assert!(submit(

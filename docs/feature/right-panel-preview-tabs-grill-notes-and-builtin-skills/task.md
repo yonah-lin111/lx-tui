@@ -18,14 +18,14 @@
 
 **目标**：扩展 `PreviewSubmission` 支持可选轮次级补充说明，打通 `<preview-result>` 唤醒格式与主消息流 `Preview report` 卡片，保持 100% 向后兼容。
 
-- [ ] 修改 `src/chat/tools/preview.rs`：
+- [x] 修改 `src/chat/tools/preview.rs`：
   - `PreviewSubmission` 增加 `#[serde(default, skip_serializing_if = "Option::is_none")] pub notes: Option<String>`。
   - 更新 `format_wakeup_report`：当 `notes` trim 后非空时，在 `</preview-result>` 前追加 `<notes>\n...\n</notes>\n`；为空时输出与旧版一致。
   - 更新 `format_report_for_ui`：当 `notes` trim 后非空时，在题目列表末尾追加 `**Additional notes**\n   ...` 块。
-- [ ] 更新 `src/chat/tools/preview/tests.rs`：
+- [x] 更新 `src/chat/tools/preview/tests.rs`：
   - 补充 `notes: None` 旧 JSON 反序列化兼容测试。
   - 补充 `notes: Some(...)` 多行文本在 `format_wakeup_report` 与 `format_report_for_ui` 中的格式断言。
-- [ ] **验收命令**：`rtk cargo test chat::tools::preview`
+- [x] **验收命令**：`rtk cargo test chat::tools::preview`
 
 ---
 

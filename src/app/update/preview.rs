@@ -272,6 +272,7 @@ pub fn submit_current_round(state: &mut AppState) -> Result<Option<Effect>, &'st
         format: round.payload.format_name().to_string(),
         round_index: round.round_index,
         answers,
+        notes: None,
     };
     let call_id = round.call_id.clone();
     round.submitting = true;
