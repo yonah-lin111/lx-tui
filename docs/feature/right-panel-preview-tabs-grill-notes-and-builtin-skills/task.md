@@ -1,0 +1,128 @@
+# 任务清单：Preview 子 Tab、Grill Me 底部补充说明与内置 System Skills
+
+> **关联设计**：[`design.md`](./design.md)  
+> **当前状态**：待审核（用户确认 `design.md` 与 `task.md` 后开始执行）
+
+## 项目硬约束（实现时逐项核对）
+
+- [ ] 单文件行数严格 `< 1000` 行（原 `src/ui/right_panel/preview.rs` 拆分为 `preview/{mod,grill,selection,tests}.rs`）。
+- [ ] 生产代码禁止 `unwrap()` / `expect()`、`println!` / `eprintln!`。
+- [ ] `ui/` 纯只读渲染 `&AppState`，禁止修改状态或执行 IO；按键路由集中在 `src/input/` 与 `src/event/`。
+- [ ] 所有 TUI 用户可见文案集中到 `src/ui/text/preview.rs` 且一律英文；所有模型可见提示词与内置 `SKILL.md` 一律英文。
+- [ ] Web 静态资源遵循 `docs/standards/html-assets.md`（HTML/CSS/JS 分文件、默认英文 + `i18n_dict.js` 中文词条）。
+- [ ] 不做无必要的 DB Schema 版本迁移（`PreviewSubmission.notes` 通过 `#[serde(default)]` 向后兼容 `answers_json`）。
+
+---
+
+## T1：协议层与汇报格式化（`PreviewSubmission.notes`）
+
+**目标**：扩展 `PreviewSubmission` 支持可选轮次级补充说明，打通 `<preview-result>` 唤醒格式与主消息流 `Preview report` 卡片，保持 100% 向后兼容。
+
+- [ ] 修改 `src/chat/tools/preview.rs`：
+  - `PreviewSubmission` 增加 `#[serde(default, skip_serializing_if = "Option::is_none")] pub notes: Option<String>`。
+  - 更新 `format_wakeup_report`：当 `notes` trim 后非空时，在 `</preview-result>` 前追加 `<notes>\n...\n</notes>\n`；为空时输出与旧版一致。
+  - 更新 `format_report_for_ui`：当 `notes` trim 后非空时，在题目列表末尾追加 `**Additional notes**\n   ...` 块。
+- [ ] 更新 `src/chat/tools/preview/tests.rs`：
+  - 补充 `notes: None` 旧 JSON 反序列化兼容测试。
+  - 补充 `notes: Some(...)` 多行文本在 `format_wakeup_report` 与 `format_report_for_ui` 中的格式断言。
+- [ ] **验收命令**：`rtk cargo test chat::tools::preview`
+
+---
+
+## T2：App 状态与更新逻辑（`PreviewTab` + `GrillFocusTarget` + `notes_input`）
+
+**目标**：建立可扩展的 per-pane `PreviewTab` 状态与 Grill 轮次底部补充说明草稿状态机，覆盖编辑、提交、锁定与 `/rewind` 回填。
+
+- [ ] 修改 `src/app/state/lx/preview.rs`：
+  - 新增 `PreviewTab` 枚举（`Grill`，含 `ALL`、`from_payload`、`label`）。
+  - 新增 `GrillFocusTarget` 枚举（`Question(usize)`、`Notes`）。
+  - `PreviewRoundState` 新增 `submitted_notes: Option<String>`、`notes_input: TextInput`、`focus: GrillFocusTarget`（替换散落 `focused_question` 为单一真源，或同步提供便捷读取方法）。
+  - 更新 `PreviewRoundState::new_pending`、`from_record`（支持解析 `PreviewSubmission.notes` 并在 `Pending` 时回填 `notes_input`）、`lock_submitted`（保存 `submitted_notes` 并清空 `notes_input`）、`mark_cancelled`（清空 `notes_input`）。
+  - `LxPreviewState` 新增 `active_tab: PreviewTab`，补充 `scroll_for` / `scroll_mut_for` / `has_pending_in` / `select_tab`；`push_pending` 与 `open_round_target` 自动切到目标 `PreviewTab` 并归零该 Tab 滚动。
+- [ ] 修改 `src/app/update/preview.rs`：
+  - 新增 `select_preview_tab(state, tab)` 与 `focus_notes(state)`。
+  - 更新 `active_input_selected_text`、`insert_char`、`paste_text`、`apply_edit_key`、`insert_newline`，按 `round.focus` 分派到 `drafts[idx].input` 或 `round.notes_input`（均遵守 `MAX_ANSWER_CHARS`）。
+  - 更新 `submit_current_round`：未答校验失败时将 `round.focus` 定位到 `GrillFocusTarget::Question(missing)`；校验通过时收集 trim 后的 `notes` 构造 `PreviewSubmission`。
+- [ ] 同步更新 `src/event/chat/preview.rs` 与 `src/event/daemon.rs`：
+  - `lock_submitted` 调用点透传 `submission.notes.clone()`。
+  - 适配所有测试夹具中的 `PreviewSubmission` 初始化。
+- [ ] 补充状态与更新单测（覆盖 `PreviewTab` 自动切换、`Notes` 输入/粘贴/选区复制/提交锁定与 `/rewind` 回填）。
+- [ ] **验收命令**：`rtk cargo test preview`
+
+---
+
+## T3：UI 模块拆分、Preview 子 Tab 栏与底部补充说明卡片
+
+**目标**：将原 `src/ui/right_panel/preview.rs` 拆分为 `preview/{mod,grill,selection,tests}.rs`，在顶栏首行实现可扩展子 Tab 切换，在 Grill 轮次底部渲染可选补充说明卡片并打通鼠标/键盘事件。
+
+- [ ] 修改 `src/ui/text/preview.rs`：
+  - 新增 `PREVIEW_TAB_GRILL` (`"Grill"`)、`PREVIEW_NOTES_TITLE` (`"Additional notes (optional)"`)、`PREVIEW_NOTES_LABEL` (`"Additional notes:"`)、`PREVIEW_NOTES_PLACEHOLDER` (`"Add extra context or constraints for the main agent..."`)。
+- [ ] 拆分 `src/ui/right_panel/preview.rs` → `src/ui/right_panel/preview/mod.rs` + `src/ui/right_panel/preview/grill.rs`（删除原单文件 `preview.rs`）：
+  - `mod.rs`：
+    - 扩展 `PreviewHit`（新增 `SwitchTab(PreviewTab)`、`FocusNotes`）。
+    - 实现 `tab_rects` 与顶栏渲染（左：子 Tab 栏，复用 `style::right_tab_active()` 与非活跃待处理琥珀 `?` 徽标；右：当前 Tab 状态摘要，防重叠；下接分割线）。
+    - `lx` 窗格无轮次空态下保留顶栏子 Tab 栏与分割线，在 `body_rect` 内居中提示。
+    - 按 `preview.active_tab` 分派 `render`、`hit_at`、`max_scroll`、`preview_body_geometry`。
+  - `grill.rs`：
+    - 承载 Grill Me 轮次列表、题卡、多行输入框与底部操作栏。
+    - 在 `Pending` 轮次问题列表末尾渲染独立卡片 `Additional notes (optional)` + 暗底多行 `TextInput`（聚焦时顶部 `▂` 暖琥珀高亮并输出硬件光标）。
+    - 在 `Submitted` 轮次末尾按需渲染只读 `Additional notes:` 正文（为空时隐藏）。
+- [ ] 适配 `src/ui/right_panel/preview/selection.rs` 引用路径。
+- [ ] 修改 `src/event/mouse/press.rs` 与 `src/event/mouse/drag.rs`：
+  - `press.rs`：处理 `PreviewHit::SwitchTab(tab)` 立即切换子 Tab 并清选区。
+  - `drag.rs`：松开无拖动时处理 `PreviewHit::FocusNotes` 调用 `update::preview::focus_notes`。
+- [ ] 扩展 `src/ui/right_panel/preview/tests.rs`：
+  - 顶栏子 Tab 渲染与 `PreviewHit::SwitchTab(PreviewTab::Grill)` 命中测试。
+  - 空轮次状态下顶栏子 Tab 依然可见且可命中测试。
+  - `Pending` 轮次底部 `Additional notes (optional)` 卡片渲染、点击命中 `FocusNotes` 与硬件光标测试。
+  - `Submitted` 轮次有/无 `submitted_notes` 的只读回显与隐藏测试。
+- [ ] **验收命令**：`rtk cargo test ui::right_panel::preview`
+
+---
+
+## T4：内置 System Skills 注册表与 `grill-me` 内置化
+
+**目标**：泛化 `src/skills/system.rs` 内嵌注册表，将英文 `grill-me` Skill 与 `lx-guide` 一并编入二进制并同步到 `~/.lx-t[-dev]/skills/.system/`。
+
+- [ ] 新增 `src/skills/assets/grill-me/SKILL.md`：
+  - 合法 YAML frontmatter（`name: grill-me`、`description`）。
+  - 全英文正文：明确要求先查证代码再提问、使用 `preview` 工具（`format: "grill_me"`）发题、发题后立刻结束本轮等待 `<preview-result>`、解析 `<notes>...</notes>` 补充说明并融入后续决策。
+- [ ] 修改 `src/skills/system.rs`：
+  - `LX_GUIDE_FILES` 重构为 `SYSTEM_SKILL_FILES`，纳入 `lx-guide/*` 与 `grill-me/SKILL.md`。
+  - `install_system_skills` 遍历 `SYSTEM_SKILL_FILES` 时按各文件 `parent()` 动态 `create_dir_all`，并原子写入 + 更新 `.lx-system-skills.marker`。
+- [ ] 更新 `src/skills/discover/tests.rs`：
+  - 验证 `install_system_skills` 同时安装 `lx-guide` 与 `grill-me`，均被发现为 `SkillSource::System`（只读、默认启用），且幂等无冗余写盘。
+  - 验证用户同名 `grill-me` skill 可覆盖内置版本。
+- [ ] **验收命令**：`rtk cargo test skills::`
+
+---
+
+## T5：Web 设置页 Skills 视图调整
+
+**目标**：在 Web 设置页 `Skills` 中明确突出内置 System Skills（`grill-me`、`lx-guide`），优化只读查看体验并保持中英文 i18n 完整。
+
+- [ ] 修改 `assets/web.html`：
+  - `#skill-editor` 的 Delete 按钮补充 `id="skill-delete-btn"`。
+  - `.editor-head` 下方新增 `<p id="skill-readonly-note" class="hooks-readonly-note hidden" data-i18n>...</p>`。
+- [ ] 修改 `assets/settings_skills.js`：
+  - `entryToSkillRecord` 保留 `source` 字段。
+  - `renderSkillList` 将 `entry.source === 'system'` 归入独立的 `Built-in` 分组并置顶渲染。
+  - `applySkillRecordToEditor`：只读 skill 显示 `View {name}`、展示 `#skill-readonly-note`（区分 `system` 与 `.agents` 文案）、隐藏 `#skill-delete-btn`；保留 `Enabled` 开关可用。
+- [ ] 修改 `assets/i18n_dict.js`：
+  - 补充 `View {name}` 与两条只读说明横幅的简体中文翻译（复用已有 `Built-in` 词条或按需补充）。
+- [ ] **验收命令**：`rtk cargo test --test web_assets`
+
+---
+
+## T6：整体验证与门禁检查
+
+- [ ] 运行受影响模块全量单测：
+  - `rtk cargo test preview`
+  - `rtk cargo test skills::`
+  - `rtk cargo test settings::service::skills`
+  - `rtk cargo test --test web_assets`
+- [ ] 运行格式与静态检查：
+  - `rtk cargo fmt --check`
+  - `rtk cargo clippy --all-targets -- -D warnings`
+- [ ] 核查变更文件行数均 `< 1000` 行，无 `unwrap()` / `expect()` / 中文 UI 文案泄漏。
+- [ ] 提交给用户执行 `cargo run` 进行 TUI 与 Web 设置页交互验收。
