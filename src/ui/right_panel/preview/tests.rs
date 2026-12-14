@@ -445,3 +445,79 @@ fn grill_supplemental_notes_card_renders_hits_yields_cursor_and_shows_readonly_a
         .join("\n");
     assert!(!no_notes_text.contains(text::PREVIEW_NOTES_LABEL));
 }
+
+#[test]
+fn grill_sections_have_blank_gaps_and_bottom_overscroll_padding() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Preview;
+    state.set_focus(FocusedContainer::Preview);
+    let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
+        title: "Spacing Round".to_string(),
+        questions: vec![GrillMeQuestion {
+            id: "Q1".to_string(),
+            title: "Layout".to_string(),
+            body: "Body line".to_string(),
+            recommended: "Rec line".to_string(),
+            example: Some("Example line".to_string()),
+            options: vec!["Opt A".to_string()],
+        }],
+    });
+    {
+        let pane = state.active_pane_mut().unwrap();
+        pane.view = PaneView::Lx;
+        pane.lx.chat.session_id = Some("ses_spacing".to_string());
+        pane.lx
+            .preview
+            .push_pending("call-spacing".to_string(), 1, payload);
+    }
+
+    let area = Rect::new(0, 0, 56, 36);
+    let (buf, _) = render_preview(&state, area);
+    let rows: Vec<String> = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect();
+    let is_blank = |s: &str| {
+        s.trim_matches(|c: char| c.is_whitespace() || c == '▐')
+            .is_empty()
+    };
+
+    let rec_y = rows
+        .iter()
+        .position(|r| r.contains(text::PREVIEW_REC_PREFIX))
+        .expect("Recommended row");
+    assert!(
+        is_blank(&rows[rec_y - 1]),
+        "Recommended 前必须空一行: prev={:?}",
+        rows[rec_y - 1]
+    );
+    let ex_y = rows
+        .iter()
+        .position(|r| r.contains(text::PREVIEW_EXAMPLE_PREFIX))
+        .expect("Example row");
+    assert!(
+        is_blank(&rows[ex_y - 1]),
+        "Example 前必须空一行: prev={:?}",
+        rows[ex_y - 1]
+    );
+    let ans_y = rows
+        .iter()
+        .position(|r| r.contains(text::PREVIEW_ANSWER_PREFIX))
+        .expect("Answer row");
+    assert!(
+        is_blank(&rows[ans_y - 1]),
+        "Answer 前必须空一行: prev={:?}",
+        rows[ans_y - 1]
+    );
+
+    // 底部约半屏滚动留白：即使内容未超出视口高度，只要加上半屏留白超出 body_h，仍允许向下滚动将末尾卡片抬高。
+    let compact_area = Rect::new(0, 0, 56, 26);
+    let mscroll = max_scroll(compact_area, &state);
+    assert!(
+        mscroll > 0,
+        "Preview 应包含底部滚动留白，允许把底部补充说明滚到视野中上部"
+    );
+}

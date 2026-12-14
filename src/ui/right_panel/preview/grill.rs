@@ -29,6 +29,11 @@ fn footer_rows(inner_height: u16, preview: &LxPreviewState) -> u16 {
     }
 }
 
+/// 计算底部滚动留白（对齐 Prompt 编辑器，允许将底部最后一题与补充说明滚到视野中上部舒适编辑）。
+const fn bottom_padding(body_h: u16) -> usize {
+    (body_h / 2) as usize
+}
+
 /// 计算 Grill 内容区几何与文档行集。
 pub(super) fn body_geometry(
     inner: Rect,
@@ -47,21 +52,26 @@ pub(super) fn body_geometry(
     let content_w = body_rect.width.saturating_sub(1).max(1);
     let lines = build_lines(&preview.rounds, content_w);
     let visible = usize::from(body_rect.height);
+    let virtual_total = lines.len().saturating_add(bottom_padding(body_rect.height));
     let scroll = preview.scroll_for(PreviewTab::Grill);
-    let start = scroll.min(lines.len().saturating_sub(visible));
+    let start = scroll.min(virtual_total.saturating_sub(visible));
     Some((body_rect, content_w, start, lines))
 }
 
-/// 计算 Grill 内容区最大合法滚动行号。
+/// 计算 Grill 内容区最大合法滚动行号（含底部约半屏留白占位）。
 pub(super) fn max_scroll(inner: Rect, preview: &LxPreviewState) -> usize {
     if preview.rounds.is_empty() {
         return 0;
     }
     let f_rows = footer_rows(inner.height, preview);
     let body_h = inner.height.saturating_sub(2 + f_rows);
+    if body_h == 0 {
+        return 0;
+    }
     let content_w = inner.width.saturating_sub(1).max(1);
     let total = build_lines(&preview.rounds, content_w).len();
-    total.saturating_sub(usize::from(body_h))
+    let virtual_total = total.saturating_add(bottom_padding(body_h));
+    virtual_total.saturating_sub(usize::from(body_h))
 }
 
 /// 渲染 Grill 子 Tab 主体与底部操作栏；返回硬件光标绝对坐标。
@@ -89,10 +99,12 @@ pub(super) fn render_body(
     let content_w = body_rect.width.saturating_sub(1).max(1);
     let lines = build_lines(&preview.rounds, content_w);
     let visible = usize::from(body_rect.height);
+    let virtual_total = lines.len().saturating_add(bottom_padding(body_rect.height));
     let scroll = preview.scroll_for(PreviewTab::Grill);
-    let start = scroll.min(lines.len().saturating_sub(visible));
+    let start = scroll.min(virtual_total.saturating_sub(visible));
 
-    let cursor_pos = render_lines_viewport(frame, body_rect, content_w, &lines, start, state);
+    let cursor_pos =
+        render_lines_viewport(frame, body_rect, content_w, &lines, virtual_total, start, state);
 
     // 底栏（仅展开的有效 Pending 轮次绘制分割线 + 按钮行）
     if f_rows > 0
@@ -143,8 +155,9 @@ pub(super) fn hit_at(
     let content_w = body_rect.width.saturating_sub(1).max(1);
     let lines = build_lines(&preview.rounds, content_w);
     let visible = usize::from(body_rect.height);
+    let virtual_total = lines.len().saturating_add(bottom_padding(body_rect.height));
     let scroll = preview.scroll_for(PreviewTab::Grill);
-    let start = scroll.min(lines.len().saturating_sub(visible));
+    let start = scroll.min(virtual_total.saturating_sub(visible));
     let idx = start.saturating_add(usize::from(row.saturating_sub(body_rect.y)));
     lines.get(idx).and_then(|l| l.hit.clone())
 }
@@ -274,7 +287,8 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
             let md_w = max_w.saturating_sub(3).max(8);
             push_markdown_lines(&mut out, &q.body, md_w, pad, pad_style, None, &q_hit);
 
-            // Recommended:
+            // Recommended:（区块前空一行）
+            out.push(RenderLine::plain("", Style::default(), q_hit.clone()));
             out.push(RenderLine {
                 spans: vec![
                     (pad.to_string(), pad_style),
@@ -287,8 +301,9 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
             });
             push_markdown_lines(&mut out, &q.recommended, md_w, pad, pad_style, None, &q_hit);
 
-            // Example:
+            // Example:（存在时区块前空一行）
             if let Some(ex) = q.example.as_deref() {
+                out.push(RenderLine::plain("", Style::default(), q_hit.clone()));
                 out.push(RenderLine {
                     spans: vec![
                         (pad.to_string(), pad_style),
@@ -310,7 +325,8 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                 );
             }
 
-            // Answer:
+            // Answer:（区块前空一行）
+            out.push(RenderLine::plain("", Style::default(), q_hit.clone()));
             out.push(RenderLine {
                 spans: vec![
                     (pad.to_string(), pad_style),

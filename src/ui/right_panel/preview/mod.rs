@@ -281,16 +281,19 @@ fn render_header(buf: &mut Buffer, inner: Rect, preview: &LxPreviewState, sid_sh
 }
 
 /// 渲染通用文档行集（含背景填充、右对齐徽标、硬件光标与文本选区反色高亮）。
+///
+/// `virtual_total` 包含底部滚动留白（overscroll padding），确保滚动条滑块与 `max_scroll` 严格同步。
 pub(super) fn render_lines_viewport(
     frame: &mut Frame<'_>,
     body_rect: Rect,
     content_w: u16,
     lines: &[RenderLine],
+    virtual_total: usize,
     start: usize,
     state: &AppState,
 ) -> Option<(u16, u16)> {
     let buf = frame.buffer_mut();
-    let total = lines.len();
+    let total = virtual_total.max(lines.len());
     let visible = usize::from(body_rect.height);
     let mut cursor_pos = None;
     let sel_range = state.preview_selection.and_then(|s| s.range());

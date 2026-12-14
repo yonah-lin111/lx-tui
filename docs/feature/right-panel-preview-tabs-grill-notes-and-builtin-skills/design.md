@@ -531,4 +531,40 @@ for (relative, content) in SYSTEM_SKILL_FILES {
    - `rtk cargo test`（按影响模块精确测试 + Web 资产测试）
 3. **手工 TUI / Web 确认（由用户执行）**：
    - `cargo run` 验证右侧 Preview 顶栏 `Grill` 子 Tab、底部 `Additional notes (optional)` 多行输入/换行/提交唤醒与主消息流卡片展示；
-   - 打开 Web 设置页 `Skills` 验证 `Built-in` 置顶分组（`grill-me`、`lx-guide`）及只读查看横幅与 `Delete` 隐藏。
+   - 打开 Web 设置页 `Skills` 验证 `Built-in` 置顶分组（`lx-grill`、`lx-guide`）及只读查看横幅与 `Delete` 隐藏。
+
+---
+
+## 10. 补充需求设计（T7–T9，经第二轮 Grill Me 确认）
+
+### 10.1 已确认的补充边界决策矩阵
+
+| # | 决策主题 | 已确认方案 |
+|---|---------|-----------|
+| 1 | 跳过 Preview 自动作废 + `/rewind` 恢复 + `Preview report` 单独撤回 | 用户在 `lx` 输入框发送普通用户消息（非 Preview 唤醒）时，自动将该会话所有 `pending` Preview 置为 `cancelled` 并复用 `submit_message_id` 绑定该绕过用户消息 `external_id`（零 DB 迁移），立即同步内存态清除 `Preview?` 徽标；`/rewind` 撤回该绕过消息时，`reconcile_preview_on_rewind` 自动将 `cancelled` 解锁回 `pending` 供重新作答；`Preview report` 作为独立撤回目标 `RewindTargetKind::PreviewReport`（2 项面板：`Rewind preview report` / `Cancel`，不向输入框回填 `<preview-result>` XML），并在 `handle_rewind_finished` 后同步重载 `pane.lx.preview` 内存态 |
+| 2 | 内置 Skill 改名 `lx-grill` & `@` 提及去路径 | 将内置 `grill-me` 改名为 `lx-grill`（`src/skills/assets/lx-grill/SKILL.md`）；`lx` 与 `prompt` 的 `@` 提及选中 `SkillSource::System` 时插入 `@[refer-skill](lx-grill)` / `@[refer-skill](lx-guide)`（不再插入 `~/.lx-t-dev/...` 路径）；`event::chat::skills::reference_blocks` 命中内置 skill 名时直接从 Rust 内嵌 `SYSTEM_SKILL_FILES` 读取正文注入；Web 设置页只读内置 skill 的 Path 栏显示 `Built-in (embedded)` |
+| 3 | Preview 底部滚动占位 | 对齐 `Prompt` 编辑器底部滚动体验，在 `grill::body_geometry` / `max_scroll` / `render_body` / `hit_at` 中统一增加约 `body_h / 2` 行的底部滚动留白（overscroll padding），使最底部的最后一题和 `Additional notes` 输入框可顺滑滚到视野中上部编辑 |
+| 4 | 题卡段落隔行 | 单道题卡内 `Recommended:`、`Example:`（存在时）、`Answer:` 三个区块之前各空 1 行，小标题紧贴自身正文/选项 |
+
+### 10.2 关键实现点
+
+1. **T7（UI 隔行 + 底部滚动留白）**：
+   - `src/ui/right_panel/preview/grill.rs`：
+     - 在 `Recommended:`、`Example:`、`Answer:` 标题行之前各插入一行 `RenderLine::plain("", Style::default(), q_hit.clone())`。
+     - 新增 `bottom_padding(body_h: u16) -> usize { usize::from(body_h / 2) }`，在 `max_scroll` / `body_geometry` / `render_body` / `hit_at` 中统一使用 `virtual_total = lines.len().saturating_add(bottom_padding(body_h))` 计算 `max_scroll = virtual_total.saturating_sub(visible)`，并传给 `widgets::scrollbar::layout`。
+2. **T8（自动作废 + `Preview report` 单独撤回 + `/rewind` 恢复）**：
+   - `src/db/preview.rs`：
+     - 新增 `cancel_pending_previews_by_message(&self, session_id: &str, message_id: &str) -> Result<usize>`：将同会话 `status = 'pending'` 置为 `status = 'cancelled', submitted_at_ms = COALESCE(submitted_at_ms, ?1), submit_message_id = ?2`。
+     - 更新 `reconcile_preview_on_rewind`：将 `AND status = 'submitted'` 扩展为 `AND status IN ('submitted', 'cancelled')`（仅针对绑定了已删除 `submit_message_id` 或时间晚于剩余最大消息时间的行解锁回 `pending`）。
+   - `src/event/chat/stream_start.rs`：普通用户轮次（`!synthetic_report`）启动前，若当前会话存在 `pending` Preview 且最新用户消息有 `id`，调用 `db.cancel_pending_previews_by_message(&session_id, &user_msg_id)` 并同步标记内存 `pane.lx.preview` 中 `Pending` 轮次为 `mark_cancelled()`。
+   - `src/app/state/lx/rewind.rs` + `src/app/update/chat/rewind.rs` + `src/ui/text/agent.rs`：
+     - `RewindTargetKind` 新增 `PreviewReport`；`RewindAction` 新增 `RestorePreviewReport`；`RewindPanel::for_preview_report()` 提供两项（`Rewind preview report` / `Cancel`）。
+     - `select_latest` 识别最新 `role == "user"` 消息若为 `Preview report`（`message.subagent_reports.iter().any(|r| r.background_kind() == BackgroundResultKind::Preview)`），走 `LatestKind::PreviewReport` → `select_preview_report`（`user_text = String::new()`，避免 raw XML 污染输入框）。
+     - `apply_enter` 中 `RewindTargetKind::PreviewReport` 执行 `Effect::ExecuteRewind`（动作 `RestoreCodeAndConversation`，删除该条 `Preview report` 及其后续回复并触发 `reconcile_preview_on_rewind`）。
+   - `src/event/chat/rewind.rs`：`handle_rewind_finished` 成功后调用 `super::preview::load_session(state, persistence, pane, &session_id)` 立即刷新内存 `pane.lx.preview`。
+3. **T9（`grill-me` → `lx-grill` & `@[refer-skill]` 去路径）**：
+   - `src/skills/assets/grill-me/SKILL.md` → `src/skills/assets/lx-grill/SKILL.md`（frontmatter `name: lx-grill`）。
+   - `src/skills/system.rs`：更新 `SYSTEM_SKILL_FILES` 注册 `lx-grill/SKILL.md`；新增 `pub fn builtin_skill_body(name: &str) -> Option<&'static str>`（直接从 `SYSTEM_SKILL_FILES` 按 `<name>/SKILL.md` 解析返回正文，零磁盘读取）。
+   - `src/app/state/lx/mention.rs` & `src/app/prompt/mention/mod.rs`：`MentionTab::Skills` 确认插入时，若 `skill.source == SkillSource::System`，插入 `@[refer-skill](<skill.name>)` 而非文件系统路径。
+   - `src/event/chat/skills.rs`：`reference_blocks` 解析 `ReferKind::Skill` 时优先检查 `crate::skills::builtin_skill_body(&reference.path)`，命中时直接内嵌注入（路径显示 `builtin://<name>`），无需读盘。
+   - `assets/settings_skills.js`：只读 `system` skill 在 `#skill-path` 中显示 `Built-in (embedded)`。

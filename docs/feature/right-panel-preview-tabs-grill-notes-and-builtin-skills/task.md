@@ -126,3 +126,39 @@
   - `rtk cargo clippy --all-targets -- -D warnings`
 - [x] 核查变更文件行数均 `< 1000` 行，无 `unwrap()` / `expect()` / 中文 UI 文案泄漏。
 - [ ] 提交给用户执行 `cargo run` 进行 TUI 与 Web 设置页交互验收。
+
+---
+
+## T7：题卡隔行与 Preview 底部滚动占位
+
+- [x] 修改 `src/ui/right_panel/preview/grill.rs`：
+  - 在 `Recommended:`、`Example:`（存在时）、`Answer:` 之前各插 1 行空行。
+  - 增加 `bottom_padding(body_h: u16) -> usize = usize::from(body_h / 2)` 底部滚动留白，统一作用于 `max_scroll`、`body_geometry`、`render_body`、`hit_at` 与 scrollbar。
+- [x] 更新 `src/ui/right_panel/preview/tests.rs`：补充隔行与底部滚动留白单测。
+- [x] **验收命令**：`rtk cargo test --lib ui::right_panel::preview`
+
+---
+
+## T8：跳过 Preview 自动作废、`Preview report` 单独 `/rewind` 与恢复重新作答
+
+- [ ] 修改 `src/db/preview.rs` 与 `src/db/preview/tests.rs`：
+  - 新增 `cancel_pending_previews_by_message`。
+  - 扩展 `reconcile_preview_on_rewind` 支持 `status IN ('submitted', 'cancelled')` 在绕过/提交消息被撤回时解锁回 `pending`。
+- [ ] 修改 `src/event/chat/stream_start.rs`：普通用户消息发起新轮次时自动作废挂起 Preview 并绑定绕过消息 ID，同步内存态清除 `Preview?` 徽标。
+- [ ] 修改 `src/app/state/lx/rewind.rs`、`src/app/update/chat/rewind.rs`、`src/ui/text/agent.rs`、`src/ui/main_content/lx/slash/rewind.rs`（如有文案分派）：
+  - 新增 `RewindTargetKind::PreviewReport`、`RewindAction::RestorePreviewReport`、`RewindPanel::for_preview_report()`，支持像 `/compact` 一样单独撤回 `Preview report` 且不回填 raw XML 到输入框。
+- [ ] 修改 `src/event/chat/rewind.rs`：`handle_rewind_finished` 成功后立即重载 `pane.lx.preview` 内存态。
+- [ ] 补充 DB 与 rewind 单元测试。
+- [ ] **验收命令**：`rtk cargo test --lib db::preview && rtk cargo test --lib rewind`
+
+---
+
+## T9：内置 `grill-me` 改名 `lx-grill` 与 `@[refer-skill]` 去路径修复
+
+- [ ] 将 `src/skills/assets/grill-me/SKILL.md` 重命名为 `src/skills/assets/lx-grill/SKILL.md`（frontmatter `name: lx-grill`）。
+- [ ] 修改 `src/skills/system.rs` 与 `src/skills/mod.rs`：更新 `SYSTEM_SKILL_FILES`，导出 `builtin_skill_body(name: &str) -> Option<&'static str>`。
+- [ ] 修改 `src/app/state/lx/mention.rs` 与 `src/app/prompt/mention/mod.rs`：`SkillSource::System` 插入 `@[refer-skill](<name>)`，不暴露 `~/.lx-t-dev/...` 路径。
+- [ ] 修改 `src/event/chat/skills.rs`：`reference_blocks` 优先从 `builtin_skill_body` 加载内置 skill 正文（零读盘）。
+- [ ] 修改 `assets/settings_skills.js` 与 `assets/i18n_dict.js`：内置 skill 的 `#skill-path` 展示 `Built-in (embedded)`。
+- [ ] 更新并补充 `skills`、`mention`、`event::chat::tests::skills`、`web_assets` 单测。
+- [ ] **验收命令**：`rtk cargo test --lib skills:: && rtk cargo test --lib mention && rtk cargo test --test web_assets`
