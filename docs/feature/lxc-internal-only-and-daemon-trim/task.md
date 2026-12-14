@@ -19,7 +19,7 @@
 
 ## Phase 2：CLI 入口守卫与帮助文案收口
 
-- [ ] **T2.1 改造 `src/cli/mod.rs`：删除 `lxc` 二进制分支并增加 `LX_TUI_PANE` 守卫**
+- [x] **T2.1 改造 `src/cli/mod.rs`：删除 `lxc` 二进制分支并增加 `LX_TUI_PANE` 守卫**
   - 文件：`src/cli/mod.rs`
   - 变更：
     - 新增常量 `pub const CHAT_REQUIRES_LX_PANE_ERROR: &str`（英文提示文案）。
