@@ -321,7 +321,9 @@ function applySkillRecordToEditor(record, isNew) {
   const name = document.getElementById('skill-name');
   name.value = record.name || '';
   name.disabled = !isNew;
-  document.getElementById('skill-path').value = isNew ? '' : (record.path || '');
+  document.getElementById('skill-path').value = isNew
+    ? ''
+    : (record.source === 'system' ? t('Built-in (embedded)') : (record.path || ''));
   document.getElementById('skill-description').value = record.description || '';
   document.getElementById('skill-body').value = record.body || '';
   const enabledBox = document.getElementById('skill-enabled');

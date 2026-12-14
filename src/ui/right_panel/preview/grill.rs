@@ -103,8 +103,15 @@ pub(super) fn render_body(
     let scroll = preview.scroll_for(PreviewTab::Grill);
     let start = scroll.min(virtual_total.saturating_sub(visible));
 
-    let cursor_pos =
-        render_lines_viewport(frame, body_rect, content_w, &lines, virtual_total, start, state);
+    let cursor_pos = render_lines_viewport(
+        frame,
+        body_rect,
+        content_w,
+        &lines,
+        virtual_total,
+        start,
+        state,
+    );
 
     // 底栏（仅展开的有效 Pending 轮次绘制分割线 + 按钮行）
     if f_rows > 0

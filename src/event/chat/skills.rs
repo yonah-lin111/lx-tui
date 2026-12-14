@@ -235,6 +235,28 @@ pub(crate) fn reference_blocks(text: &str) -> Vec<String> {
         if reference.kind != crate::app::markdown::ReferKind::Skill {
             continue;
         }
+        // 内置系统 skill（如 `@[refer-skill](lx-grill)`）：直接从 Rust 编译期内嵌常量读取，零磁盘 IO。
+        if let Some(body) = crate::skills::builtin_skill_body(&reference.path) {
+            let virtual_path = std::path::PathBuf::from(format!("builtin://{}", reference.path));
+            if !seen.insert(virtual_path.clone()) {
+                continue;
+            }
+            let (block, truncated) = crate::skills::render_injection(
+                &reference.path,
+                &virtual_path,
+                body,
+                crate::skills::MAX_SKILL_INJECTION_BYTES,
+            );
+            if truncated {
+                tracing::warn!(
+                    target: "lx::skills",
+                    skill = reference.path.as_str(),
+                    "built-in skill injection truncated"
+                );
+            }
+            blocks.push(block);
+            continue;
+        }
         let path = std::path::Path::new(&reference.path);
         let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         if !seen.insert(key) {

@@ -127,8 +127,16 @@ fn install_system_skills_is_idempotent_and_discovered_as_readonly_system_skill()
     assert!(guide.join("references/tools.md").is_file());
     assert!(guide.join("references/subagents.md").is_file());
     assert!(guide.join("references/commands-and-mentions.md").is_file());
-    let grill_me = user.join(".system").join("grill-me");
+    let grill_me = user.join(".system").join("lx-grill");
     assert!(grill_me.join("SKILL.md").is_file());
+    assert!(
+        crate::skills::builtin_skill_body("lx-grill")
+            .is_some_and(|body| body.contains("# lx Grill"))
+    );
+    assert!(
+        crate::skills::builtin_skill_body("lx-guide")
+            .is_some_and(|body| body.contains("# lx Guide"))
+    );
     let tools =
         std::fs::read_to_string(guide.join("references/tools.md")).expect("tools reference");
     assert!(tools.contains("edit"), "tools reference documents edit");
@@ -197,13 +205,13 @@ fn install_system_skills_is_idempotent_and_discovered_as_readonly_system_skill()
     let grill_entry = catalog
         .entries
         .iter()
-        .find(|entry| entry.name == "grill-me")
-        .expect("grill-me discovered");
+        .find(|entry| entry.name == "lx-grill")
+        .expect("lx-grill discovered");
     assert_eq!(grill_entry.scope, SkillScope::User);
     assert_eq!(grill_entry.source, SkillSource::System);
     assert!(
         grill_entry.description.chars().count() <= crate::skills::MAX_CATALOG_DESCRIPTION_CHARS,
-        "grill-me description must fit the catalog budget ({} chars)",
+        "lx-grill description must fit the catalog budget ({} chars)",
         grill_entry.description.chars().count()
     );
     assert!(grill_entry.enabled);
@@ -212,7 +220,7 @@ fn install_system_skills_is_idempotent_and_discovered_as_readonly_system_skill()
         grill_entry
             .path
             .to_string_lossy()
-            .contains("/.system/grill-me/SKILL.md"),
+            .contains("/.system/lx-grill/SKILL.md"),
         "{:?}",
         grill_entry.path
     );
@@ -232,8 +240,8 @@ fn install_system_skills_is_idempotent_and_discovered_as_readonly_system_skill()
     let system_grill = catalog
         .entries
         .iter()
-        .find(|entry| entry.source == SkillSource::System && entry.name == "grill-me")
-        .expect("system grill-me still listed");
+        .find(|entry| entry.source == SkillSource::System && entry.name == "lx-grill")
+        .expect("system lx-grill still listed");
     assert!(
         system_grill.shadowed_by.is_none(),
         "unshadowed system skill stays active"

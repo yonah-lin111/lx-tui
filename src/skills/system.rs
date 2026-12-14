@@ -1,6 +1,6 @@
 //! 内嵌系统 skill 安装：对齐 Codex `install_system_skills`。
 //!
-//! 内置系统 skill（当前包含 `lx-guide` 与 `grill-me`）通过 `include_str!` 编译进二进制，
+//! 内置系统 skill（当前包含 `lx-guide` 与 `lx-grill`）通过 `include_str!` 编译进二进制，
 //! 每次扫描前镜像到 `<user_root>/.system/`。marker 文件保存全部内嵌内容的
 //! FNV-1a 指纹，指纹一致且文件齐全时不产生任何写盘。内容变化时只原子替换
 //! 已注册的目标文件，不删除 `.system` 里的其它条目。
@@ -34,10 +34,25 @@ const SYSTEM_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("assets/lx-guide/references/commands-and-mentions.md"),
     ),
     (
-        "grill-me/SKILL.md",
-        include_str!("assets/grill-me/SKILL.md"),
+        "lx-grill/SKILL.md",
+        include_str!("assets/lx-grill/SKILL.md"),
     ),
 ];
+
+/// 按逻辑名直接读取编译期内嵌的系统 skill `SKILL.md` 正文（零磁盘 IO）。
+///
+/// 用于 `@[refer-skill](lx-grill)` / `@[refer-skill](lx-guide)` 等无本地路径引用直接注入。
+pub fn builtin_skill_body(name: &str) -> Option<&'static str> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('\\') {
+        return None;
+    }
+    let expected = format!("{trimmed}/SKILL.md");
+    SYSTEM_SKILL_FILES
+        .iter()
+        .find(|(relative, _)| *relative == expected)
+        .map(|(_, content)| *content)
+}
 
 /// 系统 skill 根：`<user_root>/.system`。
 pub fn system_skills_root(user_root: &Path) -> PathBuf {

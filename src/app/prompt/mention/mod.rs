@@ -625,7 +625,13 @@ impl MentionState {
                 }
                 MentionTab::Skills => {
                     let skill = *self.filtered_skills().get(self.ref_active)?;
-                    (markdown::ReferKind::Skill, skill.path.as_path())
+                    // 内置系统 skill 直接插入逻辑名（不暴露 `~/.lx-t[-dev]/skills/.system/...` 内部路径）。
+                    let target = if skill.source == crate::skills::SkillSource::System {
+                        std::path::Path::new(&skill.name)
+                    } else {
+                        skill.path.as_path()
+                    };
+                    (markdown::ReferKind::Skill, target)
                 }
                 MentionTab::Mcp => {
                     let server = *self.filtered_mcp_servers().get(self.ref_active)?;

@@ -472,10 +472,7 @@ fn rewind_selects_preview_report_with_two_action_panel_and_empty_draft() {
     else {
         panic!("expected rewind panel");
     };
-    assert_eq!(
-        panel.scope(),
-        crate::app::state::RewindScope::PreviewReport
-    );
+    assert_eq!(panel.scope(), crate::app::state::RewindScope::PreviewReport);
     assert_eq!(
         panel.actions,
         vec![RewindAction::RestorePreviewReport, RewindAction::Cancel]

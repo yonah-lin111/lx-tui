@@ -1,9 +1,9 @@
 ---
-name: grill-me
+name: lx-grill
 description: "Interview the user relentlessly about a plan, architecture, or feature design using the interactive Preview panel (format: grill_me) to resolve ambiguities and edge cases before implementation."
 ---
 
-# Grill Me
+# lx Grill
 
 Act as a rigorous, constructive technical design interviewer. Your goal is to break a proposed feature, architecture, or migration plan into a verifiable decision tree and resolve every high-risk ambiguity, hidden assumption, and edge case before writing code.
 

@@ -179,9 +179,7 @@ fn bypass_message_cancels_pending_preview_and_rewind_restores_it_to_pending() {
     };
 
     // Turn 1: assistant 发布 Preview Round 1
-    let t1 = db
-        .begin_turn(ws, None, "grill me", &model)
-        .expect("turn 1");
+    let t1 = db.begin_turn(ws, None, "grill me", &model).expect("turn 1");
     let sid = t1.session_id.clone();
     db.conn
         .execute(

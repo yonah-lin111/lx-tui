@@ -27,3 +27,14 @@ fn duplicate_skill_reference_injects_once() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn builtin_skill_reference_loads_from_embedded_rust_without_path() {
+    let text = "请使用 @[refer-skill](lx-grill) 和 @[refer-skill](lx-grill) 评审方案";
+    let blocks = crate::event::chat::skills::reference_blocks(text);
+    assert_eq!(blocks.len(), 1, "重复引用内置 skill 只注入一次");
+    assert!(blocks[0].contains("<name>lx-grill</name>"));
+    assert!(blocks[0].contains("<path>builtin://lx-grill</path>"));
+    assert!(blocks[0].contains("# lx Grill"));
+    assert!(!blocks[0].contains(".lx-t-dev"));
+}

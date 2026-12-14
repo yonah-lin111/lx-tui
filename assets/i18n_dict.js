@@ -535,6 +535,7 @@ const I18N_ZH = {
   'Project': '项目',
   'Edit {name}': '编辑 {name}',
   'View {name}': '查看 {name}',
+  'Built-in (embedded)': '内置（编译期嵌入）',
   'Built-in system skill (read-only). You can enable/disable it or override it with a same-named user/project skill.': '内置系统技能（只读）。你可以在此启用/禁用，或创建同名用户/项目技能将其覆盖。',
   'Read-only .agents skill. You can enable/disable it here.': '只读 .agents 技能。你可以在此启用/禁用。',
   'Edit command': '编辑命令',

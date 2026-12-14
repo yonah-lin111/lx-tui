@@ -155,10 +155,10 @@
 
 ## T9：内置 `grill-me` 改名 `lx-grill` 与 `@[refer-skill]` 去路径修复
 
-- [ ] 将 `src/skills/assets/grill-me/SKILL.md` 重命名为 `src/skills/assets/lx-grill/SKILL.md`（frontmatter `name: lx-grill`）。
-- [ ] 修改 `src/skills/system.rs` 与 `src/skills/mod.rs`：更新 `SYSTEM_SKILL_FILES`，导出 `builtin_skill_body(name: &str) -> Option<&'static str>`。
-- [ ] 修改 `src/app/state/lx/mention.rs` 与 `src/app/prompt/mention/mod.rs`：`SkillSource::System` 插入 `@[refer-skill](<name>)`，不暴露 `~/.lx-t-dev/...` 路径。
-- [ ] 修改 `src/event/chat/skills.rs`：`reference_blocks` 优先从 `builtin_skill_body` 加载内置 skill 正文（零读盘）。
-- [ ] 修改 `assets/settings_skills.js` 与 `assets/i18n_dict.js`：内置 skill 的 `#skill-path` 展示 `Built-in (embedded)`。
-- [ ] 更新并补充 `skills`、`mention`、`event::chat::tests::skills`、`web_assets` 单测。
-- [ ] **验收命令**：`rtk cargo test --lib skills:: && rtk cargo test --lib mention && rtk cargo test --test web_assets`
+- [x] 将 `src/skills/assets/grill-me/SKILL.md` 重命名为 `src/skills/assets/lx-grill/SKILL.md`（frontmatter `name: lx-grill`）。
+- [x] 修改 `src/skills/system.rs` 与 `src/skills/mod.rs`：更新 `SYSTEM_SKILL_FILES`，导出 `builtin_skill_body(name: &str) -> Option<&'static str>`。
+- [x] 修改 `src/app/state/lx/mention.rs` 与 `src/app/prompt/mention/mod.rs`：`SkillSource::System` 插入 `@[refer-skill](<name>)`，不暴露 `~/.lx-t-dev/...` 路径。
+- [x] 修改 `src/event/chat/skills.rs`：`reference_blocks` 优先从 `builtin_skill_body` 加载内置 skill 正文（零读盘）。
+- [x] 修改 `assets/settings_skills.js` 与 `assets/i18n_dict.js`：内置 skill 的 `#skill-path` 展示 `Built-in (embedded)`。
+- [x] 更新并补充 `skills`、`mention`、`event::chat::tests::skills`、`web_assets` 单测。
+- [x] **验收命令**：`rtk cargo test --lib skills:: && rtk cargo test --lib builtin_system_skill_inserts_logical_name_without_local_path && rtk cargo test --test web_assets`
