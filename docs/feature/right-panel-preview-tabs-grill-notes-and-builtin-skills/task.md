@@ -84,16 +84,16 @@
 
 **目标**：泛化 `src/skills/system.rs` 内嵌注册表，将英文 `grill-me` Skill 与 `lx-guide` 一并编入二进制并同步到 `~/.lx-t[-dev]/skills/.system/`。
 
-- [ ] 新增 `src/skills/assets/grill-me/SKILL.md`：
+- [x] 新增 `src/skills/assets/grill-me/SKILL.md`：
   - 合法 YAML frontmatter（`name: grill-me`、`description`）。
   - 全英文正文：明确要求先查证代码再提问、使用 `preview` 工具（`format: "grill_me"`）发题、发题后立刻结束本轮等待 `<preview-result>`、解析 `<notes>...</notes>` 补充说明并融入后续决策。
-- [ ] 修改 `src/skills/system.rs`：
+- [x] 修改 `src/skills/system.rs`：
   - `LX_GUIDE_FILES` 重构为 `SYSTEM_SKILL_FILES`，纳入 `lx-guide/*` 与 `grill-me/SKILL.md`。
   - `install_system_skills` 遍历 `SYSTEM_SKILL_FILES` 时按各文件 `parent()` 动态 `create_dir_all`，并原子写入 + 更新 `.lx-system-skills.marker`。
-- [ ] 更新 `src/skills/discover/tests.rs`：
+- [x] 更新 `src/skills/discover/tests.rs`：
   - 验证 `install_system_skills` 同时安装 `lx-guide` 与 `grill-me`，均被发现为 `SkillSource::System`（只读、默认启用），且幂等无冗余写盘。
   - 验证用户同名 `grill-me` skill 可覆盖内置版本。
-- [ ] **验收命令**：`rtk cargo test skills::`
+- [x] **验收命令**：`rtk cargo test skills::`
 
 ---
 

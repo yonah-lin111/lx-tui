@@ -1,9 +1,9 @@
 //! 内嵌系统 skill 安装：对齐 Codex `install_system_skills`。
 //!
-//! `lx-guide` 的 `SKILL.md` 与 references 通过 `include_str!` 编译进二进制，
+//! 内置系统 skill（当前包含 `lx-guide` 与 `grill-me`）通过 `include_str!` 编译进二进制，
 //! 每次扫描前镜像到 `<user_root>/.system/`。marker 文件保存全部内嵌内容的
 //! FNV-1a 指纹，指纹一致且文件齐全时不产生任何写盘。内容变化时只原子替换
-//! `lx-guide` 内的目标文件，不删除 `.system` 里的其它条目。
+//! 已注册的目标文件，不删除 `.system` 里的其它条目。
 
 use std::path::{Path, PathBuf};
 
@@ -15,8 +15,8 @@ const SYSTEM_SKILLS_MARKER_FILENAME: &str = ".lx-system-skills.marker";
 /// 进程内安装互斥：并发调用串行化，避免同名临时文件互相覆盖。
 static INSTALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// 内嵌 `lx-guide` 文件：相对 `.system` 的路径与正文。
-const LX_GUIDE_FILES: &[(&str, &str)] = &[
+/// 全部内嵌系统 skill 文件：相对 `.system` 的路径与正文。
+const SYSTEM_SKILL_FILES: &[(&str, &str)] = &[
     (
         "lx-guide/SKILL.md",
         include_str!("assets/lx-guide/SKILL.md"),
@@ -32,6 +32,10 @@ const LX_GUIDE_FILES: &[(&str, &str)] = &[
     (
         "lx-guide/references/commands-and-mentions.md",
         include_str!("assets/lx-guide/references/commands-and-mentions.md"),
+    ),
+    (
+        "grill-me/SKILL.md",
+        include_str!("assets/grill-me/SKILL.md"),
     ),
 ];
 
@@ -56,15 +60,18 @@ pub fn install_system_skills(user_root: &Path) -> std::io::Result<()> {
     let fingerprint = fingerprint();
     if dest_system.is_dir()
         && std::fs::read_to_string(&marker_path).is_ok_and(|stored| stored.trim() == fingerprint)
-        && LX_GUIDE_FILES
+        && SYSTEM_SKILL_FILES
             .iter()
             .all(|(relative, _)| dest_system.join(relative).is_file())
     {
         return Ok(());
     }
-    std::fs::create_dir_all(dest_system.join("lx-guide/references"))?;
-    for (relative, content) in LX_GUIDE_FILES {
-        crate::platform::write_file_atomic(&dest_system.join(relative), content.as_bytes())?;
+    for (relative, content) in SYSTEM_SKILL_FILES {
+        let target = dest_system.join(relative);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        crate::platform::write_file_atomic(&target, content.as_bytes())?;
     }
     crate::platform::write_file_atomic(&marker_path, format!("{fingerprint}\n").as_bytes())
 }
@@ -74,7 +81,7 @@ fn fingerprint() -> String {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
     let mut hash = OFFSET_BASIS;
-    for (relative, content) in LX_GUIDE_FILES {
+    for (relative, content) in SYSTEM_SKILL_FILES {
         for bytes in [relative.as_bytes(), content.as_bytes()] {
             for byte in bytes {
                 hash ^= u64::from(*byte);
