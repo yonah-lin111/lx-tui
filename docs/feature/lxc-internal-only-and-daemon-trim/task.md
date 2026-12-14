@@ -8,7 +8,7 @@
 
 ## Phase 1：移除独立 `lxc` 二进制与外部包装脚本
 
-- [ ] **T1.1 移除 `Cargo.toml` 中的 `[[bin]] name = "lxc"`**
+- [x] **T1.1 移除 `Cargo.toml` 中的 `[[bin]] name = "lxc"`**
   - 文件：`Cargo.toml`（L17-20）
   - 变更：删除 `[[bin]] name = "lxc"` 配置及上方注释，仅保留 `lx-tui` 与 `lx`。
 - [ ] **T1.2 删除开发态包装脚本 `scripts/lxc`**
