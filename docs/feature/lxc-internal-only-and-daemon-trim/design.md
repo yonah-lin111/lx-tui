@@ -1,6 +1,6 @@
 # `lxc` 仅限 `lx` 内部打开与 Daemon 外部冗余精简设计文档
 
-> 状态：**已完成实现与定向自动化验证（待用户实机确认与合并决策）**  
+> 状态：**已合并至 `dev`（已完成 3 路对抗审查与 P1–P3 修复及定向自动化验证）**  
 > 关联任务清单：`docs/feature/lxc-internal-only-and-daemon-trim/task.md`  
 > 日期：2026-12-14  
 > 数据库 Schema：无变更（不触及 `SCHEMA_VERSION` 与任何迁移脚本）  

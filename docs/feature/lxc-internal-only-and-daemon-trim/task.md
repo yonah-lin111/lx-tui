@@ -1,6 +1,6 @@
 # `lxc` 仅限 `lx` 内部打开与 Daemon 外部冗余精简任务清单
 
-> 状态：**已完成 Phase 1–5 自动化验证（待用户实机确认与合并）**  
+> 状态：**已合并至 `dev`（已完成 Phase 1–6 全部任务、Review 修复与定向验证）**  
 > 关联设计文档：`docs/feature/lxc-internal-only-and-daemon-trim/design.md`  
 > 日期：2026-12-14
 
