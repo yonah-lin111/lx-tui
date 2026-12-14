@@ -32,7 +32,7 @@
   - 变更：
     - 删除 `HelpTopic::Lxc` 枚举项、`parse_help` 中的 `"lxc"` 分支、`help_text` 中的 `HelpTopic::Lxc` 分支以及 `const LXC_HELP`。
     - 更新 `ROOT_HELP` 与 `CHAT_HELP` 的 `Notes` 段落，明确 `lxc` / `lx chat` 仅限在 `lx-tui` 内部窗格运行。
-- [ ] **T2.3 精简 `src/main.rs`：移除 `error_prefix` 与 `run_standalone_lx` 的 Daemon 启动停顿**
+- [x] **T2.3 精简 `src/main.rs`：移除 `error_prefix` 与 `run_standalone_lx` 的 Daemon 启动停顿**
   - 文件：`src/main.rs`
   - 变更：
     - 移除 `is_lxc_binary` 导入与 `error_prefix()`，顶层错误统一使用 `"lx-tui"` 前缀。
