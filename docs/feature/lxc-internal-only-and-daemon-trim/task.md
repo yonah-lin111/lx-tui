@@ -68,7 +68,7 @@
 
 ## Phase 4：单测与集成测试更新
 
-- [ ] **T4.1 更新 CLI 单测**
+- [x] **T4.1 更新 CLI 单测**
   - 文件：`src/cli/tests/args_and_help_tests.rs`、`src/cli/daemon.rs`
   - 变更：
     - 移除旧 `is_lxc_binary`、`parse_cli(["lxc", ...])`、`HelpTopic::Lxc`、`parse_cli(["lxc", "daemon", ...])` 用例。
