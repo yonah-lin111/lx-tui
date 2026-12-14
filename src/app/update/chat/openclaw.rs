@@ -346,9 +346,14 @@ fn dispatch_openclaw_message(
         return true;
     }
 
-    // `attachment_paths` 仅由 `extract_openclaw_attachment_paths` 从正文内联 `@` 引用提取；
-    // `Lx` 不承载非内联剪贴板图片附件，所有已发送/排队的草稿均可通过纯文本完整召回。
-    state.prompt_history.record(&draft);
+    let draft_spans = state
+        .pane_anywhere(pane)
+        .and_then(|t| {
+            crate::app::state::PromptHistoryEntry::normalized(&t.lx.input, t.lx.tracked_spans())
+        })
+        .map(|entry| entry.spans)
+        .unwrap_or_default();
+    crate::app::update::pane::record_main_history(state, &draft, &draft_spans);
 
     if busy {
         match send_mode {
@@ -365,7 +370,9 @@ fn dispatch_openclaw_message(
                 });
                 if clear_input {
                     target.lx.clear();
+                    target.lx.end_history_browse();
                 }
+                target.lx.chat.snap_follow_bottom();
                 super::refresh_lx_status(state, pane);
                 return true;
             }
@@ -384,7 +391,9 @@ fn dispatch_openclaw_message(
                     });
                     if clear_input {
                         target.lx.clear();
+                        target.lx.end_history_browse();
                     }
+                    target.lx.chat.snap_follow_bottom();
                     super::refresh_lx_status(state, pane);
                     return true;
                 };
@@ -524,7 +533,7 @@ pub(crate) fn send_to_bound_session(
     target.lx.chat.turn_started_at_ms = Some(crate::db::now_ms());
     target.lx.chat.turn_elapsed_ms = None;
     target.lx.chat.reset_loading_display();
-    target.lx.chat.follow_bottom = true;
+    target.lx.chat.snap_follow_bottom();
     target.lx.chat.reset_step_usage();
 
     let is_steer = queue_mode.as_deref() == Some("steer");

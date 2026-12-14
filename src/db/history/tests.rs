@@ -95,7 +95,7 @@ fn record_skips_consecutive_duplicate_and_keeps_non_consecutive() {
 #[test]
 fn record_persists_spans_json_and_distinguishes_spans_on_dedup() {
     let database = open_test_database("spans");
-    let spans = r#"{"items":[{"range":{"start":0,"end":12},"kind":"FileMention"}]}"#;
+    let spans = r#"[{"range":{"start":0,"end":12},"kind":"FileMention"}]"#;
     database
         .record_prompt_history("@src/main.rs", "[]", 50)
         .expect("record plain");

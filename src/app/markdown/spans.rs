@@ -28,8 +28,9 @@ pub struct TrackedSpan {
     pub kind: TrackedSpanKind,
 }
 
-/// 有序且互不重叠的追踪区间集合。
+/// 有序且互不重叠的追踪区间集合（JSON 透明序列化为数组，与 SQLite `spans_json DEFAULT '[]'` 一致）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct TrackedSpans {
     items: Vec<TrackedSpan>,
 }

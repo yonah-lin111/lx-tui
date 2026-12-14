@@ -629,6 +629,7 @@ pub fn on_turn_failed(state: &mut AppState, pane: PaneId, generation: u64) -> bo
     }
     let promoting_steers = target.lx.chat.promoting_steers;
     target.lx.chat.request = RequestState::Idle;
+    target.lx.chat.committing_spans.clear();
     target.lx.chat.promoting_steers = 0;
     target.lx.chat.clear_retry();
     target.lx.chat.clear_turn_loading_state();

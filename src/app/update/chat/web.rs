@@ -194,7 +194,14 @@ pub fn try_send_ai_web(
     {
         return false;
     }
-    state.prompt_history.record(&draft);
+    let draft_spans = state
+        .pane_anywhere(pane)
+        .and_then(|t| {
+            crate::app::state::PromptHistoryEntry::normalized(&t.lx.input, t.lx.tracked_spans())
+        })
+        .map(|entry| entry.spans)
+        .unwrap_or_default();
+    crate::app::update::pane::record_main_history(state, &draft, &draft_spans);
     let (site, is_first_turn) = match state.pane_anywhere(pane) {
         Some(target) => {
             let no_remote_session = target
@@ -235,6 +242,7 @@ pub fn try_send_ai_web(
     let edit_user_index = target.lx.ai_web_edit_user_index.take();
     target.lx.ai_web_edit_cloud_files.clear();
     target.lx.clear();
+    target.lx.end_history_browse();
     target.lx.clear_rewind();
     target.lx.chat.loading_session = false;
     target.lx.chat.generation_counter = generation;

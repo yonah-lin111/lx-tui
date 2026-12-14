@@ -71,6 +71,7 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 {
                     if let Some(target) = state.pane_mut_anywhere(pane) {
                         target.lx.chat.request = RequestState::Idle;
+                        target.lx.chat.committing_spans.clear();
                         target.lx.chat.status.streaming = false;
                         target.lx.chat.clear_turn_loading_state();
                         target.lx.approvals.clear();
@@ -150,24 +151,21 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             assistant_sequence,
             title,
         } => {
-            let Some((frozen_draft, frozen_spans, promoting_steers)) =
+            let Some((frozen_draft, frozen_spans)) =
                 state.pane_anywhere(pane).and_then(|t| {
                     let same_gen = !matches!(t.lx.chat.request, RequestState::Committing { generation, .. } if generation != local_generation);
                     let same_sid = t.lx.chat.session_id.as_deref().is_none_or(|s| s == session_id);
-                    (same_gen && same_sid).then(|| {
-                        let draft = match &t.lx.chat.request {
-                            RequestState::Committing { draft, .. } => draft.clone(),
-                            _ => user_text.clone(),
-                        };
-                        (draft, t.lx.chat.committing_spans.clone(), t.lx.chat.promoting_steers)
+                    (same_gen && same_sid).then(|| match &t.lx.chat.request {
+                        RequestState::Committing { draft, .. } => {
+                            (draft.clone(), t.lx.chat.committing_spans.clone())
+                        }
+                        _ => (user_text.clone(), Default::default()),
                     })
                 })
             else {
                 return false;
             };
-            if promoting_steers == 0 {
-                crate::app::update::pane::record_main_history(state, &frozen_draft, &frozen_spans);
-            }
+            crate::app::update::pane::record_main_history(state, &frozen_draft, &frozen_spans);
             let Some(target) = state.pane_mut_anywhere(pane) else {
                 return false;
             };
@@ -206,8 +204,10 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                     .min(target.lx.chat.pending_steers.len());
                 target.lx.chat.promoting_steers = 0;
             } else {
-                // 主动发送：清空草稿、结束历史浏览并强制跟底（与本地 `on_turn_committed` 保持一致）。
-                target.lx.clear();
+                // 主动发送：仅当输入仍为冻结草稿时清空（保护提交期间新编辑草稿），退浏览态并强制跟底。
+                if target.lx.input.trim() == frozen_draft.trim() {
+                    target.lx.clear();
+                }
                 target.lx.end_history_browse();
                 target.lx.chat.snap_follow_bottom();
             }

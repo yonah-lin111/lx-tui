@@ -522,6 +522,7 @@ impl LxChat {
                     || crate::app::state::is_ai_web_session(&key.session)
         );
         self.session_id = None;
+        self.committing_spans.clear();
         self.messages.clear();
         self.message_times.clear();
         self.image_originals.clear();

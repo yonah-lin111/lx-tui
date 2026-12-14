@@ -583,7 +583,9 @@ pub(crate) fn finalize_removed_handle_at(
         .remove(&handle.agent_id);
     let keep_undelivered = match final_status {
         ExternalAgentStatus::Cancelled => false,
-        ExternalAgentStatus::Completed => !handle.wait_result_delivered,
+        ExternalAgentStatus::Completed | ExternalAgentStatus::Interrupted => {
+            !handle.wait_result_delivered
+        }
         _ => true,
     };
     if keep_undelivered {

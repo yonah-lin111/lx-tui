@@ -409,7 +409,9 @@ impl Database {
     /// v45：为 `agent_hook_event` 增加 `message_id` 与 `step_position`，支持轮内 Hook 内联排序。
     fn migrate_v45_hook_event_anchor(&mut self) -> Result<()> {
         let transaction = self.write_transaction()?;
-        transaction.execute_batch(SCHEMA_V45_HOOK_EVENT_ANCHOR)?;
+        if !column_exists(&transaction, "agent_hook_event", "message_id")? {
+            transaction.execute_batch(SCHEMA_V45_HOOK_EVENT_ANCHOR)?;
+        }
         ensure_no_foreign_key_violation(&transaction)?;
         transaction.pragma_update(None, "user_version", 45)?;
         transaction.commit()?;
@@ -419,7 +421,9 @@ impl Database {
     /// v46：为 `agent_hook_event` 增加 `detail_json`，保存卡片展示元数据与工具锚点。
     fn migrate_v46_hook_event_detail(&mut self) -> Result<()> {
         let transaction = self.write_transaction()?;
-        transaction.execute_batch(SCHEMA_V46_HOOK_EVENT_DETAIL)?;
+        if !column_exists(&transaction, "agent_hook_event", "detail_json")? {
+            transaction.execute_batch(SCHEMA_V46_HOOK_EVENT_DETAIL)?;
+        }
         ensure_no_foreign_key_violation(&transaction)?;
         transaction.pragma_update(None, "user_version", 46)?;
         transaction.commit()?;

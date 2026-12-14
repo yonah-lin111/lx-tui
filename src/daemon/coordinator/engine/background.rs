@@ -63,6 +63,7 @@ pub(super) fn handle_background_control(
                     session_id: session_id.clone(),
                     agent_id,
                 });
+            let _ = chat::apply_subagent_effects(state, streams, persistence);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
             persistence.pump(state);
             coordinator.emit_subagent_updated(&session_id, "");
@@ -226,12 +227,27 @@ pub(super) fn mirror_background_started_runs(
             .workspace_cwd_for_pane(pane)
             .or_else(|| p.lx.chat.project_root.clone())
             .unwrap_or_default();
+        let cwd = state
+            .session_cwd_for_pane(pane)
+            .unwrap_or_else(|| workspace.clone());
         let env = crate::daemon::protocol::ClientTurnEnv {
             workspace: workspace.clone(),
-            cwd: workspace.clone(),
+            cwd,
+            entry_mode: if p.lx.entry.is_hybrid() {
+                "hybrid".into()
+            } else {
+                "native".into()
+            },
+            sandbox_mode: "default".into(),
+            sandbox_allow_all: p.lx.sandbox_allow_all,
+            preview_enabled: p.lx.preview_enabled_override.unwrap_or(false),
             ..Default::default()
         };
-        let model = state.models.settings.default_model.clone();
+        let model =
+            p.lx.chat
+                .effective_selection(&state.models)
+                .or_else(|| p.lx.chat.selection.clone())
+                .or_else(|| state.models.default_selection());
         if let Ok((_, _cancel_rx, steer_rx)) = coordinator.begin_run_with_reports(
             sid.clone(),
             workspace.to_string_lossy().into_owned(),

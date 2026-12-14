@@ -345,7 +345,7 @@ pub fn on_user_shell_begun(
         decode_ms: None,
         turn_context: None,
     });
-    target.lx.chat.follow_bottom = true;
+    target.lx.chat.snap_follow_bottom();
     if !had_session {
         crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
     }

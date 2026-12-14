@@ -552,6 +552,7 @@ pub fn on_session_loaded_full(
     // 压缩边界由随后的 `set_checkpoints` 回填后再次重算。
     target.lx.chat.recompute_context_tokens(&target.lx.compact);
     target.lx.chat.follow_bottom = true;
+    target.lx.chat.committing_spans.clear();
     target.lx.chat.thinking_toggled.clear();
     target.lx.chat.turn_started_at_ms = None;
     target.lx.chat.turn_elapsed_ms = None;

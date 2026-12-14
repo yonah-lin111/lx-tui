@@ -2,8 +2,9 @@
 
 - **特性目录**：`docs/feature/lx-prompt-history-and-send-scroll/`
 - **关联任务**：`docs/feature/lx-prompt-history-and-send-scroll/task.md`
+- **关联审查**：`docs/feature/lx-prompt-history-and-send-scroll/review.md`
 - **参考实现**：`/Users/yonah/projects/agent/opencode-v2`（`packages/tui/src/prompt/history.tsx`、`packages/tui/src/component/prompt/index.tsx`、`packages/cli-rs/crates/tui/src/prompt/history.rs`、`packages/cli-rs/crates/tui/src/prompt/editor.rs`）
-- **当前状态**：待用户审核确认（审核通过后方可实施）
+- **当前状态**：T1–T7 全部完成并通过 Review 与测试验证，待用户确认合并至 `dev`
 
 ---
 
@@ -447,3 +448,22 @@ pub fn snap_follow_bottom(&mut self) {
 | `src/app/update/pane/task_page.rs`（994 行）、`chat/mod.rs`（986 行）、`chat/daemon.rs`（986 行）逼近 1000 行红线 | 将共用逻辑（`should_retain_on_clear`、`record_main_history`、`snap_follow_bottom`）全部下沉到 `pane/history.rs` 与 `state/lx/chat.rs`，控制这 3 个文件净增 <= 10 行 |
 | 旧库（v51）升级到 v52 丢失历史或破坏完整性 | 新增 `v52_prompt_history_spans` 迁移单测：覆盖 v51 → v52 数据保留、超 50 条裁剪、`UNIQUE` 约束解除、重复重开幂等与 `PRAGMA integrity_check` |
 | 现有历史单测断言了旧的 100 上限 / 全局去重 / `ClearBrowse` 行为 | 同步更新既有测试（`prompt_history/tests.rs`、`db/history/tests.rs`、`update/tests.rs`、`chat/tests/prompt_history.rs`、`detail_history.rs`），并新增编辑锁、`Ctrl+C` 20 字/富内容保留、Daemon `TurnSubmitted` 记历史+滚底、Steer 滚底的完整回归测试 |
+
+---
+
+## 5. 补充设计：Daemon 后台汇报广播与 Review（P0–P2）收口
+
+### 5.1 Daemon 后台汇报镜像（修复 `sess-18f101064fcf5d40-0`）
+- **根因**：`AppEvent::SubagentFinished`（`engine.rs:898`）与 `AppEvent::HybridAcp`（`engine.rs:1009`）内部直接同步调用 `drain_if_idle`（不经 `Effect::DrainSubagentReports`），导致 `drain_daemon_background_reports`（`pane_lifecycle.rs:84-94`）因 `drained == false` 跳过 `mirror_background_started_runs`，TUI 客户端收不到 SSE `SessionExecutionStarted` / `TurnDelta` / `SessionExecutionSettled`。
+- **修复**：
+  1. 将 `mirror_background_started_runs` 移出 `if drained` 门控（其内部按 `!coordinator.has_active_run(sid)` 幂等），并改为从窗格读取真实 `effective_selection`、`cwd`、`entry_mode`、`sandbox_allow_all`、`preview_enabled`（修 P1-3）；
+  2. `src/event/chat/hybrid/stream.rs` 的 `AcpEvent::ProcessExited` 补调 `drain_external_reports` 且 `Interrupted` 遵循 `!handle.wait_result_delivered`（修外部进程异常退出漏唤醒与重复标记）；
+  3. `src/event/daemon.rs` 的 `Effect::SubmitPreview` 透传窗格真实 `model`、`entry_mode`、`sandbox_allow_all` 与 `preview_enabled`（修 P1-4）；
+  4. `src/daemon/coordinator/engine/background.rs` 的 `StopSubagents` 补调 `chat::apply_subagent_effects`（修 P1-7）。
+
+### 5.2 Review P0–P2 关键收敛点
+- `TrackedSpans` 标注 `#[serde(transparent)]`，保证空集统一序列化为 `"[]"` 与 V52 `DEFAULT '[]'` 及 DB 相邻去重 100% 对齐（P0-1）；
+- `migrate_v45_hook_event_anchor` / `migrate_v46_hook_event_detail` 补 `column_exists` 幂等守卫（P0-2）；
+- `committing_spans` 在 `on_turn_failed` / `reset_session_view` / `on_session_loaded` / `daemon` 对账归位统一清理，`TurnSubmitted` 仅在 `Committing` 态读取且仅当输入未改写时才清草稿（P1-1 / P1-2）；
+- `PendingSteer` / `SteerBatch` 携带并在合并时按偏移平移 `TrackedSpans`（P1-5）；
+- `HistoryBrowse::decide` 补齐 `entries` 缩短时的越界保护（P1-6）。

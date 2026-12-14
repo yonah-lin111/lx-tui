@@ -25,6 +25,14 @@ async fn direct_drain_subagent_report_run_is_mirrored_to_coordinator_without_dra
 
     if let Some(target) = state.pane_mut_anywhere(root_pane) {
         target.view = PaneView::Lx;
+        target.lx.entry = crate::app::state::LxEntry::Hybrid;
+        target.lx.sandbox_allow_all = true;
+        target.lx.preview_enabled_override = Some(true);
+        target.lx.chat.selection = Some(crate::config::ai::ModelSelection {
+            provider: "anthropic".into(),
+            model: "claude-sonnet".into(),
+            variant: Some("high".into()),
+        });
         target.lx.chat.session_id = Some(sid.clone());
         target.lx.chat.session_title = Some("Subagent Test".into());
         target.lx.chat.request = RequestState::Streaming {
@@ -136,5 +144,13 @@ async fn direct_drain_subagent_report_run_is_mirrored_to_coordinator_without_dra
     assert!(
         frame.contains(&sid) && frame.contains("asst-2") && frame.contains("Curie"),
         "必须向 SSE 客户端广播带 subagent_report_json 的 SessionExecutionStarted，实际帧：{frame}"
+    );
+    let snapshot = coordinator
+        .session_snapshot(&sid)
+        .live
+        .expect("active session snapshot");
+    assert_eq!(
+        snapshot.model.as_ref().map(|m| m.model.as_str()),
+        Some("claude-sonnet")
     );
 }

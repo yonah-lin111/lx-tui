@@ -106,10 +106,22 @@ pub(super) fn decide(
             })
         }
         Some(current) => {
+            // 若历史列表因外部变更缩短至 `<= current`，防越界误判：
+            // 向上钳制到最新一条，向下才恢复草稿。
+            if current >= entries.len() {
+                return if up {
+                    let index = entries.len() - 1;
+                    Some(HistoryMove::Entry {
+                        index,
+                        entry: entries[index].clone(),
+                        cursor_at_start: true,
+                    })
+                } else {
+                    Some(HistoryMove::Draft)
+                };
+            }
             // opencode-v2 编辑锁：浏览态下非空且文本被修改时阻止切换，保护未提交修改不丢失。
-            if !serialized_input.is_empty()
-                && entries.get(current).map(|e| e.text.as_str()) != Some(serialized_input)
-            {
+            if !serialized_input.is_empty() && entries[current].text.as_str() != serialized_input {
                 return None;
             }
             let next = current as isize + direction as isize;
