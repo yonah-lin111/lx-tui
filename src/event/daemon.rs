@@ -518,7 +518,11 @@ impl DaemonBridge {
                             .iter_mut()
                             .find(|r| r.call_id == call_id)
                     {
-                        round.lock_submitted(submission.answers.clone(), now_ms);
+                        round.lock_submitted(
+                            submission.answers.clone(),
+                            submission.notes.clone(),
+                            now_ms,
+                        );
                     }
                     let workspace = state
                         .project_root_for_pane(pane)

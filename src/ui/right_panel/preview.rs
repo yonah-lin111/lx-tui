@@ -406,7 +406,7 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
             }
 
             let is_pending = round.is_pending();
-            let is_focused = is_pending && round.focused_question == q_idx;
+            let is_focused = is_pending && round.focused_question() == Some(q_idx);
             let draft = round.drafts.get(q_idx);
             let answered = if round.status == PreviewStatus::Submitted {
                 true

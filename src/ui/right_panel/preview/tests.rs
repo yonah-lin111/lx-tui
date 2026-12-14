@@ -94,6 +94,7 @@ fn pending_round_yields_cursor_only_when_focused_and_locked_round_yields_none() 
                 accepted_recommended: true,
                 answer: "Yes".to_string(),
             }],
+            None,
             1_700_000_000_000,
         );
         pane.lx.preview.rounds[0].collapsed = false;

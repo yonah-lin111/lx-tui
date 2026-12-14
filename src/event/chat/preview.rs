@@ -162,7 +162,11 @@ pub(crate) fn submit(
             .iter_mut()
             .find(|r| r.call_id == call_id)
     {
-        round.lock_submitted(submission.answers.clone(), submitted_at_ms);
+        round.lock_submitted(
+            submission.answers.clone(),
+            submission.notes.clone(),
+            submitted_at_ms,
+        );
     }
 
     // 本地模式下构造 `<preview-result>` 唤醒文本与 `▲ Preview report` 卡片，沿用当前会话所选模型。

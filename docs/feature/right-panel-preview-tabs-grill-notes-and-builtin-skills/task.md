@@ -33,21 +33,21 @@
 
 **目标**：建立可扩展的 per-pane `PreviewTab` 状态与 Grill 轮次底部补充说明草稿状态机，覆盖编辑、提交、锁定与 `/rewind` 回填。
 
-- [ ] 修改 `src/app/state/lx/preview.rs`：
+- [x] 修改 `src/app/state/lx/preview.rs`：
   - 新增 `PreviewTab` 枚举（`Grill`，含 `ALL`、`from_payload`、`label`）。
   - 新增 `GrillFocusTarget` 枚举（`Question(usize)`、`Notes`）。
   - `PreviewRoundState` 新增 `submitted_notes: Option<String>`、`notes_input: TextInput`、`focus: GrillFocusTarget`（替换散落 `focused_question` 为单一真源，或同步提供便捷读取方法）。
   - 更新 `PreviewRoundState::new_pending`、`from_record`（支持解析 `PreviewSubmission.notes` 并在 `Pending` 时回填 `notes_input`）、`lock_submitted`（保存 `submitted_notes` 并清空 `notes_input`）、`mark_cancelled`（清空 `notes_input`）。
   - `LxPreviewState` 新增 `active_tab: PreviewTab`，补充 `scroll_for` / `scroll_mut_for` / `has_pending_in` / `select_tab`；`push_pending` 与 `open_round_target` 自动切到目标 `PreviewTab` 并归零该 Tab 滚动。
-- [ ] 修改 `src/app/update/preview.rs`：
+- [x] 修改 `src/app/update/preview.rs`：
   - 新增 `select_preview_tab(state, tab)` 与 `focus_notes(state)`。
   - 更新 `active_input_selected_text`、`insert_char`、`paste_text`、`apply_edit_key`、`insert_newline`，按 `round.focus` 分派到 `drafts[idx].input` 或 `round.notes_input`（均遵守 `MAX_ANSWER_CHARS`）。
   - 更新 `submit_current_round`：未答校验失败时将 `round.focus` 定位到 `GrillFocusTarget::Question(missing)`；校验通过时收集 trim 后的 `notes` 构造 `PreviewSubmission`。
-- [ ] 同步更新 `src/event/chat/preview.rs` 与 `src/event/daemon.rs`：
+- [x] 同步更新 `src/event/chat/preview.rs` 与 `src/event/daemon.rs`：
   - `lock_submitted` 调用点透传 `submission.notes.clone()`。
   - 适配所有测试夹具中的 `PreviewSubmission` 初始化。
-- [ ] 补充状态与更新单测（覆盖 `PreviewTab` 自动切换、`Notes` 输入/粘贴/选区复制/提交锁定与 `/rewind` 回填）。
-- [ ] **验收命令**：`rtk cargo test preview`
+- [x] 补充状态与更新单测（覆盖 `PreviewTab` 自动切换、`Notes` 输入/粘贴/选区复制/提交锁定与 `/rewind` 回填）。
+- [x] **验收命令**：`rtk cargo test preview`
 
 ---
 
