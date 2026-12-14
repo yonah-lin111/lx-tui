@@ -43,7 +43,7 @@
 
 ## Phase 3：PTY Shim 加固、`PATH` 前置与内置命令探测简化
 
-- [ ] **T3.1 改造 `src/pty/mod.rs`**
+- [x] **T3.1 改造 `src/pty/mod.rs`**
   - 文件：`src/pty/mod.rs`
   - 变更：
     - 删除 `pub fn resolve_host_lxc_exe`（L58-64）。
