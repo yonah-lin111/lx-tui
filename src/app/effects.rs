@@ -523,11 +523,12 @@ pub enum Effect {
         pane: crate::tiling::PaneId,
         server: String,
     },
-    /// 持久化一条已发送 prompt 到全局历史表（去重置顶、裁剪到上限）。
+    /// 持久化一条已发送/保留的 prompt 到全局历史表（仅相邻去重、裁剪到上限）。
     ///
-    /// 内存历史已在 `on_turn_committed` 同步更新；本效应只负责落库，
-    /// 失败仅记录日志，不影响这一轮聊天。
-    RecordPromptHistory { text: String },
+    /// 内存历史已同步更新；本效应只负责落库，失败仅记录日志，不影响当前聊天。
+    RecordPromptHistory {
+        entry: crate::app::state::PromptHistoryEntry,
+    },
     /// 读取最新轮次的文件快照可用性（只读，事件层同步执行）。
     PrepareRewind {
         pane: crate::tiling::PaneId,

@@ -240,6 +240,8 @@ pub struct LxChat {
     pub revision: u64,
     /// 请求状态机。
     pub request: RequestState,
+    /// `RequestState::Committing` 期间冻结的草稿高亮区间（提交确认后写入提示词历史）。
+    pub committing_spans: crate::app::markdown::TrackedSpans,
     /// 历史视图滚动：是否跟随底部（用户上滚后暂停）。
     pub follow_bottom: bool,
     /// 上下文占用分子：最近一次**同模型**请求的输入 + 输出 token；None 表示未知（整段隐藏）。
@@ -403,6 +405,12 @@ impl Default for LxChat {
 }
 
 impl LxChat {
+    /// 主动发送消息时恢复跟底，并清除「回到底部」按钮悬停态。
+    pub fn snap_follow_bottom(&mut self) {
+        self.follow_bottom = true;
+        self.jump_bottom_hover = false;
+    }
+
     pub fn new() -> Self {
         Self {
             session_id: None,
@@ -413,6 +421,7 @@ impl LxChat {
             notices: Vec::new(),
             revision: 0,
             request: RequestState::Idle,
+            committing_spans: crate::app::markdown::TrackedSpans::default(),
             follow_bottom: true,
             context_tokens: None,
             last_tokens_model: None,
@@ -513,6 +522,7 @@ impl LxChat {
                     || crate::app::state::is_ai_web_session(&key.session)
         );
         self.session_id = None;
+        self.committing_spans.clear();
         self.messages.clear();
         self.message_times.clear();
         self.image_originals.clear();

@@ -172,7 +172,7 @@ fn deliver_background_report_steer(
     target.lx.chat.turn_elapsed_ms = Some(0);
     target.lx.chat.reset_loading_display();
     target.lx.chat.stop_armed_at = None;
-    target.lx.chat.follow_bottom = true;
+    target.lx.chat.snap_follow_bottom();
     target.lx.chat.reset_step_usage();
     let pane = key.pane;
     target.lx.chat.request = RequestState::Streaming {
@@ -399,20 +399,20 @@ pub(crate) fn deliver(
     target.lx.chat.reset_loading_display();
     target.lx.chat.stop_armed_at = None;
     target.lx.chat.main_stopped = false;
-    target.lx.chat.follow_bottom = true;
+    target.lx.chat.snap_follow_bottom();
     target.lx.chat.reset_step_usage();
     target.lx.chat.request = RequestState::Streaming {
         key: key.clone(),
         assistant_id: committed.assistant_message_id.clone(),
     };
     if !crate::app::update::has_non_inline_attachment(&committed.attachments)
-        && state.prompt_history.record(&text)
+        && let Some(entry) = state
+            .prompt_history
+            .record_entry(&text, &crate::app::markdown::TrackedSpans::default())
     {
         state
             .effects
-            .push(crate::app::effects::Effect::RecordPromptHistory {
-                text: text.trim().to_string(),
-            });
+            .push(crate::app::effects::Effect::RecordPromptHistory { entry });
     }
     crate::app::update::refresh_lx_status(state, key.pane);
     let mut skill_blocks = super::skills::reference_blocks(&text);

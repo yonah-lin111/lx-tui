@@ -227,8 +227,12 @@ fn resize_clamps_scroll_back_into_view() {
 // ===== 历史 prompt 切换 =====
 
 /// 三条历史（旧 → 新），末尾为最近使用。
-fn entries() -> Vec<String> {
-    vec!["one".to_string(), "two".to_string(), "three".to_string()]
+fn entries() -> Vec<crate::app::state::PromptHistoryEntry> {
+    vec![
+        crate::app::state::PromptHistoryEntry::plain("one"),
+        crate::app::state::PromptHistoryEntry::plain("two"),
+        crate::app::state::PromptHistoryEntry::plain("three"),
+    ]
 }
 
 #[test]
@@ -424,7 +428,7 @@ fn history_recall_restores_shell_mode_and_draft() {
     lx.insert_str("my draft");
     let next = HistoryMove::Entry {
         index: 0,
-        text: "!pwd".into(),
+        entry: crate::app::state::PromptHistoryEntry::plain("!pwd"),
         cursor_at_start: true,
     };
     lx.apply_history(next);

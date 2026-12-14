@@ -588,6 +588,11 @@ impl Lx {
         &self.spans
     }
 
+    #[cfg(test)]
+    pub(crate) fn tracked_spans_mut(&mut self) -> &mut TrackedSpans {
+        &mut self.spans
+    }
+
     /// 标记主输入框的 `@` 文件缓存过期（工具写盘/重新聚焦）。
     pub fn mark_mention_cache_dirty(&mut self) {
         self.mention.mark_cache_dirty();
@@ -881,28 +886,51 @@ impl Lx {
         self.history.end();
     }
 
+    /// 导出包含 `!` shell 前缀（若有）及同步平移后的 `TrackedSpans` 的结构化历史条目。
+    pub(crate) fn serialized_history_entry(&self) -> crate::app::state::PromptHistoryEntry {
+        let text = self.serialized_input();
+        let prefix_len = text.len().saturating_sub(self.input.len());
+        let mut spans = TrackedSpans::default();
+        for span in self.spans.as_slice() {
+            let start = span.range.start.saturating_add(prefix_len);
+            let end = span.range.end.saturating_add(prefix_len);
+            if end <= text.len() {
+                spans.insert(start..end, span.kind, &text);
+            }
+        }
+        crate::app::state::PromptHistoryEntry { text, spans }
+    }
+
     /// 只读判定：这次方向键是否由历史接管，以及要显示哪一条。
     pub(crate) fn pending_history_move(
         &self,
-        entries: &[String],
+        entries: &[crate::app::state::PromptHistoryEntry],
         direction: i8,
     ) -> Option<HistoryMove> {
-        history::decide(&self.history, entries, direction, &self.input, self.cursor)
+        let serialized = self.serialized_input();
+        history::decide(
+            &self.history,
+            entries,
+            direction,
+            &self.input,
+            &serialized,
+            self.cursor,
+        )
     }
 
-    /// 应用一次历史切换：更新游标并按 [`Self::apply_history_text`] 写回文本。
+    /// 应用一次历史切换：更新游标并按 [`Self::apply_history_entry`] 写回文本与追踪区间。
     pub(crate) fn apply_history(&mut self, next: HistoryMove) {
         match next {
             HistoryMove::Entry {
                 index,
-                text,
+                entry,
                 cursor_at_start,
             } => {
                 if !self.history.browsing() {
-                    self.history.begin(self.serialized_input());
+                    self.history.begin(self.serialized_history_entry());
                 }
                 self.history.set_index(index);
-                self.apply_history_text(&text);
+                self.apply_history_entry(&entry);
                 if cursor_at_start {
                     self.cursor = 0;
                     self.refresh_panel_moved();
@@ -911,7 +939,7 @@ impl Lx {
             }
             HistoryMove::Draft => {
                 let draft = self.history.take_draft();
-                self.apply_history_text(&draft);
+                self.apply_history_entry(&draft);
             }
         }
     }

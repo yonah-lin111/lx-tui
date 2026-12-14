@@ -83,8 +83,13 @@ fn agent_detail_history_records_in_memory_browses_preserves_draft_and_esc_exits_
     apply_lx_input(&mut state, LxInput::Enter);
 
     assert_eq!(
-        state.agent_detail_history.entries(),
-        &["first agent followup", "second agent followup"]
+        state
+            .agent_detail_history
+            .entries()
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["first agent followup", "second agent followup"]
     );
     assert!(state.btw_detail_history.is_empty());
     assert!(state.prompt_history.is_empty());
@@ -282,7 +287,15 @@ fn btw_detail_history_records_on_accepted_isolates_and_survives_session_switch()
         },
     ));
 
-    assert_eq!(state.btw_detail_history.entries(), &["ask btw about auth"]);
+    assert_eq!(
+        state
+            .btw_detail_history
+            .entries()
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["ask btw about auth"]
+    );
     assert!(state.agent_detail_history.is_empty());
     assert!(
         !state
@@ -621,8 +634,13 @@ fn try_send_persists_folded_paste_tokens_in_turn_and_prompt_history_for_recall()
     ));
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.input, "");
     assert_eq!(
-        state.prompt_history.entries(),
-        std::slice::from_ref(&expected_draft)
+        state
+            .prompt_history
+            .entries()
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        vec![expected_draft.as_str()]
     );
 
     // Pressing Up in Lx input box recalls the history entry with the folded token intact!

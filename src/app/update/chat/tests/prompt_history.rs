@@ -30,8 +30,13 @@ fn commit_ack_records_prompt_into_global_history() {
     let mut state = ready_state("");
     send_and_commit(&mut state, "第一问");
     assert_eq!(
-        state.prompt_history.entries(),
-        &["第一问".to_string()],
+        state
+            .prompt_history
+            .entries()
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["第一问"],
         "ack 成功后写入全局历史"
     );
     // 同时入队持久化效应。
@@ -72,9 +77,14 @@ fn repeated_prompt_is_deduplicated_to_newest() {
     send_and_commit(&mut state, "beta");
     send_and_commit(&mut state, "alpha");
     assert_eq!(
-        state.prompt_history.entries(),
-        &["beta".to_string(), "alpha".to_string()],
-        "重复 prompt 去重并置顶"
+        state
+            .prompt_history
+            .entries()
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["alpha", "beta", "alpha"],
+        "仅相邻去重，非相邻重复保留"
     );
 }
 
@@ -158,7 +168,15 @@ fn at_mention_attachments_are_recorded_and_recallable_while_pasted_images_are_sk
         },
     ];
     assert!(on_turn_committed(&mut state, pane, generation, &ack));
-    assert_eq!(state.prompt_history.entries(), &[mention_draft.to_string()]);
+    assert_eq!(
+        state
+            .prompt_history
+            .entries()
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        vec![mention_draft]
+    );
 
     // 空输入框按 `↑` 召回刚才带 `@` 提及的提示词，再按 `↓` 恢复空草稿。
     crate::app::update::pane::apply_lx_input(&mut state, crate::app::actions::LxInput::Up);
@@ -191,8 +209,201 @@ fn at_mention_attachments_are_recorded_and_recallable_while_pasted_images_are_sk
     }];
     assert!(on_turn_committed(&mut state, pane, gen2, &pasted_ack));
     assert_eq!(
-        state.prompt_history.entries(),
-        &[mention_draft.to_string()],
+        state
+            .prompt_history
+            .entries()
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        vec![mention_draft],
         "剪贴板粘贴图片轮次不得写入纯文本历史"
+    );
+}
+
+#[test]
+fn ctrl_c_retains_long_draft_and_rich_content_in_history() {
+    use crate::app::actions::LxInput;
+    use crate::app::effects::Effect;
+    use crate::app::markdown::TrackedSpanKind;
+    use crate::app::update::pane::apply_lx_input;
+
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+
+    // 1. 短纯文本（< 20 字符）：Ctrl+C 清空，不写入历史。
+    state.pane_mut_anywhere(pane).unwrap().lx.input = "short draft".into();
+    apply_lx_input(&mut state, LxInput::Clear);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.input, "");
+    assert!(state.prompt_history.is_empty());
+
+    // 2. 长纯文本（>= 20 字符）：Ctrl+C 清空前自动写入历史并派发落库 Effect。
+    let long_draft = "12345678901234567890";
+    state.pane_mut_anywhere(pane).unwrap().lx.input = long_draft.into();
+    apply_lx_input(&mut state, LxInput::Clear);
+    assert_eq!(state.pane_anywhere(pane).unwrap().lx.input, "");
+    assert_eq!(state.prompt_history.len(), 1);
+    assert_eq!(
+        state.prompt_history.get(0).map(|e| e.text.as_str()),
+        Some(long_draft)
+    );
+    assert!(
+        state.effects.iter().any(
+            |e| matches!(e, Effect::RecordPromptHistory { entry } if entry.text == long_draft)
+        )
+    );
+
+    // 3. 短文本但含 TrackedSpans：Ctrl+C 保留并随 ↑ 完整恢复 TrackedSpans。
+    state.effects.clear();
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).unwrap().lx;
+        lx.input = "@src/main.rs".into();
+        lx.cursor = lx.input.len();
+        lx.tracked_spans_mut()
+            .insert(0..12, TrackedSpanKind::FileMention, "@src/main.rs");
+    }
+    apply_lx_input(&mut state, LxInput::Clear);
+    assert_eq!(state.prompt_history.len(), 2);
+    apply_lx_input(&mut state, LxInput::Up);
+    let lx = &state.pane_anywhere(pane).unwrap().lx;
+    assert_eq!(lx.input, "@src/main.rs");
+    assert_eq!(lx.tracked_spans().as_slice().len(), 1);
+    assert_eq!(lx.tracked_spans().as_slice()[0].range, 0..12);
+
+    // 4. 短文本但含折叠粘贴芯片：Ctrl+C 同样保留。
+    let folded = crate::app::paste::encode_pasted_text("line1\nline2");
+    state.pane_mut_anywhere(pane).unwrap().lx.input = folded.clone();
+    state
+        .pane_mut_anywhere(pane)
+        .unwrap()
+        .lx
+        .tracked_spans_mut()
+        .clear();
+    apply_lx_input(&mut state, LxInput::Clear);
+    assert_eq!(
+        state
+            .prompt_history
+            .entries()
+            .last()
+            .map(|e| e.text.as_str()),
+        Some(folded.as_str())
+    );
+}
+
+#[test]
+fn send_message_snaps_follow_bottom_on_commit_daemon_and_steer() {
+    use crate::app::effects::Effect;
+    use crate::app::state::RequestKey;
+    use crate::daemon::DaemonClientEvent;
+
+    // 1. try_send 进入 Committing 时立即恢复 follow_bottom 并清 jump_bottom_hover。
+    let mut state = ready_state("hello bottom");
+    let pane = focus_pane(&state);
+    {
+        let chat = &mut state.pane_mut_anywhere(pane).unwrap().lx.chat;
+        chat.follow_bottom = false;
+        chat.jump_bottom_hover = true;
+    }
+    assert!(try_send(&mut state, pane));
+    {
+        let chat = &state.pane_anywhere(pane).unwrap().lx.chat;
+        assert!(chat.follow_bottom, "进入 Committing 立即滚到底部");
+        assert!(!chat.jump_bottom_hover);
+    }
+
+    // 2. 共享 Daemon TurnSubmitted（promoting_steers == 0）：恢复 follow_bottom、记录历史并退浏览态。
+    let generation = match &state.pane_anywhere(pane).unwrap().lx.chat.request {
+        RequestState::Committing { generation, .. } => *generation,
+        other => panic!("expected committing, got {other:?}"),
+    };
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).unwrap().lx;
+        lx.chat.follow_bottom = false;
+        lx.chat.jump_bottom_hover = true;
+    }
+    state.effects.clear();
+    assert!(crate::app::update::chat::on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::TurnSubmitted {
+            pane,
+            local_generation: generation,
+            session_id: "sess-daemon".into(),
+            daemon_generation: 7,
+            user_message_id: "u-1".into(),
+            user_text: "hello bottom".into(),
+            assistant_message_id: "a-1".into(),
+            assistant_sequence: 1,
+            title: "title".into(),
+        },
+    ));
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert!(lx.chat.follow_bottom, "Daemon TurnSubmitted 必须恢复跟底");
+        assert!(!lx.chat.jump_bottom_hover);
+        assert_eq!(lx.input, "");
+        assert!(!lx.history_browsing());
+    }
+    assert_eq!(
+        state
+            .prompt_history
+            .entries()
+            .last()
+            .map(|e| e.text.as_str()),
+        Some("hello bottom"),
+        "Daemon TurnSubmitted 必须记录提示词历史"
+    );
+    assert!(state.effects.iter().any(
+        |e| matches!(e, Effect::RecordPromptHistory { entry } if entry.text == "hello bottom")
+    ));
+
+    // 3. 流中 steer::try_submit：恢复 follow_bottom 并清 jump_bottom_hover。
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).unwrap().lx;
+        lx.chat.request = RequestState::Streaming {
+            key: RequestKey {
+                pane,
+                session: "sess-daemon".into(),
+                generation: 7,
+            },
+            assistant_id: "a-1".into(),
+        };
+        lx.chat.follow_bottom = false;
+        lx.chat.jump_bottom_hover = true;
+        lx.input = "steer follow bottom".into();
+    }
+    assert!(try_send(&mut state, pane));
+    {
+        let lx = &state.pane_anywhere(pane).unwrap().lx;
+        assert!(lx.chat.follow_bottom, "流中 steer 发送必须恢复跟底");
+        assert!(!lx.chat.jump_bottom_hover);
+        assert_eq!(lx.input, "");
+    }
+
+    // 4. Daemon TurnSubmitted 后台 promoting_steers > 0：不强行抢夺用户翻看历史的视口。
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).unwrap().lx;
+        lx.chat.request = RequestState::Committing {
+            generation: 99,
+            draft: "promoted".into(),
+        };
+        lx.chat.promoting_steers = 1;
+        lx.chat.follow_bottom = false;
+    }
+    assert!(crate::app::update::chat::on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::TurnSubmitted {
+            pane,
+            local_generation: 99,
+            session_id: "sess-daemon".into(),
+            daemon_generation: 8,
+            user_message_id: "u-2".into(),
+            user_text: "promoted".into(),
+            assistant_message_id: "a-2".into(),
+            assistant_sequence: 3,
+            title: "title".into(),
+        },
+    ));
+    assert!(
+        !state.pane_anywhere(pane).unwrap().lx.chat.follow_bottom,
+        "后台队列提升不得抢夺用户阅读视口"
     );
 }

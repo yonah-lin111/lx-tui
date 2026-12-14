@@ -5395,16 +5395,39 @@ fn lx_history_not_taken_while_cursor_in_middle() {
 }
 
 #[test]
-fn lx_history_edit_leaves_browse_and_keeps_text() {
+fn lx_history_edit_locks_navigation_and_preserves_draft() {
     let mut state = history_state();
+    // 先写本地草稿，光标回文首后按 ↑ 召回最新历史。
+    apply_lx_input(&mut state, LxInput::Char('d'));
+    apply_lx_input(&mut state, LxInput::Home);
     apply_lx_input(&mut state, LxInput::Up);
     assert_eq!(state.active_pane().expect("pane").lx.input, "three");
-    // 编辑立刻退出浏览态，文本成为新草稿。
-    // 恢复后光标在文首，编辑插入到开头；重点是浏览态被立刻结束。
+    // 修改召回文本：对齐 opencode-v2 编辑锁——不丢 draft，但禁止 ↑/↓ 切换历史。
     apply_lx_input(&mut state, LxInput::Char('X'));
-    let pane = state.active_pane().expect("pane");
-    assert!(!pane.lx.history_browsing());
-    assert_eq!(pane.lx.input, "Xthree");
+    assert_eq!(state.active_pane().expect("pane").lx.input, "Xthree");
+    assert!(state.active_pane().expect("pane").lx.history_browsing());
+    apply_lx_input(&mut state, LxInput::Home);
+    apply_lx_input(&mut state, LxInput::Up);
+    assert_eq!(
+        state.active_pane().expect("pane").lx.input,
+        "Xthree",
+        "编辑锁生效期间 ↑ 不覆盖修改"
+    );
+    apply_lx_input(&mut state, LxInput::End);
+    apply_lx_input(&mut state, LxInput::Down);
+    assert_eq!(
+        state.active_pane().expect("pane").lx.input,
+        "Xthree",
+        "编辑锁生效期间 ↓ 不覆盖修改"
+    );
+    // 退格改回原条目后编辑锁自动解除：↓ 恢复原草稿 "d"。
+    apply_lx_input(&mut state, LxInput::Home);
+    apply_lx_input(&mut state, LxInput::Delete);
+    assert_eq!(state.active_pane().expect("pane").lx.input, "three");
+    apply_lx_input(&mut state, LxInput::End);
+    apply_lx_input(&mut state, LxInput::Down);
+    assert_eq!(state.active_pane().expect("pane").lx.input, "d");
+    assert!(!state.active_pane().expect("pane").lx.history_browsing());
 }
 
 #[test]

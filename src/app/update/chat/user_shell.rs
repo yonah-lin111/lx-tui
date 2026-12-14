@@ -345,7 +345,7 @@ pub fn on_user_shell_begun(
         decode_ms: None,
         turn_context: None,
     });
-    target.lx.chat.follow_bottom = true;
+    target.lx.chat.snap_follow_bottom();
     if !had_session {
         crate::app::update::workspace::mark_pane_layout_dirty(state, pane);
     }
@@ -391,11 +391,11 @@ pub fn on_user_shell_spawned(
         return changed;
     };
     let serialized = format!("!{}", pending.command);
-    if state.prompt_history.record(&serialized) {
-        state
-            .effects
-            .push(crate::app::effects::Effect::RecordPromptHistory { text: serialized });
-    }
+    crate::app::update::pane::record_main_history(
+        state,
+        &serialized,
+        &crate::app::markdown::TrackedSpans::default(),
+    );
     // 只按修订号判定：执行期间改过又改回时修订号也已前进，旧 ACK 不得清空。
     if let Some(target) = state.pane_mut_anywhere(pane)
         && target.lx.revision() == pending.revision

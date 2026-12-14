@@ -166,7 +166,24 @@ impl Persistence {
             return;
         };
         match db.load_prompt_history(crate::app::state::PROMPT_HISTORY_LIMIT) {
-            Ok(entries) => state.prompt_history.replace_all(entries),
+            Ok(records) => state.prompt_history.replace_all(
+                records
+                    .into_iter()
+                    .map(|record| {
+                        let spans = serde_json::from_str::<crate::app::markdown::TrackedSpans>(
+                            &record.spans_json,
+                        )
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(%error, "malformed prompt history spans_json; falling back to empty");
+                            crate::app::markdown::TrackedSpans::default()
+                        });
+                        crate::app::state::PromptHistoryEntry {
+                            text: record.text,
+                            spans,
+                        }
+                    })
+                    .collect(),
+            ),
             Err(error) => tracing::warn!(%error, "loading prompt history failed"),
         }
     }

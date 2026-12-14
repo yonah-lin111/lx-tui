@@ -582,12 +582,23 @@ impl Lx {
         }
     }
 
-    /// 把历史文本写回输入框：仅支持本地命令时吸收首部 `!`/`！` 恢复模式，压一次撤销快照、光标置末尾。
-    pub(super) fn apply_history_text(&mut self, text: &str) {
+    /// 把历史条目写回输入框：吸收首部 `!`/`！` 恢复模式，平移并恢复 `TrackedSpans`，压一次撤销快照、光标置末尾。
+    pub(super) fn apply_history_entry(&mut self, entry: &crate::app::state::PromptHistoryEntry) {
         self.text_paste = None;
         self.clear_expanded_pastes();
-        let (mode, body) = self.resolve_input_mode(text);
-        if self.input == body && self.input_mode == mode {
+        let (mode, body) = self.resolve_input_mode(&entry.text);
+        let prefix_len = entry.text.len().saturating_sub(body.len());
+        let mut restored_spans = crate::app::markdown::TrackedSpans::default();
+        for span in entry.spans.as_slice() {
+            if span.range.start >= prefix_len {
+                let start = span.range.start - prefix_len;
+                let end = span.range.end.saturating_sub(prefix_len);
+                if end <= body.len() {
+                    restored_spans.insert(start..end, span.kind, &body);
+                }
+            }
+        }
+        if self.input == body && self.input_mode == mode && self.spans == restored_spans {
             self.cursor = self.input.len();
             self.text_selection = None;
             self.scroll_cursor_into_view();
@@ -595,7 +606,7 @@ impl Lx {
         }
         self.snapshot();
         self.input = body;
-        self.spans.clear();
+        self.spans = restored_spans;
         self.input_mode = mode;
         self.cursor = self.input.len();
         self.text_selection = None;

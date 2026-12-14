@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::Path;
 
 /// 引用类型；与 `@[refer-*]` 标记一一对应。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ReferKind {
     File,
     Folder,
