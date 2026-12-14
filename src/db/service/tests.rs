@@ -1209,7 +1209,10 @@ fn load_prompt_history_fills_state_from_database() {
     service.load_prompt_history(&mut state);
     assert_eq!(
         state.prompt_history.entries(),
-        &["older".to_string(), "newer".to_string()],
+        &[
+            crate::app::state::PromptHistoryEntry::plain("older"),
+            crate::app::state::PromptHistoryEntry::plain("newer"),
+        ],
         "启动载入保持旧→新顺序"
     );
 }

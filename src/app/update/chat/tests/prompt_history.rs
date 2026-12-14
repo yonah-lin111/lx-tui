@@ -30,8 +30,13 @@ fn commit_ack_records_prompt_into_global_history() {
     let mut state = ready_state("");
     send_and_commit(&mut state, "第一问");
     assert_eq!(
-        state.prompt_history.entries(),
-        &["第一问".to_string()],
+        state
+            .prompt_history
+            .entries()
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["第一问"],
         "ack 成功后写入全局历史"
     );
     // 同时入队持久化效应。
@@ -72,9 +77,14 @@ fn repeated_prompt_is_deduplicated_to_newest() {
     send_and_commit(&mut state, "beta");
     send_and_commit(&mut state, "alpha");
     assert_eq!(
-        state.prompt_history.entries(),
-        &["beta".to_string(), "alpha".to_string()],
-        "重复 prompt 去重并置顶"
+        state
+            .prompt_history
+            .entries()
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["alpha", "beta", "alpha"],
+        "仅相邻去重，非相邻重复保留"
     );
 }
 
@@ -158,7 +168,15 @@ fn at_mention_attachments_are_recorded_and_recallable_while_pasted_images_are_sk
         },
     ];
     assert!(on_turn_committed(&mut state, pane, generation, &ack));
-    assert_eq!(state.prompt_history.entries(), &[mention_draft.to_string()]);
+    assert_eq!(
+        state
+            .prompt_history
+            .entries()
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        vec![mention_draft]
+    );
 
     // 空输入框按 `↑` 召回刚才带 `@` 提及的提示词，再按 `↓` 恢复空草稿。
     crate::app::update::pane::apply_lx_input(&mut state, crate::app::actions::LxInput::Up);
@@ -191,8 +209,13 @@ fn at_mention_attachments_are_recorded_and_recallable_while_pasted_images_are_sk
     }];
     assert!(on_turn_committed(&mut state, pane, gen2, &pasted_ack));
     assert_eq!(
-        state.prompt_history.entries(),
-        &[mention_draft.to_string()],
+        state
+            .prompt_history
+            .entries()
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        vec![mention_draft],
         "剪贴板粘贴图片轮次不得写入纯文本历史"
     );
 }

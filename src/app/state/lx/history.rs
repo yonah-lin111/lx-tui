@@ -70,9 +70,11 @@ pub(crate) enum HistoryMove {
 /// - `↑` 且光标不在全文最开头 → 不接管；`↓` 且光标不在全文末尾 → 不接管；
 /// - 未在浏览态时 `↓` → 不接管（无可恢复的"更新的一条"）；
 /// - 已在最旧一条继续 `↑` → 不接管（钳住不循环）。
+use crate::app::state::PromptHistoryEntry;
+
 pub(super) fn decide(
     browse: &HistoryBrowse,
-    entries: &[String],
+    entries: &[PromptHistoryEntry],
     direction: i8,
     input: &str,
     cursor: usize,
@@ -94,7 +96,7 @@ pub(super) fn decide(
             let index = entries.len() - 1;
             Some(HistoryMove::Entry {
                 index,
-                text: entries[index].clone(),
+                text: entries[index].text.clone(),
                 // `↑` 恢复后光标在文首，才能继续 `↑` 向前翻。
                 cursor_at_start: true,
             })
@@ -111,7 +113,7 @@ pub(super) fn decide(
             let index = next as usize;
             Some(HistoryMove::Entry {
                 index,
-                text: entries[index].clone(),
+                text: entries[index].text.clone(),
                 // `↑` 落文首、`↓` 落文末：保证连续同向按键都能继续切换。
                 cursor_at_start: up,
             })

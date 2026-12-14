@@ -884,7 +884,7 @@ impl Lx {
     /// 只读判定：这次方向键是否由历史接管，以及要显示哪一条。
     pub(crate) fn pending_history_move(
         &self,
-        entries: &[String],
+        entries: &[crate::app::state::PromptHistoryEntry],
         direction: i8,
     ) -> Option<HistoryMove> {
         history::decide(&self.history, entries, direction, &self.input, self.cursor)

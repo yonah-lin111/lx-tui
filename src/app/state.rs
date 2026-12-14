@@ -82,7 +82,10 @@ pub use pane::{
     PaneKind, PaneRemoteState, PaneRemoteStatus, PaneView, PendingAgentLaunch, SidebarAgentEntry,
     Tab,
 };
-pub use prompt_history::{PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory};
+pub use prompt_history::{
+    DRAFT_RETENTION_MIN_CHARS, PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory,
+    PromptHistoryEntry,
+};
 pub use run_stats::{
     ExitSummaryData, RunActivitySummary, RunModelUsage, RunStats, RunUsageSnapshot,
 };

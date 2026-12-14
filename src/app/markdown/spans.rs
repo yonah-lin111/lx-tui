@@ -11,7 +11,7 @@ use std::ops::Range;
 use super::refer::{ReferKind, reference_at};
 
 /// 编辑器追踪的高亮区间语义类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TrackedSpanKind {
     /// `@` 面板选入、字母快捷引用或 `@` 后粘贴合并产生的 `@...` 提及。
     FileMention,
@@ -22,14 +22,14 @@ pub enum TrackedSpanKind {
 }
 
 /// 单条高亮追踪区间：覆盖原文 UTF-8 字节范围 `[range.start, range.end)`（不含尾随分隔空格）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TrackedSpan {
     pub range: Range<usize>,
     pub kind: TrackedSpanKind,
 }
 
 /// 有序且互不重叠的追踪区间集合。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TrackedSpans {
     items: Vec<TrackedSpan>,
 }

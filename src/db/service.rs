@@ -166,7 +166,12 @@ impl Persistence {
             return;
         };
         match db.load_prompt_history(crate::app::state::PROMPT_HISTORY_LIMIT) {
-            Ok(entries) => state.prompt_history.replace_all(entries),
+            Ok(entries) => state.prompt_history.replace_all(
+                entries
+                    .into_iter()
+                    .map(crate::app::state::PromptHistoryEntry::plain)
+                    .collect(),
+            ),
             Err(error) => tracing::warn!(%error, "loading prompt history failed"),
         }
     }

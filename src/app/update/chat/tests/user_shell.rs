@@ -132,7 +132,13 @@ fn spawn_ack_clears_matching_revision_and_records_history_once() {
             .process_id,
         Some(7)
     );
-    assert!(state.prompt_history.entries().contains(&"!pwd".to_string()));
+    assert!(
+        state
+            .prompt_history
+            .entries()
+            .iter()
+            .any(|entry| entry.text == "!pwd")
+    );
     // 重复 ACK 不再追加历史。
     let before = state.prompt_history.entries().to_vec();
     user_shell::on_user_shell_spawned(&mut state, pane, generation, "msg-1", 7, Some("epoch"));
@@ -170,7 +176,13 @@ fn spawn_failure_keeps_draft_and_does_not_record_history() {
     );
     user_shell::on_user_shell_spawn_failed(&mut state, pane, generation, "msg-1", "resource_limit");
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.input, "pwd");
-    assert!(!state.prompt_history.entries().contains(&"!pwd".to_string()));
+    assert!(
+        !state
+            .prompt_history
+            .entries()
+            .iter()
+            .any(|entry| entry.text == "!pwd")
+    );
     let message = state
         .pane_anywhere(pane)
         .unwrap()

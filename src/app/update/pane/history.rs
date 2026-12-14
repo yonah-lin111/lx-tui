@@ -22,7 +22,7 @@ pub(crate) enum LxHistoryRoute {
 /// `Up` 仅文首触发、`Down` 仅文末且浏览态触发；`Esc` 仅在浏览态且允许时先退浏览态。
 pub(crate) fn history_route_for(
     lx: &Lx,
-    entries: &[String],
+    entries: &[crate::app::state::PromptHistoryEntry],
     command: LxInput,
     escape_allowed: bool,
 ) -> LxHistoryRoute {
