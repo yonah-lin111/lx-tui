@@ -243,8 +243,8 @@ impl PtyApp {
         };
         let app = Self::spawn_bin(
             env,
-            env!("CARGO_BIN_EXE_lxc"),
-            &[],
+            env!("CARGO_BIN_EXE_lx-tui"),
+            &["chat"],
             cols,
             rows,
             Some("1"),
@@ -772,6 +772,47 @@ fn wait_outer_state(
         let item_state = agent_items(&st)[0].state;
         (pane_state == Some(expected) && item_state == expected).then_some(())
     });
+}
+
+#[test]
+fn external_terminal_rejects_lx_chat_and_allows_help() {
+    for pane_val in [None, Some(""), Some("0")] {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_lx-tui"));
+        cmd.arg("chat");
+        match pane_val {
+            Some(v) => {
+                cmd.env("LX_TUI_PANE", v);
+            }
+            None => {
+                cmd.env_remove("LX_TUI_PANE");
+            }
+        }
+        let out = cmd.output().expect("run lx-tui chat outside pane");
+        assert!(
+            !out.status.success(),
+            "lx-tui chat must fail outside lx pane (LX_TUI_PANE={pane_val:?})"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("can only be launched inside an lx terminal pane"),
+            "unexpected stderr: {stderr:?}"
+        );
+    }
+
+    let help_out = std::process::Command::new(env!("CARGO_BIN_EXE_lx-tui"))
+        .args(["chat", "--help"])
+        .env_remove("LX_TUI_PANE")
+        .output()
+        .expect("run lx-tui chat --help");
+    assert!(
+        help_out.status.success(),
+        "lx-tui chat --help must succeed outside lx pane: {help_out:?}"
+    );
+    let stdout = String::from_utf8_lossy(&help_out.stdout);
+    assert!(
+        stdout.contains("LX_TUI_PANE=1"),
+        "help should document LX_TUI_PANE=1: {stdout:?}"
+    );
 }
 
 #[test]

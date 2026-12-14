@@ -88,7 +88,7 @@
   - 变更：
     - 更新 `resolve_builtin_lx_command_with` 用例（直接返回 `'<host_exe>' chat`，无 `find` 参数）。
     - 更新 `installed_agents_with` 用例，验证即便外部 `PATH` 存在 `lxc` 也不会被扫入外部列表，必须由 `installed_agents_with_builtin_lx` 注入宿主命令。
-- [ ] **T4.4 迁移并补充集成测试**
+- [x] **T4.4 迁移并补充集成测试**
   - 文件：`tests/lx_plan_indent_agent_state_osc_and_flexoki_palette_verify.rs`
   - 变更：
     - 将 `env!("CARGO_BIN_EXE_lxc")` + `&[]` 改为 `env!("CARGO_BIN_EXE_lx-tui")` + `&["chat"]`（保持 `LX_TUI_PANE=1`）。
