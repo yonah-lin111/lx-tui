@@ -54,7 +54,7 @@
       - 对其余调用强制校验 `LX_TUI_PANE` 非空且不为 `"0"`，否则向 stderr 输出英文错误并 `exit 1`；
       - `chat` / `agent` 直接转发，其他参数前置 `chat` 转发给 `$host_exe`。
     - 将 `append_dir_to_path_env` 重构为 `prepend_dir_to_path_env`：把 `<user_data_root>/bin` 置于 `PATH` 头部并对已有重复项去重；同步更新 `PtySession::spawn_with_host` 中的调用与注释。
-- [ ] **T3.2 简化 `src/detect/mod.rs`**
+- [x] **T3.2 简化 `src/detect/mod.rs`**
   - 文件：`src/detect/mod.rs`
   - 变更：
     - 简化 `resolve_builtin_lx_command_with(current_exe: Option<PathBuf>) -> Option<String>`：移除外部 `PATH` 查找与 `resolve_host_lxc_exe` 分支，直接通过 `crate::pty::resolve_host_lx_exe(current_exe)` 返回 `'<host_exe>' chat`。

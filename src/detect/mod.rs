@@ -70,27 +70,16 @@ pub fn installed_agents() -> Vec<InstalledAgent> {
     installed_agents_with(crate::platform::find_executable)
 }
 
-/// 推导内部面板打开内置 `lx` 的统一命令（三级回退，绝不返回裸 `"lx"`）：
-/// 1. PATH 存在 `lxc` -> `"lxc"`；
-/// 2. 宿主可执行文件同目录存在有效 `lxc`（且不旧于宿主 exe）-> 引号包裹的该 `lxc` 路径；
-/// 3. 兜底 -> `'<host_exe>' chat`（保证单运行 `cargo run --bin lx-tui` 不失败）。
+/// 推导内部面板打开内置 `lx` 的统一命令：
+/// 始终直接指向当前宿主可执行文件的 `chat` 子命令（`'<host_exe>' chat`），
+/// 不依赖外部 `PATH`，避免被系统残留的旧 `lxc` 遮蔽。
 pub fn resolve_builtin_lx_command() -> Option<String> {
-    resolve_builtin_lx_command_with(
-        crate::platform::find_executable,
-        std::env::current_exe().ok(),
-    )
+    resolve_builtin_lx_command_with(std::env::current_exe().ok())
 }
 
 pub(crate) fn resolve_builtin_lx_command_with(
-    mut find: impl FnMut(&[&str]) -> Option<(String, std::path::PathBuf)>,
     current_exe: Option<std::path::PathBuf>,
 ) -> Option<String> {
-    if let Some((cmd, _)) = find(&["lxc"]) {
-        return Some(cmd);
-    }
-    if let Some(lxc_exe) = crate::pty::resolve_host_lxc_exe(current_exe.clone()) {
-        return Some(crate::platform::shell_quote_path(&lxc_exe));
-    }
     let host_exe = crate::pty::resolve_host_lx_exe(current_exe)?;
     Some(format!(
         "{} chat",
@@ -98,8 +87,8 @@ pub(crate) fn resolve_builtin_lx_command_with(
     ))
 }
 
-/// New agent 弹窗使用的安装列表：PATH 未命中 `lxc` 时通过三级回退补齐内置 `lx` 命令，
-/// 保证从 `cargo run` 启动的开发版也能一键新建 `lx` 窗口。
+/// New agent 弹窗使用的安装列表：在首位注入内置 `lx` 命令（`'<host_exe>' chat`），
+/// 保证开发版与正式版都能一键新建 `lx` 窗口且不依赖外部 `PATH`。
 pub fn installed_agents_with_builtin_lx() -> Vec<InstalledAgent> {
     with_builtin_lx_cmd(installed_agents(), resolve_builtin_lx_command())
 }
@@ -125,18 +114,15 @@ fn with_builtin_lx_cmd(
 }
 
 /// 安装探测的纯函数骨架：`find` 注入查找策略，测试不依赖开发机 PATH。
-/// 对 `AgentKind::Lx` 仅探测 `&["lxc"]`，防止 PATH 仅装了旧 `lx` 时仍产出裸 `"lx"`。
+/// 跳过 `AgentKind::Lx`（内置 `lx` 仅通过宿主 `'<host_exe>' chat` / PTY shim 提供，不从外部 PATH 探测）。
 fn installed_agents_with(
     mut find: impl FnMut(&[&str]) -> Option<(String, std::path::PathBuf)>,
 ) -> Vec<InstalledAgent> {
     ALL_AGENT_KINDS
         .iter()
+        .filter(|kind| **kind != AgentKind::Lx)
         .filter_map(|kind| {
-            let candidates: &[&str] = match kind {
-                AgentKind::Lx => &["lxc"],
-                _ => launch_names(*kind),
-            };
-            let (command, _path) = find(candidates)?;
+            let (command, _path) = find(launch_names(*kind))?;
             Some(InstalledAgent {
                 kind: *kind,
                 command,
