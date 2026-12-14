@@ -77,7 +77,7 @@
       - 外部终端执行 `lx chat --help`、`lx agent -h`、`lx help chat` 正常返回 `Ok(CliAction::Help(HelpTopic::Chat))`；
       - 内部窗格（`nested_pane = true`）执行 `lx`、`lx chat`、`lx chat -s s1 --entry hybrid`、`lx agent` 均正常返回 `Ok(CliAction::Chat(...))`；
       - 外部终端执行 `lx`、`lx exec`、`lx daemon status` 等无头子命令不受影响。
-- [ ] **T4.2 更新 PTY 单测**
+- [x] **T4.2 更新 PTY 单测**
   - 文件：`src/pty/tests.rs`
   - 变更：
     - 删除 `resolve_host_lxc_exe_*` 测试。
