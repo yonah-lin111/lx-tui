@@ -134,13 +134,27 @@ pub(crate) fn submit(
             Ok(ts) => ts,
             Err(err) => {
                 tracing::warn!(%err, call_id, "preview submit rejected by database");
+                let already_locked = matches!(err, crate::db::DbError::PreviewAlreadyLocked);
                 rollback_submitting(state);
+                if already_locked
+                    && let Some(sid) = state
+                        .pane_anywhere(pane_id)
+                        .and_then(|p| p.effective_lx_session_id())
+                        .map(str::to_string)
+                {
+                    load_session(state, persistence, pane_id, &sid);
+                }
+                let msg = if already_locked {
+                    "Preview round is already closed"
+                } else {
+                    "Failed to submit preview round"
+                };
                 crate::app::update::show_toast_at(
                     state,
                     Some(state.prompt.id()),
                     crate::app::toast::Toast::new(
                         crate::app::toast::ToastKind::Danger,
-                        "Failed to submit preview round",
+                        msg,
                         Some(state.prompt.id()),
                         std::time::Instant::now(),
                     ),

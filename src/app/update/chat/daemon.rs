@@ -183,6 +183,13 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 assistant_id: assistant_message_id.clone(),
             };
             target.lx.chat.status.streaming = true;
+            // 普通用户消息提交开启新轮次：立即同步作废本窗格内存中挂起的 Preview 轮次，
+            // 与 daemon 侧落库作废保持一致，避免残留 `Preview?` 徽标或误点提交报锁库失败。
+            for round in &mut target.lx.preview.rounds {
+                if round.status == crate::db::preview::PreviewStatus::Pending {
+                    round.mark_cancelled();
+                }
+            }
             if target.lx.chat.turn_started_at_ms.is_none() {
                 target.lx.chat.turn_started_at_ms = Some(crate::db::now_ms());
             }
@@ -402,6 +409,14 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     };
                     target.lx.chat.status.streaming = true;
                     target.lx.chat.turn_started_at_ms = Some(started_at_ms);
+                    // 非合成汇报轮（普通用户消息）启动时，同步作废所有观望窗格内存中挂起的 Preview 轮次。
+                    if subagent_report_json.is_none() {
+                        for round in &mut target.lx.preview.rounds {
+                            if round.status == crate::db::preview::PreviewStatus::Pending {
+                                round.mark_cancelled();
+                            }
+                        }
+                    }
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);
                 super::refresh_lx_status(state, pane);

@@ -789,3 +789,52 @@ fn external_agent_updated_queues_deduped_load_external_agents_effect() {
         "连续 ExternalAgentUpdated 应去重只入队一次 LoadExternalAgents"
     );
 }
+
+#[test]
+fn daemon_turn_submitted_cancels_in_memory_pending_preview_rounds() {
+    use crate::chat::tools::preview::{GrillMeQuestion, GrillMeRoundPayload, PreviewPayload};
+    use crate::db::preview::PreviewStatus;
+
+    let mut state = ready_state("preview-daemon-cancel");
+    let pane = focus_pane(&state);
+    let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
+        title: "Round 1".into(),
+        questions: vec![GrillMeQuestion {
+            id: "Q1".into(),
+            title: "T".into(),
+            body: "B".into(),
+            recommended: "R".into(),
+            example: None,
+            options: Vec::new(),
+        }],
+    });
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some("sess-prev".into());
+        target
+            .lx
+            .preview
+            .push_pending("call-prev-1".into(), 1, payload);
+        assert!(target.lx.preview.has_pending());
+    }
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::TurnSubmitted {
+            pane,
+            local_generation: 1,
+            session_id: "sess-prev".into(),
+            daemon_generation: 1,
+            user_message_id: "u-bypass".into(),
+            user_text: "who are you".into(),
+            assistant_message_id: "a-bypass".into(),
+            assistant_sequence: 2,
+            title: "Title".into(),
+        },
+    ));
+
+    let preview = &state.pane_anywhere(pane).expect("pane").lx.preview;
+    assert!(!preview.has_pending());
+    assert_eq!(preview.rounds[0].status, PreviewStatus::Cancelled);
+    assert!(preview.rounds[0].collapsed);
+}

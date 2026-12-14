@@ -482,6 +482,8 @@ impl DaemonBridge {
                             Ok(ts) => ts,
                             Err(err) => {
                                 tracing::warn!(%err, call_id, "daemon preview submit rejected by database");
+                                let already_locked =
+                                    matches!(err, crate::db::DbError::PreviewAlreadyLocked);
                                 if let Some(target) = state.pane_mut_anywhere(pane)
                                     && let Some(round) = target
                                         .lx
@@ -492,12 +494,26 @@ impl DaemonBridge {
                                 {
                                     round.submitting = false;
                                 }
+                                // 若库中已终态（已提交或已作废），立即从库重载以同步本地过期视图态。
+                                if already_locked && !session_id.is_empty() {
+                                    super::chat::preview::load_session(
+                                        state,
+                                        persistence,
+                                        pane,
+                                        &session_id,
+                                    );
+                                }
+                                let msg = if already_locked {
+                                    "Preview round is already closed"
+                                } else {
+                                    "Failed to submit preview round"
+                                };
                                 crate::app::update::show_toast_at(
                                     state,
                                     Some(state.prompt.id()),
                                     crate::app::toast::Toast::new(
                                         crate::app::toast::ToastKind::Danger,
-                                        "Failed to submit preview round",
+                                        msg,
                                         Some(state.prompt.id()),
                                         std::time::Instant::now(),
                                     ),
