@@ -255,7 +255,11 @@ fn render_header(buf: &mut Buffer, inner: Rect, preview: &LxPreviewState, sid_sh
                 )
             } else if !preview.rounds.is_empty() {
                 (
-                    format!("{} rounds {} ", preview.rounds.len(), text::PREVIEW_BADGE_LOCKED),
+                    format!(
+                        "{} rounds {} ",
+                        preview.rounds.len(),
+                        text::PREVIEW_BADGE_LOCKED
+                    ),
                     style::muted(),
                 )
             } else {

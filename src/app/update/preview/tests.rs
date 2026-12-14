@@ -193,9 +193,7 @@ fn supplemental_notes_supports_multiline_edit_submit_lock_and_rewind_restore() {
 
     // 聚焦底部补充说明并输入多行文本（换行、粘贴、退格）
     assert!(focus_notes(&mut state));
-    assert!(
-        state.active_pane().unwrap().lx.preview.rounds[0].is_notes_focused()
-    );
+    assert!(state.active_pane().unwrap().lx.preview.rounds[0].is_notes_focused());
     assert!(insert_char(&mut state, 'A'));
     assert!(insert_newline(&mut state));
     assert!(paste_text(&mut state, "line2\r\nline3!"));
@@ -262,8 +260,5 @@ fn supplemental_notes_supports_multiline_edit_submit_lock_and_rewind_restore() {
     let restored =
         crate::app::state::lx::preview::PreviewRoundState::from_record(&rec).expect("restored");
     assert_eq!(restored.notes_input.text(), "A\nline2\nline3");
-    assert_eq!(
-        restored.submitted_notes.as_deref(),
-        Some("A\nline2\nline3")
-    );
+    assert_eq!(restored.submitted_notes.as_deref(), Some("A\nline2\nline3"));
 }

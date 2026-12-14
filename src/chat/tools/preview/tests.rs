@@ -147,7 +147,7 @@ fn submission_notes_is_backward_compatible_and_formatted_in_wakeup_and_ui() {
         wakeup.contains("<notes>\nKeep zero schema migration.\nAlso update Web Skills tab.\n</notes>\n</preview-result>")
     );
     let ui = format_report_for_ui(&sub, None);
-    assert!(
-        ui.contains("**Additional notes**\n   Keep zero schema migration.\n   Also update Web Skills tab.")
-    );
+    assert!(ui.contains(
+        "**Additional notes**\n   Keep zero schema migration.\n   Also update Web Skills tab."
+    ));
 }

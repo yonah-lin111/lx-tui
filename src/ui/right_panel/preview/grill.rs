@@ -17,9 +17,7 @@ use crate::db::preview::PreviewStatus;
 use crate::ui::{markdown_render, style, text};
 
 use super::selection::wrap_plain_text;
-use super::{
-    PreviewHit, RenderLine, draw_divider, render_centered_empty, render_lines_viewport,
-};
+use super::{PreviewHit, RenderLine, draw_divider, render_centered_empty, render_lines_viewport};
 
 /// 计算底部操作栏高度：仅在存在已展开的有效 `Pending` 轮次时显示 2 行（分割线 + 按钮行），其余情况整体隐藏。
 fn footer_rows(inner_height: u16, preview: &LxPreviewState) -> u16 {

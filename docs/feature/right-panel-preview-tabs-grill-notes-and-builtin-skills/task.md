@@ -1,16 +1,16 @@
 # 任务清单：Preview 子 Tab、Grill Me 底部补充说明与内置 System Skills
 
 > **关联设计**：[`design.md`](./design.md)  
-> **当前状态**：待审核（用户确认 `design.md` 与 `task.md` 后开始执行）
+> **当前状态**：已完成全部 T1–T6 实现与验证（工作区分支 `right-panel-preview-tabs-grill-notes-and-builtin-skills`，待用户确认是否合并）
 
 ## 项目硬约束（实现时逐项核对）
 
-- [ ] 单文件行数严格 `< 1000` 行（原 `src/ui/right_panel/preview.rs` 拆分为 `preview/{mod,grill,selection,tests}.rs`）。
-- [ ] 生产代码禁止 `unwrap()` / `expect()`、`println!` / `eprintln!`。
-- [ ] `ui/` 纯只读渲染 `&AppState`，禁止修改状态或执行 IO；按键路由集中在 `src/input/` 与 `src/event/`。
-- [ ] 所有 TUI 用户可见文案集中到 `src/ui/text/preview.rs` 且一律英文；所有模型可见提示词与内置 `SKILL.md` 一律英文。
-- [ ] Web 静态资源遵循 `docs/standards/html-assets.md`（HTML/CSS/JS 分文件、默认英文 + `i18n_dict.js` 中文词条）。
-- [ ] 不做无必要的 DB Schema 版本迁移（`PreviewSubmission.notes` 通过 `#[serde(default)]` 向后兼容 `answers_json`）。
+- [x] 单文件行数严格 `< 1000` 行（原 `src/ui/right_panel/preview.rs` 拆分为 `preview/{mod,grill,selection,tests}.rs`）。
+- [x] 生产代码禁止 `unwrap()` / `expect()`、`println!` / `eprintln!`。
+- [x] `ui/` 纯只读渲染 `&AppState`，禁止修改状态或执行 IO；按键路由集中在 `src/input/` 与 `src/event/`。
+- [x] 所有 TUI 用户可见文案集中到 `src/ui/text/preview.rs` 且一律英文；所有模型可见提示词与内置 `SKILL.md` 一律英文。
+- [x] Web 静态资源遵循 `docs/standards/html-assets.md`（HTML/CSS/JS 分文件、默认英文 + `i18n_dict.js` 中文词条）。
+- [x] 不做无必要的 DB Schema 版本迁移（`PreviewSubmission.notes` 通过 `#[serde(default)]` 向后兼容 `answers_json`）。
 
 ---
 
@@ -116,13 +116,13 @@
 
 ## T6：整体验证与门禁检查
 
-- [ ] 运行受影响模块全量单测：
-  - `rtk cargo test preview`
-  - `rtk cargo test skills::`
-  - `rtk cargo test settings::service::skills`
-  - `rtk cargo test --test web_assets`
-- [ ] 运行格式与静态检查：
+- [x] 运行受影响模块全量单测：
+  - `rtk cargo test --lib preview`（64 passed）
+  - `rtk cargo test --lib skills::`（27 passed）
+  - `rtk cargo test --lib settings::service::`（112 passed）
+  - `rtk cargo test --test web_assets`（20 passed）
+- [x] 运行格式与静态检查：
   - `rtk cargo fmt --check`
   - `rtk cargo clippy --all-targets -- -D warnings`
-- [ ] 核查变更文件行数均 `< 1000` 行，无 `unwrap()` / `expect()` / 中文 UI 文案泄漏。
+- [x] 核查变更文件行数均 `< 1000` 行，无 `unwrap()` / `expect()` / 中文 UI 文案泄漏。
 - [ ] 提交给用户执行 `cargo run` 进行 TUI 与 Web 设置页交互验收。

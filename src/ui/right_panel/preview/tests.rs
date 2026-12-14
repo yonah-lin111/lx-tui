@@ -371,10 +371,10 @@ fn grill_supplemental_notes_card_renders_hits_yields_cursor_and_shows_readonly_a
                 .collect::<String>()
         })
         .collect();
-    let notes_title_y = rows
-        .iter()
-        .position(|r| r.contains(text::PREVIEW_NOTES_TITLE))
-        .expect("Pending 轮次底部必须渲染 Additional notes (optional)") as u16;
+    let notes_title_y =
+        rows.iter()
+            .position(|r| r.contains(text::PREVIEW_NOTES_TITLE))
+            .expect("Pending 轮次底部必须渲染 Additional notes (optional)") as u16;
     assert_eq!(
         hit_at(area, &state, 6, notes_title_y),
         Some(PreviewHit::FocusNotes)

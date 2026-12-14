@@ -1,6 +1,6 @@
 # Right Panel Preview 子 Tab、Grill Me 底部补充说明与内置 System Skills 设计方案
 
-> **当前状态**：设计待审核（等待用户确认后进入实现）  
+> **当前状态**：已完成全部 T1–T6 实现与验证（工作区分支 `right-panel-preview-tabs-grill-notes-and-builtin-skills`，待用户确认是否合并）  
 > **关联任务**：[`task.md`](./task.md)  
 > **参考规范**：
 > - `docs/standards/project-directory-structure.md`
