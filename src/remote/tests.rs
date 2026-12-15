@@ -71,11 +71,22 @@ fn load_private_key_blocking_classifies_missing_invalid_and_encrypted_keys() {
             .starts_with("private key not found:")
     );
 
-    // 2. 内容损坏 -> PrivateKeyInvalid
+    // 2. 目录路径、空文件与损坏文件 -> PrivateKeyInvalid（即使传入口令也不会误判为口令错误）
+    assert_eq!(
+        load_private_key_blocking(&dir.to_string_lossy(), None).expect_err("dir must fail"),
+        RemoteConnectError::PrivateKeyInvalid("path is a directory".into())
+    );
+    let empty_file = dir.join("empty_key");
+    std::fs::write(&empty_file, "   \n").expect("write empty key");
+    assert_eq!(
+        load_private_key_blocking(&empty_file.to_string_lossy(), None)
+            .expect_err("empty key must fail"),
+        RemoteConnectError::PrivateKeyInvalid("private key file is empty".into())
+    );
     let corrupt = dir.join("corrupt_key");
     std::fs::write(&corrupt, "not-a-valid-openssh-key").expect("write corrupt key");
-    let corrupt_err = load_private_key_blocking(&corrupt.to_string_lossy(), None)
-        .expect_err("corrupt key must fail");
+    let corrupt_err = load_private_key_blocking(&corrupt.to_string_lossy(), Some("any-pass"))
+        .expect_err("corrupt key with passphrase must remain PrivateKeyInvalid");
     assert!(matches!(
         corrupt_err,
         RemoteConnectError::PrivateKeyInvalid(_)

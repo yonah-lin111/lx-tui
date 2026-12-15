@@ -5,7 +5,7 @@ use std::process::Command;
 use super::{assets_dir, node_available, read, view_markup};
 
 #[test]
-fn remote_view_dom_ids_strict_three_inputs_and_no_external_urls() {
+fn remote_view_dom_ids_inputs_and_no_external_urls() {
     let html = read("web.html");
     let js = read("settings_remote.js");
     let settings_js = read("settings.js");
@@ -157,6 +157,7 @@ const ctx = {{
     return {{
       value: () => current,
       setValue: (v) => {{ current = String(v || ''); }},
+      triggerChange: (v) => {{ current = String(v || ''); if (opts.onChange) opts.onChange(current); }},
       setOptions: (_o, v) => {{ if (v !== undefined) current = String(v || ''); }},
       setAriaLabel: () => {{}},
     }};
@@ -262,13 +263,18 @@ vm.runInContext(fs.readFileSync(dir + '/settings_remote.js', 'utf8'), ctx);
   assert.strictEqual(els['remote-host-password'].placeholder, 'Leave empty to keep saved password');
   assert.strictEqual(els['remote-host-key-row'].classList.contains('hidden'), false);
 
+  const tagsOf = (item) => {{
+    const box = item.children.find((c) => c.className === 'nav-tags');
+    return box ? box.children : [];
+  }};
+
   // 改为等价的 :22 写法：不算 IP 变更，保留密码占位、指纹行与列表标签。
   els['remote-host-ip'].value = '192.168.1.20:22';
   ctx.syncRemoteEditorToDraft();
   assert.strictEqual(els['remote-host-password'].placeholder, 'Leave empty to keep saved password');
   assert.strictEqual(els['remote-host-key-row'].classList.contains('hidden'), false);
   const sameAddrItem = els['remote-hosts-list'].children.find((c) => c.className && c.className.includes('nav-item'));
-  assert.ok(sameAddrItem.children.some((c) => c.textContent === 'Host key trusted'));
+  assert.ok(tagsOf(sameAddrItem).some((c) => c.textContent === 'Host key trusted'));
 
   // 改为不同端口 :2222：视作 IP 变更，要求新密码并隐藏指纹行与指纹标签（认证方式标签保留）。
   els['remote-host-ip'].value = '192.168.1.20:2222';
@@ -276,8 +282,8 @@ vm.runInContext(fs.readFileSync(dir + '/settings_remote.js', 'utf8'), ctx);
   assert.strictEqual(els['remote-host-password'].placeholder, 'Enter password');
   assert.strictEqual(els['remote-host-key-row'].classList.contains('hidden'), true);
   const changedAddrItem = els['remote-hosts-list'].children.find((c) => c.className && c.className.includes('nav-item'));
-  assert.strictEqual(changedAddrItem.children.some((c) => c.textContent === 'Host key trusted'), false);
-  assert.ok(changedAddrItem.children.some((c) => c.className === 'tag' && c.textContent === 'Password'));
+  assert.strictEqual(tagsOf(changedAddrItem).some((c) => c.textContent === 'Host key trusted'), false);
+  assert.ok(tagsOf(changedAddrItem).some((c) => c.className === 'tag' && c.textContent === 'Password'));
 
   // 恢复原 IP 并标记重置主机指纹。
   els['remote-host-ip'].value = '192.168.1.20';
@@ -321,7 +327,7 @@ vm.runInContext(fs.readFileSync(dir + '/settings_remote.js', 'utf8'), ctx);
   const namedItem = els['remote-hosts-list'].children.filter((c) => c.className && c.className.includes('nav-item'))[1];
   assert.ok(namedItem.children.some((c) => c.className === 'nav-name' && c.textContent === 'win-box'));
   assert.ok(!namedItem.children.some((c) => c.className === 'nav-name' && c.textContent.includes('@')));
-  assert.ok(namedItem.children.some((c) => c.className === 'tag' && c.textContent === 'Windows'));
+  assert.ok(tagsOf(namedItem).some((c) => c.className === 'tag' && c.textContent === 'Windows'));
   await ctx.saveRemote();
   assert.strictEqual(lastPut.hosts[1].name, 'win-box');
   assert.strictEqual(lastPut.hosts[1].os, 'windows');
@@ -354,16 +360,40 @@ vm.runInContext(fs.readFileSync(dir + '/settings_remote.js', 'utf8'), ctx);
   assert.strictEqual(els['remote-host-key-path-field'].classList.contains('hidden'), false);
   assert.strictEqual(els['remote-host-passphrase-field'].classList.contains('hidden'), false);
   const keyItem = els['remote-hosts-list'].children.filter((c) => c.className && c.className.includes('nav-item'))[1];
-  assert.ok(keyItem.children.some((c) => c.className === 'tag' && c.textContent === 'SSH Key'));
+  assert.ok(tagsOf(keyItem).some((c) => c.className === 'tag' && c.textContent === 'SSH Key'));
+  ctx.toggleRemotePassphraseReveal();
+  assert.strictEqual(els['remote-host-passphrase'].type, 'text');
   await ctx.saveRemote();
+  assert.strictEqual(els['remote-host-passphrase'].type, 'password', 'save resets passphrase reveal');
   assert.strictEqual(lastPut.hosts[1].auth_type, 'publickey');
   assert.strictEqual(lastPut.hosts[1].private_key_path, '~/.ssh/id_ed25519');
   assert.strictEqual(lastPut.hosts[1].passphrase, 'secret-pass');
   assert.strictEqual(els['remote-clear-passphrase-btn'].classList.contains('hidden'), false);
+
+  // 边界 1：切换 auth_type 输入无关密码再切回 publickey，不误报脏态。
+  vm.runInContext("remoteAuthSelect.triggerChange('password')", ctx);
+  els['remote-host-password'].value = 'temp-pw';
+  ctx.syncRemoteEditorToDraft();
+  assert.strictEqual(ctx.remoteDirty(), true);
+  vm.runInContext("remoteAuthSelect.triggerChange('publickey')", ctx);
+  assert.strictEqual(ctx.remoteDirty(), false, 'switching back to publickey ignores hidden password draft');
+
+  // 边界 2：标记 clear_passphrase 后改 IP，清除按钮隐藏且 placeholder 不再显示待清除提示；切走 auth_type 复位 clear_passphrase。
   ctx.clearRemotePassphrase();
   assert.strictEqual(ctx.remoteDirty(), true);
   assert.strictEqual(els['remote-clear-passphrase-btn'].disabled, true);
   assert.strictEqual(els['remote-host-passphrase'].placeholder, 'Saved passphrase will be cleared on Save');
+  els['remote-host-ip'].value = '10.0.0.99';
+  ctx.syncRemoteEditorToDraft();
+  assert.strictEqual(els['remote-clear-passphrase-btn'].classList.contains('hidden'), true);
+  assert.strictEqual(els['remote-host-passphrase'].placeholder, 'Leave empty if key has no passphrase');
+  els['remote-host-ip'].value = '10.0.0.12';
+  ctx.syncRemoteEditorToDraft();
+  vm.runInContext("remoteAuthSelect.triggerChange('password')", ctx);
+  vm.runInContext("remoteAuthSelect.triggerChange('publickey')", ctx);
+  assert.strictEqual(els['remote-clear-passphrase-btn'].disabled, false, 'auth switch resets clear_passphrase');
+
+  ctx.clearRemotePassphrase();
   await ctx.saveRemote();
   assert.strictEqual(lastPut.hosts[1].clear_passphrase, true);
 

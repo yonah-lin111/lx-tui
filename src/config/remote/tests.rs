@@ -370,6 +370,16 @@ fn publickey_auth_validation_roundtrip_and_debug_redaction() {
         "~",
         "~/",
         "~\\   ",
+        "~/.ssh/",
+        "~/.",
+        "~/..",
+        "~/ id_ed25519",
+        "/",
+        "C:\\",
+        "C:/",
+        "/etc/ssh/",
+        "\\\\",
+        "\\\\server\\share",
         "id_ed25519",
         ".ssh/id_ed25519",
         "/tmp/key\nnext",
@@ -383,6 +393,24 @@ fn publickey_auth_validation_roundtrip_and_debug_redaction() {
             "expected error for private_key_path {bad_path:?}"
         );
     }
+
+    // 互斥字段校验：手工编辑 remote.json 残留互斥凭据必须被拒收。
+    let mut mixed_pw = sample_host("mix-1", "10.0.0.11", "root", "pw");
+    mixed_pw.private_key_path = "~/.ssh/id_ed25519".into();
+    assert!(
+        validate_remote_settings(&RemoteSettings {
+            hosts: vec![mixed_pw],
+        })
+        .is_err()
+    );
+    let mut mixed_key = sample_key_host("mix-2", "10.0.0.12", "root", "~/.ssh/id_ed25519", "");
+    mixed_key.password = "stale-pw".into();
+    assert!(
+        validate_remote_settings(&RemoteSettings {
+            hosts: vec![mixed_key],
+        })
+        .is_err()
+    );
 
     let bad_passphrase = RemoteSettings {
         hosts: vec![sample_key_host(
@@ -407,5 +435,7 @@ fn expand_private_key_path_handles_absolute_and_tilde() {
     if let Some(home) = crate::platform::home_dir() {
         let expanded = expand_private_key_path("~/.ssh/id_ed25519").expect("tilde path");
         assert_eq!(expanded, home.join(".ssh/id_ed25519"));
+        let win_tilde = expand_private_key_path(r"~\.ssh\id_ed25519").expect("win tilde path");
+        assert_eq!(win_tilde, home.join(".ssh/id_ed25519"));
     }
 }

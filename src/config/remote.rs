@@ -377,7 +377,7 @@ pub fn is_valid_remote_id(id: &str) -> bool {
 
 /// 校验私钥路径语法（不访问磁盘）：
 /// - 非空、字符数不超过上限、禁控制字符（含 `\0`/`\r`/`\n`）
-/// - 必须为绝对路径或以 `~/` / `~\` 开头（拒绝相对路径或单独的 `~`）
+/// - 必须为绝对路径或以 `~/` / `~\` 开头，且指向文件路径（拒绝目录尾斜杠、`.`/`..`、相对路径或孤立 UNC）
 pub fn validate_private_key_path_syntax(raw: &str) -> Result<(), String> {
     if raw.chars().any(char::is_control) {
         return Err("private_key_path must not contain control characters".into());
@@ -391,41 +391,62 @@ pub fn validate_private_key_path_syntax(raw: &str) -> Result<(), String> {
             "private_key_path exceeds {REMOTE_PRIVATE_KEY_PATH_MAX_CHARS} characters"
         ));
     }
+    if trimmed.ends_with('/') || trimmed.ends_with('\\') {
+        return Err("private_key_path must point to a key file, not a directory".into());
+    }
     if let Some(rest) = trimmed
         .strip_prefix("~/")
         .or_else(|| trimmed.strip_prefix("~\\"))
     {
-        if rest.trim().is_empty() {
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
             return Err("private_key_path must point to a key file".into());
+        }
+        if has_dot_file_segment(rest) {
+            return Err("private_key_path must point to a key file, not a directory".into());
         }
         return Ok(());
     }
-    if is_absolute_key_path(trimmed) {
+    if is_valid_absolute_key_path(trimmed) && !has_dot_file_segment(trimmed) {
         return Ok(());
     }
     Err("private_key_path must be an absolute path or start with ~/".into())
 }
 
-fn is_absolute_key_path(path: &str) -> bool {
-    if Path::new(path).is_absolute() {
-        return true;
-    }
-    let bytes = path.as_bytes();
-    (bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'\\' || bytes[2] == b'/'))
-        || path.starts_with("\\\\")
+fn has_dot_file_segment(path: &str) -> bool {
+    matches!(path.rsplit(['/', '\\']).next(), Some("" | "." | ".."))
 }
 
-/// 将配置中的 `private_key_path` 展开为实际文件系统路径（复用 `crate::platform::expand_tilde_path`）。
+fn is_valid_absolute_key_path(path: &str) -> bool {
+    if let Some(unc_rest) = path.strip_prefix("\\\\") {
+        // UNC 路径至少包含 `\\server\share\file` 三段非空分量。
+        let mut parts = unc_rest.split(['\\', '/']);
+        let server = parts.next().unwrap_or("");
+        let share = parts.next().unwrap_or("");
+        let leaf = parts.next().unwrap_or("");
+        return !server.is_empty() && !share.is_empty() && !leaf.is_empty();
+    }
+    if Path::new(path).is_absolute() {
+        return path.len() > 1;
+    }
+    let bytes = path.as_bytes();
+    bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+/// 将配置中的 `private_key_path` 展开为实际文件系统路径（跨平台支持 `~/` 与 `~\`）。
 pub fn expand_private_key_path(raw: &str) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
-    match crate::platform::expand_tilde_path(trimmed) {
-        Some(Ok(path)) => Ok(path),
-        Some(Err(())) => Err("cannot resolve home directory for private key path".into()),
-        None => Ok(PathBuf::from(trimmed)),
+    if let Some(result) = crate::platform::expand_tilde_path(trimmed) {
+        return result.map_err(|()| "cannot resolve home directory for private key path".into());
     }
+    if let Some(rest) = trimmed.strip_prefix("~\\") {
+        let home = crate::platform::home_dir()
+            .ok_or_else(|| "cannot resolve home directory for private key path".to_string())?;
+        return Ok(home.join(rest.replace('\\', "/")));
+    }
+    Ok(PathBuf::from(trimmed))
 }
 
 /// 校验整份远程主机配置；任何非法字段或重复项返回 `ConfigError::Invalid`。
@@ -480,6 +501,11 @@ pub fn validate_remote_settings(settings: &RemoteSettings) -> Result<(), ConfigE
         }
         match host.auth_type {
             RemoteAuthType::Password => {
+                if !host.private_key_path.is_empty() || !host.passphrase.is_empty() {
+                    return Err(ConfigError::Invalid(format!(
+                        "{label}: private_key_path and passphrase must be empty for password auth"
+                    )));
+                }
                 if host.password.is_empty() {
                     return Err(ConfigError::Invalid(format!(
                         "{label}: password is required"
@@ -501,6 +527,11 @@ pub fn validate_remote_settings(settings: &RemoteSettings) -> Result<(), ConfigE
                 }
             }
             RemoteAuthType::Publickey => {
+                if !host.password.is_empty() {
+                    return Err(ConfigError::Invalid(format!(
+                        "{label}: password must be empty for publickey auth"
+                    )));
+                }
                 validate_private_key_path_syntax(&host.private_key_path)
                     .map_err(|reason| ConfigError::Invalid(format!("{label}: {reason}")))?;
                 if host.passphrase.chars().count() > REMOTE_PASSWORD_MAX_CHARS {

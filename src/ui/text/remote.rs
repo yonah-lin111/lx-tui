@@ -1,5 +1,7 @@
 //! 主区域窗格远程终端（SSH）用户可见英文文案。
 
+use crate::config::remote::{RemoteAuthType, RemoteOs};
+
 /// 右键菜单：打开远程终端选择弹窗。
 pub const MENU_REMOTE_TERMINAL: &str = "Remote terminal";
 /// 右键菜单：重连远程工作区窗格。
@@ -29,8 +31,6 @@ pub const BUTTON_OPEN: &str = " ↵ open ";
 pub const REMOTE_CONNECTED_TAG: &str = "(connected)";
 /// 新建远程工作区弹窗中已在 Active 列表打开的主机标注。
 pub const REMOTE_OPENED_TAG: &str = "(opened)";
-use crate::config::remote::{RemoteAuthType, RemoteOs};
-
 /// 列表次行协议、认证方式与端口展示，如 `Linux · SSH · key · port 22` 或 `SSH · password · port 22`。
 pub fn remote_host_subtitle(os: Option<RemoteOs>, auth_type: RemoteAuthType, port: u16) -> String {
     match os {

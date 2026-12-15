@@ -87,7 +87,12 @@ function ensureRemoteAuthSelect() {
     options: remoteAuthOptions(),
     onChange: (value) => {
       if (remoteEditingIndex < 0 || remoteEditingIndex >= remoteDraft.length) { return; }
-      remoteDraft[remoteEditingIndex].auth_type = normalizeRemoteAuthType(value);
+      const host = remoteDraft[remoteEditingIndex];
+      const nextAuth = normalizeRemoteAuthType(value);
+      if (host.auth_type !== nextAuth) {
+        host.auth_type = nextAuth;
+        host.clear_passphrase = false;
+      }
       resetRemotePasswordReveal();
       renderRemoteHostsList();
       updateRemoteEditorFields();
@@ -130,19 +135,23 @@ function cloneRemoteHosts(hosts) {
 }
 
 function remoteComparableState(hosts) {
-  return JSON.stringify((Array.isArray(hosts) ? hosts : []).map((host) => ({
-    id: host.id || '',
-    name: (host.name || '').trim(),
-    os: normalizeRemoteOs(host.os),
-    ip: (host.ip || '').trim(),
-    username: (host.username || '').trim(),
-    auth_type: normalizeRemoteAuthType(host.auth_type),
-    password: host.password || '',
-    private_key_path: (host.private_key_path || '').trim(),
-    passphrase: host.passphrase || '',
-    clear_passphrase: Boolean(host.clear_passphrase),
-    reset_host_key: Boolean(host.reset_host_key),
-  })));
+  return JSON.stringify((Array.isArray(hosts) ? hosts : []).map((host) => {
+    const authType = normalizeRemoteAuthType(host.auth_type);
+    const isKey = authType === 'publickey';
+    return {
+      id: host.id || '',
+      name: (host.name || '').trim(),
+      os: normalizeRemoteOs(host.os),
+      ip: (host.ip || '').trim(),
+      username: (host.username || '').trim(),
+      auth_type: authType,
+      password: isKey ? '' : (host.password || ''),
+      private_key_path: isKey ? (host.private_key_path || '').trim() : '',
+      passphrase: isKey ? (host.passphrase || '') : '',
+      clear_passphrase: isKey ? Boolean(host.clear_passphrase) : false,
+      reset_host_key: Boolean(host.reset_host_key),
+    };
+  }));
 }
 
 function remoteDirty() {
@@ -356,7 +365,7 @@ function updateRemoteEditorFields() {
       : t('Enter password');
   }
   if (passInput) {
-    if (host.clear_passphrase) {
+    if (host.clear_passphrase && !ipChanged) {
       passInput.placeholder = t('Saved passphrase will be cleared on Save');
     } else if (host.has_passphrase && !ipChanged) {
       passInput.placeholder = t('Leave empty to keep saved passphrase');
@@ -390,15 +399,19 @@ function remoteHostIsDirty(host) {
   if (!host.id) { return true; }
   const saved = remoteSavedConfig.find((item) => item.id === host.id);
   if (!saved) { return true; }
+  const authType = normalizeRemoteAuthType(host.auth_type);
+  const authChanged = authType !== normalizeRemoteAuthType(saved.auth_type);
+  const credChanged = authType === 'publickey'
+    ? (host.private_key_path || '').trim() !== (saved.private_key_path || '').trim()
+      || Boolean(host.passphrase)
+      || Boolean(host.clear_passphrase)
+    : Boolean(host.password);
   return (host.name || '').trim() !== (saved.name || '').trim()
     || normalizeRemoteOs(host.os) !== normalizeRemoteOs(saved.os)
     || (host.ip || '').trim() !== (saved.ip || '').trim()
     || (host.username || '').trim() !== (saved.username || '').trim()
-    || normalizeRemoteAuthType(host.auth_type) !== normalizeRemoteAuthType(saved.auth_type)
-    || Boolean(host.password)
-    || (host.private_key_path || '').trim() !== (saved.private_key_path || '').trim()
-    || Boolean(host.passphrase)
-    || Boolean(host.clear_passphrase)
+    || authChanged
+    || credChanged
     || Boolean(host.reset_host_key);
 }
 
@@ -434,19 +447,21 @@ function renderRemoteHostsList() {
     }
     item.appendChild(domEl('span', 'nav-slash', '◈'));
     item.appendChild(domEl('span', 'nav-name', remoteDisplayTarget(host)));
+    const tags = domEl('span', 'nav-tags');
     const osLabel = remoteOsLabel(host.os);
     if (osLabel) {
-      item.appendChild(domEl('span', 'tag', t(osLabel)));
+      tags.appendChild(domEl('span', 'tag', t(osLabel)));
     }
     const isKeyAuth = normalizeRemoteAuthType(host.auth_type) === 'publickey';
-    item.appendChild(domEl('span', 'tag', isKeyAuth ? t('SSH Key') : t('Password')));
+    tags.appendChild(domEl('span', 'tag', isKeyAuth ? t('SSH Key') : t('Password')));
     if (!isRemoteIpChanged(host)) {
       if (host.host_key_fingerprint && !host.reset_host_key) {
-        item.appendChild(domEl('span', 'tag', t('Host key trusted')));
+        tags.appendChild(domEl('span', 'tag', t('Host key trusted')));
       } else if (host.reset_host_key) {
-        item.appendChild(domEl('span', 'tag', t('Host key reset pending')));
+        tags.appendChild(domEl('span', 'tag', t('Host key reset pending')));
       }
     }
+    item.appendChild(tags);
     item.addEventListener('click', () => selectRemoteHost(idx));
     listEl.appendChild(item);
   });

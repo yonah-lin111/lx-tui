@@ -70,6 +70,8 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 .nav-item .nav-slash { grid-column: 1; grid-row: 1; color: var(--faint); }
 .nav-item .nav-name { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-item .tag { grid-column: 2; grid-row: 2; justify-self: start; font-size: 11px; border: 1px solid var(--border-strong); padding: 1px 6px; color: var(--muted); }
+.nav-item .nav-tags { grid-column: 2; grid-row: 2; display: flex; flex-wrap: wrap; gap: 4px; justify-self: start; }
+.nav-item .nav-tags .tag { grid-column: auto; grid-row: auto; }
 .nav-item.new { margin-top: 8px; flex-shrink: 0; border-top: 1px solid var(--border); padding-top: 10px; }
 .nav-item.dirty::after { content: ''; grid-column: 3; grid-row: 1; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); justify-self: end; }
 .editor-card { display: flex; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid var(--border); background: var(--panel); padding: 12px; }

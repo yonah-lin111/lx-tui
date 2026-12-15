@@ -540,44 +540,93 @@ async fn prepare_auth(auth: &RemoteAuth) -> Result<PreparedAuth, RemoteConnectEr
     }
 }
 
+/// 私钥文件读取大小上限（1 MiB），防止误配超大文件或设备导致 OOM/阻塞。
+const MAX_PRIVATE_KEY_BYTES: u64 = 1024 * 1024;
+
 /// 同步读取并解码本机私钥文件（供 `spawn_blocking` 与单元测试调用）。
 pub(crate) fn load_private_key_blocking(
     raw_path: &str,
     passphrase: Option<&str>,
 ) -> Result<Arc<PrivateKey>, RemoteConnectError> {
-    let expanded = crate::config::remote::expand_private_key_path(raw_path)
+    use std::io::Read as _;
+
+    let trimmed = raw_path.trim();
+    let expanded = crate::config::remote::expand_private_key_path(trimmed)
         .map_err(RemoteConnectError::PrivateKeyInvalid)?;
-    let content = match std::fs::read_to_string(&expanded) {
-        Ok(text) => text,
+    let meta = match std::fs::metadata(&expanded) {
+        Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Err(RemoteConnectError::PrivateKeyNotFound(raw_path.to_string()));
+            return Err(RemoteConnectError::PrivateKeyNotFound(trimmed.to_string()));
         }
         Err(error) => {
             return Err(RemoteConnectError::PrivateKeyInvalid(error.to_string()));
         }
     };
+    if meta.is_dir() {
+        return Err(RemoteConnectError::PrivateKeyInvalid(
+            "path is a directory".into(),
+        ));
+    }
+    if !meta.is_file() {
+        return Err(RemoteConnectError::PrivateKeyInvalid(
+            "path is not a regular file".into(),
+        ));
+    }
+    if meta.len() > MAX_PRIVATE_KEY_BYTES {
+        return Err(RemoteConnectError::PrivateKeyInvalid(
+            "private key file is too large".into(),
+        ));
+    }
+    let file = match std::fs::File::open(&expanded) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(RemoteConnectError::PrivateKeyNotFound(trimmed.to_string()));
+        }
+        Err(error) => {
+            return Err(RemoteConnectError::PrivateKeyInvalid(error.to_string()));
+        }
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_PRIVATE_KEY_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| RemoteConnectError::PrivateKeyInvalid(error.to_string()))?;
+    if bytes.len() as u64 > MAX_PRIVATE_KEY_BYTES {
+        return Err(RemoteConnectError::PrivateKeyInvalid(
+            "private key file is too large".into(),
+        ));
+    }
+    let content = String::from_utf8(bytes).map_err(|_| {
+        RemoteConnectError::PrivateKeyInvalid("private key is not valid UTF-8".into())
+    })?;
+    if content.trim().is_empty() {
+        return Err(RemoteConnectError::PrivateKeyInvalid(
+            "private key file is empty".into(),
+        ));
+    }
     let secret = russh::keys::decode_secret_key(&content, passphrase)
-        .map_err(|error| map_key_decode_error(error, passphrase.is_some()))?;
+        .map_err(|error| map_key_decode_error(&content, error, passphrase.is_some()))?;
     Ok(Arc::new(secret))
 }
 
-fn map_key_decode_error(error: russh::keys::Error, had_passphrase: bool) -> RemoteConnectError {
-    match error {
-        russh::keys::Error::KeyIsEncrypted => RemoteConnectError::PrivateKeyPassphraseRequired,
-        other => {
-            let message = other.to_string();
-            let lower = message.to_ascii_lowercase();
-            if lower.contains("decrypt")
-                || lower.contains("passphrase")
-                || lower.contains("encrypted")
-                || (had_passphrase && lower.contains("cryptographic"))
-            {
-                RemoteConnectError::PrivateKeyPassphraseRequired
-            } else {
-                RemoteConnectError::PrivateKeyInvalid(message)
-            }
-        }
+fn map_key_decode_error(
+    content: &str,
+    error: russh::keys::Error,
+    had_passphrase: bool,
+) -> RemoteConnectError {
+    if matches!(error, russh::keys::Error::KeyIsEncrypted) {
+        return RemoteConnectError::PrivateKeyPassphraseRequired;
     }
+    // 传入口令但解码失败时，用无口令探测确认文件本身是否为合法加密私钥：
+    // 精确覆盖 OpenSSH (SshKey::Crypto) 与 PKCS#5 (Unpad) 错口令，且不误判损坏私钥。
+    if had_passphrase
+        && matches!(
+            russh::keys::decode_secret_key(content, None),
+            Err(russh::keys::Error::KeyIsEncrypted)
+        )
+    {
+        return RemoteConnectError::PrivateKeyPassphraseRequired;
+    }
+    RemoteConnectError::PrivateKeyInvalid(error.to_string())
 }
 
 /// 使用已解码的本机私钥执行 `publickey` 认证；RSA 私钥自动协商服务端最佳 SHA-2 算法。
@@ -590,7 +639,7 @@ async fn authenticate_with_publickey(
         handle
             .best_supported_rsa_hash()
             .await
-            .map_err(map_auth_error)?
+            .map_err(classify_connect_error)?
             .flatten()
     } else {
         None

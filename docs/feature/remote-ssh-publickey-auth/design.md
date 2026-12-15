@@ -58,8 +58,10 @@
 | `src/settings/service/tests/remote.rs` | 修改 | 覆盖 `publickey` 增改查、脱敏不泄漏 `passphrase`、留空继承、`clear_passphrase`、切模式清残留、改 IP 保留路径但清 `passphrase` 与 TOFU、非法路径/非法 `auth_type` 返回 400 |
 | `assets/web.html` | 修改 | `#remote-host-editor` 增加 `Auth method` 下拉、Password 条件块、SSH Key 条件块（`Private key path`、`Passphrase` + 显隐按钮 + `Clear passphrase` 按钮） |
 | `assets/settings_remote.js` | 修改 | 接入 `remoteAuthSelect`、条件显隐、Passphrase 明文切换与清除、脏检测、列表认证 tag、`saveRemote` 载荷构造 |
-| `assets/settings.css` | 修改 | 为 passphrase 操作行/提示提供最小样式（严格复用 `:root` 变量） |
+| `assets/settings.css` | 修改 | 新增 `.nav-item .nav-tags` 多标签换行布局与 `.remote-passphrase-bar` 样式（严格复用 `:root` 变量） |
 | `assets/i18n_dict.js` | 修改 | 补充 Remote 新增英文文案的简体中文映射 |
+| `tests/web_assets/remote.rs` | 修改 | 更新 6 输入框与新增 DOM ID 断言，新增 `publickey`、`.nav-tags`、切换脏态与 `clear_passphrase` 边界 Node.js 往返测试 |
+| `tests/remote_windows_live.rs` | 修改 | 适配 `RemoteAuth::from_host` 并新增 `windows_remote_publickey_auth_live` 实机公钥认证 + TOFU + `scan_remote_dir` 联调测试 |
 | `src/app/overlay/remote_connect.rs` | 修改 | `RemoteHostRow` 增加 `auth_type: RemoteAuthType`，`filtered_indices` 支持按 `key` / `publickey` / `password` 过滤 |
 | `src/app/overlay/new_workspace.rs` | 修改 | `NewWorkspaceRemoteRow` 增加 `auth_type: RemoteAuthType`，`filtered_remote_indices` 同步支持认证关键字过滤 |
 | `src/ui/text/remote.rs` | 修改 | 新增 `remote_host_subtitle(os, auth_type, port)` 统一拼装两处弹窗次行文案 |
@@ -282,6 +284,21 @@ pub enum RemoteAuth {
     },
 }
 
+impl RemoteAuth {
+    /// 由持久化的主机配置构造运行时认证载荷。
+    pub fn from_host(host: &crate::config::remote::RemoteHostConfig) -> Self {
+        match host.auth_type {
+            crate::config::remote::RemoteAuthType::Password => {
+                Self::Password(host.password.clone())
+            }
+            crate::config::remote::RemoteAuthType::Publickey => Self::PublicKey {
+                private_key_path: host.private_key_path.clone(),
+                passphrase: (!host.passphrase.is_empty()).then(|| host.passphrase.clone()),
+            },
+        }
+    }
+}
+
 impl fmt::Debug for RemoteAuth {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -353,9 +370,9 @@ impl RemoteConnectError {
      1. `prepare_auth(auth: &RemoteAuth)`（`async`）：
         - `RemoteAuth::Password(pw)` → `PreparedAuth::Password(pw.clone())`
         - `RemoteAuth::PublicKey { private_key_path, passphrase }` →
-          1. 调用 `crate::config::remote::expand_private_key_path(private_key_path)` 展开 `~`；
-          2. 在 `tokio::task::spawn_blocking` 中检查文件读取并调用 `russh::keys::load_secret_key(&expanded, passphrase.as_deref())`；
-          3. 精确映射错误（见下方 `load_private_key_blocking`）。
+          1. 调用 `crate::config::remote::expand_private_key_path(private_key_path)` 展开 `~/` 与 `~\`；
+          2. 在 `tokio::task::spawn_blocking` 中先做 `metadata` 校验（普通文件 + 1 MiB 上限），通过 `File::open` + `Read::take` 读取后调用 `russh::keys::decode_secret_key(&content, passphrase.as_deref())`；
+          3. 精确映射错误（见下方 `load_private_key_blocking` / `map_key_decode_error`）。
      2. 建立 TCP + `connect_stream` + TOFU 校验。
      3. 认证阶段分发：
         - `PreparedAuth::Password(pw)` → `authenticate_with_password_fallback(&mut handle, &target.username, &pw).await`
@@ -387,20 +404,23 @@ fn load_private_key_blocking(
     Ok(Arc::new(secret))
 }
 
-fn map_key_decode_error(error: russh::keys::Error) -> RemoteConnectError {
-    match error {
-        russh::keys::Error::KeyIsEncrypted => RemoteConnectError::PrivateKeyPassphraseRequired,
-        // ssh_key 在口令错误时通常返回 ssh_key::Error::Decrypt / KeyIsCorrupt / 错误文案包含 decrypt/passphrase
-        other => {
-            let msg = other.to_string();
-            let lower = msg.to_ascii_lowercase();
-            if lower.contains("decrypt") || lower.contains("passphrase") || lower.contains("encrypted") {
-                RemoteConnectError::PrivateKeyPassphraseRequired
-            } else {
-                RemoteConnectError::PrivateKeyInvalid(msg)
-            }
-        }
+fn map_key_decode_error(
+    content: &str,
+    error: russh::keys::Error,
+    had_passphrase: bool,
+) -> RemoteConnectError {
+    if matches!(error, russh::keys::Error::KeyIsEncrypted) {
+        return RemoteConnectError::PrivateKeyPassphraseRequired;
     }
+    if had_passphrase
+        && matches!(
+            russh::keys::decode_secret_key(content, None),
+            Err(russh::keys::Error::KeyIsEncrypted)
+        )
+    {
+        return RemoteConnectError::PrivateKeyPassphraseRequired;
+    }
+    RemoteConnectError::PrivateKeyInvalid(error.to_string())
 }
 
 async fn authenticate_with_publickey(
@@ -408,11 +428,11 @@ async fn authenticate_with_publickey(
     username: &str,
     key: Arc<russh::keys::PrivateKey>,
 ) -> Result<(), RemoteConnectError> {
-    let hash_alg = if key.algorithm().is_rsa() {
+    let hash_alg = if matches!(key.algorithm(), russh::keys::Algorithm::Rsa { .. }) {
         handle
             .best_supported_rsa_hash()
             .await
-            .map_err(map_auth_error)?
+            .map_err(classify_connect_error)?
             .flatten()
     } else {
         None
@@ -430,22 +450,13 @@ async fn authenticate_with_publickey(
 }
 ```
 
-> **实现注意**：编码前在 `russh 0.63` 实际类型中核实 `PrivateKeyWithHashAlg` 的导出路径（`russh::keys::PrivateKeyWithHashAlg` 或 `russh::keys::key::PrivateKeyWithHashAlg`）及 `key.algorithm().is_rsa()` 方法名（若无 `is_rsa()`，则对所有密钥调用 `best_supported_rsa_hash().await` 或匹配 `russh::keys::Algorithm::Rsa { .. }`）。注意：即使对非 RSA 密钥传入 `hash_alg = None` 是规范做法，只在 RSA 密钥时协商 `rsa-sha2-512` / `rsa-sha2-256`。
-
 ### 4.4 `start_remote_connect` 构造目标（`src/event/remote.rs:333-341`）
 
 ```rust
-let auth = match host.auth_type {
-    RemoteAuthType::Password => RemoteAuth::Password(host.password.clone()),
-    RemoteAuthType::Publickey => RemoteAuth::PublicKey {
-        private_key_path: host.private_key_path.clone(),
-        passphrase: (!host.passphrase.is_empty()).then(|| host.passphrase.clone()),
-    },
-};
 let target = RemoteConnectTarget {
     addr,
     username: host.username.clone(),
-    auth,
+    auth: crate::remote::RemoteAuth::from_host(&host),
     expected_fingerprint: host.host_key_fingerprint.clone(),
     os: host.os,
     cols,
@@ -681,4 +692,5 @@ pub fn remote_host_subtitle(
 4. `cargo test settings::service::tests::remote` & `cargo test settings::service::tests::page`（API 合并矩阵、脱敏与前端资源断言）
 5. `cargo test ui::overlay::remote_connect` & `cargo test ui::overlay::new_workspace` & `cargo test app::overlay::new_workspace`（TUI 弹窗次行渲染与搜索过滤）
 6. `cargo fmt --check` & `cargo clippy --all-targets -- -D warnings`
-7. 涉及交互与外观的改动（Web 设置页表单与 TUI 弹窗）由用户运行 `cargo run` 实际确认。
+7. 实机 Windows 公钥联调：`cargo test --test remote_windows_live windows_remote_publickey_auth_live -- --ignored --nocapture`（已对 `lab-windows` `192.168.210.27` 实测通过）
+8. 涉及交互与外观的改动（Web 设置页表单与 TUI 弹窗）由用户运行 `cargo run` 实际确认。

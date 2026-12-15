@@ -55,14 +55,15 @@
 - [x] **T2.3 更新事件层连接目标构造**
   - 文件：`src/event/remote.rs`
   - 变更点：
-    - `start_remote_connect`（L333-341）根据 `host.auth_type` 构造 `RemoteAuth::Password` 或 `RemoteAuth::PublicKey`。
+    - `start_remote_connect`（L333-341）调用 `RemoteAuth::from_host(&host)` 构造认证载荷。
 
-- [x] **T2.4 补充 SSH 客户端单元测试**
-  - 文件：`src/remote/tests.rs`（以及同步适配 `tests/remote_windows_live.rs`、`tests/remote_windows_prompt_live.rs` 中的 `RemoteConnectTarget` 构造）
+- [x] **T2.4 补充 SSH 客户端单元测试与实机公钥联调测试**
+  - 文件：`src/remote/tests.rs`、`tests/remote_windows_live.rs`、`tests/remote_windows_prompt_live.rs`
   - 新增测试用例：
     - `RemoteConnectTarget` 在 `Password` 与 `PublicKey` 两种模式下 `Debug` 均脱敏。
-    - `load_private_key_blocking` 测试：缺失文件返回 `PrivateKeyNotFound`、损坏内容返回 `PrivateKeyInvalid`、加密私钥不传口令/传错口令返回 `PrivateKeyPassphraseRequired`、无口令与正确口令私钥成功解析。
+    - `load_private_key_blocking` 测试：缺失文件返回 `PrivateKeyNotFound`、目录/空文件/损坏内容返回 `PrivateKeyInvalid`、加密私钥不传口令/传错口令返回 `PrivateKeyPassphraseRequired`、无口令与正确口令私钥成功解析。
     - `RemoteConnectError::short_reason()` 覆盖全部新增变体。
+    - `tests/remote_windows_live.rs` 新增 `windows_remote_publickey_auth_live` 实机联调测试（已通过 `lab-windows` 实测）。
   - 验证命令：`cargo test remote::`
 
 ---
@@ -151,13 +152,15 @@
   - `cargo clippy --all-targets -- -D warnings`
 - [x] **T6.2 受影响模块回归测试**
   - `cargo test --test web_assets`
-  - `cargo test config::remote`
-  - `cargo test remote::`
-  - `cargo test settings::service::tests::remote`
-  - `cargo test settings::service::tests::page`
-  - `cargo test ui::overlay::remote_connect`
-  - `cargo test ui::overlay::new_workspace`
-  - `cargo test event::remote`
+  - `cargo test --lib config::remote`
+  - `cargo test --lib remote::`
+  - `cargo test --lib settings::service::tests::remote`
+  - `cargo test --lib settings::service::tests::page`
+  - `cargo test --lib overlay::remote_connect`
+  - `cargo test --lib overlay::new_workspace`
+  - `cargo test --lib event::remote`
+  - `cargo test --test remote_windows_live windows_remote_publickey_auth_live -- --ignored --nocapture`
+- [x] **T6.4 Review 问题修复与回归验证**（见 `docs/feature/remote-ssh-publickey-auth/review.md`，全部 P1 8 项与 P2 4 项已修复）
 - [ ] **T6.3 人工端到端验收（由用户运行 `cargo run` 确认）**
   - Web 设置页新增无口令 / 带口令 SSH Key 主机并保存，验证列表标签、切换认证方式、清除口令与改 IP 行为。
   - TUI 中通过 `Remote terminal` / `New workspace -> Remote` 确认次行 `key` 标注，实际连接一台开启公钥认证的远端主机验证连接与错误 Toast。

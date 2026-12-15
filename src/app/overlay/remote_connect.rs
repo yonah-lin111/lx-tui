@@ -122,7 +122,7 @@ impl RemoteConnectDialog {
         true
     }
 
-    /// 按搜索词大小写不敏感子串过滤主机（匹配 `display_target`、`username@ip`、`ip`、`username`、OS 与端口）。
+    /// 按搜索词大小写不敏感子串过滤主机（匹配 `display_target`、`username@ip`、`ip`、`username`、OS、认证方式与端口）。
     pub fn filtered_indices(&self) -> Vec<usize> {
         let needle = self.query.text().trim().to_lowercase();
         if needle.is_empty() {
