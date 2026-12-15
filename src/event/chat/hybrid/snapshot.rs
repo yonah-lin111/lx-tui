@@ -97,7 +97,7 @@ pub(crate) fn external_reference_blocks(
     blocks
 }
 
-/// 生成当前会话已知外部 ACP 实例的精简英文 `<external_agents>` 上下文摘要。
+/// 生成当前会话已知外部 ACP 实例的精简英文 `<external_agents>` 上下文摘要（额外保留最近 1 条 `cancelled` 终态）。
 pub(crate) fn known_external_lines(
     streams: &ChatStreams,
     database: Option<&Database>,
@@ -105,48 +105,69 @@ pub(crate) fn known_external_lines(
     session_id: &str,
 ) -> Option<String> {
     let mut entries = Vec::new();
+    let mut cancelled_candidates: Vec<(bool, ExternalSnapshotRow)> = Vec::new();
     let mut seen_ids = HashSet::new();
 
     for handle in streams.hybrid.runs.values() {
-        if handle.parent_session != session_id || handle.status == ExternalAgentStatus::Cancelled {
+        if handle.parent_session != session_id {
             continue;
         }
         seen_ids.insert(handle.agent_id.clone());
-        entries.push(ExternalSnapshotRow {
+        let row = ExternalSnapshotRow {
             agent_id: handle.agent_id.clone(),
             provider: handle.provider.clone(),
             status: handle.status.as_str().to_string(),
             cwd: handle.cwd.clone(),
             title: handle.title.clone(),
             created_at_ms: handle.started_at_ms,
-        });
+        };
+        if handle.status == ExternalAgentStatus::Cancelled {
+            let user_stopped = streams.hybrid.user_stopped.contains(&handle.agent_id);
+            cancelled_candidates.push((user_stopped, row));
+        } else {
+            entries.push(row);
+        }
     }
 
     if let (Some(db), Some(ws)) = (database, workspace)
         && let Ok(records) = db.list_external_runs(ws, session_id)
     {
         for record in records {
-            if seen_ids.contains(&record.agent_id)
-                || ExternalAgentStatus::parse(&record.status)
-                    == Some(ExternalAgentStatus::Cancelled)
-            {
+            if seen_ids.contains(&record.agent_id) {
                 continue;
             }
             seen_ids.insert(record.agent_id.clone());
-            let status = if streams.hybrid.user_stopped.contains(&record.agent_id) {
+            let is_cancelled =
+                ExternalAgentStatus::parse(&record.status) == Some(ExternalAgentStatus::Cancelled);
+            let user_stopped = streams.hybrid.user_stopped.contains(&record.agent_id);
+            let status = if is_cancelled {
+                "cancelled".to_string()
+            } else if user_stopped {
                 "stopped".to_string()
             } else {
                 super::wait::normalized_db_fallback_status(streams, &record)
             };
-            entries.push(ExternalSnapshotRow {
+            let row = ExternalSnapshotRow {
                 agent_id: record.agent_id,
                 provider: record.provider,
                 status,
                 cwd: record.cwd,
                 title: record.title,
                 created_at_ms: record.created_at_ms,
-            });
+            };
+            if is_cancelled {
+                cancelled_candidates.push((user_stopped, row));
+            } else {
+                entries.push(row);
+            }
         }
+    }
+
+    if let Some((_, latest_cancelled)) = cancelled_candidates
+        .into_iter()
+        .max_by_key(|(user_stopped, row)| (*user_stopped, row.created_at_ms))
+    {
+        entries.push(latest_cancelled);
     }
 
     if entries.is_empty() {
@@ -166,20 +187,33 @@ pub(crate) fn known_external_lines(
 
     for entry in entries.into_iter().take(MAX_SNAPSHOT_EXTERNALS) {
         let title = first_line(&entry.title);
+        let is_cancelled =
+            ExternalAgentStatus::parse(&entry.status) == Some(ExternalAgentStatus::Cancelled);
         let stopped_part = if streams.hybrid.user_stopped.contains(&entry.agent_id) {
             " stopped_by_user=true"
         } else {
             ""
         };
+        let note_part = if is_cancelled {
+            " note=\"closed; do not resume or send input unless the user asks\""
+        } else {
+            ""
+        };
         let line = if title.is_empty() {
             format!(
-                "- id={} provider={} status={}{} cwd={}",
-                entry.agent_id, entry.provider, entry.status, stopped_part, entry.cwd
+                "- id={} provider={} status={}{}{} cwd={}",
+                entry.agent_id, entry.provider, entry.status, stopped_part, note_part, entry.cwd
             )
         } else {
             format!(
-                "- id={} provider={} status={}{} cwd={} · {}",
-                entry.agent_id, entry.provider, entry.status, stopped_part, entry.cwd, title
+                "- id={} provider={} status={}{}{} cwd={} · {}",
+                entry.agent_id,
+                entry.provider,
+                entry.status,
+                stopped_part,
+                note_part,
+                entry.cwd,
+                title
             )
         };
         let extra = line.len() + 1;

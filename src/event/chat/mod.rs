@@ -20,6 +20,7 @@ pub(crate) mod hybrid;
 pub mod mcp;
 pub(crate) mod openclaw;
 pub(crate) mod preview;
+pub(crate) mod preview_snapshot;
 mod process_events;
 mod process_page;
 pub mod recap;

@@ -63,8 +63,55 @@ pub(super) fn start_stream(
         session_key_hint.as_deref(),
         Some(key.session.as_str()),
     );
-    // 冻结模型快照：从窗格当前消息流状态读取该轮的选择（发送时冻结语义：Committing 已把
-    // 模型写入 DB；流启动时按 `effective_selection` 重解析，补上默认 variant 后再冻结）。
+    // 冻结模型快照并在组装摘要前执行 Preview 绕过作废，确保同轮 `<turn_context>` 即反映 `status=cancelled`。
+    let (frozen, bypass_cancel) = {
+        let Some(pane) = state.pane_anywhere(key.pane) else {
+            return false;
+        };
+        let Some(selection) = pane.lx.chat.effective_selection(&state.models) else {
+            // 无有效模型：直接按失败收尾。
+            fail_turn(sender, key, "no model available");
+            return true;
+        };
+        let Some(frozen) = crate::app::state::FrozenModel::resolve(&state.models, &selection)
+        else {
+            fail_turn(sender, key, "model configuration invalid");
+            return true;
+        };
+        let synthetic_report = subagent::snapshot::is_synthetic_report_turn(&pane.lx.chat.messages);
+        let bypass_cancel = if !synthetic_report
+            && let Some(sid) = pane.lx.chat.session_id.as_deref()
+            && let Some(msg_id) = pane
+                .lx
+                .chat
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.role == "user" && !m.is_user_shell())
+                .map(|m| m.id.clone())
+        {
+            Some((sid.to_string(), msg_id))
+        } else {
+            None
+        };
+        (frozen, bypass_cancel)
+    };
+    if let Some((sid, msg_id)) = bypass_cancel {
+        if let Some(db) = persistence.database() {
+            let _ = db.cancel_pending_previews_by_message(&sid, &msg_id);
+        }
+        for pane_id in state.all_pane_ids() {
+            if let Some(target_pane) = state.pane_mut_anywhere(pane_id)
+                && target_pane.effective_lx_session_id() == Some(sid.as_str())
+            {
+                for round in &mut target_pane.lx.preview.rounds {
+                    if round.status == crate::db::preview::PreviewStatus::Pending {
+                        round.mark_cancelled();
+                    }
+                }
+            }
+        }
+    }
     let (
         frozen,
         assembled,
@@ -78,16 +125,6 @@ pub(super) fn start_stream(
     ) = {
         let Some(pane) = state.pane_anywhere(key.pane) else {
             return false;
-        };
-        let Some(selection) = pane.lx.chat.effective_selection(&state.models) else {
-            // 无有效模型：直接按失败收尾。
-            fail_turn(sender, key, "no model available");
-            return true;
-        };
-        let Some(frozen) = crate::app::state::FrozenModel::resolve(&state.models, &selection)
-        else {
-            fail_turn(sender, key, "model configuration invalid");
-            return true;
         };
         // 上下文：从窗格内存中的完整轮次装配（DB 历史与内存一致；partial 排除）。
         // 本轮的 compact 摘要与环境快照在这里冻结：本轮所有采样复用同一份。
@@ -123,23 +160,6 @@ pub(super) fn start_stream(
             timeline::latest_user_draft_and_attachments(&pane.lx.chat.messages);
         // 合成汇报轮的草稿是注入的报告文本，不是用户输入：跳过 `@` 引用块提取。
         let synthetic_report = subagent::snapshot::is_synthetic_report_turn(&pane.lx.chat.messages);
-        // 普通用户消息跳过挂起 Preview 开启新轮次时，自动将挂起 Preview 作废并绑定该消息 ID，
-        // 供后续 `/rewind` 撤回此消息时精确恢复回 `pending` 重新作答。
-        let bypass_cancel = if !synthetic_report
-            && let Some(sid) = pane.lx.chat.session_id.as_deref()
-            && let Some(msg_id) = pane
-                .lx
-                .chat
-                .messages
-                .iter()
-                .rev()
-                .find(|m| m.role == "user" && !m.is_user_shell())
-                .map(|m| m.id.clone())
-        {
-            Some((sid.to_string(), msg_id))
-        } else {
-            None
-        };
         let mut skill_blocks = if synthetic_report {
             Vec::new()
         } else {
@@ -274,6 +294,11 @@ pub(super) fn start_stream(
         {
             append_summary(&mut summary, &ext_summary);
         }
+        if let Some(preview_summary) =
+            super::preview_snapshot::known_preview_lines(persistence.database(), &key.session)
+        {
+            append_summary(&mut summary, &preview_summary);
+        }
         let db_messages = timeline::chat_part_views_to_db(&pane.lx.chat.messages);
         let hook_db_ws = config_root.as_deref().or(workspace_root.as_deref());
         let hook_contexts = hook_db_ws
@@ -331,22 +356,6 @@ pub(super) fn start_stream(
             tool_decls.retain(|decl| decl.name != crate::chat::tools::preview::PREVIEW_TOOL);
         }
         assembled.request.tools = std::sync::Arc::new(tool_decls);
-        if let Some((sid, msg_id)) = bypass_cancel {
-            if let Some(db) = persistence.database() {
-                let _ = db.cancel_pending_previews_by_message(&sid, &msg_id);
-            }
-            for pane_id in state.all_pane_ids() {
-                if let Some(target_pane) = state.pane_mut_anywhere(pane_id)
-                    && target_pane.effective_lx_session_id() == Some(sid.as_str())
-                {
-                    for round in &mut target_pane.lx.preview.rounds {
-                        if round.status == crate::db::preview::PreviewStatus::Pending {
-                            round.mark_cancelled();
-                        }
-                    }
-                }
-            }
-        }
         let policy = state.models.settings.prompt_cache_policy(
             &frozen.provider,
             &frozen.model,

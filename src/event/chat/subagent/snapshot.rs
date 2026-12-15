@@ -37,7 +37,7 @@ struct SnapshotEntry {
 }
 
 /// 生成当前根会话树下已知子 agent 的结构化环境摘要（含 running / idle / interrupted /
-/// completed，排除 cancelled）。无 DB 时回退到内存句柄（单测路径）。
+/// completed，额外保留最近 1 条 `cancelled` 终态，优先用户主动停止）。无 DB 时回退到内存句柄（单测路径）。
 pub(crate) fn known_subagent_lines(
     streams: &ChatStreams,
     database: Option<&Database>,
@@ -45,35 +45,39 @@ pub(crate) fn known_subagent_lines(
     parent_session: &str,
 ) -> Vec<String> {
     let mut entries = Vec::new();
+    let mut cancelled_candidates: Vec<(bool, SnapshotEntry)> = Vec::new();
     let mut known_ids = std::collections::HashSet::new();
     if let (Some(database), Some(workspace)) = (database, workspace) {
         let tree = runner::load_subagent_tree(database, workspace, parent_session);
         let queues = runner::tree_queue_states(database, workspace, &tree);
         for record in &tree.records {
             let status = projected_agent_status(streams, record, queues.get(&record.agent_id));
-            if AgentStatus::parse(&status) == Some(AgentStatus::Cancelled) {
-                continue;
-            }
             known_ids.insert(record.agent_id.clone());
-            entries.push(SnapshotEntry {
+            let entry = SnapshotEntry {
                 agent_path: record.agent_path.clone(),
                 agent_id: record.agent_id.clone(),
                 nickname: display_nickname(record.nickname.as_deref()),
                 role: record.role.as_str().to_string(),
-                status,
+                status: status.clone(),
                 title: record.title.clone(),
-                created_at_ms: record.created_at_ms,
-            });
+                created_at_ms: record.completed_at_ms.unwrap_or(record.created_at_ms),
+            };
+            if AgentStatus::parse(&status) == Some(AgentStatus::Cancelled) {
+                let user_stopped = streams.user_stopped.contains(&record.agent_id);
+                cancelled_candidates.push((user_stopped, entry));
+            } else {
+                entries.push(entry);
+            }
         }
     }
     for handle in streams.subagents.values() {
         if handle.parent.session != parent_session && handle.root_session != parent_session {
             continue;
         }
-        if known_ids.contains(&handle.agent_id) || handle.status == STATUS_CANCELLED {
+        if known_ids.contains(&handle.agent_id) {
             continue;
         }
-        entries.push(SnapshotEntry {
+        let entry = SnapshotEntry {
             agent_path: handle.agent_path.clone(),
             agent_id: handle.agent_id.clone(),
             nickname: display_nickname(handle.nickname.as_deref()),
@@ -85,7 +89,19 @@ pub(crate) fn known_subagent_lines(
                 handle.title.clone()
             },
             created_at_ms: handle.started_at_ms,
-        });
+        };
+        if handle.status == STATUS_CANCELLED {
+            let user_stopped = streams.user_stopped.contains(&handle.agent_id);
+            cancelled_candidates.push((user_stopped, entry));
+        } else {
+            entries.push(entry);
+        }
+    }
+    if let Some((_, latest_cancelled)) = cancelled_candidates
+        .into_iter()
+        .max_by_key(|(user_stopped, entry)| (*user_stopped, entry.created_at_ms))
+    {
+        entries.push(latest_cancelled);
     }
     if entries.is_empty() {
         return Vec::new();
@@ -102,15 +118,39 @@ pub(crate) fn known_subagent_lines(
     let mut lines = vec![header.to_string()];
     for entry in entries.into_iter().take(MAX_SNAPSHOT_SUBAGENTS) {
         let title = first_line(&entry.title);
+        let is_cancelled = AgentStatus::parse(&entry.status) == Some(AgentStatus::Cancelled);
+        let stopped_part = if is_cancelled && streams.user_stopped.contains(&entry.agent_id) {
+            " stopped_by_user=true"
+        } else {
+            ""
+        };
+        let note_part = if is_cancelled {
+            " note=\"closed; do not resume or send input unless the user asks\""
+        } else {
+            ""
+        };
         let line = if title.is_empty() {
             format!(
-                "- path={} id={} nickname={} role={} status={}",
-                entry.agent_path, entry.agent_id, entry.nickname, entry.role, entry.status
+                "- path={} id={} nickname={} role={} status={}{}{}",
+                entry.agent_path,
+                entry.agent_id,
+                entry.nickname,
+                entry.role,
+                entry.status,
+                stopped_part,
+                note_part
             )
         } else {
             format!(
-                "- path={} id={} nickname={} role={} status={} · {}",
-                entry.agent_path, entry.agent_id, entry.nickname, entry.role, entry.status, title
+                "- path={} id={} nickname={} role={} status={}{}{} · {}",
+                entry.agent_path,
+                entry.agent_id,
+                entry.nickname,
+                entry.role,
+                entry.status,
+                stopped_part,
+                note_part,
+                title
             )
         };
         let extra = line.len() + 1;

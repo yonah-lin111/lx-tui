@@ -195,4 +195,33 @@ mod tests {
         assert_eq!(prev_rt, None);
         assert!(build_turn_context_delta(prev_env.as_deref(), Some(env), None, None).is_none());
     }
+
+    #[test]
+    fn preview_and_subagent_runtime_delta_emits_only_on_change_with_latest_snapshot() {
+        let env = "<environment_context><cwd>/w</cwd></environment_context>";
+        let rt_pending = "<previews>\n- round=1 format=grill_me status=pending note=\"awaiting user submission\"\n</previews>";
+        let t1 = build_turn_context_delta(None, Some(env), None, Some(rt_pending)).expect("t1");
+        let (p_env, p_rt) = latest_turn_context_baseline([t1.as_str()]);
+        // Unchanged state produces no delta.
+        assert!(
+            build_turn_context_delta(
+                p_env.as_deref(),
+                Some(env),
+                p_rt.as_deref(),
+                Some(rt_pending)
+            )
+            .is_none()
+        );
+        // State transition to cancelled emits one updated snapshot replacing old state.
+        let rt_cancelled = "<previews>\n- round=1 format=grill_me status=cancelled note=\"cancelled; do not wait for submission\"\n</previews>";
+        let t2 = build_turn_context_delta(
+            p_env.as_deref(),
+            Some(env),
+            p_rt.as_deref(),
+            Some(rt_cancelled),
+        )
+        .expect("t2");
+        assert!(t2.contains("status=cancelled"));
+        assert!(!t2.contains("status=pending"));
+    }
 }
