@@ -387,3 +387,56 @@ fn merge_provider_models_preserves_embedded_pricing_when_incoming_has_none() {
         "stale cache without pricing must not wipe embedded pricing"
     );
 }
+
+#[test]
+fn merge_provider_models_overwrites_stale_variants_with_incoming() {
+    let mut base = BTreeMap::new();
+    let mut old = model_with_limit("gemini-4-neon", Some(ModelTransport::Google));
+    old.variants = BTreeMap::from([("low".into(), serde_json::json!({"thinkingLevel": "low"}))]);
+    old.variant = Some("obsolete".into());
+    base.insert("gemini-4-neon".into(), old);
+
+    let mut incoming_model = model_with_limit("gemini-4-neon", None);
+    incoming_model.variants = BTreeMap::from([
+        ("low".into(), serde_json::json!({"thinkingLevel": "low"})),
+        (
+            "xhigh".into(),
+            serde_json::json!({"includeThoughts": true, "thinkingLevel": "xhigh"}),
+        ),
+    ]);
+    incoming_model.variant = Some("xhigh".into());
+
+    merge_provider_models(
+        &mut base,
+        BTreeMap::from([("gemini-4-neon".into(), incoming_model)]),
+        false,
+    );
+    let merged = &base["gemini-4-neon"];
+    assert_eq!(merged.transport, Some(ModelTransport::Google));
+    assert!(merged.variants.contains_key("xhigh"));
+    assert_eq!(merged.variant.as_deref(), Some("xhigh"));
+}
+
+#[test]
+fn embedded_catalog_contains_gemini_neon_xhigh_and_deepseek_without_medium() {
+    let google = default_models_for_preset("google");
+    let neon = google
+        .get("gemini-4-neon")
+        .expect("embedded catalog includes gemini-4-neon");
+    assert!(neon.variants.contains_key("xhigh"));
+
+    let deepseek = default_models_for_preset("deepseek");
+    for id in ["deepseek-flash", "deepseek-v4-pro"] {
+        let model = deepseek.get(id).expect("deepseek model");
+        assert!(
+            !model.variants.contains_key("medium"),
+            "{id} must not have medium variant"
+        );
+        for expected in ["none", "low", "high", "max"] {
+            assert!(
+                model.variants.contains_key(expected),
+                "{id} missing {expected}"
+            );
+        }
+    }
+}

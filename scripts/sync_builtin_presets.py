@@ -247,6 +247,173 @@ def parse_v2_cost(cost: Any) -> dict[str, Any] | None:
     return result if result else None
 
 
+def normalize_modalities(raw: Any) -> list[list[str]] | None:
+    if not isinstance(raw, dict):
+        return None
+    inp = raw.get("input")
+    out = raw.get("output")
+    if not isinstance(inp, list) and not isinstance(out, list):
+        return None
+
+    def norm_list(items: Any) -> list[str]:
+        if not isinstance(items, list):
+            return []
+        res: list[str] = []
+        for item in items:
+            if not isinstance(item, str):
+                continue
+            val = "image" if item.startswith("image/") else item
+            if val not in res:
+                res.append(val)
+        return res
+
+    return [norm_list(inp), norm_list(out)]
+
+
+def variant_params_for_effort(
+    provider_id: str,
+    provider_transport: str,
+    model_id: str,
+    model_transport: str | None,
+    effort: str,
+) -> dict[str, Any]:
+    is_google = provider_id == "google" or provider_transport == "google"
+    is_legacy_gemini = model_id.startswith("gemini-1") or model_id.startswith("gemini-2")
+    is_responses = model_transport == "openai-responses" or provider_id == "openai"
+    is_anthropic = provider_id == "anthropic" or provider_transport == "anthropic"
+    is_alibaba = provider_id.startswith("alibaba")
+    is_deepseek = provider_id == "deepseek" or "deepseek" in model_id.lower()
+
+    if is_google and not is_legacy_gemini:
+        return {"includeThoughts": True, "thinkingLevel": effort}
+    if is_google:
+        budget_map = {
+            "minimal": 512,
+            "low": 2048,
+            "medium": 8192,
+            "high": 16000,
+            "xhigh": 24576,
+            "max": 24576,
+        }
+        return {
+            "includeThoughts": True,
+            "thinkingBudget": budget_map.get(effort, 16000),
+        }
+    if is_responses:
+        return {
+            "reasoningEffort": effort,
+            "reasoningSummary": "auto",
+            "include": ["reasoning.encrypted_content"],
+        }
+    if is_anthropic:
+        return {"effort": effort}
+    if is_alibaba:
+        return {"reasoningEffort": effort, "enableThinking": True}
+    if is_deepseek:
+        return {
+            "reasoningEffort": effort,
+            "requestExtra": {"thinking": {"type": "enabled"}},
+        }
+    return {"reasoningEffort": effort}
+
+
+def toggle_off_variant_params(
+    provider_id: str,
+    provider_transport: str,
+    model_id: str,
+    model_transport: str | None,
+) -> dict[str, Any] | None:
+    is_google = provider_id == "google" or provider_transport == "google"
+    is_responses = model_transport == "openai-responses" or provider_id == "openai"
+    is_anthropic = provider_id == "anthropic" or provider_transport == "anthropic"
+    is_alibaba = provider_id.startswith("alibaba")
+    is_deepseek = provider_id == "deepseek" or "deepseek" in model_id.lower()
+
+    if is_google:
+        return {"includeThoughts": False, "thinkingBudget": 0}
+    if is_deepseek:
+        return {"requestExtra": {"thinking": {"type": "disabled"}}}
+    if is_alibaba:
+        return {"enableThinking": False}
+    if is_responses or is_anthropic:
+        return None
+    return {"reasoningEffort": "none"}
+
+
+def build_reasoning_variants(
+    provider_id: str,
+    provider_transport: str,
+    model_id: str,
+    model_transport: str | None,
+    snap_model: dict[str, Any],
+) -> tuple[dict[str, Any], str | None]:
+    caps = snap_model.get("capabilities")
+    reasoning = caps.get("reasoning") if isinstance(caps, dict) else None
+    if reasoning is None:
+        reasoning = snap_model.get("reasoning")
+    if isinstance(reasoning, bool):
+        if not reasoning:
+            return {}, None
+        toggle = False
+        efforts: list[str] = []
+        default_val: str | None = None
+    elif isinstance(reasoning, dict):
+        if reasoning.get("supported") is False:
+            return {}, None
+        toggle = bool(reasoning.get("toggle", False))
+        efforts = []
+        for item in reasoning.get("effort") or []:
+            if not isinstance(item, str):
+                continue
+            v = item.strip()
+            if not v or v == "default" or v in efforts:
+                continue
+            efforts.append(v)
+        default_node = reasoning.get("default")
+        raw_default = (
+            default_node.get("value") if isinstance(default_node, dict) else None
+        )
+        default_val = (
+            raw_default.strip()
+            if isinstance(raw_default, str)
+            and raw_default.strip()
+            and raw_default.strip() != "default"
+            else None
+        )
+    else:
+        return {}, None
+
+    is_deepseek = provider_id == "deepseek" or "deepseek" in model_id.lower()
+    variants: dict[str, Any] = {}
+    if toggle or (not efforts and is_deepseek):
+        none_params = toggle_off_variant_params(
+            provider_id, provider_transport, model_id, model_transport
+        )
+        if none_params is not None:
+            variants["none"] = none_params
+    levels = efforts if efforts else (["low", "high", "max"] if is_deepseek else ["low", "medium", "high"])
+    for level in levels:
+        if level == "none":
+            none_params = toggle_off_variant_params(
+                provider_id, provider_transport, model_id, model_transport
+            )
+            if none_params is not None:
+                variants["none"] = none_params
+            continue
+        variants[level] = variant_params_for_effort(
+            provider_id, provider_transport, model_id, model_transport, level
+        )
+    if default_val and default_val in variants:
+        chosen_default: str | None = default_val
+    elif "high" in variants:
+        chosen_default = "high"
+    elif variants:
+        chosen_default = next(iter(variants))
+    else:
+        chosen_default = None
+    return variants, chosen_default
+
+
 def main() -> int:
     repo_root = Path(__file__).resolve().parent.parent
     catalog_path = repo_root / "src/config/ai/presets_catalog.json"
@@ -274,26 +441,80 @@ def main() -> int:
         if pid not in BUILTIN_PROVIDER_SET:
             continue
         seen_ids.add(pid)
+        provider_transport = provider.get("transport", "openai-compatible")
         snap_models = (snapshot.get(pid) or {}).get("models") or {}
 
-        new_models: list[dict[str, Any]] = []
-        for model in provider.get("models", []):
-            mid = model.get("i")
-            total_models += 1
+        existing_by_id: dict[str, dict[str, Any]] = {
+            m["i"]: m for m in provider.get("models", []) if isinstance(m, dict) and "i" in m
+        }
+        merged_by_id: dict[str, dict[str, Any]] = {}
+
+        # 1. Start with existing models (preserving non-snapshot local models like lmstudio).
+        for mid, model in existing_by_id.items():
             m_copy = {k: v for k, v in model.items() if k != "p"}
-
-            pricing: dict[str, Any] | None = None
             if pid == "lmstudio":
-                pricing = {"i": 0, "o": 0, "r": 0, "w": 0}
-            elif mid in snap_models:
-                pricing = parse_v2_cost(snap_models[mid].get("cost"))
+                m_copy["p"] = {"i": 0, "o": 0, "r": 0, "w": 0}
+            merged_by_id[mid] = m_copy
 
+        # 2. Overlay snapshot models as authoritative for capabilities/variants/limits/pricing.
+        for model_key, snap_model in snap_models.items():
+            if not isinstance(snap_model, dict):
+                continue
+            if snap_model.get("status") == "deprecated":
+                continue
+            if snap_model.get("type") not in (None, "chat"):
+                continue
+            mid = (snap_model.get("id") or model_key).strip()
+            if not mid:
+                continue
+            limit = snap_model.get("limit")
+            if not isinstance(limit, dict):
+                continue
+            ctx = valid_number(limit.get("context"))
+            out_lim = valid_number(limit.get("output"))
+            if not ctx or not out_lim:
+                continue
+
+            existing = existing_by_id.get(mid, {})
+            name = (snap_model.get("name") or mid).strip() or mid
+            api = snap_model.get("api")
+            model_transport: str | None = (
+                "openai-responses"
+                if isinstance(api, dict) and "responses" in api
+                else existing.get("t")
+            )
+            if pid == "openai" and model_transport is None:
+                model_transport = "openai-responses"
+
+            entry: dict[str, Any] = {
+                "i": mid,
+                "n": name,
+                "l": [int(ctx), int(out_lim)],
+            }
+            if model_transport:
+                entry["t"] = model_transport
+            modalities = normalize_modalities(snap_model.get("modalities")) or existing.get("m")
+            if modalities:
+                entry["m"] = modalities
+            variants, default_variant = build_reasoning_variants(
+                pid, provider_transport, mid, model_transport, snap_model
+            )
+            if variants:
+                entry["v"] = variants
+                if default_variant:
+                    entry["d"] = default_variant
+            pricing = parse_v2_cost(snap_model.get("cost")) or existing.get("p")
             if pricing is not None:
-                m_copy["p"] = pricing
+                entry["p"] = pricing
+            merged_by_id[mid] = entry
+
+        new_models = [merged_by_id[k] for k in sorted(merged_by_id.keys())]
+        for m in new_models:
+            total_models += 1
+            if "p" in m:
                 priced_models += 1
-                if "t" in pricing:
+                if isinstance(m["p"], dict) and "t" in m["p"]:
                     tiered_models += 1
-            new_models.append(m_copy)
 
         p_copy = dict(provider)
         p_copy["models"] = new_models

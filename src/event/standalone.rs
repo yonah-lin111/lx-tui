@@ -102,6 +102,8 @@ async fn run_loop(
             pane: None,
             provider_id: None,
         });
+    state.models_catalog_refresh_due =
+        Some(Instant::now() + crate::app::update::MODELS_CATALOG_REFRESH_INTERVAL);
     state.subagents_config = crate::config::subagents::load_subagents_or_default();
     state.paste_config = config.paste_config();
     state.sandbox = crate::config::sandbox::load_sandbox_or_default();

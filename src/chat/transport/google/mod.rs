@@ -90,7 +90,8 @@ pub fn build(
             .get("thinkingLevel")
             .or_else(|| params.get("reasoningEffort"))
             .and_then(Value::as_str)
-            .filter(|level| matches!(*level, "minimal" | "low" | "medium" | "high" | "max"))
+            .map(str::trim)
+            .filter(|level| !level.is_empty())
         {
             if legacy_tool_media_model(model) {
                 if !thinking_config.contains_key("thinkingBudget") {
@@ -99,11 +100,13 @@ pub fn build(
                         "low" => 2048,
                         "medium" => 8192,
                         "high" => 16000,
-                        _ => 24576,
+                        "xhigh" | "max" => 24576,
+                        _ => 16000,
                     };
                     thinking_config.insert("thinkingBudget".into(), json!(budget));
                 }
-            } else if matches!(level, "minimal" | "low" | "medium" | "high") {
+            } else {
+                // 透传 xhigh / max 等上游新增等级，对齐 opencode-v2 gemini 协议。
                 thinking_config.insert("thinkingLevel".into(), json!(level));
             }
         }

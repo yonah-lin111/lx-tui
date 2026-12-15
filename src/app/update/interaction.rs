@@ -350,6 +350,7 @@ pub fn tick(state: &mut AppState, now: Instant) -> bool {
     // `/resume` 面板停留期间刷新"现在"，相对时间随之自然推进。
     let retimed = tick_slash_panel_clock(state);
     let recapped = super::chat::recap::tick_recap(state, now);
+    let catalog_refreshed = tick_models_catalog_refresh(state, now);
     let hooks_ticked =
         super::chat::tick_hooks(state, u64::try_from(crate::db::now_ms()).unwrap_or(0));
     let todo_date_synced = super::todo::sync_todo_today_date(state);
@@ -362,8 +363,30 @@ pub fn tick(state: &mut AppState, now: Instant) -> bool {
         || scrolled
         || retimed
         || recapped
+        || catalog_refreshed
         || hooks_ticked
         || todo_date_synced
+}
+
+/// 后台定期刷新内置模型目录间隔（5 分钟）。
+pub const MODELS_CATALOG_REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// 检查后台模型目录刷新到期时刻：到点推入一次静默刷新效应并顺延 5 分钟。
+pub(crate) fn tick_models_catalog_refresh(state: &mut AppState, now: Instant) -> bool {
+    let Some(due) = state.models_catalog_refresh_due else {
+        return false;
+    };
+    if now < due {
+        return false;
+    }
+    state.models_catalog_refresh_due = Some(now + MODELS_CATALOG_REFRESH_INTERVAL);
+    state
+        .effects
+        .push(crate::app::effects::Effect::RefreshModelsCatalog {
+            pane: None,
+            provider_id: None,
+        });
+    true
 }
 
 /// 刷新打开中的 `/resume` / `/fork` 面板时间戳；返回是否有面板需要重绘。
@@ -536,6 +559,7 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         Instant::now(),
         u64::try_from(crate::db::now_ms()).unwrap_or(0),
     );
+    let catalog_refresh = state.models_catalog_refresh_due;
     [
         toast,
         lx_toast,
@@ -555,8 +579,49 @@ pub fn next_deadline(state: &AppState) -> Option<Instant> {
         docs_rescan,
         lx_rescan,
         hooks_deadline,
+        catalog_refresh,
     ]
     .into_iter()
     .flatten()
     .min()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tick_models_catalog_refresh_fires_once_and_advances_deadline() {
+        let mut state = AppState::demo();
+        let base = Instant::now();
+        assert!(!tick_models_catalog_refresh(&mut state, base));
+
+        let due = base + Duration::from_secs(10);
+        state.models_catalog_refresh_due = Some(due);
+        assert_eq!(next_deadline(&state), Some(due));
+        assert!(!tick_models_catalog_refresh(&mut state, base));
+        assert!(state.effects.is_empty());
+
+        assert!(tick_models_catalog_refresh(&mut state, due));
+        assert_eq!(
+            state.models_catalog_refresh_due,
+            Some(due + MODELS_CATALOG_REFRESH_INTERVAL)
+        );
+        assert_eq!(
+            state
+                .effects
+                .iter()
+                .filter(|effect| matches!(
+                    effect,
+                    crate::app::effects::Effect::RefreshModelsCatalog {
+                        pane: None,
+                        provider_id: None
+                    }
+                ))
+                .count(),
+            1
+        );
+        // 再次以同一时刻 tick 不会重复触发。
+        assert!(!tick_models_catalog_refresh(&mut state, due));
+    }
 }
