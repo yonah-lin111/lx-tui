@@ -245,6 +245,8 @@ button.danger { background: none; border: 1px solid var(--err); color: var(--err
 /* ===== Remote SSH Hosts ===== */
 .remote-host-key-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #remote-host-key-fp { overflow-wrap: anywhere; word-break: break-all; font-size: 12px; border: 1px solid var(--border-strong); padding: 2px 8px; background: var(--field); color: var(--text); }
+.remote-passphrase-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.remote-passphrase-bar .input-with-action { flex: 1 1 220px; }
 
 /* ===== Right Panel: Todo Types ===== */
 .todo-type-hint { margin: 0 0 10px; font-size: 12px; color: var(--muted); }

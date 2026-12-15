@@ -93,7 +93,7 @@
 
 ## Phase 4：Web 前端配置页（`assets/web.html`、`assets/settings_remote.js`、`assets/settings.css`、`assets/i18n_dict.js`）
 
-- [ ] **T4.1 更新 `assets/web.html` Remote 表单 DOM**
+- [x] **T4.1 更新 `assets/web.html` Remote 表单 DOM**
   - 文件：`assets/web.html`（`#view-remote` L562-597）
   - 变更点：
     - 新增 `#remote-host-auth-select`（`Auth Method`）。
@@ -101,7 +101,7 @@
     - 新增 `#remote-host-key-path-field`（`#remote-host-key-path`）与 `#remote-host-passphrase-field`（`#remote-host-passphrase`、`#remote-host-passphrase-toggle`、`#remote-clear-passphrase-btn`）。
     - 全部静态英文标注 `data-i18n` / `data-i18n-placeholder` / `data-i18n-aria`。
 
-- [ ] **T4.2 更新 `assets/settings_remote.js` 交互与状态管理**
+- [x] **T4.2 更新 `assets/settings_remote.js` 交互与状态管理**
   - 文件：`assets/settings_remote.js`
   - 变更点：
     - 新增 `remoteAuthSelect`、`normalizeRemoteAuthType`、`remoteAuthOptions`、`ensureRemoteAuthSelect`、`refreshRemoteAuthSelect`。
@@ -111,7 +111,7 @@
     - 更新 `renderRemoteHostsList`：在列表项追加 `SSH Key` / `Password` tag（使用 `domEl`，严禁 `innerHTML`）。
     - 在 `ensureRemoteEventsBound` 绑定 `#remote-host-key-path`、`#remote-host-passphrase`、`#remote-host-passphrase-toggle`、`#remote-clear-passphrase-btn`。
 
-- [ ] **T4.3 样式与中文翻译词条**
+- [x] **T4.3 样式与中文翻译词条**
   - 文件：`assets/settings.css`、`assets/i18n_dict.js`
   - 变更点：
     - `assets/settings.css` 新增 `.remote-passphrase-bar` 布局样式。
