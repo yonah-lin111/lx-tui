@@ -988,3 +988,90 @@ fn prepare_with_spans_ignores_fenced_inline_and_invalid_ranges() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn prepare_and_render_remote_reference_includes_password_and_excludes_secrets() {
+    use crate::config::remote::{RemoteAuthType, RemoteHostConfig, RemoteOs, RemoteSettings};
+    use crate::db::chat::MessageAttachmentMeta;
+
+    let dir = temp_dir("remote-ref");
+    let settings = RemoteSettings {
+        hosts: vec![
+            RemoteHostConfig {
+                id: "remote-1".into(),
+                name: "prod-box".into(),
+                os: Some(RemoteOs::Linux),
+                ip: "10.0.0.1:2222".into(),
+                username: "deploy".into(),
+                auth_type: RemoteAuthType::Password,
+                password: "p@ss\"<>&".into(),
+                private_key_path: "/home/u/.ssh/id_ed25519".into(),
+                passphrase: "secret-passphrase".into(),
+                host_key_fingerprint: Some("SHA256:abcdef".into()),
+            },
+            RemoteHostConfig {
+                id: "remote-2".into(),
+                name: String::new(),
+                os: Some(RemoteOs::Windows),
+                ip: "10.0.0.2".into(),
+                username: "admin".into(),
+                auth_type: RemoteAuthType::Publickey,
+                password: String::new(),
+                private_key_path: "~/.ssh/key".into(),
+                passphrase: String::new(),
+                host_key_fingerprint: None,
+            },
+        ],
+    };
+
+    let text = "Check @[refer-remote](remote-1) and @[refer-remote](remote-1) and @[refer-remote](remote-2) and @[refer-remote](missing)";
+    let prepared =
+        prepare_user_message_with_spans_and_remote(&dir, text, &[], &[], Some(&settings))
+            .expect("prepare remote");
+    assert_eq!(prepared.attachments.len(), 3);
+    assert_eq!(prepared.attachments[0].kind, MessageAttachmentKind::Remote);
+    assert_eq!(prepared.attachments[0].label, "prod-box");
+
+    let metas: Vec<MessageAttachmentMeta> = prepared
+        .attachments
+        .iter()
+        .enumerate()
+        .map(|(i, att)| MessageAttachmentMeta {
+            id: format!("r-{i}"),
+            position: i as i64,
+            kind: att.kind,
+            label: att.label.clone(),
+            marker_start: att.marker_start,
+            marker_end: att.marker_end,
+            source_path: att.source_path.clone(),
+            mime: None,
+            width: None,
+            height: None,
+        })
+        .collect();
+
+    assert!(
+        render_user_references_block(&metas).is_none(),
+        "Remote attachments must not duplicate inside <user_references>"
+    );
+
+    let blocks = remote_reference_blocks(&metas);
+    assert_eq!(blocks.len(), 2, "duplicate remote-1 must be deduped");
+    assert!(blocks[0].contains("host_id=\"remote-1\""));
+    assert!(blocks[0].contains("password=\"p@ss&quot;&lt;&gt;&amp;\""));
+    assert!(!blocks[0].contains("id_ed25519"));
+    assert!(!blocks[0].contains("secret-passphrase"));
+    assert!(!blocks[0].contains("SHA256:abcdef"));
+
+    assert!(blocks[1].contains("host_id=\"remote-2\""));
+    assert!(blocks[1].contains("auth_type=\"publickey\""));
+    assert!(
+        !blocks[1].contains("password="),
+        "empty password on publickey host must be omitted"
+    );
+
+    let text_blocks = remote_reference_blocks_from_text(text, &settings);
+    assert_eq!(text_blocks, blocks);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

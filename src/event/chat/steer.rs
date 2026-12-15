@@ -470,6 +470,9 @@ pub(crate) fn deliver(
     ) {
         skill_blocks.push(refs_block);
     }
+    skill_blocks.extend(crate::chat::prepare::remote_reference_blocks(
+        &committed.attachments,
+    ));
     let _ = reply.send(Ok(vec![SteerInput {
         text,
         images: batch.model_images,

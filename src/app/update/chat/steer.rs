@@ -105,20 +105,22 @@ pub(super) fn try_submit(state: &mut AppState, pane: PaneId) -> bool {
         );
         return true;
     };
-    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback_and_spans(
-        &reference_root,
-        fallback_root.as_deref(),
-        &draft,
-        &[],
-        &mention_ranges,
-    ) {
-        Ok(prepared) => prepared,
-        Err(err) => {
-            let msg = crate::ui::text::chat::image_error_message(&err);
-            show_lx_hint(state, pane, InputHintLevel::Warning, msg);
-            return true;
-        }
-    };
+    let prepared =
+        match crate::chat::prepare::prepare_user_message_with_fallback_and_spans_and_remote(
+            &reference_root,
+            fallback_root.as_deref(),
+            &draft,
+            &[],
+            &mention_ranges,
+            Some(&state.remote_config),
+        ) {
+            Ok(prepared) => prepared,
+            Err(err) => {
+                let msg = crate::ui::text::chat::image_error_message(&err);
+                show_lx_hint(state, pane, InputHintLevel::Warning, msg);
+                return true;
+            }
+        };
     if !prepared.model_images.is_empty() && !frozen.supports_image_input {
         let msg = crate::ui::text::chat::image_error_message(
             &crate::platform::ImagePrepareError::ImageUnsupportedByModel,

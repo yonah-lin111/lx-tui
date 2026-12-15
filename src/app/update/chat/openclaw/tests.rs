@@ -102,9 +102,9 @@ fn entry_switching_isolation_and_shell_mention_rules() {
     assert!(!target.lx.shell_mode(), "Automation 禁止本地 Shell 模式");
     assert_eq!(target.lx.input, "!ls");
 
-    // `@` 面板仅开放 4 个 Tab（Files / RefDir / Skills / Mcp，不含 Subagents）。
+    // `@` 面板仅开放 4 个 Tab（Files / RefDir / Skills / Mcp，不含 Subagents 与 Remote）。
     let tabs = target.lx.mention_tabs();
-    assert_eq!(tabs, &MentionTab::PROMPT_ALL);
+    assert_eq!(tabs, &MentionTab::OPENCLAW_ALL);
 
     // 绑定 OpenClaw 会话后切换到 Native / AiWeb 必须隔离清空。
     state
@@ -1265,7 +1265,7 @@ fn automation_mention_panel_isolates_openclaw_skills_mcp_and_hides_subagents() {
         "Automation 模式禁止切到 Subagents Tab"
     );
     let target = state.pane_anywhere(pane).expect("pane");
-    assert_eq!(target.lx.mention_tabs(), &MentionTab::PROMPT_ALL);
+    assert_eq!(target.lx.mention_tabs(), &MentionTab::OPENCLAW_ALL);
     assert!(target.lx.mention().filtered_subagents().is_empty());
     let skill_names: Vec<&str> = target
         .lx

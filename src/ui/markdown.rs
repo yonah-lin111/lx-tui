@@ -104,7 +104,8 @@ fn refer_token(kind: markdown::ReferKind) -> TokenKind {
         markdown::ReferKind::Skill
         | markdown::ReferKind::Mcp
         | markdown::ReferKind::Subagent
-        | markdown::ReferKind::External => TokenKind::ReferFile,
+        | markdown::ReferKind::External
+        | markdown::ReferKind::Remote => TokenKind::ReferFile,
     }
 }
 

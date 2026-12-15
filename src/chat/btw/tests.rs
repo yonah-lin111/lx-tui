@@ -99,6 +99,7 @@ fn btw_context_stops_at_the_owning_qa() {
         context_limit: None,
         mcp: &mcp,
         sandbox: &crate::config::sandbox::SandboxSettings::default(),
+        remote: None,
     })
     .expect("context");
 
@@ -194,6 +195,7 @@ fn btw_context_renders_prior_side_turns_but_not_the_current_one() {
         context_limit: None,
         mcp: &mcp,
         sandbox: &crate::config::sandbox::SandboxSettings::default(),
+        remote: None,
     })
     .expect("context");
     let reference = context
@@ -257,6 +259,7 @@ fn btw_context_inherits_parent_sandbox_settings() {
         context_limit: None,
         mcp: &mcp,
         sandbox: &ro,
+        remote: None,
     })
     .expect("context");
     let system_prompt = context.system_prompt_text().expect("system prompt");
@@ -332,6 +335,7 @@ fn btw_context_relocates_at_references_when_mention_root_differs_from_active_cwd
         context_limit: None,
         mcp: &mcp,
         sandbox: &sandbox,
+        remote: None,
     })
     .expect("relocated context");
     let refs_block = relocated
@@ -377,6 +381,7 @@ fn btw_context_relocates_at_references_when_mention_root_differs_from_active_cwd
         context_limit: None,
         mcp: &mcp,
         sandbox: &sandbox,
+        remote: None,
     })
     .expect("same cwd context");
     assert_eq!(same_cwd.items().len(), 3);
@@ -539,6 +544,7 @@ fn btw_context_scales_budget_and_degrades_tools_before_dialogue() {
             context_limit: limit,
             mcp: &mcp,
             sandbox: &sandbox,
+            remote: None,
         })
         .expect("btw context");
         ctx.items()
@@ -680,6 +686,7 @@ fn btw_context_uses_parent_compact_checkpoint_only_when_within_qa_boundary() {
         context_limit: Some(200_000),
         mcp: &mcp,
         sandbox: &sandbox,
+        remote: None,
     })
     .expect("ctx qa2");
     let ref_qa2 = ctx_qa2
@@ -753,6 +760,7 @@ fn btw_context_uses_parent_compact_checkpoint_only_when_within_qa_boundary() {
         context_limit: Some(200_000),
         mcp: &mcp,
         sandbox: &sandbox,
+        remote: None,
     })
     .expect("ctx qa1");
     let ref_qa1 = ctx_qa1
@@ -873,6 +881,7 @@ fn btw_context_uses_child_session_compact_checkpoint_in_btw_history() {
         context_limit: Some(200_000),
         mcp: &mcp,
         sandbox: &sandbox,
+        remote: None,
     })
     .expect("ctx");
     let reference = ctx
@@ -956,6 +965,7 @@ fn btw_context_prefers_model_output_and_strips_ui_diff() {
         context_limit: Some(200_000),
         mcp: &mcp,
         sandbox: &sandbox,
+        remote: None,
     })
     .expect("ctx");
     let reference = ctx

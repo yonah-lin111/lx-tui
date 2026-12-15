@@ -17,6 +17,8 @@ pub enum ReferKind {
     Subagent,
     /// 用户显式点名的外部 ACP Agent（`@[refer-external](<provider | agent_id:provider>)`）。
     External,
+    /// 用户显式点名的静态远程主机配置（`@[refer-remote](<host_id>)`）。
+    Remote,
 }
 
 impl ReferKind {
@@ -30,6 +32,7 @@ impl ReferKind {
             Self::Mcp => "mcp",
             Self::Subagent => "subagent",
             Self::External => "external",
+            Self::Remote => "remote",
         }
     }
 
@@ -43,6 +46,7 @@ impl ReferKind {
             "mcp" => Some(Self::Mcp),
             "subagent" => Some(Self::Subagent),
             "external" => Some(Self::External),
+            "remote" => Some(Self::Remote),
             _ => None,
         }
     }

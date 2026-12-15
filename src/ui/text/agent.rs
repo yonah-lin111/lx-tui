@@ -154,6 +154,7 @@ pub const USER_REF_SKILL_PREFIX: &str = "@Skills: ";
 pub const USER_REF_MCP_PREFIX: &str = "@MCP: ";
 pub const USER_REF_SUBAGENT_PREFIX: &str = "@Subagents: ";
 pub const USER_REF_EXTERNAL_PREFIX: &str = "@External: ";
+pub const USER_REF_REMOTE_PREFIX: &str = "@Remote: ";
 
 /// 助手消息下方生成图片的预览类型前缀（冒号后跟带下划线的预览图文件名）。
 pub const ASSISTANT_REF_IMAGE_PREVIEW_PREFIX: &str = "Image (preview): ";

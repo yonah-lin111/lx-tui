@@ -14,7 +14,9 @@ use super::super::markdown::{
 };
 use remote::RemoteMentionState;
 pub use remote::{MentionScanRequest, RemoteMentionContext, RemoteMentionStatus};
-pub use types::{McpMentionEntry, MentionRootChoice, MentionTab};
+pub use types::{
+    McpMentionEntry, MentionRootChoice, MentionTab, RemoteMentionEntry, remote_mention_entries,
+};
 
 /// 未解析绑定的 worktree 列表最小重试间隔：避免持续停在块内时反复起 git。
 const WORKTREE_RETRY_INTERVAL: Duration = Duration::from_secs(2);
@@ -56,6 +58,10 @@ pub struct MentionState {
     skills: Vec<crate::skills::SkillEntry>,
     /// 当前可用 MCP server 列表快照（由上层同步注入）。
     mcp_servers: Vec<McpMentionEntry>,
+    /// 当前静态远程主机列表快照（只读 `remote.json`，不判断连接）。
+    remote_hosts: Vec<RemoteMentionEntry>,
+    /// 本编辑器允许展示与切换的 Tab 集（Prompt 含 `Remote`，Docs 不含）。
+    tabs: &'static [MentionTab],
     /// 非 Files Tab（refDir / Skills / MCP）列表的高亮索引。
     ref_active: usize,
     /// 非 Files Tab 列表的窗口锚点索引。
@@ -92,6 +98,8 @@ impl Default for MentionState {
             referenced_folders: Vec::new(),
             skills: Vec::new(),
             mcp_servers: Vec::new(),
+            remote_hosts: Vec::new(),
+            tabs: &MentionTab::PROMPT_ALL,
             ref_active: 0,
             ref_anchor: 0,
             ref_viewport: None,
@@ -103,12 +111,22 @@ impl Default for MentionState {
 }
 
 impl MentionState {
-    /// 按是否启用模板块 worktree 绑定构造状态。
+    /// 按是否启用模板块 worktree 绑定构造状态（Docs 禁用模板块绑定与 `Remote` Tab）。
     pub(super) fn with_block_binding(allow_block_binding: bool) -> Self {
         Self {
             allow_block_binding,
+            tabs: if allow_block_binding {
+                &MentionTab::PROMPT_ALL
+            } else {
+                &MentionTab::DOCS_ALL
+            },
             ..Self::default()
         }
+    }
+
+    /// 本实例允许展示的 Tab 列表。
+    pub fn tabs(&self) -> &'static [MentionTab] {
+        self.tabs
     }
 
     /// 当前面板；未打开时为 None。
@@ -172,6 +190,34 @@ impl MentionState {
     /// 同步 MCP server 快照。
     pub fn set_mcp_servers(&mut self, servers: Vec<McpMentionEntry>) {
         self.mcp_servers = servers;
+    }
+
+    /// 同步静态远程主机快照；列表变更返回 true。
+    pub fn set_remote_hosts(&mut self, hosts: Vec<RemoteMentionEntry>) -> bool {
+        if self.remote_hosts == hosts {
+            return false;
+        }
+        self.remote_hosts = hosts;
+        true
+    }
+
+    /// 获取基于当前触发词过滤后的静态远程主机列表。
+    pub fn filtered_remote_hosts(&self) -> Vec<&RemoteMentionEntry> {
+        let query = self
+            .trigger
+            .as_ref()
+            .map(|t| t.query.as_str())
+            .unwrap_or("");
+        let query_lower = query.to_lowercase();
+        self.remote_hosts
+            .iter()
+            .filter(|host| {
+                query_lower.is_empty()
+                    || host.host_id.to_lowercase().contains(&query_lower)
+                    || host.name.to_lowercase().contains(&query_lower)
+                    || host.detail.to_lowercase().contains(&query_lower)
+            })
+            .collect()
     }
 
     /// 获取基于当前触发词过滤后的引用文件夹列表。
@@ -241,6 +287,7 @@ impl MentionState {
             MentionTab::RefDir => self.filtered_ref_folders().len(),
             MentionTab::Skills => self.filtered_skills().len(),
             MentionTab::Mcp => self.filtered_mcp_servers().len(),
+            MentionTab::Remote => self.filtered_remote_hosts().len(),
         }
     }
 
@@ -269,15 +316,15 @@ impl MentionState {
         }
     }
 
-    /// 切换 Tab：循环左右切换；未处于可见状态返回 false。
+    /// 切换 Tab：在当前实例允许集合内循环左右切换；未处于可见状态返回 false。
     pub fn switch_tab(&mut self, delta: isize) -> bool {
         if !self.view_open() {
             return false;
         }
         let next = if delta > 0 {
-            self.tab.next_prompt()
+            self.tab.next_in(self.tabs)
         } else {
-            self.tab.prev_prompt()
+            self.tab.prev_in(self.tabs)
         };
         if next == self.tab {
             return false;
@@ -289,12 +336,9 @@ impl MentionState {
         true
     }
 
-    /// 直接设置活跃 Tab；右侧 `Prompt` 不支持会话态 `Subagents` 与 `External`。
+    /// 直接设置活跃 Tab；仅接受本实例允许的 Tab（Prompt 含 Remote，Docs 不含）。
     pub fn set_tab(&mut self, tab: MentionTab) -> bool {
-        if matches!(tab, MentionTab::Subagents | MentionTab::External)
-            || !self.view_open()
-            || self.tab == tab
-        {
+        if !self.tabs.contains(&tab) || !self.view_open() || self.tab == tab {
             return false;
         }
         self.tab = tab;
@@ -636,6 +680,13 @@ impl MentionState {
                 MentionTab::Mcp => {
                     let server = *self.filtered_mcp_servers().get(self.ref_active)?;
                     (markdown::ReferKind::Mcp, std::path::Path::new(&server.name))
+                }
+                MentionTab::Remote => {
+                    let host = *self.filtered_remote_hosts().get(self.ref_active)?;
+                    (
+                        markdown::ReferKind::Remote,
+                        std::path::Path::new(&host.host_id),
+                    )
                 }
                 MentionTab::Files | MentionTab::Subagents | MentionTab::External => return None,
             };

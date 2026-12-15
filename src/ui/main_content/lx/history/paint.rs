@@ -763,6 +763,10 @@ fn draw_ref_lines(
                 crate::ui::text::agent::USER_REF_EXTERNAL_PREFIX,
                 style::user_ref_external(),
             ),
+            crate::db::chat::MessageAttachmentKind::Remote => (
+                crate::ui::text::agent::USER_REF_REMOTE_PREFIX,
+                style::user_ref_external(),
+            ),
         };
         let (tag_text, sep_text) = kind_prefix
             .strip_suffix(": ")

@@ -572,25 +572,27 @@ pub(in crate::app::update::chat) fn resolve_turn_attachments(
     let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
         .or_else(|| fallback_root.clone())
         .unwrap_or_else(|| workspace.to_path_buf());
-    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback_and_spans(
-        &reference_root,
-        fallback_root.as_deref().or(Some(workspace)),
-        draft,
-        &[],
-        mention_ranges,
-    ) {
-        Ok(prepared) => prepared,
-        Err(err) => {
-            let msg = crate::ui::text::chat::image_error_message(&err);
-            super::super::show_lx_hint(
-                state,
-                pane,
-                crate::app::state::InputHintLevel::Warning,
-                msg,
-            );
-            return None;
-        }
-    };
+    let prepared =
+        match crate::chat::prepare::prepare_user_message_with_fallback_and_spans_and_remote(
+            &reference_root,
+            fallback_root.as_deref().or(Some(workspace)),
+            draft,
+            &[],
+            mention_ranges,
+            Some(&state.remote_config),
+        ) {
+            Ok(prepared) => prepared,
+            Err(err) => {
+                let msg = crate::ui::text::chat::image_error_message(&err);
+                super::super::show_lx_hint(
+                    state,
+                    pane,
+                    crate::app::state::InputHintLevel::Warning,
+                    msg,
+                );
+                return None;
+            }
+        };
     if !prepared.model_images.is_empty() && !frozen.supports_image_input {
         let msg = crate::ui::text::chat::image_error_message(
             &crate::platform::ImagePrepareError::ImageUnsupportedByModel,

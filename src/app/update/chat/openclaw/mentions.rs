@@ -128,7 +128,8 @@ pub(crate) fn rewrite_openclaw_outgoing_mentions(
             | ReferKind::Image
             | ReferKind::Folder
             | ReferKind::Subagent
-            | ReferKind::External => None,
+            | ReferKind::External
+            | ReferKind::Remote => None,
         };
         if let Some(repl) = replacement {
             out.push_str(&raw[cursor..reference.range.start]);

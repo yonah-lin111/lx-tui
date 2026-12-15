@@ -151,7 +151,11 @@ pub fn prepare_ai_web_message_with_spans(
 
         match reference.kind {
             ReferKind::Folder => return Err(AiWebPrepareError::FolderUnsupported),
-            ReferKind::Skill | ReferKind::Mcp | ReferKind::Subagent | ReferKind::External => {
+            ReferKind::Skill
+            | ReferKind::Mcp
+            | ReferKind::Subagent
+            | ReferKind::External
+            | ReferKind::Remote => {
                 return Err(AiWebPrepareError::LocalReferenceUnsupported);
             }
             ReferKind::File | ReferKind::Image => {

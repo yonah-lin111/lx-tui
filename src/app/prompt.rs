@@ -34,7 +34,8 @@ mod viewport;
 pub(crate) mod wrap;
 
 pub use mention::{
-    McpMentionEntry, MentionScanRequest, MentionTab, RemoteMentionContext, RemoteMentionStatus,
+    McpMentionEntry, MentionScanRequest, MentionTab, RemoteMentionContext, RemoteMentionEntry,
+    RemoteMentionStatus, remote_mention_entries,
 };
 
 use std::path::PathBuf;

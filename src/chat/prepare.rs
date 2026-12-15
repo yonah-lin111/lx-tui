@@ -106,6 +106,40 @@ pub fn prepare_user_message_with_fallback(
     )
 }
 
+/// 静态远程主机引用快照（序列化进 `MessageAttachmentMeta.source_path`，不查连接状态）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoteReferenceSnapshot {
+    pub host_id: String,
+    pub name: String,
+    pub os: Option<String>,
+    pub ip: String,
+    pub username: String,
+    pub auth_type: String,
+    pub display_target: String,
+    pub password: String,
+}
+
+impl RemoteReferenceSnapshot {
+    pub fn from_host(host: &crate::config::remote::RemoteHostConfig) -> Self {
+        let auth_type = match host.auth_type {
+            crate::config::remote::RemoteAuthType::Password => "password",
+            crate::config::remote::RemoteAuthType::Publickey => "publickey",
+        };
+        Self {
+            host_id: host.id.clone(),
+            name: host.name.clone(),
+            os: host
+                .os
+                .map(|os| crate::config::remote::RemoteOs::as_str(os).to_string()),
+            ip: host.ip.clone(),
+            username: host.username.clone(),
+            auth_type: auth_type.to_string(),
+            display_target: host.display_target(),
+            password: host.password.clone(),
+        }
+    }
+}
+
 /// 准备一条用户消息（携带编辑器追踪的 `@` 提及字节区间），并在 `reference_root` 失效时回退到 `fallback_root`。
 pub fn prepare_user_message_with_fallback_and_spans(
     reference_root: &Path,
@@ -114,8 +148,33 @@ pub fn prepare_user_message_with_fallback_and_spans(
     draft_images: &[DraftImageAttachment],
     extra_mention_ranges: &[std::ops::Range<usize>],
 ) -> Result<PreparedUserMessage, ImagePrepareError> {
+    prepare_user_message_with_fallback_and_spans_and_remote(
+        reference_root,
+        fallback_root,
+        raw_text,
+        draft_images,
+        extra_mention_ranges,
+        None,
+    )
+}
+
+/// 准备一条用户消息（支持解析 `@[refer-remote](host_id)` 静态主机快照），并在 `reference_root` 失效时回退。
+pub fn prepare_user_message_with_fallback_and_spans_and_remote(
+    reference_root: &Path,
+    fallback_root: Option<&Path>,
+    raw_text: &str,
+    draft_images: &[DraftImageAttachment],
+    extra_mention_ranges: &[std::ops::Range<usize>],
+    remote_settings: Option<&crate::config::remote::RemoteSettings>,
+) -> Result<PreparedUserMessage, ImagePrepareError> {
     let root = effective_reference_root(reference_root, fallback_root);
-    prepare_user_message_with_spans(root, raw_text, draft_images, extra_mention_ranges)
+    prepare_user_message_with_spans_and_remote(
+        root,
+        raw_text,
+        draft_images,
+        extra_mention_ranges,
+        remote_settings,
+    )
 }
 
 /// 准备一条用户消息。
@@ -134,7 +193,7 @@ pub fn prepare_user_message(
     raw_text: &str,
     draft_images: &[DraftImageAttachment],
 ) -> Result<PreparedUserMessage, ImagePrepareError> {
-    prepare_user_message_with_spans(workspace_root, raw_text, draft_images, &[])
+    prepare_user_message_with_spans_and_remote(workspace_root, raw_text, draft_images, &[], None)
 }
 
 /// 准备一条用户消息，并优先消费编辑器追踪的 `@` 提及区间（支持含空格或特殊字符的路径）。
@@ -143,6 +202,23 @@ pub fn prepare_user_message_with_spans(
     raw_text: &str,
     draft_images: &[DraftImageAttachment],
     extra_mention_ranges: &[std::ops::Range<usize>],
+) -> Result<PreparedUserMessage, ImagePrepareError> {
+    prepare_user_message_with_spans_and_remote(
+        workspace_root,
+        raw_text,
+        draft_images,
+        extra_mention_ranges,
+        None,
+    )
+}
+
+/// 准备一条用户消息（支持解析 `@[refer-remote](host_id)` 静态主机快照）。
+pub fn prepare_user_message_with_spans_and_remote(
+    workspace_root: &Path,
+    raw_text: &str,
+    draft_images: &[DraftImageAttachment],
+    extra_mention_ranges: &[std::ops::Range<usize>],
+    remote_settings: Option<&crate::config::remote::RemoteSettings>,
 ) -> Result<PreparedUserMessage, ImagePrepareError> {
     if raw_text.trim().is_empty() && draft_images.is_empty() {
         return Err(ImagePrepareError::NotAnImage);
@@ -348,6 +424,32 @@ pub fn prepare_user_message_with_spans(
                     height: None,
                 });
             }
+            ReferKind::Remote => {
+                let host_id = reference.path.trim();
+                if host_id.is_empty() {
+                    continue;
+                }
+                let Some(host) =
+                    remote_settings.and_then(|cfg| cfg.hosts.iter().find(|h| h.id == host_id))
+                else {
+                    tracing::warn!(host_id, "referenced remote host not found in remote.json");
+                    continue;
+                };
+                let snapshot = RemoteReferenceSnapshot::from_host(host);
+                let Ok(encoded) = serde_json::to_string(&snapshot) else {
+                    continue;
+                };
+                attachments.push(MessageAttachmentInput {
+                    kind: MessageAttachmentKind::Remote,
+                    label: snapshot.display_target,
+                    marker_start: Some(range_start),
+                    marker_end: Some(range_end),
+                    source_path: Some(encoded),
+                    mime: None,
+                    width: None,
+                    height: None,
+                });
+            }
             ReferKind::Image => {
                 let resolved = resolve_reference_path(workspace_root, &reference.path);
                 let processed = load_and_process_image_file(&resolved)?;
@@ -535,7 +637,8 @@ pub fn render_user_references_block_for_cwd(
             }
             MessageAttachmentKind::Skill
             | MessageAttachmentKind::Subagent
-            | MessageAttachmentKind::External => continue,
+            | MessageAttachmentKind::External
+            | MessageAttachmentKind::Remote => continue,
         };
         let raw_target = match att.kind {
             // 图片的 `source_path` 可能是 `~/.lx-t[-dev]/session/.../image/<hash>.png` 归档副本；
@@ -591,6 +694,88 @@ pub fn render_user_references_block_for_cwd(
         "<user_references>\n{}\n</user_references>",
         lines.join("\n")
     ))
+}
+
+/// 从已落库的 `MessageAttachmentKind::Remote` 附件生成当轮 `<remote_reference>` XML 注入块。
+pub fn remote_reference_blocks(
+    attachments: &[crate::db::chat::MessageAttachmentMeta],
+) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for att in attachments
+        .iter()
+        .filter(|att| att.kind == MessageAttachmentKind::Remote)
+    {
+        let Some(snapshot) = att
+            .source_path
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<RemoteReferenceSnapshot>(raw).ok())
+        else {
+            continue;
+        };
+        if !seen.insert(snapshot.host_id.clone()) {
+            continue;
+        }
+        blocks.push(render_remote_reference_xml(&snapshot));
+    }
+    blocks
+}
+
+/// 直接从文本中的 `@[refer-remote](host_id)` 与静态 `RemoteSettings` 生成 `<remote_reference>` XML 注入块
+/// （供无附件表的 BTW 与 Agents 追问路径使用）。
+pub fn remote_reference_blocks_from_text(
+    text: &str,
+    remote: &crate::config::remote::RemoteSettings,
+) -> Vec<String> {
+    let masked = crate::app::paste::mask_pasted_text(text);
+    let mut blocks = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for reference in parse_references(&masked) {
+        if reference.kind != ReferKind::Remote {
+            continue;
+        }
+        let host_id = reference.path.trim();
+        if host_id.is_empty() || !seen.insert(host_id.to_string()) {
+            continue;
+        }
+        let Some(host) = remote.hosts.iter().find(|h| h.id == host_id) else {
+            continue;
+        };
+        let snapshot = RemoteReferenceSnapshot::from_host(host);
+        blocks.push(render_remote_reference_xml(&snapshot));
+    }
+    blocks
+}
+
+fn render_remote_reference_xml(snapshot: &RemoteReferenceSnapshot) -> String {
+    let mut lines = vec![
+        "<remote_reference>".to_string(),
+        format!("host_id=\"{}\"", escape_xml_attr(&snapshot.host_id)),
+        format!("name=\"{}\"", escape_xml_attr(&snapshot.name)),
+        format!(
+            "os=\"{}\"",
+            escape_xml_attr(snapshot.os.as_deref().unwrap_or("unknown"))
+        ),
+        format!(
+            "display_target=\"{}\"",
+            escape_xml_attr(&snapshot.display_target)
+        ),
+        format!("ip=\"{}\"", escape_xml_attr(&snapshot.ip)),
+        format!("username=\"{}\"", escape_xml_attr(&snapshot.username)),
+        format!("auth_type=\"{}\"", escape_xml_attr(&snapshot.auth_type)),
+    ];
+    if !snapshot.password.is_empty() {
+        lines.push(format!(
+            "password=\"{}\"",
+            escape_xml_attr(&snapshot.password)
+        ));
+    }
+    lines.push(
+        "note=\"Static remote host configuration from remote.json. This reference does not imply an active SSH connection.\""
+            .to_string(),
+    );
+    lines.push("</remote_reference>".to_string());
+    lines.join("\n")
 }
 
 fn escape_xml_attr(value: &str) -> String {

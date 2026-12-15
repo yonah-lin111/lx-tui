@@ -49,6 +49,7 @@ impl ReferTag {
             Self::Refer(ReferKind::Mcp) => "refer-mcp",
             Self::Refer(ReferKind::Subagent) => "refer-subagent",
             Self::Refer(ReferKind::External) => "refer-external",
+            Self::Refer(ReferKind::Remote) => "refer-remote",
             Self::ShortRef => "ref-file",
             Self::ShortFolder => "ref-folder",
             Self::ShortImage => "ref-image",

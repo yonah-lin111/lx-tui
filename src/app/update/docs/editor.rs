@@ -369,7 +369,7 @@ pub fn select_docs_paste(state: &mut AppState, index: usize) {
 
 /// 鼠标点击 Docs `@` 面板顶部 Tab。
 pub fn switch_docs_mention_tab(state: &mut AppState, tab: usize) {
-    if let Some(tab) = crate::app::prompt::MentionTab::from_prompt_index(tab) {
+    if let Some(tab) = crate::app::prompt::MentionTab::from_docs_index(tab) {
         state.docs.mention_set_tab(tab);
     }
 }

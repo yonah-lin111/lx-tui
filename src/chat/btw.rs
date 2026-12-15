@@ -50,6 +50,7 @@ pub struct BtwContextInput<'a> {
     pub context_limit: Option<u64>,
     pub mcp: &'a crate::mcp::McpToolSnapshot,
     pub sandbox: &'a crate::config::sandbox::SandboxSettings,
+    pub remote: Option<&'a crate::config::remote::RemoteSettings>,
 }
 
 /// 装配 BTW 的只读上下文。
@@ -169,6 +170,12 @@ pub fn assemble_btw_context(input: BtwContextInput<'_>) -> Result<ModelContext, 
     ];
     if let Some(refs_block) = refs_block {
         items.push(ModelItem::UserText(refs_block));
+    }
+    if let Some(remote) = input.remote {
+        for block in crate::chat::prepare::remote_reference_blocks_from_text(input.question, remote)
+        {
+            items.push(ModelItem::UserText(block));
+        }
     }
     let request = ChatRequest {
         turns: Vec::new(),

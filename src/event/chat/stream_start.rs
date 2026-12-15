@@ -197,6 +197,9 @@ pub(super) fn start_stream(
             ) {
                 skill_blocks.push(refs_block);
             }
+            skill_blocks.extend(crate::chat::prepare::remote_reference_blocks(
+                &draft_attachments,
+            ));
             skill_blocks.extend(subagent::snapshot::subagent_reference_blocks(
                 &draft_text,
                 &effective_subagents,

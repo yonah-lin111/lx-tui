@@ -85,16 +85,24 @@ fn mention_tab_at_hits_tabs() {
     editor.mention_switch_tab(1); // open refDir so it is visible
 
     let layout = mention_layout(&editor, area).expect("mention layout");
-    assert_eq!(layout.tabs.len(), 4);
+    assert_eq!(layout.tabs.len(), 5);
 
-    // Hit tab 0 (Files), 1 (refDir), 2 (Skills), 3 (MCP) on header row (rect.y + 1)
-    for idx in 0..4 {
+    // Hit tab 0 (Files), 1 (refDir), 2 (Skills), 3 (MCP), 4 (Remote) on header row (rect.y + 1)
+    for idx in 0..5 {
         let tab_x = layout.tabs[idx].x;
         assert_eq!(
             mention_tab_at(&editor, area, tab_x, layout.rect.y + 1),
             Some(idx)
         );
     }
+
+    // Docs editor stays at 4 tabs (without Remote)
+    let mut docs = Prompt::new_docs(PaneId::alloc());
+    docs.resize(60, 20);
+    docs.insert_char('@');
+    docs.mention_switch_tab(1);
+    let docs_layout = mention_layout(&docs, area).expect("docs layout");
+    assert_eq!(docs_layout.tabs.len(), 4);
 
     // Outside tabs on the header row returns None
     assert_eq!(
