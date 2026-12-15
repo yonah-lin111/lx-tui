@@ -565,11 +565,29 @@ onWebLangChange(() => {
   renderSkillList(false);
   const editor = document.getElementById('skill-editor');
   if (editor && !editor.classList.contains('hidden')) {
+    const readOnly = !skillsNew && !!(skillsSelected && !skillsSelected.editable);
     const legend = document.getElementById('skill-legend');
     if (legend) {
       const nameInput = document.getElementById('skill-name');
       const name = (skillsSelected && skillsSelected.name) || (nameInput ? nameInput.value.trim() : '');
-      legend.textContent = skillsNew ? t('New skill') : tf('Edit {name}', {name});
+      legend.textContent = skillsNew
+        ? t('New skill')
+        : (readOnly ? tf('View {name}', {name}) : tf('Edit {name}', {name}));
+    }
+    const roNote = document.getElementById('skill-readonly-note');
+    if (roNote) {
+      if (readOnly) {
+        roNote.textContent = (skillsSelected && skillsSelected.source === 'system')
+          ? t('Built-in system skill (read-only). You can toggle it or create a user/project skill with the same name to override it.')
+          : t('External skill (read-only). Toggle Enabled or edit the file directly on disk.');
+        roNote.classList.remove('hidden');
+      } else {
+        roNote.classList.add('hidden');
+      }
+    }
+    const pathEl = document.getElementById('skill-path');
+    if (pathEl && skillsSelected && skillsSelected.source === 'system') {
+      pathEl.textContent = t('Built-in (embedded)');
     }
     const scopeHost = document.getElementById('skill-scope-host');
     const currentScope = (scopeHost && scopeHost._selectInstance && typeof scopeHost._selectInstance.value === 'function'

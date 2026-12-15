@@ -153,16 +153,32 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             title,
         } => {
             let models = state.models.clone();
-            let Some((frozen_draft, frozen_spans)) =
+            // 严格校验请求态，防止 SSE `SessionExecutionSettled` 先行将窗格置回 `Idle`
+            // 或用户期间执行 `/new` 后，迟到的 HTTP `TurnSubmitted` 反向把窗格卡死在 `Streaming`。
+            let Some((was_committing, frozen_draft, frozen_spans)) =
                 state.pane_anywhere(pane).and_then(|t| {
-                    let same_gen = !matches!(t.lx.chat.request, RequestState::Committing { generation, .. } if generation != local_generation);
-                    let same_sid = t.lx.chat.session_id.as_deref().is_none_or(|s| s == session_id);
-                    (same_gen && same_sid).then(|| match &t.lx.chat.request {
-                        RequestState::Committing { draft, .. } => {
-                            (draft.clone(), t.lx.chat.committing_spans.clone())
+                    let same_sid =
+                        t.lx.chat
+                            .session_id
+                            .as_deref()
+                            .is_none_or(|s| s == session_id);
+                    if !same_sid {
+                        return None;
+                    }
+                    match &t.lx.chat.request {
+                        RequestState::Committing { generation, draft }
+                            if *generation == local_generation =>
+                        {
+                            Some((true, draft.clone(), t.lx.chat.committing_spans.clone()))
                         }
-                        _ => (user_text.clone(), Default::default()),
-                    })
+                        RequestState::Streaming { key, assistant_id }
+                            if key.session == session_id
+                                && *assistant_id == assistant_message_id =>
+                        {
+                            Some((false, user_text.clone(), t.lx.chat.committing_spans.clone()))
+                        }
+                        _ => None,
+                    }
                 })
             else {
                 return false;
@@ -178,10 +194,21 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             target.lx.chat.committing_spans.clear();
             target.lx.chat.session_id = Some(session_id.clone());
             target.lx.chat.pending_lazy_load = false;
-            target.lx.chat.turn_elapsed_ms = None;
-            target.lx.chat.reset_loading_display();
-            target.lx.chat.main_stopped = false;
-            target.lx.chat.clear_retry();
+            if was_committing {
+                target.lx.chat.turn_elapsed_ms = None;
+                target.lx.chat.reset_loading_display();
+                target.lx.chat.main_stopped = false;
+                target.lx.chat.clear_retry();
+                target.lx.chat.request = RequestState::Streaming {
+                    key: RequestKey {
+                        pane,
+                        session: session_id.clone(),
+                        generation: daemon_generation,
+                    },
+                    assistant_id: assistant_message_id.clone(),
+                };
+                target.lx.chat.status.streaming = true;
+            }
             if target.lx.chat.session_title.is_none() && !title.trim().is_empty() {
                 target.lx.chat.session_title = Some(title);
             }
@@ -190,15 +217,6 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 .chat
                 .effective_selection(&models)
                 .map(|sel| models.model_display_name(&sel.provider, &sel.model));
-            target.lx.chat.request = RequestState::Streaming {
-                key: RequestKey {
-                    pane,
-                    session: session_id.clone(),
-                    generation: daemon_generation,
-                },
-                assistant_id: assistant_message_id.clone(),
-            };
-            target.lx.chat.status.streaming = true;
             // 普通用户消息提交开启新轮次：立即同步作废本窗格内存中挂起的 Preview 轮次，
             // 与 daemon 侧落库作废保持一致，避免残留 `Preview?` 徽标或误点提交报锁库失败。
             for round in &mut target.lx.preview.rounds {
@@ -244,11 +262,13 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 assistant_sequence,
                 model_label,
             );
-            // 拉一次权威快照补齐在 `session_id` 绑定前到达的早期增量。
-            state.effects.push(Effect::RequestDaemonSessionSnapshot {
-                pane: Some(pane),
-                session_id,
-            });
+            // 拉一次权威快照补齐在 `session_id` 绑定前到达的早期增量（仅当从 Committing 迁移时）。
+            if was_committing {
+                state.effects.push(Effect::RequestDaemonSessionSnapshot {
+                    pane: Some(pane),
+                    session_id,
+                });
+            }
             crate::app::update::mark_pane_layout_dirty(state, pane);
             super::refresh_lx_status(state, pane);
             true
@@ -520,6 +540,17 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);
                 super::refresh_lx_status(state, pane);
+            }
+            if is_steered && subagent_report_json.is_none() {
+                for pane in panes_bound_to_lx_preview(state, &session_id) {
+                    if let Some(target) = state.pane_mut_anywhere(pane) {
+                        for round in &mut target.lx.preview.rounds {
+                            if round.status == crate::db::preview::PreviewStatus::Pending {
+                                round.mark_cancelled();
+                            }
+                        }
+                    }
+                }
             }
             changed
         }

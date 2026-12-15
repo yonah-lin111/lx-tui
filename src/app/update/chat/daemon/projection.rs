@@ -351,7 +351,12 @@ pub fn attach_live_turn_snapshot(
         assistant_id: live.assistant_message_id.clone(),
     };
     target.lx.chat.status.streaming = true;
+    target.lx.chat.pending_lazy_load = false;
     target.lx.chat.turn_started_at_ms = Some(live.started_at_ms);
+    target.lx.chat.turn_elapsed_ms = None;
+    target.lx.chat.reset_loading_display();
+    target.lx.chat.main_stopped = false;
+    target.lx.chat.clear_retry();
     if let Some(context_tokens) = live.context_tokens {
         target.lx.chat.context_tokens = Some(context_tokens);
     }

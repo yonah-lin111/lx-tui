@@ -160,6 +160,9 @@ pub(super) fn hit_at(
     }
 
     let content_w = body_rect.width.saturating_sub(1).max(1);
+    if body_rect.width > 1 && column >= body_rect.x.saturating_add(content_w) {
+        return None;
+    }
     let lines = build_lines(&preview.rounds, content_w);
     let visible = usize::from(body_rect.height);
     let virtual_total = lines.len().saturating_add(bottom_padding(body_rect.height));
@@ -171,7 +174,7 @@ pub(super) fn hit_at(
 
 fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
     let mut out = Vec::new();
-    let max_w = usize::from(width.max(12));
+    let max_w = usize::from(width.max(1));
 
     for (r_idx, round) in rounds.iter().enumerate() {
         if r_idx > 0 {
@@ -358,16 +361,30 @@ fn build_lines(rounds: &[PreviewRoundState], width: u16) -> Vec<RenderLine> {
                         }
                     })
                     .unwrap_or_default();
-                out.push(RenderLine {
-                    spans: vec![
-                        (pad.to_string(), pad_style),
-                        (ans_text, Style::default().fg(Color::Indexed(72))),
-                    ],
-                    right_spans: Vec::new(),
-                    fill_bg: None,
-                    hit: None,
-                    input_cursor: None,
-                });
+                let ans_style = Style::default().fg(Color::Indexed(72));
+                let ans_w = max_w.saturating_sub(3).max(1);
+                let mut pushed_any = false;
+                for raw_line in ans_text.lines() {
+                    for seg in wrap_plain_text(raw_line, ans_w) {
+                        out.push(RenderLine {
+                            spans: vec![(pad.to_string(), pad_style), (seg, ans_style)],
+                            right_spans: Vec::new(),
+                            fill_bg: None,
+                            hit: None,
+                            input_cursor: None,
+                        });
+                        pushed_any = true;
+                    }
+                }
+                if !pushed_any {
+                    out.push(RenderLine {
+                        spans: vec![(pad.to_string(), pad_style), (String::new(), ans_style)],
+                        right_spans: Vec::new(),
+                        fill_bg: None,
+                        hit: None,
+                        input_cursor: None,
+                    });
+                }
             } else if is_pending && let Some(d) = draft {
                 let custom_slot = QuestionDraft::custom_slot(q.options.len());
                 push_option_row(

@@ -10,7 +10,7 @@ Type `@` at the start of a line, after whitespace, or after `[` to open the ment
 | --- | --- | --- |
 | `Files` | Workspace files and folders, respecting `.gitignore`. | `@path` plus a trailing space; the explicit forms `@[refer-file](path)`, `@[refer-folder](path)`, and `@[refer-image](path)` are also accepted |
 | `refDir` | Referenced external folders added from the Prompt panel or `lx-tui prompt ref add`. | `@[refer-folder](path)` |
-| `Skills` | Available project, user, and built-in system skills. | `@[refer-skill](<SKILL.md absolute path>)` |
+| `Skills` | Available project, user, and built-in system skills. | `@[refer-skill](<SKILL.md absolute path>)` (built-in system skills insert `@[refer-skill](<name>)`) |
 | `MCP` | Configured MCP servers. | `@[refer-mcp](<server_name>)` |
 | `Subagents` | Active session subagents, built-in roles, and custom roles. | `@[refer-subagent](<role>)` or `@[refer-subagent](<nickname_or_id>:<role>)` |
 | `External` | Hybrid mode only: active external ACP instances and registered external ACP coding agents (e.g. `opencode`). On first use (when no default model is saved in `config/hybrid.json`), `Enter` opens a searchable model picker (with fuzzy filtering, custom model IDs, and a `Variants` thinking-level stage if the chosen model has variants), saves the default model, and inserts the reference. Once a default model is saved (or on an active run), `Enter` inserts directly and `Shift+Enter` opens the model/variant picker (updating the saved default for a catalog entry or switching the active run's model). | `@[refer-external](<provider>:<model>)`, `@[refer-external](<provider>:<model>#<variant>)`, `@[refer-external](<provider>)`, or `@[refer-external](<agent_id>:<provider>)` |
@@ -95,9 +95,9 @@ Skills are discovered from five roots; earlier roots win when two skills share a
 | 2 | Project `.agents` skill | `<workspace>/.agents/skills/` |
 | 3 | User lx skill | `<data_root>/skills/` |
 | 4 | User `.agents` skill | `~/.agents/skills/` |
-| 5 | Built-in system skill | `<data_root>/skills/.system/lx-guide/` |
+| 5 | Built-in system skill | `<data_root>/skills/.system/` (`lx-guide`, `lx-grill`) |
 
-Only lx-owned skills are editable from the settings page and CLI. `.agents` skills are read-only and disabled by default; enable one explicitly from the Skills page or with `lx-tui skill enable <name>`. The built-in `lx-guide` system skill is installed automatically and is also read-only.
+Only lx-owned skills are editable from the settings page and CLI. `.agents` skills are read-only and disabled by default; enable one explicitly from the Skills page or with `lx-tui skill enable <name>`. Built-in system skills (`lx-guide`, `lx-grill`) are embedded in the binary, mirrored automatically, and are read-only.
 
 Project subagent roles live in `<workspace>/.lx/agents/*.json` and `<workspace>/.agents/roles/*.json`. The browser `/settings` Subagents page edits the user-level `<data_root>/config/subagents.json` (`subagents.roles`).
 

@@ -1,7 +1,7 @@
 # Right Panel Preview 子 Tab、Grill Me 底部补充说明与内置 System Skills 设计方案
 
-> **当前状态**：已完成全部 T1–T6 实现与验证（工作区分支 `right-panel-preview-tabs-grill-notes-and-builtin-skills`，待用户确认是否合并）  
-> **关联任务**：[`task.md`](./task.md)  
+> **当前状态**：已完成全部 T1–T11 及 `review.md` P1–P3 审查修复与验证（工作区分支 `right-panel-preview-tabs-grill-notes-and-builtin-skills`，待用户确认是否合并）  
+> **关联任务**：[`task.md`](./task.md) | **审查记录**：[`review.md`](./review.md)  
 > **参考规范**：
 > - `docs/standards/project-directory-structure.md`
 > - `docs/standards/code-writing-standards.md`
@@ -568,3 +568,11 @@ for (relative, content) in SYSTEM_SKILL_FILES {
    - `src/app/state/lx/mention.rs` & `src/app/prompt/mention/mod.rs`：`MentionTab::Skills` 确认插入时，若 `skill.source == SkillSource::System`，插入 `@[refer-skill](<skill.name>)` 而非文件系统路径。
    - `src/event/chat/skills.rs`：`reference_blocks` 解析 `ReferKind::Skill` 时优先检查 `crate::skills::builtin_skill_body(&reference.path)`，命中时直接内嵌注入（路径显示 `builtin://<name>`），无需读盘。
    - `assets/settings_skills.js`：只读 `system` skill 在 `#skill-path` 中显示 `Built-in (embedded)`。
+4. **T10（嵌套 `lx-native` 同步、`Preview report` 专属 Rewind 提示、无 Preview Toast 与 Daemon `@` 附件即时显示）**：
+   - `RewindAction::RestorePreviewReport` 对齐 `/compact`：不依赖文件快照（`reverts_files = false`、`fills_draft = false`、不发 `PrepareRewind`），通过 `notice_kind() -> "delete_only"` 满足 `agent_session_notice` 的 SQLite `CHECK` 约束；`db::chat::rewind::load_notices` 左连接 `agent_rewind_operation` 识别 `action = 'restore_preview_report'`，在界面渲染专属文案 `"Preview submission undone; reopened to re-answer."`（零 DB 迁移）。
+   - 嵌套 `lx-native` (`lxc`) 同步：`DaemonEvent::SessionExecutionStarted` / `TurnSubmitted` / `TurnSegmentStarted` 覆盖 `panes_bound_to_lx_preview`（含终端托管的 `lx-native` 窗格）；`/rewind` 完成后通过 `OSC 777;lx-open-preview`（有解锁 `Pending` 轮次带出 `(round_index, call_id)` 自动展开，否则 `__sync__` 静默刷新）触发外层 TUI 强制失效 `preview.loaded` 并入队 `Effect::LoadPreview`。
+   - `DaemonEvent::AttentionRaised` 对 `AttentionPrompt::Preview` 跳过 toast 提醒（非阻塞产出仅由右侧 `Preview` Tab 徽标指示）。
+   - `src/chat/prepare.rs` 对 `ReferKind::Skill` 优先走 `crate::skills::builtin_skill_body(&reference.path)`，消除内置 skill 读盘报错与标签回退为 `"skill"`。
+   - Daemon 协议（`StartTurnResponse`、`TurnSubmitted`、`SessionExecutionStarted`、`TurnSegmentStarted`、`LiveTurnSnapshot`）全链路透传 `user_attachments` 并补齐开轮状态复位，发送 `@` 引用后首帧即在用户消息下方展示。
+5. **T11（3 路并行对抗审查与 P1–P3 加固，详见 [`review.md`](./review.md)）**：
+   - 提前在 `daemon/coordinator/engine.rs` `pump_chat_streams` 之前挂载 `subagent_report_json`；收紧 `TurnSubmitted` 请求态校验防 SSE 先行结束导致的 `Streaming` 卡死；补齐流中 `Steer` 绕过作废；`mark_preview_cancelled` 使用 `__manual_cancel__` 哨兵防止后续 `/rewind` 误解锁手动取消项；`install_system_skills` 自动清理退役 `.system/grill-me/`；补齐 Web 切语言只读态刷新、`Submitted` 多行答案折行、Preview 多行 `Cut` 剪贴板与 `↑`/`↓` 跨行光标导航，以及滚动条列点击拦截与删空会话清理 `lx.preview`。

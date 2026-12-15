@@ -1,7 +1,7 @@
 # 任务清单：Preview 子 Tab、Grill Me 底部补充说明与内置 System Skills
 
-> **关联设计**：[`design.md`](./design.md)  
-> **当前状态**：已完成全部 T1–T6 实现与验证（工作区分支 `right-panel-preview-tabs-grill-notes-and-builtin-skills`，待用户确认是否合并）
+> **关联设计**：[`design.md`](./design.md) | **审查记录**：[`review.md`](./review.md)  
+> **当前状态**：已完成全部 T1–T11 及 `review.md` P1–P3 审查修复与验证（工作区分支 `right-panel-preview-tabs-grill-notes-and-builtin-skills`，待用户确认是否合并）
 
 ## 项目硬约束（实现时逐项核对）
 
@@ -162,3 +162,28 @@
 - [x] 修改 `assets/settings_skills.js` 与 `assets/i18n_dict.js`：内置 skill 的 `#skill-path` 展示 `Built-in (embedded)`。
 - [x] 更新并补充 `skills`、`mention`、`event::chat::tests::skills`、`web_assets` 单测。
 - [x] **验收命令**：`rtk cargo test --lib skills:: && rtk cargo test --lib builtin_system_skill_inserts_logical_name_without_local_path && rtk cargo test --test web_assets`
+
+---
+
+## T10：嵌套 `lx-native` 同步、`Preview report` 专属 Rewind 文案、无 Preview Toast 与 Daemon `@` 附件即时显示
+
+- [x] 嵌套 `lx-native` (`lxc`) 同步：
+  - `src/app/update/chat/daemon.rs`：`TurnSubmitted` 与 `SessionExecutionStarted` 遍历 `panes_bound_to_lx_preview` 同步作废挂起 Preview（含终端托管的 `lx-native` 窗格）。
+  - `src/event/chat/rewind.rs` & `src/app/update/pane/runtime.rs`：嵌套 `lx-native` `/rewind` 后发 `OSC 777;lx-open-preview`（有解锁 `Pending` 轮次带出 `(round_index, call_id)` 自动展开，否则发 `__sync__` 静默重载），外层 TUI 失效 `preview.loaded` 并入队 `Effect::LoadPreview`。
+- [x] `Preview report` 撤回对齐 `/compact` 与专属提示文案：
+  - `src/app/state/lx/rewind.rs`：`RewindAction::RestorePreviewReport` 取消文件快照依赖（`reverts_files = false`、`fills_draft = false`），`notice_kind()` 映射为 `"delete_only"` 满足 SQLite `CHECK` 约束。
+  - `src/db/chat/rewind.rs` & `src/ui/text.rs`：`load_notices` 左连接 `agent_rewind_operation` 识别 `action = 'restore_preview_report'`，展示专属文案 `"Preview submission undone; reopened to re-answer."`。
+- [x] 移除 `preview` 工具生成内容后的 toast 提示：`src/app/update/chat/daemon.rs` 对 `AttentionPrompt::Preview` 跳过 toast 弹窗。
+- [x] 修复 `src/chat/prepare.rs` 对内置 skill (`@[refer-skill](lx-grill)` / `lx-guide`) 优先走 `builtin_skill_body`，消除 `failed to read skill "skill"` 误报。
+- [x] Daemon 协议全链路透传 `user_attachments`（`StartTurnResponse`、`TurnSubmitted`、`SessionExecutionStarted`、`TurnSegmentStarted`、`LiveTurnSnapshot`）并补齐开轮状态复位，发送 `@` 引用后首帧立即可见。
+
+---
+
+## T11：3 路并行对抗审查（`review.md`）与 P1–P3 全部修复
+
+- [x] 编写 [`review.md`](./review.md)（P0: 0, P1: 3, P2: 7, P3: 7）。
+- [x] 修复 **P1-1**：`src/daemon/coordinator/engine.rs` 在 `pump_chat_streams` 之前挂载 `subagent_report_json` 并落库绑定 `submit_message_id`。
+- [x] 修复 **P1-2**：`src/app/update/chat/daemon.rs` 严格校验 `TurnSubmitted` 请求态，防止 SSE `SessionExecutionSettled` 先行回 `Idle` 或 `/new` 后窗格被反向写回 `Streaming`。
+- [x] 修复 **P1-3**：`src/event/chat/steer.rs` 与 `src/app/update/chat/daemon.rs` 在流中 `Steer` / `TurnSegmentStarted` 绕过挂起 Preview 时同步作废 DB 与内存态。
+- [x] 修复 **P2-1 ~ P2-7**：Web 切语言保留只读 Skill `View {name}` / `#skill-readonly-note` / `Built-in (embedded)`；`install_system_skills` 自动清理退役 `.system/grill-me`；`Submitted` 多行答案折行渲染；`attach_live_turn_snapshot` 补齐开轮状态复位；`mark_preview_cancelled` 使用 `__manual_cancel__` 哨兵防 `/rewind` 误解锁；本地 `stream_start` 绕过取消同步同会话全窗格；Preview 多行输入框 `Cut` 写入剪贴板并支持 `↑`/`↓` 跨行光标移动。
+- [x] 修复 **P3-1 ~ P3-7**：同步 `PREVIEW_EMPTY_NO_ROUNDS_HINT` 与 `lx-guide` 文档中的 `lx-grill`；空自定义框无变化按键不误激活光标；`accept_all_recommended` 清理空白草稿；窄宽折行宽度对齐 `content_w`；拦截滚动条列误点击；`/rewind` 删空会话清理 `lx.preview`。

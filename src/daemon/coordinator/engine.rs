@@ -414,6 +414,32 @@ async fn handle_start_turn(
     }
     chat::guard_begin_turns(state, streams, persistence);
     persistence.pump(state);
+    // 若为 Preview 汇报唤醒轮，必须在 `pump_chat_streams`（即 `start_stream`）之前挂上 `reports`
+    // 并落库绑定 `submit_message_id`，否则 `start_stream` 会误判为普通用户消息触发 `@` 解析、
+    // `UserPromptSubmit` hook 与绕过作废。
+    if let Some(report_json) = req.subagent_report_json.as_deref()
+        && let Some((sid, uid)) = state.pane_anywhere(pane).and_then(|p| {
+            let sid = p.lx.chat.session_id.clone()?;
+            let uid =
+                p.lx.chat
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.role == "user")
+                    .map(|m| m.id.clone())?;
+            (!uid.is_empty()).then_some((sid, uid))
+        })
+    {
+        if let Some(db) = persistence.database() {
+            let _ = db.attach_preview_report_to_message(&uid, report_json);
+            let _ = db.bind_preview_submit_message(&sid, &uid);
+        }
+        if let Some(p) = state.pane_mut_anywhere(pane)
+            && let Some(msg) = p.lx.chat.messages.iter_mut().rev().find(|m| m.id == uid)
+        {
+            msg.reports = crate::chat::agent::reports_from_json(report_json);
+        }
+    }
     chat::pump_chat_streams(state, streams, ev_tx, persistence);
 
     let (bound_sid, user_msg_id, user_attachments, assistant_id, assistant_seq, started_at, title) =
@@ -462,24 +488,6 @@ async fn handle_start_turn(
             })?;
 
     session_panes.insert(bound_sid.clone(), pane);
-    if let Some(report_json) = req.subagent_report_json.as_deref()
-        && !user_msg_id.is_empty()
-    {
-        if let Some(db) = persistence.database() {
-            let _ = db.attach_preview_report_to_message(&user_msg_id, report_json);
-            let _ = db.bind_preview_submit_message(&bound_sid, &user_msg_id);
-        }
-        if let Some(p) = state.pane_mut_anywhere(pane)
-            && let Some(msg) =
-                p.lx.chat
-                    .messages
-                    .iter_mut()
-                    .rev()
-                    .find(|m| m.id == user_msg_id)
-        {
-            msg.reports = crate::chat::agent::reports_from_json(report_json);
-        }
-    }
     let (resp, _cancel_rx, steer_rx) = coordinator.begin_run_with_reports(
         bound_sid.clone(),
         req.env.workspace.to_string_lossy().into_owned(),

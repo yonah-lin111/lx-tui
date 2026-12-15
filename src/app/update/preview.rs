@@ -249,6 +249,7 @@ pub fn accept_all_recommended(state: &mut AppState) -> bool {
             draft.accepted_recommended = true;
             draft.selected_option = 0;
             draft.chosen_option = Some(0);
+            draft.input.clear();
             changed = true;
         }
     }
@@ -392,10 +393,12 @@ pub fn apply_edit_key(state: &mut AppState, key: crate::app::actions::OverlayKey
             if !changed {
                 return false;
             }
-            draft.selected_option = custom_slot;
             if draft.input.text() != before {
+                draft.selected_option = custom_slot;
                 draft.accepted_recommended = false;
                 draft.chosen_option = None;
+            } else if draft.chosen_option.is_none() {
+                draft.selected_option = custom_slot;
             }
             true
         }
@@ -408,6 +411,67 @@ pub fn apply_edit_key(state: &mut AppState, key: crate::app::actions::OverlayKey
             round.notes_input.apply_edit_key(key)
         }
     }
+}
+
+/// 在多行自定义输入框或补充说明框内按 `\n` 逻辑行上下移动光标（保持当前行字符列偏移）。
+pub fn move_cursor_vertical(state: &mut AppState, delta: isize) -> bool {
+    let Some(pane) = state.active_pane_mut() else {
+        return false;
+    };
+    if !pane.is_lx_host() || pane.lx.preview.active_tab != PreviewTab::Grill {
+        return false;
+    }
+    let Some(round) = pane.lx.preview.active_pending_mut() else {
+        return false;
+    };
+    if round.collapsed {
+        return false;
+    }
+    let input = match round.focus {
+        GrillFocusTarget::Question(q_idx) => {
+            let Some(draft) = round.drafts.get_mut(q_idx) else {
+                return false;
+            };
+            &mut draft.input
+        }
+        GrillFocusTarget::Notes => &mut round.notes_input,
+    };
+    let text = input.text();
+    let cursor = input.cursor().min(text.len());
+    // 收集各逻辑行的字节范围 [start, end)（不含末尾 '\n'）。
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0usize;
+    for (idx, ch) in text.char_indices() {
+        if ch == '\n' {
+            lines.push((start, idx));
+            start = idx + 1;
+        }
+    }
+    lines.push((start, text.len()));
+    let cur_line = lines
+        .iter()
+        .position(|&(s, e)| cursor >= s && cursor <= e)
+        .unwrap_or(lines.len().saturating_sub(1));
+    let target_line = if delta < 0 {
+        cur_line.checked_sub(delta.unsigned_abs())
+    } else {
+        let next = cur_line.saturating_add(delta as usize);
+        (next < lines.len()).then_some(next)
+    };
+    let Some(target_idx) = target_line else {
+        return false;
+    };
+    let (cur_start, _) = lines[cur_line];
+    let col_chars = text[cur_start..cursor].chars().count();
+    let (dst_start, dst_end) = lines[target_idx];
+    let dst_slice = &text[dst_start..dst_end];
+    let new_cursor = dst_slice
+        .char_indices()
+        .nth(col_chars)
+        .map(|(off, _)| dst_start + off)
+        .unwrap_or(dst_end);
+    input.set_cursor(new_cursor);
+    true
 }
 
 /// 在当前聚焦输入框中插入换行符（`Enter`）。

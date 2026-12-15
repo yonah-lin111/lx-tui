@@ -42,6 +42,15 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
     let (mut term_b, pane_b) = make_lx_terminal_state();
 
     // Terminal A submits a new turn via Daemon; Terminal B attaches to the same session.
+    term_a
+        .pane_mut_anywhere(pane_a)
+        .expect("pane_a")
+        .lx
+        .chat
+        .request = RequestState::Committing {
+        generation: 1,
+        draft: "Explain ownership".into(),
+    };
     assert!(update::on_daemon_client_event(
         &mut term_a,
         DaemonClientEvent::TurnSubmitted {

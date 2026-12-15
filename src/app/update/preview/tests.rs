@@ -323,3 +323,44 @@ fn osc_open_preview_forces_reload_and_sync_only_reloads_without_switching_tab() 
         Effect::LoadPreview { pane: p, session_id } if *p == pane && session_id == "ses_nested"
     )));
 }
+
+#[test]
+fn move_cursor_vertical_navigates_multiline_notes_preserving_column() {
+    let mut state = state_with_pending_preview();
+    assert!(super::focus_notes(&mut state));
+    assert!(super::paste_text(&mut state, "abcd\nef\n12345"));
+    // 光标在第三行末尾（col 5），上移到第二行末尾（col 2），再上移到第一行 col 2。
+    assert!(super::move_cursor_vertical(&mut state, -1));
+    {
+        let r = state
+            .active_pane()
+            .unwrap()
+            .lx
+            .preview
+            .active_pending()
+            .unwrap();
+        assert_eq!(r.notes_input.cursor(), 7); // "abcd\nef" 末尾
+    }
+    assert!(super::move_cursor_vertical(&mut state, -1));
+    {
+        let r = state
+            .active_pane()
+            .unwrap()
+            .lx
+            .preview
+            .active_pending()
+            .unwrap();
+        assert_eq!(r.notes_input.cursor(), 2); // "ab|cd"
+    }
+    assert!(super::move_cursor_vertical(&mut state, 1));
+    {
+        let r = state
+            .active_pane()
+            .unwrap()
+            .lx
+            .preview
+            .active_pending()
+            .unwrap();
+        assert_eq!(r.notes_input.cursor(), 7); // "abcd\nef|"
+    }
+}

@@ -540,6 +540,7 @@ pub fn handle_rewind_finished(
                         target.lx.cwd_switch.reset();
                         target.lx.recap.reset();
                         target.lx.usage_cards.reset();
+                        target.lx.preview.clear();
                         target.lx.clear_rewind();
                         target.lx.reset_session_sandbox_state();
                         crate::app::update::sync_lx_mention_root(state, target_pane);

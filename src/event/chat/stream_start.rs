@@ -332,10 +332,14 @@ pub(super) fn start_stream(
             if let Some(db) = persistence.database() {
                 let _ = db.cancel_pending_previews_by_message(&sid, &msg_id);
             }
-            if let Some(target_pane) = state.pane_mut_anywhere(key.pane) {
-                for round in &mut target_pane.lx.preview.rounds {
-                    if round.status == crate::db::preview::PreviewStatus::Pending {
-                        round.mark_cancelled();
+            for pane_id in state.all_pane_ids() {
+                if let Some(target_pane) = state.pane_mut_anywhere(pane_id)
+                    && target_pane.effective_lx_session_id() == Some(sid.as_str())
+                {
+                    for round in &mut target_pane.lx.preview.rounds {
+                        if round.status == crate::db::preview::PreviewStatus::Pending {
+                            round.mark_cancelled();
+                        }
                     }
                 }
             }

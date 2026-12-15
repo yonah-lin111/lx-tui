@@ -88,6 +88,11 @@ pub fn install_system_skills(user_root: &Path) -> std::io::Result<()> {
         }
         crate::platform::write_file_atomic(&target, content.as_bytes())?;
     }
+    // 清理已改名退役的旧内置 skill 目录（`grill-me` → `lx-grill`），避免重复出现在目录与 `@` 补全中。
+    let retired_grill = dest_system.join("grill-me");
+    if retired_grill.is_dir() {
+        let _ = std::fs::remove_dir_all(&retired_grill);
+    }
     crate::platform::write_file_atomic(&marker_path, format!("{fingerprint}\n").as_bytes())
 }
 

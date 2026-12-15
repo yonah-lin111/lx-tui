@@ -325,3 +325,46 @@ fn commit_rewind_for_preview_report_satisfies_notice_check_and_unlocks_round() {
         crate::ui::text::LX_REWIND_NOTICE_PREVIEW_REPORT
     );
 }
+
+#[test]
+fn rewind_does_not_unlock_manually_cancelled_preview_round() {
+    let db = Database::open_in_memory().expect("in-memory db");
+    let ws = Path::new("/tmp/ws-preview-manual-cancel");
+    db.trust_workspace(ws, "ws-preview-manual-cancel")
+        .expect("trust workspace");
+    let model = ModelSnapshot {
+        provider: "test".to_string(),
+        model: "test-model".to_string(),
+        variant: None,
+    };
+    let t1 = db.begin_turn(ws, None, "start", &model).expect("turn 1");
+    let sid = t1.session_id.clone();
+    db.conn
+        .execute(
+            "INSERT INTO agent_tool_call
+                (external_id, session_id, message_id, call_id, name, arguments_json, status, started_at_ms, position)
+             VALUES ('tc-m1', ?1, ?2, 'call-m1', 'preview', '{}', 'completed', 1000, 0)",
+            rusqlite::params![sid, t1.assistant_message_id],
+        )
+        .expect("insert tc-m1");
+    db.insert_preview_pending(&sid, "call-m1", "grill_me", "Round 1", "{}")
+        .expect("insert m1");
+    assert!(db.mark_preview_cancelled("call-m1").expect("manual cancel"));
+
+    // 之后发 Turn 2 并撤回 Turn 2：手动取消的 Round 1 仍应保持 Cancelled，不被误解锁。
+    let t2 = db
+        .begin_turn(ws, Some(&sid), "later turn", &model)
+        .expect("turn 2");
+    let tx = db.conn.unchecked_transaction().expect("tx");
+    tx.execute(
+        "DELETE FROM agent_message WHERE session_id = ?1 AND external_id IN (?2, ?3)",
+        rusqlite::params![sid, t2.user_message_id, t2.assistant_message_id],
+    )
+    .expect("delete t2");
+    super::reconcile_preview_on_rewind(&tx, &sid).expect("reconcile");
+    tx.commit().expect("commit");
+
+    let items = db.list_preview_items(&sid).expect("list");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].status, PreviewStatus::Cancelled);
+}

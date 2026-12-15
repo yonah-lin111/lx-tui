@@ -276,7 +276,14 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
 fn turn_submitted_binds_session_clears_draft_and_requests_snapshot() {
     let mut state = ready_state("submit");
     let pane = focus_pane(&state);
-    state.pane_mut_anywhere(pane).expect("pane").lx.input = "hello world".into();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.input = "hello world".into();
+        target.lx.chat.request = RequestState::Committing {
+            generation: 1,
+            draft: "hello world".into(),
+        };
+    }
     state.effects.clear();
 
     assert!(on_daemon_client_event(
@@ -816,6 +823,10 @@ fn daemon_turn_submitted_cancels_in_memory_pending_preview_rounds() {
     {
         let target = state.pane_mut_anywhere(pane).expect("pane");
         target.lx.chat.session_id = Some("sess-prev".into());
+        target.lx.chat.request = RequestState::Committing {
+            generation: 1,
+            draft: "who are you".into(),
+        };
         target
             .lx
             .preview
@@ -1065,4 +1076,39 @@ fn daemon_turn_submitted_and_execution_started_render_user_attachments_and_reset
         user_msg.attachments, attachments,
         "TurnSubmitted 必须立即挂载 @ 引用附件，不能等 agent 回答结束重载库"
     );
+}
+
+#[test]
+fn late_turn_submitted_after_idle_does_not_wedge_pane_into_streaming() {
+    use crate::app::state::PaneView;
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.chat.session_id = Some("sess-race".into());
+        // 模拟 SSE `SessionExecutionSettled` 已先行把窗格置回 Idle。
+        target.lx.chat.request = RequestState::Idle;
+        target.lx.chat.status.streaming = false;
+    }
+
+    assert!(!on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::TurnSubmitted {
+            pane,
+            local_generation: 1,
+            session_id: "sess-race".into(),
+            daemon_generation: 2,
+            user_message_id: "u-race".into(),
+            user_text: "fast turn".into(),
+            user_attachments: Vec::new(),
+            assistant_message_id: "a-race".into(),
+            assistant_sequence: 1,
+            title: "Race".into(),
+        },
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(matches!(target.lx.chat.request, RequestState::Idle));
+    assert!(!target.lx.chat.status.streaming);
 }

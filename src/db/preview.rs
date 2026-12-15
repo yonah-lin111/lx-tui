@@ -70,6 +70,9 @@ fn map_row(row: &Row<'_>) -> rusqlite::Result<PreviewItemRecord> {
     })
 }
 
+/// 手动取消 Preview 轮次的哨兵 `submit_message_id`，防止后续普通消息 `/rewind` 误解锁手动取消项。
+const MANUAL_CANCEL_SENTINEL: &str = "__manual_cancel__";
+
 impl Database {
     /// 插入新的挂起 Preview 轮次；若同一 `call_id` 已存在则幂等返回原记录。
     pub fn insert_preview_pending(
@@ -161,14 +164,16 @@ impl Database {
         Ok(submitted_at)
     }
 
-    /// 将挂起中的 Preview 轮次标记为 `cancelled`（只读）。
+    /// 将挂起中的 Preview 轮次标记为 `cancelled`（只读；标记哨兵值避免后续 `/rewind` 误解锁）。
     pub fn mark_preview_cancelled(&self, call_id: &str) -> Result<bool> {
         let tx = self.write_transaction()?;
         let changed = tx.execute(
             "UPDATE agent_preview_item
-             SET status = 'cancelled', submitted_at_ms = COALESCE(submitted_at_ms, ?1)
-             WHERE call_id = ?2 AND status = 'pending'",
-            params![now_ms(), call_id],
+             SET status = 'cancelled',
+                 submitted_at_ms = COALESCE(submitted_at_ms, ?1),
+                 submit_message_id = ?2
+             WHERE call_id = ?3 AND status = 'pending'",
+            params![now_ms(), MANUAL_CANCEL_SENTINEL, call_id],
         )?;
         tx.commit()?;
         Ok(changed > 0)
@@ -279,15 +284,17 @@ pub(crate) fn reconcile_preview_on_rewind(
          WHERE session_id = ?1
            AND status IN ('submitted', 'cancelled')
            AND (
-               (submit_message_id IS NOT NULL AND NOT EXISTS (
-                   SELECT 1 FROM agent_message m
-                   WHERE m.session_id = ?1 AND m.external_id = agent_preview_item.submit_message_id
-               ))
+               (submit_message_id IS NOT NULL
+                   AND submit_message_id != ?2
+                   AND NOT EXISTS (
+                       SELECT 1 FROM agent_message m
+                       WHERE m.session_id = ?1 AND m.external_id = agent_preview_item.submit_message_id
+                   ))
                OR (submit_message_id IS NULL AND submitted_at_ms IS NOT NULL AND submitted_at_ms > COALESCE(
                    (SELECT MAX(created_at_ms) FROM agent_message WHERE session_id = ?1), 0
                ))
            )",
-        params![session_id],
+        params![session_id, MANUAL_CANCEL_SENTINEL],
     )?;
     Ok(())
 }

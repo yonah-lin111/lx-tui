@@ -443,9 +443,16 @@ pub(crate) fn handle_key_event(
                 // 无选区时按 Cmd/Ctrl+C 不得误清空用户已输入的自定义回答。
                 return;
             }
+            if matches!(code, PreviewKey::Edit(OverlayKey::Cut))
+                && let Some(text) = update::preview::active_input_selected_text(state)
+            {
+                copy_with_toast(state, &text, Some(state.prompt.id()));
+            }
             let changed = match code {
                 PreviewKey::Edit(key) => update::preview::apply_edit_key(state, key),
                 PreviewKey::Newline => update::preview::insert_newline(state),
+                PreviewKey::CursorUp => update::preview::move_cursor_vertical(state, -1),
+                PreviewKey::CursorDown => update::preview::move_cursor_vertical(state, 1),
             };
             if changed {
                 state.preview_selection = None;

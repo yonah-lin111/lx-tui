@@ -4,7 +4,7 @@ pub const PREVIEW_EMPTY_NO_LX: &str = "No active lx session";
 pub const PREVIEW_EMPTY_NO_LX_HINT: &str = "Switch to an lx pane to view session previews.";
 pub const PREVIEW_EMPTY_NO_ROUNDS: &str = "No preview rounds yet";
 pub const PREVIEW_EMPTY_NO_ROUNDS_HINT: &str =
-    "Structured outputs from the preview tool (e.g. grill-me) appear here.";
+    "Structured outputs from the preview tool (e.g. lx-grill) appear here.";
 pub const PREVIEW_WAITING_LABEL: &str = "Waiting for response";
 pub const PREVIEW_BADGE_LOCKED: &str = "[Locked]";
 pub const PREVIEW_BADGE_CANCELLED: &str = "[Cancelled]";
