@@ -69,7 +69,7 @@
 
 ## Phase 3：Web 设置页后端 API（`src/settings/service/remote.rs`）
 
-- [ ] **T3.1 扩展请求/响应结构与合并矩阵**
+- [x] **T3.1 扩展请求/响应结构与合并矩阵**
   - 文件：`src/settings/service/remote.rs`
   - 变更点：
     - `PutRemoteHostRequest` 新增 `auth_type: Option<String>`、`private_key_path: String`、`passphrase: String`、`clear_passphrase: bool`。
@@ -79,7 +79,7 @@
       - 按设计文档第 5.2 节状态转换矩阵处理新增、同址更新、改址更新、切认证模式清残留、`clear_passphrase` 与 TOFU 重置；
       - `build_payload_response` 透传 `auth_type`、`private_key_path`、`has_passphrase`。
 
-- [ ] **T3.2 补充 API 集成测试**
+- [x] **T3.2 补充 API 集成测试**
   - 文件：`src/settings/service/tests/remote.rs`
   - 新增测试用例：
     - 新增 `publickey` 主机（无口令 / 有口令），断言 `GET /api/remote` 不含明文 `passphrase` 且 `has_passphrase` 正确、`remote.json` 落盘正确。
