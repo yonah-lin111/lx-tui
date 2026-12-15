@@ -242,6 +242,28 @@ pub fn prepare_user_message_with_spans(
                 });
             }
             ReferKind::Skill => {
+                if let Some(body) = crate::skills::builtin_skill_body(&reference.path) {
+                    let name = reference.path.clone();
+                    if body.len() > crate::skills::MAX_SKILL_INJECTION_BYTES {
+                        warnings.push(format!(
+                            "skill \"{}\" exceeds {} bytes; the injected copy is truncated",
+                            reference.path,
+                            crate::skills::MAX_SKILL_INJECTION_BYTES
+                        ));
+                        skill_notices.push(SkillNotice::Truncated { name: name.clone() });
+                    }
+                    attachments.push(MessageAttachmentInput {
+                        kind: MessageAttachmentKind::Skill,
+                        label: name,
+                        marker_start: Some(range_start),
+                        marker_end: Some(range_end),
+                        source_path: Some(reference.path.clone()),
+                        mime: None,
+                        width: None,
+                        height: None,
+                    });
+                    continue;
+                }
                 let path = Path::new(&reference.path);
                 let name = path
                     .parent()

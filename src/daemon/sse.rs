@@ -41,6 +41,7 @@ pub enum DaemonClientEvent {
         daemon_generation: u64,
         user_message_id: String,
         user_text: String,
+        user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
         assistant_message_id: String,
         assistant_sequence: i64,
         title: String,

@@ -17,7 +17,7 @@ pub use render::{
     render_catalog, render_catalog_with_omitted, render_injection, render_replay_line,
 };
 pub use store::{delete_skill, read_skill, read_skill_at, serialize_skill, write_skill};
-pub use system::{install_system_skills, system_skills_root};
+pub use system::{builtin_skill_body, install_system_skills, system_skills_root};
 
 /// skill 文件的标准文件名。
 pub const SKILL_FILE_NAME: &str = "SKILL.md";

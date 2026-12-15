@@ -8,6 +8,46 @@ use crate::app::overlay::TextInput;
 use crate::chat::tools::preview::{GrillMeAnswer, PreviewPayload, PreviewSubmission};
 use crate::db::preview::{PreviewItemRecord, PreviewStatus};
 
+/// 右侧 Preview 面板内部子 Tab 类型。
+///
+/// 后续新增 Preview 形态只需：
+/// 1. 在此枚举增加变体并加入 `ALL`；
+/// 2. 在 `PreviewPayload` 增加对应变体并在 `from_payload` 映射；
+/// 3. 在 `src/ui/right_panel/preview/` 新增对应子模块并在 `mod.rs` 分派。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PreviewTab {
+    #[default]
+    Grill,
+}
+
+impl PreviewTab {
+    /// 全部可见子 Tab（按顶栏从左到右展示顺序）。
+    pub const ALL: [Self; 1] = [Self::Grill];
+
+    /// 从 `PreviewPayload` 映射到所属子 Tab。
+    pub const fn from_payload(payload: &PreviewPayload) -> Self {
+        match payload {
+            PreviewPayload::GrillMe(_) => Self::Grill,
+        }
+    }
+
+    /// 顶栏显示的英文短标签。
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Grill => "Grill",
+        }
+    }
+}
+
+/// Grill Me 当前 `Pending` 轮次的聚焦目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrillFocusTarget {
+    /// 聚焦第 `usize` 道题。
+    Question(usize),
+    /// 聚焦轮次底部的补充说明输入框。
+    Notes,
+}
+
 /// 单道 `grill_me` 题目的未提交草稿（仅 `Pending` 轮次存活）。
 #[derive(Debug, Clone)]
 pub struct QuestionDraft {
@@ -101,9 +141,14 @@ pub struct PreviewRoundState {
     /// 已锁定历史轮次默认折叠为单行摘要；当前 `Pending` 轮次默认展开。
     pub collapsed: bool,
     pub submitted_answers: Vec<GrillMeAnswer>,
+    /// 已提交的轮次级补充说明（供只读回显与 `/rewind` 回填）。
+    pub submitted_notes: Option<String>,
     pub submitted_at_ms: Option<i64>,
     pub drafts: Vec<QuestionDraft>,
-    pub focused_question: usize,
+    /// 当前聚焦目标（单道题或底部补充说明输入框）。
+    pub focus: GrillFocusTarget,
+    /// 轮次底部可选补充说明的多行草稿（仅 `Pending` 态有效）。
+    pub notes_input: TextInput,
     pub submitting: bool,
 }
 
@@ -126,9 +171,11 @@ impl PreviewRoundState {
             status: PreviewStatus::Pending,
             collapsed: false,
             submitted_answers: Vec::new(),
+            submitted_notes: None,
             submitted_at_ms: None,
             drafts,
-            focused_question: 0,
+            focus: GrillFocusTarget::Question(0),
+            notes_input: TextInput::new(""),
             submitting: false,
         }
     }
@@ -136,19 +183,33 @@ impl PreviewRoundState {
     /// 从数据库持久化记录还原视图态（历史已锁定项默认折叠）。
     pub fn from_record(record: &PreviewItemRecord) -> Option<Self> {
         let payload: PreviewPayload = serde_json::from_str(&record.payload_json).ok()?;
-        let submitted_answers: Vec<GrillMeAnswer> = record
+        let parsed_submission = record
             .answers_json
             .as_deref()
-            .and_then(|raw| serde_json::from_str::<PreviewSubmission>(raw).ok())
-            .map(|sub| sub.answers)
-            .or_else(|| {
+            .and_then(|raw| serde_json::from_str::<PreviewSubmission>(raw).ok());
+        let (submitted_answers, submitted_notes) = match parsed_submission {
+            Some(sub) => (
+                sub.answers,
+                sub.notes
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty()),
+            ),
+            None => (
                 record
                     .answers_json
                     .as_deref()
                     .and_then(|raw| serde_json::from_str::<Vec<GrillMeAnswer>>(raw).ok())
-            })
-            .unwrap_or_default();
+                    .unwrap_or_default(),
+                None,
+            ),
+        };
+        let mut notes_input = TextInput::new("");
         let drafts = if record.status == PreviewStatus::Pending {
+            if let Some(prev_notes) = submitted_notes.as_deref() {
+                for ch in prev_notes.chars() {
+                    notes_input.insert_char(ch);
+                }
+            }
             match &payload {
                 PreviewPayload::GrillMe(round) => round
                     .questions
@@ -190,11 +251,24 @@ impl PreviewRoundState {
             status: record.status,
             collapsed: record.status.is_locked(),
             submitted_answers,
+            submitted_notes,
             submitted_at_ms: record.submitted_at_ms,
             drafts,
-            focused_question: 0,
+            focus: GrillFocusTarget::Question(0),
+            notes_input,
             submitting: false,
         })
+    }
+
+    pub const fn focused_question(&self) -> Option<usize> {
+        match self.focus {
+            GrillFocusTarget::Question(idx) => Some(idx),
+            GrillFocusTarget::Notes => None,
+        }
+    }
+
+    pub const fn is_notes_focused(&self) -> bool {
+        matches!(self.focus, GrillFocusTarget::Notes)
     }
 
     pub const fn is_pending(&self) -> bool {
@@ -223,11 +297,20 @@ impl PreviewRoundState {
     }
 
     /// 永久锁定为已提交只读态，清空一切草稿输入。
-    pub fn lock_submitted(&mut self, answers: Vec<GrillMeAnswer>, submitted_at_ms: i64) {
+    pub fn lock_submitted(
+        &mut self,
+        answers: Vec<GrillMeAnswer>,
+        notes: Option<String>,
+        submitted_at_ms: i64,
+    ) {
         self.status = PreviewStatus::Submitted;
         self.submitted_answers = answers;
+        self.submitted_notes = notes
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty());
         self.submitted_at_ms = Some(submitted_at_ms);
         self.drafts.clear();
+        self.notes_input.clear();
         self.submitting = false;
         self.collapsed = true;
     }
@@ -236,6 +319,7 @@ impl PreviewRoundState {
     pub fn mark_cancelled(&mut self) {
         self.status = PreviewStatus::Cancelled;
         self.drafts.clear();
+        self.notes_input.clear();
         self.submitting = false;
         self.collapsed = true;
     }
@@ -245,6 +329,8 @@ impl PreviewRoundState {
 #[derive(Debug, Default, Clone)]
 pub struct LxPreviewState {
     pub session_id: Option<String>,
+    /// 当前激活的 Preview 子 Tab（per-pane）。
+    pub active_tab: PreviewTab,
     pub rounds: Vec<PreviewRoundState>,
     pub scroll: usize,
     pub loaded: bool,
@@ -257,11 +343,42 @@ pub struct LxPreviewState {
 impl LxPreviewState {
     pub fn clear(&mut self) {
         self.session_id = None;
+        self.active_tab = PreviewTab::default();
         self.rounds.clear();
         self.scroll = 0;
         self.loaded = false;
         self.pending_open_round = None;
         self.pending_open_call_id = None;
+    }
+
+    /// 获取指定子 Tab 的垂直滚动偏移。
+    pub const fn scroll_for(&self, tab: PreviewTab) -> usize {
+        match tab {
+            PreviewTab::Grill => self.scroll,
+        }
+    }
+
+    /// 获取指定子 Tab 的可变垂直滚动偏移。
+    pub fn scroll_mut_for(&mut self, tab: PreviewTab) -> &mut usize {
+        match tab {
+            PreviewTab::Grill => &mut self.scroll,
+        }
+    }
+
+    /// 指定子 Tab 是否存在待用户处理项（供非活跃子 Tab 渲染徽标）。
+    pub fn has_pending_in(&self, tab: PreviewTab) -> bool {
+        match tab {
+            PreviewTab::Grill => self.has_pending(),
+        }
+    }
+
+    /// 切换当前激活子 Tab；若未变化则返回 `false`。
+    pub fn select_tab(&mut self, tab: PreviewTab) -> bool {
+        if self.active_tab == tab {
+            return false;
+        }
+        self.active_tab = tab;
+        true
     }
 
     /// 展开目标轮次（优先按 `call_id` 精确匹配，其次按 `round_index` 匹配）并折叠其余轮次，使目标轮次立即可见。
@@ -275,10 +392,12 @@ impl LxPreviewState {
         let Some(idx) = target_idx else {
             return false;
         };
+        let target_tab = PreviewTab::from_payload(&self.rounds[idx].payload);
         for (i, round) in self.rounds.iter_mut().enumerate() {
             round.collapsed = i != idx;
         }
-        self.scroll = 0;
+        self.active_tab = target_tab;
+        *self.scroll_mut_for(target_tab) = 0;
         self.pending_open_round = None;
         self.pending_open_call_id = None;
         true
@@ -307,11 +426,12 @@ impl LxPreviewState {
             .find(|r| r.status == PreviewStatus::Pending)
     }
 
-    /// 追加新的挂起轮次（按 `call_id` 幂等去重；作废旧未作答轮次并自动折叠历史轮次）。
+    /// 追加新的挂起轮次（按 `call_id` 幂等去重；作废旧未作答轮次、自动折叠历史轮次并切到对应子 Tab）。
     pub fn push_pending(&mut self, call_id: String, round_index: u32, payload: PreviewPayload) {
         if self.rounds.iter().any(|r| r.call_id == call_id) {
             return;
         }
+        let target_tab = PreviewTab::from_payload(&payload);
         for round in &mut self.rounds {
             if round.status == PreviewStatus::Pending {
                 round.mark_cancelled();
@@ -324,6 +444,8 @@ impl LxPreviewState {
             round_index,
             payload,
         ));
+        self.active_tab = target_tab;
+        *self.scroll_mut_for(target_tab) = 0;
     }
 
     /// 用数据库加载记录同步本地状态（保留内存中仍在编辑的 `Pending` 草稿）。

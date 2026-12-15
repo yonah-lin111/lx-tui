@@ -278,6 +278,7 @@ fn v2_missing_context_limit_degrades_and_settled_event_recomputes_immediately() 
                         generation: 1,
                         user_message_id: "u-1".into(),
                         user_text: "hi".into(),
+                        user_attachments: Vec::new(),
                         subagent_report_json: None,
                         assistant_message_id: "a-1".into(),
                         assistant_sequence: 1,

@@ -370,6 +370,8 @@ pub const LX_REWIND_ACTION_DELETE_USER_SHELL: &str = "Delete command";
 pub const LX_USER_SHELL_SCOPE: &str = "Delete this command record only · files untouched";
 pub const LX_USER_SHELL_REWOUND: &str = "Command removed";
 pub const LX_USAGE_REWOUND: &str = "Usage card removed.";
+pub const LX_REWIND_ACTION_RESTORE_PREVIEW_REPORT: &str = "Rewind preview report";
+pub const LX_PREVIEW_REPORT_SCOPE: &str = "Undo this preview submission and reopen it to re-answer";
 
 /// `◆ Usage` 卡片摘要与明细表格文案（放在 `ui::text::chat` 以避免 `ui/text.rs` 超行）。
 pub const LX_USAGE_SESSION_LABEL: &str = "Session";

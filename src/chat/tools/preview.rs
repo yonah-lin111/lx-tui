@@ -103,6 +103,9 @@ pub struct PreviewSubmission {
     pub format: String,
     pub round_index: u32,
     pub answers: Vec<GrillMeAnswer>,
+    /// 本轮底部可选补充说明（面向主 Agent；空值不序列化，兼容旧版 `answers_json`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 fn invalid(msg: impl Into<String>) -> ToolFailure {
@@ -323,6 +326,16 @@ pub fn format_wakeup_report(submission: &PreviewSubmission) -> String {
         };
         out.push_str(&format!("- {}{tag}: {}\n", ans.id, ans.answer));
     }
+    if let Some(notes) = submission
+        .notes
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        out.push_str("<notes>\n");
+        out.push_str(notes);
+        out.push_str("\n</notes>\n");
+    }
     out.push_str("</preview-result>");
     out
 }
@@ -334,7 +347,7 @@ pub fn format_report_for_ui(
     submission: &PreviewSubmission,
     questions: Option<&[GrillMeQuestion]>,
 ) -> String {
-    let mut blocks = Vec::with_capacity(submission.answers.len());
+    let mut blocks = Vec::with_capacity(submission.answers.len() + 1);
     for (idx, ans) in submission.answers.iter().enumerate() {
         let title = questions
             .and_then(|qs| qs.iter().find(|q| q.id == ans.id))
@@ -366,6 +379,18 @@ pub fn format_report_for_ui(
                 .collect()
         };
         blocks.push(format!("{heading}\n{}", answer_lines.join("\n")));
+    }
+    if let Some(notes) = submission
+        .notes
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let note_lines: Vec<String> = notes
+            .lines()
+            .map(|line| format!("   {}", line.trim_end()))
+            .collect();
+        blocks.push(format!("**Additional notes**\n{}", note_lines.join("\n")));
     }
     blocks.join("\n\n")
 }

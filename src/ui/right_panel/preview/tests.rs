@@ -94,6 +94,7 @@ fn pending_round_yields_cursor_only_when_focused_and_locked_round_yields_none() 
                 accepted_recommended: true,
                 answer: "Yes".to_string(),
             }],
+            None,
             1_700_000_000_000,
         );
         pane.lx.preview.rounds[0].collapsed = false;
@@ -262,7 +263,9 @@ fn thin_top_left_border_top_right_badges_wrapped_round_title_and_blank_gap() {
         rows[top_bar_indices[0] - 1]
     );
     assert!(
-        rows[top_bar_indices[1] - 1].trim().is_empty(),
+        rows[top_bar_indices[1] - 1]
+            .trim_matches(|c: char| c.is_whitespace() || c == '▐')
+            .is_empty(),
         "相邻问题 item 之间必须空一行: prev={:?}",
         rows[top_bar_indices[1] - 1]
     );
@@ -302,5 +305,219 @@ fn thin_top_left_border_top_right_badges_wrapped_round_title_and_blank_gap() {
     assert!(
         !collapsed_rendered.contains(text::PREVIEW_BTN_SUBMIT),
         "有效 Round 折叠后不得显示底部操作按钮: {collapsed_rendered}"
+    );
+}
+
+#[test]
+fn preview_header_renders_grill_sub_tab_and_hits_even_when_empty() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Preview;
+    state.set_focus(FocusedContainer::Preview);
+    {
+        let pane = state.active_pane_mut().unwrap();
+        pane.view = PaneView::Lx;
+        pane.lx.chat.session_id = Some("ses_empty".to_string());
+    }
+    let area = Rect::new(0, 0, 44, 16);
+    let (buf, cursor) = render_preview(&state, area);
+    assert!(cursor.is_none());
+
+    let header_row: String = (0..area.width).map(|x| buf[(x, 1)].symbol()).collect();
+    assert!(
+        header_row.contains(text::PREVIEW_TAB_GRILL),
+        "空态下顶栏依然必须显示 Grill 子 Tab: {header_row:?}"
+    );
+    let inner = tiling::pane_inner_rect(area);
+    let rects = tab_rects(inner, &state.active_pane().unwrap().lx.preview);
+    assert_eq!(rects.len(), 1);
+    assert_eq!(rects[0].0, PreviewTab::Grill);
+    assert_eq!(
+        hit_at(area, &state, rects[0].1.x + 1, rects[0].1.y),
+        Some(PreviewHit::SwitchTab(PreviewTab::Grill))
+    );
+}
+
+#[test]
+fn grill_supplemental_notes_card_renders_hits_yields_cursor_and_shows_readonly_after_submit() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Preview;
+    state.set_focus(FocusedContainer::Preview);
+    let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
+        title: "Notes Round".to_string(),
+        questions: vec![GrillMeQuestion {
+            id: "Q1".to_string(),
+            title: "Scope".to_string(),
+            body: "Pick scope".to_string(),
+            recommended: "Minimal".to_string(),
+            example: None,
+            options: Vec::new(),
+        }],
+    });
+    {
+        let pane = state.active_pane_mut().unwrap();
+        pane.view = PaneView::Lx;
+        pane.lx.chat.session_id = Some("ses_notes".to_string());
+        pane.lx
+            .preview
+            .push_pending("call-notes".to_string(), 1, payload);
+    }
+
+    let area = Rect::new(0, 0, 56, 30);
+    let (buf, _) = render_preview(&state, area);
+    let rows: Vec<String> = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect();
+    let notes_title_y =
+        rows.iter()
+            .position(|r| r.contains(text::PREVIEW_NOTES_TITLE))
+            .expect("Pending 轮次底部必须渲染 Additional notes (optional)") as u16;
+    assert_eq!(
+        hit_at(area, &state, 6, notes_title_y),
+        Some(PreviewHit::FocusNotes)
+    );
+    assert_eq!(
+        hit_at(area, &state, 6, notes_title_y + 1),
+        Some(PreviewHit::FocusNotes)
+    );
+
+    // 聚焦补充说明框并输入内容：顶部强调条高亮且交出硬件光标
+    assert!(crate::app::update::preview::focus_notes(&mut state));
+    assert!(crate::app::update::preview::insert_char(&mut state, 'h'));
+    assert!(crate::app::update::preview::insert_char(&mut state, 'i'));
+    let (buf_focused, cursor) = render_preview(&state, area);
+    let (cx, cy) = cursor.expect("聚焦底部补充说明框时必须交出硬件光标");
+    assert_eq!(cy, notes_title_y + 1);
+    assert_eq!(
+        buf_focused[(cx, cy)].bg,
+        ratatui::style::Color::Indexed(236)
+    );
+    assert_eq!(
+        buf_focused[(4, notes_title_y - 1)].fg,
+        ratatui::style::Color::Indexed(173),
+        "聚焦补充说明卡片时顶部 ▂ 边框必须暖琥珀橙高亮"
+    );
+
+    // 锁定后展开查看：非空 submitted_notes 以只读文本回显，且不交出光标
+    {
+        let pane = state.active_pane_mut().unwrap();
+        pane.lx.preview.rounds[0].lock_submitted(
+            vec![GrillMeAnswer {
+                id: "Q1".to_string(),
+                accepted_recommended: true,
+                answer: "Minimal".to_string(),
+            }],
+            Some("Extra context for agent".to_string()),
+            1_700_000_000_000,
+        );
+        pane.lx.preview.rounds[0].collapsed = false;
+    }
+    let (buf_locked, cursor_locked) = render_preview(&state, area);
+    assert!(cursor_locked.is_none());
+    let locked_text: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf_locked[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(locked_text.contains(text::PREVIEW_NOTES_LABEL));
+    assert!(locked_text.contains("Extra context for agent"));
+    assert!(!locked_text.contains(text::PREVIEW_NOTES_TITLE));
+
+    // 无补充说明的已提交轮次不显示 Additional notes:
+    {
+        let pane = state.active_pane_mut().unwrap();
+        pane.lx.preview.rounds[0].submitted_notes = None;
+    }
+    let (buf_no_notes, _) = render_preview(&state, area);
+    let no_notes_text: String = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf_no_notes[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!no_notes_text.contains(text::PREVIEW_NOTES_LABEL));
+}
+
+#[test]
+fn grill_sections_have_blank_gaps_and_bottom_overscroll_padding() {
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Preview;
+    state.set_focus(FocusedContainer::Preview);
+    let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
+        title: "Spacing Round".to_string(),
+        questions: vec![GrillMeQuestion {
+            id: "Q1".to_string(),
+            title: "Layout".to_string(),
+            body: "Body line".to_string(),
+            recommended: "Rec line".to_string(),
+            example: Some("Example line".to_string()),
+            options: vec!["Opt A".to_string()],
+        }],
+    });
+    {
+        let pane = state.active_pane_mut().unwrap();
+        pane.view = PaneView::Lx;
+        pane.lx.chat.session_id = Some("ses_spacing".to_string());
+        pane.lx
+            .preview
+            .push_pending("call-spacing".to_string(), 1, payload);
+    }
+
+    let area = Rect::new(0, 0, 56, 36);
+    let (buf, _) = render_preview(&state, area);
+    let rows: Vec<String> = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect();
+    let is_blank = |s: &str| {
+        s.trim_matches(|c: char| c.is_whitespace() || c == '▐')
+            .is_empty()
+    };
+
+    let rec_y = rows
+        .iter()
+        .position(|r| r.contains(text::PREVIEW_REC_PREFIX))
+        .expect("Recommended row");
+    assert!(
+        is_blank(&rows[rec_y - 1]),
+        "Recommended 前必须空一行: prev={:?}",
+        rows[rec_y - 1]
+    );
+    let ex_y = rows
+        .iter()
+        .position(|r| r.contains(text::PREVIEW_EXAMPLE_PREFIX))
+        .expect("Example row");
+    assert!(
+        is_blank(&rows[ex_y - 1]),
+        "Example 前必须空一行: prev={:?}",
+        rows[ex_y - 1]
+    );
+    let ans_y = rows
+        .iter()
+        .position(|r| r.contains(text::PREVIEW_ANSWER_PREFIX))
+        .expect("Answer row");
+    assert!(
+        is_blank(&rows[ans_y - 1]),
+        "Answer 前必须空一行: prev={:?}",
+        rows[ans_y - 1]
+    );
+
+    // 底部约半屏滚动留白：即使内容未超出视口高度，只要加上半屏留白超出 body_h，仍允许向下滚动将末尾卡片抬高。
+    let compact_area = Rect::new(0, 0, 56, 26);
+    let mscroll = max_scroll(compact_area, &state);
+    assert!(
+        mscroll > 0,
+        "Preview 应包含底部滚动留白，允许把底部补充说明滚到视野中上部"
     );
 }

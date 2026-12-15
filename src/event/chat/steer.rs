@@ -298,6 +298,24 @@ pub(crate) fn deliver(
         }
     };
     let _ = crate::app::update::recap::cancel_pending_recap(state, key.pane);
+    // 流中 steer 绕过挂起 Preview 时，落库绑定绕过消息 ID 并同步作废同会话所有窗格内存中的 Pending 轮次。
+    if let Some(db) = persistence.database()
+        && let Ok(cancelled) =
+            db.cancel_pending_previews_by_message(&committed.session_id, &committed.user_message_id)
+        && cancelled > 0
+    {
+        for pane_id in state.all_pane_ids() {
+            if let Some(p) = state.pane_mut_anywhere(pane_id)
+                && p.effective_lx_session_id() == Some(committed.session_id.as_str())
+            {
+                for round in &mut p.lx.preview.rounds {
+                    if round.status == crate::db::preview::PreviewStatus::Pending {
+                        round.mark_cancelled();
+                    }
+                }
+            }
+        }
+    }
     // mutation 归属切到新 user message；steer 后的文件修改归新轮次。
     if let Some(current) = streams.mutation_users.get(&key)
         && let Ok(mut id) = current.write()

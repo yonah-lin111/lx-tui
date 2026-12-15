@@ -258,6 +258,7 @@ impl DaemonBridge {
                                         daemon_generation: resp.generation,
                                         user_message_id: resp.user_message_id,
                                         user_text: resp.user_text,
+                                        user_attachments: resp.user_attachments,
                                         assistant_message_id: resp.assistant_message_id,
                                         assistant_sequence: resp.assistant_sequence,
                                         title: resp.title,
@@ -482,6 +483,8 @@ impl DaemonBridge {
                             Ok(ts) => ts,
                             Err(err) => {
                                 tracing::warn!(%err, call_id, "daemon preview submit rejected by database");
+                                let already_locked =
+                                    matches!(err, crate::db::DbError::PreviewAlreadyLocked);
                                 if let Some(target) = state.pane_mut_anywhere(pane)
                                     && let Some(round) = target
                                         .lx
@@ -492,12 +495,26 @@ impl DaemonBridge {
                                 {
                                     round.submitting = false;
                                 }
+                                // 若库中已终态（已提交或已作废），立即从库重载以同步本地过期视图态。
+                                if already_locked && !session_id.is_empty() {
+                                    super::chat::preview::load_session(
+                                        state,
+                                        persistence,
+                                        pane,
+                                        &session_id,
+                                    );
+                                }
+                                let msg = if already_locked {
+                                    "Preview round is already closed"
+                                } else {
+                                    "Failed to submit preview round"
+                                };
                                 crate::app::update::show_toast_at(
                                     state,
                                     Some(state.prompt.id()),
                                     crate::app::toast::Toast::new(
                                         crate::app::toast::ToastKind::Danger,
-                                        "Failed to submit preview round",
+                                        msg,
                                         Some(state.prompt.id()),
                                         std::time::Instant::now(),
                                     ),
@@ -518,7 +535,11 @@ impl DaemonBridge {
                             .iter_mut()
                             .find(|r| r.call_id == call_id)
                     {
-                        round.lock_submitted(submission.answers.clone(), now_ms);
+                        round.lock_submitted(
+                            submission.answers.clone(),
+                            submission.notes.clone(),
+                            now_ms,
+                        );
                     }
                     let workspace = state
                         .project_root_for_pane(pane)

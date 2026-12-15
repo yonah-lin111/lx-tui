@@ -123,6 +123,23 @@ pub(super) fn start_stream(
             timeline::latest_user_draft_and_attachments(&pane.lx.chat.messages);
         // 合成汇报轮的草稿是注入的报告文本，不是用户输入：跳过 `@` 引用块提取。
         let synthetic_report = subagent::snapshot::is_synthetic_report_turn(&pane.lx.chat.messages);
+        // 普通用户消息跳过挂起 Preview 开启新轮次时，自动将挂起 Preview 作废并绑定该消息 ID，
+        // 供后续 `/rewind` 撤回此消息时精确恢复回 `pending` 重新作答。
+        let bypass_cancel = if !synthetic_report
+            && let Some(sid) = pane.lx.chat.session_id.as_deref()
+            && let Some(msg_id) = pane
+                .lx
+                .chat
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.role == "user" && !m.is_user_shell())
+                .map(|m| m.id.clone())
+        {
+            Some((sid.to_string(), msg_id))
+        } else {
+            None
+        };
         let mut skill_blocks = if synthetic_report {
             Vec::new()
         } else {
@@ -311,6 +328,22 @@ pub(super) fn start_stream(
             tool_decls.retain(|decl| decl.name != crate::chat::tools::preview::PREVIEW_TOOL);
         }
         assembled.request.tools = std::sync::Arc::new(tool_decls);
+        if let Some((sid, msg_id)) = bypass_cancel {
+            if let Some(db) = persistence.database() {
+                let _ = db.cancel_pending_previews_by_message(&sid, &msg_id);
+            }
+            for pane_id in state.all_pane_ids() {
+                if let Some(target_pane) = state.pane_mut_anywhere(pane_id)
+                    && target_pane.effective_lx_session_id() == Some(sid.as_str())
+                {
+                    for round in &mut target_pane.lx.preview.rounds {
+                        if round.status == crate::db::preview::PreviewStatus::Pending {
+                            round.mark_cancelled();
+                        }
+                    }
+                }
+            }
+        }
         let policy = state.models.settings.prompt_cache_policy(
             &frozen.provider,
             &frozen.model,

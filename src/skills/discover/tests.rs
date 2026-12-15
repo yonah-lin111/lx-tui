@@ -127,6 +127,16 @@ fn install_system_skills_is_idempotent_and_discovered_as_readonly_system_skill()
     assert!(guide.join("references/tools.md").is_file());
     assert!(guide.join("references/subagents.md").is_file());
     assert!(guide.join("references/commands-and-mentions.md").is_file());
+    let grill_me = user.join(".system").join("lx-grill");
+    assert!(grill_me.join("SKILL.md").is_file());
+    assert!(
+        crate::skills::builtin_skill_body("lx-grill")
+            .is_some_and(|body| body.contains("# lx Grill"))
+    );
+    assert!(
+        crate::skills::builtin_skill_body("lx-guide")
+            .is_some_and(|body| body.contains("# lx Guide"))
+    );
     let tools =
         std::fs::read_to_string(guide.join("references/tools.md")).expect("tools reference");
     assert!(tools.contains("edit"), "tools reference documents edit");
@@ -192,16 +202,49 @@ fn install_system_skills_is_idempotent_and_discovered_as_readonly_system_skill()
     );
     assert!(entry.shadowed_by.is_none());
 
-    skill(&user, "lx-guide");
-    let catalog = discover(&user, &agents, None, &HashSet::new(), &HashSet::new());
-    let system = catalog
+    let grill_entry = catalog
         .entries
         .iter()
-        .find(|entry| entry.source == SkillSource::System)
-        .expect("system skill still listed");
+        .find(|entry| entry.name == "lx-grill")
+        .expect("lx-grill discovered");
+    assert_eq!(grill_entry.scope, SkillScope::User);
+    assert_eq!(grill_entry.source, SkillSource::System);
     assert!(
-        system.shadowed_by.is_some(),
+        grill_entry.description.chars().count() <= crate::skills::MAX_CATALOG_DESCRIPTION_CHARS,
+        "lx-grill description must fit the catalog budget ({} chars)",
+        grill_entry.description.chars().count()
+    );
+    assert!(grill_entry.enabled);
+    assert!(!grill_entry.source.editable());
+    assert!(
+        grill_entry
+            .path
+            .to_string_lossy()
+            .contains("/.system/lx-grill/SKILL.md"),
+        "{:?}",
+        grill_entry.path
+    );
+    assert!(grill_entry.shadowed_by.is_none());
+
+    skill(&user, "lx-guide");
+    let catalog = discover(&user, &agents, None, &HashSet::new(), &HashSet::new());
+    let system_guide = catalog
+        .entries
+        .iter()
+        .find(|entry| entry.source == SkillSource::System && entry.name == "lx-guide")
+        .expect("system lx-guide still listed");
+    assert!(
+        system_guide.shadowed_by.is_some(),
         "a user skill with the same name shadows the system skill"
+    );
+    let system_grill = catalog
+        .entries
+        .iter()
+        .find(|entry| entry.source == SkillSource::System && entry.name == "lx-grill")
+        .expect("system lx-grill still listed");
+    assert!(
+        system_grill.shadowed_by.is_none(),
+        "unshadowed system skill stays active"
     );
     let _ = std::fs::remove_dir_all(base);
 }

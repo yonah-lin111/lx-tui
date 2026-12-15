@@ -46,6 +46,8 @@ pub enum Routed {
 pub enum PreviewKey {
     Edit(OverlayKey),
     Newline,
+    CursorUp,
+    CursorDown,
 }
 
 /// todo 面板按键：**按键原样**，不做语义解释。
@@ -291,12 +293,16 @@ pub fn route_for_pane(
 }
 
 fn preview_key(key: KeyEvent) -> Option<PreviewKey> {
-    if matches!(key.code, KeyCode::Enter)
-        && !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
-    {
-        return Some(PreviewKey::Newline);
+    let no_mod = !key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
+    if no_mod {
+        match key.code {
+            KeyCode::Enter => return Some(PreviewKey::Newline),
+            KeyCode::Up => return Some(PreviewKey::CursorUp),
+            KeyCode::Down => return Some(PreviewKey::CursorDown),
+            _ => {}
+        }
     }
     overlay_text_edit_key(key).map(PreviewKey::Edit)
 }

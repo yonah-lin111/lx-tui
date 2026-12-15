@@ -150,15 +150,29 @@ pub fn feed_pane(state: &mut AppState, id: PaneId, bytes: &[u8]) -> Vec<u8> {
                 .push(Effect::OpenWorkspaceInBackground { path });
         }
     }
-    if let Some((round_index, call_id)) = open_preview
-        && state.active_tab().layout.focus() == id
-    {
-        crate::app::update::preview::open_round_in_panel(
-            state,
-            id,
-            round_index,
-            call_id.as_deref(),
-        );
+    if let Some((round_index, call_id)) = open_preview {
+        let sync_only = round_index.is_none() && call_id.as_deref() == Some("__sync__");
+        let sid = state
+            .pane_anywhere(id)
+            .and_then(|p| p.effective_lx_session_id())
+            .map(str::to_string);
+        if let Some(target) = state.pane_mut_anywhere(id) {
+            target.lx.preview.loaded = false;
+        }
+        if let Some(session_id) = sid {
+            state.effects.push(Effect::LoadPreview {
+                pane: id,
+                session_id,
+            });
+        }
+        if !sync_only && state.active_tab().layout.focus() == id {
+            crate::app::update::preview::open_round_in_panel(
+                state,
+                id,
+                round_index,
+                call_id.as_deref(),
+            );
+        }
     }
     responses
 }

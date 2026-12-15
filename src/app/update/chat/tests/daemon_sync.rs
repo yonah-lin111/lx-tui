@@ -43,6 +43,7 @@ fn two_panes_on_same_session_receive_identical_deltas_and_settle_together() {
                     generation: 1,
                     user_message_id: "u1".into(),
                     user_text: "hello".into(),
+                    user_attachments: Vec::new(),
                     subagent_report_json: None,
                     assistant_message_id: "a1".into(),
                     assistant_sequence: 1,
@@ -235,6 +236,7 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
                     assistant_sequence: 1,
                     user_message_id: "u-live".into(),
                     user_text: "go".into(),
+                    user_attachments: Vec::new(),
                     subagent_report_json: None,
                     is_steered: false,
                     title: "Live".into(),
@@ -274,7 +276,14 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
 fn turn_submitted_binds_session_clears_draft_and_requests_snapshot() {
     let mut state = ready_state("submit");
     let pane = focus_pane(&state);
-    state.pane_mut_anywhere(pane).expect("pane").lx.input = "hello world".into();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.input = "hello world".into();
+        target.lx.chat.request = RequestState::Committing {
+            generation: 1,
+            draft: "hello world".into(),
+        };
+    }
     state.effects.clear();
 
     assert!(on_daemon_client_event(
@@ -286,6 +295,7 @@ fn turn_submitted_binds_session_clears_draft_and_requests_snapshot() {
             daemon_generation: 7,
             user_message_id: "u-7".into(),
             user_text: "hello world".into(),
+            user_attachments: Vec::new(),
             assistant_message_id: "asst-7".into(),
             assistant_sequence: 1,
             title: "hello world".into(),
@@ -379,6 +389,7 @@ fn late_user_message_in_snapshot_always_orders_before_assistant_and_closes_think
                     assistant_sequence: 1,
                     user_message_id: "u-1".into(),
                     user_text: "这个agent项目有什么功能".into(),
+                    user_attachments: Vec::new(),
                     subagent_report_json: None,
                     is_steered: false,
                     title: "这个agent项目有什么功能".into(),
@@ -638,6 +649,7 @@ fn session_execution_settled_recomputes_context_tokens_immediately() {
                     generation: 1,
                     user_message_id: "u-1".into(),
                     user_text: "hello".into(),
+                    user_attachments: Vec::new(),
                     subagent_report_json: None,
                     assistant_message_id: "a-1".into(),
                     assistant_sequence: 1,
@@ -788,4 +800,315 @@ fn external_agent_updated_queues_deduped_load_external_agents_effect() {
         load_count, 1,
         "连续 ExternalAgentUpdated 应去重只入队一次 LoadExternalAgents"
     );
+}
+
+#[test]
+fn daemon_turn_submitted_cancels_in_memory_pending_preview_rounds() {
+    use crate::chat::tools::preview::{GrillMeQuestion, GrillMeRoundPayload, PreviewPayload};
+    use crate::db::preview::PreviewStatus;
+
+    let mut state = ready_state("preview-daemon-cancel");
+    let pane = focus_pane(&state);
+    let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
+        title: "Round 1".into(),
+        questions: vec![GrillMeQuestion {
+            id: "Q1".into(),
+            title: "T".into(),
+            body: "B".into(),
+            recommended: "R".into(),
+            example: None,
+            options: Vec::new(),
+        }],
+    });
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.lx.chat.session_id = Some("sess-prev".into());
+        target.lx.chat.request = RequestState::Committing {
+            generation: 1,
+            draft: "who are you".into(),
+        };
+        target
+            .lx
+            .preview
+            .push_pending("call-prev-1".into(), 1, payload);
+        assert!(target.lx.preview.has_pending());
+    }
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::TurnSubmitted {
+            pane,
+            local_generation: 1,
+            session_id: "sess-prev".into(),
+            daemon_generation: 1,
+            user_message_id: "u-bypass".into(),
+            user_text: "who are you".into(),
+            user_attachments: Vec::new(),
+            assistant_message_id: "a-bypass".into(),
+            assistant_sequence: 2,
+            title: "Title".into(),
+        },
+    ));
+
+    let preview = &state.pane_anywhere(pane).expect("pane").lx.preview;
+    assert!(!preview.has_pending());
+    assert_eq!(preview.rounds[0].status, PreviewStatus::Cancelled);
+    assert!(preview.rounds[0].collapsed);
+}
+
+#[test]
+fn daemon_session_execution_started_cancels_pending_preview_on_terminal_hosted_lx_native_pane() {
+    use crate::app::state::PaneView;
+    use crate::chat::tools::preview::{GrillMeQuestion, GrillMeRoundPayload, PreviewPayload};
+    use crate::db::preview::PreviewStatus;
+
+    let mut state = ready_state("preview-terminal-lx-native-cancel");
+    let pane = focus_pane(&state);
+    let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
+        title: "Round 1".into(),
+        questions: vec![GrillMeQuestion {
+            id: "Q1".into(),
+            title: "T".into(),
+            body: "B".into(),
+            recommended: "R".into(),
+            example: None,
+            options: Vec::new(),
+        }],
+    });
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        // 模拟外层 TUI 中终端托管的嵌套 `lx-native` (`lxc`) 窗格：view 是 Terminal，通过 OSC 777 绑定会话。
+        target.view = PaneView::Terminal;
+        target.lx.chat.session_id = None;
+        target.terminal_agent_session = Some((
+            crate::detect::AgentKind::Lx,
+            crate::app::state::AgentSessionBinding {
+                session_id: "sess-native".into(),
+                title: None,
+                manual: false,
+            },
+        ));
+        assert_eq!(target.effective_lx_session_id(), Some("sess-native"));
+        target
+            .lx
+            .preview
+            .push_pending("call-native-1".into(), 1, payload);
+        assert!(target.lx.preview.has_pending());
+    }
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 1_000,
+            event: DaemonEvent::SessionExecutionStarted {
+                session_id: "sess-native".into(),
+                workspace: "/tmp/ws".into(),
+                title: "Native Session".into(),
+                generation: 2,
+                user_message_id: "u-bypass".into(),
+                user_text: "who are you".into(),
+                user_attachments: Vec::new(),
+                subagent_report_json: None,
+                assistant_message_id: "a-bypass".into(),
+                assistant_sequence: 2,
+                model: None,
+                started_at_ms: 1_000,
+            },
+        }]),
+    ));
+
+    let preview = &state.pane_anywhere(pane).expect("pane").lx.preview;
+    assert!(
+        !preview.has_pending(),
+        "终端托管的 lx-native 窗格收到普通消息的 SessionExecutionStarted 时必须同步作废挂起 Preview"
+    );
+    assert_eq!(preview.rounds[0].status, PreviewStatus::Cancelled);
+    assert!(preview.rounds[0].collapsed);
+}
+
+#[test]
+fn preview_attention_raised_projects_round_without_showing_any_toast() {
+    use crate::app::state::PaneView;
+    use crate::chat::tools::preview::{GrillMeQuestion, GrillMeRoundPayload, PreviewPayload};
+    use crate::daemon::protocol::AttentionPrompt;
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        // 即使当前窗格是终端托管的 `lx-native`（非 `PaneView::Lx`），`preview` 也不得弹 toast。
+        target.view = PaneView::Terminal;
+        target.terminal_agent_session = Some((
+            crate::detect::AgentKind::Lx,
+            crate::app::state::AgentSessionBinding {
+                session_id: "sess-prev-no-toast".into(),
+                title: None,
+                manual: false,
+            },
+        ));
+    }
+
+    let payload = PreviewPayload::GrillMe(GrillMeRoundPayload {
+        title: "Architecture".into(),
+        questions: vec![GrillMeQuestion {
+            id: "Q1".into(),
+            title: "Storage".into(),
+            body: "Which storage?".into(),
+            recommended: "SQLite".into(),
+            example: None,
+            options: Vec::new(),
+        }],
+    });
+    let payload_json = serde_json::to_string(&payload).expect("json");
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::Events(vec![EventEnvelope {
+            seq: 1,
+            timestamp_ms: 1_000,
+            event: DaemonEvent::AttentionRaised {
+                session_id: "sess-prev-no-toast".into(),
+                workspace: "/tmp/ws".into(),
+                title: "Grill Session".into(),
+                request_id: "call-prev-1".into(),
+                prompt: AttentionPrompt::Preview {
+                    round_index: 1,
+                    payload_json,
+                },
+            },
+        }]),
+    ));
+
+    assert!(
+        state.toast.is_none(),
+        "preview 工具生成内容后不得触发全局 toast"
+    );
+    assert!(
+        state.pane_anywhere(pane).expect("pane").lx.toast.is_none(),
+        "preview 工具生成内容后不得触发窗格内 toast"
+    );
+    assert!(
+        state
+            .pane_anywhere(pane)
+            .expect("pane")
+            .lx
+            .preview
+            .has_pending(),
+        "preview 轮次本身仍应正常投影到右侧 Preview 状态"
+    );
+}
+
+#[test]
+fn daemon_turn_submitted_and_execution_started_render_user_attachments_and_reset_turn_state_immediately()
+ {
+    use crate::app::state::PaneView;
+    use crate::db::chat::{MessageAttachmentKind, MessageAttachmentMeta};
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.chat.session_id = Some("sess-att".into());
+        target.lx.chat.turn_elapsed_ms = Some(12_345);
+        target.lx.chat.main_stopped = true;
+        target.lx.chat.request = RequestState::Committing {
+            generation: 1,
+            draft: "check @[refer-skill](lx-grill) and @[refer-file](AGENTS.md)".into(),
+        };
+    }
+
+    let attachments = vec![
+        MessageAttachmentMeta {
+            id: "att-1".into(),
+            position: 0,
+            kind: MessageAttachmentKind::Skill,
+            label: "lx-grill".into(),
+            marker_start: Some(6),
+            marker_end: Some(30),
+            source_path: Some("lx-grill".into()),
+            mime: None,
+            width: None,
+            height: None,
+        },
+        MessageAttachmentMeta {
+            id: "att-2".into(),
+            position: 1,
+            kind: MessageAttachmentKind::File,
+            label: "AGENTS.md".into(),
+            marker_start: Some(35),
+            marker_end: Some(60),
+            source_path: Some("AGENTS.md".into()),
+            mime: None,
+            width: None,
+            height: None,
+        },
+    ];
+
+    assert!(on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::TurnSubmitted {
+            pane,
+            local_generation: 1,
+            session_id: "sess-att".into(),
+            daemon_generation: 2,
+            user_message_id: "u-att-1".into(),
+            user_text: "check @[refer-skill](lx-grill) and @[refer-file](AGENTS.md)".into(),
+            user_attachments: attachments.clone(),
+            assistant_message_id: "a-att-1".into(),
+            assistant_sequence: 1,
+            title: "Attach test".into(),
+        },
+    ));
+
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert_eq!(target.lx.chat.turn_elapsed_ms, None);
+    assert!(!target.lx.chat.main_stopped);
+    let user_msg = target
+        .lx
+        .chat
+        .messages
+        .iter()
+        .find(|m| m.id == "u-att-1")
+        .expect("user message");
+    assert_eq!(
+        user_msg.attachments, attachments,
+        "TurnSubmitted 必须立即挂载 @ 引用附件，不能等 agent 回答结束重载库"
+    );
+}
+
+#[test]
+fn late_turn_submitted_after_idle_does_not_wedge_pane_into_streaming() {
+    use crate::app::state::PaneView;
+
+    let mut state = AppState::demo();
+    let pane = state.active_tab().layout.focus();
+    {
+        let target = state.pane_mut_anywhere(pane).expect("pane");
+        target.view = PaneView::Lx;
+        target.lx.chat.session_id = Some("sess-race".into());
+        // 模拟 SSE `SessionExecutionSettled` 已先行把窗格置回 Idle。
+        target.lx.chat.request = RequestState::Idle;
+        target.lx.chat.status.streaming = false;
+    }
+
+    assert!(!on_daemon_client_event(
+        &mut state,
+        DaemonClientEvent::TurnSubmitted {
+            pane,
+            local_generation: 1,
+            session_id: "sess-race".into(),
+            daemon_generation: 2,
+            user_message_id: "u-race".into(),
+            user_text: "fast turn".into(),
+            user_attachments: Vec::new(),
+            assistant_message_id: "a-race".into(),
+            assistant_sequence: 1,
+            title: "Race".into(),
+        },
+    ));
+    let target = state.pane_anywhere(pane).expect("pane");
+    assert!(matches!(target.lx.chat.request, RequestState::Idle));
+    assert!(!target.lx.chat.status.streaming);
 }

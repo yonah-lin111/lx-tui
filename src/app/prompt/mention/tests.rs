@@ -88,6 +88,26 @@ fn skills_and_mcp_tabs_filter_and_insert_references() {
 }
 
 #[test]
+fn builtin_system_skill_inserts_logical_name_without_local_path() {
+    let mut state = MentionState::default();
+    state.set_skills(vec![crate::skills::SkillEntry {
+        name: "lx-grill".into(),
+        description: "Built-in grill".into(),
+        path: PathBuf::from("/Users/dev/.lx-t-dev/skills/.system/lx-grill/SKILL.md"),
+        scope: crate::skills::SkillScope::User,
+        source: crate::skills::SkillSource::System,
+        enabled: true,
+        shadowed_by: None,
+    }]);
+    let text = "use @lx-g";
+    state.refresh(text, text.len());
+    assert!(state.set_tab(MentionTab::Skills));
+    let (range, insertion) = state.confirm(text.len()).expect("skill confirm");
+    assert_eq!(&text[range], "@lx-g");
+    assert_eq!(insertion, "@[refer-skill](lx-grill) ");
+}
+
+#[test]
 fn ref_dir_filters_referenced_folders_by_query() {
     let mut state = MentionState::default();
     state.sync_referenced_folders(&dummy_folders());

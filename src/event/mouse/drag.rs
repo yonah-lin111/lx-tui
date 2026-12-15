@@ -993,6 +993,7 @@ pub(crate) fn handle_mouse_up_left(
                 PreviewHit::SelectOption(q_idx, opt_idx) => {
                     update::preview::select_option_slot(state, q_idx, opt_idx)
                 }
+                PreviewHit::FocusNotes => update::preview::focus_notes(state),
                 _ => false,
             };
             if changed {

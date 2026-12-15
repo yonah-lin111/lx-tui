@@ -710,14 +710,20 @@ impl LxMention {
                     if plain {
                         format!("@{}", skill.name)
                     } else {
+                        // 内置系统 skill 直接插入逻辑名（不暴露 `~/.lx-t[-dev]/skills/.system/...` 内部路径）。
+                        let target = if skill.source == crate::skills::SkillSource::System {
+                            Path::new(&skill.name)
+                        } else {
+                            skill.path.as_path()
+                        };
                         crate::app::markdown::format_reference(
                             crate::app::markdown::ReferKind::Skill,
-                            &skill.path,
+                            target,
                         )
                         .unwrap_or_else(|| {
                             format!(
                                 "@[refer-skill]({})",
-                                crate::app::markdown::encode_path(&skill.path.to_string_lossy())
+                                crate::app::markdown::encode_path(&target.to_string_lossy())
                             )
                         })
                     }

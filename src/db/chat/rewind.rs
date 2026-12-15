@@ -334,10 +334,16 @@ impl Database {
             return Ok(Vec::new());
         };
         let mut statement = self.conn.prepare(
-            r#"SELECT n.id, n.sequence, n.kind, n.target_user_message_id,
+            r#"SELECT n.id, n.sequence,
+                      CASE WHEN o.action = 'restore_preview_report'
+                           THEN 'restore_preview_report'
+                           ELSE n.kind
+                      END,
+                      n.target_user_message_id,
                       n.restored_file_count, n.files_already_restored, n.created_at_ms
                FROM agent_session_notice n
                JOIN agent_session s ON s.external_id = n.session_id
+               LEFT JOIN agent_rewind_operation o ON o.operation_id = n.operation_id
                WHERE n.session_id = ?1 AND s.workspace_id = ?2
                ORDER BY n.sequence"#,
         )?;

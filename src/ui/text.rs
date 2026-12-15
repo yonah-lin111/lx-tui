@@ -31,8 +31,9 @@ pub use chat::{
     LX_CANCELLED_MODEL_SWITCH, LX_CANCELLED_PERMISSION_SWITCH, LX_CANCELLED_QUEUED_SHELL,
     LX_CANCELLED_QUEUED_USAGE, LX_MODEL_SWITCH_REVERTED, LX_PENDING_MODEL_LABEL,
     LX_PENDING_PERMISSION_LABEL, LX_PENDING_SHELL_LABEL, LX_PENDING_USAGE_HINT,
-    LX_PENDING_USAGE_LABEL, LX_PERMISSION_SWITCH_REVERTED, LX_REWIND_ACTION_DELETE_USAGE,
-    LX_REWIND_ACTION_DELETE_USER_SHELL, LX_SHELL_QUEUED, LX_USAGE_ALREADY_QUEUED,
+    LX_PENDING_USAGE_LABEL, LX_PERMISSION_SWITCH_REVERTED, LX_PREVIEW_REPORT_SCOPE,
+    LX_REWIND_ACTION_DELETE_USAGE, LX_REWIND_ACTION_DELETE_USER_SHELL,
+    LX_REWIND_ACTION_RESTORE_PREVIEW_REPORT, LX_SHELL_QUEUED, LX_USAGE_ALREADY_QUEUED,
     LX_USAGE_COMMAND_DESC, LX_USAGE_EMPTY, LX_USAGE_QUEUED, LX_USAGE_REWOUND, LX_USAGE_SCOPE,
     LX_USAGE_TITLE, LX_USER_SHELL_REWOUND, LX_USER_SHELL_SCOPE, lx_model_switch_queued,
     lx_pending_actions_more, lx_permission_switch_queued,
@@ -498,6 +499,7 @@ pub fn rewind_notice(kind: &str, restored: usize, already_restored: bool) -> Str
         return LX_REWIND_NOTICE_ALREADY_RESTORED.to_string();
     }
     match kind {
+        "restore_preview_report" => LX_REWIND_NOTICE_PREVIEW_REPORT.to_string(),
         "delete_only" => LX_REWIND_NOTICE_DELETE_ONLY.to_string(),
         "revert_only" => {
             if restored == 0 {
@@ -519,6 +521,8 @@ pub fn rewind_notice(kind: &str, restored: usize, already_restored: bool) -> Str
 /// 三种成功提示。
 pub const LX_REWIND_NOTICE_REVERT_AND_DELETE: &str = "Conversation undone; restored files.";
 pub const LX_REWIND_NOTICE_DELETE_ONLY: &str = "Conversation undone; files kept.";
+pub const LX_REWIND_NOTICE_PREVIEW_REPORT: &str =
+    "Preview submission undone; reopened to re-answer.";
 pub const LX_REWIND_NOTICE_REVERT_ONLY: &str = "Restored files; conversation kept.";
 pub const LX_REWIND_NOTICE_ALREADY_RESTORED: &str =
     "Conversation undone; files were restored earlier.";

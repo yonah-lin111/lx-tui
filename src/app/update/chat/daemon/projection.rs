@@ -117,6 +117,7 @@ pub(super) fn ensure_turn_messages_ordered<'a>(
     messages: &'a mut Vec<ChatMessageView>,
     user_message_id: &str,
     user_text: &str,
+    user_attachments: &[crate::db::chat::MessageAttachmentMeta],
     subagent_report_json: Option<&str>,
     assistant_id: &str,
     assistant_sequence: i64,
@@ -141,12 +142,16 @@ pub(super) fn ensure_turn_messages_ordered<'a>(
     if !user_message_id.is_empty() {
         if let Some(existing_user) = messages.iter_mut().find(|m| m.id == user_message_id) {
             existing_user.sequence = user_seq;
+            if existing_user.attachments.is_empty() && !user_attachments.is_empty() {
+                existing_user.attachments = user_attachments.to_vec();
+            }
             if existing_user.reports.is_empty() && !parsed_reports.is_empty() {
                 existing_user.reports = parsed_reports;
             }
         } else {
             let mut user_msg =
                 user_message_view(user_message_id.to_string(), user_seq, user_text.to_string());
+            user_msg.attachments = user_attachments.to_vec();
             user_msg.reports = parsed_reports;
             if let Some(asst_idx) = messages.iter().position(|m| m.id == assistant_id) {
                 messages.insert(asst_idx, user_msg);
@@ -346,7 +351,12 @@ pub fn attach_live_turn_snapshot(
         assistant_id: live.assistant_message_id.clone(),
     };
     target.lx.chat.status.streaming = true;
+    target.lx.chat.pending_lazy_load = false;
     target.lx.chat.turn_started_at_ms = Some(live.started_at_ms);
+    target.lx.chat.turn_elapsed_ms = None;
+    target.lx.chat.reset_loading_display();
+    target.lx.chat.main_stopped = false;
+    target.lx.chat.clear_retry();
     if let Some(context_tokens) = live.context_tokens {
         target.lx.chat.context_tokens = Some(context_tokens);
     }
@@ -375,6 +385,7 @@ pub fn attach_live_turn_snapshot(
         &mut target.lx.chat.messages,
         &live.user_message_id,
         &live.user_text,
+        &live.user_attachments,
         live.subagent_report_json.as_deref(),
         &live.assistant_message_id,
         live.assistant_sequence,

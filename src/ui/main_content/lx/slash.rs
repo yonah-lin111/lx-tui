@@ -368,6 +368,7 @@ fn action_label(action: crate::app::state::RewindAction) -> &'static str {
         RewindAction::DeleteRecap => text::LX_REWIND_ACTION_DELETE_RECAP,
         RewindAction::DeleteUsage => text::LX_REWIND_ACTION_DELETE_USAGE,
         RewindAction::DeleteUserShell => text::LX_REWIND_ACTION_DELETE_USER_SHELL,
+        RewindAction::RestorePreviewReport => text::LX_REWIND_ACTION_RESTORE_PREVIEW_REPORT,
     }
 }
 
@@ -719,6 +720,7 @@ fn view<'a>(
                 RewindScope::Recap => text::LX_RECAP_SCOPE,
                 RewindScope::Usage => text::LX_USAGE_SCOPE,
                 RewindScope::UserShell => text::LX_USER_SHELL_SCOPE,
+                RewindScope::PreviewReport => text::LX_PREVIEW_REPORT_SCOPE,
                 RewindScope::Detail if panel.report => text::LX_REPORT_REWIND_SCOPE,
                 RewindScope::Detail if panel.actions.contains(&RewindAction::RestoreCompact) => {
                     text::LX_COMPACT_SCOPE

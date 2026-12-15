@@ -134,13 +134,27 @@ pub(crate) fn submit(
             Ok(ts) => ts,
             Err(err) => {
                 tracing::warn!(%err, call_id, "preview submit rejected by database");
+                let already_locked = matches!(err, crate::db::DbError::PreviewAlreadyLocked);
                 rollback_submitting(state);
+                if already_locked
+                    && let Some(sid) = state
+                        .pane_anywhere(pane_id)
+                        .and_then(|p| p.effective_lx_session_id())
+                        .map(str::to_string)
+                {
+                    load_session(state, persistence, pane_id, &sid);
+                }
+                let msg = if already_locked {
+                    "Preview round is already closed"
+                } else {
+                    "Failed to submit preview round"
+                };
                 crate::app::update::show_toast_at(
                     state,
                     Some(state.prompt.id()),
                     crate::app::toast::Toast::new(
                         crate::app::toast::ToastKind::Danger,
-                        "Failed to submit preview round",
+                        msg,
                         Some(state.prompt.id()),
                         std::time::Instant::now(),
                     ),
@@ -162,7 +176,11 @@ pub(crate) fn submit(
             .iter_mut()
             .find(|r| r.call_id == call_id)
     {
-        round.lock_submitted(submission.answers.clone(), submitted_at_ms);
+        round.lock_submitted(
+            submission.answers.clone(),
+            submission.notes.clone(),
+            submitted_at_ms,
+        );
     }
 
     // 本地模式下构造 `<preview-result>` 唤醒文本与 `▲ Preview report` 卡片，沿用当前会话所选模型。
@@ -430,6 +448,7 @@ mod tests {
                 accepted_recommended: true,
                 answer: "Yes".to_string(),
             }],
+            notes: None,
         };
         // 忙态（Streaming）下提交必须拒绝且不锁库（P1-1）。
         assert!(submit(

@@ -228,6 +228,25 @@ fn skill_and_mcp_candidates_switch_via_tabs_and_insert_references() {
 }
 
 #[test]
+fn builtin_system_skill_inserts_logical_name_without_local_path() {
+    let mut lx = ready("@lx-g", entries());
+    lx.set_mention_skills(vec![crate::skills::SkillEntry {
+        name: "lx-grill".into(),
+        description: "Built-in grill".into(),
+        path: PathBuf::from("/Users/dev/.lx-t-dev/skills/.system/lx-grill/SKILL.md"),
+        scope: crate::skills::SkillScope::User,
+        source: crate::skills::SkillSource::System,
+        enabled: true,
+        shadowed_by: None,
+    }]);
+    assert!(lx.mention_switch_tab(1));
+    assert!(lx.mention_switch_tab(1));
+    assert_eq!(lx.mention_tab(), MentionTab::Skills);
+    assert!(lx.mention_confirm());
+    assert_eq!(lx.input, "@[refer-skill](lx-grill) ");
+}
+
+#[test]
 fn confirm_file_writes_mention_with_trailing_space() {
     let mut lx = ready("@main", entries());
     assert!(lx.mention_confirm());

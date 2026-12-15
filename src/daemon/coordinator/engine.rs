@@ -414,102 +414,95 @@ async fn handle_start_turn(
     }
     chat::guard_begin_turns(state, streams, persistence);
     persistence.pump(state);
-    chat::pump_chat_streams(state, streams, ev_tx, persistence);
-
-    let (bound_sid, user_msg_id, assistant_id, assistant_seq, started_at, title) = state
-        .pane_anywhere(pane)
-        .and_then(|p| {
+    // 若为 Preview 汇报唤醒轮，必须在 `pump_chat_streams`（即 `start_stream`）之前挂上 `reports`
+    // 并落库绑定 `submit_message_id`，否则 `start_stream` 会误判为普通用户消息触发 `@` 解析、
+    // `UserPromptSubmit` hook 与绕过作废。
+    if let Some(report_json) = req.subagent_report_json.as_deref()
+        && let Some((sid, uid)) = state.pane_anywhere(pane).and_then(|p| {
             let sid = p.lx.chat.session_id.clone()?;
-            let asst_id = match &p.lx.chat.request {
-                crate::app::state::RequestState::Streaming { assistant_id, .. } => {
-                    assistant_id.clone()
-                }
-                _ => return None,
-            };
-            let user_id =
+            let uid =
                 p.lx.chat
                     .messages
                     .iter()
                     .rev()
                     .find(|m| m.role == "user")
-                    .map(|m| m.id.clone())
-                    .unwrap_or_default();
-            let asst_seq =
-                p.lx.chat
-                    .messages
-                    .iter()
-                    .rev()
-                    .find(|m| m.id == asst_id)
-                    .map(|m| m.sequence)
-                    .unwrap_or(0);
-            let title =
-                p.lx.chat
-                    .session_title
-                    .clone()
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or_else(|| req.prompt.lines().next().unwrap_or("Session").to_string());
-            Some((
-                sid,
-                user_id,
-                asst_id,
-                asst_seq,
-                p.lx.chat
-                    .turn_started_at_ms
-                    .unwrap_or_else(crate::db::now_ms),
-                title,
-            ))
+                    .map(|m| m.id.clone())?;
+            (!uid.is_empty()).then_some((sid, uid))
         })
-        .ok_or_else(|| CoordinatorError::Internal("turn did not enter streaming state".into()))?;
-
-    session_panes.insert(bound_sid.clone(), pane);
-    if let Some(report_json) = req.subagent_report_json.as_deref()
-        && !user_msg_id.is_empty()
     {
         if let Some(db) = persistence.database() {
-            let _ = db.attach_preview_report_to_message(&user_msg_id, report_json);
-            let _ = db.bind_preview_submit_message(&bound_sid, &user_msg_id);
+            let _ = db.attach_preview_report_to_message(&uid, report_json);
+            let _ = db.bind_preview_submit_message(&sid, &uid);
         }
         if let Some(p) = state.pane_mut_anywhere(pane)
-            && let Some(msg) =
-                p.lx.chat
-                    .messages
-                    .iter_mut()
-                    .rev()
-                    .find(|m| m.id == user_msg_id)
+            && let Some(msg) = p.lx.chat.messages.iter_mut().rev().find(|m| m.id == uid)
         {
             msg.reports = crate::chat::agent::reports_from_json(report_json);
         }
     }
-    let (resp, _cancel_rx, steer_rx) = if let Some(report_json) = req.subagent_report_json {
-        coordinator.begin_run_with_reports(
-            bound_sid.clone(),
-            req.env.workspace.to_string_lossy().into_owned(),
-            title,
-            user_msg_id,
-            req.prompt,
-            Some(report_json),
-            assistant_id,
-            assistant_seq,
-            req.model,
-            started_at,
-            req.env,
-            false,
-        )?
-    } else {
-        coordinator.begin_run(
-            bound_sid.clone(),
-            req.env.workspace.to_string_lossy().into_owned(),
-            title,
-            user_msg_id,
-            req.prompt,
-            assistant_id,
-            assistant_seq,
-            req.model,
-            started_at,
-            req.env,
-            false,
-        )?
-    };
+    chat::pump_chat_streams(state, streams, ev_tx, persistence);
+
+    let (bound_sid, user_msg_id, user_attachments, assistant_id, assistant_seq, started_at, title) =
+        state
+            .pane_anywhere(pane)
+            .and_then(|p| {
+                let sid = p.lx.chat.session_id.clone()?;
+                let asst_id = match &p.lx.chat.request {
+                    crate::app::state::RequestState::Streaming { assistant_id, .. } => {
+                        assistant_id.clone()
+                    }
+                    _ => return None,
+                };
+                let user_msg = p.lx.chat.messages.iter().rev().find(|m| m.role == "user");
+                let user_id = user_msg.map(|m| m.id.clone()).unwrap_or_default();
+                let user_attachments = user_msg.map(|m| m.attachments.clone()).unwrap_or_default();
+                let asst_seq =
+                    p.lx.chat
+                        .messages
+                        .iter()
+                        .rev()
+                        .find(|m| m.id == asst_id)
+                        .map(|m| m.sequence)
+                        .unwrap_or(0);
+                let title = p
+                    .lx
+                    .chat
+                    .session_title
+                    .clone()
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| req.prompt.lines().next().unwrap_or("Session").to_string());
+                Some((
+                    sid,
+                    user_id,
+                    user_attachments,
+                    asst_id,
+                    asst_seq,
+                    p.lx.chat
+                        .turn_started_at_ms
+                        .unwrap_or_else(crate::db::now_ms),
+                    title,
+                ))
+            })
+            .ok_or_else(|| {
+                CoordinatorError::Internal("turn did not enter streaming state".into())
+            })?;
+
+    session_panes.insert(bound_sid.clone(), pane);
+    let (resp, _cancel_rx, steer_rx) = coordinator.begin_run_with_reports(
+        bound_sid.clone(),
+        req.env.workspace.to_string_lossy().into_owned(),
+        title,
+        user_msg_id,
+        req.prompt,
+        user_attachments,
+        req.subagent_report_json,
+        assistant_id,
+        assistant_seq,
+        req.model,
+        started_at,
+        req.env,
+        false,
+    )?;
     steer_rxs.insert(bound_sid, steer_rx);
     Ok(resp)
 }
@@ -831,6 +824,8 @@ fn handle_engine_event(
                                 .collect::<String>()
                         })
                         .unwrap_or_default();
+                    let user_attachments =
+                        user_msg.map(|m| m.attachments.clone()).unwrap_or_default();
                     let subagent_report_json = user_msg
                         .filter(|m| !m.reports.is_empty())
                         .map(|m| crate::chat::agent::reports_to_json(&m.reports));
@@ -850,6 +845,7 @@ fn handle_engine_event(
                         prev_asst_id,
                         user_id,
                         user_text,
+                        user_attachments,
                         subagent_report_json,
                         is_steered,
                         new_asst_id.clone(),

@@ -27,6 +27,7 @@ function entryToSkillRecord(entry, prevBase) {
     dir: entry.dir || entry.name,
     name: entry.name,
     scope: entry.scope,
+    source: entry.source || 'lx',
     editable: !!entry.editable,
     enabled: !!entry.enabled,
     description: (prevBase && prevBase.bodyLoaded) ? prevBase.description : (entry.description || ''),
@@ -116,14 +117,24 @@ function renderSkillList(syncDraft = true) {
   const list = document.getElementById('skill-list');
   if (!list || !skillsState) { return; }
   clearSegmentList(list);
-  const groups = new Map();
+  const builtinEntries = [];
+  const otherGroups = new Map();
   for (const entry of skillsState.entries) {
-    const sourceLabel = entry.source === 'agents'
-      ? t('.agents (read-only)')
-      : (entry.source === 'system' ? t('system (built-in)') : 'lx');
+    if (entry.source === 'system') {
+      builtinEntries.push(entry);
+      continue;
+    }
+    const sourceLabel = entry.source === 'agents' ? t('.agents (read-only)') : 'lx';
     const key = skillScopeLabel(entry.scope) + ' · ' + sourceLabel;
-    if (!groups.has(key)) { groups.set(key, []); }
-    groups.get(key).push(entry);
+    if (!otherGroups.has(key)) { otherGroups.set(key, []); }
+    otherGroups.get(key).push(entry);
+  }
+  const groups = new Map();
+  if (builtinEntries.length > 0) {
+    groups.set(t('Built-in'), builtinEntries);
+  }
+  for (const [key, entries] of otherGroups) {
+    groups.set(key, entries);
   }
   for (const [label, entries] of groups) {
     const header = document.createElement('div');
@@ -289,13 +300,30 @@ function fillSkillScopeSelect(value, disabled) {
 function applySkillRecordToEditor(record, isNew) {
   document.getElementById('skill-empty').classList.add('hidden');
   document.getElementById('skill-editor').classList.remove('hidden');
-  document.getElementById('skill-legend').textContent = isNew ? t('New skill') : tf('Edit {name}', {name: record.name});
+  const readOnly = !isNew && !record.editable;
+  document.getElementById('skill-legend').textContent = isNew
+    ? t('New skill')
+    : (readOnly ? tf('View {name}', {name: record.name}) : tf('Edit {name}', {name: record.name}));
   fillSkillScopeSelect(record.scope || 'user', !isNew);
+
+  const readonlyNote = document.getElementById('skill-readonly-note');
+  if (readonlyNote) {
+    if (readOnly) {
+      readonlyNote.textContent = record.source === 'agents'
+        ? t('Read-only .agents skill. You can enable/disable it here.')
+        : t('Built-in system skill (read-only). You can enable/disable it or override it with a same-named user/project skill.');
+      readonlyNote.classList.remove('hidden');
+    } else {
+      readonlyNote.classList.add('hidden');
+    }
+  }
 
   const name = document.getElementById('skill-name');
   name.value = record.name || '';
   name.disabled = !isNew;
-  document.getElementById('skill-path').value = isNew ? '' : (record.path || '');
+  document.getElementById('skill-path').value = isNew
+    ? ''
+    : (record.source === 'system' ? t('Built-in (embedded)') : (record.path || ''));
   document.getElementById('skill-description').value = record.description || '';
   document.getElementById('skill-body').value = record.body || '';
   const enabledBox = document.getElementById('skill-enabled');
@@ -304,8 +332,11 @@ function applySkillRecordToEditor(record, isNew) {
   const editable = isNew || (!!record.editable && !!record.bodyLoaded);
   document.getElementById('skill-description').disabled = !editable;
   document.getElementById('skill-body').disabled = !editable;
-  const remove = document.querySelector('#skill-editor .danger');
-  if (remove) { remove.disabled = isNew || !record.editable; }
+  const remove = document.getElementById('skill-delete-btn') || document.querySelector('#skill-editor .danger');
+  if (remove) {
+    remove.disabled = isNew || !record.editable;
+    remove.classList.toggle('hidden', readOnly);
+  }
   document.getElementById('skill-body').placeholder = '';
 }
 
@@ -534,11 +565,29 @@ onWebLangChange(() => {
   renderSkillList(false);
   const editor = document.getElementById('skill-editor');
   if (editor && !editor.classList.contains('hidden')) {
+    const readOnly = !skillsNew && !!(skillsSelected && !skillsSelected.editable);
     const legend = document.getElementById('skill-legend');
     if (legend) {
       const nameInput = document.getElementById('skill-name');
       const name = (skillsSelected && skillsSelected.name) || (nameInput ? nameInput.value.trim() : '');
-      legend.textContent = skillsNew ? t('New skill') : tf('Edit {name}', {name});
+      legend.textContent = skillsNew
+        ? t('New skill')
+        : (readOnly ? tf('View {name}', {name}) : tf('Edit {name}', {name}));
+    }
+    const roNote = document.getElementById('skill-readonly-note');
+    if (roNote) {
+      if (readOnly) {
+        roNote.textContent = (skillsSelected && skillsSelected.source === 'system')
+          ? t('Built-in system skill (read-only). You can toggle it or create a user/project skill with the same name to override it.')
+          : t('External skill (read-only). Toggle Enabled or edit the file directly on disk.');
+        roNote.classList.remove('hidden');
+      } else {
+        roNote.classList.add('hidden');
+      }
+    }
+    const pathEl = document.getElementById('skill-path');
+    if (pathEl && skillsSelected && skillsSelected.source === 'system') {
+      pathEl.textContent = t('Built-in (embedded)');
     }
     const scopeHost = document.getElementById('skill-scope-host');
     const currentScope = (scopeHost && scopeHost._selectInstance && typeof scopeHost._selectInstance.value === 'function'
