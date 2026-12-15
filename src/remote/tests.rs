@@ -18,9 +18,7 @@ use super::client::{
     AbortSignal, AbortableStream, HostKeyState, build_kbd_int_answers, load_private_key_blocking,
     should_fallback_to_kbd_int, wait_start_gate,
 };
-use super::{
-    RemoteAuth, RemoteCommand, RemoteConnectError, RemoteConnectTarget, RemoteSshSession,
-};
+use super::{RemoteAuth, RemoteCommand, RemoteConnectError, RemoteConnectTarget, RemoteSshSession};
 
 #[test]
 fn connect_target_debug_redacts_password_and_passphrase() {
@@ -99,7 +97,10 @@ fn load_private_key_blocking_classifies_missing_invalid_and_encrypted_keys() {
     {
         let loaded = load_private_key_blocking(&plain_key.to_string_lossy(), None)
             .expect("plain ed25519 key loads");
-        assert!(matches!(loaded.algorithm(), russh::keys::Algorithm::Ed25519));
+        assert!(matches!(
+            loaded.algorithm(),
+            russh::keys::Algorithm::Ed25519
+        ));
 
         let enc_key = dir.join("id_ed25519_enc");
         let enc_status = std::process::Command::new("ssh-keygen")

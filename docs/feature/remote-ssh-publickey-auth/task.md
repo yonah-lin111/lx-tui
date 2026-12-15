@@ -1,7 +1,7 @@
 # Remote Item SSH 公钥认证实施任务清单
 
 > 关联设计：`docs/feature/remote-ssh-publickey-auth/design.md`
-> 状态：待审核（需用户确认 design.md 与 task.md 后再开始实施）
+> 状态：已实现（自动化验证通过，待用户人工验收与合并确认）
 > 阶段划分：Phase 1（配置模型）→ Phase 2（SSH 客户端）→ Phase 3（Web 后端 API）→ Phase 4（Web 前端资源）→ Phase 5（TUI 弹窗与文案）→ Phase 6（回归测试与静态检查）
 
 ---
@@ -146,10 +146,10 @@
 
 ## Phase 6：精确验证与代码质量门禁
 
-- [ ] **T6.1 格式与静态检查**
+- [x] **T6.1 格式与静态检查**
   - `cargo fmt --check`
   - `cargo clippy --all-targets -- -D warnings`
-- [ ] **T6.2 受影响模块回归测试**
+- [x] **T6.2 受影响模块回归测试**
   - `cargo test --test web_assets`
   - `cargo test config::remote`
   - `cargo test remote::`

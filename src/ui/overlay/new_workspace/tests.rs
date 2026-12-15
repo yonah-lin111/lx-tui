@@ -181,7 +181,10 @@ fn new_workspace_remote_prefers_custom_name_and_hides_at_ip() {
     let (lines, _) = draw_overlay(&state);
     let joined = lines.join("\n");
     assert!(joined.contains("win-box"), "{joined}");
-    assert!(joined.contains("Windows · SSH · password · port 22"), "{joined}");
+    assert!(
+        joined.contains("Windows · SSH · password · port 22"),
+        "{joined}"
+    );
     assert!(!joined.contains("Lenovo@192.168.210.61"), "{joined}");
     assert!(!joined.contains("@192.168.210.61"), "{joined}");
 }

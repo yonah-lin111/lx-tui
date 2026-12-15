@@ -1,6 +1,6 @@
 # Remote Item SSH 公钥认证（Public Key Auth）设计方案
 
-> 状态：待审核（Grill Me 边界已收口，等待用户确认后实施）
+> 状态：已实现（Phase 1–6 自动化校验全部通过，待人工验收与合并）
 > 日期：2026-12-15
 > 任务目录：`docs/feature/remote-ssh-publickey-auth/`
 > 数据库变更：无（远程主机配置全部存储在 `~/.lx-t[-dev]/config/remote.json`，SQLite 仅保存 `remote://<host_id>` 工作区映射，不涉及 `SCHEMA_VERSION` 变更）

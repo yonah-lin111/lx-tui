@@ -32,11 +32,7 @@ pub const REMOTE_OPENED_TAG: &str = "(opened)";
 use crate::config::remote::{RemoteAuthType, RemoteOs};
 
 /// 列表次行协议、认证方式与端口展示，如 `Linux · SSH · key · port 22` 或 `SSH · password · port 22`。
-pub fn remote_host_subtitle(
-    os: Option<RemoteOs>,
-    auth_type: RemoteAuthType,
-    port: u16,
-) -> String {
+pub fn remote_host_subtitle(os: Option<RemoteOs>, auth_type: RemoteAuthType, port: u16) -> String {
     match os {
         Some(os) => format!(
             "{} · SSH · {} · port {}",

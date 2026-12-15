@@ -395,7 +395,8 @@ fn publickey_auth_validation_roundtrip_and_debug_redaction() {
     };
     assert!(validate_remote_settings(&bad_passphrase).is_err());
 
-    let bad_auth_json = r#"{"hosts":[{"id":"h1","ip":"10.0.0.1","username":"root","auth_type":"kerberos"}]}"#;
+    let bad_auth_json =
+        r#"{"hosts":[{"id":"h1","ip":"10.0.0.1","username":"root","auth_type":"kerberos"}]}"#;
     assert!(serde_json::from_str::<RemoteSettings>(bad_auth_json).is_err());
 }
 
