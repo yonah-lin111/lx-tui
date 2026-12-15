@@ -197,6 +197,8 @@ pub struct LiveTurnSnapshot {
     pub user_message_id: String,
     pub user_text: String,
     #[serde(default)]
+    pub user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
+    #[serde(default)]
     pub subagent_report_json: Option<String>,
     #[serde(default)]
     pub is_steered: bool,
@@ -247,6 +249,8 @@ pub struct StartTurnResponse {
     pub user_message_id: String,
     #[serde(default)]
     pub user_text: String,
+    #[serde(default)]
+    pub user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
     #[serde(default)]
     pub title: String,
     pub seq: u64,
@@ -348,6 +352,8 @@ pub enum DaemonEvent {
         user_message_id: String,
         user_text: String,
         #[serde(default)]
+        user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
+        #[serde(default)]
         subagent_report_json: Option<String>,
         assistant_message_id: String,
         assistant_sequence: i64,
@@ -361,6 +367,8 @@ pub enum DaemonEvent {
         sealed_assistant_id: String,
         user_message_id: String,
         user_text: String,
+        #[serde(default)]
+        user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
         #[serde(default)]
         subagent_report_json: Option<String>,
         #[serde(default)]

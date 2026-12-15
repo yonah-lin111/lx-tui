@@ -50,7 +50,7 @@ impl MessageAttachmentKind {
 }
 
 /// 消息附件元数据（不含图片 BLOB）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MessageAttachmentMeta {
     pub id: String,
     pub position: i64,

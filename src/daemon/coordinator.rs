@@ -293,6 +293,7 @@ impl SessionCoordinator {
             title,
             user_message_id,
             user_text,
+            Vec::new(),
             None,
             assistant_message_id,
             assistant_sequence,
@@ -303,7 +304,7 @@ impl SessionCoordinator {
         )
     }
 
-    /// 登记一轮新的活跃执行（可选携带 `subagent_report_json` 供 TUI 立即按汇报卡片渲染）。
+    /// 登记一轮新的活跃执行（可选携带 `user_attachments` 与 `subagent_report_json` 供 TUI 立即渲染）。
     #[allow(clippy::too_many_arguments)]
     pub fn begin_run_with_reports(
         &self,
@@ -312,6 +313,7 @@ impl SessionCoordinator {
         title: String,
         user_message_id: String,
         user_text: String,
+        user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
         subagent_report_json: Option<String>,
         assistant_message_id: String,
         assistant_sequence: i64,
@@ -358,6 +360,7 @@ impl SessionCoordinator {
             model.clone(),
             started_at_ms,
         );
+        live.user_attachments = user_attachments.clone();
         live.subagent_report_json = subagent_report_json.clone();
         st.active.insert(
             session_id.clone(),
@@ -380,6 +383,7 @@ impl SessionCoordinator {
                 generation,
                 user_message_id: user_message_id.clone(),
                 user_text: user_text.clone(),
+                user_attachments: user_attachments.clone(),
                 subagent_report_json,
                 assistant_message_id: assistant_message_id.clone(),
                 assistant_sequence,
@@ -394,6 +398,7 @@ impl SessionCoordinator {
                 assistant_sequence,
                 user_message_id,
                 user_text,
+                user_attachments,
                 title,
                 seq,
             },
@@ -418,6 +423,7 @@ impl SessionCoordinator {
         sealed_assistant_id: String,
         user_message_id: String,
         user_text: String,
+        user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
         subagent_report_json: Option<String>,
         is_steered: bool,
         assistant_message_id: String,
@@ -434,6 +440,7 @@ impl SessionCoordinator {
         run.live.rotate_segment(
             user_message_id.clone(),
             user_text.clone(),
+            user_attachments.clone(),
             subagent_report_json.clone(),
             is_steered,
             assistant_message_id.clone(),
@@ -446,6 +453,7 @@ impl SessionCoordinator {
             sealed_assistant_id,
             user_message_id,
             user_text,
+            user_attachments,
             subagent_report_json,
             is_steered,
             assistant_message_id,

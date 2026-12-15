@@ -258,6 +258,7 @@ impl DaemonBridge {
                                         daemon_generation: resp.generation,
                                         user_message_id: resp.user_message_id,
                                         user_text: resp.user_text,
+                                        user_attachments: resp.user_attachments,
                                         assistant_message_id: resp.assistant_message_id,
                                         assistant_sequence: resp.assistant_sequence,
                                         title: resp.title,

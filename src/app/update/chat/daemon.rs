@@ -147,10 +147,12 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             daemon_generation,
             user_message_id,
             user_text,
+            user_attachments,
             assistant_message_id,
             assistant_sequence,
             title,
         } => {
+            let models = state.models.clone();
             let Some((frozen_draft, frozen_spans)) =
                 state.pane_anywhere(pane).and_then(|t| {
                     let same_gen = !matches!(t.lx.chat.request, RequestState::Committing { generation, .. } if generation != local_generation);
@@ -165,15 +167,29 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             else {
                 return false;
             };
-            crate::app::update::pane::record_main_history(state, &frozen_draft, &frozen_spans);
+            // 新轮开始：取消在途 recap（与本地 `on_turn_committed` 对齐）。
+            let _ = super::recap::cancel_pending_recap(state, pane);
+            if !super::has_non_inline_attachment(&user_attachments) {
+                crate::app::update::pane::record_main_history(state, &frozen_draft, &frozen_spans);
+            }
             let Some(target) = state.pane_mut_anywhere(pane) else {
                 return false;
             };
             target.lx.chat.committing_spans.clear();
             target.lx.chat.session_id = Some(session_id.clone());
+            target.lx.chat.pending_lazy_load = false;
+            target.lx.chat.turn_elapsed_ms = None;
+            target.lx.chat.reset_loading_display();
+            target.lx.chat.main_stopped = false;
+            target.lx.chat.clear_retry();
             if target.lx.chat.session_title.is_none() && !title.trim().is_empty() {
                 target.lx.chat.session_title = Some(title);
             }
+            let model_label = target
+                .lx
+                .chat
+                .effective_selection(&models)
+                .map(|sel| models.model_display_name(&sel.provider, &sel.model));
             target.lx.chat.request = RequestState::Streaming {
                 key: RequestKey {
                     pane,
@@ -222,10 +238,11 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 &mut target.lx.chat.messages,
                 &user_message_id,
                 &user_text,
+                &user_attachments,
                 None,
                 &assistant_message_id,
                 assistant_sequence,
-                None,
+                model_label,
             );
             // 拉一次权威快照补齐在 `session_id` 绑定前到达的早期增量。
             state.effects.push(Effect::RequestDaemonSessionSnapshot {
@@ -364,6 +381,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             generation,
             user_message_id,
             user_text,
+            user_attachments,
             subagent_report_json,
             assistant_message_id,
             assistant_sequence,
@@ -394,6 +412,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         &mut target.lx.chat.messages,
                         &user_message_id,
                         &user_text,
+                        &user_attachments,
                         subagent_report_json.as_deref(),
                         &assistant_message_id,
                         assistant_sequence,
@@ -409,6 +428,10 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                     };
                     target.lx.chat.status.streaming = true;
                     target.lx.chat.turn_started_at_ms = Some(started_at_ms);
+                    target.lx.chat.turn_elapsed_ms = None;
+                    target.lx.chat.reset_loading_display();
+                    target.lx.chat.main_stopped = false;
+                    target.lx.chat.clear_retry();
                 }
                 crate::app::update::mark_pane_layout_dirty(state, pane);
                 super::refresh_lx_status(state, pane);
@@ -434,6 +457,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             sealed_assistant_id,
             user_message_id,
             user_text,
+            user_attachments,
             subagent_report_json,
             is_steered,
             assistant_message_id,
@@ -462,6 +486,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         &mut target.lx.chat.messages,
                         &user_message_id,
                         &user_text,
+                        &user_attachments,
                         subagent_report_json.as_deref(),
                         &assistant_message_id,
                         assistant_sequence,
@@ -694,18 +719,23 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             }
 
             // 后台会话阻塞提醒：仅当当前聚焦窗格未展示该会话且本 request_id 未提示过时弹出非侵入式英文 toast。
+            // `preview` 属于非阻塞结构化预览产出（右侧 Preview Tab 已有徽标提示），不弹 toast 打扰用户。
             let focused_shows_session = state.active_pane().is_some_and(|p| {
                 p.view == crate::app::state::PaneView::Lx
                     && p.lx.chat.session_id.as_deref() == Some(session_id.as_str())
             });
-            if !focused_shows_session && state.daemon.claim_notification(&request_id) {
+            if !matches!(prompt, AttentionPrompt::Preview { .. })
+                && !focused_shows_session
+                && state.daemon.claim_notification(&request_id)
+            {
                 let msg = match prompt {
                     AttentionPrompt::SandboxApproval { .. } => {
                         text::chat::daemon_attention_approval_toast(&title)
                     }
-                    AttentionPrompt::AskUser { .. } | AttentionPrompt::Preview { .. } => {
+                    AttentionPrompt::AskUser { .. } => {
                         text::chat::daemon_attention_input_toast(&title)
                     }
+                    AttentionPrompt::Preview { .. } => unreachable!(),
                 };
                 show_active_lx_notice(state, ToastKind::Warning, msg);
             }

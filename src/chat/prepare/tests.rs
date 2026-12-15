@@ -471,6 +471,39 @@ fn render_user_references_block_covers_file_folder_image_mcp_and_skips_specializ
 }
 
 #[test]
+fn prepare_user_message_loads_builtin_skill_without_disk_read_or_error() {
+    let dir = std::env::temp_dir().join("lx_prepare_builtin_skill_test");
+    let _ = std::fs::create_dir_all(&dir);
+    let prepared = prepare_user_message(
+        &dir,
+        "请使用 @[refer-skill](lx-grill) 评审方案，并参考 @[refer-skill](lx-guide)",
+        &[],
+    )
+    .expect("prepare builtin skills");
+    assert!(
+        prepared.warnings.is_empty(),
+        "内置 skill 不应产生任何读取警告：{:?}",
+        prepared.warnings
+    );
+    assert!(
+        prepared.skill_notices.is_empty(),
+        "内置 skill 不应产生 LoadFailed 提示：{:?}",
+        prepared.skill_notices
+    );
+    let skill_atts: Vec<_> = prepared
+        .attachments
+        .iter()
+        .filter(|att| att.kind == MessageAttachmentKind::Skill)
+        .collect();
+    assert_eq!(skill_atts.len(), 2);
+    assert_eq!(skill_atts[0].label, "lx-grill");
+    assert_eq!(skill_atts[0].source_path.as_deref(), Some("lx-grill"));
+    assert_eq!(skill_atts[1].label, "lx-guide");
+    assert_eq!(skill_atts[1].source_path.as_deref(), Some("lx-guide"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn render_user_references_block_uses_image_label_never_archive_source_path() {
     use crate::db::chat::MessageAttachmentMeta;
     let img = MessageAttachmentMeta {
