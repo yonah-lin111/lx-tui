@@ -499,6 +499,7 @@ pub fn rewind_notice(kind: &str, restored: usize, already_restored: bool) -> Str
         return LX_REWIND_NOTICE_ALREADY_RESTORED.to_string();
     }
     match kind {
+        "restore_preview_report" => LX_REWIND_NOTICE_PREVIEW_REPORT.to_string(),
         "delete_only" => LX_REWIND_NOTICE_DELETE_ONLY.to_string(),
         "revert_only" => {
             if restored == 0 {
@@ -520,6 +521,8 @@ pub fn rewind_notice(kind: &str, restored: usize, already_restored: bool) -> Str
 /// 三种成功提示。
 pub const LX_REWIND_NOTICE_REVERT_AND_DELETE: &str = "Conversation undone; restored files.";
 pub const LX_REWIND_NOTICE_DELETE_ONLY: &str = "Conversation undone; files kept.";
+pub const LX_REWIND_NOTICE_PREVIEW_REPORT: &str =
+    "Preview submission undone; reopened to re-answer.";
 pub const LX_REWIND_NOTICE_REVERT_ONLY: &str = "Restored files; conversation kept.";
 pub const LX_REWIND_NOTICE_ALREADY_RESTORED: &str =
     "Conversation undone; files were restored earlier.";

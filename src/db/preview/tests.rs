@@ -316,4 +316,12 @@ fn commit_rewind_for_preview_report_satisfies_notice_check_and_unlocks_round() {
     assert_eq!(items[0].call_id, "call-c1");
     assert_eq!(items[0].status, PreviewStatus::Pending);
     assert_eq!(items[0].answers_json.as_deref(), Some(ans_json));
+
+    let notices = db.load_notices(ws, &sid).expect("load notices");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, "restore_preview_report");
+    assert_eq!(
+        crate::ui::text::rewind_notice(&notices[0].kind, 0, false),
+        crate::ui::text::LX_REWIND_NOTICE_PREVIEW_REPORT
+    );
 }
