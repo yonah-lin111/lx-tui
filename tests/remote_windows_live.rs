@@ -27,7 +27,7 @@ async fn windows_remote_powershell_cd_osc_cwd_and_multiplexed_scan_live() {
     let target = RemoteConnectTarget {
         addr,
         username: host.username.clone(),
-        password: host.password.clone(),
+        auth: lx_tui::remote::RemoteAuth::from_host(&host),
         expected_fingerprint: host.host_key_fingerprint.clone(),
         os: host.os,
         cols: 120,

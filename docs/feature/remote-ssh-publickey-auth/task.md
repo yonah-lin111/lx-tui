@@ -37,14 +37,14 @@
 
 ## Phase 2：SSH 客户端公钥认证（`src/remote/` & `src/event/remote.rs`）
 
-- [ ] **T2.1 抽离 `RemoteAuth` 与细化 `RemoteConnectError`**
+- [x] **T2.1 抽离 `RemoteAuth` 与细化 `RemoteConnectError`**
   - 文件：`src/remote/mod.rs`
   - 变更点：
     - 新增 `RemoteAuth` 枚举（`Password(String)`、`PublicKey { private_key_path: String, passphrase: Option<String> }`）及脱敏 `Debug`。
     - `RemoteConnectTarget.password` 替换为 `pub auth: RemoteAuth`，更新 `Debug`。
     - `RemoteConnectError` 新增 `PrivateKeyNotFound(String)`、`PrivateKeyPassphraseRequired`、`PrivateKeyInvalid(String)`，更新 `short_reason()`。
 
-- [ ] **T2.2 实现 `prepare_auth` 与 `authenticate_with_publickey`**
+- [x] **T2.2 实现 `prepare_auth` 与 `authenticate_with_publickey`**
   - 文件：`src/remote/client.rs`
   - 变更点：
     - 核实 `russh 0.63` 的 `PrivateKeyWithHashAlg` 路径与 RSA 算法判断方式。
@@ -52,12 +52,12 @@
     - 新增 `authenticate_with_publickey`：RSA 密钥调用 `handle.best_supported_rsa_hash().await?.flatten()` 构造 `PrivateKeyWithHashAlg` 后调用 `handle.authenticate_publickey`，失败返回 `RemoteConnectError::AuthFailed`（绝不静默回退密码）。
     - `connect_ssh_inner` 在 TCP 建连前调用 `prepare_auth(&target.auth)`，握手通过后按 `PreparedAuth` 分发认证。
 
-- [ ] **T2.3 更新事件层连接目标构造**
+- [x] **T2.3 更新事件层连接目标构造**
   - 文件：`src/event/remote.rs`
   - 变更点：
     - `start_remote_connect`（L333-341）根据 `host.auth_type` 构造 `RemoteAuth::Password` 或 `RemoteAuth::PublicKey`。
 
-- [ ] **T2.4 补充 SSH 客户端单元测试**
+- [x] **T2.4 补充 SSH 客户端单元测试**
   - 文件：`src/remote/tests.rs`（以及同步适配 `tests/remote_windows_live.rs`、`tests/remote_windows_prompt_live.rs` 中的 `RemoteConnectTarget` 构造）
   - 新增测试用例：
     - `RemoteConnectTarget` 在 `Password` 与 `PublicKey` 两种模式下 `Debug` 均脱敏。

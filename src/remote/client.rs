@@ -10,14 +10,16 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse, Prompt};
-use russh::keys::{HashAlg, PublicKeyOrCertificate};
+use russh::keys::{Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Disconnect, MethodKind};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::pty::PtyEvent;
 
-use super::{RemoteConnectError, RemoteConnectOutcome, RemoteConnectTarget, RemoteSshSession};
+use super::{
+    RemoteAuth, RemoteConnectError, RemoteConnectOutcome, RemoteConnectTarget, RemoteSshSession,
+};
 
 /// SSH 建连 + 认证 + 打开远端 shell 的总超时。
 pub const SSH_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -348,6 +350,9 @@ async fn connect_ssh_inner(
     token: u64,
     on_event: impl Fn(PtyEvent) + Send + 'static,
 ) -> Result<RemoteConnectOutcome, RemoteConnectError> {
+    // 若为公钥认证，建连前在阻塞池加载并解密本机私钥，缺失或口令错误可立即失败。
+    let prepared_auth = prepare_auth(&target.auth).await?;
+
     let config = Arc::new(client::Config {
         inactivity_timeout: None,
         keepalive_interval: Some(SSH_KEEPALIVE_INTERVAL),
@@ -390,9 +395,15 @@ async fn connect_ssh_inner(
         }
     };
 
-    if let Err(error) =
-        authenticate_with_password_fallback(&mut handle, &target.username, &target.password).await
-    {
+    let auth_result = match prepared_auth {
+        PreparedAuth::Password(password) => {
+            authenticate_with_password_fallback(&mut handle, &target.username, &password).await
+        }
+        PreparedAuth::PublicKey(key) => {
+            authenticate_with_publickey(&mut handle, &target.username, key).await
+        }
+    };
+    if let Err(error) = auth_result {
         let _ = tokio::time::timeout(
             SSH_DISCONNECT_GRACE,
             handle.disconnect(Disconnect::ByApplication, "", "en"),
@@ -503,6 +514,97 @@ pub(crate) fn build_kbd_int_answers(
     }
     *password_sent = true;
     Ok(vec![password.to_string()])
+}
+
+enum PreparedAuth {
+    Password(String),
+    PublicKey(Arc<PrivateKey>),
+}
+
+async fn prepare_auth(auth: &RemoteAuth) -> Result<PreparedAuth, RemoteConnectError> {
+    match auth {
+        RemoteAuth::Password(password) => Ok(PreparedAuth::Password(password.clone())),
+        RemoteAuth::PublicKey {
+            private_key_path,
+            passphrase,
+        } => {
+            let path = private_key_path.clone();
+            let pass = passphrase.clone();
+            let key = tokio::task::spawn_blocking(move || {
+                load_private_key_blocking(&path, pass.as_deref())
+            })
+            .await
+            .map_err(|error| RemoteConnectError::PrivateKeyInvalid(error.to_string()))??;
+            Ok(PreparedAuth::PublicKey(key))
+        }
+    }
+}
+
+/// 同步读取并解码本机私钥文件（供 `spawn_blocking` 与单元测试调用）。
+pub(crate) fn load_private_key_blocking(
+    raw_path: &str,
+    passphrase: Option<&str>,
+) -> Result<Arc<PrivateKey>, RemoteConnectError> {
+    let expanded = crate::config::remote::expand_private_key_path(raw_path)
+        .map_err(RemoteConnectError::PrivateKeyInvalid)?;
+    let content = match std::fs::read_to_string(&expanded) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(RemoteConnectError::PrivateKeyNotFound(raw_path.to_string()));
+        }
+        Err(error) => {
+            return Err(RemoteConnectError::PrivateKeyInvalid(error.to_string()));
+        }
+    };
+    let secret = russh::keys::decode_secret_key(&content, passphrase)
+        .map_err(|error| map_key_decode_error(error, passphrase.is_some()))?;
+    Ok(Arc::new(secret))
+}
+
+fn map_key_decode_error(error: russh::keys::Error, had_passphrase: bool) -> RemoteConnectError {
+    match error {
+        russh::keys::Error::KeyIsEncrypted => RemoteConnectError::PrivateKeyPassphraseRequired,
+        other => {
+            let message = other.to_string();
+            let lower = message.to_ascii_lowercase();
+            if lower.contains("decrypt")
+                || lower.contains("passphrase")
+                || lower.contains("encrypted")
+                || (had_passphrase && lower.contains("cryptographic"))
+            {
+                RemoteConnectError::PrivateKeyPassphraseRequired
+            } else {
+                RemoteConnectError::PrivateKeyInvalid(message)
+            }
+        }
+    }
+}
+
+/// 使用已解码的本机私钥执行 `publickey` 认证；RSA 私钥自动协商服务端最佳 SHA-2 算法。
+async fn authenticate_with_publickey(
+    handle: &mut client::Handle<SshClientHandler>,
+    username: &str,
+    key: Arc<PrivateKey>,
+) -> Result<(), RemoteConnectError> {
+    let hash_alg = if matches!(key.algorithm(), Algorithm::Rsa { .. }) {
+        handle
+            .best_supported_rsa_hash()
+            .await
+            .map_err(map_auth_error)?
+            .flatten()
+    } else {
+        None
+    };
+    let key_with_hash = PrivateKeyWithHashAlg::new(key, hash_alg);
+    let result = handle
+        .authenticate_publickey(username, key_with_hash)
+        .await
+        .map_err(map_auth_error)?;
+    if result.success() {
+        Ok(())
+    } else {
+        Err(RemoteConnectError::AuthFailed)
+    }
 }
 
 /// 先走标准 `password` 认证；若服务端不支持 `password` 且允许 `keyboard-interactive`（macOS PAM 常见），自动回退 PAM 问答。
