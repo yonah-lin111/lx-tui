@@ -50,6 +50,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
         .request = RequestState::Committing {
         generation: 1,
         draft: "Explain ownership".into(),
+        record_history: true,
     };
     assert!(update::on_daemon_client_event(
         &mut term_a,
@@ -64,6 +65,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
             assistant_message_id: "a-1".into(),
             assistant_sequence: 1,
             title: "Explain ownership".into(),
+            record_history: true,
         },
     ));
     term_b
