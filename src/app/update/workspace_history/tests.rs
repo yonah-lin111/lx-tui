@@ -767,6 +767,7 @@ fn remote_history_entry_opens_renames_and_syncs_order_with_active() {
             username: "root".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     let remote_entry = WorkspaceHistoryEntry {
@@ -833,6 +834,7 @@ fn apply_workspace_history_remote_excludes_target_addr_and_keeps_missing_host_no
             username: "root".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     state.workspaces.push(Workspace::single_remote(
@@ -897,6 +899,7 @@ fn apply_workspace_history_remote_excludes_target_addr_and_keeps_missing_host_no
         username: "old".into(),
         password: "pw".into(),
         host_key_fingerprint: None,
+        ..Default::default()
     });
     assert!(crate::app::update::sync_remote_workspaces_with_config(
         &mut state
@@ -937,6 +940,7 @@ fn show_workspace_history_refreshes_remote_availability_and_selects_active_remot
             username: "root".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     state.workspaces.push(Workspace::single_remote(
@@ -1024,6 +1028,7 @@ fn open_remote_workspace_from_history_falls_back_to_host_id_and_records_synced_n
             username: "root".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     state.workspace_history.entries.push(WorkspaceHistoryEntry {

@@ -32,6 +32,7 @@ fn settings(count: usize) -> RemoteSettings {
                 username: format!("user{idx}"),
                 password: "secret".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             })
             .collect(),
     }

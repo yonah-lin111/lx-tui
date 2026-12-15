@@ -8,7 +8,7 @@
 
 ## Phase 1：配置模型与校验（`src/config/remote.rs`）
 
-- [ ] **T1.1 新增 `RemoteAuthType` 与扩展 `RemoteHostConfig`**
+- [x] **T1.1 新增 `RemoteAuthType` 与扩展 `RemoteHostConfig`**
   - 文件：`src/config/remote.rs`
   - 变更点：
     - 新增常量 `REMOTE_PRIVATE_KEY_PATH_MAX_CHARS: usize = 1024`。
@@ -17,14 +17,14 @@
     - 更新 `impl fmt::Debug for RemoteHostConfig`，对 `password` 与 `passphrase` 均输出 `"[REDACTED]"`，正常输出 `auth_type` 与 `private_key_path`。
     - 更新 `RemoteSettings::normalize`：对 `private_key_path` 做 `trim()`，保持 `password` / `passphrase` 原样。
 
-- [ ] **T1.2 实现私钥路径语法校验、展开函数与分支验证**
+- [x] **T1.2 实现私钥路径语法校验、展开函数与分支验证**
   - 文件：`src/config/remote.rs`
   - 变更点：
     - 新增 `pub fn validate_private_key_path_syntax(raw: &str) -> Result<(), String>`：校验非空、长度上限、无控制字符、必须为绝对路径或 `~/`/`~\` 开头。
     - 新增 `pub fn expand_private_key_path(raw: &str) -> Result<PathBuf, String>`：复用 `crate::platform::expand_tilde_path`。
     - 更新 `validate_remote_settings`：按 `host.auth_type` 分支校验 `Password` 必填密码 vs `Publickey` 必填合法私钥路径 + 可选合法 `passphrase`。
 
-- [ ] **T1.3 补充配置模块单元测试与适配既有夹具**
+- [x] **T1.3 补充配置模块单元测试与适配既有夹具**
   - 文件：`src/config/remote/tests.rs`
   - 新增测试用例：
     - 存量无 `auth_type` JSON 反序列化默认为 `RemoteAuthType::Password`。

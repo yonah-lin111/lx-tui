@@ -47,6 +47,7 @@ fn sample_settings(count: usize) -> RemoteSettings {
                 username: "deploy".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             })
             .collect(),
     }
@@ -169,6 +170,7 @@ fn new_workspace_remote_prefers_custom_name_and_hides_at_ip() {
             username: "Lenovo".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     let mut dialog = NewWorkspace::new(&settings, &HashSet::new());

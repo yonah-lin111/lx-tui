@@ -201,6 +201,7 @@ fn merge_put_hosts(
             username,
             password,
             host_key_fingerprint,
+            ..Default::default()
         });
     }
 

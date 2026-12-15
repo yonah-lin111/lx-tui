@@ -21,6 +21,7 @@ fn state_with_remote_hosts() -> AppState {
                 username: "root".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
             RemoteHostConfig {
                 id: "h2".into(),
@@ -30,6 +31,7 @@ fn state_with_remote_hosts() -> AppState {
                 username: "deploy".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
         ],
     };
@@ -140,6 +142,7 @@ fn sync_remote_workspaces_with_config_updates_target_and_availability() {
             username: "admin".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     assert!(sync_remote_workspaces_with_config(&mut state));

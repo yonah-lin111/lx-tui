@@ -23,6 +23,7 @@ fn sample_settings() -> RemoteSettings {
                 username: "ubuntu".into(),
                 password: "pw1".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
             RemoteHostConfig {
                 id: "remote-2".into(),
@@ -32,6 +33,7 @@ fn sample_settings() -> RemoteSettings {
                 username: "admin".into(),
                 password: "pw2".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
             RemoteHostConfig {
                 id: "remote-3".into(),
@@ -41,6 +43,7 @@ fn sample_settings() -> RemoteSettings {
                 username: "dev".into(),
                 password: "pw3".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
         ],
     }
@@ -475,6 +478,7 @@ fn remote_connect_filters_user_at_ip_unicode_and_refresh_noop_preserves_drag() {
                 username: "deploy".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
             RemoteHostConfig {
                 id: "h2".into(),
@@ -484,6 +488,7 @@ fn remote_connect_filters_user_at_ip_unicode_and_refresh_noop_preserves_drag() {
                 username: "root".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
         ],
     };

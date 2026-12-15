@@ -21,6 +21,7 @@ fn reload_all_and_sync_if_changed_reload_remote_config_and_keep_previous_on_malf
             username: "ubuntu".into(),
             password: "pw1".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     crate::config::remote::save_remote_to(dir.paths.remote.as_ref().expect("remote"), &cfg)
@@ -56,6 +57,7 @@ fn reload_all_and_sync_if_changed_reload_remote_config_and_keep_previous_on_malf
             username: "dev".into(),
             password: "pw2".into(),
             host_key_fingerprint: Some("SHA256:abc".into()),
+            ..Default::default()
         }],
     };
     crate::config::remote::save_remote_to(dir.paths.remote.as_ref().expect("remote"), &updated)
@@ -97,6 +99,7 @@ fn remote_config_reload_syncs_open_workspaces_history_and_new_workspace_dialog()
             username: "ubuntu".into(),
             password: "pw1".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     crate::config::remote::save_remote_to(dir.paths.remote.as_ref().expect("remote"), &cfg)
@@ -174,6 +177,7 @@ fn remote_config_reload_syncs_open_workspaces_history_and_new_workspace_dialog()
             username: "admin".into(),
             password: "pw2".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     crate::config::remote::save_remote_to(dir.paths.remote.as_ref().expect("remote"), &restored)
@@ -213,6 +217,7 @@ fn unchanged_remote_reload_preserves_dialog_drag_and_click_state() {
             username: "ubuntu".into(),
             password: "pw1".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     crate::config::remote::save_remote_to(dir.paths.remote.as_ref().expect("remote"), &cfg)
