@@ -578,12 +578,32 @@
                         <input id="remote-host-username" type="text" autocomplete="off" spellcheck="false" placeholder="root" data-i18n-placeholder>
                       </div>
                       <div class="field-wide">
+                        <label data-i18n>Auth Method</label>
+                        <div id="remote-host-auth-select" class="select-host"></div>
+                      </div>
+                      <div id="remote-host-password-field" class="field-wide">
                         <label for="remote-host-password" data-i18n>Password</label>
                         <div class="input-with-action">
                           <input id="remote-host-password" type="password" autocomplete="new-password" placeholder="Enter password" data-i18n-placeholder>
                           <button id="remote-host-password-toggle" type="button" class="input-action" aria-label="Show password" aria-pressed="false" data-i18n-aria>
                             <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2C4.7 3.2 2.2 5.7 1.3 8c.9 2.3 3.4 4.8 6.7 4.8s5.8-2.5 6.7-4.8C13.8 5.7 11.3 3.2 8 3.2Z"/><circle cx="8" cy="8" r="2.1"/></svg>
                           </button>
+                        </div>
+                      </div>
+                      <div id="remote-host-key-path-field" class="field-wide hidden">
+                        <label for="remote-host-key-path" data-i18n>Private Key Path</label>
+                        <input id="remote-host-key-path" type="text" autocomplete="off" spellcheck="false" placeholder="~/.ssh/id_ed25519" data-i18n-placeholder>
+                      </div>
+                      <div id="remote-host-passphrase-field" class="field-wide hidden">
+                        <label for="remote-host-passphrase" data-i18n>Key Passphrase (optional)</label>
+                        <div class="remote-passphrase-bar">
+                          <div class="input-with-action">
+                            <input id="remote-host-passphrase" type="password" autocomplete="new-password" placeholder="Leave empty if key has no passphrase" data-i18n-placeholder>
+                            <button id="remote-host-passphrase-toggle" type="button" class="input-action" aria-label="Show passphrase" aria-pressed="false" data-i18n-aria>
+                              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3.2C4.7 3.2 2.2 5.7 1.3 8c.9 2.3 3.4 4.8 6.7 4.8s5.8-2.5 6.7-4.8C13.8 5.7 11.3 3.2 8 3.2Z"/><circle cx="8" cy="8" r="2.1"/></svg>
+                            </button>
+                          </div>
+                          <button id="remote-clear-passphrase-btn" type="button" class="ghost hidden" data-i18n>Clear Passphrase</button>
                         </div>
                       </div>
                       <div id="remote-host-key-row" class="field-wide hidden">

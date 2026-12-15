@@ -369,6 +369,7 @@ async fn handle_remote_connected_tofu_conflict_kills_new_session_and_keeps_exist
             username: "ubuntu".into(),
             password: "pw".into(),
             host_key_fingerprint: Some("SHA256:expected-existing-key".into()),
+            ..Default::default()
         }],
     };
     save_remote_to(&path, &settings).expect("write remote config");
@@ -694,6 +695,7 @@ async fn remote_workspace_pane_failures_exits_and_disconnect_stay_disconnected_w
                 username: "ubuntu".into(),
                 password: "pw".into(),
                 host_key_fingerprint: Some("SHA256:expected".into()),
+                ..Default::default()
             }],
         },
     )
@@ -807,6 +809,7 @@ async fn handle_remote_connected_resolves_latest_display_target_and_syncs_after_
             username: "ubuntu".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     save_remote_to(&path, &disk_settings).expect("write disk remote config");
@@ -821,6 +824,7 @@ async fn handle_remote_connected_resolves_latest_display_target_and_syncs_after_
             username: "ubuntu".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     let remote_ws = Workspace::single_remote(
@@ -941,6 +945,7 @@ async fn start_remote_connect_early_error_cancels_inflight_and_preserves_workspa
             username: "ubuntu".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     let old_cid2 = mgr.alloc_id();

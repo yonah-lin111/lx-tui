@@ -989,6 +989,7 @@ fn new_workspace_mouse_switches_tabs_double_clicks_remote_and_creates_workspace(
                 username: "root".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
             RemoteHostConfig {
                 id: "h2".into(),
@@ -998,6 +999,7 @@ fn new_workspace_mouse_switches_tabs_double_clicks_remote_and_creates_workspace(
                 username: "deploy".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
         ],
     };

@@ -27,6 +27,7 @@ fn remote_state_with_win_box() -> AppState {
             username: "Lenovo".into(),
             password: "secret".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     let remote_ws = Workspace::single_remote(

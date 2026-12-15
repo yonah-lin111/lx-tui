@@ -33,12 +33,53 @@ pub use fs::{
 };
 pub use shell::WindowsShellKind;
 
-/// 发起 SSH 连接所需的目标参数（自定义 Debug 脱敏密码）。
+/// SSH 连接认证载荷（自定义 Debug 脱敏密码与私钥口令）。
+#[derive(Clone, PartialEq, Eq)]
+pub enum RemoteAuth {
+    Password(String),
+    PublicKey {
+        private_key_path: String,
+        passphrase: Option<String>,
+    },
+}
+
+impl RemoteAuth {
+    /// 由持久化的主机配置构造运行时认证载荷。
+    pub fn from_host(host: &crate::config::remote::RemoteHostConfig) -> Self {
+        match host.auth_type {
+            crate::config::remote::RemoteAuthType::Password => {
+                Self::Password(host.password.clone())
+            }
+            crate::config::remote::RemoteAuthType::Publickey => Self::PublicKey {
+                private_key_path: host.private_key_path.clone(),
+                passphrase: (!host.passphrase.is_empty()).then(|| host.passphrase.clone()),
+            },
+        }
+    }
+}
+
+impl fmt::Debug for RemoteAuth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Password(_) => f.debug_tuple("Password").field(&"[REDACTED]").finish(),
+            Self::PublicKey {
+                private_key_path,
+                passphrase,
+            } => f
+                .debug_struct("PublicKey")
+                .field("private_key_path", private_key_path)
+                .field("passphrase", &passphrase.as_ref().map(|_| "[REDACTED]"))
+                .finish(),
+        }
+    }
+}
+
+/// 发起 SSH 连接所需的目标参数（自定义 Debug 脱敏认证凭据）。
 #[derive(Clone, PartialEq, Eq)]
 pub struct RemoteConnectTarget {
     pub addr: ParsedRemoteAddr,
     pub username: String,
-    pub password: String,
+    pub auth: RemoteAuth,
     /// 已持久化的 TOFU 主机指纹；`None` 表示首次连接将学习并记录。
     pub expected_fingerprint: Option<String>,
     /// 远端系统类型（用于 Windows 交互式 shell 自动升级 PowerShell）。
@@ -52,7 +93,7 @@ impl fmt::Debug for RemoteConnectTarget {
         f.debug_struct("RemoteConnectTarget")
             .field("addr", &self.addr)
             .field("username", &self.username)
-            .field("password", &"[REDACTED]")
+            .field("auth", &self.auth)
             .field("expected_fingerprint", &self.expected_fingerprint)
             .field("os", &self.os)
             .field("cols", &self.cols)
@@ -68,13 +109,16 @@ pub struct RemoteConnectOutcome {
     pub learned_fingerprint: Option<String>,
 }
 
-/// SSH 连接失败分类（不携带任何密码文本）。
+/// SSH 连接失败分类（不携带任何密码或口令文本）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteConnectError {
     Timeout,
     Unreachable(String),
     HostKeyMismatch { expected: String, observed: String },
     AuthFailed,
+    PrivateKeyNotFound(String),
+    PrivateKeyPassphraseRequired,
+    PrivateKeyInvalid(String),
     Protocol(String),
 }
 
@@ -86,6 +130,11 @@ impl RemoteConnectError {
             Self::Unreachable(detail) => format!("unreachable ({detail})"),
             Self::HostKeyMismatch { .. } => "host key changed; reset it in Web Settings".into(),
             Self::AuthFailed => "authentication failed".into(),
+            Self::PrivateKeyNotFound(path) => format!("private key not found: {path}"),
+            Self::PrivateKeyPassphraseRequired => {
+                "private key passphrase required or incorrect".into()
+            }
+            Self::PrivateKeyInvalid(detail) => format!("invalid private key ({detail})"),
             Self::Protocol(detail) => format!("ssh error ({detail})"),
         }
     }

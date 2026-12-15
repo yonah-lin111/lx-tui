@@ -15,28 +15,135 @@ use crate::config::remote::ParsedRemoteAddr;
 use crate::pty::PtyEvent;
 
 use super::client::{
-    AbortSignal, AbortableStream, HostKeyState, build_kbd_int_answers, should_fallback_to_kbd_int,
-    wait_start_gate,
+    AbortSignal, AbortableStream, HostKeyState, build_kbd_int_answers, load_private_key_blocking,
+    should_fallback_to_kbd_int, wait_start_gate,
 };
-use super::{RemoteCommand, RemoteConnectError, RemoteConnectTarget, RemoteSshSession};
+use super::{RemoteAuth, RemoteCommand, RemoteConnectError, RemoteConnectTarget, RemoteSshSession};
 
 #[test]
-fn connect_target_debug_redacts_password() {
-    let target = RemoteConnectTarget {
+fn connect_target_debug_redacts_password_and_passphrase() {
+    let pw_target = RemoteConnectTarget {
         addr: ParsedRemoteAddr {
             ip: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
             port: 22,
         },
         username: "ubuntu".into(),
-        password: "VerySecretPassword!".into(),
+        auth: RemoteAuth::Password("VerySecretPassword!".into()),
         expected_fingerprint: None,
         os: None,
         cols: 80,
         rows: 24,
     };
-    let rendered = format!("{target:?}");
+    let rendered = format!("{pw_target:?}");
     assert!(!rendered.contains("VerySecretPassword!"));
     assert!(rendered.contains("[REDACTED]"));
+
+    let key_target = RemoteConnectTarget {
+        auth: RemoteAuth::PublicKey {
+            private_key_path: "~/.ssh/id_ed25519".into(),
+            passphrase: Some("TopSecretPassphrase!".into()),
+        },
+        ..pw_target
+    };
+    let key_rendered = format!("{key_target:?}");
+    assert!(!key_rendered.contains("TopSecretPassphrase!"));
+    assert!(key_rendered.contains("~/.ssh/id_ed25519"));
+    assert!(key_rendered.contains("[REDACTED]"));
+}
+
+#[test]
+fn load_private_key_blocking_classifies_missing_invalid_and_encrypted_keys() {
+    let dir = std::env::temp_dir().join(format!("lx-tui-remote-key-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+
+    // 1. 文件不存在 -> PrivateKeyNotFound
+    let missing = dir.join("does_not_exist");
+    let missing_err = load_private_key_blocking(&missing.to_string_lossy(), None)
+        .expect_err("missing key must fail");
+    assert!(matches!(
+        missing_err,
+        RemoteConnectError::PrivateKeyNotFound(_)
+    ));
+    assert!(
+        missing_err
+            .short_reason()
+            .starts_with("private key not found:")
+    );
+
+    // 2. 目录路径、空文件与损坏文件 -> PrivateKeyInvalid（即使传入口令也不会误判为口令错误）
+    assert_eq!(
+        load_private_key_blocking(&dir.to_string_lossy(), None).expect_err("dir must fail"),
+        RemoteConnectError::PrivateKeyInvalid("path is a directory".into())
+    );
+    let empty_file = dir.join("empty_key");
+    std::fs::write(&empty_file, "   \n").expect("write empty key");
+    assert_eq!(
+        load_private_key_blocking(&empty_file.to_string_lossy(), None)
+            .expect_err("empty key must fail"),
+        RemoteConnectError::PrivateKeyInvalid("private key file is empty".into())
+    );
+    let corrupt = dir.join("corrupt_key");
+    std::fs::write(&corrupt, "not-a-valid-openssh-key").expect("write corrupt key");
+    let corrupt_err = load_private_key_blocking(&corrupt.to_string_lossy(), Some("any-pass"))
+        .expect_err("corrupt key with passphrase must remain PrivateKeyInvalid");
+    assert!(matches!(
+        corrupt_err,
+        RemoteConnectError::PrivateKeyInvalid(_)
+    ));
+    assert!(
+        corrupt_err
+            .short_reason()
+            .starts_with("invalid private key (")
+    );
+
+    // 3. 通过 ssh-keygen 生成真实无口令与加密 Ed25519 私钥验证加载与口令错误分类（若系统存在 ssh-keygen）。
+    let plain_key = dir.join("id_ed25519_plain");
+    let plain_status = std::process::Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&plain_key)
+        .status();
+    if let Ok(status) = plain_status
+        && status.success()
+    {
+        let loaded = load_private_key_blocking(&plain_key.to_string_lossy(), None)
+            .expect("plain ed25519 key loads");
+        assert!(matches!(
+            loaded.algorithm(),
+            russh::keys::Algorithm::Ed25519
+        ));
+
+        let enc_key = dir.join("id_ed25519_enc");
+        let enc_status = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "correct-pass", "-f"])
+            .arg(&enc_key)
+            .status()
+            .expect("run ssh-keygen encrypted");
+        assert!(enc_status.success());
+
+        assert_eq!(
+            load_private_key_blocking(&enc_key.to_string_lossy(), None)
+                .expect_err("missing passphrase"),
+            RemoteConnectError::PrivateKeyPassphraseRequired
+        );
+        assert_eq!(
+            load_private_key_blocking(&enc_key.to_string_lossy(), Some("wrong-pass"))
+                .expect_err("wrong passphrase"),
+            RemoteConnectError::PrivateKeyPassphraseRequired
+        );
+        assert_eq!(
+            RemoteConnectError::PrivateKeyPassphraseRequired.short_reason(),
+            "private key passphrase required or incorrect"
+        );
+        let unlocked = load_private_key_blocking(&enc_key.to_string_lossy(), Some("correct-pass"))
+            .expect("encrypted key unlocks with right passphrase");
+        assert!(matches!(
+            unlocked.algorithm(),
+            russh::keys::Algorithm::Ed25519
+        ));
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

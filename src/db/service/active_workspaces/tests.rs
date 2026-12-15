@@ -517,6 +517,7 @@ fn restore_active_workspaces_restores_remote_workspaces_dedups_and_handles_missi
             username: "root".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     state.workspaces[0] = Workspace::single_terminal("local".into(), Some(local.clone()));
@@ -612,6 +613,7 @@ fn restore_active_workspaces_dedup_remote_preserves_active_and_ignores_host_id_a
             username: "root".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     state.workspaces[0] = Workspace::single_terminal("local".into(), Some(local.clone()));

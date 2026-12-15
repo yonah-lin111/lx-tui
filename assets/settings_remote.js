@@ -1,4 +1,4 @@
-// ===== 远程 SSH 终端主机设置视图（自定义名称、操作系统、IP、用户名、密码 + TOFU 指纹重置）=====
+// ===== 远程 SSH 终端主机设置视图（自定义名称、操作系统、IP、用户名、密码/SSH 私钥认证 + TOFU 指纹重置）=====
 // 依赖 web.js（api/domEl/showToast/createSelect）、i18n.js（t/tf）与 settings.js（actionBars/createActionBar/refreshActionBars）。
 
 let remoteState = null;
@@ -11,6 +11,7 @@ let remoteLoadError = null;
 let remoteWarning = null;
 let remoteEventsBound = false;
 let remoteOsSelect = null;
+let remoteAuthSelect = null;
 
 function normalizeRemoteOs(raw) {
   const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
@@ -63,6 +64,53 @@ function refreshRemoteOsSelect(value) {
   remoteOsSelect.setOptions(remoteOsOptions(), nextVal);
 }
 
+function normalizeRemoteAuthType(raw) {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (val === 'publickey' || val === 'key') { return 'publickey'; }
+  return 'password';
+}
+
+function remoteAuthOptions() {
+  return [
+    {value: 'password', label: t('Password')},
+    {value: 'publickey', label: t('SSH Key')},
+  ];
+}
+
+function ensureRemoteAuthSelect() {
+  if (remoteAuthSelect || typeof createSelect !== 'function') { return; }
+  const host = document.getElementById('remote-host-auth-select');
+  if (!host) { return; }
+  remoteAuthSelect = createSelect(host, {
+    ariaLabel: t('Authentication method'),
+    value: 'password',
+    options: remoteAuthOptions(),
+    onChange: (value) => {
+      if (remoteEditingIndex < 0 || remoteEditingIndex >= remoteDraft.length) { return; }
+      const host = remoteDraft[remoteEditingIndex];
+      const nextAuth = normalizeRemoteAuthType(value);
+      if (host.auth_type !== nextAuth) {
+        host.auth_type = nextAuth;
+        host.clear_passphrase = false;
+      }
+      resetRemotePasswordReveal();
+      renderRemoteHostsList();
+      updateRemoteEditorFields();
+      refreshActionBars();
+    },
+  });
+}
+
+function refreshRemoteAuthSelect(value) {
+  ensureRemoteAuthSelect();
+  if (!remoteAuthSelect) { return; }
+  const nextVal = value !== undefined
+    ? normalizeRemoteAuthType(value)
+    : normalizeRemoteAuthType(remoteAuthSelect.value());
+  remoteAuthSelect.setAriaLabel(t('Authentication method'));
+  remoteAuthSelect.setOptions(remoteAuthOptions(), nextVal);
+}
+
 function cloneRemoteHosts(hosts) {
   return (Array.isArray(hosts) ? hosts : []).map((host) => ({
     id: typeof host.id === 'string' ? host.id : '',
@@ -71,8 +119,13 @@ function cloneRemoteHosts(hosts) {
     ip: typeof host.ip === 'string' ? host.ip : '',
     port: typeof host.port === 'number' ? host.port : 22,
     username: typeof host.username === 'string' ? host.username : '',
+    auth_type: normalizeRemoteAuthType(host.auth_type),
     password: typeof host.password === 'string' ? host.password : '',
     has_password: Boolean(host.has_password),
+    private_key_path: typeof host.private_key_path === 'string' ? host.private_key_path : '',
+    passphrase: typeof host.passphrase === 'string' ? host.passphrase : '',
+    has_passphrase: Boolean(host.has_passphrase),
+    clear_passphrase: Boolean(host.clear_passphrase),
     host_key_fingerprint: typeof host.host_key_fingerprint === 'string' && host.host_key_fingerprint
       ? host.host_key_fingerprint
       : null,
@@ -82,15 +135,23 @@ function cloneRemoteHosts(hosts) {
 }
 
 function remoteComparableState(hosts) {
-  return JSON.stringify((Array.isArray(hosts) ? hosts : []).map((host) => ({
-    id: host.id || '',
-    name: (host.name || '').trim(),
-    os: normalizeRemoteOs(host.os),
-    ip: (host.ip || '').trim(),
-    username: (host.username || '').trim(),
-    password: host.password || '',
-    reset_host_key: Boolean(host.reset_host_key),
-  })));
+  return JSON.stringify((Array.isArray(hosts) ? hosts : []).map((host) => {
+    const authType = normalizeRemoteAuthType(host.auth_type);
+    const isKey = authType === 'publickey';
+    return {
+      id: host.id || '',
+      name: (host.name || '').trim(),
+      os: normalizeRemoteOs(host.os),
+      ip: (host.ip || '').trim(),
+      username: (host.username || '').trim(),
+      auth_type: authType,
+      password: isKey ? '' : (host.password || ''),
+      private_key_path: isKey ? (host.private_key_path || '').trim() : '',
+      passphrase: isKey ? (host.passphrase || '') : '',
+      clear_passphrase: isKey ? Boolean(host.clear_passphrase) : false,
+      reset_host_key: Boolean(host.reset_host_key),
+    };
+  }));
 }
 
 function remoteDirty() {
@@ -222,14 +283,31 @@ function syncRemotePasswordRevealUi(revealed) {
   btn.classList.toggle('revealed', revealed);
 }
 
+function syncRemotePassphraseRevealUi(revealed) {
+  const input = document.getElementById('remote-host-passphrase');
+  const btn = document.getElementById('remote-host-passphrase-toggle');
+  if (!input || !btn) { return; }
+  input.type = revealed ? 'text' : 'password';
+  btn.setAttribute('aria-pressed', revealed ? 'true' : 'false');
+  btn.setAttribute('aria-label', revealed ? t('Hide passphrase') : t('Show passphrase'));
+  btn.classList.toggle('revealed', revealed);
+}
+
 function resetRemotePasswordReveal() {
   syncRemotePasswordRevealUi(false);
+  syncRemotePassphraseRevealUi(false);
 }
 
 function toggleRemotePasswordReveal() {
   const input = document.getElementById('remote-host-password');
   if (!input) { return; }
   syncRemotePasswordRevealUi(input.type !== 'text');
+}
+
+function toggleRemotePassphraseReveal() {
+  const input = document.getElementById('remote-host-passphrase');
+  if (!input) { return; }
+  syncRemotePassphraseRevealUi(input.type !== 'text');
 }
 
 function updateRemoteEditorFields() {
@@ -256,18 +334,50 @@ function updateRemoteEditorFields() {
   const ipInput = document.getElementById('remote-host-ip');
   const userInput = document.getElementById('remote-host-username');
   const pwInput = document.getElementById('remote-host-password');
+  const keyPathInput = document.getElementById('remote-host-key-path');
+  const passInput = document.getElementById('remote-host-passphrase');
   if (nameInput && nameInput.value !== host.name) { nameInput.value = host.name; }
   ensureRemoteOsSelect();
   if (remoteOsSelect) { remoteOsSelect.setValue(normalizeRemoteOs(host.os)); }
+  ensureRemoteAuthSelect();
+  const authType = normalizeRemoteAuthType(host.auth_type);
+  if (remoteAuthSelect) { remoteAuthSelect.setValue(authType); }
   if (ipInput && ipInput.value !== host.ip) { ipInput.value = host.ip; }
   if (userInput && userInput.value !== host.username) { userInput.value = host.username; }
   if (pwInput && pwInput.value !== host.password) { pwInput.value = host.password; }
+  if (keyPathInput && keyPathInput.value !== host.private_key_path) {
+    keyPathInput.value = host.private_key_path;
+  }
+  if (passInput && passInput.value !== host.passphrase) { passInput.value = host.passphrase; }
+
+  const isKeyAuth = authType === 'publickey';
+  const pwField = document.getElementById('remote-host-password-field');
+  const keyPathField = document.getElementById('remote-host-key-path-field');
+  const passField = document.getElementById('remote-host-passphrase-field');
+  if (pwField) { pwField.classList.toggle('hidden', isKeyAuth); }
+  if (keyPathField) { keyPathField.classList.toggle('hidden', !isKeyAuth); }
+  if (passField) { passField.classList.toggle('hidden', !isKeyAuth); }
 
   const ipChanged = isRemoteIpChanged(host);
   if (pwInput) {
     pwInput.placeholder = (host.has_password && !ipChanged)
       ? t('Leave empty to keep saved password')
       : t('Enter password');
+  }
+  if (passInput) {
+    if (host.clear_passphrase && !ipChanged) {
+      passInput.placeholder = t('Saved passphrase will be cleared on Save');
+    } else if (host.has_passphrase && !ipChanged) {
+      passInput.placeholder = t('Leave empty to keep saved passphrase');
+    } else {
+      passInput.placeholder = t('Leave empty if key has no passphrase');
+    }
+  }
+  const clearPassBtn = document.getElementById('remote-clear-passphrase-btn');
+  if (clearPassBtn) {
+    const showClear = isKeyAuth && Boolean(host.has_passphrase && !ipChanged);
+    clearPassBtn.classList.toggle('hidden', !showClear);
+    clearPassBtn.disabled = Boolean(host.clear_passphrase);
   }
 
   const keyRow = document.getElementById('remote-host-key-row');
@@ -289,11 +399,19 @@ function remoteHostIsDirty(host) {
   if (!host.id) { return true; }
   const saved = remoteSavedConfig.find((item) => item.id === host.id);
   if (!saved) { return true; }
+  const authType = normalizeRemoteAuthType(host.auth_type);
+  const authChanged = authType !== normalizeRemoteAuthType(saved.auth_type);
+  const credChanged = authType === 'publickey'
+    ? (host.private_key_path || '').trim() !== (saved.private_key_path || '').trim()
+      || Boolean(host.passphrase)
+      || Boolean(host.clear_passphrase)
+    : Boolean(host.password);
   return (host.name || '').trim() !== (saved.name || '').trim()
     || normalizeRemoteOs(host.os) !== normalizeRemoteOs(saved.os)
     || (host.ip || '').trim() !== (saved.ip || '').trim()
     || (host.username || '').trim() !== (saved.username || '').trim()
-    || Boolean(host.password)
+    || authChanged
+    || credChanged
     || Boolean(host.reset_host_key);
 }
 
@@ -329,17 +447,21 @@ function renderRemoteHostsList() {
     }
     item.appendChild(domEl('span', 'nav-slash', '◈'));
     item.appendChild(domEl('span', 'nav-name', remoteDisplayTarget(host)));
+    const tags = domEl('span', 'nav-tags');
     const osLabel = remoteOsLabel(host.os);
     if (osLabel) {
-      item.appendChild(domEl('span', 'tag', t(osLabel)));
+      tags.appendChild(domEl('span', 'tag', t(osLabel)));
     }
+    const isKeyAuth = normalizeRemoteAuthType(host.auth_type) === 'publickey';
+    tags.appendChild(domEl('span', 'tag', isKeyAuth ? t('SSH Key') : t('Password')));
     if (!isRemoteIpChanged(host)) {
       if (host.host_key_fingerprint && !host.reset_host_key) {
-        item.appendChild(domEl('span', 'tag', t('Host key trusted')));
+        tags.appendChild(domEl('span', 'tag', t('Host key trusted')));
       } else if (host.reset_host_key) {
-        item.appendChild(domEl('span', 'tag', t('Host key reset pending')));
+        tags.appendChild(domEl('span', 'tag', t('Host key reset pending')));
       }
     }
+    item.appendChild(tags);
     item.addEventListener('click', () => selectRemoteHost(idx));
     listEl.appendChild(item);
   });
@@ -358,11 +480,16 @@ function renderRemoteView() {
     if (btn) { btn.disabled = addDisabled; }
   }
   refreshRemoteOsSelect();
+  refreshRemoteAuthSelect();
   renderRemoteHostsList();
   updateRemoteEditorFields();
   syncRemotePasswordRevealUi(
     Boolean(document.getElementById('remote-host-password')
       && document.getElementById('remote-host-password').type === 'text')
+  );
+  syncRemotePassphraseRevealUi(
+    Boolean(document.getElementById('remote-host-passphrase')
+      && document.getElementById('remote-host-passphrase').type === 'text')
   );
 }
 
@@ -385,8 +512,13 @@ function addRemoteHost() {
     ip: '',
     port: 22,
     username: '',
+    auth_type: 'password',
     password: '',
     has_password: false,
+    private_key_path: '',
+    passphrase: '',
+    has_passphrase: false,
+    clear_passphrase: false,
     host_key_fingerprint: null,
     reset_host_key: false,
     saved_ip: '',
@@ -430,13 +562,31 @@ function syncRemoteEditorToDraft() {
   const ipInput = document.getElementById('remote-host-ip');
   const userInput = document.getElementById('remote-host-username');
   const pwInput = document.getElementById('remote-host-password');
+  const keyPathInput = document.getElementById('remote-host-key-path');
+  const passInput = document.getElementById('remote-host-passphrase');
   if (nameInput) { host.name = nameInput.value; }
   if (remoteOsSelect) { host.os = normalizeRemoteOs(remoteOsSelect.value()); }
+  if (remoteAuthSelect) { host.auth_type = normalizeRemoteAuthType(remoteAuthSelect.value()); }
   if (ipInput) { host.ip = ipInput.value; }
   if (userInput) { host.username = userInput.value; }
   if (pwInput) { host.password = pwInput.value; }
+  if (keyPathInput) { host.private_key_path = keyPathInput.value; }
+  if (passInput) {
+    host.passphrase = passInput.value;
+    if (host.passphrase) { host.clear_passphrase = false; }
+  }
   renderRemoteHostsList();
   updateRemoteEditorFields();
+  refreshActionBars();
+}
+
+function clearRemotePassphrase() {
+  if (remoteEditingIndex < 0 || remoteEditingIndex >= remoteDraft.length) { return; }
+  const host = remoteDraft[remoteEditingIndex];
+  if (!host.has_passphrase) { return; }
+  host.passphrase = '';
+  host.clear_passphrase = true;
+  renderRemoteView();
   refreshActionBars();
 }
 
@@ -523,7 +673,11 @@ function saveRemote() {
       os: normalizeRemoteOs(host.os) || null,
       ip: (host.ip || '').trim(),
       username: (host.username || '').trim(),
+      auth_type: normalizeRemoteAuthType(host.auth_type),
       password: host.password || '',
+      private_key_path: (host.private_key_path || '').trim(),
+      passphrase: host.passphrase || '',
+      clear_passphrase: Boolean(host.clear_passphrase),
       reset_host_key: Boolean(host.reset_host_key),
     })),
   };
@@ -564,11 +718,23 @@ function ensureRemoteEventsBound() {
   }
   const pwToggle = document.getElementById('remote-host-password-toggle');
   if (pwToggle) { pwToggle.addEventListener('click', toggleRemotePasswordReveal); }
+  const passToggle = document.getElementById('remote-host-passphrase-toggle');
+  if (passToggle) { passToggle.addEventListener('click', toggleRemotePassphraseReveal); }
+  const clearPassBtn = document.getElementById('remote-clear-passphrase-btn');
+  if (clearPassBtn) { clearPassBtn.addEventListener('click', clearRemotePassphrase); }
   const resetKeyBtn = document.getElementById('remote-reset-host-key-btn');
   if (resetKeyBtn) { resetKeyBtn.addEventListener('click', resetRemoteHostKey); }
 
   ensureRemoteOsSelect();
-  for (const id of ['remote-host-name', 'remote-host-ip', 'remote-host-username', 'remote-host-password']) {
+  ensureRemoteAuthSelect();
+  for (const id of [
+    'remote-host-name',
+    'remote-host-ip',
+    'remote-host-username',
+    'remote-host-password',
+    'remote-host-key-path',
+    'remote-host-passphrase',
+  ]) {
     const el = document.getElementById(id);
     if (el) { el.addEventListener('input', syncRemoteEditorToDraft); }
   }

@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use crate::config::remote::{DEFAULT_SSH_PORT, RemoteOs, RemoteSettings};
+use crate::config::remote::{DEFAULT_SSH_PORT, RemoteAuthType, RemoteOs, RemoteSettings};
 use crate::tiling::PaneId;
 
 use super::TextInput;
@@ -21,6 +21,8 @@ pub struct RemoteHostRow {
     pub port: u16,
     /// SSH 用户名（用于搜索过滤）。
     pub username: String,
+    /// SSH 认证方式（用于次行标注与搜索过滤）。
+    pub auth_type: RemoteAuthType,
     /// 当前目标窗格是否已连接到该主机。
     pub connected: bool,
 }
@@ -86,6 +88,7 @@ impl RemoteConnectDialog {
                     ip: host.ip.clone(),
                     port,
                     username: host.username.clone(),
+                    auth_type: host.auth_type,
                     connected: connected_host_id == Some(host.id.as_str()),
                 }
             })
@@ -119,7 +122,7 @@ impl RemoteConnectDialog {
         true
     }
 
-    /// 按搜索词大小写不敏感子串过滤主机（匹配 `display_target`、`username@ip`、`ip`、`username`、OS 与端口）。
+    /// 按搜索词大小写不敏感子串过滤主机（匹配 `display_target`、`username@ip`、`ip`、`username`、OS、认证方式与端口）。
     pub fn filtered_indices(&self) -> Vec<usize> {
         let needle = self.query.text().trim().to_lowercase();
         if needle.is_empty() {
@@ -134,9 +137,12 @@ impl RemoteConnectDialog {
                 let os_matched = row.os.is_some_and(|os| {
                     os.label().to_lowercase().contains(&needle) || os.as_str().contains(&needle)
                 });
+                let auth_matched = row.auth_type.short_label().contains(&needle)
+                    || row.auth_type.as_str().contains(&needle);
                 let matched = row.display_target.to_lowercase().contains(&needle)
                     || user_at_ip.contains(&needle)
                     || os_matched
+                    || auth_matched
                     || port_str.contains(&needle);
                 matched.then_some(idx)
             })

@@ -20,12 +20,28 @@ fn temp_config_path(label: &str) -> PathBuf {
 fn sample_host(id: &str, ip: &str, username: &str, password: &str) -> RemoteHostConfig {
     RemoteHostConfig {
         id: id.into(),
-        name: String::new(),
-        os: None,
         ip: ip.into(),
         username: username.into(),
         password: password.into(),
-        host_key_fingerprint: None,
+        ..Default::default()
+    }
+}
+
+fn sample_key_host(
+    id: &str,
+    ip: &str,
+    username: &str,
+    private_key_path: &str,
+    passphrase: &str,
+) -> RemoteHostConfig {
+    RemoteHostConfig {
+        id: id.into(),
+        ip: ip.into(),
+        username: username.into(),
+        auth_type: RemoteAuthType::Publickey,
+        private_key_path: private_key_path.into(),
+        passphrase: passphrase.into(),
+        ..Default::default()
     }
 }
 
@@ -294,4 +310,132 @@ fn remote_os_deserializes_case_insensitively_and_empty_string_as_none() {
     let bad_json =
         r#"{"hosts":[{"id":"h1","os":"Plan9","ip":"10.0.0.1","username":"root","password":"pw"}]}"#;
     assert!(serde_json::from_str::<RemoteSettings>(bad_json).is_err());
+}
+
+#[test]
+fn legacy_json_without_auth_type_defaults_to_password() {
+    let json = r#"{
+        "hosts": [
+            {"id": "legacy-1", "ip": "10.0.0.1", "username": "root", "password": "pw"}
+        ]
+    }"#;
+    let parsed: RemoteSettings = serde_json::from_str(json).expect("legacy json");
+    assert_eq!(parsed.hosts.len(), 1);
+    assert_eq!(parsed.hosts[0].auth_type, RemoteAuthType::Password);
+    assert!(parsed.hosts[0].private_key_path.is_empty());
+    assert!(parsed.hosts[0].passphrase.is_empty());
+    validate_remote_settings(&parsed).expect("legacy host valid");
+}
+
+#[test]
+fn publickey_auth_validation_roundtrip_and_debug_redaction() {
+    let valid = RemoteSettings {
+        hosts: vec![
+            sample_key_host("k1", "10.0.0.1", "ubuntu", "~/.ssh/id_ed25519", ""),
+            sample_key_host(
+                "k2",
+                "10.0.0.2:2222",
+                "admin",
+                "/etc/ssh/custom_key",
+                "my-passphrase ",
+            ),
+            sample_key_host(
+                "k3",
+                "10.0.0.3",
+                "winuser",
+                r"C:\Users\winuser\.ssh\id_ed25519",
+                "",
+            ),
+        ],
+    };
+    validate_remote_settings(&valid).expect("valid publickey hosts");
+
+    let rendered = format!("{:?}", valid.hosts[1]);
+    assert!(
+        !rendered.contains("my-passphrase"),
+        "passphrase leaked in Debug output: {rendered}"
+    );
+    assert!(rendered.contains("/etc/ssh/custom_key"));
+    assert!(rendered.contains("[REDACTED]"));
+
+    let path = temp_config_path("publickey-roundtrip");
+    save_remote_to(&path, &valid).expect("save publickey hosts");
+    let loaded = load_remote_or_default(&path).expect("reload publickey hosts");
+    assert_eq!(loaded, valid);
+    let _ = std::fs::remove_dir_all(path.parent().and_then(|p| p.parent()).expect("root"));
+
+    for bad_path in [
+        "",
+        "   ",
+        "~",
+        "~/",
+        "~\\   ",
+        "~/.ssh/",
+        "~/.",
+        "~/..",
+        "~/ id_ed25519",
+        "/",
+        "C:\\",
+        "C:/",
+        "/etc/ssh/",
+        "\\\\",
+        "\\\\server\\share",
+        "id_ed25519",
+        ".ssh/id_ed25519",
+        "/tmp/key\nnext",
+        "/tmp/key\0null",
+    ] {
+        let bad = RemoteSettings {
+            hosts: vec![sample_key_host("bad-k", "10.0.0.9", "root", bad_path, "")],
+        };
+        assert!(
+            validate_remote_settings(&bad).is_err(),
+            "expected error for private_key_path {bad_path:?}"
+        );
+    }
+
+    // 互斥字段校验：手工编辑 remote.json 残留互斥凭据必须被拒收。
+    let mut mixed_pw = sample_host("mix-1", "10.0.0.11", "root", "pw");
+    mixed_pw.private_key_path = "~/.ssh/id_ed25519".into();
+    assert!(
+        validate_remote_settings(&RemoteSettings {
+            hosts: vec![mixed_pw],
+        })
+        .is_err()
+    );
+    let mut mixed_key = sample_key_host("mix-2", "10.0.0.12", "root", "~/.ssh/id_ed25519", "");
+    mixed_key.password = "stale-pw".into();
+    assert!(
+        validate_remote_settings(&RemoteSettings {
+            hosts: vec![mixed_key],
+        })
+        .is_err()
+    );
+
+    let bad_passphrase = RemoteSettings {
+        hosts: vec![sample_key_host(
+            "bad-p",
+            "10.0.0.10",
+            "root",
+            "~/.ssh/id_ed25519",
+            "line1\nline2",
+        )],
+    };
+    assert!(validate_remote_settings(&bad_passphrase).is_err());
+
+    let bad_auth_json =
+        r#"{"hosts":[{"id":"h1","ip":"10.0.0.1","username":"root","auth_type":"kerberos"}]}"#;
+    assert!(serde_json::from_str::<RemoteSettings>(bad_auth_json).is_err());
+}
+
+#[test]
+fn expand_private_key_path_handles_absolute_and_tilde() {
+    let abs = expand_private_key_path(" /tmp/id_ed25519 ").expect("abs path");
+    assert_eq!(abs, PathBuf::from("/tmp/id_ed25519"));
+    if let Some(home) = crate::platform::home_dir() {
+        let expanded = expand_private_key_path("~/.ssh/id_ed25519").expect("tilde path");
+        assert_eq!(expanded, home.join(".ssh/id_ed25519"));
+        let win_tilde = expand_private_key_path(r"~\.ssh\id_ed25519").expect("win tilde path");
+        assert_eq!(win_tilde, home.join(".ssh/id_ed25519"));
+    }
 }

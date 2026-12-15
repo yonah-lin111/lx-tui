@@ -1056,6 +1056,7 @@ fn pane_remote_disconnected_and_history_remote_availability() {
             username: "deploy".into(),
             password: "secret".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     assert!(panel.refresh_remote_availability(&settings));

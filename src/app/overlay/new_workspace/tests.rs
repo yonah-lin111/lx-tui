@@ -15,6 +15,7 @@ fn sample_settings() -> RemoteSettings {
                 username: "root".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
             RemoteHostConfig {
                 id: "h2".into(),
@@ -24,6 +25,7 @@ fn sample_settings() -> RemoteSettings {
                 username: "deploy".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
         ],
     }

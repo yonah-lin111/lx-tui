@@ -339,3 +339,172 @@ async fn put_remote_missing_hosts_field_returns_400_without_wiping_existing() {
     service.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn remote_api_publickey_auth_redaction_switch_clear_passphrase_and_ip_change() {
+    let (service, _rx, dir) = start("remote-publickey").await;
+    let port = service.port();
+    let token = service.token().to_string();
+    let remote_path = dir.join("root").join("config").join("remote.json");
+
+    // 1. 新增 publickey 主机（带 passphrase）：GET 脱敏不返回明文 passphrase，落盘 0600 包含完整凭据。
+    let created = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"name":"prod-key","os":"linux","ip":"10.0.1.20","username":"ubuntu","auth_type":"publickey","private_key_path":"~/.ssh/id_ed25519","passphrase":"my-key-secret"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&created), 200, "{created}");
+    assert!(
+        !body(&created).contains("my-key-secret"),
+        "passphrase leaked in PUT response: {created}"
+    );
+    let created_json: serde_json::Value = serde_json::from_str(body(&created)).expect("json");
+    assert_eq!(created_json["hosts"][0]["id"], "remote-1");
+    assert_eq!(created_json["hosts"][0]["auth_type"], "publickey");
+    assert_eq!(created_json["hosts"][0]["has_password"], false);
+    assert_eq!(
+        created_json["hosts"][0]["private_key_path"],
+        "~/.ssh/id_ed25519"
+    );
+    assert_eq!(created_json["hosts"][0]["has_passphrase"], true);
+
+    // 2. 同址更新且 passphrase 留空：继承原 passphrase；写入 TOFU 指纹后仍保留。
+    let addr = crate::config::remote::parse_remote_ip("10.0.1.20").expect("addr");
+    crate::config::remote::save_learned_host_key_at(
+        &remote_path,
+        "remote-1",
+        addr,
+        "SHA256:keyfp123",
+    )
+    .expect("save tofu");
+    let kept = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"remote-1","name":"prod-key-renamed","os":"linux","ip":"10.0.1.20","username":"ubuntu","auth_type":"publickey","private_key_path":"~/.ssh/id_ed25519"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&kept), 200, "{kept}");
+    let kept_json: serde_json::Value = serde_json::from_str(body(&kept)).expect("json");
+    assert_eq!(kept_json["hosts"][0]["has_passphrase"], true);
+    assert_eq!(
+        kept_json["hosts"][0]["host_key_fingerprint"].as_str(),
+        Some("SHA256:keyfp123")
+    );
+    let on_disk = crate::config::remote::load_remote_or_default(&remote_path).expect("reload");
+    assert_eq!(on_disk.hosts[0].passphrase, "my-key-secret");
+    assert!(on_disk.hosts[0].password.is_empty());
+
+    // 3. 显式 clear_passphrase: true 清空已保存口令。
+    let cleared = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"remote-1","name":"prod-key-renamed","os":"linux","ip":"10.0.1.20","username":"ubuntu","auth_type":"publickey","private_key_path":"~/.ssh/id_ed25519","clear_passphrase":true}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&cleared), 200, "{cleared}");
+    let cleared_json: serde_json::Value = serde_json::from_str(body(&cleared)).expect("json");
+    assert_eq!(cleared_json["hosts"][0]["has_passphrase"], false);
+
+    // 4. 重新设置 passphrase 后修改 IP：保留 private_key_path，强制清空 passphrase 与 TOFU 指纹。
+    let rearmed = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"remote-1","name":"prod-key-renamed","os":"linux","ip":"10.0.1.20","username":"ubuntu","auth_type":"publickey","private_key_path":"~/.ssh/id_ed25519","passphrase":"second-secret"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&rearmed), 200, "{rearmed}");
+
+    let moved_ip = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"remote-1","name":"prod-key-renamed","os":"linux","ip":"10.0.1.21","username":"ubuntu","auth_type":"publickey","private_key_path":"~/.ssh/id_ed25519"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&moved_ip), 200, "{moved_ip}");
+    let moved_json: serde_json::Value = serde_json::from_str(body(&moved_ip)).expect("json");
+    assert_eq!(
+        moved_json["hosts"][0]["private_key_path"],
+        "~/.ssh/id_ed25519"
+    );
+    assert_eq!(moved_json["hosts"][0]["has_passphrase"], false);
+    assert!(moved_json["hosts"][0]["host_key_fingerprint"].is_null());
+
+    // 5. 切回 password 模式：不给密码应 400；给密码应成功并清空 private_key_path 与 passphrase。
+    let switch_no_pw = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"remote-1","ip":"10.0.1.21","username":"ubuntu","auth_type":"password"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&switch_no_pw), 400, "{switch_no_pw}");
+
+    let switch_pw = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"remote-1","ip":"10.0.1.21","username":"ubuntu","auth_type":"password","password":"pw-secret"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&switch_pw), 200, "{switch_pw}");
+    let switch_json: serde_json::Value = serde_json::from_str(body(&switch_pw)).expect("json");
+    assert_eq!(switch_json["hosts"][0]["auth_type"], "password");
+    assert_eq!(switch_json["hosts"][0]["has_password"], true);
+    assert!(switch_json["hosts"][0].get("private_key_path").is_none());
+    assert_eq!(switch_json["hosts"][0]["has_passphrase"], false);
+
+    // 6. 非法 auth_type 与相对私钥路径均返回 400。
+    let bad_auth = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"remote-1","ip":"10.0.1.21","username":"ubuntu","auth_type":"gssapi"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&bad_auth), 400, "{bad_auth}");
+
+    let bad_path = request(
+        port,
+        &write(
+            "PUT",
+            &format!("/api/remote?token={token}"),
+            r#"{"hosts":[{"id":"remote-1","ip":"10.0.1.21","username":"ubuntu","auth_type":"publickey","private_key_path":"id_ed25519"}]}"#,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status(&bad_path), 400, "{bad_path}");
+
+    service.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}

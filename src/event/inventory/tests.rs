@@ -524,6 +524,7 @@ fn drain_settings_events_applies_openclaw_changed() {
             username: "ubuntu".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     tx.send(SettingsEvent::RemoteChanged(Box::new(next_remote.clone())))

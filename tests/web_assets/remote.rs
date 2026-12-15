@@ -5,7 +5,7 @@ use std::process::Command;
 use super::{assets_dir, node_available, read, view_markup};
 
 #[test]
-fn remote_view_dom_ids_strict_three_inputs_and_no_external_urls() {
+fn remote_view_dom_ids_inputs_and_no_external_urls() {
     let html = read("web.html");
     let js = read("settings_remote.js");
     let settings_js = read("settings.js");
@@ -30,8 +30,16 @@ fn remote_view_dom_ids_strict_three_inputs_and_no_external_urls() {
         "remote-host-os-select",
         "remote-host-ip",
         "remote-host-username",
+        "remote-host-auth-select",
+        "remote-host-password-field",
         "remote-host-password",
         "remote-host-password-toggle",
+        "remote-host-key-path-field",
+        "remote-host-key-path",
+        "remote-host-passphrase-field",
+        "remote-host-passphrase",
+        "remote-host-passphrase-toggle",
+        "remote-clear-passphrase-btn",
         "remote-host-key-row",
         "remote-host-key-fp",
         "remote-reset-host-key-btn",
@@ -43,11 +51,11 @@ fn remote_view_dom_ids_strict_three_inputs_and_no_external_urls() {
         );
     }
 
-    // 严格核对：编辑表单内保留 Name、IP、Username、Password 四个 <input> 控件与一个 OS 下拉宿主。
+    // 严格核对：编辑表单内保留 Name、IP、Username、Password、Private Key Path、Key Passphrase 六个 <input> 控件。
     assert_eq!(
         view.matches("<input ").count(),
-        4,
-        "view-remote must have 4 input fields (Name, IP, Username, Password)"
+        6,
+        "view-remote must have 6 input fields (Name, IP, Username, Password, Private Key Path, Key Passphrase)"
     );
     assert!(
         !js.contains(".innerHTML"),
@@ -82,7 +90,7 @@ function makeEl(id) {{
   return {{
     id,
     value: '',
-    type: id === 'remote-host-password' ? 'password' : 'text',
+    type: (id === 'remote-host-password' || id === 'remote-host-passphrase') ? 'password' : 'text',
     placeholder: '',
     textContent: '',
     disabled: false,
@@ -108,8 +116,12 @@ for (const id of [
   'actions-remote', 'remote-status', 'remote-hosts-summary', 'remote-add-host-btn',
   'remote-empty-add-btn', 'remote-hosts-list', 'remote-editor-empty', 'remote-host-editor',
   'remote-editor-title', 'remote-editor-close-btn', 'remote-editor-delete-btn',
-  'remote-host-name', 'remote-host-os-select',
-  'remote-host-ip', 'remote-host-username', 'remote-host-password', 'remote-host-password-toggle',
+  'remote-host-name', 'remote-host-os-select', 'remote-host-auth-select',
+  'remote-host-ip', 'remote-host-username',
+  'remote-host-password-field', 'remote-host-password', 'remote-host-password-toggle',
+  'remote-host-key-path-field', 'remote-host-key-path',
+  'remote-host-passphrase-field', 'remote-host-passphrase', 'remote-host-passphrase-toggle',
+  'remote-clear-passphrase-btn',
   'remote-host-key-row', 'remote-host-key-fp', 'remote-reset-host-key-btn', 'remote-reload-btn'
 ]) {{
   els[id] = makeEl(id);
@@ -145,6 +157,7 @@ const ctx = {{
     return {{
       value: () => current,
       setValue: (v) => {{ current = String(v || ''); }},
+      triggerChange: (v) => {{ current = String(v || ''); if (opts.onChange) opts.onChange(current); }},
       setOptions: (_o, v) => {{ if (v !== undefined) current = String(v || ''); }},
       setAriaLabel: () => {{}},
     }};
@@ -190,7 +203,12 @@ const ctx = {{
           ip: h.ip,
           port: 22,
           username: h.username,
-          has_password: true,
+          auth_type: h.auth_type || 'password',
+          has_password: (h.auth_type || 'password') === 'password',
+          private_key_path: h.auth_type === 'publickey' ? (h.private_key_path || '') : '',
+          has_passphrase: h.auth_type === 'publickey'
+            ? (Boolean(h.passphrase) || (!h.clear_passphrase && h.id === 'remote-key'))
+            : false,
           host_key_fingerprint: h.reset_host_key ? undefined : 'SHA256:fp1'
         }}))
       }});
@@ -245,21 +263,27 @@ vm.runInContext(fs.readFileSync(dir + '/settings_remote.js', 'utf8'), ctx);
   assert.strictEqual(els['remote-host-password'].placeholder, 'Leave empty to keep saved password');
   assert.strictEqual(els['remote-host-key-row'].classList.contains('hidden'), false);
 
+  const tagsOf = (item) => {{
+    const box = item.children.find((c) => c.className === 'nav-tags');
+    return box ? box.children : [];
+  }};
+
   // 改为等价的 :22 写法：不算 IP 变更，保留密码占位、指纹行与列表标签。
   els['remote-host-ip'].value = '192.168.1.20:22';
   ctx.syncRemoteEditorToDraft();
   assert.strictEqual(els['remote-host-password'].placeholder, 'Leave empty to keep saved password');
   assert.strictEqual(els['remote-host-key-row'].classList.contains('hidden'), false);
   const sameAddrItem = els['remote-hosts-list'].children.find((c) => c.className && c.className.includes('nav-item'));
-  assert.ok(sameAddrItem.children.some((c) => c.textContent === 'Host key trusted'));
+  assert.ok(tagsOf(sameAddrItem).some((c) => c.textContent === 'Host key trusted'));
 
-  // 改为不同端口 :2222：视作 IP 变更，要求新密码并隐藏指纹行与列表标签。
+  // 改为不同端口 :2222：视作 IP 变更，要求新密码并隐藏指纹行与指纹标签（认证方式标签保留）。
   els['remote-host-ip'].value = '192.168.1.20:2222';
   ctx.syncRemoteEditorToDraft();
   assert.strictEqual(els['remote-host-password'].placeholder, 'Enter password');
   assert.strictEqual(els['remote-host-key-row'].classList.contains('hidden'), true);
   const changedAddrItem = els['remote-hosts-list'].children.find((c) => c.className && c.className.includes('nav-item'));
-  assert.strictEqual(changedAddrItem.children.some((c) => c.className === 'tag'), false);
+  assert.strictEqual(tagsOf(changedAddrItem).some((c) => c.textContent === 'Host key trusted'), false);
+  assert.ok(tagsOf(changedAddrItem).some((c) => c.className === 'tag' && c.textContent === 'Password'));
 
   // 恢复原 IP 并标记重置主机指纹。
   els['remote-host-ip'].value = '192.168.1.20';
@@ -303,7 +327,7 @@ vm.runInContext(fs.readFileSync(dir + '/settings_remote.js', 'utf8'), ctx);
   const namedItem = els['remote-hosts-list'].children.filter((c) => c.className && c.className.includes('nav-item'))[1];
   assert.ok(namedItem.children.some((c) => c.className === 'nav-name' && c.textContent === 'win-box'));
   assert.ok(!namedItem.children.some((c) => c.className === 'nav-name' && c.textContent.includes('@')));
-  assert.ok(namedItem.children.some((c) => c.className === 'tag' && c.textContent === 'Windows'));
+  assert.ok(tagsOf(namedItem).some((c) => c.className === 'tag' && c.textContent === 'Windows'));
   await ctx.saveRemote();
   assert.strictEqual(lastPut.hosts[1].name, 'win-box');
   assert.strictEqual(lastPut.hosts[1].os, 'windows');
@@ -323,6 +347,56 @@ vm.runInContext(fs.readFileSync(dir + '/settings_remote.js', 'utf8'), ctx);
   await ctx.loadRemote(true);
   assert.strictEqual(vm.runInContext('remoteEditingIndex', ctx), -1, 'editing index clears when edited host removed');
 
+  // 新增 SSH Key 主机：验证认证下拉显隐切换、列表 SSH Key 标签、保存与清除口令流程。
+  ctx.addRemoteHost();
+  vm.runInContext("remoteAuthSelect.setValue('publickey')", ctx);
+  els['remote-host-name'].value = 'key-box';
+  els['remote-host-ip'].value = '10.0.0.12';
+  els['remote-host-username'].value = 'ubuntu';
+  els['remote-host-key-path'].value = '~/.ssh/id_ed25519';
+  els['remote-host-passphrase'].value = 'secret-pass';
+  ctx.syncRemoteEditorToDraft();
+  assert.strictEqual(els['remote-host-password-field'].classList.contains('hidden'), true);
+  assert.strictEqual(els['remote-host-key-path-field'].classList.contains('hidden'), false);
+  assert.strictEqual(els['remote-host-passphrase-field'].classList.contains('hidden'), false);
+  const keyItem = els['remote-hosts-list'].children.filter((c) => c.className && c.className.includes('nav-item'))[1];
+  assert.ok(tagsOf(keyItem).some((c) => c.className === 'tag' && c.textContent === 'SSH Key'));
+  ctx.toggleRemotePassphraseReveal();
+  assert.strictEqual(els['remote-host-passphrase'].type, 'text');
+  await ctx.saveRemote();
+  assert.strictEqual(els['remote-host-passphrase'].type, 'password', 'save resets passphrase reveal');
+  assert.strictEqual(lastPut.hosts[1].auth_type, 'publickey');
+  assert.strictEqual(lastPut.hosts[1].private_key_path, '~/.ssh/id_ed25519');
+  assert.strictEqual(lastPut.hosts[1].passphrase, 'secret-pass');
+  assert.strictEqual(els['remote-clear-passphrase-btn'].classList.contains('hidden'), false);
+
+  // 边界 1：切换 auth_type 输入无关密码再切回 publickey，不误报脏态。
+  vm.runInContext("remoteAuthSelect.triggerChange('password')", ctx);
+  els['remote-host-password'].value = 'temp-pw';
+  ctx.syncRemoteEditorToDraft();
+  assert.strictEqual(ctx.remoteDirty(), true);
+  vm.runInContext("remoteAuthSelect.triggerChange('publickey')", ctx);
+  assert.strictEqual(ctx.remoteDirty(), false, 'switching back to publickey ignores hidden password draft');
+
+  // 边界 2：标记 clear_passphrase 后改 IP，清除按钮隐藏且 placeholder 不再显示待清除提示；切走 auth_type 复位 clear_passphrase。
+  ctx.clearRemotePassphrase();
+  assert.strictEqual(ctx.remoteDirty(), true);
+  assert.strictEqual(els['remote-clear-passphrase-btn'].disabled, true);
+  assert.strictEqual(els['remote-host-passphrase'].placeholder, 'Saved passphrase will be cleared on Save');
+  els['remote-host-ip'].value = '10.0.0.99';
+  ctx.syncRemoteEditorToDraft();
+  assert.strictEqual(els['remote-clear-passphrase-btn'].classList.contains('hidden'), true);
+  assert.strictEqual(els['remote-host-passphrase'].placeholder, 'Leave empty if key has no passphrase');
+  els['remote-host-ip'].value = '10.0.0.12';
+  ctx.syncRemoteEditorToDraft();
+  vm.runInContext("remoteAuthSelect.triggerChange('password')", ctx);
+  vm.runInContext("remoteAuthSelect.triggerChange('publickey')", ctx);
+  assert.strictEqual(els['remote-clear-passphrase-btn'].disabled, false, 'auth switch resets clear_passphrase');
+
+  ctx.clearRemotePassphrase();
+  await ctx.saveRemote();
+  assert.strictEqual(lastPut.hosts[1].clear_passphrase, true);
+
   // 新增主机并 Reset 回滚。
   ctx.addRemoteHost();
   els['remote-host-ip'].value = '10.0.0.9';
@@ -332,7 +406,7 @@ vm.runInContext(fs.readFileSync(dir + '/settings_remote.js', 'utf8'), ctx);
   assert.strictEqual(ctx.remoteDirty(), true);
   ctx.resetRemote();
   assert.strictEqual(ctx.remoteDirty(), false);
-  assert.strictEqual(vm.runInContext('remoteDraft.length', ctx), 1);
+  assert.strictEqual(vm.runInContext('remoteDraft.length', ctx), 2);
 }})().catch((err) => {{
   console.error(err);
   process.exit(1);

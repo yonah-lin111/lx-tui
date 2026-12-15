@@ -333,7 +333,7 @@ fn start_remote_connect(
     let target = RemoteConnectTarget {
         addr,
         username: host.username.clone(),
-        password: host.password.clone(),
+        auth: crate::remote::RemoteAuth::from_host(&host),
         expected_fingerprint: host.host_key_fingerprint.clone(),
         os: host.os,
         cols,

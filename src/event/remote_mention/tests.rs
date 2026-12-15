@@ -92,6 +92,7 @@ async fn pump_mention_scan_without_live_session_fails_gracefully_and_dispatch_ap
             username: "Lenovo".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     let remote_ws = Workspace::single_remote(

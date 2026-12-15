@@ -886,6 +886,7 @@ fn delete_missing_never_deletes_valid_remote_and_deletes_orphan_remote() {
             username: "root".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     let alive_remote = WorkspaceHistoryEntry {
@@ -951,6 +952,7 @@ fn delete_missing_skips_remote_entry_restored_in_config_before_confirm() {
             username: "root".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     state.effects.clear();

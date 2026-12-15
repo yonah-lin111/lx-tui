@@ -886,6 +886,7 @@ fn remote_workspace_todo_scope_follows_persists_and_formats_orphan_label() {
                 username: "root".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
             RemoteHostConfig {
                 id: "h2".into(),
@@ -895,6 +896,7 @@ fn remote_workspace_todo_scope_follows_persists_and_formats_orphan_label() {
                 username: "deploy".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             },
         ],
     };

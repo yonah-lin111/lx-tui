@@ -27,7 +27,7 @@ async fn windows_remote_powershell_cd_osc_cwd_and_multiplexed_scan_live() {
     let target = RemoteConnectTarget {
         addr,
         username: host.username.clone(),
-        password: host.password.clone(),
+        auth: lx_tui::remote::RemoteAuth::from_host(&host),
         expected_fingerprint: host.host_key_fingerprint.clone(),
         os: host.os,
         cols: 120,
@@ -153,6 +153,92 @@ async fn windows_remote_powershell_cd_osc_cwd_and_multiplexed_scan_live() {
         .expect("scan home");
     println!(
         "home scan: root={}, entries={}",
+        home_scan.resolved_root,
+        home_scan.entries.len()
+    );
+    assert!(home_scan.resolved_root.starts_with("C:/Users/"));
+    assert!(!home_scan.entries.is_empty());
+
+    session.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "requires reachable publickey Windows host in ~/.lx-t-dev/config/remote.json"]
+async fn windows_remote_publickey_auth_live() {
+    use lx_tui::config::remote::{RemoteAuthType, save_learned_host_key_at};
+
+    let home = std::env::var_os("HOME").expect("HOME");
+    let config_path = PathBuf::from(home).join(".lx-t-dev/config/remote.json");
+    let settings = load_remote_or_default(&config_path).expect("load remote.json");
+    let host = settings
+        .hosts
+        .into_iter()
+        .find(|h| h.os == Some(RemoteOs::Windows) && h.auth_type == RemoteAuthType::Publickey)
+        .expect("publickey windows host in remote.json");
+    let addr = host.parsed_addr().expect("valid addr");
+
+    let (tx, mut rx) = mpsc::unbounded_channel::<PtyEvent>();
+    let target = RemoteConnectTarget {
+        addr,
+        username: host.username.clone(),
+        auth: lx_tui::remote::RemoteAuth::from_host(&host),
+        expected_fingerprint: host.host_key_fingerprint.clone(),
+        os: host.os,
+        cols: 120,
+        rows: 30,
+    };
+
+    let outcome = connect_ssh(target, 2, move |ev| {
+        let _ = tx.send(ev);
+    })
+    .await
+    .expect("publickey connect_ssh succeeds");
+    if let Some(fp) = outcome.learned_fingerprint.as_deref() {
+        println!("learned TOFU fingerprint = {fp}");
+        save_learned_host_key_at(&config_path, &host.id, addr, fp)
+            .expect("persist learned TOFU fingerprint");
+    }
+
+    let mut session = outcome.session;
+    assert!(
+        matches!(
+            session.windows_shell(),
+            Some(WindowsShellKind::Pwsh | WindowsShellKind::WindowsPowerShell)
+        ),
+        "expected PowerShell upgrade, got {:?}",
+        session.windows_shell()
+    );
+    session.start();
+
+    let mut term = Terminal::new(120, 30);
+    let initial_cwd = tokio::time::timeout(Duration::from_secs(8), async {
+        while let Some(ev) = rx.recv().await {
+            if let PtyEvent::Output(bytes) = ev {
+                let responses = term.feed(&bytes);
+                if !responses.is_empty() {
+                    let _ = session.write(&responses);
+                }
+                if let Some(cwd) = term.osc_cwd() {
+                    return cwd.to_string();
+                }
+            }
+        }
+        panic!("PTY exited before initial OSC cwd");
+    })
+    .await
+    .expect("initial OSC cwd timeout");
+    println!("publickey initial remote_cwd = {initial_cwd}");
+    assert!(
+        initial_cwd.starts_with("C:/Users/"),
+        "unexpected initial cwd: {initial_cwd}"
+    );
+
+    let handle = session.exec_handle().expect("live exec handle");
+    let home_scan = scan_remote_dir(&handle, host.os, session.windows_shell(), None, "", 2)
+        .await
+        .expect("scan home over publickey session");
+    println!(
+        "publickey home scan: root={}, entries={}",
         home_scan.resolved_root,
         home_scan.entries.len()
     );

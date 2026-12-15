@@ -1,5 +1,5 @@
-//! 远程终端连接配置（`config/remote.json`）：仅支持 IP（含可选端口，默认 22）、用户名与密码，
-//! 以及 TOFU 首次连接自动学习的 SSH 主机公钥 SHA-256 指纹。
+//! 远程终端连接配置（`config/remote.json`）：支持 IP（含可选端口，默认 22）、用户名、
+//! 密码或本机 SSH 私钥路径（含可选口令）认证，以及 TOFU 首次连接自动学习的 SSH 主机公钥 SHA-256 指纹。
 
 use std::collections::HashSet;
 use std::fmt;
@@ -17,14 +17,67 @@ pub const DEFAULT_SSH_PORT: u16 = 22;
 /// 用户名最大字符数。
 pub const REMOTE_USERNAME_MAX_CHARS: usize = 128;
 
-/// 密码最大字符数。
+/// 密码与私钥口令最大字符数。
 pub const REMOTE_PASSWORD_MAX_CHARS: usize = 1024;
+
+/// 私钥文件路径最大字符数。
+pub const REMOTE_PRIVATE_KEY_PATH_MAX_CHARS: usize = 1024;
 
 /// 主机 ID 最大字符数。
 pub const REMOTE_ID_MAX_CHARS: usize = 64;
 
 /// 自定义名称最大字符数。
 pub const REMOTE_NAME_MAX_CHARS: usize = 128;
+
+/// 远程主机 SSH 认证方式（默认 `Password`，兼容存量配置）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteAuthType {
+    #[default]
+    Password,
+    Publickey,
+}
+
+impl RemoteAuthType {
+    /// 大小写不敏感解析认证方式（支持 `password` / `publickey` / `key`）。
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "password" => Some(Self::Password),
+            "publickey" | "key" => Some(Self::Publickey),
+            _ => None,
+        }
+    }
+
+    /// 序列化与 API 使用的标准小写值。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Publickey => "publickey",
+        }
+    }
+
+    /// TUI 弹窗次行展示标签。
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Publickey => "key",
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for RemoteAuthType {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "unsupported auth_type {raw:?} (expected password or publickey)"
+            ))
+        })
+    }
+}
 
 /// 远程主机操作系统类型（可选）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -123,8 +176,8 @@ impl ParsedRemoteAddr {
     }
 }
 
-/// 单条远程主机配置（支持自定义名称、操作系统、IP、用户名、密码及 TOFU 指纹）。
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// 单条远程主机配置（支持自定义名称、操作系统、IP、用户名、密码/SSH 私钥认证及 TOFU 指纹）。
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteHostConfig {
     /// 稳定唯一标识（内部引用键，如 `remote-1`）。
     pub id: String,
@@ -142,14 +195,24 @@ pub struct RemoteHostConfig {
     pub ip: String,
     /// SSH 登录用户名。
     pub username: String,
-    /// SSH 登录密码（0600 落盘；Debug 与 GET API 严禁透出明文）。
+    /// SSH 认证方式（缺省按 `password` 兼容旧版配置）。
+    #[serde(default)]
+    pub auth_type: RemoteAuthType,
+    /// SSH 登录密码（`password` 模式必填；0600 落盘，Debug 与 GET API 严禁透出明文）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub password: String,
+    /// 本机 SSH 私钥文件路径（`publickey` 模式必填，支持 `~/` 与 `~\` 展开）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub private_key_path: String,
+    /// 加密私钥的可选口令（`publickey` 模式可选；0600 落盘，Debug 与 GET API 严禁透出明文）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub passphrase: String,
     /// TOFU 首次连接自动保存的 SSH 服务器公钥 SHA-256 指纹（`SHA256:...`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_key_fingerprint: Option<String>,
 }
 
-/// 自定义 Debug：始终脱敏密码，避免日志或测试失败泄漏凭据。
+/// 自定义 Debug：始终脱敏密码与私钥口令，避免日志或测试失败泄漏凭据。
 impl fmt::Debug for RemoteHostConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RemoteHostConfig")
@@ -158,7 +221,10 @@ impl fmt::Debug for RemoteHostConfig {
             .field("os", &self.os)
             .field("ip", &self.ip)
             .field("username", &self.username)
+            .field("auth_type", &self.auth_type)
             .field("password", &"[REDACTED]")
+            .field("private_key_path", &self.private_key_path)
+            .field("passphrase", &"[REDACTED]")
             .field("host_key_fingerprint", &self.host_key_fingerprint)
             .finish()
     }
@@ -202,13 +268,14 @@ impl RemoteSettings {
         self.hosts.iter().find(|host| host.id == id)
     }
 
-    /// 规范化字段首尾空白（保留密码原样，避免误裁密码首尾空格）。
+    /// 规范化字段首尾空白（保留密码与私钥口令原样，避免误裁首尾空格）。
     pub fn normalize(&mut self) {
         for host in &mut self.hosts {
             host.id = host.id.trim().to_string();
             host.name = host.name.trim().to_string();
             host.ip = host.ip.trim().to_string();
             host.username = host.username.trim().to_string();
+            host.private_key_path = host.private_key_path.trim().to_string();
             if let Some(fp) = host.host_key_fingerprint.as_mut() {
                 let trimmed = fp.trim();
                 if trimmed.is_empty() {
@@ -308,6 +375,80 @@ pub fn is_valid_remote_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
+/// 校验私钥路径语法（不访问磁盘）：
+/// - 非空、字符数不超过上限、禁控制字符（含 `\0`/`\r`/`\n`）
+/// - 必须为绝对路径或以 `~/` / `~\` 开头，且指向文件路径（拒绝目录尾斜杠、`.`/`..`、相对路径或孤立 UNC）
+pub fn validate_private_key_path_syntax(raw: &str) -> Result<(), String> {
+    if raw.chars().any(char::is_control) {
+        return Err("private_key_path must not contain control characters".into());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("private_key_path is required for publickey auth".into());
+    }
+    if trimmed.chars().count() > REMOTE_PRIVATE_KEY_PATH_MAX_CHARS {
+        return Err(format!(
+            "private_key_path exceeds {REMOTE_PRIVATE_KEY_PATH_MAX_CHARS} characters"
+        ));
+    }
+    if trimmed.ends_with('/') || trimmed.ends_with('\\') {
+        return Err("private_key_path must point to a key file, not a directory".into());
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+            return Err("private_key_path must point to a key file".into());
+        }
+        if has_dot_file_segment(rest) {
+            return Err("private_key_path must point to a key file, not a directory".into());
+        }
+        return Ok(());
+    }
+    if is_valid_absolute_key_path(trimmed) && !has_dot_file_segment(trimmed) {
+        return Ok(());
+    }
+    Err("private_key_path must be an absolute path or start with ~/".into())
+}
+
+fn has_dot_file_segment(path: &str) -> bool {
+    matches!(path.rsplit(['/', '\\']).next(), Some("" | "." | ".."))
+}
+
+fn is_valid_absolute_key_path(path: &str) -> bool {
+    if let Some(unc_rest) = path.strip_prefix("\\\\") {
+        // UNC 路径至少包含 `\\server\share\file` 三段非空分量。
+        let mut parts = unc_rest.split(['\\', '/']);
+        let server = parts.next().unwrap_or("");
+        let share = parts.next().unwrap_or("");
+        let leaf = parts.next().unwrap_or("");
+        return !server.is_empty() && !share.is_empty() && !leaf.is_empty();
+    }
+    if Path::new(path).is_absolute() {
+        return path.len() > 1;
+    }
+    let bytes = path.as_bytes();
+    bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+/// 将配置中的 `private_key_path` 展开为实际文件系统路径（跨平台支持 `~/` 与 `~\`）。
+pub fn expand_private_key_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if let Some(result) = crate::platform::expand_tilde_path(trimmed) {
+        return result.map_err(|()| "cannot resolve home directory for private key path".into());
+    }
+    if let Some(rest) = trimmed.strip_prefix("~\\") {
+        let home = crate::platform::home_dir()
+            .ok_or_else(|| "cannot resolve home directory for private key path".to_string())?;
+        return Ok(home.join(rest.replace('\\', "/")));
+    }
+    Ok(PathBuf::from(trimmed))
+}
+
 /// 校验整份远程主机配置；任何非法字段或重复项返回 `ConfigError::Invalid`。
 pub fn validate_remote_settings(settings: &RemoteSettings) -> Result<(), ConfigError> {
     let mut seen_ids = HashSet::new();
@@ -358,24 +499,56 @@ pub fn validate_remote_settings(settings: &RemoteSettings) -> Result<(), ConfigE
                 "{label}: username must not contain whitespace or control characters"
             )));
         }
-        if host.password.is_empty() {
-            return Err(ConfigError::Invalid(format!(
-                "{label}: password is required"
-            )));
-        }
-        if host.password.chars().count() > REMOTE_PASSWORD_MAX_CHARS {
-            return Err(ConfigError::Invalid(format!(
-                "{label}: password exceeds {REMOTE_PASSWORD_MAX_CHARS} characters"
-            )));
-        }
-        if host
-            .password
-            .chars()
-            .any(|ch| matches!(ch, '\0' | '\r' | '\n'))
-        {
-            return Err(ConfigError::Invalid(format!(
-                "{label}: password must not contain null or newline characters"
-            )));
+        match host.auth_type {
+            RemoteAuthType::Password => {
+                if !host.private_key_path.is_empty() || !host.passphrase.is_empty() {
+                    return Err(ConfigError::Invalid(format!(
+                        "{label}: private_key_path and passphrase must be empty for password auth"
+                    )));
+                }
+                if host.password.is_empty() {
+                    return Err(ConfigError::Invalid(format!(
+                        "{label}: password is required"
+                    )));
+                }
+                if host.password.chars().count() > REMOTE_PASSWORD_MAX_CHARS {
+                    return Err(ConfigError::Invalid(format!(
+                        "{label}: password exceeds {REMOTE_PASSWORD_MAX_CHARS} characters"
+                    )));
+                }
+                if host
+                    .password
+                    .chars()
+                    .any(|ch| matches!(ch, '\0' | '\r' | '\n'))
+                {
+                    return Err(ConfigError::Invalid(format!(
+                        "{label}: password must not contain null or newline characters"
+                    )));
+                }
+            }
+            RemoteAuthType::Publickey => {
+                if !host.password.is_empty() {
+                    return Err(ConfigError::Invalid(format!(
+                        "{label}: password must be empty for publickey auth"
+                    )));
+                }
+                validate_private_key_path_syntax(&host.private_key_path)
+                    .map_err(|reason| ConfigError::Invalid(format!("{label}: {reason}")))?;
+                if host.passphrase.chars().count() > REMOTE_PASSWORD_MAX_CHARS {
+                    return Err(ConfigError::Invalid(format!(
+                        "{label}: passphrase exceeds {REMOTE_PASSWORD_MAX_CHARS} characters"
+                    )));
+                }
+                if host
+                    .passphrase
+                    .chars()
+                    .any(|ch| matches!(ch, '\0' | '\r' | '\n'))
+                {
+                    return Err(ConfigError::Invalid(format!(
+                        "{label}: passphrase must not contain null or newline characters"
+                    )));
+                }
+            }
         }
         if !seen_targets.insert((parsed, username.to_string())) {
             return Err(ConfigError::Invalid(format!(

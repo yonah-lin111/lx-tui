@@ -32,6 +32,7 @@ fn settings(count: usize) -> RemoteSettings {
                 username: format!("user{idx}"),
                 password: "secret".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             })
             .collect(),
     }
@@ -147,7 +148,18 @@ fn renders_empty_state_no_match_state_and_connected_badge() {
     let body = lines.join("\n");
     assert!(body.contains("user1@10.0.0.11:2222"), "{body}");
     assert!(body.contains(text::REMOTE_CONNECTED_TAG), "{body}");
-    assert!(body.contains("SSH · port 2222"), "{body}");
+    assert!(body.contains("SSH · password · port 2222"), "{body}");
+
+    // 2.5 公钥认证主机次行标注与按 key 过滤
+    let mut key_settings = settings(2);
+    key_settings.hosts[0].auth_type = crate::config::remote::RemoteAuthType::Publickey;
+    key_settings.hosts[0].private_key_path = "~/.ssh/id_ed25519".into();
+    let mut key_dialog = RemoteConnectDialog::new(0, 0, PaneId::alloc(), &key_settings, None);
+    key_dialog.query.insert_str("key");
+    let (lines, _, _) = draw(&key_dialog, SCREEN.width, SCREEN.height);
+    let body = lines.join("\n");
+    assert!(body.contains("SSH · key · port 22"), "{body}");
+    assert!(!body.contains("user1@10.0.0.11:2222"), "{body}");
 
     // 3. 搜索无匹配态
     let mut no_match = RemoteConnectDialog::new(0, 0, PaneId::alloc(), &settings(2), None);

@@ -47,6 +47,7 @@ fn sample_settings(count: usize) -> RemoteSettings {
                 username: "deploy".into(),
                 password: "pw".into(),
                 host_key_fingerprint: None,
+                ..Default::default()
             })
             .collect(),
     }
@@ -169,6 +170,7 @@ fn new_workspace_remote_prefers_custom_name_and_hides_at_ip() {
             username: "Lenovo".into(),
             password: "pw".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
     let mut dialog = NewWorkspace::new(&settings, &HashSet::new());
@@ -179,9 +181,52 @@ fn new_workspace_remote_prefers_custom_name_and_hides_at_ip() {
     let (lines, _) = draw_overlay(&state);
     let joined = lines.join("\n");
     assert!(joined.contains("win-box"), "{joined}");
-    assert!(joined.contains("Windows · SSH · port 22"), "{joined}");
+    assert!(
+        joined.contains("Windows · SSH · password · port 22"),
+        "{joined}"
+    );
     assert!(!joined.contains("Lenovo@192.168.210.61"), "{joined}");
     assert!(!joined.contains("@192.168.210.61"), "{joined}");
+}
+
+#[test]
+fn new_workspace_remote_renders_key_auth_subtitle_and_filters_by_key() {
+    use crate::config::remote::{RemoteAuthType, RemoteOs};
+
+    let settings = RemoteSettings {
+        hosts: vec![
+            RemoteHostConfig {
+                id: "k1".into(),
+                name: "prod-key".into(),
+                os: Some(RemoteOs::Linux),
+                ip: "10.0.1.10".into(),
+                username: "ubuntu".into(),
+                auth_type: RemoteAuthType::Publickey,
+                private_key_path: "~/.ssh/id_ed25519".into(),
+                ..Default::default()
+            },
+            RemoteHostConfig {
+                id: "p1".into(),
+                name: "prod-pw".into(),
+                os: Some(RemoteOs::Linux),
+                ip: "10.0.1.11".into(),
+                username: "ubuntu".into(),
+                password: "pw".into(),
+                ..Default::default()
+            },
+        ],
+    };
+    let mut dialog = NewWorkspace::new(&settings, &HashSet::new());
+    dialog.switch_tab(NewWorkspaceTab::Remote);
+    dialog.remote_query.insert_str("key");
+
+    let mut state = AppState::demo();
+    state.overlay = Some(Overlay::NewWorkspace(dialog));
+    let (lines, _) = draw_overlay(&state);
+    let joined = lines.join("\n");
+    assert!(joined.contains("prod-key"), "{joined}");
+    assert!(joined.contains("Linux · SSH · key · port 22"), "{joined}");
+    assert!(!joined.contains("prod-pw"), "{joined}");
 }
 
 #[test]

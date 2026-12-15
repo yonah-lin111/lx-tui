@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::ConfigError;
 use crate::config::remote::{
-    DEFAULT_SSH_PORT, RemoteHostConfig, RemoteOs, RemoteSettings, is_valid_remote_id,
-    load_remote_or_default, parse_remote_ip, remote_config_io_lock, save_remote_to,
-    validate_remote_settings,
+    DEFAULT_SSH_PORT, RemoteAuthType, RemoteHostConfig, RemoteOs, RemoteSettings,
+    is_valid_remote_id, load_remote_or_default, parse_remote_ip, remote_config_io_lock,
+    save_remote_to, validate_remote_settings,
 };
 
 use super::handlers::{Request, Response};
@@ -29,7 +29,15 @@ struct PutRemoteHostRequest {
     #[serde(default)]
     username: String,
     #[serde(default)]
+    auth_type: Option<String>,
+    #[serde(default)]
     password: String,
+    #[serde(default)]
+    private_key_path: String,
+    #[serde(default)]
+    passphrase: String,
+    #[serde(default)]
+    clear_passphrase: bool,
     #[serde(default)]
     reset_host_key: bool,
 }
@@ -39,7 +47,7 @@ struct PutRemoteRequest {
     hosts: Vec<PutRemoteHostRequest>,
 }
 
-/// 返回给前端的脱敏主机视图：严禁包含明文密码。
+/// 返回给前端的脱敏主机视图：严禁包含明文密码或私钥口令。
 #[derive(Debug, Serialize)]
 struct RedactedRemoteHostView {
     id: String,
@@ -49,7 +57,11 @@ struct RedactedRemoteHostView {
     ip: String,
     port: u16,
     username: String,
+    auth_type: RemoteAuthType,
     has_password: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    private_key_path: String,
+    has_passphrase: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     host_key_fingerprint: Option<String>,
 }
@@ -159,38 +171,68 @@ fn merge_put_hosts(
         let ip = item.ip.trim().to_string();
         let new_addr = parse_remote_ip(&ip).map_err(|reason| format!("{label}: {reason}"))?;
         let username = item.username.trim().to_string();
+        let auth_type = match item
+            .auth_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            None => RemoteAuthType::Password,
+            Some(value) => match RemoteAuthType::parse(value) {
+                Some(parsed) => parsed,
+                None => return Err(format!("{label}: unsupported auth_type {value:?}")),
+            },
+        };
 
         let existing_host = if is_new {
             None
         } else {
             existing_by_id.get(id.as_str()).copied()
         };
-        let (password, host_key_fingerprint) = if let Some(prev) = existing_host {
-            let same_addr = prev.parsed_addr().ok() == Some(new_addr);
-            if same_addr {
-                let pw = if item.password.is_empty() {
-                    prev.password.clone()
-                } else {
+        let same_addr = existing_host.is_some_and(|prev| prev.parsed_addr().ok() == Some(new_addr));
+        let host_key_fingerprint = match existing_host {
+            Some(prev) if same_addr && !item.reset_host_key => prev.host_key_fingerprint.clone(),
+            _ => None,
+        };
+
+        let (password, private_key_path, passphrase) = match auth_type {
+            RemoteAuthType::Password => {
+                let pw = if !item.password.is_empty() {
                     item.password
-                };
-                let fp = if item.reset_host_key {
-                    None
+                } else if let Some(prev) = existing_host {
+                    if !same_addr {
+                        // 修改目标 IP/端口时严禁继承旧密码。
+                        return Err(format!("{label}: password is required when changing IP"));
+                    }
+                    if prev.auth_type == RemoteAuthType::Password && !prev.password.is_empty() {
+                        prev.password.clone()
+                    } else {
+                        return Err(format!("{label}: password is required"));
+                    }
                 } else {
-                    prev.host_key_fingerprint.clone()
+                    return Err(format!("{label}: password is required"));
                 };
-                (pw, fp)
-            } else {
-                // 修改目标 IP/端口时严禁继承旧密码，并强制清空旧 TOFU 指纹。
-                if item.password.is_empty() {
-                    return Err(format!("{label}: password is required when changing IP"));
-                }
-                (item.password, None)
+                // 严格互斥：密码模式清空私钥路径与口令。
+                (pw, String::new(), String::new())
             }
-        } else {
-            if item.password.is_empty() {
-                return Err(format!("{label}: password is required"));
+            RemoteAuthType::Publickey => {
+                let key_path = item.private_key_path.trim().to_string();
+                let pass = if !item.passphrase.is_empty() {
+                    item.passphrase
+                } else if item.clear_passphrase {
+                    String::new()
+                } else if let Some(prev) = existing_host
+                    && same_addr
+                    && prev.auth_type == RemoteAuthType::Publickey
+                {
+                    prev.passphrase.clone()
+                } else {
+                    // 新增主机、切换认证方式或修改 IP/端口时严禁继承旧口令。
+                    String::new()
+                };
+                // 严格互斥：公钥模式清空密码。
+                (String::new(), key_path, pass)
             }
-            (item.password, None)
         };
 
         hosts.push(RemoteHostConfig {
@@ -199,7 +241,10 @@ fn merge_put_hosts(
             os,
             ip,
             username,
+            auth_type,
             password,
+            private_key_path,
+            passphrase,
             host_key_fingerprint,
         });
     }
@@ -237,7 +282,10 @@ fn build_payload_response(
                 .map(|addr| addr.port)
                 .unwrap_or(DEFAULT_SSH_PORT),
             username: host.username.clone(),
+            auth_type: host.auth_type,
             has_password: !host.password.is_empty(),
+            private_key_path: host.private_key_path.clone(),
+            has_passphrase: !host.passphrase.is_empty(),
             host_key_fingerprint: host.host_key_fingerprint.clone(),
         })
         .collect();

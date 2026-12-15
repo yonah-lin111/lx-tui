@@ -577,6 +577,7 @@ fn remote_workspace_full_prompt_lifecycle_via_update_layer_persists_and_reloads(
             username: "tester".into(),
             password: "secret".into(),
             host_key_fingerprint: None,
+            ..Default::default()
         }],
     };
 
