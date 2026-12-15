@@ -1,7 +1,7 @@
 # 任务清单：Preview 子 Tab、Grill Me 底部补充说明与内置 System Skills
 
 > **关联设计**：[`design.md`](./design.md) | **审查记录**：[`review.md`](./review.md)  
-> **当前状态**：已完成全部 T1–T11 及 `review.md` P1–P3 审查修复与验证（工作区分支 `right-panel-preview-tabs-grill-notes-and-builtin-skills`，待用户确认是否合并）
+> **当前状态**：已合并至 `dev`（已完成全部 T1–T11 及 `review.md` P1–P3 审查修复与验证）
 
 ## 项目硬约束（实现时逐项核对）
 
