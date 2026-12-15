@@ -447,6 +447,7 @@ fn dispatch_openclaw_message(
     target.lx.chat.request = RequestState::Committing {
         generation,
         draft: draft.clone(),
+        record_history: true,
     };
     target.lx.openclaw.pending_create_prompt = Some((draft, attachment_paths));
     target.lx.openclaw.pending_create_session = true;

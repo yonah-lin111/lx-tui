@@ -151,11 +151,12 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             assistant_message_id,
             assistant_sequence,
             title,
+            record_history,
         } => {
             let models = state.models.clone();
             // 严格校验请求态，防止 SSE `SessionExecutionSettled` 先行将窗格置回 `Idle`
             // 或用户期间执行 `/new` 后，迟到的 HTTP `TurnSubmitted` 反向把窗格卡死在 `Streaming`。
-            let Some((was_committing, frozen_draft, frozen_spans)) =
+            let Some((was_committing, frozen_draft, frozen_spans, allow_history)) =
                 state.pane_anywhere(pane).and_then(|t| {
                     let same_sid =
                         t.lx.chat
@@ -166,16 +167,26 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                         return None;
                     }
                     match &t.lx.chat.request {
-                        RequestState::Committing { generation, draft }
-                            if *generation == local_generation =>
-                        {
-                            Some((true, draft.clone(), t.lx.chat.committing_spans.clone()))
-                        }
+                        RequestState::Committing {
+                            generation,
+                            draft,
+                            record_history: local_allow,
+                        } if *generation == local_generation => Some((
+                            true,
+                            draft.clone(),
+                            t.lx.chat.committing_spans.clone(),
+                            *local_allow && record_history,
+                        )),
                         RequestState::Streaming { key, assistant_id }
                             if key.session == session_id
                                 && *assistant_id == assistant_message_id =>
                         {
-                            Some((false, user_text.clone(), t.lx.chat.committing_spans.clone()))
+                            Some((
+                                false,
+                                user_text.clone(),
+                                t.lx.chat.committing_spans.clone(),
+                                record_history,
+                            ))
                         }
                         _ => None,
                     }
@@ -185,7 +196,7 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             };
             // 新轮开始：取消在途 recap（与本地 `on_turn_committed` 对齐）。
             let _ = super::recap::cancel_pending_recap(state, pane);
-            if !super::has_non_inline_attachment(&user_attachments) {
+            if allow_history && !super::has_non_inline_attachment(&user_attachments) {
                 crate::app::update::pane::record_main_history(state, &frozen_draft, &frozen_spans);
             }
             let Some(target) = state.pane_mut_anywhere(pane) else {

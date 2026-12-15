@@ -45,6 +45,7 @@ pub enum DaemonClientEvent {
         assistant_message_id: String,
         assistant_sequence: i64,
         title: String,
+        record_history: bool,
     },
     /// 客户端向 Daemon 提交新轮次失败（回退 `Committing` 保留草稿并弹窗格内错误提示）。
     TurnSubmitFailed {

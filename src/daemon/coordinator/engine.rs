@@ -402,7 +402,17 @@ async fn handle_start_turn(
         target.lx.input = req.prompt.clone();
         target.lx.cursor = target.lx.input.len();
     }
-    let submitted = if req.attachments.is_empty() {
+    let submitted = if req.subagent_report_json.is_some() {
+        if req.attachments.is_empty() {
+            update::try_send_synthetic(state, pane)
+        } else {
+            update::try_send_synthetic_with_prebuilt_attachments(
+                state,
+                pane,
+                req.attachments.clone(),
+            )
+        }
+    } else if req.attachments.is_empty() {
         update::try_send(state, pane)
     } else {
         update::try_send_with_prebuilt_attachments(state, pane, req.attachments.clone())

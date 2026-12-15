@@ -373,6 +373,7 @@ impl SessionCoordinator {
                 _session_guard: guard,
             },
         );
+        let record_history = subagent_report_json.is_none();
         let seq = self
             .inner
             .bus
@@ -401,6 +402,7 @@ impl SessionCoordinator {
                 user_attachments,
                 title,
                 seq,
+                record_history,
             },
             cancel_rx,
             steer_rx,

@@ -885,6 +885,7 @@ fn agent_state_tracks_web_report_detail_compact_hooks_external_and_remote_stream
     lx.chat.request = RequestState::Committing {
         generation: 2,
         draft: "run check".into(),
+        record_history: true,
     };
     assert_eq!(lx.agent_state(), AgentState::Working);
     lx.chat.request = RequestState::Streaming {

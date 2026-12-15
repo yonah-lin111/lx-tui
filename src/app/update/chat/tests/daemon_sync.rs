@@ -282,6 +282,7 @@ fn turn_submitted_binds_session_clears_draft_and_requests_snapshot() {
         target.lx.chat.request = RequestState::Committing {
             generation: 1,
             draft: "hello world".into(),
+            record_history: true,
         };
     }
     state.effects.clear();
@@ -299,6 +300,7 @@ fn turn_submitted_binds_session_clears_draft_and_requests_snapshot() {
             assistant_message_id: "asst-7".into(),
             assistant_sequence: 1,
             title: "hello world".into(),
+            record_history: true,
         }
     ));
     let target = state.pane_anywhere(pane).expect("pane");
@@ -826,6 +828,7 @@ fn daemon_turn_submitted_cancels_in_memory_pending_preview_rounds() {
         target.lx.chat.request = RequestState::Committing {
             generation: 1,
             draft: "who are you".into(),
+            record_history: true,
         };
         target
             .lx
@@ -847,6 +850,7 @@ fn daemon_turn_submitted_cancels_in_memory_pending_preview_rounds() {
             assistant_message_id: "a-bypass".into(),
             assistant_sequence: 2,
             title: "Title".into(),
+            record_history: true,
         },
     ));
 
@@ -1016,6 +1020,7 @@ fn daemon_turn_submitted_and_execution_started_render_user_attachments_and_reset
         target.lx.chat.request = RequestState::Committing {
             generation: 1,
             draft: "check @[refer-skill](lx-grill) and @[refer-file](AGENTS.md)".into(),
+            record_history: true,
         };
     }
 
@@ -1059,6 +1064,7 @@ fn daemon_turn_submitted_and_execution_started_render_user_attachments_and_reset
             assistant_message_id: "a-att-1".into(),
             assistant_sequence: 1,
             title: "Attach test".into(),
+            record_history: true,
         },
     ));
 
@@ -1106,6 +1112,7 @@ fn late_turn_submitted_after_idle_does_not_wedge_pane_into_streaming() {
             assistant_message_id: "a-race".into(),
             assistant_sequence: 1,
             title: "Race".into(),
+            record_history: true,
         },
     ));
     let target = state.pane_anywhere(pane).expect("pane");

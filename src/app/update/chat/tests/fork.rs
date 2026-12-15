@@ -159,6 +159,7 @@ fn fork_busy_blocks_panel_and_shows_hint() {
         target.lx.chat.request = RequestState::Committing {
             generation: 1,
             draft: "in flight".into(),
+            record_history: true,
         };
     }
     assert!(open_fork_panel(&mut state, pane));

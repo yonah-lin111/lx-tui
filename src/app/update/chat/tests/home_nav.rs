@@ -116,6 +116,7 @@ fn home_tab_does_not_switch_entry_while_mention_visible_or_request_busy() {
     state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Committing {
         generation: 1,
         draft: "hi".into(),
+        record_history: true,
     };
     apply_lx_input(&mut state, LxInput::Tab);
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);
@@ -175,6 +176,7 @@ fn home_left_right_cycles_entries_only_when_input_empty_and_on_home() {
     state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Committing {
         generation: 1,
         draft: "hi".into(),
+        record_history: true,
     };
     apply_lx_input(&mut state, LxInput::Right);
     assert_eq!(state.pane_anywhere(pane).unwrap().lx.entry, LxEntry::Native);

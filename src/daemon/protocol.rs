@@ -237,6 +237,10 @@ pub struct StartTurnRequest {
     pub subagent_report_json: Option<String>,
 }
 
+fn default_record_history() -> bool {
+    true
+}
+
 /// `POST /api/sessions/:id/turns` 响应体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartTurnResponse {
@@ -254,6 +258,9 @@ pub struct StartTurnResponse {
     #[serde(default)]
     pub title: String,
     pub seq: u64,
+    /// 该轮是否允许客户端写入全局 `prompt_history`；合成汇报/唤醒轮为 false。
+    #[serde(default = "default_record_history")]
+    pub record_history: bool,
 }
 
 /// `POST /api/sessions/:id/steer` 请求体。

@@ -84,7 +84,7 @@ pub use pane::{
 };
 pub use prompt_history::{
     DRAFT_RETENTION_MIN_CHARS, PROMPT_HISTORY_LIMIT, PROMPT_HISTORY_MAX_BYTES, PromptHistory,
-    PromptHistoryEntry,
+    PromptHistoryEntry, is_synthetic_report_history_text,
 };
 pub use run_stats::{
     ExitSummaryData, RunActivitySummary, RunModelUsage, RunStats, RunUsageSnapshot,

@@ -211,6 +211,7 @@ fn shell_tab_queues_only_while_busy() {
     state.pane_mut_anywhere(pane).unwrap().lx.chat.request = RequestState::Committing {
         generation: 1,
         draft: "hi".into(),
+        record_history: true,
     };
     assert!(user_shell::queue_shell(&mut state, pane));
     let target = state.pane_anywhere(pane).unwrap();

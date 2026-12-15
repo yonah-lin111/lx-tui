@@ -537,6 +537,7 @@ fn chat_turn_load_fork_and_standalone_resume_record_touched_sessions() {
     state.pane_mut_anywhere(pane).expect("pane").lx.chat.request = RequestState::Committing {
         generation: 1,
         draft: "fail first".into(),
+        record_history: true,
     };
     state.effects.push(Effect::BeginChatTurn {
         pane,
@@ -555,6 +556,7 @@ fn chat_turn_load_fork_and_standalone_resume_record_touched_sessions() {
     state.pane_mut_anywhere(pane).expect("pane").lx.chat.request = RequestState::Committing {
         generation: 1,
         draft: "hello first".into(),
+        record_history: true,
     };
     state.effects.push(Effect::BeginChatTurn {
         pane,
@@ -584,6 +586,7 @@ fn chat_turn_load_fork_and_standalone_resume_record_touched_sessions() {
     state.pane_mut_anywhere(pane).expect("pane").lx.chat.request = RequestState::Committing {
         generation: 2,
         draft: "hello second".into(),
+        record_history: true,
     };
     state.effects.push(Effect::BeginChatTurn {
         pane,
@@ -712,6 +715,7 @@ fn delete_chat_session_clears_last_session_id_but_keeps_touched_sessions() {
     state.pane_mut_anywhere(pane).expect("pane").lx.chat.request = RequestState::Committing {
         generation: 1,
         draft: "first".into(),
+        record_history: true,
     };
     state.effects.push(Effect::BeginChatTurn {
         pane,
@@ -733,6 +737,7 @@ fn delete_chat_session_clears_last_session_id_but_keeps_touched_sessions() {
     state.pane_mut_anywhere(pane).expect("pane").lx.chat.request = RequestState::Committing {
         generation: 2,
         draft: "second".into(),
+        record_history: true,
     };
     state.effects.push(Effect::BeginChatTurn {
         pane,

@@ -111,6 +111,8 @@ pub enum RequestState {
     Committing {
         generation: u64,
         draft: String,
+        /// 该轮是否允许在 DB ack 后写入全局 prompt_history；合成唤醒/汇报轮为 false。
+        record_history: bool,
     },
     /// 网络流在途；`assistant_id` 为该轮 checkpoint/finish 的 DB 目标。
     Streaming {

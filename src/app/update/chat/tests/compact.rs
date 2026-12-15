@@ -911,6 +911,7 @@ fn compact_is_rejected_while_another_pane_on_the_same_session_is_busy() {
         target.lx.chat.request = RequestState::Committing {
             generation: 1,
             draft: String::new(),
+            record_history: true,
         };
     }
     assert!(compact_command(&mut state, pane));

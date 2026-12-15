@@ -264,6 +264,7 @@ pub(crate) fn submit(
             p.lx.chat.request = crate::app::state::RequestState::Committing {
                 generation: next,
                 draft: report.clone(),
+                record_history: false,
             };
             next
         })

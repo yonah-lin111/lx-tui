@@ -259,6 +259,7 @@ fn p1_5_pane_correlation_stale_run_id_and_committing_cancel_cleanup() {
         p2.lx.chat.request = RequestState::Committing {
             generation: 1,
             draft: "first".into(),
+            record_history: true,
         };
         p2.lx.chat.status.streaming = true;
     }

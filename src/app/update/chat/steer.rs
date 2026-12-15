@@ -349,6 +349,7 @@ pub fn promote_after_finish(state: &mut AppState, pane: PaneId) -> bool {
     target.lx.chat.request = RequestState::Committing {
         generation,
         draft: batch.text.clone(),
+        record_history: true,
     };
     state
         .effects
