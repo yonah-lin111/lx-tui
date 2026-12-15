@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::Instant;
 
-use crate::config::remote::{DEFAULT_SSH_PORT, RemoteOs, RemoteSettings};
+use crate::config::remote::{DEFAULT_SSH_PORT, RemoteAuthType, RemoteOs, RemoteSettings};
 
 use super::TextInput;
 
@@ -39,6 +39,8 @@ pub struct NewWorkspaceRemoteRow {
     pub port: u16,
     /// SSH 用户名（用于搜索过滤）。
     pub username: String,
+    /// SSH 认证方式（用于次行标注与搜索过滤）。
+    pub auth_type: RemoteAuthType,
     /// 当前 Active WS 列表中是否已存在该主机对应的远程工作区。
     pub opened: bool,
 }
@@ -116,6 +118,7 @@ impl NewWorkspace {
                     ip: host.ip.clone(),
                     port,
                     username: host.username.clone(),
+                    auth_type: host.auth_type,
                     opened: opened_host_ids.contains(&host.id),
                 }
             })
@@ -164,9 +167,12 @@ impl NewWorkspace {
                 let os_matched = row.os.is_some_and(|os| {
                     os.label().to_lowercase().contains(&needle) || os.as_str().contains(&needle)
                 });
+                let auth_matched = row.auth_type.short_label().contains(&needle)
+                    || row.auth_type.as_str().contains(&needle);
                 let matched = row.display_target.to_lowercase().contains(&needle)
                     || user_at_ip.contains(&needle)
                     || os_matched
+                    || auth_matched
                     || port_str.contains(&needle);
                 matched.then_some(idx)
             })

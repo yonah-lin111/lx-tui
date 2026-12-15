@@ -122,21 +122,21 @@
 
 ## Phase 5：TUI 弹窗展示与文案（`src/app/overlay/`、`src/ui/overlay/`、`src/ui/text/remote.rs`）
 
-- [ ] **T5.1 扩展弹窗行模型与搜索过滤**
+- [x] **T5.1 扩展弹窗行模型与搜索过滤**
   - 文件：`src/app/overlay/remote_connect.rs`、`src/app/overlay/new_workspace.rs`
   - 变更点：
     - `RemoteHostRow` 与 `NewWorkspaceRemoteRow` 新增 `pub auth_type: RemoteAuthType`。
     - `build_rows` / `build_remote_rows` 透传 `host.auth_type`。
     - `filtered_indices` / `filtered_remote_indices` 支持按 `auth_type`（`key` / `publickey` / `password`）过滤。
 
-- [ ] **T5.2 统一弹窗次行文案并更新渲染**
+- [x] **T5.2 统一弹窗次行文案并更新渲染**
   - 文件：`src/ui/text/remote.rs`、`src/ui/overlay/remote_connect.rs`、`src/ui/overlay/new_workspace.rs`
   - 变更点：
     - `src/ui/text/remote.rs` 新增 `pub fn remote_host_subtitle(os: Option<RemoteOs>, auth_type: RemoteAuthType, port: u16) -> String`（输出 `<OS> · SSH · key · port <port>` 或 `SSH · password · port <port>`）。
     - `render_host_row` 与 `render_remote_row` 改为调用 `text::remote_host_subtitle`。
     - 确认 `src/ui/main_content/panes.rs` 顶栏维持 `SSH <display_target>` 不变。
 
-- [ ] **T5.3 更新弹窗与全局测试夹具**
+- [x] **T5.3 更新弹窗与全局测试夹具**
   - 文件：
     - `src/ui/overlay/remote_connect/tests.rs`、`src/ui/overlay/new_workspace/tests.rs`、`src/app/overlay/new_workspace/tests.rs`（验证次行展示 `key` / `password` 及按 `key` 过滤）
     - 适配全仓构造 `RemoteHostConfig` 的既有测试文件（`src/event/remote/tests.rs`、`src/event/inventory/tests.rs`、`src/event/config_reload/tests_remote.rs`、`src/event/tests/overlay.rs`、`src/event/remote_mention/tests.rs`、`src/db/service/active_workspaces/tests.rs`、`src/db/service/tests/prompt_todo.rs`、`src/app/update/workspace_history/tests.rs`、`src/app/update/workspace_history/delete/tests.rs`、`src/app/update/remote_mention/tests.rs`、`src/app/state/tests.rs`、`src/app/update/todo/scope/tests.rs`、`src/app/update/remote_connect/tests.rs`、`src/app/update/new_workspace/tests.rs`）
