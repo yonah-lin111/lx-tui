@@ -1,7 +1,7 @@
 # Remote Item SSH 公钥认证实施任务清单
 
 > 关联设计：`docs/feature/remote-ssh-publickey-auth/design.md`
-> 状态：已实现（自动化验证通过，待用户人工验收与合并确认）
+> 状态：已合并至 `dev`（全部阶段、Review 修复与实机公钥联调通过）
 > 阶段划分：Phase 1（配置模型）→ Phase 2（SSH 客户端）→ Phase 3（Web 后端 API）→ Phase 4（Web 前端资源）→ Phase 5（TUI 弹窗与文案）→ Phase 6（回归测试与静态检查）
 
 ---
