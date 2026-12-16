@@ -179,6 +179,7 @@ fn loaded_transcript_only_fills_unloaded_runs() {
         attachments: Vec::new(),
         turn_stats: Default::default(),
         turn_context: None,
+        context_injections: Vec::new(),
     }];
     assert!(update::on_subagent_loaded(
         &mut state, pane, "sub-h", &messages
@@ -216,6 +217,7 @@ fn corrupted_report_json_decodes_to_empty_reports() {
             parts: Vec::new(),
             tools: Vec::new(),
             attachments: Vec::new(),
+            context_injections: Vec::new(),
             turn_stats: Default::default(),
             turn_context: None,
         },
@@ -776,7 +778,9 @@ fn first_subagent_view(state: &AppState, pane: PaneId) -> SubagentDetailView {
                 Some(ToolDetailView::Subagent(view)) => Some(view.clone()),
                 _ => None,
             },
-            AssistantStepView::Part { .. } | AssistantStepView::Hook { .. } => None,
+            AssistantStepView::Part { .. }
+            | AssistantStepView::Hook { .. }
+            | AssistantStepView::ContextInjection { .. } => None,
         })
         .expect("subagent detail")
 }
@@ -1333,7 +1337,9 @@ fn refresh_subagent_cards_updates_nested_spawn_cards() {
                 Some(ToolDetailView::Subagent(view)) => Some(view.clone()),
                 _ => None,
             },
-            AssistantStepView::Part { .. } | AssistantStepView::Hook { .. } => None,
+            AssistantStepView::Part { .. }
+            | AssistantStepView::Hook { .. }
+            | AssistantStepView::ContextInjection { .. } => None,
         })
         .expect("nested spawn detail");
     assert_eq!(view.agent_status.as_deref(), Some("running"));

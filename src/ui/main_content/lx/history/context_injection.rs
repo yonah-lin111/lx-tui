@@ -210,4 +210,12 @@ mod tests {
             "展开态整卡任意行均可点击收起"
         );
     }
+
+    #[test]
+    fn mid_turn_xml_extracts_multiple_user_stopped_and_preview_cancelled() {
+        let xml = "<turn_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=cancelled note=\"cancelled; do not wait for submission\"\n</previews>\n<subagents>\n- path=/root/a1 id=a1 nickname=a1 role=explorer status=stopped stopped_by_user=true\n- path=/root/a2 id=a2 nickname=a2 role=executor status=stopped stopped_by_user=true\n</subagents>\n</runtime_context>\n</turn_context>";
+        let sections = collect_sections_from_text(xml);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(header_suffix(&sections), "2 updates");
+    }
 }

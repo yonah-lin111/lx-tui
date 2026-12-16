@@ -486,6 +486,30 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             sync_open_history_live_statuses(state);
             true
         }
+        DaemonEvent::ContextInjectionAppended {
+            session_id,
+            assistant_message_id,
+            id,
+            position,
+            content,
+            ..
+        } => {
+            let mut changed = false;
+            for pane in panes_bound_to_session(state, &session_id) {
+                if let Some(target) = state.pane_mut_anywhere(pane)
+                    && let Some(msg) = target
+                        .lx
+                        .chat
+                        .messages
+                        .iter_mut()
+                        .rev()
+                        .find(|m| m.id == assistant_message_id)
+                {
+                    changed |= msg.upsert_context_injection(position, id.clone(), content.clone());
+                }
+            }
+            changed
+        }
         DaemonEvent::TurnSegmentStarted {
             session_id,
             generation,

@@ -371,6 +371,7 @@ fn display_step_indices_places_auto_cd_before_parent_tool_call() {
             AssistantStepView::Part { part, .. } => part.content.as_str(),
             AssistantStepView::Tool { call, .. } => call.call_id.as_str(),
             AssistantStepView::Hook { .. } => "hook",
+            AssistantStepView::ContextInjection { .. } => "context_injection",
         })
         .collect();
     assert_eq!(

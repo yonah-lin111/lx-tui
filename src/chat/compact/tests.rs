@@ -37,6 +37,7 @@ fn message(id: &str, sequence: i64, turn: i64, role: &str, text: &str) -> ChatMe
         tools: Vec::new(),
         turn_stats: Default::default(),
         turn_context: None,
+        context_injections: Vec::new(),
     }
 }
 

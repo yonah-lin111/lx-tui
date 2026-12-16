@@ -388,7 +388,7 @@ pub fn relativize_project_path(raw: &str, project_root: &std::path::Path) -> Str
     raw.to_string()
 }
 
-/// assistant 时间线中的一个步骤：内容块、工具调用或内联运行时 Hook（按 `position` 唯一有序）。
+/// assistant 时间线中的一个步骤：内容块、工具调用、内联运行时 Hook 或轮中上下文注入（按 `position` 唯一有序）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssistantStepView {
     Part {
@@ -403,15 +403,21 @@ pub enum AssistantStepView {
         position: i64,
         event: super::super::HookEventView,
     },
+    ContextInjection {
+        position: i64,
+        id: String,
+        content: String,
+    },
 }
 
 impl AssistantStepView {
-    /// 时间线位置（跨 part/tool/hook 共用的消息内编号）。
+    /// 时间线位置（跨 part/tool/hook/context_injection 共用的消息内编号）。
     pub fn position(&self) -> i64 {
         match self {
             Self::Part { position, .. }
             | Self::Tool { position, .. }
-            | Self::Hook { position, .. } => *position,
+            | Self::Hook { position, .. }
+            | Self::ContextInjection { position, .. } => *position,
         }
     }
 
@@ -419,7 +425,7 @@ impl AssistantStepView {
     pub fn part(&self) -> Option<&ChatPartView> {
         match self {
             Self::Part { part, .. } => Some(part),
-            Self::Tool { .. } | Self::Hook { .. } => None,
+            Self::Tool { .. } | Self::Hook { .. } | Self::ContextInjection { .. } => None,
         }
     }
 
@@ -427,7 +433,7 @@ impl AssistantStepView {
     pub fn part_mut(&mut self) -> Option<&mut ChatPartView> {
         match self {
             Self::Part { part, .. } => Some(part),
-            Self::Tool { .. } | Self::Hook { .. } => None,
+            Self::Tool { .. } | Self::Hook { .. } | Self::ContextInjection { .. } => None,
         }
     }
 
@@ -435,7 +441,7 @@ impl AssistantStepView {
     pub fn tool(&self) -> Option<&ToolCallView> {
         match self {
             Self::Tool { call, .. } => Some(call),
-            Self::Part { .. } | Self::Hook { .. } => None,
+            Self::Part { .. } | Self::Hook { .. } | Self::ContextInjection { .. } => None,
         }
     }
 
@@ -443,7 +449,7 @@ impl AssistantStepView {
     pub fn tool_mut(&mut self) -> Option<&mut ToolCallView> {
         match self {
             Self::Tool { call, .. } => Some(call),
-            Self::Part { .. } | Self::Hook { .. } => None,
+            Self::Part { .. } | Self::Hook { .. } | Self::ContextInjection { .. } => None,
         }
     }
 
@@ -451,7 +457,7 @@ impl AssistantStepView {
     pub fn hook(&self) -> Option<&super::super::HookEventView> {
         match self {
             Self::Hook { event, .. } => Some(event),
-            Self::Part { .. } | Self::Tool { .. } => None,
+            Self::Part { .. } | Self::Tool { .. } | Self::ContextInjection { .. } => None,
         }
     }
 }
@@ -580,6 +586,31 @@ impl ChatMessageView {
         position
     }
 
+    /// 插入或更新一条轮中上下文注入步骤（按 `position` 升序排列）。
+    pub fn upsert_context_injection(&mut self, position: i64, id: String, content: String) -> bool {
+        if let Some(existing) = self.steps.iter_mut().find_map(|step| match step {
+            AssistantStepView::ContextInjection {
+                id: current_id,
+                content: current_content,
+                ..
+            } if *current_id == id => Some(current_content),
+            _ => None,
+        }) {
+            if *existing == content {
+                return false;
+            }
+            *existing = content;
+            return true;
+        }
+        self.steps.push(AssistantStepView::ContextInjection {
+            position,
+            id,
+            content,
+        });
+        self.steps.sort_by_key(AssistantStepView::position);
+        true
+    }
+
     /// 插入或更新一条内联 Hook 步骤（按 `position` 升序排列）。
     pub fn upsert_hook(&mut self, position: i64, event: super::super::HookEventView) -> bool {
         if let Some(existing) = self.steps.iter_mut().find_map(|step| match step {
@@ -705,7 +736,7 @@ impl ChatMessageView {
                         auto_cd_map.entry(parent_cid).or_default().push(idx);
                     }
                 }
-                AssistantStepView::Part { .. } => {}
+                AssistantStepView::Part { .. } | AssistantStepView::ContextInjection { .. } => {}
             }
         }
         let mut out = Vec::with_capacity(self.steps.len());
@@ -746,7 +777,9 @@ impl ChatMessageView {
                         out.extend_from_slice(post);
                     }
                 }
-                AssistantStepView::Part { .. } => out.push(idx),
+                AssistantStepView::Part { .. } | AssistantStepView::ContextInjection { .. } => {
+                    out.push(idx)
+                }
             }
         }
         out

@@ -457,6 +457,9 @@ pub fn attach_live_turn_snapshot(
             });
         }
     }
+    for inj in &live.context_injections {
+        msg.upsert_context_injection(inj.position, inj.id.clone(), inj.content.clone());
+    }
     msg.steps.sort_by_key(AssistantStepView::position);
     // 投影在途待决审批/提问到当前窗格，确保中途接入的终端可直接协同放行。
     for (request_id, prompt) in &live.pending_attentions {

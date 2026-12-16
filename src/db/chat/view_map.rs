@@ -30,7 +30,8 @@ pub fn chat_message_part_views(message: &crate::app::state::ChatMessageView) -> 
     chat_part_views(message.steps.iter().filter_map(|step| match step {
         crate::app::state::AssistantStepView::Part { position, part } => Some((*position, part)),
         crate::app::state::AssistantStepView::Tool { .. }
-        | crate::app::state::AssistantStepView::Hook { .. } => None,
+        | crate::app::state::AssistantStepView::Hook { .. }
+        | crate::app::state::AssistantStepView::ContextInjection { .. } => None,
     }))
 }
 
@@ -60,7 +61,8 @@ pub fn chat_message_tool_views(
                 model_output: call.model_output.clone(),
             }),
             crate::app::state::AssistantStepView::Part { .. }
-            | crate::app::state::AssistantStepView::Hook { .. } => None,
+            | crate::app::state::AssistantStepView::Hook { .. }
+            | crate::app::state::AssistantStepView::ContextInjection { .. } => None,
         })
         .collect()
 }
@@ -126,6 +128,24 @@ pub fn chat_message_views_to_db(
             parts: chat_message_part_views(message),
             tools: chat_message_tool_views(message),
             attachments: message.attachments.clone(),
+            context_injections: message
+                .steps
+                .iter()
+                .filter_map(|step| match step {
+                    crate::app::state::AssistantStepView::ContextInjection {
+                        position,
+                        id,
+                        content,
+                    } => Some(super::ContextInjectionRecord {
+                        id: id.clone(),
+                        message_id: message.id.clone(),
+                        position: *position,
+                        content: content.clone(),
+                        created_at_ms: 0,
+                    }),
+                    _ => None,
+                })
+                .collect(),
             turn_stats: Default::default(),
             turn_context: message.turn_context.clone(),
         })

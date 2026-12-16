@@ -825,6 +825,22 @@ impl Builder<'_> {
                         }
                     }
                 }
+                AssistantStepView::ContextInjection { id, content, .. } => {
+                    let sections = super::context_injection::collect_sections_from_text(content);
+                    if sections.is_empty() {
+                        BlockPaint::Static {
+                            lines: Vec::new(),
+                            style: ratatui::style::Style::default(),
+                        }
+                    } else {
+                        let expanded = history.chat.detail_is_expanded(id, "context_injection");
+                        BlockPaint::SystemEvent {
+                            card: Arc::new(super::context_injection::build(
+                                &sections, width, expanded,
+                            )),
+                        }
+                    }
+                }
             }),
         };
 

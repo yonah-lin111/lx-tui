@@ -810,6 +810,7 @@ fn v07_db_record_resume_replay_matches_live_collapse_and_preserves_edit() {
         attachments: Vec::new(),
         turn_stats: Default::default(),
         turn_context: None,
+        context_injections: Vec::new(),
     };
 
     let replayed = view_message_of(&db_msg, &ModelsSnapshot::default());

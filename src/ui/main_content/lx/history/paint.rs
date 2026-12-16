@@ -567,7 +567,9 @@ fn step_of(
     let message = history.messages.get(message_index)?;
     match message.steps.get(step_index)? {
         AssistantStepView::Part { part, .. } => Some((message, part)),
-        AssistantStepView::Tool { .. } | AssistantStepView::Hook { .. } => None,
+        AssistantStepView::Tool { .. }
+        | AssistantStepView::Hook { .. }
+        | AssistantStepView::ContextInjection { .. } => None,
     }
 }
 

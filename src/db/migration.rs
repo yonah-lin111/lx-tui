@@ -362,8 +362,21 @@ impl Database {
         if version < 53 {
             self.migrate_v53_remote_attachment()?;
         }
+        if version < 54 {
+            self.migrate_v54_context_injection()?;
+        }
         self.ensure_cwd_switch_allows_move()?;
         self.ensure_preview_submit_message_column()?;
+        Ok(())
+    }
+
+    /// v54：新增 `agent_context_injection` 轮中上下文注入表（只增表，幂等安全）。
+    fn migrate_v54_context_injection(&mut self) -> Result<()> {
+        let transaction = self.write_transaction()?;
+        transaction.execute_batch(schema::SCHEMA_V54_CONTEXT_INJECTION)?;
+        ensure_no_foreign_key_violation(&transaction)?;
+        transaction.pragma_update(None, "user_version", 54)?;
+        transaction.commit()?;
         Ok(())
     }
 

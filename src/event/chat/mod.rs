@@ -183,6 +183,18 @@ pub struct ChatStreams {
     settings_url: Option<String>,
     /// 运行时 Hook 引擎缓存、会话绑定与异步完成投递队列。
     pub(crate) hooks: hooks::EventHooksRuntime,
+    /// 主 Agent 运行中时，用户手动停止 Subagent/External 或取消 Preview 产生的待注入轮中状态更新（按 `session_id` 分组）。
+    pub(crate) pending_mid_turn_injections: HashMap<String, Vec<MidTurnStateUpdate>>,
+    /// 当前轮启动时已见过的 `cancelled` Preview 记录 ID（用于 Daemon 模式下从 DB 识别轮中新取消的 Preview）。
+    pub(crate) seen_cancelled_previews: HashMap<String, std::collections::HashSet<i64>>,
+}
+
+/// 一条待在下一工具边界注入主 Agent 当前轮的用户侧状态更新。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MidTurnStateUpdate {
+    SubagentStopped(String),
+    ExternalStopped(String),
+    PreviewCancelled(String),
 }
 
 /// 一次等待裁决的沙箱审批。
@@ -209,6 +221,73 @@ pub(crate) struct PendingBegin {
 }
 
 impl ChatStreams {
+    /// 主 Agent 当前会话正在运行（streaming）时，排队一条轮中工具边界状态更新；
+    /// 若主 Agent 当前空闲则不排队（留给下一轮开轮 `<turn_context>` 统一注入）。
+    pub(crate) fn queue_mid_turn_state_update(
+        &mut self,
+        session_id: &str,
+        update: MidTurnStateUpdate,
+    ) {
+        if session_id.trim().is_empty() {
+            return;
+        }
+        let main_running = self
+            .cancels
+            .keys()
+            .any(|key| key.session == session_id && !self.subagents.contains_key(&key.session));
+        if !main_running {
+            return;
+        }
+        let queue = self
+            .pending_mid_turn_injections
+            .entry(session_id.to_string())
+            .or_default();
+        if !queue.contains(&update) {
+            queue.push(update);
+        }
+    }
+
+    /// 取出并格式化本轮工具边界待注入的状态更新 `<turn_context>` XML 块。
+    pub(crate) fn drain_mid_turn_state_update_xml(&mut self, session_id: &str) -> Option<String> {
+        let updates = self.pending_mid_turn_injections.remove(session_id)?;
+        if updates.is_empty() {
+            return None;
+        }
+        let mut previews = Vec::new();
+        let mut subagents = Vec::new();
+        let mut externals = Vec::new();
+        for update in updates {
+            match update {
+                MidTurnStateUpdate::PreviewCancelled(line) => previews.push(line),
+                MidTurnStateUpdate::SubagentStopped(line) => subagents.push(line),
+                MidTurnStateUpdate::ExternalStopped(line) => externals.push(line),
+            }
+        }
+        let mut blocks = Vec::new();
+        if !previews.is_empty() {
+            blocks.push(format!("<previews>\n{}\n</previews>", previews.join("\n")));
+        }
+        if !subagents.is_empty() {
+            blocks.push(format!(
+                "<subagents>\n{}\n</subagents>",
+                subagents.join("\n")
+            ));
+        }
+        if !externals.is_empty() {
+            blocks.push(format!(
+                "<external_agents>\n{}\n</external_agents>",
+                externals.join("\n")
+            ));
+        }
+        if blocks.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "<turn_context>\n<runtime_context>\n{}\n</runtime_context>\n</turn_context>",
+            blocks.join("\n")
+        ))
+    }
+
     /// 记录本帧可见窗格（由事件循环在几何计算后写入）。
     pub fn set_visible_panes(&mut self, rects: &[(PaneId, ratatui::layout::Rect)]) {
         self.visible_panes = rects.iter().map(|(pane, _)| *pane).collect();

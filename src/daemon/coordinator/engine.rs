@@ -822,9 +822,69 @@ fn handle_engine_event(
                     }
                     _ => None,
                 };
+                let injection_probe = match &other {
+                    AgentHostEvent::RuntimeStateUpdates { key, .. } => {
+                        let prev_count = state
+                            .pane_anywhere(key.pane)
+                            .and_then(|p| match &p.lx.chat.request {
+                                crate::app::state::RequestState::Streaming {
+                                    assistant_id, ..
+                                } => p
+                                    .lx
+                                    .chat
+                                    .messages
+                                    .iter()
+                                    .rev()
+                                    .find(|m| m.id == *assistant_id)
+                                    .map(|m| {
+                                        m.steps
+                                            .iter()
+                                            .filter(|step| {
+                                                matches!(
+                                                    step,
+                                                    crate::app::state::AssistantStepView::ContextInjection { .. }
+                                                )
+                                            })
+                                            .count()
+                                    }),
+                                _ => None,
+                            })
+                            .unwrap_or(0);
+                        Some((key.clone(), prev_count))
+                    }
+                    _ => None,
+                };
                 let prev_subagent_count = streams.subagents.len();
                 chat::handle_agent_host_event(state, streams, persistence, other);
                 persistence.pump(state);
+                if let Some((key, prev_count)) = injection_probe
+                    && let Some(p) = state.pane_anywhere(key.pane)
+                    && let crate::app::state::RequestState::Streaming { assistant_id, .. } =
+                        &p.lx.chat.request
+                    && let Some(msg) =
+                        p.lx.chat
+                            .messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.id == *assistant_id)
+                {
+                    let new_items: Vec<(i64, String, String)> = msg
+                        .steps
+                        .iter()
+                        .filter_map(|step| match step {
+                            crate::app::state::AssistantStepView::ContextInjection {
+                                position,
+                                id,
+                                content,
+                            } => Some((*position, id.clone(), content.clone())),
+                            _ => None,
+                        })
+                        .skip(prev_count)
+                        .collect();
+                    for (position, id, content) in new_items {
+                        coordinator.apply_context_injection(&key.session, id, position, content);
+                    }
+                }
                 if let Some((key, Some(prev_asst_id), prev_pending)) = steer_probe
                     && let Some(p) = state.pane_anywhere(key.pane)
                     && let crate::app::state::RequestState::Streaming {

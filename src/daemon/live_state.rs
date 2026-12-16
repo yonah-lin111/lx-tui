@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use crate::config::ai::ModelSelection;
 
 use super::protocol::{
-    AttentionPrompt, LivePartSnapshot, LiveToolSnapshot, LiveTurnSnapshot, SessionActivitySummary,
-    SessionRunStatus,
+    AttentionPrompt, LiveContextInjectionSnapshot, LivePartSnapshot, LiveToolSnapshot,
+    LiveTurnSnapshot, SessionActivitySummary, SessionRunStatus,
 };
 
 /// 单个正在运行的会话在 Daemon 内存中的实时状态投影。
@@ -37,6 +37,7 @@ pub struct LiveTurnBuffer {
     pub context_tokens: Option<u64>,
     pub parts: Vec<LivePartSnapshot>,
     pub tools: Vec<LiveToolSnapshot>,
+    pub context_injections: Vec<LiveContextInjectionSnapshot>,
     pub pending_attentions: BTreeMap<String, AttentionPrompt>,
 }
 
@@ -75,6 +76,7 @@ impl LiveTurnBuffer {
             context_tokens: None,
             parts: Vec::new(),
             tools: Vec::new(),
+            context_injections: Vec::new(),
             pending_attentions: BTreeMap::new(),
         }
     }
@@ -201,6 +203,21 @@ impl LiveTurnBuffer {
         }
         self.parts.clear();
         self.tools.clear();
+        self.context_injections.clear();
+    }
+
+    /// 记录一条轮中工具边界上下文注入（按 `id` 幂等覆盖并按 `position` 有序）。
+    pub fn apply_context_injection(&mut self, item: LiveContextInjectionSnapshot) {
+        if let Some(existing) = self
+            .context_injections
+            .iter_mut()
+            .find(|current| current.id == item.id)
+        {
+            *existing = item;
+        } else {
+            self.context_injections.push(item);
+            self.context_injections.sort_by_key(|entry| entry.position);
+        }
     }
 
     /// 导出供中途挂载终端完整水合的内存快照。
@@ -225,6 +242,7 @@ impl LiveTurnBuffer {
             context_tokens: self.context_tokens,
             parts: self.parts.clone(),
             tools: self.tools.clone(),
+            context_injections: self.context_injections.clone(),
             pending_attentions: self.pending_attentions.clone(),
         }
     }

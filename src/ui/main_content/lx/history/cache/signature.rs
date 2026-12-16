@@ -453,6 +453,15 @@ fn step_signature(
                 .is_some_and(|hooks| hooks.expanded.contains(&event.id));
             hash.write_u64(super::hook_event_block_signature(event, expanded));
         }
+        AssistantStepView::ContextInjection { id, content, .. } => {
+            hash.write_u8(3);
+            hash.write_str(id);
+            let sections = super::super::context_injection::collect_sections_from_text(content);
+            let expanded = source.chat.detail_is_expanded(id, "context_injection");
+            hash.write_u64(super::super::context_injection::block_signature(
+                &sections, expanded,
+            ));
+        }
     }
 }
 
@@ -535,6 +544,14 @@ pub(crate) fn tool_summary_header_signature(
                 hash.write_u8(u8::from(event.visible));
                 hash.write_str(event.status.as_str());
                 hash.write_str(event.tool_call_id.as_deref().unwrap_or(""));
+            }
+            AssistantStepView::ContextInjection { id, content, .. } => {
+                hash.write_u8(3);
+                hash.write_str(id);
+                hash.write_str(content);
+                hash.write_u8(u8::from(
+                    source.chat.detail_is_expanded(id, "context_injection"),
+                ));
             }
             _ => {}
         }

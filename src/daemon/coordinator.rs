@@ -497,6 +497,36 @@ impl SessionCoordinator {
         });
     }
 
+    /// 推送轮中工具边界上下文注入并同步写入内存投影与 SSE 总线。
+    pub fn apply_context_injection(
+        &self,
+        session_id: &str,
+        id: String,
+        position: i64,
+        content: String,
+    ) {
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(run) = st.active.get_mut(session_id) else {
+            return;
+        };
+        run.live
+            .apply_context_injection(super::protocol::LiveContextInjectionSnapshot {
+                id: id.clone(),
+                position,
+                content: content.clone(),
+            });
+        self.inner
+            .bus
+            .publish(DaemonEvent::ContextInjectionAppended {
+                session_id: session_id.to_string(),
+                generation: run.live.generation,
+                assistant_message_id: run.live.assistant_message_id.clone(),
+                id,
+                position,
+                content,
+            });
+    }
+
     /// 推送工具状态变更并同步写入内存投影与 SSE 总线。
     pub fn apply_tool_update(&self, session_id: &str, tool: LiveToolSnapshot) {
         let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());

@@ -54,6 +54,7 @@ fn message(
         attachments: Vec::new(),
         turn_stats: Default::default(),
         turn_context: None,
+        context_injections: Vec::new(),
     }
 }
 

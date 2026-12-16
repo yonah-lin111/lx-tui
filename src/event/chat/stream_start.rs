@@ -448,6 +448,20 @@ pub(super) fn start_stream(
     streams.guards.insert(key.clone(), guard);
     // 本轮已进入初始上下文的命令标记为已见（初始运行中的命令仍可在完成后吸收）。
     user_shell::mark_initial_seen(state, streams, &key);
+    // 新一轮开始时清空上一轮遗留的轮中注入队列，并记录当前已取消的 Preview ID 基线。
+    streams.pending_mid_turn_injections.remove(&key.session);
+    if let Some(db) = persistence.database()
+        && let Ok(records) = db.list_preview_items(&key.session)
+    {
+        let seen = records
+            .into_iter()
+            .filter(|rec| rec.status == crate::db::preview::PreviewStatus::Cancelled)
+            .map(|rec| rec.id)
+            .collect();
+        streams
+            .seen_cancelled_previews
+            .insert(key.session.clone(), seen);
+    }
     // 取消通道；sender 由 ChatStreams 持有。
     let (cancel_sender, cancel) = watch::channel(false);
     streams.cancels.insert(key.clone(), cancel_sender);

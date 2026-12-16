@@ -11,8 +11,9 @@ use crate::db::chat::{ChatMessage, ChatPart, ToolCallRecord};
 
 /// 单条 DB 消息 → 展示视图（parts 与 tools 按 position 合并）。
 pub fn view_message_of(message: &ChatMessage, models: &ModelsSnapshot) -> ChatMessageView {
-    let mut steps: Vec<AssistantStepView> =
-        Vec::with_capacity(message.parts.len() + message.tools.len());
+    let mut steps: Vec<AssistantStepView> = Vec::with_capacity(
+        message.parts.len() + message.tools.len() + message.context_injections.len(),
+    );
     steps.extend(message.parts.iter().map(|part| AssistantStepView::Part {
         position: part.position,
         part: part_view_of(part),
@@ -20,6 +21,13 @@ pub fn view_message_of(message: &ChatMessage, models: &ModelsSnapshot) -> ChatMe
     steps.extend(message.tools.iter().map(|tool| AssistantStepView::Tool {
         position: tool.position,
         call: tool_view_of(tool),
+    }));
+    steps.extend(message.context_injections.iter().map(|item| {
+        AssistantStepView::ContextInjection {
+            position: item.position,
+            id: item.id.clone(),
+            content: item.content.clone(),
+        }
     }));
     // 位置唯一（DB 事务保证），稳定排序后即为唯一时间线顺序。
     steps.sort_by_key(AssistantStepView::position);

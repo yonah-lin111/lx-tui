@@ -159,6 +159,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
                         },
                     ],
                     tools: vec![],
+                    context_injections: Vec::new(),
                     pending_attentions: Default::default(),
                 }),
             }),
