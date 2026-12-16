@@ -327,6 +327,27 @@ fn render_list_body(buf: &mut Buffer, area: Rect, panel: &FilesPanel) {
                     buf.set_stringn(sx, y, &size_str, usize::from(size_w), size_st);
                 }
             }
+            FilesRow::SearchHit(hit_idx) => {
+                let Some(hit) = panel.search_hits.get(hit_idx) else {
+                    continue;
+                };
+                let (icon, suffix, fg) = match hit.kind {
+                    FileEntryKind::Drive => ("▤ ", "", style::directory()),
+                    FileEntryKind::Directory => ("▸ ", "/", style::directory()),
+                    FileEntryKind::SymlinkDir => ("↪ ", "/", style::directory()),
+                    FileEntryKind::File => ("  ", "", style::text()),
+                    FileEntryKind::SymlinkFile => ("↪ ", "", style::muted()),
+                };
+                let display = format!("{icon}{}{suffix}", hit.rel_path);
+                let st = merge_row_style(fg, base_bg);
+                buf.set_stringn(
+                    area.x + 1,
+                    y,
+                    &display,
+                    usize::from(content_w.saturating_sub(1)),
+                    st,
+                );
+            }
         }
     }
 

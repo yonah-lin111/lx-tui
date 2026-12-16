@@ -4,6 +4,7 @@ pub mod cache;
 pub mod entry;
 pub mod path;
 pub mod preview;
+pub mod search;
 
 #[cfg(test)]
 mod tests;
@@ -13,6 +14,7 @@ use std::time::Instant;
 
 use crate::app::markdown::fuzzy;
 use crate::app::overlay::TextInput;
+use crate::config::files_favorites::FilesFavoriteRecord;
 use crate::config::remote::RemoteOs;
 
 pub use cache::{
@@ -24,6 +26,11 @@ pub use path::{FilesPath, PathStyle};
 pub use preview::{
     FILES_PREVIEW_MAX_BYTES, FilePreviewState, PreviewContent, decode_preview_bytes,
     infer_highlight_lang,
+};
+pub use search::{
+    FILES_PATH_DEBOUNCE, FILES_RECURSIVE_DEBOUNCE, FILES_SEARCH_MAX_DEPTH,
+    FILES_SEARCH_MAX_ENTRIES, FilesSearchQuery, FilesSearchRequest, FilesSearchRequestMode,
+    SearchHit, choose_recursive_depth, parse_search_query,
 };
 
 /// 浏览目标作用域（本机或远端主机）。
@@ -128,6 +135,14 @@ pub enum FilesViewMode {
     Preview,
 }
 
+/// 列表模式下的面板内子焦点（上方文件列表 vs 底部收藏栏抽屉）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FilesSubFocus {
+    #[default]
+    List,
+    Favorites,
+}
+
 /// 列表可见行类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilesRow {
@@ -135,6 +150,8 @@ pub enum FilesRow {
     Parent,
     /// `FilesPanel.entries` 中的真实下标。
     Entry(usize),
+    /// 跨目录搜索结果 `FilesPanel.search_hits` 中的真实下标。
+    SearchHit(usize),
 }
 
 /// 待事件层泵取的目录流式加载请求。
@@ -184,6 +201,16 @@ pub enum FilesIoEvent {
     },
     /// 文件预览读取失败。
     PreviewFail { ticket: u64, error: String },
+    /// 跨目录搜索分批命中回投。
+    SearchPart { ticket: u64, hits: Vec<SearchHit> },
+    /// 跨目录搜索完成。
+    SearchDone {
+        ticket: u64,
+        resolved_dir: Option<FilesPath>,
+        truncated: bool,
+    },
+    /// 跨目录搜索失败。
+    SearchFail { ticket: u64, error: String },
 }
 
 /// 右侧 `Files` 面板完整状态（单一结构体挂载在 `AppState.files_panel`）。
@@ -241,6 +268,40 @@ pub struct FilesPanel {
     pub scroll_drag: Option<u16>,
     /// 是否正在拖拽选择顶部搜索框文本。
     pub search_drag: bool,
+    /// 列表模式下的子焦点（上方列表 / 底部收藏栏）。
+    pub sub_focus: FilesSubFocus,
+    /// 底部收藏栏是否展开（参考 Prompt `[rec]`）。
+    pub favorites_open: bool,
+    /// 全局加载的收藏列表（展示时按当前 `scope.scope_key()` 过滤）。
+    pub favorites: Vec<FilesFavoriteRecord>,
+    /// 收藏列表脏标记（增删后由事件层原子写回 `files_favorites.json`）。
+    pub favorites_dirty: bool,
+    /// 收藏栏当前选中项下标（在当前作用域过滤后的列表内）。
+    pub favorites_selected: usize,
+    /// 收藏栏垂直滚动偏移。
+    pub favorites_scroll: usize,
+    /// 收藏栏鼠标悬停下标。
+    pub favorites_hover: Option<usize>,
+    /// 收藏栏最近一次左键单击 `(下标, 时刻)`，用于双击快速打开。
+    pub favorites_click: Option<(usize, Instant)>,
+    /// 跨目录搜索（路径直达 / 有界递归）状态。
+    pub search_hits: Vec<SearchHit>,
+    /// 经模糊匹配重排后的 `search_hits` 下标。
+    pub filtered_search_indices: Vec<usize>,
+    /// 跨目录搜索解析出的目标目录（用于路径直达展示）。
+    pub search_resolved_dir: Option<FilesPath>,
+    /// 跨目录搜索是否正在后台运行。
+    pub search_loading: bool,
+    /// 跨目录搜索是否达到条目上限截断。
+    pub search_truncated: bool,
+    /// 跨目录搜索错误摘要。
+    pub search_error: Option<String>,
+    /// 当前有效的跨目录搜索请求代号。
+    pub active_search_ticket: u64,
+    /// 跨目录搜索防抖到期时刻（到期后由事件循环触发泵取）。
+    pub search_debounce_at: Option<Instant>,
+    /// 待事件层泵取的跨目录搜索请求。
+    pub pending_search: Option<FilesSearchRequest>,
 }
 
 impl Default for FilesPanel {
@@ -272,6 +333,23 @@ impl Default for FilesPanel {
             row_click: None,
             scroll_drag: None,
             search_drag: false,
+            sub_focus: FilesSubFocus::List,
+            favorites_open: false,
+            favorites: Vec::new(),
+            favorites_dirty: false,
+            favorites_selected: 0,
+            favorites_scroll: 0,
+            favorites_hover: None,
+            favorites_click: None,
+            search_hits: Vec::new(),
+            filtered_search_indices: Vec::new(),
+            search_resolved_dir: None,
+            search_loading: false,
+            search_truncated: false,
+            search_error: None,
+            active_search_ticket: 0,
+            search_debounce_at: None,
+            pending_search: None,
         }
     }
 }
@@ -289,23 +367,88 @@ impl FilesPanel {
         self.row_click = None;
         self.scroll_drag = None;
         self.search_drag = false;
+        self.favorites_hover = None;
+        self.favorites_click = None;
         self.filter.clear_selection();
     }
 
-    /// 当前目录是否存在父目录（决定首行是否渲染 `..`）。
+    /// 清空跨目录搜索缓冲并取消待发搜索。
+    pub fn clear_cross_dir_search(&mut self) {
+        self.active_search_ticket = self.alloc_ticket();
+        self.search_hits.clear();
+        self.filtered_search_indices.clear();
+        self.search_resolved_dir = None;
+        self.search_loading = false;
+        self.search_truncated = false;
+        self.search_error = None;
+        self.search_debounce_at = None;
+        self.pending_search = None;
+    }
+
+    /// 当前是否应展示跨目录搜索结果（路径直达模式，或纯词有界递归已产生结果）。
+    pub fn showing_cross_dir_results(&self) -> bool {
+        let query = self.parsed_search_query();
+        match query {
+            FilesSearchQuery::PathBrowse { .. } => true,
+            FilesSearchQuery::Recursive { .. } => !self.search_hits.is_empty(),
+            FilesSearchQuery::Empty => false,
+        }
+    }
+
+    /// 解析当前顶部搜索框查询语义。
+    pub fn parsed_search_query(&self) -> FilesSearchQuery {
+        parse_search_query(
+            self.filter.text(),
+            self.current_dir.as_ref(),
+            self.scope.path_style(),
+        )
+    }
+
+    /// 返回当前主机作用域下的收藏条目切片列表。
+    pub fn scoped_favorites(&self) -> Vec<&FilesFavoriteRecord> {
+        let key = self.scope.scope_key();
+        self.favorites
+            .iter()
+            .filter(|item| item.scope_key == key)
+            .collect()
+    }
+
+    /// 判断指定路径在当前作用域下是否已收藏。
+    pub fn is_favorited(&self, path: &FilesPath) -> bool {
+        let key = self.scope.scope_key();
+        let target = path.display();
+        self.favorites
+            .iter()
+            .any(|item| item.scope_key == key && item.path == target)
+    }
+
+    /// 当前目录是否存在父目录（决定首行是否渲染 `..`；跨目录搜索模式下隐藏 `..`）。
     pub fn has_parent_row(&self) -> bool {
-        self.current_dir
-            .as_ref()
-            .is_some_and(|dir| !dir.is_top_root())
+        !self.showing_cross_dir_results()
+            && self
+                .current_dir
+                .as_ref()
+                .is_some_and(|dir| !dir.is_top_root())
     }
 
     /// 返回当前可见列表总行数（含 `..` 首行）。
     pub fn visible_row_count(&self) -> usize {
-        usize::from(self.has_parent_row()) + self.filtered_indices.len()
+        if self.showing_cross_dir_results() {
+            self.filtered_search_indices.len()
+        } else {
+            usize::from(self.has_parent_row()) + self.filtered_indices.len()
+        }
     }
 
     /// 按可见行下标解析对应的 `FilesRow`。
     pub fn row_at(&self, visual_index: usize) -> Option<FilesRow> {
+        if self.showing_cross_dir_results() {
+            return self
+                .filtered_search_indices
+                .get(visual_index)
+                .copied()
+                .map(FilesRow::SearchHit);
+        }
         if self.has_parent_row() {
             if visual_index == 0 {
                 return Some(FilesRow::Parent);
@@ -327,12 +470,82 @@ impl FilesPanel {
         self.row_at(self.selected)
     }
 
-    /// 返回当前选中条目（若选中 `..` 或列表为空则返回 `None`）。
+    /// 返回当前选中条目（若选中 `..`、跨目录命中或列表为空则返回 `None`）。
     pub fn selected_entry(&self) -> Option<&FileEntry> {
         match self.selected_row()? {
-            FilesRow::Parent => None,
+            FilesRow::Parent | FilesRow::SearchHit(_) => None,
             FilesRow::Entry(idx) => self.entries.get(idx),
         }
+    }
+
+    /// 返回当前选中行的完整路径、名称与是否目录（兼容常规条目与跨目录搜索命中）。
+    pub fn selected_target(&self) -> Option<(FilesPath, String, bool, Option<u64>)> {
+        match self.selected_row()? {
+            FilesRow::Parent => None,
+            FilesRow::Entry(idx) => {
+                let entry = self.entries.get(idx)?;
+                let base = self.current_dir.as_ref()?;
+                Some((
+                    base.join(&entry.name),
+                    entry.name.clone(),
+                    entry.kind.is_navigable_dir(),
+                    entry.size,
+                ))
+            }
+            FilesRow::SearchHit(idx) => {
+                let hit = self.search_hits.get(idx)?;
+                Some((
+                    hit.full_path.clone(),
+                    hit.name.clone(),
+                    hit.kind.is_navigable_dir(),
+                    hit.size,
+                ))
+            }
+        }
+    }
+
+    /// 对跨目录搜索结果按当前模糊词重排 `filtered_search_indices`。
+    pub fn recompute_search_filter(&mut self) {
+        let parsed = self.parsed_search_query();
+        let leaf_query = match &parsed {
+            FilesSearchQuery::PathBrowse { leaf_query, .. } => leaf_query.as_str(),
+            FilesSearchQuery::Recursive { query } => query.as_str(),
+            FilesSearchQuery::Empty => "",
+        };
+        let include_hidden = self.show_hidden || leaf_query.starts_with('.');
+        if leaf_query.is_empty() {
+            self.filtered_search_indices = self
+                .search_hits
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| include_hidden || !h.is_hidden)
+                .map(|(i, _)| i)
+                .collect();
+        } else {
+            let candidates: Vec<(usize, &SearchHit)> = self
+                .search_hits
+                .iter()
+                .enumerate()
+                .filter(|(_, h)| include_hidden || !h.is_hidden)
+                .collect();
+            let ranked = fuzzy::rank_paths(
+                &candidates,
+                leaf_query,
+                candidates.len(),
+                |(_, h)| h.rel_path.as_str(),
+                |(_, h)| h.kind.is_navigable_dir(),
+            );
+            self.filtered_search_indices = ranked
+                .into_iter()
+                .filter_map(|pos| candidates.get(pos).map(|(orig, _)| *orig))
+                .collect();
+        }
+        self.clamp_selection();
+    }
+
+    /// 取出待执行的跨目录搜索请求。
+    pub fn take_pending_search(&mut self) -> Option<FilesSearchRequest> {
+        self.pending_search.take()
     }
 
     /// 按 `show_hidden` 与顶部模糊搜索框重算 `filtered_indices`（对齐 `fuzzy::rank_paths`）。

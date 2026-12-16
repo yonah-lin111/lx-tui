@@ -188,3 +188,75 @@ fn decode_preview_handles_utf8_truncation_binary_and_empty() {
         other => panic!("expected truncated text, got {other:?}"),
     }
 }
+
+#[test]
+fn parse_search_query_splits_abs_tilde_windows_relative_and_plain_words() {
+    let cwd_posix = FilesPath::Posix("/Users/yonah/repo".into());
+    assert_eq!(
+        parse_search_query("fuzzy", Some(&cwd_posix), PathStyle::Posix),
+        FilesSearchQuery::Recursive {
+            query: "fuzzy".into()
+        }
+    );
+
+    match parse_search_query("/etc/ng", Some(&cwd_posix), PathStyle::Posix) {
+        FilesSearchQuery::PathBrowse {
+            resolved_dir,
+            leaf_query,
+            ..
+        } => {
+            assert_eq!(resolved_dir, Some(FilesPath::Posix("/etc".into())));
+            assert_eq!(leaf_query, "ng");
+        }
+        other => panic!("expected PathBrowse, got {other:?}"),
+    }
+
+    match parse_search_query("src/ui/fi", Some(&cwd_posix), PathStyle::Posix) {
+        FilesSearchQuery::PathBrowse {
+            resolved_dir,
+            leaf_query,
+            ..
+        } => {
+            assert_eq!(
+                resolved_dir,
+                Some(FilesPath::Posix("/Users/yonah/repo/src/ui".into()))
+            );
+            assert_eq!(leaf_query, "fi");
+        }
+        other => panic!("expected relative PathBrowse, got {other:?}"),
+    }
+
+    match parse_search_query("~/projects/lx", Some(&cwd_posix), PathStyle::Posix) {
+        FilesSearchQuery::PathBrowse {
+            raw_dir,
+            resolved_dir,
+            leaf_query,
+            ..
+        } => {
+            assert_eq!(raw_dir, "~/projects");
+            assert_eq!(resolved_dir, None);
+            assert_eq!(leaf_query, "lx");
+        }
+        other => panic!("expected tilde PathBrowse, got {other:?}"),
+    }
+
+    let cwd_win = FilesPath::Windows("C:/Users/Lenovo".into());
+    match parse_search_query("D:\\work\\sr", Some(&cwd_win), PathStyle::Windows) {
+        FilesSearchQuery::PathBrowse {
+            resolved_dir,
+            leaf_query,
+            ..
+        } => {
+            assert_eq!(resolved_dir, Some(FilesPath::Windows("D:/work".into())));
+            assert_eq!(leaf_query, "sr");
+        }
+        other => panic!("expected win PathBrowse, got {other:?}"),
+    }
+
+    assert_eq!(choose_recursive_depth(&FilesPath::Posix("/".into())), 1);
+    assert_eq!(choose_recursive_depth(&FilesPath::Windows("C:/".into())), 1);
+    assert_eq!(
+        choose_recursive_depth(&cwd_posix),
+        FILES_SEARCH_MAX_DEPTH
+    );
+}

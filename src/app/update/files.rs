@@ -155,6 +155,16 @@ pub fn activate_selected(state: &mut AppState) -> bool {
                 open_preview(state, target, entry.name, entry.size)
             }
         }
+        FilesRow::SearchHit(idx) => {
+            let Some(hit) = state.files_panel.search_hits.get(idx).cloned() else {
+                return false;
+            };
+            if hit.kind.is_navigable_dir() {
+                navigate_to(state, hit.full_path)
+            } else {
+                open_preview(state, hit.full_path, hit.name, hit.size)
+            }
+        }
     }
 }
 
@@ -436,6 +446,36 @@ pub fn apply_io_event(state: &mut AppState, event: FilesIoEvent) -> bool {
                 return false;
             };
             preview.content = PreviewContent::Failed(error);
+            true
+        }
+        FilesIoEvent::SearchPart { ticket, hits } => {
+            if ticket != state.files_panel.active_search_ticket {
+                return false;
+            }
+            state.files_panel.search_hits.extend(hits);
+            state.files_panel.recompute_search_filter();
+            true
+        }
+        FilesIoEvent::SearchDone {
+            ticket,
+            resolved_dir,
+            truncated,
+        } => {
+            if ticket != state.files_panel.active_search_ticket {
+                return false;
+            }
+            state.files_panel.search_loading = false;
+            state.files_panel.search_resolved_dir = resolved_dir;
+            state.files_panel.search_truncated = truncated;
+            state.files_panel.recompute_search_filter();
+            true
+        }
+        FilesIoEvent::SearchFail { ticket, error } => {
+            if ticket != state.files_panel.active_search_ticket {
+                return false;
+            }
+            state.files_panel.search_loading = false;
+            state.files_panel.search_error = Some(error);
             true
         }
     }
