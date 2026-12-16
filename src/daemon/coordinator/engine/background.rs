@@ -256,6 +256,7 @@ pub(super) fn mirror_background_started_runs(
             user_text,
             Vec::new(),
             subagent_report_json,
+            None,
             assistant_id.clone(),
             asst_seq,
             model,

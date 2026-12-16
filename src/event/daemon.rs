@@ -263,6 +263,7 @@ impl DaemonBridge {
                                         assistant_sequence: resp.assistant_sequence,
                                         title: resp.title,
                                         record_history: resp.record_history,
+                                        turn_context: resp.turn_context,
                                     }));
                             }
                             Err(error) => {

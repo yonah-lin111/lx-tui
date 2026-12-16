@@ -152,6 +152,7 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
             assistant_sequence,
             title,
             record_history,
+            turn_context,
         } => {
             let models = state.models.clone();
             // 严格校验请求态，防止 SSE `SessionExecutionSettled` 先行将窗格置回 `Idle`
@@ -269,6 +270,7 @@ pub fn on_daemon_client_event(state: &mut AppState, event: DaemonClientEvent) ->
                 &user_text,
                 &user_attachments,
                 None,
+                turn_context.as_deref(),
                 &assistant_message_id,
                 assistant_sequence,
                 model_label,
@@ -414,6 +416,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
             user_text,
             user_attachments,
             subagent_report_json,
+            turn_context,
             assistant_message_id,
             assistant_sequence,
             model,
@@ -445,6 +448,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         &user_text,
                         &user_attachments,
                         subagent_report_json.as_deref(),
+                        turn_context.as_deref(),
                         &assistant_message_id,
                         assistant_sequence,
                         model_label.clone(),
@@ -519,6 +523,7 @@ fn apply_daemon_envelope(state: &mut AppState, env: EventEnvelope) -> bool {
                         &user_text,
                         &user_attachments,
                         subagent_report_json.as_deref(),
+                        None,
                         &assistant_message_id,
                         assistant_sequence,
                         model_label.clone(),

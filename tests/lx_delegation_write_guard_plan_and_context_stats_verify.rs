@@ -284,6 +284,7 @@ fn v2_missing_context_limit_degrades_and_settled_event_recomputes_immediately() 
                         assistant_sequence: 1,
                         model: None,
                         started_at_ms: 1_000,
+                        turn_context: None,
                     },
                 },
                 EventEnvelope {

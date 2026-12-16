@@ -200,6 +200,8 @@ pub struct LiveTurnSnapshot {
     pub user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
     #[serde(default)]
     pub subagent_report_json: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_context: Option<String>,
     #[serde(default)]
     pub is_steered: bool,
     #[serde(default)]
@@ -261,6 +263,9 @@ pub struct StartTurnResponse {
     /// 该轮是否允许客户端写入全局 `prompt_history`；合成汇报/唤醒轮为 false。
     #[serde(default = "default_record_history")]
     pub record_history: bool,
+    /// 本轮冻结的用户消息增量上下文（`<turn_context>`），供客户端开轮立即渲染提示词注入卡。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_context: Option<String>,
 }
 
 /// `POST /api/sessions/:id/steer` 请求体。
@@ -362,6 +367,8 @@ pub enum DaemonEvent {
         user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
         #[serde(default)]
         subagent_report_json: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_context: Option<String>,
         assistant_message_id: String,
         assistant_sequence: i64,
         model: Option<ModelSelection>,

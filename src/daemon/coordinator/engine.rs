@@ -452,50 +452,57 @@ async fn handle_start_turn(
     }
     chat::pump_chat_streams(state, streams, ev_tx, persistence);
 
-    let (bound_sid, user_msg_id, user_attachments, assistant_id, assistant_seq, started_at, title) =
-        state
-            .pane_anywhere(pane)
-            .and_then(|p| {
-                let sid = p.lx.chat.session_id.clone()?;
-                let asst_id = match &p.lx.chat.request {
-                    crate::app::state::RequestState::Streaming { assistant_id, .. } => {
-                        assistant_id.clone()
-                    }
-                    _ => return None,
-                };
-                let user_msg = p.lx.chat.messages.iter().rev().find(|m| m.role == "user");
-                let user_id = user_msg.map(|m| m.id.clone()).unwrap_or_default();
-                let user_attachments = user_msg.map(|m| m.attachments.clone()).unwrap_or_default();
-                let asst_seq =
-                    p.lx.chat
-                        .messages
-                        .iter()
-                        .rev()
-                        .find(|m| m.id == asst_id)
-                        .map(|m| m.sequence)
-                        .unwrap_or(0);
-                let title = p
-                    .lx
-                    .chat
+    let (
+        bound_sid,
+        user_msg_id,
+        user_attachments,
+        turn_context,
+        assistant_id,
+        assistant_seq,
+        started_at,
+        title,
+    ) = state
+        .pane_anywhere(pane)
+        .and_then(|p| {
+            let sid = p.lx.chat.session_id.clone()?;
+            let asst_id = match &p.lx.chat.request {
+                crate::app::state::RequestState::Streaming { assistant_id, .. } => {
+                    assistant_id.clone()
+                }
+                _ => return None,
+            };
+            let user_msg = p.lx.chat.messages.iter().rev().find(|m| m.role == "user");
+            let user_id = user_msg.map(|m| m.id.clone()).unwrap_or_default();
+            let user_attachments = user_msg.map(|m| m.attachments.clone()).unwrap_or_default();
+            let turn_context = user_msg.and_then(|m| m.turn_context.clone());
+            let asst_seq =
+                p.lx.chat
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.id == asst_id)
+                    .map(|m| m.sequence)
+                    .unwrap_or(0);
+            let title =
+                p.lx.chat
                     .session_title
                     .clone()
                     .filter(|t| !t.trim().is_empty())
                     .unwrap_or_else(|| req.prompt.lines().next().unwrap_or("Session").to_string());
-                Some((
-                    sid,
-                    user_id,
-                    user_attachments,
-                    asst_id,
-                    asst_seq,
-                    p.lx.chat
-                        .turn_started_at_ms
-                        .unwrap_or_else(crate::db::now_ms),
-                    title,
-                ))
-            })
-            .ok_or_else(|| {
-                CoordinatorError::Internal("turn did not enter streaming state".into())
-            })?;
+            Some((
+                sid,
+                user_id,
+                user_attachments,
+                turn_context,
+                asst_id,
+                asst_seq,
+                p.lx.chat
+                    .turn_started_at_ms
+                    .unwrap_or_else(crate::db::now_ms),
+                title,
+            ))
+        })
+        .ok_or_else(|| CoordinatorError::Internal("turn did not enter streaming state".into()))?;
 
     session_panes.insert(bound_sid.clone(), pane);
     let (resp, _cancel_rx, steer_rx) = coordinator.begin_run_with_reports(
@@ -506,6 +513,7 @@ async fn handle_start_turn(
         req.prompt,
         user_attachments,
         req.subagent_report_json,
+        turn_context,
         assistant_id,
         assistant_seq,
         req.model,

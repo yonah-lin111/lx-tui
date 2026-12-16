@@ -113,12 +113,14 @@ pub(super) fn project_attention_to_pane(
 
 /// 确保本轮 `user` 与 `assistant` 消息严格按时间线顺序排列（`user` 恒在 `assistant` 之前），
 /// 防止 `TurnSubmitted` / `PartDelta` 先于快照到达时把用户消息追加到助手消息下方。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn ensure_turn_messages_ordered<'a>(
     messages: &'a mut Vec<ChatMessageView>,
     user_message_id: &str,
     user_text: &str,
     user_attachments: &[crate::db::chat::MessageAttachmentMeta],
     subagent_report_json: Option<&str>,
+    turn_context: Option<&str>,
     assistant_id: &str,
     assistant_sequence: i64,
     model_label: Option<String>,
@@ -148,11 +150,19 @@ pub(super) fn ensure_turn_messages_ordered<'a>(
             if existing_user.reports.is_empty() && !parsed_reports.is_empty() {
                 existing_user.reports = parsed_reports;
             }
+            if existing_user.turn_context.is_none()
+                && let Some(ctx) = turn_context.filter(|text| !text.trim().is_empty())
+            {
+                existing_user.turn_context = Some(ctx.to_string());
+            }
         } else {
             let mut user_msg =
                 user_message_view(user_message_id.to_string(), user_seq, user_text.to_string());
             user_msg.attachments = user_attachments.to_vec();
             user_msg.reports = parsed_reports;
+            user_msg.turn_context = turn_context
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_string);
             if let Some(asst_idx) = messages.iter().position(|m| m.id == assistant_id) {
                 messages.insert(asst_idx, user_msg);
             } else {
@@ -387,6 +397,7 @@ pub fn attach_live_turn_snapshot(
         &live.user_text,
         &live.user_attachments,
         live.subagent_report_json.as_deref(),
+        live.turn_context.as_deref(),
         &live.assistant_message_id,
         live.assistant_sequence,
         model_label,

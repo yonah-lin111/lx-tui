@@ -335,6 +335,7 @@ fn send_message_snaps_follow_bottom_on_commit_daemon_and_steer() {
             assistant_sequence: 1,
             title: "title".into(),
             record_history: true,
+            turn_context: None,
         },
     ));
     {
@@ -405,6 +406,7 @@ fn send_message_snaps_follow_bottom_on_commit_daemon_and_steer() {
             assistant_sequence: 3,
             title: "title".into(),
             record_history: true,
+            turn_context: None,
         },
     ));
     assert!(
@@ -452,6 +454,7 @@ fn synthetic_report_turn_never_records_prompt_history_local_or_daemon() {
             assistant_sequence: committed_turn.assistant_sequence,
             title: "title".into(),
             record_history: false,
+            turn_context: None,
         },
     ));
     assert!(state.prompt_history.entries().is_empty());

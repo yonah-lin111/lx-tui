@@ -295,6 +295,7 @@ impl SessionCoordinator {
             user_text,
             Vec::new(),
             None,
+            None,
             assistant_message_id,
             assistant_sequence,
             model,
@@ -304,7 +305,7 @@ impl SessionCoordinator {
         )
     }
 
-    /// 登记一轮新的活跃执行（可选携带 `user_attachments` 与 `subagent_report_json` 供 TUI 立即渲染）。
+    /// 登记一轮新的活跃执行（可选携带 `user_attachments`、`subagent_report_json` 与 `turn_context` 供 TUI 立即渲染）。
     #[allow(clippy::too_many_arguments)]
     pub fn begin_run_with_reports(
         &self,
@@ -315,6 +316,7 @@ impl SessionCoordinator {
         user_text: String,
         user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
         subagent_report_json: Option<String>,
+        turn_context: Option<String>,
         assistant_message_id: String,
         assistant_sequence: i64,
         model: Option<ModelSelection>,
@@ -362,6 +364,7 @@ impl SessionCoordinator {
         );
         live.user_attachments = user_attachments.clone();
         live.subagent_report_json = subagent_report_json.clone();
+        live.turn_context = turn_context.clone();
         st.active.insert(
             session_id.clone(),
             ActiveSessionRun {
@@ -386,6 +389,7 @@ impl SessionCoordinator {
                 user_text: user_text.clone(),
                 user_attachments: user_attachments.clone(),
                 subagent_report_json,
+                turn_context: turn_context.clone(),
                 assistant_message_id: assistant_message_id.clone(),
                 assistant_sequence,
                 model,
@@ -403,6 +407,7 @@ impl SessionCoordinator {
                 title,
                 seq,
                 record_history,
+                turn_context,
             },
             cancel_rx,
             steer_rx,
