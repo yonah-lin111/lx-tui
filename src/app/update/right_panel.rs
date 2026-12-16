@@ -46,6 +46,8 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
         state.preview_press_hit = None;
     } else if prev == RightTab::Web {
         clear_right_web_transient_state(state);
+    } else if prev == RightTab::Files {
+        state.files_panel.clear_transient();
     }
     match tab {
         RightTab::Prompt => {
@@ -79,6 +81,11 @@ pub fn select_right_tab(state: &mut AppState, tab: RightTab) -> bool {
             state.prompt_resize_pending = true;
             state.todo.scope_list.search.clear_selection();
             super::chat::web::apply_ai_web_status(&mut state.right_web.lx);
+        }
+        RightTab::Files => {
+            state.prompt_resize_pending = true;
+            state.todo.scope_list.search.clear_selection();
+            super::files::sync_active_workspace(state, false);
         }
     }
     true
@@ -130,6 +137,7 @@ fn focus_right_tab(state: &mut AppState, tab: RightTab) -> bool {
         RightTab::Todo => FocusedContainer::Todo,
         RightTab::Preview => FocusedContainer::Preview,
         RightTab::Web => FocusedContainer::Web,
+        RightTab::Files => FocusedContainer::Files,
     })
 }
 
@@ -155,6 +163,11 @@ pub fn docs_panel_active(state: &AppState) -> bool {
 /// 右侧 Web 面板当前是否处于激活可见态。
 pub fn web_panel_active(state: &AppState) -> bool {
     state.is_right_web_visible()
+}
+
+/// 右侧 Files 面板当前是否处于激活可见态。
+pub fn files_panel_active(state: &AppState) -> bool {
+    state.files_panel_visible()
 }
 
 #[cfg(test)]

@@ -493,6 +493,11 @@ pub fn has_visible_selection(state: &AppState) -> bool {
                     return true;
                 }
             }
+            crate::app::state::RightTab::Files => {
+                if state.files_panel.filter.has_selection() {
+                    return true;
+                }
+            }
         }
     }
 

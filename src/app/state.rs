@@ -238,6 +238,8 @@ pub struct AppState {
     pub docs_scroll_drag: Option<u16>,
     /// 正在拖拽选择的 Docs 树搜索框。
     pub docs_search_drag: bool,
+    /// 右侧容器 `Files` 磁盘浏览器状态（含本地/远端目录、LRU 缓存与只读预览）。
+    pub files_panel: crate::app::files::FilesPanel,
     pub workspaces: Vec<Workspace>,
     pub active_workspace: usize,
     /// 左侧栏工作区历史列表状态（视图模式、过滤、选中与滚动）。
@@ -493,6 +495,22 @@ impl AppState {
         self.focused == FocusedContainer::Preview
     }
 
+    /// 右侧 Files 面板是否持有键盘焦点。
+    pub fn files_focused(&self) -> bool {
+        self.focused == FocusedContainer::Files
+    }
+
+    /// 右侧 Files 面板当前是否处于可见状态（桌面未折叠或紧凑正展示右栏）。
+    pub fn files_panel_visible(&self) -> bool {
+        !self.standalone_lx
+            && self.right_tab == RightTab::Files
+            && if self.compact_restore.is_some() {
+                self.compact_panel() == Some(CompactPanel::Right)
+            } else {
+                !self.prompt_collapsed
+            }
+    }
+
     /// 构造初始状态：单个工作区（以当前路径末段命名），单个自动命名终端标签，
     /// 加全局 prompt 右栏。
     pub fn demo() -> Self {
@@ -548,6 +566,7 @@ impl AppState {
             docs_row_click: None,
             docs_scroll_drag: None,
             docs_search_drag: false,
+            files_panel: crate::app::files::FilesPanel::default(),
             workspaces: vec![Workspace {
                 name,
                 tabs: vec![Tab::single_terminal()],

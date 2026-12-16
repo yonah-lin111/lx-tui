@@ -31,6 +31,7 @@ fn tab_label(tab: RightTab) -> &'static str {
         RightTab::Todo => text::RIGHT_TAB_TODO_LABEL,
         RightTab::Preview => text::RIGHT_TAB_PREVIEW_LABEL,
         RightTab::Web => text::RIGHT_TAB_WEB_LABEL,
+        RightTab::Files => text::files::RIGHT_TAB_FILES_LABEL,
     }
 }
 
@@ -112,6 +113,7 @@ pub(crate) fn render(
         RightTab::Todo => state.todo_focused(),
         RightTab::Preview => state.preview_focused(),
         RightTab::Web => state.web_focused(),
+        RightTab::Files => state.files_focused(),
     };
     let border = Block::bordered().border_style(style::border(focused));
     let inner = border.inner(area);
@@ -138,6 +140,8 @@ pub(crate) fn render(
         RightTab::Preview => preview::render(frame, area, state),
         // Web：复用 lx 纯 Web 对话页面 + 硬件光标
         RightTab::Web => web::render(frame, area, state, cache),
+        // Files：T6 补全完整列表与预览渲染
+        RightTab::Files => None,
     }
 }
 

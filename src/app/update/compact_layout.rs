@@ -136,7 +136,12 @@ pub fn toggle_compact_left(state: &mut AppState) {
 
 /// 右栏按钮：未打开时聚焦当前右栏页，已打开时返回 Chat。
 pub fn toggle_compact_right(state: &mut AppState) {
-    if state.prompt_focused() || state.docs_focused() || state.todo_focused() || state.web_focused()
+    if state.prompt_focused()
+        || state.docs_focused()
+        || state.todo_focused()
+        || state.preview_focused()
+        || state.web_focused()
+        || state.files_focused()
     {
         back_to_compact_chat(state);
     } else {

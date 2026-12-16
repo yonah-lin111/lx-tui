@@ -16,7 +16,7 @@
 | 任务 ID | 任务名称 | 核心涉及文件 | 预计行数（新文件） | 状态 |
 |---|---|---|---:|---|
 | **T1** | 核心路径、条目模型与有界 LRU 缓存 | `src/app/files/{mod,entry,path,cache,preview}.rs` | ~580 | 已完成 |
-| **T2** | 右侧 Tab 枚举、焦点与纯状态更新 | `src/app/state/interaction.rs`, `src/app/state.rs`, `src/app/update/{right_panel,files,workspace}.rs` | ~420 | 待执行 |
+| **T2** | 右侧 Tab 枚举、焦点与纯状态更新 | `src/app/state/interaction.rs`, `src/app/state.rs`, `src/app/update/{right_panel,files,workspace}.rs` | ~420 | 已完成 |
 | **T3** | 远端流式 SSH `exec_stream_lines` 与跨 OS 命令层 | `src/remote/fs.rs`, `src/remote/files.rs` | ~420 | 待执行 |
 | **T4** | 本地流式读取、远端按需连接池与异步事件泵 | `src/platform/`, `src/event/files/{mod,local,remote,preview}.rs`, `src/event/mod.rs` | ~520 | 待执行 |
 | **T5** | 键盘输入路由（`FocusedContainer::Files`） | `src/input/files.rs`, `src/input/mod.rs` | ~180 | 待执行 |

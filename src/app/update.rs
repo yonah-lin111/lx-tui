@@ -8,6 +8,7 @@ mod compact_layout;
 mod dialog;
 mod docs;
 mod editor;
+pub mod files;
 mod focus;
 mod interaction;
 mod lx_inventory;
