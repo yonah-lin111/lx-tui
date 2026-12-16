@@ -44,8 +44,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// 当前 Schema 版本；v52 重建 `prompt_history` 移除 `text UNIQUE` 并增加 `spans_json`。
-pub const SCHEMA_VERSION: i64 = 52;
+/// 当前 Schema 版本；v53 重建 `agent_message_attachment` 放行 `kind = 'remote'`。
+pub const SCHEMA_VERSION: i64 = 53;
 
 /// 当前 Schema 版本（测试断言用；不暴露可变入口）。
 #[cfg(test)]

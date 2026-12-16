@@ -11,6 +11,7 @@ mod v49_session_favorites;
 mod v50_todo_workspace_fk;
 mod v51_preview_and_global_btw;
 mod v52_prompt_history_spans;
+mod v53_remote_attachment;
 
 use rusqlite::{Connection, params};
 use schema::*;
@@ -357,6 +358,9 @@ impl Database {
         }
         if version < 52 {
             self.migrate_v52_prompt_history_spans()?;
+        }
+        if version < 53 {
+            self.migrate_v53_remote_attachment()?;
         }
         self.ensure_cwd_switch_allows_move()?;
         self.ensure_preview_submit_message_column()?;
