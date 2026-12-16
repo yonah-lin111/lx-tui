@@ -563,3 +563,18 @@ where
 - `rtk cargo fmt --check`
 - `rtk cargo clippy --all-targets -- -D warnings`
 - `rtk cargo test`（针对受影响模块精准运行 + 回归）
+
+---
+
+## 11. 二期增强设计（交互打磨、路径直达/跨目录模糊搜索、底部收藏栏与完整右键菜单）
+
+### 11.1 已确认的二期边界（Grill Me 决策记录）
+
+| 序号 | 决策项 | 已确认结论 |
+|---|---|---|
+| 1 | **返回上级单击生效** | 点击 `↩ ..` 行**单击一次**立即返回上级目录（无需双击） |
+| 2 | **Hover 与选中视觉对齐** | 完全对齐 `src/ui/right_panel/prompt/tree.rs`：悬停行整行铺 `style::selection()`；选中行不铺底色，仅左侧显示 `text::AGENT_SELECTED_MARKER` |
+| 3 | **路径快捷跳转 + 跨目录模糊搜索** | **双模融合**：① 输入含 `/`、`\`、`~` 或盘符（如 `C:`）时拆分 `(dir_prefix, leaf_filter)`，防抖 150ms 按需单层拉取目标目录并模糊过滤，回车直达目录或打开命中项；② 输入纯关键词时先 0ms 过滤当前目录，防抖 200ms 后在当前目录向下触发有界子目录搜索（深度 ≤ 4、根目录自动降为 1、上限 2,000 条、超时 3s、随时可取消） |
+| 4 | **底部收藏栏（Favorites）** | 参考 Prompt `[rec]` 抽屉交互（`├favorites───[x]┤`）；通过 `Ctrl+B` 或顶栏 `[★]` 开关；展开后原文件列表仍可点击，子焦点在 `List` ↔ `Favorites` 间自由切换；双击收藏项快速打开；按主机作用域（`local` / `remote://<host_id>`）隔离并持久化至 `<user-data-root>/config/files_favorites.json` |
+| 5 | **完整右键菜单（只读）** | 文件列表项：`Open`、`Add/Remove Favorite`、`Copy Path`、`Copy Name`、`Refresh`、`Show/Hide Hidden Files`；收藏栏项：`Open`、`Open Parent Folder`、`Copy Path`、`Remove from Favorites` |
+

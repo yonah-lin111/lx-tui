@@ -24,6 +24,11 @@
 | **T7** | 鼠标点击、双击、右键菜单、悬停与滚轮交互 | `src/event/mouse/files.rs`, `src/event/mouse/{press,hover,wheel}.rs`, `src/app/overlay/` | ~360 | 已完成 |
 | **T8** | 单元测试全覆盖（路径/LRU/模糊/远端解析/UI） | `src/app/files/tests.rs`, `src/remote/files.rs`, `src/ui/right_panel/files/tests.rs` | ~550 | 已完成 |
 | **T9** | 三端真实远端主机集成测试与全量门禁校验 | `tests/remote_files_live.rs`（`win-box` / `mac-deploy` / `yonha-ubuntu`） | ~220 | 已完成 |
+| **T10** | 收藏栏 JSON 持久化与双模搜索状态模型 | `src/config/files_favorites.rs`, `src/app/files/{favorites,search,mod}.rs` | ~420 | 待执行 |
+| **T11** | 跨目录路径直达 + 本地/远端有界递归搜索后端 | `src/remote/files.rs`, `src/event/files/{search,mod}.rs`, `src/event/mod.rs` | ~420 | 待执行 |
+| **T12** | 路径跳转、收藏栏命令与完整右键菜单更新层 | `src/app/update/files.rs`, `src/app/overlay/mod.rs`, `src/app/update/menu/mod.rs`, `src/input/files.rs` | ~360 | 待执行 |
+| **T13** | Prompt 风格 Hover 配色、跨目录命中与底部收藏抽屉渲染 | `src/ui/right_panel/files/{geometry,list,favorites,mod}.rs`, `src/ui/text/files.rs` | ~420 | 待执行 |
+| **T14** | 单击 `..` 返回、收藏栏鼠标交互、单测与三端实机验证 | `src/event/mouse/files.rs`, `tests/remote_files_live.rs` | ~280 | 待执行 |
 
 ---
 
