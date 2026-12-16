@@ -1,6 +1,6 @@
 # 任务清单 — 内置 Provider 模型自动更新、@ Remote Item、Report 历史污染修复与状态注入
 
-> **状态**：Phase 0–6（含全量 Code Review 与 P0–P2 修复）已在 `.worktrees/lx-provider-remote-history-state`（分支 `feat/provider-remote-history-state`）全部实现并验证，**待用户确认后合并至 `dev`**。  
+> **状态**：已合并至 `dev`（Phase 0–6 全部实现、完成 3 路 Code Review 与 P0–P2 修复，并清理 worktree 与隔离库）。  
 > **设计文档**：[`design.md`](./design.md)  
 > **审查记录**：[`review.md`](./review.md)  
 > **基线**：`dev` 分支当前代码；实施前先确认 `git status` 与工作区无冲突改动，不触碰无关用户改动。

@@ -1,6 +1,7 @@
 # Code Review — `feat/provider-remote-history-state` vs `dev`
 
 > **审查范围**：分支 `feat/provider-remote-history-state` 相对 `dev` 的全部提交（内置 Provider 自动刷新与推理等级、`@` Remote 引用与 DB v53、Report 提示词历史去污、Preview/Subagent/External 状态注入与 DB v54、`◆ Context injected` 卡片与时间线去重、`RecapRunning` 动画、`<turn_aborted>` 在途工具名清单与 Daemon 实时同步）。  
+> **合并状态**：全部 P0–P2 修复已完成验证并合并至 `dev`。  
 > **审查方式**：3 路并行只读 `explore` subagent 分域核查（Area 1：AI 目录/Remote/历史；Area 2：状态注入/DB v54/Daemon；Area 3：UI 历史/卡片/缓存/时间线）。  
 > **全局规范核查**：生产代码无新增 `unwrap()`/`expect()`；TUI 与模型提示词无中文文案泄漏；`@` Remote 引用、DB v53、Report 提示词历史修复与 `RecapRunning` 动画均未发现缺陷。
 

@@ -1,8 +1,8 @@
 # 内置 Provider 模型自动更新、@ Remote Item、Report 历史污染修复与 Preview/Subagent/External 状态注入设计方案
 
-> **当前状态**：**已实现（工作区 `feat/provider-remote-history-state`，待用户确认是否合并至 `dev`）**  
+> **当前状态**：**已实现并合并至 `dev`**（含 Phase 0–6、3 路 Code Review 与 P0–P2 全量修复）  
 > **任务目录**：`docs/feature/lx-provider-auto-update-remote-mention-history-and-state-injection/`  
-> **关联文档**：[`task.md`](./task.md)  
+> **关联文档**：[`task.md`](./task.md) · [`review.md`](./review.md)  
 > **参考实现**：
 > - `/Users/yonah/projects/agent/opencode-v2/packages/core/src/models-dev.ts`
 > - `/Users/yonah/projects/agent/opencode-v2/packages/core/src/variant.ts`
