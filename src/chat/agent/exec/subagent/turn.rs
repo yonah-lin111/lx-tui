@@ -506,7 +506,8 @@ impl ExecSubagentPool {
                 );
                 self.parent_session_id = saved_parent;
             }
-            AgentHostRequest::UserShellUpdates { reply } => {
+            AgentHostRequest::UserShellUpdates { reply }
+            | AgentHostRequest::RuntimeStateUpdates { reply } => {
                 let _ = reply.send(Vec::new());
             }
             // 子 agent 模式不支持用户 steer：始终返回空批次与无 pending。

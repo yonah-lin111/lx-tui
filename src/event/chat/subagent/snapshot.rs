@@ -37,7 +37,7 @@ struct SnapshotEntry {
 }
 
 /// 生成当前根会话树下已知子 agent 的结构化环境摘要（含 running / idle / interrupted /
-/// completed，排除 cancelled）。无 DB 时回退到内存句柄（单测路径）。
+/// completed，以及所有用户主动停止的 `stopped_by_user=true` 终态；排除 Agent 自身 `close` 的 `cancelled`）。无 DB 时回退到内存句柄（单测路径）。
 pub(crate) fn known_subagent_lines(
     streams: &ChatStreams,
     database: Option<&Database>,
@@ -51,10 +51,13 @@ pub(crate) fn known_subagent_lines(
         let queues = runner::tree_queue_states(database, workspace, &tree);
         for record in &tree.records {
             let status = projected_agent_status(streams, record, queues.get(&record.agent_id));
-            if AgentStatus::parse(&status) == Some(AgentStatus::Cancelled) {
+            known_ids.insert(record.agent_id.clone());
+            let is_cancelled = AgentStatus::parse(&status) == Some(AgentStatus::Cancelled);
+            let user_stopped = streams.user_stopped.contains(&record.agent_id);
+            if is_cancelled && !user_stopped {
+                // Agent 主动 `close_agent` 已在工具结果中知晓，不再注入冗余终态。
                 continue;
             }
-            known_ids.insert(record.agent_id.clone());
             entries.push(SnapshotEntry {
                 agent_path: record.agent_path.clone(),
                 agent_id: record.agent_id.clone(),
@@ -62,7 +65,7 @@ pub(crate) fn known_subagent_lines(
                 role: record.role.as_str().to_string(),
                 status,
                 title: record.title.clone(),
-                created_at_ms: record.created_at_ms,
+                created_at_ms: record.completed_at_ms.unwrap_or(record.created_at_ms),
             });
         }
     }
@@ -70,7 +73,11 @@ pub(crate) fn known_subagent_lines(
         if handle.parent.session != parent_session && handle.root_session != parent_session {
             continue;
         }
-        if known_ids.contains(&handle.agent_id) || handle.status == STATUS_CANCELLED {
+        if known_ids.contains(&handle.agent_id) {
+            continue;
+        }
+        let user_stopped = streams.user_stopped.contains(&handle.agent_id);
+        if handle.status == STATUS_CANCELLED && !user_stopped {
             continue;
         }
         entries.push(SnapshotEntry {
@@ -102,15 +109,39 @@ pub(crate) fn known_subagent_lines(
     let mut lines = vec![header.to_string()];
     for entry in entries.into_iter().take(MAX_SNAPSHOT_SUBAGENTS) {
         let title = first_line(&entry.title);
+        let user_stopped = streams.user_stopped.contains(&entry.agent_id);
+        let stopped_part = if user_stopped {
+            " stopped_by_user=true"
+        } else {
+            ""
+        };
+        let note_part = if user_stopped {
+            " note=\"stopped by user; do not resume or send input unless the user asks\""
+        } else {
+            ""
+        };
         let line = if title.is_empty() {
             format!(
-                "- path={} id={} nickname={} role={} status={}",
-                entry.agent_path, entry.agent_id, entry.nickname, entry.role, entry.status
+                "- path={} id={} nickname={} role={} status={}{}{}",
+                entry.agent_path,
+                entry.agent_id,
+                entry.nickname,
+                entry.role,
+                entry.status,
+                stopped_part,
+                note_part
             )
         } else {
             format!(
-                "- path={} id={} nickname={} role={} status={} · {}",
-                entry.agent_path, entry.agent_id, entry.nickname, entry.role, entry.status, title
+                "- path={} id={} nickname={} role={} status={}{}{} · {}",
+                entry.agent_path,
+                entry.agent_id,
+                entry.nickname,
+                entry.role,
+                entry.status,
+                stopped_part,
+                note_part,
+                title
             )
         };
         let extra = line.len() + 1;

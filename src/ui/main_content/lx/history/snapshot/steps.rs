@@ -573,6 +573,20 @@ impl super::Builder<'_> {
                 clickable: true,
             });
         }
+        if let AssistantStepView::ContextInjection { id, .. } = step
+            && let BlockPaint::SystemEvent { card } = block.paint.as_ref()
+            && let Some(span) = card.click_span()
+        {
+            self.snapshot.cards.push(CardRegion {
+                kind: CardKind::ContextInjection {
+                    message_id: id.clone(),
+                },
+                card_start: block_start.saturating_add(span.offset),
+                card_rows: span.rows,
+                card_cols: CardCols::Text(span.cols),
+                clickable: true,
+            });
+        }
         self.rows = block_start.saturating_add(block.rows);
         blocks.push(block);
         step_index + 1

@@ -177,3 +177,64 @@ async fn fetch_models_handles_google_models_payload_from_local_mock() {
         "{request}"
     );
 }
+
+#[test]
+fn protocol_reasoning_variants_for_deepseek_omits_medium() {
+    let variants = protocol_reasoning_variants("deepseek", "deepseek-v4-pro", None);
+    assert_eq!(
+        variants.keys().map(String::as_str).collect::<Vec<_>>(),
+        vec!["high", "low", "max", "none"]
+    );
+}
+
+#[test]
+fn merge_catalog_for_builtin_preset_overwrites_builtin_and_preserves_custom() {
+    let catalog = default_models_for_preset("deepseek");
+    let mut previous = BTreeMap::new();
+    let mut stale_builtin = catalog["deepseek-v4-pro"].clone();
+    stale_builtin.variants = BTreeMap::from([(
+        "medium".to_string(),
+        serde_json::json!({"reasoningEffort": "medium"}),
+    )]);
+    previous.insert("deepseek-v4-pro".to_string(), stale_builtin);
+    previous.insert(
+        "my-custom-deepseek".to_string(),
+        ModelConfig {
+            id: "my-custom-deepseek".to_string(),
+            name: "My Custom".to_string(),
+            transport: None,
+            limit: None,
+            modalities: None,
+            variants: BTreeMap::new(),
+            variant: None,
+            pricing: None,
+            extra: serde_json::Map::new(),
+        },
+    );
+    let discovered = vec![DiscoveredModel {
+        id: "deepseek-r1-preview".to_string(),
+        name: None,
+    }];
+    let merged = merge_catalog_for_builtin_preset(
+        "deepseek",
+        ProviderTransport::OpenaiCompatible,
+        catalog,
+        Some(&previous),
+        &discovered,
+    );
+    assert!(
+        !merged["deepseek-v4-pro"].variants.contains_key("medium"),
+        "stale builtin variants must be overwritten by latest catalog"
+    );
+    assert!(merged["deepseek-v4-pro"].variants.contains_key("max"));
+    assert!(
+        merged.contains_key("my-custom-deepseek"),
+        "user custom model must be preserved"
+    );
+    assert!(
+        !merged["deepseek-r1-preview"]
+            .variants
+            .contains_key("medium"),
+        "discovered DeepSeek model must not generate medium"
+    );
+}

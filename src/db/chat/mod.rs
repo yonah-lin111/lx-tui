@@ -6,6 +6,7 @@
 pub mod attachment;
 pub mod btw;
 mod compact;
+mod context_injection;
 mod favorite;
 mod finish;
 mod fork;
@@ -35,6 +36,7 @@ pub use compact::{
     COMPACT_ACTIVE, COMPACT_REVERTED, CompactCheckpoint, CompactCommit, CompactCommitted,
     CompactKind, CompactRevert,
 };
+pub use context_injection::{ContextInjectionRecord, StandaloneContextInjectionRecord};
 pub use favorite::SessionFavoriteState;
 pub use fork::{ForkedChatSession, copy_session_images};
 pub use hooks::{HookContextRecord, HookEventDetail, HookEventInsert, HookEventRecord};
@@ -150,6 +152,8 @@ pub struct ChatMessage {
     pub tools: Vec<ToolCallRecord>,
     /// 该消息的附件元数据（按 `(message_id, position)` 有序；仅用户消息非空）。
     pub attachments: Vec<MessageAttachmentMeta>,
+    /// 该消息的轮中工具边界上下文注入记录（按 `(message_id, position)` 有序；仅助手消息非空）。
+    pub context_injections: Vec<ContextInjectionRecord>,
 }
 
 /// 一条消息内的一个内容块。
@@ -312,6 +316,7 @@ impl Database {
                     parts: Vec::new(),
                     tools: Vec::new(),
                     attachments: Vec::new(),
+                    context_injections: Vec::new(),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -362,6 +367,8 @@ impl Database {
         }
         let mut attachments_by_message =
             attachment::load_attachments_by_session(&self.conn, session_id)?;
+        let mut injections_by_message =
+            context_injection::load_context_injections_by_session(&self.conn, session_id)?;
         for message in &mut messages {
             if let Some(parts) = by_message.remove(&message.external_id) {
                 message.parts = parts;
@@ -371,6 +378,9 @@ impl Database {
             }
             if let Some(attachments) = attachments_by_message.remove(&message.external_id) {
                 message.attachments = attachments;
+            }
+            if let Some(injections) = injections_by_message.remove(&message.external_id) {
+                message.context_injections = injections;
             }
         }
         Ok(Some(messages))
@@ -830,12 +840,14 @@ fn replace_parts(
         if part.position < 0 || !positions.insert(part.position) {
             return Err(DbError::PositionConflict);
         }
-        // 同一位置已被工具调用或内联 Hook 占用时同样拒绝：共用消息内时间线编号。
+        // 同一位置已被工具调用、内联 Hook 或轮中上下文注入占用时同样拒绝：共用消息内时间线编号。
         let taken: Option<i64> = transaction
             .query_row(
                 r#"SELECT 1 FROM agent_tool_call WHERE message_id = ?1 AND position = ?2
                    UNION ALL
-                   SELECT 1 FROM agent_hook_event WHERE message_id = ?1 AND step_position = ?2"#,
+                   SELECT 1 FROM agent_hook_event WHERE message_id = ?1 AND step_position = ?2
+                   UNION ALL
+                   SELECT 1 FROM agent_context_injection WHERE message_id = ?1 AND position = ?2"#,
                 params![assistant_message_id, part.position],
                 |row| row.get(0),
             )
@@ -955,7 +967,8 @@ pub(crate) fn next_session_sequence(transaction: &Connection, session_id: &str) 
         SELECT sequence FROM agent_model_switch WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_permission_switch WHERE session_id = ?1 UNION ALL \
         SELECT sequence FROM agent_cwd_switch WHERE session_id = ?1 UNION ALL \
-        SELECT sequence FROM agent_hook_event WHERE session_id = ?1)";
+        SELECT sequence FROM agent_hook_event WHERE session_id = ?1 UNION ALL \
+        SELECT sequence FROM agent_context_injection WHERE session_id = ?1 AND sequence IS NOT NULL)";
     transaction
         .query_row(SQL, params![session_id], |row| row.get(0))
         .map_err(DbError::from)

@@ -105,6 +105,52 @@ impl SystemCard {
         }
     }
 
+    /// 可整体折叠/展开的卡片（如 `◆ Context injected`）：
+    /// 折叠态仅展示标题行（无 `├─`/`└─`），点击标题行展开；展开态展示标题 + 树体节点，点击整卡任意行收起。
+    pub(super) fn collapsible_sections(
+        width: u16,
+        header: Vec<Segment>,
+        nodes: Vec<Node>,
+        expanded: bool,
+    ) -> Self {
+        let header = wrap_spans(&header, usize::from(width));
+        let body = if expanded && !nodes.is_empty() {
+            let sections = vec![Section::fixed(nodes)];
+            tree::layout(&sections, width)
+        } else {
+            Layout {
+                rows: Vec::new(),
+                node_rows: Vec::new(),
+                total: 0,
+                hidden: 0,
+            }
+        };
+        let mut cols: Vec<Option<(u16, u16)>> = header
+            .iter()
+            .map(|line| {
+                let end = line
+                    .iter()
+                    .map(|seg| unicode_width::UnicodeWidthStr::width(seg.text.as_str()))
+                    .sum::<usize>()
+                    .min(usize::from(width)) as u16;
+                (end > 0).then_some((0, end))
+            })
+            .collect();
+        cols.extend(body.row_cols());
+        let rows = header.len() + body.rows.len();
+        let click = (rows > 0).then_some(ClickSpan {
+            offset: 0,
+            rows,
+            cols,
+        });
+        Self {
+            header,
+            body,
+            click,
+            extra_clicks: Vec::new(),
+        }
+    }
+
     /// 由外部已排好的合并组树行构造卡片（多条 Hook 合并组专用）。
     pub(super) fn from_group_rows(
         width: u16,

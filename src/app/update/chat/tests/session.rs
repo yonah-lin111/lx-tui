@@ -42,6 +42,7 @@ fn session_loaded_restores_context_usage_and_stats() {
             attachments: Vec::new(),
             turn_stats: Default::default(),
             turn_context: None,
+            context_injections: Vec::new(),
         },
         crate::db::chat::ChatMessage {
             external_id: "a1".into(),
@@ -76,6 +77,7 @@ fn session_loaded_restores_context_usage_and_stats() {
             attachments: Vec::new(),
             turn_stats: Default::default(),
             turn_context: None,
+            context_injections: Vec::new(),
         },
     ];
     assert!(on_session_loaded(

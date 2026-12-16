@@ -45,6 +45,16 @@ pub enum TokenKind {
     ReferFolder,
     /// `@[refer-image](path)` 图片引用。
     ReferImage,
+    /// `@[refer-skill](path)` Skill 引用。
+    ReferSkill,
+    /// `@[refer-mcp](server)` MCP 引用。
+    ReferMcp,
+    /// `@[refer-subagent](target)` Subagent 引用。
+    ReferSubagent,
+    /// `@[refer-external](target)` External Agent 引用。
+    ReferExternal,
+    /// `@[refer-remote](host_id)` Remote 主机引用。
+    ReferRemote,
     /// `@ref/末两段` 短引用（文件 / 文件夹 / 图片由形状推断，统一一种样式）。
     ShortRef,
     /// 模板块预设字段名（`- Requirements:` 中的 `Requirements`），按字段独立配前景色、不铺背景。
@@ -101,10 +111,11 @@ fn refer_token(kind: markdown::ReferKind) -> TokenKind {
         markdown::ReferKind::File => TokenKind::ReferFile,
         markdown::ReferKind::Folder => TokenKind::ReferFolder,
         markdown::ReferKind::Image => TokenKind::ReferImage,
-        markdown::ReferKind::Skill
-        | markdown::ReferKind::Mcp
-        | markdown::ReferKind::Subagent
-        | markdown::ReferKind::External => TokenKind::ReferFile,
+        markdown::ReferKind::Skill => TokenKind::ReferSkill,
+        markdown::ReferKind::Mcp => TokenKind::ReferMcp,
+        markdown::ReferKind::Subagent => TokenKind::ReferSubagent,
+        markdown::ReferKind::External => TokenKind::ReferExternal,
+        markdown::ReferKind::Remote => TokenKind::ReferRemote,
     }
 }
 

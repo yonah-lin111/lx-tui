@@ -143,6 +143,7 @@ pub(super) fn start_recipient(
         context_limit: frozen.context_limit,
         mcp: &mcp_snapshot,
         sandbox: &effective_sandbox,
+        remote: Some(&state.remote_config),
     }) {
         Ok(context) => context,
         Err(error) => {

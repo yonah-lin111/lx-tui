@@ -85,6 +85,10 @@ pub enum AgentHostEvent {
         key: RequestKey,
         reply: oneshot::Sender<Vec<String>>,
     },
+    RuntimeStateUpdates {
+        key: RequestKey,
+        reply: oneshot::Sender<Vec<String>>,
+    },
     /// 下一次采样前注入当前轮的 steer 批次；事件层负责建轮、落库与可见状态推进。
     SteerInputs {
         key: RequestKey,
@@ -173,6 +177,7 @@ impl AgentHostEvent {
             | Self::PreviewPrompt { key, .. }
             | Self::ApproveSandbox { key, .. }
             | Self::UserShellUpdates { key, .. }
+            | Self::RuntimeStateUpdates { key, .. }
             | Self::SteerInputs { key, .. }
             | Self::HasPendingSteers { key, .. }
             | Self::Subagent { key, .. }
@@ -270,6 +275,12 @@ impl AgentHost for EventHost {
                 key: self.key.clone(),
                 reply,
             },
+            AgentHostRequest::RuntimeStateUpdates { reply } => {
+                AgentHostEvent::RuntimeStateUpdates {
+                    key: self.key.clone(),
+                    reply,
+                }
+            }
             AgentHostRequest::SteerInputs { reply } => AgentHostEvent::SteerInputs {
                 key: self.key.clone(),
                 reply,
@@ -436,6 +447,87 @@ pub fn handle_agent_host_event(
             let updates = super::user_shell::poll_updates(state, streams, persistence, &key);
             let _ = reply.send(updates);
             false
+        }
+        AgentHostEvent::RuntimeStateUpdates { key, reply } => {
+            let is_subagent = streams.subagents.contains_key(&key.session);
+            if is_subagent || !streams.cancels.contains_key(&key) {
+                let _ = reply.send(Vec::new());
+                return false;
+            }
+            // Daemon 模式下客户端取消 Preview 直接写 SQLite，这里按基线增量检出新取消项。
+            if let Some(db) = persistence.database()
+                && let Ok(records) = db.list_preview_items(&key.session)
+            {
+                let seen = streams
+                    .seen_cancelled_previews
+                    .entry(key.session.clone())
+                    .or_default();
+                let mut newly_cancelled = Vec::new();
+                for rec in records {
+                    if rec.status == crate::db::preview::PreviewStatus::Cancelled
+                        && seen.insert(rec.id)
+                    {
+                        newly_cancelled.push(format!(
+                            "- round={} format={} status=cancelled note=\"cancelled; do not wait for submission\"",
+                            rec.round_index, rec.format
+                        ));
+                    }
+                }
+                for line in newly_cancelled {
+                    streams.queue_mid_turn_state_update(
+                        &key.session,
+                        super::MidTurnStateUpdate::PreviewCancelled(line),
+                    );
+                }
+            }
+            let Some(xml) = streams.drain_mid_turn_state_update_xml(&key.session) else {
+                let _ = reply.send(Vec::new());
+                return false;
+            };
+            let mut ui_changed = false;
+            let assistant_id =
+                state
+                    .pane_anywhere(key.pane)
+                    .and_then(|pane| match &pane.lx.chat.request {
+                        crate::app::state::RequestState::Streaming { assistant_id, .. } => {
+                            Some(assistant_id.clone())
+                        }
+                        _ => None,
+                    });
+            if let Some(assistant_id) = assistant_id {
+                let persisted = persistence
+                    .database()
+                    .zip(streams.db_workspaces.get(&key))
+                    .and_then(|(db, ws)| {
+                        db.append_context_injection(ws, &key.session, &assistant_id, &xml)
+                            .ok()
+                    });
+                if let Some(pane) = state.pane_mut_anywhere(key.pane)
+                    && let Some(msg) = pane
+                        .lx
+                        .chat
+                        .messages
+                        .iter_mut()
+                        .rev()
+                        .find(|m| m.id == assistant_id)
+                {
+                    let (pos, id, content) = match persisted {
+                        Some(rec) => (rec.position, rec.id, rec.content),
+                        None => {
+                            let next_pos = msg
+                                .steps
+                                .iter()
+                                .map(crate::app::state::AssistantStepView::position)
+                                .max()
+                                .map_or(0, |p| p + 1);
+                            (next_pos, format!("ctxinj-mem-{next_pos}"), xml.clone())
+                        }
+                    };
+                    ui_changed |= msg.upsert_context_injection(pos, id, content);
+                }
+            }
+            let _ = reply.send(vec![xml]);
+            ui_changed
         }
         AgentHostEvent::SteerInputs { key, reply } => {
             super::steer::deliver(state, streams, persistence, key, reply)

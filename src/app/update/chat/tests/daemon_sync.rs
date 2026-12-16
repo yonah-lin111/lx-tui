@@ -49,6 +49,7 @@ fn two_panes_on_same_session_receive_identical_deltas_and_settle_together() {
                     assistant_sequence: 1,
                     model: None,
                     started_at_ms: 1_000,
+                    turn_context: None,
                 },
             },
             EventEnvelope {
@@ -238,6 +239,7 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
                     user_text: "go".into(),
                     user_attachments: Vec::new(),
                     subagent_report_json: None,
+                    turn_context: None,
                     is_steered: false,
                     title: "Live".into(),
                     model: None,
@@ -254,6 +256,7 @@ fn connected_event_hydrates_active_and_requests_snapshot_for_bound_pane() {
                         completed_at_ms: None,
                     }],
                     tools: vec![],
+                    context_injections: Vec::new(),
                     pending_attentions: Default::default(),
                 }),
             }),
@@ -282,6 +285,7 @@ fn turn_submitted_binds_session_clears_draft_and_requests_snapshot() {
         target.lx.chat.request = RequestState::Committing {
             generation: 1,
             draft: "hello world".into(),
+            record_history: true,
         };
     }
     state.effects.clear();
@@ -299,6 +303,8 @@ fn turn_submitted_binds_session_clears_draft_and_requests_snapshot() {
             assistant_message_id: "asst-7".into(),
             assistant_sequence: 1,
             title: "hello world".into(),
+            record_history: true,
+            turn_context: None,
         }
     ));
     let target = state.pane_anywhere(pane).expect("pane");
@@ -391,6 +397,7 @@ fn late_user_message_in_snapshot_always_orders_before_assistant_and_closes_think
                     user_text: "这个agent项目有什么功能".into(),
                     user_attachments: Vec::new(),
                     subagent_report_json: None,
+                    turn_context: None,
                     is_steered: false,
                     title: "这个agent项目有什么功能".into(),
                     model: None,
@@ -417,6 +424,7 @@ fn late_user_message_in_snapshot_always_orders_before_assistant_and_closes_think
                         },
                     ],
                     tools: vec![],
+                    context_injections: Vec::new(),
                     pending_attentions: Default::default(),
                 }),
             }),
@@ -655,6 +663,7 @@ fn session_execution_settled_recomputes_context_tokens_immediately() {
                     assistant_sequence: 1,
                     model: None,
                     started_at_ms: 1_000,
+                    turn_context: None,
                 },
             },
             EventEnvelope {
@@ -826,6 +835,7 @@ fn daemon_turn_submitted_cancels_in_memory_pending_preview_rounds() {
         target.lx.chat.request = RequestState::Committing {
             generation: 1,
             draft: "who are you".into(),
+            record_history: true,
         };
         target
             .lx
@@ -847,6 +857,8 @@ fn daemon_turn_submitted_cancels_in_memory_pending_preview_rounds() {
             assistant_message_id: "a-bypass".into(),
             assistant_sequence: 2,
             title: "Title".into(),
+            record_history: true,
+            turn_context: None,
         },
     ));
 
@@ -914,6 +926,7 @@ fn daemon_session_execution_started_cancels_pending_preview_on_terminal_hosted_l
                 assistant_sequence: 2,
                 model: None,
                 started_at_ms: 1_000,
+                turn_context: None,
             },
         }]),
     ));
@@ -1016,6 +1029,7 @@ fn daemon_turn_submitted_and_execution_started_render_user_attachments_and_reset
         target.lx.chat.request = RequestState::Committing {
             generation: 1,
             draft: "check @[refer-skill](lx-grill) and @[refer-file](AGENTS.md)".into(),
+            record_history: true,
         };
     }
 
@@ -1059,6 +1073,8 @@ fn daemon_turn_submitted_and_execution_started_render_user_attachments_and_reset
             assistant_message_id: "a-att-1".into(),
             assistant_sequence: 1,
             title: "Attach test".into(),
+            record_history: true,
+            turn_context: None,
         },
     ));
 
@@ -1106,6 +1122,8 @@ fn late_turn_submitted_after_idle_does_not_wedge_pane_into_streaming() {
             assistant_message_id: "a-race".into(),
             assistant_sequence: 1,
             title: "Race".into(),
+            record_history: true,
+            turn_context: None,
         },
     ));
     let target = state.pane_anywhere(pane).expect("pane");

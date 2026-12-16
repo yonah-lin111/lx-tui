@@ -69,7 +69,8 @@ impl AgentHost for ScriptedHookHost {
             AgentHostRequest::PreviewPrompt { reply, .. } => {
                 let _ = reply.send(Err(HostError::Cancelled));
             }
-            AgentHostRequest::UserShellUpdates { reply } => {
+            AgentHostRequest::UserShellUpdates { reply }
+            | AgentHostRequest::RuntimeStateUpdates { reply } => {
                 let _ = reply.send(Vec::new());
             }
             AgentHostRequest::SteerInputs { reply } => {

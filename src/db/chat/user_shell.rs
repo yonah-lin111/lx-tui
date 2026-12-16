@@ -342,6 +342,7 @@ impl super::Database {
                 parts: Vec::new(),
                 tools: Vec::new(),
                 attachments: Vec::new(),
+                context_injections: Vec::new(),
                 turn_stats: Default::default(),
                 turn_context: None,
             })

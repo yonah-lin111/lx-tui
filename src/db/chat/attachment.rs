@@ -20,6 +20,8 @@ pub enum MessageAttachmentKind {
     Subagent,
     /// 用户通过 `@` 提及的外部 ACP agent（目录/模型或活跃实例）。
     External,
+    /// 用户通过 `@` 提及的静态远程主机配置（`source_path` 存 `RemoteReferenceSnapshot` JSON）。
+    Remote,
 }
 
 impl MessageAttachmentKind {
@@ -32,6 +34,7 @@ impl MessageAttachmentKind {
             Self::Mcp => "mcp",
             Self::Subagent => "subagent",
             Self::External => "external",
+            Self::Remote => "remote",
         }
     }
 
@@ -44,6 +47,7 @@ impl MessageAttachmentKind {
             "mcp" => Some(Self::Mcp),
             "subagent" => Some(Self::Subagent),
             "external" => Some(Self::External),
+            "remote" => Some(Self::Remote),
             _ => None,
         }
     }

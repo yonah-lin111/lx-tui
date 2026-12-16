@@ -399,6 +399,7 @@ fn session_loaded_merges_parts_and_tools_by_position() {
             attachments: Vec::new(),
             turn_stats: Default::default(),
             turn_context: None,
+            context_injections: Vec::new(),
         },
         crate::db::chat::ChatMessage {
             external_id: "a1".into(),
@@ -457,6 +458,7 @@ fn session_loaded_merges_parts_and_tools_by_position() {
             attachments: Vec::new(),
             turn_stats: Default::default(),
             turn_context: None,
+            context_injections: Vec::new(),
         },
     ];
     assert!(on_session_loaded(

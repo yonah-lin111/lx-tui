@@ -101,6 +101,17 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
         hash.write_i64(seq);
     }
     hash.write_usize(source.messages.len());
+    hash.write_usize(source.standalone_context_injections.len());
+    for item in source.standalone_context_injections {
+        hash.write_str(&item.id);
+        hash.write_i64(item.sequence);
+        hash.write_str(&item.content);
+        hash.write_u8(u8::from(
+            source
+                .chat
+                .detail_is_expanded(&item.id, "context_injection"),
+        ));
+    }
     hash.write_usize(source.notices.len());
     hash.write_usize(source.checkpoints.len());
     for (index, message) in source.messages.iter().enumerate() {
@@ -212,6 +223,15 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
                 usage_card,
                 source.chat.detail_is_expanded(&message.id, "usage"),
             );
+        }
+        // 重要运行时状态提示词注入卡（Preview / Subagent / External）。
+        if let Some(turn_ctx) = message.turn_context.as_deref() {
+            hash.write_str(turn_ctx);
+            hash.write_u8(u8::from(
+                source
+                    .chat
+                    .detail_is_expanded(&message.id, "context_injection"),
+            ));
         }
     }
     for notice in source.notices {
@@ -444,6 +464,15 @@ fn step_signature(
                 .is_some_and(|hooks| hooks.expanded.contains(&event.id));
             hash.write_u64(super::hook_event_block_signature(event, expanded));
         }
+        AssistantStepView::ContextInjection { id, content, .. } => {
+            hash.write_u8(3);
+            hash.write_str(id);
+            let sections = super::super::context_injection::collect_sections_from_text(content);
+            let expanded = source.chat.detail_is_expanded(id, "context_injection");
+            hash.write_u64(super::super::context_injection::block_signature(
+                &sections, expanded,
+            ));
+        }
     }
 }
 
@@ -526,6 +555,14 @@ pub(crate) fn tool_summary_header_signature(
                 hash.write_u8(u8::from(event.visible));
                 hash.write_str(event.status.as_str());
                 hash.write_str(event.tool_call_id.as_deref().unwrap_or(""));
+            }
+            AssistantStepView::ContextInjection { id, content, .. } => {
+                hash.write_u8(3);
+                hash.write_str(id);
+                hash.write_str(content);
+                hash.write_u8(u8::from(
+                    source.chat.detail_is_expanded(id, "context_injection"),
+                ));
             }
             _ => {}
         }

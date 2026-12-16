@@ -310,10 +310,12 @@ fn apply_agent_mention_input(state: &mut AppState, pane: PaneId, command: LxInpu
     let Some(agent_id) = target.lx.agent_edit_id().map(str::to_string) else {
         return false;
     };
+    let remote_hosts = target.lx.mention_remote_hosts();
     let Some(composer) = target.lx.agents.composer_mut(&agent_id) else {
         return false;
     };
     let editor = composer.editor_mut();
+    editor.set_mention_remote_hosts(remote_hosts);
     if editor.mention_visible() {
         match command {
             LxInput::Left => {

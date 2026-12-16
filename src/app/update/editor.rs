@@ -371,6 +371,11 @@ fn route_mention_panel(state: &mut AppState, command: &EditorCommand) -> bool {
     state
         .prompt
         .sync_referenced_folders(&state.referenced.folders);
+    state
+        .prompt
+        .set_mention_remote_hosts(crate::app::prompt::remote_mention_entries(
+            &state.remote_config,
+        ));
     if !state.prompt.mention_active() {
         return false;
     }

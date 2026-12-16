@@ -610,7 +610,9 @@ fn try_send_persists_folded_paste_tokens_in_turn_and_prompt_history_for_recall()
 
     assert!(try_send(&mut state, pane));
     let (generation, sent_draft) = match &state.pane_anywhere(pane).unwrap().lx.chat.request {
-        RequestState::Committing { generation, draft } => (*generation, draft.clone()),
+        RequestState::Committing {
+            generation, draft, ..
+        } => (*generation, draft.clone()),
         other => panic!("expected Committing, got {other:?}"),
     };
     assert_eq!(sent_draft, expected_draft);

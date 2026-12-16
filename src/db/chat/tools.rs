@@ -175,6 +175,9 @@ impl Database {
                        UNION ALL
                        SELECT step_position AS position FROM agent_hook_event
                        WHERE message_id = ?1 AND step_position IS NOT NULL
+                       UNION ALL
+                       SELECT position FROM agent_context_injection
+                       WHERE message_id = ?1 AND position IS NOT NULL
                    )"#,
                 params![message_id],
                 |row| row.get(0),
@@ -187,7 +190,9 @@ impl Database {
                    UNION ALL
                    SELECT 1 FROM agent_tool_call WHERE message_id = ?1 AND position = ?2
                    UNION ALL
-                   SELECT 1 FROM agent_hook_event WHERE message_id = ?1 AND step_position = ?2"#,
+                   SELECT 1 FROM agent_hook_event WHERE message_id = ?1 AND step_position = ?2
+                   UNION ALL
+                   SELECT 1 FROM agent_context_injection WHERE message_id = ?1 AND position = ?2"#,
                 params![message_id, position],
                 |row| row.get(0),
             )

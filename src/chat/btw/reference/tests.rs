@@ -43,6 +43,7 @@ fn msg(
         tools,
         turn_stats: Default::default(),
         turn_context: None,
+        context_injections: Vec::new(),
     }
 }
 

@@ -111,6 +111,8 @@ pub enum RequestState {
     Committing {
         generation: u64,
         draft: String,
+        /// 该轮是否允许在 DB ack 后写入全局 prompt_history；合成唤醒/汇报轮为 false。
+        record_history: bool,
     },
     /// 网络流在途；`assistant_id` 为该轮 checkpoint/finish 的 DB 目标。
     Streaming {
@@ -221,6 +223,24 @@ pub enum InputHintLevel {
     Warning,
 }
 
+/// 独立时间线上下文注入展示视图（空闲或轮末立即落盘，按 `sequence` 排序）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandaloneContextInjectionView {
+    pub id: String,
+    pub sequence: i64,
+    pub content: String,
+}
+
+impl From<&crate::db::chat::StandaloneContextInjectionRecord> for StandaloneContextInjectionView {
+    fn from(rec: &crate::db::chat::StandaloneContextInjectionRecord) -> Self {
+        Self {
+            id: rec.id.clone(),
+            sequence: rec.sequence,
+            content: rec.content.clone(),
+        }
+    }
+}
+
 /// 单窗格的聊天状态：会话引用、历史视图与请求状态机。
 #[derive(Debug, Clone)]
 pub struct LxChat {
@@ -236,6 +256,8 @@ pub struct LxChat {
     pub image_originals: std::collections::HashMap<String, GeneratedImageOriginal>,
     /// 独立持久化的撤销提示（不进入 messages / 模型上下文）。
     pub notices: Vec<super::rewind::RewindNoticeView>,
+    /// 空闲/轮末独立持久化的上下文注入卡片（按 `sequence` 排序，与 `notices` 同级）。
+    pub standalone_context_injections: Vec<StandaloneContextInjectionView>,
     /// 会话 revision（撤销预检与迟到结果防护）。
     pub revision: u64,
     /// 请求状态机。
@@ -419,6 +441,7 @@ impl LxChat {
             message_times: std::collections::HashMap::new(),
             image_originals: std::collections::HashMap::new(),
             notices: Vec::new(),
+            standalone_context_injections: Vec::new(),
             revision: 0,
             request: RequestState::Idle,
             committing_spans: crate::app::markdown::TrackedSpans::default(),
@@ -510,6 +533,28 @@ impl LxChat {
         changed
     }
 
+    /// 插入或原位更新一条独立时间线上下文注入卡片（按 `sequence` 升序排列）。
+    pub fn upsert_standalone_context_injection(
+        &mut self,
+        view: StandaloneContextInjectionView,
+    ) -> bool {
+        if let Some(existing) = self
+            .standalone_context_injections
+            .iter_mut()
+            .find(|item| item.id == view.id)
+        {
+            if *existing == view {
+                return false;
+            }
+            *existing = view;
+            return true;
+        }
+        self.standalone_context_injections.push(view);
+        self.standalone_context_injections
+            .sort_by_key(|item| item.sequence);
+        true
+    }
+
     /// 复位**会话级**展示状态（`/new`、会话删除、切换到别的会话共用）：`plan` 会拼进
     /// 本轮 system 上下文，`selected_tool` 残留会指向已删除的消息，两者都不能跨会话继承。
     pub fn reset_session_view(&mut self) {
@@ -527,6 +572,7 @@ impl LxChat {
         self.message_times.clear();
         self.image_originals.clear();
         self.notices.clear();
+        self.standalone_context_injections.clear();
         self.revision = 0;
         self.follow_bottom = true;
         self.input_tokens_reset();

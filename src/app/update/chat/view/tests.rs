@@ -60,6 +60,7 @@ fn message(parts: Vec<ChatPart>, tools: Vec<ToolCallRecord>) -> ChatMessage {
         attachments: Vec::new(),
         turn_stats: Default::default(),
         turn_context: None,
+        context_injections: Vec::new(),
     }
 }
 

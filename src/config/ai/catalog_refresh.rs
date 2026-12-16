@@ -15,8 +15,11 @@ use serde_json::Value;
 use super::connect::{
     connect_path_for_ai_path, load_connect, materialize_preset_provider, save_connect,
 };
-use super::presets::{find_preset, update_catalog_models};
-use super::verify::{fetch_provider_models, merge_discovered_models_for_preset};
+use super::presets::{default_models_for_preset, find_preset, update_catalog_models};
+use super::verify::{
+    fetch_provider_models, merge_catalog_for_builtin_preset, merge_discovered_models_for_preset,
+    protocol_reasoning_variants, toggle_off_variant_params, variant_params_for_effort,
+};
 use super::{AiConfigError, ModelConfig, ModelLimit, ProviderTransport, user_data_root};
 
 /// 主目录地址（experimental v2，仅请求聊天/决策/图像模型）。
@@ -29,6 +32,10 @@ pub const FALLBACK_CATALOG_URL: &str = "https://models.dev/api.json";
 /// 目录响应体上限。
 const MAX_CATALOG_BYTES: usize = 32 * 1024 * 1024;
 
+/// 缓存解析版本：解析规则升级（如新增 capabilities.reasoning effort/toggle 解析）时递增，
+/// 避免旧缓存配合 304 Not Modified 锁死过期的 variants。
+const CATALOG_CACHE_VERSION: u32 = 2;
+
 /// 云端目录缓存路径：`<user_data_root>/config/models_catalog_cache.json`。
 pub fn catalog_cache_path() -> Result<PathBuf, AiConfigError> {
     Ok(user_data_root()?
@@ -39,6 +46,8 @@ pub fn catalog_cache_path() -> Result<PathBuf, AiConfigError> {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CatalogCache {
+    #[serde(default)]
+    version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -47,10 +56,11 @@ struct CatalogCache {
     models: BTreeMap<String, BTreeMap<String, ModelConfig>>,
 }
 
-/// 启动时读取磁盘缓存（缺失/损坏返回空表，仅保留 30 家内置白名单）。
+/// 启动时读取磁盘缓存（缺失/损坏/旧版本返回空表，仅保留 30 家内置白名单）。
 #[cfg(not(test))]
 pub(crate) fn cached_catalog_models() -> BTreeMap<String, BTreeMap<String, ModelConfig>> {
     load_cache()
+        .filter(|cache| cache.version == CATALOG_CACHE_VERSION)
         .map(|cache| {
             cache
                 .models
@@ -154,8 +164,8 @@ pub fn parse_models_dev_catalog(
                 api.contains_key("responses")
                     .then_some(super::ModelTransport::OpenaiResponses)
             });
-            let variants = reasoning_variants(provider_id, id, transport, model);
-            let default_variant = variants.contains_key("high").then(|| "high".to_string());
+            let (variants, default_variant) =
+                reasoning_variants_and_default(provider_id, id, transport, model);
             models.insert(
                 id.to_string(),
                 ModelConfig {
@@ -234,32 +244,131 @@ fn json_object(input: Option<&Vec<Value>>, output: Option<&Vec<Value>>) -> Value
     Value::Object(object)
 }
 
-fn reasoning_variants(
+#[derive(Debug, Clone, Default)]
+struct ReasoningCaps {
+    supported: bool,
+    toggle: bool,
+    efforts: Vec<String>,
+    default: Option<String>,
+}
+
+fn parse_reasoning_caps(reasoning: Option<&Value>) -> ReasoningCaps {
+    match reasoning {
+        Some(Value::Bool(true)) => ReasoningCaps {
+            supported: true,
+            ..ReasoningCaps::default()
+        },
+        Some(Value::Object(object)) => {
+            let supported = object
+                .get("supported")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            if !supported {
+                return ReasoningCaps::default();
+            }
+            let toggle = object
+                .get("toggle")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let efforts = object
+                .get("effort")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    let mut out = Vec::new();
+                    for item in items {
+                        let Some(value) = item.as_str().map(str::trim).filter(|v| !v.is_empty())
+                        else {
+                            continue;
+                        };
+                        if value == "default" || out.iter().any(|v: &String| v == value) {
+                            continue;
+                        }
+                        out.push(value.to_string());
+                    }
+                    out
+                })
+                .unwrap_or_default();
+            let default = object
+                .get("default")
+                .and_then(Value::as_object)
+                .and_then(|default| default.get("value"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| *value != "default" && !value.is_empty())
+                .map(str::to_string);
+            ReasoningCaps {
+                supported,
+                toggle,
+                efforts,
+                default,
+            }
+        }
+        _ => ReasoningCaps::default(),
+    }
+}
+
+fn reasoning_variants_and_default(
     provider_id: &str,
     model_id: &str,
     transport: Option<super::ModelTransport>,
     model: &serde_json::Map<String, Value>,
-) -> BTreeMap<String, Value> {
+) -> (BTreeMap<String, Value>, Option<String>) {
     let reasoning = model
         .get("capabilities")
         .and_then(Value::as_object)
         .and_then(|capabilities| capabilities.get("reasoning"))
         .or_else(|| model.get("reasoning"));
-    if !reasoning_enabled(reasoning) {
-        return BTreeMap::new();
+    let caps = parse_reasoning_caps(reasoning);
+    if !caps.supported {
+        return (BTreeMap::new(), None);
     }
-    super::verify::protocol_reasoning_variants(provider_id, model_id, transport)
-}
-
-fn reasoning_enabled(value: Option<&Value>) -> bool {
-    match value {
-        Some(Value::Bool(enabled)) => *enabled,
-        Some(Value::Object(object)) => object
-            .get("supported")
-            .and_then(Value::as_bool)
-            .unwrap_or(true),
-        _ => false,
-    }
+    let variants = if caps.efforts.is_empty() && !caps.toggle {
+        protocol_reasoning_variants(provider_id, model_id, transport)
+    } else {
+        let mut out = BTreeMap::new();
+        if caps.toggle
+            && let Some(none_params) = toggle_off_variant_params(provider_id, model_id, transport)
+        {
+            out.insert("none".to_string(), none_params);
+        }
+        let is_deepseek =
+            provider_id == "deepseek" || model_id.to_ascii_lowercase().contains("deepseek");
+        let default_efforts: &[&str] = if is_deepseek {
+            &["low", "high", "max"]
+        } else {
+            &["low", "medium", "high"]
+        };
+        if caps.efforts.is_empty() {
+            for level in default_efforts {
+                out.insert(
+                    (*level).to_string(),
+                    variant_params_for_effort(provider_id, model_id, transport, level),
+                );
+            }
+        } else {
+            for level in &caps.efforts {
+                if level == "none" {
+                    if let Some(none_params) =
+                        toggle_off_variant_params(provider_id, model_id, transport)
+                    {
+                        out.insert("none".to_string(), none_params);
+                    }
+                    continue;
+                }
+                out.insert(
+                    level.clone(),
+                    variant_params_for_effort(provider_id, model_id, transport, level),
+                );
+            }
+        }
+        out
+    };
+    let default_variant = caps
+        .default
+        .filter(|candidate| variants.contains_key(candidate))
+        .or_else(|| variants.contains_key("high").then(|| "high".to_string()))
+        .or_else(|| variants.keys().next().cloned());
+    (variants, default_variant)
 }
 
 enum FetchedCatalog {
@@ -272,6 +381,13 @@ enum FetchedCatalog {
 
 /// 拉取云端目录并合入进程内目录；返回本次目录中的模型总数。
 pub async fn refresh_models_catalog() -> Result<usize, String> {
+    refresh_models_catalog_with_status()
+        .await
+        .map(|(count, _)| count)
+}
+
+/// 拉取云端目录并合入进程内目录；返回 `(模型总数, 目录是否发生实质变化)`。
+pub(crate) async fn refresh_models_catalog_with_status() -> Result<(usize, bool), String> {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
@@ -295,6 +411,7 @@ pub async fn refresh_models_catalog() -> Result<usize, String> {
                     .collect();
                 if filtered.len() != cache.models.len() {
                     let shrunk = CatalogCache {
+                        version: CATALOG_CACHE_VERSION,
                         source: cache.source.clone(),
                         etag: cache.etag.clone(),
                         models: filtered.clone(),
@@ -304,23 +421,35 @@ pub async fn refresh_models_catalog() -> Result<usize, String> {
                     }
                 }
                 let count = count_models(&filtered);
-                if !filtered.is_empty() {
-                    update_catalog_models(filtered);
-                }
-                return Ok(count);
+                tracing::debug!(count, url, "model catalog 304 not modified");
+                return Ok((count, false));
             }
             Ok(FetchedCatalog::Fetched { models, etag }) => {
                 let count = count_models(&models);
-                let cache = CatalogCache {
+                let unchanged = cache.as_ref().is_some_and(|existing| {
+                    existing.version == CATALOG_CACHE_VERSION && existing.models == models
+                });
+                let metadata_changed = cache.as_ref().is_none_or(|existing| {
+                    existing.etag != etag || existing.source.as_deref() != Some(url)
+                });
+                let next_cache = CatalogCache {
+                    version: CATALOG_CACHE_VERSION,
                     source: Some(url.to_string()),
                     etag,
                     models: models.clone(),
                 };
-                if let Err(error) = save_cache(&cache) {
+                if unchanged {
+                    if metadata_changed && let Err(error) = save_cache(&next_cache) {
+                        tracing::warn!(error = %error, "failed to persist rotated model catalog cache metadata");
+                    }
+                    tracing::debug!(count, url, "model catalog 200 unchanged");
+                    return Ok((count, false));
+                }
+                if let Err(error) = save_cache(&next_cache) {
                     tracing::warn!(error = %error, "failed to persist model catalog cache");
                 }
                 update_catalog_models(models);
-                return Ok(count);
+                return Ok((count, true));
             }
             Err(error) => last_error = Some(error),
         }
@@ -335,6 +464,7 @@ async fn fetch_catalog(
 ) -> Result<FetchedCatalog, String> {
     let mut request = client.get(url).header("Accept", "application/json");
     if let Some(cache) = cache
+        && cache.version == CATALOG_CACHE_VERSION
         && cache.source.as_deref() == Some(url)
         && cache
             .models
@@ -401,10 +531,26 @@ pub async fn refresh_connected_provider_models(
     ai_path: &Path,
     provider_id: Option<&str>,
 ) -> Result<usize, String> {
+    refresh_connected_provider_models_with_status(ai_path, provider_id)
+        .await
+        .map(|(count, _)| count)
+}
+
+/// 刷新已连接供应商的模型列表，并返回 `(模型总数, 目录或持久化配置是否发生变化)`。
+pub async fn refresh_connected_provider_models_with_status(
+    ai_path: &Path,
+    provider_id: Option<&str>,
+) -> Result<(usize, bool), String> {
     #[cfg(not(test))]
-    if let Err(error) = refresh_models_catalog().await {
-        tracing::warn!(error = %error, "cloud model catalog refresh skipped");
-    }
+    let catalog_changed = match refresh_models_catalog_with_status().await {
+        Ok((_, changed)) => changed,
+        Err(error) => {
+            tracing::warn!(error = %error, "cloud model catalog refresh skipped");
+            false
+        }
+    };
+    #[cfg(test)]
+    let catalog_changed = false;
     let connect_file = connect_path_for_ai_path(ai_path);
     let connect = load_connect(&connect_file)
         .map_err(|error| error.to_string())?
@@ -415,6 +561,7 @@ pub async fn refresh_connected_provider_models(
     let targets = collect_refresh_targets(&connect, &custom, provider_id)?;
     let mut total = 0;
     let mut custom_changed = false;
+    let mut connect_changed = false;
     let mut refreshed_models: BTreeMap<String, BTreeMap<String, ModelConfig>> = BTreeMap::new();
     let mut last_error = None;
     for target in targets {
@@ -443,8 +590,11 @@ pub async fn refresh_connected_provider_models(
                         .providers
                         .get(&target.id)
                         .and_then(|record| record.models.clone());
-                    let merged = merge_discovered_models_for_preset(
+                    let catalog = default_models_for_preset(&target.id);
+                    let merged = merge_catalog_for_builtin_preset(
                         &target.id,
+                        target.transport,
+                        catalog,
                         existing.as_ref(),
                         &discovered,
                     );
@@ -453,6 +603,23 @@ pub async fn refresh_connected_provider_models(
                 }
             }
             Err(error) => {
+                if !target.custom {
+                    let existing = connect
+                        .providers
+                        .get(&target.id)
+                        .and_then(|record| record.models.clone());
+                    let catalog = default_models_for_preset(&target.id);
+                    if !catalog.is_empty() {
+                        let merged = merge_catalog_for_builtin_preset(
+                            &target.id,
+                            target.transport,
+                            catalog,
+                            existing.as_ref(),
+                            &[],
+                        );
+                        refreshed_models.insert(target.id.clone(), merged);
+                    }
+                }
                 last_error = Some(format!("Provider '{}': {error}", target.name));
             }
         }
@@ -465,7 +632,6 @@ pub async fn refresh_connected_provider_models(
         let mut latest = load_connect(&connect_file)
             .map_err(|error| error.to_string())?
             .unwrap_or_default();
-        let mut connect_changed = false;
         for (provider_id, models) in refreshed_models {
             if let Some(record) = latest.providers.get_mut(&provider_id)
                 && record.models.as_ref() != Some(&models)
@@ -479,11 +645,17 @@ pub async fn refresh_connected_provider_models(
         }
     }
     if total == 0
+        && !(connect_changed || custom_changed)
         && let Some(error) = last_error
     {
         return Err(error);
     }
-    Ok(total)
+    if total == 0
+        && let Some(error) = last_error
+    {
+        tracing::warn!(%error, "provider /models probe failed; synced builtin catalog fallback to connect.json");
+    }
+    Ok((total, catalog_changed || custom_changed || connect_changed))
 }
 
 fn collect_refresh_targets(

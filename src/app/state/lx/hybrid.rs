@@ -318,7 +318,8 @@ fn push_external_step(chat: &mut LxChat, message_index: usize, mut step: Assista
     match &mut step {
         AssistantStepView::Part { position: slot, .. }
         | AssistantStepView::Tool { position: slot, .. }
-        | AssistantStepView::Hook { position: slot, .. } => *slot = position,
+        | AssistantStepView::Hook { position: slot, .. }
+        | AssistantStepView::ContextInjection { position: slot, .. } => *slot = position,
     }
     message.steps.push(step);
 }

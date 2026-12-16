@@ -233,7 +233,7 @@ pub use web_report::on_web_report_finished;
 ///
 /// 返回是否产生状态变化。DB ack 成功后才清草稿；失败保留草稿可重试。
 pub fn try_send(state: &mut AppState, pane: PaneId) -> bool {
-    try_send_internal(state, pane, None)
+    try_send_internal(state, pane, None, true)
 }
 
 /// 供共享 Daemon 无头引擎使用：携带客户端已准备好的附件列表提交本轮对话，
@@ -243,13 +243,38 @@ pub(crate) fn try_send_with_prebuilt_attachments(
     pane: PaneId,
     prebuilt: Vec<crate::db::chat::MessageAttachmentInput>,
 ) -> bool {
-    try_send_internal(state, pane, (!prebuilt.is_empty()).then_some(prebuilt))
+    try_send_internal(
+        state,
+        pane,
+        (!prebuilt.is_empty()).then_some(prebuilt),
+        true,
+    )
+}
+
+/// 供合成唤醒/汇报轮使用（如 Preview 提交结果）：提交轮次但不写入全局 `prompt_history`。
+pub(crate) fn try_send_synthetic(state: &mut AppState, pane: PaneId) -> bool {
+    try_send_internal(state, pane, None, false)
+}
+
+/// 供合成唤醒/汇报轮使用（携带预构建附件）：提交轮次但不写入全局 `prompt_history`。
+pub(crate) fn try_send_synthetic_with_prebuilt_attachments(
+    state: &mut AppState,
+    pane: PaneId,
+    prebuilt: Vec<crate::db::chat::MessageAttachmentInput>,
+) -> bool {
+    try_send_internal(
+        state,
+        pane,
+        (!prebuilt.is_empty()).then_some(prebuilt),
+        false,
+    )
 }
 
 fn try_send_internal(
     state: &mut AppState,
     pane: PaneId,
     prebuilt_attachments: Option<Vec<crate::db::chat::MessageAttachmentInput>>,
+    record_history: bool,
 ) -> bool {
     // shell 分派必须早于入口/模型/busy 检查：本地命令不需要模型，模型忙时照常执行。
     if user_shell::try_submit_user_shell(state, pane) {
@@ -412,6 +437,7 @@ fn try_send_internal(
     target.lx.chat.request = RequestState::Committing {
         generation,
         draft: draft.clone(),
+        record_history,
     };
     state
         .effects
@@ -455,7 +481,7 @@ pub fn on_turn_committed(
     let models = state.models.clone();
     // 先只读取出冻结草稿与提升条数：历史记录要在拿窗格可变借用之前完成，
     // 避免同时借用 `state` 两处。
-    let (frozen_draft, frozen_spans, promoting_steers) = {
+    let (frozen_draft, frozen_spans, promoting_steers, record_history) = {
         let Some(target) = state.pane_anywhere(pane) else {
             return false;
         };
@@ -463,10 +489,12 @@ pub fn on_turn_committed(
             RequestState::Committing {
                 generation: g,
                 draft,
+                record_history,
             } if *g == generation => (
                 draft.clone(),
                 target.lx.chat.committing_spans.clone(),
                 target.lx.chat.promoting_steers,
+                *record_history,
             ),
             _ => return false,
         }
@@ -475,9 +503,8 @@ pub fn on_turn_committed(
     // 必须放在 generation 校验之后：迟到的旧回执不能取消新一次 recap。
     let _ = recap::cancel_pending_recap(state, pane);
     // 记录到全局 prompt 历史：DB ack 已确认这一轮真正入库，才值得留在历史里。
-    // 只有包含非内联粘贴图片（无正文标记区间）的轮次跳过记录，避免 ↑ 召回缺图草稿；
-    // 文本内 `@file` / `@folder` / `@[refer-*]` 均完整保留在草稿正文中，允许正常记录与上下键召回。
-    if !has_non_inline_attachment(&committed.attachments) {
+    // 合成唤醒/汇报轮（`record_history == false`）与包含非内联粘贴图片的轮次跳过记录。
+    if record_history && !has_non_inline_attachment(&committed.attachments) {
         crate::app::update::pane::record_main_history(state, &frozen_draft, &frozen_spans);
     }
     let Some(target) = state.pane_mut_anywhere(pane) else {

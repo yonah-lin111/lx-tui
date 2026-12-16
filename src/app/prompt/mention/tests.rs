@@ -19,14 +19,14 @@ fn dummy_folders() -> Vec<ReferencedFolder> {
 }
 
 #[test]
-fn mention_tab_switching_cycles_across_all_four_tabs() {
+fn mention_tab_switching_cycles_across_prompt_and_docs_tabs() {
     let mut state = MentionState::default();
     state.sync_referenced_folders(&dummy_folders());
     state.refresh("@", 1);
     assert!(state.view_open());
     assert_eq!(state.tab(), MentionTab::Files);
 
-    // Right cycles Files -> RefDir -> Skills -> Mcp -> Files
+    // Prompt cycles Files -> RefDir -> Skills -> Mcp -> Remote -> Files
     assert!(state.switch_tab(1));
     assert_eq!(state.tab(), MentionTab::RefDir);
     assert!(state.switch_tab(1));
@@ -34,9 +34,13 @@ fn mention_tab_switching_cycles_across_all_four_tabs() {
     assert!(state.switch_tab(1));
     assert_eq!(state.tab(), MentionTab::Mcp);
     assert!(state.switch_tab(1));
+    assert_eq!(state.tab(), MentionTab::Remote);
+    assert!(state.switch_tab(1));
     assert_eq!(state.tab(), MentionTab::Files);
 
-    // Left wraps to Mcp -> Skills -> RefDir
+    // Left wraps to Remote -> Mcp -> Skills -> RefDir
+    assert!(state.switch_tab(-1));
+    assert_eq!(state.tab(), MentionTab::Remote);
     assert!(state.switch_tab(-1));
     assert_eq!(state.tab(), MentionTab::Mcp);
     assert!(state.switch_tab(-1));
@@ -48,6 +52,37 @@ fn mention_tab_switching_cycles_across_all_four_tabs() {
     assert!(state.set_tab(MentionTab::Files));
     assert_eq!(state.tab(), MentionTab::Files);
     assert!(!state.set_tab(MentionTab::Files), "相同 tab 不重复切换");
+
+    // Docs instance excludes Remote
+    let mut docs = MentionState::with_block_binding(false);
+    docs.refresh("@", 1);
+    assert_eq!(docs.tabs(), &MentionTab::DOCS_ALL);
+    assert!(!docs.set_tab(MentionTab::Remote));
+    assert!(docs.switch_tab(-1));
+    assert_eq!(docs.tab(), MentionTab::Mcp);
+}
+
+#[test]
+fn remote_tab_filters_and_inserts_refer_remote_marker() {
+    let mut state = MentionState::default();
+    state.set_remote_hosts(vec![
+        RemoteMentionEntry {
+            host_id: "remote-1".into(),
+            name: "prod-box".into(),
+            detail: "linux · root@10.0.0.1 · password · prod-box".into(),
+        },
+        RemoteMentionEntry {
+            host_id: "remote-2".into(),
+            name: "dev@10.0.0.2".into(),
+            detail: "linux · dev@10.0.0.2 · publickey".into(),
+        },
+    ]);
+    state.refresh("@prod", 5);
+    assert!(state.set_tab(MentionTab::Remote));
+    assert_eq!(state.filtered_remote_hosts().len(), 1);
+    let (range, inserted) = state.confirm(5).expect("confirm remote");
+    assert_eq!(range, 0..5);
+    assert_eq!(inserted, "@[refer-remote](remote-1) ");
 }
 
 #[test]

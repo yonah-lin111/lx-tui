@@ -77,6 +77,11 @@ impl Prompt {
         self.mention.tab()
     }
 
+    /// 提及面板允许展示的 Tab 列表（Prompt 含 Remote，Docs 不含）。
+    pub fn mention_tabs(&self) -> &'static [MentionTab] {
+        self.mention.tabs()
+    }
+
     /// 提及面板切换 Tab：左右切换；未打开返回 false。
     pub fn mention_switch_tab(&mut self, delta: isize) -> bool {
         self.mention.switch_tab(delta)
@@ -107,6 +112,13 @@ impl Prompt {
         self.mention.refresh_if_active(&self.text, self.cursor);
     }
 
+    /// 同步 `@` 面板的静态远程主机列表快照。
+    pub fn set_mention_remote_hosts(&mut self, hosts: Vec<super::RemoteMentionEntry>) {
+        if self.mention.set_remote_hosts(hosts) {
+            self.mention.refresh_if_active(&self.text, self.cursor);
+        }
+    }
+
     /// 获取过滤后的已启用 skill 列表。
     pub fn mention_filtered_skills(&self) -> Vec<&crate::skills::SkillEntry> {
         self.mention.filtered_skills()
@@ -115,6 +127,11 @@ impl Prompt {
     /// 获取过滤后的 MCP server 列表。
     pub fn mention_filtered_mcp_servers(&self) -> Vec<&McpMentionEntry> {
         self.mention.filtered_mcp_servers()
+    }
+
+    /// 获取过滤后的静态远程主机列表。
+    pub fn mention_filtered_remote_hosts(&self) -> Vec<&super::RemoteMentionEntry> {
+        self.mention.filtered_remote_hosts()
     }
 
     /// refDir 高亮索引。

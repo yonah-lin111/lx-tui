@@ -338,7 +338,8 @@ impl ExecRunner<'_> {
                 }));
                 None
             }
-            AgentHostRequest::UserShellUpdates { reply } => {
+            AgentHostRequest::UserShellUpdates { reply }
+            | AgentHostRequest::RuntimeStateUpdates { reply } => {
                 let _ = reply.send(Vec::new());
                 None
             }

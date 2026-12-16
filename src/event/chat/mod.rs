@@ -20,6 +20,7 @@ pub(crate) mod hybrid;
 pub mod mcp;
 pub(crate) mod openclaw;
 pub(crate) mod preview;
+pub(crate) mod preview_snapshot;
 mod process_events;
 mod process_page;
 pub mod recap;
@@ -182,6 +183,145 @@ pub struct ChatStreams {
     settings_url: Option<String>,
     /// 运行时 Hook 引擎缓存、会话绑定与异步完成投递队列。
     pub(crate) hooks: hooks::EventHooksRuntime,
+    /// 主 Agent 运行中时，用户手动停止 Subagent/External 或取消 Preview 产生的待注入轮中状态更新（按 `session_id` 分组）。
+    pub(crate) pending_mid_turn_injections: HashMap<String, Vec<MidTurnStateUpdate>>,
+    /// 当前轮启动时已见过的 `cancelled` Preview 记录 ID（用于 Daemon 模式下从 DB 识别轮中新取消的 Preview）。
+    pub(crate) seen_cancelled_previews: HashMap<String, std::collections::HashSet<i64>>,
+}
+
+/// 将一组用户侧状态更新格式化为 `<turn_context><runtime_context>` XML 块。
+pub(crate) fn format_mid_turn_updates_xml(updates: &[MidTurnStateUpdate]) -> Option<String> {
+    if updates.is_empty() {
+        return None;
+    }
+    let mut previews = Vec::new();
+    let mut subagents = Vec::new();
+    let mut externals = Vec::new();
+    for update in updates {
+        match update {
+            MidTurnStateUpdate::PreviewCancelled(line) => previews.push(line.as_str()),
+            MidTurnStateUpdate::SubagentStopped(line) => subagents.push(line.as_str()),
+            MidTurnStateUpdate::ExternalStopped(line) => externals.push(line.as_str()),
+        }
+    }
+    let mut blocks = Vec::new();
+    if !previews.is_empty() {
+        blocks.push(format!("<previews>\n{}\n</previews>", previews.join("\n")));
+    }
+    if !subagents.is_empty() {
+        blocks.push(format!(
+            "<subagents>\n{}\n</subagents>",
+            subagents.join("\n")
+        ));
+    }
+    if !externals.is_empty() {
+        blocks.push(format!(
+            "<external_agents>\n{}\n</external_agents>",
+            externals.join("\n")
+        ));
+    }
+    if blocks.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "<turn_context>\n<runtime_context>\n{}\n</runtime_context>\n</turn_context>",
+        blocks.join("\n")
+    ))
+}
+
+/// 持久化并投影一条独立时间线上下文注入卡片（空闲或轮末立即落盘，连续操作自动合并到末尾同一张卡）。
+pub(crate) fn persist_standalone_context_injection(
+    state: &mut AppState,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+    xml: &str,
+) -> Option<crate::db::chat::StandaloneContextInjectionRecord> {
+    if session_id.trim().is_empty() || xml.trim().is_empty() {
+        return None;
+    }
+    let workspace = state.chat_session_key_for_pane(pane)?;
+    let db = persistence.database()?;
+    let record = db
+        .upsert_standalone_context_injection(&workspace, session_id, xml)
+        .ok()?;
+    if let Some(target) = state.pane_mut_anywhere(pane)
+        && target.lx.chat.session_id.as_deref() == Some(session_id)
+    {
+        target.lx.chat.upsert_standalone_context_injection(
+            crate::app::state::lx::chat::StandaloneContextInjectionView::from(&record),
+        );
+    }
+    Some(record)
+}
+
+/// 记录一条用户侧状态更新（Subagent/External 手动停止、Preview 取消）：
+/// - 若主 Agent 当前会话正在运行（streaming），排入轮中队列等下一工具边界注入（无工具则在轮末落卡）；
+/// - 若主 Agent 当前空闲，立刻合并落盘为独立时间线卡片并展示（不唤醒模型）。
+pub(crate) fn record_or_queue_user_state_update(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+    update: MidTurnStateUpdate,
+) -> Option<crate::db::chat::StandaloneContextInjectionRecord> {
+    if session_id.trim().is_empty() {
+        return None;
+    }
+    let main_running = streams
+        .cancels
+        .keys()
+        .any(|key| key.session == session_id && !streams.subagents.contains_key(&key.session));
+    if main_running {
+        streams.queue_mid_turn_state_update(session_id, update);
+        return None;
+    }
+    let xml = format_mid_turn_updates_xml(&[update])?;
+    persist_standalone_context_injection(state, persistence, pane, session_id, &xml)
+}
+
+/// 主轮封口瞬间刷出未消费的轮中状态更新（含本轮内新取消的 Preview），落为消息列表末尾独立卡片。
+pub(crate) fn flush_post_turn_standalone_injection(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+) -> Option<crate::db::chat::StandaloneContextInjectionRecord> {
+    if streams.subagents.contains_key(session_id) {
+        return None;
+    }
+    if let Some(db) = persistence.database()
+        && let Ok(records) = db.list_preview_items(session_id)
+    {
+        let seen = streams
+            .seen_cancelled_previews
+            .entry(session_id.to_string())
+            .or_default();
+        for rec in records {
+            if rec.status == crate::db::preview::PreviewStatus::Cancelled && seen.insert(rec.id) {
+                streams
+                    .pending_mid_turn_injections
+                    .entry(session_id.to_string())
+                    .or_default()
+                    .push(MidTurnStateUpdate::PreviewCancelled(format!(
+                        "- round={} format={} status=cancelled note=\"cancelled; do not wait for submission\"",
+                        rec.round_index, rec.format
+                    )));
+            }
+        }
+    }
+    let xml = streams.drain_mid_turn_state_update_xml(session_id)?;
+    persist_standalone_context_injection(state, persistence, pane, session_id, &xml)
+}
+
+/// 一条待在下一工具边界注入主 Agent 当前轮的用户侧状态更新。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MidTurnStateUpdate {
+    SubagentStopped(String),
+    ExternalStopped(String),
+    PreviewCancelled(String),
 }
 
 /// 一次等待裁决的沙箱审批。
@@ -208,6 +348,38 @@ pub(crate) struct PendingBegin {
 }
 
 impl ChatStreams {
+    /// 主 Agent 当前会话正在运行（streaming）时，排队一条轮中工具边界状态更新；
+    /// 若主 Agent 当前空闲则不排队（留给下一轮开轮 `<turn_context>` 统一注入）。
+    pub(crate) fn queue_mid_turn_state_update(
+        &mut self,
+        session_id: &str,
+        update: MidTurnStateUpdate,
+    ) {
+        if session_id.trim().is_empty() {
+            return;
+        }
+        let main_running = self
+            .cancels
+            .keys()
+            .any(|key| key.session == session_id && !self.subagents.contains_key(&key.session));
+        if !main_running {
+            return;
+        }
+        let queue = self
+            .pending_mid_turn_injections
+            .entry(session_id.to_string())
+            .or_default();
+        if !queue.contains(&update) {
+            queue.push(update);
+        }
+    }
+
+    /// 取出并格式化本轮工具边界待注入的状态更新 `<turn_context>` XML 块。
+    pub(crate) fn drain_mid_turn_state_update_xml(&mut self, session_id: &str) -> Option<String> {
+        let updates = self.pending_mid_turn_injections.remove(session_id)?;
+        format_mid_turn_updates_xml(&updates)
+    }
+
     /// 记录本帧可见窗格（由事件循环在几何计算后写入）。
     pub fn set_visible_panes(&mut self, rects: &[(PaneId, ratatui::layout::Rect)]) {
         self.visible_panes = rects.iter().map(|(pane, _)| *pane).collect();
@@ -995,6 +1167,19 @@ pub fn handle_net_event(
                 ask::cancel(state, streams, &key) | approval::cancel(state, streams, &key);
             let mut settled =
                 update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
+            // 本轮若无后续工具边界（例如正在输出最终正文时用户手动停掉 Subagent/External 或取消 Preview），
+            // 在本轮封口瞬间把未消费的状态更新落到消息列表末尾，用户立即可见且下一轮自动带给模型。
+            if flush_post_turn_standalone_injection(
+                state,
+                streams,
+                persistence,
+                key.pane,
+                &key.session,
+            )
+            .is_some()
+            {
+                settled = true;
+            }
             for stop_item in pending_stops {
                 if let Some(record) = hooks::persist_hook_summary_at(
                     persistence,

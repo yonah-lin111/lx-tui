@@ -285,29 +285,34 @@ fn resolve_hook_step_anchor(
     }
     if let Some(pos) = preferred_position.filter(|p| *p >= 0) {
         let taken: Option<i64> = transaction
-            .query_row(
-                r#"SELECT 1 FROM agent_message_part WHERE message_id = ?1 AND position = ?2
-                   UNION ALL
-                   SELECT 1 FROM agent_tool_call WHERE message_id = ?1 AND position = ?2
-                   UNION ALL
-                   SELECT 1 FROM agent_hook_event WHERE message_id = ?1 AND step_position = ?2"#,
-                params![msg_id, pos],
-                |row| row.get(0),
-            )
-            .optional()?;
+                .query_row(
+                    r#"SELECT 1 FROM agent_message_part WHERE message_id = ?1 AND position = ?2
+                       UNION ALL
+                       SELECT 1 FROM agent_tool_call WHERE message_id = ?1 AND position = ?2
+                       UNION ALL
+                       SELECT 1 FROM agent_hook_event WHERE message_id = ?1 AND step_position = ?2
+                       UNION ALL
+                       SELECT 1 FROM agent_context_injection WHERE message_id = ?1 AND position = ?2"#,
+                    params![msg_id, pos],
+                    |row| row.get(0),
+                )
+                .optional()?;
         if taken.is_none() {
             return Ok((Some(msg_id.to_string()), Some(pos)));
         }
     }
     let next_pos: i64 = transaction.query_row(
         r#"SELECT COALESCE(MAX(position) + 1, 0) FROM (
-               SELECT position FROM agent_message_part WHERE message_id = ?1
-               UNION ALL
-               SELECT position FROM agent_tool_call WHERE message_id = ?1
-               UNION ALL
-               SELECT step_position AS position FROM agent_hook_event
-               WHERE message_id = ?1 AND step_position IS NOT NULL
-           )"#,
+                   SELECT position FROM agent_message_part WHERE message_id = ?1
+                   UNION ALL
+                   SELECT position FROM agent_tool_call WHERE message_id = ?1
+                   UNION ALL
+                   SELECT step_position AS position FROM agent_hook_event
+                   WHERE message_id = ?1 AND step_position IS NOT NULL
+                   UNION ALL
+                   SELECT position FROM agent_context_injection
+                   WHERE message_id = ?1 AND position IS NOT NULL
+               )"#,
         params![msg_id],
         |row| row.get(0),
     )?;

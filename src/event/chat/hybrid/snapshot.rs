@@ -97,7 +97,7 @@ pub(crate) fn external_reference_blocks(
     blocks
 }
 
-/// 生成当前会话已知外部 ACP 实例的精简英文 `<external_agents>` 上下文摘要。
+/// 生成当前会话已知外部 ACP 实例的精简英文 `<external_agents>` 上下文摘要（保留全部 `stopped_by_user=true` 终态，排除 Agent 自身 `close` 的 `cancelled`）。
 pub(crate) fn known_external_lines(
     streams: &ChatStreams,
     database: Option<&Database>,
@@ -108,14 +108,23 @@ pub(crate) fn known_external_lines(
     let mut seen_ids = HashSet::new();
 
     for handle in streams.hybrid.runs.values() {
-        if handle.parent_session != session_id || handle.status == ExternalAgentStatus::Cancelled {
+        if handle.parent_session != session_id {
             continue;
         }
         seen_ids.insert(handle.agent_id.clone());
+        let user_stopped = streams.hybrid.user_stopped.contains(&handle.agent_id);
+        if handle.status == ExternalAgentStatus::Cancelled && !user_stopped {
+            // Agent 主动 `hybrid_agent(action="close")` 已在工具结果中知晓，不再注入冗余终态。
+            continue;
+        }
         entries.push(ExternalSnapshotRow {
             agent_id: handle.agent_id.clone(),
             provider: handle.provider.clone(),
-            status: handle.status.as_str().to_string(),
+            status: if user_stopped {
+                "stopped".to_string()
+            } else {
+                handle.status.as_str().to_string()
+            },
             cwd: handle.cwd.clone(),
             title: handle.title.clone(),
             created_at_ms: handle.started_at_ms,
@@ -126,14 +135,17 @@ pub(crate) fn known_external_lines(
         && let Ok(records) = db.list_external_runs(ws, session_id)
     {
         for record in records {
-            if seen_ids.contains(&record.agent_id)
-                || ExternalAgentStatus::parse(&record.status)
-                    == Some(ExternalAgentStatus::Cancelled)
-            {
+            if seen_ids.contains(&record.agent_id) {
                 continue;
             }
             seen_ids.insert(record.agent_id.clone());
-            let status = if streams.hybrid.user_stopped.contains(&record.agent_id) {
+            let is_cancelled =
+                ExternalAgentStatus::parse(&record.status) == Some(ExternalAgentStatus::Cancelled);
+            let user_stopped = streams.hybrid.user_stopped.contains(&record.agent_id);
+            if is_cancelled && !user_stopped {
+                continue;
+            }
+            let status = if user_stopped {
                 "stopped".to_string()
             } else {
                 super::wait::normalized_db_fallback_status(streams, &record)
@@ -166,20 +178,32 @@ pub(crate) fn known_external_lines(
 
     for entry in entries.into_iter().take(MAX_SNAPSHOT_EXTERNALS) {
         let title = first_line(&entry.title);
-        let stopped_part = if streams.hybrid.user_stopped.contains(&entry.agent_id) {
+        let user_stopped = streams.hybrid.user_stopped.contains(&entry.agent_id);
+        let stopped_part = if user_stopped {
             " stopped_by_user=true"
+        } else {
+            ""
+        };
+        let note_part = if user_stopped {
+            " note=\"stopped by user; do not resume or send input unless the user asks\""
         } else {
             ""
         };
         let line = if title.is_empty() {
             format!(
-                "- id={} provider={} status={}{} cwd={}",
-                entry.agent_id, entry.provider, entry.status, stopped_part, entry.cwd
+                "- id={} provider={} status={}{}{} cwd={}",
+                entry.agent_id, entry.provider, entry.status, stopped_part, note_part, entry.cwd
             )
         } else {
             format!(
-                "- id={} provider={} status={}{} cwd={} · {}",
-                entry.agent_id, entry.provider, entry.status, stopped_part, entry.cwd, title
+                "- id={} provider={} status={}{}{} cwd={} · {}",
+                entry.agent_id,
+                entry.provider,
+                entry.status,
+                stopped_part,
+                note_part,
+                entry.cwd,
+                title
             )
         };
         let extra = line.len() + 1;

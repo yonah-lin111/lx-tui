@@ -45,6 +45,7 @@ pub struct RewindView {
     pub recaps: Vec<crate::db::chat::MessageRecap>,
     pub usage_cards: Vec<crate::db::chat::MessageUsageCard>,
     pub hook_events: Vec<crate::db::chat::HookEventRecord>,
+    pub standalone_context_injections: Vec<crate::db::chat::StandaloneContextInjectionRecord>,
     pub revision: i64,
 }
 
@@ -169,6 +170,9 @@ impl Persistence {
             Ok(records) => state.prompt_history.replace_all(
                 records
                     .into_iter()
+                    .filter(|record| {
+                        !crate::app::state::is_synthetic_report_history_text(&record.text)
+                    })
                     .map(|record| {
                         let spans = serde_json::from_str::<crate::app::markdown::TrackedSpans>(
                             &record.spans_json,

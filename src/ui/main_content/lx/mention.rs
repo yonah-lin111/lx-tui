@@ -239,6 +239,7 @@ fn tab_label(tab: MentionTab) -> &'static str {
         MentionTab::Mcp => text::MENTION_TAB_MCP,
         MentionTab::Subagents => text::MENTION_TAB_SUBAGENTS,
         MentionTab::External => text::hybrid::MENTION_TAB_EXTERNAL,
+        MentionTab::Remote => text::MENTION_TAB_REMOTE,
     }
 }
 
@@ -508,6 +509,30 @@ fn panel_data(lx: &Lx, width: u16) -> Option<PanelData> {
                 interactive: true,
                 tabs,
                 footer: Some(text::agent::LX_MENTION_FOOTER_EXTERNAL),
+                ..PanelData::default()
+            })
+        }
+        (MentionTab::Remote, LxMentionView::Empty | LxMentionView::Loading) => {
+            Some(status(text::MENTION_REMOTE_EMPTY))
+        }
+        (MentionTab::Remote, LxMentionView::Items) => {
+            let filtered = lx.mention_filtered_remote_hosts();
+            if filtered.is_empty() {
+                return Some(status(text::MENTION_REMOTE_EMPTY));
+            }
+            Some(PanelData {
+                rows: filtered
+                    .iter()
+                    .map(|host| {
+                        PanelRow::File(mention::mcp_row(&host.name, &host.detail, detail_width))
+                    })
+                    .collect(),
+                active: lx.mention().ref_active(),
+                anchor: Some(lx.mention().ref_anchor()),
+                viewport: lx.mention().ref_viewport(),
+                scope: None,
+                interactive: true,
+                tabs,
                 ..PanelData::default()
             })
         }

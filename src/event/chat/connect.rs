@@ -67,6 +67,8 @@ pub enum ConnectEvent {
 #[derive(Clone, Default)]
 pub struct ConnectTasks {
     oauth: Arc<Mutex<HashMap<String, OAuthTaskHandle>>>,
+    /// 目录刷新互斥锁：后台定期刷新 `try_lock_owned` 跳过重叠，手动刷新 `lock_owned().await` 严格串行排队。
+    catalog_refresh_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl ConnectTasks {
@@ -162,18 +164,48 @@ pub fn apply_effects(
                 }
             }
             Effect::RefreshModelsCatalog { pane, provider_id } => {
+                // 后台定期刷新与手动刷新严格串行防文件读写竞态：
+                // 后台静默刷新（pane == None）在已有刷新进行中时直接跳过；
+                // 手动刷新（pane.is_some()）在异步任务内等待在途刷新释放锁后再执行。
+                let pre_locked = if pane.is_none() {
+                    match Arc::clone(&tasks.catalog_refresh_lock).try_lock_owned() {
+                        Ok(guard) => Some(guard),
+                        Err(_) => continue,
+                    }
+                } else {
+                    None
+                };
+                let refresh_lock = Arc::clone(&tasks.catalog_refresh_lock);
                 let sender = sender.clone();
                 tokio::spawn(async move {
-                    let event = match refresh_models(provider_id.as_deref()).await {
-                        Ok((count, settings, connect)) => ConnectEvent::ModelsRefreshed {
-                            pane,
-                            count,
-                            settings: Box::new(settings),
-                            connect,
-                        },
-                        Err(error) => ConnectEvent::ModelsRefreshFailed { pane, error },
+                    let _guard = match pre_locked {
+                        Some(guard) => guard,
+                        None => refresh_lock.lock_owned().await,
                     };
-                    let _ = sender.send(AppEvent::Connect(event));
+                    match refresh_models(provider_id.as_deref()).await {
+                        Ok((count, changed, settings, connect)) => {
+                            if pane.is_none() && !changed {
+                                tracing::debug!(
+                                    count,
+                                    "background model catalog refresh unchanged"
+                                );
+                                return;
+                            }
+                            let _ = sender.send(AppEvent::Connect(ConnectEvent::ModelsRefreshed {
+                                pane,
+                                count,
+                                settings: Box::new(settings),
+                                connect,
+                            }));
+                        }
+                        Err(error) => {
+                            let _ =
+                                sender.send(AppEvent::Connect(ConnectEvent::ModelsRefreshFailed {
+                                    pane,
+                                    error,
+                                }));
+                        }
+                    }
                 });
             }
             Effect::SubmitPresetOAuthCode { attempt_id, code } => {
@@ -384,21 +416,22 @@ pub(crate) async fn chat_api_key(provider_id: &str, frozen: String) -> String {
 /// 后台刷新云端目录与已连接供应商模型，并重新加载运行时快照。
 async fn refresh_models(
     provider_id: Option<&str>,
-) -> Result<(usize, ai::AiSettings, ConnectSettings), String> {
+) -> Result<(usize, bool, ai::AiSettings, ConnectSettings), String> {
     let ai_path = ai::ai_config_path().map_err(|error| error.to_string())?;
     // Token 必须在校验 `/models` 之前刷新：否则过期 OAuth 会让单 provider 探测直接 401，
     // 即使刷新成功也不会重试本次请求。
     crate::config::ai::oauth::ensure_connect_oauth_fresh(&ai_path).await;
-    let count = crate::config::ai::catalog_refresh::refresh_connected_provider_models(
-        &ai_path,
-        provider_id,
-    )
-    .await?;
+    let (count, changed) =
+        crate::config::ai::catalog_refresh::refresh_connected_provider_models_with_status(
+            &ai_path,
+            provider_id,
+        )
+        .await?;
     let connect_path = connect_path_for_ai_path(&ai_path);
     let connect_settings =
         load_connect_or_default(&connect_path).map_err(|error| error.to_string())?;
     let runtime = connect::load_runtime_ai_or_empty(&ai_path).map_err(|error| error.to_string())?;
-    Ok((count, runtime, connect_settings))
+    Ok((count, changed, runtime, connect_settings))
 }
 
 fn disconnect_preset(provider_id: &str) -> Result<(ConnectSettings, ai::AiSettings), String> {

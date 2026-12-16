@@ -57,6 +57,7 @@ fn enter_while_committing_does_not_queue_steer() {
         target.lx.chat.request = RequestState::Committing {
             generation: 1,
             draft: "old".into(),
+            record_history: true,
         };
     }
     assert!(!try_send(&mut state, pane));

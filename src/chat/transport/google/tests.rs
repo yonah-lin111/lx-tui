@@ -824,6 +824,36 @@ fn usage_is_reported_per_response_only() {
     assert_eq!(usages(&second_deltas), vec![(Some(40), Some(5))]);
 }
 
+#[test]
+fn google_transport_passes_through_xhigh_and_maps_legacy_budget() {
+    let mut req = request();
+    req.model.model = "gemini-4-neon".into();
+    req.variant_params = Some(json!({
+        "includeThoughts": true,
+        "thinkingLevel": "xhigh"
+    }));
+    let body = body_of(&req);
+    assert_eq!(
+        body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+        "xhigh"
+    );
+    assert_eq!(
+        body["generationConfig"]["thinkingConfig"]["includeThoughts"],
+        true
+    );
+
+    let mut legacy = request();
+    legacy.model.model = "gemini-2.5-pro".into();
+    legacy.variant_params = Some(json!({
+        "thinkingLevel": "xhigh"
+    }));
+    let legacy_body = body_of(&legacy);
+    assert_eq!(
+        legacy_body["generationConfig"]["thinkingConfig"]["thinkingBudget"],
+        24576
+    );
+}
+
 // ------------------------------------------------- 跨响应 call ID 唯一性（G8 回归）
 
 /// 一次响应只含一个 `read` 调用的真实帧（G8 缺陷的最小复现素材）。

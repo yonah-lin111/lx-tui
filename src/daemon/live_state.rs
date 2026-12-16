@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use crate::config::ai::ModelSelection;
 
 use super::protocol::{
-    AttentionPrompt, LivePartSnapshot, LiveToolSnapshot, LiveTurnSnapshot, SessionActivitySummary,
-    SessionRunStatus,
+    AttentionPrompt, LiveContextInjectionSnapshot, LivePartSnapshot, LiveToolSnapshot,
+    LiveTurnSnapshot, SessionActivitySummary, SessionRunStatus,
 };
 
 /// 单个正在运行的会话在 Daemon 内存中的实时状态投影。
@@ -28,6 +28,7 @@ pub struct LiveTurnBuffer {
     pub user_text: String,
     pub user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
     pub subagent_report_json: Option<String>,
+    pub turn_context: Option<String>,
     pub is_steered: bool,
     pub model: Option<ModelSelection>,
     pub started_at_ms: i64,
@@ -36,6 +37,7 @@ pub struct LiveTurnBuffer {
     pub context_tokens: Option<u64>,
     pub parts: Vec<LivePartSnapshot>,
     pub tools: Vec<LiveToolSnapshot>,
+    pub context_injections: Vec<LiveContextInjectionSnapshot>,
     pub pending_attentions: BTreeMap<String, AttentionPrompt>,
 }
 
@@ -65,6 +67,7 @@ impl LiveTurnBuffer {
             user_text,
             user_attachments: Vec::new(),
             subagent_report_json: None,
+            turn_context: None,
             is_steered: false,
             model,
             started_at_ms,
@@ -73,6 +76,7 @@ impl LiveTurnBuffer {
             context_tokens: None,
             parts: Vec::new(),
             tools: Vec::new(),
+            context_injections: Vec::new(),
             pending_attentions: BTreeMap::new(),
         }
     }
@@ -199,6 +203,21 @@ impl LiveTurnBuffer {
         }
         self.parts.clear();
         self.tools.clear();
+        self.context_injections.clear();
+    }
+
+    /// 记录一条轮中工具边界上下文注入（按 `id` 幂等覆盖并按 `position` 有序）。
+    pub fn apply_context_injection(&mut self, item: LiveContextInjectionSnapshot) {
+        if let Some(existing) = self
+            .context_injections
+            .iter_mut()
+            .find(|current| current.id == item.id)
+        {
+            *existing = item;
+        } else {
+            self.context_injections.push(item);
+            self.context_injections.sort_by_key(|entry| entry.position);
+        }
     }
 
     /// 导出供中途挂载终端完整水合的内存快照。
@@ -213,6 +232,7 @@ impl LiveTurnBuffer {
             user_text: self.user_text.clone(),
             user_attachments: self.user_attachments.clone(),
             subagent_report_json: self.subagent_report_json.clone(),
+            turn_context: self.turn_context.clone(),
             is_steered: self.is_steered,
             title: self.title.clone(),
             model: self.model.clone(),
@@ -222,6 +242,7 @@ impl LiveTurnBuffer {
             context_tokens: self.context_tokens,
             parts: self.parts.clone(),
             tools: self.tools.clone(),
+            context_injections: self.context_injections.clone(),
             pending_attentions: self.pending_attentions.clone(),
         }
     }

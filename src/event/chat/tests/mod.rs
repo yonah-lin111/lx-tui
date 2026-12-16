@@ -486,7 +486,8 @@ fn pump(
             let is_begin = matches!(&event, AgentHostEvent::BeginTool { .. });
             let is_finish = matches!(&event, AgentHostEvent::FinishTool { .. });
             match &event {
-                AgentHostEvent::UserShellUpdates { .. } => {
+                AgentHostEvent::UserShellUpdates { .. }
+                | AgentHostEvent::RuntimeStateUpdates { .. } => {
                     // 由下方 handle_agent_host_event 读取真实增量并回执。
                 }
                 AgentHostEvent::ApproveSandbox { .. } => {}

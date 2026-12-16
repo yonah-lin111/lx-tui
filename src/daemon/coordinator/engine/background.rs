@@ -32,6 +32,11 @@ pub(super) fn handle_background_control(
         BackgroundControlRequest::StopExternal { agent_id } => {
             let notify_id = agent_id.clone().unwrap_or_default();
             let pane = bound_pane.unwrap_or(root_pane);
+            let prev_standalone = state
+                .pane_anywhere(pane)
+                .filter(|p| p.lx.chat.session_id.as_deref() == Some(session_id.as_str()))
+                .and_then(|p| p.lx.chat.standalone_context_injections.last())
+                .cloned();
             state
                 .effects
                 .push(crate::app::effects::Effect::StopExternalAgents {
@@ -41,6 +46,21 @@ pub(super) fn handle_background_control(
                 });
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
             persistence.pump(state);
+            let after_standalone = state
+                .pane_anywhere(pane)
+                .filter(|p| p.lx.chat.session_id.as_deref() == Some(session_id.as_str()))
+                .and_then(|p| p.lx.chat.standalone_context_injections.last())
+                .cloned();
+            if let Some(latest) = after_standalone
+                && Some(&latest) != prev_standalone.as_ref()
+            {
+                coordinator.emit_standalone_context_injection(
+                    &session_id,
+                    latest.id,
+                    latest.sequence,
+                    latest.content,
+                );
+            }
             coordinator.emit_external_agent_updated(&session_id, &notify_id);
         }
         BackgroundControlRequest::CancelExternal { agent_id } => {
@@ -57,6 +77,12 @@ pub(super) fn handle_background_control(
             coordinator.emit_external_agent_updated(&session_id, &notify_id);
         }
         BackgroundControlRequest::StopSubagents { agent_id } => {
+            let pane = bound_pane.unwrap_or(root_pane);
+            let prev_standalone = state
+                .pane_anywhere(pane)
+                .filter(|p| p.lx.chat.session_id.as_deref() == Some(session_id.as_str()))
+                .and_then(|p| p.lx.chat.standalone_context_injections.last())
+                .cloned();
             state
                 .effects
                 .push(crate::app::effects::Effect::StopSubagentsByUser {
@@ -66,6 +92,21 @@ pub(super) fn handle_background_control(
             let _ = chat::apply_subagent_effects(state, streams, persistence);
             chat::pump_chat_streams(state, streams, ev_tx, persistence);
             persistence.pump(state);
+            let after_standalone = state
+                .pane_anywhere(pane)
+                .filter(|p| p.lx.chat.session_id.as_deref() == Some(session_id.as_str()))
+                .and_then(|p| p.lx.chat.standalone_context_injections.last())
+                .cloned();
+            if let Some(latest) = after_standalone
+                && Some(&latest) != prev_standalone.as_ref()
+            {
+                coordinator.emit_standalone_context_injection(
+                    &session_id,
+                    latest.id,
+                    latest.sequence,
+                    latest.content,
+                );
+            }
             coordinator.emit_subagent_updated(&session_id, "");
         }
         BackgroundControlRequest::StopProcess { process_session_id } => {
@@ -256,6 +297,7 @@ pub(super) fn mirror_background_started_runs(
             user_text,
             Vec::new(),
             subagent_report_json,
+            None,
             assistant_id.clone(),
             asst_seq,
             model,

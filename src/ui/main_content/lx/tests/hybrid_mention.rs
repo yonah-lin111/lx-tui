@@ -114,10 +114,10 @@ fn hybrid_mention_lx(query: &str) -> Lx {
 fn hybrid_mention_renders_six_tabs_native_five_and_ai_web_files_only() {
     let area = Rect::new(0, 0, 100, 24);
 
-    // 1. Hybrid: 6 个 Tab（Files | refDir | Skills | MCP | Subagents | External）。
+    // 1. Hybrid: 7 个 Tab（Files | refDir | Skills | MCP | Subagents | External | Remote）。
     let hybrid = hybrid_mention_lx("");
     let hybrid_panel = mention::layout(area, &hybrid).expect("hybrid mention layout");
-    assert_eq!(hybrid_panel.tabs.len(), 6);
+    assert_eq!(hybrid_panel.tabs.len(), 7);
     let mut hybrid_buf = Buffer::empty(area);
     let _ = render(
         area,
@@ -138,6 +138,7 @@ fn hybrid_mention_renders_six_tabs_native_five_and_ai_web_files_only() {
         text::MENTION_TAB_MCP,
         text::MENTION_TAB_SUBAGENTS,
         text::hybrid::MENTION_TAB_EXTERNAL,
+        text::MENTION_TAB_REMOTE,
     ] {
         assert!(
             hybrid_header.contains(expected),
@@ -145,14 +146,14 @@ fn hybrid_mention_renders_six_tabs_native_five_and_ai_web_files_only() {
         );
     }
 
-    // 2. Native: 仅 5 个 Tab，无 External。
+    // 2. Native: 6 个 Tab，含 Remote、无 External。
     let mut native = mention_lx(vec![MentionEntry {
         path: "src/main.rs".into(),
         is_directory: false,
     }]);
     native.entry = LxEntry::Native;
     let native_panel = mention::layout(area, &native).expect("native mention layout");
-    assert_eq!(native_panel.tabs.len(), 5);
+    assert_eq!(native_panel.tabs.len(), 6);
     let mut native_buf = Buffer::empty(area);
     let _ = render(
         area,
@@ -446,7 +447,7 @@ fn refer_external_highlights_with_refer_file_style_in_lx_input() {
     let content_x = input.x + INPUT_PREFIX;
     let refer_start = content_x + 4;
     let refer_len = reference.len() as u16;
-    let expected = crate::ui::style::markdown_refer_file();
+    let expected = crate::ui::style::markdown_refer_external();
 
     assert_eq!(buf[(content_x, y)].fg, Color::Reset);
     assert!(!buf[(content_x, y)].modifier.contains(Modifier::UNDERLINED));

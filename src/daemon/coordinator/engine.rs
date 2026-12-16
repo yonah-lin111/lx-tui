@@ -402,7 +402,17 @@ async fn handle_start_turn(
         target.lx.input = req.prompt.clone();
         target.lx.cursor = target.lx.input.len();
     }
-    let submitted = if req.attachments.is_empty() {
+    let submitted = if req.subagent_report_json.is_some() {
+        if req.attachments.is_empty() {
+            update::try_send_synthetic(state, pane)
+        } else {
+            update::try_send_synthetic_with_prebuilt_attachments(
+                state,
+                pane,
+                req.attachments.clone(),
+            )
+        }
+    } else if req.attachments.is_empty() {
         update::try_send(state, pane)
     } else {
         update::try_send_with_prebuilt_attachments(state, pane, req.attachments.clone())
@@ -442,50 +452,57 @@ async fn handle_start_turn(
     }
     chat::pump_chat_streams(state, streams, ev_tx, persistence);
 
-    let (bound_sid, user_msg_id, user_attachments, assistant_id, assistant_seq, started_at, title) =
-        state
-            .pane_anywhere(pane)
-            .and_then(|p| {
-                let sid = p.lx.chat.session_id.clone()?;
-                let asst_id = match &p.lx.chat.request {
-                    crate::app::state::RequestState::Streaming { assistant_id, .. } => {
-                        assistant_id.clone()
-                    }
-                    _ => return None,
-                };
-                let user_msg = p.lx.chat.messages.iter().rev().find(|m| m.role == "user");
-                let user_id = user_msg.map(|m| m.id.clone()).unwrap_or_default();
-                let user_attachments = user_msg.map(|m| m.attachments.clone()).unwrap_or_default();
-                let asst_seq =
-                    p.lx.chat
-                        .messages
-                        .iter()
-                        .rev()
-                        .find(|m| m.id == asst_id)
-                        .map(|m| m.sequence)
-                        .unwrap_or(0);
-                let title = p
-                    .lx
-                    .chat
+    let (
+        bound_sid,
+        user_msg_id,
+        user_attachments,
+        turn_context,
+        assistant_id,
+        assistant_seq,
+        started_at,
+        title,
+    ) = state
+        .pane_anywhere(pane)
+        .and_then(|p| {
+            let sid = p.lx.chat.session_id.clone()?;
+            let asst_id = match &p.lx.chat.request {
+                crate::app::state::RequestState::Streaming { assistant_id, .. } => {
+                    assistant_id.clone()
+                }
+                _ => return None,
+            };
+            let user_msg = p.lx.chat.messages.iter().rev().find(|m| m.role == "user");
+            let user_id = user_msg.map(|m| m.id.clone()).unwrap_or_default();
+            let user_attachments = user_msg.map(|m| m.attachments.clone()).unwrap_or_default();
+            let turn_context = user_msg.and_then(|m| m.turn_context.clone());
+            let asst_seq =
+                p.lx.chat
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.id == asst_id)
+                    .map(|m| m.sequence)
+                    .unwrap_or(0);
+            let title =
+                p.lx.chat
                     .session_title
                     .clone()
                     .filter(|t| !t.trim().is_empty())
                     .unwrap_or_else(|| req.prompt.lines().next().unwrap_or("Session").to_string());
-                Some((
-                    sid,
-                    user_id,
-                    user_attachments,
-                    asst_id,
-                    asst_seq,
-                    p.lx.chat
-                        .turn_started_at_ms
-                        .unwrap_or_else(crate::db::now_ms),
-                    title,
-                ))
-            })
-            .ok_or_else(|| {
-                CoordinatorError::Internal("turn did not enter streaming state".into())
-            })?;
+            Some((
+                sid,
+                user_id,
+                user_attachments,
+                turn_context,
+                asst_id,
+                asst_seq,
+                p.lx.chat
+                    .turn_started_at_ms
+                    .unwrap_or_else(crate::db::now_ms),
+                title,
+            ))
+        })
+        .ok_or_else(|| CoordinatorError::Internal("turn did not enter streaming state".into()))?;
 
     session_panes.insert(bound_sid.clone(), pane);
     let (resp, _cancel_rx, steer_rx) = coordinator.begin_run_with_reports(
@@ -496,6 +513,7 @@ async fn handle_start_turn(
         req.prompt,
         user_attachments,
         req.subagent_report_json,
+        turn_context,
         assistant_id,
         assistant_seq,
         req.model,
@@ -616,6 +634,20 @@ fn handle_engine_event(
                         rev,
                     );
                     streams.finish(&key);
+                    if let Some(rec) = chat::flush_post_turn_standalone_injection(
+                        state,
+                        streams,
+                        persistence,
+                        key.pane,
+                        &key.session,
+                    ) {
+                        coordinator.emit_standalone_context_injection(
+                            &key.session,
+                            rec.id,
+                            rec.sequence,
+                            rec.content,
+                        );
+                    }
                     steer_rxs.remove(&key.session);
                     drain_daemon_background_reports(
                         state,
@@ -804,9 +836,69 @@ fn handle_engine_event(
                     }
                     _ => None,
                 };
+                let injection_probe = match &other {
+                    AgentHostEvent::RuntimeStateUpdates { key, .. } => {
+                        let prev_count = state
+                            .pane_anywhere(key.pane)
+                            .and_then(|p| match &p.lx.chat.request {
+                                crate::app::state::RequestState::Streaming {
+                                    assistant_id, ..
+                                } => p
+                                    .lx
+                                    .chat
+                                    .messages
+                                    .iter()
+                                    .rev()
+                                    .find(|m| m.id == *assistant_id)
+                                    .map(|m| {
+                                        m.steps
+                                            .iter()
+                                            .filter(|step| {
+                                                matches!(
+                                                    step,
+                                                    crate::app::state::AssistantStepView::ContextInjection { .. }
+                                                )
+                                            })
+                                            .count()
+                                    }),
+                                _ => None,
+                            })
+                            .unwrap_or(0);
+                        Some((key.clone(), prev_count))
+                    }
+                    _ => None,
+                };
                 let prev_subagent_count = streams.subagents.len();
                 chat::handle_agent_host_event(state, streams, persistence, other);
                 persistence.pump(state);
+                if let Some((key, prev_count)) = injection_probe
+                    && let Some(p) = state.pane_anywhere(key.pane)
+                    && let crate::app::state::RequestState::Streaming { assistant_id, .. } =
+                        &p.lx.chat.request
+                    && let Some(msg) =
+                        p.lx.chat
+                            .messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.id == *assistant_id)
+                {
+                    let new_items: Vec<(i64, String, String)> = msg
+                        .steps
+                        .iter()
+                        .filter_map(|step| match step {
+                            crate::app::state::AssistantStepView::ContextInjection {
+                                position,
+                                id,
+                                content,
+                            } => Some((*position, id.clone(), content.clone())),
+                            _ => None,
+                        })
+                        .skip(prev_count)
+                        .collect();
+                    for (position, id, content) in new_items {
+                        coordinator.apply_context_injection(&key.session, id, position, content);
+                    }
+                }
                 if let Some((key, Some(prev_asst_id), prev_pending)) = steer_probe
                     && let Some(p) = state.pane_anywhere(key.pane)
                     && let crate::app::state::RequestState::Streaming {

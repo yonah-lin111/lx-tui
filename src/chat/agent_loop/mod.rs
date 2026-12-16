@@ -175,6 +175,8 @@ pub enum AgentHostRequest {
     },
     /// 下一次采样前取已落库的本地命令结果（按提交序的连续终态前缀）。
     UserShellUpdates { reply: oneshot::Sender<Vec<String>> },
+    /// 下一次采样前取本轮内用户手动停止 Subagent/External 或取消 Preview 的状态更新（仅在有工具边界后顺带注入，不额外触发采样）。
+    RuntimeStateUpdates { reply: oneshot::Sender<Vec<String>> },
     /// 下一次采样前取当前轮的 steer 批次（事件层负责落库与 UI 推进）。
     SteerInputs {
         reply: oneshot::Sender<Result<Vec<SteerInput>, HostError>>,
@@ -447,6 +449,18 @@ pub trait AgentHost: Send {
         }
     }
 
+    /// 拉取本轮工具边界内用户侧状态变更（Subagent/External 手动停止、Preview 取消）；回执丢失返回空。
+    fn runtime_state_updates(&mut self) -> impl Future<Output = Vec<String>> + Send
+    where
+        Self: Sized,
+    {
+        async move {
+            let (reply, receiver) = oneshot::channel();
+            self.send(AgentHostRequest::RuntimeStateUpdates { reply });
+            receiver.await.unwrap_or_default()
+        }
+    }
+
     /// 拉取已完成的异步 Hook 上下文。
     fn drain_async_hooks(
         &mut self,
@@ -519,6 +533,10 @@ where
         hooks::drain_async_hooks(&mut host, &mut context).await;
         // 每次采样前吸收已落库的本地命令结果；不额外触发模型请求。
         for text in host.user_shell_updates().await {
+            context.push_user_context(text);
+        }
+        // 工具边界后顺带注入本轮内用户手动停止 Subagent/External 或取消 Preview 的状态更新。
+        for text in host.runtime_state_updates().await {
             context.push_user_context(text);
         }
         // 工具批次已全部结算：此时压缩不会切断 call/result 对。

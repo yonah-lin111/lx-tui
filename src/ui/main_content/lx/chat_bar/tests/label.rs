@@ -152,6 +152,7 @@ fn committing_and_finishing_never_show_stale_stage() {
         RequestState::Committing {
             generation: 2,
             draft: "下一轮".into(),
+            record_history: true,
         },
         RequestState::Finishing {
             key: key.clone(),

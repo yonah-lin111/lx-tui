@@ -65,6 +65,13 @@ pub struct PromptHistory {
     entries: Vec<PromptHistoryEntry>,
 }
 
+/// 判断文本是否为合成唤醒/汇报消息（`<preview-result>` / `<background-result>`），
+/// 此类合成文本禁止进入或回放至用户输入历史。
+pub fn is_synthetic_report_history_text(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed.starts_with("<preview-result") || trimmed.starts_with("<background-result")
+}
+
 impl PromptHistory {
     /// 空历史。
     pub fn new() -> Self {
@@ -95,6 +102,9 @@ impl PromptHistory {
     ///
     /// 空白内容或超 [`PROMPT_HISTORY_MAX_BYTES`] 直接忽略并返回 `None`；写入成功返回规范化后的条目。
     pub fn record_entry(&mut self, text: &str, spans: &TrackedSpans) -> Option<PromptHistoryEntry> {
+        if is_synthetic_report_history_text(text) {
+            return None;
+        }
         let entry = PromptHistoryEntry::normalized(text, spans)?;
         if self.entries.last() == Some(&entry) {
             return None;

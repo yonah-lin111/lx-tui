@@ -38,6 +38,9 @@ pub(crate) struct HistorySource<'a> {
     pub messages: &'a [ChatMessageView],
     /// 独立撤销提示。
     pub notices: &'a [RewindNoticeView],
+    /// 空闲/轮末独立上下文注入卡片（按 sequence 排序）。
+    pub standalone_context_injections:
+        &'a [crate::app::state::lx::chat::StandaloneContextInjectionView],
     /// compact 检查点。
     pub checkpoints: &'a [CompactNoticeView],
     /// 模型切换提示。
@@ -90,6 +93,7 @@ impl<'a> From<&'a Lx> for HistorySource<'a> {
         Self {
             messages: &lx.chat.messages,
             notices: &lx.chat.notices,
+            standalone_context_injections: &lx.chat.standalone_context_injections,
             checkpoints: &lx.compact.checkpoints,
             switches: &lx.model_switch.switches,
             perm_switches: &lx.permission_switch.switches,
@@ -99,6 +103,7 @@ impl<'a> From<&'a Lx> for HistorySource<'a> {
             // 不再一闪一闪（用户思考的时间不属于 Agent 执行过程）。
             animating: (lx.chat.is_animating()
                 || lx.compact.is_running()
+                || lx.recap.pending.is_some()
                 || lx.hooks.has_visible_live_runs())
                 && lx.ask.is_none(),
             compact: &lx.compact,
@@ -165,6 +170,7 @@ impl<'a> HistorySource<'a> {
         HistorySource {
             messages: &chat.messages,
             notices: &chat.notices,
+            standalone_context_injections: &chat.standalone_context_injections,
             checkpoints: &compact.checkpoints,
             switches: &[],
             perm_switches: &[],
@@ -217,6 +223,7 @@ impl<'a> HistorySource<'a> {
             .enumerate()
             .any(|(index, _)| !is_legacy_report_row(self.messages, index))
             || !self.notices.is_empty()
+            || !self.standalone_context_injections.is_empty()
             || !self.compact.is_empty()
             || self.compact.is_running()
             || !self.model_switch.is_empty()

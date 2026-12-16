@@ -156,6 +156,7 @@ fn web_report_rejects_empty_history_busy_and_reentry() {
         crate::app::state::RequestState::Committing {
             generation: 1,
             draft: String::new(),
+            record_history: true,
         };
     state.pane_mut_anywhere(pane).expect("pane").lx.input = "/report".into();
     assert!(try_send(&mut state, pane));

@@ -221,6 +221,7 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
         LxHistoryRoute::None => {}
     }
     let referenced_folders = state.referenced.folders.clone();
+    let remote_hosts = crate::app::prompt::remote_mention_entries(&state.remote_config);
     if !state.is_lx_pane(pane_id) {
         return;
     }
@@ -229,6 +230,7 @@ fn apply_lx_input_inner(state: &mut AppState, command: LxInput) {
     };
     let lx = &mut pane.lx;
     lx.sync_referenced_folders(&referenced_folders);
+    lx.set_mention_remote_hosts(remote_hosts);
     // 长文本粘贴面板与路径粘贴参照面板优先：面板打开时独占处理或吞掉按键。
     if popups::handle_paste_panel_input(lx, command) {
         return;

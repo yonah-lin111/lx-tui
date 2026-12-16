@@ -24,12 +24,17 @@ impl AppState {
                 (root, agents_md, skills)
             })
             .collect();
+        let remote_hosts = crate::app::prompt::remote_mention_entries(&self.remote_config);
+        self.prompt.set_mention_remote_hosts(remote_hosts.clone());
         let mut changed = false;
         for (workspace, (root, agents_md, skills)) in self.workspaces.iter_mut().zip(workspace_meta)
         {
             for tab in &mut workspace.tabs {
                 for id in tab.layout.pane_ids() {
                     if let Some(pane) = tab.pane_mut(id) {
+                        if pane.lx.set_mention_remote_hosts(remote_hosts.clone()) {
+                            changed = true;
+                        }
                         let (pane_root, pane_agents_md, pane_skills) = if let Some(override_root) =
                             pane.lx.session_workspace_override.as_ref()
                         {

@@ -35,6 +35,7 @@ fn message(id: &str, role: &str, text: &str) -> ChatMessage {
         attachments: Vec::new(),
         turn_stats: Default::default(),
         turn_context: None,
+        context_injections: Vec::new(),
     }
 }
 

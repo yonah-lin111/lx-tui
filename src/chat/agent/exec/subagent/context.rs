@@ -88,10 +88,7 @@ impl ExecSubagentPool {
             {
                 continue;
             }
-            let status_marker = crate::chat::context::turn_status_marker(
-                &assistant.status,
-                assistant.error_code.as_deref(),
-            );
+            let status_marker = crate::chat::context::turn_status_marker(assistant);
             if let Some(ctx) = user
                 .turn_context
                 .as_deref()
@@ -176,6 +173,7 @@ impl ExecSubagentPool {
             agent_id,
             latest_meta.and_then(|meta| meta.caller_session_id.as_deref()),
         );
+        let remote_text_for_refs = raw_current_text.clone();
         let current_text = if is_follow_up {
             crate::chat::agent::format_inter_agent_envelope(
                 current_msg_type,
@@ -200,6 +198,16 @@ impl ExecSubagentPool {
                 &child_path,
                 &sender_path,
             );
+        }
+        if remote_text_for_refs.contains("@[refer-remote](")
+            && let Ok(remote_cfg) = crate::config::remote::load_remote()
+        {
+            for block in crate::chat::prepare::remote_reference_blocks_from_text(
+                &remote_text_for_refs,
+                &remote_cfg,
+            ) {
+                current_model_items.push(ModelItem::UserText(block));
+            }
         }
         let root_session = db
             .resolve_session_tree_root(&self.workspace, parent_session_id)

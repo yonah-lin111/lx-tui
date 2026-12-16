@@ -354,6 +354,14 @@ impl Database {
             0,
             boundary,
         )?;
+        super::context_injection::copy_context_injections_for_fork(
+            &transaction,
+            new_session_id,
+            source_session,
+            &message_ids,
+            0,
+            boundary,
+        )?;
         transaction.commit()?;
         Ok(())
     }

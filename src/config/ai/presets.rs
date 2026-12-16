@@ -399,19 +399,20 @@ pub(super) fn merge_provider_models(
             if model.transport.is_none() {
                 model.transport = existing.transport;
             }
-            if !existing.variants.is_empty() {
-                model.variants = existing.variants.clone();
-            }
+            // 云端/缓存目录为内置模型 variants 权威：不再用旧 variants 覆盖 incoming。
             if model.variant.is_none()
-                || model
+                && existing
                     .variant
                     .as_ref()
-                    .is_some_and(|variant| !model.variants.contains_key(variant))
+                    .is_some_and(|variant| model.variants.contains_key(variant))
             {
                 model.variant = existing.variant.clone();
             }
             if model.pricing.is_none() && existing.pricing.is_some() {
                 model.pricing = existing.pricing.clone();
+            }
+            if model.modalities.is_none() && existing.modalities.is_some() {
+                model.modalities = existing.modalities.clone();
             }
         }
         if is_openai_provider && model.transport.is_none() {

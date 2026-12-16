@@ -186,6 +186,14 @@ pub struct LiveToolSnapshot {
     pub result_json: Option<String>,
 }
 
+/// 内存中已落盘的轮中工具边界上下文注入快照。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveContextInjectionSnapshot {
+    pub id: String,
+    pub position: i64,
+    pub content: String,
+}
+
 /// 正在运行的轮次实时内存投影（供中途挂载终端无丢失还原进度）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveTurnSnapshot {
@@ -200,6 +208,8 @@ pub struct LiveTurnSnapshot {
     pub user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
     #[serde(default)]
     pub subagent_report_json: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_context: Option<String>,
     #[serde(default)]
     pub is_steered: bool,
     #[serde(default)]
@@ -212,6 +222,8 @@ pub struct LiveTurnSnapshot {
     pub context_tokens: Option<u64>,
     pub parts: Vec<LivePartSnapshot>,
     pub tools: Vec<LiveToolSnapshot>,
+    #[serde(default)]
+    pub context_injections: Vec<LiveContextInjectionSnapshot>,
     pub pending_attentions: BTreeMap<String, AttentionPrompt>,
 }
 
@@ -237,6 +249,10 @@ pub struct StartTurnRequest {
     pub subagent_report_json: Option<String>,
 }
 
+fn default_record_history() -> bool {
+    true
+}
+
 /// `POST /api/sessions/:id/turns` 响应体。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartTurnResponse {
@@ -254,6 +270,12 @@ pub struct StartTurnResponse {
     #[serde(default)]
     pub title: String,
     pub seq: u64,
+    /// 该轮是否允许客户端写入全局 `prompt_history`；合成汇报/唤醒轮为 false。
+    #[serde(default = "default_record_history")]
+    pub record_history: bool,
+    /// 本轮冻结的用户消息增量上下文（`<turn_context>`），供客户端开轮立即渲染提示词注入卡。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_context: Option<String>,
 }
 
 /// `POST /api/sessions/:id/steer` 请求体。
@@ -355,10 +377,28 @@ pub enum DaemonEvent {
         user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
         #[serde(default)]
         subagent_report_json: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_context: Option<String>,
         assistant_message_id: String,
         assistant_sequence: i64,
         model: Option<ModelSelection>,
         started_at_ms: i64,
+    },
+    /// 空闲或轮末独立上下文注入落盘/合并（通知客户端立即展示或更新末尾 `◆ Context injected` 卡片）。
+    StandaloneContextInjectionUpserted {
+        session_id: String,
+        id: String,
+        sequence: i64,
+        content: String,
+    },
+    /// 轮中工具边界上下文注入（如主 Agent 运行中用户手动停止 Subagent/External 或取消 Preview）。
+    ContextInjectionAppended {
+        session_id: String,
+        generation: u64,
+        assistant_message_id: String,
+        id: String,
+        position: i64,
+        content: String,
     },
     /// 流中 steer 或忙碌期后台汇报触发的轮次内分段：封口旧助手片段、插入新用户/汇报消息并切换活跃助手片段。
     TurnSegmentStarted {

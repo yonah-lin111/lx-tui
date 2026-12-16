@@ -206,11 +206,13 @@ fn skill_and_mcp_candidates_switch_via_tabs_and_insert_references() {
     assert!(lx.mention_confirm());
     assert_eq!(lx.input, "@[refer-skill](/skills/pdf/SKILL.md) ");
 
-    // 再次输入 `@code`，按左键先到最后一个 Tab（Subagents），再按左键切到 MCP，
+    // 再次输入 `@code`，按左键先到最后一个 Tab（Remote），再依次到 Subagents、MCP，
     // 选中插入 `@[refer-mcp](codegraph) `
     for ch in "@code".chars() {
         lx.insert_char(ch);
     }
+    assert!(lx.mention_switch_tab(-1));
+    assert_eq!(lx.mention_tab(), MentionTab::Remote);
     assert!(lx.mention_switch_tab(-1));
     assert_eq!(lx.mention_tab(), MentionTab::Subagents);
     assert!(lx.mention_switch_tab(-1));
@@ -630,8 +632,9 @@ fn open_subagents_tab(lx: &mut Lx) {
 #[test]
 fn subagents_tab_defaults_to_builtin_roles_without_events() {
     let mut lx = ready("@", entries());
-    assert_eq!(MentionTab::Files.prev(), MentionTab::Subagents);
-    assert_eq!(MentionTab::Subagents.next(), MentionTab::Files);
+    assert_eq!(MentionTab::Files.prev(), MentionTab::Remote);
+    assert_eq!(MentionTab::Subagents.next(), MentionTab::Remote);
+    assert_eq!(MentionTab::Remote.next(), MentionTab::Files);
     open_subagents_tab(&mut lx);
     assert_eq!(lx.mention_tab(), MentionTab::Subagents);
     assert!(lx.mention_open(), "默认内置角色使面板可交互");
@@ -849,9 +852,9 @@ fn agent_composer_mention_tabs_stop_at_mcp_and_keep_other_panels_closed() {
         &MentionTab::PROMPT_ALL,
         "与右侧 Prompt 同集合"
     );
-    // 4 Tab 内循环：Files 左移落到 MCP，永远不会停在会话态 Subagents。
+    // 5 Tab 内循环（含 Remote）：Files 左移落到 Remote，永远不会停在会话态 Subagents。
     assert!(lx.mention_switch_tab(-1));
-    assert_eq!(lx.mention_tab(), MentionTab::Mcp);
+    assert_eq!(lx.mention_tab(), MentionTab::Remote);
     assert!(lx.mention_switch_tab(1));
     assert_eq!(lx.mention_tab(), MentionTab::Files);
     assert!(
@@ -1154,4 +1157,48 @@ fn new_session_and_ttl_trigger_swr_rescan_without_clearing_stale_cache() {
             "超过 TTL 后自动发起 SWR 重扫"
         );
     }
+}
+
+#[test]
+fn remote_tab_mouse_switch_and_select_syncs_state_remote_config() {
+    let mut state = crate::app::state::AppState::standalone_lx();
+    state.remote_config = crate::config::remote::RemoteSettings {
+        hosts: vec![crate::config::remote::RemoteHostConfig {
+            id: "remote-1".into(),
+            name: "prod".into(),
+            os: Some(crate::config::remote::RemoteOs::Linux),
+            ip: "10.0.0.1".into(),
+            username: "root".into(),
+            auth_type: crate::config::remote::RemoteAuthType::Password,
+            password: "secret".into(),
+            private_key_path: String::new(),
+            passphrase: String::new(),
+            host_key_fingerprint: None,
+        }],
+    };
+    let pane = state.active_tab().layout.focus();
+    state.pane_mut_anywhere(pane).unwrap().lx.insert_char('@');
+    let remote_tab_idx = MentionTab::ALL
+        .iter()
+        .position(|t| *t == MentionTab::Remote)
+        .expect("remote tab index");
+    assert!(crate::app::update::switch_lx_mention_tab(
+        &mut state,
+        pane,
+        remote_tab_idx
+    ));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention_filtered_remote_hosts()
+            .len(),
+        1
+    );
+    assert!(crate::app::update::select_lx_mention(&mut state, pane, 0));
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.input,
+        "@[refer-remote](remote-1) "
+    );
 }

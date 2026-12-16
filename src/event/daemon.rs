@@ -262,6 +262,8 @@ impl DaemonBridge {
                                         assistant_message_id: resp.assistant_message_id,
                                         assistant_sequence: resp.assistant_sequence,
                                         title: resp.title,
+                                        record_history: resp.record_history,
+                                        turn_context: resp.turn_context,
                                     }));
                             }
                             Err(error) => {
@@ -616,6 +618,7 @@ impl DaemonBridge {
                     if let Some(db) = persistence.database() {
                         let _ = db.mark_preview_cancelled(&call_id);
                     }
+                    let mut idle_cancelled: Option<(String, u32, String)> = None;
                     if let Some(target) = state.pane_mut_anywhere(pane)
                         && let Some(round) = target
                             .lx
@@ -625,6 +628,30 @@ impl DaemonBridge {
                             .find(|r| r.call_id == call_id)
                     {
                         round.mark_cancelled();
+                        if !target.lx.chat.request.is_busy()
+                            && let Some(sid) = target.lx.chat.session_id.clone()
+                        {
+                            idle_cancelled = Some((
+                                sid,
+                                round.round_index,
+                                round.payload.format_name().to_string(),
+                            ));
+                        }
+                    }
+                    if let Some((sid, round_index, format)) = idle_cancelled
+                        && let Some(xml) = super::chat::format_mid_turn_updates_xml(&[
+                            super::chat::MidTurnStateUpdate::PreviewCancelled(format!(
+                                "- round={round_index} format={format} status=cancelled note=\"cancelled; do not wait for submission\""
+                            )),
+                        ])
+                    {
+                        let _ = super::chat::persist_standalone_context_injection(
+                            state,
+                            persistence,
+                            pane,
+                            &sid,
+                            &xml,
+                        );
                     }
                 }
                 Effect::ToggleChatSessionFavorite {

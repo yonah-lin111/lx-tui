@@ -68,7 +68,7 @@ pub async fn fetch_provider_models(
 ///
 /// 已存在的模型保持原配置（仅在名称为空/等于 id 时用发现到的显示名补全）；
 /// 目录里已有的模型直接复用目录元数据；其余按发现到的 id 构造，并为推理模型
-/// 补上 low/medium/high 思考等级。
+/// 补上供应商感知的思考等级（自定义供应商保留用户既有 `variants`）。
 pub fn merge_discovered_models_for_preset(
     provider_id: &str,
     existing: Option<&BTreeMap<String, ModelConfig>>,
@@ -108,31 +108,101 @@ pub fn merge_discovered_models_for_preset(
             out.insert(item.id.clone(), model.clone());
             continue;
         }
-        let name = item
-            .name
-            .as_deref()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&item.id)
-            .to_string();
-        let variants = reasoning_variants(provider_id, &item.id);
-        let default_variant = variants.contains_key("high").then(|| "high".to_string());
         out.insert(
             item.id.clone(),
-            ModelConfig {
-                id: item.id.clone(),
-                name,
-                transport: None,
-                limit: None,
-                modalities: None,
-                variants,
-                variant: default_variant,
-                pricing: None,
-                extra: serde_json::Map::new(),
-            },
+            fallback_model_for_discovered(provider_id, None, item),
         );
     }
     out
+}
+
+/// 内置预设刷新合并：以最新云端/嵌入 `catalog` 为权威覆盖内置模型元数据，
+/// 叠加 `/models` 发现的新模型（按供应商兜底），并保留用户自建模型。
+pub fn merge_catalog_for_builtin_preset(
+    provider_id: &str,
+    transport: super::ProviderTransport,
+    catalog: BTreeMap<String, ModelConfig>,
+    previous: Option<&BTreeMap<String, ModelConfig>>,
+    discovered: &[DiscoveredModel],
+) -> BTreeMap<String, ModelConfig> {
+    let mut out = catalog;
+    if let Some(previous) = previous {
+        for (id, model) in &mut out {
+            if model.transport.is_none()
+                && let Some(prev) = previous.get(id)
+            {
+                model.transport = prev.transport;
+            }
+        }
+    }
+    let fallback_transport = (transport == super::ProviderTransport::Openai)
+        .then_some(super::ModelTransport::OpenaiResponses);
+    for item in discovered {
+        if out.contains_key(&item.id) {
+            continue;
+        }
+        if let Some(prev) = previous.and_then(|map| map.get(&item.id)) {
+            let mut preserved = prev.clone();
+            if preserved.name.trim().is_empty()
+                && let Some(name) = item.name.as_deref().filter(|s| !s.trim().is_empty())
+            {
+                preserved.name = name.to_string();
+            }
+            if preserved.transport.is_none() {
+                preserved.transport = fallback_transport;
+            }
+            out.insert(item.id.clone(), preserved);
+            continue;
+        }
+        out.insert(
+            item.id.clone(),
+            fallback_model_for_discovered(provider_id, fallback_transport, item),
+        );
+    }
+    if let Some(previous) = previous {
+        for (id, model) in previous {
+            if out.contains_key(id) || discovered.iter().any(|d| d.id == *id) {
+                continue;
+            }
+            out.insert(id.clone(), model.clone());
+        }
+    }
+    out
+}
+
+/// 为 `/models` 发现但云端目录未收录的模型构造兜底配置。
+pub(crate) fn fallback_model_for_discovered(
+    provider_id: &str,
+    transport: Option<super::ModelTransport>,
+    item: &DiscoveredModel,
+) -> ModelConfig {
+    let name = item
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&item.id)
+        .to_string();
+    let variants = if is_reasoning_model(&item.id) {
+        protocol_reasoning_variants(provider_id, &item.id, transport)
+    } else {
+        BTreeMap::new()
+    };
+    let default_variant = variants
+        .contains_key("high")
+        .then(|| "high".to_string())
+        .or_else(|| variants.keys().next().cloned());
+    ModelConfig {
+        id: item.id.clone(),
+        name,
+        transport,
+        limit: None,
+        modalities: None,
+        variants,
+        variant: default_variant,
+        pricing: None,
+        extra: serde_json::Map::new(),
+    }
 }
 
 /// 构建探测用 HTTP 客户端（禁止重定向，避免 Key 被转发到第三方）。
@@ -436,19 +506,17 @@ fn is_reasoning_model(model_id: &str) -> bool {
         || lowered.contains("grok-4")
 }
 
-fn reasoning_variants(provider_id: &str, model_id: &str) -> BTreeMap<String, Value> {
-    if !is_reasoning_model(model_id) {
-        return BTreeMap::new();
-    }
-    protocol_reasoning_variants(provider_id, model_id, None)
+fn is_deepseek_model(provider_id: &str, model_id: &str) -> bool {
+    provider_id == "deepseek" || model_id.to_ascii_lowercase().contains("deepseek")
 }
 
-/// 按供应商与协议生成对应的 low/medium/high 思考参数（对齐 opencode-dev `variant.ts`）。
-pub(crate) fn protocol_reasoning_variants(
+/// 按供应商与协议构造单个 effort 等级对应的请求参数（对齐 opencode-v2 `variant.ts`）。
+pub(crate) fn variant_params_for_effort(
     provider_id: &str,
     model_id: &str,
     model_transport: Option<super::ModelTransport>,
-) -> BTreeMap<String, Value> {
+    effort: &str,
+) -> Value {
     let preset_transport = super::presets::find_preset(provider_id).map(|preset| preset.transport);
     let is_google =
         provider_id == "google" || preset_transport == Some(super::ProviderTransport::Google);
@@ -458,53 +526,111 @@ pub(crate) fn protocol_reasoning_variants(
     let is_anthropic =
         provider_id == "anthropic" || preset_transport == Some(super::ProviderTransport::Anthropic);
     let is_alibaba = provider_id.starts_with("alibaba");
-    let is_deepseek =
-        provider_id == "deepseek" || model_id.to_ascii_lowercase().contains("deepseek");
+    let is_deepseek = is_deepseek_model(provider_id, model_id);
 
-    ["low", "medium", "high"]
-        .into_iter()
-        .map(|level| {
-            let value = if is_google && !is_legacy_gemini {
-                json!({
-                    "includeThoughts": true,
-                    "thinkingLevel": level,
-                })
-            } else if is_google {
-                let budget = match level {
-                    "low" => 2048,
-                    "medium" => 8192,
-                    _ => 16000,
-                };
-                json!({
-                    "includeThoughts": true,
-                    "thinkingBudget": budget,
-                })
-            } else if is_responses {
-                json!({
-                    "reasoningEffort": level,
-                    "reasoningSummary": "auto",
-                    "include": ["reasoning.encrypted_content"],
-                })
-            } else if is_anthropic {
-                json!({ "effort": level })
-            } else if is_alibaba {
-                json!({
-                    "reasoningEffort": level,
-                    "enableThinking": true,
-                })
-            } else if is_deepseek {
-                json!({
-                    "reasoningEffort": level,
-                    "requestExtra": {
-                        "thinking": { "type": "enabled" }
-                    },
-                })
-            } else {
-                json!({ "reasoningEffort": level })
-            };
-            (level.to_string(), value)
+    if is_google && !is_legacy_gemini {
+        json!({
+            "includeThoughts": true,
+            "thinkingLevel": effort,
         })
-        .collect()
+    } else if is_google {
+        let budget = match effort {
+            "minimal" => 512,
+            "low" => 2048,
+            "medium" => 8192,
+            "high" => 16000,
+            "xhigh" | "max" => 24576,
+            _ => 16000,
+        };
+        json!({
+            "includeThoughts": true,
+            "thinkingBudget": budget,
+        })
+    } else if is_responses {
+        json!({
+            "reasoningEffort": effort,
+            "reasoningSummary": "auto",
+            "include": ["reasoning.encrypted_content"],
+        })
+    } else if is_anthropic {
+        json!({ "effort": effort })
+    } else if is_alibaba {
+        json!({
+            "reasoningEffort": effort,
+            "enableThinking": true,
+        })
+    } else if is_deepseek {
+        json!({
+            "reasoningEffort": effort,
+            "requestExtra": {
+                "thinking": { "type": "enabled" }
+            },
+        })
+    } else {
+        json!({ "reasoningEffort": effort })
+    }
+}
+
+/// 当模型声明 `capabilities.reasoning.toggle == true` 时，构造关闭思考（`none`）档位参数。
+pub(crate) fn toggle_off_variant_params(
+    provider_id: &str,
+    model_id: &str,
+    model_transport: Option<super::ModelTransport>,
+) -> Option<Value> {
+    let preset_transport = super::presets::find_preset(provider_id).map(|preset| preset.transport);
+    let is_google =
+        provider_id == "google" || preset_transport == Some(super::ProviderTransport::Google);
+    let is_responses =
+        model_transport == Some(super::ModelTransport::OpenaiResponses) || provider_id == "openai";
+    let is_anthropic =
+        provider_id == "anthropic" || preset_transport == Some(super::ProviderTransport::Anthropic);
+    let is_alibaba = provider_id.starts_with("alibaba");
+    let is_deepseek = is_deepseek_model(provider_id, model_id);
+
+    if is_google {
+        Some(json!({
+            "includeThoughts": false,
+            "thinkingBudget": 0,
+        }))
+    } else if is_deepseek {
+        Some(json!({
+            "requestExtra": {
+                "thinking": { "type": "disabled" }
+            },
+        }))
+    } else if is_alibaba {
+        Some(json!({ "enableThinking": false }))
+    } else if is_responses || is_anthropic {
+        None
+    } else {
+        Some(json!({ "reasoningEffort": "none" }))
+    }
+}
+
+/// 无能力元数据时的供应商感知兜底思考等级：DeepSeek 为 `none/low/high/max`（不含 `medium`），
+/// 其余推理模型默认 `low/medium/high`。
+pub(crate) fn protocol_reasoning_variants(
+    provider_id: &str,
+    model_id: &str,
+    model_transport: Option<super::ModelTransport>,
+) -> BTreeMap<String, Value> {
+    let mut out = BTreeMap::new();
+    let levels: &[&str] = if is_deepseek_model(provider_id, model_id) {
+        if let Some(none_params) = toggle_off_variant_params(provider_id, model_id, model_transport)
+        {
+            out.insert("none".to_string(), none_params);
+        }
+        &["low", "high", "max"]
+    } else {
+        &["low", "medium", "high"]
+    };
+    for level in levels {
+        out.insert(
+            (*level).to_string(),
+            variant_params_for_effort(provider_id, model_id, model_transport, level),
+        );
+    }
+    out
 }
 
 #[cfg(test)]

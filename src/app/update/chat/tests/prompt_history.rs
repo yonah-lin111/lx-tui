@@ -334,6 +334,8 @@ fn send_message_snaps_follow_bottom_on_commit_daemon_and_steer() {
             assistant_message_id: "a-1".into(),
             assistant_sequence: 1,
             title: "title".into(),
+            record_history: true,
+            turn_context: None,
         },
     ));
     {
@@ -385,6 +387,7 @@ fn send_message_snaps_follow_bottom_on_commit_daemon_and_steer() {
         lx.chat.request = RequestState::Committing {
             generation: 99,
             draft: "promoted".into(),
+            record_history: true,
         };
         lx.chat.promoting_steers = 1;
         lx.chat.follow_bottom = false;
@@ -402,10 +405,87 @@ fn send_message_snaps_follow_bottom_on_commit_daemon_and_steer() {
             assistant_message_id: "a-2".into(),
             assistant_sequence: 3,
             title: "title".into(),
+            record_history: true,
+            turn_context: None,
         },
     ));
     assert!(
         !state.pane_anywhere(pane).unwrap().lx.chat.follow_bottom,
         "后台队列提升不得抢夺用户阅读视口"
     );
+}
+
+#[test]
+fn synthetic_report_turn_never_records_prompt_history_local_or_daemon() {
+    let mut state = ready_state("");
+    let pane = focus_pane(&state);
+    // 1. 本地 Committing(record_history = false) -> on_turn_committed 不写历史。
+    {
+        let lx = &mut state.pane_mut_anywhere(pane).unwrap().lx;
+        lx.chat.request = RequestState::Committing {
+            generation: 51,
+            draft: "<preview-result call_id=\"c1\">done</preview-result>".into(),
+            record_history: false,
+        };
+    }
+    let committed_turn = committed("sess-synth");
+    assert!(on_turn_committed(&mut state, pane, 51, &committed_turn));
+    assert!(state.prompt_history.entries().is_empty());
+    assert!(
+        !state
+            .effects
+            .iter()
+            .any(|e| matches!(e, crate::app::effects::Effect::RecordPromptHistory { .. })),
+        "合成汇报轮不得触发 RecordPromptHistory"
+    );
+
+    // 2. Daemon TurnSubmitted(record_history = false) 在 SSE 已先进入 Streaming 时同样不得写历史。
+    assert!(crate::app::update::chat::on_daemon_client_event(
+        &mut state,
+        crate::daemon::DaemonClientEvent::TurnSubmitted {
+            pane,
+            local_generation: 51,
+            session_id: "sess-synth".into(),
+            daemon_generation: 1,
+            user_message_id: committed_turn.user_message_id.clone(),
+            user_text: "normal text from synthetic turn".into(),
+            user_attachments: Vec::new(),
+            assistant_message_id: committed_turn.assistant_message_id.clone(),
+            assistant_sequence: committed_turn.assistant_sequence,
+            title: "title".into(),
+            record_history: false,
+            turn_context: None,
+        },
+    ));
+    assert!(state.prompt_history.entries().is_empty());
+}
+
+#[test]
+fn prompt_history_filters_legacy_preview_and_background_results_but_keeps_html() {
+    let mut history = crate::app::state::PromptHistory::new();
+    history.replace_all(vec![
+        crate::app::state::PromptHistoryEntry {
+            text: "first user prompt".into(),
+            spans: Default::default(),
+        },
+        crate::app::state::PromptHistoryEntry {
+            text: "  <preview-result call_id=\"c1\">ans</preview-result>".into(),
+            spans: Default::default(),
+        },
+        crate::app::state::PromptHistoryEntry {
+            text: "\n<background-result kind=\"subagent\">ok</background-result>".into(),
+            spans: Default::default(),
+        },
+        crate::app::state::PromptHistoryEntry {
+            text: "<div class=\"app\">keep html</div>".into(),
+            spans: Default::default(),
+        },
+    ]);
+    let texts: Vec<&str> = history.entries().iter().map(|e| e.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        vec!["first user prompt", "<div class=\"app\">keep html</div>"]
+    );
+    assert!(!history.record("<preview-result>blocked</preview-result>"));
+    assert!(!history.record("<background-result>blocked</background-result>"));
 }

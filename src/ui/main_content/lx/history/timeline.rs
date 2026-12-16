@@ -38,6 +38,10 @@ pub(super) enum TimelineEntry {
     },
     /// 正在执行的 compact 压缩请求（动态 loading 条目）。
     RunningCompact,
+    /// 用户消息对应的重要状态提示词注入卡片（Preview / Subagent / External，独立时间线条目）。
+    ContextInjection(usize),
+    /// 空闲/轮末立即落盘的独立时间线上下文注入卡片（按 `sequence` 排序）。
+    StandaloneContextInjection(usize),
     /// 已持久化的可见 Hook 事件（连续多条自动合并为一个下标区间）。
     HookGroup {
         first: usize,
@@ -73,6 +77,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
     let mut out = Vec::with_capacity(
         source.messages.len()
             + source.notices.len()
+            + source.standalone_context_injections.len()
             + source.checkpoints.len()
             + source.switches.len()
             + source.perm_switches.len()
@@ -81,13 +86,16 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
     );
     let mut message = 0usize;
     let mut notice = 0usize;
+    let mut standalone_inj = 0usize;
     let mut checkpoint = 0usize;
     let mut switch_idx = 0usize;
     let mut perm_idx = 0usize;
     let mut cwd_idx = 0usize;
     let mut hook_idx = 0usize;
+    let mut announced_events = std::collections::HashSet::new();
     while message < source.messages.len()
         || notice < source.notices.len()
+        || standalone_inj < source.standalone_context_injections.len()
         || checkpoint < source.checkpoints.len()
         || switch_idx < source.switches.len()
         || perm_idx < source.perm_switches.len()
@@ -121,8 +129,19 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         {
             perm_idx += 1;
         }
+        while standalone_inj < source.standalone_context_injections.len()
+            && streaming_seq.is_some_and(|seq| {
+                source.standalone_context_injections[standalone_inj].sequence > seq
+            })
+        {
+            standalone_inj += 1;
+        }
         let next_message = source.messages.get(message).map(|item| item.sequence);
         let next_notice = source.notices.get(notice).map(|item| item.sequence);
+        let next_standalone_inj = source
+            .standalone_context_injections
+            .get(standalone_inj)
+            .map(|item| item.sequence);
         let next_checkpoint = source.checkpoints.get(checkpoint).map(|item| item.sequence);
         let next_switch = source.switches.get(switch_idx).map(|item| item.sequence);
         let next_perm = source.perm_switches.get(perm_idx).map(|item| item.sequence);
@@ -131,6 +150,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         let Some(smallest) = [
             next_message,
             next_notice,
+            next_standalone_inj,
             next_checkpoint,
             next_switch,
             next_perm,
@@ -143,8 +163,46 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             break;
         };
         if next_message == Some(smallest) {
+            let msg = &source.messages[message];
+            let is_user = msg.role == "user" && msg.shell.is_none() && msg.reports.is_empty();
+            if is_user && super::context_injection::has_unannounced_sections(msg, &announced_events)
+            {
+                out.push(TimelineEntry::ContextInjection(message));
+                if let Some(ctx) = msg.turn_context.as_deref() {
+                    super::context_injection::record_announced_event_keys(
+                        ctx,
+                        &mut announced_events,
+                    );
+                }
+            }
+            for step in &msg.steps {
+                if let crate::app::state::AssistantStepView::ContextInjection { content, .. } = step
+                {
+                    super::context_injection::record_announced_event_keys(
+                        content,
+                        &mut announced_events,
+                    );
+                }
+            }
             out.push(TimelineEntry::Message(message));
             message += 1;
+            continue;
+        }
+        if next_standalone_inj == Some(smallest) {
+            let content = &source.standalone_context_injections[standalone_inj].content;
+            if !super::context_injection::collect_unannounced_sections_from_text(
+                content,
+                &announced_events,
+            )
+            .is_empty()
+            {
+                out.push(TimelineEntry::StandaloneContextInjection(standalone_inj));
+                super::context_injection::record_announced_event_keys(
+                    content,
+                    &mut announced_events,
+                );
+            }
+            standalone_inj += 1;
             continue;
         }
         if next_notice == Some(smallest) {
@@ -155,6 +213,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                 let next = source.notices[notice].sequence;
                 let blocked = [
                     next_message,
+                    next_standalone_inj,
                     next_checkpoint,
                     next_switch,
                     next_perm,
@@ -191,6 +250,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                 let blocked = [
                     next_message,
                     next_notice,
+                    next_standalone_inj,
                     next_checkpoint,
                     next_perm,
                     next_cwd,
@@ -225,6 +285,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                 let blocked = [
                     next_message,
                     next_notice,
+                    next_standalone_inj,
                     next_checkpoint,
                     next_switch,
                     next_cwd,
@@ -263,6 +324,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
                 let blocked = [
                     next_message,
                     next_notice,
+                    next_standalone_inj,
                     next_checkpoint,
                     next_switch,
                     next_perm,
@@ -302,6 +364,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             let blocked = [
                 next_message,
                 next_notice,
+                next_standalone_inj,
                 next_checkpoint,
                 next_switch,
                 next_perm,

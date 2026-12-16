@@ -542,6 +542,8 @@ impl Pane {
             .set_mention_subagent_roles(source.lx.mention_subagent_roles().to_vec());
         self.lx
             .set_mention_external_catalog(source.lx.mention_external_catalog());
+        self.lx
+            .set_mention_remote_hosts(source.lx.mention_remote_hosts());
     }
 }
 

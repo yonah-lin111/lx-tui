@@ -422,7 +422,7 @@ struct MentionPanelData {
     /// 取根选择器：两项单行、不显示目录导航页脚。
     chooser: bool,
     tab: crate::app::prompt::MentionTab,
-    tabs: [command_panel::PanelTab<'static>; 4],
+    tabs: Vec<command_panel::PanelTab<'static>>,
     root_label: Option<&'static str>,
 }
 
@@ -433,29 +433,32 @@ impl MentionPanelData {
     }
 }
 
+fn prompt_tab_label(tab: crate::app::prompt::MentionTab) -> &'static str {
+    use crate::app::prompt::MentionTab;
+    match tab {
+        MentionTab::Files => text::MENTION_TAB_FILES,
+        MentionTab::RefDir => text::MENTION_TAB_REF_DIR,
+        MentionTab::Skills => text::MENTION_TAB_SKILLS,
+        MentionTab::Mcp => text::MENTION_TAB_MCP,
+        MentionTab::Remote => text::MENTION_TAB_REMOTE,
+        MentionTab::Subagents => text::MENTION_TAB_SUBAGENTS,
+        MentionTab::External => text::hybrid::MENTION_TAB_EXTERNAL,
+    }
+}
+
 /// 提及面板渲染数据；面板未打开或光标滚出视口返回 None。
 fn mention_panel_data(prompt: &Prompt, width: u16) -> Option<MentionPanelData> {
     let (anchor_row, _) = prompt.cursor_cell()?;
     let detail_width = usize::from(width).saturating_sub(MENTION_DETAIL_MARGIN);
     let tab = prompt.mention_tab();
-    let tabs = [
-        command_panel::PanelTab {
-            label: text::MENTION_TAB_FILES,
-            active: tab == crate::app::prompt::MentionTab::Files,
-        },
-        command_panel::PanelTab {
-            label: text::MENTION_TAB_REF_DIR,
-            active: tab == crate::app::prompt::MentionTab::RefDir,
-        },
-        command_panel::PanelTab {
-            label: text::MENTION_TAB_SKILLS,
-            active: tab == crate::app::prompt::MentionTab::Skills,
-        },
-        command_panel::PanelTab {
-            label: text::MENTION_TAB_MCP,
-            active: tab == crate::app::prompt::MentionTab::Mcp,
-        },
-    ];
+    let tabs: Vec<command_panel::PanelTab<'static>> = prompt
+        .mention_tabs()
+        .iter()
+        .map(|candidate| command_panel::PanelTab {
+            label: prompt_tab_label(*candidate),
+            active: tab == *candidate,
+        })
+        .collect();
     if let Some(active) = prompt.mention_chooser() {
         return Some(MentionPanelData {
             rows: crate::app::prompt::MentionRootChoice::ALL
@@ -607,6 +610,36 @@ fn mention_panel_data(prompt: &Prompt, width: u16) -> Option<MentionPanelData> {
                         MentionRowText::File(crate::ui::mention::mcp_row(
                             &server.name,
                             &server.detail,
+                            detail_width,
+                        ))
+                    })
+                    .collect()
+            };
+            Some(MentionPanelData {
+                rows,
+                active: prompt.mention_ref_active(),
+                anchor: prompt.mention_ref_anchor(),
+                viewport: prompt.mention_ref_viewport(),
+                anchor_row,
+                scope: None,
+                title: mention_title(prompt),
+                chooser: false,
+                tab,
+                tabs,
+                root_label: None,
+            })
+        }
+        crate::app::prompt::MentionTab::Remote => {
+            let filtered = prompt.mention_filtered_remote_hosts();
+            let rows = if filtered.is_empty() {
+                vec![MentionRowText::Empty(text::MENTION_REMOTE_EMPTY)]
+            } else {
+                filtered
+                    .iter()
+                    .map(|host| {
+                        MentionRowText::File(crate::ui::mention::mcp_row(
+                            &host.name,
+                            &host.detail,
                             detail_width,
                         ))
                     })

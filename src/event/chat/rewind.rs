@@ -611,6 +611,13 @@ pub fn handle_rewind_finished(
                                 &view.permission_switches,
                             );
                             crate::app::update::set_hook_events(state, other, &view.hook_events);
+                            if let Some(target) = state.pane_mut_anywhere(other) {
+                                target.lx.chat.standalone_context_injections = view
+                                    .standalone_context_injections
+                                    .iter()
+                                    .map(crate::app::state::lx::chat::StandaloneContextInjectionView::from)
+                                    .collect();
+                            }
                             if let Some((_, rules)) = &restored_sandbox {
                                 crate::app::update::set_sandbox_rules(state, other, rules);
                             }

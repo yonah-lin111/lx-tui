@@ -302,6 +302,8 @@ impl Lx {
         let mcp_changed = composer.mention.mcp_servers() != mcp.as_slice();
         let disabled_changed = composer.mention.disabled_mcp_servers() != &disabled_mcp;
         let roles_changed = composer.mention.subagent_roles() != roles.as_slice();
+        let remote_hosts = self.mention.remote_hosts().to_vec();
+        let remote_changed = composer.set_mention_remote_hosts(remote_hosts);
         composer.set_mention_skills(skills);
         composer.set_mention_mcp_servers(mcp);
         composer
@@ -318,6 +320,7 @@ impl Lx {
             || mcp_changed
             || disabled_changed
             || roles_changed
+            || remote_changed
             || runs_changed
     }
 
@@ -358,6 +361,7 @@ impl Lx {
         let folders = self.mention.referenced_folders().to_vec();
         let skills = self.mention_skills();
         let mcp = self.mention_mcp_servers();
+        let remote_hosts = self.mention_remote_hosts();
         let disabled_mcp = self.disabled_mcp_servers().clone();
         let Some(composer) = self.agents.composer_mut(&agent_id) else {
             return false;
@@ -366,12 +370,13 @@ impl Lx {
         let root_changed = composer.set_mention_root(root);
         let project_changed = composer.set_project_root(project);
         let folders_changed = composer.sync_referenced_folders(&folders);
+        let remote_changed = composer.set_mention_remote_hosts(remote_hosts);
         composer.set_mention_skills(skills);
         composer.set_mention_mcp_servers(mcp);
         composer
             .mention
             .set_disabled_mcp_servers(disabled_mcp, &composer.input, composer.cursor);
-        root_changed || project_changed || folders_changed
+        root_changed || project_changed || folders_changed || remote_changed
     }
 
     /// 同步当前项目根目录（主会话与子 agent 详情区共用），将工具卡片内的当前项目路径收短为相对路径。
@@ -558,12 +563,14 @@ impl Lx {
         self.mention.tab()
     }
 
-    /// `@` 面板可用 Tab 集合：AI Web 仅 Files；Agents 追问与 Automation 4 项；Native 5 项；Hybrid 6 项。
+    /// `@` 面板可用 Tab 集合：AI Web 仅 Files；Automation 4 项（无 Remote）；Agents 追问 5 项；Native 6 项；Hybrid 7 项。
     pub fn mention_tabs(&self) -> &'static [crate::app::prompt::MentionTab] {
         use crate::app::prompt::MentionTab;
         if self.entry == super::LxEntry::AiWeb {
             &[MentionTab::Files]
-        } else if self.mention_minimal || self.entry == super::LxEntry::Automation {
+        } else if self.entry == super::LxEntry::Automation {
+            &MentionTab::OPENCLAW_ALL
+        } else if self.mention_minimal {
             &MentionTab::PROMPT_ALL
         } else if self.entry.is_hybrid() {
             &MentionTab::HYBRID_ALL
@@ -617,6 +624,25 @@ impl Lx {
     ) {
         self.mention
             .sync_referenced_folders(&folders, &self.input, self.cursor);
+    }
+
+    /// 同步静态远程主机快照；变化时立即重算 `@` 候选。
+    pub fn set_mention_remote_hosts(
+        &mut self,
+        hosts: Vec<crate::app::prompt::RemoteMentionEntry>,
+    ) -> bool {
+        self.mention
+            .set_remote_hosts(hosts, &self.input, self.cursor)
+    }
+
+    /// 获取过滤后的静态远程主机列表。
+    pub fn mention_filtered_remote_hosts(&self) -> Vec<&crate::app::prompt::RemoteMentionEntry> {
+        self.mention.filtered_remote_hosts()
+    }
+
+    /// 当前静态远程主机快照；分割窗格或同步追问输入框时复用。
+    pub fn mention_remote_hosts(&self) -> Vec<crate::app::prompt::RemoteMentionEntry> {
+        self.mention.remote_hosts().to_vec()
     }
 
     /// 鼠标悬停粘贴面板操作项：仅接受可用项；返回是否变化。

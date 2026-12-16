@@ -264,6 +264,7 @@ pub(crate) fn submit(
             p.lx.chat.request = crate::app::state::RequestState::Committing {
                 generation: next,
                 draft: report.clone(),
+                record_history: false,
             };
             next
         })
@@ -285,7 +286,7 @@ pub(crate) fn submit(
 /// 按 `call_id` 取消待答 Preview（用户点击 Cancel）。
 pub(crate) fn cancel_by_call(
     state: &mut AppState,
-    _streams: &mut ChatStreams,
+    streams: &mut ChatStreams,
     persistence: &Persistence,
     pane_id: PaneId,
     call_id: &str,
@@ -293,7 +294,8 @@ pub(crate) fn cancel_by_call(
     if let Some(db) = persistence.database() {
         let _ = db.mark_preview_cancelled(call_id);
     }
-    if let Some(pane) = state.pane_mut_anywhere(pane_id)
+    let mut cancelled_info: Option<(String, u32, String)> = None;
+    let updated = if let Some(pane) = state.pane_mut_anywhere(pane_id)
         && let Some(round) = pane
             .lx
             .preview
@@ -302,9 +304,30 @@ pub(crate) fn cancel_by_call(
             .find(|r| r.call_id == call_id)
     {
         round.mark_cancelled();
-        return true;
+        if let Some(sid) = pane.lx.chat.session_id.clone() {
+            cancelled_info = Some((
+                sid,
+                round.round_index,
+                round.payload.format_name().to_string(),
+            ));
+        }
+        true
+    } else {
+        false
+    };
+    if let Some((sid, round_index, format)) = cancelled_info {
+        let _ = super::record_or_queue_user_state_update(
+            state,
+            streams,
+            persistence,
+            pane_id,
+            &sid,
+            super::MidTurnStateUpdate::PreviewCancelled(format!(
+                "- round={round_index} format={format} status=cancelled note=\"cancelled; do not wait for submission\""
+            )),
+        );
     }
-    false
+    updated
 }
 
 /// 非阻塞模式下流结束/取消不再自动撤销用户仍在右侧作答的 Preview 轮次。

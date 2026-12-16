@@ -10,6 +10,37 @@ The previous turn was interrupted before completion. Any tool calls shown above 
 executed; do not repeat completed edits. Follow the new instructions below.\n\
 </turn_aborted>";
 
+/// `<turn_aborted>` 最多列出的被打断在途工具名数量。
+const MAX_ABORTED_TOOL_NAMES: usize = 8;
+
+/// 生成中断轮次的 `<turn_aborted>` 引导标记：
+/// 无被打断的在途工具时返回 [`SUBAGENT_TURN_ABORTED_MARKER`] 原文；
+/// 存在在途工具时追加一行工具名清单（去重保序，不伪造工具结果）。
+pub fn format_turn_aborted_marker(interrupted_tools: &[&str]) -> String {
+    let mut unique: Vec<&str> = Vec::new();
+    for raw in interrupted_tools {
+        let name = raw.trim();
+        if name.is_empty() || unique.contains(&name) {
+            continue;
+        }
+        unique.push(name);
+        if unique.len() >= MAX_ABORTED_TOOL_NAMES {
+            break;
+        }
+    }
+    if unique.is_empty() {
+        return SUBAGENT_TURN_ABORTED_MARKER.to_string();
+    }
+    format!(
+        "<turn_aborted>\n\
+         The previous turn was interrupted before completion. Any tool calls shown above were already \
+         executed; do not repeat completed edits. Follow the new instructions below.\n\
+         Interrupted in-flight tools (not completed): {}\n\
+         </turn_aborted>",
+        unique.join(", ")
+    )
+}
+
 /// 失败轮次原因码在 XML 转义前的最大字符数，防止异常长错误反复膨胀后续重放。
 const MAX_TURN_FAILED_REASON_CHARS: usize = 200;
 

@@ -188,10 +188,10 @@ fn resume_view_keeps_interrupted_tool_visible_but_not_replayed() {
             ItemView::Assistant("先写第一个".into()),
             ItemView::Call("call_done".into(), "write".into()),
             ItemView::Result("call_done".into(), false),
-            ItemView::User(crate::chat::agent::SUBAGENT_TURN_ABORTED_MARKER.into()),
+            ItemView::User(crate::chat::agent::format_turn_aborted_marker(&["write"])),
             ItemView::User("继续".into()),
         ],
-        "中断轮次保留已完成工具并标记 <turn_aborted>，interrupted 工具绝不进入请求"
+        "中断轮次保留已完成工具并标记 <turn_aborted>（含被打断在途工具名），interrupted 工具绝不进入请求"
     );
     assert_no_orphan_results(&assembly.request.items);
 }

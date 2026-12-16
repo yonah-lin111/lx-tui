@@ -42,10 +42,14 @@ pub(super) fn build(recap: &MessageRecapView, width: u16, expanded: bool) -> Sys
     SystemCard::new(width, header, fixed, summary, expanded)
 }
 
-/// 生成中占位卡（整行橙黄，支持窄屏折行；`elapsed_ms` 由 tick 每秒更新）。
-pub(super) fn running_card(pending: &RecapPending, width: u16) -> SystemCard {
-    // 强制空心相：占位行不是「已完成」，不能画实心菱形。
-    let mark = StepMark::Running.segment(StepKind::System, text::agent::STEP_BREATH_TICKS, true);
+/// 生成中占位卡（整行橙黄，支持窄屏折行；`elapsed_ms` 由 tick 每秒更新，菱形随 `loading_frame` 呼吸闪烁）。
+pub(super) fn running_card(
+    pending: &RecapPending,
+    width: u16,
+    loading_frame: usize,
+    animating: bool,
+) -> SystemCard {
+    let mark = StepMark::Running.segment(StepKind::System, loading_frame, animating);
     let dur = text::format_duration_seconds(i64::try_from(pending.elapsed_ms).unwrap_or(i64::MAX));
     let header = vec![
         Segment::new(mark, style::chat_step_mark_alive()),
@@ -55,4 +59,48 @@ pub(super) fn running_card(pending: &RecapPending, width: u16) -> SystemCard {
         ),
     ];
     SystemCard::new(width, header, Vec::new(), Vec::new(), false)
+}
+
+/// 生成中占位行占用行数（与绘制共用同一套折行）。
+pub(super) fn running_rows(pending: &RecapPending, width: u16) -> usize {
+    running_card(pending, width, 0, false).rows()
+}
+
+/// 绘制生成中占位行（实时消费 `loading_frame` 与 `animating`，对齐 `compact::draw_running`）。
+pub(super) fn draw_running(
+    pending: &RecapPending,
+    grid: &mut crate::ui::main_content::lx::Grid,
+    rect: ratatui::layout::Rect,
+    scroll: usize,
+    row: &mut usize,
+    loading_frame: usize,
+    animating: bool,
+) {
+    let card = running_card(pending, rect.width, loading_frame, animating);
+    card.draw(grid, rect, scroll, row);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_card_diamond_blinks_with_loading_frame() {
+        let pending = RecapPending {
+            message_id: "a-1".into(),
+            generation: 1,
+            manual: true,
+            started_at: std::time::Instant::now(),
+            elapsed_ms: 3_000,
+        };
+        let solid = running_card(&pending, 60, 0, true);
+        let hollow = running_card(&pending, 60, text::agent::STEP_BREATH_TICKS, true);
+        assert_eq!(solid.rows(), 1);
+        assert_eq!(hollow.rows(), 1);
+        assert_ne!(
+            format!("{solid:?}"),
+            format!("{hollow:?}"),
+            "running recap diamond must alternate between solid and hollow frames"
+        );
+    }
 }

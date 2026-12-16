@@ -92,6 +92,10 @@ pub(crate) enum BlockSource {
     Recap { message_index: usize },
     /// 消息尾部的 `/usage` 系统事件卡片。
     Usage { message_index: usize },
+    /// 用户消息上方的提示词注入汇总系统事件卡片。
+    ContextInjection { message_index: usize },
+    /// 空闲/轮末独立时间线上下文注入系统事件卡片。
+    StandaloneContextInjection { index: usize },
     /// 消息内的汇报块（第 `index` 份）。
     Report { message_index: usize, index: usize },
     /// 助手消息末尾的附件引用树。
@@ -565,7 +569,9 @@ fn step_of(
     let message = history.messages.get(message_index)?;
     match message.steps.get(step_index)? {
         AssistantStepView::Part { part, .. } => Some((message, part)),
-        AssistantStepView::Tool { .. } | AssistantStepView::Hook { .. } => None,
+        AssistantStepView::Tool { .. }
+        | AssistantStepView::Hook { .. }
+        | AssistantStepView::ContextInjection { .. } => None,
     }
 }
 
@@ -762,6 +768,10 @@ fn draw_ref_lines(
             crate::db::chat::MessageAttachmentKind::External => (
                 crate::ui::text::agent::USER_REF_EXTERNAL_PREFIX,
                 style::user_ref_external(),
+            ),
+            crate::db::chat::MessageAttachmentKind::Remote => (
+                crate::ui::text::agent::USER_REF_REMOTE_PREFIX,
+                style::user_ref_remote(),
             ),
         };
         let (tag_text, sep_text) = kind_prefix

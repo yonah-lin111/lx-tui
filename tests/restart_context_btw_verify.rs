@@ -642,6 +642,7 @@ fn verify_v3_db_btw_80_tools_degradation_and_multi_checkpoint_qa_isolation() {
                 context_limit: limit,
                 mcp: &mcp,
                 sandbox: &sandbox,
+                remote: None,
             })
             .expect("assemble btw");
             ctx.items()
@@ -962,6 +963,7 @@ async fn verify_v10_live_btw_deepseek_on_worktree_cli_sessions() {
         context_limit: target.context_limit,
         mcp: &mcp,
         sandbox: &sandbox,
+        remote: None,
     })
     .expect("assemble v5 btw");
     let v5_ref = v5_ctx
@@ -1040,6 +1042,7 @@ async fn verify_v10_live_btw_deepseek_on_worktree_cli_sessions() {
         context_limit: target.context_limit,
         mcp: &mcp,
         sandbox: &sandbox,
+        remote: None,
     })
     .expect("assemble v8 btw");
     let v8_ref = v8_ctx

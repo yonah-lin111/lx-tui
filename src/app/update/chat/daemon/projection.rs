@@ -113,12 +113,14 @@ pub(super) fn project_attention_to_pane(
 
 /// 确保本轮 `user` 与 `assistant` 消息严格按时间线顺序排列（`user` 恒在 `assistant` 之前），
 /// 防止 `TurnSubmitted` / `PartDelta` 先于快照到达时把用户消息追加到助手消息下方。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn ensure_turn_messages_ordered<'a>(
     messages: &'a mut Vec<ChatMessageView>,
     user_message_id: &str,
     user_text: &str,
     user_attachments: &[crate::db::chat::MessageAttachmentMeta],
     subagent_report_json: Option<&str>,
+    turn_context: Option<&str>,
     assistant_id: &str,
     assistant_sequence: i64,
     model_label: Option<String>,
@@ -148,11 +150,19 @@ pub(super) fn ensure_turn_messages_ordered<'a>(
             if existing_user.reports.is_empty() && !parsed_reports.is_empty() {
                 existing_user.reports = parsed_reports;
             }
+            if existing_user.turn_context.is_none()
+                && let Some(ctx) = turn_context.filter(|text| !text.trim().is_empty())
+            {
+                existing_user.turn_context = Some(ctx.to_string());
+            }
         } else {
             let mut user_msg =
                 user_message_view(user_message_id.to_string(), user_seq, user_text.to_string());
             user_msg.attachments = user_attachments.to_vec();
             user_msg.reports = parsed_reports;
+            user_msg.turn_context = turn_context
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_string);
             if let Some(asst_idx) = messages.iter().position(|m| m.id == assistant_id) {
                 messages.insert(asst_idx, user_msg);
             } else {
@@ -387,6 +397,7 @@ pub fn attach_live_turn_snapshot(
         &live.user_text,
         &live.user_attachments,
         live.subagent_report_json.as_deref(),
+        live.turn_context.as_deref(),
         &live.assistant_message_id,
         live.assistant_sequence,
         model_label,
@@ -445,6 +456,9 @@ pub fn attach_live_turn_snapshot(
                 call: view,
             });
         }
+    }
+    for inj in &live.context_injections {
+        msg.upsert_context_injection(inj.position, inj.id.clone(), inj.content.clone());
     }
     msg.steps.sort_by_key(AssistantStepView::position);
     // 投影在途待决审批/提问到当前窗格，确保中途接入的终端可直接协同放行。
@@ -572,25 +586,27 @@ pub(in crate::app::update::chat) fn resolve_turn_attachments(
     let reference_root = crate::app::update::lx_mention_root_for_pane(state, pane)
         .or_else(|| fallback_root.clone())
         .unwrap_or_else(|| workspace.to_path_buf());
-    let prepared = match crate::chat::prepare::prepare_user_message_with_fallback_and_spans(
-        &reference_root,
-        fallback_root.as_deref().or(Some(workspace)),
-        draft,
-        &[],
-        mention_ranges,
-    ) {
-        Ok(prepared) => prepared,
-        Err(err) => {
-            let msg = crate::ui::text::chat::image_error_message(&err);
-            super::super::show_lx_hint(
-                state,
-                pane,
-                crate::app::state::InputHintLevel::Warning,
-                msg,
-            );
-            return None;
-        }
-    };
+    let prepared =
+        match crate::chat::prepare::prepare_user_message_with_fallback_and_spans_and_remote(
+            &reference_root,
+            fallback_root.as_deref().or(Some(workspace)),
+            draft,
+            &[],
+            mention_ranges,
+            Some(&state.remote_config),
+        ) {
+            Ok(prepared) => prepared,
+            Err(err) => {
+                let msg = crate::ui::text::chat::image_error_message(&err);
+                super::super::show_lx_hint(
+                    state,
+                    pane,
+                    crate::app::state::InputHintLevel::Warning,
+                    msg,
+                );
+                return None;
+            }
+        };
     if !prepared.model_images.is_empty() && !frozen.supports_image_input {
         let msg = crate::ui::text::chat::image_error_message(
             &crate::platform::ImagePrepareError::ImageUnsupportedByModel,

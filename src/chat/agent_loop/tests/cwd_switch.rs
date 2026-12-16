@@ -1127,7 +1127,8 @@ async fn pre_tool_use_block_skips_auto_switch_and_updated_input_guides_switch() 
                         sandbox_plan: isolated_workspace_plan(&self.wt_dir),
                     }));
                 }
-                AgentHostRequest::UserShellUpdates { reply } => {
+                AgentHostRequest::UserShellUpdates { reply }
+                | AgentHostRequest::RuntimeStateUpdates { reply } => {
                     let _ = reply.send(Vec::new());
                 }
                 AgentHostRequest::SteerInputs { reply } => {

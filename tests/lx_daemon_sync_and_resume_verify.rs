@@ -50,6 +50,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
         .request = RequestState::Committing {
         generation: 1,
         draft: "Explain ownership".into(),
+        record_history: true,
     };
     assert!(update::on_daemon_client_event(
         &mut term_a,
@@ -64,6 +65,8 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
             assistant_message_id: "a-1".into(),
             assistant_sequence: 1,
             title: "Explain ownership".into(),
+            record_history: true,
+            turn_context: None,
         },
     ));
     term_b
@@ -129,6 +132,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
                     user_text: "Explain ownership".into(),
                     user_attachments: Vec::new(),
                     subagent_report_json: None,
+                    turn_context: Some("<turn_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=cancelled\n</previews>\n</runtime_context>\n</turn_context>".into()),
                     is_steered: false,
                     title: "Explain ownership".into(),
                     model: None,
@@ -155,6 +159,7 @@ fn v10_dual_terminal_sync_and_non_stopping_resume_and_clear() {
                         },
                     ],
                     tools: vec![],
+                    context_injections: Vec::new(),
                     pending_attentions: Default::default(),
                 }),
             }),

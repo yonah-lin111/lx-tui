@@ -195,7 +195,8 @@ async fn cancel_after_begin_ack_settles_cancelled_without_execution() {
                         code: "approval not scripted".into(),
                     }));
                 }
-                AgentHostRequest::UserShellUpdates { reply } => {
+                AgentHostRequest::UserShellUpdates { reply }
+                | AgentHostRequest::RuntimeStateUpdates { reply } => {
                     let _ = reply.send(Vec::new());
                 }
                 AgentHostRequest::Subagent { reply, .. } => {

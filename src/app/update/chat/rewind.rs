@@ -668,6 +668,7 @@ pub fn on_session_reloaded(
         .iter()
         .map(crate::app::state::RewindNoticeView::from_record)
         .collect();
+    target.lx.chat.standalone_context_injections.clear();
     target.lx.chat.revision = u64::try_from(revision).unwrap_or(0);
     target.lx.chat.thinking_toggled.clear();
     target.lx.chat.detail_expanded.clear();

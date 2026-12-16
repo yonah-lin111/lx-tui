@@ -581,14 +581,7 @@ pub fn load_runtime_ai_or_empty(ai_path: &Path) -> Result<AiSettings, AiConfigEr
 }
 
 /// 判断 `defaultModel` / `titleSummary` 是否指向一个已连接的预设模型。
-pub(crate) fn is_connected_preset_selection(
-    connect: &ConnectSettings,
-    selection: &ModelSelection,
-) -> bool {
-    is_connected_preset_selection_with_env(connect, selection, |name| std::env::var(name).ok())
-}
-
-/// 可注入环境变量版本的 [`is_connected_preset_selection`]。
+/// 可注入环境变量版本的预设选择校验。
 pub(crate) fn is_connected_preset_selection_with_env<F>(
     connect: &ConnectSettings,
     selection: &ModelSelection,
@@ -615,4 +608,87 @@ where
         .variant
         .as_ref()
         .is_none_or(|variant| model.variants.contains_key(variant))
+}
+
+/// 加载时清洗指向已连接内置预设的 `ModelSelection`：
+/// - 预设未连接/被禁用或模型已下架时返回 `false`（由调用方清空槽位）；
+/// - 仅思考等级 `variant` 失效（如云端目录移除旧档位）时，自动回退到模型当前默认 `variant`（或 `None`）并返回 `true`。
+pub(crate) fn sanitize_connected_preset_selection(
+    connect: &ConnectSettings,
+    selection: &mut ModelSelection,
+) -> bool {
+    let Some(spec) = find_preset(&selection.provider) else {
+        return false;
+    };
+    let Some((provider, enabled)) =
+        materialize_preset_provider(spec, connect.providers.get(spec.id))
+    else {
+        return false;
+    };
+    if !enabled {
+        return false;
+    }
+    let Some(model) = provider.models.get(&selection.model) else {
+        return false;
+    };
+    if let Some(variant) = &selection.variant
+        && !model.variants.contains_key(variant)
+    {
+        let fallback = model
+            .variant
+            .clone()
+            .filter(|candidate| model.variants.contains_key(candidate));
+        tracing::warn!(
+            target: "lx::config",
+            provider = %selection.provider,
+            model = %selection.model,
+            stale_variant = %variant,
+            fallback = ?fallback,
+            "falling back stale variant on connected preset selection during load"
+        );
+        selection.variant = fallback;
+    }
+    true
+}
+
+/// 校验指向内置预设的 `ModelSelection`（供显式保存路径给出精确错误，不再误报 `provider is not defined`）。
+pub(crate) fn validate_connected_preset_selection(
+    connect: &ConnectSettings,
+    role: &str,
+    selection: &ModelSelection,
+) -> Result<(), AiConfigError> {
+    let Some(spec) = find_preset(&selection.provider) else {
+        return Err(AiConfigError::Invalid(format!(
+            "{role} provider '{}' is not defined",
+            selection.provider
+        )));
+    };
+    let Some((provider, enabled)) =
+        materialize_preset_provider(spec, connect.providers.get(spec.id))
+    else {
+        return Err(AiConfigError::Invalid(format!(
+            "{role} provider '{}' is not connected",
+            selection.provider
+        )));
+    };
+    if !enabled {
+        return Err(AiConfigError::Invalid(format!(
+            "{role} provider '{}' is not enabled",
+            selection.provider
+        )));
+    }
+    let Some(model) = provider.models.get(&selection.model) else {
+        return Err(AiConfigError::Invalid(format!(
+            "{role} '{}' is not defined on provider '{}'",
+            selection.model, selection.provider
+        )));
+    };
+    if let Some(variant) = &selection.variant
+        && !model.variants.contains_key(variant)
+    {
+        return Err(AiConfigError::Invalid(format!(
+            "{role} variant '{variant}' is not in model variants"
+        )));
+    }
+    Ok(())
 }

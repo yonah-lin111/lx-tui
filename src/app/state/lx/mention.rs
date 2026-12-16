@@ -53,6 +53,8 @@ pub struct LxMention {
     skills: Vec<crate::skills::SkillEntry>,
     /// 当前可用 MCP server；由事件层在 MCP 配置初始化/刷新后写入。
     mcp_servers: Vec<McpMentionEntry>,
+    /// 当前静态远程主机列表（只读 `remote.json`，不判断连接状态）。
+    remote_hosts: Vec<crate::app::prompt::RemoteMentionEntry>,
     /// 当前窗格手动禁用的 MCP server 名称集合（过滤 `@` MCP 候选）。
     disabled_mcp_servers: std::collections::BTreeSet<String>,
     /// 当前可用 subagent 角色列表（内置 + 自定义）；默认预填 3 个内置角色。
@@ -102,6 +104,7 @@ impl Default for LxMention {
             cached_at: None,
             skills: Vec::new(),
             mcp_servers: Vec::new(),
+            remote_hosts: Vec::new(),
             disabled_mcp_servers: std::collections::BTreeSet::new(),
             subagent_roles: crate::config::subagents::SubagentsSection::default().all_roles(),
             subagent_runs: Vec::new(),
@@ -194,7 +197,47 @@ impl LxMention {
             MentionTab::Mcp => self.filtered_mcp_servers().len(),
             MentionTab::Subagents => self.filtered_subagents().len(),
             MentionTab::External => self.filtered_external().len(),
+            MentionTab::Remote => self.filtered_remote_hosts().len(),
         }
+    }
+
+    /// 同步静态远程主机快照；变化时在打开的 `@` 面板中重算高亮。
+    pub fn set_remote_hosts(
+        &mut self,
+        hosts: Vec<crate::app::prompt::RemoteMentionEntry>,
+        text: &str,
+        cursor: usize,
+    ) -> bool {
+        if self.remote_hosts == hosts {
+            return false;
+        }
+        self.remote_hosts = hosts;
+        self.refresh_if_active(text, cursor);
+        true
+    }
+
+    /// 当前静态远程主机快照。
+    pub fn remote_hosts(&self) -> &[crate::app::prompt::RemoteMentionEntry] {
+        &self.remote_hosts
+    }
+
+    /// 获取基于当前触发词过滤后的静态远程主机列表。
+    pub fn filtered_remote_hosts(&self) -> Vec<&crate::app::prompt::RemoteMentionEntry> {
+        let query = self
+            .trigger
+            .as_ref()
+            .map(|t| t.query.as_str())
+            .unwrap_or("");
+        let query_lower = query.to_lowercase();
+        self.remote_hosts
+            .iter()
+            .filter(|host| {
+                query_lower.is_empty()
+                    || host.host_id.to_lowercase().contains(&query_lower)
+                    || host.name.to_lowercase().contains(&query_lower)
+                    || host.detail.to_lowercase().contains(&query_lower)
+            })
+            .collect()
     }
 
     /// 切换 Tab：在给定 Tab 集合内循环；未处于可见状态返回 false。
@@ -292,7 +335,8 @@ impl LxMention {
             | MentionTab::Skills
             | MentionTab::Mcp
             | MentionTab::Subagents
-            | MentionTab::External => {
+            | MentionTab::External
+            | MentionTab::Remote => {
                 self.trigger.is_some() && !self.suppressed && self.secondary_count() > 0
             }
         }
@@ -321,6 +365,7 @@ impl LxMention {
         } else {
             !self.skills.is_empty()
                 || !self.mcp_servers.is_empty()
+                || !self.remote_hosts.is_empty()
                 || !self.subagent_roles.is_empty()
                 || !self.subagent_runs.is_empty()
                 || !self.external_catalog.is_empty()
@@ -354,7 +399,8 @@ impl LxMention {
             | MentionTab::Skills
             | MentionTab::Mcp
             | MentionTab::Subagents
-            | MentionTab::External => {
+            | MentionTab::External
+            | MentionTab::Remote => {
                 if self.secondary_count() == 0 {
                     LxMentionView::Empty
                 } else {
@@ -769,6 +815,20 @@ impl LxMention {
                     self.reset_session();
                     self.suppressed = true;
                     return Some((range, insertion));
+                }
+                MentionTab::Remote => {
+                    let host = *self.filtered_remote_hosts().get(self.ref_active)?;
+                    // plain 模式（Agents 追问）同样插入 marker，以便子 agent 侧解析注入 `<remote_reference>`。
+                    crate::app::markdown::format_reference(
+                        crate::app::markdown::ReferKind::Remote,
+                        Path::new(&host.host_id),
+                    )
+                    .unwrap_or_else(|| {
+                        format!(
+                            "@[refer-remote]({})",
+                            crate::app::markdown::encode_path(&host.host_id)
+                        )
+                    })
                 }
                 MentionTab::Files => unreachable!(),
             };

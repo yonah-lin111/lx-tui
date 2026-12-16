@@ -285,3 +285,89 @@ fn parses_v2_nested_cost_tiers_and_filters_non_builtin_providers() {
     assert_eq!(pricing.effective_rates(200_000), (3.0, 15.0, 0.3, 3.75));
     assert_eq!(pricing.effective_rates(200_001), (6.0, 22.5, 0.6, 7.5));
 }
+
+#[test]
+fn parses_v2_reasoning_caps_for_deepseek_and_google_xhigh() {
+    let json = r#"{
+      "deepseek": {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "models": {
+          "deepseek-v4-pro": {
+            "id": "deepseek-v4-pro",
+            "type": "chat",
+            "name": "DeepSeek V4 Pro",
+            "limit": {"context": 1000000, "output": 131072},
+            "capabilities": {
+              "reasoning": {
+                "supported": true,
+                "toggle": true,
+                "default": {"type": "effort", "value": "high"},
+                "effort": ["low", "high", "max", "default", "high"]
+              }
+            }
+          }
+        }
+      },
+      "google": {
+        "id": "google",
+        "name": "Google",
+        "models": {
+          "gemini-4-neon": {
+            "id": "gemini-4-neon",
+            "type": "chat",
+            "name": "Gemini 4 Neon",
+            "limit": {"context": 1048576, "output": 65536},
+            "capabilities": {
+              "reasoning": {
+                "supported": true,
+                "default": {"type": "effort", "value": "high"},
+                "effort": ["low", "medium", "high", "xhigh"]
+              }
+            }
+          },
+          "gemini-4-argon": {
+            "id": "gemini-4-argon",
+            "type": "chat",
+            "name": "Gemini 4 Argon",
+            "limit": {"context": 1048576, "output": 65536},
+            "capabilities": {
+              "reasoning": {
+                "supported": true,
+                "default": {"type": "effort", "value": "medium"},
+                "effort": ["low", "medium", "high"]
+              }
+            }
+          }
+        }
+      }
+    }"#;
+    let catalog = parse_models_dev_catalog(json).expect("v2 caps parse");
+    let ds = &catalog["deepseek"]["deepseek-v4-pro"];
+    assert_eq!(
+        ds.variants.keys().map(String::as_str).collect::<Vec<_>>(),
+        vec!["high", "low", "max", "none"],
+        "DeepSeek 严禁生成 medium，且必须保留 none/low/high/max"
+    );
+    assert_eq!(
+        ds.variants["none"]["requestExtra"]["thinking"]["type"],
+        "disabled"
+    );
+    assert_eq!(
+        ds.variants["max"]["requestExtra"]["thinking"]["type"],
+        "enabled"
+    );
+    assert_eq!(ds.variant.as_deref(), Some("high"));
+
+    let neon = &catalog["google"]["gemini-4-neon"];
+    assert_eq!(
+        neon.variants.keys().map(String::as_str).collect::<Vec<_>>(),
+        vec!["high", "low", "medium", "xhigh"]
+    );
+    assert_eq!(neon.variants["xhigh"]["thinkingLevel"], "xhigh");
+    assert_eq!(neon.variants["xhigh"]["includeThoughts"], true);
+    assert_eq!(neon.variant.as_deref(), Some("high"));
+
+    let argon = &catalog["google"]["gemini-4-argon"];
+    assert_eq!(argon.variant.as_deref(), Some("medium"));
+}

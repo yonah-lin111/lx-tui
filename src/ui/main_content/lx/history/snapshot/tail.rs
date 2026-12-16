@@ -167,8 +167,9 @@ impl Builder<'_> {
                 key,
                 BlockSource::RecapRunning { message_index },
                 start,
-                || BlockPaint::SystemEvent {
-                    card: Arc::new(recap::running_card(pending, width)),
+                || BlockPaint::Legacy {
+                    rows: recap::running_rows(pending, width),
+                    spans: Vec::new(),
                 },
             );
             self.rows += block.rows;

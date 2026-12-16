@@ -217,9 +217,11 @@ fn mention_external_tab_visibility_is_scoped_to_hybrid_only() {
         state.pane_anywhere(pane).unwrap().lx.mention_tabs(),
         &MentionTab::HYBRID_ALL
     );
-    assert_eq!(MentionTab::HYBRID_ALL.len(), 6);
-    assert_eq!(MentionTab::ALL.len(), 5);
-    assert_eq!(MentionTab::PROMPT_ALL.len(), 4);
+    assert_eq!(MentionTab::HYBRID_ALL.len(), 7);
+    assert_eq!(MentionTab::ALL.len(), 6);
+    assert_eq!(MentionTab::PROMPT_ALL.len(), 5);
+    assert_eq!(MentionTab::DOCS_ALL.len(), 4);
+    assert_eq!(MentionTab::OPENCLAW_ALL.len(), 4);
 
     // Hybrid 允许切换到 External
     assert!(
@@ -810,6 +812,7 @@ fn open_external_picker(catalog: Vec<ExternalAgentCatalogEntry>) -> (AppState, P
         .set_mention_external_catalog(catalog);
     apply_lx_input(&mut state, LxInput::Char('@'));
     apply_lx_input(&mut state, LxInput::Left);
+    apply_lx_input(&mut state, LxInput::Left);
     apply_lx_input(&mut state, LxInput::Enter);
     (state, pane)
 }
@@ -1022,6 +1025,7 @@ fn mention_external_first_time_picks_model_and_variant_then_enter_reuses_and_shi
     state.pane_mut_anywhere(pane).unwrap().lx.clear();
     apply_lx_input(&mut state, LxInput::Char('@'));
     apply_lx_input(&mut state, LxInput::Left);
+    apply_lx_input(&mut state, LxInput::Left);
     apply_lx_input(&mut state, LxInput::Enter);
     {
         let lx = &state.pane_anywhere(pane).unwrap().lx;
@@ -1035,6 +1039,7 @@ fn mention_external_first_time_picks_model_and_variant_then_enter_reuses_and_shi
     // 4. 再次触发 `@External` 并按 Shift+Enter（EnterFolder）：主动重新打开模型面板。
     state.pane_mut_anywhere(pane).unwrap().lx.clear();
     apply_lx_input(&mut state, LxInput::Char('@'));
+    apply_lx_input(&mut state, LxInput::Left);
     apply_lx_input(&mut state, LxInput::Left);
     apply_lx_input(&mut state, LxInput::EnterFolder);
     assert!(
@@ -1320,6 +1325,7 @@ fn external_model_picker_default_variant_and_custom_suffix() {
 
     apply_lx_input(&mut state, LxInput::Clear);
     apply_lx_input(&mut state, LxInput::Char('@'));
+    apply_lx_input(&mut state, LxInput::Left);
     apply_lx_input(&mut state, LxInput::Left);
     apply_lx_input(&mut state, LxInput::EnterFolder);
     type_lx(&mut state, "co/ds#high");

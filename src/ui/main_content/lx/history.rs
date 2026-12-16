@@ -32,6 +32,7 @@ mod anchor;
 mod cache;
 mod cards;
 mod compact;
+mod context_injection;
 mod cwd_switch;
 mod hook_event;
 #[cfg(test)]

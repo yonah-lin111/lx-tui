@@ -295,6 +295,7 @@ impl SessionCoordinator {
             user_text,
             Vec::new(),
             None,
+            None,
             assistant_message_id,
             assistant_sequence,
             model,
@@ -304,7 +305,7 @@ impl SessionCoordinator {
         )
     }
 
-    /// 登记一轮新的活跃执行（可选携带 `user_attachments` 与 `subagent_report_json` 供 TUI 立即渲染）。
+    /// 登记一轮新的活跃执行（可选携带 `user_attachments`、`subagent_report_json` 与 `turn_context` 供 TUI 立即渲染）。
     #[allow(clippy::too_many_arguments)]
     pub fn begin_run_with_reports(
         &self,
@@ -315,6 +316,7 @@ impl SessionCoordinator {
         user_text: String,
         user_attachments: Vec<crate::db::chat::MessageAttachmentMeta>,
         subagent_report_json: Option<String>,
+        turn_context: Option<String>,
         assistant_message_id: String,
         assistant_sequence: i64,
         model: Option<ModelSelection>,
@@ -362,6 +364,7 @@ impl SessionCoordinator {
         );
         live.user_attachments = user_attachments.clone();
         live.subagent_report_json = subagent_report_json.clone();
+        live.turn_context = turn_context.clone();
         st.active.insert(
             session_id.clone(),
             ActiveSessionRun {
@@ -373,6 +376,7 @@ impl SessionCoordinator {
                 _session_guard: guard,
             },
         );
+        let record_history = subagent_report_json.is_none();
         let seq = self
             .inner
             .bus
@@ -385,6 +389,7 @@ impl SessionCoordinator {
                 user_text: user_text.clone(),
                 user_attachments: user_attachments.clone(),
                 subagent_report_json,
+                turn_context: turn_context.clone(),
                 assistant_message_id: assistant_message_id.clone(),
                 assistant_sequence,
                 model,
@@ -401,6 +406,8 @@ impl SessionCoordinator {
                 user_attachments,
                 title,
                 seq,
+                record_history,
+                turn_context,
             },
             cancel_rx,
             steer_rx,
@@ -488,6 +495,54 @@ impl SessionCoordinator {
             delta,
             completed_at_ms,
         });
+    }
+
+    /// 广播空闲/轮末独立上下文注入卡片落盘或合并，客户端立即在消息列表末尾展示。
+    pub fn emit_standalone_context_injection(
+        &self,
+        session_id: &str,
+        id: String,
+        sequence: i64,
+        content: String,
+    ) {
+        self.inner
+            .bus
+            .publish(DaemonEvent::StandaloneContextInjectionUpserted {
+                session_id: session_id.to_string(),
+                id,
+                sequence,
+                content,
+            });
+    }
+
+    /// 推送轮中工具边界上下文注入并同步写入内存投影与 SSE 总线。
+    pub fn apply_context_injection(
+        &self,
+        session_id: &str,
+        id: String,
+        position: i64,
+        content: String,
+    ) {
+        let mut st = self.inner.state.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(run) = st.active.get_mut(session_id) else {
+            return;
+        };
+        run.live
+            .apply_context_injection(super::protocol::LiveContextInjectionSnapshot {
+                id: id.clone(),
+                position,
+                content: content.clone(),
+            });
+        self.inner
+            .bus
+            .publish(DaemonEvent::ContextInjectionAppended {
+                session_id: session_id.to_string(),
+                generation: run.live.generation,
+                assistant_message_id: run.live.assistant_message_id.clone(),
+                id,
+                position,
+                content,
+            });
     }
 
     /// 推送工具状态变更并同步写入内存投影与 SSE 总线。

@@ -832,7 +832,8 @@ pub(crate) fn reject_host_request(event: AgentHostEvent) -> bool {
             }));
             true
         }
-        AgentHostEvent::UserShellUpdates { reply, .. } => {
+        AgentHostEvent::UserShellUpdates { reply, .. }
+        | AgentHostEvent::RuntimeStateUpdates { reply, .. } => {
             let _ = reply.send(Vec::new());
             true
         }

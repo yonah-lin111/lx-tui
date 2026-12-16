@@ -118,13 +118,15 @@ async fn run_loop(
     chat::connect::load_models_snapshot(state).await;
     // 预设环境变量快照：`/connect` 的 `$ENV` 状态与断开判定统一读这份内存快照。
     state.connect_env = crate::config::ai::collect_preset_env_snapshot();
-    // 启动后台静默刷新云端模型目录（不阻塞首帧，也不弹 Toast）。
+    // 启动后台静默刷新云端模型目录（不阻塞首帧，也不弹 Toast），并开启每 5 分钟定期刷新。
     state
         .effects
         .push(crate::app::effects::Effect::RefreshModelsCatalog {
             pane: None,
             provider_id: None,
         });
+    state.models_catalog_refresh_due =
+        Some(Instant::now() + crate::app::update::MODELS_CATALOG_REFRESH_INTERVAL);
     state.subagents_config = crate::config::subagents::load_subagents_or_default();
     state.paste_config = config.paste_config();
     state.sandbox = crate::config::sandbox::load_sandbox_or_default();

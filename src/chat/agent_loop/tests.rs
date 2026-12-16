@@ -278,7 +278,8 @@ impl AgentHost for RecordingHost {
                 let result = self.sandbox_result.lock().expect("lock").clone();
                 let _ = reply.send(result);
             }
-            AgentHostRequest::UserShellUpdates { reply } => {
+            AgentHostRequest::UserShellUpdates { reply }
+            | AgentHostRequest::RuntimeStateUpdates { reply } => {
                 let _ = reply.send(Vec::new());
             }
             AgentHostRequest::SteerInputs { reply } => {
