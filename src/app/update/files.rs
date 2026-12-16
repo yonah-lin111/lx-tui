@@ -513,6 +513,111 @@ pub fn ensure_files_synced_on_tab_open(state: &mut AppState) {
     }
 }
 
+/// 分派 `FocusedContainer::Files` 的键盘命令。
+pub fn handle_command(
+    state: &mut AppState,
+    cmd: crate::input::files::FilesCommand,
+    page_rows: usize,
+) -> bool {
+    use crate::input::files::FilesCommand;
+    match cmd {
+        FilesCommand::Move(delta) => move_selection(state, delta, page_rows),
+        FilesCommand::Page(dir) => {
+            let step = (page_rows.max(1) as isize).saturating_mul(dir);
+            move_selection(state, step, page_rows)
+        }
+        FilesCommand::Home => select_edge(state, false, page_rows),
+        FilesCommand::End => select_edge(state, true, page_rows),
+        FilesCommand::Activate => activate_selected(state),
+        FilesCommand::GoParent => go_parent(state),
+        FilesCommand::Backspace => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return close_preview(state);
+            }
+            if !state.files_panel.filter.text().is_empty() {
+                state.files_panel.filter.backspace();
+                return on_filter_changed(state);
+            }
+            go_parent(state)
+        }
+        FilesCommand::Escape => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return close_preview(state);
+            }
+            if !state.files_panel.filter.text().is_empty() {
+                state.files_panel.filter.clear();
+                return on_filter_changed(state);
+            }
+            false
+        }
+        FilesCommand::ToggleHidden => toggle_hidden(state),
+        FilesCommand::Refresh => refresh_current(state),
+        FilesCommand::CopyPath => copy_path(state, None),
+        FilesCommand::SearchInput(ch) => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            state.files_panel.filter.insert_char(ch);
+            on_filter_changed(state)
+        }
+        FilesCommand::SearchDelete => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            let before = state.files_panel.filter.text().len();
+            state.files_panel.filter.delete();
+            if state.files_panel.filter.text().len() != before {
+                return on_filter_changed(state);
+            }
+            false
+        }
+        FilesCommand::SearchLeft => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            let c = state.files_panel.filter.cursor();
+            if c > 0 {
+                state.files_panel.filter.set_cursor(c - 1);
+                return true;
+            }
+            false
+        }
+        FilesCommand::SearchRight => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            let len = state.files_panel.filter.text().chars().count();
+            let c = state.files_panel.filter.cursor();
+            if c < len {
+                state.files_panel.filter.set_cursor(c + 1);
+                return true;
+            }
+            false
+        }
+        FilesCommand::SearchHome => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            if state.files_panel.filter.cursor() != 0 {
+                state.files_panel.filter.set_cursor(0);
+                return true;
+            }
+            false
+        }
+        FilesCommand::SearchEnd => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            let len = state.files_panel.filter.text().chars().count();
+            if state.files_panel.filter.cursor() != len {
+                state.files_panel.filter.set_cursor(len);
+                return true;
+            }
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -19,7 +19,7 @@
 | **T2** | 右侧 Tab 枚举、焦点与纯状态更新 | `src/app/state/interaction.rs`, `src/app/state.rs`, `src/app/update/{right_panel,files,workspace}.rs` | ~420 | 已完成 |
 | **T3** | 远端流式 SSH `exec_stream_lines` 与跨 OS 命令层 | `src/remote/fs.rs`, `src/remote/files.rs` | ~420 | 已完成 |
 | **T4** | 本地流式读取、远端按需连接池与异步事件泵 | `src/platform/`, `src/event/files/{mod,local,remote,preview}.rs`, `src/event/mod.rs` | ~520 | 已完成 |
-| **T5** | 键盘输入路由（`FocusedContainer::Files`） | `src/input/files.rs`, `src/input/mod.rs` | ~180 | 待执行 |
+| **T5** | 键盘输入路由（`FocusedContainer::Files`） | `src/input/files.rs`, `src/input/mod.rs` | ~180 | 已完成 |
 | **T6** | UI 文案与右侧 `Files` 面板渲染（列表 + 预览） | `src/ui/text/files.rs`, `src/ui/right_panel/mod.rs`, `src/ui/right_panel/files/*.rs` | ~680 | 待执行 |
 | **T7** | 鼠标点击、双击、右键菜单、悬停与滚轮交互 | `src/event/mouse/files.rs`, `src/event/mouse/{press,hover,wheel}.rs`, `src/app/overlay/` | ~360 | 待执行 |
 | **T8** | 单元测试全覆盖（路径/LRU/模糊/远端解析/UI） | `src/app/files/tests.rs`, `src/remote/files.rs`, `src/ui/right_panel/files/tests.rs` | ~550 | 待执行 |

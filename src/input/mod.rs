@@ -2,6 +2,7 @@
 //! prompt 聚焦时按键映射为编辑命令，否则原样编码进焦点窗格。
 
 pub mod encode;
+pub mod files;
 
 use alacritty_terminal::term::TermMode;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -37,6 +38,8 @@ pub enum Routed {
     Todo(TodoKey),
     /// 右侧 Preview 面板按键。
     Preview(PreviewKey),
+    /// 右侧 Files 面板按键。
+    Files(files::FilesCommand),
     /// 原样写入焦点窗格的字节。
     Pane(Vec<u8>),
 }
@@ -274,6 +277,9 @@ pub fn route_for_pane(
     }
     if focus == FocusedContainer::Preview {
         return preview_key(key).map(Routed::Preview);
+    }
+    if focus == FocusedContainer::Files {
+        return files::files_key(key).map(Routed::Files);
     }
     if focus == FocusedContainer::Web {
         // 右侧 Web 面板持焦点：按 lx 输入键映射（吞掉未映射键），绝不泄漏进主区终端 PTY。

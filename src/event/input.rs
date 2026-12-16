@@ -420,6 +420,12 @@ pub(crate) fn handle_key_event(
                 *dirty = true;
             }
         }
+        Routed::Files(cmd) => {
+            let page_rows = usize::from(view.right_panel.height.saturating_sub(7)).max(1);
+            if update::files::handle_command(state, cmd, page_rows) {
+                *dirty = true;
+            }
+        }
         Routed::Preview(code) => {
             use crate::app::actions::OverlayKey;
             use crate::input::PreviewKey;
