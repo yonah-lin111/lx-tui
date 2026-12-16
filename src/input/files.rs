@@ -14,6 +14,7 @@ pub enum FilesCommand {
     Backspace,
     Escape,
     ToggleHidden,
+    ToggleFavorites,
     Refresh,
     CopyPath,
     SearchInput(char),
@@ -37,6 +38,7 @@ pub fn files_key(key: KeyEvent) -> Option<FilesCommand> {
     if ctrl_or_super && !alt {
         return match key.code {
             KeyCode::Char('h' | 'H') => Some(FilesCommand::ToggleHidden),
+            KeyCode::Char('b' | 'B') => Some(FilesCommand::ToggleFavorites),
             KeyCode::Char('r' | 'R') => Some(FilesCommand::Refresh),
             KeyCode::Char('c' | 'C') => Some(FilesCommand::CopyPath),
             KeyCode::Char('a' | 'A') => Some(FilesCommand::SearchHome),

@@ -146,6 +146,7 @@ pub(crate) fn menu_title(state: &AppState, menu: &Menu) -> String {
             .unwrap_or_else(|| text::RIGHT_TAB_DOCS_LABEL.to_string()),
         OverlayTarget::DocsTree => text::RIGHT_TAB_DOCS_LABEL.to_string(),
         OverlayTarget::FilesPanel => text::files::RIGHT_TAB_FILES_LABEL.to_string(),
+        OverlayTarget::FilesFavorite { .. } => text::files::FILES_FAVORITES_LABEL.to_string(),
     }
 }
 
@@ -257,6 +258,11 @@ pub(crate) fn menu_labels(menu: &Menu) -> Vec<Cow<'static, str>> {
                 MenuCommand::CopyDocContent => text::MENU_PROMPT_COPY,
                 MenuCommand::DocsSelectAll => text::MENU_PAGE_SELECT_ALL,
                 MenuCommand::CopyPath => text::MENU_COPY_PATH,
+                MenuCommand::FilesOpen => text::files::FILES_ACTION_OPEN,
+                MenuCommand::FilesOpenParent => text::files::FILES_ACTION_OPEN_PARENT,
+                MenuCommand::FilesCopyName => text::files::FILES_ACTION_COPY_NAME,
+                MenuCommand::FilesAddFavorite => text::files::FILES_ACTION_ADD_FAVORITE,
+                MenuCommand::FilesRemoveFavorite => text::files::FILES_ACTION_REMOVE_FAVORITE,
                 MenuCommand::FilesRefresh => text::files::FILES_ACTION_REFRESH,
                 MenuCommand::FilesShowHidden => text::files::FILES_ACTION_SHOW_HIDDEN,
                 MenuCommand::FilesHideHidden => text::files::FILES_ACTION_HIDE_HIDDEN,
