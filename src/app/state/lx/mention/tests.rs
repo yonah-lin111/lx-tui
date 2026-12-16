@@ -1158,3 +1158,47 @@ fn new_session_and_ttl_trigger_swr_rescan_without_clearing_stale_cache() {
         );
     }
 }
+
+#[test]
+fn remote_tab_mouse_switch_and_select_syncs_state_remote_config() {
+    let mut state = crate::app::state::AppState::standalone_lx();
+    state.remote_config = crate::config::remote::RemoteSettings {
+        hosts: vec![crate::config::remote::RemoteHostConfig {
+            id: "remote-1".into(),
+            name: "prod".into(),
+            os: Some(crate::config::remote::RemoteOs::Linux),
+            ip: "10.0.0.1".into(),
+            username: "root".into(),
+            auth_type: crate::config::remote::RemoteAuthType::Password,
+            password: "secret".into(),
+            private_key_path: String::new(),
+            passphrase: String::new(),
+            host_key_fingerprint: None,
+        }],
+    };
+    let pane = state.active_tab().layout.focus();
+    state.pane_mut_anywhere(pane).unwrap().lx.insert_char('@');
+    let remote_tab_idx = MentionTab::ALL
+        .iter()
+        .position(|t| *t == MentionTab::Remote)
+        .expect("remote tab index");
+    assert!(crate::app::update::switch_lx_mention_tab(
+        &mut state,
+        pane,
+        remote_tab_idx
+    ));
+    assert_eq!(
+        state
+            .pane_anywhere(pane)
+            .unwrap()
+            .lx
+            .mention_filtered_remote_hosts()
+            .len(),
+        1
+    );
+    assert!(crate::app::update::select_lx_mention(&mut state, pane, 0));
+    assert_eq!(
+        state.pane_anywhere(pane).unwrap().lx.input,
+        "@[refer-remote](remote-1) "
+    );
+}

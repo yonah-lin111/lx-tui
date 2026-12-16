@@ -132,6 +132,10 @@ fn run_standalone_lx(
         let _ = lx_tui::chat::agent::ensure_global_agents_md(&root);
     }
     let mut state = AppState::standalone_lx();
+    state.remote_config = lx_tui::config::remote::load_remote().unwrap_or_else(|error| {
+        tracing::warn!(target: "lx::config", %error, "loading remote.json failed; using defaults");
+        lx_tui::config::remote::RemoteSettings::default()
+    });
     let persistence = Persistence::start(db_worktree);
     persistence.load_prompt_history(&mut state);
     if !event::startup_trust(&persistence, &mut state)? {

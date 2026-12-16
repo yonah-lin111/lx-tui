@@ -121,6 +121,12 @@ async fn run_loop(
             crate::config::web::AiWebPromptsConfig::default()
         }
     };
+    if let Ok(latest) = crate::config::remote::load_remote()
+        && latest != state.remote_config
+    {
+        state.remote_config = latest;
+    }
+    state.sync_lx_inventory();
     let (_, _, used_auto_detect) =
         crate::config::openclaw::effective_connection_params(&state.openclaw_config);
     state.openclaw.used_auto_detect = used_auto_detect;

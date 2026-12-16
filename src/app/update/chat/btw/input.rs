@@ -256,6 +256,7 @@ fn apply_composer_panel_input(
     command: crate::app::actions::LxInput,
 ) -> bool {
     use crate::app::actions::LxInput;
+    let remote_hosts = crate::app::prompt::remote_mention_entries(&state.remote_config);
     let Some(target) = state.pane_mut_anywhere(pane) else {
         return false;
     };
@@ -323,6 +324,7 @@ fn apply_composer_panel_input(
         return true;
     }
     if composer.mention_visible() {
+        composer.set_mention_remote_hosts(remote_hosts);
         match command {
             LxInput::Left => {
                 composer.mention_switch_tab(-1);

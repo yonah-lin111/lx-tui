@@ -262,9 +262,12 @@ pub fn select_lx_paste(state: &mut AppState, id: PaneId, index: usize) -> bool {
 /// 鼠标点击 `@` 提及面板顶部 Tab：切换当前 Tab；返回是否变化。
 pub fn switch_lx_mention_tab(state: &mut AppState, id: PaneId, tab: usize) -> bool {
     let referenced = state.referenced.folders.clone();
+    let remote_hosts = crate::app::prompt::remote_mention_entries(&state.remote_config);
     state.pane_mut_anywhere(id).is_some_and(|pane| {
         pane.lx.sync_referenced_folders(&referenced);
+        pane.lx.set_mention_remote_hosts(remote_hosts.clone());
         pane.lx.with_active_editor(|lx| {
+            lx.set_mention_remote_hosts(remote_hosts);
             let Some(tab) = lx.mention_tabs().get(tab).copied() else {
                 return false;
             };
@@ -276,12 +279,15 @@ pub fn switch_lx_mention_tab(state: &mut AppState, id: PaneId, tab: usize) -> bo
 /// 鼠标点选 `@` 提及候选：设置高亮并按 `Enter` 规则采纳；返回是否消费。
 pub fn select_lx_mention(state: &mut AppState, id: PaneId, index: usize) -> bool {
     let referenced = state.referenced.folders.clone();
+    let remote_hosts = crate::app::prompt::remote_mention_entries(&state.remote_config);
     let (confirmed, unavailable) = {
         let Some(pane) = state.pane_mut_anywhere(id) else {
             return false;
         };
         pane.lx.sync_referenced_folders(&referenced);
+        pane.lx.set_mention_remote_hosts(remote_hosts.clone());
         pane.lx.with_active_editor(|lx| {
+            lx.set_mention_remote_hosts(remote_hosts);
             if !lx.mention_set_active(index) && !lx.mention_open() {
                 return (false, None);
             }
