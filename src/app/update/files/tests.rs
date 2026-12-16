@@ -207,3 +207,53 @@ fn keyboard_commands_filter_backspace_parent_path_jump_and_favorites() {
     assert!(remove_favorite_at(&mut state, 0));
     assert!(state.files_panel.scoped_favorites().is_empty());
 }
+
+#[test]
+fn filter_input_supports_prompt_shortcuts_paste_and_three_way_ctrl_c() {
+    use crate::input::files::FilesCommand;
+
+    let mut state = AppState::demo();
+    state.files_panel.current_dir = Some(FilesPath::Posix("/Users/yonah".into()));
+
+    // 1. 粘贴路径文本到过滤框
+    assert!(paste_filter(&mut state, "/etc/nginx"));
+    assert_eq!(state.files_panel.filter.text(), "/etc/nginx");
+
+    // 2. Ctrl+W 向前删词 & Ctrl+Z 撤销 & Ctrl+Shift+Z 重做
+    assert!(handle_command(
+        &mut state,
+        FilesCommand::SearchDeleteWordBackward,
+        10
+    ));
+    assert_eq!(state.files_panel.filter.text(), "/etc/");
+    assert!(handle_command(&mut state, FilesCommand::SearchUndo, 10));
+    assert_eq!(state.files_panel.filter.text(), "/etc/nginx");
+    assert!(handle_command(&mut state, FilesCommand::SearchRedo, 10));
+    assert_eq!(state.files_panel.filter.text(), "/etc/");
+
+    // 3. Ctrl+Shift+A 全选 + Ctrl+C 复制选区
+    assert!(handle_command(
+        &mut state,
+        FilesCommand::SearchSelectAll,
+        10
+    ));
+    state.effects.clear();
+    assert!(handle_command(&mut state, FilesCommand::CopyOrClear, 10));
+    assert!(matches!(
+        state.effects.last(),
+        Some(Effect::CopyToClipboard { text, .. }) if text == "/etc/"
+    ));
+
+    // 4. 清除选区后再按 Ctrl+C 清空搜索框
+    state.files_panel.filter.clear_selection();
+    assert!(handle_command(&mut state, FilesCommand::CopyOrClear, 10));
+    assert!(state.files_panel.filter.text().is_empty());
+
+    // 5. 搜索框为空时再按 Ctrl+C 复制当前路径
+    state.effects.clear();
+    assert!(handle_command(&mut state, FilesCommand::CopyOrClear, 10));
+    assert!(matches!(
+        state.effects.last(),
+        Some(Effect::CopyToClipboard { text, .. }) if text == "/Users/yonah"
+    ));
+}

@@ -693,6 +693,17 @@ pub fn ensure_files_synced_on_tab_open(state: &mut AppState) {
     }
 }
 
+/// 将终端粘贴文本写入 `Files` 顶部过滤/路径输入框（列表模式下生效，预览模式吞掉）。
+pub fn paste_filter(state: &mut AppState, text: &str) -> bool {
+    if state.files_panel.view_mode != FilesViewMode::List {
+        return false;
+    }
+    if state.files_panel.filter.insert_str(text) {
+        return on_filter_changed(state);
+    }
+    false
+}
+
 /// 分派 `FocusedContainer::Files` 的键盘命令。
 pub fn handle_command(
     state: &mut AppState,
@@ -736,7 +747,36 @@ pub fn handle_command(
         FilesCommand::ToggleHidden => toggle_hidden(state),
         FilesCommand::ToggleFavorites => toggle_favorites_drawer(state),
         FilesCommand::Refresh => refresh_current(state),
-        FilesCommand::CopyPath => copy_path(state, None),
+        FilesCommand::CopyOrClear => {
+            // 方案 A：有选区复制搜索框选区 → 无选区且有搜索词清空 → 搜索框为空复制当前文件路径
+            if state.files_panel.view_mode == FilesViewMode::List {
+                if let Some(selected) = state.files_panel.filter.selected_text() {
+                    state.effects.push(Effect::CopyToClipboard {
+                        text: selected,
+                        anchor: Some(state.prompt.id()),
+                    });
+                    return true;
+                }
+                if !state.files_panel.filter.text().is_empty() {
+                    state.files_panel.filter.clear();
+                    return on_filter_changed(state);
+                }
+            }
+            copy_path(state, None)
+        }
+        FilesCommand::SearchCut => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            let Some(cut) = state.files_panel.filter.cut_selected() else {
+                return false;
+            };
+            state.effects.push(Effect::CopyToClipboard {
+                text: cut,
+                anchor: Some(state.prompt.id()),
+            });
+            on_filter_changed(state)
+        }
         FilesCommand::SearchInput(ch) => {
             if state.files_panel.view_mode == FilesViewMode::Preview {
                 return false;
@@ -748,9 +788,9 @@ pub fn handle_command(
             if state.files_panel.view_mode == FilesViewMode::Preview {
                 return false;
             }
-            let before = state.files_panel.filter.text().len();
+            let before = state.files_panel.filter.text().to_string();
             state.files_panel.filter.delete();
-            if state.files_panel.filter.text().len() != before {
+            if state.files_panel.filter.text() != before {
                 return on_filter_changed(state);
             }
             false
@@ -759,43 +799,110 @@ pub fn handle_command(
             if state.files_panel.view_mode == FilesViewMode::Preview {
                 return false;
             }
-            let c = state.files_panel.filter.cursor();
-            if c > 0 {
-                state.files_panel.filter.set_cursor(c - 1);
-                return true;
-            }
-            false
+            state.files_panel.filter.move_left();
+            true
         }
         FilesCommand::SearchRight => {
             if state.files_panel.view_mode == FilesViewMode::Preview {
                 return false;
             }
-            let len = state.files_panel.filter.text().chars().count();
-            let c = state.files_panel.filter.cursor();
-            if c < len {
-                state.files_panel.filter.set_cursor(c + 1);
-                return true;
-            }
-            false
+            state.files_panel.filter.move_right();
+            true
         }
         FilesCommand::SearchHome => {
             if state.files_panel.view_mode == FilesViewMode::Preview {
                 return false;
             }
-            if state.files_panel.filter.cursor() != 0 {
-                state.files_panel.filter.set_cursor(0);
-                return true;
-            }
-            false
+            state.files_panel.filter.move_home();
+            true
         }
         FilesCommand::SearchEnd => {
             if state.files_panel.view_mode == FilesViewMode::Preview {
                 return false;
             }
-            let len = state.files_panel.filter.text().chars().count();
-            if state.files_panel.filter.cursor() != len {
-                state.files_panel.filter.set_cursor(len);
-                return true;
+            state.files_panel.filter.move_end();
+            true
+        }
+        FilesCommand::SearchSelectAll => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            state.files_panel.filter.select_all();
+            true
+        }
+        FilesCommand::SearchWordLeft => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            state.files_panel.filter.move_word_left();
+            true
+        }
+        FilesCommand::SearchWordRight => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            state.files_panel.filter.move_word_right();
+            true
+        }
+        FilesCommand::SearchDeleteToLineStart => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            let before = state.files_panel.filter.text().to_string();
+            state.files_panel.filter.delete_to_line_start();
+            if state.files_panel.filter.text() != before {
+                return on_filter_changed(state);
+            }
+            false
+        }
+        FilesCommand::SearchDeleteToLineEnd => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            let before = state.files_panel.filter.text().to_string();
+            state.files_panel.filter.delete_to_line_end();
+            if state.files_panel.filter.text() != before {
+                return on_filter_changed(state);
+            }
+            false
+        }
+        FilesCommand::SearchDeleteWordBackward => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            let before = state.files_panel.filter.text().to_string();
+            state.files_panel.filter.delete_word_backward();
+            if state.files_panel.filter.text() != before {
+                return on_filter_changed(state);
+            }
+            false
+        }
+        FilesCommand::SearchDeleteWordForward => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            let before = state.files_panel.filter.text().to_string();
+            state.files_panel.filter.delete_word_forward();
+            if state.files_panel.filter.text() != before {
+                return on_filter_changed(state);
+            }
+            false
+        }
+        FilesCommand::SearchUndo => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            if state.files_panel.filter.undo() {
+                return on_filter_changed(state);
+            }
+            false
+        }
+        FilesCommand::SearchRedo => {
+            if state.files_panel.view_mode == FilesViewMode::Preview {
+                return false;
+            }
+            if state.files_panel.filter.redo() {
+                return on_filter_changed(state);
             }
             false
         }

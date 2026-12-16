@@ -557,6 +557,12 @@ pub(crate) fn handle_paste_event(
         }
         return;
     }
+    if state.files_focused() {
+        if update::files::paste_filter(state, &text) {
+            *dirty = true;
+        }
+        return;
+    }
     if state.prompt_focused() {
         if update::prompt_recent_open(state) {
             // 键盘/粘贴都归 recent：抽屉展开时不改动后方编辑器。
