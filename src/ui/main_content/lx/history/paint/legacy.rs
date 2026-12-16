@@ -219,9 +219,25 @@ pub(super) fn draw_legacy(
                 more_steps,
             );
         }
+        BlockSource::RecapRunning { message_index } => {
+            if let Some(message) = history.messages.get(message_index)
+                && let Some(pending) = history
+                    .recap
+                    .and_then(|recap| recap.pending.as_ref())
+                    .filter(|pending| pending.message_id == message.id)
+            {
+                super::super::recap::draw_running(
+                    pending,
+                    grid,
+                    rect,
+                    scroll,
+                    &mut row,
+                    history.chat.loading_frame,
+                    history.animating,
+                );
+            }
+        }
         // 静态块的绘制数据自带样式，没有需要回查的动态状态。
-        BlockSource::Attachments { .. }
-        | BlockSource::Stats { .. }
-        | BlockSource::RecapRunning { .. } => {}
+        BlockSource::Attachments { .. } | BlockSource::Stats { .. } => {}
     }
 }

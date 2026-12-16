@@ -99,6 +99,7 @@ impl<'a> From<&'a Lx> for HistorySource<'a> {
             // 不再一闪一闪（用户思考的时间不属于 Agent 执行过程）。
             animating: (lx.chat.is_animating()
                 || lx.compact.is_running()
+                || lx.recap.pending.is_some()
                 || lx.hooks.has_visible_live_runs())
                 && lx.ask.is_none(),
             compact: &lx.compact,
