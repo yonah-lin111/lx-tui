@@ -141,3 +141,56 @@ fn preview_view_renders_code_lines_and_binary_notice() {
         .expect("draw binary");
     assert!(row_text(&terminal, 3).contains("Binary file"));
 }
+
+#[test]
+fn favorites_drawer_renders_below_list_and_hover_uses_prompt_selection_style() {
+    use crate::app::files::FilesSubFocus;
+    use crate::config::files_favorites::FilesFavoriteRecord;
+    use crate::ui::style;
+
+    let mut state = AppState::demo();
+    state.right_tab = RightTab::Files;
+    state.set_focus(FocusedContainer::Files);
+    state.files_panel.scope = FilesScope::Local;
+    state.files_panel.current_dir = Some(FilesPath::Posix("/repo".into()));
+    state.files_panel.stage = FolderStage::Loaded { truncated: false };
+    state.files_panel.entries = vec![FileEntry {
+        name: "src".into(),
+        kind: FileEntryKind::Directory,
+        size: None,
+        modified_secs: None,
+        is_hidden: false,
+        is_dummy: false,
+    }];
+    state.files_panel.recompute_filter();
+    state.files_panel.hover = Some(1);
+    state.files_panel.favorites_open = true;
+    state.files_panel.sub_focus = FilesSubFocus::Favorites;
+    state.files_panel.favorites.push(FilesFavoriteRecord {
+        scope_key: "local".into(),
+        path: "/repo/src".into(),
+        name: "src".into(),
+        is_dir: true,
+    });
+
+    let area = Rect::new(0, 0, 56, 16);
+    let backend = TestBackend::new(area.width, area.height);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| {
+            super::render(frame, area, &state);
+        })
+        .expect("draw");
+
+    // 悬停行必须使用与 Prompt 列表一致的 style::selection() 背景色
+    let hover_bg = terminal.backend().buffer()[(2, 6)].bg;
+    assert_eq!(hover_bg, style::selection().bg.unwrap_or(hover_bg));
+
+    let all_rows: String = (0..area.height)
+        .map(|y| row_text(&terminal, y))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(all_rows.contains("[★]"));
+    assert!(all_rows.contains("favorites"));
+    assert!(all_rows.contains("/repo/src"));
+}

@@ -9,16 +9,25 @@ use crate::tiling;
 use crate::ui::text::files as ft;
 use crate::ui::widgets::scrollbar;
 
-/// 列表视图几何分区。
+/// 底部收藏抽屉最大内容行数（不含分割线行）。
+const FAVORITES_MAX_ROWS: u16 = 6;
+/// 收藏抽屉展开时，为上方文件列表保留的最小可见行数。
+const MIN_LIST_ROWS_WITH_FAV: u16 = 3;
+
+/// 列表视图几何分区（含可选底部收藏抽屉）。
 #[derive(Debug, Clone, Copy)]
 pub struct FilesListLayout {
     pub breadcrumb_row: Rect,
+    pub fav_btn: Rect,
     pub hidden_btn: Rect,
     pub refresh_btn: Rect,
     pub divider1_y: Option<u16>,
     pub search_row: Option<Rect>,
     pub divider2_y: Option<u16>,
     pub list_area: Rect,
+    pub favorites_divider: Option<Rect>,
+    pub favorites_close_btn: Option<Rect>,
+    pub favorites_area: Option<Rect>,
     pub status_row: Option<Rect>,
 }
 
@@ -37,18 +46,27 @@ pub struct FilesPreviewLayout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilesHit {
     Breadcrumb(FilesPath),
+    ToggleFavorites,
     ToggleHidden,
     Refresh,
     SearchInput { col_offset: u16 },
     ListRow(usize),
     Scrollbar { track_row: u16 },
+    FavoritesClose,
+    FavoritesRow(usize),
+    FavoritesBlank,
     PreviewBack,
     PreviewCopy,
     PreviewBody,
 }
 
 /// 计算列表模式布局（给定 `panel` 含边框外框矩形）。
-pub fn compute_list_layout(panel: Rect, show_hidden: bool) -> Option<FilesListLayout> {
+pub fn compute_list_layout(
+    panel: Rect,
+    show_hidden: bool,
+    favorites_open: bool,
+    favorites_count: usize,
+) -> Option<FilesListLayout> {
     let inner = tiling::pane_inner_rect(panel);
     if inner.width == 0 || inner.height == 0 {
         return None;
@@ -60,27 +78,39 @@ pub fn compute_list_layout(panel: Rect, show_hidden: bool) -> Option<FilesListLa
     };
     let refresh_w = u16::try_from(UnicodeWidthStr::width(ft::FILES_BTN_REFRESH)).unwrap_or(3);
     let hidden_w = u16::try_from(UnicodeWidthStr::width(hidden_label)).unwrap_or(3);
+    let fav_w = u16::try_from(UnicodeWidthStr::width(ft::FILES_BTN_FAVORITES)).unwrap_or(3);
 
     let refresh_x = inner.right().saturating_sub(refresh_w);
     let hidden_x = refresh_x.saturating_sub(hidden_w + 1);
+    let fav_x = hidden_x.saturating_sub(fav_w + 1);
+
     let refresh_btn = Rect::new(refresh_x, inner.y, refresh_w.min(inner.width), 1);
     let hidden_btn = if hidden_x > inner.x {
         Rect::new(hidden_x, inner.y, hidden_w, 1)
     } else {
         Rect::ZERO
     };
-    let crumb_w = if hidden_btn.width > 0 {
-        hidden_btn.x.saturating_sub(inner.x).saturating_sub(1)
+    let fav_btn = if hidden_btn.width > 0 && fav_x > inner.x {
+        Rect::new(fav_x, inner.y, fav_w, 1)
     } else {
-        refresh_btn.x.saturating_sub(inner.x).saturating_sub(1)
+        Rect::ZERO
     };
+
+    let right_limit = if fav_btn.width > 0 {
+        fav_btn.x
+    } else if hidden_btn.width > 0 {
+        hidden_btn.x
+    } else {
+        refresh_btn.x
+    };
+    let crumb_w = right_limit.saturating_sub(inner.x).saturating_sub(1);
     let breadcrumb_row = Rect::new(inner.x, inner.y, crumb_w, 1);
 
     let divider1_y = (inner.height > 1).then_some(inner.y + 1);
     let search_row = (inner.height > 2).then_some(Rect::new(inner.x, inner.y + 2, inner.width, 1));
     let divider2_y = (inner.height > 3).then_some(inner.y + 3);
 
-    let (list_area, status_row) = if inner.height <= 4 {
+    let (avail_list_area, status_row) = if inner.height <= 4 {
         (Rect::ZERO, None)
     } else if inner.height == 5 {
         (Rect::new(inner.x, inner.y + 4, inner.width, 1), None)
@@ -92,14 +122,53 @@ pub fn compute_list_layout(panel: Rect, show_hidden: bool) -> Option<FilesListLa
         )
     };
 
+    let (list_area, favorites_divider, favorites_close_btn, favorites_area) =
+        if favorites_open && avail_list_area.height >= MIN_LIST_ROWS_WITH_FAV + 2 {
+            let max_fav_body = avail_list_area
+                .height
+                .saturating_sub(MIN_LIST_ROWS_WITH_FAV + 1)
+                .min(FAVORITES_MAX_ROWS);
+            let desired_body = u16::try_from(favorites_count.max(1))
+                .unwrap_or(FAVORITES_MAX_ROWS)
+                .clamp(2, max_fav_body.max(1));
+            let fav_body_h = desired_body.min(max_fav_body);
+            let list_h = avail_list_area
+                .height
+                .saturating_sub(fav_body_h + 1);
+            let upper = Rect::new(avail_list_area.x, avail_list_area.y, avail_list_area.width, list_h);
+            let div_y = upper.bottom();
+            let divider = Rect::new(avail_list_area.x, div_y, avail_list_area.width, 1);
+            let close_w =
+                u16::try_from(UnicodeWidthStr::width(ft::FILES_FAVORITES_CLOSE)).unwrap_or(3);
+            let close_btn = (divider.width > close_w + 4).then_some(Rect::new(
+                divider.right().saturating_sub(close_w),
+                div_y,
+                close_w,
+                1,
+            ));
+            let fav_area = Rect::new(
+                avail_list_area.x,
+                div_y + 1,
+                avail_list_area.width,
+                fav_body_h,
+            );
+            (upper, Some(divider), close_btn, Some(fav_area))
+        } else {
+            (avail_list_area, None, None, None)
+        };
+
     Some(FilesListLayout {
         breadcrumb_row,
+        fav_btn,
         hidden_btn,
         refresh_btn,
         divider1_y,
         search_row,
         divider2_y,
         list_area,
+        favorites_divider,
+        favorites_close_btn,
+        favorites_area,
         status_row,
     })
 }
@@ -149,7 +218,6 @@ pub fn visible_breadcrumb_rects(area: Rect, dir: &FilesPath) -> Vec<(String, Fil
     }
     let crumbs = dir.breadcrumbs();
     let max_w = usize::from(area.width);
-    // 从右侧向左侧贪心保留完整段。
     let mut kept: Vec<(String, FilesPath, usize)> = Vec::new();
     let mut used = 0usize;
     for (idx, (label, path)) in crumbs.iter().enumerate().rev() {
@@ -167,12 +235,12 @@ pub fn visible_breadcrumb_rects(area: Rect, dir: &FilesPath) -> Vec<(String, Fil
     let truncated_left = kept.len() < crumbs.len();
     let mut x = area.x;
     if truncated_left {
-        x = x.saturating_add(2); // 预留 "…/"
+        x = x.saturating_add(2);
     }
     let mut out = Vec::with_capacity(kept.len());
     for (i, (label, path, w)) in kept.into_iter().enumerate() {
         if i > 0 {
-            x = x.saturating_add(1); // 分隔符 `/` 或 `\`
+            x = x.saturating_add(1);
         }
         let avail = usize::from(area.right().saturating_sub(x));
         if avail == 0 {
@@ -186,11 +254,50 @@ pub fn visible_breadcrumb_rects(area: Rect, dir: &FilesPath) -> Vec<(String, Fil
 }
 
 /// 当前列表可见区行数。
-pub fn list_visible_rows(panel: Rect, show_hidden: bool) -> usize {
-    compute_list_layout(panel, show_hidden)
-        .map(|l| usize::from(l.list_area.height))
-        .unwrap_or(1)
-        .max(1)
+pub fn list_visible_rows(panel: Rect, state: &AppState) -> usize {
+    let fav_count = state.files_panel.scoped_favorites().len();
+    compute_list_layout(
+        panel,
+        state.files_panel.show_hidden,
+        state.files_panel.favorites_open,
+        fav_count,
+    )
+    .map(|l| usize::from(l.list_area.height))
+    .unwrap_or(1)
+    .max(1)
+}
+
+/// 底部收藏栏可见行数。
+pub fn favorites_visible_rows(panel: Rect, state: &AppState) -> usize {
+    let fav_count = state.files_panel.scoped_favorites().len();
+    compute_list_layout(
+        panel,
+        state.files_panel.show_hidden,
+        state.files_panel.favorites_open,
+        fav_count,
+    )
+    .and_then(|l| l.favorites_area.map(|a| usize::from(a.height)))
+    .unwrap_or(1)
+    .max(1)
+}
+
+/// 坐标是否落在底部收藏抽屉区域（含分割线与空态）。
+pub fn favorites_contains(panel: Rect, state: &AppState, column: u16, row: u16) -> bool {
+    if !state.files_panel.favorites_open || state.files_panel.view_mode != FilesViewMode::List {
+        return false;
+    }
+    let fav_count = state.files_panel.scoped_favorites().len();
+    let Some(layout) = compute_list_layout(
+        panel,
+        state.files_panel.show_hidden,
+        state.files_panel.favorites_open,
+        fav_count,
+    ) else {
+        return false;
+    };
+    let pos = (column, row).into();
+    layout.favorites_divider.is_some_and(|r| r.contains(pos))
+        || layout.favorites_area.is_some_and(|r| r.contains(pos))
 }
 
 /// 当前预览可见区行数。
@@ -206,12 +313,21 @@ pub fn hit_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<Fi
     let pos = (column, row).into();
     match state.files_panel.view_mode {
         FilesViewMode::List => {
-            let layout = compute_list_layout(panel, state.files_panel.show_hidden)?;
+            let fav_items = state.files_panel.scoped_favorites();
+            let layout = compute_list_layout(
+                panel,
+                state.files_panel.show_hidden,
+                state.files_panel.favorites_open,
+                fav_items.len(),
+            )?;
             if layout.refresh_btn.contains(pos) {
                 return Some(FilesHit::Refresh);
             }
             if layout.hidden_btn.contains(pos) {
                 return Some(FilesHit::ToggleHidden);
+            }
+            if layout.fav_btn.contains(pos) {
+                return Some(FilesHit::ToggleFavorites);
             }
             if layout.breadcrumb_row.contains(pos)
                 && let Some(dir) = state.files_panel.current_dir.as_ref()
@@ -225,9 +341,23 @@ pub fn hit_at(panel: Rect, state: &AppState, column: u16, row: u16) -> Option<Fi
             if let Some(search) = layout.search_row
                 && search.contains(pos)
             {
-                // 左侧保留 2 列前缀 `> `
                 let col_offset = column.saturating_sub(search.x.saturating_add(2));
                 return Some(FilesHit::SearchInput { col_offset });
+            }
+            if let Some(close) = layout.favorites_close_btn
+                && close.contains(pos)
+            {
+                return Some(FilesHit::FavoritesClose);
+            }
+            if let Some(fav_area) = layout.favorites_area
+                && fav_area.contains(pos)
+            {
+                let rel = usize::from(row.saturating_sub(fav_area.y));
+                let idx = state.files_panel.favorites_scroll.saturating_add(rel);
+                if idx < fav_items.len() {
+                    return Some(FilesHit::FavoritesRow(idx));
+                }
+                return Some(FilesHit::FavoritesBlank);
             }
             if layout.list_area.contains(pos) {
                 let total = state.files_panel.visible_row_count();
