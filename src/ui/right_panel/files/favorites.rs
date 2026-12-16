@@ -96,7 +96,7 @@ pub fn render(
         let base = style::text().patch(highlight);
         let muted = style::muted().patch(highlight);
         let icon_st = highlight.patch(if rec.is_dir {
-            style::accent()
+            style::directory()
         } else {
             style::muted()
         });
@@ -106,7 +106,7 @@ pub fn render(
         } else {
             "  ".to_string()
         };
-        let icon = if rec.is_dir { "★ " } else { "☆ " };
+        let icon = if rec.is_dir { "▸ " } else { "· " };
         let prefix = format!("{marker}{icon}");
         let prefix_w = u16::try_from(UnicodeWidthStr::width(prefix.as_str())).unwrap_or(4);
         buf.set_stringn(area.x, y, &marker, 2.min(usize::from(content_w)), base);

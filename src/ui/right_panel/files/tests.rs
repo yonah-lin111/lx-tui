@@ -190,7 +190,7 @@ fn favorites_drawer_renders_below_list_and_hover_uses_prompt_selection_style() {
         .map(|y| row_text(&terminal, y))
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(all_rows.contains("[★]"));
+    assert!(all_rows.contains("[fav]"));
     assert!(all_rows.contains("favorites"));
     assert!(all_rows.contains("/repo/src"));
 }

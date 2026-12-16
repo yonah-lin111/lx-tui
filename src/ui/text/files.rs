@@ -13,7 +13,7 @@ pub const FILES_SCOPE_LOCAL: &str = "Local";
 pub const FILES_DRIVES_ROOT: &str = "Drives";
 
 /// 顶栏操作按钮。
-pub const FILES_BTN_FAVORITES: &str = "[★]";
+pub const FILES_BTN_FAVORITES: &str = "[fav]";
 pub const FILES_BTN_HIDDEN_ON: &str = "[H*]";
 pub const FILES_BTN_HIDDEN_OFF: &str = "[H]";
 pub const FILES_BTN_REFRESH: &str = "[↻]";
