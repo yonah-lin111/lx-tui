@@ -281,6 +281,41 @@ pub(crate) fn record_or_queue_user_state_update(
     persist_standalone_context_injection(state, persistence, pane, session_id, &xml)
 }
 
+/// 主轮封口瞬间刷出未消费的轮中状态更新（含本轮内新取消的 Preview），落为消息列表末尾独立卡片。
+pub(crate) fn flush_post_turn_standalone_injection(
+    state: &mut AppState,
+    streams: &mut ChatStreams,
+    persistence: &Persistence,
+    pane: PaneId,
+    session_id: &str,
+) -> Option<crate::db::chat::StandaloneContextInjectionRecord> {
+    if streams.subagents.contains_key(session_id) {
+        return None;
+    }
+    if let Some(db) = persistence.database()
+        && let Ok(records) = db.list_preview_items(session_id)
+    {
+        let seen = streams
+            .seen_cancelled_previews
+            .entry(session_id.to_string())
+            .or_default();
+        for rec in records {
+            if rec.status == crate::db::preview::PreviewStatus::Cancelled && seen.insert(rec.id) {
+                streams
+                    .pending_mid_turn_injections
+                    .entry(session_id.to_string())
+                    .or_default()
+                    .push(MidTurnStateUpdate::PreviewCancelled(format!(
+                        "- round={} format={} status=cancelled note=\"cancelled; do not wait for submission\"",
+                        rec.round_index, rec.format
+                    )));
+            }
+        }
+    }
+    let xml = streams.drain_mid_turn_state_update_xml(session_id)?;
+    persist_standalone_context_injection(state, persistence, pane, session_id, &xml)
+}
+
 /// 一条待在下一工具边界注入主 Agent 当前轮的用户侧状态更新。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MidTurnStateUpdate {
@@ -1134,41 +1169,16 @@ pub fn handle_net_event(
                 update::on_stream_finished(state, &key, &reason, usage, billing, throughput);
             // 本轮若无后续工具边界（例如正在输出最终正文时用户手动停掉 Subagent/External 或取消 Preview），
             // 在本轮封口瞬间把未消费的状态更新落到消息列表末尾，用户立即可见且下一轮自动带给模型。
-            if !streams.subagents.contains_key(&key.session) {
-                if let Some(db) = persistence.database()
-                    && let Ok(records) = db.list_preview_items(&key.session)
-                {
-                    let seen = streams
-                        .seen_cancelled_previews
-                        .entry(key.session.clone())
-                        .or_default();
-                    for rec in records {
-                        if rec.status == crate::db::preview::PreviewStatus::Cancelled
-                            && seen.insert(rec.id)
-                        {
-                            streams
-                                .pending_mid_turn_injections
-                                .entry(key.session.clone())
-                                .or_default()
-                                .push(MidTurnStateUpdate::PreviewCancelled(format!(
-                                    "- round={} format={} status=cancelled note=\"cancelled; do not wait for submission\"",
-                                    rec.round_index, rec.format
-                                )));
-                        }
-                    }
-                }
-                if let Some(xml) = streams.drain_mid_turn_state_update_xml(&key.session)
-                    && persist_standalone_context_injection(
-                        state,
-                        persistence,
-                        key.pane,
-                        &key.session,
-                        &xml,
-                    )
-                    .is_some()
-                {
-                    settled = true;
-                }
+            if flush_post_turn_standalone_injection(
+                state,
+                streams,
+                persistence,
+                key.pane,
+                &key.session,
+            )
+            .is_some()
+            {
+                settled = true;
             }
             for stop_item in pending_stops {
                 if let Some(record) = hooks::persist_hook_summary_at(

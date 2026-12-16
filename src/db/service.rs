@@ -45,6 +45,7 @@ pub struct RewindView {
     pub recaps: Vec<crate::db::chat::MessageRecap>,
     pub usage_cards: Vec<crate::db::chat::MessageUsageCard>,
     pub hook_events: Vec<crate::db::chat::HookEventRecord>,
+    pub standalone_context_injections: Vec<crate::db::chat::StandaloneContextInjectionRecord>,
     pub revision: i64,
 }
 

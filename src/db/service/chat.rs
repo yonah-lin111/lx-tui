@@ -197,6 +197,8 @@ impl Persistence {
         let recaps = db.load_recaps(workspace, session_id)?;
         let usage_cards = db.load_usage_cards(workspace, session_id)?;
         let hook_events = db.load_hook_events(workspace, session_id)?;
+        let standalone_context_injections =
+            db.load_standalone_context_injections(workspace, session_id)?;
         let revision = db.session_revision(session_id)?;
         Ok(super::RewindView {
             messages,
@@ -209,6 +211,7 @@ impl Persistence {
             recaps,
             usage_cards,
             hook_events,
+            standalone_context_injections,
             revision,
         })
     }

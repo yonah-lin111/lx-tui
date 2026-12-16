@@ -1,7 +1,6 @@
 //! `/connect` 异步编排：`connect.json` 写入、OAuth 授权流与运行时模型快照刷新。
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::mpsc;
@@ -68,15 +67,8 @@ pub enum ConnectEvent {
 #[derive(Clone, Default)]
 pub struct ConnectTasks {
     oauth: Arc<Mutex<HashMap<String, OAuthTaskHandle>>>,
-    catalog_refreshing: Arc<AtomicBool>,
-}
-
-struct RefreshGuard(Arc<AtomicBool>);
-
-impl Drop for RefreshGuard {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
-    }
+    /// 目录刷新互斥锁：后台定期刷新 `try_lock_owned` 跳过重叠，手动刷新 `lock_owned().await` 严格串行排队。
+    catalog_refresh_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl ConnectTasks {
@@ -172,19 +164,24 @@ pub fn apply_effects(
                 }
             }
             Effect::RefreshModelsCatalog { pane, provider_id } => {
-                // 后台定期刷新与手动刷新防并发重叠；仅手动刷新允许在并发时等待或排队，
-                // 后台静默刷新（pane == None）在已有刷新进行中时直接跳过。
-                let acquired = tasks
-                    .catalog_refreshing
-                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                    .is_ok();
-                if !acquired && pane.is_none() {
-                    continue;
-                }
-                let guard = acquired.then(|| RefreshGuard(Arc::clone(&tasks.catalog_refreshing)));
+                // 后台定期刷新与手动刷新严格串行防文件读写竞态：
+                // 后台静默刷新（pane == None）在已有刷新进行中时直接跳过；
+                // 手动刷新（pane.is_some()）在异步任务内等待在途刷新释放锁后再执行。
+                let pre_locked = if pane.is_none() {
+                    match Arc::clone(&tasks.catalog_refresh_lock).try_lock_owned() {
+                        Ok(guard) => Some(guard),
+                        Err(_) => continue,
+                    }
+                } else {
+                    None
+                };
+                let refresh_lock = Arc::clone(&tasks.catalog_refresh_lock);
                 let sender = sender.clone();
                 tokio::spawn(async move {
-                    let _guard = guard;
+                    let _guard = match pre_locked {
+                        Some(guard) => guard,
+                        None => refresh_lock.lock_owned().await,
+                    };
                     match refresh_models(provider_id.as_deref()).await {
                         Ok((count, changed, settings, connect)) => {
                             if pane.is_none() && !changed {

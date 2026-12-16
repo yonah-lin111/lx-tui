@@ -141,6 +141,19 @@ pub fn merge_catalog_for_builtin_preset(
         if out.contains_key(&item.id) {
             continue;
         }
+        if let Some(prev) = previous.and_then(|map| map.get(&item.id)) {
+            let mut preserved = prev.clone();
+            if preserved.name.trim().is_empty()
+                && let Some(name) = item.name.as_deref().filter(|s| !s.trim().is_empty())
+            {
+                preserved.name = name.to_string();
+            }
+            if preserved.transport.is_none() {
+                preserved.transport = fallback_transport;
+            }
+            out.insert(item.id.clone(), preserved);
+            continue;
+        }
         out.insert(
             item.id.clone(),
             fallback_model_for_discovered(provider_id, fallback_transport, item),

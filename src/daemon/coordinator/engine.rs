@@ -634,6 +634,20 @@ fn handle_engine_event(
                         rev,
                     );
                     streams.finish(&key);
+                    if let Some(rec) = chat::flush_post_turn_standalone_injection(
+                        state,
+                        streams,
+                        persistence,
+                        key.pane,
+                        &key.session,
+                    ) {
+                        coordinator.emit_standalone_context_injection(
+                            &key.session,
+                            rec.id,
+                            rec.sequence,
+                            rec.content,
+                        );
+                    }
                     steer_rxs.remove(&key.session);
                     drain_daemon_background_reports(
                         state,

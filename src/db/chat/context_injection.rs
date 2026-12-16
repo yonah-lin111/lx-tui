@@ -226,6 +226,72 @@ pub(super) fn delete_context_injections_from_sequence(
     Ok(())
 }
 
+/// 在 `/fork` 事务中复制边界内的轮中内联注入（按 `message_ids` 映射）与独立时间线注入（`start_seq <= sequence < boundary`）。
+pub(super) fn copy_context_injections_for_fork(
+    transaction: &Connection,
+    new_session_id: &str,
+    source_session: &str,
+    message_ids: &HashMap<String, String>,
+    start_seq: i64,
+    boundary: i64,
+) -> Result<()> {
+    for (old_msg_id, new_msg_id) in message_ids {
+        let mut stmt = transaction.prepare(
+            r#"SELECT position, content, created_at_ms
+               FROM agent_context_injection
+               WHERE session_id = ?1 AND message_id = ?2 AND position IS NOT NULL
+               ORDER BY position"#,
+        )?;
+        let rows: Vec<(i64, String, i64)> = stmt
+            .query_map(params![source_session, old_msg_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for (position, content, created_at_ms) in rows {
+            transaction.execute(
+                r#"INSERT INTO agent_context_injection
+                       (id, session_id, message_id, position, sequence, content, created_at_ms)
+                   VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6)"#,
+                params![
+                    new_external_id("ctxinj"),
+                    new_session_id,
+                    new_msg_id,
+                    position,
+                    content,
+                    created_at_ms,
+                ],
+            )?;
+        }
+    }
+    let mut standalone_stmt = transaction.prepare(
+        r#"SELECT sequence, content, created_at_ms
+           FROM agent_context_injection
+           WHERE session_id = ?1 AND message_id IS NULL
+             AND sequence IS NOT NULL AND sequence >= ?2 AND sequence < ?3
+           ORDER BY sequence"#,
+    )?;
+    let standalone_rows: Vec<(i64, String, i64)> = standalone_stmt
+        .query_map(params![source_session, start_seq, boundary], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for (sequence, content, created_at_ms) in standalone_rows {
+        transaction.execute(
+            r#"INSERT INTO agent_context_injection
+                   (id, session_id, message_id, position, sequence, content, created_at_ms)
+               VALUES (?1, ?2, NULL, NULL, ?3, ?4, ?5)"#,
+            params![
+                new_external_id("ctxinj"),
+                new_session_id,
+                sequence,
+                content,
+                created_at_ms,
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 /// 按会话一次性批量读取全部轮中内联上下文注入记录并按 `message_id` 分组（按 `position` 升序）。
 pub(super) fn load_context_injections_by_session(
     conn: &Connection,
@@ -407,6 +473,57 @@ mod tests {
             .load_standalone_context_injections(&ws, &t1.session_id)
             .expect("load standalone");
         assert_eq!(loaded.len(), 1);
+
+        // 验证 `/fork` 复制轮中内联注入与独立时间线注入
+        let inline_xml = "<turn_context>\n<runtime_context>\n<external_agents>\n- id=ext-1 provider=opencode status=stopped stopped_by_user=true\n</external_agents>\n</runtime_context>\n</turn_context>";
+        db.append_context_injection(&ws, &t1.session_id, &t1.assistant_message_id, inline_xml)
+            .expect("inline injection");
+        db.finish(
+            &ws,
+            &t1.assistant_message_id,
+            &[],
+            &crate::db::chat::TurnOutcome::Complete {
+                stop_reason: Some("complete".into()),
+            },
+            crate::db::chat::Usage::default(),
+        )
+        .expect("finish turn 1");
+        let t2 = db
+            .begin_turn(&ws, Some(&t1.session_id), "turn 2", &model)
+            .expect("turn 2");
+        db.finish(
+            &ws,
+            &t2.assistant_message_id,
+            &[],
+            &crate::db::chat::TurnOutcome::Complete {
+                stop_reason: Some("complete".into()),
+            },
+            crate::db::chat::Usage::default(),
+        )
+        .expect("finish turn 2");
+        let forked = db
+            .fork_chat_session(&ws, &t1.session_id, Some(&t2.user_message_id))
+            .expect("fork session");
+        let forked_msgs = db
+            .load_chat_session(&ws, &forked.session_id)
+            .expect("load forked")
+            .expect("forked exists");
+        assert_eq!(
+            forked_msgs
+                .iter()
+                .flat_map(|m| &m.context_injections)
+                .count(),
+            1,
+            "fork 必须复制边界内的轮中内联上下文注入"
+        );
+        let forked_standalone = db
+            .load_standalone_context_injections(&ws, &forked.session_id)
+            .expect("forked standalone");
+        assert_eq!(
+            forked_standalone.len(),
+            1,
+            "fork 必须复制边界内的独立时间线上下文注入"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

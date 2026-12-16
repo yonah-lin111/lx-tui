@@ -1,7 +1,8 @@
 # 任务清单 — 内置 Provider 模型自动更新、@ Remote Item、Report 历史污染修复与状态注入
 
-> **状态**：Phase 0–5 已在 `.worktrees/lx-provider-remote-history-state`（分支 `feat/provider-remote-history-state`）全部实现并验证，**待用户确认是否合并至 `dev`**。  
+> **状态**：Phase 0–6（含全量 Code Review 与 P0–P2 修复）已在 `.worktrees/lx-provider-remote-history-state`（分支 `feat/provider-remote-history-state`）全部实现并验证，**待用户确认后合并至 `dev`**。  
 > **设计文档**：[`design.md`](./design.md)  
+> **审查记录**：[`review.md`](./review.md)  
 > **基线**：`dev` 分支当前代码；实施前先确认 `git status` 与工作区无冲突改动，不触碰无关用户改动。
 
 ---
@@ -168,4 +169,14 @@
 - [ ] 提交前全量 `rtk cargo test`。
 - [ ] 更新 `design.md` 状态为已实现（或在 `review.md` 记录差异/审查结果）；补充实际测试验证记录。
 - [ ] 检查无 `unwrap()`/`expect()` 进入生产代码、无中文模型可见文案、无 stdout 调试输出、单文件行数红线。
-- [ ] 向用户汇报：已完成项、验证结果、风险（尤其 Remote 明文密码落库/注入模型上下文、模型目录覆盖用户内置模型手工编辑）、需用户 `cargo run` 手工确认的 TUI/设置页交互项。
+- [x] 向用户汇报：已完成项、验证结果、风险（尤其 Remote 明文密码落库/注入模型上下文、模型目录覆盖用户内置模型手工编辑）、需用户 `cargo run` 手工确认的 TUI/设置页交互项。
+
+---
+
+## Phase 6：后续增量收敛、UI 打磨与 Code Review 修复
+
+- [x] **DB v53 & v54**：`v53_remote_attachment.rs` 放行 `'remote'` 附件；`v54` 新增 `agent_context_injection` 表支持轮中内联与空闲独立持久化，补齐 `/rewind` 与 `/fork` 同步。
+- [x] **设置与独立 `lx` 补齐**：`parse_ai_with_connect` 失效 `default_model` 清洗；独立 `lx` 启动加载 `remote.json` 并同步全部 `@` 入口；`@[refer-*]` 全类型差异化高亮色。
+- [x] **状态注入收敛与即时落卡**：剔除 Agent 主动 `close` 与 `submitted` Preview 冗余终态；保留全部 `stopped_by_user=true`；主 Agent 工作中工具边界内联注入 + 轮末兜底落卡；空闲态立即落卡并原位合并；`<turn_aborted>` 附带被打断在途工具名清单。
+- [x] **`◆ Context injected` 卡片与 `RecapRunning`**：单行菱形折叠卡（`Preview`/`Subagent`/`External`/`N updates`、整卡点击切换）、按事件键逐行去重、Daemon 实时同步；`RecapRunning` 菱形加载闪烁修复。
+- [x] **3 路并行 Code Review 与 P0–P2 全量修复**：输出 [`review.md`](./review.md) 并修复 P0-1~P0-3、P1-1~P1-5、P2-1~P2-3 共 11 项问题。

@@ -49,6 +49,7 @@ pub(super) fn collect_sections_from_text(raw: &str) -> Vec<InjectedSection> {
 }
 
 /// 从用户消息的 `turn_context` 中提取需要展示 `◆ Context injected` 卡片的状态块。
+#[cfg(test)]
 pub(super) fn collect_sections(message: &ChatMessageView) -> Vec<InjectedSection> {
     message
         .turn_context
@@ -75,57 +76,90 @@ pub(super) fn record_announced_event_keys(raw: &str, announced: &mut HashSet<Str
     }
 }
 
+/// 从注入文本中逐行过滤掉已在 `announced` 中展示过的用户侧事件，仅保留新增未展示的分组与行。
+pub(super) fn collect_unannounced_sections_from_text(
+    raw: &str,
+    announced: &HashSet<String>,
+) -> Vec<InjectedSection> {
+    let mut filtered = Vec::new();
+    for section in collect_sections_from_text(raw) {
+        let tag = match section.label {
+            "Preview" => "previews",
+            "Subagent" => "subagents",
+            "External" => "external_agents",
+            _ => continue,
+        };
+        let mut kept_lines = Vec::new();
+        for line in section.body.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with(&format!("<{tag}")) || trimmed == format!("</{tag}>") {
+                continue;
+            }
+            if let Some(key) = line_event_key(section.label, trimmed) {
+                if !announced.contains(&key) {
+                    kept_lines.push(line);
+                }
+            } else if is_user_visible_line(section.label, trimmed) {
+                kept_lines.push(line);
+            }
+        }
+        if !kept_lines.is_empty() {
+            filtered.push(InjectedSection {
+                label: section.label,
+                body: format!("<{tag}>\n{}\n</{tag}>", kept_lines.join("\n")),
+            });
+        }
+    }
+    filtered
+}
+
 /// 判断用户消息的 `turn_context` 中是否包含尚未在更早的轮中/独立注入卡片中展示过的用户侧事件。
 pub(super) fn has_unannounced_sections(
     message: &ChatMessageView,
     announced: &HashSet<String>,
 ) -> bool {
-    let sections = collect_sections(message);
-    if sections.is_empty() {
-        return false;
+    message
+        .turn_context
+        .as_deref()
+        .is_some_and(|raw| !collect_unannounced_sections_from_text(raw, announced).is_empty())
+}
+
+fn is_user_visible_line(label: &str, line: &str) -> bool {
+    match label {
+        "Preview" => line.contains("status=cancelled") || line.contains("status=pending"),
+        "Subagent" | "External" => line.contains("stopped_by_user=true"),
+        _ => false,
     }
-    let mut keys = HashSet::new();
-    for section in &sections {
-        collect_section_event_keys(section, &mut keys);
+}
+
+fn line_event_key(label: &str, line: &str) -> Option<String> {
+    match label {
+        "Preview" => {
+            let status = extract_token(line, "status=")?;
+            if matches!(status, "cancelled" | "pending") {
+                let round = extract_token(line, "round=")?;
+                Some(format!("preview:{round}:{status}"))
+            } else {
+                None
+            }
+        }
+        "Subagent" if line.contains("stopped_by_user=true") => {
+            let id = extract_token(line, "id=")?;
+            Some(format!("subagent:{id}"))
+        }
+        "External" if line.contains("stopped_by_user=true") => {
+            let id = extract_token(line, "id=")?;
+            Some(format!("external:{id}"))
+        }
+        _ => None,
     }
-    if keys.is_empty() {
-        return true;
-    }
-    keys.iter().any(|key| !announced.contains(key))
 }
 
 fn collect_section_event_keys(section: &InjectedSection, out: &mut HashSet<String>) {
-    match section.label {
-        "Preview" => {
-            for line in section.body.lines() {
-                let status = extract_token(line, "status=");
-                if matches!(status, Some("cancelled" | "pending"))
-                    && let Some(round) = extract_token(line, "round=")
-                    && let Some(st) = status
-                {
-                    out.insert(format!("preview:{round}:{st}"));
-                }
-            }
+    for line in section.body.lines() {
+        if let Some(key) = line_event_key(section.label, line.trim()) {
+            out.insert(key);
         }
-        "Subagent" => {
-            for line in section.body.lines() {
-                if line.contains("stopped_by_user=true")
-                    && let Some(id) = extract_token(line, "id=")
-                {
-                    out.insert(format!("subagent:{id}"));
-                }
-            }
-        }
-        "External" => {
-            for line in section.body.lines() {
-                if line.contains("stopped_by_user=true")
-                    && let Some(id) = extract_token(line, "id=")
-                {
-                    out.insert(format!("external:{id}"));
-                }
-            }
-        }
-        _ => {}
     }
 }
 
@@ -311,6 +345,19 @@ mod tests {
         assert!(
             has_unannounced_sections(&next_turn_new_subagent, &announced),
             "出现新的未展示停止事件时应正常展示"
+        );
+        let filtered = collect_unannounced_sections_from_text(
+            next_turn_new_subagent.turn_context.as_deref().unwrap_or(""),
+            &announced,
+        );
+        assert_eq!(filtered.len(), 1);
+        assert!(
+            !filtered[0].body.contains("sub-18f1b756c547b138-a8"),
+            "已展示过的旧事件行不得再次渲染"
+        );
+        assert!(
+            filtered[0].body.contains("id=sub-2"),
+            "仅保留新出现的未展示事件行"
         );
     }
 }

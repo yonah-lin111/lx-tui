@@ -195,6 +195,7 @@ pub(crate) fn build(
         rows: 0,
     };
     let mut entry_has_previous = false;
+    let mut announced_events = std::collections::HashSet::new();
     for entry in &timeline {
         if entry_has_previous {
             builder.rows += 1;
@@ -216,12 +217,24 @@ pub(crate) fn build(
             TimelineEntry::HookGroup { first, last } => builder.hook_group(source, *first, *last),
             TimelineEntry::LiveHooks => builder.live_hooks(source),
             TimelineEntry::ContextInjection(message_index) => {
-                builder.context_injection_entry(source, *message_index)
+                builder.context_injection_entry(source, *message_index, &mut announced_events)
             }
             TimelineEntry::StandaloneContextInjection(index) => {
-                builder.standalone_context_injection_entry(source, *index)
+                builder.standalone_context_injection_entry(source, *index, &mut announced_events)
             }
-            TimelineEntry::Message(message_index) => builder.message(source, *message_index),
+            TimelineEntry::Message(message_index) => {
+                builder.message(source, *message_index);
+                if let Some(msg) = source.messages.get(*message_index) {
+                    for step in &msg.steps {
+                        if let AssistantStepView::ContextInjection { content, .. } = step {
+                            super::context_injection::record_announced_event_keys(
+                                content,
+                                &mut announced_events,
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
     // 末尾留一行呼吸位（滚动到底部时不贴死）；归最后一条**实际渲染**的消息。
@@ -437,14 +450,24 @@ impl Builder<'_> {
     }
 
     /// 重要状态提示词注入（Preview / Subagent / External）独立时间线条目（与 `/compact` 同级）。
-    fn context_injection_entry(&mut self, source: HistorySource<'_>, message_index: usize) {
+    fn context_injection_entry(
+        &mut self,
+        source: HistorySource<'_>,
+        message_index: usize,
+        announced: &mut std::collections::HashSet<String>,
+    ) {
         let Some(message) = source.messages.get(message_index) else {
             return;
         };
-        let sections = super::context_injection::collect_sections(message);
+        let Some(raw) = message.turn_context.as_deref() else {
+            return;
+        };
+        let sections =
+            super::context_injection::collect_unannounced_sections_from_text(raw, announced);
         if sections.is_empty() {
             return;
         }
+        super::context_injection::record_announced_event_keys(raw, announced);
         let expanded = source
             .chat
             .detail_is_expanded(&message.id, "context_injection");
@@ -488,14 +511,23 @@ impl Builder<'_> {
     }
 
     /// 空闲/轮末独立持久化上下文注入条目（与 `/compact` 同级，按 `sequence` 落位）。
-    fn standalone_context_injection_entry(&mut self, source: HistorySource<'_>, index: usize) {
+    fn standalone_context_injection_entry(
+        &mut self,
+        source: HistorySource<'_>,
+        index: usize,
+        announced: &mut std::collections::HashSet<String>,
+    ) {
         let Some(item) = source.standalone_context_injections.get(index) else {
             return;
         };
-        let sections = super::context_injection::collect_sections_from_text(&item.content);
+        let sections = super::context_injection::collect_unannounced_sections_from_text(
+            &item.content,
+            announced,
+        );
         if sections.is_empty() {
             return;
         }
+        super::context_injection::record_announced_event_keys(&item.content, announced);
         let expanded = source
             .chat
             .detail_is_expanded(&item.id, "context_injection");

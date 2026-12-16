@@ -536,6 +536,7 @@ pub fn on_session_loaded_full(
         .iter()
         .map(crate::app::state::RewindNoticeView::from_record)
         .collect();
+    target.lx.chat.standalone_context_injections.clear();
     target.lx.chat.revision = u64::try_from(revision).unwrap_or(0);
     // 上下文占用：最近一条带用量的 assistant 轮次（同模型键由 refresh 校验）。
     let recent = messages.iter().rev().find(|message| {

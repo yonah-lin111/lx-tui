@@ -689,3 +689,32 @@ rtk cargo test
 | State 注入 | `src/event/chat/preview/snapshot.rs`（新）、`src/event/chat/stream_start.rs`、`src/event/chat/steer.rs`、`src/event/chat/subagent/snapshot.rs`、`src/event/chat/hybrid/snapshot.rs` | `<previews>` 摘要、最近终态保留、取消顺序前移 |
 
 > 实际实施前先逐文件 `wc -l` 核对并在 `task.md` 中记录；超过 1000 行的大文件通过新子模块/辅助函数拆分，不新增顶层模块。
+
+---
+
+## 8. 后续增量演进与最终落地设计（Phase 6 & Review 修复）
+
+在 Phase 1–5 完成后，结合实机测试与多轮 Grill Me 盘问，对数据库迁移、状态注入时机、UI 呈现与 Daemon 实时同步进行了以下收敛与补强：
+
+### 8.1 数据库 Schema 演进（v53 / v54）
+- **DB v53（`src/db/migration/v53_remote_attachment.rs`）**：重建 `agent_message_attachment` 表，将 `kind CHECK` 约束扩展至包含 `'remote'`，支持 `@[refer-remote]` 附件完整落库与 `/resume` 恢复。
+- **DB v54（`src/db/chat/context_injection.rs`、`src/db/migration/schema/recent.rs`）**：新增 `agent_context_injection` 表，同时支持：
+  - **轮中工具边界内联记录**（`message_id = Some, position = Some, sequence = None`）：与 `part`/`tool`/`hook` 共用消息内 `position` 编号空间；
+  - **空闲/轮末独立时间线记录**（`message_id = None, position = None, sequence = Some`）：与消息/提示/检查点共用 `sequence` 编号空间，并在下一条用户消息之前自动合并连续多次用户侧变更到同一张卡片。
+  - `/rewind` 清理 `sequence >= target_sequence` 并随 `RewindView` 重载；`/fork` 在 `copy_fork_rows` 中同步复制边界内的内联与独立注入记录。
+
+### 8.2 终态注入收紧、轮中/空闲即时落卡与 `<turn_aborted>`
+- **终态注入收紧**：`<subagents>` / `<external_agents>` 剔除 Agent 主动 `close` 产生的冗余 `cancelled`，仅保留**全部** `stopped_by_user=true`（修复 `Stop all` 多子任务仅保留 1 条的遗漏）；`<previews>` 剔除已通过 `<preview-result>` 返回的 `submitted`，仅保留 `pending` 与用户取消的 `cancelled`。
+- **三态注入与落卡时机**：
+  1. **主 Agent 空闲时**：取消 Preview 或手动停止 Subagent/External 立刻落盘并在消息列表末尾显示 `◆ Context injected`（不唤醒模型），连续操作原位合并为 `N updates`；
+  2. **主 Agent 工作中（有后续工具）**：在下一工具边界经 `AgentHostRequest::RuntimeStateUpdates` 顺带注入模型上下文，并按 `(assistant_message_id, position)` 落盘展示内联 `◆ Context injected` 卡片（不额外追加采样）；
+  3. **主 Agent 工作中（无后续工具、直接输出最终正文）**：在主轮封口瞬间（本地 `event/chat/mod.rs` 与 Daemon `coordinator/engine.rs`）自动将未消费更新刷出为末尾独立卡片并广播 `StandaloneContextInjectionUpserted`。
+- **`<turn_aborted>` 在途工具清单**：`format_turn_aborted_marker` 在存在被打断的在途工具时追加 `Interrupted in-flight tools (not completed): ...`（最多 8 个去重工具名，不伪造 `tool_result`）；无在途工具时保持原文不变。
+
+### 8.3 `◆ Context injected` 卡片、时间线去重与 UI 打磨
+- **卡片样式**：单行折叠标题（无 `├─`/`└─`、无 `▸`），单项显示 `◆ Context injected · Preview|Subagent|External`，多项显示 `◆ Context injected · N updates`，点击整卡任意行独立展开/收起；UI 仅展示用户侧/异常状态（`stopped_by_user=true`、Preview `pending`/`cancelled`），常规 `running`/`completed` 名册不弹卡片刷屏。
+- **跨条目事件去重**：`timeline.rs` 与 `snapshot.rs` 按事件键（`subagent:<id>`、`external:<id>`、`preview:<round>:<status>`）逐行去重，避免轮中内联注入或空闲独立卡片展示过的事件在下一轮用户消息上方重复弹卡或重复渲染旧行。
+- **其他打磨**：`@[refer-*]` 全类型差异化高亮色（Remote 珊瑚红 Indexed 204 等）；独立 `lx` 启动加载 `remote.json` 并全入口同步；`parse_ai_with_connect` 启动自愈失效 `default_model`；`RecapRunning` 菱形加载闪烁修复；Daemon 实时同步 `turn_context`、`ContextInjectionAppended` 与 `StandaloneContextInjectionUpserted`。
+
+### 8.4 代码审查与修复记录
+- 详见 [`review.md`](./review.md)（3 路并行 `explore` subagent 分域审查，按 P0–P2 列出全部 11 项问题并已完成修复与验证）。

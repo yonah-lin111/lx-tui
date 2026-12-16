@@ -429,16 +429,22 @@ pub(crate) async fn refresh_models_catalog_with_status() -> Result<(usize, bool)
                 let unchanged = cache.as_ref().is_some_and(|existing| {
                     existing.version == CATALOG_CACHE_VERSION && existing.models == models
                 });
-                if unchanged {
-                    tracing::debug!(count, url, "model catalog 200 unchanged");
-                    return Ok((count, false));
-                }
+                let metadata_changed = cache.as_ref().is_none_or(|existing| {
+                    existing.etag != etag || existing.source.as_deref() != Some(url)
+                });
                 let next_cache = CatalogCache {
                     version: CATALOG_CACHE_VERSION,
                     source: Some(url.to_string()),
                     etag,
                     models: models.clone(),
                 };
+                if unchanged {
+                    if metadata_changed && let Err(error) = save_cache(&next_cache) {
+                        tracing::warn!(error = %error, "failed to persist rotated model catalog cache metadata");
+                    }
+                    tracing::debug!(count, url, "model catalog 200 unchanged");
+                    return Ok((count, false));
+                }
                 if let Err(error) = save_cache(&next_cache) {
                     tracing::warn!(error = %error, "failed to persist model catalog cache");
                 }
@@ -639,9 +645,15 @@ pub async fn refresh_connected_provider_models_with_status(
         }
     }
     if total == 0
+        && !(connect_changed || custom_changed)
         && let Some(error) = last_error
     {
         return Err(error);
+    }
+    if total == 0
+        && let Some(error) = last_error
+    {
+        tracing::warn!(%error, "provider /models probe failed; synced builtin catalog fallback to connect.json");
     }
     Ok((total, catalog_changed || custom_changed || connect_changed))
 }
