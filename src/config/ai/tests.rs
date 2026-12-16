@@ -878,3 +878,50 @@ fn parse_ai_with_connect_clears_default_model_pointing_to_removed_builtin_preset
         "removed builtin preset defaultModel should be cleared to None"
     );
 }
+
+#[test]
+fn parse_ai_with_connect_sanitizes_stale_variant_and_disconnected_preset_default_model() {
+    // 1. 预设未连接：降级清空 defaultModel，不阻断设置页加载。
+    let ai_disconnected = r#"{
+        "ai": {
+            "providers": {},
+            "defaultModel": { "provider": "opencode-go", "model": "deepseek-v4-pro", "variant": "high" }
+        }
+    }"#;
+    let empty_connect = connect::ConnectSettings::default();
+    let parsed = parse_ai_with_connect(ai_disconnected, Some(&empty_connect))
+        .expect("disconnected preset defaultModel must degrade cleanly");
+    assert!(parsed.default_model.is_none());
+
+    // 2. 预设已连接但 variant 已下架（例如旧 DeepSeek medium）：自动回退模型默认 variant。
+    let ai_stale_variant = r#"{
+        "ai": {
+            "providers": {},
+            "defaultModel": { "provider": "deepseek", "model": "deepseek-v4-pro", "variant": "medium" }
+        }
+    }"#;
+    let connected_ds: connect::ConnectSettings =
+        serde_json::from_str(r#"{"providers":{"deepseek":{"id":"deepseek","apiKey":"sk-ds"}}}"#)
+            .expect("connect json");
+    let parsed = parse_ai_with_connect(ai_stale_variant, Some(&connected_ds))
+        .expect("stale variant on connected preset must fall back cleanly");
+    let sel = parsed.default_model.expect("default model preserved");
+    assert_eq!(sel.provider, "deepseek");
+    assert_eq!(sel.model, "deepseek-v4-pro");
+    assert_eq!(sel.variant.as_deref(), Some("high"));
+
+    // 3. 显式保存校验：区分“未连接”与“variant 无效”，不再误报 provider is not defined。
+    let mut manual = AiSettings::empty();
+    manual.default_model = Some(ModelSelection {
+        provider: "opencode-go".into(),
+        model: "deepseek-v4-pro".into(),
+        variant: None,
+    });
+    let err = manual
+        .validate_with_connect(Some(&empty_connect))
+        .expect_err("unconnected preset rejected on explicit save");
+    assert!(
+        err.to_string().contains("not connected"),
+        "expected 'not connected', got: {err}"
+    );
+}

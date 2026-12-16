@@ -664,15 +664,15 @@ fn sanitize_selection_slot_with_connect(
         return;
     };
     let Some(provider) = providers.get(&selection.provider) else {
-        if connect
-            .is_some_and(|settings| connect::is_connected_preset_selection(settings, selection))
-        {
+        if connect.is_some_and(|settings| {
+            connect::sanitize_connected_preset_selection(settings, selection)
+        }) {
             return;
         }
         tracing::warn!(
             role,
             provider = %selection.provider,
-            "dropping dangling model selection on load: provider is not defined"
+            "dropping dangling model selection on load: provider is not defined or not connected"
         );
         *slot = None;
         return;
@@ -699,14 +699,19 @@ fn sanitize_selection_slot_with_connect(
     if let Some(variant) = &selection.variant
         && !model.variants.contains_key(variant)
     {
+        let fallback = model
+            .variant
+            .clone()
+            .filter(|candidate| model.variants.contains_key(candidate));
         tracing::warn!(
             role,
             provider = %selection.provider,
             model = %selection.model,
             variant = %variant,
-            "clearing unknown variant on model selection during load"
+            fallback = ?fallback,
+            "falling back unknown variant on model selection during load"
         );
-        selection.variant = None;
+        selection.variant = fallback;
     }
 }
 
@@ -754,8 +759,10 @@ fn validate_selection_with_connect(
     if providers.contains_key(&selection.provider) {
         return validate_selection(role, selection, providers, enabled);
     }
-    if connect.is_some_and(|settings| connect::is_connected_preset_selection(settings, selection)) {
-        return Ok(());
+    if presets::find_preset(&selection.provider).is_some()
+        && let Some(settings) = connect
+    {
+        return connect::validate_connected_preset_selection(settings, role, selection);
     }
     validate_selection(role, selection, providers, enabled)
 }
@@ -845,19 +852,15 @@ fn parse_ai_with_connect(
     connect: Option<&connect::ConnectSettings>,
 ) -> Result<AiSettings, AiConfigError> {
     let mut settings = parse_ai_root(text)?;
-    if let Some(sel) = settings.default_model.as_ref()
-        && !settings.providers.contains_key(&sel.provider)
-        && presets::find_preset(&sel.provider).is_none()
-        && connect.is_some_and(|c| c.providers.contains_key(&sel.provider))
-    {
-        tracing::warn!(
-            target: "lx::config",
-            provider = %sel.provider,
-            model = %sel.model,
-            "clearing defaultModel pointing to removed builtin preset"
-        );
-        settings.default_model = None;
-    }
+    let enabled: std::collections::HashSet<String> =
+        settings.enabled_providers.iter().cloned().collect();
+    sanitize_selection_slot_with_connect(
+        "default model",
+        &mut settings.default_model,
+        &settings.providers,
+        &enabled,
+        connect,
+    );
     settings.sanitize_optional_selections_with_connect(connect);
     settings.validate_with_connect(connect)?;
     Ok(settings)
