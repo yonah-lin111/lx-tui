@@ -23,28 +23,45 @@ pub(super) struct InjectedSection {
     pub(super) body: String,
 }
 
-/// 从用户消息的 `turn_context` 中仅提取常见且重要的状态注入块：
-/// `<previews>`、`<subagents>`、`<external_agents>`。
-pub(super) fn collect_sections(message: &ChatMessageView) -> Vec<InjectedSection> {
-    let Some(turn_ctx) = message
-        .turn_context
-        .as_deref()
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-    else {
+/// 从 `<turn_context>` 或单段注入文本中仅提取用户侧/异常状态注入块：
+/// - `<previews>`：仅当包含 `status=cancelled` 或 `status=pending` 时展示；
+/// - `<subagents>`：仅当包含 `stopped_by_user=true` 时展示（常规运行/完成名册不弹卡片）；
+/// - `<external_agents>`：仅当包含 `stopped_by_user=true` 时展示。
+pub(super) fn collect_sections_from_text(raw: &str) -> Vec<InjectedSection> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
         return Vec::new();
-    };
+    }
     let mut sections = Vec::new();
     for (tag, label) in [
         ("previews", "Preview"),
         ("subagents", "Subagent"),
         ("external_agents", "External"),
     ] {
-        if let Some(body) = extract_xml_block(turn_ctx, tag) {
+        if let Some(body) = extract_xml_block(trimmed, tag)
+            && is_user_visible_section(tag, &body)
+        {
             sections.push(InjectedSection { label, body });
         }
     }
     sections
+}
+
+/// 从用户消息的 `turn_context` 中提取需要展示 `◆ Context injected` 卡片的状态块。
+pub(super) fn collect_sections(message: &ChatMessageView) -> Vec<InjectedSection> {
+    message
+        .turn_context
+        .as_deref()
+        .map(collect_sections_from_text)
+        .unwrap_or_default()
+}
+
+fn is_user_visible_section(tag: &str, body: &str) -> bool {
+    match tag {
+        "previews" => body.contains("status=cancelled") || body.contains("status=pending"),
+        "subagents" | "external_agents" => body.contains("stopped_by_user=true"),
+        _ => false,
+    }
 }
 
 fn extract_xml_block(text: &str, tag: &str) -> Option<String> {
@@ -162,6 +179,17 @@ mod tests {
         let labels: Vec<&str> = multi.iter().map(|s| s.label).collect();
         assert_eq!(labels, vec!["Preview", "Subagent", "External"]);
         assert_eq!(header_suffix(&multi), "3 updates");
+    }
+
+    #[test]
+    fn ignores_routine_roster_and_submitted_preview_in_ui_card() {
+        let msg = user_msg(Some(
+            "<turn_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=submitted\n</previews>\n<subagents>\n- path=/root/a1 id=a1 nickname=a1 role=explorer status=completed\n</subagents>\n<external_agents>\n- id=e1 provider=opencode status=running cwd=/repo\n</external_agents>\n</runtime_context>\n</turn_context>",
+        ));
+        assert!(
+            collect_sections(&msg).is_empty(),
+            "常规名册与已提交 Preview 不应弹出 ◆ Context injected 卡片"
+        );
     }
 
     #[test]

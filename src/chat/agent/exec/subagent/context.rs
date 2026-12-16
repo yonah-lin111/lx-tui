@@ -88,10 +88,7 @@ impl ExecSubagentPool {
             {
                 continue;
             }
-            let status_marker = crate::chat::context::turn_status_marker(
-                &assistant.status,
-                assistant.error_code.as_deref(),
-            );
+            let status_marker = crate::chat::context::turn_status_marker(assistant);
             if let Some(ctx) = user
                 .turn_context
                 .as_deref()

@@ -97,7 +97,7 @@ pub(crate) fn external_reference_blocks(
     blocks
 }
 
-/// 生成当前会话已知外部 ACP 实例的精简英文 `<external_agents>` 上下文摘要（额外保留最近 1 条 `cancelled` 终态）。
+/// 生成当前会话已知外部 ACP 实例的精简英文 `<external_agents>` 上下文摘要（保留全部 `stopped_by_user=true` 终态，排除 Agent 自身 `close` 的 `cancelled`）。
 pub(crate) fn known_external_lines(
     streams: &ChatStreams,
     database: Option<&Database>,
@@ -105,7 +105,6 @@ pub(crate) fn known_external_lines(
     session_id: &str,
 ) -> Option<String> {
     let mut entries = Vec::new();
-    let mut cancelled_candidates: Vec<(bool, ExternalSnapshotRow)> = Vec::new();
     let mut seen_ids = HashSet::new();
 
     for handle in streams.hybrid.runs.values() {
@@ -113,20 +112,23 @@ pub(crate) fn known_external_lines(
             continue;
         }
         seen_ids.insert(handle.agent_id.clone());
-        let row = ExternalSnapshotRow {
+        let user_stopped = streams.hybrid.user_stopped.contains(&handle.agent_id);
+        if handle.status == ExternalAgentStatus::Cancelled && !user_stopped {
+            // Agent 主动 `hybrid_agent(action="close")` 已在工具结果中知晓，不再注入冗余终态。
+            continue;
+        }
+        entries.push(ExternalSnapshotRow {
             agent_id: handle.agent_id.clone(),
             provider: handle.provider.clone(),
-            status: handle.status.as_str().to_string(),
+            status: if user_stopped {
+                "stopped".to_string()
+            } else {
+                handle.status.as_str().to_string()
+            },
             cwd: handle.cwd.clone(),
             title: handle.title.clone(),
             created_at_ms: handle.started_at_ms,
-        };
-        if handle.status == ExternalAgentStatus::Cancelled {
-            let user_stopped = streams.hybrid.user_stopped.contains(&handle.agent_id);
-            cancelled_candidates.push((user_stopped, row));
-        } else {
-            entries.push(row);
-        }
+        });
     }
 
     if let (Some(db), Some(ws)) = (database, workspace)
@@ -140,34 +142,23 @@ pub(crate) fn known_external_lines(
             let is_cancelled =
                 ExternalAgentStatus::parse(&record.status) == Some(ExternalAgentStatus::Cancelled);
             let user_stopped = streams.hybrid.user_stopped.contains(&record.agent_id);
-            let status = if is_cancelled {
-                "cancelled".to_string()
-            } else if user_stopped {
+            if is_cancelled && !user_stopped {
+                continue;
+            }
+            let status = if user_stopped {
                 "stopped".to_string()
             } else {
                 super::wait::normalized_db_fallback_status(streams, &record)
             };
-            let row = ExternalSnapshotRow {
+            entries.push(ExternalSnapshotRow {
                 agent_id: record.agent_id,
                 provider: record.provider,
                 status,
                 cwd: record.cwd,
                 title: record.title,
                 created_at_ms: record.created_at_ms,
-            };
-            if is_cancelled {
-                cancelled_candidates.push((user_stopped, row));
-            } else {
-                entries.push(row);
-            }
+            });
         }
-    }
-
-    if let Some((_, latest_cancelled)) = cancelled_candidates
-        .into_iter()
-        .max_by_key(|(user_stopped, row)| (*user_stopped, row.created_at_ms))
-    {
-        entries.push(latest_cancelled);
     }
 
     if entries.is_empty() {
@@ -187,15 +178,14 @@ pub(crate) fn known_external_lines(
 
     for entry in entries.into_iter().take(MAX_SNAPSHOT_EXTERNALS) {
         let title = first_line(&entry.title);
-        let is_cancelled =
-            ExternalAgentStatus::parse(&entry.status) == Some(ExternalAgentStatus::Cancelled);
-        let stopped_part = if streams.hybrid.user_stopped.contains(&entry.agent_id) {
+        let user_stopped = streams.hybrid.user_stopped.contains(&entry.agent_id);
+        let stopped_part = if user_stopped {
             " stopped_by_user=true"
         } else {
             ""
         };
-        let note_part = if is_cancelled {
-            " note=\"closed; do not resume or send input unless the user asks\""
+        let note_part = if user_stopped {
+            " note=\"stopped by user; do not resume or send input unless the user asks\""
         } else {
             ""
         };

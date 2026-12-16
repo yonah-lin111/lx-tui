@@ -887,10 +887,7 @@ fn plan_child_historical_turns<'a>(
         };
         let mut assistant_text = message_text(assistant);
         let mut assistant_items = crate::chat::context::assistant_items(assistant);
-        if let Some(marker) = crate::chat::context::turn_status_marker(
-            &assistant.status,
-            assistant.error_code.as_deref(),
-        ) {
+        if let Some(marker) = crate::chat::context::turn_status_marker(assistant) {
             assistant_items.retain(
                 |item| !matches!(item, ModelItem::AssistantText(text) if text.trim().is_empty()),
             );

@@ -37,16 +37,36 @@ pub(crate) fn is_replayable_assistant_status(status: &str) -> bool {
 /// 根据 assistant 终态生成需要追加在轮次末尾的英文引导标记。
 ///
 /// - `complete` → `None`（正常完成轮次不注入额外标记，保持前缀逐字节稳定）；
-/// - `interrupted` / `cancelled` → `Some(SUBAGENT_TURN_ABORTED_MARKER)`；
+/// - `interrupted` / `cancelled` → `Some(format_turn_aborted_marker(...))`（有在途工具被打断时附工具名清单）；
 /// - `failed` → `Some(format_turn_failed_marker(error_code))`。
-pub(crate) fn turn_status_marker(status: &str, error_code: Option<&str>) -> Option<String> {
-    match status {
+pub(crate) fn turn_status_marker(assistant: &ChatMessage) -> Option<String> {
+    match assistant.status.as_str() {
         "interrupted" | "cancelled" => {
-            Some(crate::chat::agent::SUBAGENT_TURN_ABORTED_MARKER.to_string())
+            let interrupted = interrupted_tool_names(assistant);
+            Some(crate::chat::agent::format_turn_aborted_marker(&interrupted))
         }
-        "failed" => Some(crate::chat::agent::format_turn_failed_marker(error_code)),
+        "failed" => Some(crate::chat::agent::format_turn_failed_marker(
+            assistant.error_code.as_deref(),
+        )),
         _ => None,
     }
+}
+
+/// 收集未完成（`pending` / `running` / `cancelled` / `interrupted`）工具名，按消息内 `position` 升序排列。
+fn interrupted_tool_names(assistant: &ChatMessage) -> Vec<&str> {
+    let mut pairs: Vec<(i64, &str)> = assistant
+        .tools
+        .iter()
+        .filter(|tool| {
+            matches!(
+                tool.status.as_str(),
+                "pending" | "running" | "cancelled" | "interrupted"
+            )
+        })
+        .map(|tool| (tool.position, tool.name.as_str()))
+        .collect();
+    pairs.sort_by_key(|(pos, _)| *pos);
+    pairs.into_iter().map(|(_, name)| name).collect()
 }
 
 /// 按 `turn_index` 把消息分组，收集可回放的聊天轮次与终态本地命令。
@@ -114,7 +134,7 @@ fn plan_turn(user: &ChatMessage, assistant: &ChatMessage) -> PlannedTurn {
     }
     let mut assistant_text = message_text_of(assistant);
     let mut items = assistant_items(assistant);
-    if let Some(marker) = turn_status_marker(&assistant.status, assistant.error_code.as_deref()) {
+    if let Some(marker) = turn_status_marker(assistant) {
         // 中断/失败且零产出或仅含空白时，剥离空/纯空白 AssistantText，
         // 避免向模型发送空或空白 assistant 气泡（Anthropic 会返回 400）；随后追加英文状态标记（UserText）。
         items.retain(

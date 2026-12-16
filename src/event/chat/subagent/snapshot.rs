@@ -37,7 +37,7 @@ struct SnapshotEntry {
 }
 
 /// 生成当前根会话树下已知子 agent 的结构化环境摘要（含 running / idle / interrupted /
-/// completed，额外保留最近 1 条 `cancelled` 终态，优先用户主动停止）。无 DB 时回退到内存句柄（单测路径）。
+/// completed，以及所有用户主动停止的 `stopped_by_user=true` 终态；排除 Agent 自身 `close` 的 `cancelled`）。无 DB 时回退到内存句柄（单测路径）。
 pub(crate) fn known_subagent_lines(
     streams: &ChatStreams,
     database: Option<&Database>,
@@ -45,7 +45,6 @@ pub(crate) fn known_subagent_lines(
     parent_session: &str,
 ) -> Vec<String> {
     let mut entries = Vec::new();
-    let mut cancelled_candidates: Vec<(bool, SnapshotEntry)> = Vec::new();
     let mut known_ids = std::collections::HashSet::new();
     if let (Some(database), Some(workspace)) = (database, workspace) {
         let tree = runner::load_subagent_tree(database, workspace, parent_session);
@@ -53,21 +52,21 @@ pub(crate) fn known_subagent_lines(
         for record in &tree.records {
             let status = projected_agent_status(streams, record, queues.get(&record.agent_id));
             known_ids.insert(record.agent_id.clone());
-            let entry = SnapshotEntry {
+            let is_cancelled = AgentStatus::parse(&status) == Some(AgentStatus::Cancelled);
+            let user_stopped = streams.user_stopped.contains(&record.agent_id);
+            if is_cancelled && !user_stopped {
+                // Agent 主动 `close_agent` 已在工具结果中知晓，不再注入冗余终态。
+                continue;
+            }
+            entries.push(SnapshotEntry {
                 agent_path: record.agent_path.clone(),
                 agent_id: record.agent_id.clone(),
                 nickname: display_nickname(record.nickname.as_deref()),
                 role: record.role.as_str().to_string(),
-                status: status.clone(),
+                status,
                 title: record.title.clone(),
                 created_at_ms: record.completed_at_ms.unwrap_or(record.created_at_ms),
-            };
-            if AgentStatus::parse(&status) == Some(AgentStatus::Cancelled) {
-                let user_stopped = streams.user_stopped.contains(&record.agent_id);
-                cancelled_candidates.push((user_stopped, entry));
-            } else {
-                entries.push(entry);
-            }
+            });
         }
     }
     for handle in streams.subagents.values() {
@@ -77,7 +76,11 @@ pub(crate) fn known_subagent_lines(
         if known_ids.contains(&handle.agent_id) {
             continue;
         }
-        let entry = SnapshotEntry {
+        let user_stopped = streams.user_stopped.contains(&handle.agent_id);
+        if handle.status == STATUS_CANCELLED && !user_stopped {
+            continue;
+        }
+        entries.push(SnapshotEntry {
             agent_path: handle.agent_path.clone(),
             agent_id: handle.agent_id.clone(),
             nickname: display_nickname(handle.nickname.as_deref()),
@@ -89,19 +92,7 @@ pub(crate) fn known_subagent_lines(
                 handle.title.clone()
             },
             created_at_ms: handle.started_at_ms,
-        };
-        if handle.status == STATUS_CANCELLED {
-            let user_stopped = streams.user_stopped.contains(&handle.agent_id);
-            cancelled_candidates.push((user_stopped, entry));
-        } else {
-            entries.push(entry);
-        }
-    }
-    if let Some((_, latest_cancelled)) = cancelled_candidates
-        .into_iter()
-        .max_by_key(|(user_stopped, entry)| (*user_stopped, entry.created_at_ms))
-    {
-        entries.push(latest_cancelled);
+        });
     }
     if entries.is_empty() {
         return Vec::new();
@@ -118,14 +109,14 @@ pub(crate) fn known_subagent_lines(
     let mut lines = vec![header.to_string()];
     for entry in entries.into_iter().take(MAX_SNAPSHOT_SUBAGENTS) {
         let title = first_line(&entry.title);
-        let is_cancelled = AgentStatus::parse(&entry.status) == Some(AgentStatus::Cancelled);
-        let stopped_part = if is_cancelled && streams.user_stopped.contains(&entry.agent_id) {
+        let user_stopped = streams.user_stopped.contains(&entry.agent_id);
+        let stopped_part = if user_stopped {
             " stopped_by_user=true"
         } else {
             ""
         };
-        let note_part = if is_cancelled {
-            " note=\"closed; do not resume or send input unless the user asks\""
+        let note_part = if user_stopped {
+            " note=\"stopped by user; do not resume or send input unless the user asks\""
         } else {
             ""
         };

@@ -1,7 +1,7 @@
 //! Preview 状态上下文摘要：为 `<turn_context><runtime_context>` 生成精简英文 `<previews>` 块。
 //!
-//! 保留所有 `pending` 轮次 + 最近一轮终态（`submitted` / `cancelled`，按最大 `id`），
-//! 避免历史无限堆积，同时确保用户取消或绕过 Preview 后模型在下一轮（或同轮）立即感知。
+//! 保留所有 `pending` 轮次 + 最近一轮用户取消终态（`cancelled`，按最大 `id`）；
+//! 正常提交（`submitted`）已通过 `<preview-result>` 返回给模型，不再重复注入。
 
 use crate::db::Database;
 use crate::db::preview::{PreviewItemRecord, PreviewStatus};
@@ -26,12 +26,12 @@ fn format_preview_records(records: &[PreviewItemRecord]) -> Option<String> {
         .iter()
         .filter(|record| record.status == PreviewStatus::Pending)
         .collect();
-    if let Some(last_terminal) = records
+    if let Some(last_cancelled) = records
         .iter()
-        .filter(|record| record.status != PreviewStatus::Pending)
+        .filter(|record| record.status == PreviewStatus::Cancelled)
         .max_by_key(|record| record.id)
     {
-        selected.push(last_terminal);
+        selected.push(last_cancelled);
     }
     if selected.is_empty() {
         return None;
@@ -111,6 +111,16 @@ mod tests {
         assert!(
             !xml.contains("round=1"),
             "older terminal rounds must not accumulate: {xml}"
+        );
+    }
+
+    #[test]
+    fn submitted_only_records_return_none() {
+        let records = vec![record(1, 1, PreviewStatus::Submitted)];
+        assert_eq!(
+            format_preview_records(&records),
+            None,
+            "normal submitted preview is already returned via <preview-result>"
         );
     }
 
