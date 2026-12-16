@@ -5,14 +5,12 @@
 
 use std::hash::{Hash, Hasher};
 
-use unicode_width::UnicodeWidthStr;
-
 use crate::app::state::ChatMessageView;
 use crate::ui::main_content::lx::history::tool::Segment;
-use crate::ui::main_content::lx::history::tool::tree::{self, Node};
+use crate::ui::main_content::lx::history::tool::tree::Node;
 use crate::ui::style;
 
-use super::system_event::SystemCard;
+use super::system_event::{SystemCard, body_width};
 use super::{StepKind, StepMark};
 
 /// 单轮聚合后的一个重要状态注入分组（标签 + 原始块文本）。
@@ -67,44 +65,22 @@ pub(super) fn block_signature(sections: &[InjectedSection], expanded: bool) -> u
     hasher.finish()
 }
 
-/// 构造菱形 `◆ Context injected` 可折叠系统事件卡片。
+/// 构造菱形 `◆ Context injected` 可折叠系统事件卡片（严格对齐 `/compact` 的 `SystemCard::new` 排版与交互，不加折叠图标）。
 pub(super) fn build(sections: &[InjectedSection], width: u16, expanded: bool) -> SystemCard {
     let glyph = StepMark::Done.segment(StepKind::System, 0, false);
+    let header = vec![Segment::new(
+        format!("{glyph}Context injected"),
+        style::chat_system_event(),
+    )];
     let summary_tags: Vec<&str> = sections.iter().map(|s| s.label).collect();
-    let mut header = vec![
-        Segment::new(
-            format!("{glyph}Context injected"),
-            style::chat_system_event(),
-        ),
-        Segment::new(format!(" · {}", summary_tags.join(", ")), style::muted()),
-    ];
-    if !expanded {
-        let used: usize = header.iter().map(|seg| seg.text.width()).sum();
-        if usize::from(width) > used + 3 {
-            header.push(Segment::new(" ▸", style::muted()));
-        }
-    }
-
-    let body_width = u16::try_from(tree::content_width(width))
-        .unwrap_or(u16::MAX)
-        .max(1);
-    let nodes = if expanded {
-        sections
-            .iter()
-            .map(|section| {
-                let mut lines = vec![vec![Segment::new(
-                    section.label.to_string(),
-                    style::chat_tool_param(),
-                )]];
-                lines.extend(super::tool::muted_markdown_lines(&section.body, body_width));
-                Node::block(lines)
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    SystemCard::collapsible_sections(width, header, nodes, expanded)
+    let fixed = vec![Node::text(summary_tags.join(", "), style::muted())];
+    let combined_body = sections
+        .iter()
+        .map(|section| section.body.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let content = super::tool::muted_markdown_lines(&combined_body, body_width(width));
+    SystemCard::new(width, header, fixed, content, expanded)
 }
 
 #[cfg(test)]
@@ -156,17 +132,16 @@ mod tests {
     }
 
     #[test]
-    fn collapsed_card_is_single_clickable_diamond_line_and_expands_into_tree() {
+    fn card_matches_compact_fold_behavior_and_expands_when_over_preview_rows() {
         let sections = vec![InjectedSection {
             label: "previews",
-            body: "<previews>\n- round=1 format=grill_me status=cancelled\n</previews>".into(),
+            body: "<previews>\n- round=1 format=grill_me status=cancelled note=\"cancelled; do not wait\"\n- round=2 format=grill_me status=pending note=\"awaiting submission\"\n</previews>".into(),
         }];
         let collapsed = build(&sections, 80, false);
-        assert_eq!(collapsed.rows(), 1);
         assert!(collapsed.click_span().is_some());
 
         let expanded = build(&sections, 80, true);
-        assert!(expanded.rows() > 1);
+        assert!(expanded.rows() > collapsed.rows());
         assert!(expanded.click_span().is_some());
     }
 }

@@ -213,6 +213,15 @@ fn list_signature(source: HistorySource<'_>, width: u16, skip_streaming_tail: bo
                 source.chat.detail_is_expanded(&message.id, "usage"),
             );
         }
+        // 重要运行时状态提示词注入卡（Preview / Subagent / External）。
+        if let Some(turn_ctx) = message.turn_context.as_deref() {
+            hash.write_str(turn_ctx);
+            hash.write_u8(u8::from(
+                source
+                    .chat
+                    .detail_is_expanded(&message.id, "context_injection"),
+            ));
+        }
     }
     for notice in source.notices {
         hash.write_str(&notice.id);
