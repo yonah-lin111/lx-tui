@@ -40,6 +40,10 @@ pub(crate) enum AnchorEntry {
         index: usize,
         id: String,
     },
+    ContextInjection {
+        index: usize,
+        id: String,
+    },
     ModelSwitch {
         last: usize,
         id: String,
@@ -196,6 +200,10 @@ fn entry_key(entry: &SnapEntry) -> Option<AnchorEntry> {
             index,
             id: entry.id.clone()?,
         }),
+        SnapEntryKind::ContextInjection(index) => Some(AnchorEntry::ContextInjection {
+            index,
+            id: entry.id.clone()?,
+        }),
         SnapEntryKind::ModelSwitch { last, .. } => Some(AnchorEntry::ModelSwitch {
             last,
             id: entry.id.clone()?,
@@ -249,6 +257,13 @@ fn find_entry<'a>(
                 .entries
                 .iter()
                 .find(|entry| matches!(entry.kind, SnapEntryKind::Compact(i) if i == resolved))
+        }
+        AnchorEntry::ContextInjection { index, id } => {
+            let resolved =
+                resolve_index(source.messages, *index, id, |message| message.id.as_str())?;
+            snapshot.entries.iter().find(
+                |entry| matches!(entry.kind, SnapEntryKind::ContextInjection(i) if i == resolved),
+            )
         }
         AnchorEntry::ModelSwitch { last, id } => {
             let index = resolve_index(source.switches, *last, id, |item| item.id.as_str())?;

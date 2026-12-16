@@ -38,6 +38,8 @@ pub(super) enum TimelineEntry {
     },
     /// 正在执行的 compact 压缩请求（动态 loading 条目）。
     RunningCompact,
+    /// 用户消息对应的重要状态提示词注入卡片（Preview / Subagent / External，独立时间线条目）。
+    ContextInjection(usize),
     /// 已持久化的可见 Hook 事件（连续多条自动合并为一个下标区间）。
     HookGroup {
         first: usize,
@@ -143,6 +145,11 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
             break;
         };
         if next_message == Some(smallest) {
+            let msg = &source.messages[message];
+            let is_user = msg.role == "user" && msg.shell.is_none() && msg.reports.is_empty();
+            if is_user && !super::context_injection::collect_sections(msg).is_empty() {
+                out.push(TimelineEntry::ContextInjection(message));
+            }
             out.push(TimelineEntry::Message(message));
             message += 1;
             continue;

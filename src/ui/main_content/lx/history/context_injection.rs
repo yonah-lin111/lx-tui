@@ -1,115 +1,58 @@
-//! 每轮发给模型的提示词注入（`<turn_context>`、静默 `hook_contexts`、`@` 引用展开块）
-//! 聚合系统卡片：位于用户消息上方，默认折叠为 1 行菱形 `◆` 摘要，点击展开查看完整注入块。
+//! 重要运行时状态提示词注入（Preview / Subagent / External 状态变化）聚合系统卡片：
+//! 作为独立时间线条目（与 `/compact` 同级）出现在消息流对应位置，默认折叠为 1 行菱形 `◆` 摘要，
+//! 点击展开查看注入详情。底层系统快照（`<environment_context>`、进程/计划、静默 hook 与已有引用树的
+//! `@` 附件）不展示，避免消息列表顶部出现噪音。
 
 use std::hash::{Hash, Hasher};
 
 use unicode_width::UnicodeWidthStr;
 
-use super::system_event::SystemCard;
-use super::{HistorySource, StepKind, StepMark};
 use crate::app::state::ChatMessageView;
-use crate::db::chat::MessageAttachmentKind;
 use crate::ui::main_content::lx::history::tool::Segment;
 use crate::ui::main_content::lx::history::tool::tree::{self, Node};
 use crate::ui::style;
 
-/// 单轮聚合后的一个注入分组（标签 + 原始注入文本）。
+use super::system_event::SystemCard;
+use super::{StepKind, StepMark};
+
+/// 单轮聚合后的一个重要状态注入分组（标签 + 原始块文本）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct InjectedSection {
-    pub(super) label: String,
+    pub(super) label: &'static str,
     pub(super) body: String,
 }
 
-/// 收集一条用户消息关联的全部提示词注入（`<turn_context>` + 静默 hook + `@` 引用块）。
-pub(super) fn collect_sections(
-    message: &ChatMessageView,
-    source: HistorySource<'_>,
-) -> Vec<InjectedSection> {
-    let mut sections = Vec::new();
-    // 1. `<turn_context>`（已持久化在 `agent_message.turn_context`）
-    if let Some(turn_ctx) = message
+/// 从用户消息的 `turn_context` 中仅提取常见且重要的状态注入块：
+/// `<previews>`、`<subagents>`、`<external_agents>`。
+pub(super) fn collect_sections(message: &ChatMessageView) -> Vec<InjectedSection> {
+    let Some(turn_ctx) = message
         .turn_context
         .as_deref()
         .map(str::trim)
         .filter(|text| !text.is_empty())
-    {
-        sections.push(InjectedSection {
-            label: turn_context_label(turn_ctx),
-            body: turn_ctx.to_string(),
-        });
-    }
-    // 2. 静默 hook 注入（`visible == false && has_injected_context`）
-    if let Some(hooks) = source.hooks {
-        for event in &hooks.events {
-            if event.visible
-                || !event.has_injected_context
-                || event.message_id.as_deref() != Some(message.id.as_str())
-            {
-                continue;
-            }
-            let body = event.executed_content.trim();
-            if body.is_empty() {
-                continue;
-            }
-            sections.push(InjectedSection {
-                label: format!("hook:{}", event.event_name.pascal_name()),
-                body: body.to_string(),
-            });
-        }
-    }
-    // 3. `@` 引用展开块：优先取当轮内存实际发送的原文，重启回放时由已落库附件重建。
-    if let Some(live_blocks) = source.chat.injected_blocks.get(&message.id) {
-        for block in live_blocks {
-            let trimmed = block.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            sections.push(InjectedSection {
-                label: reference_block_label(trimmed),
-                body: trimmed.to_string(),
-            });
-        }
-    } else if !message.attachments.is_empty() {
-        if let Some(refs_block) =
-            crate::chat::prepare::render_user_references_block(&message.attachments)
-        {
-            sections.push(InjectedSection {
-                label: "references".to_string(),
-                body: refs_block,
-            });
-        }
-        for remote_block in crate::chat::prepare::remote_reference_blocks(&message.attachments) {
-            sections.push(InjectedSection {
-                label: "remote".to_string(),
-                body: remote_block,
-            });
-        }
-        for att in &message.attachments {
-            let (label, summary) = match att.kind {
-                MessageAttachmentKind::Skill => {
-                    ("skill", format!("<skill name=\"{}\" />", att.label))
-                }
-                MessageAttachmentKind::Subagent => (
-                    "subagent_ref",
-                    format!("<subagent_reference target=\"{}\" />", att.label),
-                ),
-                MessageAttachmentKind::External => (
-                    "external_ref",
-                    format!("<external_agent_reference target=\"{}\" />", att.label),
-                ),
-                MessageAttachmentKind::File
-                | MessageAttachmentKind::Folder
-                | MessageAttachmentKind::Image
-                | MessageAttachmentKind::Mcp
-                | MessageAttachmentKind::Remote => continue,
-            };
-            sections.push(InjectedSection {
-                label: label.to_string(),
-                body: summary,
-            });
+    else {
+        return Vec::new();
+    };
+    let mut sections = Vec::new();
+    for (tag, label) in [
+        ("previews", "previews"),
+        ("subagents", "subagents"),
+        ("external_agents", "external_agents"),
+    ] {
+        if let Some(body) = extract_xml_block(turn_ctx, tag) {
+            sections.push(InjectedSection { label, body });
         }
     }
     sections
+}
+
+fn extract_xml_block(text: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = text.find(&open)?;
+    let end_rel = text[start..].find(&close)?;
+    let end = start + end_rel + close.len();
+    Some(text[start..end].trim().to_string())
 }
 
 /// 生成缓存签名（与 `sections` 内容与 `expanded` 状态一一对应）。
@@ -127,13 +70,13 @@ pub(super) fn block_signature(sections: &[InjectedSection], expanded: bool) -> u
 /// 构造菱形 `◆ Context injected` 可折叠系统事件卡片。
 pub(super) fn build(sections: &[InjectedSection], width: u16, expanded: bool) -> SystemCard {
     let glyph = StepMark::Done.segment(StepKind::System, 0, false);
-    let summary_tags = dedup_labels(sections).join(", ");
+    let summary_tags: Vec<&str> = sections.iter().map(|s| s.label).collect();
     let mut header = vec![
         Segment::new(
             format!("{glyph}Context injected"),
             style::chat_system_event(),
         ),
-        Segment::new(format!(" · {summary_tags}"), style::muted()),
+        Segment::new(format!(" · {}", summary_tags.join(", ")), style::muted()),
     ];
     if !expanded {
         let used: usize = header.iter().map(|seg| seg.text.width()).sum();
@@ -150,7 +93,7 @@ pub(super) fn build(sections: &[InjectedSection], width: u16, expanded: bool) ->
             .iter()
             .map(|section| {
                 let mut lines = vec![vec![Segment::new(
-                    section.label.clone(),
+                    section.label.to_string(),
                     style::chat_tool_param(),
                 )]];
                 lines.extend(super::tool::muted_markdown_lines(&section.body, body_width));
@@ -164,76 +107,58 @@ pub(super) fn build(sections: &[InjectedSection], width: u16, expanded: bool) ->
     SystemCard::collapsible_sections(width, header, nodes, expanded)
 }
 
-fn turn_context_label(xml: &str) -> String {
-    let mut tags = Vec::new();
-    if xml.contains("<environment_context") {
-        tags.push("environment");
-    }
-    if xml.contains("<previews>") {
-        tags.push("previews");
-    }
-    if xml.contains("<subagents>") {
-        tags.push("subagents");
-    }
-    if xml.contains("<external_agents>") {
-        tags.push("external_agents");
-    }
-    if xml.contains("<multi_agent_mode") {
-        tags.push("mode");
-    }
-    if xml.contains("[local runtime]") || xml.contains("<runtime_context>") && tags.is_empty() {
-        tags.push("runtime");
-    }
-    if tags.is_empty() {
-        "context".to_string()
-    } else {
-        tags.join(", ")
-    }
-}
-
-fn reference_block_label(xml: &str) -> String {
-    if xml.starts_with("<user_references") {
-        "references".to_string()
-    } else if xml.starts_with("<remote_reference") {
-        "remote".to_string()
-    } else if xml.starts_with("<skill") {
-        "skill".to_string()
-    } else if xml.starts_with("<subagent_reference") {
-        "subagent_ref".to_string()
-    } else if xml.starts_with("<external_agent_reference") {
-        "external_ref".to_string()
-    } else {
-        "injected".to_string()
-    }
-}
-
-fn dedup_labels(sections: &[InjectedSection]) -> Vec<String> {
-    let mut out = Vec::new();
-    for section in sections {
-        for part in section.label.split(", ") {
-            let trimmed = part.trim();
-            if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
-                out.push(trimmed.to_string());
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn user_msg(turn_context: Option<&str>) -> ChatMessageView {
+        ChatMessageView {
+            id: "u-1".into(),
+            role: "user".into(),
+            kind: "chat".into(),
+            status: "complete".into(),
+            sequence: 1,
+            turn_index: 1,
+            shell: None,
+            steps: Vec::new(),
+            model_label: None,
+            error_code: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            turn_output_tokens: None,
+            decode_ms: None,
+            duration_ms: None,
+            reports: Vec::new(),
+            attachments: Vec::new(),
+            turn_context: turn_context.map(str::to_string),
+        }
+    }
+
     #[test]
-    fn turn_context_label_extracts_preview_and_subagent_tags() {
-        let xml = "<turn_context>\n<runtime_context>\n<previews>\n- round=1 status=cancelled\n</previews>\n<subagents>\n- id=a1 status=cancelled\n</subagents>\n</runtime_context>\n</turn_context>";
-        assert_eq!(turn_context_label(xml), "previews, subagents");
+    fn ignores_system_environment_and_runtime_only_turn_context() {
+        let msg = user_msg(Some(
+            "<turn_context>\n<environment_context><cwd>/repo</cwd></environment_context>\n<runtime_context>\n[local runtime] plan\n<multi_agent_mode>auto</multi_agent_mode>\n</runtime_context>\n</turn_context>",
+        ));
+        assert!(collect_sections(&msg).is_empty());
+    }
+
+    #[test]
+    fn extracts_only_preview_subagent_and_external_blocks() {
+        let msg = user_msg(Some(
+            "<turn_context>\n<environment_context><cwd>/repo</cwd></environment_context>\n<runtime_context>\n<previews>\n- round=1 format=grill_me status=cancelled\n</previews>\n<subagents>\n- id=a1 status=cancelled stopped_by_user=true\n</subagents>\n<external_agents>\n- id=e1 status=cancelled stopped_by_user=true\n</external_agents>\n</runtime_context>\n</turn_context>",
+        ));
+        let sections = collect_sections(&msg);
+        let labels: Vec<&str> = sections.iter().map(|s| s.label).collect();
+        assert_eq!(labels, vec!["previews", "subagents", "external_agents"]);
+        assert!(sections[0].body.starts_with("<previews>"));
+        assert!(!sections[0].body.contains("<environment_context>"));
     }
 
     #[test]
     fn collapsed_card_is_single_clickable_diamond_line_and_expands_into_tree() {
         let sections = vec![InjectedSection {
-            label: "previews".into(),
+            label: "previews",
             body: "<previews>\n- round=1 format=grill_me status=cancelled\n</previews>".into(),
         }];
         let collapsed = build(&sections, 80, false);
