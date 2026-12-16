@@ -92,6 +92,7 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
     let mut perm_idx = 0usize;
     let mut cwd_idx = 0usize;
     let mut hook_idx = 0usize;
+    let mut announced_events = std::collections::HashSet::new();
     while message < source.messages.len()
         || notice < source.notices.len()
         || standalone_inj < source.standalone_context_injections.len()
@@ -164,27 +165,37 @@ pub(super) fn timeline(source: HistorySource<'_>) -> Vec<TimelineEntry> {
         if next_message == Some(smallest) {
             let msg = &source.messages[message];
             let is_user = msg.role == "user" && msg.shell.is_none() && msg.reports.is_empty();
-            let already_preceded_by_standalone = matches!(
-                out.last(),
-                Some(TimelineEntry::StandaloneContextInjection(_))
-            );
-            if is_user
-                && !already_preceded_by_standalone
-                && !super::context_injection::collect_sections(msg).is_empty()
+            if is_user && super::context_injection::has_unannounced_sections(msg, &announced_events)
             {
                 out.push(TimelineEntry::ContextInjection(message));
+                if let Some(ctx) = msg.turn_context.as_deref() {
+                    super::context_injection::record_announced_event_keys(
+                        ctx,
+                        &mut announced_events,
+                    );
+                }
+            }
+            for step in &msg.steps {
+                if let crate::app::state::AssistantStepView::ContextInjection { content, .. } = step
+                {
+                    super::context_injection::record_announced_event_keys(
+                        content,
+                        &mut announced_events,
+                    );
+                }
             }
             out.push(TimelineEntry::Message(message));
             message += 1;
             continue;
         }
         if next_standalone_inj == Some(smallest) {
-            if !super::context_injection::collect_sections_from_text(
-                &source.standalone_context_injections[standalone_inj].content,
-            )
-            .is_empty()
-            {
+            let content = &source.standalone_context_injections[standalone_inj].content;
+            if !super::context_injection::collect_sections_from_text(content).is_empty() {
                 out.push(TimelineEntry::StandaloneContextInjection(standalone_inj));
+                super::context_injection::record_announced_event_keys(
+                    content,
+                    &mut announced_events,
+                );
             }
             standalone_inj += 1;
             continue;

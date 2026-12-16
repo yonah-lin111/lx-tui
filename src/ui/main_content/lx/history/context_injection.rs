@@ -6,6 +6,7 @@
 //!
 //! 点击整卡任意行展开/收起树体详情。
 
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
 use crate::app::state::ChatMessageView;
@@ -62,6 +63,77 @@ fn is_user_visible_section(tag: &str, body: &str) -> bool {
         "subagents" | "external_agents" => body.contains("stopped_by_user=true"),
         _ => false,
     }
+}
+
+/// 提取一段上下文注入文本中所有用户可见状态事件的稳定去重键：
+/// - `<previews>`：`preview:<round>:<status>`（仅 `cancelled` / `pending`）
+/// - `<subagents>`：`subagent:<id>`（仅 `stopped_by_user=true`）
+/// - `<external_agents>`：`external:<id>`（仅 `stopped_by_user=true`）
+pub(super) fn record_announced_event_keys(raw: &str, announced: &mut HashSet<String>) {
+    for section in collect_sections_from_text(raw) {
+        collect_section_event_keys(&section, announced);
+    }
+}
+
+/// 判断用户消息的 `turn_context` 中是否包含尚未在更早的轮中/独立注入卡片中展示过的用户侧事件。
+pub(super) fn has_unannounced_sections(
+    message: &ChatMessageView,
+    announced: &HashSet<String>,
+) -> bool {
+    let sections = collect_sections(message);
+    if sections.is_empty() {
+        return false;
+    }
+    let mut keys = HashSet::new();
+    for section in &sections {
+        collect_section_event_keys(section, &mut keys);
+    }
+    if keys.is_empty() {
+        return true;
+    }
+    keys.iter().any(|key| !announced.contains(key))
+}
+
+fn collect_section_event_keys(section: &InjectedSection, out: &mut HashSet<String>) {
+    match section.label {
+        "Preview" => {
+            for line in section.body.lines() {
+                let status = extract_token(line, "status=");
+                if matches!(status, Some("cancelled" | "pending"))
+                    && let Some(round) = extract_token(line, "round=")
+                    && let Some(st) = status
+                {
+                    out.insert(format!("preview:{round}:{st}"));
+                }
+            }
+        }
+        "Subagent" => {
+            for line in section.body.lines() {
+                if line.contains("stopped_by_user=true")
+                    && let Some(id) = extract_token(line, "id=")
+                {
+                    out.insert(format!("subagent:{id}"));
+                }
+            }
+        }
+        "External" => {
+            for line in section.body.lines() {
+                if line.contains("stopped_by_user=true")
+                    && let Some(id) = extract_token(line, "id=")
+                {
+                    out.insert(format!("external:{id}"));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn extract_token<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+    let start = line.find(prefix)? + prefix.len();
+    let rest = &line[start..];
+    let token = rest.split_whitespace().next()?;
+    (!token.is_empty()).then_some(token)
 }
 
 fn extract_xml_block(text: &str, tag: &str) -> Option<String> {
@@ -217,5 +289,28 @@ mod tests {
         let sections = collect_sections_from_text(xml);
         assert_eq!(sections.len(), 2);
         assert_eq!(header_suffix(&sections), "2 updates");
+    }
+
+    #[test]
+    fn dedupes_already_announced_subagent_stop_across_mid_turn_and_next_turn() {
+        let mid_turn = "<turn_context>\n<runtime_context>\n<subagents>\n- path=/root/turing id=sub-18f1b756c547b138-a8 nickname=Turing role=explorer status=stopped stopped_by_user=true\n</subagents>\n</runtime_context>\n</turn_context>";
+        let mut announced = HashSet::new();
+        record_announced_event_keys(mid_turn, &mut announced);
+
+        let next_turn_same = user_msg(Some(
+            "<turn_context>\n<runtime_context>\n<subagents>\n- path=/root/turing id=sub-18f1b756c547b138-a8 nickname=Turing role=explorer status=stopped stopped_by_user=true · 分析 src/ui 目录\n</subagents>\n</runtime_context>\n</turn_context>",
+        ));
+        assert!(
+            !has_unannounced_sections(&next_turn_same, &announced),
+            "已在上一轮轮中内联注入展示过的同一个 subagent 停止事件，下一轮不得重复弹卡"
+        );
+
+        let next_turn_new_subagent = user_msg(Some(
+            "<turn_context>\n<runtime_context>\n<subagents>\n- path=/root/turing id=sub-18f1b756c547b138-a8 nickname=Turing role=explorer status=stopped stopped_by_user=true\n- path=/root/ada id=sub-2 nickname=Ada role=executor status=stopped stopped_by_user=true\n</subagents>\n</runtime_context>\n</turn_context>",
+        ));
+        assert!(
+            has_unannounced_sections(&next_turn_new_subagent, &announced),
+            "出现新的未展示停止事件时应正常展示"
+        );
     }
 }
